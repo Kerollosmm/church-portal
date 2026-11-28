@@ -225,10 +225,10 @@ The native Android app is packaged as lightweight, split release APKs for maximu
   - Publishes `version.json` to Firebase Hosting under `/app/android/version.json`; every code deploy (`deploy.yml`) carries the live copy over so a release never disappears. `minSupportedBuild` comes from the `APK_MIN_SUPPORTED_BUILD` repository variable (default 1); `certSha256` from `apksigner`.
   - Configured with strict edge cache headers in `firebase.json` (`no-cache, no-store, must-revalidate`) ensuring devices immediately discover new releases.
 
-### Katameros Daily Readings & Synaxarium Synchronization (ADR-063)
+### Katameros Daily Readings & Daily Trash Purge (ADR-063, ADR-095)
 - Migrated from GitHub Actions (`synaxarium.yml`) into the Cloudflare Worker via Cron 4:
   - `0 16 * * *` (Cron 4): Runs daily at 18:00 Cairo time (16:00 UTC) corresponding to the liturgical day rollover at eve.
-  - Invokes `syncDailyReadingsAndSynaxarium` (`tool/readings_syncer.js`) using pure Web-standard APIs (`fetch` and Web Crypto) with zero native Node.js dependencies.
+  - First invokes `syncDailyReadingsAndSynaxarium` (`tool/readings_syncer.js`) using pure Web-standard APIs (`fetch` and Web Crypto) with zero native Node.js dependencies, then runs `purgeExpiredTrash` (`tool/push_daily.js`, ADR-095) to permanently purge expired soft-deleted documents (`deletedAt <= cutoff`, 30 days or older) across all 12 content/page collections and `contact_messages` (plus inline `media/{id}` docs, reserving subrequest budget for all media before deleting the parent) within Cloudflare's subrequest cap (`maxSubrequests: 35`).
   - Dual persistence: writes normalized Coptic lectionary readings and Synaxarium commemorations to Firestore REST path `readings/<YYYY-MM-DD>` authenticated via Google OAuth2 service account bearer token, and caches in Cloudflare KV under `reading:<YYYY-MM-DD>` with a 7-day TTL.
   - Idempotent: Skips duplicate API fetches and writes when data is already fresh in KV unless force-synced.
 
@@ -261,7 +261,7 @@ The remote scheduled push delivery and readings synchronization infrastructure r
 1. `*/15 * * * *` (Cron 1): Scheduled notification sender, daily seasons alert, and due reminder dispatch using FCM boolean conditions (`'web_rem_...' in topics && !('app_...' in topics)`).
 2. `7,22,37,52 * * * *` (Cron 2): Web push subscription queue drain (`push_queue`) via Google IID REST with subscriber health metrics written to `meta/push_topics`. When idle (`[]`), it patches `cronQueue.lastDrainAt` and `cronQueue.lastIdleAt` via `patchDoc` (`updateMask`) with `0` `batchGet` reads (preserving existing `topics` and `retryCounts`) and rethrows write failures.
 3. `3 2,8,14,20 * * *` (Cron 3): Web reminder planner compiling active liturgies, meetings, and special day events into `meta/push_plan` (rethrowing `meta/push_plan` write errors to Worker Sentry reporting).
-4. `0 16 * * *` (Cron 4): Daily Katameros lectionary & Synaxarium synchronization at 18:00 Cairo liturgical rollover (Firestore REST + KV).
+4. `0 16 * * *` (Cron 4): Daily Katameros lectionary & Synaxarium synchronization at 18:00 Cairo liturgical rollover (Firestore REST + KV), followed by `purgeExpiredTrash` (purging soft-deleted docs with `deletedAt <= cutoff`, i.e., 30 days or older, across all 12 content/page collections + `contact_messages` and their inline `media/{id}` docs).
 
 ### Cloudflare Worker Configuration & KV Caching
 - **Cron Triggers:** scheduled crons. There is no public `POST /trigger`. `POST /assistant` is the Android assistant only (Workers Free, `GEMINI_API_KEY` via `npx wrangler secret put GEMINI_API_KEY`, URL in GitHub variable `ASSISTANT_WORKER_URL`).

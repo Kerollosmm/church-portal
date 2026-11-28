@@ -549,3 +549,82 @@ export async function setDocRest(projectId, token, docPath, fields, fetchImpl = 
   };
 }
 
+/**
+ * Deletes a Firestore document by relative path (treats 404 as idempotent).
+ *
+ * @param {string} projectId Google Cloud Project ID.
+ * @param {string} token Google OAuth2 Bearer token.
+ * @param {string} docPath Relative document path, e.g. 'contact_messages/abc'.
+ * @param {typeof fetch} [fetchImpl=fetch] Fetch implementation.
+ * @param {string|null} [currentUpdateTime=null] Precondition: only delete if the
+ *   document's updateTime still matches (a concurrent restore/edit wins).
+ * @returns {Promise<{ deleted: boolean, status: number, conflict?: boolean }>}
+ */
+export async function deleteDocument(projectId, token, docPath, fetchImpl = fetch, currentUpdateTime = null) {
+  const qs = currentUpdateTime
+    ? `?${new URLSearchParams({ 'currentDocument.updateTime': currentUpdateTime }).toString()}`
+    : '';
+  const url = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents/${docPath}${qs}`;
+
+  const res = await fetchImpl(url, {
+    method: 'DELETE',
+    headers: {
+      Authorization: `Bearer ${token}`,
+    },
+  });
+
+  if (res.status === 404) {
+    return { deleted: false, status: 404 };
+  }
+
+  if (!res.ok) {
+    const text = await res.text();
+    // updateTime precondition mismatch: Firestore answers FAILED_PRECONDITION
+    // (HTTP 400) or 409/412. The doc changed after we read it, so skip it.
+    if (
+      currentUpdateTime &&
+      (res.status === 409 || res.status === 412 || (res.status === 400 && text.includes('FAILED_PRECONDITION')))
+    ) {
+      return { deleted: false, status: res.status, conflict: true };
+    }
+    throw new Error(`Firestore deleteDocument failed on ${docPath} (${res.status}): ${text}`);
+  }
+
+  return { deleted: true, status: res.status };
+}
+
+/**
+ * Queries soft-deleted documents in [collectionId] whose `deletedAt` is at or
+ * before [cutoffIso] (single-field index, oldest first, capped at [limit]).
+ *
+ * @param {string} projectId Google Cloud Project ID.
+ * @param {string} token Google OAuth2 Bearer token.
+ * @param {string} collectionId Collection name.
+ * @param {string} cutoffIso ISO-8601 UTC cutoff timestamp.
+ * @param {number} [limit=20] Maximum documents to return.
+ * @param {typeof fetch} [fetchImpl=fetch] Fetch implementation.
+ * @returns {Promise<Array<{ id: string, data: object, createTime: string, updateTime: string }>>}
+ */
+export async function queryExpiredSoftDeletes(
+  projectId,
+  token,
+  collectionId,
+  cutoffIso,
+  limit = 20,
+  fetchImpl = fetch,
+) {
+  const structuredQuery = {
+    from: [{ collectionId }],
+    where: {
+      fieldFilter: {
+        field: { fieldPath: 'deletedAt' },
+        op: 'LESS_THAN_OR_EQUAL',
+        value: { timestampValue: cutoffIso },
+      },
+    },
+    orderBy: [{ field: { fieldPath: 'deletedAt' }, direction: 'ASCENDING' }],
+    limit,
+  };
+  return queryCollection(projectId, token, structuredQuery, fetchImpl);
+}
+

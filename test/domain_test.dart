@@ -957,29 +957,49 @@ void main() {
       expect(isSoftDeleted({'deletedAt': '2026-11-14T10:00:00Z'}), isTrue);
     });
 
-    test('isExpiredSoftDelete evaluates expiry against UTC clock and grace period', () {
+    test('isExpiredSoftDelete evaluates expiry against UTC clock and 30-day default retention', () {
       final now = DateTime.utc(2026, 11, 14, 12, 0, 0);
       expect(isExpiredSoftDelete(null, now), isFalse);
       expect(isExpiredSoftDelete(const {}, now), isFalse);
       expect(isExpiredSoftDelete({'deletedAt': null}, now), isFalse);
       expect(isExpiredSoftDelete({'deletedAt': 'invalid-date'}, now), isFalse);
 
-      // 5 seconds ago -> not expired (default grace 10s)
-      final d5sAgo = {'deletedAt': now.subtract(const Duration(seconds: 5))};
-      expect(isExpiredSoftDelete(d5sAgo, now), isFalse);
+      // 29 days ago -> not expired under 30-day default retention
+      final d29Ago = {'deletedAt': now.subtract(const Duration(days: 29))};
+      expect(isExpiredSoftDelete(d29Ago, now), isFalse);
 
-      // Exactly 10 seconds ago -> expired
-      final d10sAgo = {'deletedAt': now.subtract(const Duration(seconds: 10))};
-      expect(isExpiredSoftDelete(d10sAgo, now), isTrue);
+      // 30 days - 1 second ago -> not expired yet
+      final dAlmost30 = {'deletedAt': now.subtract(const Duration(days: 30) - const Duration(seconds: 1))};
+      expect(isExpiredSoftDelete(dAlmost30, now), isFalse);
 
-      // 15 seconds ago -> expired
-      final d15sAgo = {'deletedAt': now.subtract(const Duration(seconds: 15))};
-      expect(isExpiredSoftDelete(d15sAgo, now), isTrue);
+      // Exactly 30 days ago -> expired
+      final d30Ago = {'deletedAt': now.subtract(const Duration(days: 30))};
+      expect(isExpiredSoftDelete(d30Ago, now), isTrue);
+
+      // 30 days + 1 second ago -> expired
+      final d30Plus1s = {'deletedAt': now.subtract(const Duration(days: 30, seconds: 1))};
+      expect(isExpiredSoftDelete(d30Plus1s, now), isTrue);
 
       // Custom grace period (30s)
+      final d15sAgo = {'deletedAt': now.subtract(const Duration(seconds: 15))};
       expect(isExpiredSoftDelete(d15sAgo, now, grace: const Duration(seconds: 30)), isFalse);
       final d30sAgo = {'deletedAt': now.subtract(const Duration(seconds: 30))};
       expect(isExpiredSoftDelete(d30sAgo, now, grace: const Duration(seconds: 30)), isTrue);
+    });
+
+    test('trashDaysRemaining rounds up remaining days and returns 0 when due', () {
+      final now = DateTime.utc(2026, 11, 14, 12, 0, 0);
+      expect(trashDaysRemaining(null, now), 0);
+      expect(trashDaysRemaining({'deletedAt': null}, now), 0);
+      expect(trashDaysRemaining({'deletedAt': now}, now), 30);
+      expect(trashDaysRemaining({'deletedAt': now.subtract(const Duration(hours: 23))}, now), 30);
+      expect(trashDaysRemaining({'deletedAt': now.subtract(const Duration(days: 1))}, now), 29);
+      expect(trashDaysRemaining({'deletedAt': now.subtract(const Duration(days: 29, hours: 23))}, now), 1);
+      expect(trashDaysRemaining({'deletedAt': now.subtract(const Duration(days: 29, hours: 23, minutes: 59, seconds: 30))}, now), 1);
+      expect(trashDaysRemaining({'deletedAt': now.subtract(const Duration(days: 30) - const Duration(microseconds: 1))}, now), 1);
+      expect(trashDaysRemaining({'deletedAt': now.subtract(const Duration(days: 28, hours: 23, minutes: 59, seconds: 30))}, now), 2);
+      expect(trashDaysRemaining({'deletedAt': now.subtract(const Duration(days: 30))}, now), 0);
+      expect(trashDaysRemaining({'deletedAt': now.subtract(const Duration(days: 35))}, now), 0);
     });
   });
 

@@ -1,0 +1,327 @@
+// Unit tests for 30-day trash purge in push_daily.js & firestore_rest.js (#146, Node 22+).
+// Runs via: node --test tool/push_daily.test.mjs
+
+import { describe, test } from 'node:test';
+import assert from 'node:assert/strict';
+
+import {
+  deleteDocument,
+  queryExpiredSoftDeletes,
+  toFirestoreFields,
+} from './firestore_rest.js';
+import {
+  TRASH_COLLECTIONS,
+  extractInlineMediaIds,
+  purgeExpiredTrash,
+} from './push_daily.js';
+
+describe('firestore_rest trash helpers', () => {
+  test('queryExpiredSoftDeletes builds LESS_THAN_OR_EQUAL query on deletedAt', async () => {
+    let captured;
+    const mockFetch = async (url, init) => {
+      captured = { url, body: JSON.parse(init.body) };
+      return new Response(JSON.stringify([{ readTime: '2026-11-28T00:00:00Z' }]), { status: 200 });
+    };
+
+    const res = await queryExpiredSoftDeletes('proj', 'tok', 'contact_messages', '2026-10-29T00:00:00.000Z', 15, mockFetch);
+    assert.deepEqual(res, []);
+    assert.ok(captured.url.endsWith('/projects/proj/databases/(default)/documents:runQuery'));
+    assert.deepEqual(captured.body.structuredQuery, {
+      from: [{ collectionId: 'contact_messages' }],
+      where: {
+        fieldFilter: {
+          field: { fieldPath: 'deletedAt' },
+          op: 'LESS_THAN_OR_EQUAL',
+          value: { timestampValue: '2026-10-29T00:00:00.000Z' },
+        },
+      },
+      orderBy: [{ field: { fieldPath: 'deletedAt' }, direction: 'ASCENDING' }],
+      limit: 15,
+    });
+  });
+
+  test('deleteDocument treats 404 as idempotent and deletes 200', async () => {
+    const mock404 = async () => new Response('not found', { status: 404 });
+    const r404 = await deleteDocument('proj', 'tok', 'saints/missing', mock404);
+    assert.deepEqual(r404, { deleted: false, status: 404 });
+
+    const mock200 = async () => new Response('{}', { status: 200 });
+    const r200 = await deleteDocument('proj', 'tok', 'saints/s1', mock200);
+    assert.deepEqual(r200, { deleted: true, status: 200 });
+  });
+});
+
+describe('extractInlineMediaIds', () => {
+  test('extracts deduplicated inline mediaIds from image and gallery and skips URLs', () => {
+    const ids = extractInlineMediaIds({
+      image: { source: 'inline', mediaId: 'm_cover' },
+      gallery: [
+        { source: 'url', url: 'https://example.com/a.jpg' },
+        { source: 'inline', mediaId: 'm_g1' },
+        { source: 'inline', mediaId: 'm_cover' },
+        { source: 'inline', mediaId: '../bad' },
+      ],
+    });
+    assert.deepEqual(ids, ['m_cover', 'm_g1']);
+  });
+});
+
+describe('purgeExpiredTrash', () => {
+  const now = new Date('2026-11-28T16:00:00.000Z');
+  const expired31d = '2026-10-28T15:59:59.000Z';
+  const expiredExact30d = '2026-10-29T16:00:00.000Z';
+  const fresh29d = '2026-10-30T16:00:00.000Z';
+  const sa = { project_id: 'test-proj', client_email: 'x@test.iam.gserviceaccount.com', private_key: 'k' };
+
+  test('covers all 12 content/page collections + contact_messages, purges >30d and skips <30d', async () => {
+    assert.equal(TRASH_COLLECTIONS.length, 13);
+    assert.ok(TRASH_COLLECTIONS.includes('contact_messages'));
+    assert.ok(TRASH_COLLECTIONS.includes('pages'));
+    assert.ok(TRASH_COLLECTIONS.includes('categories'));
+    assert.ok(TRASH_COLLECTIONS.includes('entries'));
+
+    const queriedCols = [];
+    const deletedPaths = [];
+    const mockFetch = async (url, init) => {
+      if (url.endsWith(':runQuery')) {
+        const sq = JSON.parse(init.body).structuredQuery;
+        const col = sq.from[0].collectionId;
+        queriedCols.push(col);
+        const docsByCol = {
+          contact_messages: [
+            {
+              document: {
+                name: 'projects/test-proj/databases/(default)/documents/contact_messages/msg-old',
+                fields: toFirestoreFields({ deletedAt: new Date(expired31d), image: { source: 'inline', mediaId: 'msg-img' } }),
+              },
+            },
+            {
+              document: {
+                name: 'projects/test-proj/databases/(default)/documents/contact_messages/msg-fresh',
+                fields: toFirestoreFields({ deletedAt: new Date(fresh29d) }),
+              },
+            },
+          ],
+          saints: [
+            {
+              document: {
+                name: 'projects/test-proj/databases/(default)/documents/saints/s-old',
+                fields: toFirestoreFields({
+                  deletedAt: new Date(expiredExact30d),
+                  image: { source: 'inline', mediaId: 'med-1' },
+                  gallery: [{ source: 'inline', mediaId: 'med-2' }],
+                }),
+              },
+            },
+          ],
+          pages: [
+            {
+              document: {
+                name: 'projects/test-proj/databases/(default)/documents/pages/p-null',
+                fields: toFirestoreFields({ deletedAt: null }),
+              },
+            },
+          ],
+        };
+        const items = docsByCol[col] || [{ readTime: now.toISOString() }];
+        return new Response(JSON.stringify(items), { status: 200 });
+      }
+      if (init?.method === 'DELETE') {
+        const rel = url.split('/documents/')[1];
+        deletedPaths.push(rel);
+        return new Response('{}', { status: 200 });
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    };
+
+    const res = await purgeExpiredTrash(
+      { FIREBASE_SERVICE_ACCOUNT: sa },
+      { fetchImpl: mockFetch, now, mintToken: async () => 'tok' },
+    );
+
+    assert.deepEqual(queriedCols, TRASH_COLLECTIONS);
+    assert.equal(res.status, 'ok');
+    assert.equal(res.purgedCount, 2);
+    assert.equal(res.mediaDeletedCount, 2);
+    assert.equal(res.capped, false);
+    assert.deepEqual(deletedPaths, [
+      'contact_messages/msg-old',
+      'saints/s-old',
+      'media/med-1',
+      'media/med-2',
+    ]);
+  });
+
+  test('respects maxSubrequests cap without exceeding budget', async () => {
+    const deletedPaths = [];
+    const mockFetch = async (url, init) => {
+      if (url.endsWith(':runQuery')) {
+        const sq = JSON.parse(init.body).structuredQuery;
+        const col = sq.from[0].collectionId;
+        if (col === 'contact_messages') {
+          const docs = [];
+          for (let i = 0; i < 10; i++) {
+            docs.push({
+              document: {
+                name: `projects/test-proj/databases/(default)/documents/contact_messages/m${i}`,
+                fields: toFirestoreFields({ deletedAt: new Date(expired31d) }),
+              },
+            });
+          }
+          return new Response(JSON.stringify(docs), { status: 200 });
+        }
+        return new Response(JSON.stringify([{ readTime: now.toISOString() }]), { status: 200 });
+      }
+      if (init?.method === 'DELETE') {
+        deletedPaths.push(url.split('/documents/')[1]);
+        return new Response('{}', { status: 200 });
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    };
+
+    // 13 queries + 3 deletes = 16 maxSubrequests
+    const res = await purgeExpiredTrash(
+      { FIREBASE_SERVICE_ACCOUNT: sa },
+      { fetchImpl: mockFetch, now, mintToken: async () => 'tok', maxSubrequests: 16 },
+    );
+    assert.equal(res.subrequests, 16);
+    assert.equal(res.purgedCount, 3);
+    assert.equal(res.capped, true);
+    assert.equal(deletedPaths.length, 3);
+  });
+
+  test('does not delete parent doc when remaining budget cannot cover all its inline media', async () => {
+    const deletedPaths = [];
+    const mockFetch = async (url, init) => {
+      if (url.endsWith(':runQuery')) {
+        const col = JSON.parse(init.body).structuredQuery.from[0].collectionId;
+        if (col === 'saints') {
+          return new Response(
+            JSON.stringify([
+              {
+                document: {
+                  name: 'projects/test-proj/databases/(default)/documents/saints/s-media',
+                  updateTime: '2026-10-28T16:00:00.000000Z',
+                  fields: toFirestoreFields({
+                    deletedAt: new Date(expired31d),
+                    image: { source: 'inline', mediaId: 'med-a' },
+                    gallery: [{ source: 'inline', mediaId: 'med-b' }],
+                  }),
+                },
+              },
+            ]),
+            { status: 200 },
+          );
+        }
+        if (col === 'alerts') {
+          return new Response(
+            JSON.stringify([
+              {
+                document: {
+                  name: 'projects/test-proj/databases/(default)/documents/alerts/a-nomedia',
+                  updateTime: '2026-10-29T16:00:00.000000Z',
+                  fields: toFirestoreFields({ deletedAt: new Date(expiredExact30d) }),
+                },
+              },
+            ]),
+            { status: 200 },
+          );
+        }
+        return new Response(JSON.stringify([{ readTime: now.toISOString() }]), { status: 200 });
+      }
+      if (init?.method === 'DELETE') {
+        deletedPaths.push(url.split('/documents/')[1].split('?')[0]);
+        return new Response('{}', { status: 200 });
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    };
+
+    // 13 queries + 2 remaining = 15 maxSubrequests.
+    // saints/s-media needs 1 + 2 = 3 subrequests (> 2 remaining), so it must NOT
+    // be deleted; alerts/a-nomedia needs 1 subrequest and can still be purged cleanly.
+    const res = await purgeExpiredTrash(
+      { FIREBASE_SERVICE_ACCOUNT: sa },
+      { fetchImpl: mockFetch, now, mintToken: async () => 'tok', maxSubrequests: 15 },
+    );
+    assert.equal(res.capped, true);
+    assert.equal(res.purgedCount, 1);
+    assert.equal(res.mediaDeletedCount, 0);
+    assert.deepEqual(deletedPaths, ['alerts/a-nomedia']);
+  });
+
+  test('skips a doc restored after the query (updateTime precondition) and keeps its media', async () => {
+    const deleteUrls = [];
+    const mockFetch = async (url, init) => {
+      if (url.endsWith(':runQuery')) {
+        const col = JSON.parse(init.body).structuredQuery.from[0].collectionId;
+        if (col === 'saints') {
+          return new Response(
+            JSON.stringify([
+              {
+                document: {
+                  name: 'projects/test-proj/databases/(default)/documents/saints/restored',
+                  updateTime: '2026-10-28T16:00:00.000000Z',
+                  fields: toFirestoreFields({ deletedAt: new Date(expired31d), image: { source: 'inline', mediaId: 'keep-me' } }),
+                },
+              },
+            ]),
+            { status: 200 },
+          );
+        }
+        return new Response(JSON.stringify([{ readTime: now.toISOString() }]), { status: 200 });
+      }
+      if (init?.method === 'DELETE') {
+        deleteUrls.push(url);
+        return new Response('{"error":{"code":400,"status":"FAILED_PRECONDITION"}}', { status: 400 });
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    };
+
+    const res = await purgeExpiredTrash(
+      { FIREBASE_SERVICE_ACCOUNT: sa },
+      { fetchImpl: mockFetch, now, mintToken: async () => 'tok' },
+    );
+    assert.equal(deleteUrls.length, 1);
+    assert.ok(deleteUrls[0].includes('saints/restored?currentDocument.updateTime=2026-10-28T16%3A00%3A00.000000Z'));
+    assert.equal(res.purgedCount, 0);
+    assert.equal(res.skippedConflicts, 1);
+    assert.equal(res.mediaDeletedCount, 0);
+  });
+
+  test('dryRun queries without issuing DELETE requests', async () => {
+    let deletes = 0;
+    const mockFetch = async (url, init) => {
+      if (url.endsWith(':runQuery')) {
+        const sq = JSON.parse(init.body).structuredQuery;
+        const col = sq.from[0].collectionId;
+        if (col === 'alerts') {
+          return new Response(
+            JSON.stringify([
+              {
+                document: {
+                  name: 'projects/test-proj/databases/(default)/documents/alerts/a1',
+                  fields: toFirestoreFields({ deletedAt: new Date(expired31d) }),
+                },
+              },
+            ]),
+            { status: 200 },
+          );
+        }
+        return new Response(JSON.stringify([{ readTime: now.toISOString() }]), { status: 200 });
+      }
+      if (init?.method === 'DELETE') {
+        deletes++;
+        return new Response('{}', { status: 200 });
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    };
+
+    const res = await purgeExpiredTrash(
+      { FIREBASE_SERVICE_ACCOUNT: sa },
+      { fetchImpl: mockFetch, now, mintToken: async () => 'tok', dryRun: true },
+    );
+    assert.equal(deletes, 0);
+    assert.equal(res.dryRun, true);
+    assert.equal(res.purgedCount, 1);
+  });
+});

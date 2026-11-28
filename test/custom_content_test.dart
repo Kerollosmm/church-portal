@@ -1182,7 +1182,7 @@ void main() {
       expect(find.byKey(const ValueKey('contactCat-c2')), findsOneWidget);
     });
 
-    testWidgets('deleting a custom category hides its items (confirm dialog), then deletes it', (tester) async {
+    testWidgets('deleting a custom category hides its items (confirm dialog), then soft-deletes it', (tester) async {
       final b = _Backend(lists: {
         'categories': [AdminDoc('k1', {'nameAr': 'رحلات', 'nameEn': 'Trips', 'slug': 'trips', 'order': 10})],
         'entries': [
@@ -1200,9 +1200,11 @@ void main() {
       expect(find.textContaining('items are hidden from the site, never deleted'), findsOneWidget);
       await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
       await tester.pumpAndSettle();
-      expect(b.updates.map((u) => '${u.$1}/${u.$2}'), ['entries/e1']);
-      expect(b.updates.single.$3, {'visible': false});
-      expect(b.deletes, [('categories', 'k1')]);
+      expect(b.updates.map((u) => '${u.$1}/${u.$2}'), ['entries/e1', 'categories/k1']);
+      expect(b.updates.first.$3, {'visible': false});
+      expect(b.updates[1].$3['visible'], false);
+      expect(b.updates[1].$3['deletedAt'], isA<DateTime>());
+      expect(b.deletes, isEmpty);
     });
 
     testWidgets('deleting a custom category warns about linked section pages and unlinks them in one batchWrite',
@@ -1269,7 +1271,9 @@ void main() {
       expect(batch.updates[('pages', 'p1')], {'placement': 'link', 'categoryId': ''});
       expect(batch.updates.containsKey(('pages', 'p2')), isFalse);
       expect(batch.updates.containsKey(('pages', 'p3')), isFalse);
-      expect(batch.deletes, [('categories', 'k1')]);
+      expect(batch.updates[('categories', 'k1')]?['visible'], false);
+      expect(batch.updates[('categories', 'k1')]?['deletedAt'], isA<DateTime>());
+      expect(batch.deletes, isEmpty);
     });
 
     testWidgets('editors: category choice for items, link picker for notices', (tester) async {

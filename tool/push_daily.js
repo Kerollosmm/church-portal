@@ -1,8 +1,38 @@
 // Daily Coptic seasons alert evaluator (runs once per Cairo calendar day).
 // Standard Web APIs only (compatible with Cloudflare Workers and Node.js 22+).
 
-import { isSoftDeleted, listCollection } from './firestore_rest.js';
+import {
+  deleteDocument,
+  getCachedAccessToken,
+  isSoftDeleted,
+  listCollection,
+  queryExpiredSoftDeletes,
+} from './firestore_rest.js';
 import { toCairoIsoDate } from './push_reminders.js';
+
+export const TRASH_RETENTION_DAYS = 30;
+export const DEFAULT_TRASH_LIMIT_PER_COLLECTION = 20;
+export const DEFAULT_TRASH_MAX_SUBREQUESTS = 35;
+
+/**
+ * All 12 content/page collections plus `contact_messages` scanned by the daily
+ * 30-day trash purge (#146, ADR-095).
+ */
+export const TRASH_COLLECTIONS = [
+  'contact_messages',
+  'alerts',
+  'seasons',
+  'liturgies',
+  'meetings',
+  'activities',
+  'facilities',
+  'priests',
+  'milestones',
+  'saints',
+  'categories',
+  'entries',
+  'pages',
+];
 
 /**
  * Default season template configuration.
@@ -206,5 +236,170 @@ export async function runDailySeasons(
   return {
     alerts,
     lastSeasonDate: cairoNow.dateIso,
+  };
+}
+
+const VALID_MEDIA_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
+
+/**
+ * Extracts deduplicated inline `media/{id}` identifiers from a content
+ * document's `image` and `gallery` fields.
+ */
+export function extractInlineMediaIds(data) {
+  if (!data || typeof data !== 'object') return [];
+  const ids = new Set();
+  const collect = (entry) => {
+    if (
+      entry &&
+      typeof entry === 'object' &&
+      entry.source === 'inline' &&
+      typeof entry.mediaId === 'string' &&
+      VALID_MEDIA_ID_RE.test(entry.mediaId)
+    ) {
+      ids.add(entry.mediaId);
+    }
+  };
+  collect(data.image);
+  if (Array.isArray(data.gallery)) {
+    for (const item of data.gallery) collect(item);
+  }
+  return Array.from(ids);
+}
+
+/**
+ * Purges soft-deleted documents older than [TRASH_RETENTION_DAYS] (30 days)
+ * across all 12 content/page collections and `contact_messages`, plus inline
+ * `media/{id}` documents for content collections, within Cloudflare's
+ * subrequest budget.
+ *
+ * @param {object} env Worker environment / secrets.
+ * @param {object} [options={}]
+ * @param {typeof fetch} [options.fetchImpl] Custom fetch implementation.
+ * @param {Date} [options.now] Current instant.
+ * @param {boolean} [options.dryRun=false] Query without deleting.
+ * @param {Function} [options.mintToken] Optional custom token minter.
+ * @param {object|string} [options.serviceAccount] Service account override.
+ * @param {number} [options.maxPerCollection=20] Per-collection query limit.
+ * @param {number} [options.maxSubrequests=35] Subrequest cap for queries + deletes.
+ * @returns {Promise<object>} Purge summary.
+ */
+export async function purgeExpiredTrash(env, options = {}) {
+  const fetchImpl = options.fetchImpl || fetch;
+  const now = options.now || new Date();
+  const nowMs = now.getTime();
+  const dryRun = Boolean(options.dryRun);
+  const maxPerCollection = options.maxPerCollection ?? DEFAULT_TRASH_LIMIT_PER_COLLECTION;
+  const maxSubrequests = options.maxSubrequests ?? DEFAULT_TRASH_MAX_SUBREQUESTS;
+
+  let rawSa = env?.FIREBASE_SERVICE_ACCOUNT || options.serviceAccount;
+  if (!rawSa && typeof process !== 'undefined' && process.env) {
+    rawSa = process.env.FIREBASE_SERVICE_ACCOUNT;
+  }
+  if (!rawSa) {
+    throw new Error('FIREBASE_SERVICE_ACCOUNT is required');
+  }
+
+  const sa = typeof rawSa === 'string' ? JSON.parse(rawSa) : rawSa;
+  const projectId = env?.FIREBASE_PROJECT_ID || sa.project_id || 'asafra-church-portal';
+
+  const token = options.mintToken
+    ? await options.mintToken(sa, fetchImpl, nowMs)
+    : await getCachedAccessToken(sa, env, fetchImpl, nowMs);
+
+  const cutoffMs = nowMs - TRASH_RETENTION_DAYS * 86400 * 1000;
+  const cutoffIso = new Date(cutoffMs).toISOString();
+
+  let subrequests = 0;
+  let capped = false;
+  const candidates = [];
+
+  for (const col of TRASH_COLLECTIONS) {
+    if (subrequests >= maxSubrequests) {
+      capped = true;
+      break;
+    }
+    subrequests++;
+    const docs = await queryExpiredSoftDeletes(
+      projectId,
+      token,
+      col,
+      cutoffIso,
+      maxPerCollection,
+      fetchImpl,
+    );
+    for (const doc of docs) {
+      if (!isSoftDeleted(doc.data)) continue;
+      const rawDeletedAt =
+        typeof doc.data.deletedAt === 'string'
+          ? doc.data.deletedAt
+          : doc.data.deletedAt?.timestampValue;
+      const deletedAtMs = typeof rawDeletedAt === 'string' ? Date.parse(rawDeletedAt) : NaN;
+      if (Number.isNaN(deletedAtMs) || deletedAtMs > cutoffMs) continue;
+      candidates.push({ col, doc, deletedAtMs });
+    }
+  }
+
+  // Purge oldest expired items first.
+  candidates.sort((a, b) => a.deletedAtMs - b.deletedAtMs);
+
+  let purgedCount = 0;
+  let mediaDeletedCount = 0;
+  let skippedConflicts = 0;
+  const purgedByCollection = {};
+
+  for (const { col, doc } of candidates) {
+    if (subrequests >= maxSubrequests) {
+      capped = true;
+      break;
+    }
+    const mediaIds = col === 'contact_messages' ? [] : extractInlineMediaIds(doc.data);
+    // Reserve subrequest budget for the parent delete plus all of its inline
+    // media before deleting the parent so the cap never orphans media, while
+    // keeping the parent updateTime precondition first so a conflict skips
+    // both the parent and its media.
+    if (!dryRun && subrequests + 1 + mediaIds.length > maxSubrequests) {
+      capped = true;
+      continue;
+    }
+    if (!dryRun) {
+      subrequests++;
+      // updateTime precondition: if an admin restored or edited the doc after
+      // our query, Firestore rejects the delete and we leave it (and its media)
+      // alone instead of hard-deleting a restored doc.
+      const res = await deleteDocument(
+        projectId,
+        token,
+        `${col}/${doc.id}`,
+        fetchImpl,
+        doc.updateTime || null,
+      );
+      if (res.conflict) {
+        skippedConflicts++;
+        continue;
+      }
+    }
+    purgedCount++;
+    purgedByCollection[col] = (purgedByCollection[col] || 0) + 1;
+
+    for (const mid of mediaIds) {
+      if (!dryRun) {
+        subrequests++;
+        await deleteDocument(projectId, token, `media/${mid}`, fetchImpl).catch(() => {});
+      }
+      mediaDeletedCount++;
+    }
+  }
+
+  return {
+    status: 'ok',
+    cutoffIso,
+    candidatesCount: candidates.length,
+    purgedCount,
+    mediaDeletedCount,
+    skippedConflicts,
+    purgedByCollection,
+    subrequests,
+    capped,
+    dryRun,
   };
 }

@@ -1752,7 +1752,7 @@ void main() {
       });
     });
 
-    testWidgets('_syncUndoBarAfterExpiry preserves newer SnackBar when slow delete completes after undo expiry',
+    testWidgets('_syncUndoBarAfterExpiry preserves newer SnackBar when slow soft-delete completes after undo expiry',
         (tester) async {
       tester.view.physicalSize = const Size(900, 1000);
       tester.view.devicePixelRatio = 1;
@@ -1772,35 +1772,33 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
-      final delHold = repo.holdDelete('saints', 's1');
+      // Hold the soft-delete update write, then let the 10s anchor elapse while held.
+      final updHold = repo.hold('saints', 's1');
       await _confirmDeleteTap(tester, find.byKey(const ValueKey('delete-s1')));
       await tester.pump();
       expect(find.text('تراجع'), findsOneWidget);
 
-      // Let the 10 s undo bar expire while repo.delete is still in flight.
+      // Advance past 10s anchor while soft-delete write is still in flight, then complete it.
       await tester.pump(const Duration(seconds: 10));
+      updHold.complete();
       await tester.pumpAndSettle();
       expect(find.text('تراجع'), findsNothing);
+      expect(repo.deletedIds, isEmpty);
 
-      // Show a fresh informational visibility SnackBar before delHold completes.
+      // Show a fresh informational visibility SnackBar; failed soft-delete surfaces error cleanly.
       await tester.tap(find.byKey(const ValueKey('visibility-s2')));
       await tester.pump();
       expect(find.text('أصبح العنصر مخفيًا'), findsOneWidget);
 
-      delHold.complete();
-      await tester.pumpAndSettle();
-      expect(find.text('أصبح العنصر مخفيًا'), findsOneWidget);
-
-      // Failed commit also syncs the Undo bar state cleanly before surfacing the error SnackBar.
-      final failHold = repo.holdDelete('saints', 's2');
+      final failHold = repo.hold('saints', 's2');
       await _confirmDeleteTap(tester, find.byKey(const ValueKey('delete-s2')));
       await tester.pump();
       expect(find.text('تراجع'), findsOneWidget);
-      await tester.pump(const Duration(seconds: 10));
       failHold.completeError(StateError('delete failed'));
       await tester.pumpAndSettle();
       expect(find.text('تراجع'), findsNothing);
       expect(find.textContaining('delete failed'), findsOneWidget);
+      expect(find.text('مارجرجس'), findsOneWidget);
     });
 
     testWidgets('slow batch renewal aligns with backend deletedAt and deferred visibility error survives Undo refresh',
@@ -1846,10 +1844,13 @@ void main() {
       await tester.pump();
       expect(find.text('تراجع عن الكل'), findsOneWidget);
 
-      // Advance past t=12s -> both s1 and s2 commit together at backend deadline, and deferred error surfaces!
+      // Advance past t=12s -> Undo closes, items remain in 30-day trash (0 hard deletes), and deferred error surfaces!
       await tester.pump(const Duration(seconds: 2));
       await tester.pumpAndSettle();
-      expect(repo.deletedIds, containsAll(['saints/s1', 'saints/s2']));
+      expect(find.text('تراجع عن الكل'), findsNothing);
+      expect(repo.deletedIds, isEmpty);
+      expect(isSoftDeleted(repo.collections['saints']!.firstWhere((d) => d.id == 's1').data), isTrue);
+      expect(isSoftDeleted(repo.collections['saints']!.firstWhere((d) => d.id == 's2').data), isTrue);
       expect(find.textContaining('permission-denied'), findsOneWidget);
     });
 
@@ -1896,15 +1897,18 @@ void main() {
       await tester.pumpAndSettle();
     });
 
-    testWidgets('refreshing Undo bar preserves queued SnackBar and failed batch commit errors', (tester) async {
+    testWidgets('refreshing Undo bar preserves queued SnackBar and failed renewal shrinks cleanly to remaining item', (tester) async {
       tester.view.physicalSize = const Size(900, 1000);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
 
+      // Delete s1 at t=0, then delete s2 at t=5s with s1's renewal held & failing so s1 leaves the
+      // undo window at t=10s (calling _syncAfterExpiry) while s2 stays until t=15s.
       final repo = _ControlledUpdateBackend(initialCollections: {
         'saints': [
           AdminDoc('s1', {'nameAr': 'مارمرقس', 'visible': true, 'order': 10}),
           AdminDoc('s2', {'nameAr': 'مارجرجس', 'visible': true, 'order': 20}),
+          AdminDoc('s3', {'nameAr': 'مارمينا', 'visible': true, 'order': 30}),
         ],
       });
       addTearDown(repo.dispose);
@@ -1915,18 +1919,21 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
-      // Delete s1 at t=0, then delete s2 at t=5s with s1's renewal held & failing so s1 expires at t=10s
-      // (calling _syncUndoBarAfterExpiry -> _presentUndoSnackBar(clearQueue: false)) while s2 stays until t=15s.
       await _confirmDeleteTap(tester, find.byKey(const ValueKey('delete-s1')));
       await tester.pump();
       await tester.pump(const Duration(seconds: 5));
 
       final s1Renew = repo.hold('saints', 's1');
-      final s1DelHold = repo.holdDelete('saints', 's1');
       await _confirmDeleteTap(tester, find.byKey(const ValueKey('delete-s2')));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
       s1Renew.completeError(FirebaseException(plugin: 'cloud_firestore', code: 'unavailable', message: 'Offline'));
+      await tester.pump();
+
+      final visFail = repo.hold('saints', 's3');
+      await tester.tap(find.byKey(const ValueKey('visibility-s3')));
+      await tester.pump();
+      visFail.completeError(FirebaseException(plugin: 'cloud_firestore', code: 'aborted', message: 'Aborted'));
       await tester.pump();
 
       final scaffoldCtx = tester.element(find.byType(FloatingActionButton));
@@ -1935,19 +1942,18 @@ void main() {
       );
       await tester.pump();
 
-      // Advance to t=10s so s1 attempts commit and fails -> _syncUndoBarAfterExpiry refreshes Undo
-      // with clearQueue: false, preserving both Queued external note and s1's deferred commit error.
+      // Advance to t=10s so s1's undo window expires -> _syncAfterExpiry refreshes Undo
+      // for s2 while preserving Queued external note and deferred visibility error.
       await tester.pump(const Duration(seconds: 5));
-      s1DelHold.completeError(FirebaseException(plugin: 'cloud_firestore', code: 'aborted', message: 'Aborted'));
-      await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
       expect(find.text('Queued external note'), findsOneWidget);
 
-      // After Queued external note (2s) and s2 expiry (t=15s), deferred s1 aborted error surfaces too.
+      // After Queued external note (2s) and s2 expiry (t=15s), deferred aborted error surfaces
+      // and both s1 & s2 stay in 30-day trash (0 hard deletes).
       for (var i = 0; i < 12; i++) {
         await tester.pump(const Duration(milliseconds: 500));
       }
-      expect(repo.deletedIds, contains('saints/s2'));
+      expect(repo.deletedIds, isEmpty);
       expect(find.textContaining('aborted'), findsOneWidget);
     });
 
@@ -1998,7 +2004,7 @@ void main() {
       expect(repo.deletedIds, isEmpty);
     });
 
-    testWidgets('CollectionListScreen 10s undo SnackBar, soft-delete immediately, undo restores row, expiry commits, lazy purge on dispose', (tester) async {
+    testWidgets('CollectionListScreen 10s undo SnackBar, soft-delete immediately, undo restores row, expiry stays in 30d trash, lazy purge after 30d', (tester) async {
       tester.view.physicalSize = const Size(800, 1000);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
@@ -2018,7 +2024,7 @@ void main() {
 
       expect(find.text('مارمرقس'), findsOneWidget);
 
-      // Delete s1: immediately marked with deletedAt, hidden from UI
+      // Delete s1: immediately marked with deletedAt, hidden from main list
       await _confirmDeleteTap(tester, find.byIcon(Icons.delete_outline).first);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
@@ -2027,7 +2033,7 @@ void main() {
       expect(find.text('مارمرقس'), findsNothing);
       expect(repo.deletedIds, isEmpty);
       expect(isSoftDeleted(repo.collections['saints']!.firstWhere((d) => d.id == 's1').data), isTrue);
-      expect(find.text('تم مسح «مارمرقس»'), findsOneWidget);
+      expect(find.text('تم نقل «مارمرقس» إلى المحذوفات مؤخرًا (يُحذف نهائيًا بعد ٣٠ يومًا)'), findsOneWidget);
       expect(find.byType(SnackBarAction), findsOneWidget);
 
       // Tap Undo -> restores row and clears deletedAt
@@ -2037,18 +2043,19 @@ void main() {
       expect(isSoftDeleted(repo.collections['saints']!.firstWhere((d) => d.id == 's1').data), isFalse);
       expect(repo.deletedIds, isEmpty);
 
-      // Delete s1 again and wait 10s -> commits hard delete
+      // Delete s1 again and wait 10s -> does NOT hard-delete; moves to 30-day Recently Deleted trash
       await _confirmDeleteTap(tester, find.byIcon(Icons.delete_outline).first);
       await tester.pump();
       expect(find.text('مارمرقس'), findsNothing);
       await tester.pump(const Duration(seconds: 10));
       await tester.pumpAndSettle();
-      expect(repo.deletedIds, contains('saints/s1'));
+      expect(repo.deletedIds, isEmpty);
+      expect(isSoftDeleted(repo.collections['saints']!.firstWhere((d) => d.id == 's1').data), isTrue);
 
-      // Delete s2 and unmount/dispose -> cancels local timers, doc remains soft-deleted, lazy purge purges it
+      // Delete s2 and unmount/dispose -> cancels local timers, doc remains soft-deleted
       await _confirmDeleteTap(tester, find.byIcon(Icons.delete_outline).first);
       await tester.pump();
-      expect(repo.deletedIds.contains('saints/s2'), isFalse);
+      expect(repo.deletedIds, isEmpty);
       expect(isSoftDeleted(repo.collections['saints']!.firstWhere((d) => d.id == 's2').data), isTrue);
 
       // Unmount CollectionListScreen
@@ -2057,17 +2064,25 @@ void main() {
         locale: const Locale('ar'),
       ));
       await tester.pumpAndSettle();
-      // Dispose cancels without running fire-and-forget delete
-      expect(repo.deletedIds.contains('saints/s2'), isFalse);
+      expect(repo.deletedIds, isEmpty);
 
-      // Lazy purge on expired soft delete purges it deterministically
+      // Lazy purge at 15 seconds (or 29 days) does NOT purge yet
       await purgeExpiredSoftDeletes(
         repo,
         def,
         repo.collections['saints']!,
-        clock: () => DateTime.now().toUtc().add(const Duration(seconds: 15)),
+        clock: () => DateTime.now().toUtc().add(const Duration(days: 29)),
       );
-      expect(repo.deletedIds, contains('saints/s2'));
+      expect(repo.deletedIds, isEmpty);
+
+      // Lazy purge after 30 days purges expired soft-deleted docs deterministically
+      await purgeExpiredSoftDeletes(
+        repo,
+        def,
+        repo.collections['saints']!,
+        clock: () => DateTime.now().toUtc().add(const Duration(days: 30, seconds: 1)),
+      );
+      expect(repo.deletedIds, containsAll(['saints/s1', 'saints/s2']));
     });
 
     testWidgets('CollectionListScreen pending-delete item slug remains in takenSlugs for new docs', (tester) async {
@@ -2112,7 +2127,7 @@ void main() {
       expect(find.text('هذا الرابط مستخدم بالفعل'), findsOneWidget);
     });
 
-    testWidgets('PendingDelete in CollectionListScreen captures original repo and def on commit', (tester) async {
+    testWidgets('SoftDeleteUndo in CollectionListScreen captures original repo and def and keeps item in trash after 10s', (tester) async {
       tester.view.physicalSize = const Size(800, 1000);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
@@ -2136,30 +2151,31 @@ void main() {
       await _confirmDeleteTap(tester, find.byIcon(Icons.delete_outline).first);
       await tester.pump();
 
-      // Swap widget to repo2 / defPriests before commit
+      // Swap widget to repo2 / defPriests before 10s expires
       await tester.pumpWidget(_app(
         CollectionListScreen(repo: repo2, def: defPriests),
         locale: const Locale('ar'),
       ));
       await tester.pumpAndSettle();
 
-      // Wait 10s for scheduled commit on original repo1 and defSaints
       await tester.pump(const Duration(seconds: 10));
       await tester.pumpAndSettle();
 
-      // s1 commit should have deleted from original repo1 and defSaints
-      expect(repo1.deletedIds, contains('saints/s1'));
+      // s1 was soft-deleted on original repo1/saints and never hard-deleted or touched on repo2
+      expect(repo1.updates.any((u) => u.collection == 'saints' && u.id == 's1' && u.data['deletedAt'] != null), isTrue);
+      expect(repo2.updates, isEmpty);
+      expect(repo1.deletedIds, isEmpty);
       expect(repo2.deletedIds, isEmpty);
     });
 
-    test('purgeExpiredSoftDeletes purges only expired docs, respects isLocalPending and purging set', () async {
+    test('purgeExpiredSoftDeletes purges only >30d expired docs, respects isLocalPending and purging set', () async {
       final now = DateTime.utc(2026, 11, 14, 12, 0, 0);
       final repo = _TestAdminBackend(initialCollections: {
         'saints': [
-          AdminDoc('fresh', {'nameAr': 'مارمرقس', 'deletedAt': now.subtract(const Duration(seconds: 4))}),
-          AdminDoc('expired', {'nameAr': 'مارجرجس', 'deletedAt': now.subtract(const Duration(seconds: 12))}),
-          AdminDoc('pending', {'nameAr': 'الأنبا أنطونيوس', 'deletedAt': now.subtract(const Duration(seconds: 15))}),
-          AdminDoc('in_flight', {'nameAr': 'الأنبا بولا', 'deletedAt': now.subtract(const Duration(seconds: 20))}),
+          AdminDoc('fresh', {'nameAr': 'مارمرقس', 'deletedAt': now.subtract(const Duration(days: 29))}),
+          AdminDoc('expired', {'nameAr': 'مارجرجس', 'deletedAt': now.subtract(const Duration(days: 30, seconds: 1))}),
+          AdminDoc('pending', {'nameAr': 'الأنبا أنطونيوس', 'deletedAt': now.subtract(const Duration(days: 31))}),
+          AdminDoc('in_flight', {'nameAr': 'الأنبا بولا', 'deletedAt': now.subtract(const Duration(days: 32))}),
         ],
       });
       final def = collectionById('saints')!;
@@ -2219,7 +2235,7 @@ void main() {
       addTearDown(tester.view.reset);
 
       // Part 1: Held prior renewal never blocks B's immediate Undo bar, protects s1 past t=10s
-      // while held, and commits s1 if renewal fails after original deadline while updating Undo bar.
+      // while held, and shrinks Undo bar when renewal fails after original deadline.
       final repo = _ControlledUpdateBackend(initialCollections: {
         'saints': [
           AdminDoc('s1', {'nameAr': 'مارجرجس', 'visible': true, 'order': 10}),
@@ -2257,38 +2273,37 @@ void main() {
       expect(find.text('تراجع عن الكل'), findsOneWidget);
 
       await tester.pump(const Duration(seconds: 3)); // t = 11 s > original 10 s window, refresh still held!
-      expect(repo.deletedIds.contains('saints/s1'), isFalse);
+      expect(find.text('تراجع عن الكل'), findsOneWidget);
 
-      // Failing after original expiry commits s1 cleanly and updates the SnackBar from "undoAll" to "undo".
+      // Failing after original expiry ends s1's undo window cleanly and updates the SnackBar from "undoAll" to "undo".
       refreshHold.completeError(FirebaseException(plugin: 'cloud_firestore', code: 'unavailable', message: 'Offline'));
       await tester.pumpAndSettle();
 
-      expect(repo.deletedIds, contains('saints/s1'));
+      expect(repo.deletedIds, isEmpty);
       expect(find.text('تراجع عن الكل'), findsNothing);
       expect(find.text('تراجع'), findsOneWidget);
 
       // Part 2: Failing renewal BEFORE original expiry (s2 at t=0, s3 at t=2s) keeps s2
-      // recoverable until t=10s (no premature commit at t=2s), shows "تراجع عن الكل" while both
-      // remain recoverable, and shrinks back to single-item "تراجع" once s2 expires at t=10s.
+      // recoverable until t=10s, shows "تراجع عن الكل" while both remain recoverable,
+      // and shrinks back to single-item "تراجع" once s2's 10s window expires at t=10s.
       await tester.pump(const Duration(seconds: 2));
       final s2Fail = repo.hold('saints', 's2');
       await _confirmDeleteTap(tester, find.byKey(const ValueKey('delete-s3')));
       await tester.pump();
       s2Fail.completeError(FirebaseException(plugin: 'cloud_firestore', code: 'unavailable', message: 'Offline'));
       await tester.pumpAndSettle();
-      expect(repo.deletedIds.contains('saints/s2'), isFalse);
       expect(find.text('تراجع عن الكل'), findsOneWidget);
 
-      // +8.5 s from s3 delete -> s2 expires (> 10 s), commits, and SnackBar shrinks to single "تراجع" for s3.
+      // +8.5 s from s3 delete -> s2 expires (> 10 s), and SnackBar shrinks to single "تراجع" for s3.
       await tester.pump(const Duration(seconds: 8, milliseconds: 500));
       await tester.pump(const Duration(milliseconds: 300));
-      expect(repo.deletedIds, contains('saints/s2'));
-      expect(repo.deletedIds.contains('saints/s3'), isFalse);
       expect(find.text('تراجع عن الكل'), findsNothing);
       expect(find.text('تراجع'), findsOneWidget);
 
       await tester.pump(const Duration(seconds: 2));
-      expect(repo.deletedIds, contains('saints/s3'));
+      await tester.pumpAndSettle();
+      expect(find.text('تراجع'), findsNothing);
+      expect(repo.deletedIds, isEmpty);
     });
 
     test('overlapping holds keep newest extending anchor across out-of-order releases and undo cancels extendingHold timer', () {
@@ -2364,7 +2379,7 @@ void main() {
       await _confirmDeleteTap(tester, find.byKey(const ValueKey('delete-l3')));
       await tester.pump(const Duration(milliseconds: 400));
       expect(find.text('عشية'), findsNothing);
-      expect(find.textContaining('تم مسح 3 عناصر'), findsOneWidget);
+      expect(find.textContaining('تم نقل 3 عناصر إلى المحذوفات مؤخرًا'), findsOneWidget);
       expect(find.text('تراجع عن الكل'), findsOneWidget);
 
       // Tap "تراجع عن الكل" while l3's initial write & l1's renewal are still in flight!
@@ -2515,7 +2530,7 @@ void main() {
       }
     });
 
-    testWidgets('soft-delete writes deletedAt immediately with 0 repo.delete on 2s dispose/refresh; lazy purge runs only after 10s', (tester) async {
+    testWidgets('soft-delete writes deletedAt immediately with 0 repo.delete on 2s dispose/refresh; lazy purge runs only after 30 days', (tester) async {
       tester.view.physicalSize = const Size(900, 900);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
@@ -2546,7 +2561,7 @@ void main() {
       // dispose() cancels local timers without flushing repo.delete.
       expect(repo.deletedIds, isEmpty);
 
-      // Remount at t = 2s: item remains hidden (soft-deleted) and still NOT hard-deleted.
+      // Remount at t = 2s: item remains hidden from main list and still NOT hard-deleted.
       await tester.pumpWidget(_app(
         CollectionListScreen(repo: repo, def: def),
         locale: const Locale('ar'),
@@ -2556,12 +2571,21 @@ void main() {
       expect(find.byType(SnackBar), findsNothing);
       expect(repo.deletedIds, isEmpty);
 
-      // Only once >=10s have elapsed since deletedAt does lazy purge hard-delete the doc.
+      // Before 30 days (even 29 days), lazy purge does NOT hard-delete the doc.
       await purgeExpiredSoftDeletes(
         repo,
         def,
         repo.collections['liturgies']!,
-        clock: () => DateTime.now().toUtc().add(const Duration(seconds: 12)),
+        clock: () => DateTime.now().toUtc().add(const Duration(days: 29)),
+      );
+      expect(repo.deletedIds, isEmpty);
+
+      // Once >= 30 days have elapsed since deletedAt, lazy purge hard-deletes the doc.
+      await purgeExpiredSoftDeletes(
+        repo,
+        def,
+        repo.collections['liturgies']!,
+        clock: () => DateTime.now().toUtc().add(const Duration(days: 30, seconds: 1)),
       );
       expect(repo.deletedIds, ['liturgies/l1']);
     });
@@ -2598,10 +2622,10 @@ void main() {
       await tester.tap(find.widgetWithText(SnackBarAction, 'تراجع'));
       await tester.pump();
 
-      // Simulate a rebuild receiving an expired deletedAt snapshot (>10s old) while
+      // Simulate a rebuild receiving an expired deletedAt snapshot (>30d old) while
       // _undoAllPending is still awaiting the in-flight write / restore.
       repo.collections['liturgies']!.first.data['deletedAt'] =
-          DateTime.now().toUtc().subtract(const Duration(seconds: 20));
+          DateTime.now().toUtc().subtract(const Duration(days: 31));
       repo.emitSnapshot('liturgies');
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
@@ -2615,7 +2639,7 @@ void main() {
       holdSoft.complete();
       await tester.pump();
       repo.collections['liturgies']!.first.data['deletedAt'] =
-          DateTime.now().toUtc().subtract(const Duration(seconds: 25));
+          DateTime.now().toUtc().subtract(const Duration(days: 32));
       repo.emitSnapshot('liturgies');
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
@@ -2932,14 +2956,12 @@ void main() {
       expect(find.text('مارجرجس'), findsOneWidget);
       expect(repo.deletedIds, isEmpty);
 
-      // Failed hard-delete restores row visibility cleanly
-      repo.failDelete = true;
+      // Failed soft-delete write restores row visibility cleanly
+      repo.failUpdate = true;
       await _confirmDeleteTap(tester, find.byIcon(Icons.delete_outline).first);
-      await tester.pump();
-      expect(find.text('مارمرقس'), findsNothing);
-      await tester.pump(const Duration(seconds: 10));
       await tester.pumpAndSettle();
       expect(find.text('مارمرقس'), findsOneWidget);
+      expect(repo.deletedIds, isEmpty);
     });
   });
 
@@ -7427,7 +7449,7 @@ void main() {
         expect(find.text('Test Sender'), findsOneWidget);
       });
 
-      testWidgets('MessagesScreen commits hard delete after 10s grace window', (tester) async {
+      testWidgets('MessagesScreen keeps soft-deleted message in Recently Deleted after 10s until permanent delete', (tester) async {
         final doc = AdminDoc('msg-2', {
           'name': 'Expiring Sender',
           'message': 'Expiring message content',
@@ -7446,10 +7468,20 @@ void main() {
         await tester.tap(find.byKey(const ValueKey('confirm-ok')));
         await tester.pumpAndSettle();
 
-        // Advance past 10-second timer
+        // Advance past 10-second Undo bar timer: stays in 30-day trash (no hard delete)
         await tester.pump(const Duration(seconds: 11));
         await tester.pumpAndSettle();
+        expect(repo.deletedIds, isEmpty);
 
+        // Switch to Recently Deleted filter -> restore / permanent delete available
+        await tester.tap(find.byKey(const ValueKey('filter-deleted')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('trash-msg-msg-2')), findsOneWidget);
+
+        await tester.tap(find.byKey(const ValueKey('permDelete-msg-msg-2')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+        await tester.pumpAndSettle();
         expect(repo.deletedIds, contains('contact_messages/msg-2'));
       });
 
@@ -7484,7 +7516,12 @@ void main() {
           await tester.pump(const Duration(milliseconds: 500));
 
           expect(find.text('Sender One'), findsNothing);
-          expect(find.text(isAr ? 'تم مسح «Sender One»' : 'Deleted "Sender One"'), findsOneWidget);
+          expect(
+            find.text(isAr
+                ? 'تم نقل «Sender One» إلى المحذوفات مؤخرًا (يُحذف نهائيًا بعد ٣٠ يومًا)'
+                : 'Moved "Sender One" to Recently Deleted (permanently deleted after 30 days)'),
+            findsOneWidget,
+          );
           expect(find.text(isAr ? 'تراجع' : 'Undo'), findsOneWidget);
 
           // Confirm & soft-delete second message rapidly within 10s window
@@ -7496,7 +7533,9 @@ void main() {
 
           expect(find.text('Sender Two'), findsNothing);
           expect(
-            find.text(isAr ? 'تم مسح 2 عناصر (آخرهم «Sender Two»)' : 'Deleted 2 items (latest: "Sender Two")'),
+            find.text(isAr
+                ? 'تم نقل 2 عناصر إلى المحذوفات مؤخرًا (آخرهم «Sender Two»)'
+                : 'Moved 2 items to Recently Deleted (latest: "Sender Two")'),
             findsOneWidget,
           );
           expect(find.text(isAr ? 'تراجع عن الكل' : 'Undo all'), findsOneWidget);
@@ -7539,9 +7578,9 @@ void main() {
             }),
             AdminDoc('msg-expired', {
               'name': 'Expired Sender',
-              'message': 'Already expired soft delete',
+              'message': 'Already expired soft delete (>30d)',
               'createdAt': DateTime.utc(2026, 11, 15, 13),
-              'deletedAt': DateTime.utc(2026, 11, 15, 13),
+              'deletedAt': DateTime.now().toUtc().subtract(const Duration(days: 31)),
               'status': 'new',
               'image': {'source': 'inline', 'mediaId': 'm2'},
             }),
@@ -7561,7 +7600,7 @@ void main() {
         ));
         await tester.pumpAndSettle();
 
-        // Lazy purge ran on msg-expired without deleting media (removeMedia: false)
+        // Lazy purge ran on >30d msg-expired without deleting media (removeMedia: false)
         expect(repo.deletedIds, contains('contact_messages/msg-expired'));
         expect(mediaRepo.deleted, isEmpty);
 
@@ -7598,12 +7637,12 @@ void main() {
         expect(find.text('تراجع'), findsNothing);
         expect(find.text('Unrelated Note'), findsOneWidget);
 
-        // Verify commit path with removeMedia: false directly via fresh MessagesScreen
+        // Verify permanent delete with removeMedia: false directly via fresh MessagesScreen
         final repoCommit = _MediaTestAdminBackend(mediaRepo, initialCollections: {
           'contact_messages': [
             AdminDoc('msg-media', {
               'name': 'Commit Sender',
-              'message': 'Check removeMedia false on commit',
+              'message': 'Check removeMedia false on permanent delete',
               'createdAt': DateTime.utc(2026, 11, 15, 15),
               'status': 'new',
               'image': {'source': 'inline', 'mediaId': 'm3'},
@@ -7616,6 +7655,14 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(find.byKey(const ValueKey('confirm-ok')));
         await tester.pump(const Duration(seconds: 11));
+        await tester.pumpAndSettle();
+        expect(repoCommit.deletedIds, isEmpty);
+
+        await tester.tap(find.byKey(const ValueKey('filter-deleted')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('permDelete-msg-msg-media')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('confirm-ok')));
         await tester.pumpAndSettle();
         expect(repoCommit.deletedIds, contains('contact_messages/msg-media'));
         expect(mediaRepo.deleted, isEmpty);
@@ -7637,7 +7684,7 @@ void main() {
               'name': 'Expired A',
               'message': 'Old tombstone',
               'createdAt': DateTime.utc(2026, 11, 15, 10),
-              'deletedAt': DateTime.now().toUtc().subtract(const Duration(seconds: 30)),
+              'deletedAt': DateTime.now().toUtc().subtract(const Duration(days: 31)),
               'status': 'new',
             }),
             AdminDoc('msg-b', {
@@ -7689,13 +7736,12 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('تراجع'), findsOneWidget);
 
-        // Snapshot has expired msg-a AND stale expired tombstone for msg-b (as if B's
-        // original 10s deadline elapsed while A's purge was awaiting).
+        // Snapshot has expired msg-a AND stale expired tombstone for msg-b (>30d old).
         final staleSnapshot = [
           AdminDoc('msg-a', Map<String, dynamic>.from(repo.collections['contact_messages']!.first.data)),
           AdminDoc('msg-b', {
             ...Map<String, dynamic>.from(docB.data),
-            'deletedAt': DateTime.now().toUtc().subtract(const Duration(seconds: 15)),
+            'deletedAt': DateTime.now().toUtc().subtract(const Duration(days: 31)),
           }),
         ];
         final holdDeleteA = repo.holdDelete('contact_messages', 'msg-a');
@@ -7731,7 +7777,7 @@ void main() {
               'name': 'Expired A',
               'message': 'Old tombstone',
               'createdAt': DateTime.utc(2026, 11, 15, 10),
-              'deletedAt': DateTime.now().toUtc().subtract(const Duration(seconds: 30)),
+              'deletedAt': DateTime.now().toUtc().subtract(const Duration(days: 31)),
               'status': 'new',
             }),
             AdminDoc('msg-b', {
@@ -7770,7 +7816,7 @@ void main() {
           AdminDoc('msg-a', Map<String, dynamic>.from(repo.collections['contact_messages']!.first.data)),
           AdminDoc('msg-b', {
             ...Map<String, dynamic>.from(docB.data),
-            'deletedAt': DateTime.now().toUtc().subtract(const Duration(seconds: 15)),
+            'deletedAt': DateTime.now().toUtc().subtract(const Duration(days: 31)),
           }),
         ];
         final holdDeleteA = repo.holdDelete('contact_messages', 'msg-a');
@@ -8653,6 +8699,339 @@ void main() {
       expect(batch.updates.containsKey(('liturgies', 'l4')), isFalse);
     });
   });
+
+  group('#146 Recently Deleted trash & purge', () {
+    test('resolveRestoreSlug detects collisions and proposes unique valid slugs', () {
+      final ok = resolveRestoreSlug({'slug': 'donate', 'titleAr': 'التبرعات'}, takenSlugs: {'about'});
+      expect(ok.collided, isFalse);
+      expect(ok.proposedSlug, 'donate');
+
+      final col = resolveRestoreSlug({'slug': 'donate', 'titleAr': 'التبرعات'}, takenSlugs: {'donate', 'donate-2'});
+      expect(col.collided, isTrue);
+      expect(col.originalSlug, 'donate');
+      expect(col.proposedSlug, 'donate-3');
+
+      final invalid = resolveRestoreSlug({'slug': 'INVALID!', 'titleAr': 'خدمة الشباب'}, takenSlugs: const {});
+      expect(invalid.collided, isTrue);
+      expect(isValidSlug(invalid.proposedSlug), isTrue);
+    });
+
+    testWidgets('CollectionListScreen trash filter restores pages (with slug collision check) and permanently deletes with media cleanup',
+        (tester) async {
+      final mediaRepo = _TestMediaRepo();
+      final repo = _MediaTestAdminBackend(mediaRepo, initialCollections: {
+        'pages': [
+          AdminDoc('p-live', {'titleAr': 'تبرعات حية', 'slug': 'donate', 'visible': true}),
+          AdminDoc('p-colliding', {
+            'titleAr': 'تبرعات قديمة',
+            'slug': 'donate',
+            'visible': true,
+            'deletedAt': DateTime.now().toUtc().subtract(const Duration(days: 10)),
+            'image': {'source': 'inline', 'mediaId': 'm-keep'},
+          }),
+          AdminDoc('p-clean', {
+            'titleAr': 'صفحة نظيفة',
+            'slug': 'clean-page',
+            'visible': true,
+            'deletedAt': DateTime.now().toUtc().subtract(const Duration(days: 5)),
+            'image': {'source': 'inline', 'mediaId': 'm-del'},
+          }),
+        ],
+      });
+
+      for (final (locale, width) in [
+        (const Locale('ar'), 320.0),
+        (const Locale('en'), 400.0),
+        (const Locale('ar'), 1400.0),
+      ]) {
+        tester.view.physicalSize = Size(width, 900);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        await tester.pumpWidget(_app(
+          CollectionListScreen(repo: repo, def: collectionById('pages')!),
+          locale: locale,
+        ));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull, reason: 'list width=$width lang=${locale.languageCode}');
+      }
+
+      // Switch to Recently Deleted filter in Arabic
+      await tester.tap(find.byKey(const ValueKey('filter-deleted')));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.byKey(const ValueKey('trash-pages-p-colliding')), findsOneWidget);
+      expect(find.byKey(const ValueKey('trash-pages-p-clean')), findsOneWidget);
+      expect(find.textContaining('متبقي'), findsAtLeastNWidgets(2));
+
+      // Restore p-colliding -> collision dialog proposes 'donate-2', confirm restores with new slug
+      await tester.tap(find.byKey(const ValueKey('restore-pages-p-colliding')));
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsOneWidget);
+      expect(find.textContaining('donate-2'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+      await tester.pumpAndSettle();
+      final restoredDoc = repo.collections['pages']!.firstWhere((d) => d.id == 'p-colliding');
+      expect(isSoftDeleted(restoredDoc.data), isFalse);
+      expect(restoredDoc.data['slug'], 'donate-2');
+      expect(mediaRepo.deleted, isEmpty);
+
+      // Permanently delete p-clean -> named confirmation -> hard deletes doc & inline media
+      await tester.tap(find.byKey(const ValueKey('permDelete-pages-p-clean')));
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+      await tester.pumpAndSettle();
+      expect(repo.deletedIds, ['pages/p-clean']);
+      expect(mediaRepo.deleted, ['m-del']);
+    });
+
+    testWidgets('categories screen Recently Deleted shows both trashed categories and trashed entries with Restore',
+        (tester) async {
+      tester.view.physicalSize = const Size(400, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final repo = _TestAdminBackend(initialCollections: {
+        'categories': [
+          AdminDoc('c-live', {'nameAr': 'الرحلات', 'slug': 'trips', 'visible': true, 'order': 10}),
+          AdminDoc('c-del', {
+            'nameAr': 'قسم محذوف',
+            'slug': 'trips',
+            'visible': false,
+            'deletedAt': DateTime.now().toUtc().subtract(const Duration(days: 3)),
+          }),
+        ],
+        'entries': [
+          AdminDoc('e-del', {
+            'categoryId': 'c-live',
+            'titleAr': 'عنصر محذوف',
+            'visible': true,
+            'deletedAt': DateTime.now().toUtc().subtract(const Duration(days: 2)),
+          }),
+          AdminDoc('e-hidden', {
+            'categoryId': 'c-del',
+            'titleAr': 'عنصر مخفي مسبقًا',
+            'visible': false,
+          }),
+        ],
+        'pages': [],
+      });
+
+      await tester.pumpWidget(_app(
+        CollectionListScreen(repo: repo, def: collectionById('categories')!),
+        locale: const Locale('ar'),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('filter-deleted')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('trash-categories-c-del')), findsOneWidget);
+      expect(find.byKey(const ValueKey('trash-entries-e-del')), findsOneWidget);
+
+      // Restore trashed entry directly (no slug collision)
+      await tester.tap(find.byKey(const ValueKey('restore-entries-e-del')));
+      await tester.pumpAndSettle();
+      expect(isSoftDeleted(repo.collections['entries']!.firstWhere((d) => d.id == 'e-del').data), isFalse);
+
+      // Restore trashed category -> slug 'trips' collides with c-live -> proposes 'trips-2'
+      await tester.tap(find.byKey(const ValueKey('restore-categories-c-del')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('trips-2'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+      await tester.pumpAndSettle();
+      final restoredCat = repo.collections['categories']!.firstWhere((d) => d.id == 'c-del');
+      expect(isSoftDeleted(restoredCat.data), isFalse);
+      expect(restoredCat.data['slug'], 'trips-2');
+      expect(restoredCat.data['visible'], isTrue);
+      // Pre-hidden entry in c-del stays hidden (not blindly published).
+      final hiddenEntry = repo.collections['entries']!.firstWhere((d) => d.id == 'e-hidden');
+      expect(hiddenEntry.data['visible'], isFalse);
+    });
+
+    test('SoftDeleteUndo restoreFromTrash and permanentDeleteFromTrash rethrow without unhandled zone errors',
+        () async {
+      final zoneErrors = <Object>[];
+      await runZonedGuarded(() async {
+        final repo = _TestAdminBackend()..failUpdate = true..failDelete = true;
+        final undo = SoftDeleteUndo(isMounted: () => true, onChanged: () {});
+        addTearDown(undo.dispose);
+
+        await expectLater(
+          undo.restoreFromTrash(repo: repo, collection: 'pages', id: 'p1'),
+          throwsStateError,
+        );
+        await expectLater(
+          undo.permanentDeleteFromTrash(repo: repo, collection: 'pages', id: 'p2', docData: const {}),
+          throwsStateError,
+        );
+        await Future<void>.delayed(Duration.zero);
+      }, (e, _) => zoneErrors.add(e));
+
+      expect(zoneErrors, isEmpty);
+    });
+
+    testWidgets('_restoreFromTrash re-checks proposed slug after confirmation and re-prompts if claimed',
+        (tester) async {
+      tester.view.physicalSize = const Size(600, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final pagesCtrl = StreamController<List<AdminDoc>>.broadcast();
+      addTearDown(pagesCtrl.close);
+      final repo = _ReactiveAdminBackend(
+        controller: pagesCtrl,
+        initialCollections: {
+          'pages': [
+            AdminDoc('p-live', {'titleAr': 'تبرعات', 'slug': 'donate', 'visible': true, 'order': 10}),
+            AdminDoc('p-del', {
+              'titleAr': 'تبرعات قديمة',
+              'slug': 'donate',
+              'visible': false,
+              'deletedAt': DateTime.now().toUtc().subtract(const Duration(days: 3)),
+            }),
+          ],
+        },
+      );
+
+      await tester.pumpWidget(_app(
+        CollectionListScreen(repo: repo, def: collectionById('pages')!),
+        locale: const Locale('en'),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('filter-deleted')));
+      await tester.pumpAndSettle();
+
+      // Open restore dialog -> proposes 'donate-2'
+      await tester.tap(find.byKey(const ValueKey('restore-pages-p-del')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('donate-2'), findsOneWidget);
+
+      // Another admin claims 'donate-2' while the dialog is waiting.
+      repo.collections['pages']!.add(
+        AdminDoc('p-new', {'titleAr': 'تبرعات ٢', 'slug': 'donate-2', 'visible': true, 'order': 20}),
+      );
+      pagesCtrl.add([
+        for (final d in repo.collections['pages']!) AdminDoc(d.id, Map<String, dynamic>.from(d.data)),
+      ]);
+      await tester.pumpAndSettle();
+
+      // Confirming the stale 'donate-2' dialog must NOT write 'donate-2'; it re-prompts with 'donate-3'.
+      await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('donate-3'), findsOneWidget);
+      expect(
+        isSoftDeleted(repo.collections['pages']!.firstWhere((d) => d.id == 'p-del').data),
+        isTrue,
+      );
+
+      // Confirm 'donate-3' -> writes 'donate-3' and preserves visible: false on regular pages.
+      await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+      await tester.pumpAndSettle();
+      final restored = repo.collections['pages']!.firstWhere((d) => d.id == 'p-del');
+      expect(isSoftDeleted(restored.data), isFalse);
+      expect(restored.data['slug'], 'donate-3');
+      expect(restored.data['visible'], isFalse);
+    });
+
+    testWidgets('MessagesScreen Recently Deleted filter restores and permanently deletes across 320/400/1400 px RTL & LTR',
+        (tester) async {
+      final repo = _TestAdminBackend(initialCollections: {
+        'contact_messages': [
+          AdminDoc('m-live', {
+            'name': 'Live Sender',
+            'message': 'Live msg',
+            'status': 'new',
+            'createdAt': DateTime.utc(2026, 11, 20),
+          }),
+          AdminDoc('m-trashed-1', {
+            'name': 'Trashed One',
+            'message': 'Restore me',
+            'status': 'new',
+            'createdAt': DateTime.utc(2026, 11, 18),
+            'deletedAt': DateTime.now().toUtc().subtract(const Duration(days: 4)),
+          }),
+          AdminDoc('m-trashed-2', {
+            'name': 'Trashed Two',
+            'message': 'Purge me',
+            'status': 'handled',
+            'createdAt': DateTime.utc(2026, 11, 17),
+            'deletedAt': DateTime.now().toUtc().subtract(const Duration(days: 10)),
+          }),
+        ],
+      });
+
+      for (final (locale, width) in [
+        (const Locale('ar'), 320.0),
+        (const Locale('en'), 400.0),
+        (const Locale('ar'), 1400.0),
+      ]) {
+        tester.view.physicalSize = Size(width, 900);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        await tester.pumpWidget(_app(MessagesScreen(repo: repo), locale: locale));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('filter-deleted')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('trash-msg-m-trashed-1')), findsOneWidget);
+        expect(tester.takeException(), isNull, reason: 'messages trash width=$width lang=${locale.languageCode}');
+      }
+
+      // Restore m-trashed-1
+      await tester.tap(find.byKey(const ValueKey('restore-msg-m-trashed-1')));
+      await tester.pumpAndSettle();
+      expect(isSoftDeleted(repo.collections['contact_messages']!.firstWhere((d) => d.id == 'm-trashed-1').data), isFalse);
+
+      // Permanently delete m-trashed-2
+      await tester.tap(find.byKey(const ValueKey('permDelete-msg-m-trashed-2')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+      await tester.pumpAndSettle();
+      expect(repo.deletedIds, ['contact_messages/m-trashed-2']);
+    });
+
+    testWidgets('AdminDashboard.initState does not subscribe to all 12 adminCollections on load', (tester) async {
+      tester.view.physicalSize = const Size(1280, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final watched = <String>[];
+      final repo = _SilentOverviewBackend(
+        initialCollections: {
+          'saints': [AdminDoc('s1', {'nameAr': 'مارمرقس', 'order': 10})],
+        },
+        onWatchCollection: (col) {
+          watched.add(col);
+          return null;
+        },
+      );
+
+      await tester.pumpWidget(ProviderScope(
+        child: _app(
+          AdminDashboard(
+            repo: repo,
+            uid: 'u1',
+            email: 'admin@church.org',
+            role: AdminRoles.editor,
+            onSignOut: () {},
+            initial: 'saints',
+          ),
+          locale: const Locale('ar'),
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      // Opening 'saints' watches 'saints' (and contact_messages via MessagesFeed), NOT alerts/seasons/liturgies/etc.
+      expect(watched, contains('saints'));
+      expect(watched, isNot(contains('alerts')));
+      expect(watched, isNot(contains('seasons')));
+      expect(watched, isNot(contains('liturgies')));
+      expect(watched, isNot(contains('meetings')));
+      expect(watched, isNot(contains('pages')));
+    });
+  });
 }
 
 class _MediaTestAdminBackend extends _TestAdminBackend {
@@ -8693,6 +9072,7 @@ class _TestAdminBackend extends AdminBackend {
   final List<({Map<(String, String), Map<String, dynamic>> updates, List<(String, String)> deletes})> batchCalls = [];
   final List<({String uid, String email, String role})> setAdminCalls = [];
   bool failDelete = false;
+  bool failUpdate = false;
 
   _TestAdminBackend({
     Map<String, List<AdminDoc>>? initialCollections,
@@ -8740,6 +9120,7 @@ class _TestAdminBackend extends AdminBackend {
 
   @override
   Future<void> update(String collection, String id, Map<String, dynamic> data) async {
+    if (failUpdate) throw StateError('update blocked');
     updates.add((collection: collection, id: id, data: Map<String, dynamic>.from(data)));
     final list = collections[collection];
     if (list != null) {

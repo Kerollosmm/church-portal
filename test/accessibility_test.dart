@@ -1067,7 +1067,8 @@ void main() {
       expect(repo.reorderedBase, 1000);
     });
 
-    testWidgets('deleting an item also deletes its inline cover and gallery media', (tester) async {
+    testWidgets('deleting an item keeps inline media in trash until permanent delete cleans up cover and gallery media',
+        (tester) async {
       tester.view.physicalSize = const Size(1200, 2000);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
@@ -1092,7 +1093,20 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('St A'), findsNothing);
       expect(repo.deletedIds, isEmpty);
+      expect(media.deleted, isEmpty);
+
+      // Even after 10 s, neither doc nor inline media is hard-deleted yet.
       await tester.pump(const Duration(seconds: 10));
+      await tester.pumpAndSettle();
+      expect(repo.deletedIds, isEmpty);
+      expect(media.deleted, isEmpty);
+
+      // Open Recently Deleted and permanently delete -> deletes doc and all inline media.
+      await tester.tap(find.byKey(const ValueKey('filter-deleted')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('permDelete-saints-s')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('confirm-ok')));
       await tester.pumpAndSettle();
       expect(repo.deletedIds, ['saints/s']);
       expect(media.deleted..sort(), ['cover1', 'g1', 'g2']);

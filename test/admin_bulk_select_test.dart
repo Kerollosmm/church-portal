@@ -316,7 +316,7 @@ void main() {
       expect(repo.batchCalls.length, 1);
     });
 
-    testWidgets('bulk Delete confirms, soft-deletes in one batch, offers Undo all, and commits after 10s',
+    testWidgets('bulk Delete confirms, soft-deletes in one batch, offers Undo all, and keeps in trash after 10s',
         (tester) async {
       tester.view.physicalSize = const Size(1200, 1800);
       tester.view.devicePixelRatio = 1;
@@ -360,7 +360,7 @@ void main() {
       expect(find.text('تنويه ٢'), findsOneWidget);
       expect(repo.deletedIds, isEmpty);
 
-      // Delete again and let 10s expire -> hard deletes committed.
+      // Delete again and let 10s expire -> stays in Recently Deleted (no hard delete yet).
       await tester.tap(find.byKey(const Key('admin-selectMode')));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('bulk-select-all')));
@@ -370,7 +370,18 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('confirm-ok')));
       await tester.pump(const Duration(seconds: 11));
       await tester.pumpAndSettle();
-      expect(repo.deletedIds, containsAll(['alerts/a1', 'alerts/a2']));
+      expect(repo.deletedIds, isEmpty);
+
+      // Open Recently Deleted filter -> both items are present and can be permanently deleted.
+      await tester.tap(find.byKey(const ValueKey('filter-deleted')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('trash-alerts-a1')), findsOneWidget);
+      expect(find.byKey(const ValueKey('trash-alerts-a2')), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('permDelete-alerts-a1')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+      await tester.pumpAndSettle();
+      expect(repo.deletedIds, ['alerts/a1']);
     });
 
     testWidgets('seasons selection bar shows Delete only (no Show/Hide/Confirm)', (tester) async {
