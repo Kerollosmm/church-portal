@@ -6,6 +6,7 @@ Status as of 6 Nov 2026 (ADR-056 Phase 2 plan; ADR-055 / PR #49; ADR-054 / PR #4
 ## Top open items (owner's list, 4 Nov 2026 — details in the sections below)
 
 - **#143 owner gate (ADR-094):** run `tool/backfill_visibility.js` `--dry-run` → `--apply` → `--dry-run` (`0 docs need backfill`) on production with the owner's OK; then merge `fix/143-public-query-switch`, tag APK `1.0.7+8`, then PR 1b (`fix/143-tighten-firestore-rules`). Until PR 1b, hidden / soft-deleted docs stay readable through the REST API.
+- **#146 Recently Deleted 30-day trash & Worker purge (ADR-095):** implemented on branch `feat/146-recently-deleted-trash`. After merge to `main`, redeploy the Cloudflare Worker (`npx wrangler deploy`) so daily Cron 4 (`0 16 * * *`) runs `purgeExpiredTrash`. Note Firestore composite/single-field behavior for structured query `deletedAt < cutoff` on the 13 collections (single-field auto-indexes cover single-field range queries).
 
 0. ~~**Follow-up: `firestore.rules` cleanup (`clinics` collection)**~~ — `/clinics/{id}`, `validClinic`, `ownClinic`, and `rules.test.mjs` collection tests removed in PR 5A (`chore/p5a-pure-deletions`, ADR-082); legacy `settings/features` allow-list keys (`sections.clinics`, `pageHeaders.clinics`, `seasonPreset.previous.clinics`, `imageStyles.clinics`) intentionally kept (`D1`) until live `settings/features` is checked.
 
