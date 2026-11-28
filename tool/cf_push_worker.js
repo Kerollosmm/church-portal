@@ -1,13 +1,14 @@
-// Cloudflare Worker entrypoint for push sender & readings syncer (ADR-059, ADR-060, ADR-063)
+// Cloudflare Worker entrypoint for push sender & daily maintenance (ADR-059, ADR-060, ADR-063, ADR-095)
 // plus POST /assistant (Workers Free). Cron triggers:
 // 1. Delivery Cron: */15 * * * * (runs push_sender.js)
 // 2. Queue Drain Cron: 7,22,37,52 * * * * (runs push_queue.js)
 // 3. Reminder Planner Cron: 3 2,8,14,20 * * * (runs push_reminders.js)
-// 4. Daily Readings Sync Cron: 0 16 * * * (runs readings_syncer.js at 6:00 PM Cairo rollover)
+// 4. Daily Maintenance Cron: 0 16 * * * (runs readings_syncer.js + 30-day trash purge)
 
 import { runPushSender } from './push_sender.js';
 import { runPushQueueDrain } from './push_queue.js';
 import { runPushReminderPlanner } from './push_reminders.js';
+import { purgeExpiredTrash } from './push_daily.js';
 import { syncDailyReadingsAndSynaxarium } from './readings_syncer.js';
 import { handleAssistantRequest } from './assistant_worker.js';
 
@@ -62,6 +63,31 @@ export function buildSentryStoreRequest(dsn, err, section = 'push_worker') {
   };
 }
 
+async function reportWorkerError(env, err, section) {
+  console.error(`${section} scheduled execution error:`, err);
+  const req = buildSentryStoreRequest(env?.SENTRY_DSN, err, section);
+  if (req) {
+    try {
+      await fetch(req.url, {
+        method: req.method,
+        headers: req.headers,
+        body: req.body,
+      });
+    } catch (_) {}
+  }
+}
+
+async function runDailyMaintenance(env) {
+  try {
+    await syncDailyReadingsAndSynaxarium(env);
+  } catch (err) {
+    await reportWorkerError(env, err, 'readings_syncer');
+  }
+  // Runs sequentially after readings sync so the cached OAuth token is reused
+  // and readings failures never block daily 30-day trash cleanup (#146).
+  await purgeExpiredTrash(env);
+}
+
 export default {
   async fetch(request, env) {
     return handleAssistantRequest(request, env);
@@ -80,8 +106,8 @@ export default {
       runner = runPushReminderPlanner(env, {});
       section = 'push_reminder_planner';
     } else if (cron === '0 16 * * *') {
-      runner = syncDailyReadingsAndSynaxarium(env);
-      section = 'readings_syncer';
+      runner = runDailyMaintenance(env);
+      section = 'trash_purge';
     } else {
       // Default to delivery sender: */15 * * * *
       runner = runPushSender(env, { trigger: 'cron' });
@@ -89,19 +115,7 @@ export default {
     }
 
     ctx.waitUntil(
-      runner.catch(async (err) => {
-        console.error(`${section} scheduled execution error:`, err);
-        const req = buildSentryStoreRequest(env?.SENTRY_DSN, err, section);
-        if (req) {
-          try {
-            await fetch(req.url, {
-              method: req.method,
-              headers: req.headers,
-              body: req.body,
-            });
-          } catch (_) {}
-        }
-      }),
+      runner.catch((err) => reportWorkerError(env, err, section)),
     );
   },
 };

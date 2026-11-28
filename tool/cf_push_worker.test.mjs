@@ -104,4 +104,46 @@ describe('cf_push_worker scheduled', () => {
     assert.equal(fetchCalls[1].url, 'https://o456.ingest.us.sentry.io/api/789/store/');
     assert.equal(JSON.parse(fetchCalls[1].init.body).tags.section, 'push_reminder_planner');
   });
+
+  test('daily cron 0 16 * * * runs trash purge even if Katameros readings fail, and reports trash_purge error to Sentry', async () => {
+    const origFetch = globalThis.fetch;
+    const origConsoleError = console.error;
+    const hadServiceAccount = Object.prototype.hasOwnProperty.call(process.env, 'FIREBASE_SERVICE_ACCOUNT');
+    const origServiceAccount = process.env.FIREBASE_SERVICE_ACCOUNT;
+    const sentryCalls = [];
+    const pending = [];
+
+    delete process.env.FIREBASE_SERVICE_ACCOUNT;
+    globalThis.fetch = async (url, init) => {
+      if (String(url).includes('katameros')) {
+        return new Response('down', { status: 503 });
+      }
+      if (String(url).includes('sentry.io')) {
+        sentryCalls.push({ url, body: JSON.parse(init.body) });
+        return new Response('{}', { status: 200 });
+      }
+      return new Response('{}', { status: 200 });
+    };
+    console.error = () => {};
+
+    try {
+      await worker.scheduled(
+        { cron: '0 16 * * *' },
+        { SENTRY_DSN: 'https://pubKey123@o456.ingest.us.sentry.io/789' },
+        { waitUntil: (p) => pending.push(p) },
+      );
+      await Promise.all(pending);
+    } finally {
+      globalThis.fetch = origFetch;
+      console.error = origConsoleError;
+      if (hadServiceAccount) {
+        process.env.FIREBASE_SERVICE_ACCOUNT = origServiceAccount;
+      } else {
+        delete process.env.FIREBASE_SERVICE_ACCOUNT;
+      }
+    }
+
+    assert.equal(sentryCalls.length, 1);
+    assert.equal(sentryCalls[0].body.tags.section, 'trash_purge');
+  });
 });
