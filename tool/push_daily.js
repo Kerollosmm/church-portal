@@ -352,6 +352,15 @@ export async function purgeExpiredTrash(env, options = {}) {
       capped = true;
       break;
     }
+    const mediaIds = col === 'contact_messages' ? [] : extractInlineMediaIds(doc.data);
+    // Reserve subrequest budget for the parent delete plus all of its inline
+    // media before deleting the parent so the cap never orphans media, while
+    // keeping the parent updateTime precondition first so a conflict skips
+    // both the parent and its media.
+    if (!dryRun && subrequests + 1 + mediaIds.length > maxSubrequests) {
+      capped = true;
+      continue;
+    }
     if (!dryRun) {
       subrequests++;
       // updateTime precondition: if an admin restored or edited the doc after
@@ -372,18 +381,12 @@ export async function purgeExpiredTrash(env, options = {}) {
     purgedCount++;
     purgedByCollection[col] = (purgedByCollection[col] || 0) + 1;
 
-    if (col !== 'contact_messages') {
-      for (const mid of extractInlineMediaIds(doc.data)) {
-        if (subrequests >= maxSubrequests) {
-          capped = true;
-          break;
-        }
-        if (!dryRun) {
-          subrequests++;
-          await deleteDocument(projectId, token, `media/${mid}`, fetchImpl).catch(() => {});
-        }
-        mediaDeletedCount++;
+    for (const mid of mediaIds) {
+      if (!dryRun) {
+        subrequests++;
+        await deleteDocument(projectId, token, `media/${mid}`, fetchImpl).catch(() => {});
       }
+      mediaDeletedCount++;
     }
   }
 

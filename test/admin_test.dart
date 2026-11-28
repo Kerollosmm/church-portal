@@ -8809,6 +8809,11 @@ void main() {
             'visible': true,
             'deletedAt': DateTime.now().toUtc().subtract(const Duration(days: 2)),
           }),
+          AdminDoc('e-hidden', {
+            'categoryId': 'c-del',
+            'titleAr': 'عنصر مخفي مسبقًا',
+            'visible': false,
+          }),
         ],
         'pages': [],
       });
@@ -8827,7 +8832,7 @@ void main() {
       // Restore trashed entry directly (no slug collision)
       await tester.tap(find.byKey(const ValueKey('restore-entries-e-del')));
       await tester.pumpAndSettle();
-      expect(isSoftDeleted(repo.collections['entries']!.single.data), isFalse);
+      expect(isSoftDeleted(repo.collections['entries']!.firstWhere((d) => d.id == 'e-del').data), isFalse);
 
       // Restore trashed category -> slug 'trips' collides with c-live -> proposes 'trips-2'
       await tester.tap(find.byKey(const ValueKey('restore-categories-c-del')));
@@ -8838,6 +8843,96 @@ void main() {
       final restoredCat = repo.collections['categories']!.firstWhere((d) => d.id == 'c-del');
       expect(isSoftDeleted(restoredCat.data), isFalse);
       expect(restoredCat.data['slug'], 'trips-2');
+      expect(restoredCat.data['visible'], isTrue);
+      // Pre-hidden entry in c-del stays hidden (not blindly published).
+      final hiddenEntry = repo.collections['entries']!.firstWhere((d) => d.id == 'e-hidden');
+      expect(hiddenEntry.data['visible'], isFalse);
+    });
+
+    test('SoftDeleteUndo restoreFromTrash and permanentDeleteFromTrash rethrow without unhandled zone errors',
+        () async {
+      final zoneErrors = <Object>[];
+      await runZonedGuarded(() async {
+        final repo = _TestAdminBackend()..failUpdate = true..failDelete = true;
+        final undo = SoftDeleteUndo(isMounted: () => true, onChanged: () {});
+        addTearDown(undo.dispose);
+
+        await expectLater(
+          undo.restoreFromTrash(repo: repo, collection: 'pages', id: 'p1'),
+          throwsStateError,
+        );
+        await expectLater(
+          undo.permanentDeleteFromTrash(repo: repo, collection: 'pages', id: 'p2', docData: const {}),
+          throwsStateError,
+        );
+        await Future<void>.delayed(Duration.zero);
+      }, (e, _) => zoneErrors.add(e));
+
+      expect(zoneErrors, isEmpty);
+    });
+
+    testWidgets('_restoreFromTrash re-checks proposed slug after confirmation and re-prompts if claimed',
+        (tester) async {
+      tester.view.physicalSize = const Size(600, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final pagesCtrl = StreamController<List<AdminDoc>>.broadcast();
+      addTearDown(pagesCtrl.close);
+      final repo = _ReactiveAdminBackend(
+        controller: pagesCtrl,
+        initialCollections: {
+          'pages': [
+            AdminDoc('p-live', {'titleAr': 'تبرعات', 'slug': 'donate', 'visible': true, 'order': 10}),
+            AdminDoc('p-del', {
+              'titleAr': 'تبرعات قديمة',
+              'slug': 'donate',
+              'visible': false,
+              'deletedAt': DateTime.now().toUtc().subtract(const Duration(days: 3)),
+            }),
+          ],
+        },
+      );
+
+      await tester.pumpWidget(_app(
+        CollectionListScreen(repo: repo, def: collectionById('pages')!),
+        locale: const Locale('en'),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('filter-deleted')));
+      await tester.pumpAndSettle();
+
+      // Open restore dialog -> proposes 'donate-2'
+      await tester.tap(find.byKey(const ValueKey('restore-pages-p-del')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('donate-2'), findsOneWidget);
+
+      // Another admin claims 'donate-2' while the dialog is waiting.
+      repo.collections['pages']!.add(
+        AdminDoc('p-new', {'titleAr': 'تبرعات ٢', 'slug': 'donate-2', 'visible': true, 'order': 20}),
+      );
+      pagesCtrl.add([
+        for (final d in repo.collections['pages']!) AdminDoc(d.id, Map<String, dynamic>.from(d.data)),
+      ]);
+      await tester.pumpAndSettle();
+
+      // Confirming the stale 'donate-2' dialog must NOT write 'donate-2'; it re-prompts with 'donate-3'.
+      await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('donate-3'), findsOneWidget);
+      expect(
+        isSoftDeleted(repo.collections['pages']!.firstWhere((d) => d.id == 'p-del').data),
+        isTrue,
+      );
+
+      // Confirm 'donate-3' -> writes 'donate-3' and preserves visible: false on regular pages.
+      await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+      await tester.pumpAndSettle();
+      final restored = repo.collections['pages']!.firstWhere((d) => d.id == 'p-del');
+      expect(isSoftDeleted(restored.data), isFalse);
+      expect(restored.data['slug'], 'donate-3');
+      expect(restored.data['visible'], isFalse);
     });
 
     testWidgets('MessagesScreen Recently Deleted filter restores and permanently deletes across 320/400/1400 px RTL & LTR',

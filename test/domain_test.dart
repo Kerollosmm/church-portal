@@ -995,6 +995,9 @@ void main() {
       expect(trashDaysRemaining({'deletedAt': now.subtract(const Duration(hours: 23))}, now), 30);
       expect(trashDaysRemaining({'deletedAt': now.subtract(const Duration(days: 1))}, now), 29);
       expect(trashDaysRemaining({'deletedAt': now.subtract(const Duration(days: 29, hours: 23))}, now), 1);
+      expect(trashDaysRemaining({'deletedAt': now.subtract(const Duration(days: 29, hours: 23, minutes: 59, seconds: 30))}, now), 1);
+      expect(trashDaysRemaining({'deletedAt': now.subtract(const Duration(days: 30) - const Duration(microseconds: 1))}, now), 1);
+      expect(trashDaysRemaining({'deletedAt': now.subtract(const Duration(days: 28, hours: 23, minutes: 59, seconds: 30))}, now), 2);
       expect(trashDaysRemaining({'deletedAt': now.subtract(const Duration(days: 30))}, now), 0);
       expect(trashDaysRemaining({'deletedAt': now.subtract(const Duration(days: 35))}, now), 0);
     });

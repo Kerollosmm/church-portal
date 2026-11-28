@@ -19,10 +19,13 @@ Widget _app(Widget child, {Locale locale = const Locale('en')}) => MaterialApp(
 class _CountingMessagesBackend extends AdminBackend {
   final List<AdminDoc> messages;
   final List<int> watchLatestLimits = [];
+  final List<int> watchDeletedLimits = [];
   final List<String> otherWatched = [];
   int activeMessageListeners = 0;
   int totalMessageSubscriptions = 0;
   final Set<StreamController<List<AdminDoc>>> _controllers = {};
+  final Set<StreamController<List<AdminDoc>>> _deletedControllers = {};
+  final Map<StreamController<List<AdminDoc>>, int> _deletedLimits = {};
 
   _CountingMessagesBackend(this.messages);
 
@@ -67,12 +70,49 @@ class _CountingMessagesBackend extends AdminBackend {
     return sorted.length <= limit ? sorted : sorted.sublist(0, limit);
   }
 
+  List<AdminDoc> _sliceDeleted(int limit) {
+    final deleted = [
+      for (final d in messages)
+        if (d.data['deletedAt'] != null) d,
+    ]..sort((a, b) {
+        final ta = a.data['deletedAt'], tb = b.data['deletedAt'];
+        if (ta is DateTime && tb is DateTime) return tb.compareTo(ta);
+        return ta is DateTime ? -1 : (tb is DateTime ? 1 : 0);
+      });
+    return deleted.length <= limit ? deleted : deleted.sublist(0, limit);
+  }
+
+  @override
+  Stream<List<AdminDoc>> watchDeleted(String collection, {int limit = 50}) {
+    if (collection != 'contact_messages') return watch(collection);
+    watchDeletedLimits.add(limit);
+    late StreamController<List<AdminDoc>> ctrl;
+    ctrl = StreamController<List<AdminDoc>>(
+      onListen: () {
+        ctrl.add(_sliceDeleted(limit));
+      },
+      onCancel: () {
+        _deletedControllers.remove(ctrl);
+        _deletedLimits.remove(ctrl);
+      },
+    );
+    _deletedControllers.add(ctrl);
+    _deletedLimits[ctrl] = limit;
+    return ctrl.stream;
+  }
+
   void emitAll() {
     for (var i = 0; i < _controllers.length; i++) {
       final c = _controllers.elementAt(i);
       if (!c.isClosed) {
         final limit = watchLatestLimits.isEmpty ? 50 : watchLatestLimits.last;
         c.add(_slice(limit));
+      }
+    }
+    for (final c in _deletedControllers.toList()) {
+      if (!c.isClosed) {
+        final limit = _deletedLimits[c] ?? 50;
+        c.add(_sliceDeleted(limit));
       }
     }
   }
@@ -84,7 +124,12 @@ class _CountingMessagesBackend extends AdminBackend {
   Future<void> update(String collection, String id, Map<String, dynamic> data) async {
     if (collection == 'contact_messages') {
       for (final d in messages) {
-        if (d.id == id) d.data.addAll(data);
+        if (d.id == id) {
+          d.data.addAll(data);
+          if (data.containsKey('deletedAt') && data['deletedAt'] == null) {
+            d.data.remove('deletedAt');
+          }
+        }
       }
       emitAll();
     }
@@ -110,6 +155,9 @@ class _CountingMessagesBackend extends AdminBackend {
 
   void dispose() {
     for (final c in _controllers.toList()) {
+      c.close();
+    }
+    for (final c in _deletedControllers.toList()) {
       c.close();
     }
   }
@@ -429,6 +477,51 @@ void main() {
       await tester.pumpAndSettle();
       expect(repo.totalMessageSubscriptions, 1);
       expect(repo.activeMessageListeners, 1);
+    });
+
+    testWidgets('Recently Deleted filter shows trashed messages beyond the 50-item feed limit via bounded query',
+        (tester) async {
+      tester.view.physicalSize = const Size(800, 1200);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final msgs = [
+        // Old message beyond the newest-50 window, soft-deleted 2 days ago.
+        AdminDoc('msg-old-trashed', {
+          'name': 'Old Trashed Sender',
+          'message': 'Old deleted message',
+          'status': 'handled',
+          'createdAt': DateTime.utc(2026, 10, 1),
+          'deletedAt': DateTime.now().toUtc().subtract(const Duration(days: 2)),
+        }),
+        for (var i = 0; i < 55; i++)
+          AdminDoc('msg-$i', {
+            'name': 'Live $i',
+            'message': 'Body $i',
+            'status': 'new',
+            'createdAt': DateTime.utc(2026, 11, 1).add(Duration(hours: i)),
+          }),
+      ];
+      final repo = _CountingMessagesBackend(msgs);
+      addTearDown(repo.dispose);
+
+      await tester.pumpWidget(_app(MessagesScreen(repo: repo), locale: const Locale('en')));
+      await tester.pumpAndSettle();
+
+      // Default view only subscribed to the 50-item feed (0 extra watchDeleted reads).
+      expect(repo.watchLatestLimits, [50]);
+      expect(repo.watchDeletedLimits, isEmpty);
+
+      // Tap Recently Deleted -> queries deleted messages separately (bounded) and shows msg-old-trashed.
+      await tester.tap(find.byKey(const ValueKey('filter-deleted')));
+      await tester.pumpAndSettle();
+      expect(repo.watchDeletedLimits, [50]);
+      expect(find.byKey(const ValueKey('trash-msg-msg-old-trashed')), findsOneWidget);
+
+      // Restore moves it out of trash.
+      await tester.tap(find.byKey(const ValueKey('restore-msg-msg-old-trashed')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('trash-msg-msg-old-trashed')), findsNothing);
     });
   });
 }
