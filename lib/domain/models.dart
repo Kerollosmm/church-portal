@@ -22,16 +22,32 @@ DateTime? parseDate(Object? v) {
 /// Whether a content document is in the soft-delete bin (`deletedAt != null`).
 bool isSoftDeleted(Map<String, dynamic>? data) => data != null && data['deletedAt'] != null;
 
-/// Whether a soft-deleted document's grace period has expired for permanent purge.
+/// How long a soft-deleted document stays in «المحذوفات مؤخرًا» (the admin
+/// trash) before it is purged for good (#146, ADR-095). Mirrored by
+/// `TRASH_RETENTION_DAYS` in `tool/push_daily.js`.
+const softDeleteRetention = Duration(days: 30);
+
+/// Whether a soft-deleted document's retention ([softDeleteRetention]) has
+/// expired, so it may be purged permanently.
 bool isExpiredSoftDelete(
   Map<String, dynamic>? data,
   DateTime nowUtc, {
-  Duration grace = const Duration(seconds: 10),
+  Duration grace = softDeleteRetention,
 }) {
   if (data == null) return false;
   final v = data['deletedAt'];
   if (v is! DateTime) return false;
   return !nowUtc.toUtc().isBefore(v.toUtc().add(grace));
+}
+
+/// Whole days left before a soft-deleted document is purged (0 when due or
+/// not soft-deleted; rounded up, so 29 d 1 h left reads 30).
+int trashDaysRemaining(Map<String, dynamic>? data, DateTime nowUtc, {Duration retention = softDeleteRetention}) {
+  final v = data?['deletedAt'];
+  if (v is! DateTime) return 0;
+  final left = v.toUtc().add(retention).difference(nowUtc.toUtc());
+  if (left <= Duration.zero) return 0;
+  return (left.inMinutes / Duration.minutesPerDay).ceil();
 }
 
 /// Whether a content document's scheduled date/end time has already passed
