@@ -47,7 +47,7 @@ int trashDaysRemaining(Map<String, dynamic>? data, DateTime nowUtc, {Duration re
   if (v is! DateTime) return 0;
   final left = v.toUtc().add(retention).difference(nowUtc.toUtc());
   if (left <= Duration.zero) return 0;
-  return (left.inMinutes / Duration.minutesPerDay).ceil();
+  return (left.inMicroseconds + Duration.microsecondsPerDay - 1) ~/ Duration.microsecondsPerDay;
 }
 
 /// Whether a content document's scheduled date/end time has already passed

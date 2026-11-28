@@ -97,6 +97,22 @@ abstract class AdminBackend {
         return sorted.length <= limit ? sorted : sorted.sublist(0, limit);
       });
 
+  /// Watches up to [limit] soft-deleted documents of [collection] ordered
+  /// newest-first by `deletedAt`. Defaults to filtering [watch] so test fakes
+  /// only need to implement [watch].
+  Stream<List<AdminDoc>> watchDeleted(String collection, {int limit = 50}) =>
+      watch(collection).map((docs) {
+        final deleted = [
+          for (final d in docs)
+            if (d.data['deletedAt'] != null) d,
+        ]..sort((a, b) {
+            final ta = a.data['deletedAt'], tb = b.data['deletedAt'];
+            if (ta is DateTime && tb is DateTime) return tb.compareTo(ta);
+            return ta is DateTime ? -1 : (tb is DateTime ? 1 : 0);
+          });
+        return deleted.length <= limit ? deleted : deleted.sublist(0, limit);
+      });
+
   Stream<AdminDoc?> watchDoc(String path);
 
   /// Creates (id == null) or merges a document; stamps updatedAt/updatedBy.
@@ -257,6 +273,15 @@ class AdminRepository implements AdminBackend {
   Stream<List<AdminDoc>> watchLatest(String collection, {int limit = 50}) => db
       .collection(collection)
       .orderBy('createdAt', descending: true)
+      .limit(limit)
+      .snapshots()
+      .map((s) => s.docs.map((d) => AdminDoc(d.id, normalizeDoc(d.data()))).toList());
+
+  @override
+  Stream<List<AdminDoc>> watchDeleted(String collection, {int limit = 50}) => db
+      .collection(collection)
+      .where('deletedAt', isGreaterThan: Timestamp.fromMillisecondsSinceEpoch(0))
+      .orderBy('deletedAt', descending: true)
       .limit(limit)
       .snapshots()
       .map((s) => s.docs.map((d) => AdminDoc(d.id, normalizeDoc(d.data()))).toList());
