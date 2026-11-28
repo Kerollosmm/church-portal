@@ -751,12 +751,16 @@ class ChurchInfoScreen extends StatefulWidget {
   /// Whether to render the screen title and one-line help header (P2-19).
   final bool showHeader;
 
+  /// Whether the signed-in admin holds the `owner` role (#160).
+  final bool isOwner;
+
   const ChurchInfoScreen({
     super.key,
     required this.repo,
     this.doc = churchInfoDoc,
     this.header,
     this.showHeader = true,
+    this.isOwner = true,
   });
 
   @override
@@ -891,7 +895,17 @@ class _ChurchInfoScreenState extends State<ChurchInfoScreen> {
               popOnSave: false,
               englishEnabled: englishEnabled,
               confirmSave: identical(widget.doc, churchInfoDoc) || identical(widget.doc, todaySettingsDoc),
+              repo: widget.repo,
+              revisionPath: widget.doc.path,
+              docExists: doc != null,
+              isOwner: widget.isOwner,
               onSave: (data) => widget.repo.saveDoc(widget.doc.path, data),
+              onSaveFresh: (data, expectedUpdatedAt) => widget.repo.saveDocFresh(
+                widget.doc.path,
+                data,
+                expectedUpdatedAt: expectedUpdatedAt,
+                allowCreate: doc == null,
+              ),
             ),
           ),
         ]);
