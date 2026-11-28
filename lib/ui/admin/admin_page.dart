@@ -26,7 +26,6 @@ import 'collection_list.dart';
 import 'doc_editor.dart' show AdminLiturgiesScope;
 import 'features_editor.dart';
 import 'notifications_admin.dart';
-import 'pending_delete.dart';
 import 'season_preset_admin.dart';
 import 'session_policy.dart';
 import 'unsaved_guard.dart';
@@ -648,15 +647,8 @@ String _normalizeAdminDest(String id) => switch (id) {
 
 class _AdminDashboardState extends State<AdminDashboard> {
   final UnsavedGuardRegistry _unsaved = UnsavedGuardRegistry();
-  final List<StreamSubscription> _purgeSubs = [];
   late String _current = _normalizeAdminDest(widget.initial);
   late MessagesFeed _messagesFeed = MessagesFeed(widget.repo);
-
-  @override
-  void initState() {
-    super.initState();
-    _purgeExpiredSoftDeletes();
-  }
 
   @override
   void didUpdateWidget(covariant AdminDashboard oldWidget) {
@@ -667,26 +659,12 @@ class _AdminDashboardState extends State<AdminDashboard> {
     }
   }
 
-  void _purgeExpiredSoftDeletes() {
-    for (final def in adminCollections) {
-      final sub = widget.repo.watch(def.name).take(1).listen(
-        (docs) {
-          if (mounted) {
-            purgeExpiredSoftDeletes(widget.repo, def, docs);
-          }
-        },
-        onError: (Object _) {},
-      );
-      _purgeSubs.add(sub);
-    }
-  }
+  // #146 (ADR-095): no startup scan of the 12 collections any more (it cost a
+  // full read of each on every admin login). Expired trash (> 30 days) is
+  // purged lazily when a list screen opens and daily by the push Worker.
 
   @override
   void dispose() {
-    for (final sub in _purgeSubs) {
-      sub.cancel();
-    }
-    _purgeSubs.clear();
     _messagesFeed.dispose();
     _unsaved.dispose();
     super.dispose();

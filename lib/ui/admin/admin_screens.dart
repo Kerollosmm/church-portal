@@ -1061,6 +1061,20 @@ class _MessagesScreenState extends State<MessagesScreen> {
         if (ta is DateTime && tb is DateTime) return tb.compareTo(ta);
         return ta is DateTime ? -1 : (tb is DateTime ? 1 : 0);
       });
+    final trashed = docs.where(_undo.isTrashed).toList()
+      ..sort((a, b) {
+        final da = parseDate(a.data['deletedAt']);
+        final db = parseDate(b.data['deletedAt']);
+        if (da != null && db != null) {
+          final c = db.compareTo(da);
+          if (c != 0) return c;
+        } else if (da != null || db != null) {
+          return da != null ? -1 : 1;
+        }
+        return a.id.compareTo(b.id);
+      });
+    final trashedCount = trashed.length;
+    final inTrash = _filter == 'deleted';
     final slots = {for (final c in cfg.categories) c.slot};
     String boxOf(AdminDoc d) {
       final b = inboxBoxOf(d.data);
@@ -1072,16 +1086,19 @@ class _MessagesScreenState extends State<MessagesScreen> {
       ('all', context.tr('msg_all')),
       for (final c in cfg.categories) (c.slot, context.pick(c.labelAr, c.labelEn)),
       ('anonymous', context.tr('inboxAnonymous')),
-      if (all.any((d) => boxOf(d) == 'other')) ('other', context.tr('otherCategory')),
+      if (all.any((d) => boxOf(d) == 'other') || trashed.any((d) => boxOf(d) == 'other'))
+        ('other', context.tr('otherCategory')),
     ];
     final box = boxes.any((b) => b.$1 == _box) ? _box : 'all';
     final anonymousLabel = context.tr('anonymousSender');
     final otherLabel = context.tr('otherCategory');
     final query = _search.text;
-    final list = all.where((d) {
+    final list = (inTrash ? trashed : all).where((d) {
       if (box != 'all' && boxOf(d) != box) return false;
-      final isOpen = messageIsOpen(d.data);
-      if (!(_filter == 'all' || (_filter == 'new' ? isOpen : !isOpen))) return false;
+      if (!inTrash) {
+        final isOpen = messageIsOpen(d.data);
+        if (!(_filter == 'all' || (_filter == 'new' ? isOpen : !isOpen))) return false;
+      }
       return messageMatchesQuery(
         d,
         cfg,
@@ -1214,7 +1231,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
                                 const SizedBox(width: 4),
                                 BulkSelectButton(
                                   key: const Key('messages-selectMode'),
-                                  onPressed: list.isEmpty ? null : _enterSelectionMode,
+                                  onPressed: (!inTrash && list.isNotEmpty) ? _enterSelectionMode : null,
                                 ),
                               ],
                             ],
@@ -1235,6 +1252,22 @@ class _MessagesScreenState extends State<MessagesScreen> {
                             for (final f in ['new', 'handled', 'all'])
                               chip(f, context.tr('msg_$f'), _filter == f, () => setState(() => _filter = f),
                                   key: ValueKey('filter-$f')),
+                            if (trashedCount > 0 || inTrash)
+                              chip(
+                                'deleted',
+                                trashedCount > 0
+                                    ? context.tr('msg_deleted_count', {'n': '$trashedCount'})
+                                    : context.tr('msg_deleted'),
+                                inTrash,
+                                () => setState(() {
+                                  _filter = 'deleted';
+                                  if (_selectionMode) {
+                                    _selectionMode = false;
+                                    _selectedIds.clear();
+                                  }
+                                }),
+                                key: const ValueKey('filter-deleted'),
+                              ),
                           ]),
                         ),
                       ],
@@ -1249,7 +1282,9 @@ class _MessagesScreenState extends State<MessagesScreen> {
                           child: Column(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              Text(context.tr('noMessages')),
+                              Text(context.tr(inTrash
+                                  ? (trashedCount == 0 ? 'noTrashedItems' : 'noMatches')
+                                  : 'noMessages')),
                               if (feed.canLoadMore) ...[
                                 const SizedBox(height: 12),
                                 loadMoreSection(),
@@ -1264,7 +1299,8 @@ class _MessagesScreenState extends State<MessagesScreen> {
                       padding: EdgeInsets.fromLTRB(12, 0, 12, feed.canLoadMore ? 8 : 40),
                       sliver: SliverList.builder(
                         itemCount: list.length,
-                        itemBuilder: (context, i) => _message(context, cfg, list[i]),
+                        itemBuilder: (context, i) =>
+                            inTrash ? _trashedMessage(context, cfg, list[i]) : _message(context, cfg, list[i]),
                       ),
                     ),
                     if (feed.canLoadMore) SliverToBoxAdapter(child: loadMoreSection()),
@@ -1397,24 +1433,170 @@ class _MessagesScreenState extends State<MessagesScreen> {
     );
   }
 
-  Widget _message(BuildContext context, ContactSettings cfg, AdminDoc d) {
+  List<Widget> _messageBody(
+    BuildContext context,
+    ContactSettings cfg,
+    AdminDoc d, {
+    required Widget leading,
+    List<Widget> extraChips = const [],
+    bool allowInteractive = true,
+  }) {
     final m = d.data;
     final anonymous = m['anonymous'] == true;
-    final status = (m['status'] ?? MessageStatus.newMsg).toString();
-    final open = messageIsOpen(m);
     final created = m['createdAt'];
     final phone = (m['phone'] ?? '').toString();
     final waUrl = usableWhatsappLink(phone);
     final email = (m['email'] ?? '').toString();
     final notes = (m['adminNotes'] ?? '').toString();
     final cat = cfg.bySlot(m['category'] is String ? m['category'] as String : 'c1');
-    final booking = m['kind'] == ContactKinds.booking || (m['kind'] == null && (cat?.isBooking ?? false) && m['preferredDate'] != null);
+    final booking = m['kind'] == ContactKinds.booking ||
+        (m['kind'] == null && (cat?.isBooking ?? false) && m['preferredDate'] != null);
     final sub = cat?.subtype('${m['bookingType'] ?? ''}');
     final subLabel = sub == null ? '${m['bookingType'] ?? ''}' : context.pick(sub.labelAr, sub.labelEn);
     final date = '${m['preferredDate'] ?? ''}';
     final catLabel = m['category'] == null
         ? null
         : (cat == null ? context.tr('otherCategory') : context.pick(cat.labelAr, cat.labelEn));
+    return [
+      Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        leading,
+        const SizedBox(width: 8),
+        // Name and date wrap onto two lines on phones / large text.
+        Expanded(
+          child: Wrap(
+            spacing: 12,
+            runSpacing: 2,
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(anonymous ? context.tr('anonymousSender') : '${m['name'] ?? ''}',
+                  style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
+              if (created is DateTime)
+                Text(fmtDateTime(created), style: TextStyle(color: context.pal.muted, fontSize: 12)),
+            ],
+          ),
+        ),
+      ]),
+      if (catLabel != null || booking || extraChips.isNotEmpty) ...[
+        const SizedBox(height: 6),
+        Wrap(spacing: 6, runSpacing: 4, children: [
+          ...extraChips,
+          if (catLabel != null) _InfoChip(catLabel),
+          if (booking && subLabel.isNotEmpty) _InfoChip(subLabel),
+          if (booking && date.isNotEmpty) _InfoChip('📅 $date'),
+        ]),
+      ],
+      const SizedBox(height: 6),
+      if (!allowInteractive)
+        Text('${m['message'] ?? ''}', style: const TextStyle(height: 1.6))
+      else
+        SelectableText('${m['message'] ?? ''}', style: const TextStyle(height: 1.6)),
+      const SizedBox(height: 8),
+      Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
+        if (phone.isNotEmpty)
+          ActionChip(
+            key: ValueKey('msgCall-${d.id}'),
+            avatar: const Icon(Icons.call, size: 16),
+            label: Text(phone, textDirection: TextDirection.ltr),
+            onPressed: allowInteractive ? () => callPhone(phone) : null,
+          ),
+        if (waUrl != null)
+          ActionChip(
+            key: ValueKey('msgWhatsApp-${d.id}'),
+            avatar: const Icon(Icons.chat_rounded, size: 16, color: whatsappGreen),
+            label: Text(context.tr('whatsapp')),
+            onPressed: allowInteractive ? () => openUrl(waUrl) : null,
+          ),
+        if (email.isNotEmpty)
+          ActionChip(
+            avatar: const Icon(Icons.email_outlined, size: 16),
+            label: Text(email, textDirection: TextDirection.ltr),
+            onPressed: allowInteractive ? () => openUrl('mailto:$email') : null,
+          ),
+        if (m['lang'] != null) Text('(${m['lang']})', style: TextStyle(color: context.pal.muted)),
+      ]),
+      if (notes.isNotEmpty) ...[
+        const SizedBox(height: 8),
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(color: context.pal.surfaceAlt, borderRadius: BorderRadius.circular(8)),
+          child: Text('${context.tr('adminNotes')}: $notes', style: const TextStyle(height: 1.5)),
+        ),
+      ],
+    ];
+  }
+
+  Widget _trashedMessage(BuildContext context, ContactSettings cfg, AdminDoc d) {
+    final nowUtc = DateTime.now().toUtc();
+    final deletedAt = parseDate(d.data['deletedAt']);
+    final daysLeft = trashDaysRemaining(d.data, nowUtc);
+    final daysLabel = daysLeft > 0
+        ? context.tr('trashDaysLeft', {'n': '$daysLeft'})
+        : context.tr('trashDueSoon');
+    return Card(
+      key: ValueKey('trash-msg-${d.id}'),
+      margin: const EdgeInsets.only(bottom: 8),
+      clipBehavior: Clip.antiAlias,
+      color: context.pal.surfaceAlt.withValues(alpha: 0.75),
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            ..._messageBody(
+              context,
+              cfg,
+              d,
+              leading: Icon(Icons.delete_outline, color: context.pal.muted),
+              extraChips: [
+                _InfoChip(daysLabel),
+                if (deletedAt != null) _InfoChip(context.tr('trashDeletedOn', {'d': fmtDateTime(deletedAt)})),
+              ],
+            ),
+            const Divider(height: 18),
+            SizedBox(
+              width: double.infinity,
+              child: Wrap(
+                alignment: WrapAlignment.end,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 8,
+                runSpacing: 4,
+                children: [
+                  TextButton.icon(
+                    key: ValueKey('restore-msg-${d.id}'),
+                    onPressed: () => _restoreMessage(context, d),
+                    icon: const Icon(Icons.restore_from_trash_outlined, size: 18),
+                    label: Text(context.tr('restore')),
+                  ),
+                  TextButton.icon(
+                    key: ValueKey('permDelete-msg-${d.id}'),
+                    onPressed: () => _permanentDeleteMessage(context, d),
+                    icon: Icon(Icons.delete_forever_outlined, color: context.pal.alert, size: 18),
+                    label: Text(
+                      context.tr('permanentDelete'),
+                      style: TextStyle(color: context.pal.alert),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _message(BuildContext context, ContactSettings cfg, AdminDoc d) {
+    final m = d.data;
+    final anonymous = m['anonymous'] == true;
+    final status = (m['status'] ?? MessageStatus.newMsg).toString();
+    final open = messageIsOpen(m);
+    final phone = (m['phone'] ?? '').toString();
+    final email = (m['email'] ?? '').toString();
+    final notes = (m['adminNotes'] ?? '').toString();
+    final cat = cfg.bySlot(m['category'] is String ? m['category'] as String : 'c1');
+    final booking = m['kind'] == ContactKinds.booking || (m['kind'] == null && (cat?.isBooking ?? false) && m['preferredDate'] != null);
     final selected = _selectionMode && _selectedIds.contains(d.id);
     final senderLabel = _senderName(context, d);
     return Card(
@@ -1428,83 +1610,25 @@ class _MessagesScreenState extends State<MessagesScreen> {
         child: Padding(
           padding: const EdgeInsets.all(14),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              if (_selectionMode)
-                BulkRowCheckbox(
-                  key: ValueKey('select-msg-${d.id}'),
-                  value: selected,
-                  semanticLabel: context.tr('selectItemLabel', {'n': senderLabel}),
-                  onChanged: _bulkBusy ? null : (_) => _toggleSelected(d.id),
-                )
-              else
-                Icon(
-                    anonymous
-                        ? Icons.privacy_tip_outlined
-                        : (open ? Icons.mark_email_unread_outlined : Icons.mark_email_read_outlined),
-                    color: open ? context.pal.primary : context.pal.muted),
-              const SizedBox(width: 8),
-              // Name and date wrap onto two lines on phones / large text.
-              Expanded(
-                child: Wrap(
-                  spacing: 12,
-                  runSpacing: 2,
-                  alignment: WrapAlignment.spaceBetween,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    Text(anonymous ? context.tr('anonymousSender') : '${m['name'] ?? ''}',
-                        style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
-                    if (created is DateTime)
-                      Text(fmtDateTime(created), style: TextStyle(color: context.pal.muted, fontSize: 12)),
-                  ],
-                ),
-              ),
-            ]),
-            if (catLabel != null || booking) ...[
-              const SizedBox(height: 6),
-              Wrap(spacing: 6, runSpacing: 4, children: [
-                if (catLabel != null) _InfoChip(catLabel),
-                if (booking && subLabel.isNotEmpty) _InfoChip(subLabel),
-                if (booking && date.isNotEmpty) _InfoChip('📅 $date'),
-              ]),
-            ],
-            const SizedBox(height: 6),
-            if (_selectionMode)
-              Text('${m['message'] ?? ''}', style: const TextStyle(height: 1.6))
-            else
-              SelectableText('${m['message'] ?? ''}', style: const TextStyle(height: 1.6)),
-            const SizedBox(height: 8),
-            Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
-              if (phone.isNotEmpty)
-                ActionChip(
-                  key: ValueKey('msgCall-${d.id}'),
-                  avatar: const Icon(Icons.call, size: 16),
-                  label: Text(phone, textDirection: TextDirection.ltr),
-                  onPressed: _selectionMode ? null : () => callPhone(phone),
-                ),
-              if (waUrl != null)
-                ActionChip(
-                  key: ValueKey('msgWhatsApp-${d.id}'),
-                  avatar: const Icon(Icons.chat_rounded, size: 16, color: whatsappGreen),
-                  label: Text(context.tr('whatsapp')),
-                  onPressed: _selectionMode ? null : () => openUrl(waUrl),
-                ),
-              if (email.isNotEmpty)
-                ActionChip(
-                  avatar: const Icon(Icons.email_outlined, size: 16),
-                  label: Text(email, textDirection: TextDirection.ltr),
-                  onPressed: _selectionMode ? null : () => openUrl('mailto:$email'),
-                ),
-              if (m['lang'] != null) Text('(${m['lang']})', style: TextStyle(color: context.pal.muted)),
-            ]),
-            if (notes.isNotEmpty) ...[
-              const SizedBox(height: 8),
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(color: context.pal.surfaceAlt, borderRadius: BorderRadius.circular(8)),
-                child: Text('${context.tr('adminNotes')}: $notes', style: const TextStyle(height: 1.5)),
-              ),
-            ],
+            ..._messageBody(
+              context,
+              cfg,
+              d,
+              allowInteractive: !_selectionMode,
+              leading: _selectionMode
+                  ? BulkRowCheckbox(
+                      key: ValueKey('select-msg-${d.id}'),
+                      value: selected,
+                      semanticLabel: context.tr('selectItemLabel', {'n': senderLabel}),
+                      onChanged: _bulkBusy ? null : (_) => _toggleSelected(d.id),
+                    )
+                  : Icon(
+                      anonymous
+                          ? Icons.privacy_tip_outlined
+                          : (open ? Icons.mark_email_unread_outlined : Icons.mark_email_read_outlined),
+                      color: open ? context.pal.primary : context.pal.muted,
+                    ),
+            ),
             if (!_selectionMode) ...[
               const Divider(height: 18),
               Wrap(alignment: WrapAlignment.spaceBetween, crossAxisAlignment: WrapCrossAlignment.center, children: [
@@ -1585,6 +1709,85 @@ class _MessagesScreenState extends State<MessagesScreen> {
         ),
       ),
     );
+  }
+
+  Future<void> _restoreMessage(BuildContext context, AdminDoc d) async {
+    final repo = widget.repo;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final isAr = context.isAr;
+    final restoredMsg = context.tr('restored');
+    final failedTpl = context.tr('restoreFailed', {'e': '{e}'});
+    final undoFailedMsg = context.tr('deleteFailed', {'e': '{e}'});
+    final undoLabel = context.tr('undo');
+    final undoAllLabel = context.tr('undoAll');
+    try {
+      await _undo.restoreFromTrash(
+        repo: repo,
+        collection: 'contact_messages',
+        id: d.id,
+        messenger: messenger,
+        undoFailedMsg: undoFailedMsg,
+        undoLabel: undoLabel,
+        undoAllLabel: undoAllLabel,
+      );
+      if (!mounted || !identical(widget.repo, repo)) return;
+      _undo.showSnack(
+        messenger,
+        SnackBar(content: Text(restoredMsg), duration: const Duration(seconds: 2)),
+        deferWhileUndo: true,
+      );
+    } catch (e) {
+      if (!mounted || !identical(widget.repo, repo)) return;
+      _undo.showSnack(
+        messenger,
+        SnackBar(content: Text(failedTpl.replaceAll('{e}', formatAdminError(e, isAr: isAr)))),
+        deferWhileUndo: true,
+      );
+    }
+  }
+
+  Future<void> _permanentDeleteMessage(BuildContext context, AdminDoc d) async {
+    final repo = widget.repo;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final isAr = context.isAr;
+    final sender = _senderName(context, d);
+    final deletedMsg = context.tr('permanentlyDeleted');
+    final failedTpl = context.tr('deleteFailed', {'e': '{e}'});
+    final undoLabel = context.tr('undo');
+    final undoAllLabel = context.tr('undoAll');
+    final ok = await confirmNamedAction(
+      context,
+      title: sender,
+      summary: context.tr('permanentDeleteMessageConfirm'),
+      actionLabel: context.tr('permanentDelete'),
+      destructive: true,
+    );
+    if (!ok || !mounted || !identical(widget.repo, repo)) return;
+    try {
+      await _undo.permanentDeleteFromTrash(
+        repo: repo,
+        collection: 'contact_messages',
+        id: d.id,
+        docData: d.data,
+        messenger: messenger,
+        undoFailedMsg: failedTpl,
+        undoLabel: undoLabel,
+        undoAllLabel: undoAllLabel,
+      );
+      if (!mounted || !identical(widget.repo, repo)) return;
+      _undo.showSnack(
+        messenger,
+        SnackBar(content: Text(deletedMsg), duration: const Duration(seconds: 2)),
+        deferWhileUndo: true,
+      );
+    } catch (e) {
+      if (!mounted || !identical(widget.repo, repo)) return;
+      _undo.showSnack(
+        messenger,
+        SnackBar(content: Text(failedTpl.replaceAll('{e}', formatAdminError(e, isAr: isAr)))),
+        deferWhileUndo: true,
+      );
+    }
   }
 
   Future<void> _editNotes(BuildContext context, AdminDoc d, String current) async {

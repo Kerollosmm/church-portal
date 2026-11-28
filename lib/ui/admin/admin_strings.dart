@@ -268,8 +268,14 @@ const Map<String, List<String>> adminStrings = {
   // silently); the message names both fixes so the admin can choose.
   'invalidCoverImage': ['لينك الصورة مش صالح — صلّح اللينك أو امسح الصورة.', 'Invalid image link — fix the link or remove the image.'],
   // Neutral delete wording shared by collection lists and inbox (`SoftDeleteUndo`).
-  'deletedItemUndo': ['تم مسح «{n}»', 'Deleted "{n}"'],
-  'deletedItemMultiUndo': ['تم مسح {n} عناصر (آخرهم «{last}»)', 'Deleted {n} items (latest: "{last}")'],
+  'deletedItemUndo': [
+    'تم نقل «{n}» إلى المحذوفات مؤخرًا (يُحذف نهائيًا بعد ٣٠ يومًا)',
+    'Moved "{n}" to Recently Deleted (permanently deleted after 30 days)',
+  ],
+  'deletedItemMultiUndo': [
+    'تم نقل {n} عناصر إلى المحذوفات مؤخرًا (آخرهم «{last}»)',
+    'Moved {n} items to Recently Deleted (latest: "{last}")',
+  ],
   // Phase 4 PR2: built-in section badge in categories screen
   'builtInSectionTag': ['قسم أساسي', 'Built-in section'],
   // Phase 4 PR3: unsaved page preview & page duplication
@@ -347,7 +353,10 @@ const Map<String, List<String>> adminStrings = {
   'saving': ['جارٍ الحفظ…', 'Saving…'],
   'cancel': ['إلغاء', 'Cancel'],
   'confirmDelete': ['حذف هذا العنصر نهائيًا؟', 'Delete this item permanently?'],
-  'deleteItemConfirm': ['حذف «{n}»؟ يمكنك التراجع خلال ١٠ ثوانٍ.', 'Delete "{n}"? You can undo for 10 seconds.'],
+  'deleteItemConfirm': [
+    'نقل «{n}» إلى المحذوفات مؤخرًا؟ يمكنك استرجاعه خلال ٣٠ يومًا.',
+    'Move "{n}" to Recently Deleted? You can restore it for 30 days.',
+  ],
   'saved': ['تم الحفظ', 'Saved'],
   'saveFailed': ['تعذّر الحفظ: {e}', 'Save failed: {e}'],
   'required': ['مطلوب', 'Required'],
@@ -373,6 +382,8 @@ const Map<String, List<String>> adminStrings = {
   'filter_visible': ['الظاهر', 'Visible'],
   'filter_hidden': ['المخفي', 'Hidden'],
   'filter_unconfirmed': ['غير المؤكد', 'Unconfirmed'],
+  'filter_deleted': ['المحذوفات مؤخرًا', 'Recently deleted'],
+  'filter_deleted_count': ['المحذوفات مؤخرًا ({n})', 'Recently deleted ({n})'],
   'hidden': ['مخفي', 'Hidden'],
   'inactive': ['متوقف', 'Inactive'],
   'show': ['إظهار في الموقع', 'Show on the site'],
@@ -505,11 +516,16 @@ const Map<String, List<String>> adminStrings = {
   'msg_new': ['محتاجة رد', 'Needs reply'],
   'msg_handled': ['تمت متابعتها', 'Handled'],
   'msg_all': ['الكل', 'All'],
+  'msg_deleted': ['المحذوفات مؤخرًا', 'Recently deleted'],
+  'msg_deleted_count': ['المحذوفات مؤخرًا ({n})', 'Recently deleted ({n})'],
   'noMessages': ['لا توجد رسائل', 'No messages'],
   'loadMore': ['تحميل المزيد', 'Load more'],
   'markHandled': ['تمّت', 'Done'],
   'markNew': ['إعادة كجديدة', 'Mark as new'],
-  'confirmDeleteMessage': ['حذف هذه الرسالة نهائيًا؟', 'Delete this message permanently?'],
+  'confirmDeleteMessage': [
+    'نقل هذه الرسالة إلى المحذوفات مؤخرًا؟ يمكنك استرجاعها خلال ٣٠ يومًا.',
+    'Move this message to Recently Deleted? You can restore it for 30 days.',
+  ],
   'addAdmin': ['إضافة مشرف', 'Add admin'],
   'removeAdmin': ['إزالة المشرف', 'Remove admin'],
   'confirmRemoveAdmin': ['إزالة صلاحيات هذا المشرف؟', 'Remove this admin\'s access?'],
@@ -841,14 +857,46 @@ const Map<String, List<String>> adminStrings = {
   'bulkHidden': ['تم إخفاء {n} عناصر', 'Hidden {n} item(s)'],
   'bulkConfirmed': ['تم تأكيد {n} عناصر', 'Confirmed {n} item(s)'],
   'bulkHandled': ['تمت متابعة {n} رسائل', 'Marked {n} message(s) handled'],
-  'deleteSelectedConfirm': ['حذف {n} عناصر؟ يمكنك التراجع خلال ١٠ ثوانٍ.', 'Delete {n} item(s)? You can undo for 10 seconds.'],
+  'deleteSelectedConfirm': [
+    'نقل {n} عناصر إلى المحذوفات مؤخرًا؟ يمكنك استرجاعها خلال ٣٠ يومًا.',
+    'Move {n} item(s) to Recently Deleted? You can restore them for 30 days.',
+  ],
   'deleteSelectedCatsConfirm': [
     'حذف {n} أقسام؟ ستُخفى عناصرها ({c}) من الموقع ولن تُحذف، وتظهر تحت «عناصر بدون قسم».',
     'Delete {n} section(s)? Their {c} item(s) are hidden from the site, never deleted, and stay under "Unassigned items".',
   ],
   'deleteSelectedMessagesConfirm': [
-    'حذف {n} رسائل؟ يمكنك التراجع خلال ١٠ ثوانٍ.',
-    'Delete {n} message(s)? You can undo for 10 seconds.',
+    'نقل {n} رسائل إلى المحذوفات مؤخرًا؟ يمكنك استرجاعها خلال ٣٠ يومًا.',
+    'Move {n} message(s) to Recently Deleted? You can restore them for 30 days.',
+  ],
+  // #146: Recently Deleted trash bin (30-day retention)
+  'restore': ['استرجاع', 'Restore'],
+  'restored': ['تم الاسترجاع', 'Restored'],
+  'restoreFailed': ['تعذّر الاسترجاع: {e}', 'Restore failed: {e}'],
+  'permanentDelete': ['حذف نهائي', 'Delete permanently'],
+  'permanentlyDeleted': ['تم الحذف نهائيًا', 'Deleted permanently'],
+  'permanentDeleteConfirm': [
+    'حذف «{n}» نهائيًا؟ لا يمكن التراجع عن هذا الإجراء بعد التنفيذ.',
+    'Delete "{n}" permanently? This cannot be undone.',
+  ],
+  'permanentDeleteMessageConfirm': [
+    'حذف هذه الرسالة نهائيًا؟ لا يمكن التراجع عن هذا الإجراء.',
+    'Delete this message permanently? This cannot be undone.',
+  ],
+  'trashDaysLeft': ['متبقي {n} يوم', '{n} day(s) left'],
+  'trashDueSoon': ['قريب الحذف النهائي', 'Due for purge'],
+  'trashDeletedOn': ['حُذف في {d}', 'Deleted {d}'],
+  'trashSectionTag': ['قسم', 'Section'],
+  'trashEntryTag': ['عنصر قسم', 'Section item'],
+  'noTrashedItems': ['لا توجد عناصر في المحذوفات مؤخرًا', 'Nothing in Recently Deleted'],
+  'trashHint': [
+    'تُحفظ العناصر هنا لمدة ٣٠ يومًا قبل الحذف النهائي. الحذف النهائي للصفحات والأقسام يحرّر رابطها فورًا.',
+    'Items stay here for 30 days before permanent purge. Permanently deleting pages or sections frees their address right away.',
+  ],
+  'restoreSlugCollisionTitle': ['تعارض في رابط الصفحة', 'Web address already in use'],
+  'restoreSlugCollisionBody': [
+    'الرابط «{old}» مستخدم الآن لعنصر آخر. سيتم استرجاع «{title}» بالرابط الجديد «{newSlug}».',
+    'The address "{old}" is currently used by another item. "{title}" will be restored with "{newSlug}" instead.',
   ],
   // #159: preview the public schedule as of a chosen Cairo date
   'previewScheduleDate': ['معاينة الجدول في تاريخ', 'Preview schedule on a date'],
