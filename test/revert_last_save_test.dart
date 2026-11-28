@@ -9,6 +9,7 @@ import 'package:church_portal/domain/media.dart';
 import 'package:church_portal/domain/revisions.dart';
 import 'package:church_portal/ui/admin/admin_schema.dart';
 import 'package:church_portal/ui/admin/admin_screens.dart';
+import 'package:church_portal/ui/admin/admin_strings.dart';
 import 'package:church_portal/ui/admin/collection_list.dart';
 import 'package:church_portal/ui/admin/doc_editor.dart';
 import 'package:church_portal/ui/admin/features_editor.dart';
@@ -53,6 +54,7 @@ class _RevisionAdminBackend extends AdminBackend {
   bool isOwnerActor = true;
   String actorEmail = 'admin@church.org';
   int _seq = 0;
+  Future<void> Function()? beforeRevertCommit;
 
   _RevisionAdminBackend({
     Map<String, List<AdminDoc>>? initialCollections,
@@ -267,6 +269,9 @@ class _RevisionAdminBackend extends AdminBackend {
       throw StaleDocumentException('$adminRevisionsCollection/${revision.id}');
     }
     final preRevertDoc = Map<String, dynamic>.from(curDoc!);
+    if (beforeRevertCommit != null) {
+      await beforeRevertCommit!();
+    }
     for (final chunk in docWriteChunks) {
       if (revision.collection == 'settings') {
         await saveDoc(revision.docPath, chunk);
@@ -783,5 +788,299 @@ void main() {
         });
       }
     }
+
+    testWidgets('dirty DocEditor warns that unsaved form edits will be discarded when reverting', (tester) async {
+      tester.view.physicalSize = const Size(1000, 1800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final litDef = collectionById('liturgies')!;
+      final repo = _RevisionAdminBackend(
+        initialCollections: {
+          'liturgies': [
+            AdminDoc('sun-1', {
+              'type': 'mass',
+              'nameAr': 'القداس الحالي',
+              'weekday': 7,
+              'start': '07:00',
+              'visible': true,
+              'sample': false,
+              'order': 10,
+              'deletedAt': null,
+              'updatedAt': DateTime.utc(2026, 11, 20, 8, 0),
+            }),
+          ],
+        },
+        initialRevisions: {
+          'liturgies__sun-1': AdminRevision(
+            collection: 'liturgies',
+            docId: 'sun-1',
+            docPath: 'liturgies/sun-1',
+            previous: const {'nameAr': 'القداس الأول'},
+            savedAt: DateTime.utc(2026, 11, 20, 8, 0),
+            savedBy: 'admin@church.org',
+          ),
+        },
+      );
+
+      await tester.pumpWidget(wrap(
+        DocEditor(
+          title: 'تعديل قداس',
+          def: litDef,
+          fields: litDef.fields,
+          docId: 'sun-1',
+          data: repo.docs['liturgies/sun-1'],
+          repo: repo,
+          popOnSave: false,
+          onSave: (data) async => repo.save('liturgies', 'sun-1', data),
+          onSaveFresh: (data, expected) => repo.saveFresh('liturgies', 'sun-1', data, expectedUpdatedAt: expected),
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      // Make an unsaved edit without saving
+      await tester.enterText(find.byKey(const ValueKey('field-nameAr')), 'تعديل غير محفوظ');
+      await tester.pump();
+
+      await tester.ensureVisible(find.byKey(const Key('editor-revert-last-save')));
+      await tester.tap(find.byKey(const Key('editor-revert-last-save')));
+      await tester.pumpAndSettle();
+
+      expect(find.text(adminStrings['revertConfirmSummaryDiscardUnsaved']![0]), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('confirm-cancel')));
+      await tester.pumpAndSettle();
+      expect(repo.docs['liturgies/sun-1']!['nameAr'], 'القداس الحالي');
+    });
+
+    testWidgets('blocks season key revert when active linked services reference current key, while allowing name revert',
+        (tester) async {
+      tester.view.physicalSize = const Size(1000, 1800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final seasonsDef = collectionById('seasons')!;
+      final repo = _RevisionAdminBackend(
+        initialCollections: {
+          'seasons': [
+            AdminDoc('s1', {
+              'key': 'apostles',
+              'nameAr': 'صوم الرسل',
+              'active': true,
+              'startsAt': DateTime.utc(2026, 6, 1),
+              'endsAt': DateTime.utc(2026, 7, 12),
+              'deletedAt': null,
+              'updatedAt': DateTime.utc(2026, 11, 20, 8, 0),
+            }),
+          ],
+          'liturgies': [
+            AdminDoc('l1', {
+              'type': 'mass',
+              'nameAr': 'قداس الصوم',
+              'seasonKey': 'apostles',
+              'start': '07:00',
+              'deletedAt': null,
+            }),
+          ],
+        },
+        initialRevisions: {
+          'seasons__s1': AdminRevision(
+            collection: 'seasons',
+            docId: 's1',
+            docPath: 'seasons/s1',
+            previous: const {'key': 'fast'},
+            savedAt: DateTime.utc(2026, 11, 20, 8, 0),
+            savedBy: 'admin@church.org',
+          ),
+        },
+      );
+
+      await tester.pumpWidget(wrap(
+        DocEditor(
+          title: 'تعديل موسم',
+          def: seasonsDef,
+          fields: seasonsDef.fields,
+          docId: 's1',
+          data: repo.docs['seasons/s1'],
+          repo: repo,
+          linkedServices: repo.collections['liturgies']!,
+          popOnSave: false,
+          onSave: (data) async => repo.save('seasons', 's1', data),
+          onSaveFresh: (data, expected) => repo.saveFresh('seasons', 's1', data, expectedUpdatedAt: expected),
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.ensureVisible(find.byKey(const Key('editor-revert-last-save')));
+      await tester.tap(find.byKey(const Key('editor-revert-last-save')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+      await tester.pumpAndSettle();
+
+      // Key revert must be blocked so linked service l1 is not orphaned
+      expect(repo.docs['seasons/s1']!['key'], 'apostles');
+      expect(find.byKey(const Key('editor-save-error')), findsOneWidget);
+
+      // Ordinary season revert (nameAr only, key unchanged) still succeeds even with linked services
+      repo.revisions['seasons__s1'] = AdminRevision(
+        collection: 'seasons',
+        docId: 's1',
+        docPath: 'seasons/s1',
+        previous: const {'nameAr': 'صوم قديم'},
+        savedAt: DateTime.utc(2026, 11, 20, 8, 5),
+        savedBy: 'admin@church.org',
+      );
+      await tester.pumpWidget(wrap(
+        DocEditor(
+          key: const ValueKey('season-name-revert'),
+          title: 'تعديل موسم',
+          def: seasonsDef,
+          fields: seasonsDef.fields,
+          docId: 's1',
+          data: repo.docs['seasons/s1'],
+          repo: repo,
+          linkedServices: repo.collections['liturgies']!,
+          popOnSave: false,
+          onSave: (data) async => repo.save('seasons', 's1', data),
+          onSaveFresh: (data, expected) => repo.saveFresh('seasons', 's1', data, expectedUpdatedAt: expected),
+        ),
+      ));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.byKey(const Key('editor-revert-last-save')));
+      await tester.tap(find.byKey(const Key('editor-revert-last-save')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+      await tester.pumpAndSettle();
+      expect(repo.docs['seasons/s1']!['nameAr'], 'صوم قديم');
+    });
+
+    testWidgets('ChurchInfoScreen keeps DocEditor mounted when stream emits mid-revert and shows no stale banner',
+        (tester) async {
+      tester.view.physicalSize = const Size(1000, 1800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final repo = _RevisionAdminBackend(
+        initialDocs: {
+          'settings/church': {
+            'nameAr': 'كنيسة جديدة',
+            'nameEn': 'New Church',
+            'addressAr': 'شارع ٤٥',
+            'sample': false,
+            'updatedAt': DateTime.utc(2026, 11, 20, 8, 0),
+          },
+        },
+        initialRevisions: {
+          'settings__church': AdminRevision(
+            collection: 'settings',
+            docId: 'church',
+            docPath: 'settings/church',
+            previous: const {'nameAr': 'كنيسة قديمة'},
+            savedAt: DateTime.utc(2026, 11, 20, 8, 0),
+            savedBy: 'admin@church.org',
+          ),
+        },
+      );
+
+      final revertStarted = Completer<void>();
+      final revertGate = Completer<void>();
+      repo.beforeRevertCommit = () async {
+        revertStarted.complete();
+        await revertGate.future;
+      };
+
+      await tester.pumpWidget(wrap(ChurchInfoScreen(repo: repo, doc: churchInfoDoc)));
+      await tester.pumpAndSettle();
+
+      final editorStateBefore = tester.state<DocEditorState>(find.byType(DocEditor));
+
+      await tester.ensureVisible(find.byKey(const Key('editor-revert-last-save')));
+      await tester.tap(find.byKey(const Key('editor-revert-last-save')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+      await tester.pump();
+      await revertStarted.future;
+
+      // Simulate Firestore emitting the reverted snapshot while revertWithRevision is still awaiting
+      await repo.saveDoc('settings/church', {'nameAr': 'كنيسة قديمة'});
+      await tester.pump();
+
+      // Editor MUST stay mounted and MUST NOT show the "updatedElsewhere" stale banner
+      expect(identical(tester.state<DocEditorState>(find.byType(DocEditor)), editorStateBefore), isTrue);
+      expect(find.byType(MaterialBanner), findsNothing);
+
+      revertGate.complete();
+      await tester.pumpAndSettle();
+
+      expect(find.text(adminStrings['reverted']![0]), findsOneWidget);
+      expect(find.byType(MaterialBanner), findsNothing);
+    });
+
+    testWidgets('DocEditor captures expectedDocUpdatedAt before confirmation so intervening remote save fails stale check',
+        (tester) async {
+      tester.view.physicalSize = const Size(1000, 1800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final pagesDef = collectionById('pages')!;
+      final repo = _RevisionAdminBackend(
+        initialCollections: {
+          'pages': [
+            AdminDoc('p-1', {
+              'titleAr': 'صفحة حالية',
+              'slug': 'p-1',
+              'placement': 'link',
+              'showInNav': false,
+              'visible': true,
+              'sample': false,
+              'order': 10,
+              'deletedAt': null,
+              'updatedAt': DateTime.utc(2026, 11, 20, 8, 0),
+            }),
+          ],
+        },
+        initialRevisions: {
+          'pages__p-1': AdminRevision(
+            collection: 'pages',
+            docId: 'p-1',
+            docPath: 'pages/p-1',
+            previous: const {'titleAr': 'عنوان قديم'},
+            savedAt: DateTime.utc(2026, 11, 20, 8, 0),
+            savedBy: 'admin@church.org',
+          ),
+        },
+      );
+
+      await tester.pumpWidget(wrap(
+        DocEditor(
+          title: 'تعديل صفحة',
+          def: pagesDef,
+          fields: pagesDef.fields,
+          docId: 'p-1',
+          data: repo.docs['pages/p-1'],
+          watchDoc: () => repo.watchDoc('pages/p-1'),
+          repo: repo,
+          popOnSave: false,
+          onSave: (data) async => repo.save('pages', 'p-1', data),
+          onSaveFresh: (data, expected) => repo.saveFresh('pages', 'p-1', data, expectedUpdatedAt: expected),
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      // Open revert confirmation dialog
+      await tester.ensureVisible(find.byKey(const Key('editor-revert-last-save')));
+      await tester.tap(find.byKey(const Key('editor-revert-last-save')));
+      await tester.pumpAndSettle();
+
+      // While dialog is open, another admin saves (clean editor accepts remote snapshot & advances _loadedUpdatedAt)
+      await repo.save('pages', 'p-1', {'titleAr': 'تعديل متزامن أثناء التأكيد'});
+      await tester.pump();
+
+      // Confirm revert -> MUST fail with StaleDocumentException rather than overwriting the intervening save
+      await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+      await tester.pumpAndSettle();
+
+      expect(repo.docs['pages/p-1']!['titleAr'], 'تعديل متزامن أثناء التأكيد');
+      expect(find.byKey(const Key('editor-save-error')), findsOneWidget);
+    });
   });
 }

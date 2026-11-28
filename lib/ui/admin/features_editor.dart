@@ -97,11 +97,12 @@ class _FeaturesScreenState extends State<FeaturesScreen> {
             't': rev.savedAt != null ? fmtDateTime(rev.savedAt!) : '—',
           })
         : null;
+    final dirty = _editorKey.currentState?.dirty ?? false;
     final confirmed = await confirmSaveDiff(
       context,
       diff,
       title: context.tr('revertConfirmTitle'),
-      summary: context.tr('revertConfirmSummary'),
+      summary: dirty ? context.tr('revertConfirmSummaryDiscardUnsaved') : context.tr('revertConfirmSummary'),
       actionLabel: context.tr('revertLastSave'),
       metadataLine: metaLine,
     );
@@ -202,7 +203,7 @@ class _FeaturesScreenState extends State<FeaturesScreen> {
         final dirty = editor?.dirty ?? false;
         final echo =
             _loaded && editor != null && isEchoOfEditor(_shown?.data ?? const {}, latest?.data, editor.collect().toMap());
-        if (changed && (!dirty && !saving || echo)) {
+        if (changed && (!dirty && !saving && !_reverting || echo)) {
           // The snapshot of our own save keeps the form and its scroll position.
           if (_loaded && !echo) {
             _editorKey = GlobalKey<FeaturesEditorState>();
@@ -267,6 +268,9 @@ class _FeaturesScreenState extends State<FeaturesScreen> {
                     afterMap,
                     savedBy: widget.repo.actor,
                   );
+                  // Accepted 1-snapshot-per-doc residual (#160): non-owner editors cannot
+                  // replace an existing ownerOnly revision on settings/features so the
+                  // owner's ability to revert owner-only keys is preserved.
                   if (nextRev != null && (widget.isOwner || _revision?.ownerOnly != true)) {
                     try {
                       final savedRev = await widget.repo.saveRevision(

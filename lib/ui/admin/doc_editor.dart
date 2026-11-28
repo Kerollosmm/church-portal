@@ -261,6 +261,7 @@ class DocEditorState extends State<DocEditor> {
   /// Unsaved local edits (the church-info screen asks before reloading).
   bool get dirty => _dirty;
   bool get saving => _saving;
+  bool get reverting => _reverting;
 
   ({String collection, String docId})? get _revisionTarget {
     if (widget.def != null && widget.docId != null && widget.docId!.isNotEmpty) {
@@ -1342,6 +1343,8 @@ class DocEditorState extends State<DocEditor> {
           data,
           savedBy: widget.repo!.actor,
         );
+        // Accepted 1-snapshot-per-doc residual (#160): non-owners cannot
+        // overwrite an existing ownerOnly revision so the owner's rollback stays intact.
         final canWriteRev = candidateRev != null && (widget.isOwner || priorRev?.ownerOnly != true);
         if (canWriteRev) {
           try {
@@ -1441,6 +1444,7 @@ class DocEditorState extends State<DocEditor> {
     final messenger = ScaffoldMessenger.maybeOf(context);
     final isAr = context.isAr;
     final currentDoc = Map<String, dynamic>.from(_initialValues);
+    final expectedUpdatedAt = _loadedUpdatedAt;
     final revertedDoc = applyRevisionPatch(currentDoc, rev);
 
     var diff = buildSaveDiffRows(
@@ -1467,7 +1471,7 @@ class DocEditorState extends State<DocEditor> {
       context,
       diff,
       title: context.tr('revertConfirmTitle'),
-      summary: context.tr('revertConfirmSummary'),
+      summary: _dirty ? context.tr('revertConfirmSummaryDiscardUnsaved') : context.tr('revertConfirmSummary'),
       actionLabel: context.tr('revertLastSave'),
       metadataLine: metaLine,
     );
@@ -1505,6 +1509,34 @@ class DocEditorState extends State<DocEditor> {
       }
     }
 
+    if (widget.def?.name == 'seasons') {
+      final curKey = '${currentDoc['key'] ?? ''}'.trim();
+      final restoredKey = '${revertedDoc['key'] ?? ''}'.trim();
+      if (curKey.isNotEmpty && restoredKey.isNotEmpty && restoredKey != curKey) {
+        var linkedCount = widget.linkedServices
+            .where((s) => !isSoftDeleted(s.data) && s.data['seasonKey'] == curKey)
+            .length;
+        if (linkedCount == 0) {
+          try {
+            final liveLiturgies = await repo.watch('liturgies').first.timeout(const Duration(seconds: 2));
+            linkedCount = liveLiturgies
+                .where((s) => !isSoftDeleted(s.data) && s.data['seasonKey'] == curKey)
+                .length;
+          } catch (_) {}
+        }
+        if (!mounted) return;
+        if (linkedCount > 0) {
+          final msg = context.tr('revertSeasonKeyBlocked', {
+            'k': choiceLabel(context, curKey),
+            'c': '$linkedCount',
+          });
+          messenger?.showSnackBar(SnackBar(content: Text(msg)));
+          setState(() => _saveError = msg);
+          return;
+        }
+      }
+    }
+
     final chunks = splitSavePayload(buildRevertWriteFields(rev));
     if (chunks.isEmpty) return;
 
@@ -1519,7 +1551,7 @@ class DocEditorState extends State<DocEditor> {
         revision: rev,
         docWriteChunks: chunks,
         currentDocData: currentDoc,
-        expectedDocUpdatedAt: _loadedUpdatedAt,
+        expectedDocUpdatedAt: expectedUpdatedAt,
         expectedRevSavedAt: rev.savedAt,
         buildSwappedRevision: (preRevertDoc, currentRev) {
           final reverted = applyRevisionPatch(preRevertDoc, currentRev);

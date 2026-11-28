@@ -918,6 +918,14 @@ const Map<String, List<String>> adminStrings = {
     'سيتم استعادة القيم السابقة التالية على الموقع:',
     'The following previous values will be restored on the site:',
   ],
+  'revertConfirmSummaryDiscardUnsaved': [
+    'سيتم تجاهل التعديلات غير المحفوظة في النموذج واستعادة القيم السابقة التالية على الموقع:',
+    'Unsaved edits in this form will be discarded and the following previous values will be restored on the site:',
+  ],
+  'revertSeasonKeyBlocked': [
+    'لا يمكن الرجوع عن رمز الموسم «{k}» لأن هناك {c} خدمات مرتبطة به حاليًا.',
+    'Cannot revert season key "{k}" while {c} services are still linked to it.',
+  ],
   'revertSavedMeta': ['آخر حفظ بواسطة {u} في {t}', 'Last saved by {u} on {t}'],
 };
 
