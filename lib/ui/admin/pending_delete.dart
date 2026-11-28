@@ -8,6 +8,7 @@ import '../../data/error_reporting.dart';
 import '../../data/media_repository.dart';
 import '../../domain/media.dart';
 import '../../domain/models.dart';
+import '../../domain/revisions.dart';
 import 'admin_schema.dart';
 import 'admin_validators.dart';
 
@@ -214,6 +215,41 @@ Future<void> removeOrphanedDocMedia(MediaRepository? media, Map<String, dynamic>
   ]);
 }
 
+/// Best-effort cleanup of a permanently deleted document's media (including
+/// any media still referenced only by its last-save revision) and its
+/// `admin_revisions/{col}__{id}` doc (#160).
+Future<void> _cleanupDeletedDocExtras(
+  AdminBackend repo,
+  String collection,
+  String id,
+  Map<String, dynamic>? docData, {
+  required bool removeMedia,
+}) async {
+  AdminRevision? rev;
+  final hasRevision = collection != 'contact_messages';
+  if (hasRevision && removeMedia && repo.media != null) {
+    try {
+      rev = await repo.getRevision(collection, id);
+    } catch (_) {}
+  }
+  if (removeMedia) {
+    await removeOrphanedDocMedia(repo.media, docData);
+    final revMediaIds = extractRevisionMediaIds(rev);
+    if (repo.media != null && revMediaIds.isNotEmpty) {
+      final docMediaIds = docData == null ? const <String>{} : extractDocMediaIds(docData);
+      await Future.wait([
+        for (final mid in revMediaIds)
+          if (!docMediaIds.contains(mid)) repo.media!.delete(mid).catchError((Object _) {}),
+      ]);
+    }
+  }
+  if (hasRevision) {
+    try {
+      await repo.deleteRevision(collection, id);
+    } catch (_) {}
+  }
+}
+
 /// Purges soft-deleted documents whose grace window has expired.
 ///
 /// Runs lazily on admin open or collection snapshot updates.
@@ -234,9 +270,7 @@ Future<void> purgeExpiredSoftDeletes(
     if (purging != null && !purging.add(d.id)) continue;
     try {
       await repo.delete(def.name, d.id);
-      if (removeMedia) {
-        await removeOrphanedDocMedia(repo.media, d.data);
-      }
+      await _cleanupDeletedDocExtras(repo, def.name, d.id, d.data, removeMedia: removeMedia);
     } catch (e, st) {
       ErrorReporting.capture(e, st, section: 'admin.purge');
     } finally {
@@ -489,9 +523,7 @@ class SoftDeleteUndo {
           } catch (_) {}
         }
         await repo.delete(collection, id);
-        if (removeMedia) {
-          await removeOrphanedDocMedia(repo.media, docData);
-        }
+        await _cleanupDeletedDocExtras(repo, collection, id, docData, removeMedia: removeMedia);
         return false;
       });
     } finally {
