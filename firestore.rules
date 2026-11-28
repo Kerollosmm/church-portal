@@ -588,6 +588,32 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
+    // ---------------------- admin revisions (#160) -----------------------
+    // One previous changed-fields snapshot per edited document
+    // (`admin_revisions/{collection}__{docId}`). Strictly admin-only (never
+    // public); ownerOnly revisions require owner role to create/update/delete.
+    match /admin_revisions/{revId} {
+      allow read: if isAdmin();
+      allow create, update: if isAdmin() && validAdminRevision(revId, request.resource.data);
+      allow delete: if isAdmin() && (resource.data.get('ownerOnly', false) != true || hasOwnerRole());
+    }
+
+    function validAdminRevision(revId, d) {
+      return d.keys().hasOnly(['collection', 'docId', 'docPath', 'previous', 'removedKeys', 'ownerOnly', 'savedAt', 'savedBy'])
+        && d.keys().hasAll(['collection', 'docId', 'docPath', 'previous', 'savedAt', 'savedBy'])
+        && d.collection is string && d.collection.matches('^[A-Za-z0-9_-]{1,40}$')
+        && d.docId is string && d.docId.size() >= 1 && d.docId.size() <= 128 && !d.docId.matches('.*[/].*')
+        && revId == d.collection + '__' + d.docId
+        && d.docPath == d.collection + '/' + d.docId
+        && d.previous is map && d.previous.size() <= 80
+        && optList(d, 'removedKeys', 80)
+        && optBool(d, 'ownerOnly')
+        && (d.get('ownerOnly', false) != true || hasOwnerRole())
+        && (resource == null || resource.data.get('ownerOnly', false) != true || hasOwnerRole())
+        && d.savedAt == request.time
+        && d.savedBy == request.auth.token.get('email', request.auth.uid);
+    }
+
     // ------------------------------- settings -------------------------------
     match /settings/church {
       allow read: if true;
