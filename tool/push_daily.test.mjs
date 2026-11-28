@@ -190,6 +190,65 @@ describe('purgeExpiredTrash', () => {
     assert.equal(deletedPaths.length, 3);
   });
 
+  test('does not delete parent doc when remaining budget cannot cover all its inline media', async () => {
+    const deletedPaths = [];
+    const mockFetch = async (url, init) => {
+      if (url.endsWith(':runQuery')) {
+        const col = JSON.parse(init.body).structuredQuery.from[0].collectionId;
+        if (col === 'saints') {
+          return new Response(
+            JSON.stringify([
+              {
+                document: {
+                  name: 'projects/test-proj/databases/(default)/documents/saints/s-media',
+                  updateTime: '2026-10-28T16:00:00.000000Z',
+                  fields: toFirestoreFields({
+                    deletedAt: new Date(expired31d),
+                    image: { source: 'inline', mediaId: 'med-a' },
+                    gallery: [{ source: 'inline', mediaId: 'med-b' }],
+                  }),
+                },
+              },
+            ]),
+            { status: 200 },
+          );
+        }
+        if (col === 'alerts') {
+          return new Response(
+            JSON.stringify([
+              {
+                document: {
+                  name: 'projects/test-proj/databases/(default)/documents/alerts/a-nomedia',
+                  updateTime: '2026-10-29T16:00:00.000000Z',
+                  fields: toFirestoreFields({ deletedAt: new Date(expiredExact30d) }),
+                },
+              },
+            ]),
+            { status: 200 },
+          );
+        }
+        return new Response(JSON.stringify([{ readTime: now.toISOString() }]), { status: 200 });
+      }
+      if (init?.method === 'DELETE') {
+        deletedPaths.push(url.split('/documents/')[1].split('?')[0]);
+        return new Response('{}', { status: 200 });
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    };
+
+    // 13 queries + 2 remaining = 15 maxSubrequests.
+    // saints/s-media needs 1 + 2 = 3 subrequests (> 2 remaining), so it must NOT
+    // be deleted; alerts/a-nomedia needs 1 subrequest and can still be purged cleanly.
+    const res = await purgeExpiredTrash(
+      { FIREBASE_SERVICE_ACCOUNT: sa },
+      { fetchImpl: mockFetch, now, mintToken: async () => 'tok', maxSubrequests: 15 },
+    );
+    assert.equal(res.capped, true);
+    assert.equal(res.purgedCount, 1);
+    assert.equal(res.mediaDeletedCount, 0);
+    assert.deepEqual(deletedPaths, ['alerts/a-nomedia']);
+  });
+
   test('skips a doc restored after the query (updateTime precondition) and keeps its media', async () => {
     const deleteUrls = [];
     const mockFetch = async (url, init) => {
