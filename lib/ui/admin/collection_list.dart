@@ -2468,6 +2468,11 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     );
   }
 
+  List<AdminDoc> _liveSlugDocs(CollectionDef activeDef) =>
+      activeDef.name == 'pages' && def.name == 'categories'
+          ? (_lastPages ?? const <AdminDoc>[])
+          : _lastDocs;
+
   Future<void> _restoreFromTrash(AdminDoc d, {CollectionDef? targetDef}) async {
     final activeDef = targetDef ?? def;
     final repo = widget.repo;
@@ -2483,28 +2488,40 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
 
     String? newSlug;
     if (activeDef.name == 'pages' || activeDef.name == 'categories') {
-      final liveDocs = activeDef.name == 'pages' && def.name == 'categories'
-          ? (_lastPages ?? const <AdminDoc>[])
-          : _lastDocs;
-      final taken = collectTakenSlugs(
-        liveDocs,
-        excludeId: d.id,
-        isPendingDelete: _undo.isPending,
-      );
-      final resolution = resolveRestoreSlug(d.data, takenSlugs: taken);
-      if (resolution.collided) {
+      while (true) {
+        final taken = collectTakenSlugs(
+          _liveSlugDocs(activeDef),
+          excludeId: d.id,
+          isPendingDelete: _undo.isPending,
+        );
+        final resolution = resolveRestoreSlug(d.data, takenSlugs: taken);
+        if (!resolution.collided) {
+          newSlug = null;
+          break;
+        }
+        final proposed = resolution.proposedSlug;
         final ok = await confirmNamedAction(
           context,
           title: context.tr('restoreSlugCollisionTitle'),
           summary: context.tr('restoreSlugCollisionBody', {
             'old': resolution.originalSlug,
             'title': title,
-            'newSlug': resolution.proposedSlug,
+            'newSlug': proposed,
           }),
           actionLabel: context.tr('restore'),
         );
         if (!ok || !mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return;
-        newSlug = resolution.proposedSlug;
+        // Re-check against live docs after confirmation in case another doc
+        // claimed the proposed slug while the dialog was open.
+        final latestTaken = collectTakenSlugs(
+          _liveSlugDocs(activeDef),
+          excludeId: d.id,
+          isPendingDelete: _undo.isPending,
+        );
+        if (!latestTaken.contains(proposed)) {
+          newSlug = proposed;
+          break;
+        }
       }
     }
 
@@ -2514,6 +2531,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
         collection: activeDef.name,
         id: d.id,
         newSlug: newSlug,
+        restoreVisible: activeDef.name == 'categories',
         messenger: messenger,
         undoFailedMsg: undoFailedMsg,
         undoLabel: undoLabel,

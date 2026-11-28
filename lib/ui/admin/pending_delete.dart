@@ -353,11 +353,13 @@ class SoftDeleteUndo {
     final prev = _inFlightWrites[id];
     final next = fn(prev);
     _inFlightWrites[id] = next;
-    unawaited(next.whenComplete(() {
-      if (identical(_inFlightWrites[id], next)) {
-        _inFlightWrites.remove(id);
-      }
-    }));
+    unawaited(
+      next.whenComplete(() {
+        if (identical(_inFlightWrites[id], next)) {
+          _inFlightWrites.remove(id);
+        }
+      }).then<void>((_) {}, onError: (_) {}),
+    );
     return next;
   }
 
@@ -390,13 +392,15 @@ class SoftDeleteUndo {
   }
 
   /// Restores [id] from «المحذوفات مؤخرًا» (`deletedAt: null`, plus optional
-  /// [newSlug] on slug collision), cancelling any active 10s Undo entry and
-  /// serializing after any in-flight soft-delete write.
+  /// [newSlug] on slug collision and `visible: true` when [restoreVisible] is
+  /// true), cancelling any active 10s Undo entry and serializing after any
+  /// in-flight soft-delete write.
   Future<bool> restoreFromTrash({
     required AdminBackend repo,
     required String collection,
     required String id,
     String? newSlug,
+    bool restoreVisible = false,
     ScaffoldMessengerState? messenger,
     String undoFailedMsg = '',
     String undoLabel = '',
@@ -430,6 +434,7 @@ class SoftDeleteUndo {
       try {
         await repo.update(collection, id, {
           'deletedAt': null,
+          if (restoreVisible) 'visible': true,
           'slug': ?newSlug,
         });
         ok = true;

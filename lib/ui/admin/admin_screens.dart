@@ -980,6 +980,8 @@ class _MessagesScreenState extends State<MessagesScreen> {
   MessagesFeed? _sharedFeed;
   MessagesFeed? _ownedFeed;
   late Stream<AdminDoc?> _config = widget.repo.watchDoc('settings/contact');
+  Stream<List<AdminDoc>>? _deletedStream;
+  int _deletedLimit = MessagesFeed.pageSize;
 
   @override
   void didChangeDependencies() {
@@ -1018,11 +1020,38 @@ class _MessagesScreenState extends State<MessagesScreen> {
       _bulkBusy = false;
       _undo.clearTransitionState();
       _config = widget.repo.watchDoc('settings/contact');
+      _deletedLimit = MessagesFeed.pageSize;
+      _deletedStream = _filter == 'deleted'
+          ? widget.repo.watchDeleted('contact_messages', limit: _deletedLimit)
+          : null;
       if (_sharedFeed == null) {
         _ownedFeed?.dispose();
         _ownedFeed = MessagesFeed(widget.repo);
       }
     }
+  }
+
+  void _setFilter(String filter) {
+    setState(() {
+      _filter = filter;
+      if (filter == 'deleted') {
+        _deletedStream ??= widget.repo.watchDeleted('contact_messages', limit: _deletedLimit);
+        if (_selectionMode) {
+          _selectionMode = false;
+          _selectedIds.clear();
+        }
+      } else {
+        _deletedStream = null;
+        _deletedLimit = MessagesFeed.pageSize;
+      }
+    });
+  }
+
+  void _loadMoreDeleted() {
+    setState(() {
+      _deletedLimit += MessagesFeed.pageSize;
+      _deletedStream = widget.repo.watchDeleted('contact_messages', limit: _deletedLimit);
+    });
   }
 
   @override
@@ -1045,6 +1074,27 @@ class _MessagesScreenState extends State<MessagesScreen> {
                 return Center(child: Padding(padding: const EdgeInsets.all(24), child: Text('${feed.error}')));
               }
               if (!feed.hasData) return const Center(child: CircularProgressIndicator());
+              if (_filter == 'deleted') {
+                final deletedStream =
+                    _deletedStream ??= widget.repo.watchDeleted('contact_messages', limit: _deletedLimit);
+                return StreamBuilder<List<AdminDoc>>(
+                  key: ObjectKey(deletedStream),
+                  stream: deletedStream,
+                  builder: (context, delSnap) {
+                    if (!delSnap.hasData && delSnap.hasError) {
+                      return Center(child: Padding(padding: const EdgeInsets.all(24), child: Text('${delSnap.error}')));
+                    }
+                    return _body(
+                      context,
+                      cfg,
+                      feed.docs!,
+                      feed,
+                      deletedDocs: delSnap.data,
+                      deletedLoading: !delSnap.hasData,
+                    );
+                  },
+                );
+              }
               return _body(context, cfg, feed.docs!, feed);
             },
           );
@@ -1053,15 +1103,30 @@ class _MessagesScreenState extends State<MessagesScreen> {
     );
   }
 
-  Widget _body(BuildContext context, ContactSettings cfg, List<AdminDoc> docs, MessagesFeed feed) {
+  Widget _body(
+    BuildContext context,
+    ContactSettings cfg,
+    List<AdminDoc> docs,
+    MessagesFeed feed, {
+    List<AdminDoc>? deletedDocs,
+    bool deletedLoading = false,
+  }) {
     _undo.checkLazyPurge(widget.repo, _messagesDef, docs);
+    if (deletedDocs != null) {
+      _undo.checkLazyPurge(widget.repo, _messagesDef, deletedDocs);
+    }
     final visible = docs.where(_undo.isVisible).toList();
     final all = [...visible]..sort((a, b) {
         final ta = a.data['createdAt'], tb = b.data['createdAt'];
         if (ta is DateTime && tb is DateTime) return tb.compareTo(ta);
         return ta is DateTime ? -1 : (tb is DateTime ? 1 : 0);
       });
-    final trashed = docs.where(_undo.isTrashed).toList()
+    final trashCandidates = <String, AdminDoc>{
+      for (final d in deletedDocs ?? const <AdminDoc>[]) d.id: d,
+      for (final d in docs)
+        if (_undo.isTrashed(d)) d.id: d,
+    };
+    final trashed = trashCandidates.values.where(_undo.isTrashed).toList()
       ..sort((a, b) {
         final da = parseDate(a.data['deletedAt']);
         final db = parseDate(b.data['deletedAt']);
@@ -1075,6 +1140,9 @@ class _MessagesScreenState extends State<MessagesScreen> {
       });
     final trashedCount = trashed.length;
     final inTrash = _filter == 'deleted';
+    final canLoadMore = inTrash
+        ? (deletedDocs != null && deletedDocs.length >= _deletedLimit)
+        : feed.canLoadMore;
     final slots = {for (final c in cfg.categories) c.slot};
     String boxOf(AdminDoc d) {
       final b = inboxBoxOf(d.data);
@@ -1120,7 +1188,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              if (feed.hasError) ...[
+              if (!inTrash && feed.hasError) ...[
                 Text(
                   formatAdminError(feed.error!, isAr: context.isAr),
                   textAlign: TextAlign.center,
@@ -1131,8 +1199,8 @@ class _MessagesScreenState extends State<MessagesScreen> {
               Center(
                 child: OutlinedButton.icon(
                   key: const Key('messages-load-more'),
-                  onPressed: feed.loadingMore ? null : feed.loadMore,
-                  icon: feed.loadingMore
+                  onPressed: inTrash ? _loadMoreDeleted : (feed.loadingMore ? null : feed.loadMore),
+                  icon: !inTrash && feed.loadingMore
                       ? const SizedBox(
                           width: 16,
                           height: 16,
@@ -1250,30 +1318,28 @@ class _MessagesScreenState extends State<MessagesScreen> {
                           padding: const EdgeInsets.all(12),
                           child: Wrap(spacing: 6, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
                             for (final f in ['new', 'handled', 'all'])
-                              chip(f, context.tr('msg_$f'), _filter == f, () => setState(() => _filter = f),
+                              chip(f, context.tr('msg_$f'), _filter == f, () => _setFilter(f),
                                   key: ValueKey('filter-$f')),
-                            if (trashedCount > 0 || inTrash)
-                              chip(
-                                'deleted',
-                                trashedCount > 0
-                                    ? context.tr('msg_deleted_count', {'n': '$trashedCount'})
-                                    : context.tr('msg_deleted'),
-                                inTrash,
-                                () => setState(() {
-                                  _filter = 'deleted';
-                                  if (_selectionMode) {
-                                    _selectionMode = false;
-                                    _selectedIds.clear();
-                                  }
-                                }),
-                                key: const ValueKey('filter-deleted'),
-                              ),
+                            chip(
+                              'deleted',
+                              trashedCount > 0
+                                  ? context.tr('msg_deleted_count', {'n': '$trashedCount'})
+                                  : context.tr('msg_deleted'),
+                              inTrash,
+                              () => _setFilter('deleted'),
+                              key: const ValueKey('filter-deleted'),
+                            ),
                           ]),
                         ),
                       ],
                     ),
                   ),
-                  if (list.isEmpty)
+                  if (inTrash && deletedLoading && list.isEmpty)
+                    const SliverFillRemaining(
+                      hasScrollBody: false,
+                      child: Center(child: CircularProgressIndicator()),
+                    )
+                  else if (list.isEmpty)
                     SliverFillRemaining(
                       hasScrollBody: false,
                       child: Center(
@@ -1285,7 +1351,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
                               Text(context.tr(inTrash
                                   ? (trashedCount == 0 ? 'noTrashedItems' : 'noMatches')
                                   : 'noMessages')),
-                              if (feed.canLoadMore) ...[
+                              if (canLoadMore) ...[
                                 const SizedBox(height: 12),
                                 loadMoreSection(),
                               ],
@@ -1296,14 +1362,14 @@ class _MessagesScreenState extends State<MessagesScreen> {
                     )
                   else ...[
                     SliverPadding(
-                      padding: EdgeInsets.fromLTRB(12, 0, 12, feed.canLoadMore ? 8 : 40),
+                      padding: EdgeInsets.fromLTRB(12, 0, 12, canLoadMore ? 8 : 40),
                       sliver: SliverList.builder(
                         itemCount: list.length,
                         itemBuilder: (context, i) =>
                             inTrash ? _trashedMessage(context, cfg, list[i]) : _message(context, cfg, list[i]),
                       ),
                     ),
-                    if (feed.canLoadMore) SliverToBoxAdapter(child: loadMoreSection()),
+                    if (canLoadMore) SliverToBoxAdapter(child: loadMoreSection()),
                   ],
                 ],
               ),
