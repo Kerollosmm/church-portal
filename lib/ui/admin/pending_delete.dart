@@ -11,13 +11,14 @@ import '../../domain/models.dart';
 import 'admin_schema.dart';
 import 'admin_validators.dart';
 
-/// Buffers destructive deletions for a reversible grace window (default 10 s).
+/// Buffers soft-delete undo windows (default 10 s) before finalizing entry in
+/// «المحذوفات مؤخرًا» (Recently Deleted trash).
 ///
 /// Deletion immediately marks the document in Firestore with `deletedAt`,
-/// removing it from public views and sitemap. If the grace window elapses without
-/// undo, the document is hard-deleted from the backend. If the admin leaves or
-/// closes the screen during the window, the local timer cancels and the soft-deleted
-/// document is safely purged on subsequent admin opens via [purgeExpiredSoftDeletes].
+/// removing it from public views and sitemap. After the 10-second Undo bar
+/// closes, the document remains in Firestore trash for 30 days
+/// ([softDeleteRetention]) until permanently deleted or purged via
+/// [purgeExpiredSoftDeletes] / the daily Worker pass (#146, ADR-095).
 class PendingDelete {
   final Duration window;
 
@@ -244,9 +245,10 @@ Future<void> purgeExpiredSoftDeletes(
   }
 }
 
-/// Coordinates 10s batch soft-delete, serialized per-ID write guards, batched
-/// "Undo all" SnackBar presentation, deferred non-undo SnackBars, and lazy purge
-/// across admin list screens (`CollectionListScreen` and `MessagesScreen`).
+/// Coordinates 10s batch soft-delete Undo bars, serialized per-ID write guards,
+/// batched "Undo all" SnackBar presentation, deferred non-undo SnackBars,
+/// trash restore / permanent delete, and 30-day lazy purge across admin list
+/// screens (`CollectionListScreen` and `MessagesScreen`).
 class SoftDeleteUndo {
   final PendingDelete _pending;
   final bool Function() isMounted;
@@ -286,6 +288,9 @@ class SoftDeleteUndo {
 
   bool isVisible(AdminDoc d) =>
       (!isSoftDeleted(d.data) || _restoringIds.contains(d.id)) && !_pending.isPending(d.id);
+
+  bool isTrashed(AdminDoc d) =>
+      (isSoftDeleted(d.data) || _pending.isPending(d.id)) && !_restoringIds.contains(d.id);
 
   bool isProtectedFromPurge(String id, [Map<String, dynamic>? data]) {
     if (_pending.isPending(id) || _restoringIds.contains(id) || _inFlightWrites.containsKey(id)) {
@@ -366,33 +371,14 @@ class SoftDeleteUndo {
     required String undoLabel,
     required String undoAllLabel,
   }) {
+    // After the 10-second Undo window closes, leave the document in
+    // «المحذوفات مؤخرًا» (30-day trash) and keep inline media intact (#146).
     _pending.schedule(id, () async {
       _entries.remove(id);
       _pendingDeletedAt.remove(id);
-      try {
-        await repo.delete(collection, id);
-        if (removeMedia) {
-          await removeOrphanedDocMedia(repo.media, docData);
-        }
-      } catch (e) {
-        try {
-          await repo.update(collection, id, {'deletedAt': null});
-        } catch (_) {}
-        if (!isMounted()) return;
-        onChanged();
-        _syncAfterExpiry(
-          messenger,
-          failedMsg: failedMsg,
-          undoLabel: undoLabel,
-          undoAllLabel: undoAllLabel,
-        );
-        showSnack(
-          messenger,
-          SnackBar(content: Text(failedMsg.replaceAll('{e}', formatAdminError(e)))),
-          deferWhileUndo: true,
-        );
-        return;
-      }
+      // Yield a microtask so synchronous expiry inside `_onBarMounted`
+      // (`initState`) never calls `removeCurrentSnackBar` during `build`.
+      await Future<void>.microtask(() {});
       if (!isMounted()) return;
       _syncAfterExpiry(
         messenger,
@@ -401,6 +387,111 @@ class SoftDeleteUndo {
         undoAllLabel: undoAllLabel,
       );
     });
+  }
+
+  /// Restores [id] from «المحذوفات مؤخرًا» (`deletedAt: null`, plus optional
+  /// [newSlug] on slug collision), cancelling any active 10s Undo entry and
+  /// serializing after any in-flight soft-delete write.
+  Future<bool> restoreFromTrash({
+    required AdminBackend repo,
+    required String collection,
+    required String id,
+    String? newSlug,
+    ScaffoldMessengerState? messenger,
+    String undoFailedMsg = '',
+    String undoLabel = '',
+    String undoAllLabel = '',
+  }) async {
+    final wasPending = _pending.undo(id);
+    final restoreGen = (_gen[id] ?? 0) + 1;
+    _gen[id] = restoreGen;
+    _entries.remove(id);
+    final pendingTs = _pendingDeletedAt.remove(id);
+    if (pendingTs != null) _undoneCutoffs[id] = pendingTs;
+    _restoringIds.add(id);
+    if (isMounted()) {
+      onChanged();
+      if (wasPending) {
+        _syncAfterExpiry(
+          messenger,
+          failedMsg: undoFailedMsg,
+          undoLabel: undoLabel,
+          undoAllLabel: undoAllLabel,
+        );
+      }
+    }
+    var ok = false;
+    await _enqueueWrite(id, (prev) async {
+      if (prev != null) {
+        try {
+          await prev;
+        } catch (_) {}
+      }
+      try {
+        await repo.update(collection, id, {
+          'deletedAt': null,
+          'slug': ?newSlug,
+        });
+        ok = true;
+        return false;
+      } catch (_) {
+        ok = false;
+        rethrow;
+      } finally {
+        if (_gen[id] == restoreGen) _restoringIds.remove(id);
+        if (isMounted()) onChanged();
+      }
+    });
+    return ok;
+  }
+
+  /// Permanently deletes [id] from Firestore (and removes orphaned inline media
+  /// when [removeMedia] is true), cancelling any active 10s Undo entry and
+  /// serializing after any in-flight soft-delete write.
+  Future<void> permanentDeleteFromTrash({
+    required AdminBackend repo,
+    required String collection,
+    required String id,
+    required Map<String, dynamic> docData,
+    ScaffoldMessengerState? messenger,
+    String undoFailedMsg = '',
+    String undoLabel = '',
+    String undoAllLabel = '',
+  }) async {
+    final wasPending = _pending.undo(id);
+    final delGen = (_gen[id] ?? 0) + 1;
+    _gen[id] = delGen;
+    _entries.remove(id);
+    _pendingDeletedAt.remove(id);
+    _restoringIds.remove(id);
+    _purging.add(id);
+    if (isMounted()) {
+      onChanged();
+      if (wasPending) {
+        _syncAfterExpiry(
+          messenger,
+          failedMsg: undoFailedMsg,
+          undoLabel: undoLabel,
+          undoAllLabel: undoAllLabel,
+        );
+      }
+    }
+    try {
+      await _enqueueWrite(id, (prev) async {
+        if (prev != null) {
+          try {
+            await prev;
+          } catch (_) {}
+        }
+        await repo.delete(collection, id);
+        if (removeMedia) {
+          await removeOrphanedDocMedia(repo.media, docData);
+        }
+        return false;
+      });
+    } finally {
+      _purging.remove(id);
+    }
   }
 
   Future<void> delete({

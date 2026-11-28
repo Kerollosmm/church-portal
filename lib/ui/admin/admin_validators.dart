@@ -72,6 +72,37 @@ const duplicatableCollections = {'pages', 'liturgies', 'meetings', 'alerts', 'se
 typedef DuplicatePageResult = ({Map<String, Object?> defaults, bool droppedOwnedImage});
 typedef DuplicateDocResult = DuplicatePageResult;
 
+/// Result of checking a trashed `pages` / `categories` doc's slug against
+/// currently live slugs before restoring it from «المحذوفات مؤخرًا».
+typedef RestoreSlugResolution = ({
+  bool collided,
+  String originalSlug,
+  String proposedSlug,
+});
+
+/// Resolves a safe `slug` when restoring a soft-deleted `pages` or `categories`
+/// document. When [originalSlug] is valid and absent from [takenSlugs], returns
+/// `collided: false`; otherwise proposes a unique valid slug.
+RestoreSlugResolution resolveRestoreSlug(
+  Map<String, dynamic> data, {
+  required Set<String> takenSlugs,
+}) {
+  final original = (data['slug'] is String ? data['slug'] as String : '').trim();
+  final title = [
+    data['titleAr'],
+    data['nameAr'],
+    data['titleEn'],
+    data['nameEn'],
+  ].whereType<String>().map((s) => s.trim()).firstWhere((s) => s.isNotEmpty, orElse: () => '');
+  final valid = isValidSlug(original);
+  final collided = valid && takenSlugs.contains(original);
+  if (valid && !collided) {
+    return (collided: false, originalSlug: original, proposedSlug: original);
+  }
+  final proposed = valid ? slugFromTitle(original, taken: takenSlugs) : slugFromTitle(title, taken: takenSlugs);
+  return (collided: true, originalSlug: original, proposedSlug: proposed);
+}
+
 String _prefixedTitle(String raw, String prefix, int maxLen) {
   final trimmed = raw.trim();
   if (trimmed.isEmpty) return '';
