@@ -17,7 +17,11 @@
  *
  * Options:
  *   --dry-run        (default) print per-collection counts, write nothing
- *   --apply          write the missing keys (WriteBatch, 400 per batch)
+ *   --apply          write the missing keys (WriteBatch, 400 per batch).
+ *                    Each update is preconditioned on the snapshot's
+ *                    lastUpdateTime so a concurrent admin edit is never
+ *                    overwritten. A conflict re-reads and recomputes the
+ *                    patch; a stale patch is never retried.
  *   --project <id>   Firebase project id (default: asafra-church-portal or $GCLOUD_PROJECT)
  *
  * Production runs need the owner's explicit OK.
@@ -49,8 +53,8 @@ function missingPatch(col, data) {
 }
 
 /**
- * Plans the writes for [docsByCol] (collection -> [{id, data}]).
- * Returns { counts: {col: {total, missing}}, writes: [{col, id, patch}] }.
+ * Plans the writes for [docsByCol] (collection -> [{id, data, updateTime?}]).
+ * Returns { counts: {col: {total, missing}}, writes: [{col, id, patch, updateTime}] }.
  */
 function planBackfill(docsByCol) {
   const counts = {};
@@ -58,11 +62,11 @@ function planBackfill(docsByCol) {
   for (const col of COLLECTIONS) {
     const docs = docsByCol[col] || [];
     let missing = 0;
-    for (const { id, data } of docs) {
+    for (const { id, data, updateTime } of docs) {
       const patch = missingPatch(col, data);
       if (patch) {
         missing++;
-        writes.push({ col, id, patch });
+        writes.push({ col, id, patch, updateTime: updateTime || null });
       }
     }
     counts[col] = { total: docs.length, missing };
@@ -75,6 +79,62 @@ function chunk(writes, size = BATCH_SIZE) {
   const out = [];
   for (let i = 0; i < writes.length; i += size) out.push(writes.slice(i, i + size));
   return out;
+}
+
+/** True when [err] is a Firestore precondition / concurrent-write conflict. */
+function isConflict(err) {
+  const code = String((err && (err.code || err.status)) ?? '').toLowerCase();
+  const msg = String((err && err.message) || '').toLowerCase();
+  return (
+    code === 'failed-precondition' ||
+    code === '9' ||
+    msg.includes('failed-precondition') ||
+    msg.includes('does not match the required precondition')
+  );
+}
+
+/**
+ * Re-reads [writes] and returns a fresh plan: only still-missing keys, with
+ * the current updateTime. Deleted docs and docs that now have every key are
+ * dropped. Never returns a stale patch.
+ */
+async function refreshWrites(db, writes) {
+  const next = [];
+  for (const w of writes) {
+    const snap = await db.collection(w.col).doc(w.id).get();
+    if (!snap.exists) continue;
+    const patch = missingPatch(w.col, snap.data());
+    if (patch) next.push({ col: w.col, id: w.id, patch, updateTime: snap.updateTime });
+  }
+  return next;
+}
+
+/**
+ * Commits [part] with lastUpdateTime preconditions. On a conflict, re-reads
+ * the affected docs, recomputes patches, and retries (up to [maxAttempts]).
+ */
+async function commitPart(db, part, maxAttempts = 5) {
+  let pending = part;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const batch = db.batch();
+    for (const { col, id, patch, updateTime } of pending) {
+      const ref = db.collection(col).doc(id);
+      if (updateTime) {
+        batch.update(ref, patch, { lastUpdateTime: updateTime });
+      } else {
+        batch.update(ref, patch);
+      }
+    }
+    try {
+      await batch.commit();
+      return pending.length;
+    } catch (err) {
+      if (!isConflict(err) || attempt === maxAttempts) throw err;
+      pending = await refreshWrites(db, pending);
+      if (!pending.length) return 0;
+    }
+  }
+  return 0;
 }
 
 async function main() {
@@ -97,7 +157,7 @@ async function main() {
   const docsByCol = {};
   for (const col of COLLECTIONS) {
     const snap = await db.collection(col).get();
-    docsByCol[col] = snap.docs.map((d) => ({ id: d.id, data: d.data() }));
+    docsByCol[col] = snap.docs.map((d) => ({ id: d.id, data: d.data(), updateTime: d.updateTime }));
   }
   const { counts, writes } = planBackfill(docsByCol);
   console.log(`project ${projectId} — ${apply ? 'APPLY' : 'dry run'}`);
@@ -113,15 +173,14 @@ async function main() {
     console.log('Dry run: nothing written. Re-run with --apply to write the missing keys.');
     return;
   }
+  let written = 0;
   for (const part of chunk(writes)) {
-    const batch = db.batch();
-    for (const { col, id, patch } of part) batch.update(db.collection(col).doc(id), patch);
-    await batch.commit();
+    written += await commitPart(db, part);
   }
-  console.log(`Backfilled ${writes.length} docs. Run again with --dry-run: it must report 0 docs need backfill.`);
+  console.log(`Backfilled ${written} docs. Run again with --dry-run: it must report 0 docs need backfill.`);
 }
 
-module.exports = { VISIBLE_COLLECTIONS, COLLECTIONS, BATCH_SIZE, missingPatch, planBackfill, chunk };
+module.exports = { VISIBLE_COLLECTIONS, COLLECTIONS, BATCH_SIZE, missingPatch, planBackfill, chunk, isConflict, refreshWrites, commitPart };
 
 if (require.main === module) {
   main().catch((e) => {
