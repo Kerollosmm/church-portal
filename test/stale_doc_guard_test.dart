@@ -4,6 +4,7 @@ import 'package:church_portal/core/theme.dart';
 import 'package:church_portal/data/admin_repository.dart';
 import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/contact_categories.dart';
+import 'package:church_portal/domain/revisions.dart';
 import 'package:church_portal/ui/admin/admin_schema.dart';
 import 'package:church_portal/ui/admin/admin_strings.dart';
 import 'package:church_portal/ui/admin/admin_validators.dart';
@@ -20,8 +21,11 @@ import 'package:material_ui/material_ui.dart';
 /// `get`, `set(..., SetOptions(mergeFields: ...))`, and `FieldValue.serverTimestamp()`.
 class _InMemoryFirestore implements FirebaseFirestore {
   final Map<String, Map<String, dynamic>> store = {};
+  final List<String> docGetPaths = [];
   int _tick = 0;
   int txAttempts = 0;
+  void Function(int txAttempt)? onBeforeTx;
+  void Function(int txAttempt)? onAfterTxCommit;
 
   DateTime nextServerTime() => DateTime.utc(2026, 11, 20, 10, 0, ++_tick);
 
@@ -31,14 +35,18 @@ class _InMemoryFirestore implements FirebaseFirestore {
     SetOptions? options,
     DateTime serverTime,
   ) {
-    final result = <String, dynamic>{...?existing};
+    final result = options == null ? <String, dynamic>{} : <String, dynamic>{...?existing};
     final keysToWrite = options?.mergeFields != null
         ? options!.mergeFields!.map((fp) => fp.components.single).toSet()
         : incoming.keys.toSet();
     for (final k in keysToWrite) {
       if (!incoming.containsKey(k)) continue;
       final v = incoming[k];
-      result[k] = v == FieldValue.serverTimestamp() ? Timestamp.fromDate(serverTime) : v;
+      if (v == FieldValue.delete()) {
+        result.remove(k);
+      } else {
+        result[k] = v == FieldValue.serverTimestamp() ? Timestamp.fromDate(serverTime) : v;
+      }
     }
     return result;
   }
@@ -58,9 +66,11 @@ class _InMemoryFirestore implements FirebaseFirestore {
     int maxAttempts = 5,
   }) async {
     txAttempts++;
+    onBeforeTx?.call(txAttempts);
     final tx = _MemTransaction(this);
     final result = await transactionHandler(tx);
     tx.commit();
+    onAfterTxCommit?.call(txAttempts);
     return result;
   }
 
@@ -98,6 +108,7 @@ class _MemDocRef implements DocumentReference<Map<String, dynamic>> {
 
   @override
   Future<DocumentSnapshot<Map<String, dynamic>>> get([GetOptions? options]) async {
+    db.docGetPaths.add(path);
     final data = db.store[path];
     return _MemSnapshot(id, data == null ? null : Map<String, dynamic>.from(data));
   }
@@ -106,6 +117,11 @@ class _MemDocRef implements DocumentReference<Map<String, dynamic>> {
   Future<void> set(Map<String, dynamic> data, [SetOptions? options]) async {
     final serverTime = db.nextServerTime();
     db.store[path] = db._applyFields(db.store[path], data, options, serverTime);
+  }
+
+  @override
+  Future<void> delete() async {
+    db.store.remove(path);
   }
 
   @override
@@ -132,7 +148,7 @@ class _MemSnapshot implements DocumentSnapshot<Map<String, dynamic>> {
 
 class _MemTransaction implements Transaction {
   final _InMemoryFirestore db;
-  final List<({String path, Map<String, dynamic> data, SetOptions? options})> _writes = [];
+  final List<({String path, Map<String, dynamic>? data, SetOptions? options, bool isDelete})> _writes = [];
 
   _MemTransaction(this.db);
 
@@ -151,6 +167,18 @@ class _MemTransaction implements Transaction {
       path: documentReference.path,
       data: Map<String, dynamic>.from(data as Map),
       options: options,
+      isDelete: false,
+    ));
+    return this;
+  }
+
+  @override
+  Transaction delete(DocumentReference<Object?> documentReference) {
+    _writes.add((
+      path: documentReference.path,
+      data: null,
+      options: null,
+      isDelete: true,
     ));
     return this;
   }
@@ -158,7 +186,11 @@ class _MemTransaction implements Transaction {
   void commit() {
     final serverTime = db.nextServerTime();
     for (final w in _writes) {
-      db.store[w.path] = db._applyFields(db.store[w.path], w.data, w.options, serverTime);
+      if (w.isDelete) {
+        db.store.remove(w.path);
+      } else {
+        db.store[w.path] = db._applyFields(db.store[w.path], w.data!, w.options, serverTime);
+      }
     }
   }
 
@@ -387,6 +419,247 @@ void main() {
       const err = StaleDocumentException('liturgies/l1');
       expect(formatAdminError(err, isAr: true), adminStrings['staleDocError']![0]);
       expect(formatAdminError(err, isAr: false), adminStrings['staleDocError']![1]);
+    });
+
+    test('saveDocFresh and saveFresh throw StaleDocumentException if another writer commits before readback', () async {
+      final db = _InMemoryFirestore();
+      final t0 = DateTime.utc(2026, 11, 1, 8, 0);
+      db.store['settings/features'] = {
+        'theme': 'goldenHour',
+        'heroTitleAr': 'عنوان',
+        'updatedAt': Timestamp.fromDate(t0),
+        'updatedBy': 'seed@church.org',
+      };
+      db.store['pages/p1'] = {
+        'slug': 'about',
+        'titleAr': 'قديم',
+        'updatedAt': Timestamp.fromDate(t0),
+        'updatedBy': 'seed@church.org',
+      };
+      final repo = AdminRepository(db, _FakeAuth());
+
+      // Simulate another admin committing immediately after our transaction commits,
+      // before the post-transaction readback.
+      db.onAfterTxCommit = (attempt) {
+        if (attempt == 1) {
+          db.store['settings/features'] = {
+            ...db.store['settings/features']!,
+            'heroTitleAr': 'تعديل متزامن',
+            'updatedAt': Timestamp.fromDate(DateTime.utc(2026, 11, 1, 9, 0)),
+            'updatedBy': 'other@church.org',
+          };
+        } else if (attempt == 2) {
+          db.store['pages/p1'] = {
+            ...db.store['pages/p1']!,
+            'titleAr': 'صفحة متزامنة',
+            'updatedAt': Timestamp.fromDate(DateTime.utc(2026, 11, 1, 9, 5)),
+            'updatedBy': 'other@church.org',
+          };
+        }
+      };
+
+      await expectLater(
+        repo.saveDocFresh('settings/features', {'theme': 'navy'}, expectedUpdatedAt: t0),
+        throwsA(isA<StaleDocumentException>()),
+      );
+      await expectLater(
+        repo.saveFresh('pages', 'p1', {'slug': 'about-2'}, expectedUpdatedAt: t0),
+        throwsA(isA<StaleDocumentException>()),
+      );
+    });
+
+    test('revertWithRevision persists pendingPreRevert across failed multi-chunk revert and carries updatedAt without readback',
+        () async {
+      final db = _InMemoryFirestore();
+      final t0 = DateTime.utc(2026, 11, 1, 8, 0);
+      final s0 = DateTime.utc(2026, 11, 1, 8, 5);
+      db.store['settings/features'] = {
+        'theme': 'navy',
+        'heroTitleEn': 'New',
+        'pageHeaders': {
+          'home': {'titleAr': 'جديد'},
+        },
+        'updatedAt': Timestamp.fromDate(t0),
+        'updatedBy': 'admin1@church.org',
+      };
+      final initialRev = AdminRevision(
+        collection: 'settings',
+        docId: 'features',
+        docPath: 'settings/features',
+        previous: const {
+          'theme': 'goldenHour',
+          'pageHeaders': {
+            'home': {'titleAr': 'قديم'},
+          },
+        },
+        removedKeys: const ['heroTitleEn'],
+        savedAt: s0,
+        savedBy: 'admin1@church.org',
+      );
+      db.store['admin_revisions/settings__features'] = {
+        'collection': 'settings',
+        'docId': 'features',
+        'docPath': 'settings/features',
+        'previous': initialRev.previous,
+        'removedKeys': initialRev.removedKeys,
+        'savedAt': Timestamp.fromDate(s0),
+        'savedBy': 'admin1@church.org',
+      };
+      final repo = AdminRepository(db, _FakeAuth());
+
+      // Fail on the 2nd transaction (chunk 1) after chunk 0 has committed.
+      db.onBeforeTx = (attempt) {
+        if (attempt == 2) throw StateError('network-drop');
+      };
+
+      AdminRevision? buildSwap(Map<String, dynamic> preRevertDoc, AdminRevision currentRev) {
+        final reverted = applyRevisionPatch(preRevertDoc, currentRev);
+        return buildRevisionPayload(
+          currentRev.collection,
+          currentRev.docId,
+          preRevertDoc,
+          reverted,
+          savedBy: repo.actor,
+        );
+      }
+
+      await expectLater(
+        repo.revertWithRevision(
+          revision: initialRev,
+          docWriteChunks: [
+            {'theme': 'goldenHour', 'heroTitleEn': revisionDeleteField},
+            {
+              'pageHeaders': {
+                'home': {'titleAr': 'قديم'},
+              },
+            },
+          ],
+          currentDocData: Map<String, dynamic>.from(db.store['settings/features']!),
+          expectedDocUpdatedAt: t0,
+          expectedRevSavedAt: s0,
+          buildSwappedRevision: buildSwap,
+        ),
+        throwsA(isA<StateError>()),
+      );
+
+      // Verify NO post-commit doc readbacks happened between chunks!
+      expect(db.docGetPaths, isEmpty);
+      // Chunk 0 committed theme & removed heroTitleEn, and preserved updatedAt at t0.
+      expect(db.store['settings/features']!['theme'], 'goldenHour');
+      expect(db.store['settings/features']!.containsKey('heroTitleEn'), isFalse);
+      expect((db.store['settings/features']!['updatedAt'] as Timestamp).toDate().toUtc(), t0);
+      // pendingPreRevert was durably latched onto the revision doc.
+      final latchedRev = await repo.getRevision('settings', 'features');
+      expect(latchedRev, isNotNull);
+      expect(latchedRev!.pendingPreRevert, {'theme': 'navy', 'heroTitleEn': 'New', 'pageHeaders': {'home': {'titleAr': 'جديد'}}});
+
+      // Retry after reloading the doc and revision (simulating closing & reopening editor).
+      db.onBeforeTx = null;
+      db.docGetPaths.clear();
+      final result = await repo.revertWithRevision(
+        revision: latchedRev,
+        docWriteChunks: [
+          {
+            'pageHeaders': {
+              'home': {'titleAr': 'قديم'},
+            },
+          },
+        ],
+        currentDocData: Map<String, dynamic>.from(db.store['settings/features']!),
+        expectedDocUpdatedAt: t0,
+        expectedRevSavedAt: latchedRev.savedAt,
+        buildSwappedRevision: buildSwap,
+      );
+
+      expect(result.docData['theme'], 'goldenHour');
+      expect(result.docData['pageHeaders'], {
+        'home': {'titleAr': 'قديم'},
+      });
+      // Swapped revision MUST contain the FULL pre-attempt-1 state (including theme & heroTitleEn from chunk 0)!
+      expect(result.swappedRevision, isNotNull);
+      expect(result.swappedRevision!.previous, {
+        'theme': 'navy',
+        'heroTitleEn': 'New',
+        'pageHeaders': {
+          'home': {'titleAr': 'جديد'},
+        },
+      });
+      expect(result.swappedRevision!.removedKeys, isEmpty);
+      expect(result.swappedRevision!.pendingPreRevert, isNull);
+    });
+
+    test('revertWithRevision rejects concurrent save occurring between chunks', () async {
+      final db = _InMemoryFirestore();
+      final t0 = DateTime.utc(2026, 11, 1, 8, 0);
+      final s0 = DateTime.utc(2026, 11, 1, 8, 5);
+      db.store['settings/features'] = {
+        'theme': 'navy',
+        'pageHeaders': {
+          'home': {'titleAr': 'جديد'},
+        },
+        'updatedAt': Timestamp.fromDate(t0),
+        'updatedBy': 'admin1@church.org',
+      };
+      final rev = AdminRevision(
+        collection: 'settings',
+        docId: 'features',
+        docPath: 'settings/features',
+        previous: const {
+          'theme': 'goldenHour',
+          'pageHeaders': {
+            'home': {'titleAr': 'قديم'},
+          },
+        },
+        savedAt: s0,
+        savedBy: 'admin1@church.org',
+      );
+      db.store['admin_revisions/settings__features'] = {
+        'collection': 'settings',
+        'docId': 'features',
+        'docPath': 'settings/features',
+        'previous': rev.previous,
+        'savedAt': Timestamp.fromDate(s0),
+        'savedBy': 'admin1@church.org',
+      };
+      final repo = AdminRepository(db, _FakeAuth());
+
+      // Another admin commits a concurrent edit right after chunk 0 commits.
+      db.onAfterTxCommit = (attempt) {
+        if (attempt == 1) {
+          db.store['settings/features'] = {
+            ...db.store['settings/features']!,
+            'heroTitleAr': 'تعديل متزامن',
+            'updatedAt': Timestamp.fromDate(DateTime.utc(2026, 11, 1, 9, 0)),
+            'updatedBy': 'other@church.org',
+          };
+        }
+      };
+
+      await expectLater(
+        repo.revertWithRevision(
+          revision: rev,
+          docWriteChunks: [
+            {'theme': 'goldenHour'},
+            {
+              'pageHeaders': {
+                'home': {'titleAr': 'قديم'},
+              },
+            },
+          ],
+          currentDocData: Map<String, dynamic>.from(db.store['settings/features']!),
+          expectedDocUpdatedAt: t0,
+          expectedRevSavedAt: s0,
+          buildSwappedRevision: (pre, r) => buildRevisionPayload('settings', 'features', pre, applyRevisionPatch(pre, r)),
+        ),
+        throwsA(isA<StaleDocumentException>()),
+      );
+
+      // No post-commit doc read-back happened between chunk 0 and chunk 1, and pageHeaders was NOT overwritten!
+      expect(db.docGetPaths, isEmpty);
+      expect(db.store['settings/features']!['pageHeaders'], {
+        'home': {'titleAr': 'جديد'},
+      });
+      expect(db.store['settings/features']!['heroTitleAr'], 'تعديل متزامن');
     });
   });
 

@@ -256,5 +256,48 @@ void main() {
       expect(next, {'nameAr': 'قديم', 'extra': 'keep'});
       expect(current['notes'], 'ملاحظة'); // original not mutated
     });
+
+    test('AdminRevision preserves pendingPreRevert and reconstructPreRevertDoc overlays affected keys', () {
+      final rev = AdminRevision(
+        collection: 'settings',
+        docId: 'features',
+        docPath: 'settings/features',
+        previous: const {'theme': 'goldenHour', 'bannerAr': 'قديم'},
+        removedKeys: const ['heroTitleEn'],
+        pendingPreRevert: const {'theme': 'navy', 'heroTitleEn': 'New'},
+        savedAt: DateTime.utc(2026, 11, 28, 18, 30),
+        savedBy: 'admin@x.test',
+      );
+      final parsed = AdminRevision.tryFromMap(rev.toMap());
+      expect(parsed?.pendingPreRevert, {'theme': 'navy', 'heroTitleEn': 'New'});
+
+      // Simulate chunk 0 already reverted 'theme' to 'goldenHour' and deleted 'heroTitleEn',
+      // while 'bannerAr' was absent before attempt 1 and 'unrelated' stays intact.
+      final curDoc = <String, dynamic>{
+        'theme': 'goldenHour',
+        'bannerAr': 'جديد',
+        'unrelated': 'keep-me',
+      };
+      final reconstructed = reconstructPreRevertDoc(curDoc, parsed!);
+      expect(reconstructed, {
+        'theme': 'navy',
+        'heroTitleEn': 'New',
+        'unrelated': 'keep-me',
+      });
+    });
+
+    test('reconstructPreRevertDoc handles empty pendingPreRevert map when no affected keys existed', () {
+      final rev = AdminRevision(
+        collection: 'pages',
+        docId: 'p1',
+        docPath: 'pages/p1',
+        previous: const {'subtitleAr': 'فرعي'},
+        pendingPreRevert: const {},
+        savedAt: DateTime.utc(2026, 11, 28, 18, 30),
+        savedBy: 'admin@x.test',
+      );
+      final reconstructed = reconstructPreRevertDoc({'subtitleAr': 'فرعي', 'titleAr': 'عنوان'}, rev);
+      expect(reconstructed, {'titleAr': 'عنوان'});
+    });
   });
 }

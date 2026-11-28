@@ -3979,6 +3979,101 @@ describe('admin_revisions (#160)', () => {
     await assertSucceeds(deleteDoc(ownerContactRef));
   });
 
+  test('derives owner authorization from target path and protected settings/features keys even if ownerOnly is omitted or false', async () => {
+    const ed = db(EDITOR);
+    const own = db(OWNER);
+
+    // Editor cannot spoof ownerOnly: false on settings/assistant, settings/contact, or admins/*
+    await assertFails(setDoc(doc(ed, 'admin_revisions', 'settings__assistant'), revPayload(EDITOR, {
+      collection: 'settings',
+      docId: 'assistant',
+      docPath: 'settings/assistant',
+      previous: { perDay: 3 },
+      removedKeys: [],
+      ownerOnly: false,
+    })));
+    await assertFails(setDoc(doc(ed, 'admin_revisions', 'settings__contact'), revPayload(EDITOR, {
+      collection: 'settings',
+      docId: 'contact',
+      docPath: 'settings/contact',
+      previous: { titleAr: 'قديم' },
+      removedKeys: [],
+      ownerOnly: false,
+    })));
+    await assertFails(setDoc(doc(ed, 'admin_revisions', 'admins__u1'), revPayload(EDITOR, {
+      collection: 'admins',
+      docId: 'u1',
+      docPath: 'admins/u1',
+      previous: { role: 'editor' },
+      removedKeys: [],
+      ownerOnly: false,
+    })));
+
+    // Editor cannot spoof ownerOnly: false when previous or removedKeys touches protected settings/features keys
+    await assertFails(setDoc(doc(ed, 'admin_revisions', 'settings__features'), revPayload(EDITOR, {
+      collection: 'settings',
+      docId: 'features',
+      docPath: 'settings/features',
+      previous: { englishEnabled: true },
+      removedKeys: [],
+      ownerOnly: false,
+    })));
+    await assertFails(setDoc(doc(ed, 'admin_revisions', 'settings__features'), revPayload(EDITOR, {
+      collection: 'settings',
+      docId: 'features',
+      docPath: 'settings/features',
+      previous: { theme: 'navy' },
+      removedKeys: ['errorReporting'],
+      ownerOnly: false,
+    })));
+
+    // Even if an unmarked protected revision already exists, editor cannot update or delete it
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'admin_revisions', 'settings__assistant'), {
+        collection: 'settings',
+        docId: 'assistant',
+        docPath: 'settings/assistant',
+        previous: { perDay: 3 },
+        ownerOnly: false,
+        savedAt: Timestamp.now(),
+        savedBy: `${OWNER}@x.test`,
+      });
+    });
+    await assertFails(setDoc(doc(ed, 'admin_revisions', 'settings__assistant'), revPayload(EDITOR, {
+      collection: 'settings',
+      docId: 'assistant',
+      docPath: 'settings/assistant',
+      previous: { perDay: 1 },
+      removedKeys: [],
+      ownerOnly: false,
+    })));
+    await assertFails(deleteDoc(doc(ed, 'admin_revisions', 'settings__assistant')));
+    await assertSucceeds(deleteDoc(doc(own, 'admin_revisions', 'settings__assistant')));
+
+    // Editor CAN create/update/latch pendingPreRevert/delete non-owner settings/features revisions
+    const featRef = doc(ed, 'admin_revisions', 'settings__features');
+    await assertSucceeds(setDoc(featRef, revPayload(EDITOR, {
+      collection: 'settings',
+      docId: 'features',
+      docPath: 'settings/features',
+      previous: { theme: 'goldenHour' },
+      removedKeys: ['bannerAr'],
+      ownerOnly: false,
+    })));
+    await assertSucceeds(updateDoc(featRef, {
+      pendingPreRevert: { theme: 'navy', bannerAr: 'جديد' },
+    }));
+    // Latch cannot be overwritten a second time without a full savedAt == request.time write
+    await assertFails(updateDoc(featRef, {
+      pendingPreRevert: { theme: 'green' },
+    }));
+    // Latch cannot smuggle owner-only keys
+    await assertFails(updateDoc(featRef, {
+      pendingPreRevert: { englishEnabled: false },
+    }));
+    await assertSucceeds(deleteDoc(featRef));
+  });
+
   test('reverting added optional keys via deleteField() succeeds on pages and settings/features', async () => {
     const ed = db(EDITOR);
     const pageRef = doc(ed, 'pages', 'p-rev-1');
