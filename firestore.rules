@@ -591,15 +591,38 @@ service cloud.firestore {
     // ---------------------- admin revisions (#160) -----------------------
     // One previous changed-fields snapshot per edited document
     // (`admin_revisions/{collection}__{docId}`). Strictly admin-only (never
-    // public); ownerOnly revisions require owner role to create/update/delete.
+    // public); owner authorization is derived from `ownerOnly`, target path,
+    // and protected `settings/features` keys (not `ownerOnly` flag alone).
     match /admin_revisions/{revId} {
       allow read: if isAdmin();
       allow create, update: if isAdmin() && validAdminRevision(revId, request.resource.data);
-      allow delete: if isAdmin() && (resource.data.get('ownerOnly', false) != true || hasOwnerRole());
+      allow delete: if isAdmin() && (!revisionNeedsOwner(resource.data) || hasOwnerRole());
+    }
+
+    function ownerOnlyFeaturesKeys() {
+      return ['englishEnabled', 'errorReporting', 'assistantEnabled', 'push', 'pushVapidKey',
+              'venues', 'audiences', 'seasonVerses', 'installAndroidUrl', 'installAndroidUrl32'];
+    }
+
+    function revisionNeedsOwner(d) {
+      return d.get('ownerOnly', false) == true
+        || d.get('docPath', '') in ['settings/contact', 'settings/assistant']
+        || d.get('collection', '') == 'admins'
+        || (d.get('docPath', '') == 'settings/features'
+            && ((d.get('previous', {}) is map && d.get('previous', {}).keys().hasAny(ownerOnlyFeaturesKeys()))
+                || (d.get('removedKeys', []) is list && d.get('removedKeys', []).hasAny(ownerOnlyFeaturesKeys()))
+                || (d.get('pendingPreRevert', {}) is map
+                    && d.get('pendingPreRevert', {}).keys().hasAny(ownerOnlyFeaturesKeys()))));
     }
 
     function validAdminRevision(revId, d) {
-      return d.keys().hasOnly(['collection', 'docId', 'docPath', 'previous', 'removedKeys', 'ownerOnly', 'savedAt', 'savedBy'])
+      let isLatchPreRevert = resource != null
+        && d.diff(resource.data).affectedKeys().hasOnly(['pendingPreRevert'])
+        && resource.data.get('pendingPreRevert', null) == null
+        && ('pendingPreRevert' in d)
+        && d.pendingPreRevert is map;
+      return d.keys().hasOnly(['collection', 'docId', 'docPath', 'previous', 'removedKeys', 'ownerOnly',
+                               'pendingPreRevert', 'savedAt', 'savedBy'])
         && d.keys().hasAll(['collection', 'docId', 'docPath', 'previous', 'savedAt', 'savedBy'])
         && d.collection is string && d.collection.matches('^[A-Za-z0-9_-]{1,40}$')
         && d.docId is string && d.docId.size() >= 1 && d.docId.size() <= 128 && !d.docId.matches('.*[/].*')
@@ -607,11 +630,14 @@ service cloud.firestore {
         && d.docPath == d.collection + '/' + d.docId
         && d.previous is map && d.previous.size() <= 80
         && optList(d, 'removedKeys', 80)
+        && (!('pendingPreRevert' in d) || d.pendingPreRevert == null
+            || (d.pendingPreRevert is map && d.pendingPreRevert.size() <= 160))
         && optBool(d, 'ownerOnly')
-        && (d.get('ownerOnly', false) != true || hasOwnerRole())
-        && (resource == null || resource.data.get('ownerOnly', false) != true || hasOwnerRole())
-        && d.savedAt == request.time
-        && d.savedBy == request.auth.token.get('email', request.auth.uid);
+        && (!revisionNeedsOwner(d) || hasOwnerRole())
+        && (resource == null || !revisionNeedsOwner(resource.data) || hasOwnerRole())
+        && (isLatchPreRevert
+            || (d.savedAt == request.time
+                && d.savedBy == request.auth.token.get('email', request.auth.uid)));
     }
 
     // ------------------------------- settings -------------------------------

@@ -839,10 +839,11 @@ class _ChurchInfoScreenState extends State<ChurchInfoScreen> {
         final changed = !_loaded || latest?.updatedAt != _shown?.updatedAt || (latest == null) != (_shown == null);
         final editor = _editorKey.currentState;
         final saving = editor?.saving ?? false;
+        final reverting = editor?.reverting ?? false;
         final dirty = editor?.dirty ?? false;
         final echo =
             _loaded && editor != null && isEchoOfEditor(_shown?.data ?? const {}, latest?.data, editor.collect());
-        if (changed && (!dirty && !saving || echo)) {
+        if (changed && (!dirty && !saving && !reverting || echo)) {
           // The snapshot of our own save (only metadata or the values the form
           // already holds changed) keeps the form and its scroll position.
           if (_loaded && !echo) _editorKey = GlobalKey<DocEditorState>();

@@ -126,6 +126,7 @@ class AdminRevision {
   final Map<String, dynamic> previous;
   final List<String> removedKeys;
   final bool ownerOnly;
+  final Map<String, dynamic>? pendingPreRevert;
   final DateTime? savedAt;
   final String savedBy;
 
@@ -136,6 +137,7 @@ class AdminRevision {
     required this.previous,
     this.removedKeys = const [],
     this.ownerOnly = false,
+    this.pendingPreRevert,
     this.savedAt,
     this.savedBy = '',
   });
@@ -168,6 +170,12 @@ class AdminRevision {
         for (final k in rawRemoved)
           if (k is String && k.isNotEmpty) k,
     ];
+    final rawPending = m['pendingPreRevert'];
+    final pendingPreRevert = rawPending is Map
+        ? <String, dynamic>{
+            for (final e in rawPending.entries) '${e.key}': deepCopyRevisionValue(e.value),
+          }
+        : null;
     final rev = AdminRevision(
       collection: col,
       docId: docId,
@@ -175,6 +183,7 @@ class AdminRevision {
       previous: previous,
       removedKeys: removedKeys,
       ownerOnly: m['ownerOnly'] == true,
+      pendingPreRevert: pendingPreRevert,
       savedAt: parseDate(m['savedAt']),
       savedBy: m['savedBy'] is String ? m['savedBy'] as String : '',
     );
@@ -188,6 +197,7 @@ class AdminRevision {
         'previous': deepCopyRevisionValue(previous),
         if (removedKeys.isNotEmpty) 'removedKeys': List<String>.from(removedKeys),
         if (ownerOnly) 'ownerOnly': true,
+        if (pendingPreRevert != null) 'pendingPreRevert': deepCopyRevisionValue(pendingPreRevert),
         'savedAt': savedAtOverride ?? savedAt,
         'savedBy': savedByOverride ?? savedBy,
       };
@@ -308,4 +318,29 @@ Set<String> extractRevisionMediaIds(AdminRevision? revision) =>
 bool isRevisionApplicableToKeys(AdminRevision? revision, Set<String> allowedKeys) {
   if (revision == null || revision.isEmpty) return false;
   return revision.affectedKeys.every(allowedKeys.contains);
+}
+
+/// Captures the subset of [doc] keys listed in [affectedKeys] (deep-copied)
+/// so a multi-chunk revert can persist pre-revert values before chunk 0 commits.
+Map<String, dynamic> extractAffectedFields(Map<String, dynamic> doc, Iterable<String> affectedKeys) => {
+      for (final k in affectedKeys)
+        if (doc.containsKey(k)) k: deepCopyRevisionValue(doc[k]),
+    };
+
+/// Reconstructs the pre-attempt-1 document state from [curDoc] and
+/// [revision.pendingPreRevert] so retries after a partial multi-chunk revert
+/// capture every reverted field in the swapped revision.
+Map<String, dynamic> reconstructPreRevertDoc(Map<String, dynamic> curDoc, AdminRevision revision) {
+  final next = <String, dynamic>{
+    for (final e in curDoc.entries) e.key: deepCopyRevisionValue(e.value),
+  };
+  final pending = revision.pendingPreRevert;
+  if (pending == null) return next;
+  for (final k in revision.affectedKeys) {
+    next.remove(k);
+  }
+  for (final e in pending.entries) {
+    next[e.key] = deepCopyRevisionValue(e.value);
+  }
+  return next;
 }
