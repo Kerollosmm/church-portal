@@ -205,5 +205,72 @@ void main() {
       expect(content.entries, isEmpty);
       expect(sitemapPaths(content), isNot(contains('/section/youth')));
     });
+
+    test('sitemap excludes unscheduled/expired custom pages and categories emptied by schedule (#164)', () {
+      final export = {
+        'exportedAt': '2026-12-05T10:00:00.000Z',
+        'features': {
+          'sections': {Sections.customSections: true, Sections.customPages: true}
+        },
+        'meetings': [],
+        'activities': [],
+        'facilities': [],
+        'priests': [],
+        'saints': [],
+        'milestones': [],
+        'categories': [
+          {'id': 'k-active', 'data': {'slug': 'active-cat', 'nameAr': 'نشط'}},
+          {'id': 'k-future', 'data': {'slug': 'future-cat', 'nameAr': 'قادم'}},
+          {'id': 'k-expired', 'data': {'slug': 'expired-cat', 'nameAr': 'منتهي'}},
+        ],
+        'entries': [
+          {
+            'id': 'e-active',
+            'data': {
+              'categoryId': 'k-active',
+              'titleAr': 'عنصر نشط',
+              'startsAt': '2026-12-01T00:00:00.000Z',
+              'endsAt': '2026-12-10T00:00:00.000Z',
+            },
+          },
+          {
+            'id': 'e-future',
+            'data': {'categoryId': 'k-future', 'titleAr': 'عنصر قادم', 'startsAt': '2026-12-06T00:00:00.000Z'},
+          },
+        ],
+        'pages': [
+          {
+            'id': 'p-active',
+            'data': {
+              'slug': 'active-page',
+              'titleAr': 'صفحة نشطة',
+              'startsAt': '2026-12-01T00:00:00.000Z',
+              'endsAt': '2026-12-10T00:00:00.000Z',
+            },
+          },
+          {
+            'id': 'p-future',
+            'data': {'slug': 'future-page', 'titleAr': 'صفحة قادمة', 'startsAt': '2026-12-06T00:00:00.000Z'},
+          },
+          {
+            'id': 'p-expired',
+            'data': {
+              'slug': 'expired-page',
+              'titleAr': 'صفحة منتهية',
+              'placement': 'section',
+              'categoryId': 'k-expired',
+              'endsAt': '2026-12-04T23:59:59.000Z',
+            },
+          },
+        ],
+      };
+      final paths = sitemapPaths(sitemapContentFromExport(export));
+      expect(paths, contains('/section/active-cat'));
+      expect(paths, contains('/page/active-page'));
+      expect(paths, isNot(contains('/section/future-cat')));
+      expect(paths, isNot(contains('/section/expired-cat')));
+      expect(paths, isNot(contains('/page/future-page')));
+      expect(paths, isNot(contains('/page/expired-page')));
+    });
   });
 }
