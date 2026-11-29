@@ -2,10 +2,13 @@
 // Standard Web APIs only (compatible with Cloudflare Workers and Node.js 22+).
 
 import {
+  batchGetDocs,
   deleteDocument,
   getCachedAccessToken,
   isSoftDeleted,
   listCollection,
+  listCollectionPage,
+  patchDoc,
   queryExpiredSoftDeletes,
 } from './firestore_rest.js';
 import { toCairoIsoDate } from './push_reminders.js';
@@ -284,10 +287,24 @@ export function extractInlineMediaIds(data) {
 }
 
 /**
+ * Extracts deduplicated inline `media/{id}` identifiers from an `admin_revisions`
+ * document (`previous`, `pendingPreRevert`, or top-level).
+ */
+export function extractRevisionInlineMediaIds(revData) {
+  if (!revData || typeof revData !== 'object') return [];
+  const ids = new Set([
+    ...extractInlineMediaIds(revData),
+    ...extractInlineMediaIds(revData.previous),
+    ...extractInlineMediaIds(revData.pendingPreRevert),
+  ]);
+  return Array.from(ids);
+}
+
+/**
  * Purges soft-deleted documents older than [TRASH_RETENTION_DAYS] (30 days)
- * across all 12 content/page collections and `contact_messages`, plus inline
- * `media/{id}` documents for content collections, within Cloudflare's
- * subrequest budget.
+ * across all 12 content/page collections and `contact_messages`, plus ref-safe
+ * cleanup of inline `media/{id}` documents for content collections, within
+ * Cloudflare's subrequest budget.
  *
  * @param {object} env Worker environment / secrets.
  * @param {object} [options={}]
@@ -297,7 +314,7 @@ export function extractInlineMediaIds(data) {
  * @param {Function} [options.mintToken] Optional custom token minter.
  * @param {object|string} [options.serviceAccount] Service account override.
  * @param {number} [options.maxPerCollection=20] Per-collection query limit.
- * @param {number} [options.maxSubrequests=35] Subrequest cap for queries + deletes.
+ * @param {number} [options.maxSubrequests=35] Subrequest cap for queries + reads + writes/deletes.
  * @returns {Promise<object>} Purge summary.
  */
 export async function purgeExpiredTrash(env, options = {}) {
@@ -361,24 +378,76 @@ export async function purgeExpiredTrash(env, options = {}) {
 
   let purgedCount = 0;
   let mediaDeletedCount = 0;
+  let mediaRefsUpdatedCount = 0;
   let skippedConflicts = 0;
   const purgedByCollection = {};
+
+  let revisionsLoaded = false;
+  let revisionsComplete = true;
+  const revisionsById = new Map();
+  const revisionMediaCounts = new Map();
+
+  const ensureRevisionsLoaded = async () => {
+    if (revisionsLoaded) return;
+    revisionsLoaded = true;
+    let pageToken = null;
+    while (true) {
+      if (subrequests >= maxSubrequests) {
+        revisionsComplete = false;
+        capped = true;
+        break;
+      }
+      subrequests++;
+      const page = await listCollectionPage(projectId, token, 'admin_revisions', 100, pageToken, fetchImpl);
+      for (const r of page.docs) {
+        revisionsById.set(r.id, r.data);
+        for (const mid of extractRevisionInlineMediaIds(r.data)) {
+          let set = revisionMediaCounts.get(mid);
+          if (!set) {
+            set = new Set();
+            revisionMediaCounts.set(mid, set);
+          }
+          set.add(r.id);
+        }
+      }
+      if (!page.nextPageToken) break;
+      pageToken = page.nextPageToken;
+    }
+  };
 
   for (const { col, doc } of candidates) {
     if (subrequests >= maxSubrequests) {
       capped = true;
       break;
     }
-    const mediaIds = col === 'contact_messages' ? [] : extractInlineMediaIds(doc.data);
-    // Reserve subrequest budget for the parent delete plus all of its inline
-    // media before deleting the parent so the cap never orphans media, while
-    // keeping the parent updateTime precondition first so a conflict skips
-    // both the parent and its media.
-    if (!dryRun && subrequests + 1 + mediaIds.length > maxSubrequests) {
-      capped = true;
-      continue;
+    const docMediaIds = col === 'contact_messages' ? [] : extractInlineMediaIds(doc.data);
+    const ownRevId = col === 'contact_messages' ? null : `${col}__${doc.id}`;
+
+    if (!dryRun && docMediaIds.length > 0) {
+      // Reserve minimum subrequests before reading admin_revisions / deleting parent:
+      // 1 (revisions page) + 1 (parent delete) + 1 (media batchGet) + docMediaIds.length (media writes/deletes).
+      if (!revisionsLoaded && subrequests + 3 + docMediaIds.length > maxSubrequests) {
+        capped = true;
+        continue;
+      }
+      await ensureRevisionsLoaded();
     }
+
+    const ownRevData = ownRevId && revisionsLoaded ? revisionsById.get(ownRevId) || null : null;
+    const mediaIds = ownRevData
+      ? Array.from(new Set([...docMediaIds, ...extractRevisionInlineMediaIds(ownRevData)]))
+      : docMediaIds;
+
+    // Reserve worst-case subrequests for the parent delete, optional own
+    // revision delete, media batchGet, and per-media patch/delete before
+    // deleting the parent so the cap never leaves media uncleaned.
     if (!dryRun) {
+      const revDeleteBudget = ownRevData ? 1 : 0;
+      const mediaBudget = mediaIds.length > 0 ? 1 + mediaIds.length : 0;
+      if (subrequests + 1 + revDeleteBudget + mediaBudget > maxSubrequests) {
+        capped = true;
+        continue;
+      }
       subrequests++;
       // updateTime precondition: if an admin restored or edited the doc after
       // our query, Firestore rejects the delete and we leave it (and its media)
@@ -398,12 +467,77 @@ export async function purgeExpiredTrash(env, options = {}) {
     purgedCount++;
     purgedByCollection[col] = (purgedByCollection[col] || 0) + 1;
 
-    for (const mid of mediaIds) {
-      if (!dryRun) {
-        subrequests++;
-        await deleteDocument(projectId, token, `media/${mid}`, fetchImpl).catch(() => {});
+    if (dryRun) {
+      continue;
+    }
+
+    if (ownRevData && ownRevId) {
+      subrequests++;
+      await deleteDocument(projectId, token, `admin_revisions/${ownRevId}`, fetchImpl).catch(() => {});
+      revisionsById.delete(ownRevId);
+      for (const revMid of extractRevisionInlineMediaIds(ownRevData)) {
+        revisionMediaCounts.get(revMid)?.delete(ownRevId);
       }
-      mediaDeletedCount++;
+    }
+
+    if (mediaIds.length === 0) {
+      continue;
+    }
+
+    subrequests++;
+    const mediaMap = await batchGetDocs(
+      projectId,
+      token,
+      mediaIds.map((mid) => `media/${mid}`),
+      fetchImpl,
+    );
+    const docPath = `${col}/${doc.id}`;
+
+    for (const mid of mediaIds) {
+      const info = mediaMap.get(`media/${mid}`);
+      const data = info?.data;
+      if (!data || !Array.isArray(data.refs)) {
+        // Legacy doc without explicit `refs` field: never auto-delete; leave for owner sweep.
+        continue;
+      }
+      const remainingRefs = data.refs.filter((r) => typeof r === 'string' && r !== docPath);
+      const keptByOtherRevision = !revisionsComplete || (revisionMediaCounts.get(mid)?.size ?? 0) > 0;
+      if (remainingRefs.length === 0 && !keptByOtherRevision) {
+        subrequests++;
+        const delRes = await deleteDocument(
+          projectId,
+          token,
+          `media/${mid}`,
+          fetchImpl,
+          info.updateTime || null,
+        ).catch((err) => {
+          if (err?.isConflict) return { deleted: false, conflict: true };
+          return { deleted: false };
+        });
+        if (delRes.conflict) {
+          skippedConflicts++;
+        } else if (delRes.deleted) {
+          mediaDeletedCount++;
+        }
+      } else if (remainingRefs.length !== data.refs.length) {
+        subrequests++;
+        try {
+          await patchDoc(
+            projectId,
+            token,
+            `media/${mid}`,
+            { refs: remainingRefs },
+            ['refs'],
+            info.updateTime || null,
+            fetchImpl,
+          );
+          mediaRefsUpdatedCount++;
+        } catch (err) {
+          if (err?.isConflict) {
+            skippedConflicts++;
+          }
+        }
+      }
     }
   }
 
@@ -413,6 +547,7 @@ export async function purgeExpiredTrash(env, options = {}) {
     candidatesCount: candidates.length,
     purgedCount,
     mediaDeletedCount,
+    mediaRefsUpdatedCount,
     skippedConflicts,
     purgedByCollection,
     subrequests,

@@ -386,8 +386,17 @@ export async function patchDoc(
  * @param {typeof fetch} [fetchImpl=fetch] Fetch implementation.
  * @returns {Promise<Array<{ id: string, data: object, updateTime: string }>>}
  */
-export async function listCollection(projectId, token, collectionId, fetchImpl = fetch) {
-  const url = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents/${collectionId}?pageSize=100`;
+export async function listCollectionPage(
+  projectId,
+  token,
+  collectionId,
+  pageSize = 100,
+  pageToken = null,
+  fetchImpl = fetch,
+) {
+  const qs = new URLSearchParams({ pageSize: String(pageSize) });
+  if (pageToken) qs.set('pageToken', pageToken);
+  const url = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents/${collectionId}?${qs.toString()}`;
 
   const res = await fetchImpl(url, {
     method: 'GET',
@@ -402,8 +411,7 @@ export async function listCollection(projectId, token, collectionId, fetchImpl =
   }
 
   const json = await res.json();
-  const docs = json.documents || [];
-  return docs.map((d) => {
+  const docs = (json.documents || []).map((d) => {
     const id = d.name.split('/').pop();
     return {
       id,
@@ -411,6 +419,12 @@ export async function listCollection(projectId, token, collectionId, fetchImpl =
       updateTime: d.updateTime || null,
     };
   });
+  return { docs, nextPageToken: json.nextPageToken || null };
+}
+
+export async function listCollection(projectId, token, collectionId, fetchImpl = fetch) {
+  const { docs } = await listCollectionPage(projectId, token, collectionId, 100, null, fetchImpl);
+  return docs;
 }
 
 /**
