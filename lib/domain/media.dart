@@ -59,6 +59,21 @@ class MediaLimits {
   static const orphanProtectionWindow = Duration(minutes: 15);
 }
 
+/// Content/page collections whose documents may carry `image` or `gallery`
+/// inline media references (mirrors `imageCollections` in `admin_schema.dart`).
+const mediaContentCollections = <String>[
+  'alerts',
+  'seasons',
+  'meetings',
+  'activities',
+  'facilities',
+  'priests',
+  'milestones',
+  'saints',
+  'entries',
+  'pages',
+];
+
 /// Canonical reference string stored in `media/{id}.refs` (`<collection>/<docId>`).
 String canonicalMediaRef(String collection, String docId) => '$collection/$docId';
 
@@ -90,6 +105,18 @@ class MediaListItem {
 
   int get refCount => refs?.length ?? 0;
   bool get hasExplicitRefs => refs != null;
+
+  MediaListItem withoutPreviewBytes() => previewBytes == null
+      ? this
+      : MediaListItem(
+          id: id,
+          w: w,
+          h: h,
+          bytes: bytes,
+          createdAt: createdAt,
+          createdBy: createdBy,
+          refs: refs,
+        );
 }
 
 typedef MediaPage = ({List<MediaListItem> items, String? nextCursor, bool hasMore});

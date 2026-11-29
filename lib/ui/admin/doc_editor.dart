@@ -1360,9 +1360,31 @@ class DocEditorState extends State<DocEditor> {
     final initialRefPath = _effectiveDocPath;
     final initialBefore = _initialValues;
     final baseline = _saveBaseline ??= _initialValues;
+    final baselineIds = extractDocMediaIds(baseline);
+    final initialCommittedIds = extractDocMediaIds(initialBefore);
+    final preAttachedRefs = <String>{};
+    final attachedInSave = <String>{};
     final wasPersisted = _persisted && widget.docExists;
     final priorRev = _revision;
     try {
+      // Enforce the 20-ref capacity limit (and pre-attach refs for existing
+      // docs) BEFORE uploading or writing document content so a 21st reuse
+      // is rejected cleanly and existing-doc saves have zero ref gap.
+      if (widget.media != null) {
+        final reusedIds = extractDocMediaIds(data)
+            .difference(baselineIds)
+            .difference(initialCommittedIds);
+        for (final mid in reusedIds) {
+          if (initialRefPath != null) {
+            await widget.media!.addRef(mid, initialRefPath);
+            preAttachedRefs.add(mid);
+            attachedInSave.add(mid);
+          } else {
+            final allowed = await widget.media!.canAddRef(mid, null);
+            if (!allowed) throw MediaRefLimitException(mid);
+          }
+        }
+      }
       for (final e in pendingBefore.entries) {
         final img = await widget.media!.upload(
           e.value,
@@ -1395,10 +1417,39 @@ class DocEditorState extends State<DocEditor> {
         data = collect();
         payload = _persisted ? changedFields(_initialValues, data) : data;
       }
+      Future<void> attachCommittedChunkRefs() async {
+        final savedDocPath = _effectiveDocPath;
+        if (savedDocPath == null || widget.media == null) return;
+        final committedIds = extractDocMediaIds(_initialValues);
+        final uploadedSet = uploaded.toSet();
+        final toAttach = <String>[];
+        for (final mid in committedIds) {
+          if (attachedInSave.contains(mid)) continue;
+          if (uploadedSet.contains(mid) && !uploadedWithoutInitialRef.contains(mid)) {
+            attachedInSave.add(mid);
+            continue;
+          }
+          if (!baselineIds.contains(mid) || uploadedWithoutInitialRef.contains(mid)) {
+            toAttach.add(mid);
+          }
+        }
+        if (toAttach.isEmpty) return;
+        await Future.wait([
+          for (final mid in toAttach)
+            widget.media!.addRef(mid, savedDocPath).then((_) {
+              attachedInSave.add(mid);
+            }).catchError((Object err, StackTrace st) {
+              if (err is MediaRefLimitException) throw err;
+              ErrorReporting.capture(err, st, section: 'admin.media');
+            }),
+        ]);
+      }
+
       if (moveServices) {
         await widget.onSaveWithMovedServices!(payload, oldSeasonKey, newSeasonKey, affectedServiceIds);
         _persisted = true;
         _initialValues = {..._initialValues, ...payload};
+        await attachCommittedChunkRefs();
       } else {
         for (final chunk in splitSavePayload(payload)) {
           if (_persisted && widget.onSaveFresh != null) {
@@ -1411,6 +1462,9 @@ class DocEditorState extends State<DocEditor> {
           }
           _persisted = true;
           _initialValues = {..._initialValues, ...chunk};
+          // Attach refs immediately as each chunk commits so a later chunk
+          // failure keeps refs attached for already-committed media.
+          await attachCommittedChunkRefs();
         }
       }
       _initialValues = data;
@@ -1452,29 +1506,12 @@ class DocEditorState extends State<DocEditor> {
           }
         }
       }
-      // Best effort: attach `refs` for newly created docs & reused library
-      // photos, and ref-safely release inline images this edit replaced or
-      // removed (never deleting shared or legacy ref-less media docs).
+      // Best effort: attach any remaining `refs` (e.g. if moveServices or
+      // fallback paths didn't attach earlier) and ref-safely release inline
+      // images this edit replaced or removed.
       final savedDocPath = _effectiveDocPath;
       final currentMediaIds = extractDocMediaIds(data);
-      if (savedDocPath != null && widget.media != null) {
-        final baselineIds = extractDocMediaIds(baseline);
-        final uploadedSet = uploaded.toSet();
-        final idsToAddRef = <String>{
-          for (final mid in uploadedWithoutInitialRef)
-            if (currentMediaIds.contains(mid)) mid,
-          for (final mid in currentMediaIds)
-            if (!baselineIds.contains(mid) && !uploadedSet.contains(mid)) mid,
-        };
-        if (idsToAddRef.isNotEmpty) {
-          await Future.wait([
-            for (final mid in idsToAddRef)
-              widget.media!.addRef(mid, savedDocPath).catchError((Object e, StackTrace st) {
-                ErrorReporting.capture(e, st, section: 'admin.media');
-              }),
-          ]);
-        }
-      }
+      await attachCommittedChunkRefs();
       final stillReferenced = <String>{
         ...currentMediaIds,
         ...extractRevisionMediaIds(activeRevAfterSave),
@@ -1518,7 +1555,19 @@ class DocEditorState extends State<DocEditor> {
       // is different: Firestore keeps the write queued (offline) and may
       // still commit it, pointing at those images, so they are kept (BUG-13).
       final stored = extractDocMediaIds(_initialValues);
-      if (e is! TimeoutException) _deleteMedia([for (final id in uploaded) if (!stored.contains(id)) id]);
+      if (e is! TimeoutException) {
+        _deleteMedia(
+          [for (final id in uploaded) if (!stored.contains(id)) id],
+          releaseDocPath: initialRefPath,
+        );
+        if (initialRefPath != null && widget.media != null) {
+          for (final mid in preAttachedRefs) {
+            if (!stored.contains(mid) && !baselineIds.contains(mid)) {
+              unawaited(widget.media!.releaseDocMediaRef(mid, initialRefPath).catchError((Object _) => false));
+            }
+          }
+        }
+      }
       for (final p in pendingBefore.entries) {
         final id = MediaImage.fromMap(_values[p.key])?.ownedMediaId;
         if (id != null && uploaded.contains(id) && stored.contains(id)) continue;
@@ -1532,7 +1581,9 @@ class DocEditorState extends State<DocEditor> {
           ..image = null;
       }
       if (mounted) {
-        final errText = context.tr('saveFailed', {'e': formatAdminError(e, isAr: context.isAr)});
+        final errText = e is MediaRefLimitException
+            ? context.tr('mediaRefLimitReached')
+            : context.tr('saveFailed', {'e': formatAdminError(e, isAr: context.isAr)});
         messenger?.showSnackBar(SnackBar(content: Text(errText)));
         setState(() {
           _saving = false;
@@ -1702,11 +1753,15 @@ class DocEditorState extends State<DocEditor> {
     }
   }
 
-  void _deleteMedia(List<String> ids) {
+  void _deleteMedia(List<String> ids, {String? releaseDocPath}) {
     final media = widget.media;
     if (media == null) return;
     for (final id in ids) {
-      unawaited(media.delete(id).catchError((Object _) {})); // orphan clean-up is best effort
+      if (releaseDocPath != null && releaseDocPath.isNotEmpty) {
+        unawaited(media.releaseDocMediaRef(id, releaseDocPath).catchError((Object _) => false));
+      } else {
+        unawaited(media.delete(id).catchError((Object _) {})); // orphan clean-up is best effort
+      }
     }
   }
 
@@ -2405,7 +2460,11 @@ class DocEditorState extends State<DocEditor> {
     final media = widget.media;
     if (media == null) return;
     final epoch = _resetEpoch;
-    final item = await showMediaPickerDialog(context, media: media);
+    final item = await showMediaPickerDialog(
+      context,
+      media: media,
+      currentDocPath: _effectiveDocPath,
+    );
     if (item == null || !mounted || epoch != _resetEpoch) return;
     setState(() {
       _pending.remove(f.key);
@@ -2422,7 +2481,11 @@ class DocEditorState extends State<DocEditor> {
     final media = widget.media;
     if (media == null) return;
     final epoch = _resetEpoch;
-    final item = await showMediaPickerDialog(context, media: media);
+    final item = await showMediaPickerDialog(
+      context,
+      media: media,
+      currentDocPath: _effectiveDocPath,
+    );
     if (item == null || !mounted || epoch != _resetEpoch) return;
     final list = _gallery[f.key];
     if (list == null || list.length >= f.maxRows) return;
