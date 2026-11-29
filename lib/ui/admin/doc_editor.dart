@@ -299,6 +299,7 @@ class DocEditorState extends State<DocEditor> {
     final dateCtrl = _text['date'];
     if (dateCtrl == null) return;
     _hadLiturgyDate = dateCtrl.text.trim().isNotEmpty;
+    dateCtrl.removeListener(_onLiturgyDateChanged);
     dateCtrl.addListener(_onLiturgyDateChanged);
   }
 
@@ -1685,6 +1686,7 @@ class DocEditorState extends State<DocEditor> {
         _init(f, _initialValues[f.key]);
       }
       _setupAutoSlug();
+      _setupLiturgyValidityListener();
     } finally {
       _initializing = false;
     }

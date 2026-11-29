@@ -210,6 +210,7 @@ class _TimelineItem extends ConsumerWidget {
                         startsAt: nextStart,
                         endsAt: calendarEndsAt(nextStart, startMinutes: parseHm(m.start)!, endMinutes: parseHm(m.end)),
                         recurring: true,
+                        recurUntil: m.weekday != null ? m.validUntil : null,
                       ),
                     ),
                   if (detail != null) DetailsLink(path: detail, title: name, id: m.id),

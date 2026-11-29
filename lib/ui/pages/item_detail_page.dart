@@ -615,6 +615,7 @@ class _DetailView extends ConsumerWidget {
           startsAt: nextStart,
           endsAt: calendarEndsAt(nextStart, startMinutes: startMin, endMinutes: parseHm(e.end)),
           recurringWeekly: true,
+          recurUntil: e.validUntil,
           description: url,
           location: calendarLocation(context, settings),
           filename: safeIcsFilename('${kind.name}_$id', fallback: kind.name),
@@ -626,6 +627,7 @@ class _DetailView extends ConsumerWidget {
           startsAt: nextStart,
           endsAt: calendarEndsAt(nextStart, startMinutes: startMin!, endMinutes: parseHm(e.end)),
           recurring: true,
+          recurUntil: e.validUntil,
         ),
       if (e.onSite && settings != null && _hasDestination(settings))
         ActionChipButton(

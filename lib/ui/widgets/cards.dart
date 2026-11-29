@@ -217,6 +217,7 @@ class LiturgyCard extends ConsumerWidget {
                               ? null
                               : calendarEndsAt(next, startMinutes: l.startMinutes!, endMinutes: l.endMinutes),
                           recurring: isWeekly,
+                          recurUntil: l.calendarRecurUntil,
                         ),
                         if (hasCalendar)
                           AddToCalendarButton(
@@ -228,6 +229,7 @@ class LiturgyCard extends ConsumerWidget {
                             startsAt: next,
                             endsAt: calendarEndsAt(next, startMinutes: l.startMinutes!, endMinutes: l.endMinutes),
                             recurringWeekly: isWeekly,
+                            recurUntil: l.calendarRecurUntil,
                             description: shareableUrlForPath('/mass-schedule', english: !context.isAr),
                             location: calendarLocation(context, settings, place: servicePlace(context, opts, l)),
                             filename: safeIcsFilename('liturgy_${l.id}', fallback: 'liturgy'),
@@ -493,6 +495,7 @@ class NextMassCard extends ConsumerWidget {
               startsAt: n.start,
               endsAt: n.end,
               recurring: n.liturgy.date == null,
+              recurUntil: n.liturgy.calendarRecurUntil,
             ),
             ActionChipButton(
               key: const Key('nextMassWhatsappShare'),
@@ -810,6 +813,7 @@ class AddToCalendarButton extends StatelessWidget {
   final DateTime startsAt;
   final DateTime? endsAt;
   final bool recurringWeekly;
+  final DateTime? recurUntil;
   final String description;
   final String location;
   final String filename;
@@ -821,6 +825,7 @@ class AddToCalendarButton extends StatelessWidget {
     required this.startsAt,
     this.endsAt,
     this.recurringWeekly = false,
+    this.recurUntil,
     this.description = '',
     this.location = '',
     required this.filename,
@@ -840,6 +845,7 @@ class AddToCalendarButton extends StatelessWidget {
         startsAt: startsAt,
         endsAt: endsAt,
         recurringWeekly: recurringWeekly,
+        recurUntil: recurUntil,
         description: description,
         location: location,
         filename: filename,
