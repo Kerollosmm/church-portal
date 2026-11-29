@@ -233,13 +233,15 @@ void main() {
       expect(res.defaults['image'], {'source': MediaSource.url, 'url': 'https://example.com/alert.jpg'});
     });
 
-    test('seasons: forces active:false, keeps key, shifts startsAt/endsAt/replaceDates by +1 year', () {
+    test('seasons: forces active:false and announceUpcoming:false, keeps key, shifts startsAt/endsAt/announceFrom/replaceDates by +1 year', () {
       final res = buildDuplicateDocDefaults('seasons', {
         'key': 'great_lent',
         'nameAr': 'الصوم الكبير',
         'nameEn': 'Great Lent',
         'startsAt': CairoTime.at(2024, 2, 29, 8 * 60).toUtc(),
         'endsAt': CairoTime.at(2024, 4, 20, 22 * 60).toUtc(),
+        'announceUpcoming': true,
+        'announceFrom': CairoTime.at(2024, 2, 29, 10 * 60).toUtc(),
         'active': true,
         'replacesRegular': false,
         'replaceDates': ['2024-02-29', '2024-04-19'],
@@ -249,6 +251,8 @@ void main() {
       expect(d['nameAr'], 'الصوم الكبير (نسخة)');
       expect(d['nameEn'], 'Great Lent (copy)');
       expect(d['active'], isFalse);
+      expect(d['announceUpcoming'], isFalse);
+      expect(d['announceFrom'], CairoTime.at(2025, 2, 28, 10 * 60).toUtc());
       expect(d.containsKey('visible'), isFalse);
       expect(d['replacesRegular'], isFalse);
       expect(d['startsAt'], CairoTime.at(2025, 2, 28, 8 * 60).toUtc());
@@ -347,6 +351,8 @@ void main() {
             'nameEn': 'Kiahk',
             'startsAt': CairoTime.at(2026, 12, 10, 18 * 60).toUtc(),
             'endsAt': CairoTime.at(2027, 1, 7, 23 * 60).toUtc(),
+            'announceUpcoming': true,
+            'announceFrom': CairoTime.at(2026, 12, 1, 9 * 60).toUtc(),
             'active': true,
             'replacesRegular': false,
             'replaceDates': ['2027-01-06'],
@@ -361,6 +367,7 @@ void main() {
       expect(seasonData['key'], 'kiahk');
       expect(seasonData['nameAr'], 'شهر كيهك (نسخة)');
       expect(seasonData['active'], isFalse);
+      expect(seasonData['announceUpcoming'], isFalse);
       expect(seasonData['startsAt'], CairoTime.at(2027, 12, 10, 18 * 60).toUtc());
       expect(seasonData['endsAt'], CairoTime.at(2028, 1, 7, 23 * 60).toUtc());
       expect(seasonData['replaceDates'], ['2028-01-06']);

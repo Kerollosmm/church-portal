@@ -103,9 +103,9 @@ class FieldDef {
   /// within its collection — ADR-027).
   final bool slug;
 
-  /// [FieldType.objectList] sub-fields: shown only while the row's
-  /// [showWhen.key] choice is one of [showWhen.value] (page block types).
-  final MapEntry<String, List<String>>? showWhen;
+  /// Sub-fields / conditional fields: shown only while [showWhen.key]'s
+  /// value is contained in [showWhen.value] (page block types, boolean flags).
+  final MapEntry<String, List<Object>>? showWhen;
 
   /// [FieldType.choice]: options loaded at run time (e.g. 'categories': the
   /// admin-defined categories), passed to the editor by the list screen.
@@ -527,6 +527,15 @@ const adminCollections = <CollectionDef>[
         newBool: false,
         hintAr: 'فعّله لما البرنامج يكمل.',
         hintEn: 'Turn on once the programme is ready.'),
+    FieldDef('announceUpcoming', 'إظهار في المواسم القادمة', 'Show in upcoming seasons', FieldType.boolean,
+        missingBool: true,
+        newBool: false,
+        hintAr: 'اتركه مغلقًا أثناء تجهيز برنامج الموسم. يظهر الموسم تلقائيًا عند تاريخ بدايته إذا كان مفعّلًا.',
+        hintEn: 'Leave off while preparing the season programme. An active season still appears automatically on its start date.'),
+    FieldDef('announceFrom', 'تاريخ الإعلان المبكر (اختياري)', 'Announce starting from (optional)', FieldType.dateTime,
+        showWhen: MapEntry('announceUpcoming', [true]),
+        hintAr: 'اتركه فارغًا ليظهر فورًا كموسم قادم، أو حدّد تاريخًا لبدء ظهوره قبل الموسم.',
+        hintEn: 'Leave empty to show right away as upcoming, or pick a date to start showing it earlier.'),
     FieldDef(
       'replacesRegular',
       'يستبدل الجدول العادي (أوقفها للنهضات المسائية)',

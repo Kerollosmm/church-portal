@@ -332,6 +332,10 @@ DuplicateDocResult buildDuplicateDocDefaults(
     data['active'] = false;
   }
   if (collection == 'seasons') {
+    data['announceUpcoming'] = false;
+    if (data['announceFrom'] != null) {
+      data['announceFrom'] = shiftCairoYear(data['announceFrom']);
+    }
     if (data['startsAt'] != null) {
       data['startsAt'] = shiftCairoYear(data['startsAt']);
     }
@@ -693,6 +697,10 @@ String? validateDocument(
   if (def?.name == 'seasons') {
     final startsAt = parseDate(s);
     final endsAt = parseDate(e);
+    final announceFrom = parseDate(data['announceFrom']);
+    if (announceFrom != null && startsAt != null && announceFrom.isAfter(startsAt)) {
+      return 'announceAfterStart';
+    }
     final replaceDates = data['replaceDates'];
     if (replaceDates is List && (startsAt != null || endsAt != null)) {
       final startDay = startsAt == null ? null : CairoTime.calendarDate(startsAt);

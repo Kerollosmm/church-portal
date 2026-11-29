@@ -421,13 +421,16 @@ service cloud.firestore {
     }
 
     function validSeason(d) {
-      return keysAllowed(['key', 'nameAr', 'nameEn', 'startsAt', 'endsAt', 'active', 'replacesRegular', 'replaceDates',
-                          'image', 'imageStyle'].concat(meta()).concat(programKeys()))
-        && validProgram(d, changedKeys(d))
+      let changed = changedKeys(d);
+      return changed.hasOnly(['key', 'nameAr', 'nameEn', 'startsAt', 'endsAt', 'active', 'replacesRegular', 'replaceDates',
+                          'announceUpcoming', 'announceFrom', 'image', 'imageStyle'].concat(meta()).concat(programKeys()))
+        && validProgram(d, changed)
         && d.key in seasonKeyList()
         && reqString(d, 'nameAr', 300) && optString(d, 'nameEn', 300)
         && optTimestamp(d, 'startsAt') && optTimestamp(d, 'endsAt') && optBool(d, 'active')
-        && optBool(d, 'replacesRegular') && validReplaceDates(d);
+        && optBool(d, 'replacesRegular') && validReplaceDates(d)
+        && (!('announceUpcoming' in changed) || optBool(d, 'announceUpcoming'))
+        && (!('announceFrom' in changed) || optTimestamp(d, 'announceFrom'));
     }
 
     // ADR-051: the civil Cairo dates (YYYY-MM-DD, at most 10, no repeats) on

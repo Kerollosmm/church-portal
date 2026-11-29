@@ -92,7 +92,7 @@ Match blocks:
 Anything not matched (e.g. a new collection) is **denied** by default — new collections need a rules change.
 
 Notable details:
-- `validSeason` requires `key` in the 6 season keys, `replacesRegular` optional bool (PR 1); `validLiturgy` requires
+- `validSeason(d)` requires `key` in the 13 season keys, `replacesRegular` optional bool (PR 1), and gates optional `announceUpcoming` (`optBool`) and `announceFrom` (`optTimestamp`) on `changed` (ADR-097, emulator tests in `tool/rules_test/rules.test.mjs`); `validLiturgy` requires
   the `start` key and `seasonKey` ∈ keys.
 - Links (PR 1, SEC-04): `optHttpUrl` (`''` or `^[Hh][Tt][Tt][Pp][Ss]?://[^/ ]+[.][^/ ]+([/?#][^ ]*)?$` — scheme
   case-insensitive like the admin form) on `activities.link`,

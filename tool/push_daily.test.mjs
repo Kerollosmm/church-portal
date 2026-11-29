@@ -13,6 +13,7 @@ import {
   TRASH_COLLECTIONS,
   extractInlineMediaIds,
   purgeExpiredTrash,
+  runDailySeasons,
 } from './push_daily.js';
 
 describe('firestore_rest trash helpers', () => {
@@ -323,5 +324,82 @@ describe('purgeExpiredTrash', () => {
     assert.equal(deletes, 0);
     assert.equal(res.dryRun, true);
     assert.equal(res.purgedCount, 1);
+  });
+});
+
+describe('runDailySeasons announceUpcoming & announceFrom (#142)', () => {
+  const features = {
+    push: true,
+    pushTypes: ['seasons'],
+    notifyTypes: [
+      ['seasons', '07:00', '3', 'موسم {season}', 'Season {season}', 'بعد {days} أيام', 'In {days} days'].join('\x1f'),
+    ],
+  };
+
+  function makeFetch(seasonsList) {
+    return async () =>
+      new Response(
+        JSON.stringify({
+          documents: seasonsList.map((s) => ({
+            name: `projects/p/databases/(default)/documents/seasons/${s.id}`,
+            fields: toFirestoreFields(s.data),
+          })),
+        }),
+        { status: 200 },
+      );
+  }
+
+  test('skips pre-season alert when announceUpcoming is false or now < announceFrom, fires once announceFrom passes and on startsAt', async () => {
+    // 2027-01-03 08:00 Cairo (UTC+2) = 06:00Z -> 3 days before 2027-01-06
+    const threeDaysBefore = new Date('2027-01-03T06:00:00.000Z');
+    const startsAt = new Date('2027-01-06T00:00:00.000Z'); // 02:00 Cairo on 2027-01-06
+
+    const seasons = [
+      {
+        id: 'draft-off',
+        data: { key: 'nativity', nameAr: 'مسودة', nameEn: 'Draft', active: true, announceUpcoming: false, startsAt },
+      },
+      {
+        id: 'gated-future',
+        data: {
+          key: 'nativity',
+          nameAr: 'مؤجل',
+          nameEn: 'Gated',
+          active: true,
+          announceUpcoming: true,
+          announceFrom: new Date('2027-01-04T06:00:00.000Z'),
+          startsAt,
+        },
+      },
+      {
+        id: 'ready-now',
+        data: {
+          key: 'nativity',
+          nameAr: 'جاهز',
+          nameEn: 'Ready',
+          active: true,
+          announceUpcoming: true,
+          announceFrom: new Date('2027-01-03T06:00:00.000Z'),
+          startsAt,
+        },
+      },
+      {
+        id: 'legacy-missing',
+        data: { key: 'nativity', nameAr: 'قديم', nameEn: 'Legacy', active: true, startsAt },
+      },
+    ];
+
+    const resBefore = await runDailySeasons('p', 'tok', features, {}, [], makeFetch(seasons), threeDaysBefore);
+    assert.deepEqual(
+      resBefore.alerts.map((a) => a.seasonId),
+      ['ready-now', 'legacy-missing'],
+    );
+
+    // On startsAt day (2027-01-06 08:00 Cairo = 06:00Z), daysRemaining === 0 fires even for draft-off because active season goes live.
+    const startDay = new Date('2027-01-06T06:00:00.000Z');
+    const resStart = await runDailySeasons('p', 'tok', features, {}, [], makeFetch([seasons[0]]), startDay);
+    assert.equal(resStart.alerts.length, 1);
+    assert.equal(resStart.alerts[0].seasonId, 'draft-off');
+    assert.equal(resStart.alerts[0].daysRemaining, 0);
   });
 });

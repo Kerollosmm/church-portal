@@ -16,6 +16,7 @@ import '../../domain/cairo_time.dart';
 import '../../domain/custom_content.dart';
 import '../../domain/features.dart';
 import '../../domain/models.dart';
+import '../../domain/schedule.dart' show isSeasonAnnounced;
 import '../../domain/site_search.dart' show normalizeSearchText;
 import 'admin_schema.dart';
 import 'admin_strings.dart';
@@ -1415,6 +1416,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     final unconfirmed = d.data['sample'] == true;
     final stopped = d.data.containsKey('active') && d.data['active'] == false;
     final expired = _isExpired(def, d.data);
+    final draftUpcoming = def.name == 'seasons' && _isDraftUpcomingSeason(d.id, d.data);
     final isDepartedPriest = def.name == 'priests' && priestStatus(d.data) == 'departed';
     final sub = _subtitle(context, d);
     final updated = d.updatedAt;
@@ -1482,6 +1484,8 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
                 _Tag(context.tr('opt_departed'), context.pal.muted),
               if (stopped)
                 _Tag(context.tr('stoppedTag'), context.pal.alert),
+              if (draftUpcoming)
+                _Tag(context.tr('draftUpcomingTag'), context.pal.goldText),
               if (expired)
                 _Tag(context.tr('expiredTag'), context.pal.muted),
               if (unconfirmed)
@@ -2597,6 +2601,13 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
 
   bool _isExpired(CollectionDef def, Map<String, dynamic> data) =>
       isExpiredAdminDoc(def.name, data, CairoTime.now());
+
+  bool _isDraftUpcomingSeason(String id, Map<String, dynamic> data) {
+    final s = Season.fromMap(id, data);
+    if (!s.active) return false;
+    final now = CairoTime.now();
+    return s.startsAt != null && now.isBefore(s.startsAt!) && !isSeasonAnnounced(s, now);
+  }
 }
 
 /// [def]'s public page, with `?lang=en` when the dashboard is in English.

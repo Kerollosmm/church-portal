@@ -427,6 +427,17 @@ class Season {
   /// Optional programme details (speaker, topic, choir, venue, audience, PDF
   /// link; ADR-041).
   final ProgramInfo program;
+
+  /// Whether this active future season is shown to visitors as "upcoming"
+  /// before [startsAt] (#142). Missing in Firestore = true so existing
+  /// seasons behave as before; new seasons created in /admin default to false.
+  /// Once [startsAt] is reached, an active season is always visible.
+  final bool announceUpcoming;
+
+  /// Optional instant from which an active future season with
+  /// [announceUpcoming] == true starts showing as upcoming (#142).
+  final DateTime? announceFrom;
+
   const Season({
     required this.id,
     required this.key,
@@ -440,6 +451,8 @@ class Season {
     this.image,
     this.imageStyle = '',
     this.program = ProgramInfo.none,
+    this.announceUpcoming = true,
+    this.announceFrom,
   });
 
   static final _ymdRe = RegExp(r'^(\d{4})-(\d{2})-(\d{2})$');
@@ -480,6 +493,8 @@ class Season {
         image: MediaImage.fromMap(m['image']),
         imageStyle: _s(m['imageStyle']),
         program: ProgramInfo.fromMap(m),
+        announceUpcoming: m['announceUpcoming'] is bool ? m['announceUpcoming'] as bool : true,
+        announceFrom: parseDate(m['announceFrom']),
       );
 }
 

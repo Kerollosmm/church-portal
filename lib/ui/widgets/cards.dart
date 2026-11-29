@@ -254,7 +254,8 @@ class NextMassCard extends ConsumerWidget {
                   liturgies: lits.value ?? const [],
                   seasons: seasons.value ?? const [],
                   day: next.start,
-                  dayOffset: next.dayOffset),
+                  dayOffset: next.dayOffset,
+                  now: now),
               opts))
                 if (!r.shownInNowBox(o, opts)) o,
             ];

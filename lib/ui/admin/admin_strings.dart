@@ -467,6 +467,12 @@ const Map<String, List<String>> adminStrings = {
   'invalidDate': ['تاريخ غير صحيح', 'Invalid date'],
   'outOfRange': ['القيمة خارج النطاق المسموح', 'Value out of range'],
   'endBeforeStart': ['وقت الانتهاء يجب أن يكون بعد البداية', 'The end must be after the start'],
+  'announceAfterStart': [
+    'تاريخ الإعلان المبكر يجب أن يكون قبل بداية الموسم',
+    'Announce date must be before the season starts',
+  ],
+  'draftUpcomingTag': ['مسودة قادمة', 'Draft upcoming'],
+  'previewUnannouncedSeason': ['غير مُعلَن للزوار بعد', 'Not yet announced to visitors'],
   'sectionsTitle': ['تشغيل وإيقاف الأقسام', 'Switch sections on/off'],
   'sectionsHint': ['القسم المُوقف يختفي من الصفحة الرئيسية والقوائم والمساعد الذكي، ورابطه يعرض «غير متاح».', 'A switched-off section disappears from the home page, menus and the assistant; its link shows "not available".'],
   'enableAll': ['تفعيل الكل', 'Enable all'],
