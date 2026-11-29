@@ -27,7 +27,10 @@ final _tinyPng = base64Decode(
 
 class _FakeMedia implements MediaRepository {
   final Map<String, Uint8List> docs = {};
+  final Map<String, List<String>> refs = {};
   final List<String> deleted = [];
+  final List<({String mediaId, String docPath})> addedRefs = [];
+  final List<({String mediaId, String docPath})> releasedRefs = [];
   int loads = 0;
   int _next = 0;
 
@@ -41,9 +44,10 @@ class _FakeMedia implements MediaRepository {
   }
 
   @override
-  Future<MediaImage> upload(EncodedImage img, {String alt = ''}) async {
+  Future<MediaImage> upload(EncodedImage img, {String alt = '', String? initialRef}) async {
     final id = 'm${_next++}';
     docs[id] = img.bytes;
+    refs[id] = [if (initialRef != null && initialRef.isNotEmpty) initialRef];
     return MediaImage(source: MediaSource.inline, mediaId: id, alt: alt, w: img.w, h: img.h);
   }
 
@@ -51,6 +55,64 @@ class _FakeMedia implements MediaRepository {
   Future<void> delete(String mediaId) async {
     deleted.add(mediaId);
     docs.remove(mediaId);
+    refs.remove(mediaId);
+  }
+
+  @override
+  Future<void> addRef(String mediaId, String docPath) async {
+    addedRefs.add((mediaId: mediaId, docPath: docPath));
+    final list = refs.putIfAbsent(mediaId, () => []);
+    if (!list.contains(docPath)) list.add(docPath);
+  }
+
+  @override
+  Future<int?> removeRef(String mediaId, String docPath) async {
+    final list = refs[mediaId];
+    if (list == null) return null;
+    list.remove(docPath);
+    return list.length;
+  }
+
+  @override
+  Future<bool> releaseDocMediaRef(String mediaId, String docPath) async {
+    releasedRefs.add((mediaId: mediaId, docPath: docPath));
+    final list = refs[mediaId];
+    if (list == null) return false;
+    list.remove(docPath);
+    if (list.isEmpty) {
+      await delete(mediaId);
+      return true;
+    }
+    return false;
+  }
+
+  @override
+  Future<void> setRefs(String mediaId, List<String> newRefs) async {
+    refs[mediaId] = List<String>.from(newRefs);
+  }
+
+  @override
+  Future<MediaPage> listPage({int limit = 12, String? startAfterId}) async {
+    final ids = docs.keys.toList();
+    final startIdx = startAfterId == null ? 0 : (ids.indexOf(startAfterId) + 1);
+    final slice = startIdx >= ids.length ? const <String>[] : ids.skip(startIdx).take(limit).toList();
+    final hasMore = startIdx + slice.length < ids.length;
+    return (
+      items: [
+        for (final id in slice)
+          MediaListItem(
+            id: id,
+            w: 800,
+            h: 600,
+            bytes: docs[id]!.length,
+            createdAt: DateTime.utc(2026, 11, 1),
+            refs: refs[id],
+            previewBytes: docs[id],
+          ),
+      ],
+      nextCursor: hasMore && slice.isNotEmpty ? slice.last : null,
+      hasMore: hasMore,
+    );
   }
 }
 
@@ -545,7 +607,9 @@ void main() {
       tester.view.physicalSize = const Size(1200, 3200);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
-      final media = _FakeMedia()..docs['old'] = _tinyPng;
+      final media = _FakeMedia()
+        ..docs['old'] = _tinyPng
+        ..refs['old'] = ['saints/s1'];
       Map<String, dynamic>? saved;
       await tester.pumpWidget(editor(
         media: media,
@@ -577,7 +641,9 @@ void main() {
       tester.view.physicalSize = const Size(1200, 3200);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
-      final media = _FakeMedia()..docs['old'] = _tinyPng;
+      final media = _FakeMedia()
+        ..docs['old'] = _tinyPng
+        ..refs['old'] = ['saints/s1'];
       Map<String, dynamic>? saved;
       await tester.pumpWidget(editor(
         media: media,
@@ -636,6 +702,32 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.textContaining('Image too large'), findsOneWidget);
       expect(find.byKey(const Key('imagePreviewPending')), findsNothing);
+    });
+
+    testWidgets('replacing a legacy ref-less image preserves the media doc and seeds initialRef on new upload',
+        (tester) async {
+      tester.view.physicalSize = const Size(1200, 3200);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      // Legacy 'legacy-1' intentionally has NO entry in media.refs.
+      final media = _FakeMedia()..docs['legacy-1'] = _tinyPng;
+      await tester.pumpWidget(editor(
+        media: media,
+        data: {
+          'nameAr': 'القديس',
+          'image': {'source': 'inline', 'mediaId': 'legacy-1'},
+        },
+        onSaved: (_) {},
+      ));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('imageUploadBtn')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('editor-save')));
+      await tester.pumpAndSettle();
+
+      expect(media.deleted, isEmpty);
+      expect(media.docs.containsKey('legacy-1'), isTrue);
+      expect(media.refs['m0'], ['saints/s1']);
     });
   });
 
@@ -888,7 +980,13 @@ void main() {
     testWidgets('removed or replaced gallery photos delete their media docs; a cover moved into the gallery is kept',
         (tester) async {
       await big(tester);
-      final media = _FakeMedia()..docs.addAll({'g1': _tinyPng, 'g2': _tinyPng, 'c1': _tinyPng});
+      final media = _FakeMedia()
+        ..docs.addAll({'g1': _tinyPng, 'g2': _tinyPng, 'c1': _tinyPng})
+        ..refs.addAll({
+          'g1': ['saints/d1'],
+          'g2': ['saints/d1'],
+          'c1': ['saints/d1'],
+        });
       final calls = <Map<String, dynamic>>[];
       await tester.pumpWidget(editor(media: media, calls: calls, data: {
         'nameAr': 'القديس',
@@ -954,7 +1052,9 @@ void main() {
 
     testWidgets('a cover replaced by a partly failed save is deleted once the retry completes', (tester) async {
       await big(tester);
-      final media = _FakeMedia()..docs['c1'] = _tinyPng;
+      final media = _FakeMedia()
+        ..docs['c1'] = _tinyPng
+        ..refs['c1'] = ['saints/d1'];
       final calls = <Map<String, dynamic>>[];
       var failGallery = true;
       await tester.pumpWidget(editor(
