@@ -19,6 +19,7 @@ import 'package:material_ui/material_ui.dart';
 
 class _FakeMediaRepo implements MediaRepository {
   final Set<String> storedIds = {'m-old', 'm-cur'};
+  final Map<String, List<String>> refs = {};
   final List<String> deletedIds = [];
   int _seq = 0;
 
@@ -29,9 +30,10 @@ class _FakeMediaRepo implements MediaRepository {
   Future<Uint8List?> load(String mediaId) async => null;
 
   @override
-  Future<MediaImage> upload(EncodedImage img, {String alt = ''}) async {
+  Future<MediaImage> upload(EncodedImage img, {String alt = '', String? initialRef}) async {
     final id = 'm-up-${++_seq}';
     storedIds.add(id);
+    refs[id] = [if (initialRef != null && initialRef.isNotEmpty) initialRef];
     return MediaImage(source: MediaSource.inline, mediaId: id, alt: alt, w: img.w, h: img.h);
   }
 
@@ -39,7 +41,43 @@ class _FakeMediaRepo implements MediaRepository {
   Future<void> delete(String mediaId) async {
     deletedIds.add(mediaId);
     storedIds.remove(mediaId);
+    refs.remove(mediaId);
   }
+
+  @override
+  Future<void> addRef(String mediaId, String docPath) async {
+    final list = refs.putIfAbsent(mediaId, () => []);
+    if (!list.contains(docPath)) list.add(docPath);
+  }
+
+  @override
+  Future<int?> removeRef(String mediaId, String docPath) async {
+    final list = refs[mediaId];
+    if (list == null) return null;
+    list.remove(docPath);
+    return list.length;
+  }
+
+  @override
+  Future<bool> releaseDocMediaRef(String mediaId, String docPath) async {
+    final list = refs[mediaId];
+    if (list == null) return false;
+    list.remove(docPath);
+    if (list.isEmpty) {
+      await delete(mediaId);
+      return true;
+    }
+    return false;
+  }
+
+  @override
+  Future<void> setRefs(String mediaId, List<String> newRefs) async {
+    refs[mediaId] = List<String>.from(newRefs);
+  }
+
+  @override
+  Future<MediaPage> listPage({int limit = 12, String? startAfterId}) async =>
+      const (items: <MediaListItem>[], nextCursor: null, hasMore: false);
 }
 
 class _RevisionAdminBackend extends AdminBackend {
@@ -322,6 +360,11 @@ void main() {
             savedBy: 'admin@church.org',
           ),
         },
+        mediaRepo: _FakeMediaRepo()
+          ..refs.addAll({
+            'm-cur': ['liturgies/sun-1'],
+            'm-old': ['liturgies/sun-1'],
+          }),
       );
       final undo = SoftDeleteUndo(isMounted: () => false, onChanged: () {});
 
@@ -455,6 +498,8 @@ void main() {
             }),
           ],
         },
+        mediaRepo: _FakeMediaRepo()
+          ..refs['m-old'] = ['alerts/a-1'],
       );
       final alertDef = collectionById('alerts')!;
       // Valid 1x1 transparent PNG bytes so Image.memory decodes cleanly.
