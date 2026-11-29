@@ -11,6 +11,7 @@ import {
   computeDayEventHashId,
   decodeDayEvents,
   getCairoParts,
+  isWithinValidity,
   reminderSourceOf,
   runPushReminderPlanner,
   topicKey,
@@ -832,5 +833,193 @@ describe('runPushReminderPlanner workflow', () => {
     assert.ok(activeKeys.includes('lit-tue-restored'));
     assert.ok(activeKeys.includes('lit-tue-active'));
     assert.ok(activeKeys.includes('meeting-mtg-restored'));
+  });
+
+  test('isWithinValidity enforces inclusive Cairo calendar bounds (#163)', () => {
+    const doc = {
+      // 2026-11-15 Cairo midnight (EET UTC+2) -> 2026-11-14T22:00:00Z
+      validFrom: '2026-11-14T22:00:00.000Z',
+      // 2026-11-20 Cairo midnight (EET UTC+2) -> 2026-11-19T22:00:00Z
+      validUntil: '2026-11-19T22:00:00.000Z',
+    };
+    assert.equal(isWithinValidity(doc, '2026-11-14'), false);
+    assert.equal(isWithinValidity(doc, '2026-11-15'), true);
+    assert.equal(isWithinValidity(doc, '2026-11-20'), true);
+    assert.equal(isWithinValidity(doc, '2026-11-21'), false);
+    assert.equal(isWithinValidity({}, '2026-11-14'), true);
+    assert.equal(isWithinValidity({ validFrom: doc.validFrom }, '2026-11-14'), false);
+    assert.equal(isWithinValidity({ validFrom: doc.validFrom }, '2026-11-15'), true);
+    assert.equal(isWithinValidity({ validUntil: doc.validUntil }, '2026-11-20'), true);
+    assert.equal(isWithinValidity({ validUntil: doc.validUntil }, '2026-11-21'), false);
+  });
+
+  test('honors validFrom/validUntil on regular liturgies and weekly meetings and prunes expired activeEventKeys (#163)', async () => {
+    // 2026-11-19 06:00 Cairo (Thursday) -> planner covers Thu Nov 19, Fri Nov 20, Sat Nov 21
+    const now = new Date('2026-11-19T04:00:00.000Z');
+    const mockSa = {
+      project_id: 'test-project',
+      client_email: 'test@test-project.iam.gserviceaccount.com',
+      private_key: 'fake-key',
+    };
+
+    let savedPlan = null;
+    const fakeFetch = async (url, options) => {
+      if (url.includes('settings/features')) {
+        return new Response(JSON.stringify({ found: [] }), { status: 200 });
+      }
+      if (url.includes('/liturgies')) {
+        return new Response(
+          JSON.stringify({
+            documents: [
+              {
+                // Friday Nov 20: validFrom = Nov 20 (inclusive!) -> planned on Nov 20, kept in activeEventKeys
+                name: 'projects/test-project/databases/(default)/documents/liturgies/lit-starts-fri',
+                fields: {
+                  type: { stringValue: 'mass' },
+                  weekday: { integerValue: '5' },
+                  start: { stringValue: '07:00' },
+                  nameAr: { stringValue: 'قداس يبدأ الجمعة' },
+                  nameEn: { stringValue: 'Friday Start Mass' },
+                  validFrom: { timestampValue: '2026-11-19T22:00:00Z' }, // Nov 20 Cairo
+                },
+              },
+              {
+                // Thursday Nov 19: validUntil = Nov 19 (inclusive!) -> planned on Nov 19, kept in activeEventKeys today
+                name: 'projects/test-project/databases/(default)/documents/liturgies/lit-ends-thu',
+                fields: {
+                  type: { stringValue: 'mass' },
+                  weekday: { integerValue: '4' },
+                  start: { stringValue: '08:00' },
+                  nameAr: { stringValue: 'قداس ينتهي الخميس' },
+                  nameEn: { stringValue: 'Thursday End Mass' },
+                  validUntil: { timestampValue: '2026-11-18T22:00:00Z' }, // Nov 19 Cairo
+                },
+              },
+              {
+                // Friday Nov 20: validUntil = Nov 18 (expired!) -> NOT planned, excluded from activeEventKeys
+                name: 'projects/test-project/databases/(default)/documents/liturgies/lit-expired',
+                fields: {
+                  type: { stringValue: 'mass' },
+                  weekday: { integerValue: '5' },
+                  start: { stringValue: '09:00' },
+                  nameAr: { stringValue: 'قداس منتهي' },
+                  nameEn: { stringValue: 'Expired Mass' },
+                  validUntil: { timestampValue: '2026-11-17T22:00:00Z' }, // Nov 18 Cairo
+                },
+              },
+              {
+                // Dated one-off on Friday Nov 20 with past validUntil -> validity ignored on dated!
+                name: 'projects/test-project/databases/(default)/documents/liturgies/lit-dated-ignores',
+                fields: {
+                  type: { stringValue: 'mass' },
+                  date: { timestampValue: '2026-11-19T22:00:00Z' }, // Nov 20 Cairo
+                  start: { stringValue: '10:00' },
+                  nameAr: { stringValue: 'قداس بتاريخ' },
+                  nameEn: { stringValue: 'Dated Mass' },
+                  validUntil: { timestampValue: '2026-11-17T22:00:00Z' },
+                },
+              },
+              {
+                // Future regular liturgy starting Nov 21 (Saturday), weekday 6 -> planned on Sat Nov 21, kept in activeEventKeys
+                name: 'projects/test-project/databases/(default)/documents/liturgies/lit-not-yet',
+                fields: {
+                  type: { stringValue: 'mass' },
+                  weekday: { integerValue: '5' }, // Friday Nov 20 is BEFORE validFrom Nov 21!
+                  start: { stringValue: '11:00' },
+                  nameAr: { stringValue: 'قداس مستقبلي' },
+                  nameEn: { stringValue: 'Future Mass' },
+                  validFrom: { timestampValue: '2026-11-20T22:00:00Z' }, // Nov 21 Cairo
+                },
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.includes('/meetings')) {
+        return new Response(
+          JSON.stringify({
+            documents: [
+              {
+                // Friday Nov 20: inside [Nov 19, Nov 20] -> planned & active
+                name: 'projects/test-project/databases/(default)/documents/meetings/mtg-active',
+                fields: {
+                  weekday: { integerValue: '5' },
+                  start: { stringValue: '19:00' },
+                  nameAr: { stringValue: 'اجتماع نشط' },
+                  nameEn: { stringValue: 'Active Meeting' },
+                  validFrom: { timestampValue: '2026-11-18T22:00:00Z' },
+                  validUntil: { timestampValue: '2026-11-19T22:00:00Z' },
+                },
+              },
+              {
+                // Friday Nov 20: expired Nov 18 -> NOT planned & excluded from activeEventKeys
+                name: 'projects/test-project/databases/(default)/documents/meetings/mtg-expired',
+                fields: {
+                  weekday: { integerValue: '5' },
+                  start: { stringValue: '20:00' },
+                  nameAr: { stringValue: 'اجتماع منتهي' },
+                  nameEn: { stringValue: 'Expired Meeting' },
+                  validUntil: { timestampValue: '2026-11-17T22:00:00Z' },
+                },
+              },
+              {
+                // Saturday Nov 21: validFrom = Nov 25 -> NOT planned on Nov 21, still in activeEventKeys
+                name: 'projects/test-project/databases/(default)/documents/meetings/mtg-future',
+                fields: {
+                  weekday: { integerValue: '6' },
+                  start: { stringValue: '18:00' },
+                  nameAr: { stringValue: 'اجتماع قادم' },
+                  nameEn: { stringValue: 'Future Meeting' },
+                  validFrom: { timestampValue: '2026-11-24T22:00:00Z' },
+                },
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.includes('/seasons')) {
+        return new Response(JSON.stringify({ documents: [] }), { status: 200 });
+      }
+      if (url.includes('meta/push_plan')) {
+        savedPlan = JSON.parse(options.body);
+        return new Response(JSON.stringify({ updateTime: now.toISOString() }), { status: 200 });
+      }
+      return new Response('{}', { status: 200 });
+    };
+
+    await runPushReminderPlanner(
+      {},
+      {
+        serviceAccount: mockSa,
+        now,
+        mintToken: async () => 'test-token',
+        fetchImpl: fakeFetch,
+      },
+    );
+
+    const plannedKeys = savedPlan.fields.reminderPlan.arrayValue.values.map(
+      (v) => v.mapValue.fields.tKey.stringValue,
+    );
+    const activeKeys = savedPlan.fields.activeEventKeys.arrayValue.values.map((v) => v.stringValue);
+
+    assert.ok(plannedKeys.includes('lit-lit-starts-fri'));
+    assert.ok(plannedKeys.includes('lit-lit-ends-thu'));
+    assert.ok(plannedKeys.includes('lit-lit-dated-ignores'));
+    assert.ok(!plannedKeys.includes('lit-lit-expired'));
+    assert.ok(!plannedKeys.includes('lit-lit-not-yet'));
+    assert.ok(plannedKeys.includes('meeting-mtg-active'));
+    assert.ok(!plannedKeys.includes('meeting-mtg-expired'));
+    assert.ok(!plannedKeys.includes('meeting-mtg-future'));
+
+    assert.ok(activeKeys.includes('lit-lit-starts-fri'));
+    assert.ok(activeKeys.includes('lit-lit-ends-thu'));
+    assert.ok(activeKeys.includes('lit-lit-dated-ignores'));
+    assert.ok(activeKeys.includes('lit-lit-not-yet'));
+    assert.ok(!activeKeys.includes('lit-lit-expired'));
+    assert.ok(activeKeys.includes('meeting-mtg-active'));
+    assert.ok(activeKeys.includes('meeting-mtg-future'));
+    assert.ok(!activeKeys.includes('meeting-mtg-expired'));
   });
 });

@@ -39,19 +39,49 @@ DateTime? nextLiturgyOccurrence(Liturgy l, DateTime now, {bool skipToday = false
     final c = CairoTime.calendarDate(l.date!);
     return CairoTime.at(c.year, c.month, c.day, l.startMinutes ?? 0);
   }
-  final cNow = CairoTime.fromInstant(now);
   final weekday = l.weekday ?? 7;
-  var daysAhead = (weekday - cNow.weekday + 7) % 7;
-  var target = CairoTime.at(cNow.year, cNow.month, cNow.day + daysAhead, l.startMinutes ?? 0);
-  if (target.isBefore(cNow) || (skipToday && daysAhead == 0)) {
-    daysAhead += 7;
-    target = CairoTime.at(cNow.year, cNow.month, cNow.day + daysAhead, l.startMinutes ?? 0);
+  final isRegular = l.seasonKey == null;
+  final cNow = CairoTime.fromInstant(now);
+  var target = isRegular
+      ? nextValidWeeklyStart(
+          [weekday],
+          l.startMinutes ?? 0,
+          now,
+          validFrom: l.validFrom,
+          validUntil: l.validUntil,
+        )
+      : (() {
+          var daysAhead = (weekday - cNow.weekday + 7) % 7;
+          var t = CairoTime.at(cNow.year, cNow.month, cNow.day + daysAhead, l.startMinutes ?? 0);
+          if (t.isBefore(cNow) || (skipToday && daysAhead == 0)) {
+            daysAhead += 7;
+            t = CairoTime.at(cNow.year, cNow.month, cNow.day + daysAhead, l.startMinutes ?? 0);
+          }
+          return t;
+        })();
+  if (target == null) return null;
+  if (skipToday) {
+    final tCal = CairoTime.calendarDate(target);
+    if (tCal.year == cNow.year && tCal.month == cNow.month && tCal.day == cNow.day) {
+      final nextDay = CairoTime.at(tCal.year, tCal.month, tCal.day + 1);
+      target = isRegular
+          ? nextValidWeeklyStart(
+              [weekday],
+              l.startMinutes ?? 0,
+              nextDay,
+              validFrom: l.validFrom,
+              validUntil: l.validUntil,
+            )
+          : CairoTime.at(tCal.year, tCal.month, tCal.day + 7, l.startMinutes ?? 0);
+      if (target == null) return null;
+    }
   }
   if (heldOn == null) return target;
   for (var w = 0; w < 12; w++) {
-    if (heldOn(CairoTime.startOfDay(target))) return target;
-    daysAhead += 7;
-    target = CairoTime.at(cNow.year, cNow.month, cNow.day + daysAhead, l.startMinutes ?? 0);
+    if (isRegular && !isWithinValidityDates(l.validFrom, l.validUntil, target!)) return null;
+    if (heldOn(CairoTime.startOfDay(CairoTime.fromInstant(target!)))) return target;
+    final tCal = CairoTime.calendarDate(target);
+    target = CairoTime.at(tCal.year, tCal.month, tCal.day + 7, l.startMinutes ?? 0);
   }
   return null;
 }
@@ -133,6 +163,21 @@ class LiturgyCard extends ConsumerWidget {
                   // Every date stays readable (no line limit; CodeRabbit on PR #48).
                   child: Pill(context.tr('notHeldOn', {'d': notHeldOn}),
                       key: const Key('notHeldOn'), icon: Icons.event_busy, color: context.pal.muted, maxLines: null),
+                ),
+              if (l.seasonKey == null &&
+                  l.date == null &&
+                  l.validUntil != null &&
+                  isWithinValidityDates(l.validFrom, l.validUntil, CairoTime.fromInstant(now)))
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 4),
+                  child: Pill(
+                    context.tr('validUntilPill', {
+                      'd': formatDate(CairoTime.calendarDate(l.validUntil!), arabic: context.isAr),
+                    }),
+                    key: ValueKey('validUntilPill-${l.id}'),
+                    icon: Icons.date_range_outlined,
+                    color: context.pal.muted,
+                  ),
                 ),
               Text(context.pick(l.nameAr, l.nameEn),
                   style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
