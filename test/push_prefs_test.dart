@@ -1,5 +1,67 @@
-import 'package:church_portal/domain/push.dart';
+import 'dart:async';
+
+import 'package:church_portal/core/install_env.dart';
+import 'package:church_portal/core/push_env.dart';
+import 'package:church_portal/data/local_notifications.dart';
+import 'package:church_portal/domain/cairo_time.dart';
+import 'package:church_portal/domain/features.dart';
+import 'package:church_portal/domain/notify_plan.dart';
+import 'package:church_portal/state/notify_providers.dart';
+import 'package:church_portal/state/providers.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+class _MemoryInstallEnv extends InstallEnv {
+  final Map<String, Map<String, dynamic>> _store = {};
+
+  @override
+  String get userAgent => '';
+  @override
+  String get platform => '';
+  @override
+  int get maxTouchPoints => 0;
+  @override
+  bool get isStandalone => false;
+  @override
+  bool get hasDeferredPrompt => false;
+  @override
+  bool get installedEventReceived => false;
+  @override
+  void clearInstalledSessionFlag() {}
+  @override
+  Future<bool> promptInstall() async => false;
+  @override
+  Map<String, dynamic>? readJson(String key) => _store[key];
+  @override
+  void writeJson(String key, Map<String, dynamic> data) => _store[key] = data;
+  @override
+  void remove(String key) => _store.remove(key);
+  @override
+  void Function() listenInstallChanges(void Function() onChange) => () {};
+}
+
+class _FakeLocalNotifier implements LocalNotifier {
+  @override
+  Future<void> initialize({void Function(String? payload)? onSelectNotification}) async {}
+  @override
+  Future<bool> requestPermissions() async => true;
+  @override
+  Future<bool> areNotificationsEnabled() async => true;
+  @override
+  Future<bool> canScheduleExactAlarms() async => true;
+  @override
+  Future<void> schedulePlan(List<PlannedNotification> plan, {String? lang}) async {}
+  @override
+  Future<void> cancel(int id) async {}
+  @override
+  Future<void> cancelAll() async {}
+  @override
+  Future<void> showInstant(int id, String title, String body, {String? channelId, String? payload}) async {}
+  @override
+  Future<int> pendingCount() async => 0;
+  @override
+  Future<String?> getLaunchPayload() async => null;
+}
 
 void main() {
   group('channelOf and isLocalOwned', () {
@@ -158,6 +220,113 @@ void main() {
 
       expect(s.reminderLeads, [0, 15, 60, 1440]);
       expect(s.defaultLead, 60);
+    });
+  });
+
+  group('PushPrefsNotifier quiet hours setters', () {
+    test('setQuietHoursEnabled, setQuietHours, and setRemindersRespectQuietHours persist to InstallEnv', () {
+      final env = _MemoryInstallEnv();
+      final container = ProviderContainer(
+        overrides: [
+          installEnvProvider.overrideWithValue(env),
+          featuresProvider.overrideWithValue(FeatureSettings.defaults),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final notifier = container.read(pushPrefsProvider.notifier);
+      expect(container.read(pushPrefsProvider).quietHoursEnabled, isTrue);
+      expect(container.read(pushPrefsProvider).quiet, const QuietHours(from: '22:00', to: '07:00'));
+      expect(container.read(pushPrefsProvider).remindersRespectQuietHours, isFalse);
+
+      notifier.setQuietHoursEnabled(false);
+      expect(container.read(pushPrefsProvider).quietHoursEnabled, isFalse);
+      expect(PushPrefs.fromJson(env.readJson(pushStorageKey)).quietHoursEnabled, isFalse);
+
+      notifier.setQuietHours(const QuietHours(from: '23:30', to: '06:15'));
+      expect(container.read(pushPrefsProvider).quiet, const QuietHours(from: '23:30', to: '06:15'));
+      expect(
+        PushPrefs.fromJson(env.readJson(pushStorageKey)).quiet,
+        const QuietHours(from: '23:30', to: '06:15'),
+      );
+
+      notifier.setRemindersRespectQuietHours(true);
+      expect(container.read(pushPrefsProvider).remindersRespectQuietHours, isTrue);
+      expect(PushPrefs.fromJson(env.readJson(pushStorageKey)).remindersRespectQuietHours, isTrue);
+    });
+  });
+
+  group('NotifyPlanner quiet-hours topic sync guard', () {
+    test('quiet-hours-only change schedules replan without calling topicSync', () async {
+      final env = _MemoryInstallEnv();
+      var syncCalls = 0;
+
+      final container = ProviderContainer(
+        overrides: [
+          installEnvProvider.overrideWithValue(env),
+          localNotifierProvider.overrideWithValue(_FakeLocalNotifier()),
+          featuresProvider.overrideWithValue(FeatureSettings.defaults),
+          liturgiesProvider.overrideWith((_) => const Stream.empty()),
+          meetingsProvider.overrideWith((_) => const Stream.empty()),
+          seasonsProvider.overrideWith((_) => const Stream.empty()),
+          dailyVersesProvider.overrideWith((_) async => const []),
+          connectivityProvider.overrideWith((_) => const Stream.empty()),
+          topicSyncProvider.overrideWithValue((prefs, lang) async {
+            syncCalls++;
+            return true;
+          }),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final sub = container.listen(notifyPlannerProvider, (_, _) {});
+      final planner = sub.read();
+      await Future<void>.delayed(Duration.zero);
+      expect(syncCalls, 1);
+
+      // Changing quiet hours must schedule a replan but NOT re-run topic sync.
+      container.read(pushPrefsProvider.notifier).setQuietHoursEnabled(false);
+      container.read(pushPrefsProvider.notifier).setQuietHours(const QuietHours(from: '21:00', to: '06:00'));
+      container.read(pushPrefsProvider.notifier).setRemindersRespectQuietHours(true);
+      await Future<void>.delayed(Duration.zero);
+
+      expect(planner.hasActiveDebounce, isTrue);
+      expect(syncCalls, 1);
+
+      // Changing types DOES re-run topic sync.
+      container.read(pushPrefsProvider.notifier).toggleType(NotifyType.announcements);
+      await Future<void>.delayed(Duration.zero);
+      expect(syncCalls, 2);
+
+      // Changing lang DOES re-run topic sync.
+      container.read(pushPrefsProvider.notifier).setLang('en');
+      await Future<void>.delayed(Duration.zero);
+      expect(syncCalls, 3);
+    });
+  });
+
+  group('shouldSilencePush', () {
+    test('evaluates overnight window, disabled state, and reminder opt-in in Cairo time', () {
+      CairoTime.ensureInitialized();
+      final prefs = PushPrefs(
+        quiet: const QuietHours(from: '22:00', to: '07:00'),
+        quietHoursEnabled: true,
+        remindersRespectQuietHours: false,
+        updatedAt: DateTime.utc(2026),
+      );
+
+      final night = CairoTime.at(2026, 11, 8, 23 * 60);
+      final day = CairoTime.at(2026, 11, 8, 12 * 60);
+
+      expect(shouldSilencePush(now: night, prefs: prefs), isTrue);
+      expect(shouldSilencePush(now: day, prefs: prefs), isFalse);
+      expect(shouldSilencePush(now: night, prefs: prefs, isPersonalReminder: true), isFalse);
+
+      final respectReminders = prefs.copyWith(remindersRespectQuietHours: true);
+      expect(shouldSilencePush(now: night, prefs: respectReminders, isPersonalReminder: true), isTrue);
+
+      final disabled = prefs.copyWith(quietHoursEnabled: false);
+      expect(shouldSilencePush(now: night, prefs: disabled), isFalse);
     });
   });
 }
