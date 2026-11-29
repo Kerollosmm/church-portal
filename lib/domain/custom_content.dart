@@ -18,7 +18,49 @@ int _i(Object? v) => v is int ? v : (v is num ? v.toInt() : 0);
 DateTime? _dateTime(Object? v) {
   if (v is DateTime) return v;
   if (v is String && v.isNotEmpty) return DateTime.tryParse(v);
+  if (v is int) return DateTime.fromMillisecondsSinceEpoch(v, isUtc: true);
   return null;
+}
+
+/// Whether an optional `[startsAt, endsAt]` display window contains [now].
+///
+/// When [now] is `null`, returns `true` so callers/tests that omit a clock
+/// retain the unscheduled-check behavior. Both bounds are inclusive.
+bool isWithinSchedule(DateTime? startsAt, DateTime? endsAt, DateTime? now) {
+  if (now == null) return true;
+  if (startsAt != null && now.isBefore(startsAt)) return false;
+  if (endsAt != null && now.isAfter(endsAt)) return false;
+  return true;
+}
+
+/// Boundary state key for loaded scheduled custom pages and category entries.
+///
+/// Only changes when [now] crosses an actual `startsAt` (`>=`) or `endsAt`
+/// (`>`) of a loaded item, allowing [nowProvider.select] to avoid 30s rebuild
+/// churn on `AppShell` and `HomePage`.
+String customScheduleStateKey({
+  Iterable<CustomPage> pages = const [],
+  Iterable<CategoryEntry> entries = const [],
+  required DateTime now,
+}) {
+  final buf = StringBuffer();
+  for (final p in pages) {
+    if (p.startsAt != null || p.endsAt != null) {
+      buf.write(
+        'p:${p.id}:${p.startsAt != null && !now.isBefore(p.startsAt!) ? 1 : 0}'
+        ':${p.endsAt != null && now.isAfter(p.endsAt!) ? 1 : 0};',
+      );
+    }
+  }
+  for (final e in entries) {
+    if (e.startsAt != null || e.endsAt != null) {
+      buf.write(
+        'e:${e.id}:${e.startsAt != null && !now.isBefore(e.startsAt!) ? 1 : 0}'
+        ':${e.endsAt != null && now.isAfter(e.endsAt!) ? 1 : 0};',
+      );
+    }
+  }
+  return buf.toString();
 }
 
 /// URL slugs: lower-case latin letters / digits joined by single hyphens.
@@ -138,6 +180,7 @@ class CategoryEntry implements Hideable {
   final String id, categoryId, titleAr, titleEn, descAr, descEn, contactPhone, externalUrl;
   final String externalLabelAr, externalLabelEn, imageStyle;
   final MediaImage? image;
+  final DateTime? startsAt, endsAt;
   final bool sample;
   @override
   final bool visible;
@@ -157,6 +200,8 @@ class CategoryEntry implements Hideable {
     this.externalLabelEn = '',
     this.imageStyle = '',
     this.image,
+    this.startsAt,
+    this.endsAt,
     this.sample = false,
     this.visible = true,
     this.order = 0,
@@ -175,6 +220,8 @@ class CategoryEntry implements Hideable {
         externalLabelEn: _s(m['externalLabelEn']),
         imageStyle: _s(m['imageStyle']),
         image: MediaImage.fromMap(m['image']),
+        startsAt: _dateTime(m['startsAt']),
+        endsAt: _dateTime(m['endsAt']),
         sample: _b(m['sample'], false),
         visible: _b(m['visible'], true),
         order: _i(m['order']),
@@ -196,9 +243,15 @@ List<CustomCategory> publicCategories(Iterable<CustomCategory> all) {
   ];
 }
 
-/// The public items of [categoryId] (visible, sorted by `order`, stable).
-List<CategoryEntry> entriesOf(String categoryId, Iterable<CategoryEntry> all) {
-  final indexed = all.where((e) => e.visible && e.categoryId == categoryId).toList().asMap().entries.toList()
+/// The public items of [categoryId] (visible, within schedule if [now] is given,
+/// sorted by `order`, stable).
+List<CategoryEntry> entriesOf(String categoryId, Iterable<CategoryEntry> all, {DateTime? now}) {
+  final indexed = all
+      .where((e) => e.visible && e.categoryId == categoryId && isWithinSchedule(e.startsAt, e.endsAt, now))
+      .toList()
+      .asMap()
+      .entries
+      .toList()
     ..sort((a, b) {
       final o = a.value.order.compareTo(b.value.order);
       return o != 0 ? o : a.key.compareTo(b.key);
@@ -477,11 +530,11 @@ class BuiltInSections {
         _ => false,
       };
 
-  /// True when built-in section [id] has at least one visible section page.
-  /// Avoids [all] / [byId] so public bundles tree-shake admin section metadata.
-  static bool isNonEmpty(String id, Iterable<CustomPage> pages) =>
+  /// True when built-in section [id] has at least one visible scheduled section
+  /// page. Avoids [all] / [byId] so public bundles tree-shake admin section metadata.
+  static bool isNonEmpty(String id, Iterable<CustomPage> pages, {DateTime? now}) =>
       isBuiltIn(id) &&
-      isCategoryNonEmpty(CustomCategory(id: id, slug: '', nameAr: '', nameEn: ''), const [], pages);
+      isCategoryNonEmpty(CustomCategory(id: id, slug: '', nameAr: '', nameEn: ''), const [], pages, now: now);
 
   /// Public route path for built-in section [id], or null if unknown.
   static String? pathFor(String id) {
@@ -521,7 +574,7 @@ class CustomPage implements Hideable {
   final bool visible;
   @override
   final int order;
-  final DateTime? updatedAt;
+  final DateTime? updatedAt, startsAt, endsAt;
 
   const CustomPage({
     required this.id,
@@ -539,6 +592,8 @@ class CustomPage implements Hideable {
     this.visible = true,
     this.order = 0,
     this.updatedAt,
+    this.startsAt,
+    this.endsAt,
   });
 
   factory CustomPage.fromMap(String id, Map<String, dynamic> m) {
@@ -563,6 +618,8 @@ class CustomPage implements Hideable {
       visible: _b(m['visible'], true),
       order: _i(m['order']),
       updatedAt: _dateTime(m['updatedAt']),
+      startsAt: _dateTime(m['startsAt']),
+      endsAt: _dateTime(m['endsAt']),
     );
   }
 
@@ -577,9 +634,15 @@ class CustomPage implements Hideable {
   bool get isUsable => isValidSlug(slug) && (titleAr.trim().isNotEmpty || titleEn.trim().isNotEmpty);
 }
 
-/// Public custom pages (visible, usable, unique slugs), sorted by `order`.
-List<CustomPage> publicPages(Iterable<CustomPage> all) {
-  final indexed = all.where((p) => p.visible && p.isUsable).toList().asMap().entries.toList()
+/// Public custom pages (visible, usable, unique slugs, within schedule if [now]
+/// is given), sorted by `order`.
+List<CustomPage> publicPages(Iterable<CustomPage> all, {DateTime? now}) {
+  final indexed = all
+      .where((p) => p.visible && p.isUsable && isWithinSchedule(p.startsAt, p.endsAt, now))
+      .toList()
+      .asMap()
+      .entries
+      .toList()
     ..sort((a, b) {
       final o = a.value.order.compareTo(b.value.order);
       return o != 0 ? o : a.key.compareTo(b.key);
@@ -592,21 +655,26 @@ List<CustomPage> publicPages(Iterable<CustomPage> all) {
 }
 
 /// Visible usable custom pages placed inside custom category or built-in
-/// section [categoryId].
-List<CustomPage> sectionPages(String categoryId, Iterable<CustomPage> all) => [
-      for (final p in publicPages(all))
+/// section [categoryId] (and within schedule if [now] is given).
+List<CustomPage> sectionPages(String categoryId, Iterable<CustomPage> all, {DateTime? now}) => [
+      for (final p in publicPages(all, now: now))
         if (p.effectivePlacement == PagePlacements.section && p.categoryId == categoryId) p,
     ];
 
-/// Visible usable custom pages featured on the home page, sorted by `order`
-/// ascending, then `updatedAt` descending (newest first, non-null before null),
-/// then original index on ties. Slugs are deduplicated (first wins).
-List<CustomPage> featuredPages(Iterable<CustomPage> all) {
+/// Visible usable custom pages featured on the home page (within schedule if
+/// [now] is given), sorted by `order` ascending, then `updatedAt` descending
+/// (newest first, non-null before null), then original index on ties. Slugs
+/// are deduplicated (first wins).
+List<CustomPage> featuredPages(Iterable<CustomPage> all, {DateTime? now}) {
   final indexed = all
       .toList()
       .asMap()
       .entries
-      .where((e) => e.value.visible && e.value.isUsable && e.value.featured)
+      .where((e) =>
+          e.value.visible &&
+          e.value.isUsable &&
+          e.value.featured &&
+          isWithinSchedule(e.value.startsAt, e.value.endsAt, now))
       .toList()
     ..sort((a, b) {
       final pA = a.value;
@@ -633,25 +701,28 @@ List<CustomPage> featuredPages(Iterable<CustomPage> all) {
 }
 
 /// True when [category] (either a custom category or one of
-/// [BuiltInSections.all]) has at least one visible entry or at least one
-/// visible section page.
+/// [BuiltInSections.all]) has at least one visible scheduled entry or at least
+/// one visible scheduled section page.
 bool isCategoryNonEmpty(
   CustomCategory category,
   Iterable<CategoryEntry> entries,
-  Iterable<CustomPage> pages,
-) =>
-    entriesOf(category.id, entries).isNotEmpty ||
-    sectionPages(category.id, pages).isNotEmpty;
+  Iterable<CustomPage> pages, {
+  DateTime? now,
+}) =>
+    entriesOf(category.id, entries, now: now).isNotEmpty ||
+    sectionPages(category.id, pages, now: now).isNotEmpty;
 
-/// Public categories that have at least one visible entry or visible section page.
+/// Public categories that have at least one visible scheduled entry or visible
+/// scheduled section page.
 List<CustomCategory> publicNonEmptyCategories(
   Iterable<CustomCategory> categories,
   Iterable<CategoryEntry> entries,
-  Iterable<CustomPage> pages,
-) =>
+  Iterable<CustomPage> pages, {
+  DateTime? now,
+}) =>
     [
       for (final c in publicCategories(categories))
-        if (isCategoryNonEmpty(c, entries, pages)) c,
+        if (isCategoryNonEmpty(c, entries, pages, now: now)) c,
     ];
 
 /// A link button target an admin can pick (notices' "Learn more", page

@@ -104,6 +104,21 @@ bool isExpiredAdminDoc(
   return false;
 }
 
+/// Whether a scheduled custom page, category entry, or alert has not yet
+/// reached its `startsAt` instant relative to [nowCairo] (used for the admin
+/// «مجدول» / "Scheduled" status tag).
+bool isScheduledAdminDoc(
+  String collectionName,
+  Map<String, dynamic> data,
+  DateTime nowCairo,
+) {
+  if (!const {'pages', 'entries'}.contains(collectionName)) return false;
+  final start = parseDate(data['startsAt']);
+  if (start == null) return false;
+  final now = CairoTime.fromInstant(nowCairo);
+  return now.isBefore(start);
+}
+
 String _s(Object? v) => v == null ? '' : v.toString();
 String? _ns(Object? v) {
   if (v == null) return null;
