@@ -694,6 +694,10 @@ String? validateDocument(
   }
   final s = data['startsAt'], e = data['endsAt'];
   if (s is DateTime && e is DateTime && !e.isAfter(s)) return 'endBeforeStart';
+  final vf = parseDate(data['validFrom']), vu = parseDate(data['validUntil']);
+  if (vf != null && vu != null && CairoTime.calendarDate(vu).isBefore(CairoTime.calendarDate(vf))) {
+    return 'endDateBeforeStart';
+  }
   if (def?.name == 'seasons') {
     final startsAt = parseDate(s);
     final endsAt = parseDate(e);

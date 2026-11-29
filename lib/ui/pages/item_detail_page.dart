@@ -13,6 +13,7 @@ import '../../domain/item_detail.dart';
 import '../../domain/models.dart';
 import '../../domain/reminders.dart';
 import '../../domain/rules.dart';
+import '../../domain/schedule.dart' show isWithinValidityDates, nextValidWeeklyStart;
 import '../../domain/time_format.dart';
 import '../../state/providers.dart';
 import '../widgets/app_shell.dart';
@@ -174,6 +175,7 @@ class _Entry {
   /// empty = no calendar button.
   final List<int> calendarDays;
   final String start, end;
+  final DateTime? validFrom, validUntil;
 
   /// Both-language title saved with a reminder (ADR-057), so «تذكيراتي»
   /// follows the visitor's language later.
@@ -199,10 +201,27 @@ class _Entry {
     this.calendarDays = const [],
     this.start = '',
     this.end = '',
+    this.validFrom,
+    this.validUntil,
     this.reminderTitle = const {},
     this.onSite = false,
     this.whatsappFromPhone = false,
   });
+
+  static String _validityText(BuildContext context, DateTime? validFrom, DateTime? validUntil) {
+    final ar = context.isAr;
+    if (validFrom != null && validUntil != null) {
+      return '${formatDate(CairoTime.calendarDate(validFrom), arabic: ar)} – '
+          '${formatDate(CairoTime.calendarDate(validUntil), arabic: ar)}';
+    }
+    if (validFrom != null) {
+      return context.tr('validFromDate', {'d': formatDate(CairoTime.calendarDate(validFrom), arabic: ar)});
+    }
+    if (validUntil != null) {
+      return context.tr('validUntilDate', {'d': formatDate(CairoTime.calendarDate(validUntil), arabic: ar)});
+    }
+    return '';
+  }
 
   static _Entry of(BuildContext context, WidgetRef ref, Object item) {
     final primary = context.pal.primary;
@@ -211,6 +230,7 @@ class _Entry {
     switch (item) {
       case Meeting m:
         final stage = stageLabels[m.stage];
+        final validity = m.weekday != null ? _validityText(context, m.validFrom, m.validUntil) : '';
         return _Entry(
           title: context.pick(m.nameAr, m.nameEn),
           icon: Icons.school_rounded,
@@ -221,11 +241,14 @@ class _Entry {
           facts: [
             if (m.weekday != null) _Fact(Icons.calendar_today_outlined, context.tr('factDay'), weekdayLabel(context, m.weekday)),
             if (m.start.isNotEmpty) _Fact.widget(Icons.schedule_rounded, context.tr('factTime'), TimeRangeText(m.start, m.end)),
+            if (validity.isNotEmpty) _Fact(Icons.date_range_outlined, context.tr('factValidity'), validity),
             _Fact(Icons.meeting_room_outlined, context.tr('place'), context.pick(m.hallAr, m.hallEn)),
             _Fact(Icons.info_outline, context.tr('factNotes'), m.notes),
             ..._programFacts(context, m.program, features.programOptions, hasPlace: m.hallAr.isNotEmpty || m.hallEn.isNotEmpty),
           ],
           calendarDays: [if (m.weekday != null) m.weekday!],
+          validFrom: m.weekday != null ? m.validFrom : null,
+          validUntil: m.weekday != null ? m.validUntil : null,
           reminderTitle: {'ar': m.nameAr, 'en': m.nameEn},
           start: m.start,
           end: m.end,
@@ -432,7 +455,31 @@ class _DetailView extends ConsumerWidget {
     final contacts = d.showContacts ? _contactButtons(context, ref, e) : const <Widget>[];
     final note = d.showContacts ? context.pick(d.contactNoteAr, d.contactNoteEn).trim() : '';
     final links = itemSocialsShown(d, f) ? _linkButtons(context, e) : const <Widget>[];
-    final actions = _quickActions(context, ref, e);
+    final now = ref.watch(nowProvider).value ?? DateTime.now();
+    final startMin = parseHm(e.start);
+    final nextStart = nextValidWeeklyStart(
+      e.calendarDays,
+      startMin,
+      now,
+      validFrom: e.validFrom,
+      validUntil: e.validUntil,
+    );
+    final hasValidity = e.calendarDays.isNotEmpty && (e.validFrom != null || e.validUntil != null);
+    final showPaused = kind == DetailKind.meeting &&
+        hasValidity &&
+        nextStart == null &&
+        (startMin != null || !isWithinValidityDates(e.validFrom, e.validUntil, CairoTime.fromInstant(now)));
+    final pills = [
+      ...e.pills,
+      if (showPaused)
+        Pill(
+          context.tr('currentlyPaused'),
+          key: const Key('detailPausedPill'),
+          icon: Icons.pause_circle_outline_rounded,
+          color: context.pal.muted,
+        ),
+    ];
+    final actions = _quickActions(context, ref, e, nextStart: nextStart, startMin: startMin);
 
     return PageBody(
       key: const Key('itemDetailPage'),
@@ -440,11 +487,11 @@ class _DetailView extends ConsumerWidget {
       children: [
         // Phones get the shell's Back arrow (INV-NAV-02); desktop keeps this link.
         if (shellIsWide(context)) ...[_BackLink(parent: parent), const SizedBox(height: 4)],
-        if (e.pills.isNotEmpty)
+        if (pills.isNotEmpty)
           Padding(
             padding: const EdgeInsets.only(bottom: 10),
             child: Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
-              ...e.pills,
+              ...pills,
             ]),
           ),
         // Saints show their icon in the header's halo instead (unless an
@@ -548,14 +595,17 @@ class _DetailView extends ConsumerWidget {
 
   /// Add to calendar (weekly items), directions to the church (on-site
   /// items, while the contact-info section is on) and share (every page).
-  List<Widget> _quickActions(BuildContext context, WidgetRef ref, _Entry e) {
+  List<Widget> _quickActions(
+    BuildContext context,
+    WidgetRef ref,
+    _Entry e, {
+    required DateTime? nextStart,
+    required int? startMin,
+  }) {
     final features = ref.watch(featuresProvider);
     final settings = features.enabled(Sections.contactInfo) ? ref.watch(settingsProvider).value : null;
     final english = !context.isAr;
     final url = absoluteDetailUrl(kCanonicalOrigin, kind, id, english: english);
-    final now = ref.watch(nowProvider).value ?? DateTime.now();
-    final startMin = parseHm(e.start);
-    final nextStart = _nextWeeklyStart(e.calendarDays, startMin, now);
     return [
       if (nextStart != null && startMin != null)
         AddToCalendarButton(
@@ -592,22 +642,6 @@ class _DetailView extends ConsumerWidget {
         title: e.title,
       ),
     ];
-  }
-
-  /// Earliest upcoming Cairo occurrence for [weekdays] at [startMinutes] after [now].
-  static DateTime? _nextWeeklyStart(List<int> weekdays, int? startMinutes, DateTime now) {
-    if (startMinutes == null) return null;
-    final valid = weekdays.where((d) => d >= 1 && d <= 7).toSet();
-    if (valid.isEmpty) return null;
-    final cNow = CairoTime.fromInstant(now);
-    DateTime? target;
-    for (final weekday in valid) {
-      final daysAhead = (weekday - cNow.weekday + 7) % 7;
-      var t = CairoTime.at(cNow.year, cNow.month, cNow.day + daysAhead, startMinutes);
-      if (t.isBefore(cNow)) t = CairoTime.at(cNow.year, cNow.month, cNow.day + daysAhead + 7, startMinutes);
-      if (target == null || t.isBefore(target)) target = t;
-    }
-    return target;
   }
 
   List<Widget> _contactButtons(BuildContext context, WidgetRef ref, _Entry e) {

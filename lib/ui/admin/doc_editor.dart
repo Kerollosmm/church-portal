@@ -287,10 +287,47 @@ class DocEditorState extends State<DocEditor> {
   GlobalKey _fieldKey(String id) => _fieldKeys.putIfAbsent(id, () => GlobalKey());
   FocusNode _focusNode(String id) => _focusNodes.putIfAbsent(id, () => FocusNode());
 
+  bool _hadLiturgyDate = false;
+
+  void _clearLiturgyValidityFields() {
+    _text['validFrom']?.clear();
+    _text['validUntil']?.clear();
+  }
+
+  void _setupLiturgyValidityListener() {
+    if (widget.def?.name != 'liturgies') return;
+    final dateCtrl = _text['date'];
+    if (dateCtrl == null) return;
+    _hadLiturgyDate = dateCtrl.text.trim().isNotEmpty;
+    dateCtrl.addListener(_onLiturgyDateChanged);
+  }
+
+  void _onLiturgyDateChanged() {
+    if (_initializing || !mounted || widget.def?.name != 'liturgies') return;
+    final hasDate = (_text['date']?.text ?? '').trim().isNotEmpty;
+    if (hasDate) _clearLiturgyValidityFields();
+    if (hasDate != _hadLiturgyDate) {
+      setState(() {
+        _hadLiturgyDate = hasDate;
+        _syncErrorSummaryAfterChange();
+      });
+    }
+  }
+
+  bool _isRegularLiturgyValidityHidden(FieldDef f, Map<String, Object?> values) {
+    if (widget.def?.name != 'liturgies' || !identical(values, _values)) return false;
+    if (f.key != 'validFrom' && f.key != 'validUntil') return false;
+    final seasonKey = values['seasonKey'];
+    final hasSeason = seasonKey is String && seasonKey.trim().isNotEmpty;
+    final hasDate = (_text['date']?.text ?? '').trim().isNotEmpty;
+    return hasSeason || hasDate;
+  }
+
   bool _isShown(FieldDef f, Map<String, Object?> values) =>
       !f.hidden &&
       (widget.englishEnabled || f.lang != 'en') &&
-      (f.showWhen == null || f.showWhen!.value.contains(values[f.showWhen!.key]));
+      (f.showWhen == null || f.showWhen!.value.contains(values[f.showWhen!.key])) &&
+      !_isRegularLiturgyValidityHidden(f, values);
 
   String _blockTypeOf(_Row row) =>
       (row.values['type'] ?? row.text['type']?.text ?? BlockTypes.paragraph).toString();
@@ -311,7 +348,13 @@ class DocEditorState extends State<DocEditor> {
         _init(f, data[f.key]);
       }
       _setupAutoSlug();
+      _setupLiturgyValidityListener();
       _initialValues = collect();
+      if (!isNew && widget.def?.name == 'liturgies') {
+        for (final k in const ['validFrom', 'validUntil']) {
+          if (data[k] != null) _initialValues[k] = parseDate(data[k]);
+        }
+      }
       if (!isNew) {
         for (final f in widget.fields) {
           if (f.type == FieldType.time && data[f.key] is String) {
@@ -427,7 +470,13 @@ class DocEditorState extends State<DocEditor> {
       for (final f in widget.fields) {
         _init(f, data[f.key]);
       }
+      _setupLiturgyValidityListener();
       _initialValues = collect();
+      if (widget.def?.name == 'liturgies') {
+        for (final k in const ['validFrom', 'validUntil']) {
+          if (data[k] != null) _initialValues[k] = parseDate(data[k]);
+        }
+      }
       for (final f in widget.fields) {
         if (f.type == FieldType.time && data[f.key] is String) {
           final raw = (data[f.key] as String).trim();
@@ -636,6 +685,10 @@ class DocEditorState extends State<DocEditor> {
   Map<String, dynamic> collect() {
     final out = <String, dynamic>{};
     for (final f in widget.fields) {
+      if (_isRegularLiturgyValidityHidden(f, _values)) {
+        out[f.key] = null;
+        continue;
+      }
       if (f.showWhen != null && !f.showWhen!.value.contains(_values[f.showWhen!.key])) {
         if (f.key == 'categoryId') {
           out[f.key] = _values['categoryId'] ?? '';
@@ -2144,6 +2197,9 @@ class DocEditorState extends State<DocEditor> {
           ],
           onChanged: (v) => setState(() {
             _values[f.key] = v;
+            if (widget.def?.name == 'liturgies' && f.key == 'seasonKey' && v != null && v.isNotEmpty) {
+              _clearLiturgyValidityFields();
+            }
             _dirty = true;
             _syncErrorSummaryAfterChange();
           }),
@@ -2185,6 +2241,9 @@ class DocEditorState extends State<DocEditor> {
               : null,
           onChanged: (v) => setState(() {
             _values[f.key] = v;
+            if (widget.def?.name == 'liturgies' && f.key == 'seasonKey' && v != null && v.isNotEmpty) {
+              _clearLiturgyValidityFields();
+            }
             _dirty = true;
             _syncErrorSummaryAfterChange();
           }),
