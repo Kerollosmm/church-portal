@@ -1072,7 +1072,12 @@ void main() {
       tester.view.physicalSize = const Size(1200, 2000);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
-      final media = _DeleteOnlyMedia();
+      final media = _DeleteOnlyMedia()
+        ..refs.addAll({
+          'cover1': ['saints/s'],
+          'g1': ['saints/s'],
+          'g2': ['saints/s'],
+        });
       final repo = _ListBackend([
         AdminDoc('s', {
           'nameAr': 'St A',
@@ -2078,11 +2083,28 @@ class _ListBackend extends _FakeBackend {
   }
 }
 
-/// Records media deletions (the only call the delete handler makes).
+/// Records media deletions & ref-safe releases.
 class _DeleteOnlyMedia implements MediaRepository {
   final deleted = <String>[];
+  final refs = <String, List<String>>{};
   @override
-  Future<void> delete(String mediaId) async => deleted.add(mediaId);
+  Future<void> delete(String mediaId) async {
+    deleted.add(mediaId);
+    refs.remove(mediaId);
+  }
+
+  @override
+  Future<bool> releaseDocMediaRef(String mediaId, String docPath) async {
+    final list = refs[mediaId];
+    if (list == null) return false;
+    list.remove(docPath);
+    if (list.isEmpty) {
+      await delete(mediaId);
+      return true;
+    }
+    return false;
+  }
+
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

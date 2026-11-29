@@ -28,9 +28,22 @@ class _Media implements MediaRepository {
   @override
   Future<Uint8List?> load(String mediaId) async => _png;
   @override
-  Future<MediaImage> upload(EncodedImage img, {String alt = ''}) => throw UnimplementedError();
+  Future<MediaImage> upload(EncodedImage img, {String alt = '', String? initialRef}) => throw UnimplementedError();
   @override
   Future<void> delete(String mediaId) async {}
+  @override
+  Future<bool> canAddRef(String mediaId, String? docPath) async => true;
+  @override
+  Future<void> addRef(String mediaId, String docPath) async {}
+  @override
+  Future<int?> removeRef(String mediaId, String docPath) async => null;
+  @override
+  Future<bool> releaseDocMediaRef(String mediaId, String docPath) async => false;
+  @override
+  Future<void> setRefs(String mediaId, List<String> refs) async {}
+  @override
+  Future<MediaPage> listPage({int limit = 12, String? startAfterId}) async =>
+      const (items: <MediaListItem>[], nextCursor: null, hasMore: false);
 }
 
 const _img = {'source': 'inline', 'mediaId': 'm1'};

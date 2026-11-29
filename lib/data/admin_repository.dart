@@ -92,6 +92,11 @@ abstract class AdminBackend {
 
   Stream<List<AdminDoc>> watch(String collection);
 
+  /// One-shot read of all documents in [collection] (including soft-deleted
+  /// trash docs). Defaults to `watch(collection).first` so test fakes work
+  /// without overriding it.
+  Future<List<AdminDoc>> getCollectionOnce(String collection) => watch(collection).first;
+
   /// Watches up to [limit] documents of [collection] ordered newest-first by
   /// `createdAt`. Defaults to a client-side slice of [watch] so test fakes
   /// only need to implement [watch].
@@ -340,6 +345,12 @@ class AdminRepository implements AdminBackend {
   Stream<List<AdminDoc>> watch(String collection) => db.collection(collection).snapshots().map(
         (s) => s.docs.map((d) => AdminDoc(d.id, normalizeDoc(d.data()))).toList(),
       );
+
+  @override
+  Future<List<AdminDoc>> getCollectionOnce(String collection) async {
+    final snap = await db.collection(collection).get();
+    return snap.docs.map((d) => AdminDoc(d.id, normalizeDoc(d.data()))).toList();
+  }
 
   @override
   Stream<List<AdminDoc>> watchLatest(String collection, {int limit = 50}) => db

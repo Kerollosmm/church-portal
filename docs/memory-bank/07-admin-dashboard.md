@@ -131,7 +131,7 @@ Starts with `AdminScreenHeader`, then **«محتاج انتباهك» (`attentio
   **"Show address in hero"** switch (`ValueKey('features-heroShowAddress')`, `heroShowAddress`, default off): the
   address ribbon under the hero title when no subtitle is set.
 
-- **Error reports (`settings/features.errorReporting`):** Moved in PR 3E (P2-21) to the owner-only **«متقدم» (`AdvancedOwnerScreen`, `lib/ui/admin/advanced_owner_screen.dart`)** screen (alongside App Check status, Web Push VAPID key + live-subscribed queue health via shared `WebPushHealthRows` in `lib/ui/admin/web_push_health.dart`, and the **App install & APK** tab `appInstallDoc`; `TabBarView` children stay alive via `_KeepAliveTab` so switching tabs preserves unsaved APK edits). `FeaturesEditor` no longer shows Sentry controls or the duplicated assistant switch. Each `AdminScreenHeader` renders `Key('screen-title')` + `Key('screen-help')` (`lib/ui/admin/screen_header.dart`) across all 14 `adminCollections`, single docs, and custom admin screens.
+- **Error reports (`settings/features.errorReporting`):** Moved in PR 3E (P2-21) to the owner-only **«متقدم» (`AdvancedOwnerScreen`, `lib/ui/admin/advanced_owner_screen.dart`)** screen (alongside App Check status, Web Push VAPID key + live-subscribed queue health via shared `WebPushHealthRows` in `lib/ui/admin/web_push_health.dart`, the **«تنظيف الصور غير المستخدمة»** Owner Orphan Sweep card `MediaSweepCard` in `lib/ui/admin/media_sweep_card.dart` backed by `lib/domain/media_audit.dart`, and the **App install & APK** tab `appInstallDoc`; `TabBarView` children stay alive via `_KeepAliveTab` so switching tabs preserves unsaved APK edits). `FeaturesEditor` no longer shows Sentry controls or the duplicated assistant switch. Each `AdminScreenHeader` renders `Key('screen-title')` + `Key('screen-help')` (`lib/ui/admin/screen_header.dart`) across all 14 `adminCollections`, single docs, and custom admin screens.
 
 - **Verse of the day** card (PR #16, ADR-024; since PR #17 it controls the **hero** verse): "Show the verse of the day" switch (same flag as the
   `dailyVerse` section toggle), mode chips "A different verse
@@ -408,13 +408,14 @@ Image (optional)»** with a 96 px preview and:
   save" — the `media/{id}` doc is written **only when you press Save**, then the item gets
   `image = {source: inline, mediaId, alt, w, h}`. If the save fails, the uploaded media doc is deleted again (except
   on a `TimeoutException`, see above) and the picked image stays so you can retry.
+- **Choose existing** («من المكتبة», `Key('imageLibraryBtn')`, ADR-100): opens `MediaPickerDialog` (`lib/ui/admin/media_picker_dialog.dart`), paginated at 12 photos (`listPage(limit: 12)` ordered by `createdAt` desc + «تحميل المزيد»), hydrating `MediaCache`, displaying dimensions (`w × h`), KB size, upload date, and usage pill («مستخدمة في N عنصر» or «صورة قديمة»). Selecting a photo reuses the existing `mediaId` without re-uploading and calls `addRef(mediaId, '<col>/<docId>')` on save.
 - **Image link** (رابط صورة): paste an **https://** image URL (validated: https, host, no spaces, ≤ 500) →
   `{source: url, url}`.
 - **Remove image** (إزالة الصورة): saves `image: null`; the card goes back to its icon.
 - **Image description** (alt, ≤ 300) for screen readers (defaults to the item's name on the site).
-- Replacing or removing an inline image, or deleting the item from the list, deletes the old `media/{id}` doc
-  **best effort** (`orphanedMediaIds`). Orphans can remain if that delete fails or two admins edit at once; clean-up:
-  Firestore console → `media` → delete ids not referenced by any content doc's `image.mediaId` (open task).
+- Replacing or removing an inline image, or permanently deleting an item from trash (`pending_delete.dart`), calls
+  `releaseDocMediaRef(mid, '<col>/<docId>')` (ADR-100): if `media/{mid}` has an explicit `refs` list, removes the doc ref and deletes `media/{mid}` **only** if `refs` becomes empty and `admin_revisions/{col}__{docId}` does not reference it; legacy `media/{mid}` docs without `refs` are never auto-deleted on single-doc edits/deletes.
+- **Owner Orphan Sweep** («تنظيف الصور غير المستخدمة» in `AdvancedOwnerScreen`, ADR-100): «فحص الصور» scans all 10 `imageCollections` (including 30-day trash) + `admin_revisions` + `media/` in pages of 20, skips uploads < 15 minutes old («حماية الصور المرفوعة حديثًا»), displays total/referenced/orphan counts, reclaimable KB/MB, and orphan thumbnails, enables «حذف الصور غير المستخدمة» (`confirmNamedAction` + chunk-20 delete), and offers «تحديث روابط الصور» to backfill `refs` on legacy live `media/` docs.
 - Upload is disabled when the backend has no `MediaRepository` (URL still works). Switch all images off/on in
   **Sections & home page → «الصور» / Images**.
 - **BR-11 / FR-E-04:** on meetings (Sunday school, `/church-education`) the cover image and the gallery show a red
@@ -423,10 +424,10 @@ Image (optional)»** with a 96 px preview and:
 
 ### Gallery (`FieldType.imageList`, PR #12)
 `gallery` on the 7 detail collections: up to **8** photos, each with a preview, alt text (≤ 300), **Move earlier /
-Move later** and **Remove**; **Upload photo** (same resize/compress pipeline, stored only on Save) and **Add image
-link** (https). "n of 8" counter; both add buttons disable at 8. On Save pending photos are uploaded, the list is
-written in its own update, and removed or replaced inline photos are deleted (`orphanedDocMediaIds`, so a photo moved
-between the cover and the gallery is kept). Photos show on the item's detail page (since PR #13) when `showDetailImages`
+Move later** and **Remove**; **Upload photo** (same resize/compress pipeline, stored only on Save), **Choose existing** («من المكتبة», `Key('galleryLibraryBtn')`), and **Add image
+link** (https). "n of 8" counter; add buttons disable at 8. On Save pending photos are uploaded, reused photos call `addRef`, the list is
+written in its own update, and removed or replaced inline photos call `releaseDocMediaRef` (so a photo moved
+between the cover and the gallery, shared by another document, or kept by `admin_revisions` is preserved). Photos show on the item's detail page (since PR #13) when `showDetailImages`
 and the Images section are on.
 
 ### Contact messages (`MessagesScreen`) → `contact_messages`

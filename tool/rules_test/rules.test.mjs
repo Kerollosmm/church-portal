@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 
 import { assertFails, assertSucceeds, initializeTestEnvironment } from '@firebase/rules-unit-testing';
 import {
-  Timestamp, deleteDoc, deleteField, doc, getDoc, getDocs, collection, increment, query, serverTimestamp, setDoc, updateDoc, where,
+  Timestamp, deleteDoc, deleteField, doc, getDoc, getDocs, collection, increment, limit, orderBy, query, serverTimestamp, setDoc, updateDoc, where,
   writeBatch,
 } from 'firebase/firestore';
 
@@ -338,6 +338,55 @@ describe('optional images', () => {
     await assertSucceeds(setDoc(doc(ed, 'media', 'big'), media({ dataBase64: 'A'.repeat(950000) })));
     await assertFails(deleteDoc(doc(db(null), 'media', 'm1')));
     await assertSucceeds(deleteDoc(doc(ed, 'media', 'm1')));
+  });
+
+  test('media refs tracking (#165): create, refs-only update, descending list, and invalid refs rejection', async () => {
+    const ed = db(EDITOR);
+    const anon = db(null);
+    const stranger = db(STRANGER);
+    const media = (extra = {}) => ({
+      dataBase64: 'AAAA', contentType: 'image/webp', w: 800, h: 600, bytes: 3,
+      createdAt: serverTimestamp(), createdBy: `${EDITOR}@x.test`, ...extra,
+    });
+
+    // Create with valid initial refs and ordered list query (createdAt desc, limit 12)
+    await assertSucceeds(setDoc(doc(ed, 'media', 'r1'), media({ refs: ['meetings/youth-1'] })));
+    await assertSucceeds(setDoc(doc(ed, 'media', 'r2'), media({ refs: [] })));
+    await assertSucceeds(getDocs(query(collection(ed, 'media'), orderBy('createdAt', 'desc'), limit(12))));
+    await assertFails(getDocs(query(collection(anon, 'media'), orderBy('createdAt', 'desc'), limit(12))));
+    await assertFails(getDocs(query(collection(stranger, 'media'), orderBy('createdAt', 'desc'), limit(12))));
+
+    // Refs-only update succeeds for admin (up to 20 refs)
+    await assertSucceeds(updateDoc(doc(ed, 'media', 'r1'), {
+      refs: ['meetings/youth-1', 'pages/easter'],
+    }));
+    const twentyRefs = Array.from({ length: 20 }, (_, i) => `meetings/m-${i}`);
+    await assertSucceeds(updateDoc(doc(ed, 'media', 'r1'), { refs: twentyRefs }));
+
+    // Rejected: > 20 refs, non-string ref, invalid ref format, null refs on refs-only update
+    const twentyOneRefs = Array.from({ length: 21 }, (_, i) => `meetings/m-${i}`);
+    await assertFails(updateDoc(doc(ed, 'media', 'r1'), { refs: twentyOneRefs }));
+    await assertFails(updateDoc(doc(ed, 'media', 'r1'), { refs: [123] }));
+    await assertFails(updateDoc(doc(ed, 'media', 'r1'), { refs: ['no-slash'] }));
+    await assertFails(updateDoc(doc(ed, 'media', 'r1'), { refs: null }));
+    await assertFails(setDoc(doc(ed, 'media', 'r-bad'), media({ refs: [42] })));
+    await assertFails(setDoc(doc(ed, 'media', 'r-bad2'), media({ refs: twentyOneRefs })));
+
+    // Anonymous and non-admin cannot update or delete media
+    await assertFails(updateDoc(doc(anon, 'media', 'r1'), { refs: ['meetings/x'] }));
+    await assertFails(updateDoc(doc(stranger, 'media', 'r1'), { refs: ['meetings/x'] }));
+    await assertFails(deleteDoc(doc(anon, 'media', 'r1')));
+    await assertFails(deleteDoc(doc(stranger, 'media', 'r1')));
+
+    // Mutating createdBy or createdAt alongside refs is rejected
+    await assertFails(updateDoc(doc(ed, 'media', 'r1'), {
+      refs: ['meetings/x'],
+      createdBy: 'owner@x.test',
+    }));
+    await assertFails(updateDoc(doc(ed, 'media', 'r1'), {
+      refs: ['meetings/x'],
+      createdAt: Timestamp.fromDate(new Date('2020-01-01')),
+    }));
   });
 
   test('the images switch is a valid section key', async () => {

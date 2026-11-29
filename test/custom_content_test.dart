@@ -6362,13 +6362,26 @@ class _FakePreviewMediaRepo implements MediaRepository {
   }
 
   @override
-  Future<MediaImage> upload(EncodedImage img, {String alt = ''}) async {
+  Future<MediaImage> upload(EncodedImage img, {String alt = '', String? initialRef}) async {
     uploads.add(img);
     return MediaImage(source: MediaSource.inline, mediaId: 'uploaded-${uploads.length}', alt: alt, w: img.w, h: img.h);
   }
 
   @override
   Future<void> delete(String mediaId) async {}
+  @override
+  Future<bool> canAddRef(String mediaId, String? docPath) async => true;
+  @override
+  Future<void> addRef(String mediaId, String docPath) async {}
+  @override
+  Future<int?> removeRef(String mediaId, String docPath) async => null;
+  @override
+  Future<bool> releaseDocMediaRef(String mediaId, String docPath) async => false;
+  @override
+  Future<void> setRefs(String mediaId, List<String> refs) async {}
+  @override
+  Future<MediaPage> listPage({int limit = 12, String? startAfterId}) async =>
+      const (items: <MediaListItem>[], nextCursor: null, hasMore: false);
 }
 
 class _ReactivePagesBackend extends _Backend {

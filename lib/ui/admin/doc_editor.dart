@@ -26,6 +26,7 @@ import 'admin_strings.dart';
 import 'admin_validators.dart';
 import 'block_editors.dart';
 import 'confirm_named.dart';
+import 'media_picker_dialog.dart';
 import 'page_preview.dart';
 import 'save_diff.dart';
 import 'screen_header.dart';
@@ -73,6 +74,10 @@ class DocEditor extends StatefulWidget {
 
   /// Persists the collected values. Throwing shows "save failed".
   final Future<void> Function(Map<String, dynamic> data) onSave;
+
+  /// Optional variant of [onSave] returning the saved document ID (so newly
+  /// created documents can attach `media/{id}.refs` right after creation).
+  final Future<String?> Function(Map<String, dynamic> data)? onSaveWithId;
 
   /// Optional guarded save for existing documents: receives [data] and the
   /// `updatedAt` timestamp currently loaded in the editor, and returns the
@@ -156,6 +161,7 @@ class DocEditor extends StatefulWidget {
     this.help = '',
     required this.fields,
     required this.onSave,
+    this.onSaveWithId,
     this.onSaveFresh,
     this.watchDoc,
     this.data,
@@ -248,6 +254,7 @@ class DocEditorState extends State<DocEditor> {
   late bool _persisted = !isNew;
   late AdminDoc? _shown = isNew ? null : AdminDoc(widget.docId ?? '', widget.data!);
   late DateTime? _loadedUpdatedAt = _shown?.updatedAt;
+  String? _createdDocId;
   AdminDoc? _latestRemote;
   bool _remoteStale = false;
   bool _sawRemoteSnapshot = false;
@@ -263,9 +270,22 @@ class DocEditorState extends State<DocEditor> {
   bool get saving => _saving;
   bool get reverting => _reverting;
 
+  String? get _effectiveDocId {
+    if (widget.docId != null && widget.docId!.isNotEmpty) return widget.docId;
+    if (_createdDocId != null && _createdDocId!.isNotEmpty) return _createdDocId;
+    return null;
+  }
+
+  String? get _effectiveDocPath {
+    final id = _effectiveDocId;
+    if (widget.def != null && id != null) return '${widget.def!.name}/$id';
+    return widget.revisionPath;
+  }
+
   ({String collection, String docId})? get _revisionTarget {
-    if (widget.def != null && widget.docId != null && widget.docId!.isNotEmpty) {
-      return (collection: widget.def!.name, docId: widget.docId!);
+    final id = _effectiveDocId;
+    if (widget.def != null && id != null) {
+      return (collection: widget.def!.name, docId: id);
     }
     if (widget.revisionPath != null) {
       return parseRevisionTargetPath(widget.revisionPath!);
@@ -1336,14 +1356,43 @@ class DocEditorState extends State<DocEditor> {
     final valuesBefore = {for (final f in _imageFields) f.key: _values[f.key]};
     final galleryUploads = <_GalleryEntry, EncodedImage>{};
     final uploaded = <String>[];
+    final uploadedWithoutInitialRef = <String>[];
+    final initialRefPath = _effectiveDocPath;
     final initialBefore = _initialValues;
     final baseline = _saveBaseline ??= _initialValues;
+    final baselineIds = extractDocMediaIds(baseline);
+    final initialCommittedIds = extractDocMediaIds(initialBefore);
+    final preAttachedRefs = <String>{};
+    final attachedInSave = <String>{};
     final wasPersisted = _persisted && widget.docExists;
     final priorRev = _revision;
     try {
+      // Enforce the 20-ref capacity limit (and pre-attach refs for existing
+      // docs) BEFORE uploading or writing document content so a 21st reuse
+      // is rejected cleanly and existing-doc saves have zero ref gap.
+      if (widget.media != null) {
+        final reusedIds = extractDocMediaIds(data)
+            .difference(baselineIds)
+            .difference(initialCommittedIds);
+        for (final mid in reusedIds) {
+          if (initialRefPath != null) {
+            await widget.media!.addRef(mid, initialRefPath);
+            preAttachedRefs.add(mid);
+            attachedInSave.add(mid);
+          } else {
+            final allowed = await widget.media!.canAddRef(mid, null);
+            if (!allowed) throw MediaRefLimitException(mid);
+          }
+        }
+      }
       for (final e in pendingBefore.entries) {
-        final img = await widget.media!.upload(e.value, alt: _text[e.key]!.text.trim());
+        final img = await widget.media!.upload(
+          e.value,
+          alt: _text[e.key]!.text.trim(),
+          initialRef: initialRefPath,
+        );
         uploaded.add(img.mediaId);
+        if (initialRefPath == null) uploadedWithoutInitialRef.add(img.mediaId);
         _values[e.key] = img.toMap();
         _pending.remove(e.key);
       }
@@ -1351,8 +1400,13 @@ class DocEditorState extends State<DocEditor> {
         for (final g in list) {
           final enc = g.pending;
           if (enc == null) continue;
-          final img = await widget.media!.upload(enc, alt: g.alt.text.trim());
+          final img = await widget.media!.upload(
+            enc,
+            alt: g.alt.text.trim(),
+            initialRef: initialRefPath,
+          );
           uploaded.add(img.mediaId);
+          if (initialRefPath == null) uploadedWithoutInitialRef.add(img.mediaId);
           galleryUploads[g] = enc;
           g
             ..image = img
@@ -1363,19 +1417,54 @@ class DocEditorState extends State<DocEditor> {
         data = collect();
         payload = _persisted ? changedFields(_initialValues, data) : data;
       }
+      Future<void> attachCommittedChunkRefs() async {
+        final savedDocPath = _effectiveDocPath;
+        if (savedDocPath == null || widget.media == null) return;
+        final committedIds = extractDocMediaIds(_initialValues);
+        final uploadedSet = uploaded.toSet();
+        final toAttach = <String>[];
+        for (final mid in committedIds) {
+          if (attachedInSave.contains(mid)) continue;
+          if (uploadedSet.contains(mid) && !uploadedWithoutInitialRef.contains(mid)) {
+            attachedInSave.add(mid);
+            continue;
+          }
+          if (!baselineIds.contains(mid) || uploadedWithoutInitialRef.contains(mid)) {
+            toAttach.add(mid);
+          }
+        }
+        if (toAttach.isEmpty) return;
+        await Future.wait([
+          for (final mid in toAttach)
+            widget.media!.addRef(mid, savedDocPath).then((_) {
+              attachedInSave.add(mid);
+            }).catchError((Object err, StackTrace st) {
+              if (err is MediaRefLimitException) throw err;
+              ErrorReporting.capture(err, st, section: 'admin.media');
+            }),
+        ]);
+      }
+
       if (moveServices) {
         await widget.onSaveWithMovedServices!(payload, oldSeasonKey, newSeasonKey, affectedServiceIds);
         _persisted = true;
         _initialValues = {..._initialValues, ...payload};
+        await attachCommittedChunkRefs();
       } else {
         for (final chunk in splitSavePayload(payload)) {
           if (_persisted && widget.onSaveFresh != null) {
             _loadedUpdatedAt = await widget.onSaveFresh!(chunk, _loadedUpdatedAt);
+          } else if (widget.onSaveWithId != null) {
+            final savedId = await widget.onSaveWithId!(chunk);
+            if (savedId != null && savedId.isNotEmpty) _createdDocId = savedId;
           } else {
             await widget.onSave(chunk);
           }
           _persisted = true;
           _initialValues = {..._initialValues, ...chunk};
+          // Attach refs immediately as each chunk commits so a later chunk
+          // failure keeps refs attached for already-committed media.
+          await attachCommittedChunkRefs();
         }
       }
       _initialValues = data;
@@ -1417,13 +1506,14 @@ class DocEditorState extends State<DocEditor> {
           }
         }
       }
-      // Best effort: drop inline images this edit replaced or removed (an
-      // image moved between the cover and the gallery is still referenced).
-      // Keep any media still referenced by the active revision so "Revert
-      // Last Save" can restore replaced photos (#160), while purging media
-      // orphaned from an overwritten prior revision.
+      // Best effort: attach any remaining `refs` (e.g. if moveServices or
+      // fallback paths didn't attach earlier) and ref-safely release inline
+      // images this edit replaced or removed.
+      final savedDocPath = _effectiveDocPath;
+      final currentMediaIds = extractDocMediaIds(data);
+      await attachCommittedChunkRefs();
       final stillReferenced = <String>{
-        ...extractDocMediaIds(data),
+        ...currentMediaIds,
         ...extractRevisionMediaIds(activeRevAfterSave),
       };
       final candidateOrphans = <String>{
@@ -1431,7 +1521,16 @@ class DocEditorState extends State<DocEditor> {
         ...extractDocMediaIds(initialBefore),
         ...extractRevisionMediaIds(priorRev),
       };
-      _deleteMedia(candidateOrphans.difference(stillReferenced).toList());
+      final toRelease = candidateOrphans.difference(stillReferenced).toList();
+      if (toRelease.isNotEmpty && savedDocPath != null && widget.media != null) {
+        await Future.wait([
+          for (final mid in toRelease)
+            widget.media!.releaseDocMediaRef(mid, savedDocPath).catchError((Object e, StackTrace st) {
+              ErrorReporting.capture(e, st, section: 'admin.media');
+              return false;
+            }),
+        ]);
+      }
       _saveBaseline = null;
       targetMessenger()?.showSnackBar(SnackBar(content: Text(savedMsg)));
       if (!mounted) return true;
@@ -1456,7 +1555,19 @@ class DocEditorState extends State<DocEditor> {
       // is different: Firestore keeps the write queued (offline) and may
       // still commit it, pointing at those images, so they are kept (BUG-13).
       final stored = extractDocMediaIds(_initialValues);
-      if (e is! TimeoutException) _deleteMedia([for (final id in uploaded) if (!stored.contains(id)) id]);
+      if (e is! TimeoutException) {
+        _deleteMedia(
+          [for (final id in uploaded) if (!stored.contains(id)) id],
+          releaseDocPath: initialRefPath,
+        );
+        if (initialRefPath != null && widget.media != null) {
+          for (final mid in preAttachedRefs) {
+            if (!stored.contains(mid) && !baselineIds.contains(mid)) {
+              unawaited(widget.media!.releaseDocMediaRef(mid, initialRefPath).catchError((Object _) => false));
+            }
+          }
+        }
+      }
       for (final p in pendingBefore.entries) {
         final id = MediaImage.fromMap(_values[p.key])?.ownedMediaId;
         if (id != null && uploaded.contains(id) && stored.contains(id)) continue;
@@ -1470,7 +1581,9 @@ class DocEditorState extends State<DocEditor> {
           ..image = null;
       }
       if (mounted) {
-        final errText = context.tr('saveFailed', {'e': formatAdminError(e, isAr: context.isAr)});
+        final errText = e is MediaRefLimitException
+            ? context.tr('mediaRefLimitReached')
+            : context.tr('saveFailed', {'e': formatAdminError(e, isAr: context.isAr)});
         messenger?.showSnackBar(SnackBar(content: Text(errText)));
         setState(() {
           _saving = false;
@@ -1640,11 +1753,15 @@ class DocEditorState extends State<DocEditor> {
     }
   }
 
-  void _deleteMedia(List<String> ids) {
+  void _deleteMedia(List<String> ids, {String? releaseDocPath}) {
     final media = widget.media;
     if (media == null) return;
     for (final id in ids) {
-      unawaited(media.delete(id).catchError((Object _) {})); // orphan clean-up is best effort
+      if (releaseDocPath != null && releaseDocPath.isNotEmpty) {
+        unawaited(media.releaseDocMediaRef(id, releaseDocPath).catchError((Object _) => false));
+      } else {
+        unawaited(media.delete(id).catchError((Object _) {})); // orphan clean-up is best effort
+      }
     }
   }
 
@@ -2339,9 +2456,44 @@ class DocEditorState extends State<DocEditor> {
 
   Future<void> _pickImage(FieldDef f) => _pickFromDevice(f.key, (enc) => _pending[f.key] = enc);
 
+  Future<void> _pickFromLibrary(FieldDef f) async {
+    final media = widget.media;
+    if (media == null) return;
+    final epoch = _resetEpoch;
+    final item = await showMediaPickerDialog(
+      context,
+      media: media,
+      currentDocPath: _effectiveDocPath,
+    );
+    if (item == null || !mounted || epoch != _resetEpoch) return;
+    setState(() {
+      _pending.remove(f.key);
+      _values[f.key] = MediaImage.inline(item.id, w: item.w, h: item.h).toMap();
+      _dirty = true;
+    });
+  }
+
   /// Adds a picked photo to the [FieldType.imageList] field [f] (uploaded on save).
   Future<void> _pickGalleryImage(FieldDef f) =>
       _pickFromDevice(f.key, (enc) => _gallery[f.key]!.add(_GalleryEntry(null, enc, _ctrl(''))));
+
+  Future<void> _pickGalleryFromLibrary(FieldDef f) async {
+    final media = widget.media;
+    if (media == null) return;
+    final epoch = _resetEpoch;
+    final item = await showMediaPickerDialog(
+      context,
+      media: media,
+      currentDocPath: _effectiveDocPath,
+    );
+    if (item == null || !mounted || epoch != _resetEpoch) return;
+    final list = _gallery[f.key];
+    if (list == null || list.length >= f.maxRows) return;
+    setState(() {
+      list.add(_GalleryEntry(MediaImage.inline(item.id, w: item.w, h: item.h), null, _ctrl('')));
+      _dirty = true;
+    });
+  }
 
   Future<void> _addGalleryUrl(FieldDef f) async {
     final epoch = _resetEpoch;
@@ -2477,6 +2629,12 @@ class DocEditorState extends State<DocEditor> {
           onPressed: widget.media == null || busy || _saving ? null : () => _pickImage(f),
           icon: const Icon(Icons.upload_rounded),
           label: Text(context.tr('imageUpload')),
+        ),
+        OutlinedButton.icon(
+          key: const Key('imageLibraryBtn'),
+          onPressed: widget.media == null || busy || _saving ? null : () => _pickFromLibrary(f),
+          icon: const Icon(Icons.photo_library_outlined),
+          label: Text(context.tr('imageLibrary')),
         ),
         OutlinedButton.icon(
           key: const Key('imageUrlBtn'),
@@ -2675,6 +2833,12 @@ class DocEditorState extends State<DocEditor> {
             onPressed: widget.media == null || busy || _saving || full ? null : () => _pickGalleryImage(f),
             icon: const Icon(Icons.upload_rounded),
             label: Text(context.tr('galleryUpload')),
+          ),
+          OutlinedButton.icon(
+            key: const Key('galleryLibraryBtn'),
+            onPressed: widget.media == null || busy || _saving || full ? null : () => _pickGalleryFromLibrary(f),
+            icon: const Icon(Icons.photo_library_outlined),
+            label: Text(context.tr('imageLibrary')),
           ),
           OutlinedButton.icon(
             key: const Key('galleryUrlBtn'),

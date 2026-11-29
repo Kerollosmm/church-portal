@@ -4,6 +4,7 @@ library;
 import '../../domain/assistant_settings.dart';
 import '../../domain/custom_content.dart';
 import '../../domain/image_style.dart';
+import '../../domain/media.dart' show mediaContentCollections;
 import '../../domain/program.dart';
 import '../../domain/season_keys.dart';
 import '../../domain/season_verses.dart';
@@ -303,10 +304,7 @@ const _imageStyleFieldFlat = FieldDef('imageStyle', 'طريقة عرض الصو�
     options: ImageStyles.all, nullableChoice: true, advanced: true);
 
 /// Collections whose documents may carry an `image` (see lib/domain/media.dart).
-const imageCollections = [
-  'alerts', 'seasons', 'meetings', 'activities', 'facilities', 'priests', 'milestones', 'saints', //
-  'entries', 'pages', // ADR-027
-];
+const imageCollections = mediaContentCollections;
 
 // ---- optional item detail page (meetings, activities, facilities,
 // priests, milestones, saints; see ItemDetails in lib/domain/models.dart and

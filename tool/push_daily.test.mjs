@@ -83,6 +83,7 @@ describe('purgeExpiredTrash', () => {
 
     const queriedCols = [];
     const deletedPaths = [];
+    const patchedDocs = [];
     const mockFetch = async (url, init) => {
       if (url.endsWith(':runQuery')) {
         const sq = JSON.parse(init.body).structuredQuery;
@@ -127,8 +128,42 @@ describe('purgeExpiredTrash', () => {
         const items = docsByCol[col] || [{ readTime: now.toISOString() }];
         return new Response(JSON.stringify(items), { status: 200 });
       }
+      if (init?.method === 'GET' && url.includes('/documents/admin_revisions')) {
+        return new Response(JSON.stringify({ documents: [] }), { status: 200 });
+      }
+      if (url.endsWith(':batchGet')) {
+        const body = JSON.parse(init.body);
+        const docs = body.documents.map((name) => {
+          if (name.endsWith('/media/med-1')) {
+            return {
+              found: {
+                name,
+                updateTime: '2026-11-01T00:00:00Z',
+                fields: toFirestoreFields({ refs: ['saints/s-old'] }),
+              },
+            };
+          }
+          if (name.endsWith('/media/med-2')) {
+            return {
+              found: {
+                name,
+                updateTime: '2026-11-01T00:00:00Z',
+                fields: toFirestoreFields({ refs: ['saints/s-old', 'meetings/m-live'] }),
+              },
+            };
+          }
+          return { missing: name };
+        });
+        return new Response(JSON.stringify(docs), { status: 200 });
+      }
+      if (init?.method === 'PATCH') {
+        const rel = url.split('/documents/')[1].split('?')[0];
+        const body = JSON.parse(init.body);
+        patchedDocs.push({ rel, body });
+        return new Response(JSON.stringify({ name: rel, fields: body.fields, updateTime: '2026-11-28T16:00:01Z' }), { status: 200 });
+      }
       if (init?.method === 'DELETE') {
-        const rel = url.split('/documents/')[1];
+        const rel = url.split('/documents/')[1].split('?')[0];
         deletedPaths.push(rel);
         return new Response('{}', { status: 200 });
       }
@@ -143,14 +178,198 @@ describe('purgeExpiredTrash', () => {
     assert.deepEqual(queriedCols, TRASH_COLLECTIONS);
     assert.equal(res.status, 'ok');
     assert.equal(res.purgedCount, 2);
-    assert.equal(res.mediaDeletedCount, 2);
+    assert.equal(res.mediaDeletedCount, 1);
     assert.equal(res.capped, false);
     assert.deepEqual(deletedPaths, [
       'contact_messages/msg-old',
       'saints/s-old',
       'media/med-1',
-      'media/med-2',
     ]);
+    assert.equal(patchedDocs.length, 1);
+    assert.equal(patchedDocs[0].rel, 'media/med-2');
+    assert.deepEqual(patchedDocs[0].body.fields.refs.arrayValue.values, [{ stringValue: 'meetings/m-live' }]);
+  });
+
+  test('never deletes legacy ref-less media or media kept by another admin_revision snapshot', async () => {
+    const deletedPaths = [];
+    const patchedDocs = [];
+    const mockFetch = async (url, init) => {
+      if (url.endsWith(':runQuery')) {
+        const col = JSON.parse(init.body).structuredQuery.from[0].collectionId;
+        if (col === 'saints') {
+          return new Response(
+            JSON.stringify([
+              {
+                document: {
+                  name: 'projects/test-proj/databases/(default)/documents/saints/s-old',
+                  updateTime: '2026-10-28T16:00:00.000000Z',
+                  fields: toFirestoreFields({
+                    deletedAt: new Date(expiredExact30d),
+                    image: { source: 'inline', mediaId: 'med-legacy' },
+                    gallery: [
+                      { source: 'inline', mediaId: 'med-rev-held' },
+                      { source: 'inline', mediaId: 'med-orphan' },
+                    ],
+                  }),
+                },
+              },
+            ]),
+            { status: 200 },
+          );
+        }
+        return new Response(JSON.stringify([{ readTime: now.toISOString() }]), { status: 200 });
+      }
+      if (init?.method === 'GET' && url.includes('/documents/admin_revisions')) {
+        return new Response(
+          JSON.stringify({
+            documents: [
+              {
+                name: 'projects/test-proj/databases/(default)/documents/admin_revisions/saints__s-old',
+                fields: toFirestoreFields({
+                  collection: 'saints',
+                  docId: 's-old',
+                  previous: { image: { source: 'inline', mediaId: 'med-own-rev' } },
+                }),
+              },
+              {
+                name: 'projects/test-proj/databases/(default)/documents/admin_revisions/alerts__a1',
+                fields: toFirestoreFields({
+                  collection: 'alerts',
+                  docId: 'a1',
+                  previous: { image: { source: 'inline', mediaId: 'med-rev-held' } },
+                }),
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.endsWith(':batchGet')) {
+        const body = JSON.parse(init.body);
+        const docs = body.documents.map((name) => {
+          if (name.endsWith('/media/med-legacy')) {
+            return {
+              found: {
+                name,
+                updateTime: '2026-11-01T00:00:00Z',
+                fields: toFirestoreFields({ contentType: 'image/webp' }),
+              },
+            };
+          }
+          if (name.endsWith('/media/med-rev-held')) {
+            return {
+              found: {
+                name,
+                updateTime: '2026-11-01T00:00:00Z',
+                fields: toFirestoreFields({ refs: ['saints/s-old'] }),
+              },
+            };
+          }
+          if (name.endsWith('/media/med-orphan') || name.endsWith('/media/med-own-rev')) {
+            return {
+              found: {
+                name,
+                updateTime: '2026-11-01T00:00:00Z',
+                fields: toFirestoreFields({ refs: ['saints/s-old'] }),
+              },
+            };
+          }
+          return { missing: name };
+        });
+        return new Response(JSON.stringify(docs), { status: 200 });
+      }
+      if (init?.method === 'PATCH') {
+        const rel = url.split('/documents/')[1].split('?')[0];
+        const body = JSON.parse(init.body);
+        patchedDocs.push({ rel, body });
+        return new Response(JSON.stringify({ name: rel, fields: body.fields, updateTime: '2026-11-28T16:00:01Z' }), { status: 200 });
+      }
+      if (init?.method === 'DELETE') {
+        deletedPaths.push(url.split('/documents/')[1].split('?')[0]);
+        return new Response('{}', { status: 200 });
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    };
+
+    const res = await purgeExpiredTrash(
+      { FIREBASE_SERVICE_ACCOUNT: sa },
+      { fetchImpl: mockFetch, now, mintToken: async () => 'tok' },
+    );
+
+    assert.equal(res.purgedCount, 1);
+    assert.equal(res.mediaDeletedCount, 2); // med-orphan + med-own-rev
+    assert.deepEqual(deletedPaths, [
+      'saints/s-old',
+      'admin_revisions/saints__s-old',
+      'media/med-orphan',
+      'media/med-own-rev',
+    ]);
+    assert.equal(patchedDocs.length, 1);
+    assert.equal(patchedDocs[0].rel, 'media/med-rev-held');
+    assert.deepEqual(patchedDocs[0].body.fields.refs.arrayValue.values, []);
+  });
+
+  test('respects updateTime conflict on media delete without counting as deleted', async () => {
+    const deletedPaths = [];
+    const mockFetch = async (url, init) => {
+      if (url.endsWith(':runQuery')) {
+        const col = JSON.parse(init.body).structuredQuery.from[0].collectionId;
+        if (col === 'saints') {
+          return new Response(
+            JSON.stringify([
+              {
+                document: {
+                  name: 'projects/test-proj/databases/(default)/documents/saints/s-old',
+                  updateTime: '2026-10-28T16:00:00.000000Z',
+                  fields: toFirestoreFields({
+                    deletedAt: new Date(expiredExact30d),
+                    image: { source: 'inline', mediaId: 'med-raced' },
+                  }),
+                },
+              },
+            ]),
+            { status: 200 },
+          );
+        }
+        return new Response(JSON.stringify([{ readTime: now.toISOString() }]), { status: 200 });
+      }
+      if (init?.method === 'GET' && url.includes('/documents/admin_revisions')) {
+        return new Response(JSON.stringify({ documents: [] }), { status: 200 });
+      }
+      if (url.endsWith(':batchGet')) {
+        return new Response(
+          JSON.stringify([
+            {
+              found: {
+                name: 'projects/test-proj/databases/(default)/documents/media/med-raced',
+                updateTime: '2026-11-01T00:00:00Z',
+                fields: toFirestoreFields({ refs: ['saints/s-old'] }),
+              },
+            },
+          ]),
+          { status: 200 },
+        );
+      }
+      if (init?.method === 'DELETE') {
+        const rel = url.split('/documents/')[1].split('?')[0];
+        if (rel === 'media/med-raced') {
+          return new Response('{"error":{"code":400,"status":"FAILED_PRECONDITION"}}', { status: 400 });
+        }
+        deletedPaths.push(rel);
+        return new Response('{}', { status: 200 });
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    };
+
+    const res = await purgeExpiredTrash(
+      { FIREBASE_SERVICE_ACCOUNT: sa },
+      { fetchImpl: mockFetch, now, mintToken: async () => 'tok' },
+    );
+
+    assert.equal(res.purgedCount, 1);
+    assert.equal(res.mediaDeletedCount, 0);
+    assert.equal(res.skippedConflicts, 1);
+    assert.deepEqual(deletedPaths, ['saints/s-old']);
   });
 
   test('respects maxSubrequests cap without exceeding budget', async () => {
@@ -237,12 +456,13 @@ describe('purgeExpiredTrash', () => {
       throw new Error(`Unexpected fetch: ${url}`);
     };
 
-    // 13 queries + 2 remaining = 15 maxSubrequests.
-    // saints/s-media needs 1 + 2 = 3 subrequests (> 2 remaining), so it must NOT
-    // be deleted; alerts/a-nomedia needs 1 subrequest and can still be purged cleanly.
+    // 13 queries + 3 remaining = 16 maxSubrequests.
+    // Even though 1 + 2 = 3 would fit naive media deletes, ref-safe cleanup
+    // needs admin_revisions + batchGet + media writes/deletes (> 3 remaining),
+    // so saints/s-media must NOT be deleted while alerts/a-nomedia still purges.
     const res = await purgeExpiredTrash(
       { FIREBASE_SERVICE_ACCOUNT: sa },
-      { fetchImpl: mockFetch, now, mintToken: async () => 'tok', maxSubrequests: 15 },
+      { fetchImpl: mockFetch, now, mintToken: async () => 'tok', maxSubrequests: 16 },
     );
     assert.equal(res.capped, true);
     assert.equal(res.purgedCount, 1);
@@ -270,6 +490,9 @@ describe('purgeExpiredTrash', () => {
           );
         }
         return new Response(JSON.stringify([{ readTime: now.toISOString() }]), { status: 200 });
+      }
+      if (init?.method === 'GET' && url.includes('/documents/admin_revisions')) {
+        return new Response(JSON.stringify({ documents: [] }), { status: 200 });
       }
       if (init?.method === 'DELETE') {
         deleteUrls.push(url);

@@ -1248,17 +1248,31 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
+    function validMediaRefs(r) {
+      return r is list && r.size() <= 20
+        && (r.size() == 0 || (r.join('\u001f').split('\u001f').size() == r.size()
+            && r.join('\u001f').matches('[^\\x1f/]{1,40}/[^\\x1f/]{1,128}(\\x1f[^\\x1f/]{1,40}/[^\\x1f/]{1,128}){0,19}')));
+    }
+
     function validMedia(d) {
-      return d.keys().hasOnly(['dataBase64', 'contentType', 'w', 'h', 'bytes', 'createdAt', 'createdBy', 'refs'])
-        && d.keys().hasAll(['dataBase64', 'contentType', 'createdAt', 'createdBy'])
-        && d.dataBase64 is string && d.dataBase64.size() >= 4 && d.dataBase64.size() <= 950000
-        && d.contentType in ['image/jpeg', 'image/webp', 'image/png']
-        && optInt(d, 'w', 1, 10000) && optInt(d, 'h', 1, 10000) && optInt(d, 'bytes', 1, 700000)
-        && optList(d, 'refs', 20)
-        // created now by the signed-in admin, or unchanged on update
-        && (d.createdAt == request.time || (resource != null && resource.data.get('createdAt', null) == d.createdAt))
-        && (d.createdBy == request.auth.token.get('email', request.auth.uid)
-              || (resource != null && resource.data.get('createdBy', null) == d.createdBy));
+      let isRefsOnly = resource != null && d.diff(resource.data).affectedKeys().hasOnly(['refs']);
+      return (isRefsOnly
+          && ('refs' in d) && validMediaRefs(d.refs)
+          && d.get('dataBase64', null) == resource.data.get('dataBase64', null)
+          && d.get('contentType', null) == resource.data.get('contentType', null)
+          && d.get('createdAt', null) == resource.data.get('createdAt', null)
+          && d.get('createdBy', null) == resource.data.get('createdBy', null))
+        || (!isRefsOnly
+          && d.keys().hasOnly(['dataBase64', 'contentType', 'w', 'h', 'bytes', 'createdAt', 'createdBy', 'refs'])
+          && d.keys().hasAll(['dataBase64', 'contentType', 'createdAt', 'createdBy'])
+          && d.dataBase64 is string && d.dataBase64.size() >= 4 && d.dataBase64.size() <= 950000
+          && d.contentType in ['image/jpeg', 'image/webp', 'image/png']
+          && optInt(d, 'w', 1, 10000) && optInt(d, 'h', 1, 10000) && optInt(d, 'bytes', 1, 700000)
+          && (!('refs' in d) || validMediaRefs(d.refs))
+          // created now by the signed-in admin, or unchanged on update
+          && (d.createdAt == request.time || (resource != null && resource.data.get('createdAt', null) == d.createdAt))
+          && (d.createdBy == request.auth.token.get('email', request.auth.uid)
+                || (resource != null && resource.data.get('createdBy', null) == d.createdBy)));
     }
 
     // -------------------------------- admins --------------------------------

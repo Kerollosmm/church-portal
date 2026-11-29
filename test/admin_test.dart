@@ -8718,7 +8718,9 @@ void main() {
 
     testWidgets('CollectionListScreen trash filter restores pages (with slug collision check) and permanently deletes with media cleanup',
         (tester) async {
-      final mediaRepo = _TestMediaRepo();
+      final mediaRepo = _TestMediaRepo()
+        ..refs['m-keep'] = ['pages/p-colliding']
+        ..refs['m-del'] = ['pages/p-clean'];
       final repo = _MediaTestAdminBackend(mediaRepo, initialCollections: {
         'pages': [
           AdminDoc('p-live', {'titleAr': 'تبرعات حية', 'slug': 'donate', 'visible': true}),
@@ -9238,6 +9240,7 @@ class _StreamingDocBackend extends _TestAdminBackend {
 
 class _TestMediaRepo implements MediaRepository {
   final List<String> deleted = [];
+  final Map<String, List<String>> refs = {};
 
   @override
   String get source => 'firestore';
@@ -9246,13 +9249,64 @@ class _TestMediaRepo implements MediaRepository {
   Future<Uint8List?> load(String mediaId) async => null;
 
   @override
-  Future<MediaImage> upload(EncodedImage img, {String alt = ''}) async =>
-      MediaImage(source: MediaSource.inline, mediaId: 'm1');
+  Future<MediaImage> upload(EncodedImage img, {String alt = '', String? initialRef}) async {
+    refs['m1'] = [if (initialRef != null && initialRef.isNotEmpty) initialRef];
+    return MediaImage(source: MediaSource.inline, mediaId: 'm1');
+  }
 
   @override
   Future<void> delete(String mediaId) async {
+    if (refs[mediaId]?.isNotEmpty == true) {
+      throw MediaReferencedException(mediaId);
+    }
     deleted.add(mediaId);
+    refs.remove(mediaId);
   }
+
+  @override
+  Future<bool> canAddRef(String mediaId, String? docPath) async {
+    final list = refs[mediaId];
+    if (list == null) return true;
+    if (docPath != null && docPath.isNotEmpty && list.contains(docPath)) return true;
+    return list.length < MediaLimits.maxRefs;
+  }
+
+  @override
+  Future<void> addRef(String mediaId, String docPath) async {
+    final list = refs[mediaId];
+    if (list == null || list.contains(docPath)) return;
+    if (list.length >= MediaLimits.maxRefs) throw MediaRefLimitException(mediaId);
+    list.add(docPath);
+  }
+
+  @override
+  Future<int?> removeRef(String mediaId, String docPath) async {
+    final list = refs[mediaId];
+    if (list == null) return null;
+    list.remove(docPath);
+    return list.length;
+  }
+
+  @override
+  Future<bool> releaseDocMediaRef(String mediaId, String docPath) async {
+    final list = refs[mediaId];
+    if (list == null) return false;
+    list.remove(docPath);
+    if (list.isEmpty) {
+      await delete(mediaId);
+      return true;
+    }
+    return false;
+  }
+
+  @override
+  Future<void> setRefs(String mediaId, List<String> newRefs) async {
+    refs[mediaId] = List<String>.from(newRefs);
+  }
+
+  @override
+  Future<MediaPage> listPage({int limit = 12, String? startAfterId}) async =>
+      const (items: <MediaListItem>[], nextCursor: null, hasMore: false);
 }
 
 class _SlowSaveBackend extends _TestAdminBackend {

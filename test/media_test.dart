@@ -25,9 +25,169 @@ import 'package:material_ui/material_ui.dart';
 final _tinyPng = base64Decode(
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==');
 
+// ignore: subtype_of_sealed_class
+class _InMemoryMediaQueryDocSnap implements QueryDocumentSnapshot<Map<String, dynamic>> {
+  @override
+  final String id;
+  final Map<String, dynamic> _data;
+  _InMemoryMediaQueryDocSnap(this.id, this._data);
+  @override
+  bool get exists => true;
+  @override
+  Map<String, dynamic> data() => Map<String, dynamic>.from(_data);
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+// ignore: subtype_of_sealed_class
+class _InMemoryMediaQuerySnap implements QuerySnapshot<Map<String, dynamic>> {
+  @override
+  final List<QueryDocumentSnapshot<Map<String, dynamic>>> docs;
+  _InMemoryMediaQuerySnap(this.docs);
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+// ignore: subtype_of_sealed_class
+class _InMemoryMediaDocSnap implements DocumentSnapshot<Map<String, dynamic>> {
+  @override
+  final String id;
+  final Map<String, dynamic>? _data;
+  _InMemoryMediaDocSnap(this.id, this._data);
+  @override
+  bool get exists => _data != null;
+  @override
+  Map<String, dynamic>? data() => _data == null ? null : Map<String, dynamic>.from(_data);
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+// ignore: subtype_of_sealed_class
+class _InMemoryMediaDocRef implements DocumentReference<Map<String, dynamic>> {
+  final _InMemoryMediaFirestore db;
+  @override
+  final String path;
+  @override
+  String get id => path.split('/').last;
+  _InMemoryMediaDocRef(this.db, this.path);
+
+  @override
+  Future<DocumentSnapshot<Map<String, dynamic>>> get([GetOptions? options]) async =>
+      _InMemoryMediaDocSnap(id, db.store[path]);
+
+  @override
+  Future<void> set(Map<String, dynamic> data, [SetOptions? options]) async {
+    db.store[path] = Map<String, dynamic>.from(data);
+  }
+
+  @override
+  Future<void> update(Map<Object, Object?> data) async {
+    final cur = Map<String, dynamic>.from(db.store[path] ?? const {});
+    for (final e in data.entries) {
+      cur['${e.key}'] = e.value;
+    }
+    db.store[path] = cur;
+  }
+
+  @override
+  Future<void> delete() async {
+    db.store.remove(path);
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+// ignore: subtype_of_sealed_class
+class _InMemoryMediaColRef implements CollectionReference<Map<String, dynamic>> {
+  final _InMemoryMediaFirestore db;
+  @override
+  final String path;
+  _InMemoryMediaColRef(this.db, this.path);
+
+  @override
+  DocumentReference<Map<String, dynamic>> doc([String? docId]) {
+    final id = docId ?? 'auto-${++db.seq}';
+    return _InMemoryMediaDocRef(db, '$path/$id');
+  }
+
+  @override
+  Future<QuerySnapshot<Map<String, dynamic>>> get([GetOptions? options]) async {
+    final prefix = '$path/';
+    final docs = <QueryDocumentSnapshot<Map<String, dynamic>>>[
+      for (final e in db.store.entries)
+        if (e.key.startsWith(prefix) && !e.key.substring(prefix.length).contains('/'))
+          _InMemoryMediaQueryDocSnap(e.key.substring(prefix.length), e.value),
+    ];
+    return _InMemoryMediaQuerySnap(docs);
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _InMemoryMediaTx implements Transaction {
+  final _InMemoryMediaFirestore db;
+  _InMemoryMediaTx(this.db);
+
+  @override
+  Future<DocumentSnapshot<T>> get<T>(DocumentReference<T> documentReference) async {
+    final path = documentReference.path;
+    final id = path.split('/').last;
+    return _InMemoryMediaDocSnap(id, db.store[path]) as DocumentSnapshot<T>;
+  }
+
+  @override
+  Transaction update(DocumentReference<Object?> documentReference, Map<Object, Object?> data) {
+    final cur = Map<String, dynamic>.from(db.store[documentReference.path] ?? const {});
+    for (final e in data.entries) {
+      cur['${e.key}'] = e.value;
+    }
+    db.store[documentReference.path] = cur;
+    return this;
+  }
+
+  @override
+  Transaction delete(DocumentReference<Object?> documentReference) {
+    db.store.remove(documentReference.path);
+    return this;
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _InMemoryMediaFirestore implements FirebaseFirestore {
+  final Map<String, Map<String, dynamic>> store = {};
+  int seq = 0;
+  Future<void> Function()? onBeforeScanOrRelease;
+
+  @override
+  DocumentReference<Map<String, dynamic>> doc(String path) => _InMemoryMediaDocRef(this, path);
+
+  @override
+  CollectionReference<Map<String, dynamic>> collection(String path) => _InMemoryMediaColRef(this, path);
+
+  @override
+  Future<T> runTransaction<T>(
+    TransactionHandler<T> transactionHandler, {
+    Duration timeout = const Duration(seconds: 30),
+    int maxAttempts = 5,
+  }) async {
+    await onBeforeScanOrRelease?.call();
+    return transactionHandler(_InMemoryMediaTx(this));
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 class _FakeMedia implements MediaRepository {
   final Map<String, Uint8List> docs = {};
+  final Map<String, List<String>> refs = {};
   final List<String> deleted = [];
+  final List<({String mediaId, String docPath})> addedRefs = [];
+  final List<({String mediaId, String docPath})> releasedRefs = [];
   int loads = 0;
   int _next = 0;
 
@@ -41,16 +201,88 @@ class _FakeMedia implements MediaRepository {
   }
 
   @override
-  Future<MediaImage> upload(EncodedImage img, {String alt = ''}) async {
+  Future<MediaImage> upload(EncodedImage img, {String alt = '', String? initialRef}) async {
     final id = 'm${_next++}';
     docs[id] = img.bytes;
+    refs[id] = [if (initialRef != null && initialRef.isNotEmpty) initialRef];
     return MediaImage(source: MediaSource.inline, mediaId: id, alt: alt, w: img.w, h: img.h);
   }
 
   @override
   Future<void> delete(String mediaId) async {
+    if (refs[mediaId]?.isNotEmpty == true) {
+      throw MediaReferencedException(mediaId);
+    }
     deleted.add(mediaId);
     docs.remove(mediaId);
+    refs.remove(mediaId);
+  }
+
+  @override
+  Future<bool> canAddRef(String mediaId, String? docPath) async {
+    final list = refs[mediaId];
+    if (list == null) return true;
+    if (docPath != null && docPath.isNotEmpty && list.contains(docPath)) return true;
+    return list.length < MediaLimits.maxRefs;
+  }
+
+  @override
+  Future<void> addRef(String mediaId, String docPath) async {
+    addedRefs.add((mediaId: mediaId, docPath: docPath));
+    final list = refs[mediaId];
+    if (list == null || list.contains(docPath)) return;
+    if (list.length >= MediaLimits.maxRefs) throw MediaRefLimitException(mediaId);
+    list.add(docPath);
+  }
+
+  @override
+  Future<int?> removeRef(String mediaId, String docPath) async {
+    final list = refs[mediaId];
+    if (list == null) return null;
+    list.remove(docPath);
+    return list.length;
+  }
+
+  @override
+  Future<bool> releaseDocMediaRef(String mediaId, String docPath) async {
+    releasedRefs.add((mediaId: mediaId, docPath: docPath));
+    final list = refs[mediaId];
+    if (list == null) return false;
+    list.remove(docPath);
+    if (list.isEmpty) {
+      await delete(mediaId);
+      return true;
+    }
+    return false;
+  }
+
+  @override
+  Future<void> setRefs(String mediaId, List<String> newRefs) async {
+    refs[mediaId] = List<String>.from(newRefs);
+  }
+
+  @override
+  Future<MediaPage> listPage({int limit = 12, String? startAfterId}) async {
+    final ids = docs.keys.toList();
+    final startIdx = startAfterId == null ? 0 : (ids.indexOf(startAfterId) + 1);
+    final slice = startIdx >= ids.length ? const <String>[] : ids.skip(startIdx).take(limit).toList();
+    final hasMore = startIdx + slice.length < ids.length;
+    return (
+      items: [
+        for (final id in slice)
+          MediaListItem(
+            id: id,
+            w: 800,
+            h: 600,
+            bytes: docs[id]!.length,
+            createdAt: DateTime.utc(2026, 11, 1),
+            refs: refs[id],
+            previewBytes: docs[id],
+          ),
+      ],
+      nextCursor: hasMore && slice.isNotEmpty ? slice.last : null,
+      hasMore: hasMore,
+    );
   }
 }
 
@@ -545,7 +777,9 @@ void main() {
       tester.view.physicalSize = const Size(1200, 3200);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
-      final media = _FakeMedia()..docs['old'] = _tinyPng;
+      final media = _FakeMedia()
+        ..docs['old'] = _tinyPng
+        ..refs['old'] = ['saints/s1'];
       Map<String, dynamic>? saved;
       await tester.pumpWidget(editor(
         media: media,
@@ -577,7 +811,9 @@ void main() {
       tester.view.physicalSize = const Size(1200, 3200);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
-      final media = _FakeMedia()..docs['old'] = _tinyPng;
+      final media = _FakeMedia()
+        ..docs['old'] = _tinyPng
+        ..refs['old'] = ['saints/s1'];
       Map<String, dynamic>? saved;
       await tester.pumpWidget(editor(
         media: media,
@@ -636,6 +872,32 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.textContaining('Image too large'), findsOneWidget);
       expect(find.byKey(const Key('imagePreviewPending')), findsNothing);
+    });
+
+    testWidgets('replacing a legacy ref-less image preserves the media doc and seeds initialRef on new upload',
+        (tester) async {
+      tester.view.physicalSize = const Size(1200, 3200);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      // Legacy 'legacy-1' intentionally has NO entry in media.refs.
+      final media = _FakeMedia()..docs['legacy-1'] = _tinyPng;
+      await tester.pumpWidget(editor(
+        media: media,
+        data: {
+          'nameAr': 'القديس',
+          'image': {'source': 'inline', 'mediaId': 'legacy-1'},
+        },
+        onSaved: (_) {},
+      ));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('imageUploadBtn')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('editor-save')));
+      await tester.pumpAndSettle();
+
+      expect(media.deleted, isEmpty);
+      expect(media.docs.containsKey('legacy-1'), isTrue);
+      expect(media.refs['m0'], ['saints/s1']);
     });
   });
 
@@ -888,7 +1150,13 @@ void main() {
     testWidgets('removed or replaced gallery photos delete their media docs; a cover moved into the gallery is kept',
         (tester) async {
       await big(tester);
-      final media = _FakeMedia()..docs.addAll({'g1': _tinyPng, 'g2': _tinyPng, 'c1': _tinyPng});
+      final media = _FakeMedia()
+        ..docs.addAll({'g1': _tinyPng, 'g2': _tinyPng, 'c1': _tinyPng})
+        ..refs.addAll({
+          'g1': ['saints/d1'],
+          'g2': ['saints/d1'],
+          'c1': ['saints/d1'],
+        });
       final calls = <Map<String, dynamic>>[];
       await tester.pumpWidget(editor(media: media, calls: calls, data: {
         'nameAr': 'القديس',
@@ -954,7 +1222,9 @@ void main() {
 
     testWidgets('a cover replaced by a partly failed save is deleted once the retry completes', (tester) async {
       await big(tester);
-      final media = _FakeMedia()..docs['c1'] = _tinyPng;
+      final media = _FakeMedia()
+        ..docs['c1'] = _tinyPng
+        ..refs['c1'] = ['saints/d1'];
       final calls = <Map<String, dynamic>>[];
       var failGallery = true;
       await tester.pumpWidget(editor(
@@ -1055,6 +1325,101 @@ void main() {
         expect(tester.takeException(), isNull, reason: g);
       }
       expect(find.byKey(const ValueKey('galleryRemove-1')), findsOneWidget);
+    });
+  });
+
+  group('FirestoreMediaRepository ref-safety & capacity (#165 review)', () {
+    test('addRef is idempotent on existing ref even at 20, rejects 21st ref, and no-ops on legacy', () async {
+      final db = _InMemoryMediaFirestore();
+      db.store['media/m-full'] = {
+        'refs': [for (var i = 0; i < 20; i++) 'meetings/m-$i'],
+      };
+      db.store['media/m-legacy'] = {'contentType': 'image/webp'};
+      final repo = FirestoreMediaRepository(db, () => 'admin@test');
+
+      // Duplicate ref at capacity 20 succeeds idempotently.
+      await repo.addRef('m-full', 'meetings/m-0');
+      expect((db.store['media/m-full']!['refs'] as List).length, 20);
+      expect(await repo.canAddRef('m-full', 'meetings/m-0'), isTrue);
+
+      // 21st distinct ref is rejected instead of silently dropped.
+      expect(await repo.canAddRef('m-full', 'saints/s21'), isFalse);
+      await expectLater(repo.addRef('m-full', 'saints/s21'), throwsA(isA<MediaRefLimitException>()));
+
+      // Legacy ref-less doc remains untracked.
+      expect(await repo.canAddRef('m-legacy', 'saints/s1'), isTrue);
+      await repo.addRef('m-legacy', 'saints/s1');
+      expect(db.store['media/m-legacy']!.containsKey('refs'), isFalse);
+    });
+
+    test('setRefs deduplicates and throws MediaRefLimitException when > 20 unique refs', () async {
+      final db = _InMemoryMediaFirestore();
+      db.store['media/m1'] = {'contentType': 'image/webp'};
+      final repo = FirestoreMediaRepository(db, () => 'admin@test');
+
+      await repo.setRefs('m1', ['saints/s1', 'saints/s1', 'meetings/m1']);
+      expect(db.store['media/m1']!['refs'], ['saints/s1', 'meetings/m1']);
+
+      await expectLater(
+        repo.setRefs('m1', [for (var i = 0; i < 21; i++) 'meetings/m-$i']),
+        throwsA(isA<MediaRefLimitException>()),
+      );
+      expect(db.store['media/m1']!['refs'], ['saints/s1', 'meetings/m1']);
+    });
+
+    test('delete re-checks refs and live/trash/revision usage before deleting', () async {
+      final db = _InMemoryMediaFirestore();
+      db.store['media/m-nonempty'] = {'refs': ['saints/s1']};
+      db.store['media/m-legacy-used'] = {'contentType': 'image/webp'};
+      db.store['media/m-legacy-rev'] = {'contentType': 'image/webp'};
+      db.store['media/m-legacy-orphan'] = {'contentType': 'image/webp'};
+      db.store['media/m-empty-raced'] = {'refs': <String>[]};
+      db.store['saints/s1'] = {
+        'image': {'source': 'inline', 'mediaId': 'm-legacy-used'},
+      };
+      db.store['pages/p-new'] = {
+        'image': {'source': 'inline', 'mediaId': 'm-empty-raced'},
+      };
+      db.store['admin_revisions/alerts__a1'] = {
+        'collection': 'alerts',
+        'docId': 'a1',
+        'previous': {
+          'image': {'source': 'inline', 'mediaId': 'm-legacy-rev'},
+        },
+      };
+      final repo = FirestoreMediaRepository(db, () => 'admin@test');
+
+      await expectLater(repo.delete('m-nonempty'), throwsA(isA<MediaReferencedException>()));
+      await expectLater(repo.delete('m-legacy-used'), throwsA(isA<MediaReferencedException>()));
+      await expectLater(repo.delete('m-legacy-rev'), throwsA(isA<MediaReferencedException>()));
+      await expectLater(repo.delete('m-empty-raced'), throwsA(isA<MediaReferencedException>()));
+
+      expect(db.store.containsKey('media/m-nonempty'), isTrue);
+      expect(db.store.containsKey('media/m-legacy-used'), isTrue);
+      expect(db.store.containsKey('media/m-legacy-rev'), isTrue);
+      expect(db.store.containsKey('media/m-empty-raced'), isTrue);
+
+      await repo.delete('m-legacy-orphan');
+      expect(db.store.containsKey('media/m-legacy-orphan'), isFalse);
+    });
+
+    test('releaseDocMediaRef re-checks committed docs before deleting when refs becomes empty', () async {
+      final db = _InMemoryMediaFirestore();
+      db.store['media/m-race'] = {'refs': ['saints/old-doc']};
+      db.store['saints/new-doc'] = {
+        'image': {'source': 'inline', 'mediaId': 'm-race'},
+      };
+      db.store['media/m-truly-unused'] = {'refs': ['saints/old-doc']};
+      final repo = FirestoreMediaRepository(db, () => 'admin@test');
+
+      final deletedRaced = await repo.releaseDocMediaRef('m-race', 'saints/old-doc');
+      expect(deletedRaced, isFalse);
+      expect(db.store.containsKey('media/m-race'), isTrue);
+      expect(db.store['media/m-race']!['refs'], ['saints/new-doc']);
+
+      final deletedUnused = await repo.releaseDocMediaRef('m-truly-unused', 'saints/old-doc');
+      expect(deletedUnused, isTrue);
+      expect(db.store.containsKey('media/m-truly-unused'), isFalse);
     });
   });
 }
