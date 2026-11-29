@@ -4130,5 +4130,176 @@ describe('admin_revisions (#160)', () => {
   });
 });
 
+describe('#163: validFrom / validUntil on liturgies and meetings', () => {
+  test('accepts Timestamp or null validFrom/validUntil on liturgies and meetings, rejects invalid types', async () => {
+    const ed = db(EDITOR);
+    const vf = Timestamp.fromDate(new Date('2026-11-15T00:00:00Z'));
+    const vu = Timestamp.fromDate(new Date('2026-12-15T00:00:00Z'));
+
+    await assertSucceeds(setDoc(doc(ed, 'liturgies', 'lit-win'), {
+      type: 'mass',
+      nameAr: 'قداس',
+      weekday: 5,
+      start: '07:00',
+      validFrom: vf,
+      validUntil: vu,
+    }));
+    await assertSucceeds(updateDoc(doc(ed, 'liturgies', 'lit-win'), {
+      validFrom: null,
+      validUntil: null,
+    }));
+
+    for (const bad of ['2026-11-15', 123, true, { a: 1 }]) {
+      await assertFails(updateDoc(doc(ed, 'liturgies', 'lit-win'), { validFrom: bad }));
+      await assertFails(updateDoc(doc(ed, 'liturgies', 'lit-win'), { validUntil: bad }));
+    }
+
+    await assertSucceeds(setDoc(doc(ed, 'meetings', 'mtg-win'), {
+      stage: 'youth',
+      nameAr: 'اجتماع',
+      weekday: 5,
+      start: '19:00',
+      validFrom: vf,
+      validUntil: vu,
+    }));
+    await assertSucceeds(updateDoc(doc(ed, 'meetings', 'mtg-win'), {
+      validFrom: null,
+      validUntil: null,
+    }));
+
+    for (const bad of ['2026-11-15', 123, true, { a: 1 }]) {
+      await assertFails(updateDoc(doc(ed, 'meetings', 'mtg-win'), { validFrom: bad }));
+      await assertFails(updateDoc(doc(ed, 'meetings', 'mtg-win'), { validUntil: bad }));
+    }
+  });
+
+  test('worst-case whole-doc meetings create/update (splitSavePayload chunks) + validFrom/validUntil stays under 1,000 expressions', async () => {
+    const ed = db(EDITOR);
+    const vf = Timestamp.fromDate(new Date('2026-11-15T00:00:00Z'));
+    const vu = Timestamp.fromDate(new Date('2026-12-15T00:00:00Z'));
+    const gallery = Array.from({ length: 8 }, (_, i) => ({
+      source: 'url',
+      url: `https://img.example.org/p${i}.jpg`,
+      alt: `Photo ${i}`,
+    }));
+    const extraFields = Array.from({ length: 15 }, (_, i) => ({
+      titleAr: `حقل ${i}`,
+      titleEn: `Field ${i}`,
+      valueAr: 'ق'.repeat(50),
+      valueEn: 'v'.repeat(50),
+    }));
+    const worstBase = {
+      stage: 'youth',
+      nameAr: 'ا'.repeat(300),
+      nameEn: 'M'.repeat(300),
+      weekday: 5,
+      start: '19:00',
+      end: '21:00',
+      hallAr: 'ق'.repeat(300),
+      hallEn: 'H'.repeat(300),
+      notes: 'م'.repeat(300),
+      validFrom: vf,
+      validUntil: vu,
+      image: { source: 'url', url: 'https://img.example.org/cover.jpg', alt: 'cover', w: 800, h: 600 },
+      imageStyle: 'card',
+      detailsEnabled: true,
+      showDetailImages: true,
+      showContacts: true,
+      showSocials: true,
+      detailsAr: 'ت'.repeat(10000),
+      detailsEn: 'd'.repeat(10000),
+      extraFields: [],
+      gallery: [],
+      contactPhone: '01012345678',
+      whatsapp: '01012345678',
+      whatsappUrl: 'https://chat.whatsapp.com/abc',
+      facebookUrl: 'https://facebook.com/abc',
+      youtubeUrl: 'https://youtube.com/watch?v=123',
+      instagramUrl: 'https://instagram.com/abc',
+      externalUrl: 'https://example.org/register',
+      externalLabelAr: 'تسجيل',
+      externalLabelEn: 'Register',
+      contactNoteAr: 'ملاحظة',
+      contactNoteEn: 'Note',
+      speakerAr: 'أبونا',
+      speakerEn: 'Fr.',
+      topicAr: 'موضوع',
+      topicEn: 'Topic',
+      choirAr: 'كورال',
+      choirEn: 'Choir',
+      venue: 'main',
+      audience: 'youth',
+      attachmentUrl: 'https://drive.google.com/file/d/1AbC/view',
+      attachmentLabelAr: 'كتيب',
+      attachmentLabelEn: 'Booklet',
+      visible: true,
+      sample: false,
+      order: 1,
+      deletedAt: null,
+      updatedAt: serverTimestamp(),
+      updatedBy: `${EDITOR}@x.test`,
+    };
+    const ref = doc(ed, 'meetings', 'worst-case-163');
+    // 1. Base create chunk (all scalar/program/detail/contact/validity fields)
+    await assertSucceeds(setDoc(ref, worstBase));
+    // 2. Gallery & extraFields chunks (as splitSavePayload writes them)
+    await assertSucceeds(updateDoc(ref, { gallery }));
+    await assertSucceeds(updateDoc(ref, { extraFields }));
+    // 3. Updating validFrom/validUntil on the full document stays cheap
+    await assertSucceeds(updateDoc(ref, {
+      validFrom: Timestamp.fromDate(new Date('2026-11-16T00:00:00Z')),
+      validUntil: Timestamp.fromDate(new Date('2026-12-20T00:00:00Z')),
+      updatedAt: serverTimestamp(),
+      updatedBy: `${EDITOR}@x.test`,
+    }));
+  });
+
+  test('meetings create fast path (validMeetingCreate) is as strict as the update path', async () => {
+    const ed = db(EDITOR);
+    const ok = { stage: 'youth', nameAr: 'اجتماع', weekday: 5, start: '19:00' };
+    await assertSucceeds(setDoc(doc(ed, 'meetings', 'mc-ok'), ok));
+    const bad = [
+      { ...ok, unknownKey: 1 },
+      { ...ok, nameAr: '' },
+      { ...ok, weekday: 8 },
+      { ...ok, weekday: '5' },
+      { ...ok, start: '25:00' },
+      { ...ok, notes: 'n'.repeat(301) },
+      { ...ok, validFrom: '2026-11-15' },
+      { ...ok, validUntil: 123 },
+      { ...ok, visible: 'yes' },
+      { ...ok, order: 1.5 },
+      { ...ok, imageStyle: 'huge' },
+      { ...ok, image: { source: 'url', url: 'javascript:alert(1)' } },
+      { ...ok, contactPhone: '1'.repeat(21) },
+      { ...ok, externalUrl: 'javascript:alert(1)' },
+      { ...ok, detailsEnabled: 'yes' },
+      { ...ok, attachmentUrl: 'http://insecure.example.org/a.pdf' },
+      { ...ok, updatedAt: Timestamp.fromDate(new Date('2020-01-01T00:00:00Z')) },
+      { ...ok, updatedBy: 'someone-else@x.test' },
+    ];
+    for (const [i, d] of bad.entries()) {
+      await assertFails(setDoc(doc(ed, 'meetings', `mc-bad-${i}`), d));
+    }
+    // Strangers still cannot create meetings.
+    await assertFails(setDoc(doc(db(STRANGER), 'meetings', 'mc-stranger'), ok));
+  });
+
+  test('meetingKeys() stays in lockstep with the validMeeting allow-list', () => {
+    const rules = readFileSync(join(root, 'firestore.rules'), 'utf8');
+    const list = (name) => {
+      const m = rules.match(new RegExp(`function ${name}\\(\\)\\s*\\{\\s*return\\s*\\[([\\s\\S]*?)\\];`));
+      assert.ok(m, `function ${name}() not found`);
+      return m[1].split(',').map((x) => x.trim().replace(/^'|'$/g, '')).filter(Boolean);
+    };
+    const own = rules.match(/function validMeeting\(d, changed\)\s*\{\s*return changed\.hasOnly\(\[([^\]]*)\]\.concat\(meta\(\)\)\.concat\(detailKeys\(\)\)\.concat\(programKeys\(\)\)\)/);
+    assert.ok(own, 'validMeeting allow-list not found');
+    const ownKeys = own[1].split(',').map((x) => x.trim().replace(/^'|'$/g, '')).filter(Boolean);
+    const update = new Set([...ownKeys, ...list('meta'), ...list('detailKeys'), ...list('programKeys')]);
+    const create = new Set(list('meetingKeys'));
+    assert.deepEqual([...create].sort(), [...update].sort());
+  });
+});
+
 
 
