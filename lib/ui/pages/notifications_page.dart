@@ -13,7 +13,9 @@ import '../../data/error_reporting.dart';
 import '../../data/push_messaging.dart';
 import '../../data/web_push_repository.dart' deferred as web_push;
 import '../../domain/features.dart';
+import '../../domain/models.dart' show parseHm;
 import '../../domain/reminders.dart';
+import '../../domain/time_format.dart';
 import '../../state/providers.dart';
 import '../widgets/common.dart';
 import '../widgets/reminder_sheet.dart';
@@ -101,6 +103,26 @@ const Map<String, List<String>> notificationsPageStrings = {
     'الإشعارات المجدولة غير مدعومة على هذا الجهاز حاليًا.',
     'Scheduled notifications are not supported on this device yet.',
   ],
+  'quietHoursEnableTitle': ['تفعيل ساعات الهدوء', 'Enable quiet hours'],
+  'quietHoursFrom': ['من', 'From'],
+  'quietHoursRemindersTitle': [
+    'تطبيق ساعات الهدوء على تذكيراتي',
+    'Silence my personal reminders during quiet hours',
+  ],
+  'quietHoursSameTimeError': [
+    'لا يمكن أن يتطابق وقت البداية مع وقت النهاية',
+    'Start and end times cannot be the same',
+  ],
+  'quietHoursSubtitleApp': [
+    'تأجيل إشعارات الآية والقراءات والأعياد حتى انتهاء ساعات الهدوء، وإسكات التنبيهات الواردة خلالها.',
+    'Shifts daily verse, readings, and feasts until quiet hours end and silences alerts.',
+  ],
+  'quietHoursSubtitleWeb': [
+    'تصل إشعارات المتصفح بصمت دون صوت خلال ساعات الهدوء.',
+    'Browser alerts are delivered silently during quiet hours.',
+  ],
+  'quietHoursTitle': ['ساعات الهدوء', 'Quiet hours'],
+  'quietHoursTo': ['إلى', 'To'],
 };
 
 /// The visitor's notification preferences and reminders page (`/notifications`, ADR-057).
@@ -718,7 +740,7 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
                       ref,
                       pushEnv,
                       pushSettings,
-                      overridePrefs: PushPrefs(
+                      overridePrefs: prefs.copyWith(
                         types: const {},
                         lang: context.isAr ? 'ar' : 'en',
                         updatedAt: DateTime.now().toUtc(),
@@ -745,6 +767,18 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
               ),
             ),
           ],
+
+          const SizedBox(height: 28),
+
+          // Quiet hours section
+          _buildQuietHoursSection(
+            context,
+            pal,
+            prefs,
+            prefsNotifier,
+            isWeb: web,
+            os: osInfo.os,
+          ),
 
           const SizedBox(height: 28),
 
@@ -1328,6 +1362,178 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
         style: TextStyle(fontSize: 12.5, color: pal.muted, height: 1.4),
       ),
       activeThumbColor: pal.primary,
+    );
+  }
+
+  static TimeOfDay _parseTimeOfDay(String hm, TimeOfDay fallback) {
+    final m = parseHm(hm);
+    if (m == null) return fallback;
+    return TimeOfDay(hour: m ~/ 60, minute: m % 60);
+  }
+
+  static String _formatHm(TimeOfDay t) =>
+      '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+
+  Future<void> _pickQuietTime(
+    BuildContext context, {
+    required bool isFrom,
+    required PushPrefs prefs,
+    required PushPrefsNotifier prefsNotifier,
+  }) async {
+    final initial = _parseTimeOfDay(
+      isFrom ? prefs.quiet.from : prefs.quiet.to,
+      isFrom ? const TimeOfDay(hour: 22, minute: 0) : const TimeOfDay(hour: 7, minute: 0),
+    );
+    final picked = await showTimePicker(
+      context: context,
+      initialTime: initial,
+      builder: (ctx, child) => MediaQuery(
+        data: MediaQuery.of(ctx).copyWith(alwaysUse24HourFormat: false),
+        child: child!,
+      ),
+    );
+    if (picked == null || !mounted || !context.mounted) return;
+    final hm = _formatHm(picked);
+    final other = isFrom ? prefs.quiet.to : prefs.quiet.from;
+    if (hm == other) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(context.tr('quietHoursSameTimeError')),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      return;
+    }
+    final nextQuiet = isFrom
+        ? QuietHours(from: hm, to: prefs.quiet.to)
+        : QuietHours(from: prefs.quiet.from, to: hm);
+    prefsNotifier.setQuietHours(nextQuiet);
+  }
+
+  Widget _buildQuietHoursSection(
+    BuildContext context,
+    dynamic pal,
+    PushPrefs prefs,
+    PushPrefsNotifier prefsNotifier, {
+    required bool isWeb,
+    required InstallOs os,
+  }) {
+    final fmtTime = context.isAr ? formatTimeArabic : formatTimeLatin;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          context.tr('quietHoursTitle'),
+          style: AppFonts.heading(size: 18, color: pal.primaryDeep),
+        ),
+        const SizedBox(height: 10),
+        if (isWeb && os == InstallOs.ios)
+          Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: pal.surface,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: pal.hairline),
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(Icons.nights_stay_outlined, color: pal.goldText, size: 22),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    context.tr('notificationsIosFocusNote'),
+                    style: TextStyle(fontSize: 13.5, color: pal.ink, height: 1.5),
+                  ),
+                ),
+              ],
+            ),
+          )
+        else
+          Material(
+            color: pal.surface,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(16),
+              side: BorderSide(color: pal.hairline),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                SwitchListTile(
+                  key: const Key('quietHoursEnabledSwitch'),
+                  value: prefs.quietHoursEnabled,
+                  onChanged: prefsNotifier.setQuietHoursEnabled,
+                  title: Text(
+                    context.tr('quietHoursEnableTitle'),
+                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14.5, color: pal.ink),
+                  ),
+                  subtitle: Text(
+                    isWeb ? context.tr('quietHoursSubtitleWeb') : context.tr('quietHoursSubtitleApp'),
+                    style: TextStyle(fontSize: 12.5, color: pal.muted, height: 1.4),
+                  ),
+                  activeThumbColor: pal.primary,
+                ),
+                if (prefs.quietHoursEnabled) ...[
+                  Divider(height: 1, color: pal.hairline),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                    child: Wrap(
+                      spacing: 12,
+                      runSpacing: 8,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        OutlinedButton.icon(
+                          key: const Key('quietHoursFromBtn'),
+                          style: OutlinedButton.styleFrom(
+                            minimumSize: const Size(48, 48),
+                            foregroundColor: pal.primaryDeep,
+                          ),
+                          icon: const Icon(Icons.bedtime_outlined, size: 18),
+                          label: Text('${context.tr('quietHoursFrom')} ${fmtTime(prefs.quiet.from)}'),
+                          onPressed: () => _pickQuietTime(
+                            context,
+                            isFrom: true,
+                            prefs: prefs,
+                            prefsNotifier: prefsNotifier,
+                          ),
+                        ),
+                        OutlinedButton.icon(
+                          key: const Key('quietHoursToBtn'),
+                          style: OutlinedButton.styleFrom(
+                            minimumSize: const Size(48, 48),
+                            foregroundColor: pal.primaryDeep,
+                          ),
+                          icon: const Icon(Icons.wb_sunny_outlined, size: 18),
+                          label: Text('${context.tr('quietHoursTo')} ${fmtTime(prefs.quiet.to)}'),
+                          onPressed: () => _pickQuietTime(
+                            context,
+                            isFrom: false,
+                            prefs: prefs,
+                            prefsNotifier: prefsNotifier,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Divider(height: 1, color: pal.hairline),
+                  SwitchListTile(
+                    key: const Key('quietHoursRemindersSwitch'),
+                    value: prefs.remindersRespectQuietHours,
+                    onChanged: prefsNotifier.setRemindersRespectQuietHours,
+                    title: Text(
+                      context.tr('quietHoursRemindersTitle'),
+                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14.5, color: pal.ink),
+                    ),
+                    activeThumbColor: pal.primary,
+                  ),
+                ],
+              ],
+            ),
+          ),
+      ],
     );
   }
 }
