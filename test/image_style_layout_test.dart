@@ -32,6 +32,8 @@ class _Media implements MediaRepository {
   @override
   Future<void> delete(String mediaId) async {}
   @override
+  Future<bool> canAddRef(String mediaId, String? docPath) async => true;
+  @override
   Future<void> addRef(String mediaId, String docPath) async {}
   @override
   Future<int?> removeRef(String mediaId, String docPath) async => null;
