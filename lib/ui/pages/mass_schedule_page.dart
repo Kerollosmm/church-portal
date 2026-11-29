@@ -204,8 +204,12 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
     final special = upcomingSpecialLiturgies(all, now);
     // Additive seasons in effect now (e.g. an evening revival): the weekly
     // view stays open, so their services (and feast liturgy) are listed here.
-    final revivals =
-        seasonalSchedule(seasons.where((s) => !s.replacesRegular && isSeasonActiveAt(s, now)), all, context: seasons);
+    final revivals = seasonalSchedule(
+      seasons.where((s) => !s.replacesRegular && isSeasonActiveAt(s, now)),
+      all,
+      context: seasons,
+      now: now,
+    );
     final showWeekday = _tab == ScheduleTab.other;
     // Services at the same time in another hall, across every list shown
     // (ADR-041; Codex / CodeRabbit review on PR #32).
@@ -219,7 +223,7 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
     // home card, so the tab marks them «لا يُقام اليوم» (ADR-050).
     final today = CairoTime.startOfDay(CairoTime.fromInstant(now));
     final notToday = {
-      for (final l in regularSupersededOn(liturgies: all, seasons: seasons, day: today)) l.id,
+      for (final l in regularSupersededOn(liturgies: all, seasons: seasons, day: today, now: now)) l.id,
     };
     // A dated one-off (a special service or vespers) superseded today is
     // marked too; [regularSupersededOn] only names one dated today
@@ -230,6 +234,7 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
           liturgies: all,
           seasons: seasons,
           day: CairoTime.fromInstant(day),
+          now: now,
         ).any((x) => x.id == l.id);
     return [
       for (final e in revivals.entries) ...[

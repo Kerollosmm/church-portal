@@ -111,8 +111,14 @@ class _ScheduleDatePreviewSheetState extends State<ScheduleDatePreviewSheet> {
       seasons: seasons,
       day: dayStart,
       dayOffset: 0,
+      includeUnannounced: true,
     );
-    final next = computeNextMass(liturgies: widget.liturgies, seasons: seasons, now: dayStart);
+    final next = computeNextMass(
+      liturgies: widget.liturgies,
+      seasons: seasons,
+      now: dayStart,
+      includeUnannounced: true,
+    );
     final dateLabel = formatDate(_day, arabic: arabic);
     final height = MediaQuery.sizeOf(context).height * 0.85;
 
