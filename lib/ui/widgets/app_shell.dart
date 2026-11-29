@@ -207,6 +207,10 @@ class AppShell extends ConsumerStatefulWidget {
   final bool? isWeb;
   const AppShell({super.key, required this.child, required this.location, this.isWeb});
 
+  /// Preloads the deferred web-push library outside `FakeAsync` test zones.
+  @visibleForTesting
+  static Future<void> preloadWebPushForTest() => web_push.loadLibrary();
+
   @override
   ConsumerState<AppShell> createState() => _AppShellState();
 }
@@ -243,7 +247,7 @@ class _AppShellState extends ConsumerState<AppShell> {
         ref.read(notifyPlannerProvider).scheduleReplan(const Duration(seconds: 2));
       }
     });
-    if (kIsWeb) {
+    if (widget.isWeb ?? kIsWeb) {
       _initWebPush();
     }
   }

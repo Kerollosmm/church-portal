@@ -1,0 +1,500 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:church_portal/core/install_env.dart';
+import 'package:church_portal/core/push_env.dart';
+import 'package:church_portal/core/theme.dart';
+import 'package:church_portal/data/content_repository.dart';
+import 'package:church_portal/data/seed_data.dart';
+import 'package:church_portal/data/web_push_repository.dart' as web_push;
+import 'package:church_portal/domain/cairo_time.dart';
+import 'package:church_portal/domain/features.dart';
+import 'package:church_portal/domain/reminders.dart';
+import 'package:church_portal/state/providers.dart';
+import 'package:church_portal/ui/pages/notifications_page.dart';
+import 'package:church_portal/ui/widgets/app_shell.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+typedef _QuietSyncCall = ({
+  bool enabled,
+  String start,
+  String end,
+  bool remindersRespectQuietHours,
+});
+
+class _RecordingPushEnv implements PushEnv {
+  @override
+  bool isSupported;
+  @override
+  String permission;
+  final Map<String, String> storage;
+  final List<_QuietSyncCall> syncQuietCalls = [];
+
+  _RecordingPushEnv({
+    Map<String, String>? storage,
+  })  : isSupported = true,
+        permission = 'granted',
+        storage = storage ?? {};
+
+  @override
+  Future<String> requestPermission() async => permission = 'granted';
+  @override
+  Future<String> refreshPermission() async => permission;
+  @override
+  Future<bool> openSystemSettings() async => true;
+  @override
+  Future<bool> showLocalNotification(String title, String body, {String? icon, String? link}) async => true;
+  @override
+  Future<String?> enableAndGetToken({required String vapidKey, required Map<String, dynamic> firebaseConfig}) async =>
+      'test_token';
+  @override
+  Future<String?> getWebToken({required String vapidKey, required Map<String, dynamic> firebaseConfig}) async =>
+      'test_token';
+  @override
+  Future<bool> deleteWebToken({required Map<String, dynamic> firebaseConfig}) async => true;
+  @override
+  Future<bool> showSwTestNotification({String? title, String? body, String? link}) async => true;
+  @override
+  Future<List<WebInboxItem>> readInbox() async => const [];
+  @override
+  Future<bool> clearInbox() async => true;
+
+  @override
+  Future<bool> syncQuietHours({
+    required bool enabled,
+    required String start,
+    required String end,
+    bool remindersRespectQuietHours = false,
+  }) async {
+    syncQuietCalls.add((
+      enabled: enabled,
+      start: start,
+      end: end,
+      remindersRespectQuietHours: remindersRespectQuietHours,
+    ));
+    return true;
+  }
+
+  @override
+  String? readStorage(String key) => storage[key];
+  @override
+  void writeStorage(String key, String value) => storage[key] = value;
+  @override
+  Stream<String> get deepLinks => const Stream.empty();
+  @override
+  Stream<WebInboxItem> get inboxEvents => const Stream.empty();
+}
+
+class _MemoryInstallEnv implements InstallEnv {
+  @override
+  String userAgent;
+  @override
+  String platform;
+  @override
+  int maxTouchPoints;
+  @override
+  bool isStandalone;
+  @override
+  bool hasDeferredPrompt = false;
+  @override
+  bool installedEventReceived = false;
+  final Map<String, dynamic> storage;
+
+  _MemoryInstallEnv({
+    this.userAgent = 'Mozilla/5.0 (Linux; Android 14) Chrome/120.0.0.0 Mobile Safari/537.36',
+    this.platform = 'Linux armv8l',
+    this.maxTouchPoints = 5,
+    this.isStandalone = false,
+    Map<String, dynamic>? storage,
+  }) : storage = storage ?? {};
+
+  @override
+  void Function() listenInstallChanges(void Function() onChange) => () {};
+  @override
+  void clearInstalledSessionFlag() {}
+  @override
+  Future<bool> promptInstall() async => false;
+  @override
+  Map<String, dynamic>? readJson(String key) => storage[key] as Map<String, dynamic>?;
+  @override
+  void writeJson(String key, Map<String, dynamic> data) => storage[key] = data;
+  @override
+  void remove(String key) => storage.remove(key);
+}
+
+class _FakeRemindersNotifier extends UserRemindersNotifier {
+  @override
+  List<Reminder> build() => const [];
+}
+
+void main() {
+  setUpAll(() async {
+    CairoTime.ensureInitialized();
+    await NotificationsPage.preloadWebPushForTest();
+    await AppShell.preloadWebPushForTest();
+  });
+
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+  });
+
+  const pushSettings = PushSettings(
+    enabled: true,
+    offered: [NotifyType.announcements, NotifyType.seasons, NotifyType.reminders],
+    vapidKey: 'test_vapid_key_01234567890123456789012345678901234567890123456789012345678901234567890123456789',
+  );
+
+  Widget buildHarness({
+    required _RecordingPushEnv pushEnv,
+    required _MemoryInstallEnv installEnv,
+    Locale locale = const Locale('ar'),
+    bool isWeb = true,
+    bool insideAppShell = false,
+  }) {
+    final page = NotificationsPage(isWeb: isWeb);
+    final body = insideAppShell
+        ? AppShell(location: '/notifications', isWeb: isWeb, child: page)
+        : Scaffold(body: page);
+    return ProviderScope(
+      overrides: [
+        repositoryProvider.overrideWithValue(SeedRepository(SeedData(const {}))),
+        nowProvider.overrideWith((ref) => Stream.value(CairoTime.at(2026, 11, 6, 12 * 60).toUtc())),
+        featuresStreamProvider.overrideWith((ref) => Stream.value(FeatureSettings.defaults)),
+        pushSettingsProvider.overrideWithValue(pushSettings),
+        pushEnvProvider.overrideWithValue(pushEnv),
+        installEnvProvider.overrideWithValue(installEnv),
+        connectivityProvider.overrideWith((ref) => Stream.value(true)),
+        userRemindersProvider.overrideWith(_FakeRemindersNotifier.new),
+      ],
+      child: MaterialApp(
+        locale: locale,
+        supportedLocales: const [Locale('ar'), Locale('en')],
+        localizationsDelegates: GlobalMaterialLocalizations.delegates,
+        theme: buildTheme(locale),
+        home: body,
+      ),
+    );
+  }
+
+  Future<void> pickTimeViaKeyboard(
+    WidgetTester tester, {
+    required String hour,
+    required String minute,
+    required bool isPm,
+    bool isArabic = true,
+  }) async {
+    // Switch dial TimePicker to text input mode if needed.
+    final keyboardBtn = find.byIcon(Icons.keyboard_outlined);
+    if (keyboardBtn.evaluate().isNotEmpty) {
+      await tester.tap(keyboardBtn);
+      await tester.pumpAndSettle();
+    } else {
+      final altBtn = find.byIcon(Icons.keyboard);
+      if (altBtn.evaluate().isNotEmpty) {
+        await tester.tap(altBtn);
+        await tester.pumpAndSettle();
+      }
+    }
+
+    final fields = find.byType(TextFormField);
+    expect(fields, findsAtLeastNWidgets(2));
+    await tester.enterText(fields.at(0), hour);
+    await tester.enterText(fields.at(1), minute);
+
+    final periodLabel = isArabic ? (isPm ? 'م' : 'ص') : (isPm ? 'PM' : 'AM');
+    final periodFinder = find.text(periodLabel);
+    if (periodFinder.evaluate().isNotEmpty) {
+      await tester.tap(periodFinder.last);
+      await tester.pumpAndSettle();
+    }
+
+    final okLabel = isArabic ? 'حسنًا' : 'OK';
+    final okFinder = find.text(okLabel);
+    if (okFinder.evaluate().isNotEmpty) {
+      await tester.tap(okFinder);
+    } else {
+      await tester.tap(find.text('حسناً'));
+    }
+    await tester.pumpAndSettle();
+  }
+
+  group('Quiet hours UI on /notifications', () {
+    testWidgets('responsive across 320 / 400 / 1400 px in RTL and LTR with zero overflows', (tester) async {
+      addTearDown(tester.view.reset);
+      tester.view.devicePixelRatio = 1.0;
+
+      for (final width in [320.0, 400.0, 1400.0]) {
+        for (final locale in const [Locale('ar'), Locale('en')]) {
+          tester.view.physicalSize = Size(width, 900);
+          final pushEnv = _RecordingPushEnv();
+          final installEnv = _MemoryInstallEnv();
+
+          await tester.pumpWidget(buildHarness(
+            pushEnv: pushEnv,
+            installEnv: installEnv,
+            locale: locale,
+            isWeb: true,
+          ));
+          await tester.pumpAndSettle();
+
+          expect(find.byKey(const Key('quietHoursEnabledSwitch')), findsOneWidget);
+          expect(find.byKey(const Key('quietHoursFromBtn')), findsOneWidget);
+          expect(find.byKey(const Key('quietHoursToBtn')), findsOneWidget);
+          expect(find.byKey(const Key('quietHoursRemindersSwitch')), findsOneWidget);
+
+          if (locale.languageCode == 'ar') {
+            expect(find.text('ساعات الهدوء'), findsOneWidget);
+            expect(find.textContaining('10:00 م'), findsOneWidget);
+            expect(find.textContaining('07:00 ص'), findsOneWidget);
+          } else {
+            expect(find.text('Quiet hours'), findsOneWidget);
+            expect(find.textContaining('10:00 PM'), findsOneWidget);
+            expect(find.textContaining('07:00 AM'), findsOneWidget);
+          }
+
+          expect(tester.takeException(), isNull, reason: 'overflow at width=$width lang=${locale.languageCode}');
+        }
+      }
+    });
+
+    testWidgets('master toggle, reminders toggle, and AppShell.syncQuietHours update PushPrefs and SW settings',
+        (tester) async {
+      final pushEnv = _RecordingPushEnv();
+      final installEnv = _MemoryInstallEnv();
+
+      await tester.pumpWidget(buildHarness(
+        pushEnv: pushEnv,
+        installEnv: installEnv,
+        isWeb: true,
+        insideAppShell: true,
+      ));
+      await tester.pumpAndSettle();
+
+      // Toggle remindersRespectQuietHours ON -> persists & calls AppShell syncQuietHours
+      final remSwitch = find.byKey(const Key('quietHoursRemindersSwitch'));
+      await tester.ensureVisible(remSwitch);
+      await tester.pumpAndSettle();
+      await tester.tap(remSwitch);
+      await tester.pumpAndSettle();
+
+      var saved = PushPrefs.fromJson(installEnv.readJson(pushStorageKey));
+      expect(saved.remindersRespectQuietHours, isTrue);
+      expect(pushEnv.syncQuietCalls.last, (
+        enabled: true,
+        start: '22:00',
+        end: '07:00',
+        remindersRespectQuietHours: true,
+      ));
+
+      // Toggle master quietHoursEnabled OFF -> hides pickers & reminders toggle, calls syncQuietHours
+      final masterSwitch = find.byKey(const Key('quietHoursEnabledSwitch'));
+      await tester.ensureVisible(masterSwitch);
+      await tester.pumpAndSettle();
+      await tester.tap(masterSwitch);
+      await tester.pumpAndSettle();
+
+      saved = PushPrefs.fromJson(installEnv.readJson(pushStorageKey));
+      expect(saved.quietHoursEnabled, isFalse);
+      expect(find.byKey(const Key('quietHoursFromBtn')), findsNothing);
+      expect(find.byKey(const Key('quietHoursToBtn')), findsNothing);
+      expect(find.byKey(const Key('quietHoursRemindersSwitch')), findsNothing);
+      expect(pushEnv.syncQuietCalls.last, (
+        enabled: false,
+        start: '22:00',
+        end: '07:00',
+        remindersRespectQuietHours: true,
+      ));
+
+      // Toggle back ON -> controls return and syncQuietHours receives enabled: true
+      await tester.tap(masterSwitch);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('quietHoursFromBtn')), findsOneWidget);
+      expect(pushEnv.syncQuietCalls.last.enabled, isTrue);
+    });
+
+    testWidgets('picking From/To uses 12h picker, persists HH:mm, and rejects from == to', (tester) async {
+      final pushEnv = _RecordingPushEnv();
+      final installEnv = _MemoryInstallEnv();
+
+      await tester.pumpWidget(buildHarness(
+        pushEnv: pushEnv,
+        installEnv: installEnv,
+        locale: const Locale('en'),
+        isWeb: true,
+        insideAppShell: true,
+      ));
+      await tester.pumpAndSettle();
+
+      // Pick From = 11:30 PM -> '23:30'
+      final fromBtn = find.byKey(const Key('quietHoursFromBtn'));
+      await tester.ensureVisible(fromBtn);
+      await tester.pumpAndSettle();
+      await tester.tap(fromBtn);
+      await tester.pumpAndSettle();
+
+      final pickerMedia = tester.widget<MediaQuery>(
+        find.ancestor(of: find.byType(TimePickerDialog), matching: find.byType(MediaQuery)).first,
+      );
+      expect(pickerMedia.data.alwaysUse24HourFormat, isFalse);
+
+      await pickTimeViaKeyboard(tester, hour: '11', minute: '30', isPm: true, isArabic: false);
+
+      var saved = PushPrefs.fromJson(installEnv.readJson(pushStorageKey));
+      expect(saved.quiet, const QuietHours(from: '23:30', to: '07:00'));
+      expect(find.textContaining('11:30 PM'), findsOneWidget);
+      expect(pushEnv.syncQuietCalls.last.start, '23:30');
+
+      // Pick To = 06:15 AM -> '06:15'
+      final toBtn = find.byKey(const Key('quietHoursToBtn'));
+      await tester.ensureVisible(toBtn);
+      await tester.pumpAndSettle();
+      await tester.tap(toBtn);
+      await tester.pumpAndSettle();
+      await pickTimeViaKeyboard(tester, hour: '6', minute: '15', isPm: false, isArabic: false);
+
+      saved = PushPrefs.fromJson(installEnv.readJson(pushStorageKey));
+      expect(saved.quiet, const QuietHours(from: '23:30', to: '06:15'));
+      expect(find.textContaining('06:15 AM'), findsOneWidget);
+      expect(pushEnv.syncQuietCalls.last.end, '06:15');
+
+      // Attempt From == To (06:15 AM) -> rejected with SnackBar, keeps '23:30'
+      await tester.tap(fromBtn);
+      await tester.pumpAndSettle();
+      await pickTimeViaKeyboard(tester, hour: '6', minute: '15', isPm: false, isArabic: false);
+
+      saved = PushPrefs.fromJson(installEnv.readJson(pushStorageKey));
+      expect(saved.quiet, const QuietHours(from: '23:30', to: '06:15'));
+      expect(find.text('Start and end times cannot be the same'), findsOneWidget);
+    });
+
+    testWidgets('rejects from == to with Arabic SnackBar', (tester) async {
+      final pushEnv = _RecordingPushEnv();
+      final installEnv = _MemoryInstallEnv();
+
+      await tester.pumpWidget(buildHarness(
+        pushEnv: pushEnv,
+        installEnv: installEnv,
+        locale: const Locale('ar'),
+        isWeb: true,
+      ));
+      await tester.pumpAndSettle();
+
+      // Default To is 07:00 AM; try setting From = 07:00 AM
+      final fromBtn = find.byKey(const Key('quietHoursFromBtn'));
+      await tester.ensureVisible(fromBtn);
+      await tester.pumpAndSettle();
+      await tester.tap(fromBtn);
+      await tester.pumpAndSettle();
+      await pickTimeViaKeyboard(tester, hour: '7', minute: '0', isPm: false, isArabic: true);
+
+      final saved = PushPrefs.fromJson(installEnv.readJson(pushStorageKey));
+      expect(saved.quiet, const QuietHours(from: '22:00', to: '07:00'));
+      expect(find.text('لا يمكن أن يتطابق وقت البداية مع وقت النهاية'), findsOneWidget);
+    });
+
+    testWidgets('iOS Web / PWA shows notificationsIosFocusNote instead of quiet-hours toggles', (tester) async {
+      final pushEnv = _RecordingPushEnv();
+      final iosInstallEnv = _MemoryInstallEnv(
+        userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1',
+        platform: 'iPhone',
+        maxTouchPoints: 5,
+        isStandalone: true,
+      );
+
+      await tester.pumpWidget(buildHarness(
+        pushEnv: pushEnv,
+        installEnv: iosInstallEnv,
+        locale: const Locale('ar'),
+        isWeb: true,
+      ));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text('على iPhone، يُرجى استخدام نمط التركيز (Focus Mode) في إعدادات الهاتف لتحديد ساعات الهدوء.'),
+        findsOneWidget,
+      );
+      expect(find.byKey(const Key('quietHoursEnabledSwitch')), findsNothing);
+      expect(find.byKey(const Key('quietHoursFromBtn')), findsNothing);
+      expect(find.byKey(const Key('quietHoursToBtn')), findsNothing);
+      expect(find.byKey(const Key('quietHoursRemindersSwitch')), findsNothing);
+    });
+
+    testWidgets('Android platform shows quiet-hours controls and platform-specific subtitle', (tester) async {
+      final pushEnv = _RecordingPushEnv();
+      final installEnv = _MemoryInstallEnv();
+
+      await tester.pumpWidget(buildHarness(
+        pushEnv: pushEnv,
+        installEnv: installEnv,
+        locale: const Locale('en'),
+        isWeb: false,
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('quietHoursEnabledSwitch')), findsOneWidget);
+      expect(find.textContaining('Shifts daily verse'), findsOneWidget);
+    });
+
+    testWidgets('Unsubscribe All (clearAll) preserves custom quiet hours and remindersRespectQuietHours',
+        (tester) async {
+      web_push.WebPushRepository.debugBatchWriter = (qid, queueData, rateData, {bool isSetCount1 = false}) async {};
+      addTearDown(() => web_push.WebPushRepository.debugBatchWriter = null);
+
+      final pushEnv = _RecordingPushEnv(
+        storage: {
+          web_push.WebPushRepository.storageKey: jsonEncode({
+            'syncedToken': 'tok_1',
+            'syncedWant': ['web_announcements_ar'],
+            'syncedRem': <String>[],
+            'pendingSync': false,
+          }),
+        },
+      );
+      final installEnv = _MemoryInstallEnv(
+        storage: {
+          pushStorageKey: PushPrefs(
+            types: {NotifyType.announcements},
+            lang: 'ar',
+            quiet: const QuietHours(from: '21:15', to: '05:45'),
+            quietHoursEnabled: true,
+            remindersRespectQuietHours: true,
+            updatedAt: DateTime.utc(2026, 11, 6),
+          ).toJson(),
+        },
+      );
+
+      await tester.pumpWidget(buildHarness(
+        pushEnv: pushEnv,
+        installEnv: installEnv,
+        locale: const Locale('ar'),
+        isWeb: true,
+        insideAppShell: true,
+      ));
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.pumpAndSettle();
+
+      final clearBtn = find.text('إيقاف كل الإشعارات');
+      await tester.ensureVisible(clearBtn);
+      await tester.pumpAndSettle();
+      await tester.tap(clearBtn);
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.pumpAndSettle();
+
+      final saved = PushPrefs.fromJson(installEnv.readJson(pushStorageKey));
+      expect(saved.types, isEmpty);
+      expect(saved.quiet, const QuietHours(from: '21:15', to: '05:45'));
+      expect(saved.quietHoursEnabled, isTrue);
+      expect(saved.remindersRespectQuietHours, isTrue);
+
+      // AppShell syncQuietHours must never be called with reset defaults!
+      for (final call in pushEnv.syncQuietCalls) {
+        expect(call.start, '21:15');
+        expect(call.end, '05:45');
+        expect(call.remindersRespectQuietHours, isTrue);
+      }
+    });
+  });
+}
