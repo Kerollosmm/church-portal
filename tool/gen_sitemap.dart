@@ -29,7 +29,7 @@ void main(List<String> args) {
     final seedFeatures = (seed['settings'] as Map?)?['features'];
     final content = sitemapContentFromExport(export,
         seedFeatures: seedFeatures is Map ? Map<String, dynamic>.from(seedFeatures) : null);
-    final paths = sitemapPaths(content);
+    final paths = sitemapPaths(content, now: content.now ?? DateTime.now().toUtc());
     if (!paths.contains('/')) throw StateError('home page missing from the sitemap');
     File(files[1]).writeAsStringSync(sitemapXml(paths));
     final details = paths.where((p) => p.split('/').length > 2).length;
