@@ -360,6 +360,36 @@ void main() {
       expect(find.byKey(const ValueKey('preview-season-nat-off')), findsOneWidget);
       expect(find.byKey(const ValueKey('preview-unannounced-nat-off')), findsOneWidget);
     });
+
+    testWidgets('previews next service for unannounced season starting later on the previewed day', (tester) async {
+      final eveningDraft = Season(
+        id: 'nat-eve-draft',
+        key: 'nativity',
+        nameAr: draftSeason.nameAr,
+        nameEn: draftSeason.nameEn,
+        startsAt: _cairo(2099, 1, 6, 18, 0),
+        endsAt: draftSeason.endsAt,
+        active: true,
+        replacesRegular: true,
+        announceUpcoming: false,
+      );
+      await tester.pumpWidget(_wrap(
+        ScheduleDatePreviewSheet(
+          liturgies: [feastLiturgy],
+          seasons: [eveningDraft],
+          initialDate: futureDay,
+          now: nowBefore,
+        ),
+        locale: const Locale('en'),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('preview-season-nat-eve-draft')), findsOneWidget);
+      expect(find.byKey(const ValueKey('preview-unannounced-nat-eve-draft')), findsOneWidget);
+      expect(find.byKey(const ValueKey('preview-hit-nat-mass')), findsOneWidget);
+      expect(find.byKey(const ValueKey('preview-next-nat-mass')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
   });
 
   group('MassSchedulePage hides unannounced future season and auto-activates on startsAt (#142)', () {
