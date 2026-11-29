@@ -17,7 +17,8 @@ import 'category_page.dart' show ContentUnavailable, openLink;
 
 /// `/page/<slug>`: an admin-built page (ADR-027): optional hero image, then
 /// heading / paragraph / image / button / link / donation-info blocks.
-/// Hidden → "not available" (noindex); unknown slug → 404 (noindex).
+/// Unscheduled, unusable, or duplicate visible slug → "not available"
+/// (noindex); unknown or hidden slug → 404 (noindex).
 class CustomPageView extends ConsumerWidget {
   final String slug;
   const CustomPageView({super.key, required this.slug});
