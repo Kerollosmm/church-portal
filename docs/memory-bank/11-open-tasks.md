@@ -189,10 +189,10 @@ Progress tracked in [`docs/plans/phase3/STATUS.md`](../plans/phase3/STATUS.md). 
       deploys, so production `settings/features` gets `pageHeaders: {}` and the default `footer` map. Optional: missing
       = defaults, and the first save in /admin → Sections writes them too.
 - [x] **PR #12 — admin studio** (grouped `DocEditor`, gallery editor, split saves, Page headers + Footer cards).
-- [ ] Media orphans: when a later write of a split save fails, images orphaned by the earlier writes (e.g. a replaced
-      cover) are kept until the save completes — a retry deletes them (`_saveBaseline`, PR #12 review fix). Only if
-      the admin abandons the editor after a failed write do they stay — covered by the existing manual `media`
-      clean-up task.
+- [x] Media orphans: when a later write of a split save fails, images orphaned by the earlier writes (e.g. a replaced
+      cover) are kept until the save completes — a retry deletes them (`_saveBaseline`, PR #12 review fix). Leftover orphans
+      from abandoned failed saves, expired trash, or legacy docs are now handled by the Owner Orphan Sweep in
+      `AdvancedOwnerScreen` (#165, ADR-100).
 - [x] **PR #13 — public pages:** detail routes, `ItemDetailPage`, card integration, custom page headers/intros,
       footer upgrade (closes FR-G-04), memory-bank sync.
 - [ ] Optional: a site-wide **"last updated"** line in the footer (FR-G-04 wording) — see *Footer* under product
