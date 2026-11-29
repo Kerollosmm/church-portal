@@ -8,7 +8,7 @@ import 'features.dart';
 import 'item_detail.dart';
 import 'models.dart';
 import 'rules.dart';
-import 'schedule.dart' show isSeasonAnnounced;
+import 'schedule.dart' show isSeasonAnnounced, isWithinValidityDates;
 import 'time_format.dart';
 
 final RegExp _arabicDiacriticsAndTatweel = RegExp(r'[\u0640\u064B-\u065F\u0670]');
@@ -189,23 +189,28 @@ List<SearchResultGroup> searchSite(String query, SiteSearchInput input) {
     if (items.isNotEmpty) groups.add(SearchResultGroup(kind: kind, items: _orderByTitleMatch(items)));
   }
 
-  // 1. Liturgies (only regular or announced active-season services; skip past one-offs).
+  // 1. Liturgies (only regular or announced active-season services; skip past one-offs and out-of-window weekly ones).
+  final nowInstant = input.now;
+  final cairoNow = nowInstant == null ? null : CairoTime.fromInstant(nowInstant);
   if (f.enabled(Sections.schedule)) {
-    final nowInstant = input.now;
     final activeSeasonKeys = {
       for (final s in input.seasons)
         if (s.key.isNotEmpty &&
             (nowInstant != null ? isSeasonAnnounced(s, nowInstant) : (s.active && s.announceUpcoming)))
           s.key,
     };
-    final todayStart = nowInstant == null ? null : CairoTime.startOfDay(CairoTime.fromInstant(nowInstant));
+    final todayStart = cairoNow == null ? null : CairoTime.startOfDay(cairoNow);
     final hits = <SearchResult>[];
     for (final l in input.liturgies) {
       if (!l.visible) continue;
-      if (l.seasonKey != null && l.seasonKey!.isNotEmpty && !activeSeasonKeys.contains(l.seasonKey)) continue;
+      final isSeasonal = l.seasonKey != null && l.seasonKey!.isNotEmpty;
+      if (isSeasonal && !activeSeasonKeys.contains(l.seasonKey)) continue;
       if (todayStart != null && l.date != null) {
         final cal = CairoTime.calendarDate(l.date!);
         if (CairoTime.at(cal.year, cal.month, cal.day).isBefore(todayStart)) continue;
+      }
+      if (!isSeasonal && l.date == null && cairoNow != null && !isWithinValidityDates(l.validFrom, l.validUntil, cairoNow)) {
+        continue;
       }
       final dayAr = l.date != null
           ? formatDate(CairoTime.calendarDate(l.date!), arabic: true)
@@ -245,6 +250,9 @@ List<SearchResultGroup> searchSite(String query, SiteSearchInput input) {
     final hits = <SearchResult>[];
     for (final m in input.meetings) {
       if (!m.visible) continue;
+      if (cairoNow != null && m.weekday != null && !isWithinValidityDates(m.validFrom, m.validUntil, cairoNow)) {
+        continue;
+      }
       final dayAr = weekdayName(m.weekday, arabic: true);
       final dayEn = weekdayName(m.weekday, arabic: false);
       final timeAr = formatRangeArabic(m.start, m.end);

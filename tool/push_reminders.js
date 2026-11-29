@@ -83,6 +83,23 @@ export function toCairoIsoDate(rawDate) {
 }
 
 /**
+ * Checks whether a Cairo calendar ISO date ('YYYY-MM-DD') falls within a
+ * document's inclusive [validFrom, validUntil] window (absent/null = unbounded).
+ *
+ * @param {object} doc
+ * @param {string} dayIso
+ * @returns {boolean}
+ */
+export function isWithinValidity(doc, dayIso) {
+  if (!doc || !dayIso) return true;
+  const from = toCairoIsoDate(doc.validFrom);
+  if (from && dayIso < from) return false;
+  const until = toCairoIsoDate(doc.validUntil);
+  if (until && dayIso > until) return false;
+  return true;
+}
+
+/**
  * Converts Africa/Cairo wall time to a UTC Date object, handling Cairo DST transitions accurately.
  *
  * Egypt DST rules:
@@ -308,15 +325,30 @@ export async function runPushReminderPlanner(env, options = {}) {
 
   const activeEventKeysSet = new Set();
   const reminderPlan = [];
+  const todayCp = getCairoParts(now);
+  const todayCairoIso = `${todayCp.year}-${String(todayCp.month).padStart(2, '0')}-${String(todayCp.day).padStart(2, '0')}`;
 
-  // Register all known active event keys (skip hidden docs)
+  // Register all known active event keys (skip hidden or validity-expired docs)
   for (const l of liturgies) {
-    if (!isVisible(l.data || {})) continue;
+    const ld = l.data || {};
+    if (!isVisible(ld)) continue;
+    const isRegularWeekly = !ld.seasonKey && !toCairoIsoDate(ld.date);
+    if (isRegularWeekly) {
+      const from = toCairoIsoDate(ld.validFrom);
+      const until = toCairoIsoDate(ld.validUntil);
+      if (until && (until < todayCairoIso || (from && until < from))) continue;
+    }
     const t = topicKey(`lit-${l.id}`);
     if (t) activeEventKeysSet.add(t);
   }
   for (const m of meetings) {
-    if (!isVisible(m.data || {})) continue;
+    const md = m.data || {};
+    if (!isVisible(md)) continue;
+    if (md.weekday != null) {
+      const from = toCairoIsoDate(md.validFrom);
+      const until = toCairoIsoDate(md.validUntil);
+      if (until && (until < todayCairoIso || (from && until < from))) continue;
+    }
     const t = topicKey(`meeting-${m.id}`);
     if (t) activeEventKeysSet.add(t);
   }
@@ -412,6 +444,7 @@ export async function runPushReminderPlanner(env, options = {}) {
         if (litDateIso !== isoDateStr) continue;
       } else {
         if (data.weekday !== weekday) continue;
+        if (!isWithinValidity(data, isoDateStr)) continue;
       }
       const win = computeServiceWindow(data, year, month, day);
       if (!win) continue;
@@ -471,6 +504,7 @@ export async function runPushReminderPlanner(env, options = {}) {
       const data = mtg.data || {};
       if (!isVisible(data)) continue;
       if (data.weekday !== weekday) continue;
+      if (!isWithinValidity(data, isoDateStr)) continue;
       const startStr = (data.start || '').trim();
       if (!startStr) continue;
 

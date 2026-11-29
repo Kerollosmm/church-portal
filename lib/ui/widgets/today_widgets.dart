@@ -366,6 +366,7 @@ class TopEventCard extends ConsumerWidget {
           startsAt: o.start,
           endsAt: o.end,
           recurring: o.liturgy.date == null,
+          recurUntil: o.liturgy.calendarRecurUntil,
         ),
       ));
     } else {

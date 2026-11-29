@@ -93,7 +93,7 @@ Anything not matched (e.g. a new collection) is **denied** by default — new co
 
 Notable details:
 - `validSeason(d)` requires `key` in the 13 season keys, `replacesRegular` optional bool (PR 1), and gates optional `announceUpcoming` (`optBool`) and `announceFrom` (`optTimestamp`) on `changed` (ADR-097, emulator tests in `tool/rules_test/rules.test.mjs`); `validLiturgy` requires
-  the `start` key and `seasonKey` ∈ keys.
+  the `start` key, `seasonKey` ∈ keys, and gates optional `validFrom` / `validUntil` (`optTimestamp`) on `changed` (ADR-098); `validMeeting` likewise allows `validFrom` / `validUntil` with `changed`-gated `optTimestamp` outside `ownMeeting(d)` (worst-case whole-doc emulator test passes under 1,000 expressions).
 - Links (PR 1, SEC-04): `optHttpUrl` (`''` or `^[Hh][Tt][Tt][Pp][Ss]?://[^/ ]+[.][^/ ]+([/?#][^ ]*)?$` — scheme
   case-insensitive like the admin form) on `activities.link`,
   `meetings.facebookUrl/whatsappUrl` and `settings/church` `facebook/youtube/instagram/whatsappChannel`;

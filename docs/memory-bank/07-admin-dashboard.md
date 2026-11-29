@@ -329,8 +329,8 @@ For each `CollectionDef`:
 |---|---|---|---|---|---|
 | alerts | alerts | – | ✔ | – | title, body, active (`newBool: false`), starts/ends (Cairo), priority 0–1000 (open in basic form, not collapsed), link (path or URL) |
 | seasons | seasons | – | – | – | key choice, names, starts/ends, active (`newBool: false`) |
-| liturgies | liturgies | – (order field) | ✔ | ✔ | needs weekday **or** one-off date; end may be before start (midnight); checkbox «يحل محل قداسات اليوم المعتادة (قداس العيد)» = `replacesDay` (ADR-050) |
-| meetings | meetings | – (order field) | ✔ | ✔ | stage choice |
+| liturgies | liturgies | – (order field) | ✔ | ✔ | needs weekday **or** one-off date; end may be before start (midnight); checkbox «يحل محل قداسات اليوم المعتادة (قداس العيد)» = `replacesDay` (ADR-050); optional `validFrom` («ساري من تاريخ») / `validUntil` («ساري حتى تاريخ») for regular weekly liturgies, hidden & cleared when `seasonKey` or `date` is set; `isExpiredAdminDoc` shows «منتهي» when `validUntil < today` Cairo (ADR-098) |
+| meetings | meetings | – (order field) | ✔ | ✔ | stage choice; optional `validFrom` / `validUntil` (`FieldType.date`, validated `validUntil >= validFrom` → `endDateBeforeStart`) with «منتهي» tag when `validUntil < today` Cairo (ADR-098) |
 | facilities | facilities | ✔ | ✔ | ✔ | "Public services" |
 | activities | activities | ✔ | ✔ | ✔ | category choice |
 | priests | priests | ✔ | ✔ | ✔ | unified serving & departed (`status`: `serving`/`departed`, missing = serving; filter chips; separate `0+` / `1000+` order ranges) |

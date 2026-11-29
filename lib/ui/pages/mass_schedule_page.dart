@@ -199,7 +199,7 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
       );
 
   List<Widget> _weekly(BuildContext context, List<Liturgy> all, List<Season> seasons, DateTime now) {
-    final list = regularLiturgiesForTab(all, _tab);
+    final list = regularLiturgiesForTab(all, _tab, now: now);
     final vespers = vespersAndPraise(all, now: now);
     final special = upcomingSpecialLiturgies(all, now);
     // Additive seasons in effect now (e.g. an evening revival): the weekly

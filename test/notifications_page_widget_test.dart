@@ -1791,6 +1791,73 @@ void main() {
     expect(downloaded.last.content, contains('RRULE:FREQ=WEEKLY;BYDAY=FR'));
   });
 
+  testWidgets('showReminderSheet calendar exports append UNTIL when recurUntil is set and recurring is chosen',
+      (tester) async {
+    final downloaded = <({String content, String filename})>[];
+    debugOnIcsDownload = (content, filename) => downloaded.add((content: content, filename: filename));
+    addTearDown(() => debugOnIcsDownload = null);
+
+    final launched = <String>[];
+    const channel = MethodChannel('plugins.flutter.io/url_launcher');
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (call) async {
+      final args = call.arguments;
+      if (args is Map && args['url'] is String) launched.add(args['url'] as String);
+      return true;
+    });
+    addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, null));
+
+    final startsAt = CairoTime.at(2026, 11, 6, 12 * 60 + 30).toUtc();
+    final until = DateTime(2026, 11, 27); // 2026-11-27 Cairo (winter) -> 20261127T215959Z
+
+    await tester.pumpWidget(buildTestable(
+      locale: const Locale('en'),
+      pushSettings: const PushSettings(enabled: true, offered: [NotifyType.reminders]),
+      pushEnv: FakeTestPushEnv(),
+      installEnv: FakeTestInstallEnv(),
+      child: Builder(
+        builder: (context) => FilledButton(
+          onPressed: () => showReminderSheet(
+            context,
+            eventKey: 'lit-fri',
+            title: const {'ar': 'قداس الجمعة', 'en': 'Friday Liturgy'},
+            startsAt: startsAt,
+            endsAt: CairoTime.at(2026, 11, 6, 14 * 60).toUtc(),
+            recurring: true,
+            recurUntil: until,
+            isWeb: true,
+          ),
+          child: const Text('Open sheet'),
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Open sheet'));
+    await tester.pumpAndSettle();
+
+    // One-off keeps no RRULE / no UNTIL
+    await tester.ensureVisible(find.text('Download calendar file (.ics)'));
+    await tester.tap(find.text('Download calendar file (.ics)'));
+    await tester.pump();
+    expect(downloaded.last.content, isNot(contains('RRULE:')));
+    expect(downloaded.last.content, isNot(contains('UNTIL=')));
+
+    // Toggle "Every time (recurring)" -> both Google Calendar & .ics carry UNTIL
+    await tester.ensureVisible(find.text('Every time (recurring)'));
+    await tester.tap(find.text('Every time (recurring)'));
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(find.text('Google Calendar'));
+    await tester.tap(find.text('Google Calendar'));
+    await tester.pump();
+    expect(Uri.parse(launched.last).queryParameters['recur'], 'RRULE:FREQ=WEEKLY;BYDAY=FR;UNTIL=20261127T215959Z');
+
+    await tester.ensureVisible(find.text('Download calendar file (.ics)'));
+    await tester.tap(find.text('Download calendar file (.ics)'));
+    await tester.pump();
+    expect(downloaded.last.content, contains('RRULE:FREQ=WEEKLY;BYDAY=FR;UNTIL=20261127T215959Z\r\n'));
+  });
+
   testWidgets('hidden test topic enrollment dialog validates, subscribes, and unsubscribes via debug hook',
       (tester) async {
     final calls = <({String topic, bool subscribe})>[];

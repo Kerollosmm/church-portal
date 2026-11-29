@@ -55,4 +55,10 @@ class CairoTime {
     }
     return DateTime(d.year, d.month, d.day);
   }
+
+  /// Last second (`23:59:59`) of [d]'s inclusive Cairo calendar day, in UTC.
+  static DateTime endOfCalendarDayUtc(DateTime d) {
+    final cal = calendarDate(d);
+    return at(cal.year, cal.month, cal.day + 1).subtract(const Duration(seconds: 1)).toUtc();
+  }
 }

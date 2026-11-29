@@ -50,6 +50,7 @@ Future<void> showReminderSheet(
   required DateTime startsAt,
   DateTime? endsAt,
   bool recurring = false,
+  DateTime? recurUntil,
   Reminder? existing,
   bool? isWeb,
 }) {
@@ -69,6 +70,7 @@ Future<void> showReminderSheet(
       startsAt: startsAt,
       endsAt: endsAt,
       recurring: recurring,
+      recurUntil: recurUntil,
       existing: existing,
       isWeb: isWeb,
     ),
@@ -84,6 +86,7 @@ Future<void> exportCalendarEvent({
   required DateTime startsAt,
   DateTime? endsAt,
   bool recurringWeekly = false,
+  DateTime? recurUntil,
   String description = '',
   String location = '',
   required String filename,
@@ -97,6 +100,7 @@ Future<void> exportCalendarEvent({
       endsAt: endsAt,
       leadMinutes: 15,
       recurringWeekly: recurringWeekly,
+      recurUntil: recurUntil,
       description: description,
       location: location,
     );
@@ -111,6 +115,7 @@ Future<void> exportCalendarEvent({
       details: description,
       location: location,
       recurringWeekly: recurringWeekly,
+      recurUntil: recurUntil,
     ),
   );
 }
@@ -124,6 +129,7 @@ class _ReminderConfigSheet extends ConsumerStatefulWidget {
   final DateTime startsAt;
   final DateTime? endsAt;
   final bool recurring;
+  final DateTime? recurUntil;
   final Reminder? existing;
   final bool? isWeb;
 
@@ -134,6 +140,7 @@ class _ReminderConfigSheet extends ConsumerStatefulWidget {
     required this.startsAt,
     this.endsAt,
     this.recurring = false,
+    this.recurUntil,
     this.existing,
     this.isWeb,
   });
@@ -415,6 +422,7 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> {
                                     endsAt: widget.endsAt,
                                     title: titleText,
                                     recurringWeekly: _every,
+                                    recurUntil: widget.recurUntil,
                                   );
                                   openUrl(gUrl);
                                 },
@@ -429,6 +437,7 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> {
                                     endsAt: widget.endsAt,
                                     leadMinutes: _selectedLead ?? 15,
                                     recurringWeekly: _every,
+                                    recurUntil: widget.recurUntil,
                                   );
                                   final safeKey = widget.eventKey.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
                                   downloadIcsFile(

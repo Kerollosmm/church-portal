@@ -49,6 +49,27 @@ void main() {
       expect(p['location'], 'Church');
     });
 
+    test('recurUntil appends UTC UNTIL at 23:59:59 Cairo (winter & DST summer)', () {
+      final winterUrl = weeklyCalendarUrl(
+        title: 'اجتماع شتوي',
+        weekdays: const [1],
+        start: '19:00',
+        now: now,
+        recurUntil: DateTime(2026, 11, 29),
+      );
+      expect(q(winterUrl)['recur'], 'RRULE:FREQ=WEEKLY;BYDAY=MO;UNTIL=20261129T215959Z');
+
+      final summerNow = CairoTime.at(2026, 7, 1, 12 * 60).toUtc();
+      final summerUrl = weeklyCalendarUrl(
+        title: 'اجتماع صيفي',
+        weekdays: const [3],
+        start: '19:00',
+        now: summerNow,
+        recurUntil: DateTime.utc(2026, 7, 14, 21, 0),
+      );
+      expect(q(summerUrl)['recur'], 'RRULE:FREQ=WEEKLY;BYDAY=WE;UNTIL=20260715T205959Z');
+    });
+
     test('later today counts; several days -> earliest, BYDAY sorted', () {
       final early = CairoTime.at(2026, 11, 2, 9 * 60).toUtc();
       expect(q(weeklyCalendarUrl(title: 't', weekdays: const [3, 1], start: '17:00', end: '20:00', now: early))['dates'],

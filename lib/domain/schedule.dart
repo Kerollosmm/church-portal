@@ -166,12 +166,59 @@ Season? nextUpcomingSeason(Iterable<Season> seasons, DateTime instant) {
   return best;
 }
 
+/// Whether the Cairo calendar date of [day] falls inside the inclusive
+/// `[validFrom, validUntil]` window (`null` = unbounded).
+bool isWithinValidityDates(DateTime? validFrom, DateTime? validUntil, DateTime day) {
+  final d = CairoTime.calendarDate(day);
+  if (validFrom != null && d.isBefore(CairoTime.calendarDate(validFrom))) return false;
+  if (validUntil != null && d.isAfter(CairoTime.calendarDate(validUntil))) return false;
+  return true;
+}
+
+/// Earliest upcoming Cairo occurrence for [weekdays] at [startMinutes] after
+/// [now] whose Cairo calendar day falls inside `[validFrom, validUntil]`, or
+/// `null` when none exists.
+DateTime? nextValidWeeklyStart(
+  Iterable<int> weekdays,
+  int? startMinutes,
+  DateTime now, {
+  DateTime? validFrom,
+  DateTime? validUntil,
+}) {
+  if (startMinutes == null) return null;
+  final valid = weekdays.where((d) => d >= 1 && d <= 7).toSet();
+  if (valid.isEmpty) return null;
+  final cNow = CairoTime.fromInstant(now);
+  final todayCal = DateTime(cNow.year, cNow.month, cNow.day);
+  final fromCal = validFrom != null ? CairoTime.calendarDate(validFrom) : null;
+  final untilCal = validUntil != null ? CairoTime.calendarDate(validUntil) : null;
+  if (fromCal != null && untilCal != null && untilCal.isBefore(fromCal)) return null;
+  if (untilCal != null && todayCal.isAfter(untilCal)) return null;
+
+  final baseCal = (fromCal != null && fromCal.isAfter(todayCal)) ? fromCal : todayCal;
+  DateTime? target;
+  for (final weekday in valid) {
+    final daysAhead = (weekday - baseCal.weekday + 7) % 7;
+    var candCal = DateTime(baseCal.year, baseCal.month, baseCal.day + daysAhead);
+    var t = CairoTime.at(candCal.year, candCal.month, candCal.day, startMinutes);
+    if (t.isBefore(cNow)) {
+      candCal = DateTime(candCal.year, candCal.month, candCal.day + 7);
+      t = CairoTime.at(candCal.year, candCal.month, candCal.day, startMinutes);
+    }
+    if (untilCal != null && candCal.isAfter(untilCal)) continue;
+    if (target == null || t.isBefore(target)) target = t;
+  }
+  return target;
+}
+
 bool _matchesDay(Liturgy l, tz.TZDateTime day) {
   if (l.date != null) {
     final d = CairoTime.calendarDate(l.date!);
     return d.year == day.year && d.month == day.month && d.day == day.day;
   }
-  return l.weekday != null && l.weekday == day.weekday;
+  if (l.weekday == null || l.weekday != day.weekday) return false;
+  if (l.seasonKey == null && !isWithinValidityDates(l.validFrom, l.validUntil, day)) return false;
+  return true;
 }
 
 /// Effective liturgies for a Cairo day, sorted by start time then order.
@@ -602,9 +649,11 @@ const Map<ScheduleTab, Set<int>> scheduleTabWeekdays = {
 };
 
 /// Regular liturgies for a tab (weekly schedule, no seasonal overrides),
-/// excluding vespers/praise which have their own section.
-List<Liturgy> regularLiturgiesForTab(Iterable<Liturgy> all, ScheduleTab tab) {
+/// excluding vespers/praise which have their own section. When [now] is given,
+/// excludes services outside their `[validFrom, validUntil]` Cairo window.
+List<Liturgy> regularLiturgiesForTab(Iterable<Liturgy> all, ScheduleTab tab, {DateTime? now}) {
   final days = scheduleTabWeekdays[tab]!;
+  final cairoDay = now == null ? null : CairoTime.fromInstant(now);
   final list = all
       .where((l) =>
           l.seasonKey == null &&
@@ -612,7 +661,8 @@ List<Liturgy> regularLiturgiesForTab(Iterable<Liturgy> all, ScheduleTab tab) {
           l.weekday != null &&
           days.contains(l.weekday) &&
           l.type != 'vespers' &&
-          l.type != 'praise')
+          l.type != 'praise' &&
+          (cairoDay == null || isWithinValidityDates(l.validFrom, l.validUntil, cairoDay)))
       .toList();
   list.sort((a, b) {
     final w = (a.weekday ?? 0).compareTo(b.weekday ?? 0);
@@ -623,15 +673,20 @@ List<Liturgy> regularLiturgiesForTab(Iterable<Liturgy> all, ScheduleTab tab) {
   return list;
 }
 
-/// Regular vespers & praise services. Weekly ones (no date) are always
-/// listed; with [now], a one-off dated one is listed from its Cairo day on
+/// Regular vespers & praise services. Weekly ones (no date) are listed when
+/// inside their `[validFrom, validUntil]` Cairo window (or always when [now]
+/// is null); with [now], a one-off dated one is listed from its Cairo day on
 /// and, after that day, only while it is still running past midnight.
 List<Liturgy> vespersAndPraise(Iterable<Liturgy> all, {DateTime? now}) {
+  final cairoDay = now == null ? null : CairoTime.fromInstant(now);
   final list = all
       .where((l) =>
           l.seasonKey == null &&
           (l.type == 'vespers' || l.type == 'praise') &&
-          (now == null || l.date == null || isDatedLiturgyCurrent(l, now)))
+          (now == null ||
+              (l.date != null
+                  ? isDatedLiturgyCurrent(l, now)
+                  : isWithinValidityDates(l.validFrom, l.validUntil, cairoDay!))))
       .toList();
   list.sort((a, b) {
     final w = (a.weekday ?? 0).compareTo(b.weekday ?? 0);

@@ -9,6 +9,7 @@ import '../../domain/cairo_time.dart';
 import '../../domain/item_detail.dart';
 import '../../domain/models.dart';
 import '../../domain/reminders.dart';
+import '../../domain/schedule.dart' show isWithinValidityDates, nextValidWeeklyStart;
 import '../../state/providers.dart';
 import '../widgets/cards.dart';
 import '../widgets/common.dart';
@@ -51,8 +52,11 @@ class EducationPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final now = ref.watch(nowProvider).value ?? DateTime.now();
+    final cairoNow = CairoTime.fromInstant(now);
     // FR-E-03: meetings held today (Cairo calendar) get a "Today" badge.
-    final todayWeekday = CairoTime.fromInstant(now).weekday;
+    final todayWeekday = cairoNow.weekday;
+    bool isCurrent(Meeting m) =>
+        m.weekday == null || isWithinValidityDates(m.validFrom, m.validUntil, cairoNow);
     return PageBody(
       header: CustomizablePageHeader(
           pageKey: CustomizablePages.education,
@@ -62,10 +66,10 @@ class EducationPage extends ConsumerWidget {
         AsyncSection<List<Meeting>>(
           provider: meetingsProvider,
           retry: meetingsProvider,
-          isEmpty: (d) => d.isEmpty,
+          isEmpty: (d) => !d.any(isCurrent),
           loading: const SkeletonList(count: 6),
           builder: (context, meetings) {
-            final sorted = [...meetings]..sort((a, b) {
+            final sorted = [for (final m in meetings) if (isCurrent(m)) m]..sort((a, b) {
                 final ia = stageOrder.indexOf(a.stage), ib = stageOrder.indexOf(b.stage);
                 if (ia != ib) return ia.compareTo(ib);
                 final o = a.order.compareTo(b.order);
@@ -104,15 +108,6 @@ class _TimelineItem extends ConsumerWidget {
   final int todayWeekday;
   const _TimelineItem({required this.meeting, required this.isLast, required this.todayWeekday});
 
-  static DateTime? _nextWeeklyStart(int? weekday, int? startMinutes, DateTime now) {
-    if (weekday == null || weekday < 1 || weekday > 7 || startMinutes == null) return null;
-    final cNow = CairoTime.fromInstant(now);
-    final daysAhead = (weekday - cNow.weekday + 7) % 7;
-    var t = CairoTime.at(cNow.year, cNow.month, cNow.day + daysAhead, startMinutes);
-    if (t.isBefore(cNow)) t = CairoTime.at(cNow.year, cNow.month, cNow.day + daysAhead + 7, startMinutes);
-    return t;
-  }
-
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final m = meeting;
@@ -122,7 +117,13 @@ class _TimelineItem extends ConsumerWidget {
     // The meeting's own Facebook / WhatsApp links are "socials" (ADR-020).
     final socials = itemSocialsShown(m.details, ref.watch(featuresProvider));
     final now = ref.watch(nowProvider).value ?? DateTime.now();
-    final nextStart = _nextWeeklyStart(m.weekday, parseHm(m.start), now);
+    final nextStart = nextValidWeeklyStart(
+      m.weekday == null ? const [] : [m.weekday!],
+      parseHm(m.start),
+      now,
+      validFrom: m.validFrom,
+      validUntil: m.validUntil,
+    );
     final showRemind = nextStart != null &&
         !nextStart.isBefore(now) &&
         ref.watch(pushSettingsProvider.select((p) => p.remindsFor(EventKey.meeting(m.id))));
@@ -209,6 +210,7 @@ class _TimelineItem extends ConsumerWidget {
                         startsAt: nextStart,
                         endsAt: calendarEndsAt(nextStart, startMinutes: parseHm(m.start)!, endMinutes: parseHm(m.end)),
                         recurring: true,
+                        recurUntil: m.weekday != null ? m.validUntil : null,
                       ),
                     ),
                   if (detail != null) DetailsLink(path: detail, title: name, id: m.id),

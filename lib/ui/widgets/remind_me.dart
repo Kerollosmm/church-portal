@@ -24,6 +24,7 @@ Future<void> exportCalendarEventDeferred({
   required DateTime startsAt,
   DateTime? endsAt,
   bool recurringWeekly = false,
+  DateTime? recurUntil,
   String description = '',
   String location = '',
   required String filename,
@@ -40,6 +41,7 @@ Future<void> exportCalendarEventDeferred({
     startsAt: startsAt,
     endsAt: endsAt,
     recurringWeekly: recurringWeekly,
+    recurUntil: recurUntil,
     description: description,
     location: location,
     filename: filename,
@@ -64,6 +66,9 @@ class RemindMeButton extends ConsumerWidget {
   final DateTime? endsAt;
   final bool recurring;
 
+  /// Inclusive Cairo-day upper bound for weekly recurring calendar exports.
+  final DateTime? recurUntil;
+
   const RemindMeButton({
     super.key,
     required this.eventKey,
@@ -72,6 +77,7 @@ class RemindMeButton extends ConsumerWidget {
     required this.startsAt,
     this.endsAt,
     this.recurring = false,
+    this.recurUntil,
   });
 
   @override
@@ -169,6 +175,7 @@ class RemindMeButton extends ConsumerWidget {
       startsAt: startsAt,
       endsAt: endsAt,
       recurring: recurring,
+      recurUntil: recurUntil,
       existing: existing,
     );
   }

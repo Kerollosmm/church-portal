@@ -53,8 +53,8 @@ int trashDaysRemaining(Map<String, dynamic>? data, DateTime nowUtc, {Duration re
 /// Whether a content document's scheduled date/end time has already passed
 /// relative to [nowCairo] (used for the admin "Expired" status tag).
 ///
-/// Recurring liturgies (which use `weekday` without a fixed `date`) never
-/// expire.
+/// Unbounded recurring liturgies (which use `weekday` without a fixed `date`
+/// or `validUntil`) never expire.
 bool isExpiredAdminDoc(
   String collectionName,
   Map<String, dynamic> data,
@@ -85,6 +85,19 @@ bool isExpiredAdminDoc(
         final calStart = CairoTime.at(cal.year, cal.month, cal.day);
         if (calStart.isBefore(todayStart)) return true;
       }
+    }
+  }
+
+  final appliesValidity = (collectionName == 'liturgies' &&
+          data['date'] == null &&
+          _ns(data['seasonKey']) == null) ||
+      (collectionName == 'meetings' && _ni(data['weekday']) != null);
+  if (appliesValidity && data['validUntil'] != null) {
+    final until = parseDate(data['validUntil']);
+    if (until != null) {
+      final cal = CairoTime.calendarDate(until);
+      final calStart = CairoTime.at(cal.year, cal.month, cal.day);
+      if (calStart.isBefore(todayStart)) return true;
     }
   }
 
@@ -508,6 +521,7 @@ class Liturgy implements Hideable {
   final String nameAr, nameEn;
   final int? weekday; // ISO 1=Mon .. 7=Sun
   final DateTime? date; // one-off (calendar date in Cairo)
+  final DateTime? validFrom, validUntil; // optional inclusive Cairo validity window for regular weekly liturgies
   final String start, end; // HH:mm
   final String placeAr, placeEn, audienceAr, audienceEn;
   final String? seasonKey;
@@ -534,6 +548,8 @@ class Liturgy implements Hideable {
     required this.nameEn,
     this.weekday,
     this.date,
+    this.validFrom,
+    this.validUntil,
     required this.start,
     required this.end,
     this.placeAr = '',
@@ -554,6 +570,8 @@ class Liturgy implements Hideable {
         nameEn: _s(m['nameEn']),
         weekday: _ni(m['weekday']),
         date: parseDate(m['date']),
+        validFrom: parseDate(m['validFrom']),
+        validUntil: parseDate(m['validUntil']),
         start: _s(m['start']),
         end: _s(m['end']),
         placeAr: _s(m['placeAr']),
@@ -568,6 +586,10 @@ class Liturgy implements Hideable {
       );
   int? get startMinutes => parseHm(start);
   int? get endMinutes => parseHm(end);
+
+  /// Calendar export recurrence bound: only regular weekly liturgies
+  /// (`seasonKey == null && date == null`) use `validUntil`.
+  DateTime? get calendarRecurUntil => (seasonKey == null && date == null) ? validUntil : null;
 }
 
 class Meeting implements Hideable {
@@ -579,6 +601,7 @@ class Meeting implements Hideable {
   final int order;
   final String id, stage, nameAr, nameEn;
   final int? weekday;
+  final DateTime? validFrom, validUntil; // optional inclusive Cairo validity window for weekly meetings
   final String start, end, hallAr, hallEn;
   final String facebookUrl, whatsappUrl, notes;
   final bool sample;
@@ -601,6 +624,8 @@ class Meeting implements Hideable {
     required this.nameAr,
     required this.nameEn,
     this.weekday,
+    this.validFrom,
+    this.validUntil,
     this.start = '',
     this.end = '',
     this.hallAr = '',
@@ -622,6 +647,8 @@ class Meeting implements Hideable {
         nameAr: _s(m['nameAr']),
         nameEn: _s(m['nameEn']),
         weekday: _ni(m['weekday']),
+        validFrom: parseDate(m['validFrom']),
+        validUntil: parseDate(m['validUntil']),
         start: _s(m['start']),
         end: _s(m['end']),
         hallAr: _s(m['hallAr']),

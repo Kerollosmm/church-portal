@@ -201,7 +201,13 @@ String buildAssistantInstruction({
     b
       ..writeln()
       ..writeln('## Weekly liturgy schedule (regular)');
-    final regular = liturgies.where((l) => l.seasonKey == null && l.date == null && l.weekday != null).toList()
+    final regular = liturgies
+        .where((l) =>
+            l.seasonKey == null &&
+            l.date == null &&
+            l.weekday != null &&
+            isWithinValidityDates(l.validFrom, l.validUntil, cairoNow))
+        .toList()
       ..sort((a, b) {
         final w = a.weekday!.compareTo(b.weekday!);
         if (w != 0) return w;
@@ -209,8 +215,9 @@ String buildAssistantInstruction({
         return c != 0 ? c : a.order.compareTo(b.order);
       });
     for (final l in regular) {
+      final untilNote = l.validUntil != null ? '; valid until ${_ymd(l.validUntil!)}' : '';
       b.writeln(
-        '- ${l.sample ? '[UNCONFIRMED] ' : ''}${weekdayNamesEn[l.weekday!]}: ${_liturgyLine(l, f.programOptions)}',
+        '- ${l.sample ? '[UNCONFIRMED] ' : ''}${weekdayNamesEn[l.weekday!]}: ${_liturgyLine(l, f.programOptions)}$untilNote',
       );
     }
 
@@ -326,11 +333,13 @@ String buildAssistantInstruction({
       ..writeln()
       ..writeln('## Sunday school & meetings');
     for (final m in meetings) {
+      if (m.weekday != null && !isWithinValidityDates(m.validFrom, m.validUntil, cairoNow)) continue;
       final day = m.weekday != null ? weekdayNamesEn[m.weekday!] : 'no fixed day (ask the church)';
       final links = _showLinks(m.details, f);
+      final untilNote = (m.weekday != null && m.validUntil != null) ? '; valid until ${_ymd(m.validUntil!)}' : '';
       b.writeln(
         '- ${m.sample ? '[UNCONFIRMED] ' : ''}${_bi(m.nameAr, m.nameEn)} [${m.stage}]: $day '
-        '${formatRangeLatin(m.start, m.end)}${_at(_bi(m.hallAr, m.hallEn))}'
+        '${formatRangeLatin(m.start, m.end)}${_at(_bi(m.hallAr, m.hallEn))}$untilNote'
         '${m.notes.isNotEmpty ? '; notes: ${m.notes}' : ''}'
         '${links && m.facebookUrl.isNotEmpty ? '; Facebook ${m.facebookUrl}' : ''}'
         '${links && m.whatsappUrl.isNotEmpty ? '; WhatsApp ${m.whatsappUrl}' : ''}'

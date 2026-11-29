@@ -66,11 +66,19 @@ String _formatCairoWall(DateTime d) {
   return '${c.year}${_two(c.month)}${_two(c.day)}T${_two(c.hour)}${_two(c.minute)}${_two(c.second)}';
 }
 
+String _weeklyRrule(int weekday, {DateTime? recurUntil}) {
+  final base = 'RRULE:FREQ=WEEKLY;BYDAY=${_rruleDays[weekday - 1]}';
+  if (recurUntil == null) return base;
+  return '$base;UNTIL=${_formatUtc(CairoTime.endOfCalendarDayUtc(recurUntil))}';
+}
+
 /// Builds an RFC 5545 compliant `.ics` calendar string for an event reminder.
 ///
 /// If [recurringWeekly] is true, emits a `TZID=Africa/Cairo` DTSTART and an
 /// `RRULE:FREQ=WEEKLY;BYDAY=...` so recurring weekly events preserve wall time
-/// across Cairo DST transitions. One-off events use UTC timestamps (`...Z`).
+/// across Cairo DST transitions. When [recurUntil] is provided for a recurring
+/// event, appends `;UNTIL=<UTC>` for the end (`23:59:59`) of that inclusive
+/// Cairo calendar day. One-off events use UTC timestamps (`...Z`).
 ///
 /// Includes an RFC 5545 `VALARM` displaying [title] with a trigger offset of
 /// [leadMinutes] (e.g. `-PT60M`, or `-PT0S` when [leadMinutes] <= 0).
@@ -81,6 +89,7 @@ String buildReminderIcs({
   DateTime? endsAt,
   required int leadMinutes,
   bool recurringWeekly = false,
+  DateTime? recurUntil,
   String description = '',
   String location = '',
   DateTime? nowUtc,
@@ -102,10 +111,9 @@ String buildReminderIcs({
 
   if (recurringWeekly) {
     final cairoStart = CairoTime.fromInstant(startsAt);
-    final byDay = _rruleDays[cairoStart.weekday - 1];
     rawLines.add('DTSTART;TZID=Africa/Cairo:${_formatCairoWall(startsAt)}');
     rawLines.add('DTEND;TZID=Africa/Cairo:${_formatCairoWall(effectiveEndsAt)}');
-    rawLines.add('RRULE:FREQ=WEEKLY;BYDAY=$byDay');
+    rawLines.add(_weeklyRrule(cairoStart.weekday, recurUntil: recurUntil));
   } else {
     rawLines.add('DTSTART:${_formatUtc(startsAt)}');
     rawLines.add('DTEND:${_formatUtc(effectiveEndsAt)}');
@@ -139,7 +147,8 @@ String buildReminderIcs({
 ///
 /// Uses Cairo local wall time with `ctz=Africa/Cairo` so the user's calendar
 /// converts correctly to local time wherever they are. When [recurringWeekly]
-/// is true, includes a weekly `RRULE` on the Cairo start weekday.
+/// is true, includes a weekly `RRULE` on the Cairo start weekday (bounded by
+/// `;UNTIL=<UTC>` when [recurUntil] is provided).
 String singleCalendarUrl({
   required String title,
   required DateTime startsAt,
@@ -147,6 +156,7 @@ String singleCalendarUrl({
   String details = '',
   String location = '',
   bool recurringWeekly = false,
+  DateTime? recurUntil,
 }) {
   final startCairo = CairoTime.fromInstant(startsAt);
   final endCairo = CairoTime.fromInstant(endsAt ?? startsAt.add(const Duration(hours: 1)));
@@ -160,7 +170,7 @@ String singleCalendarUrl({
     'text': title,
     'dates': '$startStamp/$endStamp',
     'ctz': 'Africa/Cairo',
-    if (recurringWeekly) 'recur': 'RRULE:FREQ=WEEKLY;BYDAY=${_rruleDays[startCairo.weekday - 1]}',
+    if (recurringWeekly) 'recur': _weeklyRrule(startCairo.weekday, recurUntil: recurUntil),
     if (details.isNotEmpty) 'details': details,
     if (location.isNotEmpty) 'location': location,
   }).toString();

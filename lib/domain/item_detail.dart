@@ -126,13 +126,21 @@ String _calStamp(DateTime d) {
   return '${d.year}${two(d.month)}${two(d.day)}T${two(d.hour)}${two(d.minute)}00';
 }
 
+String _utcCalStamp(DateTime d) {
+  final u = d.toUtc();
+  String two(int n) => n.toString().padLeft(2, '0');
+  return '${u.year}${two(u.month)}${two(u.day)}T${two(u.hour)}${two(u.minute)}${two(u.second)}Z';
+}
+
 /// Google Calendar "add event" link for an item that repeats every week on
 /// ISO [weekdays] (1 = Monday … 7 = Sunday) from [start] to [end] ("HH:mm",
 /// Cairo wall time). The first event is the next occurrence after [now]
 /// (later today counts); a missing / invalid [end] means one hour, an [end]
 /// before [start] rolls to the next day. Null when there is no usable day or
 /// start time. Times are sent as Cairo local time with `ctz=Africa/Cairo`, so
-/// the visitor's calendar converts them correctly wherever they are.
+/// the visitor's calendar converts them correctly wherever they are. When
+/// [recurUntil] is provided, appends `;UNTIL=<UTC>` for the end (`23:59:59`)
+/// of that inclusive Cairo calendar day.
 String? weeklyCalendarUrl({
   required String title,
   required List<int> weekdays,
@@ -141,6 +149,7 @@ String? weeklyCalendarUrl({
   String details = '',
   String location = '',
   required DateTime now,
+  DateTime? recurUntil,
 }) {
   final days = weekdays.where((d) => d >= 1 && d <= 7).toSet().toList()..sort();
   final startMin = parseHm(start);
@@ -157,12 +166,13 @@ String? weeklyCalendarUrl({
   }
   final from = CairoTime.at(c.year, c.month, c.day + offset, startMin);
   final to = CairoTime.at(c.year, c.month, c.day + offset, endMin);
+  final untilPart = recurUntil == null ? '' : ';UNTIL=${_utcCalStamp(CairoTime.endOfCalendarDayUtc(recurUntil))}';
   return Uri.https('calendar.google.com', '/calendar/render', {
     'action': 'TEMPLATE',
     'text': title,
     'dates': '${_calStamp(from)}/${_calStamp(to)}',
     'ctz': 'Africa/Cairo',
-    'recur': 'RRULE:FREQ=WEEKLY;BYDAY=${days.map((d) => _rruleDays[d - 1]).join(',')}',
+    'recur': 'RRULE:FREQ=WEEKLY;BYDAY=${days.map((d) => _rruleDays[d - 1]).join(',')}$untilPart',
     if (details.isNotEmpty) 'details': details,
     if (location.isNotEmpty) 'location': location,
   }).toString();

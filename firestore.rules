@@ -115,11 +115,16 @@ service cloud.firestore {
     // value was validated when it was written, and Firestore evaluates at
     // most 1,000 expressions per request (an edit of a detail page must not
     // pay for every field of the document again).
+    function optOrder(d) {
+      let o = d.get('order', null);
+      return o == null || (o is int && o >= -100000 && o <= 100000);
+    }
+
     function common(d, changed) {
       return d.keys().size() <= 80
         && (!changed.hasAny(['visible', 'sample', 'order'])
-            || (optBool(d, 'visible') && optBool(d, 'sample') && optInt(d, 'order', -100000, 100000)))
-        && (!('deletedAt' in changed) || optTimestamp(d, 'deletedAt'))
+            || (d.get('visible', true) is bool && d.get('sample', true) is bool && optOrder(d)))
+        && (!('deletedAt' in changed) || d.get('deletedAt', null) == null || d.deletedAt is timestamp)
         && (!('image' in changed) || d.get('image', null) == null || validImage(d.image))
         // Image display style (ADR-023): absent / null = the section default.
         && (!('imageStyle' in changed) || d.get('imageStyle', null) in [null, 'avatar', 'card', 'banner'])
@@ -148,10 +153,12 @@ service cloud.firestore {
     // w / h are read with string() ('null' when absent); a string such as
     // '800' is rejected first.
     function validImage(i) {
+      let w = i.get('w', null);
+      let h = i.get('h', null);
       let s = i.source + '\u001f' + i.get('url', '') + '\u001f' + i.get('mediaId', '') + '\u001f' + i.get('alt', '')
-        + '\u001f' + string(i.get('w', null)) + '\u001f' + string(i.get('h', null));
+        + '\u001f' + string(w) + '\u001f' + string(h);
       return i.keys().hasOnly(['source', 'url', 'mediaId', 'alt', 'w', 'h'])
-        && !(i.get('w', null) is string) && !(i.get('h', null) is string)
+        && !(w is string) && !(h is string)
         && s.matches('(inline\\x1f[^\\x1f]*\\x1f[A-Za-z0-9_-]{1,128}|(url|storage)\\x1fhttps://[^/\\s\\x1f]+[.][^/\\s\\x1f]+([/?#][^\\s\\x1f]*)?\\x1f[^\\x1f]{0,128})\\x1f[^\\x1f]{0,300}\\x1f(null|[1-9][0-9]{0,3}|10000)\\x1f(null|[1-9][0-9]{0,3}|10000)')
         && s.matches('[^\\x1f]*\\x1f[^\\x1f]{0,500}\\x1f[\\s\\S]*');
     }
@@ -186,17 +193,19 @@ service cloud.firestore {
                              'contactNoteAr', 'contactNoteEn']) || validDetailText(d));
     }
     function validDetailText(d) {
+      let da = d.get('detailsAr', '');
+      let de = d.get('detailsEn', '');
       let text = d.get('youtubeUrl', '') + '\u001f' + d.get('instagramUrl', '') + '\u001f'
         + d.get('externalLabelAr', '') + '\u001f' + d.get('externalLabelEn', '') + '\u001f'
         + d.get('contactNoteAr', '') + '\u001f' + d.get('contactNoteEn', '') + '\u001f'
-        + d.get('detailsAr', '') + '\u001f' + d.get('detailsEn', '');
+        + da + '\u001f' + de;
       return [d.get('detailsEnabled', false), d.get('showDetailImages', true), d.get('showContacts', true),
               d.get('showSocials', true)].hasOnly([true, false])
         // youtubeUrl, instagramUrl: '' or an http(s) URL (as optHttpUrl);
         // lengths: urls 500, labels 80, notes 500; details 10,000 (below).
         && text.matches('(|[Hh][Tt][Tt][Pp][Ss]?://[^/ \\x1f]+[.][^/ \\x1f]+([/?#][^ \\x1f]*)?)\\x1f(|[Hh][Tt][Tt][Pp][Ss]?://[^/ \\x1f]+[.][^/ \\x1f]+([/?#][^ \\x1f]*)?)(\\x1f[^\\x1f]*){6}')
         && text.matches('[^\\x1f]{0,500}\\x1f[^\\x1f]{0,500}\\x1f[^\\x1f]{0,80}\\x1f[^\\x1f]{0,80}\\x1f[^\\x1f]{0,500}\\x1f[^\\x1f]{0,500}\\x1f[^\\x1f]*\\x1f[^\\x1f]*')
-        && d.get('detailsAr', '').size() <= 10000 && d.get('detailsEn', '').size() <= 10000;
+        && da.size() <= 10000 && de.size() <= 10000;
     }
     // Phone / link keys some collections already had (absent or null
     // accepted, as optString / optHttpUrl): contactPhone and whatsapp <= 20
@@ -214,7 +223,7 @@ service cloud.firestore {
     // list's size).
     function validGallery(d) {
       return optList(d, 'gallery', 8)
-        && (d.get('gallery', null) == null || galleryItems(d.gallery, d.gallery.size()));
+        && (d.get('gallery', null) == null || d.gallery.size() == 0 || galleryItems(d.gallery, d.gallery.size()));
     }
     function galleryItems(g, n) {
       return (n <= 0 || (galleryImage(g[0]) && (n <= 1 || (galleryImage(g[1]) && (n <= 2 || (galleryImage(g[2]) && (n <= 3 || (galleryImage(g[3]) && true))))))))
@@ -233,7 +242,7 @@ service cloud.firestore {
     // Up to 15 admin-defined "title: value" rows.
     function validExtraFields(d) {
       return optList(d, 'extraFields', 15)
-        && (d.get('extraFields', null) == null || extraRows(d.extraFields, d.extraFields.size()));
+        && (d.get('extraFields', null) == null || d.extraFields.size() == 0 || extraRows(d.extraFields, d.extraFields.size()));
     }
     function extraRows(r, n) {
       return (n <= 0 || (validExtraField(r[0]) && (n <= 1 || (validExtraField(r[1]) && (n <= 2 || (validExtraField(r[2]) && (n <= 3 || (validExtraField(r[3]) && (n <= 4 || (validExtraField(r[4]) && true))))))))))
@@ -391,17 +400,21 @@ service cloud.firestore {
               'attachmentUrl', 'attachmentLabelAr', 'attachmentLabelEn'];
     }
     function validProgram(d, changed) {
-      return !changed.hasAny(programKeys()) || (
+      return !changed.hasAny(programKeys()) || validProgramFields(d);
+    }
+    function validProgramFields(d) {
+      let att = d.get('attachmentUrl', null);
+      return (
         (d.get('speakerAr', null) == null ? '' : d.speakerAr) + '\u001f' + (d.get('speakerEn', null) == null ? '' : d.speakerEn)
         + '\u001f' + (d.get('topicAr', null) == null ? '' : d.topicAr) + '\u001f' + (d.get('topicEn', null) == null ? '' : d.topicEn)
         + '\u001f' + (d.get('choirAr', null) == null ? '' : d.choirAr) + '\u001f' + (d.get('choirEn', null) == null ? '' : d.choirEn)
         + '\u001f' + (d.get('venue', null) == null ? '' : d.venue) + '\u001f' + (d.get('audience', null) == null ? '' : d.audience)
-        + '\u001f' + (d.get('attachmentUrl', null) == null ? '' : d.attachmentUrl)
+        + '\u001f' + (att == null ? '' : att)
         + '\u001f' + (d.get('attachmentLabelAr', null) == null ? '' : d.attachmentLabelAr)
         + '\u001f' + (d.get('attachmentLabelEn', null) == null ? '' : d.attachmentLabelEn)
       ).matches('[^\\x1f]{0,200}\\x1f[^\\x1f]{0,200}\\x1f[^\\x1f]{0,300}\\x1f[^\\x1f]{0,300}\\x1f[^\\x1f]{0,200}\\x1f[^\\x1f]{0,200}\\x1f[a-z0-9_-]{0,30}\\x1f[a-z0-9_-]{0,30}\\x1f(|[Hh][Tt][Tt][Pp][Ss]://[^/\\s\\x1f]+[.][^/\\s\\x1f]+([/?#][^\\s\\x1f]{0,500})?)\\x1f[^\\x1f]{0,80}\\x1f[^\\x1f]{0,80}')
         // The form's 500-character cap (the regex bounds only the path).
-        && (d.get('attachmentUrl', null) == null || d.attachmentUrl.size() <= 500);
+        && (att == null || att.size() <= 500);
     }
 
     function validAlert(d) {
@@ -447,30 +460,64 @@ service cloud.firestore {
     }
 
     function validLiturgy(d) {
-      return keysAllowed(['type', 'nameAr', 'nameEn', 'weekday', 'date', 'start', 'end', 'placeAr', 'placeEn',
+      let changed = changedKeys(d);
+      return changed.hasOnly(['type', 'nameAr', 'nameEn', 'weekday', 'date', 'start', 'end', 'placeAr', 'placeEn',
                           'audienceAr', 'audienceEn', 'seasonKey',
-                          'replacesDay'].concat(meta()).concat(programKeys()))
-        && validProgram(d, changedKeys(d))
+                          'replacesDay', 'validFrom', 'validUntil'].concat(meta()).concat(programKeys()))
+        && validProgram(d, changed)
         // ADR-050: a feast liturgy that replaces the day's regular masses.
         && optBool(d, 'replacesDay')
         && optIn(d, 'type', ['mass', 'vespers', 'praise', 'other'])
         && reqString(d, 'nameAr', 300) && optString(d, 'nameEn', 300)
         && optInt(d, 'weekday', 1, 7) && optTimestamp(d, 'date')
+        && (!('validFrom' in changed) || d.get('validFrom', null) == null || d.validFrom is timestamp)
+        && (!('validUntil' in changed) || d.get('validUntil', null) == null || d.validUntil is timestamp)
         && 'start' in d && d.start is string && optTime(d, 'start') && optTime(d, 'end')
         && optString(d, 'placeAr', 300) && optString(d, 'placeEn', 300)
         && optString(d, 'audienceAr', 300) && optString(d, 'audienceEn', 300)
         && optIn(d, 'seasonKey', seasonKeyList());
     }
 
+    function meetingKeys() {
+      return ['stage', 'nameAr', 'nameEn', 'weekday', 'start', 'end', 'hallAr', 'hallEn',
+              'facebookUrl', 'whatsappUrl', 'notes', 'image', 'imageStyle', 'contactPhone',
+              'externalUrl', 'validFrom', 'validUntil',
+              'visible', 'sample', 'order', 'deletedAt', 'updatedAt', 'updatedBy',
+              'detailsEnabled', 'showDetailImages', 'showContacts', 'showSocials', 'detailsAr', 'detailsEn',
+              'extraFields', 'gallery', 'whatsapp', 'youtubeUrl', 'instagramUrl',
+              'externalLabelAr', 'externalLabelEn', 'contactNoteAr', 'contactNoteEn',
+              'speakerAr', 'speakerEn', 'topicAr', 'topicEn', 'choirAr', 'choirEn', 'venue', 'audience',
+              'attachmentUrl', 'attachmentLabelAr', 'attachmentLabelEn'];
+    }
+
+    // Create-only fast path for meetings: skips changedKeys()/hasAny()/size()<=80
+    // and ownFieldsUnchanged() so a worst-case 49-field create stays under 1,000 expressions.
+    function validMeetingCreate(d) {
+      let img = d.get('image', null);
+      return d.keys().hasOnly(meetingKeys())
+        && d.get('visible', true) is bool && d.get('sample', true) is bool && optOrder(d)
+        && (d.get('deletedAt', null) == null || d.deletedAt is timestamp)
+        && (img == null || validImage(img))
+        && d.get('imageStyle', null) in [null, 'avatar', 'card', 'banner']
+        && (!('updatedAt' in d) || d.updatedAt == request.time)
+        && (!('updatedBy' in d) || d.updatedBy == request.auth.token.get('email', request.auth.uid))
+        && validGallery(d) && validExtraFields(d) && validDetailText(d)
+        && validDetailContacts(d) && validProgramFields(d)
+        && (d.get('validFrom', null) == null || d.validFrom is timestamp)
+        && (d.get('validUntil', null) == null || d.validUntil is timestamp)
+        && ownMeeting(d);
+    }
+
     function validMeeting(d, changed) {
-      // = keysAllowed(...), reusing the changed keys.
       return changed.hasOnly(['stage', 'nameAr', 'nameEn', 'weekday', 'start', 'end', 'hallAr', 'hallEn',
                           'facebookUrl', 'whatsappUrl', 'notes', 'image', 'imageStyle', 'contactPhone',
-                          'externalUrl'].concat(meta()).concat(detailKeys()).concat(programKeys()))
+                          'externalUrl', 'validFrom', 'validUntil'].concat(meta()).concat(detailKeys()).concat(programKeys()))
         && validDetailCommon(d, changed)
         && (!changed.hasAny(['contactPhone', 'whatsapp', 'whatsappUrl', 'facebookUrl', 'externalUrl']) || validDetailContacts(d))
         && validProgram(d, changed)
-        && (ownFieldsUnchanged(changed) || ownMeeting(d));
+        && (!('validFrom' in changed) || d.get('validFrom', null) == null || d.validFrom is timestamp)
+        && (!('validUntil' in changed) || d.get('validUntil', null) == null || d.validUntil is timestamp)
+        && ((resource != null && !changed.hasAny(['stage', 'nameAr', 'nameEn', 'weekday', 'start', 'end', 'hallAr', 'hallEn', 'notes'])) || ownMeeting(d));
     }
 
     function validActivity(d, changed) {
@@ -528,11 +575,12 @@ service cloud.firestore {
     // creates or changes them. Numbers (weekday, year) are read with string()
     // ('null' when absent) after a string such as '5' is rejected.
     function ownMeeting(d) {
+      let wd = d.get('weekday', null);
       let o = d.stage + '\u001f' + d.nameAr + '\u001f' + (d.get('nameEn', null) == null ? '' : d.nameEn)
-        + '\u001f' + string(d.get('weekday', null)) + '\u001f' + (d.get('start', null) == null ? '' : d.start)
+        + '\u001f' + string(wd) + '\u001f' + (d.get('start', null) == null ? '' : d.start)
         + '\u001f' + (d.get('end', null) == null ? '' : d.end) + '\u001f' + (d.get('hallAr', null) == null ? '' : d.hallAr)
         + '\u001f' + (d.get('hallEn', null) == null ? '' : d.hallEn) + '\u001f' + (d.get('notes', null) == null ? '' : d.notes);
-      return !(d.get('weekday', null) is string)
+      return !(wd is string)
         && o.matches('[^\\x1f]{1,40}\\x1f[^\\x1f]{1,300}\\x1f[^\\x1f]{0,300}\\x1f(null|[1-7])\\x1f(|([01][0-9]|2[0-3]):[0-5][0-9])\\x1f(|([01][0-9]|2[0-3]):[0-5][0-9])\\x1f[^\\x1f]{0,300}\\x1f[^\\x1f]{0,300}\\x1f[^\\x1f]{0,300}');
     }
     function ownActivity(d) {
@@ -581,7 +629,9 @@ service cloud.firestore {
 
     match /{col}/{docId} {
       allow read: if col in contentCollections();
-      allow create, update: if col in contentCollections() && isAdmin() && validContent(col, request.resource.data);
+      allow create: if col in contentCollections() && isAdmin()
+        && (col == 'meetings' ? validMeetingCreate(request.resource.data) : validContent(col, request.resource.data));
+      allow update: if col in contentCollections() && isAdmin() && validContent(col, request.resource.data);
       allow delete: if col in contentCollections() && isAdmin();
     }
 
