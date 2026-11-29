@@ -18,22 +18,52 @@ function isForbiddenWebType(type) {
   return type === 'verse_daily' || type === 'katameros_daily' || type === 'feasts';
 }
 
+let cairoTimeFormatter;
+try {
+  cairoTimeFormatter = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Africa/Cairo',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  });
+} catch (_) {
+  cairoTimeFormatter = null;
+}
+
+function getCairoMinutes(nowDate) {
+  if (cairoTimeFormatter) {
+    try {
+      const parts = cairoTimeFormatter.formatToParts(nowDate);
+      let h = NaN;
+      let m = NaN;
+      for (const p of parts) {
+        if (p.type === 'hour') h = parseInt(p.value, 10);
+        else if (p.type === 'minute') m = parseInt(p.value, 10);
+      }
+      if (Number.isInteger(h) && Number.isInteger(m)) {
+        return (h % 24) * 60 + m;
+      }
+    } catch (_) {}
+  }
+  return nowDate.getHours() * 60 + nowDate.getMinutes();
+}
+
 function isWithinQuietHours(nowDate, quiet) {
   if (!quiet || !quiet.enabled) return false;
-  const start = quiet.start || '23:00';
+  const start = quiet.start || '22:00';
   const end = quiet.end || '07:00';
 
   const [sh, sm] = start.split(':').map((x) => parseInt(x, 10));
   const [eh, em] = end.split(':').map((x) => parseInt(x, 10));
 
-  const curMinutes = nowDate.getHours() * 60 + nowDate.getMinutes();
+  const curMinutes = getCairoMinutes(nowDate);
   const startMinutes = sh * 60 + sm;
   const endMinutes = eh * 60 + em;
 
   if (startMinutes <= endMinutes) {
     return curMinutes >= startMinutes && curMinutes < endMinutes;
   }
-  // Overnight quiet hours (e.g. 23:00 to 07:00)
+  // Overnight quiet hours (e.g. 22:00 to 07:00)
   return curMinutes >= startMinutes || curMinutes < endMinutes;
 }
 
@@ -159,7 +189,7 @@ async function handlePushEvent(event, selfRef = self) {
   const now = new Date();
   let isQuiet = isWithinQuietHours(now, quiet);
   const isReminder = rawType === 'reminder' || rawType === 'reminders' || rawType.startsWith('web_rem_') || Boolean(data.occurrence);
-  if (isQuiet && isReminder && quiet?.remindersRespectQuietHours === false) {
+  if (isQuiet && isReminder && quiet?.remindersRespectQuietHours !== true) {
     isQuiet = false;
   }
 

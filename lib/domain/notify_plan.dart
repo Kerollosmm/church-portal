@@ -172,6 +172,21 @@ tz.TZDateTime _shiftOutOfQuietHours(tz.TZDateTime scheduledAt, PushPrefs prefs) 
   return inQuiet ? quietEnd : scheduledAt;
 }
 
+/// Evaluates whether a push arriving at [now] should be silenced according to
+/// [prefs] in Africa/Cairo wall-clock time.
+bool shouldSilencePush({
+  required DateTime now,
+  required PushPrefs prefs,
+  bool isPersonalReminder = false,
+}) {
+  if (!prefs.quietHoursEnabled) return false;
+  if (isPersonalReminder && !prefs.remindersRespectQuietHours) return false;
+  CairoTime.ensureInitialized();
+  final cairoNow = CairoTime.fromInstant(now);
+  final (inside, _) = evaluateQuietHours(cairoNow, prefs.quiet.from, prefs.quiet.to);
+  return inside;
+}
+
 PlannedNotification? _buildReminderNotification({
   required Reminder reminder,
   required tz.TZDateTime effectiveStart,

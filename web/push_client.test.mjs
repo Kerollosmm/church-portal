@@ -194,9 +194,9 @@ test('inbox, clearInbox, setQuiet interact with IndexedDB stores', async () => {
     },
   };
 
-  // Test setQuiet
+  // Test setQuiet defaults ('22:00', '07:00', remindersRespectQuietHours: false)
   const quietSet = await setQuiet(
-    { enabled: true, start: '22:00', end: '08:00' },
+    { enabled: true },
     {
       transaction: () => {
         const tx = {
@@ -213,6 +213,31 @@ test('inbox, clearInbox, setQuiet interact with IndexedDB stores', async () => {
     },
   );
   assert.equal(quietSet, true);
+  assert.deepEqual(mockStorage.settings.quietHours, {
+    enabled: true,
+    start: '22:00',
+    end: '07:00',
+    remindersRespectQuietHours: false,
+  });
+
+  // Test setQuiet with explicit start/end/remindersRespectQuietHours: true
+  await setQuiet(
+    { enabled: true, start: '22:00', end: '08:00', remindersRespectQuietHours: true },
+    {
+      transaction: () => {
+        const tx = {
+          objectStore: () => ({
+            put: (item) => {
+              mockStorage.settings[item.key] = item.value;
+            },
+          }),
+          oncomplete: null,
+        };
+        setTimeout(() => tx.oncomplete?.(), 1);
+        return tx;
+      },
+    },
+  );
   assert.deepEqual(mockStorage.settings.quietHours, {
     enabled: true,
     start: '22:00',

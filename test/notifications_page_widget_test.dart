@@ -14,7 +14,7 @@ import 'package:church_portal/state/providers.dart';
 import 'package:church_portal/ui/pages/notifications_page.dart';
 import 'package:church_portal/ui/widgets/ics_download.dart' show debugOnIcsDownload;
 import 'package:church_portal/ui/widgets/remind_me.dart';
-import 'package:church_portal/ui/widgets/reminder_sheet.dart' show showReminderSheet;
+import 'package:church_portal/ui/widgets/reminder_sheet.dart' show MyRemindersSection, showReminderSheet;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart' show MethodCall, MethodChannel, PlatformException, SystemChannels;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -82,7 +82,7 @@ class FakeTestPushEnv implements PushEnv {
     required bool enabled,
     required String start,
     required String end,
-    bool remindersRespectQuietHours = true,
+    bool remindersRespectQuietHours = false,
   }) async {
     syncQuietHoursCalls++;
     return true;
@@ -322,7 +322,10 @@ void main() {
 
     expect(find.text('قداس الصباح الباكر'), findsOneWidget);
     // Verified: shows 07:00 Cairo time, never 05:00 UTC
-    expect(find.textContaining('07:00 ص'), findsOneWidget);
+    expect(
+      find.descendant(of: find.byType(MyRemindersSection), matching: find.textContaining('07:00 ص')),
+      findsOneWidget,
+    );
     expect(find.textContaining('٠٥:٠٠'), findsNothing);
   });
 

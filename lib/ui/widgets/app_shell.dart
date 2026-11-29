@@ -207,6 +207,10 @@ class AppShell extends ConsumerStatefulWidget {
   final bool? isWeb;
   const AppShell({super.key, required this.child, required this.location, this.isWeb});
 
+  /// Preloads the deferred web-push library outside `FakeAsync` test zones.
+  @visibleForTesting
+  static Future<void> preloadWebPushForTest() => web_push.loadLibrary();
+
   @override
   ConsumerState<AppShell> createState() => _AppShellState();
 }
@@ -243,7 +247,7 @@ class _AppShellState extends ConsumerState<AppShell> {
         ref.read(notifyPlannerProvider).scheduleReplan(const Duration(seconds: 2));
       }
     });
-    if (kIsWeb) {
+    if (widget.isWeb ?? kIsWeb) {
       _initWebPush();
     }
   }
@@ -305,6 +309,7 @@ class _AppShellState extends ConsumerState<AppShell> {
 
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       try {
+        if (!mounted) return;
         final prefs = ref.read(pushPrefsProvider);
         final hasPending = hasPendingWebPushSync(pushEnv);
         if (prefs.types.isNotEmpty || hasPending) {
@@ -314,22 +319,25 @@ class _AppShellState extends ConsumerState<AppShell> {
             ErrorReporting.capture(e, st, section: 'deferred_chunk', source: 'web_push_repository');
             return;
           }
+          if (!mounted) return;
           try {
             final repo = web_push.WebPushRepository.sharedFor(pushEnv);
             _webPushRepo = repo;
             if (repo.syncedToken != null) {
+              final freshPrefs = ref.read(pushPrefsProvider);
               unawaited(pushEnv.syncQuietHours(
-                enabled: prefs.quietHoursEnabled,
-                start: prefs.quiet.from,
-                end: prefs.quiet.to,
-                remindersRespectQuietHours: prefs.remindersRespectQuietHours,
+                enabled: freshPrefs.quietHoursEnabled,
+                start: freshPrefs.quiet.from,
+                end: freshPrefs.quiet.to,
+                remindersRespectQuietHours: freshPrefs.remindersRespectQuietHours,
               ));
-              if (hasPending && mounted && (pushEnv.permission == 'granted' || prefs.types.isEmpty)) {
+              if (hasPending && (pushEnv.permission == 'granted' || freshPrefs.types.isEmpty)) {
                 await repo.resumePendingSync(
-                  prefs: prefs,
+                  prefs: freshPrefs,
                   reminders: ref.read(userRemindersProvider),
                 );
               }
+              if (!mounted) return;
               final pushSettings = ref.read(pushSettingsProvider);
               if (pushSettings.webReady) {
                 await repo.maybeRefreshTokenOnPushSurface(vapidKey: pushSettings.vapidKey);

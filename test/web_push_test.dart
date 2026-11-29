@@ -73,7 +73,7 @@ class FakePushEnv implements PushEnv {
     required bool enabled,
     required String start,
     required String end,
-    bool remindersRespectQuietHours = true,
+    bool remindersRespectQuietHours = false,
   }) async {
     quietSynced = true;
     return true;

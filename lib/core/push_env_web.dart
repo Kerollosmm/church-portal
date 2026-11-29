@@ -216,7 +216,7 @@ Future<bool> syncQuietHours({
   required bool enabled,
   required String start,
   required String end,
-  bool remindersRespectQuietHours = true,
+  bool remindersRespectQuietHours = false,
 }) async {
   try {
     final churchPush = await _ensureChurchPush();

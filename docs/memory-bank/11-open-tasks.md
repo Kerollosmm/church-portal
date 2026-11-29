@@ -100,7 +100,7 @@ the owner approves the whole chain.
       secret, variables `APK_HOST=releases-repo` + `APK_BASE_URL`; retention = newest 5 releases (PR B §12 / §15)
 - [ ] Owner decisions on the plan (README §8): launch types / default times (#9), web «ذكّرني» design
       (#12), web pushes = event pushes + seasons + reminders (#13), seasons via FCM on the APK (#14), repo visibility
-      (#15), exact alarms for APK reminders (#16), reminders in quiet hours (#18). (The urgent instant-dispatch token was removed from the plan on 6 Nov 19:31.)
+      (#15), exact alarms for APK reminders (#16). (Resolved: reminders in quiet hours (#18) — visitor opt-in switch `remindersRespectQuietHours` defaulting to `false` in `/notifications` Quiet Hours card, ADR-101; the urgent instant-dispatch token was removed from the plan on 6 Nov 19:31.)
 - [ ] After PR C: Sentry cron monitor `push-sender` + `keepalive.yml` first run (LAUNCH §14)
 
 ## Phase 3 — Admin panel simplification (plan in `docs/plans/phase3/`)

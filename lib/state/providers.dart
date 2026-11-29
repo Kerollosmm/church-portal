@@ -551,6 +551,15 @@ class PushPrefsNotifier extends Notifier<PushPrefs> {
     _update(state.copyWith(lang: lang, updatedAt: DateTime.now().toUtc()));
   }
 
+  void setQuietHoursEnabled(bool enabled) =>
+      _update(state.copyWith(quietHoursEnabled: enabled, updatedAt: DateTime.now().toUtc()));
+
+  void setQuietHours(QuietHours quiet) =>
+      _update(state.copyWith(quiet: quiet, updatedAt: DateTime.now().toUtc()));
+
+  void setRemindersRespectQuietHours(bool respect) =>
+      _update(state.copyWith(remindersRespectQuietHours: respect, updatedAt: DateTime.now().toUtc()));
+
   /// Publishes [next] and stores it. The state only holds offered types, so
   /// with [keepUnoffered] the stored choices for types an admin has hidden
   /// for now are carried over, and come back when the type is offered again.

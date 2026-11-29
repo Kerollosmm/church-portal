@@ -1,12 +1,19 @@
+import 'dart:convert';
+
+import 'package:church_portal/core/push_env.dart';
+import 'package:church_portal/data/error_reporting.dart';
+import 'package:church_portal/data/local_notifications.dart';
 import 'package:church_portal/data/push_messaging_io.dart';
+import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/notify_plan.dart';
+import 'package:church_portal/domain/push.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class MockLocalNotificationsPlugin implements FlutterLocalNotificationsPlugin {
-  final List<({int id, String? title, String? body, String? payload})> shown = [];
+  final List<({int id, String? title, String? body, String? payload, NotificationDetails? details})> shown = [];
 
   @override
   Future<void> show({
@@ -16,8 +23,43 @@ class MockLocalNotificationsPlugin implements FlutterLocalNotificationsPlugin {
     NotificationDetails? notificationDetails,
     String? payload,
   }) async {
-    shown.add((id: id, title: title, body: body, payload: payload));
+    shown.add((id: id, title: title, body: body, payload: payload, details: notificationDetails));
   }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _ReloadTrackingPrefs implements SharedPreferences {
+  _ReloadTrackingPrefs(this._inner, {this.throwOnReload = false, this.throwOnPushStorageGet = false});
+
+  final SharedPreferences _inner;
+  final bool throwOnReload;
+  final bool throwOnPushStorageGet;
+  int reloadCalls = 0;
+
+  @override
+  Future<void> reload() async {
+    reloadCalls++;
+    if (throwOnReload) {
+      throw StateError('Simulated reload failure');
+    }
+    return _inner.reload();
+  }
+
+  @override
+  String? getString(String key) {
+    if (throwOnPushStorageGet && key == pushStorageKey) {
+      throw StateError('Simulated corrupt prefs read');
+    }
+    return _inner.getString(key);
+  }
+
+  @override
+  List<String>? getStringList(String key) => _inner.getStringList(key);
+
+  @override
+  Future<bool> setStringList(String key, List<String> value) => _inner.setStringList(key, value);
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -188,6 +230,141 @@ void main() {
       expect(accepted, isTrue);
       expect(mockPlugin.shown.length, 1);
       expect(mockPlugin.shown.first.id, equals(expectedSlotId));
+    });
+
+    test('handleIncomingMessage uses dedicated silent Android channel during quiet hours', () async {
+      CairoTime.ensureInitialized();
+      final sp = await SharedPreferences.getInstance();
+      await sp.setString(
+        pushStorageKey,
+        jsonEncode(
+          PushPrefs(
+            types: {NotifyType.announcements},
+            quiet: const QuietHours(from: '22:00', to: '07:00'),
+            quietHoursEnabled: true,
+            updatedAt: DateTime.utc(2026),
+          ).toJson(),
+        ),
+      );
+
+      final duringQuiet = CairoTime.at(2026, 11, 8, 23 * 60 + 30);
+      final acceptedQuiet = await PushMessaging.handleIncomingMessage(
+        createMessage(type: 'announcements', nid: 'nid_quiet_1', title: 'تنويه ليلي'),
+        plugin: mockPlugin,
+        prefs: sp,
+        now: duringQuiet,
+      );
+      expect(acceptedQuiet, isTrue);
+      final quietAndroid = mockPlugin.shown.last.details!.android!;
+      expect(quietAndroid.channelId, NotificationChannels.announcementsSilent);
+      expect(quietAndroid.importance, Importance.low);
+      expect(quietAndroid.playSound, isFalse);
+      expect(quietAndroid.enableVibration, isFalse);
+      expect(quietAndroid.silent, isTrue);
+      expect(mockPlugin.shown.last.details!.iOS!.presentSound, isFalse);
+
+      final outsideQuiet = CairoTime.at(2026, 11, 8, 12 * 60);
+      final acceptedDay = await PushMessaging.handleIncomingMessage(
+        createMessage(type: 'announcements', nid: 'nid_day_1', title: 'تنويه نهاري'),
+        plugin: mockPlugin,
+        prefs: sp,
+        now: outsideQuiet,
+      );
+      expect(acceptedDay, isTrue);
+      final dayAndroid = mockPlugin.shown.last.details!.android!;
+      expect(dayAndroid.channelId, NotificationChannels.announcements);
+      expect(dayAndroid.importance, Importance.high);
+      expect(dayAndroid.playSound, isTrue);
+      expect(dayAndroid.enableVibration, isTrue);
+      expect(dayAndroid.silent, isFalse);
+      expect(mockPlugin.shown.last.details!.iOS!.presentSound, isTrue);
+    });
+
+    test('handleIncomingMessage reloads SharedPreferences before reading quiet hours', () async {
+      CairoTime.ensureInitialized();
+      final sp = await SharedPreferences.getInstance();
+      final tracked = _ReloadTrackingPrefs(sp);
+
+      await PushMessaging.handleIncomingMessage(
+        createMessage(type: 'announcements', nid: 'nid_reload_1', title: 'تنويه'),
+        plugin: mockPlugin,
+        prefs: tracked,
+        now: CairoTime.at(2026, 11, 8, 12 * 60),
+      );
+
+      expect(tracked.reloadCalls, 1);
+      expect(mockPlugin.shown.length, 1);
+    });
+
+    test('handleIncomingMessage ignores reload failure and presents notification', () async {
+      CairoTime.ensureInitialized();
+      final sp = await SharedPreferences.getInstance();
+      final failingReload = _ReloadTrackingPrefs(sp, throwOnReload: true);
+
+      final accepted = await PushMessaging.handleIncomingMessage(
+        createMessage(type: 'announcements', nid: 'nid_reload_err', title: 'تنويه'),
+        plugin: mockPlugin,
+        prefs: failingReload,
+        now: CairoTime.at(2026, 11, 8, 12 * 60),
+      );
+
+      expect(accepted, isTrue);
+      expect(failingReload.reloadCalls, 1);
+      expect(mockPlugin.shown.length, 1);
+    });
+
+    test('handleIncomingMessage falls back to non-silent when stored prefs throw or contain invalid JSON', () async {
+      CairoTime.ensureInitialized();
+      final reported = <Map<String, String>>[];
+      ErrorReporting.debugSink = (_, _, tags) => reported.add(tags);
+      addTearDown(() => ErrorReporting.debugSink = null);
+
+      final duringQuiet = CairoTime.at(2026, 11, 8, 23 * 60 + 30);
+
+      // 1. Throwing SharedPreferences read during quiet hours -> must not drop, must present non-silent
+      final sp = await SharedPreferences.getInstance();
+      final throwingPrefs = _ReloadTrackingPrefs(sp, throwOnPushStorageGet: true);
+      final acceptedOnThrow = await PushMessaging.handleIncomingMessage(
+        createMessage(type: 'announcements', nid: 'nid_corrupt_throw', title: 'تنويه عاجل'),
+        plugin: mockPlugin,
+        prefs: throwingPrefs,
+        now: duringQuiet,
+      );
+
+      expect(acceptedOnThrow, isTrue);
+      expect(mockPlugin.shown.length, 1);
+      expect(mockPlugin.shown.last.details!.android!.channelId, NotificationChannels.announcements);
+      expect(mockPlugin.shown.last.details!.android!.silent, isFalse);
+      expect(mockPlugin.shown.last.details!.iOS!.presentSound, isTrue);
+      expect(reported, isNotEmpty);
+
+      // 2. Non-string type stored under pushStorageKey -> sp.getString throws TypeError -> still presents non-silent
+      SharedPreferences.setMockInitialValues({pushStorageKey: 12345});
+      final spBadType = await SharedPreferences.getInstance();
+      final acceptedBadType = await PushMessaging.handleIncomingMessage(
+        createMessage(type: 'announcements', nid: 'nid_bad_type', title: 'تنويه'),
+        plugin: mockPlugin,
+        prefs: spBadType,
+        now: duringQuiet,
+      );
+      expect(acceptedBadType, isTrue);
+      expect(mockPlugin.shown.last.details!.android!.channelId, NotificationChannels.announcements);
+      expect(mockPlugin.shown.last.details!.android!.silent, isFalse);
+      expect(mockPlugin.shown.last.details!.iOS!.presentSound, isTrue);
+
+      // 3. Invalid JSON under pushStorageKey -> still presents notification cleanly without throwing
+      SharedPreferences.setMockInitialValues({pushStorageKey: '{not valid json'});
+      final spBadJson = await SharedPreferences.getInstance();
+      final acceptedBadJson = await PushMessaging.handleIncomingMessage(
+        createMessage(type: 'announcements', nid: 'nid_bad_json', title: 'تنويه'),
+        plugin: mockPlugin,
+        prefs: spBadJson,
+        now: CairoTime.at(2026, 11, 8, 12 * 60),
+      );
+      expect(acceptedBadJson, isTrue);
+      expect(mockPlugin.shown.last.details!.android!.channelId, NotificationChannels.announcements);
+      expect(mockPlugin.shown.last.details!.android!.silent, isFalse);
+      expect(mockPlugin.shown.last.details!.iOS!.presentSound, isTrue);
     });
   });
 }

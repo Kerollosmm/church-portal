@@ -36,23 +36,46 @@ test('isForbiddenWebType detects forbidden high-frequency types', () => {
 
 test('isWithinQuietHours correctly detects day vs overnight windows', () => {
   const quietOff = { enabled: false, start: '23:00', end: '07:00' };
-  assert.equal(isWithinQuietHours(new Date(2026, 10, 9, 23, 30), quietOff), false);
+  assert.equal(isWithinQuietHours(new Date('2026-11-09T23:30:00+02:00'), quietOff), false);
 
   const quietOvernight = { enabled: true, start: '23:00', end: '07:00' };
-  // 23:30 -> in quiet hours
-  assert.equal(isWithinQuietHours(new Date(2026, 10, 9, 23, 30), quietOvernight), true);
-  // 03:00 -> in quiet hours
-  assert.equal(isWithinQuietHours(new Date(2026, 10, 9, 3, 0), quietOvernight), true);
-  // 06:59 -> in quiet hours
-  assert.equal(isWithinQuietHours(new Date(2026, 10, 9, 6, 59), quietOvernight), true);
-  // 07:00 -> outside quiet hours
-  assert.equal(isWithinQuietHours(new Date(2026, 10, 9, 7, 0), quietOvernight), false);
-  // 12:00 -> outside quiet hours
-  assert.equal(isWithinQuietHours(new Date(2026, 10, 9, 12, 0), quietOvernight), false);
+  // 23:30 Cairo -> in quiet hours
+  assert.equal(isWithinQuietHours(new Date('2026-11-09T23:30:00+02:00'), quietOvernight), true);
+  // 03:00 Cairo -> in quiet hours
+  assert.equal(isWithinQuietHours(new Date('2026-11-09T03:00:00+02:00'), quietOvernight), true);
+  // 06:59 Cairo -> in quiet hours
+  assert.equal(isWithinQuietHours(new Date('2026-11-09T06:59:00+02:00'), quietOvernight), true);
+  // 07:00 Cairo -> outside quiet hours
+  assert.equal(isWithinQuietHours(new Date('2026-11-09T07:00:00+02:00'), quietOvernight), false);
+  // 12:00 Cairo -> outside quiet hours
+  assert.equal(isWithinQuietHours(new Date('2026-11-09T12:00:00+02:00'), quietOvernight), false);
 
   const quietDaytime = { enabled: true, start: '13:00', end: '15:00' };
-  assert.equal(isWithinQuietHours(new Date(2026, 10, 9, 14, 0), quietDaytime), true);
-  assert.equal(isWithinQuietHours(new Date(2026, 10, 9, 16, 0), quietDaytime), false);
+  assert.equal(isWithinQuietHours(new Date('2026-11-09T14:00:00+02:00'), quietDaytime), true);
+  assert.equal(isWithinQuietHours(new Date('2026-11-09T16:00:00+02:00'), quietDaytime), false);
+
+  // Default start '22:00' and end '07:00' when omitted
+  const quietDefaults = { enabled: true };
+  assert.equal(isWithinQuietHours(new Date('2026-11-09T22:30:00+02:00'), quietDefaults), true);
+  assert.equal(isWithinQuietHours(new Date('2026-11-09T21:59:00+02:00'), quietDefaults), false);
+});
+
+test('isWithinQuietHours evaluates Africa/Cairo wall clock regardless of process TZ', () => {
+  const quietDefaults = { enabled: true };
+  // 2026-11-29T20:30:00Z => Cairo 22:30 (inside 22:00-07:00), while UTC wall clock is 20:30 (outside)
+  assert.equal(isWithinQuietHours(new Date('2026-11-29T20:30:00Z'), quietDefaults), true);
+
+  // 2026-11-30T05:30:00Z => Cairo 07:30 (outside 22:00-07:00), while UTC wall clock is 05:30 (inside)
+  assert.equal(isWithinQuietHours(new Date('2026-11-30T05:30:00Z'), quietDefaults), false);
+
+  // 2026-11-30T04:30:00Z => Cairo 06:30 (inside 05:00-07:00), while UTC wall clock is 04:30 (outside)
+  assert.equal(
+    isWithinQuietHours(new Date('2026-11-30T04:30:00Z'), { enabled: true, start: '05:00', end: '07:00' }),
+    true,
+  );
+
+  // Egypt DST (July, UTC+3): 2026-07-15T19:30:00Z => Cairo 22:30 (inside 22:00-07:00), UTC 19:30 (outside)
+  assert.equal(isWithinQuietHours(new Date('2026-07-15T19:30:00Z'), quietDefaults), true);
 });
 
 test('handlePushEvent always shows visible notification (iOS WebKit requirement)', async () => {
@@ -232,6 +255,67 @@ test('handlePushEvent treats plural type "reminders" as reminder for quiet-hours
     };
 
     await handlePushEvent(pushEvent, mockSelf);
+
+    assert.equal(shown.length, 1);
+    assert.equal(shown[0].options.silent, false);
+  } finally {
+    globalThis.indexedDB = prevIndexedDb;
+  }
+});
+
+test('handlePushEvent defaults remindersRespectQuietHours to false when omitted in quietHours', async () => {
+  const prevIndexedDb = globalThis.indexedDB;
+  globalThis.indexedDB = {
+    open: () => {
+      const req = { onupgradeneeded: null, onsuccess: null, onerror: null };
+      setTimeout(() => req.onsuccess?.({ target: {} }), 0);
+      req.result = {
+        transaction: () => ({
+          objectStore: () => ({
+            get: () => {
+              const gReq = {
+                onsuccess: null,
+                onerror: null,
+                result: { value: { enabled: true, start: '00:00', end: '23:59' } },
+              };
+              setTimeout(() => gReq.onsuccess?.(), 0);
+              return gReq;
+            },
+            put: () => {},
+            index: () => ({ count: () => ({ onsuccess: null }) }),
+          }),
+          oncomplete: null,
+          onerror: null,
+        }),
+      };
+      return req;
+    },
+  };
+
+  try {
+    const shown = [];
+    const mockSelf = {
+      registration: { showNotification: async (title, options) => shown.push({ title, options }) },
+      clients: { matchAll: async () => [] },
+    };
+
+    await handlePushEvent(
+      {
+        data: {
+          json: () => ({
+            data: {
+              nid: 'rem_default_false',
+              title: 'تذكير بالقداس',
+              body: 'يبدأ بعد ساعة',
+              link: '/mass-schedule',
+              lang: 'ar',
+              type: 'reminders',
+            },
+          }),
+        },
+      },
+      mockSelf,
+    );
 
     assert.equal(shown.length, 1);
     assert.equal(shown[0].options.silent, false);

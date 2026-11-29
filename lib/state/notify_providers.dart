@@ -469,8 +469,10 @@ class NotifyPlanner {
   void _listen() {
     ref.listen<PushPrefs>(pushPrefsProvider, (prev, next) {
       scheduleReplan();
-      final lang = ref.read(localeProvider).languageCode;
-      unawaited(_runTopicSync(next, lang));
+      if (prev == null || !setEquals(prev.types, next.types) || prev.lang != next.lang) {
+        final lang = ref.read(localeProvider).languageCode;
+        unawaited(_runTopicSync(next, lang));
+      }
     });
     ref.listen<Locale>(localeProvider, (prev, next) {
       final prefs = ref.read(pushPrefsProvider);
