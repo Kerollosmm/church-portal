@@ -68,7 +68,7 @@ abstract class PushEnv {
     required bool enabled,
     required String start,
     required String end,
-    bool remindersRespectQuietHours = true,
+    bool remindersRespectQuietHours = false,
   });
   String? readStorage(String key) => null;
   void writeStorage(String key, String value) {}
@@ -126,7 +126,7 @@ class PlatformPushEnv extends PushEnv {
     required bool enabled,
     required String start,
     required String end,
-    bool remindersRespectQuietHours = true,
+    bool remindersRespectQuietHours = false,
   }) =>
       impl.syncQuietHours(
         enabled: enabled,
