@@ -93,6 +93,22 @@ bool isSeasonActiveOnDay(Season s, tz.TZDateTime dayStart) {
   return true;
 }
 
+/// Whether an active season [s] should be shown to visitors at [now] (#142).
+///
+/// Inactive seasons are never announced. A season that has already started and
+/// has not ended before today is ALWAYS announced (so [Season.announceUpcoming]
+/// = false only hides it while it is still in the future, never after its
+/// start time). A future season is announced only when [Season.announceUpcoming]
+/// is true and [Season.announceFrom] is null or `<= now`.
+bool isSeasonAnnounced(Season s, DateTime now) {
+  if (!s.active) return false;
+  final start = s.startsAt;
+  if (start != null && now.isBefore(start)) {
+    return s.announceUpcoming && (s.announceFrom == null || !now.isBefore(s.announceFrom!));
+  }
+  return !seasonEndedBeforeToday(s, now);
+}
+
 List<Season> activeSeasonsAt(Iterable<Season> seasons, DateTime instant) =>
     seasons.where((s) => isSeasonActiveAt(s, instant)).toList();
 
@@ -111,6 +127,8 @@ Season seasonForcedActive(Season s) => Season(
       image: s.image,
       imageStyle: s.imageStyle,
       program: s.program,
+      announceUpcoming: s.announceUpcoming,
+      announceFrom: s.announceFrom,
     );
 
 /// Seasons as a visitor would see them, optionally treating inactive seasons
@@ -120,15 +138,15 @@ List<Season> seasonsForVisitorPreview(Iterable<Season> seasons, {required bool i
   return [for (final s in seasons) s.active ? s : seasonForcedActive(s)];
 }
 
-/// The enabled season that starts soonest after [instant] (ADR-055): the
-/// «الموسم القادم» line of the seasonal view's empty state. Null when no
-/// enabled season has a start in the future. Works on the seasons already
-/// loaded: no extra read.
+/// The enabled announced season that starts soonest after [instant] (ADR-055,
+/// #142): the «الموسم القادم» line of the seasonal view's empty state. Null
+/// when no announced enabled season has a start in the future. Works on the
+/// seasons already loaded: no extra read.
 Season? nextUpcomingSeason(Iterable<Season> seasons, DateTime instant) {
   Season? best;
   for (final s in seasons) {
     final start = s.startsAt;
-    if (!s.active || start == null || !instant.isBefore(start)) continue;
+    if (!isSeasonAnnounced(s, instant) || start == null || !instant.isBefore(start)) continue;
     if (best == null || start.isBefore(best.startsAt!)) best = s;
   }
   return best;
@@ -845,7 +863,9 @@ bool seasonEndedBeforeToday(Season s, DateTime now) {
 Map<Season, List<Liturgy>> seasonalSchedule(Iterable<Season> seasons, Iterable<Liturgy> all,
     {Iterable<Season>? context, DateTime? now}) {
   final ctx = (context ?? seasons).where((s) => s.active).toList();
-  final sorted = seasons.where((s) => s.active && (now == null || !seasonEndedBeforeToday(s, now))).toList()
+  final sorted = seasons
+      .where((s) => s.active && (now == null || (!seasonEndedBeforeToday(s, now) && isSeasonAnnounced(s, now))))
+      .toList()
     ..sort((a, b) => (a.startsAt ?? DateTime(9999)).compareTo(b.startsAt ?? DateTime(9999)));
   final map = <Season, List<Liturgy>>{};
   for (final s in sorted) {

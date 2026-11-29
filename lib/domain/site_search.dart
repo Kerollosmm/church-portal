@@ -8,6 +8,7 @@ import 'features.dart';
 import 'item_detail.dart';
 import 'models.dart';
 import 'rules.dart';
+import 'schedule.dart' show isSeasonAnnounced;
 import 'time_format.dart';
 
 final RegExp _arabicDiacriticsAndTatweel = RegExp(r'[\u0640\u064B-\u065F\u0670]');
@@ -188,13 +189,15 @@ List<SearchResultGroup> searchSite(String query, SiteSearchInput input) {
     if (items.isNotEmpty) groups.add(SearchResultGroup(kind: kind, items: _orderByTitleMatch(items)));
   }
 
-  // 1. Liturgies (only regular or active-season services; skip past one-offs).
+  // 1. Liturgies (only regular or announced active-season services; skip past one-offs).
   if (f.enabled(Sections.schedule)) {
+    final nowInstant = input.now;
     final activeSeasonKeys = {
       for (final s in input.seasons)
-        if (s.active && s.key.isNotEmpty) s.key,
+        if (s.key.isNotEmpty &&
+            (nowInstant != null ? isSeasonAnnounced(s, nowInstant) : (s.active && s.announceUpcoming)))
+          s.key,
     };
-    final nowInstant = input.now;
     final todayStart = nowInstant == null ? null : CairoTime.startOfDay(CairoTime.fromInstant(nowInstant));
     final hits = <SearchResult>[];
     for (final l in input.liturgies) {

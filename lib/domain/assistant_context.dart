@@ -244,7 +244,7 @@ String buildAssistantInstruction({
     final seasonal = <Season, List<Liturgy>>{
       ...listed,
       for (final s in seasons)
-        if (s.active &&
+        if (isSeasonAnnounced(s, now) &&
             s.replacesRegular &&
             s.startsAt != null &&
             s.endsAt != null &&
