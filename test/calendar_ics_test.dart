@@ -106,6 +106,55 @@ void main() {
       expect(ics, contains('TRIGGER:-PT15M\r\n'));
     });
 
+    test('buildReminderIcs appends UTC UNTIL at 23:59:59 Cairo when recurUntil is set (winter & DST summer)', () {
+      // Winter (EET, UTC+2): 2026-11-29 23:59:59 Cairo = 2026-11-29T21:59:59Z
+      final winterStart = CairoTime.at(2026, 11, 15, 8 * 60 + 30);
+      final winterIcsDate = buildReminderIcs(
+        uid: 'rem-winter-date',
+        title: 'قداس شتوي',
+        startsAt: winterStart,
+        leadMinutes: 15,
+        recurringWeekly: true,
+        recurUntil: DateTime(2026, 11, 29),
+      );
+      expect(winterIcsDate, contains('RRULE:FREQ=WEEKLY;BYDAY=SU;UNTIL=20261129T215959Z\r\n'));
+
+      // Stored as UTC midnight Cairo (2026-11-28T22:00:00Z = 2026-11-29 00:00 Cairo)
+      final winterIcsUtc = buildReminderIcs(
+        uid: 'rem-winter-utc',
+        title: 'قداس شتوي',
+        startsAt: winterStart,
+        leadMinutes: 15,
+        recurringWeekly: true,
+        recurUntil: DateTime.utc(2026, 11, 28, 22, 0),
+      );
+      expect(winterIcsUtc, contains('RRULE:FREQ=WEEKLY;BYDAY=SU;UNTIL=20261129T215959Z\r\n'));
+
+      // Summer DST (EEST, UTC+3): 2026-07-15 23:59:59 Cairo = 2026-07-15T20:59:59Z
+      final summerStart = CairoTime.at(2026, 7, 5, 8 * 60 + 30);
+      final summerIcs = buildReminderIcs(
+        uid: 'rem-summer',
+        title: 'قداس صيفي',
+        startsAt: summerStart,
+        leadMinutes: 15,
+        recurringWeekly: true,
+        recurUntil: DateTime.utc(2026, 7, 14, 21, 0),
+      );
+      expect(summerIcs, contains('RRULE:FREQ=WEEKLY;BYDAY=SU;UNTIL=20260715T205959Z\r\n'));
+
+      // Non-recurring event ignores recurUntil
+      final oneOffIcs = buildReminderIcs(
+        uid: 'rem-oneoff',
+        title: 'قداس خاص',
+        startsAt: winterStart,
+        leadMinutes: 15,
+        recurringWeekly: false,
+        recurUntil: DateTime(2026, 11, 29),
+      );
+      expect(oneOffIcs, isNot(contains('RRULE:')));
+      expect(oneOffIcs, isNot(contains('UNTIL=')));
+    });
+
     test('singleCalendarUrl formats Google Calendar template link in Cairo time', () {
       final startsAt = DateTime.utc(2026, 11, 15, 6, 30); // 08:30 Cairo winter (UTC+2)
       final url = singleCalendarUrl(
@@ -136,6 +185,35 @@ void main() {
 
       final parsed = Uri.parse(url);
       expect(parsed.queryParameters['recur'], 'RRULE:FREQ=WEEKLY;BYDAY=SU');
+    });
+
+    test('singleCalendarUrl appends UTC UNTIL when recurringWeekly and recurUntil are set', () {
+      final winterStarts = DateTime.utc(2026, 11, 15, 6, 30);
+      final winterUrl = singleCalendarUrl(
+        title: 'قداس شتوي',
+        startsAt: winterStarts,
+        recurringWeekly: true,
+        recurUntil: DateTime(2026, 11, 29),
+      );
+      expect(Uri.parse(winterUrl).queryParameters['recur'], 'RRULE:FREQ=WEEKLY;BYDAY=SU;UNTIL=20261129T215959Z');
+
+      final summerStarts = CairoTime.at(2026, 7, 5, 8 * 60 + 30);
+      final summerUrl = singleCalendarUrl(
+        title: 'قداس صيفي',
+        startsAt: summerStarts,
+        recurringWeekly: true,
+        recurUntil: DateTime.utc(2026, 7, 14, 21, 0),
+      );
+      expect(Uri.parse(summerUrl).queryParameters['recur'], 'RRULE:FREQ=WEEKLY;BYDAY=SU;UNTIL=20260715T205959Z');
+
+      // Non-recurring ignores recurUntil
+      final oneOffUrl = singleCalendarUrl(
+        title: 'قداس خاص',
+        startsAt: winterStarts,
+        recurringWeekly: false,
+        recurUntil: DateTime(2026, 11, 29),
+      );
+      expect(Uri.parse(oneOffUrl).queryParameters['recur'], isNull);
     });
   });
 }
