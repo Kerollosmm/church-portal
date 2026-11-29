@@ -47,11 +47,13 @@ class ScheduleDatePreviewSheet extends StatefulWidget {
   final List<Liturgy> liturgies;
   final List<Season> seasons;
   final DateTime? initialDate;
+  final DateTime? now;
   const ScheduleDatePreviewSheet({
     super.key,
     required this.liturgies,
     required this.seasons,
     this.initialDate,
+    this.now,
   });
 
   @override
@@ -76,6 +78,16 @@ class _ScheduleDatePreviewSheetState extends State<ScheduleDatePreviewSheet> {
   List<Season> get _previewSeasons =>
       seasonsForVisitorPreview(widget.seasons, includeInactive: _includeInactive);
 
+  /// Whether visitors see [s] at [now] (#142). Judged on the STORED season,
+  /// not the preview copy: «include inactive» forces disabled seasons active,
+  /// and a disabled season is never shown to visitors.
+  bool _visibleToVisitors(Season s, DateTime now) {
+    for (final stored in widget.seasons) {
+      if (stored.id == s.id) return isSeasonAnnounced(stored, now);
+    }
+    return isSeasonAnnounced(s, now);
+  }
+
   Future<void> _pickDate() async {
     final picked = await showDatePicker(
       context: context,
@@ -92,6 +104,7 @@ class _ScheduleDatePreviewSheetState extends State<ScheduleDatePreviewSheet> {
     final arabic = context.isAr;
     final seasons = _previewSeasons;
     final dayStart = _dayStart;
+    final realNow = widget.now ?? CairoTime.now();
     final inEffect = [for (final s in seasons) if (isSeasonActiveOnDay(s, dayStart)) s];
     final occurrences = occurrencesForDay(
       liturgies: widget.liturgies,
@@ -147,8 +160,33 @@ class _ScheduleDatePreviewSheetState extends State<ScheduleDatePreviewSheet> {
                           key: ValueKey('preview-season-${s.id}'),
                           contentPadding: EdgeInsets.zero,
                           leading: Icon(Icons.event_outlined, color: context.pal.primary),
-                          title: Text(context.pick(s.nameAr, s.nameEn),
-                              style: const TextStyle(fontWeight: FontWeight.w700)),
+                          title: Wrap(
+                            spacing: 8,
+                            runSpacing: 4,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              Text(context.pick(s.nameAr, s.nameEn),
+                                  style: const TextStyle(fontWeight: FontWeight.w700)),
+                              if (!_visibleToVisitors(s, realNow))
+                                Container(
+                                  key: ValueKey('preview-unannounced-${s.id}'),
+                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                  decoration: BoxDecoration(
+                                    color: context.pal.goldText.withValues(alpha: 0.14),
+                                    borderRadius: BorderRadius.circular(8),
+                                    border: Border.all(color: context.pal.goldText.withValues(alpha: 0.6)),
+                                  ),
+                                  child: Text(
+                                    context.tr('previewUnannouncedSeason'),
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: context.pal.goldText,
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
                         ),
                     const SizedBox(height: 16),
                     Text(context.tr('previewDaysServices'),

@@ -108,7 +108,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
 
   SiteSearchInput _watchedInput() => SiteSearchInput(
         features: ref.watch(featuresProvider),
-        now: ref.watch(nowProvider).value,
+        now: ref.watch(nowProvider).value ?? DateTime.now(),
         liturgies: ref.watch(liturgiesProvider).value ?? const [],
         seasons: ref.watch(seasonsProvider).value ?? const [],
         meetings: ref.watch(meetingsProvider).value ?? const [],
