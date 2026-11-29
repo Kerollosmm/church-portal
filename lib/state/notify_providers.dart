@@ -106,9 +106,11 @@ List<MeetingOccurrence> computeMeetingOccurrences(
 ) {
   final list = <MeetingOccurrence>[];
   for (final m in meetings) {
+    if (m.weekday == null) continue;
     for (var d = 0; d < 60; d++) {
       final targetDay = CairoTime.at(cNow.year, cNow.month, cNow.day + d);
-      if (m.weekday != null && m.weekday == targetDay.weekday) {
+      if (m.weekday == targetDay.weekday &&
+          isWithinValidityDates(m.validFrom, m.validUntil, targetDay)) {
         final sMin = parseHm(m.start) ?? 0;
         final eMin = parseHm(m.end) ?? (sMin + 60);
         list.add(MeetingOccurrence(
@@ -272,6 +274,8 @@ Map<String, dynamic> _liturgyToMap(Liturgy l) => {
       'nameEn': l.nameEn,
       'weekday': l.weekday,
       'date': l.date?.toIso8601String(),
+      'validFrom': l.validFrom?.toUtc().toIso8601String(),
+      'validUntil': l.validUntil?.toUtc().toIso8601String(),
       'start': l.start,
       'end': l.end,
       'placeAr': l.placeAr,
@@ -288,6 +292,8 @@ Map<String, dynamic> _meetingToMap(Meeting m) => {
       'nameAr': m.nameAr,
       'nameEn': m.nameEn,
       'weekday': m.weekday,
+      'validFrom': m.validFrom?.toUtc().toIso8601String(),
+      'validUntil': m.validUntil?.toUtc().toIso8601String(),
       'start': m.start,
       'end': m.end,
       'hallAr': m.hallAr,
