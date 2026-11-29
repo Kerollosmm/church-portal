@@ -53,6 +53,11 @@ test('isWithinQuietHours correctly detects day vs overnight windows', () => {
   const quietDaytime = { enabled: true, start: '13:00', end: '15:00' };
   assert.equal(isWithinQuietHours(new Date(2026, 10, 9, 14, 0), quietDaytime), true);
   assert.equal(isWithinQuietHours(new Date(2026, 10, 9, 16, 0), quietDaytime), false);
+
+  // Default start '22:00' and end '07:00' when omitted
+  const quietDefaults = { enabled: true };
+  assert.equal(isWithinQuietHours(new Date(2026, 10, 9, 22, 30), quietDefaults), true);
+  assert.equal(isWithinQuietHours(new Date(2026, 10, 9, 21, 59), quietDefaults), false);
 });
 
 test('handlePushEvent always shows visible notification (iOS WebKit requirement)', async () => {
@@ -232,6 +237,67 @@ test('handlePushEvent treats plural type "reminders" as reminder for quiet-hours
     };
 
     await handlePushEvent(pushEvent, mockSelf);
+
+    assert.equal(shown.length, 1);
+    assert.equal(shown[0].options.silent, false);
+  } finally {
+    globalThis.indexedDB = prevIndexedDb;
+  }
+});
+
+test('handlePushEvent defaults remindersRespectQuietHours to false when omitted in quietHours', async () => {
+  const prevIndexedDb = globalThis.indexedDB;
+  globalThis.indexedDB = {
+    open: () => {
+      const req = { onupgradeneeded: null, onsuccess: null, onerror: null };
+      setTimeout(() => req.onsuccess?.({ target: {} }), 0);
+      req.result = {
+        transaction: () => ({
+          objectStore: () => ({
+            get: () => {
+              const gReq = {
+                onsuccess: null,
+                onerror: null,
+                result: { value: { enabled: true, start: '00:00', end: '23:59' } },
+              };
+              setTimeout(() => gReq.onsuccess?.(), 0);
+              return gReq;
+            },
+            put: () => {},
+            index: () => ({ count: () => ({ onsuccess: null }) }),
+          }),
+          oncomplete: null,
+          onerror: null,
+        }),
+      };
+      return req;
+    },
+  };
+
+  try {
+    const shown = [];
+    const mockSelf = {
+      registration: { showNotification: async (title, options) => shown.push({ title, options }) },
+      clients: { matchAll: async () => [] },
+    };
+
+    await handlePushEvent(
+      {
+        data: {
+          json: () => ({
+            data: {
+              nid: 'rem_default_false',
+              title: 'تذكير بالقداس',
+              body: 'يبدأ بعد ساعة',
+              link: '/mass-schedule',
+              lang: 'ar',
+              type: 'reminders',
+            },
+          }),
+        },
+      },
+      mockSelf,
+    );
 
     assert.equal(shown.length, 1);
     assert.equal(shown[0].options.silent, false);

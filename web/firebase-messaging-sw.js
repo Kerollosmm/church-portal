@@ -20,7 +20,7 @@ function isForbiddenWebType(type) {
 
 function isWithinQuietHours(nowDate, quiet) {
   if (!quiet || !quiet.enabled) return false;
-  const start = quiet.start || '23:00';
+  const start = quiet.start || '22:00';
   const end = quiet.end || '07:00';
 
   const [sh, sm] = start.split(':').map((x) => parseInt(x, 10));
@@ -33,7 +33,7 @@ function isWithinQuietHours(nowDate, quiet) {
   if (startMinutes <= endMinutes) {
     return curMinutes >= startMinutes && curMinutes < endMinutes;
   }
-  // Overnight quiet hours (e.g. 23:00 to 07:00)
+  // Overnight quiet hours (e.g. 22:00 to 07:00)
   return curMinutes >= startMinutes || curMinutes < endMinutes;
 }
 
@@ -159,7 +159,7 @@ async function handlePushEvent(event, selfRef = self) {
   const now = new Date();
   let isQuiet = isWithinQuietHours(now, quiet);
   const isReminder = rawType === 'reminder' || rawType === 'reminders' || rawType.startsWith('web_rem_') || Boolean(data.occurrence);
-  if (isQuiet && isReminder && quiet?.remindersRespectQuietHours === false) {
+  if (isQuiet && isReminder && quiet?.remindersRespectQuietHours !== true) {
     isQuiet = false;
   }
 

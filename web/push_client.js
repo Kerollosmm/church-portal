@@ -277,9 +277,9 @@ export async function setQuiet({ enabled, start, end, remindersRespectQuietHours
         key: 'quietHours',
         value: {
           enabled: Boolean(enabled),
-          start: start || '23:00',
+          start: start || '22:00',
           end: end || '07:00',
-          remindersRespectQuietHours: remindersRespectQuietHours !== false,
+          remindersRespectQuietHours: remindersRespectQuietHours === true,
         },
       });
       tx.oncomplete = () => resolve(true);
