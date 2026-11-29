@@ -119,6 +119,25 @@ class _FakeDocRef implements DocumentReference<Map<String, dynamic>> {
   _FakeDocRef(this.path, this.id);
 
   @override
+  Future<DocumentSnapshot<Map<String, dynamic>>> get([GetOptions? options]) async => _FakeDocSnap(id);
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+// ignore: subtype_of_sealed_class
+class _FakeDocSnap implements DocumentSnapshot<Map<String, dynamic>> {
+  @override
+  final String id;
+  _FakeDocSnap(this.id);
+
+  @override
+  bool get exists => true;
+
+  @override
+  Map<String, dynamic>? data() => const {};
+
+  @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 

@@ -49,11 +49,13 @@ const publicVisibleCollections = {
 Map<String, dynamic> withPresenceKeys(String collection, Map<String, dynamic> data) {
   final isSeason = collection == 'seasons';
   if (!isSeason && !publicVisibleCollections.contains(collection)) return data;
+  final needsDeleted = !data.containsKey('deletedAt');
+  final needsVisibility = isSeason ? !data.containsKey('active') : !data.containsKey('visible');
+  if (!needsDeleted && !needsVisibility) return data;
   return {
     ...data,
-    if (!data.containsKey('deletedAt')) 'deletedAt': null,
-    if (isSeason && !data.containsKey('active')) 'active': true,
-    if (!isSeason && !data.containsKey('visible')) 'visible': true,
+    if (needsDeleted) 'deletedAt': null,
+    if (needsVisibility) (isSeason ? 'active' : 'visible'): true,
   };
 }
 
@@ -418,7 +420,13 @@ class AdminRepository implements AdminBackend {
       await ref.set(_stamp(withPresenceKeys(collection, data)));
       return ref.id;
     }
-    await _merge(col.doc(id), data);
+    final ref = col.doc(id);
+    final withKeys = withPresenceKeys(collection, data);
+    if (!identical(withKeys, data) && !(await ref.get()).exists) {
+      await ref.set(_stamp(withKeys));
+      return id;
+    }
+    await _merge(ref, data);
     return id;
   }
 
@@ -434,8 +442,10 @@ class AdminRepository implements AdminBackend {
       final existing = current[path];
       if (existing == null && allowCreate && expectedUpdatedAt == null) {
         prevUpdatedAt = null;
-        expectedAfter = _expectedPostWriteDoc(null, data);
-        return {path: data};
+        final collection = path.split('/').firstWhere((s) => s.isNotEmpty, orElse: () => '');
+        final createData = withPresenceKeys(collection, data);
+        expectedAfter = _expectedPostWriteDoc(null, createData);
+        return {path: createData};
       }
       if (isStaleDoc(existing, expectedExists: true, expectedUpdatedAt: expectedUpdatedAt)) {
         throw StaleDocumentException(path);
@@ -667,6 +677,25 @@ class AdminRepository implements AdminBackend {
     List<(String, String)> deletes = const [],
   }) async {
     if (updates.isEmpty && deletes.isEmpty) return;
+    final withKeysByKey = <(String, String), Map<String, dynamic>>{};
+    final needsExistenceCheck = <(String, String)>[];
+    for (final e in updates.entries) {
+      final withKeys = withPresenceKeys(e.key.$1, e.value);
+      if (!identical(withKeys, e.value)) {
+        withKeysByKey[e.key] = withKeys;
+        needsExistenceCheck.add(e.key);
+      }
+    }
+    final existsByKey = <(String, String), bool>{};
+    if (needsExistenceCheck.isNotEmpty) {
+      final snaps = await Future.wait([
+        for (final key in needsExistenceCheck) db.collection(key.$1).doc(key.$2).get(),
+      ]);
+      for (var i = 0; i < needsExistenceCheck.length; i++) {
+        existsByKey[needsExistenceCheck[i]] = snaps[i].exists;
+      }
+    }
+
     var batch = db.batch();
     var count = 0;
     Future<void> flush() async {
@@ -677,7 +706,8 @@ class AdminRepository implements AdminBackend {
     }
 
     for (final e in updates.entries) {
-      final stamped = _stamp(e.value);
+      final payload = existsByKey[e.key] == false ? withKeysByKey[e.key]! : e.value;
+      final stamped = _stamp(payload);
       batch.set(
         db.collection(e.key.$1).doc(e.key.$2),
         stamped,

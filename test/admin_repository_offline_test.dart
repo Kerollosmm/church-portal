@@ -94,6 +94,12 @@ class _AllowingDocRef implements DocumentReference<Map<String, dynamic>> {
   _AllowingDocRef(this.db, this.path, {String? id}) : id = id ?? path.split('/').last;
 
   @override
+  Future<DocumentSnapshot<Map<String, dynamic>>> get([GetOptions? options]) async {
+    db.touches++;
+    return _EmptySnap<Map<String, dynamic>>();
+  }
+
+  @override
   Future<void> set(Map<String, dynamic> data, [SetOptions? options]) async {
     db.touches++;
   }
