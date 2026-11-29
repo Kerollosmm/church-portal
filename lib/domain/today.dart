@@ -637,7 +637,11 @@ LiturgyOccurrence? programmeServiceAt(DateTime now, Iterable<Liturgy> liturgies,
   final candidates = [
     for (final offset in const [-1, 0])
       for (final o in occurrencesForDay(
-          liturgies: liturgies, seasons: seasons, day: CairoTime.at(c.year, c.month, c.day + offset), dayOffset: offset))
+          liturgies: liturgies,
+          seasons: seasons,
+          day: CairoTime.at(c.year, c.month, c.day + offset),
+          dayOffset: offset,
+          now: now))
         if (o.liturgy.seasonKey != null &&
             o.end.isAfter(now) &&
             hasProgramme(o.liturgy) &&

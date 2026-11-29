@@ -112,6 +112,20 @@ bool isSeasonAnnounced(Season s, DateTime now) {
 List<Season> activeSeasonsAt(Iterable<Season> seasons, DateTime instant) =>
     seasons.where((s) => isSeasonActiveAt(s, instant)).toList();
 
+/// Active seasons that should be visible to visitors at [now] (#142).
+List<Season> announcedSeasonsAt(Iterable<Season> seasons, DateTime now) =>
+    [for (final s in seasons) if (isSeasonAnnounced(s, now)) s];
+
+Iterable<Season> _visibleSeasons(
+  Iterable<Season> seasons, {
+  DateTime? now,
+  bool includeUnannounced = false,
+}) {
+  if (includeUnannounced) return seasons;
+  if (now != null) return announcedSeasonsAt(seasons, now);
+  return [for (final s in seasons) if (s.active && s.announceUpcoming && s.announceFrom == null) s];
+}
+
 /// [s] with [Season.active] forced on, so a not-yet-enabled season can be
 /// previewed on a date inside its window. The window itself is unchanged.
 Season seasonForcedActive(Season s) => Season(
@@ -169,9 +183,19 @@ List<Liturgy> effectiveLiturgiesForDay({
   required Iterable<Season> seasons,
   required tz.TZDateTime day,
   Set<String>? types,
+  DateTime? now,
+  bool includeUnannounced = false,
 }) =>
     [
-      for (final o in occurrencesForDay(liturgies: liturgies, seasons: seasons, day: day, dayOffset: 0, types: types))
+      for (final o in occurrencesForDay(
+        liturgies: liturgies,
+        seasons: seasons,
+        day: day,
+        dayOffset: 0,
+        types: types,
+        now: now,
+        includeUnannounced: includeUnannounced,
+      ))
         o.liturgy,
     ];
 
@@ -224,9 +248,13 @@ List<LiturgyOccurrence> occurrencesForDay({
   required tz.TZDateTime day,
   required int dayOffset,
   Set<String>? types,
+  DateTime? now,
+  bool includeUnannounced = false,
 }) {
   final dayStart = CairoTime.startOfDay(day);
-  final active = seasons.where((s) => isSeasonActiveOnDay(s, dayStart)).toList();
+  final active = _visibleSeasons(seasons, now: now, includeUnannounced: includeUnannounced)
+      .where((s) => isSeasonActiveOnDay(s, dayStart))
+      .toList();
   bool typeOk(Liturgy l) => types == null || types.contains(l.type);
   bool overlaps(LiturgyOccurrence a, LiturgyOccurrence b) => a.start.isBefore(b.end) && b.start.isBefore(a.end);
   // A sample never takes the place of a real service (ADR-050).
@@ -334,10 +362,19 @@ List<Liturgy> regularSupersededOn({
   required Iterable<Liturgy> liturgies,
   required Iterable<Season> seasons,
   required tz.TZDateTime day,
+  DateTime? now,
+  bool includeUnannounced = false,
 }) {
   final dayStart = CairoTime.startOfDay(day);
   final kept = {
-    for (final o in occurrencesForDay(liturgies: liturgies, seasons: seasons, day: dayStart, dayOffset: 0))
+    for (final o in occurrencesForDay(
+      liturgies: liturgies,
+      seasons: seasons,
+      day: dayStart,
+      dayOffset: 0,
+      now: now,
+      includeUnannounced: includeUnannounced,
+    ))
       o.liturgy.id,
   };
   return [
@@ -494,9 +531,11 @@ NextMassResult computeNextMass({
   required DateTime now,
   Set<String> types = const {'mass'},
   int lookAheadDays = 7,
+  bool includeUnannounced = false,
 }) {
   final cairoNow = CairoTime.fromInstant(now);
   final today = CairoTime.startOfDay(cairoNow);
+  final visibleSeasons = _visibleSeasons(seasons, now: now, includeUnannounced: includeUnannounced).toList();
   final running = <LiturgyOccurrence>[];
   LiturgyOccurrence? next;
   // Every service of an ACTIVE season counts whatever its type, additive
@@ -507,11 +546,18 @@ NextMassResult computeNextMass({
   bool counts(LiturgyOccurrence o) =>
       types.contains(o.liturgy.type) ||
       (o.liturgy.seasonKey != null &&
-          seasons.any((s) => s.key == o.liturgy.seasonKey && isSeasonActiveAt(s, o.start)));
+          visibleSeasons.any((s) => s.key == o.liturgy.seasonKey && isSeasonActiveAt(s, o.start)));
   // Every type is read (the suppression of regular services is the same),
   // then filtered by [counts].
   List<LiturgyOccurrence> day(tz.TZDateTime d, int offset) => [
-        for (final o in occurrencesForDay(liturgies: liturgies, seasons: seasons, day: d, dayOffset: offset))
+        for (final o in occurrencesForDay(
+          liturgies: liturgies,
+          seasons: visibleSeasons,
+          day: d,
+          dayOffset: offset,
+          now: now,
+          includeUnannounced: includeUnannounced,
+        ))
           if (counts(o)) o,
       ];
 
@@ -540,7 +586,7 @@ NextMassResult computeNextMass({
     happeningNow: running.isEmpty ? null : running.first,
     runningNow: List.unmodifiable(running),
     next: next,
-    activeSeasons: activeSeasonsAt(seasons, cairoNow),
+    activeSeasons: activeSeasonsAt(visibleSeasons, cairoNow),
   );
 }
 
@@ -813,11 +859,12 @@ class SeasonListException {
 /// never contradicts the day views. Empty for a dated or real service, an
 /// open-ended season, or a sample no other season's real service can hide.
 List<SeasonListException> seasonListExceptions(Liturgy l, Season s, Iterable<Liturgy> all,
-    {Iterable<Season> seasons = const [], DateTime? from}) {
+    {Iterable<Season> seasons = const [], DateTime? from, bool includeUnannounced = false}) {
   if (l.seasonKey != s.key || l.date != null || !l.sample) return const [];
   final start = s.startsAt, end = s.endsAt, wd = l.weekday;
   if (start == null || end == null || wd == null || l.startMinutes == null) return const [];
-  if (!_crossSeasonCheck(l, s, all, seasons)) return const [];
+  final visibleSeasons = _visibleSeasons(seasons, now: from, includeUnannounced: includeUnannounced).toList();
+  if (!_crossSeasonCheck(l, s, all, visibleSeasons)) return const [];
   final first = CairoTime.calendarDate(start), last = CairoTime.calendarDate(end);
   final lastDay = CairoTime.at(last.year, last.month, last.day);
   final fromDay = from == null ? null : CairoTime.startOfDay(CairoTime.fromInstant(from));
@@ -830,7 +877,7 @@ List<SeasonListException> seasonListExceptions(Liturgy l, Season s, Iterable<Lit
     if (day.weekday == wd) {
       final o = _occurrence(l, day, 0);
       if (o != null && isSeasonActiveAt(s, o.start) && !undatedSuppressedOn(s, l, all, day)) {
-        final by = _otherSeasonServiceHiding(l, s, all, seasons, day);
+        final by = _otherSeasonServiceHiding(l, s, all, visibleSeasons, day);
         if (by != null) out.add(SeasonListException(DateTime(day.year, day.month, day.day), by));
       }
     }
@@ -862,7 +909,9 @@ bool seasonEndedBeforeToday(Season s, DateTime now) {
 /// ([seasonEndedBeforeToday], ADR-054); it still counts in [context].
 Map<Season, List<Liturgy>> seasonalSchedule(Iterable<Season> seasons, Iterable<Liturgy> all,
     {Iterable<Season>? context, DateTime? now}) {
-  final ctx = (context ?? seasons).where((s) => s.active).toList();
+  final ctx = (context ?? seasons)
+      .where((s) => s.active && (now == null || isSeasonAnnounced(s, now) || seasonEndedBeforeToday(s, now)))
+      .toList();
   final sorted = seasons
       .where((s) => s.active && (now == null || (!seasonEndedBeforeToday(s, now) && isSeasonAnnounced(s, now))))
       .toList()
@@ -997,6 +1046,8 @@ List<LiturgyOccurrence> occurrencesAround({
   required Iterable<Season> seasons,
   required tz.TZDateTime day,
   required int dayOffset,
+  DateTime? now,
+  bool includeUnannounced = false,
 }) {
   final d = CairoTime.fromInstant(day);
   return [
@@ -1005,7 +1056,9 @@ List<LiturgyOccurrence> occurrencesAround({
           liturgies: liturgies,
           seasons: seasons,
           day: CairoTime.at(d.year, d.month, d.day + k),
-          dayOffset: dayOffset + k),
+          dayOffset: dayOffset + k,
+          now: now,
+          includeUnannounced: includeUnannounced),
   ];
 }
 

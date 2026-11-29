@@ -269,7 +269,7 @@ String buildAssistantInstruction({
           'For today and tomorrow, "Services today and tomorrow" below is exactly what the website shows.',
         );
       final today = CairoTime.startOfDay(cairoNow);
-      final offToday = regularSupersededOn(liturgies: liturgies, seasons: seasons, day: today).toSet();
+      final offToday = regularSupersededOn(liturgies: liturgies, seasons: seasons, day: today, now: now).toSet();
       for (final e in ordered) {
         final s = e.key;
         // The label says what the schedule really does today (ADR-050,
@@ -280,7 +280,7 @@ String buildAssistantInstruction({
         // make the label claim regular masses are off (CodeRabbit on PR #45).
         final hidesToday = !s.replacesRegular &&
             isSeasonActiveOnDay(s, today) &&
-            regularSupersededOn(liturgies: liturgies, seasons: [s], day: today)
+            regularSupersededOn(liturgies: liturgies, seasons: [s], day: today, now: now)
                 .any(offToday.contains);
         final label = s.replacesRegular
             ? (s.startsAt != null && s.endsAt != null
@@ -318,7 +318,7 @@ String buildAssistantInstruction({
         }
       }
     }
-    _todayAndTomorrow(b, f, liturgies, seasons, cairoNow);
+    _todayAndTomorrow(b, f, liturgies, announcedSeasonsAt(seasons, now), cairoNow);
   }
 
   if (f.enabled(Sections.meetings)) {
@@ -809,15 +809,15 @@ void _todayAndTomorrow(
     ..writeln('## Services today and tomorrow (exactly as the website shows them)');
   for (final k in const [0, 1]) {
     final d = CairoTime.at(today.year, today.month, today.day + k);
-    final occ = occurrencesForDay(liturgies: liturgies, seasons: seasons, day: d, dayOffset: k);
+    final occ = occurrencesForDay(liturgies: liturgies, seasons: seasons, day: d, dayOffset: k, now: cairoNow);
     // A service of the evening before that runs past midnight (the home card
     // shows it; CodeRabbit on PR #45): today only while it is still on
     // (Sentry on PR #45), tomorrow as tonight's service ending after midnight.
     final prev = CairoTime.at(d.year, d.month, d.day - 1);
-    final ongoing = occurrencesForDay(liturgies: liturgies, seasons: seasons, day: prev, dayOffset: k - 1)
+    final ongoing = occurrencesForDay(liturgies: liturgies, seasons: seasons, day: prev, dayOffset: k - 1, now: cairoNow)
         .where((o) => o.end.isAfter(d) && (k > 0 || o.end.isAfter(cairoNow)))
         .toList();
-    final off = regularSupersededOn(liturgies: liturgies, seasons: seasons, day: d);
+    final off = regularSupersededOn(liturgies: liturgies, seasons: seasons, day: d, now: cairoNow);
     final name = '${k == 0 ? 'Today' : 'Tomorrow'} ${_ymd(d)} (${weekdayNamesEn[d.weekday]})';
     if (occ.isEmpty && ongoing.isEmpty) {
       b.writeln('- $name: no services listed.');

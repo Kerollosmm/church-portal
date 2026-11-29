@@ -93,6 +93,7 @@ List<LiturgyOccurrence> computeLiturgyOccurrences(
       seasons: seasons,
       day: CairoTime.at(cNow.year, cNow.month, cNow.day + d),
       dayOffset: d,
+      now: cNow,
     ));
   }
   return list;
@@ -305,6 +306,8 @@ Map<String, dynamic> _seasonToMap(Season s) => {
       'active': s.active,
       'replacesRegular': s.replacesRegular,
       'replaceDates': s.replaceDates,
+      'announceUpcoming': s.announceUpcoming,
+      'announceFrom': s.announceFrom?.toIso8601String(),
     };
 
 /// Saves a snapshot of inputs into SharedPreferences.
