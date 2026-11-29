@@ -492,9 +492,11 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
                       }
                     }
 
+                    final nowCairo = CairoTime.now();
                     final emptyCatIds = <String>{
                       for (final c in visible)
-                        if (!isCategoryNonEmpty(CustomCategory.fromMap(c.id, c.data), domainEntries, domainPages))
+                        if (!isCategoryNonEmpty(
+                            CustomCategory.fromMap(c.id, c.data), domainEntries, domainPages, now: nowCairo))
                           c.id,
                     };
                     final shownCats = hasFilter
@@ -1305,6 +1307,8 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
 
   Widget _sectionPageRow(BuildContext context, CollectionDef pagesDef, AdminDoc p) {
     final hidden = _effectiveHidden(p, targetDef: pagesDef);
+    final expired = _isExpired(pagesDef, p.data);
+    final scheduled = !expired && _isScheduled(pagesDef, p.data);
     final sub = _subtitle(context, p, pagesDef);
     return _splitActionRow(
       tileKey: Key('sectionPageRow-${p.id}'),
@@ -1321,6 +1325,8 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
           _Tag(context.tr('pageTag'), context.pal.primary),
           _Tag(context.tr(hidden ? 'hidden' : 'visibleTag'),
               hidden ? context.pal.muted : context.pal.success),
+          if (scheduled) _Tag(context.tr('scheduledTag'), context.pal.goldText),
+          if (expired) _Tag(context.tr('expiredTag'), context.pal.muted),
         ],
       ),
       subtitle: sub.isEmpty ? null : Text(sub),
@@ -1359,6 +1365,8 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
 
   Widget _entryRow(BuildContext context, CollectionDef entriesDef, AdminDoc e) {
     final hidden = _effectiveHidden(e, targetDef: entriesDef);
+    final expired = _isExpired(entriesDef, e.data);
+    final scheduled = !expired && _isScheduled(entriesDef, e.data);
     final unconfirmed = e.data['sample'] == true;
     final sub = _subtitle(context, e, entriesDef);
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -1376,6 +1384,8 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
                 style: TextStyle(fontWeight: FontWeight.w600, color: hidden ? context.pal.muted : context.pal.ink)),
             _Tag(context.tr(hidden ? 'hidden' : 'visibleTag'),
                 hidden ? context.pal.muted : context.pal.success),
+            if (scheduled) _Tag(context.tr('scheduledTag'), context.pal.goldText),
+            if (expired) _Tag(context.tr('expiredTag'), context.pal.muted),
             if (unconfirmed) _Tag(context.tr('sampleTag'), context.pal.goldText),
           ],
         ),
@@ -1416,6 +1426,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     final unconfirmed = d.data['sample'] == true;
     final stopped = d.data.containsKey('active') && d.data['active'] == false;
     final expired = _isExpired(def, d.data);
+    final scheduled = !expired && _isScheduled(def, d.data);
     final draftUpcoming = def.name == 'seasons' && _isDraftUpcomingSeason(d.id, d.data);
     final isDepartedPriest = def.name == 'priests' && priestStatus(d.data) == 'departed';
     final sub = _subtitle(context, d);
@@ -1486,6 +1497,8 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
                 _Tag(context.tr('stoppedTag'), context.pal.alert),
               if (draftUpcoming)
                 _Tag(context.tr('draftUpcomingTag'), context.pal.goldText),
+              if (scheduled)
+                _Tag(context.tr('scheduledTag'), context.pal.goldText),
               if (expired)
                 _Tag(context.tr('expiredTag'), context.pal.muted),
               if (unconfirmed)
@@ -2601,6 +2614,9 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
 
   bool _isExpired(CollectionDef def, Map<String, dynamic> data) =>
       isExpiredAdminDoc(def.name, data, CairoTime.now());
+
+  bool _isScheduled(CollectionDef def, Map<String, dynamic> data) =>
+      isScheduledAdminDoc(def.name, data, CairoTime.now());
 
   bool _isDraftUpcomingSeason(String id, Map<String, dynamic> data) {
     final s = Season.fromMap(id, data);
