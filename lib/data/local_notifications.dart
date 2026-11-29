@@ -27,6 +27,7 @@ class NotificationChannels {
   static const feasts = 'feasts';
   static const reminders = 'reminders';
   static const announcements = 'announcements';
+  static const announcementsSilent = 'church_announcements_silent';
   static const seasons = 'seasons';
 }
 

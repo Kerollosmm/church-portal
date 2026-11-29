@@ -625,8 +625,14 @@ class WebPushRepository {
     required bool enabled,
     required String start,
     required String end,
+    bool remindersRespectQuietHours = false,
   }) =>
-      pushEnv.syncQuietHours(enabled: enabled, start: start, end: end);
+      pushEnv.syncQuietHours(
+        enabled: enabled,
+        start: start,
+        end: end,
+        remindersRespectQuietHours: remindersRespectQuietHours,
+      );
 
   /// Cancels any active debounce or retry timers owned by this repository.
   void dispose() {

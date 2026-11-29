@@ -9,6 +9,8 @@ import 'package:flutter/widgets.dart' show WidgetsFlutterBinding;
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../core/push_env.dart' show pushStorageKey;
+import '../domain/cairo_time.dart';
 import '../domain/notify_plan.dart';
 import '../domain/push.dart';
 import '../firebase_options.dart';
@@ -42,6 +44,21 @@ class PushMessaging {
   static void Function(String route)? _onSelectRoute;
   static bool _initializedInMainIsolate = false;
 
+  /// Loads stored [PushPrefs] from [SharedPreferences] (`church_portal_push`).
+  static PushPrefs loadStoredPushPrefs(SharedPreferences sp) {
+    final raw = sp.getString(pushStorageKey);
+    if (raw == null || raw.isEmpty) {
+      return PushPrefs(updatedAt: DateTime.fromMillisecondsSinceEpoch(0, isUtc: true));
+    }
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is Map) {
+        return PushPrefs.fromJson(Map<String, dynamic>.from(decoded));
+      }
+    } catch (_) {}
+    return PushPrefs(updatedAt: DateTime.fromMillisecondsSinceEpoch(0, isUtc: true));
+  }
+
   /// Handles incoming remote FCM message (both foreground and background isolates).
   /// Returns `true` if notification was accepted and presented, `false` if dropped by guard/dedup.
   static Future<bool> handleIncomingMessage(
@@ -49,6 +66,7 @@ class PushMessaging {
     FlutterLocalNotificationsPlugin? plugin,
     SharedPreferences? prefs,
     void Function(String route)? onSelectRoute,
+    DateTime? now,
   }) async {
     // 1. Client Guard: Only remote-owned types ('announcements' and 'seasons') are processed.
     // Local types ('verse_daily', 'katameros_daily', 'feasts', 'reminders') are strictly local on native apps.
@@ -57,10 +75,11 @@ class PushMessaging {
       return false;
     }
 
+    final sp = prefs ?? await SharedPreferences.getInstance();
+
     // 2. Seen NID Ring-Buffer Deduplication (up to 100 entries).
     final nid = message.data['nid']?.toString().trim();
     if (nid != null && nid.isNotEmpty) {
-      final sp = prefs ?? await SharedPreferences.getInstance();
       final seenList = sp.getStringList(seenNidsKey) ?? <String>[];
       if (seenList.contains(nid)) {
         return false;
@@ -85,10 +104,17 @@ class PushMessaging {
       notifId = notificationIdFor('push:${message.messageId ?? DateTime.now().millisecondsSinceEpoch}');
     }
 
-    // 4. Resolve notification channel.
-    final channelId = type == 'seasons'
-        ? NotificationChannels.seasons
-        : NotificationChannels.announcements;
+    // 4. Evaluate quiet hours and resolve notification channel.
+    CairoTime.ensureInitialized();
+    final pushPrefs = loadStoredPushPrefs(sp);
+    final isSilent = shouldSilencePush(
+      now: now ?? CairoTime.now(),
+      prefs: pushPrefs,
+      isPersonalReminder: false,
+    );
+    final channelId = isSilent
+        ? NotificationChannels.announcementsSilent
+        : (type == 'seasons' ? NotificationChannels.seasons : NotificationChannels.announcements);
 
     // 5. Extract and validate content.
     final title = (message.data['title']?.toString() ?? message.notification?.title ?? '').trim();
@@ -102,46 +128,59 @@ class PushMessaging {
 
     // 6. Present notification via FlutterLocalNotificationsPlugin.
     final fln = plugin ?? FlutterLocalNotificationsPlugin();
-    final channel = channelId == NotificationChannels.seasons
-        ? const AndroidNotificationChannel(
-            NotificationChannels.seasons,
-            'مواسم وأعياد خاصة',
-            description: 'Seasons & special occasions',
-            importance: Importance.defaultImportance,
-          )
-        : const AndroidNotificationChannel(
-            NotificationChannels.announcements,
-            'تنويهات وأخبار',
-            description: 'Announcements & news',
-            importance: Importance.high,
-          );
+    final channel = switch (channelId) {
+      NotificationChannels.announcementsSilent => const AndroidNotificationChannel(
+          NotificationChannels.announcementsSilent,
+          'تنويهات صامتة',
+          description: 'Silent announcements during quiet hours',
+          importance: Importance.low,
+          playSound: false,
+          enableVibration: false,
+        ),
+      NotificationChannels.seasons => const AndroidNotificationChannel(
+          NotificationChannels.seasons,
+          'مواسم وأعياد خاصة',
+          description: 'Seasons & special occasions',
+          importance: Importance.defaultImportance,
+        ),
+      _ => const AndroidNotificationChannel(
+          NotificationChannels.announcements,
+          'تنويهات وأخبار',
+          description: 'Announcements & news',
+          importance: Importance.high,
+        ),
+    };
 
     final effectiveSelect = onSelectRoute ?? _onSelectRoute;
-    if (plugin == null && !_initializedInMainIsolate) {
-      const androidInit = AndroidInitializationSettings(notificationSmallIcon);
-      const darwinInit = DarwinInitializationSettings(
-        requestAlertPermission: false,
-        requestBadgePermission: false,
-        requestSoundPermission: false,
-      );
-      const linuxInit = LinuxInitializationSettings(defaultActionName: 'Open');
-      try {
-        await fln.initialize(
-          settings: const InitializationSettings(
-            android: androidInit,
-            iOS: darwinInit,
-            macOS: darwinInit,
-            linux: linuxInit,
-          ),
-          onDidReceiveNotificationResponse: effectiveSelect == null
-              ? null
-              : (NotificationResponse response) {
-                  final raw = response.payload?.trim() ?? '';
-                  if (raw.isEmpty) return;
-                  final route = notificationRouteFromPayload(raw);
-                  if (route.isNotEmpty) effectiveSelect(route);
-                },
+    if (plugin == null) {
+      if (!_initializedInMainIsolate) {
+        const androidInit = AndroidInitializationSettings(notificationSmallIcon);
+        const darwinInit = DarwinInitializationSettings(
+          requestAlertPermission: false,
+          requestBadgePermission: false,
+          requestSoundPermission: false,
         );
+        const linuxInit = LinuxInitializationSettings(defaultActionName: 'Open');
+        try {
+          await fln.initialize(
+            settings: const InitializationSettings(
+              android: androidInit,
+              iOS: darwinInit,
+              macOS: darwinInit,
+              linux: linuxInit,
+            ),
+            onDidReceiveNotificationResponse: effectiveSelect == null
+                ? null
+                : (NotificationResponse response) {
+                    final raw = response.payload?.trim() ?? '';
+                    if (raw.isEmpty) return;
+                    final route = notificationRouteFromPayload(raw);
+                    if (route.isNotEmpty) effectiveSelect(route);
+                  },
+          );
+        } catch (_) {}
+      }
+      try {
         final androidPlugin =
             fln.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
         await androidPlugin?.createNotificationChannel(channel);
@@ -153,16 +192,21 @@ class PushMessaging {
       channel.name,
       channelDescription: channel.description,
       importance: channel.importance,
-      priority: channel.importance == Importance.high ? Priority.high : Priority.defaultPriority,
+      priority: isSilent
+          ? Priority.low
+          : (channel.importance == Importance.high ? Priority.high : Priority.defaultPriority),
       color: notificationColor,
       icon: notificationSmallIcon,
+      playSound: !isSilent,
+      enableVibration: !isSilent,
+      silent: isSilent,
     );
-    const darwinDetails = DarwinNotificationDetails(
+    final darwinDetails = DarwinNotificationDetails(
       presentAlert: true,
       presentBanner: true,
       presentList: true,
       presentBadge: false,
-      presentSound: true,
+      presentSound: !isSilent,
     );
     const linuxDetails = LinuxNotificationDetails();
 
