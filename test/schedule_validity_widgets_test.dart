@@ -18,8 +18,10 @@ import 'package:church_portal/ui/admin/schedule_date_preview.dart';
 import 'package:church_portal/ui/pages/education_page.dart';
 import 'package:church_portal/ui/pages/item_detail_page.dart';
 import 'package:church_portal/ui/pages/mass_schedule_page.dart';
-import 'package:church_portal/ui/widgets/cards.dart' show LiturgyCard;
+import 'package:church_portal/ui/widgets/cards.dart' show AddToCalendarButton, LiturgyCard;
+import 'package:church_portal/ui/widgets/ics_download.dart';
 import 'package:church_portal/ui/widgets/remind_me.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -110,9 +112,10 @@ Widget _wrap(Widget child, {Locale locale = const Locale('ar')}) => MaterialApp(
 void main() {
   late SeedData seed;
 
-  setUpAll(() {
+  setUpAll(() async {
     CairoTime.ensureInitialized();
     registerAdminStrings();
+    await RemindMeButton.preloadSheetForTest();
     final raw = jsonDecode(File('assets/seed/seed.json').readAsStringSync()) as Map<String, dynamic>;
     seed = SeedData(raw);
   });
@@ -453,6 +456,60 @@ void main() {
       expect(seasonalKey.currentState!.collect()['validFrom'], isNull);
     });
 
+    testWidgets('DocEditor with popOnSave:false preserves date listener after discard/reset to initial',
+        (tester) async {
+      final editorKey = GlobalKey<DocEditorState>();
+      await tester.pumpWidget(_wrap(
+        DocEditor(
+          key: editorKey,
+          title: 'Edit liturgy',
+          fields: litDef.fields,
+          def: litDef,
+          popOnSave: false,
+          data: {
+            'type': 'mass',
+            'nameAr': 'قداس منتظم',
+            'weekday': 5,
+            'start': '07:00',
+            'validFrom': DateTime.utc(2026, 11, 14, 22, 0),
+            'validUntil': DateTime.utc(2026, 11, 29, 22, 0),
+          },
+          onSave: (_) async {},
+        ),
+        locale: const Locale('ar'),
+      ));
+      await tester.pumpAndSettle();
+
+      // Edit a field so UnsavedBar appears, then discard/reset to initial.
+      await tester.enterText(find.byKey(const ValueKey('field-nameAr')), 'قداس معدل');
+      await tester.pump();
+      expect(find.byKey(const ValueKey('unsaved-bar')), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('unsaved-bar-cancel')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('discard-confirm')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('unsaved-bar')), findsNothing);
+      expect(editorKey.currentState!.collect()['validFrom'], isNotNull);
+      expect(editorKey.currentState!.collect()['validUntil'], isNotNull);
+
+      // Typing a one-off date after reset must still hide & clear validity fields.
+      await tester.enterText(find.byKey(const ValueKey('field-date')), '2026-12-25');
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('field-validFrom')), findsNothing);
+      expect(find.byKey(const ValueKey('field-validUntil')), findsNothing);
+      expect(editorKey.currentState!.collect()['validFrom'], isNull);
+      expect(editorKey.currentState!.collect()['validUntil'], isNull);
+
+      // Clearing the date must not bring back stale validity values.
+      await tester.enterText(find.byKey(const ValueKey('field-date')), '');
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('field-validFrom')), findsOneWidget);
+      expect(find.byKey(const ValueKey('field-validUntil')), findsOneWidget);
+      expect(editorKey.currentState!.collect()['validFrom'], isNull);
+      expect(editorKey.currentState!.collect()['validUntil'], isNull);
+    });
+
     testWidgets('CollectionListScreen shows Expired pill on past validUntil liturgies and meetings', (tester) async {
       final past = DateTime.utc(2020, 1, 1, 0, 0);
       final backend = _FakeBackend({
@@ -471,6 +528,208 @@ void main() {
       await tester.pumpWidget(_wrap(CollectionListScreen(repo: backend, def: mtgDef), locale: const Locale('en')));
       await tester.pumpAndSettle();
       expect(find.text('Expired'), findsOneWidget);
+    });
+  });
+
+  group('Bounded calendar exports for validUntil (#163)', () {
+    test('Liturgy.calendarRecurUntil returns validUntil only for regular weekly liturgies', () {
+      final until = DateTime.utc(2026, 11, 26, 22, 0);
+      final regular =
+          Liturgy(id: 'reg', type: 'mass', nameAr: 'ق', nameEn: 'M', weekday: 5, start: '07:00', end: '09:00', validUntil: until);
+      final seasonal = Liturgy(
+          id: 'sea',
+          type: 'mass',
+          nameAr: 'م',
+          nameEn: 'S',
+          weekday: 5,
+          seasonKey: 'nativity',
+          start: '07:00',
+          end: '09:00',
+          validUntil: until);
+      final dated = Liturgy(
+          id: 'dat',
+          type: 'mass',
+          nameAr: 'خ',
+          nameEn: 'D',
+          date: DateTime(2026, 12, 25),
+          start: '07:00',
+          end: '09:00',
+          validUntil: until);
+      expect(regular.calendarRecurUntil, until);
+      expect(seasonal.calendarRecurUntil, isNull);
+      expect(dated.calendarRecurUntil, isNull);
+    });
+
+    testWidgets('LiturgyCard regular liturgy passes UNTIL; seasonal liturgy omits UNTIL', (tester) async {
+      final downloaded = <({String content, String filename})>[];
+      debugOnIcsDownload = (content, filename) => downloaded.add((content: content, filename: filename));
+      addTearDown(() => debugOnIcsDownload = null);
+
+      final launched = <String>[];
+      const channel = MethodChannel('plugins.flutter.io/url_launcher');
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (call) async {
+        final args = call.arguments;
+        if (args is Map && args['url'] is String) launched.add(args['url'] as String);
+        return true;
+      });
+      addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, null));
+      addTearDown(() => debugCalendarIsWeb = null);
+
+      final until = DateTime.utc(2026, 11, 26, 22, 0); // 2026-11-27 Cairo -> 20261127T215959Z
+      final now = _cairo(2026, 11, 18, 12, 0);
+      final regularLit = Liturgy(
+        id: 'reg-cal',
+        type: 'mass',
+        nameAr: 'قداس منتظم',
+        nameEn: 'Regular Mass',
+        weekday: 5,
+        start: '07:00',
+        end: '09:00',
+        validUntil: until,
+      );
+      final seasonalLit = Liturgy(
+        id: 'sea-cal',
+        type: 'mass',
+        nameAr: 'قداس موسمي',
+        nameEn: 'Seasonal Mass',
+        weekday: 5,
+        seasonKey: 'nativity',
+        start: '07:00',
+        end: '09:00',
+        validUntil: until, // even if populated, seasonal must stay unbounded
+      );
+
+      await tester.pumpWidget(ProviderScope(
+        overrides: [
+          repositoryProvider.overrideWithValue(_PublicRepo(seed, lits: [regularLit, seasonalLit])),
+          nowProvider.overrideWith((ref) => Stream.value(now)),
+        ],
+        child: _wrap(
+          SingleChildScrollView(
+            child: Column(children: [
+              LiturgyCard(liturgy: regularLit),
+              LiturgyCard(liturgy: seasonalLit),
+            ]),
+          ),
+          locale: const Locale('en'),
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      final regBtn = find.byKey(const ValueKey('liturgyCalendar-reg-cal'));
+      final seaBtn = find.byKey(const ValueKey('liturgyCalendar-sea-cal'));
+      expect(regBtn, findsOneWidget);
+      expect(seaBtn, findsOneWidget);
+
+      // Web .ics exports
+      debugCalendarIsWeb = true;
+      await tester.ensureVisible(regBtn);
+      await tester.tap(regBtn);
+      await tester.pumpAndSettle();
+      expect(downloaded.last.content, contains('RRULE:FREQ=WEEKLY;BYDAY=FR;UNTIL=20261127T215959Z\r\n'));
+
+      await tester.ensureVisible(seaBtn);
+      await tester.tap(seaBtn);
+      await tester.pumpAndSettle();
+      expect(downloaded.last.content, contains('RRULE:FREQ=WEEKLY;BYDAY=FR\r\n'));
+      expect(downloaded.last.content, isNot(contains('UNTIL=')));
+
+      // Native Google Calendar exports
+      debugCalendarIsWeb = false;
+      await tester.ensureVisible(regBtn);
+      await tester.tap(regBtn);
+      await tester.pumpAndSettle();
+      expect(Uri.parse(launched.last).queryParameters['recur'], 'RRULE:FREQ=WEEKLY;BYDAY=FR;UNTIL=20261127T215959Z');
+
+      await tester.ensureVisible(seaBtn);
+      await tester.tap(seaBtn);
+      await tester.pumpAndSettle();
+      expect(Uri.parse(launched.last).queryParameters['recur'], 'RRULE:FREQ=WEEKLY;BYDAY=FR');
+
+      // RemindMeButton carries recurUntil only for regular liturgy
+      final remindBtns = tester.widgetList<RemindMeButton>(find.byType(RemindMeButton)).toList();
+      expect(remindBtns[0].recurUntil, until);
+      expect(remindBtns[1].recurUntil, isNull);
+    });
+
+    testWidgets('ItemDetailPage meeting with validUntil exports bounded RRULE UNTIL on web and native', (tester) async {
+      final downloaded = <({String content, String filename})>[];
+      debugOnIcsDownload = (content, filename) => downloaded.add((content: content, filename: filename));
+      addTearDown(() => debugOnIcsDownload = null);
+
+      final launched = <String>[];
+      const channel = MethodChannel('plugins.flutter.io/url_launcher');
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (call) async {
+        final args = call.arguments;
+        if (args is Map && args['url'] is String) launched.add(args['url'] as String);
+        return true;
+      });
+      addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, null));
+      addTearDown(() => debugCalendarIsWeb = null);
+
+      final until = DateTime.utc(2026, 11, 21, 22, 0); // 2026-11-22 Cairo -> 20261122T215959Z
+      final mtg = Meeting(
+        id: 'mtg-bounded',
+        stage: 'youth',
+        nameAr: 'اجتماع محدود',
+        nameEn: 'Bounded Meeting',
+        weekday: 5,
+        start: '19:00',
+        end: '21:00',
+        validUntil: until,
+        details: const ItemDetails(detailsEnabled: true),
+      );
+      final now = _cairo(2026, 11, 18, 12, 0);
+
+      await tester.pumpWidget(ProviderScope(
+        overrides: [
+          repositoryProvider.overrideWithValue(_PublicRepo(seed, meetingsList: [mtg])),
+          nowProvider.overrideWith((ref) => Stream.value(now)),
+        ],
+        child: _wrap(const ItemDetailPage(kind: DetailKind.meeting, id: 'mtg-bounded'), locale: const Locale('en')),
+      ));
+      await tester.pumpAndSettle();
+
+      final calBtn = find.byKey(const Key('detailAddToCalendar'));
+      debugCalendarIsWeb = true;
+      await tester.ensureVisible(calBtn);
+      await tester.tap(calBtn);
+      await tester.pumpAndSettle();
+      expect(downloaded.single.content, contains('RRULE:FREQ=WEEKLY;BYDAY=FR;UNTIL=20261122T215959Z\r\n'));
+
+      debugCalendarIsWeb = false;
+      await tester.tap(calBtn);
+      await tester.pumpAndSettle();
+      expect(Uri.parse(launched.single).queryParameters['recur'], 'RRULE:FREQ=WEEKLY;BYDAY=FR;UNTIL=20261122T215959Z');
+
+      expect(tester.widget<AddToCalendarButton>(calBtn).recurUntil, until);
+      expect(tester.widget<RemindMeButton>(find.byType(RemindMeButton)).recurUntil, until);
+    });
+
+    testWidgets('EducationPage RemindMeButton forwards meeting validUntil as recurUntil', (tester) async {
+      final until = DateTime.utc(2026, 11, 21, 22, 0);
+      final mtg = Meeting(
+        id: 'mtg-edu-bounded',
+        stage: 'youth',
+        nameAr: 'اجتماع',
+        nameEn: 'Youth Meeting',
+        weekday: 5,
+        start: '19:00',
+        end: '21:00',
+        validUntil: until,
+      );
+      final now = _cairo(2026, 11, 18, 12, 0);
+
+      await tester.pumpWidget(ProviderScope(
+        overrides: [
+          repositoryProvider.overrideWithValue(_PublicRepo(seed, meetingsList: [mtg])),
+          nowProvider.overrideWith((ref) => Stream.value(now)),
+        ],
+        child: _wrap(const EducationPage(), locale: const Locale('en')),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(tester.widget<RemindMeButton>(find.byType(RemindMeButton)).recurUntil, until);
     });
   });
 }
