@@ -4,6 +4,7 @@ import '../../core/l10n.dart';
 import '../../core/theme.dart';
 import '../../data/media_repository.dart';
 import '../../domain/media.dart';
+import '../../domain/media_audit.dart';
 import '../widgets/item_image.dart';
 import 'admin_strings.dart';
 import 'admin_validators.dart';
@@ -14,20 +15,31 @@ Future<MediaListItem?> showMediaPickerDialog(
   BuildContext context, {
   required MediaRepository media,
   int pageSize = 12,
+  String? currentDocPath,
+  DateTime Function()? clock,
 }) =>
     showDialog<MediaListItem>(
       context: context,
-      builder: (_) => MediaPickerDialog(media: media, pageSize: pageSize),
+      builder: (_) => MediaPickerDialog(
+        media: media,
+        pageSize: pageSize,
+        currentDocPath: currentDocPath,
+        clock: clock,
+      ),
     );
 
 class MediaPickerDialog extends StatefulWidget {
   final MediaRepository media;
   final int pageSize;
+  final String? currentDocPath;
+  final DateTime Function()? clock;
 
   const MediaPickerDialog({
     super.key,
     required this.media,
     this.pageSize = 12,
+    this.currentDocPath,
+    this.clock,
   });
 
   @override
@@ -63,22 +75,35 @@ class _MediaPickerDialogState extends State<MediaPickerDialog> {
     }
 
     try {
-      final page = await widget.media.listPage(
-        limit: widget.pageSize,
-        startAfterId: reset ? null : _nextCursor,
-      );
-      for (final item in page.items) {
-        final bytes = item.previewBytes;
-        if (bytes != null && bytes.isNotEmpty) {
-          MediaCache.instance.put(item.id, bytes);
+      final now = (widget.clock?.call() ?? DateTime.now()).toUtc();
+      var cursor = reset ? null : _nextCursor;
+      var hasMore = false;
+      final fetched = <MediaListItem>[];
+      // Skip unsettled recent uploads; if an entire page is filtered out,
+      // advance a few pages automatically so older library photos still appear.
+      for (var attempt = 0; attempt < 5; attempt++) {
+        final page = await widget.media.listPage(
+          limit: widget.pageSize,
+          startAfterId: cursor,
+        );
+        for (final item in page.items) {
+          if (!isSelectableInMediaPicker(item, now)) continue;
+          final bytes = item.previewBytes;
+          if (bytes != null && bytes.isNotEmpty) {
+            MediaCache.instance.put(item.id, bytes);
+          }
+          fetched.add(item.withoutPreviewBytes());
         }
+        cursor = page.nextCursor;
+        hasMore = page.hasMore;
+        if (fetched.isNotEmpty || !hasMore || cursor == null) break;
       }
       if (!mounted) return;
       setState(() {
         if (reset) _items.clear();
-        _items.addAll(page.items);
-        _nextCursor = page.nextCursor;
-        _hasMore = page.hasMore;
+        _items.addAll(fetched);
+        _nextCursor = cursor;
+        _hasMore = hasMore;
         _loadingInitial = false;
         _loadingMore = false;
       });
@@ -203,7 +228,21 @@ class _MediaPickerDialogState extends State<MediaPickerDialog> {
                       child: _MediaPickerTile(
                         item: item,
                         loader: widget.media.load,
-                        onTap: () => Navigator.pop(context, item),
+                        atRefLimit: item.hasExplicitRefs &&
+                            item.refCount >= MediaLimits.maxRefs &&
+                            (widget.currentDocPath == null || !item.refs!.contains(widget.currentDocPath)),
+                        onTap: () {
+                          final atLimit = item.hasExplicitRefs &&
+                              item.refCount >= MediaLimits.maxRefs &&
+                              (widget.currentDocPath == null || !item.refs!.contains(widget.currentDocPath));
+                          if (atLimit) {
+                            ScaffoldMessenger.maybeOf(context)
+                              ?..hideCurrentSnackBar()
+                              ..showSnackBar(SnackBar(content: Text(context.tr('mediaRefLimitReached'))));
+                            return;
+                          }
+                          Navigator.pop(context, item);
+                        },
                       ),
                     ),
                 ],
@@ -240,11 +279,13 @@ class _MediaPickerDialogState extends State<MediaPickerDialog> {
 class _MediaPickerTile extends StatelessWidget {
   final MediaListItem item;
   final MediaLoader loader;
+  final bool atRefLimit;
   final VoidCallback onTap;
 
   const _MediaPickerTile({
     required this.item,
     required this.loader,
+    required this.atRefLimit,
     required this.onTap,
   });
 
@@ -254,9 +295,11 @@ class _MediaPickerTile extends StatelessWidget {
     final sizeText = (item.w != null && item.h != null)
         ? context.tr('imageSize', {'w': '${item.w}', 'h': '${item.h}', 'kb': kb})
         : context.tr('mediaBytesKb', {'kb': kb});
-    final usageText = item.hasExplicitRefs
-        ? context.tr('mediaUsedIn', {'n': '${item.refCount}'})
-        : context.tr('mediaLegacyUnlinked');
+    final usageText = atRefLimit
+        ? context.tr('mediaRefLimitBadge')
+        : item.hasExplicitRefs
+            ? context.tr('mediaUsedIn', {'n': '${item.refCount}'})
+            : context.tr('mediaLegacyUnlinked');
 
     return Card(
       margin: EdgeInsets.zero,
@@ -264,61 +307,68 @@ class _MediaPickerTile extends StatelessWidget {
       child: InkWell(
         key: ValueKey('mediaPickerItem-${item.id}'),
         onTap: onTap,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            AspectRatio(
-              aspectRatio: 4 / 3,
-              child: Container(
-                color: context.pal.surfaceAlt,
-                child: MediaImageView(
-                  image: MediaImage.inline(item.id, w: item.w, h: item.h),
-                  loader: loader,
-                  fit: BoxFit.cover,
-                  placeholder: Center(child: Icon(Icons.image_outlined, color: context.pal.muted)),
+        child: Opacity(
+          opacity: atRefLimit ? 0.65 : 1.0,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              AspectRatio(
+                aspectRatio: 4 / 3,
+                child: Container(
+                  color: context.pal.surfaceAlt,
+                  child: MediaImageView(
+                    image: MediaImage.inline(item.id, w: item.w, h: item.h),
+                    loader: loader,
+                    fit: BoxFit.cover,
+                    placeholder: Center(child: Icon(Icons.image_outlined, color: context.pal.muted)),
+                  ),
                 ),
               ),
-            ),
-            Padding(
-              padding: const EdgeInsets.all(8),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    sizeText,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: context.pal.ink),
-                  ),
-                  if (item.createdAt != null) ...[
-                    const SizedBox(height: 2),
+              Padding(
+                padding: const EdgeInsets.all(8),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
                     Text(
-                      fmtDate(item.createdAt!),
+                      sizeText,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 11, color: context.pal.muted),
+                      style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: context.pal.ink),
+                    ),
+                    if (item.createdAt != null) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        fmtDate(item.createdAt!),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 11, color: context.pal.muted),
+                      ),
+                    ],
+                    const SizedBox(height: 4),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: atRefLimit ? context.pal.alert.withValues(alpha: 0.12) : context.pal.surfaceAlt,
+                        borderRadius: BorderRadius.circular(99),
+                      ),
+                      child: Text(
+                        usageText,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w600,
+                          color: atRefLimit ? context.pal.alert : context.pal.primary,
+                        ),
+                      ),
                     ),
                   ],
-                  const SizedBox(height: 4),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                    decoration: BoxDecoration(
-                      color: context.pal.surfaceAlt,
-                      borderRadius: BorderRadius.circular(99),
-                    ),
-                    child: Text(
-                      usageText,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: context.pal.primary),
-                    ),
-                  ),
-                ],
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

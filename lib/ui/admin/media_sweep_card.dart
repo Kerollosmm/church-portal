@@ -61,6 +61,46 @@ class _MediaSweepCardState extends State<MediaSweepCard> {
     return isAr ? '$kb ك.ب' : '$kb KB';
   }
 
+  Future<MediaAuditResult> _loadAndAudit(MediaRepository media) async {
+    final colFutures = [
+      for (final col in imageCollections) widget.repo.getCollectionOnce(col),
+    ];
+    final revFuture = widget.repo.getCollectionOnce(adminRevisionsCollection);
+    final colSnapshots = await Future.wait(colFutures);
+    final revDocs = await revFuture;
+
+    final allDocs = <({String collection, String docId, Map<String, dynamic> data})>[];
+    for (var i = 0; i < imageCollections.length; i++) {
+      final col = imageCollections[i];
+      for (final d in colSnapshots[i]) {
+        allDocs.add((collection: col, docId: d.id, data: d.data));
+      }
+    }
+
+    final mediaItems = <MediaListItem>[];
+    String? cursor;
+    while (true) {
+      final page = await media.listPage(limit: 20, startAfterId: cursor);
+      for (final item in page.items) {
+        final bytes = item.previewBytes;
+        if (bytes != null && bytes.isNotEmpty) {
+          MediaCache.instance.put(item.id, bytes);
+        }
+        mediaItems.add(item.withoutPreviewBytes());
+      }
+      if (!page.hasMore || page.nextCursor == null || page.nextCursor == cursor) break;
+      cursor = page.nextCursor;
+    }
+
+    final now = (widget.clock?.call() ?? DateTime.now()).toUtc();
+    return auditMediaLibrary(
+      mediaItems: mediaItems,
+      allDocs: allDocs,
+      allRevisions: [for (final r in revDocs) r.data],
+      now: now,
+    );
+  }
+
   Future<void> _scan() async {
     final media = widget.repo.media;
     if (media == null || _busy) return;
@@ -69,43 +109,7 @@ class _MediaSweepCardState extends State<MediaSweepCard> {
       _error = null;
     });
     try {
-      final colFutures = [
-        for (final col in imageCollections) widget.repo.getCollectionOnce(col),
-      ];
-      final revFuture = widget.repo.getCollectionOnce(adminRevisionsCollection);
-      final colSnapshots = await Future.wait(colFutures);
-      final revDocs = await revFuture;
-
-      final allDocs = <({String collection, String docId, Map<String, dynamic> data})>[];
-      for (var i = 0; i < imageCollections.length; i++) {
-        final col = imageCollections[i];
-        for (final d in colSnapshots[i]) {
-          allDocs.add((collection: col, docId: d.id, data: d.data));
-        }
-      }
-
-      final mediaItems = <MediaListItem>[];
-      String? cursor;
-      while (true) {
-        final page = await media.listPage(limit: 20, startAfterId: cursor);
-        mediaItems.addAll(page.items);
-        for (final item in page.items) {
-          final bytes = item.previewBytes;
-          if (bytes != null && bytes.isNotEmpty) {
-            MediaCache.instance.put(item.id, bytes);
-          }
-        }
-        if (!page.hasMore || page.nextCursor == null || page.nextCursor == cursor) break;
-        cursor = page.nextCursor;
-      }
-
-      final now = (widget.clock?.call() ?? DateTime.now()).toUtc();
-      final result = auditMediaLibrary(
-        mediaItems: mediaItems,
-        allDocs: allDocs,
-        allRevisions: [for (final r in revDocs) r.data],
-        now: now,
-      );
+      final result = await _loadAndAudit(media);
       if (!mounted) return;
       setState(() {
         _result = result;
@@ -148,24 +152,45 @@ class _MediaSweepCardState extends State<MediaSweepCard> {
     });
 
     final deletedIds = <String>{};
+    var skippedReferenced = 0;
     try {
-      for (var i = 0; i < orphans.length; i += 20) {
-        final end = (i + 20) > orphans.length ? orphans.length : i + 20;
-        final chunk = orphans.sublist(i, end);
+      // Re-audit live docs & revisions right before deleting so scan-time
+      // orphans that gained a reference after the scan are skipped safely.
+      final freshAudit = await _loadAndAudit(media);
+      final freshOrphanIds = {for (final o in freshAudit.orphanItems) o.id};
+      final stillDeletable = <MediaListItem>[
+        for (final item in orphans)
+          if (freshOrphanIds.contains(item.id)) item,
+      ];
+      skippedReferenced += orphans.length - stillDeletable.length;
+      if (!mounted) return;
+      setState(() => _progressTotal = stillDeletable.length);
+
+      for (var i = 0; i < stillDeletable.length; i += 20) {
+        final end = (i + 20) > stillDeletable.length ? stillDeletable.length : i + 20;
+        final chunk = stillDeletable.sublist(i, end);
         await Future.wait([
           for (final item in chunk)
             media.delete(item.id).then((_) {
               deletedIds.add(item.id);
               MediaCache.instance.evict(item.id);
+            }).catchError((Object e) {
+              if (e is MediaReferencedException) {
+                skippedReferenced++;
+                return;
+              }
+              throw e;
             }),
         ]);
         if (!mounted) return;
         setState(() => _progressDone = deletedIds.length);
       }
       if (!mounted) return;
-      final doneMsg = context.tr('adv_sweepDeletedDone', {'n': '${deletedIds.length}'});
+      final doneMsg = skippedReferenced > 0
+          ? '${context.tr('adv_sweepDeletedDone', {'n': '${deletedIds.length}'})} • ${context.tr('adv_sweepDeleteSkipped', {'n': '$skippedReferenced'})}'
+          : context.tr('adv_sweepDeletedDone', {'n': '${deletedIds.length}'});
       setState(() {
-        _result = _result?.withoutDeletedIds(deletedIds);
+        _result = freshAudit.withoutDeletedIds(deletedIds);
         _deleting = false;
       });
       messenger
@@ -187,16 +212,33 @@ class _MediaSweepCardState extends State<MediaSweepCard> {
     if (media == null || scan == null || scan.backfillTargets.isEmpty || _busy) return;
 
     final messenger = ScaffoldMessenger.maybeOf(context);
-    final entries = scan.backfillTargets.entries.toList();
     setState(() {
       _backfilling = true;
       _progressDone = 0;
-      _progressTotal = entries.length;
+      _progressTotal = scan.backfillTargets.length;
       _error = null;
     });
 
     var updated = 0;
     try {
+      // Re-audit live docs, revisions, and media right before writing so a
+      // photo reused after the initial scan is never overwritten with stale refs.
+      final freshAudit = await _loadAndAudit(media);
+      final entries = freshAudit.backfillTargets.entries.toList();
+      if (!mounted) return;
+      if (entries.isEmpty) {
+        final emptyMsg = context.tr('adv_sweepBackfillEmpty');
+        setState(() {
+          _result = freshAudit;
+          _backfilling = false;
+        });
+        messenger
+          ?..hideCurrentSnackBar()
+          ..showSnackBar(SnackBar(content: Text(emptyMsg)));
+        return;
+      }
+      setState(() => _progressTotal = entries.length);
+
       for (var i = 0; i < entries.length; i += 20) {
         final end = (i + 20) > entries.length ? entries.length : i + 20;
         final chunk = entries.sublist(i, end);
@@ -213,13 +255,14 @@ class _MediaSweepCardState extends State<MediaSweepCard> {
       final doneMsg = context.tr('adv_sweepBackfillDone', {'n': '$updated'});
       setState(() {
         _result = MediaAuditResult(
-          totalCount: scan.totalCount,
-          referencedCount: scan.referencedCount,
-          orphanItems: scan.orphanItems,
-          recentSkippedCount: scan.recentSkippedCount,
-          reclaimableBytes: scan.reclaimableBytes,
-          refsMap: scan.refsMap,
+          totalCount: freshAudit.totalCount,
+          referencedCount: freshAudit.referencedCount,
+          orphanItems: freshAudit.orphanItems,
+          recentSkippedCount: freshAudit.recentSkippedCount,
+          reclaimableBytes: freshAudit.reclaimableBytes,
+          refsMap: freshAudit.refsMap,
           backfillTargets: const {},
+          overflowedIds: freshAudit.overflowedIds,
         );
         _backfilling = false;
       });
