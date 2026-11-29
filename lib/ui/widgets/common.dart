@@ -457,7 +457,8 @@ class NotFoundPage extends StatelessWidget {
   final pagesAsync = ref.watch(customPagesProvider);
   final pages = pagesAsync.value;
   if (pages == null) return (waiting: pagesAsync.isLoading, hasPages: false);
-  return (waiting: false, hasPages: BuiltInSections.isNonEmpty(sid, pages));
+  final now = ref.watch(customScheduleNowProvider);
+  return (waiting: false, hasPages: BuiltInSections.isNonEmpty(sid, pages, now: now));
 }
 
 /// Renders an AsyncValue with skeleton / error / empty states.

@@ -275,5 +275,59 @@ void main() {
       );
       expect(onlyHidden, equals(baseline));
     });
+
+    test('excludes unscheduled and expired custom pages and entries from prompt (#164)', () {
+      final now = DateTime.utc(2026, 12, 5, 10, 0);
+      final schedEntries = [
+        CategoryEntry(
+          id: 'e-live',
+          categoryId: 'c-vis',
+          titleAr: 'نشاط جاري',
+          titleEn: 'Live Activity',
+          startsAt: DateTime.utc(2026, 12, 1),
+          endsAt: DateTime.utc(2026, 12, 10),
+        ),
+        CategoryEntry(
+          id: 'e-future',
+          categoryId: 'c-vis',
+          titleAr: 'نشاط مؤجل',
+          titleEn: 'Future Activity',
+          startsAt: DateTime.utc(2026, 12, 6),
+        ),
+      ];
+      final schedPages = [
+        CustomPage(
+          id: 'p-live',
+          slug: 'live-p',
+          titleAr: 'صفحة جارية',
+          titleEn: 'Live Page',
+          startsAt: DateTime.utc(2026, 12, 1),
+          endsAt: DateTime.utc(2026, 12, 10),
+        ),
+        CustomPage(
+          id: 'p-expired',
+          slug: 'expired-p',
+          titleAr: 'صفحة منتهية',
+          titleEn: 'Expired Page',
+          endsAt: DateTime.utc(2026, 12, 4),
+        ),
+      ];
+      final prompt = buildAssistantInstruction(
+        settings: const ChurchSettings(nameAr: 'كنيسة', nameEn: 'Church', addressAr: 'ع', addressEn: 'A'),
+        liturgies: const [],
+        seasons: const [],
+        meetings: const [],
+        activities: const [],
+        facilities: const [],
+        now: now,
+        categories: [cats[0]],
+        entries: schedEntries,
+        pages: schedPages,
+      );
+      expect(prompt, contains('Live Activity'));
+      expect(prompt, contains('Live Page'));
+      expect(prompt, isNot(contains('Future Activity')));
+      expect(prompt, isNot(contains('Expired Page')));
+    });
   });
 }
