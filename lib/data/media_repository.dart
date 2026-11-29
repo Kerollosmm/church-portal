@@ -35,10 +35,34 @@ abstract class MediaRepository {
   Future<Uint8List?> load(String mediaId);
 
   /// Stores [img] and returns the `image` map to put on the content doc.
-  Future<MediaImage> upload(EncodedImage img, {String alt = ''});
+  /// When [initialRef] (`<collection>/<docId>`) is provided, seeds `refs`
+  /// with `[initialRef]`; otherwise initializes `refs: []`.
+  Future<MediaImage> upload(EncodedImage img, {String alt = '', String? initialRef});
 
-  /// Deletes a stored image (callers treat failures as best effort).
+  /// Deletes a stored image unconditionally (used for uncommitted upload
+  /// rollback and Owner Orphan Sweep cleanup).
   Future<void> delete(String mediaId);
+
+  /// Adds [docPath] (`<collection>/<docId>`) to `media/{mediaId}.refs`.
+  Future<void> addRef(String mediaId, String docPath);
+
+  /// Removes [docPath] from `media/{mediaId}.refs` and returns the remaining
+  /// ref count, or `null` when `media/{mediaId}` is missing or a legacy doc
+  /// without an explicit `refs` list.
+  Future<int?> removeRef(String mediaId, String docPath);
+
+  /// Releases [docPath] from `media/{mediaId}.refs` and deletes `media/{mediaId}`
+  /// only when it has an explicit `refs` list that becomes empty AND is not
+  /// kept alive by `admin_revisions/{col}__{docId}`. Legacy docs without `refs`
+  /// are never auto-deleted. Returns `true` if deleted.
+  Future<bool> releaseDocMediaRef(String mediaId, String docPath);
+
+  /// Overwrites `media/{mediaId}.refs` (capped at [MediaLimits.maxRefs]) for
+  /// Owner Orphan Sweep legacy backfill.
+  Future<void> setRefs(String mediaId, List<String> refs);
+
+  /// Lists uploaded `media/` documents ordered by `createdAt` descending.
+  Future<MediaPage> listPage({int limit = 12, String? startAfterId});
 }
 
 /// Spark-plan implementation: base64 bytes in Firestore `media/{mediaId}`.
@@ -47,6 +71,7 @@ class FirestoreMediaRepository implements MediaRepository {
 
   /// Email (or uid) of the signed-in admin, stored as `createdBy`.
   final String Function() actor;
+  final Map<String, DocumentSnapshot<Map<String, dynamic>>> _pageCursors = {};
   FirestoreMediaRepository(this.db, this.actor);
 
   @override
@@ -56,9 +81,10 @@ class FirestoreMediaRepository implements MediaRepository {
   Future<Uint8List?> load(String mediaId) => _loadMediaCacheFirst(db, mediaId);
 
   @override
-  Future<MediaImage> upload(EncodedImage img, {String alt = ''}) async {
+  Future<MediaImage> upload(EncodedImage img, {String alt = '', String? initialRef}) async {
     if (validateMediaBytes(img.length) != null) throw const ImageTooLargeException();
     final ref = db.collection('media').doc();
+    final hasRef = initialRef != null && initialRef.isNotEmpty;
     await ref.set({
       'dataBase64': base64Encode(img.bytes),
       'contentType': img.contentType,
@@ -67,12 +93,185 @@ class FirestoreMediaRepository implements MediaRepository {
       'bytes': img.length,
       'createdAt': FieldValue.serverTimestamp(),
       'createdBy': actor(),
+      'refs': hasRef ? [initialRef] : const <String>[],
     });
+    MediaCache.instance.put(ref.id, img.bytes);
     return MediaImage(source: MediaSource.inline, mediaId: ref.id, alt: alt, w: img.w, h: img.h);
   }
 
   @override
-  Future<void> delete(String mediaId) => db.doc('media/$mediaId').delete();
+  Future<void> delete(String mediaId) async {
+    await db.doc('media/$mediaId').delete();
+    MediaCache.instance.evict(mediaId);
+    _pageCursors.remove(mediaId);
+  }
+
+  @override
+  Future<void> addRef(String mediaId, String docPath) async {
+    if (docPath.isEmpty) return;
+    await db.doc('media/$mediaId').update({
+      'refs': FieldValue.arrayUnion([docPath]),
+    });
+  }
+
+  @override
+  Future<int?> removeRef(String mediaId, String docPath) {
+    final ref = db.doc('media/$mediaId');
+    return db.runTransaction<int?>((tx) async {
+      final snap = await tx.get(ref);
+      if (!snap.exists) return null;
+      final data = snap.data();
+      if (data == null || !data.containsKey('refs') || data['refs'] is! List) {
+        return null;
+      }
+      final current = [
+        for (final r in data['refs'] as List)
+          if (r is String) r,
+      ];
+      final next = [
+        for (final r in current)
+          if (r != docPath) r,
+      ];
+      if (next.length != current.length) {
+        tx.update(ref, {'refs': next});
+      }
+      return next.length;
+    });
+  }
+
+  @override
+  Future<bool> releaseDocMediaRef(String mediaId, String docPath) async {
+    final mediaRef = db.doc('media/$mediaId');
+    final parts = docPath.split('/');
+    final hasRevTarget = parts.length == 2 &&
+        parts[0].isNotEmpty &&
+        parts[1].isNotEmpty &&
+        parts[0] != 'contact_messages';
+    final revRef = hasRevTarget ? db.doc('admin_revisions/${parts[0]}__${parts[1]}') : null;
+
+    final deleted = await db.runTransaction<bool>((tx) async {
+      final snap = await tx.get(mediaRef);
+      if (!snap.exists) return false;
+      final data = snap.data();
+      if (data == null || !data.containsKey('refs') || data['refs'] is! List) {
+        // Legacy doc with no explicit `refs` field: never auto-delete on edit/delete.
+        return false;
+      }
+      final current = [
+        for (final r in data['refs'] as List)
+          if (r is String) r,
+      ];
+      final next = [
+        for (final r in current)
+          if (r != docPath) r,
+      ];
+      if (next.isNotEmpty) {
+        if (next.length != current.length) {
+          tx.update(mediaRef, {'refs': next});
+        }
+        return false;
+      }
+      if (revRef != null) {
+        final revSnap = await tx.get(revRef);
+        if (revSnap.exists && _revisionDataReferencesMedia(revSnap.data(), mediaId)) {
+          if (next.length != current.length) {
+            tx.update(mediaRef, {'refs': next});
+          }
+          return false;
+        }
+      }
+      tx.delete(mediaRef);
+      return true;
+    });
+
+    if (deleted) {
+      MediaCache.instance.evict(mediaId);
+      _pageCursors.remove(mediaId);
+    }
+    return deleted;
+  }
+
+  @override
+  Future<void> setRefs(String mediaId, List<String> refs) {
+    final capped = refs.take(MediaLimits.maxRefs).toList();
+    return db.doc('media/$mediaId').update({'refs': capped});
+  }
+
+  @override
+  Future<MediaPage> listPage({int limit = 12, String? startAfterId}) async {
+    final pageSize = limit < 1 ? 1 : limit;
+    Query<Map<String, dynamic>> q = db
+        .collection('media')
+        .orderBy('createdAt', descending: true)
+        .limit(pageSize + 1);
+    if (startAfterId != null && startAfterId.isNotEmpty) {
+      final cursor = _pageCursors[startAfterId] ?? await db.doc('media/$startAfterId').get();
+      if (cursor.exists) {
+        q = q.startAfterDocument(cursor);
+      }
+    }
+    final snap = await q.get();
+    final docs = snap.docs;
+    final hasMore = docs.length > pageSize;
+    final pageDocs = hasMore ? docs.sublist(0, pageSize) : docs;
+    if (_pageCursors.length > 200) _pageCursors.clear();
+    final items = <MediaListItem>[];
+    for (final d in pageDocs) {
+      _pageCursors[d.id] = d;
+      final data = d.data();
+      final decoded = decodeMediaDoc(data);
+      if (decoded != null && decoded.isNotEmpty) {
+        MediaCache.instance.put(d.id, decoded);
+      }
+      items.add(_mediaListItemFromDoc(d.id, data, decoded));
+    }
+    final nextCursor = hasMore && pageDocs.isNotEmpty ? pageDocs.last.id : null;
+    return (items: items, nextCursor: nextCursor, hasMore: hasMore);
+  }
+}
+
+bool _revisionDataReferencesMedia(Map<String, dynamic>? revData, String mediaId) {
+  if (revData == null) return false;
+  bool hasInMap(Object? raw) {
+    if (raw is! Map) return false;
+    return extractDocMediaIds({for (final e in raw.entries) '${e.key}': e.value}).contains(mediaId);
+  }
+
+  return hasInMap(revData['previous']) || hasInMap(revData['pendingPreRevert']);
+}
+
+MediaListItem _mediaListItemFromDoc(String id, Map<String, dynamic> data, Uint8List? decoded) {
+  int? optInt(Object? v) => v is int ? v : (v is num ? v.toInt() : null);
+  final rawCreated = data['createdAt'];
+  DateTime? createdAt;
+  if (rawCreated is Timestamp) {
+    createdAt = rawCreated.toDate();
+  } else if (rawCreated is DateTime) {
+    createdAt = rawCreated;
+  } else if (rawCreated is String) {
+    createdAt = DateTime.tryParse(rawCreated);
+  }
+  final rawRefs = data['refs'];
+  final refs = data.containsKey('refs') && rawRefs is List
+      ? [
+          for (final r in rawRefs)
+            if (r is String) r,
+        ]
+      : null;
+  final b64 = data['dataBase64'];
+  final bytes = optInt(data['bytes']) ??
+      decoded?.length ??
+      (b64 is String ? (b64.length * 3) ~/ 4 : 0);
+  return MediaListItem(
+    id: id,
+    w: optInt(data['w']),
+    h: optInt(data['h']),
+    bytes: bytes,
+    createdAt: createdAt,
+    createdBy: data['createdBy'] is String ? data['createdBy'] as String : '',
+    refs: refs,
+    previewBytes: decoded,
+  );
 }
 
 /// Reads inline `media/{mediaId}` from local Firestore cache first, falling
@@ -117,12 +316,32 @@ class ReadOnlyMediaRepository implements MediaRepository {
   Future<Uint8List?> load(String mediaId) => _loadMediaCacheFirst(db, mediaId);
 
   @override
-  Future<MediaImage> upload(EncodedImage img, {String alt = ''}) =>
+  Future<MediaImage> upload(EncodedImage img, {String alt = '', String? initialRef}) =>
       throw UnsupportedError('ReadOnlyMediaRepository cannot upload media.');
 
   @override
   Future<void> delete(String mediaId) =>
       throw UnsupportedError('ReadOnlyMediaRepository cannot delete media.');
+
+  @override
+  Future<void> addRef(String mediaId, String docPath) =>
+      throw UnsupportedError('ReadOnlyMediaRepository cannot update media refs.');
+
+  @override
+  Future<int?> removeRef(String mediaId, String docPath) =>
+      throw UnsupportedError('ReadOnlyMediaRepository cannot update media refs.');
+
+  @override
+  Future<bool> releaseDocMediaRef(String mediaId, String docPath) =>
+      throw UnsupportedError('ReadOnlyMediaRepository cannot release media refs.');
+
+  @override
+  Future<void> setRefs(String mediaId, List<String> refs) =>
+      throw UnsupportedError('ReadOnlyMediaRepository cannot update media refs.');
+
+  @override
+  Future<MediaPage> listPage({int limit = 12, String? startAfterId}) =>
+      throw UnsupportedError('ReadOnlyMediaRepository cannot list media.');
 }
 
 /// Public read-only media backend.
@@ -170,6 +389,14 @@ class MediaCache {
       _entries.remove(_entries.keys.first);
     }
     return f;
+  }
+
+  void put(String mediaId, Uint8List bytes) {
+    _entries.remove(mediaId);
+    _entries[mediaId] = Future<Uint8List?>.value(bytes);
+    while (_entries.length > capacity) {
+      _entries.remove(_entries.keys.first);
+    }
   }
 
   bool contains(String mediaId) => _entries.containsKey(mediaId);

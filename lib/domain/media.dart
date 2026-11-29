@@ -12,6 +12,8 @@
 //             the download URL and `mediaId` the object name, so the public
 //             UI renders it exactly like a `url` image.
 
+import 'dart:typed_data';
+
 /// Limits shared by the client (resize/compress) and firestore.rules.
 class MediaLimits {
   MediaLimits._();
@@ -48,7 +50,49 @@ class MediaLimits {
 
   /// Admin-defined `extraFields` rows on an item (also the rules' list cap).
   static const maxExtraFields = 15;
+
+  /// Max document references tracked in `media/{id}.refs` (mirrors `firestore.rules`).
+  static const maxRefs = 20;
+
+  /// Minimum age before an unreferenced `media/{id}` doc may be deleted by
+  /// the Owner Orphan Sweep, protecting in-progress unsaved editor drafts.
+  static const orphanProtectionWindow = Duration(minutes: 15);
 }
+
+/// Canonical reference string stored in `media/{id}.refs` (`<collection>/<docId>`).
+String canonicalMediaRef(String collection, String docId) => '$collection/$docId';
+
+/// Lightweight metadata + optional decoded preview bytes for one `media/{id}`
+/// document listed in the admin media picker or orphan sweep.
+class MediaListItem {
+  final String id;
+  final int? w;
+  final int? h;
+  final int bytes;
+  final DateTime? createdAt;
+  final String createdBy;
+
+  /// Explicit `refs` array from Firestore, or `null` for legacy `media/{id}`
+  /// documents created before ref tracking.
+  final List<String>? refs;
+  final Uint8List? previewBytes;
+
+  const MediaListItem({
+    required this.id,
+    this.w,
+    this.h,
+    this.bytes = 0,
+    this.createdAt,
+    this.createdBy = '',
+    this.refs,
+    this.previewBytes,
+  });
+
+  int get refCount => refs?.length ?? 0;
+  bool get hasExplicitRefs => refs != null;
+}
+
+typedef MediaPage = ({List<MediaListItem> items, String? nextCursor, bool hasMore});
 
 class MediaSource {
   MediaSource._();
@@ -69,6 +113,10 @@ class MediaImage {
   final int? w, h;
 
   const MediaImage({required this.source, this.url = '', this.mediaId = '', this.alt = '', this.w, this.h});
+
+  const MediaImage.inline(this.mediaId, {this.alt = '', this.w, this.h})
+      : source = MediaSource.inline,
+        url = '';
 
   const MediaImage.url(this.url, {this.alt = '', this.w, this.h})
       : source = MediaSource.url,
