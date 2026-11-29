@@ -671,6 +671,15 @@ Stream<List<T>> guardTimeSensitive<T>({
   );
 }
 
+/// The public read of content collection [name] (#143, ADR-094): only
+/// documents the tightened rules let anyone read — `visible == true` (on
+/// `seasons`: `active == true`) and `deletedAt == null`. Equality filters
+/// only, sorted client-side, so no composite index is needed. A document
+/// lacking either field never matches (ADR-094 backfill + `withPresenceKeys`).
+/// Admin reads stay bare (`AdminRepository.watch`).
+Query<Map<String, dynamic>> publicContentQuery(Query<Map<String, dynamic>> col, String name) =>
+    col.where(name == 'seasons' ? 'active' : 'visible', isEqualTo: true).where('deletedAt', isNull: true);
+
 /// Live Firestore implementation (offline persistence is enabled at startup).
 ///
 /// Fallback rules: if `settings/church` does not exist (database not seeded
@@ -746,6 +755,8 @@ class FirestoreRepository implements ContentRepository {
   /// patience always reaches the guard first and "not available" never wins.
   static const customFallbackDelay = Duration(seconds: 13);
 
+  Query<Map<String, dynamic>> _publicQuery(String name) => publicContentQuery(db.collection(name), name);
+
   List<T> _docs<T>(QuerySnapshot<Map<String, dynamic>> snap, T Function(String, Map<String, dynamic>) f) =>
       snap.docs
           .where((d) => !isSoftDeleted(d.data()))
@@ -760,7 +771,7 @@ class FirestoreRepository implements ContentRepository {
   Stream<List<T>> _custom<T>(String name, T Function(String, Map<String, dynamic>) f) => _guard(
         name,
         () {
-          final col = db.collection(name);
+          final col = _publicQuery(name);
           return settleFirst<List<T>>(
             source: col.snapshots(includeMetadataChanges: true).map((snap) => (
                   value: _docs(snap, f),
@@ -782,7 +793,7 @@ class FirestoreRepository implements ContentRepository {
   Stream<List<T>> _col<T>(String name, T Function(String, Map<String, dynamic>) f, List<T> fallback,
           {int Function(T a, T b)? sort}) =>
       _guard(name, () {
-        return db.collection(name).snapshots().map((snap) {
+        return _publicQuery(name).snapshots().map((snap) {
           final list = snap.docs
               .where((d) => !isSoftDeleted(d.data()))
               .map((d) => f(d.id, normalizeDoc(d.data())))
@@ -798,7 +809,7 @@ class FirestoreRepository implements ContentRepository {
     List<T> unseededFallback,
   ) {
     var hasForwardedNonEmpty = false;
-    final raw = db.collection(name).snapshots(includeMetadataChanges: true).where((snap) {
+    final raw = _publicQuery(name).snapshots(includeMetadataChanges: true).where((snap) {
       // Skip pure cache->server metadata sync transitions that add no doc changes.
       final skip = hasForwardedNonEmpty && snap.docChanges.isEmpty && !snap.metadata.isFromCache;
       if (!skip && snap.docs.any((d) => !isSoftDeleted(d.data()))) {
@@ -814,7 +825,7 @@ class FirestoreRepository implements ContentRepository {
       gate: _gate,
       timeout: streamWatchdogTimeout,
       readCache: () async {
-        final snap = await db.collection(name).get(const GetOptions(source: Source.cache)).timeout(customCacheRead);
+        final snap = await _publicQuery(name).get(const GetOptions(source: Source.cache)).timeout(customCacheRead);
         final list = _docs(snap, f);
         return list.isEmpty ? null : list;
       },

@@ -42,7 +42,8 @@ void openLink(BuildContext context, String link) {
 
 /// `/section/<slug>`: an admin-defined category and its items (ADR-027),
 /// with the same cards, grid and image styles (ADR-023) as the built-in
-/// sections. Hidden → "not available" (noindex); unknown slug → 404 (noindex).
+/// sections. Unusable or duplicate visible slug → "not available" (noindex);
+/// unknown or hidden slug → 404 (noindex).
 class CategoryPage extends ConsumerWidget {
   final String slug;
   const CategoryPage({super.key, required this.slug});

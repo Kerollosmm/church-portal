@@ -778,7 +778,10 @@ void main() {
   });
 
   group('public pages', () {
-    testWidgets('a category page lists its visible items with cards; hidden is unavailable, unknown is 404', (tester) async {
+    // Live Firestore filters visible == true at the query (#143), so hidden slugs
+    // render NotFoundPage like unknown slugs; _Repo returns _cats/_pages directly
+    // to keep covering the client-side ContentUnavailable fallback.
+    testWidgets('a category page lists its visible items with cards; client-filtered hidden is unavailable, unknown is 404', (tester) async {
       final (router, _) = await _pump(tester, '/section/youth-trips');
       expect(find.byKey(const Key('category-youth-trips')), findsOneWidget);
       expect(find.text('Youth trips'), findsWidgets);
@@ -802,7 +805,7 @@ void main() {
       expect(find.text('Nothing in this section yet'), findsOneWidget);
     });
 
-    testWidgets('a custom page renders its blocks and donation info (display only); hidden is unavailable, unknown is 404', (tester) async {
+    testWidgets('a custom page renders its blocks and donation info (display only); client-filtered hidden is unavailable, unknown is 404', (tester) async {
       final (router, _) = await _pump(tester, '/page/donate');
       expect(find.byKey(const Key('page-donate')), findsOneWidget);
       expect(find.text('Building donations'), findsWidgets);
@@ -6152,7 +6155,7 @@ void main() {
       }
     });
 
-    testWidgets('unknown slug shows NotFoundPage after load, hidden shows ContentUnavailable, section off shows SectionUnavailable',
+    testWidgets('unknown slug shows NotFoundPage after load, client-filtered hidden shows ContentUnavailable, section off shows SectionUnavailable',
         (tester) async {
       final (router, _) = await _pump(tester, '/page/does-not-exist');
       expect(find.byKey(const Key('pageNotFound')), findsOneWidget);

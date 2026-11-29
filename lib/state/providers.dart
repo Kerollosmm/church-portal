@@ -256,8 +256,9 @@ AsyncValue<R> _mapPublic<T, R>(AsyncValue<T> v, R Function(T) f) {
   return AsyncLoading<R>(progress: v.progress);
 }
 
-/// Raw admin-defined categories (including hidden/unusable entries so
-/// `/section/<slug>` can distinguish hidden categories from unknown 404 slugs).
+/// Visible admin-defined categories (including unusable/duplicate slugs so
+/// `/section/<slug>` can distinguish unavailable slugs from unknown/hidden 404
+/// slugs).
 final rawCategoriesProvider =
     StreamProvider<List<CustomCategory>>((ref) => ref.watch(repositoryProvider).categories());
 
@@ -269,8 +270,9 @@ final categoriesProvider = Provider<AsyncValue<List<CustomCategory>>>(
 /// Every category item (filtered per category by [entriesOf]).
 final entriesProvider = StreamProvider<List<CategoryEntry>>((ref) => ref.watch(repositoryProvider).entries());
 
-/// Raw admin-built pages (including hidden/unusable entries so `/page/<slug>`
-/// can distinguish hidden pages from unknown 404 slugs).
+/// Visible admin-built pages (including unscheduled/unusable/duplicate slugs so
+/// `/page/<slug>` can distinguish unavailable slugs from unknown/hidden 404
+/// slugs).
 final rawPagesProvider = StreamProvider<List<CustomPage>>((ref) => ref.watch(repositoryProvider).pages());
 
 /// Boundary-aware clock for custom pages and category entries (#164):
