@@ -14,6 +14,7 @@ import '../domain/cairo_time.dart';
 import '../domain/notify_plan.dart';
 import '../domain/push.dart';
 import '../firebase_options.dart';
+import 'error_reporting.dart';
 import 'local_notifications.dart';
 
 const String seenNidsKey = 'church_portal_seen_nids';
@@ -105,13 +106,22 @@ class PushMessaging {
     }
 
     // 4. Evaluate quiet hours and resolve notification channel.
-    CairoTime.ensureInitialized();
-    final pushPrefs = loadStoredPushPrefs(sp);
-    final isSilent = shouldSilencePush(
-      now: now ?? CairoTime.now(),
-      prefs: pushPrefs,
-      isPersonalReminder: false,
-    );
+    var isSilent = false;
+    try {
+      try {
+        await sp.reload();
+      } catch (_) {}
+      CairoTime.ensureInitialized();
+      final pushPrefs = loadStoredPushPrefs(sp);
+      isSilent = shouldSilencePush(
+        now: now ?? CairoTime.now(),
+        prefs: pushPrefs,
+        isPersonalReminder: false,
+      );
+    } catch (e, st) {
+      isSilent = false;
+      ErrorReporting.capture(e, st, section: 'notifications', source: 'push_quiet_hours');
+    }
     final channelId = isSilent
         ? NotificationChannels.announcementsSilent
         : (type == 'seasons' ? NotificationChannels.seasons : NotificationChannels.announcements);

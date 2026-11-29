@@ -5,6 +5,7 @@ import 'package:church_portal/core/install_env.dart';
 import 'package:church_portal/core/push_env.dart';
 import 'package:church_portal/core/theme.dart';
 import 'package:church_portal/data/content_repository.dart';
+import 'package:church_portal/data/error_reporting.dart';
 import 'package:church_portal/data/seed_data.dart';
 import 'package:church_portal/data/web_push_repository.dart' as web_push;
 import 'package:church_portal/domain/cairo_time.dart';
@@ -13,6 +14,7 @@ import 'package:church_portal/domain/reminders.dart';
 import 'package:church_portal/state/providers.dart';
 import 'package:church_portal/ui/pages/notifications_page.dart';
 import 'package:church_portal/ui/widgets/app_shell.dart';
+import 'package:flutter/foundation.dart' show TargetPlatform, debugDefaultTargetPlatformOverride;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -416,13 +418,77 @@ void main() {
         find.text('على iPhone، يُرجى استخدام نمط التركيز (Focus Mode) في إعدادات الهاتف لتحديد ساعات الهدوء.'),
         findsOneWidget,
       );
+      expect(find.byKey(const Key('quietHoursIosNativeNote')), findsNothing);
       expect(find.byKey(const Key('quietHoursEnabledSwitch')), findsNothing);
       expect(find.byKey(const Key('quietHoursFromBtn')), findsNothing);
       expect(find.byKey(const Key('quietHoursToBtn')), findsNothing);
       expect(find.byKey(const Key('quietHoursRemindersSwitch')), findsNothing);
     });
 
-    testWidgets('Android platform shows quiet-hours controls and platform-specific subtitle', (tester) async {
+    testWidgets('native iOS shows quiet-hours controls and quietHoursIosNativeNote', (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      addTearDown(tester.view.reset);
+      tester.view.devicePixelRatio = 1.0;
+      tester.view.physicalSize = const Size(320, 900);
+
+      final pushEnv = _RecordingPushEnv();
+      final installEnv = _MemoryInstallEnv();
+
+      await tester.pumpWidget(buildHarness(
+        pushEnv: pushEnv,
+        installEnv: installEnv,
+        locale: const Locale('ar'),
+        isWeb: false,
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('quietHoursEnabledSwitch')), findsOneWidget);
+      expect(find.byKey(const Key('quietHoursFromBtn')), findsOneWidget);
+      expect(find.byKey(const Key('quietHoursToBtn')), findsOneWidget);
+      expect(find.byKey(const Key('quietHoursRemindersSwitch')), findsOneWidget);
+      expect(find.byKey(const Key('quietHoursIosNativeNote')), findsOneWidget);
+      expect(
+        find.text(
+          'على iPhone، قد تصل إشعارات الكنيسة بصوت عندما يكون التطبيق مغلقًا. لكتم الصوت تمامًا خلال ساعات الهدوء استخدم نمط التركيز (Focus) في إعدادات الهاتف.',
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.text('على iPhone، يُرجى استخدام نمط التركيز (Focus Mode) في إعدادات الهاتف لتحديد ساعات الهدوء.'),
+        findsNothing,
+      );
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('native iOS shows English quietHoursIosNativeNote', (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+
+      final pushEnv = _RecordingPushEnv();
+      final installEnv = _MemoryInstallEnv();
+
+      await tester.pumpWidget(buildHarness(
+        pushEnv: pushEnv,
+        installEnv: installEnv,
+        locale: const Locale('en'),
+        isWeb: false,
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('quietHoursIosNativeNote')), findsOneWidget);
+      expect(
+        find.text(
+          'On iPhone, church alerts may still play a sound while the app is closed. To fully silence them during quiet hours, use Focus in iPhone Settings.',
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('Android platform shows quiet-hours controls and platform-specific subtitle without iOS note',
+        (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
       final pushEnv = _RecordingPushEnv();
       final installEnv = _MemoryInstallEnv();
 
@@ -436,6 +502,11 @@ void main() {
 
       expect(find.byKey(const Key('quietHoursEnabledSwitch')), findsOneWidget);
       expect(find.textContaining('Shifts daily verse'), findsOneWidget);
+      expect(find.byKey(const Key('quietHoursIosNativeNote')), findsNothing);
+      expect(
+        find.text('On iPhone, please use Focus Mode in Settings to set quiet hours.'),
+        findsNothing,
+      );
     });
 
     testWidgets('Unsubscribe All (clearAll) preserves custom quiet hours and remindersRespectQuietHours',
@@ -495,6 +566,123 @@ void main() {
         expect(call.end, '05:45');
         expect(call.remindersRespectQuietHours, isTrue);
       }
+    });
+
+    testWidgets('AppShell post-frame web push callback safely aborts if unmounted during loadLibrary', (tester) async {
+      final reported = <Object>[];
+      ErrorReporting.debugSink = (err, _, _) => reported.add(err);
+      addTearDown(() => ErrorReporting.debugSink = null);
+
+      web_push.WebPushRepository.debugBatchWriter = (qid, queueData, rateData, {bool isSetCount1 = false}) async {};
+      addTearDown(() => web_push.WebPushRepository.debugBatchWriter = null);
+
+      final pushEnv = _RecordingPushEnv(
+        storage: {
+          web_push.WebPushRepository.storageKey: jsonEncode({
+            'syncedToken': 'tok_unmount',
+            'syncedWant': ['web_announcements_ar'],
+            'syncedRem': <String>[],
+            'pendingSync': true,
+          }),
+        },
+      );
+      final installEnv = _MemoryInstallEnv(
+        storage: {
+          pushStorageKey: PushPrefs(
+            types: {NotifyType.announcements},
+            lang: 'ar',
+            updatedAt: DateTime.utc(2026, 11, 6),
+          ).toJson(),
+        },
+      );
+
+      await tester.pumpWidget(buildHarness(
+        pushEnv: pushEnv,
+        installEnv: installEnv,
+        isWeb: true,
+        insideAppShell: true,
+      ));
+      // Post-frame callback starts and awaits web_push.loadLibrary().
+      await tester.pump();
+      // Dispose AppShell before the async continuation finishes.
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+
+      expect(reported, isEmpty);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('AppShell post-frame web push callback re-reads fresh pushPrefsProvider after loadLibrary',
+        (tester) async {
+      var batchWrites = 0;
+      web_push.WebPushRepository.debugBatchWriter = (qid, queueData, rateData, {bool isSetCount1 = false}) async {
+        batchWrites++;
+      };
+      addTearDown(() => web_push.WebPushRepository.debugBatchWriter = null);
+
+      final pushEnv = _RecordingPushEnv(
+        storage: {
+          web_push.WebPushRepository.storageKey: jsonEncode({
+            'syncedToken': 'tok_fresh',
+            'syncedWant': ['web_announcements_ar'],
+            'syncedRem': <String>[],
+            'pendingSync': true,
+          }),
+        },
+      );
+      final installEnv = _MemoryInstallEnv(
+        storage: {
+          pushStorageKey: PushPrefs(
+            types: {NotifyType.announcements},
+            lang: 'ar',
+            quiet: const QuietHours(from: '22:00', to: '07:00'),
+            updatedAt: DateTime.utc(2026, 11, 6),
+          ).toJson(),
+        },
+      );
+
+      final container = ProviderContainer(
+        overrides: [
+          repositoryProvider.overrideWithValue(SeedRepository(SeedData(const {}))),
+          nowProvider.overrideWith((ref) => Stream.value(CairoTime.at(2026, 11, 6, 12 * 60).toUtc())),
+          featuresStreamProvider.overrideWith((ref) => Stream.value(FeatureSettings.defaults)),
+          pushSettingsProvider.overrideWithValue(pushSettings),
+          pushEnvProvider.overrideWithValue(pushEnv),
+          installEnvProvider.overrideWithValue(installEnv),
+          connectivityProvider.overrideWith((ref) => Stream.value(true)),
+          userRemindersProvider.overrideWith(_FakeRemindersNotifier.new),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            locale: const Locale('ar'),
+            supportedLocales: const [Locale('ar'), Locale('en')],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            theme: buildTheme(const Locale('ar')),
+            home: const AppShell(
+              location: '/notifications',
+              isWeb: true,
+              child: NotificationsPage(isWeb: true),
+            ),
+          ),
+        ),
+      );
+
+      // Run post-frame callback up to await web_push.loadLibrary().
+      await tester.pump();
+      // Mutate pushPrefsProvider while loadLibrary() is in flight.
+      container.read(pushPrefsProvider.notifier).setQuietHours(const QuietHours(from: '23:15', to: '06:15'));
+      await tester.pumpAndSettle();
+
+      expect(pushEnv.syncQuietCalls, isNotEmpty);
+      expect(pushEnv.syncQuietCalls.last.start, '23:15');
+      expect(pushEnv.syncQuietCalls.last.end, '06:15');
+      expect(batchWrites, greaterThanOrEqualTo(0));
+      expect(tester.takeException(), isNull);
     });
   });
 }

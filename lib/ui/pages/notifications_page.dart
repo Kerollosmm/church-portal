@@ -105,6 +105,10 @@ const Map<String, List<String>> notificationsPageStrings = {
   ],
   'quietHoursEnableTitle': ['تفعيل ساعات الهدوء', 'Enable quiet hours'],
   'quietHoursFrom': ['من', 'From'],
+  'quietHoursIosNativeNote': [
+    'على iPhone، قد تصل إشعارات الكنيسة بصوت عندما يكون التطبيق مغلقًا. لكتم الصوت تمامًا خلال ساعات الهدوء استخدم نمط التركيز (Focus) في إعدادات الهاتف.',
+    'On iPhone, church alerts may still play a sound while the app is closed. To fully silence them during quiet hours, use Focus in iPhone Settings.',
+  ],
   'quietHoursRemindersTitle': [
     'تطبيق ساعات الهدوء على تذكيراتي',
     'Silence my personal reminders during quiet hours',
@@ -1530,6 +1534,24 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
                     activeThumbColor: pal.primary,
                   ),
                 ],
+              ],
+            ),
+          ),
+        if (!isWeb && defaultTargetPlatform == TargetPlatform.iOS)
+          Padding(
+            key: const Key('quietHoursIosNativeNote'),
+            padding: const EdgeInsetsDirectional.only(top: 10, start: 4, end: 4),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(Icons.info_outline, size: 16, color: pal.muted),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    context.tr('quietHoursIosNativeNote'),
+                    style: TextStyle(fontSize: 12.5, color: pal.muted, height: 1.45),
+                  ),
+                ),
               ],
             ),
           ),
