@@ -8,8 +8,10 @@ import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/media.dart';
 import 'package:church_portal/domain/revisions.dart';
 import 'package:church_portal/ui/admin/admin_schema.dart';
+import 'package:church_portal/ui/admin/admin_strings.dart';
 import 'package:church_portal/ui/admin/advanced_owner_screen.dart';
 import 'package:church_portal/ui/admin/doc_editor.dart';
+import 'package:church_portal/ui/admin/media_picker_dialog.dart';
 import 'package:church_portal/ui/admin/pending_delete.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -57,6 +59,9 @@ class _TrackedMediaRepo implements MediaRepository {
 
   @override
   Future<void> delete(String mediaId) async {
+    if (refsById[mediaId]?.isNotEmpty == true) {
+      throw MediaReferencedException(mediaId);
+    }
     deletedIds.add(mediaId);
     items.removeWhere((e) => e.id == mediaId);
     bytesById.remove(mediaId);
@@ -64,13 +69,23 @@ class _TrackedMediaRepo implements MediaRepository {
   }
 
   @override
+  Future<bool> canAddRef(String mediaId, String? docPath) async {
+    final list = refsById[mediaId];
+    if (list == null) return true;
+    if (docPath != null && docPath.isNotEmpty && list.contains(docPath)) return true;
+    return list.length < MediaLimits.maxRefs;
+  }
+
+  @override
   Future<void> addRef(String mediaId, String docPath) async {
     addRefCalls.add((mediaId: mediaId, docPath: docPath));
     final list = refsById[mediaId];
     // Mirrors FirestoreMediaRepository: legacy ref-less docs stay untracked.
-    if (list != null && !list.contains(docPath) && list.length < MediaLimits.maxRefs) {
-      list.add(docPath);
+    if (list == null || list.contains(docPath)) return;
+    if (list.length >= MediaLimits.maxRefs) {
+      throw MediaRefLimitException(mediaId);
     }
+    list.add(docPath);
   }
 
   @override
@@ -96,9 +111,12 @@ class _TrackedMediaRepo implements MediaRepository {
 
   @override
   Future<void> setRefs(String mediaId, List<String> refs) async {
-    final capped = refs.take(MediaLimits.maxRefs).toList();
-    setRefsCalls.add((mediaId: mediaId, refs: capped));
-    refsById[mediaId] = capped;
+    final deduped = refs.where((r) => r.isNotEmpty).toSet().toList();
+    if (deduped.length > MediaLimits.maxRefs) {
+      throw MediaRefLimitException(mediaId);
+    }
+    setRefsCalls.add((mediaId: mediaId, refs: deduped));
+    refsById[mediaId] = deduped;
   }
 
   @override
@@ -642,6 +660,329 @@ void main() {
         expect(media.setRefsCalls.map((e) => e.mediaId), contains('m-live-legacy'));
         expect(media.refsById['m-live-legacy'], ['saints/s1']);
       }
+    });
+
+    testWidgets('sweep delete skips photos referenced after scan & backfill rescans live docs before writing',
+        (tester) async {
+      final now = DateTime.utc(2026, 11, 29, 12, 0);
+      final items = <MediaListItem>[
+        MediaListItem(
+          id: 'm-live-legacy',
+          w: 800,
+          h: 600,
+          bytes: 15000,
+          createdAt: now.subtract(const Duration(days: 30)),
+          refs: null,
+          previewBytes: _tinyPng,
+        ),
+        MediaListItem(
+          id: 'm-raced-orphan',
+          w: 800,
+          h: 600,
+          bytes: 10000,
+          createdAt: now.subtract(const Duration(days: 2)),
+          refs: const [],
+          previewBytes: _tinyPng,
+        ),
+        MediaListItem(
+          id: 'm-true-orphan',
+          w: 800,
+          h: 600,
+          bytes: 10000,
+          createdAt: now.subtract(const Duration(days: 2)),
+          refs: const [],
+          previewBytes: _tinyPng,
+        ),
+      ];
+      tester.view.physicalSize = const Size(1200, 1400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final media = _TrackedMediaRepo(initialItems: items);
+      final repo = _SweepAdminBackend(
+        trackedMedia: media,
+        initialDocs: {
+          'settings/features': {'errorReporting': true},
+        },
+        initialCollections: {
+          'saints': [
+            AdminDoc('s1', {
+              'nameAr': 'مارمينا',
+              'image': {'source': 'inline', 'mediaId': 'm-live-legacy'},
+            }),
+          ],
+          'meetings': <AdminDoc>[],
+        },
+      );
+
+      await tester.pumpWidget(_app(
+        AdvancedOwnerScreen(
+          repo: repo,
+          appCheckActive: true,
+          onSendTestError: () async => true,
+          clock: () => now,
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      Future<void> scrollAndTap(Finder target) async {
+        await tester.drag(find.byType(ListView).first, const Offset(0, -500));
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(target);
+        await tester.pumpAndSettle();
+        await tester.tap(target);
+        await tester.pumpAndSettle();
+      }
+
+      await scrollAndTap(find.byKey(const ValueKey('adv-media-scan')));
+      expect(find.byKey(const ValueKey('adv-orphan-m-raced-orphan')), findsOneWidget);
+      expect(find.byKey(const ValueKey('adv-orphan-m-true-orphan')), findsOneWidget);
+
+      // Concurrent editor saves a meeting reusing both m-raced-orphan and m-live-legacy AFTER scan!
+      repo.collections['meetings']!.add(AdminDoc('m-new', {
+        'nameAr': 'اجتماع جديد',
+        'image': {'source': 'inline', 'mediaId': 'm-raced-orphan'},
+        'gallery': [
+          {'source': 'inline', 'mediaId': 'm-live-legacy'},
+        ],
+      }));
+
+      await scrollAndTap(find.byKey(const ValueKey('adv-media-delete')));
+      await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+      await tester.pumpAndSettle();
+
+      // Only m-true-orphan is deleted; m-raced-orphan is preserved!
+      expect(media.deletedIds, ['m-true-orphan']);
+      expect(media.bytesById.containsKey('m-raced-orphan'), isTrue);
+
+      await scrollAndTap(find.byKey(const ValueKey('adv-media-backfill')));
+      expect(media.refsById['m-live-legacy'], containsAll(['saints/s1', 'meetings/m-new']));
+    });
+  });
+
+  group('#165 CodeRabbit safety & memory fixes', () {
+    final saintsDef = collectionById('saints')!;
+    final enc = EncodedImage(_tinyPng, 'image/webp', 800, 600);
+
+    testWidgets('MediaPickerDialog hides recent unsettled uploads, blocks 20-ref items, and drops previewBytes',
+        (tester) async {
+      final now = DateTime.utc(2026, 11, 29, 12, 0);
+      final media = _TrackedMediaRepo(initialItems: [
+        MediaListItem(
+          id: 'recent-unsettled',
+          w: 800,
+          h: 600,
+          bytes: 5000,
+          createdAt: now.subtract(const Duration(minutes: 2)),
+          refs: const [],
+          previewBytes: _tinyPng,
+        ),
+        MediaListItem(
+          id: 'recent-settled',
+          w: 800,
+          h: 600,
+          bytes: 5000,
+          createdAt: now.subtract(const Duration(minutes: 2)),
+          refs: const ['meetings/m1'],
+          previewBytes: _tinyPng,
+        ),
+        MediaListItem(
+          id: 'at-limit',
+          w: 800,
+          h: 600,
+          bytes: 5000,
+          createdAt: now.subtract(const Duration(days: 1)),
+          refs: [for (var i = 0; i < 20; i++) 'meetings/m-$i'],
+          previewBytes: _tinyPng,
+        ),
+      ]);
+
+      MediaListItem? picked;
+      await tester.pumpWidget(_app(
+        Builder(
+          builder: (ctx) => ElevatedButton(
+            onPressed: () async {
+              picked = await showMediaPickerDialog(
+                ctx,
+                media: media,
+                currentDocPath: 'saints/s1',
+                clock: () => now,
+              );
+            },
+            child: const Text('Open'),
+          ),
+        ),
+      ));
+      await tester.tap(find.text('Open'));
+      await tester.pumpAndSettle();
+
+      // Unsettled recent upload is hidden; settled & limit-reached items are shown.
+      expect(find.byKey(const ValueKey('mediaPickerItem-recent-unsettled')), findsNothing);
+      expect(find.byKey(const ValueKey('mediaPickerItem-recent-settled')), findsOneWidget);
+      expect(find.byKey(const ValueKey('mediaPickerItem-at-limit')), findsOneWidget);
+
+      // Tapping at-limit item keeps dialog open and shows error message.
+      await tester.tap(find.byKey(const ValueKey('mediaPickerItem-at-limit')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('mediaPickerDialog')), findsOneWidget);
+      expect(find.text(adminStrings['mediaRefLimitReached']![0]), findsOneWidget);
+      expect(picked, isNull);
+
+      // Tapping settled item returns item with previewBytes dropped (MediaCache hydrated).
+      await tester.tap(find.byKey(const ValueKey('mediaPickerItem-recent-settled')));
+      await tester.pumpAndSettle();
+      expect(picked, isNotNull);
+      expect(picked!.id, 'recent-settled');
+      expect(picked!.previewBytes, isNull);
+      expect(MediaCache.instance.contains('recent-settled'), isTrue);
+    });
+
+    testWidgets('DocEditor rejects 21st ref before saving content and rolls back pre-attached refs on failure',
+        (tester) async {
+      tester.view.physicalSize = const Size(1200, 2000);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final media = _TrackedMediaRepo(initialItems: [
+        MediaListItem(
+          id: 'nearly-full',
+          w: 800,
+          h: 600,
+          bytes: 5000,
+          createdAt: DateTime.utc(2026, 11, 1),
+          refs: [for (var i = 0; i < 19; i++) 'meetings/m-$i'],
+          previewBytes: _tinyPng,
+        ),
+      ]);
+
+      var saveCalls = 0;
+      await tester.pumpWidget(_app(
+        DocEditor(
+          title: 'Edit Saint',
+          fields: saintsDef.fields,
+          def: saintsDef,
+          docId: 's-20',
+          data: const {'nameAr': 'القديس'},
+          popOnSave: false,
+          media: media,
+          onSave: (_) async => saveCalls++,
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.ensureVisible(find.byKey(const Key('imageLibraryBtn')));
+      await tester.tap(find.byKey(const Key('imageLibraryBtn')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('mediaPickerItem-nearly-full')));
+      await tester.pumpAndSettle();
+
+      // Another admin claims the 20th slot before this editor clicks Save.
+      media.refsById['nearly-full']!.add('alerts/a-20');
+
+      await tester.ensureVisible(find.byKey(const Key('editor-save')));
+      await tester.tap(find.byKey(const Key('editor-save')));
+      await tester.pumpAndSettle();
+
+      expect(saveCalls, 0, reason: 'must reject 21st reuse before writing document content');
+      expect(find.byKey(const Key('editor-save-error')), findsOneWidget);
+      expect(media.refsById['nearly-full']!.length, 20);
+      expect(media.refsById['nearly-full'], isNot(contains('saints/s-20')));
+    });
+
+    testWidgets('new doc attaches cover ref immediately after chunk 0 even if gallery chunk fails',
+        (tester) async {
+      tester.view.physicalSize = const Size(1200, 3200);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final media = _TrackedMediaRepo();
+      await tester.pumpWidget(_app(
+        DocEditor(
+          title: 'New Saint',
+          fields: saintsDef.fields,
+          def: saintsDef,
+          popOnSave: false,
+          media: media,
+          pickImage: () async => _tinyPng,
+          prepareImage: (_) async => enc,
+          onSave: (_) async {},
+          onSaveWithId: (chunk) async {
+            if (chunk.containsKey('gallery')) throw StateError('gallery-failed');
+            return 'new-99';
+          },
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byKey(const ValueKey('field-nameAr')), 'القديس');
+      await tester.ensureVisible(find.byKey(const Key('imageUploadBtn')));
+      await tester.tap(find.byKey(const Key('imageUploadBtn')));
+      await tester.pumpAndSettle();
+
+      await tester.ensureVisible(find.byKey(const Key('group-media')));
+      await tester.tap(find.byKey(const Key('group-media')));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.byKey(const Key('galleryUploadBtn')));
+      await tester.tap(find.byKey(const Key('galleryUploadBtn')));
+      await tester.pumpAndSettle();
+
+      await tester.ensureVisible(find.byKey(const Key('editor-save')));
+      await tester.tap(find.byKey(const Key('editor-save')));
+      await tester.pumpAndSettle();
+
+      // Cover up-1 committed in chunk 0 -> must already have ref ['saints/new-99']!
+      expect(media.refsById['up-1'], ['saints/new-99']);
+      expect(media.bytesById.containsKey('up-1'), isTrue);
+      // Uncommitted gallery upload up-2 was rolled back!
+      expect(media.deletedIds, ['up-2']);
+    });
+
+    testWidgets('existing doc rollback on save failure releases pre-attached ref without deleting shared media',
+        (tester) async {
+      tester.view.physicalSize = const Size(1200, 2000);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final media = _TrackedMediaRepo(initialItems: [
+        MediaListItem(
+          id: 'shared-lib',
+          w: 800,
+          h: 600,
+          bytes: 5000,
+          createdAt: DateTime.utc(2026, 11, 1),
+          refs: const ['meetings/m1'],
+          previewBytes: _tinyPng,
+        ),
+      ]);
+
+      await tester.pumpWidget(_app(
+        DocEditor(
+          title: 'Edit Saint',
+          fields: saintsDef.fields,
+          def: saintsDef,
+          docId: 's-fail',
+          data: const {'nameAr': 'القديس'},
+          popOnSave: false,
+          media: media,
+          onSave: (_) async => throw StateError('write-failed'),
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.ensureVisible(find.byKey(const Key('imageLibraryBtn')));
+      await tester.tap(find.byKey(const Key('imageLibraryBtn')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('mediaPickerItem-shared-lib')));
+      await tester.pumpAndSettle();
+
+      await tester.ensureVisible(find.byKey(const Key('editor-save')));
+      await tester.tap(find.byKey(const Key('editor-save')));
+      await tester.pumpAndSettle();
+
+      // Pre-attached ref was rolled back, leaving only meetings/m1 and keeping media alive.
+      expect(media.refsById['shared-lib'], ['meetings/m1']);
+      expect(media.deletedIds, isEmpty);
+      expect(media.bytesById.containsKey('shared-lib'), isTrue);
     });
   });
 }
