@@ -795,6 +795,23 @@ describe('SEC-04: season flag, coordinates flag and safe links', () => {
     await assertFails(setDoc(doc(ed, 'seasons', 's3'), { ...season, replacesRegular: 1 }));
   });
 
+  test('Season.announceUpcoming (bool) and Season.announceFrom (Timestamp) (#142)', async () => {
+    const ed = db(EDITOR);
+    const season = { key: 'nativity', nameAr: 'عيد الميلاد', active: true };
+    const ts = Timestamp.fromDate(new Date('2027-01-01T10:00:00Z'));
+
+    await assertSucceeds(setDoc(doc(ed, 'seasons', 'sa1'), { ...season, announceUpcoming: false }));
+    await assertSucceeds(setDoc(doc(ed, 'seasons', 'sa2'), { ...season, announceUpcoming: true, announceFrom: ts }));
+    await assertSucceeds(updateDoc(doc(ed, 'seasons', 'sa2'), { announceFrom: null, ...stamp() }));
+    await assertSucceeds(updateDoc(doc(ed, 'seasons', 'sa1'), { announceUpcoming: true, announceFrom: ts, ...stamp() }));
+
+    await assertFails(setDoc(doc(ed, 'seasons', 'sa_bad_bool1'), { ...season, announceUpcoming: 'yes' }));
+    await assertFails(setDoc(doc(ed, 'seasons', 'sa_bad_bool2'), { ...season, announceUpcoming: null }));
+    await assertFails(updateDoc(doc(ed, 'seasons', 'sa1'), { announceUpcoming: 1, ...stamp() }));
+    await assertFails(setDoc(doc(ed, 'seasons', 'sa_bad_ts1'), { ...season, announceFrom: '2027-01-01' }));
+    await assertFails(updateDoc(doc(ed, 'seasons', 'sa2'), { announceFrom: 12345, ...stamp() }));
+  });
+
   test('settings/church: coordinatesApproximate is a bool and social links are http(s)', async () => {
     const ed = db(EDITOR);
     const ref = doc(ed, 'settings', 'church');

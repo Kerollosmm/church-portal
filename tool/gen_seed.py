@@ -324,6 +324,7 @@ for _col in VISIBLE_SEEDED:
 for _doc in seasons.values():
     _doc.setdefault("active", True)
     _doc.setdefault("deletedAt", None)
+    _doc.setdefault("announceUpcoming", True)
 
 seed = {"settings": settings, "alerts": alerts, "seasons": seasons, "liturgies": liturgies, "meetings": meetings,
         "activities": activities, "facilities": facilities, "priests": priests, "milestones": milestones, "saints": saints}

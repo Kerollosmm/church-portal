@@ -187,6 +187,23 @@ export async function runDailySeasons(
 
     if (daysRemaining === null) continue;
 
+    // #142: pre-season alerts (daysRemaining > 0) honor announceUpcoming and
+    // announceFrom so draft seasons are not announced early; on startsAt
+    // (daysRemaining === 0), an active season activates automatically.
+    if (daysRemaining > 0) {
+      if (data.announceUpcoming === false) continue;
+      const rawAnnounceFrom =
+        typeof data.announceFrom === 'string'
+          ? data.announceFrom
+          : data.announceFrom?.timestampValue;
+      if (rawAnnounceFrom) {
+        const announceFromMs = Date.parse(rawAnnounceFrom);
+        if (Number.isFinite(announceFromMs) && now.getTime() < announceFromMs) {
+          continue;
+        }
+      }
+    }
+
     const logKey = `season:${s.id}:${startDateIso}:${daysRemaining}`;
     if (sentKeys.has(logKey)) continue;
 
