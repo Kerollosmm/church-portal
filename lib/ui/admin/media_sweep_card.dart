@@ -1,0 +1,433 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../../core/l10n.dart';
+import '../../core/theme.dart';
+import '../../data/admin_repository.dart';
+import '../../data/media_repository.dart';
+import '../../domain/media.dart';
+import '../../domain/media_audit.dart';
+import '../../domain/revisions.dart';
+import '../widgets/item_image.dart';
+import 'admin_schema.dart';
+import 'admin_strings.dart';
+import 'admin_validators.dart';
+import 'confirm_named.dart';
+
+/// Owner-only «تنظيف الصور غير المستخدمة» card inside [AdvancedOwnerScreen]
+/// (#165): scans all 10 [imageCollections] (including 30-day trash),
+/// `admin_revisions`, and `media/` in pages of 20, protects uploads younger
+/// than 15 minutes, batch-deletes confirmed orphans, and offers `refs` backfill
+/// for legacy media docs.
+class MediaSweepCard extends StatefulWidget {
+  final AdminBackend repo;
+  final DateTime Function()? clock;
+
+  const MediaSweepCard({
+    super.key,
+    required this.repo,
+    this.clock,
+  });
+
+  @override
+  State<MediaSweepCard> createState() => _MediaSweepCardState();
+}
+
+class _MediaSweepCardState extends State<MediaSweepCard> {
+  bool _scanning = false;
+  bool _deleting = false;
+  bool _backfilling = false;
+  int _progressDone = 0;
+  int _progressTotal = 0;
+  MediaAuditResult? _result;
+  String? _error;
+
+  bool get _busy => _scanning || _deleting || _backfilling;
+
+  @override
+  void didUpdateWidget(covariant MediaSweepCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.repo != oldWidget.repo) {
+      _result = null;
+      _error = null;
+    }
+  }
+
+  String _formatSize(int bytes, {required bool isAr}) {
+    if (bytes >= 1000000) {
+      final mb = (bytes / 1000000).toStringAsFixed(2);
+      return isAr ? '$mb م.ب' : '$mb MB';
+    }
+    final kb = bytes == 0 ? 0 : (bytes / 1000).ceil();
+    return isAr ? '$kb ك.ب' : '$kb KB';
+  }
+
+  Future<void> _scan() async {
+    final media = widget.repo.media;
+    if (media == null || _busy) return;
+    setState(() {
+      _scanning = true;
+      _error = null;
+    });
+    try {
+      final colFutures = [
+        for (final col in imageCollections) widget.repo.getCollectionOnce(col),
+      ];
+      final revFuture = widget.repo.getCollectionOnce(adminRevisionsCollection);
+      final colSnapshots = await Future.wait(colFutures);
+      final revDocs = await revFuture;
+
+      final allDocs = <({String collection, String docId, Map<String, dynamic> data})>[];
+      for (var i = 0; i < imageCollections.length; i++) {
+        final col = imageCollections[i];
+        for (final d in colSnapshots[i]) {
+          allDocs.add((collection: col, docId: d.id, data: d.data));
+        }
+      }
+
+      final mediaItems = <MediaListItem>[];
+      String? cursor;
+      while (true) {
+        final page = await media.listPage(limit: 20, startAfterId: cursor);
+        mediaItems.addAll(page.items);
+        for (final item in page.items) {
+          final bytes = item.previewBytes;
+          if (bytes != null && bytes.isNotEmpty) {
+            MediaCache.instance.put(item.id, bytes);
+          }
+        }
+        if (!page.hasMore || page.nextCursor == null || page.nextCursor == cursor) break;
+        cursor = page.nextCursor;
+      }
+
+      final now = (widget.clock?.call() ?? DateTime.now()).toUtc();
+      final result = auditMediaLibrary(
+        mediaItems: mediaItems,
+        allDocs: allDocs,
+        allRevisions: [for (final r in revDocs) r.data],
+        now: now,
+      );
+      if (!mounted) return;
+      setState(() {
+        _result = result;
+        _scanning = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _scanning = false;
+        _error = context.tr('adv_sweepScanFailed', {'e': formatAdminError(e, isAr: context.isAr)});
+      });
+    }
+  }
+
+  Future<void> _deleteOrphans() async {
+    final media = widget.repo.media;
+    final scan = _result;
+    if (media == null || scan == null || scan.orphanItems.isEmpty || _busy) return;
+
+    final isAr = context.isAr;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final orphans = List<MediaListItem>.of(scan.orphanItems);
+    final ok = await confirmNamedAction(
+      context,
+      title: context.tr('adv_sweepDeleteConfirmTitle'),
+      summary: context.tr('adv_sweepDeleteConfirmBody', {
+        'n': '${orphans.length}',
+        'size': _formatSize(scan.reclaimableBytes, isAr: isAr),
+      }),
+      actionLabel: context.tr('adv_sweepDeleteAction'),
+      destructive: true,
+    );
+    if (!ok || !mounted) return;
+
+    setState(() {
+      _deleting = true;
+      _progressDone = 0;
+      _progressTotal = orphans.length;
+      _error = null;
+    });
+
+    final deletedIds = <String>{};
+    try {
+      for (var i = 0; i < orphans.length; i += 20) {
+        final end = (i + 20) > orphans.length ? orphans.length : i + 20;
+        final chunk = orphans.sublist(i, end);
+        await Future.wait([
+          for (final item in chunk)
+            media.delete(item.id).then((_) {
+              deletedIds.add(item.id);
+              MediaCache.instance.evict(item.id);
+            }),
+        ]);
+        if (!mounted) return;
+        setState(() => _progressDone = deletedIds.length);
+      }
+      if (!mounted) return;
+      final doneMsg = context.tr('adv_sweepDeletedDone', {'n': '${deletedIds.length}'});
+      setState(() {
+        _result = _result?.withoutDeletedIds(deletedIds);
+        _deleting = false;
+      });
+      messenger
+        ?..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(doneMsg)));
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _result = _result?.withoutDeletedIds(deletedIds);
+        _deleting = false;
+        _error = context.tr('adv_sweepDeleteFailed', {'e': formatAdminError(e, isAr: context.isAr)});
+      });
+    }
+  }
+
+  Future<void> _backfillRefs() async {
+    final media = widget.repo.media;
+    final scan = _result;
+    if (media == null || scan == null || scan.backfillTargets.isEmpty || _busy) return;
+
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final entries = scan.backfillTargets.entries.toList();
+    setState(() {
+      _backfilling = true;
+      _progressDone = 0;
+      _progressTotal = entries.length;
+      _error = null;
+    });
+
+    var updated = 0;
+    try {
+      for (var i = 0; i < entries.length; i += 20) {
+        final end = (i + 20) > entries.length ? entries.length : i + 20;
+        final chunk = entries.sublist(i, end);
+        await Future.wait([
+          for (final e in chunk)
+            media.setRefs(e.key, e.value).then((_) {
+              updated++;
+            }),
+        ]);
+        if (!mounted) return;
+        setState(() => _progressDone = updated);
+      }
+      if (!mounted) return;
+      final doneMsg = context.tr('adv_sweepBackfillDone', {'n': '$updated'});
+      setState(() {
+        _result = MediaAuditResult(
+          totalCount: scan.totalCount,
+          referencedCount: scan.referencedCount,
+          orphanItems: scan.orphanItems,
+          recentSkippedCount: scan.recentSkippedCount,
+          reclaimableBytes: scan.reclaimableBytes,
+          refsMap: scan.refsMap,
+          backfillTargets: const {},
+        );
+        _backfilling = false;
+      });
+      messenger
+        ?..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(doneMsg)));
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _backfilling = false;
+        _error = context.tr('adv_sweepBackfillFailed', {'e': formatAdminError(e, isAr: context.isAr)});
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    registerAdminStrings();
+    final media = widget.repo.media;
+    final scan = _result;
+    final isAr = context.isAr;
+
+    return Card(
+      key: const ValueKey('adv-media-sweep'),
+      margin: const EdgeInsets.only(bottom: 14),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(children: [
+              Icon(Icons.cleaning_services_outlined, color: context.pal.primary),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  context.tr('adv_sweepTitle'),
+                  style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16, color: context.pal.primary),
+                ),
+              ),
+            ]),
+            const SizedBox(height: 8),
+            Text(
+              context.tr('adv_sweepHint'),
+              style: TextStyle(fontSize: 12.5, color: context.pal.muted, height: 1.45),
+            ),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                OutlinedButton.icon(
+                  key: const ValueKey('adv-media-scan'),
+                  onPressed: media == null || _busy ? null : _scan,
+                  icon: _scanning
+                      ? const SizedBox.square(dimension: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                      : const Icon(Icons.search_rounded),
+                  label: Text(context.tr(_scanning ? 'adv_sweepScanning' : 'adv_sweepScan')),
+                ),
+                FilledButton.icon(
+                  key: const ValueKey('adv-media-delete'),
+                  style: FilledButton.styleFrom(backgroundColor: context.pal.alert),
+                  onPressed: media == null || _busy || scan == null || scan.orphanItems.isEmpty
+                      ? null
+                      : _deleteOrphans,
+                  icon: _deleting
+                      ? const SizedBox.square(dimension: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                      : const Icon(Icons.delete_sweep_outlined),
+                  label: Text(
+                    _deleting
+                        ? context.tr('adv_sweepDeleteProgress', {
+                            'done': '$_progressDone',
+                            'total': '$_progressTotal',
+                          })
+                        : context.tr('adv_sweepDelete'),
+                  ),
+                ),
+                if (scan != null && scan.backfillTargets.isNotEmpty)
+                  OutlinedButton.icon(
+                    key: const ValueKey('adv-media-backfill'),
+                    onPressed: media == null || _busy ? null : _backfillRefs,
+                    icon: _backfilling
+                        ? const SizedBox.square(dimension: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                        : const Icon(Icons.link_outlined),
+                    label: Text(
+                      _backfilling
+                          ? context.tr('adv_sweepBackfillProgress', {
+                              'done': '$_progressDone',
+                              'total': '$_progressTotal',
+                            })
+                          : context.tr('adv_sweepBackfill'),
+                    ),
+                  ),
+              ],
+            ),
+            if (_error != null) ...[
+              const SizedBox(height: 10),
+              Text(_error!, style: TextStyle(color: context.pal.alert, fontSize: 12.5)),
+            ],
+            if (scan != null) ...[
+              const Divider(height: 22),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  _SweepStatChip(context.tr('adv_sweepTotal', {'n': '${scan.totalCount}'})),
+                  _SweepStatChip(context.tr('adv_sweepReferenced', {'n': '${scan.referencedCount}'})),
+                  _SweepStatChip(
+                    scan.orphanItems.isEmpty
+                        ? context.tr('adv_sweepNone')
+                        : context.tr('adv_sweepOrphans', {
+                            'n': '${scan.orphanItems.length}',
+                            'size': _formatSize(scan.reclaimableBytes, isAr: isAr),
+                          }),
+                    alert: scan.orphanItems.isNotEmpty,
+                  ),
+                ],
+              ),
+              if (scan.recentSkippedCount > 0) ...[
+                const SizedBox(height: 8),
+                Text(
+                  context.tr('adv_sweepRecentSkipped', {'n': '${scan.recentSkippedCount}'}),
+                  style: TextStyle(fontSize: 12, color: context.pal.muted),
+                ),
+              ],
+              if (scan.orphanItems.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                LayoutBuilder(
+                  builder: (context, constraints) {
+                    final avail = constraints.maxWidth.clamp(140.0, 900.0);
+                    final cols = avail < 340 ? 2 : (avail < 560 ? 3 : 4);
+                    final tileW = ((avail - (cols - 1) * 8) / cols).floorToDouble();
+                    return Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        for (final item in scan.orphanItems)
+                          SizedBox(
+                            key: ValueKey('adv-orphan-${item.id}'),
+                            width: tileW,
+                            child: Container(
+                              clipBehavior: Clip.antiAlias,
+                              decoration: BoxDecoration(
+                                color: context.pal.surfaceAlt,
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(color: context.pal.alert.withValues(alpha: 0.35)),
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  AspectRatio(
+                                    aspectRatio: 4 / 3,
+                                    child: media == null
+                                        ? const SizedBox.shrink()
+                                        : MediaImageView(
+                                            image: MediaImage.inline(item.id, w: item.w, h: item.h),
+                                            loader: media.load,
+                                            fit: BoxFit.cover,
+                                            placeholder: Center(
+                                              child: Icon(Icons.image_outlined, color: context.pal.muted),
+                                            ),
+                                          ),
+                                  ),
+                                  Padding(
+                                    padding: const EdgeInsets.all(6),
+                                    child: Text(
+                                      _formatSize(item.bytes, isAr: isAr),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(fontSize: 11, color: context.pal.ink, fontWeight: FontWeight.w600),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                      ],
+                    );
+                  },
+                ),
+              ],
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SweepStatChip extends StatelessWidget {
+  final String text;
+  final bool alert;
+  const _SweepStatChip(this.text, {this.alert = false});
+
+  @override
+  Widget build(BuildContext context) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        decoration: BoxDecoration(
+          color: alert ? context.pal.alert.withValues(alpha: 0.12) : context.pal.surfaceAlt,
+          borderRadius: BorderRadius.circular(99),
+        ),
+        child: Text(
+          text,
+          style: TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w700,
+            color: alert ? context.pal.alert : context.pal.ink,
+          ),
+        ),
+      );
+}

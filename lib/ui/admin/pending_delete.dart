@@ -204,20 +204,26 @@ class _PendingCommit {
   }
 }
 
-/// Cleans up orphaned media referenced in [data] (both cover `image` and `gallery`).
-Future<void> removeOrphanedDocMedia(MediaRepository? media, Map<String, dynamic>? data) async {
-  if (media == null || data == null) return;
+/// Releases `media/{id}.refs` entries for inline media referenced in [data]
+/// (`image` and `gallery`) under [docPath] (`<collection>/<docId>`), deleting
+/// `media/{id}` only when its explicit `refs` list becomes empty and is not
+/// kept alive by `admin_revisions`.
+Future<void> releaseOrphanedDocMedia(
+  MediaRepository? media,
+  String docPath,
+  Map<String, dynamic>? data,
+) async {
+  if (media == null || data == null || docPath.isEmpty) return;
   final orphaned = orphanedDocMediaIds(data, null);
   if (orphaned.isEmpty) return;
   await Future.wait([
     for (final mid in orphaned)
-      media.delete(mid).catchError((Object _) {}),
+      media.releaseDocMediaRef(mid, docPath).catchError((Object _) => false),
   ]);
 }
 
-/// Best-effort cleanup of a permanently deleted document's media (including
-/// any media still referenced only by its last-save revision) and its
-/// `admin_revisions/{col}__{id}` doc (#160).
+/// Best-effort cleanup of a permanently deleted document's `admin_revisions`
+/// snapshot (#160) and ref-safe release of its inline media (#165).
 Future<void> _cleanupDeletedDocExtras(
   AdminBackend repo,
   String collection,
@@ -232,21 +238,23 @@ Future<void> _cleanupDeletedDocExtras(
       rev = await repo.getRevision(collection, id);
     } catch (_) {}
   }
-  if (removeMedia) {
-    await removeOrphanedDocMedia(repo.media, docData);
-    final revMediaIds = extractRevisionMediaIds(rev);
-    if (repo.media != null && revMediaIds.isNotEmpty) {
-      final docMediaIds = docData == null ? const <String>{} : extractDocMediaIds(docData);
-      await Future.wait([
-        for (final mid in revMediaIds)
-          if (!docMediaIds.contains(mid)) repo.media!.delete(mid).catchError((Object _) {}),
-      ]);
-    }
-  }
   if (hasRevision) {
     try {
       await repo.deleteRevision(collection, id);
     } catch (_) {}
+  }
+  if (removeMedia && repo.media != null) {
+    final docPath = '$collection/$id';
+    final allIds = <String>{
+      if (docData != null) ...extractDocMediaIds(docData),
+      ...extractRevisionMediaIds(rev),
+    };
+    if (allIds.isNotEmpty) {
+      await Future.wait([
+        for (final mid in allIds)
+          repo.media!.releaseDocMediaRef(mid, docPath).catchError((Object _) => false),
+      ]);
+    }
   }
 }
 
