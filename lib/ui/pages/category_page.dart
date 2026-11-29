@@ -101,11 +101,12 @@ class CategoryPage extends ConsumerWidget {
               provider: entriesProvider,
               retry: entriesProvider,
               builder: (context, all) {
-                final items = entriesOf(c.id, all);
+                final now = ref.watch(customScheduleNowProvider);
+                final items = entriesOf(c.id, all, now: now);
                 final f = ref.watch(featuresProvider);
                 final pagesAsync = f.enabled(Sections.customPages) ? ref.watch(customPagesProvider) : null;
                 final pagesList = pagesAsync?.value;
-                final sPages = pagesList != null ? sectionPages(c.id, pagesList) : const <CustomPage>[];
+                final sPages = pagesList != null ? sectionPages(c.id, pagesList, now: now) : const <CustomPage>[];
                 if (items.isEmpty && sPages.isEmpty) {
                   if (pagesAsync != null && pagesList == null) {
                     if (pagesAsync.hasError) {
@@ -162,7 +163,8 @@ class BuiltInSectionPages extends ConsumerWidget {
     }
     final pages = pagesAsync.value;
     if (pages == null) return const SizedBox.shrink();
-    final list = sectionPages(sectionId, pages);
+    final now = ref.watch(customScheduleNowProvider);
+    final list = sectionPages(sectionId, pages, now: now);
     if (list.isEmpty) return const SizedBox.shrink();
     return Reveal(
       child: Padding(
