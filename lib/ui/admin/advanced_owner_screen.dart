@@ -8,6 +8,7 @@ import 'admin_schema.dart';
 import 'admin_screens.dart';
 import 'admin_strings.dart';
 import 'admin_validators.dart';
+import 'media_sweep_card.dart';
 import 'screen_header.dart';
 import 'state_switch.dart';
 import 'unsaved_guard.dart';
@@ -20,12 +21,14 @@ class AdvancedOwnerScreen extends StatefulWidget {
   final AdminBackend repo;
   final bool appCheckActive;
   final Future<bool> Function() onSendTestError;
+  final DateTime Function()? clock;
 
   const AdvancedOwnerScreen({
     super.key,
     required this.repo,
     this.appCheckActive = false,
     this.onSendTestError = ErrorReporting.sendTestEvent,
+    this.clock,
   });
 
   @override
@@ -371,6 +374,7 @@ class _AdvancedOwnerScreenState extends State<AdvancedOwnerScreen> with SingleTi
                     ),
                   ),
                 ),
+                MediaSweepCard(repo: widget.repo, clock: widget.clock),
               ],
             ),
           ),

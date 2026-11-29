@@ -2458,6 +2458,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
         docId: d?.id,
         newDefaults: {...editDef.newDefaults, ...extraDefaults},
         onSave: (data) async => id = await repo.save(editDef.name, id, data),
+        onSaveWithId: (data) async => id = await repo.save(editDef.name, id, data),
         onSaveFresh: d == null
             ? null
             : (data, expectedUpdatedAt) =>
