@@ -586,6 +586,10 @@ class Liturgy implements Hideable {
       );
   int? get startMinutes => parseHm(start);
   int? get endMinutes => parseHm(end);
+
+  /// Calendar export recurrence bound: only regular weekly liturgies
+  /// (`seasonKey == null && date == null`) use `validUntil`.
+  DateTime? get calendarRecurUntil => (seasonKey == null && date == null) ? validUntil : null;
 }
 
 class Meeting implements Hideable {
