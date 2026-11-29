@@ -9250,22 +9250,33 @@ class _TestMediaRepo implements MediaRepository {
 
   @override
   Future<MediaImage> upload(EncodedImage img, {String alt = '', String? initialRef}) async {
-    if (initialRef != null && initialRef.isNotEmpty) {
-      refs['m1'] = [initialRef];
-    }
+    refs['m1'] = [if (initialRef != null && initialRef.isNotEmpty) initialRef];
     return MediaImage(source: MediaSource.inline, mediaId: 'm1');
   }
 
   @override
   Future<void> delete(String mediaId) async {
+    if (refs[mediaId]?.isNotEmpty == true) {
+      throw MediaReferencedException(mediaId);
+    }
     deleted.add(mediaId);
     refs.remove(mediaId);
   }
 
   @override
+  Future<bool> canAddRef(String mediaId, String? docPath) async {
+    final list = refs[mediaId];
+    if (list == null) return true;
+    if (docPath != null && docPath.isNotEmpty && list.contains(docPath)) return true;
+    return list.length < MediaLimits.maxRefs;
+  }
+
+  @override
   Future<void> addRef(String mediaId, String docPath) async {
-    final list = refs.putIfAbsent(mediaId, () => []);
-    if (!list.contains(docPath)) list.add(docPath);
+    final list = refs[mediaId];
+    if (list == null || list.contains(docPath)) return;
+    if (list.length >= MediaLimits.maxRefs) throw MediaRefLimitException(mediaId);
+    list.add(docPath);
   }
 
   @override
