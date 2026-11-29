@@ -126,7 +126,7 @@ content docs so **lists never download image bytes** (a card fetches its own ima
 | `createdBy` | string | **required**, the admin's token email (or uid) on create (unchanged on update) |
 | `refs` | list ≤ 20 | canonical `'<collection>/<docId>'` strings (ADR-100); absent on legacy pre-#165 docs |
 
-Public read (`get`), admin `list` (`orderBy('createdAt', descending: true)`), admin create/update/delete (`validMedia`). Written by `FirestoreMediaRepository.upload` (seeding `refs: [initialRef]` when known or `[]` before new-doc creation), extended via `addRef` on library reuse, and released via `releaseDocMediaRef` (removes `'<collection>/<docId>'` and deletes `media/{id}` only when an explicit `refs` list becomes empty and no `admin_revisions/{col}__{docId}` keeps it alive; legacy docs without `refs` are left for the Owner Orphan Sweep). Not seeded.
+Public read (`get`), admin `list` (`orderBy('createdAt', descending: true)`), admin create/update/delete (`validMedia`). Written by `FirestoreMediaRepository.upload` (seeding `refs: [initialRef]` when known or `[]` before new-doc creation), extended via `addRef` on library reuse (legacy docs without `refs` are left untracked), and released via `releaseDocMediaRef` (removes `'<collection>/<docId>'` and deletes `media/{id}` only when an explicit `refs` list becomes empty and no `admin_revisions/{col}__{docId}` keeps it alive; legacy docs without `refs` are left for the Owner Orphan Sweep). Not seeded.
 
 ## `settings/church` — `ChurchSettings`
 

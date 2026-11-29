@@ -67,9 +67,8 @@ class _TrackedMediaRepo implements MediaRepository {
   Future<void> addRef(String mediaId, String docPath) async {
     addRefCalls.add((mediaId: mediaId, docPath: docPath));
     final list = refsById[mediaId];
-    if (list == null) {
-      refsById[mediaId] = [docPath];
-    } else if (!list.contains(docPath)) {
+    // Mirrors FirestoreMediaRepository: legacy ref-less docs stay untracked.
+    if (list != null && !list.contains(docPath) && list.length < MediaLimits.maxRefs) {
       list.add(docPath);
     }
   }
@@ -393,6 +392,55 @@ void main() {
       expect(media.deletedIds, ['solo-1']);
       expect(media.refsById['shared-1'], ['saints/b']);
       expect(media.refsById.containsKey('legacy-1'), isTrue);
+    });
+
+    testWidgets('reusing a legacy ref-less photo keeps it untracked so removing it later never deletes it',
+        (tester) async {
+      tester.view.physicalSize = const Size(1200, 1800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      // legacy-1 is still shown by some other doc that is not listed anywhere.
+      final media = _TrackedMediaRepo(initialItems: [
+        MediaListItem(id: 'legacy-1', w: 800, h: 600, bytes: 5000, refs: null, previewBytes: _tinyPng),
+      ]);
+
+      await tester.pumpWidget(_app(
+        DocEditor(
+          title: 'Edit Doc B',
+          fields: saintsDef.fields,
+          def: saintsDef,
+          docId: 'doc-b',
+          data: const {'nameAr': 'القديس ب'},
+          popOnSave: false,
+          media: media,
+          onSave: (_) async {},
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.ensureVisible(find.byKey(const Key('imageLibraryBtn')));
+      await tester.tap(find.byKey(const Key('imageLibraryBtn')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('mediaPickerItem-legacy-1')));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.byKey(const Key('editor-save')));
+      await tester.tap(find.byKey(const Key('editor-save')));
+      await tester.pumpAndSettle();
+
+      expect(media.uploads, isEmpty);
+      expect(media.refsById['legacy-1'], isNull, reason: 'addRef must not seed refs on a legacy doc');
+
+      await tester.ensureVisible(find.byKey(const Key('imageRemoveBtn')));
+      await tester.tap(find.byKey(const Key('imageRemoveBtn')));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.byKey(const Key('editor-save')));
+      await tester.tap(find.byKey(const Key('editor-save')));
+      await tester.pumpAndSettle();
+
+      expect(media.releaseCalls, contains((mediaId: 'legacy-1', docPath: 'saints/doc-b')));
+      expect(media.deletedIds, isEmpty);
+      expect(media.bytesById.containsKey('legacy-1'), isTrue);
     });
 
     testWidgets('creating a new document with a reused library photo attaches addRef to the new docId',

@@ -44,6 +44,9 @@ abstract class MediaRepository {
   Future<void> delete(String mediaId);
 
   /// Adds [docPath] (`<collection>/<docId>`) to `media/{mediaId}.refs`.
+  /// No-op for legacy docs without an explicit `refs` list (they stay
+  /// untracked, and so never auto-deleted, until the owner sweep backfills
+  /// them) and when `refs` is already at [MediaLimits.maxRefs].
   Future<void> addRef(String mediaId, String docPath);
 
   /// Removes [docPath] from `media/{mediaId}.refs` and returns the remaining
@@ -109,8 +112,22 @@ class FirestoreMediaRepository implements MediaRepository {
   @override
   Future<void> addRef(String mediaId, String docPath) async {
     if (docPath.isEmpty) return;
-    await db.doc('media/$mediaId').update({
-      'refs': FieldValue.arrayUnion([docPath]),
+    final ref = db.doc('media/$mediaId');
+    await db.runTransaction<void>((tx) async {
+      final snap = await tx.get(ref);
+      if (!snap.exists) return;
+      final data = snap.data();
+      // Legacy doc with no explicit `refs` list: other docs may still use it
+      // without being listed, so seeding `refs: [docPath]` here would let a
+      // later release delete a photo those docs still show. Leave it ref-less
+      // until the Owner Orphan Sweep backfills complete refs.
+      if (data == null || data['refs'] is! List) return;
+      final current = [
+        for (final r in data['refs'] as List)
+          if (r is String) r,
+      ];
+      if (current.contains(docPath) || current.length >= MediaLimits.maxRefs) return;
+      tx.update(ref, {'refs': [...current, docPath]});
     });
   }
 
