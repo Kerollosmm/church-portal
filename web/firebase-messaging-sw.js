@@ -18,6 +18,36 @@ function isForbiddenWebType(type) {
   return type === 'verse_daily' || type === 'katameros_daily' || type === 'feasts';
 }
 
+let cairoTimeFormatter;
+try {
+  cairoTimeFormatter = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Africa/Cairo',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  });
+} catch (_) {
+  cairoTimeFormatter = null;
+}
+
+function getCairoMinutes(nowDate) {
+  if (cairoTimeFormatter) {
+    try {
+      const parts = cairoTimeFormatter.formatToParts(nowDate);
+      let h = NaN;
+      let m = NaN;
+      for (const p of parts) {
+        if (p.type === 'hour') h = parseInt(p.value, 10);
+        else if (p.type === 'minute') m = parseInt(p.value, 10);
+      }
+      if (Number.isInteger(h) && Number.isInteger(m)) {
+        return (h % 24) * 60 + m;
+      }
+    } catch (_) {}
+  }
+  return nowDate.getHours() * 60 + nowDate.getMinutes();
+}
+
 function isWithinQuietHours(nowDate, quiet) {
   if (!quiet || !quiet.enabled) return false;
   const start = quiet.start || '22:00';
@@ -26,7 +56,7 @@ function isWithinQuietHours(nowDate, quiet) {
   const [sh, sm] = start.split(':').map((x) => parseInt(x, 10));
   const [eh, em] = end.split(':').map((x) => parseInt(x, 10));
 
-  const curMinutes = nowDate.getHours() * 60 + nowDate.getMinutes();
+  const curMinutes = getCairoMinutes(nowDate);
   const startMinutes = sh * 60 + sm;
   const endMinutes = eh * 60 + em;
 
