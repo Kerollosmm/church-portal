@@ -280,6 +280,7 @@ cover — Holy Week, Pascha, Nativity; `false` = ADDITIVE evening revival, regul
 | `nameAr` (**req**), `nameEn` | string ≤300 | |
 | `weekday` | int 1–7 or null | weekly schedule |
 | `date` | timestamp or null | one-off (Cairo day). Admin requires `weekday` **or** `date` (`requireAnyOf`) |
+| `validFrom`, `validUntil` | timestamp or null | optional inclusive Cairo calendar-day validity window for regular weekly liturgies (`seasonKey == null && date == null`); ignored on dated/seasonal liturgies and hidden/cleared in `/admin` when `seasonKey` or `date` is set (ADR-098) |
 | `start` | "HH:mm" | **required key** (rules: `'start' in d`) |
 | `end` | "HH:mm" or '' | may be ≤ start = crosses midnight; missing end → start + 120 min |
 | `placeAr/En`, `audienceAr/En` | string ≤300 | |
@@ -293,6 +294,7 @@ Seed: 47 docs, all `sample: true` (ids like `fri-1`, `sun-youth`, `sat-vespers`,
 ### `meetings/{id}` — `Meeting` (Hideable)
 `stage` (**req** ≤40; admin choices `angels, primary, preparatory, secondary, youth, university, graduates, family,
 men, women, elderly`; others render under "Other stages"), `nameAr` (**req**), `nameEn`, `weekday` (1–7),
+`validFrom`/`validUntil` (optional timestamps, inclusive Cairo calendar-day validity window when `weekday != null`, ADR-098),
 `start`/`end` (HH:mm), `hallAr/En`, `facebookUrl`/`whatsappUrl` (≤500, `''` or `http(s)://host.tld…` — rules
 `optHttpUrl`), `notes` (≤300), meta. Seed: 11 docs (id =
 stage), all `sample: true`.
