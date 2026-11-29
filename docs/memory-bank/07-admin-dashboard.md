@@ -336,6 +336,7 @@ For each `CollectionDef`:
 | priests | priests | ✔ | ✔ | ✔ | unified serving & departed (`status`: `serving`/`departed`, missing = serving; filter chips; separate `0+` / `1000+` order ranges) |
 | saints | saints | ✔ | ✔ | – | |
 | milestones | milestones | ✔ | ✔ | – | icon choice |
+| pages / entries | pages / entries | ✔ | ✔ | ✔ (`entries`) | optional `startsAt` («يظهر من» + helper distinguishing scheduled publish from `visible: false`) / `endsAt` («يختفي بعد», validated `endsAt > startsAt` → `endBeforeStart`); `CollectionListScreen` renders «مجدول» / `Scheduled` (`isScheduledAdminDoc`) and «منتهي» / `Expired` (`isExpiredAdminDoc`) pills across `pages` (`_tile`) and inline `categories` rows (`_entryRow`, `_sectionPageRow`), and checks `emptyCatIds` against `CairoTime.now()` (ADR-099) |
 
 `CollectionDef.publicPath` drives the **Open on site** button.
 - **Bulk selection mode (`BulkSelectionBar` / `BulkRowCheckbox`, `screen_header.dart`)**: `CollectionListScreen` enters selection mode via the toolbar «تحديد» (`admin-selectMode`) button or row long-press (and exits on `Cancel`, `Escape`, or after a successful action), showing 48×48 semantic checkboxes and a pinned selection bar with Select-all (filtered list only), **Show / Hide** (`visible` collections), **Confirm** (`sample: false` where `def.hasSample`), and **Delete** (confirm + `SoftDeleteUndo.deleteBatch` with 10s Undo, or cascade batch on `categories`) — each executing via `batchWriteChunked` (400 ops/WriteBatch).

@@ -1752,6 +1752,66 @@ describe('ADR-027: custom categories, their items and custom pages', () => {
     await assertFails(updateDoc(doc(ed, 'pages', 'big'), { blocks: [block({ type: 'nope' })] }));
   });
 
+  test('#164: entries and pages allow optional Timestamp startsAt/endsAt and stay under 1,000 expressions with 20 complex blocks', async () => {
+    const ed = db(EDITOR);
+    const start = Timestamp.fromDate(new Date('2026-12-01T08:00:00Z'));
+    const end = Timestamp.fromDate(new Date('2026-12-10T20:00:00Z'));
+    const stamp = () => ({ updatedAt: serverTimestamp(), updatedBy: `${EDITOR}@x.test` });
+
+    // Entries: valid timestamps + null + updates + invalid types rejected
+    await assertSucceeds(setDoc(doc(ed, 'entries', 'e-sched'), entry({ startsAt: start, endsAt: end, ...stamp() })));
+    await assertSucceeds(updateDoc(doc(ed, 'entries', 'e-sched'), { startsAt: null, endsAt: null, ...stamp() }));
+    for (const bad of ['2026-12-01', 123, true, { a: 1 }]) {
+      await assertFails(setDoc(doc(ed, 'entries', 'e-bad-start'), entry({ startsAt: bad })));
+      await assertFails(updateDoc(doc(ed, 'entries', 'e-sched'), { endsAt: bad }));
+    }
+
+    // Pages: valid timestamps + null + worst-case 20 mixed legacy blocks with startsAt/endsAt in one write,
+    // plus splitSavePayload 2-chunk create/update with 20 full AR+EN details blocks + startsAt/endsAt.
+    const types = ['heading', 'paragraph', 'image', 'button', 'link', 'donation'];
+    const twentyLegacy = Array.from({ length: 20 }, (_, i) => block({
+      type: types[i % 6],
+      textAr: 'ن'.repeat(4000),
+      textEn: 'e'.repeat(4000),
+      url: types[i % 6] === 'image' ? 'https://example.org/' + 'p'.repeat(470) : (i % 2 ? '/page/x' : 'https://example.org/give'),
+      account: 'a'.repeat(120), instapay: 'i'.repeat(80), wallet: '0'.repeat(30),
+    }));
+    await assertSucceeds(setDoc(doc(ed, 'pages', 'p-worst-legacy-sched'), page({
+      slug: 'worst-legacy-sched',
+      placement: 'section',
+      categoryId: 'cat-1',
+      featured: true,
+      startsAt: start,
+      endsAt: end,
+      blocks: twentyLegacy,
+      ...stamp(),
+    })));
+
+    const detailsBlock = ['details', `${'ع'.repeat(200)}\u001e${'ت'.repeat(3500)}`, `${'S'.repeat(200)}\u001e${'B'.repeat(3500)}`, '', '', '', ''].join('\u001f');
+    const worstDetails = Array.from({ length: 20 }, () => detailsBlock);
+    const detailsRef = doc(ed, 'pages', 'p-worst-details-sched');
+    // DocEditor splitSavePayload: chunk 1 = base fields + startsAt/endsAt, chunk 2 = blocks
+    await assertSucceeds(setDoc(detailsRef, page({
+      slug: 'worst-details-sched',
+      placement: 'section',
+      categoryId: 'cat-1',
+      featured: true,
+      startsAt: start,
+      endsAt: end,
+      ...stamp(),
+    })));
+    await assertSucceeds(updateDoc(detailsRef, { blocks: worstDetails }));
+    await assertSucceeds(updateDoc(detailsRef, {
+      startsAt: Timestamp.fromDate(new Date('2026-12-02T08:00:00Z')),
+      endsAt: null,
+      ...stamp(),
+    }));
+    for (const bad of ['2026-12-01', 123, true, { a: 1 }]) {
+      await assertFails(setDoc(doc(ed, 'pages', 'p-bad-start'), page({ startsAt: bad })));
+      await assertFails(updateDoc(detailsRef, { endsAt: bad }));
+    }
+  });
+
   test('P1-18: pages placement, categoryId, featured validation and worst-case 20-blocks budget', async () => {
     const ed = db(EDITOR);
     const stamp = () => ({ updatedAt: serverTimestamp(), updatedBy: `${EDITOR}@x.test` });

@@ -33,7 +33,8 @@ class CustomPageView extends ConsumerWidget {
             return PageBody(children: [ErrorState(onRetry: () => ref.invalidate(rawPagesProvider))]);
           },
           data: (allPages) {
-            final pages = publicPages(allPages);
+            final now = ref.watch(customScheduleNowProvider);
+            final pages = publicPages(allPages, now: now);
             CustomPage? page;
             for (final p in pages) {
               if (p.slug == slug) {

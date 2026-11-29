@@ -319,10 +319,13 @@ service cloud.firestore {
         + '\u001f' + d.get('contactPhone', '') + '\u001f' + d.get('externalUrl', '') + '\u001f' + d.get('externalLabelAr', '')
         + '\u001f' + d.get('externalLabelEn', '');
       return changed.hasOnly(['categoryId', 'titleAr', 'titleEn', 'descAr', 'descEn', 'contactPhone', 'externalUrl',
-                              'externalLabelAr', 'externalLabelEn', 'image', 'imageStyle'].concat(meta()).concat(['sample']))
+                              'externalLabelAr', 'externalLabelEn', 'image', 'imageStyle', 'startsAt', 'endsAt']
+                             .concat(meta()).concat(['sample']))
         && d.categoryId is string && d.categoryId.matches('[A-Za-z0-9_-]{1,128}')
         && o.matches('[^\\x1f]{1,300}\\x1f[^\\x1f]{0,300}\\x1f[^\\x1f]{0,1000}[^\\x1f]{0,1000}\\x1f[^\\x1f]{0,1000}[^\\x1f]{0,1000}\\x1f[0-9+]{0,20}\\x1f(|/([^/ \\x1f][^ \\x1f]*)?|[Hh][Tt][Tt][Pp][Ss]?://[^/ \\x1f]+[.][^/ \\x1f]+([/?#][^ \\x1f]*)?)\\x1f[^\\x1f]{0,80}\\x1f[^\\x1f]{0,80}')
-        && d.get('externalUrl', '').size() <= 500;
+        && d.get('externalUrl', '').size() <= 500
+        && (!('startsAt' in changed) || optTimestamp(d, 'startsAt'))
+        && (!('endsAt' in changed) || optTimestamp(d, 'endsAt'));
     }
 
     // pages/{id}: a custom page. The header fields are checked when a write
@@ -344,11 +347,13 @@ service cloud.firestore {
 
     function validPage(d, changed) {
       return changed.hasOnly(['slug', 'titleAr', 'titleEn', 'subtitleAr', 'subtitleEn', 'image', 'blocks', 'showInNav',
-                              'placement', 'categoryId', 'featured',
+                              'placement', 'categoryId', 'featured', 'startsAt', 'endsAt',
                               'visible', 'sample', 'order', 'deletedAt', 'updatedAt', 'updatedBy'])
         && ((resource != null && !changed.hasAny(['slug', 'titleAr', 'titleEn', 'subtitleAr', 'subtitleEn', 'showInNav']))
             || validPageHeaderFields(d))
         && (!('featured' in changed) || d.get('featured', false) is bool)
+        && (!('startsAt' in changed) || d.get('startsAt', null) == null || d.startsAt is timestamp)
+        && (!('endsAt' in changed) || d.get('endsAt', null) == null || d.endsAt is timestamp)
         && ((!('placement' in changed) && !('categoryId' in changed)) || validPagePlacement(d))
         && (!('blocks' in changed) || validBlocks(d));
     }
@@ -375,19 +380,10 @@ service cloud.firestore {
       return b is string && (
         b.matches('(list|details)\\x1f[\\s\\S]*')
           ? (b < 'l'
-              ? validDetailsBlock(b)
+              ? b.matches('details\\x1f[^\\s\\x1f\\x1e][^\\x1f\\x1e]{0,199}\\x1e[^\\s\\x1f\\x1e]([^\\x1f\\x1e]{500}){0,6}[^\\x1f\\x1e]{0,499}\\x1f(|[^\\x1f\\x1e]{0,200}\\x1e([^\\x1f\\x1e]{500}){0,6}[^\\x1f\\x1e]{0,500})\\x1f\\x1f\\x1f\\x1f')
               : b.matches('list\\x1f[^\\s\\x1f\\x1e][^\\x1f\\x1e]{0,199}(\\x1e[^\\s\\x1f\\x1e][^\\x1f\\x1e]{0,199}){0,19}\\x1f(|[^\\x1f\\x1e]{0,200}(\\x1e[^\\x1f\\x1e]{0,200}){0,19})\\x1f\\x1f(|bullet|numbered)\\x1f\\x1f'))
           : b.matches('(image\\x1f(([^\\x1f]{1000}){0,3}[^\\x1f]{0,1000})\\x1f(([^\\x1f]{1000}){0,3}[^\\x1f]{0,1000})\\x1fhttps://[^/ \\x1f]+[.][^/ \\x1f]+([/?#][^ \\x1f]*)?|(heading|paragraph|button|link|donation)\\x1f(([^\\x1f]{1000}){0,3}[^\\x1f]{0,1000})\\x1f(([^\\x1f]{1000}){0,3}[^\\x1f]{0,1000})\\x1f(|/([^/ \\x1f][^ \\x1f]*)?|[Hh][Tt][Tt][Pp][Ss]?://[^/ \\x1f]+[.][^/ \\x1f]+([/?#][^ \\x1f]*)?))\\x1f[^\\x1f]{0,120}\\x1f[^\\x1f]{0,80}\\x1f[^\\x1f]{0,30}')
       );
-    }
-
-    // details: single collapsible card — required AR summary (1..200 non-blank) +
-    // U+001E + required AR body (1..3500 non-blank); optional EN summary (0..200)
-    // + U+001E + EN body (0..3500); empty url/account/instapay/wallet.
-    // 500-char chunking respects RE2's 1,000-repeat quantifier cap with zero gaps
-    // and keeps 20 full AR+EN details blocks within the 1,000-expression budget.
-    function validDetailsBlock(b) {
-      return b.matches('details\\x1f[^\\s\\x1f\\x1e][^\\x1f\\x1e]{0,199}\\x1e[^\\s\\x1f\\x1e]([^\\x1f\\x1e]{500}){0,6}[^\\x1f\\x1e]{0,499}\\x1f(|[^\\x1f\\x1e]{0,200}\\x1e([^\\x1f\\x1e]{500}){0,6}[^\\x1f\\x1e]{0,500})\\x1f\\x1f\\x1f\\x1f');
     }
 
     // ---- optional programme details (ADR-041): liturgies, meetings, seasons.

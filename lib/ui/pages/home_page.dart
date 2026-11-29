@@ -107,6 +107,7 @@ class HomePage extends ConsumerWidget {
         ]);
       case HomeBlocks.directory:
         final showAsk = ref.watch(assistantVisibleProvider);
+        final customNow = f.enabled(Sections.customSections) ? ref.watch(customScheduleNowProvider) : null;
         final customCats = f.enabled(Sections.customSections)
             ? publicNonEmptyCategories(
                 ref.watch(categoriesProvider).value ?? const [],
@@ -114,6 +115,7 @@ class HomePage extends ConsumerWidget {
                 f.enabled(Sections.customPages)
                     ? (ref.watch(customPagesProvider).value ?? const [])
                     : const [],
+                now: customNow,
               )
             : const <CustomCategory>[];
         final cards = [
@@ -161,7 +163,8 @@ class _FeaturedPages extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final f = ref.watch(featuresProvider);
     if (!f.enabled(Sections.customPages)) return const SizedBox.shrink();
-    final pages = featuredPages(ref.watch(customPagesProvider).value ?? const []);
+    final now = ref.watch(customScheduleNowProvider);
+    final pages = featuredPages(ref.watch(customPagesProvider).value ?? const [], now: now);
     if (pages.isEmpty) return const SizedBox.shrink();
     return Padding(
       padding: const EdgeInsets.only(top: 16),

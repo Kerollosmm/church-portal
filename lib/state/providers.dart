@@ -273,9 +273,33 @@ final entriesProvider = StreamProvider<List<CategoryEntry>>((ref) => ref.watch(r
 /// can distinguish hidden pages from unknown 404 slugs).
 final rawPagesProvider = StreamProvider<List<CustomPage>>((ref) => ref.watch(repositoryProvider).pages());
 
-/// Public custom pages (visible, usable slug, unique), sorted by `order`.
-final customPagesProvider = Provider<AsyncValue<List<CustomPage>>>(
-    (ref) => _mapPublic(ref.watch(rawPagesProvider), publicPages));
+/// Boundary-aware clock for custom pages and category entries (#164):
+/// evaluates `nowProvider.select(...)` against the active schedule boundaries of
+/// loaded pages/entries so downstream UI (`AppShell`, `HomePage`) never
+/// rebuilds on 30 s ticks unless `now` crosses an actual `startsAt` or `endsAt`.
+final customScheduleNowProvider = Provider<DateTime>((ref) {
+  final pages = ref.watch(rawPagesProvider).value ?? const <CustomPage>[];
+  final entries = ref.watch(entriesProvider).value ?? const <CategoryEntry>[];
+  ref.watch(nowProvider.select((n) => (
+        hasValue: n.hasValue,
+        key: customScheduleStateKey(
+          pages: pages,
+          entries: entries,
+          now: n.value ?? DateTime.now(),
+        ),
+      )));
+  return ref.read(nowProvider).value ?? DateTime.now();
+});
+
+/// Public custom pages (visible, usable slug, unique, within schedule), sorted by `order`.
+final customPagesProvider = Provider<AsyncValue<List<CustomPage>>>((ref) {
+  final raw = ref.watch(rawPagesProvider);
+  if (!raw.hasValue) return _mapPublic(raw, publicPages);
+  final pages = raw.requireValue;
+  final hasScheduled = pages.any((p) => p.startsAt != null || p.endsAt != null);
+  final now = hasScheduled ? ref.watch(customScheduleNowProvider) : null;
+  return AsyncData<List<CustomPage>>(publicPages(pages, now: now));
+});
 
 /// Contact-form categories (ADR-028); code defaults until / unless stored.
 final contactSettingsProvider =

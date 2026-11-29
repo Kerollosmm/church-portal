@@ -246,7 +246,13 @@ class _AssistantPageState extends ConsumerState<AssistantPage> {
     );
     final c = _customInputs(f);
     final custom = assistantCustomSignature(
-        features: f, contact: c.contact, categories: c.categories, entries: c.entries, pages: c.pages);
+      features: f,
+      contact: c.contact,
+      categories: c.categories,
+      entries: c.entries,
+      pages: c.pages,
+      now: ref.read(nowProvider).value ?? DateTime.now(),
+    );
     // The allowed topics too: answers about a topic an admin removed are not
     // replayed.
     final topics = _settings.topicsFor(f.enabled).join('\n');

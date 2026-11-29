@@ -66,7 +66,7 @@ String buildAssistantInstruction({
     }
   }
   if (f.enabled(Sections.customPages)) {
-    for (final p in publicPages(pages).take(_maxCustomPages)) {
+    for (final p in publicPages(pages, now: now).take(_maxCustomPages)) {
       b.writeln('- ${_bi(p.titleAr.trim(), p.titleEn.trim())}');
     }
   }
@@ -445,7 +445,7 @@ String buildAssistantInstruction({
   }
 
   _contactForm(b, f, contact);
-  _customContent(b, f, categories, entries, pages);
+  _customContent(b, f, categories, entries, pages, now);
 
   final out = b.toString();
   // "Mention unconfirmed flags" off: the model never sees the marker.
@@ -462,10 +462,11 @@ String assistantCustomSignature({
   List<CustomCategory> categories = const [],
   List<CategoryEntry> entries = const [],
   List<CustomPage> pages = const [],
+  DateTime? now,
 }) {
   final b = StringBuffer();
   _contactForm(b, features, contact);
-  _customContent(b, features, categories, entries, pages);
+  _customContent(b, features, categories, entries, pages, now);
   return b.toString();
 }
 
@@ -592,10 +593,11 @@ void _customContent(
   List<CustomCategory> categories,
   List<CategoryEntry> entries,
   List<CustomPage> pages,
+  DateTime? now,
 ) {
   if (f.enabled(Sections.customSections)) {
     for (final c in publicCategories(categories).take(_maxCustomCategories)) {
-      final items = entriesOf(c.id, entries);
+      final items = entriesOf(c.id, entries, now: now);
       final intro = _bi(_clip(c.introAr, 300), _clip(c.introEn, 300));
       b
         ..writeln()
@@ -613,7 +615,7 @@ void _customContent(
     }
   }
   if (f.enabled(Sections.customPages)) {
-    for (final p in publicPages(pages).take(_maxCustomPages)) {
+    for (final p in publicPages(pages, now: now).take(_maxCustomPages)) {
       final sub = _bi(p.subtitleAr, p.subtitleEn);
       b
         ..writeln()

@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:church_portal/core/theme.dart';
 import 'package:church_portal/data/content_repository.dart';
 import 'package:church_portal/data/seed_data.dart';
+import 'package:church_portal/domain/custom_content.dart';
 import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/domain/models.dart';
 import 'package:church_portal/domain/site_search.dart';
@@ -72,6 +73,55 @@ void main() {
 
     test('empty or whitespace query returns no groups', () {
       expect(searchSite('  ', const SiteSearchInput(meetings: meetings)), isEmpty);
+    });
+
+    test('excludes unscheduled and expired custom pages and entries (#164)', () {
+      final now = DateTime.utc(2026, 12, 5, 10, 0);
+      final cats = [
+        const CustomCategory(id: 'k-active', slug: 'active-sec', nameAr: 'قسم نشط'),
+        const CustomCategory(id: 'k-future', slug: 'future-sec', nameAr: 'قسم قادم'),
+      ];
+      final entries = [
+        CategoryEntry(
+          id: 'e-active',
+          categoryId: 'k-active',
+          titleAr: 'عنصر متاح الآن',
+          startsAt: DateTime.utc(2026, 12, 1),
+          endsAt: DateTime.utc(2026, 12, 10),
+        ),
+        CategoryEntry(
+          id: 'e-future',
+          categoryId: 'k-future',
+          titleAr: 'عنصر مستقبلي',
+          startsAt: DateTime.utc(2026, 12, 6),
+        ),
+      ];
+      final pages = [
+        CustomPage(
+          id: 'p-active',
+          slug: 'active-p',
+          titleAr: 'صفحة متاحة',
+          startsAt: DateTime.utc(2026, 12, 1),
+          endsAt: DateTime.utc(2026, 12, 10),
+        ),
+        CustomPage(
+          id: 'p-expired',
+          slug: 'expired-p',
+          titleAr: 'صفحة منتهية',
+          endsAt: DateTime.utc(2026, 12, 4),
+        ),
+      ];
+
+      expect(
+        searchSite('متاح', SiteSearchInput(now: now, categories: cats, entries: entries, pages: pages))
+            .expand((g) => g.items)
+            .map((i) => i.id),
+        containsAll(['entry-e-active', 'p-active']),
+      );
+      expect(searchSite('مستقبلي', SiteSearchInput(now: now, categories: cats, entries: entries, pages: pages)), isEmpty);
+      expect(searchSite('منتهية', SiteSearchInput(now: now, categories: cats, entries: entries, pages: pages)), isEmpty);
+      // Empty category resulting from unscheduled entry is also excluded.
+      expect(searchSite('قادم', SiteSearchInput(now: now, categories: cats, entries: entries, pages: pages)), isEmpty);
     });
   });
 

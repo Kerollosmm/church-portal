@@ -438,9 +438,10 @@ List<SearchResultGroup> searchSite(String query, SiteSearchInput input) {
     addGroup(SearchResultKind.milestone, hits);
   }
 
-  final pubPages = f.enabled(Sections.customPages) ? publicPages(input.pages) : const <CustomPage>[];
+  final pubPages =
+      f.enabled(Sections.customPages) ? publicPages(input.pages, now: input.now) : const <CustomPage>[];
   final pubCats = f.enabled(Sections.customSections)
-      ? publicNonEmptyCategories(input.categories, input.entries, pubPages)
+      ? publicNonEmptyCategories(input.categories, input.entries, pubPages, now: input.now)
       : const <CustomCategory>[];
 
   // 8. Custom sections & their entries
@@ -460,7 +461,7 @@ List<SearchResultGroup> searchSite(String query, SiteSearchInput input) {
       );
       if (catHit != null) hits.add(catHit);
 
-      for (final e in entriesOf(c.id, input.entries)) {
+      for (final e in entriesOf(c.id, input.entries, now: input.now)) {
         final entryHit = _matchItem(
           tokens: tokens,
           kind: SearchResultKind.customSection,

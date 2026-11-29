@@ -7,6 +7,7 @@ const Map<String, List<String>> adminStrings = {
   'visibleTag': ['ظاهر', 'Visible'],
   'pageTag': ['صفحة', 'Page'],
   'stoppedTag': ['موقوف', 'Stopped'],
+  'scheduledTag': ['مجدول', 'Scheduled'],
   'expiredTag': ['منتهي', 'Expired'],
   'sampleTag': ['بيانات تجريبية', 'Sample'],
   // Written-state switches (ADR-050 / PR 3B / Packet P1-09)

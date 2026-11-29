@@ -45,6 +45,9 @@ class NavItem {
 /// of custom pages switched into the menu ("The church" group).
 ({List<NavItem> categories, List<NavItem> pages}) customNavItems(WidgetRef ref) {
   final f = ref.watch(featuresProvider);
+  final customNow = (f.enabled(Sections.customSections) || f.enabled(Sections.customPages))
+      ? ref.watch(customScheduleNowProvider)
+      : null;
   // Each list follows its section switch (Sections.customSections / customPages).
   final rawCats = f.enabled(Sections.customSections)
       ? ref.watch(categoriesProvider).value ?? const <CustomCategory>[]
@@ -56,7 +59,7 @@ class NavItem {
       ? ref.watch(entriesProvider).value ?? const <CategoryEntry>[]
       : const <CategoryEntry>[];
   final cats = f.enabled(Sections.customSections)
-      ? publicNonEmptyCategories(rawCats, entries, pages)
+      ? publicNonEmptyCategories(rawCats, entries, pages, now: customNow)
       : const <CustomCategory>[];
   return (
     categories: [
@@ -65,7 +68,7 @@ class NavItem {
     ],
     pages: [
       for (final p in pages)
-        if (p.inNav)
+        if (p.inNav && isWithinSchedule(p.startsAt, p.endsAt, customNow))
           NavItem('page-${p.slug}', p.path, Icons.article_rounded, labelAr: p.titleAr, labelEn: p.titleEn),
     ],
   );
@@ -125,6 +128,7 @@ String parentRouteOf(
   FeatureSettings features = FeatureSettings.defaults,
   Iterable<CustomPage> pages = const [],
   Iterable<CustomCategory> categories = const [],
+  DateTime? now,
 ]) {
   final path = Uri.tryParse(location)?.path ?? location;
   final norm = path.endsWith('/') && path.length > 1 ? path.substring(0, path.length - 1) : path;
@@ -132,7 +136,7 @@ String parentRouteOf(
   if (norm.startsWith('/page/')) {
     final slug = norm.substring('/page/'.length);
     if (slug.isNotEmpty && !slug.contains('/') && features.enabled(Sections.customPages)) {
-      for (final p in publicPages(pages)) {
+      for (final p in publicPages(pages, now: now)) {
         if (p.slug == slug && p.effectivePlacement == PagePlacements.section && p.categoryId.isNotEmpty) {
           final builtInPath = BuiltInSections.pathFor(p.categoryId);
           if (builtInPath != null) {
@@ -398,8 +402,11 @@ class _AppShellState extends ConsumerState<AppShell> {
     final customCats = onCustomPage && features.enabled(Sections.customSections)
         ? (ref.watch(categoriesProvider).value ?? const <CustomCategory>[])
         : const <CustomCategory>[];
+    final customNow = onCustomPage && features.enabled(Sections.customPages)
+        ? ref.watch(customScheduleNowProvider)
+        : null;
     // Item detail pages and section-placed custom pages go back to the section that lists them, not Home.
-    final parent = parentRouteOf(location, features, customPages, customCats);
+    final parent = parentRouteOf(location, features, customPages, customCats, customNow);
     final toParent = parent != '/' || parseDetailPath(location) != null;
     // Ultra-narrow phones (< 360 px), very large text, or a subpage below
     // 400 px (the Back arrow takes another 48 dp): the highlighted Mass
@@ -703,7 +710,8 @@ class _AppShellState extends ConsumerState<AppShell> {
           final cats = f.enabled(Sections.customSections)
               ? (ref.read(categoriesProvider).value ?? const <CustomCategory>[])
               : const <CustomCategory>[];
-          context.go(parentRouteOf(location, f, pages, cats));
+          final customNow = f.enabled(Sections.customPages) ? ref.read(customScheduleNowProvider) : null;
+          context.go(parentRouteOf(location, f, pages, cats, customNow));
           return;
         }
         final now = DateTime.now();

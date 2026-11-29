@@ -297,8 +297,7 @@ notices/buttons/links), `'nav'` (synced with `showInNav`), or `'section'` (`cate
 built-in section's primary collection is empty and a visible linked custom page exists). `DocEditor.collect()` retains `categoryId` across `'link'` and `'nav'` saves so
 switching placement back retains the category, while `sectionPages` strictly checks `placement == 'section'`. Setting
 `featured` (admin hint «هتظهر في «صفحات مميزة» في الرئيسية مهما كان مكانها») places a card on `HomePage`
-(`_FeaturedPages`, key `home-featuredPages`) under section title «صفحات مميزة» before discovery blocks whenever `Sections.customPages` is on (sorted via `featuredPages`). Gated by `Sections.customPages` plus each page's
-`visible`. Loading follows the same rule as `/section/<slug>` (PR #23).
+(`_FeaturedPages`, key `home-featuredPages`) under section title «صفحات مميزة» before discovery blocks whenever `Sections.customPages` is on (sorted via `featuredPages`). Gated by `Sections.customPages`, each page's `visible`, and its optional `[startsAt, endsAt]` display schedule (`isWithinSchedule`, #164 / ADR-099; unscheduled/expired pages show `ContentUnavailable` with `indexable: false` on `/page/<slug>` and are omitted from `CategoryPage`, `BuiltInSectionPages`, `HomePage`, `customNavItems`, `parentRouteOf`, `site_search`, `assistant_context`, and deploy-time `sitemap.dart` via `exportedAt`; categories left with 0 active items hide cleanly; `customScheduleNowProvider` uses boundary-aware `nowProvider.select(...)` so `AppShell` and `HomePage` never rebuild on 30 s clock ticks). Loading follows the same rule as `/section/<slug>` (PR #23).
 
 ### Menu entries for custom content (PR #18)
 `customNavItems(ref)` (`app_shell.dart`): categories with `showInNav` are filtered via `publicNonEmptyCategories` (checking `isCategoryNonEmpty` so empty sections with 0 visible entries and 0 section pages are omitted from visitor navigation) and appended to the "Church services" popup

@@ -37,6 +37,7 @@ class SitemapContent {
   final List<CustomCategory> categories;
   final List<CategoryEntry> entries;
   final List<CustomPage> pages;
+  final DateTime? now;
 
   const SitemapContent({
     required this.features,
@@ -49,6 +50,7 @@ class SitemapContent {
     this.categories = const [],
     this.entries = const [],
     this.pages = const [],
+    this.now,
   });
 
   /// Detail-page items of each kind, in collection order.
@@ -78,7 +80,8 @@ class SitemapContent {
 ///
 /// Category items (`entries`) have no page of their own, so only their
 /// category's URL is listed (and used to drop empty categories).
-List<String> sitemapPaths(SitemapContent c) {
+List<String> sitemapPaths(SitemapContent c, {DateTime? now}) {
+  final effectiveNow = now ?? c.now;
   final f = c.features;
   final out = <String>[];
   final seen = <String>{};
@@ -90,10 +93,10 @@ List<String> sitemapPaths(SitemapContent c) {
     if (f.routeEnabled(p)) add(p);
   }
   final visiblePages = f.enabled(Sections.customPages) ? c.pages : const <CustomPage>[];
-  for (final cat in publicNonEmptyCategories(c.categories, c.entries, visiblePages)) {
+  for (final cat in publicNonEmptyCategories(c.categories, c.entries, visiblePages, now: effectiveNow)) {
     if (f.routeEnabled(cat.path)) add(cat.path);
   }
-  for (final page in publicPages(c.pages)) {
+  for (final page in publicPages(c.pages, now: effectiveNow)) {
     if (f.routeEnabled(page.path)) add(page.path);
   }
   c.detailItems.forEach((kind, items) {
@@ -140,7 +143,11 @@ List<T> _exported<T>(Map<String, dynamic> export, String name, T Function(String
 /// `{"features": {...} | null, "<collection>": [{"id", "data"}], ...}`. A
 /// missing `settings/features` uses [seedFeatures] (the bundled seed's copy),
 /// like the app. Throws [FormatException] when a collection is missing.
-SitemapContent sitemapContentFromExport(Map<String, dynamic> export, {Map<String, dynamic>? seedFeatures}) {
+SitemapContent sitemapContentFromExport(
+  Map<String, dynamic> export, {
+  Map<String, dynamic>? seedFeatures,
+  DateTime? now,
+}) {
   final stored = export['features'];
   return SitemapContent(
     features: FeatureSettings.fromMap(stored is Map ? Map<String, dynamic>.from(stored) : seedFeatures),
@@ -153,5 +160,6 @@ SitemapContent sitemapContentFromExport(Map<String, dynamic> export, {Map<String
     categories: _exported(export, 'categories', CustomCategory.fromMap),
     entries: _exported(export, 'entries', CategoryEntry.fromMap),
     pages: _exported(export, 'pages', CustomPage.fromMap),
+    now: now ?? parseDate(export['exportedAt']),
   );
 }

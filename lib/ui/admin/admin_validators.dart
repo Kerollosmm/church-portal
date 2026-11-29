@@ -692,8 +692,8 @@ String? validateDocument(
         : end.compareTo(start) <= 0;
     if (invalidOrder) return 'endBeforeStart';
   }
-  final s = data['startsAt'], e = data['endsAt'];
-  if (s is DateTime && e is DateTime && !e.isAfter(s)) return 'endBeforeStart';
+  final s = parseDate(data['startsAt']), e = parseDate(data['endsAt']);
+  if (s != null && e != null && !e.isAfter(s)) return 'endBeforeStart';
   final vf = parseDate(data['validFrom']), vu = parseDate(data['validUntil']);
   if (vf != null && vu != null && CairoTime.calendarDate(vu).isBefore(CairoTime.calendarDate(vf))) {
     return 'endDateBeforeStart';

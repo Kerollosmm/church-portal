@@ -341,7 +341,8 @@ star), `imageStyle` (default style of its items, ADR-023), `showInNav` (bool, mi
 `categoryId` (**req**, the category's doc id; an entry whose category is gone is never public), `titleAr`
 (**req**, ≤ 300), `titleEn` (≤ 300), `descAr/En` (≤ 2000), `contactPhone` (digits / `+`, ≤ 20), `externalUrl`
 (`''`, an in-app path or an http(s) URL, ≤ 500), `externalLabelAr/En` (≤ 80), `image` + `imageStyle` (item style,
-else the category's), `visible`, `order`, `sample`. Not seeded.
+else the category's), `startsAt` / `endsAt` (optional `Timestamp` / `DateTime?`, #164 / ADR-099 — client-side display
+schedule in Cairo wall time, `endsAt > startsAt`), `visible`, `order`, `sample`. Not seeded.
 
 ### `pages/{auto-id}` — `CustomPage` (PR #18; Hideable, orderable)
 `slug` (**req**, as above; public page `/page/<slug>`), `titleAr` (**req**, ≤ 200, not blank), `titleEn` (≤ 200),
@@ -352,6 +353,7 @@ absent falls back to `showInNav ? 'nav' : 'link'`), `categoryId` (string `[A-Za-
 `builtin_services`, `builtin_about`, `builtin_contact`, ADR-075; no `categories/builtin_*` Firestore doc is ever
 created or fetched), `showInNav` (bool synced with `placement == 'nav'`, missing = **false**:
 pages are off the menu by default), `featured` (bool, default `false` — shows a «اعرف المزيد» card on `HomePage`, hint «هتظهر في «صفحات مميزة» في الرئيسية مهما كان مكانها»; sorted by `order` asc, `updatedAt` desc, unique slug),
+`startsAt` / `endsAt` (optional `Timestamp` / `DateTime?`, #164 / ADR-099 — client-side display schedule in Cairo wall time, `endsAt > startsAt`),
 `updatedAt` (parsed `DateTime?`, stamped on admin saves), `visible`, `order`, `blocks` (≤ 20, saved in their own write). **Each block is one string**:
 `type␟textAr␟textEn␟url␟account␟instapay␟wallet` (U+001F, `PageBlock.encode` / `fromStored`; maps are still read
 tolerantly). Types: `heading`, `paragraph` (texts ≤ 4000), `image` (`url` = https picture link, texts = caption),
