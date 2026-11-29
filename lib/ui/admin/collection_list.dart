@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
@@ -20,6 +20,7 @@ import '../../domain/site_search.dart' show normalizeSearchText;
 import 'admin_schema.dart';
 import 'admin_strings.dart';
 import 'admin_validators.dart';
+export 'admin_validators.dart' show collectTakenSlugs;
 import 'confirm_named.dart';
 import 'doc_editor.dart';
 import 'pending_delete.dart';
@@ -78,28 +79,18 @@ List<AdminDoc> filterAdminDocs(
   ];
 }
 
-/// Slugs currently reserved by other documents in the same collection
-/// (includes hidden docs and locally undoable soft-deletes; ignores
-/// non-pending soft-deletes and trims whitespace).
-@visibleForTesting
-Set<String> collectTakenSlugs(
-  Iterable<AdminDoc> docs, {
-  String? excludeId,
-  bool Function(String id)? isPendingDelete,
-}) =>
-    {
-      for (final x in docs)
-        if (x.id != excludeId &&
-            (!isSoftDeleted(x.data) || (isPendingDelete?.call(x.id) ?? false)) &&
-            x.data['slug'] is String)
-          if ((x.data['slug'] as String).trim() case final slug when slug.isNotEmpty) slug,
-    };
-
 class CollectionListScreen extends StatefulWidget {
   final AdminBackend repo;
   final CollectionDef def;
   final bool showHeader;
-  const CollectionListScreen({super.key, required this.repo, required this.def, this.showHeader = true});
+  final bool isOwner;
+  const CollectionListScreen({
+    super.key,
+    required this.repo,
+    required this.def,
+    this.showHeader = true,
+    this.isOwner = true,
+  });
 
   @override
   State<CollectionListScreen> createState() => _CollectionListScreenState();
@@ -2348,6 +2339,9 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
         englishEnabled: englishEnabled,
         initialNotice: initialNotice,
         popMessenger: popMessenger,
+        repo: repo,
+        docExists: d != null,
+        isOwner: widget.isOwner,
       ),
     ));
   }

@@ -726,12 +726,17 @@ class _AdminDashboardState extends State<AdminDashboard> {
       // document (settings/features) with different fields, so a reused
       // screen would keep the other section's form state.
       case 'today':
-        return ChurchInfoScreen(key: const ValueKey('today'), repo: repo, doc: todaySettingsDoc);
+        return ChurchInfoScreen(key: const ValueKey('today'), repo: repo, doc: todaySettingsDoc, isOwner: _isOwner);
       case 'seasonSettings':
         return _isOwner
             ? AdminLiturgiesScope(
                 loadLiturgies: () => repo.watch('liturgies').first,
-                child: ChurchInfoScreen(key: const ValueKey('seasonSettings'), repo: repo, doc: seasonSettingsDoc),
+                child: ChurchInfoScreen(
+                  key: const ValueKey('seasonSettings'),
+                  repo: repo,
+                  doc: seasonSettingsDoc,
+                  isOwner: _isOwner,
+                ),
               )
             : _ownerOnly();
       case 'seasons':
@@ -741,9 +746,9 @@ class _AdminDashboardState extends State<AdminDashboard> {
       case 'app':
         return AppAndNotificationsScreen(key: const ValueKey('app'), repo: repo, role: widget.role);
       case 'church':
-        return ChurchInfoScreen(key: const ValueKey('church'), repo: repo);
+        return ChurchInfoScreen(key: const ValueKey('church'), repo: repo, isOwner: _isOwner);
       case 'assistant':
-        return _isOwner ? AssistantAdminScreen(repo: repo) : _ownerOnly();
+        return _isOwner ? AssistantAdminScreen(repo: repo, isOwner: _isOwner) : _ownerOnly();
       case 'messages':
         return MessagesScreen(repo: repo);
       case 'contactCats':
@@ -763,7 +768,7 @@ class _AdminDashboardState extends State<AdminDashboard> {
     }
     final def = collectionById(_normalizeAdminDest(_current));
     if (def == null) return OverviewScreen(repo: repo, role: widget.role, onOpen: _open);
-    return CollectionListScreen(key: ValueKey(def.id), repo: repo, def: def);
+    return CollectionListScreen(key: ValueKey(def.id), repo: repo, def: def, isOwner: _isOwner);
   }
 
   Widget _nav(BuildContext context, {required bool inDrawer}) {

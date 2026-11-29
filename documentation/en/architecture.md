@@ -140,6 +140,7 @@ All application data resides in Cloud Firestore (`europe-west1`). Read operation
 | `meta/push_topics` | Web push active subscriber stats written by Worker Cron 2 (ADR-060). | None | Admin Read |
 | `meta/push_plan` | Compiled upcoming liturgy & meeting reminder topics (ADR-060). | None | Admin Read |
 | `admins/{uid}` | Administrator directory mapping Firebase Auth UIDs to roles (`owner`/`editor`). | None (Auth check) | Managed by Owners |
+| `admin_revisions/{revId}` | One previous changed-fields snapshot per edited doc (`{col}__{docId}`, ADR-096). | Admin only | Admin (protected paths, protected `settings/features` keys, and `ownerOnly: true` require Owner) |
 
 ---
 

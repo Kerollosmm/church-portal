@@ -908,6 +908,25 @@ const Map<String, List<String>> adminStrings = {
   'previewNoServices': ['لا توجد خدمات في هذا اليوم.', 'No services on this day.'],
   'previewPickDate': ['التاريخ', 'Date'],
   'previewNextService': ['الخدمة التالية', 'Next service'],
+  // #160: Revert Last Save (one previous snapshot per doc)
+  'revertLastSave': ['رجّع آخر حفظ', 'Revert last save'],
+  'reverting': ['جارٍ الرجوع…', 'Reverting…'],
+  'reverted': ['تم الرجوع لآخر حفظ', 'Reverted to last save'],
+  'revertFailed': ['تعذّر الرجوع لآخر حفظ: {e}', 'Could not revert last save: {e}'],
+  'revertConfirmTitle': ['تأكيد الرجوع لآخر حفظ', 'Confirm reverting last save'],
+  'revertConfirmSummary': [
+    'سيتم استعادة القيم السابقة التالية على الموقع:',
+    'The following previous values will be restored on the site:',
+  ],
+  'revertConfirmSummaryDiscardUnsaved': [
+    'سيتم تجاهل التعديلات غير المحفوظة في النموذج واستعادة القيم السابقة التالية على الموقع:',
+    'Unsaved edits in this form will be discarded and the following previous values will be restored on the site:',
+  ],
+  'revertSeasonKeyBlocked': [
+    'لا يمكن الرجوع عن رمز الموسم «{k}» لأن هناك {c} خدمات مرتبطة به حاليًا.',
+    'Cannot revert season key "{k}" while {c} services are still linked to it.',
+  ],
+  'revertSavedMeta': ['آخر حفظ بواسطة {u} في {t}', 'Last saved by {u} on {t}'],
 };
 
 

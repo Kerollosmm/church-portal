@@ -15,12 +15,18 @@ import 'state_switch.dart';
 /// assistant") on top of the settings/assistant form.
 class AssistantAdminScreen extends StatelessWidget {
   final AdminBackend repo;
-  const AssistantAdminScreen({super.key, required this.repo});
+  final bool isOwner;
+  const AssistantAdminScreen({super.key, required this.repo, this.isOwner = true});
 
   @override
   Widget build(BuildContext context) {
     registerAdminStrings();
-    return ChurchInfoScreen(repo: repo, doc: assistantSettingsDoc, header: AssistantSwitches(repo: repo));
+    return ChurchInfoScreen(
+      repo: repo,
+      doc: assistantSettingsDoc,
+      isOwner: isOwner,
+      header: AssistantSwitches(repo: repo),
+    );
   }
 }
 

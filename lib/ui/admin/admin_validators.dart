@@ -985,3 +985,19 @@ String formatAdminError(Object error, {bool isAr = true}) {
   }
   return '$error';
 }
+
+/// Slugs currently reserved by other documents in the same collection
+/// (includes hidden docs and locally undoable soft-deletes; ignores
+/// non-pending soft-deletes and trims whitespace).
+Set<String> collectTakenSlugs(
+  Iterable<AdminDoc> docs, {
+  String? excludeId,
+  bool Function(String id)? isPendingDelete,
+}) =>
+    {
+      for (final x in docs)
+        if (x.id != excludeId &&
+            (!isSoftDeleted(x.data) || (isPendingDelete?.call(x.id) ?? false)) &&
+            x.data['slug'] is String)
+          if ((x.data['slug'] as String).trim() case final slug when slug.isNotEmpty) slug,
+    };

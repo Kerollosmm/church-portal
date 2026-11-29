@@ -751,12 +751,16 @@ class ChurchInfoScreen extends StatefulWidget {
   /// Whether to render the screen title and one-line help header (P2-19).
   final bool showHeader;
 
+  /// Whether the signed-in admin holds the `owner` role (#160).
+  final bool isOwner;
+
   const ChurchInfoScreen({
     super.key,
     required this.repo,
     this.doc = churchInfoDoc,
     this.header,
     this.showHeader = true,
+    this.isOwner = true,
   });
 
   @override
@@ -835,10 +839,11 @@ class _ChurchInfoScreenState extends State<ChurchInfoScreen> {
         final changed = !_loaded || latest?.updatedAt != _shown?.updatedAt || (latest == null) != (_shown == null);
         final editor = _editorKey.currentState;
         final saving = editor?.saving ?? false;
+        final reverting = editor?.reverting ?? false;
         final dirty = editor?.dirty ?? false;
         final echo =
             _loaded && editor != null && isEchoOfEditor(_shown?.data ?? const {}, latest?.data, editor.collect());
-        if (changed && (!dirty && !saving || echo)) {
+        if (changed && (!dirty && !saving && !reverting || echo)) {
           // The snapshot of our own save (only metadata or the values the form
           // already holds changed) keeps the form and its scroll position.
           if (_loaded && !echo) _editorKey = GlobalKey<DocEditorState>();
@@ -891,7 +896,17 @@ class _ChurchInfoScreenState extends State<ChurchInfoScreen> {
               popOnSave: false,
               englishEnabled: englishEnabled,
               confirmSave: identical(widget.doc, churchInfoDoc) || identical(widget.doc, todaySettingsDoc),
+              repo: widget.repo,
+              revisionPath: widget.doc.path,
+              docExists: doc != null,
+              isOwner: widget.isOwner,
               onSave: (data) => widget.repo.saveDoc(widget.doc.path, data),
+              onSaveFresh: (data, expectedUpdatedAt) => widget.repo.saveDocFresh(
+                widget.doc.path,
+                data,
+                expectedUpdatedAt: expectedUpdatedAt,
+                allowCreate: doc == null,
+              ),
             ),
           ),
         ]);

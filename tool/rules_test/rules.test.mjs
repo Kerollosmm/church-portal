@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 
 import { assertFails, assertSucceeds, initializeTestEnvironment } from '@firebase/rules-unit-testing';
 import {
-  Timestamp, deleteDoc, doc, getDoc, getDocs, collection, increment, query, serverTimestamp, setDoc, updateDoc, where,
+  Timestamp, deleteDoc, deleteField, doc, getDoc, getDocs, collection, increment, query, serverTimestamp, setDoc, updateDoc, where,
   writeBatch,
 } from 'firebase/firestore';
 
@@ -3851,5 +3851,267 @@ describe('ADR-060: Web push rules (push_queue, meta/push_rate, meta/push_topics,
     await assertFails(getDoc(doc(db(OWNER), 'meta', 'contact_rate')));
   });
 });
+
+describe('admin_revisions (#160)', () => {
+  const revPayload = (uid, overrides = {}) => ({
+    collection: 'liturgies',
+    docId: 'sun-1',
+    docPath: 'liturgies/sun-1',
+    previous: { start: '07:00', nameAr: 'القداس الأول' },
+    removedKeys: ['notes'],
+    ownerOnly: false,
+    savedAt: serverTimestamp(),
+    savedBy: `${uid}@x.test`,
+    ...overrides,
+  });
+
+  test('anonymous and signed-in non-admin cannot read or write admin_revisions', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'admin_revisions', 'liturgies__sun-1'), {
+        collection: 'liturgies',
+        docId: 'sun-1',
+        docPath: 'liturgies/sun-1',
+        previous: { start: '07:00' },
+        ownerOnly: false,
+        savedAt: Timestamp.now(),
+        savedBy: `${EDITOR}@x.test`,
+      });
+    });
+
+    for (const ctxUid of [null, STRANGER]) {
+      const f = db(ctxUid);
+      await assertFails(getDoc(doc(f, 'admin_revisions', 'liturgies__sun-1')));
+      await assertFails(getDocs(collection(f, 'admin_revisions')));
+      await assertFails(setDoc(doc(f, 'admin_revisions', 'liturgies__sun-2'), {
+        collection: 'liturgies',
+        docId: 'sun-2',
+        docPath: 'liturgies/sun-2',
+        previous: { start: '07:00' },
+        savedAt: serverTimestamp(),
+        savedBy: ctxUid ? `${ctxUid}@x.test` : '',
+      }));
+      await assertFails(deleteDoc(doc(f, 'admin_revisions', 'liturgies__sun-1')));
+    }
+  });
+
+  test('editor can create, read, update, and delete non-owner revisions', async () => {
+    const ed = db(EDITOR);
+    const ref = doc(ed, 'admin_revisions', 'liturgies__sun-1');
+    await assertSucceeds(setDoc(ref, revPayload(EDITOR)));
+    await assertSucceeds(getDoc(ref));
+    await assertSucceeds(getDocs(collection(ed, 'admin_revisions')));
+    await assertSucceeds(setDoc(ref, revPayload(EDITOR, { previous: { start: '08:00' }, removedKeys: [] })));
+    await assertSucceeds(deleteDoc(ref));
+  });
+
+  test('rejects mismatched revId/docPath, bad stamps/savedBy, extra keys, and >80 bounds', async () => {
+    const ed = db(EDITOR);
+    await assertFails(setDoc(doc(ed, 'admin_revisions', 'wrong__id'), revPayload(EDITOR)));
+    await assertFails(setDoc(doc(ed, 'admin_revisions', 'liturgies__sun-1'), revPayload(EDITOR, {
+      docPath: 'liturgies/other',
+    })));
+    await assertFails(setDoc(doc(ed, 'admin_revisions', 'liturgies__sun-1'), revPayload(EDITOR, {
+      savedBy: 'spoof@x.test',
+    })));
+    await assertFails(setDoc(doc(ed, 'admin_revisions', 'liturgies__sun-1'), revPayload(EDITOR, {
+      savedAt: Timestamp.now(),
+    })));
+    await assertFails(setDoc(doc(ed, 'admin_revisions', 'liturgies__sun-1'), revPayload(EDITOR, {
+      extra: true,
+    })));
+    const bigPrev = Object.fromEntries(Array.from({ length: 81 }, (_, i) => [`k${i}`, i]));
+    await assertFails(setDoc(doc(ed, 'admin_revisions', 'liturgies__sun-1'), revPayload(EDITOR, {
+      previous: bigPrev,
+    })));
+    const bigRemoved = Array.from({ length: 81 }, (_, i) => `k${i}`);
+    await assertFails(setDoc(doc(ed, 'admin_revisions', 'liturgies__sun-1'), revPayload(EDITOR, {
+      removedKeys: bigRemoved,
+    })));
+  });
+
+  test('ownerOnly revisions can be read by admins but only written/overwritten/deleted by owners', async () => {
+    const ed = db(EDITOR);
+    const own = db(OWNER);
+    const contactRef = doc(ed, 'admin_revisions', 'settings__contact');
+    const ownerContactRef = doc(own, 'admin_revisions', 'settings__contact');
+
+    // Editor cannot create ownerOnly revision
+    await assertFails(setDoc(contactRef, revPayload(EDITOR, {
+      collection: 'settings',
+      docId: 'contact',
+      docPath: 'settings/contact',
+      previous: { titleAr: 'قديم' },
+      removedKeys: [],
+      ownerOnly: true,
+    })));
+
+    // Owner creates ownerOnly revision
+    await assertSucceeds(setDoc(ownerContactRef, revPayload(OWNER, {
+      collection: 'settings',
+      docId: 'contact',
+      docPath: 'settings/contact',
+      previous: { titleAr: 'قديم' },
+      removedKeys: [],
+      ownerOnly: true,
+    })));
+
+    // Editor can read (so UI knows to hide revert) but cannot overwrite (even setting ownerOnly: false) or delete
+    await assertSucceeds(getDoc(contactRef));
+    await assertFails(setDoc(contactRef, revPayload(EDITOR, {
+      collection: 'settings',
+      docId: 'contact',
+      docPath: 'settings/contact',
+      previous: { titleAr: 'تخريب' },
+      removedKeys: [],
+      ownerOnly: false,
+    })));
+    await assertFails(deleteDoc(contactRef));
+
+    // Owner can update and delete ownerOnly revision
+    await assertSucceeds(setDoc(ownerContactRef, revPayload(OWNER, {
+      collection: 'settings',
+      docId: 'contact',
+      docPath: 'settings/contact',
+      previous: { titleAr: 'أقدم' },
+      removedKeys: [],
+      ownerOnly: true,
+    })));
+    await assertSucceeds(deleteDoc(ownerContactRef));
+  });
+
+  test('derives owner authorization from target path and protected settings/features keys even if ownerOnly is omitted or false', async () => {
+    const ed = db(EDITOR);
+    const own = db(OWNER);
+
+    // Editor cannot spoof ownerOnly: false on settings/assistant, settings/contact, or admins/*
+    await assertFails(setDoc(doc(ed, 'admin_revisions', 'settings__assistant'), revPayload(EDITOR, {
+      collection: 'settings',
+      docId: 'assistant',
+      docPath: 'settings/assistant',
+      previous: { perDay: 3 },
+      removedKeys: [],
+      ownerOnly: false,
+    })));
+    await assertFails(setDoc(doc(ed, 'admin_revisions', 'settings__contact'), revPayload(EDITOR, {
+      collection: 'settings',
+      docId: 'contact',
+      docPath: 'settings/contact',
+      previous: { titleAr: 'قديم' },
+      removedKeys: [],
+      ownerOnly: false,
+    })));
+    await assertFails(setDoc(doc(ed, 'admin_revisions', 'admins__u1'), revPayload(EDITOR, {
+      collection: 'admins',
+      docId: 'u1',
+      docPath: 'admins/u1',
+      previous: { role: 'editor' },
+      removedKeys: [],
+      ownerOnly: false,
+    })));
+
+    // Editor cannot spoof ownerOnly: false when previous or removedKeys touches protected settings/features keys
+    await assertFails(setDoc(doc(ed, 'admin_revisions', 'settings__features'), revPayload(EDITOR, {
+      collection: 'settings',
+      docId: 'features',
+      docPath: 'settings/features',
+      previous: { englishEnabled: true },
+      removedKeys: [],
+      ownerOnly: false,
+    })));
+    await assertFails(setDoc(doc(ed, 'admin_revisions', 'settings__features'), revPayload(EDITOR, {
+      collection: 'settings',
+      docId: 'features',
+      docPath: 'settings/features',
+      previous: { theme: 'navy' },
+      removedKeys: ['errorReporting'],
+      ownerOnly: false,
+    })));
+
+    // Even if an unmarked protected revision already exists, editor cannot update or delete it
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'admin_revisions', 'settings__assistant'), {
+        collection: 'settings',
+        docId: 'assistant',
+        docPath: 'settings/assistant',
+        previous: { perDay: 3 },
+        ownerOnly: false,
+        savedAt: Timestamp.now(),
+        savedBy: `${OWNER}@x.test`,
+      });
+    });
+    await assertFails(setDoc(doc(ed, 'admin_revisions', 'settings__assistant'), revPayload(EDITOR, {
+      collection: 'settings',
+      docId: 'assistant',
+      docPath: 'settings/assistant',
+      previous: { perDay: 1 },
+      removedKeys: [],
+      ownerOnly: false,
+    })));
+    await assertFails(deleteDoc(doc(ed, 'admin_revisions', 'settings__assistant')));
+    await assertSucceeds(deleteDoc(doc(own, 'admin_revisions', 'settings__assistant')));
+
+    // Editor CAN create/update/latch pendingPreRevert/delete non-owner settings/features revisions
+    const featRef = doc(ed, 'admin_revisions', 'settings__features');
+    await assertSucceeds(setDoc(featRef, revPayload(EDITOR, {
+      collection: 'settings',
+      docId: 'features',
+      docPath: 'settings/features',
+      previous: { theme: 'goldenHour' },
+      removedKeys: ['bannerAr'],
+      ownerOnly: false,
+    })));
+    await assertSucceeds(updateDoc(featRef, {
+      pendingPreRevert: { theme: 'navy', bannerAr: 'جديد' },
+    }));
+    // Latch cannot be overwritten a second time without a full savedAt == request.time write
+    await assertFails(updateDoc(featRef, {
+      pendingPreRevert: { theme: 'green' },
+    }));
+    // Latch cannot smuggle owner-only keys
+    await assertFails(updateDoc(featRef, {
+      pendingPreRevert: { englishEnabled: false },
+    }));
+    await assertSucceeds(deleteDoc(featRef));
+  });
+
+  test('reverting added optional keys via deleteField() succeeds on pages and settings/features', async () => {
+    const ed = db(EDITOR);
+    const pageRef = doc(ed, 'pages', 'p-rev-1');
+    await assertSucceeds(setDoc(pageRef, {
+      slug: 'p-rev-1',
+      titleAr: 'صفحة',
+      titleEn: 'Page',
+      subtitleAr: 'فرعي',
+      placement: 'link',
+      showInNav: false,
+      visible: true,
+      order: 0,
+      deletedAt: null,
+      updatedAt: serverTimestamp(),
+      updatedBy: `${EDITOR}@x.test`,
+    }));
+    await assertSucceeds(updateDoc(pageRef, {
+      titleEn: deleteField(),
+      subtitleAr: deleteField(),
+      updatedAt: serverTimestamp(),
+      updatedBy: `${EDITOR}@x.test`,
+    }));
+
+    const featRef = doc(ed, 'settings', 'features');
+    await assertSucceeds(setDoc(featRef, {
+      heroTitleAr: 'مرحبا',
+      bannerLink: 'https://example.com',
+      updatedAt: serverTimestamp(),
+      updatedBy: `${EDITOR}@x.test`,
+    }));
+    await assertSucceeds(updateDoc(featRef, {
+      heroTitleAr: deleteField(),
+      bannerLink: deleteField(),
+      updatedAt: serverTimestamp(),
+      updatedBy: `${EDITOR}@x.test`,
+    }));
+  });
+});
+
 
 

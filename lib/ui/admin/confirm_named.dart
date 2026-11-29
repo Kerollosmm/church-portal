@@ -61,20 +61,36 @@ Future<bool> confirmNamedAction(
 }
 
 /// Shows a confirmation dialog summarizing changed fields before saving
-/// high-impact singleton settings documents (`features`, `today`, `church`).
-Future<bool> confirmSaveDiff(BuildContext context, SaveDiffSummary diff) {
+/// high-impact singleton settings documents (`features`, `today`, `church`),
+/// or before reverting to a previous save snapshot (#160).
+Future<bool> confirmSaveDiff(
+  BuildContext context,
+  SaveDiffSummary diff, {
+  String? title,
+  String? summary,
+  String? actionLabel,
+  String? metadataLine,
+}) {
   registerAdminStrings();
   final changedLabel = context.tr('confirmSaveChanged');
   return confirmNamedAction(
     context,
-    title: context.tr('confirmSaveTitle'),
-    summary: context.tr('confirmSaveSummary'),
-    actionLabel: context.tr('saveChanges'),
+    title: title ?? context.tr('confirmSaveTitle'),
+    summary: summary ?? context.tr('confirmSaveSummary'),
+    actionLabel: actionLabel ?? context.tr('saveChanges'),
     details: Column(
       key: const ValueKey('save-diff-list'),
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (metadataLine != null && metadataLine.isNotEmpty) ...[
+          Text(
+            metadataLine,
+            key: const ValueKey('revert-meta-line'),
+            style: TextStyle(fontSize: 12, color: context.pal.muted, fontWeight: FontWeight.w600),
+          ),
+          const SizedBox(height: 8),
+        ],
         for (final row in diff.rows)
           Semantics(
             container: true,

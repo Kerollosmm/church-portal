@@ -3,9 +3,11 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/l10n.dart';
 import '../../core/theme.dart';
 import '../../data/admin_repository.dart';
+import '../../data/error_reporting.dart';
 import '../../domain/daily_verse.dart';
 import '../../domain/features.dart';
 import '../../domain/image_style.dart';
+import '../../domain/revisions.dart';
 import 'admin_strings.dart';
 import 'admin_validators.dart';
 import 'confirm_named.dart';
@@ -39,6 +41,122 @@ class FeaturesScreen extends StatefulWidget {
 
 class _FeaturesScreenState extends State<FeaturesScreen> {
   late Stream<AdminDoc?> _stream = widget.repo.watchDoc('settings/features');
+  AdminRevision? _revision;
+  int _revEpoch = 0;
+  bool _reverting = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadRevision();
+  }
+
+  Future<void> _loadRevision() async {
+    final epoch = ++_revEpoch;
+    try {
+      final rev = await widget.repo.getRevision('settings', 'features');
+      if (!mounted || epoch != _revEpoch) return;
+      setState(() => _revision = rev);
+    } catch (_) {
+      // Best effort: never block editing if revision fetch fails.
+    }
+  }
+
+  bool get _canRevert {
+    final rev = _revision;
+    if (rev == null || rev.isEmpty) return false;
+    if (rev.ownerOnly && !widget.isOwner) return false;
+    return isRevisionApplicableToKeys(rev, featuresEditorRevisionKeys);
+  }
+
+  Future<void> _handleRevert() async {
+    if (_reverting) return;
+    final rev = _revision;
+    final doc = _shown;
+    if (rev == null || doc == null || !_canRevert) return;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final isAr = context.isAr;
+    final currentF = FeatureSettings.fromMap(doc.data);
+    final revertedF = FeatureSettings.fromMap(applyRevisionPatch(currentF.toMap(), rev));
+    var diff = buildFeaturesSaveDiffRows(
+      currentF,
+      revertedF,
+      isAr: isAr,
+      tr: context.tr,
+    );
+    if (diff.isEmpty) {
+      final fallbackRows = [
+        for (final k in rev.affectedKeys.take(maxSaveDiffRows)) SaveDiffRow(label: k, changedOnly: true),
+      ];
+      final overflow = rev.affectedKeys.length > maxSaveDiffRows ? rev.affectedKeys.length - maxSaveDiffRows : 0;
+      diff = SaveDiffSummary(rows: fallbackRows, overflowCount: overflow);
+    }
+    final metaLine = (rev.savedBy.isNotEmpty || rev.savedAt != null)
+        ? context.tr('revertSavedMeta', {
+            'u': rev.savedBy.isNotEmpty ? rev.savedBy : '—',
+            't': rev.savedAt != null ? fmtDateTime(rev.savedAt!) : '—',
+          })
+        : null;
+    final dirty = _editorKey.currentState?.dirty ?? false;
+    final confirmed = await confirmSaveDiff(
+      context,
+      diff,
+      title: context.tr('revertConfirmTitle'),
+      summary: dirty ? context.tr('revertConfirmSummaryDiscardUnsaved') : context.tr('revertConfirmSummary'),
+      actionLabel: context.tr('revertLastSave'),
+      metadataLine: metaLine,
+    );
+    if (!confirmed || !mounted) return;
+
+    final writes = featuresSaveWrites(revertedF, doc.data);
+    final revertedMsg = context.tr('reverted');
+    final failedTpl = context.tr('revertFailed', {'e': '{e}'});
+    setState(() => _reverting = true);
+    try {
+      final result = await widget.repo.revertWithRevision(
+        revision: rev,
+        docWriteChunks: writes,
+        currentDocData: doc.data,
+        expectedDocUpdatedAt: doc.updatedAt,
+        expectedRevSavedAt: rev.savedAt,
+        buildSwappedRevision: (preRevertDoc, currentRev) {
+          final curMap = FeatureSettings.fromMap(preRevertDoc).toMap();
+          final revMap = applyRevisionPatch(curMap, currentRev);
+          return buildRevisionPayload(
+            'settings',
+            'features',
+            curMap,
+            revMap,
+            savedBy: widget.repo.actor,
+          );
+        },
+      );
+      if (!mounted) return;
+      setState(() {
+        _shown = AdminDoc(
+          doc.id,
+          {
+            ...result.docData,
+            'updatedAt': ?result.updatedAt,
+          },
+        );
+        _revision = result.swappedRevision;
+        _editorKey = GlobalKey<FeaturesEditorState>();
+      });
+      messenger?.showSnackBar(SnackBar(content: Text(revertedMsg)));
+    } catch (e) {
+      if (mounted) {
+        messenger?.showSnackBar(
+          SnackBar(content: Text(failedTpl.replaceAll('{e}', formatAdminError(e, isAr: isAr)))),
+        );
+        if (e is StaleDocumentException) {
+          _loadRevision();
+        }
+      }
+    } finally {
+      if (mounted) setState(() => _reverting = false);
+    }
+  }
 
   @override
   void didUpdateWidget(covariant FeaturesScreen oldWidget) {
@@ -48,7 +166,11 @@ class _FeaturesScreenState extends State<FeaturesScreen> {
       _stream = widget.repo.watchDoc('settings/features');
       _shown = null;
       _loaded = false;
+      _revision = null;
       _editorKey = GlobalKey<FeaturesEditorState>();
+      _loadRevision();
+    } else if (widget.isOwner != oldWidget.isOwner) {
+      _loadRevision();
     }
   }
 
@@ -81,9 +203,12 @@ class _FeaturesScreenState extends State<FeaturesScreen> {
         final dirty = editor?.dirty ?? false;
         final echo =
             _loaded && editor != null && isEchoOfEditor(_shown?.data ?? const {}, latest?.data, editor.collect().toMap());
-        if (changed && (!dirty && !saving || echo)) {
+        if (changed && (!dirty && !saving && !_reverting || echo)) {
           // The snapshot of our own save keeps the form and its scroll position.
-          if (_loaded && !echo) _editorKey = GlobalKey<FeaturesEditorState>();
+          if (_loaded && !echo) {
+            _editorKey = GlobalKey<FeaturesEditorState>();
+            _loadRevision();
+          }
           _shown = latest;
           _loaded = true;
         }
@@ -95,10 +220,13 @@ class _FeaturesScreenState extends State<FeaturesScreen> {
               content: Text(context.tr('updatedElsewhere')),
               actions: [
                 TextButton(
-                  onPressed: () => setState(() {
-                    _shown = latest;
-                    _editorKey = GlobalKey<FeaturesEditorState>();
-                  }),
+                  onPressed: () {
+                    setState(() {
+                      _shown = latest;
+                      _editorKey = GlobalKey<FeaturesEditorState>();
+                    });
+                    _loadRevision();
+                  },
                   child: Text(context.tr('reload')),
                 ),
               ],
@@ -112,9 +240,64 @@ class _FeaturesScreenState extends State<FeaturesScreen> {
               updatedBy: doc?.updatedBy ?? '',
               activeSeasonKeys: widget.activeSeasonKeys,
               isOwner: widget.isOwner,
+              canRevert: _canRevert,
+              reverting: _reverting,
+              onRevert: _canRevert ? _handleRevert : null,
               onSave: (f) async {
-                for (final w in featuresSaveWrites(f, doc?.data)) {
-                  await widget.repo.saveDoc('settings/features', w);
+                final preDoc = doc;
+                final writes = featuresSaveWrites(f, preDoc?.data);
+                var expected = preDoc?.updatedAt;
+                for (final w in writes) {
+                  expected = await widget.repo.saveDocFresh(
+                    'settings/features',
+                    w,
+                    expectedUpdatedAt: expected,
+                    allowCreate: preDoc == null,
+                  );
+                }
+                if (preDoc != null) {
+                  final beforeMap = FeatureSettings.fromMap(preDoc.data).toMap();
+                  final afterMap = Map<String, dynamic>.from(beforeMap);
+                  for (final w in writes) {
+                    afterMap.addAll(w);
+                  }
+                  final nextRev = buildRevisionPayload(
+                    'settings',
+                    'features',
+                    beforeMap,
+                    afterMap,
+                    savedBy: widget.repo.actor,
+                  );
+                  // Accepted 1-snapshot-per-doc residual (#160): non-owner editors cannot
+                  // replace an existing ownerOnly revision on settings/features so the
+                  // owner's ability to revert owner-only keys is preserved.
+                  if (nextRev != null && (widget.isOwner || _revision?.ownerOnly != true)) {
+                    try {
+                      final savedRev = await widget.repo.saveRevision(
+                        nextRev,
+                        expectedDocUpdatedAt: expected,
+                      );
+                      if (mounted && savedRev != null) {
+                        setState(() => _revision = savedRev);
+                      }
+                    } catch (e, st) {
+                      if (e is! StaleDocumentException) {
+                        ErrorReporting.capture(e, st, section: 'admin.revisions');
+                      }
+                    }
+                  }
+                }
+                if (mounted && _shown?.updatedAt == preDoc?.updatedAt) {
+                  setState(() {
+                    _shown = AdminDoc(
+                      preDoc?.id ?? 'features',
+                      {
+                        ...?preDoc?.data,
+                        for (final w in writes) ...w,
+                        'updatedAt': ?expected,
+                      },
+                    );
+                  });
                 }
               },
             ),
@@ -187,6 +370,9 @@ class FeaturesEditor extends StatefulWidget {
   final String updatedBy;
   final Future<void> Function(FeatureSettings) onSave;
   final bool isOwner;
+  final bool canRevert;
+  final bool reverting;
+  final VoidCallback? onRevert;
 
   const FeaturesEditor({
     super.key,
@@ -197,6 +383,9 @@ class FeaturesEditor extends StatefulWidget {
     this.updatedBy = '',
     this.activeSeasonKeys = const [],
     this.isOwner = true,
+    this.canRevert = false,
+    this.reverting = false,
+    this.onRevert,
   });
 
   /// See [FeaturesScreen.activeSeasonKeys].
@@ -482,7 +671,7 @@ class FeaturesEditorState extends State<FeaturesEditor> {
           heroTag: 'features-save',
           backgroundColor: _dirty ? context.pal.primary : context.pal.muted,
           foregroundColor: context.pal.onBar,
-          onPressed: _saving ? null : _save,
+          onPressed: (_saving || widget.reverting) ? null : _save,
           icon: _saving
               ? SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2, color: context.pal.onBar))
               : const Icon(Icons.save),
@@ -490,7 +679,7 @@ class FeaturesEditorState extends State<FeaturesEditor> {
         ),
         bottomNavigationBar: UnsavedBar(
           dirty: _dirty,
-          saving: _saving,
+          saving: _saving || widget.reverting,
           onSave: _save,
           onCancel: _cancelEdits,
         ),
@@ -520,6 +709,27 @@ class FeaturesEditorState extends State<FeaturesEditor> {
                   child: Text(
                     context.tr('updatedBy', {'t': fmtDateTime(widget.updatedAt!), 'u': widget.updatedBy}),
                     style: TextStyle(color: context.pal.muted, fontSize: 12),
+                  ),
+                ),
+              if (widget.canRevert && widget.onRevert != null)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      OutlinedButton.icon(
+                        key: const Key('editor-revert-last-save'),
+                        onPressed: (_saving || widget.reverting) ? null : widget.onRevert,
+                        icon: widget.reverting
+                            ? const SizedBox.square(
+                                dimension: 18,
+                                child: CircularProgressIndicator(strokeWidth: 2),
+                              )
+                            : const Icon(Icons.settings_backup_restore_rounded),
+                        label: Text(context.tr(widget.reverting ? 'reverting' : 'revertLastSave')),
+                      ),
+                    ],
                   ),
                 ),
               _card(context.tr('sectionsTitle'), Icons.toggle_on_outlined, [

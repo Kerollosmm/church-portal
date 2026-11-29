@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 
+import '../domain/revisions.dart';
 import 'content_repository.dart';
 import 'media_repository.dart';
 
@@ -73,6 +74,13 @@ class AdminRoles {
   static const all = [owner, editor];
 }
 
+/// Result of a transactional revert (`AdminBackend.revertWithRevision`).
+typedef RevertResult = ({
+  Map<String, dynamic> docData,
+  DateTime? updatedAt,
+  AdminRevision? swappedRevision,
+});
+
 /// Everything the admin UI reads and writes. [AdminRepository] is the
 /// Firestore implementation; tests use an in-memory fake.
 abstract class AdminBackend {
@@ -138,6 +146,70 @@ abstract class AdminBackend {
 
   /// Merges a single document (settings/church, settings/features).
   Future<void> saveDoc(String path, Map<String, dynamic> data);
+
+  /// Transactionally saves a single document at [path] only if its stored
+  /// `updatedAt` matches [expectedUpdatedAt] (or creates it when missing and
+  /// [allowCreate] is true). Returns the new `updatedAt`.
+  Future<DateTime?> saveDocFresh(
+    String path,
+    Map<String, dynamic> data, {
+    required DateTime? expectedUpdatedAt,
+    bool allowCreate = false,
+  }) async {
+    await saveDoc(path, data);
+    return expectedUpdatedAt;
+  }
+
+  /// Fetches the last-save revision snapshot for [collection]/[docId], or null.
+  Future<AdminRevision?> getRevision(String collection, String docId) async => null;
+
+  /// Records (overwriting) the single last-save revision for
+  /// [revision.docPath]. When [expectedDocUpdatedAt] is provided, checks
+  /// inside a transaction that the target doc still has that timestamp so a
+  /// slower write never overwrites a newer admin's revision.
+  Future<AdminRevision?> saveRevision(
+    AdminRevision revision, {
+    DateTime? expectedDocUpdatedAt,
+  }) async =>
+      null;
+
+  /// Deletes the revision snapshot for [collection]/[docId], if any.
+  Future<void> deleteRevision(String collection, String docId) async {}
+
+  /// Applies [docWriteChunks] onto [revision.docPath] and swaps
+  /// `admin_revisions/{revId}` atomically (with optimistic preconditions on
+  /// both [expectedDocUpdatedAt] and [expectedRevSavedAt] in [AdminRepository]).
+  Future<RevertResult> revertWithRevision({
+    required AdminRevision revision,
+    required List<Map<String, dynamic>> docWriteChunks,
+    required Map<String, dynamic> currentDocData,
+    required DateTime? expectedDocUpdatedAt,
+    required DateTime? expectedRevSavedAt,
+    required AdminRevision? Function(Map<String, dynamic> preRevertDoc, AdminRevision currentRev) buildSwappedRevision,
+  }) async {
+    if (docWriteChunks.isEmpty) {
+      throw StateError('revertWithRevision requires at least one write chunk');
+    }
+    for (final chunk in docWriteChunks) {
+      if (revision.collection == 'settings') {
+        await saveDoc(revision.docPath, chunk);
+      } else {
+        await save(revision.collection, revision.docId, chunk);
+      }
+    }
+    final preRevertDoc = revision.pendingPreRevert != null
+        ? reconstructPreRevertDoc(currentDocData, revision)
+        : currentDocData;
+    final revertedDoc = applyRevisionPatch(preRevertDoc, revision);
+    final swapped = buildSwappedRevision(preRevertDoc, revision);
+    AdminRevision? savedRev;
+    if (swapped != null) {
+      savedRev = await saveRevision(swapped);
+    } else {
+      await deleteRevision(revision.collection, revision.docId);
+    }
+    return (docData: revertedDoc, updatedAt: expectedDocUpdatedAt, swappedRevision: savedRev);
+  }
 
   /// Merges several documents together (path → fields), atomically on
   /// Firestore (one batch). The default writes them in order (in-memory test
@@ -290,18 +362,42 @@ class AdminRepository implements AdminBackend {
   Stream<AdminDoc?> watchDoc(String path) =>
       db.doc(path).snapshots().map((d) => d.exists ? AdminDoc(d.id, normalizeDoc(d.data())) : null);
 
-  Map<String, dynamic> _stamp(Map<String, dynamic> data) => {
+  Map<String, dynamic> _stamp(Map<String, dynamic> data, {bool stampUpdatedAt = true}) => {
         ...data.map((k, v) => MapEntry(k, _toFirestore(v))),
-        'updatedAt': FieldValue.serverTimestamp(),
+        if (stampUpdatedAt) 'updatedAt': FieldValue.serverTimestamp(),
         'updatedBy': actor,
       };
 
+  Map<String, dynamic> _expectedPostWriteDoc(Map<String, dynamic>? existing, Map<String, dynamic> data) {
+    final next = applyRevisionWriteChunk(existing ?? const <String, dynamic>{}, normalizeDoc(data));
+    next['updatedBy'] = actor;
+    next.remove('updatedAt');
+    return next;
+  }
+
+  static bool _matchesExpectedDoc(Map<String, dynamic> actual, Map<String, dynamic> expectedWithoutUpdatedAt) {
+    final actualCopy = Map<String, dynamic>.from(actual)..remove('updatedAt');
+    return sameRevisionValue(actualCopy, expectedWithoutUpdatedAt);
+  }
+
   static Object? _toFirestore(Object? v) {
+    if (v is RevisionDeleteField) return FieldValue.delete();
     if (v is DateTime) return Timestamp.fromDate(v);
     if (v is List) return v.map(_toFirestore).toList();
     if (v is Map) return v.map((k, val) => MapEntry(k.toString(), _toFirestore(val)));
     return v;
   }
+
+  Map<String, dynamic> _revisionToFirestore(AdminRevision r) => {
+        'collection': r.collection,
+        'docId': r.docId,
+        'docPath': r.docPath,
+        'previous': _toFirestore(r.previous),
+        if (r.removedKeys.isNotEmpty) 'removedKeys': List<String>.from(r.removedKeys),
+        if (r.ownerOnly) 'ownerOnly': true,
+        'savedAt': FieldValue.serverTimestamp(),
+        'savedBy': actor,
+      };
 
   @override
   Future<String> save(String collection, String? id, Map<String, dynamic> data) async {
@@ -315,28 +411,202 @@ class AdminRepository implements AdminBackend {
     return id;
   }
 
+  Future<DateTime?> _commitFreshAndReadUpdatedAt(
+    String path,
+    Map<String, dynamic> data, {
+    required DateTime? expectedUpdatedAt,
+    bool allowCreate = false,
+  }) async {
+    DateTime? prevUpdatedAt;
+    late Map<String, dynamic> expectedAfter;
+    await saveDocsFresh([path], (current) {
+      final existing = current[path];
+      if (existing == null && allowCreate && expectedUpdatedAt == null) {
+        prevUpdatedAt = null;
+        expectedAfter = _expectedPostWriteDoc(null, data);
+        return {path: data};
+      }
+      if (isStaleDoc(existing, expectedExists: true, expectedUpdatedAt: expectedUpdatedAt)) {
+        throw StaleDocumentException(path);
+      }
+      prevUpdatedAt = existing?['updatedAt'] is DateTime ? existing!['updatedAt'] as DateTime : null;
+      expectedAfter = _expectedPostWriteDoc(existing, data);
+      return {path: data};
+    });
+    // Read back the server-stamped updatedAt so subsequent splitSavePayload
+    // chunks validate against the new stamp, verifying the document was not
+    // modified by another writer between commit and readback.
+    final snap = await db.doc(path).get();
+    if (!snap.exists) throw StaleDocumentException(path);
+    final actual = normalizeDoc(snap.data());
+    final actualUpdatedAt = actual['updatedAt'] is DateTime ? actual['updatedAt'] as DateTime : null;
+    if (actualUpdatedAt == null || (prevUpdatedAt != null && sameTimestamp(actualUpdatedAt, prevUpdatedAt))) {
+      throw StaleDocumentException(path);
+    }
+    if (!_matchesExpectedDoc(actual, expectedAfter)) {
+      throw StaleDocumentException(path);
+    }
+    return actualUpdatedAt;
+  }
+
   @override
   Future<DateTime?> saveFresh(
     String collection,
     String id,
     Map<String, dynamic> data, {
     required DateTime? expectedUpdatedAt,
-  }) async {
-    final path = '$collection/$id';
-    await saveDocsFresh([path], (current) {
-      if (isStaleDoc(current[path], expectedExists: true, expectedUpdatedAt: expectedUpdatedAt)) {
-        throw StaleDocumentException(path);
-      }
-      return {path: data};
-    });
-    // Read back the server-stamped updatedAt so subsequent splitSavePayload
-    // chunks (gallery, extraFields, blocks) validate against the new stamp.
-    final snap = await db.doc(path).get();
-    return snap.exists ? AdminDoc(snap.id, normalizeDoc(snap.data())).updatedAt : null;
-  }
+  }) =>
+      _commitFreshAndReadUpdatedAt('$collection/$id', data, expectedUpdatedAt: expectedUpdatedAt);
 
   @override
   Future<void> saveDoc(String path, Map<String, dynamic> data) => _merge(db.doc(path), data);
+
+  @override
+  Future<DateTime?> saveDocFresh(
+    String path,
+    Map<String, dynamic> data, {
+    required DateTime? expectedUpdatedAt,
+    bool allowCreate = false,
+  }) =>
+      _commitFreshAndReadUpdatedAt(
+        path,
+        data,
+        expectedUpdatedAt: expectedUpdatedAt,
+        allowCreate: allowCreate,
+      );
+
+  @override
+  Future<AdminRevision?> getRevision(String collection, String docId) async {
+    final snap = await db.doc('$adminRevisionsCollection/${revisionDocId(collection, docId)}').get();
+    if (!snap.exists) return null;
+    return AdminRevision.tryFromMap(normalizeDoc(snap.data()));
+  }
+
+  @override
+  Future<AdminRevision?> saveRevision(
+    AdminRevision revision, {
+    DateTime? expectedDocUpdatedAt,
+  }) async {
+    final revRef = db.doc('$adminRevisionsCollection/${revision.id}');
+    final docRef = db.doc(revision.docPath);
+    if (expectedDocUpdatedAt != null) {
+      final committed = await db.runTransaction<bool>((tx) async {
+        final docSnap = await tx.get(docRef);
+        if (!docSnap.exists) return false;
+        final cur = normalizeDoc(docSnap.data());
+        final curUpdatedAt = cur['updatedAt'] is DateTime ? cur['updatedAt'] as DateTime : null;
+        if (!sameTimestamp(curUpdatedAt, expectedDocUpdatedAt)) return false;
+        tx.set(revRef, _revisionToFirestore(revision));
+        return true;
+      });
+      if (!committed) return null;
+    } else {
+      await revRef.set(_revisionToFirestore(revision));
+    }
+    final snap = await revRef.get();
+    if (!snap.exists) return null;
+    return AdminRevision.tryFromMap(normalizeDoc(snap.data()));
+  }
+
+  @override
+  Future<void> deleteRevision(String collection, String docId) =>
+      db.doc('$adminRevisionsCollection/${revisionDocId(collection, docId)}').delete();
+
+  @override
+  Future<RevertResult> revertWithRevision({
+    required AdminRevision revision,
+    required List<Map<String, dynamic>> docWriteChunks,
+    required Map<String, dynamic> currentDocData,
+    required DateTime? expectedDocUpdatedAt,
+    required DateTime? expectedRevSavedAt,
+    required AdminRevision? Function(Map<String, dynamic> preRevertDoc, AdminRevision currentRev) buildSwappedRevision,
+  }) async {
+    if (docWriteChunks.isEmpty) {
+      throw StateError('revertWithRevision requires at least one write chunk');
+    }
+    final docRef = db.doc(revision.docPath);
+    final revRef = db.doc('$adminRevisionsCollection/${revision.id}');
+    final curDocUpdatedAt = expectedDocUpdatedAt;
+    late Map<String, dynamic> expectedFinalDoc;
+    AdminRevision? expectedSwappedRev;
+
+    for (var i = 0; i < docWriteChunks.length; i++) {
+      final isLast = i == docWriteChunks.length - 1;
+      final chunk = docWriteChunks[i];
+      await db.runTransaction<void>((tx) async {
+        final docSnap = await tx.get(docRef);
+        if (!docSnap.exists) throw StaleDocumentException(revision.docPath);
+        final curDoc = normalizeDoc(docSnap.data());
+        if (isStaleDoc(curDoc, expectedExists: true, expectedUpdatedAt: curDocUpdatedAt)) {
+          throw StaleDocumentException(revision.docPath);
+        }
+        final revSnap = await tx.get(revRef);
+        if (!revSnap.exists) throw StaleDocumentException('$adminRevisionsCollection/${revision.id}');
+        final curRev = AdminRevision.tryFromMap(normalizeDoc(revSnap.data()));
+        final revUpdated = curRev?.savedAt;
+        if (curRev == null || !sameTimestamp(revUpdated, expectedRevSavedAt)) {
+          throw StaleDocumentException('$adminRevisionsCollection/${revision.id}');
+        }
+
+        // Non-final chunks leave `updatedAt` untouched so `curDocUpdatedAt`
+        // remains the exact precondition for the next chunk without a read-back,
+        // while any concurrent save advances `updatedAt` and is rejected.
+        final stamped = _stamp(chunk, stampUpdatedAt: isLast);
+        tx.set(docRef, stamped, SetOptions(mergeFields: stamped.keys.toList()));
+
+        // Persist the pre-attempt-1 affected fields atomically with chunk 0 so
+        // retries after a partial multi-chunk revert reconstruct the full diff.
+        if (!isLast && curRev.pendingPreRevert == null) {
+          final preRevert = extractAffectedFields(curDoc, curRev.affectedKeys);
+          if (preRevert.length <= maxRevisionKeys * 2) {
+            tx.set(
+              revRef,
+              {'pendingPreRevert': _toFirestore(preRevert)},
+              SetOptions(mergeFields: const ['pendingPreRevert']),
+            );
+          }
+        }
+
+        if (isLast) {
+          final preRevertDoc = curRev.pendingPreRevert != null
+              ? reconstructPreRevertDoc(curDoc, curRev)
+              : curDoc;
+          final swapped = buildSwappedRevision(preRevertDoc, curRev);
+          expectedSwappedRev = swapped;
+          if (swapped != null) {
+            tx.set(revRef, _revisionToFirestore(swapped));
+          } else {
+            tx.delete(revRef);
+          }
+          expectedFinalDoc = _expectedPostWriteDoc(curDoc, chunk);
+        }
+      });
+    }
+
+    final finalDocSnap = await docRef.get();
+    final finalDoc = finalDocSnap.exists ? AdminDoc(finalDocSnap.id, normalizeDoc(finalDocSnap.data())) : null;
+    final docMatchesFinal = finalDoc != null && _matchesExpectedDoc(finalDoc.data, expectedFinalDoc);
+
+    AdminRevision? finalRev;
+    if (docMatchesFinal && expectedSwappedRev != null) {
+      final finalRevSnap = await revRef.get();
+      if (finalRevSnap.exists) {
+        final parsed = AdminRevision.tryFromMap(normalizeDoc(finalRevSnap.data()));
+        if (parsed != null &&
+            parsed.savedBy == actor &&
+            sameRevisionValue(parsed.previous, expectedSwappedRev!.previous) &&
+            sameRevisionValue(parsed.removedKeys, expectedSwappedRev!.removedKeys)) {
+          finalRev = parsed;
+        }
+      }
+    }
+
+    return (
+      docData: docMatchesFinal ? finalDoc.data : {...expectedFinalDoc, 'updatedAt': ?curDocUpdatedAt},
+      updatedAt: docMatchesFinal ? finalDoc.updatedAt : null,
+      swappedRevision: finalRev,
+    );
+  }
 
   @override
   Future<void> saveDocs(Map<String, Map<String, dynamic>> writes) {

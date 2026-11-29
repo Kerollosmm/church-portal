@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/l10n.dart';
 import '../../core/theme.dart';
 import '../../data/admin_repository.dart';
+import '../../data/error_reporting.dart';
 import '../../data/image_processing.dart';
 import '../../data/media_repository.dart';
 import '../../domain/cairo_time.dart';
@@ -14,6 +15,7 @@ import '../../domain/custom_content.dart'
     show BlockTypes, CustomPage, ListStyles, PageBlock, PagePlacements, listBlockMaxItems;
 import '../../domain/media.dart';
 import '../../domain/models.dart';
+import '../../domain/revisions.dart';
 import '../../domain/rules.dart' show normalizeDigits, toArabicDigits;
 import '../../domain/schedule.dart' show liturgiesHiddenBy;
 import '../../domain/time_format.dart';
@@ -132,6 +134,22 @@ class DocEditor extends StatefulWidget {
   /// high-impact singleton docs `church` and `today`).
   final bool confirmSave;
 
+  /// Optional backend used to load/record `admin_revisions` and execute
+  /// transactional reverts ("Revert Last Save", #160).
+  final AdminBackend? repo;
+
+  /// Target document path (`collection/docId`) for single-document editors
+  /// where [def] is null (e.g. `settings/church`, `settings/features`).
+  final String? revisionPath;
+
+  /// Whether the target document already exists in Firestore (false for
+  /// uncreated singleton docs so initial creation does not write a revision).
+  final bool docExists;
+
+  /// Whether the signed-in admin holds the `owner` role (`ownerOnly`
+  /// revisions are hidden from non-owner editors).
+  final bool isOwner;
+
   const DocEditor({
     super.key,
     required this.title,
@@ -159,6 +177,10 @@ class DocEditor extends StatefulWidget {
     this.initialNotice,
     this.popMessenger,
     this.confirmSave = false,
+    this.repo,
+    this.revisionPath,
+    this.docExists = true,
+    this.isOwner = true,
   });
 
   @override
@@ -230,12 +252,37 @@ class DocEditorState extends State<DocEditor> {
   bool _remoteStale = false;
   bool _sawRemoteSnapshot = false;
   StreamSubscription<AdminDoc?>? _remoteSub;
+  AdminRevision? _revision;
+  int _revisionEpoch = 0;
+  bool _reverting = false;
 
   bool get isNew => widget.data == null;
 
   /// Unsaved local edits (the church-info screen asks before reloading).
   bool get dirty => _dirty;
   bool get saving => _saving;
+  bool get reverting => _reverting;
+
+  ({String collection, String docId})? get _revisionTarget {
+    if (widget.def != null && widget.docId != null && widget.docId!.isNotEmpty) {
+      return (collection: widget.def!.name, docId: widget.docId!);
+    }
+    if (widget.revisionPath != null) {
+      return parseRevisionTargetPath(widget.revisionPath!);
+    }
+    return null;
+  }
+
+  bool get _canRevert {
+    final rev = _revision;
+    if (rev == null || rev.isEmpty || widget.repo == null) return false;
+    if (rev.ownerOnly && !widget.isOwner) return false;
+    if (rev.docPath == 'settings/features') {
+      final allowed = {for (final f in widget.fields) f.key};
+      return isRevisionApplicableToKeys(rev, allowed);
+    }
+    return true;
+  }
 
   GlobalKey _fieldKey(String id) => _fieldKeys.putIfAbsent(id, () => GlobalKey());
   FocusNode _focusNode(String id) => _focusNodes.putIfAbsent(id, () => FocusNode());
@@ -281,6 +328,23 @@ class DocEditorState extends State<DocEditor> {
     if (!isNew && widget.watchDoc != null) {
       _remoteSub = widget.watchDoc!().listen(_onRemoteDoc, onError: (_) {});
     }
+    if (_persisted && widget.docExists && widget.repo != null && _revisionTarget != null) {
+      _loadRevision();
+    }
+  }
+
+  Future<void> _loadRevision() async {
+    final repo = widget.repo;
+    final target = _revisionTarget;
+    if (repo == null || target == null) return;
+    final epoch = ++_revisionEpoch;
+    try {
+      final rev = await repo.getRevision(target.collection, target.docId);
+      if (!mounted || epoch != _revisionEpoch) return;
+      setState(() => _revision = rev);
+    } catch (_) {
+      // Best effort: revision load failure never blocks editing.
+    }
   }
 
   void _onRemoteDoc(AdminDoc? latest) {
@@ -306,7 +370,7 @@ class DocEditorState extends State<DocEditor> {
       if (!_saving) _loadedUpdatedAt = latest.updatedAt;
       _latestRemote = latest;
       if (!echo) {
-        _reloadFromData(latest.data);
+        _reloadFromData(latest.data, refreshRevision: true);
       } else if (_remoteStale) {
         setState(() => _remoteStale = false);
       }
@@ -323,10 +387,10 @@ class DocEditorState extends State<DocEditor> {
     if (doc == null || _saving) return;
     _shown = doc;
     _loadedUpdatedAt = doc.updatedAt;
-    _reloadFromData(doc.data);
+    _reloadFromData(doc.data, refreshRevision: true);
   }
 
-  void _reloadFromData(Map<String, dynamic> source) {
+  void _reloadFromData(Map<String, dynamic> source, {bool refreshRevision = false}) {
     _resetEpoch++;
     for (final c in _text.values) {
       c.dispose();
@@ -375,6 +439,9 @@ class DocEditorState extends State<DocEditor> {
       _initializing = false;
     }
     setState(() => _dirty = false);
+    if (refreshRevision && _persisted && widget.docExists && widget.repo != null && _revisionTarget != null) {
+      _loadRevision();
+    }
   }
 
   @override
@@ -1217,6 +1284,8 @@ class DocEditorState extends State<DocEditor> {
     final uploaded = <String>[];
     final initialBefore = _initialValues;
     final baseline = _saveBaseline ??= _initialValues;
+    final wasPersisted = _persisted && widget.docExists;
+    final priorRev = _revision;
     try {
       for (final e in pendingBefore.entries) {
         final img = await widget.media!.upload(e.value, alt: _text[e.key]!.text.trim());
@@ -1262,11 +1331,53 @@ class DocEditorState extends State<DocEditor> {
           _rawInitialTimeText[f.key] = (data[f.key] as String).trim();
         }
       }
+      // Record the previous snapshot in `admin_revisions/{col}__{docId}` (#160),
+      // best effort so revision tracking never fails a successful save.
+      AdminRevision? activeRevAfterSave = priorRev;
+      final revTarget = _revisionTarget;
+      if (wasPersisted && widget.repo != null && revTarget != null) {
+        final candidateRev = buildRevisionPayload(
+          revTarget.collection,
+          revTarget.docId,
+          baseline,
+          data,
+          savedBy: widget.repo!.actor,
+        );
+        // Accepted 1-snapshot-per-doc residual (#160): non-owners cannot
+        // overwrite an existing ownerOnly revision so the owner's rollback stays intact.
+        final canWriteRev = candidateRev != null && (widget.isOwner || priorRev?.ownerOnly != true);
+        if (canWriteRev) {
+          try {
+            final savedRev = await widget.repo!.saveRevision(
+              candidateRev,
+              expectedDocUpdatedAt: moveServices ? null : _loadedUpdatedAt,
+            );
+            if (savedRev != null) {
+              _revision = savedRev;
+              activeRevAfterSave = savedRev;
+            }
+          } catch (e, st) {
+            if (e is! StaleDocumentException) {
+              ErrorReporting.capture(e, st, section: 'admin.revisions');
+            }
+          }
+        }
+      }
       // Best effort: drop inline images this edit replaced or removed (an
       // image moved between the cover and the gallery is still referenced).
-      // Measured from the first attempt's baseline too, so a cover replaced
-      // by an earlier, partly failed attempt of this save is not left behind.
-      _deleteMedia({...orphanedDocMediaIds(baseline, data), ...orphanedDocMediaIds(initialBefore, data)}.toList());
+      // Keep any media still referenced by the active revision so "Revert
+      // Last Save" can restore replaced photos (#160), while purging media
+      // orphaned from an overwritten prior revision.
+      final stillReferenced = <String>{
+        ...extractDocMediaIds(data),
+        ...extractRevisionMediaIds(activeRevAfterSave),
+      };
+      final candidateOrphans = <String>{
+        ...extractDocMediaIds(baseline),
+        ...extractDocMediaIds(initialBefore),
+        ...extractRevisionMediaIds(priorRev),
+      };
+      _deleteMedia(candidateOrphans.difference(stillReferenced).toList());
       _saveBaseline = null;
       targetMessenger()?.showSnackBar(SnackBar(content: Text(savedMsg)));
       if (!mounted) return true;
@@ -1322,6 +1433,156 @@ class DocEditorState extends State<DocEditor> {
         });
       }
       return false;
+    }
+  }
+
+  Future<void> _handleRevert() async {
+    if (_saving || _reverting || _processing != null) return;
+    final rev = _revision;
+    final repo = widget.repo;
+    if (rev == null || repo == null || !_canRevert) return;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final isAr = context.isAr;
+    final currentDoc = Map<String, dynamic>.from(_initialValues);
+    final expectedUpdatedAt = _loadedUpdatedAt;
+    final revertedDoc = applyRevisionPatch(currentDoc, rev);
+
+    var diff = buildSaveDiffRows(
+      widget.fields,
+      currentDoc,
+      revertedDoc,
+      isAr: isAr,
+      tr: context.tr,
+    );
+    if (diff.isEmpty) {
+      final fallbackRows = [
+        for (final k in rev.affectedKeys.take(maxSaveDiffRows)) SaveDiffRow(label: k, changedOnly: true),
+      ];
+      final overflow = rev.affectedKeys.length > maxSaveDiffRows ? rev.affectedKeys.length - maxSaveDiffRows : 0;
+      diff = SaveDiffSummary(rows: fallbackRows, overflowCount: overflow);
+    }
+    final metaLine = (rev.savedBy.isNotEmpty || rev.savedAt != null)
+        ? context.tr('revertSavedMeta', {
+            'u': rev.savedBy.isNotEmpty ? rev.savedBy : '—',
+            't': rev.savedAt != null ? fmtDateTime(rev.savedAt!) : '—',
+          })
+        : null;
+    final confirmed = await confirmSaveDiff(
+      context,
+      diff,
+      title: context.tr('revertConfirmTitle'),
+      summary: _dirty ? context.tr('revertConfirmSummaryDiscardUnsaved') : context.tr('revertConfirmSummary'),
+      actionLabel: context.tr('revertLastSave'),
+      metadataLine: metaLine,
+    );
+    if (!confirmed || !mounted) return;
+
+    final docErr = validateDocument(
+      widget.def,
+      revertedDoc,
+      existingDocs: widget.existingDocs,
+      docId: widget.docId,
+    );
+    if (docErr != null) {
+      final msg = context.tr(docErr);
+      messenger?.showSnackBar(SnackBar(content: Text(msg)));
+      setState(() => _saveError = msg);
+      return;
+    }
+
+    if (widget.fields.any((f) => f.slug)) {
+      final slug = '${revertedDoc['slug'] ?? ''}'.trim();
+      var slugCollision = slug.isNotEmpty && widget.takenSlugs.contains(slug);
+      if (!slugCollision && slug.isNotEmpty && widget.def != null) {
+        try {
+          final liveDocs = await repo.watch(widget.def!.name).first.timeout(const Duration(seconds: 2));
+          final liveTaken = collectTakenSlugs(liveDocs, excludeId: widget.docId);
+          slugCollision = liveTaken.contains(slug);
+        } catch (_) {}
+      }
+      if (!mounted) return;
+      if (slugCollision) {
+        final msg = context.tr('slugTaken');
+        messenger?.showSnackBar(SnackBar(content: Text(msg)));
+        setState(() => _saveError = msg);
+        return;
+      }
+    }
+
+    if (widget.def?.name == 'seasons') {
+      final curKey = '${currentDoc['key'] ?? ''}'.trim();
+      final restoredKey = '${revertedDoc['key'] ?? ''}'.trim();
+      if (curKey.isNotEmpty && restoredKey.isNotEmpty && restoredKey != curKey) {
+        var linkedCount = widget.linkedServices
+            .where((s) => !isSoftDeleted(s.data) && s.data['seasonKey'] == curKey)
+            .length;
+        if (linkedCount == 0) {
+          try {
+            final liveLiturgies = await repo.watch('liturgies').first.timeout(const Duration(seconds: 2));
+            linkedCount = liveLiturgies
+                .where((s) => !isSoftDeleted(s.data) && s.data['seasonKey'] == curKey)
+                .length;
+          } catch (_) {}
+        }
+        if (!mounted) return;
+        if (linkedCount > 0) {
+          final msg = context.tr('revertSeasonKeyBlocked', {
+            'k': choiceLabel(context, curKey),
+            'c': '$linkedCount',
+          });
+          messenger?.showSnackBar(SnackBar(content: Text(msg)));
+          setState(() => _saveError = msg);
+          return;
+        }
+      }
+    }
+
+    final chunks = splitSavePayload(buildRevertWriteFields(rev));
+    if (chunks.isEmpty) return;
+
+    final revertedMsg = context.tr('reverted');
+    final failedTpl = context.tr('revertFailed', {'e': '{e}'});
+    setState(() {
+      _reverting = true;
+      _saveError = null;
+    });
+    try {
+      final result = await repo.revertWithRevision(
+        revision: rev,
+        docWriteChunks: chunks,
+        currentDocData: currentDoc,
+        expectedDocUpdatedAt: expectedUpdatedAt,
+        expectedRevSavedAt: rev.savedAt,
+        buildSwappedRevision: (preRevertDoc, currentRev) {
+          final reverted = applyRevisionPatch(preRevertDoc, currentRev);
+          return buildRevisionPayload(
+            currentRev.collection,
+            currentRev.docId,
+            preRevertDoc,
+            reverted,
+            savedBy: repo.actor,
+          );
+        },
+      );
+      if (!mounted) return;
+      _loadedUpdatedAt = result.updatedAt ?? _loadedUpdatedAt;
+      _revision = result.swappedRevision;
+      _shown = AdminDoc(widget.docId ?? rev.docId, result.docData);
+      _reloadFromData(result.docData);
+      messenger?.showSnackBar(SnackBar(content: Text(revertedMsg)));
+    } catch (e) {
+      if (mounted) {
+        final msg = failedTpl.replaceAll('{e}', formatAdminError(e, isAr: isAr));
+        messenger?.showSnackBar(SnackBar(content: Text(msg)));
+        setState(() => _saveError = msg);
+        if (e is StaleDocumentException) {
+          _loadRevision();
+        }
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _reverting = false);
+      }
     }
   }
 
@@ -2989,9 +3250,10 @@ class DocEditorState extends State<DocEditor> {
         if (f.group == FieldGroup.basic && f.advanced && _isShown(f, _values)) f,
     ];
     final summaryErrors = _showErrorSummary ? _collectErrors() : const <_FieldErrorEntry>[];
+    final busy = _saving || _reverting;
     final saveButton = FilledButton.icon(
       key: const Key('editor-save'),
-      onPressed: _saving ? null : save,
+      onPressed: busy ? null : save,
       icon: _saving
           ? SizedBox.square(
               dimension: 18, child: CircularProgressIndicator(strokeWidth: 2, color: context.pal.onBar))
@@ -3014,12 +3276,12 @@ class DocEditorState extends State<DocEditor> {
                         ? IconButton(
                             key: const Key('editor-preview-top'),
                             tooltip: context.tr('previewPage'),
-                            onPressed: _saving ? null : _openPagePreview,
+                            onPressed: busy ? null : _openPagePreview,
                             icon: Icon(Icons.visibility_outlined, color: context.pal.onPrimaryAccent),
                           )
                         : TextButton.icon(
                             key: const Key('editor-preview-top'),
-                            onPressed: _saving ? null : _openPagePreview,
+                            onPressed: busy ? null : _openPagePreview,
                             icon: Icon(Icons.visibility_outlined, size: 18, color: context.pal.onPrimaryAccent),
                             label: Text(
                               context.tr('previewPage'),
@@ -3028,7 +3290,7 @@ class DocEditorState extends State<DocEditor> {
                           ),
                   TextButton(
                     key: const Key('editor-save-top'),
-                    onPressed: _saving ? null : save,
+                    onPressed: busy ? null : save,
                     child: Text(context.tr(_saving ? 'saving' : 'save'),
                         style: TextStyle(color: context.pal.onPrimaryAccent, fontWeight: FontWeight.w800)),
                   ),
@@ -3036,7 +3298,7 @@ class DocEditorState extends State<DocEditor> {
               ),
         bottomNavigationBar: UnsavedBar(
           dirty: _dirty,
-          saving: _saving,
+          saving: busy,
           onSave: save,
           onCancel: _handleCancel,
         ),
@@ -3108,19 +3370,32 @@ class DocEditorState extends State<DocEditor> {
                           _seasonOverlapWarningBanner(context, overlapping),
                       ],
                       const SizedBox(height: 8),
-                      if (_canPreviewPage)
+                      if (_canRevert || _canPreviewPage)
                         Wrap(
                           spacing: 12,
                           runSpacing: 8,
                           alignment: WrapAlignment.end,
                           crossAxisAlignment: WrapCrossAlignment.center,
                           children: [
-                            OutlinedButton.icon(
-                              key: const Key('editor-preview'),
-                              onPressed: _saving ? null : _openPagePreview,
-                              icon: const Icon(Icons.visibility_outlined),
-                              label: Text(context.tr('previewPage')),
-                            ),
+                            if (_canRevert)
+                              OutlinedButton.icon(
+                                key: const Key('editor-revert-last-save'),
+                                onPressed: busy ? null : _handleRevert,
+                                icon: _reverting
+                                    ? const SizedBox.square(
+                                        dimension: 18,
+                                        child: CircularProgressIndicator(strokeWidth: 2),
+                                      )
+                                    : const Icon(Icons.settings_backup_restore_rounded),
+                                label: Text(context.tr(_reverting ? 'reverting' : 'revertLastSave')),
+                              ),
+                            if (_canPreviewPage)
+                              OutlinedButton.icon(
+                                key: const Key('editor-preview'),
+                                onPressed: busy ? null : _openPagePreview,
+                                icon: const Icon(Icons.visibility_outlined),
+                                label: Text(context.tr('previewPage')),
+                              ),
                             saveButton,
                           ],
                         )
