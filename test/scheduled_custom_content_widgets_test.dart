@@ -520,4 +520,224 @@ void main() {
       }
     }
   });
+
+  group('Admin CollectionListScreen boundary-aware schedule refresh (#164)', () {
+    testWidgets('pages row drops Scheduled tag at startsAt, shows Expired at endsAt, and leaves no timer after dispose',
+        (tester) async {
+      registerAdminStrings();
+      var fakeNow = _cairo(2026, 12, 5, 12, 0, 0);
+      final backend = _FakeAdminBackend({
+        'pages': [
+          AdminDoc('p-win', {
+            'slug': 'timed-page',
+            'titleAr': 'صفحة موقتة',
+            'titleEn': 'Timed Page',
+            'placement': PagePlacements.link,
+            'visible': true,
+            'startsAt': _cairo(2026, 12, 5, 12, 0, 5).toUtc(),
+            'endsAt': _cairo(2026, 12, 5, 12, 0, 20).toUtc(),
+          }),
+        ],
+      });
+
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            locale: const Locale('ar'),
+            supportedLocales: const [Locale('ar'), Locale('en')],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            theme: buildTheme(const Locale('ar')),
+            home: CollectionListScreen(
+              repo: backend,
+              def: collectionById('pages')!,
+              now: () => fakeNow,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.descendant(of: find.byKey(const ValueKey('p-win')), matching: find.text('مجدول')), findsOneWidget);
+      expect(find.descendant(of: find.byKey(const ValueKey('p-win')), matching: find.text('منتهي')), findsNothing);
+
+      // Advance past startsAt (+5s) + 1s timer margin without any external rebuild.
+      fakeNow = _cairo(2026, 12, 5, 12, 0, 6);
+      await tester.pump(const Duration(seconds: 6));
+
+      expect(find.descendant(of: find.byKey(const ValueKey('p-win')), matching: find.text('مجدول')), findsNothing);
+      expect(find.descendant(of: find.byKey(const ValueKey('p-win')), matching: find.text('منتهي')), findsNothing);
+
+      // Advance past endsAt (+20s from start = +15s from 12:00:06).
+      fakeNow = _cairo(2026, 12, 5, 12, 0, 21);
+      await tester.pump(const Duration(seconds: 15));
+
+      expect(find.descendant(of: find.byKey(const ValueKey('p-win')), matching: find.text('مجدول')), findsNothing);
+      expect(find.descendant(of: find.byKey(const ValueKey('p-win')), matching: find.text('منتهي')), findsOneWidget);
+
+      // Disposing must cancel any timer without pending-timer assertions.
+      await tester.pumpWidget(const SizedBox());
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets(
+        'categories screen refreshes entry Scheduled tag and empty-category warning at startsAt and clamps >24h timers',
+        (tester) async {
+      registerAdminStrings();
+      var fakeNow = _cairo(2026, 12, 5, 12, 0, 0);
+      final backend = _FakeAdminBackend({
+        'categories': [
+          const AdminDoc('cat-1', {'slug': 'sec-1', 'nameAr': 'قسم مجدول', 'visible': true}),
+        ],
+        'entries': [
+          AdminDoc('e-win', {
+            'categoryId': 'cat-1',
+            'titleAr': 'عنصر موقت',
+            'visible': true,
+            'startsAt': _cairo(2026, 12, 5, 12, 0, 5).toUtc(),
+            'endsAt': _cairo(2026, 12, 15, 12, 0, 0).toUtc(), // > 24h away
+          }),
+        ],
+        'pages': const [],
+      });
+
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            locale: const Locale('ar'),
+            supportedLocales: const [Locale('ar'), Locale('en')],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            theme: buildTheme(const Locale('ar')),
+            home: CollectionListScreen(
+              repo: backend,
+              def: collectionById('categories')!,
+              now: () => fakeNow,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.descendant(of: find.byKey(const ValueKey('entry-e-win')), matching: find.text('مجدول')),
+          findsOneWidget);
+      expect(find.descendant(of: find.byKey(const ValueKey('cat-1')), matching: find.text('فاضي، مش ظاهر للزوار')),
+          findsOneWidget);
+
+      // Advance past startsAt -> Scheduled pill and empty-category warning both disappear.
+      fakeNow = _cairo(2026, 12, 5, 12, 0, 6);
+      await tester.pump(const Duration(seconds: 6));
+
+      expect(
+          find.descendant(of: find.byKey(const ValueKey('entry-e-win')), matching: find.text('مجدول')), findsNothing);
+      expect(find.descendant(of: find.byKey(const ValueKey('cat-1')), matching: find.text('فاضي، مش ظاهر للزوار')),
+          findsNothing);
+
+      // Advance 24h to exercise capped long-duration rescheduling; still active, not expired.
+      fakeNow = fakeNow.add(const Duration(hours: 24));
+      await tester.pump(const Duration(hours: 24));
+      expect(
+          find.descendant(of: find.byKey(const ValueKey('entry-e-win')), matching: find.text('منتهي')), findsNothing);
+
+      await tester.pumpWidget(const SizedBox());
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('reschedules timer when stream data updates to an earlier startsAt', (tester) async {
+      registerAdminStrings();
+      var fakeNow = _cairo(2026, 12, 5, 12, 0, 0);
+      final pagesCtrl = StreamController<List<AdminDoc>>.broadcast();
+      addTearDown(pagesCtrl.close);
+      final backend = _StreamOverrideAdminBackend({'pages': pagesCtrl.stream});
+
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            locale: const Locale('ar'),
+            supportedLocales: const [Locale('ar'), Locale('en')],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            theme: buildTheme(const Locale('ar')),
+            home: CollectionListScreen(
+              repo: backend,
+              def: collectionById('pages')!,
+              now: () => fakeNow,
+            ),
+          ),
+        ),
+      );
+
+      pagesCtrl.add([
+        AdminDoc('p-dyn', {
+          'slug': 'dyn-page',
+          'titleAr': 'صفحة متغيرة',
+          'visible': true,
+          'startsAt': _cairo(2026, 12, 5, 12, 0, 30).toUtc(),
+        }),
+      ]);
+      await tester.pumpAndSettle();
+      expect(find.descendant(of: find.byKey(const ValueKey('p-dyn')), matching: find.text('مجدول')), findsOneWidget);
+
+      // Move startsAt earlier to +4s; rescheduled timer should fire at +5s.
+      pagesCtrl.add([
+        AdminDoc('p-dyn', {
+          'slug': 'dyn-page',
+          'titleAr': 'صفحة متغيرة',
+          'visible': true,
+          'startsAt': _cairo(2026, 12, 5, 12, 0, 4).toUtc(),
+        }),
+      ]);
+      await tester.pumpAndSettle();
+      expect(find.descendant(of: find.byKey(const ValueKey('p-dyn')), matching: find.text('مجدول')), findsOneWidget);
+
+      fakeNow = _cairo(2026, 12, 5, 12, 0, 5);
+      await tester.pump(const Duration(seconds: 5));
+      expect(find.descendant(of: find.byKey(const ValueKey('p-dyn')), matching: find.text('مجدول')), findsNothing);
+
+      await tester.pumpWidget(const SizedBox());
+      expect(tester.takeException(), isNull);
+    });
+
+    test('nearestAdminScheduleBoundaryUtc picks nearest future boundary by collection', () {
+      final nowUtc = DateTime.utc(2026, 12, 5, 10, 0, 0);
+      expect(
+        nearestAdminScheduleBoundaryUtc(
+          'priests',
+          [AdminDoc('p1', {'startsAt': nowUtc.add(const Duration(seconds: 5))})],
+          nowUtc,
+        ),
+        isNull,
+      );
+      expect(
+        nearestAdminScheduleBoundaryUtc(
+          'pages',
+          [
+            AdminDoc('past', {'startsAt': nowUtc, 'endsAt': nowUtc.subtract(const Duration(seconds: 1))}),
+            AdminDoc('next', {'startsAt': nowUtc.add(const Duration(seconds: 30))}),
+            AdminDoc('endNow', {'endsAt': nowUtc}),
+          ],
+          nowUtc,
+        ),
+        nowUtc,
+      );
+      expect(
+        nearestAdminScheduleBoundaryUtc(
+          'alerts',
+          [
+            AdminDoc('a1', {
+              'startsAt': nowUtc.add(const Duration(seconds: 2)),
+              'endsAt': nowUtc.add(const Duration(seconds: 20)),
+            }),
+          ],
+          nowUtc,
+        ),
+        nowUtc.add(const Duration(seconds: 20)),
+      );
+    });
+  });
+}
+
+class _StreamOverrideAdminBackend extends _FakeAdminBackend {
+  final Map<String, Stream<List<AdminDoc>>> streams;
+  _StreamOverrideAdminBackend(this.streams) : super(const {});
+
+  @override
+  Stream<List<AdminDoc>> watch(String collection) => streams[collection] ?? Stream.value(const []);
 }

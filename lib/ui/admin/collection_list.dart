@@ -80,17 +80,71 @@ List<AdminDoc> filterAdminDocs(
   ];
 }
 
+/// Returns the earliest future UTC instant among `startsAt`/`endsAt` (and
+/// season `announceFrom`) boundaries that will flip a status tag or empty-
+/// category warning for the loaded docs relative to [nowUtc], or `null` if none.
+DateTime? nearestAdminScheduleBoundaryUtc(
+  String collectionName,
+  Iterable<AdminDoc> docs,
+  DateTime nowUtc, {
+  Iterable<AdminDoc> entries = const [],
+  Iterable<AdminDoc> sectionPages = const [],
+}) {
+  DateTime? nearest;
+  void consider(DateTime? dt, {required bool inclusiveAtNow}) {
+    if (dt == null) return;
+    final utc = dt.toUtc();
+    final isFuture = inclusiveAtNow ? !utc.isBefore(nowUtc) : utc.isAfter(nowUtc);
+    if (!isFuture) return;
+    if (nearest == null || utc.isBefore(nearest!)) nearest = utc;
+  }
+
+  if (collectionName == 'categories') {
+    for (final d in entries) {
+      consider(parseDate(d.data['startsAt']), inclusiveAtNow: false);
+      consider(parseDate(d.data['endsAt']), inclusiveAtNow: true);
+    }
+    for (final d in sectionPages) {
+      consider(parseDate(d.data['startsAt']), inclusiveAtNow: false);
+      consider(parseDate(d.data['endsAt']), inclusiveAtNow: true);
+    }
+    return nearest;
+  }
+
+  final checkStart = collectionName == 'pages' || collectionName == 'entries' || collectionName == 'seasons';
+  final checkEnd =
+      collectionName == 'pages' || collectionName == 'entries' || collectionName == 'alerts' || collectionName == 'seasons';
+  if (!checkStart && !checkEnd) return null;
+
+  for (final d in docs) {
+    if (checkStart) {
+      consider(parseDate(d.data['startsAt']), inclusiveAtNow: false);
+      if (collectionName == 'seasons') {
+        consider(parseDate(d.data['announceFrom']), inclusiveAtNow: false);
+      }
+    }
+    if (checkEnd) {
+      consider(parseDate(d.data['endsAt']), inclusiveAtNow: true);
+    }
+  }
+  return nearest;
+}
+
 class CollectionListScreen extends StatefulWidget {
   final AdminBackend repo;
   final CollectionDef def;
   final bool showHeader;
   final bool isOwner;
+
+  /// Optional clock override (converted to Cairo time) for deterministic tests.
+  final DateTime Function()? now;
   const CollectionListScreen({
     super.key,
     required this.repo,
     required this.def,
     this.showHeader = true,
     this.isOwner = true,
+    this.now,
   });
 
   @override
@@ -128,7 +182,11 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
   final Set<String> _selectedIds = {};
   bool _bulkBusy = false;
   final FocusNode _selectAllFocusNode = FocusNode();
+  static const _maxScheduleRefreshDelay = Duration(hours: 24);
   Timer? _fabCooldownTimer;
+  Timer? _scheduleTimer;
+  DateTime? _scheduledBoundaryUtc;
+  bool _scheduledCapped = false;
   final _FabSnackHeightTracker _fabHeightTracker = _FabSnackHeightTracker();
 
   /// The list as last shown (slug uniqueness checks in the editor).
@@ -160,6 +218,9 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
   @override
   void didUpdateWidget(covariant CollectionListScreen old) {
     super.didUpdateWidget(old);
+    if (old.def.name != widget.def.name || old.repo != widget.repo || old.now != widget.now) {
+      _cancelScheduleTimer();
+    }
     if (old.def.name != widget.def.name || old.repo != widget.repo) {
       _screenEpoch++;
       _lastDocs = const [];
@@ -192,11 +253,45 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
   @override
   void dispose() {
     _fabCooldownTimer?.cancel();
+    _cancelScheduleTimer();
     _featuresSub?.cancel();
     _selectAllFocusNode.dispose();
     _undo.dispose();
     _search.dispose();
     super.dispose();
+  }
+
+  void _cancelScheduleTimer() {
+    _scheduleTimer?.cancel();
+    _scheduleTimer = null;
+    _scheduledBoundaryUtc = null;
+    _scheduledCapped = false;
+  }
+
+  void _syncScheduleTimer(DateTime? nextBoundaryUtc, DateTime nowUtc) {
+    if (nextBoundaryUtc == null) {
+      _cancelScheduleTimer();
+      return;
+    }
+    final rawDelay = nextBoundaryUtc.difference(nowUtc) + const Duration(seconds: 1);
+    final clampedDelay = rawDelay < const Duration(seconds: 1) ? const Duration(seconds: 1) : rawDelay;
+    final isCapped = clampedDelay > _maxScheduleRefreshDelay;
+    final delay = isCapped ? _maxScheduleRefreshDelay : clampedDelay;
+
+    if (_scheduleTimer != null &&
+        _scheduledBoundaryUtc == nextBoundaryUtc &&
+        _scheduledCapped == isCapped) {
+      return;
+    }
+    _scheduleTimer?.cancel();
+    _scheduledBoundaryUtc = nextBoundaryUtc;
+    _scheduledCapped = isCapped;
+    _scheduleTimer = Timer(delay, () {
+      _scheduleTimer = null;
+      _scheduledBoundaryUtc = null;
+      _scheduledCapped = false;
+      if (mounted) setState(() {});
+    });
   }
 
   bool get _isFabHeldElevated => _undo.hasActiveBar || _fabCooldownTimer != null;
@@ -289,9 +384,13 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
         stream: _stream,
         builder: (context, snap) {
           if (snap.hasError) {
+            _cancelScheduleTimer();
             return Center(child: Padding(padding: const EdgeInsets.all(24), child: Text('${snap.error}')));
           }
-          if (!snap.hasData) return const Center(child: CircularProgressIndicator());
+          if (!snap.hasData) {
+            _cancelScheduleTimer();
+            return const Center(child: CircularProgressIndicator());
+          }
           final rawSnapshot = snap.data!;
           _syncStreamVisibility(def.name, rawSnapshot);
           final all = sortAdminDocs(
@@ -330,18 +429,26 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
               stream: _entriesStream,
               builder: (context, entrySnap) {
                 if (entrySnap.hasError) {
+                  _cancelScheduleTimer();
                   return Center(child: Padding(padding: const EdgeInsets.all(24), child: Text('${entrySnap.error}')));
                 }
-                if (!entrySnap.hasData) return const Center(child: CircularProgressIndicator());
+                if (!entrySnap.hasData) {
+                  _cancelScheduleTimer();
+                  return const Center(child: CircularProgressIndicator());
+                }
                 return StreamBuilder<({int seq, List<AdminDoc> docs})>(
                   key: ObjectKey(_pagesStream),
                   stream: _pagesStream,
                   builder: (context, pageSnap) {
                     if (pageSnap.hasError) {
+                      _cancelScheduleTimer();
                       return Center(
                           child: Padding(padding: const EdgeInsets.all(24), child: Text('${pageSnap.error}')));
                     }
-                    if (!pageSnap.hasData) return const Center(child: CircularProgressIndicator());
+                    if (!pageSnap.hasData) {
+                      _cancelScheduleTimer();
+                      return const Center(child: CircularProgressIndicator());
+                    }
                     final entriesDef = collectionById('entries')!;
                     final pagesDef = collectionById('pages')!;
                     final entriesSnapshot = entrySnap.data!;
@@ -356,6 +463,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
                     final trashedEntries = _sortTrashedDocs(rawEntries.where(_undo.isTrashed));
                     final catTrashedCount = trashed.length + trashedEntries.length;
                     if (inTrash) {
+                      _cancelScheduleTimer();
                       final filteredTrashedCats = filterAdminDocs(
                         def,
                         trashed,
@@ -492,7 +600,18 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
                       }
                     }
 
-                    final nowCairo = CairoTime.now();
+                    final nowCairo = _now();
+                    final nowUtc = nowCairo.toUtc();
+                    _syncScheduleTimer(
+                      nearestAdminScheduleBoundaryUtc(
+                        'categories',
+                        const [],
+                        nowUtc,
+                        entries: unsoftEntries,
+                        sectionPages: rawSectionPages,
+                      ),
+                      nowUtc,
+                    );
                     final emptyCatIds = <String>{
                       for (final c in visible)
                         if (!isCategoryNonEmpty(
@@ -587,6 +706,13 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
                 );
               },
             );
+          }
+
+          if (inTrash) {
+            _cancelScheduleTimer();
+          } else {
+            final nowUtc = _now().toUtc();
+            _syncScheduleTimer(nearestAdminScheduleBoundaryUtc(def.name, visible, nowUtc), nowUtc);
           }
 
           final canReorder = !_selectionMode &&
@@ -2612,16 +2738,18 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     }
   }
 
+  DateTime _now() => widget.now == null ? CairoTime.now() : CairoTime.fromInstant(widget.now!());
+
   bool _isExpired(CollectionDef def, Map<String, dynamic> data) =>
-      isExpiredAdminDoc(def.name, data, CairoTime.now());
+      isExpiredAdminDoc(def.name, data, _now());
 
   bool _isScheduled(CollectionDef def, Map<String, dynamic> data) =>
-      isScheduledAdminDoc(def.name, data, CairoTime.now());
+      isScheduledAdminDoc(def.name, data, _now());
 
   bool _isDraftUpcomingSeason(String id, Map<String, dynamic> data) {
     final s = Season.fromMap(id, data);
     if (!s.active) return false;
-    final now = CairoTime.now();
+    final now = _now();
     return s.startsAt != null && now.isBefore(s.startsAt!) && !isSeasonAnnounced(s, now);
   }
 }
