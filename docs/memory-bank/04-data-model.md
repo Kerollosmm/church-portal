@@ -124,11 +124,9 @@ content docs so **lists never download image bytes** (a card fetches its own ima
 | `bytes` | int 1 … 700,000 | decoded size |
 | `createdAt` | timestamp | **required**, `== request.time` on create (unchanged on update) |
 | `createdBy` | string | **required**, the admin's token email (or uid) on create (unchanged on update) |
-| `refs` | list ≤ 20 | reserved (not written yet) |
+| `refs` | list ≤ 20 | canonical `'<collection>/<docId>'` strings (ADR-100); absent on legacy pre-#165 docs |
 
-Public read; admins create/update/delete (`validMedia`). Written by `FirestoreMediaRepository.upload`; deleted best
-effort when an image is replaced/removed in the editor (`orphanedMediaIds`) or its item is deleted (cover + gallery,
-`orphanedDocMediaIds`). Not seeded.
+Public read (`get`), admin `list` (`orderBy('createdAt', descending: true)`), admin create/update/delete (`validMedia`). Written by `FirestoreMediaRepository.upload` (seeding `refs: [initialRef]` when known or `[]` before new-doc creation), extended via `addRef` on library reuse, and released via `releaseDocMediaRef` (removes `'<collection>/<docId>'` and deletes `media/{id}` only when an explicit `refs` list becomes empty and no `admin_revisions/{col}__{docId}` keeps it alive; legacy docs without `refs` are left for the Owner Orphan Sweep). Not seeded.
 
 ## `settings/church` — `ChurchSettings`
 
