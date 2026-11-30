@@ -22,8 +22,8 @@ import '../widgets/cards.dart' show ActionChipButton, whatsappGreen;
 /// Deferred-chunk strings for [ReadingsPage] (keeps `main.dart.js` unchanged).
 const Map<String, List<String>> readingsPageStrings = {
   'readingsNotAvailable': [
-    'قراءات هذا اليوم غير متوفرة حاليًا — تتوفر القراءات للأيام القريبة من اليوم فقط.',
-    'Readings for this date are not available right now — readings are published for dates near today.',
+    'قراءات هذا اليوم غير متوفرة حاليًا.',
+    'Readings for this date are not available right now.',
   ],
   'readingsNetworkError': [
     'تعذّر تحميل قراءات هذا اليوم — اتصل بالإنترنت وحاول مجددًا',

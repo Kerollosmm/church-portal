@@ -653,7 +653,7 @@ void main() {
 
       expect(find.byIcon(Icons.event_busy_rounded), findsOneWidget);
       expect(
-        find.text('قراءات هذا اليوم غير متوفرة حاليًا — تتوفر القراءات للأيام القريبة من اليوم فقط.'),
+        find.text('قراءات هذا اليوم غير متوفرة حاليًا.'),
         findsOneWidget,
       );
       final goTodayBtn = find.byKey(const Key('readingsGoToTodayButton'));
@@ -686,6 +686,10 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byIcon(Icons.event_busy_rounded), findsOneWidget);
+      expect(
+        find.text('Readings for this date are not available right now.'),
+        findsOneWidget,
+      );
       expect(find.byKey(const Key('readingsGoToTodayButton')), findsNothing);
       expect(find.byKey(const Key('readingsRetryButton')), findsOneWidget);
     });
