@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../config/app_config.dart';
@@ -6,82 +7,192 @@ import '../domain/cairo_time.dart';
 import '../domain/readings.dart';
 import '../domain/reminders.dart';
 
+/// Outcome of [ReadingsStore.fetchReadings].
+sealed class ReadingsFetchResult {
+  const ReadingsFetchResult();
+}
+
+class ReadingsLoaded extends ReadingsFetchResult {
+  final DayReadings readings;
+  final bool fromCache;
+  const ReadingsLoaded(this.readings, {this.fromCache = false});
+}
+
+class ReadingsNotAvailable extends ReadingsFetchResult {
+  const ReadingsNotAvailable();
+}
+
+class ReadingsNetworkError extends ReadingsFetchResult {
+  const ReadingsNetworkError();
+}
+
 /// Manages fetching, caching, and pruning of Katameros daily readings.
 ///
 /// Stores daily readings JSON under `church_portal_readings_<date>`.
-/// Operates offline from the cache, fetches missing days from Firebase Hosting,
-/// and prunes days older than yesterday.
+/// Operates offline from the cache, fetches missing days from Firebase Hosting
+/// (falling back to live `api.katameros.app` on Hosting 404), and prunes days
+/// older than yesterday.
 class ReadingsStore {
   static const String prefix = 'church_portal_readings_';
+  static const String defaultKatamerosApiBase = 'https://api.katameros.app/readings/gregorian';
   static const Duration fetchTimeout = Duration(seconds: 8);
   final http.Client _client;
+  final bool _ownsClient;
   final String _baseUrl;
+  final String _katamerosApiBase;
+  @visibleForTesting
+  final Future<void> Function(SharedPreferences prefs, String key, String value)? cacheWriter;
   final Map<String, DayReadings> _memoryCache = {};
 
   ReadingsStore({
     http.Client? client,
     String? baseUrl,
+    String? katamerosApiBase,
+    this.cacheWriter,
   })  : _client = client ?? http.Client(),
-        _baseUrl = _trimSlash(baseUrl ?? AppConfig.dataOrigin);
+        _ownsClient = client == null,
+        _baseUrl = _trimSlash(baseUrl ?? AppConfig.dataOrigin),
+        _katamerosApiBase = _trimSlash(katamerosApiBase ?? defaultKatamerosApiBase);
 
   static String _trimSlash(String url) => url.endsWith('/') ? url.substring(0, url.length - 1) : url;
 
-  /// Loads readings for [dateIso] (YYYY-MM-DD).
+  /// Closes the internally owned [http.Client] (no-op if an external client was injected).
+  void close() {
+    if (_ownsClient) {
+      _client.close();
+    }
+  }
+
+  DayReadings? _tryDecodeCached(String? cachedJson) {
+    if (cachedJson == null || cachedJson.isEmpty) return null;
+    try {
+      final data = jsonDecode(cachedJson);
+      if (data is Map<String, dynamic>) {
+        return DayReadings.fromJson(data);
+      }
+      if (data is Map) {
+        return DayReadings.fromJson(Map<String, dynamic>.from(data));
+      }
+    } catch (_) {
+      // Corrupt cache -> ignore
+    }
+    return null;
+  }
+
+  Future<void> _persistCache(SharedPreferences prefs, String dateIso, String payload) async {
+    try {
+      final key = '$prefix$dateIso';
+      final writer = cacheWriter;
+      if (writer != null) {
+        await writer(prefs, key, payload);
+      } else {
+        await prefs.setString(key, payload);
+      }
+    } catch (_) {
+      // Cache persistence is best-effort; never discard a successful live fetch.
+    }
+  }
+
+  /// Fetches readings for [dateIso] (`YYYY-MM-DD`) and distinguishes not-available
+  /// dates (`ReadingsNotAvailable`) from connectivity failures (`ReadingsNetworkError`).
   ///
-  /// First checks memory and local storage. If missing, attempts HTTP GET
-  /// from `/data/readings/<date>.json`.
-  Future<DayReadings?> getReadings(
+  /// Tier 1: Hosting `/data/readings/<date>.json`.
+  /// Tier 2 (only on Hosting 404/410): live Katameros API with CORS-safelisted
+  /// `Accept: application/json` header.
+  Future<ReadingsFetchResult> fetchReadings(
     String dateIso, {
     bool forceFetch = false,
   }) async {
     if (!forceFetch && _memoryCache.containsKey(dateIso)) {
-      return _memoryCache[dateIso];
+      return ReadingsLoaded(_memoryCache[dateIso]!, fromCache: true);
     }
 
     final prefs = await SharedPreferences.getInstance();
-    final cachedJson = prefs.getString('$prefix$dateIso');
-
-    if (!forceFetch && cachedJson != null && cachedJson.isNotEmpty) {
-      try {
-        final data = jsonDecode(cachedJson) as Map<String, dynamic>;
-        final readings = DayReadings.fromJson(data);
-        _memoryCache[dateIso] = readings;
-        return readings;
-      } catch (_) {
-        // Corrupt cache -> continue to fetch
-      }
+    final cached = _tryDecodeCached(prefs.getString('$prefix$dateIso'));
+    if (!forceFetch && cached != null) {
+      _memoryCache[dateIso] = cached;
+      return ReadingsLoaded(cached, fromCache: true);
     }
 
-    // Fetch from hosting
+    // Tier 1: Firebase Hosting static JSON.
+    var tryKatamerosFallback = false;
+    var katamerosUnavailable = false;
     try {
       final url = Uri.parse('$_baseUrl/data/readings/$dateIso.json');
-      final res = await _client.get(url, headers: {
+      final res = await _client.get(url, headers: const {
         'Accept': 'application/json',
       }).timeout(fetchTimeout);
 
       if (res.statusCode == 200) {
         final body = utf8.decode(res.bodyBytes);
-        final data = jsonDecode(body) as Map<String, dynamic>;
-        final readings = DayReadings.fromJson(data);
-        _memoryCache[dateIso] = readings;
-        await prefs.setString('$prefix$dateIso', body);
-        return readings;
+        final decoded = jsonDecode(body);
+        if (decoded is Map<String, dynamic>) {
+          final readings = DayReadings.fromJson(decoded);
+          _memoryCache[dateIso] = readings;
+          await _persistCache(prefs, dateIso, body);
+          return ReadingsLoaded(readings, fromCache: false);
+        }
+        if (decoded is Map) {
+          final readings = DayReadings.fromJson(Map<String, dynamic>.from(decoded));
+          _memoryCache[dateIso] = readings;
+          await _persistCache(prefs, dateIso, body);
+          return ReadingsLoaded(readings, fromCache: false);
+        }
+      } else if (res.statusCode == 404 || res.statusCode == 410) {
+        tryKatamerosFallback = true;
       }
     } catch (_) {
-      // Offline or network error
+      // Offline, timeout, 5xx, or corrupt JSON -> do NOT stall another 8 s on Tier 2.
     }
 
-    // If fetch failed but we had cached JSON, return it
-    if (cachedJson != null && cachedJson.isNotEmpty) {
+    if (tryKatamerosFallback) {
+      // Tier 2: Live Katameros API fallback (Accept-only keeps CORS simple GET).
       try {
-        final data = jsonDecode(cachedJson) as Map<String, dynamic>;
-        final readings = DayReadings.fromJson(data);
-        _memoryCache[dateIso] = readings;
-        return readings;
-      } catch (_) {}
+        final apiDate = formatKatamerosApiDate(dateIso);
+        final url = Uri.parse('$_katamerosApiBase/$apiDate?languageId=3');
+        final res = await _client.get(url, headers: const {
+          'Accept': 'application/json',
+        }).timeout(fetchTimeout);
+
+        if (res.statusCode == 200) {
+          final body = utf8.decode(res.bodyBytes);
+          final decoded = jsonDecode(body);
+          final map = decoded is Map<String, dynamic>
+              ? decoded
+              : (decoded is Map ? Map<String, dynamic>.from(decoded) : null);
+          if (map != null) {
+            final readings = DayReadings.fromKatamerosApi(map, dateIso);
+            if (readings.sections.isEmpty) {
+              katamerosUnavailable = true;
+            } else {
+              _memoryCache[dateIso] = readings;
+              await _persistCache(prefs, dateIso, jsonEncode(readings.toJson()));
+              return ReadingsLoaded(readings, fromCache: false);
+            }
+          }
+        } else if (res.statusCode == 400 || res.statusCode == 404 || res.statusCode == 410) {
+          katamerosUnavailable = true;
+        }
+      } catch (_) {
+        // Network error / timeout / non-JSON on Katameros fallback
+      }
     }
 
-    return null;
+    if (cached != null) {
+      _memoryCache[dateIso] = cached;
+      return ReadingsLoaded(cached, fromCache: true);
+    }
+
+    return katamerosUnavailable ? const ReadingsNotAvailable() : const ReadingsNetworkError();
+  }
+
+  /// Loads readings for [dateIso] (YYYY-MM-DD), returning `null` if unavailable.
+  Future<DayReadings?> getReadings(
+    String dateIso, {
+    bool forceFetch = false,
+  }) async {
+    final res = await fetchReadings(dateIso, forceFetch: forceFetch);
+    return res is ReadingsLoaded ? res.readings : null;
   }
 
   /// Saves a readings payload directly into local cache (used by background task or seed).
@@ -121,18 +232,20 @@ class ReadingsStore {
     return removed;
   }
 
-  /// Prefetches [days] starting at Cairo today (skipping already cached days)
-  /// and prunes cached days older than yesterday in Africa/Cairo time.
+  /// Prefetches [days] starting at `today + startOffset` (default 11 Cairo days:
+  /// yesterday through `+9` days, skipping already cached days) and prunes
+  /// cached days older than yesterday in Africa/Cairo time.
   Future<void> prefetchUpcomingDays({
     DateTime? todayCairo,
-    int days = 7,
+    int days = 11,
+    int startOffset = -1,
   }) async {
     CairoTime.ensureInitialized();
     final base = todayCairo == null ? CairoTime.now() : CairoTime.fromInstant(todayCairo);
     final today = CairoTime.startOfDay(base);
-    for (var i = 0; i < days; i++) {
+    for (var i = startOffset; i < startOffset + days; i++) {
       final target = CairoTime.at(today.year, today.month, today.day + i);
-      await getReadings(isoDate(target));
+      await fetchReadings(isoDate(target));
     }
     final yesterday = CairoTime.at(today.year, today.month, today.day - 1);
     await pruneOldReadings(isoDate(yesterday));

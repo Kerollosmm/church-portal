@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'core/content_ready.dart';
+import 'core/date_localizations.dart';
 import 'core/document_lang.dart';
 import 'core/l10n.dart';
 import 'core/motion_env.dart';
@@ -39,7 +40,7 @@ class ChurchPortalApp extends ConsumerWidget {
       debugShowCheckedModeBanner: false,
       locale: locale,
       supportedLocales: const [Locale('ar'), Locale('en')],
-      localizationsDelegates: GlobalMaterialLocalizations.delegates,
+      localizationsDelegates: appLocalizationsDelegates,
       theme: buildTheme(locale, palette: active.$2, key: active.$1),
       routerConfig: router,
     );

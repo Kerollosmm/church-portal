@@ -1577,14 +1577,51 @@ class _WebPushInboxSectionState extends State<_WebPushInboxSection> {
   @override
   void initState() {
     super.initState();
+    _bindAndLoad();
+  }
+
+  @override
+  void didUpdateWidget(covariant _WebPushInboxSection oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.pushEnv, widget.pushEnv)) {
+      _sub?.cancel();
+      _sub = null;
+      _loading = true;
+      _items = const [];
+      _bindAndLoad();
+    }
+  }
+
+  void _bindAndLoad() {
     _load();
     _sub = widget.pushEnv.inboxEvents.listen((item) {
-      if (mounted) {
-        setState(() {
-          _items = [item, ..._items];
-        });
-      }
+      if (!mounted) return;
+      setState(() {
+        _items = _prependDeduplicated(_items, item);
+      });
     });
+  }
+
+  static List<WebInboxItem> _deduplicateItems(Iterable<WebInboxItem> items) {
+    final seen = <String>{};
+    final result = <WebInboxItem>[];
+    for (final item in items) {
+      if (item.nid.isNotEmpty) {
+        if (!seen.add(item.nid)) continue;
+      }
+      result.add(item);
+    }
+    return result;
+  }
+
+  static List<WebInboxItem> _prependDeduplicated(
+    List<WebInboxItem> current,
+    WebInboxItem incoming,
+  ) {
+    if (incoming.nid.isNotEmpty && current.any((e) => e.nid == incoming.nid)) {
+      return current;
+    }
+    return [incoming, ...current];
   }
 
   @override
@@ -1594,16 +1631,19 @@ class _WebPushInboxSectionState extends State<_WebPushInboxSection> {
   }
 
   Future<void> _load() async {
+    final env = widget.pushEnv;
     try {
-      final res = await widget.pushEnv.readInbox();
-      if (mounted) {
+      final res = await env.readInbox();
+      if (mounted && identical(widget.pushEnv, env)) {
         setState(() {
-          _items = res;
+          _items = _deduplicateItems([..._items, ...res]);
           _loading = false;
         });
       }
     } catch (_) {
-      if (mounted) setState(() => _loading = false);
+      if (mounted && identical(widget.pushEnv, env)) {
+        setState(() => _loading = false);
+      }
     }
   }
 
@@ -1620,7 +1660,6 @@ class _WebPushInboxSectionState extends State<_WebPushInboxSection> {
   Widget build(BuildContext context) {
     if (!widget.isWeb) return const SizedBox.shrink();
     if (_loading) return const SizedBox.shrink();
-    if (_items.isEmpty) return const SizedBox.shrink();
 
     final pal = context.pal;
     return Column(
@@ -1636,39 +1675,57 @@ class _WebPushInboxSectionState extends State<_WebPushInboxSection> {
               context.tr('notificationsInboxTitle'),
               style: AppFonts.heading(size: 18, color: pal.primaryDeep),
             ),
-            TextButton(
-              onPressed: _clear,
-              child: Text(context.tr('notificationsInboxClear')),
-            ),
+            if (_items.isNotEmpty)
+              TextButton(
+                key: const Key('notificationsInboxClearBtn'),
+                onPressed: _clear,
+                child: Text(context.tr('notificationsInboxClear')),
+              ),
           ],
         ),
         const SizedBox(height: 8),
-        for (final item in _items)
+        if (_items.isEmpty)
           Container(
-            margin: const EdgeInsets.only(bottom: 8),
-            padding: const EdgeInsets.all(12),
+            key: const Key('notificationsInboxEmptyCard'),
+            padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
               color: pal.surface,
-              borderRadius: BorderRadius.circular(12),
+              borderRadius: BorderRadius.circular(16),
               border: Border.all(color: pal.hairline),
             ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  item.title,
-                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: pal.ink),
-                ),
-                if (item.body.isNotEmpty) ...[
-                  const SizedBox(height: 4),
-                  Text(
-                    item.body,
-                    style: TextStyle(fontSize: 13, color: pal.muted),
-                  ),
-                ],
-              ],
+            child: Text(
+              context.tr('notificationsInboxEmpty'),
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 13.5, color: pal.muted, height: 1.5),
             ),
-          ),
+          )
+        else
+          for (final item in _items)
+            Container(
+              margin: const EdgeInsets.only(bottom: 8),
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: pal.surface,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: pal.hairline),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    item.title,
+                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: pal.ink),
+                  ),
+                  if (item.body.isNotEmpty) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      item.body,
+                      style: TextStyle(fontSize: 13, color: pal.muted),
+                    ),
+                  ],
+                ],
+              ),
+            ),
       ],
     );
   }

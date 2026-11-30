@@ -34,12 +34,26 @@ class _RecordingPushEnv implements PushEnv {
   String permission;
   final Map<String, String> storage;
   final List<_QuietSyncCall> syncQuietCalls = [];
+  List<WebInboxItem> inboxItems;
+  final StreamController<WebInboxItem> _inboxController = StreamController<WebInboxItem>.broadcast();
 
   _RecordingPushEnv({
     Map<String, String>? storage,
+    this.permission = 'granted',
+    List<WebInboxItem>? inboxItems,
   })  : isSupported = true,
-        permission = 'granted',
-        storage = storage ?? {};
+        storage = storage ?? {},
+        inboxItems = List<WebInboxItem>.from(inboxItems ?? const []);
+
+  void emitInboxItem(WebInboxItem item) => _inboxController.add(item);
+
+  @override
+  Future<List<WebInboxItem>> readInbox() async => List<WebInboxItem>.from(inboxItems);
+  @override
+  Future<bool> clearInbox() async {
+    inboxItems = [];
+    return true;
+  }
 
   @override
   Future<String> requestPermission() async => permission = 'granted';
@@ -59,10 +73,6 @@ class _RecordingPushEnv implements PushEnv {
   Future<bool> deleteWebToken({required Map<String, dynamic> firebaseConfig}) async => true;
   @override
   Future<bool> showSwTestNotification({String? title, String? body, String? link}) async => true;
-  @override
-  Future<List<WebInboxItem>> readInbox() async => const [];
-  @override
-  Future<bool> clearInbox() async => true;
 
   @override
   Future<bool> syncQuietHours({
@@ -87,7 +97,7 @@ class _RecordingPushEnv implements PushEnv {
   @override
   Stream<String> get deepLinks => const Stream.empty();
   @override
-  Stream<WebInboxItem> get inboxEvents => const Stream.empty();
+  Stream<WebInboxItem> get inboxEvents => _inboxController.stream;
 }
 
 class _MemoryInstallEnv implements InstallEnv {
@@ -683,6 +693,188 @@ void main() {
       expect(pushEnv.syncQuietCalls.last.end, '06:15');
       expect(batchWrites, greaterThanOrEqualTo(0));
       expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('Web push inbox section on /notifications (Bug #1)', () {
+    testWidgets('web with permission=default and empty inbox shows title + empty card and hides Clear', (tester) async {
+      final pushEnv = _RecordingPushEnv(permission: 'default');
+      final installEnv = _MemoryInstallEnv();
+
+      await tester.pumpWidget(buildHarness(
+        pushEnv: pushEnv,
+        installEnv: installEnv,
+        locale: const Locale('ar'),
+        isWeb: true,
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.text('سجل الإشعارات المستلمة'), findsOneWidget);
+      expect(find.text('لا توجد إشعارات سابقة في هذا المتصفح.'), findsOneWidget);
+      expect(find.byKey(const Key('notificationsInboxEmptyCard')), findsOneWidget);
+      expect(find.text('مسح السجل'), findsNothing);
+      expect(find.byKey(const Key('notificationsInboxClearBtn')), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('web with permission=denied and empty inbox shows title + empty text in AR and EN', (tester) async {
+      for (final locale in const [Locale('ar'), Locale('en')]) {
+        final pushEnv = _RecordingPushEnv(permission: 'denied');
+        final installEnv = _MemoryInstallEnv();
+
+        await tester.pumpWidget(buildHarness(
+          pushEnv: pushEnv,
+          installEnv: installEnv,
+          locale: locale,
+          isWeb: true,
+        ));
+        await tester.pumpAndSettle();
+
+        if (locale.languageCode == 'ar') {
+          expect(find.text('سجل الإشعارات المستلمة'), findsOneWidget);
+          expect(find.text('لا توجد إشعارات سابقة في هذا المتصفح.'), findsOneWidget);
+          expect(find.text('مسح السجل'), findsNothing);
+        } else {
+          expect(find.text('Received notifications'), findsOneWidget);
+          expect(find.text('No previous notifications in this browser.'), findsOneWidget);
+          expect(find.text('Clear history'), findsNothing);
+        }
+        expect(find.byKey(const Key('notificationsInboxEmptyCard')), findsOneWidget);
+        expect(find.byKey(const Key('notificationsInboxClearBtn')), findsNothing);
+      }
+    });
+
+    testWidgets('non-web (isWeb: false) hides both heading and empty card', (tester) async {
+      final pushEnv = _RecordingPushEnv(permission: 'default');
+      final installEnv = _MemoryInstallEnv();
+
+      await tester.pumpWidget(buildHarness(
+        pushEnv: pushEnv,
+        installEnv: installEnv,
+        locale: const Locale('ar'),
+        isWeb: false,
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.text('سجل الإشعارات المستلمة'), findsNothing);
+      expect(find.text('لا توجد إشعارات سابقة في هذا المتصفح.'), findsNothing);
+      expect(find.byKey(const Key('notificationsInboxEmptyCard')), findsNothing);
+      expect(find.byKey(const Key('notificationsInboxClearBtn')), findsNothing);
+    });
+
+    testWidgets('populated inbox renders items + Clear; tapping Clear transitions to empty card and hides Clear',
+        (tester) async {
+      final pushEnv = _RecordingPushEnv(
+        inboxItems: [
+          WebInboxItem(
+            nid: 'n1',
+            title: 'تنبيه قداس',
+            body: 'غدًا الساعة ٨ صباحًا',
+            link: '/schedule',
+            receivedAt: DateTime.utc(2026, 11, 6, 8),
+          ),
+        ],
+      );
+      final installEnv = _MemoryInstallEnv();
+
+      await tester.pumpWidget(buildHarness(
+        pushEnv: pushEnv,
+        installEnv: installEnv,
+        locale: const Locale('ar'),
+        isWeb: true,
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.text('سجل الإشعارات المستلمة'), findsOneWidget);
+      expect(find.text('تنبيه قداس'), findsOneWidget);
+      expect(find.text('غدًا الساعة ٨ صباحًا'), findsOneWidget);
+      expect(find.byKey(const Key('notificationsInboxEmptyCard')), findsNothing);
+      final clearBtn = find.byKey(const Key('notificationsInboxClearBtn'));
+      expect(clearBtn, findsOneWidget);
+
+      await tester.ensureVisible(clearBtn);
+      await tester.pumpAndSettle();
+      await tester.tap(clearBtn);
+      await tester.pumpAndSettle();
+
+      expect(find.text('تنبيه قداس'), findsNothing);
+      expect(find.byKey(const Key('notificationsInboxClearBtn')), findsNothing);
+      expect(find.byKey(const Key('notificationsInboxEmptyCard')), findsOneWidget);
+      expect(find.text('لا توجد إشعارات سابقة في هذا المتصفح.'), findsOneWidget);
+    });
+
+    testWidgets('live inboxEvents deduplicates non-empty nid and didUpdateWidget rebinds pushEnv', (tester) async {
+      final pushEnv1 = _RecordingPushEnv();
+      final pushEnv2 = _RecordingPushEnv(
+        inboxItems: [
+          WebInboxItem(
+            nid: 'n2',
+            title: 'منشور جديد',
+            body: 'تفاصيل',
+            link: '/announcements',
+            receivedAt: DateTime.utc(2026, 11, 6, 9),
+          ),
+        ],
+      );
+      final installEnv = _MemoryInstallEnv();
+
+      await tester.pumpWidget(buildHarness(
+        pushEnv: pushEnv1,
+        installEnv: installEnv,
+        locale: const Locale('ar'),
+        isWeb: true,
+      ));
+      await tester.pumpAndSettle();
+
+      final dupItem = WebInboxItem(
+        nid: 'dup-1',
+        title: 'خبر واحد',
+        body: 'نص',
+        link: '/',
+        receivedAt: DateTime.utc(2026, 11, 6, 10),
+      );
+      pushEnv1.emitInboxItem(dupItem);
+      pushEnv1.emitInboxItem(dupItem);
+      await tester.pumpAndSettle();
+
+      expect(find.text('خبر واحد'), findsOneWidget);
+
+      // Rebind to new pushEnv2
+      await tester.pumpWidget(buildHarness(
+        pushEnv: pushEnv2,
+        installEnv: installEnv,
+        locale: const Locale('ar'),
+        isWeb: true,
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.text('منشور جديد'), findsOneWidget);
+      expect(find.text('خبر واحد'), findsNothing);
+    });
+
+    testWidgets('inbox empty & populated states responsive across 320 / 400 / 1400 px in RTL and LTR',
+        (tester) async {
+      addTearDown(tester.view.reset);
+      tester.view.devicePixelRatio = 1.0;
+
+      for (final width in [320.0, 400.0, 1400.0]) {
+        for (final locale in const [Locale('ar'), Locale('en')]) {
+          tester.view.physicalSize = Size(width, 900);
+          final pushEnv = _RecordingPushEnv(permission: 'default');
+          final installEnv = _MemoryInstallEnv();
+
+          await tester.pumpWidget(buildHarness(
+            pushEnv: pushEnv,
+            installEnv: installEnv,
+            locale: locale,
+            isWeb: true,
+          ));
+          await tester.pumpAndSettle();
+
+          expect(find.byKey(const Key('notificationsInboxEmptyCard')), findsOneWidget);
+          expect(tester.takeException(), isNull, reason: 'overflow at width=$width lang=${locale.languageCode}');
+        }
+      }
     });
   });
 }

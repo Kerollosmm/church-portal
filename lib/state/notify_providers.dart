@@ -606,7 +606,7 @@ class NotifyPlanner {
 }
 
 /// WorkManager top-level callback dispatcher for background replenishment and
-/// unmetered 7-day readings prefetch.
+/// unmetered 11-day readings prefetch.
 @pragma('vm:entry-point')
 void notificationReplenishCallbackDispatcher() {
   Workmanager().executeTask((taskName, inputData) async {
@@ -617,8 +617,8 @@ void notificationReplenishCallbackDispatcher() {
   });
 }
 
-/// Prefetches the next 7 Cairo days of Katameros readings and prunes days
-/// older than yesterday in Africa/Cairo time.
+/// Prefetches the 11-day Cairo window (yesterday through +9 days) of Katameros
+/// readings and prunes days older than yesterday in Africa/Cairo time.
 Future<bool> executeReadingsPrefetchTask({
   DateTime? now,
   ReadingsStore? store,

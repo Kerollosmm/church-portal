@@ -1,8 +1,112 @@
+import 'coptic_calendar.dart';
+
+/// English Bible book names (1..66) matching `tool/fetch_readings.js`
+/// ("refs-only" policy: Arabic Van Dyck text + English references).
+const Map<int, String> bibleBooksEn = {
+  1: 'Genesis',
+  2: 'Exodus',
+  3: 'Leviticus',
+  4: 'Numbers',
+  5: 'Deuteronomy',
+  6: 'Joshua',
+  7: 'Judges',
+  8: 'Ruth',
+  9: '1 Samuel',
+  10: '2 Samuel',
+  11: '1 Kings',
+  12: '2 Kings',
+  13: '1 Chronicles',
+  14: '2 Chronicles',
+  15: 'Ezra',
+  16: 'Nehemiah',
+  17: 'Esther',
+  18: 'Job',
+  19: 'Psalms',
+  20: 'Proverbs',
+  21: 'Ecclesiastes',
+  22: 'Song of Solomon',
+  23: 'Isaiah',
+  24: 'Jeremiah',
+  25: 'Lamentations',
+  26: 'Ezekiel',
+  27: 'Daniel',
+  28: 'Hosea',
+  29: 'Joel',
+  30: 'Amos',
+  31: 'Obadiah',
+  32: 'Jonah',
+  33: 'Micah',
+  34: 'Nahum',
+  35: 'Habakkuk',
+  36: 'Zephaniah',
+  37: 'Haggai',
+  38: 'Zechariah',
+  39: 'Malachi',
+  40: 'Matthew',
+  41: 'Mark',
+  42: 'Luke',
+  43: 'John',
+  44: 'Acts',
+  45: 'Romans',
+  46: '1 Corinthians',
+  47: '2 Corinthians',
+  48: 'Galatians',
+  49: 'Ephesians',
+  50: 'Philippians',
+  51: 'Colossians',
+  52: '1 Thessalonians',
+  53: '2 Thessalonians',
+  54: '1 Timothy',
+  55: '2 Timothy',
+  56: 'Titus',
+  57: 'Philemon',
+  58: 'Hebrews',
+  59: 'James',
+  60: '1 Peter',
+  61: '2 Peter',
+  62: '1 John',
+  63: '2 John',
+  64: '3 John',
+  65: 'Jude',
+  66: 'Revelation',
+};
+
+/// Converts `YYYY-MM-DD` to `dd-MM-yyyy` for `api.katameros.app/readings/gregorian`.
+String formatKatamerosApiDate(String dateIso) {
+  final parts = dateIso.trim().split('-');
+  if (parts.length != 3) return dateIso;
+  return '${parts[2]}-${parts[1]}-${parts[0]}';
+}
+
+final RegExp _wsRe = RegExp(r'\s+');
+final RegExp _htmlTagRe = RegExp(r'<[^>]+>');
+final RegExp _vespersRe = RegExp(r'عشية|vespers', caseSensitive: false);
+final RegExp _matinsRe = RegExp(r'باكر|matins', caseSensitive: false);
+final RegExp _liturgyRe = RegExp(r'قداس|liturgy', caseSensitive: false);
+final RegExp _psalmGospelRe = RegExp(r'مزمور.*إنجيل|psalm.*gospel', caseSensitive: false);
+final RegExp _paulineRe = RegExp(r'بولس|pauline', caseSensitive: false);
+final RegExp _catholicRe = RegExp(r'كاثوليكون|catholic', caseSensitive: false);
+final RegExp _actsRe = RegExp(r'ابرك|إبرك|acts', caseSensitive: false);
+final RegExp _synaxarRe = RegExp(r'سنكسار|synaxar', caseSensitive: false);
+
+String _cleanApiText(dynamic value) => value is String ? value.replaceAll(_wsRe, ' ').trim() : '';
+
+String _stripApiHtml(dynamic value) =>
+    value is String ? value.replaceAll(_htmlTagRe, ' ').replaceAll(_wsRe, ' ').trim() : '';
+
+int? _asInt(dynamic value) => value is int ? value : int.tryParse('${value ?? ''}');
+
+Map<String, dynamic> _asStringMap(dynamic value) {
+  if (value is Map<String, dynamic>) return value;
+  if (value is Map) return Map<String, dynamic>.from(value);
+  return const {};
+}
+
 /// Domain models for Katameros daily readings (ADR-058 / PR B §3.5).
 ///
 /// Pure Dart model representing the day's readings loaded from static Hosting
-/// JSON `/data/readings/<YYYY-MM-DD>.json`. Tolerant parser handles missing
-/// sections or unexpected reading kinds gracefully.
+/// JSON `/data/readings/<YYYY-MM-DD>.json` or live `api.katameros.app`.
+/// Tolerant parser handles missing sections or unexpected reading kinds gracefully.
 class DayReadings {
   final String date;
   final String coptic;
@@ -71,6 +175,153 @@ class DayReadings {
       source: json['source'] as String? ?? 'api.katameros.app',
       bibleAr: json['bibleAr'] as String? ?? 'Van Dyck',
       bibleEn: json['bibleEn'] as String? ?? 'refs-only',
+    );
+  }
+
+  /// Normalizes a raw `api.katameros.app/readings/gregorian/<dd-MM-yyyy>?languageId=3`
+  /// response into a [DayReadings] matching `parseKatamerosDay` in `tool/fetch_readings.js`.
+  factory DayReadings.fromKatamerosApi(Map<String, dynamic> raw, String dateIso) {
+    final rawSections = raw['sections'] is List ? raw['sections'] as List : const [];
+    final sectionsList = <ReadingsSection>[];
+
+    for (final rawSec in rawSections) {
+      final s = _asStringMap(rawSec);
+      final sId = _asInt(s['id']);
+      final titleAr = _cleanApiText(s['title']);
+      var key = 'other';
+      var titleEn = 'Other';
+      if (sId == 1 || _vespersRe.hasMatch(titleAr)) {
+        key = 'vespers';
+        titleEn = 'Vespers';
+      } else if (sId == 2 || _matinsRe.hasMatch(titleAr)) {
+        key = 'matins';
+        titleEn = 'Matins';
+      } else if (sId == 3 || _liturgyRe.hasMatch(titleAr)) {
+        key = 'liturgy';
+        titleEn = 'Liturgy';
+      }
+
+      final readingsList = <ReadingItem>[];
+      final rawSubs = s['subSections'] is List ? s['subSections'] as List : const [];
+      for (final rawSub in rawSubs) {
+        final sub = _asStringMap(rawSub);
+        final subId = _asInt(sub['id']);
+        final subTitle = _cleanApiText(sub['title']);
+        final subReadings = sub['readings'] is List ? sub['readings'] as List : const [];
+
+        for (final rawReading in subReadings) {
+          final r = _asStringMap(rawReading);
+          var kind = 'other';
+          var rTitleAr = _cleanApiText(r['title']);
+          var rTitleEn = 'Reading';
+
+          if (subId == 1 || _psalmGospelRe.hasMatch(subTitle)) {
+            final hasPsalm = readingsList.any((x) => x.kind == 'psalm');
+            if (!hasPsalm) {
+              kind = 'psalm';
+              rTitleAr = 'المزمور';
+              rTitleEn = 'Psalm';
+            } else {
+              kind = 'gospel';
+              rTitleAr = 'الإنجيل';
+              rTitleEn = 'Gospel';
+            }
+          } else if (subId == 3 || _paulineRe.hasMatch(subTitle)) {
+            kind = 'pauline';
+            rTitleAr = 'البولس';
+            rTitleEn = 'Pauline Epistle';
+          } else if (subId == 4 || _catholicRe.hasMatch(subTitle)) {
+            kind = 'catholic';
+            rTitleAr = 'الكاثوليكون';
+            rTitleEn = 'Catholic Epistle';
+          } else if (subId == 5 || _actsRe.hasMatch(subTitle)) {
+            kind = 'acts';
+            rTitleAr = 'الإبركسيس';
+            rTitleEn = 'Acts of the Apostles';
+          } else if (subId == 10 || _synaxarRe.hasMatch(subTitle)) {
+            kind = 'synaxarium';
+            rTitleAr = rTitleAr.isNotEmpty ? rTitleAr : 'السنكسار';
+            rTitleEn = 'Synaxarium';
+          }
+
+          final passages = r['passages'] is List ? r['passages'] as List : const [];
+          final refArParts = <String>[];
+          final refEnParts = <String>[];
+          final verseTexts = <String>[];
+
+          for (final rawPassage in passages) {
+            final p = _asStringMap(rawPassage);
+            final bookAr = _cleanApiText(p['bookTranslation']);
+            final bookId = _asInt(p['bookId']);
+            final bookEn = (bookId != null ? bibleBooksEn[bookId] : null) ??
+                (bookId == 19 ? 'Psalms' : bookAr);
+            final ref = _cleanApiText(p['ref']);
+            if (bookAr.isNotEmpty || ref.isNotEmpty) {
+              refArParts.add('$bookAr $ref'.trim());
+            }
+            if (bookEn.isNotEmpty || ref.isNotEmpty) {
+              refEnParts.add('$bookEn $ref'.trim());
+            }
+            final verses = p['verses'] is List ? p['verses'] as List : const [];
+            for (final rawVerse in verses) {
+              final v = _asStringMap(rawVerse);
+              final vt = _cleanApiText(v['text']);
+              if (vt.isNotEmpty) verseTexts.add(vt);
+            }
+          }
+
+          var textAr = verseTexts.join(' ');
+          if (textAr.isEmpty && r['html'] != null) {
+            textAr = _stripApiHtml(r['html']);
+          }
+
+          readingsList.add(ReadingItem(
+            kind: kind,
+            titleAr: rTitleAr.isNotEmpty ? rTitleAr : rTitleEn,
+            titleEn: rTitleEn,
+            refAr: refArParts.join('; '),
+            refEn: refEnParts.join('; '),
+            introAr: _cleanApiText(r['introduction']),
+            introEn: '',
+            textAr: textAr,
+            textEn: '',
+            conclusionAr: _cleanApiText(r['conclusion']),
+            conclusionEn: '',
+          ));
+        }
+      }
+
+      sectionsList.add(ReadingsSection(
+        key: key,
+        titleAr: titleAr,
+        titleEn: titleEn,
+        readings: List.unmodifiable(readingsList),
+      ));
+    }
+
+    var coptic = _cleanApiText(raw['copticDate']);
+    if (coptic.isEmpty) {
+      final parts = dateIso.trim().split('-');
+      if (parts.length == 3) {
+        final y = int.tryParse(parts[0]);
+        final m = int.tryParse(parts[1]);
+        final d = int.tryParse(parts[2]);
+        if (y != null && m != null && d != null) {
+          final cd = CopticDate.fromGregorian(DateTime.utc(y, m, d));
+          coptic = '${cd.day}/${cd.month}/${cd.year}';
+        }
+      }
+    }
+
+    return DayReadings(
+      date: dateIso,
+      coptic: coptic,
+      titleAr: _cleanApiText(raw['title']),
+      titleEn: '',
+      sections: List.unmodifiable(sectionsList),
+      source: 'api.katameros.app',
+      bibleAr: 'Van Dyck',
+      bibleEn: 'refs-only',
     );
   }
 

@@ -311,6 +311,7 @@ Future<void> batchWriteChunked(
 /// the guard against stalled writes.
 class AdminRepository implements AdminBackend {
   static const int maxBatchOps = 400;
+  static const _serverGet = GetOptions(source: Source.server);
 
   final FirebaseFirestore db;
   final FirebaseAuth auth;
@@ -456,8 +457,10 @@ class AdminRepository implements AdminBackend {
     });
     // Read back the server-stamped updatedAt so subsequent splitSavePayload
     // chunks validate against the new stamp, verifying the document was not
-    // modified by another writer between commit and readback.
-    final snap = await db.doc(path).get();
+    // modified by another writer between commit and readback. Force server
+    // source so active watch listeners' pre-commit local cache cannot cause
+    // a false StaleDocumentException.
+    final snap = await db.doc(path).get(_serverGet);
     if (!snap.exists) throw StaleDocumentException(path);
     final actual = normalizeDoc(snap.data());
     final actualUpdatedAt = actual['updatedAt'] is DateTime ? actual['updatedAt'] as DateTime : null;
@@ -524,7 +527,7 @@ class AdminRepository implements AdminBackend {
     } else {
       await revRef.set(_revisionToFirestore(revision));
     }
-    final snap = await revRef.get();
+    final snap = await revRef.get(_serverGet);
     if (!snap.exists) return null;
     return AdminRevision.tryFromMap(normalizeDoc(snap.data()));
   }
@@ -604,13 +607,13 @@ class AdminRepository implements AdminBackend {
       });
     }
 
-    final finalDocSnap = await docRef.get();
+    final finalDocSnap = await docRef.get(_serverGet);
     final finalDoc = finalDocSnap.exists ? AdminDoc(finalDocSnap.id, normalizeDoc(finalDocSnap.data())) : null;
     final docMatchesFinal = finalDoc != null && _matchesExpectedDoc(finalDoc.data, expectedFinalDoc);
 
     AdminRevision? finalRev;
     if (docMatchesFinal && expectedSwappedRev != null) {
-      final finalRevSnap = await revRef.get();
+      final finalRevSnap = await revRef.get(_serverGet);
       if (finalRevSnap.exists) {
         final parsed = AdminRevision.tryFromMap(normalizeDoc(finalRevSnap.data()));
         if (parsed != null &&
