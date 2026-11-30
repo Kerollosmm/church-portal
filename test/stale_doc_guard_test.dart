@@ -22,8 +22,10 @@ import 'package:material_ui/material_ui.dart';
 class _InMemoryFirestore implements FirebaseFirestore {
   final Map<String, Map<String, dynamic>> store = {};
   final Map<String, Map<String, dynamic>?> staleCache = {};
+  bool staleServerDocGet = false;
   final List<String> docGetPaths = [];
   final List<({String path, Source? source})> docGets = [];
+  final List<String> txGetPaths = [];
   int _tick = 0;
   int txAttempts = 0;
   void Function(int txAttempt)? onBeforeTx;
@@ -112,7 +114,7 @@ class _MemDocRef implements DocumentReference<Map<String, dynamic>> {
   Future<DocumentSnapshot<Map<String, dynamic>>> get([GetOptions? options]) async {
     db.docGetPaths.add(path);
     db.docGets.add((path: path, source: options?.source));
-    final useStale = options?.source != Source.server && db.staleCache.containsKey(path);
+    final useStale = (options?.source != Source.server || db.staleServerDocGet) && db.staleCache.containsKey(path);
     final data = useStale ? db.staleCache[path] : db.store[path];
     return _MemSnapshot(id, data == null ? null : Map<String, dynamic>.from(data));
   }
@@ -158,6 +160,7 @@ class _MemTransaction implements Transaction {
 
   @override
   Future<DocumentSnapshot<T>> get<T>(DocumentReference<T> documentReference) async {
+    db.txGetPaths.add(documentReference.path);
     final raw = db.store[documentReference.path];
     return _MemSnapshot(
       documentReference.id,
@@ -452,7 +455,9 @@ void main() {
             'updatedAt': Timestamp.fromDate(DateTime.utc(2026, 11, 1, 9, 0)),
             'updatedBy': 'other@church.org',
           };
-        } else if (attempt == 2) {
+        } else if (attempt == 3) {
+          // attempt 2 is saveDocFresh's _getServerDoc readback transaction;
+          // attempt 3 is saveFresh's write transaction.
           db.store['pages/p1'] = {
             ...db.store['pages/p1']!,
             'titleAr': 'صفحة متزامنة',
@@ -666,13 +671,17 @@ void main() {
       expect(db.store['settings/features']!['heroTitleAr'], 'تعديل متزامن');
     });
 
-    test('saveFresh & saveDocFresh force Source.server on post-commit readback when local cache is stale',
+    test('saveFresh & saveDocFresh read back via transaction when get(Source.server) returns stale watch cache',
         () async {
-      final db = _InMemoryFirestore();
+      final db = _InMemoryFirestore()..staleServerDocGet = true;
       final t0 = DateTime.utc(2026, 11, 1, 8, 0);
-      db.store['pages/p1'] = {
-        'slug': 'about',
-        'titleAr': 'قديم',
+      db.store['seasons/nativity-2027'] = {
+        'key': 'nativity',
+        'nameAr': 'عيد الميلاد المجيد',
+        'startsAt': Timestamp.fromDate(DateTime.utc(2027, 1, 5, 22, 0)),
+        'endsAt': Timestamp.fromDate(DateTime.utc(2027, 1, 7, 21, 59)),
+        'active': false,
+        'deletedAt': null,
         'updatedAt': Timestamp.fromDate(t0),
         'updatedBy': 'seed@church.org',
       };
@@ -681,24 +690,32 @@ void main() {
         'updatedAt': Timestamp.fromDate(t0),
         'updatedBy': 'seed@church.org',
       };
-      // Pre-populate stale watch cache with pre-commit snapshots.
-      db.staleCache['pages/p1'] = Map<String, dynamic>.from(db.store['pages/p1']!);
+      // Pre-populate active watch cache with pre-commit snapshots (returned even for Source.server on Web).
+      db.staleCache['seasons/nativity-2027'] = Map<String, dynamic>.from(db.store['seasons/nativity-2027']!);
       db.staleCache['settings/features'] = Map<String, dynamic>.from(db.store['settings/features']!);
       final repo = AdminRepository(db, _FakeAuth());
 
-      final t1 = await repo.saveFresh('pages', 'p1', {'titleAr': 'جديد'}, expectedUpdatedAt: t0);
+      final t1 = await repo.saveFresh(
+        'seasons',
+        'nativity-2027',
+        {'nameAr': 'عيد الميلاد المجيد - اختبار QA'},
+        expectedUpdatedAt: t0,
+      );
       expect(t1, isNotNull);
       expect(t1!.isAfter(t0), isTrue);
-      expect(db.docGets.last, (path: 'pages/p1', source: Source.server));
+      expect(db.docGets, isEmpty);
+      expect(db.txGetPaths, ['seasons/nativity-2027', 'seasons/nativity-2027']);
 
+      db.txGetPaths.clear();
       final t2 = await repo.saveDocFresh('settings/features', {'theme': 'navy'}, expectedUpdatedAt: t0);
       expect(t2, isNotNull);
       expect(t2!.isAfter(t0), isTrue);
-      expect(db.docGets.last, (path: 'settings/features', source: Source.server));
+      expect(db.docGets, isEmpty);
+      expect(db.txGetPaths, ['settings/features', 'settings/features']);
     });
 
-    test('saveRevision forces Source.server on post-commit readback (transactional and direct set)', () async {
-      final db = _InMemoryFirestore();
+    test('saveRevision reads back via transaction when get(Source.server) returns stale watch cache', () async {
+      final db = _InMemoryFirestore()..staleServerDocGet = true;
       final t0 = DateTime.utc(2026, 11, 1, 8, 0);
       final s0 = DateTime.utc(2026, 11, 1, 8, 1);
       db.store['pages/p1'] = {
@@ -737,8 +754,10 @@ void main() {
       expect(savedTx, isNotNull);
       expect(savedTx!.savedAt, isNotNull);
       expect(savedTx.previous, const {'titleAr': 'بعد التعديل'});
-      expect(db.docGets.last, (path: 'admin_revisions/pages__p1', source: Source.server));
+      expect(db.docGets, isEmpty);
+      expect(db.txGetPaths, containsAllInOrder(['pages/p1', 'admin_revisions/pages__p1']));
 
+      db.txGetPaths.clear();
       final rev2 = AdminRevision(
         collection: 'pages',
         docId: 'p1',
@@ -750,11 +769,13 @@ void main() {
       expect(savedDirect, isNotNull);
       expect(savedDirect!.savedAt, isNotNull);
       expect(savedDirect.previous, const {'titleAr': 'تعديل مباشر'});
-      expect(db.docGets.last, (path: 'admin_revisions/pages__p1', source: Source.server));
+      expect(db.docGets, isEmpty);
+      expect(db.txGetPaths, ['admin_revisions/pages__p1']);
     });
 
-    test('revertWithRevision forces Source.server on doc and revision post-commit readbacks', () async {
-      final db = _InMemoryFirestore();
+    test('revertWithRevision reads back doc and revision via transaction when get(Source.server) is stale',
+        () async {
+      final db = _InMemoryFirestore()..staleServerDocGet = true;
       final t0 = DateTime.utc(2026, 11, 1, 8, 0);
       final s0 = DateTime.utc(2026, 11, 1, 8, 5);
       db.store['pages/p1'] = {
@@ -805,9 +826,12 @@ void main() {
       expect(result.updatedAt!.isAfter(t0), isTrue);
       expect(result.swappedRevision, isNotNull);
       expect(result.swappedRevision!.previous, const {'titleAr': 'جديد'});
-      expect(db.docGets, containsAllInOrder([
-        (path: 'pages/p1', source: Source.server),
-        (path: 'admin_revisions/pages__p1', source: Source.server),
+      expect(db.docGets, isEmpty);
+      expect(db.txGetPaths, containsAllInOrder([
+        'pages/p1',
+        'admin_revisions/pages__p1',
+        'pages/p1',
+        'admin_revisions/pages__p1',
       ]));
     });
   });
