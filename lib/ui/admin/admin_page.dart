@@ -118,11 +118,12 @@ class _AdminPageState extends ConsumerState<AdminPage> {
     if (repo == null) return _AdminFrame(child: Center(child: Text(context.tr('adminUnavailable'))));
     return StreamBuilder<User?>(
       stream: _authStream,
+      initialData: repo.auth.currentUser,
       builder: (context, snap) {
-        if (snap.connectionState == ConnectionState.waiting) {
+        final user = snap.data ?? repo.auth.currentUser;
+        if (snap.connectionState == ConnectionState.waiting && user == null) {
           return const _AdminFrame(child: Center(child: CircularProgressIndicator()));
         }
-        final user = snap.data;
         if (user == null) {
           _clearUser();
           return _AdminFrame(

@@ -326,8 +326,10 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
   }
 
   void _markDirty() {
-    if (_populating || _dirty || !mounted) return;
-    setState(() => _dirty = true);
+    if (_populating || !mounted) return;
+    final nextDirty = changedFields(_initialPush, _collectPushMap()).isNotEmpty;
+    if (nextDirty == _dirty) return;
+    setState(() => _dirty = nextDirty);
   }
 
   @override
@@ -2029,7 +2031,7 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
           decoration: InputDecoration(labelText: context.tr('nm_defaultLead'), helperText: context.tr('nm_defaultLeadHint'), helperMaxLines: 2),
           items: [for (final m in leads) DropdownMenuItem(value: m, child: Text(leadLabel(m, context.isAr ? 'ar' : 'en')))],
           onChanged: (v) {
-            if (v == null) return;
+            if (v == null || v == _reminderDefaultLead) return;
             setState(() => _reminderDefaultLead = v);
             _markDirty();
           },
@@ -2122,7 +2124,10 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
               key: const ValueKey('vapid'),
               controller: _vapidCtrl,
               textDirection: TextDirection.ltr,
-              onChanged: (_) => setState(_markDirty),
+              onChanged: (_) {
+                setState(() {});
+                _markDirty();
+              },
               decoration: InputDecoration(
                 labelText: context.tr('nm_vapidLabel'),
                 helperText: context.tr('nm_vapidHint'),
