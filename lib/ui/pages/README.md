@@ -52,7 +52,7 @@ The `pages` package implements all user-facing destination screens in the Church
 - Subdirectories: None
 
 ## Invariants
-- `[category_page.dart:CategoryPage]`: Disabled, deleted, or unverified category slugs must mark document route metadata with `indexable: false` and render `ContentUnavailable`.
+- `[category_page.dart:CategoryPage]`: Missing, disabled, deleted, or unverified category slugs must mark document route metadata with `indexable: false` and render `ContentUnavailable`.
 - `[assistant_page.dart:AssistantPage]`: AI prompts must be checked against rate limit quotas in `assistantUsageStoreProvider` before dispatch to Firebase Gemini.
 - `[contact_page.dart:ContactForm]`: Inbound contact messages must be throttled by client-side anti-spam cooldown (`ContactRateLimiter`).
 - `[home_page.dart:HomePage]`: Every public section must be wrapped in feature checks observing `sectionsProvider`; disabled sections must not render or navigate (Golden Rule 6).

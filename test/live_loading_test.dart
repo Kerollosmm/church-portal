@@ -524,7 +524,7 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('cold link to a custom page: loading first, then the page; an unknown slug shows 404 only after loading',
+    testWidgets('cold link to a custom page: loading first, then the page; a missing slug shows unavailable only after loading',
         (tester) async {
       final repo = _LateRepo();
       final router = await _pumpApp(tester, repo, '/page/hark-page');
@@ -538,9 +538,12 @@ void main() {
       router.go('/page/nope');
       await tester.pump();
       await tester.pump();
-      expect(find.byKey(const Key('pageNotFound')), findsOneWidget);
+      expect(find.byKey(const Key('pageUnavailable')), findsOneWidget);
+      expect(find.byType(NotFoundPage), findsNothing);
+      router.go('/no-such-route');
+      await tester.pump();
+      await tester.pump();
       expect(find.byType(NotFoundPage), findsOneWidget);
-      expect(find.byKey(const Key('pageUnavailable')), findsNothing);
     });
 
     testWidgets('contact form lists the admin-managed types once settings/contact arrives (stable ids, anonymous rules)',

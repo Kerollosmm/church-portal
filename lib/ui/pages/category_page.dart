@@ -42,8 +42,9 @@ void openLink(BuildContext context, String link) {
 
 /// `/section/<slug>`: an admin-defined category and its items (ADR-027),
 /// with the same cards, grid and image styles (ADR-023) as the built-in
-/// sections. Unusable or duplicate visible slug → "not available" (noindex);
-/// unknown or hidden slug → 404 (noindex).
+/// sections. Missing, hidden, unusable, or duplicate visible slug →
+/// "not available" (noindex); `NotFoundPage` is reserved for routes that do
+/// not exist at all.
 class CategoryPage extends ConsumerWidget {
   final String slug;
   const CategoryPage({super.key, required this.slug});
@@ -70,10 +71,7 @@ class CategoryPage extends ConsumerWidget {
         }
         setDocumentRouteMeta(path: path, indexable: cat != null);
         if (cat == null) {
-          if (allCats.any((c) => c.slug == slug)) {
-            return const ContentUnavailable(key: Key('categoryUnavailable'));
-          }
-          return const NotFoundPage(key: Key('categoryNotFound'));
+          return const ContentUnavailable(key: Key('categoryUnavailable'));
         }
         final c = cat;
         final title = context.pick(c.nameAr, c.nameEn);

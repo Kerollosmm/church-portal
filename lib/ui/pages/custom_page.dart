@@ -17,8 +17,8 @@ import 'category_page.dart' show ContentUnavailable, openLink;
 
 /// `/page/<slug>`: an admin-built page (ADR-027): optional hero image, then
 /// heading / paragraph / image / button / link / donation-info blocks.
-/// Unscheduled, unusable, or duplicate visible slug → "not available"
-/// (noindex); unknown or hidden slug → 404 (noindex).
+/// Missing, hidden, unscheduled, unusable, or duplicate slug → "not available"
+/// (noindex); `NotFoundPage` is reserved for routes that do not exist at all.
 class CustomPageView extends ConsumerWidget {
   final String slug;
   const CustomPageView({super.key, required this.slug});
@@ -45,10 +45,7 @@ class CustomPageView extends ConsumerWidget {
             }
             setDocumentRouteMeta(path: path, indexable: page != null);
             if (page == null) {
-              if (allPages.any((p) => p.slug == slug)) {
-                return const ContentUnavailable(key: Key('pageUnavailable'));
-              }
-              return const NotFoundPage(key: Key('pageNotFound'));
+              return const ContentUnavailable(key: Key('pageUnavailable'));
             }
             final p = page;
             final features = ref.watch(featuresProvider);

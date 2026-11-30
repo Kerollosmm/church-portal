@@ -778,10 +778,7 @@ void main() {
   });
 
   group('public pages', () {
-    // Live Firestore filters visible == true at the query (#143), so hidden slugs
-    // render NotFoundPage like unknown slugs; _Repo returns _cats/_pages directly
-    // to keep covering the client-side ContentUnavailable fallback.
-    testWidgets('a category page lists its visible items with cards; client-filtered hidden is unavailable, unknown is 404', (tester) async {
+    testWidgets('a category page lists its visible items with cards; hidden or missing is unavailable, unknown route is 404', (tester) async {
       final (router, _) = await _pump(tester, '/section/youth-trips');
       expect(find.byKey(const Key('category-youth-trips')), findsOneWidget);
       expect(find.text('Youth trips'), findsWidgets);
@@ -794,9 +791,14 @@ void main() {
       router.go('/section/hidden-cat');
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('categoryUnavailable')), findsOneWidget);
+      expect(find.byType(NotFoundPage), findsNothing);
       router.go('/section/nope');
       await tester.pumpAndSettle();
-      expect(find.byKey(const Key('categoryNotFound')), findsOneWidget);
+      expect(find.byKey(const Key('categoryUnavailable')), findsOneWidget);
+      expect(find.byType(NotFoundPage), findsNothing);
+      expect(find.text('This page is not available'), findsOneWidget);
+      router.go('/no-such-route');
+      await tester.pumpAndSettle();
       expect(find.byType(NotFoundPage), findsOneWidget);
       expect(find.text('Page not found'), findsOneWidget);
       // An empty category says so.
@@ -805,7 +807,7 @@ void main() {
       expect(find.text('Nothing in this section yet'), findsOneWidget);
     });
 
-    testWidgets('a custom page renders its blocks and donation info (display only); client-filtered hidden is unavailable, unknown is 404', (tester) async {
+    testWidgets('a custom page renders its blocks and donation info (display only); hidden or missing is unavailable, unknown route is 404', (tester) async {
       final (router, _) = await _pump(tester, '/page/donate');
       expect(find.byKey(const Key('page-donate')), findsOneWidget);
       expect(find.text('Building donations'), findsWidgets);
@@ -822,9 +824,14 @@ void main() {
       router.go('/page/draft');
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('pageUnavailable')), findsOneWidget);
+      expect(find.byType(NotFoundPage), findsNothing);
       router.go('/page/does-not-exist');
       await tester.pumpAndSettle();
-      expect(find.byKey(const Key('pageNotFound')), findsOneWidget);
+      expect(find.byKey(const Key('pageUnavailable')), findsOneWidget);
+      expect(find.byType(NotFoundPage), findsNothing);
+      expect(find.text('This page is not available'), findsOneWidget);
+      router.go('/no-such-route');
+      await tester.pumpAndSettle();
       expect(find.byType(NotFoundPage), findsOneWidget);
       expect(find.text('Page not found'), findsOneWidget);
     });
@@ -6155,12 +6162,12 @@ void main() {
       }
     });
 
-    testWidgets('unknown slug shows NotFoundPage after load, client-filtered hidden shows ContentUnavailable, section off shows SectionUnavailable',
+    testWidgets('missing or hidden slug shows ContentUnavailable after load, unknown route shows NotFoundPage, section off shows SectionUnavailable',
         (tester) async {
       final (router, _) = await _pump(tester, '/page/does-not-exist');
-      expect(find.byKey(const Key('pageNotFound')), findsOneWidget);
-      expect(find.byType(NotFoundPage), findsOneWidget);
-      expect(find.byKey(const Key('pageUnavailable')), findsNothing);
+      expect(find.byKey(const Key('pageUnavailable')), findsOneWidget);
+      expect(find.byType(NotFoundPage), findsNothing);
+      expect(find.text('This page is not available'), findsOneWidget);
 
       router.go('/page/draft');
       await tester.pumpAndSettle();
@@ -6169,13 +6176,35 @@ void main() {
 
       router.go('/section/does-not-exist');
       await tester.pumpAndSettle();
-      expect(find.byKey(const Key('categoryNotFound')), findsOneWidget);
-      expect(find.byType(NotFoundPage), findsOneWidget);
+      expect(find.byKey(const Key('categoryUnavailable')), findsOneWidget);
+      expect(find.byType(NotFoundPage), findsNothing);
 
       router.go('/section/hidden-cat');
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('categoryUnavailable')), findsOneWidget);
       expect(find.byType(NotFoundPage), findsNothing);
+
+      router.go('/no-such-route');
+      await tester.pumpAndSettle();
+      expect(find.byType(NotFoundPage), findsOneWidget);
+      expect(find.text('Page not found'), findsOneWidget);
+
+      // Arabic RTL copy check for missing page/category vs unknown route.
+      final (arRouter, _) = await _pump(tester, '/page/does-not-exist', locale: const Locale('ar'));
+      expect(find.byKey(const Key('pageUnavailable')), findsOneWidget);
+      expect(find.text('هذه الصفحة غير متاحة حاليًا'), findsOneWidget);
+      expect(find.byType(NotFoundPage), findsNothing);
+
+      arRouter.go('/section/does-not-exist');
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('categoryUnavailable')), findsOneWidget);
+      expect(find.text('هذه الصفحة غير متاحة حاليًا'), findsOneWidget);
+      expect(find.byType(NotFoundPage), findsNothing);
+
+      arRouter.go('/no-such-route');
+      await tester.pumpAndSettle();
+      expect(find.byType(NotFoundPage), findsOneWidget);
+      expect(find.text('الصفحة غير موجودة'), findsOneWidget);
 
       // Switched-off section keeps SectionUnavailable even for existing pages.
       await _pump(
