@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../config/app_config.dart';
@@ -39,12 +40,15 @@ class ReadingsStore {
   final bool _ownsClient;
   final String _baseUrl;
   final String _katamerosApiBase;
+  @visibleForTesting
+  final Future<void> Function(SharedPreferences prefs, String key, String value)? cacheWriter;
   final Map<String, DayReadings> _memoryCache = {};
 
   ReadingsStore({
     http.Client? client,
     String? baseUrl,
     String? katamerosApiBase,
+    this.cacheWriter,
   })  : _client = client ?? http.Client(),
         _ownsClient = client == null,
         _baseUrl = _trimSlash(baseUrl ?? AppConfig.dataOrigin),
@@ -75,6 +79,20 @@ class ReadingsStore {
     return null;
   }
 
+  Future<void> _persistCache(SharedPreferences prefs, String dateIso, String payload) async {
+    try {
+      final key = '$prefix$dateIso';
+      final writer = cacheWriter;
+      if (writer != null) {
+        await writer(prefs, key, payload);
+      } else {
+        await prefs.setString(key, payload);
+      }
+    } catch (_) {
+      // Cache persistence is best-effort; never discard a successful live fetch.
+    }
+  }
+
   /// Fetches readings for [dateIso] (`YYYY-MM-DD`) and distinguishes not-available
   /// dates (`ReadingsNotAvailable`) from connectivity failures (`ReadingsNetworkError`).
   ///
@@ -98,6 +116,7 @@ class ReadingsStore {
 
     // Tier 1: Firebase Hosting static JSON.
     var tryKatamerosFallback = false;
+    var katamerosUnavailable = false;
     try {
       final url = Uri.parse('$_baseUrl/data/readings/$dateIso.json');
       final res = await _client.get(url, headers: const {
@@ -110,13 +129,13 @@ class ReadingsStore {
         if (decoded is Map<String, dynamic>) {
           final readings = DayReadings.fromJson(decoded);
           _memoryCache[dateIso] = readings;
-          await prefs.setString('$prefix$dateIso', body);
+          await _persistCache(prefs, dateIso, body);
           return ReadingsLoaded(readings, fromCache: false);
         }
         if (decoded is Map) {
           final readings = DayReadings.fromJson(Map<String, dynamic>.from(decoded));
           _memoryCache[dateIso] = readings;
-          await prefs.setString('$prefix$dateIso', body);
+          await _persistCache(prefs, dateIso, body);
           return ReadingsLoaded(readings, fromCache: false);
         }
       } else if (res.statusCode == 404 || res.statusCode == 410) {
@@ -144,14 +163,15 @@ class ReadingsStore {
           if (map != null) {
             final readings = DayReadings.fromKatamerosApi(map, dateIso);
             if (readings.sections.isEmpty) {
-              return const ReadingsNotAvailable();
+              katamerosUnavailable = true;
+            } else {
+              _memoryCache[dateIso] = readings;
+              await _persistCache(prefs, dateIso, jsonEncode(readings.toJson()));
+              return ReadingsLoaded(readings, fromCache: false);
             }
-            _memoryCache[dateIso] = readings;
-            await prefs.setString('$prefix$dateIso', jsonEncode(readings.toJson()));
-            return ReadingsLoaded(readings, fromCache: false);
           }
         } else if (res.statusCode == 400 || res.statusCode == 404 || res.statusCode == 410) {
-          return const ReadingsNotAvailable();
+          katamerosUnavailable = true;
         }
       } catch (_) {
         // Network error / timeout / non-JSON on Katameros fallback
@@ -163,7 +183,7 @@ class ReadingsStore {
       return ReadingsLoaded(cached, fromCache: true);
     }
 
-    return const ReadingsNetworkError();
+    return katamerosUnavailable ? const ReadingsNotAvailable() : const ReadingsNetworkError();
   }
 
   /// Loads readings for [dateIso] (YYYY-MM-DD), returning `null` if unavailable.

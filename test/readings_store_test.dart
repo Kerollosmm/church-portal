@@ -239,5 +239,62 @@ void main() {
       expect(loaded.fromCache, isTrue);
       expect(loaded.readings.date, '2026-11-30');
     });
+
+    test('forceFetch preserves valid cached readings when Hosting and Katameros return 404 or empty', () async {
+      SharedPreferences.setMockInitialValues({
+        'church_portal_readings_2026-11-30': jsonEncode(hostingJson),
+      });
+      await SharedPreferences.getInstance();
+
+      final store404 = ReadingsStore(
+        baseUrl: 'https://hosting.example',
+        katamerosApiBase: 'https://katameros.example/readings/gregorian',
+        client: MockClient((_) async => http.Response('Not Found', 404)),
+      );
+      final res404 = await store404.fetchReadings('2026-11-30', forceFetch: true);
+      expect(res404, isA<ReadingsLoaded>());
+      expect((res404 as ReadingsLoaded).fromCache, isTrue);
+      expect(res404.readings.titleAr, 'قراءات اليوم');
+
+      final storeEmpty = ReadingsStore(
+        baseUrl: 'https://hosting.example',
+        katamerosApiBase: 'https://katameros.example/readings/gregorian',
+        client: MockClient((req) async {
+          if (req.url.host == 'hosting.example') return http.Response('Not Found', 404);
+          return http.Response.bytes(utf8.encode(jsonEncode({'title': '', 'sections': []})), 200);
+        }),
+      );
+      final resEmpty = await storeEmpty.fetchReadings('2026-11-30', forceFetch: true);
+      expect(resEmpty, isA<ReadingsLoaded>());
+      expect((resEmpty as ReadingsLoaded).fromCache, isTrue);
+    });
+
+    test('returns fresh live readings even if SharedPreferences cache write throws', () async {
+      SharedPreferences.setMockInitialValues({
+        'church_portal_readings_2026-12-01': jsonEncode(hostingJson),
+      });
+      await SharedPreferences.getInstance();
+
+      final store = ReadingsStore(
+        baseUrl: 'https://hosting.example',
+        katamerosApiBase: 'https://katameros.example/readings/gregorian',
+        cacheWriter: (_, _, _) async => throw Exception('quota exceeded'),
+        client: MockClient((req) async {
+          if (req.url.host == 'hosting.example') return http.Response('Not Found', 404);
+          return http.Response.bytes(utf8.encode(jsonEncode(katamerosRaw)), 200);
+        }),
+      );
+
+      final res = await store.fetchReadings('2026-12-01', forceFetch: true);
+      expect(res, isA<ReadingsLoaded>());
+      final loaded = res as ReadingsLoaded;
+      expect(loaded.fromCache, isFalse);
+      expect(loaded.readings.titleAr, 'تذكار من القطمارس');
+
+      // Memory cache also retains the fresh entry instead of reverting to stale disk cache.
+      final memRes = await store.fetchReadings('2026-12-01');
+      expect(memRes, isA<ReadingsLoaded>());
+      expect((memRes as ReadingsLoaded).readings.titleAr, 'تذكار من القطمارس');
+    });
   });
 }
