@@ -93,6 +93,24 @@ class _FakeFirestore implements FirebaseFirestore {
 
   DateTime nextServerTime() => DateTime.utc(2026, 11, 20, 10, 0, ++_tick);
 
+  void applyFields(String path, Map<String, dynamic> data, SetOptions? options, DateTime serverTime) {
+    final existing = store[path];
+    final result = options == null ? <String, dynamic>{} : <String, dynamic>{...?existing};
+    final keysToWrite = options?.mergeFields != null
+        ? options!.mergeFields!.map((fp) => fp.components.single).toSet()
+        : data.keys.toSet();
+    for (final k in keysToWrite) {
+      if (!data.containsKey(k)) continue;
+      final v = data[k];
+      if (v == FieldValue.delete()) {
+        result.remove(k);
+      } else {
+        result[k] = v == FieldValue.serverTimestamp() ? Timestamp.fromDate(serverTime) : v;
+      }
+    }
+    store[path] = result;
+  }
+
   @override
   DocumentReference<Map<String, dynamic>> doc(String documentPath) => _FakeDocRef(this, documentPath);
 
@@ -218,6 +236,11 @@ class _FakeDocRef implements DocumentReference<Map<String, dynamic>> {
   }
 
   @override
+  Future<void> set(Map<String, dynamic> data, [SetOptions? options]) async {
+    db.applyFields(path, data, options, db.nextServerTime());
+  }
+
+  @override
   Stream<DocumentSnapshot<Map<String, dynamic>>> snapshots({
     bool includeMetadataChanges = false,
     ListenSource source = ListenSource.defaultSource,
@@ -284,21 +307,7 @@ class _FakeTransaction implements Transaction {
   void commit() {
     final serverTime = db.nextServerTime();
     for (final w in _writes) {
-      final existing = db.store[w.path];
-      final result = w.options == null ? <String, dynamic>{} : <String, dynamic>{...?existing};
-      final keysToWrite = w.options?.mergeFields != null
-          ? w.options!.mergeFields!.map((fp) => fp.components.single).toSet()
-          : w.data.keys.toSet();
-      for (final k in keysToWrite) {
-        if (!w.data.containsKey(k)) continue;
-        final v = w.data[k];
-        if (v == FieldValue.delete()) {
-          result.remove(k);
-        } else {
-          result[k] = v == FieldValue.serverTimestamp() ? Timestamp.fromDate(serverTime) : v;
-        }
-      }
-      db.store[w.path] = result;
+      db.applyFields(w.path, w.data, w.options, serverTime);
     }
   }
 
@@ -547,6 +556,62 @@ void main() {
       expect(find.text(adminStrings['saved']![0]), findsOneWidget);
       expect(find.byKey(const ValueKey('unsaved-bar')), findsNothing);
       expect(db.store['saints/s1']!['nameAr'], 'القديس المحدّث');
+    });
+
+    testWidgets('multi-chunk DocEditor save succeeds when chunk 0 post-commit read times out', (tester) async {
+      tester.view.physicalSize = const Size(1200, 3200);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final db = _FakeFirestore()..hangReadOnlyTx = true;
+      addTearDown(db.dispose);
+      final t0 = DateTime.utc(2026, 11, 1, 8, 0);
+      db.store['pages/p1'] = {
+        'titleAr': 'صفحة قديمة',
+        'slug': 'p1',
+        'blocks': ['paragraph\u001fفقرة أولى'],
+        'visible': true,
+        'updatedAt': Timestamp.fromDate(t0),
+      };
+      final repo = AdminRepository(db, _FakeAuth(user: _FakeUser()));
+      final def = collectionById('pages')!;
+
+      await tester.pumpWidget(_app(DocEditor(
+        title: 'تعديل صفحة',
+        fields: def.fields,
+        def: def,
+        docId: 'p1',
+        data: {
+          'titleAr': 'صفحة قديمة',
+          'slug': 'p1',
+          'blocks': ['paragraph\u001fفقرة أولى'],
+          'visible': true,
+          'updatedAt': t0,
+        },
+        popOnSave: false,
+        onSave: (data) => repo.save('pages', 'p1', data),
+        onSaveWithId: (data) => repo.save('pages', 'p1', data),
+        onSaveFresh: (data, expected) => repo.saveFresh('pages', 'p1', data, expectedUpdatedAt: expected),
+      )));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byKey(const ValueKey('field-titleAr')), 'صفحة محدثة');
+      await tester.enterText(find.widgetWithText(TextField, 'فقرة أولى'), 'فقرة محدثة');
+      await tester.pump();
+
+      await tester.tap(find.byKey(const Key('editor-save')));
+      await tester.pump();
+      expect(find.text('جارٍ الحفظ…'), findsWidgets);
+
+      await tester.pump(const Duration(seconds: 15));
+      await tester.pumpAndSettle();
+
+      expect(find.text('جارٍ الحفظ…'), findsNothing);
+      expect(find.byKey(const Key('editor-save-error')), findsNothing);
+      expect(find.text(adminStrings['saved']![0]), findsOneWidget);
+      expect(find.byKey(const ValueKey('unsaved-bar')), findsNothing);
+      expect(db.store['pages/p1']!['titleAr'], 'صفحة محدثة');
+      expect((db.store['pages/p1']!['blocks'] as List).first, startsWith('paragraph\u001fفقرة محدثة'));
     });
   });
 

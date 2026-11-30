@@ -1450,6 +1450,7 @@ class DocEditorState extends State<DocEditor> {
         ]);
       }
 
+      var skipFreshCheck = false;
       if (moveServices) {
         await widget.onSaveWithMovedServices!(payload, oldSeasonKey, newSeasonKey, affectedServiceIds);
         _persisted = true;
@@ -1457,8 +1458,16 @@ class DocEditorState extends State<DocEditor> {
         await attachCommittedChunkRefs();
       } else {
         for (final chunk in splitSavePayload(payload)) {
-          if (_persisted && widget.onSaveFresh != null) {
-            _loadedUpdatedAt = await widget.onSaveFresh!(chunk, _loadedUpdatedAt);
+          if (_persisted && widget.onSaveFresh != null && !skipFreshCheck) {
+            final nextUpdatedAt = await widget.onSaveFresh!(chunk, _loadedUpdatedAt);
+            if (nextUpdatedAt != null) {
+              _loadedUpdatedAt = nextUpdatedAt;
+            } else {
+              // Post-commit readback timed out (write itself succeeded): keep
+              // _loadedUpdatedAt intact and finish remaining chunks of this
+              // save without the stale-stamp check.
+              skipFreshCheck = true;
+            }
           } else if (widget.onSaveWithId != null) {
             final savedId = await widget.onSaveWithId!(chunk);
             if (savedId != null && savedId.isNotEmpty) _createdDocId = savedId;
@@ -1498,7 +1507,7 @@ class DocEditorState extends State<DocEditor> {
           try {
             final savedRev = await widget.repo!.saveRevision(
               candidateRev,
-              expectedDocUpdatedAt: moveServices ? null : _loadedUpdatedAt,
+              expectedDocUpdatedAt: (moveServices || skipFreshCheck) ? null : _loadedUpdatedAt,
             );
             if (savedRev != null) {
               _revision = savedRev;
