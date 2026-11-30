@@ -82,10 +82,13 @@ class AdminStateSwitch extends StatelessWidget {
           )
         : ExcludeSemantics(child: badgeBox);
 
-    final switchWidget = Switch(
-      key: switchKey,
-      value: value,
-      onChanged: onChanged,
+    final switchWidget = Directionality(
+      textDirection: TextDirection.ltr,
+      child: Switch(
+        key: switchKey,
+        value: value,
+        onChanged: onChanged,
+      ),
     );
 
     final controlGroup = Wrap(

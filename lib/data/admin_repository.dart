@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 
@@ -328,7 +330,7 @@ class AdminRepository implements AdminBackend {
   Future<DocumentSnapshot<Map<String, dynamic>>> _getServerDoc(
     DocumentReference<Map<String, dynamic>> ref,
   ) =>
-      db.runTransaction((tx) => tx.get(ref));
+      db.runTransaction((tx) => tx.get(ref)).timeout(const Duration(seconds: 15));
 
   @override
   late final MediaRepository media = createMediaRepository(db, () => actor);
@@ -473,7 +475,14 @@ class AdminRepository implements AdminBackend {
     // read-only transaction (`_getServerDoc`) because `get(Source.server)` on
     // Web can return the pre-commit snapshot from an active `snapshots()`
     // watch target before the watch stream receives the transaction's commit.
-    final snap = await _getServerDoc(db.doc(path));
+    final DocumentSnapshot<Map<String, dynamic>> snap;
+    try {
+      snap = await _getServerDoc(db.doc(path));
+    } on TimeoutException {
+      // Commit already succeeded; only the post-commit readback timed out,
+      // so treat the save as committed instead of stalling or failing.
+      return null;
+    }
     if (!snap.exists) throw StaleDocumentException(path);
     final actual = normalizeDoc(snap.data());
     final actualUpdatedAt = actual['updatedAt'] is DateTime ? actual['updatedAt'] as DateTime : null;
@@ -540,9 +549,13 @@ class AdminRepository implements AdminBackend {
     } else {
       await revRef.set(_revisionToFirestore(revision));
     }
-    final snap = await _getServerDoc(revRef);
-    if (!snap.exists) return null;
-    return AdminRevision.tryFromMap(normalizeDoc(snap.data()));
+    try {
+      final snap = await _getServerDoc(revRef);
+      if (!snap.exists) return null;
+      return AdminRevision.tryFromMap(normalizeDoc(snap.data()));
+    } on TimeoutException {
+      return null;
+    }
   }
 
   @override
@@ -620,21 +633,32 @@ class AdminRepository implements AdminBackend {
       });
     }
 
-    final finalDocSnap = await _getServerDoc(docRef);
-    final finalDoc = finalDocSnap.exists ? AdminDoc(finalDocSnap.id, normalizeDoc(finalDocSnap.data())) : null;
+    DocumentSnapshot<Map<String, dynamic>>? finalDocSnap;
+    try {
+      finalDocSnap = await _getServerDoc(docRef);
+    } on TimeoutException {
+      finalDocSnap = null;
+    }
+    final finalDoc = finalDocSnap != null && finalDocSnap.exists
+        ? AdminDoc(finalDocSnap.id, normalizeDoc(finalDocSnap.data()))
+        : null;
     final docMatchesFinal = finalDoc != null && _matchesExpectedDoc(finalDoc.data, expectedFinalDoc);
 
     AdminRevision? finalRev;
     if (docMatchesFinal && expectedSwappedRev != null) {
-      final finalRevSnap = await _getServerDoc(revRef);
-      if (finalRevSnap.exists) {
-        final parsed = AdminRevision.tryFromMap(normalizeDoc(finalRevSnap.data()));
-        if (parsed != null &&
-            parsed.savedBy == actor &&
-            sameRevisionValue(parsed.previous, expectedSwappedRev!.previous) &&
-            sameRevisionValue(parsed.removedKeys, expectedSwappedRev!.removedKeys)) {
-          finalRev = parsed;
+      try {
+        final finalRevSnap = await _getServerDoc(revRef);
+        if (finalRevSnap.exists) {
+          final parsed = AdminRevision.tryFromMap(normalizeDoc(finalRevSnap.data()));
+          if (parsed != null &&
+              parsed.savedBy == actor &&
+              sameRevisionValue(parsed.previous, expectedSwappedRev!.previous) &&
+              sameRevisionValue(parsed.removedKeys, expectedSwappedRev!.removedKeys)) {
+            finalRev = parsed;
+          }
         }
+      } on TimeoutException {
+        finalRev = null;
       }
     }
 
