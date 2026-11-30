@@ -30,6 +30,8 @@ const Map<String, List<String>> readingsPageStrings = {
     'Could not load readings for this day. Connect to the internet and try again.',
   ],
   'readingsGoToToday': ['العودة إلى اليوم', 'Go to today'],
+  'readingsToday': ['اليوم', 'Today'],
+  'readingsPickDate': ['اختر يومًا', 'Pick a date'],
   'readingsRetry': ['إعادة المحاولة', 'Retry'],
 };
 
@@ -272,20 +274,43 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     }
   }
 
-  void _goToToday() {
+  void _navigateToDate(DateTime target) {
     _resetScroll();
-    final today = _todayCairoDate();
-    final targetIso = _formatIso(today);
+    final targetIso = _formatIso(target);
     final router = GoRouter.maybeOf(context);
     if (router != null) {
       _syncRoute(iso: targetIso);
     } else {
       setState(() {
-        _currentDate = today;
+        _currentDate = target;
         _dateValid = true;
       });
       _loadReadings();
     }
+  }
+
+  void _goToToday() => _navigateToDate(_todayCairoDate());
+
+  Future<void> _pickDate() async {
+    final today = _todayCairoDate();
+    final firstDate = DateTime(today.year - 1, today.month, today.day);
+    final lastDate = DateTime(today.year + 1, today.month, today.day);
+    var initialDate = DateTime(_currentDate.year, _currentDate.month, _currentDate.day);
+    if (initialDate.isBefore(firstDate)) {
+      initialDate = firstDate;
+    } else if (initialDate.isAfter(lastDate)) {
+      initialDate = lastDate;
+    }
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: initialDate,
+      firstDate: firstDate,
+      lastDate: lastDate,
+    );
+    if (picked == null || !mounted) return;
+    final target = DateTime.utc(picked.year, picked.month, picked.day);
+    if (_dateValid && _formatIso(target) == _currentIso) return;
+    _navigateToDate(target);
   }
 
   void _syncRoute({String? iso, int? tab}) {
@@ -308,24 +333,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     _syncRoute(tab: tab);
   }
 
-  void _shiftDay(int deltaDays) {
-    _resetScroll();
-    final next = _currentDate.add(Duration(days: deltaDays));
-    final y = next.year.toString().padLeft(4, '0');
-    final m = next.month.toString().padLeft(2, '0');
-    final d = next.day.toString().padLeft(2, '0');
-    final targetIso = '$y-$m-$d';
-    final router = GoRouter.maybeOf(context);
-    if (router != null) {
-      _syncRoute(iso: targetIso);
-    } else {
-      setState(() {
-        _currentDate = next;
-        _dateValid = true;
-      });
-      _loadReadings();
-    }
-  }
+  void _shiftDay(int deltaDays) => _navigateToDate(_currentDate.add(Duration(days: deltaDays)));
 
   void _shareReading() {
     final url =
@@ -408,12 +416,19 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
         bottom: false,
         child: _selectedTab == 0
             ? _buildKatamerosTab(pal, isAr, textScale, coptic, effectiveBodyScale, todayIso)
-            : _buildVerseTab(verse, pal, isAr, textScale, coptic, effectiveBodyScale),
+            : _buildVerseTab(verse, pal, isAr, textScale, coptic, effectiveBodyScale, todayIso),
       ),
     );
   }
 
-  Widget _buildHeader(BuildContext context, OccasionColors pal, bool isAr, double textScale, String coptic) {
+  Widget _buildHeader(
+    BuildContext context,
+    OccasionColors pal,
+    bool isAr,
+    double textScale,
+    String coptic,
+    String todayIso,
+  ) {
     return MediaQuery(
       data: MediaQuery.of(context).copyWith(
         textScaler: MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.5),
@@ -429,7 +444,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
           const SizedBox(height: 6),
           _buildTabSelector(pal, isAr),
           const SizedBox(height: 6),
-          _buildControlsRow(pal, isAr, textScale),
+          _buildControlsRow(pal, isAr, textScale, todayIso),
         ],
       ),
     ),
@@ -465,6 +480,12 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),
+          ),
+          IconButton(
+            key: const Key('pickReadingsDateButton'),
+            icon: const Icon(Icons.calendar_today_rounded, size: 18),
+            tooltip: context.tr('readingsPickDate'),
+            onPressed: _pickDate,
           ),
           IconButton(
             key: const Key('nextDayButton'),
@@ -537,7 +558,8 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     );
   }
 
-  Widget _buildControlsRow(OccasionColors pal, bool isAr, double textScale) {
+  Widget _buildControlsRow(OccasionColors pal, bool isAr, double textScale, String todayIso) {
+    final isNotToday = _currentIso != todayIso;
     return SizedBox(
       width: double.infinity,
       child: Wrap(
@@ -547,6 +569,18 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
         runSpacing: 6,
         children: [
           _buildFontSizeControl(pal, isAr, textScale),
+          if (isNotToday)
+            OutlinedButton.icon(
+              key: const Key('readingsHeaderTodayButton'),
+              style: OutlinedButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                tapTargetSize: MaterialTapTargetSize.padded,
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              ),
+              icon: const Icon(Icons.today_rounded, size: 16),
+              label: Text(context.tr('readingsToday')),
+              onPressed: _goToToday,
+            ),
           Row(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -636,7 +670,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     String todayIso,
   ) {
     final sliverHeader = SliverToBoxAdapter(
-      child: _buildHeader(context, pal, isAr, textScale, coptic),
+      child: _buildHeader(context, pal, isAr, textScale, coptic, todayIso),
     );
 
     if (_isLoading) {
@@ -923,11 +957,12 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     double textScale,
     String coptic,
     double effectiveBodyScale,
+    String todayIso,
   ) {
     if (verse == null) {
       return Column(
         children: [
-          _buildHeader(context, pal, isAr, textScale, coptic),
+          _buildHeader(context, pal, isAr, textScale, coptic, todayIso),
           Expanded(
             child: MediaQuery(
               data: MediaQuery.of(context).copyWith(
@@ -949,7 +984,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
 
     return Column(
       children: [
-        _buildHeader(context, pal, isAr, textScale, coptic),
+        _buildHeader(context, pal, isAr, textScale, coptic, todayIso),
         Expanded(
           child: MediaQuery(
             data: MediaQuery.of(context).copyWith(

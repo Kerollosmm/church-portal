@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:church_portal/core/date_localizations.dart';
 import 'package:church_portal/core/install_env.dart';
 import 'package:church_portal/core/theme.dart';
 import 'package:church_portal/data/readings_store.dart';
@@ -763,6 +764,149 @@ void main() {
             fixedNow: CairoTime.at(2026, 11, 8, 12 * 60).toUtc(),
           ));
           await tester.pumpAndSettle();
+          expect(tester.takeException(), isNull, reason: 'overflow at width=$width lang=${locale.languageCode}');
+          store.close();
+        }
+      }
+    });
+  });
+
+  group('Date picker and header Today button', () {
+    Widget buildHarness({
+      required ReadingsStore store,
+      required String dateIso,
+      required DateTime fixedNow,
+      Locale locale = const Locale('ar'),
+      String? initialTab,
+    }) {
+      return ProviderScope(
+        overrides: [
+          installEnvProvider.overrideWithValue(FakeInstallEnv()),
+          nowProvider.overrideWith((ref) => Stream.value(fixedNow)),
+        ],
+        child: MaterialApp(
+          locale: locale,
+          supportedLocales: const [Locale('ar'), Locale('en')],
+          localizationsDelegates: appLocalizationsDelegates,
+          theme: buildTheme(locale),
+          home: Scaffold(
+            body: ReadingsPage(
+              dateIso: dateIso,
+              initialTab: initialTab,
+              store: store,
+            ),
+          ),
+        ),
+      );
+    }
+
+    Map<String, dynamic> readingsFor(String iso, String titleAr, String titleEn) => {
+          ...sampleFixture,
+          'date': iso,
+          'titleAr': titleAr,
+          'titleEn': titleEn,
+        };
+
+    testWidgets('calendar button opens showDatePicker and loads picked date; Today button hidden on today, shown off-today, and returns to today',
+        (tester) async {
+      final fixedNow = CairoTime.at(2026, 11, 8, 12 * 60).toUtc();
+      SharedPreferences.setMockInitialValues({});
+      final store = ReadingsStore(
+        baseUrl: 'https://hosting.example',
+        katamerosApiBase: 'https://katameros.example/readings/gregorian',
+        client: MockClient((req) async {
+          if (req.url.path.contains('2026-11-08')) {
+            return http.Response.bytes(
+              utf8.encode(jsonEncode(readingsFor('2026-11-08', 'قراءات اليوم 8', 'Readings Nov 8'))),
+              200,
+            );
+          }
+          if (req.url.path.contains('2026-11-15')) {
+            return http.Response.bytes(
+              utf8.encode(jsonEncode(readingsFor('2026-11-15', 'قراءات يوم 15', 'Readings Nov 15'))),
+              200,
+            );
+          }
+          return http.Response('Not Found', 404);
+        }),
+      );
+      addTearDown(store.close);
+
+      // Start on today (2026-11-08) in Arabic -> Today button hidden.
+      await tester.pumpWidget(buildHarness(
+        store: store,
+        dateIso: '2026-11-08',
+        fixedNow: fixedNow,
+        locale: const Locale('ar'),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.text('قراءات اليوم 8'), findsOneWidget);
+      expect(find.byKey(const Key('readingsHeaderTodayButton')), findsNothing);
+      expect(find.byKey(const Key('pickReadingsDateButton')), findsOneWidget);
+
+      // Open Material showDatePicker and pick day 15 (2026-11-15).
+      await tester.tap(find.byKey(const Key('pickReadingsDateButton')));
+      await tester.pumpAndSettle();
+      expect(find.byType(DatePickerDialog), findsOneWidget);
+
+      final loc = MaterialLocalizations.of(tester.element(find.byType(DatePickerDialog)));
+      await tester.tap(find.text(loc.formatDecimal(15)));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(loc.okButtonLabel));
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('2026-11-15'), findsOneWidget);
+      expect(find.text('قراءات يوم 15'), findsOneWidget);
+
+      // Header Today («اليوم») button is now visible.
+      final todayBtn = find.byKey(const Key('readingsHeaderTodayButton'));
+      expect(todayBtn, findsOneWidget);
+      expect(find.descendant(of: todayBtn, matching: find.text('اليوم')), findsOneWidget);
+
+      // Tap Today -> returns to 2026-11-08 and hides Today button again.
+      await tester.tap(todayBtn);
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('2026-11-08'), findsOneWidget);
+      expect(find.text('قراءات اليوم 8'), findsOneWidget);
+      expect(find.byKey(const Key('readingsHeaderTodayButton')), findsNothing);
+    });
+
+    testWidgets('Today button shows English label on off-today date (incl. Verse tab) and wraps without overflow at 320/400/1400 px x 2.0x scale',
+        (tester) async {
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      tester.view.devicePixelRatio = 1.0;
+      tester.platformDispatcher.textScaleFactorTestValue = 2.0;
+
+      final fixedNow = CairoTime.at(2026, 11, 8, 12 * 60).toUtc();
+      for (final width in [320.0, 400.0, 1400.0]) {
+        for (final locale in const [Locale('ar'), Locale('en')]) {
+          tester.view.physicalSize = Size(width, 900);
+          final store = ReadingsStore(
+            baseUrl: 'https://hosting.example',
+            katamerosApiBase: 'https://katameros.example/readings/gregorian',
+            client: MockClient((_) async => http.Response.bytes(
+                  utf8.encode(jsonEncode(readingsFor('2026-11-15', 'قراءات يوم 15', 'Readings Nov 15'))),
+                  200,
+                )),
+          );
+          await tester.pumpWidget(buildHarness(
+            store: store,
+            dateIso: '2026-11-15',
+            fixedNow: fixedNow,
+            locale: locale,
+            initialTab: 'verse',
+          ));
+          await tester.pumpAndSettle();
+
+          final todayBtn = find.byKey(const Key('readingsHeaderTodayButton'));
+          expect(todayBtn, findsOneWidget);
+          expect(
+            find.descendant(of: todayBtn, matching: find.text(locale.languageCode == 'ar' ? 'اليوم' : 'Today')),
+            findsOneWidget,
+          );
           expect(tester.takeException(), isNull, reason: 'overflow at width=$width lang=${locale.languageCode}');
           store.close();
         }
