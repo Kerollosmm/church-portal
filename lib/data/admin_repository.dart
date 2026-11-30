@@ -311,12 +311,24 @@ Future<void> batchWriteChunked(
 /// the guard against stalled writes.
 class AdminRepository implements AdminBackend {
   static const int maxBatchOps = 400;
-  static const _serverGet = GetOptions(source: Source.server);
 
   final FirebaseFirestore db;
   final FirebaseAuth auth;
 
   AdminRepository(this.db, this.auth);
+
+  /// Reads [ref] directly from Firestore's backend (`BatchGetDocuments` RPC).
+  ///
+  /// On Web (`@firebase/firestore`), `ref.get(GetOptions(source: Source.server))`
+  /// delegates to `getDocumentViaSnapshotListener`, which can resolve immediately
+  /// from an active `snapshots()` watch target with `fromCache == false` and the
+  /// pre-commit snapshot before a transaction's commit arrives on the watch
+  /// stream. A read-only `runTransaction` bypasses `QueryListener` cache and
+  /// always reads committed server state.
+  Future<DocumentSnapshot<Map<String, dynamic>>> _getServerDoc(
+    DocumentReference<Map<String, dynamic>> ref,
+  ) =>
+      db.runTransaction((tx) => tx.get(ref));
 
   @override
   late final MediaRepository media = createMediaRepository(db, () => actor);
@@ -457,10 +469,11 @@ class AdminRepository implements AdminBackend {
     });
     // Read back the server-stamped updatedAt so subsequent splitSavePayload
     // chunks validate against the new stamp, verifying the document was not
-    // modified by another writer between commit and readback. Force server
-    // source so active watch listeners' pre-commit local cache cannot cause
-    // a false StaleDocumentException.
-    final snap = await db.doc(path).get(_serverGet);
+    // modified by another writer between commit and readback. Read via a
+    // read-only transaction (`_getServerDoc`) because `get(Source.server)` on
+    // Web can return the pre-commit snapshot from an active `snapshots()`
+    // watch target before the watch stream receives the transaction's commit.
+    final snap = await _getServerDoc(db.doc(path));
     if (!snap.exists) throw StaleDocumentException(path);
     final actual = normalizeDoc(snap.data());
     final actualUpdatedAt = actual['updatedAt'] is DateTime ? actual['updatedAt'] as DateTime : null;
@@ -527,7 +540,7 @@ class AdminRepository implements AdminBackend {
     } else {
       await revRef.set(_revisionToFirestore(revision));
     }
-    final snap = await revRef.get(_serverGet);
+    final snap = await _getServerDoc(revRef);
     if (!snap.exists) return null;
     return AdminRevision.tryFromMap(normalizeDoc(snap.data()));
   }
@@ -607,13 +620,13 @@ class AdminRepository implements AdminBackend {
       });
     }
 
-    final finalDocSnap = await docRef.get(_serverGet);
+    final finalDocSnap = await _getServerDoc(docRef);
     final finalDoc = finalDocSnap.exists ? AdminDoc(finalDocSnap.id, normalizeDoc(finalDocSnap.data())) : null;
     final docMatchesFinal = finalDoc != null && _matchesExpectedDoc(finalDoc.data, expectedFinalDoc);
 
     AdminRevision? finalRev;
     if (docMatchesFinal && expectedSwappedRev != null) {
-      final finalRevSnap = await revRef.get(_serverGet);
+      final finalRevSnap = await _getServerDoc(revRef);
       if (finalRevSnap.exists) {
         final parsed = AdminRevision.tryFromMap(normalizeDoc(finalRevSnap.data()));
         if (parsed != null &&
