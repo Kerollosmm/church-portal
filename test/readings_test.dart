@@ -137,6 +137,162 @@ void main() {
       expect(roundtrip.sections[0].readings.length, original.sections[0].readings.length);
       expect(roundtrip.sections[0].readings[0].refEn, original.sections[0].readings[0].refEn);
     });
+
+    test('formatKatamerosApiDate converts YYYY-MM-DD to dd-MM-yyyy', () {
+      expect(formatKatamerosApiDate('2026-11-30'), '30-11-2026');
+      expect(formatKatamerosApiDate('2026-01-05'), '05-01-2026');
+    });
+
+    test('DayReadings.fromKatamerosApi normalizes sections, kinds, refs, HTML fallback, and CopticDate', () {
+      final raw = <String, dynamic>{
+        'title': 'الأحد الرابع من هاتور',
+        'copticDate': '',
+        'sections': [
+          {
+            'id': 1,
+            'title': 'العشية',
+            'subSections': [
+              {
+                'id': 1,
+                'title': 'المزمور والإنجيل',
+                'readings': [
+                  {
+                    'title': 'مزمور',
+                    'introduction': 'مزمور لداود',
+                    'conclusion': 'هللويا',
+                    'passages': [
+                      {
+                        'bookId': 19,
+                        'bookTranslation': 'مزامير',
+                        'ref': '23:1-3',
+                        'verses': [
+                          {'text': 'الرَّبُّ رَاعِيَّ فَلَا يُعْوِزُنِي شَيْءٌ.'},
+                        ],
+                      },
+                    ],
+                  },
+                  {
+                    'title': 'إنجيل',
+                    'passages': [
+                      {
+                        'bookId': 43,
+                        'bookTranslation': 'يوحنا',
+                        'ref': '10:11',
+                        'verses': [
+                          {'text': 'أَنَا هُوَ الرَّاعِي الصَّالِحُ.'},
+                        ],
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+          {
+            'id': 2,
+            'title': 'باكر',
+            'subSections': [],
+          },
+          {
+            'id': 3,
+            'title': 'القداس',
+            'subSections': [
+              {
+                'id': 3,
+                'title': 'البولس',
+                'readings': [
+                  {
+                    'passages': [
+                      {'bookId': 45, 'bookTranslation': 'رومية', 'ref': '8:1', 'verses': []},
+                    ],
+                  },
+                ],
+              },
+              {
+                'id': 4,
+                'title': 'الكاثوليكون',
+                'readings': [
+                  {
+                    'passages': [
+                      {'bookId': 62, 'bookTranslation': '١ يوحنا', 'ref': '1:5', 'verses': []},
+                    ],
+                  },
+                ],
+              },
+              {
+                'id': 5,
+                'title': 'الإبركسيس',
+                'readings': [
+                  {
+                    'passages': [
+                      {'bookId': 44, 'bookTranslation': 'أعمال', 'ref': '2:1', 'verses': []},
+                    ],
+                  },
+                ],
+              },
+              {
+                'id': 10,
+                'title': 'السنكسار',
+                'readings': [
+                  {
+                    'title': 'استشهاد القديس',
+                    'html': '<p>في مثل هذا <b>اليوم</b> استشهد القديس.</p>',
+                    'passages': [],
+                  },
+                ],
+              },
+            ],
+          },
+          {
+            'id': 99,
+            'title': 'قسم خاص',
+            'subSections': [
+              {
+                'id': 99,
+                'title': 'قراءة أخرى',
+                'readings': [
+                  {
+                    'title': 'نبوة',
+                    'passages': [
+                      {'bookId': 23, 'bookTranslation': 'إشعياء', 'ref': '40:1', 'verses': []},
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      };
+
+      final parsed = DayReadings.fromKatamerosApi(raw, '2026-11-30');
+      expect(parsed.date, '2026-11-30');
+      expect(parsed.coptic, '21/3/1743');
+      expect(parsed.titleAr, 'الأحد الرابع من هاتور');
+      expect(parsed.source, 'api.katameros.app');
+      expect(parsed.bibleAr, 'Van Dyck');
+      expect(parsed.bibleEn, 'refs-only');
+      expect(bibleBooksEn.length, 66);
+
+      expect(parsed.sections.map((s) => s.key).toList(), ['vespers', 'matins', 'liturgy', 'other']);
+      expect(parsed.sections[0].titleEn, 'Vespers');
+      expect(parsed.sections[0].readings[0].kind, 'psalm');
+      expect(parsed.sections[0].readings[0].refEn, 'Psalms 23:1-3');
+      expect(parsed.sections[0].readings[1].kind, 'gospel');
+      expect(parsed.sections[0].readings[1].refEn, 'John 10:11');
+
+      expect(parsed.sections[2].readings[0].kind, 'pauline');
+      expect(parsed.sections[2].readings[0].refEn, 'Romans 8:1');
+      expect(parsed.sections[2].readings[1].kind, 'catholic');
+      expect(parsed.sections[2].readings[1].refEn, '1 John 1:5');
+      expect(parsed.sections[2].readings[2].kind, 'acts');
+      expect(parsed.sections[2].readings[2].refEn, 'Acts 2:1');
+      expect(parsed.sections[2].readings[3].kind, 'synaxarium');
+      expect(parsed.sections[2].readings[3].titleAr, 'استشهاد القديس');
+      expect(parsed.sections[2].readings[3].textAr, 'في مثل هذا اليوم استشهد القديس.');
+
+      expect(parsed.sections[3].readings[0].kind, 'other');
+      expect(parsed.sections[3].readings[0].refEn, 'Isaiah 40:1');
+    });
   });
 
   group('ReadingsStore', () {
@@ -204,7 +360,7 @@ void main() {
       });
     });
 
-    test('prefetchUpcomingDays fetches 7 Cairo days and prunes older than yesterday at 18:30 & 23:30 EEST',
+    test('prefetchUpcomingDays fetches 11 Cairo days (yesterday..+9) and prunes older than yesterday at 18:30 & 23:30 EEST',
         () async {
       CairoTime.ensureInitialized();
       // 2026-07-15 23:30 EEST (UTC+3) = 2026-07-15 20:30Z -> still 2026-07-15 in Cairo (#135),
@@ -228,7 +384,6 @@ void main() {
 
       await store.prefetchUpcomingDays(
         todayCairo: DateTime.utc(2026, 7, 15, 20, 30),
-        days: 7,
       );
 
       expect(requestedDates, [
@@ -238,6 +393,9 @@ void main() {
         '2026-07-19',
         '2026-07-20',
         '2026-07-21',
+        '2026-07-22',
+        '2026-07-23',
+        '2026-07-24',
       ]);
       expect(await store.listCachedDates(), [
         '2026-07-14',
@@ -248,6 +406,9 @@ void main() {
         '2026-07-19',
         '2026-07-20',
         '2026-07-21',
+        '2026-07-22',
+        '2026-07-23',
+        '2026-07-24',
       ]);
 
       // Also verify post-18:00 UTC-vs-Cairo midnight rollover: 2026-07-15 21:15Z == 2026-07-16 00:15 EEST.
@@ -256,7 +417,7 @@ void main() {
         now: DateTime.utc(2026, 7, 15, 21, 15),
         store: store,
       );
-      expect(requestedDates, ['2026-07-22']);
+      expect(requestedDates, ['2026-07-25']);
       expect(await store.listCachedDates(), isNot(contains('2026-07-14')));
     });
   });

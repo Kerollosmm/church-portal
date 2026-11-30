@@ -19,7 +19,8 @@
 ## كيف تعمل تقنيًا
 
 - نصوص الواجهة العامة في `lib/core/l10n.dart` بصيغة `'key': ['عربي', 'English']`، وتُستخدم بـ `context.tr('key')`؛ أما نصوص
-  لوحة التحكم المؤجَّلة فتعيش في `lib/ui/admin/admin_strings.dart` (وتُحفظ تسميات الحقول في `lib/ui/admin/admin_schema.dart`)، ونصوص التحديث في `lib/ui/widgets/update_banner_io.dart`. والمحتوى يُعرض بـ `context.pick(ar, en)`.
+  لوحة التحكم المؤجَّلة فتعيش في `lib/ui/admin/admin_strings.dart` (وتُحفظ تسميات الحقول في `lib/ui/admin/admin_schema.dart`)، ونصوص القراءات المؤجَّلة في `readingsPageStrings` (`lib/ui/pages/readings_page.dart`)، ونصوص التحديث في `lib/ui/widgets/update_banner_io.dart`. والمحتوى يُعرض بـ `context.pick(ar, en)`.
+- إدخال التواريخ في منتقي التاريخ العربي (`showDatePicker`) يمر عبر `ArabicFlexibleDateLocalizationsDelegate` (`lib/core/date_localizations.dart`) و`parseArabicFlexibleDate` (`lib/domain/date_input.dart`) ليقبل الأرقام اللاتينية `0-9` والعربية `٠-٩` والفارسية `۰-۹` بصيغ `d/M/yyyy` و`d-M-yyyy` و`yyyy/M/d` و`yyyy-M-d` مع إزالة علامات الاتجاه المخفية، بينما يحتفظ الإنجليزي بصيغة `M/d/y`.
 - الترتيب عند البدء: `?lang=` في الرابط ← اللغة المحفوظة ← العربية. الحفظ في `localStorage` بالمفتاح
   `church_portal_lang` (`lib/core/locale_storage*.dart`).
 - مزامنة الرابط في الاتجاهين `resolveLangSync` في `lib/router.dart` (الضغط على الزر يغيّر الرابط، والرابط الصريح يغيّر

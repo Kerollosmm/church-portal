@@ -21,7 +21,9 @@ import 'package:material_ui/material_ui.dart';
 /// `get`, `set(..., SetOptions(mergeFields: ...))`, and `FieldValue.serverTimestamp()`.
 class _InMemoryFirestore implements FirebaseFirestore {
   final Map<String, Map<String, dynamic>> store = {};
+  final Map<String, Map<String, dynamic>?> staleCache = {};
   final List<String> docGetPaths = [];
+  final List<({String path, Source? source})> docGets = [];
   int _tick = 0;
   int txAttempts = 0;
   void Function(int txAttempt)? onBeforeTx;
@@ -109,7 +111,9 @@ class _MemDocRef implements DocumentReference<Map<String, dynamic>> {
   @override
   Future<DocumentSnapshot<Map<String, dynamic>>> get([GetOptions? options]) async {
     db.docGetPaths.add(path);
-    final data = db.store[path];
+    db.docGets.add((path: path, source: options?.source));
+    final useStale = options?.source != Source.server && db.staleCache.containsKey(path);
+    final data = useStale ? db.staleCache[path] : db.store[path];
     return _MemSnapshot(id, data == null ? null : Map<String, dynamic>.from(data));
   }
 
@@ -660,6 +664,151 @@ void main() {
         'home': {'titleAr': 'جديد'},
       });
       expect(db.store['settings/features']!['heroTitleAr'], 'تعديل متزامن');
+    });
+
+    test('saveFresh & saveDocFresh force Source.server on post-commit readback when local cache is stale',
+        () async {
+      final db = _InMemoryFirestore();
+      final t0 = DateTime.utc(2026, 11, 1, 8, 0);
+      db.store['pages/p1'] = {
+        'slug': 'about',
+        'titleAr': 'قديم',
+        'updatedAt': Timestamp.fromDate(t0),
+        'updatedBy': 'seed@church.org',
+      };
+      db.store['settings/features'] = {
+        'theme': 'goldenHour',
+        'updatedAt': Timestamp.fromDate(t0),
+        'updatedBy': 'seed@church.org',
+      };
+      // Pre-populate stale watch cache with pre-commit snapshots.
+      db.staleCache['pages/p1'] = Map<String, dynamic>.from(db.store['pages/p1']!);
+      db.staleCache['settings/features'] = Map<String, dynamic>.from(db.store['settings/features']!);
+      final repo = AdminRepository(db, _FakeAuth());
+
+      final t1 = await repo.saveFresh('pages', 'p1', {'titleAr': 'جديد'}, expectedUpdatedAt: t0);
+      expect(t1, isNotNull);
+      expect(t1!.isAfter(t0), isTrue);
+      expect(db.docGets.last, (path: 'pages/p1', source: Source.server));
+
+      final t2 = await repo.saveDocFresh('settings/features', {'theme': 'navy'}, expectedUpdatedAt: t0);
+      expect(t2, isNotNull);
+      expect(t2!.isAfter(t0), isTrue);
+      expect(db.docGets.last, (path: 'settings/features', source: Source.server));
+    });
+
+    test('saveRevision forces Source.server on post-commit readback (transactional and direct set)', () async {
+      final db = _InMemoryFirestore();
+      final t0 = DateTime.utc(2026, 11, 1, 8, 0);
+      final s0 = DateTime.utc(2026, 11, 1, 8, 1);
+      db.store['pages/p1'] = {
+        'slug': 'about',
+        'titleAr': 'جديد',
+        'updatedAt': Timestamp.fromDate(t0),
+        'updatedBy': 'admin1@church.org',
+      };
+      db.store['admin_revisions/pages__p1'] = {
+        'collection': 'pages',
+        'docId': 'p1',
+        'docPath': 'pages/p1',
+        'previous': const {'titleAr': 'قديم'},
+        'savedAt': Timestamp.fromDate(s0),
+        'savedBy': 'admin1@church.org',
+      };
+      // Stale local cache still has the old revision (or null savedAt from latency compensation).
+      db.staleCache['admin_revisions/pages__p1'] = {
+        'collection': 'pages',
+        'docId': 'p1',
+        'docPath': 'pages/p1',
+        'previous': const {'titleAr': 'أقدم'},
+        'savedAt': null,
+        'savedBy': 'admin1@church.org',
+      };
+      final repo = AdminRepository(db, _FakeAuth());
+
+      final rev1 = AdminRevision(
+        collection: 'pages',
+        docId: 'p1',
+        docPath: 'pages/p1',
+        previous: const {'titleAr': 'بعد التعديل'},
+        savedBy: 'admin1@church.org',
+      );
+      final savedTx = await repo.saveRevision(rev1, expectedDocUpdatedAt: t0);
+      expect(savedTx, isNotNull);
+      expect(savedTx!.savedAt, isNotNull);
+      expect(savedTx.previous, const {'titleAr': 'بعد التعديل'});
+      expect(db.docGets.last, (path: 'admin_revisions/pages__p1', source: Source.server));
+
+      final rev2 = AdminRevision(
+        collection: 'pages',
+        docId: 'p1',
+        docPath: 'pages/p1',
+        previous: const {'titleAr': 'تعديل مباشر'},
+        savedBy: 'admin1@church.org',
+      );
+      final savedDirect = await repo.saveRevision(rev2);
+      expect(savedDirect, isNotNull);
+      expect(savedDirect!.savedAt, isNotNull);
+      expect(savedDirect.previous, const {'titleAr': 'تعديل مباشر'});
+      expect(db.docGets.last, (path: 'admin_revisions/pages__p1', source: Source.server));
+    });
+
+    test('revertWithRevision forces Source.server on doc and revision post-commit readbacks', () async {
+      final db = _InMemoryFirestore();
+      final t0 = DateTime.utc(2026, 11, 1, 8, 0);
+      final s0 = DateTime.utc(2026, 11, 1, 8, 5);
+      db.store['pages/p1'] = {
+        'titleAr': 'جديد',
+        'updatedAt': Timestamp.fromDate(t0),
+        'updatedBy': 'admin1@church.org',
+      };
+      final rev = AdminRevision(
+        collection: 'pages',
+        docId: 'p1',
+        docPath: 'pages/p1',
+        previous: const {'titleAr': 'قديم'},
+        savedAt: s0,
+        savedBy: 'admin1@church.org',
+      );
+      db.store['admin_revisions/pages__p1'] = {
+        'collection': 'pages',
+        'docId': 'p1',
+        'docPath': 'pages/p1',
+        'previous': rev.previous,
+        'savedAt': Timestamp.fromDate(s0),
+        'savedBy': 'admin1@church.org',
+      };
+      // Stale local cache holds pre-revert doc & pre-swap revision.
+      db.staleCache['pages/p1'] = Map<String, dynamic>.from(db.store['pages/p1']!);
+      db.staleCache['admin_revisions/pages__p1'] = Map<String, dynamic>.from(db.store['admin_revisions/pages__p1']!);
+      final repo = AdminRepository(db, _FakeAuth());
+
+      final result = await repo.revertWithRevision(
+        revision: rev,
+        docWriteChunks: [
+          {'titleAr': 'قديم'},
+        ],
+        currentDocData: Map<String, dynamic>.from(db.store['pages/p1']!),
+        expectedDocUpdatedAt: t0,
+        expectedRevSavedAt: s0,
+        buildSwappedRevision: (pre, r) => buildRevisionPayload(
+          'pages',
+          'p1',
+          pre,
+          applyRevisionPatch(pre, r),
+          savedBy: repo.actor,
+        ),
+      );
+
+      expect(result.docData['titleAr'], 'قديم');
+      expect(result.updatedAt, isNotNull);
+      expect(result.updatedAt!.isAfter(t0), isTrue);
+      expect(result.swappedRevision, isNotNull);
+      expect(result.swappedRevision!.previous, const {'titleAr': 'جديد'});
+      expect(db.docGets, containsAllInOrder([
+        (path: 'pages/p1', source: Source.server),
+        (path: 'admin_revisions/pages__p1', source: Source.server),
+      ]));
     });
   });
 

@@ -5,6 +5,8 @@ Status as of 6 Nov 2026 (ADR-056 Phase 2 plan; ADR-055 / PR #49; ADR-054 / PR #4
 
 ## Top open items (owner's list, 4 Nov 2026 — details in the sections below)
 
+- **Live QA Item 8 — External image URLs cleanup (owner `/admin` action, no code change):** Live Firestore documents for `milestones/pope-visit`, `saints/maximus-domadius`, and `saints/moses-black` still reference external `st-takla.org` / `media.elwatannews.com` URLs that fail (`ERR_FAILED`) in browsers. Replace those image URLs in `/admin` (never run `seed_firestore.js --force`) with the existing local Hosting copies (`web/media/milestones/pope-visit-9703.webp`, `9712.webp`, `9744.webp`, `9780.webp`, `gallery5.webp`, `web/art/saints-maximus-domadius.webp`, `web/art/saint-moses-black.webp`) or upload inline images via `/admin`.
+
 - **#143 owner gate (ADR-094):** owner backfill finished on 29 Nov 2026 (94 docs backfilled, second `--dry-run`: `0 docs need backfill`); `fix/143-public-query-switch` is the query switch awaiting merge, then tag APK `1.0.7+8`, then PR 1b (`fix/143-tighten-firestore-rules`). Until PR 1b, hidden / soft-deleted docs stay readable through the REST API.
 - **#146 Recently Deleted 30-day trash & Worker purge (ADR-095):** implemented on branch `feat/146-recently-deleted-trash`. After merge to `main`, redeploy the Cloudflare Worker (`npx wrangler deploy`) so daily Cron 4 (`0 16 * * *`) runs `purgeExpiredTrash`. Note Firestore composite/single-field behavior for structured query `deletedAt <= cutoff` (`LESS_THAN_OR_EQUAL`) on the 13 collections and `watchDeleted` (`deletedAt > Timestamp(0)`, `orderBy('deletedAt', descending: true)`) on `contact_messages` (single-field auto-indexes cover single-field range queries).
 

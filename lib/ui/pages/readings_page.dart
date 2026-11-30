@@ -19,6 +19,22 @@ import '../../domain/share.dart';
 import '../../state/providers.dart';
 import '../widgets/cards.dart' show ActionChipButton, whatsappGreen;
 
+/// Deferred-chunk strings for [ReadingsPage] (keeps `main.dart.js` unchanged).
+const Map<String, List<String>> readingsPageStrings = {
+  'readingsNotAvailable': [
+    'قراءات هذا اليوم غير متوفرة حاليًا — تتوفر القراءات للأيام القريبة من اليوم فقط.',
+    'Readings for this date are not available right now — readings are published for dates near today.',
+  ],
+  'readingsNetworkError': [
+    'تعذّر تحميل قراءات هذا اليوم — اتصل بالإنترنت وحاول مجددًا',
+    'Could not load readings for this day. Connect to the internet and try again.',
+  ],
+  'readingsGoToToday': ['العودة إلى اليوم', 'Go to today'],
+  'readingsRetry': ['إعادة المحاولة', 'Retry'],
+};
+
+enum _ReadingsErrorKind { notAvailable, networkError }
+
 sealed class _KatamerosItem {
   final Key key;
   const _KatamerosItem(this.key);
@@ -54,11 +70,13 @@ class _AttributionItem extends _KatamerosItem {
 class ReadingsPage extends ConsumerStatefulWidget {
   final String dateIso;
   final String? initialTab;
+  final ReadingsStore? store;
 
   const ReadingsPage({
     super.key,
     required this.dateIso,
     this.initialTab,
+    this.store,
   });
 
   @override
@@ -71,14 +89,17 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
   int _selectedTab = 0; // 0 = katameros, 1 = verse
   bool _isLoading = true;
   DayReadings? _readings;
-  String? _errorMessage;
-  final ReadingsStore _store = ReadingsStore();
+  _ReadingsErrorKind? _errorKind;
+  late ReadingsStore _store;
+  late bool _ownsStore;
   final ScrollController _scrollController = ScrollController();
   double _scrollAccumulator = 0.0;
 
   @override
   void initState() {
     super.initState();
+    _ownsStore = widget.store == null;
+    _store = widget.store ?? ReadingsStore();
     final parsed = _tryParseIsoDate(widget.dateIso);
     _dateValid = parsed != null;
     _currentDate = parsed ?? _todayCairoDate();
@@ -93,7 +114,14 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
   @override
   void didUpdateWidget(ReadingsPage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.dateIso != widget.dateIso) {
+    var storeChanged = false;
+    if (!identical(oldWidget.store, widget.store)) {
+      if (_ownsStore) _store.close();
+      _ownsStore = widget.store == null;
+      _store = widget.store ?? ReadingsStore();
+      storeChanged = true;
+    }
+    if (oldWidget.dateIso != widget.dateIso || storeChanged) {
       final parsed = _tryParseIsoDate(widget.dateIso);
       _dateValid = parsed != null;
       _currentDate = parsed ?? _todayCairoDate();
@@ -113,6 +141,9 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
 
   @override
   void dispose() {
+    if (_ownsStore) {
+      _store.close();
+    }
     _scrollController.dispose();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       try {
@@ -182,17 +213,20 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     return dt;
   }
 
-  static DateTime _todayCairoDate() {
-    final now = CairoTime.now();
+  DateTime _todayCairoDate() {
+    final instant = ref.read(nowProvider).value;
+    final now = instant == null ? CairoTime.now() : CairoTime.fromInstant(instant);
     return DateTime.utc(now.year, now.month, now.day);
   }
 
-  String get _currentIso {
-    final y = _currentDate.year.toString().padLeft(4, '0');
-    final m = _currentDate.month.toString().padLeft(2, '0');
-    final d = _currentDate.day.toString().padLeft(2, '0');
+  static String _formatIso(DateTime date) {
+    final y = date.year.toString().padLeft(4, '0');
+    final m = date.month.toString().padLeft(2, '0');
+    final d = date.day.toString().padLeft(2, '0');
     return '$y-$m-$d';
   }
+
+  String get _currentIso => _formatIso(_currentDate);
 
   /// Bumped per request: a slower answer for a date the user already left is dropped, so the page
   /// never shows one day's header with another day's readings.
@@ -202,30 +236,55 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     final generation = ++_loadGeneration;
     setState(() {
       _isLoading = true;
-      _errorMessage = null;
+      _errorKind = null;
     });
 
     try {
-      final data = await _store.getReadings(_currentIso, forceFetch: forceFetch);
+      final result = await _store.fetchReadings(_currentIso, forceFetch: forceFetch);
       if (!mounted || generation != _loadGeneration) return;
-      setState(() {
-        _readings = data;
-        _isLoading = false;
-        if (data == null) {
-          _errorMessage = context.isAr
-              ? 'تعذّر تحميل قراءات هذا اليوم — اتصل بالإنترنت وحاول مجددًا'
-              : 'Could not load readings for this day. Connect to the internet and try again.';
-        }
-      });
-    } catch (e) {
+      switch (result) {
+        case ReadingsLoaded(:final readings):
+          setState(() {
+            _readings = readings;
+            _errorKind = null;
+            _isLoading = false;
+          });
+        case ReadingsNotAvailable():
+          setState(() {
+            _readings = null;
+            _errorKind = _ReadingsErrorKind.notAvailable;
+            _isLoading = false;
+          });
+        case ReadingsNetworkError():
+          setState(() {
+            _readings = null;
+            _errorKind = _ReadingsErrorKind.networkError;
+            _isLoading = false;
+          });
+      }
+    } catch (_) {
       if (!mounted || generation != _loadGeneration) return;
       setState(() {
         _readings = null;
+        _errorKind = _ReadingsErrorKind.networkError;
         _isLoading = false;
-        _errorMessage = context.isAr
-            ? 'تعذّر تحميل قراءات هذا اليوم — اتصل بالإنترنت وحاول مجددًا'
-            : 'Could not load readings for this day. Connect to the internet and try again.';
       });
+    }
+  }
+
+  void _goToToday() {
+    _resetScroll();
+    final today = _todayCairoDate();
+    final targetIso = _formatIso(today);
+    final router = GoRouter.maybeOf(context);
+    if (router != null) {
+      _syncRoute(iso: targetIso);
+    } else {
+      setState(() {
+        _currentDate = today;
+        _dateValid = true;
+      });
+      _loadReadings();
     }
   }
 
@@ -315,6 +374,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
 
   @override
   Widget build(BuildContext context) {
+    registerStrings(readingsPageStrings);
     setDocumentRouteMeta(path: '/readings/$_currentIso', indexable: _dateValid);
     final pal = context.pal;
     final isAr = context.isAr;
@@ -334,13 +394,20 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
 
     final osScale = MediaQuery.textScalerOf(context).scale(16) / 16;
     final effectiveBodyScale = (osScale * textScale).clamp(0.85, 2.5);
+    final todayIso = ref.watch(
+      nowProvider.select((asyncNow) {
+        final instant = asyncNow.value;
+        final now = instant == null ? CairoTime.now() : CairoTime.fromInstant(instant);
+        return _formatIso(DateTime.utc(now.year, now.month, now.day));
+      }),
+    );
 
     return Material(
       color: Colors.transparent,
       child: SafeArea(
         bottom: false,
         child: _selectedTab == 0
-            ? _buildKatamerosTab(pal, isAr, textScale, coptic, effectiveBodyScale)
+            ? _buildKatamerosTab(pal, isAr, textScale, coptic, effectiveBodyScale, todayIso)
             : _buildVerseTab(verse, pal, isAr, textScale, coptic, effectiveBodyScale),
       ),
     );
@@ -566,6 +633,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     double textScale,
     String coptic,
     double effectiveBodyScale,
+    String todayIso,
   ) {
     final sliverHeader = SliverToBoxAdapter(
       child: _buildHeader(context, pal, isAr, textScale, coptic),
@@ -587,7 +655,9 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
       );
     }
 
-    if (_errorMessage != null || _readings == null) {
+    if (_errorKind != null || _readings == null) {
+      final isNotAvailable = _errorKind == _ReadingsErrorKind.notAvailable;
+      final showGoToday = isNotAvailable && _currentIso != todayIso;
       return CustomScrollView(
         controller: _scrollController,
         scrollCacheExtent: ScrollCacheExtent.pixels(500),
@@ -601,26 +671,46 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(Icons.wifi_off_rounded, size: 48, color: pal.muted),
+                    Icon(
+                      isNotAvailable ? Icons.event_busy_rounded : Icons.wifi_off_rounded,
+                      size: 48,
+                      color: pal.muted,
+                    ),
                     const SizedBox(height: 12),
                     Text(
-                      _errorMessage ?? '',
+                      context.tr(isNotAvailable ? 'readingsNotAvailable' : 'readingsNetworkError'),
                       textAlign: TextAlign.center,
                       style: TextStyle(fontSize: 14, color: pal.ink, height: 1.5),
                     ),
                     const SizedBox(height: 16),
-                    ElevatedButton(
-                      onPressed: () => _loadReadings(forceFetch: true),
-                      child: Wrap(
-                        alignment: WrapAlignment.center,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        spacing: 8,
-                        children: [
-                          const Icon(Icons.refresh_rounded),
-                          Text(isAr ? 'إعادة المحاولة' : 'Retry'),
-                        ],
+                    if (showGoToday)
+                      ElevatedButton(
+                        key: const Key('readingsGoToTodayButton'),
+                        onPressed: _goToToday,
+                        child: Wrap(
+                          alignment: WrapAlignment.center,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          spacing: 8,
+                          children: [
+                            const Icon(Icons.today_rounded),
+                            Text(context.tr('readingsGoToToday')),
+                          ],
+                        ),
+                      )
+                    else
+                      ElevatedButton(
+                        key: const Key('readingsRetryButton'),
+                        onPressed: () => _loadReadings(forceFetch: true),
+                        child: Wrap(
+                          alignment: WrapAlignment.center,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          spacing: 8,
+                          children: [
+                            const Icon(Icons.refresh_rounded),
+                            Text(context.tr('readingsRetry')),
+                          ],
+                        ),
                       ),
-                    ),
                   ],
                 ),
               ),

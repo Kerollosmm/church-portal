@@ -8,11 +8,14 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:church_portal/core/install_env.dart';
 import 'package:church_portal/core/theme.dart';
+import 'package:church_portal/data/readings_store.dart';
 import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/state/providers.dart';
 import 'package:church_portal/ui/pages/readings_page.dart';
 import 'package:church_portal/ui/widgets/app_shell.dart';
 import 'package:church_portal/ui/widgets/golden.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 
 class FakeInstallEnv implements InstallEnv {
   @override
@@ -542,5 +545,224 @@ void main() {
         expect(MediaQuery.textScalerOf(verseBody), const TextScaler.linear(2.5));
       });
     }
+  });
+
+  group('Katameros fallback and 404 vs network error UI (Bug #5)', () {
+    Widget buildWithStore({
+      required ReadingsStore store,
+      String dateIso = '2026-12-25',
+      Locale locale = const Locale('ar'),
+      DateTime? fixedNow,
+    }) {
+      return ProviderScope(
+        overrides: [
+          installEnvProvider.overrideWithValue(FakeInstallEnv()),
+          if (fixedNow != null) nowProvider.overrideWith((ref) => Stream.value(fixedNow)),
+        ],
+        child: MaterialApp(
+          locale: locale,
+          supportedLocales: const [Locale('ar'), Locale('en')],
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          theme: buildTheme(locale),
+          home: Scaffold(
+            body: ReadingsPage(
+              dateIso: dateIso,
+              store: store,
+            ),
+          ),
+        ),
+      );
+    }
+
+    testWidgets('out-of-window date falls back to live Katameros API on Hosting 404 and renders readings',
+        (tester) async {
+      final store = ReadingsStore(
+        baseUrl: 'https://hosting.example',
+        katamerosApiBase: 'https://katameros.example/readings/gregorian',
+        client: MockClient((req) async {
+          if (req.url.host == 'hosting.example') return http.Response('Not Found', 404);
+          return http.Response.bytes(
+            utf8.encode(jsonEncode({
+              'title': 'عيد الميلاد المجيد',
+              'copticDate': '29/4/1743',
+              'sections': [
+                {
+                  'id': 3,
+                  'title': 'القداس',
+                  'subSections': [
+                    {
+                      'id': 1,
+                      'title': 'المزمور والإنجيل',
+                      'readings': [
+                        {
+                          'passages': [
+                            {
+                              'bookId': 19,
+                              'bookTranslation': 'مزامير',
+                              'ref': '2:7',
+                              'verses': [
+                                {'text': 'قَالَ لِي أَنْتَ ابْنِي.'},
+                              ],
+                            },
+                          ],
+                        },
+                      ],
+                    },
+                  ],
+                },
+              ],
+            })),
+            200,
+          );
+        }),
+      );
+      addTearDown(store.close);
+
+      await tester.pumpWidget(buildWithStore(store: store, dateIso: '2027-01-07'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('عيد الميلاد المجيد'), findsOneWidget);
+      expect(find.textContaining('قَالَ لِي أَنْتَ ابْنِي.'), findsOneWidget);
+      expect(find.byIcon(Icons.wifi_off_rounded), findsNothing);
+      expect(find.byIcon(Icons.event_busy_rounded), findsNothing);
+    });
+
+    testWidgets('both Hosting and Katameros 404 on out-of-window date shows event_busy and Go to today button',
+        (tester) async {
+      final todayIso = '2026-11-08';
+      final fixedNow = CairoTime.at(2026, 11, 8, 12 * 60).toUtc();
+      final store = ReadingsStore(
+        baseUrl: 'https://hosting.example',
+        katamerosApiBase: 'https://katameros.example/readings/gregorian',
+        client: MockClient((req) async {
+          if (req.url.path.contains(todayIso)) {
+            return http.Response.bytes(utf8.encode(jsonEncode(sampleFixture)), 200);
+          }
+          return http.Response('Not Found', 404);
+        }),
+      );
+      addTearDown(store.close);
+
+      await tester.pumpWidget(buildWithStore(
+        store: store,
+        dateIso: '2026-12-25',
+        locale: const Locale('ar'),
+        fixedNow: fixedNow,
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.byIcon(Icons.event_busy_rounded), findsOneWidget);
+      expect(
+        find.text('قراءات هذا اليوم غير متوفرة حاليًا — تتوفر القراءات للأيام القريبة من اليوم فقط.'),
+        findsOneWidget,
+      );
+      final goTodayBtn = find.byKey(const Key('readingsGoToTodayButton'));
+      expect(goTodayBtn, findsOneWidget);
+      expect(find.byKey(const Key('readingsRetryButton')), findsNothing);
+
+      await tester.tap(goTodayBtn);
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('2026-11-08'), findsOneWidget);
+      expect(find.byKey(const Key('commemoration_item')), findsOneWidget);
+    });
+
+    testWidgets('both 404 when already on today shows Retry button instead of Go to today', (tester) async {
+      final fixedNow = CairoTime.at(2026, 11, 8, 12 * 60).toUtc();
+      SharedPreferences.setMockInitialValues({});
+      final store = ReadingsStore(
+        baseUrl: 'https://hosting.example',
+        katamerosApiBase: 'https://katameros.example/readings/gregorian',
+        client: MockClient((_) async => http.Response('Not Found', 404)),
+      );
+      addTearDown(store.close);
+
+      await tester.pumpWidget(buildWithStore(
+        store: store,
+        dateIso: '2026-11-08',
+        locale: const Locale('en'),
+        fixedNow: fixedNow,
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.byIcon(Icons.event_busy_rounded), findsOneWidget);
+      expect(find.byKey(const Key('readingsGoToTodayButton')), findsNothing);
+      expect(find.byKey(const Key('readingsRetryButton')), findsOneWidget);
+    });
+
+    testWidgets('network error shows wifi_off + Retry, and toggling AR <-> EN updates error copy immediately',
+        (tester) async {
+      var fail = true;
+      final store = ReadingsStore(
+        baseUrl: 'https://hosting.example',
+        katamerosApiBase: 'https://katameros.example/readings/gregorian',
+        client: MockClient((_) async {
+          if (fail) return http.Response('Error', 500);
+          return http.Response.bytes(utf8.encode(jsonEncode(sampleFixture)), 200);
+        }),
+      );
+      addTearDown(store.close);
+
+      // Start in Arabic
+      await tester.pumpWidget(buildWithStore(
+        store: store,
+        dateIso: '2026-12-25',
+        locale: const Locale('ar'),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.byIcon(Icons.wifi_off_rounded), findsOneWidget);
+      expect(
+        find.text('تعذّر تحميل قراءات هذا اليوم — اتصل بالإنترنت وحاول مجددًا'),
+        findsOneWidget,
+      );
+
+      // Toggle locale to English without re-fetching -> copy updates immediately
+      await tester.pumpWidget(buildWithStore(
+        store: store,
+        dateIso: '2026-12-25',
+        locale: const Locale('en'),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text('Could not load readings for this day. Connect to the internet and try again.'),
+        findsOneWidget,
+      );
+
+      // Tap Retry when recovered -> loads readings
+      fail = false;
+      await tester.tap(find.byKey(const Key('readingsRetryButton')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('commemoration_item')), findsOneWidget);
+    });
+
+    testWidgets('error states render cleanly at 320 / 400 / 1400 px with 2.0x text scale in RTL & LTR',
+        (tester) async {
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      tester.view.devicePixelRatio = 1.0;
+      tester.platformDispatcher.textScaleFactorTestValue = 2.0;
+
+      for (final width in [320.0, 400.0, 1400.0]) {
+        for (final locale in const [Locale('ar'), Locale('en')]) {
+          tester.view.physicalSize = Size(width, 800);
+          final store = ReadingsStore(
+            baseUrl: 'https://hosting.example',
+            katamerosApiBase: 'https://katameros.example/readings/gregorian',
+            client: MockClient((_) async => http.Response('Not Found', 404)),
+          );
+          await tester.pumpWidget(buildWithStore(
+            store: store,
+            dateIso: '2026-12-25',
+            locale: locale,
+            fixedNow: CairoTime.at(2026, 11, 8, 12 * 60).toUtc(),
+          ));
+          await tester.pumpAndSettle();
+          expect(tester.takeException(), isNull, reason: 'overflow at width=$width lang=${locale.languageCode}');
+          store.close();
+        }
+      }
+    });
   });
 }
