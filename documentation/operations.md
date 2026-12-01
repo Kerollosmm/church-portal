@@ -148,6 +148,7 @@ node backfill_visibility.js --dry-run   # يجب أن يطبع "0 docs need back
 
 ### ملف بيان التحديثات (`version.json`)
 - تُشغّل أداة `tool/make_apk_manifest.mjs` بعد بناء الحزم لحساب بصمات SHA-256 وأحجام الملفات بدقة واستخراج أرقام البناء ورسائل الإصدار باللغتين العربية والإنجليزية.
+- لتعديل `minSupportedBuild` في ملف `version.json` منشور دون إعادة بناء حزم APK أو تغيير التوقيع أو البصمات، تُستخدم أداة `tool/patch_manifest_min_build.mjs <in.json> <minSupportedBuild> [out.json]` (تتحقق من `1 <= minSupportedBuild <= build` وسلامة `certSha256` و`apks` وتترك `version` و`build` و`certSha256` و`apks` دون تغيير) قبل إعادة النشر عبر `tool/publish_hosting_file.js`.
 - يُنشر ملف البيان إلى Firebase Hosting على المسار `/app/android/version.json` (وتنقله كل عملية نشر للكود `deploy.yml` من الموقع الحي حتى لا يختفي) وتُضبط ترويسات التخزين المؤقت له في `firebase.json` بـ `no-cache, no-store, must-revalidate` لضمان معرفة الهواتف بوجود أي تحديث فوري دون كاش قديم.
 
 ### خط مزامنة قراءات القطمارس والسنكسار وتنظيف المحذوفات اليومي (Cloudflare Worker — ADR-063، ADR-095)
@@ -164,7 +165,7 @@ node backfill_visibility.js --dry-run   # يجب أن يطبع "0 docs need back
 - يدعم التحميل استئناف التنزيل عبر ترويسة `Range` في HTTP عند انقطاع الشبكة.
 - يتحقق التطبيق إلزامياً من مطابقة بصمة SHA-256 للحزمة المحملة مع البيان، ويتأكد من توقيع الحزمة بنفس شهادة التطبيق المثبت عبر `PackageManager`.
 - يطلب التطبيق إذن تثبيت الحزم غير المعروفة (`REQUEST_INSTALL_PACKAGES`) إن لم يكن ممنوحاً، ثم يفتح موجه التثبيت عبر `FileProvider` (`${applicationId}.updates`).
-- إن كان رقم البناء الحالي أقل من `minSupportedBuild`، لا يمكن إخفاء شريط التحديث، لكن التطبيق يبقى صالحًا للاستخدام (لا يُمنع المستخدم من التطبيق) — يُستخدم فقط لإصلاح أمني. تُضبط القيمة عند الإصدار بالمتغير `APK_MIN_SUPPORTED_BUILD` في إعدادات GitHub (الافتراضي 1).
+- إن كان رقم البناء الحالي أقل من `minSupportedBuild`، لا يمكن إخفاء شريط التحديث، لكن التطبيق يبقى صالحًا للاستخدام (لا يُمنع المستخدم من التطبيق) — يُستخدم فقط لإصلاح أمني. تُضبط القيمة عند الإصدار بالمتغير `APK_MIN_SUPPORTED_BUILD` في إعدادات GitHub (الافتراضي 1)، ويشترط `decideUpdate` تطابق `settings/features.installApkBuild == manifest.build` (> `currentBuild`) في `/admin → متقدم` حتى يتفعّل التحديث الإلزامي.
 
 ### أداء التطبيق، شاشة البداية والتنقل الموحد (ADR-062, ADR-064)
 - **شاشة بدء التشغيل الرسمية (Launch Splash):** تم ضبط لون خلفية بدء تشغيل التطبيق على لون الكريم `#FBF3E4` مع ختم الكنيسة لجميع إصدارات أندرويد (بما فيها Android 12+ عبر `windowSplashScreenBackground` في `values-v31` والوضع الليلي)، لمنع الوميض الأبيض أو الأسود عند الفتح البارد (`INV-SPLASH-01`).

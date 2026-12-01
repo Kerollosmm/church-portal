@@ -1,6 +1,6 @@
 # حالة التنفيذ (Phase 7 Status Tracker)
 
-> **Status:** Plan PR (`docs/phase7-plan`) open for owner review. **No code branches or implementations started yet.**
+> **Status:** Plan PR `#214` merged (`7910b10`). **Part A `PR 7.1` (`chore/p7-1-min-supported-build`) implemented & verified locally** — awaiting PR review/merge and Owner Checklist A before `PR 7.2` begins.
 
 ---
 
@@ -27,7 +27,7 @@
 
 | Packet | PR | Merge SHA | ADR | Notes |
 |---|---|---|---|---|
-| `PR 7.1` `minSupportedBuild=8` gate & helper | — | — | — | Must complete Owner Checklist A before `PR 7.2` merges |
+| `PR 7.1` `minSupportedBuild=8` gate & helper | `chore/p7-1-min-supported-build` (open) | — | — | Tests + `patch_manifest_min_build.mjs` ready; Owner Checklist A required before `PR 7.2` merges |
 | `PR 7.2` `#143` Firestore rules PR 1b | — | — | — | Must complete Owner Checklist B after deploy |
 | `PR 7.3` Web perf, `_col` watchdog & `#122` | — | — | — | Record `main.<hash>.dart.js` gzip bytes (`<= 1,399,000 B`) |
 | `PR 7.4` Empty service detail fallback & hint | — | — | — | No new Firestore fields |
