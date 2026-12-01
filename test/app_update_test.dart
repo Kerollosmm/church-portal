@@ -107,6 +107,48 @@ void main() {
       );
       expect(decision.asset!.url, contains('church-portal-arm32.apk'));
     });
+
+    group('minSupportedBuild = 8 launch gate', () {
+      final release107Manifest = UpdateManifest.fromJson({
+        ...sampleManifest.toJson(),
+        'version': '1.0.7',
+        'build': 8,
+        'minSupportedBuild': 8,
+      });
+
+      test('forces update when currentBuild == 7, installApkBuild == 8, and minSupportedBuild == 8', () {
+        final decision = decideUpdate(
+          currentBuild: 7,
+          installApkBuild: 8,
+          manifest: release107Manifest,
+          dismissedBuild: 8,
+        );
+        expect(decision.hasUpdate, isTrue);
+        expect(decision.isForced, isTrue);
+        expect(decision.targetBuild, 8);
+        expect(decision.targetVersion, '1.0.7');
+      });
+
+      test('returns UpdateDecision.none when currentBuild == 8 and minSupportedBuild == 8', () {
+        final decision = decideUpdate(
+          currentBuild: 8,
+          installApkBuild: 8,
+          manifest: release107Manifest,
+        );
+        expect(decision.hasUpdate, isFalse);
+        expect(decision, same(UpdateDecision.none));
+      });
+
+      test('returns UpdateDecision.none when installApkBuild < 8 even if minSupportedBuild == 8', () {
+        final decision = decideUpdate(
+          currentBuild: 7,
+          installApkBuild: 7,
+          manifest: release107Manifest,
+        );
+        expect(decision.hasUpdate, isFalse);
+        expect(decision, same(UpdateDecision.none));
+      });
+    });
   });
 
   test('shippedApkAbi keeps a 64-bit phone on the higher versionCode split', () {
