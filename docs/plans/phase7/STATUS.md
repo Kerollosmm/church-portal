@@ -1,0 +1,72 @@
+# حالة التنفيذ (Phase 7 Status Tracker)
+
+> **Status:** Plan PR (`docs/phase7-plan`) open for owner review. **No code branches or implementations started yet.**
+
+---
+
+## 1. المتطلبات المسبقة وإجراءات المالك والقرارات
+
+- [x] **Prereq:** Phase 6 closed on `main`; `origin/main` @ `4d2b350` (`1.0.7+8` prepared, PRs `#210`–`#213` merged)
+- [x] **Prereq (Keystore):** Release keystore already backed up off-box (`church-portal-release.jks`, per Phase 6 `STATUS.md`)
+- [x] **Q1 (`#108`):** Static per-route `.html` shells at deploy time on Firebase Hosting ($0, 0 B main, `**/*.html` `no-cache`, no Cloudflare Worker)
+- [x] **Q2 (Stale Issues & `#116`):** Close `#109` (after offline/CORS check), `#114`, `#119`, and 17 fixed `#158` items only after live verify + PR link; keep `#116` open (`needs-device-repro`), out of plan
+- [x] **Q3 (`PR 7.5` Mass Schedule):** `ScheduleTab.all` («الكل») default every day; `vespersAndPraiseForTab` filters by tab (deriving weekday from `date` for dated one-offs) and hides section when 0 vespers
+- [x] **Q4 (`PR 7B` `#112`):** Post-rollover «اقرأ القراءات» on «تذكار اليوم» opens next liturgical day with «قراءات الغد» header label; `/readings` stays civil today
+- [x] **Q5 (`PR 7D-1` `#111`):** Zero-rules 11 s client once-retry with fresh message ID (no sharded rate docs)
+- [x] **Q6 (`PR 7.1` Gate):** `APK_MIN_SUPPORTED_BUILD=8` + `version.json` `minSupportedBuild=8` + `settings/features` `installApkBuild=8`, `installPrompt=true`, real Release URLs (`APK_HOST` unset)
+- [x] **Q7 (`PR 7.3` Perf & `#122`):** Keep Sentry eager + `firebase-firestore-pipelines.js` preload; cut `firebase-auth`/`app-check` preloads; `fetchpriority="high"` on `flutter_bootstrap.js`; `guardTimeSensitive` on `_col`; `#122` bounded wait + bundle-scoped flag + reload-on-stale-retry; `1,399,000 B` ceiling fixed
+- [x] **Q8 (`PR 7.4` & `PR 7.5`):** `facilityHasDetailContent` auto-disable + admin hint; `/clinics` → `NotFoundPage`; `#160` revert dialog copy
+- [x] **Q9 (Naming & Scope):** Part A `PR-7.1`–`PR-7.5` → Launch Exit Gate → Part B `PR-7A`–`PR-7E`
+- [ ] **Owner Checklist A (`HANDOFF.md §0`):** `APK_MIN_SUPPORTED_BUILD=8`, `/app/android/version.json` `minSupportedBuild=8`, `/admin → متقدم` `installApkBuild=8` + `installPrompt=true` + GitHub Release URLs (**BLOCKS `PR 7.2` merge**)
+- [ ] **Owner Checklist B (`HANDOFF.md §0`):** Live REST `403` verification immediately after `PR 7.2` deploys (**BLOCKS Part B**)
+- [ ] **Owner Checklist C (`HANDOFF.md §0`):** Pre-launch admin cleanup (test priests, PR-83, 14 Nov announcements, choir note, test editor, soft-deleted season decision) + Worker post-`#202` cron check
+
+---
+
+## 2. الجزء أ — عوائق الإطلاق (Part A — Launch Blockers, Serial)
+
+| Packet | PR | Merge SHA | ADR | Notes |
+|---|---|---|---|---|
+| `PR 7.1` `minSupportedBuild=8` gate & helper | — | — | — | Must complete Owner Checklist A before `PR 7.2` merges |
+| `PR 7.2` `#143` Firestore rules PR 1b | — | — | — | Must complete Owner Checklist B after deploy |
+| `PR 7.3` Web perf, `_col` watchdog & `#122` | — | — | — | Record `main.<hash>.dart.js` gzip bytes (`<= 1,399,000 B`) |
+| `PR 7.4` Empty service detail fallback & hint | — | — | — | No new Firestore fields |
+| `PR 7.5` Public UX & `#160` revert copy | — | — | — | Includes `#174`, `ScheduleTab.all`, `/clinics` → 404 |
+
+---
+
+## 3. بوابة الخروج للإطلاق (Part A Launch Readiness Exit Gate — Hard Gate Before Part B)
+
+Do **not** open any Part B branch until every box below is checked:
+
+- [ ] `PR 7.1`–`PR 7.5` merged to `main` and `Deploy to Firebase` green on `PR 7.5` merge SHA
+- [ ] Owner Checklist A verified live (`/app/android/version.json` serves `1.0.7+8` with `minSupportedBuild: 8`; `settings/features.installApkBuild == 8`)
+- [ ] Owner Checklist B verified live (unauthenticated REST `GET` & bare `runQuery` on hidden/soft-deleted docs return HTTP `403`; filtered `runQuery` returns `200`)
+- [ ] `node tool/check_web_bundle.mjs build/web` passes on Linux CI (`<= 1,399,000 B` gzip `-9`, `0` deferred leaks, `0` forbidden sources)
+- [ ] `390 px` mobile sweep passed on `/about`, `/church-activities`, `/church-education`, `/public-services`, `/mass-schedule`, and mobile drawer
+- [ ] Owner Checklist C (admin cleanup + Worker cron check) completed
+- [ ] Explicit owner sign-off to start Part B
+
+---
+
+## 4. الجزء ب — ما بعد الإطلاق (Part B — Post-Launch Backlog)
+
+| Packet | PR | Merge SHA | ADR | Notes |
+|---|---|---|---|---|
+| `PR 7A` Share & static `.html` OG previews (`#108`, `#110`, `#118`, `#121`) | — | — | — | |
+| `PR 7B` Readings polish (`#112`, `#113`, verify `#109`/`#114`) | — | — | — | |
+| `PR 7C` First phone screen (`#115`) | — | — | — | `#116` stays open (`needs-device-repro`) |
+| `PR 7D-1` Contact retry (`#111`) & `#119` closeout | — | — | — | |
+| `PR 7D-2` Assistant resilience (`#117`, `#123`–`#126`) | — | — | — | |
+| `PR 7E` Admin polish (Muse bugs) & `#158`/`#172` closeout | — | — | — | |
+
+---
+
+## 5. إغلاق القضايا القديمة على GitHub (Stale Issues Closeout — Live-Verify First)
+
+- [ ] `#109`: Verify offline/CORS 404 edge in `PR 7B` → live-verify → close linking `#210`, `#212`, and `PR 7B`
+- [ ] `#114`: Live-verify `/readings/2026-13-45` (`indexable: false`) → close linking fixing PR
+- [ ] `#119`: Live-verify `/notices` → `/notifications` with `push == true` → close linking Phase 6H
+- [ ] `#158`: Verify 17 fixed items (`#181`, `#183`, `#186`, `#194`, `#202`, `#213`) + fix remaining ~6 survivors in `PR 7E` → close linking PRs
+- [ ] `#172`: Close tracking issue in `PR 7E` once `#143` and `#158` are closed
+- [ ] `#116`: Add `needs-device-repro` label and keep open (out of Phase 7)
