@@ -134,3 +134,29 @@ test('rejects an instruction past 150000 and a history turn past 8000 without ca
   assert.equal(turn.status, 400);
   assert.equal(called, 0);
 });
+
+test('returns 413 too_large when multi-byte UTF-8 body exceeds maxBodyBytes even if JS string length does not (#123)', async () => {
+  let called = 0;
+  // 300,000 Arabic chars -> JS raw.length ~ 300k (< 512 KiB), but UTF-8 byte length ~ 600 KiB (> 512 KiB).
+  const arabicPayload = {
+    model: 'gemini-3.1-flash-lite',
+    instruction: 'خ'.repeat(150000),
+    history: [{ user: false, text: 'م'.repeat(150000) }],
+    prompt: 'متى القداس؟',
+  };
+  assert.ok(JSON.stringify(arabicPayload).length < ASSISTANT_LIMITS.maxBodyBytes);
+  assert.ok(new TextEncoder().encode(JSON.stringify(arabicPayload)).byteLength > ASSISTANT_LIMITS.maxBodyBytes);
+  const res = await call(
+    { GEMINI_API_KEY: 'secret', PUSH_KV: kv() },
+    arabicPayload,
+    {
+      fetchImpl: async () => {
+        called += 1;
+        return new Response('{}', { status: 200 });
+      },
+    },
+  );
+  assert.equal(res.status, 413);
+  assert.equal(JSON.parse(await res.text()).error, 'too_large');
+  assert.equal(called, 0);
+});

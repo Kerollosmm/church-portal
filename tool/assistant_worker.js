@@ -58,8 +58,137 @@ function json(status, body) {
   });
 }
 
+function isNonEmptyStringWithin(value, max) {
+  return typeof value === 'string' && value.length > 0 && value.length <= max;
+}
+
 function validTurn(turn) {
-  return turn && typeof turn.text === 'string' && turn.text.length <= ASSISTANT_LIMITS.maxTurnChars && typeof turn.user === 'boolean';
+  if (!turn || typeof turn.user !== 'boolean') return false;
+  return typeof turn.text === 'string' && turn.text.length <= ASSISTANT_LIMITS.maxTurnChars;
+}
+
+const UTF8_ENCODER = new TextEncoder();
+
+function authorizeRequest(request) {
+  const path = new URL(request.url).pathname.replace(/\/$/, '') || '/';
+  if (request.method !== 'POST' || path !== '/assistant') return json(404, { error: 'not_found' });
+  if (request.headers.get('x-church-app') !== ASSISTANT_APP_ID) return json(403, { error: 'forbidden' });
+  const device = request.headers.get('x-church-device') || '';
+  return /^[0-9a-f]{32}$/.test(device) ? device : json(400, { error: 'bad_device' });
+}
+
+function validBodyBounds(body) {
+  for (const [value, max] of [
+    [body.instruction, ASSISTANT_LIMITS.maxInstruction],
+    [body.prompt, ASSISTANT_LIMITS.maxPrompt],
+  ]) {
+    if (!isNonEmptyStringWithin(value, max)) return false;
+  }
+  return Array.isArray(body.history) && body.history.length <= ASSISTANT_LIMITS.maxHistoryTurns;
+}
+
+function validAssistantBody(body) {
+  if (!body || typeof body !== 'object') return false;
+  if (typeof body.model !== 'string' || !MODEL_NAME.test(body.model)) return false;
+  return validBodyBounds(body) && body.history.every(validTurn);
+}
+
+function parseAssistantBody(raw) {
+  if (UTF8_ENCODER.encode(raw).byteLength > ASSISTANT_LIMITS.maxBodyBytes) {
+    return { error: json(413, { error: 'too_large' }) };
+  }
+  try {
+    const body = JSON.parse(raw);
+    return validAssistantBody(body) ? { body } : { error: json(400, { error: 'bad_request' }) };
+  } catch (_) {
+    return { error: json(400, { error: 'bad_json' }) };
+  }
+}
+
+function readBucket(stored) {
+  if (!stored) return { n: 0, d: {}, i: {}, m: {} };
+  try {
+    const parsed = JSON.parse(stored);
+    return { n: parsed.n || 0, d: parsed.d || {}, i: parsed.i || {}, m: parsed.m || {} };
+  } catch (_) {
+    return { n: 0, d: {}, i: {}, m: {} };
+  }
+}
+
+function quotaExceededError(bucket, device, ipKey, minute) {
+  const minuteBucket = bucket.m[ipKey];
+  const minuteCount = minuteBucket && minuteBucket.t === minute ? minuteBucket.n : 0;
+  const checks = [
+    [bucket.n >= ASSISTANT_LIMITS.globalPerDay, 'global_cap'],
+    [(bucket.d[device] || 0) >= ASSISTANT_LIMITS.devicePerDay, 'device_cap'],
+    [(bucket.i[ipKey] || 0) >= ASSISTANT_LIMITS.ipPerDay, 'ip_cap'],
+    [minuteCount >= ASSISTANT_LIMITS.ipPerMinute, 'ip_cap'],
+  ];
+  return checks.find(([hit]) => hit)?.[1] ?? null;
+}
+
+async function consumeAssistantQuota(env, device, ip, now) {
+  const day = cairoDayKey(now);
+  const ipKey = await sha12(`${day}:${ip}`);
+  const minute = Math.floor(now.getTime() / 60000);
+  const key = `asst:${day}`;
+  const bucket = readBucket(await env.PUSH_KV.get(key));
+  const cap = quotaExceededError(bucket, device, ipKey, minute);
+  if (cap) return json(429, { error: cap });
+  const prevMin = bucket.m[ipKey]?.t === minute ? bucket.m[ipKey].n : 0;
+  bucket.n += 1;
+  bucket.d[device] = (bucket.d[device] || 0) + 1;
+  bucket.i[ipKey] = (bucket.i[ipKey] || 0) + 1;
+  bucket.m = { [ipKey]: { t: minute, n: prevMin + 1 } };
+  await env.PUSH_KV.put(key, JSON.stringify(bucket), { expirationTtl: 60 * 60 * 48 });
+  return null;
+}
+
+function buildGeminiPayload({ instruction, history, prompt }) {
+  return JSON.stringify({
+    systemInstruction: { parts: [{ text: instruction }] },
+    contents: [
+      ...history.map((t) => ({ role: t.user ? 'user' : 'model', parts: [{ text: t.text }] })),
+      { role: 'user', parts: [{ text: prompt }] },
+    ],
+    generationConfig: { temperature: 0.2, maxOutputTokens: 1024 },
+  });
+}
+
+function extractGeminiText(data) {
+  const parts = data?.candidates?.[0]?.content?.parts || [];
+  return parts.map((p) => p.text || '').join('').trim().slice(0, 8000);
+}
+
+async function callGemini(fetchImpl, apiKey, payload) {
+  let gemini;
+  try {
+    gemini = await fetchImpl(
+      `https://generativelanguage.googleapis.com/v1beta/models/${payload.model}:generateContent`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-goog-api-key': apiKey },
+        body: buildGeminiPayload(payload),
+      },
+    );
+  } catch (_) {
+    return json(502, { error: 'model' });
+  }
+  if (!gemini.ok) return json(gemini.status === 429 ? 429 : 502, { error: 'model' });
+  try {
+    const text = extractGeminiText(await gemini.json());
+    return text ? json(200, { text }) : json(502, { error: 'empty' });
+  } catch (_) {
+    return json(502, { error: 'model' });
+  }
+}
+
+function resolveClientIp(request, opts) {
+  return opts.ip || request.headers.get('cf-connecting-ip') || '0';
+}
+
+function hasAssistantEnv(env) {
+  return Boolean(env.GEMINI_API_KEY && env.PUSH_KV);
 }
 
 /**
@@ -68,96 +197,15 @@ function validTurn(turn) {
  * @param {{ now?: Date, fetchImpl?: typeof fetch, ip?: string }} [opts]
  */
 export async function handleAssistantRequest(request, env, opts = {}) {
-  const path = new URL(request.url).pathname.replace(/\/$/, '') || '/';
-  if (request.method !== 'POST' || path !== '/assistant') return json(404, { error: 'not_found' });
-  if (request.headers.get('x-church-app') !== ASSISTANT_APP_ID) return json(403, { error: 'forbidden' });
-  const device = request.headers.get('x-church-device') || '';
-  if (!/^[0-9a-f]{32}$/.test(device)) return json(400, { error: 'bad_device' });
+  const auth = authorizeRequest(request);
+  if (typeof auth !== 'string') return auth;
 
-  const raw = await request.text();
-  if (raw.length > ASSISTANT_LIMITS.maxBodyBytes) return json(413, { error: 'too_large' });
-  let body;
-  try {
-    body = JSON.parse(raw);
-  } catch (_) {
-    return json(400, { error: 'bad_json' });
-  }
-  const model = typeof body.model === 'string' ? body.model : '';
-  const instruction = typeof body.instruction === 'string' ? body.instruction : '';
-  const prompt = typeof body.prompt === 'string' ? body.prompt : '';
-  const history = Array.isArray(body.history) ? body.history : null;
-  if (!MODEL_NAME.test(model) || !instruction || instruction.length > ASSISTANT_LIMITS.maxInstruction) {
-    return json(400, { error: 'bad_request' });
-  }
-  if (!prompt || prompt.length > ASSISTANT_LIMITS.maxPrompt || !history || history.length > ASSISTANT_LIMITS.maxHistoryTurns || !history.every(validTurn)) {
-    return json(400, { error: 'bad_request' });
-  }
-  if (!env.GEMINI_API_KEY) return json(503, { error: 'unconfigured' });
-  if (!env.PUSH_KV) return json(503, { error: 'unconfigured' });
+  const parsed = parseAssistantBody(await request.text());
+  if (parsed.error) return parsed.error;
+  if (!hasAssistantEnv(env)) return json(503, { error: 'unconfigured' });
 
-  const now = opts.now || new Date();
-  const day = cairoDayKey(now);
-  const ip = opts.ip || request.headers.get('cf-connecting-ip') || '0';
-  const ipKey = await sha12(`${day}:${ip}`);
-  const minute = Math.floor(now.getTime() / 60000);
-  const key = `asst:${day}`;
-  const stored = await env.PUSH_KV.get(key);
-  let bucket = { n: 0, d: {}, i: {}, m: {} };
-  if (stored) {
-    try {
-      bucket = JSON.parse(stored);
-    } catch (_) {
-      bucket = { n: 0, d: {}, i: {}, m: {} };
-    }
-  }
-  bucket.d ||= {};
-  bucket.i ||= {};
-  bucket.m ||= {};
-  const deviceCount = bucket.d[device] || 0;
-  const ipCount = bucket.i[ipKey] || 0;
-  const minuteBucket = bucket.m[ipKey];
-  const minuteCount = minuteBucket && minuteBucket.t === minute ? minuteBucket.n : 0;
-  if (bucket.n >= ASSISTANT_LIMITS.globalPerDay) return json(429, { error: 'global_cap' });
-  if (deviceCount >= ASSISTANT_LIMITS.devicePerDay) return json(429, { error: 'device_cap' });
-  if (ipCount >= ASSISTANT_LIMITS.ipPerDay || minuteCount >= ASSISTANT_LIMITS.ipPerMinute) {
-    return json(429, { error: 'ip_cap' });
-  }
-  bucket.n += 1;
-  bucket.d[device] = deviceCount + 1;
-  bucket.i[ipKey] = ipCount + 1;
-  bucket.m = { [ipKey]: { t: minute, n: minuteCount + 1 } };
-  await env.PUSH_KV.put(key, JSON.stringify(bucket), { expirationTtl: 60 * 60 * 48 });
+  const limited = await consumeAssistantQuota(env, auth, resolveClientIp(request, opts), opts.now || new Date());
+  if (limited) return limited;
 
-  const contents = [
-    ...history.map((t) => ({ role: t.user ? 'user' : 'model', parts: [{ text: t.text }] })),
-    { role: 'user', parts: [{ text: prompt }] },
-  ];
-  const fetchImpl = opts.fetchImpl || fetch;
-  let gemini;
-  try {
-    gemini = await fetchImpl(
-    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
-    {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-goog-api-key': env.GEMINI_API_KEY },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: instruction }] },
-        contents,
-        generationConfig: { temperature: 0.2, maxOutputTokens: 1024 },
-      }),
-    },
-    );
-  } catch (_) {
-    return json(502, { error: 'model' });
-  }
-  if (!gemini.ok) return json(gemini.status === 429 ? 429 : 502, { error: 'model' });
-  let data;
-  try {
-    data = await gemini.json();
-  } catch (_) {
-    return json(502, { error: 'model' });
-  }
-  const text = (data.candidates?.[0]?.content?.parts || []).map((p) => p.text || '').join('').trim().slice(0, 8000);
-  if (!text) return json(502, { error: 'empty' });
-  return json(200, { text });
+  return callGemini(opts.fetchImpl || fetch, env.GEMINI_API_KEY, parsed.body);
 }

@@ -3,9 +3,20 @@
 // replayed history (capped, cleared when the grounding's sections / detail
 // signature change), the out-of-scope refusal swap and the model fallback.
 
+import 'dart:async';
+import 'dart:convert';
+import 'dart:math' as math;
+
 import 'assistant_quota.dart';
 import 'error_privacy.dart';
 import 'assistant_settings.dart';
+
+/// Conservative UTF-8 JSON body budget below the Worker's 512 KiB hard cap
+/// (#123), leaving headroom for framing overhead.
+const int assistantClientMaxPayloadBytes = 450 * 1024;
+
+/// Matches `ASSISTANT_LIMITS.maxInstruction` in `tool/assistant_worker.js`.
+const int assistantClientMaxInstructionChars = 150000;
 
 /// One past turn sent back to the model.
 class AssistantTurn {
@@ -29,6 +40,10 @@ abstract class AssistantModel {
   /// Called when the assistant page opens: fetches the App Check token
   /// ahead of the first question. Never throws.
   Future<void> warmUp();
+
+  /// Refreshes attestation / App Check credentials before retrying an invalid
+  /// App Check failure (#126). Implementations must catch errors internally.
+  Future<void> refreshToken() async {}
 }
 
 enum AssistantOutcome {
@@ -118,13 +133,47 @@ bool isModelUnavailableError(Object e, String model) {
   return aboutModel && unavailable;
 }
 
-/// Whether one more identical call may succeed: App Check (token still
-/// minting on the first call), network, timeout and server errors are; quota /
-/// rate limits, invalid requests and safety blocks are not (a repeat gets the
-/// same rejection). Model-unavailable errors are handled by the fallback.
+/// Whether [e] looks like an App Check token / attestation failure (#126).
+bool isAppCheckError(Object e) {
+  final t = e.toString().toLowerCase();
+  return t.contains('app check') || t.contains('appcheck') || t.contains('app-check');
+}
+
+/// Whether [e] represents a request timeout (#125).
+bool isTimeoutAssistantError(Object e) =>
+    e is TimeoutException || e.toString().toLowerCase().contains('timeoutexception');
+
+/// Whether [e] looks like a transient upstream 5xx / capacity spike (#124).
+bool isTransientServerError(Object e) {
+  final t = e.toString().toLowerCase();
+  const serverTokens = ['500', '502', '503', '504', 'internal', 'unavailable', 'overloaded', 'high demand'];
+  return serverTokens.any(t.contains);
+}
+
+/// Computes the backoff delay before the retry attempt (#124).
+Duration retryDelayFor(Object? lastError, Duration baseDelay) =>
+    lastError != null && isTransientServerError(lastError) ? baseDelay * 2 : baseDelay;
+
+/// Whether one more identical call may succeed: App Check (token refreshed),
+/// network, timeout and server errors are; quota / rate limits, invalid
+/// requests, oversized payloads (413), forbidden app checks (403 forbidden)
+/// and safety blocks are not (#123, #124, #126).
 bool isRetryableAssistantError(Object e) {
+  if (isAppCheckError(e)) return true;
   final t = e.toString().toLowerCase();
   const permanent = [
+    '413',
+    'too_large',
+    'payload too large',
+    'request entity too large',
+    'forbidden',
+    'bad_request',
+    'bad_device',
+    'bad_json',
+    'unconfigured',
+    'global_cap',
+    'device_cap',
+    'ip_cap',
     '429',
     'quota',
     'resource_exhausted',
@@ -139,6 +188,69 @@ bool isRetryableAssistantError(Object e) {
     'billing',
   ];
   return !permanent.any(t.contains);
+}
+
+int _encodedPayloadBytes(String model, String instruction, List<AssistantTurn> history, String prompt) =>
+    utf8.encode(jsonEncode({
+      'model': model,
+      'instruction': instruction,
+      'history': [for (final t in history) {'user': t.user, 'text': t.text}],
+      'prompt': prompt,
+    })).length;
+
+int _safeCutIndex(String s, int index) {
+  if (index <= 0) return 0;
+  if (index >= s.length) return s.length;
+  final prev = s.codeUnitAt(index - 1);
+  return (prev >= 0xD800 && prev <= 0xDBFF) ? index - 1 : index;
+}
+
+String _shrinkInstructionToFit(
+  String model,
+  String instruction,
+  List<AssistantTurn> history,
+  String prompt,
+  int maxBytes,
+) {
+  var lo = 0;
+  var hi = instruction.length;
+  while (lo < hi) {
+    final mid = (lo + hi + 1) >> 1;
+    var cut = _safeCutIndex(instruction, mid);
+    if (cut <= lo) cut = math.min(hi, lo + 2);
+    if (_encodedPayloadBytes(model, instruction.substring(0, cut), history, prompt) <= maxBytes) {
+      lo = cut;
+    } else {
+      hi = math.min(cut - 1, mid - 1);
+      if (hi < lo) hi = lo;
+    }
+  }
+  return instruction.substring(0, _safeCutIndex(instruction, lo));
+}
+
+/// Trims oldest [history] turns first, then truncates [instruction] (UTF-8
+/// and surrogate-safe) so the JSON request stays within [maxBytes] (#123).
+({String instruction, List<AssistantTurn> history}) trimAssistantPayload({
+  required String model,
+  required String instruction,
+  required List<AssistantTurn> history,
+  required String prompt,
+  int maxBytes = assistantClientMaxPayloadBytes,
+  int maxInstructionChars = assistantClientMaxInstructionChars,
+}) {
+  var trimmedInstruction = instruction.length > maxInstructionChars
+      ? instruction.substring(0, _safeCutIndex(instruction, maxInstructionChars))
+      : instruction;
+  final trimmedHistory = List<AssistantTurn>.from(history);
+  while (trimmedHistory.isNotEmpty &&
+      _encodedPayloadBytes(model, trimmedInstruction, trimmedHistory, prompt) > maxBytes) {
+    trimmedHistory.removeAt(0);
+  }
+  if (_encodedPayloadBytes(model, trimmedInstruction, trimmedHistory, prompt) > maxBytes &&
+      trimmedInstruction.isNotEmpty) {
+    trimmedInstruction = _shrinkInstructionToFit(model, trimmedInstruction, trimmedHistory, prompt, maxBytes);
+  }
+  return (instruction: trimmedInstruction, history: trimmedHistory);
 }
 
 /// An assistant failure as it may be reported (ADR-034): the error's type
@@ -173,14 +285,25 @@ class AssistantConversation {
   /// Pause before the one automatic retry of a failed / empty call.
   final Duration retryDelay;
 
+  /// Optional wait implementation (defaults to [Future.delayed]); injectable
+  /// for deterministic backoff tests (#124).
+  final Future<void> Function(Duration)? wait;
+
+  /// Returns true when the tab / app is backgrounded so backgrounded timeouts
+  /// are ignored and never sent to Sentry (#125).
+  final bool Function()? isBackgrounded;
+
   AssistantConversation(this.backend,
       {required this.defaultModel,
       this.maxHistory = 20,
       this.retryDelay = const Duration(milliseconds: 700),
+      this.wait,
+      this.isBackgrounded,
       this.onError});
 
-  void _report(Object e, StackTrace st, List<String> secrets) {
+  void _report(Object e, StackTrace st, List<String> secrets, {bool wasBackgrounded = false}) {
     if (isUserFacingAssistantError(e)) return;
+    if (isTimeoutAssistantError(e) && (wasBackgrounded || (isBackgrounded?.call() ?? false))) return;
     onError?.call(AssistantFailure.from(e, secrets), st);
   }
 
@@ -217,34 +340,63 @@ class AssistantConversation {
     if (blocked != null) return AssistantReply(blocked);
     if (_historyKey != null && _historyKey != historyKey) _history.clear();
     _historyKey = historyKey;
-    limiter.record(now);
     final prompt = stamp.isEmpty ? q : '$stamp\n$q';
     final arabic = looksArabic(q);
-    // One automatic retry: the first call of a visit can fail while the App
-    // Check token (reCAPTCHA Enterprise / Play Integrity) is still being
-    // minted, or the model can return nothing once. Counted as one question.
-    // Quota / rate-limit / bad-request errors are not retried (CodeRabbit).
+    final payload = trimAssistantPayload(
+      model: settings.effectiveModel(defaultModel),
+      instruction: instruction,
+      history: _history,
+      prompt: prompt,
+    );
+    final text = await _runWithRetry(settings, payload.instruction, payload.history, prompt, [q, prompt]);
+    if (text.isEmpty) return const AssistantReply(AssistantOutcome.error);
+    // Count only usable responses toward the visitor's 3/day & 4/min quotas.
+    limiter.record(now);
+    return _buildSuccessfulReply(text, prompt, settings, arabic);
+  }
+
+  Future<String> _runWithRetry(
+    AssistantSettings settings,
+    String instruction,
+    List<AssistantTurn> replayedHistory,
+    String prompt,
+    List<String> secrets,
+  ) async {
     var text = '';
+    var wasBackgrounded = isBackgrounded?.call() ?? false;
     (Object, StackTrace)? lastError;
     for (var attempt = 0; attempt < 2 && text.isEmpty; attempt++) {
-      if (attempt > 0) await Future<void>.delayed(retryDelay);
+      if (attempt > 0) {
+        if (isBackgrounded?.call() ?? false) break;
+        await (wait ?? Future<void>.delayed)(retryDelayFor(lastError?.$1, retryDelay));
+        if (lastError != null && isAppCheckError(lastError.$1)) await backend.refreshToken();
+      }
       try {
-        text = (await _generate(settings, instruction, prompt))?.trim() ?? '';
+        text = (await _generate(settings, instruction, replayedHistory, prompt))?.trim() ?? '';
         lastError = null;
       } catch (e, st) {
+        wasBackgrounded = wasBackgrounded || (isBackgrounded?.call() ?? false);
+        if (isTimeoutAssistantError(e) && wasBackgrounded) return '';
         if (!isRetryableAssistantError(e)) {
-          _report(e, st, [q, prompt]);
-          return const AssistantReply(AssistantOutcome.error);
+          _report(e, st, secrets, wasBackgrounded: wasBackgrounded);
+          return '';
         }
         lastError = (e, st);
         text = '';
       }
     }
-    if (text.isEmpty) {
-      // Both attempts failed with a (retryable) error: worth reporting.
-      if (lastError != null) _report(lastError.$1, lastError.$2, [q, prompt]);
-      return const AssistantReply(AssistantOutcome.error);
+    if (text.isEmpty && lastError != null) {
+      _report(lastError.$1, lastError.$2, secrets, wasBackgrounded: wasBackgrounded);
     }
+    return text;
+  }
+
+  AssistantReply _buildSuccessfulReply(
+    String text,
+    String prompt,
+    AssistantSettings settings,
+    bool arabic,
+  ) {
     if (text.contains(sourceSearchToken)) {
       // Not replayed either; the page builds the reply (search + contact).
       return const AssistantReply(AssistantOutcome.sourceSearch);
@@ -260,16 +412,21 @@ class AssistantConversation {
     return AssistantReply(AssistantOutcome.answer, text);
   }
 
-  Future<String?> _generate(AssistantSettings s, String instruction, String prompt) async {
+  Future<String?> _generate(
+    AssistantSettings s,
+    String instruction,
+    List<AssistantTurn> replayedHistory,
+    String prompt,
+  ) async {
     final chosen = s.effectiveModel(defaultModel);
     final model = _badModels.contains(chosen) ? defaultModel : chosen;
     try {
-      return await backend.generate(model: model, instruction: instruction, history: history, prompt: prompt);
+      return await backend.generate(model: model, instruction: instruction, history: replayedHistory, prompt: prompt);
     } catch (e) {
       if (model == defaultModel || !isModelUnavailableError(e, model)) rethrow;
       // The admin's model is unknown / retired: fall back to the default.
       _badModels.add(model);
-      return backend.generate(model: defaultModel, instruction: instruction, history: history, prompt: prompt);
+      return backend.generate(model: defaultModel, instruction: instruction, history: replayedHistory, prompt: prompt);
     }
   }
 }

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -17,6 +18,9 @@ class WorkerAssistantModel implements AssistantModel {
 
   @override
   Future<void> warmUp() async {}
+
+  @override
+  Future<void> refreshToken() async {}
 
   @override
   Future<String?> generate({
@@ -43,7 +47,7 @@ class WorkerAssistantModel implements AssistantModel {
         'prompt': prompt,
       })));
       final res = await req.close().timeout(const Duration(seconds: 45));
-      final body = await utf8.decoder.bind(res).join();
+      final body = await readBoundedWorkerResponse(res);
       if (res.statusCode != 200) {
         final code = _workerErrorCode(body);
         debugPrint('Assistant worker HTTP ${res.statusCode}${code.isEmpty ? '' : ' $code'}');
@@ -59,6 +63,27 @@ class WorkerAssistantModel implements AssistantModel {
 }
 
 AssistantModel createAssistantModel() => const WorkerAssistantModel();
+
+/// Reads a UTF-8 Worker response stream within [timeout] and [maxBytes]
+/// (#123) so stalled connections or unexpected huge bodies cannot hang/OOM.
+Future<String> readBoundedWorkerResponse(
+  Stream<List<int>> stream, {
+  Duration timeout = const Duration(seconds: 45),
+  int maxBytes = 256 * 1024,
+}) async {
+  Future<String> collect() async {
+    final bytes = <int>[];
+    await for (final chunk in stream) {
+      if (bytes.length + chunk.length > maxBytes) {
+        throw const FormatException('assistant worker response too large');
+      }
+      bytes.addAll(chunk);
+    }
+    return utf8.decode(bytes);
+  }
+
+  return collect().timeout(timeout);
+}
 
 /// Short Worker error code only (`bad_request`, `device_cap`). Never the body.
 String _workerErrorCode(String body) {

@@ -40,6 +40,8 @@ class _Model implements AssistantModel {
   @override
   Future<void> warmUp() async {}
   @override
+  Future<void> refreshToken() async {}
+  @override
   Future<String?> generate({
     required String model,
     required String instruction,
