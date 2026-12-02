@@ -587,6 +587,105 @@ void main() {
         raw.close();
       });
     });
+
+    test('warm non-empty cache switches to unseededFallback once gate proves markerAbsent', () {
+      fakeAsync((async) {
+        final raw = StreamController<({List<String> value, bool isFromCache})>();
+        final gateRead = Completer<bool>();
+        var isSeeded = false;
+        final gate = SeedGate(() => gateRead.future.then((v) => isSeeded || v));
+        final values = <List<String>>[];
+        final seedMarks = <bool>[];
+
+        final sub = guardTimeSensitive<String>(
+          raw: raw.stream,
+          gate: gate,
+          timeout: const Duration(seconds: 8),
+          readCache: () async => null,
+          unseededFallback: const ['seed-mass'],
+          onSeed: seedMarks.add,
+          onMissError: () => TimeoutException('timeout'),
+        ).listen(values.add);
+
+        // Warm cache arrives before gate.check() finishes -> immediate 0 ms delivery.
+        raw.add((value: const ['cached-mass'], isFromCache: true));
+        async.flushMicrotasks();
+        expect(values, [
+          ['cached-mass'],
+        ]);
+        expect(seedMarks, isEmpty);
+
+        // gate.check() resolves false -> markerAbsent becomes true -> switches to seed fallback.
+        gateRead.complete(false);
+        async.flushMicrotasks();
+        expect(values, [
+          ['cached-mass'],
+          ['seed-mass'],
+        ]);
+        expect(seedMarks, [true]);
+
+        // Later partial non-empty snapshot while still unseeded stays held behind seed.
+        raw.add((value: const ['partial-mass'], isFromCache: false));
+        async.flushMicrotasks();
+        expect(values.last, ['seed-mass']);
+        expect(seedMarks, [true]);
+
+        // Once settings/church is written, held value releases and seed mark clears.
+        isSeeded = true;
+        gate.markSeeded();
+        async.flushMicrotasks();
+        expect(values.last, ['partial-mass']);
+        expect(seedMarks, [true, false]);
+
+        sub.cancel();
+        raw.close();
+      });
+    });
+
+    test('warm cache followed by non-empty snapshot emits unseededFallback when markerAbsent', () {
+      fakeAsync((async) {
+        final raw = StreamController<({List<String> value, bool isFromCache})>();
+        final checkGate = Completer<bool>();
+        var calls = 0;
+        final gate = SeedGate(() {
+          calls++;
+          if (calls == 1) return checkGate.future;
+          return Future<bool>.value(false);
+        });
+        final values = <List<String>>[];
+        final seedMarks = <bool>[];
+
+        final sub = guardTimeSensitive<String>(
+          raw: raw.stream,
+          gate: gate,
+          timeout: const Duration(seconds: 8),
+          readCache: () async => null,
+          unseededFallback: const ['seed-mass'],
+          onSeed: seedMarks.add,
+          onMissError: () => TimeoutException('timeout'),
+        ).listen(values.add);
+
+        raw.add((value: const ['cached-mass'], isFromCache: true));
+        async.flushMicrotasks();
+        expect(values, [
+          ['cached-mass'],
+        ]);
+
+        // Another snapshot arrives after markerAbsent is discovered via subsequent check.
+        checkGate.complete(false);
+        raw.add((value: const ['partial-mass'], isFromCache: false));
+        async.flushMicrotasks();
+
+        expect(values, [
+          ['cached-mass'],
+          ['seed-mass'],
+        ]);
+        expect(seedMarks, [true]);
+
+        sub.cancel();
+        raw.close();
+      });
+    });
   });
 
   group('_col watchdog (facilities / alerts)', () {

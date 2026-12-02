@@ -552,6 +552,7 @@ Stream<List<T>> guardTimeSensitive<T>({
   var holdingEmptyServer = false;
   var hasAcceptedValue = false;
   List<T>? heldLive;
+  List<T>? lastAcceptedCache;
 
   void setSeedMark(bool v) {
     if (onSeedNow == v) return;
@@ -561,12 +562,24 @@ Stream<List<T>> guardTimeSensitive<T>({
 
   filtered = StreamController<List<T>>(
     onListen: () {
-      if (!gate.isSeeded) unawaited(gate.check());
+      if (!gate.isSeeded) {
+        unawaited(gate.check().then((seeded) {
+          if (cancelled || filtered.isClosed) return;
+          if (!seeded && !gate.isSeeded && gate.markerAbsent && !onSeedNow && lastAcceptedCache != null) {
+            heldLive ??= lastAcceptedCache;
+            lastAcceptedCache = null;
+            holdingEmptyServer = false;
+            setSeedMark(true);
+            filtered.add(unseededFallback);
+          }
+        }));
+      }
       unawaited(gate.whenSeeded.then((_) {
         if (cancelled || filtered.isClosed) return;
         if (heldLive != null) {
           final v = heldLive!;
           heldLive = null;
+          lastAcceptedCache = null;
           holdingEmptyServer = false;
           hasAcceptedValue = true;
           setSeedMark(false);
@@ -595,17 +608,20 @@ Stream<List<T>> guardTimeSensitive<T>({
               }
               if (cancelled || filtered.isClosed) return;
               if (!seeded && !gate.isSeeded && gate.markerAbsent) {
+                final wasOnSeed = onSeedNow;
                 heldLive = snap.value;
+                lastAcceptedCache = null;
                 holdingEmptyServer = false;
+                hasAcceptedValue = true;
                 setSeedMark(true);
-                if (!hasAcceptedValue) {
-                  hasAcceptedValue = true;
+                if (!wasOnSeed) {
                   filtered.add(unseededFallback);
                 }
                 return;
               }
             }
             heldLive = null;
+            lastAcceptedCache = snap.isFromCache ? snap.value : null;
             holdingEmptyServer = false;
             hasAcceptedValue = true;
             setSeedMark(false);
@@ -623,12 +639,14 @@ Stream<List<T>> guardTimeSensitive<T>({
           if (cancelled || filtered.isClosed) return;
           if (seeded || gate.isSeeded) {
             heldLive = null;
+            lastAcceptedCache = null;
             holdingEmptyServer = false;
             hasAcceptedValue = true;
             setSeedMark(false);
             filtered.add(const []);
           } else if (gate.markerAbsent) {
             heldLive = null;
+            lastAcceptedCache = null;
             holdingEmptyServer = true;
             setSeedMark(true);
             filtered.add(unseededFallback);
@@ -650,6 +668,7 @@ Stream<List<T>> guardTimeSensitive<T>({
     onCancel: () async {
       cancelled = true;
       heldLive = null;
+      lastAcceptedCache = null;
       holdingEmptyServer = false;
       setSeedMark(false);
       await sub?.cancel();
