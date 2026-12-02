@@ -2581,6 +2581,15 @@ supersede them.
   4. **Selectable passages & per-passage «نسخ» (`lib/ui/pages/readings_page.dart`):** Wrapped Katameros reading cards and Daily Verse content in `SelectionArea` and added per-passage `copyPassage_<section>_<index>` buttons copying formatted passage text + canonical URL.
 - **Consequences:** Rich per-route link previews work on crawlers without Workers or bundle growth, verse/link shares match modern mobile UX across Web and Android, and readers can copy individual reading passages or highlight arbitrary excerpts.
 
+## ADR-107 — Phase 7 PR 7B: Post-Rollover Katameros Link & Tomorrow Badge (`#112`), Localized Readings Header (`#113`), and `#109`/`#114` Verification (`fix/p7b-readings-polish`)
+
+- **Context:** After evening liturgical rollover (18:00 Cairo by default, or Alexandria sunset when configured in `/admin`), `TopEventCard` displays the next liturgical day's Synaxarium commemoration via `liturgicalDayProvider.date`, yet «اقرأ القراءات» (`readKatamerosButton`) still navigated to Cairo civil today (`/readings/<civilIso>`), showing today's readings under tomorrow's commemoration (`#112`). In addition, the date navigation header on `/readings/:date` displayed a raw `YYYY-MM-DD • d/m/y` string instead of localized Gregorian and Coptic dates (`#113`).
+- **Decision:**
+  1. **Liturgical-day link on `TopEventCard` (`lib/ui/widgets/today_widgets.dart`):** Read `liturgicalDayProvider.select((d) => d.date)` so «اقرأ القراءات» (`readKatamerosButton`) routes to `/readings/<liturgicalIso>` matching the displayed commemoration in both fixed-hour and sunset rollover modes. Bare `/readings` in `lib/router.dart` remains unchanged and redirects to Cairo civil today.
+  2. **Localized date header & «قراءات الغد» badge (`lib/ui/pages/readings_page.dart`):** Replaced raw `'$_currentIso • $coptic'` in `_buildDayNavBar` with localized weekday (`weekdayName`), Gregorian date (`formatDate`), and `CopticDate.fromGregorian(_currentDate).format(arabic: isAr)` (`Key('readingsDateHeaderText')`, `softWrap: true` without fixed line clipping), and rejected pre-Coptic-epoch routes before 1 AM in `_tryParseIsoDate` (`noIndex: true`). Added `'tomorrowReadings'` to deferred `readingsPageStrings` (`0 B` main bundle impact) and rendered a high-contrast `Key('tomorrowReadingsBadge')` pill (`pal.onPrimary` on `pal.primary`) when `_currentIso == tomorrowIso`.
+  3. **Edge-case test coverage (`#109`, `#114`):** Added explicit regression tests confirming offline outside-window `ReadingsStore.fetchReadings` returns `ReadingsNetworkError` immediately without calling `api.katameros.app` (`Icons.wifi_off_rounded` in UI, `#109`) and overflow date `/readings/2026-13-45` falls back to Cairo civil today with `noindex` (`canonicalUrl: null`, `#114`).
+- **Consequences:** Post-rollover commemorations link cleanly to the matching liturgical day's readings with clear `"Tomorrow's readings"` labeling, `/readings/:date` headers are fully localized in Arabic and English across 320/400/1400 px viewports without raw ISO dates, and bare `/readings` continues serving Cairo civil today.
+
 
 
 
