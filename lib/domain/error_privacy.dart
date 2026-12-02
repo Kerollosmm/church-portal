@@ -5,15 +5,18 @@
 // identity (no user id, e-mail, IP, phone), no form text (contact messages,
 // assistant questions) and no URL query strings.
 
-/// The URL without its query string and fragment (`?lang=en`, tokens, …).
-/// Not a URL (or empty) → returned with anything after `?` / `#` cut.
+final RegExp _urlWithUserinfo = RegExp(r'([A-Za-z][A-Za-z0-9+.\-]*://)[^\s/?#"]*@');
+
+/// The URL without its userinfo, query string, and fragment (`?lang=en`,
+/// credentials, tokens, …). Not a URL (or empty) → returned with any
+/// `scheme://userinfo@` stripped and anything after `?` / `#` cut.
 String stripQuery(String url) {
   var cut = url.length;
   final q = url.indexOf('?');
   final h = url.indexOf('#');
   if (q >= 0 && q < cut) cut = q;
   if (h >= 0 && h < cut) cut = h;
-  return url.substring(0, cut);
+  return url.substring(0, cut).replaceAllMapped(_urlWithUserinfo, (m) => m.group(1)!);
 }
 
 final RegExp _email = RegExp(r'[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}');
@@ -24,9 +27,11 @@ final RegExp _longNumber = RegExp(r'\+?[0-9٠-٩۰-۹](?:[ \-.]?[0-9٠-٩۰-۹])
 final RegExp _urlWithQuery = RegExp(r'(https?://[^\s?#"]+)[?#][^\s"]*');
 
 /// Removes personal data that can hide in free text (an exception message,
-/// a log line): e-mail addresses, phone numbers / long digit runs, URL query
-/// strings. Short numbers (times, counts, HTTP codes) are kept.
+/// a log line): URL userinfo, URL query strings/fragments, e-mail addresses, and
+/// phone numbers / long digit runs. Short numbers (times, counts, HTTP codes)
+/// are kept.
 String scrubText(String text) => text
+    .replaceAllMapped(_urlWithUserinfo, (m) => m.group(1)!)
     .replaceAllMapped(_urlWithQuery, (m) => m.group(1)!)
     .replaceAll(_email, '[email]')
     .replaceAll(_longNumber, '[number]');
