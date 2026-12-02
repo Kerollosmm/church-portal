@@ -1,6 +1,6 @@
 # حالة التنفيذ (Phase 7 Status Tracker)
 
-> **Status:** Part A closed on `main` (`#214` Plan `7910b10`, `PR 7.1` `#215` `a0b9515` + Checklist A live, `PR 7.2` `#216` `b5505d3` + Checklist B `403`/`200` live, `PR 7.3` `#217` `7739e3d` + `#218` `0f37f33`, `PR 7.4` `#219` `f9afaa8`, `PR 7.5` `#220` `acb2a56` live verified). With owner go to advance to Part B ahead of completing non-code `Checklist C` & live `390 px` mobile sweep, **Part B `PR 7A` (`#221`, `feat/p7a-share-and-og-previews`, `ADR-106`)** is open; `Checklist C` and `390 px` live sweep remain open exit items below.
+> **Status:** Part A closed on `main` (`#214` Plan `7910b10`, `PR 7.1` `#215` `a0b9515` + Checklist A live, `PR 7.2` `#216` `b5505d3` + Checklist B `403`/`200` live, `PR 7.3` `#217` `7739e3d` + `#218` `0f37f33`, `PR 7.4` `#219` `f9afaa8`, `PR 7.5` `#220` `acb2a56` live verified). Part B `PR 7A` (`#221` `24416e1` + follow-up `#222` `7f1ac7f`, `ADR-106`) is merged and live verified including the `390 px` mobile sweep; **`PR 7B` (`fix/p7b-readings-polish`, `ADR-107`)** is in flight while `Owner Checklist C` progresses on the owner's side.
 
 ---
 
@@ -43,9 +43,9 @@ Do **not** open any Part B branch until every box below is checked:
 - [x] Owner Checklist A verified live (`/app/android/version.json` serves `1.0.7+8` with `minSupportedBuild: 8`; `settings/features.installApkBuild == 8`)
 - [x] Owner Checklist B verified live (unauthenticated REST `GET` & bare `runQuery` on hidden/soft-deleted docs return HTTP `403`; filtered `runQuery` returns `200`)
 - [x] `node tool/check_web_bundle.mjs build/web` passes on Linux CI (`<= 1,399,000 B` gzip `-9`, `0` deferred leaks, `0` forbidden sources)
-- [ ] `390 px` mobile sweep passed on `/about`, `/church-activities`, `/church-education`, `/public-services`, `/mass-schedule`, and mobile drawer
+- [x] `390 px` mobile sweep passed on `/about`, `/church-activities`, `/church-education`, `/public-services`, `/mass-schedule`, and mobile drawer
 - [ ] Owner Checklist C (admin cleanup + Worker cron check) completed
-- [ ] Explicit owner sign-off to start Part B *(authorized exception: owner instructed proceeding directly to `PR 7A` after `#220` live verification; `390 px` sweep and `Owner Checklist C` stay tracked above before launch sign-off)*
+- [x] Explicit owner sign-off to start Part B *(authorized live go after `#220` + `#221`/`#222` `390 px` live sweep; `Owner Checklist C` progresses on owner side before final launch)*
 
 ---
 
@@ -53,8 +53,8 @@ Do **not** open any Part B branch until every box below is checked:
 
 | Packet | PR | Merge SHA | ADR | Notes |
 |---|---|---|---|---|
-| `PR 7A` Share & static `.html` OG previews (`#108`, `#110`, `#118`, `#121`) | `#221` (`feat/p7a-share-and-og-previews`) | — | `ADR-106` | Opened per owner go after `#220` live deploy; `tool/gen_og_shells.mjs` + extensionless/`**/*.html` `no-cache`, `formatVerseShareText`/`formatPassageShareText`/`webSharePayload`, `shareOrCopy` (`navigator.share` / Android `ACTION_SEND`), selectable readings + per-passage «نسخ» |
-| `PR 7B` Readings polish (`#112`, `#113`, verify `#109`/`#114`) | — | — | — | |
+| `PR 7A` Share & static `.html` OG previews (`#108`, `#110`, `#118`, `#121`) | `#221` + `#222` (`feat/p7a-share-and-og-previews`, `fix/canonical-and-drawer-contrast`) | `24416e1`, `7f1ac7f` | `ADR-106` | `tool/gen_og_shells.mjs` + extensionless/`**/*.html` `no-cache`, `formatVerseShareText`/`formatPassageShareText`/`webSharePayload`, `shareOrCopy`, selectable readings + per-passage «نسخ»; `#222` fixed comment-aware canonical rewrite & drawer contrast; live `390 px` verified |
+| `PR 7B` Readings polish (`#112`, `#113`, verify `#109`/`#114`) | Draft (`fix/p7b-readings-polish`) | — | `ADR-107` | Post-rollover `readKatamerosButton` (`liturgicalDayProvider`), «قراءات الغد» badge, localized `weekdayName + formatDate + CopticDate` header, `#109`/`#114` verified in unit/widget tests |
 | `PR 7C` First phone screen (`#115`) | — | — | — | `#116` stays open (`needs-device-repro`) |
 | `PR 7D-1` Contact retry (`#111`) & `#119` closeout | — | — | — | |
 | `PR 7D-2` Assistant resilience (`#117`, `#123`–`#126`) | — | — | — | |

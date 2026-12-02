@@ -54,6 +54,7 @@ const Map<String, List<String>> _strings = {
   'katamerosCredit': ['المصدر: القطمارس (katameros.app)', 'Source: Katameros (katameros.app)'],
   'readReadings': ['اقرأ القراءات', 'Read the readings'],
   'readings': ['قراءات اليوم', 'Daily readings'],
+  'tomorrowReadings': ['قراءات الغد', "Tomorrow's readings"],
   'inDays': ['بعد {n} أيام', 'In {n} days'],
   'inTwoDays': ['بعد يومين', 'In 2 days'],
   'inManyDays': ['بعد {n} يومًا', 'In {n} days'],

@@ -8,6 +8,7 @@ import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/domain/occasion_theme.dart' show ThemePresets, contrastRatio;
 import 'package:church_portal/domain/today.dart';
+import 'package:church_portal/router.dart' show routeClockProvider, routerProvider;
 import 'package:church_portal/state/providers.dart';
 import 'package:church_portal/ui/admin/admin_page.dart' show adminDestinations;
 import 'package:church_portal/ui/admin/admin_schema.dart';
@@ -21,6 +22,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter/semantics.dart' show SemanticsAction;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 DateTime cairo(int y, int m, int d, int h, [int min = 0]) => CairoTime.at(y, m, d, h * 60 + min);
@@ -551,6 +553,117 @@ void main() {
       await pumpShell(tester, '/about', FeatureSettings.defaults);
       expect(find.byKey(const Key('liveStreamBanner')), findsNothing);
       expect(find.byKey(const Key('topBarLiveBadge')), findsNothing);
+    });
+  });
+
+  group('TopEventCard Katameros readings rollover (#112)', () {
+    Future<String?> pumpRolloverCard(
+      WidgetTester tester, {
+      required DateTime now,
+      FeatureSettings features = FeatureSettings.defaults,
+    }) async {
+      String? navigatedTo;
+      final synaxarium = SynaxariumData(
+        days: {
+          '2026-11-04': const SynaxariumDay(
+            ar: ['تذكار 4 نوفمبر'],
+            en: ['Commemoration Nov 4'],
+          ),
+          '2026-11-05': const SynaxariumDay(
+            ar: ['تذكار 5 نوفمبر'],
+            en: ['Commemoration Nov 5'],
+          ),
+        },
+      );
+      final router = GoRouter(
+        initialLocation: '/',
+        routes: [
+          GoRoute(
+            path: '/',
+            builder: (context, _) => const Scaffold(body: SingleChildScrollView(child: TopEventCard())),
+          ),
+          GoRoute(
+            path: '/readings/:date',
+            builder: (context, state) {
+              navigatedTo = state.uri.toString();
+              return Scaffold(body: Text('ROUTE:${state.uri}'));
+            },
+          ),
+        ],
+      );
+      addTearDown(router.dispose);
+      await tester.pumpWidget(ProviderScope(
+        key: ValueKey('${now.microsecondsSinceEpoch}-${features.today.dayStartMode}'),
+        overrides: [
+          repositoryProvider.overrideWithValue(SeedRepository(SeedData(const {}))),
+          featuresProvider.overrideWithValue(features),
+          featuresReadyProvider.overrideWithValue(true),
+          featuresLiveProvider.overrideWithValue(true),
+          nowProvider.overrideWithValue(AsyncValue.data(now)),
+          synaxariumProvider.overrideWith((ref) async {
+            ref.watch(liturgicalDayProvider);
+            return synaxarium;
+          }),
+        ],
+        child: MaterialApp.router(
+          locale: const Locale('ar'),
+          theme: buildTheme(const Locale('ar')),
+          supportedLocales: const [Locale('ar'), Locale('en')],
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          routerConfig: router,
+        ),
+      ));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('readKatamerosButton')));
+      await tester.pumpAndSettle();
+      return navigatedTo;
+    }
+
+    testWidgets('fixed mode: before 18:00 opens civil today, after 18:00 opens next liturgical day', (tester) async {
+      expect(await pumpRolloverCard(tester, now: cairo(2026, 11, 4, 10)), '/readings/2026-11-04');
+      expect(await pumpRolloverCard(tester, now: cairo(2026, 11, 4, 19)), '/readings/2026-11-05');
+    });
+
+    testWidgets('sunset mode: after Alexandria sunset opens next liturgical day matching liturgicalDayProvider',
+        (tester) async {
+      final sunsetFeatures = FeatureSettings.fromMap(const {'dayStartMode': 'sunset'});
+      expect(
+        await pumpRolloverCard(tester, now: cairo(2026, 11, 4, 10), features: sunsetFeatures),
+        '/readings/2026-11-04',
+      );
+      expect(
+        await pumpRolloverCard(tester, now: cairo(2026, 11, 4, 18, 30), features: sunsetFeatures),
+        '/readings/2026-11-05',
+      );
+    });
+
+    testWidgets('bare /readings redirect stays on Cairo civil today even after 18:00 rollover', (tester) async {
+      tester.view.physicalSize = const Size(900, 1400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final container = ProviderContainer(overrides: [
+        repositoryProvider.overrideWithValue(SeedRepository(SeedData(const {}))),
+        nowProvider.overrideWith((ref) => Stream.value(cairo(2026, 11, 4, 19).toUtc())),
+        routeClockProvider.overrideWithValue(() => cairo(2026, 11, 4, 19)),
+      ]);
+      addTearDown(container.dispose);
+      final router = container.read(routerProvider);
+      await tester.pumpWidget(UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp.router(
+          locale: const Locale('ar'),
+          supportedLocales: const [Locale('ar'), Locale('en')],
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          theme: buildTheme(const Locale('ar')),
+          routerConfig: router,
+        ),
+      ));
+      router.go('/readings');
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      expect(router.routerDelegate.currentConfiguration.uri.path, '/readings/2026-11-04');
     });
   });
 }

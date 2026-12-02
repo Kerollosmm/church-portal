@@ -15,6 +15,7 @@ import '../../domain/daily_verse.dart';
 import '../../domain/readings.dart';
 import '../../domain/season_verses.dart';
 import '../../domain/share.dart';
+import '../../domain/time_format.dart';
 import '../../state/providers.dart';
 import '../widgets/cards.dart' show ActionChipButton, whatsappGreen;
 
@@ -464,27 +465,29 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
         ? const <Verse>[]
         : features.seasonVerses.activeSet(seasons.value ?? const [], noon);
     final verse = resolveSeasonalVerse(features.dailyVerse, verses, noon, day: _currentDate, seasonSet: seasonSet);
-    final coptic = _readings != null && _readings!.coptic.isNotEmpty
-        ? _readings!.coptic
-        : CopticDate.fromGregorian(_currentDate).format(arabic: isAr);
+    final coptic = CopticDate.fromGregorian(_currentDate).format(arabic: isAr);
 
     final osScale = MediaQuery.textScalerOf(context).scale(16) / 16;
     final effectiveBodyScale = (osScale * textScale).clamp(0.85, 2.5);
-    final todayIso = ref.watch(
+    final (todayIso, tomorrowIso) = ref.watch(
       nowProvider.select((asyncNow) {
         final instant = asyncNow.value;
         final now = instant == null ? CairoTime.now() : CairoTime.fromInstant(instant);
-        return _formatIso(DateTime.utc(now.year, now.month, now.day));
+        final todayUtc = DateTime.utc(now.year, now.month, now.day);
+        return (_formatIso(todayUtc), _formatIso(todayUtc.add(const Duration(days: 1))));
       }),
     );
+    final isTomorrow = _currentIso == tomorrowIso;
 
     return Material(
       color: Colors.transparent,
       child: SafeArea(
         bottom: false,
         child: _selectedTab == 0
-            ? _buildKatamerosTab(verse, pal, isAr, textScale, coptic, effectiveBodyScale, todayIso)
-            : _buildVerseTab(verse, pal, isAr, textScale, coptic, effectiveBodyScale, todayIso),
+            ? _buildKatamerosTab(verse, pal, isAr, textScale, coptic, effectiveBodyScale, todayIso,
+                isTomorrow: isTomorrow)
+            : _buildVerseTab(verse, pal, isAr, textScale, coptic, effectiveBodyScale, todayIso,
+                isTomorrow: isTomorrow),
       ),
     );
   }
@@ -496,6 +499,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     double textScale,
     String coptic,
     String todayIso, {
+    bool isTomorrow = false,
     Verse? verse,
   }) {
     return MediaQuery(
@@ -509,7 +513,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          _buildDayNavBar(pal, isAr, coptic),
+          _buildDayNavBar(pal, isAr, coptic, isTomorrow: isTomorrow),
           const SizedBox(height: 6),
           _buildTabSelector(pal, isAr),
           const SizedBox(height: 6),
@@ -520,7 +524,9 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
   );
 }
 
-  Widget _buildDayNavBar(OccasionColors pal, bool isAr, String coptic) {
+  Widget _buildDayNavBar(OccasionColors pal, bool isAr, String coptic, {bool isTomorrow = false}) {
+    final headerDateLabel =
+        '${weekdayName(_currentDate.weekday, arabic: isAr)} ${formatDate(_currentDate, arabic: isAr)} • $coptic';
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
       decoration: BoxDecoration(
@@ -538,16 +544,44 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
             onPressed: () => _shiftDay(-1),
           ),
           Expanded(
-            child: Text(
-              '$_currentIso • $coptic',
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w700,
-                color: pal.ink,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (isTomorrow)
+                    Container(
+                      key: const Key('tomorrowReadingsBadge'),
+                      margin: const EdgeInsets.only(bottom: 3),
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: pal.primary,
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(
+                        context.tr('tomorrowReadings'),
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: pal.onPrimary,
+                        ),
+                      ),
+                    ),
+                  Text(
+                    headerDateLabel,
+                    key: const Key('readingsDateHeaderText'),
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      color: pal.ink,
+                    ),
+                    maxLines: 3,
+                    softWrap: true,
+                  ),
+                ],
               ),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
             ),
           ),
           IconButton(
@@ -743,10 +777,20 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     double textScale,
     String coptic,
     double effectiveBodyScale,
-    String todayIso,
-  ) {
+    String todayIso, {
+    bool isTomorrow = false,
+  }) {
     final sliverHeader = SliverToBoxAdapter(
-      child: _buildHeader(context, pal, isAr, textScale, coptic, todayIso, verse: verse),
+      child: _buildHeader(
+        context,
+        pal,
+        isAr,
+        textScale,
+        coptic,
+        todayIso,
+        isTomorrow: isTomorrow,
+        verse: verse,
+      ),
     );
 
     if (_isLoading) {
@@ -1084,12 +1128,13 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     double textScale,
     String coptic,
     double effectiveBodyScale,
-    String todayIso,
-  ) {
+    String todayIso, {
+    bool isTomorrow = false,
+  }) {
     if (verse == null) {
       return Column(
         children: [
-          _buildHeader(context, pal, isAr, textScale, coptic, todayIso),
+          _buildHeader(context, pal, isAr, textScale, coptic, todayIso, isTomorrow: isTomorrow),
           Expanded(
             child: MediaQuery(
               data: MediaQuery.of(context).copyWith(
@@ -1111,7 +1156,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
 
     return Column(
       children: [
-        _buildHeader(context, pal, isAr, textScale, coptic, todayIso, verse: verse),
+        _buildHeader(context, pal, isAr, textScale, coptic, todayIso, isTomorrow: isTomorrow, verse: verse),
         Expanded(
           child: MediaQuery(
             data: MediaQuery.of(context).copyWith(

@@ -222,6 +222,23 @@ void main() {
       });
     });
 
+    test('offline outside-window date returns ReadingsNetworkError immediately without calling Katameros (#109)',
+        () async {
+      final hostsCalled = <String>[];
+      final storeOffline = ReadingsStore(
+        baseUrl: 'https://hosting.example',
+        katamerosApiBase: 'https://katameros.example/readings/gregorian',
+        client: MockClient((req) async {
+          hostsCalled.add(req.url.host);
+          throw Exception('offline');
+        }),
+      );
+
+      final res = await storeOffline.fetchReadings('2026-12-25');
+      expect(res, isA<ReadingsNetworkError>());
+      expect(hostsCalled, ['hosting.example']);
+    });
+
     test('forceFetch falls back to valid cached JSON when network fails', () async {
       SharedPreferences.setMockInitialValues({
         'church_portal_readings_2026-11-30': jsonEncode(hostingJson),

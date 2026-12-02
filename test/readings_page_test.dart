@@ -11,10 +11,14 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:church_portal/core/date_localizations.dart';
+import 'package:church_portal/core/document_lang.dart';
 import 'package:church_portal/core/install_env.dart';
 import 'package:church_portal/core/theme.dart';
 import 'package:church_portal/data/readings_store.dart';
 import 'package:church_portal/domain/cairo_time.dart';
+import 'package:church_portal/domain/coptic_calendar.dart';
+import 'package:church_portal/domain/occasion_theme.dart' show ThemePresets, contrastRatio;
+import 'package:church_portal/domain/time_format.dart';
 import 'package:church_portal/state/providers.dart';
 import 'package:church_portal/ui/pages/readings_page.dart';
 import 'package:church_portal/ui/widgets/app_shell.dart';
@@ -213,18 +217,23 @@ void main() {
       expect(prevIcon.icon?.matchTextDirection, isTrue);
       expect(nextIcon.icon?.matchTextDirection, isTrue);
 
-      // Verify date displayed initially
-      expect(find.textContaining('2026-11-08'), findsOneWidget);
+      // Verify localized date displayed initially (no raw ISO date)
+      final nov8 = DateTime.utc(2026, 11, 8);
+      final nov7 = DateTime.utc(2026, 11, 7);
+      expect(find.textContaining('2026-11-08'), findsNothing);
+      expect(find.textContaining(formatDate(nov8, arabic: true)), findsOneWidget);
 
       // Tap prevDayButton -> shifts to 2026-11-07
       await tester.tap(prevBtn);
       await tester.pumpAndSettle();
-      expect(find.textContaining('2026-11-07'), findsOneWidget);
+      expect(find.textContaining('2026-11-07'), findsNothing);
+      expect(find.textContaining(formatDate(nov7, arabic: true)), findsOneWidget);
 
       // Tap nextDayButton -> shifts back to 2026-11-08
       await tester.tap(nextBtn);
       await tester.pumpAndSettle();
-      expect(find.textContaining('2026-11-08'), findsOneWidget);
+      expect(find.textContaining('2026-11-08'), findsNothing);
+      expect(find.textContaining(formatDate(nov8, arabic: true)), findsOneWidget);
     });
   });
 
@@ -510,11 +519,15 @@ void main() {
         expect(headerScaler.scale(16) / 16, lessThanOrEqualTo(1.5));
 
         // Scroll down to bring reading card into view in SliverList
-        await tester.drag(find.byType(CustomScrollView), const Offset(0, -300));
+        final itemTitle = lang == 'ar' ? 'المزمور' : 'Psalm';
+        await tester.scrollUntilVisible(
+          find.text(itemTitle),
+          150,
+          scrollable: find.byType(Scrollable).first,
+        );
         await tester.pumpAndSettle();
 
         // Reading card body textScaler is clamped to 2.5 (from 2.0 * 2.0 = 4.0)
-        final itemTitle = lang == 'ar' ? 'المزمور' : 'Psalm';
         final cardElement = tester.element(find.text(itemTitle).first);
         expect(MediaQuery.textScalerOf(cardElement), const TextScaler.linear(2.5));
       });
@@ -668,7 +681,8 @@ void main() {
       await tester.tap(goTodayBtn);
       await tester.pumpAndSettle();
 
-      expect(find.textContaining('2026-11-08'), findsOneWidget);
+      expect(find.textContaining('2026-11-08'), findsNothing);
+      expect(find.textContaining(formatDate(DateTime.utc(2026, 11, 8), arabic: true)), findsOneWidget);
       expect(find.byKey(const Key('commemoration_item')), findsOneWidget);
     });
 
@@ -784,9 +798,10 @@ void main() {
       String? initialTab,
     }) {
       return ProviderScope(
+        key: ValueKey('$dateIso-${locale.languageCode}-${fixedNow.microsecondsSinceEpoch}'),
         overrides: [
           installEnvProvider.overrideWithValue(FakeInstallEnv()),
-          nowProvider.overrideWith((ref) => Stream.value(fixedNow)),
+          nowProvider.overrideWithValue(AsyncValue.data(fixedNow)),
         ],
         child: MaterialApp(
           locale: locale,
@@ -860,7 +875,8 @@ void main() {
       await tester.tap(find.text(loc.okButtonLabel));
       await tester.pumpAndSettle();
 
-      expect(find.textContaining('2026-11-15'), findsOneWidget);
+      expect(find.textContaining('2026-11-15'), findsNothing);
+      expect(find.textContaining(formatDate(DateTime.utc(2026, 11, 15), arabic: true)), findsOneWidget);
       expect(find.text('قراءات يوم 15'), findsOneWidget);
 
       // Header Today («اليوم») button is now visible.
@@ -872,7 +888,8 @@ void main() {
       await tester.tap(todayBtn);
       await tester.pumpAndSettle();
 
-      expect(find.textContaining('2026-11-08'), findsOneWidget);
+      expect(find.textContaining('2026-11-08'), findsNothing);
+      expect(find.textContaining(formatDate(DateTime.utc(2026, 11, 8), arabic: true)), findsOneWidget);
       expect(find.text('قراءات اليوم 8'), findsOneWidget);
       expect(find.byKey(const Key('readingsHeaderTodayButton')), findsNothing);
     });
@@ -1222,6 +1239,209 @@ void main() {
 
       pendingSecondDay.complete(http.Response('Not Found', 404));
       await tester.pumpAndSettle();
+    });
+  });
+
+  group('PR 7B Readings polish (#112, #113, #109, #114)', () {
+    Widget build7BHarness({
+      required ReadingsStore store,
+      required String dateIso,
+      required DateTime fixedNow,
+      Locale locale = const Locale('ar'),
+      String? initialTab,
+      String themeKey = 'goldenHour',
+    }) {
+      return ProviderScope(
+        key: ValueKey('$dateIso-${locale.languageCode}-${fixedNow.microsecondsSinceEpoch}'),
+        overrides: [
+          installEnvProvider.overrideWithValue(FakeInstallEnv()),
+          nowProvider.overrideWithValue(AsyncValue.data(fixedNow)),
+        ],
+        child: MaterialApp(
+          locale: locale,
+          supportedLocales: const [Locale('ar'), Locale('en')],
+          localizationsDelegates: appLocalizationsDelegates,
+          theme: buildTheme(locale, palette: ThemePresets.palettes[themeKey]!, key: themeKey),
+          home: Scaffold(
+            body: ReadingsPage(
+              dateIso: dateIso,
+              initialTab: initialTab,
+              store: store,
+            ),
+          ),
+        ),
+      );
+    }
+
+    Map<String, dynamic> fixtureFor(String iso, {String coptic = '11/3/1743'}) => {
+          ...sampleFixture,
+          'date': iso,
+          'coptic': coptic,
+        };
+
+    testWidgets('header displays localized weekday + formatDate + CopticDate without raw ISO date (#113)',
+        (tester) async {
+      final date = DateTime.utc(2026, 11, 20);
+      final expectedCopticAr = CopticDate.fromGregorian(date).format(arabic: true);
+      final expectedCopticEn = CopticDate.fromGregorian(date).format(arabic: false);
+      final fixedNow = CairoTime.at(2026, 11, 20, 12 * 60).toUtc();
+
+      final store = ReadingsStore(
+        baseUrl: 'https://hosting.example',
+        katamerosApiBase: 'https://katameros.example/readings/gregorian',
+        client: MockClient((_) async => http.Response.bytes(
+              utf8.encode(jsonEncode(fixtureFor('2026-11-20', coptic: '11/3/1743'))),
+              200,
+            )),
+      );
+      addTearDown(store.close);
+
+      // Arabic
+      await tester.pumpWidget(build7BHarness(store: store, dateIso: '2026-11-20', fixedNow: fixedNow));
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('2026-11-20'), findsNothing);
+      expect(find.textContaining('11/3/1743'), findsNothing);
+      expect(find.textContaining(weekdayName(date.weekday, arabic: true)), findsOneWidget);
+      expect(find.textContaining(formatDate(date, arabic: true)), findsOneWidget);
+      expect(find.textContaining(expectedCopticAr), findsOneWidget);
+
+      // English
+      await tester.pumpWidget(build7BHarness(
+        store: store,
+        dateIso: '2026-11-20',
+        fixedNow: fixedNow,
+        locale: const Locale('en'),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('2026-11-20'), findsNothing);
+      expect(find.textContaining('11/3/1743'), findsNothing);
+      expect(find.textContaining(weekdayName(date.weekday, arabic: false)), findsOneWidget);
+      expect(find.textContaining(formatDate(date, arabic: false)), findsOneWidget);
+      expect(find.textContaining(expectedCopticEn), findsOneWidget);
+    });
+
+    testWidgets('/readings/<tomorrowIso> shows "Tomorrow\'s readings" badge cleanly across widths, locales & themes (#112)',
+        (tester) async {
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      tester.view.devicePixelRatio = 1.0;
+
+      final fixedNow = CairoTime.at(2026, 11, 20, 19 * 60).toUtc();
+      final store = ReadingsStore(
+        baseUrl: 'https://hosting.example',
+        katamerosApiBase: 'https://katameros.example/readings/gregorian',
+        client: MockClient((_) async => http.Response.bytes(
+              utf8.encode(jsonEncode(fixtureFor('2026-11-21'))),
+              200,
+            )),
+      );
+      addTearDown(store.close);
+
+      for (final themeKey in const ['goldenHour', 'holyWeek']) {
+        for (final width in const [320.0, 400.0, 1400.0]) {
+          for (final locale in const [Locale('ar'), Locale('en')]) {
+            tester.view.physicalSize = Size(width, 900);
+            tester.platformDispatcher.textScaleFactorTestValue = 2.0;
+
+            await tester.pumpWidget(build7BHarness(
+              store: store,
+              dateIso: '2026-11-21',
+              fixedNow: fixedNow,
+              locale: locale,
+              themeKey: themeKey,
+            ));
+            await tester.pumpAndSettle();
+
+            final badge = find.byKey(const Key('tomorrowReadingsBadge'));
+            expect(badge, findsOneWidget);
+            expect(
+              find.descendant(
+                of: badge,
+                matching: find.text(locale.languageCode == 'ar' ? 'قراءات الغد' : "Tomorrow's readings"),
+              ),
+              findsOneWidget,
+            );
+            final badgeContainer = tester.widget<Container>(badge);
+            final deco = badgeContainer.decoration! as BoxDecoration;
+            final label = tester.widget<Text>(find.descendant(of: badge, matching: find.byType(Text)));
+            expect(
+              contrastRatio(label.style!.color!.toARGB32(), deco.color!.toARGB32()),
+              greaterThanOrEqualTo(4.5),
+            );
+            expect(tester.takeException(), isNull, reason: '$themeKey width=$width lang=${locale.languageCode}');
+          }
+        }
+      }
+
+      // Also visible on Verse tab, hidden on today and past dates.
+      await tester.pumpWidget(build7BHarness(
+        store: store,
+        dateIso: '2026-11-21',
+        fixedNow: fixedNow,
+        initialTab: 'verse',
+      ));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('tomorrowReadingsBadge')), findsOneWidget);
+
+      await tester.pumpWidget(build7BHarness(
+        store: store,
+        dateIso: '2026-11-20',
+        fixedNow: fixedNow,
+      ));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('tomorrowReadingsBadge')), findsNothing);
+    });
+
+    testWidgets('invalid overflow date /readings/2026-13-45 falls back to today with noindex (#114)', (tester) async {
+      final applied = <DocumentHeadSpec>[];
+      debugOnRouteMeta = applied.add;
+      addTearDown(() => debugOnRouteMeta = null);
+
+      final fixedNow = CairoTime.at(2026, 11, 20, 12 * 60).toUtc();
+      final store = ReadingsStore(
+        baseUrl: 'https://hosting.example',
+        katamerosApiBase: 'https://katameros.example/readings/gregorian',
+        client: MockClient((_) async => http.Response.bytes(
+              utf8.encode(jsonEncode(fixtureFor('2026-11-20'))),
+              200,
+            )),
+      );
+      addTearDown(store.close);
+
+      await tester.pumpWidget(build7BHarness(
+        store: store,
+        dateIso: '2026-13-45',
+        fixedNow: fixedNow,
+      ));
+      await tester.pumpAndSettle();
+
+      expect(applied.last.noIndex, isTrue);
+      expect(applied.last.canonicalUrl, isNull);
+      expect(find.textContaining(formatDate(DateTime.utc(2026, 11, 20), arabic: true)), findsOneWidget);
+    });
+
+    testWidgets('offline outside-window date shows network error UI instead of 404 notAvailable (#109)',
+        (tester) async {
+      final fixedNow = CairoTime.at(2026, 11, 20, 12 * 60).toUtc();
+      SharedPreferences.setMockInitialValues({});
+      final store = ReadingsStore(
+        baseUrl: 'https://hosting.example',
+        katamerosApiBase: 'https://katameros.example/readings/gregorian',
+        client: MockClient((_) async => throw Exception('offline')),
+      );
+      addTearDown(store.close);
+
+      await tester.pumpWidget(build7BHarness(
+        store: store,
+        dateIso: '2026-12-25',
+        fixedNow: fixedNow,
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.byIcon(Icons.wifi_off_rounded), findsOneWidget);
+      expect(find.byIcon(Icons.event_busy_rounded), findsNothing);
     });
   });
 }
