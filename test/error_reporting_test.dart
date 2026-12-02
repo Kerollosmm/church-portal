@@ -164,6 +164,11 @@ void main() {
       expect(scrubText('Liturgy at 07:00, HTTP 404, 3 retries'), 'Liturgy at 07:00, HTTP 404, 3 retries');
       expect(scrubText('call ٠١٢٣٤٥٦٧٨٩٠ or 012-345-6789'), 'call [number] or [number]');
       expect(scrubText('see https://x.web.app/ask?q=secret#frag now'), 'see https://x.web.app/ask now');
+      expect(scrubText('load https://user:secretPass@x.web.app/main.dart.js_15.part.js?tok=1#f failed'),
+          'load https://x.web.app/main.dart.js_15.part.js failed');
+      expect(scrubText('fetch http://tokenOnly@localhost:8080/api'), 'fetch http://localhost:8080/api');
+      expect(scrubText('reset https://example.com/reset?email=foo@bar.com'), 'reset https://example.com/reset');
+      expect(scrubText('anchor https://example.com?email=foo@bar.com'), 'anchor https://example.com');
       expect(stripQuery('/section/youth?lang=en#top'), '/section/youth');
     });
 

@@ -21,12 +21,15 @@ final RegExp _email = RegExp(r'[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}'
 // leading +: phone numbers (Egyptian mobiles are 11 digits) and other ids.
 // Arabic-Indic digits too (٠-٩, ۰-۹).
 final RegExp _longNumber = RegExp(r'\+?[0-9٠-٩۰-۹](?:[ \-.]?[0-9٠-٩۰-۹]){6,}');
+final RegExp _urlWithUserinfo = RegExp(r'([A-Za-z][A-Za-z0-9+.\-]*://)[^\s/@?#"]+@');
 final RegExp _urlWithQuery = RegExp(r'(https?://[^\s?#"]+)[?#][^\s"]*');
 
 /// Removes personal data that can hide in free text (an exception message,
-/// a log line): e-mail addresses, phone numbers / long digit runs, URL query
-/// strings. Short numbers (times, counts, HTTP codes) are kept.
+/// a log line): URL userinfo, URL query strings/fragments, e-mail addresses, and
+/// phone numbers / long digit runs. Short numbers (times, counts, HTTP codes)
+/// are kept.
 String scrubText(String text) => text
+    .replaceAllMapped(_urlWithUserinfo, (m) => m.group(1)!)
     .replaceAllMapped(_urlWithQuery, (m) => m.group(1)!)
     .replaceAll(_email, '[email]')
     .replaceAll(_longNumber, '[number]');
