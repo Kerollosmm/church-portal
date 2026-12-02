@@ -483,6 +483,110 @@ void main() {
         raw.close();
       });
     });
+
+    test('warm non-empty cache emits at 0 ms even while SeedGate check hangs', () {
+      fakeAsync((async) {
+        final raw = StreamController<({List<String> value, bool isFromCache})>();
+        final stalledGate = Completer<bool>();
+        final gate = SeedGate(() => stalledGate.future);
+        final values = <List<String>>[];
+
+        final sub = guardTimeSensitive<String>(
+          raw: raw.stream,
+          gate: gate,
+          timeout: const Duration(seconds: 8),
+          readCache: () async => null,
+          unseededFallback: const ['seed-mass'],
+          onSeed: (_) {},
+          onMissError: () => TimeoutException('timeout'),
+        ).listen(values.add);
+
+        raw.add((value: const ['cached-mass'], isFromCache: true));
+        async.flushMicrotasks();
+
+        expect(values, [
+          ['cached-mass'],
+        ]);
+
+        sub.cancel();
+        raw.close();
+      });
+    });
+
+    test('non-empty server snapshot on uncertain gate (check failed) emits live data', () {
+      fakeAsync((async) {
+        final raw = StreamController<({List<String> value, bool isFromCache})>();
+        final gate = SeedGate(() async => throw TimeoutException('settings read stalled'));
+        final values = <List<String>>[];
+        final seedMarks = <bool>[];
+
+        final sub = guardTimeSensitive<String>(
+          raw: raw.stream,
+          gate: gate,
+          timeout: const Duration(seconds: 8),
+          readCache: () async => null,
+          unseededFallback: const ['seed-mass'],
+          onSeed: seedMarks.add,
+          onMissError: () => TimeoutException('timeout'),
+        ).listen(values.add);
+
+        raw.add((value: const ['live-mass'], isFromCache: false));
+        async.flushMicrotasks();
+
+        expect(values, [
+          ['live-mass'],
+        ]);
+        expect(seedMarks, isNot(contains(true)));
+
+        sub.cancel();
+        raw.close();
+      });
+    });
+
+    test('cancelling while watchdog readCache awaits gate.check() does not set seed mark', () {
+      fakeAsync((async) {
+        final raw = StreamController<({List<String> value, bool isFromCache})>();
+        var calls = 0;
+        final secondCheck = Completer<bool>();
+        final gate = SeedGate(() {
+          calls++;
+          if (calls == 1) return Future<bool>.value(false);
+          return secondCheck.future;
+        });
+        final values = <List<String>>[];
+        final seedMarks = <bool>[];
+
+        final sub = guardTimeSensitive<String>(
+          raw: raw.stream,
+          gate: gate,
+          timeout: const Duration(seconds: 8),
+          readCache: () async => null,
+          unseededFallback: const ['seed-mass'],
+          onSeed: seedMarks.add,
+          onMissError: () => TimeoutException('timeout'),
+        ).listen(values.add);
+
+        // Initial check runs at onListen -> markerAbsent = true.
+        async.flushMicrotasks();
+        expect(gate.markerAbsent, isTrue);
+
+        // Cold empty cache stalls 8 s -> watchdog readCache awaits gate.check() (secondCheck).
+        raw.add((value: const [], isFromCache: true));
+        async.elapse(const Duration(seconds: 8));
+        expect(calls, 2);
+
+        // Cancel before the re-check completes; resolving false afterwards must not mark onSeed(true).
+        sub.cancel();
+        async.flushMicrotasks();
+        secondCheck.complete(false);
+        async.flushMicrotasks();
+
+        expect(values, isEmpty);
+        expect(seedMarks, isEmpty);
+
+        raw.close();
+      });
+    });
   });
 
   group('_col watchdog (facilities / alerts)', () {
@@ -630,6 +734,76 @@ void main() {
       await tester.pump();
       expect(find.byType(AlertBanner), findsOneWidget);
       expect(find.byType(Text), findsNothing);
+    });
+
+    test('6. fresh repo with unseeded DB holds partial non-empty server snapshot behind seed', () {
+      fakeAsync((async) {
+        final db = _FakeFirestore()..churchExists = false;
+        final repo = FirestoreRepository(db, _colSeed());
+        final values = <List<Facility>>[];
+        final errors = <Object>[];
+
+        final sub = repo.facilities().listen(values.add, onError: errors.add);
+        async.flushMicrotasks();
+
+        // Mid-seed partial write reaches facilities before settings/church exists.
+        db.stream('facilities').add(_FakeQuerySnapshot(
+              docs: [_facilityDoc('fac-partial', 'Partial Hall')],
+              isFromCache: false,
+              docChanges: [_FakeDocChange()],
+            ));
+        async.flushMicrotasks();
+
+        expect(errors, isEmpty);
+        expect(values, hasLength(1));
+        expect(values.single.map((f) => f.id), ['fac-seed']);
+        expect(repo.servingSeed.value, isTrue);
+
+        // Once settings/church is written, the next snapshot delivers live data.
+        db.churchExists = true;
+        db.stream('facilities').add(_FakeQuerySnapshot(
+              docs: [_facilityDoc('fac-live', 'Live Hall')],
+              isFromCache: false,
+              docChanges: [_FakeDocChange()],
+            ));
+        async.flushMicrotasks();
+
+        expect(values.last.map((f) => f.id), ['fac-live']);
+        expect(repo.servingSeed.value, isFalse);
+
+        sub.cancel();
+        db.dispose();
+      });
+    });
+
+    test('7. fresh repo with unseeded DB serves seed after cold empty cache + 8 s silence', () {
+      fakeAsync((async) {
+        final db = _FakeFirestore()..churchExists = false;
+        final repo = FirestoreRepository(db, _colSeed());
+        final values = <List<Facility>>[];
+        final errors = <Object>[];
+
+        final sub = repo.facilities().listen(values.add, onError: errors.add);
+        async.flushMicrotasks();
+
+        db.stream('facilities').add(_FakeQuerySnapshot(
+              docs: const [],
+              isFromCache: true,
+              docChanges: const [],
+            ));
+        async.flushMicrotasks();
+        expect(values, isEmpty);
+
+        async.elapse(const Duration(seconds: 8));
+
+        expect(errors, isEmpty);
+        expect(values, hasLength(1));
+        expect(values.single.map((f) => f.id), ['fac-seed']);
+        expect(repo.servingSeed.value, isTrue);
+
+        sub.cancel();
+        db.dispose();
+      });
     });
   });
 }

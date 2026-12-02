@@ -561,6 +561,7 @@ Stream<List<T>> guardTimeSensitive<T>({
 
   filtered = StreamController<List<T>>(
     onListen: () {
+      if (!gate.isSeeded) unawaited(gate.check());
       unawaited(gate.whenSeeded.then((_) {
         if (cancelled || filtered.isClosed) return;
         if (heldLive != null) {
@@ -582,8 +583,9 @@ Stream<List<T>> guardTimeSensitive<T>({
         (snap) async {
           if (snap.value.isNotEmpty) {
             // Keep partial writes hidden behind the bundled seed while settings/church
-            // is confirmed absent (e.g. mid-seed collection-first upload).
-            if (!gate.isSeeded && gate.markerAbsent) {
+            // is absent (e.g. mid-seed collection-first upload); warm cache snapshots
+            // emit immediately unless the database is already known to be unseeded.
+            if (!gate.isSeeded && (gate.markerAbsent || !snap.isFromCache)) {
               sub?.pause();
               var seeded = false;
               try {
@@ -592,7 +594,7 @@ Stream<List<T>> guardTimeSensitive<T>({
                 if (!cancelled) sub?.resume();
               }
               if (cancelled || filtered.isClosed) return;
-              if (!seeded && !gate.isSeeded) {
+              if (!seeded && !gate.isSeeded && gate.markerAbsent) {
                 heldLive = snap.value;
                 holdingEmptyServer = false;
                 setSeedMark(true);
@@ -660,6 +662,7 @@ Stream<List<T>> guardTimeSensitive<T>({
     readCache: () async {
       if (!gate.isSeeded && gate.markerAbsent) {
         final seeded = await gate.check();
+        if (cancelled || filtered.isClosed) return null;
         if (!seeded && !gate.isSeeded) {
           setSeedMark(true);
           return unseededFallback;
