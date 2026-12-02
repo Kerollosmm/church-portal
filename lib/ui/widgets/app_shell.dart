@@ -952,7 +952,7 @@ class _AppDrawer extends ConsumerWidget {
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             // Maroon header with the seal (the posters' tab, laid flat).
             Container(
-              padding: const EdgeInsetsDirectional.fromSTEB(16, 18, 8, 20),
+              padding: const EdgeInsetsDirectional.fromSTEB(16, 10, 10, 14),
               decoration: BoxDecoration(
                 gradient: context.pal.barGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter),
                 border: context.pal.barEdge == null
@@ -960,52 +960,72 @@ class _AppDrawer extends ConsumerWidget {
                     : Border(bottom: BorderSide(color: context.pal.barEdge!, width: 2)),
                 borderRadius: const BorderRadius.vertical(bottom: Radius.circular(28)),
               ),
-              child: Row(children: [
-                GestureDetector(
-                  key: const ValueKey('drawer-seal-open-notifications'),
-                  onLongPress: () {
-                    Navigator.of(context).pop();
-                    context.go('/notifications');
-                  },
-                  child: Container(
-                    padding: const EdgeInsets.all(1.5),
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: context.pal.onBarAccent,
-                      boxShadow: [BoxShadow(color: context.pal.shadow(0.45), blurRadius: 8, offset: const Offset(0, 2))],
-                    ),
-                    child: const ChurchSeal(size: 52),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [
+                      IconButton(
+                        key: const Key('drawerSearch'),
+                        tooltip: context.tr('search'),
+                        color: context.pal.onBar,
+                        style: IconButton.styleFrom(
+                          minimumSize: const Size(48, 48),
+                          backgroundColor: context.pal.onBar.withValues(alpha: 0.14),
+                        ),
+                        icon: const Icon(Icons.search_rounded),
+                        onPressed: () {
+                          Navigator.of(context).pop();
+                          context.go('/search');
+                        },
+                      ),
+                      const SizedBox(width: 4),
+                      IconButton(
+                        tooltip: context.tr('close'),
+                        color: context.pal.onBar,
+                        style: IconButton.styleFrom(
+                          minimumSize: const Size(48, 48),
+                          backgroundColor: context.pal.onBar.withValues(alpha: 0.14),
+                        ),
+                        icon: const Icon(Icons.close_rounded),
+                        onPressed: () => Navigator.of(context).pop(),
+                      ),
+                    ],
                   ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Text(settings == null ? context.tr('appName') : context.pick(settings.nameAr, settings.nameEn),
-                      maxLines: 3,
-                      overflow: TextOverflow.ellipsis,
-                      style: displayStyle(context, size: 17, color: context.pal.onBar, height: 1.4)),
-                ),
-                IconButton(
-                  key: const Key('drawerSearch'),
-                  tooltip: context.tr('search'),
-                  color: context.pal.onBar,
-                  style: IconButton.styleFrom(
-                    minimumSize: const Size(48, 48),
-                    backgroundColor: context.pal.onBar.withValues(alpha: 0.14),
+                  const SizedBox(height: 4),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      GestureDetector(
+                        key: const ValueKey('drawer-seal-open-notifications'),
+                        onLongPress: () {
+                          Navigator.of(context).pop();
+                          context.go('/notifications');
+                        },
+                        child: Container(
+                          padding: const EdgeInsets.all(1.5),
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: context.pal.onBarAccent,
+                            boxShadow: [BoxShadow(color: context.pal.shadow(0.45), blurRadius: 8, offset: const Offset(0, 2))],
+                          ),
+                          child: const ChurchSeal(size: 52),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Text(
+                          settings == null ? context.tr('appName') : context.pick(settings.nameAr, settings.nameEn),
+                          maxLines: 4,
+                          overflow: TextOverflow.ellipsis,
+                          style: displayStyle(context, size: 17, color: context.pal.onBar, height: 1.35),
+                        ),
+                      ),
+                    ],
                   ),
-                  icon: const Icon(Icons.search_rounded),
-                  onPressed: () {
-                    Navigator.of(context).pop();
-                    context.go('/search');
-                  },
-                ),
-                IconButton(
-                  tooltip: context.tr('close'),
-                  color: context.pal.onBar,
-                  style: IconButton.styleFrom(backgroundColor: context.pal.onBar.withValues(alpha: 0.14)),
-                  icon: const Icon(Icons.close_rounded),
-                  onPressed: () => Navigator.of(context).pop(),
-                ),
-              ]),
+                ],
+              ),
             ),
             const SizedBox(height: 6),
             if (church.isNotEmpty) group(context.tr('navChurch'), church),

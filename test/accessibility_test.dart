@@ -1409,6 +1409,8 @@ void main() {
 
           final drawerToggle = find.byKey(const Key('drawerLanguageToggle'));
           expect(drawerToggle, findsOneWidget);
+          await tester.ensureVisible(drawerToggle);
+          await tester.pumpAndSettle();
           expect(tester.getSize(drawerToggle).height, greaterThanOrEqualTo(48.0));
 
           // Tapping it switches locale
@@ -1434,6 +1436,31 @@ void main() {
             }
           });
         }
+      }
+
+      for (final size in const [Size(320, 640), Size(390, 844)]) {
+        testWidgets('Drawer header displays full Arabic church name without squeezing at ${size.width.toInt()} px', (tester) async {
+          final (_, container) = await _pumpApp(
+            tester,
+            size: size,
+            textScale: 1.0,
+            locale: const Locale('ar'),
+          );
+          final scaffoldFinder = find.byType(Scaffold);
+          tester.state<ScaffoldState>(scaffoldFinder.first).openEndDrawer();
+          await tester.pumpAndSettle();
+
+          final settings = container.read(settingsProvider).value!;
+          final drawer = find.byType(Drawer);
+          final titleFinder = find.descendant(of: drawer, matching: find.text(settings.nameAr));
+          expect(titleFinder, findsOneWidget);
+          final box = tester.renderObject<RenderBox>(titleFinder);
+          expect(box.size.width, greaterThanOrEqualTo(170.0),
+              reason: 'Church name in drawer header must not be squeezed by inline action buttons at ${size.width.toInt()} px');
+          final textWidget = tester.widget<Text>(titleFinder);
+          expect(textWidget.maxLines, greaterThanOrEqualTo(4));
+          expect(tester.takeException(), isNull);
+        });
       }
     });
 

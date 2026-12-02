@@ -225,8 +225,6 @@ GoRouter buildAppRouter(Ref ref, {bool? isWeb, String initialLocation = '/'}) {
           GoRoute(path: '/church-activities', pageBuilder: (c, s) => _page(s, const ActivitiesPage())),
           GoRoute(path: '/activities', redirect: (_, s) => _redirectWithQuery('/church-activities', s)),
           GoRoute(path: '/priests', redirect: (_, s) => _redirectWithQuery('/about', s)),
-          GoRoute(path: '/clinics', redirect: (_, s) => _redirectWithQuery('/', s)),
-          GoRoute(path: '/clinics/:id', redirect: (_, s) => _redirectWithQuery('/', s)),
           GoRoute(path: '/public-services', pageBuilder: (c, s) => _page(s, const PublicServicesPage())),
           GoRoute(path: '/contact', pageBuilder: (c, s) => _page(s, const ContactPage())),
           GoRoute(

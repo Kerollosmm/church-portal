@@ -84,7 +84,6 @@ String _canonicalInternalPath(String path) => switch (path) {
       '/priests' => '/about',
       '/notices' => '/notifications',
       '/donations' => '/page/donations',
-      '/clinics' => '/',
       _ => path,
     };
 

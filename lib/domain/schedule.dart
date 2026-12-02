@@ -638,9 +638,10 @@ NextMassResult computeNextMass({
 }
 
 /// Day tabs on the mass-schedule page.
-enum ScheduleTab { friday, sunday, wednesday, saturday, other }
+enum ScheduleTab { all, friday, sunday, wednesday, saturday, other }
 
 const Map<ScheduleTab, Set<int>> scheduleTabWeekdays = {
+  ScheduleTab.all: {1, 2, 3, 4, 5, 6, 7},
   ScheduleTab.friday: {5},
   ScheduleTab.sunday: {7},
   ScheduleTab.wednesday: {3},
@@ -691,7 +692,29 @@ List<Liturgy> vespersAndPraise(Iterable<Liturgy> all, {DateTime? now}) {
   list.sort((a, b) {
     final w = (a.weekday ?? 0).compareTo(b.weekday ?? 0);
     if (w != 0) return w;
-    return (a.startMinutes ?? 0).compareTo(b.startMinutes ?? 0);
+    final c = (a.startMinutes ?? 0).compareTo(b.startMinutes ?? 0);
+    return c != 0 ? c : a.order.compareTo(b.order);
+  });
+  return list;
+}
+
+/// Vespers & praise services filtered for [tab]. Weekly services match
+/// `weekday`; dated one-offs derive their weekday from `CairoTime.calendarDate(date)`.
+List<Liturgy> vespersAndPraiseForTab(Iterable<Liturgy> all, ScheduleTab tab, {DateTime? now}) {
+  final base = vespersAndPraise(all, now: now);
+  final days = scheduleTabWeekdays[tab]!;
+  int? effectiveWeekday(Liturgy l) => l.date != null ? CairoTime.calendarDate(l.date!).weekday : l.weekday;
+  final list = tab == ScheduleTab.all
+      ? List<Liturgy>.of(base)
+      : [
+          for (final l in base)
+            if (effectiveWeekday(l) case final wd? when days.contains(wd)) l,
+        ];
+  list.sort((a, b) {
+    final w = (effectiveWeekday(a) ?? 0).compareTo(effectiveWeekday(b) ?? 0);
+    if (w != 0) return w;
+    final c = (a.startMinutes ?? 0).compareTo(b.startMinutes ?? 0);
+    return c != 0 ? c : a.order.compareTo(b.order);
   });
   return list;
 }

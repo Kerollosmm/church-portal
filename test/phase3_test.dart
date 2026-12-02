@@ -345,10 +345,15 @@ void main() {
       expect(applied.last.noIndex, isTrue);
       expect(applied.last.canonicalUrl, isNull);
 
-      router.go('/clinics'); // old clinics route redirects to home
+      router.go('/clinics'); // removed route renders 404 with noindex
       await tester.pumpAndSettle();
-      expect(applied.last.canonicalUrl, 'https://maximos-domadios-church.web.app/');
-      expect(applied.last.noIndex, isFalse);
+      expect(applied.last.noIndex, isTrue);
+      expect(applied.last.canonicalUrl, isNull);
+
+      router.go('/clinics/c1'); // removed detail route renders 404 with noindex
+      await tester.pumpAndSettle();
+      expect(applied.last.noIndex, isTrue);
+      expect(applied.last.canonicalUrl, isNull);
 
       router.go('/mass-schedule');
       await tester.pumpAndSettle();

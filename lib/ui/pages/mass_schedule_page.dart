@@ -24,19 +24,15 @@ class MassSchedulePage extends ConsumerStatefulWidget {
 }
 
 class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
-  late ScheduleTab _tab = _todayTab();
+  ScheduleTab _tab = ScheduleTab.all;
   bool _seasons = false;
   bool _seasonDefaultApplied = false;
 
   /// Audience filter of the seasonal lists (ADR-041); '' = everyone.
   String _audience = '';
 
-  static ScheduleTab _todayTab() {
-    final wd = CairoTime.now().weekday;
-    return scheduleTabWeekdays.entries.firstWhere((e) => e.value.contains(wd)).key;
-  }
-
   String _tabLabel(ScheduleTab t) => switch (t) {
+        ScheduleTab.all => context.tr('allCategories'),
         ScheduleTab.friday => context.tr('friday'),
         ScheduleTab.sunday => context.tr('sunday'),
         ScheduleTab.wednesday => context.tr('wednesday'),
@@ -200,7 +196,7 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
 
   List<Widget> _weekly(BuildContext context, List<Liturgy> all, List<Season> seasons, DateTime now) {
     final list = regularLiturgiesForTab(all, _tab, now: now);
-    final vespers = vespersAndPraise(all, now: now);
+    final vespers = vespersAndPraiseForTab(all, _tab, now: now);
     final special = upcomingSpecialLiturgies(all, now);
     // Additive seasons in effect now (e.g. an evening revival): the weekly
     // view stays open, so their services (and feast liturgy) are listed here.
@@ -210,7 +206,7 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
       context: seasons,
       now: now,
     );
-    final showWeekday = _tab == ScheduleTab.other;
+    final showWeekday = _tab == ScheduleTab.all || _tab == ScheduleTab.other;
     // Services at the same time in another hall, across every list shown
     // (ADR-041; Codex / CodeRabbit review on PR #32).
     final opts = ref.watch(featuresProvider.select((f) => f.programOptions));
@@ -292,10 +288,8 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
               heldOn: l.date == null ? heldOn(l) : null,
             ),
         ]),
-      SectionTitle(context.tr('vespersPraise'), icon: Icons.nightlight_round),
-      if (vespers.isEmpty)
-        const EmptyState()
-      else
+      if (vespers.isNotEmpty) ...[
+        SectionTitle(context.tr('vespersPraise'), icon: Icons.nightlight_round),
         ResponsiveGrid(children: [
           for (final l in vespers)
             LiturgyCard(
@@ -306,6 +300,7 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
                 notHeldToday: offToday(l),
                 heldOn: l.date == null ? heldOn(l) : null),
         ]),
+      ],
     ];
   }
 

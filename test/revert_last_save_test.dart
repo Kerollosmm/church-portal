@@ -910,6 +910,31 @@ void main() {
       expect(repo.docs['liturgies/sun-1']!['nameAr'], 'القداس الحالي');
     });
 
+    test('#160 revert copy clearly states restoring previous saved version before {u} at {t}', () {
+      for (final langIndex in [0, 1]) {
+        final summary = adminStrings['revertConfirmSummary']![langIndex];
+        final discardSummary = adminStrings['revertConfirmSummaryDiscardUnsaved']![langIndex];
+        final meta = adminStrings['revertSavedMeta']![langIndex];
+
+        expect(summary, isNotEmpty);
+        expect(discardSummary, isNot(startsWith('سيتم تجاهل التعديلات غير المحفوظة')));
+        expect(discardSummary, isNot(startsWith('Unsaved edits')));
+        expect(meta, contains('{u}'));
+        expect(meta, contains('{t}'));
+        if (langIndex == 0) {
+          expect(summary, contains('القيم السابقة للحقول التي تغيّرت'));
+          expect(discardSummary, startsWith('سيتم استعادة القيم السابقة للحقول التي تغيّرت'));
+          expect(meta, contains('القيم السابقة'));
+          expect(meta, contains('قبل'));
+        } else {
+          expect(summary.toLowerCase(), contains('previous values of the fields changed'));
+          expect(discardSummary.toLowerCase(), startsWith('the previous values of the fields changed'));
+          expect(meta.toLowerCase(), contains('previous values'));
+          expect(meta.toLowerCase(), contains('before'));
+        }
+      }
+    });
+
     testWidgets('blocks season key revert when active linked services reference current key, while allowing name revert',
         (tester) async {
       tester.view.physicalSize = const Size(1000, 1800);
