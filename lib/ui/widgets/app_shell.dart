@@ -947,7 +947,12 @@ class _AppDrawer extends ConsumerWidget {
     return Drawer(
       child: Stack(children: [
         const Positioned.fill(child: WarmBackdrop()),
-        SafeArea(
+        // Ink from ListTile.selectedTileColor and ripples paints onto the
+        // nearest ancestor Material; place a transparent Material above
+        // WarmBackdrop so selected pills are not occluded by cream paper.
+        Material(
+          type: MaterialType.transparency,
+          child: SafeArea(
           child: SingleChildScrollView(
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             // Maroon header with the seal (the posters' tab, laid flat).
@@ -1073,6 +1078,7 @@ class _AppDrawer extends ConsumerWidget {
             const SizedBox(height: 16),
             ]),
           ),
+        ),
         ),
       ]),
     );
