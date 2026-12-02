@@ -1409,6 +1409,8 @@ void main() {
 
           final drawerToggle = find.byKey(const Key('drawerLanguageToggle'));
           expect(drawerToggle, findsOneWidget);
+          await tester.ensureVisible(drawerToggle);
+          await tester.pumpAndSettle();
           expect(tester.getSize(drawerToggle).height, greaterThanOrEqualTo(48.0));
 
           // Tapping it switches locale

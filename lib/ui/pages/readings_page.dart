@@ -85,7 +85,7 @@ class ReadingsPage extends ConsumerStatefulWidget {
   ConsumerState<ReadingsPage> createState() => _ReadingsPageState();
 }
 
-final _trailingScriptureRange = RegExp(r'(\d[\d\s:,\-–—.;/]*)$');
+final _trailingScriptureRange = RegExp(r'([0-9٠-٩۰-۹][0-9٠-٩۰-۹\s:,\-–—.;/]*)$');
 
 /// Isolates the trailing chapter/verse range LTR (`\u2066...\u2069`) in RTL text
 /// so `متى 10:24-33` and `1 كورنثوس 12: 1-11` keep the book name RTL and numbers LTR.

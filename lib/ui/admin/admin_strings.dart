@@ -970,20 +970,20 @@ const Map<String, List<String>> adminStrings = {
   'revertFailed': ['تعذّر الرجوع لآخر حفظ: {e}', 'Could not revert last save: {e}'],
   'revertConfirmTitle': ['تأكيد الرجوع لآخر حفظ', 'Confirm reverting last save'],
   'revertConfirmSummary': [
-    'سيتم استعادة النسخة المحفوظة السابقة على الموقع، وستتغيّر القيم التالية:',
-    'The previous saved version will be restored on the site with these values:',
+    'سيتم استعادة القيم السابقة للحقول التي تغيّرت في الحفظ الأخير على الموقع:',
+    'The previous values of the fields changed in the last save will be restored on the site:',
   ],
   'revertConfirmSummaryDiscardUnsaved': [
-    'سيتم استعادة النسخة المحفوظة السابقة على الموقع (مع تجاهل التعديلات غير المحفوظة في النموذج):',
-    'The previous saved version will be restored on the site (unsaved edits in this form will be discarded):',
+    'سيتم استعادة القيم السابقة للحقول التي تغيّرت في الحفظ الأخير على الموقع (مع تجاهل التعديلات غير المحفوظة في النموذج):',
+    'The previous values of the fields changed in the last save will be restored on the site (unsaved edits in this form will be discarded):',
   ],
   'revertSeasonKeyBlocked': [
     'لا يمكن الرجوع عن رمز الموسم «{k}» لأن هناك {c} خدمات مرتبطة به حاليًا.',
     'Cannot revert season key "{k}" while {c} services are still linked to it.',
   ],
   'revertSavedMeta': [
-    'الرجوع إلى النسخة السابقة (قبل حفظ {u} في {t})',
-    'Restoring the previous saved version (before {u} saved on {t})',
+    'الرجوع إلى القيم السابقة (قبل حفظ {u} في {t})',
+    'Restoring the previous values (before {u} saved on {t})',
   ],
   // PR 7.4: facilities auto-hide empty detail page hint
   'facilityEmptyDetailHint': [

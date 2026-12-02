@@ -952,7 +952,7 @@ class _AppDrawer extends ConsumerWidget {
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             // Maroon header with the seal (the posters' tab, laid flat).
             Container(
-              padding: const EdgeInsetsDirectional.fromSTEB(16, 12, 12, 18),
+              padding: const EdgeInsetsDirectional.fromSTEB(16, 10, 10, 14),
               decoration: BoxDecoration(
                 gradient: context.pal.barGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter),
                 border: context.pal.barEdge == null
@@ -993,7 +993,7 @@ class _AppDrawer extends ConsumerWidget {
                       ),
                     ],
                   ),
-                  const SizedBox(height: 8),
+                  const SizedBox(height: 4),
                   Row(
                     crossAxisAlignment: CrossAxisAlignment.center,
                     children: [

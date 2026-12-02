@@ -923,6 +923,14 @@ void main() {
         '1 كورنثوس \u206612: 1-11\u2069',
       );
       expect(
+        formatBidiScriptureRef('يوحنا ٣: ١٦', isRtl: true),
+        'يوحنا \u2066٣: ١٦\u2069',
+      );
+      expect(
+        formatBidiScriptureRef('متى ١٠:٢٤-٣٣', isRtl: true),
+        'متى \u2066١٠:٢٤-٣٣\u2069',
+      );
+      expect(
         formatBidiScriptureRef('Matthew 10:24-33', isRtl: false),
         'Matthew 10:24-33',
       );

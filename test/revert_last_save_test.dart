@@ -922,14 +922,14 @@ void main() {
         expect(meta, contains('{u}'));
         expect(meta, contains('{t}'));
         if (langIndex == 0) {
-          expect(summary, contains('النسخة المحفوظة السابقة'));
-          expect(discardSummary, startsWith('سيتم استعادة النسخة المحفوظة السابقة'));
-          expect(meta, contains('النسخة السابقة'));
+          expect(summary, contains('القيم السابقة للحقول التي تغيّرت'));
+          expect(discardSummary, startsWith('سيتم استعادة القيم السابقة للحقول التي تغيّرت'));
+          expect(meta, contains('القيم السابقة'));
           expect(meta, contains('قبل'));
         } else {
-          expect(summary.toLowerCase(), contains('previous saved version'));
-          expect(discardSummary.toLowerCase(), startsWith('the previous saved version will be restored'));
-          expect(meta.toLowerCase(), contains('previous saved version'));
+          expect(summary.toLowerCase(), contains('previous values of the fields changed'));
+          expect(discardSummary.toLowerCase(), startsWith('the previous values of the fields changed'));
+          expect(meta.toLowerCase(), contains('previous values'));
           expect(meta.toLowerCase(), contains('before'));
         }
       }
