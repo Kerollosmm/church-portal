@@ -85,6 +85,19 @@ class ReadingsPage extends ConsumerStatefulWidget {
   ConsumerState<ReadingsPage> createState() => _ReadingsPageState();
 }
 
+final _trailingScriptureRange = RegExp(r'(\d[\d\s:,\-–—.;/]*)$');
+
+/// Isolates the trailing chapter/verse range LTR (`\u2066...\u2069`) in RTL text
+/// so `متى 10:24-33` and `1 كورنثوس 12: 1-11` keep the book name RTL and numbers LTR.
+String formatBidiScriptureRef(String ref, {required bool isRtl}) {
+  if (!isRtl || ref.isEmpty) return ref;
+  final m = _trailingScriptureRange.firstMatch(ref);
+  if (m == null) return ref;
+  final prefix = ref.substring(0, m.start);
+  final range = m.group(1)!;
+  return '$prefix\u2066$range\u2069';
+}
+
 class _ReadingsPageState extends ConsumerState<ReadingsPage> {
   late DateTime _currentDate;
   late bool _dateValid;
@@ -894,7 +907,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
                     border: Border.all(color: pal.hairline),
                   ),
                   child: Text(
-                    ref,
+                    formatBidiScriptureRef(ref, isRtl: isAr),
                     style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w600,
@@ -1028,7 +1041,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
                             border: Border.all(color: pal.hairline),
                           ),
                           child: Text(
-                            disp.ref,
+                            formatBidiScriptureRef(disp.ref, isRtl: isAr),
                             style: TextStyle(
                               fontSize: 13,
                               fontWeight: FontWeight.w600,

@@ -18,7 +18,7 @@
           "destination": "/index.html"
         },
         {
-          "regex": "^/(section|page|church-education|church-activities|clinics|public-services|about/priests|about/saints|about/milestones)/[^/]+$",
+          "regex": "^/(section|page|church-education|church-activities|public-services|about/priests|about/saints|about/milestones)/[^/]+$",
           "destination": "/index.html"
         }
       ],

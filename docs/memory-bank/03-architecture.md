@@ -31,7 +31,7 @@ lib/
     features.dart           Sections, HomeBlocks, ThemePresets, FeatureSettings, routeSections,
                             normalizeHomeOrder, Hideable, publicItems
     schedule.dart           computeNextMass (runningNow / alsoRunning, ADR-049), occurrencesForDay,
-                            occurrencesAround, effectiveLiturgiesForDay, parallelServices, seasons helpers, ScheduleTab, regularLiturgiesForTab, vespersAndPraise, seasonalSchedule
+                            occurrencesAround, effectiveLiturgiesForDay, parallelServices, seasons helpers, ScheduleTab, regularLiturgiesForTab, vespersAndPraise, vespersAndPraiseForTab, seasonalSchedule
     rules.dart              alerts, digits/phones (Egypt), wa.me/tel links, contact validation,
                             ContactRateLimiter
     cairo_time.dart         CairoTime (fromInstant, at, startOfDay, calendarDate)
@@ -324,7 +324,6 @@ flowchart LR
 | `/admin` (`AppConfig.adminPath`) | `admin_page.AdminPage` (deferred, `fullScreen` placeholder) | outside the shell, not gated, not linked anywhere public |
 | `/activities` | redirect → `/church-activities` (query preserved) | — |
 | `/priests` | redirect → `/about` (query preserved) | — |
-| `/clinics`, `/clinics/:id` | redirect → `/` (query preserved) | — |
 | `/notices` | redirect → `/notifications` (query preserved) | — |
 | `/donations` | redirect → `/page/donations` (query preserved) | — |
 | anything else | `errorBuilder` → `AppShell` + `NotFoundPage` ("Page not found" + Back home) | — |

@@ -970,18 +970,21 @@ const Map<String, List<String>> adminStrings = {
   'revertFailed': ['تعذّر الرجوع لآخر حفظ: {e}', 'Could not revert last save: {e}'],
   'revertConfirmTitle': ['تأكيد الرجوع لآخر حفظ', 'Confirm reverting last save'],
   'revertConfirmSummary': [
-    'سيتم استعادة القيم السابقة التالية على الموقع:',
-    'The following previous values will be restored on the site:',
+    'سيتم استعادة النسخة المحفوظة السابقة على الموقع، وستتغيّر القيم التالية:',
+    'The previous saved version will be restored on the site with these values:',
   ],
   'revertConfirmSummaryDiscardUnsaved': [
-    'سيتم تجاهل التعديلات غير المحفوظة في النموذج واستعادة القيم السابقة التالية على الموقع:',
-    'Unsaved edits in this form will be discarded and the following previous values will be restored on the site:',
+    'سيتم استعادة النسخة المحفوظة السابقة على الموقع (مع تجاهل التعديلات غير المحفوظة في النموذج):',
+    'The previous saved version will be restored on the site (unsaved edits in this form will be discarded):',
   ],
   'revertSeasonKeyBlocked': [
     'لا يمكن الرجوع عن رمز الموسم «{k}» لأن هناك {c} خدمات مرتبطة به حاليًا.',
     'Cannot revert season key "{k}" while {c} services are still linked to it.',
   ],
-  'revertSavedMeta': ['آخر حفظ بواسطة {u} في {t}', 'Last saved by {u} on {t}'],
+  'revertSavedMeta': [
+    'الرجوع إلى النسخة السابقة (قبل حفظ {u} في {t})',
+    'Restoring the previous saved version (before {u} saved on {t})',
+  ],
   // PR 7.4: facilities auto-hide empty detail page hint
   'facilityEmptyDetailHint': [
     'صفحة التفاصيل مخفية عن الزوار حتى يتم إضافة وصف أو مواعيد أو تليفون أو تفاصيل.',

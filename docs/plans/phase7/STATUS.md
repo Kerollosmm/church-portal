@@ -1,6 +1,6 @@
 # حالة التنفيذ (Phase 7 Status Tracker)
 
-> **Status:** Plan PR `#214` merged (`7910b10`), `PR 7.1` merged (`#215` / `a0b9515`), **Owner Checklist A** verified live, `PR 7.2` merged (`#216` / `b5505d3`), **Owner Checklist B** verified live (`403`/`200`), `PR 7.3` merged (`#217` / `7739e3d` + live verified), and follow-up privacy fix `#218` merged (`0f37f33`). **Part A `PR 7.4` (`fix/p7-4-empty-service-fallback`, `ADR-104`)** implemented — next: `PR 7.5`.
+> **Status:** Plan PR `#214` merged (`7910b10`), `PR 7.1` merged (`#215` / `a0b9515`), **Owner Checklist A** verified live, `PR 7.2` merged (`#216` / `b5505d3`), **Owner Checklist B** verified live (`403`/`200`), `PR 7.3` merged (`#217` / `7739e3d` + live verified), follow-up privacy fix `#218` merged (`0f37f33`), and `PR 7.4` merged (`#219` / `f9afaa8`, `ADR-104`, live verified). **Part A `PR 7.5` (`fix/p7-5-public-ux-revert-copy`, `ADR-105`)** open — next: Part A Launch Exit Gate + Owner Checklist C.
 
 ---
 
@@ -30,8 +30,8 @@
 | `PR 7.1` `minSupportedBuild=8` gate & helper | `#215` (`chore/p7-1-min-supported-build`) | `a0b9515` | — | Tests + `patch_manifest_min_build.mjs` merged & verified live; Owner Checklist A verified live |
 | `PR 7.2` `#143` Firestore rules PR 1b | `#216` (`fix/p7-2-firestore-rules-143`) | `b5505d3` | `ADR-102` | Public reads gated on `visible`/`active` + `deletedAt == null`; Owner Checklist B verified live (`403`/`200`) |
 | `PR 7.3` Web perf, `_col` watchdog & `#122` | `#217` (`perf/p7-3-web-perf-and-122`) | `7739e3d` | `ADR-103` | Linux CI `main.93ccb021cde4.dart.js` `gzip -9 = 1,370,128 B` (`+28,872 B` headroom); deployed & verified live (`#218` / `0f37f33` added `userinfo` scrubbing) |
-| `PR 7.4` Empty service detail fallback & hint | `fix/p7-4-empty-service-fallback` (open) | — | `ADR-104` | No new Firestore fields; auto-disables empty `facilities` detail pages + admin inline hint |
-| `PR 7.5` Public UX & `#160` revert copy | — | — | — | Includes `#174`, `ScheduleTab.all`, `/clinics` → 404 |
+| `PR 7.4` Empty service detail fallback & hint | `#219` (`fix/p7-4-empty-service-fallback`) | `f9afaa8` | `ADR-104` | No new Firestore fields; auto-disables empty `facilities` detail pages + admin inline hint; deployed & verified live |
+| `PR 7.5` Public UX & `#160` revert copy | `fix/p7-5-public-ux-revert-copy` (open) | — | `ADR-105` | Bidi scripture ref chips, `320/390 px` drawer header, `ScheduleTab.all` + `vespersAndPraiseForTab`, `/clinics` → 404, `#160` copy |
 
 ---
 

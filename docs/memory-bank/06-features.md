@@ -194,11 +194,10 @@ render with `PageBody` (+ `Footer`). Content comes from Riverpod providers (hidd
 - **Holy Seasons** switch (`holySeasons`): defaults to **on** the first time seasons load only while a season that
   **replaces** the regular schedule is active (`activeSeasonsAt(seasons, now).any((s) => s.replacesRegular)`), so an
   additive evening revival keeps the weekly tabs; once the visitor flips it, their choice wins.
-- Weekly view: wrapping `ChoiceChip` tabs (`Wrap(spacing: 8, runSpacing: 8)`) **Friday | Sunday | Wednesday | Saturday | Other days** (`ScheduleTab`,
-  `scheduleTabWeekdays`: other = Mon/Tue/Thu); today's Cairo weekday tab is preselected.
+- Weekly view: wrapping `ChoiceChip` tabs (`Wrap(spacing: 8, runSpacing: 8)`) **All | Friday | Sunday | Wednesday | Saturday | Other days** (`ScheduleTab`,
+  `scheduleTabWeekdays`: `all` = `{1..7}`, `other` = Mon/Tue/Thu); `ScheduleTab.all` («الكل» / `"All"`) is selected by default every day.
   `regularLiturgiesForTab` = regular (no `seasonKey`, no `date`), weekday in tab, **excluding vespers/praise**;
-  then a separate **Vespers & praise** section (`vespersAndPraise(all, now: now)`: weekly ones always, one-off dated
-  ones from today's Cairo date on, or until their end when they run past midnight).
+  then a separate **Vespers & praise** section (`vespersAndPraiseForTab(all, _tab, now: now)`: weekly ones by `weekday` and one-off dated ones by `CairoTime.calendarDate(date).weekday`, sorted with `order` tie-breaker; section hidden completely when empty for the chosen tab).
 - **Active additive seasons** (PR 1): while an additive season (revival) is in effect, the weekly view opens and
   lists that season's services (evening services, feast liturgy) at the top, with an "Active now" pill. The weekly
   tabs remain the recurring timetable; the next-liturgy card applies the day's actual overrides (e.g. the feast

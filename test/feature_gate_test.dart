@@ -99,14 +99,13 @@ void main() {
     expect(router.routerDelegate.currentConfiguration.uri.path, '/');
   });
 
-  testWidgets('old /clinics route redirects to home', (tester) async {
+  testWidgets('/clinics and /clinics/:id render NotFoundPage (404) instead of redirecting', (tester) async {
     final router = await _pump(tester, _seedWith(const {}));
-    router.go('/clinics');
-    await tester.pumpAndSettle();
-    expect(router.routerDelegate.currentConfiguration.uri.path, '/');
-    router.go('/clinics/c1');
-    await tester.pumpAndSettle();
-    expect(router.routerDelegate.currentConfiguration.uri.path, '/');
+    for (final path in const ['/clinics', '/clinics/c1']) {
+      router.go(path);
+      await tester.pumpAndSettle();
+      expect(find.byType(NotFoundPage), findsOneWidget, reason: 'Expected NotFoundPage at $path');
+    }
   });
 
   testWidgets('mobile drawer lists only enabled sections', (tester) async {

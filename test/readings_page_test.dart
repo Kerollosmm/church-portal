@@ -912,5 +912,72 @@ void main() {
         }
       }
     });
+
+    test('formatBidiScriptureRef isolates numeric verse ranges LTR in RTL only', () {
+      expect(
+        formatBidiScriptureRef('متى 10:24-33', isRtl: true),
+        'متى \u206610:24-33\u2069',
+      );
+      expect(
+        formatBidiScriptureRef('1 كورنثوس 12: 1-11', isRtl: true),
+        '1 كورنثوس \u206612: 1-11\u2069',
+      );
+      expect(
+        formatBidiScriptureRef('Matthew 10:24-33', isRtl: false),
+        'Matthew 10:24-33',
+      );
+    });
+
+    testWidgets('scripture reference chips isolate numeric verse ranges LTR in Arabic', (tester) async {
+      final bidiFixture = {
+        'date': '2026-11-22',
+        'coptic': '13/3/1743',
+        'titleAr': 'الأحد',
+        'titleEn': 'Sunday',
+        'sections': [
+          {
+            'key': 'liturgy',
+            'titleAr': 'القداس',
+            'titleEn': 'Liturgy',
+            'readings': [
+              {
+                'kind': 'pauline',
+                'titleAr': 'البولس',
+                'titleEn': 'Pauline',
+                'refAr': '1 كورنثوس 12: 1-11',
+                'refEn': '1 Corinthians 12:1-11',
+                'textAr': 'نص البولس',
+                'textEn': 'Pauline text',
+              },
+              {
+                'kind': 'gospel',
+                'titleAr': 'الإنجيل',
+                'titleEn': 'Gospel',
+                'refAr': 'متى 10:24-33',
+                'refEn': 'Matthew 10:24-33',
+                'textAr': 'نص الإنجيل',
+                'textEn': 'Gospel text',
+              },
+            ],
+          },
+        ],
+      };
+      final store = ReadingsStore(
+        baseUrl: 'https://hosting.example',
+        katamerosApiBase: 'https://katameros.example/readings/gregorian',
+        client: MockClient((_) async => http.Response.bytes(utf8.encode(jsonEncode(bidiFixture)), 200)),
+      );
+      addTearDown(store.close);
+      await tester.pumpWidget(buildHarness(
+        store: store,
+        dateIso: '2026-11-22',
+        fixedNow: CairoTime.at(2026, 11, 8, 12 * 60).toUtc(),
+        locale: const Locale('ar'),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.text('1 كورنثوس \u206612: 1-11\u2069'), findsOneWidget);
+      expect(find.text('متى \u206610:24-33\u2069'), findsOneWidget);
+    });
   });
 }
