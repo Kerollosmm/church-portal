@@ -77,6 +77,7 @@ class ItemDetailPage extends ConsumerWidget {
           item == null ? null : _detailsOf(item),
           features: features,
           visible: item != null && _publiclyListed(item),
+          hasContent: item != null && detailItemHasContent(item),
           priestDeparted: item is Priest ? item.departed : null,
         );
         setDocumentRouteMeta(path: path, indexable: state == DetailState.available);

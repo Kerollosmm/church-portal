@@ -982,6 +982,11 @@ const Map<String, List<String>> adminStrings = {
     'Cannot revert season key "{k}" while {c} services are still linked to it.',
   ],
   'revertSavedMeta': ['آخر حفظ بواسطة {u} في {t}', 'Last saved by {u} on {t}'],
+  // PR 7.4: facilities auto-hide empty detail page hint
+  'facilityEmptyDetailHint': [
+    'صفحة التفاصيل مخفية عن الزوار حتى يتم إضافة وصف أو مواعيد أو تليفون أو تفاصيل.',
+    'The detail page is hidden from visitors until description, hours, phone, or details are added.',
+  ],
 };
 
 

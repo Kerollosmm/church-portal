@@ -171,8 +171,8 @@ render with `PageBody` (+ `Footer`). Content comes from Riverpod providers (hidd
   overlap rule. `regularSupersededOn` lists what is hidden: /mass-schedule's weekly tab marks them «لا يُقام اليوم»
   on today's weekday, and the assistant prompt lists today's / tomorrow's services from `occurrencesForDay` with a
   "NOT held" line and a computed season label. The «يُقام الآن» box shows its end: «حتى 03:30 ص» (12-hour ص/م).
-- **Placeholder text (ADR-050):** «— في انتظار تأكيد الكنيسة.», «(لم يُؤكَّد …)», "pending church confirmation" in
-  `descAr/En` / `bioAr/En` is dropped on read (`stripPendingPlaceholders`), on public pages and in the prompt.
+- **Placeholder text (ADR-050, PR 7.4):** «— في انتظار تأكيد الكنيسة.», «(لم يُؤكَّد …)», "pending church confirmation" in
+  `descAr/En` / `bioAr/En` / `Facility.hoursAr/En` is dropped on read (`stripPendingPlaceholders`), on public pages and in the prompt.
 - **Hero season tint (ADR-050):** on an occasion theme (Marian, fasting, Resurrection, Nativity, Epiphany) the hero
   painting gets a still wash from the theme's `primary` to `background` (`OccasionColors.heroTint`); none on Golden
   hour or dark themes; switch `heroSeasonTint`. Ken Burns, haze and rays unchanged. The parallel line keeps «، ».
@@ -333,8 +333,8 @@ Client-side search over collections already loaded on the device (no extra Fires
 ### Item detail pages (PR #13, ADR-020) — `item_detail_page.dart` `ItemDetailPage`
 - Routes: `/church-education/:id`, `/church-activities/:id`, `/public-services/:id`,
   `/about/priests/:id`, `/about/saints/:id`, `/about/milestones/:id` (shareable; `detailPathFor(kind, id)`).
-- **Every visible item has one** (PR #14, ADR-021: opt-out — a missing `detailsEnabled` means on); an explicit
-  `detailsEnabled: false` or hidden / unknown id shows «هذه الصفحة غير متاحة حاليًا» + «العودة إلى …» (noindex). A departed father needs `departedPriests`, a
+- **Every visible item has one** (PR #14, ADR-021: opt-out — a missing `detailsEnabled` means on), **except** `facilities` items that have no real content after `stripPendingPlaceholders` (`facilityHasDetailContent(f) == false`, PR 7.4 / ADR-104: `nursery`, `employment`, `library` stay listed on `/public-services` as non-tappable cards without `DetailsLink`, while `/public-services/:id`, related items, and sitemap exclude them until an admin fills description, hours, phone, image, or detail/contact/link fields); an explicit
+  `detailsEnabled: false`, empty `Facility`, or hidden / unknown id shows «هذه الصفحة غير متاحة حاليًا» + «العودة إلى …» (noindex). A departed father needs `departedPriests`, a
   serving one `priests` (else `SectionUnavailable`, noindex). Available pages are indexable with their canonical URL.
 - Layout (320 px × 200 % safe, RTL/LTR): «العودة إلى <القسم>» link; `PageHeader` with the item title (priests: rank); pills (stage / rank + departed) and
   (no sample badge / note since ADR-046); hero cover (column width, 120–320 px, PR #14) and gallery
@@ -360,7 +360,7 @@ Client-side search over collections already loaded on the device (no extra Fires
   each a full-width row (`relatedLink-<id>`, ≥ 48 dp, chevron) to its page. Read from the same list stream.
 
 ### Card ↔ detail integration (PR #13)
-- Since PR #14 every card has its page by default. `detailsEnabled: false` ⇒ that card has no link and no card
+- Since PR #14 every card has its page by default (`facilities` also requires `facilityHasDetailContent`, PR 7.4 / ADR-104). `detailsEnabled: false` (or empty `Facility`) ⇒ that card has no link and no card
   tap (images still enlarge on tap).
 - On (default) ⇒ a «التفاصيل ›» link (`DetailsLink`, `ValueKey('detailsLink-<id>')`, announced «التفاصيل — <title>»), the card
   surface opens the page (`DetailTapArea`: pointer-only `GestureDetector`, inner buttons keep their taps, no nested

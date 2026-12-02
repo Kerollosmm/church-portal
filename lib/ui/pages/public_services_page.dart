@@ -53,7 +53,7 @@ class _FacilityCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final name = context.pick(f.nameAr, f.nameEn);
-    final detail = cardDetailPath(DetailKind.facility, f.id, f.details);
+    final detail = cardDetailPath(DetailKind.facility, f.id, f.details, hasContent: facilityHasDetailContent(f));
     final desc = context.pick(f.descAr, f.descEn);
     return Card(
       clipBehavior: Clip.antiAlias,

@@ -311,15 +311,24 @@ const imageCollections = mediaContentCollections;
 // validDetailCommon in firestore.rules). Every field is optional and starts
 // at the reader's default. The page itself is on by default (PR #14).
 
-const _detailsGroup = [
-  // Opt-out since PR #14: every item has a detail page unless switched off.
-  FieldDef('detailsEnabled', 'إظهار صفحة التفاصيل', 'Show the detail page', FieldType.boolean,
-      missingBool: true,
-      newBool: true,
-      group: FieldGroup.details,
-      hintAr: 'مفعّلة تلقائيًا: الضغط على البطاقة يفتح صفحة كاملة بكل بيانات العنصر وما تضيفه هنا. أوقفها لإخفاء الصفحة ورابط «التفاصيل».',
-      hintEn: 'On by default: tapping the card opens a full page with all of the item\'s info plus what you add here. '
-          'Turn it off to hide the page and the "Details" link.'),
+const _detailsEnabledField = FieldDef('detailsEnabled', 'إظهار صفحة التفاصيل', 'Show the detail page', FieldType.boolean,
+    missingBool: true,
+    newBool: true,
+    group: FieldGroup.details,
+    hintAr: 'مفعّلة تلقائيًا: الضغط على البطاقة يفتح صفحة كاملة بكل بيانات العنصر وما تضيفه هنا. أوقفها لإخفاء الصفحة ورابط «التفاصيل».',
+    hintEn: 'On by default: tapping the card opens a full page with all of the item\'s info plus what you add here. '
+        'Turn it off to hide the page and the "Details" link.');
+
+const _facilityDetailsEnabledField = FieldDef(
+    'detailsEnabled', 'إظهار صفحة التفاصيل', 'Show the detail page', FieldType.boolean,
+    missingBool: true,
+    newBool: true,
+    group: FieldGroup.details,
+    hintAr: 'مفعّلة تلقائيًا عند إضافة وصف أو مواعيد أو تليفون أو تفاصيل (وإلا تبقى مخفية عن الزوار حتى يُضاف محتوى حقيقي). أوقفها لإخفائها يدويًا.',
+    hintEn: 'On by default once description, hours, phone, or details are added (automatically hidden from visitors while empty). '
+        'Turn it off to hide the page and the "Details" link manually.');
+
+const _detailsTail = [
   FieldDef('detailsAr', 'التفاصيل (عربي)', 'Details (Arabic)', FieldType.multiline,
       maxLength: 10000, group: FieldGroup.details),
   FieldDef('detailsEn', 'التفاصيل (إنجليزي)', 'Details (English)', FieldType.multiline,
@@ -336,6 +345,9 @@ const _detailsGroup = [
         FieldDef('valueEn', 'القيمة (إنجليزي)', 'Value (English)', FieldType.multiline, maxLength: 2000, lang: 'en'),
       ]),
 ];
+
+const _detailsGroup = [_detailsEnabledField, ..._detailsTail];
+const _facilityDetailsGroup = [_facilityDetailsEnabledField, ..._detailsTail];
 
 const _showDetailImagesField = FieldDef(
     'showDetailImages', 'عرض الصور في صفحة التفاصيل', 'Show photos on the detail page', FieldType.boolean,
@@ -685,7 +697,7 @@ const adminCollections = <CollectionDef>[
     FieldDef('descEn', 'الوصف (إنجليزي)', 'Description (English)', FieldType.multiline,
         maxLength: 2000, advanced: true, lang: 'en'),
     _orderField,
-    ..._detailsGroup,
+    ..._facilityDetailsGroup,
     ..._mediaExtraGroup,
     ..._contactSwitches,
     _whatsappField,

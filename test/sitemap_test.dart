@@ -25,13 +25,17 @@ void main() {
         features: _features(),
         meetings: [Meeting.fromMap('m1', {'nameAr': 'اجتماع'}), Meeting.fromMap('m2', {'nameAr': 'x', 'visible': false})],
         activities: [Activity.fromMap('a1', {'titleAr': 'كورال', 'detailsEnabled': false}), Activity.fromMap('a2', {'titleAr': 'y'})],
-        facilities: [Facility.fromMap('f 1', {'nameAr': 'حضانة'})],
+        facilities: [
+          Facility.fromMap('f 1', {'nameAr': 'حضانة', 'descAr': 'رعاية الأطفال'}),
+          Facility.fromMap('empty-fac', {'nameAr': 'توظيف'}),
+        ],
         priests: [Priest.fromMap('p1', {'nameAr': 'أبونا'})],
         saints: [Saint.fromMap('s1', {'nameAr': 'القديس'})],
         milestones: [Milestone.fromMap('ms1', {'titleAr': 'تأسيس'})],
       );
       final paths = sitemapPaths(c);
       expect(paths, containsAll(['/church-education/m1', '/church-activities/a2', '/public-services/f%201', '/about/priests/p1', '/about/saints/s1', '/about/milestones/ms1']));
+      expect(paths, isNot(contains('/public-services/empty-fac'))); // no detail content
       expect(paths, isNot(contains('/church-education/m2'))); // hidden
       expect(paths, isNot(contains('/church-activities/a1'))); // detailsEnabled: false
       for (final kind in DetailKind.values) {

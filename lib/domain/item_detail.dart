@@ -99,9 +99,12 @@ DetailState detailStateFor(
   ItemDetails? details, {
   required FeatureSettings features,
   bool visible = true,
+  bool hasContent = true,
   bool? priestDeparted,
 }) {
-  if (details == null || !visible || !details.detailsEnabled) return DetailState.unavailable;
+  if (details == null || !visible || !hasContent || !details.detailsEnabled) {
+    return DetailState.unavailable;
+  }
   if (priestDeparted != null) {
     final allowed =
         priestDeparted ? features.enabled(Sections.departedPriests) : features.enabled(Sections.priests);
@@ -216,10 +219,48 @@ bool detailItemListed(Object o) => switch (o) {
       _ => false,
     };
 
+/// Whether a public service [f] has any real content worth opening its own
+/// detail page (PR 7.4). Empty or placeholder services stay listed on
+/// `/public-services` while hiding `/public-services/<id>` until an admin fills
+/// description, hours, phone, image, or detail/contact/link fields.
+bool facilityHasDetailContent(Facility f) {
+  final d = f.details;
+  return f.descAr.trim().isNotEmpty ||
+      f.descEn.trim().isNotEmpty ||
+      f.hoursAr.trim().isNotEmpty ||
+      f.hoursEn.trim().isNotEmpty ||
+      f.phone.trim().isNotEmpty ||
+      f.image != null ||
+      d.detailsAr.trim().isNotEmpty ||
+      d.detailsEn.trim().isNotEmpty ||
+      d.extraFields.isNotEmpty ||
+      d.gallery.isNotEmpty ||
+      d.contactPhone.trim().isNotEmpty ||
+      d.whatsapp.trim().isNotEmpty ||
+      d.whatsappUrl.trim().isNotEmpty ||
+      d.facebookUrl.trim().isNotEmpty ||
+      d.youtubeUrl.trim().isNotEmpty ||
+      d.instagramUrl.trim().isNotEmpty ||
+      d.externalUrl.trim().isNotEmpty ||
+      d.contactNoteAr.trim().isNotEmpty ||
+      d.contactNoteEn.trim().isNotEmpty;
+}
+
+/// Whether [o] has enough real content to render its own detail page.
+bool detailItemHasContent(Object o) => switch (o) {
+      Facility f => facilityHasDetailContent(f),
+      _ => true,
+    };
+
 /// Whether [o]'s own detail page opens ([DetailState.available]) under [f].
 /// Used by `ItemDetailPage` (related items) and the sitemap (ADR-038); the
 /// route's own section switch is `FeatureSettings.routeEnabled`.
 bool detailItemOpens(Object o, FeatureSettings f) =>
-    detailStateFor(detailItemDetails(o),
-        features: f, visible: detailItemListed(o), priestDeparted: o is Priest ? o.departed : null) ==
+    detailStateFor(
+      detailItemDetails(o),
+      features: f,
+      visible: detailItemListed(o),
+      hasContent: detailItemHasContent(o),
+      priestDeparted: o is Priest ? o.departed : null,
+    ) ==
     DetailState.available;
