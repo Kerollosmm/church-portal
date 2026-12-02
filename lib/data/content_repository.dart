@@ -757,11 +757,18 @@ class FirestoreRepository implements ContentRepository {
 
   Query<Map<String, dynamic>> _publicQuery(String name) => publicContentQuery(db.collection(name), name);
 
-  List<T> _docs<T>(QuerySnapshot<Map<String, dynamic>> snap, T Function(String, Map<String, dynamic>) f) =>
-      snap.docs
-          .where((d) => !isSoftDeleted(d.data()))
-          .map((d) => f(d.id, normalizeDoc(d.data())))
-          .toList();
+  List<T> _docs<T>(
+    QuerySnapshot<Map<String, dynamic>> snap,
+    T Function(String, Map<String, dynamic>) f, {
+    int Function(T a, T b)? sort,
+  }) {
+    final list = snap.docs
+        .where((d) => !isSoftDeleted(d.data()))
+        .map((d) => f(d.id, normalizeDoc(d.data())))
+        .toList();
+    if (sort != null) list.sort(sort);
+    return list;
+  }
 
   /// Admin-defined collections (categories, entries, pages; ADR-027): there
   /// is no bundled copy, so a cache-only or fallback empty list must not be
@@ -790,24 +797,20 @@ class FirestoreRepository implements ContentRepository {
         fallbackDelay: customFallbackDelay,
       );
 
-  Stream<List<T>> _col<T>(String name, T Function(String, Map<String, dynamic>) f, List<T> fallback,
-          {int Function(T a, T b)? sort}) =>
-      _guard(name, () {
-        return _publicQuery(name).snapshots().map((snap) {
-          final list = snap.docs
-              .where((d) => !isSoftDeleted(d.data()))
-              .map((d) => f(d.id, normalizeDoc(d.data())))
-              .toList();
-          if (sort != null) list.sort(sort);
-          return list;
-        });
-      }, fallback, confirms: (list) => list.isNotEmpty);
+  Stream<List<T>> _col<T>(
+    String name,
+    T Function(String, Map<String, dynamic>) f,
+    List<T> fallback, {
+    int Function(T a, T b)? sort,
+  }) =>
+      _watchTimeSensitiveCol(name, f, fallback, sort: sort);
 
   Stream<List<T>> _watchTimeSensitiveCol<T>(
     String name,
     T Function(String, Map<String, dynamic>) f,
-    List<T> unseededFallback,
-  ) {
+    List<T> unseededFallback, {
+    int Function(T a, T b)? sort,
+  }) {
     var hasForwardedNonEmpty = false;
     final raw = _publicQuery(name).snapshots(includeMetadataChanges: true).where((snap) {
       // Skip pure cache->server metadata sync transitions that add no doc changes.
@@ -817,7 +820,7 @@ class FirestoreRepository implements ContentRepository {
       }
       return !skip;
     }).map((snap) => (
-          value: _docs(snap, f),
+          value: _docs(snap, f, sort: sort),
           isFromCache: snap.metadata.isFromCache,
         ));
     return guardTimeSensitive<T>(
@@ -826,7 +829,7 @@ class FirestoreRepository implements ContentRepository {
       timeout: streamWatchdogTimeout,
       readCache: () async {
         final snap = await _publicQuery(name).get(const GetOptions(source: Source.cache)).timeout(customCacheRead);
-        final list = _docs(snap, f);
+        final list = _docs(snap, f, sort: sort);
         return list.isEmpty ? null : list;
       },
       unseededFallback: unseededFallback,

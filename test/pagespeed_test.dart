@@ -118,14 +118,25 @@ void main() {
       expect(shim, lessThan(html.indexOf('flutter_bootstrap.js')));
     });
 
-    test('preconnections and pinned boot preloads exist without daily_verses.json preload', () {
+    test('preconnections and pinned boot preloads exist without daily_verses.json or unused auth/app-check preloads', () {
       expect(html, contains('<link rel="preconnect" href="https://www.gstatic.com" crossorigin>'));
       expect(html, contains('<link rel="preconnect" href="https://firestore.googleapis.com" crossorigin>'));
       expect(html, contains('<link rel="modulepreload" href="https://www.gstatic.com/firebasejs/13.1.0/firebase-app.js" crossorigin>'));
       expect(html, contains('<link rel="modulepreload" href="https://www.gstatic.com/firebasejs/13.1.0/firebase-firestore-pipelines.js" crossorigin>'));
-      expect(html, contains('<link rel="modulepreload" href="https://www.gstatic.com/firebasejs/13.1.0/firebase-auth.js" crossorigin>'));
-      expect(html, contains('<link rel="modulepreload" href="https://www.gstatic.com/firebasejs/13.1.0/firebase-app-check.js" crossorigin>'));
+      expect(html, isNot(contains('firebase-auth.js')));
+      expect(html, isNot(contains('firebase-app-check.js')));
       expect(html, isNot(contains('daily_verses.json')));
+    });
+
+    test('flutter_bootstrap.js has fetchpriority="high" and hidden poster img does not', () {
+      expect(
+        html,
+        contains(RegExp(r'<script[^>]*src="flutter_bootstrap\.js"[^>]*fetchpriority="high"')),
+      );
+      expect(
+        html,
+        isNot(contains(RegExp(r'<img[^>]*hero_poster\.webp[^>]*fetchpriority="high"'))),
+      );
     });
 
     test('the in-app seal stays small', () {

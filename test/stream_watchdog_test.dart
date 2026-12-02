@@ -1,9 +1,19 @@
 import 'dart:async';
 
 import 'package:church_portal/data/content_repository.dart';
+import 'package:church_portal/data/seed_data.dart';
 import 'package:church_portal/data/stream_watchdog.dart';
+import 'package:church_portal/domain/features.dart';
+import 'package:church_portal/domain/models.dart';
+import 'package:church_portal/state/providers.dart';
+import 'package:church_portal/ui/widgets/cards.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:fake_async/fake_async.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+
+// ignore_for_file: subtype_of_sealed_class
 
 void main() {
   group('watchWithFallback', () {
@@ -474,4 +484,301 @@ void main() {
       });
     });
   });
+
+  group('_col watchdog (facilities / alerts)', () {
+    test('1. warm non-empty cache emits immediately (0 ms) without waiting for server', () {
+      fakeAsync((async) {
+        final db = _FakeFirestore();
+        final repo = FirestoreRepository(db, _colSeed());
+        final values = <List<Facility>>[];
+        final errors = <Object>[];
+
+        final sub = repo.facilities().listen(values.add, onError: errors.add);
+        async.flushMicrotasks();
+
+        expect(db.metadataFlags['facilities'], isTrue);
+        db.stream('facilities').add(_FakeQuerySnapshot(
+              docs: [_facilityDoc('fac-cached', 'Cached Hall')],
+              isFromCache: true,
+              docChanges: [_FakeDocChange()],
+            ));
+        async.flushMicrotasks();
+
+        expect(errors, isEmpty);
+        expect(values, hasLength(1));
+        expect(values.single.map((f) => f.id), ['fac-cached']);
+
+        // Subsequent cache->server sync with no docChanges is deduplicated cleanly.
+        db.stream('facilities').add(_FakeQuerySnapshot(
+              docs: [_facilityDoc('fac-cached', 'Cached Hall')],
+              isFromCache: false,
+              docChanges: const [],
+            ));
+        async.flushMicrotasks();
+        expect(values, hasLength(1));
+
+        sub.cancel();
+        db.dispose();
+      });
+    });
+
+    test('2. cold empty cache stalling > 8 s emits TimeoutException (not seed) and recovers when server arrives', () {
+      fakeAsync((async) {
+        final db = _FakeFirestore()..churchExists = true;
+        final repo = FirestoreRepository(db, _colSeed());
+        final values = <List<Facility>>[];
+        final errors = <Object>[];
+
+        final sub = repo.facilities().listen(values.add, onError: errors.add);
+        async.flushMicrotasks();
+
+        // Cold empty persistence snapshot arrives first — must NOT emit `[]` or clear timer.
+        db.stream('facilities').add(_FakeQuerySnapshot(
+              docs: const [],
+              isFromCache: true,
+              docChanges: const [],
+            ));
+        async.flushMicrotasks();
+        expect(values, isEmpty);
+        expect(errors, isEmpty);
+
+        async.elapse(const Duration(seconds: 8));
+        expect(values, isEmpty);
+        expect(errors, hasLength(1));
+        expect(errors.single, isA<TimeoutException>());
+        expect(repo.servingSeed.value, isFalse);
+
+        // Subscription remains alive for late server recovery.
+        db.stream('facilities').add(_FakeQuerySnapshot(
+              docs: [_facilityDoc('fac-live', 'Live Hall')],
+              isFromCache: false,
+              docChanges: [_FakeDocChange()],
+            ));
+        async.flushMicrotasks();
+        expect(values.single.map((f) => f.id), ['fac-live']);
+
+        sub.cancel();
+        db.dispose();
+      });
+    });
+
+    test('3. unseeded DB (settings/church absent) falls back to seed', () {
+      fakeAsync((async) {
+        final db = _FakeFirestore()..churchExists = false;
+        final repo = FirestoreRepository(db, _colSeed());
+        final values = <List<Facility>>[];
+        final errors = <Object>[];
+
+        final sub = repo.facilities().listen(values.add, onError: errors.add);
+        async.flushMicrotasks();
+
+        db.stream('facilities').add(_FakeQuerySnapshot(
+              docs: const [],
+              isFromCache: false,
+              docChanges: const [],
+            ));
+        async.flushMicrotasks();
+
+        expect(errors, isEmpty);
+        expect(values, hasLength(1));
+        expect(values.single.map((f) => f.id), ['fac-seed']);
+        expect(repo.servingSeed.value, isTrue);
+
+        sub.cancel();
+        db.dispose();
+      });
+    });
+
+    test('4. server-confirmed empty [] on seeded DB emits [] (EmptyState)', () {
+      fakeAsync((async) {
+        final db = _FakeFirestore()..churchExists = true;
+        final repo = FirestoreRepository(db, _colSeed());
+        final values = <List<Facility>>[];
+        final errors = <Object>[];
+
+        final sub = repo.facilities().listen(values.add, onError: errors.add);
+        async.flushMicrotasks();
+
+        db.stream('facilities').add(_FakeQuerySnapshot(
+              docs: const [],
+              isFromCache: false,
+              docChanges: const [],
+            ));
+        async.flushMicrotasks();
+
+        expect(errors, isEmpty);
+        expect(values, [<Facility>[]]);
+        expect(repo.servingSeed.value, isFalse);
+
+        sub.cancel();
+        db.dispose();
+      });
+    });
+
+    testWidgets('5. AlertBanner ignores alerts TimeoutException silently on HomePage', (tester) async {
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            featuresStreamProvider.overrideWith((ref) => Stream.value(FeatureSettings())),
+            alertsProvider.overrideWith((ref) => Stream<List<Alert>>.error(TimeoutException('alerts timed out'))),
+          ],
+          child: const MaterialApp(
+            home: Scaffold(body: AlertBanner()),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(find.byType(AlertBanner), findsOneWidget);
+      expect(find.byType(Text), findsNothing);
+    });
+  });
+}
+
+SeedData _colSeed() => SeedData({
+      'facilities': {
+        'fac-seed': {
+          'nameAr': 'قاعة البذرة',
+          'nameEn': 'Seed Hall',
+          'visible': true,
+          'order': 1,
+        },
+      },
+      'alerts': {
+        'alert-seed': {
+          'titleAr': 'تنبيه',
+          'titleEn': 'Seed Alert',
+          'visible': true,
+          'order': 1,
+        },
+      },
+    });
+
+_FakeQueryDocSnap _facilityDoc(String id, String nameEn) => _FakeQueryDocSnap(id, {
+      'nameAr': nameEn,
+      'nameEn': nameEn,
+      'visible': true,
+      'deletedAt': null,
+      'order': 1,
+    });
+
+class _FakeMetadata implements SnapshotMetadata {
+  @override
+  final bool isFromCache;
+  @override
+  bool get hasPendingWrites => false;
+  const _FakeMetadata({required this.isFromCache});
+}
+
+class _FakeDocChange implements DocumentChange<Map<String, dynamic>> {
+  @override
+  dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
+}
+
+class _FakeQueryDocSnap implements QueryDocumentSnapshot<Map<String, dynamic>> {
+  @override
+  final String id;
+  final Map<String, dynamic> _data;
+  _FakeQueryDocSnap(this.id, this._data);
+  @override
+  Map<String, dynamic> data() => _data;
+  @override
+  dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
+}
+
+class _FakeQuerySnapshot implements QuerySnapshot<Map<String, dynamic>> {
+  @override
+  final List<QueryDocumentSnapshot<Map<String, dynamic>>> docs;
+  @override
+  final SnapshotMetadata metadata;
+  @override
+  final List<DocumentChange<Map<String, dynamic>>> docChanges;
+
+  _FakeQuerySnapshot({
+    required this.docs,
+    required bool isFromCache,
+    required this.docChanges,
+  }) : metadata = _FakeMetadata(isFromCache: isFromCache);
+
+  @override
+  dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
+}
+
+class _FakeCollectionQuery implements CollectionReference<Map<String, dynamic>> {
+  final String name;
+  final _FakeFirestore db;
+  _FakeCollectionQuery(this.name, this.db);
+
+  @override
+  Stream<QuerySnapshot<Map<String, dynamic>>> snapshots({
+    bool includeMetadataChanges = false,
+    ListenSource source = ListenSource.defaultSource,
+  }) {
+    db.metadataFlags[name] = includeMetadataChanges;
+    return db.stream(name).stream;
+  }
+
+  @override
+  Future<QuerySnapshot<Map<String, dynamic>>> get([GetOptions? options]) async {
+    return _FakeQuerySnapshot(
+      docs: db.cacheDocs[name] ?? const [],
+      isFromCache: true,
+      docChanges: const [],
+    );
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation i) {
+    if (i.memberName == #where) return this;
+    return super.noSuchMethod(i);
+  }
+}
+
+class _FakeDocSnap implements DocumentSnapshot<Map<String, dynamic>> {
+  @override
+  final bool exists;
+  _FakeDocSnap(this.exists);
+  @override
+  dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
+}
+
+class _FakeDocRef implements DocumentReference<Map<String, dynamic>> {
+  final _FakeFirestore db;
+  _FakeDocRef(this.db);
+
+  @override
+  Future<DocumentSnapshot<Map<String, dynamic>>> get([GetOptions? options]) async {
+    if (options?.source == Source.cache) {
+      return _FakeDocSnap(db.churchCacheExists);
+    }
+    return _FakeDocSnap(db.churchExists);
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
+}
+
+class _FakeFirestore implements FirebaseFirestore {
+  bool churchExists = true;
+  bool churchCacheExists = false;
+  final Map<String, bool> metadataFlags = {};
+  final Map<String, List<QueryDocumentSnapshot<Map<String, dynamic>>>> cacheDocs = {};
+  final Map<String, StreamController<QuerySnapshot<Map<String, dynamic>>>> _streams = {};
+
+  StreamController<QuerySnapshot<Map<String, dynamic>>> stream(String name) =>
+      _streams.putIfAbsent(name, () => StreamController<QuerySnapshot<Map<String, dynamic>>>.broadcast());
+
+  @override
+  CollectionReference<Map<String, dynamic>> collection(String path) => _FakeCollectionQuery(path, this);
+
+  @override
+  DocumentReference<Map<String, dynamic>> doc(String path) => _FakeDocRef(this);
+
+  void dispose() {
+    for (final c in _streams.values) {
+      c.close();
+    }
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
 }
