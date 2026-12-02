@@ -1085,8 +1085,8 @@ void main() {
       final router = GoRouter(
         initialLocation: '/ask',
         routes: [
-          GoRoute(path: '/ask', builder: (_, __) => Scaffold(body: child)),
-          GoRoute(path: '/contact', builder: (_, __) => const Scaffold(body: Text('CONTACT_DEST'))),
+          GoRoute(path: '/ask', builder: (_, _) => Scaffold(body: child)),
+          GoRoute(path: '/contact', builder: (_, _) => const Scaffold(body: Text('CONTACT_DEST'))),
         ],
       );
       addTearDown(router.dispose);
