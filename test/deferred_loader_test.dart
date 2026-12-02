@@ -202,6 +202,16 @@ void main() {
     expect(cache('/main.*.dart.js'), 'public, max-age=31536000, immutable');
     expect(cache('/main.dart.@(js|mjs|wasm)'), 'no-cache');
     expect(cache('/main.dart.js_*.part.js'), 'no-cache');
+    expect(cache('/'), 'no-cache, no-store, must-revalidate');
+    expect(
+      cache('/@(about|mass-schedule|church-education|church-activities|public-services|contact|readings|section|page|notifications|ask|search|admin)'),
+      'no-cache, no-store, must-revalidate',
+    );
+    expect(
+      cache('/@(about|church-education|church-activities|public-services|readings|section|page|notifications)/**'),
+      'no-cache, no-store, must-revalidate',
+    );
+    expect(cache('**/*.html'), 'no-cache, no-store, must-revalidate');
     expect(
       cache('/@(flutter_bootstrap.js|flutter_service_worker.js|index.html|version.json|firebase-messaging-sw.js|push_client.js)'),
       'no-cache, no-store, must-revalidate',

@@ -9,6 +9,7 @@ The `tool` component package encompasses administrative, content generation, dat
   - `[tool/export_public_content.js:plain]`: Recursive normalization function converting Firestore values (Timestamps to ISO-8601 strings, GeoPoint to coordinate maps, DocumentReference to path strings).
   - `[tool/export_public_content.js:withTimeout]`: Promise timeout wrapper enforcing 30-second read limits on collection fetches.
   - `[tool/gen_sitemap.dart:main]`: Dart entry point reading exported JSON and bundled seed features to produce `sitemap.xml` via `sitemapContentFromExport` and `sitemapPaths`.
+  - `[tool/gen_og_shells.mjs:generateOgShells]`: Deploy-time script cloning `build/web/index.html` into extensionless `.html` shells for indexable public routes and `/readings/<date>` with HTML-escaped `<head>` OG/canonical metadata (`#108`, `ADR-106`).
 - **Liturgical & Scriptural Pipelines:**
   - `[tool/fetch_readings.js:BIBLE_BOOKS_EN]`: 66-book mapping table translating biblical book indices to English canonical book titles.
   - `[tool/fetch_readings.js:parseKatamerosDay]`: Normalizer converting raw Katameros JSON payloads into canonical `DayReadings` structures.

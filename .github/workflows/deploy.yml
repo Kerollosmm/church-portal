@@ -80,6 +80,8 @@ jobs:
         with:
           service-account: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_ASAFRA_CHURCH_PORTAL }}
       - name: Sitemap from Firestore (static fallback)
+        env:
+          SAVE_EXPORT_PATH: ${{ runner.temp }}/public_content.json
         run: bash tool/build_sitemap.sh build/web/sitemap.xml
       - name: Day commemoration JSON (ADR-040; Katameros, live copy as fallback)
         # /data/today.json is refreshed twice a day by synaxarium.yml. A deploy
@@ -94,6 +96,22 @@ jobs:
             || echo "::warning::no /data/today.json in this build (the app falls back to its computed feast list)"
           node tool/fetch_readings.js build/web/data/readings --days=9 --previous-url https://maximos-domadios-church.web.app/data/readings/ \
             || echo "::warning::no readings in this build"
+      - name: Static per-route OG HTML shells (#108)
+        run: |
+          trap 'rm -f "${{ runner.temp }}/public_content.json"' EXIT
+          node tool/gen_og_shells.mjs \
+            --build-dir build/web \
+            --export "${{ runner.temp }}/public_content.json" \
+            --seed assets/seed/seed.json \
+            --readings-dir build/web/data/readings \
+            --verify
+          test -f build/web/readings.html
+          grep -q 'property="og:url" content="https://maximos-domadios-church.web.app/readings"' build/web/readings.html
+          grep -q 'rel="canonical" href="https://maximos-domadios-church.web.app/readings"' build/web/readings.html
+          if [ -f build/web/mass-schedule.html ]; then
+            grep -q 'property="og:url" content="https://maximos-domadios-church.web.app/mass-schedule"' build/web/mass-schedule.html
+            grep -q 'rel="canonical" href="https://maximos-domadios-church.web.app/mass-schedule"' build/web/mass-schedule.html
+          fi
       - name: Keep the live Android release files (PR B §3.3 / §12)
         # A code deploy replaces the whole Hosting version: carry the in-app update manifest (and the
         # APKs when they are hosted on Firebase) over, or the app would stop seeing the release. A

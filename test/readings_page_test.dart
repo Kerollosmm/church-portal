@@ -1,6 +1,10 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:church_portal/core/launch.dart';
+
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -986,6 +990,238 @@ void main() {
 
       expect(find.text('1 كورنثوس \u206612: 1-11\u2069'), findsOneWidget);
       expect(find.text('متى \u206610:24-33\u2069'), findsOneWidget);
+    });
+
+    testWidgets('passages are selectable and per-passage copy works cleanly across widths and locales (#121)',
+        (tester) async {
+      final copied = <String>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') copied.add((call.arguments as Map)['text'] as String);
+        return null;
+      });
+      addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
+
+      final copyFixture = {
+        'date': '2026-11-22',
+        'coptic': '١٣ هاتور ١٧٤٣',
+        'titleAr': 'الأحد',
+        'titleEn': 'Sunday',
+        'sections': [
+          {
+            'key': 'liturgy',
+            'titleAr': 'القداس',
+            'titleEn': 'Liturgy',
+            'readings': [
+              {
+                'kind': 'pauline',
+                'titleAr': 'البولس',
+                'titleEn': 'Pauline Epistle',
+                'refAr': '1 كورنثوس 12: 1-11',
+                'refEn': '1 Corinthians 12:1-11',
+                'textAr': 'نص البولس الأول',
+                'textEn': 'First Pauline passage',
+              },
+              {
+                'kind': 'gospel',
+                'titleAr': 'الإنجيل',
+                'titleEn': 'Gospel',
+                'refAr': 'متى 10:24-33',
+                'refEn': 'Matthew 10:24-33',
+                'textAr': 'نص الإنجيل المبارك',
+                'textEn': 'Blessed Gospel text',
+              },
+            ],
+          },
+        ],
+      };
+
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      tester.view.devicePixelRatio = 1.0;
+      tester.platformDispatcher.textScaleFactorTestValue = 2.0;
+
+      for (final width in [320.0, 390.0, 1400.0]) {
+        for (final locale in [const Locale('ar'), const Locale('en')]) {
+          copied.clear();
+          tester.view.physicalSize = Size(width, 900);
+
+          final store = ReadingsStore(
+            baseUrl: 'https://hosting.example',
+            katamerosApiBase: 'https://katameros.example/readings/gregorian',
+            client: MockClient((_) async => http.Response.bytes(utf8.encode(jsonEncode(copyFixture)), 200)),
+          );
+          addTearDown(store.close);
+
+          await tester.pumpWidget(const SizedBox.shrink());
+          await tester.pumpWidget(
+            buildHarness(
+              store: store,
+              dateIso: '2026-11-22',
+              fixedNow: CairoTime.at(2026, 11, 8, 12 * 60).toUtc(),
+              locale: locale,
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          expect(find.byType(SelectionArea), findsWidgets);
+          final copyBtn = find.byKey(const Key('copyPassage_liturgy_0'));
+          expect(copyBtn, findsOneWidget);
+          await Scrollable.ensureVisible(tester.element(copyBtn), alignment: 0.5);
+          await tester.pumpAndSettle();
+          await tester.tap(copyBtn);
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 100));
+
+          expect(copied, hasLength(1));
+          expect(copied.single, contains('https://maximos-domadios-church.web.app/readings/2026-11-22?tab=katameros'));
+          if (locale.languageCode == 'ar') {
+            expect(copied.single, contains('نص البولس الأول'));
+            expect(find.text('تم النسخ'), findsOneWidget);
+          } else {
+            expect(copied.single, contains('1 Corinthians 12:1-11'));
+            expect(find.text('Copied'), findsOneWidget);
+          }
+          expect(tester.takeException(), isNull, reason: 'overflow at width=$width lang=${locale.languageCode}');
+        }
+      }
+    });
+
+    testWidgets('failed passage copy shows passageCopyFailed rather than linkCopyFailed', (tester) async {
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') {
+          throw PlatformException(code: 'clipboard_error', message: 'denied');
+        }
+        return null;
+      });
+      addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
+
+      final fixture = {
+        'date': '2026-11-22',
+        'coptic': '١٣ هاتور ١٧٤٣',
+        'titleAr': 'الأحد',
+        'titleEn': 'Sunday',
+        'sections': [
+          {
+            'key': 'liturgy',
+            'titleAr': 'القداس',
+            'titleEn': 'Liturgy',
+            'readings': [
+              {
+                'kind': 'pauline',
+                'titleAr': 'البولس',
+                'titleEn': 'Pauline Epistle',
+                'refAr': '1 كورنثوس 12: 1-11',
+                'refEn': '1 Corinthians 12:1-11',
+                'textAr': 'نص البولس الأول',
+                'textEn': 'First Pauline passage',
+              },
+            ],
+          },
+        ],
+      };
+
+      final store = ReadingsStore(
+        baseUrl: 'https://hosting.example',
+        katamerosApiBase: 'https://katameros.example/readings/gregorian',
+        client: MockClient((_) async => http.Response.bytes(utf8.encode(jsonEncode(fixture)), 200)),
+      );
+      addTearDown(store.close);
+
+      await tester.pumpWidget(
+        buildHarness(
+          store: store,
+          dateIso: '2026-11-22',
+          fixedNow: CairoTime.at(2026, 11, 8, 12 * 60).toUtc(),
+          locale: const Locale('ar'),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final copyBtn = find.byKey(const Key('copyPassage_liturgy_0'));
+      await Scrollable.ensureVisible(tester.element(copyBtn), alignment: 0.5);
+      await tester.pumpAndSettle();
+      await tester.tap(copyBtn);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.text('تعذّر النسخ تلقائيًا. يمكنك تحديد النص ونسخه يدويًا.'), findsOneWidget);
+      expect(find.textContaining('رابط'), findsNothing);
+    });
+
+    testWidgets('sharing while loading a new date does not leak the prior date feast title', (tester) async {
+      final sharedCalls = <({String title, String text, String? url})>[];
+      debugNativeShare = ({required String title, required String text, String? url}) async {
+        sharedCalls.add((title: title, text: text, url: url));
+        return ShareOutcome.shared;
+      };
+      addTearDown(() => debugNativeShare = null);
+
+      final pendingSecondDay = Completer<http.Response>();
+      final day1Fixture = {
+        'date': '2026-11-22',
+        'coptic': '١٣ هاتور ١٧٤٣',
+        'titleAr': 'عيد تجلي الرب',
+        'titleEn': 'Feast of the Transfiguration',
+        'sections': [
+          {
+            'key': 'liturgy',
+            'titleAr': 'القداس',
+            'titleEn': 'Liturgy',
+            'readings': [
+              {
+                'kind': 'gospel',
+                'titleAr': 'الإنجيل',
+                'titleEn': 'Gospel',
+                'refAr': 'متى 17:1-9',
+                'refEn': 'Matthew 17:1-9',
+                'textAr': 'نص الإنجيل',
+                'textEn': 'Gospel text',
+              },
+            ],
+          },
+        ],
+      };
+
+      final store = ReadingsStore(
+        baseUrl: 'https://hosting.example',
+        katamerosApiBase: 'https://katameros.example/readings/gregorian',
+        client: MockClient((request) async {
+          if (request.url.path.contains('2026-11-22') || request.url.path.contains('22-11-2026')) {
+            return http.Response.bytes(utf8.encode(jsonEncode(day1Fixture)), 200);
+          }
+          return pendingSecondDay.future;
+        }),
+      );
+      addTearDown(store.close);
+      addTearDown(() {
+        if (!pendingSecondDay.isCompleted) {
+          pendingSecondDay.complete(http.Response('Not Found', 404));
+        }
+      });
+
+      await tester.pumpWidget(
+        buildHarness(
+          store: store,
+          dateIso: '2026-11-22',
+          fixedNow: CairoTime.at(2026, 11, 22, 12 * 60).toUtc(),
+          locale: const Locale('ar'),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('nextDayButton')));
+      await tester.pump();
+
+      await tester.tap(find.byKey(const Key('shareReadingButton')));
+      await tester.pump();
+
+      expect(sharedCalls, hasLength(1));
+      expect(sharedCalls.single.title, 'قراءات اليوم');
+      expect(sharedCalls.single.text, isNot(contains('عيد تجلي الرب')));
+      expect(sharedCalls.single.url, contains('/readings/2026-11-23?tab=katameros'));
+
+      pendingSecondDay.complete(http.Response('Not Found', 404));
+      await tester.pumpAndSettle();
     });
   });
 }

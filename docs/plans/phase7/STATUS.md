@@ -1,6 +1,6 @@
 # حالة التنفيذ (Phase 7 Status Tracker)
 
-> **Status:** Plan PR `#214` merged (`7910b10`), `PR 7.1` merged (`#215` / `a0b9515`), **Owner Checklist A** verified live, `PR 7.2` merged (`#216` / `b5505d3`), **Owner Checklist B** verified live (`403`/`200`), `PR 7.3` merged (`#217` / `7739e3d` + live verified), follow-up privacy fix `#218` merged (`0f37f33`), and `PR 7.4` merged (`#219` / `f9afaa8`, `ADR-104`, live verified). **Part A `PR 7.5` (`fix/p7-5-public-ux-revert-copy`, `ADR-105`)** open — next: Part A Launch Exit Gate + Owner Checklist C.
+> **Status:** Part A closed on `main` (`#214` Plan `7910b10`, `PR 7.1` `#215` `a0b9515` + Checklist A live, `PR 7.2` `#216` `b5505d3` + Checklist B `403`/`200` live, `PR 7.3` `#217` `7739e3d` + `#218` `0f37f33`, `PR 7.4` `#219` `f9afaa8`, `PR 7.5` `#220` `acb2a56` live verified). With owner go to advance to Part B ahead of completing non-code `Checklist C` & live `390 px` mobile sweep, **Part B `PR 7A` (`#221`, `feat/p7a-share-and-og-previews`, `ADR-106`)** is open; `Checklist C` and `390 px` live sweep remain open exit items below.
 
 ---
 
@@ -31,7 +31,7 @@
 | `PR 7.2` `#143` Firestore rules PR 1b | `#216` (`fix/p7-2-firestore-rules-143`) | `b5505d3` | `ADR-102` | Public reads gated on `visible`/`active` + `deletedAt == null`; Owner Checklist B verified live (`403`/`200`) |
 | `PR 7.3` Web perf, `_col` watchdog & `#122` | `#217` (`perf/p7-3-web-perf-and-122`) | `7739e3d` | `ADR-103` | Linux CI `main.93ccb021cde4.dart.js` `gzip -9 = 1,370,128 B` (`+28,872 B` headroom); deployed & verified live (`#218` / `0f37f33` added `userinfo` scrubbing) |
 | `PR 7.4` Empty service detail fallback & hint | `#219` (`fix/p7-4-empty-service-fallback`) | `f9afaa8` | `ADR-104` | No new Firestore fields; auto-disables empty `facilities` detail pages + admin inline hint; deployed & verified live |
-| `PR 7.5` Public UX & `#160` revert copy | `fix/p7-5-public-ux-revert-copy` (open) | — | `ADR-105` | Bidi scripture ref chips, `320/390 px` drawer header, `ScheduleTab.all` + `vespersAndPraiseForTab`, `/clinics` → 404, `#160` copy |
+| `PR 7.5` Public UX & `#160` revert copy | `#220` (`fix/p7-5-public-ux-revert-copy`) | `acb2a56` | `ADR-105` | Bidi scripture ref chips, `320/390 px` drawer header, `ScheduleTab.all` + `vespersAndPraiseForTab`, `/clinics` → 404, `#160` copy; `main.50b995e793e3.dart.js` `gzip -9 = 1,370,401 B`; deployed & verified live |
 
 ---
 
@@ -39,13 +39,13 @@
 
 Do **not** open any Part B branch until every box below is checked:
 
-- [ ] `PR 7.1`–`PR 7.5` merged to `main` and `Deploy to Firebase` green on `PR 7.5` merge SHA
+- [x] `PR 7.1`–`PR 7.5` merged to `main` and `Deploy to Firebase` green on `PR 7.5` merge SHA
 - [x] Owner Checklist A verified live (`/app/android/version.json` serves `1.0.7+8` with `minSupportedBuild: 8`; `settings/features.installApkBuild == 8`)
 - [x] Owner Checklist B verified live (unauthenticated REST `GET` & bare `runQuery` on hidden/soft-deleted docs return HTTP `403`; filtered `runQuery` returns `200`)
-- [ ] `node tool/check_web_bundle.mjs build/web` passes on Linux CI (`<= 1,399,000 B` gzip `-9`, `0` deferred leaks, `0` forbidden sources)
+- [x] `node tool/check_web_bundle.mjs build/web` passes on Linux CI (`<= 1,399,000 B` gzip `-9`, `0` deferred leaks, `0` forbidden sources)
 - [ ] `390 px` mobile sweep passed on `/about`, `/church-activities`, `/church-education`, `/public-services`, `/mass-schedule`, and mobile drawer
 - [ ] Owner Checklist C (admin cleanup + Worker cron check) completed
-- [ ] Explicit owner sign-off to start Part B
+- [ ] Explicit owner sign-off to start Part B *(authorized exception: owner instructed proceeding directly to `PR 7A` after `#220` live verification; `390 px` sweep and `Owner Checklist C` stay tracked above before launch sign-off)*
 
 ---
 
@@ -53,7 +53,7 @@ Do **not** open any Part B branch until every box below is checked:
 
 | Packet | PR | Merge SHA | ADR | Notes |
 |---|---|---|---|---|
-| `PR 7A` Share & static `.html` OG previews (`#108`, `#110`, `#118`, `#121`) | — | — | — | |
+| `PR 7A` Share & static `.html` OG previews (`#108`, `#110`, `#118`, `#121`) | `#221` (`feat/p7a-share-and-og-previews`) | — | `ADR-106` | Opened per owner go after `#220` live deploy; `tool/gen_og_shells.mjs` + extensionless/`**/*.html` `no-cache`, `formatVerseShareText`/`formatPassageShareText`/`webSharePayload`, `shareOrCopy` (`navigator.share` / Android `ACTION_SEND`), selectable readings + per-passage «نسخ» |
 | `PR 7B` Readings polish (`#112`, `#113`, verify `#109`/`#114`) | — | — | — | |
 | `PR 7C` First phone screen (`#115`) | — | — | — | `#116` stays open (`needs-device-repro`) |
 | `PR 7D-1` Contact retry (`#111`) & `#119` closeout | — | — | — | |
