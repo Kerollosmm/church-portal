@@ -325,6 +325,14 @@ function replaceTagByAttr(html, tagName, attrName, attrVal, newTag) {
   return html.replace(/<\/head>/i, () => `  ${newTag}\n</head>`);
 }
 
+function removeTagByAttr(html, tagName, attrName, attrVal) {
+  const re = new RegExp(
+    `^[ \\t]*<${tagName}\\b[^>]*\\b${attrName}=(["'])${attrVal.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\1[^>]*>\\r?\\n?`,
+    'gim'
+  );
+  return html.replace(re, '');
+}
+
 export function rewriteHeadMeta(templateHtml, { title, description, url, image }) {
   const safeTitle = escapeHtml(cleanText(title || DEFAULT_SITE_NAME, 120));
   const safeDesc = escapeHtml(cleanText(description || DEFAULT_DESCRIPTION, MAX_DESC_LEN));
@@ -373,6 +381,18 @@ export function rewriteHeadMeta(templateHtml, { title, description, url, image }
     'og:image',
     `<meta property="og:image" content="${safeImage}">`
   );
+  const isCustomImage = Boolean(image) && !/\/og-image\.jpg(?:[?#].*)?$/i.test(image.trim());
+  if (isCustomImage) {
+    out = removeTagByAttr(out, 'meta', 'property', 'og:image:width');
+    out = removeTagByAttr(out, 'meta', 'property', 'og:image:height');
+    out = replaceTagByAttr(
+      out,
+      'meta',
+      'property',
+      'og:image:alt',
+      `<meta property="og:image:alt" content="${safeTitle}">`
+    );
+  }
   out = replaceTagByAttr(
     out,
     'meta',

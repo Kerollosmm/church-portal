@@ -23,6 +23,9 @@ const SAMPLE_INDEX_HTML = `<!DOCTYPE html>
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://maximos-domadios-church.web.app/">
   <meta property="og:image" content="https://maximos-domadios-church.web.app/og-image.jpg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="ختم كنيسة القديسين مكسيموس ودوماديوس والقوي الأنبا موسى الأسود">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="كنيسة القديسين مكسيموس ودوماديوس والقوي الأنبا موسى الأسود">
   <meta name="twitter:image" content="https://maximos-domadios-church.web.app/og-image.jpg">
@@ -88,7 +91,26 @@ test('rewriteHeadMeta updates head tags and preserves <base href="/"> and flutte
     html,
     /<link rel="canonical" href="https:\/\/maximos-domadios-church\.web\.app\/about\/priests\/fr-mina">/
   );
+  assert.match(html, /<meta property="og:image:width" content="1200">/);
+  assert.match(html, /<meta property="og:image:height" content="630">/);
   assert.doesNotMatch(html, /<script>alert/);
+
+  const customImageHtml = rewriteHeadMeta(SAMPLE_INDEX_HTML, {
+    title: 'أبونا <مينا>',
+    description: 'سيرة أبونا',
+    url: 'https://maximos-domadios-church.web.app/about/priests/fr-mina',
+    image: 'https://cdn.example.org/fr-mina.jpg',
+  });
+  assert.match(
+    customImageHtml,
+    /<meta property="og:image" content="https:\/\/cdn\.example\.org\/fr-mina\.jpg">/
+  );
+  assert.doesNotMatch(customImageHtml, /og:image:width/);
+  assert.doesNotMatch(customImageHtml, /og:image:height/);
+  assert.match(
+    customImageHtml,
+    /<meta property="og:image:alt" content="أبونا &lt;مينا&gt;">/
+  );
 });
 
 test('generateOgShells emits expected route shells, escapes Firestore text, and enforces visibility gates', () => {
