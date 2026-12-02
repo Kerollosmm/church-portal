@@ -552,6 +552,7 @@ Stream<List<T>> guardTimeSensitive<T>({
   var holdingEmptyServer = false;
   var hasAcceptedValue = false;
   List<T>? heldLive;
+  List<T>? lastAcceptedCache;
 
   void setSeedMark(bool v) {
     if (onSeedNow == v) return;
@@ -561,11 +562,24 @@ Stream<List<T>> guardTimeSensitive<T>({
 
   filtered = StreamController<List<T>>(
     onListen: () {
+      if (!gate.isSeeded) {
+        unawaited(gate.check().then((seeded) {
+          if (cancelled || filtered.isClosed) return;
+          if (!seeded && !gate.isSeeded && gate.markerAbsent && !onSeedNow && lastAcceptedCache != null) {
+            heldLive ??= lastAcceptedCache;
+            lastAcceptedCache = null;
+            holdingEmptyServer = false;
+            setSeedMark(true);
+            filtered.add(unseededFallback);
+          }
+        }));
+      }
       unawaited(gate.whenSeeded.then((_) {
         if (cancelled || filtered.isClosed) return;
         if (heldLive != null) {
           final v = heldLive!;
           heldLive = null;
+          lastAcceptedCache = null;
           holdingEmptyServer = false;
           hasAcceptedValue = true;
           setSeedMark(false);
@@ -582,8 +596,9 @@ Stream<List<T>> guardTimeSensitive<T>({
         (snap) async {
           if (snap.value.isNotEmpty) {
             // Keep partial writes hidden behind the bundled seed while settings/church
-            // is confirmed absent (e.g. mid-seed collection-first upload).
-            if (!gate.isSeeded && gate.markerAbsent) {
+            // is absent (e.g. mid-seed collection-first upload); warm cache snapshots
+            // emit immediately unless the database is already known to be unseeded.
+            if (!gate.isSeeded && (gate.markerAbsent || !snap.isFromCache)) {
               sub?.pause();
               var seeded = false;
               try {
@@ -592,18 +607,21 @@ Stream<List<T>> guardTimeSensitive<T>({
                 if (!cancelled) sub?.resume();
               }
               if (cancelled || filtered.isClosed) return;
-              if (!seeded && !gate.isSeeded) {
+              if (!seeded && !gate.isSeeded && gate.markerAbsent) {
+                final wasOnSeed = onSeedNow;
                 heldLive = snap.value;
+                lastAcceptedCache = null;
                 holdingEmptyServer = false;
+                hasAcceptedValue = true;
                 setSeedMark(true);
-                if (!hasAcceptedValue) {
-                  hasAcceptedValue = true;
+                if (!wasOnSeed) {
                   filtered.add(unseededFallback);
                 }
                 return;
               }
             }
             heldLive = null;
+            lastAcceptedCache = snap.isFromCache ? snap.value : null;
             holdingEmptyServer = false;
             hasAcceptedValue = true;
             setSeedMark(false);
@@ -621,12 +639,14 @@ Stream<List<T>> guardTimeSensitive<T>({
           if (cancelled || filtered.isClosed) return;
           if (seeded || gate.isSeeded) {
             heldLive = null;
+            lastAcceptedCache = null;
             holdingEmptyServer = false;
             hasAcceptedValue = true;
             setSeedMark(false);
             filtered.add(const []);
           } else if (gate.markerAbsent) {
             heldLive = null;
+            lastAcceptedCache = null;
             holdingEmptyServer = true;
             setSeedMark(true);
             filtered.add(unseededFallback);
@@ -648,6 +668,7 @@ Stream<List<T>> guardTimeSensitive<T>({
     onCancel: () async {
       cancelled = true;
       heldLive = null;
+      lastAcceptedCache = null;
       holdingEmptyServer = false;
       setSeedMark(false);
       await sub?.cancel();
@@ -660,6 +681,7 @@ Stream<List<T>> guardTimeSensitive<T>({
     readCache: () async {
       if (!gate.isSeeded && gate.markerAbsent) {
         final seeded = await gate.check();
+        if (cancelled || filtered.isClosed) return null;
         if (!seeded && !gate.isSeeded) {
           setSeedMark(true);
           return unseededFallback;
@@ -757,11 +779,18 @@ class FirestoreRepository implements ContentRepository {
 
   Query<Map<String, dynamic>> _publicQuery(String name) => publicContentQuery(db.collection(name), name);
 
-  List<T> _docs<T>(QuerySnapshot<Map<String, dynamic>> snap, T Function(String, Map<String, dynamic>) f) =>
-      snap.docs
-          .where((d) => !isSoftDeleted(d.data()))
-          .map((d) => f(d.id, normalizeDoc(d.data())))
-          .toList();
+  List<T> _docs<T>(
+    QuerySnapshot<Map<String, dynamic>> snap,
+    T Function(String, Map<String, dynamic>) f, {
+    int Function(T a, T b)? sort,
+  }) {
+    final list = snap.docs
+        .where((d) => !isSoftDeleted(d.data()))
+        .map((d) => f(d.id, normalizeDoc(d.data())))
+        .toList();
+    if (sort != null) list.sort(sort);
+    return list;
+  }
 
   /// Admin-defined collections (categories, entries, pages; ADR-027): there
   /// is no bundled copy, so a cache-only or fallback empty list must not be
@@ -790,24 +819,20 @@ class FirestoreRepository implements ContentRepository {
         fallbackDelay: customFallbackDelay,
       );
 
-  Stream<List<T>> _col<T>(String name, T Function(String, Map<String, dynamic>) f, List<T> fallback,
-          {int Function(T a, T b)? sort}) =>
-      _guard(name, () {
-        return _publicQuery(name).snapshots().map((snap) {
-          final list = snap.docs
-              .where((d) => !isSoftDeleted(d.data()))
-              .map((d) => f(d.id, normalizeDoc(d.data())))
-              .toList();
-          if (sort != null) list.sort(sort);
-          return list;
-        });
-      }, fallback, confirms: (list) => list.isNotEmpty);
+  Stream<List<T>> _col<T>(
+    String name,
+    T Function(String, Map<String, dynamic>) f,
+    List<T> fallback, {
+    int Function(T a, T b)? sort,
+  }) =>
+      _watchTimeSensitiveCol(name, f, fallback, sort: sort);
 
   Stream<List<T>> _watchTimeSensitiveCol<T>(
     String name,
     T Function(String, Map<String, dynamic>) f,
-    List<T> unseededFallback,
-  ) {
+    List<T> unseededFallback, {
+    int Function(T a, T b)? sort,
+  }) {
     var hasForwardedNonEmpty = false;
     final raw = _publicQuery(name).snapshots(includeMetadataChanges: true).where((snap) {
       // Skip pure cache->server metadata sync transitions that add no doc changes.
@@ -817,7 +842,7 @@ class FirestoreRepository implements ContentRepository {
       }
       return !skip;
     }).map((snap) => (
-          value: _docs(snap, f),
+          value: _docs(snap, f, sort: sort),
           isFromCache: snap.metadata.isFromCache,
         ));
     return guardTimeSensitive<T>(
@@ -826,7 +851,7 @@ class FirestoreRepository implements ContentRepository {
       timeout: streamWatchdogTimeout,
       readCache: () async {
         final snap = await _publicQuery(name).get(const GetOptions(source: Source.cache)).timeout(customCacheRead);
-        final list = _docs(snap, f);
+        final list = _docs(snap, f, sort: sort);
         return list.isEmpty ? null : list;
       },
       unseededFallback: unseededFallback,

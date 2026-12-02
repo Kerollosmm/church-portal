@@ -5,7 +5,16 @@ import 'package:material_ui/material_ui.dart';
 import '../../data/error_reporting.dart';
 import '../../core/l10n.dart';
 import 'common.dart';
+import 'deferred_chunk_policy.dart' show isStaleDeferredChunkError;
 import 'deferred_chunk_reload.dart';
+
+/// Test seam overriding [reloadStaleDeferredChunk] on VM unit tests.
+@visibleForTesting
+bool Function(Object error)? debugAttemptStaleChunkReload;
+
+/// Test seam overriding [forceReloadStaleDeferredChunk] on VM unit tests.
+@visibleForTesting
+bool Function()? debugForcePageReload;
 
 /// Loads a deferred library (`import '...' deferred as x;`) before building
 /// the widget it provides, so heavy routes (the admin dashboard, the
@@ -40,18 +49,46 @@ class DeferredLoader extends StatefulWidget {
 }
 
 class _DeferredLoaderState extends State<DeferredLoader> {
-  late Future<void> _future = _load();
+  static const Duration _reloadTimeout = Duration(seconds: 4);
 
-  Future<void> _load() => widget.loadLibrary().catchError((Object e, StackTrace st) {
-        // Web only: the script arrived but its hash does not match ("not loaded").
-        // One reload fetches a matching pair. A network failure stays on the
-        // retry card. The future stays pending so the spinner holds until navigation.
-        if (reloadStaleDeferredChunk(e)) return Completer<void>().future;
-        ErrorReporting.capture(e, st, section: 'deferred_chunk', source: widget.source);
-        throw e;
-      });
+  late Future<void> _future = _load();
+  Timer? _reloadTimer;
+  Object? _lastError;
+
+  Future<void> _awaitReloadOrFail(Object e, StackTrace st) {
+    _reloadTimer?.cancel();
+    final c = Completer<void>();
+    _reloadTimer = Timer(_reloadTimeout, () {
+      _lastError = e;
+      ErrorReporting.capture(e, st, section: 'deferred_chunk', source: widget.source);
+      if (!c.isCompleted) c.completeError(e, st);
+    });
+    return c.future;
+  }
+
+  Future<void> _load() {
+    _lastError = null;
+    return widget.loadLibrary().catchError((Object e, StackTrace st) {
+      // Web only: the script arrived but its hash does not match ("not loaded").
+      // One reload fetches a matching pair. If the reload is blocked or hangs,
+      // fall through after 4 s to the retry card instead of spinning forever (#122).
+      final attemptReload = debugAttemptStaleChunkReload ?? reloadStaleDeferredChunk;
+      if (attemptReload(e)) return _awaitReloadOrFail(e, st);
+      _lastError = e;
+      ErrorReporting.capture(e, st, section: 'deferred_chunk', source: widget.source);
+      throw e;
+    });
+  }
 
   void _retry() {
+    final err = _lastError;
+    if (err != null && isStaleDeferredChunkError(err)) {
+      final forceReload = debugForcePageReload ?? forceReloadStaleDeferredChunk;
+      setState(() {
+        _future = forceReload() ? _awaitReloadOrFail(err, StackTrace.current) : Future<void>.error(err);
+      });
+      return;
+    }
     // Block body: an arrow would hand the assigned Future back to setState.
     setState(() {
       _future = _load();
@@ -62,8 +99,15 @@ class _DeferredLoaderState extends State<DeferredLoader> {
   void didUpdateWidget(DeferredLoader oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.loadLibrary != oldWidget.loadLibrary) {
+      _reloadTimer?.cancel();
       _future = _load();
     }
+  }
+
+  @override
+  void dispose() {
+    _reloadTimer?.cancel();
+    super.dispose();
   }
 
   @override

@@ -64,6 +64,113 @@ void main() {
       expect(find.byType(ErrorState), findsOneWidget);
       expect(find.text('loaded'), findsNothing);
     });
+
+    testWidgets('when stale chunk reload triggers, blocked reload falls through after 4 s to ErrorState',
+        (tester) async {
+      debugAttemptStaleChunkReload = (_) => true;
+      addTearDown(() => debugAttemptStaleChunkReload = null);
+
+      const mismatch = 'Loading https://maximos-domadios-church.web.app/main.dart.js_15.part.js failed: '
+          'Success callback invoked but part main.dart.js_15.part.js not loaded.';
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: DeferredLoader(
+              source: 'admin_chunk',
+              loadLibrary: () => Future<void>.error(DeferredLoadException(mismatch)),
+              builder: (_) => const Text('loaded'),
+            ),
+          ),
+        ),
+      );
+
+      // Immediately after mismatch: spinner stays shown while awaiting reload.
+      await tester.pump();
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      expect(find.byType(ErrorState), findsNothing);
+
+      // Still waiting just before 4 s.
+      await tester.pump(const Duration(seconds: 3, milliseconds: 900));
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      expect(find.byType(ErrorState), findsNothing);
+
+      // Past 4 s: blocked reload falls through cleanly to ErrorState + telemetry.
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.byType(ErrorState), findsOneWidget);
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      expect(capturedError, isA<DeferredLoadException>());
+      expect(capturedTags?['source'], 'admin_chunk');
+    });
+
+    testWidgets('Retry on a not-loaded mismatch triggers page reload instead of loadLibrary()', (tester) async {
+      var loadCalls = 0;
+      var reloadCalls = 0;
+      debugAttemptStaleChunkReload = (_) => false;
+      debugForcePageReload = () {
+        reloadCalls++;
+        return true;
+      };
+      addTearDown(() {
+        debugAttemptStaleChunkReload = null;
+        debugForcePageReload = null;
+      });
+
+      const mismatch = 'Loading https://maximos-domadios-church.web.app/main.dart.js_15.part.js failed: '
+          'Success callback invoked but part main.dart.js_15.part.js not loaded.';
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: DeferredLoader(
+              loadLibrary: () {
+                loadCalls++;
+                return Future<void>.error(DeferredLoadException(mismatch));
+              },
+              builder: (_) => const Text('loaded'),
+            ),
+          ),
+        ),
+      );
+
+      await tester.pumpAndSettle();
+      expect(loadCalls, 1);
+      expect(reloadCalls, 0);
+      expect(find.byType(ErrorState), findsOneWidget);
+
+      await tester.tap(find.byIcon(Icons.refresh));
+      await tester.pump();
+      expect(reloadCalls, 1);
+      expect(loadCalls, 1);
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+
+      // If reload is blocked after Retry too, falls back to ErrorState after 4 s.
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pump();
+      expect(find.byType(ErrorState), findsOneWidget);
+      expect(loadCalls, 1);
+    });
+  });
+
+  test('reload flag is scoped to active bundle id so a later deploy can auto-reload once', () {
+    const mismatch = 'Loading https://maximos-domadios-church.web.app/main.dart.js_15.part.js failed: '
+        'Success callback invoked but part main.dart.js_15.part.js not loaded.';
+    final deployA = activeBundleIdFromUrls([
+      'https://www.gstatic.com/firebasejs/13.1.0/firebase-app.js',
+      'flutter_bootstrap.js',
+      'https://maximos-domadios-church.web.app/main.dart.js_15.part.js',
+      'main.a1b2c3d4e5f6.dart.js',
+    ]);
+    final deployB = activeBundleIdFromUrls([
+      'https://maximos-domadios-church.web.app/main.deadbeefcafe.dart.js?v=1',
+    ]);
+    expect(deployA, 'main.a1b2c3d4e5f6.dart.js');
+    expect(deployB, 'main.deadbeefcafe.dart.js');
+    expect(activeBundleIdFromUrls(['main.dart.js']), 'main.dart.js');
+
+    // Deploy A reloads once, blocks repeat on Deploy A, allows auto-reload on Deploy B.
+    expect(shouldReloadDeferredChunk(DeferredLoadException(mismatch), null, bundleId: deployA), isTrue);
+    expect(shouldReloadDeferredChunk(DeferredLoadException(mismatch), deployA, bundleId: deployA), isFalse);
+    expect(shouldReloadDeferredChunk(DeferredLoadException(mismatch), deployA, bundleId: deployB), isTrue);
+    expect(shouldReloadDeferredChunk(DeferredLoadException(mismatch), deployB, bundleId: deployB), isFalse);
   });
 
   test('a stale deferred part reloads once per tab', () {

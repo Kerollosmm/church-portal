@@ -78,8 +78,6 @@
   <link rel="preconnect" href="https://firestore.googleapis.com" crossorigin>
   <link rel="modulepreload" href="https://www.gstatic.com/firebasejs/13.1.0/firebase-app.js" crossorigin>
   <link rel="modulepreload" href="https://www.gstatic.com/firebasejs/13.1.0/firebase-firestore-pipelines.js" crossorigin>
-  <link rel="modulepreload" href="https://www.gstatic.com/firebasejs/13.1.0/firebase-auth.js" crossorigin>
-  <link rel="modulepreload" href="https://www.gstatic.com/firebasejs/13.1.0/firebase-app-check.js" crossorigin>
 
   <title>كنيسة القديسين مكسيموس ودوماديوس والقوي الأنبا موسى الأسود</title>
   <!-- ADR-046: runs right after <title>, before Flutter / Firebase load.
@@ -258,7 +256,7 @@
   <div id="splash" dir="rtl">
     <picture aria-hidden="true" style="display:none">
       <source media="(max-width: 599.98px)" srcset="assets/assets/art/hero_poster_tall.webp" width="432" height="768">
-      <img src="assets/assets/art/hero_poster.webp" alt="" width="1280" height="720" fetchpriority="high" decoding="async">
+      <img src="assets/assets/art/hero_poster.webp" alt="" width="1280" height="720" decoding="async">
     </picture>
     <img class="seal" src="assets/assets/branding/seal.png" alt="" width="104" height="104" fetchpriority="high" decoding="async">
     <h1>كنيسة القديسين مكسيموس ودوماديوس والقوي الأنبا موسى الأسود</h1>
@@ -366,6 +364,6 @@
     })();
   </script>
   <script>window.flutterfire_ignore_scripts = ['messaging'];</script>
-  <script src="flutter_bootstrap.js" async onerror="splashFailed()"></script>
+  <script src="flutter_bootstrap.js" async fetchpriority="high" onerror="splashFailed()"></script>
 </body>
 </html>
