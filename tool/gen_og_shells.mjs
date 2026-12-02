@@ -315,22 +315,31 @@ function sortStableByOrder(items) {
 }
 
 function replaceTagByAttr(html, tagName, attrName, attrVal, newTag) {
+  const attrRe = attrVal.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const re = new RegExp(
-    `<${tagName}\\b[^>]*\\b${attrName}=(["'])${attrVal.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\1[^>]*>`,
-    'i'
+    `(<!--[\\s\\S]*?-->)|(<${tagName}\\b[^>]*\\b${attrName}=(["'])${attrRe}\\3[^>]*>)`,
+    'gi'
   );
-  if (re.test(html)) {
-    return html.replace(re, () => newTag);
-  }
+  let replaced = false;
+  const out = html.replace(re, (full, comment) => {
+    if (comment) return comment;
+    if (!replaced) {
+      replaced = true;
+      return newTag;
+    }
+    return '';
+  });
+  if (replaced) return out;
   return html.replace(/<\/head>/i, () => `  ${newTag}\n</head>`);
 }
 
 function removeTagByAttr(html, tagName, attrName, attrVal) {
+  const attrRe = attrVal.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const re = new RegExp(
-    `^[ \\t]*<${tagName}\\b[^>]*\\b${attrName}=(["'])${attrVal.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\1[^>]*>\\r?\\n?`,
+    `(<!--[\\s\\S]*?-->)|^[ \\t]*<${tagName}\\b[^>]*\\b${attrName}=(["'])${attrRe}\\2[^>]*>\\r?\\n?`,
     'gim'
   );
-  return html.replace(re, '');
+  return html.replace(re, (full, comment) => (comment ? comment : ''));
 }
 
 export function rewriteHeadMeta(templateHtml, { title, description, url, image }) {
@@ -599,13 +608,15 @@ export function verifyOgShellHtml(html, expectedUrl) {
   const escapedUrl = escapeHtml(expectedUrl);
   const ogUrl = `<meta property="og:url" content="${escapedUrl}">`;
   const canonical = `<link rel="canonical" href="${escapedUrl}">`;
-  if (!html.includes(ogUrl)) {
+  const withoutComments = html.replace(/<!--[\s\S]*?-->/g, '');
+  if (!withoutComments.includes(ogUrl)) {
     throw new Error(`Missing expected og:url in shell: ${expectedUrl}`);
   }
-  if (!html.includes(canonical)) {
-    throw new Error(`Missing expected canonical link in shell: ${expectedUrl}`);
+  const canonicalTags = [...withoutComments.matchAll(/<link\b[^>]*\brel=(["'])canonical\1[^>]*>/gi)];
+  if (canonicalTags.length !== 1 || canonicalTags[0][0] !== canonical) {
+    throw new Error(`Missing or mismatched canonical link in shell: ${expectedUrl}`);
   }
-  if (!html.includes('flutter_bootstrap.js')) {
+  if (!withoutComments.includes('flutter_bootstrap.js')) {
     throw new Error(`Missing flutter_bootstrap.js in shell: ${expectedUrl}`);
   }
 }

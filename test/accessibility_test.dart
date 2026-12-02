@@ -2077,6 +2077,74 @@ void main() {
       }
     });
 
+    group('Mobile drawer active-item contrast', () {
+      testWidgets('selected drawer ListTile paints onto Material above WarmBackdrop with >= 4.5 contrast across widths and locales',
+          (tester) async {
+        for (final width in [320.0, 390.0, 400.0]) {
+          for (final locale in [const Locale('ar'), const Locale('en')]) {
+            for (final themeKey in ['burgundy', 'holyWeek']) {
+              final (router, _) = await _pumpApp(
+                tester,
+                size: Size(width, 844),
+                locale: locale,
+                theme: themeKey,
+              );
+              router.go('/mass-schedule');
+              await tester.pumpAndSettle();
+
+              await tester.tap(find.byIcon(Icons.menu_rounded));
+              await tester.pumpAndSettle();
+
+              final drawerFinder = find.byType(Drawer);
+              expect(drawerFinder, findsOneWidget);
+
+              final selectedTileFinder = find.descendant(
+                of: drawerFinder,
+                matching: find.byWidgetPredicate((w) => w is ListTile && w.selected),
+              );
+              expect(selectedTileFinder, findsOneWidget);
+
+              final selectedTile = tester.widget<ListTile>(selectedTileFinder);
+              expect(selectedTile.selectedColor, isNotNull);
+              expect(selectedTile.selectedTileColor, isNotNull);
+              expect(
+                contrast(selectedTile.selectedColor!, selectedTile.selectedTileColor!),
+                greaterThanOrEqualTo(4.5),
+                reason: 'drawer selected item needs >= 4.5 contrast for $themeKey',
+              );
+
+              // The nearest Material ancestor of the selected ListTile must be a transparent Material inside
+              // Drawer above WarmBackdrop; otherwise WarmBackdrop paints over selectedTileColor and leaves
+              // light onBar text directly over cream paper.
+              final transparentDrawerMaterial = find.descendant(
+                of: drawerFinder,
+                matching: find.ancestor(
+                  of: selectedTileFinder,
+                  matching: find.byWidgetPredicate((w) => w is Material && w.type == MaterialType.transparency),
+                ),
+              );
+              expect(
+                transparentDrawerMaterial,
+                findsOneWidget,
+                reason: 'ListTile ink must paint on a transparent Material inside Drawer above WarmBackdrop',
+              );
+              final backdrop = find.descendant(of: drawerFinder, matching: find.byType(WarmBackdrop));
+              expect(backdrop, findsOneWidget);
+              expect(
+                find.descendant(of: transparentDrawerMaterial, matching: backdrop),
+                findsNothing,
+                reason: 'WarmBackdrop must not cover the Material that selectedTileColor paints on',
+              );
+
+              await tester.tapAt(const Offset(10, 10));
+              await tester.pumpAndSettle();
+              expect(tester.takeException(), isNull);
+            }
+          }
+        }
+      });
+    });
+
 }
 
 class _ListBackend extends _FakeBackend {

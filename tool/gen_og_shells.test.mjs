@@ -280,3 +280,66 @@ test('generateOgShells emits expected route shells, escapes Firestore text, and 
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('replaceTagByAttr ignores HTML comments and every real-template shell has one canonical equal to og:url', () => {
+  const commentedHtml = `<!DOCTYPE html>
+<html lang="ar">
+<head>
+  <!-- Comment mentioning <link rel="canonical"> and <meta property="og:url" content="old"> -->
+  <meta property="og:title" content="Old">
+  <meta property="og:description" content="Old">
+  <meta property="og:url" content="https://maximos-domadios-church.web.app/">
+  <meta property="og:image" content="https://maximos-domadios-church.web.app/og-image.jpg">
+  <meta name="twitter:title" content="Old">
+  <meta name="twitter:image" content="https://maximos-domadios-church.web.app/og-image.jpg">
+  <link rel="canonical" href="https://maximos-domadios-church.web.app/">
+  <title>Old</title>
+</head>
+<body><script src="flutter_bootstrap.js" async></script></body>
+</html>`;
+
+  const routeUrl = 'https://maximos-domadios-church.web.app/mass-schedule';
+  const rewritten = rewriteHeadMeta(commentedHtml, {
+    title: 'مواعيد القداسات',
+    description: 'القداسات',
+    url: routeUrl,
+    image: 'https://maximos-domadios-church.web.app/og-image.jpg',
+  });
+  const withoutComments = rewritten.replace(/<!--[\s\S]*?-->/g, '');
+  const canonicals = [...withoutComments.matchAll(/<link\b[^>]*\brel=(["'])canonical\1[^>]*>/gi)];
+  assert.equal(canonicals.length, 1);
+  assert.match(canonicals[0][0], /href="https:\/\/maximos-domadios-church\.web\.app\/mass-schedule"/);
+  assert.match(rewritten, /<!-- Comment mentioning <link rel="canonical"> and <meta property="og:url" content="old"> -->/);
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'og-shells-real-'));
+  try {
+    const buildDir = path.join(tmp, 'web');
+    const readingsDir = path.join(buildDir, 'data', 'readings');
+    fs.mkdirSync(readingsDir, { recursive: true });
+    fs.copyFileSync(path.resolve('web/index.html'), path.join(buildDir, 'index.html'));
+    fs.writeFileSync(
+      path.join(readingsDir, '2026-12-02.json'),
+      JSON.stringify({ date: '2026-12-02', coptic: '23/3/1743', titleAr: '' }),
+      'utf8'
+    );
+
+    const written = generateOgShells({
+      buildDir,
+      seedPath: path.resolve('assets/seed/seed.json'),
+      readingsDir,
+      verify: true,
+    });
+    assert.ok(written.length >= 40);
+
+    for (const entry of written) {
+      const shell = fs.readFileSync(entry.file, 'utf8').replace(/<!--[\s\S]*?-->/g, '');
+      const canonicalTags = [...shell.matchAll(/<link\b[^>]*\brel=(["'])canonical\1[^>]*\bhref=(["'])([^"']+)\2[^>]*>/gi)];
+      const ogUrlTags = [...shell.matchAll(/<meta\b[^>]*\bproperty=(["'])og:url\1[^>]*\bcontent=(["'])([^"']+)\2[^>]*>/gi)];
+      assert.equal(canonicalTags.length, 1, `Expected 1 canonical tag in ${entry.file}`);
+      assert.equal(ogUrlTags.length, 1, `Expected 1 og:url tag in ${entry.file}`);
+      assert.equal(canonicalTags[0][3], ogUrlTags[0][3], `Canonical href mismatch in ${entry.file}`);
+    }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
