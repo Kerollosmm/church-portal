@@ -490,11 +490,13 @@ void main() {
       final longInstr = 'أ' * 120000;
       final longHistory = List.generate(10, (i) => AssistantTurn(i.isEven, 'س' * 25000));
       final trimmed = trimAssistantPayload(
-        model: 'd',
-        instruction: longInstr,
-        history: longHistory,
-        prompt: 'متى القداس؟',
-        maxBytes: 200 * 1024,
+        AssistantRequest(
+          model: 'd',
+          instruction: longInstr,
+          history: longHistory,
+          prompt: 'متى القداس؟',
+        ),
+        limits: const AssistantPayloadLimits(maxBytes: 200 * 1024),
       );
       final encodedBytes = utf8.encode(jsonEncode({
         'model': 'd',
@@ -591,11 +593,13 @@ void main() {
         const AssistantTurn(false, 'm2'),
       ];
       final trimmed = trimAssistantPayload(
-        model: 'd',
-        instruction: 'x' * 50000,
-        history: pairedHistory,
-        prompt: 'q',
-        maxBytes: 70000,
+        AssistantRequest(
+          model: 'd',
+          instruction: 'x' * 50000,
+          history: pairedHistory,
+          prompt: 'q',
+        ),
+        limits: const AssistantPayloadLimits(maxBytes: 70000),
       );
       expect((trimmed.history.length, trimmed.history.first.user, trimmed.history.first.text), (2, true, 'u2'));
     });

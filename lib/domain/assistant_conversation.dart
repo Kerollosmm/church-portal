@@ -101,19 +101,15 @@ class AssistantRateLimiter {
   int get total => _total;
 
   AssistantOutcome? check(DateTime now, AssistantSettings s, {int pending = 0}) {
-    final day = cairoDayKey(now);
     final u = usage;
-    if (u != null && _pendingDailyReached(u.read(), day, s.perDay, pending)) {
-      return AssistantOutcome.rateLimitedDay;
+    if (u != null) {
+      final cur = u.read();
+      final usedToday = cur.day == cairoDayKey(now) ? cur.count : 0;
+      if (usedToday + pending >= s.perDay) return AssistantOutcome.rateLimitedDay;
     }
     _sent.removeWhere((t) => now.difference(t) >= const Duration(minutes: 1));
     if (_sent.length + pending >= s.perMinute) return AssistantOutcome.rateLimitedMinute;
     return null;
-  }
-
-  static bool _pendingDailyReached(DailyUsage current, String day, int limit, int pending) {
-    final usedToday = current.day == day ? current.count : 0;
-    return usedToday + pending >= limit;
   }
 
   void record(DateTime now) {
@@ -198,13 +194,43 @@ bool isRetryableAssistantError(Object e) {
   return !permanent.any(t.contains);
 }
 
-int _encodedPayloadBytes(String model, String instruction, List<AssistantTurn> history, String prompt) =>
-    utf8.encode(jsonEncode({
-      'model': model,
-      'instruction': instruction,
-      'history': [for (final t in history) {'user': t.user, 'text': t.text}],
-      'prompt': prompt,
-    })).length;
+/// Limits for client-side payload trimming (#123).
+class AssistantPayloadLimits {
+  final int maxBytes;
+  final int maxInstructionChars;
+  const AssistantPayloadLimits({
+    this.maxBytes = assistantClientMaxPayloadBytes,
+    this.maxInstructionChars = assistantClientMaxInstructionChars,
+  });
+}
+
+/// Outbound assistant generation payload after trimming (#123).
+class AssistantRequest {
+  final String model;
+  final String instruction;
+  final List<AssistantTurn> history;
+  final String prompt;
+  const AssistantRequest({
+    required this.model,
+    required this.instruction,
+    required this.history,
+    required this.prompt,
+  });
+
+  AssistantRequest copyWith({String? instruction, List<AssistantTurn>? history}) => AssistantRequest(
+        model: model,
+        instruction: instruction ?? this.instruction,
+        history: history ?? this.history,
+        prompt: prompt,
+      );
+
+  int utf8JsonBytes() => utf8.encode(jsonEncode({
+        'model': model,
+        'instruction': instruction,
+        'history': [for (final t in history) {'user': t.user, 'text': t.text}],
+        'prompt': prompt,
+      })).length;
+}
 
 int _safeCutIndex(String s, int index) {
   if (index <= 0) return 0;
@@ -213,27 +239,19 @@ int _safeCutIndex(String s, int index) {
   return (prev >= 0xD800 && prev <= 0xDBFF) ? index - 1 : index;
 }
 
-String _shrinkInstructionToFit(
-  String model,
-  String instruction,
-  List<AssistantTurn> history,
-  String prompt,
-  int maxBytes,
-) {
+String _shrinkInstructionToFit(AssistantRequest request, AssistantPayloadLimits limits) {
+  final s = request.instruction;
   var lo = 0;
-  var hi = instruction.length;
+  var hi = s.length;
   while (lo < hi) {
     final mid = (lo + hi + 1) >> 1;
-    var cut = _safeCutIndex(instruction, mid);
-    if (cut <= lo) cut = math.min(hi, lo + 2);
-    if (_encodedPayloadBytes(model, instruction.substring(0, cut), history, prompt) <= maxBytes) {
-      lo = cut;
-    } else {
-      hi = math.min(cut - 1, mid - 1);
-      if (hi < lo) hi = lo;
-    }
+    final safe = _safeCutIndex(s, mid);
+    final cut = safe <= lo ? math.min(hi, lo + 2) : safe;
+    final fits = request.copyWith(instruction: s.substring(0, cut)).utf8JsonBytes() <= limits.maxBytes;
+    lo = fits ? cut : lo;
+    hi = fits ? hi : math.min(cut - 1, mid - 1).clamp(lo, hi);
   }
-  return instruction.substring(0, _safeCutIndex(instruction, lo));
+  return s.substring(0, _safeCutIndex(s, lo));
 }
 
 void _dropOldestTurnPair(List<AssistantTurn> turns) {
@@ -244,29 +262,26 @@ void _dropOldestTurnPair(List<AssistantTurn> turns) {
   }
 }
 
-/// Trims oldest [history] user+model pairs first, then truncates [instruction]
-/// (UTF-8 and surrogate-safe) so the JSON request stays within [maxBytes] (#123).
-({String instruction, List<AssistantTurn> history}) trimAssistantPayload({
-  required String model,
-  required String instruction,
-  required List<AssistantTurn> history,
-  required String prompt,
-  int maxBytes = assistantClientMaxPayloadBytes,
-  int maxInstructionChars = assistantClientMaxInstructionChars,
+/// Trims oldest [request.history] user+model pairs first, then truncates
+/// [request.instruction] (UTF-8 and surrogate-safe) so the JSON request fits
+/// within [limits.maxBytes] (#123).
+AssistantRequest trimAssistantPayload(
+  AssistantRequest request, {
+  AssistantPayloadLimits limits = const AssistantPayloadLimits(),
 }) {
-  var trimmedInstruction = instruction.length > maxInstructionChars
-      ? instruction.substring(0, _safeCutIndex(instruction, maxInstructionChars))
-      : instruction;
-  final trimmedHistory = List<AssistantTurn>.from(history);
-  while (trimmedHistory.isNotEmpty &&
-      _encodedPayloadBytes(model, trimmedInstruction, trimmedHistory, prompt) > maxBytes) {
+  var trimmedInstruction = request.instruction.length > limits.maxInstructionChars
+      ? request.instruction.substring(0, _safeCutIndex(request.instruction, limits.maxInstructionChars))
+      : request.instruction;
+  final trimmedHistory = List<AssistantTurn>.from(request.history);
+  var out = request.copyWith(instruction: trimmedInstruction, history: trimmedHistory);
+  while (trimmedHistory.isNotEmpty && out.utf8JsonBytes() > limits.maxBytes) {
     _dropOldestTurnPair(trimmedHistory);
   }
-  if (_encodedPayloadBytes(model, trimmedInstruction, trimmedHistory, prompt) > maxBytes &&
-      trimmedInstruction.isNotEmpty) {
-    trimmedInstruction = _shrinkInstructionToFit(model, trimmedInstruction, trimmedHistory, prompt, maxBytes);
+  if (out.utf8JsonBytes() > limits.maxBytes && trimmedInstruction.isNotEmpty) {
+    trimmedInstruction = _shrinkInstructionToFit(out, limits);
+    out = out.copyWith(instruction: trimmedInstruction);
   }
-  return (instruction: trimmedInstruction, history: trimmedHistory);
+  return out;
 }
 
 /// An assistant failure as it may be reported (ADR-034): the error's type
@@ -319,7 +334,7 @@ class AssistantConversation {
 
   void _report(Object e, StackTrace st, List<String> secrets, {bool wasBackgrounded = false}) {
     if (isUserFacingAssistantError(e)) return;
-    if (isTimeoutAssistantError(e) && (wasBackgrounded || (isBackgrounded?.call() ?? false))) return;
+    if (wasBackgrounded && isTimeoutAssistantError(e)) return;
     onError?.call(AssistantFailure.from(e, secrets), st);
   }
 
@@ -359,16 +374,16 @@ class AssistantConversation {
     _historyKey = historyKey;
     final prompt = stamp.isEmpty ? q : '$stamp\n$q';
     final arabic = looksArabic(q);
-    final payload = trimAssistantPayload(
+    final payload = trimAssistantPayload(AssistantRequest(
       model: settings.effectiveModel(defaultModel),
       instruction: instruction,
       history: _history,
       prompt: prompt,
-    );
+    ));
     _inFlight++;
     final String text;
     try {
-      text = await _runWithRetry(settings, payload.instruction, payload.history, prompt, [q, prompt]);
+      text = await _runWithRetry(settings, payload, [q, prompt]);
     } finally {
       _inFlight--;
     }
@@ -380,9 +395,7 @@ class AssistantConversation {
 
   Future<String> _runWithRetry(
     AssistantSettings settings,
-    String instruction,
-    List<AssistantTurn> replayedHistory,
-    String prompt,
+    AssistantRequest payload,
     List<String> secrets,
   ) async {
     var text = '';
@@ -396,7 +409,7 @@ class AssistantConversation {
         if (isBackgrounded?.call() ?? false) break;
       }
       try {
-        text = (await _generate(settings, instruction, replayedHistory, prompt))?.trim() ?? '';
+        text = (await _generate(settings, payload))?.trim() ?? '';
         lastError = null;
       } catch (e, st) {
         wasBackgrounded = wasBackgrounded || (isBackgrounded?.call() ?? false);
@@ -436,21 +449,26 @@ class AssistantConversation {
     return AssistantReply(AssistantOutcome.answer, text);
   }
 
-  Future<String?> _generate(
-    AssistantSettings s,
-    String instruction,
-    List<AssistantTurn> replayedHistory,
-    String prompt,
-  ) async {
+  Future<String?> _generate(AssistantSettings s, AssistantRequest payload) async {
     final chosen = s.effectiveModel(defaultModel);
     final model = _badModels.contains(chosen) ? defaultModel : chosen;
     try {
-      return await backend.generate(model: model, instruction: instruction, history: replayedHistory, prompt: prompt);
+      return await backend.generate(
+        model: model,
+        instruction: payload.instruction,
+        history: payload.history,
+        prompt: payload.prompt,
+      );
     } catch (e) {
       if (model == defaultModel || !isModelUnavailableError(e, model)) rethrow;
       // The admin's model is unknown / retired: fall back to the default.
       _badModels.add(model);
-      return backend.generate(model: defaultModel, instruction: instruction, history: replayedHistory, prompt: prompt);
+      return backend.generate(
+        model: defaultModel,
+        instruction: payload.instruction,
+        history: payload.history,
+        prompt: payload.prompt,
+      );
     }
   }
 }
