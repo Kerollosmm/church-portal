@@ -31,6 +31,7 @@ const Map<String, List<String>> readingsPageStrings = {
   ],
   'readingsGoToToday': ['العودة إلى اليوم', 'Go to today'],
   'readingsToday': ['اليوم', 'Today'],
+  'tomorrowReadings': ['قراءات الغد', "Tomorrow's readings"],
   'readingsPickDate': ['اختر يومًا', 'Pick a date'],
   'readingsRetry': ['إعادة المحاولة', 'Retry'],
   'passageCopyFailed': [
@@ -235,6 +236,8 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     final d = int.parse(m[3]!);
     final dt = DateTime.utc(y, mo, d);
     if (dt.year != y || dt.month != mo || dt.day != d) return null;
+    final coptic = CopticDate.fromGregorian(dt);
+    if (coptic.year < 1 || coptic.month < 1 || coptic.month > 13) return null;
     return dt;
   }
 
@@ -577,7 +580,6 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
                       fontWeight: FontWeight.w700,
                       color: pal.ink,
                     ),
-                    maxLines: 3,
                     softWrap: true,
                   ),
                 ],

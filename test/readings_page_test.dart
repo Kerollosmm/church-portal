@@ -1443,5 +1443,65 @@ void main() {
       expect(find.byIcon(Icons.wifi_off_rounded), findsOneWidget);
       expect(find.byIcon(Icons.event_busy_rounded), findsNothing);
     });
+
+    testWidgets('pre-Coptic-epoch date /readings/0200-01-01 falls back to today with noindex cleanly', (tester) async {
+      final applied = <DocumentHeadSpec>[];
+      debugOnRouteMeta = applied.add;
+      addTearDown(() => debugOnRouteMeta = null);
+
+      final fixedNow = CairoTime.at(2026, 11, 20, 12 * 60).toUtc();
+      final store = ReadingsStore(
+        baseUrl: 'https://hosting.example',
+        katamerosApiBase: 'https://katameros.example/readings/gregorian',
+        client: MockClient((_) async => http.Response.bytes(
+              utf8.encode(jsonEncode(fixtureFor('2026-11-20'))),
+              200,
+            )),
+      );
+      addTearDown(store.close);
+
+      await tester.pumpWidget(build7BHarness(
+        store: store,
+        dateIso: '0200-01-01',
+        fixedNow: fixedNow,
+      ));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(applied.last.noIndex, isTrue);
+      expect(applied.last.canonicalUrl, isNull);
+      expect(find.textContaining(formatDate(DateTime.utc(2026, 11, 20), arabic: true)), findsOneWidget);
+    });
+
+    testWidgets('long localized header wraps without maxLines clipping at 320px x 2.0x text scale', (tester) async {
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      tester.view.devicePixelRatio = 1.0;
+      tester.view.physicalSize = const Size(320, 900);
+      tester.platformDispatcher.textScaleFactorTestValue = 2.0;
+
+      final fixedNow = CairoTime.at(2026, 9, 23, 12 * 60).toUtc();
+      final store = ReadingsStore(
+        baseUrl: 'https://hosting.example',
+        katamerosApiBase: 'https://katameros.example/readings/gregorian',
+        client: MockClient((_) async => http.Response.bytes(
+              utf8.encode(jsonEncode(fixtureFor('2026-09-23'))),
+              200,
+            )),
+      );
+      addTearDown(store.close);
+
+      await tester.pumpWidget(build7BHarness(
+        store: store,
+        dateIso: '2026-09-23',
+        fixedNow: fixedNow,
+        locale: const Locale('en'),
+      ));
+      await tester.pumpAndSettle();
+
+      final headerText = tester.widget<Text>(find.byKey(const Key('readingsDateHeaderText')));
+      expect(headerText.maxLines, isNull);
+      expect(tester.takeException(), isNull);
+    });
   });
 }
