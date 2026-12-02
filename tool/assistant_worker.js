@@ -108,8 +108,7 @@ function parseAssistantBody(raw) {
 function readBucket(stored) {
   if (!stored) return { n: 0, d: {}, i: {}, m: {} };
   try {
-    const parsed = JSON.parse(stored);
-    return { n: parsed.n || 0, d: parsed.d || {}, i: parsed.i || {}, m: parsed.m || {} };
+    return Object.assign({ n: 0, d: {}, i: {}, m: {} }, JSON.parse(stored));
   } catch (_) {
     return { n: 0, d: {}, i: {}, m: {} };
   }
