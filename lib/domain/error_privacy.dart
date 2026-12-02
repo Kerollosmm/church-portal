@@ -5,15 +5,18 @@
 // identity (no user id, e-mail, IP, phone), no form text (contact messages,
 // assistant questions) and no URL query strings.
 
-/// The URL without its query string and fragment (`?lang=en`, tokens, …).
-/// Not a URL (or empty) → returned with anything after `?` / `#` cut.
+final RegExp _urlWithUserinfo = RegExp(r'([A-Za-z][A-Za-z0-9+.\-]*://)[^\s/?#"]*@');
+
+/// The URL without its userinfo, query string, and fragment (`?lang=en`,
+/// credentials, tokens, …). Not a URL (or empty) → returned with any
+/// `scheme://userinfo@` stripped and anything after `?` / `#` cut.
 String stripQuery(String url) {
   var cut = url.length;
   final q = url.indexOf('?');
   final h = url.indexOf('#');
   if (q >= 0 && q < cut) cut = q;
   if (h >= 0 && h < cut) cut = h;
-  return url.substring(0, cut);
+  return url.substring(0, cut).replaceAllMapped(_urlWithUserinfo, (m) => m.group(1)!);
 }
 
 final RegExp _email = RegExp(r'[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}');
@@ -21,7 +24,6 @@ final RegExp _email = RegExp(r'[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}'
 // leading +: phone numbers (Egyptian mobiles are 11 digits) and other ids.
 // Arabic-Indic digits too (٠-٩, ۰-۹).
 final RegExp _longNumber = RegExp(r'\+?[0-9٠-٩۰-۹](?:[ \-.]?[0-9٠-٩۰-۹]){6,}');
-final RegExp _urlWithUserinfo = RegExp(r'([A-Za-z][A-Za-z0-9+.\-]*://)[^\s/@?#"]+@');
 final RegExp _urlWithQuery = RegExp(r'(https?://[^\s?#"]+)[?#][^\s"]*');
 
 /// Removes personal data that can hide in free text (an exception message,

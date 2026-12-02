@@ -166,10 +166,53 @@ void main() {
       expect(scrubText('see https://x.web.app/ask?q=secret#frag now'), 'see https://x.web.app/ask now');
       expect(scrubText('load https://user:secretPass@x.web.app/main.dart.js_15.part.js?tok=1#f failed'),
           'load https://x.web.app/main.dart.js_15.part.js failed');
+      expect(scrubText('load https://user:p@ss@host/x failed'), 'load https://host/x failed');
+      expect(scrubText('load https://user:p@ss@host/x?tok=1#f failed'), 'load https://host/x failed');
+      expect(scrubText('empty https://@host/x'), 'empty https://host/x');
+      expect(scrubText('path https://user:pass@host/@me'), 'path https://host/@me');
+      expect(scrubText('handle https://example.com/@me'), 'handle https://example.com/@me');
       expect(scrubText('fetch http://tokenOnly@localhost:8080/api'), 'fetch http://localhost:8080/api');
       expect(scrubText('reset https://example.com/reset?email=foo@bar.com'), 'reset https://example.com/reset');
       expect(scrubText('anchor https://example.com?email=foo@bar.com'), 'anchor https://example.com');
       expect(stripQuery('/section/youth?lang=en#top'), '/section/youth');
+      expect(stripQuery('https://user:secret@host/x?token=1#frag'), 'https://host/x');
+      expect(stripQuery('https://user:p@ss@host/x?token=1'), 'https://host/x');
+    });
+
+    test('scrubEvent and scrubEventJson strip URL userinfo from structured URL fields', () {
+      final dartOut = scrubEvent(SentryEvent(
+        request: SentryRequest(url: 'https://user:secret@example.com/contact?token=1#f'),
+        tags: {'route': 'https://user:p@ss@example.com/ask?q=1'},
+        transaction: 'https://tok@example.com/tx?a=1',
+        breadcrumbs: [
+          Breadcrumb.http(url: Uri.parse('https://user:secret@api.example.com/v1?key=1'), method: 'GET'),
+          Breadcrumb(category: 'navigation', data: {
+            'from': 'https://u:p@example.com/a?x=1',
+            'to': 'https://u:p@ss@example.com/b#h',
+          }),
+        ],
+      ));
+      expect(dartOut.request!.url, 'https://example.com/contact');
+      expect(dartOut.tags!['route'], 'https://example.com/ask');
+      expect(dartOut.transaction, 'https://example.com/tx');
+      expect(dartOut.breadcrumbs![0].data!['url'], 'https://api.example.com/v1');
+      expect(dartOut.breadcrumbs![1].data, {'from': 'https://example.com/a', 'to': 'https://example.com/b'});
+
+      final jsOut = scrubEventJson({
+        'request': {'url': 'https://user:secret@example.com/contact?token=1#f'},
+        'tags': {'route': 'https://user:p@ss@example.com/ask?q=1'},
+        'transaction': 'https://tok@example.com/tx?a=1',
+        'breadcrumbs': [
+          {'category': 'fetch', 'data': {'url': 'https://user:secret@api.example.com/v1?key=1'}},
+          {'category': 'navigation', 'data': {'from': 'https://u:p@example.com/a?x=1', 'to': 'https://u:p@ss@example.com/b#h'}},
+        ],
+      });
+      expect((jsOut['request'] as Map)['url'], 'https://example.com/contact');
+      expect((jsOut['tags'] as Map)['route'], 'https://example.com/ask');
+      expect(jsOut['transaction'], 'https://example.com/tx');
+      final jsCrumbs = jsOut['breadcrumbs'] as List;
+      expect((jsCrumbs[0] as Map)['data'], {'url': 'https://api.example.com/v1'});
+      expect((jsCrumbs[1] as Map)['data'], {'from': 'https://example.com/a', 'to': 'https://example.com/b'});
     });
 
     test('JS SDK events (window errors) are scrubbed with the same rules (scrubEventJson)', () {
