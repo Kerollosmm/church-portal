@@ -1,6 +1,6 @@
 # حالة التنفيذ (Phase 7 Status Tracker)
 
-> **Status:** Plan PR `#214` merged (`7910b10`). **Part A `PR 7.1` (`chore/p7-1-min-supported-build`) implemented & verified locally** — awaiting PR review/merge and Owner Checklist A before `PR 7.2` begins.
+> **Status:** Plan PR `#214` merged (`7910b10`), `PR 7.1` merged (`#215` / `a0b9515`), and **Owner Checklist A** verified live. **Part A `PR 7.2` (`fix/p7-2-firestore-rules-143`, `#143` PR 1b)** ready — run **Owner Checklist B** immediately after deploy before `PR 7.3`.
 
 ---
 
@@ -17,7 +17,7 @@
 - [x] **Q7 (`PR 7.3` Perf & `#122`):** Keep Sentry eager + `firebase-firestore-pipelines.js` preload; cut `firebase-auth`/`app-check` preloads; `fetchpriority="high"` on `flutter_bootstrap.js`; `guardTimeSensitive` on `_col`; `#122` bounded wait + bundle-scoped flag + reload-on-stale-retry; `1,399,000 B` ceiling fixed
 - [x] **Q8 (`PR 7.4` & `PR 7.5`):** `facilityHasDetailContent` auto-disable + admin hint; `/clinics` → `NotFoundPage`; `#160` revert dialog copy
 - [x] **Q9 (Naming & Scope):** Part A `PR-7.1`–`PR-7.5` → Launch Exit Gate → Part B `PR-7A`–`PR-7E`
-- [ ] **Owner Checklist A (`HANDOFF.md §0`):** `APK_MIN_SUPPORTED_BUILD=8`, `/app/android/version.json` `minSupportedBuild=8`, `/admin → متقدم` `installApkBuild=8` + `installPrompt=true` + GitHub Release URLs (**BLOCKS `PR 7.2` merge**)
+- [x] **Owner Checklist A (`HANDOFF.md §0`):** `APK_MIN_SUPPORTED_BUILD=8`, `/app/android/version.json` `minSupportedBuild=8`, `/admin → متقدم` `installApkBuild=8` + Release URLs verified live (`installPrompt` omitted → default `true`)
 - [ ] **Owner Checklist B (`HANDOFF.md §0`):** Live REST `403` verification immediately after `PR 7.2` deploys (**BLOCKS Part B**)
 - [ ] **Owner Checklist C (`HANDOFF.md §0`):** Pre-launch admin cleanup (test priests, PR-83, 14 Nov announcements, choir note, test editor, soft-deleted season decision) + Worker post-`#202` cron check
 
@@ -27,8 +27,8 @@
 
 | Packet | PR | Merge SHA | ADR | Notes |
 |---|---|---|---|---|
-| `PR 7.1` `minSupportedBuild=8` gate & helper | `chore/p7-1-min-supported-build` (open) | — | — | Tests + `patch_manifest_min_build.mjs` ready; Owner Checklist A required before `PR 7.2` merges |
-| `PR 7.2` `#143` Firestore rules PR 1b | — | — | — | Must complete Owner Checklist B after deploy |
+| `PR 7.1` `minSupportedBuild=8` gate & helper | `#215` (`chore/p7-1-min-supported-build`) | `a0b9515` | — | Tests + `patch_manifest_min_build.mjs` merged & verified live; Owner Checklist A verified live |
+| `PR 7.2` `#143` Firestore rules PR 1b | `fix/p7-2-firestore-rules-143` (open) | — | `ADR-102` | Public reads gated on `visible`/`active` + `deletedAt == null`; run Owner Checklist B after deploy |
 | `PR 7.3` Web perf, `_col` watchdog & `#122` | — | — | — | Record `main.<hash>.dart.js` gzip bytes (`<= 1,399,000 B`) |
 | `PR 7.4` Empty service detail fallback & hint | — | — | — | No new Firestore fields |
 | `PR 7.5` Public UX & `#160` revert copy | — | — | — | Includes `#174`, `ScheduleTab.all`, `/clinics` → 404 |
@@ -40,7 +40,7 @@
 Do **not** open any Part B branch until every box below is checked:
 
 - [ ] `PR 7.1`–`PR 7.5` merged to `main` and `Deploy to Firebase` green on `PR 7.5` merge SHA
-- [ ] Owner Checklist A verified live (`/app/android/version.json` serves `1.0.7+8` with `minSupportedBuild: 8`; `settings/features.installApkBuild == 8`)
+- [x] Owner Checklist A verified live (`/app/android/version.json` serves `1.0.7+8` with `minSupportedBuild: 8`; `settings/features.installApkBuild == 8`)
 - [ ] Owner Checklist B verified live (unauthenticated REST `GET` & bare `runQuery` on hidden/soft-deleted docs return HTTP `403`; filtered `runQuery` returns `200`)
 - [ ] `node tool/check_web_bundle.mjs build/web` passes on Linux CI (`<= 1,399,000 B` gzip `-9`, `0` deferred leaks, `0` forbidden sources)
 - [ ] `390 px` mobile sweep passed on `/about`, `/church-activities`, `/church-education`, `/public-services`, `/mass-schedule`, and mobile drawer

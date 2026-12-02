@@ -86,7 +86,7 @@ node backfill_visibility.js --dry-run   # يطبع العدد لكل مجموع�
 node backfill_visibility.js --apply     # يكتب الحقول الناقصة
 node backfill_visibility.js --dry-run   # يجب أن يطبع "0 docs need backfill"
 ```
-بعد `0 docs need backfill` فقط: دمج تحويل الاستعلامات العامة، ثم نشر APK ‏`1.0.7+8`، ثم تشديد القواعد (PR 1b).
+بعد `0 docs need backfill` وتطبيق تحويل الاستعلامات العامة (`#209`) ونشر `1.0.7+8` (`PR 7.1` / `a0b9515` + Checklist A)، يشدّد `PR 7.2` (`ADR-102`) قواعد القراءة في `firestore.rules` على جميع مجموعات المحتوى و`pages` (`visible == true && deletedAt == null`، و`active == true && deletedAt == null` في `seasons`)؛ وبعد النشر تُراجع طلبات REST غير المصادق عليها للتحقق من رجوع `403` للمستندات المخفية أو المحذوفة و`200` للاستعلامات المفلترة (Checklist B).
 
 ## 4. متابعة Sentry
 

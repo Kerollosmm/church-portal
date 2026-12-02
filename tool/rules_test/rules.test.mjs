@@ -73,8 +73,10 @@ beforeEach(async () => {
     await setDoc(doc(f, 'admins', OWNER), { email: 'owner@x.test', role: 'owner' });
     await setDoc(doc(f, 'admins', EDITOR), { email: 'editor@x.test', role: 'editor' });
     await setDoc(doc(f, 'settings', 'church'), convert(seed.settings.church));
-    await setDoc(doc(f, 'facilities', 'f1'), convert(sampleFacility));
-    await setDoc(doc(f, 'facilities', 'legacy'), { ...convert(sampleFacility), legacyField: 'x' });
+    await setDoc(doc(f, 'facilities', 'f1'), { ...convert(sampleFacility), visible: true, deletedAt: null });
+    await setDoc(doc(f, 'facilities', 'legacy'), {
+      ...convert(sampleFacility), visible: true, deletedAt: null, legacyField: 'x',
+    });
     await setDoc(doc(f, 'contact_messages', 'm1'), {
       name: 'Mina', phone: '01012345678', email: '', message: 'Hello there', lang: 'ar', status: 'new',
       createdAt: Timestamp.now(),
@@ -87,7 +89,8 @@ describe('public', () => {
     const pub = db(null);
     await assertSucceeds(getDoc(doc(pub, 'settings', 'church')));
     await assertSucceeds(getDoc(doc(pub, 'settings', 'features')));
-    await assertSucceeds(getDocs(collection(pub, 'facilities')));
+    await assertSucceeds(getDocs(query(collection(pub, 'facilities'),
+      where('visible', '==', true), where('deletedAt', '==', null))));
     await assertFails(setDoc(doc(pub, 'settings', 'features'), { theme: 'navy' }));
     await assertFails(updateDoc(doc(pub, 'facilities', 'f1'), { visible: false }));
     await assertFails(deleteDoc(doc(pub, 'facilities', 'f1')));
@@ -1605,16 +1608,26 @@ describe('ADR-027: custom categories, their items and custom pages', () => {
 
   test('everyone reads; admins create, edit, hide and delete', async () => {
     const ed = db(EDITOR);
-    await assertSucceeds(setDoc(doc(ed, 'categories', 'k1'), cat()));
+    await assertSucceeds(setDoc(doc(ed, 'categories', 'k1'), cat({ deletedAt: null })));
+    await assertSucceeds(setDoc(doc(ed, 'entries', 'e1'), entry({
+      deletedAt: null, image: { source: 'url', url: 'https://example.org/a.jpg', alt: '' },
+    })));
+    await assertSucceeds(setDoc(doc(ed, 'pages', 'p1'), page({
+      deletedAt: null, image: { source: 'url', url: 'https://example.org/hero.jpg' },
+    })));
+    const pub = db(null);
+    await assertSucceeds(getDocs(query(collection(pub, 'categories'), where('visible', '==', true), where('deletedAt', '==', null))));
+    await assertSucceeds(getDocs(query(collection(pub, 'entries'), where('visible', '==', true), where('deletedAt', '==', null))));
+    await assertSucceeds(getDocs(query(collection(pub, 'pages'), where('visible', '==', true), where('deletedAt', '==', null))));
+
     await assertSucceeds(updateDoc(doc(ed, 'categories', 'k1'), { nameAr: 'رحلات', visible: false, imageStyle: 'banner' }));
-    await assertSucceeds(setDoc(doc(ed, 'entries', 'e1'), entry({ image: { source: 'url', url: 'https://example.org/a.jpg', alt: '' } })));
     await assertSucceeds(updateDoc(doc(ed, 'entries', 'e1'), { visible: false }));
     await assertSucceeds(updateDoc(doc(ed, 'entries', 'e1'), { categoryId: 'other-cat' }));
-    await assertSucceeds(setDoc(doc(ed, 'pages', 'p1'), page({ image: { source: 'url', url: 'https://example.org/hero.jpg' } })));
-    const pub = db(null);
-    await assertSucceeds(getDocs(collection(pub, 'categories')));
-    await assertSucceeds(getDocs(collection(pub, 'entries')));
-    await assertSucceeds(getDocs(collection(pub, 'pages')));
+    await assertFails(getDoc(doc(pub, 'categories', 'k1')));
+    await assertFails(getDoc(doc(pub, 'entries', 'e1')));
+    await assertSucceeds(getDocs(collection(ed, 'categories')));
+    await assertSucceeds(getDocs(collection(ed, 'entries')));
+
     await assertFails(setDoc(doc(pub, 'categories', 'k2'), cat()));
     await assertFails(setDoc(doc(db(STRANGER), 'pages', 'p2'), page()));
     await assertFails(deleteDoc(doc(pub, 'entries', 'e1')));
@@ -1942,6 +1955,7 @@ describe('ADR-027: custom categories, their items and custom pages', () => {
       showInNav: false,
       featured: false,
       visible: true,
+      deletedAt: null,
       order: 10,
       ...stamp(),
     }));
@@ -2006,6 +2020,7 @@ describe('ADR-027: custom categories, their items and custom pages', () => {
       showInNav: false,
       featured: false,
       visible: true,
+      deletedAt: null,
       order: 10,
       ...stamp(),
     }));
@@ -4407,6 +4422,82 @@ describe('#163: validFrom / validUntil on liturgies and meetings', () => {
     const update = new Set([...ownKeys, ...list('meta'), ...list('detailKeys'), ...list('programKeys')]);
     const create = new Set(list('meetingKeys'));
     assert.deepEqual([...create].sort(), [...update].sort());
+  });
+});
+
+describe('#143 PR 1b: public read gating on visible/active and deletedAt', () => {
+  const gatedCollections = [
+    'liturgies', 'priests', 'alerts', 'facilities', 'categories', 'entries',
+    'pages', 'meetings', 'activities', 'milestones', 'saints', 'seasons',
+  ];
+
+  async function seedReadMatrix() {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const f = ctx.firestore();
+      for (const col of gatedCollections) {
+        if (col === 'seasons') {
+          await setDoc(doc(f, col, 'ok'), { key: 'holy_week', nameAr: 'أسبوع الآلام', active: true, deletedAt: null });
+          // visible: true with active: false ensures seasons never falls through to visible-based rules.
+          await setDoc(doc(f, col, 'hidden'), { key: 'pascha', nameAr: 'مخفي', active: false, visible: true, deletedAt: null });
+          await setDoc(doc(f, col, 'deleted'), { key: 'nativity', nameAr: 'محذوف', active: true, deletedAt: Timestamp.now() });
+          await setDoc(doc(f, col, 'no-del'), { key: 'epiphany', nameAr: 'بدون حذف', active: true });
+        } else {
+          await setDoc(doc(f, col, 'ok'), { titleAr: 'متاح', visible: true, deletedAt: null });
+          await setDoc(doc(f, col, 'hidden'), { titleAr: 'مخفي', visible: false, deletedAt: null });
+          await setDoc(doc(f, col, 'deleted'), { titleAr: 'محذوف', visible: true, deletedAt: Timestamp.now() });
+          await setDoc(doc(f, col, 'no-del'), { titleAr: 'بدون حذف', visible: true });
+        }
+      }
+      await setDoc(doc(f, 'alerts', 'draft-ok'), {
+        titleAr: 'تنبيه مسودة', active: false, visible: true, deletedAt: null,
+      });
+    });
+  }
+
+  test('pub and non-admin fail get and unfiltered list on hidden/deleted/missing-deletedAt, succeed on publicContentQuery', async () => {
+    await seedReadMatrix();
+    const pub = db(null);
+    const stranger = db(STRANGER);
+
+    for (const col of gatedCollections) {
+      const flag = col === 'seasons' ? 'active' : 'visible';
+      await assertSucceeds(getDoc(doc(pub, col, 'ok')), `${col}/ok pub get`);
+      for (const client of [pub, stranger]) {
+        for (const badId of ['hidden', 'deleted', 'no-del']) {
+          await assertFails(getDoc(doc(client, col, badId)), `${col}/${badId} get`);
+        }
+        await assertFails(getDocs(collection(client, col)), `${col} bare list`);
+      }
+
+      const snap = await assertSucceeds(
+        getDocs(query(collection(pub, col), where(flag, '==', true), where('deletedAt', '==', null))),
+        `${col} filtered pub list`,
+      );
+      const ids = snap.docs.map((d) => d.id).sort();
+      const expected = col === 'alerts'
+        ? ['draft-ok', 'ok']
+        : col === 'facilities'
+          ? ['f1', 'legacy', 'ok']
+          : ['ok'];
+      assert.deepEqual(ids, expected, `${col} filtered ids`);
+    }
+
+    // Regression guard: alerts with active: false, visible: true, deletedAt: null stays publicly readable.
+    await assertSucceeds(getDoc(doc(pub, 'alerts', 'draft-ok')));
+  });
+
+  test('isAdmin (editor and owner) reads hidden, deleted, and bare collection lists across all gated collections', async () => {
+    await seedReadMatrix();
+    for (const client of [db(EDITOR), db(OWNER)]) {
+      for (const col of gatedCollections) {
+        for (const id of ['ok', 'hidden', 'deleted', 'no-del']) {
+          await assertSucceeds(getDoc(doc(client, col, id)), `${col}/${id} admin get`);
+        }
+        const snap = await assertSucceeds(getDocs(collection(client, col)), `${col} admin bare list`);
+        const expectedMin = col === 'alerts' ? 5 : 4;
+        assert.ok(snap.size >= expectedMin, `${col} admin sees all docs`);
+      }
+    }
   });
 });
 

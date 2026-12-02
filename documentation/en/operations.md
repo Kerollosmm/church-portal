@@ -139,7 +139,7 @@ node backfill_visibility.js --dry-run   # counts per collection, writes nothing
 node backfill_visibility.js --apply     # writes the missing keys
 node backfill_visibility.js --dry-run   # must print "0 docs need backfill"
 ```
-Auth is the same as the seeder (`GOOGLE_APPLICATION_CREDENTIALS` or `gcloud auth application-default login`). Only after `0 docs need backfill` do the public query switch, the `1.0.7+8` APK, and the rules tightening (PR 1b) follow.
+Auth is the same as the seeder (`GOOGLE_APPLICATION_CREDENTIALS` or `gcloud auth application-default login`). Following `0 docs need backfill`, the public query switch (`#209`), `1.0.7+8` (`PR 7.1` / `a0b9515` + Owner Checklist A), `PR 7.2` (`ADR-102`) tightens `firestore.rules` public reads (`visible == true && deletedAt == null`; `active == true && deletedAt == null` for `seasons`), after which Owner Checklist B verifies HTTP `403` on unauthenticated REST reads of hidden/soft-deleted docs.
 
 ### Permanent Deletion of Seeded Items
 Because default seeding recreates missing documents, deleting a seeded item in `/admin` is only temporary if someone runs the seeder later. To permanently retire a seeded item:

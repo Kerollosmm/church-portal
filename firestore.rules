@@ -623,16 +623,24 @@ service cloud.firestore {
               'saints', 'categories', 'entries'];
     }
 
+    match /seasons/{docId} {
+      allow read: if isAdmin() || (resource.data.active == true && resource.data.deletedAt == null);
+      allow create, update: if isAdmin() && validContent('seasons', request.resource.data);
+      allow delete: if isAdmin();
+    }
+
     match /{col}/{docId} {
-      allow read: if col in contentCollections();
-      allow create: if col in contentCollections() && isAdmin()
+      allow read: if col in contentCollections() && col != 'seasons'
+        && (isAdmin() || (resource.data.visible == true && resource.data.deletedAt == null));
+      allow create: if col in contentCollections() && col != 'seasons' && isAdmin()
         && (col == 'meetings' ? validMeetingCreate(request.resource.data) : validContent(col, request.resource.data));
-      allow update: if col in contentCollections() && isAdmin() && validContent(col, request.resource.data);
-      allow delete: if col in contentCollections() && isAdmin();
+      allow update: if col in contentCollections() && col != 'seasons' && isAdmin()
+        && validContent(col, request.resource.data);
+      allow delete: if col in contentCollections() && col != 'seasons' && isAdmin();
     }
 
     match /pages/{docId} {
-      allow read: if true;
+      allow read: if isAdmin() || (resource.data.visible == true && resource.data.deletedAt == null);
       allow create, update: if isAdmin() && validPageDoc(request.resource.data);
       allow delete: if isAdmin();
     }
