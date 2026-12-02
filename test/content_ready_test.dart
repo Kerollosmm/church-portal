@@ -126,7 +126,7 @@ void main() {
             if (enabled) {
               expect(find.byKey(const Key('heroVerse')), findsOneWidget);
               expect(
-                find.text(localeCode == 'ar' ? '« الرب نوري وخلاصي »' : '“The Lord is my light and my salvation”'),
+                find.text(localeCode == 'ar' ? '«الرب نوري وخلاصي»' : '“The Lord is my light and my salvation”'),
                 findsOneWidget,
               );
             } else {

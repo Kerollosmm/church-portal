@@ -1,6 +1,6 @@
 # حالة التنفيذ (Phase 7 Status Tracker)
 
-> **Status:** Part A closed on `main` (`#214` Plan `7910b10`, `PR 7.1` `#215` `a0b9515` + Checklist A live, `PR 7.2` `#216` `b5505d3` + Checklist B `403`/`200` live, `PR 7.3` `#217` `7739e3d` + `#218` `0f37f33`, `PR 7.4` `#219` `f9afaa8`, `PR 7.5` `#220` `acb2a56` live verified). Part B `PR 7A` (`#221` `24416e1` + follow-up `#222` `7f1ac7f`, `ADR-106`) is merged and live verified including the `390 px` mobile sweep; **`PR 7B` (`fix/p7b-readings-polish`, `ADR-107`)** is in flight while `Owner Checklist C` progresses on the owner's side.
+> **Status:** Part A closed on `main` (`#214` Plan `7910b10`, `PR 7.1` `#215` `a0b9515` + Checklist A live, `PR 7.2` `#216` `b5505d3` + Checklist B `403`/`200` live, `PR 7.3` `#217` `7739e3d` + `#218` `0f37f33`, `PR 7.4` `#219` `f9afaa8`, `PR 7.5` `#220` `acb2a56` live verified). Part B `PR 7A` (`#221` `24416e1` + follow-up `#222` `7f1ac7f`, `ADR-106`) and `PR 7B` (`#223` `1a21249`, `ADR-107`) are merged and live verified. Combined **`PR 7C + PR 7D-1` (`fix/p7cd1-guillemets-and-contact-retry`, `ADR-108`)** is in flight while `Owner Checklist C` progresses on the owner's side.
 
 ---
 
@@ -54,9 +54,8 @@ Do **not** open any Part B branch until every box below is checked (unless an ex
 | Packet | PR | Merge SHA | ADR | Notes |
 |---|---|---|---|---|
 | `PR 7A` Share & static `.html` OG previews (`#108`, `#110`, `#118`, `#121`) | `#221` + `#222` (`feat/p7a-share-and-og-previews`, `fix/canonical-and-drawer-contrast`) | `24416e1`, `7f1ac7f` | `ADR-106` | `tool/gen_og_shells.mjs` + extensionless/`**/*.html` `no-cache`, `formatVerseShareText`/`formatPassageShareText`/`webSharePayload`, `shareOrCopy`, selectable readings + per-passage «نسخ»; `#222` fixed comment-aware canonical rewrite & drawer contrast; live `390 px` verified |
-| `PR 7B` Readings polish (`#112`, `#113`, verify `#109`/`#114`) | `#223` (`fix/p7b-readings-polish`) | — | `ADR-107` | Post-rollover `readKatamerosButton` (`liturgicalDayProvider`), «قراءات الغد» badge, localized `weekdayName + formatDate + CopticDate` header, `#109`/`#114` verified in unit/widget tests |
-| `PR 7C` First phone screen (`#115`) | — | — | — | `#116` stays open (`needs-device-repro`) |
-| `PR 7D-1` Contact retry (`#111`) & `#119` closeout | — | — | — | |
+| `PR 7B` Readings polish (`#112`, `#113`, verify `#109`/`#114`) | `#223` (`fix/p7b-readings-polish`) | `1a21249` | `ADR-107` | Post-rollover `readKatamerosButton` (`liturgicalDayProvider`), «قراءات الغد» badge, localized `weekdayName + formatDate + CopticDate` header, `#109`/`#114` verified on live |
+| `PR 7C + 7D-1` First phone screen (`#115`), Contact retry (`#111`) & `#119` closeout | `fix/p7cd1-guillemets-and-contact-retry` | — | `ADR-108` | Flush `'«${shown.text}»'` hero verse (`#116` stays open `needs-device-repro`); cancellable 11 s once-retry on online `permission-denied` with fresh doc ID, clear draft-preserving error without "busy"; `/notices -> /notifications` verified live (`#119`) |
 | `PR 7D-2` Assistant resilience (`#117`, `#123`–`#126`) | — | — | — | |
 | `PR 7E` Admin polish (Muse bugs) & `#158`/`#172` closeout | — | — | — | |
 
@@ -64,9 +63,9 @@ Do **not** open any Part B branch until every box below is checked (unless an ex
 
 ## 5. إغلاق القضايا القديمة على GitHub (Stale Issues Closeout — Live-Verify First)
 
-- [ ] `#109`: Verify offline/CORS 404 edge in `PR 7B` → live-verify → close linking `#210`, `#212`, and `PR 7B`
-- [ ] `#114`: Live-verify `/readings/2026-13-45` (`indexable: false`) → close linking fixing PR
-- [ ] `#119`: Live-verify `/notices` → `/notifications` with `push == true` → close linking Phase 6H
+- [x] `#109`: Verify offline/CORS 404 edge in `PR 7B` → live-verified on `#223` (`1a21249`) → ready to close linking `#210`, `#212`, and `#223`
+- [x] `#114`: Live-verified `/readings/2026-13-45` (`indexable: false`) on `#223` (`1a21249`) → ready to close linking `#223`
+- [x] `#119`: Live-verified `/notices` → `/notifications` with `push == true` (0 console errors) → close linking Phase 6H (`#198`, `#199`) and this PR
 - [ ] `#158`: Verify 17 fixed items (`#181`, `#183`, `#186`, `#194`, `#202`, `#213`) + fix remaining ~6 survivors in `PR 7E` → close linking PRs
 - [ ] `#172`: Close tracking issue in `PR 7E` once `#143` and `#158` are closed
 - [ ] `#116`: Add `needs-device-repro` label and keep open (out of Phase 7)

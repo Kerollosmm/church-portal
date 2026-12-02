@@ -129,7 +129,10 @@ const Map<String, List<String>> _strings = {
     'لم نتمكن من تأكيد وصول رسالتك بسبب ضعف الاتصال، وقد تصل لاحقًا. لا تُعِد إرسالها (رسالتك ما زالت في النموذج)، واتصل بمكتب الكنيسة للتأكد من وصولها.',
     'We could not confirm that your message arrived (weak connection); it may still arrive. Please do not send it again (it is still in the form) — call the church office to check.'
   ],
-  'sendFailed': ['تعذّر الإرسال. حاول لاحقًا أو اتصل بنا.', 'Could not send. Please try later or call us.'],
+  'sendFailed': [
+    'تعذّر إرسال الرسالة (بياناتك ما زالت محفوظة في النموذج). راجعها وحاول مرة أخرى أو اتصل بنا.',
+    'Could not send your message (your draft is still in the form). Review your details and try again, or call us.',
+  ],
   'contactQueuedOffline': [
     'محفوظة وهتتبعت أول ما النت يرجع — خلي التطبيق مفتوح',
     'Saved — it will be sent when internet returns. Keep the app open.'

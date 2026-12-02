@@ -700,7 +700,7 @@ class HeroVerse extends ConsumerWidget {
             container: true,
             label: context.tr('dailyVerse'),
             child: Column(children: [
-              HaloText(shown.rtl ? '« ${shown.text} »' : '“${shown.text}”',
+              HaloText(shown.rtl ? '«${shown.text}»' : '“${shown.text}”',
                   key: const Key('dailyVerseText'),
                   ground: ground,
                   textAlign: TextAlign.center,

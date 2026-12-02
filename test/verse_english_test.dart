@@ -171,7 +171,7 @@ void main() {
       final v = _verses[1];
       expect(find.text('“${v.textEn}”'), findsOneWidget);
       expect(find.text(v.refEn), findsOneWidget);
-      expect(find.text('« ${v.textAr} »'), findsNothing);
+      expect(find.text('«${v.textAr}»'), findsNothing);
       expect(tester.widget<HaloText>(find.byKey(const Key('dailyVerseText'))).textDirection, TextDirection.ltr);
       expect(tester.widget<HaloText>(find.byKey(const Key('dailyVerseRef'))).textDirection, TextDirection.ltr);
     });
@@ -179,7 +179,7 @@ void main() {
     testWidgets('Arabic site: unchanged Arabic verse and reference', (tester) async {
       await _pumpHome(tester, locale: const Locale('ar'), now: DateTime.utc(2026, 1, 1, 23, 30));
       final v = _verses[1];
-      expect(find.text('« ${v.textAr} »'), findsOneWidget);
+      expect(find.text('«${v.textAr}»'), findsOneWidget);
       expect(find.text(v.refAr), findsOneWidget);
       expect(find.text('“${v.textEn}”'), findsNothing);
     });
@@ -198,7 +198,7 @@ void main() {
           locale: const Locale('en'),
           now: DateTime.utc(2026, 5, 5, 9),
           dailyVerse: {'mode': 'fixed', 'textAr': 'الرب راعيّ', 'refAr': 'مزمور ٢٣: ١'});
-      expect(find.text('« الرب راعيّ »'), findsOneWidget);
+      expect(find.text('«الرب راعيّ»'), findsOneWidget);
       expect(find.text('مزمور ٢٣: ١'), findsOneWidget);
     });
   });
