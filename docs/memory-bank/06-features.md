@@ -327,7 +327,7 @@ counter in `AssistantConversation` still runs first (default 3 per Cairo day, 6 
 
 ### `/search` — `search_page.dart` `SearchPage`
 
-Client-side search over collections already loaded on the device (no extra Firestore reads). Arabic normalization is shared with the admin list filter (`normalizeSearchText`). The page is a deferred chunk; a search icon in the app bar and a drawer row open `/search`. Results are grouped by type and link to the existing detail or list route. The page is `noindex`.
+Client-side search over collections already loaded on the device (no extra Firestore reads). Arabic normalization is shared with the admin list filter (`normalizeSearchText`). The page is a deferred chunk; a search icon in the app bar and a drawer row open `/search`. Results are grouped by type and link to the existing detail or list route (`facilities` hits fall back to `/public-services` via `detailItemOpens` when `facilityHasDetailContent` is false, PR 7.4 / ADR-104). The page is `noindex`.
 
 
 ### Item detail pages (PR #13, ADR-020) — `item_detail_page.dart` `ItemDetailPage`

@@ -194,6 +194,56 @@ void main() {
           expect(find.byKey(const Key('facility-empty-detail-hint')), findsNothing);
         },
       );
+
+      testWidgets(
+        'DocEditor hint updates live when editing and removing extraFields rows (${locale.languageCode} ${size.width.toInt()}px)',
+        (tester) async {
+          final isAr = locale.languageCode == 'ar';
+          await _pumpEditor(
+            tester,
+            size: size,
+            locale: locale,
+            data: const {
+              'type': 'nursery',
+              'nameAr': 'حضانة الكنيسة',
+              'nameEn': 'Church nursery',
+              'visible': true,
+            },
+          );
+          expect(tester.takeException(), isNull);
+          expect(find.byKey(const Key('facility-empty-detail-hint')), findsOneWidget);
+
+          // Dirty the form via nameAr first so subsequent _markDirty calls keep _dirty == true.
+          await tester.enterText(find.byKey(const ValueKey('field-nameAr')), 'حضانة مارمينا');
+          await tester.pump();
+          expect(find.byKey(const Key('facility-empty-detail-hint')), findsOneWidget);
+
+          final detailsTile = find.byKey(const ValueKey('group-details'));
+          await tester.ensureVisible(detailsTile);
+          await tester.tap(detailsTile);
+          await tester.pumpAndSettle();
+
+          final addRowBtn = find.text(isAr ? 'إضافة صف' : 'Add row');
+          await tester.ensureVisible(addRowBtn);
+          await tester.tap(addRowBtn);
+          await tester.pumpAndSettle();
+          expect(find.byKey(const Key('facility-empty-detail-hint')), findsOneWidget);
+
+          final rowTitle = find.byKey(const ValueKey('field-titleAr'));
+          await tester.ensureVisible(rowTitle);
+          await tester.enterText(rowTitle, 'الفئة العمرية');
+          await tester.pump();
+          expect(find.byKey(const Key('facility-empty-detail-hint')), findsNothing);
+
+          // Removing the row restores the hint cleanly without touching a disposed row controller.
+          final removeBtn = find.text(isAr ? 'إزالة' : 'Remove');
+          await tester.ensureVisible(removeBtn);
+          await tester.tap(removeBtn);
+          await tester.pumpAndSettle();
+          expect(tester.takeException(), isNull);
+          expect(find.byKey(const Key('facility-empty-detail-hint')), findsOneWidget);
+        },
+      );
     }
   }
 }

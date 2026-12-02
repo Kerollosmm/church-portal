@@ -335,7 +335,7 @@ List<SearchResultGroup> searchSite(String query, SiteSearchInput input) {
           fac.details.detailsEn,
           _extraFieldsText(fac.details),
         ],
-        route: fac.details.detailsEnabled ? detailPathFor(DetailKind.facility, fac.id) : '/public-services',
+        route: detailItemOpens(fac, f) ? detailPathFor(DetailKind.facility, fac.id) : '/public-services',
       );
       if (hit != null) hits.add(hit);
     }

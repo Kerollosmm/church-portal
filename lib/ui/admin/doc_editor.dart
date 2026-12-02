@@ -246,6 +246,7 @@ class DocEditorState extends State<DocEditor> {
 
   /// [FieldDef.collapsibleRows]: index of the currently expanded row for each field key.
   final Map<String, int?> _expandedRow = {};
+  final ValueNotifier<int> _facilityDraftTick = ValueNotifier<int>(0);
 
   bool _slugEdited = false;
   bool _syncingSlug = false;
@@ -657,6 +658,9 @@ class DocEditorState extends State<DocEditor> {
   void _markDirty() {
     if (!_initializing) _clearPendingErrorFocus();
     if (_initializing || !mounted) return;
+    if (widget.def?.name == 'facilities') {
+      _facilityDraftTick.value++;
+    }
     final nextDirty = _computeDirty;
     if (nextDirty != _dirty || _showErrorSummary || _saveError != null || widget.def?.name == 'seasons') {
       setState(() {
@@ -700,6 +704,7 @@ class DocEditorState extends State<DocEditor> {
       c.dispose();
     }
     _advancedCtl.dispose();
+    _facilityDraftTick.dispose();
     super.dispose();
   }
 
@@ -1185,6 +1190,7 @@ class DocEditorState extends State<DocEditor> {
     return ListenableBuilder(
       listenable: Listenable.merge([
         for (final k in _facilityContentTextKeys) ?_text[k],
+        _facilityDraftTick,
       ]),
       builder: (context, _) {
         if (_draftFacilityHasDetailContent()) return const SizedBox.shrink();

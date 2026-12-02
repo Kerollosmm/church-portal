@@ -123,6 +123,50 @@ void main() {
       // Empty category resulting from unscheduled entry is also excluded.
       expect(searchSite('قادم', SiteSearchInput(now: now, categories: cats, entries: entries, pages: pages)), isEmpty);
     });
+
+    test('routes empty/placeholder facilities to /public-services instead of unavailable detail page (PR 7.4)', () {
+      final nursery = Facility.fromMap('nursery', const {
+        'type': 'nursery',
+        'nameAr': 'حضانة الكنيسة',
+        'nameEn': 'Church nursery',
+        'descAr': 'حضانة للأطفال — التفاصيل في انتظار تأكيد الكنيسة.',
+        'descEn': 'Pending church confirmation.',
+        'hoursAr': 'المواعيد في انتظار تأكيد الكنيسة.',
+        'visible': true,
+      });
+      final halls = Facility.fromMap('halls', const {
+        'type': 'halls',
+        'nameAr': 'القاعات والمناسبات',
+        'nameEn': 'Halls',
+        'descAr': 'قاعات متاحة للحجز الكنسي',
+        'visible': true,
+      });
+      final hallsDisabled = Facility.fromMap('halls-off', const {
+        'type': 'halls',
+        'nameAr': 'قاعة مغلقة التفاصيل',
+        'descAr': 'قاعة خاصة',
+        'detailsEnabled': false,
+        'visible': true,
+      });
+
+      final nurseryHits = searchSite('حضانة', SiteSearchInput(facilities: [nursery, halls, hallsDisabled]))
+          .expand((g) => g.items)
+          .toList();
+      expect(nurseryHits.single.id, 'nursery');
+      expect(nurseryHits.single.route, '/public-services');
+
+      final hallsHits = searchSite('القاعات', SiteSearchInput(facilities: [nursery, halls, hallsDisabled]))
+          .expand((g) => g.items)
+          .toList();
+      expect(hallsHits.single.id, 'halls');
+      expect(hallsHits.single.route, '/public-services/halls');
+
+      final disabledHits = searchSite('مغلقة', SiteSearchInput(facilities: [nursery, halls, hallsDisabled]))
+          .expand((g) => g.items)
+          .toList();
+      expect(disabledHits.single.id, 'halls-off');
+      expect(disabledHits.single.route, '/public-services');
+    });
   });
 
   group('SearchPage', () {
