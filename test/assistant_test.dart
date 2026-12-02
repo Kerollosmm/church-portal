@@ -552,8 +552,8 @@ void main() {
         onError: (f, _) => errors.add(f),
       )..limiter.usage = store;
       final r = await _ask(c, 'When is mass?');
-      expect((r.outcome, r.text, m.calls.length, delays, errors, c.limiter.total, store.read().count),
-          (AssistantOutcome.answer, 'At 7 AM.', 2, [const Duration(milliseconds: 100)], isEmpty, 1, 1));
+      expect((r.outcome, r.text, m.calls.length, delays.length, delays.firstOrNull, errors.length, c.limiter.total, store.read().count),
+          (AssistantOutcome.answer, 'At 7 AM.', 2, 1, const Duration(milliseconds: 100), 0, 1, 1));
     });
 
     test('backgrounded timeout is ignored with no Sentry capture and no quota burned (#125)', () async {
@@ -568,8 +568,8 @@ void main() {
         onError: (f, _) => errors.add(f),
       )..limiter.usage = store;
       final r = await _ask(c, 'When is mass?');
-      expect((r.outcome, errors, c.limiter.total, store.read().count, m.calls.length),
-          (AssistantOutcome.error, isEmpty, 0, 0, 1));
+      expect((r.outcome, errors.length, c.limiter.total, store.read().count, m.calls.length),
+          (AssistantOutcome.error, 0, 0, 0, 1));
     });
 
     test('invalid App Check token refreshes token via refreshToken() and retries once (#126)', () async {
@@ -579,8 +579,54 @@ void main() {
         ..nextError = Exception('Firebase App Check token is invalid.');
       final c = AssistantConversation(m, defaultModel: 'd', retryDelay: Duration.zero, onError: (f, _) => errors.add(f));
       final r = await _ask(c, 'When is mass?');
-      expect((r.outcome, r.text, m.refreshes, m.calls.length, errors, c.limiter.total),
-          (AssistantOutcome.answer, 'At 7 AM.', 1, 2, isEmpty, 1));
+      expect((r.outcome, r.text, m.refreshes, m.calls.length, errors.length, c.limiter.total),
+          (AssistantOutcome.answer, 'At 7 AM.', 1, 2, 0, 1));
+    });
+
+    test('trimAssistantPayload drops full user+model pairs so trimmed history starts with a user turn', () {
+      final pairedHistory = [
+        const AssistantTurn(true, 'u1'),
+        AssistantTurn(false, 'm' * 40000),
+        const AssistantTurn(true, 'u2'),
+        const AssistantTurn(false, 'm2'),
+      ];
+      final trimmed = trimAssistantPayload(
+        model: 'd',
+        instruction: 'x' * 50000,
+        history: pairedHistory,
+        prompt: 'q',
+        maxBytes: 70000,
+      );
+      expect((trimmed.history.length, trimmed.history.first.user, trimmed.history.first.text), (2, true, 'u2'));
+    });
+
+    test('concurrent ask calls account for pending in-flight requests against quota', () async {
+      final gate = Completer<String?>();
+      final model = _PendingModel(gate.future, nextReply: 'At 7 AM.');
+      final store = MemoryUsageStore(usage: DailyUsage(cairoDayKey(DateTime(2026, 11, 3, 12)), 2));
+      final c = AssistantConversation(model, defaultModel: 'd', retryDelay: Duration.zero)..limiter.usage = store;
+      final first = _ask(c, 'q1', s: AssistantSettings.fromMap({'perDay': 3}));
+      final second = await _ask(c, 'q2', s: AssistantSettings.fromMap({'perDay': 3}));
+      gate.complete('Ok');
+      final firstReply = await first;
+      expect((firstReply.outcome, second.outcome, store.read().count),
+          (AssistantOutcome.answer, AssistantOutcome.rateLimitedDay, 3));
+    });
+
+    test('backgrounding during retry wait cancels the retry before calling generate again', () async {
+      var bg = false;
+      final m = _FakeModel(reply: 'At 7 AM.')
+        ..failNext = 2
+        ..nextError = Exception('transient');
+      final c = AssistantConversation(
+        m,
+        defaultModel: 'd',
+        retryDelay: const Duration(milliseconds: 10),
+        wait: (_) async => bg = true,
+        isBackgrounded: () => bg,
+      );
+      final r = await _ask(c, 'When is mass?');
+      expect((r.outcome, m.calls.length), (AssistantOutcome.error, 1));
     });
   });
 

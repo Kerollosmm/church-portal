@@ -100,12 +100,20 @@ class AssistantRateLimiter {
 
   int get total => _total;
 
-  AssistantOutcome? check(DateTime now, AssistantSettings s) {
+  AssistantOutcome? check(DateTime now, AssistantSettings s, {int pending = 0}) {
+    final day = cairoDayKey(now);
     final u = usage;
-    if (u != null && u.read().reached(cairoDayKey(now), s.perDay)) return AssistantOutcome.rateLimitedDay;
+    if (u != null && _pendingDailyReached(u.read(), day, s.perDay, pending)) {
+      return AssistantOutcome.rateLimitedDay;
+    }
     _sent.removeWhere((t) => now.difference(t) >= const Duration(minutes: 1));
-    if (_sent.length >= s.perMinute) return AssistantOutcome.rateLimitedMinute;
+    if (_sent.length + pending >= s.perMinute) return AssistantOutcome.rateLimitedMinute;
     return null;
+  }
+
+  static bool _pendingDailyReached(DailyUsage current, String day, int limit, int pending) {
+    final usedToday = current.day == day ? current.count : 0;
+    return usedToday + pending >= limit;
   }
 
   void record(DateTime now) {
@@ -228,8 +236,16 @@ String _shrinkInstructionToFit(
   return instruction.substring(0, _safeCutIndex(instruction, lo));
 }
 
-/// Trims oldest [history] turns first, then truncates [instruction] (UTF-8
-/// and surrogate-safe) so the JSON request stays within [maxBytes] (#123).
+void _dropOldestTurnPair(List<AssistantTurn> turns) {
+  if (turns.isEmpty) return;
+  turns.removeAt(0);
+  while (turns.isNotEmpty && !turns.first.user) {
+    turns.removeAt(0);
+  }
+}
+
+/// Trims oldest [history] user+model pairs first, then truncates [instruction]
+/// (UTF-8 and surrogate-safe) so the JSON request stays within [maxBytes] (#123).
 ({String instruction, List<AssistantTurn> history}) trimAssistantPayload({
   required String model,
   required String instruction,
@@ -244,7 +260,7 @@ String _shrinkInstructionToFit(
   final trimmedHistory = List<AssistantTurn>.from(history);
   while (trimmedHistory.isNotEmpty &&
       _encodedPayloadBytes(model, trimmedInstruction, trimmedHistory, prompt) > maxBytes) {
-    trimmedHistory.removeAt(0);
+    _dropOldestTurnPair(trimmedHistory);
   }
   if (_encodedPayloadBytes(model, trimmedInstruction, trimmedHistory, prompt) > maxBytes &&
       trimmedInstruction.isNotEmpty) {
@@ -310,6 +326,7 @@ class AssistantConversation {
   final List<AssistantTurn> _history = [];
   final AssistantRateLimiter limiter = AssistantRateLimiter();
   String? _historyKey;
+  int _inFlight = 0;
 
   /// Models that failed as unavailable this session (not retried).
   final Set<String> _badModels = {};
@@ -320,7 +337,7 @@ class AssistantConversation {
   AssistantOutcome? precheck(String question, AssistantSettings s, DateTime now) {
     final q = question.trim();
     if (q.isEmpty || q.length > s.maxChars) return AssistantOutcome.invalid;
-    return limiter.check(now, s);
+    return limiter.check(now, s, pending: _inFlight);
   }
 
   /// Asks [question] under the grounding [instruction]. [historyKey]
@@ -348,7 +365,13 @@ class AssistantConversation {
       history: _history,
       prompt: prompt,
     );
-    final text = await _runWithRetry(settings, payload.instruction, payload.history, prompt, [q, prompt]);
+    _inFlight++;
+    final String text;
+    try {
+      text = await _runWithRetry(settings, payload.instruction, payload.history, prompt, [q, prompt]);
+    } finally {
+      _inFlight--;
+    }
     if (text.isEmpty) return const AssistantReply(AssistantOutcome.error);
     // Count only usable responses toward the visitor's 3/day & 4/min quotas.
     limiter.record(now);
@@ -370,6 +393,7 @@ class AssistantConversation {
         if (isBackgrounded?.call() ?? false) break;
         await (wait ?? Future<void>.delayed)(retryDelayFor(lastError?.$1, retryDelay));
         if (lastError != null && isAppCheckError(lastError.$1)) await backend.refreshToken();
+        if (isBackgrounded?.call() ?? false) break;
       }
       try {
         text = (await _generate(settings, instruction, replayedHistory, prompt))?.trim() ?? '';
