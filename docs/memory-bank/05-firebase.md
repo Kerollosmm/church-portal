@@ -244,8 +244,9 @@ App target settings:
   per route with `setDocumentRouteMeta` (`lib/core/document_lang*.dart`): indexable routes get
   `kCanonicalOrigin + path`; `/admin`, the 404 page and switched-off sections (`FeatureGate`, `AssistantGate` for
   `/ask`) drop the canonical link and add `<meta name="robots" content="noindex">` instead (never both); item
-  detail pages (PR #13) are indexable only while the item's page is available (`ItemDetailPage`). Crawlers
-  that do not run JS still see `/` as the canonical. **`sitemap.xml` is generated at deploy (PR #30, ADR-038):**
+  detail pages (PR #13) are indexable only while the item's page is available (`ItemDetailPage`). **Static per-route
+  `.html` OG shells (`PR 7A`, `#108`, `ADR-106`):** `deploy.yml` runs `tool/gen_og_shells.mjs` after building web,
+  exporting Firestore public content (`SAVE_EXPORT_PATH=$RUNNER_TEMP/public_content.json`), and fetching `/data/readings/*.json`; it clones `build/web/index.html` into extensionless `.html` files for every indexable static route, custom section/page, open detail page, and `/readings/<date>`, rewriting `<title>`, `description`, `og:*`, `twitter:*`, and `<link rel="canonical">` with HTML-escaped strings and HTTPS/fallback `/og-image.jpg` while keeping `cleanUrls: true` and `**/*.html` `Cache-Control: no-cache, no-store, must-revalidate`. **`sitemap.xml` is generated at deploy (PR #30, ADR-038):**
   `deploy.yml` → `build` runs `tool/build_sitemap.sh` after `flutter build web` with the deploy key
   (`firebase-credentials`, `continue-on-error`): `tool/export_public_content.js` reads `settings/features` + the 7
   detail collections + `categories` + `pages` with **`get()` only** (never writes), `dart run tool/gen_sitemap.dart`

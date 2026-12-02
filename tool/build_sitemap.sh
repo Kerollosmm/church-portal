@@ -26,6 +26,9 @@ fi
 (cd tool && npm install --no-save --no-audit --no-fund --loglevel=error) >/dev/null 2>&1 || fallback "npm install failed"
 # Ten sequential reads with a 30 s limit each (export_public_content.js): 300 s + margin.
 timeout 330 node tool/export_public_content.js "$TMP/export.json" || fallback "Firestore read failed"
+if [ -n "${SAVE_EXPORT_PATH:-}" ]; then
+  cp "$TMP/export.json" "$SAVE_EXPORT_PATH" || true
+fi
 timeout 600 dart run tool/gen_sitemap.dart "$TMP/export.json" "$TMP/sitemap.xml" || fallback "generation failed"
 python3 - "$TMP/sitemap.xml" "$ORIGIN" <<'PY' || fallback "validation failed"
 import sys

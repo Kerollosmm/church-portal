@@ -1,4 +1,3 @@
-import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
@@ -777,8 +776,9 @@ String calendarLocation(BuildContext context, ChurchSettings? settings, {String 
   return parts.where((x) => x.isNotEmpty).join(context.isAr ? '، ' : ', ');
 }
 
-/// Share button copying [url] to the clipboard with a SnackBar confirmation
-/// (used on detail pages, custom pages, and custom sections).
+/// Share button opening the native share sheet (`navigator.share` / Android
+/// `ACTION_SEND`) when supported, falling back cleanly to clipboard copy with
+/// SnackBar confirmation (used on detail pages, custom pages, and sections).
 class ShareLinkButton extends StatelessWidget {
   final String url;
   final String title;
@@ -790,17 +790,17 @@ class ShareLinkButton extends StatelessWidget {
         label: context.tr('shareLink'),
         semanticLabel: actionSemanticLabel(context.tr('shareLink'), title),
         color: context.pal.muted,
-        onTap: () async {
-          final messenger = ScaffoldMessenger.maybeOf(context);
-          final copied = context.tr('linkCopied');
-          final failed = context.tr('linkCopyFailed', {'u': url});
-          try {
-            await Clipboard.setData(ClipboardData(text: url));
-            messenger?.showSnackBar(SnackBar(content: Text(copied)));
-          } catch (_) {
-            // Clipboard refused (browser permission): show the link so it can still be copied by hand.
-            messenger?.showSnackBar(SnackBar(content: SelectableText(failed), duration: const Duration(seconds: 8)));
-          }
+        onTap: () {
+          final cleanTitle = title.trim();
+          shareOrCopy(
+            context,
+            title: cleanTitle,
+            shareText: cleanTitle.isEmpty ? url : '$cleanTitle\n$url',
+            shareUrl: url,
+            copyText: url,
+            copiedMessage: context.tr('linkCopied'),
+            copyFailedMessage: context.tr('linkCopyFailed', {'u': url}),
+          );
         },
       );
 }

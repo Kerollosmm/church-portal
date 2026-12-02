@@ -1,11 +1,13 @@
 import 'dart:convert';
 
 import 'package:church_portal/core/install_env.dart';
+import 'package:church_portal/core/launch.dart';
 import 'package:church_portal/core/theme.dart';
 import 'package:church_portal/data/content_repository.dart';
 import 'package:church_portal/data/seed_data.dart';
 import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/custom_content.dart';
+import 'package:church_portal/domain/daily_verse.dart';
 import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/domain/models.dart';
 import 'package:church_portal/domain/share.dart';
@@ -102,6 +104,51 @@ void main() {
         origin: 'https://maximos-domadios-church.web.app/',
       );
       expect(uri.queryParameters['text'], 'https://maximos-domadios-church.web.app/readings/2026-11-08?tab=katameros');
+    });
+  });
+
+  group('formatVerseShareText & formatPassageShareText (#110, #121)', () {
+    test('formatVerseShareText wraps verse in guillemets with ref and canonical URL', () {
+      final text = formatVerseShareText(
+        verse: 'كُنْ أَمِينًا إِلَى الْمَوْتِ',
+        ref: 'رؤ ٢: ١٠',
+        path: '/readings/2026-11-08?tab=verse',
+      );
+      expect(
+        text,
+        '«كُنْ أَمِينًا إِلَى الْمَوْتِ»\nرؤ ٢: ١٠\n$kCanonicalOrigin/readings/2026-11-08?tab=verse',
+      );
+      expect(text, isNot(contains('utm_')));
+      expect(text, isNot(contains('src=')));
+    });
+
+    test('formatVerseShareText omits empty ref and strips redundant guillemets', () {
+      final text = formatVerseShareText(
+        verse: '«أنا هو نور العالم»',
+        ref: '   ',
+        path: 'readings/2026-11-08?tab=verse',
+        origin: 'https://maximos-domadios-church.web.app/',
+      );
+      expect(text, '«أنا هو نور العالم»\n$kCanonicalOrigin/readings/2026-11-08?tab=verse');
+    });
+
+    test('formatPassageShareText builds clean passage copy with optional parts and URL', () {
+      final full = formatPassageShareText(
+        title: 'الإنجيل',
+        ref: 'يو ١٥ : ١ - ٥',
+        intro: 'مقدمة',
+        text: 'أنا الكرمة الحقيقية وأبي الكرام.',
+        conclusion: 'والمجد لله دائماً',
+        path: '/readings/2026-11-08?tab=katameros',
+      );
+      expect(
+        full,
+        'الإنجيل — يو ١٥ : ١ - ٥\n\n'
+        'مقدمة\n\n'
+        'أنا الكرمة الحقيقية وأبي الكرام.\n\n'
+        'والمجد لله دائماً\n\n'
+        '$kCanonicalOrigin/readings/2026-11-08?tab=katameros',
+      );
     });
   });
 
@@ -430,12 +477,189 @@ void main() {
       expect(launched, hasLength(1));
       final launchedUri = Uri.parse(launched.single);
       expect(launchedUri.host, 'wa.me');
-      expect(
-        launchedUri.queryParameters['text'],
-        contains('https://maximos-domadios-church.web.app/readings/2026-11-08?tab=verse'),
-      );
-      expect(launchedUri.queryParameters['text'], isNot(contains('src=')));
+      final sharedWaText = launchedUri.queryParameters['text'] ?? '';
+      expect(sharedWaText, contains('https://maximos-domadios-church.web.app/readings/2026-11-08?tab=verse'));
+      // #110: Verse tab WhatsApp share must include the actual verse text and reference.
+      expect(sharedWaText, contains('«'));
+      expect(sharedWaText, isNot(contains('src=')));
       expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('Native share sheet with clipboard fallback (#110, #118)', () {
+    testWidgets('ReadingsPage verse share includes verse text, ref, and URL on native share and fallback copy',
+        (tester) async {
+      SharedPreferences.setMockInitialValues({
+        'church_portal_readings_2026-11-08': jsonEncode(_sampleReadings),
+      });
+      final copied = <String>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') copied.add((call.arguments as Map)['text'] as String);
+        return null;
+      });
+      addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
+
+      final nativeCalls = <({String title, String text, String? url})>[];
+      debugNativeShare = ({required String title, required String text, String? url}) async {
+        nativeCalls.add((title: title, text: text, url: url));
+        return ShareOutcome.shared;
+      };
+      addTearDown(() => debugNativeShare = null);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            installEnvProvider.overrideWithValue(_FakeEnv()),
+            dailyVersesProvider.overrideWithValue(
+              const AsyncData([
+                Verse(
+                  textAr: 'كُنْ أَمِينًا إِلَى الْمَوْتِ',
+                  refAr: 'رؤ ٢: ١٠',
+                  textEn: 'Be faithful until death',
+                  refEn: 'Rev 2:10',
+                ),
+              ]),
+            ),
+          ],
+          child: MaterialApp(
+            locale: const Locale('ar'),
+            supportedLocales: const [Locale('ar'), Locale('en')],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            theme: buildTheme(const Locale('ar')),
+            home: const Scaffold(
+              body: ReadingsPage(dateIso: '2026-11-08', initialTab: 'verse'),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('shareVerseButton')));
+      await tester.pump();
+
+      expect(nativeCalls, hasLength(1));
+      expect(
+        nativeCalls.single.text,
+        '«كُنْ أَمِينًا إِلَى الْمَوْتِ»\nرؤ ٢: ١٠\n$kCanonicalOrigin/readings/2026-11-08?tab=verse',
+      );
+      // Native share succeeded: clipboard stays untouched.
+      expect(copied, isEmpty);
+
+      // User cancels native share -> does not overwrite clipboard.
+      debugNativeShare = ({required String title, required String text, String? url}) async => ShareOutcome.cancelled;
+      await tester.tap(find.byKey(const Key('shareVerseButton')));
+      await tester.pump();
+      expect(copied, isEmpty);
+
+      // Native share unavailable -> falls back cleanly to clipboard copy.
+      debugNativeShare = ({required String title, required String text, String? url}) async => null;
+      await tester.tap(find.byKey(const Key('shareVerseButton')));
+      await tester.pump();
+      expect(
+        copied.single,
+        '«كُنْ أَمِينًا إِلَى الْمَوْتِ»\nرؤ ٢: ١٠\n$kCanonicalOrigin/readings/2026-11-08?tab=verse',
+      );
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('ShareLinkButton invokes native share when supported and falls back to clipboard when unavailable',
+        (tester) async {
+      final copied = <String>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') copied.add((call.arguments as Map)['text'] as String);
+        return null;
+      });
+      addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
+
+      final nativeCalls = <({String title, String text, String? url})>[];
+      debugNativeShare = ({required String title, required String text, String? url}) async {
+        nativeCalls.add((title: title, text: text, url: url));
+        return ShareOutcome.shared;
+      };
+      addTearDown(() => debugNativeShare = null);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          locale: const Locale('en'),
+          supportedLocales: const [Locale('ar'), Locale('en')],
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          theme: buildTheme(const Locale('en')),
+          home: const Scaffold(
+            body: ShareLinkButton(
+              url: '$kCanonicalOrigin/about/priests/fr-mina?lang=en',
+              title: 'Fr. Mina',
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byType(ShareLinkButton));
+      await tester.pump();
+      expect(nativeCalls, hasLength(1));
+      expect(nativeCalls.single.title, 'Fr. Mina');
+      expect(nativeCalls.single.url, '$kCanonicalOrigin/about/priests/fr-mina?lang=en');
+      expect(copied, isEmpty);
+
+      debugNativeShare = null;
+      await tester.tap(find.byType(ShareLinkButton));
+      await tester.pump();
+      expect(copied, ['$kCanonicalOrigin/about/priests/fr-mina?lang=en']);
+      expect(find.text('Link copied'), findsOneWidget);
+    });
+
+    testWidgets('Android ACTION_SEND MethodChannel shares text and falls back to clipboard when false',
+        (tester) async {
+      debugIsAndroidShare = () => true;
+      addTearDown(() => debugIsAndroidShare = null);
+
+      final copied = <String>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') copied.add((call.arguments as Map)['text'] as String);
+        return null;
+      });
+      addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
+
+      var allowNative = true;
+      final deviceCalls = <Map<dynamic, dynamic>>[];
+      const deviceChannel = MethodChannel('church_portal/device');
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(deviceChannel, (call) async {
+        if (call.method == 'shareText') {
+          deviceCalls.add(Map<dynamic, dynamic>.from(call.arguments as Map));
+          return allowNative;
+        }
+        return null;
+      });
+      addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(deviceChannel, null));
+
+      await tester.pumpWidget(
+        MaterialApp(
+          locale: const Locale('ar'),
+          supportedLocales: const [Locale('ar'), Locale('en')],
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          theme: buildTheme(const Locale('ar')),
+          home: const Scaffold(
+            body: ShareLinkButton(
+              url: '$kCanonicalOrigin/about/priests/fr-mina',
+              title: 'أبونا مينا',
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byType(ShareLinkButton));
+      await tester.pump();
+      expect(deviceCalls, hasLength(1));
+      expect(deviceCalls.single['text'], 'أبونا مينا\n$kCanonicalOrigin/about/priests/fr-mina');
+      expect(deviceCalls.single['subject'], 'أبونا مينا');
+      expect(copied, isEmpty);
+
+      allowNative = false;
+      await tester.tap(find.byType(ShareLinkButton));
+      await tester.pump();
+      expect(copied, ['$kCanonicalOrigin/about/priests/fr-mina']);
+      expect(find.text('تم نسخ الرابط'), findsOneWidget);
     });
   });
 }

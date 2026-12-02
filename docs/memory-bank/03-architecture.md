@@ -172,8 +172,9 @@ flowchart TD
   default) and returns null while it is off; turning it off also calls `Sentry.close()` (stops the JS / native
   handlers); turning it back on applies from the next visit / app start.
 - **Privacy** (`scrubEvent` / `scrubBreadcrumb`): `sendDefaultPii: false`; user, server name, cookies, request body,
-  headers (except User-Agent), `extra` and custom contexts removed; URLs and the `route` tag lose their query string;
-  exception values / messages / log breadcrumbs pass `scrubText` (e-mails → `[email]`, 7+ digit runs incl.
+  headers (except User-Agent), `extra` and custom contexts removed; URLs and the `route` tag lose their query string
+  and fragment and strip any URL `userinfo` credentials (`scheme://user:pass@host` → `scheme://host`, `#218`);
+  exception values / messages / log breadcrumbs pass `scrubText` (URL credentials stripped globally, e-mails → `[email]`, 7+ digit runs incl.
   Arabic-Indic → `[number]`); `ui.*` (tap) breadcrumbs and user-interaction breadcrumbs off; only the tags `route`,
   `section`, `source`, `test` are kept. No Session Replay, screenshots, view hierarchy, release-health sessions,
   client reports, tracing or profiling. On web the Sentry **JS** SDK (loaded by `sentry_flutter` from

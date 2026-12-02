@@ -1,6 +1,5 @@
 // ignore: unnecessary_import
 import 'package:flutter/rendering.dart' show ScrollCacheExtent;
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
@@ -178,14 +177,20 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
 
   void _resetScroll({bool postFrame = false}) {
     _scrollAccumulator = 0.0;
+    if (postFrame) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        if (_scrollController.hasClients) {
+          _scrollController.jumpTo(0.0);
+        }
+        ref.read(readerFocusModeProvider.notifier).setFocus(false);
+      });
+      return;
+    }
     if (_scrollController.hasClients) {
       _scrollController.jumpTo(0.0);
     }
-    if (postFrame) {
-      _resetFocusPostFrame();
-    } else {
-      ref.read(readerFocusModeProvider.notifier).setFocus(false);
-    }
+    ref.read(readerFocusModeProvider.notifier).setFocus(false);
   }
 
   bool _onScrollNotification(ScrollUpdateNotification n) {
@@ -348,25 +353,69 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
 
   void _shiftDay(int deltaDays) => _navigateToDate(_currentDate.add(Duration(days: deltaDays)));
 
-  void _shareReading() {
-    final url =
-        'https://maximos-domadios-church.web.app/readings/$_currentIso?tab=${_selectedTab == 1 ? 'verse' : 'katameros'}';
-    Clipboard.setData(ClipboardData(text: url));
-    try {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(context.isAr ? 'تم نسخ الرابط' : 'Link copied'),
-          duration: const Duration(seconds: 2),
-        ),
+  void _shareReading(Verse? verse) {
+    final isAr = context.isAr;
+    if (_selectedTab == 1 && verse != null) {
+      final disp = verse.display(english: !isAr);
+      final text = formatVerseShareText(
+        verse: disp.text,
+        ref: disp.ref,
+        path: '/readings/$_currentIso?tab=verse',
       );
-    } catch (_) {}
+      shareOrCopy(
+        context,
+        title: isAr ? 'آية اليوم' : 'Verse of the day',
+        shareText: text,
+        copyText: text,
+        copiedMessage: context.tr('copied'),
+        copyFailedMessage: context.tr('linkCopyFailed', {'u': text}),
+      );
+      return;
+    }
+
+    final tab = _selectedTab == 1 ? 'verse' : 'katameros';
+    final url = canonicalShareUrl(path: '/readings/$_currentIso?tab=$tab');
+    final feast = _readings?.title(isAr).trim() ?? '';
+    final fallbackTitle = _selectedTab == 1
+        ? (isAr ? 'آية اليوم' : 'Verse of the day')
+        : (isAr ? 'قراءات اليوم' : "Today's readings");
+    final title = feast.isNotEmpty ? '$fallbackTitle — $feast' : fallbackTitle;
+    shareOrCopy(
+      context,
+      title: title,
+      shareText: '$title\n$url',
+      shareUrl: url,
+      copyText: url,
+      copiedMessage: context.tr('linkCopied'),
+      copyFailedMessage: context.tr('linkCopyFailed', {'u': url}),
+    );
   }
 
-  void _shareReadingWhatsapp() {
+  void _shareReadingWhatsapp(Verse? verse) {
+    final isAr = context.isAr;
+    if (_selectedTab == 1 && verse != null) {
+      final disp = verse.display(english: !isAr);
+      final text = formatVerseShareText(
+        verse: disp.text,
+        ref: disp.ref,
+        path: '/readings/$_currentIso?tab=verse',
+      );
+      openUrl(
+        whatsappShareUri(
+          title: '',
+          text: text,
+          path: '/readings/$_currentIso?tab=verse',
+        ).toString(),
+      );
+      return;
+    }
+
     final tab = _selectedTab == 1 ? 'verse' : 'katameros';
-    final title = _selectedTab == 1
-        ? (context.isAr ? 'آية اليوم' : 'Verse of the day')
-        : (context.isAr ? 'قراءات اليوم' : "Today's readings");
+    final feast = _readings?.title(isAr).trim() ?? '';
+    final fallbackTitle = _selectedTab == 1
+        ? (isAr ? 'آية اليوم' : 'Verse of the day')
+        : (isAr ? 'قراءات اليوم' : "Today's readings");
+    final title = feast.isNotEmpty ? '$fallbackTitle — $feast' : fallbackTitle;
     openUrl(
       whatsappShareUri(
         title: title,
@@ -428,7 +477,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
       child: SafeArea(
         bottom: false,
         child: _selectedTab == 0
-            ? _buildKatamerosTab(pal, isAr, textScale, coptic, effectiveBodyScale, todayIso)
+            ? _buildKatamerosTab(verse, pal, isAr, textScale, coptic, effectiveBodyScale, todayIso)
             : _buildVerseTab(verse, pal, isAr, textScale, coptic, effectiveBodyScale, todayIso),
       ),
     );
@@ -440,8 +489,9 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     bool isAr,
     double textScale,
     String coptic,
-    String todayIso,
-  ) {
+    String todayIso, {
+    Verse? verse,
+  }) {
     return MediaQuery(
       data: MediaQuery.of(context).copyWith(
         textScaler: MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.5),
@@ -457,7 +507,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
           const SizedBox(height: 6),
           _buildTabSelector(pal, isAr),
           const SizedBox(height: 6),
-          _buildControlsRow(pal, isAr, textScale, todayIso),
+          _buildControlsRow(pal, isAr, textScale, todayIso, verse: verse),
         ],
       ),
     ),
@@ -571,7 +621,13 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     );
   }
 
-  Widget _buildControlsRow(OccasionColors pal, bool isAr, double textScale, String todayIso) {
+  Widget _buildControlsRow(
+    OccasionColors pal,
+    bool isAr,
+    double textScale,
+    String todayIso, {
+    Verse? verse,
+  }) {
     final isNotToday = _currentIso != todayIso;
     return SizedBox(
       width: double.infinity,
@@ -606,14 +662,14 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
                   minimumSize: const Size(48, 48),
                 ),
                 icon: const Icon(Icons.chat_rounded, size: 20),
-                onPressed: _shareReadingWhatsapp,
+                onPressed: () => _shareReadingWhatsapp(verse),
               ),
               const SizedBox(width: 4),
               IconButton(
                 key: const Key('shareReadingButton'),
                 tooltip: isAr ? 'مشاركة' : 'Share',
                 icon: Icon(Icons.share_rounded, color: pal.primary),
-                onPressed: _shareReading,
+                onPressed: () => _shareReading(verse),
               ),
             ],
           ),
@@ -675,6 +731,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
   }
 
   Widget _buildKatamerosTab(
+    Verse? verse,
     OccasionColors pal,
     bool isAr,
     double textScale,
@@ -683,7 +740,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     String todayIso,
   ) {
     final sliverHeader = SliverToBoxAdapter(
-      child: _buildHeader(context, pal, isAr, textScale, coptic, todayIso),
+      child: _buildHeader(context, pal, isAr, textScale, coptic, todayIso, verse: verse),
     );
 
     if (_isLoading) {
@@ -853,9 +910,14 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
               ),
             ),
           ),
-        _ReadingCardItem(:final reading) => Padding(
+        _ReadingCardItem(:final sectionKey, :final readingIndex, :final reading) => Padding(
             padding: const EdgeInsets.only(bottom: 10),
-            child: _buildReadingCard(reading, pal, isAr),
+            child: _buildReadingCard(
+              reading,
+              pal,
+              isAr,
+              copyKey: ValueKey('copyPassage_${sectionKey}_$readingIndex'),
+            ),
           ),
         _AttributionItem() => Padding(
             padding: const EdgeInsets.symmetric(vertical: 12),
@@ -869,9 +931,26 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     );
   }
 
-  Widget _buildReadingCard(ReadingItem item, OccasionColors pal, bool isAr) {
+  Widget _buildReadingCard(
+    ReadingItem item,
+    OccasionColors pal,
+    bool isAr, {
+    required Key copyKey,
+  }) {
     final ref = item.reference(isAr);
+    final intro = item.intro(isAr);
     final text = item.text(isAr);
+    final conclusion = item.conclusion(isAr);
+    final copyPayload = formatPassageShareText(
+      title: item.title(isAr),
+      ref: ref,
+      intro: intro,
+      text: text,
+      conclusion: conclusion,
+      path: '/readings/$_currentIso?tab=katameros',
+    );
+    final hasCopyableBody =
+        intro.isNotEmpty || text.isNotEmpty || conclusion.isNotEmpty || ref.isNotEmpty;
 
     return Container(
       padding: const EdgeInsets.all(14),
@@ -883,78 +962,107 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // Header: Kind & Reference
-          Wrap(
-            spacing: 8,
-            runSpacing: 6,
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              Text(
-                item.title(isAr),
-                style: TextStyle(
-                  fontSize: 14.5,
-                  fontWeight: FontWeight.bold,
-                  color: pal.primary,
+          SelectionArea(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                // Header: Kind & Reference
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text(
+                      item.title(isAr),
+                      style: TextStyle(
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.bold,
+                        color: pal.primary,
+                      ),
+                    ),
+                    if (ref.isNotEmpty)
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: pal.surface,
+                          borderRadius: BorderRadius.circular(999),
+                          border: Border.all(color: pal.hairline),
+                        ),
+                        child: Text(
+                          formatBidiScriptureRef(ref, isRtl: isAr),
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: pal.ink,
+                          ),
+                        ),
+                      ),
+                  ],
                 ),
-              ),
-              if (ref.isNotEmpty)
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                  decoration: BoxDecoration(
-                    color: pal.surface,
-                    borderRadius: BorderRadius.circular(999),
-                    border: Border.all(color: pal.hairline),
-                  ),
-                  child: Text(
-                    formatBidiScriptureRef(ref, isRtl: isAr),
+
+                // Introduction
+                if (intro.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    intro,
                     style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
+                      fontSize: 13,
+                      fontStyle: FontStyle.italic,
+                      color: pal.muted,
+                      height: 1.4,
+                    ),
+                  ),
+                ],
+
+                // Main text
+                if (text.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    text,
+                    style: TextStyle(
+                      fontSize: 14.5,
+                      height: 1.6,
                       color: pal.ink,
                     ),
                   ),
-                ),
-            ],
+                ],
+
+                // Conclusion
+                if (conclusion.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    conclusion,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontStyle: FontStyle.italic,
+                      color: pal.muted,
+                      height: 1.4,
+                    ),
+                  ),
+                ],
+              ],
+            ),
           ),
-
-          // Introduction
-          if (item.intro(isAr).isNotEmpty) ...[
+          if (hasCopyableBody) ...[
             const SizedBox(height: 8),
-            Text(
-              item.intro(isAr),
-              style: TextStyle(
-                fontSize: 13,
-                fontStyle: FontStyle.italic,
-                color: pal.muted,
-                height: 1.4,
-              ),
-            ),
-          ],
-
-          // Main text
-          if (text.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            Text(
-              text,
-              style: TextStyle(
-                fontSize: 14.5,
-                height: 1.6,
-                color: pal.ink,
-              ),
-            ),
-          ],
-
-          // Conclusion
-          if (item.conclusion(isAr).isNotEmpty) ...[
-            const SizedBox(height: 8),
-            Text(
-              item.conclusion(isAr),
-              style: TextStyle(
-                fontSize: 13,
-                fontStyle: FontStyle.italic,
-                color: pal.muted,
-                height: 1.4,
+            Align(
+              alignment: AlignmentDirectional.centerEnd,
+              child: TextButton.icon(
+                key: copyKey,
+                style: TextButton.styleFrom(
+                  foregroundColor: pal.primary,
+                  minimumSize: const Size(48, 48),
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                ),
+                icon: const Icon(Icons.copy_rounded, size: 16),
+                label: Text(context.tr('copy')),
+                onPressed: () => copyTextWithFeedback(
+                  context,
+                  text: copyPayload,
+                  copiedMessage: context.tr('copied'),
+                  copyFailedMessage: context.tr('linkCopyFailed', {'u': copyPayload}),
+                ),
               ),
             ),
           ],
@@ -997,7 +1105,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
 
     return Column(
       children: [
-        _buildHeader(context, pal, isAr, textScale, coptic, todayIso),
+        _buildHeader(context, pal, isAr, textScale, coptic, todayIso, verse: verse),
         Expanded(
           child: MediaQuery(
             data: MediaQuery.of(context).copyWith(
@@ -1020,33 +1128,41 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.center,
                       children: [
-                        Icon(Icons.format_quote_rounded, size: 36, color: pal.primary),
-                        const SizedBox(height: 12),
-                        Text(
-                          disp.text,
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            fontSize: 18.5,
-                            height: 1.7,
-                            fontWeight: FontWeight.bold,
-                            color: pal.primary,
-                          ),
-                        ),
-                        const SizedBox(height: 16),
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-                          decoration: BoxDecoration(
-                            color: pal.surface,
-                            borderRadius: BorderRadius.circular(999),
-                            border: Border.all(color: pal.hairline),
-                          ),
-                          child: Text(
-                            formatBidiScriptureRef(disp.ref, isRtl: isAr),
-                            style: TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w600,
-                              color: pal.ink,
-                            ),
+                        SelectionArea(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.center,
+                            children: [
+                              Icon(Icons.format_quote_rounded, size: 36, color: pal.primary),
+                              const SizedBox(height: 12),
+                              Text(
+                                disp.text,
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  fontSize: 18.5,
+                                  height: 1.7,
+                                  fontWeight: FontWeight.bold,
+                                  color: pal.primary,
+                                ),
+                              ),
+                              const SizedBox(height: 16),
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+                                decoration: BoxDecoration(
+                                  color: pal.surface,
+                                  borderRadius: BorderRadius.circular(999),
+                                  border: Border.all(color: pal.hairline),
+                                ),
+                                child: Text(
+                                  formatBidiScriptureRef(disp.ref, isRtl: isAr),
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w600,
+                                    color: pal.ink,
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
                         ),
                         const SizedBox(height: 24),
@@ -1057,7 +1173,8 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
                           runSpacing: 8,
                           children: [
                             OutlinedButton(
-                              onPressed: _shareReading,
+                              key: const Key('shareVerseButton'),
+                              onPressed: () => _shareReading(verse),
                               child: Wrap(
                                 alignment: WrapAlignment.center,
                                 crossAxisAlignment: WrapCrossAlignment.center,
@@ -1073,7 +1190,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
                               icon: Icons.chat_rounded,
                               label: context.tr('shareWhatsapp'),
                               color: whatsappGreen,
-                              onTap: _shareReadingWhatsapp,
+                              onTap: () => _shareReadingWhatsapp(verse),
                             ),
                           ],
                         ),

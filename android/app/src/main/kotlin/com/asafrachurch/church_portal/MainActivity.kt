@@ -137,6 +137,27 @@ class MainActivity : FlutterActivity() {
                             result.success(mode)
                         }
                     }
+                    "shareText" -> {
+                        val text = call.argument<String>("text")
+                        val subject = call.argument<String>("subject")
+                        if (text.isNullOrBlank()) {
+                            result.success(false)
+                        } else {
+                            try {
+                                val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_TEXT, text)
+                                    if (!subject.isNullOrBlank()) {
+                                        putExtra(Intent.EXTRA_SUBJECT, subject)
+                                    }
+                                }
+                                startActivity(Intent.createChooser(sendIntent, subject))
+                                result.success(true)
+                            } catch (_: Exception) {
+                                result.success(false)
+                            }
+                        }
+                    }
                     else -> result.notImplemented()
                 }
             }

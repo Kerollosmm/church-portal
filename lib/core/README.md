@@ -36,13 +36,14 @@ The `lib/core` package delivers foundational platform abstractions, cross-platfo
     - `trOrNull(String key)`: Safe lookup returning null if missing.
     - `pick(String ar, String en)`: Bilingual selector returning the active language variant.
 
-- **External Launchers & Mapping (`launch.dart`)**:
-  - [`openUrl(String url)`](launch.dart#L6): Cross-platform external URL launcher (normalizes schemeless URLs).
-  - [`callPhone(String number)`](launch.dart#L21): Dispatches `tel:` telephony URIs.
-  - [`openWhatsApp(String number, {String? text})`](launch.dart#L23): Opens WhatsApp conversation with pre-filled message text.
-  - [`mapsSearchUrl(ChurchSettings s)`](launch.dart#L26): Generates Google Maps search URL.
-  - [`mapsDirectionsUrl(ChurchSettings s)`](launch.dart#L33): Generates turn-by-turn navigation URL.
-  - [`mapsEmbedUrl(ChurchSettings s, {String lang = 'ar'})`](launch.dart#L42): Generates iframe embed URL for maps with locale parameter.
+- **External Launchers, Sharing & Mapping (`launch.dart`)**:
+  - [`openUrl(String url)`](launch.dart): Cross-platform external URL launcher (normalizes schemeless URLs).
+  - [`callPhone(String number)`](launch.dart): Dispatches `tel:` telephony URIs.
+  - [`openWhatsApp(String number, {String? text})`](launch.dart): Opens WhatsApp conversation with pre-filled message text.
+  - [`shareOrCopy(...)`](launch.dart): Invokes native OS share sheet (`navigator.share` via `share_web.dart` on web, Android `ACTION_SEND` `shareText` via `church_portal/device` on Android), honoring dismissal and falling back cleanly to [`copyTextWithFeedback(...)`](launch.dart).
+  - [`mapsSearchUrl(ChurchSettings s)`](launch.dart): Generates Google Maps search URL.
+  - [`mapsDirectionsUrl(ChurchSettings s)`](launch.dart): Generates turn-by-turn navigation URL.
+  - [`mapsEmbedUrl(ChurchSettings s, {String lang = 'ar'})`](launch.dart): Generates iframe embed URL for maps with locale parameter.
 
 - **Locale Storage Persistence (`locale_storage.dart`)**:
   - [`initLanguageStore()`](locale_storage.dart#L6): Preloads native SharedPreferences language preference.

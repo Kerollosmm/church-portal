@@ -35,6 +35,7 @@ export const DEFAULT_FORBIDDEN_MAIN_SOURCES = [
   'ui/widgets/update_banner_io.dart',
   'data/url_image_cache_io.dart',
   'core/connectivity_env_io.dart',
+  'core/share_io.dart',
   'connectivity_plus',
   'firebase_auth-',
   'firebase_app_check-',

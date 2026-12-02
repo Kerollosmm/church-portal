@@ -1,13 +1,13 @@
 import 'package:flutter/foundation.dart' show visibleForTesting;
 
+import '../domain/share.dart' show kCanonicalOrigin;
 import 'document_lang_stub.dart' if (dart.library.js_interop) 'document_lang_web.dart' as impl;
+
+export '../domain/share.dart' show kCanonicalOrigin;
 
 /// Keeps `<html lang>` in sync with the app locale on web so screen readers
 /// use the right language; no-op on other platforms.
 void setDocumentLanguage(String languageCode) => impl.setDocumentLanguage(languageCode);
-
-/// Production origin every canonical URL points at (ADR-019).
-const String kCanonicalOrigin = 'https://maximos-domadios-church.web.app';
 
 /// Canonical URL of an app [path]: `''`/`'/'` → `'$kCanonicalOrigin/'`,
 /// `/subpage` → `'$kCanonicalOrigin/subpage'` (trailing `/`, query and

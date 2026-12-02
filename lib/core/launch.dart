@@ -1,7 +1,114 @@
+import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
+import 'package:flutter/services.dart' show Clipboard, ClipboardData, MethodChannel;
+import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../domain/models.dart';
 import '../domain/rules.dart';
+import 'share_stub.dart'
+    if (dart.library.js_interop) 'share_web.dart'
+    if (dart.library.io) 'share_io.dart' as share_impl;
+
+/// Outcome of [shareOrCopy].
+enum ShareOutcome { shared, cancelled, copied, copyFailed }
+
+const _deviceChannel = MethodChannel('church_portal/device');
+
+/// Optional test hook overriding native Web / Android share sheet calls.
+@visibleForTesting
+Future<ShareOutcome?> Function({
+  required String title,
+  required String text,
+  String? url,
+})? debugNativeShare;
+
+/// Optional test hook overriding whether [shareOrCopy] runs the Android
+/// `MethodChannel('church_portal/device')` `ACTION_SEND` path.
+@visibleForTesting
+bool Function()? debugIsAndroidShare;
+
+/// Copies [text] to the clipboard and displays consistent SnackBar feedback
+/// (showing a selectable manual copy fallback when clipboard access is denied).
+Future<bool> copyTextWithFeedback(
+  BuildContext context, {
+  required String text,
+  required String copiedMessage,
+  required String copyFailedMessage,
+}) async {
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  try {
+    await Clipboard.setData(ClipboardData(text: text));
+    messenger
+      ?..clearSnackBars()
+      ..showSnackBar(
+        SnackBar(content: Text(copiedMessage), duration: const Duration(seconds: 2)),
+      );
+    return true;
+  } catch (_) {
+    messenger
+      ?..clearSnackBars()
+      ..showSnackBar(
+        SnackBar(
+          content: SelectableText(copyFailedMessage),
+          duration: const Duration(seconds: 8),
+        ),
+      );
+    return false;
+  }
+}
+
+/// Attempts native OS share (`navigator.share` on Web, `ACTION_SEND` on
+/// Android); when unavailable or unsupported, falls back cleanly to clipboard
+/// copy via [copyTextWithFeedback]. User dismissal (`ShareOutcome.cancelled`)
+/// completes silently without touching the clipboard.
+Future<ShareOutcome> shareOrCopy(
+  BuildContext context, {
+  required String title,
+  required String shareText,
+  String? shareUrl,
+  required String copyText,
+  required String copiedMessage,
+  required String copyFailedMessage,
+}) async {
+  ShareOutcome? nativeOutcome;
+  final hook = debugNativeShare;
+  if (hook != null) {
+    nativeOutcome = await hook(title: title, text: shareText, url: shareUrl);
+  } else if (kIsWeb) {
+    final result = await share_impl.tryWebNativeShare(
+      title: title,
+      text: shareText,
+      url: shareUrl,
+    );
+    nativeOutcome = switch (result) {
+      'shared' => ShareOutcome.shared,
+      'cancelled' => ShareOutcome.cancelled,
+      _ => null,
+    };
+  } else if (debugIsAndroidShare?.call() ?? share_impl.isNativeAndroidShareSupported) {
+    try {
+      final ok = await _deviceChannel.invokeMethod<bool>('shareText', {
+        'text': shareText,
+        if (title.trim().isNotEmpty) 'subject': title.trim(),
+      });
+      if (ok == true) nativeOutcome = ShareOutcome.shared;
+    } catch (_) {
+      nativeOutcome = null;
+    }
+  }
+
+  if (nativeOutcome == ShareOutcome.shared || nativeOutcome == ShareOutcome.cancelled) {
+    return nativeOutcome!;
+  }
+  if (!context.mounted) return ShareOutcome.copyFailed;
+  final copied = await copyTextWithFeedback(
+    context,
+    text: copyText,
+    copiedMessage: copiedMessage,
+    copyFailedMessage: copyFailedMessage,
+  );
+  return copied ? ShareOutcome.copied : ShareOutcome.copyFailed;
+}
 
 Future<void> openUrl(String url) async {
   if (url.isEmpty) return;
