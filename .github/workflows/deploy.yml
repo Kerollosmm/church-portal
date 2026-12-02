@@ -105,9 +105,13 @@ jobs:
             --seed assets/seed/seed.json \
             --readings-dir build/web/data/readings \
             --verify
-          test -f build/web/mass-schedule.html
-          grep -q 'property="og:url" content="https://maximos-domadios-church.web.app/mass-schedule"' build/web/mass-schedule.html
-          grep -q 'rel="canonical" href="https://maximos-domadios-church.web.app/mass-schedule"' build/web/mass-schedule.html
+          test -f build/web/readings.html
+          grep -q 'property="og:url" content="https://maximos-domadios-church.web.app/readings"' build/web/readings.html
+          grep -q 'rel="canonical" href="https://maximos-domadios-church.web.app/readings"' build/web/readings.html
+          if [ -f build/web/mass-schedule.html ]; then
+            grep -q 'property="og:url" content="https://maximos-domadios-church.web.app/mass-schedule"' build/web/mass-schedule.html
+            grep -q 'rel="canonical" href="https://maximos-domadios-church.web.app/mass-schedule"' build/web/mass-schedule.html
+          fi
       - name: Keep the live Android release files (PR B §3.3 / §12)
         # A code deploy replaces the whole Hosting version: carry the in-app update manifest (and the
         # APKs when they are hosted on Firebase) over, or the app would stop seeing the release. A

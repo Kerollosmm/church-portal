@@ -5,6 +5,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../domain/models.dart';
 import '../domain/rules.dart';
+import 'l10n.dart';
 import 'share_stub.dart'
     if (dart.library.js_interop) 'share_web.dart'
     if (dart.library.io) 'share_io.dart' as share_impl;
@@ -97,8 +98,36 @@ Future<ShareOutcome> shareOrCopy(
     }
   }
 
-  if (nativeOutcome == ShareOutcome.shared || nativeOutcome == ShareOutcome.cancelled) {
-    return nativeOutcome!;
+  if (nativeOutcome == ShareOutcome.shared) {
+    return ShareOutcome.shared;
+  }
+  if (nativeOutcome == ShareOutcome.cancelled) {
+    // Web Share `AbortError` can indicate either user dismissal or zero share targets:
+    // never overwrite the clipboard automatically, but offer an explicit Copy action.
+    if (context.mounted) {
+      final hint = context.tr('shareCancelledHint');
+      final copyLabel = context.tr('copy');
+      ScaffoldMessenger.maybeOf(context)
+        ?..clearSnackBars()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(hint),
+            duration: const Duration(seconds: 4),
+            action: SnackBarAction(
+              label: copyLabel,
+              onPressed: () {
+                copyTextWithFeedback(
+                  context,
+                  text: copyText,
+                  copiedMessage: copiedMessage,
+                  copyFailedMessage: copyFailedMessage,
+                );
+              },
+            ),
+          ),
+        );
+    }
+    return ShareOutcome.cancelled;
   }
   if (!context.mounted) return ShareOutcome.copyFailed;
   final copied = await copyTextWithFeedback(

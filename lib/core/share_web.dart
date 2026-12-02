@@ -3,11 +3,13 @@ import 'dart:js_interop_unsafe';
 
 import 'package:web/web.dart' as web;
 
+import '../domain/share.dart' show webSharePayload;
+
 bool get isNativeAndroidShareSupported => false;
 
 /// Calls Web Share API (`navigator.share`). Returns `'shared'` on success,
-/// `'cancelled'` if the user dismissed the share sheet (`AbortError`), or
-/// `null` when unavailable/rejected so the caller falls back to clipboard.
+/// `'cancelled'` on `AbortError` (dismissal or zero share targets), or `null`
+/// when unavailable/rejected so the caller falls back to clipboard.
 Future<String?> tryWebNativeShare({
   required String title,
   required String text,
@@ -16,11 +18,7 @@ Future<String?> tryWebNativeShare({
   try {
     final nav = web.window.navigator as JSObject;
     if (!nav.hasProperty('share'.toJS).toDart) return null;
-    final payload = <String, Object?>{
-      if (title.trim().isNotEmpty) 'title': title.trim(),
-      if (text.trim().isNotEmpty) 'text': text,
-      if (url != null && url.trim().isNotEmpty) 'url': url.trim(),
-    };
+    final payload = webSharePayload(title: title, text: text, url: url);
     if (payload.isEmpty) return null;
     final promise = nav.callMethod<JSPromise<JSAny?>>('share'.toJS, payload.jsify());
     await promise.toDart;

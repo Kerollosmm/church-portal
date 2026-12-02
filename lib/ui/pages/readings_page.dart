@@ -32,6 +32,10 @@ const Map<String, List<String>> readingsPageStrings = {
   'readingsToday': ['اليوم', 'Today'],
   'readingsPickDate': ['اختر يومًا', 'Pick a date'],
   'readingsRetry': ['إعادة المحاولة', 'Retry'],
+  'passageCopyFailed': [
+    'تعذّر النسخ تلقائيًا. يمكنك تحديد النص ونسخه يدويًا.',
+    'Could not copy automatically. You can select and copy the text manually.',
+  ],
 };
 
 enum _ReadingsErrorKind { notAvailable, networkError }
@@ -368,14 +372,15 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
         shareText: text,
         copyText: text,
         copiedMessage: context.tr('copied'),
-        copyFailedMessage: context.tr('linkCopyFailed', {'u': text}),
+        copyFailedMessage: context.tr('passageCopyFailed'),
       );
       return;
     }
 
     final tab = _selectedTab == 1 ? 'verse' : 'katameros';
     final url = canonicalShareUrl(path: '/readings/$_currentIso?tab=$tab');
-    final feast = _readings?.title(isAr).trim() ?? '';
+    final loadedForCurrent = !_isLoading && _readings != null && _readings!.date == _currentIso;
+    final feast = loadedForCurrent ? _readings!.title(isAr).trim() : '';
     final fallbackTitle = _selectedTab == 1
         ? (isAr ? 'آية اليوم' : 'Verse of the day')
         : (isAr ? 'قراءات اليوم' : "Today's readings");
@@ -411,7 +416,8 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     }
 
     final tab = _selectedTab == 1 ? 'verse' : 'katameros';
-    final feast = _readings?.title(isAr).trim() ?? '';
+    final loadedForCurrent = !_isLoading && _readings != null && _readings!.date == _currentIso;
+    final feast = loadedForCurrent ? _readings!.title(isAr).trim() : '';
     final fallbackTitle = _selectedTab == 1
         ? (isAr ? 'آية اليوم' : 'Verse of the day')
         : (isAr ? 'قراءات اليوم' : "Today's readings");
@@ -1061,7 +1067,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
                   context,
                   text: copyPayload,
                   copiedMessage: context.tr('copied'),
-                  copyFailedMessage: context.tr('linkCopyFailed', {'u': copyPayload}),
+                  copyFailedMessage: context.tr('passageCopyFailed'),
                 ),
               ),
             ),

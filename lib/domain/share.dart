@@ -92,3 +92,32 @@ String formatPassageShareText({
     if (targetUrl.isNotEmpty) targetUrl,
   ].join('\n\n');
 }
+
+/// Builds a Web Share API (`navigator.share`) map without duplicating [url]
+/// inside [text] (browsers like Chrome for Android concatenate `text` + `url`).
+Map<String, String> webSharePayload({
+  required String title,
+  required String text,
+  String? url,
+}) {
+  final cleanTitle = title.trim();
+  final cleanUrl = url?.trim() ?? '';
+  var cleanText = text.trim();
+
+  if (cleanUrl.isNotEmpty) {
+    if (cleanText == cleanUrl) {
+      cleanText = '';
+    } else if (cleanText.endsWith('\n$cleanUrl')) {
+      cleanText = cleanText.substring(0, cleanText.length - cleanUrl.length - 1).trim();
+    } else if (cleanText.endsWith(cleanUrl)) {
+      cleanText = cleanText.substring(0, cleanText.length - cleanUrl.length).trim();
+    }
+    if (cleanText == cleanTitle) cleanText = '';
+  }
+
+  return <String, String>{
+    if (cleanTitle.isNotEmpty) 'title': cleanTitle,
+    if (cleanText.isNotEmpty) 'text': cleanText,
+    if (cleanUrl.isNotEmpty) 'url': cleanUrl,
+  };
+}

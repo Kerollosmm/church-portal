@@ -237,14 +237,81 @@ function detailOpens(kind, data, features) {
   return true;
 }
 
+const BLOCK_FIELD_ORDER = ['type', 'textAr', 'textEn', 'url', 'account', 'instapay', 'wallet'];
+const BLOCK_SEPARATOR = '\u001f';
+const BLOCK_LIST_SEPARATOR = '\u001e';
+
+function decodeStoredBlock(raw) {
+  if (typeof raw === 'string') {
+    const parts = raw.split(BLOCK_SEPARATOR);
+    if (parts.length !== BLOCK_FIELD_ORDER.length) return null;
+    const obj = {};
+    for (let i = 0; i < BLOCK_FIELD_ORDER.length; i += 1) {
+      obj[BLOCK_FIELD_ORDER[i]] = parts[i];
+    }
+    return obj;
+  }
+  return raw && typeof raw === 'object' ? raw : null;
+}
+
+function extractBlockText(b) {
+  const type = str(b.type);
+  if (type === 'image') return '';
+  if (type === 'list') {
+    const arItems = str(b.textAr)
+      .split(BLOCK_LIST_SEPARATOR)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (arItems.length) return arItems.join('، ');
+    const enItems = str(b.textEn)
+      .split(BLOCK_LIST_SEPARATOR)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    return enItems.join(', ');
+  }
+  if (type === 'details') {
+    const splitPair = (rawVal) =>
+      String(rawVal ?? '')
+        .split(BLOCK_LIST_SEPARATOR)
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .join(' — ');
+    return splitPair(b.textAr) || splitPair(b.textEn);
+  }
+  return (
+    str(b.textAr) ||
+    str(b.headingAr) ||
+    str(b.summaryAr) ||
+    str(b.textEn) ||
+    str(b.headingEn) ||
+    str(b.summaryEn)
+  );
+}
+
 function firstTextBlock(blocks) {
   if (!Array.isArray(blocks)) return '';
-  for (const b of blocks) {
-    if (!b || typeof b !== 'object') continue;
-    const text = str(b.textAr) || str(b.headingAr) || str(b.summaryAr);
+  for (const raw of blocks) {
+    const b = decodeStoredBlock(raw);
+    if (!b) continue;
+    const text = extractBlockText(b);
     if (text) return text;
   }
   return '';
+}
+
+function orderVal(data) {
+  const n = Number(data?.order);
+  return Number.isFinite(n) ? Math.trunc(n) : 0;
+}
+
+function sortStableByOrder(items) {
+  return items
+    .map((item, idx) => ({ item, idx }))
+    .sort((a, b) => {
+      const o = orderVal(a.item.data) - orderVal(b.item.data);
+      return o !== 0 ? o : a.idx - b.idx;
+    })
+    .map((entry) => entry.item);
 }
 
 function replaceTagByAttr(html, tagName, attrName, attrVal, newTag) {
@@ -360,19 +427,29 @@ function buildRouteSpecs({ exportData, seedData, readingsDir, origin }) {
     normalizeCollection(exportData != null ? exportData[name] : seedData?.[name]);
 
   const customPagesEnabled = sectionEnabled(features, 'customPages');
-  const rawPages = getCol('pages');
-  const publicPages = customPagesEnabled
-    ? rawPages.filter(
-        ({ data }) =>
-          boolVal(data.visible, true) &&
-          SLUG_RE.test(str(data.slug)) &&
-          (str(data.titleAr) || str(data.titleEn)) &&
-          isWithinSchedule(data, nowMs)
-      )
-    : [];
+  const rawPages = sortStableByOrder(getCol('pages'));
+  const publicPages = [];
+  if (customPagesEnabled) {
+    const seenPageSlugs = new Set();
+    for (const item of rawPages) {
+      const { data } = item;
+      const slug = str(data.slug);
+      if (
+        !boolVal(data.visible, true) ||
+        !SLUG_RE.test(slug) ||
+        !(str(data.titleAr) || str(data.titleEn)) ||
+        !isWithinSchedule(data, nowMs)
+      ) {
+        continue;
+      }
+      if (seenPageSlugs.has(slug)) continue;
+      seenPageSlugs.add(slug);
+      publicPages.push(item);
+    }
+  }
 
   if (sectionEnabled(features, 'customSections')) {
-    const categories = getCol('categories');
+    const categories = sortStableByOrder(getCol('categories'));
     const entries = getCol('entries').filter(
       ({ data }) => boolVal(data.visible, true) && isWithinSchedule(data, nowMs)
     );
@@ -395,11 +472,8 @@ function buildRouteSpecs({ exportData, seedData, readingsDir, origin }) {
     }
   }
 
-  const seenPageSlugs = new Set();
   for (const { data } of publicPages) {
     const slug = str(data.slug);
-    if (seenPageSlugs.has(slug)) continue;
-    seenPageSlugs.add(slug);
     const routePath = `/page/${slug}`;
     if (routeEnabled(features, routePath)) {
       const title = str(data.titleAr) || str(data.titleEn);

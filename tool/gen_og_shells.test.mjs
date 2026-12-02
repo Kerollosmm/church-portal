@@ -177,6 +177,26 @@ test('generateOgShells emits expected route shells, escapes Firestore text, and 
         ],
         pages: [
           {
+            id: 'p-later',
+            data: {
+              slug: 'guide',
+              order: 10,
+              titleAr: 'دليل متأخر',
+              blocks: ['paragraph\u001fوصف متأخر\u001f\u001f\u001f\u001f\u001f'],
+              visible: true,
+            },
+          },
+          {
+            id: 'p-first',
+            data: {
+              slug: 'guide',
+              order: 1,
+              titleAr: 'دليل أول',
+              blocks: ['paragraph\u001fفقرة مخزنة بالفاصل\u001fStored text\u001f\u001f\u001f\u001f'],
+              visible: true,
+            },
+          },
+          {
             id: 'p1',
             data: {
               slug: 'donations',
@@ -223,6 +243,11 @@ test('generateOgShells emits expected route shells, escapes Firestore text, and 
 
     const pageHtml = fs.readFileSync(path.join(buildDir, 'page', 'donations.html'), 'utf8');
     assert.match(pageHtml, /<meta property="og:image" content="https:\/\/cdn\.example\.org\/donate\.jpg">/);
+
+    const guideHtml = fs.readFileSync(path.join(buildDir, 'page', 'guide.html'), 'utf8');
+    assert.match(guideHtml, /دليل أول/);
+    assert.doesNotMatch(guideHtml, /دليل متأخر/);
+    assert.match(guideHtml, /<meta property="og:description" content="فقرة مخزنة بالفاصل">/);
 
     const readingHtml = fs.readFileSync(path.join(buildDir, 'readings', '2026-12-03.html'), 'utf8');
     assert.match(readingHtml, /تذكار الأربعة والعشرين قسيسًا/);

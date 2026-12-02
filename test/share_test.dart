@@ -545,11 +545,20 @@ void main() {
       // Native share succeeded: clipboard stays untouched.
       expect(copied, isEmpty);
 
-      // User cancels native share -> does not overwrite clipboard.
+      // User cancels native share -> does not overwrite clipboard automatically,
+      // and offers an explicit Copy action in the SnackBar.
       debugNativeShare = ({required String title, required String text, String? url}) async => ShareOutcome.cancelled;
       await tester.tap(find.byKey(const Key('shareVerseButton')));
-      await tester.pump();
+      await tester.pumpAndSettle();
       expect(copied, isEmpty);
+      expect(find.text('لم تكتمل المشاركة'), findsOneWidget);
+      await tester.tap(find.text('نسخ'));
+      await tester.pumpAndSettle();
+      expect(
+        copied.single,
+        '«كُنْ أَمِينًا إِلَى الْمَوْتِ»\nرؤ ٢: ١٠\n$kCanonicalOrigin/readings/2026-11-08?tab=verse',
+      );
+      copied.clear();
 
       // Native share unavailable -> falls back cleanly to clipboard copy.
       debugNativeShare = ({required String title, required String text, String? url}) async => null;
@@ -660,6 +669,30 @@ void main() {
       await tester.pump();
       expect(copied, ['$kCanonicalOrigin/about/priests/fr-mina']);
       expect(find.text('تم نسخ الرابط'), findsOneWidget);
+    });
+
+    test('webSharePayload avoids duplicating url or title inside text', () {
+      const url = '$kCanonicalOrigin/about/priests/fr-mina';
+      expect(
+        webSharePayload(title: 'أبونا مينا', text: 'أبونا مينا\n$url', url: url),
+        {'title': 'أبونا مينا', 'url': url},
+      );
+      expect(
+        webSharePayload(
+          title: 'آية اليوم',
+          text: '«كُنْ أَمِينًا»\nرؤ ٢: ١٠\n$kCanonicalOrigin/readings/2026-11-08?tab=verse',
+          url: '$kCanonicalOrigin/readings/2026-11-08?tab=verse',
+        ),
+        {
+          'title': 'آية اليوم',
+          'text': '«كُنْ أَمِينًا»\nرؤ ٢: ١٠',
+          'url': '$kCanonicalOrigin/readings/2026-11-08?tab=verse',
+        },
+      );
+      expect(
+        webSharePayload(title: 'آية اليوم', text: '«كُنْ أَمِينًا»\nرؤ ٢: ١٠\n$kCanonicalOrigin/readings'),
+        {'title': 'آية اليوم', 'text': '«كُنْ أَمِينًا»\nرؤ ٢: ١٠\n$kCanonicalOrigin/readings'},
+      );
     });
   });
 }

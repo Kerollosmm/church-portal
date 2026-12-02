@@ -1,6 +1,6 @@
 # حالة التنفيذ (Phase 7 Status Tracker)
 
-> **Status:** Plan PR `#214` merged (`7910b10`), `PR 7.1` merged (`#215` / `a0b9515`), **Owner Checklist A** verified live, `PR 7.2` merged (`#216` / `b5505d3`), **Owner Checklist B** verified live (`403`/`200`), `PR 7.3` merged (`#217` / `7739e3d` + live verified), follow-up privacy fix `#218` merged (`0f37f33`), and `PR 7.4` merged (`#219` / `f9afaa8`, `ADR-104`, live verified). **Part A `PR 7.5` (`fix/p7-5-public-ux-revert-copy`, `ADR-105`)** open — next: Part A Launch Exit Gate + Owner Checklist C.
+> **Status:** Part A closed on `main` (`#214` Plan `7910b10`, `PR 7.1` `#215` `a0b9515` + Checklist A live, `PR 7.2` `#216` `b5505d3` + Checklist B `403`/`200` live, `PR 7.3` `#217` `7739e3d` + `#218` `0f37f33`, `PR 7.4` `#219` `f9afaa8`, `PR 7.5` `#220` `acb2a56` live verified). With owner go to advance to Part B ahead of completing non-code `Checklist C` & live `390 px` mobile sweep, **Part B `PR 7A` (`#221`, `feat/p7a-share-and-og-previews`, `ADR-106`)** is open; `Checklist C` and `390 px` live sweep remain open exit items below.
 
 ---
 
@@ -45,7 +45,7 @@ Do **not** open any Part B branch until every box below is checked:
 - [x] `node tool/check_web_bundle.mjs build/web` passes on Linux CI (`<= 1,399,000 B` gzip `-9`, `0` deferred leaks, `0` forbidden sources)
 - [ ] `390 px` mobile sweep passed on `/about`, `/church-activities`, `/church-education`, `/public-services`, `/mass-schedule`, and mobile drawer
 - [ ] Owner Checklist C (admin cleanup + Worker cron check) completed
-- [ ] Explicit owner sign-off to start Part B
+- [ ] Explicit owner sign-off to start Part B *(authorized exception: owner instructed proceeding directly to `PR 7A` after `#220` live verification; `390 px` sweep and `Owner Checklist C` stay tracked above before launch sign-off)*
 
 ---
 
@@ -53,7 +53,7 @@ Do **not** open any Part B branch until every box below is checked:
 
 | Packet | PR | Merge SHA | ADR | Notes |
 |---|---|---|---|---|
-| `PR 7A` Share & static `.html` OG previews (`#108`, `#110`, `#118`, `#121`) | `feat/p7a-share-and-og-previews` (open) | — | `ADR-106` | `tool/gen_og_shells.mjs` + `**/*.html` `no-cache`, `formatVerseShareText`/`formatPassageShareText`, `shareOrCopy` (`navigator.share` / Android `ACTION_SEND`), selectable readings + per-passage «نسخ» |
+| `PR 7A` Share & static `.html` OG previews (`#108`, `#110`, `#118`, `#121`) | `#221` (`feat/p7a-share-and-og-previews`) | — | `ADR-106` | Opened per owner go after `#220` live deploy; `tool/gen_og_shells.mjs` + extensionless/`**/*.html` `no-cache`, `formatVerseShareText`/`formatPassageShareText`/`webSharePayload`, `shareOrCopy` (`navigator.share` / Android `ACTION_SEND`), selectable readings + per-passage «نسخ» |
 | `PR 7B` Readings polish (`#112`, `#113`, verify `#109`/`#114`) | — | — | — | |
 | `PR 7C` First phone screen (`#115`) | — | — | — | `#116` stays open (`needs-device-repro`) |
 | `PR 7D-1` Contact retry (`#111`) & `#119` closeout | — | — | — | |
