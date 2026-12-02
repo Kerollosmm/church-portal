@@ -37,7 +37,7 @@
 
 ## 3. بوابة الخروج للإطلاق (Part A Launch Readiness Exit Gate — Hard Gate Before Part B)
 
-Do **not** open any Part B branch until every box below is checked:
+Do **not** open any Part B branch until every box below is checked (unless an explicit owner sign-off exception is recorded below):
 
 - [x] `PR 7.1`–`PR 7.5` merged to `main` and `Deploy to Firebase` green on `PR 7.5` merge SHA
 - [x] Owner Checklist A verified live (`/app/android/version.json` serves `1.0.7+8` with `minSupportedBuild: 8`; `settings/features.installApkBuild == 8`)
@@ -54,7 +54,7 @@ Do **not** open any Part B branch until every box below is checked:
 | Packet | PR | Merge SHA | ADR | Notes |
 |---|---|---|---|---|
 | `PR 7A` Share & static `.html` OG previews (`#108`, `#110`, `#118`, `#121`) | `#221` + `#222` (`feat/p7a-share-and-og-previews`, `fix/canonical-and-drawer-contrast`) | `24416e1`, `7f1ac7f` | `ADR-106` | `tool/gen_og_shells.mjs` + extensionless/`**/*.html` `no-cache`, `formatVerseShareText`/`formatPassageShareText`/`webSharePayload`, `shareOrCopy`, selectable readings + per-passage «نسخ»; `#222` fixed comment-aware canonical rewrite & drawer contrast; live `390 px` verified |
-| `PR 7B` Readings polish (`#112`, `#113`, verify `#109`/`#114`) | Draft (`fix/p7b-readings-polish`) | — | `ADR-107` | Post-rollover `readKatamerosButton` (`liturgicalDayProvider`), «قراءات الغد» badge, localized `weekdayName + formatDate + CopticDate` header, `#109`/`#114` verified in unit/widget tests |
+| `PR 7B` Readings polish (`#112`, `#113`, verify `#109`/`#114`) | `#223` (`fix/p7b-readings-polish`) | — | `ADR-107` | Post-rollover `readKatamerosButton` (`liturgicalDayProvider`), «قراءات الغد» badge, localized `weekdayName + formatDate + CopticDate` header, `#109`/`#114` verified in unit/widget tests |
 | `PR 7C` First phone screen (`#115`) | — | — | — | `#116` stays open (`needs-device-repro`) |
 | `PR 7D-1` Contact retry (`#111`) & `#119` closeout | — | — | — | |
 | `PR 7D-2` Assistant resilience (`#117`, `#123`–`#126`) | — | — | — | |
