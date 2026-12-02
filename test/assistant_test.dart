@@ -29,6 +29,7 @@ import 'package:church_portal/ui/widgets/common.dart';
 import 'package:church_portal/ui/widgets/safe_markdown.dart';
 import 'package:firebase_app_check/firebase_app_check.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -879,6 +880,142 @@ void main() {
       expect(find.byKey(const Key('askInput')), findsOneWidget);
     });
   });
+
+  group('/ask unavailable contact actions (#117)', () {
+    final churchWithWa = ChurchSettings(
+      nameAr: 'كنيسة',
+      nameEn: 'Church',
+      addressAr: 'العصافرة',
+      addressEn: 'El-Asafra',
+      phones: [const PhoneEntry(labelAr: 'المكتب', labelEn: 'Office', number: '035368888')],
+      whatsapp: '01234567890',
+      whatsappChannel: 'https://whatsapp.com/channel/test',
+    );
+
+    Future<GoRouter> pumpUnavailable(
+      WidgetTester tester, {
+      required Widget child,
+      ChurchSettings? settings,
+      FeatureSettings? features,
+      Size size = const Size(320, 720),
+      String locale = 'ar',
+    }) async {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final base = SeedData(jsonDecode(File('assets/seed/seed.json').readAsStringSync()) as Map<String, dynamic>);
+      final repo = _UnavailableRepo(
+        base,
+        church: settings ?? churchWithWa,
+        featuresOverride: features ?? FeatureSettings.defaults,
+      );
+      final router = GoRouter(
+        initialLocation: '/ask',
+        routes: [
+          GoRoute(path: '/ask', builder: (_, __) => Scaffold(body: child)),
+          GoRoute(path: '/contact', builder: (_, __) => const Scaffold(body: Text('CONTACT_DEST'))),
+        ],
+      );
+      addTearDown(router.dispose);
+      await tester.pumpWidget(ProviderScope(
+        key: ValueKey('unavail-$locale-${size.width}-${child.runtimeType}-${(features ?? FeatureSettings.defaults).sections.hashCode}'),
+        overrides: [
+          repositoryProvider.overrideWithValue(repo),
+          assistantVisibleProvider.overrideWithValue(false),
+          firebaseStatusProvider.overrideWithValue(const FirebaseStatus(available: true, appCheckActive: false)),
+          assistantModelProvider.overrideWithValue(_FakeModel()),
+          assistantUsageStoreProvider.overrideWith((ref) async => MemoryUsageStore()),
+        ],
+        child: MaterialApp.router(
+          locale: Locale(locale),
+          supportedLocales: const [Locale('ar'), Locale('en')],
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          routerConfig: router,
+        ),
+      ));
+      await tester.pumpAndSettle();
+      return router;
+    }
+
+    testWidgets('AssistantGate shows Call, WhatsApp, and Contact us when /ask is unavailable across 320/400/1400 RTL & LTR',
+        (tester) async {
+      for (final (size, locale, callLabel, waLabel, contactLabel) in [
+        (const Size(320, 720), 'ar', 'اتصال', 'واتساب', 'تواصل معنا'),
+        (const Size(400, 800), 'ar', 'اتصال', 'واتساب', 'تواصل معنا'),
+        (const Size(1400, 900), 'en', 'Call', 'WhatsApp', 'Contact us'),
+      ]) {
+        final router = await pumpUnavailable(
+          tester,
+          child: AssistantGate(builder: (_) => const Text('NEVER')),
+          size: size,
+          locale: locale,
+        );
+        expect(tester.takeException(), isNull);
+        expect(find.text('NEVER'), findsNothing);
+        expect(find.byKey(const Key('askUnavailableCall')), findsOneWidget);
+        expect(find.byKey(const Key('askUnavailableWhatsapp')), findsOneWidget);
+        expect(find.byKey(const Key('askUnavailableContact')), findsOneWidget);
+        expect(find.descendant(of: find.byKey(const Key('askUnavailableCall')), matching: find.text(callLabel)),
+            findsOneWidget);
+        expect(find.descendant(of: find.byKey(const Key('askUnavailableWhatsapp')), matching: find.text(waLabel)),
+            findsOneWidget);
+        expect(find.descendant(of: find.byKey(const Key('askUnavailableContact')), matching: find.text(contactLabel)),
+            findsOneWidget);
+        await tester.tap(find.byKey(const Key('askUnavailableContact')));
+        await tester.pumpAndSettle();
+        expect(router.routerDelegate.currentConfiguration.uri.path, '/contact');
+        expect(find.text('CONTACT_DEST'), findsOneWidget);
+      }
+    });
+
+    testWidgets('AssistantPage also shows Call, WhatsApp channel fallback, and Contact us when unavailable',
+        (tester) async {
+      await pumpUnavailable(
+        tester,
+        child: const AssistantPage(),
+        settings: _church.copyWithSettings(whatsappChannel: 'https://whatsapp.com/channel/ch'),
+        size: const Size(390, 844),
+        locale: 'ar',
+      );
+      expect(find.byKey(const Key('askUnavailableCall')), findsOneWidget);
+      expect(find.byKey(const Key('askUnavailableWhatsapp')), findsOneWidget);
+      expect(find.text('قناة واتساب'), findsOneWidget);
+      expect(find.byKey(const Key('askUnavailableContact')), findsOneWidget);
+    });
+
+    testWidgets('Unavailable actions respect Sections.contactInfo, socials, and contactForm toggles', (tester) async {
+      await pumpUnavailable(
+        tester,
+        child: AssistantGate(builder: (_) => const Text('NEVER')),
+        features: _features({'contactInfo': false, 'socials': false, 'contactForm': false}),
+      );
+      expect(find.byKey(const Key('askUnavailableCall')), findsNothing);
+      expect(find.byKey(const Key('askUnavailableWhatsapp')), findsNothing);
+      expect(find.byKey(const Key('askUnavailableContact')), findsNothing);
+    });
+  });
+}
+
+class _UnavailableRepo extends SeedRepository {
+  _UnavailableRepo(super.seed, {required this.church, required this.featuresOverride});
+  final ChurchSettings church;
+  final FeatureSettings featuresOverride;
+  @override
+  Stream<ChurchSettings> settings() => Stream.value(church);
+  @override
+  Stream<FeatureSettings> features() => Stream.value(featuresOverride);
+}
+
+extension on ChurchSettings {
+  ChurchSettings copyWithSettings({String? whatsapp, String? whatsappChannel}) => ChurchSettings(
+        nameAr: nameAr,
+        nameEn: nameEn,
+        addressAr: addressAr,
+        addressEn: addressEn,
+        phones: phones,
+        whatsapp: whatsapp ?? this.whatsapp,
+        whatsappChannel: whatsappChannel ?? this.whatsappChannel,
+      );
 }
 
 class _FlakySettingsRepo extends SeedRepository {

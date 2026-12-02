@@ -21,6 +21,7 @@ import '../../domain/schedule.dart' show isSeasonActiveAt;
 import '../../domain/time_format.dart';
 import '../../domain/today.dart' show SynaxariumData;
 import '../../state/providers.dart';
+import '../widgets/assistant_gate.dart';
 import '../widgets/common.dart';
 import '../widgets/safe_markdown.dart';
 
@@ -386,13 +387,7 @@ class _AssistantPageState extends ConsumerState<AssistantPage> {
     if (!settings.hasValue && settings.isLoading) {
       return const Center(child: CircularProgressIndicator());
     }
-    if (!visible) {
-      return PageBody(
-        header: CustomizablePageHeader(
-            pageKey: CustomizablePages.ask, title: context.tr('askTitle'), icon: Icons.auto_awesome_rounded),
-        children: [const PageIntro(pageKey: CustomizablePages.ask), EmptyState(message: context.tr('askUnavailable'), icon: Icons.smart_toy_outlined)],
-      );
-    }
+    if (!visible) return const AssistantUnavailablePage();
     final cfg = ref.watch(assistantSettingsProvider).value ?? AssistantSettings.defaults;
     // No chips unless the admin turned "Show suggested questions" on; no
     // built-in fallbacks.
