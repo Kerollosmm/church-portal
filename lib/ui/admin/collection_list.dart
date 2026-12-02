@@ -2775,6 +2775,9 @@ String? itemPublicPathFor(CollectionDef def, String id, Map<String, dynamic> dat
   }
   final kind = detailKindForCollection(def.name);
   if (kind == null || data['detailsEnabled'] == false || data['visible'] == false) return null;
+  if (def.name == 'facilities' && !facilityHasDetailContent(Facility.fromMap(id, data))) {
+    return null;
+  }
   final path = detailPathFor(kind, id);
   return english ? '$path?lang=en' : path;
 }

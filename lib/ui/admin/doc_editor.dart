@@ -13,6 +13,7 @@ import '../../data/media_repository.dart';
 import '../../domain/cairo_time.dart';
 import '../../domain/custom_content.dart'
     show BlockTypes, CustomPage, ListStyles, PageBlock, PagePlacements, listBlockMaxItems;
+import '../../domain/item_detail.dart' show facilityHasDetailContent;
 import '../../domain/media.dart';
 import '../../domain/models.dart';
 import '../../domain/revisions.dart';
@@ -245,6 +246,7 @@ class DocEditorState extends State<DocEditor> {
 
   /// [FieldDef.collapsibleRows]: index of the currently expanded row for each field key.
   final Map<String, int?> _expandedRow = {};
+  final ValueNotifier<int> _facilityDraftTick = ValueNotifier<int>(0);
 
   bool _slugEdited = false;
   bool _syncingSlug = false;
@@ -656,6 +658,9 @@ class DocEditorState extends State<DocEditor> {
   void _markDirty() {
     if (!_initializing) _clearPendingErrorFocus();
     if (_initializing || !mounted) return;
+    if (widget.def?.name == 'facilities') {
+      _facilityDraftTick.value++;
+    }
     final nextDirty = _computeDirty;
     if (nextDirty != _dirty || _showErrorSummary || _saveError != null || widget.def?.name == 'seasons') {
       setState(() {
@@ -699,6 +704,7 @@ class DocEditorState extends State<DocEditor> {
       c.dispose();
     }
     _advancedCtl.dispose();
+    _facilityDraftTick.dispose();
     super.dispose();
   }
 
@@ -1150,6 +1156,50 @@ class DocEditorState extends State<DocEditor> {
       context,
       key: const Key('season-overlap-warning'),
       message: context.tr('seasonOverlapWarning', {'names': names}),
+    );
+  }
+
+  static const _facilityContentTextKeys = [
+    'descAr',
+    'descEn',
+    'hoursAr',
+    'hoursEn',
+    'phone',
+    'detailsAr',
+    'detailsEn',
+    'whatsapp',
+    'whatsappUrl',
+    'facebookUrl',
+    'youtubeUrl',
+    'instagramUrl',
+    'externalUrl',
+    'contactNoteAr',
+    'contactNoteEn',
+  ];
+
+  bool _draftFacilityHasDetailContent() {
+    final collected = collect();
+    if (facilityHasDetailContent(Facility.fromMap(widget.docId ?? 'preview', collected))) {
+      return true;
+    }
+    if (_pending.containsKey('image')) return true;
+    return _gallery['gallery']?.isNotEmpty ?? false;
+  }
+
+  Widget _facilityEmptyDetailHintBanner(BuildContext context) {
+    return ListenableBuilder(
+      listenable: Listenable.merge([
+        for (final k in _facilityContentTextKeys) ?_text[k],
+        _facilityDraftTick,
+      ]),
+      builder: (context, _) {
+        if (_draftFacilityHasDetailContent()) return const SizedBox.shrink();
+        return _warningCard(
+          context,
+          key: const Key('facility-empty-detail-hint'),
+          message: context.tr('facilityEmptyDetailHint'),
+        );
+      },
     );
   }
 
@@ -3595,6 +3645,8 @@ class DocEditorState extends State<DocEditor> {
                       for (final f in widget.fields)
                         if (f.group == FieldGroup.basic && !f.advanced && _isShown(f, _values))
                           Padding(padding: const EdgeInsets.only(bottom: 12), child: _field(f)),
+                      if (widget.def?.name == 'facilities' && _hasInitialValues)
+                        _facilityEmptyDetailHintBanner(context),
                       if (advancedFields.isNotEmpty) _advancedCard(advancedFields),
                       for (final g in FieldGroup.values)
                         if (g != FieldGroup.basic && widget.fields.any((f) => f.group == g && _isShown(f, _values)))

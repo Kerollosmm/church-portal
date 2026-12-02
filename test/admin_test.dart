@@ -908,7 +908,8 @@ void main() {
       expect(path('m1', 'meetings', on), '/church-education/m1');
       expect(path('a1', 'activities', on), '/church-activities/a1');
       expect(path('m1', 'meetings', on, english: true), '/church-education/m1?lang=en');
-      expect(path('f1', 'facilities', on), '/public-services/f1');
+      expect(path('f1', 'facilities', {...on, 'descAr': 'وصف'}), '/public-services/f1');
+      expect(path('f-empty', 'facilities', on), isNull);
       expect(path('p1', 'priests', on), '/about/priests/p1');
       expect(path('p2', 'priests', {...on, 'status': 'departed'}), '/about/priests/p2');
       expect(path('s1', 'saints', on), '/about/saints/s1');

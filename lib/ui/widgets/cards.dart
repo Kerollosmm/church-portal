@@ -862,10 +862,11 @@ const youtubeRed = Color(0xFFD32F2F); // palette-exempt: YouTube brand
 const instagramPink = Color(0xFFC13584); // palette-exempt: Instagram brand
 
 /// Detail page of an item card, or null when an admin switched it off
-/// (explicit `detailsEnabled: false`; missing = on since PR #14). The card
-/// then has no Details link and no card tap.
-String? cardDetailPath(DetailKind kind, String id, ItemDetails details) =>
-    details.detailsEnabled ? detailPathFor(kind, id) : null;
+/// (explicit `detailsEnabled: false`; missing = on since PR #14) or the item
+/// lacks detail content ([hasContent] false, PR 7.4). The card then has no
+/// Details link and no card tap.
+String? cardDetailPath(DetailKind kind, String id, ItemDetails details, {bool hasContent = true}) =>
+    (hasContent && details.detailsEnabled) ? detailPathFor(kind, id) : null;
 
 /// Makes a card surface open [path] on tap (null = [child] unchanged).
 /// Pointer-only: inner buttons still win their own taps, and screen readers

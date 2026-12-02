@@ -111,8 +111,8 @@ This document provides a comprehensive, feature-by-feature manual for all 31 cap
 
 ### 13. Public Parish Services
 - **Visitor Experience:** Public community resources: St. Mary Nursery, community employment services, St. Joseph Condolence & Event Halls, and the parish lending library.
-- **Admin Control (`/admin` → Public Services):** Configure facility operational hours, booking contacts, requirements, and hall capacities.
-- **Technical Implementation:** Backed by `facilities` collection.
+- **Admin Control (`/admin` → Public Services):** Configure facility operational hours, booking contacts, requirements, and hall capacities. When a service has no real content after placeholder stripping (e.g. `nursery`, `employment`, `library`), `DocEditor` shows an inline hint warning that the detail page stays hidden until description, hours, phone, or details are added (`ADR-104`).
+- **Technical Implementation:** Backed by `facilities` collection (`Facility.fromMap` also strips pending placeholders on `hoursAr`/`hoursEn`); `facilityHasDetailContent` gates cards, `ItemDetailPage` (`ContentUnavailable` / `noindex`), related links, `searchSite` detail routing, `sitemapPaths`, and admin `itemPublicPathFor`.
 
 ### 14. Urgent Alerts & Announcement Banner
 - **Visitor Experience:** High-priority banners for emergency announcements, schedule revisions, or urgent notices. Visitors can expand multi-alert feeds and click through to dedicated custom pages.
