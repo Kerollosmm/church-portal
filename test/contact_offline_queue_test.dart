@@ -22,12 +22,16 @@ class _QueuedContactRepo extends SeedRepository {
   bool verifyResult = false;
   int submitCount = 0;
   int verifyCalls = 0;
+  final List<Object> scriptedFailures = [];
 
   _QueuedContactRepo(super.seed);
 
   @override
   Future<ContactSubmitResult> submitContact(Map<String, dynamic> payload, {required String lang}) async {
     submitCount++;
+    if (scriptedFailures.isNotEmpty) {
+      throw scriptedFailures.removeAt(0);
+    }
     if (!queueNext) return ContactSubmitResult.sent;
     final completer = nextCommit ?? Completer<void>();
     nextCommit = completer;
@@ -202,14 +206,19 @@ SeedData _loadSeed() {
 
 Future<void> _fillValidContactForm(WidgetTester tester, {required String message}) async {
   final fields = find.descendant(of: find.byType(ContactForm), matching: find.byType(TextField));
-  await tester.enterText(fields.at(0), 'مينا عاطف');
-  await tester.enterText(fields.at(1), '01012345678');
-  await tester.enterText(fields.at(2), 'mina@example.com');
-  await tester.enterText(fields.at(3), message);
+  for (final (idx, val) in [(0, 'مينا عاطف'), (1, '01012345678'), (2, 'mina@example.com'), (3, message)]) {
+    await tester.ensureVisible(fields.at(idx));
+    await tester.enterText(fields.at(idx), val);
+  }
   await tester.pumpAndSettle();
 
   final consent = find.descendant(of: find.byType(ContactForm), matching: find.byType(CheckboxListTile));
-  await tester.tap(consent);
+  await tester.ensureVisible(consent);
+  await tester.pumpAndSettle();
+  await tester.tap(find.descendant(of: consent, matching: find.byType(Checkbox)));
+  await tester.pumpAndSettle();
+  expect(tester.widget<CheckboxListTile>(consent).value, isTrue);
+  await tester.ensureVisible(find.byKey(const Key('contactSendButton')));
   await tester.pumpAndSettle();
 }
 
@@ -751,4 +760,363 @@ void main() {
       expect(sp.getString(contactPendingMarkerKey), isNull);
     });
   });
+
+  group('#111 Contact form online permission-denied 11s once-retry', () {
+    test('FirestoreRepository.submitContact mints a fresh doc ID and lastMsgId on each retry attempt', () async {
+      final seed = _loadSeed();
+      final docIds = ['freshIdFirst001', 'freshIdRetry002'];
+      var docIndex = 0;
+      final recordedLastMsgIds = <String>[];
+
+      final rateDoc = _FakeDocRef('contact_rate', 'meta/contact_rate');
+      final firstCommit = Completer<void>()
+        ..completeError(FirebaseException(plugin: 'cloud_firestore', code: 'permission-denied', message: 'denied'));
+      final secondCommit = Completer<void>()..complete();
+      final batches = [
+        _FakeWriteBatch(firstCommit),
+        _FakeWriteBatch(secondCommit),
+      ];
+      var batchIndex = 0;
+
+      final db = _SeqContactFirestore(
+        nextMsgDoc: () {
+          final id = docIds[docIndex++];
+          return _FakeDocRef(id, 'contact_messages/$id');
+        },
+        rateDoc: rateDoc,
+        nextBatch: () => batches[batchIndex++],
+      );
+      final repo = FirestoreRepository(db, seed, isOffline: () => false);
+
+      await expectLater(
+        () => repo.submitContact({'name': 'Mina', 'phone': '01012345678', 'email': '', 'message': 'Hello church'},
+            lang: 'ar'),
+        throwsA(isA<FirebaseException>().having((e) => e.code, 'code', 'permission-denied')),
+      );
+      recordedLastMsgIds.add(batches[0].writes.last.data['lastMsgId'] as String);
+
+      final second = await repo.submitContact(
+        {'name': 'Mina', 'phone': '01012345678', 'email': '', 'message': 'Hello church'},
+        lang: 'ar',
+      );
+      recordedLastMsgIds.add(batches[1].writes.last.data['lastMsgId'] as String);
+
+      expect(second.isSent, isTrue);
+      expect(recordedLastMsgIds, ['freshIdFirst001', 'freshIdRetry002']);
+      expect(batches[0].writes.first.path, 'contact_messages/freshIdFirst001');
+      expect(batches[1].writes.first.path, 'contact_messages/freshIdRetry002');
+    });
+
+    testWidgets('waits 11s keeping Sending… & draft, then retries once and clears form on success', (tester) async {
+      final seed = _loadSeed();
+      final repo = _QueuedContactRepo(seed)
+        ..queueNext = false
+        ..scriptedFailures.add(
+          FirebaseException(plugin: 'cloud_firestore', code: 'permission-denied', message: 'Missing permissions'),
+        );
+      final env = _FakeConnectivityEnv(online: true);
+      addTearDown(env.dispose);
+
+      await tester.binding.setSurfaceSize(const Size(390, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            firebaseStatusProvider.overrideWithValue(const FirebaseStatus(available: true)),
+            repositoryProvider.overrideWithValue(repo),
+            featuresStreamProvider.overrideWith((_) => Stream.value(seed.features)),
+            settingsProvider.overrideWith((_) => Stream.value(seed.settings)),
+            dailyVersesProvider.overrideWith((_) async => const []),
+            connectivityEnvProvider.overrideWithValue(env),
+            connectivityProvider.overrideWith((_) => Stream.value(true)),
+          ],
+          child: MaterialApp(
+            locale: const Locale('ar'),
+            theme: buildTheme(const Locale('ar')),
+            supportedLocales: const [Locale('ar'), Locale('en')],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            home: const Scaffold(body: SingleChildScrollView(child: ContactForm())),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      const msgText = 'رسالة أثناء زحمة إرسال متزامنة';
+      await _fillValidContactForm(tester, message: msgText);
+      await tester.tap(find.byKey(const Key('contactSendButton')));
+      await tester.pump();
+
+      // Attempt 1 failed with permission-denied -> waiting 11 s with draft preserved and «جارٍ الإرسال…».
+      expect(repo.submitCount, 1);
+      expect(find.text('جارٍ الإرسال…'), findsOneWidget);
+      expect(find.text(msgText), findsOneWidget);
+      expect(find.byKey(const Key('contactStatusBanner')), findsNothing);
+      expect(tester.widget<FilledButton>(find.byKey(const Key('contactSendButton'))).onPressed, isNull);
+
+      // At 10 s it must still be waiting (no second attempt yet).
+      await tester.pump(const Duration(seconds: 10));
+      expect(repo.submitCount, 1);
+      expect(find.text('جارٍ الإرسال…'), findsOneWidget);
+      expect(find.text(msgText), findsOneWidget);
+
+      // At 11 s the single retry fires and succeeds.
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+      expect(repo.submitCount, 2);
+      expect(find.text('تم إرسال رسالتك. شكرًا لك، سنتواصل معك قريبًا.'), findsOneWidget);
+      expect(find.text(msgText), findsNothing);
+    });
+
+    testWidgets('when the single retry also throws permission-denied, shows clear non-busy error and keeps draft (AR & EN, 320px)',
+        (tester) async {
+      for (final (locale, width) in [(const Locale('ar'), 320.0), (const Locale('en'), 1400.0)]) {
+        resetContactRateLimiterForTest();
+        final seed = _loadSeed();
+        final repo = _QueuedContactRepo(seed)
+          ..queueNext = false
+          ..scriptedFailures.addAll([
+            FirebaseException(plugin: 'cloud_firestore', code: 'permission-denied', message: 'Missing permissions'),
+            FirebaseException(plugin: 'cloud_firestore', code: 'permission-denied', message: 'Missing permissions'),
+          ]);
+        final env = _FakeConnectivityEnv(online: true);
+        addTearDown(env.dispose);
+
+        await tester.binding.setSurfaceSize(Size(width, 1000));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+
+        await tester.pumpWidget(
+          ProviderScope(
+            key: ValueKey('${locale.languageCode}-$width'),
+            overrides: [
+              firebaseStatusProvider.overrideWithValue(const FirebaseStatus(available: true)),
+              repositoryProvider.overrideWithValue(repo),
+              featuresStreamProvider.overrideWith((_) => Stream.value(seed.features)),
+              settingsProvider.overrideWith((_) => Stream.value(seed.settings)),
+              dailyVersesProvider.overrideWith((_) async => const []),
+              connectivityEnvProvider.overrideWithValue(env),
+              connectivityProvider.overrideWith((_) => Stream.value(true)),
+            ],
+            child: MaterialApp(
+              locale: locale,
+              theme: buildTheme(locale),
+              supportedLocales: const [Locale('ar'), Locale('en')],
+              localizationsDelegates: GlobalMaterialLocalizations.delegates,
+              home: const Scaffold(body: SingleChildScrollView(child: ContactForm())),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        const msgText = 'رسالة قد تفشل في التحقق أو بعد المحاولة الثانية';
+        await _fillValidContactForm(tester, message: msgText);
+        await tester.tap(find.byKey(const Key('contactSendButton')));
+        await tester.pump();
+        expect(repo.submitCount, 1);
+
+        await tester.pump(const Duration(seconds: 11));
+        await tester.pumpAndSettle();
+
+        // Strictly 1 retry (2 total calls), clear error banner, NO "busy" wording, draft intact, button re-enabled.
+        expect(repo.submitCount, 2);
+        expect(tester.takeException(), isNull);
+        final bannerFinder = find.byKey(const Key('contactStatusBanner'));
+        expect(bannerFinder, findsOneWidget);
+        final bannerText = tester.widget<Text>(find.descendant(of: bannerFinder, matching: find.byType(Text))).data!;
+        expect(bannerText.toLowerCase(), isNot(contains('busy')));
+        expect(bannerText, isNot(contains('مشغول')));
+        expect(find.text('مينا عاطف'), findsOneWidget);
+        expect(find.text('01012345678'), findsOneWidget);
+        expect(find.text('mina@example.com'), findsOneWidget);
+        expect(find.text(msgText), findsOneWidget);
+        expect(tester.widget<FilledButton>(find.byKey(const Key('contactSendButton'))).onPressed, isNotNull);
+      }
+    });
+
+    testWidgets('non-permission-denied error fails immediately without 11s retry', (tester) async {
+      final seed = _loadSeed();
+      final repo = _QueuedContactRepo(seed)
+        ..queueNext = false
+        ..scriptedFailures.add(StateError('unexpected network failure'));
+      final env = _FakeConnectivityEnv(online: true);
+      addTearDown(env.dispose);
+
+      await tester.binding.setSurfaceSize(const Size(400, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            firebaseStatusProvider.overrideWithValue(const FirebaseStatus(available: true)),
+            repositoryProvider.overrideWithValue(repo),
+            featuresStreamProvider.overrideWith((_) => Stream.value(seed.features)),
+            settingsProvider.overrideWith((_) => Stream.value(seed.settings)),
+            dailyVersesProvider.overrideWith((_) async => const []),
+            connectivityEnvProvider.overrideWithValue(env),
+            connectivityProvider.overrideWith((_) => Stream.value(true)),
+          ],
+          child: MaterialApp(
+            locale: const Locale('ar'),
+            theme: buildTheme(const Locale('ar')),
+            supportedLocales: const [Locale('ar'), Locale('en')],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            home: const Scaffold(body: SingleChildScrollView(child: ContactForm())),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      const msgText = 'رسالة تفشل بخطأ غير متعلق بالصلاحيات';
+      await _fillValidContactForm(tester, message: msgText);
+      await tester.tap(find.byKey(const Key('contactSendButton')));
+      await tester.pumpAndSettle();
+
+      expect(repo.submitCount, 1);
+      expect(find.byKey(const Key('contactStatusBanner')), findsOneWidget);
+      expect(find.text(msgText), findsOneWidget);
+    });
+
+    testWidgets('disposing ContactForm mid-11s retry wait cancels timer and skips second submit', (tester) async {
+      final seed = _loadSeed();
+      final repo = _QueuedContactRepo(seed)
+        ..queueNext = false
+        ..scriptedFailures.add(
+          FirebaseException(plugin: 'cloud_firestore', code: 'permission-denied', message: 'Missing permissions'),
+        );
+      final env = _FakeConnectivityEnv(online: true);
+      addTearDown(env.dispose);
+
+      await tester.binding.setSurfaceSize(const Size(400, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            firebaseStatusProvider.overrideWithValue(const FirebaseStatus(available: true)),
+            repositoryProvider.overrideWithValue(repo),
+            featuresStreamProvider.overrideWith((_) => Stream.value(seed.features)),
+            settingsProvider.overrideWith((_) => Stream.value(seed.settings)),
+            dailyVersesProvider.overrideWith((_) async => const []),
+            connectivityEnvProvider.overrideWithValue(env),
+            connectivityProvider.overrideWith((_) => Stream.value(true)),
+          ],
+          child: MaterialApp(
+            locale: const Locale('ar'),
+            theme: buildTheme(const Locale('ar')),
+            supportedLocales: const [Locale('ar'), Locale('en')],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            home: const Scaffold(body: SingleChildScrollView(child: ContactForm())),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await _fillValidContactForm(tester, message: 'رسالة قبل الخروج من الصفحة');
+      await tester.tap(find.byKey(const Key('contactSendButton')));
+      await tester.pump();
+      expect(repo.submitCount, 1);
+
+      // Navigate away / unmount ContactForm before 11 s completes.
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(seconds: 12));
+      expect(repo.submitCount, 1);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('editing form mid-11s retry wait preserves new edits when retry succeeds', (tester) async {
+      final seed = _loadSeed();
+      final repo = _QueuedContactRepo(seed)
+        ..queueNext = false
+        ..scriptedFailures.add(
+          FirebaseException(plugin: 'cloud_firestore', code: 'permission-denied', message: 'Missing permissions'),
+        );
+      final env = _FakeConnectivityEnv(online: true);
+      addTearDown(env.dispose);
+
+      await tester.binding.setSurfaceSize(const Size(400, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            firebaseStatusProvider.overrideWithValue(const FirebaseStatus(available: true)),
+            repositoryProvider.overrideWithValue(repo),
+            featuresStreamProvider.overrideWith((_) => Stream.value(seed.features)),
+            settingsProvider.overrideWith((_) => Stream.value(seed.settings)),
+            dailyVersesProvider.overrideWith((_) async => const []),
+            connectivityEnvProvider.overrideWithValue(env),
+            connectivityProvider.overrideWith((_) => Stream.value(true)),
+          ],
+          child: MaterialApp(
+            locale: const Locale('ar'),
+            theme: buildTheme(const Locale('ar')),
+            supportedLocales: const [Locale('ar'), Locale('en')],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            home: const Scaffold(body: SingleChildScrollView(child: ContactForm())),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await _fillValidContactForm(tester, message: 'الرسالة الأولى قبل التعديل');
+      await tester.tap(find.byKey(const Key('contactSendButton')));
+      await tester.pump();
+      expect(repo.submitCount, 1);
+
+      // User edits the message during the 11 s retry wait.
+      final fields = find.descendant(of: find.byType(ContactForm), matching: find.byType(TextField));
+      const newDraft = 'مسودة رسالة ثانية أثناء الانتظار';
+      await tester.enterText(fields.at(3), newDraft);
+      await tester.pump();
+
+      await tester.pump(const Duration(seconds: 11));
+      await tester.pumpAndSettle();
+
+      expect(repo.submitCount, 2);
+      expect(find.text('تم إرسال رسالتك. شكرًا لك، سنتواصل معك قريبًا.'), findsOneWidget);
+      expect(find.text(newDraft), findsOneWidget);
+    });
+  });
+}
+
+// ignore: subtype_of_sealed_class
+class _SeqCollectionRef implements CollectionReference<Map<String, dynamic>> {
+  final _FakeDocRef Function() nextDoc;
+  _SeqCollectionRef(this.nextDoc);
+
+  @override
+  DocumentReference<Map<String, dynamic>> doc([String? path]) => nextDoc();
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _SeqContactFirestore implements FirebaseFirestore {
+  final _FakeDocRef Function() nextMsgDoc;
+  final _FakeDocRef rateDoc;
+  final _FakeWriteBatch Function() nextBatch;
+
+  _SeqContactFirestore({
+    required this.nextMsgDoc,
+    required this.rateDoc,
+    required this.nextBatch,
+  });
+
+  @override
+  WriteBatch batch() => nextBatch();
+
+  @override
+  CollectionReference<Map<String, dynamic>> collection(String collectionPath) {
+    assert(collectionPath == 'contact_messages');
+    return _SeqCollectionRef(nextMsgDoc);
+  }
+
+  @override
+  DocumentReference<Map<String, dynamic>> doc(String documentPath) {
+    assert(documentPath == 'meta/contact_rate');
+    return rateDoc;
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

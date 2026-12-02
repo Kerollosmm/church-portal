@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:cloud_firestore/cloud_firestore.dart' show FirebaseException;
 import 'package:flutter/services.dart' show TextInput;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -165,6 +166,13 @@ class _InfoColumn extends StatelessWidget {
   }
 }
 
+/// Whether [error] indicates a Firestore permission denial (rules rejection or
+/// `meta/contact_rate` cooldown).
+bool _isPermissionDeniedError(Object error) {
+  if (error is FirebaseException && error.code == 'permission-denied') return true;
+  return '$error'.contains('permission-denied');
+}
+
 /// Public contact form (no login). Validated client-side with the same
 /// limits enforced by firestore.rules, plus a client-side rate limit.
 class ContactForm extends ConsumerStatefulWidget {
@@ -196,6 +204,10 @@ class _ContactFormState extends ConsumerState<ContactForm> {
   int _formRevision = 0;
   int? _queuedRevision;
   bool _suppressRevisionBump = false;
+  Timer? _retryTimer;
+  Completer<void>? _retryDelayCompleter;
+
+  static const _throttleRetryDelay = Duration(seconds: 11);
 
   void _bumpRevision() {
     if (!_suppressRevisionBump) {
@@ -273,6 +285,12 @@ class _ContactFormState extends ConsumerState<ContactForm> {
 
   @override
   void dispose() {
+    _retryTimer?.cancel();
+    _retryTimer = null;
+    if (_retryDelayCompleter != null && !_retryDelayCompleter!.isCompleted) {
+      _retryDelayCompleter!.complete();
+    }
+    _retryDelayCompleter = null;
     for (final c in [_name, _phone, _email, _message, _date]) {
       c.removeListener(_bumpRevision);
     }
@@ -280,6 +298,21 @@ class _ContactFormState extends ConsumerState<ContactForm> {
       c.dispose();
     }
     super.dispose();
+  }
+
+  Future<bool> _waitForThrottleRetry() async {
+    if (!mounted) return false;
+    final completer = Completer<void>();
+    _retryDelayCompleter = completer;
+    _retryTimer = Timer(_throttleRetryDelay, () {
+      _retryTimer = null;
+      if (!completer.isCompleted) completer.complete();
+    });
+    await completer.future;
+    if (identical(_retryDelayCompleter, completer)) {
+      _retryDelayCompleter = null;
+    }
+    return mounted;
   }
 
   String? _err(ContactField f) {
@@ -353,38 +386,63 @@ class _ContactFormState extends ConsumerState<ContactForm> {
     final draft = _collectDraft();
     final submittedRevision = _formRevision;
     setState(() => _sending = true);
-    try {
-      final result = await ref.read(contactQueueProvider.notifier).submit(
-            payload: v.payload!,
-            lang: lang,
-            draft: draft,
-            onSynced: () => _rateLimiter.recordSubmission(DateTime.now()),
-            onRejected: () => _rateLimiter.recordSubmission(DateTime.now()),
-          );
-      if (result.isQueuedOffline) {
-        _queuedDraftBaseline = draft;
-        _queuedRevision = submittedRevision;
-        _done(msgs.queuedOffline, _ContactStatusTone.queued);
-      } else {
-        _done(msgs.sent, _ContactStatusTone.success, clearForm: _formRevision == submittedRevision);
+
+    Future<ContactSubmitResult> sendOnce() => ref.read(contactQueueProvider.notifier).submit(
+          payload: v.payload!,
+          lang: lang,
+          draft: draft,
+          onSynced: () => _rateLimiter.recordSubmission(DateTime.now()),
+          onRejected: () => _rateLimiter.recordSubmission(DateTime.now()),
+        );
+
+    var retriedPermissionDenied = false;
+    while (true) {
+      try {
+        final result = await sendOnce();
+        if (result.isQueuedOffline) {
+          _queuedDraftBaseline = draft;
+          _queuedRevision = submittedRevision;
+          _done(msgs.queuedOffline, _ContactStatusTone.queued);
+        } else {
+          _done(msgs.sent, _ContactStatusTone.success, clearForm: _formRevision == submittedRevision);
+        }
+        return;
+      } on TimeoutException {
+        // Not confirmed in time. Firestore may still deliver the queued batch
+        // (a resend would duplicate it) or the server throttle may reject it,
+        // so never promise delivery and never invite a resend: keep the
+        // visitor's text in the form so it is not lost, point them to the
+        // church office, and throttle an immediate resend.
+        _rateLimiter.recordSubmission(DateTime.now());
+        _done(msgs.timeoutRetry, _ContactStatusTone.error);
+        return;
+      } on ContactUnavailableException {
+        _done(msgs.unavailable, _ContactStatusTone.error);
+        return;
+      } catch (e, st) {
+        final permDenied = _isPermissionDeniedError(e);
+        if (permDenied && !retriedPermissionDenied) {
+          retriedPermissionDenied = true;
+          // Wait out a possible global 10 s meta/contact_rate collision while
+          // keeping "Sending…" and the draft intact, then retry once (which
+          // mints a fresh document ID inside submitContact). If the retry
+          // still fails, report a clear error without calling it "busy" since
+          // validation rejections also throw permission-denied.
+          final stillMounted = await _waitForThrottleRetry();
+          if (!stillMounted) return;
+          continue;
+        }
+        // The error only (never the form's text, ADR-034). A permission-denied
+        // write can stem from a consecutive rate collision or rules validation.
+        ErrorReporting.capture(
+          ContactSubmitFailure(e.runtimeType.toString(), scrubText('$e')),
+          st,
+          section: 'contact',
+          source: permDenied ? 'permission-denied' : null,
+        );
+        _done(msgs.failed, _ContactStatusTone.error);
+        return;
       }
-    } on TimeoutException {
-      // Not confirmed in time. Firestore may still deliver the queued batch
-      // (a resend would duplicate it) or the server throttle may reject it,
-      // so never promise delivery and never invite a resend: keep the
-      // visitor's text in the form so it is not lost, point them to the
-      // church office, and throttle an immediate resend.
-      _rateLimiter.recordSubmission(now);
-      _done(msgs.timeoutRetry, _ContactStatusTone.error);
-    } on ContactUnavailableException {
-      _done(msgs.unavailable, _ContactStatusTone.error);
-    } catch (e, st) {
-      // The error only (never the form's text, ADR-034). A permission-denied
-      // write is usually the server-side throttle, but also any rules
-      // rejection (schema drift): reported, tagged so it can be filtered.
-      ErrorReporting.capture(ContactSubmitFailure(e.runtimeType.toString(), scrubText('$e')), st,
-          section: 'contact', source: '$e'.contains('permission-denied') ? 'permission-denied' : null);
-      _done(msgs.failed, _ContactStatusTone.error);
     }
   }
 

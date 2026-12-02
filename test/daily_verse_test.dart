@@ -181,7 +181,7 @@ void main() {
       expect(find.byKey(const Key('heroVerse')), findsOneWidget);
       expect(find.descendant(of: find.byKey(const Key('homeHero')), matching: find.byKey(const Key('heroVerse'))),
           findsOneWidget);
-      expect(find.text('« ${_verses[1].textAr} »'), findsOneWidget);
+      expect(find.text('«${_verses[1].textAr}»'), findsOneWidget);
       expect(find.text(_verses[1].refAr), findsOneWidget); // Arabic UI: the Arabic reference
       // Shown once: the separate card under the hero is gone.
       expect(find.byKey(const Key('dailyVerseCard')), findsNothing);
@@ -192,7 +192,7 @@ void main() {
       await _pumpHome(tester,
           now: DateTime.utc(2026, 5, 5, 9),
           dailyVerse: {'mode': 'fixed', 'textAr': 'نص الآية الثابتة', 'refAr': 'مزمور ٢٣: ١'});
-      expect(find.text('« نص الآية الثابتة »'), findsOneWidget);
+      expect(find.text('«نص الآية الثابتة»'), findsOneWidget);
       expect(find.text('مزمور ٢٣: ١'), findsOneWidget);
     });
 
