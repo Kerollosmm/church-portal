@@ -516,6 +516,7 @@ const Map<String, List<String>> adminStrings = {
   'invalidDate': ['تاريخ غير صحيح', 'Invalid date'],
   'outOfRange': ['القيمة خارج النطاق المسموح', 'Value out of range'],
   'endBeforeStart': ['وقت الانتهاء يجب أن يكون بعد البداية', 'The end must be after the start'],
+  'endSameAsStart': ['وقت الانتهاء لازم يختلف عن البداية', 'The end time must differ from the start time'],
   'announceAfterStart': [
     'تاريخ الإعلان المبكر يجب أن يكون قبل بداية الموسم',
     'Announce date must be before the season starts',

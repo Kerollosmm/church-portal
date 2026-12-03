@@ -220,6 +220,20 @@ String? invalidImageUrl(Object? image) {
   return isValidImageUrl(url) ? null : url.trim();
 }
 
+String? _validateTimeOrder(CollectionDef? def, Map<String, dynamic> data) {
+  final start = data['start'], end = data['end'];
+  if (start is! String || end is! String || start.isEmpty || end.isEmpty) return null;
+  final st = parseFieldTime(start);
+  final et = parseFieldTime(end);
+  final diff = (st != null && et != null) ? (et.$1 * 60 + et.$2) - (st.$1 * 60 + st.$2) : end.compareTo(start);
+  if (def?.name == 'liturgies') {
+    // Liturgies may cross midnight (end < start), e.g. midnight praise;
+    // identical start and end times are invalid zero-duration entries.
+    return diff == 0 ? 'endSameAsStart' : null;
+  }
+  return diff <= 0 ? 'endBeforeStart' : null;
+}
+
 String? validateDocument(
   CollectionDef? def,
   Map<String, dynamic> data, {
@@ -229,16 +243,8 @@ String? validateDocument(
   if (def != null && def.requireAnyOf.isNotEmpty && def.requireAnyOf.every((k) => data[k] == null || data[k] == '')) {
     return 'needWeekdayOrDate';
   }
-  final start = data['start'], end = data['end'];
-  if (start is String && end is String && start.isNotEmpty && end.isNotEmpty && def?.name != 'liturgies') {
-    // Liturgies may cross midnight (e.g. midnight praise); others may not.
-    final st = parseFieldTime(start);
-    final et = parseFieldTime(end);
-    final invalidOrder = (st != null && et != null)
-        ? (et.$1 * 60 + et.$2) <= (st.$1 * 60 + st.$2)
-        : end.compareTo(start) <= 0;
-    if (invalidOrder) return 'endBeforeStart';
-  }
+  final timeErr = _validateTimeOrder(def, data);
+  if (timeErr != null) return timeErr;
   final s = parseDate(data['startsAt']), e = parseDate(data['endsAt']);
   if (s != null && e != null && !e.isAfter(s)) return 'endBeforeStart';
   final vf = parseDate(data['validFrom']), vu = parseDate(data['validUntil']);

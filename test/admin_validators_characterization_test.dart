@@ -376,16 +376,22 @@ void _registerRowAndBlockTests() {
 }
 
 void _registerValidateDocumentTests() {
-  test('validateDocument liturgies allows midnight crossing and requires weekday or date', () {
+  test('validateDocument liturgies rejects equal start/end, allows midnight crossing, and requires weekday or date', () {
     final def = collectionById('liturgies');
     expect(validateDocument(def, {'start': '08:00', 'end': '10:00'}), 'needWeekdayOrDate');
+    expect(validateDocument(def, {'weekday': 1, 'start': '07:00', 'end': '07:00'}), 'endSameAsStart');
+    expect(validateDocument(def, {'weekday': 1, 'start': '7:00', 'end': '07:00'}), 'endSameAsStart');
+    expect(validateDocument(def, {'weekday': 1, 'start': '٧:٠٠', 'end': '07:00'}), 'endSameAsStart');
+    expect(validateDocument(def, {'weekday': 1, 'start': '12:99', 'end': '12:99'}), 'endSameAsStart');
     expect(validateDocument(def, {'weekday': 1, 'start': '23:00', 'end': '01:00'}), isNull);
+    expect(validateDocument(def, {'weekday': 1, 'start': '07:00', 'end': '08:30'}), isNull);
     expect(validateDocument(def, {'weekday': 1, 'validFrom': '2026-05-10', 'validUntil': '2026-05-09'}), 'endDateBeforeStart');
   });
 
   test('validateDocument rejects endBeforeStart across time and datetime collections', () {
     for (final col in ['meetings', 'activities', 'facilities', 'priests', 'saints', 'milestones', 'categories', 'entries']) {
       expect(validateDocument(collectionById(col), {'start': '18:00', 'end': '17:00'}), 'endBeforeStart');
+      expect(validateDocument(collectionById(col), {'start': '07:00', 'end': '07:00'}), 'endBeforeStart');
     }
     expect(validateDocument(collectionById('meetings'), {'start': '9:00', 'end': '10:00'}), isNull);
     expect(validateDocument(collectionById('meetings'), {'start': '10:00', 'end': '09:99'}), 'endBeforeStart');
@@ -442,7 +448,8 @@ void _registerValidateDocumentTests() {
     final lit = collectionById('liturgies'), meetings = collectionById('meetings'), pages = collectionById('pages');
     final badCover = {'source': MediaSource.url, 'url': 'http://bad.com/a.jpg'};
     final cases = [
-      (lit, {'validFrom': '2026-05-10', 'validUntil': '2026-05-01'}, 'needWeekdayOrDate'),
+      (lit, {'start': '07:00', 'end': '07:00', 'validFrom': '2026-05-10', 'validUntil': '2026-05-01'}, 'needWeekdayOrDate'),
+      (lit, {'weekday': 1, 'start': '07:00', 'end': '07:00', 'validFrom': '2026-05-10', 'validUntil': '2026-05-01'}, 'endSameAsStart'),
       (meetings, {'start': '12:00', 'end': '11:00', 'validFrom': '2026-05-10', 'validUntil': '2026-05-01'}, 'endBeforeStart'),
       (pages, {'reminderLeads': [15], 'reminderDefaultLead': 30, 'image': badCover}, 'reminderDefaultLeadNotOffered'),
       (pages, {'image': badCover}, 'invalidCoverImage'),

@@ -2621,6 +2621,13 @@ supersede them.
      - **Triaged intentional / already fixed (no code change):** `/donations` → `/page/donations` (`lib/router.dart`, intentional alias for church-created page); page duplicate dropping owned `media/` cover images (`admin_validators.dart`, intentional ownership guard with `duplicateDroppedImage` notice); `07-admin-dashboard.md` destination count (already `22`).
 - **Consequences:** Admin date-time picking, elevated-Undo scrolling, and priest reordering are predictable and regression-tested (`test/p7e_muse_and_158_test.dart`), duplicate Save buttons and dead `verse*` fields are gone, and `#158`/`#172` are ready to close after live verification.
 
+## ADR-111 — Phase 8 PR 8.F3: Reject Equal Start/End Times on Liturgies (`fix/p8-f3-liturgies-same-time`)
+
+- **Context:** Live QA after PR #229 (`81deff6`) flagged that saving a `liturgies` document with identical start and end times (`07:00` → `07:00`) succeeded without error and produced a zero-duration listing (`07:00 AM – 07:00 AM`), while `lib/domain/schedule.dart` (`_occurrence`, `_endMinutes`) and `lib/domain/assistant_context.dart` treat `endMinutes <= startMinutes` as a 24-hour overnight wrap. `validateDocument` in `lib/ui/admin/admin_validators.dart` previously skipped all `start`/`end` checks whenever `def?.name == 'liturgies'` so overnight liturgies (`end < start`, e.g., `23:00` → `01:00`) were allowed.
+- **Decision:** Extracted `_validateTimeOrder` in `lib/ui/admin/admin_validators.dart` and added `'endSameAsStart'` (`['وقت الانتهاء لازم يختلف عن البداية', 'The end time must differ from the start time']`) in `lib/ui/admin/admin_strings.dart`. When both `start` and `end` are non-empty on `liturgies`, `_validateTimeOrder` still allows `end < start` (crossing midnight) and `end > start`, and returns `'endSameAsStart'` whenever `end` matches `start` (comparing parsed Cairo minutes via `parseFieldTime` with string-equality fallback if unparseable). All non-liturgy collections preserve `'endBeforeStart'` for `end <= start`, and runtime schedule readers retain `e <= s` defensively for any pre-existing stored records.
+- **Consequences:** Admins can no longer accidentally save a zero-duration `liturgies` entry (`07:00` → `07:00`), overnight liturgies (`23:00` → `01:00`) remain valid, characterization and `DocEditor` regression tests verify both unit behavior and 320/400/1400 px RTL/LTR rendering, and `validateDocument` cyclomatic complexity drops slightly prior to `PR 8.1c`.
+
+
 
 
 
