@@ -1005,10 +1005,6 @@ class ContactQueueNotifier extends Notifier<ContactQueueState> {
   ) async {
     try {
       await pending;
-      await _markerStore.clear();
-      if (_isStale(gen)) return;
-      request.onSynced?.call();
-      state = state.asSent();
     } catch (e, st) {
       await _markerStore.clear();
       ErrorReporting.capture(
@@ -1020,6 +1016,11 @@ class ContactQueueNotifier extends Notifier<ContactQueueState> {
       request.onRejected?.call();
       if (_isStale(gen)) return;
       state = state.asFailed(request.draft, e);
+      return;
     }
+    await _markerStore.clear();
+    if (_isStale(gen)) return;
+    request.onSynced?.call();
+    state = state.asSent();
   }
 }

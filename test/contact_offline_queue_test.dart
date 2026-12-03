@@ -1192,17 +1192,66 @@ void main() {
       );
 
       env.emit(false);
-      await Future<void>.delayed(const Duration(milliseconds: 20));
+      await _flushAsyncSteps();
       expect(unverifiedFlags, [true]);
       expect(env.checkOnlineCalls, 1);
       expect(repo.verifyCalls, 0);
 
       env.emit(true);
-      await Future<void>.delayed(const Duration(milliseconds: 20));
+      await _flushAsyncSteps();
 
       expect(unverifiedFlags, [true, false]);
       expect(env.checkOnlineCalls, 3);
       expect(repo.verifyCalls, 1);
+    });
+
+    test('offline queued submit -> rejection notifies listeners (pending, failed) with 0 verify/checkOnline calls',
+        () async {
+      SharedPreferences.setMockInitialValues({});
+      final seed = _loadSeed();
+      final repo = _QueuedContactRepo(seed);
+      final commit = Completer<void>();
+      repo.nextCommit = commit;
+      final env = _FakeConnectivityEnv(online: false);
+      final container = ProviderContainer(
+        overrides: [
+          repositoryProvider.overrideWithValue(repo),
+          connectivityEnvProvider.overrideWithValue(env),
+          connectivityProvider.overrideWith((_) => Stream.value(false)),
+        ],
+      );
+      addTearDown(() {
+        container.dispose();
+        env.dispose();
+      });
+
+      final phases = <ContactQueuePhase>[];
+      container.listen<ContactQueueState>(
+        contactQueueProvider,
+        (_, next) => phases.add(next.phase),
+      );
+      await _flushAsyncSteps();
+
+      var rejectedCalls = 0;
+      final result = await container.read(contactQueueProvider.notifier).submit(
+            ContactSubmissionRequest(
+              payload: const {'name': 'Mina', 'message': 'Offline reject'},
+              lang: 'ar',
+              draft: const ContactDraft(name: 'Mina', message: 'Offline reject'),
+              onRejected: () => rejectedCalls++,
+            ),
+          );
+      expect(result.isQueuedOffline, isTrue);
+
+      commit.completeError(
+        FirebaseException(plugin: 'cloud_firestore', code: 'permission-denied', message: 'throttled'),
+      );
+      await _flushAsyncSteps();
+
+      expect(phases, [ContactQueuePhase.pending, ContactQueuePhase.failed]);
+      expect(rejectedCalls, 1);
+      expect(env.checkOnlineCalls, 0);
+      expect(repo.verifyCalls, 0);
     });
 
     test('PendingContactMarkerStore caches SharedPreferences loader across has/save/clear (3 -> 1)', () async {
@@ -1236,6 +1285,12 @@ void main() {
       expect(loadCalls, 2);
     });
   });
+}
+
+Future<void> _flushAsyncSteps() async {
+  for (var i = 0; i < 8; i++) {
+    await Future<void>.delayed(Duration.zero);
+  }
 }
 
 // ignore: subtype_of_sealed_class
