@@ -1204,6 +1204,37 @@ void main() {
       expect(env.checkOnlineCalls, 3);
       expect(repo.verifyCalls, 1);
     });
+
+    test('PendingContactMarkerStore caches SharedPreferences loader across has/save/clear (3 -> 1)', () async {
+      SharedPreferences.setMockInitialValues({});
+      var loadCalls = 0;
+      final store = PendingContactMarkerStore(() {
+        loadCalls++;
+        return SharedPreferences.getInstance();
+      });
+
+      expect(await store.has(), isFalse);
+      await store.save('msg-cache-1');
+      expect(await store.has(), isTrue);
+      await store.clear();
+      expect(await store.has(), isFalse);
+      expect(loadCalls, 1);
+    });
+
+    test('PendingContactMarkerStore resets cached future on failure so subsequent calls retry', () async {
+      SharedPreferences.setMockInitialValues({});
+      var loadCalls = 0;
+      final store = PendingContactMarkerStore(() async {
+        loadCalls++;
+        if (loadCalls == 1) throw StateError('transient storage failure');
+        return SharedPreferences.getInstance();
+      });
+
+      expect(await store.has(), isFalse);
+      await store.save('msg-retry-1');
+      expect(await store.has(), isTrue);
+      expect(loadCalls, 2);
+    });
   });
 }
 

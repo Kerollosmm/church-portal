@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -818,10 +818,26 @@ class ContactSubmissionRequest {
   });
 }
 
-class _PendingContactMarkerStore {
+@visibleForTesting
+class PendingContactMarkerStore {
+  final Future<SharedPreferences> Function() _loadPrefs;
   Future<SharedPreferences>? _prefsFuture;
 
-  Future<SharedPreferences> _prefs() => _prefsFuture ??= SharedPreferences.getInstance();
+  PendingContactMarkerStore([Future<SharedPreferences> Function()? loadPrefs])
+      : _loadPrefs = loadPrefs ?? SharedPreferences.getInstance;
+
+  Future<SharedPreferences> _prefs() async {
+    final existing = _prefsFuture;
+    if (existing != null) return existing;
+    final future = _loadPrefs();
+    _prefsFuture = future;
+    try {
+      return await future;
+    } catch (_) {
+      if (identical(_prefsFuture, future)) _prefsFuture = null;
+      rethrow;
+    }
+  }
 
   Future<void> save(String? msgId) async {
     try {
@@ -861,7 +877,7 @@ final contactQueueProvider =
     NotifierProvider<ContactQueueNotifier, ContactQueueState>(ContactQueueNotifier.new);
 
 class ContactQueueNotifier extends Notifier<ContactQueueState> {
-  final _markerStore = _PendingContactMarkerStore();
+  final _markerStore = PendingContactMarkerStore();
   int _generation = 0;
   bool _verifyingMarker = false;
   bool _markerWrittenInSession = false;
