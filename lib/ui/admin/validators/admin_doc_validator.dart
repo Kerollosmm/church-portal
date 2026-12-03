@@ -16,10 +16,12 @@ String? validateDocument(
 }) {
   final anyOfErr = _validateRequiredAnyOf(def, data);
   if (anyOfErr != null) return anyOfErr;
+  final timeErr = _validateTimeOrder(def, data);
+  if (timeErr != null) return timeErr;
   final startsAt = parseDate(data['startsAt']);
   final endsAt = parseDate(data['endsAt']);
-  final orderErr = _validateTimeAndDateOrder(def, data, startsAt, endsAt);
-  if (orderErr != null) return orderErr;
+  final dateOrderErr = _validateDateOrder(data, startsAt, endsAt);
+  if (dateOrderErr != null) return dateOrderErr;
   if (def?.name == 'seasons') {
     final seasonErr = _validateSeasonDocument(data, startsAt, endsAt, existingDocs, docId);
     if (seasonErr != null) return seasonErr;
@@ -58,14 +60,11 @@ String? _validateTimeOrder(CollectionDef? def, Map<String, dynamic> data) {
   return diff <= 0 ? 'endBeforeStart' : null;
 }
 
-String? _validateTimeAndDateOrder(
-  CollectionDef? def,
+String? _validateDateOrder(
   Map<String, dynamic> data,
   DateTime? startsAt,
   DateTime? endsAt,
 ) {
-  final timeErr = _validateTimeOrder(def, data);
-  if (timeErr != null) return timeErr;
   if (startsAt != null && endsAt != null && !endsAt.isAfter(startsAt)) {
     return 'endBeforeStart';
   }

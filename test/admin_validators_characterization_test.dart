@@ -458,6 +458,7 @@ void _registerValidateDocumentTests() {
     final badCover = {'source': MediaSource.url, 'url': 'http://bad.com/a.jpg'};
     final cases = [
       (lit, {'start': '07:00', 'end': '07:00', 'validFrom': '2026-05-10', 'validUntil': '2026-05-01'}, 'needWeekdayOrDate'),
+      (lit, {'weekday': 1, 'start': '09:00', 'end': '9:00', 'startsAt': 8640000000000001}, 'endSameAsStart'),
       (lit, {'weekday': 1, 'start': '07:00', 'end': '07:00', 'validFrom': '2026-05-10', 'validUntil': '2026-05-01'}, 'endSameAsStart'),
       (meetings, {'start': '12:00', 'end': '11:00', 'validFrom': '2026-05-10', 'validUntil': '2026-05-01'}, 'endBeforeStart'),
       (pages, {'reminderLeads': [15], 'reminderDefaultLead': 30, 'image': badCover}, 'reminderDefaultLeadNotOffered'),
