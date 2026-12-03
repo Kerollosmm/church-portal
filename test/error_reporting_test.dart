@@ -455,6 +455,21 @@ void main() {
       expect(isUserFacingAssistantError(Exception('Prompt was blocked: blockReason OTHER')), isTrue);
     });
 
+    test('assistant: TimeoutException with microsecond digits like 429 is still reported (not user-facing quota)', () {
+      expect(
+        isUserFacingAssistantError(
+          TimeoutException('Future not completed', const Duration(seconds: 44, microseconds: 429123)),
+        ),
+        isFalse,
+      );
+      expect(
+        isUserFacingAssistantError(
+          TimeoutException('Future not completed', const Duration(seconds: 44, microseconds: 998413)),
+        ),
+        isFalse,
+      );
+    });
+
     test('content: a failing Firestore stream is reported with its section, then serves the seed', () async {
       final seen = <(Object, Map<String, String>)>[];
       ErrorReporting.debugSink = (e, st, tags) => seen.add((e, tags));

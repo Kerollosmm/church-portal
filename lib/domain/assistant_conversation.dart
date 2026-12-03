@@ -164,6 +164,7 @@ Duration retryDelayFor(Object? lastError, Duration baseDelay) =>
 /// and safety blocks are not (#123, #124, #126).
 bool isRetryableAssistantError(Object e) {
   if (isAppCheckError(e)) return true;
+  if (isTimeoutAssistantError(e)) return true;
   final t = e.toString().toLowerCase();
   const permanent = [
     '413',
@@ -291,11 +292,15 @@ AssistantRequest trimAssistantPayload(
 class AssistantFailure implements Exception {
   final String type;
   final String message;
-  const AssistantFailure(this.type, this.message);
+  final bool isTimeout;
+  const AssistantFailure(this.type, this.message, {this.isTimeout = false});
 
   /// [error] with every [secrets] (question, prompt) redacted.
-  factory AssistantFailure.from(Object error, Iterable<String> secrets) =>
-      AssistantFailure(error.runtimeType.toString(), redact(error.toString(), secrets));
+  factory AssistantFailure.from(Object error, Iterable<String> secrets) => AssistantFailure(
+        error.runtimeType.toString(),
+        redact(error.toString(), secrets),
+        isTimeout: isTimeoutAssistantError(error),
+      );
 
   @override
   String toString() => 'AssistantFailure($type): $message';

@@ -461,6 +461,27 @@ void main() {
       expect(quota.calls, hasLength(1));
       expect(isRetryableAssistantError(Exception('403 App Check token is invalid')), isTrue);
       expect(isRetryableAssistantError(TimeoutException('45 s')), isTrue);
+      expect(
+        isRetryableAssistantError(
+          TimeoutException('Future not completed', const Duration(seconds: 44, microseconds: 413000)),
+        ),
+        isTrue,
+      );
+      expect(
+        isRetryableAssistantError(
+          TimeoutException('Future not completed', const Duration(seconds: 44, microseconds: 429000)),
+        ),
+        isTrue,
+      );
+      expect(const AssistantFailure('x', 'y', isTimeout: true).isTimeout, isTrue);
+      expect(
+        AssistantFailure.from(
+          TimeoutException('Future not completed', const Duration(seconds: 45)),
+          const [],
+        ).isTimeout,
+        isTrue,
+      );
+      expect(AssistantFailure.from(StateError('boom'), const []).isTimeout, isFalse);
       expect(isRetryableAssistantError(Exception('400 INVALID_ARGUMENT')), isFalse);
     });
 

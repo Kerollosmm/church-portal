@@ -80,7 +80,7 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
     defaultModel: AppConfig.geminiModel,
     isBackgrounded: () => _inBackground,
     onError: (failure, st) {
-      if (failure.type == 'TimeoutException' && (_inBackground || _backgroundedDuringAsk)) return;
+      if (failure.isTimeout && (_inBackground || _backgroundedDuringAsk)) return;
       ErrorReporting.capture(failure, st, section: 'assistant');
     },
   );
