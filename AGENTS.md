@@ -79,7 +79,7 @@ This repository strictly follows the **Hark Workflow (`hark-workflow`)** enginee
 
 ## CodeScene
 
-After changing code, run `code_health_review` on the changed files. If Code Health drops, fix the issues, run the review again, and use `code_health_score` to confirm the result. Before finishing, run `pre_commit_code_health_safeguard` and only stop when it passes.
+After changing code, run `code_health_review` on the changed files. If Code Health drops, fix the issues, run the review again, and use `code_health_score` to confirm the result. Before finishing, run `pre_commit_code_health_safeguard`. Stop only when it passes. If the CodeScene tools are unavailable in this environment, report the missing tools as a blocker and do not treat the safeguard as passed.
 
 ## Where to look
 

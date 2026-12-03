@@ -137,13 +137,14 @@ Normalises the service-account secret (first JSON object only, validates, `$RUNN
    workflow or an operational step also updates the matching Arabic file in [`/documentation/`](../../documentation/README.md)
    (one file per feature + `operations.md`). Reviewers treat stale documentation like a stale memory bank: a bug.
 3. Run `flutter analyze`, `flutter test`; if you touched rules or seed: `python3 tool/gen_seed.py` and the rules tests.
-4. Push, open a PR to `main` (squash-merge is the norm; history so far: PR #1–#3 squashed).
-5. Comment **`@coderabbitai review`** to trigger CodeRabbit. Address valid findings in follow-up commits (previous PRs
+4. For code changes, run CodeScene `code_health_review` on changed files, confirm fixes with `code_health_score`, and pass `pre_commit_code_health_safeguard` before finishing (if CodeScene tools are unavailable, report the missing tools as a blocker instead of treating the safeguard as passed).
+5. Push, open a PR to `main` (squash-merge is the norm; history so far: PR #1–#3 squashed).
+6. Comment **`@coderabbitai review`** to trigger CodeRabbit. Address valid findings in follow-up commits (previous PRs
    ended with "Address CodeRabbit/Codex review" commits). CodeRabbit can be rate limited — don't block on it forever.
-6. Wait for **CI** (`analyze-test-build`, `firestore-rules`) and **Deploy/build + preview** to be green; check the
+7. Wait for **CI** (`analyze-test-build`, `firestore-rules`) and **Deploy/build + preview** to be green; check the
    preview URL comment.
-7. Squash-merge. The push to `main` deploys Hosting + rules automatically.
-8. If the change needs data (new seeded docs or new top-level fields), run the Seed workflow with
+8. Squash-merge. The push to `main` deploys Hosting + rules automatically.
+9. If the change needs data (new seeded docs or new top-level fields), run the Seed workflow with
    `only=<collection>` (+ `fill_missing=true` for existing docs) — never `force` on production without approval.
 
 ## Conventions
