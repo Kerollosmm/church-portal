@@ -107,8 +107,9 @@ lib/
                             collection_list, features_editor, notifications_admin (NotificationsAdminSection,
                             schedule CRUD, template preview, health card, sent log — ADR-059),
                             admin_screens (overview, church info, messages, admins), admin_validators
-                            (re-exporting validators/{admin_input_parsers, admin_editor_helpers,
-                            admin_duplicate_and_slug, admin_notify_validators})
+                            (export-only barrel re-exporting validators/{admin_input_parsers,
+                            admin_editor_helpers, admin_duplicate_and_slug, admin_notify_validators,
+                            admin_field_validators, admin_block_validators, admin_doc_validator})
 tool/
   cf_push_worker.js         Cloudflare Worker cron-only sender & readings syncer (4 crons, pure Web-API, RS256 JWT, <= 25 subrequests) — ADR-059, ADR-060, ADR-063
   readings_syncer.js        Daily Katameros & Synaxarium ingestion module (pure Web-API, 18:00 Cairo rollover, Firestore REST + PUSH_KV) — ADR-063

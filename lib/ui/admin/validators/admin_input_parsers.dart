@@ -42,10 +42,11 @@ String formatPickedTime(int hour, int minute) =>
 String formatPickedDate(int year, int month, int day) =>
     '${year.toString().padLeft(4, '0')}-${two(month)}-${two(day)}';
 
-/// Picker output for a date-and-time field: "YYYY-MM-DD HH:mm" (Cairo wall
-/// time, the format [parseFieldValue] turns into the stored instant).
-String formatPickedDateTime(int year, int month, int day, int hour, int minute) =>
-    '${formatPickedDate(year, month, day)} ${formatPickedTime(hour, minute)}';
+/// Formats wall-clock [dt] fields verbatim for a date-and-time input:
+/// `"YYYY-MM-DD HH:mm"` (unlike [fmtDateTime], this does not convert an
+/// instant from UTC to Cairo; callers pass Cairo wall-clock components).
+String formatPickedDateTime(DateTime dt) =>
+    '${formatPickedDate(dt.year, dt.month, dt.day)} ${formatPickedTime(dt.hour, dt.minute)}';
 
 /// The time already in a field, for prefilling the picker: "HH:mm", also a
 /// legacy unpadded "9:00" (Arabic-Indic digits too); null when blank or not

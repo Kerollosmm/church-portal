@@ -55,9 +55,9 @@ void main() {
       expect(formatPickedDate(2027, 1, 6), '2027-01-06');
       expect(formatPickedDate(2027, 12, 31), '2027-12-31');
       expect(isValidDate(formatPickedDate(2028, 2, 29)), isTrue);
-      expect(formatPickedDateTime(2027, 4, 25, 0, 0), '2027-04-25 00:00');
-      expect(formatPickedDateTime(2027, 5, 1, 18, 0), '2027-05-01 18:00');
-      expect(isValidDateTime(formatPickedDateTime(2027, 5, 1, 23, 59)), isTrue);
+      expect(formatPickedDateTime(DateTime.utc(2027, 4, 25, 0, 0)), '2027-04-25 00:00');
+      expect(formatPickedDateTime(DateTime.utc(2027, 5, 1, 18, 0)), '2027-05-01 18:00');
+      expect(isValidDateTime(formatPickedDateTime(DateTime.utc(2027, 5, 1, 23, 59))), isTrue);
     });
 
     test('prefill parsing: legacy unpadded and Arabic-Indic digits load; bad values do not', () {
