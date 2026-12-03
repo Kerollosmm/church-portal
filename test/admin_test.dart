@@ -418,8 +418,11 @@ void main() {
     test('cross-field document checks', () {
       final lit = collectionById('liturgies')!;
       expect(validateDocument(lit, {'weekday': null, 'date': null}), 'needWeekdayOrDate');
+      expect(validateDocument(lit, {'weekday': 5, 'start': '07:00', 'end': '07:00'}), 'endSameAsStart');
       expect(validateDocument(lit, {'weekday': 5, 'start': '23:00', 'end': '01:00'}), isNull); // crosses midnight
+      expect(validateDocument(lit, {'weekday': 5, 'start': '07:00', 'end': '08:30'}), isNull);
       final meeting = collectionById('meetings')!;
+      expect(validateDocument(meeting, {'start': '07:00', 'end': '07:00'}), 'endBeforeStart');
       expect(validateDocument(meeting, {'start': '20:00', 'end': '16:00'}), 'endBeforeStart');
       expect(validateDocument(meeting, {'start': '16:00', 'end': '20:00'}), isNull);
       final alert = collectionById('alerts')!;
@@ -9027,6 +9030,60 @@ void main() {
       expect(watched, isNot(contains('liturgies')));
       expect(watched, isNot(contains('meetings')));
       expect(watched, isNot(contains('pages')));
+    });
+
+    testWidgets('DocEditor rejects liturgies end == start across RTL/LTR and 320/400/1400 px', (tester) async {
+      addTearDown(tester.view.reset);
+      final litDef = collectionById('liturgies')!;
+      const scenarios = [
+        (width: 320.0, locale: Locale('ar'), msg: 'وقت الانتهاء لازم يختلف عن البداية'),
+        (width: 400.0, locale: Locale('en'), msg: 'The end time must differ from the start time'),
+        (width: 1400.0, locale: Locale('ar'), msg: 'وقت الانتهاء لازم يختلف عن البداية'),
+      ];
+      for (final s in scenarios) {
+        tester.view.physicalSize = Size(s.width, 1600);
+        tester.view.devicePixelRatio = 1;
+        var saved = 0;
+        await tester.pumpWidget(MaterialApp(
+          supportedLocales: const [Locale('ar'), Locale('en')],
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          locale: s.locale,
+          home: Directionality(
+            textDirection: s.locale.languageCode == 'ar' ? TextDirection.rtl : TextDirection.ltr,
+            child: Scaffold(
+              body: DocEditor(
+                key: ValueKey('lit-same-${s.width}-${s.locale.languageCode}'),
+                title: litDef.labelAr,
+                fields: litDef.fields,
+                def: litDef,
+                data: const {
+                  'type': 'mass',
+                  'nameAr': 'قداس الاثنين',
+                  'weekday': 1,
+                  'start': '07:00',
+                  'end': '07:00',
+                },
+                onSave: (_) async {
+                  saved++;
+                },
+              ),
+            ),
+          ),
+        ));
+        await tester.pumpAndSettle();
+
+        final saveBtn = find.byKey(const Key('editor-save'));
+        await tester.ensureVisible(saveBtn);
+        await tester.pumpAndSettle();
+        await tester.tap(saveBtn);
+        await tester.pumpAndSettle();
+
+        expect(saved, 0);
+        final banner = find.byKey(const Key('editor-save-error'));
+        expect(banner, findsOneWidget);
+        expect(find.descendant(of: banner, matching: find.textContaining(s.msg)), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      }
     });
   });
 }

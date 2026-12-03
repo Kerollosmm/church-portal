@@ -280,7 +280,7 @@ cover — Holy Week, Pascha, Nativity; `false` = ADDITIVE evening revival, regul
 | `date` | timestamp or null | one-off (Cairo day). Admin requires `weekday` **or** `date` (`requireAnyOf`) |
 | `validFrom`, `validUntil` | timestamp or null | optional inclusive Cairo calendar-day validity window for regular weekly liturgies (`seasonKey == null && date == null`); ignored on dated/seasonal liturgies and hidden/cleared in `/admin` when `seasonKey` or `date` is set (ADR-098) |
 | `start` | "HH:mm" | **required key** (rules: `'start' in d`) |
-| `end` | "HH:mm" or '' | may be ≤ start = crosses midnight; missing end → start + 120 min |
+| `end` | "HH:mm" or '' | may be `< start` = crosses midnight (`end == start` rejected in `/admin` with `'endSameAsStart'`); missing end → start + 120 min |
 | `placeAr/En`, `audienceAr/En` | string ≤300 | |
 | `seasonKey` | season key or null | null = regular schedule. Keys: holy_week, pascha, nativity, epiphany, marian, fast (the last three ADR-043), revival_maximus, revival_moses, summer, apostles, nayrouz, kiahk, great_lent (ADR-051). An undated seasonal service does not occur on a day its schedule-replacing season has dated services (ADR-043) |
 | `replacesDay` | bool, missing = false (ADR-050) | seasonal feast liturgy in an ADDITIVE season: hides every regular mass of its day (off: only the overlapping ones). Rules: `optBool` |
