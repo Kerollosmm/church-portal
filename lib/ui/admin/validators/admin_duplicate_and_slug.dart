@@ -92,23 +92,22 @@ RestoreSlugResolution resolveRestoreSlug(
   return (collided: true, originalSlug: original, proposedSlug: proposed);
 }
 
-String _prefixedTitle(String raw, String prefix, int maxLen) {
-  final trimmed = raw.trim();
-  if (trimmed.isEmpty) return '';
-  final combined = trimmed.startsWith(prefix) ? trimmed : '$prefix$trimmed';
-  return combined.length > maxLen ? combined.substring(0, maxLen) : combined;
-}
+typedef _TitleAffix = ({String text, String affix, int maxLen, bool isPrefix});
 
-String _suffixedTitle(String raw, String suffix, int maxLen) {
-  final trimmed = raw.trim();
+String _affixTitle(_TitleAffix spec) {
+  final trimmed = spec.text.trim();
   if (trimmed.isEmpty) return '';
-  if (trimmed.endsWith(suffix)) {
-    return trimmed.length > maxLen ? trimmed.substring(0, maxLen) : trimmed;
+  if (spec.isPrefix) {
+    final combined = trimmed.startsWith(spec.affix) ? trimmed : '${spec.affix}$trimmed';
+    return combined.length > spec.maxLen ? combined.substring(0, spec.maxLen) : combined;
   }
-  final maxBase = maxLen - suffix.length;
+  if (trimmed.endsWith(spec.affix)) {
+    return trimmed.length > spec.maxLen ? trimmed.substring(0, spec.maxLen) : trimmed;
+  }
+  final maxBase = spec.maxLen - spec.affix.length;
   final base = maxBase <= 0 ? '' : (trimmed.length > maxBase ? trimmed.substring(0, maxBase).trimRight() : trimmed);
-  final combined = '$base$suffix';
-  return combined.length > maxLen ? combined.substring(0, maxLen) : combined;
+  final combined = '$base${spec.affix}';
+  return combined.length > spec.maxLen ? combined.substring(0, spec.maxLen) : combined;
 }
 
 ({Map<String, dynamic>? image, bool droppedOwned}) _copyDuplicateImage(Object? rawImg) {
@@ -168,17 +167,19 @@ List<String> shiftReplaceDatesYear(Object? raw) {
   return shifted.toList()..sort();
 }
 
-String _duplicateSlug(String rawSlug, String fallbackTitle, Set<String> taken) {
-  final trimmed = rawSlug.trim();
-  if (!isValidSlug(trimmed)) return slugFromTitle(fallbackTitle, taken: taken);
+typedef _SlugCandidate = ({String rawSlug, String fallbackTitle, Set<String> taken});
+
+String _duplicateSlug(_SlugCandidate input) {
+  final trimmed = input.rawSlug.trim();
+  if (!isValidSlug(trimmed)) return slugFromTitle(input.fallbackTitle, taken: input.taken);
   final stripped = trimmed.replaceFirst(_copySuffixRe, '');
   final stem = stripped.isEmpty ? trimmed : stripped;
   final first = '${_fitSlug(stem, slugMaxLength - 5)}-copy';
-  if (!taken.contains(first)) return first;
+  if (!input.taken.contains(first)) return first;
   for (var n = 2;; n++) {
     final suffix = '-copy-$n';
     final candidate = '${_fitSlug(stem, slugMaxLength - suffix.length)}$suffix';
-    if (!taken.contains(candidate)) return candidate;
+    if (!input.taken.contains(candidate)) return candidate;
   }
 }
 
@@ -190,8 +191,18 @@ DuplicatePageResult buildDuplicatePageDefaults(
   Map<String, dynamic> source, {
   required Set<String> takenSlugs,
 }) {
-  final titleAr = _prefixedTitle(source['titleAr'] is String ? source['titleAr'] as String : '', 'نسخة من ', 200);
-  final titleEn = _prefixedTitle(source['titleEn'] is String ? source['titleEn'] as String : '', 'Copy of ', 200);
+  final titleAr = _affixTitle((
+    text: source['titleAr'] is String ? source['titleAr'] as String : '',
+    affix: 'نسخة من ',
+    maxLen: 200,
+    isPrefix: true,
+  ));
+  final titleEn = _affixTitle((
+    text: source['titleEn'] is String ? source['titleEn'] as String : '',
+    affix: 'Copy of ',
+    maxLen: 200,
+    isPrefix: true,
+  ));
   final subtitleAr = source['subtitleAr'] is String ? (source['subtitleAr'] as String).trim() : '';
   final subtitleEn = source['subtitleEn'] is String ? (source['subtitleEn'] as String).trim() : '';
   final rawPlacement = source['placement'] is String ? source['placement'] as String : '';
@@ -210,11 +221,11 @@ DuplicatePageResult buildDuplicatePageDefaults(
   // MediaImage.ownedMediaId only covers inline; check source explicitly so both
   // inline and storage covers are dropped while external https URLs stay intact.
   final imgCopy = _copyDuplicateImage(source['image']);
-  final slug = _duplicateSlug(
-    source['slug'] is String ? source['slug'] as String : '',
-    titleAr.isEmpty ? titleEn : titleAr,
-    takenSlugs,
-  );
+  final slug = _duplicateSlug((
+    rawSlug: source['slug'] is String ? source['slug'] as String : '',
+    fallbackTitle: titleAr.isEmpty ? titleEn : titleAr,
+    taken: takenSlugs,
+  ));
 
   return (
     defaults: <String, Object?>{
@@ -277,10 +288,20 @@ void _applyDuplicateTitlesAndSlug(
     _ => ('titleAr', 'titleEn'),
   };
   if (data.containsKey(arKey)) {
-    data[arKey] = _suffixedTitle(data[arKey] is String ? data[arKey] as String : '', ' (نسخة)', 300);
+    data[arKey] = _affixTitle((
+      text: data[arKey] is String ? data[arKey] as String : '',
+      affix: ' (نسخة)',
+      maxLen: 300,
+      isPrefix: false,
+    ));
   }
   if (data.containsKey(enKey)) {
-    data[enKey] = _suffixedTitle(data[enKey] is String ? data[enKey] as String : '', ' (copy)', 300);
+    data[enKey] = _affixTitle((
+      text: data[enKey] is String ? data[enKey] as String : '',
+      affix: ' (copy)',
+      maxLen: 300,
+      isPrefix: false,
+    ));
   }
   final colDef = collectionById(collection);
   final hasSlug = colDef?.fields.any((f) => f.slug) ?? false;
@@ -290,11 +311,11 @@ void _applyDuplicateTitlesAndSlug(
   }
   final arTitle = '${data[arKey] ?? ''}';
   final fallbackTitle = arTitle.trim().isNotEmpty ? arTitle : '${data[enKey] ?? ''}';
-  data['slug'] = _duplicateSlug(
-    data['slug'] is String ? data['slug'] as String : '',
-    fallbackTitle,
-    takenSlugs,
-  );
+  data['slug'] = _duplicateSlug((
+    rawSlug: data['slug'] is String ? data['slug'] as String : '',
+    fallbackTitle: fallbackTitle,
+    taken: takenSlugs,
+  ));
 }
 
 void _shiftSeasonDuplicateDates(Map<String, dynamic> data) {
