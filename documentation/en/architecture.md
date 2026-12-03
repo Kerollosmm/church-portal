@@ -64,7 +64,7 @@ lib/
 │   └── providers.dart         # Riverpod 3 providers binding repositories to UI components
 └── ui/
     ├── pages/                 # Public feature views (Home, Mass Schedule, About, Contact, etc.)
-    ├── admin/                 # Hidden dashboard (/admin): schemas, CRUD editors, inbox, toggles
+    ├── admin/                 # Hidden dashboard (/admin): schemas, CRUD editors, inbox, toggles, validators/
     └── widgets/               # Reusable UI widgets: AppShell, FeatureGate, ItemDetailPage, etc.
 ```
 
