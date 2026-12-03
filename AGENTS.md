@@ -77,6 +77,10 @@ This repository strictly follows the **Hark Workflow (`hark-workflow`)** enginee
 7. **Deploy Verification & Smoke**: Verify deploy workflow run on merge SHA, live HTTP 200, and JS bundle checks (or optional `$KIT/scripts/verify_deploy.sh` when `hark-workflow` is installed).
 8. **Owner Report**: Submit concise report in `.work/<branch>/status.md` using the standard reporting format.
 
+## CodeScene
+
+After changing code, run `code_health_review` on the changed files. If Code Health drops, fix the issues, run the review again, and use `code_health_score` to confirm the result. Before finishing, run `pre_commit_code_health_safeguard` and only stop when it passes.
+
 ## Where to look
 
 | Need | File |
