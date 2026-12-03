@@ -168,9 +168,11 @@ bool isRetryableAssistantError(Object e) {
   const permanent = [
     '413',
     'too_large',
+    'response_too_large',
     'payload too large',
     'request entity too large',
     'forbidden',
+    'assistant worker 403',
     'bad_request',
     'bad_device',
     'bad_json',
@@ -403,10 +405,16 @@ class AssistantConversation {
     (Object, StackTrace)? lastError;
     for (var attempt = 0; attempt < 2 && text.isEmpty; attempt++) {
       if (attempt > 0) {
-        if (isBackgrounded?.call() ?? false) break;
+        if (isBackgrounded?.call() ?? false) {
+          wasBackgrounded = true;
+          break;
+        }
         await (wait ?? Future<void>.delayed)(retryDelayFor(lastError?.$1, retryDelay));
         if (lastError != null && isAppCheckError(lastError.$1)) await backend.refreshToken();
-        if (isBackgrounded?.call() ?? false) break;
+        if (isBackgrounded?.call() ?? false) {
+          wasBackgrounded = true;
+          break;
+        }
       }
       try {
         text = (await _generate(settings, payload))?.trim() ?? '';

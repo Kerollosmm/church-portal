@@ -78,8 +78,11 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
   late final AssistantConversation _conversation = AssistantConversation(
     ref.read(assistantModelProvider),
     defaultModel: AppConfig.geminiModel,
-    isBackgrounded: () => _inBackground || _backgroundedDuringAsk,
-    onError: (failure, st) => ErrorReporting.capture(failure, st, section: 'assistant'),
+    isBackgrounded: () => _inBackground,
+    onError: (failure, st) {
+      if (failure.type == 'TimeoutException' && (_inBackground || _backgroundedDuringAsk)) return;
+      ErrorReporting.capture(failure, st, section: 'assistant');
+    },
   );
 
   @override
@@ -99,11 +102,12 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    final bg = state == AppLifecycleState.hidden ||
-        state == AppLifecycleState.paused ||
-        state == AppLifecycleState.inactive;
-    _inBackground = bg;
-    if (bg && _busy) _backgroundedDuringAsk = true;
+    if (state == AppLifecycleState.hidden || state == AppLifecycleState.paused) {
+      _inBackground = true;
+      if (_busy) _backgroundedDuringAsk = true;
+    } else if (state == AppLifecycleState.resumed) {
+      _inBackground = false;
+    }
   }
 
   /// Keeps every provider the instruction is built from subscribed while the
@@ -323,7 +327,7 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
     setState(() {
       _messages.add(_Msg(true, q));
       _busy = true;
-      _input.clear();
+      if (preset == null) _input.clear();
     });
     _scrollDown();
     try {

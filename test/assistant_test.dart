@@ -480,12 +480,16 @@ void main() {
       for (final msg in [
         'assistant worker 413 too_large',
         'assistant worker 403 forbidden',
+        'assistant worker 403',
+        'assistant worker response_too_large',
         'assistant worker 400 bad_request',
         'assistant worker 400 bad_device',
         'assistant worker 400 bad_json',
       ]) {
         expect(isRetryableAssistantError(Exception(msg)), isFalse, reason: msg);
       }
+      expect(isRetryableAssistantError(const AssistantWorkerException(413, 'too_large')), isFalse);
+      expect(isRetryableAssistantError(const AssistantWorkerException(502, 'model')), isTrue);
       final m = _FakeModel(reply: 'Ok');
       final longInstr = 'أ' * 120000;
       final longHistory = List.generate(10, (i) => AssistantTurn(i.isEven, 'س' * 25000));
@@ -992,24 +996,31 @@ void main() {
       await tester.pump();
       await tester.pump();
 
-      // Visitor backgrounds the tab mid-request and returns just before timeout fires.
-      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
-      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
-      await tester.pump();
+      // Ephemeral inactive overlay (e.g. notification shade) before hidden does not stick;
+      // timeout occurring while actually hidden skips background retry and preserves quota.
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
       await tester.pump();
 
       pending.completeError(TimeoutException('45 s'));
       await tester.pumpAndSettle();
 
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+
       expect(usage.read().count, 0);
       expect(find.byKey(const Key('askRetryButton')), findsOneWidget);
 
+      await tester.enterText(find.byKey(const Key('askInput')), 'Next draft');
+      await tester.ensureVisible(find.byKey(const Key('askRetryButton')));
       await tester.tap(find.byKey(const Key('askRetryButton')));
       await tester.pumpAndSettle();
       expect(find.text('At 7 AM.'), findsOneWidget);
       expect(usage.read().count, 1);
+      expect(tester.widget<TextField>(find.byKey(const Key('askInput'))).controller?.text, 'Next draft');
     });
 
     testWidgets('"Show suggested questions" on with an empty list shows no chips', (tester) async {
