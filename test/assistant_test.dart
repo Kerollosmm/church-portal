@@ -5,6 +5,7 @@ import 'dart:async';
 import 'dart:math';
 
 import 'package:church_portal/data/app_check_providers.dart';
+import 'package:church_portal/data/assistant_model_io.dart';
 import 'package:church_portal/data/assistant_usage_store.dart';
 import 'package:church_portal/data/content_repository.dart';
 import 'package:church_portal/data/firebase_bootstrap.dart';
@@ -29,6 +30,7 @@ import 'package:church_portal/ui/widgets/common.dart';
 import 'package:church_portal/ui/widgets/safe_markdown.dart';
 import 'package:firebase_app_check/firebase_app_check.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -79,10 +81,15 @@ class _FakeModel implements AssistantModel {
 
   /// Calls that throw a transient (non-model) error before answering.
   int failNext = 0;
+  Object? nextError;
   int warmUps = 0;
+  int refreshes = 0;
 
   @override
   Future<void> warmUp() async => warmUps++;
+
+  @override
+  Future<void> refreshToken() async => refreshes++;
 
   @override
   Future<String?> generate({
@@ -96,7 +103,7 @@ class _FakeModel implements AssistantModel {
     if (e != null) throw e;
     if (failNext > 0) {
       failNext--;
-      throw Exception('App Check token not ready');
+      throw nextError ?? Exception('App Check token not ready');
     }
     return reply;
   }
@@ -379,6 +386,11 @@ void main() {
       expect(u.reached('20261103', 3), isTrue);
       expect(u.reached('20261104', 3), isFalse);
       expect(u.recorded('20261104'), const DailyUsage('20261104', 1));
+      expect(const DailyUsage('20261105', 2).recorded('20261104'), const DailyUsage('20261104', 1));
+      expect(
+        const DailyUsage('20261105', 2).recorded('20261104', preserveNewer: true),
+        const DailyUsage('20261105', 2),
+      );
       expect(newDeviceId(), matches(RegExp(r'^[0-9a-f]{32}$')));
       expect(newDeviceId(), isNot(newDeviceId()));
     });
@@ -454,7 +466,241 @@ void main() {
       expect(quota.calls, hasLength(1));
       expect(isRetryableAssistantError(Exception('403 App Check token is invalid')), isTrue);
       expect(isRetryableAssistantError(TimeoutException('45 s')), isTrue);
+      expect(
+        isRetryableAssistantError(
+          TimeoutException('Future not completed', const Duration(seconds: 44, microseconds: 413000)),
+        ),
+        isTrue,
+      );
+      expect(
+        isRetryableAssistantError(
+          TimeoutException('Future not completed', const Duration(seconds: 44, microseconds: 429000)),
+        ),
+        isTrue,
+      );
+      expect(const AssistantFailure('x', 'y', isTimeout: true).isTimeout, isTrue);
+      expect(
+        AssistantFailure.from(
+          TimeoutException('Future not completed', const Duration(seconds: 45)),
+          const [],
+        ).isTimeout,
+        isTrue,
+      );
+      expect(AssistantFailure.from(StateError('boom'), const []).isTimeout, isFalse);
       expect(isRetryableAssistantError(Exception('400 INVALID_ARGUMENT')), isFalse);
+    });
+
+    test('failed turns do not burn daily or per-minute quota', () async {
+      final store = MemoryUsageStore();
+      final m = _FakeModel(errorFor: {'d': Exception('assistant worker 413 too_large')});
+      final c = AssistantConversation(m, defaultModel: 'd', retryDelay: Duration.zero)
+        ..limiter.usage = store;
+      final r = await _ask(c, 'When is mass?');
+      expect(r.outcome, AssistantOutcome.error);
+      expect(c.limiter.total, 0);
+      expect(store.read().count, 0);
+      expect(m.calls, hasLength(1));
+    });
+
+    test('413 / too_large / forbidden / bad_request are non-retryable and payload is trimmed client-side (#123)', () async {
+      for (final msg in [
+        'assistant worker 413 too_large',
+        'assistant worker 403 forbidden',
+        'assistant worker 403',
+        'assistant worker response_too_large',
+        'assistant worker 400 bad_request',
+        'assistant worker 400 bad_device',
+        'assistant worker 400 bad_json',
+      ]) {
+        expect(isRetryableAssistantError(Exception(msg)), isFalse, reason: msg);
+      }
+      expect(isRetryableAssistantError(const AssistantWorkerException(413, 'too_large')), isFalse);
+      expect(isRetryableAssistantError(const AssistantWorkerException(502, 'model')), isTrue);
+      final m = _FakeModel(reply: 'Ok');
+      final longInstr = 'أ' * 120000;
+      final longHistory = List.generate(10, (i) => AssistantTurn(i.isEven, 'س' * 25000));
+      final trimmed = trimAssistantPayload(
+        AssistantRequest(
+          model: 'd',
+          instruction: longInstr,
+          history: longHistory,
+          prompt: 'متى القداس؟',
+        ),
+        limits: const AssistantPayloadLimits(maxBytes: 200 * 1024),
+      );
+      final encodedBytes = utf8.encode(jsonEncode({
+        'model': 'd',
+        'instruction': trimmed.instruction,
+        'history': [for (final t in trimmed.history) {'user': t.user, 'text': t.text}],
+        'prompt': 'متى القداس؟',
+      })).length;
+      expect(encodedBytes, lessThanOrEqualTo(200 * 1024));
+      expect(trimmed.history.length, lessThan(longHistory.length));
+
+      final c = AssistantConversation(m, defaultModel: 'd', retryDelay: Duration.zero);
+      final hugeInstr = 'ب' * 300000; // > 512 KiB UTF-8
+      final r = await c.ask(
+        'متى القداس؟',
+        settings: AssistantSettings.defaults,
+        instruction: hugeInstr,
+        historyKey: 'k',
+        now: DateTime(2026, 11, 3, 12),
+      );
+      expect(r.outcome, AssistantOutcome.answer);
+      expect(utf8.encode(m.calls.single.instruction).length, lessThan(assistantClientMaxPayloadBytes));
+    });
+
+    test('readBoundedWorkerResponse times out on stalled stream and rejects oversized body (#123)', () async {
+      final stalled = StreamController<List<int>>();
+      addTearDown(stalled.close);
+      await expectLater(
+        readBoundedWorkerResponse(stalled.stream, timeout: const Duration(milliseconds: 20)),
+        throwsA(isA<TimeoutException>()),
+      );
+
+      final huge = Stream<List<int>>.fromIterable([List<int>.filled(64, 97), List<int>.filled(64, 98)]);
+      await expectLater(
+        readBoundedWorkerResponse(huge, maxBytes: 100),
+        throwsA(isA<FormatException>()),
+      );
+
+      final ok = Stream<List<int>>.fromIterable([utf8.encode('{"text":"أهلًا"}')]);
+      expect(await readBoundedWorkerResponse(ok), '{"text":"أهلًا"}');
+
+      final stalledErr = StreamController<List<int>>();
+      addTearDown(stalledErr.close);
+      expect(await readWorkerErrorSnippet(stalledErr.stream, timeout: Duration.zero), isEmpty);
+      expect(
+        await readWorkerErrorSnippet(Stream<List<int>>.error(StateError('reset')), timeout: const Duration(seconds: 1)),
+        isEmpty,
+      );
+    });
+
+    test('transient 500 retries once with backoff and reports neither error nor extra quota when retry succeeds (#124)',
+        () async {
+      final errors = <AssistantFailure>[];
+      final delays = <Duration>[];
+      final m = _FakeModel(reply: 'At 7 AM.')
+        ..failNext = 1
+        ..nextError = Exception('500 Internal Server Error: high demand');
+      final store = MemoryUsageStore();
+      final c = AssistantConversation(
+        m,
+        defaultModel: 'd',
+        retryDelay: const Duration(milliseconds: 50),
+        wait: (d) async => delays.add(d),
+        onError: (f, _) => errors.add(f),
+      )..limiter.usage = store;
+      final r = await _ask(c, 'When is mass?');
+      expect((r.outcome, r.text, m.calls.length, delays.length, delays.firstOrNull, errors.length, c.limiter.total, store.read().count),
+          (AssistantOutcome.answer, 'At 7 AM.', 2, 1, const Duration(milliseconds: 100), 0, 1, 1));
+    });
+
+    test('backgrounded timeout is ignored with no Sentry capture and no quota burned (#125)', () async {
+      final errors = <AssistantFailure>[];
+      final m = _FakeModel(errorFor: {'d': TimeoutException('45 s')});
+      final store = MemoryUsageStore();
+      final c = AssistantConversation(
+        m,
+        defaultModel: 'd',
+        retryDelay: Duration.zero,
+        isBackgrounded: () => true,
+        onError: (f, _) => errors.add(f),
+      )..limiter.usage = store;
+      final r = await _ask(c, 'When is mass?');
+      expect((r.outcome, errors.length, c.limiter.total, store.read().count, m.calls.length),
+          (AssistantOutcome.error, 0, 0, 0, 1));
+    });
+
+    test('invalid App Check token refreshes token via refreshToken() and retries once (#126)', () async {
+      final errors = <AssistantFailure>[];
+      final m = _FakeModel(reply: 'At 7 AM.')
+        ..failNext = 1
+        ..nextError = Exception('Firebase App Check token is invalid.');
+      final c = AssistantConversation(m, defaultModel: 'd', retryDelay: Duration.zero, onError: (f, _) => errors.add(f));
+      final r = await _ask(c, 'When is mass?');
+      expect((r.outcome, r.text, m.refreshes, m.calls.length, errors.length, c.limiter.total),
+          (AssistantOutcome.answer, 'At 7 AM.', 1, 2, 0, 1));
+    });
+
+    test('trimAssistantPayload drops full user+model pairs so trimmed history starts with a user turn', () {
+      final pairedHistory = [
+        const AssistantTurn(true, 'u1'),
+        AssistantTurn(false, 'm' * 40000),
+        const AssistantTurn(true, 'u2'),
+        const AssistantTurn(false, 'm2'),
+      ];
+      final trimmed = trimAssistantPayload(
+        AssistantRequest(
+          model: 'd',
+          instruction: 'x' * 50000,
+          history: pairedHistory,
+          prompt: 'q',
+        ),
+        limits: const AssistantPayloadLimits(maxBytes: 70000),
+      );
+      expect((trimmed.history.length, trimmed.history.first.user, trimmed.history.first.text), (2, true, 'u2'));
+    });
+
+    test('concurrent ask calls account for pending in-flight requests against quota', () async {
+      final gate = Completer<String?>();
+      final model = _PendingModel(gate.future, nextReply: 'At 7 AM.');
+      final store = MemoryUsageStore(usage: DailyUsage(cairoDayKey(DateTime(2026, 11, 3, 12)), 2));
+      final c = AssistantConversation(model, defaultModel: 'd', retryDelay: Duration.zero)..limiter.usage = store;
+      final first = _ask(c, 'q1', s: AssistantSettings.fromMap({'perDay': 3}));
+      final second = await _ask(c, 'q2', s: AssistantSettings.fromMap({'perDay': 3}));
+      gate.complete('Ok');
+      final firstReply = await first;
+      expect((firstReply.outcome, second.outcome, store.read().count),
+          (AssistantOutcome.answer, AssistantOutcome.rateLimitedDay, 3));
+    });
+
+    test('backgrounding during retry wait cancels the retry before calling generate again', () async {
+      var bg = false;
+      final m = _FakeModel(reply: 'At 7 AM.')
+        ..failNext = 2
+        ..nextError = Exception('transient');
+      final c = AssistantConversation(
+        m,
+        defaultModel: 'd',
+        retryDelay: const Duration(milliseconds: 10),
+        wait: (_) async => bg = true,
+        isBackgrounded: () => bg,
+      );
+      final r = await _ask(c, 'When is mass?');
+      expect((r.outcome, m.calls.length), (AssistantOutcome.error, 1));
+    });
+
+    test('late older-day completion does not overwrite newer-day quota count after Cairo midnight', () async {
+      final olderGate = Completer<String?>();
+      final model = _PendingModel(olderGate.future, nextReply: 'Newer day answer');
+      final store = MemoryUsageStore();
+      final c = AssistantConversation(model, defaultModel: 'd', retryDelay: Duration.zero)..limiter.usage = store;
+      final beforeMidnight = DateTime.utc(2026, 11, 3, 21, 59); // 20261103 Cairo
+      final afterMidnight = DateTime.utc(2026, 11, 3, 22, 1); // 20261104 Cairo
+
+      final lateOldAsk = _ask(c, 'q-old', now: beforeMidnight);
+      final newDayReply = await _ask(c, 'q-new', now: afterMidnight);
+      olderGate.complete('Older day answer');
+      final oldDayReply = await lateOldAsk;
+
+      expect((newDayReply.ok, oldDayReply.ok, store.read()), (true, true, const DailyUsage('20261104', 1)));
+    });
+
+    test('clock correction backwards still counts admitted questions and enforces daily limit', () async {
+      final store = MemoryUsageStore()..write(const DailyUsage('20261105', 2));
+      final c = AssistantConversation(_FakeModel(), defaultModel: 'd', retryDelay: Duration.zero)
+        ..limiter.usage = store;
+      final s = AssistantSettings.fromMap({'perDay': 3, 'perMinute': 10});
+      final correctedNow = DateTime.utc(2026, 11, 4, 12);
+
+      for (var i = 0; i < 3; i++) {
+        final r = await _ask(c, 'q$i', now: correctedNow, s: s);
+        expect(r.ok, isTrue, reason: 'ask $i should succeed');
+      }
+      expect(store.read(), const DailyUsage('20261104', 3));
+      final blocked = await _ask(c, 'q3', now: correctedNow, s: s);
+      expect(blocked.outcome, AssistantOutcome.rateLimitedDay);
     });
   });
 
@@ -788,6 +1034,61 @@ void main() {
       expect(find.byType(ActionChip), findsOneWidget);
     });
 
+    testWidgets('backgrounded timeout on AssistantPage keeps quota intact and shows one-tap Retry (#124, #125)',
+        (tester) async {
+      final usage = MemoryUsageStore();
+      final pending = Completer<String?>();
+      final model = _PendingModel(pending.future, nextReply: 'At 7 AM.');
+      final base = seed();
+      await tester.pumpWidget(ProviderScope(
+        overrides: [
+          repositoryProvider.overrideWithValue(_Repo(base, AssistantSettings.defaults)),
+          assistantVisibleProvider.overrideWithValue(true),
+          firebaseStatusProvider.overrideWithValue(const FirebaseStatus(available: true, appCheckActive: true)),
+          assistantModelProvider.overrideWithValue(model),
+          assistantUsageStoreProvider.overrideWith((ref) async => usage),
+        ],
+        child: const MaterialApp(
+          locale: Locale('en'),
+          supportedLocales: [Locale('ar'), Locale('en')],
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          home: Scaffold(body: AssistantPage()),
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byKey(const Key('askInput')), 'When is mass?');
+      await tester.tap(find.byTooltip('Send'));
+      await tester.pump();
+      await tester.pump();
+
+      // Ephemeral inactive overlay (e.g. notification shade) before hidden does not stick;
+      // timeout occurring while actually hidden skips background retry and preserves quota.
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      await tester.pump();
+
+      pending.completeError(TimeoutException('45 s'));
+      await tester.pumpAndSettle();
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+
+      expect(usage.read().count, 0);
+      expect(find.byKey(const Key('askRetryButton')), findsOneWidget);
+
+      await tester.enterText(find.byKey(const Key('askInput')), 'Next draft');
+      await tester.ensureVisible(find.byKey(const Key('askRetryButton')));
+      await tester.tap(find.byKey(const Key('askRetryButton')));
+      await tester.pumpAndSettle();
+      expect(find.text('At 7 AM.'), findsOneWidget);
+      expect(usage.read().count, 1);
+      expect(tester.widget<TextField>(find.byKey(const Key('askInput'))).controller?.text, 'Next draft');
+    });
+
     testWidgets('"Show suggested questions" on with an empty list shows no chips', (tester) async {
       await pump(tester, settings: AssistantSettings.fromMap({'showSuggestions': true}));
       expect(find.byType(ActionChip), findsNothing);
@@ -879,6 +1180,166 @@ void main() {
       expect(find.byKey(const Key('askInput')), findsOneWidget);
     });
   });
+
+  group('/ask unavailable contact actions (#117)', () {
+    final churchWithWa = ChurchSettings(
+      nameAr: 'كنيسة',
+      nameEn: 'Church',
+      addressAr: 'العصافرة',
+      addressEn: 'El-Asafra',
+      phones: [const PhoneEntry(labelAr: 'المكتب', labelEn: 'Office', number: '035368888')],
+      whatsapp: '01234567890',
+      whatsappChannel: 'https://whatsapp.com/channel/test',
+    );
+
+    Future<GoRouter> pumpUnavailable(
+      WidgetTester tester, {
+      required Widget child,
+      ChurchSettings? settings,
+      FeatureSettings? features,
+      Size size = const Size(320, 720),
+      String locale = 'ar',
+    }) async {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final base = SeedData(jsonDecode(File('assets/seed/seed.json').readAsStringSync()) as Map<String, dynamic>);
+      final repo = _UnavailableRepo(
+        base,
+        church: settings ?? churchWithWa,
+        featuresOverride: features ?? FeatureSettings.defaults,
+      );
+      final router = GoRouter(
+        initialLocation: '/ask',
+        routes: [
+          GoRoute(path: '/ask', builder: (_, _) => Scaffold(body: child)),
+          GoRoute(path: '/contact', builder: (_, _) => const Scaffold(body: Text('CONTACT_DEST'))),
+        ],
+      );
+      addTearDown(router.dispose);
+      await tester.pumpWidget(ProviderScope(
+        key: ValueKey('unavail-$locale-${size.width}-${child.runtimeType}-${(features ?? FeatureSettings.defaults).sections.hashCode}'),
+        overrides: [
+          repositoryProvider.overrideWithValue(repo),
+          assistantVisibleProvider.overrideWithValue(false),
+          firebaseStatusProvider.overrideWithValue(const FirebaseStatus(available: true, appCheckActive: false)),
+          assistantModelProvider.overrideWithValue(_FakeModel()),
+          assistantUsageStoreProvider.overrideWith((ref) async => MemoryUsageStore()),
+        ],
+        child: MaterialApp.router(
+          locale: Locale(locale),
+          supportedLocales: const [Locale('ar'), Locale('en')],
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          routerConfig: router,
+        ),
+      ));
+      await tester.pumpAndSettle();
+      return router;
+    }
+
+    testWidgets('AssistantGate shows Call, WhatsApp, and Contact us when /ask is unavailable across 320/400/1400 RTL & LTR',
+        (tester) async {
+      for (final (size, locale, callLabel, waLabel, contactLabel) in [
+        (const Size(320, 720), 'ar', 'اتصال', 'واتساب', 'تواصل معنا'),
+        (const Size(400, 800), 'ar', 'اتصال', 'واتساب', 'تواصل معنا'),
+        (const Size(1400, 900), 'en', 'Call', 'WhatsApp', 'Contact us'),
+      ]) {
+        final router = await pumpUnavailable(
+          tester,
+          child: AssistantGate(builder: (_) => const Text('NEVER')),
+          size: size,
+          locale: locale,
+        );
+        expect(tester.takeException(), isNull);
+        expect(find.text('NEVER'), findsNothing);
+        expect(find.byKey(const Key('askUnavailableCall')), findsOneWidget);
+        expect(find.byKey(const Key('askUnavailableWhatsapp')), findsOneWidget);
+        expect(find.byKey(const Key('askUnavailableContact')), findsOneWidget);
+        expect(find.descendant(of: find.byKey(const Key('askUnavailableCall')), matching: find.text(callLabel)),
+            findsOneWidget);
+        expect(find.descendant(of: find.byKey(const Key('askUnavailableWhatsapp')), matching: find.text(waLabel)),
+            findsOneWidget);
+        expect(find.descendant(of: find.byKey(const Key('askUnavailableContact')), matching: find.text(contactLabel)),
+            findsOneWidget);
+        await tester.tap(find.byKey(const Key('askUnavailableContact')));
+        await tester.pumpAndSettle();
+        expect(router.routerDelegate.currentConfiguration.uri.path, '/contact');
+        expect(find.text('CONTACT_DEST'), findsOneWidget);
+      }
+    });
+
+    testWidgets('AssistantPage also shows Call, WhatsApp channel fallback, and Contact us when unavailable',
+        (tester) async {
+      await pumpUnavailable(
+        tester,
+        child: const AssistantPage(),
+        settings: _church.copyWithSettings(whatsappChannel: 'https://whatsapp.com/channel/ch'),
+        size: const Size(390, 844),
+        locale: 'ar',
+      );
+      expect(find.byKey(const Key('askUnavailableCall')), findsOneWidget);
+      expect(find.byKey(const Key('askUnavailableWhatsapp')), findsOneWidget);
+      expect(find.text('قناة واتساب'), findsOneWidget);
+      expect(find.byKey(const Key('askUnavailableContact')), findsOneWidget);
+    });
+
+    testWidgets('Unavailable actions respect Sections.contactInfo, socials, and contactForm toggles', (tester) async {
+      await pumpUnavailable(
+        tester,
+        child: AssistantGate(builder: (_) => const Text('NEVER')),
+        features: _features({'contactInfo': false, 'socials': false, 'contactForm': false}),
+      );
+      expect(find.byKey(const Key('askUnavailableCall')), findsNothing);
+      expect(find.byKey(const Key('askUnavailableWhatsapp')), findsNothing);
+      expect(find.byKey(const Key('askUnavailableContact')), findsNothing);
+    });
+  });
+}
+
+class _UnavailableRepo extends SeedRepository {
+  _UnavailableRepo(super.seed, {required this.church, required this.featuresOverride});
+  final ChurchSettings church;
+  final FeatureSettings featuresOverride;
+  @override
+  Stream<ChurchSettings> settings() => Stream.value(church);
+  @override
+  Stream<FeatureSettings> features() => Stream.value(featuresOverride);
+}
+
+extension on ChurchSettings {
+  ChurchSettings copyWithSettings({String? whatsapp, String? whatsappChannel}) => ChurchSettings(
+        nameAr: nameAr,
+        nameEn: nameEn,
+        addressAr: addressAr,
+        addressEn: addressEn,
+        phones: phones,
+        whatsapp: whatsapp ?? this.whatsapp,
+        whatsappChannel: whatsappChannel ?? this.whatsappChannel,
+      );
+}
+
+class _PendingModel implements AssistantModel {
+  _PendingModel(this.first, {required this.nextReply});
+  final Future<String?> first;
+  final String nextReply;
+  int calls = 0;
+
+  @override
+  Future<void> warmUp() async {}
+
+  @override
+  Future<void> refreshToken() async {}
+
+  @override
+  Future<String?> generate({
+    required String model,
+    required String instruction,
+    required List<AssistantTurn> history,
+    required String prompt,
+  }) {
+    calls++;
+    return calls == 1 ? first : Future.value(nextReply);
+  }
 }
 
 class _FlakySettingsRepo extends SeedRepository {

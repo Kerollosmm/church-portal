@@ -17,12 +17,17 @@ class FirebaseAssistantModel implements AssistantModel {
   /// App Check itself is activated here, on the assistant's first use, not at
   /// start-up (ADR-037).
   @override
-  Future<void> warmUp() async {
+  Future<void> warmUp() async => _mintToken(forceRefresh: false, label: 'warm-up');
+
+  @override
+  Future<void> refreshToken() async => _mintToken(forceRefresh: true, label: 'refresh');
+
+  Future<void> _mintToken({required bool forceRefresh, required String label}) async {
     try {
       if (!await ensureAppCheckActivated()) return;
-      await FirebaseAppCheck.instance.getToken().timeout(const Duration(seconds: 15));
+      await FirebaseAppCheck.instance.getToken(forceRefresh).timeout(const Duration(seconds: 15));
     } catch (e) {
-      debugPrint('Assistant: App Check warm-up failed: $e');
+      debugPrint('Assistant: App Check $label failed: $e');
     }
   }
 

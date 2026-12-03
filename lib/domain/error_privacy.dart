@@ -4,6 +4,7 @@
 // A public church site under Egypt's PDPL: error reports carry no visitor
 // identity (no user id, e-mail, IP, phone), no form text (contact messages,
 // assistant questions) and no URL query strings.
+import 'dart:async';
 
 final RegExp _urlWithUserinfo = RegExp(r'([A-Za-z][A-Za-z0-9+.\-]*://)[^\s/?#"]*@');
 
@@ -47,30 +48,33 @@ String redact(String text, Iterable<String> secrets) {
   return scrubText(out);
 }
 
+const _expectedAssistantErrors = [
+  '429',
+  'quota',
+  'resource_exhausted',
+  'resource exhausted',
+  'rate limit',
+  'too many requests',
+  'billing',
+  'safety',
+  // Model safety / prompt blocks only (not "blocked by the client" network errors).
+  'blockreason',
+  'block_reason',
+  'blocked due to',
+  'prompt was blocked',
+  'response was blocked',
+  'candidate was blocked',
+];
+
+bool _matchesExpectedAssistantError(Object e) {
+  final t = e.toString().toLowerCase();
+  return _expectedAssistantErrors.any(t.contains);
+}
+
 /// Assistant failures the visitor already sees as a friendly message and
 /// that say nothing about a bug: quota / rate limits, billing, safety blocks.
 /// Not reported (they would only be noise).
-bool isUserFacingAssistantError(Object e) {
-  final t = e.toString().toLowerCase();
-  const expected = [
-    '429',
-    'quota',
-    'resource_exhausted',
-    'resource exhausted',
-    'rate limit',
-    'too many requests',
-    'billing',
-    'safety',
-    // Model safety / prompt blocks only (not "blocked by the client" network errors).
-    'blockreason',
-    'block_reason',
-    'blocked due to',
-    'prompt was blocked',
-    'response was blocked',
-    'candidate was blocked',
-  ];
-  return expected.any(t.contains);
-}
+bool isUserFacingAssistantError(Object e) => e is! TimeoutException && _matchesExpectedAssistantError(e);
 
 /// Keys of form / free-text data that are never sent, wherever they appear
 /// (extra, contexts, breadcrumb data). Compared lower-case.

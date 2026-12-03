@@ -21,6 +21,7 @@ import '../../domain/schedule.dart' show isSeasonActiveAt;
 import '../../domain/time_format.dart';
 import '../../domain/today.dart' show SynaxariumData;
 import '../../state/providers.dart';
+import '../widgets/assistant_gate.dart';
 import '../widgets/common.dart';
 import '../widgets/safe_markdown.dart';
 
@@ -43,7 +44,8 @@ class _Msg {
   final bool user;
   final String text;
   final bool error;
-  const _Msg(this.user, this.text, {this.error = false});
+  final String? retryQuestion;
+  const _Msg(this.user, this.text, {this.error = false, this.retryQuestion});
 }
 
 /// The model behind the assistant. Web: Firebase AI Logic. Android: the
@@ -66,19 +68,27 @@ class AssistantPage extends ConsumerStatefulWidget {
   ConsumerState<AssistantPage> createState() => _AssistantPageState();
 }
 
-class _AssistantPageState extends ConsumerState<AssistantPage> {
+class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindingObserver {
   final _input = TextEditingController();
   final _scroll = ScrollController();
   final List<_Msg> _messages = [];
-  late final AssistantConversation _conversation =
-      AssistantConversation(ref.read(assistantModelProvider),
-          defaultModel: AppConfig.geminiModel,
-          onError: (failure, st) => ErrorReporting.capture(failure, st, section: 'assistant'));
   bool _busy = false;
+  bool _inBackground = false;
+  bool _backgroundedDuringAsk = false;
+  late final AssistantConversation _conversation = AssistantConversation(
+    ref.read(assistantModelProvider),
+    defaultModel: AppConfig.geminiModel,
+    isBackgrounded: () => _inBackground,
+    onError: (failure, st) {
+      if (failure.isTimeout && (_inBackground || _backgroundedDuringAsk)) return;
+      ErrorReporting.capture(failure, st, section: 'assistant');
+    },
+  );
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     ref.read(assistantUsageStoreProvider.future).then(
           (u) => _conversation.limiter.usage ??= u,
           onError: (Object _) => _conversation.limiter.usage ??= MemoryUsageStore(),
@@ -87,6 +97,16 @@ class _AssistantPageState extends ConsumerState<AssistantPage> {
     // first question does not race it (the model also retries once).
     if (ref.read(firebaseStatusProvider).appCheckActive) {
       ref.read(assistantModelProvider).warmUp();
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.hidden || state == AppLifecycleState.paused) {
+      _inBackground = true;
+      if (_busy) _backgroundedDuringAsk = true;
+    } else if (state == AppLifecycleState.resumed) {
+      _inBackground = false;
     }
   }
 
@@ -121,6 +141,7 @@ class _AssistantPageState extends ConsumerState<AssistantPage> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _input.dispose();
     _scroll.dispose();
     super.dispose();
@@ -302,10 +323,11 @@ class _AssistantPageState extends ConsumerState<AssistantPage> {
       return;
     }
     final errorText = context.tr('askError');
+    _backgroundedDuringAsk = _inBackground;
     setState(() {
       _messages.add(_Msg(true, q));
       _busy = true;
-      _input.clear();
+      if (preset == null) _input.clear();
     });
     _scrollDown();
     try {
@@ -323,16 +345,17 @@ class _AssistantPageState extends ConsumerState<AssistantPage> {
       setState(() => _messages.add(switch (r.outcome) {
             AssistantOutcome.answer || AssistantOutcome.refused => _Msg(false, r.text),
             AssistantOutcome.sourceSearch => _Msg(false, _sourceSearchText(q, s)),
-            AssistantOutcome.error => _Msg(false, errorText, error: true),
+            AssistantOutcome.error => _Msg(false, errorText, error: true, retryQuestion: q),
             final o => _Msg(false, _blockedText(o, s), error: true),
           }));
     } catch (e, st) {
       debugPrint('Assistant error: ${e.runtimeType}');
-      if (!isUserFacingAssistantError(e)) {
+      final bgTimeout = isTimeoutAssistantError(e) && (_inBackground || _backgroundedDuringAsk);
+      if (!isUserFacingAssistantError(e) && !bgTimeout) {
         ErrorReporting.capture(AssistantFailure.from(e, [q]), st, section: 'assistant');
       }
       if (!mounted) return;
-      setState(() => _messages.add(_Msg(false, errorText, error: true)));
+      setState(() => _messages.add(_Msg(false, errorText, error: true, retryQuestion: q)));
     } finally {
       if (mounted) {
         setState(() => _busy = false);
@@ -386,13 +409,7 @@ class _AssistantPageState extends ConsumerState<AssistantPage> {
     if (!settings.hasValue && settings.isLoading) {
       return const Center(child: CircularProgressIndicator());
     }
-    if (!visible) {
-      return PageBody(
-        header: CustomizablePageHeader(
-            pageKey: CustomizablePages.ask, title: context.tr('askTitle'), icon: Icons.auto_awesome_rounded),
-        children: [const PageIntro(pageKey: CustomizablePages.ask), EmptyState(message: context.tr('askUnavailable'), icon: Icons.smart_toy_outlined)],
-      );
-    }
+    if (!visible) return const AssistantUnavailablePage();
     final cfg = ref.watch(assistantSettingsProvider).value ?? AssistantSettings.defaults;
     // No chips unless the admin turned "Show suggested questions" on; no
     // built-in fallbacks.
@@ -502,8 +519,23 @@ class _AssistantPageState extends ConsumerState<AssistantPage> {
         child: m.user
             ? SelectableText(m.text, style: TextStyle(color: context.pal.onBar, height: 1.6))
             // Replies and notices are Markdown: render the safe subset (ADR-030).
-            : SafeMarkdown(m.text,
-                style: TextStyle(color: m.error ? context.pal.ink : context.pal.ink, height: 1.6)),
+            : Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  SafeMarkdown(m.text,
+                      style: TextStyle(color: m.error ? context.pal.ink : context.pal.ink, height: 1.6)),
+                  if (m.retryQuestion != null) ...[
+                    const SizedBox(height: 6),
+                    TextButton.icon(
+                      key: const Key('askRetryButton'),
+                      onPressed: _busy ? null : () => _send(m.retryQuestion),
+                      icon: const Icon(Icons.refresh_rounded, size: 18),
+                      label: Text(context.tr('retry')),
+                    ),
+                  ],
+                ],
+              ),
       ),
     );
   }

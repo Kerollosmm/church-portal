@@ -1,6 +1,6 @@
 # حالة التنفيذ (Phase 7 Status Tracker)
 
-> **Status:** Part A closed on `main` (`#214` Plan `7910b10`, `PR 7.1` `#215` `a0b9515` + Checklist A live, `PR 7.2` `#216` `b5505d3` + Checklist B `403`/`200` live, `PR 7.3` `#217` `7739e3d` + `#218` `0f37f33`, `PR 7.4` `#219` `f9afaa8`, `PR 7.5` `#220` `acb2a56` live verified). Part B `PR 7A` (`#221` `24416e1` + follow-up `#222` `7f1ac7f`, `ADR-106`) and `PR 7B` (`#223` `1a21249`, `ADR-107`) are merged and live verified. Combined **`PR 7C + PR 7D-1` (`fix/p7cd1-guillemets-and-contact-retry`, `ADR-108`)** is in flight while `Owner Checklist C` progresses on the owner's side.
+> **Status:** Part A closed on `main` (`#214` Plan `7910b10`, `PR 7.1` `#215` `a0b9515` + Checklist A live, `PR 7.2` `#216` `b5505d3` + Checklist B `403`/`200` live, `PR 7.3` `#217` `7739e3d` + `#218` `0f37f33`, `PR 7.4` `#219` `f9afaa8`, `PR 7.5` `#220` `acb2a56` live verified). Part B `PR 7A` (`#221` `24416e1` + follow-up `#222` `7f1ac7f`, `ADR-106`), `PR 7B` (`#223` `1a21249`, `ADR-107`), and combined `PR 7C + PR 7D-1` (`#224` `67957b4`, `ADR-108`) are merged and live verified. **`PR 7D-2` (`fix/p7d2-assistant-resilience`, `ADR-109`)** is in flight while `Owner Checklist C` progresses on the owner's side.
 
 ---
 
@@ -55,8 +55,8 @@ Do **not** open any Part B branch until every box below is checked (unless an ex
 |---|---|---|---|---|
 | `PR 7A` Share & static `.html` OG previews (`#108`, `#110`, `#118`, `#121`) | `#221` + `#222` (`feat/p7a-share-and-og-previews`, `fix/canonical-and-drawer-contrast`) | `24416e1`, `7f1ac7f` | `ADR-106` | `tool/gen_og_shells.mjs` + extensionless/`**/*.html` `no-cache`, `formatVerseShareText`/`formatPassageShareText`/`webSharePayload`, `shareOrCopy`, selectable readings + per-passage «نسخ»; `#222` fixed comment-aware canonical rewrite & drawer contrast; live `390 px` verified |
 | `PR 7B` Readings polish (`#112`, `#113`, verify `#109`/`#114`) | `#223` (`fix/p7b-readings-polish`) | `1a21249` | `ADR-107` | Post-rollover `readKatamerosButton` (`liturgicalDayProvider`), «قراءات الغد» badge, localized `weekdayName + formatDate + CopticDate` header, `#109`/`#114` verified on live |
-| `PR 7C + 7D-1` First phone screen (`#115`), Contact retry (`#111`) & `#119` closeout | `fix/p7cd1-guillemets-and-contact-retry` | — | `ADR-108` | Flush `'«${shown.text}»'` hero verse (`#116` stays open `needs-device-repro`); cancellable 11 s once-retry on online `permission-denied` with fresh doc ID, clear draft-preserving error without "busy"; `/notices -> /notifications` verified live (`#119`) |
-| `PR 7D-2` Assistant resilience (`#117`, `#123`–`#126`) | — | — | — | |
+| `PR 7C + 7D-1` First phone screen (`#115`), Contact retry (`#111`) & `#119` closeout | `#224` (`fix/p7cd1-guillemets-and-contact-retry`) | `67957b4` | `ADR-108` | Flush `'«${shown.text}»'` hero verse (`#116` stays open `needs-device-repro`); cancellable 11 s once-retry on online `permission-denied` with fresh doc ID, clear draft-preserving error without "busy"; `/notices -> /notifications` verified live (`#119`) |
+| `PR 7D-2` Assistant resilience (`#117`, `#123`–`#126`) | `fix/p7d2-assistant-resilience` | — | `ADR-109` | `AssistantUnavailablePage` contact actions (`#117`), post-success `limiter.record`, `trimAssistantPayload` + `TextEncoder` byte limit + bounded IO read (`#123`), `500` backoff + Retry button (`#124`), backgrounded timeout suppression (`#125`), App Check `getToken(true)` refresh (`#126`) |
 | `PR 7E` Admin polish (Muse bugs) & `#158`/`#172` closeout | — | — | — | |
 
 ---
