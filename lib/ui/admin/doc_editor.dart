@@ -1933,6 +1933,7 @@ class DocEditorState extends State<DocEditor> {
       return;
     }
     final cur = parseFieldDateTime(c.text);
+    final hasExplicitTime = dateTimeRe.firstMatch(normalizeDigits(c.text.trim())) != null;
     final initial = cur == null ? DateTime(now.year, now.month, now.day) : DateTime(cur.$1, cur.$2, cur.$3);
     final first = DateTime(2000), last = DateTime(2100, 12, 31);
     final d = await showDatePicker(
@@ -1947,8 +1948,18 @@ class DocEditorState extends State<DocEditor> {
       c.text = formatPickedDate(d.year, d.month, d.day);
       return;
     }
-    final t = await time(cur == null ? null : (cur.$4, cur.$5));
-    if (t == null || !mounted || epoch != _resetEpoch) return;
+    final t = await time(cur != null && hasExplicitTime ? (cur.$4, cur.$5) : null);
+    if (!mounted || epoch != _resetEpoch) return;
+    if (t == null) {
+      if (cur != null && hasExplicitTime) {
+        c.text = formatPickedDateTime(d.year, d.month, d.day, cur.$4, cur.$5);
+      } else {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          SnackBar(content: Text(context.tr('dateTimeTimeCancelled'))),
+        );
+      }
+      return;
+    }
     c.text = formatPickedDateTime(d.year, d.month, d.day, t.$1, t.$2);
   }
 

@@ -494,8 +494,8 @@ const adminCollections = <CollectionDef>[
     _imageField,
     FieldDef('active', 'مُفعّل', 'Active', FieldType.boolean,
         newBool: false,
-        hintAr: 'فعّله لما التنويه يكمل ويجهز للنشر.',
-        hintEn: 'Turn on once the alert is ready to publish.'),
+        hintAr: 'فعّله لما التنويه يكمل ويجهز للنشر (يجب أن يكون «مُفعّل» و«ظاهر في الموقع» معًا مفتوحين ليظهر للزوار).',
+        hintEn: 'Turn on once the alert is ready to publish (both Active and Visible on the site must be on for visitors to see it).'),
     FieldDef('startsAt', 'يبدأ', 'Starts', FieldType.dateTime),
     FieldDef('endsAt', 'ينتهي', 'Ends', FieldType.dateTime),
     _visibleField,
@@ -1055,13 +1055,7 @@ const churchInfoDoc = DocDef(
     FieldDef('facebook', 'فيسبوك', 'Facebook', FieldType.url, group: FieldGroup.contacts),
     FieldDef('youtube', 'يوتيوب', 'YouTube', FieldType.url, group: FieldGroup.contacts),
     FieldDef('instagram', 'إنستغرام', 'Instagram', FieldType.url, group: FieldGroup.contacts),
-    // Hero & verse group
-    FieldDef('verseAr', 'الآية (عربي)', 'Verse (Arabic)', FieldType.text, group: FieldGroup.hero),
-    FieldDef('verseEn', 'الآية (إنجليزي)', 'Verse (English)', FieldType.text, lang: 'en', group: FieldGroup.hero),
-    FieldDef('verseRefAr', 'الشاهد (عربي)', 'Verse reference (Arabic)', FieldType.text,
-        maxLength: 60, group: FieldGroup.hero),
-    FieldDef('verseRef', 'الشاهد (إنجليزي)', 'Verse reference (English)', FieldType.text,
-        maxLength: 60, lang: 'en', group: FieldGroup.hero),
+    // Hero group
     FieldDef('heroImageUrl', 'صورة الواجهة (رابط)', 'Hero image URL', FieldType.url, group: FieldGroup.hero),
     // History & altars group
     FieldDef('historyAr', 'التاريخ (عربي)', 'History (Arabic)', FieldType.multiline,

@@ -898,6 +898,7 @@ void main() {
       await tester.pumpAndSettle();
       final before = tester.state<FeaturesEditorState>(find.byType(FeaturesEditor));
       await tester.tap(find.byKey(const ValueKey('theme-navy')));
+      await tester.pump();
       await tester.tap(find.byKey(const Key('features-save')));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('confirm-ok')));
@@ -947,6 +948,7 @@ void main() {
       final up = tester.widget<IconButton>(find.byKey(ValueKey('home-${order.first}-up')));
       expect(up.onPressed, isNull);
       await tester.tap(find.byKey(ValueKey('home-$second-up')));
+      await tester.pump();
       await tester.tap(find.byKey(const Key('features-save')));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('confirm-ok')));

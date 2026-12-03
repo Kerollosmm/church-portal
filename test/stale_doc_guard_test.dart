@@ -966,7 +966,7 @@ void main() {
       expect(find.text(adminStrings['updatedElsewhere']![1]), findsOneWidget);
 
       // Saving while stale aborts via saveDocsFresh and keeps remote data intact.
-      await tester.tap(find.byKey(const Key('saveContactCats')));
+      await tester.tap(find.byKey(const ValueKey('unsaved-bar-save')));
       await tester.pumpAndSettle();
       expect(find.textContaining(adminStrings['staleDocError']![1]), findsOneWidget);
       expect(backend.docSaves, isEmpty);

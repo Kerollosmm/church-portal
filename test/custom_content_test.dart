@@ -1054,7 +1054,8 @@ void main() {
       expect(newId, isNot('c4'));
       expect(newId, isNot('c5'));
       await tester.enterText(labelKeys, 'شكر');
-      await tester.tap(find.byKey(const Key('saveContactCats')));
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('unsaved-bar-save')));
       await tester.pumpAndSettle();
       final cats = b.savedDocs['settings/contact']!['categories'] as Map;
       expect(cats.keys, ['c1', 'c2', 'c3', newId]);
