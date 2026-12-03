@@ -143,16 +143,6 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
       onBrowserBackDiscard: _resetForm,
       child: Scaffold(
         backgroundColor: context.pal.background,
-        floatingActionButton: _cats == null || !_dirty
-            ? null
-            : FloatingActionButton.extended(
-                key: const Key('saveContactCats'),
-                backgroundColor: context.pal.primary,
-                foregroundColor: context.pal.onPrimary,
-                onPressed: _saving ? null : _save,
-                icon: const Icon(Icons.save_outlined),
-                label: Text(context.tr('save')),
-              ),
         bottomNavigationBar: UnsavedBar(
           dirty: _dirty,
           saving: _saving,

@@ -43,6 +43,11 @@ List<AdminDoc> sortAdminDocs(CollectionDef def, List<AdminDoc> docs) {
   int? n(Object? v) => v is int ? v : (v is num ? v.toInt() : null);
   final list = [...docs];
   list.sort((a, b) {
+    if (def.name == 'priests') {
+      final ga = priestStatus(a.data) == 'departed' ? 1 : 0;
+      final gb = priestStatus(b.data) == 'departed' ? 1 : 0;
+      if (ga != gb) return ga.compareTo(gb);
+    }
     final oa = n(a.data['order']) ?? (def.orderable ? 1 << 30 : n(a.data['weekday']) ?? 99);
     final ob = n(b.data['order']) ?? (def.orderable ? 1 << 30 : n(b.data['weekday']) ?? 99);
     if (oa != ob) return oa.compareTo(ob);
@@ -187,7 +192,11 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
   Timer? _scheduleTimer;
   DateTime? _scheduledBoundaryUtc;
   bool _scheduledCapped = false;
-  final _FabSnackHeightTracker _fabHeightTracker = _FabSnackHeightTracker();
+  late final _FabSnackHeightTracker _fabHeightTracker = _FabSnackHeightTracker(
+    onChanged: () => WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) setState(() {});
+    }),
+  );
 
   /// The list as last shown (slug uniqueness checks in the editor).
   List<AdminDoc> _lastDocs = const [];
@@ -310,6 +319,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
   void _cancelFabCooldown() {
     _fabCooldownTimer?.cancel();
     _fabCooldownTimer = null;
+    if (mounted) setState(() {});
   }
 
   CollectionDef get def => widget.def;
@@ -1196,9 +1206,13 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
   double _listBottomPadding(BuildContext context) {
     final scale = MediaQuery.textScalerOf(context).scale(1.0).clamp(1.0, 2.5);
     final safeBottom = MediaQuery.paddingOf(context).bottom;
+    final undoClearance = (_undo.hasActiveBar || _fabCooldownTimer != null)
+        ? _fabHeightTracker.lastUndoSnackHeight + _UndoClearFabLocation.undoGap
+        : 0.0;
     // Extended FAB starts at 56 px + 16 px Scaffold margin and grows with text scale;
-    // keep the last card's footer actions completely clear above it.
-    return 104 + (scale - 1.0) * 32 + safeBottom;
+    // keep the last card's footer actions completely clear above it (and above
+    // the elevated Undo FAB when a SnackBar or post-close cooldown is active).
+    return 104 + (scale - 1.0) * 32 + safeBottom + undoClearance;
   }
 
   Widget _visibilityButton(
@@ -2060,6 +2074,10 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
   }
 
   Future<void> _reorder(BuildContext context, List<AdminDoc> docs, int from, int to) async {
+    if (from < 0 || from >= docs.length || to < 0 || to >= docs.length || from == to) return;
+    if (def.name == 'priests' && priestStatus(docs[from].data) != priestStatus(docs[to].data)) {
+      return;
+    }
     final list = [...docs];
     final moved = list.removeAt(from);
     list.insert(to, moved);
@@ -2787,7 +2805,9 @@ int reorderBase(CollectionDef def, {String? status}) =>
     (def.id == 'departedPriests' || status == 'departed') ? 1000 : 0;
 
 class _FabSnackHeightTracker {
+  final VoidCallback? onChanged;
   double lastUndoSnackHeight = 64.0;
+  _FabSnackHeightTracker({this.onChanged});
 }
 
 /// Places the "Add" FAB at standard `endFloat` normally, and elevates it with a
@@ -2807,7 +2827,11 @@ class _UndoClearFabLocation extends StandardFabLocation with FabEndOffsetX, FabF
     if (!holdElevated) return baseY;
     final snackH = scaffoldGeometry.snackBarSize.height;
     if (snackH > 0.0) {
-      tracker.lastUndoSnackHeight = math.max(snackH, 56.0);
+      final nextH = math.max(snackH, 56.0);
+      if ((nextH - tracker.lastUndoSnackHeight).abs() > 0.5) {
+        tracker.lastUndoSnackHeight = nextH;
+        tracker.onChanged?.call();
+      }
     }
     final fabH = scaffoldGeometry.floatingActionButtonSize.height;
     final effectiveSnackH = math.max(snackH, tracker.lastUndoSnackHeight);

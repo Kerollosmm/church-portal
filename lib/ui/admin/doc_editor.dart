@@ -1948,7 +1948,17 @@ class DocEditorState extends State<DocEditor> {
       return;
     }
     final t = await time(cur == null ? null : (cur.$4, cur.$5));
-    if (t == null || !mounted || epoch != _resetEpoch) return;
+    if (!mounted || epoch != _resetEpoch) return;
+    if (t == null) {
+      if (cur != null) {
+        c.text = formatPickedDateTime(d.year, d.month, d.day, cur.$4, cur.$5);
+      } else {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          SnackBar(content: Text(context.tr('dateTimeTimeCancelled'))),
+        );
+      }
+      return;
+    }
     c.text = formatPickedDateTime(d.year, d.month, d.day, t.$1, t.$2);
   }
 

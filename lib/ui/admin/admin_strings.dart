@@ -597,6 +597,7 @@ const Map<String, List<String>> adminStrings = {
   'enterEmailFirst': ['اكتب بريدك الإلكتروني أولًا', 'Enter your email first'],
   'resetFailed': ['تعذّر إرسال بريد إعادة التعيين الآن. حاول مرة أخرى بعد قليل.', 'Could not send the reset email right now. Please try again shortly.'],
   'noChanges': ['لا توجد تغييرات للحفظ', 'No changes to save'],
+  'dateTimeTimeCancelled': ['تم إلغاء اختيار الوقت؛ لم يُطبق التاريخ.', 'Time picker cancelled; date was not applied.'],
   'updatedElsewhere': ['عدّل مشرف آخر هذه البيانات. أعد التحميل لرؤية آخر نسخة (ستُفقد تعديلاتك غير المحفوظة).', 'Another admin changed this. Reload to see the latest version (your unsaved edits will be lost).'],
   'staleDocError': [
     'عدّل مشرف آخر هذا العنصر — أعد التحميل لرؤية آخر التعديلات قبل الحفظ.',

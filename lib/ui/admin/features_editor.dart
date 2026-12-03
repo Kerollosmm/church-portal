@@ -344,8 +344,9 @@ List<Map<String, dynamic>> featuresSaveWrites(FeatureSettings next, Map<String, 
   if (next.aboutMilestones && (stored == null || !stored.containsKey('aboutMilestones'))) {
     base.remove('aboutMilestones');
   }
-  // Same for errorReporting (ADR-034, default on).
-  if (next.errorReporting && (stored == null || !stored.containsKey('errorReporting'))) {
+  // Same for errorReporting (ADR-034, default on; never rewrite when unchanged
+  // so concurrent owner toggles in Advanced are not overwritten).
+  if (next.errorReporting == storedF.errorReporting) {
     base.remove('errorReporting');
   }
   // Same for imageStyles (ADR-023): nothing to write until a default is set.
@@ -666,20 +667,26 @@ class FeaturesEditorState extends State<FeaturesEditor> {
       onBrowserBackDiscard: _resetForm,
       child: Scaffold(
         backgroundColor: context.pal.background,
-        floatingActionButton: FloatingActionButton.extended(
-          key: const Key('features-save'),
-          heroTag: 'features-save',
-          backgroundColor: _dirty ? context.pal.primary : context.pal.muted,
-          foregroundColor: context.pal.onBar,
-          onPressed: (_saving || widget.reverting) ? null : _save,
-          icon: _saving
-              ? SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2, color: context.pal.onBar))
-              : const Icon(Icons.save),
-          label: Text(context.tr(_dirty ? 'saveChanges' : 'save')),
-        ),
+        floatingActionButton: _dirty
+            ? null
+            : FloatingActionButton.extended(
+                key: const Key('features-save-idle'),
+                heroTag: 'features-save',
+                backgroundColor: context.pal.muted,
+                foregroundColor: context.pal.onBar,
+                onPressed: (_saving || widget.reverting) ? null : _save,
+                icon: _saving
+                    ? SizedBox.square(
+                        dimension: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2, color: context.pal.onBar),
+                      )
+                    : const Icon(Icons.save),
+                label: Text(context.tr('save')),
+              ),
         bottomNavigationBar: UnsavedBar(
           dirty: _dirty,
           saving: _saving || widget.reverting,
+          saveKey: const Key('features-save'),
           onSave: _save,
           onCancel: _cancelEdits,
         ),

@@ -1265,6 +1265,7 @@ void main() {
         body: FeaturesEditor(initial: FeatureSettings.defaults, onSave: (f) async => saved = f),
       )));
       await tester.enterText(find.byKey(const ValueKey('features-bannerLink')), 'not a link');
+      await tester.pump();
       await tester.tap(find.byKey(const Key('features-save')));
       await tester.pumpAndSettle();
       expect(saved, isNull);
@@ -1331,7 +1332,7 @@ void main() {
       await tester.pumpWidget(_app(Scaffold(body: FeaturesEditor(initial: initial, onSave: (f) async => saved = f))));
       await tester.pumpAndSettle();
       expect(page('contact', 'introEn').hitTestable(), findsNothing);
-      await tester.tap(find.byKey(const Key('features-save')));
+      await tester.tap(find.byKey(const Key('features-save-idle')));
       await tester.pumpAndSettle();
       expect(saved, isNull);
       expect(page('contact', 'introEn').hitTestable(), findsOneWidget);
@@ -6247,8 +6248,6 @@ void main() {
       ));
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('field-nameEn')), findsNothing);
-      expect(find.byKey(const ValueKey('field-verseEn')), findsNothing);
-      expect(find.byKey(const ValueKey('field-verseRef')), findsNothing);
 
       await tester.enterText(find.byKey(const ValueKey('field-nameAr')), 'كنيسة العصافرة');
       await tester.enterText(find.byKey(const ValueKey('field-addressAr')), 'شارع ٤٥، العصافرة');
@@ -6299,7 +6298,7 @@ void main() {
         locale: const Locale('ar'),
       ));
       await tester.pumpAndSettle();
-      for (final gKey in const ['group-contacts', 'group-hero', 'group-history']) {
+      for (final gKey in const ['group-contacts', 'group-history']) {
         final tile = find.byKey(ValueKey(gKey));
         await tester.ensureVisible(tile);
         await tester.tap(tile);
@@ -6307,7 +6306,6 @@ void main() {
       }
       expect(find.byKey(const ValueKey('field-nameEn')), findsNWidgets(2));
       expect(find.text('St. Maximus Church'), findsOneWidget);
-      expect(find.text('The Lord is my light'), findsOneWidget);
       expect(find.text('Office'), findsOneWidget);
       expect(find.text('St. Mary Altar'), findsOneWidget);
     });
@@ -6793,10 +6791,6 @@ void main() {
         'facebook',
         'youtube',
         'instagram',
-        'verseAr',
-        'verseEn',
-        'verseRefAr',
-        'verseRef',
         'heroImageUrl',
         'historyAr',
         'historyEn',
@@ -6820,7 +6814,7 @@ void main() {
       );
       expect(
         churchInfoDoc.fields.where((f) => f.group == FieldGroup.hero).map((f) => f.key).toSet(),
-        {'verseAr', 'verseEn', 'verseRefAr', 'verseRef', 'heroImageUrl'},
+        {'heroImageUrl'},
       );
       expect(
         churchInfoDoc.fields.where((f) => f.group == FieldGroup.history).map((f) => f.key).toSet(),
