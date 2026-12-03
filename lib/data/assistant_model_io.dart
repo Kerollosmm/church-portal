@@ -65,7 +65,7 @@ class WorkerAssistantModel implements AssistantModel {
       })));
       final res = await req.close().timeout(remaining());
       if (res.statusCode != 200) {
-        final snippet = await _readErrorSnippet(res, timeout: remaining());
+        final snippet = await readWorkerErrorSnippet(res, timeout: remaining());
         final code = _workerErrorCode(snippet);
         debugPrint('Assistant worker HTTP ${res.statusCode}${code.isEmpty ? '' : ' $code'}');
         throw AssistantWorkerException(res.statusCode, code);
@@ -82,7 +82,9 @@ class WorkerAssistantModel implements AssistantModel {
 
 AssistantModel createAssistantModel() => const WorkerAssistantModel();
 
-Future<String> _readErrorSnippet(
+/// Best-effort bounded read of an error response body; falls back to '' on
+/// timeout or stream error so the HTTP status code is never masked.
+Future<String> readWorkerErrorSnippet(
   Stream<List<int>> stream, {
   required Duration timeout,
   int maxBytes = 8 * 1024,
@@ -98,7 +100,11 @@ Future<String> _readErrorSnippet(
     return utf8.decode(bytes, allowMalformed: true);
   }
 
-  return collect().timeout(timeout);
+  try {
+    return await collect().timeout(timeout);
+  } catch (_) {
+    return '';
+  }
 }
 
 /// Reads a UTF-8 Worker response stream within [timeout] and [maxBytes]

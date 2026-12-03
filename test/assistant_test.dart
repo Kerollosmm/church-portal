@@ -566,6 +566,14 @@ void main() {
 
       final ok = Stream<List<int>>.fromIterable([utf8.encode('{"text":"أهلًا"}')]);
       expect(await readBoundedWorkerResponse(ok), '{"text":"أهلًا"}');
+
+      final stalledErr = StreamController<List<int>>();
+      addTearDown(stalledErr.close);
+      expect(await readWorkerErrorSnippet(stalledErr.stream, timeout: Duration.zero), isEmpty);
+      expect(
+        await readWorkerErrorSnippet(Stream<List<int>>.error(StateError('reset')), timeout: const Duration(seconds: 1)),
+        isEmpty,
+      );
     });
 
     test('transient 500 retries once with backoff and reports neither error nor extra quota when retry succeeds (#124)',
