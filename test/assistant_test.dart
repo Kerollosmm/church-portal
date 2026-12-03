@@ -386,6 +386,11 @@ void main() {
       expect(u.reached('20261103', 3), isTrue);
       expect(u.reached('20261104', 3), isFalse);
       expect(u.recorded('20261104'), const DailyUsage('20261104', 1));
+      expect(const DailyUsage('20261105', 2).recorded('20261104'), const DailyUsage('20261104', 1));
+      expect(
+        const DailyUsage('20261105', 2).recorded('20261104', preserveNewer: true),
+        const DailyUsage('20261105', 2),
+      );
       expect(newDeviceId(), matches(RegExp(r'^[0-9a-f]{32}$')));
       expect(newDeviceId(), isNot(newDeviceId()));
     });
@@ -672,6 +677,22 @@ void main() {
       final oldDayReply = await lateOldAsk;
 
       expect((newDayReply.ok, oldDayReply.ok, store.read()), (true, true, const DailyUsage('20261104', 1)));
+    });
+
+    test('clock correction backwards still counts admitted questions and enforces daily limit', () async {
+      final store = MemoryUsageStore()..write(const DailyUsage('20261105', 2));
+      final c = AssistantConversation(_FakeModel(), defaultModel: 'd', retryDelay: Duration.zero)
+        ..limiter.usage = store;
+      final s = AssistantSettings.fromMap({'perDay': 3, 'perMinute': 10});
+      final correctedNow = DateTime.utc(2026, 11, 4, 12);
+
+      for (var i = 0; i < 3; i++) {
+        final r = await _ask(c, 'q$i', now: correctedNow, s: s);
+        expect(r.ok, isTrue, reason: 'ask $i should succeed');
+      }
+      expect(store.read(), const DailyUsage('20261104', 3));
+      final blocked = await _ask(c, 'q3', now: correctedNow, s: s);
+      expect(blocked.outcome, AssistantOutcome.rateLimitedDay);
     });
   });
 

@@ -30,9 +30,16 @@ class DailyUsage {
 
   bool reached(String today, int limit) => countOn(today) >= limit;
 
-  DailyUsage recorded(String today) {
-    final comparable = day.length == 8 && today.length == 8;
-    if (comparable && day.compareTo(today) > 0) return this;
+  bool _isNewerThan(String other) {
+    if (day.length != 8) return false;
+    if (other.length != 8) return false;
+    return day.compareTo(other) > 0;
+  }
+
+  DailyUsage recorded(String today, {bool preserveNewer = false}) {
+    if (preserveNewer) {
+      if (_isNewerThan(today)) return this;
+    }
     return DailyUsage(today, countOn(today) + 1);
   }
 

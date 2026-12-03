@@ -100,6 +100,8 @@ class AssistantRateLimiter {
 
   int get total => _total;
 
+  String get currentDay => usage?.read().day ?? '';
+
   AssistantOutcome? check(DateTime now, AssistantSettings s, {int pending = 0}) {
     final u = usage;
     if (u != null) {
@@ -112,11 +114,11 @@ class AssistantRateLimiter {
     return null;
   }
 
-  void record(DateTime now) {
+  void record(DateTime now, {bool preserveNewer = false}) {
     _sent.add(now);
     _total++;
     final u = usage;
-    if (u != null) u.write(u.read().recorded(cairoDayKey(now)));
+    if (u != null) u.write(u.read().recorded(cairoDayKey(now), preserveNewer: preserveNewer));
   }
 }
 
@@ -387,6 +389,7 @@ class AssistantConversation {
       history: _history,
       prompt: prompt,
     ));
+    final dayBefore = limiter.currentDay;
     _inFlight++;
     final String text;
     try {
@@ -395,8 +398,8 @@ class AssistantConversation {
       _inFlight--;
     }
     if (text.isEmpty) return const AssistantReply(AssistantOutcome.error);
-    // Count only usable responses toward the visitor's 3/day & 4/min quotas.
-    limiter.record(now);
+    // Count only usable responses; guard newer days written while in flight without blocking clock corrections.
+    limiter.record(now, preserveNewer: limiter.currentDay != dayBefore);
     return _buildSuccessfulReply(text, prompt, settings, arabic);
   }
 
