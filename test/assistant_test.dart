@@ -636,6 +636,22 @@ void main() {
       final r = await _ask(c, 'When is mass?');
       expect((r.outcome, m.calls.length), (AssistantOutcome.error, 1));
     });
+
+    test('late older-day completion does not overwrite newer-day quota count after Cairo midnight', () async {
+      final olderGate = Completer<String?>();
+      final model = _PendingModel(olderGate.future, nextReply: 'Newer day answer');
+      final store = MemoryUsageStore();
+      final c = AssistantConversation(model, defaultModel: 'd', retryDelay: Duration.zero)..limiter.usage = store;
+      final beforeMidnight = DateTime.utc(2026, 11, 3, 21, 59); // 20261103 Cairo
+      final afterMidnight = DateTime.utc(2026, 11, 3, 22, 1); // 20261104 Cairo
+
+      final lateOldAsk = _ask(c, 'q-old', now: beforeMidnight);
+      final newDayReply = await _ask(c, 'q-new', now: afterMidnight);
+      olderGate.complete('Older day answer');
+      final oldDayReply = await lateOldAsk;
+
+      expect((newDayReply.ok, oldDayReply.ok, store.read()), (true, true, const DailyUsage('20261104', 1)));
+    });
   });
 
   group('assistant settings', () {
