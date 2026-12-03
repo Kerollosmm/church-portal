@@ -160,14 +160,15 @@ void _registerDuplicationTests() {
         'showInNav': true,
         'featured': true,
         'visible': true,
-        'slug': 'donations-copy-2',
+        'slug': 'donations',
+        'order': 7,
         'blocks': ['b1', {'type': 'paragraph', 'textAr': 'hi'}],
       },
-      takenSlugs: {'donations-copy'},
+      takenSlugs: {'donations-copy', 'donations-copy-2'},
     );
     expect((res.defaults['titleAr'], res.defaults['titleEn']), ('نسخة من التبرعات', 'Copy of Donations'));
     expect((res.defaults['visible'], res.defaults['featured'], res.defaults['placement']), (false, false, PagePlacements.nav));
-    expect((res.defaults['slug'], res.droppedOwnedImage), ('donations-copy-2', false));
+    expect((res.defaults['slug'], res.defaults['order'], res.droppedOwnedImage), ('donations-copy-3', 7, false));
   });
 
   test('buildDuplicatePageDefaults retains URL cover and drops inline cover', () {
@@ -209,19 +210,23 @@ void _registerDuplicationTests() {
     expect((meeting.defaults['visible'], alert.defaults['visible'], alert.defaults['active']), (false, false, false));
   });
 
-  test('buildDuplicateDocDefaults shifts season dates and filters entry gallery owned media', () {
+  test('buildDuplicateDocDefaults shifts season dates, handles categories slugs, and filters entry gallery', () {
     final season = buildDuplicateDocDefaults('seasons', {
       'nameAr': 'صوم الميلاد',
       'active': true,
       'announceUpcoming': true,
+      'announceFrom': DateTime.utc(2025, 11, 10, 6, 0),
       'startsAt': DateTime.utc(2025, 11, 25, 4, 0),
       'endsAt': DateTime.utc(2026, 1, 7, 10, 0),
       'replaceDates': ['2026-01-06'],
       'image': {'source': MediaSource.url, 'url': 'https://example.com/s.jpg'},
     });
     expect((season.defaults['active'], season.defaults['announceUpcoming']), (false, false));
-    expect((season.defaults['startsAt'] as DateTime).year, 2026);
+    expect(((season.defaults['announceFrom'] as DateTime).year, (season.defaults['startsAt'] as DateTime).year), (2026, 2026));
     expect(season.defaults['replaceDates'], ['2027-01-06']);
+
+    final cat = buildDuplicateDocDefaults('categories', {'titleAr': 'خدمات', 'slug': 'services'}, takenSlugs: {'services-copy'});
+    expect(cat.defaults['slug'], 'services-copy-2');
 
     final entry = buildDuplicateDocDefaults('entries', {
       'titleAr': 'رحلة',
@@ -266,8 +271,10 @@ void _registerScalarParserTests() {
   test('looseDate helpers validate, parse, clamp month days, and format partial dates', () {
     expect((daysInMonth(2024, 2), daysInMonth(2025, 2)), (29, 28));
     expect((isValidLooseDate('2026'), isValidLooseDate('999'), isValidLooseDate('2025-02-29')), (true, false, false));
-    expect((parseLooseDate('٢٠٢٤-٠٢'), formatLooseDateValue(2025), formatLooseDateValue(2025, 2, 31)),
-        ((year: 2024, month: 2, day: null), '2025', '2025-02-28'));
+    expect(
+      (parseLooseDate('٢٠٢٤-٠٢'), formatLooseDateValue(2025), formatLooseDateValue(2025, 2), formatLooseDateValue(2025, 2, 31)),
+      ((year: 2024, month: 2, day: null), '2025', '2025-02', '2025-02-28'),
+    );
   });
 
   test('isValidUrl, normalizePhoneInput, and isValidPhone validate links and phone digits', () {
@@ -381,6 +388,8 @@ void _registerValidateDocumentTests() {
       expect(validateDocument(collectionById(col), {'start': '18:00', 'end': '17:00'}), 'endBeforeStart');
     }
     expect(validateDocument(collectionById('meetings'), {'start': '9:00', 'end': '10:00'}), isNull);
+    expect(validateDocument(collectionById('meetings'), {'start': '10:00', 'end': '09:99'}), 'endBeforeStart');
+    expect(validateDocument(collectionById('meetings'), {'start': '10:00', 'end': '12:99'}), isNull);
     final t = DateTime.utc(2026, 5, 10, 10, 0);
     expect(validateDocument(collectionById('alerts'), {'startsAt': t, 'endsAt': t}), 'endBeforeStart');
   });
@@ -479,6 +488,7 @@ void _registerEditorAndNotifyTests() {
     final cases = [
       (_notifyText(titleAr: 'a' * 121, bodyAr: 'b' * 301), 'err_title_length'),
       (_notifyText(bodyEn: 'b' * 301, titleEn: 'a\u001fb'), 'err_body_length'),
+      (_notifyText(bodyAr: 'نص\u001fسيء'), 'err_bad_char'),
       (_notifyText(bodyEn: 'ok\u001f'), 'err_bad_char'),
       (_notifyMeta(link: '/ok', eventKey: 'bad_key'), 'err_invalid_event_key'),
     ];

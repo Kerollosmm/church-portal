@@ -36,7 +36,7 @@ CI/CD. التفاصيل الأعمق بالإنجليزية في [`docs/memory-b
 | `lib/data/` | الاتصال بـ Firebase: `content_repository.dart` (القراءة العامة)، `admin_repository.dart` (كتابة المشرفين)، `media_repository.dart`، `error_reporting.dart`، `app_check_providers.dart` |
 | `lib/state/providers.dart` | مزودات Riverpod 3 التي تربط البيانات بالواجهة |
 | `lib/ui/pages/` | الصفحات العامة |
-| `lib/ui/admin/` | لوحة التحكم (`admin_page.dart`, `admin_schema.dart`, `features_editor.dart`…) |
+| `lib/ui/admin/` | لوحة التحكم (`admin_page.dart`, `admin_schema.dart`, `features_editor.dart`, `admin_validators.dart` ومجلد `validators/`…) |
 | `lib/ui/widgets/` | العناصر المشتركة: الهيكل والقائمة والتذييل `app_shell.dart` و `common.dart`، الواجهة والفيديو، الخريطة، الصور |
 
 قواعد مهمة للمطورين (من `AGENTS.md`): أي تغيير في حقل يلمس **أربعة أماكن معًا**: النموذج في `lib/domain/`،
