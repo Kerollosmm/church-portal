@@ -50,6 +50,7 @@ class _QueuedContactRepo extends SeedRepository {
 
 class _FakeConnectivityEnv extends ConnectivityEnv {
   bool online;
+  int checkOnlineCalls = 0;
   final _ctl = StreamController<bool>.broadcast();
 
   _FakeConnectivityEnv({this.online = false});
@@ -58,7 +59,10 @@ class _FakeConnectivityEnv extends ConnectivityEnv {
   bool get isOnline => online;
 
   @override
-  Future<bool> checkOnline() async => online;
+  Future<bool> checkOnline() async {
+    checkOnlineCalls++;
+    return online;
+  }
 
   @override
   Stream<bool> get onOnlineChanged => _ctl.stream;
@@ -1075,6 +1079,130 @@ void main() {
       expect(repo.submitCount, 2);
       expect(find.text('تم إرسال رسالتك. شكرًا لك، سنتواصل معك قريبًا.'), findsOneWidget);
       expect(find.text(newDraft), findsOneWidget);
+    });
+  });
+
+  group('ContactQueue call-count & listener parity', () {
+    test('immediate online submit notifies listener once (sent) with 0 verify/checkOnline calls', () async {
+      SharedPreferences.setMockInitialValues({});
+      final seed = _loadSeed();
+      final repo = _QueuedContactRepo(seed)..queueNext = false;
+      final env = _FakeConnectivityEnv(online: true);
+      final container = ProviderContainer(
+        overrides: [
+          repositoryProvider.overrideWithValue(repo),
+          connectivityEnvProvider.overrideWithValue(env),
+          connectivityProvider.overrideWith((_) => Stream.value(true)),
+        ],
+      );
+      addTearDown(() {
+        container.dispose();
+        env.dispose();
+      });
+
+      final phases = <ContactQueuePhase>[];
+      container.listen<ContactQueueState>(
+        contactQueueProvider,
+        (_, next) => phases.add(next.phase),
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      final result = await container.read(contactQueueProvider.notifier).submit(
+            const ContactSubmissionRequest(
+              payload: {'name': 'Mina', 'message': 'Hi'},
+              lang: 'ar',
+              draft: ContactDraft(name: 'Mina', message: 'Hi'),
+            ),
+          );
+      await Future<void>.delayed(Duration.zero);
+
+      expect(result.isSent, isTrue);
+      expect(phases, [ContactQueuePhase.sent]);
+      expect(env.checkOnlineCalls, 0);
+      expect(repo.verifyCalls, 0);
+    });
+
+    test('offline queued submit -> ack notifies listeners (pending, sent) with 0 verify/checkOnline calls', () async {
+      SharedPreferences.setMockInitialValues({});
+      final seed = _loadSeed();
+      final repo = _QueuedContactRepo(seed);
+      final commit = Completer<void>();
+      repo.nextCommit = commit;
+      final env = _FakeConnectivityEnv(online: false);
+      final container = ProviderContainer(
+        overrides: [
+          repositoryProvider.overrideWithValue(repo),
+          connectivityEnvProvider.overrideWithValue(env),
+          connectivityProvider.overrideWith((_) => Stream.value(false)),
+        ],
+      );
+      addTearDown(() {
+        container.dispose();
+        env.dispose();
+      });
+
+      final phases = <ContactQueuePhase>[];
+      container.listen<ContactQueueState>(
+        contactQueueProvider,
+        (_, next) => phases.add(next.phase),
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      final result = await container.read(contactQueueProvider.notifier).submit(
+            const ContactSubmissionRequest(
+              payload: {'name': 'Mina', 'message': 'Offline'},
+              lang: 'ar',
+              draft: ContactDraft(name: 'Mina', message: 'Offline'),
+            ),
+          );
+      expect(result.isQueuedOffline, isTrue);
+
+      commit.complete();
+      await Future<void>.delayed(Duration.zero);
+
+      expect(phases, [ContactQueuePhase.pending, ContactQueuePhase.sent]);
+      expect(env.checkOnlineCalls, 0);
+      expect(repo.verifyCalls, 0);
+    });
+
+    test('reconnect-verify flow checks online, verifies once, and toggles hasUnverifiedPrevious true -> false',
+        () async {
+      SharedPreferences.setMockInitialValues({
+        contactPendingMarkerKey: jsonEncode({'msgId': 'prev-msg-3', 'timestamp': 1700000000000}),
+      });
+      final seed = _loadSeed();
+      final repo = _QueuedContactRepo(seed)..verifyResult = true;
+      final env = _FakeConnectivityEnv(online: false);
+      final container = ProviderContainer(
+        overrides: [
+          repositoryProvider.overrideWithValue(repo),
+          connectivityEnvProvider.overrideWithValue(env),
+          connectivityProvider.overrideWith((_) => env.onOnlineChanged),
+        ],
+      );
+      addTearDown(() {
+        container.dispose();
+        env.dispose();
+      });
+
+      final unverifiedFlags = <bool>[];
+      container.listen<ContactQueueState>(
+        contactQueueProvider,
+        (_, next) => unverifiedFlags.add(next.hasUnverifiedPrevious),
+      );
+
+      env.emit(false);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(unverifiedFlags, [true]);
+      expect(env.checkOnlineCalls, 1);
+      expect(repo.verifyCalls, 0);
+
+      env.emit(true);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      expect(unverifiedFlags, [true, false]);
+      expect(env.checkOnlineCalls, 3);
+      expect(repo.verifyCalls, 1);
     });
   });
 }
