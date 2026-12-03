@@ -257,7 +257,16 @@ void _registerScalarParserTests() {
 
   test('formatPickedTime, Date, DateTime, two, fmtDateTime, and fmtDate format Cairo values', () {
     expect((formatPickedTime(9, 5), formatPickedTime(-2, 75), formatPickedTime(99, 0)), ('09:05', '00:59', '23:00'));
-    expect((formatPickedDate(85, 3, 4), formatPickedDateTime(2026, 4, 5, 7, 8)), ('0085-03-04', '2026-04-05 07:08'));
+    expect((formatPickedDate(85, 3, 4), formatPickedDateTime(DateTime.utc(2026, 4, 5, 7, 8))), ('0085-03-04', '2026-04-05 07:08'));
+    // Characterization: formatPickedDateTime(DateTime) matches prior 5-arg zero-padding.
+    expect(
+      (
+        formatPickedDateTime(DateTime.utc(85, 3, 4, 7, 8)),
+        formatPickedDateTime(DateTime.utc(2027, 4, 25, 0, 0)),
+        formatPickedDateTime(DateTime.utc(2027, 5, 1, 23, 59)),
+      ),
+      ('0085-03-04 07:08', '2027-04-25 00:00', '2027-05-01 23:59'),
+    );
     expect((two(5), fmtDateTime(DateTime.utc(2026, 1, 15, 7, 5)), fmtDate(DateTime.utc(2026, 1, 15, 22, 0))),
         ('05', '2026-01-15 09:05', '2026-01-16'));
   });

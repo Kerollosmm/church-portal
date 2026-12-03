@@ -26,14 +26,14 @@ The `admin` package implements the authenticated back-office management console 
   - `ChurchInfoScreen`: Dedicated administrative form for church metadata, geographic coordinates, and social media links.
   - `MessagesScreen`: Message reader and triage viewer for incoming contact form submissions.
   - `AdminsScreen`: Administrator roster listing authorized email accounts and permission levels.
-- `admin_validators.dart`:
+- `admin_validators.dart`: Pure re-export barrel over `validators/` (`admin_input_parsers.dart`, `admin_editor_helpers.dart`, `admin_duplicate_and_slug.dart`, `admin_notify_validators.dart`, `admin_field_validators.dart`, `admin_block_validators.dart`, `admin_doc_validator.dart`):
   - `slugFromTitle(String title, {required Set<String> taken})`: Deterministic, unique Latin slug generator from Arabic/Latin titles preserving `isValidSlug` (P1-14).
   - `isCalendarDate(int y, int m, int d)`: Pure date validation verifying calendar existence, leap years, and month boundaries.
   - `isValidDate(String v)`: String date validator checking strict `YYYY-MM-DD` calendar format.
   - `isValidDateTime(String v)`: String timestamp validator checking strict `YYYY-MM-DD HH:mm` format.
   - `formatPickedTime(int hour, int minute)`: Clamps and zero-pads hours and minutes into `HH:mm`.
   - `formatPickedDate(int year, int month, int day)`: Formats year, month, and day into zero-padded `YYYY-MM-DD`.
-  - `formatPickedDateTime(int year, int month, int day, int hour, int minute)`: Combines calendar date and Cairo time into `YYYY-MM-DD HH:mm`.
+  - `formatPickedDateTime(DateTime dt)`: Combines calendar date and Cairo time into `YYYY-MM-DD HH:mm`.
   - `parseFieldTime(String raw)`: Parses time strings (including Arabic-Indic numerals) into `(int, int)?`.
   - `parseFieldDateTime(String raw)`: Parses datetime strings into `(int, int, int, int, int)?`.
   - `isValidLooseDate(String v)`: Validates loose year/month/day dates (`YYYY`, `YYYY-MM`, `YYYY-MM-DD`).
@@ -97,14 +97,14 @@ The `admin` package implements the authenticated back-office management console 
   - `addDirtyToken()`, `removeDirtyToken()`, `addBeforeUnloadFlush(VoidCallback callback)`: Cross-platform web hooks for browser unload protection.
 - `web_push_health.dart`:
   - `WebPushHealthRows`: Shared live-subscribed status rows (`meta/push_topics` queue drain and `meta/push_plan` reminder planner) plus daily cap banner used by both `AdvancedOwnerScreen` and `NotificationsAdminSection` (`showTechnical: true`), replacing one-shot `.first.timeout(4s)` reads with `watchDoc` stream subscriptions and a 1-minute periodic age refresh timer.
-- Subdirectories: None
+- Subdirectories: `validators/` (`admin_block_validators.dart`, `admin_doc_validator.dart`, `admin_duplicate_and_slug.dart`, `admin_editor_helpers.dart`, `admin_field_validators.dart`, `admin_input_parsers.dart`, `admin_notify_validators.dart`)
 
 ## Invariants
 - `[admin_validators.dart:validateFieldValue]`: Inputs must pass schema type constraints, regex patterns, and range boundaries before save triggers.
 - `[admin_validators.dart:splitSavePayload]`: Heavy payload fields (`gallery`, `extraFields`, `blocks`, `dayEvents`) must be saved in sequential requests separate from the base document to stay within the 1,000 expression budget of `firestore.rules` (ADR-020, ADR-044).
 - `[admin_validators.dart:isEchoOfEditor]`: Incoming Firestore snapshots must not remount or reset scroll position if changes are an echo of the current editor's save (BUG-12).
 - `[admin_validators.dart:changedFields]`: Document saves must only transmit keys that differ from initial load state to prevent clobbering concurrent administrator edits.
-- `[admin_validators.dart:validateDocument]`: Liturgy entries are allowed to cross midnight (e.g. midnight praise), but all other events must enforce that end time/date is after start time/date.
+- `[admin_validators.dart:validateDocument]`: Liturgy entries may cross midnight (`end < start`, e.g. midnight praise) but reject equal start and end times (`'endSameAsStart'`), while all other events enforce that end time/date is strictly after start time/date (`'endBeforeStart'`).
 - `[admin_validators.dart:parseFieldValue]`: All time values must be normalized to Cairo wall-time strings (`HH:mm`), and dates to `YYYY-MM-DD` or UTC instants.
 - `[admin_page.dart:AdminPage]`: Unauthenticated users must be intercepted by `_AdminCheck` and prevented from accessing dashboard tabs.
 - `[confirm_named.dart:confirmNamedAction]`: Collection item and sub-entry soft-deletes (`CollectionListScreen`), push notifications targeting all subscribers or immediate dispatch (matching recipients and timing with dedicated summaries and action labels, plus post-await past-time check), visitor message deletions, and administrator removals must explicitly name the target item/action in a confirmation dialog before proceeding.

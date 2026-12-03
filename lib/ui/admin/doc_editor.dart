@@ -1952,7 +1952,7 @@ class DocEditorState extends State<DocEditor> {
     if (!mounted || epoch != _resetEpoch) return;
     if (t == null) {
       if (cur != null && hasExplicitTime) {
-        c.text = formatPickedDateTime(d.year, d.month, d.day, cur.$4, cur.$5);
+        c.text = formatPickedDateTime(DateTime.utc(d.year, d.month, d.day, cur.$4, cur.$5));
       } else {
         ScaffoldMessenger.maybeOf(context)?.showSnackBar(
           SnackBar(content: Text(context.tr('dateTimeTimeCancelled'))),
@@ -1960,7 +1960,7 @@ class DocEditorState extends State<DocEditor> {
       }
       return;
     }
-    c.text = formatPickedDateTime(d.year, d.month, d.day, t.$1, t.$2);
+    c.text = formatPickedDateTime(DateTime.utc(d.year, d.month, d.day, t.$1, t.$2));
   }
 
   /// Year + optional Arabic/English month + optional day picker for
@@ -3930,7 +3930,7 @@ class _Row {
                     final d = parseFieldDateTime(raw);
                     return d == null || dateTimeRe.firstMatch(raw) == null
                         ? raw
-                        : formatPickedDateTime(d.$1, d.$2, d.$3, d.$4, d.$5);
+                        : formatPickedDateTime(DateTime.utc(d.$1, d.$2, d.$3, d.$4, d.$5));
                   }(),
                 _ => text[f.key]!.text.trim(),
               },

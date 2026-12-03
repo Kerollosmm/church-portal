@@ -1,0 +1,123 @@
+// Field-level schema validation, parsing, row checks, and cover-image URL checks.
+import '../../../domain/cairo_time.dart';
+import '../../../domain/custom_content.dart' show isValidSlug;
+import '../../../domain/media.dart' show MediaSource, isValidImageUrl;
+import '../../../domain/rules.dart' show normalizeDigits;
+import '../admin_schema.dart';
+import 'admin_input_parsers.dart';
+
+/// Error key for l10n (`required`, `invalid`, `invalidUrl`, `invalidPhone`,
+/// `invalidTime`, `invalidDate`, `invalidSlug`, `outOfRange`, `tooLong`) or
+/// null when valid.
+String? validateFieldValue(FieldDef f, String? raw) {
+  final v = (raw ?? '').trim();
+  if (v.isEmpty) return f.required ? 'required' : null;
+  // Phones are stored without separators: measure what will be stored.
+  final stored = f.type == FieldType.phone ? normalizePhoneInput(v) : v;
+  if (stored.length > f.effectiveMaxLength) return 'tooLong';
+  if (f.slug && !isValidSlug(v)) return 'invalidSlug';
+  if (f.pattern.isNotEmpty && !RegExp('^(?:${f.pattern})\$').hasMatch(v)) return 'invalid';
+  return _validateTypedField(f, v);
+}
+
+String? _validateTypedField(FieldDef f, String v) => switch (f.type) {
+      FieldType.integer || FieldType.decimal => _validateNumericField(f, v),
+      FieldType.time || FieldType.date || FieldType.dateTime || FieldType.looseDate =>
+        _validateTemporalField(f.type, v),
+      FieldType.url => isValidUrl(v, allowPath: f.allowPath) ? null : 'invalidUrl',
+      FieldType.phone => isValidPhone(v) ? null : 'invalidPhone',
+      _ => null,
+    };
+
+String? _validateNumericField(FieldDef f, String v) {
+  final norm = normalizeDigits(v);
+  final n = f.type == FieldType.integer ? int.tryParse(norm) : double.tryParse(norm);
+  if (n == null || !n.isFinite) return 'invalid';
+  return _inRange(f, n) ? null : 'outOfRange';
+}
+
+String? _validateTemporalField(FieldType type, String v) => switch (type) {
+      FieldType.time => parseFieldTime(v) != null ? null : 'invalidTime',
+      FieldType.dateTime => isValidDateTime(normalizeDigits(v)) ? null : 'invalidDate',
+      FieldType.date => isValidDate(normalizeDigits(v)) ? null : 'invalidDate',
+      FieldType.looseDate => isValidLooseDate(v) ? null : 'invalidDate',
+      _ => null,
+    };
+
+bool _inRange(FieldDef f, num n) => (f.min == null || n >= f.min!) && (f.max == null || n <= f.max!);
+
+/// Converts a validated text input to the stored value (null = blank).
+Object? parseFieldValue(FieldDef f, String raw) {
+  final v = raw.trim();
+  return switch (f.type) {
+    FieldType.time => _parseTimeField(v),
+    FieldType.integer => v.isEmpty ? null : int.tryParse(normalizeDigits(v)),
+    FieldType.decimal => v.isEmpty ? null : double.tryParse(normalizeDigits(v)),
+    FieldType.dateTime => _parseInstantField(v, dateTimeRe, isValidDateTime, withTime: true),
+    FieldType.date => _parseInstantField(v, dateRe, isValidDate),
+    FieldType.phone => normalizePhoneInput(v),
+    _ => v,
+  };
+}
+
+String _parseTimeField(String v) {
+  if (v.isEmpty) return '';
+  final t = parseFieldTime(v);
+  return t == null ? v : formatPickedTime(t.$1, t.$2);
+}
+
+DateTime? _parseInstantField(
+  String v,
+  RegExp pattern,
+  bool Function(String) validator, {
+  bool withTime = false,
+}) {
+  final norm = normalizeDigits(v);
+  final m = pattern.firstMatch(norm);
+  if (m == null || !validator(norm)) return null;
+  final mins = withTime ? int.parse(m[4]!) * 60 + int.parse(m[5]!) : 0;
+  return CairoTime.at(int.parse(m[1]!), int.parse(m[2]!), int.parse(m[3]!), mins).toUtc();
+}
+
+/// Error key (`requiredTitleAnyLang`) when a list row (its sub-field texts in
+/// [row]) has none of [FieldDef.rowRequireAnyOf] filled, else null.
+String? validateRowAnyOf(FieldDef list, Map<String, String> row) {
+  if (list.rowRequireAnyOf.isEmpty) return null;
+  return list.rowRequireAnyOf.any((k) => (row[k] ?? '').trim().isNotEmpty) ? null : 'requiredTitleAnyLang';
+}
+
+/// Error key (`endDateBeforeStart`) when a row's [FieldDef.rowNotBefore] end
+/// date is set and earlier than its start date (YYYY-MM-DD compare as text).
+String? validateRowOrder(FieldDef list, Map<String, String> row) {
+  final o = list.rowNotBefore;
+  if (o == null) return null;
+  final end = normalizeDigits((row[o.key] ?? '').trim());
+  final start = normalizeDigits((row[o.value] ?? '').trim());
+  if (end.isEmpty || start.isEmpty) return null;
+  return end.compareTo(start) < 0 ? 'endDateBeforeStart' : null;
+}
+
+/// Error key (`duplicateKey`) when row [index]'s [FieldDef.rowUniqueKey]
+/// value (in [values], one per row) is set and an earlier row has it too.
+String? validateRowUnique(FieldDef list, List<String> values, int index) {
+  if (list.rowUniqueKey.isEmpty || index >= values.length) return null;
+  final v = values[index].trim();
+  if (v.isEmpty) return null;
+  for (var j = 0; j < index; j++) {
+    if (values[j].trim() == v) return 'duplicateKey';
+  }
+  return null;
+}
+
+/// The stored image map's URL when it is set but not a usable image link
+/// (e.g. an old doc saved before validation), or null when there is no
+/// image or the link is fine. A bad link must block the save with a clear
+/// error, never be dropped silently.
+String? invalidImageUrl(Object? image) {
+  if (image is! Map) return null;
+  final source = image['source'];
+  if (source != MediaSource.url && source != MediaSource.storage) return null;
+  final url = image['url'];
+  if (url is! String || url.trim().isEmpty) return null;
+  return isValidImageUrl(url) ? null : url.trim();
+}
