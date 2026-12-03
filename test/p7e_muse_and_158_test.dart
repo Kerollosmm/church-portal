@@ -145,6 +145,19 @@ void main() {
       final endsCtrl = tester.widget<TextFormField>(find.byKey(const ValueKey('field-endsAt'))).controller!;
       expect(endsCtrl.text, '');
       expect(find.text(adminStrings['dateTimeTimeCancelled']![1]), findsOneWidget);
+
+      // Case C: date-only text ('2026-01-06') must NOT gain 00:00 when time picker is cancelled.
+      await tester.enterText(find.byKey(const ValueKey('field-endsAt')), '2026-01-06');
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('pick-endsAt')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('15'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('OK'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Cancel').last);
+      await tester.pumpAndSettle();
+      expect(endsCtrl.text, '2026-01-06');
     });
   });
 
@@ -309,7 +322,7 @@ void main() {
 
     test('churchInfoDoc omits dead verse* fields and alerts active hint mentions both Active & Visible', () {
       final churchKeys = churchInfoDoc.fields.map((f) => f.key).toSet();
-      expect(churchKeys, isNot(containsAll(['verseAr', 'verseEn', 'verseRefAr', 'verseRef'])));
+      expect(churchKeys.intersection({'verseAr', 'verseEn', 'verseRefAr', 'verseRef'}), isEmpty);
       final alertsDef = collectionById('alerts')!;
       final activeField = alertsDef.fields.firstWhere((f) => f.key == 'active');
       expect(activeField.hintEn, contains('Visible'));
