@@ -364,7 +364,7 @@ void _registerRowAndBlockTests() {
       bodyEn: 'b' * (detailsBodyMax + 1),
     );
     expect(longAr.map((e) => e.code).toList(), ['blockDetailsSummaryTooLong', 'blockDetailsBodyTooLong']);
-    expect(longEn.every((e) => e.isEn), isTrue);
+    expect(longEn.map((e) => (e.code, e.isEn)).toList(), [('blockDetailsSummaryTooLong', true), ('blockDetailsBodyTooLong', true)]);
   });
 }
 
