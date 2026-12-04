@@ -2,7 +2,8 @@
 // Runs every 15 minutes on Cloudflare Workers cron (*/15 * * * *) and as a Node 22 CLI fallback.
 // Zero native Node dependencies. Strictly capped at 16 FCM topic sends and <= 25 subrequests per run.
 
-import { batchGetDocs, patchDoc, getCachedAccessToken } from './firestore_rest.js';
+import { batchGetDocs, patchDoc } from './firestore_rest.js';
+import { resolveFirebaseAuth } from './push_auth.js';
 import { getCairoNow, runDailySeasons } from './push_daily.js';
 import { cairoToUtc, getCairoParts } from './push_reminders.js';
 import { isValidTestTopic } from './push_test_topic.js';
@@ -22,6 +23,11 @@ export const MAX_FCM_SENDS_PER_RUN = 16;
 export const MAX_SENT_LOG_SIZE = 30;
 export const CLAIM_STALE_MS = 10 * 60 * 1000; // 10 minutes
 export const EXPIRE_WINDOW_MS = 24 * 60 * 60 * 1000; // 24 hours
+
+const MAX_TOPIC_ATTEMPTS = 3;
+const MAX_FCM_ATTEMPTS = 3;
+// Cloudflare Worker Free Tier allows 50 external fetch subrequests and 10 ms CPU time per invocation.
+export const MAX_SUBREQUESTS_PER_RUN = 36; // Keep ample headroom under the 50 subrequest cap
 
 /**
  * Calculates remaining seconds until 23:59:59 Africa/Cairo end of day.
@@ -45,7 +51,7 @@ export async function sentryCheckIn(cronsUrl, status, fetchImpl = fetch) {
   try {
     const sep = cronsUrl.includes('?') ? '&' : '?';
     await fetchImpl(`${cronsUrl}${sep}status=${status}`, { method: 'POST' });
-  } catch (err) {
+  } catch {
     // Fail-open: monitoring errors must not abort push delivery
   }
 }
@@ -58,7 +64,7 @@ export function parseScheduleRow(raw) {
   const parts = raw.split('\x1f');
   if (parts.length < 9) return null;
   const [id, atUtcIso, targets, titleAr, titleEn, bodyAr, bodyEn, link, eventKey] = parts;
-  if (!id || !atUtcIso || !titleAr || !bodyAr || !link) return null;
+  if (![id, atUtcIso, titleAr, bodyAr, link].every(Boolean)) return null;
   const atUtc = new Date(atUtcIso);
   if (isNaN(atUtc.getTime())) return null;
 
@@ -76,145 +82,142 @@ export function parseScheduleRow(raw) {
   };
 }
 
-const MAX_TOPIC_ATTEMPTS = 3;
-// Cloudflare Worker Free Tier allows 50 external fetch subrequests and 10 ms CPU time per invocation.
-export const MAX_SUBREQUESTS_PER_RUN = 36; // Keep ample headroom under the 50 subrequest cap
+function _buildFcmData(data, ttlSeconds) {
+  return {
+    nid: data.nid,
+    type: data.type || 'announcements',
+    lang: data.lang || 'ar',
+    title: data.title,
+    body: data.body,
+    link: data.link,
+    eventKey: data.eventKey || '',
+    sentAt: data.sentAt,
+    ttl: `${ttlSeconds}s`,
+    urgency: 'high',
+  };
+}
 
-/**
- * Sends a data-only FCM message to a topic or condition with automatic retry on transient errors.
- *
- * @param {string} projectId Google Cloud Project ID.
- * @param {string} token Google OAuth2 Bearer token.
- * @param {string|{ topic?: string, condition?: string }} target Topic or object with condition / topic.
- * @param {object} data Message payload fields.
- * @param {typeof fetch} [fetchImpl=fetch] Fetch implementation.
- * @param {object|null} [subrequestBudget=null] Subrequest budget counter.
- * @returns {Promise<{ status: string, name?: string }>}
- */
-export async function sendFcmMessage(projectId, token, target, data, fetchImpl = fetch, subrequestBudget = null) {
-  const url = `https://fcm.googleapis.com/v1/projects/${projectId}/messages:send`;
-  const isCondition = typeof target === 'object' && target !== null && Boolean(target.condition);
+function _assignFcmTarget(message, target) {
+  if (target?.condition) {
+    message.condition = target.condition;
+    return;
+  }
+  message.topic = typeof target === 'string' ? target : target?.topic;
+}
+
+function _buildFcmMessagePayload(target, data) {
   const ttlSeconds = data.ttlSeconds ? String(data.ttlSeconds) : '86400';
-
   const message = {
-    data: {
-      nid: data.nid,
-      type: data.type || 'announcements',
-      lang: data.lang || 'ar',
-      title: data.title,
-      body: data.body,
-      link: data.link,
-      eventKey: data.eventKey || '',
-      sentAt: data.sentAt,
-      ttl: `${ttlSeconds}s`,
-      urgency: 'high',
-    },
-    android: {
-      priority: 'high',
-    },
+    data: _buildFcmData(data, ttlSeconds),
+    android: { priority: 'high' },
     apns: {
-      headers: {
-        'apns-push-type': 'alert',
-        'apns-priority': '10',
-      },
+      headers: { 'apns-push-type': 'alert', 'apns-priority': '10' },
       payload: {
         aps: {
-          alert: {
-            title: data.title,
-            body: data.body,
-          },
+          alert: { title: data.title, body: data.body },
           sound: 'default',
         },
       },
     },
     webpush: {
-      headers: {
-        Urgency: 'high',
-        TTL: ttlSeconds,
-      },
+      headers: { Urgency: 'high', TTL: ttlSeconds },
     },
   };
+  _assignFcmTarget(message, target);
+  return { message };
+}
 
-  if (isCondition) {
-    message.condition = target.condition;
-  } else {
-    message.topic = typeof target === 'string' ? target : target?.topic;
+function _extractFcmErrorCode(errText, status) {
+  const fallback = `http_${status}`;
+  try {
+    const err = JSON.parse(errText)?.error;
+    return err?.status || err?.message || fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+async function _parseFcmError(res, attempts, isTransient) {
+  const errText = await res.text().catch(() => '');
+  const code = _extractFcmErrorCode(errText, res.status);
+  const prefix = isTransient ? `retry:${attempts}` : 'error';
+  return { status: `${prefix}:${code}` };
+}
+
+function _canRetryFcm(attempts, subrequestBudget) {
+  if (attempts >= MAX_FCM_ATTEMPTS) return false;
+  return !subrequestBudget || subrequestBudget.count < subrequestBudget.max;
+}
+
+function _consumeSubrequestSlot(subrequestBudget) {
+  if (!subrequestBudget) return true;
+  if (subrequestBudget.count >= subrequestBudget.max) return false;
+  subrequestBudget.count++;
+  return true;
+}
+
+async function _handleFcmResponse(res, attempts, subrequestBudget) {
+  if (res.ok) {
+    const json = await res.json().catch(() => ({}));
+    const result = json.name ? { status: 'ok', name: json.name } : { status: 'unconfirmed' };
+    return { done: true, result };
   }
 
-  const body = { message };
+  const isTransient = res.status === 429 || (res.status >= 500 && res.status < 600);
+  if (isTransient && _canRetryFcm(attempts, subrequestBudget)) {
+    await new Promise((resolve) => setTimeout(resolve, attempts * 300));
+    return { done: false };
+  }
+  return { done: true, result: await _parseFcmError(res, attempts, isTransient) };
+}
 
-  let attempts = 0;
-  const maxAttempts = 3;
-
-  while (attempts < maxAttempts) {
-    if (subrequestBudget) {
-      if (subrequestBudget.count >= subrequestBudget.max) {
-        return { status: 'retry:subrequest_cap' };
-      }
-      subrequestBudget.count++;
+async function _sendFcmAttempt({ url, token, body, fetchImpl, attempts, subrequestBudget }) {
+  try {
+    const res = await fetchImpl(url, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(body),
+    });
+    return await _handleFcmResponse(res, attempts, subrequestBudget);
+  } catch (netErr) {
+    if (_canRetryFcm(attempts, subrequestBudget)) {
+      await new Promise((resolve) => setTimeout(resolve, attempts * 300));
+      return { done: false };
     }
-    attempts++;
-    try {
-      const res = await fetchImpl(url, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${token}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(body),
-      });
+    const msg = netErr?.message || 'unknown';
+    return { done: true, result: { status: `error:network_${msg}` } };
+  }
+}
 
-      if (res.ok) {
-        const json = await res.json().catch(() => ({}));
-        if (json.name) {
-          return { status: 'ok', name: json.name };
-        }
-        return { status: 'unconfirmed' };
-      }
+/**
+ * Sends a data-only FCM message to a topic or condition with automatic retry on transient errors.
+ * Accepts optional 5th (`fetchImpl`) and 6th (`subrequestBudget`) positional arguments.
+ *
+ * @param {string} projectId Google Cloud Project ID.
+ * @param {string} token Google OAuth2 Bearer token.
+ * @param {string|{ topic?: string, condition?: string }} target Topic or object with condition / topic.
+ * @param {object} data Message payload fields.
+ * @returns {Promise<{ status: string, name?: string }>}
+ */
+export async function sendFcmMessage(projectId, token, target, data) {
+  const fetchImpl = arguments[4] || fetch;
+  const subrequestBudget = arguments[5] || null;
+  const url = `https://fcm.googleapis.com/v1/projects/${projectId}/messages:send`;
+  const body = _buildFcmMessagePayload(target, data);
 
-      const status = res.status;
-      const isTransient = status === 429 || (status >= 500 && status < 600);
-      if (isTransient && attempts < maxAttempts && (!subrequestBudget || subrequestBudget.count < subrequestBudget.max)) {
-        // Simple backoff
-        await new Promise((resolve) => setTimeout(resolve, attempts * 300));
-        continue;
-      }
-
-      const errText = await res.text().catch(() => '');
-      let code = `http_${status}`;
-      try {
-        const errJson = JSON.parse(errText);
-        code = errJson?.error?.status || errJson?.error?.message || code;
-      } catch {}
-
-      if (isTransient) {
-        return { status: `retry:${attempts}:${code}` };
-      }
-      return { status: `error:${code}` };
-    } catch (netErr) {
-      if (attempts < maxAttempts && (!subrequestBudget || subrequestBudget.count < subrequestBudget.max)) {
-        await new Promise((resolve) => setTimeout(resolve, attempts * 300));
-        continue;
-      }
-      return { status: `error:network_${netErr?.message || 'unknown'}` };
+  for (let attempts = 1; attempts <= MAX_FCM_ATTEMPTS; attempts++) {
+    if (!_consumeSubrequestSlot(subrequestBudget)) {
+      return { status: 'retry:subrequest_cap' };
     }
+    const outcome = await _sendFcmAttempt({ url, token, body, fetchImpl, attempts, subrequestBudget });
+    if (outcome.done) return outcome.result;
   }
 
   return { status: 'retry:3:exhausted' };
 }
-
-/**
- * Core push sender orchestrator.
- *
- * @param {object} env Environment variables / Cloudflare Worker bindings.
- * @param {object} [options={}] Optional overrides (for testing and CLI runs).
- * @param {typeof fetch} [options.fetchImpl] Custom fetch function.
- * @param {Date} [options.now] Custom current time.
- * @param {boolean} [options.dryRun=false] Run without sending or mutating Firestore.
- * @param {string} [options.topicOverride=''] Test topic override (must match `^test_[a-z0-9_]{3,20}$`).
- * @param {Function} [options.mintToken] Custom token minter.
- * @returns {Promise<object>} Summary of the run.
- */
 
 async function sendSeasonTopic(ctx, alert, st) {
   const { projectId, token, dryRun, nowMs, nowIso, fetchImpl, subrequestBudget } = ctx;
@@ -299,509 +302,490 @@ async function sendSeasonAlerts(ctx) {
   return allSeasonAlertsComplete;
 }
 
-export async function runPushSender(env, options = {}) {
-  const fetchImpl = options.fetchImpl || fetch;
-  const now = options.now || new Date();
-  const nowMs = now.getTime();
-  const nowIso = now.toISOString();
-
-  const sentryUrl = env.SENTRY_CRONS_URL || options.sentryCronsUrl;
-  await sentryCheckIn(sentryUrl, 'in_progress', fetchImpl);
-
-  let rawSa = env.FIREBASE_SERVICE_ACCOUNT || options.serviceAccount;
-  if (!rawSa && typeof process !== 'undefined' && process.env) {
-    rawSa = process.env.FIREBASE_SERVICE_ACCOUNT;
+function _topicsForTarget(targets) {
+  const topics = [];
+  if (targets === 'all' || targets === 'app') {
+    topics.push('app_announcements_ar', 'app_announcements_en');
   }
-  if (!rawSa) {
-    throw new Error('FIREBASE_SERVICE_ACCOUNT is required');
+  if (targets === 'all' || targets === 'web') {
+    topics.push('web_announcements_ar', 'web_announcements_en');
+  }
+  return topics;
+}
+
+async function _runTestTopicOverride({ env, options, topicOverride, sentryUrl, fetchImpl, nowMs, nowIso }) {
+  if (!isValidTestTopic(topicOverride)) {
+    throw new Error(`topic_override must match ^test_[a-z0-9_]{3,20}$: got '${topicOverride}'`);
   }
 
-  const sa = typeof rawSa === 'string' ? JSON.parse(rawSa) : rawSa;
-  const projectId = env.FIREBASE_PROJECT_ID || sa.project_id || 'asafra-church-portal';
-
-  // Dedicated isolated test-topic path: never walks due rows, never reads/writes Firestore,
-  // and works regardless of settings/features.push.
-  const topicOverride = typeof options.topicOverride === 'string' ? options.topicOverride.trim() : '';
-  if (topicOverride) {
-    if (!isValidTestTopic(topicOverride)) {
-      throw new Error(`topic_override must match ^test_[a-z0-9_]{3,20}$: got '${topicOverride}'`);
-    }
-
-    if (options.dryRun) {
-      await sentryCheckIn(sentryUrl, 'ok', fetchImpl);
-      return {
-        status: 'success',
-        reason: 'dry_run',
-        testTopic: topicOverride,
-        fcmSends: 0,
-      };
-    }
-
-    let token = 'test-token';
-    if (options.mintToken) {
-      token = await options.mintToken(sa, fetchImpl, nowMs);
-    } else {
-      token = await getCachedAccessToken(sa, env, fetchImpl, nowMs);
-    }
-
-    const subrequestBudget = { count: 0, max: MAX_SUBREQUESTS_PER_RUN - 1 };
-    const sendRes = await sendFcmMessage(
-      projectId,
-      token,
-      topicOverride,
-      {
-        nid: `test_${nowMs}`,
-        type: 'announcements',
-        lang: 'ar',
-        title: 'تجربة',
-        body: 'هذا إشعار تجريبي. لن يصل لغير أجهزة التجربة.',
-        link: '/notifications',
-        eventKey: '',
-        sentAt: nowIso,
-      },
-      fetchImpl,
-      subrequestBudget,
-    );
-
+  if (options.dryRun) {
     await sentryCheckIn(sentryUrl, 'ok', fetchImpl);
-    return {
-      status: sendRes.status === 'ok' || sendRes.status === 'unconfirmed' ? 'success' : 'error',
-      testTopic: topicOverride,
-      fcmSends: 1,
-      sendStatus: sendRes.status,
-      ...(sendRes.name ? { messageName: sendRes.name } : {}),
-    };
+    return { status: 'success', reason: 'dry_run', testTopic: topicOverride, fcmSends: 0 };
   }
 
-  const dryRun = Boolean(options.dryRun);
-
-  // Retrieve cached access token
-  let token = 'test-token';
-  if (options.mintToken) {
-    token = await options.mintToken(sa, fetchImpl, nowMs);
-  } else {
-    token = await getCachedAccessToken(sa, env, fetchImpl, nowMs);
-  }
-
-  // 1 HTTP subrequest reads 4 docs (+96 reads/day = ~0.2% of Spark)
-  const docs = await batchGetDocs(
+  const { projectId, token } = await resolveFirebaseAuth(env, options, fetchImpl, nowMs);
+  const subrequestBudget = { count: 0, max: MAX_SUBREQUESTS_PER_RUN - 1 };
+  const sendRes = await sendFcmMessage(
     projectId,
     token,
-    [
-      'settings/features',
-      'settings/notifications',
-      'meta/push_plan',
-      'meta/push_topics',
-    ],
+    topicOverride,
+    {
+      nid: `test_${nowMs}`,
+      type: 'announcements',
+      lang: 'ar',
+      title: 'تجربة',
+      body: 'هذا إشعار تجريبي. لن يصل لغير أجهزة التجربة.',
+      link: '/notifications',
+      eventKey: '',
+      sentAt: nowIso,
+    },
     fetchImpl,
+    subrequestBudget,
   );
 
-  const features = docs.get('settings/features')?.data || {};
-  const notifications = docs.get('settings/notifications')?.data || {};
-  let notifUpdateTime = docs.get('settings/notifications')?.updateTime || null;
-  const pushPlanDoc = docs.get('meta/push_plan')?.data || {};
-  const pushTopicsDoc = docs.get('meta/push_topics')?.data || {};
+  await sentryCheckIn(sentryUrl, 'ok', fetchImpl);
+  const isOk = sendRes.status === 'ok' || sendRes.status === 'unconfirmed';
+  return {
+    status: isOk ? 'success' : 'error',
+    testTopic: topicOverride,
+    fcmSends: 1,
+    sendStatus: sendRes.status,
+    ...(sendRes.name ? { messageName: sendRes.name } : {}),
+  };
+}
 
-  // Master switch check
-  if (features.push !== true) {
-    // Stamp lastRunAt if health exists
-    const health = notifications.health || {};
-    if (!dryRun) {
-      await patchDoc(
-        projectId,
-        token,
-        'settings/notifications',
-        { health: { ...health, lastRunAt: nowIso } },
-        ['health.lastRunAt'],
-        null,
-        fetchImpl,
-      ).catch(() => {});
-    }
-    await sentryCheckIn(sentryUrl, 'ok', fetchImpl);
-    return { status: 'skipped', reason: 'push_disabled' };
+async function _handlePushDisabled({ projectId, token, notifications, dryRun, nowIso, sentryUrl, fetchImpl }) {
+  const health = notifications.health || {};
+  if (!dryRun) {
+    await patchDoc(
+      projectId,
+      token,
+      'settings/notifications',
+      { health: { ...health, lastRunAt: nowIso } },
+      ['health.lastRunAt'],
+      null,
+      fetchImpl,
+    ).catch(() => {});
   }
+  await sentryCheckIn(sentryUrl, 'ok', fetchImpl);
+  return { status: 'skipped', reason: 'push_disabled' };
+}
 
-  const rawSchedule = Array.isArray(notifications.schedule) ? notifications.schedule : [];
-  const scheduleRows = rawSchedule.map(parseScheduleRow).filter(Boolean);
-  const statusMap = { ...(notifications.status || {}) };
-  let sentLog = Array.isArray(notifications.sentLog) ? [...notifications.sentLog] : [];
-  const health = { ...(notifications.health || {}) };
-
-  // Prune orphaned status keys
+function _pruneOrphanedStatuses(statusMap, scheduleRows) {
   const validIds = new Set(scheduleRows.map((r) => r.id));
   for (const k of Object.keys(statusMap)) {
-    if (!validIds.has(k)) {
-      delete statusMap[k];
-    }
+    if (!validIds.has(k)) delete statusMap[k];
+  }
+}
+
+function _isFreshClaim(rowStatus, nowMs) {
+  if (rowStatus.state !== 'sending') return false;
+  const claimedAt = rowStatus.claimedAt ? new Date(rowStatus.claimedAt).getTime() : 0;
+  return nowMs - claimedAt <= CLAIM_STALE_MS;
+}
+
+function _isTopicNeeded(state, attemptsCount) {
+  if (state === 'ok' || state === 'unconfirmed') return false;
+  const numAttempts = attemptsCount || (state && state !== 'retry:subrequest_cap' ? 1 : 0);
+  return numAttempts < MAX_TOPIC_ATTEMPTS;
+}
+
+function _neededTopicsForRow(row, rowStatus) {
+  const currentTopics = rowStatus.topics || {};
+  const attempts = rowStatus.attempts || {};
+  return _topicsForTarget(row.targets).filter((t) => _isTopicNeeded(currentTopics[t], attempts[t]));
+}
+
+function _markRowExpired(statusMap, rowId, rowStatus) {
+  if (rowStatus.state === 'expired') return;
+  statusMap[rowId] = { ...rowStatus, state: 'expired', result: 'expired' };
+}
+
+function _evaluateScheduleRow(row, statusMap, nowMs) {
+  const rowStatus = statusMap[row.id] || {};
+  if (rowStatus.state === 'ok') return null;
+
+  if (nowMs - row.atUtc.getTime() > EXPIRE_WINDOW_MS) {
+    _markRowExpired(statusMap, row.id, rowStatus);
+    return null;
   }
 
-  // Find due rows
+  if (row.atUtc.getTime() > nowMs || _isFreshClaim(rowStatus, nowMs)) return null;
+  const neededTopics = _neededTopicsForRow(row, rowStatus);
+  return neededTopics.length > 0 ? { row, neededTopics } : null;
+}
+
+function _selectDueScheduleRows(scheduleRows, statusMap, nowMs) {
   let fcmSendsCount = 0;
   const dueRows = [];
 
   for (const row of scheduleRows) {
-    const rowStatus = statusMap[row.id] || {};
-    const currentState = rowStatus.state || 'scheduled';
-
-    if (currentState === 'ok') continue;
-
-    // Check expiry (> 24 hours past atUtc)
-    const isExpired = nowMs - row.atUtc.getTime() > EXPIRE_WINDOW_MS;
-    if (isExpired) {
-      if (currentState !== 'expired') {
-        statusMap[row.id] = {
-          ...rowStatus,
-          state: 'expired',
-          result: 'expired',
-        };
-      }
-      continue;
-    }
-
-    // Check if due now
-    if (row.atUtc.getTime() <= nowMs) {
-      // If currently claiming/sending, check stale timeout
-      if (currentState === 'sending') {
-        const claimedAt = rowStatus.claimedAt ? new Date(rowStatus.claimedAt).getTime() : 0;
-        if (nowMs - claimedAt <= CLAIM_STALE_MS) {
-          // Fresh claim in progress, skip
-          continue;
-        }
-      }
-
-      // Calculate required topics
-      const neededTopics = [];
-      const isAll = row.targets === 'all';
-      const isWeb = isAll || row.targets === 'web';
-      const isApp = isAll || row.targets === 'app';
-
-      const candidateTopics = [];
-      if (isApp) candidateTopics.push('app_announcements_ar', 'app_announcements_en');
-      if (isWeb) candidateTopics.push('web_announcements_ar', 'web_announcements_en');
-
-      const currentTopics = rowStatus.topics || {};
-      const attempts = rowStatus.attempts || {};
-      for (const t of candidateTopics) {
-        const state = currentTopics[t];
-        const numAttempts = attempts[t] || (state && state !== 'retry:subrequest_cap' ? 1 : 0);
-        // Terminal if 'ok', 'unconfirmed', or max attempts reached
-        if (state === 'ok' || state === 'unconfirmed') continue;
-        if (numAttempts >= MAX_TOPIC_ATTEMPTS) continue;
-        neededTopics.push(t);
-      }
-
-      if (neededTopics.length > 0) {
-        if (fcmSendsCount + neededTopics.length <= MAX_FCM_SENDS_PER_RUN) {
-          dueRows.push({ row, neededTopics });
-          fcmSendsCount += neededTopics.length;
-        }
-      }
+    const entry = _evaluateScheduleRow(row, statusMap, nowMs);
+    if (!entry) continue;
+    if (fcmSendsCount + entry.neededTopics.length <= MAX_FCM_SENDS_PER_RUN) {
+      dueRows.push(entry);
+      fcmSendsCount += entry.neededTopics.length;
     }
   }
+  return dueRows;
+}
 
-  let claimConflict = false;
-
-  // Claim due rows atomically
-  if (dueRows.length > 0 && !dryRun) {
-    for (const { row } of dueRows) {
-      statusMap[row.id] = {
-        ...(statusMap[row.id] || {}),
-        state: 'sending',
-        claimedAt: nowIso,
-      };
-    }
-
-    try {
-      const patchRes = await patchDoc(
-        projectId,
-        token,
-        'settings/notifications',
-        { status: statusMap },
-        ['status'],
-        notifUpdateTime,
-        fetchImpl,
-      );
-      notifUpdateTime = patchRes.updateTime;
-    } catch (err) {
-      if (err.isConflict) {
-        claimConflict = true;
-      } else {
-        throw err;
-      }
-    }
+async function _claimDueRows({ projectId, token, dueRows, statusMap, notifUpdateTime, dryRun, nowIso, fetchImpl }) {
+  if (dueRows.length === 0 || dryRun) {
+    return { claimConflict: false, notifUpdateTime };
   }
 
-  const resultsSummary = {
-    sentRows: 0,
-    fcmSends: 0,
-    dailySeasonsSent: 0,
-    claimConflict,
+  for (const { row } of dueRows) {
+    statusMap[row.id] = { ...(statusMap[row.id] || {}), state: 'sending', claimedAt: nowIso };
+  }
+
+  try {
+    const patchRes = await patchDoc(
+      projectId,
+      token,
+      'settings/notifications',
+      { status: statusMap },
+      ['status'],
+      notifUpdateTime,
+      fetchImpl,
+    );
+    return { claimConflict: false, notifUpdateTime: patchRes.updateTime };
+  } catch (err) {
+    if (err.isConflict) return { claimConflict: true, notifUpdateTime };
+    throw err;
+  }
+}
+
+function _resolveOverallRowState(allCandidate, topicsState) {
+  if (allCandidate.every((t) => topicsState[t] === 'ok')) return 'ok';
+  if (allCandidate.some((t) => topicsState[t] === 'ok')) return 'partial';
+  if (allCandidate.some((t) => topicsState[t] === 'unconfirmed')) return 'unconfirmed';
+  return 'error';
+}
+
+function _channelState(topicsState, prefix) {
+  const ar = topicsState[`${prefix}_announcements_ar`];
+  const en = topicsState[`${prefix}_announcements_en`];
+  if (ar === 'ok' && en === 'ok') return 'ok';
+  return ar || en ? 'error' : null;
+}
+
+function _computeRowState(rowTargets, topicsState) {
+  const allCandidate = _topicsForTarget(rowTargets);
+  return {
+    newState: _resolveOverallRowState(allCandidate, topicsState),
+    webState: _channelState(topicsState, 'web'),
+    appState: _channelState(topicsState, 'app'),
   };
+}
 
+async function _sendScheduledTopic(ctx, row, topic) {
+  const { projectId, token, dryRun, nowIso, fetchImpl, subrequestBudget } = ctx;
+  if (dryRun) return { status: 'dry_run' };
+
+  const lang = topic.endsWith('_en') ? 'en' : 'ar';
+  const title = lang === 'en' && row.titleEn ? row.titleEn : row.titleAr;
+  const body = lang === 'en' && row.bodyEn ? row.bodyEn : row.bodyAr;
+
+  return sendFcmMessage(
+    projectId,
+    token,
+    topic,
+    { nid: row.id, type: 'announcements', lang, title, body, link: row.link, eventKey: row.eventKey, sentAt: nowIso },
+    fetchImpl,
+    subrequestBudget,
+  );
+}
+
+async function _dispatchSingleScheduledRow(ctx, { row, neededTopics }) {
+  const { statusMap, sentLog, resultsSummary, nowIso, trigger } = ctx;
+  const rowStatus = statusMap[row.id] || {};
+  const topicsState = { ...(rowStatus.topics || {}) };
+  const attempts = { ...(rowStatus.attempts || {}) };
+
+  for (const t of neededTopics) {
+    const res = await _sendScheduledTopic(ctx, row, t);
+    if (res.status !== 'retry:subrequest_cap') {
+      attempts[t] = (attempts[t] || 0) + 1;
+      resultsSummary.fcmSends++;
+    }
+    topicsState[t] = res.status;
+  }
+
+  const { newState, webState, appState } = _computeRowState(row.targets, topicsState);
+  statusMap[row.id] = { state: newState, result: newState, webState, appState, claimedAt: nowIso, topics: topicsState, attempts };
+  sentLog.unshift(`${row.id}\x1f${nowIso}\x1f${newState}\x1f${row.titleAr}\x1f${trigger}`);
+  resultsSummary.sentRows++;
+}
+
+async function _dispatchScheduledRows(ctx) {
+  for (const entry of ctx.dueRows) {
+    await _dispatchSingleScheduledRow(ctx, entry);
+  }
+}
+
+async function _dispatchDailySeasons(ctx) {
+  const { projectId, token, features, health, sentLog, resultsSummary, dryRun, now, nowMs, nowIso, trigger, fetchImpl, subrequestBudget } = ctx;
+  const seasonsRes = await runDailySeasons(projectId, token, features, health, sentLog, fetchImpl, now, subrequestBudget);
+
+  const allSeasonAlertsComplete = await sendSeasonAlerts({
+    projectId,
+    token,
+    alerts: seasonsRes.alerts,
+    health,
+    sentLog,
+    resultsSummary,
+    dryRun,
+    nowMs,
+    nowIso,
+    trigger,
+    fetchImpl,
+    subrequestBudget,
+  });
+
+  if (allSeasonAlertsComplete && seasonsRes.lastSeasonDate) {
+    health.lastSeasonDate = seasonsRes.lastSeasonDate;
+  }
+}
+
+function _appendDueLeadsForItem(dueReminders, item, nowMs) {
+  if (!item.serviceStartMs || !item.tKey) return;
+  if (nowMs > item.serviceStartMs + 15 * 60 * 1000) return;
+
+  const leads = Array.isArray(item.leads) ? item.leads : [0, 60];
+  for (const lead of leads) {
+    if (item.serviceStartMs - lead * 60 * 1000 <= nowMs) {
+      dueReminders.push({ item, lead });
+    }
+  }
+}
+
+function _collectDueReminders(reminderPlan, nowMs) {
+  const dueReminders = [];
+  for (const item of reminderPlan) {
+    _appendDueLeadsForItem(dueReminders, item, nowMs);
+  }
+  dueReminders.sort((a, b) => a.item.serviceStartMs - b.item.serviceStartMs);
+  return dueReminders;
+}
+
+function _resolveReminderTarget(topicsMap, onceTopic, recurringTopic) {
+  let useOnce = true;
+  let useRecurring = true;
+
+  if (topicsMap && Object.keys(topicsMap).length > 0) {
+    useOnce = Boolean(topicsMap[onceTopic]);
+    useRecurring = Boolean(topicsMap[recurringTopic]);
+    if (!useOnce && !useRecurring) return null;
+  }
+
+  if (useOnce && useRecurring) {
+    return { condition: `'${onceTopic}' in topics || '${recurringTopic}' in topics` };
+  }
+  return useOnce ? onceTopic : recurringTopic;
+}
+
+function _buildReminderPayload({ item, lead, lang, nowMs, nowIso }) {
+  const yyyymmdd = item.yyyymmdd || '';
+  return {
+    nid: `rem_${item.tKey}_${yyyymmdd}_${lead}_${lang}`,
+    type: 'reminders',
+    lang,
+    title: lang === 'en' ? item.titleEn : item.titleAr,
+    body: lang === 'en' ? item.bodyEn : item.bodyAr,
+    link: item.link || '/',
+    eventKey: item.tKey,
+    sentAt: nowIso,
+    ttlSeconds: String(Math.max(300, Math.floor((item.serviceStartMs - nowMs) / 1000))),
+  };
+}
+
+async function _dispatchSingleReminderLang(ctx, item, lead, lang) {
+  const { projectId, token, topicsMap, remindersSent, resultsSummary, dryRun, nowMs, nowIso, fetchImpl, subrequestBudget } = ctx;
+  const yyyymmdd = item.yyyymmdd || '';
+  const stampKey = `${item.tKey}:${yyyymmdd}:${lead}:${lang}`;
+  if (remindersSent[stampKey]) return 0;
+
+  const target = _resolveReminderTarget(
+    topicsMap,
+    `web_rem_${item.tKey}_${yyyymmdd}_${lead}_${lang}`,
+    `web_rem_${item.tKey}_${lead}_${lang}`,
+  );
+  if (!target) return 0;
+
+  const payload = _buildReminderPayload({ item, lead, lang, nowMs, nowIso });
+  const sendRes = dryRun
+    ? { status: 'dry_run' }
+    : await sendFcmMessage(projectId, token, target, payload, fetchImpl, subrequestBudget);
+
+  resultsSummary.fcmSends++;
+  if (sendRes.status === 'ok' || dryRun) {
+    remindersSent[stampKey] = nowIso;
+    return 1;
+  }
+  return 0;
+}
+
+function _hasDispatchBudget(resultsSummary, subrequestBudget) {
+  return resultsSummary.fcmSends < MAX_FCM_SENDS_PER_RUN && subrequestBudget.count < subrequestBudget.max;
+}
+
+async function _dispatchReminderItem(ctx, item, lead) {
+  let count = 0;
+  const languages = Array.isArray(item.languages) ? item.languages : ['ar', 'en'];
+  for (const lang of languages) {
+    if (!_hasDispatchBudget(ctx.resultsSummary, ctx.subrequestBudget)) break;
+    count += await _dispatchSingleReminderLang(ctx, item, lead, lang);
+  }
+  return count;
+}
+
+async function _dispatchDueReminders(ctx) {
+  const { features, pushPlanDoc, pushTopicsDoc, notifications, resultsSummary, nowMs } = ctx;
+  const remindersTypeEnabled = !Array.isArray(features.pushTypes) || features.pushTypes.includes('reminders');
+  const reminderPlan = remindersTypeEnabled && Array.isArray(pushPlanDoc.reminderPlan) ? pushPlanDoc.reminderPlan : [];
+  const remindersSent = { ...(notifications.remindersSent || {}) };
+  const topicsMap = pushTopicsDoc.topics || null;
+  const dueReminders = _collectDueReminders(reminderPlan, nowMs);
+
+  let remindersSentCount = 0;
+  const remCtx = { ...ctx, topicsMap, remindersSent };
+  for (const { item, lead } of dueReminders) {
+    if (!_hasDispatchBudget(resultsSummary, ctx.subrequestBudget)) break;
+    remindersSentCount += await _dispatchReminderItem(remCtx, item, lead);
+  }
+
+  resultsSummary.remindersSent = remindersSentCount;
+  return remindersSent;
+}
+
+function _pruneOldReminders(remindersSent, nowMs) {
+  const sevenDaysAgoMs = nowMs - 7 * 86400 * 1000;
+  for (const [k, v] of Object.entries(remindersSent)) {
+    if (typeof v !== 'string') continue;
+    const t = new Date(v).getTime();
+    if (t && t < sevenDaysAgoMs) delete remindersSent[k];
+  }
+}
+
+async function _persistNotificationState(ctx) {
+  const { projectId, token, statusMap, health, remindersSent, notifUpdateTime, dryRun, now, nowMs, nowIso, fetchImpl } = ctx;
+  const sentLog = trimSentLog(ctx.sentLog, MAX_SENT_LOG_SIZE, getCairoNow(now).dateIso);
+
+  health.lastRunAt = nowIso;
+  health.lastError = null;
+  if (dryRun) return;
+
+  _pruneOldReminders(remindersSent, nowMs);
+  await patchDoc(
+    projectId,
+    token,
+    'settings/notifications',
+    { status: statusMap, sentLog, health, remindersSent },
+    ['status', 'sentLog', 'health', 'remindersSent'],
+    notifUpdateTime,
+    fetchImpl,
+  );
+}
+
+function _extractRunContext(env, options) {
+  const fetchImpl = options.fetchImpl || fetch;
+  const now = options.now || new Date();
+  const topicOverride = typeof options.topicOverride === 'string' ? options.topicOverride.trim() : '';
+  return {
+    fetchImpl,
+    now,
+    nowMs: now.getTime(),
+    nowIso: now.toISOString(),
+    sentryUrl: env.SENTRY_CRONS_URL || options.sentryCronsUrl,
+    topicOverride,
+    dryRun: Boolean(options.dryRun),
+    trigger: options.trigger || 'cron',
+  };
+}
+
+function _docData(docs, key) {
+  return docs.get(key)?.data || {};
+}
+
+async function _loadRunDocs(projectId, token, fetchImpl) {
+  // 1 HTTP subrequest reads 4 docs (+96 reads/day = ~0.2% of Spark)
+  const docs = await batchGetDocs(
+    projectId,
+    token,
+    ['settings/features', 'settings/notifications', 'meta/push_plan', 'meta/push_topics'],
+    fetchImpl,
+  );
+  return {
+    features: _docData(docs, 'settings/features'),
+    notifications: _docData(docs, 'settings/notifications'),
+    notifUpdateTime: docs.get('settings/notifications')?.updateTime || null,
+    pushPlanDoc: _docData(docs, 'meta/push_plan'),
+    pushTopicsDoc: _docData(docs, 'meta/push_topics'),
+  };
+}
+
+function _prepareScheduleState(notifications, nowMs) {
+  const rawSchedule = Array.isArray(notifications.schedule) ? notifications.schedule : [];
+  const scheduleRows = rawSchedule.map(parseScheduleRow).filter(Boolean);
+  const statusMap = { ...(notifications.status || {}) };
+  const sentLog = Array.isArray(notifications.sentLog) ? [...notifications.sentLog] : [];
+  const health = { ...(notifications.health || {}) };
+
+  _pruneOrphanedStatuses(statusMap, scheduleRows);
+  const dueRows = _selectDueScheduleRows(scheduleRows, statusMap, nowMs);
+  return { statusMap, sentLog, health, dueRows };
+}
+
+/**
+ * Core push sender orchestrator.
+ *
+ * @param {object} env Environment variables / Cloudflare Worker bindings.
+ * @param {object} [options={}] Optional overrides (for testing and CLI runs).
+ * @param {typeof fetch} [options.fetchImpl] Custom fetch function.
+ * @param {Date} [options.now] Custom current time.
+ * @param {boolean} [options.dryRun=false] Run without sending or mutating Firestore.
+ * @param {string} [options.topicOverride=''] Test topic override (must match `^test_[a-z0-9_]{3,20}$`).
+ * @param {Function} [options.mintToken] Custom token minter.
+ * @returns {Promise<object>} Summary of the run.
+ */
+export async function runPushSender(env, options = {}) {
+  const run = _extractRunContext(env, options);
+  await sentryCheckIn(run.sentryUrl, 'in_progress', run.fetchImpl);
+
+  if (run.topicOverride) {
+    return _runTestTopicOverride({ env, options, ...run });
+  }
+
+  const { projectId, token } = await resolveFirebaseAuth(env, options, run.fetchImpl, run.nowMs);
+  const { features, notifications, notifUpdateTime: initialUpdateTime, pushPlanDoc, pushTopicsDoc } =
+    await _loadRunDocs(projectId, token, run.fetchImpl);
+
+  if (features.push !== true) {
+    return _handlePushDisabled({ projectId, token, notifications, ...run });
+  }
+
+  const { statusMap, sentLog, health, dueRows } = _prepareScheduleState(notifications, run.nowMs);
+  const claim = await _claimDueRows({
+    projectId, token, dueRows, statusMap, notifUpdateTime: initialUpdateTime, ...run,
+  });
+
+  const resultsSummary = { sentRows: 0, fcmSends: 0, dailySeasonsSent: 0, claimConflict: claim.claimConflict };
   const subrequestBudget = { count: 4, max: MAX_SUBREQUESTS_PER_RUN - 1 };
 
-  if (!claimConflict) {
-    // Send due event pushes
-    for (const { row, neededTopics } of dueRows) {
-      const rowStatus = statusMap[row.id] || {};
-      const topicsState = { ...(rowStatus.topics || {}) };
-      const attempts = { ...(rowStatus.attempts || {}) };
-
-      for (const t of neededTopics) {
-        const lang = t.endsWith('_en') ? 'en' : 'ar';
-        const title = lang === 'en' && row.titleEn ? row.titleEn : row.titleAr;
-        const body = lang === 'en' && row.bodyEn ? row.bodyEn : row.bodyAr;
-
-        let res = { status: 'dry_run' };
-        if (!dryRun) {
-          res = await sendFcmMessage(
-            projectId,
-            token,
-            t,
-            {
-              nid: row.id,
-              type: 'announcements',
-              lang,
-              title,
-              body,
-              link: row.link,
-              eventKey: row.eventKey,
-              sentAt: nowIso,
-            },
-            fetchImpl,
-            subrequestBudget,
-          );
-        }
-
-        if (res.status !== 'retry:subrequest_cap') {
-          attempts[t] = (attempts[t] || 0) + 1;
-          resultsSummary.fcmSends++;
-        }
-
-        topicsState[t] = res.status;
-      }
-
-      // Evaluate new state of this row
-      const allCandidate = [];
-      const isAll = row.targets === 'all';
-      if (isAll || row.targets === 'app') allCandidate.push('app_announcements_ar', 'app_announcements_en');
-      if (isAll || row.targets === 'web') allCandidate.push('web_announcements_ar', 'web_announcements_en');
-
-      const allOk = allCandidate.every((t) => topicsState[t] === 'ok');
-      const anyOk = allCandidate.some((t) => topicsState[t] === 'ok');
-      const anyUnconfirmed = allCandidate.some((t) => topicsState[t] === 'unconfirmed');
-
-      let newState = 'ok';
-      if (allOk) {
-        newState = 'ok';
-      } else if (anyOk) {
-        newState = 'partial';
-      } else if (anyUnconfirmed) {
-        newState = 'unconfirmed';
-      } else {
-        newState = 'error';
-      }
-
-      const webOk = topicsState['web_announcements_ar'] === 'ok' && topicsState['web_announcements_en'] === 'ok';
-      const appOk = topicsState['app_announcements_ar'] === 'ok' && topicsState['app_announcements_en'] === 'ok';
-      const webState = webOk ? 'ok' : (topicsState['web_announcements_ar'] || topicsState['web_announcements_en'] ? 'error' : null);
-      const appState = appOk ? 'ok' : (topicsState['app_announcements_ar'] || topicsState['app_announcements_en'] ? 'error' : null);
-
-      statusMap[row.id] = {
-        state: newState,
-        result: newState,
-        webState,
-        appState,
-        claimedAt: nowIso,
-        topics: topicsState,
-        attempts,
-      };
-
-      // Record in sentLog
-      const logEntry = `${row.id}\x1f${nowIso}\x1f${newState}\x1f${row.titleAr}\x1f${options.trigger || 'cron'}`;
-      sentLog.unshift(logEntry);
-      resultsSummary.sentRows++;
-    }
-
-    // Evaluate once-daily seasons alerts
-    const seasonsRes = await runDailySeasons(
-      projectId,
-      token,
-      features,
-      health,
-      sentLog,
-      fetchImpl,
-      now,
-      subrequestBudget,
-    );
-
-    const allSeasonAlertsComplete = await sendSeasonAlerts({
-      projectId,
-      token,
-      alerts: seasonsRes.alerts,
-      health,
-      sentLog,
-      resultsSummary,
-      dryRun,
-      nowMs,
-      nowIso,
-      trigger: options.trigger || 'cron',
-      fetchImpl,
-      subrequestBudget,
-    });
-
-    if (allSeasonAlertsComplete && seasonsRes.lastSeasonDate) {
-      health.lastSeasonDate = seasonsRes.lastSeasonDate;
-    }
-
-    // 3. Due web reminders from meta/push_plan.reminderPlan
-    const remindersTypeEnabled =
-      !Array.isArray(features.pushTypes) ||
-      features.pushTypes.includes('reminders');
-    const reminderPlan =
-      remindersTypeEnabled && Array.isArray(pushPlanDoc.reminderPlan)
-        ? pushPlanDoc.reminderPlan
-        : [];
-    const remindersSent = { ...(notifications.remindersSent || {}) };
-    const topicsMap = pushTopicsDoc.topics || null; // null if uninitialized -> fails open
-
-    // Find all due items
-    const dueReminders = [];
-    for (const item of reminderPlan) {
-      if (!item.serviceStartMs || !item.tKey) continue;
-      // Skip if service already ended > 15 min ago
-      if (nowMs > item.serviceStartMs + 15 * 60 * 1000) continue;
-
-      const leads = Array.isArray(item.leads) ? item.leads : [0, 60];
-      for (const lead of leads) {
-        const nominalFireMs = item.serviceStartMs - lead * 60 * 1000;
-        // Due if nominal fire time has arrived, and service hasn't ended > 15 min ago
-        if (nominalFireMs <= nowMs && nowMs <= item.serviceStartMs + 15 * 60 * 1000) {
-          dueReminders.push({ item, lead });
-        }
-      }
-    }
-
-    // Sort due reminders by serviceStartMs ASC (earliest upcoming service prioritized)
-    dueReminders.sort((a, b) => a.item.serviceStartMs - b.item.serviceStartMs);
-
-    let remindersSentCount = 0;
-    for (const { item, lead } of dueReminders) {
-      if (resultsSummary.fcmSends >= MAX_FCM_SENDS_PER_RUN) break;
-      if (subrequestBudget.count >= subrequestBudget.max) break;
-
-      const yyyymmdd = item.yyyymmdd || '';
-      const tKey = item.tKey;
-      const languages = Array.isArray(item.languages) ? item.languages : ['ar', 'en'];
-
-      for (const lang of languages) {
-        if (resultsSummary.fcmSends >= MAX_FCM_SENDS_PER_RUN) break;
-        if (subrequestBudget.count >= subrequestBudget.max) break;
-
-        const stampKey = `${tKey}:${yyyymmdd}:${lead}:${lang}`;
-        if (remindersSent[stampKey]) continue; // Already sent
-
-        const onceTopic = `web_rem_${tKey}_${yyyymmdd}_${lead}_${lang}`;
-        const recurringTopic = `web_rem_${tKey}_${lead}_${lang}`;
-
-        // Check topic hint in meta/push_topics
-        let hasSubscribers = true;
-        let useOnce = true;
-        let useRecurring = true;
-
-        if (topicsMap && Object.keys(topicsMap).length > 0) {
-          useOnce = Boolean(topicsMap[onceTopic]);
-          useRecurring = Boolean(topicsMap[recurringTopic]);
-          if (!useOnce && !useRecurring) {
-            hasSubscribers = false;
-          }
-        }
-
-        if (!hasSubscribers) continue;
-
-        // Target: combine once + recurring topics if both might have subscribers
-        let target;
-        if (useOnce && useRecurring) {
-          target = { condition: `'${onceTopic}' in topics || '${recurringTopic}' in topics` };
-        } else if (useOnce) {
-          target = onceTopic;
-        } else {
-          target = recurringTopic;
-        }
-
-        const title = lang === 'en' ? item.titleEn : item.titleAr;
-        const body = lang === 'en' ? item.bodyEn : item.bodyAr;
-        const ttlSeconds = String(Math.max(300, Math.floor((item.serviceStartMs - nowMs) / 1000)));
-        const nid = `rem_${tKey}_${yyyymmdd}_${lead}_${lang}`;
-
-        let sendRes = { status: 'dry_run' };
-        if (!dryRun) {
-          sendRes = await sendFcmMessage(
-            projectId,
-            token,
-            target,
-            {
-              nid,
-              type: 'reminders',
-              lang,
-              title,
-              body,
-              link: item.link || '/',
-              eventKey: tKey,
-              sentAt: nowIso,
-              ttlSeconds,
-            },
-            fetchImpl,
-            subrequestBudget,
-          );
-        }
-
-        resultsSummary.fcmSends++;
-        if (sendRes.status === 'ok' || dryRun) {
-          // Stamp remindersSent ONLY on success
-          remindersSent[stampKey] = nowIso;
-          remindersSentCount++;
-        }
-      }
-    }
-
-    resultsSummary.remindersSent = remindersSentCount;
-
-    // Cap sentLog at MAX_SENT_LOG_SIZE (30 items), keeping incomplete today season entries
-    sentLog = trimSentLog(sentLog, MAX_SENT_LOG_SIZE, getCairoNow(now).dateIso);
-
-    health.lastRunAt = nowIso;
-    health.lastError = null;
-
-    // Final state write
-    if (!dryRun) {
-      // Prune remindersSent older than 7 days
-      const sevenDaysAgoMs = nowMs - 7 * 86400 * 1000;
-      for (const [k, v] of Object.entries(remindersSent)) {
-        if (typeof v === 'string') {
-          const t = new Date(v).getTime();
-          if (t && t < sevenDaysAgoMs) delete remindersSent[k];
-        }
-      }
-
-      await patchDoc(
-        projectId,
-        token,
-        'settings/notifications',
-        {
-          status: statusMap,
-          sentLog,
-          health,
-          remindersSent,
-        },
-        ['status', 'sentLog', 'health', 'remindersSent'],
-        notifUpdateTime, // optimistic lock prevents stale overwrites
-        fetchImpl,
-      );
-    }
+  if (!claim.claimConflict) {
+    const ctx = {
+      projectId, token, features, notifications, pushPlanDoc, pushTopicsDoc,
+      dueRows, statusMap, sentLog, health, resultsSummary, notifUpdateTime: claim.notifUpdateTime,
+      ...run, subrequestBudget,
+    };
+    await _dispatchScheduledRows(ctx);
+    await _dispatchDailySeasons(ctx);
+    const remindersSent = await _dispatchDueReminders(ctx);
+    await _persistNotificationState({ ...ctx, remindersSent });
   }
 
-  await sentryCheckIn(sentryUrl, 'ok', fetchImpl);
+  await sentryCheckIn(run.sentryUrl, 'ok', run.fetchImpl);
   return { status: 'success', summary: resultsSummary };
 }
 

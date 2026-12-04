@@ -1550,4 +1550,218 @@ function createSeasonTestFetch(state) {
   };
 }
 
+describe('PR 8.2d: fakeFetch request-sequence and subrequest parity', () => {
+  const PARITY_SA = {
+    project_id: 'parity-proj',
+    client_email: 'test@sa.test',
+    private_key: '-----BEGIN PRIVATE KEY-----\nMIIEvgIBADANBgkqhkiG9w0BAQEFAASCBKgwggSkAgEAAoIBAQC3\n-----END PRIVATE KEY-----',
+  };
+
+  function makeRecorderFetch(handler) {
+    const requests = [];
+    const fetchImpl = async (url, opts = {}) => {
+      const method = (opts.method || 'GET').toUpperCase();
+      requests.push(`${method} ${url}`);
+      return handler(url, opts, method);
+    };
+    return { fetchImpl, requests };
+  }
+
+  test('topicOverride emits exact Sentry + FCM request sequence with no Firestore calls', async () => {
+    const { fetchImpl, requests } = makeRecorderFetch(async (url) => {
+      if (url.includes('fcm.googleapis.com')) {
+        return { ok: true, json: async () => ({ name: 'projects/parity-proj/messages/m1' }) };
+      }
+      return { ok: true, json: async () => ({}) };
+    });
+
+    const res = await runPushSender(
+      {
+        FIREBASE_SERVICE_ACCOUNT: JSON.stringify(PARITY_SA),
+        SENTRY_CRONS_URL: 'https://sentry.io/api/crons/1',
+      },
+      {
+        fetchImpl,
+        now: new Date('2026-11-08T10:00:00Z'),
+        topicOverride: 'test_parish',
+        mintToken: async () => 'tok-override',
+      },
+    );
+
+    assert.equal(res.status, 'success');
+    assert.equal(res.fcmSends, 1);
+    assert.deepEqual(requests, [
+      'POST https://sentry.io/api/crons/1?status=in_progress',
+      'POST https://fcm.googleapis.com/v1/projects/parity-proj/messages:send',
+      'POST https://sentry.io/api/crons/1?status=ok',
+    ]);
+  });
+
+  test('scheduled rows emit exact batchGet -> claim PATCH -> FCM sends -> final PATCH sequence', async () => {
+    const now = new Date('2026-11-08T10:00:00Z');
+    const dueIso = new Date(now.getTime() - 60_000).toISOString();
+    let patchCount = 0;
+
+    const { fetchImpl, requests } = makeRecorderFetch(async (url) => {
+      if (url.includes(':batchGet')) {
+        const body = JSON.stringify([
+          {
+            found: {
+              name: 'projects/parity-proj/databases/(default)/documents/settings/features',
+              fields: { push: { booleanValue: true }, pushTypes: { arrayValue: { values: [{ stringValue: 'announcements' }] } } },
+            },
+          },
+          {
+            found: {
+              name: 'projects/parity-proj/databases/(default)/documents/settings/notifications',
+              fields: {
+                schedule: {
+                  arrayValue: {
+                    values: [
+                      { stringValue: `row1\x1f${dueIso}\x1fall\x1fعنوان\x1fTitle\x1fنص\x1fBody\x1f/news\x1fevt1` },
+                    ],
+                  },
+                },
+              },
+              updateTime: '2026-11-08T09:59:00Z',
+            },
+          },
+          { missing: 'projects/parity-proj/databases/(default)/documents/meta/push_plan' },
+          { missing: 'projects/parity-proj/databases/(default)/documents/meta/push_topics' },
+        ]);
+        return { ok: true, text: async () => body, json: async () => JSON.parse(body) };
+      }
+      if (url.includes('settings/notifications')) {
+        patchCount++;
+        return { ok: true, json: async () => ({ updateTime: `2026-11-08T10:00:0${patchCount}Z` }) };
+      }
+      if (url.includes('fcm.googleapis.com')) {
+        return { ok: true, json: async () => ({ name: 'msg/ok' }) };
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    });
+
+    const res = await runPushSender(
+      { FIREBASE_SERVICE_ACCOUNT: JSON.stringify(PARITY_SA) },
+      { fetchImpl, now, mintToken: async () => 'tok-sched' },
+    );
+
+    assert.equal(res.status, 'success');
+    assert.equal(res.summary.sentRows, 1);
+    assert.equal(res.summary.fcmSends, 4);
+    assert.equal(requests.length, 7);
+    assert.ok(requests[0].startsWith('POST https://firestore.googleapis.com/v1/projects/parity-proj/databases/(default)/documents:batchGet'));
+    assert.ok(requests[1].startsWith('PATCH https://firestore.googleapis.com/v1/projects/parity-proj/databases/(default)/documents/settings/notifications?updateMask.fieldPaths=status'));
+    for (let i = 2; i <= 5; i++) {
+      assert.equal(requests[i], 'POST https://fcm.googleapis.com/v1/projects/parity-proj/messages:send');
+    }
+    assert.ok(requests[6].startsWith('PATCH https://firestore.googleapis.com/v1/projects/parity-proj/databases/(default)/documents/settings/notifications?updateMask.fieldPaths=status&updateMask.fieldPaths=sentLog&updateMask.fieldPaths=health&updateMask.fieldPaths=remindersSent'));
+  });
+
+  test('daily seasons emit exact batchGet -> seasons GET -> 4 FCM sends -> final PATCH sequence', async () => {
+    const now = new Date('2027-01-06T08:00:00.000Z');
+    const state = {
+      savedSentLog: [],
+      savedHealth: {},
+      seasonDocs: [makeSeasonDoc('nativity', 'الميلاد', 'Nativity')],
+      sentTopics: [],
+    };
+    const baseFetch = createSeasonTestFetch(state);
+    const { fetchImpl, requests } = makeRecorderFetch(baseFetch);
+
+    const res = await runPushSender(
+      { FIREBASE_SERVICE_ACCOUNT: JSON.stringify(PARITY_SA) },
+      { fetchImpl, now, mintToken: async () => 'tok-season' },
+    );
+
+    assert.equal(res.status, 'success');
+    assert.equal(res.summary.dailySeasonsSent, 1);
+    assert.equal(res.summary.fcmSends, 4);
+    assert.equal(requests.length, 7);
+    assert.ok(requests[0].includes(':batchGet'));
+    assert.ok(requests[1].startsWith('GET ') && requests[1].includes('/documents/seasons'));
+    for (let i = 2; i <= 5; i++) {
+      assert.equal(requests[i], 'POST https://fcm.googleapis.com/v1/projects/parity-proj/messages:send');
+    }
+    assert.ok(requests[6].startsWith('PATCH ') && requests[6].includes('settings/notifications'));
+  });
+
+  test('due web reminders emit exact batchGet -> 2 FCM sends -> final PATCH sequence', async () => {
+    const now = new Date('2026-11-08T08:00:00Z');
+    const serviceStartMs = now.getTime() + 60 * 60 * 1000;
+
+    const { fetchImpl, requests } = makeRecorderFetch(async (url) => {
+      if (url.includes(':batchGet')) {
+        const body = JSON.stringify([
+          {
+            found: {
+              name: 'projects/parity-proj/databases/(default)/documents/settings/features',
+              fields: { push: { booleanValue: true }, pushTypes: { arrayValue: { values: [{ stringValue: 'reminders' }] } } },
+            },
+          },
+          {
+            found: {
+              name: 'projects/parity-proj/databases/(default)/documents/settings/notifications',
+              fields: {},
+              updateTime: '2026-11-08T07:55:00Z',
+            },
+          },
+          {
+            found: {
+              name: 'projects/parity-proj/databases/(default)/documents/meta/push_plan',
+              fields: {
+                reminderPlan: {
+                  arrayValue: {
+                    values: [
+                      {
+                        mapValue: {
+                          fields: {
+                            tKey: { stringValue: 'mass_sun' },
+                            yyyymmdd: { stringValue: '20261108' },
+                            serviceStartMs: { integerValue: String(serviceStartMs) },
+                            leads: { arrayValue: { values: [{ integerValue: '60' }] } },
+                            languages: { arrayValue: { values: [{ stringValue: 'ar' }, { stringValue: 'en' }] } },
+                            titleAr: { stringValue: 'قداس الأحد' },
+                            titleEn: { stringValue: 'Sunday Mass' },
+                            bodyAr: { stringValue: 'يبدأ خلال ساعة' },
+                            bodyEn: { stringValue: 'Starts in 1 hour' },
+                            link: { stringValue: '/mass-schedule' },
+                          },
+                        },
+                      },
+                    ],
+                  },
+                },
+              },
+            },
+          },
+          { missing: 'projects/parity-proj/databases/(default)/documents/meta/push_topics' },
+        ]);
+        return { ok: true, text: async () => body, json: async () => JSON.parse(body) };
+      }
+      if (url.includes('fcm.googleapis.com')) {
+        return { ok: true, json: async () => ({ name: 'msg/rem' }) };
+      }
+      if (url.includes('settings/notifications')) {
+        return { ok: true, json: async () => ({ updateTime: '2026-11-08T08:00:01Z' }) };
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    });
+
+    const res = await runPushSender(
+      { FIREBASE_SERVICE_ACCOUNT: JSON.stringify(PARITY_SA) },
+      { fetchImpl, now, mintToken: async () => 'tok-rem' },
+    );
+
+    assert.equal(res.status, 'success');
+    assert.equal(res.summary.remindersSent, 2);
+    assert.equal(res.summary.fcmSends, 2);
+    assert.equal(requests.length, 4);
+    assert.ok(requests[0].includes(':batchGet'));
+    assert.equal(requests[1], 'POST https://fcm.googleapis.com/v1/projects/parity-proj/messages:send');
+    assert.equal(requests[2], 'POST https://fcm.googleapis.com/v1/projects/parity-proj/messages:send');
+    assert.ok(requests[3].startsWith('PATCH ') && requests[3].includes('settings/notifications'));
+  });
+});
+
 
