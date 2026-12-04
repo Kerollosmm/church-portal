@@ -378,15 +378,13 @@ void main() {
         'seed_sections_all_off': buildSeed(now: CairoTime.at(2026, 11, 2, 600), features: allOff),
       };
       const expected = <String, String>{
-        'seed_regular_unconfirmed_on': '15241c0d6c8ab11b986d3cdefe3a4debfc4edaff4ab8b952e5df2992a2fa2fa7',
-        'seed_regular_unconfirmed_off': 'a1a835fc6f45c3624079f0f5942f8223eed2ca63b37e3ca215fb57409ec3b40d',
-        'seed_replacing_nativity': 'c3c42e65a6969d68757a5b8fa3c8ddacb9290d6b8618cb7cc0998bc07ae47738',
-        'seed_additive_revival': '885063abbfdf0f5b5abf9f5e20d4f263a78eb7babe72be8effaf9bb440af60a2',
+        'seed_regular_unconfirmed_on': 'e75939bf6ad89ae293b32cc8e445e2a2053906ea9148097e4f8619073eb9225e',
+        'seed_regular_unconfirmed_off': '4724eef883815049d77d8c11a5d24db233e3113fdde49d67f08d40030ad1107d',
+        'seed_replacing_nativity': 'beb57d9c28a37304e96b9228a9d4b6ae2a2de38d9f21f7cb50f54499bca5d0c7',
+        'seed_additive_revival': 'a365a5ee80075d7c024731fa28a586ef962abac8685d880b9344a841b0b6f80f',
         'seed_sections_all_off': '79b5442523297f618ff741aa8820c738f20217979cafad6cfd4acc016e483a57',
       };
-      for (final e in cases.entries) {
-        expect(sha(e.value), expected[e.key], reason: e.key);
-      }
+      expect({for (final e in cases.entries) e.key: sha(e.value)}, expected);
       expect(cases['seed_regular_unconfirmed_on'], contains('[UNCONFIRMED] '));
       expect(cases['seed_regular_unconfirmed_off'], isNot(contains('[UNCONFIRMED] ')));
     });
@@ -410,17 +408,15 @@ void main() {
         'contacts_alerts_community_unconfirmed_off': _communityPrompt(mentionUnconfirmed: false),
       };
       const expected = <String, String>{
-        'empty_data': '6bd39b28de4e397174532052f043b3dc7c317fcbdeb7a15100dc6f7fa63e0891',
-        'overnight_and_sorting': 'fe6163504d4fd94acb691b37a8ae71d0479db083505520d47753372c7fda2d5c',
-        'offToday_hidesToday_and_exceptions': 'bb40a68f5e4683445454c4b12ff10d12050e5c87bebea7579b01d167def49b14',
-        'active_and_announced_empty_replacing': '19578226c4a26b9d6c55e9ed7401273e95faba3e67a8ad228f05700a3fa7339f',
-        'custom_topics_and_content_unconfirmed_on': '4ff7bcd0d6196699199318d7be858324cdfd0e18d740a19f6172657b922b5c31',
-        'contacts_alerts_community_unconfirmed_on': '8ba64f54a69c7ebc559eda28c308172d7398724bf1ba410795cf08e6288bc597',
-        'contacts_alerts_community_unconfirmed_off': '8fa44774f20b3c2e1d4ab20a8fcc688dca376ead5fdd073f947bd7940f1397a3',
+        'empty_data': '08371c19a1778754b8fefb009a329b10226bb3baaf01c428856d92fa10ee3996',
+        'overnight_and_sorting': '4cc6fdf87ecd9b2aeb388f42b104e15db6b625c76188a5b608e1eb6ecb266617',
+        'offToday_hidesToday_and_exceptions': '58853b0210dd282c520842ad861fb68fdbd8b42a10df5c806708f6de36df4a5e',
+        'active_and_announced_empty_replacing': '1b4b16a0d67f72c42f793bc6a2642b71dc10124142459da190c8578e171f967c',
+        'custom_topics_and_content_unconfirmed_on': 'ffae2303228b20e13ddf08a7af1c2bee31175758c8eac2a30b4f60829d7f5493',
+        'contacts_alerts_community_unconfirmed_on': '10e52c3b956d2aff114d07be7988c8ddcf3687dc7ca52ada4735c6f9f200d74b',
+        'contacts_alerts_community_unconfirmed_off': 'c7e2c660c3b13504f16e8ef9f9ec3add0efcb37dab7d96c2a7bc8e865c4f06b9',
       };
-      for (final e in expanded.entries) {
-        expect(sha(e.value), expected[e.key], reason: e.key);
-      }
+      expect({for (final e in expanded.entries) e.key: sha(e.value)}, expected);
     });
 
     test('admin-authored literal [UNCONFIRMED] text is preserved when mentionUnconfirmed is false', () {

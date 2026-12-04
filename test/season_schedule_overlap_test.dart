@@ -303,7 +303,7 @@ void main() {
       final p = prompt(p7, [lent27], cairo(2027, 3, 16, 7, 30));
       expect(p, contains('[ADDITIVE — regular services continue]'));
       expect(p, isNot(contains('regular morning masses continue')));
-      expect(p, contains('## Services today and tomorrow (exactly as the website shows them)'));
+      expect(p, contains('## Services today and the next 7 days (exactly as the website shows them)'));
       expect(p, contains('- Today 2027-03-16 (Tuesday): Service tue-real'));
       expect(p, isNot(contains('NOT held')));
     });

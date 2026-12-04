@@ -12,6 +12,8 @@ import 'schedule.dart';
 import 'time_format.dart';
 import 'today.dart' show SynaxariumData;
 
+part 'assistant_schedule_context.dart';
+
 /// Inputs for [buildAssistantInstruction].
 class AssistantPromptData {
   const AssistantPromptData({
@@ -129,17 +131,7 @@ void _appendOffSectionsAndActiveSeasons(StringBuffer b, AssistantPromptData d) {
     b.writeln('Switched off on this website right now: ${off.join('; ')}. Do not offer, list or describe these; '
         'if asked, say briefly that they are not shown on the website at the moment and ${_pointToContact(d)}.');
   }
-  // The active season first (ADR-042), so organisational questions in a
-  // busy season (Holy Week prayers, Lakan, revival nights) are answered
-  // from its schedule below.
-  final activeSeasons = [
-    for (final s in d.seasons)
-      if (f.enabled(Sections.schedule) && isSeasonActiveAt(s, d.now)) s,
-  ];
-  if (activeSeasons.isNotEmpty) {
-    b.writeln('Current church season: ${activeSeasons.map((s) => _bi(s.nameAr, s.nameEn)).join('; ')}. '
-        'For questions about today\'s or this week\'s prayers, use that season\'s schedule under "Holy seasons" first.');
-  }
+  _appendSeasonSummary(b, d);
 }
 
 void _appendCustomCategoryTopics(StringBuffer b, AssistantPromptData d) {
@@ -203,7 +195,18 @@ void _appendGroundingRules(StringBuffer b, AssistantPromptData d, tz.TZDateTime 
       '(${weekdayNamesEn[cairoNow.weekday]}). Each question starts with the exact current Cairo time.',
     )
     // ADR-051 (issue 4): the Coptic date and the feast of the liturgical day.
-    ..writeln(churchCalendarLine(f, d.now, synaxarium: d.synaxarium, lat: d.settings.lat, lng: d.settings.lng))
+    ..writeln(churchCalendarLine(f, d.now, synaxarium: d.synaxarium, lat: d.settings.lat, lng: d.settings.lng));
+  if (f.enabled(Sections.schedule)) {
+    b.writeln(
+      'For questions about current or upcoming church seasons or service times, answer ONLY from the '
+      'Current/Next church season lines, "Holy seasons", "Services today and the next 7 days", '
+      '"Weekly liturgy schedule (regular)", and "Special one-off services" below '
+      '(always use "Services today and the next 7 days" for dates inside that 7-day window). '
+      'If Current church season is none, state clearly that no season is currently running '
+      '(لا يوجد موسم جاري حاليًا) and name the Next upcoming season if one is listed; never invent seasons or dates.',
+    );
+  }
+  b
     ..writeln(
       'Do not give medical, legal or spiritual-direction advice beyond pointing to the right '
       'meeting or priest. Do not ask for or collect personal data.',
@@ -318,14 +321,7 @@ void _appendSchedules(StringBuffer b, AssistantPromptData d, tz.TZDateTime cairo
 
   final announced = announcedSeasonsAt(d.seasons, d.now);
   _appendSeasonalSchedules(b, d, cairoNow, announced);
-  _todayAndTomorrow(
-    b,
-    f,
-    d.liturgies,
-    announced,
-    cairoNow,
-    mentionUnconfirmed: d.assistant.mentionUnconfirmed,
-  );
+  _appendUpcomingDaysSchedule(b, d, cairoNow);
 }
 
 void _appendSeasonalSchedules(
@@ -364,7 +360,7 @@ void _appendSeasonalSchedules(
       'A season marked [ADDITIVE] adds its services: the regular services continue, except a regular mass held '
       'at the same time as a season mass, every regular mass of a day with a season service marked '
       "[REPLACES the day's regular masses], and regular vespers/praise overlapping a season service. "
-      'For today and tomorrow, "Services today and tomorrow" below is exactly what the website shows.',
+      'For today and the next 7 days, "Services today and the next 7 days" below is exactly what the website shows.',
     );
   final today = CairoTime.startOfDay(cairoNow);
   final offToday = regularSupersededOn(liturgies: d.liturgies, seasons: announced, day: today, now: d.now).toSet();
@@ -429,7 +425,7 @@ String _seasonScheduleLabel(Season s, bool hidesToday) {
         : '[REPLACES regular schedule on its service days]';
   }
   return hidesToday
-      ? '[ADDITIVE — some regular services are NOT held today, see "Services today and tomorrow"]'
+      ? '[ADDITIVE — some regular services are NOT held today, see "Services today and the next 7 days"]'
       : '[ADDITIVE — regular services continue]';
 }
 
@@ -944,47 +940,6 @@ const _offerableSections = [
 /// home card and /mass-schedule read, so the assistant can never list a
 /// service the card hides (or the reverse; ADR-050, issues 1–3 and 8). The
 /// regular services a season supersedes are named as not held.
-void _todayAndTomorrow(
-  StringBuffer b,
-  FeatureSettings f,
-  List<Liturgy> liturgies,
-  List<Season> seasons,
-  DateTime cairoNow, {
-  bool mentionUnconfirmed = false,
-}) {
-  final today = CairoTime.startOfDay(CairoTime.fromInstant(cairoNow));
-  b
-    ..writeln()
-    ..writeln('## Services today and tomorrow (exactly as the website shows them)');
-  for (final k in const [0, 1]) {
-    final d = CairoTime.at(today.year, today.month, today.day + k);
-    final occ = occurrencesForDay(liturgies: liturgies, seasons: seasons, day: d, dayOffset: k, now: cairoNow);
-    // A service of the evening before that runs past midnight (the home card
-    // shows it; CodeRabbit on PR #45): today only while it is still on
-    // (Sentry on PR #45), tomorrow as tonight's service ending after midnight.
-    final prev = CairoTime.at(d.year, d.month, d.day - 1);
-    final ongoing = occurrencesForDay(liturgies: liturgies, seasons: seasons, day: prev, dayOffset: k - 1, now: cairoNow)
-        .where((o) => o.end.isAfter(d) && (k > 0 || o.end.isAfter(cairoNow)))
-        .toList();
-    final off = regularSupersededOn(liturgies: liturgies, seasons: seasons, day: d, now: cairoNow);
-    final name = '${k == 0 ? 'Today' : 'Tomorrow'} ${_ymd(d)} (${weekdayNamesEn[d.weekday]})';
-    if (occ.isEmpty && ongoing.isEmpty) {
-      b.writeln('- $name: no services listed.');
-    }
-    for (final o in ongoing) {
-      b.writeln('- $name: [${k == 0 ? 'ONGOING' : 'CONTINUES'} from the evening before, until ${formatTimeLatin('${o.end.hour.toString().padLeft(2, '0')}:${o.end.minute.toString().padLeft(2, '0')}')}] '
-          '${o.liturgy.sample && mentionUnconfirmed ? '[UNCONFIRMED] ' : ''}${_liturgyLine(o.liturgy, f.programOptions)}');
-    }
-    for (final o in occ) {
-      b.writeln('- $name: ${o.liturgy.sample && mentionUnconfirmed ? '[UNCONFIRMED] ' : ''}${_liturgyLine(o.liturgy, f.programOptions)}');
-    }
-    if (off.isNotEmpty) {
-      b.writeln('- $name, NOT held (the season replaces them): '
-          '${off.map((l) => '${_bi(l.nameAr, l.nameEn)} ${formatRangeLatin(l.start, l.end)}').join('; ')}');
-    }
-  }
-}
-
 String _liturgyLine(Liturgy l, [ProgramOptions opts = ProgramOptions.defaults]) {
   final place = _bi(l.placeAr, l.placeEn);
   final v = opts.venue(l.program.venue);
