@@ -378,10 +378,10 @@ void main() {
         'seed_sections_all_off': buildSeed(now: CairoTime.at(2026, 11, 2, 600), features: allOff),
       };
       const expected = <String, String>{
-        'seed_regular_unconfirmed_on': 'e75939bf6ad89ae293b32cc8e445e2a2053906ea9148097e4f8619073eb9225e',
-        'seed_regular_unconfirmed_off': '4724eef883815049d77d8c11a5d24db233e3113fdde49d67f08d40030ad1107d',
-        'seed_replacing_nativity': 'beb57d9c28a37304e96b9228a9d4b6ae2a2de38d9f21f7cb50f54499bca5d0c7',
-        'seed_additive_revival': 'a365a5ee80075d7c024731fa28a586ef962abac8685d880b9344a841b0b6f80f',
+        'seed_regular_unconfirmed_on': '207386e13f0943e9042ed03f93c0b33e4193ba183a6c4d6bca7654f9abf0243e',
+        'seed_regular_unconfirmed_off': '7db008448b77b8324bef25c092d15309bb649f3f165b9c2af460b0e4c1459765',
+        'seed_replacing_nativity': '35863c116b43f0c7b710229bcb92af9e7a0588a98fe3051aef4b607e616dda53',
+        'seed_additive_revival': '818e52073e715d2678615c2b6f629da4137804aebbfcff653ce25af2c3aece47',
         'seed_sections_all_off': '79b5442523297f618ff741aa8820c738f20217979cafad6cfd4acc016e483a57',
       };
       expect({for (final e in cases.entries) e.key: sha(e.value)}, expected);
@@ -410,8 +410,8 @@ void main() {
       const expected = <String, String>{
         'empty_data': '08371c19a1778754b8fefb009a329b10226bb3baaf01c428856d92fa10ee3996',
         'overnight_and_sorting': '4cc6fdf87ecd9b2aeb388f42b104e15db6b625c76188a5b608e1eb6ecb266617',
-        'offToday_hidesToday_and_exceptions': '58853b0210dd282c520842ad861fb68fdbd8b42a10df5c806708f6de36df4a5e',
-        'active_and_announced_empty_replacing': '1b4b16a0d67f72c42f793bc6a2642b71dc10124142459da190c8578e171f967c',
+        'offToday_hidesToday_and_exceptions': '2d04cfde123aff7d51308a9e4218c975ca81abef7de69f9c4a8da214fdfe5868',
+        'active_and_announced_empty_replacing': '5a0d5dc4111801009d0f887463af60c1513f329d26255c40bf95e9e5c3fc5b64',
         'custom_topics_and_content_unconfirmed_on': 'ffae2303228b20e13ddf08a7af1c2bee31175758c8eac2a30b4f60829d7f5493',
         'contacts_alerts_community_unconfirmed_on': '10e52c3b956d2aff114d07be7988c8ddcf3687dc7ca52ada4735c6f9f200d74b',
         'contacts_alerts_community_unconfirmed_off': 'c7e2c660c3b13504f16e8ef9f9ec3add0efcb37dab7d96c2a7bc8e865c4f06b9',
@@ -450,7 +450,223 @@ void main() {
       expect(totalLen, greaterThan(0));
     });
   });
+
+  group('prompt compaction & fact retention (PR 8.F2)', () {
+    final seed = SeedData(jsonDecode(File('assets/seed/seed.json').readAsStringSync()) as Map<String, dynamic>);
+
+    String buildWithSeasons(List<Season> seasons, {DateTime? now, List<Liturgy> liturgies = const []}) =>
+        buildAssistantInstruction(AssistantPromptData(
+          settings: _settings,
+          liturgies: liturgies,
+          seasons: seasons,
+          meetings: const [],
+          activities: const [],
+          facilities: const [],
+          now: now ?? CairoTime.at(2027, 1, 6, 720),
+        ));
+
+    String holySeasonsSection(String prompt) {
+      final start = prompt.indexOf('## Holy seasons');
+      if (start == -1) return '';
+      final next = prompt.indexOf('\n## ', start + 1);
+      return next == -1 ? prompt.substring(start) : prompt.substring(start, next);
+    }
+
+    test('measures char/byte/token counts across golden matrix', () {
+      final matrix = _compactionMatrix(seed, buildWithSeasons);
+      for (final e in matrix.entries) {
+        final bytes = utf8.encode(e.value).length;
+        final estTokens = (bytes / 4).ceil();
+        // ignore: avoid_print
+        print('PROMPT_METRICS ${e.key}: chars=${e.value.length} bytes=$bytes estTokens=$estTokens');
+      }
+      expect(matrix.length, 5);
+    });
+
+    test('compacts day-bound timestamps to YYYY-MM-DD and omits ISO T...Z clutter', () {
+      final out = buildWithSeasons([
+        Season(
+          id: 'rb',
+          key: 'nativity',
+          nameAr: 'عيد الميلاد',
+          nameEn: 'Nativity',
+          startsAt: CairoTime.at(2027, 1, 6),
+          endsAt: CairoTime.at(2027, 1, 7, 23 * 60 + 59),
+          replacesRegular: true,
+          active: true,
+        ),
+      ]);
+      final hs = holySeasonsSection(out);
+      expect(hs, allOf(contains('2027-01-06 -> 2027-01-07'), contains('[REPLACES regular schedule]'), contains('[ACTIVE NOW]')));
+      expect(hs, isNot(matches(RegExp(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}'))));
+    });
+
+    test('preserves HH:mm Cairo bounds for non-midnight ADR-051 feast-night windows', () {
+      final out = buildWithSeasons([
+        Season(
+          id: 'af',
+          key: 'nayrouz',
+          nameAr: 'النيروز',
+          nameEn: 'Nayrouz',
+          startsAt: CairoTime.at(2027, 9, 11, 18 * 60),
+          endsAt: CairoTime.at(2027, 9, 11, 22 * 60),
+          replacesRegular: false,
+          active: true,
+          replaceDates: const ['2027-09-11'],
+        ),
+      ], now: CairoTime.at(2027, 9, 11, 19 * 60), liturgies: [
+        Liturgy.fromMap('af1', {
+          'nameAr': 'تسبحة النيروز',
+          'nameEn': 'Nayrouz Praises',
+          'type': 'vespers',
+          'seasonKey': 'nayrouz',
+          'date': '2027-09-11',
+          'start': '19:00',
+          'end': '21:00',
+        }),
+      ]);
+      final hs = holySeasonsSection(out);
+      expect(hs, contains('2027-09-11 18:00 -> 2027-09-11 22:00'));
+      expect(hs, contains('On 2027-09-11 this season REPLACES the regular services that start inside its window (2027-09-11 18:00 -> 2027-09-11 22:00; feast night)'));
+      expect(hs, isNot(matches(RegExp(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}'))));
+    });
+
+    test('emits only bounded-replace rule prose when only bounded-replace seasons exist', () {
+      final boundedOnly = holySeasonsSection(buildWithSeasons([
+        Season(
+          id: 'rb',
+          key: 'nativity',
+          nameAr: 'عيد الميلاد',
+          nameEn: 'Nativity',
+          startsAt: CairoTime.at(2027, 1, 6),
+          endsAt: CairoTime.at(2027, 1, 7, 23 * 60 + 59),
+          replacesRegular: true,
+          active: true,
+        ),
+      ]));
+      expect(boundedOnly, allOf(contains('A season marked [REPLACES regular schedule] replaces'), contains('Services today and the next 7 days')));
+      expect(boundedOnly, isNot(contains('A season marked [REPLACES regular schedule on its service days]')));
+      expect(boundedOnly, isNot(contains('A season marked [ADDITIVE]')));
+    });
+
+    test('emits only additive rule prose when only additive seasons exist', () {
+      final additiveOnly = holySeasonsSection(buildWithSeasons([
+        Season(
+          id: 'ad',
+          key: 'revival',
+          nameAr: 'نهضة',
+          nameEn: 'Revival',
+          startsAt: CairoTime.at(2027, 1, 6),
+          endsAt: CairoTime.at(2027, 1, 10, 23 * 60 + 59),
+          replacesRegular: false,
+          active: true,
+        ),
+      ], liturgies: [
+        Liturgy.fromMap('ad1', {
+          'nameAr': 'تسبحة',
+          'nameEn': 'Praises',
+          'type': 'vespers',
+          'seasonKey': 'revival',
+          'weekday': 3,
+          'start': '19:00',
+          'end': '21:00',
+        }),
+      ]));
+      expect(additiveOnly, contains('A season marked [ADDITIVE]'));
+      expect(additiveOnly, isNot(contains('A season marked [REPLACES regular schedule] replaces')));
+      expect(additiveOnly, isNot(contains('A season marked [REPLACES regular schedule on its service days]')));
+    });
+
+    test('emits only unbounded-replace rule prose when only unbounded-replace seasons exist', () {
+      final unboundedOnly = holySeasonsSection(buildWithSeasons([
+        Season(id: 'ru', key: 'unbounded', nameAr: 'صوم', nameEn: 'Fast', replacesRegular: true, active: true),
+      ], liturgies: [
+        Liturgy.fromMap('ru1', {
+          'nameAr': 'قداس',
+          'nameEn': 'Mass',
+          'type': 'mass',
+          'seasonKey': 'unbounded',
+          'weekday': 3,
+          'start': '07:00',
+          'end': '09:00',
+        }),
+      ]));
+      expect(unboundedOnly, contains('A season marked [REPLACES regular schedule on its service days]'));
+      expect(unboundedOnly, isNot(contains('A season marked [REPLACES regular schedule] replaces')));
+      expect(unboundedOnly, isNot(contains('A season marked [ADDITIVE]')));
+    });
+  });
 }
+
+Map<String, String> _compactionMatrix(
+  SeedData seed,
+  String Function(List<Season> seasons, {DateTime? now, List<Liturgy> liturgies}) buildWithSeasons,
+) =>
+    <String, String>{
+      'no_seasons': buildWithSeasons(const []),
+      'replacing_bounded': buildWithSeasons([
+        Season(
+          id: 'rb',
+          key: 'nativity',
+          nameAr: 'عيد الميلاد',
+          nameEn: 'Nativity',
+          startsAt: CairoTime.at(2027, 1, 6),
+          endsAt: CairoTime.at(2027, 1, 7, 23 * 60 + 59),
+          replacesRegular: true,
+          active: true,
+        ),
+      ]),
+      'replacing_unbounded': buildWithSeasons([
+        Season(id: 'ru', key: 'unbounded', nameAr: 'صوم', nameEn: 'Fast', replacesRegular: true, active: true),
+      ], liturgies: [
+        Liturgy.fromMap('sl1', {
+          'nameAr': 'قداس',
+          'nameEn': 'Mass',
+          'type': 'mass',
+          'seasonKey': 'unbounded',
+          'weekday': 3,
+          'start': '07:00',
+          'end': '09:00',
+        }),
+      ]),
+      'additive_feast_night': buildWithSeasons([
+        Season(
+          id: 'af',
+          key: 'nayrouz',
+          nameAr: 'النيروز',
+          nameEn: 'Nayrouz',
+          startsAt: CairoTime.at(2027, 9, 11, 18 * 60),
+          endsAt: CairoTime.at(2027, 9, 11, 22 * 60),
+          replacesRegular: false,
+          active: true,
+          replaceDates: const ['2027-09-11'],
+        ),
+      ], now: CairoTime.at(2027, 9, 11, 19 * 60), liturgies: [
+        Liturgy.fromMap('af1', {
+          'nameAr': 'تسبحة النيروز',
+          'nameEn': 'Nayrouz Praises',
+          'type': 'vespers',
+          'seasonKey': 'nayrouz',
+          'date': '2027-09-11',
+          'start': '19:00',
+          'end': '21:00',
+        }),
+      ]),
+      'full_seed_nativity': buildAssistantInstruction(AssistantPromptData(
+        settings: seed.settings,
+        liturgies: seed.liturgies,
+        seasons: seed.seasons,
+        meetings: seed.meetings,
+        activities: seed.activities,
+        facilities: seed.facilities,
+        now: CairoTime.at(2027, 1, 6, 720),
+        features: seed.features,
+        alerts: seed.alerts,
+        priests: seed.priests,
+        saints: seed.saints,
+        milestones: seed.milestones,
+      )),
+    };
 
 String _overnightAndSortingPrompt() => buildAssistantInstruction(AssistantPromptData(
       settings: _settings,
