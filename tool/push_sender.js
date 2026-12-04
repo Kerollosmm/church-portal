@@ -6,6 +6,12 @@ import { batchGetDocs, patchDoc, getCachedAccessToken } from './firestore_rest.j
 import { getCairoNow, runDailySeasons } from './push_daily.js';
 import { cairoToUtc, getCairoParts } from './push_reminders.js';
 import { isValidTestTopic } from './push_test_topic.js';
+import {
+  formatSeasonLogEntry,
+  getMissingSeasonTopics,
+  SEASON_TOPICS,
+  summarizeSeasonDelivery,
+} from './push_season_state.js';
 
 export { isValidTestTopic };
 
@@ -206,7 +212,6 @@ export async function sendFcmMessage(projectId, token, target, data, fetchImpl =
  * @param {Function} [options.mintToken] Custom token minter.
  * @returns {Promise<object>} Summary of the run.
  */
-const SEASON_TOPICS = ['app_seasons_ar', 'app_seasons_en', 'web_seasons_ar', 'web_seasons_en'];
 
 async function sendSeasonTopic(ctx, alert, st) {
   const { projectId, token, dryRun, nowMs, nowIso, fetchImpl, subrequestBudget } = ctx;
@@ -236,11 +241,11 @@ async function sendSeasonTopic(ctx, alert, st) {
 async function sendSingleSeasonAlert(ctx, alert) {
   const { resultsSummary } = ctx;
   const sentSet = new Set(Array.isArray(alert.topicsSent) ? alert.topicsSent : []);
+  const pendingTopics = getMissingSeasonTopics(alert.topicsSent);
   let sentTopicsCount = 0;
   let anyFailed = false;
 
-  for (const st of SEASON_TOPICS) {
-    if (sentSet.has(st)) continue;
+  for (const st of pendingTopics) {
     if (resultsSummary.fcmSends >= MAX_FCM_SENDS_PER_RUN) {
       anyFailed = true;
       break;
@@ -258,8 +263,8 @@ async function sendSingleSeasonAlert(ctx, alert) {
   }
 
   const topicsSent = SEASON_TOPICS.filter((st) => sentSet.has(st));
-  const complete = topicsSent.length === SEASON_TOPICS.length && !anyFailed;
-  return { complete, sentTopicsCount, topicsSent };
+  const { complete, result } = summarizeSeasonDelivery(topicsSent, anyFailed);
+  return { complete, result, sentTopicsCount, topicsSent };
 }
 
 async function sendSeasonAlerts(ctx) {
@@ -267,8 +272,7 @@ async function sendSeasonAlerts(ctx) {
   let allSeasonAlertsComplete = true;
 
   for (const alert of alerts) {
-    const { complete, sentTopicsCount, topicsSent } = await sendSingleSeasonAlert(ctx, alert);
-    const result = complete ? 'complete' : (topicsSent.length > 0 ? 'partial' : 'error');
+    const { complete, result, sentTopicsCount, topicsSent } = await sendSingleSeasonAlert(ctx, alert);
     if (complete) {
       resultsSummary.dailySeasonsSent++;
     } else {
@@ -276,7 +280,14 @@ async function sendSeasonAlerts(ctx) {
     }
     if (complete || sentTopicsCount > 0) {
       sentLog.unshift(
-        `${alert.logKey}\x1f${nowIso}\x1f${result}\x1f${alert.titleAr}\x1f${trigger}\x1f${topicsSent.join(',')}`,
+        formatSeasonLogEntry({
+          logKey: alert.logKey,
+          nowIso,
+          result,
+          titleAr: alert.titleAr,
+          trigger,
+          topicsSent,
+        }),
       );
     }
   }
