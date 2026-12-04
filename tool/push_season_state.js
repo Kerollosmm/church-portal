@@ -113,13 +113,36 @@ export function getMissingSeasonTopics(topicsSent = []) {
   return SEASON_TOPICS.filter((st) => !sentSet.has(st));
 }
 
+/**
+ * Updates per-alert delivery tracking for a single topic send result.
+ *
+ * @param {string} status
+ * @param {string} topic
+ * @param {Set<string>} sentSet
+ * @param {{ sentTopicsCount: number, hadRealFailure: boolean, hadCap: boolean }} outcome
+ * @returns {boolean} True when a real FCM HTTP attempt was issued.
+ */
+export function recordSeasonTopicOutcome(status, topic, sentSet, outcome) {
+  if (status === 'retry:subrequest_cap') {
+    outcome.hadCap = true;
+    return false;
+  }
+  if (status === 'ok') {
+    sentSet.add(topic);
+  } else {
+    outcome.hadRealFailure = true;
+  }
+  outcome.sentTopicsCount++;
+  return true;
+}
+
 function isCompleteDelivery(topicsSent, hadRealFailure, hadCap) {
   if (hadRealFailure || hadCap) return false;
   return topicsSent.length === SEASON_TOPICS.length;
 }
 
-function isFailedDelivery(hadRealFailure, hadCap, attempts, maxTicks) {
-  if (!hadRealFailure || hadCap) return false;
+function isFailedDelivery(hadRealFailure, attempts, maxTicks) {
+  if (!hadRealFailure) return false;
   return attempts >= maxTicks;
 }
 
@@ -133,7 +156,7 @@ function isFailedDelivery(hadRealFailure, hadCap, attempts, maxTicks) {
  * @param {number} [params.prevAttempts=0]
  * @param {boolean} [params.hadRealResult=true]
  * @param {number} [params.maxTicks=MAX_SEASON_RETRY_TICKS]
- * @returns {{ complete: boolean, terminal: boolean, result: 'complete'|'partial'|'error'|'failed', attempts: number }}
+ * @returns {{ complete: boolean, terminal: boolean, shouldPersist: boolean, result: 'complete'|'partial'|'error'|'failed', attempts: number }}
  */
 export function summarizeSeasonDelivery({
   topicsSent,
@@ -144,15 +167,17 @@ export function summarizeSeasonDelivery({
   maxTicks = MAX_SEASON_RETRY_TICKS,
 }) {
   const attempts = hadRealResult ? prevAttempts + 1 : prevAttempts;
+  const attemptsChanged = attempts !== prevAttempts;
   if (isCompleteDelivery(topicsSent, hadRealFailure, hadCap)) {
-    return { complete: true, terminal: true, result: 'complete', attempts };
+    return { complete: true, terminal: true, shouldPersist: true, result: 'complete', attempts };
   }
-  if (isFailedDelivery(hadRealFailure, hadCap, attempts, maxTicks)) {
-    return { complete: false, terminal: true, result: 'failed', attempts };
+  if (isFailedDelivery(hadRealFailure, attempts, maxTicks)) {
+    return { complete: false, terminal: true, shouldPersist: true, result: 'failed', attempts };
   }
   return {
     complete: false,
     terminal: false,
+    shouldPersist: attemptsChanged,
     result: topicsSent.length > 0 ? 'partial' : 'error',
     attempts,
   };
@@ -179,12 +204,11 @@ export function upsertSeasonLogEntry(sentLog, logKey, formattedEntry) {
 function isProtectedTodaySeasonEntry(entry, todayCairoIso) {
   const parsed = parseSeasonLogEntry(entry);
   if (!parsed || !parsed.key.startsWith('season:')) return false;
-  if (isTerminalSeasonEntry(parsed)) return false;
   return toCairoIsoDate(parsed.sentAtIso) === todayCairoIso;
 }
 
 /**
- * Trims sentLog to maxSize while preserving incomplete season entries dated today.
+ * Trims sentLog to maxSize while preserving all season entries dated today.
  *
  * @param {Array<string>} sentLog
  * @param {number} maxSize

@@ -9,6 +9,7 @@ import { isValidTestTopic } from './push_test_topic.js';
 import {
   formatSeasonLogEntry,
   getMissingSeasonTopics,
+  recordSeasonTopicOutcome,
   SEASON_TOPICS,
   summarizeSeasonDelivery,
   trimSentLog,
@@ -244,38 +245,29 @@ async function sendSingleSeasonAlert(ctx, alert) {
   const { resultsSummary } = ctx;
   const sentSet = new Set(Array.isArray(alert.topicsSent) ? alert.topicsSent : []);
   const pendingTopics = getMissingSeasonTopics(alert.topicsSent);
-  let sentTopicsCount = 0;
-  let hadRealFailure = false;
-  let hadCap = false;
+  const outcome = { sentTopicsCount: 0, hadRealFailure: false, hadCap: false };
 
   for (const st of pendingTopics) {
     if (resultsSummary.fcmSends >= MAX_FCM_SENDS_PER_RUN) {
-      hadCap = true;
+      outcome.hadCap = true;
       break;
     }
     const status = await sendSeasonTopic(ctx, alert, st);
-    if (status === 'ok') {
-      sentSet.add(st);
-    } else if (status === 'retry:subrequest_cap') {
-      hadCap = true;
-    } else {
-      hadRealFailure = true;
-    }
-    if (status !== 'retry:subrequest_cap') {
-      sentTopicsCount++;
+    if (recordSeasonTopicOutcome(status, st, sentSet, outcome)) {
       resultsSummary.fcmSends++;
     }
   }
 
   const topicsSent = SEASON_TOPICS.filter((st) => sentSet.has(st));
+  const hadRealResult = outcome.sentTopicsCount > 0 || outcome.hadRealFailure;
   const summary = summarizeSeasonDelivery({
     topicsSent,
-    hadRealFailure,
-    hadCap,
+    hadRealFailure: outcome.hadRealFailure,
+    hadCap: outcome.hadCap,
     prevAttempts: alert.seasonAttempts || 0,
-    hadRealResult: sentTopicsCount > 0,
+    hadRealResult,
   });
-  return { ...summary, sentTopicsCount, topicsSent };
+  return { ...summary, sentTopicsCount: outcome.sentTopicsCount, topicsSent };
 }
 
 async function sendSeasonAlerts(ctx) {
@@ -283,11 +275,11 @@ async function sendSeasonAlerts(ctx) {
   let allSeasonAlertsComplete = true;
 
   for (const alert of alerts) {
-    const { complete, terminal, result, sentTopicsCount, topicsSent, attempts } =
+    const { complete, terminal, shouldPersist, result, topicsSent, attempts } =
       await sendSingleSeasonAlert(ctx, alert);
     if (complete) resultsSummary.dailySeasonsSent++;
     if (!terminal) allSeasonAlertsComplete = false;
-    if (terminal || sentTopicsCount > 0) {
+    if (shouldPersist) {
       upsertSeasonLogEntry(
         sentLog,
         alert.logKey,

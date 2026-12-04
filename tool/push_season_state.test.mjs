@@ -69,18 +69,18 @@ test('getMissingSeasonTopics returns only unsent topics', () => {
   assert.deepEqual(getMissingSeasonTopics(SEASON_TOPICS), []);
 });
 
-test('summarizeSeasonDelivery returns complete, partial, error, cap-only non-terminal, or terminal failed', () => {
+test('summarizeSeasonDelivery returns complete, partial, error, cap-only non-terminal, real-failure+cap terminal, or terminal failed', () => {
   assert.deepEqual(
     summarizeSeasonDelivery({ topicsSent: SEASON_TOPICS, hadRealFailure: false, prevAttempts: 0 }),
-    { complete: true, terminal: true, result: 'complete', attempts: 1 },
+    { complete: true, terminal: true, shouldPersist: true, result: 'complete', attempts: 1 },
   );
   assert.deepEqual(
     summarizeSeasonDelivery({ topicsSent: ['app_seasons_ar'], hadRealFailure: true, prevAttempts: 0 }),
-    { complete: false, terminal: false, result: 'partial', attempts: 1 },
+    { complete: false, terminal: false, shouldPersist: true, result: 'partial', attempts: 1 },
   );
   assert.deepEqual(
     summarizeSeasonDelivery({ topicsSent: [], hadRealFailure: true, prevAttempts: 1 }),
-    { complete: false, terminal: false, result: 'error', attempts: 2 },
+    { complete: false, terminal: false, shouldPersist: true, result: 'error', attempts: 2 },
   );
   assert.deepEqual(
     summarizeSeasonDelivery({
@@ -90,7 +90,23 @@ test('summarizeSeasonDelivery returns complete, partial, error, cap-only non-ter
       prevAttempts: 2,
       hadRealResult: false,
     }),
-    { complete: false, terminal: false, result: 'partial', attempts: 2 },
+    { complete: false, terminal: false, shouldPersist: false, result: 'partial', attempts: 2 },
+  );
+  assert.deepEqual(
+    summarizeSeasonDelivery({
+      topicsSent: ['app_seasons_ar'],
+      hadRealFailure: true,
+      hadCap: true,
+      prevAttempts: MAX_SEASON_RETRY_TICKS - 1,
+      hadRealResult: true,
+    }),
+    {
+      complete: false,
+      terminal: true,
+      shouldPersist: true,
+      result: 'failed',
+      attempts: MAX_SEASON_RETRY_TICKS,
+    },
   );
   assert.deepEqual(
     summarizeSeasonDelivery({
@@ -100,7 +116,13 @@ test('summarizeSeasonDelivery returns complete, partial, error, cap-only non-ter
       prevAttempts: MAX_SEASON_RETRY_TICKS - 1,
       hadRealResult: true,
     }),
-    { complete: false, terminal: true, result: 'failed', attempts: MAX_SEASON_RETRY_TICKS },
+    {
+      complete: false,
+      terminal: true,
+      shouldPersist: true,
+      result: 'failed',
+      attempts: MAX_SEASON_RETRY_TICKS,
+    },
   );
 });
 
@@ -127,5 +149,20 @@ test('trimSentLog keeps incomplete season entry dated today even when over maxSi
   );
   const trimmed = trimSentLog([...filler, todayPartial], 30, '2027-01-06');
   assert.equal(trimmed.length, 30);
+  assert.equal(trimmed.includes(todayPartial), true);
+});
+
+test('trimSentLog also preserves completed and failed season entries dated today', () => {
+  const todayComplete =
+    'season:a:2027-01-06:0\x1f2027-01-06T08:00:00.000Z\x1fcomplete\x1fأ\x1fcron\x1fapp_seasons_ar,app_seasons_en,web_seasons_ar,web_seasons_en\x1f1';
+  const todayPartial =
+    'season:b:2027-01-06:0\x1f2027-01-06T08:00:00.000Z\x1fpartial\x1fب\x1fcron\x1fapp_seasons_ar\x1f1';
+  const filler = Array.from(
+    { length: 30 },
+    (_, i) => `ann:${i}\x1f2027-01-06T09:00:00.000Z\x1fok\x1fإعلان ${i}\x1fcron`,
+  );
+  const trimmed = trimSentLog([...filler, todayComplete, todayPartial], 30, '2027-01-06');
+  assert.equal(trimmed.length, 30);
+  assert.equal(trimmed.includes(todayComplete), true);
   assert.equal(trimmed.includes(todayPartial), true);
 });
