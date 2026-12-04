@@ -531,6 +531,23 @@ void main() {
       expect(hs, isNot(matches(RegExp(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}'))));
     });
 
+    test('preserves 00:00 on end bounds and 23:59 on start bounds', () {
+      final out = buildWithSeasons([
+        Season(
+          id: 'eb',
+          key: 'nativity',
+          nameAr: 'عيد الميلاد',
+          nameEn: 'Nativity',
+          startsAt: CairoTime.at(2027, 1, 6, 23 * 60 + 59),
+          endsAt: CairoTime.at(2027, 1, 8),
+          replacesRegular: true,
+          active: true,
+        ),
+      ], now: CairoTime.at(2027, 1, 7, 12 * 60));
+      final hs = holySeasonsSection(out);
+      expect(hs, contains('2027-01-06 23:59 -> 2027-01-08 00:00'));
+    });
+
     test('emits only bounded-replace rule prose when only bounded-replace seasons exist', () {
       final boundedOnly = holySeasonsSection(buildWithSeasons([
         Season(

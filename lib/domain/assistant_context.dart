@@ -380,8 +380,8 @@ void _appendSingleSeason(
       isSeasonActiveOnDay(s, today) &&
       regularSupersededOn(liturgies: d.liturgies, seasons: [s], day: today, now: d.now).any(offToday.contains);
   final label = _seasonScheduleLabel(s, hidesToday);
-  final startBound = s.startsAt != null ? _compactSeasonBound(s.startsAt!) : '';
-  final endBound = s.endsAt != null ? _compactSeasonBound(s.endsAt!) : '';
+  final startBound = s.startsAt != null ? _compactSeasonBound(s.startsAt!, isStart: true) : '';
+  final endBound = s.endsAt != null ? _compactSeasonBound(s.endsAt!, isStart: false) : '';
   b.writeln(
     '### ${_bi(s.nameAr, s.nameEn)} $startBound -> $endBound'
     ' $label'
@@ -405,8 +405,8 @@ void _appendSingleSeason(
   }
   // ADR-051: the feast night(s) of an additive season.
   if (!s.replacesRegular && s.replaceDates.isNotEmpty) {
-    final winStart = s.startsAt != null ? _compactSeasonBound(s.startsAt!) : 'start';
-    final winEnd = s.endsAt != null ? _compactSeasonBound(s.endsAt!) : 'end';
+    final winStart = s.startsAt != null ? _compactSeasonBound(s.startsAt!, isStart: true) : 'start';
+    final winEnd = s.endsAt != null ? _compactSeasonBound(s.endsAt!, isStart: false) : 'end';
     b.writeln('- On ${s.replaceDates.join(', ')} this season REPLACES the regular services that start inside '
         'its window ($winStart -> $winEnd; '
         'feast night); regular services outside the window that day still take place.');
@@ -1008,10 +1008,10 @@ String _ymdHm(DateTime d) {
   return '${c.year}-${_two(c.month)}-${_two(c.day)} ${_two(c.hour)}:${_two(c.minute)}';
 }
 
-/// Formats a season boundary as `YYYY-MM-DD` on midnight/end-of-day bounds,
-/// or `YYYY-MM-DD HH:mm` when non-midnight hours matter (e.g. ADR-051).
-String _compactSeasonBound(DateTime d) {
+/// Formats a season boundary as `YYYY-MM-DD` when a start is `00:00` or an end
+/// is `23:59` in Cairo time, and `YYYY-MM-DD HH:mm` otherwise.
+String _compactSeasonBound(DateTime d, {required bool isStart}) {
   final c = CairoTime.fromInstant(d);
-  final isDayBound = (c.hour == 0 && c.minute == 0) || (c.hour == 23 && c.minute == 59);
+  final isDayBound = isStart ? (c.hour == 0 && c.minute == 0) : (c.hour == 23 && c.minute == 59);
   return isDayBound ? _ymd(c) : _ymdHm(c);
 }
