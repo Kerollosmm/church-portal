@@ -221,7 +221,7 @@ void main() {
             slot: 'c2', labelAr: 'حجز قاعة', labelEn: 'Hall booking', kind: ContactKinds.booking,
             subtypes: [ContactSubtype('wedding', 'فرح', 'Wedding')]),
       ]);
-      final text = buildAssistantInstruction(
+      final text = buildAssistantInstruction(AssistantPromptData(
         settings: const ChurchSettings(nameAr: 'كنيسة', nameEn: 'Church', addressAr: '', addressEn: ''),
         liturgies: const [],
         seasons: const [],
@@ -231,7 +231,7 @@ void main() {
         now: cairo(2026, 11, 5, 12),
         features: FeatureSettings.fromMap(const {'weddingBookingOff': true}),
         contact: weddingOnly.withoutWedding(),
-      );
+      ));
       expect(text, contains('Wedding (فرح) hall bookings are NOT accepted'));
       expect(text, isNot(contains('Hall booking (حجز قاعة)')));
     });
@@ -254,7 +254,7 @@ void main() {
 
   group('B3 / B4: the assistant instruction', () {
     String build({FeatureSettings f = FeatureSettings.defaults, DateTime? now, List<Liturgy>? lits}) =>
-        buildAssistantInstruction(
+        buildAssistantInstruction(AssistantPromptData(
           settings: const ChurchSettings(nameAr: 'كنيسة', nameEn: 'Church', addressAr: '', addressEn: ''),
           liturgies: lits ?? [...regular, night4],
           seasons: [revival],
@@ -264,7 +264,7 @@ void main() {
           now: now ?? cairo(2026, 11, 5, 18, 30),
           features: f,
           contact: f.weddingBookingOff ? ContactSettings.defaults.withoutWedding() : ContactSettings.defaults,
-        );
+        ));
 
     test('a service line carries speaker, topic, choir and the labelled PDF link', () {
       final line = build().split('\n').firstWhere((l) => l.contains('Service night4'));

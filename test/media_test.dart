@@ -607,7 +607,7 @@ void main() {
         'titleEn': 'Choir',
         'image': {'source': 'url', 'url': 'https://img.example.org/secret-photo.jpg', 'alt': 'ALT-TEXT-123'},
       });
-      final text = buildAssistantInstruction(
+      final text = buildAssistantInstruction(AssistantPromptData(
         settings: seed.settings,
         liturgies: const [],
         seasons: [
@@ -621,7 +621,7 @@ void main() {
         activities: [act],
         facilities: const [],
         now: CairoTime.at(2026, 11, 1, 600),
-      );
+      ));
       expect(text, contains('Choir'));
       expect(text, isNot(contains('secret-photo')));
       expect(text, isNot(contains('ALT-TEXT-123')));
@@ -635,7 +635,7 @@ void main() {
         {'source': 'inline', 'mediaId': 'GALLERY-MEDIA-2', 'alt': 'GALLERY-ALT-2'},
       ];
       const page = {'detailsEnabled': true, 'detailsEn': 'Visible details', 'gallery': gallery};
-      final text = buildAssistantInstruction(
+      final text = buildAssistantInstruction(AssistantPromptData(
         settings: seed.settings,
         liturgies: const [],
         seasons: const [],
@@ -646,7 +646,7 @@ void main() {
         saints: [Saint.fromMap('s', {'nameAr': 'قديس', ...page})],
         milestones: [Milestone.fromMap('ms', {'titleAr': 'محطة', ...page})],
         now: CairoTime.at(2026, 11, 1, 600),
-      );
+      ));
       expect(text, contains('Visible details'));
       for (final s in ['gallery-secret', 'img.example.org', 'GALLERY-MEDIA-2', 'GALLERY-ALT-1', 'GALLERY-ALT-2']) {
         expect(text, isNot(contains(s)), reason: s);

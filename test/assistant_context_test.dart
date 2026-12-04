@@ -1,8 +1,14 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:church_portal/data/seed_data.dart';
 import 'package:church_portal/domain/assistant_context.dart';
+import 'package:church_portal/domain/assistant_settings.dart';
 import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/custom_content.dart';
 import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/domain/models.dart';
+import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 const _settings = ChurchSettings(nameAr: 'كنيسة', nameEn: 'Church', addressAr: '', addressEn: '');
@@ -42,7 +48,7 @@ String _build({
   List<CustomCategory> categories = const [],
   List<CustomPage> pages = const [],
 }) =>
-    buildAssistantInstruction(
+    buildAssistantInstruction(AssistantPromptData(
       settings: _settings,
       liturgies: const [],
       seasons: const [],
@@ -56,7 +62,7 @@ String _build({
       pages: pages,
       now: CairoTime.at(2026, 11, 2, 600),
       features: f,
-    );
+    ));
 
 void main() {
   setUpAll(CairoTime.ensureInitialized);
@@ -312,7 +318,7 @@ void main() {
           endsAt: DateTime.utc(2026, 12, 4),
         ),
       ];
-      final prompt = buildAssistantInstruction(
+      final prompt = buildAssistantInstruction(AssistantPromptData(
         settings: const ChurchSettings(nameAr: 'كنيسة', nameEn: 'Church', addressAr: 'ع', addressEn: 'A'),
         liturgies: const [],
         seasons: const [],
@@ -323,11 +329,79 @@ void main() {
         categories: [cats[0]],
         entries: schedEntries,
         pages: schedPages,
-      );
+      ));
       expect(prompt, contains('Live Activity'));
       expect(prompt, contains('Live Page'));
       expect(prompt, isNot(contains('Future Activity')));
       expect(prompt, isNot(contains('Expired Page')));
+    });
+  });
+
+  group('golden matrix & report-only Stopwatch (PR 8.2b)', () {
+    final seed = SeedData(jsonDecode(File('assets/seed/seed.json').readAsStringSync()) as Map<String, dynamic>);
+
+    String sha(String s) => sha256.convert(utf8.encode(s)).toString();
+
+    String buildSeed({
+      required DateTime now,
+      bool mentionUnconfirmed = false,
+      FeatureSettings? features,
+    }) =>
+        buildAssistantInstruction(AssistantPromptData(
+          settings: seed.settings,
+          liturgies: seed.liturgies,
+          seasons: seed.seasons,
+          meetings: seed.meetings,
+          activities: seed.activities,
+          facilities: seed.facilities,
+          now: now,
+          features: features ?? seed.features,
+          alerts: seed.alerts,
+          priests: seed.priests,
+          saints: seed.saints,
+          milestones: seed.milestones,
+          assistant: AssistantSettings(mentionUnconfirmed: mentionUnconfirmed),
+        ));
+
+    test('byte-for-byte golden hashes across seed, seasons, sections, and mentionUnconfirmed', () {
+      final allOff = FeatureSettings.fromMap({
+        'sections': {
+          for (final s in Sections.all) s: false,
+        },
+      });
+      final cases = <String, String>{
+        'seed_regular_unconfirmed_on': buildSeed(now: CairoTime.at(2026, 11, 2, 600), mentionUnconfirmed: true),
+        'seed_regular_unconfirmed_off': buildSeed(now: CairoTime.at(2026, 11, 2, 600), mentionUnconfirmed: false),
+        'seed_replacing_nativity': buildSeed(now: CairoTime.at(2027, 1, 6, 720), mentionUnconfirmed: true),
+        'seed_additive_revival': buildSeed(now: CairoTime.at(2027, 1, 20, 720), mentionUnconfirmed: false),
+        'seed_sections_all_off': buildSeed(now: CairoTime.at(2026, 11, 2, 600), features: allOff),
+      };
+      const expected = <String, String>{
+        'seed_regular_unconfirmed_on': '15241c0d6c8ab11b986d3cdefe3a4debfc4edaff4ab8b952e5df2992a2fa2fa7',
+        'seed_regular_unconfirmed_off': 'a1a835fc6f45c3624079f0f5942f8223eed2ca63b37e3ca215fb57409ec3b40d',
+        'seed_replacing_nativity': 'c3c42e65a6969d68757a5b8fa3c8ddacb9290d6b8618cb7cc0998bc07ae47738',
+        'seed_additive_revival': '885063abbfdf0f5b5abf9f5e20d4f263a78eb7babe72be8effaf9bb440af60a2',
+        'seed_sections_all_off': '79b5442523297f618ff741aa8820c738f20217979cafad6cfd4acc016e483a57',
+      };
+      for (final e in cases.entries) {
+        expect(sha(e.value), expected[e.key], reason: e.key);
+      }
+      expect(cases['seed_regular_unconfirmed_on'], contains('[UNCONFIRMED] '));
+      expect(cases['seed_regular_unconfirmed_off'], isNot(contains('[UNCONFIRMED] ')));
+    });
+
+    test('report-only 1000x Stopwatch benchmark on full seed', () {
+      final now = CairoTime.at(2027, 1, 6, 720);
+      buildSeed(now: now, mentionUnconfirmed: false);
+      final sw = Stopwatch()..start();
+      var totalLen = 0;
+      for (var i = 0; i < 1000; i++) {
+        totalLen += buildSeed(now: now, mentionUnconfirmed: false).length;
+      }
+      sw.stop();
+      // ignore: avoid_print
+      print('STOPWATCH 1000x buildAssistantInstruction: ${sw.elapsedMilliseconds} ms (totalLen=$totalLen)');
+      expect(totalLen, greaterThan(0));
     });
   });
 }

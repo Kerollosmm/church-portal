@@ -351,7 +351,7 @@ void main() {
     );
     final now = cairo(2026, 11, 1, 12);
     String build({FeatureSettings f = FeatureSettings.defaults, List<Season> seasons = const []}) =>
-        buildAssistantInstruction(
+        buildAssistantInstruction(AssistantPromptData(
           settings: settings,
           liturgies: [
             const Liturgy(id: 'x', type: 'mass', nameAr: 'قداس الجمعة', nameEn: '', weekday: 5, start: '07:00', end: '09:00',
@@ -381,7 +381,7 @@ void main() {
           saints: const [
             Saint(id: 'st', nameAr: 'الأنبا موسى الأسود', nameEn: 'St Moses the Black', feastGregorian: '1 July'),
           ],
-        );
+        ));
 
     test('Arabic-only admin entries are never blank', () {
       final t = build();
@@ -425,7 +425,7 @@ void main() {
     });
 
     test('history and bios carry both languages when both are filled', () {
-      final t = buildAssistantInstruction(
+      final t = buildAssistantInstruction(AssistantPromptData(
         settings: const ChurchSettings(
             nameAr: 'كنيسة', nameEn: 'Church', addressAr: '', addressEn: '', historyAr: 'تاريخ', historyEn: 'History text'),
         liturgies: const [],
@@ -436,7 +436,7 @@ void main() {
         now: now,
         priests: const [Priest(id: 'p', name: 'أبونا', nameEn: 'Fr X', bioAr: 'سيرة', bioEn: 'Bio')],
         saints: const [Saint(id: 's', nameAr: 'قديس', nameEn: 'Saint', bioAr: 'سيرة القديس', bioEn: 'Saint bio')],
-      );
+      ));
       expect(t, contains('History (summary): History text (تاريخ)'));
       expect(t, contains('Fr X (أبونا) (priest). Bio (سيرة)'));
       expect(t, contains('. Saint bio (سيرة القديس)'));
@@ -455,7 +455,7 @@ void main() {
     test('UTC instant near midnight uses Cairo weekday and date in header', () {
       // Sunday 2026-11-01 22:30 UTC == Monday 2026-11-02 00:30 Africa/Cairo.
       final utcNow = DateTime.utc(2026, 11, 1, 22, 30);
-      final t = buildAssistantInstruction(
+      final t = buildAssistantInstruction(AssistantPromptData(
         settings: settings,
         liturgies: const [],
         seasons: const [],
@@ -463,13 +463,13 @@ void main() {
         activities: const [],
         facilities: const [],
         now: utcNow,
-      );
+      ));
       expect(t, contains('Today in Cairo: 2026-11-02 (Monday).'));
     });
 
     test('dated one-off liturgy with a conflicting weekday set is grounded once as special, and past one-offs drop out', () {
       final atMidnight30 = cairo(2027, 1, 1, 0, 30);
-      final t = buildAssistantInstruction(
+      final t = buildAssistantInstruction(AssistantPromptData(
         settings: settings,
         liturgies: [
           const Liturgy(id: 'fri', type: 'mass', nameAr: 'قداس الجمعة', nameEn: 'Friday mass', weekday: 5, start: '07:00', end: '09:00'),
@@ -482,7 +482,7 @@ void main() {
         activities: const [],
         facilities: const [],
         now: atMidnight30,
-      );
+      ));
       final weeklyBlock = t.split('## Special one-off services').first;
       final specialBlock = t.split('## Special one-off services').last;
       expect(weeklyBlock, contains('Friday mass'));

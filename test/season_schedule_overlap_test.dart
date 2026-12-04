@@ -162,7 +162,7 @@ Future<void> pump(WidgetTester tester, Widget child, DateTime now, List<Liturgy>
 String prompt(List<Liturgy> lits, List<Season> seasons, DateTime now) {
   final raw = jsonDecode(File('assets/seed/seed.json').readAsStringSync()) as Map<String, dynamic>;
   final seed = SeedData(raw);
-  return buildAssistantInstruction(
+  return buildAssistantInstruction(AssistantPromptData(
     settings: seed.settings,
     liturgies: lits,
     seasons: seasons,
@@ -171,7 +171,7 @@ String prompt(List<Liturgy> lits, List<Season> seasons, DateTime now) {
     facilities: seed.facilities,
     priests: seed.priests,
     now: now,
-  );
+  ));
 }
 
 void main() {

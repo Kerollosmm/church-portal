@@ -224,7 +224,7 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
   String _buildInstruction() {
     final f = ref.read(featuresProvider);
     final c = _customInputs(f);
-    return buildAssistantInstruction(
+    return buildAssistantInstruction(AssistantPromptData(
       settings: ref.read(settingsProvider).requireValue,
       liturgies: ref.read(liturgiesProvider).value ?? const [],
       seasons: ref.read(seasonsProvider).value ?? const [],
@@ -247,7 +247,7 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
       synaxarium: ref.exists(synaxariumProvider)
           ? (ref.read(synaxariumProvider).value ?? SynaxariumData.empty)
           : SynaxariumData.empty,
-    );
+    ));
   }
 
   /// Enabled sections + detail grounding + contact types / custom sections /

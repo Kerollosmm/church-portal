@@ -215,7 +215,7 @@ void main() {
     });
 
     test('the assistant line says it ends the next morning', () {
-      final ctx = buildAssistantInstruction(
+      final ctx = buildAssistantInstruction(AssistantPromptData(
         settings: const ChurchSettings(nameAr: 'كنيسة', nameEn: 'Church', addressAr: '', addressEn: ''),
         liturgies: [lit('nye', date: DateTime(2027, 5, 1), start: '22:30', end: '03:30', type: 'mass')],
         seasons: const [],
@@ -223,7 +223,7 @@ void main() {
         activities: const [],
         facilities: const [],
         now: cairo(2027, 5, 2, 0, 30),
-      );
+      ));
       expect(ctx, contains('10:30 PM – 03:30 AM (ends the next morning, after midnight)'));
     });
 
