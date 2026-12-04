@@ -1,4 +1,6 @@
 import 'dart:math';
+import 'package:church_portal/domain/cairo_time.dart';
+import 'package:church_portal/domain/models.dart';
 import 'package:church_portal/domain/today.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -89,6 +91,219 @@ void main() {
 
       final expectedHash = DayEvent.computeHashId('2026-11-05', '18:30', 'نهضة');
       expect(event.id, equals(expectedHash));
+    });
+  });
+
+  group('PR 8.2e parity locks & report-only Stopwatch benchmark', () {
+    test('nfcNormalizeArabic handles empty and plain strings', () {
+      expect(nfcNormalizeArabic(''), '');
+      expect(nfcNormalizeArabic('St. Maximus'), 'St. Maximus');
+    });
+
+    test('nfcNormalizeArabic preserves canonical order across 3 marks and equal CCC', () {
+      // 3 combining marks: Shadda (33), Fatha (30), Maddah above (230)
+      final perm1 = nfcNormalizeArabic('\u0645\u0653\u0651\u064E');
+      final perm2 = nfcNormalizeArabic('\u0645\u064E\u0651\u0653');
+      expect(perm1, '\u0645\u064E\u0651\u0653');
+      expect(perm1, equals(perm2));
+
+      // Same CCC preserves relative order (Hamza below 220, Subscript Alef 220)
+      expect(nfcNormalizeArabic('\u0628\u0655\u0656'), '\u0628\u0655\u0656');
+    });
+
+    test('DayEvent.fromStored rejects invalid inputs', () {
+      expect(DayEvent.fromStored(null), isNull);
+      expect(DayEvent.fromStored('not-a-date\u001f\u001f\u001f\u001fTitle'), isNull);
+      expect(DayEvent.fromStored('2026-11-05\u001f\u001f\u001f\u001f   '), isNull);
+    });
+
+    test('DayEvent.fromStored parses map format with order and overnight flag', () {
+      final fromMap = DayEvent.fromStored(3, {
+        'date': '2026-11-05',
+        'start': '22:00',
+        'end': '02:00',
+        'titleAr': 'سهرات كيهك',
+        'id': 'kiahk123',
+      })!;
+      expect(fromMap.order, 3);
+      expect(fromMap.id, 'kiahk123');
+      expect(fromMap.overnight, isTrue);
+
+      final afterMidnight = CairoTime.at(2026, 11, 6, 1 * 60 + 30);
+      expect(fromMap.reminderDay(afterMidnight), DateTime.utc(2026, 11, 5));
+    });
+
+    test('DayEvent.reminderDay rolls multi-day non-overnight events after end', () {
+      final multiDay = DayEvent(
+        id: 'multi001',
+        titleAr: 'نهضة',
+        date: DateTime(2026, 11, 5),
+        endDate: DateTime(2026, 11, 7),
+        start: '18:00',
+        end: '20:00',
+      );
+      expect(multiDay.reminderDay(CairoTime.at(2026, 11, 5, 19 * 60)), DateTime.utc(2026, 11, 5));
+      expect(multiDay.reminderDay(CairoTime.at(2026, 11, 5, 20 * 60 + 5)), DateTime.utc(2026, 11, 6));
+    });
+
+    test('SynaxariumData.fromMap filters empty days and invalid days type', () {
+      final data = SynaxariumData.fromMap({
+        'fetchedAt': '2026-11-05T10:00:00Z',
+        'days': {
+          '2026-11-05': {
+            'feastAr': 'عيد',
+            'ar': ['تذكار'],
+          },
+          '2026-11-06': <String, dynamic>{},
+        },
+      });
+      expect(data.days.length, 1);
+      expect(data.days['2026-11-05']?.feastAr, 'عيد');
+      expect(SynaxariumData.fromMap({'days': 'invalid'}).days, isEmpty);
+    });
+
+    test('resolveTopEvent returns null when topEvent is off and picks church event first', () {
+      final now = CairoTime.at(2026, 11, 5, 17 * 60);
+      final event = DayEvent(
+        id: 'ev1',
+        titleAr: 'نهضة الشفعاء',
+        titleEn: 'Intercessors Revival',
+        date: DateTime(2026, 11, 5),
+        start: '18:00',
+        end: '21:00',
+      );
+      expect(
+        resolveTopEvent(now: now, settings: const TodaySettings(topEvent: false), events: [event]),
+        isNull,
+      );
+      final t1 = resolveTopEvent(now: now, settings: const TodaySettings(), events: [event])!;
+      expect(t1.kind, TopEventKind.church);
+      expect(t1.titleAr, 'نهضة الشفعاء');
+    });
+
+    test('resolveTopEvent falls back to programme service then Katameros feast', () {
+      final now = CairoTime.at(2026, 11, 5, 17 * 60);
+      final season = Season(
+        id: 's1',
+        key: 'kiahk',
+        nameAr: 'كيهك',
+        nameEn: 'Kiahk',
+        startsAt: CairoTime.at(2026, 11, 1, 0),
+        endsAt: CairoTime.at(2026, 11, 30, 23 * 60 + 59),
+        active: true,
+        replacesRegular: false,
+      );
+      final liturgy = Liturgy(
+        id: 'l1',
+        type: 'praise',
+        nameAr: 'تسبحة كيهك',
+        nameEn: 'Kiahk Praise',
+        weekday: 4,
+        start: '19:00',
+        end: '22:00',
+        seasonKey: 'kiahk',
+        program: const ProgramInfo(speakerAr: 'أبونا فلان', topicAr: 'موضوع'),
+      );
+      final synaxarium = SynaxariumData(
+        days: {
+          '2026-11-05': const SynaxariumDay(
+            feastAr: 'عيد القديس',
+            ar: ['تذكار 1', 'تذكار 2', 'تذكار 3'],
+          ),
+        },
+      );
+
+      final t2 = resolveTopEvent(
+        now: now,
+        settings: const TodaySettings(),
+        events: const [],
+        synaxarium: synaxarium,
+        liturgies: [liturgy],
+        seasons: [season],
+      )!;
+      expect(t2.kind, TopEventKind.service);
+      expect(t2.tonight, isTrue);
+
+      final t3 = resolveTopEvent(
+        now: now,
+        settings: const TodaySettings(topEventServices: false),
+        events: const [],
+        synaxarium: synaxarium,
+        liturgies: [liturgy],
+        seasons: [season],
+      )!;
+      expect(t3.kind, TopEventKind.feast);
+      expect(t3.linesAr, ['تذكار 1', 'تذكار 2']);
+    });
+
+    test('report-only 10,000-iteration Stopwatch microbenchmark', () {
+      final now = CairoTime.at(2026, 11, 5, 17 * 60);
+      final seasons = [
+        for (var i = 0; i < 6; i++)
+          Season(
+            id: 's$i',
+            key: 'season_$i',
+            nameAr: 'موسم $i',
+            nameEn: 'Season $i',
+            startsAt: CairoTime.at(2026, 11, 1, 0),
+            endsAt: CairoTime.at(2026, 11, 30, 23 * 60),
+            active: i == 5,
+            replacesRegular: false,
+          ),
+      ];
+      final liturgies = [
+        Liturgy(
+          id: 'l1',
+          type: 'praise',
+          nameAr: 'تسبحة كيهك',
+          nameEn: 'Kiahk Praise',
+          weekday: 4,
+          start: '19:00',
+          end: '22:00',
+          seasonKey: 'season_5',
+          program: const ProgramInfo(speakerAr: 'أبونا', topicAr: 'موضوع'),
+        ),
+      ];
+      const rawStored =
+          '2026-11-05\u001f\u001f18:30\u001f21:30\u001fالليلة الرابعة\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f\u001f';
+      const arabicInput = '\u0645\u0653\u0651\u064E كنيسة القديسين \u0627\u0654\u0644\u0623\u0646\u0628\u0627';
+
+      final swNfc = Stopwatch()..start();
+      for (var i = 0; i < 10000; i++) {
+        nfcNormalizeArabic(arabicInput);
+      }
+      swNfc.stop();
+
+      final swStored = Stopwatch()..start();
+      for (var i = 0; i < 10000; i++) {
+        DayEvent.fromStored(rawStored);
+      }
+      swStored.stop();
+
+      final swProg = Stopwatch()..start();
+      for (var i = 0; i < 10000; i++) {
+        programmeServiceAt(now, liturgies, seasons);
+      }
+      swProg.stop();
+
+      final swTop = Stopwatch()..start();
+      for (var i = 0; i < 10000; i++) {
+        resolveTopEvent(
+          now: now,
+          settings: const TodaySettings(),
+          events: const [],
+          liturgies: liturgies,
+          seasons: seasons,
+        );
+      }
+      swTop.stop();
+
+      // Report-only (never asserted in CI).
+      // ignore: avoid_print
+      print('PR8.2e_BENCH nfc=${swNfc.elapsedMilliseconds}ms '
+          'fromStored=${swStored.elapsedMilliseconds}ms '
+          'programmeServiceAt=${swProg.elapsedMilliseconds}ms '
+          'resolveTopEvent=${swTop.elapsedMilliseconds}ms');
     });
   });
 }

@@ -16,32 +16,47 @@ import 'models.dart' show Liturgy, Season, parseDate, parseHm;
 import 'reminders.dart' show isoDate;
 import 'schedule.dart';
 
-int _combiningClass(int codeUnit) {
-  switch (codeUnit) {
-    case 0x064B: return 27; // FATHATAN
-    case 0x064C: return 28; // DAMMATAN
-    case 0x064D: return 29; // KASRATAN
-    case 0x064E: return 30; // FATHA
-    case 0x064F: return 31; // DAMMA
-    case 0x0650: return 32; // KASRA
-    case 0x0651: return 33; // SHADDA
-    case 0x0652: return 34; // SUKUN
-    case 0x0670: return 35; // SUPERSCRIPT ALEF
-    case 0x0655: return 220; // HAMZA BELOW
-    case 0x0656: return 220; // SUBSCRIPT ALEF
-    case 0x065C: return 220; // VOWEL SIGN DOT BELOW
-    case 0x065F: return 220; // WAVY HAMZA BELOW
-    case 0x0653: return 230; // MADDAH ABOVE
-    case 0x0654: return 230; // HAMZA ABOVE
-    case 0x0657: return 230; // INVERTED DAMMA
-    case 0x0658: return 230; // NOON GHUNNA
-    case 0x0659: return 230; // ZWARAKAY
-    case 0x065A: return 230; // VOWEL SIGN SMALL V ABOVE
-    case 0x065B: return 230; // VOWEL SIGN INVERTED SMALL V ABOVE
-    case 0x065D: return 230; // REVERSED DAMMA
-    case 0x065E: return 230; // FATHA WITH TWO DOTS
-    default: return 0;
+const Map<int, int> _arabicCombiningClasses = {
+  0x064B: 27, // FATHATAN
+  0x064C: 28, // DAMMATAN
+  0x064D: 29, // KASRATAN
+  0x064E: 30, // FATHA
+  0x064F: 31, // DAMMA
+  0x0650: 32, // KASRA
+  0x0651: 33, // SHADDA
+  0x0652: 34, // SUKUN
+  0x0670: 35, // SUPERSCRIPT ALEF
+  0x0655: 220, // HAMZA BELOW
+  0x0656: 220, // SUBSCRIPT ALEF
+  0x065C: 220, // VOWEL SIGN DOT BELOW
+  0x065F: 220, // WAVY HAMZA BELOW
+  0x0653: 230, // MADDAH ABOVE
+  0x0654: 230, // HAMZA ABOVE
+  0x0657: 230, // INVERTED DAMMA
+  0x0658: 230, // NOON GHUNNA
+  0x0659: 230, // ZWARAKAY
+  0x065A: 230, // VOWEL SIGN SMALL V ABOVE
+  0x065B: 230, // VOWEL SIGN INVERTED SMALL V ABOVE
+  0x065D: 230, // REVERSED DAMMA
+  0x065E: 230, // FATHA WITH TWO DOTS
+};
+
+void _flushCombiningMarks(List<int> marks, StringBuffer buf) {
+  if (marks.isEmpty) return;
+  for (var i = 1; i < marks.length; i++) {
+    final key = marks[i];
+    final keyClass = _arabicCombiningClasses[key] ?? 0;
+    var j = i - 1;
+    while (j >= 0 && (_arabicCombiningClasses[marks[j]] ?? 0) > keyClass) {
+      marks[j + 1] = marks[j];
+      j--;
+    }
+    marks[j + 1] = key;
   }
+  for (final m in marks) {
+    buf.writeCharCode(m);
+  }
+  marks.clear();
 }
 
 /// Normalizes Arabic text to Unicode NFC equivalence.
@@ -55,38 +70,17 @@ String nfcNormalizeArabic(String input) {
       .replaceAll('\u064A\u0654', '\u0626')
       .replaceAll('\u0647\u0654', '\u06C0');
 
-  final runes = s.runes.toList();
   final buf = StringBuffer();
   final markBuffer = <int>[];
-
-  void flushMarks() {
-    if (markBuffer.isEmpty) return;
-    if (markBuffer.length > 1) {
-      final indexed = markBuffer.asMap().entries.toList()
-        ..sort((a, b) {
-          final ca = _combiningClass(a.value);
-          final cb = _combiningClass(b.value);
-          final cmp = ca.compareTo(cb);
-          return cmp != 0 ? cmp : a.key.compareTo(b.key);
-        });
-      for (final e in indexed) {
-        buf.writeCharCode(e.value);
-      }
-    } else {
-      buf.writeCharCode(markBuffer.first);
-    }
-    markBuffer.clear();
-  }
-
-  for (final r in runes) {
-    if (_combiningClass(r) > 0) {
+  for (final r in s.runes) {
+    if ((_arabicCombiningClasses[r] ?? 0) > 0) {
       markBuffer.add(r);
     } else {
-      flushMarks();
+      _flushCombiningMarks(markBuffer, buf);
       buf.writeCharCode(r);
     }
   }
-  flushMarks();
+  _flushCombiningMarks(markBuffer, buf);
   return buf.toString();
 }
 
@@ -174,13 +168,18 @@ class TodaySettings {
 
   @override
   bool operator ==(Object other) =>
-      other is TodaySettings &&
+      identical(this, other) ||
+      (other is TodaySettings && _coreFieldsEqual(other) && _liveFieldsEqual(other));
+
+  bool _coreFieldsEqual(TodaySettings other) =>
       other.copticStrip == copticStrip &&
       other.dayStartMode == dayStartMode &&
       other.dayStartsAt == dayStartsAt &&
       other.topEvent == topEvent &&
       other.commemoration == commemoration &&
-      other.topEventServices == topEventServices &&
+      other.topEventServices == topEventServices;
+
+  bool _liveFieldsEqual(TodaySettings other) =>
       other.liveEnabled == liveEnabled &&
       other.liveUrl == liveUrl &&
       other.liveLabelAr == liveLabelAr &&
@@ -328,36 +327,41 @@ class DayEvent implements Hideable {
   /// Max events in `settings/features.dayEvents` (firestore.rules).
   static const maxEvents = 20;
 
+  static final _validStoredIdRe = RegExp(r'^[a-z0-9]{8,10}$');
+
+  static Map<String, dynamic>? _decodePipeStoredEvent(String raw) {
+    final parts = raw.split(sep);
+    final m = <String, dynamic>{
+      for (var i = 0; i < storedKeys.length; i++) storedKeys[i]: i < parts.length ? parts[i] : '',
+    };
+    final d = DateTime.tryParse(m['date'] as String);
+    if (d == null) return null;
+    m['date'] = DateTime(d.year, d.month, d.day);
+    final e = DateTime.tryParse(m['endDate'] as String);
+    m['endDate'] = e == null ? null : DateTime(e.year, e.month, e.day);
+    return m;
+  }
+
   /// One event of `settings/features.dayEvents`: an encoded string (or,
   /// tolerantly, a map). Invalid entries return null.
   /// Tolerates both `fromStored(index, raw)` and `fromStored(raw, [index])`.
   static DayEvent? fromStored(Object? vOrIndex, [Object? raw]) {
-    int order = 0;
-    Object? v = vOrIndex;
-    if (vOrIndex is int && raw != null) {
-      order = vOrIndex;
-      v = raw;
-    }
-    Map<String, dynamic>? m;
-    if (v is String) {
-      final parts = v.split(sep);
-      m = {for (var i = 0; i < storedKeys.length; i++) storedKeys[i]: i < parts.length ? parts[i] : ''};
-      final d = DateTime.tryParse(m['date'] as String);
-      if (d == null) return null;
-      m['date'] = DateTime(d.year, d.month, d.day);
-      final e = DateTime.tryParse(m['endDate'] as String);
-      m['endDate'] = e == null ? null : DateTime(e.year, e.month, e.day);
-    } else if (v is Map) {
-      m = v.cast<String, dynamic>();
-    }
+    final order = vOrIndex is int && raw != null ? vOrIndex : 0;
+    final v = vOrIndex is int && raw != null ? raw : vOrIndex;
+
+    final Map<String, dynamic>? m = switch (v) {
+      String s => _decodePipeStoredEvent(s),
+      Map rawMap => rawMap.cast<String, dynamic>(),
+      _ => null,
+    };
     if (m == null) return null;
 
     final dateStr = (m['date'] is DateTime ? isoDate(m['date'] as DateTime) : _str(m['date'])).trim();
     final startStr = _str(m['start']).trim();
     final titleAr = _str(m['titleAr']).trim();
 
-    String id = _str(m['id']).trim();
-    if (!RegExp(r'^[a-z0-9]{8,10}$').hasMatch(id)) {
+    var id = _str(m['id']).trim();
+    if (!_validStoredIdRe.hasMatch(id)) {
       id = computeHashId(dateStr, startStr, titleAr);
     }
 
@@ -406,9 +410,19 @@ class DayEvent implements Hideable {
 
   /// Does the event cover the calendar date [day] (date-only)?
   bool covers(DateTime day) {
+    if (titleAr.trim().isEmpty) return false;
     final f = firstDay, l = lastDay;
-    if (f == null || l == null || titleAr.trim().isEmpty) return false;
+    if (f == null || l == null) return false;
     return !day.isBefore(f) && !day.isAfter(l);
+  }
+
+  bool _isStartDay(DateTime d, DateTime f, DateTime lastStart) => !d.isBefore(f) && !d.isAfter(lastStart);
+
+  bool _isPastMidnightOvernight(int nowMin, int? endMin) => overnight && endMin != null && nowMin < endMin;
+
+  bool _isTodaySessionOpen(DateTime now, int nowMin, int? endMin) {
+    final todayDone = !overnight && endMin != null && nowMin >= endMin;
+    return !todayDone && !endedAt(now);
   }
 
   /// Date (UTC midnight) of the occurrence a «ذكّرني» on this event's card
@@ -421,17 +435,20 @@ class DayEvent implements Hideable {
     final today = DateTime.utc(c.year, c.month, c.day);
     final f = firstDay, l = lastDay;
     if (f == null || l == null) return today;
+
     final lastStart = overnight ? l.subtract(const Duration(days: 1)) : l;
-    bool startDay(DateTime d) => !d.isBefore(f) && !d.isAfter(lastStart);
-    final e = parseHm(end);
-    if (overnight && e != null && c.hour * 60 + c.minute < e) {
+    final nowMin = c.hour * 60 + c.minute;
+    final endMin = parseHm(end);
+
+    if (_isPastMidnightOvernight(nowMin, endMin)) {
       final y = today.subtract(const Duration(days: 1));
-      if (startDay(y)) return y;
+      if (_isStartDay(y, f, lastStart)) return y;
     }
     // A multi-day event runs as one session a day: once today's (non-
     // overnight) session has ended, the next one is tomorrow's.
-    final todayDone = !overnight && e != null && c.hour * 60 + c.minute >= e;
-    if (startDay(today) && !todayDone && !endedAt(now)) return today;
+    if (_isStartDay(today, f, lastStart) && _isTodaySessionOpen(now, nowMin, endMin)) {
+      return today;
+    }
     return today.add(const Duration(days: 1));
   }
 
@@ -486,13 +503,13 @@ class SynaxariumData {
   factory SynaxariumData.fromMap(Map<String, dynamic> m) {
     final raw = m['days'];
     final days = <String, SynaxariumDay>{};
-    if (raw is Map) {
-      for (final e in raw.entries) {
-        if (e.key is String && e.value is Map) {
-          final d = SynaxariumDay.fromMap(e.value as Map);
-          if (!d.isEmpty) days[e.key as String] = d;
-        }
-      }
+    if (raw is! Map) {
+      return SynaxariumData(days: days, fetchedAt: parseDate(m['fetchedAt']));
+    }
+    for (final e in raw.entries) {
+      if (e.key is! String || e.value is! Map) continue;
+      final d = SynaxariumDay.fromMap(e.value as Map);
+      if (!d.isEmpty) days[e.key as String] = d;
     }
     return SynaxariumData(days: days, fetchedAt: parseDate(m['fetchedAt']));
   }
@@ -536,6 +553,72 @@ class TopEvent {
   });
 }
 
+int _compareDayEvents(DayEvent a, DayEvent b) {
+  final o = a.order.compareTo(b.order);
+  return o != 0 ? o : (parseHm(a.start) ?? 0).compareTo(parseHm(b.start) ?? 0);
+}
+
+DayEvent? _firstMatchingEvent(Iterable<DayEvent> events, bool Function(DayEvent) test) {
+  final matches = [for (final e in events) if (e.visible && test(e)) e]..sort(_compareDayEvents);
+  return matches.isEmpty ? null : matches.first;
+}
+
+TopEvent? _pickChurchTopEvent(Iterable<DayEvent> events, LiturgicalDay day, DateTime now) {
+  var pick = _firstMatchingEvent(events, (e) => e.covers(day.civilDate) && !e.endedAt(now));
+  if (pick == null && day.isEve) {
+    pick = _firstMatchingEvent(events, (e) => e.covers(day.date));
+  }
+  if (pick == null) return null;
+  return TopEvent(kind: TopEventKind.church, titleAr: pick.titleAr, titleEn: pick.titleEn, event: pick);
+}
+
+TopEvent? _toServiceTopEvent(LiturgyOccurrence? o, TodaySettings settings, {double? lat, double? lng}) {
+  if (o == null) return null;
+  return TopEvent(
+    kind: TopEventKind.service,
+    titleAr: o.liturgy.nameAr,
+    titleEn: o.liturgy.nameEn,
+    service: o,
+    tonight: settings.isEveService(o.start, lat: lat, lng: lng),
+  );
+}
+
+TopEvent? _pickSynaxariumTopEvent(SynaxariumData synaxarium, DateTime liturgicalDate) {
+  final s = synaxarium.dayOf(liturgicalDate);
+  if (s == null) return null;
+  if (s.feastAr.isNotEmpty || s.feastEn.isNotEmpty) {
+    return TopEvent(
+      fromKatameros: true,
+      kind: TopEventKind.feast,
+      titleAr: s.feastAr.isNotEmpty ? s.feastAr : (s.ar.isNotEmpty ? s.ar.first : ''),
+      titleEn: s.feastEn,
+      linesAr: s.ar.take(2).toList(),
+      linesEn: s.en.take(2).toList(),
+    );
+  }
+  if (s.ar.isEmpty && s.en.isEmpty) return null;
+  return TopEvent(
+    fromKatameros: true,
+    kind: TopEventKind.commemoration,
+    titleAr: s.ar.isNotEmpty ? s.ar.first : '',
+    titleEn: s.en.isNotEmpty ? s.en.first : '',
+    linesAr: s.ar.skip(1).take(2).toList(),
+    linesEn: s.en.skip(1).take(2).toList(),
+  );
+}
+
+TopEvent? _pickCopticFeastTopEvent(DateTime liturgicalDate) {
+  final feasts = copticFeastsOn(liturgicalDate);
+  if (feasts.isEmpty) return null;
+  return TopEvent(
+    kind: TopEventKind.feast,
+    titleAr: feasts.first.ar,
+    titleEn: feasts.first.en,
+    linesAr: [for (final f in feasts.skip(1)) f.ar],
+    linesEn: [for (final f in feasts.skip(1)) f.en],
+  );
+}
+
 /// The top event at [now] (hierarchy, ADR-040):
 /// 1. an admin church event covering today (not yet ended), else — on the
 ///    eve, after the liturgical day started — one covering the liturgical
@@ -559,66 +642,37 @@ TopEvent? resolveTopEvent({
 }) {
   if (!settings.topEvent) return null;
   final day = settings.liturgicalDay(now, lat: lat, lng: lng);
-  int byOrder(DayEvent a, DayEvent b) {
-    final o = a.order.compareTo(b.order);
-    return o != 0 ? o : (parseHm(a.start) ?? 0).compareTo(parseHm(b.start) ?? 0);
-  }
+  final church = _pickChurchTopEvent(events, day, now);
+  if (church != null) return church;
 
-  final visible = events.where((e) => e.visible).toList();
-  final today = visible.where((e) => e.covers(day.civilDate) && !e.endedAt(now)).toList()..sort(byOrder);
-  var pick = today.isEmpty ? null : today.first;
-  if (pick == null && day.isEve) {
-    final eve = visible.where((e) => e.covers(day.date)).toList()..sort(byOrder);
-    if (eve.isNotEmpty) pick = eve.first;
-  }
-  if (pick != null) {
-    return TopEvent(kind: TopEventKind.church, titleAr: pick.titleAr, titleEn: pick.titleEn, event: pick);
-  }
-  if (settings.topEventServices) {
-    final o = programmeServiceAt(now, liturgies, seasons);
-    if (o != null) {
-      return TopEvent(
-        kind: TopEventKind.service,
-        titleAr: o.liturgy.nameAr,
-        titleEn: o.liturgy.nameEn,
-        service: o,
-        tonight: settings.isEveService(o.start, lat: lat, lng: lng),
-      );
-    }
-  }
+  final service = settings.topEventServices
+      ? _toServiceTopEvent(programmeServiceAt(now, liturgies, seasons), settings, lat: lat, lng: lng)
+      : null;
+  if (service != null) return service;
+
   if (!settings.commemoration) return null;
-  final s = synaxarium.dayOf(day.date);
-  if (s != null) {
-    if (s.feastAr.isNotEmpty || s.feastEn.isNotEmpty) {
-      return TopEvent(
-        fromKatameros: true,
-        kind: TopEventKind.feast,
-        titleAr: s.feastAr.isNotEmpty ? s.feastAr : (s.ar.isNotEmpty ? s.ar.first : ''),
-        titleEn: s.feastEn,
-        linesAr: s.ar.take(2).toList(),
-        linesEn: s.en.take(2).toList(),
-      );
-    }
-    if (s.ar.isNotEmpty || s.en.isNotEmpty) {
-      return TopEvent(
-        fromKatameros: true,
-        kind: TopEventKind.commemoration,
-        titleAr: s.ar.isNotEmpty ? s.ar.first : '',
-        titleEn: s.en.isNotEmpty ? s.en.first : '',
-        linesAr: s.ar.skip(1).take(2).toList(),
-        linesEn: s.en.skip(1).take(2).toList(),
-      );
-    }
+  return _pickSynaxariumTopEvent(synaxarium, day.date) ?? _pickCopticFeastTopEvent(day.date);
+}
+
+bool _hasProgrammeDetails(Liturgy l) {
+  final p = l.program;
+  return p.speakerAr.trim().isNotEmpty ||
+      p.speakerEn.trim().isNotEmpty ||
+      p.topicAr.trim().isNotEmpty ||
+      p.topicEn.trim().isNotEmpty;
+}
+
+bool _isActiveProgrammeOccurrence(
+  LiturgyOccurrence o,
+  DateTime now,
+  Map<String, List<Season>> seasonsByKey,
+) {
+  final key = o.liturgy.seasonKey;
+  if (key == null || !o.end.isAfter(now) || !_hasProgrammeDetails(o.liturgy)) {
+    return false;
   }
-  final feasts = copticFeastsOn(day.date);
-  if (feasts.isEmpty) return null;
-  return TopEvent(
-    kind: TopEventKind.feast,
-    titleAr: feasts.first.ar,
-    titleEn: feasts.first.en,
-    linesAr: [for (final f in feasts.skip(1)) f.ar],
-    linesEn: [for (final f in feasts.skip(1)) f.en],
-  );
+  final matching = seasonsByKey[key];
+  return matching != null && matching.any((s) => isSeasonActiveAt(s, o.start));
 }
 
 /// Today's programme service for the top event (ADR-045): among the Cairo
@@ -629,9 +683,9 @@ TopEvent? resolveTopEvent({
 LiturgyOccurrence? programmeServiceAt(DateTime now, Iterable<Liturgy> liturgies, Iterable<Season> seasons) {
   if (liturgies.isEmpty || seasons.isEmpty) return null;
   final c = CairoTime.fromInstant(now);
-  bool hasProgramme(Liturgy l) {
-    final p = l.program;
-    return '${p.speakerAr}${p.speakerEn}${p.topicAr}${p.topicEn}'.trim().isNotEmpty;
+  final seasonsByKey = <String, List<Season>>{};
+  for (final s in seasons) {
+    (seasonsByKey[s.key] ??= []).add(s);
   }
 
   final candidates = [
@@ -642,11 +696,7 @@ LiturgyOccurrence? programmeServiceAt(DateTime now, Iterable<Liturgy> liturgies,
           day: CairoTime.at(c.year, c.month, c.day + offset),
           dayOffset: offset,
           now: now))
-        if (o.liturgy.seasonKey != null &&
-            o.end.isAfter(now) &&
-            hasProgramme(o.liturgy) &&
-            seasons.any((s) => s.key == o.liturgy.seasonKey && isSeasonActiveAt(s, o.start)))
-          o,
+        if (_isActiveProgrammeOccurrence(o, now, seasonsByKey)) o,
   ]..sort((a, b) => a.start.compareTo(b.start));
   return candidates.isEmpty ? null : candidates.first;
 }
