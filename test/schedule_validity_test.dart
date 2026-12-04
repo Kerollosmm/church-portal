@@ -434,7 +434,7 @@ void main() {
       final mActive = _mtg('active', weekday: 5, validFrom: from, validUntil: until);
       final mExpired = _mtg('expired', weekday: 5, validUntil: DateTime(2026, 11, 10));
 
-      final prompt = buildAssistantInstruction(
+      final prompt = buildAssistantInstruction(AssistantPromptData(
         settings: const ChurchSettings(
           nameAr: 'كنيسة',
           nameEn: 'Church',
@@ -447,7 +447,7 @@ void main() {
         activities: const [],
         facilities: const [],
         now: _cairo(2026, 11, 20, 12, 0), // Friday inside [Nov 15, Nov 25]
-      );
+      ));
       expect(prompt, contains('Liturgy active'));
       expect(prompt, isNot(contains('Liturgy expired')));
       expect(prompt, isNot(contains('Liturgy upcoming')));

@@ -36,7 +36,7 @@ lib/
                             ContactRateLimiter
     cairo_time.dart         CairoTime (fromInstant, at, startOfDay, calendarDate)
     time_format.dart        formatTimeLatin/Arabic, ranges, weekday names, formatDate, formatLooseDate
-    assistant_context.dart  buildAssistantInstruction (Gemini grounding prompt: persona + fixed scope/grounding + data)
+    assistant_context.dart  AssistantPromptData + buildAssistantInstruction (Gemini grounding prompt: persona + fixed scope/grounding + data)
     assistant_settings.dart AssistantSettings (settings/assistant, defaults, limits, model-name check) — PR #19
     assistant_conversation.dart AssistantConversation / AssistantModel / rate limiter / [[OUT_OF_SCOPE]] swap — PR #19
     media.dart              MediaImage (optional `image` map), MediaLimits, isValidImageUrl, fitWithin,

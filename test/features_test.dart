@@ -292,7 +292,7 @@ void main() {
 
   group('assistant context respects toggles', () {
     final seed = SeedData(jsonDecode(File('assets/seed/seed.json').readAsStringSync()) as Map<String, dynamic>);
-    String build(FeatureSettings f) => buildAssistantInstruction(
+    String build(FeatureSettings f) => buildAssistantInstruction(AssistantPromptData(
           settings: seed.settings,
           liturgies: seed.liturgies,
           seasons: seed.seasons,
@@ -301,7 +301,7 @@ void main() {
           facilities: seed.facilities,
           now: CairoTime.at(2026, 11, 1, 600),
           features: f,
-        );
+        ));
 
     test('all on: every section present', () {
       final t = build(FeatureSettings.defaults);

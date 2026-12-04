@@ -213,7 +213,7 @@ void main() {
     });
 
     test('the system instruction carries the line (built per question)', () {
-      String build(DateTime now) => buildAssistantInstruction(
+      String build(DateTime now) => buildAssistantInstruction(AssistantPromptData(
             settings: _church,
             liturgies: const [],
             seasons: const [],
@@ -221,7 +221,7 @@ void main() {
             activities: const [],
             facilities: const [],
             now: now,
-          );
+          ));
       expect(build(cairo(2027, 4, 29, 18, 30)), contains('Church calendar (the Coptic liturgical day starts the evening before'));
       expect(build(cairo(2027, 4, 29, 18, 30)), contains('Eve of Good Friday'));
       expect(build(cairo(2027, 4, 29, 12)), contains('Covenant Thursday 21 Baramouda'));
@@ -237,7 +237,7 @@ void main() {
           endsAt: cairo(2027, 7, 12, 23, 59),
           replacesRegular: false,
           replaceDates: const ['2027-07-12']);
-      final out = buildAssistantInstruction(
+      final out = buildAssistantInstruction(AssistantPromptData(
         settings: _church,
         liturgies: [lit('feast', date: DateTime.utc(2027, 7, 12), start: '06:00', end: '09:00', season: 'apostles')],
         seasons: [s],
@@ -245,7 +245,7 @@ void main() {
         activities: const [],
         facilities: const [],
         now: cairo(2027, 7, 1, 10),
-      );
+      ));
       expect(out, contains('On 2027-07-12 this season REPLACES the regular services that start inside its window'));
       expect(out, contains('regular services outside the window that day still take place'));
     });

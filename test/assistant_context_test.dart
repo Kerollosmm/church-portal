@@ -1,8 +1,15 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:church_portal/data/seed_data.dart';
 import 'package:church_portal/domain/assistant_context.dart';
+import 'package:church_portal/domain/assistant_settings.dart';
 import 'package:church_portal/domain/cairo_time.dart';
+import 'package:church_portal/domain/contact_categories.dart';
 import 'package:church_portal/domain/custom_content.dart';
 import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/domain/models.dart';
+import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 const _settings = ChurchSettings(nameAr: 'كنيسة', nameEn: 'Church', addressAr: '', addressEn: '');
@@ -42,7 +49,7 @@ String _build({
   List<CustomCategory> categories = const [],
   List<CustomPage> pages = const [],
 }) =>
-    buildAssistantInstruction(
+    buildAssistantInstruction(AssistantPromptData(
       settings: _settings,
       liturgies: const [],
       seasons: const [],
@@ -56,7 +63,7 @@ String _build({
       pages: pages,
       now: CairoTime.at(2026, 11, 2, 600),
       features: f,
-    );
+    ));
 
 void main() {
   setUpAll(CairoTime.ensureInitialized);
@@ -312,7 +319,7 @@ void main() {
           endsAt: DateTime.utc(2026, 12, 4),
         ),
       ];
-      final prompt = buildAssistantInstruction(
+      final prompt = buildAssistantInstruction(AssistantPromptData(
         settings: const ChurchSettings(nameAr: 'كنيسة', nameEn: 'Church', addressAr: 'ع', addressEn: 'A'),
         liturgies: const [],
         seasons: const [],
@@ -323,11 +330,301 @@ void main() {
         categories: [cats[0]],
         entries: schedEntries,
         pages: schedPages,
-      );
+      ));
       expect(prompt, contains('Live Activity'));
       expect(prompt, contains('Live Page'));
       expect(prompt, isNot(contains('Future Activity')));
       expect(prompt, isNot(contains('Expired Page')));
     });
   });
+
+  group('golden matrix & report-only Stopwatch (PR 8.2b)', () {
+    final seed = SeedData(jsonDecode(File('assets/seed/seed.json').readAsStringSync()) as Map<String, dynamic>);
+
+    String sha(String s) => sha256.convert(utf8.encode(s)).toString();
+
+    String buildSeed({
+      required DateTime now,
+      bool mentionUnconfirmed = false,
+      FeatureSettings? features,
+    }) =>
+        buildAssistantInstruction(AssistantPromptData(
+          settings: seed.settings,
+          liturgies: seed.liturgies,
+          seasons: seed.seasons,
+          meetings: seed.meetings,
+          activities: seed.activities,
+          facilities: seed.facilities,
+          now: now,
+          features: features ?? seed.features,
+          alerts: seed.alerts,
+          priests: seed.priests,
+          saints: seed.saints,
+          milestones: seed.milestones,
+          assistant: AssistantSettings(mentionUnconfirmed: mentionUnconfirmed),
+        ));
+
+    test('byte-for-byte golden hashes across seed, seasons, sections, and mentionUnconfirmed', () {
+      final allOff = FeatureSettings.fromMap({
+        'sections': {
+          for (final s in Sections.all) s: false,
+        },
+      });
+      final cases = <String, String>{
+        'seed_regular_unconfirmed_on': buildSeed(now: CairoTime.at(2026, 11, 2, 600), mentionUnconfirmed: true),
+        'seed_regular_unconfirmed_off': buildSeed(now: CairoTime.at(2026, 11, 2, 600), mentionUnconfirmed: false),
+        'seed_replacing_nativity': buildSeed(now: CairoTime.at(2027, 1, 6, 720), mentionUnconfirmed: true),
+        'seed_additive_revival': buildSeed(now: CairoTime.at(2027, 1, 20, 720), mentionUnconfirmed: false),
+        'seed_sections_all_off': buildSeed(now: CairoTime.at(2026, 11, 2, 600), features: allOff),
+      };
+      const expected = <String, String>{
+        'seed_regular_unconfirmed_on': '15241c0d6c8ab11b986d3cdefe3a4debfc4edaff4ab8b952e5df2992a2fa2fa7',
+        'seed_regular_unconfirmed_off': 'a1a835fc6f45c3624079f0f5942f8223eed2ca63b37e3ca215fb57409ec3b40d',
+        'seed_replacing_nativity': 'c3c42e65a6969d68757a5b8fa3c8ddacb9290d6b8618cb7cc0998bc07ae47738',
+        'seed_additive_revival': '885063abbfdf0f5b5abf9f5e20d4f263a78eb7babe72be8effaf9bb440af60a2',
+        'seed_sections_all_off': '79b5442523297f618ff741aa8820c738f20217979cafad6cfd4acc016e483a57',
+      };
+      for (final e in cases.entries) {
+        expect(sha(e.value), expected[e.key], reason: e.key);
+      }
+      expect(cases['seed_regular_unconfirmed_on'], contains('[UNCONFIRMED] '));
+      expect(cases['seed_regular_unconfirmed_off'], isNot(contains('[UNCONFIRMED] ')));
+    });
+
+    test('expanded golden matrix covers every _append* helper (12 total origin/main hashes)', () {
+      final expanded = <String, String>{
+        'empty_data': buildAssistantInstruction(AssistantPromptData(
+          settings: const ChurchSettings(nameAr: 'كنيسة', nameEn: 'Church', addressAr: '', addressEn: ''),
+          liturgies: const [],
+          seasons: const [],
+          meetings: const [],
+          activities: const [],
+          facilities: const [],
+          now: CairoTime.at(2026, 11, 2, 600),
+        )),
+        'overnight_and_sorting': _overnightAndSortingPrompt(),
+        'offToday_hidesToday_and_exceptions': _offTodayAndExceptionsPrompt(),
+        'active_and_announced_empty_replacing': _activeAndAnnouncedPrompt(),
+        'custom_topics_and_content_unconfirmed_on': _customTopicsAndContentPrompt(_build),
+        'contacts_alerts_community_unconfirmed_on': _communityPrompt(mentionUnconfirmed: true),
+        'contacts_alerts_community_unconfirmed_off': _communityPrompt(mentionUnconfirmed: false),
+      };
+      const expected = <String, String>{
+        'empty_data': '6bd39b28de4e397174532052f043b3dc7c317fcbdeb7a15100dc6f7fa63e0891',
+        'overnight_and_sorting': 'fe6163504d4fd94acb691b37a8ae71d0479db083505520d47753372c7fda2d5c',
+        'offToday_hidesToday_and_exceptions': 'bb40a68f5e4683445454c4b12ff10d12050e5c87bebea7579b01d167def49b14',
+        'active_and_announced_empty_replacing': '19578226c4a26b9d6c55e9ed7401273e95faba3e67a8ad228f05700a3fa7339f',
+        'custom_topics_and_content_unconfirmed_on': '4ff7bcd0d6196699199318d7be858324cdfd0e18d740a19f6172657b922b5c31',
+        'contacts_alerts_community_unconfirmed_on': '8ba64f54a69c7ebc559eda28c308172d7398724bf1ba410795cf08e6288bc597',
+        'contacts_alerts_community_unconfirmed_off': '8fa44774f20b3c2e1d4ab20a8fcc688dca376ead5fdd073f947bd7940f1397a3',
+      };
+      for (final e in expanded.entries) {
+        expect(sha(e.value), expected[e.key], reason: e.key);
+      }
+    });
+
+    test('admin-authored literal [UNCONFIRMED] text is preserved when mentionUnconfirmed is false', () {
+      final out = buildAssistantInstruction(AssistantPromptData(
+        settings: _settings,
+        liturgies: const [],
+        seasons: const [],
+        meetings: const [],
+        activities: const [],
+        facilities: const [],
+        now: CairoTime.at(2026, 11, 2, 600),
+        assistant: const AssistantSettings(
+          instructions: 'Admin note with [UNCONFIRMED] literal marker',
+          mentionUnconfirmed: false,
+        ),
+      ));
+      expect(out, contains('Admin note with [UNCONFIRMED] literal marker'));
+    });
+
+    test('report-only 1000x Stopwatch benchmark on full seed', () {
+      final now = CairoTime.at(2027, 1, 6, 720);
+      buildSeed(now: now, mentionUnconfirmed: false);
+      final sw = Stopwatch()..start();
+      var totalLen = 0;
+      for (var i = 0; i < 1000; i++) {
+        totalLen += buildSeed(now: now, mentionUnconfirmed: false).length;
+      }
+      sw.stop();
+      // ignore: avoid_print
+      print('STOPWATCH 1000x buildAssistantInstruction: ${sw.elapsedMilliseconds} ms (totalLen=$totalLen)');
+      expect(totalLen, greaterThan(0));
+    });
+  });
 }
+
+String _overnightAndSortingPrompt() => buildAssistantInstruction(AssistantPromptData(
+      settings: _settings,
+      liturgies: [
+        Liturgy.fromMap('reg-overnight', {
+          'nameAr': 'تسبحة', 'nameEn': 'Praises', 'type': 'vespers',
+          'weekday': 1, 'start': '23:00', 'end': '01:00', 'order': 3,
+        }),
+        Liturgy.fromMap('reg-early', {
+          'nameAr': 'قداس ١', 'nameEn': 'Mass 1', 'type': 'mass',
+          'weekday': 1, 'start': '07:00', 'end': '09:00', 'order': 2,
+        }),
+        Liturgy.fromMap('reg-early-2', {
+          'nameAr': 'قداس ٢', 'nameEn': 'Mass 2', 'type': 'mass',
+          'weekday': 1, 'start': '07:00', 'end': '08:30', 'order': 1,
+        }),
+        Liturgy.fromMap('one-1', {
+          'nameAr': 'صلاة ١', 'nameEn': 'Prayer 1', 'type': 'mass',
+          'date': '2026-11-02', 'start': '18:00', 'end': '20:00', 'order': 2, 'sample': true,
+        }),
+        Liturgy.fromMap('one-2', {
+          'nameAr': 'صلاة ٢', 'nameEn': 'Prayer 2', 'type': 'mass',
+          'date': '2026-11-02', 'start': '18:00', 'end': '19:30', 'order': 1,
+        }),
+      ],
+      seasons: const [],
+      meetings: const [],
+      activities: const [],
+      facilities: const [],
+      now: CairoTime.at(2026, 11, 2, 23 * 60),
+      assistant: const AssistantSettings(mentionUnconfirmed: true),
+    ));
+
+String _offTodayAndExceptionsPrompt() => buildAssistantInstruction(AssistantPromptData(
+      settings: _settings,
+      liturgies: [
+        Liturgy.fromMap('reg-wed', {
+          'nameAr': 'قداس الأربعاء', 'nameEn': 'Wed Mass', 'type': 'mass',
+          'weekday': 3, 'start': '07:00', 'end': '09:00', 'sample': false,
+        }),
+        Liturgy.fromMap('s1-wed', {
+          'nameAr': 'قداس النهضة', 'nameEn': 'Revival Mass', 'type': 'mass',
+          'seasonKey': 's1', 'weekday': 3, 'start': '07:00', 'end': '09:00',
+          'sample': true, 'replacesDay': true,
+        }),
+        Liturgy.fromMap('s2-wed', {
+          'nameAr': 'قداس العيد', 'nameEn': 'Feast Mass', 'type': 'mass',
+          'seasonKey': 's2', 'weekday': 3, 'start': '07:00', 'end': '09:00',
+          'sample': false,
+        }),
+      ],
+      seasons: [
+        Season(
+          id: 's1', key: 's1', nameAr: 'نهضة', nameEn: 'Revival',
+          startsAt: DateTime.utc(2027, 1, 19), endsAt: DateTime.utc(2027, 1, 22, 23),
+          replacesRegular: false, active: true, replaceDates: const ['2027-01-21'],
+        ),
+        Season(
+          id: 's2', key: 's2', nameAr: 'عيد', nameEn: 'Feast',
+          startsAt: DateTime.utc(2027, 1, 20), endsAt: DateTime.utc(2027, 1, 20, 23),
+          replacesRegular: true, active: true,
+        ),
+      ],
+      meetings: const [],
+      activities: const [],
+      facilities: const [],
+      now: CairoTime.at(2027, 1, 20, 600),
+      assistant: const AssistantSettings(mentionUnconfirmed: true),
+    ));
+
+String _activeAndAnnouncedPrompt() => buildAssistantInstruction(AssistantPromptData(
+      settings: _settings,
+      liturgies: const [],
+      seasons: [
+        Season(
+          id: 's-empty', key: 's-empty', nameAr: 'أسبوع', nameEn: 'Week',
+          startsAt: DateTime.utc(2026, 11, 1), endsAt: DateTime.utc(2026, 11, 5),
+          replacesRegular: true, active: true,
+        ),
+        Season(
+          id: 's-ann', key: 's-ann', nameAr: 'صوم قادم', nameEn: 'Upcoming Fast',
+          announceFrom: DateTime.utc(2026, 11, 1),
+          startsAt: DateTime.utc(2026, 11, 10), endsAt: DateTime.utc(2026, 11, 20),
+          replacesRegular: false, active: true,
+        ),
+      ],
+      meetings: const [],
+      activities: const [],
+      facilities: const [],
+      now: CairoTime.at(2026, 11, 2, 600),
+    ));
+
+String _customTopicsAndContentPrompt(
+  String Function({
+    Map<String, dynamic> d,
+    List<CustomCategory> categories,
+    List<CustomPage> pages,
+  }) build,
+) =>
+    build(
+      d: _details(),
+      categories: [
+        CustomCategory.fromMap('c1', {
+          'slug': 'scouts', 'nameAr': 'الكشافة', 'nameEn': 'Scouts',
+          'visible': true, 'introAr': 'مقدمة', 'introEn': 'Intro',
+        }),
+      ],
+      pages: [
+        CustomPage.fromMap('p1', {
+          'slug': 'fund', 'titleAr': 'تبرعات', 'titleEn': 'Fund', 'visible': true,
+          'blocks': [
+            {'type': 'heading', 'textAr': 'عنوان', 'textEn': 'Heading'},
+            {'type': 'text', 'textAr': 'نص', 'textEn': 'Body'},
+            {'type': 'list', 'listItems': [{'ar': 'بند', 'en': 'Item'}]},
+            {'type': 'details', 'details': {'summaryAr': 'ملخص', 'summaryEn': 'Sum', 'bodyAr': 'تفصيل', 'bodyEn': 'Det'}},
+            {'type': 'donation', 'account': '123', 'instapay': 'church@instapay', 'wallet': '010', 'textAr': 'تبرع', 'textEn': 'Donate'},
+            {'type': 'link', 'textAr': 'رابط', 'textEn': 'Link', 'url': 'https://example.org'},
+          ],
+        }),
+      ],
+    );
+
+String _communityPrompt({required bool mentionUnconfirmed}) => buildAssistantInstruction(AssistantPromptData(
+      settings: const ChurchSettings(
+        nameAr: 'كنيسة مكسيموس', nameEn: 'St. Maximus Church',
+        addressAr: 'شارع ٤٥', addressEn: 'Street 45',
+        transportAr: 'مواصلات العصافرة', transportEn: 'Asafra bus',
+        mapsUrl: 'https://maps.example.org/church',
+        phones: [PhoneEntry(labelAr: 'المكتب', labelEn: 'Office', number: '035368888')],
+        whatsapp: '01000000000', facebook: 'https://fb.com/church',
+        youtube: 'https://yt.com/church', whatsappChannel: 'https://wa.com/channel',
+        instagram: 'https://ig.com/church', bishopAr: 'الأنبا إرميا',
+        bishopEn: 'Anba Jeremiah', historyAr: 'تاريخ الكنيسة', historyEn: 'Church history',
+      ),
+      liturgies: const [],
+      seasons: const [],
+      meetings: [Meeting.fromMap('m1', {'stage': 'youth', 'nameAr': 'شباب', 'nameEn': 'Youth', 'weekday': 5, 'start': '19:00', 'end': '20:30', 'sample': true, 'validUntil': '2026-12-31'})],
+      activities: [Activity.fromMap('a1', {'titleAr': 'كورال', 'titleEn': 'Choir', 'descAr': 'وصف', 'descEn': 'Desc', 'sample': true})],
+      facilities: [Facility.fromMap('f1', {'nameAr': 'حضانة', 'nameEn': 'Nursery', 'descAr': 'وصف', 'descEn': 'Desc', 'hoursAr': '٩-٢', 'hoursEn': '9-2', 'sample': true})],
+      priests: [
+        Priest.fromMap('p1', {'name': 'أبونا مرقس', 'nameEn': 'Fr. Mark', 'rank': 'hegumen', 'sample': true}),
+        Priest.fromMap('p2', {'name': 'أبونا بطرس', 'nameEn': 'Fr. Peter', 'rank': 'presbyter', 'departed': true, 'departedDate': '2020-01-01', 'sample': true}),
+      ],
+      saints: [Saint.fromMap('sa1', {'nameAr': 'الأنبا موسى', 'nameEn': 'St. Moses', 'feastCopticAr': '٢٤ بؤونة', 'feastCopticEn': '24 Paoni'})],
+      milestones: [Milestone.fromMap('mi1', {'titleAr': 'التأسيس', 'titleEn': 'Founding', 'year': 1980})],
+      alerts: [Alert.fromMap('al1', {'titleAr': 'تنبيه', 'titleEn': 'Notice', 'bodyAr': 'تفاصيل', 'bodyEn': 'Details', 'link': 'https://example.org', 'active': true})],
+      contact: const ContactSettings([
+        ContactCategory(
+          slot: 'b1', labelAr: 'حجز قاعة', labelEn: 'Hall', kind: ContactKinds.booking,
+          subtypes: [
+            ContactSubtype(ContactSettings.weddingSubtype, 'فرح', 'Wedding'),
+            ContactSubtype('engagement', 'خطوبة', 'Engagement'),
+          ],
+        ),
+      ]),
+      features: FeatureSettings.fromMap({
+        'today': {
+          'topEvent': true, 'liveOn': true, 'liveUrl': 'https://yt.com/live',
+          'liveLabelAr': 'قداس مباشر', 'liveLabelEn': 'Live Mass',
+          'liveStartsAt': '2026-11-02T20:00:00Z', 'liveEndsAt': '2026-11-03T02:00:00Z',
+        },
+        'dayEvents': [{
+          'id': 'ev1', 'titleAr': 'نهضة', 'titleEn': 'Revival', 'date': '2026-11-02',
+          'endDate': '2026-11-04', 'start': '19:00', 'end': '21:00', 'speakerAr': 'أبونا',
+          'speakerEn': 'Fr. Paul', 'topicAr': 'التوبة', 'topicEn': 'Repentance',
+          'noteAr': 'ملاحظة', 'noteEn': 'Note', 'attachmentUrl': 'https://example.org/p.pdf',
+          'link': '/mass-schedule', 'visible': true,
+        }],
+        'weddingBookingOff': true,
+      }),
+      now: CairoTime.at(2026, 11, 2, 23 * 60),
+      assistant: AssistantSettings(mentionUnconfirmed: mentionUnconfirmed),
+    ));

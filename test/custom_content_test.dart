@@ -458,7 +458,7 @@ void main() {
           PageBlock.list(items: const []),
         ],
       );
-      final instr = buildAssistantInstruction(
+      final instr = buildAssistantInstruction(AssistantPromptData(
         settings: const ChurchSettings(nameAr: 'تجربة كنيسة', nameEn: 'Test Church', addressAr: '', addressEn: ''),
         liturgies: const [],
         seasons: const [],
@@ -467,7 +467,7 @@ void main() {
         facilities: const [],
         now: CairoTime.at(2026, 11, 2, 600),
         pages: [listPage],
-      );
+      ));
       expect(instr, contains('- Item 1 (تجربة بند ١); تجربة بند ٢; Item 3 (تجربة بند ٣)'));
       expect(instr.contains(PageBlock.listSeparator), isFalse);
 
@@ -481,7 +481,7 @@ void main() {
           const PageBlock(type: BlockTypes.paragraph, textAr: 'تجربة فقرة', textEn: 'After empty list'),
         ],
       );
-      final emptyInstr = buildAssistantInstruction(
+      final emptyInstr = buildAssistantInstruction(AssistantPromptData(
         settings: const ChurchSettings(nameAr: 'تجربة كنيسة', nameEn: 'Test Church', addressAr: '', addressEn: ''),
         liturgies: const [],
         seasons: const [],
@@ -490,7 +490,7 @@ void main() {
         facilities: const [],
         now: CairoTime.at(2026, 11, 2, 600),
         pages: [emptyOnlyPage],
-      );
+      ));
       expect(
         emptyInstr,
         contains('## Empty list (تجربة قائمة فارغة) (page /page/empty-list)\nAfter empty list (تجربة فقرة)'),
@@ -641,7 +641,7 @@ void main() {
           PageBlock.details(summaryAr: 'تجربة بلا جسم', bodyAr: ''),
         ],
       );
-      final instr = buildAssistantInstruction(
+      final instr = buildAssistantInstruction(AssistantPromptData(
         settings: const ChurchSettings(nameAr: 'تجربة كنيسة', nameEn: 'Test Church', addressAr: '', addressEn: ''),
         liturgies: const [],
         seasons: const [],
@@ -650,7 +650,7 @@ void main() {
         facilities: const [],
         now: CairoTime.at(2026, 11, 2, 600),
         pages: [detailsPage],
-      );
+      ));
       expect(instr, contains('- Test question (تجربة سؤال): Short answer (تجربة إجابة مختصرة)'));
       expect(instr, contains('- Long details (تجربة تفاصيل طويلة): ${'b' * 400}… (${'أ' * 400}…)'));
       expect(instr, isNot(contains('تجربة بلا جسم')));
@@ -672,7 +672,7 @@ void main() {
             ),
         ],
       );
-      final budgetInstr = buildAssistantInstruction(
+      final budgetInstr = buildAssistantInstruction(AssistantPromptData(
         settings: const ChurchSettings(nameAr: 'تجربة كنيسة', nameEn: 'Test Church', addressAr: '', addressEn: ''),
         liturgies: const [],
         seasons: const [],
@@ -681,7 +681,7 @@ void main() {
         facilities: const [],
         now: CairoTime.at(2026, 11, 2, 600),
         pages: [bigPage],
-      );
+      ));
       expect(budgetInstr, contains('Item 0'));
       expect(budgetInstr, isNot(contains('Item 5')));
     });

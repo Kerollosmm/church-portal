@@ -214,7 +214,7 @@ void main() {
 
     test('buildAssistantInstruction omits unannounced future seasons (even empty replacing ones) until announced', () {
       const settings = ChurchSettings(nameAr: 'كنيسة', nameEn: 'Church', addressAr: '', addressEn: '');
-      final promptBefore = buildAssistantInstruction(
+      final promptBefore = buildAssistantInstruction(AssistantPromptData(
         settings: settings,
         liturgies: lits,
         seasons: [hiddenDraft, gatedFuture, announcedLater],
@@ -222,7 +222,7 @@ void main() {
         activities: const [],
         facilities: const [],
         now: now,
-      );
+      ));
       expect(promptBefore, isNot(contains('Nativity Draft')));
       expect(promptBefore, isNot(contains('عيد الميلاد مسودة')));
       expect(promptBefore, isNot(contains('Epiphany')));
@@ -240,7 +240,7 @@ void main() {
         replacesRegular: true,
         announceUpcoming: false,
       );
-      final promptEmptyDraft = buildAssistantInstruction(
+      final promptEmptyDraft = buildAssistantInstruction(AssistantPromptData(
         settings: settings,
         liturgies: const [],
         seasons: [emptyReplacingDraft],
@@ -248,11 +248,11 @@ void main() {
         activities: const [],
         facilities: const [],
         now: now,
-      );
+      ));
       expect(promptEmptyDraft, isNot(contains('Holy Week Draft')));
 
       // On startsAt it appears automatically.
-      final promptOnStart = buildAssistantInstruction(
+      final promptOnStart = buildAssistantInstruction(AssistantPromptData(
         settings: settings,
         liturgies: lits,
         seasons: [hiddenDraft],
@@ -260,7 +260,7 @@ void main() {
         activities: const [],
         facilities: const [],
         now: _cairo(2027, 1, 6, 18, 0),
-      );
+      ));
       expect(promptOnStart, contains('Nativity Draft'));
     });
 
@@ -320,7 +320,7 @@ void main() {
         seasonKey: 'epiphany',
       );
 
-      final prompt = buildAssistantInstruction(
+      final prompt = buildAssistantInstruction(AssistantPromptData(
         settings: settings,
         liturgies: [regWed, natMass, epMass],
         seasons: [draftTomorrow, gatedTomorrow],
@@ -328,14 +328,14 @@ void main() {
         activities: const [],
         facilities: const [],
         now: today,
-      );
+      ));
       expect(prompt, isNot(contains('Secret Nativity Mass')));
       expect(prompt, isNot(contains('Gated Epiphany Mass')));
       expect(prompt, isNot(contains('NOT held (the season replaces them)')));
       expect(prompt, contains('Regular Wednesday Mass'));
 
       // Once startsAt arrives, the live season IS shown and replaces regular mass.
-      final promptLive = buildAssistantInstruction(
+      final promptLive = buildAssistantInstruction(AssistantPromptData(
         settings: settings,
         liturgies: [regWed, natMass],
         seasons: [draftTomorrow],
@@ -343,7 +343,7 @@ void main() {
         activities: const [],
         facilities: const [],
         now: _cairo(2027, 1, 6, 0, 0),
-      );
+      ));
       expect(promptLive, contains('Secret Nativity Mass'));
       expect(promptLive, contains('NOT held (the season replaces them)'));
     });
@@ -403,7 +403,7 @@ void main() {
         seasonListExceptions(mosesSample, moses, allLits, seasons: [moses, apostlesDraft], from: nowBefore),
         isEmpty,
       );
-      final promptBefore = buildAssistantInstruction(
+      final promptBefore = buildAssistantInstruction(AssistantPromptData(
         settings: settings,
         liturgies: allLits,
         seasons: [moses, apostlesDraft],
@@ -411,7 +411,7 @@ void main() {
         activities: const [],
         facilities: const [],
         now: nowBefore,
-      );
+      ));
       expect(promptBefore, contains('Wednesday Revival Sample'));
       expect(promptBefore, isNot(contains('not on 2027-06-30')));
       expect(promptBefore, isNot(contains('Apostles Special Revival')));
@@ -450,7 +450,7 @@ void main() {
       final nowLive = _cairo(2027, 6, 28, 0, 0);
       final exLive = seasonListExceptions(mosesSample, moses, allLits, seasons: [moses, apostlesDraft], from: nowLive);
       expect(exLive.map((e) => e.by.id), ['ap-wed-2']);
-      final promptLive = buildAssistantInstruction(
+      final promptLive = buildAssistantInstruction(AssistantPromptData(
         settings: settings,
         liturgies: allLits,
         seasons: [moses, apostlesDraft],
@@ -458,7 +458,7 @@ void main() {
         activities: const [],
         facilities: const [],
         now: nowLive,
-      );
+      ));
       expect(promptLive, contains('not on 2027-06-30: replaced by'));
       expect(promptLive, contains('Apostles Special Revival'));
     });

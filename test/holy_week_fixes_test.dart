@@ -149,7 +149,7 @@ void main() {
 
   group('B3: the assistant names venue and audience', () {
     test('each service line carries the venue and audience names', () {
-      final text = buildAssistantInstruction(
+      final text = buildAssistantInstruction(AssistantPromptData(
         settings: const ChurchSettings(nameAr: 'كنيسة', nameEn: 'Church', addressAr: '', addressEn: ''),
         liturgies: owner,
         seasons: [hw2026],
@@ -157,7 +157,7 @@ void main() {
         activities: const [],
         facilities: const [],
         now: cairo(2026, 11, 4, 7),
-      );
+      ));
       final line = text.split('\n').firstWhere((l) => l.contains('Service s2'));
       expect(line, contains('Lower hall (القاعة السفلية)'));
       expect(line, contains('Youth (شباب)'));

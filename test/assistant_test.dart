@@ -54,7 +54,7 @@ String _prompt({
   List<CustomPage> pages = const [],
   ContactSettings contact = ContactSettings.defaults,
 }) =>
-    buildAssistantInstruction(
+    buildAssistantInstruction(AssistantPromptData(
       settings: _church,
       liturgies: const [],
       seasons: const [],
@@ -68,7 +68,7 @@ String _prompt({
       entries: entries,
       pages: pages,
       contact: contact,
-    );
+    ));
 
 FeatureSettings _features(Map<String, bool> sections) => FeatureSettings.fromMap({'sections': sections});
 

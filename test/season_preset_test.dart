@@ -318,7 +318,7 @@ void main() {
     });
 
     test('instructions name the current season and the switched-off sections', () {
-      final text = buildAssistantInstruction(
+      final text = buildAssistantInstruction(AssistantPromptData(
         assistant: AssistantSettings.defaults,
         features: FeatureSettings.fromMap(const {
           'sections': {'meetings': false},
@@ -330,7 +330,7 @@ void main() {
         facilities: const [],
         seasons: [_holyWeek(active: true)],
         now: _start.add(const Duration(days: 1)),
-      );
+      ));
       expect(text, contains('Current church season: Holy Week (أسبوع الآلام)'));
       expect(text, contains('Switched off on this website right now: '));
       expect(text, contains(Sections.labels[Sections.meetings]![1]));

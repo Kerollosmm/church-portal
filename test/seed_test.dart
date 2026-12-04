@@ -100,7 +100,7 @@ void main() {
     final oneOff = Liturgy(
         id: 'x', type: 'mass', nameAr: 'قداس خاص', nameEn: 'Special liturgy', start: '08:00', end: '10:00',
         date: DateTime.utc(2027, 3, 1), sample: true);
-    String build(AssistantSettings a) => buildAssistantInstruction(
+    String build(AssistantSettings a) => buildAssistantInstruction(AssistantPromptData(
       assistant: a,
       settings: seed.settings,
       liturgies: [oneOff],
@@ -109,7 +109,7 @@ void main() {
       activities: const [],
       facilities: const [],
       now: CairoTime.at(2026, 11, 1, 600),
-    );
+    ));
     expect(build(AssistantSettings.fromMap({'mentionUnconfirmed': true})),
         contains('[UNCONFIRMED] 2027-03-01: Special liturgy'));
     final off = build(AssistantSettings.defaults);
@@ -152,7 +152,7 @@ void main() {
   });
 
   test('assistant instruction includes schedule and contacts', () {
-    final text = buildAssistantInstruction(
+    final text = buildAssistantInstruction(AssistantPromptData(
       settings: seed.settings,
       liturgies: seed.liturgies,
       seasons: seed.seasons,
@@ -160,7 +160,7 @@ void main() {
       activities: seed.activities,
       facilities: seed.facilities,
       now: CairoTime.at(2026, 11, 1, 600),
-    );
+    ));
     expect(text, contains('Friday'));
     expect(text, contains(seed.settings.phones.first.number));
     expect(text.length, lessThan(30000));
