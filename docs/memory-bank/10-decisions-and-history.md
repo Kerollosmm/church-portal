@@ -2683,3 +2683,12 @@ supersede them.
 
 
 
+
+## ADR-117 — Phase 8 PR 8.2c: Extract `tool/push_auth.js` & Decompose `tool/push_daily.js` (`refactor/p8-2c-push-daily`)
+
+- **Context:** `tool/push_daily.js` scored `4.1` in CodeScene (Brain Method `runDailySeasons` at 112 LoC / 8 args / nesting 4; `purgeExpiredTrash` at `CC=77` / 208 LoC / 10 bumps / nesting 4; `getSeasonsSpec` at `CC=18`; `extractInlineMediaIds` at `CC=10`), and duplicated Firebase service-account / OAuth2 token bootstrap that `tool/push_sender.js` also performs (targeted in `PR 8.2d`).
+- **Decision (behavior-identical refactor):**
+  1. Extracted `resolveFirebaseAuth(env, options, fetchImpl, nowMs)` into `tool/push_auth.js` (CodeScene `10.0`), with unit tests in `tool/push_auth.test.mjs` (`10.0`).
+  2. Decomposed `getSeasonsSpec` (`_parseSeasonsSpecRow`, `_strOrDefault`, `_parseDaysBefore`), `extractInlineMediaIds` (`_isValidInlineMediaEntry`), `runDailySeasons` (`_checkDailySeasonGate`, `_checkSeasonTimingGate`, `_resolveSeasonDaysRemaining`, `_isPreSeasonAnnounceReady`, `_buildSeasonAlert`, `_evaluateSeasonDoc` — preserving the 8-arg signature for `push_sender.js` compatibility), and `purgeExpiredTrash` (`_collectExpiredCandidates`, `_createRevisionsIndex`, `_purgeSingleCandidate`, `_deleteExpiredParent`, `_reconcileMediaRefs`).
+  3. Added `fakeFetch` HTTP request-count parity tests in `tool/push_daily.test.mjs` verifying identical read, query, batchGet, patch, delete, and subrequest counts across `runDailySeasons` (gated vs active) and `purgeExpiredTrash` (`dryRun`, `412`/`400` conflict, `maxSubrequests` cap, and media ref-counting).
+- **Consequences:** `tool/push_daily.js` CodeScene score improves from `4.1` → `9.09` (`0` Brain/Complex/Large/Bumpy/Deep-Nesting smells), `tool/push_auth.js` scores `10.0`, `pre_commit_code_health_safeguard` passes, and all `185` Node tests pass with zero behavior changes. Owner must deploy the Worker (`npx wrangler deploy`) after merge before `PR 8.2d` proceeds.
