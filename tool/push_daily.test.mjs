@@ -659,4 +659,20 @@ describe('runDailySeasons announceUpcoming & announceFrom (#142)', () => {
     assert.equal(fetchCalls, 1);
     assert.equal(budgetCapped.count, 35);
   });
+
+  test('runDailySeasons retries partial season alerts and only deduplicates ok entries', async () => {
+    const now = new Date('2027-01-06T06:00:00.000Z');
+    const startsAt = new Date('2027-01-06T00:00:00.000Z');
+    const seasonFetch = makeFetch([
+      { id: 'nativity', data: { key: 'nativity', nameAr: 'الميلاد', nameEn: 'Nativity', active: true, startsAt } },
+    ]);
+
+    const partialLog = [`season:nativity:2027-01-06:0\x1f2027-01-06T06:00:00Z\x1fpartial\x1fالميلاد\x1fcron`];
+    const resPartial = await runDailySeasons('p', 'tok', features, {}, partialLog, seasonFetch, now);
+    assert.equal(resPartial.alerts.length, 1);
+
+    const okLog = [`season:nativity:2027-01-06:0\x1f2027-01-06T06:00:00Z\x1fok\x1fالميلاد\x1fcron`];
+    const resOk = await runDailySeasons('p', 'tok', features, {}, okLog, seasonFetch, now);
+    assert.equal(resOk.alerts.length, 0);
+  });
 });

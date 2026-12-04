@@ -116,6 +116,16 @@ function consumeSubrequestBudget(subrequestBudget) {
   return true;
 }
 
+function extractCompletedSeasonKeys(sentLog) {
+  const sentKeys = new Set();
+  for (const entry of sentLog) {
+    if (typeof entry !== 'string') continue;
+    const [k, , result] = entry.split('\x1f');
+    if (k && result === 'ok') sentKeys.add(k);
+  }
+  return sentKeys;
+}
+
 /**
  * Evaluates and sends once-daily season alerts if due.
  *
@@ -166,14 +176,8 @@ export async function runDailySeasons(
   // Read seasons collection (~5 documents, performed ONLY once per calendar day)
   const seasons = await listCollection(projectId, token, 'seasons', fetchImpl);
 
-  // Extract sent keys from sentLog (format: key␟sentAtIso␟result␟title␟trigger)
-  const sentKeys = new Set();
-  for (const entry of sentLog) {
-    if (typeof entry === 'string') {
-      const k = entry.split('\x1f')[0];
-      if (k) sentKeys.add(k);
-    }
-  }
+  // Extract completed ('ok') sent keys from sentLog (format: key␟sentAtIso␟result␟title␟trigger)
+  const sentKeys = extractCompletedSeasonKeys(sentLog);
 
   // Calculate target date for daysBefore
   const cairoDate = new Date(`${cairoNow.dateIso}T00:00:00Z`);

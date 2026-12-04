@@ -206,6 +206,87 @@ export async function sendFcmMessage(projectId, token, target, data, fetchImpl =
  * @param {Function} [options.mintToken] Custom token minter.
  * @returns {Promise<object>} Summary of the run.
  */
+const SEASON_TOPICS = ['app_seasons_ar', 'app_seasons_en', 'web_seasons_ar', 'web_seasons_en'];
+
+async function sendSeasonTopic(ctx, alert, st) {
+  const { projectId, token, dryRun, nowMs, nowIso, fetchImpl, subrequestBudget } = ctx;
+  if (dryRun) return 'ok';
+  const lang = st.endsWith('_en') ? 'en' : 'ar';
+  const res = await sendFcmMessage(
+    projectId,
+    token,
+    st,
+    {
+      nid: alert.nid,
+      type: 'seasons',
+      lang,
+      title: lang === 'en' ? alert.titleEn : alert.titleAr,
+      body: lang === 'en' ? alert.bodyEn : alert.bodyAr,
+      link: alert.link,
+      eventKey: alert.eventKey,
+      sentAt: nowIso,
+      ttlSeconds: String(Math.max(300, secondsUntilCairoEndOfDay(nowMs))),
+    },
+    fetchImpl,
+    subrequestBudget,
+  );
+  return res.status;
+}
+
+async function sendSingleSeasonAlert(ctx, alert, alertTopicState) {
+  const { resultsSummary } = ctx;
+  let sentTopicsCount = 0;
+  let anyFailed = false;
+
+  for (const st of SEASON_TOPICS) {
+    if (alertTopicState[st] === 'ok') continue;
+    if (resultsSummary.fcmSends >= MAX_FCM_SENDS_PER_RUN) {
+      anyFailed = true;
+      break;
+    }
+    const status = await sendSeasonTopic(ctx, alert, st);
+    if (status === 'ok') {
+      alertTopicState[st] = 'ok';
+    } else {
+      anyFailed = true;
+    }
+    sentTopicsCount++;
+    resultsSummary.fcmSends++;
+  }
+
+  const allTopicsOk = SEASON_TOPICS.every((st) => alertTopicState[st] === 'ok');
+  return { complete: allTopicsOk && !anyFailed, sentTopicsCount };
+}
+
+async function sendSeasonAlerts(ctx) {
+  const { alerts, health, sentLog, resultsSummary, nowIso, trigger } = ctx;
+  let allSeasonAlertsComplete = true;
+  const seasonTopicsState = { ...(health.seasonTopics || {}) };
+
+  for (const alert of alerts) {
+    const alertTopicState = { ...(seasonTopicsState[alert.logKey] || {}) };
+    const { complete, sentTopicsCount } = await sendSingleSeasonAlert(ctx, alert, alertTopicState);
+    if (complete) {
+      delete seasonTopicsState[alert.logKey];
+      sentLog.unshift(`${alert.logKey}\x1f${nowIso}\x1fok\x1f${alert.titleAr}\x1f${trigger}`);
+      resultsSummary.dailySeasonsSent++;
+      continue;
+    }
+    allSeasonAlertsComplete = false;
+    seasonTopicsState[alert.logKey] = alertTopicState;
+    if (sentTopicsCount > 0) {
+      sentLog.unshift(`${alert.logKey}\x1f${nowIso}\x1fpartial\x1f${alert.titleAr}\x1f${trigger}`);
+    }
+  }
+
+  if (Object.keys(seasonTopicsState).length > 0) {
+    health.seasonTopics = seasonTopicsState;
+  } else {
+    delete health.seasonTopics;
+  }
+  return allSeasonAlertsComplete;
+}
+
 export async function runPushSender(env, options = {}) {
   const fetchImpl = options.fetchImpl || fetch;
   const now = options.now || new Date();
@@ -542,62 +623,20 @@ export async function runPushSender(env, options = {}) {
       subrequestBudget,
     );
 
-    let allSeasonAlertsComplete = true;
-
-    for (const alert of seasonsRes.alerts) {
-      // 4 topics per season alert
-      const seasonTopics = ['app_seasons_ar', 'app_seasons_en', 'web_seasons_ar', 'web_seasons_en'];
-      let sentTopicsCount = 0;
-      let anyFailed = false;
-
-      for (const st of seasonTopics) {
-        if (resultsSummary.fcmSends >= MAX_FCM_SENDS_PER_RUN) {
-          allSeasonAlertsComplete = false;
-          break;
-        }
-
-        const lang = st.endsWith('_en') ? 'en' : 'ar';
-        const title = lang === 'en' ? alert.titleEn : alert.titleAr;
-        const body = lang === 'en' ? alert.bodyEn : alert.bodyAr;
-
-        if (!dryRun) {
-          const ttlSeconds = String(Math.max(300, secondsUntilCairoEndOfDay(nowMs)));
-          const res = await sendFcmMessage(
-            projectId,
-            token,
-            st,
-            {
-              nid: alert.nid,
-              type: 'seasons',
-              lang,
-              title,
-              body,
-              link: alert.link,
-              eventKey: alert.eventKey,
-              sentAt: nowIso,
-              ttlSeconds,
-            },
-            fetchImpl,
-            subrequestBudget,
-          );
-          if (res.status !== 'ok') anyFailed = true;
-        }
-        sentTopicsCount++;
-        resultsSummary.fcmSends++;
-      }
-
-      if (sentTopicsCount === seasonTopics.length && !anyFailed) {
-        const logEntry = `${alert.logKey}\x1f${nowIso}\x1fok\x1f${alert.titleAr}\x1f${options.trigger || 'cron'}`;
-        sentLog.unshift(logEntry);
-        resultsSummary.dailySeasonsSent++;
-      } else {
-        allSeasonAlertsComplete = false;
-        if (sentTopicsCount > 0) {
-          const logEntry = `${alert.logKey}\x1f${nowIso}\x1fpartial\x1f${alert.titleAr}\x1f${options.trigger || 'cron'}`;
-          sentLog.unshift(logEntry);
-        }
-      }
-    }
+    const allSeasonAlertsComplete = await sendSeasonAlerts({
+      projectId,
+      token,
+      alerts: seasonsRes.alerts,
+      health,
+      sentLog,
+      resultsSummary,
+      dryRun,
+      nowMs,
+      nowIso,
+      trigger: options.trigger || 'cron',
+      fetchImpl,
+      subrequestBudget,
+    });
 
     if (allSeasonAlertsComplete && seasonsRes.lastSeasonDate) {
       health.lastSeasonDate = seasonsRes.lastSeasonDate;
