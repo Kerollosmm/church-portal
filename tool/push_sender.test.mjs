@@ -1392,9 +1392,109 @@ describe('PR 8.F1: retry:subrequest_cap handling', () => {
     assert.equal(res2.status, 'success');
     assert.deepEqual(sentTopicsRun2, ['web_seasons_en']);
     assert.equal(savedHealth.lastSeasonDate, '2027-01-06');
+    assert.equal(savedSentLog.length, 1);
     const parts2 = savedSentLog[0].split('\x1f');
     assert.equal(parts2[2], 'complete');
     assert.equal(parts2[5], 'app_seasons_ar,app_seasons_en,web_seasons_ar,web_seasons_en');
+    assert.equal(parts2[6], '2');
+  });
+
+  test('season alert stops retrying after MAX_SEASON_RETRY_TICKS with failed and stamps lastSeasonDate', async () => {
+    const now = new Date('2027-01-06T08:00:00.000Z');
+    const startsAt = '2027-01-06T00:00:00.000Z';
+    let savedSentLog = [];
+    let savedHealth = {};
+
+    const failingFetch = async (url, opts) => {
+      if (url.includes(':batchGet')) {
+        const batchBody = JSON.stringify([
+          {
+            found: {
+              name: 'projects/p/databases/(default)/documents/settings/features',
+              fields: {
+                push: { booleanValue: true },
+                pushTypes: { arrayValue: { values: [{ stringValue: 'seasons' }] } },
+              },
+            },
+          },
+          {
+            found: {
+              name: 'projects/p/databases/(default)/documents/settings/notifications',
+              fields: {
+                sentLog: { arrayValue: { values: savedSentLog.map((s) => ({ stringValue: s })) } },
+                health: {
+                  mapValue: {
+                    fields: savedHealth.lastSeasonDate
+                      ? { lastSeasonDate: { stringValue: savedHealth.lastSeasonDate } }
+                      : {},
+                  },
+                },
+              },
+              updateTime: '2027-01-06T08:00:00Z',
+            },
+          },
+          { missing: 'projects/p/databases/(default)/documents/meta/push_plan' },
+          { missing: 'projects/p/databases/(default)/documents/meta/push_topics' },
+        ]);
+        return { ok: true, text: async () => batchBody, json: async () => JSON.parse(batchBody) };
+      }
+      if (url.includes('/documents/seasons')) {
+        return {
+          ok: true,
+          json: async () => ({
+            documents: [
+              {
+                name: 'projects/p/databases/(default)/documents/seasons/nativity',
+                fields: {
+                  key: { stringValue: 'nativity' },
+                  nameAr: { stringValue: 'الميلاد' },
+                  nameEn: { stringValue: 'Nativity' },
+                  active: { booleanValue: true },
+                  startsAt: { timestampValue: startsAt },
+                },
+              },
+            ],
+          }),
+        };
+      }
+      if (url.includes('fcm.googleapis.com')) {
+        const body = JSON.parse(opts.body);
+        if (body.message.topic === 'web_seasons_en') {
+          return { ok: false, status: 500, json: async () => ({ error: 'perm' }) };
+        }
+        return { ok: true, json: async () => ({ name: 'msg/ok' }) };
+      }
+      if (opts?.method === 'PATCH') {
+        const body = JSON.parse(opts.body);
+        if (body.fields?.sentLog?.arrayValue?.values) {
+          savedSentLog = body.fields.sentLog.arrayValue.values.map((v) => v.stringValue);
+        }
+        if (body.fields?.health?.mapValue?.fields?.lastSeasonDate?.stringValue) {
+          savedHealth.lastSeasonDate = body.fields.health.mapValue.fields.lastSeasonDate.stringValue;
+        }
+        return { ok: true, json: async () => ({ fields: {} }) };
+      }
+      return { ok: true, json: async () => ({}) };
+    };
+
+    const localFakeSa = {
+      client_email: 'test@sa.test',
+      private_key: '-----BEGIN PRIVATE KEY-----\nMIIEvgIBADANBgkqhkiG9w0BAQEFAASCBKgwggSkAgEAAoIBAQC3\n-----END PRIVATE KEY-----',
+    };
+
+    await runPushSender({ FIREBASE_SERVICE_ACCOUNT: JSON.stringify(localFakeSa) }, { fetchImpl: failingFetch, now, mintToken: async () => 'mock-tok' });
+    assert.equal(savedHealth.lastSeasonDate, undefined);
+    assert.equal(savedSentLog[0].split('\x1f')[2], 'partial');
+
+    await runPushSender({ FIREBASE_SERVICE_ACCOUNT: JSON.stringify(localFakeSa) }, { fetchImpl: failingFetch, now, mintToken: async () => 'mock-tok' });
+    assert.equal(savedHealth.lastSeasonDate, undefined);
+    assert.equal(savedSentLog[0].split('\x1f')[2], 'partial');
+
+    await runPushSender({ FIREBASE_SERVICE_ACCOUNT: JSON.stringify(localFakeSa) }, { fetchImpl: failingFetch, now, mintToken: async () => 'mock-tok' });
+    assert.equal(savedHealth.lastSeasonDate, '2027-01-06');
+    assert.equal(savedSentLog.length, 1);
+    assert.equal(savedSentLog[0].split('\x1f')[2], 'failed');
+    assert.equal(savedSentLog[0].split('\x1f')[6], '3');
   });
 });
 

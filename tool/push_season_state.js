@@ -1,3 +1,7 @@
+import { toCairoIsoDate } from './push_reminders.js';
+
+export const MAX_SEASON_RETRY_TICKS = 3;
+
 export const SEASON_TOPICS = [
   'app_seasons_ar',
   'app_seasons_en',
@@ -5,26 +9,33 @@ export const SEASON_TOPICS = [
   'web_seasons_en',
 ];
 
+function parseAttempts(parts) {
+  if (parts.length < 7) return 1;
+  const parsed = Number.parseInt(parts[6], 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 1;
+}
+
 /**
  * Parses a single \x1f-delimited sentLog entry for season state tracking.
  *
  * @param {string} entry Raw sentLog string.
- * @returns {{ key: string, result: string, isLegacyPartial: boolean, topicsSent: string[] } | null}
+ * @returns {{ key: string, sentAtIso: string, result: string, isLegacyPartial: boolean, topicsSent: string[], attempts: number } | null}
  */
 export function parseSeasonLogEntry(entry) {
   if (typeof entry !== 'string') return null;
   const parts = entry.split('\x1f');
   const key = parts[0];
-  const result = parts[2] || '';
   if (!key) return null;
 
+  const sentAtIso = parts[1] || '';
+  const result = parts[2] || '';
   const isLegacyPartial = result === 'partial' && parts.length < 6;
   const topicsSent = parts.length >= 6 ? parts[5].split(',').filter(Boolean) : [];
-  return { key, result, isLegacyPartial, topicsSent };
+  return { key, sentAtIso, result, isLegacyPartial, topicsSent, attempts: parseAttempts(parts) };
 }
 
 /**
- * Serializes a 6-field \x1f-delimited season sentLog entry.
+ * Serializes a 7-field \x1f-delimited season sentLog entry.
  *
  * @param {object} params
  * @param {string} params.logKey
@@ -33,30 +44,44 @@ export function parseSeasonLogEntry(entry) {
  * @param {string} params.titleAr
  * @param {string} params.trigger
  * @param {string[]} params.topicsSent
+ * @param {number} [params.attempts=1]
  * @returns {string}
  */
-export function formatSeasonLogEntry({ logKey, nowIso, result, titleAr, trigger, topicsSent }) {
-  return `${logKey}\x1f${nowIso}\x1f${result}\x1f${titleAr}\x1f${trigger}\x1f${topicsSent.join(',')}`;
+export function formatSeasonLogEntry({
+  logKey,
+  nowIso,
+  result,
+  titleAr,
+  trigger,
+  topicsSent,
+  attempts = 1,
+}) {
+  return `${logKey}\x1f${nowIso}\x1f${result}\x1f${titleAr}\x1f${trigger}\x1f${topicsSent.join(',')}\x1f${attempts}`;
 }
 
-function isCompletedEntry({ result, isLegacyPartial }) {
-  return result === 'complete' || result === 'ok' || isLegacyPartial;
+function isTerminalSeasonEntry({ result, isLegacyPartial }) {
+  return (
+    result === 'complete' ||
+    result === 'ok' ||
+    result === 'failed' ||
+    isLegacyPartial
+  );
 }
 
-function isTrackablePartial({ key, result }, completedKeys, topicsSentByKey) {
-  if (result !== 'partial') return false;
-  return !completedKeys.has(key) && !topicsSentByKey.has(key);
+function isRetryableSeasonEntry({ key, result }, completedKeys, retryStateByKey) {
+  if (result !== 'partial' && result !== 'error') return false;
+  return !completedKeys.has(key) && !retryStateByKey.has(key);
 }
 
 /**
- * Extracts completed season keys and partial topicsSent lists from sentLog.
+ * Extracts completed season keys and retryable state (topicsSent + attempts) from sentLog.
  *
  * @param {Array<string>} sentLog
- * @returns {{ completedKeys: Set<string>, topicsSentByKey: Map<string, string[]> }}
+ * @returns {{ completedKeys: Set<string>, retryStateByKey: Map<string, { topicsSent: string[], attempts: number }> }}
  */
 export function extractSeasonSentState(sentLog) {
   const completedKeys = new Set();
-  const topicsSentByKey = new Map();
+  const retryStateByKey = new Map();
 
   for (const raw of sentLog) {
     const parsed = parseSeasonLogEntry(raw);
@@ -64,14 +89,17 @@ export function extractSeasonSentState(sentLog) {
 
     // Legacy 'partial' entries written before per-topic topicsSent tracking have no
     // topicsSent field; treat them as done so we never double-send to already-notified topics.
-    if (isCompletedEntry(parsed)) {
+    if (isTerminalSeasonEntry(parsed)) {
       completedKeys.add(parsed.key);
-    } else if (isTrackablePartial(parsed, completedKeys, topicsSentByKey)) {
-      topicsSentByKey.set(parsed.key, parsed.topicsSent);
+    } else if (isRetryableSeasonEntry(parsed, completedKeys, retryStateByKey)) {
+      retryStateByKey.set(parsed.key, {
+        topicsSent: parsed.topicsSent,
+        attempts: parsed.attempts,
+      });
     }
   }
 
-  return { completedKeys, topicsSentByKey };
+  return { completedKeys, retryStateByKey };
 }
 
 /**
@@ -86,14 +114,85 @@ export function getMissingSeasonTopics(topicsSent = []) {
 }
 
 /**
- * Computes the delivery result status for a season alert.
+ * Computes the delivery result status and whether the alert is terminal for the day.
  *
  * @param {string[]} topicsSent
  * @param {boolean} anyFailed
- * @returns {{ complete: boolean, result: 'complete'|'partial'|'error' }}
+ * @param {number} [attempts=1]
+ * @param {number} [maxTicks=MAX_SEASON_RETRY_TICKS]
+ * @returns {{ complete: boolean, terminal: boolean, result: 'complete'|'partial'|'error'|'failed' }}
  */
-export function summarizeSeasonDelivery(topicsSent, anyFailed) {
-  const complete = topicsSent.length === SEASON_TOPICS.length && !anyFailed;
-  if (complete) return { complete: true, result: 'complete' };
-  return { complete: false, result: topicsSent.length > 0 ? 'partial' : 'error' };
+export function summarizeSeasonDelivery(
+  topicsSent,
+  anyFailed,
+  attempts = 1,
+  maxTicks = MAX_SEASON_RETRY_TICKS,
+) {
+  if (topicsSent.length === SEASON_TOPICS.length && !anyFailed) {
+    return { complete: true, terminal: true, result: 'complete' };
+  }
+  if (attempts >= maxTicks) {
+    return { complete: false, terminal: true, result: 'failed' };
+  }
+  return {
+    complete: false,
+    terminal: false,
+    result: topicsSent.length > 0 ? 'partial' : 'error',
+  };
+}
+
+/**
+ * Replaces any existing sentLog entry for logKey and prepends the updated entry.
+ *
+ * @param {Array<string>} sentLog
+ * @param {string} logKey
+ * @param {string} formattedEntry
+ * @returns {Array<string>}
+ */
+export function upsertSeasonLogEntry(sentLog, logKey, formattedEntry) {
+  const filtered = sentLog.filter((entry) => {
+    if (typeof entry !== 'string') return true;
+    return entry.split('\x1f')[0] !== logKey;
+  });
+  sentLog.length = 0;
+  sentLog.push(formattedEntry, ...filtered);
+  return sentLog;
+}
+
+function isProtectedTodaySeasonEntry(entry, todayCairoIso) {
+  const parsed = parseSeasonLogEntry(entry);
+  if (!parsed || !parsed.key.startsWith('season:')) return false;
+  if (isTerminalSeasonEntry(parsed)) return false;
+  return toCairoIsoDate(parsed.sentAtIso) === todayCairoIso;
+}
+
+/**
+ * Trims sentLog to maxSize while preserving incomplete season entries dated today.
+ *
+ * @param {Array<string>} sentLog
+ * @param {number} maxSize
+ * @param {string} todayCairoIso
+ * @returns {Array<string>}
+ */
+export function trimSentLog(sentLog, maxSize, todayCairoIso) {
+  if (sentLog.length <= maxSize) return sentLog;
+
+  const head = sentLog.slice(0, maxSize);
+  const protectedTail = sentLog
+    .slice(maxSize)
+    .filter((entry) => isProtectedTodaySeasonEntry(entry, todayCairoIso));
+
+  if (protectedTail.length === 0) return head;
+
+  const trimmedHead = [];
+  let slotsToDrop = protectedTail.length;
+  for (let i = head.length - 1; i >= 0; i--) {
+    const entry = head[i];
+    if (slotsToDrop > 0 && !isProtectedTodaySeasonEntry(entry, todayCairoIso)) {
+      slotsToDrop--;
+      continue;
+    }
+    trimmedHead.unshift(entry);
+  }
+  return [...trimmedHead, ...protectedTail].slice(0, maxSize);
 }

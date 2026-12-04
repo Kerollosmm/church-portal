@@ -678,9 +678,18 @@ describe('runDailySeasons announceUpcoming & announceFrom (#142)', () => {
     assert.equal(resLegacy.alerts.length, 0);
 
     const completeLog = [
-      `season:nativity:2027-01-06:0\x1f2027-01-06T06:00:00Z\x1fcomplete\x1fالميلاد\x1fcron\x1fapp_seasons_ar,app_seasons_en,web_seasons_ar,web_seasons_en`,
+      `season:nativity:2027-01-06:0\x1f2027-01-06T06:00:00Z\x1fcomplete\x1fالميلاد\x1fcron\x1fapp_seasons_ar,app_seasons_en,web_seasons_ar,web_seasons_en\x1f1`,
     ];
     const resComplete = await runDailySeasons('p', 'tok', features, {}, completeLog, seasonFetch, now);
     assert.equal(resComplete.alerts.length, 0);
+
+    // Cairo date rollover: yesterday's partial (daysRemaining = 3) is not retried today (daysRemaining = 0)
+    const yesterdayPartial = [
+      `season:nativity:2027-01-06:3\x1f2027-01-03T06:00:00Z\x1fpartial\x1fالميلاد\x1fcron\x1fapp_seasons_ar\x1f1`,
+    ];
+    const resRollover = await runDailySeasons('p', 'tok', features, {}, yesterdayPartial, seasonFetch, now);
+    assert.equal(resRollover.alerts.length, 1);
+    assert.equal(resRollover.alerts[0].logKey, 'season:nativity:2027-01-06:0');
+    assert.deepEqual(resRollover.alerts[0].topicsSent, []);
   });
 });

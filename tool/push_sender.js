@@ -11,6 +11,8 @@ import {
   getMissingSeasonTopics,
   SEASON_TOPICS,
   summarizeSeasonDelivery,
+  trimSentLog,
+  upsertSeasonLogEntry,
 } from './push_season_state.js';
 
 export { isValidTestTopic };
@@ -242,6 +244,7 @@ async function sendSingleSeasonAlert(ctx, alert) {
   const { resultsSummary } = ctx;
   const sentSet = new Set(Array.isArray(alert.topicsSent) ? alert.topicsSent : []);
   const pendingTopics = getMissingSeasonTopics(alert.topicsSent);
+  const attempts = (alert.seasonAttempts || 0) + 1;
   let sentTopicsCount = 0;
   let anyFailed = false;
 
@@ -263,8 +266,8 @@ async function sendSingleSeasonAlert(ctx, alert) {
   }
 
   const topicsSent = SEASON_TOPICS.filter((st) => sentSet.has(st));
-  const { complete, result } = summarizeSeasonDelivery(topicsSent, anyFailed);
-  return { complete, result, sentTopicsCount, topicsSent };
+  const { complete, terminal, result } = summarizeSeasonDelivery(topicsSent, anyFailed, attempts);
+  return { complete, terminal, result, sentTopicsCount, topicsSent, attempts };
 }
 
 async function sendSeasonAlerts(ctx) {
@@ -272,14 +275,14 @@ async function sendSeasonAlerts(ctx) {
   let allSeasonAlertsComplete = true;
 
   for (const alert of alerts) {
-    const { complete, result, sentTopicsCount, topicsSent } = await sendSingleSeasonAlert(ctx, alert);
-    if (complete) {
-      resultsSummary.dailySeasonsSent++;
-    } else {
-      allSeasonAlertsComplete = false;
-    }
-    if (complete || sentTopicsCount > 0) {
-      sentLog.unshift(
+    const { complete, terminal, result, sentTopicsCount, topicsSent, attempts } =
+      await sendSingleSeasonAlert(ctx, alert);
+    if (complete) resultsSummary.dailySeasonsSent++;
+    if (!terminal) allSeasonAlertsComplete = false;
+    if (terminal || sentTopicsCount > 0) {
+      upsertSeasonLogEntry(
+        sentLog,
+        alert.logKey,
         formatSeasonLogEntry({
           logKey: alert.logKey,
           nowIso,
@@ -287,6 +290,7 @@ async function sendSeasonAlerts(ctx) {
           titleAr: alert.titleAr,
           trigger,
           topicsSent,
+          attempts,
         }),
       );
     }
@@ -763,10 +767,8 @@ export async function runPushSender(env, options = {}) {
 
     resultsSummary.remindersSent = remindersSentCount;
 
-    // Cap sentLog at MAX_SENT_LOG_SIZE (30 items)
-    if (sentLog.length > MAX_SENT_LOG_SIZE) {
-      sentLog = sentLog.slice(0, MAX_SENT_LOG_SIZE);
-    }
+    // Cap sentLog at MAX_SENT_LOG_SIZE (30 items), keeping incomplete today season entries
+    sentLog = trimSentLog(sentLog, MAX_SENT_LOG_SIZE, getCairoNow(now).dateIso);
 
     health.lastRunAt = nowIso;
     health.lastError = null;

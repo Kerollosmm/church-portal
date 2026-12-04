@@ -169,8 +169,8 @@ export async function runDailySeasons(
   // Read seasons collection (~5 documents, performed ONLY once per calendar day)
   const seasons = await listCollection(projectId, token, 'seasons', fetchImpl);
 
-  // Extract completed ('complete'/'ok') and partial-with-topicsSent keys from sentLog
-  const { completedKeys: sentKeys, topicsSentByKey } = extractSeasonSentState(sentLog);
+  // Extract completed ('complete'/'ok'/'failed'/legacy 'partial') and retryable state from sentLog
+  const { completedKeys: sentKeys, retryStateByKey } = extractSeasonSentState(sentLog);
 
   // Calculate target date for daysBefore
   const cairoDate = new Date(`${cairoNow.dateIso}T00:00:00Z`);
@@ -249,6 +249,7 @@ export async function runDailySeasons(
     const link = seasonsSpec.defaultLink || '/mass-schedule';
     const eventKey = `season-${s.id}`;
 
+    const retryState = retryStateByKey.get(logKey);
     alerts.push({
       logKey,
       nid,
@@ -260,7 +261,8 @@ export async function runDailySeasons(
       bodyEn,
       link,
       eventKey,
-      topicsSent: topicsSentByKey.get(logKey) || [],
+      topicsSent: retryState?.topicsSent || [],
+      seasonAttempts: retryState?.attempts || 0,
     });
   }
 
