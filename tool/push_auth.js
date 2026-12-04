@@ -38,9 +38,8 @@ export async function resolveFirebaseAuth(
 
   const sa = parseServiceAccount(rawSa);
   const projectId = env?.FIREBASE_PROJECT_ID || sa.project_id || 'asafra-church-portal';
-  const mintToken = options?.mintToken;
-  const token = mintToken
-    ? await mintToken(sa, fetchImpl, nowMs)
+  const token = options?.mintToken
+    ? await options.mintToken(sa, fetchImpl, nowMs)
     : await getCachedAccessToken(sa, env, fetchImpl, nowMs);
 
   return { sa, projectId, token };

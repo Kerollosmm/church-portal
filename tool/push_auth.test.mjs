@@ -63,4 +63,18 @@ describe('resolveFirebaseAuth', () => {
     );
     assert.equal(defaultRes.projectId, 'asafra-church-portal');
   });
+
+  test('preserves options receiver when calling options.mintToken', async () => {
+    const options = {
+      fixtureToken: 'bound-tok',
+      async mintToken() {
+        return this.fixtureToken;
+      },
+    };
+    const res = await resolveFirebaseAuth(
+      { FIREBASE_SERVICE_ACCOUNT: sampleSa },
+      options,
+    );
+    assert.equal(res.token, 'bound-tok');
+  });
 });
