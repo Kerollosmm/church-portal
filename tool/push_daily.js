@@ -109,6 +109,13 @@ export function renderTemplate(template, vars) {
   return res;
 }
 
+function consumeSubrequestBudget(subrequestBudget) {
+  if (!subrequestBudget) return true;
+  if (subrequestBudget.count >= subrequestBudget.max) return false;
+  subrequestBudget.count++;
+  return true;
+}
+
 /**
  * Evaluates and sends once-daily season alerts if due.
  *
@@ -119,6 +126,7 @@ export function renderTemplate(template, vars) {
  * @param {Array<string>} sentLog Array of sentLog entries from settings/notifications.
  * @param {typeof fetch} [fetchImpl=fetch] Fetch implementation.
  * @param {Date} [now=new Date()] Current instant.
+ * @param {object|null} [subrequestBudget=null] Subrequest budget counter.
  * @returns {Promise<{ alerts: Array<object>, lastSeasonDate: string|null, skippedReason?: string }>}
  */
 export async function runDailySeasons(
@@ -129,6 +137,7 @@ export async function runDailySeasons(
   sentLog = [],
   fetchImpl = fetch,
   now = new Date(),
+  subrequestBudget = null,
 ) {
   const cairoNow = getCairoNow(now);
   const seasonsSpec = getSeasonsSpec(features);
@@ -148,6 +157,10 @@ export async function runDailySeasons(
   }
   if (health?.lastSeasonDate === cairoNow.dateIso) {
     return { alerts: [], lastSeasonDate: health.lastSeasonDate, skippedReason: 'already_run_today' };
+  }
+
+  if (!consumeSubrequestBudget(subrequestBudget)) {
+    return { alerts: [], lastSeasonDate: health?.lastSeasonDate || null, skippedReason: 'subrequest_cap' };
   }
 
   // Read seasons collection (~5 documents, performed ONLY once per calendar day)

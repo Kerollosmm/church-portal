@@ -2665,6 +2665,17 @@ supersede them.
   3. **Golden hash regeneration (`test/assistant_context_test.dart`):** Regenerated only the 6 seasonal SHA-256 golden hashes (`seed_regular_unconfirmed_on`, `seed_regular_unconfirmed_off`, `seed_replacing_nativity`, `seed_additive_revival`, `offToday_hidesToday_and_exceptions`, `active_and_announced_empty_replacing`); all 6 non-seasonal golden hashes remain byte-for-byte unchanged. Added compaction metric, bound-formatting, and conditional-prose regression tests (`prompt compaction & fact retention (PR 8.F2)`).
 - **Consequences:** Reduces seasonal prompt overhead (e.g., `replacing_bounded`: `6,627` → `6,115` chars / `1,689` → `1,561` estTokens; `replacing_unbounded`: `6,557` → `6,089` chars / `1,673` → `1,556` estTokens; `full_seed_nativity`: `31,793` → `31,479` chars / `9,959` → `9,880` estTokens) with zero fact loss and `10.0` CodeScene score on `lib/domain/assistant_context.dart`.
 
+## ADR-116 — Phase 8 PR 8.F1: Fix `push_sender.js` Subrequest Cap & `runDailySeasons` Budget Accounting (`fix/p8-f1-push-subrequest-cap`)
+
+- **Context:** Two subrequest-budget bugs existed in the Cloudflare Worker push pipeline:
+  1. `sendFcmMessage` (`tool/push_sender.js`) returns `{ status: 'retry:subrequest_cap' }` without a `reason` property, so `runPushSender`'s `!(res.status === 'retry' && res.reason === 'subrequest_cap')` always incremented `attempts[t]`, `numAttempts` treated `'retry:subrequest_cap'` as 1 failed attempt when `attempts[t]` was unset, and `resultsSummary.fcmSends` incremented even when no FCM HTTP call was issued.
+  2. `runDailySeasons` (`tool/push_daily.js`) issued `listCollection('seasons')` without checking or incrementing `subrequestBudget`.
+- **Decision (intentional bugfix):**
+  1. In `runPushSender` (`tool/push_sender.js`), check `res.status !== 'retry:subrequest_cap'` before incrementing `attempts[t]` and `resultsSummary.fcmSends`, and exclude `'retry:subrequest_cap'` from the fallback attempt count (`state && state !== 'retry:subrequest_cap' ? 1 : 0`).
+  2. In `runDailySeasons` (`tool/push_daily.js`), accept an optional trailing `subrequestBudget = null` parameter, gate `listCollection('seasons')` via `consumeSubrequestBudget(subrequestBudget)` (returning `{ alerts: [], lastSeasonDate: health?.lastSeasonDate || null, skippedReason: 'subrequest_cap' }` when `count >= max`, otherwise incrementing `count`), and pass `subrequestBudget` from `runPushSender`.
+  3. Added reproduction/regression tests in `tool/push_sender.test.mjs` and `tool/push_daily.test.mjs`.
+- **Consequences:** Subrequest-capped topics no longer burn `MAX_TOPIC_ATTEMPTS` or inflate `fcmSends`, `runDailySeasons` respects the shared Cloudflare Worker subrequest budget, and CodeScene scores hold/improve (`tool/push_sender.js` `4.39`, `tool/push_daily.js` `4.04` → `4.11`). Owner must deploy the Worker with `npx wrangler deploy` after merge before `PR 8.2c` proceeds.
+
 
 
 

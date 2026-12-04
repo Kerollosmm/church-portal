@@ -1175,3 +1175,101 @@ describe('ADR-060: Web push delivery, condition format, and token caching', () =
   });
 });
 
+function createCapTestFetch({ schedule, getStatus, setStatus, failFcm, onFcmCall }) {
+  return async (url, opts) => {
+    if (url.includes(':batchGet')) {
+      return {
+        ok: true,
+        text: async () =>
+          JSON.stringify([
+            {
+              found: {
+                name: 'projects/p/databases/(default)/documents/settings/features',
+                fields: toFirestoreFields({ push: true, pushTypes: ['announcements'] }),
+              },
+            },
+            {
+              found: {
+                name: 'projects/p/databases/(default)/documents/settings/notifications',
+                fields: toFirestoreFields({ schedule, status: getStatus() }),
+              },
+            },
+            { missing: 'projects/p/databases/(default)/documents/meta/push_plan' },
+            { missing: 'projects/p/databases/(default)/documents/meta/push_topics' },
+          ]),
+      };
+    }
+    if (url.includes('fcm.googleapis.com')) {
+      onFcmCall?.();
+      return failFcm
+        ? { ok: false, status: 500, text: async () => 'transient' }
+        : { ok: true, json: async () => ({ name: 'msg/ok' }) };
+    }
+    if (opts?.method === 'PATCH') {
+      const body = JSON.parse(opts.body);
+      if (body.fields?.status) setStatus(fromFirestoreFields({ status: body.fields.status }).status);
+      return { ok: true, json: async () => ({ updateTime: '2026-11-15T07:00:01Z' }) };
+    }
+    return { ok: true, json: async () => ({}) };
+  };
+}
+
+describe('PR 8.F1: retry:subrequest_cap handling', () => {
+  test('does not increment attempts or fcmSends on retry:subrequest_cap and delivers on next run', async () => {
+    const now = new Date('2026-11-15T07:00:00Z');
+    const dueAt = new Date(now.getTime() - 60_000).toISOString();
+    const schedule = [1, 2, 3].map((i) =>
+      [`n${i}`, dueAt, 'all', `عنوان ${i}`, `Title ${i}`, `نص ${i}`, `Body ${i}`, '/news', `ev${i}`].join('\x1f'),
+    );
+
+    let savedStatus = {};
+    let fcmHttpCallsRun1 = 0;
+    const localFakeSa = {
+      client_email: 'test@sa.test',
+      private_key: '-----BEGIN PRIVATE KEY-----\nMIIEvgIBADANBgkqhkiG9w0BAQEFAASCBKgwggSkAgEAAoIBAQC3\n-----END PRIVATE KEY-----',
+    };
+
+    const res1 = await runPushSender(
+      { FIREBASE_SERVICE_ACCOUNT: JSON.stringify(localFakeSa) },
+      {
+        fetchImpl: createCapTestFetch({
+          schedule,
+          getStatus: () => savedStatus,
+          setStatus: (s) => { savedStatus = s; },
+          failFcm: true,
+          onFcmCall: () => { fcmHttpCallsRun1++; },
+        }),
+        now,
+        mintToken: async () => 'mock-tok',
+      },
+    );
+
+    assert.equal(res1.status, 'success');
+    assert.equal(savedStatus.n3.topics.web_announcements_en, 'retry:subrequest_cap');
+    assert.equal(savedStatus.n3.attempts.web_announcements_en, undefined);
+    assert.ok(res1.summary.fcmSends < 12, `expected fcmSends < 12, got ${res1.summary.fcmSends}`);
+    assert.ok(fcmHttpCallsRun1 > 0);
+
+    savedStatus.n3.attempts.web_announcements_en = 2;
+
+    const res2 = await runPushSender(
+      { FIREBASE_SERVICE_ACCOUNT: JSON.stringify(localFakeSa) },
+      {
+        fetchImpl: createCapTestFetch({
+          schedule,
+          getStatus: () => savedStatus,
+          setStatus: (s) => { savedStatus = s; },
+          failFcm: false,
+        }),
+        now,
+        mintToken: async () => 'mock-tok',
+      },
+    );
+
+    assert.equal(res2.status, 'success');
+    assert.equal(savedStatus.n3.topics.web_announcements_en, 'ok');
+    assert.equal(savedStatus.n3.attempts.web_announcements_en, 3);
+  });
+});
+
+

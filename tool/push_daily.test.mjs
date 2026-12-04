@@ -625,4 +625,38 @@ describe('runDailySeasons announceUpcoming & announceFrom (#142)', () => {
     assert.equal(resStart.alerts[0].seasonId, 'draft-off');
     assert.equal(resStart.alerts[0].daysRemaining, 0);
   });
+
+  test('runDailySeasons increments subrequestBudget and short-circuits when cap reached', async () => {
+    const now = new Date('2027-01-03T06:00:00.000Z');
+    let fetchCalls = 0;
+    const countingFetch = async () => {
+      fetchCalls++;
+      return new Response(JSON.stringify({ documents: [] }), { status: 200 });
+    };
+
+    const budgetOk = { count: 4, max: 35 };
+    const resOk = await runDailySeasons('p', 'tok', features, {}, [], countingFetch, now, budgetOk);
+    assert.equal(resOk.skippedReason, undefined);
+    assert.equal(fetchCalls, 1);
+    assert.equal(budgetOk.count, 5);
+
+    const budgetCapped = { count: 35, max: 35 };
+    const resCap = await runDailySeasons(
+      'p',
+      'tok',
+      features,
+      { lastSeasonDate: '2027-01-02' },
+      [],
+      countingFetch,
+      now,
+      budgetCapped,
+    );
+    assert.deepEqual(resCap, {
+      alerts: [],
+      lastSeasonDate: '2027-01-02',
+      skippedReason: 'subrequest_cap',
+    });
+    assert.equal(fetchCalls, 1);
+    assert.equal(budgetCapped.count, 35);
+  });
 });

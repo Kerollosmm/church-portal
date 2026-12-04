@@ -390,7 +390,7 @@ export async function runPushSender(env, options = {}) {
       const attempts = rowStatus.attempts || {};
       for (const t of candidateTopics) {
         const state = currentTopics[t];
-        const numAttempts = attempts[t] || (state ? 1 : 0);
+        const numAttempts = attempts[t] || (state && state !== 'retry:subrequest_cap' ? 1 : 0);
         // Terminal if 'ok', 'unconfirmed', or max attempts reached
         if (state === 'ok' || state === 'unconfirmed') continue;
         if (numAttempts >= MAX_TOPIC_ATTEMPTS) continue;
@@ -480,12 +480,12 @@ export async function runPushSender(env, options = {}) {
           );
         }
 
-        if (!(res.status === 'retry' && res.reason === 'subrequest_cap')) {
+        if (res.status !== 'retry:subrequest_cap') {
           attempts[t] = (attempts[t] || 0) + 1;
+          resultsSummary.fcmSends++;
         }
 
         topicsState[t] = res.status;
-        resultsSummary.fcmSends++;
       }
 
       // Evaluate new state of this row
@@ -539,6 +539,7 @@ export async function runPushSender(env, options = {}) {
       sentLog,
       fetchImpl,
       now,
+      subrequestBudget,
     );
 
     let allSeasonAlertsComplete = true;
