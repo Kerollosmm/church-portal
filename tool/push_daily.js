@@ -12,6 +12,7 @@ import {
   queryExpiredSoftDeletes,
 } from './firestore_rest.js';
 import { toCairoIsoDate } from './push_reminders.js';
+import { extractSeasonSentState } from './push_season_state.js';
 
 export const TRASH_RETENTION_DAYS = 30;
 export const DEFAULT_TRASH_LIMIT_PER_COLLECTION = 20;
@@ -109,6 +110,15 @@ export function renderTemplate(template, vars) {
   return res;
 }
 
+function consumeSubrequestBudget(subrequestBudget) {
+  if (!subrequestBudget) return true;
+  if (subrequestBudget.count >= subrequestBudget.max) return false;
+  subrequestBudget.count++;
+  return true;
+}
+
+
+
 /**
  * Evaluates and sends once-daily season alerts if due.
  *
@@ -119,6 +129,7 @@ export function renderTemplate(template, vars) {
  * @param {Array<string>} sentLog Array of sentLog entries from settings/notifications.
  * @param {typeof fetch} [fetchImpl=fetch] Fetch implementation.
  * @param {Date} [now=new Date()] Current instant.
+ * @param {object|null} [subrequestBudget=null] Subrequest budget counter.
  * @returns {Promise<{ alerts: Array<object>, lastSeasonDate: string|null, skippedReason?: string }>}
  */
 export async function runDailySeasons(
@@ -129,6 +140,7 @@ export async function runDailySeasons(
   sentLog = [],
   fetchImpl = fetch,
   now = new Date(),
+  subrequestBudget = null,
 ) {
   const cairoNow = getCairoNow(now);
   const seasonsSpec = getSeasonsSpec(features);
@@ -150,17 +162,15 @@ export async function runDailySeasons(
     return { alerts: [], lastSeasonDate: health.lastSeasonDate, skippedReason: 'already_run_today' };
   }
 
+  if (!consumeSubrequestBudget(subrequestBudget)) {
+    return { alerts: [], lastSeasonDate: health?.lastSeasonDate || null, skippedReason: 'subrequest_cap' };
+  }
+
   // Read seasons collection (~5 documents, performed ONLY once per calendar day)
   const seasons = await listCollection(projectId, token, 'seasons', fetchImpl);
 
-  // Extract sent keys from sentLog (format: key␟sentAtIso␟result␟title␟trigger)
-  const sentKeys = new Set();
-  for (const entry of sentLog) {
-    if (typeof entry === 'string') {
-      const k = entry.split('\x1f')[0];
-      if (k) sentKeys.add(k);
-    }
-  }
+  // Extract completed ('complete'/'ok'/'failed'/legacy 'partial') and retryable state from sentLog
+  const { completedKeys: sentKeys, retryStateByKey } = extractSeasonSentState(sentLog);
 
   // Calculate target date for daysBefore
   const cairoDate = new Date(`${cairoNow.dateIso}T00:00:00Z`);
@@ -239,6 +249,7 @@ export async function runDailySeasons(
     const link = seasonsSpec.defaultLink || '/mass-schedule';
     const eventKey = `season-${s.id}`;
 
+    const retryState = retryStateByKey.get(logKey);
     alerts.push({
       logKey,
       nid,
@@ -250,6 +261,8 @@ export async function runDailySeasons(
       bodyEn,
       link,
       eventKey,
+      topicsSent: retryState?.topicsSent || [],
+      seasonAttempts: retryState?.attempts || 0,
     });
   }
 

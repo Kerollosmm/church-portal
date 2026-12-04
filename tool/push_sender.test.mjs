@@ -1175,3 +1175,379 @@ describe('ADR-060: Web push delivery, condition format, and token caching', () =
   });
 });
 
+function createCapTestFetch({ schedule, getStatus, setStatus, failFcm, onFcmCall }) {
+  return async (url, opts) => {
+    if (url.includes(':batchGet')) {
+      return {
+        ok: true,
+        text: async () =>
+          JSON.stringify([
+            {
+              found: {
+                name: 'projects/p/databases/(default)/documents/settings/features',
+                fields: toFirestoreFields({ push: true, pushTypes: ['announcements'] }),
+              },
+            },
+            {
+              found: {
+                name: 'projects/p/databases/(default)/documents/settings/notifications',
+                fields: toFirestoreFields({ schedule, status: getStatus() }),
+              },
+            },
+            { missing: 'projects/p/databases/(default)/documents/meta/push_plan' },
+            { missing: 'projects/p/databases/(default)/documents/meta/push_topics' },
+          ]),
+      };
+    }
+    if (url.includes('fcm.googleapis.com')) {
+      onFcmCall?.();
+      return failFcm
+        ? { ok: false, status: 500, text: async () => 'transient' }
+        : { ok: true, json: async () => ({ name: 'msg/ok' }) };
+    }
+    if (opts?.method === 'PATCH') {
+      const body = JSON.parse(opts.body);
+      if (body.fields?.status) setStatus(fromFirestoreFields({ status: body.fields.status }).status);
+      return { ok: true, json: async () => ({ updateTime: '2026-11-15T07:00:01Z' }) };
+    }
+    return { ok: true, json: async () => ({}) };
+  };
+}
+
+describe('PR 8.F1: retry:subrequest_cap handling', () => {
+  test('does not increment attempts or fcmSends on retry:subrequest_cap and delivers on next run', async () => {
+    const now = new Date('2026-11-15T07:00:00Z');
+    const dueAt = new Date(now.getTime() - 60_000).toISOString();
+    const schedule = [1, 2, 3].map((i) =>
+      [`n${i}`, dueAt, 'all', `عنوان ${i}`, `Title ${i}`, `نص ${i}`, `Body ${i}`, '/news', `ev${i}`].join('\x1f'),
+    );
+
+    let savedStatus = {};
+    let fcmHttpCallsRun1 = 0;
+    const localFakeSa = {
+      client_email: 'test@sa.test',
+      private_key: '-----BEGIN PRIVATE KEY-----\nMIIEvgIBADANBgkqhkiG9w0BAQEFAASCBKgwggSkAgEAAoIBAQC3\n-----END PRIVATE KEY-----',
+    };
+
+    const res1 = await runPushSender(
+      { FIREBASE_SERVICE_ACCOUNT: JSON.stringify(localFakeSa) },
+      {
+        fetchImpl: createCapTestFetch({
+          schedule,
+          getStatus: () => savedStatus,
+          setStatus: (s) => { savedStatus = s; },
+          failFcm: true,
+          onFcmCall: () => { fcmHttpCallsRun1++; },
+        }),
+        now,
+        mintToken: async () => 'mock-tok',
+      },
+    );
+
+    assert.equal(res1.status, 'success');
+    assert.equal(savedStatus.n3.topics.web_announcements_en, 'retry:subrequest_cap');
+    assert.equal(savedStatus.n3.attempts.web_announcements_en, undefined);
+    assert.ok(res1.summary.fcmSends < 12, `expected fcmSends < 12, got ${res1.summary.fcmSends}`);
+    assert.ok(fcmHttpCallsRun1 > 0);
+
+    savedStatus.n3.attempts.web_announcements_en = 2;
+
+    const res2 = await runPushSender(
+      { FIREBASE_SERVICE_ACCOUNT: JSON.stringify(localFakeSa) },
+      {
+        fetchImpl: createCapTestFetch({
+          schedule,
+          getStatus: () => savedStatus,
+          setStatus: (s) => { savedStatus = s; },
+          failFcm: false,
+        }),
+        now,
+        mintToken: async () => 'mock-tok',
+      },
+    );
+
+    assert.equal(res2.status, 'success');
+    assert.equal(savedStatus.n3.topics.web_announcements_en, 'ok');
+    assert.equal(savedStatus.n3.attempts.web_announcements_en, 3);
+  });
+
+  test('season alert partial failure retries only missing topics and delays lastSeasonDate', async () => {
+    const now = new Date('2027-01-06T08:00:00.000Z');
+    const state = { savedSentLog: [], savedHealth: {}, failTopic: 'web_seasons_en', sentTopics: [] };
+    const fetchImpl = createSeasonTestFetch(state);
+
+    const res1 = await runPushSender(
+      { FIREBASE_SERVICE_ACCOUNT: JSON.stringify(SEASON_TEST_SA) },
+      { fetchImpl, now, mintToken: async () => 'mock-tok' },
+    );
+    assert.equal(res1.status, 'success');
+    assert.deepEqual(state.sentTopics, [
+      'app_seasons_ar',
+      'app_seasons_en',
+      'web_seasons_ar',
+      'web_seasons_en',
+      'web_seasons_en',
+      'web_seasons_en',
+    ]);
+    assert.equal(state.savedHealth.lastSeasonDate, undefined);
+    assert.equal(state.savedSentLog[0].split('\x1f')[2], 'partial');
+    assert.equal(state.savedSentLog[0].split('\x1f')[5], 'app_seasons_ar,app_seasons_en,web_seasons_ar');
+
+    state.sentTopics = [];
+    state.failTopic = null;
+    const res2 = await runPushSender(
+      { FIREBASE_SERVICE_ACCOUNT: JSON.stringify(SEASON_TEST_SA) },
+      { fetchImpl, now, mintToken: async () => 'mock-tok' },
+    );
+    assert.equal(res2.status, 'success');
+    assert.deepEqual(state.sentTopics, ['web_seasons_en']);
+    assert.equal(state.savedHealth.lastSeasonDate, '2027-01-06');
+    assert.equal(state.savedSentLog.length, 1);
+    assert.equal(state.savedSentLog[0].split('\x1f')[2], 'complete');
+    assert.equal(state.savedSentLog[0].split('\x1f')[6], '2');
+  });
+
+  test('seasonAttempts=2 with cap-only tick keeps attempts=2 and non-terminal; real failure marks failed', async () => {
+    const now = new Date('2027-01-06T08:00:00.000Z');
+    const initialPartial =
+      'season:nativity:2027-01-06:0\x1f2027-01-06T07:45:00.000Z\x1fpartial\x1fالميلاد\x1fcron\x1fapp_seasons_ar,app_seasons_en\x1f2';
+
+    const capState = {
+      savedSentLog: [initialPartial],
+      savedHealth: {},
+      schedule: makeSixteenSendSchedule(now),
+      failTopic: null,
+      sentTopics: [],
+    };
+    await runPushSender(
+      { FIREBASE_SERVICE_ACCOUNT: JSON.stringify(SEASON_TEST_SA) },
+      { fetchImpl: createSeasonTestFetch(capState), now, mintToken: async () => 'mock-tok' },
+    );
+    assert.equal(capState.savedHealth.lastSeasonDate, undefined);
+    const capSeasonEntry = capState.savedSentLog.find((e) => e.startsWith('season:'));
+    assert.equal(capSeasonEntry.split('\x1f')[2], 'partial');
+    assert.equal(capSeasonEntry.split('\x1f')[6], '2');
+
+    const failState = {
+      savedSentLog: [initialPartial],
+      savedHealth: {},
+      failTopic: 'web_seasons_en',
+      sentTopics: [],
+    };
+    await runPushSender(
+      { FIREBASE_SERVICE_ACCOUNT: JSON.stringify(SEASON_TEST_SA) },
+      { fetchImpl: createSeasonTestFetch(failState), now, mintToken: async () => 'mock-tok' },
+    );
+    assert.equal(failState.savedHealth.lastSeasonDate, '2027-01-06');
+    assert.equal(failState.savedSentLog.length, 1);
+    assert.equal(failState.savedSentLog[0].split('\x1f')[2], 'failed');
+    assert.equal(failState.savedSentLog[0].split('\x1f')[6], '3');
+  });
+
+  test('seasonAttempts=2 with all real sends failing marks failed and stamps lastSeasonDate', async () => {
+    const now = new Date('2027-01-06T08:00:00.000Z');
+    const state = {
+      savedSentLog: [
+        'season:nativity:2027-01-06:0\x1f2027-01-06T07:45:00.000Z\x1ferror\x1fالميلاد\x1fcron\x1f\x1f2',
+      ],
+      savedHealth: {},
+      failAll: true,
+      sentTopics: [],
+    };
+    await runPushSender(
+      { FIREBASE_SERVICE_ACCOUNT: JSON.stringify(SEASON_TEST_SA) },
+      { fetchImpl: createSeasonTestFetch(state), now, mintToken: async () => 'mock-tok' },
+    );
+    assert.equal(state.savedHealth.lastSeasonDate, '2027-01-06');
+    const parts = state.savedSentLog[0].split('\x1f');
+    assert.equal(parts[2], 'failed');
+    assert.equal(parts[5], '');
+    assert.equal(parts[6], '3');
+  });
+
+  test('seasonAttempts=0 with all real sends failing persists error entry with attempts=1 and stays non-terminal', async () => {
+    const now = new Date('2027-01-06T08:00:00.000Z');
+    const state = { savedSentLog: [], savedHealth: {}, failAll: true, sentTopics: [] };
+    await runPushSender(
+      { FIREBASE_SERVICE_ACCOUNT: JSON.stringify(SEASON_TEST_SA) },
+      { fetchImpl: createSeasonTestFetch(state), now, mintToken: async () => 'mock-tok' },
+    );
+    assert.equal(state.savedHealth.lastSeasonDate, undefined);
+    assert.equal(state.savedSentLog.length, 1);
+    const parts = state.savedSentLog[0].split('\x1f');
+    assert.equal(parts[2], 'error');
+    assert.equal(parts[5], '');
+    assert.equal(parts[6], '1');
+  });
+
+  test('seasonAttempts=2 with one real failure and another topic capped in same tick marks failed', async () => {
+    const now = new Date('2027-01-06T08:00:00.000Z');
+    const atIso = new Date(now.getTime() - 60000).toISOString();
+    // Consume 15 FCM sends (s0..s2 = 12, s3.web_announcements_ar = 1 -> 13? Wait: s3 has 2 web topics; pre-mark 1 topic ok -> 12+1=13? Add s4 app=2 -> 15!), leaving 1 slot for season before MAX_FCM_SENDS_PER_RUN (16)
+    const schedule = [
+      `s0\x1f${atIso}\x1fall\x1fT\x1fTE\x1fB\x1fBE\x1f/news\x1fe0`,
+      `s1\x1f${atIso}\x1fall\x1fT\x1fTE\x1fB\x1fBE\x1f/news\x1fe1`,
+      `s2\x1f${atIso}\x1fall\x1fT\x1fTE\x1fB\x1fBE\x1f/news\x1fe2`,
+      `s3\x1f${atIso}\x1fall\x1fT\x1fTE\x1fB\x1fBE\x1f/news\x1fe3`,
+    ];
+    // Pre-mark 1 topic of s3 ok so s0..s3 sends 4+4+4+3 = 15 sends -> season gets 1 send (web_seasons_ar fails) and 2nd pending hits MAX_FCM_SENDS_PER_RUN (16)
+    const state = {
+      savedSentLog: [
+        'season:nativity:2027-01-06:0\x1f2027-01-06T07:45:00.000Z\x1fpartial\x1fالميلاد\x1fcron\x1fapp_seasons_ar,app_seasons_en\x1f2',
+      ],
+      savedHealth: {},
+      schedule,
+      statusMap: { s3: { state: 'partial', topics: { app_announcements_ar: 'ok' } } },
+      failTopic: 'web_seasons_ar',
+      sentTopics: [],
+    };
+    await runPushSender(
+      { FIREBASE_SERVICE_ACCOUNT: JSON.stringify(SEASON_TEST_SA) },
+      { fetchImpl: createSeasonTestFetch(state), now, mintToken: async () => 'mock-tok' },
+    );
+    assert.equal(state.savedHealth.lastSeasonDate, '2027-01-06');
+    const seasonEntry = state.savedSentLog.find((e) => e.startsWith('season:'));
+    assert.equal(seasonEntry.split('\x1f')[2], 'failed');
+    assert.equal(seasonEntry.split('\x1f')[6], '3');
+  });
+
+  test('season A completed today survives trim when season B is partial and A is not re-sent next tick', async () => {
+    const now = new Date('2027-01-06T08:00:00.000Z');
+    const filler = Array.from({ length: 30 }, (_, i) => `ann:${i}\x1f2027-01-06T09:00:00Z\x1fok\x1fإعلان ${i}\x1fcron`);
+    const state = {
+      savedSentLog: filler,
+      savedHealth: {},
+      seasonDocs: [makeSeasonDoc('nativity', 'الميلاد', 'Nativity'), makeSeasonDoc('jonah', 'يونان', 'Jonah')],
+      failSeasonKey: 'season-jonah',
+      sentTopics: [],
+      sentEvents: [],
+    };
+    const fetchImpl = createSeasonTestFetch(state);
+    await runPushSender({ FIREBASE_SERVICE_ACCOUNT: JSON.stringify(SEASON_TEST_SA) }, { fetchImpl, now, mintToken: async () => 'mock-tok' });
+    assert.equal(state.savedHealth.lastSeasonDate, undefined);
+    assert.equal(state.savedSentLog.length, 30);
+    assert.ok(state.savedSentLog.some((e) => e.startsWith('season:nativity:') && e.split('\x1f')[2] === 'complete'));
+
+    state.sentTopics = [];
+    state.sentEvents = [];
+    state.failSeasonKey = null;
+    await runPushSender({ FIREBASE_SERVICE_ACCOUNT: JSON.stringify(SEASON_TEST_SA) }, { fetchImpl, now, mintToken: async () => 'mock-tok' });
+    assert.equal(state.savedHealth.lastSeasonDate, '2027-01-06');
+    assert.equal(state.sentEvents.includes('season-nativity'), false);
+    assert.equal(state.sentEvents.includes('season-jonah'), true);
+    assert.equal(state.sentTopics.length, 4);
+  });
+});
+
+const SEASON_TEST_SA = {
+  client_email: 'test@sa.test',
+  private_key: '-----BEGIN PRIVATE KEY-----\nMIIEvgIBADANBgkqhkiG9w0BAQEFAASCBKgwggSkAgEAAoIBAQC3\n-----END PRIVATE KEY-----',
+};
+
+function makeSeasonDoc(id, nameAr, nameEn) {
+  return {
+    name: `projects/p/databases/(default)/documents/seasons/${id}`,
+    fields: {
+      key: { stringValue: id },
+      nameAr: { stringValue: nameAr },
+      nameEn: { stringValue: nameEn },
+      active: { booleanValue: true },
+      startsAt: { timestampValue: '2027-01-06T00:00:00.000Z' },
+    },
+  };
+}
+
+function makeSixteenSendSchedule(now) {
+  const atIso = new Date(now.getTime() - 60000).toISOString();
+  return Array.from({ length: 4 }, (_, i) =>
+    `s${i}\x1f${atIso}\x1fall\x1fTitle\x1fTitleEn\x1fBody\x1fBodyEn\x1f/news\x1fevt-${i}`,
+  );
+}
+
+function buildStatusFields(statusMap) {
+  const fields = {};
+  for (const [k, v] of Object.entries(statusMap)) {
+    const topicFields = {};
+    for (const [tk, tv] of Object.entries(v.topics)) topicFields[tk] = { stringValue: tv };
+    fields[k] = { mapValue: { fields: { state: { stringValue: v.state }, topics: { mapValue: { fields: topicFields } } } } };
+  }
+  return fields;
+}
+
+function buildSeasonBatchResponse(state) {
+  const notifFields = {
+    sentLog: { arrayValue: { values: state.savedSentLog.map((s) => ({ stringValue: s })) } },
+    health: { mapValue: { fields: {} } },
+  };
+  if (state.savedHealth.lastSeasonDate) {
+    notifFields.health.mapValue.fields.lastSeasonDate = { stringValue: state.savedHealth.lastSeasonDate };
+  }
+  if (state.schedule) {
+    notifFields.schedule = { arrayValue: { values: state.schedule.map((s) => ({ stringValue: s })) } };
+  }
+  if (state.statusMap) {
+    notifFields.status = { mapValue: { fields: buildStatusFields(state.statusMap) } };
+  }
+  const body = JSON.stringify([
+    {
+      found: {
+        name: 'projects/p/databases/(default)/documents/settings/features',
+        fields: {
+          push: { booleanValue: true },
+          pushTypes: { arrayValue: { values: [{ stringValue: 'seasons' }] } },
+        },
+      },
+    },
+    {
+      found: {
+        name: 'projects/p/databases/(default)/documents/settings/notifications',
+        fields: notifFields,
+        updateTime: '2027-01-06T08:00:00Z',
+      },
+    },
+    { missing: 'projects/p/databases/(default)/documents/meta/push_plan' },
+    { missing: 'projects/p/databases/(default)/documents/meta/push_topics' },
+  ]);
+  return { ok: true, text: async () => body, json: async () => JSON.parse(body) };
+}
+
+function applySeasonPatch(state, opts) {
+  const fields = JSON.parse(opts.body).fields;
+  if (fields.sentLog) state.savedSentLog = fields.sentLog.arrayValue.values.map((v) => v.stringValue);
+  if (fields.health) {
+    const healthFields = fields.health.mapValue.fields;
+    if (healthFields.lastSeasonDate) state.savedHealth.lastSeasonDate = healthFields.lastSeasonDate.stringValue;
+  }
+  return { ok: true, json: async () => ({ fields: {} }) };
+}
+
+function shouldFailSeasonFcm(state, msg, eventKey) {
+  if (state.failAll) return true;
+  if (msg.topic === state.failTopic) return true;
+  return Boolean(eventKey && eventKey === state.failSeasonKey);
+}
+
+function handleSeasonFcm(state, opts) {
+  const msg = JSON.parse(opts.body).message;
+  const eventKey = msg.data ? msg.data.eventKey : null;
+  state.sentTopics.push(msg.topic);
+  if (shouldFailSeasonFcm(state, msg, eventKey)) {
+    return { ok: false, status: 500, json: async () => ({ error: 'boom' }) };
+  }
+  if (state.sentEvents && eventKey) state.sentEvents.push(eventKey);
+  return { ok: true, json: async () => ({ name: 'msg/ok' }) };
+}
+
+function createSeasonTestFetch(state) {
+  return async (url, opts) => {
+    if (url.includes(':batchGet')) return buildSeasonBatchResponse(state);
+    if (url.includes('/documents/seasons')) {
+      return { ok: true, json: async () => ({ documents: state.seasonDocs || [makeSeasonDoc('nativity', 'الميلاد', 'Nativity')] }) };
+    }
+    if (url.includes('fcm.googleapis.com')) return handleSeasonFcm(state, opts);
+    if (opts && opts.method === 'PATCH') return applySeasonPatch(state, opts);
+    return { ok: true, json: async () => ({}) };
+  };
+}
+
+

@@ -625,4 +625,71 @@ describe('runDailySeasons announceUpcoming & announceFrom (#142)', () => {
     assert.equal(resStart.alerts[0].seasonId, 'draft-off');
     assert.equal(resStart.alerts[0].daysRemaining, 0);
   });
+
+  test('runDailySeasons increments subrequestBudget and short-circuits when cap reached', async () => {
+    const now = new Date('2027-01-03T06:00:00.000Z');
+    let fetchCalls = 0;
+    const countingFetch = async () => {
+      fetchCalls++;
+      return new Response(JSON.stringify({ documents: [] }), { status: 200 });
+    };
+
+    const budgetOk = { count: 4, max: 35 };
+    const resOk = await runDailySeasons('p', 'tok', features, {}, [], countingFetch, now, budgetOk);
+    assert.equal(resOk.skippedReason, undefined);
+    assert.equal(fetchCalls, 1);
+    assert.equal(budgetOk.count, 5);
+
+    const budgetCapped = { count: 35, max: 35 };
+    const resCap = await runDailySeasons(
+      'p',
+      'tok',
+      features,
+      { lastSeasonDate: '2027-01-02' },
+      [],
+      countingFetch,
+      now,
+      budgetCapped,
+    );
+    assert.deepEqual(resCap, {
+      alerts: [],
+      lastSeasonDate: '2027-01-02',
+      skippedReason: 'subrequest_cap',
+    });
+    assert.equal(fetchCalls, 1);
+    assert.equal(budgetCapped.count, 35);
+  });
+
+  test('runDailySeasons retries partial season alerts with topicsSent and skips complete or legacy partial entries', async () => {
+    const now = new Date('2027-01-06T06:00:00.000Z');
+    const startsAt = new Date('2027-01-06T00:00:00.000Z');
+    const seasonFetch = makeFetch([
+      { id: 'nativity', data: { key: 'nativity', nameAr: 'الميلاد', nameEn: 'Nativity', active: true, startsAt } },
+    ]);
+
+    const partialWithTopicsLog = [
+      `season:nativity:2027-01-06:0\x1f2027-01-06T06:00:00Z\x1fpartial\x1fالميلاد\x1fcron\x1fapp_seasons_ar,app_seasons_en,web_seasons_ar`,
+    ];
+    const resPartial = await runDailySeasons('p', 'tok', features, {}, partialWithTopicsLog, seasonFetch, now);
+    assert.equal(resPartial.alerts.length, 1);
+
+    const legacyPartialLog = [`season:nativity:2027-01-06:0\x1f2027-01-06T06:00:00Z\x1fpartial\x1fالميلاد\x1fcron`];
+    const resLegacy = await runDailySeasons('p', 'tok', features, {}, legacyPartialLog, seasonFetch, now);
+    assert.equal(resLegacy.alerts.length, 0);
+
+    const completeLog = [
+      `season:nativity:2027-01-06:0\x1f2027-01-06T06:00:00Z\x1fcomplete\x1fالميلاد\x1fcron\x1fapp_seasons_ar,app_seasons_en,web_seasons_ar,web_seasons_en\x1f1`,
+    ];
+    const resComplete = await runDailySeasons('p', 'tok', features, {}, completeLog, seasonFetch, now);
+    assert.equal(resComplete.alerts.length, 0);
+
+    // Cairo date rollover: yesterday's partial (daysRemaining = 3) is not retried today (daysRemaining = 0)
+    const yesterdayPartial = [
+      `season:nativity:2027-01-06:3\x1f2027-01-03T06:00:00Z\x1fpartial\x1fالميلاد\x1fcron\x1fapp_seasons_ar\x1f1`,
+    ];
+    const resRollover = await runDailySeasons('p', 'tok', features, {}, yesterdayPartial, seasonFetch, now);
+    assert.equal(resRollover.alerts.length, 1);
+    assert.equal(resRollover.alerts[0].logKey, 'season:nativity:2027-01-06:0');
+    assert.deepEqual(resRollover.alerts[0].topicsSent, []);
+  });
 });
