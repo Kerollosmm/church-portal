@@ -693,3 +693,207 @@ describe('runDailySeasons announceUpcoming & announceFrom (#142)', () => {
     assert.deepEqual(resRollover.alerts[0].topicsSent, []);
   });
 });
+
+describe('PR 8.2c: fakeFetch request-count parity', () => {
+  const now = new Date('2026-11-28T16:00:00.000Z');
+  const expired31d = '2026-10-28T15:59:59.000Z';
+  const sa = { project_id: 'test-proj', client_email: 'x@test.iam.gserviceaccount.com', private_key: 'k' };
+
+  function makeCounterFetch(handler) {
+    const counts = { queries: 0, gets: 0, batchGets: 0, patches: 0, deletes: 0, total: 0 };
+    const fetchImpl = async (url, init = {}) => {
+      counts.total++;
+      const method = (init.method || 'GET').toUpperCase();
+      if (url.endsWith(':runQuery')) counts.queries++;
+      else if (url.endsWith(':batchGet')) counts.batchGets++;
+      else if (method === 'GET') counts.gets++;
+      else if (method === 'PATCH') counts.patches++;
+      else if (method === 'DELETE') counts.deletes++;
+      return handler(url, init);
+    };
+    return { counts, fetchImpl };
+  }
+
+  test('runDailySeasons issues 0 requests when gated and 1 GET when active', async () => {
+    const activeNow = new Date('2027-01-03T06:00:00.000Z'); // 08:00 Cairo
+    const features = {
+      push: true,
+      pushTypes: ['seasons'],
+      notifyTypes: [['seasons', '07:00', '3'].join('\x1f')],
+    };
+
+    const gatedCases = [
+      [{ push: false, pushTypes: ['seasons'] }, {}, activeNow, 'push_disabled'],
+      [{ push: true, pushTypes: [] }, {}, activeNow, 'seasons_type_disabled'],
+      [features, {}, new Date('2027-01-03T04:30:00.000Z'), 'before_scheduled_time'],
+      [features, {}, new Date('2027-01-03T20:30:00.000Z'), 'quiet_hours'],
+      [features, { lastSeasonDate: '2027-01-03' }, activeNow, 'already_run_today'],
+    ];
+
+    for (const [f, h, t, expectedReason] of gatedCases) {
+      const { counts, fetchImpl } = makeCounterFetch(async () => new Response('{}', { status: 200 }));
+      const budget = { count: 0, max: 35 };
+      const res = await runDailySeasons('p', 'tok', f, h, [], fetchImpl, t, budget);
+      assert.equal(res.skippedReason, expectedReason);
+      assert.deepEqual(counts, { queries: 0, gets: 0, batchGets: 0, patches: 0, deletes: 0, total: 0 });
+      assert.equal(budget.count, 0);
+    }
+
+    const { counts: activeCounts, fetchImpl: activeFetch } = makeCounterFetch(
+      async () => new Response(JSON.stringify({ documents: [] }), { status: 200 }),
+    );
+    const activeBudget = { count: 2, max: 35 };
+    const activeRes = await runDailySeasons('p', 'tok', features, {}, [], activeFetch, activeNow, activeBudget);
+    assert.equal(activeRes.skippedReason, undefined);
+    assert.deepEqual(activeCounts, { queries: 0, gets: 1, batchGets: 0, patches: 0, deletes: 0, total: 1 });
+    assert.equal(activeBudget.count, 3);
+  });
+
+  function makeRunQueryResponse(col, docsByCol) {
+    const items = docsByCol[col] || [{ readTime: now.toISOString() }];
+    return new Response(JSON.stringify(items), { status: 200 });
+  }
+
+  function docEntry(path, fields, updateTime) {
+    return {
+      document: {
+        name: `projects/test-proj/databases/(default)/documents/${path}`,
+        ...(updateTime ? { updateTime } : {}),
+        fields: toFirestoreFields(fields),
+      },
+    };
+  }
+
+  test('purgeExpiredTrash dryRun issues 13 queries and 0 writes', async () => {
+    const { counts, fetchImpl } = makeCounterFetch(async (_url, init) => {
+      const col = JSON.parse(init.body).structuredQuery.from[0].collectionId;
+      return makeRunQueryResponse(col, {
+        alerts: [docEntry('alerts/a1', { deletedAt: new Date(expired31d) })],
+      });
+    });
+
+    const res = await purgeExpiredTrash(
+      { FIREBASE_SERVICE_ACCOUNT: sa },
+      { fetchImpl, now, mintToken: async () => 'tok', dryRun: true },
+    );
+    assert.equal(res.subrequests, 13);
+    assert.deepEqual(counts, { queries: 13, gets: 0, batchGets: 0, patches: 0, deletes: 0, total: 13 });
+  });
+
+  test('purgeExpiredTrash conflict on parent delete issues 13 queries, 1 revisions GET, 1 DELETE', async () => {
+    const { counts, fetchImpl } = makeCounterFetch(async (url, init) => {
+      if (url.endsWith(':runQuery')) {
+        const col = JSON.parse(init.body).structuredQuery.from[0].collectionId;
+        return makeRunQueryResponse(col, {
+          saints: [
+            docEntry(
+              'saints/s-restored',
+              { deletedAt: new Date(expired31d), image: { source: 'inline', mediaId: 'm1' } },
+              '2026-10-28T16:00:00.000000Z',
+            ),
+          ],
+        });
+      }
+      if (init?.method === 'GET' && url.includes('/documents/admin_revisions')) {
+        return new Response(JSON.stringify({ documents: [] }), { status: 200 });
+      }
+      if (init?.method === 'DELETE') {
+        return new Response('{"error":{"code":400,"status":"FAILED_PRECONDITION"}}', { status: 400 });
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+
+    const res = await purgeExpiredTrash(
+      { FIREBASE_SERVICE_ACCOUNT: sa },
+      { fetchImpl, now, mintToken: async () => 'tok' },
+    );
+    assert.equal(res.skippedConflicts, 1);
+    assert.equal(res.subrequests, 15);
+    assert.deepEqual(counts, { queries: 13, gets: 1, batchGets: 0, patches: 0, deletes: 1, total: 15 });
+  });
+
+  test('purgeExpiredTrash subrequest cap issues 13 queries and 3 deletes', async () => {
+    const expiredContacts = Array.from({ length: 10 }, (_, i) =>
+      docEntry(`contact_messages/m${i}`, { deletedAt: new Date(expired31d) }),
+    );
+    const { counts, fetchImpl } = makeCounterFetch(async (url, init) => {
+      if (url.endsWith(':runQuery')) {
+        const col = JSON.parse(init.body).structuredQuery.from[0].collectionId;
+        return makeRunQueryResponse(col, { contact_messages: expiredContacts });
+      }
+      if (init?.method === 'DELETE') return new Response('{}', { status: 200 });
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+
+    const res = await purgeExpiredTrash(
+      { FIREBASE_SERVICE_ACCOUNT: sa },
+      { fetchImpl, now, mintToken: async () => 'tok', maxSubrequests: 16 },
+    );
+    assert.equal(res.capped, true);
+    assert.equal(res.subrequests, 16);
+    assert.deepEqual(counts, { queries: 13, gets: 0, batchGets: 0, patches: 0, deletes: 3, total: 16 });
+  });
+
+  function makeMediaBatchGetResponse(body) {
+    const docs = body.documents.map((name) => ({
+      found: {
+        name,
+        updateTime: '2026-11-01T00:00:00Z',
+        fields: toFirestoreFields({
+          refs: name.endsWith('/media/med-1') ? ['saints/s-old'] : ['saints/s-old', 'meetings/m-live'],
+        }),
+      },
+    }));
+    return new Response(JSON.stringify(docs), { status: 200 });
+  }
+
+  function makePatchOkResponse(url, init) {
+    const rel = url.split('/documents/')[1].split('?')[0];
+    const body = JSON.parse(init.body);
+    return new Response(
+      JSON.stringify({ name: rel, fields: body.fields, updateTime: '2026-11-28T16:00:01Z' }),
+      { status: 200 },
+    );
+  }
+
+  function handleMediaRefNonQuery(url, init, method) {
+    if (method === 'GET' && url.includes('/documents/admin_revisions')) {
+      return new Response(JSON.stringify({ documents: [] }), { status: 200 });
+    }
+    if (url.endsWith(':batchGet')) return makeMediaBatchGetResponse(JSON.parse(init.body));
+    if (method === 'PATCH') return makePatchOkResponse(url, init);
+    if (method === 'DELETE') return new Response('{}', { status: 200 });
+    throw new Error(`Unexpected fetch: ${url}`);
+  }
+
+  function makeMediaRefCountHandler() {
+    const saintsEntry = docEntry('saints/s-old', {
+      deletedAt: new Date(expired31d),
+      image: { source: 'inline', mediaId: 'med-1' },
+      gallery: [{ source: 'inline', mediaId: 'med-2' }],
+    });
+    return async (url, init) => {
+      const method = (init?.method || 'GET').toUpperCase();
+      if (url.endsWith(':runQuery')) {
+        return makeRunQueryResponse(JSON.parse(init.body).structuredQuery.from[0].collectionId, {
+          saints: [saintsEntry],
+        });
+      }
+      return handleMediaRefNonQuery(url, init, method);
+    };
+  }
+
+  test('purgeExpiredTrash media ref-counting issues 13 queries, 1 GET, 1 batchGet, 1 PATCH, 2 DELETEs', async () => {
+    const { counts, fetchImpl } = makeCounterFetch(makeMediaRefCountHandler());
+
+    const res = await purgeExpiredTrash(
+      { FIREBASE_SERVICE_ACCOUNT: sa },
+      { fetchImpl, now, mintToken: async () => 'tok' },
+    );
+    assert.equal(res.purgedCount, 1);
+    assert.equal(res.mediaDeletedCount, 1);
+    assert.equal(res.mediaRefsUpdatedCount, 1);
+    assert.equal(res.subrequests, 18);
+    assert.deepEqual(counts, { queries: 13, gets: 1, batchGets: 1, patches: 1, deletes: 2, total: 18 });
+  });
+});
