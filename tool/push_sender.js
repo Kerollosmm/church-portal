@@ -244,20 +244,22 @@ async function sendSingleSeasonAlert(ctx, alert) {
   const { resultsSummary } = ctx;
   const sentSet = new Set(Array.isArray(alert.topicsSent) ? alert.topicsSent : []);
   const pendingTopics = getMissingSeasonTopics(alert.topicsSent);
-  const attempts = (alert.seasonAttempts || 0) + 1;
   let sentTopicsCount = 0;
-  let anyFailed = false;
+  let hadRealFailure = false;
+  let hadCap = false;
 
   for (const st of pendingTopics) {
     if (resultsSummary.fcmSends >= MAX_FCM_SENDS_PER_RUN) {
-      anyFailed = true;
+      hadCap = true;
       break;
     }
     const status = await sendSeasonTopic(ctx, alert, st);
     if (status === 'ok') {
       sentSet.add(st);
+    } else if (status === 'retry:subrequest_cap') {
+      hadCap = true;
     } else {
-      anyFailed = true;
+      hadRealFailure = true;
     }
     if (status !== 'retry:subrequest_cap') {
       sentTopicsCount++;
@@ -266,8 +268,14 @@ async function sendSingleSeasonAlert(ctx, alert) {
   }
 
   const topicsSent = SEASON_TOPICS.filter((st) => sentSet.has(st));
-  const { complete, terminal, result } = summarizeSeasonDelivery(topicsSent, anyFailed, attempts);
-  return { complete, terminal, result, sentTopicsCount, topicsSent, attempts };
+  const summary = summarizeSeasonDelivery({
+    topicsSent,
+    hadRealFailure,
+    hadCap,
+    prevAttempts: alert.seasonAttempts || 0,
+    hadRealResult: sentTopicsCount > 0,
+  });
+  return { ...summary, sentTopicsCount, topicsSent };
 }
 
 async function sendSeasonAlerts(ctx) {

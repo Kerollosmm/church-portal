@@ -113,31 +113,48 @@ export function getMissingSeasonTopics(topicsSent = []) {
   return SEASON_TOPICS.filter((st) => !sentSet.has(st));
 }
 
+function isCompleteDelivery(topicsSent, hadRealFailure, hadCap) {
+  if (hadRealFailure || hadCap) return false;
+  return topicsSent.length === SEASON_TOPICS.length;
+}
+
+function isFailedDelivery(hadRealFailure, hadCap, attempts, maxTicks) {
+  if (!hadRealFailure || hadCap) return false;
+  return attempts >= maxTicks;
+}
+
 /**
- * Computes the delivery result status and whether the alert is terminal for the day.
+ * Computes the delivery result status, attempt count, and whether the alert is terminal for the day.
  *
- * @param {string[]} topicsSent
- * @param {boolean} anyFailed
- * @param {number} [attempts=1]
- * @param {number} [maxTicks=MAX_SEASON_RETRY_TICKS]
- * @returns {{ complete: boolean, terminal: boolean, result: 'complete'|'partial'|'error'|'failed' }}
+ * @param {object} params
+ * @param {string[]} params.topicsSent
+ * @param {boolean} params.hadRealFailure
+ * @param {boolean} [params.hadCap=false]
+ * @param {number} [params.prevAttempts=0]
+ * @param {boolean} [params.hadRealResult=true]
+ * @param {number} [params.maxTicks=MAX_SEASON_RETRY_TICKS]
+ * @returns {{ complete: boolean, terminal: boolean, result: 'complete'|'partial'|'error'|'failed', attempts: number }}
  */
-export function summarizeSeasonDelivery(
+export function summarizeSeasonDelivery({
   topicsSent,
-  anyFailed,
-  attempts = 1,
+  hadRealFailure,
+  hadCap = false,
+  prevAttempts = 0,
+  hadRealResult = true,
   maxTicks = MAX_SEASON_RETRY_TICKS,
-) {
-  if (topicsSent.length === SEASON_TOPICS.length && !anyFailed) {
-    return { complete: true, terminal: true, result: 'complete' };
+}) {
+  const attempts = hadRealResult ? prevAttempts + 1 : prevAttempts;
+  if (isCompleteDelivery(topicsSent, hadRealFailure, hadCap)) {
+    return { complete: true, terminal: true, result: 'complete', attempts };
   }
-  if (attempts >= maxTicks) {
-    return { complete: false, terminal: true, result: 'failed' };
+  if (isFailedDelivery(hadRealFailure, hadCap, attempts, maxTicks)) {
+    return { complete: false, terminal: true, result: 'failed', attempts };
   }
   return {
     complete: false,
     terminal: false,
     result: topicsSent.length > 0 ? 'partial' : 'error',
+    attempts,
   };
 }
 

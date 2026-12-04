@@ -69,27 +69,39 @@ test('getMissingSeasonTopics returns only unsent topics', () => {
   assert.deepEqual(getMissingSeasonTopics(SEASON_TOPICS), []);
 });
 
-test('summarizeSeasonDelivery returns complete, partial, error, or terminal failed at cap', () => {
-  assert.deepEqual(summarizeSeasonDelivery(SEASON_TOPICS, false, 1), {
-    complete: true,
-    terminal: true,
-    result: 'complete',
-  });
-  assert.deepEqual(summarizeSeasonDelivery(['app_seasons_ar'], true, 1), {
-    complete: false,
-    terminal: false,
-    result: 'partial',
-  });
-  assert.deepEqual(summarizeSeasonDelivery([], true, 2), {
-    complete: false,
-    terminal: false,
-    result: 'error',
-  });
-  assert.deepEqual(summarizeSeasonDelivery(['app_seasons_ar'], true, MAX_SEASON_RETRY_TICKS), {
-    complete: false,
-    terminal: true,
-    result: 'failed',
-  });
+test('summarizeSeasonDelivery returns complete, partial, error, cap-only non-terminal, or terminal failed', () => {
+  assert.deepEqual(
+    summarizeSeasonDelivery({ topicsSent: SEASON_TOPICS, hadRealFailure: false, prevAttempts: 0 }),
+    { complete: true, terminal: true, result: 'complete', attempts: 1 },
+  );
+  assert.deepEqual(
+    summarizeSeasonDelivery({ topicsSent: ['app_seasons_ar'], hadRealFailure: true, prevAttempts: 0 }),
+    { complete: false, terminal: false, result: 'partial', attempts: 1 },
+  );
+  assert.deepEqual(
+    summarizeSeasonDelivery({ topicsSent: [], hadRealFailure: true, prevAttempts: 1 }),
+    { complete: false, terminal: false, result: 'error', attempts: 2 },
+  );
+  assert.deepEqual(
+    summarizeSeasonDelivery({
+      topicsSent: ['app_seasons_ar'],
+      hadRealFailure: false,
+      hadCap: true,
+      prevAttempts: 2,
+      hadRealResult: false,
+    }),
+    { complete: false, terminal: false, result: 'partial', attempts: 2 },
+  );
+  assert.deepEqual(
+    summarizeSeasonDelivery({
+      topicsSent: ['app_seasons_ar'],
+      hadRealFailure: true,
+      hadCap: false,
+      prevAttempts: MAX_SEASON_RETRY_TICKS - 1,
+      hadRealResult: true,
+    }),
+    { complete: false, terminal: true, result: 'failed', attempts: MAX_SEASON_RETRY_TICKS },
+  );
 });
 
 test('upsertSeasonLogEntry replaces existing log entry for same logKey without duplicates', () => {
