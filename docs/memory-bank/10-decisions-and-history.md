@@ -2703,3 +2703,14 @@ supersede them.
   4. Added `fakeFetch` HTTP request-sequence and subrequest-count parity tests in `tool/push_sender.test.mjs` covering `topicOverride`, scheduled rows, daily seasons, and due web reminders.
 - **Consequences:** `tool/push_sender.js` CodeScene score improves from `3.84` → `9.38` (`0` Complex/Large/Bumpy/Deep-Nesting/Excess-Args smells), `pre_commit_code_health_safeguard` passes, and all `190` Node tests pass with zero behavior changes. Owner must deploy the Worker (`npx wrangler deploy`) after merge.
 
+## ADR-119 — Phase 8 PR 8.2e: Decompose `lib/domain/today.dart` (`refactor/p8-2e-today-domain`)
+
+- **Context:** `lib/domain/today.dart` scored `5.81` in CodeScene (`_combiningClass` at `CC=23`, `resolveTopEvent` at `CC=18` / 72 LoC / 8 args / 3 bumps, `DayEvent.reminderDay` at `CC=13`, `TodaySettings.==` at `CC=13`, `programmeServiceAt` at `CC=10`, `DayEvent.fromStored` at `CC=10`, `nfcNormalizeArabic` with 2 bumps, `SynaxariumData.fromMap` at nesting depth 4, plus per-call `RegExp` allocation in `DayEvent.fromStored`, 4-string concatenation in `programmeServiceAt`, and `O(occurrences * seasons)` linear scans).
+- **Decision (behavior-identical refactor):**
+  1. Replaced `_combiningClass` with `const Map<int, int> _arabicCombiningClasses` and extracted `_flushCombiningMarks` with stable in-place insertion sort in `nfcNormalizeArabic`.
+  2. Hoisted `_validStoredIdRe` in `DayEvent` and extracted `_decodePipeStoredEvent` from `DayEvent.fromStored`; flattened `SynaxariumData.fromMap` with early guards; split `TodaySettings.==` into `_coreFieldsEqual` and `_liveFieldsEqual`; simplified `DayEvent.covers` and extracted `_isStartDay`, `_isPastMidnightOvernight`, and `_isTodaySessionOpen` from `DayEvent.reminderDay`.
+  3. Decomposed `resolveTopEvent` into `_compareDayEvents`, `_firstMatchingEvent`, `_pickChurchTopEvent`, `_toServiceTopEvent`, `_pickSynaxariumTopEvent`, and `_pickCopticFeastTopEvent` (preserving the 8-argument public signature).
+  4. Replaced `hasProgramme` string concatenation in `programmeServiceAt` with `_hasProgrammeDetails`, indexed `seasons` by `key` once (`seasonsByKey`), and extracted `_isActiveProgrammeOccurrence`.
+  5. Added parity tests and a report-only 10,000-iteration `Stopwatch` microbenchmark in `test/today_id_test.dart`.
+- **Consequences:** `lib/domain/today.dart` CodeScene score improves from `5.81` → `9.38` (`0` Complex/Large/Bumpy/Deep-Nesting/Complex-Conditional smells), `pre_commit_code_health_safeguard` passes, `flutter analyze` is clean, `109/109` targeted `today`/`domain` tests pass, and `main.dart.js` gzip `-9` is `1,351,178 B` (`+47,822 B` headroom, `0` deferred leaks).
+
