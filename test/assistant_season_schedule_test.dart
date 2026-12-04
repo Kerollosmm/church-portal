@@ -85,8 +85,8 @@ void main() {
       _expectContainsAll(prompt, [
         'Current church season: none (لا يوجد موسم جاري حاليًا).',
         'Next upcoming season: Holy Week (أسبوع الآلام), starts 2027-04-25 (in 142 days).',
-        'answer ONLY from the Current/Next church season lines, "Holy seasons", '
-            'and "Services today and the next 7 days" below',
+        'answer ONLY from the Current/Next church season lines, "Holy seasons", "Services today and the next 7 days", '
+            '"Weekly liturgy schedule (regular)", and "Special one-off services" below',
       ]);
       _expectOmitsAll(prompt, ['Hidden Fast', 'Delayed Fast']);
     });

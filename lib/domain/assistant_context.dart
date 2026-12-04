@@ -199,7 +199,9 @@ void _appendGroundingRules(StringBuffer b, AssistantPromptData d, tz.TZDateTime 
   if (f.enabled(Sections.schedule)) {
     b.writeln(
       'For questions about current or upcoming church seasons or service times, answer ONLY from the '
-      'Current/Next church season lines, "Holy seasons", and "Services today and the next 7 days" below. '
+      'Current/Next church season lines, "Holy seasons", "Services today and the next 7 days", '
+      '"Weekly liturgy schedule (regular)", and "Special one-off services" below '
+      '(always use "Services today and the next 7 days" for dates inside that 7-day window). '
       'If Current church season is none, state clearly that no season is currently running '
       '(لا يوجد موسم جاري حاليًا) and name the Next upcoming season if one is listed; never invent seasons or dates.',
     );
