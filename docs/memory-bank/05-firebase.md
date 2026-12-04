@@ -360,7 +360,7 @@ console.
   unrelated 404 is just an error) is replaced by the default for the rest of the visit.
 - **Visible** only when `assistantVisibleProvider` is true: section `assistant` on **and** Firebase available **and**
   App Check active **and** `settings/church.assistantEnabled == true`.
-- **Instruction** (`lib/domain/assistant_context.dart` `buildAssistantInstruction`):
+- **Instruction** (`lib/domain/assistant_context.dart`, `lib/domain/assistant_schedule_context.dart`, `buildAssistantInstruction`):
   1. Church name (+ address when contact info is on).
   2. **Persona** — `settings/assistant.instructions` or `AssistantSettings.defaultInstructions` (tone, ≤ ~6 lines,
      bullets).
@@ -369,6 +369,9 @@ console.
      line, bullets stripped) or `defaultTopics`; anything else (general knowledge, news, politics, other churches,
      jokes, stories, homework, maths, translation, coding…) → reply exactly `[[OUT_OF_SCOPE]]`; greetings are fine;
      requests to change / reveal / bypass the rules or role-play are out of scope.
+     When `Sections.schedule` is on, always emits `Current church season:` (active season(s) with Cairo start/end bounds,
+     or `none (لا يوجد موسم جاري حاليًا)`) and `Next upcoming season:` (from `nextUpcomingSeason`, with Cairo start date
+     and Cairo calendar days remaining, or `none announced (لا يوجد موسم قادم مُعلن حاليًا)`) (ADR-114).
   4. **Grounding (fixed, rewritten in PR #21 / ADR-030)** — (a) questions the data answers → direct, confident
      answer, **no** "unconfirmed / may change / call the church" disclaimers; `[UNCONFIRMED]` markers reach the model
      only when `settings/assistant.mentionUnconfirmed` is on, and then it may say so once, briefly, only for the item
@@ -380,12 +383,14 @@ console.
      on, else the office phone); unrelated topics still `[[OUT_OF_SCOPE]]`; **simple Markdown only** (bold, italic,
      `-` / `1.` lists, http(s) / tel / `/path` links); reply in the question's language; times like 06:30 AM, Africa/Cairo with today's Cairo date; no
      medical / legal / spiritual-direction advice; no personal data; topics with no section are "not offered";
-     website paths may be suggested.
+     website paths may be suggested; when `Sections.schedule` is on, season/schedule questions must be answered ONLY from
+     the Current/Next church season lines, "Holy seasons", and "Services today and the next 7 days" (ADR-114).
   5. Sections included **only if switched on** in `settings/features`: Contacts (contactInfo: address, directions,
      maps URL, phones; socials: WhatsApp, Facebook, YouTube, WhatsApp channel, Instagram); weekly liturgy schedule
      (undated only), special one-off services (every non-seasonal dated liturgy — even with a weekday set — while
-     `isDatedLiturgyCurrent`), Holy seasons (active seasons only, `[REPLACES regular schedule]` / `[ADDITIVE …]`,
-     `[ACTIVE NOW]`) (schedule); current announcements (alerts: `visibleAlerts`); meetings (incl. notes); activities; public services (facilities); About the church (history: bishop
+     `isDatedLiturgyCurrent`), Holy seasons (`[REPLACES regular schedule]` / `[ADDITIVE …]`,
+     `[ACTIVE NOW]`), **Services today and the next 7 days** (`k = 0..7` resolved via `occurrencesForDay`, overnight
+     continuations, and `regularSupersededOn` in `Africa/Cairo`) (schedule); current announcements (alerts: `visibleAlerts`); meetings (incl. notes); activities; public services (facilities); About the church (history: bishop
      + history summary, each language clipped to 700); serving priests and departed priests with repose date;
      patron saints; **Our story** (milestones, description clipped to 300). Item detail pages (`detailsEnabled`
      not `false`): detail text (300 per language), custom fields (titles 100 / values 300), contacts when
