@@ -352,16 +352,7 @@ void _appendSeasonalSchedules(
   b
     ..writeln()
     ..writeln('## Holy seasons')
-    ..writeln(
-      'A season marked [REPLACES regular schedule] replaces every regular service between its start and end, '
-      'even on a day with no season service listed (no regular mass is held then). '
-      'A season marked [REPLACES regular schedule on its service days] has no start or no end: it replaces the '
-      'regular services only on the days it has services; on other days they take place. '
-      'A season marked [ADDITIVE] adds its services: the regular services continue, except a regular mass held '
-      'at the same time as a season mass, every regular mass of a day with a season service marked '
-      "[REPLACES the day's regular masses], and regular vespers/praise overlapping a season service. "
-      'For today and the next 7 days, "Services today and the next 7 days" below is exactly what the website shows.',
-    );
+    ..writeln(_seasonRulesLine(ordered));
   final today = CairoTime.startOfDay(cairoNow);
   final offToday = regularSupersededOn(liturgies: d.liturgies, seasons: announced, day: today, now: d.now).toSet();
   for (final e in ordered) {
@@ -389,8 +380,10 @@ void _appendSingleSeason(
       isSeasonActiveOnDay(s, today) &&
       regularSupersededOn(liturgies: d.liturgies, seasons: [s], day: today, now: d.now).any(offToday.contains);
   final label = _seasonScheduleLabel(s, hidesToday);
+  final startBound = s.startsAt != null ? _compactSeasonBound(s.startsAt!, isStart: true) : '';
+  final endBound = s.endsAt != null ? _compactSeasonBound(s.endsAt!, isStart: false) : '';
   b.writeln(
-    '### ${_bi(s.nameAr, s.nameEn)} ${s.startsAt?.toIso8601String() ?? ''} -> ${s.endsAt?.toIso8601String() ?? ''}'
+    '### ${_bi(s.nameAr, s.nameEn)} $startBound -> $endBound'
     ' $label'
     '${isSeasonActiveAt(s, d.now) ? ' [ACTIVE NOW]' : ''}',
   );
@@ -412,10 +405,35 @@ void _appendSingleSeason(
   }
   // ADR-051: the feast night(s) of an additive season.
   if (!s.replacesRegular && s.replaceDates.isNotEmpty) {
+    final winStart = s.startsAt != null ? _compactSeasonBound(s.startsAt!, isStart: true) : 'start';
+    final winEnd = s.endsAt != null ? _compactSeasonBound(s.endsAt!, isStart: false) : 'end';
     b.writeln('- On ${s.replaceDates.join(', ')} this season REPLACES the regular services that start inside '
-        'its window (${s.startsAt?.toIso8601String() ?? 'start'} -> ${s.endsAt?.toIso8601String() ?? 'end'}; '
+        'its window ($winStart -> $winEnd; '
         'feast night); regular services outside the window that day still take place.');
   }
+}
+
+String _seasonRulesLine(List<MapEntry<Season, List<Liturgy>>> ordered) {
+  final hasBoundedReplace = ordered.any(
+    (e) => e.key.replacesRegular && e.key.startsAt != null && e.key.endsAt != null,
+  );
+  final hasUnboundedReplace = ordered.any(
+    (e) => e.key.replacesRegular && (e.key.startsAt == null || e.key.endsAt == null),
+  );
+  final hasAdditive = ordered.any((e) => !e.key.replacesRegular);
+  return <String>[
+    if (hasBoundedReplace)
+      'A season marked [REPLACES regular schedule] replaces every regular service between its start and end, '
+          'even on a day with no season service listed (no regular mass is held then).',
+    if (hasUnboundedReplace)
+      'A season marked [REPLACES regular schedule on its service days] has no start or no end: it replaces the '
+          'regular services only on the days it has services; on other days they take place.',
+    if (hasAdditive)
+      'A season marked [ADDITIVE] adds its services: the regular services continue, except a regular mass held '
+          'at the same time as a season mass, every regular mass of a day with a season service marked '
+          "[REPLACES the day's regular masses], and regular vespers/praise overlapping a season service.",
+    'For today and the next 7 days, "Services today and the next 7 days" below is exactly what the website shows.',
+  ].join(' ');
 }
 
 String _seasonScheduleLabel(Season s, bool hidesToday) {
@@ -976,9 +994,24 @@ String _priestLine(Priest p) =>
     '${p.hegumenDate.isNotEmpty ? '; hegumen since ${p.hegumenDate}' : ''}'
     '${_bi(p.bioAr, p.bioEn).isNotEmpty ? '. ${_bi(_clip(p.bioAr, 300), _clip(p.bioEn, 300))}' : ''}';
 
+String _two(int n) => n.toString().padLeft(2, '0');
+
 /// Cairo calendar date as YYYY-MM-DD (UTC instants are converted first).
 String _ymd(DateTime d) {
   final c = CairoTime.calendarDate(d);
-  String two(int n) => n.toString().padLeft(2, '0');
-  return '${c.year}-${two(c.month)}-${two(c.day)}';
+  return '${c.year}-${_two(c.month)}-${_two(c.day)}';
+}
+
+/// Cairo wall-clock date and time as YYYY-MM-DD HH:mm.
+String _ymdHm(DateTime d) {
+  final c = CairoTime.fromInstant(d);
+  return '${c.year}-${_two(c.month)}-${_two(c.day)} ${_two(c.hour)}:${_two(c.minute)}';
+}
+
+/// Formats a season boundary as `YYYY-MM-DD` when a start is `00:00` or an end
+/// is `23:59` in Cairo time, and `YYYY-MM-DD HH:mm` otherwise.
+String _compactSeasonBound(DateTime d, {required bool isStart}) {
+  final c = CairoTime.fromInstant(d);
+  final isDayBound = isStart ? (c.hour == 0 && c.minute == 0) : (c.hour == 23 && c.minute == 59);
+  return isDayBound ? _ymd(c) : _ymdHm(c);
 }
