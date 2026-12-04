@@ -116,14 +116,27 @@ function consumeSubrequestBudget(subrequestBudget) {
   return true;
 }
 
-function extractCompletedSeasonKeys(sentLog) {
-  const sentKeys = new Set();
+function extractSeasonSentState(sentLog) {
+  const completedKeys = new Set();
+  const topicsSentByKey = new Map();
   for (const entry of sentLog) {
     if (typeof entry !== 'string') continue;
-    const [k, , result] = entry.split('\x1f');
-    if (k && result === 'ok') sentKeys.add(k);
+    const parts = entry.split('\x1f');
+    const [k, , result] = parts;
+    if (!k) continue;
+    if (result === 'complete' || result === 'ok') {
+      completedKeys.add(k);
+    } else if (result === 'partial') {
+      if (parts.length < 6) {
+        // Legacy 'partial' entries written before per-topic topicsSent tracking have no
+        // topicsSent field; treat them as done so we never double-send to already-notified topics.
+        completedKeys.add(k);
+      } else if (!completedKeys.has(k) && !topicsSentByKey.has(k)) {
+        topicsSentByKey.set(k, parts[5].split(',').filter(Boolean));
+      }
+    }
   }
-  return sentKeys;
+  return { completedKeys, topicsSentByKey };
 }
 
 /**
@@ -176,8 +189,8 @@ export async function runDailySeasons(
   // Read seasons collection (~5 documents, performed ONLY once per calendar day)
   const seasons = await listCollection(projectId, token, 'seasons', fetchImpl);
 
-  // Extract completed ('ok') sent keys from sentLog (format: key␟sentAtIso␟result␟title␟trigger)
-  const sentKeys = extractCompletedSeasonKeys(sentLog);
+  // Extract completed ('complete'/'ok') and partial-with-topicsSent keys from sentLog
+  const { completedKeys: sentKeys, topicsSentByKey } = extractSeasonSentState(sentLog);
 
   // Calculate target date for daysBefore
   const cairoDate = new Date(`${cairoNow.dateIso}T00:00:00Z`);
@@ -267,6 +280,7 @@ export async function runDailySeasons(
       bodyEn,
       link,
       eventKey,
+      topicsSent: topicsSentByKey.get(logKey) || [],
     });
   }
 

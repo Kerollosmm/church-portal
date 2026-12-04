@@ -660,19 +660,27 @@ describe('runDailySeasons announceUpcoming & announceFrom (#142)', () => {
     assert.equal(budgetCapped.count, 35);
   });
 
-  test('runDailySeasons retries partial season alerts and only deduplicates ok entries', async () => {
+  test('runDailySeasons retries partial season alerts with topicsSent and skips complete or legacy partial entries', async () => {
     const now = new Date('2027-01-06T06:00:00.000Z');
     const startsAt = new Date('2027-01-06T00:00:00.000Z');
     const seasonFetch = makeFetch([
       { id: 'nativity', data: { key: 'nativity', nameAr: 'الميلاد', nameEn: 'Nativity', active: true, startsAt } },
     ]);
 
-    const partialLog = [`season:nativity:2027-01-06:0\x1f2027-01-06T06:00:00Z\x1fpartial\x1fالميلاد\x1fcron`];
-    const resPartial = await runDailySeasons('p', 'tok', features, {}, partialLog, seasonFetch, now);
+    const partialWithTopicsLog = [
+      `season:nativity:2027-01-06:0\x1f2027-01-06T06:00:00Z\x1fpartial\x1fالميلاد\x1fcron\x1fapp_seasons_ar,app_seasons_en,web_seasons_ar`,
+    ];
+    const resPartial = await runDailySeasons('p', 'tok', features, {}, partialWithTopicsLog, seasonFetch, now);
     assert.equal(resPartial.alerts.length, 1);
 
-    const okLog = [`season:nativity:2027-01-06:0\x1f2027-01-06T06:00:00Z\x1fok\x1fالميلاد\x1fcron`];
-    const resOk = await runDailySeasons('p', 'tok', features, {}, okLog, seasonFetch, now);
-    assert.equal(resOk.alerts.length, 0);
+    const legacyPartialLog = [`season:nativity:2027-01-06:0\x1f2027-01-06T06:00:00Z\x1fpartial\x1fالميلاد\x1fcron`];
+    const resLegacy = await runDailySeasons('p', 'tok', features, {}, legacyPartialLog, seasonFetch, now);
+    assert.equal(resLegacy.alerts.length, 0);
+
+    const completeLog = [
+      `season:nativity:2027-01-06:0\x1f2027-01-06T06:00:00Z\x1fcomplete\x1fالميلاد\x1fcron\x1fapp_seasons_ar,app_seasons_en,web_seasons_ar,web_seasons_en`,
+    ];
+    const resComplete = await runDailySeasons('p', 'tok', features, {}, completeLog, seasonFetch, now);
+    assert.equal(resComplete.alerts.length, 0);
   });
 });

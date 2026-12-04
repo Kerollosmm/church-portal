@@ -233,57 +233,54 @@ async function sendSeasonTopic(ctx, alert, st) {
   return res.status;
 }
 
-async function sendSingleSeasonAlert(ctx, alert, alertTopicState) {
+async function sendSingleSeasonAlert(ctx, alert) {
   const { resultsSummary } = ctx;
+  const sentSet = new Set(Array.isArray(alert.topicsSent) ? alert.topicsSent : []);
   let sentTopicsCount = 0;
   let anyFailed = false;
 
   for (const st of SEASON_TOPICS) {
-    if (alertTopicState[st] === 'ok') continue;
+    if (sentSet.has(st)) continue;
     if (resultsSummary.fcmSends >= MAX_FCM_SENDS_PER_RUN) {
       anyFailed = true;
       break;
     }
     const status = await sendSeasonTopic(ctx, alert, st);
     if (status === 'ok') {
-      alertTopicState[st] = 'ok';
+      sentSet.add(st);
     } else {
       anyFailed = true;
     }
-    sentTopicsCount++;
-    resultsSummary.fcmSends++;
+    if (status !== 'retry:subrequest_cap') {
+      sentTopicsCount++;
+      resultsSummary.fcmSends++;
+    }
   }
 
-  const allTopicsOk = SEASON_TOPICS.every((st) => alertTopicState[st] === 'ok');
-  return { complete: allTopicsOk && !anyFailed, sentTopicsCount };
+  const topicsSent = SEASON_TOPICS.filter((st) => sentSet.has(st));
+  const complete = topicsSent.length === SEASON_TOPICS.length && !anyFailed;
+  return { complete, sentTopicsCount, topicsSent };
 }
 
 async function sendSeasonAlerts(ctx) {
-  const { alerts, health, sentLog, resultsSummary, nowIso, trigger } = ctx;
+  const { alerts, sentLog, resultsSummary, nowIso, trigger } = ctx;
   let allSeasonAlertsComplete = true;
-  const seasonTopicsState = { ...(health.seasonTopics || {}) };
 
   for (const alert of alerts) {
-    const alertTopicState = { ...(seasonTopicsState[alert.logKey] || {}) };
-    const { complete, sentTopicsCount } = await sendSingleSeasonAlert(ctx, alert, alertTopicState);
+    const { complete, sentTopicsCount, topicsSent } = await sendSingleSeasonAlert(ctx, alert);
+    const result = complete ? 'complete' : (topicsSent.length > 0 ? 'partial' : 'error');
     if (complete) {
-      delete seasonTopicsState[alert.logKey];
-      sentLog.unshift(`${alert.logKey}\x1f${nowIso}\x1fok\x1f${alert.titleAr}\x1f${trigger}`);
       resultsSummary.dailySeasonsSent++;
-      continue;
+    } else {
+      allSeasonAlertsComplete = false;
     }
-    allSeasonAlertsComplete = false;
-    seasonTopicsState[alert.logKey] = alertTopicState;
-    if (sentTopicsCount > 0) {
-      sentLog.unshift(`${alert.logKey}\x1f${nowIso}\x1fpartial\x1f${alert.titleAr}\x1f${trigger}`);
+    if (complete || sentTopicsCount > 0) {
+      sentLog.unshift(
+        `${alert.logKey}\x1f${nowIso}\x1f${result}\x1f${alert.titleAr}\x1f${trigger}\x1f${topicsSent.join(',')}`,
+      );
     }
   }
 
-  if (Object.keys(seasonTopicsState).length > 0) {
-    health.seasonTopics = seasonTopicsState;
-  } else {
-    delete health.seasonTopics;
-  }
   return allSeasonAlertsComplete;
 }
 
