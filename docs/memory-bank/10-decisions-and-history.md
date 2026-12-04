@@ -2636,6 +2636,16 @@ supersede them.
   3. Converted `lib/ui/admin/admin_validators.dart` into an `export`-only barrel over all 7 `lib/ui/admin/validators/*.dart` files (retaining `hide deepCopyValue`).
 - **Consequences:** All existing public imports via `admin_validators.dart` and `/admin` deferred chunk isolation remain unchanged (`check_web_bundle.mjs`: 0 leaks), CodeScene scores reach `10.0` across 6 of 7 modules and `9.68` on `admin_input_parsers.dart` (only `Primitive Obsession` remaining, suppressed per Wave 1 decision), `pre_commit_code_health_safeguard` passes, and Wave 1 exits with **0 Red files** in the repository.
 
+## ADR-113 — Phase 8 PR 8.2a: Refactor `ContactQueueNotifier` & `ContactQueueState` (`refactor/p8-2a-providers-contact-queue`)
+
+- **Context:** `lib/state/providers.dart` scored `7.47` in CodeScene due to `ContactQueueNotifier._restoreAndVerifyMarker` (`CC=21`, 4 complex conditionals), `ContactQueueNotifier.submit` (`CC=15`, 5 args, bumpy road), `ContactQueueNotifier.build` (complex conditional), `ContactQueueState.copyWith` (7 args), and 3 separate `SharedPreferences.getInstance()` lookups across save/clear/has marker helpers.
+- **Decision:**
+  1. Extracted `_PendingContactMarkerStore` (owned by `ContactQueueNotifier`, caching `Future<SharedPreferences>` once per notifier lifecycle) for `save`, `clear`, and `has`.
+  2. Replaced the 7-arg `ContactQueueState.copyWith` with explicit state transition helpers (`asSent()`, `asPending(ContactDraft)`, `asFailed(ContactDraft, Object)`, `withUnverifiedPrevious(bool)`).
+  3. Introduced `ContactSubmissionRequest` and decomposed `ContactQueueNotifier` into `_isStale`, `_shouldVerifyOnReconnect`, `_isOnlineSafe`, `_runMarkerVerification`, `_markUnverifiedIfIdle`, `_verifyServerFlush`, `_completeImmediateSend`, `_queueOfflineSubmission`, and `_observePendingCommit`, preserving `_generation` cancellation and ADR-034 `ErrorReporting.capture` / `scrubText`.
+  4. Added `ContactQueue call-count & listener parity` tests in `test/contact_offline_queue_test.dart` verifying `checkOnline()`, `verifyPendingContactWrites()`, and `ProviderContainer` listener notification counts across online, offline-queued, and reconnect-verify flows.
+- **Consequences:** `lib/state/providers.dart` CodeScene score rises from `7.47` to `9.68` (all Complex Method, Complex Conditional, Bumpy Road, and Excess Number of Function Arguments findings resolved; `pre_commit_code_health_safeguard` passes), `main.<hash>.dart.js` gzip `-9` is `1,351,075 B` (`+47,925 B` headroom under `1,399,000 B`, `0` deferred leaks), and runtime behavior is unchanged.
+
 
 
 

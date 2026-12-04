@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -778,52 +778,70 @@ class ContactQueueState {
     this.error,
   });
 
-  ContactQueueState copyWith({
-    ContactQueuePhase? phase,
-    ContactDraft? draft,
-    bool clearDraft = false,
-    bool? hasPendingWrites,
-    bool? hasUnverifiedPrevious,
-    Object? error,
-    bool clearError = false,
-  }) =>
-      ContactQueueState(
-        phase: phase ?? this.phase,
-        draft: clearDraft ? null : (draft ?? this.draft),
-        hasPendingWrites: hasPendingWrites ?? this.hasPendingWrites,
-        hasUnverifiedPrevious: hasUnverifiedPrevious ?? this.hasUnverifiedPrevious,
-        error: clearError ? null : (error ?? this.error),
+  ContactQueueState asSent() => const ContactQueueState(phase: ContactQueuePhase.sent);
+
+  ContactQueueState asPending(ContactDraft draft) => ContactQueueState(
+        phase: ContactQueuePhase.pending,
+        draft: draft,
+        hasPendingWrites: true,
+      );
+
+  ContactQueueState asFailed(ContactDraft draft, Object error) => ContactQueueState(
+        phase: ContactQueuePhase.failed,
+        draft: draft,
+        error: error,
+      );
+
+  ContactQueueState withUnverifiedPrevious(bool value) => ContactQueueState(
+        phase: phase,
+        draft: draft,
+        hasPendingWrites: hasPendingWrites,
+        hasUnverifiedPrevious: value,
+        error: error,
       );
 }
 
-/// Coordinates contact submission, persists a minimal restart marker
-/// (`msgId` + `timestamp` only) for offline-queued sends, and watches queued
-/// offline batch commits so server rejections surface a persistent notice.
-final contactQueueProvider =
-    NotifierProvider<ContactQueueNotifier, ContactQueueState>(ContactQueueNotifier.new);
+@immutable
+class ContactSubmissionRequest {
+  final Map<String, dynamic> payload;
+  final String lang;
+  final ContactDraft draft;
+  final VoidCallback? onSynced;
+  final VoidCallback? onRejected;
 
-class ContactQueueNotifier extends Notifier<ContactQueueState> {
-  int _generation = 0;
-  bool _verifyingMarker = false;
-  bool _markerWrittenInSession = false;
+  const ContactSubmissionRequest({
+    required this.payload,
+    required this.lang,
+    required this.draft,
+    this.onSynced,
+    this.onRejected,
+  });
+}
 
-  @override
-  ContactQueueState build() {
-    ref.listen<AsyncValue<bool>>(connectivityProvider, (prev, next) {
-      if (prev?.value == false &&
-          next.value == true &&
-          state.hasUnverifiedPrevious &&
-          state.phase == ContactQueuePhase.idle) {
-        unawaited(_restoreAndVerifyMarker());
-      }
-    });
-    unawaited(_restoreAndVerifyMarker());
-    return const ContactQueueState();
+@visibleForTesting
+class PendingContactMarkerStore {
+  final Future<SharedPreferences> Function() _loadPrefs;
+  Future<SharedPreferences>? _prefsFuture;
+
+  PendingContactMarkerStore([Future<SharedPreferences> Function()? loadPrefs])
+      : _loadPrefs = loadPrefs ?? SharedPreferences.getInstance;
+
+  Future<SharedPreferences> _prefs() async {
+    final existing = _prefsFuture;
+    if (existing != null) return existing;
+    final future = _loadPrefs();
+    _prefsFuture = future;
+    try {
+      return await future;
+    } catch (_) {
+      if (identical(_prefsFuture, future)) _prefsFuture = null;
+      rethrow;
+    }
   }
 
-  static Future<void> _savePendingMarker(String? msgId) async {
+  Future<void> save(String? msgId) async {
     try {
-      final sp = await SharedPreferences.getInstance();
+      final sp = await _prefs();
       await sp.setString(
         contactPendingMarkerKey,
         jsonEncode(<String, Object>{
@@ -834,18 +852,57 @@ class ContactQueueNotifier extends Notifier<ContactQueueState> {
     } catch (_) {}
   }
 
-  static Future<void> _clearPendingMarker() async {
+  Future<void> clear() async {
     try {
-      final sp = await SharedPreferences.getInstance();
+      final sp = await _prefs();
       await sp.remove(contactPendingMarkerKey);
     } catch (_) {}
   }
 
-  static Future<bool> _hasPendingMarker() async {
+  Future<bool> has() async {
     try {
-      final sp = await SharedPreferences.getInstance();
+      final sp = await _prefs();
       final raw = sp.getString(contactPendingMarkerKey);
       return raw != null && raw.isNotEmpty;
+    } catch (_) {
+      return false;
+    }
+  }
+}
+
+/// Coordinates contact submission, persists a minimal restart marker
+/// (`msgId` + `timestamp` only) for offline-queued sends, and watches queued
+/// offline batch commits so server rejections surface a persistent notice.
+final contactQueueProvider =
+    NotifierProvider<ContactQueueNotifier, ContactQueueState>(ContactQueueNotifier.new);
+
+class ContactQueueNotifier extends Notifier<ContactQueueState> {
+  final _markerStore = PendingContactMarkerStore();
+  int _generation = 0;
+  bool _verifyingMarker = false;
+  bool _markerWrittenInSession = false;
+
+  @override
+  ContactQueueState build() {
+    ref.listen<AsyncValue<bool>>(connectivityProvider, (prev, next) {
+      if (_shouldVerifyOnReconnect(prev, next)) {
+        unawaited(_restoreAndVerifyMarker());
+      }
+    });
+    unawaited(_restoreAndVerifyMarker());
+    return const ContactQueueState();
+  }
+
+  bool _isStale(int gen) => !ref.mounted || gen != _generation;
+
+  bool _shouldVerifyOnReconnect(AsyncValue<bool>? prev, AsyncValue<bool> next) {
+    if (prev?.value != false || next.value != true) return false;
+    return state.hasUnverifiedPrevious && state.phase == ContactQueuePhase.idle;
+  }
+
+  Future<bool> _isOnlineSafe() async {
+    try {
+      return await ref.read(connectivityEnvProvider).checkOnline();
     } catch (_) {
       return false;
     }
@@ -856,45 +913,42 @@ class ContactQueueNotifier extends Notifier<ContactQueueState> {
     _verifyingMarker = true;
     final gen = _generation;
     try {
-      final hasMarker = await _hasPendingMarker();
-      if (!ref.mounted || gen != _generation || !hasMarker) return;
-      if (state.phase == ContactQueuePhase.idle && !state.hasUnverifiedPrevious) {
-        state = state.copyWith(hasUnverifiedPrevious: true);
-      }
-
-      bool online;
-      try {
-        online = await ref.read(connectivityEnvProvider).checkOnline();
-      } catch (_) {
-        online = false;
-      }
-      if (!ref.mounted || gen != _generation || !online) return;
-
-      final verified = await ref.read(repositoryProvider).verifyPendingContactWrites();
-      if (!ref.mounted || gen != _generation || !verified) return;
-
-      bool stillOnline;
-      try {
-        stillOnline = await ref.read(connectivityEnvProvider).checkOnline();
-      } catch (_) {
-        stillOnline = false;
-      }
-      if (!ref.mounted || gen != _generation || !stillOnline) return;
-
-      await _clearPendingMarker();
-      if (!ref.mounted || gen != _generation) return;
-      if (state.phase == ContactQueuePhase.idle) {
-        state = state.copyWith(hasUnverifiedPrevious: false);
-      }
+      await _runMarkerVerification(gen);
     } finally {
       _verifyingMarker = false;
     }
   }
 
+  Future<void> _runMarkerVerification(int gen) async {
+    final hasMarker = await _markerStore.has();
+    if (_isStale(gen) || !hasMarker) return;
+    _markUnverifiedIfIdle();
+    if (!await _verifyServerFlush(gen)) return;
+    await _markerStore.clear();
+    if (_isStale(gen)) return;
+    if (state.phase == ContactQueuePhase.idle) {
+      state = state.withUnverifiedPrevious(false);
+    }
+  }
+
+  void _markUnverifiedIfIdle() {
+    if (state.phase == ContactQueuePhase.idle && !state.hasUnverifiedPrevious) {
+      state = state.withUnverifiedPrevious(true);
+    }
+  }
+
+  Future<bool> _verifyServerFlush(int gen) async {
+    if (!await _isOnlineSafe() || _isStale(gen)) return false;
+    final verified = await ref.read(repositoryProvider).verifyPendingContactWrites();
+    if (_isStale(gen) || !verified) return false;
+    if (!await _isOnlineSafe() || _isStale(gen)) return false;
+    return true;
+  }
+
   Future<void> dismissUnverifiedNotice() async {
-    await _clearPendingMarker();
+    await _markerStore.clear();
     if (!ref.mounted) return;
-    state = state.copyWith(hasUnverifiedPrevious: false);
+    state = state.withUnverifiedPrevious(false);
   }
 
   void clearNotice() {
@@ -902,72 +956,71 @@ class ContactQueueNotifier extends Notifier<ContactQueueState> {
     state = ContactQueueState(hasUnverifiedPrevious: state.hasUnverifiedPrevious);
   }
 
-  Future<ContactSubmitResult> submit({
-    required Map<String, dynamic> payload,
-    required String lang,
-    required ContactDraft draft,
-    VoidCallback? onSynced,
-    VoidCallback? onRejected,
-  }) async {
+  Future<ContactSubmitResult> submit(ContactSubmissionRequest request) async {
     final gen = ++_generation;
-    final result = await ref.read(repositoryProvider).submitContact(payload, lang: lang);
-    if (!ref.mounted || gen != _generation) return result;
-
+    final result = await ref.read(repositoryProvider).submitContact(
+          request.payload,
+          lang: request.lang,
+        );
+    if (_isStale(gen)) return result;
     if (result.isSent) {
-      if (_markerWrittenInSession || state.hasUnverifiedPrevious) {
-        await _clearPendingMarker();
-        _markerWrittenInSession = false;
-      } else {
-        unawaited(_clearPendingMarker());
-      }
-      onSynced?.call();
-      if (!ref.mounted || gen != _generation) return result;
-      state = const ContactQueueState(phase: ContactQueuePhase.sent);
+      await _completeImmediateSend(request, gen);
       return result;
     }
+    await _queueOfflineSubmission(request, result, gen);
+    return result;
+  }
 
+  Future<void> _completeImmediateSend(ContactSubmissionRequest request, int gen) async {
+    if (_markerWrittenInSession || state.hasUnverifiedPrevious) {
+      await _markerStore.clear();
+      _markerWrittenInSession = false;
+    } else {
+      unawaited(_markerStore.clear());
+    }
+    request.onSynced?.call();
+    if (_isStale(gen)) return;
+    state = state.asSent();
+  }
+
+  Future<void> _queueOfflineSubmission(
+    ContactSubmissionRequest request,
+    ContactSubmitResult result,
+    int gen,
+  ) async {
     _markerWrittenInSession = true;
-    await _savePendingMarker(result.msgId);
-    if (!ref.mounted || gen != _generation) return result;
-
-    state = ContactQueueState(
-      phase: ContactQueuePhase.pending,
-      draft: draft,
-      hasPendingWrites: true,
-      hasUnverifiedPrevious: false,
-    );
-
+    await _markerStore.save(result.msgId);
+    if (_isStale(gen)) return;
+    state = state.asPending(request.draft);
     final pending = result.pendingCommit;
     if (pending != null) {
-      unawaited(
-        pending.then<void>(
-          (_) async {
-            await _clearPendingMarker();
-            if (!ref.mounted || gen != _generation) return;
-            onSynced?.call();
-            state = const ContactQueueState(phase: ContactQueuePhase.sent);
-          },
-          onError: (Object e, StackTrace st) async {
-            await _clearPendingMarker();
-            ErrorReporting.capture(
-              ContactSubmitFailure(e.runtimeType.toString(), scrubText('$e')),
-              st,
-              section: 'contact',
-              source: '$e'.contains('permission-denied') ? 'permission-denied' : null,
-            );
-            onRejected?.call();
-            if (!ref.mounted || gen != _generation) return;
-            state = ContactQueueState(
-              phase: ContactQueuePhase.failed,
-              draft: draft,
-              hasPendingWrites: false,
-              error: e,
-            );
-          },
-        ),
-      );
+      unawaited(_observePendingCommit(pending, request, gen));
     }
+  }
 
-    return result;
+  Future<void> _observePendingCommit(
+    Future<void> pending,
+    ContactSubmissionRequest request,
+    int gen,
+  ) async {
+    try {
+      await pending;
+    } catch (e, st) {
+      await _markerStore.clear();
+      ErrorReporting.capture(
+        ContactSubmitFailure(e.runtimeType.toString(), scrubText('$e')),
+        st,
+        section: 'contact',
+        source: '$e'.contains('permission-denied') ? 'permission-denied' : null,
+      );
+      request.onRejected?.call();
+      if (_isStale(gen)) return;
+      state = state.asFailed(request.draft, e);
+      return;
+    }
+    await _markerStore.clear();
+    if (_isStale(gen)) return;
+    request.onSynced?.call();
+    state = state.asSent();
   }
 }

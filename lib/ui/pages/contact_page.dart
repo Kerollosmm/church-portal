@@ -388,11 +388,13 @@ class _ContactFormState extends ConsumerState<ContactForm> {
     setState(() => _sending = true);
 
     Future<ContactSubmitResult> sendOnce() => ref.read(contactQueueProvider.notifier).submit(
-          payload: v.payload!,
-          lang: lang,
-          draft: draft,
-          onSynced: () => _rateLimiter.recordSubmission(DateTime.now()),
-          onRejected: () => _rateLimiter.recordSubmission(DateTime.now()),
+          ContactSubmissionRequest(
+            payload: v.payload!,
+            lang: lang,
+            draft: draft,
+            onSynced: () => _rateLimiter.recordSubmission(DateTime.now()),
+            onRejected: () => _rateLimiter.recordSubmission(DateTime.now()),
+          ),
         );
 
     var retriedPermissionDenied = false;

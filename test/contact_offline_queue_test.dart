@@ -50,6 +50,7 @@ class _QueuedContactRepo extends SeedRepository {
 
 class _FakeConnectivityEnv extends ConnectivityEnv {
   bool online;
+  int checkOnlineCalls = 0;
   final _ctl = StreamController<bool>.broadcast();
 
   _FakeConnectivityEnv({this.online = false});
@@ -58,7 +59,10 @@ class _FakeConnectivityEnv extends ConnectivityEnv {
   bool get isOnline => online;
 
   @override
-  Future<bool> checkOnline() async => online;
+  Future<bool> checkOnline() async {
+    checkOnlineCalls++;
+    return online;
+  }
 
   @override
   Stream<bool> get onOnlineChanged => _ctl.stream;
@@ -1077,6 +1081,216 @@ void main() {
       expect(find.text(newDraft), findsOneWidget);
     });
   });
+
+  group('ContactQueue call-count & listener parity', () {
+    test('immediate online submit notifies listener once (sent) with 0 verify/checkOnline calls', () async {
+      SharedPreferences.setMockInitialValues({});
+      final seed = _loadSeed();
+      final repo = _QueuedContactRepo(seed)..queueNext = false;
+      final env = _FakeConnectivityEnv(online: true);
+      final container = ProviderContainer(
+        overrides: [
+          repositoryProvider.overrideWithValue(repo),
+          connectivityEnvProvider.overrideWithValue(env),
+          connectivityProvider.overrideWith((_) => Stream.value(true)),
+        ],
+      );
+      addTearDown(() {
+        container.dispose();
+        env.dispose();
+      });
+
+      final phases = <ContactQueuePhase>[];
+      container.listen<ContactQueueState>(
+        contactQueueProvider,
+        (_, next) => phases.add(next.phase),
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      final result = await container.read(contactQueueProvider.notifier).submit(
+            const ContactSubmissionRequest(
+              payload: {'name': 'Mina', 'message': 'Hi'},
+              lang: 'ar',
+              draft: ContactDraft(name: 'Mina', message: 'Hi'),
+            ),
+          );
+      await Future<void>.delayed(Duration.zero);
+
+      expect(result.isSent, isTrue);
+      expect(phases, [ContactQueuePhase.sent]);
+      expect(env.checkOnlineCalls, 0);
+      expect(repo.verifyCalls, 0);
+    });
+
+    test('offline queued submit -> ack notifies listeners (pending, sent) with 0 verify/checkOnline calls', () async {
+      SharedPreferences.setMockInitialValues({});
+      final seed = _loadSeed();
+      final repo = _QueuedContactRepo(seed);
+      final commit = Completer<void>();
+      repo.nextCommit = commit;
+      final env = _FakeConnectivityEnv(online: false);
+      final container = ProviderContainer(
+        overrides: [
+          repositoryProvider.overrideWithValue(repo),
+          connectivityEnvProvider.overrideWithValue(env),
+          connectivityProvider.overrideWith((_) => Stream.value(false)),
+        ],
+      );
+      addTearDown(() {
+        container.dispose();
+        env.dispose();
+      });
+
+      final phases = <ContactQueuePhase>[];
+      container.listen<ContactQueueState>(
+        contactQueueProvider,
+        (_, next) => phases.add(next.phase),
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      final result = await container.read(contactQueueProvider.notifier).submit(
+            const ContactSubmissionRequest(
+              payload: {'name': 'Mina', 'message': 'Offline'},
+              lang: 'ar',
+              draft: ContactDraft(name: 'Mina', message: 'Offline'),
+            ),
+          );
+      expect(result.isQueuedOffline, isTrue);
+
+      commit.complete();
+      await Future<void>.delayed(Duration.zero);
+
+      expect(phases, [ContactQueuePhase.pending, ContactQueuePhase.sent]);
+      expect(env.checkOnlineCalls, 0);
+      expect(repo.verifyCalls, 0);
+    });
+
+    test('reconnect-verify flow checks online, verifies once, and toggles hasUnverifiedPrevious true -> false',
+        () async {
+      SharedPreferences.setMockInitialValues({
+        contactPendingMarkerKey: jsonEncode({'msgId': 'prev-msg-3', 'timestamp': 1700000000000}),
+      });
+      final seed = _loadSeed();
+      final repo = _QueuedContactRepo(seed)..verifyResult = true;
+      final env = _FakeConnectivityEnv(online: false);
+      final container = ProviderContainer(
+        overrides: [
+          repositoryProvider.overrideWithValue(repo),
+          connectivityEnvProvider.overrideWithValue(env),
+          connectivityProvider.overrideWith((_) => env.onOnlineChanged),
+        ],
+      );
+      addTearDown(() {
+        container.dispose();
+        env.dispose();
+      });
+
+      final unverifiedFlags = <bool>[];
+      container.listen<ContactQueueState>(
+        contactQueueProvider,
+        (_, next) => unverifiedFlags.add(next.hasUnverifiedPrevious),
+      );
+
+      env.emit(false);
+      await _flushAsyncSteps();
+      expect(unverifiedFlags, [true]);
+      expect(env.checkOnlineCalls, 1);
+      expect(repo.verifyCalls, 0);
+
+      env.emit(true);
+      await _flushAsyncSteps();
+
+      expect(unverifiedFlags, [true, false]);
+      expect(env.checkOnlineCalls, 3);
+      expect(repo.verifyCalls, 1);
+    });
+
+    test('offline queued submit -> rejection notifies listeners (pending, failed) with 0 verify/checkOnline calls',
+        () async {
+      SharedPreferences.setMockInitialValues({});
+      final seed = _loadSeed();
+      final repo = _QueuedContactRepo(seed);
+      final commit = Completer<void>();
+      repo.nextCommit = commit;
+      final env = _FakeConnectivityEnv(online: false);
+      final container = ProviderContainer(
+        overrides: [
+          repositoryProvider.overrideWithValue(repo),
+          connectivityEnvProvider.overrideWithValue(env),
+          connectivityProvider.overrideWith((_) => Stream.value(false)),
+        ],
+      );
+      addTearDown(() {
+        container.dispose();
+        env.dispose();
+      });
+
+      final phases = <ContactQueuePhase>[];
+      container.listen<ContactQueueState>(
+        contactQueueProvider,
+        (_, next) => phases.add(next.phase),
+      );
+      await _flushAsyncSteps();
+
+      var rejectedCalls = 0;
+      final result = await container.read(contactQueueProvider.notifier).submit(
+            ContactSubmissionRequest(
+              payload: const {'name': 'Mina', 'message': 'Offline reject'},
+              lang: 'ar',
+              draft: const ContactDraft(name: 'Mina', message: 'Offline reject'),
+              onRejected: () => rejectedCalls++,
+            ),
+          );
+      expect(result.isQueuedOffline, isTrue);
+
+      commit.completeError(
+        FirebaseException(plugin: 'cloud_firestore', code: 'permission-denied', message: 'throttled'),
+      );
+      await _flushAsyncSteps();
+
+      expect(phases, [ContactQueuePhase.pending, ContactQueuePhase.failed]);
+      expect(rejectedCalls, 1);
+      expect(env.checkOnlineCalls, 0);
+      expect(repo.verifyCalls, 0);
+    });
+
+    test('PendingContactMarkerStore caches SharedPreferences loader across has/save/clear (3 -> 1)', () async {
+      SharedPreferences.setMockInitialValues({});
+      var loadCalls = 0;
+      final store = PendingContactMarkerStore(() {
+        loadCalls++;
+        return SharedPreferences.getInstance();
+      });
+
+      expect(await store.has(), isFalse);
+      await store.save('msg-cache-1');
+      expect(await store.has(), isTrue);
+      await store.clear();
+      expect(await store.has(), isFalse);
+      expect(loadCalls, 1);
+    });
+
+    test('PendingContactMarkerStore resets cached future on failure so subsequent calls retry', () async {
+      SharedPreferences.setMockInitialValues({});
+      var loadCalls = 0;
+      final store = PendingContactMarkerStore(() async {
+        loadCalls++;
+        if (loadCalls == 1) throw StateError('transient storage failure');
+        return SharedPreferences.getInstance();
+      });
+
+      expect(await store.has(), isFalse);
+      await store.save('msg-retry-1');
+      expect(await store.has(), isTrue);
+      expect(loadCalls, 2);
+    });
+  });
+}
+
+Future<void> _flushAsyncSteps() async {
+  for (var i = 0; i < 8; i++) {
+    await Future<void>.delayed(Duration.zero);
+  }
 }
 
 // ignore: subtype_of_sealed_class
