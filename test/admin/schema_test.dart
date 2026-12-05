@@ -100,6 +100,7 @@ void main() {
         textField('body', lang: 'en'),
         textField('bodyAr'),
         textField('orphanEn', lang: 'en'),
+        textField('orphanEnAr'),
         textField('noteAr', lang: 'ar'),
       ];
       expect(englishFieldPairs(fields), [

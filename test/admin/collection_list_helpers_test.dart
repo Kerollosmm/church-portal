@@ -100,8 +100,10 @@ void main() {
       ('nursery', ['doc-alpha-1']),
       ('الحضانه', ['doc-alpha-1']),
       ('ابونا موسي', ['priest-moussa']),
+      ('أَبُونَا', ['priest-moussa']),
       ('ALPHA-1', ['doc-alpha-1']),
       ('arabic-id-2', ['Arabic-ID-٢']),
+      ('arabic-id-٢', ['Arabic-ID-٢']),
       ('42', <String>[]),
       ('missing', <String>[]),
     ];
@@ -133,8 +135,18 @@ void main() {
     final nowUtc = DateTime.utc(2026, 1, 10, 12);
 
     test('categories uses entries and sectionPages, not docs', () {
+      final earlierAnnounce = nowUtc.add(const Duration(minutes: 5));
       final docsOnly = [AdminDoc('cat', {'startsAt': nowUtc.add(const Duration(minutes: 10))})];
       expect(nearestAdminScheduleBoundaryUtc('categories', docsOnly, nowUtc), isNull);
+      expect(
+        nearestAdminScheduleBoundaryUtc(
+          'categories',
+          docsOnly,
+          nowUtc,
+          entries: [AdminDoc('e0', {'announceFrom': earlierAnnounce})],
+        ),
+        isNull,
+      );
 
       final pageEnd = nowUtc.add(const Duration(minutes: 20));
       expect(
@@ -142,7 +154,7 @@ void main() {
           'categories',
           docsOnly,
           nowUtc,
-          sectionPages: [AdminDoc('sp1', {'endsAt': pageEnd})],
+          sectionPages: [AdminDoc('sp1', {'announceFrom': earlierAnnounce, 'endsAt': pageEnd})],
         ),
         pageEnd,
       );
@@ -153,7 +165,7 @@ void main() {
           'categories',
           docsOnly,
           nowUtc,
-          entries: [AdminDoc('e1', {'startsAt': entryStart})],
+          entries: [AdminDoc('e1', {'announceFrom': earlierAnnounce, 'startsAt': entryStart})],
           sectionPages: [AdminDoc('sp1', {'endsAt': pageEnd})],
         ),
         entryStart,

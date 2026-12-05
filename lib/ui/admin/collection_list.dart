@@ -79,7 +79,7 @@ bool _passesListFilter(
     ListFilter.visible => data['visible'] != false,
     ListFilter.hidden => data['visible'] == false,
     ListFilter.unconfirmed => data['sample'] == true,
-    _ => true,
+    ListFilter.all || ListFilter.deleted => true,
   };
 }
 
@@ -154,7 +154,8 @@ DateTime? nearestAdminScheduleBoundaryUtc(
   if (fields == null) return null;
 
   final boundary = _NearestFutureBoundary(nowUtc);
-  for (final d in isCategories ? [...entries, ...sectionPages] : docs) {
+  final Iterable<AdminDoc> scan = isCategories ? entries.followedBy(sectionPages) : docs;
+  for (final d in scan) {
     boundary.addDoc(d, fields);
   }
   return boundary.nearest;
