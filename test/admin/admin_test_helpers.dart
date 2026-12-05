@@ -10,8 +10,14 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
-FieldDef testField(FieldType t, {bool required = false, num? min, num? max, bool allowPath = false, int maxLength = 0}) =>
-    FieldDef('k', 'ك', 'k', t, required: required, min: min, max: max, allowPath: allowPath, maxLength: maxLength);
+FieldDef testField(FieldType t) => FieldDef('k', 'ك', 'k', t);
+
+FieldDef testTextField({FieldType type = FieldType.text, bool required = false, int maxLength = 0}) =>
+    FieldDef('k', 'ك', 'k', type, required: required, maxLength: maxLength);
+
+FieldDef testNumField(FieldType type, {num? min, num? max}) => FieldDef('k', 'ك', 'k', type, min: min, max: max);
+
+FieldDef testUrlField({bool allowPath = false}) => FieldDef('k', 'ك', 'k', FieldType.url, allowPath: allowPath);
 
 /// WCAG 2.x contrast ratio between two opaque colours.
 double contrastRatio(Color a, Color b) {

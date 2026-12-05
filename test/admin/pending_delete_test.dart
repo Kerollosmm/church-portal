@@ -58,91 +58,8 @@ void main() {
       fakeAsync((async) {
         final pd = PendingDelete(window: const Duration(milliseconds: 120));
         final committed = <String>[];
-
-        // Overlapping holdAll / releaseHold ref-counts holds cleanly across concurrent renewals.
-        pd.schedule('x', () async => committed.add('x'));
-        async.elapse(const Duration(milliseconds: 80));
-        pd.holdAll(['x']); // hold #1
-        pd.holdAll(['x']); // hold #2
-        async.elapse(const Duration(milliseconds: 60)); // original deadline passes while held
-        expect(committed.contains('x'), isFalse);
-
-        // First renewal finishes without extending -> x MUST stay held because hold #2 is still active.
-        unawaited(pd.releaseHold('x', extend: false));
-        async.flushMicrotasks();
-        expect(committed.contains('x'), isFalse);
-
-        // Second renewal releases without extending -> expiredWhileHeld triggers immediate commit.
-        unawaited(pd.releaseHold('x', extend: false));
-        async.flushMicrotasks();
-        expect(committed, contains('x'));
-
-        // Stale hold token acquired before undo must never release or commit a replacement entry.
-        pd.schedule('y', () async => committed.add('y1'));
-        final staleTokens = pd.holdAll(['y']);
-        pd.undo('y');
-        pd.schedule('y', () async => committed.add('y2'));
-        final freshTokens = pd.holdAll(['y']);
-        async.elapse(const Duration(milliseconds: 120)); // replacement expires while held by freshTokens
-        unawaited(pd.releaseHold('y', extend: false, token: staleTokens['y']));
-        async.flushMicrotasks();
-        expect(committed.contains('y2'), isFalse);
-        unawaited(pd.releaseHold('y', extend: false, token: freshTokens['y']));
-        async.flushMicrotasks();
-        expect(committed, contains('y2'));
-
-        // Anchor timer aligns successful renewal expiry with hold acquisition (backend deletedAt + window),
-        // and commits immediately if the anchor already elapsed during a slow renewal (window = 120ms).
-        pd.schedule('z', () async => committed.add('z'));
-        async.elapse(const Duration(milliseconds: 50));
-        final zHold = pd.holdAll(['z']); // anchor deadline = +120ms from now (t+170ms)
-        async.elapse(const Duration(milliseconds: 80)); // original t+120ms elapsed; anchor still has 40ms left
-        unawaited(pd.releaseHold('z', extend: true, token: zHold['z']));
-        async.flushMicrotasks();
-        expect(committed.contains('z'), isFalse);
-        async.elapse(const Duration(milliseconds: 35)); // 5ms before anchor deadline
-        expect(committed.contains('z'), isFalse);
-        async.elapse(const Duration(milliseconds: 10)); // crosses anchor deadline -> commits at backend deadline
-        expect(committed, contains('z'));
-
-        pd.schedule('w', () async => committed.add('w'));
-        final wHold = pd.holdAll(['w']);
-        async.elapse(const Duration(milliseconds: 130)); // slow RPC finishes AFTER 120ms anchor elapsed
-        unawaited(pd.releaseHold('w', extend: true, token: wHold['w']));
-        async.flushMicrotasks();
-        expect(committed, contains('w'));
-
-        // Adopted anchor timer stays active across subsequent failed renewals:
-        // (a) H1 succeeds -> adopts H1's 120ms anchor; H2 starts then fails BEFORE anchor expires -> commits at H1 anchor.
-        pd.schedule('a', () async => committed.add('a'));
-        final aHold1 = pd.holdAll(['a']);
-        async.elapse(const Duration(milliseconds: 50));
-        unawaited(pd.releaseHold('a', extend: true, token: aHold1['a'])); // ~70ms remaining
-        async.flushMicrotasks();
-        expect(committed.contains('a'), isFalse);
-        final aHold2 = pd.holdAll(['a']);
-        async.elapse(const Duration(milliseconds: 20)); // ~50ms remaining on H1 anchor
-        unawaited(pd.releaseHold('a', extend: false, token: aHold2['a']));
-        async.flushMicrotasks();
-        expect(committed.contains('a'), isFalse);
-        async.elapse(const Duration(milliseconds: 45)); // 5ms before H1 anchor deadline
-        expect(committed.contains('a'), isFalse);
-        async.elapse(const Duration(milliseconds: 10)); // crosses H1 anchor deadline
-        expect(committed, contains('a'));
-
-        // (b) H1 succeeds -> adopts H1's 120ms anchor; H2 spans PAST H1's anchor deadline then fails -> commits on release.
-        pd.schedule('b', () async => committed.add('b'));
-        final bHold1 = pd.holdAll(['b']);
-        async.elapse(const Duration(milliseconds: 50));
-        unawaited(pd.releaseHold('b', extend: true, token: bHold1['b'])); // ~70ms remaining
-        async.flushMicrotasks();
-        final bHold2 = pd.holdAll(['b']);
-        async.elapse(const Duration(milliseconds: 90)); // H1 anchor expires while held by H2
-        async.flushMicrotasks();
-        expect(committed.contains('b'), isFalse);
-        unawaited(pd.releaseHold('b', extend: false, token: bHold2['b']));
-        async.flushMicrotasks();
-        expect(committed, contains('b'));
+        _verifyRefCountAndStaleTokens(pd, async, committed);
+        _verifyAnchorAndAdoptedTimers(pd, async, committed);
       });
     });
 
@@ -1566,4 +1483,96 @@ void main() {
       }
     });
   });
+}
+
+void _verifyRefCountAndStaleTokens(PendingDelete pd, FakeAsync async, List<String> committed) {
+  // Overlapping holdAll / releaseHold ref-counts holds cleanly across concurrent renewals.
+  pd.schedule('x', () async => committed.add('x'));
+  async.elapse(const Duration(milliseconds: 80));
+  pd.holdAll(['x']); // hold #1
+  pd.holdAll(['x']); // hold #2
+  async.elapse(const Duration(milliseconds: 60)); // original deadline passes while held
+  expect(committed.contains('x'), isFalse);
+
+  // First renewal finishes without extending -> x MUST stay held because hold #2 is still active.
+  unawaited(pd.releaseHold('x', extend: false));
+  async.flushMicrotasks();
+  expect(committed.contains('x'), isFalse);
+
+  // Second renewal releases without extending -> expiredWhileHeld triggers immediate commit.
+  unawaited(pd.releaseHold('x', extend: false));
+  async.flushMicrotasks();
+  expect(committed, contains('x'));
+
+  // Stale hold token acquired before undo must never release or commit a replacement entry.
+  pd.schedule('y', () async => committed.add('y1'));
+  final staleTokens = pd.holdAll(['y']);
+  pd.undo('y');
+  pd.schedule('y', () async => committed.add('y2'));
+  final freshTokens = pd.holdAll(['y']);
+  async.elapse(const Duration(milliseconds: 120)); // replacement expires while held by freshTokens
+  unawaited(pd.releaseHold('y', extend: false, token: staleTokens['y']));
+  async.flushMicrotasks();
+  expect(committed.contains('y2'), isFalse);
+  unawaited(pd.releaseHold('y', extend: false, token: freshTokens['y']));
+  async.flushMicrotasks();
+  expect(committed, contains('y2'));
+}
+
+void _verifyAnchorAndAdoptedTimers(PendingDelete pd, FakeAsync async, List<String> committed) {
+  // Anchor timer aligns successful renewal expiry with hold acquisition (backend deletedAt + window),
+  // and commits immediately if the anchor already elapsed during a slow renewal (window = 120ms).
+  pd.schedule('z', () async => committed.add('z'));
+  async.elapse(const Duration(milliseconds: 50));
+  final zHold = pd.holdAll(['z']); // anchor deadline = +120ms from now (t+170ms)
+  async.elapse(const Duration(milliseconds: 80)); // original t+120ms elapsed; anchor still has 40ms left
+  unawaited(pd.releaseHold('z', extend: true, token: zHold['z']));
+  async.flushMicrotasks();
+  expect(committed.contains('z'), isFalse);
+  async.elapse(const Duration(milliseconds: 35)); // 5ms before anchor deadline
+  expect(committed.contains('z'), isFalse);
+  async.elapse(const Duration(milliseconds: 10)); // crosses anchor deadline -> commits at backend deadline
+  expect(committed, contains('z'));
+
+  pd.schedule('w', () async => committed.add('w'));
+  final wHold = pd.holdAll(['w']);
+  async.elapse(const Duration(milliseconds: 130)); // slow RPC finishes AFTER 120ms anchor elapsed
+  unawaited(pd.releaseHold('w', extend: true, token: wHold['w']));
+  async.flushMicrotasks();
+  expect(committed, contains('w'));
+
+  _verifyAdoptedAnchorSurvivesFailedRenewal(pd, async, committed);
+}
+
+void _verifyAdoptedAnchorSurvivesFailedRenewal(PendingDelete pd, FakeAsync async, List<String> committed) {
+  // (a) H1 succeeds -> adopts H1's 120ms anchor; H2 starts then fails BEFORE anchor expires -> commits at H1 anchor.
+  pd.schedule('a', () async => committed.add('a'));
+  final aHold1 = pd.holdAll(['a']);
+  async.elapse(const Duration(milliseconds: 50));
+  unawaited(pd.releaseHold('a', extend: true, token: aHold1['a'])); // ~70ms remaining
+  async.flushMicrotasks();
+  expect(committed.contains('a'), isFalse);
+  final aHold2 = pd.holdAll(['a']);
+  async.elapse(const Duration(milliseconds: 20)); // ~50ms remaining on H1 anchor
+  unawaited(pd.releaseHold('a', extend: false, token: aHold2['a']));
+  async.flushMicrotasks();
+  expect(committed.contains('a'), isFalse);
+  async.elapse(const Duration(milliseconds: 45)); // 5ms before H1 anchor deadline
+  expect(committed.contains('a'), isFalse);
+  async.elapse(const Duration(milliseconds: 10)); // crosses H1 anchor deadline
+  expect(committed, contains('a'));
+
+  // (b) H1 succeeds -> adopts H1's 120ms anchor; H2 spans PAST H1's anchor deadline then fails -> commits on release.
+  pd.schedule('b', () async => committed.add('b'));
+  final bHold1 = pd.holdAll(['b']);
+  async.elapse(const Duration(milliseconds: 50));
+  unawaited(pd.releaseHold('b', extend: true, token: bHold1['b'])); // ~70ms remaining
+  async.flushMicrotasks();
+  final bHold2 = pd.holdAll(['b']);
+  async.elapse(const Duration(milliseconds: 90)); // H1 anchor expires while held by H2
+  async.flushMicrotasks();
+  expect(committed.contains('b'), isFalse);
+  unawaited(pd.releaseHold('b', extend: false, token: bHold2['b']));
+  async.flushMicrotasks();
+  expect(committed, contains('b'));
 }

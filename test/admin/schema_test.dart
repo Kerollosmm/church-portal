@@ -28,10 +28,8 @@ void main() {
       }
       for (final colId in ['alerts', 'seasons']) {
         final active = collectionById(colId)!.fields.firstWhere((f) => f.key == 'active');
-        expect(active.newBool, isFalse, reason: colId);
-        expect(active.missingBool, isFalse, reason: colId);
+        expect([active.newBool, active.missingBool, active.hintEn.isNotEmpty], [false, false, true], reason: colId);
         expect(active.hintAr, contains('فعّله'), reason: colId);
-        expect(active.hintEn, isNotEmpty, reason: colId);
       }
       expect({for (final c in adminCollections) c.id}.length, adminCollections.length, reason: 'unique ids');
       for (final c in adminCollections.where((c) => c.orderable)) {
@@ -45,48 +43,54 @@ void main() {
     });
 
     test('priests collection includes serving & departed; departedPriests is merged', () {
-      expect(collectionById('departedPriests'), isNull);
       final priests = collectionById('priests')!;
-      expect(priests.matches({'status': 'departed'}), isTrue);
-      expect(priests.matches({'status': 'serving'}), isTrue);
-      expect(priests.matches(const {}), isTrue);
-      expect(priests.fields.firstWhere((f) => f.key == 'status').defaultOption, 'serving');
-      expect(priestStatus({'status': 'departed'}), 'departed');
-      expect(priestStatus(const {}), 'serving');
-      expect(reorderBase(priests), 0);
-      expect(reorderBase(priests, status: 'departed'), 1000);
+      expect(
+        [
+          collectionById('departedPriests'),
+          priests.matches({'status': 'departed'}),
+          priests.matches({'status': 'serving'}),
+          priests.matches(const {}),
+        ],
+        [null, true, true, true],
+      );
+      expect(
+        [
+          priests.fields.firstWhere((f) => f.key == 'status').defaultOption,
+          priestStatus({'status': 'departed'}),
+          priestStatus(const {}),
+          reorderBase(priests),
+          reorderBase(priests, status: 'departed'),
+        ],
+        ['serving', 'departed', 'serving', 0, 1000],
+      );
     });
 
     test('firestore.rules allow-lists cover every admin field and every seed key', () {
-      final rules = File('firestore.rules').readAsStringSync();
+      final inspector = _RulesInspector(File('firestore.rules').readAsStringSync());
       final seed = jsonDecode(File('assets/seed/seed.json').readAsStringSync()) as Map<String, dynamic>;
       for (final col in _contentCollections) {
         final adminKeys = adminCollections.where((c) => c.name == col).expand((c) => c.fields).map((f) => f.key);
-        expect(_missingFromAllowList(rules, col, adminKeys), isEmpty, reason: '$col (admin fields)');
+        expect(inspector.missingFromCollection(col, adminKeys), isEmpty, reason: '$col (admin fields)');
         final seedKeys = (seed[col] as Map).values.expand((doc) => (doc as Map).keys.cast<String>());
-        expect(_missingFromAllowList(rules, col, seedKeys), isEmpty, reason: '$col (seed)');
+        expect(inspector.missingFromCollection(col, seedKeys), isEmpty, reason: '$col (seed)');
       }
       expect(
-        _missingFromAllowList(rules, 'settings/church', churchInfoDoc.fields.map((f) => f.key)),
+        inspector.missingFromCollection('settings/church', churchInfoDoc.fields.map((f) => f.key)),
         isEmpty,
         reason: 'settings/church (admin fields)',
       );
       expect(
-        _missingFromAllowList(rules, 'settings/church', (seed['settings']['church'] as Map).keys.cast<String>()),
+        inspector.missingFromCollection('settings/church', (seed['settings']['church'] as Map).keys.cast<String>()),
         isEmpty,
         reason: 'settings/church (seed)',
       );
-      // settings/features: every key the app writes.
-      final featuresBlock = rules.substring(rules.indexOf('function validFeatures('));
       expect(
-        _missingQuotedKeys(featuresBlock, FeatureSettings.defaults.toMap().keys),
+        inspector.missingInFeatures(FeatureSettings.defaults.toMap().keys),
         isEmpty,
         reason: 'settings/features',
       );
-      final sectionKeys =
-          rules.substring(rules.indexOf('function sectionKeys()'), rules.indexOf('function validSections('));
-      expect(_missingQuotedKeys(sectionKeys, Sections.all), isEmpty, reason: 'sections');
-      expect(_missingQuotedKeys(featuresBlock, ThemePresets.all.keys), isEmpty, reason: 'themes');
+      expect(inspector.missingInSections(Sections.all), isEmpty, reason: 'sections');
+      expect(inspector.missingInFeatures(ThemePresets.all.keys), isEmpty, reason: 'themes');
     });
 
     testWidgets('DocEditor defaults active to false with hint on new alerts and seasons without changing missingBool',
@@ -132,7 +136,10 @@ void main() {
     const detailCols = ['meetings', 'activities', 'facilities', 'priests', 'milestones', 'saints'];
 
     test('imageList type, field groups and the image collections', () {
-      expect(FieldType.values, contains(FieldType.imageList));
+      expect(
+        [FieldType.values.contains(FieldType.imageList), const FieldDef('x', 'x', 'x', FieldType.text).group],
+        [true, FieldGroup.basic],
+      );
       expect(FieldGroup.values, [
         FieldGroup.basic,
         FieldGroup.program,
@@ -143,7 +150,6 @@ void main() {
         FieldGroup.hero,
         FieldGroup.history,
       ]);
-      expect(const FieldDef('x', 'x', 'x', FieldType.text).group, FieldGroup.basic);
       expect(imageCollections,
           ['alerts', 'seasons', 'meetings', 'activities', 'facilities', 'priests', 'milestones', 'saints',
             'entries', 'pages']);
@@ -187,65 +193,63 @@ void main() {
     final row = {'titleAr': 'ع', 'titleEn': '', 'valueAr': 'ق', 'valueEn': ''};
 
     test('gallery and extraFields go in their own writes (rules expression budget)', () {
-      expect(splitSavePayload(const {}), isEmpty);
-      expect(splitSavePayload({'nameAr': 'x'}), [
-        {'nameAr': 'x'}
-      ]);
-      expect(splitSavePayload({'nameAr': 'x', 'gallery': [img], 'extraFields': [row], 'detailsAr': 'd'}), [
-        {'nameAr': 'x', 'detailsAr': 'd'},
-        {'gallery': [img]},
-        {'extraFields': [row]},
-      ]);
-      expect(splitSavePayload({'gallery': [img]}), [
-        {'gallery': [img]}
-      ]);
-      expect(splitSavePayload({'extraFields': [row], 'gallery': [img]}), [
-        {'gallery': [img]},
-        {'extraFields': [row]},
-      ]);
-      // Today form (ADR-044): 20 church events go after the other Today keys.
-      expect(splitSavePayload({'liveEnabled': true, 'dayEvents': ['e'], 'liveBadgeHideOnHome': false}), [
-        {'liveEnabled': true, 'liveBadgeHideOnHome': false},
-        {'dayEvents': ['e']},
-      ]);
-      expect(splitSavePayload({'liveEnabled': false, 'dayEvents': []}), [
-        {'liveEnabled': false, 'dayEvents': []}
-      ]);
-      // Empty or cleared lists cost almost nothing: they stay in the first write.
-      expect(splitSavePayload({'nameAr': 'x', 'gallery': [], 'extraFields': null}), [
-        {'nameAr': 'x', 'gallery': [], 'extraFields': null}
-      ]);
+      final cases = <(Map<String, dynamic>, List<Map<String, dynamic>>)>[
+        (const {}, const []),
+        ({'nameAr': 'x'}, [{'nameAr': 'x'}]),
+        (
+          {'nameAr': 'x', 'gallery': [img], 'extraFields': [row], 'detailsAr': 'd'},
+          [{'nameAr': 'x', 'detailsAr': 'd'}, {'gallery': [img]}, {'extraFields': [row]}],
+        ),
+        ({'gallery': [img]}, [{'gallery': [img]}]),
+        ({'extraFields': [row], 'gallery': [img]}, [{'gallery': [img]}, {'extraFields': [row]}]),
+        // Today form (ADR-044): 20 church events go after the other Today keys.
+        ({'liveEnabled': true, 'dayEvents': ['e'], 'liveBadgeHideOnHome': false}, [{'liveEnabled': true, 'liveBadgeHideOnHome': false}, {'dayEvents': ['e']}]),
+        ({'liveEnabled': false, 'dayEvents': []}, [{'liveEnabled': false, 'dayEvents': []}]),
+        // Empty or cleared lists cost almost nothing: they stay in the first write.
+        ({'nameAr': 'x', 'gallery': [], 'extraFields': null}, [{'nameAr': 'x', 'gallery': [], 'extraFields': null}]),
+      ];
+      for (final (payload, expected) in cases) {
+        expect(splitSavePayload(payload), expected);
+      }
     });
 
     test('an extra-field row needs a title in Arabic or English, not both', () {
       final extra = collectionById('saints')!.fields.firstWhere((f) => f.key == 'extraFields');
-      expect(validateRowAnyOf(extra, {'titleAr': 'ع', 'titleEn': ''}), isNull);
-      expect(validateRowAnyOf(extra, {'titleAr': '', 'titleEn': 'Feast'}), isNull);
-      expect(validateRowAnyOf(extra, {'titleAr': ' ', 'titleEn': '  ', 'valueAr': 'ق'}), 'requiredTitleAnyLang');
-      expect(validateRowAnyOf(extra, const {}), 'requiredTitleAnyLang');
-      expect(validateRowAnyOf(const FieldDef('phones', 'p', 'p', FieldType.objectList), const {}), isNull);
+      final cases = <(FieldDef, Map<String, String>, String?)>[
+        (extra, {'titleAr': 'ع', 'titleEn': ''}, null),
+        (extra, {'titleAr': '', 'titleEn': 'Feast'}, null),
+        (extra, {'titleAr': ' ', 'titleEn': '  ', 'valueAr': 'ق'}, 'requiredTitleAnyLang'),
+        (extra, const {}, 'requiredTitleAnyLang'),
+        (const FieldDef('phones', 'p', 'p', FieldType.objectList), const {}, null),
+      ];
+      for (final (field, rowMap, expected) in cases) {
+        expect(validateRowAnyOf(field, rowMap), expected);
+      }
     });
 
     test('rows with a detail page open the item detail URL', () {
-      String? path(String id, String col, Map<String, dynamic> data, {bool english = false}) =>
-          itemPublicPathFor(collectionById(col)!, id, data, english: english);
       const on = {'detailsEnabled': true};
-      expect(path('m1', 'meetings', on), '/church-education/m1');
-      expect(path('a1', 'activities', on), '/church-activities/a1');
-      expect(path('m1', 'meetings', on, english: true), '/church-education/m1?lang=en');
-      expect(path('f1', 'facilities', {...on, 'descAr': 'وصف'}), '/public-services/f1');
-      expect(path('f-empty', 'facilities', on), isNull);
-      expect(path('p1', 'priests', on), '/about/priests/p1');
-      expect(path('p2', 'priests', {...on, 'status': 'departed'}), '/about/priests/p2');
-      expect(path('s1', 'saints', on), '/about/saints/s1');
-      expect(path('h1', 'milestones', on), '/about/milestones/h1');
-      // Untouched items (no field) have a page since PR #14.
-      expect(path('m1', 'meetings', const {}), '/church-education/m1');
-      // No detail page (switched off, hidden, or a collection without one): no link.
-      expect(path('m1', 'meetings', const {'detailsEnabled': false}), isNull);
-      expect(path('m1', 'meetings', const {'detailsEnabled': true, 'visible': false}), isNull);
-      expect(path('l1', 'liturgies', on), isNull);
-      expect(path('x/y', 'meetings', on), '/church-education/x%2Fy');
+      final cases = <(String, String, Map<String, dynamic>, bool, String?)>[
+        ('m1', 'meetings', on, false, '/church-education/m1'),
+        ('a1', 'activities', on, false, '/church-activities/a1'),
+        ('m1', 'meetings', on, true, '/church-education/m1?lang=en'),
+        ('f1', 'facilities', {...on, 'descAr': 'وصف'}, false, '/public-services/f1'),
+        ('f-empty', 'facilities', on, false, null),
+        ('p1', 'priests', on, false, '/about/priests/p1'),
+        ('p2', 'priests', {...on, 'status': 'departed'}, false, '/about/priests/p2'),
+        ('s1', 'saints', on, false, '/about/saints/s1'),
+        ('h1', 'milestones', on, false, '/about/milestones/h1'),
+        // Untouched items (no field) have a page since PR #14.
+        ('m1', 'meetings', const {}, false, '/church-education/m1'),
+        // No detail page (switched off, hidden, or a collection without one): no link.
+        ('m1', 'meetings', const {'detailsEnabled': false}, false, null),
+        ('m1', 'meetings', const {'detailsEnabled': true, 'visible': false}, false, null),
+        ('l1', 'liturgies', on, false, null),
+        ('x/y', 'meetings', on, false, '/church-education/x%2Fy'),
+      ];
+      for (final (id, col, data, english, expected) in cases) {
+        expect(itemPublicPathFor(collectionById(col)!, id, data, english: english), expected);
+      }
     });
   });
 
@@ -262,11 +266,16 @@ void main() {
     });
 
     test('search and filters', () {
-      expect(filterAdminDocs(def, docs, query: 'nursery').map((d) => d.id), ['a']);
-      expect(filterAdminDocs(def, docs, query: 'المكتبة').map((d) => d.id), ['b']);
-      expect(filterAdminDocs(def, docs, filter: ListFilter.hidden).map((d) => d.id), ['a']);
-      expect(filterAdminDocs(def, docs, filter: ListFilter.visible).map((d) => d.id), ['b', 'c']);
-      expect(filterAdminDocs(def, docs, filter: ListFilter.unconfirmed).map((d) => d.id), ['b']);
+      for (final (query, expected) in const [('nursery', ['a']), ('المكتبة', ['b'])]) {
+        expect(filterAdminDocs(def, docs, query: query).map((d) => d.id), expected);
+      }
+      for (final (filter, expected) in const [
+        (ListFilter.hidden, ['a']),
+        (ListFilter.visible, ['b', 'c']),
+        (ListFilter.unconfirmed, ['b']),
+      ]) {
+        expect(filterAdminDocs(def, docs, filter: filter).map((d) => d.id), expected);
+      }
     });
 
     test('admin UIDs are validated', () {
@@ -284,10 +293,7 @@ void main() {
 
   group('Phase 4 PR4B: details block validator & snippet summary', () {
     test('validateDetailsBlock enforces required AR summary/body and length bounds', () {
-      expect(
-        validateDetailsBlock(summaryAr: 'ملخص', bodyAr: 'نص التفاصيل'),
-        isEmpty,
-      );
+      expect(validateDetailsBlock(summaryAr: 'ملخص', bodyAr: 'نص التفاصيل'), isEmpty);
       expect(
         validateDetailsBlock(
           summaryAr: 'أ' * detailsSummaryMax,
@@ -318,99 +324,48 @@ void main() {
       ]);
 
       // Partial EN is allowed by validator (public UI performs block-level AR fallback).
-      expect(
-        validateDetailsBlock(summaryAr: 'ملخص', bodyAr: 'نص', summaryEn: 'Only summary'),
-        isEmpty,
-      );
-      expect(
-        validateDetailsBlock(summaryAr: 'ملخص', bodyAr: 'نص', bodyEn: 'Only body'),
-        isEmpty,
-      );
+      expect(validateDetailsBlock(summaryAr: 'ملخص', bodyAr: 'نص', summaryEn: 'Only summary'), isEmpty);
+      expect(validateDetailsBlock(summaryAr: 'ملخص', bodyAr: 'نص', bodyEn: 'Only body'), isEmpty);
     });
 
     test('validateDocument checks BlockTypes.details blocks on pages', () {
       final pagesDef = adminCollections.firstWhere((c) => c.name == 'pages');
-      Map<String, dynamic> pageWith(PageBlock b) => {
+      final cases = <(PageBlock, String?)>[
+        (PageBlock.details(summaryAr: 'سؤال', bodyAr: 'إجابة', summaryEn: 'Question', bodyEn: 'Answer'), null),
+        (PageBlock.details(summaryAr: '', bodyAr: 'إجابة'), 'blockDetailsSummaryRequired'),
+        (PageBlock.details(summaryAr: 'سؤال', bodyAr: '   '), 'blockDetailsBodyRequired'),
+        (PageBlock.details(summaryAr: 'سؤال', bodyAr: 'إجابة', bodyEn: 'E' * (detailsBodyMax + 1)), 'blockDetailsBodyTooLong'),
+      ];
+      for (final (block, expected) in cases) {
+        expect(
+          validateDocument(pagesDef, {
             'slug': 'details-check',
             'titleAr': 'عنوان',
-            'blocks': [b.toMap()],
-          };
-
-      expect(
-        validateDocument(
-          pagesDef,
-          pageWith(PageBlock.details(
-            summaryAr: 'سؤال',
-            bodyAr: 'إجابة',
-            summaryEn: 'Question',
-            bodyEn: 'Answer',
-          )),
-        ),
-        isNull,
-      );
-      expect(
-        validateDocument(pagesDef, pageWith(PageBlock.details(summaryAr: '', bodyAr: 'إجابة'))),
-        'blockDetailsSummaryRequired',
-      );
-      expect(
-        validateDocument(pagesDef, pageWith(PageBlock.details(summaryAr: 'سؤال', bodyAr: '   '))),
-        'blockDetailsBodyRequired',
-      );
-      expect(
-        validateDocument(
-          pagesDef,
-          pageWith(PageBlock.details(
-            summaryAr: 'سؤال',
-            bodyAr: 'إجابة',
-            bodyEn: 'E' * (detailsBodyMax + 1),
-          )),
-        ),
-        'blockDetailsBodyTooLong',
-      );
+            'blocks': [block.toMap()],
+          }),
+          expected,
+        );
+      }
     });
 
     test('blockSnippetSummary handles BlockTypes.details fallback order and clipping', () {
-      expect(blockSnippetSummary(type: BlockTypes.details), '');
-      expect(blockSnippetSummary(type: BlockTypes.details, textAr: '  \u001e  ', textEn: '\u001e'), '');
-      expect(
-        blockSnippetSummary(
-          type: BlockTypes.details,
-          textAr: 'ملخص عربي\u001eتفاصيل عربية',
-          textEn: 'English summary\u001eEnglish body',
-        ),
-        'ملخص عربي',
-      );
-      expect(
-        blockSnippetSummary(
-          type: BlockTypes.details,
-          textAr: '\u001eتفاصيل عربية',
-          textEn: 'English summary\u001eEnglish body',
-        ),
-        'English summary',
-      );
-      expect(
-        blockSnippetSummary(
-          type: BlockTypes.details,
-          textAr: '\u001eتفاصيل عربية',
-          textEn: '\u001eEnglish body',
-        ),
-        'تفاصيل عربية',
-      );
-      expect(
-        blockSnippetSummary(
-          type: BlockTypes.details,
-          textAr: '',
-          textEn: '\u001eEnglish body only',
-        ),
-        'English body only',
-      );
+      const cases = <(String, String, String)>[
+        ('', '', ''),
+        ('  \u001e  ', '\u001e', ''),
+        ('ملخص عربي\u001eتفاصيل عربية', 'English summary\u001eEnglish body', 'ملخص عربي'),
+        ('\u001eتفاصيل عربية', 'English summary\u001eEnglish body', 'English summary'),
+        ('\u001eتفاصيل عربية', '\u001eEnglish body', 'تفاصيل عربية'),
+        ('', '\u001eEnglish body only', 'English body only'),
+      ];
+      for (final (textAr, textEn, expected) in cases) {
+        expect(blockSnippetSummary(type: BlockTypes.details, textAr: textAr, textEn: textEn), expected);
+      }
       final clipped = blockSnippetSummary(
         type: BlockTypes.details,
         textAr: 'تجربة ملخص طويل جداً يتجاوز أربعين حرفاً في المعاينة\u001eنص',
       );
       expect(clipped, isNotNull);
-      expect(clipped!.endsWith('…'), isTrue);
-      expect(clipped.length, 41);
+      expect([clipped!.endsWith('…'), clipped.length], [true, 41]);
     });
   });
 
@@ -479,10 +434,15 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(saved, isNotNull);
-      expect(saved!['installApkVersion'], '1.2.0');
-      expect(saved!.containsKey('installApkBuild'), isFalse);
-      expect(saved!.containsKey('installApkSizeMb'), isFalse);
-      expect(saved!.containsKey('installPrompt'), isFalse);
+      expect(
+        [
+          saved!['installApkVersion'],
+          saved!.containsKey('installApkBuild'),
+          saved!.containsKey('installApkSizeMb'),
+          saved!.containsKey('installPrompt'),
+        ],
+        ['1.2.0', false, false, false],
+      );
     });
   });
 }
@@ -512,45 +472,60 @@ const _allowListFns = {
   'settings/church': 'validChurch',
 };
 
-String _ruleFunctionBody(String rules, String fnName) {
-  final start = rules.indexOf('function $fnName(');
-  expect(start, greaterThan(0), reason: fnName);
-  return rules.substring(start, rules.indexOf('}', start));
-}
+class _RulesInspector {
+  final String source;
+  _RulesInspector(this.source);
 
-Iterable<String> _quotedNames(String source) =>
-    RegExp(r"'([A-Za-z]+)'").allMatches(source).map((m) => m.group(1)!);
-
-Set<String> _allowedRuleKeys(String rules, String fnName) {
-  final body = _ruleFunctionBody(rules, fnName);
-  final list = RegExp(r'(?:keysAllowed\(|changed\.hasOnly\()\[([^\]]*)\]').firstMatch(body)!.group(1)!;
-  final keys = _quotedNames(list).toSet();
-  if (body.contains('concat(meta())')) {
-    keys.addAll(const ['visible', 'sample', 'order', 'deletedAt', 'updatedAt', 'updatedBy']);
+  String _functionBody(String fnName) {
+    final start = source.indexOf('function $fnName(');
+    expect(start, greaterThan(0), reason: fnName);
+    return source.substring(start, source.indexOf('}', start));
   }
-  // PR #11: detail-page collections allow shared detail keys; ADR-041: programme keys.
-  for (final shared in const ['programKeys', 'detailKeys']) {
-    if (body.contains('concat($shared())')) {
-      keys.addAll(_quotedNames(_ruleFunctionBody(rules, shared)));
+
+  Iterable<String> _quotedNames(String text) =>
+      RegExp(r"'([A-Za-z]+)'").allMatches(text).map((m) => m.group(1)!);
+
+  Set<String> _allowedKeys(String fnName) {
+    final body = _functionBody(fnName);
+    final list = RegExp(r'(?:keysAllowed\(|changed\.hasOnly\()\[([^\]]*)\]').firstMatch(body)!.group(1)!;
+    final keys = _quotedNames(list).toSet();
+    if (body.contains('concat(meta())')) {
+      keys.addAll(const ['visible', 'sample', 'order', 'deletedAt', 'updatedAt', 'updatedBy']);
     }
+    // PR #11: detail-page collections allow shared detail keys; ADR-041: programme keys.
+    for (final shared in const ['programKeys', 'detailKeys']) {
+      if (body.contains('concat($shared())')) {
+        keys.addAll(_quotedNames(_functionBody(shared)));
+      }
+    }
+    return keys;
   }
-  return keys;
-}
 
-List<String> _missingFromAllowList(String rules, String collection, Iterable<String> keys) {
-  final fn = _allowListFns[collection];
-  if (fn == null) throw ArgumentError.value(collection, 'collection');
-  final allowed = _allowedRuleKeys(rules, fn);
-  return {
-    for (final k in keys)
-      if (!allowed.contains(k)) k,
-  }.toList();
-}
-
-List<String> _missingQuotedKeys(String block, Iterable<String> keys) => {
+  List<String> missingFromCollection(String collection, Iterable<String> keys) {
+    final fn = _allowListFns[collection];
+    if (fn == null) throw ArgumentError.value(collection, 'collection');
+    final allowed = _allowedKeys(fn);
+    return {
       for (final k in keys)
-        if (!block.contains("'$k'")) k,
+        if (!allowed.contains(k)) k,
     }.toList();
+  }
+
+  List<String> missingInFeatures(Iterable<String> keys) {
+    final block = source.substring(source.indexOf('function validFeatures('));
+    return _missingQuoted(block, keys);
+  }
+
+  List<String> missingInSections(Iterable<String> keys) {
+    final block = source.substring(source.indexOf('function sectionKeys()'), source.indexOf('function validSections('));
+    return _missingQuoted(block, keys);
+  }
+
+  List<String> _missingQuoted(String block, Iterable<String> keys) => {
+        for (final k in keys)
+          if (!block.contains("'$k'")) k,
+      }.toList();
+}
 
 FieldDef _fieldDef(CollectionDef c, String key) =>
     c.fields.firstWhere((f) => f.key == key, orElse: () => throw key);
@@ -590,30 +565,58 @@ List<String> _missingDetailFields(CollectionDef def) {
 
 void _expectDetailAndMediaSpecs(CollectionDef c) {
   final enabled = _fieldDef(c, 'detailsEnabled');
-  expect([enabled.group, enabled.type, enabled.missingBool, enabled.newBool],
-      [FieldGroup.details, FieldType.boolean, true, true], reason: c.id); // opt-out (PR #14)
-  expect(enabled.hintAr, isNotEmpty, reason: c.id);
+  expect([enabled.group, enabled.type, enabled.missingBool, enabled.newBool, enabled.hintAr.isNotEmpty],
+      [FieldGroup.details, FieldType.boolean, true, true, true], reason: c.id); // opt-out (PR #14)
   expect(enabled.hintEn, contains('On by default'), reason: c.id);
   for (final k in const ['detailsAr', 'detailsEn']) {
     final f = _fieldDef(c, k);
     expect([f.group, f.type, f.effectiveMaxLength], [FieldGroup.details, FieldType.multiline, 10000],
         reason: '${c.id}.$k');
   }
+  _expectExtraFieldsSpec(c);
+  _expectMediaGroupSpec(c);
+}
+
+void _expectExtraFieldsSpec(CollectionDef c) {
   final extra = _fieldDef(c, 'extraFields');
-  expect([extra.group, extra.type, extra.maxRows], [FieldGroup.details, FieldType.objectList, 15], reason: c.id);
-  expect(extra.subFields.map((f) => f.key), ['titleAr', 'titleEn', 'valueAr', 'valueEn']);
-  expect(extra.subFields.map((f) => f.effectiveMaxLength), [150, 150, 2000, 2000]);
+  expect(
+    [
+      [extra.group, extra.type, extra.maxRows],
+      extra.subFields.map((f) => f.key).toList(),
+      extra.subFields.map((f) => f.effectiveMaxLength).toList(),
+    ],
+    [
+      [FieldGroup.details, FieldType.objectList, 15],
+      ['titleAr', 'titleEn', 'valueAr', 'valueEn'],
+      [150, 150, 2000, 2000],
+    ],
+    reason: c.id,
+  );
   // A title in either language (validExtraField in firestore.rules).
-  expect(extra.subFields.map((f) => f.required), [false, false, false, false]);
-  expect(extra.rowRequireAnyOf, ['titleAr', 'titleEn'], reason: c.id);
+  expect(
+    [extra.subFields.map((f) => f.required).toList(), extra.rowRequireAnyOf],
+    [[false, false, false, false], ['titleAr', 'titleEn']],
+    reason: c.id,
+  );
   expect(extra.subFields.skip(2).map((f) => f.type), everyElement(FieldType.multiline));
+}
 
-  expect(_fieldDef(c, 'image').group, FieldGroup.basic, reason: c.id);
+void _expectMediaGroupSpec(CollectionDef c) {
   final show = _fieldDef(c, 'showDetailImages');
-  expect([show.group, show.missingBool, show.newBool], [FieldGroup.media, true, true], reason: c.id);
   final gallery = _fieldDef(c, 'gallery');
-  expect([gallery.group, gallery.type, gallery.maxRows], [FieldGroup.media, FieldType.imageList, 8], reason: c.id);
-
+  expect(
+    [
+      _fieldDef(c, 'image').group,
+      show.group,
+      show.missingBool,
+      show.newBool,
+      gallery.group,
+      gallery.type,
+      gallery.maxRows,
+    ],
+    [FieldGroup.basic, FieldGroup.media, true, true, FieldGroup.media, FieldType.imageList, 8],
+    reason: c.id,
+  );
   // Everything else stays in the always-open basic group.
   for (final f in c.fields.where((f) => f.group == FieldGroup.basic)) {
     expect(f.type, isNot(FieldType.imageList), reason: '${c.id}.${f.key}');
