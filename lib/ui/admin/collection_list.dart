@@ -57,6 +57,37 @@ List<AdminDoc> sortAdminDocs(CollectionDef def, List<AdminDoc> docs) {
   return list;
 }
 
+bool _passesPriestStatus(
+  CollectionDef def,
+  Map<String, dynamic> data,
+  PriestStatusFilter status,
+) =>
+    def.name != 'priests' ||
+    status == PriestStatusFilter.all ||
+    priestStatus(data) == status.name;
+
+bool _passesListFilter(
+  ListFilter filter,
+  Map<String, dynamic> data, {
+  required bool filterSoftDeleted,
+}) {
+  if (filter == ListFilter.deleted) {
+    return !filterSoftDeleted || isSoftDeleted(data);
+  }
+  if (filterSoftDeleted && isSoftDeleted(data)) return false;
+  return switch (filter) {
+    ListFilter.visible => data['visible'] != false,
+    ListFilter.hidden => data['visible'] == false,
+    ListFilter.unconfirmed => data['sample'] == true,
+    _ => true,
+  };
+}
+
+bool _matchesQuery(AdminDoc d, String normalizedQuery) =>
+    normalizedQuery.isEmpty ||
+    searchableText(d.data).contains(normalizedQuery) ||
+    normalizeSearchText(d.id).contains(normalizedQuery);
+
 /// Docs that match the screen filter, the list filter, optional priest status filter, and the search text.
 List<AdminDoc> filterAdminDocs(
   CollectionDef def,
@@ -70,17 +101,9 @@ List<AdminDoc> filterAdminDocs(
   return [
     for (final d in docs)
       if (def.matches(d.data) &&
-          (def.name != 'priests' ||
-              statusFilter == PriestStatusFilter.all ||
-              priestStatus(d.data) == statusFilter.name) &&
-          switch (filter) {
-            ListFilter.all => !filterSoftDeleted || !isSoftDeleted(d.data),
-            ListFilter.visible => (!filterSoftDeleted || !isSoftDeleted(d.data)) && d.data['visible'] != false,
-            ListFilter.hidden => (!filterSoftDeleted || !isSoftDeleted(d.data)) && d.data['visible'] == false,
-            ListFilter.unconfirmed => (!filterSoftDeleted || !isSoftDeleted(d.data)) && d.data['sample'] == true,
-            ListFilter.deleted => !filterSoftDeleted || isSoftDeleted(d.data),
-          } &&
-          (q.isEmpty || searchableText(d.data).contains(q) || normalizeSearchText(d.id).contains(q)))
+          _passesPriestStatus(def, d.data, statusFilter) &&
+          _passesListFilter(filter, d.data, filterSoftDeleted: filterSoftDeleted) &&
+          _matchesQuery(d, q))
         d,
   ];
 }
