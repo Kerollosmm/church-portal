@@ -1,0 +1,201 @@
+import 'package:church_portal/data/admin_repository.dart';
+import 'package:church_portal/domain/cairo_time.dart';
+import 'package:church_portal/ui/admin/admin_schema.dart';
+import 'package:church_portal/ui/admin/collection_list.dart';
+import 'package:church_portal/ui/admin/doc_editor.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'admin_test_helpers.dart';
+
+void main() {
+  setUpAll(CairoTime.ensureInitialized);
+
+  group('seasons editor validation, overlap warning, and key change', () {
+    testWidgets(
+      'shows overlap warning banner (non-blocking) and blocks duplicate active key / out-of-window replaceDates',
+      _testSeasonOverlapAndValidation,
+    );
+    testWidgets(
+      'changing an existing season key confirms affected service count and moves them in one batch',
+      _testSeasonKeyChange,
+    );
+  });
+}
+
+Future<void> _testSeasonOverlapAndValidation(WidgetTester tester) async {
+  tester.view.physicalSize = const Size(900, 3200);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+
+  final def = collectionById('seasons')!;
+  final siblings = [
+    AdminDoc('ap', {
+      'key': 'apostles',
+      'nameAr': 'صوم الرسل',
+      'nameEn': "Apostles' Fast",
+      'startsAt': CairoTime.at(2027, 6, 21, 0).toUtc(),
+      'endsAt': CairoTime.at(2027, 7, 11, 23 * 60 + 59).toUtc(),
+      'active': true,
+    }),
+  ];
+
+  await _verifySeasonOverlapSaves(tester, def, siblings);
+  await _verifySeasonBlockedSave(
+    tester,
+    siblings,
+    (
+      key: const ValueKey('bad-replace'),
+      data: {
+        'key': 'revival_moses',
+        'nameAr': 'نهضة الأنبا موسى',
+        'startsAt': CairoTime.at(2027, 6, 22, 0).toUtc(),
+        'endsAt': CairoTime.at(2027, 7, 1, 23 * 60 + 59).toUtc(),
+        'active': true,
+        'replacesRegular': false,
+        'replaceDates': ['2027-07-05'],
+      },
+      expectedError: 'Schedule-replacement dates must fall within the season start and end dates.',
+    ),
+  );
+  await _verifySeasonBlockedSave(
+    tester,
+    siblings,
+    (
+      key: const ValueKey('dup-key'),
+      data: {
+        'key': 'apostles',
+        'nameAr': 'صوم الرسل ٢',
+        'startsAt': CairoTime.at(2027, 7, 1, 0).toUtc(),
+        'endsAt': CairoTime.at(2027, 7, 20, 23 * 60 + 59).toUtc(),
+        'active': true,
+      },
+      expectedError: 'Another active season with the same key overlaps these dates. Turn one off or change the dates.',
+    ),
+  );
+}
+
+Future<void> _verifySeasonOverlapSaves(WidgetTester tester, CollectionDef def, List<AdminDoc> siblings) async {
+  Map<String, dynamic>? saved;
+  // Overlapping active window with different key: shows warning banner, still saves.
+  await tester.pumpWidget(adminTestApp(DocEditor(
+    title: 'Season',
+    fields: def.fields,
+    def: def,
+    existingDocs: siblings,
+    data: {
+      'key': 'revival_moses',
+      'nameAr': 'نهضة الأنبا موسى',
+      'startsAt': CairoTime.at(2027, 6, 22, 0).toUtc(),
+      'endsAt': CairoTime.at(2027, 7, 1, 23 * 60 + 59).toUtc(),
+      'active': true,
+      'replacesRegular': false,
+      'replaceDates': ['2027-07-01'],
+    },
+    docId: 'rm',
+    popOnSave: false,
+    onSave: (d) async => saved = d,
+  )));
+  await tester.pumpAndSettle();
+
+  expect(find.byKey(const Key('season-overlap-warning')), findsOneWidget);
+  expect(find.textContaining("Apostles' Fast"), findsOneWidget);
+
+  await tester.enterText(find.byKey(const ValueKey('field-nameAr')), 'نهضة الأنبا موسى ٢٠٢٧');
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(const Key('editor-save')));
+  await tester.pumpAndSettle();
+  expect(saved, isNotNull);
+}
+
+Future<void> _verifySeasonBlockedSave(
+  WidgetTester tester,
+  List<AdminDoc> siblings,
+  ({Key key, Map<String, dynamic> data, String expectedError}) spec,
+) async {
+  final def = collectionById('seasons')!;
+  var saveCalls = 0;
+  await tester.pumpWidget(adminTestApp(DocEditor(
+    key: spec.key,
+    title: 'Season',
+    fields: def.fields,
+    def: def,
+    existingDocs: siblings,
+    data: spec.data,
+    popOnSave: false,
+    onSave: (_) async => saveCalls++,
+  )));
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(const Key('editor-save')));
+  await tester.pumpAndSettle();
+  expect(saveCalls, 0);
+  expect(find.byKey(const Key('editor-save-error')), findsOneWidget);
+  expect(find.text(spec.expectedError), findsOneWidget);
+}
+
+Future<void> _testSeasonKeyChange(WidgetTester tester) async {
+  tester.view.physicalSize = const Size(900, 3200);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+
+  final repo = _seasonKeyChangeBackend();
+  await tester.pumpWidget(adminTestApp(CollectionListScreen(repo: repo, def: collectionById('seasons')!)));
+  await tester.pumpAndSettle();
+
+  await tester.tap(find.text('صوم الرسل'));
+  await tester.pumpAndSettle();
+
+  // Change key from 'fast' to 'apostles'
+  await tester.tap(find.byKey(const ValueKey('field-key')));
+  await tester.pumpAndSettle();
+  await tester.tap(find.textContaining('Apostles').last);
+  await tester.pumpAndSettle();
+
+  // Tap save -> confirm dialog lists 2 affected services; cancel writes nothing
+  await tester.tap(find.byKey(const Key('editor-save')));
+  await tester.pumpAndSettle();
+  expect(find.byKey(const Key('seasonKeyChangeDialog')), findsOneWidget);
+  expect(find.textContaining('2 service(s) currently reference'), findsOneWidget);
+
+  await tester.tap(find.byKey(const Key('seasonKeyChange-cancel')));
+  await tester.pumpAndSettle();
+  expect(find.byKey(const Key('seasonKeyChangeDialog')), findsNothing);
+  expect([repo.batchCalls, repo.updates, repo.savedDocs, repo.savedPaths, repo.deletedIds], everyElement(isEmpty));
+
+  // Save again and choose "Move services & save"
+  await tester.tap(find.byKey(const Key('editor-save')));
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(const Key('seasonKeyChange-move')));
+  await tester.pumpAndSettle();
+
+  expect(repo.batchCalls.length, 1);
+  final batch = repo.batchCalls.single;
+  expect(batch.updates, {
+    ('seasons', 's1'): {'key': 'apostles'},
+    ('liturgies', 'l1'): {'seasonKey': 'apostles'},
+    ('liturgies', 'l2'): {'seasonKey': 'apostles'},
+  });
+  expect(batch.deletes, isEmpty);
+}
+
+TestAdminBackend _seasonKeyChangeBackend() => TestAdminBackend(initialCollections: {
+      'seasons': [
+        AdminDoc('s1', {
+          'key': 'fast',
+          'nameAr': 'صوم الرسل',
+          'nameEn': "Apostles' Fast",
+          'active': true,
+        }),
+      ],
+      'liturgies': [
+        AdminDoc('l1', {'nameAr': 'قداس ١', 'seasonKey': 'fast', 'weekday': 1, 'start': '07:00'}),
+        AdminDoc('l2', {'nameAr': 'قداس ٢', 'seasonKey': 'fast', 'weekday': 3, 'start': '08:00'}),
+        AdminDoc('l3', {'nameAr': 'قداس ٣', 'seasonKey': 'pascha', 'weekday': 7, 'start': '08:00'}),
+        AdminDoc('l4', {
+          'nameAr': 'محذوف',
+          'seasonKey': 'fast',
+          'weekday': 5,
+          'start': '08:00',
+          'deletedAt': DateTime.utc(2026, 1, 1),
+        }),
+      ],
+    });

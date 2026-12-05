@@ -3,7 +3,7 @@
 Code: `lib/ui/admin/` — `admin_page.dart`, `admin_access.dart`, `admin_schema.dart`, `doc_editor.dart`, `block_editors.dart`, `collection_list.dart`,
 `features_editor.dart`, `admin_screens.dart`, `admin_validators.dart`, `confirm_named.dart`, `unsaved_guard.dart`,
 `pending_delete.dart`, `unsaved_bar.dart`; data access `lib/data/admin_repository.dart`.
-Tests: `test/admin_test.dart`; server rules: `firestore.rules` + `tool/rules_test`.
+Tests: `test/admin/`; server rules: `firestore.rules` + `tool/rules_test`.
 
 ## How to sign in
 
