@@ -277,8 +277,12 @@
     // ADR-038: Flutter's first frame no longer hides the screen by itself —
     // the app says when its first real content is painted. Cap: 9 s after the
     // first frame (the app then shows its fallback / loading states).
+    window.addEventListener('app-content-ready', function () {
+      try { if (typeof performance !== 'undefined' && performance.mark) performance.mark('app-content-ready'); } catch (e) {}
+    });
     window.addEventListener('app-content-ready', splashDone);
     window.addEventListener('flutter-first-frame', function () {
+      try { if (typeof performance !== 'undefined' && performance.mark) performance.mark('flutter-first-frame'); } catch (e) {}
       appStarted = true;
       // The app is up under the loading screen: it stays visible until the
       // first content paints, but no longer swallows taps and clicks.

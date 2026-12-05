@@ -2726,3 +2726,14 @@ supersede them.
   4. Added `ValidityWindow` unit tests in `test/schedule_validity_test.dart` and a report-only 60-day schedule expansion `Stopwatch` microbenchmark in `test/occurrences_parity_test.dart` (`10x60d occurrencesForDay=1400`, `1000x nextValidWeeklyStart`: `324 ms` → `132 ms`).
 - **Consequences:** CodeScene scores reach `10.0` across all three modules (`schedule.dart` `8.28` → `10.0`, `season_schedule.dart` `10.0`, `recurrence_schedule.dart` `10.0`), `pre_commit_code_health_safeguard` passes, `flutter analyze` is clean, and `main.2f9722573220.dart.js` gzip `-9` is `1,351,002 B` (`+47,998 B` headroom, `0` deferred leaks).
 
+## ADR-121 — Performance Measurement Harness & P0 Live Baseline (`chore/perf-harness`)
+
+- **Context:** Before executing multi-phase web performance optimizations (`P1`–`P5`), we lacked a reproducible multi-route/multi-run Lighthouse runner, Flutter boot User Timing marks (`flutter-first-frame`, `app-content-ready`), and a `dart2js --dump-info` library/package size breakdown tool.
+- **Decision (measurement-only P0):**
+  1. Added `performance.mark('app-content-ready')` in a dedicated `app-content-ready` listener (ahead of `splashDone`) and `performance.mark('flutter-first-frame')` inside its existing `flutter-first-frame` handler in `web/index.html`, guarded by ES5 `typeof performance !== 'undefined' && performance.mark` checks and covered by `test/pagespeed_test.dart`.
+  2. Added `tool/perf/run_lighthouse.mjs` (+ `tool/perf/run_lighthouse.test.mjs`) using `lighthouse` and `chrome-launcher` devDependencies in `tool/package.json` to run 3x mobile + 3x desktop audits across `/`, `/mass-schedule`, and `/about`, compute medians, and persist raw JSON under `.work/perf/` (with `--disable-site-isolation-trials` / `--disable-features=IsolateOrigins,site-per-process,RenderDocument` so Chromium/Edge 143+ tracing does not hit `NO_NAVSTART` on Firebase Auth COOP frames).
+  3. Added `tool/perf/top_libs.py` (+ `tool/perf/top_libs_test.py`) parsing `build/web/main.dart.js.info.json` via `canonicalUri` (handling `<unnamed>` libraries cleanly) and reporting the top 25 packages and libraries.
+  4. Recorded the 18-run live baseline and `--dump-info` report in `docs/perf/README.md` (`Perf = 60` across all 6 route/preset groups, mobile TBT `45.0s–49.9s`, desktop TBT `3.4s–6.2s`, `3.46–4.46 MB` total bytes, `bfcache = fail` on all routes; top bloat findings: ~419 KB across non-AR/EN Material/Widgets/Cupertino localization tables + ~166 KB Sentry packages).
+- **Consequences:** No runtime UX, Hosting, or bundle behavior changes; establishes automated median benchmarking and exact package attribution for `P1`–`P5`. Post-deploy re-run of `run_lighthouse.mjs` populates live `flutter-first-frame` and `app-content-ready` marks.
+
+

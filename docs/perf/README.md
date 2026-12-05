@@ -1,0 +1,68 @@
+# Web Performance Measurement Harness & Baseline (`docs/perf/README.md`)
+
+Reproducible performance harness introduced in **P0 (`ADR-121`)** before changing runtime performance behavior.
+
+## Commands
+
+```bash
+# 1. Install Lighthouse harness dependencies locally (tool/node_modules is git-ignored)
+cd tool && npm install && cd ..
+
+# 2. Run 3x mobile + 3x desktop Lighthouse audits across /, /mass-schedule, /about
+node tool/perf/run_lighthouse.mjs --url=https://maximos-domadios-church.web.app --runs=3
+
+# 3. Inspect dart2js bundle composition (--dump-info)
+flutter build web --release --dump-info --source-maps
+python3 tool/perf/top_libs.py build/web/main.dart.js.info.json
+```
+
+Notes:
+- Raw per-run Lighthouse JSON output is saved under `.work/perf/lighthouse-<timestamp>.json` (git-ignored).
+- `tool/perf/run_lighthouse.mjs` uses an isolated temporary user profile (`lh-church-*`) per run and passes `--disable-site-isolation-trials --disable-features=IsolateOrigins,site-per-process,RenderDocument` so Chrome/Edge 143+ keeps the Firebase Auth iframe / COOP navigation in the traced renderer and avoids false `NO_NAVSTART` trace failures.
+- `web/index.html` records two `User Timing` marks (`performance.mark`):
+  - `flutter-first-frame`: fired on `flutter-first-frame`.
+  - `app-content-ready`: fired on `app-content-ready` (emitted by `ContentReady.signal()`).
+
+## P0 Live Production Baseline (`https://maximos-domadios-church.web.app`)
+
+Measured before any optimization changes (commit `45ae476` deployed on Hosting; 3 mobile + 3 desktop iterations per route, median values; raw artifact `.work/perf/lighthouse-2026-12-05T19-11-35-866Z.json`):
+
+| Route | Preset | Perf | A11y/BP/SEO | FCP | LCP | TBT | First Frame | Content Ready | Total | main.js | bfcache |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| `/` | mobile | 60 | 100/100/100 | 1.02s | 1.02s | 45018ms | n/a | n/a | 3.84 MB | 1022 KB | fail |
+| `/` | desktop | 60 | 100/100/100 | 0.33s | 0.33s | 6150ms | n/a | n/a | 3.88 MB | 1022 KB | fail |
+| `/mass-schedule` | mobile | 60 | 100/100/100 | 0.97s | 0.97s | 49512ms | n/a | n/a | 3.46 MB | 1022 KB | fail |
+| `/mass-schedule` | desktop | 60 | 100/100/100 | 0.35s | 0.35s | 4058ms | n/a | n/a | 3.48 MB | 1022 KB | fail |
+| `/about` | mobile | 60 | 100/100/100 | 1.03s | 1.03s | 49883ms | n/a | n/a | 4.45 MB | 1022 KB | fail |
+| `/about` | desktop | 60 | 100/100/100 | 0.31s | 0.31s | 3444ms | n/a | n/a | 4.46 MB | 1022 KB | fail |
+
+> **Why `First Frame` and `Content Ready` show `n/a` above:** Production at `45ae476` did not yet emit the `performance.mark(...)` events added in P0 (`ADR-121`). Post-deploy re-run immediately after P0 merges populates both columns.
+
+## P0 `--dump-info` Composition (`main.dart.js.info.json`)
+
+Program size: `6,280,407 B` (libraries sum: `5,088,449 B`).
+
+Top 15 packages:
+
+| # | Package | Size (B) | Share | Libs |
+|---:|---|---:|---:|---:|
+| 1 | `package:church_portal` | 1,230,628 | 19.6% | 165 |
+| 2 | `package:flutter` | 1,169,266 | 18.6% | 293 |
+| 3 | `package:material_ui` | 921,740 | 14.7% | 137 |
+| 4 | `dart:_engine` | 579,582 | 9.2% | 1 |
+| 5 | `dart:core` | 114,767 | 1.8% | 1 |
+| 6 | `package:sentry` | 100,119 | 1.6% | 122 |
+| 7 | `package:cupertino_ui` | 89,906 | 1.4% | 21 |
+| 8 | `package:flutter_localizations` | 74,822 | 1.2% | 4 |
+| 9 | `package:sentry_flutter` | 65,532 | 1.0% | 70 |
+| 10 | `dart:async` | 51,662 | 0.8% | 1 |
+| 11 | `package:riverpod` | 51,545 | 0.8% | 9 |
+| 12 | `dart:_js_helper` | 50,926 | 0.8% | 1 |
+| 13 | `dart:ui` | 42,374 | 0.7% | 1 |
+| 14 | `package:intl` | 38,897 | 0.6% | 17 |
+| 15 | `package:cloud_firestore_platform_interface` | 38,616 | 0.6% | 35 |
+
+Key findings from the P0 baseline:
+1. **Main-thread TBT dominates mobile (`45.0s–49.9s`) and desktop (`3.4s–6.2s`):** Initial HTML splash paints quickly (`FCP 0.97s–1.03s` mobile, `0.31s–0.35s` desktop), while Flutter + CanvasKit + Sentry + localization initialization block the main thread.
+2. **`bfcache` fails across every route** (`firebase.json` still sends `Cache-Control: no-cache, no-store, must-revalidate` on HTML documents).
+3. **Full Flutter localization tables (~419 KB combined across Material/Widgets/Cupertino) and `sentry`/`sentry_flutter` (`165,651 B`)** stand out as concrete P1–P2 optimization targets.

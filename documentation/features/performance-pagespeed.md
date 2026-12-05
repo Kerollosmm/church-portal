@@ -65,7 +65,12 @@
   `*.map`) فترجع 404 حقيقيًا. وقاعدة ثانية تغطي `/section/...` و `/page/...` وصفحات التفاصيل حتى لو كان المعرّف يحتوي نقطة. أُضيفت ترويسة `Cross-Origin-Opener-Policy:
   same-origin-allow-popups`.
 - بناء الويب في `ci.yml` و `deploy.yml` يضيف `--source-maps` (خرائط المصدر لأخطاء أوضح في Sentry و Lighthouse).
-- الاختبارات: `test/pagespeed_test.dart` و `test/content_ready_test.dart`.
+- **أدوات قياس الأداء وخط الأساس (ADR-121 / P0)**:
+  - يُسجِّل `web/index.html` علامتَي توقيت للمتصفح (`performance.mark`): `flutter-first-frame` عند أول إطار و`app-content-ready` عند جاهزية المحتوى الحقيقي عبر `ContentReady.signal()`.
+  - سكربت `tool/perf/run_lighthouse.mjs` ينفّذ 3 فحوصات موبايل و3 ديسكتوب على `/`, `/mass-schedule`, `/about` ويطبع جدول الوسطاء ويحفظ النتائج الخام في `.work/perf/` (مع خيارَي تعطيل عزل المواقع `site-isolation` لتفادي خطأ `NO_NAVSTART` في Chrome/Edge الحديث مع إطار تسجيل Firebase).
+  - سكربت `tool/perf/top_libs.py` يقرأ مخرجات `flutter build web --release --dump-info` (`build/web/main.dart.js.info.json`) لترتيب أكبر 25 حزمة ومكتبة داخل الحزمة المبنية.
+  - جدول خط الأساس الحي قبل التعديلات موثّق بالكامل في `docs/perf/README.md` (درجة الأداء `60`، وقت الحظر الكلي على الهاتف `45–50 ثانية`، فشل `bfcache` على جميع المسارات).
+- الاختبارات: `test/pagespeed_test.dart` و `test/content_ready_test.dart` و `tool/perf/run_lighthouse.test.mjs` و `tool/perf/top_libs_test.py`.
 
 ## النتائج
 

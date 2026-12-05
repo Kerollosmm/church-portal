@@ -73,7 +73,9 @@ jobs:
         run: flutter test
 
       - name: Tool and Web JS tests
-        run: node --test web/*.test.mjs tool/*.test.mjs
+        run: |
+          node --test web/*.test.mjs tool/*.test.mjs tool/perf/*.test.mjs
+          python3 -m unittest tool/perf/top_libs_test.py
 
       - name: Build web (release)
         # Not deployed: tagged `ci` so a crash while testing this build is
