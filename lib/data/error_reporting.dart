@@ -7,7 +7,9 @@
 // - No visitor identity, form text or URL query strings ([scrubEvent]).
 
 import 'dart:async';
+import 'dart:ui' as ui show ErrorCallback, PlatformDispatcher;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:sentry_flutter/sentry_flutter.dart';
 
@@ -149,6 +151,17 @@ class _PendingCapture {
   const _PendingCapture(this.error, this.stack, this.tags);
 }
 
+class _DeferredSentryConfig {
+  final String dsn;
+  final String environment;
+  final String? release;
+  const _DeferredSentryConfig({
+    required this.dsn,
+    required this.environment,
+    this.release,
+  });
+}
+
 /// Global entry point: the app reports through here, never through Sentry
 /// directly, so tests and builds without a DSN need nothing.
 class ErrorReporting {
@@ -164,6 +177,10 @@ class ErrorReporting {
   static bool _initPending = false;
   static bool _gateListenerRegistered = false;
   static final List<_PendingCapture> _pendingCaptures = [];
+  static FlutterExceptionHandler? _previousFlutterOnError;
+  static FlutterExceptionHandler? _earlyFlutterOnError;
+  static ui.ErrorCallback? _previousPlatformOnError;
+  static ui.ErrorCallback? _earlyPlatformOnError;
 
   /// The current page path (no query), set by the router.
   static String? _route;
@@ -186,14 +203,24 @@ class ErrorReporting {
   static Future<void> Function()? debugWaitBeforeInit;
   @visibleForTesting
   static SentryInitCallback? debugInitSentry;
+  @visibleForTesting
+  static bool? debugUseGuardedZone;
+  @visibleForTesting
+  static Future<void>? debugInitFuture;
+  @visibleForTesting
+  static Future<void>? debugLastFlushFuture;
 
   /// Clears deferred initialization state between tests.
   @visibleForTesting
   static void resetForTesting() {
+    _restoreEarlyErrorHandlers();
     _active = false;
     _initPending = false;
     _gateListenerRegistered = false;
     _route = null;
+    debugUseGuardedZone = null;
+    debugInitFuture = null;
+    debugLastFlushFuture = null;
     _pendingCaptures.clear();
   }
 
@@ -204,7 +231,7 @@ class ErrorReporting {
     debugSink?.call(error, stack, tags);
     if (!gate.enabled) return;
     if (_active) {
-      _sendCaptured(error, stack, tags);
+      unawaited(_sendCaptured(error, stack, tags));
       return;
     }
     if (_initPending) {
@@ -219,13 +246,12 @@ class ErrorReporting {
     _pendingCaptures.add(_PendingCapture(error, stack, tags));
   }
 
-  static void _sendCaptured(Object error, StackTrace? stack, Map<String, String> tags) {
-    unawaited(Sentry.captureException(error, stackTrace: stack, withScope: (scope) {
-      for (final e in tags.entries) {
-        scope.setTag(e.key, e.value);
-      }
-    }).then((_) {}, onError: (Object _) {}));
-  }
+  static Future<void> _sendCaptured(Object error, StackTrace? stack, Map<String, String> tags) =>
+      Sentry.captureException(error, stackTrace: stack, withScope: (scope) {
+        for (final e in tags.entries) {
+          scope.setTag(e.key, e.value);
+        }
+      }).then((_) {}, onError: (Object _) {});
 
   static void _flushPendingCaptures() {
     if (!_active || !gate.enabled) {
@@ -235,9 +261,11 @@ class ErrorReporting {
     if (_pendingCaptures.isEmpty) return;
     final batch = List<_PendingCapture>.of(_pendingCaptures);
     _pendingCaptures.clear();
-    for (final item in batch) {
-      _sendCaptured(item.error, item.stack, item.tags);
-    }
+    final flush = Future.wait([
+      for (final item in batch) _sendCaptured(item.error, item.stack, item.tags),
+    ]).then((_) {});
+    debugLastFlushFuture = flush;
+    unawaited(flush);
   }
 
   /// The `beforeSend` of every event: waits for the admin switch, drops the
@@ -288,6 +316,45 @@ class ErrorReporting {
     });
   }
 
+  static void _installEarlyErrorHandlers() {
+    if (_earlyFlutterOnError == null) {
+      final prevFlutter = FlutterError.onError;
+      _previousFlutterOnError = prevFlutter;
+      _earlyFlutterOnError = (FlutterErrorDetails details) {
+        if (details.silent != true) {
+          capture(details.exception, details.stack, section: 'flutter_error', source: 'early_startup');
+        }
+        prevFlutter?.call(details);
+      };
+      FlutterError.onError = _earlyFlutterOnError;
+    }
+    if (_earlyPlatformOnError == null) {
+      final prevPlatform = ui.PlatformDispatcher.instance.onError;
+      _previousPlatformOnError = prevPlatform;
+      _earlyPlatformOnError = (Object error, StackTrace stack) {
+        capture(error, stack, section: 'platform_error', source: 'early_startup');
+        return prevPlatform?.call(error, stack) ?? false;
+      };
+      ui.PlatformDispatcher.instance.onError = _earlyPlatformOnError;
+    }
+  }
+
+  static void _restoreEarlyErrorHandlers() {
+    final earlyFlutter = _earlyFlutterOnError;
+    if (earlyFlutter != null && identical(FlutterError.onError, earlyFlutter)) {
+      FlutterError.onError = _previousFlutterOnError;
+    }
+    _earlyFlutterOnError = null;
+    _previousFlutterOnError = null;
+
+    final earlyPlatform = _earlyPlatformOnError;
+    if (earlyPlatform != null && identical(ui.PlatformDispatcher.instance.onError, earlyPlatform)) {
+      ui.PlatformDispatcher.instance.onError = _previousPlatformOnError;
+    }
+    _earlyPlatformOnError = null;
+    _previousPlatformOnError = null;
+  }
+
   static Future<void> _defaultWaitAfterFirstFrame() async {
     final binding = WidgetsFlutterBinding.ensureInitialized();
     final completer = Completer<void>();
@@ -302,20 +369,19 @@ class ErrorReporting {
     await Future<void>.delayed(const Duration(milliseconds: 500));
   }
 
-  static Future<void> _initAfterBoot({
-    required String dsn,
-    required String environment,
-    String? release,
-  }) async {
+  static Future<void> _initAfterBoot(_DeferredSentryConfig config) async {
     try {
       await (debugWaitBeforeInit ?? _defaultWaitAfterFirstFrame)();
       if (!gate.enabled) {
+        _restoreEarlyErrorHandlers();
         _initPending = false;
         _pendingCaptures.clear();
         return;
       }
+      // Hand off global handlers to SentryFlutter.init so it chains the true originals.
+      _restoreEarlyErrorHandlers();
       final initFn = debugInitSentry ?? (opts) => SentryFlutter.init(opts);
-      await initFn((o) => configure(o, dsn: dsn, environment: environment, release: release));
+      await initFn((o) => configure(o, dsn: config.dsn, environment: config.environment, release: config.release));
       if (!gate.enabled) {
         _active = false;
         _initPending = false;
@@ -332,32 +398,93 @@ class ErrorReporting {
       installSentryJsGate(gate.allowed);
       _flushPendingCaptures();
     } catch (e) {
+      _restoreEarlyErrorHandlers();
       _initPending = false;
       _pendingCaptures.clear();
       debugPrint('Sentry init failed, running without error reporting: $e');
     }
   }
 
+  static void _scheduleDeferredInit(_DeferredSentryConfig config) {
+    final initFuture = _initAfterBoot(config);
+    debugInitFuture = initFuture;
+    unawaited(initFuture);
+  }
+
+  static Future<void> _startWithDeferredInit(
+    FutureOr<void> Function() appRunner,
+    _DeferredSentryConfig config,
+  ) async {
+    _installEarlyErrorHandlers();
+    _initPending = true;
+    final Future<void> appFuture;
+    try {
+      appFuture = Future<void>.value(appRunner());
+    } catch (error, stack) {
+      capture(error, stack, section: 'startup', source: 'app_runner');
+      _scheduleDeferredInit(config);
+      rethrow;
+    }
+    _scheduleDeferredInit(config);
+    try {
+      await appFuture;
+    } catch (error, stack) {
+      capture(error, stack, section: 'startup', source: 'app_runner');
+      rethrow;
+    }
+  }
+
+  static Future<void> _executeGuardedStart(
+    FutureOr<void> Function() appRunner,
+    _DeferredSentryConfig config,
+  ) {
+    final completer = Completer<void>();
+    runZonedGuarded(
+      () {
+        _startWithDeferredInit(appRunner, config).then(
+          (_) {
+            if (!completer.isCompleted) completer.complete();
+          },
+          onError: (Object error, StackTrace stack) {
+            if (!completer.isCompleted) completer.completeError(error, stack);
+          },
+        );
+      },
+      (Object error, StackTrace stack) {
+        capture(error, stack, section: 'unhandled', source: 'zone');
+        debugPrint('Uncaught zone error: $error');
+      },
+    );
+    return completer.future;
+  }
+
   /// Starts [appRunner] immediately without blocking boot on Sentry SDK
-  /// initialization. When a DSN is configured, Sentry initializes after the
-  /// first frame (+500 ms) and flushes any buffered early captures.
+  /// initialization. When a DSN is configured, installs temporary early-boot
+  /// error handlers (`FlutterError.onError`, `PlatformDispatcher.onError`, and
+  /// `runZonedGuarded` on web), defers `SentryFlutter.init` past the first
+  /// frame (+500 ms), and flushes buffered pre-init captures once active.
   static Future<void> run(FutureOr<void> Function() appRunner, {String? dsn, String? environment, String? release}) async {
     _registerGateListener();
     final useDsn = dsn ?? AppConfig.sentryDsn;
     if (useDsn == null || useDsn.isEmpty) {
+      _restoreEarlyErrorHandlers();
       _active = false;
       _initPending = false;
       _pendingCaptures.clear();
       await appRunner();
       return;
     }
-    _initPending = true;
-    unawaited(_initAfterBoot(
+    final config = _DeferredSentryConfig(
       dsn: useDsn,
       environment: environment ?? AppConfig.sentryEnvironment,
       release: release ?? AppConfig.sentryRelease,
-    ));
-    await appRunner();
+    );
+    final useZone = debugUseGuardedZone ?? (kIsWeb && identical(Zone.current, Zone.root));
+    if (useZone) {
+      await _executeGuardedStart(appRunner, config);
+      return;
+    }
+    await _startWithDeferredInit(appRunner, config);
   }
 
   /// Sends one harmless test event (admin "Send test error", owner only).
