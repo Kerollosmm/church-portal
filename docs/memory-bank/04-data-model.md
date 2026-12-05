@@ -8,7 +8,7 @@ Four places must agree for every field — change them together:
 3. **Security rules** — `firestore.rules` (`valid<Collection>()` key allow-lists, types, sizes).
 4. **Seed** — `tool/gen_seed.py` → `assets/seed/seed.json` (+ `tool/known_seed_ids.json`, `tool/retired_seed_ids.json`).
 
-`test/admin_test.dart` ("firestore.rules allow-lists cover every admin field and every seed key") and
+`test/admin/schema_test.dart` ("firestore.rules allow-lists cover every admin field and every seed key") and
 `tool/rules_test` ("every seed document passes validation") fail if 2/3/4 drift apart.
 
 ## Conventions
