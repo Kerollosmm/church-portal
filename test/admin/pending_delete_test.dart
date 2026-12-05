@@ -89,11 +89,15 @@ void main() {
       await tester.pump();
       expect(find.text('تراجع'), findsOneWidget);
 
-      // Advance past 10s anchor while soft-delete write is still in flight; queue newer SnackBar before completion.
+      // Advance past 10s anchor while write stays held; dismiss Undo bar and show newer SnackBar before completion.
       await tester.pump(const Duration(seconds: 10));
       final messenger = ScaffoldMessenger.of(tester.element(find.byType(FloatingActionButton)));
+      messenger.hideCurrentSnackBar();
       messenger.showSnackBar(const SnackBar(content: Text('Newer non-undo note')));
-      await tester.pump();
+      await tester.pumpAndSettle();
+      expect(find.text('تراجع'), findsNothing);
+      expect(find.text('Newer non-undo note'), findsOneWidget);
+
       updHold.complete();
       await tester.pumpAndSettle();
       expect(find.text('تراجع'), findsNothing);

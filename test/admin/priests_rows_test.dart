@@ -553,6 +553,7 @@ void main() {
       final outerCorner = idleTopLeft + const Offset(2, 2);
       final c = repo.hold('priests', 'p1');
       await tester.tapAt(outerCorner); // Tap 1 near edge of enabled 48x48 target
+      expect(repo.updates.where((u) => u.collection == 'priests' && u.id == 'p1'), hasLength(1));
       await tester.tap(btn); // Tap 2 before rebuild: ignored by _togglingVisibility
       await tester.pump();
 
