@@ -29,6 +29,40 @@ _SOURCE_MAP_RE = re.compile(rb'(?m)^//# sourceMappingURL=main\.dart\.js\.map[ \t
 _BOOTSTRAP_MAIN_JS_RE = re.compile(
     r'''(['"])mainJsPath\1(\s*:\s*)(['"])main\.dart\.js\3'''
 )
+_MAIN_PRELOAD_RE = re.compile(
+    r'<link\s+rel="preload"\s+href="main(?:\.[0-9a-f]{12})?\.dart\.js"\s+as="script"[^>]*>\s*\r?\n?'
+)
+_HEAD_CLOSE_RE = re.compile(r'</head>', re.IGNORECASE)
+_SKIP_HTML_DIRS = {'assets', 'canvaskit'}
+
+
+def _upsert_main_preload(html_text: str, hashed_main: str) -> str:
+    """Injects or replaces the high-priority main bundle preload before </head>."""
+    if 'flutter_bootstrap.js' not in html_text:
+        return html_text
+    tag = f'<link rel="preload" href="{hashed_main}" as="script" fetchpriority="high">'
+    if tag in html_text and len(_MAIN_PRELOAD_RE.findall(html_text)) == 1:
+        return html_text
+    cleaned = _MAIN_PRELOAD_RE.sub('', html_text)
+    if _HEAD_CLOSE_RE.search(cleaned):
+        return _HEAD_CLOSE_RE.sub(lambda _: f'{tag}</head>', cleaned, count=1)
+    return html_text
+
+
+def _prepare_html_preloads(web_dir: str, hashed_main: str) -> None:
+    """Updates all built HTML files referencing flutter_bootstrap.js to preload main.<hash>.dart.js."""
+    for root, dirs, files in os.walk(web_dir):
+        dirs[:] = [d for d in dirs if d not in _SKIP_HTML_DIRS]
+        for fname in files:
+            if not fname.endswith('.html'):
+                continue
+            html_path = os.path.join(root, fname)
+            with open(html_path, 'r', encoding='utf-8') as fh:
+                content = fh.read()
+            updated = _upsert_main_preload(content, hashed_main)
+            if updated != content:
+                with open(html_path, 'w', encoding='utf-8', newline='') as fh:
+                    fh.write(updated)
 
 
 def _prepare_bootstrap(web_dir: str, hashed_main: str) -> tuple[str, str | None]:
@@ -73,6 +107,7 @@ def fingerprint(web_dir: str) -> tuple[str, str] | None:
             if updated_bootstrap is not None:
                 with open(bootstrap_path, 'w', encoding='utf-8', newline='') as fh:
                     fh.write(updated_bootstrap)
+            _prepare_html_preloads(web_dir, hashed[0])
             return None
         if len(hashed) > 1:
             sys.exit(f'Multiple fingerprinted main bundles found in {web_dir}: {hashed}')
@@ -111,6 +146,7 @@ def fingerprint(web_dir: str) -> tuple[str, str] | None:
     if updated_bootstrap is not None:
         with open(bootstrap_path, 'w', encoding='utf-8', newline='') as fh:
             fh.write(updated_bootstrap)
+    _prepare_html_preloads(web_dir, hashed_main)
     return ('main.dart.js', hashed_main)
 
 

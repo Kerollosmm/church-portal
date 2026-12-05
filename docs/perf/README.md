@@ -36,7 +36,15 @@ Measured before any optimization changes (commit `45ae476` deployed on Hosting; 
 | `/about` | mobile | 60 | 100/100/100 | 1.03s | 1.03s | 49883ms | n/a | n/a | 4.45 MB | 1022 KB | fail |
 | `/about` | desktop | 60 | 100/100/100 | 0.31s | 0.31s | 3444ms | n/a | n/a | 4.46 MB | 1022 KB | fail |
 
-> **Why `First Frame` and `Content Ready` show `n/a` above:** Production at `45ae476` did not yet emit the `performance.mark(...)` events added in P0 (`ADR-121`). Post-deploy re-run immediately after P0 merges populates both columns.
+> **Live P0 User Timing verification (commit `a52434f`, `/`, 3 runs each, raw artifact `.work/perf/lighthouse-2026-12-05T20-37-10-558Z.json`):**
+> - `/` mobile: Perf `60`, FCP `1.03s`, LCP `1.03s`, TBT `43386ms`, **`First Frame` `14.23s`**, **`Content Ready` `24.44s`**, Total `3.84 MB`, `bfcache: fail`
+> - `/` desktop: Perf `63`, FCP `0.49s`, LCP `0.49s`, TBT `5076ms`, **`First Frame` `21.79s`**, **`Content Ready` `11.18s`**, Total `3.40 MB`, `bfcache: fail`
+
+## P1 Optimization Changes (`perf/boot-critical-path`, `ADR-122`)
+
+- **Non-blocking Sentry startup (`lib/data/error_reporting.dart`):** `ErrorReporting.run` launches `appRunner()` immediately without awaiting `SentryFlutter.init`, deferring SDK initialization until after the first frame (`+500ms`), buffering up to 16 pre-init captures, and skipping init if `settings/features.errorReporting` disables it first.
+- **Boot resource priority (`web/index.html`, `tool/fingerprint_web_bundle.py`):** Firebase SDK `<link rel="modulepreload">` tags are marked `fetchpriority="low"`, and `fingerprint_web_bundle.py` idempotently injects `<link rel="preload" href="main.<hash>.dart.js" as="script" fetchpriority="high">` across `index.html` and route HTML shells.
+- **Browser `bfcache` enabled (`firebase.json`):** HTML routes and bootstrap scripts switch from `no-cache, no-store, must-revalidate` to `no-cache, max-age=0, must-revalidate` (allowing back/forward cache restores—which resume without an HTTP request—while network requests revalidate via ETag).
 
 ## P0 `--dump-info` Composition (`main.dart.js.info.json`)
 

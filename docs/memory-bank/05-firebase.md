@@ -246,7 +246,7 @@ App target settings:
   `/ask`) drop the canonical link and add `<meta name="robots" content="noindex">` instead (never both); item
   detail pages (PR #13) are indexable only while the item's page is available (`ItemDetailPage`). **Static per-route
   `.html` OG shells (`PR 7A`, `#108`, `ADR-106`):** `deploy.yml` runs `tool/gen_og_shells.mjs` after building web,
-  exporting Firestore public content (`SAVE_EXPORT_PATH=$RUNNER_TEMP/public_content.json`), and fetching `/data/readings/*.json`; it clones `build/web/index.html` into extensionless `.html` files for every indexable static route, custom section/page, open detail page, and `/readings/<date>`, rewriting `<title>`, `description`, `og:*`, `twitter:*`, and `<link rel="canonical">` with HTML-escaped strings and HTTPS/fallback `/og-image.jpg` while keeping `cleanUrls: true` and `**/*.html` `Cache-Control: no-cache, no-store, must-revalidate`. **`sitemap.xml` is generated at deploy (PR #30, ADR-038):**
+  exporting Firestore public content (`SAVE_EXPORT_PATH=$RUNNER_TEMP/public_content.json`), and fetching `/data/readings/*.json`; it clones `build/web/index.html` into extensionless `.html` files for every indexable static route, custom section/page, open detail page, and `/readings/<date>`, rewriting `<title>`, `description`, `og:*`, `twitter:*`, and `<link rel="canonical">` with HTML-escaped strings and HTTPS/fallback `/og-image.jpg` while keeping `cleanUrls: true` and `**/*.html` `Cache-Control: no-cache, max-age=0, must-revalidate` (enabling `bfcache`, ADR-122). **`sitemap.xml` is generated at deploy (PR #30, ADR-038):**
   `deploy.yml` → `build` runs `tool/build_sitemap.sh` after `flutter build web` with the deploy key
   (`firebase-credentials`, `continue-on-error`): `tool/export_public_content.js` reads `settings/features` + the 7
   detail collections + `categories` + `pages` with **`get()` only** (never writes), `dart run tool/gen_sitemap.dart`
@@ -269,17 +269,20 @@ App target settings:
   geolocation=()` (PR 1, SEC-05);
   images/fonts and `canvaskit/**` → `public, max-age=604800` (7 days).
   `**/*.@(js|mjs|wasm)` → 30 days + `stale-while-revalidate` (this also covers canvaskit `.js` / `.wasm`, which stay cached).
-  **ADR-069 / ADR-088 (PR 6G):** `main.dart.js` (and its `.map`) is content-hashed by `tool/fingerprint_web_bundle.py`
-  into `main.<sha256[:12]>.dart.js` (rewriting `//# sourceMappingURL=` and `"mainJsPath"` in `flutter_bootstrap.js`),
+  **ADR-069 / ADR-088 / ADR-122 (PR 6G, P1):** `main.dart.js` (and its `.map`) is content-hashed by `tool/fingerprint_web_bundle.py`
+  into `main.<sha256[:12]>.dart.js` (rewriting `//# sourceMappingURL=`, `"mainJsPath"` in `flutter_bootstrap.js`, and
+  injecting `<link rel="preload" href="main.<hash>.dart.js" as="script" fetchpriority="high">` into `index.html` and route
+  `.html` shells),
   allowing `/main.*.dart.js` to be served with `Cache-Control: public, max-age=31536000, immutable` so return visitors
   never re-download the ~1.35 MB entry bundle. Deferred `main.dart.js_*.part.js` chunks (whose filenames are compiled
   into `main.dart.js`), unhashed `main.dart.@(js|mjs|wasm)`, and boot entrypoints (`flutter_bootstrap.js`, `index.html`,
-  `version.json`, `firebase-messaging-sw.js`, `push_client.js`) stay un-cached / revalidated (`no-cache` or
-  `no-cache, no-store, must-revalidate`) so browsers never load mismatched chunks; `DeferredLoader` still reloads the
-  tab once per session on a stale-chunk mismatch. `web/index.html` also preconnects `www.gstatic.com` and
-  `firestore.googleapis.com` and preloads pinned ES modules `firebasejs/13.1.0/firebase-app.js`,
-  `firebase-firestore-pipelines.js`, `firebase-auth.js`, and `firebase-app-check.js`
-  (`modulepreload`, enforced in CI against `firebase_core_web`).
+  `version.json`, `firebase-messaging-sw.js`, `push_client.js`) stay immediately revalidated (`no-cache` or
+  `no-cache, max-age=0, must-revalidate` — allowing `bfcache` restores without an HTTP request while network loads revalidate with the server on each request) so browsers never load mismatched
+  chunks on network navigations; `DeferredLoader` reloads the
+  tab once per session on a stale-chunk mismatch (`'not loaded'`), and Retry reloads the web page on any deferred-part failure so `bfcache`-restored pages recover cleanly if a newer release removed an old `.part.js` chunk. `web/index.html` also preconnects `www.gstatic.com` and
+  `firestore.googleapis.com` and preloads pinned ES modules `firebasejs/13.1.0/firebase-app.js` and
+  `firebase-firestore-pipelines.js` (`modulepreload` with `fetchpriority="low"`, enforced in CI against
+  `firebase_core_web`).
   **Icon fonts are fingerprinted (PR #23):** `flutter build web` tree-shakes `MaterialIcons-Regular.otf` /
   `CupertinoIcons.ttf` to the icons in use but keeps one file name, so the 7-day font cache kept an old subset and
   icons added later (the PR #18 admin menu entries) drew as blank space. `tool/fingerprint_icon_fonts.py` (run by

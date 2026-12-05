@@ -82,12 +82,20 @@ class _DeferredLoaderState extends State<DeferredLoader> {
 
   void _retry() {
     final err = _lastError;
-    if (err != null && isStaleDeferredChunkError(err)) {
+    if (err is DeferredLoadException) {
       final forceReload = debugForcePageReload ?? forceReloadStaleDeferredChunk;
-      setState(() {
-        _future = forceReload() ? _awaitReloadOrFail(err, StackTrace.current) : Future<void>.error(err);
-      });
-      return;
+      if (forceReload()) {
+        setState(() {
+          _future = _awaitReloadOrFail(err, StackTrace.current);
+        });
+        return;
+      }
+      if (isStaleDeferredChunkError(err)) {
+        setState(() {
+          _future = Future<void>.error(err);
+        });
+        return;
+      }
     }
     // Block body: an arrow would hand the assigned Future back to setState.
     setState(() {

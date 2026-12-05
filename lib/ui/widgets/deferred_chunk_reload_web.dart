@@ -29,7 +29,8 @@ bool reloadStaleDeferredChunk(Object error) {
   }
 }
 
-/// Unconditional page reload for user-initiated Retry after a stale-chunk mismatch.
+/// Unconditional page reload for user-initiated Retry after a failed deferred chunk load
+/// (covers both stale-hash mismatches and bfcache-restored pages requesting removed parts).
 bool forceReloadStaleDeferredChunk() {
   try {
     web.window.location.reload();

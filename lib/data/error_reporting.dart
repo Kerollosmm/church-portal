@@ -7,8 +7,10 @@
 // - No visitor identity, form text or URL query strings ([scrubEvent]).
 
 import 'dart:async';
+import 'dart:ui' as ui show ErrorCallback, PlatformDispatcher;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 import 'package:sentry_flutter/sentry_flutter.dart';
 
 import '../config/app_config.dart';
@@ -138,16 +140,103 @@ Breadcrumb? scrubBreadcrumb(Breadcrumb? b) {
   return b;
 }
 
+typedef SentryInitCallback = Future<void> Function(
+  FutureOr<void> Function(SentryFlutterOptions options) optionsConfiguration,
+);
+
+class _PendingCapture {
+  final Object error;
+  final StackTrace? stack;
+  final Map<String, String> tags;
+  final Mechanism? mechanism;
+  final SentryLevel? level;
+  const _PendingCapture(this.error, this.stack, this.tags, {this.mechanism, this.level});
+}
+
+class _DeferredSentryConfig {
+  final String dsn;
+  final String environment;
+  final String? release;
+  const _DeferredSentryConfig({
+    required this.dsn,
+    required this.environment,
+    this.release,
+  });
+}
+
+class _RestoreEarlyHandlersIntegration implements Integration<SentryOptions> {
+  const _RestoreEarlyHandlersIntegration(this._restore);
+
+  final void Function() _restore;
+
+  @override
+  FutureOr<void> call(Hub hub, SentryOptions options) {
+    _restore();
+  }
+
+  @override
+  FutureOr<void> close() {}
+}
+
+class _PendingEnvelopeTransport implements Transport {
+  _PendingEnvelopeTransport(this._inner);
+
+  final Transport _inner;
+  final List<SentryEnvelope> _pending = [];
+  bool _ready = false;
+  bool _closed = false;
+
+  @override
+  Future<SentryId?> send(SentryEnvelope envelope) async {
+    if (_closed) return SentryId.empty();
+    if (_ready) return _inner.send(envelope);
+    if (_pending.length >= ErrorReporting._maxPendingCaptures) {
+      _pending.removeAt(0);
+    }
+    _pending.add(envelope);
+    return envelope.header.eventId;
+  }
+
+  Future<void>? flushAndActivate() {
+    if (_closed) {
+      _pending.clear();
+      return null;
+    }
+    _ready = true;
+    if (_pending.isEmpty) return null;
+    final batch = List<SentryEnvelope>.of(_pending);
+    _pending.clear();
+    return Future.wait([
+      for (final envelope in batch) _inner.send(envelope),
+    ]).then((_) {}, onError: (Object _) {});
+  }
+
+  void discard() {
+    _closed = true;
+    _ready = false;
+    _pending.clear();
+  }
+}
+
 /// Global entry point: the app reports through here, never through Sentry
 /// directly, so tests and builds without a DSN need nothing.
 class ErrorReporting {
   ErrorReporting._();
+
+  static const int _maxPendingCaptures = 16;
 
   static final ErrorReportingGate gate = ErrorReportingGate();
 
   /// Sentry was initialised (a DSN was configured and the SDK started).
   static bool get active => _active;
   static bool _active = false;
+  static bool _initPending = false;
+  static bool _gateListenerRegistered = false;
+  static final List<_PendingCapture> _pendingCaptures = [];
+  static FlutterExceptionHandler? _previousFlutterOnError;
+  static FlutterExceptionHandler? _earlyFlutterOnError;
+  static ui.ErrorCallback? _previousPlatformOnError;
+  static ui.ErrorCallback? _earlyPlatformOnError;
 
   /// The current page path (no query), set by the router.
   static String? _route;
@@ -165,17 +254,101 @@ class ErrorReporting {
   @visibleForTesting
   static void Function(Object error, StackTrace? stack, Map<String, String> tags)? debugSink;
 
+  /// Test hooks overriding deferred boot delay and SDK initializer cleanly.
+  @visibleForTesting
+  static Future<void> Function()? debugWaitBeforeInit;
+  @visibleForTesting
+  static SentryInitCallback? debugInitSentry;
+  @visibleForTesting
+  static bool? debugUseGuardedZone;
+  @visibleForTesting
+  static bool? debugWrapPreInitTransport;
+  @visibleForTesting
+  static Future<void>? debugInitFuture;
+  @visibleForTesting
+  static Future<void>? debugLastFlushFuture;
+
+  /// Clears deferred initialization state between tests.
+  @visibleForTesting
+  static void resetForTesting() {
+    _restoreEarlyErrorHandlers();
+    _active = false;
+    _initPending = false;
+    _gateListenerRegistered = false;
+    _route = null;
+    debugUseGuardedZone = null;
+    debugWrapPreInitTransport = null;
+    debugInitFuture = null;
+    debugLastFlushFuture = null;
+    _pendingCaptures.clear();
+  }
+
+  static bool get _bufferingEarly => _initPending && !_active;
+
   /// Reports a caught [error]. [section] names the feature (`content:<stream>`,
   /// `assistant`, `contact`, `admin`); the current route is added.
   static void capture(Object error, StackTrace? stack, {required String section, String? source}) {
-    final tags = {'section': section, 'route': ?_route, 'source': ?source};
-    debugSink?.call(error, stack, tags);
-    if (!_active || !gate.enabled) return;
-    unawaited(Sentry.captureException(error, stackTrace: stack, withScope: (scope) {
-      for (final e in tags.entries) {
+    _recordCapture(_PendingCapture(error, stack, {'section': section, 'route': ?_route, 'source': ?source}));
+  }
+
+  static void _recordCapture(_PendingCapture item) {
+    debugSink?.call(item.error, item.stack, item.tags);
+    if (!gate.enabled) return;
+    if (_active) {
+      unawaited(_sendCaptured(item));
+      return;
+    }
+    if (_initPending) {
+      _enqueuePendingCapture(item);
+    }
+  }
+
+  static void _enqueuePendingCapture(_PendingCapture item) {
+    if (_pendingCaptures.length >= _maxPendingCaptures) {
+      _pendingCaptures.removeAt(0);
+    }
+    _pendingCaptures.add(item);
+  }
+
+  static Future<void> _sendCaptured(_PendingCapture item) {
+    void applyTags(Scope scope) {
+      for (final e in item.tags.entries) {
         scope.setTag(e.key, e.value);
       }
-    }).then((_) {}, onError: (Object _) {}));
+    }
+
+    if (item.mechanism != null) {
+      final event = SentryEvent(
+        throwable: ThrowableMechanism(item.mechanism!, item.error),
+        level: item.level,
+      );
+      return Sentry.captureEvent(event, stackTrace: item.stack, withScope: applyTags)
+          .then((_) {}, onError: (Object _) {});
+    }
+    return Sentry.captureException(item.error, stackTrace: item.stack, withScope: applyTags)
+        .then((_) {}, onError: (Object _) {});
+  }
+
+  static void _flushPendingCaptures([_PendingEnvelopeTransport? pendingTransport]) {
+    if (!_active || !gate.enabled) {
+      pendingTransport?.discard();
+      _pendingCaptures.clear();
+      return;
+    }
+    final flushes = <Future<void>>[
+      ?pendingTransport?.flushAndActivate(),
+    ];
+    if (_pendingCaptures.isNotEmpty) {
+      final batch = List<_PendingCapture>.of(_pendingCaptures);
+      _pendingCaptures.clear();
+      flushes.addAll([
+        for (final item in batch) _sendCaptured(item),
+      ]);
+    }
+    if (flushes.isEmpty) return;
+    final flush = Future.wait(flushes).then((_) {});
+    debugLastFlushFuture = flush;
+    unawaited(flush);
   }
 
   /// The `beforeSend` of every event: waits for the admin switch, drops the
@@ -212,39 +385,222 @@ class ErrorReporting {
     o.beforeBreadcrumb = (b, _) => scrubBreadcrumb(b);
   }
 
-  /// Starts Sentry around [runApp] when a DSN is configured; otherwise just
-  /// runs the app (reporting off). Never throws because of Sentry.
-  static Future<void> run(FutureOr<void> Function() appRunner, {String? dsn, String? environment, String? release}) async {
-    final useDsn = dsn ?? AppConfig.sentryDsn;
-    if (useDsn == null || useDsn.isEmpty) {
-      _active = false;
-      await appRunner();
-      return;
-    }
-    try {
-      await SentryFlutter.init(
-        (o) => configure(o,
-            dsn: useDsn, environment: environment ?? AppConfig.sentryEnvironment, release: release ?? AppConfig.sentryRelease),
-        appRunner: () async {
-          _active = true;
-          // The Sentry JS SDK (web) reports window errors itself; give it the
-          // same switch and scrubbing.
-          installSentryJsGate(gate.allowed);
-          await appRunner();
-        },
-      );
-    } catch (e) {
-      debugPrint('Sentry init failed, running without error reporting: $e');
-      if (!_active) await appRunner();
-    }
-    // Switched off in /admin: close the SDK (stops the JS / native handlers
-    // too). Switching it back on takes effect at the next visit / app start.
+  static void _registerGateListener() {
+    if (_gateListenerRegistered) return;
+    _gateListenerRegistered = true;
+    // Switched off in /admin: close the SDK (stops JS / native handlers too).
     gate.addListener((enabled) {
-      if (!enabled && _active) {
+      if (enabled) return;
+      _pendingCaptures.clear();
+      if (_active) {
         _active = false;
         unawaited(Sentry.close());
       }
     });
+  }
+
+  static void _installEarlyFlutterHandler() {
+    if (_earlyFlutterOnError != null) return;
+    final prevFlutter = FlutterError.onError;
+    _previousFlutterOnError = prevFlutter;
+    _earlyFlutterOnError = (FlutterErrorDetails details) {
+      if (_bufferingEarly) {
+        if (details.silent != true) {
+          capture(details.exception, details.stack, section: 'flutter_error', source: 'early_startup');
+        }
+      }
+      prevFlutter?.call(details);
+    };
+    FlutterError.onError = _earlyFlutterOnError;
+  }
+
+  static void _installEarlyPlatformHandler() {
+    if (_earlyPlatformOnError != null) return;
+    final prevPlatform = ui.PlatformDispatcher.instance.onError;
+    _previousPlatformOnError = prevPlatform;
+    _earlyPlatformOnError = (Object error, StackTrace stack) {
+      if (_bufferingEarly) {
+        capture(error, stack, section: 'platform_error', source: 'early_startup');
+      }
+      return prevPlatform?.call(error, stack) ?? false;
+    };
+    ui.PlatformDispatcher.instance.onError = _earlyPlatformOnError;
+  }
+
+  static void _installEarlyErrorHandlers() {
+    _installEarlyFlutterHandler();
+    _installEarlyPlatformHandler();
+  }
+
+  static void _restoreEarlyErrorHandlers() {
+    final earlyFlutter = _earlyFlutterOnError;
+    if (earlyFlutter != null && identical(FlutterError.onError, earlyFlutter)) {
+      FlutterError.onError = _previousFlutterOnError;
+    }
+    _earlyFlutterOnError = null;
+    _previousFlutterOnError = null;
+
+    final earlyPlatform = _earlyPlatformOnError;
+    if (earlyPlatform != null && identical(ui.PlatformDispatcher.instance.onError, earlyPlatform)) {
+      ui.PlatformDispatcher.instance.onError = _previousPlatformOnError;
+    }
+    _earlyPlatformOnError = null;
+    _previousPlatformOnError = null;
+  }
+
+  static Future<void> _defaultWaitAfterFirstFrame() async {
+    final binding = WidgetsFlutterBinding.ensureInitialized();
+    final completer = Completer<void>();
+    final fallback = Timer(const Duration(seconds: 2), () {
+      if (!completer.isCompleted) completer.complete();
+    });
+    binding.addPostFrameCallback((_) {
+      fallback.cancel();
+      if (!completer.isCompleted) completer.complete();
+    });
+    await completer.future;
+    await Future<void>.delayed(const Duration(milliseconds: 500));
+  }
+
+  static Future<void> _initAfterBoot(_DeferredSentryConfig config) async {
+    _PendingEnvelopeTransport? pendingTransport;
+    try {
+      await (debugWaitBeforeInit ?? _defaultWaitAfterFirstFrame)();
+      if (!gate.enabled) {
+        _restoreEarlyErrorHandlers();
+        _initPending = false;
+        _pendingCaptures.clear();
+        return;
+      }
+      final initFn = debugInitSentry ?? (opts) => SentryFlutter.init(opts);
+      final wrapTransport = debugWrapPreInitTransport ?? kIsWeb;
+      await initFn((o) {
+        configure(o, dsn: config.dsn, environment: config.environment, release: config.release);
+        if (wrapTransport) {
+          // Buffer envelopes sent after FlutterErrorIntegration takes over on web
+          // while WebSdkIntegration is still downloading the JS SDK (client == null).
+          pendingTransport ??= _PendingEnvelopeTransport(o.transport);
+          o.transport = pendingTransport!;
+        }
+        // Restore true originals inside Sentry._callIntegrations right before
+        // OnErrorIntegration / FlutterErrorIntegration run (zero async gap).
+        o.addIntegrationByIndex(0, const _RestoreEarlyHandlersIntegration(_restoreEarlyErrorHandlers));
+      });
+      // Fallback cleanup for mocks or failed setups that do not run o.integrations.
+      _restoreEarlyErrorHandlers();
+      if (!gate.enabled) {
+        pendingTransport?.discard();
+        _active = false;
+        _initPending = false;
+        _pendingCaptures.clear();
+        unawaited(Sentry.close());
+        return;
+      }
+      _active = true;
+      _initPending = false;
+      if (_route != null) {
+        Sentry.configureScope((s) => s.setTag('route', _route!));
+      }
+      // The Sentry JS SDK (web) reports window errors itself; give it the same gate + scrubbing.
+      installSentryJsGate(gate.allowed);
+      _flushPendingCaptures(pendingTransport);
+    } catch (e) {
+      pendingTransport?.discard();
+      _restoreEarlyErrorHandlers();
+      _initPending = false;
+      _pendingCaptures.clear();
+      debugPrint('Sentry init failed, running without error reporting: $e');
+    }
+  }
+
+  static void _scheduleDeferredInit(_DeferredSentryConfig config) {
+    final initFuture = _initAfterBoot(config);
+    debugInitFuture = initFuture;
+    unawaited(initFuture);
+  }
+
+  static Future<void> _startWithDeferredInit(
+    FutureOr<void> Function() appRunner,
+    _DeferredSentryConfig config,
+  ) async {
+    _installEarlyErrorHandlers();
+    _initPending = true;
+    final Future<void> appFuture;
+    try {
+      appFuture = Future<void>.value(appRunner());
+    } catch (error, stack) {
+      capture(error, stack, section: 'startup', source: 'app_runner');
+      _scheduleDeferredInit(config);
+      rethrow;
+    }
+    _scheduleDeferredInit(config);
+    try {
+      await appFuture;
+    } catch (error, stack) {
+      capture(error, stack, section: 'startup', source: 'app_runner');
+      rethrow;
+    }
+  }
+
+  static Future<void> _executeGuardedStart(
+    FutureOr<void> Function() appRunner,
+    _DeferredSentryConfig config,
+  ) {
+    final completer = Completer<void>();
+    runZonedGuarded(
+      () {
+        _startWithDeferredInit(appRunner, config).then(
+          (_) {
+            if (!completer.isCompleted) completer.complete();
+          },
+          onError: (Object error, StackTrace stack) {
+            if (!completer.isCompleted) completer.completeError(error, stack);
+          },
+        );
+      },
+      (Object error, StackTrace stack) {
+        _recordCapture(
+          _PendingCapture(
+            error,
+            stack,
+            {'section': 'unhandled', 'route': ?_route, 'source': 'zone'},
+            mechanism: Mechanism(type: 'runZonedGuarded', handled: false),
+            level: SentryLevel.fatal,
+          ),
+        );
+        debugPrint('Uncaught zone error: $error');
+      },
+    );
+    return completer.future;
+  }
+
+  /// Starts [appRunner] immediately without blocking boot on Sentry SDK
+  /// initialization. When a DSN is configured, installs temporary early-boot
+  /// error handlers (`FlutterError.onError`, `PlatformDispatcher.onError`, and
+  /// `runZonedGuarded` on web), defers `SentryFlutter.init` past the first
+  /// frame (+500 ms), and flushes buffered pre-init captures once active.
+  static Future<void> run(FutureOr<void> Function() appRunner, {String? dsn, String? environment, String? release}) async {
+    _registerGateListener();
+    final useDsn = dsn ?? AppConfig.sentryDsn;
+    if (useDsn == null || useDsn.isEmpty) {
+      _restoreEarlyErrorHandlers();
+      _active = false;
+      _initPending = false;
+      _pendingCaptures.clear();
+      await appRunner();
+      return;
+    }
+    final config = _DeferredSentryConfig(
+      dsn: useDsn,
+      environment: environment ?? AppConfig.sentryEnvironment,
+      release: release ?? AppConfig.sentryRelease,
+    );
+    final useZone = debugUseGuardedZone ?? (kIsWeb && identical(Zone.current, Zone.root));
+    if (useZone) {
+      await _executeGuardedStart(appRunner, config);
+      return;
+    }
+    await _startWithDeferredInit(appRunner, config);
   }
 
   /// Sends one harmless test event (admin "Send test error", owner only).

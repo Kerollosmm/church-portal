@@ -49,6 +49,15 @@ function createFixture(t) {
     path.join(dir, 'flutter_bootstrap.js'),
     '_flutter.buildConfig = {"engineRevision":"abc","builds":[{"compileTarget":"dart2js","renderer":"canvaskit","mainJsPath":"main.dart.js"}]};\n_flutter.loader.load({});\n',
   );
+  fs.writeFileSync(
+    path.join(dir, 'index.html'),
+    '<!DOCTYPE html><html><head><title>App</title></head><body><script src="flutter_bootstrap.js" async></script></body></html>\n',
+  );
+  fs.mkdirSync(path.join(dir, 'about', 'priests'), { recursive: true });
+  fs.writeFileSync(
+    path.join(dir, 'about', 'priests', 'p1.html'),
+    '<!DOCTYPE html><html><head><base href="/"><link rel="preload" href="main.deadbeef0000.dart.js" as="script" fetchpriority="high"></head><body><script src="flutter_bootstrap.js" async></script></body></html>\n',
+  );
 
   const fontDir = path.join(dir, 'assets', 'assets', 'fonts');
   fs.mkdirSync(fontDir, { recursive: true });
@@ -80,6 +89,13 @@ test('fingerprint_web_bundle.py hashes only main.dart.js + map, rewrites bootstr
 
   const bootstrap = fs.readFileSync(path.join(dir, 'flutter_bootstrap.js'), 'utf8');
   assert.ok(bootstrap.includes(`"mainJsPath":"${hashedMain}"`), 'flutter_bootstrap.js updated');
+
+  const expectedPreload = `<link rel="preload" href="${hashedMain}" as="script" fetchpriority="high">`;
+  const indexHtml = fs.readFileSync(path.join(dir, 'index.html'), 'utf8');
+  assert.ok(indexHtml.includes(`${expectedPreload}</head>`), 'index.html preloads fingerprinted main.dart.js');
+  const routeHtml = fs.readFileSync(path.join(dir, 'about', 'priests', 'p1.html'), 'utf8');
+  assert.ok(routeHtml.includes(expectedPreload), 'nested route HTML shell replaces stale main preload');
+  assert.equal(routeHtml.includes('main.deadbeef0000.dart.js'), false);
 
   // Every .part.js and .part.js.map stays at its original filename.
   for (let i = 1; i <= DEFAULT_DEFERRED_MODULES.length; i++) {
