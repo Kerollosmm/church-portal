@@ -148,7 +148,9 @@ class _PendingCapture {
   final Object error;
   final StackTrace? stack;
   final Map<String, String> tags;
-  const _PendingCapture(this.error, this.stack, this.tags);
+  final Mechanism? mechanism;
+  final SentryLevel? level;
+  const _PendingCapture(this.error, this.stack, this.tags, {this.mechanism, this.level});
 }
 
 class _DeferredSentryConfig {
@@ -174,6 +176,46 @@ class _RestoreEarlyHandlersIntegration implements Integration<SentryOptions> {
 
   @override
   FutureOr<void> close() {}
+}
+
+class _PendingEnvelopeTransport implements Transport {
+  _PendingEnvelopeTransport(this._inner);
+
+  final Transport _inner;
+  final List<SentryEnvelope> _pending = [];
+  bool _ready = false;
+  bool _closed = false;
+
+  @override
+  Future<SentryId?> send(SentryEnvelope envelope) async {
+    if (_closed) return SentryId.empty();
+    if (_ready) return _inner.send(envelope);
+    if (_pending.length >= ErrorReporting._maxPendingCaptures) {
+      _pending.removeAt(0);
+    }
+    _pending.add(envelope);
+    return envelope.header.eventId;
+  }
+
+  Future<void>? flushAndActivate() {
+    if (_closed) {
+      _pending.clear();
+      return null;
+    }
+    _ready = true;
+    if (_pending.isEmpty) return null;
+    final batch = List<SentryEnvelope>.of(_pending);
+    _pending.clear();
+    return Future.wait([
+      for (final envelope in batch) _inner.send(envelope),
+    ]).then((_) {}, onError: (Object _) {});
+  }
+
+  void discard() {
+    _closed = true;
+    _ready = false;
+    _pending.clear();
+  }
 }
 
 /// Global entry point: the app reports through here, never through Sentry
@@ -220,6 +262,8 @@ class ErrorReporting {
   @visibleForTesting
   static bool? debugUseGuardedZone;
   @visibleForTesting
+  static bool? debugWrapPreInitTransport;
+  @visibleForTesting
   static Future<void>? debugInitFuture;
   @visibleForTesting
   static Future<void>? debugLastFlushFuture;
@@ -233,51 +277,76 @@ class ErrorReporting {
     _gateListenerRegistered = false;
     _route = null;
     debugUseGuardedZone = null;
+    debugWrapPreInitTransport = null;
     debugInitFuture = null;
     debugLastFlushFuture = null;
     _pendingCaptures.clear();
   }
 
+  static bool get _bufferingEarly => _initPending && !_active;
+
   /// Reports a caught [error]. [section] names the feature (`content:<stream>`,
   /// `assistant`, `contact`, `admin`); the current route is added.
   static void capture(Object error, StackTrace? stack, {required String section, String? source}) {
-    final tags = {'section': section, 'route': ?_route, 'source': ?source};
-    debugSink?.call(error, stack, tags);
+    _recordCapture(_PendingCapture(error, stack, {'section': section, 'route': ?_route, 'source': ?source}));
+  }
+
+  static void _recordCapture(_PendingCapture item) {
+    debugSink?.call(item.error, item.stack, item.tags);
     if (!gate.enabled) return;
     if (_active) {
-      unawaited(_sendCaptured(error, stack, tags));
+      unawaited(_sendCaptured(item));
       return;
     }
     if (_initPending) {
-      _enqueuePendingCapture(error, stack, tags);
+      _enqueuePendingCapture(item);
     }
   }
 
-  static void _enqueuePendingCapture(Object error, StackTrace? stack, Map<String, String> tags) {
+  static void _enqueuePendingCapture(_PendingCapture item) {
     if (_pendingCaptures.length >= _maxPendingCaptures) {
       _pendingCaptures.removeAt(0);
     }
-    _pendingCaptures.add(_PendingCapture(error, stack, tags));
+    _pendingCaptures.add(item);
   }
 
-  static Future<void> _sendCaptured(Object error, StackTrace? stack, Map<String, String> tags) =>
-      Sentry.captureException(error, stackTrace: stack, withScope: (scope) {
-        for (final e in tags.entries) {
-          scope.setTag(e.key, e.value);
-        }
-      }).then((_) {}, onError: (Object _) {});
+  static Future<void> _sendCaptured(_PendingCapture item) {
+    void applyTags(Scope scope) {
+      for (final e in item.tags.entries) {
+        scope.setTag(e.key, e.value);
+      }
+    }
 
-  static void _flushPendingCaptures() {
+    if (item.mechanism != null) {
+      final event = SentryEvent(
+        throwable: ThrowableMechanism(item.mechanism!, item.error),
+        level: item.level,
+      );
+      return Sentry.captureEvent(event, stackTrace: item.stack, withScope: applyTags)
+          .then((_) {}, onError: (Object _) {});
+    }
+    return Sentry.captureException(item.error, stackTrace: item.stack, withScope: applyTags)
+        .then((_) {}, onError: (Object _) {});
+  }
+
+  static void _flushPendingCaptures([_PendingEnvelopeTransport? pendingTransport]) {
     if (!_active || !gate.enabled) {
+      pendingTransport?.discard();
       _pendingCaptures.clear();
       return;
     }
-    if (_pendingCaptures.isEmpty) return;
-    final batch = List<_PendingCapture>.of(_pendingCaptures);
-    _pendingCaptures.clear();
-    final flush = Future.wait([
-      for (final item in batch) _sendCaptured(item.error, item.stack, item.tags),
-    ]).then((_) {});
+    final flushes = <Future<void>>[
+      ?pendingTransport?.flushAndActivate(),
+    ];
+    if (_pendingCaptures.isNotEmpty) {
+      final batch = List<_PendingCapture>.of(_pendingCaptures);
+      _pendingCaptures.clear();
+      flushes.addAll([
+        for (final item in batch) _sendCaptured(item),
+      ]);
+    }
+    if (flushes.isEmpty) return;
+    final flush = Future.wait(flushes).then((_) {});
     debugLastFlushFuture = flush;
     unawaited(flush);
   }
@@ -330,29 +399,37 @@ class ErrorReporting {
     });
   }
 
-  static void _installEarlyErrorHandlers() {
-    if (_earlyFlutterOnError == null) {
-      final prevFlutter = FlutterError.onError;
-      _previousFlutterOnError = prevFlutter;
-      _earlyFlutterOnError = (FlutterErrorDetails details) {
-        if (_initPending && !_active && details.silent != true) {
+  static void _installEarlyFlutterHandler() {
+    if (_earlyFlutterOnError != null) return;
+    final prevFlutter = FlutterError.onError;
+    _previousFlutterOnError = prevFlutter;
+    _earlyFlutterOnError = (FlutterErrorDetails details) {
+      if (_bufferingEarly) {
+        if (details.silent != true) {
           capture(details.exception, details.stack, section: 'flutter_error', source: 'early_startup');
         }
-        prevFlutter?.call(details);
-      };
-      FlutterError.onError = _earlyFlutterOnError;
-    }
-    if (_earlyPlatformOnError == null) {
-      final prevPlatform = ui.PlatformDispatcher.instance.onError;
-      _previousPlatformOnError = prevPlatform;
-      _earlyPlatformOnError = (Object error, StackTrace stack) {
-        if (_initPending && !_active) {
-          capture(error, stack, section: 'platform_error', source: 'early_startup');
-        }
-        return prevPlatform?.call(error, stack) ?? false;
-      };
-      ui.PlatformDispatcher.instance.onError = _earlyPlatformOnError;
-    }
+      }
+      prevFlutter?.call(details);
+    };
+    FlutterError.onError = _earlyFlutterOnError;
+  }
+
+  static void _installEarlyPlatformHandler() {
+    if (_earlyPlatformOnError != null) return;
+    final prevPlatform = ui.PlatformDispatcher.instance.onError;
+    _previousPlatformOnError = prevPlatform;
+    _earlyPlatformOnError = (Object error, StackTrace stack) {
+      if (_bufferingEarly) {
+        capture(error, stack, section: 'platform_error', source: 'early_startup');
+      }
+      return prevPlatform?.call(error, stack) ?? false;
+    };
+    ui.PlatformDispatcher.instance.onError = _earlyPlatformOnError;
+  }
+
+  static void _installEarlyErrorHandlers() {
+    _installEarlyFlutterHandler();
+    _installEarlyPlatformHandler();
   }
 
   static void _restoreEarlyErrorHandlers() {
@@ -386,6 +463,7 @@ class ErrorReporting {
   }
 
   static Future<void> _initAfterBoot(_DeferredSentryConfig config) async {
+    _PendingEnvelopeTransport? pendingTransport;
     try {
       await (debugWaitBeforeInit ?? _defaultWaitAfterFirstFrame)();
       if (!gate.enabled) {
@@ -395,8 +473,15 @@ class ErrorReporting {
         return;
       }
       final initFn = debugInitSentry ?? (opts) => SentryFlutter.init(opts);
+      final wrapTransport = debugWrapPreInitTransport ?? kIsWeb;
       await initFn((o) {
         configure(o, dsn: config.dsn, environment: config.environment, release: config.release);
+        if (wrapTransport) {
+          // Buffer envelopes sent after FlutterErrorIntegration takes over on web
+          // while WebSdkIntegration is still downloading the JS SDK (client == null).
+          pendingTransport ??= _PendingEnvelopeTransport(o.transport);
+          o.transport = pendingTransport!;
+        }
         // Restore true originals inside Sentry._callIntegrations right before
         // OnErrorIntegration / FlutterErrorIntegration run (zero async gap).
         o.addIntegrationByIndex(0, const _RestoreEarlyHandlersIntegration(_restoreEarlyErrorHandlers));
@@ -404,6 +489,7 @@ class ErrorReporting {
       // Fallback cleanup for mocks or failed setups that do not run o.integrations.
       _restoreEarlyErrorHandlers();
       if (!gate.enabled) {
+        pendingTransport?.discard();
         _active = false;
         _initPending = false;
         _pendingCaptures.clear();
@@ -417,8 +503,9 @@ class ErrorReporting {
       }
       // The Sentry JS SDK (web) reports window errors itself; give it the same gate + scrubbing.
       installSentryJsGate(gate.allowed);
-      _flushPendingCaptures();
+      _flushPendingCaptures(pendingTransport);
     } catch (e) {
+      pendingTransport?.discard();
       _restoreEarlyErrorHandlers();
       _initPending = false;
       _pendingCaptures.clear();
@@ -472,7 +559,15 @@ class ErrorReporting {
         );
       },
       (Object error, StackTrace stack) {
-        capture(error, stack, section: 'unhandled', source: 'zone');
+        _recordCapture(
+          _PendingCapture(
+            error,
+            stack,
+            {'section': 'unhandled', 'route': ?_route, 'source': 'zone'},
+            mechanism: Mechanism(type: 'runZonedGuarded', handled: false),
+            level: SentryLevel.fatal,
+          ),
+        );
         debugPrint('Uncaught zone error: $error');
       },
     );

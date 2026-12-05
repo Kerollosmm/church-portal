@@ -908,15 +908,78 @@ void main() {
       waitGate.complete();
       await ErrorReporting.debugInitFuture;
       await ErrorReporting.debugLastFlushFuture;
-      expect(transport.sent.single, allOf(contains('pre-init zone err [email]'), contains('"section":"unhandled"')));
+      expect(
+        transport.sent.single,
+        allOf(
+          contains('pre-init zone err [email]'),
+          contains('"section":"unhandled"'),
+          contains('"type":"runZonedGuarded"'),
+          contains('"handled":false'),
+          contains('"level":"fatal"'),
+        ),
+      );
 
       postInitTrigger.complete();
       for (var i = 0; i < 40 && transport.sent.length < 2; i++) {
         await Future<void>.delayed(const Duration(milliseconds: 5));
       }
       expect(transport.sent, hasLength(2));
-      expect(transport.sent[1], contains('post-init zone err [number]'));
+      expect(
+        transport.sent[1],
+        allOf(
+          contains('post-init zone err [number]'),
+          contains('"type":"runZonedGuarded"'),
+          contains('"handled":false'),
+          contains('"level":"fatal"'),
+        ),
+      );
       expect(capturedSinks.map((t) => t['source']), ['zone', 'zone']);
+    });
+
+    test('pre-init transport wrapper buffers envelopes during async WebSdk download until init finishes', () async {
+      ErrorReporting.gate.reset();
+      addTearDown(() async {
+        ErrorReporting.debugWaitBeforeInit = null;
+        ErrorReporting.debugInitSentry = null;
+        ErrorReporting.resetForTesting();
+        ErrorReporting.gate.reset();
+        await Sentry.close();
+      });
+
+      final waitGate = Completer<void>();
+      final webSdkDownloading = Completer<void>();
+      final transport = _RecordingTransport();
+      var sawBufferedWhileDownloading = false;
+
+      ErrorReporting.debugWrapPreInitTransport = true;
+      ErrorReporting.debugWaitBeforeInit = () => waitGate.future;
+      ErrorReporting.debugInitSentry = (configureOptions) async {
+        final opts = SentryFlutterOptions()..transport = transport;
+        configureOptions(opts);
+        await Sentry.init((o) {
+          o.dsn = opts.dsn;
+          o.beforeSend = opts.beforeSend;
+          o.transport = opts.transport;
+        });
+        // Simulates FlutterErrorIntegration firing while WebSdkIntegration
+        // is still downloading browser.sentry-cdn.com before _client exists.
+        await Sentry.captureException(StateError('widget error during webSdk download'));
+        sawBufferedWhileDownloading = transport.sent.isEmpty;
+        await webSdkDownloading.future;
+      };
+
+      await ErrorReporting.run(() {}, dsn: 'https://public@o1.ingest.de.sentry.io/1');
+      ErrorReporting.gate.update(true);
+      waitGate.complete();
+      for (var i = 0; i < 40 && !sawBufferedWhileDownloading; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      expect(sawBufferedWhileDownloading, isTrue);
+
+      webSdkDownloading.complete();
+      await ErrorReporting.debugInitFuture;
+      await ErrorReporting.debugLastFlushFuture;
+      expect(transport.sent.single, contains('widget error during webSdk download'));
     });
   });
 }

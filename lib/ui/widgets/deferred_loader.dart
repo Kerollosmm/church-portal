@@ -82,7 +82,7 @@ class _DeferredLoaderState extends State<DeferredLoader> {
 
   void _retry() {
     final err = _lastError;
-    if (err != null) {
+    if (err is DeferredLoadException) {
       final forceReload = debugForcePageReload ?? forceReloadStaleDeferredChunk;
       if (forceReload()) {
         setState(() {

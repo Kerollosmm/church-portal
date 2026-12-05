@@ -214,6 +214,34 @@ void main() {
       expect(loadCalls, 2);
       expect(find.text('loaded'), findsOneWidget);
     });
+
+    testWidgets('Retry stays in-app via loadLibrary() when failure is not a DeferredLoadException', (tester) async {
+      var loadCalls = 0;
+      var forceReloadCalls = 0;
+      debugForcePageReload = () {
+        forceReloadCalls++;
+        return true;
+      };
+      addTearDown(() => debugForcePageReload = null);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: DeferredLoader(
+              loadLibrary: () {
+                loadCalls++;
+                return loadCalls == 1 ? Future<void>.error(StateError('transient')) : Future<void>.value();
+              },
+              builder: (_) => const Text('loaded'),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byIcon(Icons.refresh));
+      await tester.pumpAndSettle();
+      expect((forceReloadCalls, loadCalls, find.text('loaded').evaluate().length), (0, 2, 1));
+    });
   });
 
   test('reload flag is scoped to active bundle id so a later deploy can auto-reload once', () {
