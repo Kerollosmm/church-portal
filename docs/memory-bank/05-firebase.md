@@ -277,9 +277,9 @@ App target settings:
   never re-download the ~1.35 MB entry bundle. Deferred `main.dart.js_*.part.js` chunks (whose filenames are compiled
   into `main.dart.js`), unhashed `main.dart.@(js|mjs|wasm)`, and boot entrypoints (`flutter_bootstrap.js`, `index.html`,
   `version.json`, `firebase-messaging-sw.js`, `push_client.js`) stay immediately revalidated (`no-cache` or
-  `no-cache, max-age=0, must-revalidate` — preserving `bfcache` without `no-store`) so browsers never load mismatched
-  chunks; `DeferredLoader` still reloads the
-  tab once per session on a stale-chunk mismatch. `web/index.html` also preconnects `www.gstatic.com` and
+  `no-cache, max-age=0, must-revalidate` — allowing `bfcache` restores without an HTTP request while network loads revalidate with the server on each request) so browsers never load mismatched
+  chunks on network navigations; `DeferredLoader` reloads the
+  tab once per session on a stale-chunk mismatch (`'not loaded'`), and Retry reloads the web page on any deferred-part failure so `bfcache`-restored pages recover cleanly if a newer release removed an old `.part.js` chunk. `web/index.html` also preconnects `www.gstatic.com` and
   `firestore.googleapis.com` and preloads pinned ES modules `firebasejs/13.1.0/firebase-app.js` and
   `firebase-firestore-pipelines.js` (`modulepreload` with `fetchpriority="low"`, enforced in CI against
   `firebase_core_web`).

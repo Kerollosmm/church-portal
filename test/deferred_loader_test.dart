@@ -148,6 +148,72 @@ void main() {
       expect(find.byType(ErrorState), findsOneWidget);
       expect(loadCalls, 1);
     });
+
+    testWidgets('Retry recovers from a bfcache-restored page missing a deleted .part.js chunk on web', (tester) async {
+      var loadCalls = 0;
+      var autoReloadChecks = 0;
+      var forceReloadCalls = 0;
+      var allowReload = true;
+      debugAttemptStaleChunkReload = (err) {
+        autoReloadChecks++;
+        return shouldReloadDeferredChunk(err, null);
+      };
+      debugForcePageReload = () {
+        forceReloadCalls++;
+        return allowReload;
+      };
+      addTearDown(() {
+        debugAttemptStaleChunkReload = null;
+        debugForcePageReload = null;
+      });
+
+      // Release A restored from bfcache after Release B removed part 15: browser
+      // fails script load without 'not loaded' in the message.
+      const missingPart = 'Loading https://maximos-domadios-church.web.app/main.dart.js_15.part.js failed: HTTP 404';
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: DeferredLoader(
+              loadLibrary: () {
+                loadCalls++;
+                if (loadCalls == 1) {
+                  return Future<void>.error(DeferredLoadException(missingPart));
+                }
+                return Future<void>.value();
+              },
+              builder: (_) => const Text('loaded'),
+            ),
+          ),
+        ),
+      );
+
+      // Initial failure shows ErrorState without spending the auto-reload budget.
+      await tester.pumpAndSettle();
+      expect(loadCalls, 1);
+      expect(autoReloadChecks, 1);
+      expect(forceReloadCalls, 0);
+      expect(find.byType(ErrorState), findsOneWidget);
+
+      // Tapping Retry on web forces a full page reload to fetch Release B cleanly.
+      await tester.tap(find.byIcon(Icons.refresh));
+      await tester.pump();
+      expect(forceReloadCalls, 1);
+      expect(loadCalls, 1);
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+
+      // If reload falls back (e.g. non-web or reload blocked), completes after 4 s
+      // and a subsequent Retry with reload unavailable re-invokes loadLibrary().
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pump();
+      expect(find.byType(ErrorState), findsOneWidget);
+
+      allowReload = false;
+      await tester.tap(find.byIcon(Icons.refresh));
+      await tester.pumpAndSettle();
+      expect(forceReloadCalls, 2);
+      expect(loadCalls, 2);
+      expect(find.text('loaded'), findsOneWidget);
+    });
   });
 
   test('reload flag is scoped to active bundle id so a later deploy can auto-reload once', () {

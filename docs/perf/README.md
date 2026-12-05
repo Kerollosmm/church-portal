@@ -44,7 +44,7 @@ Measured before any optimization changes (commit `45ae476` deployed on Hosting; 
 
 - **Non-blocking Sentry startup (`lib/data/error_reporting.dart`):** `ErrorReporting.run` launches `appRunner()` immediately without awaiting `SentryFlutter.init`, deferring SDK initialization until after the first frame (`+500ms`), buffering up to 16 pre-init captures, and skipping init if `settings/features.errorReporting` disables it first.
 - **Boot resource priority (`web/index.html`, `tool/fingerprint_web_bundle.py`):** Firebase SDK `<link rel="modulepreload">` tags are marked `fetchpriority="low"`, and `fingerprint_web_bundle.py` idempotently injects `<link rel="preload" href="main.<hash>.dart.js" as="script" fetchpriority="high">` across `index.html` and route HTML shells.
-- **Browser `bfcache` enabled (`firebase.json`):** HTML routes and bootstrap scripts switch from `no-cache, no-store, must-revalidate` to `no-cache, max-age=0, must-revalidate` (preserving immediate ETag revalidation while permitting back/forward cache).
+- **Browser `bfcache` enabled (`firebase.json`):** HTML routes and bootstrap scripts switch from `no-cache, no-store, must-revalidate` to `no-cache, max-age=0, must-revalidate` (allowing back/forward cache restores—which resume without an HTTP request—while network requests revalidate via ETag).
 
 ## P0 `--dump-info` Composition (`main.dart.js.info.json`)
 

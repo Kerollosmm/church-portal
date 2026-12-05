@@ -649,7 +649,8 @@ void main() {
       expect(ErrorReporting.active, isFalse);
     });
 
-    test('early FlutterError handler buffers non-silent errors, chains, and restores before init', () async {
+    test('early FlutterError handler buffers errors through async init until integrations hand off synchronously',
+        () async {
       ErrorReporting.gate.reset();
       final origFlutterOnError = FlutterError.onError;
       var spyCalls = 0;
@@ -665,18 +666,31 @@ void main() {
       });
 
       final waitGate = Completer<void>();
+      final midInitReached = Completer<void>();
+      final midInitContinue = Completer<void>();
       final transport = _RecordingTransport();
-      var restoredBeforeInit = false;
+      var capturedBeforeIntegrations = false;
+      var restoredAtIntegrationTime = false;
       ErrorReporting.debugWaitBeforeInit = () => waitGate.future;
       ErrorReporting.debugInitSentry = (configureOptions) async {
-        restoredBeforeInit = identical(FlutterError.onError, spyFlutter);
+        // Simulate SentryFlutter.init async work before options.integrations run.
+        midInitReached.complete();
+        await midInitContinue.future;
+        capturedBeforeIntegrations = !identical(FlutterError.onError, spyFlutter);
+
         final opts = SentryFlutterOptions();
         configureOptions(opts);
         await Sentry.init((o) {
           o.dsn = opts.dsn;
           o.beforeSend = opts.beforeSend;
           o.transport = transport;
+          for (final integration in opts.integrations) {
+            o.addIntegration(integration);
+          }
         });
+        // After _RestoreEarlyHandlersIntegration ran inside Sentry.init,
+        // FlutterErrorIntegration would now see the true original spyFlutter.
+        restoredAtIntegrationTime = identical(FlutterError.onError, spyFlutter);
       };
 
       await ErrorReporting.run(() {
@@ -693,15 +707,28 @@ void main() {
 
       ErrorReporting.gate.update(true);
       waitGate.complete();
+      await midInitReached.future;
+      // Fire a framework error DURING async initFn before integrations run.
+      FlutterError.onError!(FlutterErrorDetails(
+        exception: StateError('mid-init framework fail mina@example.com'),
+        stack: StackTrace.current,
+      ));
+      midInitContinue.complete();
       await ErrorReporting.debugInitFuture;
       await ErrorReporting.debugLastFlushFuture;
 
-      expect(spyCalls, 2);
-      expect(restoredBeforeInit, isTrue);
-      expect(transport.sent.single, allOf(contains('early framework fail [email]'), contains('"section":"flutter_error"')));
+      expect(spyCalls, 3);
+      expect((capturedBeforeIntegrations, restoredAtIntegrationTime), (true, true));
+      expect(
+        transport.sent,
+        [
+          allOf(contains('early framework fail [email]'), contains('"section":"flutter_error"')),
+          allOf(contains('mid-init framework fail [email]'), contains('"section":"flutter_error"')),
+        ],
+      );
     });
 
-    test('early PlatformDispatcher handler buffers errors, chains return value, and restores before init', () async {
+    test('early PlatformDispatcher handler buffers errors through async init and cleans up on mock fallback', () async {
       ErrorReporting.gate.reset();
       final origPlatformOnError = PlatformDispatcher.instance.onError;
       var spyCalls = 0;
@@ -721,13 +748,18 @@ void main() {
       });
 
       final waitGate = Completer<void>();
+      final midInitReached = Completer<void>();
+      final midInitContinue = Completer<void>();
       final transport = _RecordingTransport();
-      var restoredBeforeInit = false;
+      var stillInstalledDuringInit = false;
       ErrorReporting.debugWaitBeforeInit = () => waitGate.future;
       ErrorReporting.debugInitSentry = (configureOptions) async {
-        restoredBeforeInit = identical(PlatformDispatcher.instance.onError, spyPlatform);
+        midInitReached.complete();
+        await midInitContinue.future;
+        stillInstalledDuringInit = !identical(PlatformDispatcher.instance.onError, spyPlatform);
         final opts = SentryFlutterOptions();
         configureOptions(opts);
+        // Deliberately do not forward opts.integrations to also verify post-init fallback cleanup.
         await Sentry.init((o) {
           o.dsn = opts.dsn;
           o.beforeSend = opts.beforeSend;
@@ -745,12 +777,25 @@ void main() {
 
       ErrorReporting.gate.update(true);
       waitGate.complete();
+      await midInitReached.future;
+      final midHandled = PlatformDispatcher.instance.onError!(
+        StateError('mid-init platform fail 01234567890'),
+        StackTrace.current,
+      );
+      expect(midHandled, isTrue);
+      midInitContinue.complete();
       await ErrorReporting.debugInitFuture;
       await ErrorReporting.debugLastFlushFuture;
 
-      expect(spyCalls, 1);
-      expect(restoredBeforeInit, isTrue);
-      expect(transport.sent.single, allOf(contains('early platform fail [number]'), contains('"section":"platform_error"')));
+      expect(spyCalls, 2);
+      expect((stillInstalledDuringInit, identical(PlatformDispatcher.instance.onError, spyPlatform)), (true, true));
+      expect(
+        transport.sent,
+        [
+          allOf(contains('early platform fail [number]'), contains('"section":"platform_error"')),
+          allOf(contains('mid-init platform fail [number]'), contains('"section":"platform_error"')),
+        ],
+      );
     });
 
     test('sync and async errors escaping appRunner are buffered and rethrown', () async {

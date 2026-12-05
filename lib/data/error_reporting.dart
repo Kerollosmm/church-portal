@@ -162,6 +162,20 @@ class _DeferredSentryConfig {
   });
 }
 
+class _RestoreEarlyHandlersIntegration implements Integration<SentryOptions> {
+  const _RestoreEarlyHandlersIntegration(this._restore);
+
+  final void Function() _restore;
+
+  @override
+  FutureOr<void> call(Hub hub, SentryOptions options) {
+    _restore();
+  }
+
+  @override
+  FutureOr<void> close() {}
+}
+
 /// Global entry point: the app reports through here, never through Sentry
 /// directly, so tests and builds without a DSN need nothing.
 class ErrorReporting {
@@ -321,7 +335,7 @@ class ErrorReporting {
       final prevFlutter = FlutterError.onError;
       _previousFlutterOnError = prevFlutter;
       _earlyFlutterOnError = (FlutterErrorDetails details) {
-        if (details.silent != true) {
+        if (_initPending && !_active && details.silent != true) {
           capture(details.exception, details.stack, section: 'flutter_error', source: 'early_startup');
         }
         prevFlutter?.call(details);
@@ -332,7 +346,9 @@ class ErrorReporting {
       final prevPlatform = ui.PlatformDispatcher.instance.onError;
       _previousPlatformOnError = prevPlatform;
       _earlyPlatformOnError = (Object error, StackTrace stack) {
-        capture(error, stack, section: 'platform_error', source: 'early_startup');
+        if (_initPending && !_active) {
+          capture(error, stack, section: 'platform_error', source: 'early_startup');
+        }
         return prevPlatform?.call(error, stack) ?? false;
       };
       ui.PlatformDispatcher.instance.onError = _earlyPlatformOnError;
@@ -378,10 +394,15 @@ class ErrorReporting {
         _pendingCaptures.clear();
         return;
       }
-      // Hand off global handlers to SentryFlutter.init so it chains the true originals.
-      _restoreEarlyErrorHandlers();
       final initFn = debugInitSentry ?? (opts) => SentryFlutter.init(opts);
-      await initFn((o) => configure(o, dsn: config.dsn, environment: config.environment, release: config.release));
+      await initFn((o) {
+        configure(o, dsn: config.dsn, environment: config.environment, release: config.release);
+        // Restore true originals inside Sentry._callIntegrations right before
+        // OnErrorIntegration / FlutterErrorIntegration run (zero async gap).
+        o.addIntegrationByIndex(0, const _RestoreEarlyHandlersIntegration(_restoreEarlyErrorHandlers));
+      });
+      // Fallback cleanup for mocks or failed setups that do not run o.integrations.
+      _restoreEarlyErrorHandlers();
       if (!gate.enabled) {
         _active = false;
         _initPending = false;
