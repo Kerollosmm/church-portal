@@ -13,7 +13,7 @@ import '../../domain/item_detail.dart';
 import '../../domain/models.dart';
 import '../../domain/reminders.dart';
 import '../../domain/rules.dart';
-import '../../domain/schedule.dart' show isWithinValidityDates, nextValidWeeklyStart;
+import '../../domain/schedule.dart' show ValidityWindow, isWithinValidityDates, nextValidWeeklyStart;
 import '../../domain/time_format.dart';
 import '../../state/providers.dart';
 import '../widgets/app_shell.dart';
@@ -462,8 +462,7 @@ class _DetailView extends ConsumerWidget {
       e.calendarDays,
       startMin,
       now,
-      validFrom: e.validFrom,
-      validUntil: e.validUntil,
+      window: ValidityWindow(validFrom: e.validFrom, validUntil: e.validUntil),
     );
     final hasValidity = e.calendarDays.isNotEmpty && (e.validFrom != null || e.validUntil != null);
     final showPaused = kind == DetailKind.meeting &&

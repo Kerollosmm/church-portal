@@ -9,7 +9,7 @@ import '../../domain/cairo_time.dart';
 import '../../domain/item_detail.dart';
 import '../../domain/models.dart';
 import '../../domain/reminders.dart';
-import '../../domain/schedule.dart' show isWithinValidityDates, nextValidWeeklyStart;
+import '../../domain/schedule.dart' show ValidityWindow, isWithinValidityDates, nextValidWeeklyStart;
 import '../../state/providers.dart';
 import '../widgets/cards.dart';
 import '../widgets/common.dart';
@@ -121,8 +121,7 @@ class _TimelineItem extends ConsumerWidget {
       m.weekday == null ? const [] : [m.weekday!],
       parseHm(m.start),
       now,
-      validFrom: m.validFrom,
-      validUntil: m.validUntil,
+      window: ValidityWindow(validFrom: m.validFrom, validUntil: m.validUntil),
     );
     final showRemind = nextStart != null &&
         !nextStart.isBefore(now) &&

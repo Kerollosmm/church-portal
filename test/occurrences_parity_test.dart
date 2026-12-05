@@ -2,7 +2,9 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:church_portal/domain/cairo_time.dart';
+import 'package:church_portal/domain/models.dart';
 import 'package:church_portal/domain/push.dart';
+import 'package:church_portal/domain/schedule.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -51,6 +53,60 @@ void main() {
 
       expect(preDst['startsAtUtc'], equals('2027-04-23T04:30:00.000Z'));
       expect(postDst['startsAtUtc'], equals('2027-04-30T03:30:00.000Z'));
+    });
+
+    test('report-only 60-day schedule expansion Stopwatch microbenchmark (PR 8.2f)', () {
+      final seedJson = jsonDecode(File('assets/seed/seed.json').readAsStringSync()) as Map<String, dynamic>;
+      final liturgies = [
+        for (final e in (seedJson['liturgies'] as Map<String, dynamic>).entries)
+          Liturgy.fromMap(e.key, e.value as Map<String, dynamic>),
+      ];
+      final seasons = [
+        for (final e in (seedJson['seasons'] as Map<String, dynamic>).entries)
+          Season.fromMap(e.key, e.value as Map<String, dynamic>),
+      ];
+      final startDay = CairoTime.at(2027, 4, 1, 0);
+      final now = CairoTime.at(2027, 4, 1, 8 * 60);
+
+      final swOccurrences = Stopwatch()..start();
+      var totalOccurrences = 0;
+      for (var iter = 0; iter < 10; iter++) {
+        for (var offset = 0; offset < 60; offset++) {
+          final day = CairoTime.at(startDay.year, startDay.month, startDay.day + offset);
+          totalOccurrences += occurrencesForDay(
+            liturgies: liturgies,
+            seasons: seasons,
+            day: day,
+            dayOffset: offset,
+            now: now,
+          ).length;
+        }
+      }
+      swOccurrences.stop();
+
+      final window = ValidityWindow(
+        validFrom: CairoTime.at(2027, 4, 15, 0),
+        validUntil: CairoTime.at(2027, 5, 15, 0),
+      );
+      final swWeekly = Stopwatch()..start();
+      DateTime? lastWeekly;
+      for (var i = 0; i < 1000; i++) {
+        lastWeekly = nextValidWeeklyStart(
+          const [1, 3, 5, 7],
+          7 * 60 + 30,
+          now,
+          window: window,
+        );
+      }
+      swWeekly.stop();
+
+      // Report-only (never assert wall-clock thresholds in CI).
+      // ignore: avoid_print
+      print('PR 8.2f Stopwatch: 10x60d occurrencesForDay=$totalOccurrences '
+          '(${swOccurrences.elapsedMilliseconds} ms), '
+          '1000x nextValidWeeklyStart=$lastWeekly (${swWeekly.elapsedMilliseconds} ms)');
+      expect(totalOccurrences, greaterThan(0));
+      expect(lastWeekly, isNotNull);
     });
   });
 }
