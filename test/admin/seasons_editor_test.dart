@@ -42,29 +42,35 @@ Future<void> _testSeasonOverlapAndValidation(WidgetTester tester) async {
   await _verifySeasonOverlapSaves(tester, def, siblings);
   await _verifySeasonBlockedSave(
     tester,
-    const ValueKey('bad-replace'),
     siblings,
-    {
-      'key': 'revival_moses',
-      'nameAr': 'نهضة الأنبا موسى',
-      'startsAt': CairoTime.at(2027, 6, 22, 0).toUtc(),
-      'endsAt': CairoTime.at(2027, 7, 1, 23 * 60 + 59).toUtc(),
-      'active': true,
-      'replacesRegular': false,
-      'replaceDates': ['2027-07-05'],
-    },
+    (
+      key: const ValueKey('bad-replace'),
+      data: {
+        'key': 'revival_moses',
+        'nameAr': 'نهضة الأنبا موسى',
+        'startsAt': CairoTime.at(2027, 6, 22, 0).toUtc(),
+        'endsAt': CairoTime.at(2027, 7, 1, 23 * 60 + 59).toUtc(),
+        'active': true,
+        'replacesRegular': false,
+        'replaceDates': ['2027-07-05'],
+      },
+      expectedError: 'Schedule-replacement dates must fall within the season start and end dates.',
+    ),
   );
   await _verifySeasonBlockedSave(
     tester,
-    const ValueKey('dup-key'),
     siblings,
-    {
-      'key': 'apostles',
-      'nameAr': 'صوم الرسل ٢',
-      'startsAt': CairoTime.at(2027, 7, 1, 0).toUtc(),
-      'endsAt': CairoTime.at(2027, 7, 20, 23 * 60 + 59).toUtc(),
-      'active': true,
-    },
+    (
+      key: const ValueKey('dup-key'),
+      data: {
+        'key': 'apostles',
+        'nameAr': 'صوم الرسل ٢',
+        'startsAt': CairoTime.at(2027, 7, 1, 0).toUtc(),
+        'endsAt': CairoTime.at(2027, 7, 20, 23 * 60 + 59).toUtc(),
+        'active': true,
+      },
+      expectedError: 'Another active season with the same key overlaps these dates. Turn one off or change the dates.',
+    ),
   );
 }
 
@@ -103,25 +109,27 @@ Future<void> _verifySeasonOverlapSaves(WidgetTester tester, CollectionDef def, L
 
 Future<void> _verifySeasonBlockedSave(
   WidgetTester tester,
-  Key key,
   List<AdminDoc> siblings,
-  Map<String, dynamic> data,
+  ({Key key, Map<String, dynamic> data, String expectedError}) spec,
 ) async {
   final def = collectionById('seasons')!;
+  var saveCalls = 0;
   await tester.pumpWidget(adminTestApp(DocEditor(
-    key: key,
+    key: spec.key,
     title: 'Season',
     fields: def.fields,
     def: def,
     existingDocs: siblings,
-    data: data,
+    data: spec.data,
     popOnSave: false,
-    onSave: (_) async {},
+    onSave: (_) async => saveCalls++,
   )));
   await tester.pumpAndSettle();
   await tester.tap(find.byKey(const Key('editor-save')));
   await tester.pumpAndSettle();
+  expect(saveCalls, 0);
   expect(find.byKey(const Key('editor-save-error')), findsOneWidget);
+  expect(find.text(spec.expectedError), findsOneWidget);
 }
 
 Future<void> _testSeasonKeyChange(WidgetTester tester) async {
@@ -151,7 +159,7 @@ Future<void> _testSeasonKeyChange(WidgetTester tester) async {
   await tester.tap(find.byKey(const Key('seasonKeyChange-cancel')));
   await tester.pumpAndSettle();
   expect(find.byKey(const Key('seasonKeyChangeDialog')), findsNothing);
-  expect(repo.batchCalls, isEmpty);
+  expect([repo.batchCalls, repo.updates, repo.savedDocs, repo.savedPaths, repo.deletedIds], everyElement(isEmpty));
 
   // Save again and choose "Move services & save"
   await tester.tap(find.byKey(const Key('editor-save')));
@@ -161,11 +169,12 @@ Future<void> _testSeasonKeyChange(WidgetTester tester) async {
 
   expect(repo.batchCalls.length, 1);
   final batch = repo.batchCalls.single;
-  expect(batch.updates[('seasons', 's1')], {'key': 'apostles'});
-  expect(batch.updates[('liturgies', 'l1')], {'seasonKey': 'apostles'});
-  expect(batch.updates[('liturgies', 'l2')], {'seasonKey': 'apostles'});
-  expect(batch.updates.containsKey(('liturgies', 'l3')), isFalse);
-  expect(batch.updates.containsKey(('liturgies', 'l4')), isFalse);
+  expect(batch.updates, {
+    ('seasons', 's1'): {'key': 'apostles'},
+    ('liturgies', 'l1'): {'seasonKey': 'apostles'},
+    ('liturgies', 'l2'): {'seasonKey': 'apostles'},
+  });
+  expect(batch.deletes, isEmpty);
 }
 
 TestAdminBackend _seasonKeyChangeBackend() => TestAdminBackend(initialCollections: {

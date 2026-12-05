@@ -503,6 +503,7 @@ void main() {
       repo.collections['entries']![0].data['titleAr'] = 'عنصر ١ محدث';
       repo.emitSnapshot('entries');
       await tester.pumpAndSettle();
+      expect(find.text('عنصر ١ محدث'), findsOneWidget);
       expect(find.descendant(of: spBtn, matching: find.byIcon(Icons.visibility_off_outlined)), findsOneWidget);
 
       // A newer snapshot on pages itself DOES release the override to the authoritative value.
@@ -548,9 +549,10 @@ void main() {
       expect(idleSize.width, greaterThanOrEqualTo(48));
       expect(idleSize.height, greaterThanOrEqualTo(48));
 
-      // 4+ rapid taps on eye center, corners, and trailing margin beneath eye must not open DocEditor.
+      // Tap near outer edge while enabled, then rapid taps while saving must not open DocEditor.
+      final outerCorner = idleTopLeft + const Offset(2, 2);
       final c = repo.hold('priests', 'p1');
-      await tester.tap(btn);
+      await tester.tapAt(outerCorner); // Tap 1 near edge of enabled 48x48 target
       await tester.tap(btn); // Tap 2 before rebuild: ignored by _togglingVisibility
       await tester.pump();
 
@@ -562,7 +564,6 @@ void main() {
       expect(find.descendant(of: btn, matching: find.byType(CircularProgressIndicator)), findsOneWidget);
 
       await tester.tap(btn, warnIfMissed: false); // Tap 3 while saving
-      final outerCorner = tester.getTopLeft(btn) + const Offset(2, 2);
       await tester.tapAt(outerCorner); // Tap 4 on outer 48x48 rim while saving
       // Trailing space directly beneath eye button is outside ListTile InkWell and never opens DocEditor.
       await tester.tapAt(tester.getRect(btn).bottomCenter + const Offset(0, 6));

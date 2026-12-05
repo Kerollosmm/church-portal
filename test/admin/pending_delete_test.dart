@@ -89,12 +89,18 @@ void main() {
       await tester.pump();
       expect(find.text('تراجع'), findsOneWidget);
 
-      // Advance past 10s anchor while soft-delete write is still in flight, then complete it.
+      // Advance past 10s anchor while soft-delete write is still in flight; queue newer SnackBar before completion.
       await tester.pump(const Duration(seconds: 10));
+      final messenger = ScaffoldMessenger.of(tester.element(find.byType(FloatingActionButton)));
+      messenger.showSnackBar(const SnackBar(content: Text('Newer non-undo note')));
+      await tester.pump();
       updHold.complete();
       await tester.pumpAndSettle();
       expect(find.text('تراجع'), findsNothing);
+      expect(find.text('Newer non-undo note'), findsOneWidget);
       expect(repo.deletedIds, isEmpty);
+      messenger.hideCurrentSnackBar();
+      await tester.pumpAndSettle();
 
       // Show a fresh informational visibility SnackBar; failed soft-delete surfaces error cleanly.
       await tester.tap(find.byKey(const ValueKey('visibility-s2')));
@@ -479,12 +485,13 @@ void main() {
       expect(repo2.deletedIds, isEmpty);
     });
 
-    test('purgeExpiredSoftDeletes purges only >30d expired docs, respects isLocalPending and purging set', () async {
+    test('purgeExpiredSoftDeletes purges docs at or past 30d, respects isLocalPending and purging set', () async {
       final now = DateTime.utc(2026, 11, 14, 12, 0, 0);
       final repo = TestAdminBackend(initialCollections: {
         'saints': [
           AdminDoc('fresh', {'nameAr': 'مارمرقس', 'deletedAt': now.subtract(const Duration(days: 29))}),
           AdminDoc('expired', {'nameAr': 'مارجرجس', 'deletedAt': now.subtract(const Duration(days: 30, seconds: 1))}),
+          AdminDoc('boundary', {'nameAr': 'الأنبا موسى', 'deletedAt': now.subtract(const Duration(days: 30))}),
           AdminDoc('pending', {'nameAr': 'الأنبا أنطونيوس', 'deletedAt': now.subtract(const Duration(days: 31))}),
           AdminDoc('in_flight', {'nameAr': 'الأنبا بولا', 'deletedAt': now.subtract(const Duration(days: 32))}),
         ],
@@ -501,8 +508,8 @@ void main() {
         purging: purging,
       );
 
-      // Only 'expired' was purged
-      expect(repo.deletedIds, ['saints/expired']);
+      // 'expired' (30d + 1s) and 'boundary' (exactly 30d) were purged
+      expect(repo.deletedIds, unorderedEquals(['saints/expired', 'saints/boundary']));
       expect(repo.collections['saints']!.map((d) => d.id), containsAll(['fresh', 'pending', 'in_flight']));
     });
 

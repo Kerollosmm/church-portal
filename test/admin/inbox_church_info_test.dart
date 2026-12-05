@@ -939,6 +939,8 @@ void main() {
       testWidgets('MessagesScreen.dispose() keeps _barState alive through exit animation, preserves unrelated SnackBars, and skips media deletion (removeMedia: false)',
           (tester) async {
         final mediaRepo = TestMediaRepo();
+        mediaRepo.refs['m2'] = ['contact_messages/msg-expired'];
+        mediaRepo.refs['m3'] = ['contact_messages/msg-media'];
         final repo = MediaTestAdminBackend(mediaRepo, initialCollections: {
           'contact_messages': [
             AdminDoc('msg-anim', {
@@ -975,13 +977,16 @@ void main() {
         // Lazy purge ran on >30d msg-expired without deleting media (removeMedia: false)
         expect(repo.deletedIds, contains('contact_messages/msg-expired'));
         expect(mediaRepo.deleted, isEmpty);
+        expect(mediaRepo.refs['m2'], ['contact_messages/msg-expired']);
 
-        // Soft-delete msg-anim, let Undo SnackBar present, then unmount MessagesScreen
+        // Soft-delete msg-anim, let Undo SnackBar present, queue unrelated SnackBar, then unmount MessagesScreen
         await tester.tap(find.byTooltip('حذف').first);
         await tester.pumpAndSettle();
         await tester.tap(find.byKey(const ValueKey('confirm-ok')));
         await tester.pump();
         expect(find.text('تراجع'), findsOneWidget);
+        messengerKey.currentState!.showSnackBar(const SnackBar(content: Text('Unrelated Note')));
+        await tester.pump();
 
         // Unmount to a plain Container (no Scaffold), pump mid-exit (100ms), then mount a new Scaffold
         screen = const SizedBox.shrink();
@@ -1002,7 +1007,6 @@ void main() {
           scaffoldMessengerKey: messengerKey,
           home: const Scaffold(body: Text('Next Scaffold')),
         ));
-        messengerKey.currentState!.showSnackBar(const SnackBar(content: Text('Unrelated Note')));
         await tester.pumpAndSettle();
 
         expect(tester.takeException(), isNull);
@@ -1038,6 +1042,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(repoCommit.deletedIds, contains('contact_messages/msg-media'));
         expect(mediaRepo.deleted, isEmpty);
+        expect(mediaRepo.refs['m3'], ['contact_messages/msg-media']);
       });
 
       testWidgets('MessagesScreen preserves queued non-undo SnackBars and stale lazy purge never deletes a restored message',

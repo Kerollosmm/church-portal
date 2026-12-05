@@ -216,6 +216,7 @@ Future<void> _testDelayedPrepareImageAfterDiscard(WidgetTester tester) async {
   ];
   final completer = Completer<EncodedImage>();
   final mediaRepo = TestMediaRepo();
+  var prepareStarted = false;
 
   await tester.pumpWidget(adminTestApp(DocEditor(
     title: 'Item',
@@ -223,7 +224,10 @@ Future<void> _testDelayedPrepareImageAfterDiscard(WidgetTester tester) async {
     popOnSave: false,
     media: mediaRepo,
     pickImage: () async => Uint8List.fromList([1, 2, 3, 4]),
-    prepareImage: (_) => completer.future,
+    prepareImage: (_) {
+      prepareStarted = true;
+      return completer.future;
+    },
     onSave: (_) async {},
   )));
   await tester.pumpAndSettle();
@@ -234,6 +238,7 @@ Future<void> _testDelayedPrepareImageAfterDiscard(WidgetTester tester) async {
 
   await tester.tap(find.byKey(const Key('imageUploadBtn')));
   await tester.pump();
+  expect(prepareStarted, isTrue);
 
   await tester.tap(find.byKey(const ValueKey('unsaved-bar-cancel')));
   await tester.pump(const Duration(milliseconds: 300));

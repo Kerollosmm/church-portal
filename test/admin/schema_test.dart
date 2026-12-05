@@ -68,22 +68,17 @@ void main() {
     test('firestore.rules allow-lists cover every admin field and every seed key', () {
       final inspector = _RulesInspector(File('firestore.rules').readAsStringSync());
       final seed = jsonDecode(File('assets/seed/seed.json').readAsStringSync()) as Map<String, dynamic>;
-      for (final col in _contentCollections) {
-        final adminKeys = adminCollections.where((c) => c.name == col).expand((c) => c.fields).map((f) => f.key);
-        expect(inspector.missingFromCollection(col, adminKeys), isEmpty, reason: '$col (admin fields)');
-        final seedKeys = (seed[col] as Map).values.expand((doc) => (doc as Map).keys.cast<String>());
-        expect(inspector.missingFromCollection(col, seedKeys), isEmpty, reason: '$col (seed)');
+      for (final MapEntry(key: col, value: fn) in _allowListFns.entries) {
+        final allowed = inspector.allowedKeys(fn);
+        final adminKeys = col == 'settings/church'
+            ? churchInfoDoc.fields.map((f) => f.key)
+            : adminCollections.where((c) => c.name == col).expand((c) => c.fields).map((f) => f.key);
+        final seedKeys = col == 'settings/church'
+            ? (seed['settings']['church'] as Map).keys.cast<String>()
+            : (seed[col] as Map).values.expand((doc) => (doc as Map).keys.cast<String>());
+        expect(adminKeys.where((k) => !allowed.contains(k)), isEmpty, reason: '$col (admin fields)');
+        expect(seedKeys.where((k) => !allowed.contains(k)), isEmpty, reason: '$col (seed)');
       }
-      expect(
-        inspector.missingFromCollection('settings/church', churchInfoDoc.fields.map((f) => f.key)),
-        isEmpty,
-        reason: 'settings/church (admin fields)',
-      );
-      expect(
-        inspector.missingFromCollection('settings/church', (seed['settings']['church'] as Map).keys.cast<String>()),
-        isEmpty,
-        reason: 'settings/church (seed)',
-      );
       expect(
         inspector.missingInFeatures(FeatureSettings.defaults.toMap().keys),
         isEmpty,
@@ -447,18 +442,6 @@ void main() {
   });
 }
 
-const _contentCollections = [
-  'alerts',
-  'seasons',
-  'liturgies',
-  'meetings',
-  'activities',
-  'facilities',
-  'priests',
-  'milestones',
-  'saints',
-];
-
 const _allowListFns = {
   'alerts': 'validAlert',
   'seasons': 'validSeason',
@@ -485,7 +468,7 @@ class _RulesInspector {
   Iterable<String> _quotedNames(String text) =>
       RegExp(r"'([A-Za-z]+)'").allMatches(text).map((m) => m.group(1)!);
 
-  Set<String> _allowedKeys(String fnName) {
+  Set<String> allowedKeys(String fnName) {
     final body = _functionBody(fnName);
     final list = RegExp(r'(?:keysAllowed\(|changed\.hasOnly\()\[([^\]]*)\]').firstMatch(body)!.group(1)!;
     final keys = _quotedNames(list).toSet();
@@ -499,16 +482,6 @@ class _RulesInspector {
       }
     }
     return keys;
-  }
-
-  List<String> missingFromCollection(String collection, Iterable<String> keys) {
-    final fn = _allowListFns[collection];
-    if (fn == null) throw ArgumentError.value(collection, 'collection');
-    final allowed = _allowedKeys(fn);
-    return {
-      for (final k in keys)
-        if (!allowed.contains(k)) k,
-    }.toList();
   }
 
   List<String> missingInFeatures(Iterable<String> keys) {
