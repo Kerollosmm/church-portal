@@ -970,20 +970,23 @@ List<(String arKey, String enKey)> englishFieldPairs(List<FieldDef> fields) {
   final pairs = <(String, String)>[];
   for (final f in fields) {
     if (f.lang != 'en') continue;
-    String? arKey;
-    if (f.key.endsWith('En')) {
-      final stem = f.key.substring(0, f.key.length - 2);
-      if (keys.contains('${stem}Ar')) {
-        arKey = '${stem}Ar';
-      } else if (keys.contains(stem)) {
-        arKey = stem;
-      }
-    } else if (keys.contains('${f.key}Ar')) {
-      arKey = '${f.key}Ar';
-    }
-    if (arKey != null) pairs.add((arKey, f.key));
+    final ar = _arabicPartnerKey(f.key, keys);
+    if (ar != null) pairs.add((ar, f.key));
   }
   return pairs;
+}
+
+/// Matching Arabic partner key in [keys] for [enKey] (`xAr` before `x` for
+/// `xEn`; otherwise `<enKey>Ar`), or `null` if none exists.
+String? _arabicPartnerKey(String enKey, Set<String> keys) {
+  if (enKey.endsWith('En')) {
+    final stem = enKey.substring(0, enKey.length - 2);
+    final arKey = '${stem}Ar';
+    if (keys.contains(arKey)) return arKey;
+    return keys.contains(stem) ? stem : null;
+  }
+  final arKey = '${enKey}Ar';
+  return keys.contains(arKey) ? arKey : null;
 }
 
 /// Pre-filled defaults for the «صفحة تبرعات» template (P1-15).
