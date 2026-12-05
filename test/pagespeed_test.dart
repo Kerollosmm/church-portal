@@ -93,10 +93,14 @@ void main() {
     test('the loading screen waits for the first real content, with a cap (ADR-038)', () {
       // Hidden by the app's "app-content-ready" event, not by the first frame alone.
       expect(html, contains("window.addEventListener('app-content-ready', splashDone)"));
+      final contentReadyIdx = html.indexOf("window.addEventListener('app-content-ready'");
+      final contentReadySnippet = html.substring(contentReadyIdx, contentReadyIdx + 240);
+      expect(contentReadySnippet, contains("performance.mark('app-content-ready')"));
       final firstFrame = html.substring(html.indexOf("addEventListener('flutter-first-frame'"));
       final handler = firstFrame.substring(0, firstFrame.indexOf('});'));
       expect(handler, contains('setTimeout(splashDone, 9000)'));
       expect(handler, contains('window.__appContentReady'));
+      expect(handler, contains("performance.mark('flutter-first-frame')"));
       expect(handler, isNot(contains("classList.add('gone')")));
       // Painted above the Flutter view while it stays up.
       expect(RegExp(r'#splash \{[^}]*z-index: \d+').hasMatch(html), isTrue);
