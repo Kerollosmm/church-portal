@@ -140,7 +140,7 @@ CI/CD. التفاصيل الأعمق بالإنجليزية في [`docs/memory-b
   - `app` → موقع `maximos-domadios-church` يقدّم `build/web` مع إعادة كل الروابط إلى `index.html`.
   - `legacy-redirect` → موقع `asafra-church-portal` يحوّل أي رابط بتحويل دائم **301** إلى
     `https://maximos-domadios-church.web.app/<نفس المسار>`.
-- الترويسات: تخزين دائم (`public, max-age=31536000, immutable`) للحزمة المبصّمة `/main.*.dart.js` فقط (`tool/fingerprint_web_bundle.py`، PR 6G)، و`Cache-Control: no-cache` للصفحات وللأجزاء المؤجلة (`main.dart.js_*.part.js`) والنسخة غير المبصّمة و`no-cache, no-store, must-revalidate` لـ `flutter_bootstrap.js` و`index.html`، وتخزين **7 أيام** للصور والخطوط و `canvaskit`، مع ترويسات أمان
+- الترويسات: تخزين دائم (`public, max-age=31536000, immutable`) للحزمة المبصّمة `/main.*.dart.js` فقط (`tool/fingerprint_web_bundle.py`، PR 6G)، و`Cache-Control: no-cache` للأجزاء المؤجلة (`main.dart.js_*.part.js`) والنسخة غير المبصّمة، و`no-cache, max-age=0, must-revalidate` للصفحات و`flutter_bootstrap.js` و`index.html` (مما يسمح لـ `bfcache` بالعمل مع بقاء الفحص الفوري عند كل زيارة — `ADR-122`)، وتخزين **7 أيام** للصور والخطوط و `canvaskit`، مع ترويسات أمان
   (`X-Content-Type-Options`, `Referrer-Policy`, `X-Frame-Options`, HSTS, `Permissions-Policy`). لا توجد CSP؛ إن
   أُضيفت يجب أن تسمح بـ `browser.sentry-cdn.com` و `*.ingest.de.sentry.io`.
 

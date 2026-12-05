@@ -503,6 +503,144 @@ void main() {
       expect(seen.single, {'section': 'content:liturgies', 'route': '/mass-schedule'});
       ErrorReporting.route = null;
     });
+
+    test('deferred Sentry init never blocks appRunner and flushes pre-init captures', () async {
+      ErrorReporting.gate.reset();
+      addTearDown(() async {
+        ErrorReporting.debugWaitBeforeInit = null;
+        ErrorReporting.debugInitSentry = null;
+        ErrorReporting.resetForTesting();
+        ErrorReporting.gate.reset();
+        await Sentry.close();
+      });
+
+      final gateCompleter = Completer<void>();
+      final transport = _RecordingTransport();
+      var appFinished = false;
+      var initCalls = 0;
+
+      ErrorReporting.debugWaitBeforeInit = () => gateCompleter.future;
+      ErrorReporting.debugInitSentry = (configureOptions) async {
+        final opts = SentryFlutterOptions();
+        configureOptions(opts);
+        initCalls++;
+        await Sentry.init((o) {
+          o.dsn = opts.dsn;
+          o.environment = opts.environment;
+          o.release = opts.release;
+          o.sendDefaultPii = opts.sendDefaultPii;
+          o.sendClientReports = opts.sendClientReports;
+          o.beforeSend = opts.beforeSend;
+          o.beforeBreadcrumb = opts.beforeBreadcrumb;
+          o.transport = transport;
+        });
+      };
+
+      ErrorReporting.route = '/mass-schedule?lang=en';
+      await ErrorReporting.run(
+        () {
+          for (var i = 0; i < 17; i++) {
+            ErrorReporting.capture(StateError('boot warn #$i mina@example.com'), StackTrace.current,
+                section: 'content:settings');
+          }
+          appFinished = true;
+        },
+        dsn: 'https://public@o1.ingest.de.sentry.io/1',
+        environment: 'test',
+        release: 'church-portal@test',
+      );
+
+      // Boot completed immediately before Sentry init started.
+      expect(appFinished, isTrue);
+      expect(initCalls, 0);
+      expect(ErrorReporting.active, isFalse);
+
+      // Admin switch arrives as on; let deferred init run now.
+      ErrorReporting.gate.update(true);
+      gateCompleter.complete();
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      expect(initCalls, 1);
+      expect(ErrorReporting.active, isTrue);
+      // Bounded FIFO cap keeps the newest 16 pre-init captures and syncs route.
+      expect(transport.sent, hasLength(16));
+      expect(transport.sent.first, contains('boot warn #1 '));
+      expect(transport.sent.last, contains('/mass-schedule'));
+    });
+
+    test('deferred Sentry init clears buffered captures when gate toggles off/on and guards init race', () async {
+      ErrorReporting.gate.reset();
+      addTearDown(() async {
+        ErrorReporting.debugWaitBeforeInit = null;
+        ErrorReporting.debugInitSentry = null;
+        ErrorReporting.resetForTesting();
+        ErrorReporting.gate.reset();
+        await Sentry.close();
+      });
+
+      final waitGate = Completer<void>();
+      final transport = _RecordingTransport();
+      ErrorReporting.debugWaitBeforeInit = () => waitGate.future;
+      ErrorReporting.debugInitSentry = (configureOptions) async {
+        final opts = SentryFlutterOptions();
+        configureOptions(opts);
+        await Sentry.init((o) {
+          o.dsn = opts.dsn;
+          o.beforeSend = opts.beforeSend;
+          o.transport = transport;
+        });
+      };
+
+      await ErrorReporting.run(
+        () => ErrorReporting.capture(StateError('pre-toggle capture'), StackTrace.current, section: 'content:alerts'),
+        dsn: 'https://public@o1.ingest.de.sentry.io/1',
+      );
+      ErrorReporting.gate.update(false);
+      ErrorReporting.gate.update(true);
+      waitGate.complete();
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(transport.sent, isEmpty);
+
+      // Race: gate turns off while initFn is still awaiting.
+      await Sentry.close();
+      ErrorReporting.resetForTesting();
+      ErrorReporting.gate.reset();
+      final initPending = Completer<void>();
+      ErrorReporting.debugWaitBeforeInit = () async {};
+      ErrorReporting.debugInitSentry = (configureOptions) => initPending.future;
+      await ErrorReporting.run(
+        () => ErrorReporting.capture(StateError('race capture'), StackTrace.current, section: 'content:alerts'),
+        dsn: 'https://public@o1.ingest.de.sentry.io/1',
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      ErrorReporting.gate.update(false);
+      initPending.complete();
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      expect(ErrorReporting.active, isFalse);
+    });
+
+    test('deferred Sentry init is skipped when gate turns off before init fires', () async {
+      ErrorReporting.gate.reset();
+      addTearDown(() {
+        ErrorReporting.debugWaitBeforeInit = null;
+        ErrorReporting.debugInitSentry = null;
+        ErrorReporting.resetForTesting();
+        ErrorReporting.gate.reset();
+      });
+
+      final skipGate = Completer<void>();
+      var skippedInitCalls = 0;
+      ErrorReporting.debugWaitBeforeInit = () => skipGate.future;
+      ErrorReporting.debugInitSentry = (_) async {
+        skippedInitCalls++;
+      };
+      await ErrorReporting.run(() {}, dsn: 'https://public@o1.ingest.de.sentry.io/1');
+      ErrorReporting.gate.update(false);
+      skipGate.complete();
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(skippedInitCalls, 0);
+      expect(ErrorReporting.active, isFalse);
+    });
   });
 }
 

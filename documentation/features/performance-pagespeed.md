@@ -65,6 +65,10 @@
   `*.map`) فترجع 404 حقيقيًا. وقاعدة ثانية تغطي `/section/...` و `/page/...` وصفحات التفاصيل حتى لو كان المعرّف يحتوي نقطة. أُضيفت ترويسة `Cross-Origin-Opener-Policy:
   same-origin-allow-popups`.
 - بناء الويب في `ci.yml` و `deploy.yml` يضيف `--source-maps` (خرائط المصدر لأخطاء أوضح في Sentry و Lighthouse).
+- **تحسين مسار الإقلاع الحرج والكاش (`ADR-122` / P1)**:
+  - لا ينتظر `ErrorReporting.run` تهيئة Sentry قبل تشغيل الواجهة؛ تبدأ `runApp` فورًا وتُؤجَّل `SentryFlutter.init` لما بعد أول إطار (+500 مللي ثانية) مع حفظ حتى 16 خطأ مبكرًا لإرسالها لاحقًا واحترام مفتاح إيقاف التقارير في `/admin`.
+  - تُعطى إشارات التحميل المسبق لحزم Firebase (`firebase-app.js` و`firebase-firestore-pipelines.js`) في `web/index.html` أولوية منخفضة (`fetchpriority="low"`)، ويضيف سكربت `tool/fingerprint_web_bundle.py` وسم `<link rel="preload" href="main.<hash>.dart.js" as="script" fetchpriority="high">` داخل `index.html` وصفحات المسارات الثابتة تلقائيًا.
+  - استبدال `no-cache, no-store, must-revalidate` في `firebase.json` للمسارات و`**/*.html` و`flutter_bootstrap.js` بـ `no-cache, max-age=0, must-revalidate` للتحقق الفوري عند كل زيارة مع السماح لـ `bfcache` بالعمل عند الرجوع والتنقل السريع.
 - **أدوات قياس الأداء وخط الأساس (ADR-121 / P0)**:
   - يُسجِّل `web/index.html` علامتَي توقيت للمتصفح (`performance.mark`): `flutter-first-frame` عند أول إطار و`app-content-ready` عند جاهزية المحتوى الحقيقي عبر `ContentReady.signal()`.
   - سكربت `tool/perf/run_lighthouse.mjs` ينفّذ 3 فحوصات موبايل و3 ديسكتوب على `/`, `/mass-schedule`, `/about` ويطبع جدول الوسطاء ويحفظ النتائج الخام في `.work/perf/` (مع خيارَي تعطيل عزل المواقع `site-isolation` لتفادي خطأ `NO_NAVSTART` في Chrome/Edge الحديث مع إطار تسجيل Firebase).

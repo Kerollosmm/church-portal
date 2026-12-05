@@ -2736,4 +2736,15 @@ supersede them.
   4. Recorded the 18-run live baseline and `--dump-info` report in `docs/perf/README.md` (`Perf = 60` across all 6 route/preset groups, mobile TBT `45.0s–49.9s`, desktop TBT `3.4s–6.2s`, `3.46–4.46 MB` total bytes, `bfcache = fail` on all routes; top bloat findings: ~419 KB across non-AR/EN Material/Widgets/Cupertino localization tables + ~166 KB Sentry packages).
 - **Consequences:** No runtime UX, Hosting, or bundle behavior changes; establishes automated median benchmarking and exact package attribution for `P1`–`P5`. Post-deploy re-run of `run_lighthouse.mjs` populates live `flutter-first-frame` and `app-content-ready` marks.
 
+## ADR-122 — Phase P1: Critical Boot Path & HTTP Caching (`perf/boot-critical-path`)
+
+- **Context:** Post-P0 live Lighthouse measurements (`a52434f`) on `/` recorded `app-content-ready` at `24.44s` (mobile) / `11.18s` (desktop), mobile TBT at `43.4s`, and `bfcache = fail` across all routes (`firebase.json` used `no-store`, and `ErrorReporting.run` awaited `SentryFlutter.init` synchronously before `_start()`/`runApp()`).
+- **Decision:**
+  1. Made `ErrorReporting.run` non-blocking in `lib/data/error_reporting.dart`: executes `appRunner()` immediately, schedules `SentryFlutter.init` after the first frame (`addPostFrameCallback` + 2s fallback + 500ms delay), buffers up to 16 pre-init `ErrorReporting.capture` calls and flushes them post-init, and skips SDK initialization if `ErrorReporting.gate` turns off first. Covered by new tests in `test/error_reporting_test.dart`.
+  2. Marked Firebase SDK `modulepreload` tags in `web/index.html` with `fetchpriority="low"` so the browser prioritizes `flutter_bootstrap.js` and `main.<hash>.dart.js` (`test/pagespeed_test.dart`).
+  3. Updated `tool/fingerprint_web_bundle.py` to idempotently inject `<link rel="preload" href="main.<hash>.dart.js" as="script" fetchpriority="high">` into `index.html` and route `.html` shells referencing `flutter_bootstrap.js`, replacing stale hashes on rebuild (`tool/fingerprint_web_bundle.test.mjs`).
+  4. Updated `firebase.json` HTML/bootstrap headers (`/`, route globs, `**/*.html`, `flutter_bootstrap.js`, etc.) from `no-cache, no-store, must-revalidate` to `no-cache, max-age=0, must-revalidate` (`test/deferred_loader_test.dart`), keeping ETag revalidation on every visit while enabling browser `bfcache`.
+- **Consequences:** Sentry initialization no longer blocks first frame or `SeedData`/`Firebase` startup; all privacy (`beforeSend`, `scrubEvent`, admin switch) guarantees remain unchanged. `bfcache` becomes eligible across all HTML routes and `main.<hash>.dart.js` downloads in parallel with `flutter_bootstrap.js`.
+
+
 

@@ -146,10 +146,12 @@ flowchart TD
 
 ## Startup (`lib/main.dart`)
 
-0. `main()` = `ErrorReporting.run(_start)` (PR #24, ADR-034): with a Sentry DSN (release builds, or
-   `--dart-define=SENTRY_DSN=…`) `SentryFlutter.init` wraps the whole start-up (it installs `FlutterError.onError`,
-   `PlatformDispatcher.onError` on Android, `runZonedGuarded` on web, and the Sentry JS / Android SDKs); without
-   one `_start()` simply runs. Never throws because of Sentry.
+0. `main()` = `ErrorReporting.run(_start)` (PR #24, ADR-034; deferred in P1, ADR-122): with a Sentry DSN (release builds, or
+   `--dart-define=SENTRY_DSN=…`), `appRunner()` (`_start()`) runs immediately without blocking boot; Sentry
+   initializes after the first Flutter frame (+500 ms) via `SentryFlutter.init`, syncs `ErrorReporting.route`, flushes
+   up to 16 buffered pre-init captures, hooks `FlutterError.onError` (and `PlatformDispatcher.onError` on native, or
+   the Sentry JS gate on web), and skips/closes if `ErrorReporting.gate` turns off beforehand. Without a DSN `_start()`
+   simply runs. Never throws because of Sentry.
 1. `WidgetsFlutterBinding.ensureInitialized()`, `ensureWebSemantics()` (calls `SemanticsBinding.instance.ensureSemantics()` when `kIsWeb` and retains `_webSemanticsHandle` — ADR-084), `usePathUrlStrategy()`, `CairoTime.ensureInitialized()`.
 2. `Future.wait([SeedData.load(), bootstrapFirebase(), initLanguageStore(), initInstallStore(), initPushStore()])` — never throw;
    `bootstrapFirebase()` configures Firestore offline persistence via `firestoreSettings(isWeb: kIsWeb)` (40 MB cache + `WebPersistentMultipleTabManager` on web so concurrent tabs share the IndexedDB lease without `failed-precondition`/`b815` assertions — ADR-078; 100 MB cache on native platforms — ADR-091);
