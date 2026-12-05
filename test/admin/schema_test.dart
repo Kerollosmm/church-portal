@@ -59,66 +59,34 @@ void main() {
 
     test('firestore.rules allow-lists cover every admin field and every seed key', () {
       final rules = File('firestore.rules').readAsStringSync();
-      Set<String> allowed(String fn) {
-        final start = rules.indexOf('function $fn(');
-        expect(start, greaterThan(0), reason: fn);
-        final body = rules.substring(start, rules.indexOf('}', start));
-        final list = RegExp(r"(?:keysAllowed\(|changed\.hasOnly\()\[([^\]]*)\]").firstMatch(body)!.group(1)!;
-        final keys = RegExp(r"'([A-Za-z]+)'").allMatches(list).map((m) => m.group(1)!).toSet();
-        if (body.contains('concat(meta())')) keys.addAll(['visible', 'sample', 'order', 'deletedAt', 'updatedAt', 'updatedBy']);
-        // PR #11: the 7 detail-page collections also allow the shared detail keys.
-        // ADR-041: liturgies, meetings and seasons allow the programme keys.
-        if (body.contains('concat(programKeys())')) {
-          final start = rules.indexOf('function programKeys()');
-          final prog = rules.substring(start, rules.indexOf('}', start));
-          keys.addAll(RegExp(r"'([A-Za-z]+)'").allMatches(prog).map((m) => m.group(1)!));
-        }
-        if (body.contains('concat(detailKeys())')) {
-          final start = rules.indexOf('function detailKeys()');
-          final detail = rules.substring(start, rules.indexOf('}', start));
-          keys.addAll(RegExp(r"'([A-Za-z]+)'").allMatches(detail).map((m) => m.group(1)!));
-        }
-        return keys;
-      }
-
-      const fnFor = {
-        'alerts': 'validAlert', 'seasons': 'validSeason', 'liturgies': 'validLiturgy', 'meetings': 'validMeeting', //
-        'activities': 'validActivity', 'facilities': 'validFacility',
-        'priests': 'validPriest', 'milestones': 'validMilestone', 'saints': 'validSaint',
-      };
       final seed = jsonDecode(File('assets/seed/seed.json').readAsStringSync()) as Map<String, dynamic>;
-      for (final e in fnFor.entries) {
-        final keys = allowed(e.value);
-        for (final c in adminCollections.where((c) => c.name == e.key)) {
-          for (final f in c.fields) {
-            expect(keys, contains(f.key), reason: '${e.key}.${f.key} (admin field)');
-          }
-        }
-        for (final doc in (seed[e.key] as Map).values) {
-          for (final k in (doc as Map).keys) {
-            expect(keys, contains(k), reason: '${e.key}.$k (seed)');
-          }
-        }
+      for (final col in _contentCollections) {
+        final adminKeys = adminCollections.where((c) => c.name == col).expand((c) => c.fields).map((f) => f.key);
+        expect(_missingFromAllowList(rules, col, adminKeys), isEmpty, reason: '$col (admin fields)');
+        final seedKeys = (seed[col] as Map).values.expand((doc) => (doc as Map).keys.cast<String>());
+        expect(_missingFromAllowList(rules, col, seedKeys), isEmpty, reason: '$col (seed)');
       }
-      final church = allowed('validChurch');
-      for (final f in churchInfoDoc.fields) {
-        expect(church, contains(f.key), reason: 'settings/church.${f.key}');
-      }
-      for (final k in (seed['settings']['church'] as Map).keys) {
-        expect(church, contains(k), reason: 'settings/church.$k (seed)');
-      }
+      expect(
+        _missingFromAllowList(rules, 'settings/church', churchInfoDoc.fields.map((f) => f.key)),
+        isEmpty,
+        reason: 'settings/church (admin fields)',
+      );
+      expect(
+        _missingFromAllowList(rules, 'settings/church', (seed['settings']['church'] as Map).keys.cast<String>()),
+        isEmpty,
+        reason: 'settings/church (seed)',
+      );
       // settings/features: every key the app writes.
       final featuresBlock = rules.substring(rules.indexOf('function validFeatures('));
-      for (final k in FeatureSettings.defaults.toMap().keys) {
-        expect(featuresBlock, contains("'$k'"), reason: 'settings/features.$k');
-      }
-      final sectionKeys = rules.substring(rules.indexOf('function sectionKeys()'), rules.indexOf('function validSections('));
-      for (final s in Sections.all) {
-        expect(sectionKeys, contains("'$s'"), reason: 'section $s');
-      }
-      for (final t in ThemePresets.all.keys) {
-        expect(featuresBlock, contains("'$t'"), reason: 'theme $t');
-      }
+      expect(
+        _missingQuotedKeys(featuresBlock, FeatureSettings.defaults.toMap().keys),
+        isEmpty,
+        reason: 'settings/features',
+      );
+      final sectionKeys =
+          rules.substring(rules.indexOf('function sectionKeys()'), rules.indexOf('function validSections('));
+      expect(_missingQuotedKeys(sectionKeys, Sections.all), isEmpty, reason: 'sections');
+      expect(_missingQuotedKeys(featuresBlock, ThemePresets.all.keys), isEmpty, reason: 'themes');
     });
 
     testWidgets('DocEditor defaults active to false with hint on new alerts and seasons without changing missingBool',
@@ -162,7 +130,6 @@ void main() {
 
   group('PR #12: customization schema', () {
     const detailCols = ['meetings', 'activities', 'facilities', 'priests', 'milestones', 'saints'];
-    FieldDef fd(CollectionDef c, String k) => c.fields.firstWhere((f) => f.key == k, orElse: () => throw k);
 
     test('imageList type, field groups and the image collections', () {
       expect(FieldType.values, contains(FieldType.imageList));
@@ -189,58 +156,10 @@ void main() {
       for (final c in adminCollections.where((c) => detailCols.contains(c.name))) {
         final keys = c.fields.map((f) => f.key).toList();
         expect(keys.toSet().length, keys.length, reason: '${c.id}: duplicate keys');
-        final enabled = fd(c, 'detailsEnabled');
-        expect([enabled.group, enabled.type, enabled.missingBool, enabled.newBool],
-            [FieldGroup.details, FieldType.boolean, true, true], reason: c.id); // opt-out (PR #14)
-        expect(enabled.hintAr, isNotEmpty, reason: c.id);
-        expect(enabled.hintEn, contains('On by default'), reason: c.id);
-        for (final k in ['detailsAr', 'detailsEn']) {
-          expect([fd(c, k).group, fd(c, k).type, fd(c, k).effectiveMaxLength],
-              [FieldGroup.details, FieldType.multiline, 10000], reason: '${c.id}.$k');
-        }
-        final extra = fd(c, 'extraFields');
-        expect([extra.group, extra.type, extra.maxRows], [FieldGroup.details, FieldType.objectList, 15], reason: c.id);
-        expect(extra.subFields.map((f) => f.key), ['titleAr', 'titleEn', 'valueAr', 'valueEn']);
-        expect(extra.subFields.map((f) => f.effectiveMaxLength), [150, 150, 2000, 2000]);
-        // A title in either language (validExtraField in firestore.rules).
-        expect(extra.subFields.map((f) => f.required), [false, false, false, false]);
-        expect(extra.rowRequireAnyOf, ['titleAr', 'titleEn'], reason: c.id);
-        expect(extra.subFields.skip(2).map((f) => f.type), everyElement(FieldType.multiline));
-
-        expect(fd(c, 'image').group, FieldGroup.basic, reason: c.id);
-        final show = fd(c, 'showDetailImages');
-        expect([show.group, show.missingBool, show.newBool], [FieldGroup.media, true, true], reason: c.id);
-        final gallery = fd(c, 'gallery');
-        expect([gallery.group, gallery.type, gallery.maxRows], [FieldGroup.media, FieldType.imageList, 8], reason: c.id);
-
-        for (final k in ['showContacts', 'showSocials']) {
-          expect([fd(c, k).group, fd(c, k).missingBool, fd(c, k).newBool], [FieldGroup.contacts, true, true],
-              reason: '${c.id}.$k');
-        }
-        // One input per stored key: the collection's own phone / link field
-        // doubles as the primary phone / external link (ItemDetails.fromMap).
-        final phone = c.name == 'facilities' ? 'phone' : 'contactPhone';
-        final link = c.name == 'activities' ? 'link' : 'externalUrl';
-        final phoneGroup =
-            ['saints', 'milestones'].contains(c.name) ? FieldGroup.contacts : FieldGroup.basic;
-        expect(fd(c, phone).group, phoneGroup, reason: '${c.id}.$phone');
-        for (final k in ['whatsapp', 'whatsappUrl', 'facebookUrl', 'youtubeUrl', 'instagramUrl', link,
-          'externalLabelAr', 'externalLabelEn', 'contactNoteAr', 'contactNoteEn']) {
-          expect(fd(c, k).group, FieldGroup.contacts, reason: '${c.id}.$k');
-        }
-        if (['facilities'].contains(c.name)) expect(keys, isNot(contains('contactPhone')));
-        if (c.name == 'activities') expect(keys, isNot(contains('externalUrl')));
-        for (final k in [phone, 'whatsapp']) {
-          expect(fd(c, k).type, FieldType.phone, reason: '${c.id}.$k');
-        }
-        for (final k in ['whatsappUrl', 'facebookUrl', 'youtubeUrl', 'instagramUrl', link]) {
-          expect(fd(c, k).type, FieldType.url, reason: '${c.id}.$k');
-        }
-        expect([fd(c, 'externalLabelAr').effectiveMaxLength, fd(c, 'contactNoteEn').effectiveMaxLength], [80, 500]);
-        // Everything else stays in the always-open basic group.
-        for (final f in c.fields.where((f) => f.group == FieldGroup.basic)) {
-          expect(f.type, isNot(FieldType.imageList), reason: '${c.id}.${f.key}');
-        }
+        expect(_missingDetailFields(c), isEmpty, reason: '${c.id}: missing detail fields');
+        _expectDetailAndMediaSpecs(c);
+        _expectDetailContactsGroup(c);
+        _expectDetailContactTypes(c, keys);
       }
       for (final c in adminCollections.where((c) => !detailCols.contains(c.name))) {
         // Liturgies / seasons also carry the programme group (ADR-041).
@@ -252,10 +171,10 @@ void main() {
     test("BR-11: meetings' image and gallery warn about children's photos", () {
       final m = collectionById('meetings')!;
       for (final k in ['image', 'gallery']) {
-        expect(fd(m, k).hintAr, contains('خصوصية الأطفال'), reason: k);
-        expect(fd(m, k).hintEn, contains("Children's privacy"), reason: k);
+        expect(_fieldDef(m, k).hintAr, contains('خصوصية الأطفال'), reason: k);
+        expect(_fieldDef(m, k).hintEn, contains("Children's privacy"), reason: k);
       }
-      expect(fd(collectionById('saints')!, 'gallery').hintEn, isEmpty);
+      expect(_fieldDef(collectionById('saints')!, 'gallery').hintEn, isEmpty);
     });
 
     test('image lists need no text validation', () {
@@ -566,4 +485,181 @@ void main() {
       expect(saved!.containsKey('installPrompt'), isFalse);
     });
   });
+}
+
+const _contentCollections = [
+  'alerts',
+  'seasons',
+  'liturgies',
+  'meetings',
+  'activities',
+  'facilities',
+  'priests',
+  'milestones',
+  'saints',
+];
+
+const _allowListFns = {
+  'alerts': 'validAlert',
+  'seasons': 'validSeason',
+  'liturgies': 'validLiturgy',
+  'meetings': 'validMeeting',
+  'activities': 'validActivity',
+  'facilities': 'validFacility',
+  'priests': 'validPriest',
+  'milestones': 'validMilestone',
+  'saints': 'validSaint',
+  'settings/church': 'validChurch',
+};
+
+String _ruleFunctionBody(String rules, String fnName) {
+  final start = rules.indexOf('function $fnName(');
+  expect(start, greaterThan(0), reason: fnName);
+  return rules.substring(start, rules.indexOf('}', start));
+}
+
+Iterable<String> _quotedNames(String source) =>
+    RegExp(r"'([A-Za-z]+)'").allMatches(source).map((m) => m.group(1)!);
+
+Set<String> _allowedRuleKeys(String rules, String fnName) {
+  final body = _ruleFunctionBody(rules, fnName);
+  final list = RegExp(r'(?:keysAllowed\(|changed\.hasOnly\()\[([^\]]*)\]').firstMatch(body)!.group(1)!;
+  final keys = _quotedNames(list).toSet();
+  if (body.contains('concat(meta())')) {
+    keys.addAll(const ['visible', 'sample', 'order', 'deletedAt', 'updatedAt', 'updatedBy']);
+  }
+  // PR #11: detail-page collections allow shared detail keys; ADR-041: programme keys.
+  for (final shared in const ['programKeys', 'detailKeys']) {
+    if (body.contains('concat($shared())')) {
+      keys.addAll(_quotedNames(_ruleFunctionBody(rules, shared)));
+    }
+  }
+  return keys;
+}
+
+List<String> _missingFromAllowList(String rules, String collection, Iterable<String> keys) {
+  final fn = _allowListFns[collection];
+  if (fn == null) throw ArgumentError.value(collection, 'collection');
+  final allowed = _allowedRuleKeys(rules, fn);
+  return {
+    for (final k in keys)
+      if (!allowed.contains(k)) k,
+  }.toList();
+}
+
+List<String> _missingQuotedKeys(String block, Iterable<String> keys) => {
+      for (final k in keys)
+        if (!block.contains("'$k'")) k,
+    }.toList();
+
+FieldDef _fieldDef(CollectionDef c, String key) =>
+    c.fields.firstWhere((f) => f.key == key, orElse: () => throw key);
+
+String _detailPhoneKey(CollectionDef def) => def.name == 'facilities' ? 'phone' : 'contactPhone';
+
+String _detailLinkKey(CollectionDef def) => def.name == 'activities' ? 'link' : 'externalUrl';
+
+const _detailSocialUrlKeys = ['whatsappUrl', 'facebookUrl', 'youtubeUrl', 'instagramUrl'];
+
+List<String> _missingDetailFields(CollectionDef def) {
+  final expected = [
+    'detailsEnabled',
+    'detailsAr',
+    'detailsEn',
+    'extraFields',
+    'image',
+    'showDetailImages',
+    'gallery',
+    'showContacts',
+    'showSocials',
+    _detailPhoneKey(def),
+    'whatsapp',
+    ..._detailSocialUrlKeys,
+    _detailLinkKey(def),
+    'externalLabelAr',
+    'externalLabelEn',
+    'contactNoteAr',
+    'contactNoteEn',
+  ];
+  final present = def.fields.map((f) => f.key).toSet();
+  return [
+    for (final k in expected)
+      if (!present.contains(k)) k,
+  ];
+}
+
+void _expectDetailAndMediaSpecs(CollectionDef c) {
+  final enabled = _fieldDef(c, 'detailsEnabled');
+  expect([enabled.group, enabled.type, enabled.missingBool, enabled.newBool],
+      [FieldGroup.details, FieldType.boolean, true, true], reason: c.id); // opt-out (PR #14)
+  expect(enabled.hintAr, isNotEmpty, reason: c.id);
+  expect(enabled.hintEn, contains('On by default'), reason: c.id);
+  for (final k in const ['detailsAr', 'detailsEn']) {
+    final f = _fieldDef(c, k);
+    expect([f.group, f.type, f.effectiveMaxLength], [FieldGroup.details, FieldType.multiline, 10000],
+        reason: '${c.id}.$k');
+  }
+  final extra = _fieldDef(c, 'extraFields');
+  expect([extra.group, extra.type, extra.maxRows], [FieldGroup.details, FieldType.objectList, 15], reason: c.id);
+  expect(extra.subFields.map((f) => f.key), ['titleAr', 'titleEn', 'valueAr', 'valueEn']);
+  expect(extra.subFields.map((f) => f.effectiveMaxLength), [150, 150, 2000, 2000]);
+  // A title in either language (validExtraField in firestore.rules).
+  expect(extra.subFields.map((f) => f.required), [false, false, false, false]);
+  expect(extra.rowRequireAnyOf, ['titleAr', 'titleEn'], reason: c.id);
+  expect(extra.subFields.skip(2).map((f) => f.type), everyElement(FieldType.multiline));
+
+  expect(_fieldDef(c, 'image').group, FieldGroup.basic, reason: c.id);
+  final show = _fieldDef(c, 'showDetailImages');
+  expect([show.group, show.missingBool, show.newBool], [FieldGroup.media, true, true], reason: c.id);
+  final gallery = _fieldDef(c, 'gallery');
+  expect([gallery.group, gallery.type, gallery.maxRows], [FieldGroup.media, FieldType.imageList, 8], reason: c.id);
+
+  // Everything else stays in the always-open basic group.
+  for (final f in c.fields.where((f) => f.group == FieldGroup.basic)) {
+    expect(f.type, isNot(FieldType.imageList), reason: '${c.id}.${f.key}');
+  }
+}
+
+void _expectDetailContactsGroup(CollectionDef c) {
+  for (final k in const ['showContacts', 'showSocials']) {
+    final f = _fieldDef(c, k);
+    expect([f.group, f.missingBool, f.newBool], [FieldGroup.contacts, true, true], reason: '${c.id}.$k');
+  }
+  // One input per stored key: the collection's own phone / link field
+  // doubles as the primary phone / external link (ItemDetails.fromMap).
+  final phone = _detailPhoneKey(c);
+  final link = _detailLinkKey(c);
+  final phoneGroup = ['saints', 'milestones'].contains(c.name) ? FieldGroup.contacts : FieldGroup.basic;
+  expect(_fieldDef(c, phone).group, phoneGroup, reason: '${c.id}.$phone');
+  for (final k in [
+    'whatsapp',
+    ..._detailSocialUrlKeys,
+    link,
+    'externalLabelAr',
+    'externalLabelEn',
+    'contactNoteAr',
+    'contactNoteEn',
+  ]) {
+    expect(_fieldDef(c, k).group, FieldGroup.contacts, reason: '${c.id}.$k');
+  }
+}
+
+void _expectDetailContactTypes(CollectionDef c, List<String> keys) {
+  const excludedPrimaryKey = {'facilities': 'contactPhone', 'activities': 'externalUrl'};
+  final skipped = excludedPrimaryKey[c.name];
+  if (skipped != null) {
+    expect(keys, isNot(contains(skipped)));
+  }
+  final phone = _detailPhoneKey(c);
+  final link = _detailLinkKey(c);
+  for (final k in [phone, 'whatsapp']) {
+    expect(_fieldDef(c, k).type, FieldType.phone, reason: '${c.id}.$k');
+  }
+  for (final k in [..._detailSocialUrlKeys, link]) {
+    expect(_fieldDef(c, k).type, FieldType.url, reason: '${c.id}.$k');
+  }
+  expect(
+    [_fieldDef(c, 'externalLabelAr').effectiveMaxLength, _fieldDef(c, 'contactNoteEn').effectiveMaxLength],
+    [80, 500],
+  );
 }
