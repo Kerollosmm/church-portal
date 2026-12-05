@@ -108,6 +108,35 @@ List<AdminDoc> filterAdminDocs(
   ];
 }
 
+const _scheduleBoundaryFields = <String, ({bool start, bool end, bool announce})>{
+  'pages': (start: true, end: true, announce: false),
+  'entries': (start: true, end: true, announce: false),
+  'seasons': (start: true, end: true, announce: true),
+  'alerts': (start: false, end: true, announce: false),
+};
+
+class _NearestFutureBoundary {
+  _NearestFutureBoundary(this.nowUtc);
+
+  final DateTime nowUtc;
+  DateTime? nearest;
+
+  void add(Object? raw, {required bool inclusiveAtNow}) {
+    final dt = parseDate(raw);
+    if (dt == null) return;
+    final utc = dt.toUtc();
+    final isFuture = inclusiveAtNow ? !utc.isBefore(nowUtc) : utc.isAfter(nowUtc);
+    if (!isFuture) return;
+    if (nearest == null || utc.isBefore(nearest!)) nearest = utc;
+  }
+
+  void addDoc(AdminDoc doc, ({bool start, bool end, bool announce}) fields) {
+    if (fields.start) add(doc.data['startsAt'], inclusiveAtNow: false);
+    if (fields.announce) add(doc.data['announceFrom'], inclusiveAtNow: false);
+    if (fields.end) add(doc.data['endsAt'], inclusiveAtNow: true);
+  }
+}
+
 /// Returns the earliest future UTC instant among `startsAt`/`endsAt` (and
 /// season `announceFrom`) boundaries that will flip a status tag or empty-
 /// category warning for the loaded docs relative to [nowUtc], or `null` if none.
@@ -118,44 +147,17 @@ DateTime? nearestAdminScheduleBoundaryUtc(
   Iterable<AdminDoc> entries = const [],
   Iterable<AdminDoc> sectionPages = const [],
 }) {
-  DateTime? nearest;
-  void consider(DateTime? dt, {required bool inclusiveAtNow}) {
-    if (dt == null) return;
-    final utc = dt.toUtc();
-    final isFuture = inclusiveAtNow ? !utc.isBefore(nowUtc) : utc.isAfter(nowUtc);
-    if (!isFuture) return;
-    if (nearest == null || utc.isBefore(nearest!)) nearest = utc;
-  }
+  final isCategories = collectionName == 'categories';
+  final fields = isCategories
+      ? const (start: true, end: true, announce: false)
+      : _scheduleBoundaryFields[collectionName];
+  if (fields == null) return null;
 
-  if (collectionName == 'categories') {
-    for (final d in entries) {
-      consider(parseDate(d.data['startsAt']), inclusiveAtNow: false);
-      consider(parseDate(d.data['endsAt']), inclusiveAtNow: true);
-    }
-    for (final d in sectionPages) {
-      consider(parseDate(d.data['startsAt']), inclusiveAtNow: false);
-      consider(parseDate(d.data['endsAt']), inclusiveAtNow: true);
-    }
-    return nearest;
+  final boundary = _NearestFutureBoundary(nowUtc);
+  for (final d in isCategories ? [...entries, ...sectionPages] : docs) {
+    boundary.addDoc(d, fields);
   }
-
-  final checkStart = collectionName == 'pages' || collectionName == 'entries' || collectionName == 'seasons';
-  final checkEnd =
-      collectionName == 'pages' || collectionName == 'entries' || collectionName == 'alerts' || collectionName == 'seasons';
-  if (!checkStart && !checkEnd) return null;
-
-  for (final d in docs) {
-    if (checkStart) {
-      consider(parseDate(d.data['startsAt']), inclusiveAtNow: false);
-      if (collectionName == 'seasons') {
-        consider(parseDate(d.data['announceFrom']), inclusiveAtNow: false);
-      }
-    }
-    if (checkEnd) {
-      consider(parseDate(d.data['endsAt']), inclusiveAtNow: true);
-    }
-  }
-  return nearest;
+  return boundary.nearest;
 }
 
 class CollectionListScreen extends StatefulWidget {

@@ -128,4 +128,154 @@ void main() {
     expect(filterAdminDocs(defA, docs).map((d) => d.id), ['d1', 'd3']);
     expect(filterAdminDocs(defB, docs).map((d) => d.id), ['d2']);
   });
+
+  group('nearestAdminScheduleBoundaryUtc', () {
+    final nowUtc = DateTime.utc(2026, 1, 10, 12);
+
+    test('categories uses entries and sectionPages, not docs', () {
+      final docsOnly = [AdminDoc('cat', {'startsAt': nowUtc.add(const Duration(minutes: 10))})];
+      expect(nearestAdminScheduleBoundaryUtc('categories', docsOnly, nowUtc), isNull);
+
+      final pageEnd = nowUtc.add(const Duration(minutes: 20));
+      expect(
+        nearestAdminScheduleBoundaryUtc(
+          'categories',
+          docsOnly,
+          nowUtc,
+          sectionPages: [AdminDoc('sp1', {'endsAt': pageEnd})],
+        ),
+        pageEnd,
+      );
+
+      final entryStart = nowUtc.add(const Duration(minutes: 15));
+      expect(
+        nearestAdminScheduleBoundaryUtc(
+          'categories',
+          docsOnly,
+          nowUtc,
+          entries: [AdminDoc('e1', {'startsAt': entryStart})],
+          sectionPages: [AdminDoc('sp1', {'endsAt': pageEnd})],
+        ),
+        entryStart,
+      );
+    });
+
+    test('endsAt at now is a boundary, startsAt at now is not', () {
+      expect(
+        nearestAdminScheduleBoundaryUtc('pages', [AdminDoc('p1', {'startsAt': nowUtc})], nowUtc),
+        isNull,
+      );
+      expect(
+        nearestAdminScheduleBoundaryUtc('pages', [AdminDoc('p2', {'endsAt': nowUtc})], nowUtc),
+        nowUtc,
+      );
+      expect(
+        nearestAdminScheduleBoundaryUtc('entries', [AdminDoc('e1', {'startsAt': nowUtc})], nowUtc),
+        isNull,
+      );
+      expect(
+        nearestAdminScheduleBoundaryUtc('entries', [AdminDoc('e2', {'endsAt': nowUtc})], nowUtc),
+        nowUtc,
+      );
+    });
+
+    test('seasons also consider announceFrom', () {
+      final futureAnnounce = nowUtc.add(const Duration(minutes: 30));
+      expect(
+        nearestAdminScheduleBoundaryUtc('seasons', [AdminDoc('s1', {'announceFrom': nowUtc})], nowUtc),
+        isNull,
+      );
+      expect(
+        nearestAdminScheduleBoundaryUtc(
+          'seasons',
+          [AdminDoc('s2', {'announceFrom': futureAnnounce, 'startsAt': nowUtc.add(const Duration(hours: 2))})],
+          nowUtc,
+        ),
+        futureAnnounce,
+      );
+      expect(
+        nearestAdminScheduleBoundaryUtc('pages', [AdminDoc('p1', {'announceFrom': futureAnnounce})], nowUtc),
+        isNull,
+      );
+    });
+
+    test('alerts ignore startsAt', () {
+      final futureStart = nowUtc.add(const Duration(minutes: 5));
+      final futureEnd = nowUtc.add(const Duration(minutes: 45));
+      expect(
+        nearestAdminScheduleBoundaryUtc('alerts', [AdminDoc('a1', {'startsAt': futureStart})], nowUtc),
+        isNull,
+      );
+      expect(
+        nearestAdminScheduleBoundaryUtc(
+          'alerts',
+          [AdminDoc('a2', {'startsAt': futureStart, 'endsAt': futureEnd})],
+          nowUtc,
+        ),
+        futureEnd,
+      );
+      expect(
+        nearestAdminScheduleBoundaryUtc('alerts', [AdminDoc('a3', {'endsAt': nowUtc})], nowUtc),
+        nowUtc,
+      );
+    });
+
+    test('unknown collection returns null', () {
+      final future = nowUtc.add(const Duration(hours: 1));
+      final docs = [AdminDoc('x1', {'startsAt': future, 'endsAt': future, 'announceFrom': future})];
+      expect(nearestAdminScheduleBoundaryUtc('priests', docs, nowUtc), isNull);
+      expect(
+        nearestAdminScheduleBoundaryUtc('unknown', docs, nowUtc, entries: docs, sectionPages: docs),
+        isNull,
+      );
+    });
+
+    test('past-only boundaries return null', () {
+      final past = nowUtc.subtract(const Duration(seconds: 1));
+      expect(
+        nearestAdminScheduleBoundaryUtc(
+          'seasons',
+          [
+            AdminDoc('empty', {}),
+            AdminDoc('s1', {'announceFrom': past, 'startsAt': past, 'endsAt': past}),
+          ],
+          nowUtc,
+        ),
+        isNull,
+      );
+      expect(
+        nearestAdminScheduleBoundaryUtc(
+          'categories',
+          const [],
+          nowUtc,
+          entries: [AdminDoc('e1', {'startsAt': past, 'endsAt': past})],
+          sectionPages: [AdminDoc('sp1', {'startsAt': past, 'endsAt': past})],
+        ),
+        isNull,
+      );
+    });
+
+    test('earliest of several future boundaries wins', () {
+      final t5 = nowUtc.add(const Duration(minutes: 5));
+      final t10 = nowUtc.add(const Duration(minutes: 10));
+      final t20 = nowUtc.add(const Duration(minutes: 20));
+      final result = nearestAdminScheduleBoundaryUtc(
+        'seasons',
+        [
+          AdminDoc('d1', {
+            'announceFrom': nowUtc.subtract(const Duration(minutes: 1)),
+            'startsAt': nowUtc,
+            'endsAt': t20,
+          }),
+          AdminDoc('d2', {
+            'announceFrom': t10.millisecondsSinceEpoch,
+            'startsAt': '2026-01-10T14:05:00+02:00',
+          }),
+        ],
+        nowUtc,
+      );
+      expect(result, t5);
+      expect(result?.isUtc, isTrue);
+    });
+  });
 }
