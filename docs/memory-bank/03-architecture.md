@@ -30,8 +30,15 @@ lib/
                             Facility, Priest, Milestone, Saint (+ tolerant fromMap, parseHm, parseDate)
     features.dart           Sections, HomeBlocks, ThemePresets, FeatureSettings, routeSections,
                             normalizeHomeOrder, Hideable, publicItems
-    schedule.dart           computeNextMass (runningNow / alsoRunning, ADR-049), occurrencesForDay,
-                            occurrencesAround, effectiveLiturgiesForDay, parallelServices, seasons helpers, ScheduleTab, regularLiturgiesForTab, vespersAndPraise, vespersAndPraiseForTab, seasonalSchedule
+    schedule.dart           public entrypoint re-exporting recurrence_schedule.dart & season_schedule.dart;
+                            computeNextMass (runningNow / alsoRunning, ADR-049), occurrencesForDay,
+                            occurrencesAround, effectiveLiturgiesForDay, parallelServices, liturgiesHiddenBy
+    recurrence_schedule.dart ValidityWindow, isWithinValidityDates, nextValidWeeklyStart, matchesLiturgyDay,
+                            buildLiturgyOccurrence, ScheduleTab, regularLiturgiesForTab, vespersAndPraise,
+                            vespersAndPraiseForTab, isDatedLiturgyCurrent, upcomingSpecialLiturgies
+    season_schedule.dart    isSeasonActiveAt/OnDay, isSeasonAnnounced, visibleSeasonsFor, nextUpcomingSeason,
+                            seasonHasRealServices, undatedSuppressedOn, liturgyInSeason, seasonalSchedule,
+                            seasonListExceptions
     rules.dart              alerts, digits/phones (Egypt), wa.me/tel links, contact validation,
                             ContactRateLimiter
     cairo_time.dart         CairoTime (fromInstant, at, startOfDay, calendarDate)

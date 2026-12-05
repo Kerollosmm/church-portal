@@ -46,8 +46,7 @@ DateTime? nextLiturgyOccurrence(Liturgy l, DateTime now, {bool skipToday = false
           [weekday],
           l.startMinutes ?? 0,
           now,
-          validFrom: l.validFrom,
-          validUntil: l.validUntil,
+          window: ValidityWindow(validFrom: l.validFrom, validUntil: l.validUntil),
         )
       : (() {
           var daysAhead = (weekday - cNow.weekday + 7) % 7;
@@ -68,8 +67,7 @@ DateTime? nextLiturgyOccurrence(Liturgy l, DateTime now, {bool skipToday = false
               [weekday],
               l.startMinutes ?? 0,
               nextDay,
-              validFrom: l.validFrom,
-              validUntil: l.validUntil,
+              window: ValidityWindow(validFrom: l.validFrom, validUntil: l.validUntil),
             )
           : CairoTime.at(tCal.year, tCal.month, tCal.day + 7, l.startMinutes ?? 0);
       if (target == null) return null;

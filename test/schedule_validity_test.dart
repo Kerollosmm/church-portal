@@ -183,8 +183,7 @@ void main() {
           [5],
           18 * 60,
           now,
-          validFrom: DateTime(2026, 12, 1),
-          validUntil: DateTime(2026, 12, 31),
+          window: ValidityWindow(validFrom: DateTime(2026, 12, 1), validUntil: DateTime(2026, 12, 31)),
         ),
         _cairo(2026, 12, 4, 18, 0),
       );
@@ -195,8 +194,7 @@ void main() {
           [5],
           18 * 60,
           now,
-          validFrom: DateTime(2026, 11, 20),
-          validUntil: DateTime(2026, 11, 20),
+          window: ValidityWindow(validFrom: DateTime(2026, 11, 20), validUntil: DateTime(2026, 11, 20)),
         ),
         _cairo(2026, 11, 20, 18, 0),
       );
@@ -207,7 +205,7 @@ void main() {
           [2, 5],
           18 * 60,
           _cairo(2026, 11, 16, 10, 0),
-          validFrom: DateTime(2026, 11, 18), // Wednesday -> skips Tue 17, picks Fri 20
+          window: ValidityWindow(validFrom: DateTime(2026, 11, 18)), // skips Tue 17, picks Fri 20
         ),
         _cairo(2026, 11, 20, 18, 0),
       );
@@ -220,7 +218,7 @@ void main() {
           [5],
           18 * 60,
           _cairo(2026, 11, 21, 10, 0),
-          validUntil: DateTime(2026, 11, 20),
+          window: ValidityWindow(validUntil: DateTime(2026, 11, 20)),
         ),
         isNull,
       );
@@ -231,7 +229,7 @@ void main() {
           [5],
           18 * 60,
           _cairo(2026, 11, 20, 19, 0),
-          validUntil: DateTime(2026, 11, 25),
+          window: ValidityWindow(validUntil: DateTime(2026, 11, 25)),
         ),
         isNull,
       );
@@ -242,8 +240,7 @@ void main() {
           [5],
           18 * 60,
           _cairo(2026, 11, 16, 10, 0),
-          validFrom: DateTime(2026, 11, 25),
-          validUntil: DateTime(2026, 11, 20),
+          window: ValidityWindow(validFrom: DateTime(2026, 11, 25), validUntil: DateTime(2026, 11, 20)),
         ),
         isNull,
       );
@@ -546,6 +543,34 @@ void main() {
         }),
         isNull,
       );
+    });
+  });
+
+  group('ValidityWindow (PR 8.2f)', () {
+    test('normalizes Cairo calendar bounds and checks contains', () {
+      final w = ValidityWindow(
+        validFrom: _cairo(2026, 11, 10, 14, 0),
+        validUntil: _cairo(2026, 11, 12, 8, 0),
+      );
+      expect(w.fromCal, DateTime(2026, 11, 10));
+      expect(w.contains(_cairo(2026, 11, 9, 23, 59)), isFalse);
+      expect(w.contains(_cairo(2026, 11, 10, 0, 1)), isTrue);
+    });
+
+    test('checks isExpired and inverted bounds', () {
+      final w = ValidityWindow(
+        validFrom: _cairo(2026, 11, 10, 14, 0),
+        validUntil: _cairo(2026, 11, 12, 8, 0),
+      );
+      expect(w.isExpired(DateTime(2026, 11, 12)), isFalse);
+      expect(w.isExpired(DateTime(2026, 11, 13)), isTrue);
+
+      final inverted = ValidityWindow(
+        validFrom: _cairo(2026, 11, 15, 0, 0),
+        validUntil: _cairo(2026, 11, 10, 0, 0),
+      );
+      expect(inverted.isInverted, isTrue);
+      expect(inverted.contains(_cairo(2026, 11, 12, 12, 0)), isFalse);
     });
   });
 }
