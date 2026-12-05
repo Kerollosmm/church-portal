@@ -1,0 +1,293 @@
+import 'package:church_portal/data/admin_repository.dart';
+import 'package:church_portal/domain/cairo_time.dart';
+import 'package:church_portal/ui/admin/admin_schema.dart';
+import 'package:church_portal/ui/admin/collection_list.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+void main() {
+  setUpAll(CairoTime.ensureInitialized);
+
+  final facilities = collectionById('facilities')!;
+  final priests = collectionById('priests')!;
+
+  test('filterAdminDocs list-filter truth table', () {
+    final docs = [
+      const AdminDoc('live', {'nameEn': 'Live', 'nameAr': 'متاح'}),
+      const AdminDoc('hidden', {'nameEn': 'Hidden', 'nameAr': 'مخفي', 'visible': false}),
+      const AdminDoc('sample', {'nameEn': 'Sample', 'nameAr': 'نموذج', 'sample': true}),
+      AdminDoc('trashed', {'nameEn': 'Trashed', 'nameAr': 'محذوف', 'deletedAt': DateTime.utc(2026, 1, 1)}),
+      AdminDoc('trashedHidden', {
+        'nameEn': 'Trashed Hidden',
+        'nameAr': 'محذوف مخفي',
+        'visible': false,
+        'deletedAt': DateTime.utc(2026, 1, 2),
+      }),
+    ];
+
+    const cases = [
+      (ListFilter.all, true, ['live', 'hidden', 'sample']),
+      (ListFilter.all, false, ['live', 'hidden', 'sample', 'trashed', 'trashedHidden']),
+      (ListFilter.visible, true, ['live', 'sample']),
+      (ListFilter.visible, false, ['live', 'sample', 'trashed']),
+      (ListFilter.hidden, true, ['hidden']),
+      (ListFilter.hidden, false, ['hidden', 'trashedHidden']),
+      (ListFilter.unconfirmed, true, ['sample']),
+      (ListFilter.unconfirmed, false, ['sample']),
+      (ListFilter.deleted, true, ['trashed', 'trashedHidden']),
+      (ListFilter.deleted, false, ['live', 'hidden', 'sample', 'trashed', 'trashedHidden']),
+    ];
+
+    for (final (filter, filterSoftDeleted, expected) in cases) {
+      expect(
+        filterAdminDocs(facilities, docs, filter: filter, filterSoftDeleted: filterSoftDeleted).map((d) => d.id),
+        expected,
+        reason: '${filter.name} / filterSoftDeleted=$filterSoftDeleted',
+      );
+    }
+
+    final withTrashedSample = [
+      ...docs,
+      AdminDoc('trashedSample', {'sample': true, 'deletedAt': DateTime.utc(2026, 1, 3)}),
+    ];
+    expect(
+      filterAdminDocs(facilities, withTrashedSample, filter: ListFilter.unconfirmed, filterSoftDeleted: true)
+          .map((d) => d.id),
+      ['sample'],
+    );
+    expect(
+      filterAdminDocs(facilities, withTrashedSample, filter: ListFilter.unconfirmed, filterSoftDeleted: false)
+          .map((d) => d.id),
+      ['sample', 'trashedSample'],
+    );
+  });
+
+  test('filterAdminDocs priest status only applies to priests', () {
+    const docs = [
+      AdminDoc('p-default', {'nameEn': 'Abouna A'}),
+      AdminDoc('p-empty', {'nameEn': 'Abouna B', 'status': ''}),
+      AdminDoc('p-serving', {'nameEn': 'Abouna C', 'status': 'serving'}),
+      AdminDoc('p-departed', {'nameEn': 'Abouna D', 'status': 'departed'}),
+    ];
+
+    final cases = [
+      (priests, PriestStatusFilter.all, ['p-default', 'p-empty', 'p-serving', 'p-departed']),
+      (priests, PriestStatusFilter.serving, ['p-default', 'p-empty', 'p-serving']),
+      (priests, PriestStatusFilter.departed, ['p-departed']),
+      (facilities, PriestStatusFilter.all, ['p-default', 'p-empty', 'p-serving', 'p-departed']),
+      (facilities, PriestStatusFilter.serving, ['p-default', 'p-empty', 'p-serving', 'p-departed']),
+      (facilities, PriestStatusFilter.departed, ['p-default', 'p-empty', 'p-serving', 'p-departed']),
+    ];
+
+    for (final (def, status, expected) in cases) {
+      expect(
+        filterAdminDocs(def, docs, statusFilter: status).map((d) => d.id),
+        expected,
+        reason: '${def.name} / ${status.name}',
+      );
+    }
+  });
+
+  test('filterAdminDocs query matches data text and doc id', () {
+    const docs = [
+      AdminDoc('doc-alpha-1', {'nameEn': 'Nursery Hall', 'nameAr': 'قاعة الحضانة'}),
+      AdminDoc('priest-moussa', {'nameEn': 'Abouna Moussa', 'nameAr': 'أبونا موسى الأنبا'}),
+      AdminDoc('Arabic-ID-٢', {'order': 42, 'visible': true}),
+    ];
+
+    const cases = [
+      ('', ['doc-alpha-1', 'priest-moussa', 'Arabic-ID-٢']),
+      ('   \t ', ['doc-alpha-1', 'priest-moussa', 'Arabic-ID-٢']),
+      ('nursery', ['doc-alpha-1']),
+      ('الحضانه', ['doc-alpha-1']),
+      ('ابونا موسي', ['priest-moussa']),
+      ('أَبُونَا', ['priest-moussa']),
+      ('ALPHA-1', ['doc-alpha-1']),
+      ('arabic-id-2', ['Arabic-ID-٢']),
+      ('arabic-id-٢', ['Arabic-ID-٢']),
+      ('42', <String>[]),
+      ('missing', <String>[]),
+    ];
+
+    for (final (query, expected) in cases) {
+      expect(
+        filterAdminDocs(facilities, docs, query: query).map((d) => d.id),
+        expected,
+        reason: 'query="$query"',
+      );
+    }
+  });
+
+  test('filterAdminDocs respects CollectionDef filter', () {
+    const docs = [
+      AdminDoc('d1', {'kind': 'a'}),
+      AdminDoc('d2', {'kind': 'b'}),
+      AdminDoc('d3', {}),
+    ];
+    const kindField = FieldDef('kind', 'نوع', 'Kind', FieldType.choice, options: ['a', 'b'], defaultOption: 'a');
+    const defA = CollectionDef('items', 'عناصر', 'Items', [kindField], ['kind'], filter: MapEntry('kind', 'a'));
+    const defB = CollectionDef('items', 'عناصر', 'Items', [kindField], ['kind'], filter: MapEntry('kind', 'b'));
+
+    expect(filterAdminDocs(defA, docs).map((d) => d.id), ['d1', 'd3']);
+    expect(filterAdminDocs(defB, docs).map((d) => d.id), ['d2']);
+  });
+
+  group('nearestAdminScheduleBoundaryUtc', () {
+    final nowUtc = DateTime.utc(2026, 1, 10, 12);
+
+    test('categories uses entries and sectionPages, not docs', () {
+      final earlierAnnounce = nowUtc.add(const Duration(minutes: 5));
+      final docsOnly = [AdminDoc('cat', {'startsAt': nowUtc.add(const Duration(minutes: 10))})];
+      expect(nearestAdminScheduleBoundaryUtc('categories', docsOnly, nowUtc), isNull);
+      expect(
+        nearestAdminScheduleBoundaryUtc(
+          'categories',
+          docsOnly,
+          nowUtc,
+          entries: [AdminDoc('e0', {'announceFrom': earlierAnnounce})],
+        ),
+        isNull,
+      );
+
+      final pageEnd = nowUtc.add(const Duration(minutes: 20));
+      expect(
+        nearestAdminScheduleBoundaryUtc(
+          'categories',
+          docsOnly,
+          nowUtc,
+          sectionPages: [AdminDoc('sp1', {'announceFrom': earlierAnnounce, 'endsAt': pageEnd})],
+        ),
+        pageEnd,
+      );
+
+      final entryStart = nowUtc.add(const Duration(minutes: 15));
+      expect(
+        nearestAdminScheduleBoundaryUtc(
+          'categories',
+          docsOnly,
+          nowUtc,
+          entries: [AdminDoc('e1', {'announceFrom': earlierAnnounce, 'startsAt': entryStart})],
+          sectionPages: [AdminDoc('sp1', {'endsAt': pageEnd})],
+        ),
+        entryStart,
+      );
+    });
+
+    test('endsAt at now is a boundary, startsAt at now is not', () {
+      expect(
+        nearestAdminScheduleBoundaryUtc('pages', [AdminDoc('p1', {'startsAt': nowUtc})], nowUtc),
+        isNull,
+      );
+      expect(
+        nearestAdminScheduleBoundaryUtc('pages', [AdminDoc('p2', {'endsAt': nowUtc})], nowUtc),
+        nowUtc,
+      );
+      expect(
+        nearestAdminScheduleBoundaryUtc('entries', [AdminDoc('e1', {'startsAt': nowUtc})], nowUtc),
+        isNull,
+      );
+      expect(
+        nearestAdminScheduleBoundaryUtc('entries', [AdminDoc('e2', {'endsAt': nowUtc})], nowUtc),
+        nowUtc,
+      );
+    });
+
+    test('seasons also consider announceFrom', () {
+      final futureAnnounce = nowUtc.add(const Duration(minutes: 30));
+      expect(
+        nearestAdminScheduleBoundaryUtc('seasons', [AdminDoc('s1', {'announceFrom': nowUtc})], nowUtc),
+        isNull,
+      );
+      expect(
+        nearestAdminScheduleBoundaryUtc(
+          'seasons',
+          [AdminDoc('s2', {'announceFrom': futureAnnounce, 'startsAt': nowUtc.add(const Duration(hours: 2))})],
+          nowUtc,
+        ),
+        futureAnnounce,
+      );
+      expect(
+        nearestAdminScheduleBoundaryUtc('pages', [AdminDoc('p1', {'announceFrom': futureAnnounce})], nowUtc),
+        isNull,
+      );
+    });
+
+    test('alerts ignore startsAt', () {
+      final futureStart = nowUtc.add(const Duration(minutes: 5));
+      final futureEnd = nowUtc.add(const Duration(minutes: 45));
+      expect(
+        nearestAdminScheduleBoundaryUtc('alerts', [AdminDoc('a1', {'startsAt': futureStart})], nowUtc),
+        isNull,
+      );
+      expect(
+        nearestAdminScheduleBoundaryUtc(
+          'alerts',
+          [AdminDoc('a2', {'startsAt': futureStart, 'endsAt': futureEnd})],
+          nowUtc,
+        ),
+        futureEnd,
+      );
+      expect(
+        nearestAdminScheduleBoundaryUtc('alerts', [AdminDoc('a3', {'endsAt': nowUtc})], nowUtc),
+        nowUtc,
+      );
+    });
+
+    test('unknown collection returns null', () {
+      final future = nowUtc.add(const Duration(hours: 1));
+      final docs = [AdminDoc('x1', {'startsAt': future, 'endsAt': future, 'announceFrom': future})];
+      expect(nearestAdminScheduleBoundaryUtc('priests', docs, nowUtc), isNull);
+      expect(
+        nearestAdminScheduleBoundaryUtc('unknown', docs, nowUtc, entries: docs, sectionPages: docs),
+        isNull,
+      );
+    });
+
+    test('past-only boundaries return null', () {
+      final past = nowUtc.subtract(const Duration(seconds: 1));
+      expect(
+        nearestAdminScheduleBoundaryUtc(
+          'seasons',
+          [
+            AdminDoc('empty', {}),
+            AdminDoc('s1', {'announceFrom': past, 'startsAt': past, 'endsAt': past}),
+          ],
+          nowUtc,
+        ),
+        isNull,
+      );
+      expect(
+        nearestAdminScheduleBoundaryUtc(
+          'categories',
+          const [],
+          nowUtc,
+          entries: [AdminDoc('e1', {'startsAt': past, 'endsAt': past})],
+          sectionPages: [AdminDoc('sp1', {'startsAt': past, 'endsAt': past})],
+        ),
+        isNull,
+      );
+    });
+
+    test('earliest of several future boundaries wins', () {
+      final t5 = nowUtc.add(const Duration(minutes: 5));
+      final t10 = nowUtc.add(const Duration(minutes: 10));
+      final t20 = nowUtc.add(const Duration(minutes: 20));
+      final result = nearestAdminScheduleBoundaryUtc(
+        'seasons',
+        [
+          AdminDoc('d1', {
+            'announceFrom': nowUtc.subtract(const Duration(minutes: 1)),
+            'startsAt': nowUtc,
+            'endsAt': t20,
+          }),
+          AdminDoc('d2', {
+            'announceFrom': t10.millisecondsSinceEpoch,
+            'startsAt': '2026-01-10T14:05:00+02:00',
+          }),
+        ],
+        nowUtc,
+      );
+      expect(result, t5);
+      expect(result?.isUtc, isTrue);
+    });
+  });
+}

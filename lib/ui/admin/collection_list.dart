@@ -57,6 +57,37 @@ List<AdminDoc> sortAdminDocs(CollectionDef def, List<AdminDoc> docs) {
   return list;
 }
 
+bool _passesPriestStatus(
+  CollectionDef def,
+  Map<String, dynamic> data,
+  PriestStatusFilter status,
+) =>
+    def.name != 'priests' ||
+    status == PriestStatusFilter.all ||
+    priestStatus(data) == status.name;
+
+bool _passesListFilter(
+  ListFilter filter,
+  Map<String, dynamic> data, {
+  required bool filterSoftDeleted,
+}) {
+  if (filter == ListFilter.deleted) {
+    return !filterSoftDeleted || isSoftDeleted(data);
+  }
+  if (filterSoftDeleted && isSoftDeleted(data)) return false;
+  return switch (filter) {
+    ListFilter.visible => data['visible'] != false,
+    ListFilter.hidden => data['visible'] == false,
+    ListFilter.unconfirmed => data['sample'] == true,
+    ListFilter.all || ListFilter.deleted => true,
+  };
+}
+
+bool _matchesQuery(AdminDoc d, String normalizedQuery) =>
+    normalizedQuery.isEmpty ||
+    searchableText(d.data).contains(normalizedQuery) ||
+    normalizeSearchText(d.id).contains(normalizedQuery);
+
 /// Docs that match the screen filter, the list filter, optional priest status filter, and the search text.
 List<AdminDoc> filterAdminDocs(
   CollectionDef def,
@@ -70,19 +101,40 @@ List<AdminDoc> filterAdminDocs(
   return [
     for (final d in docs)
       if (def.matches(d.data) &&
-          (def.name != 'priests' ||
-              statusFilter == PriestStatusFilter.all ||
-              priestStatus(d.data) == statusFilter.name) &&
-          switch (filter) {
-            ListFilter.all => !filterSoftDeleted || !isSoftDeleted(d.data),
-            ListFilter.visible => (!filterSoftDeleted || !isSoftDeleted(d.data)) && d.data['visible'] != false,
-            ListFilter.hidden => (!filterSoftDeleted || !isSoftDeleted(d.data)) && d.data['visible'] == false,
-            ListFilter.unconfirmed => (!filterSoftDeleted || !isSoftDeleted(d.data)) && d.data['sample'] == true,
-            ListFilter.deleted => !filterSoftDeleted || isSoftDeleted(d.data),
-          } &&
-          (q.isEmpty || searchableText(d.data).contains(q) || normalizeSearchText(d.id).contains(q)))
+          _passesPriestStatus(def, d.data, statusFilter) &&
+          _passesListFilter(filter, d.data, filterSoftDeleted: filterSoftDeleted) &&
+          _matchesQuery(d, q))
         d,
   ];
+}
+
+const _scheduleBoundaryFields = <String, ({bool start, bool end, bool announce})>{
+  'pages': (start: true, end: true, announce: false),
+  'entries': (start: true, end: true, announce: false),
+  'seasons': (start: true, end: true, announce: true),
+  'alerts': (start: false, end: true, announce: false),
+};
+
+class _NearestFutureBoundary {
+  _NearestFutureBoundary(this.nowUtc);
+
+  final DateTime nowUtc;
+  DateTime? nearest;
+
+  void add(Object? raw, {required bool inclusiveAtNow}) {
+    final dt = parseDate(raw);
+    if (dt == null) return;
+    final utc = dt.toUtc();
+    final isFuture = inclusiveAtNow ? !utc.isBefore(nowUtc) : utc.isAfter(nowUtc);
+    if (!isFuture) return;
+    if (nearest == null || utc.isBefore(nearest!)) nearest = utc;
+  }
+
+  void addDoc(AdminDoc doc, ({bool start, bool end, bool announce}) fields) {
+    if (fields.start) add(doc.data['startsAt'], inclusiveAtNow: false);
+    if (fields.announce) add(doc.data['announceFrom'], inclusiveAtNow: false);
+    if (fields.end) add(doc.data['endsAt'], inclusiveAtNow: true);
+  }
 }
 
 /// Returns the earliest future UTC instant among `startsAt`/`endsAt` (and
@@ -95,44 +147,18 @@ DateTime? nearestAdminScheduleBoundaryUtc(
   Iterable<AdminDoc> entries = const [],
   Iterable<AdminDoc> sectionPages = const [],
 }) {
-  DateTime? nearest;
-  void consider(DateTime? dt, {required bool inclusiveAtNow}) {
-    if (dt == null) return;
-    final utc = dt.toUtc();
-    final isFuture = inclusiveAtNow ? !utc.isBefore(nowUtc) : utc.isAfter(nowUtc);
-    if (!isFuture) return;
-    if (nearest == null || utc.isBefore(nearest!)) nearest = utc;
-  }
+  final isCategories = collectionName == 'categories';
+  final fields = isCategories
+      ? const (start: true, end: true, announce: false)
+      : _scheduleBoundaryFields[collectionName];
+  if (fields == null) return null;
 
-  if (collectionName == 'categories') {
-    for (final d in entries) {
-      consider(parseDate(d.data['startsAt']), inclusiveAtNow: false);
-      consider(parseDate(d.data['endsAt']), inclusiveAtNow: true);
-    }
-    for (final d in sectionPages) {
-      consider(parseDate(d.data['startsAt']), inclusiveAtNow: false);
-      consider(parseDate(d.data['endsAt']), inclusiveAtNow: true);
-    }
-    return nearest;
+  final boundary = _NearestFutureBoundary(nowUtc);
+  final Iterable<AdminDoc> scan = isCategories ? entries.followedBy(sectionPages) : docs;
+  for (final d in scan) {
+    boundary.addDoc(d, fields);
   }
-
-  final checkStart = collectionName == 'pages' || collectionName == 'entries' || collectionName == 'seasons';
-  final checkEnd =
-      collectionName == 'pages' || collectionName == 'entries' || collectionName == 'alerts' || collectionName == 'seasons';
-  if (!checkStart && !checkEnd) return null;
-
-  for (final d in docs) {
-    if (checkStart) {
-      consider(parseDate(d.data['startsAt']), inclusiveAtNow: false);
-      if (collectionName == 'seasons') {
-        consider(parseDate(d.data['announceFrom']), inclusiveAtNow: false);
-      }
-    }
-    if (checkEnd) {
-      consider(parseDate(d.data['endsAt']), inclusiveAtNow: true);
-    }
-  }
-  return nearest;
+  return boundary.nearest;
 }
 
 class CollectionListScreen extends StatefulWidget {

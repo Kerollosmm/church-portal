@@ -175,6 +175,36 @@ void navigateToNotification(String rawPayload) {
   }
 }
 
+// `kIsWeb || !dart.vm.product` is a compile-time constant: in a release APK it is false, so the
+// admin dashboard is tree-shaken out (PR B §3.1); tests (debug VM) can still pass isWeb: true.
+const bool _adminCompiledIn = kIsWeb || !bool.fromEnvironment('dart.vm.product');
+
+GoRoute _adminRoute() => GoRoute(
+      path: AppConfig.adminPath,
+      builder: (c, s) {
+        setDocumentRouteMeta(path: s.uri.path, indexable: false);
+        // The dashboard keeps the Golden hour palette whatever occasion
+        // theme the public site is in (its widgets use fixed light tokens).
+        return Theme(
+          data: buildTheme(Localizations.localeOf(c)),
+          child: DeferredLoader(
+            source: 'admin_page',
+            loadLibrary: admin_page.loadLibrary,
+            builder: (_) => admin_page.AdminPage(),
+            fullScreen: true,
+          ),
+        );
+      },
+    );
+
+Widget _notFound(BuildContext context, GoRouterState state) {
+  setDocumentRouteMeta(path: state.uri.path, indexable: false);
+  return AppShell(
+    location: state.uri.path,
+    child: const NotFoundPage(),
+  );
+}
+
 GoRouter buildAppRouter(Ref ref, {bool? isWeb, String initialLocation = '/'}) {
   final web = isWeb ?? _detectIsWeb();
   final localeChanges = ValueNotifier<int>(0);
@@ -323,34 +353,9 @@ GoRouter buildAppRouter(Ref ref, {bool? isWeb, String initialLocation = '/'}) {
           ),
         ],
       ),
-      // `kIsWeb || !dart.vm.product` is a compile-time constant: in a release APK it is false, so the
-      // admin dashboard is tree-shaken out (PR B §3.1); tests (debug VM) can still pass isWeb: true.
-      if (web && (kIsWeb || !const bool.fromEnvironment('dart.vm.product')))
-        GoRoute(
-          path: AppConfig.adminPath,
-        builder: (c, s) {
-          setDocumentRouteMeta(path: s.uri.path, indexable: false);
-          // The dashboard keeps the Golden hour palette whatever occasion
-          // theme the public site is in (its widgets use fixed light tokens).
-          return Theme(
-            data: buildTheme(Localizations.localeOf(c)),
-            child: DeferredLoader(
-              source: 'admin_page',
-              loadLibrary: admin_page.loadLibrary,
-              builder: (_) => admin_page.AdminPage(),
-              fullScreen: true,
-            ),
-          );
-        },
-      ),
+      if (web && _adminCompiledIn) _adminRoute(),
     ],
-    errorBuilder: (context, state) {
-      setDocumentRouteMeta(path: state.uri.path, indexable: false);
-      return AppShell(
-        location: state.uri.path,
-        child: const NotFoundPage(),
-      );
-    },
+    errorBuilder: _notFound,
   );
 }
 

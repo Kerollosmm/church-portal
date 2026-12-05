@@ -88,6 +88,36 @@ void main() {
       expect(inspector.missingInFeatures(ThemePresets.all.keys), isEmpty, reason: 'themes');
     });
 
+    test('englishFieldPairs pairs En/Ar, En/plain and plain/Ar keys', () {
+      FieldDef textField(String key, {String lang = ''}) =>
+          FieldDef(key, key, key, FieldType.text, lang: lang);
+
+      final fields = [
+        textField('titleAr'),
+        textField('titleEn', lang: 'en'),
+        textField('name'),
+        textField('nameEn', lang: 'en'),
+        textField('body', lang: 'en'),
+        textField('bodyAr'),
+        textField('orphanEn', lang: 'en'),
+        textField('orphanEnAr'),
+        textField('noteAr', lang: 'ar'),
+      ];
+      expect(englishFieldPairs(fields), [
+        ('titleAr', 'titleEn'),
+        ('name', 'nameEn'),
+        ('bodyAr', 'body'),
+      ]);
+
+      final precedenceAndPlainOrphan = [
+        textField('x'),
+        textField('xAr'),
+        textField('xEn', lang: 'en'),
+        textField('plainOrphan', lang: 'en'),
+      ];
+      expect(englishFieldPairs(precedenceAndPlainOrphan), [('xAr', 'xEn')]);
+    });
+
     testWidgets('DocEditor defaults active to false with hint on new alerts and seasons without changing missingBool',
         (tester) async {
       tester.view.physicalSize = const Size(800, 1200);
