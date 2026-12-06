@@ -11,7 +11,7 @@
 | Routing | `go_router ^18.1.2` (`lib/router.dart`), **path URL strategy** (`usePathUrlStrategy()` in `main.dart`) |
 | Backend | Firebase: `cloud_firestore`, `firebase_auth` (admins only), `firebase_app_check`, `firebase_ai` (Gemini), `firebase_core` |
 | Time | `timezone ^0.11.2` (IANA `Africa/Cairo`, `lib/domain/cairo_time.dart`) |
-| Fonts | Bundled (SIL OFL 1.1, `assets/fonts/`, licences registered in `main.dart`): **IBM Plex Sans Arabic** (body/UI, family `Plex`), **Lalezar** (poster display titles, `Lalezar`), **Aref Ruqaa** (calligraphic accent word, `Ruqaa`). No `google_fonts`, no runtime fetch (ADR-022 revised, branch `design/coptic-identity`) |
+| Fonts | Bundled (SIL OFL 1.1, `assets/fonts/`, licences registered in `main.dart`): **IBM Plex Sans Arabic** (body/UI, family `Plex`), **Lalezar** (poster display titles, `Lalezar`), **Aref Ruqaa** (calligraphic accent word, `Ruqaa`). `pubspec.yaml` also aliases `family: Roboto` to `IBMPlexSansArabic` Regular/Bold (`ADR-126`) so CanvasKit's `SkiaFontCollection.loadAssetFonts` never fetches `Roboto` from `fonts.gstatic.com`, and `ActionChipButton` sets `fontFamily: AppFonts.body`. No `google_fonts`, no runtime fetch (ADR-022 revised, branch `design/coptic-identity`) |
 | Links | `url_launcher` (`lib/core/launch.dart`) |
 | Web interop | `web` package (`<html lang>` sync, map iframe) |
 
@@ -169,7 +169,7 @@ flowchart TD
    ungated on `dailyVersesProvider` since PR 6G / ADR-088) and, two frames after it turns true, calls
    `ContentReady.signal()` → `app-content-ready` on `window`, which hides the `web/index.html` loading screen (ADR-038;
    cap 9 s after `flutter-first-frame`). `ContentReady.whenIdle` (signal + fade + `requestIdleCallback`, hard cap 12 s)
-   gates the hero video source and the CSS ambient layer.
+   gates the hero video source, the CSS ambient layer, and `dailyVersesProvider` on web (`dailyVersesIdleGateProvider` — `ADR-126`).
 
 ## Error reporting — Sentry (`lib/data/error_reporting.dart`, PR #24, ADR-034)
 
@@ -287,6 +287,7 @@ flowchart LR
 | `nowProvider` | `StreamProvider<DateTime>` | ticks every 30 s (next mass, "available today", alerts) |
 | `todaySettingsProvider` | `Provider<TodaySettings>` | `featuresProvider.today` (ADR-039/040; no extra listener) |
 | `liturgicalDayProvider` | `Provider<LiturgicalDay>` | now + day start (fixed 18:00 / sunset at `settings/church` lat/lng) |
+| `dailyVersesIdleGateProvider` / `dailyVersesProvider` | `Provider<Future<void> Function()>` / `FutureProvider<List<Verse>>` | Loads `assets/verses/daily_verses.json` (`162.6 KB`) after `ContentReady.whenIdle` on web (`kIsWeb`, immediate off-web; overridable in tests) so it never competes with `app-content-ready` (`ADR-126`) |
 | `synaxariumSourceProvider` / `synaxariumProvider` | `Provider` / `FutureProvider<SynaxariumData>` | `/data/today.json` after `ContentReady.whenIdle`, device-cached; empty in seed mode (ADR-040) |
 | `topEventProvider` | `Provider<TopEvent?>` | `resolveTopEvent` (church event > Katameros > computed feasts) |
 | `assistantVisibleProvider` | `Provider<bool>` | `features.enabled(assistant) && fb.available && fb.appCheckActive && settings.assistantEnabled` |

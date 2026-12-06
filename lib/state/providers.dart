@@ -311,10 +311,18 @@ final contactSettingsProvider =
 final assistantSettingsProvider =
     StreamProvider<AssistantSettings>((ref) => ref.watch(repositoryProvider).assistantSettings());
 
+/// Post-`app-content-ready` gate for loading bundled verses on web so the
+/// 162.6 KB JSON never competes with first paint or `app-content-ready`
+/// (overridable in tests; immediate off-web).
+final dailyVersesIdleGateProvider = Provider<Future<void> Function()>(
+  (ref) => () => kIsWeb ? ContentReady.whenIdle : Future<void>.value(),
+);
+
 /// The bundled verse-of-the-day list (assets/verses/daily_verses.json).
 /// Read as bytes and decoded here (no `compute` isolate) so it also works in
 /// widget tests, where it is usually overridden.
 final dailyVersesProvider = FutureProvider<List<Verse>>((ref) async {
+  await ref.read(dailyVersesIdleGateProvider)();
   final data = await rootBundle.load(dailyVersesAsset);
   return parseDailyVerses(utf8.decode(data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes)));
 });

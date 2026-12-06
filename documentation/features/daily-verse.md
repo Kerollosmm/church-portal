@@ -35,8 +35,8 @@
   `HaloText` (حدّ رفيع بلون الخلفية) حتى يبقى النص مقروءًا بتباين 4.5:1 على كل الثيمات، بما فيها ثيم أسبوع الآلام الداكن.
 - البيانات: القسم `settings/features.sections.dailyVerse`، والإعداد `settings/features.dailyVerse`
   (`{mode, textAr, refAr}` ومنذ PR #40 `textEn` و `refEn` الاختياريان). القواعد: `validDailyVerse` في `firestore.rules`.
-- التكلفة: لا قراءات ولا مستمعين ولا كتابات إضافية؛ الملف المدمج أكبر بنحو 44 ك.ب.
-- تختفي الآية إذا كان القسم موقوفًا، أو قبل وصول أول قراءة لـ `settings/features`، أو أثناء تحميل الملف.
+- التكلفة: لا قراءات ولا مستمعين ولا كتابات إضافية؛ الملف المدمج حجمه `162.6 KB` (`162,610 B`). على الويب ينتظر `dailyVersesProvider` (`lib/state/providers.dart`) بوابة `dailyVersesIdleGateProvider` (`ContentReady.whenIdle` عند `kIsWeb`) فلا يُطلب الملف إلا بعد `app-content-ready` (`ADR-126`).
+- تختفي الآية إذا كان القسم موقوفًا أو قبل وصول أول قراءة لـ `settings/features` (`featuresReadyProvider`)؛ أما أثناء انتظار `dailyVersesProvider` أو `seasonsProvider` فيحتفظ `HeroVerse` بمساحة ثابتة `HeroVerse._loadingSlot` (`Key('heroVerseLoading')` بارتفاع `88`) حتى لا تقفز أزرار الواجهة، بينما تعرض `ReadingsPage` مؤشر تحميل (`CircularProgressIndicator`) في تبويب الآية لحين اكتمال التحميل.
 - حقلا `settings/church.verseAr/En` القديمان لم يعودا يظهران للزوار.
 
 ## الحدود والمشاكل المعروفة
