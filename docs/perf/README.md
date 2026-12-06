@@ -70,6 +70,21 @@ Measured before any optimization changes (commit `45ae476` deployed on Hosting; 
 - **Memoisation & post-ready deferral (`lib/domain/coptic_feasts.dart`, `lib/domain/sun.dart`, `lib/ui/widgets/golden.dart`, `lib/ui/widgets/today_widgets.dart`):** Memoised `copticFeastsOn` and `sunsetUtc` per calendar day; deferred `HeroStage._scheduleDesktopLayers()` (`hero_clip` / `hero_dom` chunk loads) until `ContentReady.whenIdle` on web so deferred hero chunks no longer compete before `app-content-ready`; wrapped `_PulseDot` in `RepaintBoundary`.
 - **Always-on semantics (`lib/main.dart`):** Measured `ensureWebSemantics()` in CDP CPU/scroll profiles; `Semantics` was not among the top 15 CPU hotspots and desktop scroll jitter was `<= 0.3 ms` above the 25 ms headless rAF tick (`p50 = 25.0 ms`, `p95 = 25.3 ms`), well below the 20% gate threshold, so always-on semantics remains enabled.
 
+> **Live P3 verification (commit `b1c06e7`, 3 runs each, raw artifact `.work/perf/lighthouse-2026-12-06T12-06-41-349Z.json`):**
+> - `/` mobile: Perf `60`, A11y/BP/SEO `100/100/100`, FCP `1.03s`, LCP `1.03s`, TBT `55213ms`, `First Frame` `7.81s`, `Content Ready` `19.01s`, Total `3.52 MB` (down from `3.69 MB`), `main.js` `867 KB`, `bfcache: pass`
+> - `/` desktop: Perf `60`, A11y/BP/SEO `100/100/100`, FCP `0.50s`, LCP `0.50s`, TBT `7171ms`, `First Frame` `10.18s`, `Content Ready` `16.16s`, Total `3.57 MB` (down from `3.73 MB`), `main.js` `867 KB`, `bfcache: pass`
+> - `/mass-schedule`: mobile `Content Ready` `22.97s` (`3.35 MB`), desktop `14.69s` (`3.37 MB`), `100/100/100`, `bfcache: pass`
+> - `/about`: mobile `Content Ready` `18.26s` (`4.19 MB`, down from `4.30 MB`), desktop `11.08s` (`4.21 MB`), `100/100/100`, `bfcache: pass`
+> - **Live `/` network profile:** `canvaskit.wasm` (`1.57 MB` transfer), `main.<hash>.dart.js` (`888 KB`), `firebase-firestore-pipelines.js` (`198 KB`), plus Firebase Auth on public `/` (`firebase-auth.js` `42 KB` + `__/auth/iframe.js` `95 KB` + `gapi_iframes` `36 KB` = `173 KB` transfer / `556 KB` parsed before `runApp()`).
+
+## P4 Wasm Spike Evaluation (`perf/wasm-spike` — Not Adopted)
+
+- **Build check:** `flutter build web --wasm --release` compiled cleanly with zero plugin blockers, producing `main.dart.wasm` (`4,956,552 B` raw / `1,848,693 B` gzip transfer) and `skwasm.wasm` (`3,593,715 B` raw / `1,227,197 B` gzip transfer).
+- **Local Chrome comparison (`/` x3, `application/wasm` MIME, no `Cross-Origin-Embedder-Policy`):**
+  - P3 JS local (`127.0.0.1:5053`): mobile `First Frame` `5.34s`, `Content Ready` `17.19s`, Total `4.37 MB`, BP `96`; desktop `First Frame` `10.44s`, `Content Ready` `22.71s`, Total `4.24 MB`, BP `96`.
+  - P4 Wasm local (`127.0.0.1:5054`): desktop `First Frame` `4.55s`, `Content Ready` `9.20s`, `TBT` `3046ms` (`-59.5%` vs local JS), Total `4.79 MB`, **BP `77`**; mobile `First Frame` `4.55s`, `TBT` `16172ms`, **`Content Ready` `n/a`** (did not fire before trace end across all 3 runs), Total `4.42 MB`, **BP `77`**.
+- **Decision:** **Not adopted (spike closed without merging).** While desktop `Content Ready` improved, mobile `Content Ready` failed to complete within the trace window, `skwasm.js` emitted a `SharedArrayBuffer` deprecation warning without COEP (dropping Lighthouse Best Practices to `77`), Wasm + Skwasm (`3.08 MB` gzip alone) pushed cold `/` transfer to `4.79 MB` (missing both the `<= 0.85 MB` main bundle and `<= 3.0 MB` cold transfer KPIs), and Sentry Wasm stack-trace degradation would also require owner sign-off.
+
 ## P0 `--dump-info` Composition (`main.dart.js.info.json`)
 
 Program size: `6,280,407 B` (libraries sum: `5,088,449 B`).
