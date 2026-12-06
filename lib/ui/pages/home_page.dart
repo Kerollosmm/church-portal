@@ -383,7 +383,8 @@ class _PatronsTeaser extends ConsumerWidget {
     Widget saintPanel(Saint saint) {
       final name = context.pick(saint.nameAr, saint.nameEn);
       final path = cardDetailPath(DetailKind.saint, saint.id, saint.details);
-      final painting = ArtAssets.paintingForSaint(saint.id);
+      final hasAdminImage = f.showImages && saint.image != null;
+      final painting = hasAdminImage ? null : ArtAssets.paintingForSaint(saint.id);
       return WarmPanel(
         key: ValueKey('homePatron-${saint.id}'),
         padding: EdgeInsets.zero,
@@ -395,7 +396,7 @@ class _PatronsTeaser extends ConsumerWidget {
               HaloPortrait(
                 size: halo,
                 child: ItemImage(
-                  image: f.showImages ? saint.image : null,
+                  image: hasAdminImage ? saint.image : null,
                   size: halo,
                   circle: true,
                   enlargeOnTap: false,
@@ -431,6 +432,8 @@ class _PatronsTeaser extends ConsumerWidget {
       );
     }
 
+    final showPaintedMoses = !saints.any((s) => s.id == 'moses-black' && f.showImages && s.image != null);
+    final showPaintedMaximus = !saints.any((s) => s.id == 'maximus-domadius' && f.showImages && s.image != null);
     final panels = ResponsiveGrid(maxColumns: 2, minItemWidth: 380, spacing: 18, children: [for (final s in saints.take(2)) saintPanel(s)]);
 
     return Padding(
@@ -449,7 +452,7 @@ class _PatronsTeaser extends ConsumerWidget {
               ),
             ),
           ),
-          if (wide) ...[
+          if (wide && showPaintedMoses)
             PositionedDirectional(
               start: -10,
               bottom: 0,
@@ -459,6 +462,7 @@ class _PatronsTeaser extends ConsumerWidget {
                 builder: (_) => _PaintedPatron(ArtAssets.saintMoses),
               ),
             ),
+          if (wide && showPaintedMaximus)
             PositionedDirectional(
               end: -10,
               bottom: 0,
@@ -468,10 +472,14 @@ class _PatronsTeaser extends ConsumerWidget {
                 builder: (_) => _PaintedPatron(ArtAssets.saintMaximusDomadius),
               ),
             ),
-          ],
           Padding(
             // Top room so the title glow fades out before the band's edge.
-            padding: EdgeInsets.fromLTRB(wide ? 190 : (narrow ? 12 : 24), 36, wide ? 190 : (narrow ? 12 : 24), 28),
+            padding: EdgeInsetsDirectional.fromSTEB(
+              wide && showPaintedMoses ? 190 : (narrow ? 12 : 24),
+              36,
+              wide && showPaintedMaximus ? 190 : (narrow ? 12 : 24),
+              28,
+            ),
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               TextScrim(
                 opacity: 0.8,
