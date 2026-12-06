@@ -250,12 +250,14 @@ class _PulseDotState extends State<_PulseDot> with SingleTickerProviderStateMixi
   }
 
   @override
-  Widget build(BuildContext context) => FadeTransition(
-        opacity: Tween<double>(begin: 0.35, end: 1).animate(_c),
-        child: Container(
-          width: widget.size,
-          height: widget.size,
-          decoration: BoxDecoration(color: context.pal.onLive, shape: BoxShape.circle),
+  Widget build(BuildContext context) => RepaintBoundary(
+        child: FadeTransition(
+          opacity: Tween<double>(begin: 0.35, end: 1).animate(_c),
+          child: Container(
+            width: widget.size,
+            height: widget.size,
+            decoration: BoxDecoration(color: context.pal.onLive, shape: BoxShape.circle),
+          ),
         ),
       );
 }

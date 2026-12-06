@@ -171,6 +171,9 @@ class FittedCover extends ConsumerWidget {
     final loader = ref.watch(mediaRepositoryProvider)?.load;
     final alt = imageAltFor(image.alt, label, english: !context.isAr);
     final fill = ColoredBox(color: context.pal.surfaceAlt);
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    final viewportW = MediaQuery.sizeOf(context).width.clamp(200.0, 960.0);
+    final coverCacheW = (viewportW * dpr).round().clamp(1, 1280);
     // AspectRatio (not LayoutBuilder) so the cover also works inside
     // IntrinsicHeight (the meetings timeline): height = width / ratio, capped
     // at maxHeight (contain keeps the whole picture visible either way).
@@ -185,7 +188,14 @@ class FittedCover extends ConsumerWidget {
               imageFilter: ImageFilter.blur(sigmaX: 18, sigmaY: 18, tileMode: TileMode.clamp),
               child: ColorFiltered(
                 colorFilter: const ColorFilter.matrix(_sepia),
-                child: MediaImageView(image: image, loader: loader, fit: BoxFit.cover, placeholder: fill, keyed: false),
+                child: MediaImageView(
+                  image: image,
+                  loader: loader,
+                  fit: BoxFit.cover,
+                  placeholder: fill,
+                  keyed: false,
+                  cacheWidth: 96,
+                ),
               ),
             ),
           ),
@@ -195,6 +205,7 @@ class FittedCover extends ConsumerWidget {
             loader: loader,
             fit: BoxFit.contain,
             semanticLabel: alt,
+            cacheWidth: coverCacheW,
             placeholder: const SizedBox.shrink(),
           ),
         ]),

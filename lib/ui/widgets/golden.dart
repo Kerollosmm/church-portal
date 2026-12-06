@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/content_ready.dart';
 import '../../core/motion_env.dart';
 import '../../core/theme.dart';
 import '../../data/error_reporting.dart';
@@ -660,18 +661,24 @@ class _HeroStageState extends State<HeroStage>
     _scheduleDesktopLayers();
   }
 
-  /// Desktop web loads the video and CSS ambient chunks after this frame.
-  /// Until they arrive the poster (or the painting) stays. Phones never call
-  /// this, so those libraries are not downloaded.
+  /// Desktop web loads the video and CSS ambient chunks after `app-content-ready`
+  /// and browser idle so they never compete with the first content paint.
+  /// Phones never call this, so those libraries are not downloaded.
   void _scheduleDesktopLayers() {
     if (_layersScheduled) return;
     if ((!_videoOn || _clipReady) && (!_domAmbient || _domReady)) return;
     _layersScheduled = true;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    void trigger() {
       _layersScheduled = false;
       if (!mounted) return;
       _loadDesktopLayers();
-    });
+    }
+
+    if (kIsWeb) {
+      ContentReady.whenIdle.then((_) => trigger());
+    } else {
+      WidgetsBinding.instance.addPostFrameCallback((_) => trigger());
+    }
   }
 
   void _loadDesktopLayers() {

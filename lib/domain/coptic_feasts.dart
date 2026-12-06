@@ -71,20 +71,33 @@ const Map<int, CopticFeast> _movable = {
   50: CopticFeast('بدء صوم الرسل', 'Beginning of the Apostles\' Fast', FeastRank.fast),
 };
 
-/// Feasts on the Gregorian calendar date [date] (y/m/d only), highest rank
-/// first.
-List<CopticFeast> copticFeastsOn(DateTime date) {
-  final d = DateTime.utc(date.year, date.month, date.day);
+final Map<(int, int, int), List<CopticFeast>> _feastCache = {};
+
+bool _is29thCommemoration(CopticDate c) =>
+    c.day == 29 && c.month != 4 && c.month != 5 && c.month != 6;
+
+List<CopticFeast> _computeCopticFeasts(DateTime d) {
   final c = CopticDate.fromGregorian(d);
   final out = <CopticFeast>[];
-  final offset = d.difference(orthodoxEaster(d.year)).inDays;
-  final movable = _movable[offset];
+  final movable = _movable[d.difference(orthodoxEaster(d.year)).inDays];
   if (movable != null) out.add(movable);
   if (d.month == 1 && d.day == 7) out.add(_nativity);
   final fixed = _fixed[(c.month, c.day)];
   if (fixed != null) out.add(fixed);
   // The 29th of each month, except Kiahk (the Nativity), Touba and Amshir.
-  if (c.day == 29 && c.month != 4 && c.month != 5 && c.month != 6 && out.isEmpty) out.add(_monthly29);
+  if (_is29thCommemoration(c) && out.isEmpty) out.add(_monthly29);
   out.sort((a, b) => b.rank.index.compareTo(a.rank.index));
-  return out;
+  return List<CopticFeast>.unmodifiable(out);
+}
+
+/// Feasts on the Gregorian calendar date [date] (y/m/d only), highest rank
+/// first. Memoised per calendar day.
+List<CopticFeast> copticFeastsOn(DateTime date) {
+  final key = (date.year, date.month, date.day);
+  final cached = _feastCache[key];
+  if (cached != null) return cached;
+  final result = _computeCopticFeasts(DateTime.utc(date.year, date.month, date.day));
+  if (_feastCache.length >= 64) _feastCache.clear();
+  _feastCache[key] = result;
+  return result;
 }

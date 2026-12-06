@@ -33,6 +33,9 @@ class MediaImageView extends StatefulWidget {
   /// copies such as a cover's blurred backdrop.
   final bool keyed;
 
+  /// Optional decode width cap in physical pixels to avoid full-resolution decode.
+  final int? cacheWidth;
+
   const MediaImageView({
     super.key,
     required this.image,
@@ -44,6 +47,7 @@ class MediaImageView extends StatefulWidget {
     this.semanticLabel = '',
     this.cache,
     this.keyed = true,
+    this.cacheWidth,
   });
 
   @override
@@ -111,6 +115,7 @@ class _MediaImageViewState extends State<MediaImageView> {
         widget.image.url,
         key: widget.keyed ? const Key('itemImage') : null,
         fit: widget.fit,
+        cacheWidth: widget.cacheWidth,
         semanticLabel: label,
         excludeFromSemantics: label == null,
         // Hosts without CORS headers still display on the web (<img> fallback).
@@ -136,6 +141,7 @@ class _MediaImageViewState extends State<MediaImageView> {
           data,
           key: widget.keyed ? const Key('itemImage') : null,
           fit: widget.fit,
+          cacheWidth: widget.cacheWidth,
           gaplessPlayback: true,
           semanticLabel: label,
           excludeFromSemantics: label == null,
@@ -181,12 +187,14 @@ class ItemImage extends ConsumerWidget {
     if (img == null || !show) return placeholder;
     final loader = ref.watch(mediaRepositoryProvider)?.load;
     final alt = imageAltFor(img.alt, label, english: !context.isAr);
+    final cacheW = (size * MediaQuery.devicePixelRatioOf(context)).round().clamp(1, 720);
     final framed = SizedBox.square(
       dimension: size,
       child: MediaImageView(
         image: img,
         loader: loader,
         semanticLabel: alt,
+        cacheWidth: cacheW,
         placeholder: Center(child: placeholder),
       ),
     );

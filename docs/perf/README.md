@@ -56,6 +56,20 @@ Measured before any optimization changes (commit `45ae476` deployed on Hosting; 
 - **Defer secondary public pages (`lib/router.dart`, `lib/router_pages_web.dart`, `lib/router_pages_stub.dart`, `lib/ui/widgets/deferred_loader.dart`):** Deferred `about_page`, `activities_page`, `contact_page`, `custom_page`, `education_page`, `item_detail_page`, `mass_schedule_page`, and `public_services_page` on web (`dart.library.js_interop`) via `router_pages_web.dart`, keeping `main.dart.js` focused on `HomePage`. Non-web (`router_pages_stub.dart`) uses `DeferredLoader(..., immediate: true)` so VM/widget tests and mobile builds render synchronously without `FakeAsync` `loadLibrary()` stalls.
 - **Tightened bundle budgets (`tool/check_web_bundle.mjs`):** `DEFAULT_MAX_GZIP_BYTES` lowered from `1,399,000 B` to `1,162,000 B`; `main.dart.js` reduced from `4,792,592 B` raw (`1,354,543 B` gzip-9) to **`3,836,799 B` raw (`1,127,607 B` gzip-9)** — `-955,793 B` raw / **`-226,936 B` gzip-9 (`-16.8%`)**. Program size (`--dump-info`) dropped from `6,280,407 B` to `5,740,640 B`.
 
+> **Live P2 verification (commit `22892c0`, 3 runs each, raw artifact `.work/perf/lighthouse-2026-12-06T01-13-42-491Z.json`):**
+> - `/` mobile: Perf `60`, A11y/BP/SEO `100/100/100`, FCP `1.01s`, LCP `1.01s`, TBT `52413ms`, `First Frame` `7.19s`, `Content Ready` `17.89s`, Total `3.69 MB`, **`main.js` `866 KB`**, `bfcache: pass`
+> - `/` desktop: Perf `60`, A11y/BP/SEO `100/100/100`, FCP `0.32s`, LCP `0.32s`, TBT `6144ms`, `First Frame` `7.02s`, `Content Ready` `12.44s`, Total `3.73 MB`, **`main.js` `866 KB`**, `bfcache: pass`
+> - `/mass-schedule`: mobile `Content Ready` `17.55s` (`3.35 MB`), desktop `21.76s` (`3.37 MB`), `100/100/100`, `bfcache: pass`
+> - `/about`: mobile `Content Ready` `15.96s` (`4.30 MB`), desktop `8.61s` (`4.31 MB`), `100/100/100`, `bfcache: pass`
+
+## P3 Optimization Changes (`perf/first-frame`, `ADR-124`)
+
+- **Milestone WebP recompression (`tool/recompress_milestones.py`):** Recompressed `web/media/milestones/*.webp` in place (`<= 960px` wide, `<= 90 KB` each, preserving exact filenames for Firestore URLs), reducing total milestone asset weight from `921 KB` to `408 KB` (`-513 KB`).
+- **Display-size image decoding (`lib/ui/widgets/item_image.dart`, `lib/ui/widgets/styled_image.dart`):** Added optional `cacheWidth` to `MediaImageView`, set `cacheWidth` from `size * devicePixelRatio` in `ItemImage` and `viewportWidth * devicePixelRatio` in `FittedCover`, and capped `FittedCover`'s blurred backdrop decode to `96px`.
+- **Stop double saint pictures (`lib/ui/pages/home_page.dart`):** In `_PatronsTeaser`, when a patron saint has an uploaded `saint.image` (and `showImages` is true), skip rendering the bundled `saintMoses` / `saintMaximusDomadius` artwork both in the halo placeholder and in the wide side gutters; cards without uploaded images keep the exact existing appearance (Golden Rule 9).
+- **Memoisation & post-ready deferral (`lib/domain/coptic_feasts.dart`, `lib/domain/sun.dart`, `lib/ui/widgets/golden.dart`, `lib/ui/widgets/today_widgets.dart`):** Memoised `copticFeastsOn` and `sunsetUtc` per calendar day; deferred `HeroStage._scheduleDesktopLayers()` (`hero_clip` / `hero_dom` chunk loads) until `ContentReady.whenIdle` on web so deferred hero chunks no longer compete before `app-content-ready`; wrapped `_PulseDot` in `RepaintBoundary`.
+- **Always-on semantics (`lib/main.dart`):** Measured `ensureWebSemantics()` in CDP CPU/scroll profiles; `Semantics` was not among the top 15 CPU hotspots and desktop scroll jitter was `<= 0.3 ms` above the 25 ms headless rAF tick (`p50 = 25.0 ms`, `p95 = 25.3 ms`), well below the 20% gate threshold, so always-on semantics remains enabled.
+
 ## P0 `--dump-info` Composition (`main.dart.js.info.json`)
 
 Program size: `6,280,407 B` (libraries sum: `5,088,449 B`).

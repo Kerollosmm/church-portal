@@ -14,10 +14,14 @@ const churchLng = 30.01129;
 double _rad(double d) => d * math.pi / 180;
 double _deg(double r) => r * 180 / math.pi;
 
+final Map<(int, int, int, double, double), DateTime?> _sunsetCache = {};
+
 /// Sunset on the calendar date [date] (y/m/d) at [lat] / [lng] (degrees,
 /// east positive) as a UTC instant, or null when the sun does not set that
-/// day (polar latitudes; never in Egypt).
+/// day (polar latitudes; never in Egypt). Memoised per date & coordinates.
 DateTime? sunsetUtc(DateTime date, {double lat = churchLat, double lng = churchLng}) {
+  final key = (date.year, date.month, date.day, lat, lng);
+  if (_sunsetCache.containsKey(key)) return _sunsetCache[key];
   final day = DateTime.utc(date.year, date.month, date.day);
   final leap = (day.year % 4 == 0 && day.year % 100 != 0) || day.year % 400 == 0;
   final doy = day.difference(DateTime.utc(day.year)).inDays + 1;
@@ -31,10 +35,12 @@ DateTime? sunsetUtc(DateTime date, {double lat = churchLat, double lng = churchL
   final latR = _rad(lat);
   // 90.833°: refraction + the sun's apparent radius (official sunset).
   final cosHa = math.cos(_rad(90.833)) / (math.cos(latR) * math.cos(decl)) - math.tan(latR) * math.tan(decl);
-  if (cosHa < -1 || cosHa > 1) return null;
-  final ha = _deg(math.acos(cosHa));
-  final minutesUtc = 720 - 4 * (lng - ha) - eqTime;
-  return day.add(Duration(seconds: (minutesUtc * 60).round()));
+  final result = (cosHa < -1 || cosHa > 1)
+      ? null
+      : day.add(Duration(seconds: ((720 - 4 * (lng - _deg(math.acos(cosHa))) - eqTime) * 60).round()));
+  if (_sunsetCache.length >= 64) _sunsetCache.clear();
+  _sunsetCache[key] = result;
+  return result;
 }
 
 /// Sunset at the church as minutes after local (Alexandria = Africa/Cairo)
