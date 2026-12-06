@@ -38,7 +38,7 @@ Measured before any optimization changes (commit `45ae476` deployed on Hosting; 
 
 > **Live P0 User Timing verification (commit `a52434f`, `/`, 3 runs each, raw artifact `.work/perf/lighthouse-2026-12-05T20-37-10-558Z.json`):**
 > - `/` mobile: Perf `60`, FCP `1.03s`, LCP `1.03s`, TBT `43386ms`, **`First Frame` `14.23s`**, **`Content Ready` `24.44s`**, Total `3.84 MB`, `bfcache: fail`
-> - `/` desktop: Perf `63`, FCP `0.49s`, LCP `0.49s`, TBT `5076ms`, **`First Frame` `21.79s`**, **`Content Ready` `11.18s`**, Total `3.40 MB`, `bfcache: fail`
+> - `/` desktop: Perf `63`, FCP `0.49s`, LCP `0.49s`, TBT `5076ms`, **`First Frame` `21.79s` (unreliable — recorded after `Content Ready`)**, **`Content Ready` `11.18s`**, Total `3.40 MB`, `bfcache: fail`
 
 ## P1 Optimization Changes (`perf/boot-critical-path`, `ADR-122`)
 
@@ -48,7 +48,7 @@ Measured before any optimization changes (commit `45ae476` deployed on Hosting; 
 
 > **Live P1 `/` verification (commit `a05c334`, 3 runs each, raw artifact `.work/perf/lighthouse-2026-12-05T23-09-19-045Z.json`):**
 > - `/` mobile: Perf `60`, A11y/BP/SEO `100/100/100`, FCP `0.97s`, LCP `0.97s`, TBT `42145ms`, **`First Frame` `7.55s`** (down from `14.23s`), **`Content Ready` `17.33s`** (down from `24.44s`), Total `3.84 MB`, `main.js` `1023 KB`, **`bfcache: pass`**
-> - `/` desktop: Perf `60`, A11y/BP/SEO `100/100/100`, FCP `0.32s`, LCP `0.32s`, TBT `5374ms`, **`First Frame` `6.60s`** (down from `21.79s`), **`Content Ready` `10.77s`** (down from `11.18s`), Total `3.88 MB`, `main.js` `1022 KB`, **`bfcache: pass`**
+> - `/` desktop: Perf `60`, A11y/BP/SEO `100/100/100`, FCP `0.32s`, LCP `0.32s`, TBT `5374ms`, **`First Frame` `6.60s`** (down from unreliable `21.79s`, approx.), **`Content Ready` `10.77s`** (down from `11.18s`), Total `3.88 MB`, `main.js` `1022 KB`, **`bfcache: pass`**
 
 ## P2 Optimization Changes (`perf/l10n-font-icons-and-main-bundle`, `ADR-123`)
 
@@ -68,7 +68,7 @@ Measured before any optimization changes (commit `45ae476` deployed on Hosting; 
 - **Display-size image decoding (`lib/ui/widgets/item_image.dart`, `lib/ui/widgets/styled_image.dart`):** Added optional `cacheWidth`, `cacheHeight`, and `coverCacheSize` (`CoverResizeImage`) to `MediaImageView`, set `coverCacheSize` from `size * devicePixelRatio` in `ItemImage` (so square `BoxFit.cover` thumbnails size the shorter edge without upscaling landscape/portrait photos) and `cacheWidth` from `viewportWidth * devicePixelRatio` in `FittedCover`, and capped `FittedCover`'s blurred backdrop decode to `96px`.
 - **Stop double saint pictures (`lib/ui/pages/home_page.dart`):** In `_PatronsTeaser`, when a patron saint has an uploaded `saint.image` (and `showImages` is true), skip rendering the bundled `saintMoses` / `saintMaximusDomadius` artwork both in the halo placeholder and in the wide side gutters; cards without uploaded images keep the exact existing appearance (Golden Rule 9).
 - **Memoisation & post-ready deferral (`lib/domain/coptic_feasts.dart`, `lib/domain/sun.dart`, `lib/ui/widgets/golden.dart`, `lib/ui/widgets/today_widgets.dart`):** Memoised `copticFeastsOn` and `sunsetUtc` per calendar day; deferred `HeroStage._scheduleDesktopLayers()` (`hero_clip` / `hero_dom` chunk loads) until `ContentReady.whenIdle` on web so deferred hero chunks no longer compete before `app-content-ready`; wrapped `_PulseDot` in `RepaintBoundary`.
-- **Always-on semantics (`lib/main.dart`):** Measured `ensureWebSemantics()` in CDP CPU/scroll profiles; `Semantics` was not among the top 15 CPU hotspots and desktop scroll jitter was `<= 0.3 ms` above the 25 ms headless rAF tick (`p50 = 25.0 ms`, `p95 = 25.3 ms`), well below the 20% gate threshold, so always-on semantics remains enabled.
+- **Always-on semantics & scroll framing (`lib/main.dart`):** P3's initial headless scroll check was invalid because headless Chrome rAF was capped at 40 Hz (`25 ms` tick). Re-measured on `flutter build web --profile` in **headed Chrome DevTools Performance** (`Tracing` `FireAnimationFrame` + Flutter `Frame` timeline phases at `400 px` and `1400 px`): Flutter `SEMANTICS (root)` took `p50 = 2.2 ms / p95 = 9.7 ms` (`400 px`) and `p50 = 2.5 ms / p95 = 10.3 ms` (`1400 px`), while total `FireAnimationFrame` work hit `p95 = 32.0 ms` (`400 px`) and `p95 = 44.8 ms` (`1400 px`), dominated by `COMPOSITING` + DevTools canvas flush (`Semantics` was absent from top 15 CPU hotspots), so `ensureWebSemantics()` stays enabled.
 
 > **Live P3 verification (commit `b1c06e7`, 3 runs each, raw artifact `.work/perf/lighthouse-2026-12-06T12-06-41-349Z.json`):**
 > - `/` mobile: Perf `60`, A11y/BP/SEO `100/100/100`, FCP `1.03s`, LCP `1.03s`, TBT `55213ms`, `First Frame` `7.81s`, `Content Ready` `19.01s`, Total `3.52 MB` (down from `3.69 MB`), `main.js` `867 KB`, `bfcache: pass`
@@ -94,8 +94,8 @@ Measured before any optimization changes (commit `45ae476` deployed on Hosting; 
 - **Admin gate & tests (`lib/ui/admin/admin_page.dart`, `test/perf_p5_test.dart`, `web/auth_loader.test.mjs`):** Added `adminAuthLoadedProvider` (`FutureProvider.autoDispose<bool>`, `retry: (_, _) => null`) inside deferred `/admin` to await `ensureFirebaseAuthLoaded()` before `adminRepositoryProvider` (`Provider.autoDispose`) constructs `FirebaseAuth.instance` (rendering a loading spinner while pending, `ErrorState` with Retry + Sentry telemetry on load error, and `adminUnavailable` only when Firebase is unconfigured), covered by `test/perf_p5_test.dart` and real Chromium CDP recovery tests in `web/auth_loader.test.mjs`.
 
 > **Live P5 verification (commit `05c78d8`, 3 runs each, raw artifact `.work/perf/lighthouse-2026-12-06T15-59-34-060Z.json`):**
-> - `/` mobile: Perf `60`, A11y/BP/SEO `100/100/100`, FCP `0.98s`, LCP `0.98s`, TBT `41772ms`, **`First Frame` `5.26s`** (down from `14.23s` P0, `-63.0%`), **`Content Ready` `14.62s`** (down from `24.44s` P0, **`-40.2%`**), Total `3.35 MB` (down from `3.84 MB` P0 / `3.52 MB` P3), `main.js` `868 KB`, `bfcache: pass`
-> - `/` desktop: Perf `60`, A11y/BP/SEO `100/100/100`, FCP `0.32s`, LCP `0.32s`, TBT `4770ms`, **`First Frame` `5.80s`** (down from `21.79s` P0, `-73.4%`), **`Content Ready` `9.30s`** (down from `11.18s` P0, `-16.8%`), Total `3.40 MB` (down from `3.88 MB` P0 / `3.57 MB` P3), `main.js` `869 KB`, `bfcache: pass`
+> - `/` mobile: Perf `60`, A11y/BP/SEO `100/100/100`, FCP `0.98s`, LCP `0.98s`, TBT `41772ms`, **`First Frame` `5.26s`** (approx. `-63.0%` from P0 `14.23s`), **`Content Ready` `14.62s`** (down from `24.44s` P0, **`-40.2%`**), Total `3.35 MB` (down from `3.84 MB` P0 / `3.52 MB` P3), `main.js` `868 KB`, `bfcache: pass`
+> - `/` desktop: Perf `60`, A11y/BP/SEO `100/100/100`, FCP `0.32s`, LCP `0.32s`, TBT `4770ms`, **`First Frame` `5.80s`** (approx. `-73.4%` from unreliable P0 `21.79s`), **`Content Ready` `9.30s`** (down from `11.18s` P0, `-16.8%`), Total `3.40 MB` (down from `3.88 MB` P0 / `3.57 MB` P3), `main.js` `869 KB`, `bfcache: pass`
 > - `/mass-schedule`: mobile `Content Ready` `19.14s` (`3.18 MB`), desktop `11.00s` (`3.19 MB`), `100/100/100`, `bfcache: pass`
 > - `/about`: mobile `Content Ready` `16.16s` (`4.02 MB`), desktop `13.55s` (`4.03 MB`), `100/100/100`, `bfcache: pass`
 > - **Live `/` network check:** `0` requests to `firebase-auth.js`, `__/auth/iframe.js`, or `gapi_iframes` (saved `~173 KB` transfer / `556 KB` JS on public routes).
@@ -106,13 +106,20 @@ Measured before any optimization changes (commit `45ae476` deployed on Hosting; 
 |---|---:|---:|---:|---|
 | `/` mobile `app-content-ready` | `24.44s` | `14.62s` (`-40.2%`) | `-35%` (`<= 15.89s`) | **Met** |
 | `/` desktop `app-content-ready` | `11.18s` | `9.30s` (`-16.8%`) | `-50%` (`<= 5.59s`) | **Missed** (CanvasKit + JS parse/init + live Firestore read before `ContentReady`; ADR-037) |
-| `/` mobile `flutter-first-frame` | `14.23s` | `5.26s` (`-63.0%`) | — | Improved |
-| `/` desktop `flutter-first-frame` | `21.79s` | `5.80s` (`-73.4%`) | — | Improved |
-| `main.<hash>.dart.js` transfer | `1022 KB` | `868 KiB` (`889 KB`) | `<= 0.85 MB` | **Missed** (`~19 KB` over `850 KB`; `1,130,338 B` gz-9) |
+| `/` mobile `flutter-first-frame` | `14.23s` (baseline timing noisy — see note) | `5.26s` (`~-63%`, approx.) | — | Improved (approx.) |
+| `/` desktop `flutter-first-frame` | `21.79s` (unreliable — after `Content Ready` `11.18s`) | `5.80s` (`~-73%`, approx.) | — | Improved (approx.) |
+| `main.<hash>.dart.js` transfer (Lighthouse) | `1.05 MB` | `0.89 MB` | `<= 0.85 MB` | **Missed** (`+0.04 MB` over `0.85 MB` decimal transfer) |
 | Cold `/` transfer (mobile / desktop) | `3.84 MB` / `3.88 MB` | `3.35 MB` / `3.40 MB` | `<= 3.0 MB` | **Missed** (`canvaskit.wasm` `1.57 MB` + `main.js` `0.89 MB`) |
 | `bfcache` | `fail` | `pass` | `pass` | **Met** |
 | Lighthouse A11y / BP / SEO | `100/100/100` | `100/100/100` | `100/100/100` | **Met** |
-| P3 scroll frame budget | — | `p50=25.0ms`, `p95=25.3ms` (40 Hz headless rAF, `0.3ms` jitter) | `p95 <= 16 ms`, no frame `> 50 ms` | **Within 40 Hz rAF ceiling** |
+| P3 scroll frame budget (headless) | — | Not measured (headless rAF capped at 40 Hz) | `p95 <= 16 ms`, no frame `> 50 ms` | **Not measured** |
+| Home scroll (`400 px`, headed `--profile`) | — | `p50 = 16.3 ms`, `p95 = 32.0 ms` (`FireAnimationFrame`, `3` frames `> 50 ms`; Flutter `Frame` `p50 = 12.1 ms`, `p95 = 24.2 ms`) | `p95 <= 16 ms`, no frame `> 50 ms` | **Missed** |
+| Home scroll (`1400 px`, headed `--profile`) | — | `p50 = 20.6 ms`, `p95 = 44.8 ms` (`FireAnimationFrame`, `12` frames `> 50 ms`; Flutter `Frame` `p50 = 14.2 ms`, `p95 = 25.8 ms`) | `p95 <= 16 ms`, no frame `> 50 ms` | **Missed** |
+
+Measurement notes:
+- **P0 `flutter-first-frame` reliability:** On P0 desktop (`lighthouse-2026-12-05T20-37-10-558Z.json`), `flutter-first-frame` (`21.79s`) was recorded *after* `app-content-ready` (`11.18s`), making the P0 first-frame baseline unreliable. All `flutter-first-frame` percentage gains above are therefore approximate (`~`).
+- **`main.js <= 0.85 MB` metric definition:** This target uses **Lighthouse HTTP wire transfer size** on Firebase Hosting (Brotli-compressed decimal `MB`, `1 MB = 1,000,000 B`: `1.05 MB` at P0 -> `0.89 MB` / `889,267 B` mobile & `889,496 B` desktop at P5; note that `tool/perf/run_lighthouse.mjs` prints binary KiB as `KB` in per-phase summaries: `1022 KB` -> `868–869 KB`). The separate `tool/check_web_bundle.mjs` on-disk `gzip -9` budget (`1,130,338 B` vs `1,162,000 B` ceiling) is a local CI guard and is intentionally excluded from this KPI row.
+- **Headed `--profile` scroll measurement (`flutter build web --profile`):** Measured on `/` in headed Chrome (`400x900` and `1400x900`, wheel scroll down and back after `app-content-ready`) via CDP DevTools Performance tracing (`FireAnimationFrame` main-thread callback work and Flutter `--profile` `Frame` timeline phases). Note that the test host's virtual display vsync ticked at `40 Hz` (`idle rAF p50 = 25.0 ms`), so per-frame CPU duration (`FireAnimationFrame` / Flutter `Frame`) is reported instead of rAF tick interval. Breakdown at `400 px` (`345` Flutter frames): `BUILD p50=0.7ms/p95=1.1ms`, `LAYOUT p50=0.2ms/p95=0.9ms`, `PAINT p50=0.5ms/p95=3.0ms`, `COMPOSITING p50=6.0ms/p95=12.0ms`, `SEMANTICS p50=2.2ms/p95=9.7ms`. Breakdown at `1400 px` (`283` Flutter frames): `BUILD p50=0.3ms/p95=1.4ms`, `LAYOUT p50=0.2ms/p95=0.8ms`, `PAINT p50=1.1ms/p95=5.9ms`, `COMPOSITING p50=7.3ms/p95=13.2ms`, `SEMANTICS p50=2.5ms/p95=10.3ms`.
 
 ## P0 `--dump-info` Composition (`main.dart.js.info.json`)
 
