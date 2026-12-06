@@ -93,7 +93,26 @@ Measured before any optimization changes (commit `45ae476` deployed on Hosting; 
 - **Single-flight Auth JS loader (`lib/data/auth_loader.dart`, `auth_loader_stub.dart`, `auth_loader_web.dart`):** Added `ensureFirebaseAuthLoaded()` caching the in-flight `Future<void>` (bounded by 10 s `kAuthScriptLoadTimeout`, clearing on failure/timeout, and appending `?retry=N` on retries via `authScriptUrlForAttempt` so retries bypass any still-pending fetch or cached failure in the browser ES module map) and loading `firebase-auth.js` (`firebase_auth`, `??=` guarded) via `dart:js_interop` `importModule` on web only so import rejections surface immediately (no-op off web).
 - **Admin gate & tests (`lib/ui/admin/admin_page.dart`, `test/perf_p5_test.dart`, `web/auth_loader.test.mjs`):** Added `adminAuthLoadedProvider` (`FutureProvider.autoDispose<bool>`, `retry: (_, _) => null`) inside deferred `/admin` to await `ensureFirebaseAuthLoaded()` before `adminRepositoryProvider` (`Provider.autoDispose`) constructs `FirebaseAuth.instance` (rendering a loading spinner while pending, `ErrorState` with Retry + Sentry telemetry on load error, and `adminUnavailable` only when Firebase is unconfigured), covered by `test/perf_p5_test.dart` and real Chromium CDP recovery tests in `web/auth_loader.test.mjs`.
 
-> **Live P5 verification:** Pending post-merge deploy to `https://maximos-domadios-church.web.app` (run `node tool/perf/run_lighthouse.mjs --url=https://maximos-domadios-church.web.app --runs=3` after deploy and record medians here).
+> **Live P5 verification (commit `05c78d8`, 3 runs each, raw artifact `.work/perf/lighthouse-2026-12-06T15-59-34-060Z.json`):**
+> - `/` mobile: Perf `60`, A11y/BP/SEO `100/100/100`, FCP `0.98s`, LCP `0.98s`, TBT `41772ms`, **`First Frame` `5.26s`** (down from `14.23s` P0, `-63.0%`), **`Content Ready` `14.62s`** (down from `24.44s` P0, **`-40.2%`**), Total `3.35 MB` (down from `3.84 MB` P0 / `3.52 MB` P3), `main.js` `868 KB`, `bfcache: pass`
+> - `/` desktop: Perf `60`, A11y/BP/SEO `100/100/100`, FCP `0.32s`, LCP `0.32s`, TBT `4770ms`, **`First Frame` `5.80s`** (down from `21.79s` P0, `-73.4%`), **`Content Ready` `9.30s`** (down from `11.18s` P0, `-16.8%`), Total `3.40 MB` (down from `3.88 MB` P0 / `3.57 MB` P3), `main.js` `869 KB`, `bfcache: pass`
+> - `/mass-schedule`: mobile `Content Ready` `19.14s` (`3.18 MB`), desktop `11.00s` (`3.19 MB`), `100/100/100`, `bfcache: pass`
+> - `/about`: mobile `Content Ready` `16.16s` (`4.02 MB`), desktop `13.55s` (`4.03 MB`), `100/100/100`, `bfcache: pass`
+> - **Live `/` network check:** `0` requests to `firebase-auth.js`, `__/auth/iframe.js`, or `gapi_iframes` (saved `~173 KB` transfer / `556 KB` JS on public routes).
+
+## Final KPI Summary (P0 Baseline -> Final P5)
+
+| KPI | P0 Baseline | Final (P5 `05c78d8`) | Target | Status |
+|---|---:|---:|---:|---|
+| `/` mobile `app-content-ready` | `24.44s` | `14.62s` (`-40.2%`) | `-35%` (`<= 15.89s`) | **Met** |
+| `/` desktop `app-content-ready` | `11.18s` | `9.30s` (`-16.8%`) | `-50%` (`<= 5.59s`) | **Missed** (CanvasKit + JS parse/init + live Firestore read before `ContentReady`; ADR-037) |
+| `/` mobile `flutter-first-frame` | `14.23s` | `5.26s` (`-63.0%`) | — | Improved |
+| `/` desktop `flutter-first-frame` | `21.79s` | `5.80s` (`-73.4%`) | — | Improved |
+| `main.<hash>.dart.js` transfer | `1022 KB` | `868 KiB` (`889 KB`) | `<= 0.85 MB` | **Missed** (`~19 KB` over `850 KB`; `1,130,338 B` gz-9) |
+| Cold `/` transfer (mobile / desktop) | `3.84 MB` / `3.88 MB` | `3.35 MB` / `3.40 MB` | `<= 3.0 MB` | **Missed** (`canvaskit.wasm` `1.57 MB` + `main.js` `0.89 MB`) |
+| `bfcache` | `fail` | `pass` | `pass` | **Met** |
+| Lighthouse A11y / BP / SEO | `100/100/100` | `100/100/100` | `100/100/100` | **Met** |
+| P3 scroll frame budget | — | `p50=25.0ms`, `p95=25.3ms` (40 Hz headless rAF, `0.3ms` jitter) | `p95 <= 16 ms`, no frame `> 50 ms` | **Within 40 Hz rAF ceiling** |
 
 ## P0 `--dump-info` Composition (`main.dart.js.info.json`)
 
