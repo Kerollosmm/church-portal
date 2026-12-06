@@ -1,7 +1,9 @@
-import 'dart:async' show unawaited;
+import 'dart:async' show Completer, scheduleMicrotask, unawaited;
+import 'dart:math' as math;
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show SynchronousFuture, kIsWeb;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -36,6 +38,13 @@ class MediaImageView extends StatefulWidget {
   /// Optional decode width cap in physical pixels to avoid full-resolution decode.
   final int? cacheWidth;
 
+  /// Optional decode height cap in physical pixels.
+  final int? cacheHeight;
+
+  /// Optional shorter-edge decode target in physical pixels for `BoxFit.cover`
+  /// square slots, preventing landscape or portrait upscaling.
+  final int? coverCacheSize;
+
   const MediaImageView({
     super.key,
     required this.image,
@@ -48,6 +57,8 @@ class MediaImageView extends StatefulWidget {
     this.cache,
     this.keyed = true,
     this.cacheWidth,
+    this.cacheHeight,
+    this.coverCacheSize,
   });
 
   @override
@@ -107,19 +118,26 @@ class _MediaImageViewState extends State<MediaImageView> {
     return widget.placeholder;
   }
 
+  ImageProvider<Object> _sizedProvider(ImageProvider<Object> base) {
+    if (widget.coverCacheSize case final int minSide when minSide > 0) {
+      return CoverResizeImage(base, minSide: minSide);
+    }
+    return ResizeImage.resizeIfNeeded(widget.cacheWidth, widget.cacheHeight, base);
+  }
+
   @override
   Widget build(BuildContext context) {
     final label = widget.semanticLabel.isEmpty ? null : widget.semanticLabel;
     if (widget.image.isRemote && kIsWeb) {
-      return Image.network(
-        widget.image.url,
+      return Image(
+        image: _sizedProvider(
+          // Hosts without CORS headers still display on the web (<img> fallback).
+          NetworkImage(widget.image.url, webHtmlElementStrategy: WebHtmlElementStrategy.fallback),
+        ),
         key: widget.keyed ? const Key('itemImage') : null,
         fit: widget.fit,
-        cacheWidth: widget.cacheWidth,
         semanticLabel: label,
         excludeFromSemantics: label == null,
-        // Hosts without CORS headers still display on the web (<img> fallback).
-        webHtmlElementStrategy: WebHtmlElementStrategy.fallback,
         frameBuilder: _frame,
         errorBuilder: _error,
       );
@@ -137,11 +155,10 @@ class _MediaImageViewState extends State<MediaImageView> {
           return widget.placeholder;
         }
         _failedRemoteUrl = null;
-        return Image.memory(
-          data,
+        return Image(
+          image: _sizedProvider(MemoryImage(data)),
           key: widget.keyed ? const Key('itemImage') : null,
           fit: widget.fit,
-          cacheWidth: widget.cacheWidth,
           gaplessPlayback: true,
           semanticLabel: label,
           excludeFromSemantics: label == null,
@@ -151,6 +168,81 @@ class _MediaImageViewState extends State<MediaImageView> {
       },
     );
   }
+}
+
+class _CoverResizeKey {
+  const _CoverResizeKey(this.innerKey, this.minSide);
+  final Object innerKey;
+  final int minSide;
+
+  @override
+  bool operator ==(Object other) =>
+      other is _CoverResizeKey && other.innerKey == innerKey && other.minSide == minSide;
+
+  @override
+  int get hashCode => Object.hash(innerKey, minSide);
+}
+
+/// Decodes [imageProvider] preserving aspect ratio so the shorter edge is at
+/// least [minSide] physical pixels (never upscaling past intrinsic bounds).
+@visibleForTesting
+class CoverResizeImage extends ImageProvider<Object> {
+  const CoverResizeImage(this.imageProvider, {required this.minSide});
+
+  final ImageProvider<Object> imageProvider;
+  final int minSide;
+
+  /// Computes the target decode size for [BoxFit.cover] square slots.
+  static ui.TargetImageSize targetSize(int intrinsicWidth, int intrinsicHeight, int minSide) {
+    if (intrinsicWidth <= 0 || intrinsicHeight <= 0 || minSide <= 0) {
+      return const ui.TargetImageSize();
+    }
+    if (intrinsicWidth >= intrinsicHeight) {
+      return ui.TargetImageSize(height: math.min(minSide, intrinsicHeight));
+    }
+    return ui.TargetImageSize(width: math.min(minSide, intrinsicWidth));
+  }
+
+  @override
+  Future<Object> obtainKey(ImageConfiguration configuration) {
+    Completer<Object>? completer;
+    SynchronousFuture<Object>? result;
+    imageProvider.obtainKey(configuration).then((Object key) {
+      if (completer == null) {
+        result = SynchronousFuture<Object>(_CoverResizeKey(key, minSide));
+      } else {
+        completer.complete(_CoverResizeKey(key, minSide));
+      }
+    }, onError: (Object error, StackTrace stack) {
+      completer?.completeError(error, stack);
+    });
+    if (result != null) return result!;
+    completer = Completer<Object>();
+    return completer.future;
+  }
+
+  @override
+  ImageStreamCompleter loadImage(Object key, ImageDecoderCallback decode) {
+    final coverKey = key as _CoverResizeKey;
+    Future<ui.Codec> decodeCover(
+      ui.ImmutableBuffer buffer, {
+      ui.TargetImageSizeCallback? getTargetSize,
+    }) =>
+        decode(buffer, getTargetSize: (iw, ih) => targetSize(iw, ih, minSide));
+
+    final completer = imageProvider.loadImage(coverKey.innerKey, decodeCover);
+    completer.addEphemeralErrorListener((Object _, StackTrace? _) {
+      scheduleMicrotask(() => PaintingBinding.instance.imageCache.evict(coverKey));
+    });
+    return completer;
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is CoverResizeImage && other.imageProvider == imageProvider && other.minSide == minSide;
+
+  @override
+  int get hashCode => Object.hash(imageProvider, minSide);
 }
 
 /// Avatar / thumbnail for a content card. With no image (or images switched
@@ -187,14 +279,14 @@ class ItemImage extends ConsumerWidget {
     if (img == null || !show) return placeholder;
     final loader = ref.watch(mediaRepositoryProvider)?.load;
     final alt = imageAltFor(img.alt, label, english: !context.isAr);
-    final cacheW = (size * MediaQuery.devicePixelRatioOf(context)).round().clamp(1, 720);
+    final coverCache = (size * MediaQuery.devicePixelRatioOf(context)).round().clamp(1, 720);
     final framed = SizedBox.square(
       dimension: size,
       child: MediaImageView(
         image: img,
         loader: loader,
         semanticLabel: alt,
-        cacheWidth: cacheW,
+        coverCacheSize: coverCache,
         placeholder: Center(child: placeholder),
       ),
     );

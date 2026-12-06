@@ -30,15 +30,24 @@ class RecompressConfig:
     target_bytes: int = DEFAULT_TARGET_BYTES
 
 
-def _encode_under_budget(work: Image.Image, quality: int, target_bytes: int) -> bytes:
-    best = b""
-    for q in (quality, max(50, quality - 8), max(45, quality - 16), 48, 42):
+class BudgetExceededError(ValueError):
+    """Raised when no encoding meets the configured byte budget."""
+
+
+def _quality_steps(quality: int) -> tuple[int, ...]:
+    candidates = (quality, max(50, quality - 8), max(45, quality - 16), 48, 42)
+    return tuple(dict.fromkeys(min(quality, q) for q in candidates))
+
+
+def _encode_under_budget(work: Image.Image, quality: int, target_bytes: int) -> tuple[bytes, bool]:
+    encoded = b""
+    for q in _quality_steps(quality):
         buf = BytesIO()
         work.save(buf, format="WEBP", quality=q, method=6)
-        best = buf.getvalue()
-        if len(best) <= target_bytes:
-            return best
-    return best
+        encoded = buf.getvalue()
+        if len(encoded) <= target_bytes:
+            return encoded, True
+    return encoded, False
 
 
 def recompress_image(
@@ -51,6 +60,14 @@ def recompress_image(
     return _recompress_with_config(path, config or RecompressConfig(), dry_run=dry_run)
 
 
+def _prepare_image(img: Image.Image, max_width: int) -> Image.Image:
+    work = img.convert("RGB") if img.mode not in ("RGB", "RGBA") else img.copy()
+    if work.width > max_width:
+        new_height = max(1, round(work.height * (max_width / work.width)))
+        return work.resize((max_width, new_height), Image.Resampling.LANCZOS)
+    return work
+
+
 def _recompress_with_config(
     path: Path,
     cfg: RecompressConfig,
@@ -60,19 +77,17 @@ def _recompress_with_config(
     before_bytes = path.stat().st_size
     with Image.open(path) as img:
         before_size = img.size
-        needs_resize = img.width > cfg.max_width
-        if not needs_resize and before_bytes <= cfg.target_bytes:
+        if img.width <= cfg.max_width and before_bytes <= cfg.target_bytes:
             return before_bytes, before_bytes, before_size, before_size, False
 
-        work = img.convert("RGB") if img.mode not in ("RGB", "RGBA") else img.copy()
-        if needs_resize:
-            new_height = max(1, round(work.height * (cfg.max_width / work.width)))
-            work = work.resize((cfg.max_width, new_height), Image.Resampling.LANCZOS)
+        work = _prepare_image(img, cfg.max_width)
         after_size = work.size
-        best_bytes = _encode_under_budget(work, cfg.quality, cfg.target_bytes)
+        best_bytes, fits_budget = _encode_under_budget(work, cfg.quality, cfg.target_bytes)
 
-    if not needs_resize and len(best_bytes) >= before_bytes:
-        return before_bytes, before_bytes, before_size, before_size, False
+    if not fits_budget:
+        raise BudgetExceededError(
+            f"{path.name}: smallest WebP ({len(best_bytes)} B) exceeds target_bytes ({cfg.target_bytes} B)"
+        )
     if not dry_run:
         path.write_bytes(best_bytes)
     return before_bytes, len(best_bytes), before_size, after_size, True
@@ -85,6 +100,8 @@ def check_directory(
     target_bytes: int = DEFAULT_TARGET_BYTES,
 ) -> list[str]:
     """Return human-readable violations for any WebP exceeding bounds."""
+    if not directory.is_dir():
+        raise NotADirectoryError(f"Directory does not exist: {directory}")
     violations: list[str] = []
     for path in sorted(directory.glob("*.webp")):
         size_bytes = path.stat().st_size
@@ -105,6 +122,23 @@ def _run_check(args: argparse.Namespace) -> int:
     return 0
 
 
+def _recompress_one(path: Path, cfg: RecompressConfig, *, dry_run: bool) -> bool:
+    try:
+        before, after, b_size, a_size, changed = _recompress_with_config(path, cfg, dry_run=dry_run)
+    except BudgetExceededError as exc:
+        print(f"FAIL: {exc}", file=sys.stderr)
+        return False
+    status = "recompressed" if changed else "kept"
+    print(f"{path.name}: {status} {b_size}->{a_size}, {before} -> {after} bytes")
+    return True
+
+
+def _run_recompress(args: argparse.Namespace) -> int:
+    cfg = RecompressConfig(max_width=args.max_width, quality=args.quality, target_bytes=args.target_bytes)
+    results = [_recompress_one(path, cfg, dry_run=args.dry_run) for path in sorted(args.dir.glob("*.webp"))]
+    return 0 if all(results) else 1
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dir", type=Path, default=DEFAULT_DIR)
@@ -114,15 +148,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--check", action="store_true")
     args = parser.parse_args(argv)
-    if args.check:
-        return _run_check(args)
-
-    cfg = RecompressConfig(max_width=args.max_width, quality=args.quality, target_bytes=args.target_bytes)
-    for path in sorted(args.dir.glob("*.webp")):
-        before, after, b_size, a_size, changed = _recompress_with_config(path, cfg, dry_run=args.dry_run)
-        status = "recompressed" if changed else "kept"
-        print(f"{path.name}: {status} {b_size}->{a_size}, {before} -> {after} bytes")
-    return 0
+    if not args.dir.is_dir():
+        print(f"FAIL: directory does not exist: {args.dir}", file=sys.stderr)
+        return 1
+    return _run_check(args) if args.check else _run_recompress(args)
 
 
 if __name__ == "__main__":

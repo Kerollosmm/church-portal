@@ -474,7 +474,7 @@ class _PatronsTeaser extends ConsumerWidget {
             ),
           Padding(
             // Top room so the title glow fades out before the band's edge.
-            padding: EdgeInsets.fromLTRB(
+            padding: EdgeInsetsDirectional.fromSTEB(
               wide && showPaintedMoses ? 190 : (narrow ? 12 : 24),
               36,
               wide && showPaintedMaximus ? 190 : (narrow ? 12 : 24),
