@@ -46,6 +46,16 @@ Measured before any optimization changes (commit `45ae476` deployed on Hosting; 
 - **Boot resource priority (`web/index.html`, `tool/fingerprint_web_bundle.py`):** Firebase SDK `<link rel="modulepreload">` tags are marked `fetchpriority="low"`, and `fingerprint_web_bundle.py` idempotently injects `<link rel="preload" href="main.<hash>.dart.js" as="script" fetchpriority="high">` across `index.html` and route HTML shells.
 - **Browser `bfcache` enabled (`firebase.json`):** HTML routes and bootstrap scripts switch from `no-cache, no-store, must-revalidate` to `no-cache, max-age=0, must-revalidate` (allowing back/forward cache restores—which resume without an HTTP request—while network requests revalidate via ETag).
 
+> **Live P1 `/` verification (commit `a05c334`, 3 runs each, raw artifact `.work/perf/lighthouse-2026-12-05T23-09-19-045Z.json`):**
+> - `/` mobile: Perf `60`, A11y/BP/SEO `100/100/100`, FCP `0.97s`, LCP `0.97s`, TBT `42145ms`, **`First Frame` `7.55s`** (down from `14.23s`), **`Content Ready` `17.33s`** (down from `24.44s`), Total `3.84 MB`, `main.js` `1023 KB`, **`bfcache: pass`**
+> - `/` desktop: Perf `60`, A11y/BP/SEO `100/100/100`, FCP `0.32s`, LCP `0.32s`, TBT `5374ms`, **`First Frame` `6.60s`** (down from `21.79s`), **`Content Ready` `10.77s`** (down from `11.18s`), Total `3.88 MB`, `main.js` `1022 KB`, **`bfcache: pass`**
+
+## P2 Optimization Changes (`perf/l10n-font-icons-and-main-bundle`, `ADR-123`)
+
+- **2-locale (`ar`/`en`) localization delegates (`lib/core/date_localizations.dart`, `lib/core/app_date_symbols.dart`):** Replaced `GlobalMaterialLocalizations.delegates` (all ~80 Flutter SDK locales + full `intl` date symbol tables) with `appLocalizationsDelegates`: `ArabicFlexibleDateLocalizationsDelegate` (`MaterialLocalizationAr` / `MaterialLocalizationEn` + custom `ar`/`en` `intl` date symbols), `AppWidgetsLocalizationsDelegate` (`ArabicWidgetsLocalizations` extending `DefaultWidgetsLocalizations`), and `AppCupertinoLocalizationsDelegate` (`ArabicCupertinoLocalizations` extending `cupertino_ui`'s `DefaultCupertinoLocalizations`). Excludes `generated_widgets_localizations.dart`, `generated_cupertino_localizations.dart`, and `generated_date_localizations.dart` from `main.dart.js`.
+- **Defer secondary public pages (`lib/router.dart`, `lib/router_pages_web.dart`, `lib/router_pages_stub.dart`, `lib/ui/widgets/deferred_loader.dart`):** Deferred `about_page`, `activities_page`, `contact_page`, `custom_page`, `education_page`, `item_detail_page`, `mass_schedule_page`, and `public_services_page` on web (`dart.library.js_interop`) via `router_pages_web.dart`, keeping `main.dart.js` focused on `HomePage`. Non-web (`router_pages_stub.dart`) uses `DeferredLoader(..., immediate: true)` so VM/widget tests and mobile builds render synchronously without `FakeAsync` `loadLibrary()` stalls.
+- **Tightened bundle budgets (`tool/check_web_bundle.mjs`):** `DEFAULT_MAX_GZIP_BYTES` lowered from `1,399,000 B` to `1,162,000 B`; `main.dart.js` reduced from `4,792,592 B` raw (`1,354,543 B` gzip-9) to **`3,836,799 B` raw (`1,127,607 B` gzip-9)** — `-955,793 B` raw / **`-226,936 B` gzip-9 (`-16.8%`)**. Program size (`--dump-info`) dropped from `6,280,407 B` to `5,740,640 B`.
+
 ## P0 `--dump-info` Composition (`main.dart.js.info.json`)
 
 Program size: `6,280,407 B` (libraries sum: `5,088,449 B`).

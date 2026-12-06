@@ -67,7 +67,7 @@ CI/CD. التفاصيل الأعمق بالإنجليزية في [`docs/memory-b
 - تحويل الروابط الشائعة (Redirects): يتم تحويل المسارات `/activities` → `/church-activities`، و`/priests` → `/about`، و`/notices` → `/notifications`، و`/donations` → `/page/donations` تلقائيًا مع الاحتفاظ بالمعاملات (`query parameters`).
 - اللغة في الرابط: الإنجليزية تضيف `?lang=en`، والعربية بدون أي معامل (الرابط الأساسي). انظر
   [features/localization.md](features/localization.md).
-- `/admin` و `/ask` «مؤجلان» (deferred): ملفات JavaScript منفصلة لا يحمّلها الزائر العادي.
+- `/admin` و `/ask` وجميع الصفحات الفرعية العامة على الويب (`router_pages_web.dart`: `/about`، `/mass-schedule`، `/church-education`، `/church-activities`، `/public-services`، `/contact`، `/search`، `/notifications`، `/readings/:date`، `/section/:slug`، `/page/:slug`، وصفحات التفاصيل) «مؤجلة» (deferred): ملفات JavaScript منفصلة لا يحمّلها الزائر عند فتح الصفحة الرئيسية `/` (`ADR-123`)، بينما تعمل مباشرة على التطبيق والاختبارات (`router_pages_stub.dart`).
 
 ## 4. Firestore: المجموعات والحقول الرئيسية
 

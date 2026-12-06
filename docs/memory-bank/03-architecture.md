@@ -320,23 +320,26 @@ flowchart LR
 | Route | Widget | Gate (`routeSections` in `features.dart`) |
 |---|---|---|
 | `/` | `HomePage` | none (always on) |
-| `/about` | `AboutPage` | any of history, saints, priests, departedPriests |
-| `/mass-schedule` | `MassSchedulePage` | schedule |
-| `/church-education` | `EducationPage` | meetings |
-| `/church-activities` | `ActivitiesPage` | activities |
-| `/public-services` | `PublicServicesPage` | services |
-| `/contact` | `ContactPage` | any of contactInfo, socials, contactForm |
-| `/ask` | `AssistantGate` → `assistant_page.AssistantPage` (deferred) | assistant (+ both check `settings.hasError && !settings.hasValue` before `isLoading` and expose `ErrorState` retry) |
-| `/notifications/battery` | `health_page.NotificationHealthPage` (deferred, Android-only) | redirects to `/notifications` on web/iOS (query preserved) |
-| `/church-education/:id` | `ItemDetailPage(DetailKind.meeting)` | meetings (prefix-aware `sectionsForPath`) |
-| `/church-activities/:id` | `ItemDetailPage(activity)` | activities |
-| `/public-services/:id` | `ItemDetailPage(facility)` | services |
-| `/about/priests/:id` | `ItemDetailPage(priest)` | any of priests, departedPriests (+ the page checks the section matching the father's status) |
-| `/about/saints/:id` | `ItemDetailPage(saint)` | saints |
-| `/about/milestones/:id` | `ItemDetailPage(milestone)` | milestones |
-| `/section/:slug` | `CategoryPage` (PR #18) | customSections (+ the category's own `visible`) |
-| `/page/:slug` | `CustomPageView` (PR #18) | customPages (+ the page's own `visible`) |
-| `/admin` (`AppConfig.adminPath`) | `admin_page.AdminPage` (deferred, `fullScreen` placeholder) | outside the shell, not gated, not linked anywhere public |
+| `/about` | `pages.aboutPage()` (`AboutPage`, deferred on web) | any of history, saints, priests, departedPriests, or `showAboutMilestones` |
+| `/mass-schedule` | `pages.massSchedulePage()` (`MassSchedulePage`, deferred on web) | schedule |
+| `/church-education` | `pages.educationPage()` (`EducationPage`, deferred on web) | meetings |
+| `/church-activities` | `pages.activitiesPage()` (`ActivitiesPage`, deferred on web) | activities |
+| `/public-services` | `pages.publicServicesPage()` (`PublicServicesPage`, deferred on web) | services |
+| `/contact` | `pages.contactPage()` (`ContactPage`, deferred on web) | any of contactInfo, socials, contactForm |
+| `/search` | `pages.searchPage()` (`SearchPage`, deferred on web) | none (excludes switched-off sections) |
+| `/notifications` | `pages.notificationsPage()` (`NotificationsPage`, deferred on web) | `pushSettings.enabled` |
+| `/ask` | `AssistantGate` → `pages.assistantPage()` (`AssistantPage`, deferred on web) | assistant (+ both check `settings.hasError && !settings.hasValue` before `isLoading` and expose `ErrorState` retry) |
+| `/notifications/battery` | `pages.notificationHealthPage()` (`NotificationHealthPage`, deferred on web, Android-only) | redirects to `/notifications` on web/iOS (query preserved) |
+| `/readings/:date` | `pages.readingsPage()` (`ReadingsPage`, deferred on web) | always enabled |
+| `/church-education/:id` | `pages.itemDetailPage(DetailKind.meeting)` (deferred on web) | meetings (prefix-aware `sectionsForPath`) |
+| `/church-activities/:id` | `pages.itemDetailPage(activity)` (deferred on web) | activities |
+| `/public-services/:id` | `pages.itemDetailPage(facility)` (deferred on web) | services |
+| `/about/priests/:id` | `pages.itemDetailPage(priest)` (deferred on web) | any of priests, departedPriests (+ the page checks the section matching the father's status) |
+| `/about/saints/:id` | `pages.itemDetailPage(saint)` (deferred on web) | saints |
+| `/about/milestones/:id` | `pages.itemDetailPage(milestone)` (deferred on web) | milestones |
+| `/section/:slug` | `pages.categoryPage()` (`CategoryPage`, PR #18; class deferred on web while shared helpers stay in main) | customSections (+ the category's own `visible`) |
+| `/page/:slug` | `pages.customPage()` (`CustomPageView`, PR #18, deferred on web) | customPages (+ the page's own `visible`) |
+| `/admin` (`AppConfig.adminPath`) | `pages.adminPage()` (`AdminPage`, deferred on web, `fullScreen` placeholder) | outside the shell, not gated, not linked anywhere public |
 | `/activities` | redirect → `/church-activities` (query preserved) | — |
 | `/priests` | redirect → `/about` (query preserved) | — |
 | `/notices` | redirect → `/notifications` (query preserved) | — |
@@ -375,24 +378,33 @@ indexable:)`, which applies the spec through the conditional import (`document_l
 `errorBuilder` (`indexable: false`). `?lang=` sync (`_syncLangQuery`, `resolveLangSync`'s `lang=ar` branch) keeps
 the URL `#fragment`.
 
-**Deferred modules & isolation** (PR 3, ADR-058, ADR-060, ADR-061, ADR-077, ADR-092):
-To protect the web initial load budget (`main.dart.js` gzip -9 ceiling <= 1,399,000 B), secondary modules are deferred (`deferred as`) and non-public dependencies are excluded from the main entrypoint. The CI sourcemap guard (`tool/check_web_bundle.mjs`) tracks 11 deferred modules plus 7 forbidden main-bundle sources:
+**Deferred modules & isolation** (PR 3, ADR-058, ADR-060, ADR-061, ADR-077, ADR-092, ADR-123):
+To protect the web initial load budget (`main.dart.js` gzip -9 ceiling `<= 1,162,000 B`), secondary routes and modules are deferred (`deferred as`) via conditional import in `lib/router.dart` (`router_pages_stub.dart` on native/tests using `DeferredLoader(..., immediate: true)` vs `router_pages_web.dart` on web via `dart.library.js_interop`), keeping `main.dart.js` focused on `HomePage`. Non-public dependencies are excluded from the main entrypoint. Note: `category_page.dart` is imported deferred in `router_pages_web.dart` but stays untracked in `DEFAULT_DEFERRED_MODULES` because `home_page.dart`, `app_shell.dart`, and `common.dart` synchronously use its shared helpers (`CustomPageCard`, `categoryIcon`, `BuiltInSectionPages`). The CI sourcemap guard (`tool/check_web_bundle.mjs`) tracks **20** deferred modules plus **13** forbidden main-bundle sources:
 1. `ui/admin/admin_page.dart` (`admin_page`): full admin dashboard (declares `adminRepositoryProvider` inside `/admin`, keeping `firebase_auth` out of `main.dart.js`).
 2. `data/admin_repository.dart`: authenticated Firestore admin repository & `firebase_auth` wrapper (chunk `/admin`).
 3. `ui/admin/admin_strings.dart`: admin-only UI string table (`registerAdminStrings()`, chunk `/admin`).
-4. `ui/pages/assistant_page.dart` (`assistant_page`): AI assistant interface & `firebase_ai` SDK (gated behind `AssistantGate`).
-5. `data/app_check_providers.dart`: `firebase_app_check` provider selection & lazy `ensureAppCheckActivated()` (chunk `/ask`; `firebase_bootstrap.dart` uses pure `isAppCheckConfigured`).
-6. `ui/pages/notifications_page.dart` (`notifications_page`): streamlined notification channel & reminder preferences (OEM battery card removed; native permissions requested reactively on switch toggle).
-7. `ui/pages/readings_page.dart` (`readings_page`): liturgical Katameros day reader (`/readings/:date`).
-8. `ui/pages/notification_health_page.dart` (`health_page`): standalone OEM battery optimization diagnostics (`/notifications/battery`).
-9. `ui/widgets/apk_install_guide.dart` (`apk_guide`): 5-step Android APK sideloading walkthrough bottom sheet.
-10. `data/web_push_repository.dart` (`web_push`): web push token sync & Firestore queue batch writer.
-11. `ui/widgets/reminder_sheet.dart` (`reminder_sheet`): reminder picker modal bottom sheet with `.ics` & calendar export.
+4. `ui/pages/about_page.dart` (`about_page`): parish history, altars, priests, milestones, and patron saints (`/about`).
+5. `ui/pages/activities_page.dart` (`activities_page`): scouts, deacon schools, choirs, and sports activities (`/church-activities`).
+6. `ui/pages/assistant_page.dart` (`assistant_page`): AI assistant interface & `firebase_ai` SDK (gated behind `AssistantGate`).
+7. `data/app_check_providers.dart`: `firebase_app_check` provider selection & lazy `ensureAppCheckActivated()` (chunk `/ask`; `firebase_bootstrap.dart` uses pure `isAppCheckConfigured`).
+8. `ui/pages/contact_page.dart` (`contact_page`): church contact info, map, and form + date picker (`/contact`).
+9. `ui/pages/custom_page.dart` (`custom_page`): admin-defined custom pages and donation blocks (`/page/:slug`).
+10. `ui/pages/education_page.dart` (`education_page`): meetings and Sunday schools (`/church-education`).
+11. `ui/pages/item_detail_page.dart` (`item_detail_page`): shareable item detail pages (`DetailKind.values`).
+12. `ui/pages/mass_schedule_page.dart` (`mass_schedule_page`): regular liturgies and active season timetables (`/mass-schedule`).
+13. `ui/pages/notifications_page.dart` (`notifications_page`): streamlined notification channel & reminder preferences (OEM battery card removed; native permissions requested reactively on switch toggle).
+14. `ui/pages/public_services_page.dart` (`public_services_page`): public parish facilities (`/public-services`).
+15. `ui/pages/readings_page.dart` (`readings_page`): liturgical Katameros day reader (`/readings/:date`).
+16. `ui/pages/search_page.dart` (`search_page`): client-side site search (`/search`).
+17. `ui/pages/notification_health_page.dart` (`health_page`): standalone OEM battery optimization diagnostics (`/notifications/battery`).
+18. `ui/widgets/apk_install_guide.dart` (`apk_guide`): 5-step Android APK sideloading walkthrough bottom sheet.
+19. `data/web_push_repository.dart` (`web_push`): web push token sync & Firestore queue batch writer.
+20. `ui/widgets/reminder_sheet.dart` (`reminder_sheet`): reminder picker modal bottom sheet with `.ics` & calendar export.
 
 The desktop hero also defers `ui/widgets/hero_video.dart` and `ui/widgets/hero_ambient.dart` (ADR-068). `hero_motion_flag.dart` stays in the main bundle (`heroAmbientInDom`). `HeroStage` loads those two libraries only when the desktop web hero will play; the poster stays up until the chunks arrive. Phones never load them, so mobile web does not download the mp4 or the CSS ambient layer. Also `CairoTime` loads only the generated `Africa/Cairo` tzdb chunk (`cairo_tzdata.dart`), `UpdateBanner` conditionally exports `update_banner_stub.dart` on web, and public startup uses read-only `ReadOnlyMediaRepository` (`createPublicMediaRepository`).
 
-The routes build `DeferredLoader(loadLibrary: x.loadLibrary, builder: (_) => x.Page())`. Sibling path transitions (e.g. between `/readings/date1` and `/readings/date2`) recreate the routed page subtree via `key: ValueKey(s.uri.path)` on `FeatureGate` in `_page` (`lib/router.dart`), with `DeferredLoader.didUpdateWidget` serving as an in-place fallback if a parent preserves the loader state. `DeferredLoader` shows a live-region accessible spinner («جارٍ تحميل الصفحة…») and an `ErrorState` with Retry on failure. On web stale-chunk mismatches (`'not loaded'`, #122 / ADR-103), `reloadStaleDeferredChunk` scopes the `sessionStorage` reload flag to the active `main(.<hash>)?.dart.js` script URL (`activeBundleIdFromUrls`), `DeferredLoader` bounds the reload wait to **4 s** before falling through to `ErrorState`, and tapping Retry on web invokes `forceReloadStaleDeferredChunk()` (`window.location.reload()`) for any `DeferredLoadException` (recovering both `'not loaded'` hash mismatches and `bfcache`-restored pages requesting a deleted `.part.js` chunk, while falling back to `widget.loadLibrary()` on non-web, unavailable reload, or non-chunk errors). All chunk loading failures report telemetry via `ErrorReporting.capture(e, st, section: 'deferred_chunk')`.
-Deferred isolation is mechanically enforced in CI via `python3 tool/fingerprint_web_bundle.py build/web && node tool/check_web_bundle.mjs build/web`, which fingerprints ONLY `main.dart.js` → `main.<hash>.dart.js` (+ `.map`, updating `flutter_bootstrap.js` and leaving `main.dart.js_<N>.part.js` untouched — ADR-088), then parses `main.<hash>.dart.js.map` (or unhashed `main.dart.js.map`) to assert 0 sourcemap leaks from any of the 11 tracked deferred modules or 7 forbidden main sources (`data/latest_10y.dart`, `ui/widgets/update_banner_io.dart`, `data/url_image_cache_io.dart`, `core/connectivity_env_io.dart`, `connectivity_plus` — ignoring only Flutter's generated `web_plugin_registrant.dart` web stubs, `firebase_auth-`, `firebase_app_check-`), verifies at least 6 `.part.js` chunks, and checks OpenType font integrity. The hero chunks are extra part files; the guard tracks the 11 modules above.
+The routes build `DeferredLoader(loadLibrary: x.loadLibrary, builder: (_) => x.Page())` on web (`immediate: true` on non-web/tests). Sibling path transitions (e.g. between `/readings/date1` and `/readings/date2`) recreate the routed page subtree via `key: ValueKey(s.uri.path)` on `FeatureGate` in `_page` (`lib/router.dart`), with `DeferredLoader.didUpdateWidget` serving as an in-place fallback if a parent preserves the loader state. `DeferredLoader` shows a live-region accessible spinner («جارٍ تحميل الصفحة…») and an `ErrorState` with Retry on failure. On web stale-chunk mismatches (`'not loaded'`, #122 / ADR-103), `reloadStaleDeferredChunk` scopes the `sessionStorage` reload flag to the active `main(.<hash>)?.dart.js` script URL (`activeBundleIdFromUrls`), `DeferredLoader` bounds the reload wait to **4 s** before falling through to `ErrorState`, and tapping Retry on web invokes `forceReloadStaleDeferredChunk()` (`window.location.reload()`) for any `DeferredLoadException` (recovering both `'not loaded'` hash mismatches and `bfcache`-restored pages requesting a deleted `.part.js` chunk, while falling back to `widget.loadLibrary()` on non-web, unavailable reload, or non-chunk errors). All chunk loading failures report telemetry via `ErrorReporting.capture(e, st, section: 'deferred_chunk')`.
+Deferred isolation is mechanically enforced in CI via `python3 tool/fingerprint_web_bundle.py build/web && node tool/check_web_bundle.mjs build/web`, which fingerprints ONLY `main.dart.js` → `main.<hash>.dart.js` (+ `.map`, updating `flutter_bootstrap.js` and leaving `main.dart.js_<N>.part.js` untouched — ADR-088), then parses `main.<hash>.dart.js.map` (or unhashed `main.dart.js.map`) to assert `main(.<hash>)?.dart.js` `gzip -9 <= 1,162,000 B` (Linux CI baseline `1,151,013 B` with `+10,987 B` headroom), 0 sourcemap leaks from any of the 20 tracked deferred modules or 13 forbidden main sources (`data/latest_10y.dart`, `ui/widgets/update_banner_io.dart`, `data/url_image_cache_io.dart`, `core/connectivity_env_io.dart`, `core/share_io.dart`, `connectivity_plus` — ignoring only Flutter's generated `web_plugin_registrant.dart` web stubs, `firebase_auth-`, `firebase_app_check-`, `generated_widgets_localizations.dart`, `generated_date_localizations.dart`, `generated_cupertino_localizations.dart`, `firebase_ai`, `domain/assistant_context.dart`), verifies at least 6 `.part.js` chunks (observed: 115), and checks OpenType font integrity. The hero chunks are extra part files; the guard tracks the 20 modules above.
 
 **Web Push Permission Architecture & Guidance (ADR-065):**
 - **User-Gesture Requirement:** Strict enforcement of zero automatic `Notification.requestPermission()` calls on initial page load. Browser notification permission is requested exclusively via user interactions: either by clicking the primary action card («السماح بإشعارات المتصفح» / "Allow browser notifications") when `permission == 'default'`, or reactively when the visitor toggles any notification channel switch.
@@ -443,9 +455,7 @@ Deferred isolation is mechanically enforced in CI via `python3 tool/fingerprint_
 
 ## i18n — Arabic-first RTL + English (`lib/core/l10n.dart`)
 
-- Locales `ar` (default) and `en`; `MaterialApp.router(locale:, supportedLocales:, GlobalMaterialLocalizations.delegates)`
-  gives RTL/LTR automatically. `web/index.html` deliberately has **no `dir="rtl"`** (breaks platform-view/iframe
-  positioning); `<html lang>` is synced by `setDocumentLanguage` (web only).
+- Locales `ar` (default) and `en`; `MaterialApp.router(locale:, supportedLocales:, localizationsDelegates: appLocalizationsDelegates)` (`lib/core/date_localizations.dart`, `lib/core/app_date_symbols.dart`) gives RTL/LTR automatically while restricting Material/Widgets/Cupertino/`intl` tables strictly to `ar` and `en` (tree-shaking ~78 unused Flutter SDK locales out of `main.dart.js`, ADR-123). `web/index.html` deliberately has **no `dir="rtl"`** (breaks platform-view/iframe positioning); `<html lang>` is synced by `setDocumentLanguage` (web only).
 - UI strings: `const Map<String, List<String>> _strings` — `key: [ar, en]`. Use `context.tr('key', {'n': '3'})`
   (`{name}` placeholders). Unknown keys render the key itself.
 - Content fields come in pairs (`nameAr`/`nameEn`…); render with `context.pick(ar, en)` — falls back to the other

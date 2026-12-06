@@ -1,0 +1,55 @@
+import 'package:flutter/foundation.dart' show SynchronousFuture;
+import 'package:material_ui/material_ui.dart';
+
+import 'domain/item_detail.dart';
+import 'ui/admin/admin_page.dart';
+import 'ui/pages/about_page.dart';
+import 'ui/pages/activities_page.dart';
+import 'ui/pages/assistant_page.dart';
+import 'ui/pages/category_page.dart';
+import 'ui/pages/contact_page.dart';
+import 'ui/pages/custom_page.dart';
+import 'ui/pages/education_page.dart';
+import 'ui/pages/item_detail_page.dart';
+import 'ui/pages/mass_schedule_page.dart';
+import 'ui/pages/notification_health_page.dart';
+import 'ui/pages/notifications_page.dart';
+import 'ui/pages/public_services_page.dart';
+import 'ui/pages/readings_page.dart';
+import 'ui/pages/search_page.dart';
+import 'ui/widgets/deferred_loader.dart';
+
+Future<void> _alreadyLoaded() => SynchronousFuture<void>(null);
+
+Widget _syncDeferred(String source, WidgetBuilder builder, {bool fullScreen = false}) =>
+    DeferredLoader(
+      source: source,
+      loadLibrary: _alreadyLoaded,
+      builder: builder,
+      fullScreen: fullScreen,
+      immediate: true,
+    );
+
+Future<void> preloadNotificationRoutes() => SynchronousFuture<void>(null);
+
+Widget adminPage() => _syncDeferred('admin_page', (_) => const AdminPage(), fullScreen: true);
+Widget aboutPage() => _syncDeferred('about_page', (_) => const AboutPage());
+Widget massSchedulePage() => _syncDeferred('mass_schedule_page', (_) => const MassSchedulePage());
+Widget educationPage() => _syncDeferred('education_page', (_) => const EducationPage());
+Widget activitiesPage() => _syncDeferred('activities_page', (_) => const ActivitiesPage());
+Widget publicServicesPage() => _syncDeferred('public_services_page', (_) => const PublicServicesPage());
+Widget contactPage() => _syncDeferred('contact_page', (_) => const ContactPage());
+Widget searchPage({required String initialQuery}) =>
+    _syncDeferred('search_page', (_) => SearchPage(initialQuery: initialQuery));
+Widget notificationsPage() => _syncDeferred('notifications_page', (_) => const NotificationsPage());
+Widget categoryPage({required String slug}) =>
+    _syncDeferred('category_page', (_) => CategoryPage(slug: slug));
+Widget customPage({required String slug}) =>
+    _syncDeferred('custom_page', (_) => CustomPageView(slug: slug));
+Widget notificationHealthPage() =>
+    _syncDeferred('notification_health_page', (_) => const NotificationHealthPage());
+Widget readingsPage({required String dateIso, String? initialTab}) =>
+    _syncDeferred('readings_page', (_) => ReadingsPage(dateIso: dateIso, initialTab: initialTab));
+Widget itemDetailPage({required DetailKind kind, required String id}) =>
+    _syncDeferred('item_detail_page', (_) => ItemDetailPage(kind: kind, id: id));
+Widget assistantPage() => _syncDeferred('assistant_page', (_) => const AssistantPage());
