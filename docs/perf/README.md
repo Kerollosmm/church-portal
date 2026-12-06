@@ -48,7 +48,7 @@ Measured before any optimization changes (commit `45ae476` deployed on Hosting; 
 
 > **Live P1 `/` verification (commit `a05c334`, 3 runs each, raw artifact `.work/perf/lighthouse-2026-12-05T23-09-19-045Z.json`):**
 > - `/` mobile: Perf `60`, A11y/BP/SEO `100/100/100`, FCP `0.97s`, LCP `0.97s`, TBT `42145ms`, **`First Frame` `7.55s`** (down from `14.23s`), **`Content Ready` `17.33s`** (down from `24.44s`), Total `3.84 MB`, `main.js` `1023 KB`, **`bfcache: pass`**
-> - `/` desktop: Perf `60`, A11y/BP/SEO `100/100/100`, FCP `0.32s`, LCP `0.32s`, TBT `5374ms`, **`First Frame` `6.60s`** (down from unreliable `21.79s`, approx.), **`Content Ready` `10.77s`** (down from `11.18s`), Total `3.88 MB`, `main.js` `1022 KB`, **`bfcache: pass`**
+> - `/` desktop: Perf `60`, A11y/BP/SEO `100/100/100`, FCP `0.32s`, LCP `0.32s`, TBT `5374ms`, **`First Frame` `6.60s`** (P0 `21.79s` baseline unreliable — comparison inconclusive), **`Content Ready` `10.77s`** (down from `11.18s`), Total `3.88 MB`, `main.js` `1022 KB`, **`bfcache: pass`**
 
 ## P2 Optimization Changes (`perf/l10n-font-icons-and-main-bundle`, `ADR-123`)
 
@@ -95,7 +95,7 @@ Measured before any optimization changes (commit `45ae476` deployed on Hosting; 
 
 > **Live P5 verification (commit `05c78d8`, 3 runs each, raw artifact `.work/perf/lighthouse-2026-12-06T15-59-34-060Z.json`):**
 > - `/` mobile: Perf `60`, A11y/BP/SEO `100/100/100`, FCP `0.98s`, LCP `0.98s`, TBT `41772ms`, **`First Frame` `5.26s`** (approx. `-63.0%` from P0 `14.23s`), **`Content Ready` `14.62s`** (down from `24.44s` P0, **`-40.2%`**), Total `3.35 MB` (down from `3.84 MB` P0 / `3.52 MB` P3), `main.js` `868 KB`, `bfcache: pass`
-> - `/` desktop: Perf `60`, A11y/BP/SEO `100/100/100`, FCP `0.32s`, LCP `0.32s`, TBT `4770ms`, **`First Frame` `5.80s`** (approx. `-73.4%` from unreliable P0 `21.79s`), **`Content Ready` `9.30s`** (down from `11.18s` P0, `-16.8%`), Total `3.40 MB` (down from `3.88 MB` P0 / `3.57 MB` P3), `main.js` `869 KB`, `bfcache: pass`
+> - `/` desktop: Perf `60`, A11y/BP/SEO `100/100/100`, FCP `0.32s`, LCP `0.32s`, TBT `4770ms`, **`First Frame` `5.80s`** (P0 `21.79s` baseline unreliable — comparison inconclusive), **`Content Ready` `9.30s`** (down from `11.18s` P0, `-16.8%`), Total `3.40 MB` (down from `3.88 MB` P0 / `3.57 MB` P3), `main.js` `869 KB`, `bfcache: pass`
 > - `/mass-schedule`: mobile `Content Ready` `19.14s` (`3.18 MB`), desktop `11.00s` (`3.19 MB`), `100/100/100`, `bfcache: pass`
 > - `/about`: mobile `Content Ready` `16.16s` (`4.02 MB`), desktop `13.55s` (`4.03 MB`), `100/100/100`, `bfcache: pass`
 > - **Live `/` network check:** `0` requests to `firebase-auth.js`, `__/auth/iframe.js`, or `gapi_iframes` (saved `~173 KB` transfer / `556 KB` JS on public routes).
@@ -106,8 +106,8 @@ Measured before any optimization changes (commit `45ae476` deployed on Hosting; 
 |---|---:|---:|---:|---|
 | `/` mobile `app-content-ready` | `24.44s` | `14.62s` (`-40.2%`) | `-35%` (`<= 15.89s`) | **Met** |
 | `/` desktop `app-content-ready` | `11.18s` | `9.30s` (`-16.8%`) | `-50%` (`<= 5.59s`) | **Missed** (CanvasKit + JS parse/init + live Firestore read before `ContentReady`; ADR-037) |
-| `/` mobile `flutter-first-frame` | `14.23s` (baseline timing noisy — see note) | `5.26s` (`~-63%`, approx.) | — | Improved (approx.) |
-| `/` desktop `flutter-first-frame` | `21.79s` (unreliable — after `Content Ready` `11.18s`) | `5.80s` (`~-73%`, approx.) | — | Improved (approx.) |
+| `/` mobile `flutter-first-frame` | `14.23s` (see reliability note) | `5.26s` (`~-63%`, approx.) | — | Improved (approx.) |
+| `/` desktop `flutter-first-frame` | `21.79s` (unreliable — after `Content Ready` `11.18s`) | `5.80s` (comparison inconclusive) | — | **Inconclusive** (unreliable P0 baseline) |
 | `main.<hash>.dart.js` transfer (Lighthouse) | `1.05 MB` | `0.89 MB` | `<= 0.85 MB` | **Missed** (`+0.04 MB` over `0.85 MB` decimal transfer) |
 | Cold `/` transfer (mobile / desktop) | `3.84 MB` / `3.88 MB` | `3.35 MB` / `3.40 MB` | `<= 3.0 MB` | **Missed** (`canvaskit.wasm` `1.57 MB` + `main.js` `0.89 MB`) |
 | `bfcache` | `fail` | `pass` | `pass` | **Met** |
@@ -117,7 +117,7 @@ Measured before any optimization changes (commit `45ae476` deployed on Hosting; 
 | Home scroll (`1400 px`, headed `--profile`) | — | `p50 = 20.6 ms`, `p95 = 44.8 ms` (`FireAnimationFrame`, `12` frames `> 50 ms`; Flutter `Frame` `p50 = 14.2 ms`, `p95 = 25.8 ms`) | `p95 <= 16 ms`, no frame `> 50 ms` | **Missed** |
 
 Measurement notes:
-- **P0 `flutter-first-frame` reliability:** On P0 desktop (`lighthouse-2026-12-05T20-37-10-558Z.json`), `flutter-first-frame` (`21.79s`) was recorded *after* `app-content-ready` (`11.18s`), making the P0 first-frame baseline unreliable. All `flutter-first-frame` percentage gains above are therefore approximate (`~`).
+- **P0 `flutter-first-frame` reliability:** On P0 desktop (`lighthouse-2026-12-05T20-37-10-558Z.json`), `flutter-first-frame` (`21.79s`) was recorded *after* `app-content-ready` (`11.18s`), making the P0 desktop first-frame baseline unreliable and desktop first-frame comparisons inconclusive until a reliable baseline is available. On P0 mobile (`14.23s`), the mark preceded `app-content-ready` (`24.44s`), but because it comes from that same P0 instrumentation run, the mobile reduction (`~-63%`) is treated as approximate (`~`).
 - **`main.js <= 0.85 MB` metric definition:** This target uses **Lighthouse HTTP wire transfer size** on Firebase Hosting (Brotli-compressed decimal `MB`, `1 MB = 1,000,000 B`: `1.05 MB` at P0 -> `0.89 MB` / `889,267 B` mobile & `889,496 B` desktop at P5; note that `tool/perf/run_lighthouse.mjs` prints binary KiB as `KB` in per-phase summaries: `1022 KB` -> `868–869 KB`). The separate `tool/check_web_bundle.mjs` on-disk `gzip -9` budget (`1,130,338 B` vs `1,162,000 B` ceiling) is a local CI guard and is intentionally excluded from this KPI row.
 - **Headed `--profile` scroll measurement (`flutter build web --profile`):** Measured on `/` in headed Chrome (`400x900` and `1400x900`, wheel scroll down and back after `app-content-ready`) via CDP DevTools Performance tracing (`FireAnimationFrame` main-thread callback work and Flutter `--profile` `Frame` timeline phases). Note that the test host's virtual display vsync ticked at `40 Hz` (`idle rAF p50 = 25.0 ms`), so per-frame CPU duration (`FireAnimationFrame` / Flutter `Frame`) is reported instead of rAF tick interval. Breakdown at `400 px` (`345` Flutter frames): `BUILD p50=0.7ms/p95=1.1ms`, `LAYOUT p50=0.2ms/p95=0.9ms`, `PAINT p50=0.5ms/p95=3.0ms`, `COMPOSITING p50=6.0ms/p95=12.0ms`, `SEMANTICS p50=2.2ms/p95=9.7ms`. Breakdown at `1400 px` (`283` Flutter frames): `BUILD p50=0.3ms/p95=1.4ms`, `LAYOUT p50=0.2ms/p95=0.8ms`, `PAINT p50=1.1ms/p95=5.9ms`, `COMPOSITING p50=7.3ms/p95=13.2ms`, `SEMANTICS p50=2.5ms/p95=10.3ms`.
 
