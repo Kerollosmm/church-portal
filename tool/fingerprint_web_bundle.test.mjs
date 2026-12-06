@@ -7,6 +7,7 @@ import { execFileSync } from 'node:child_process';
 import {
   checkWebBundle,
   DEFAULT_DEFERRED_MODULES,
+  DEFAULT_REQUIRED_FONT_FAMILIES,
   DEFAULT_REQUIRED_FONTS,
 } from './check_web_bundle.mjs';
 
@@ -65,6 +66,15 @@ function createFixture(t) {
   for (const f of DEFAULT_REQUIRED_FONTS) {
     fs.writeFileSync(path.join(fontDir, f), fontBuf);
   }
+  fs.writeFileSync(
+    path.join(dir, 'assets', 'FontManifest.json'),
+    JSON.stringify(
+      DEFAULT_REQUIRED_FONT_FAMILIES.map((family) => ({
+        family,
+        fonts: [{ asset: 'assets/fonts/IBMPlexSansArabic-Regular.ttf' }],
+      })),
+    ),
+  );
   return dir;
 }
 
