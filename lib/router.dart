@@ -14,28 +14,13 @@ import 'domain/item_detail.dart';
 import 'domain/notify_plan.dart';
 import 'domain/reminders.dart' show isoDate;
 import 'state/providers.dart';
-// Deferred (plan PR 3, 3.3): separate web chunks, fetched only on /admin and
-// /ask, so the public bundle excludes the admin dashboard and the AI SDK.
-import 'ui/admin/admin_page.dart' deferred as admin_page;
-import 'ui/pages/about_page.dart';
-import 'ui/pages/activities_page.dart';
-import 'ui/pages/category_page.dart';
-import 'ui/pages/assistant_page.dart' deferred as assistant_page;
-import 'ui/pages/contact_page.dart';
-import 'ui/pages/custom_page.dart';
-import 'ui/pages/education_page.dart';
+// Deferred on web (dart.library.js_interop) via router_pages_web.dart so
+// main.dart.js keeps only HomePage; non-web uses router_pages_stub.dart.
+import 'router_pages_stub.dart' if (dart.library.js_interop) 'router_pages_web.dart' as pages;
 import 'ui/pages/home_page.dart';
-import 'ui/pages/item_detail_page.dart';
-import 'ui/pages/mass_schedule_page.dart';
-import 'ui/pages/notifications_page.dart' deferred as notifications_page;
-import 'ui/pages/public_services_page.dart';
-import 'ui/pages/readings_page.dart' deferred as readings_page;
-import 'ui/pages/search_page.dart' deferred as search_page;
-import 'ui/pages/notification_health_page.dart' deferred as health_page;
 import 'ui/widgets/app_shell.dart';
 import 'ui/widgets/assistant_gate.dart';
 import 'ui/widgets/common.dart';
-import 'ui/widgets/deferred_loader.dart';
 import 'ui/widgets/feature_gate.dart';
 
 /// Every public page is wrapped in a [FeatureGate]: a section switched off in
@@ -144,10 +129,7 @@ final routeClockProvider = Provider<DateTime Function()>((_) => CairoTime.now);
 
 /// Preloads deferred notification routes outside `FakeAsync` test zones.
 @visibleForTesting
-Future<void> preloadNotificationRoutesForTest() => Future.wait([
-      health_page.loadLibrary(),
-      notifications_page.loadLibrary(),
-    ]);
+Future<void> preloadNotificationRoutesForTest() => pages.preloadNotificationRoutes();
 
 final routerProvider = Provider<GoRouter>((ref) {
   final isWeb = ref.watch(isWebProvider);
@@ -187,12 +169,7 @@ GoRoute _adminRoute() => GoRoute(
         // theme the public site is in (its widgets use fixed light tokens).
         return Theme(
           data: buildTheme(Localizations.localeOf(c)),
-          child: DeferredLoader(
-            source: 'admin_page',
-            loadLibrary: admin_page.loadLibrary,
-            builder: (_) => admin_page.AdminPage(),
-            fullScreen: true,
-          ),
+          child: pages.adminPage(),
         );
       },
     );
@@ -249,62 +226,50 @@ GoRouter buildAppRouter(Ref ref, {bool? isWeb, String initialLocation = '/'}) {
         builder: (context, state, child) => AppShell(location: state.uri.path, child: child),
         routes: [
           GoRoute(path: '/', pageBuilder: (c, s) => _page(s, const HomePage())),
-          GoRoute(path: '/about', pageBuilder: (c, s) => _page(s, const AboutPage())),
-          GoRoute(path: '/mass-schedule', pageBuilder: (c, s) => _page(s, const MassSchedulePage())),
-          GoRoute(path: '/church-education', pageBuilder: (c, s) => _page(s, const EducationPage())),
-          GoRoute(path: '/church-activities', pageBuilder: (c, s) => _page(s, const ActivitiesPage())),
+          GoRoute(path: '/about', pageBuilder: (c, s) => _page(s, pages.aboutPage())),
+          GoRoute(path: '/mass-schedule', pageBuilder: (c, s) => _page(s, pages.massSchedulePage())),
+          GoRoute(path: '/church-education', pageBuilder: (c, s) => _page(s, pages.educationPage())),
+          GoRoute(path: '/church-activities', pageBuilder: (c, s) => _page(s, pages.activitiesPage())),
           GoRoute(path: '/activities', redirect: (_, s) => _redirectWithQuery('/church-activities', s)),
           GoRoute(path: '/priests', redirect: (_, s) => _redirectWithQuery('/about', s)),
-          GoRoute(path: '/public-services', pageBuilder: (c, s) => _page(s, const PublicServicesPage())),
-          GoRoute(path: '/contact', pageBuilder: (c, s) => _page(s, const ContactPage())),
+          GoRoute(path: '/public-services', pageBuilder: (c, s) => _page(s, pages.publicServicesPage())),
+          GoRoute(path: '/contact', pageBuilder: (c, s) => _page(s, pages.contactPage())),
           GoRoute(
             path: '/search',
             pageBuilder: (c, s) => _page(
               s,
-              DeferredLoader(
-                source: 'search_page',
-                loadLibrary: search_page.loadLibrary,
-                builder: (_) => search_page.SearchPage(
-                  initialQuery: s.uri.queryParameters['q'] ?? '',
-                ),
-              ),
+              pages.searchPage(initialQuery: s.uri.queryParameters['q'] ?? ''),
             ),
           ),
           GoRoute(
-              path: '/notifications',
-              // Own web chunk (ADR-057 size budget): fetched only on a visit.
-              pageBuilder: (c, s) => _page(
-                  s,
-                  DeferredLoader(
-                    source: 'notifications_page',
-                    loadLibrary: notifications_page.loadLibrary,
-                    builder: (_) => notifications_page.NotificationsPage(),
-                  ))),
+            path: '/notifications',
+            // Own web chunk (ADR-057 size budget): fetched only on a visit.
+            pageBuilder: (c, s) => _page(s, pages.notificationsPage()),
+          ),
           GoRoute(path: '/notices', redirect: (_, s) => _redirectWithQuery('/notifications', s)),
           GoRoute(path: '/donations', redirect: (_, s) => _redirectWithQuery('/page/donations', s)),
           // Admin-defined categories and custom pages (ADR-027). Not behind a
           // section switch: each has its own `visible` flag.
           GoRoute(
             path: '/section/:slug',
-            pageBuilder: (c, s) => _page(s, CategoryPage(slug: s.pathParameters['slug'] ?? '')),
+            pageBuilder: (c, s) => _page(
+              s,
+              pages.categoryPage(slug: s.pathParameters['slug'] ?? ''),
+            ),
           ),
           GoRoute(
             path: '/page/:slug',
-            pageBuilder: (c, s) => _page(s, CustomPageView(slug: s.pathParameters['slug'] ?? '')),
+            pageBuilder: (c, s) => _page(
+              s,
+              pages.customPage(slug: s.pathParameters['slug'] ?? ''),
+            ),
           ),
           GoRoute(
             path: '/notifications/battery',
             redirect: (_, s) => (!web && defaultTargetPlatform == TargetPlatform.android)
                 ? null
                 : _redirectWithQuery('/notifications', s),
-            pageBuilder: (c, s) => _page(
-              s,
-              DeferredLoader(
-                source: 'notification_health_page',
-                loadLibrary: health_page.loadLibrary,
-                builder: (_) => health_page.NotificationHealthPage(),
-              ),
-            ),
+            pageBuilder: (c, s) => _page(s, pages.notificationHealthPage()),
           ),
           GoRoute(
             path: '/readings',
@@ -318,15 +283,10 @@ GoRouter buildAppRouter(Ref ref, {bool? isWeb, String initialLocation = '/'}) {
             path: '/readings/:date',
             pageBuilder: (c, s) => _page(
               s,
-              DeferredLoader(
-                source: 'readings_page',
-                loadLibrary: readings_page.loadLibrary,
-                builder: (_) => readings_page.ReadingsPage(
-                  dateIso: s.pathParameters['date'] ?? '',
-                  initialTab: s.uri.queryParameters['tab'],
-                ),
+              pages.readingsPage(
+                dateIso: s.pathParameters['date'] ?? '',
+                initialTab: s.uri.queryParameters['tab'],
               ),
-
             ),
           ),
           // Shareable item detail pages (ADR-020). FeatureGate gates each like
@@ -336,7 +296,13 @@ GoRouter buildAppRouter(Ref ref, {bool? isWeb, String initialLocation = '/'}) {
           for (final kind in DetailKind.values)
             GoRoute(
               path: '${kind.basePath}/:id',
-              pageBuilder: (c, s) => _page(s, ItemDetailPage(kind: kind, id: s.pathParameters['id'] ?? '')),
+              pageBuilder: (c, s) => _page(
+                s,
+                pages.itemDetailPage(
+                  kind: kind,
+                  id: s.pathParameters['id'] ?? '',
+                ),
+              ),
             ),
           GoRoute(
             path: '/ask',
@@ -344,11 +310,7 @@ GoRouter buildAppRouter(Ref ref, {bool? isWeb, String initialLocation = '/'}) {
                 s,
                 // The chunk is fetched only when the assistant is actually on.
                 AssistantGate(
-                  builder: (_) => DeferredLoader(
-                    source: 'assistant_page',
-                    loadLibrary: assistant_page.loadLibrary,
-                    builder: (_) => assistant_page.AssistantPage(),
-                  ),
+                  builder: (_) => pages.assistantPage(),
                 )),
           ),
         ],

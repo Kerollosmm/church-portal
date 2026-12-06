@@ -36,12 +36,17 @@ class DeferredLoader extends StatefulWidget {
   /// Optional telemetry source tag for error reporting.
   final String? source;
 
+  /// When `true` (non-web platforms where code is already linked in), skips
+  /// [FutureBuilder] and renders [builder] synchronously on frame 0.
+  final bool immediate;
+
   const DeferredLoader({
     super.key,
     required this.loadLibrary,
     required this.builder,
     this.fullScreen = false,
     this.source,
+    this.immediate = false,
   });
 
   @override
@@ -51,7 +56,13 @@ class DeferredLoader extends StatefulWidget {
 class _DeferredLoaderState extends State<DeferredLoader> {
   static const Duration _reloadTimeout = Duration(seconds: 4);
 
-  late Future<void> _future = _load();
+  Future<void>? _future;
+
+  @override
+  void initState() {
+    super.initState();
+    if (!widget.immediate) _future = _load();
+  }
   Timer? _reloadTimer;
   Object? _lastError;
 
@@ -106,7 +117,7 @@ class _DeferredLoaderState extends State<DeferredLoader> {
   @override
   void didUpdateWidget(DeferredLoader oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.loadLibrary != oldWidget.loadLibrary) {
+    if (!widget.immediate && (widget.loadLibrary != oldWidget.loadLibrary || oldWidget.immediate)) {
       _reloadTimer?.cancel();
       _future = _load();
     }
@@ -119,8 +130,10 @@ class _DeferredLoaderState extends State<DeferredLoader> {
   }
 
   @override
-  Widget build(BuildContext context) => FutureBuilder<void>(
-        future: _future,
+  Widget build(BuildContext context) {
+    if (widget.immediate) return widget.builder(context);
+    return FutureBuilder<void>(
+      future: _future,
         builder: (context, snap) {
           if (snap.connectionState == ConnectionState.done && !snap.hasError) return widget.builder(context);
           // A retry in flight keeps the previous error in the snapshot: show
@@ -141,4 +154,5 @@ class _DeferredLoaderState extends State<DeferredLoader> {
           return widget.fullScreen ? Scaffold(body: placeholder) : placeholder;
         },
       );
+  }
 }

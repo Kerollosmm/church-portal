@@ -12,7 +12,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 
-export const DEFAULT_MAX_GZIP_BYTES = 1399000; // 1,399,000 bytes (~1.33 MB)
+export const DEFAULT_MAX_GZIP_BYTES = 1162000; // 1,162,000 bytes (~1.11 MB; measured 1,127,607 B + ~3% headroom)
 export const DEFAULT_MIN_PART_COUNT = 6;
 export const DEFAULT_MIN_FONT_BYTES = 20 * 1024; // 20 KB
 
@@ -20,10 +20,19 @@ export const DEFAULT_DEFERRED_MODULES = [
   'ui/admin/admin_page.dart',
   'data/admin_repository.dart',
   'ui/admin/admin_strings.dart',
+  'ui/pages/about_page.dart',
+  'ui/pages/activities_page.dart',
   'ui/pages/assistant_page.dart',
   'data/app_check_providers.dart',
+  'ui/pages/contact_page.dart',
+  'ui/pages/custom_page.dart',
+  'ui/pages/education_page.dart',
+  'ui/pages/item_detail_page.dart',
+  'ui/pages/mass_schedule_page.dart',
   'ui/pages/notifications_page.dart',
+  'ui/pages/public_services_page.dart',
   'ui/pages/readings_page.dart',
+  'ui/pages/search_page.dart',
   'ui/pages/notification_health_page.dart',
   'ui/widgets/apk_install_guide.dart',
   'data/web_push_repository.dart',
@@ -39,6 +48,11 @@ export const DEFAULT_FORBIDDEN_MAIN_SOURCES = [
   'connectivity_plus',
   'firebase_auth-',
   'firebase_app_check-',
+  'generated_widgets_localizations.dart',
+  'generated_date_localizations.dart',
+  'generated_cupertino_localizations.dart',
+  'firebase_ai',
+  'domain/assistant_context.dart',
 ];
 
 function isAllowedWebPluginRegistrant(normSource, normForbidden) {
