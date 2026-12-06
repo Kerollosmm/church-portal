@@ -119,10 +119,55 @@ void main() {
       expect(calls, 2);
     });
 
-    test('web auth_loader_web uses importModule so module rejections propagate', () {
+    test('late failure of timed-out attempt emits no uncaught zone errors and permits retry', () async {
+      final uncaught = <Object>[];
+      var calls = 0;
+
+      await runZonedGuarded(
+        () async {
+          final gate = Completer<void>();
+          await expectLater(
+            ensureFirebaseAuthLoaded(
+              loader: () {
+                calls++;
+                return calls == 1 ? gate.future : Future<void>.value();
+              },
+              timeout: const Duration(milliseconds: 15),
+            ),
+            throwsA(isA<TimeoutException>()),
+          );
+
+          gate.completeError(StateError('late network reset'));
+          await Future<void>.delayed(Duration.zero);
+
+          await ensureFirebaseAuthLoaded(
+            loader: () async {
+              calls++;
+            },
+          );
+        },
+        (error, _) => uncaught.add(error),
+      );
+
+      expect(uncaught, isEmpty);
+      expect(calls, 2);
+    });
+
+    test('authScriptUrlForAttempt uses canonical URL on 0 and retry query param thereafter', () {
+      const base = 'https://www.gstatic.com/firebasejs/13.1.0/firebase-auth.js';
+      expect(authScriptUrlForAttempt(base, -1), base);
+      expect(authScriptUrlForAttempt(base, 0), base);
+      expect(authScriptUrlForAttempt(base, 1), '$base?retry=1');
+      expect(authScriptUrlForAttempt(base, 2), '$base?retry=2');
+      expect(authScriptUrlForAttempt('$base?v=1', 1), '$base?v=1&retry=1');
+    });
+
+    test('web auth_loader_web uses importModule and cache-busting retry URLs', () {
       final webLoader = File('lib/data/auth_loader_web.dart').readAsStringSync();
       expect(webLoader, contains('importModule('));
       expect(webLoader, contains('firebaseSDKVersion'));
+      expect(webLoader, contains('urlForBase'));
+      expect(webLoader, contains("globalContext['firebase_auth'] ??= module"));
       expect(webLoader, isNot(contains('injectSrcScript')));
     });
   });

@@ -10,6 +10,7 @@ export 'auth_loader_stub.dart' if (dart.library.js_interop) 'auth_loader_web.dar
 const Duration kAuthScriptLoadTimeout = Duration(seconds: 10);
 
 Future<void>? _authLoadFuture;
+int _loadAttempt = 0;
 
 /// Optional test hook invoked whenever [ensureFirebaseAuthLoaded] is called.
 @visibleForTesting
@@ -19,10 +20,21 @@ void Function()? debugOnEnsureFirebaseAuthLoaded;
 @visibleForTesting
 Future<void> Function()? debugAuthScriptLoader;
 
+/// Returns [baseUrl] unchanged on initial attempt `0`, or appends a distinct
+/// `retry` query parameter on retries (`attempt >= 1`) so browsers bypass any
+/// cached failure or still-pending in-flight fetch in the ES module map.
+@visibleForTesting
+String authScriptUrlForAttempt(String baseUrl, int attempt) {
+  if (attempt <= 0) return baseUrl;
+  final separator = baseUrl.contains('?') ? '&' : '?';
+  return '$baseUrl${separator}retry=$attempt';
+}
+
 /// Ensures the Firebase Auth JS SDK is loaded on web (single-flight).
 ///
 /// Concurrent and repeated calls share the cached [Future]. If loading fails
-/// or exceeds [timeout], the cache clears so a subsequent retry can succeed.
+/// or exceeds [timeout], the cache clears so a subsequent retry can succeed
+/// via a distinct module URL (`?retry=N`).
 Future<void> ensureFirebaseAuthLoaded({
   Future<void> Function()? loader,
   Duration timeout = kAuthScriptLoadTimeout,
@@ -30,8 +42,15 @@ Future<void> ensureFirebaseAuthLoaded({
   debugOnEnsureFirebaseAuthLoaded?.call();
   final existing = _authLoadFuture;
   if (existing != null) return existing;
+  final customLoader = loader ?? debugAuthScriptLoader;
+  final attempt = customLoader == null ? _loadAttempt++ : 0;
   late final Future<void> pending;
-  pending = Future<void>.sync(loader ?? debugAuthScriptLoader ?? impl.ensureFirebaseAuthScript)
+  pending = Future<void>.sync(
+    customLoader ??
+        () => impl.ensureFirebaseAuthScript(
+              urlForBase: (baseUrl) => authScriptUrlForAttempt(baseUrl, attempt),
+            ),
+  )
       .timeout(timeout)
       .catchError((Object error, StackTrace stack) {
     if (identical(_authLoadFuture, pending)) {
@@ -47,6 +66,7 @@ Future<void> ensureFirebaseAuthLoaded({
 @visibleForTesting
 void resetAuthLoaderForTesting() {
   _authLoadFuture = null;
+  _loadAttempt = 0;
   debugOnEnsureFirebaseAuthLoaded = null;
   debugAuthScriptLoader = null;
 }

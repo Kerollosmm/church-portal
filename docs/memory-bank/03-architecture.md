@@ -78,7 +78,7 @@ lib/
     readings.dart           DayReadings, ReadingSection, ReadingPassage, parseKatamerosDay, formatCopticDay — ADR-058
   data/
     firebase_bootstrap.dart firestoreSettings(isWeb:) (40 MB cache on web with WebPersistentMultipleTabManager, ADR-078; 100 MB cache on native, PR 6F-1 / ADR-091), bootstrapFirebase() -> FirebaseStatus{available, appCheckActive (= configured)}; guards intentional web `firebase-auth.js` deferral via Auth-interop-specific `isDeferredAuthInitFailure` + `firebase_bootstrap_auth_*.dart` (ADR-125)
-    auth_loader*.dart       single-flight `ensureFirebaseAuthLoaded()` with 10 s timeout (`kAuthScriptLoadTimeout`) and failure cache reset (web `auth_loader_web.dart` imports `firebase-auth.js` via `dart:js_interop` `importModule` only when `/admin` mounts; `auth_loader_stub.dart` no-op off web — ADR-125)
+    auth_loader*.dart       single-flight `ensureFirebaseAuthLoaded()` with 10 s timeout (`kAuthScriptLoadTimeout`), failure cache reset, and `?retry=N` module cache-busting (web `auth_loader_web.dart` imports `firebase-auth.js` via `dart:js_interop` `importModule` only when `/admin` mounts; `auth_loader_stub.dart` no-op off web — ADR-125)
     app_check_providers.dart selectAppCheckPlan (reCAPTCHA Enterprise web / Play Integrity / App Attest / debug); ensureAppCheckActivated() (lazy, ADR-037, deferred with /ask)
     assistant_model.dart    FirebaseAssistantModel (AssistantModel on Firebase AI Logic, imported only by /ask) — PR #19
     content_repository.dart ContentRepository (interface), SeedRepository, FirestoreRepository,
