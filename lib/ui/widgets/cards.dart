@@ -722,7 +722,7 @@ class ActionChipButton extends StatelessWidget {
             ? context.pal.onPrimary
             : Colors.white, // palette-exempt: white on darkened brand / band fills (≥ 4.5:1 by construction)
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-        textStyle: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+        textStyle: const TextStyle(fontFamily: AppFonts.body, fontWeight: FontWeight.w700, fontSize: 13),
       ),
       onPressed: onTap,
       icon: Icon(icon, size: 18),

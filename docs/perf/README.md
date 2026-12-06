@@ -100,6 +100,13 @@ Measured before any optimization changes (commit `45ae476` deployed on Hosting; 
 > - `/about`: mobile `Content Ready` `16.16s` (`4.02 MB`), desktop `13.55s` (`4.03 MB`), `100/100/100`, `bfcache: pass`
 > - **Live `/` network check:** `0` requests to `firebase-auth.js`, `__/auth/iframe.js`, or `gapi_iframes` (saved `~173 KB` transfer / `556 KB` JS on public routes).
 
+## Post-P5 Leftover-Bytes Pass (`perf/leftover-bytes`, `ADR-126`)
+
+- **Eliminate `fonts.gstatic.com` fetches (`ActionChipButton` + `pubspec.yaml`):** Added `fontFamily: AppFonts.body` (`'Plex'`) to `ActionChipButton`'s `FilledButton.styleFrom(textStyle: ...)` (`lib/ui/widgets/cards.dart:725`) so Arabic chip labels never fall back to `NotoSansArabic`, and aliased `family: Roboto` in `pubspec.yaml` to the already-bundled `assets/fonts/IBMPlexSansArabic-Regular.ttf` and `assets/fonts/IBMPlexSansArabic-Bold.ttf` (`weight: 700`) so CanvasKit's `SkiaFontCollection.loadAssetFonts` skips fetching `Roboto` from `fonts.gstatic.com` with zero duplicate transfer. Kept all existing `.ttf` assets intact; verified `0` `fonts.gstatic.com` requests across `/`, `/mass-schedule`, `/about`, and `/contact` in AR & EN and intact RTL/LTR ligatures and diacritics across `320/400/1400 px`.
+- **Defer `daily_verses.json` behind `ContentReady.whenIdle` (`lib/state/providers.dart`, `lib/ui/pages/readings_page.dart`):** Gated `dailyVersesProvider` on `dailyVersesIdleGateProvider` (`ContentReady.whenIdle` on web `kIsWeb`, immediate off-web; bounded by `ContentReady.maxWait` = `12 s` which triggers `ContentReady.signal()` + `afterIdle` if `contentReadyProvider` has not fired), moving the `162.6 KB` (`162,610 B` raw) JSON load ~3 s after `app-content-ready` in normal flow while `HeroVerse` holds `HeroVerse._loadingSlot` (`Key('heroVerseLoading')`, height `88` while pending, matching ~2-line verses) and `ReadingsPage` preserves fixed-verse priority while showing a `CircularProgressIndicator` (`versesLoading`) when seasonal (`seasonsProvider`) or daily verse resolution is pending.
+- **`Icon-192.png` kept uncompressed (`web/icons/Icon-192.png`, `57,431 B`):** Loaded by `web/manifest.json` for PWA installability/Lighthouse checks. Pure lossless compression (`Pillow optimize=True, compress_level=9`) saves only `952 B` (below the `20 KB` threshold), and 256-palette quantization is lossy and was rejected.
+- **Note:** `Live post-deploy verification: Pending merge & deploy (will append before/after harness medians in docs/perf/README.md after Deploy completes).`
+
 ## Final KPI Summary (P0 Baseline -> Final P5)
 
 | KPI | P0 Baseline | Final (P5 `05c78d8`) | Target | Status |

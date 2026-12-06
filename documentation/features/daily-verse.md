@@ -35,8 +35,8 @@
   `HaloText` (حدّ رفيع بلون الخلفية) حتى يبقى النص مقروءًا بتباين 4.5:1 على كل الثيمات، بما فيها ثيم أسبوع الآلام الداكن.
 - البيانات: القسم `settings/features.sections.dailyVerse`، والإعداد `settings/features.dailyVerse`
   (`{mode, textAr, refAr}` ومنذ PR #40 `textEn` و `refEn` الاختياريان). القواعد: `validDailyVerse` في `firestore.rules`.
-- التكلفة: لا قراءات ولا مستمعين ولا كتابات إضافية؛ الملف المدمج أكبر بنحو 44 ك.ب.
-- تختفي الآية إذا كان القسم موقوفًا، أو قبل وصول أول قراءة لـ `settings/features`، أو أثناء تحميل الملف.
+- التكلفة: لا قراءات ولا مستمعين ولا كتابات إضافية؛ الملف المدمج حجمه `162.6 KB` (`162,610 B`). على الويب ينتظر `dailyVersesProvider` (`lib/state/providers.dart`) بوابة `dailyVersesIdleGateProvider` (`ContentReady.whenIdle` عند `kIsWeb`) فلا يُطلب الملف في الحالة المعتادة إلا بعد `app-content-ready` وخمول المتصفح، مع حد أقصى `ContentReady.maxWait` (12 ثانية من أول وصول للبوابة: إذا لم تصل إشارة الجاهزية قبلها يُطلِق المؤقت `ContentReady.signal()` ثم ينتظر `afterIdle` حتى لا يتعطّل التحميل) (`ADR-126`).
+- تختفي الآية إذا كان القسم موقوفًا أو قبل وصول أول قراءة لـ `settings/features` (`featuresReadyProvider`)؛ أما أثناء انتظار `dailyVersesProvider` أو `seasonsProvider` فيحتفظ `HeroVerse` بمساحة `HeroVerse._loadingSlot` (`Key('heroVerseLoading')` بارتفاع `88`) لمنع حركة الأزرار أثناء الانتظار ومقاربة الآيات المتوسطة (~سطرين)، دون ضمان ثبات موضع الأزرار بعد التحميل إذا فاقت الآية الطويلة `88` بكسل على الشاشات الضيقة أو اختفت عند خطأ/عدم توفر آية. وفي `ReadingsPage` تبقى للآية الثابتة الأولوية وتظهر فورًا، بينما تعرض تبويبة الآية مؤشر تحميل (`CircularProgressIndicator`) ما دامت قراءة المواسم (`seasonsProvider` عند وجود آيات مواسم) أو `dailyVersesProvider` قيد الانتظار لحين حسم الآية الصحيحة.
 - حقلا `settings/church.verseAr/En` القديمان لم يعودا يظهران للزوار.
 
 ## الحدود والمشاكل المعروفة

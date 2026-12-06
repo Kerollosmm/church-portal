@@ -3,7 +3,7 @@
 This folder is the long-term memory of the project for coding agents (Claude Code, Codex, Cursor, Copilot…) and
 for humans joining later. Code is the source of truth; these files explain **what exists, why, and how to change it
 safely**. Every statement here was checked against the code on `main` at commit `6a30772` (PR #7, "PR 1" of the
-review plan, 1 Nov 2026) plus the changes of PR 2 of the plan (`fix/phase2-ux-a11y-admin`: WCAG 2.2 AA contrast and
+review plan, 1 Nov 2026) and updated continuously through `perf/leftover-bytes` (**ADR-126**: eliminate `fonts.gstatic.com` `Roboto`/`NotoSansArabic` fetches via `ActionChipButton` `AppFonts.body` and `pubspec.yaml` `Roboto -> Plex` alias, and defer `daily_verses.json` behind `ContentReady.whenIdle` via `dailyVersesIdleGateProvider`), plus the earlier changes of PR 2 of the plan (`fix/phase2-ux-a11y-admin`: WCAG 2.2 AA contrast and
 theme presets, 320 px / 200 % text layouts, two-way `?lang=` sync, screen-reader semantics, admin fixes; merged as
 `bc934d3`, PR #8) plus PR 3 of the plan (`feat/phase3-compliance-seo-perf`: PDPL privacy notice + consent on the
 contact form, static canonical + `Church` JSON-LD in `web/index.html`, deferred `/admin` and `/ask` chunks, language
