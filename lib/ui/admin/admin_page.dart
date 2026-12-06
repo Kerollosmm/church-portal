@@ -10,8 +10,11 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../core/l10n.dart';
 import '../../core/theme.dart';
 import '../../data/admin_repository.dart';
+import '../../data/auth_loader.dart';
+import '../../data/error_reporting.dart';
 import '../../domain/cairo_time.dart';
 import '../../state/providers.dart';
+import '../widgets/common.dart' show ErrorState;
 import '../widgets/coptic_cross.dart';
 import '../widgets/offline_banner.dart';
 import 'admin_access.dart';
@@ -32,13 +35,34 @@ import 'unsaved_guard.dart';
 
 const _rememberMePrefKey = 'admin_remember_me';
 
+/// Declared in the deferred `/admin` chunk so `firebase_auth`, [auth_loader],
+/// and [AdminRepository] stay out of `main.dart.js`. On web, `firebase-auth.js`
+/// is skipped at initial boot via `window.flutterfire_ignore_scripts` and
+/// loaded lazily here before constructing [FirebaseAuth.instance].
+///
+/// Uses `autoDispose` so leaving `/admin` clears a transient failure, and sets
+/// `retry: (_, _) => null` so failures surface an immediate [ErrorState] with
+/// manual retry rather than Riverpod's multi-second background retry loop.
+final adminAuthLoadedProvider = FutureProvider.autoDispose<bool>(
+  (ref) async {
+    if (!ref.watch(firebaseStatusProvider).available) return false;
+    try {
+      await ensureFirebaseAuthLoaded();
+      return true;
+    } catch (e, st) {
+      ErrorReporting.capture(e, st, section: 'deferred_chunk', source: 'firebase_auth');
+      Error.throwWithStackTrace(e, st);
+    }
+  },
+  retry: (_, _) => null,
+);
+
 /// Declared in the deferred `/admin` chunk so `firebase_auth` and
 /// [AdminRepository] stay out of `main.dart.js`.
-final adminRepositoryProvider = Provider<AdminRepository?>(
-  (ref) => ref.watch(firebaseStatusProvider).available
-      ? AdminRepository(FirebaseFirestore.instance, FirebaseAuth.instance)
-      : null,
-);
+final adminRepositoryProvider = Provider.autoDispose<AdminRepository?>((ref) {
+  final ready = ref.watch(adminAuthLoadedProvider).value ?? false;
+  return ready ? AdminRepository(FirebaseFirestore.instance, FirebaseAuth.instance) : null;
+});
 
 /// Hidden /admin area: email/password sign-in, role check (admins/{uid}),
 /// then the dashboard.
@@ -113,9 +137,22 @@ class _AdminPageState extends ConsumerState<AdminPage> {
   @override
   Widget build(BuildContext context) {
     registerAdminStrings();
+    final authLoaded = ref.watch(adminAuthLoadedProvider);
     final repo = ref.watch(adminRepositoryProvider);
     _syncRepo(repo);
-    if (repo == null) return _AdminFrame(child: Center(child: Text(context.tr('adminUnavailable'))));
+    if (repo == null) {
+      if (authLoaded.isLoading) {
+        return const _AdminFrame(child: Center(child: CircularProgressIndicator()));
+      }
+      if (authLoaded.hasError) {
+        return _AdminFrame(
+          child: Center(
+            child: ErrorState(onRetry: () => ref.invalidate(adminAuthLoadedProvider)),
+          ),
+        );
+      }
+      return _AdminFrame(child: Center(child: Text(context.tr('adminUnavailable'))));
+    }
     return StreamBuilder<User?>(
       stream: _authStream,
       initialData: repo.auth.currentUser,

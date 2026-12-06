@@ -77,7 +77,8 @@ lib/
     app_update.dart         ApkManifest, UpdateDecision, checkForUpdate, shouldForceUpdate — ADR-058
     readings.dart           DayReadings, ReadingSection, ReadingPassage, parseKatamerosDay, formatCopticDay — ADR-058
   data/
-    firebase_bootstrap.dart firestoreSettings(isWeb:) (40 MB cache on web with WebPersistentMultipleTabManager, ADR-078; 100 MB cache on native, PR 6F-1 / ADR-091), bootstrapFirebase() -> FirebaseStatus{available, appCheckActive (= configured)}
+    firebase_bootstrap.dart firestoreSettings(isWeb:) (40 MB cache on web with WebPersistentMultipleTabManager, ADR-078; 100 MB cache on native, PR 6F-1 / ADR-091), bootstrapFirebase() -> FirebaseStatus{available, appCheckActive (= configured)}; guards intentional web `firebase-auth.js` deferral via Auth-interop-specific `isDeferredAuthInitFailure` + `firebase_bootstrap_auth_*.dart` (ADR-125)
+    auth_loader*.dart       single-flight `ensureFirebaseAuthLoaded()` with 10 s timeout (`kAuthScriptLoadTimeout`), failure cache reset, and `?retry=N` module cache-busting (web `auth_loader_web.dart` imports `firebase-auth.js` via `dart:js_interop` `importModule` only when `/admin` mounts; `auth_loader_stub.dart` no-op off web — ADR-125)
     app_check_providers.dart selectAppCheckPlan (reCAPTCHA Enterprise web / Play Integrity / App Attest / debug); ensureAppCheckActivated() (lazy, ADR-037, deferred with /ask)
     assistant_model.dart    FirebaseAssistantModel (AssistantModel on Firebase AI Logic, imported only by /ask) — PR #19
     content_repository.dart ContentRepository (interface), SeedRepository, FirestoreRepository,
@@ -156,15 +157,14 @@ flowchart TD
    because of Sentry.
 1. `WidgetsFlutterBinding.ensureInitialized()`, `ensureWebSemantics()` (calls `SemanticsBinding.instance.ensureSemantics()` when `kIsWeb` and retains `_webSemanticsHandle` — ADR-084), `usePathUrlStrategy()`, `CairoTime.ensureInitialized()`.
 2. `Future.wait([SeedData.load(), bootstrapFirebase(), initLanguageStore(), initInstallStore(), initPushStore()])` — never throw;
-   `bootstrapFirebase()` configures Firestore offline persistence via `firestoreSettings(isWeb: kIsWeb)` (40 MB cache + `WebPersistentMultipleTabManager` on web so concurrent tabs share the IndexedDB lease without `failed-precondition`/`b815` assertions — ADR-078; 100 MB cache on native platforms — ADR-091);
+   `bootstrapFirebase()` configures Firestore offline persistence via `firestoreSettings(isWeb: kIsWeb)` (40 MB cache + `WebPersistentMultipleTabManager` on web so concurrent tabs share the IndexedDB lease without `failed-precondition`/`b815` assertions — ADR-078; 100 MB cache on native platforms — ADR-091). On web, `web/index.html` sets `window.flutterfire_ignore_scripts = ['messaging', 'auth']` so `Firebase.initializeApp()` skips `firebase-auth.js` during public boot; `isDeferredAuthInitFailure(...)` (`firebase_bootstrap.dart` + `firebase_bootstrap_auth_web.dart`) keeps `FirebaseStatus.available = true` when `[DEFAULT]` exists and only deferred `FirebaseAuthWeb` initialization fails (ADR-125);
    on native IO platforms `initPushStore()` preloads `SharedPreferences` and queries the OS notification permission state.
 3. On native non-web platforms (`Android`, `iOS`, `macOS`, `Linux`), `LocalNotifier().initialize()` runs before
    `runApp`, checks `getLaunchPayload()` to queue cold-start notification routes via `navigateToNotification`, and
    refreshes permission (`Android`, `iOS`, and `macOS` support scheduled notifications, while `Linux` skips `zonedSchedule` due to plugin limitations); on `Android`/`iOS` `PushMessaging.initialize(...)` registers foreground/background FCM handlers with foreground APNS alert banners disabled on iOS so `fln.show` never duplicates them;
    `Workmanager` initializes on Android only, keeping `church_portal_replenish_task` on `NetworkType.notRequired` and adding `church_portal_readings_prefetch` (`NetworkType.unmetered`, `ExistingPeriodicWorkPolicy.keep`) for 7-day readings prefetch (iOS replenishes its 64-entry pending cap on app resume).
-4. Repository choice: `status.available ? FirestoreRepository(db, seed) : SeedRepository(seed)`; `AdminRepository`
-   only when Firebase is available (otherwise `/admin` shows `adminUnavailable`).
-5. `ProviderScope(overrides: [firebaseStatusProvider, repositoryProvider, adminRepositoryProvider])`.
+4. Repository choice: `status.available ? FirestoreRepository(db, seed) : SeedRepository(seed)`; `adminAuthLoadedProvider` (`autoDispose`, `retry: null`, `ErrorState` retry in `AdminPage`) and `adminRepositoryProvider` (`autoDispose`) live in deferred `lib/ui/admin/admin_page.dart` (`AdminRepository` initializes only after `ensureFirebaseAuthLoaded()` when Firebase is available; otherwise `/admin` shows `adminUnavailable`).
+5. `ProviderScope(overrides: [firebaseStatusProvider, repositoryProvider, mediaRepositoryProvider])`.
 6. `ChurchPortalApp` watches `contentReadyProvider` (`firstContentArrived`: `settings/church` and `featuresReadyProvider` —
    ungated on `dailyVersesProvider` since PR 6G / ADR-088) and, two frames after it turns true, calls
    `ContentReady.signal()` → `app-content-ready` on `window`, which hides the `web/index.html` loading screen (ADR-038;
@@ -269,7 +269,8 @@ flowchart LR
 |---|---|---|
 | `firebaseStatusProvider` | `Provider<FirebaseStatus>` | overridden in `main` |
 | `repositoryProvider` | `Provider<ContentRepository>` | overridden in `main` (throws if not) |
-| `adminRepositoryProvider` | `Provider<AdminRepository?>` | null when Firebase unavailable |
+| `adminAuthLoadedProvider` | `FutureProvider<bool>` (in deferred `admin_page.dart`) | awaits `ensureFirebaseAuthLoaded()` when `firebaseStatusProvider.available` is true (`false` otherwise) — ADR-125 |
+| `adminRepositoryProvider` | `Provider<AdminRepository?>` (in deferred `admin_page.dart`) | constructs `AdminRepository` once `adminAuthLoadedProvider` resolves `true`; null when loading or Firebase unavailable |
 | `mediaRepositoryProvider` | `Provider<MediaRepository?>` | overridden in `main` with `admin.media`; null → inline images show placeholders |
 | `settingsProvider` | `StreamProvider<ChurchSettings>` | `settings/church` |
 | `featuresStreamProvider` | `StreamProvider<FeatureSettings>` | `settings/features` |
@@ -380,7 +381,7 @@ the URL `#fragment`.
 
 **Deferred modules & isolation** (PR 3, ADR-058, ADR-060, ADR-061, ADR-077, ADR-092, ADR-123):
 To protect the web initial load budget (`main.dart.js` gzip -9 ceiling `<= 1,162,000 B`), secondary routes and modules are deferred (`deferred as`) via conditional import in `lib/router.dart` (`router_pages_stub.dart` on native/tests using `DeferredLoader(..., immediate: true)` vs `router_pages_web.dart` on web via `dart.library.js_interop`), keeping `main.dart.js` focused on `HomePage`. Non-public dependencies are excluded from the main entrypoint. Note: `category_page.dart` is imported deferred in `router_pages_web.dart` but stays untracked in `DEFAULT_DEFERRED_MODULES` because `home_page.dart`, `app_shell.dart`, and `common.dart` synchronously use its shared helpers (`CustomPageCard`, `categoryIcon`, `BuiltInSectionPages`). The CI sourcemap guard (`tool/check_web_bundle.mjs`) tracks **20** deferred modules plus **13** forbidden main-bundle sources:
-1. `ui/admin/admin_page.dart` (`admin_page`): full admin dashboard (declares `adminRepositoryProvider` inside `/admin`, keeping `firebase_auth` out of `main.dart.js`).
+1. `ui/admin/admin_page.dart` (`admin_page`): full admin dashboard (declares `adminAuthLoadedProvider` and `adminRepositoryProvider` inside `/admin`, awaiting `ensureFirebaseAuthLoaded()` before `FirebaseAuth.instance` and keeping both the Dart `firebase_auth` chunk and web `firebase-auth.js` out of initial public boot, ADR-125).
 2. `data/admin_repository.dart`: authenticated Firestore admin repository & `firebase_auth` wrapper (chunk `/admin`).
 3. `ui/admin/admin_strings.dart`: admin-only UI string table (`registerAdminStrings()`, chunk `/admin`).
 4. `ui/pages/about_page.dart` (`about_page`): parish history, altars, priests, milestones, and patron saints (`/about`).
