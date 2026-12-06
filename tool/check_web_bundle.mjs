@@ -80,6 +80,8 @@ export const DEFAULT_REQUIRED_FONTS = [
   'ArefRuqaa-Bold.ttf',
 ];
 
+export const DEFAULT_REQUIRED_FONT_FAMILIES = ['Roboto'];
+
 function formatBytes(bytes) {
   if (bytes >= 1024 * 1024) {
     return `${bytes.toLocaleString()} B (${(bytes / 1024 / 1024).toFixed(2)} MB)`;
@@ -95,6 +97,323 @@ function findFontDir(buildDir) {
   return candidate1;
 }
 
+function fontManifestFailure(manifestPath, requiredFamilies, reason, errorMessage) {
+  return {
+    result: { manifestPath, passed: false, families: [] },
+    errors: [errorMessage],
+    lines: [
+      `FontManifest Families (${requiredFamilies.length} required): [FAIL]`,
+      `  Manifest Path: ${manifestPath} (${reason})`,
+      '',
+    ],
+  };
+}
+
+function isValidManifestFamily(entry) {
+  return Boolean(
+    entry && typeof entry.family === 'string' && Array.isArray(entry.fonts) && entry.fonts.length > 0
+  );
+}
+
+function verifyFontManifest(buildDir, requiredFamilies) {
+  const manifestPath = path.join(buildDir, 'assets', 'FontManifest.json');
+  if (!fs.existsSync(manifestPath)) {
+    return fontManifestFailure(
+      manifestPath,
+      requiredFamilies,
+      'missing',
+      `FontManifest.json not found: ${manifestPath}`
+    );
+  }
+
+  let parsed;
+  try {
+    parsed = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+  } catch (e) {
+    return fontManifestFailure(
+      manifestPath,
+      requiredFamilies,
+      'invalid JSON',
+      `Failed to parse FontManifest.json: ${e.message}`
+    );
+  }
+
+  if (!Array.isArray(parsed)) {
+    return fontManifestFailure(
+      manifestPath,
+      requiredFamilies,
+      'not an array',
+      'FontManifest.json must be a JSON array'
+    );
+  }
+
+  const validFamilies = new Set(parsed.filter(isValidManifestFamily).map((e) => e.family));
+  const result = { manifestPath, passed: true, families: [] };
+  const errors = [];
+
+  for (const family of requiredFamilies) {
+    const present = validFamilies.has(family);
+    if (!present) {
+      errors.push(
+        `FontManifest.json is missing required "${family}" family alias (ADR-126: prevents fonts.gstatic.com ${family} fallback fetch)`
+      );
+      result.passed = false;
+    }
+    result.families.push({ family, passed: present });
+  }
+
+  const lines = [
+    `FontManifest Families (${requiredFamilies.length} required): [${result.passed ? 'PASS' : 'FAIL'}]`,
+    `  Manifest Path: ${manifestPath}`,
+    ...result.families.map((f) => `  - ${f.family.padEnd(32)} [${f.passed ? 'PASS' : 'FAIL'}]`),
+    '',
+  ];
+  return { result, errors, lines };
+}
+
+function verifyOpenTypeFonts(buildDir, requiredFonts, minFontBytes) {
+  const fontDir = findFontDir(buildDir);
+  const fontIntegrity = { fontDir, passed: true, fonts: [] };
+  const errors = [];
+
+  if (!fs.existsSync(fontDir)) {
+    errors.push(`Font directory not found: ${fontDir}`);
+    fontIntegrity.passed = false;
+  } else {
+    for (const fontName of requiredFonts) {
+      const fontPath = path.join(fontDir, fontName);
+      if (!fs.existsSync(fontPath)) {
+        errors.push(`Required font missing: ${fontName} (searched at ${fontPath})`);
+        fontIntegrity.fonts.push({ name: fontName, path: fontPath, size: 0, passed: false, error: 'missing' });
+        fontIntegrity.passed = false;
+        continue;
+      }
+      const { size } = fs.statSync(fontPath);
+      const passed = size >= minFontBytes;
+      if (!passed) {
+        errors.push(`Font file truncated: ${fontName} has size ${size} B (< ${minFontBytes} B min)`);
+        fontIntegrity.passed = false;
+      }
+      fontIntegrity.fonts.push({ name: fontName, path: fontPath, size, passed });
+    }
+  }
+
+  const lines = [
+    `OpenType Font Integrity (${requiredFonts.length} fonts checked, minimum ${formatBytes(minFontBytes)}): [${fontIntegrity.passed ? 'PASS' : 'FAIL'}]`,
+    `  Font Directory: ${fontDir}`,
+    ...fontIntegrity.fonts.map(
+      (f) => `  - ${f.name.padEnd(32)} ${formatBytes(f.size).padEnd(20)} [${f.passed ? 'PASS' : 'FAIL'}]`
+    ),
+    '',
+  ];
+  return { fontIntegrity, errors, lines };
+}
+
+function readJsonSafely(filePath) {
+  try {
+    return { data: JSON.parse(fs.readFileSync(filePath, 'utf8')), error: null };
+  } catch (e) {
+    return { data: null, error: e };
+  }
+}
+
+function verifyMainBundle(buildDir, entries, maxGzipBytes) {
+  const mainFiles = entries.filter((f) => /^main(?:\.[0-9a-f]{12})?\.dart\.js$/.test(f)).sort();
+  const mainFileName = mainFiles.length === 1 ? mainFiles[0] : 'main.dart.js';
+  if (mainFiles.length === 0) {
+    return {
+      mainFileName,
+      mainBundle: null,
+      errors: [`main.dart.js (or main.<hash>.dart.js) not found in ${buildDir}`],
+      lines: [],
+    };
+  }
+  if (mainFiles.length > 1) {
+    return {
+      mainFileName,
+      mainBundle: null,
+      errors: [`Multiple main bundle files found in ${buildDir}: ${mainFiles.join(', ')}`],
+      lines: [],
+    };
+  }
+
+  const mainJsPath = path.join(buildDir, mainFileName);
+  const mainBuf = fs.readFileSync(mainJsPath);
+  const rawBytes = mainBuf.length;
+  const gzipBytes = zlib.gzipSync(mainBuf, { level: 9 }).length;
+  const headroomBytes = maxGzipBytes - gzipBytes;
+  const passed = gzipBytes <= maxGzipBytes;
+  const errors = passed
+    ? []
+    : [`${mainFileName} gzip -9 size ${gzipBytes.toLocaleString()} B exceeds ceiling of ${maxGzipBytes.toLocaleString()} B by ${(gzipBytes - maxGzipBytes).toLocaleString()} B`];
+
+  const mainBundle = { name: mainFileName, path: mainJsPath, rawBytes, gzipBytes, maxGzipBytes, headroomBytes, passed };
+  const lines = [
+    'Main Bundle:',
+    `  Path:           ${mainJsPath}`,
+    `  Raw Size:       ${formatBytes(rawBytes)}`,
+    `  Gzip (-9) Size: ${formatBytes(gzipBytes)}`,
+    `  Ceiling Budget: ${formatBytes(maxGzipBytes)}`,
+    `  Headroom:       ${headroomBytes >= 0 ? '+' : ''}${formatBytes(headroomBytes)} [${passed ? 'PASS' : 'FAIL'}]`,
+    '',
+  ];
+  return { mainFileName, mainBundle, errors, lines };
+}
+
+function partNumber(name) {
+  return parseInt(name.match(/main\.dart\.js_(\d+)\.part\.js/)?.[1] || '0', 10);
+}
+
+function verifyPartFiles(buildDir, entries, minPartCount) {
+  const partFileNames = entries
+    .filter((f) => /^main\.dart\.js_\d+\.part\.js$/.test(f))
+    .sort((a, b) => partNumber(a) - partNumber(b));
+
+  const partFiles = partFileNames.map((pf) => {
+    const pBuf = fs.readFileSync(path.join(buildDir, pf));
+    return {
+      name: pf,
+      rawBytes: pBuf.length,
+      gzipBytes: zlib.gzipSync(pBuf, { level: 9 }).length,
+      hasMap: fs.existsSync(path.join(buildDir, `${pf}.map`)),
+    };
+  });
+
+  const partCountPassed = partFiles.length >= minPartCount;
+  const errors = partCountPassed ? [] : [`Found ${partFiles.length} deferred part chunks, expected at least ${minPartCount}`];
+  const lines = [
+    `Deferred Part Chunks (${partFiles.length} found, minimum ${minPartCount} required): [${partCountPassed ? 'PASS' : 'FAIL'}]`,
+    ...partFiles.map(
+      (pf) => `  - ${pf.name.padEnd(24)} raw: ${formatBytes(pf.rawBytes).padEnd(20)} gzip: ${formatBytes(pf.gzipBytes).padEnd(20)} map: ${pf.hasMap ? 'YES' : 'NO'}`
+    ),
+    '',
+  ];
+  return { partFiles, partCountPassed, errors, lines };
+}
+
+function readPartMaps(buildDir, partFiles) {
+  const partMaps = {};
+  for (const pf of partFiles) {
+    const pMapPath = path.join(buildDir, `${pf.name}.map`);
+    if (!fs.existsSync(pMapPath)) continue;
+    const { data } = readJsonSafely(pMapPath);
+    partMaps[`${pf.name}.map`] = Array.isArray(data?.sources) ? data.sources : [];
+  }
+  return partMaps;
+}
+
+function normalizeSources(sources) {
+  return sources.filter((s) => typeof s === 'string').map((s) => s.replace(/\\/g, '/'));
+}
+
+function formatModuleReport(deferredIsolation, mainMapName) {
+  const lines = [];
+  for (const m of deferredIsolation.modules) {
+    if (m.passed) {
+      lines.push(`  [OK]   ${m.module.padEnd(38)} -> chunk(s): [${m.partChunks.join(', ')}]`);
+      continue;
+    }
+    if (m.leakedInMain) lines.push(`  [LEAK] ${m.module.padEnd(38)} -> FOUND IN ${mainMapName}: ${m.matchesInMain.join(', ')}`);
+    if (m.partChunks.length === 0) lines.push(`  [MISS] ${m.module.padEnd(38)} -> NOT FOUND IN ANY PART MAP`);
+  }
+  return lines;
+}
+
+function checkDeferredModules(mainSources, partMaps, deferredModules, mainMapName) {
+  const modules = [];
+  const leaks = [];
+  const missingInParts = [];
+  const errors = [];
+
+  for (const mod of deferredModules) {
+    const normMod = mod.replace(/\\/g, '/');
+    const matchesInMain = mainSources.filter((s) => s.includes(normMod));
+    const partChunks = Object.entries(partMaps)
+      .filter(([, sources]) => normalizeSources(sources).some((s) => s.includes(normMod)))
+      .map(([pMapFile]) => pMapFile);
+
+    if (matchesInMain.length > 0) {
+      leaks.push({ module: mod, matches: matchesInMain });
+      errors.push(`Deferred module LEAKED into ${mainMapName}: ${mod} (${matchesInMain.join(', ')})`);
+    }
+    if (partChunks.length === 0) {
+      missingInParts.push(mod);
+      errors.push(`Deferred module NOT FOUND in any part chunk sourcemap: ${mod}`);
+    }
+    modules.push({
+      module: mod,
+      leakedInMain: matchesInMain.length > 0,
+      matchesInMain,
+      partChunks,
+      passed: matchesInMain.length === 0 && partChunks.length > 0,
+    });
+  }
+
+  return { modules, leaks, missingInParts, errors };
+}
+
+function checkForbiddenSources(mainSources, forbiddenMainSources, mainMapName) {
+  const forbiddenLeaks = [];
+  const errors = [];
+
+  for (const forbidden of forbiddenMainSources) {
+    const normForbidden = forbidden.replace(/\\/g, '/');
+    const matches = mainSources.filter(
+      (s) => s.includes(normForbidden) && !isAllowedWebPluginRegistrant(s, normForbidden)
+    );
+    if (matches.length > 0) {
+      forbiddenLeaks.push({ source: forbidden, matches });
+      errors.push(`Forbidden source LEAKED into ${mainMapName}: ${forbidden} (${matches.join(', ')})`);
+    }
+  }
+
+  return { forbiddenLeaks, errors };
+}
+
+function readMainMapSources(mainMapPath, mainMapName, buildDir) {
+  if (!fs.existsSync(mainMapPath)) {
+    return { mainSources: null, error: `${mainMapName} not found in ${buildDir}` };
+  }
+  const { data: mainMap, error } = readJsonSafely(mainMapPath);
+  if (error) {
+    return { mainSources: null, error: `Failed to parse ${mainMapName}: ${error.message}` };
+  }
+  const mainSources = Array.isArray(mainMap?.sources) ? normalizeSources(mainMap.sources) : [];
+  return { mainSources, error: null };
+}
+
+function verifyDeferredIsolation({ buildDir, mainFileName, partFiles, deferredModules, forbiddenMainSources }) {
+  const mainMapName = `${mainFileName}.map`;
+  const mainMapPath = path.join(buildDir, mainMapName);
+  const { mainSources, error } = readMainMapSources(mainMapPath, mainMapName, buildDir);
+
+  let deferredIsolation = { passed: false, modules: [], leaks: [], missingInParts: [], forbiddenLeaks: [] };
+  const errors = error ? [error] : [];
+
+  if (mainSources) {
+    const partMaps = readPartMaps(buildDir, partFiles);
+    const modRes = checkDeferredModules(mainSources, partMaps, deferredModules, mainMapName);
+    const forbidRes = checkForbiddenSources(mainSources, forbiddenMainSources, mainMapName);
+    errors.push(...modRes.errors, ...forbidRes.errors);
+    deferredIsolation = {
+      passed: modRes.leaks.length === 0 && modRes.missingInParts.length === 0 && forbidRes.forbiddenLeaks.length === 0,
+      modules: modRes.modules,
+      leaks: modRes.leaks,
+      missingInParts: modRes.missingInParts,
+      forbiddenLeaks: forbidRes.forbiddenLeaks,
+    };
+  }
+
+  const lines = [
+    `Deferred Module Isolation (${deferredModules.length} modules tracked): [${deferredIsolation.passed ? 'PASS' : 'FAIL'}]`,
+    ...formatModuleReport(deferredIsolation, mainMapName),
+    `Forbidden Main-Bundle Sources (${forbiddenMainSources.length} guarded): [${deferredIsolation.forbiddenLeaks.length === 0 ? 'PASS' : 'FAIL'}]`,
+    ...deferredIsolation.forbiddenLeaks.map((f) => `  [LEAK] ${f.source.padEnd(38)} -> FOUND IN ${mainMapName}: ${f.matches.join(', ')}`),
+    '',
+  ];
+  return { deferredIsolation, errors, lines };
+}
+
 /**
  * Pure verification function.
  * @param {string} buildDir Path to web build directory (e.g. 'build/web')
@@ -108,292 +427,58 @@ export function checkWebBundle(buildDir, options = {}) {
   const deferredModules = options.deferredModules ?? DEFAULT_DEFERRED_MODULES;
   const forbiddenMainSources = options.forbiddenMainSources ?? DEFAULT_FORBIDDEN_MAIN_SOURCES;
   const requiredFonts = options.requiredFonts ?? DEFAULT_REQUIRED_FONTS;
-
-  const errors = [];
-  const lines = [];
-
-  lines.push('================================================================================');
-  lines.push('                    WEB BUNDLE & DEFERRED ISOLATION REPORT');
-  lines.push('================================================================================');
+  const requiredFontFamilies = options.requiredFontFamilies ?? DEFAULT_REQUIRED_FONT_FAMILIES;
 
   if (!fs.existsSync(buildDir)) {
     const msg = `Build directory does not exist: ${buildDir}`;
-    errors.push(msg);
-    return {
-      success: false,
-      errors,
-      report: `${msg}\n`,
-    };
+    return { success: false, errors: [msg], report: `${msg}\n` };
   }
 
-  // 1. Verify main.dart.js (or main.<12-hex>.dart.js) exists & inspect size
   const entries = fs.readdirSync(buildDir);
-  const mainFiles = entries
-    .filter((f) => /^main(?:\.[0-9a-f]{12})?\.dart\.js$/.test(f))
-    .sort();
-  const mainFileName = mainFiles.length === 1 ? mainFiles[0] : 'main.dart.js';
-  const mainJsPath = path.join(buildDir, mainFileName);
-  let mainBundle = null;
-  if (mainFiles.length === 0) {
-    errors.push(`main.dart.js (or main.<hash>.dart.js) not found in ${buildDir}`);
-  } else if (mainFiles.length > 1) {
-    errors.push(`Multiple main bundle files found in ${buildDir}: ${mainFiles.join(', ')}`);
-  } else {
-    const mainBuf = fs.readFileSync(mainJsPath);
-    const rawBytes = mainBuf.length;
-    const gzipBytes = zlib.gzipSync(mainBuf, { level: 9 }).length;
-    const headroomBytes = maxGzipBytes - gzipBytes;
-    const passed = gzipBytes <= maxGzipBytes;
+  const mainCheck = verifyMainBundle(buildDir, entries, maxGzipBytes);
+  const partCheck = verifyPartFiles(buildDir, entries, minPartCount);
+  const isolationCheck = verifyDeferredIsolation({
+    buildDir,
+    mainFileName: mainCheck.mainFileName,
+    partFiles: partCheck.partFiles,
+    deferredModules,
+    forbiddenMainSources,
+  });
+  const fontCheck = verifyOpenTypeFonts(buildDir, requiredFonts, minFontBytes);
+  const manifestCheck = verifyFontManifest(buildDir, requiredFontFamilies);
 
-    if (!passed) {
-      errors.push(
-        `${mainFileName} gzip -9 size ${gzipBytes.toLocaleString()} B exceeds ceiling of ${maxGzipBytes.toLocaleString()} B by ${(gzipBytes - maxGzipBytes).toLocaleString()} B`
-      );
-    }
-
-    mainBundle = {
-      name: mainFileName,
-      path: mainJsPath,
-      rawBytes,
-      gzipBytes,
-      maxGzipBytes,
-      headroomBytes,
-      passed,
-    };
-
-    lines.push('Main Bundle:');
-    lines.push(`  Path:           ${mainJsPath}`);
-    lines.push(`  Raw Size:       ${formatBytes(rawBytes)}`);
-    lines.push(`  Gzip (-9) Size: ${formatBytes(gzipBytes)}`);
-    lines.push(`  Ceiling Budget: ${formatBytes(maxGzipBytes)}`);
-    lines.push(
-      `  Headroom:       ${headroomBytes >= 0 ? '+' : ''}${formatBytes(headroomBytes)} [${passed ? 'PASS' : 'FAIL'}]`
-    );
-    lines.push('');
-  }
-
-  // 2. Verify deferred part chunks
-  const partFileNames = entries
-    .filter((f) => /^main\.dart\.js_\d+\.part\.js$/.test(f))
-    .sort((a, b) => {
-      const na = parseInt(a.match(/main\.dart\.js_(\d+)\.part\.js/)?.[1] || '0', 10);
-      const nb = parseInt(b.match(/main\.dart\.js_(\d+)\.part\.js/)?.[1] || '0', 10);
-      return na - nb;
-    });
-
-  const partFiles = [];
-  for (const pf of partFileNames) {
-    const pBuf = fs.readFileSync(path.join(buildDir, pf));
-    const pGz = zlib.gzipSync(pBuf, { level: 9 });
-    const hasMap = fs.existsSync(path.join(buildDir, `${pf}.map`));
-    partFiles.push({
-      name: pf,
-      rawBytes: pBuf.length,
-      gzipBytes: pGz.length,
-      hasMap,
-    });
-  }
-
-  const partCountPassed = partFiles.length >= minPartCount;
-  if (!partCountPassed) {
-    errors.push(`Found ${partFiles.length} deferred part chunks, expected at least ${minPartCount}`);
-  }
-
-  lines.push(`Deferred Part Chunks (${partFiles.length} found, minimum ${minPartCount} required): [${partCountPassed ? 'PASS' : 'FAIL'}]`);
-  for (const pf of partFiles) {
-    lines.push(
-      `  - ${pf.name.padEnd(24)} raw: ${formatBytes(pf.rawBytes).padEnd(20)} gzip: ${formatBytes(pf.gzipBytes).padEnd(20)} map: ${pf.hasMap ? 'YES' : 'NO'}`
-    );
-  }
-  lines.push('');
-
-  // 3. Verify sourcemap deferred isolation
-  const mainMapName = `${mainFileName}.map`;
-  const mainMapPath = path.join(buildDir, mainMapName);
-  const deferredIsolation = {
-    passed: true,
-    modules: [],
-    leaks: [],
-    missingInParts: [],
-    forbiddenLeaks: [],
-  };
-
-  if (!fs.existsSync(mainMapPath)) {
-    const msg = `${mainMapName} not found in ${buildDir}`;
-    errors.push(msg);
-    deferredIsolation.passed = false;
-  } else {
-    let mainMap;
-    try {
-      mainMap = JSON.parse(fs.readFileSync(mainMapPath, 'utf8'));
-    } catch (e) {
-      const msg = `Failed to parse ${mainMapName}: ${e.message}`;
-      errors.push(msg);
-      deferredIsolation.passed = false;
-    }
-
-    if (mainMap) {
-      const mainSources = Array.isArray(mainMap.sources) ? mainMap.sources : [];
-
-      // Read all part map sources
-      const partMaps = {};
-      for (const pf of partFiles) {
-        const pMapPath = path.join(buildDir, `${pf.name}.map`);
-        if (fs.existsSync(pMapPath)) {
-          try {
-            const pMap = JSON.parse(fs.readFileSync(pMapPath, 'utf8'));
-            partMaps[`${pf.name}.map`] = Array.isArray(pMap.sources) ? pMap.sources : [];
-          } catch {
-            partMaps[`${pf.name}.map`] = [];
-          }
-        }
-      }
-
-      for (const mod of deferredModules) {
-        const normMod = mod.replace(/\\/g, '/');
-        const matchesInMain = mainSources.filter((s) => typeof s === 'string' && s.replace(/\\/g, '/').includes(normMod));
-        const leakedInMain = matchesInMain.length > 0;
-
-        const partChunks = [];
-        for (const [pMapFile, sources] of Object.entries(partMaps)) {
-          if (sources.some((s) => typeof s === 'string' && s.replace(/\\/g, '/').includes(normMod))) {
-            partChunks.push(pMapFile);
-          }
-        }
-
-        if (leakedInMain) {
-          deferredIsolation.leaks.push({
-            module: mod,
-            matches: matchesInMain,
-          });
-          errors.push(`Deferred module LEAKED into ${mainMapName}: ${mod} (${matchesInMain.join(', ')})`);
-        }
-
-        if (partChunks.length === 0) {
-          deferredIsolation.missingInParts.push(mod);
-          errors.push(`Deferred module NOT FOUND in any part chunk sourcemap: ${mod}`);
-        }
-
-        deferredIsolation.modules.push({
-          module: mod,
-          leakedInMain,
-          matchesInMain,
-          partChunks,
-          passed: !leakedInMain && partChunks.length > 0,
-        });
-      }
-
-      for (const forbidden of forbiddenMainSources) {
-        const normForbidden = forbidden.replace(/\\/g, '/');
-        const matches = mainSources.filter((s) => {
-          if (typeof s !== 'string') return false;
-          const normSource = s.replace(/\\/g, '/');
-          if (!normSource.includes(normForbidden)) return false;
-          return !isAllowedWebPluginRegistrant(normSource, normForbidden);
-        });
-        if (matches.length > 0) {
-          deferredIsolation.forbiddenLeaks.push({ source: forbidden, matches });
-          errors.push(`Forbidden source LEAKED into ${mainMapName}: ${forbidden} (${matches.join(', ')})`);
-        }
-      }
-
-      deferredIsolation.passed =
-        deferredIsolation.leaks.length === 0 &&
-        deferredIsolation.missingInParts.length === 0 &&
-        deferredIsolation.forbiddenLeaks.length === 0;
-    }
-  }
-
-  lines.push(`Deferred Module Isolation (${deferredModules.length} modules tracked): [${deferredIsolation.passed ? 'PASS' : 'FAIL'}]`);
-  for (const m of deferredIsolation.modules) {
-    if (m.passed) {
-      lines.push(`  [OK]   ${m.module.padEnd(38)} -> chunk(s): [${m.partChunks.join(', ')}]`);
-    } else {
-      if (m.leakedInMain) {
-        lines.push(`  [LEAK] ${m.module.padEnd(38)} -> FOUND IN ${mainMapName}: ${m.matchesInMain.join(', ')}`);
-      }
-      if (m.partChunks.length === 0) {
-        lines.push(`  [MISS] ${m.module.padEnd(38)} -> NOT FOUND IN ANY PART MAP`);
-      }
-    }
-  }
-  lines.push(`Forbidden Main-Bundle Sources (${forbiddenMainSources.length} guarded): [${deferredIsolation.forbiddenLeaks.length === 0 ? 'PASS' : 'FAIL'}]`);
-  for (const f of deferredIsolation.forbiddenLeaks) {
-    lines.push(`  [LEAK] ${f.source.padEnd(38)} -> FOUND IN ${mainMapName}: ${f.matches.join(', ')}`);
-  }
-  lines.push('');
-
-  // 4. Verify OpenType font integrity
-  const fontDir = findFontDir(buildDir);
-  const fontIntegrity = {
-    fontDir,
-    passed: true,
-    fonts: [],
-  };
-
-  if (!fs.existsSync(fontDir)) {
-    const msg = `Font directory not found: ${fontDir}`;
-    errors.push(msg);
-    fontIntegrity.passed = false;
-  } else {
-    for (const fontName of requiredFonts) {
-      const fontPath = path.join(fontDir, fontName);
-      if (!fs.existsSync(fontPath)) {
-        errors.push(`Required font missing: ${fontName} (searched at ${fontPath})`);
-        fontIntegrity.fonts.push({
-          name: fontName,
-          path: fontPath,
-          size: 0,
-          passed: false,
-          error: 'missing',
-        });
-        fontIntegrity.passed = false;
-      } else {
-        const stat = fs.statSync(fontPath);
-        const fontPassed = stat.size >= minFontBytes;
-        if (!fontPassed) {
-          errors.push(`Font file truncated: ${fontName} has size ${stat.size} B (< ${minFontBytes} B min)`);
-          fontIntegrity.passed = false;
-        }
-        fontIntegrity.fonts.push({
-          name: fontName,
-          path: fontPath,
-          size: stat.size,
-          passed: fontPassed,
-        });
-      }
-    }
-  }
-
-  lines.push(
-    `OpenType Font Integrity (${requiredFonts.length} fonts checked, minimum ${formatBytes(minFontBytes)}): [${fontIntegrity.passed ? 'PASS' : 'FAIL'}]`
-  );
-  lines.push(`  Font Directory: ${fontDir}`);
-  for (const f of fontIntegrity.fonts) {
-    lines.push(`  - ${f.name.padEnd(32)} ${formatBytes(f.size).padEnd(20)} [${f.passed ? 'PASS' : 'FAIL'}]`);
-  }
-  lines.push('');
-
+  const errors = [
+    ...mainCheck.errors,
+    ...partCheck.errors,
+    ...isolationCheck.errors,
+    ...fontCheck.errors,
+    ...manifestCheck.errors,
+  ];
   const success = errors.length === 0;
-  lines.push('================================================================================');
-  lines.push(`OVERALL RESULT: ${success ? 'PASS (All bundle checks passed)' : 'FAIL (Issues detected)'}`);
-  lines.push('================================================================================');
-
-  if (errors.length > 0) {
-    lines.push('Failures:');
-    for (const err of errors) {
-      lines.push(`  - ❌ ${err}`);
-    }
-  }
+  const lines = [
+    '================================================================================',
+    '                    WEB BUNDLE & DEFERRED ISOLATION REPORT',
+    '================================================================================',
+    ...mainCheck.lines,
+    ...partCheck.lines,
+    ...isolationCheck.lines,
+    ...fontCheck.lines,
+    ...manifestCheck.lines,
+    '================================================================================',
+    `OVERALL RESULT: ${success ? 'PASS (All bundle checks passed)' : 'FAIL (Issues detected)'}`,
+    '================================================================================',
+    ...(errors.length > 0 ? ['Failures:', ...errors.map((err) => `  - ❌ ${err}`)] : []),
+  ];
 
   return {
     success,
-    mainBundle,
-    partFiles,
-    partCountPassed,
+    mainBundle: mainCheck.mainBundle,
+    partFiles: partCheck.partFiles,
+    partCountPassed: partCheck.partCountPassed,
     minPartCount,
-    deferredIsolation,
-    fontIntegrity,
+    deferredIsolation: isolationCheck.deferredIsolation,
+    fontIntegrity: fontCheck.fontIntegrity,
+    fontManifest: manifestCheck.result,
     errors,
     report: lines.join('\n'),
   };

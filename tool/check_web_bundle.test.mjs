@@ -7,6 +7,7 @@ import {
   checkWebBundle,
   DEFAULT_DEFERRED_MODULES,
   DEFAULT_FORBIDDEN_MAIN_SOURCES,
+  DEFAULT_REQUIRED_FONT_FAMILIES,
   DEFAULT_REQUIRED_FONTS,
 } from './check_web_bundle.mjs';
 
@@ -57,6 +58,21 @@ function createSyntheticBuild(t) {
     fs.writeFileSync(path.join(fontDir, font), fontData);
   }
 
+  // 5. assets/FontManifest.json with required Roboto alias (ADR-126)
+  fs.writeFileSync(
+    path.join(tmpDir, 'assets', 'FontManifest.json'),
+    JSON.stringify([
+      {
+        family: 'IBMPlexSansArabic',
+        fonts: [{ asset: 'assets/fonts/IBMPlexSansArabic-Regular.ttf' }],
+      },
+      ...DEFAULT_REQUIRED_FONT_FAMILIES.map((family) => ({
+        family,
+        fonts: [{ asset: 'assets/fonts/IBMPlexSansArabic-Regular.ttf' }],
+      })),
+    ])
+  );
+
   return tmpDir;
 }
 
@@ -74,6 +90,7 @@ test('checkWebBundle passes for valid synthetic build', (t) => {
   assert.equal(result.partCountPassed, true);
   assert.equal(result.deferredIsolation.passed, true);
   assert.equal(result.fontIntegrity.passed, true);
+  assert.equal(result.fontManifest.passed, true);
 });
 
 test('checkWebBundle fails when main.dart.js gzip exceeds budget', (t) => {
@@ -268,4 +285,48 @@ test('checkWebBundle fails when multiple main bundle files exist', (t) => {
   });
   assert.equal(result.success, false);
   assert.ok(result.errors.some((e) => e.includes('Multiple main bundle files found')));
+});
+
+test('checkWebBundle fails when FontManifest.json lacks a populated Roboto family entry', (t) => {
+  const cases = [
+    [{ family: 'IBMPlexSansArabic', fonts: [{ asset: 'assets/fonts/IBMPlexSansArabic-Regular.ttf' }] }],
+    [{ family: 'Roboto', fonts: [] }],
+  ];
+  for (const entries of cases) {
+    const dir = createSyntheticBuild(t);
+    fs.writeFileSync(path.join(dir, 'assets', 'FontManifest.json'), JSON.stringify(entries));
+    const result = checkWebBundle(dir, {
+      maxGzipBytes: 50000,
+      minPartCount: 6,
+      minFontBytes: 20480,
+    });
+    assert.equal(result.success, false);
+    assert.equal(result.fontManifest.passed, false);
+    assert.ok(result.errors.some((e) => e.includes('missing required "Roboto" family alias')));
+  }
+});
+
+test('checkWebBundle fails when FontManifest.json is missing or malformed', (t) => {
+  const dir = createSyntheticBuild(t);
+  const manifestPath = path.join(dir, 'assets', 'FontManifest.json');
+  fs.unlinkSync(manifestPath);
+
+  const missingResult = checkWebBundle(dir, {
+    maxGzipBytes: 50000,
+    minPartCount: 6,
+    minFontBytes: 20480,
+  });
+  assert.equal(missingResult.success, false);
+  assert.equal(missingResult.fontManifest.passed, false);
+  assert.ok(missingResult.errors.some((e) => e.includes('FontManifest.json not found')));
+
+  fs.writeFileSync(manifestPath, '{broken json');
+  const badJsonResult = checkWebBundle(dir, {
+    maxGzipBytes: 50000,
+    minPartCount: 6,
+    minFontBytes: 20480,
+  });
+  assert.equal(badJsonResult.success, false);
+  assert.equal(badJsonResult.fontManifest.passed, false);
+  assert.ok(badJsonResult.errors.some((e) => e.includes('Failed to parse FontManifest.json')));
 });
