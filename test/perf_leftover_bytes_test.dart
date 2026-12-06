@@ -12,6 +12,7 @@ import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/daily_verse.dart';
 import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/domain/models.dart';
+import 'package:church_portal/domain/season_verses.dart';
 import 'package:church_portal/router.dart';
 import 'package:church_portal/state/providers.dart';
 import 'package:church_portal/ui/pages/home_page.dart';
@@ -466,6 +467,221 @@ void main() {
       await _releaseGateAndWaitForVerses(tester, container, gate);
 
       expect(tester.takeException(), isNull);
+      expect(find.byKey(const Key('verseWhatsappShare')), findsOneWidget);
+    });
+
+    testWidgets(
+        'ReadingsPage shows loading while seasonsProvider is pending even when dailyVersesProvider is loaded, then reveals seasonal verse',
+        (tester) async {
+      SharedPreferences.setMockInitialValues({
+        'church_portal_readings_2026-11-08': jsonEncode({
+          'date': '2026-11-08',
+          'coptic': '29/2/1743',
+          'titleAr': 'تذكار',
+          'titleEn': 'Feast',
+          'sections': const [],
+        }),
+      });
+      final seasonsController = StreamController<List<Season>>();
+      addTearDown(seasonsController.close);
+
+      const features = FeatureSettings(
+        seasonVerses: SeasonVerses({
+          'nativity': [
+            Verse(textAr: 'ولد لنا ولد', refAr: 'إشعياء ٩: ٦'),
+          ],
+        }),
+      );
+
+      final container = ProviderContainer(
+        overrides: [
+          installEnvProvider.overrideWithValue(_FakeInstallEnv()),
+          nowProvider.overrideWithValue(AsyncData(CairoTime.at(2026, 11, 8, 12 * 60))),
+          featuresStreamProvider.overrideWithValue(const AsyncData(features)),
+          seasonsProvider.overrideWith((ref) => seasonsController.stream),
+          dailyVersesProvider.overrideWith(
+            (ref) async => const [
+              Verse(textAr: 'آية عامة', refAr: 'مزمور ١: ١'),
+            ],
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            locale: const Locale('ar'),
+            supportedLocales: const [Locale('ar'), Locale('en')],
+            localizationsDelegates: appLocalizationsDelegates,
+            theme: buildTheme(const Locale('ar')),
+            home: const Scaffold(
+              body: ReadingsPage(dateIso: '2026-11-08', initialTab: 'verse'),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+
+      expect(tester.takeException(), isNull);
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      expect(find.text('آية عامة'), findsNothing);
+      expect(find.byKey(const Key('verseWhatsappShare')), findsNothing);
+
+      seasonsController.add([
+        Season(
+          id: 'nativity',
+          key: 'nativity',
+          nameAr: 'صوم الميلاد',
+          nameEn: 'Nativity Fast',
+          startsAt: CairoTime.at(2026, 11, 1, 0),
+          endsAt: CairoTime.at(2026, 11, 30, 23 * 60),
+        ),
+      ]);
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      expect(find.text('ولد لنا ولد'), findsOneWidget);
+      expect(find.text('آية عامة'), findsNothing);
+
+      // When no season applies, falls back cleanly to the general verse.
+      seasonsController.add(const []);
+      await tester.pumpAndSettle();
+
+      expect(find.text('آية عامة'), findsOneWidget);
+      expect(find.text('ولد لنا ولد'), findsNothing);
+    });
+
+    testWidgets(
+        'ReadingsPage renders fixed verse immediately even while seasonsProvider and dailyVersesIdleGateProvider are pending',
+        (tester) async {
+      SharedPreferences.setMockInitialValues({
+        'church_portal_readings_2026-11-08': jsonEncode({
+          'date': '2026-11-08',
+          'coptic': '29/2/1743',
+          'titleAr': 'تذكار',
+          'titleEn': 'Feast',
+          'sections': const [],
+        }),
+      });
+      final gate = Completer<void>();
+      final seasonsController = StreamController<List<Season>>();
+      addTearDown(seasonsController.close);
+
+      const features = FeatureSettings(
+        dailyVerse: DailyVerseConfig(
+          mode: DailyVerseConfig.fixed,
+          textAr: 'آية ثابتة',
+          refAr: 'يوحنا ٣: ١٦',
+        ),
+        seasonVerses: SeasonVerses({
+          'nativity': [
+            Verse(textAr: 'ولد لنا ولد', refAr: 'إشعياء ٩: ٦'),
+          ],
+        }),
+      );
+
+      final container = ProviderContainer(
+        overrides: [
+          installEnvProvider.overrideWithValue(_FakeInstallEnv()),
+          nowProvider.overrideWithValue(AsyncData(CairoTime.at(2026, 11, 8, 12 * 60))),
+          featuresStreamProvider.overrideWithValue(const AsyncData(features)),
+          seasonsProvider.overrideWith((ref) => seasonsController.stream),
+          dailyVersesIdleGateProvider.overrideWithValue(() => gate.future),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            locale: const Locale('ar'),
+            supportedLocales: const [Locale('ar'), Locale('en')],
+            localizationsDelegates: appLocalizationsDelegates,
+            theme: buildTheme(const Locale('ar')),
+            home: const Scaffold(
+              body: ReadingsPage(dateIso: '2026-11-08', initialTab: 'verse'),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+
+      expect(tester.takeException(), isNull);
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      expect(find.text('آية ثابتة'), findsOneWidget);
+      expect(find.byKey(const Key('verseWhatsappShare')), findsOneWidget);
+    });
+
+    testWidgets(
+        'ReadingsPage renders seasonal verse immediately once seasonsProvider resolves even while dailyVersesIdleGateProvider is pending',
+        (tester) async {
+      rootBundle.evict(dailyVersesAsset);
+      SharedPreferences.setMockInitialValues({
+        'church_portal_readings_2026-11-08': jsonEncode({
+          'date': '2026-11-08',
+          'coptic': '29/2/1743',
+          'titleAr': 'تذكار',
+          'titleEn': 'Feast',
+          'sections': const [],
+        }),
+      });
+      final gate = Completer<void>();
+      const features = FeatureSettings(
+        seasonVerses: SeasonVerses({
+          'nativity': [
+            Verse(textAr: 'ولد لنا ولد', refAr: 'إشعياء ٩: ٦'),
+          ],
+        }),
+      );
+
+      final container = ProviderContainer(
+        overrides: [
+          installEnvProvider.overrideWithValue(_FakeInstallEnv()),
+          nowProvider.overrideWithValue(AsyncData(CairoTime.at(2026, 11, 8, 12 * 60))),
+          featuresStreamProvider.overrideWithValue(const AsyncData(features)),
+          seasonsProvider.overrideWithValue(
+            AsyncData([
+              Season(
+                id: 'nativity',
+                key: 'nativity',
+                nameAr: 'صوم الميلاد',
+                nameEn: 'Nativity Fast',
+                startsAt: CairoTime.at(2026, 11, 1, 0),
+                endsAt: CairoTime.at(2026, 11, 30, 23 * 60),
+              ),
+            ]),
+          ),
+          dailyVersesIdleGateProvider.overrideWithValue(() => gate.future),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            locale: const Locale('ar'),
+            supportedLocales: const [Locale('ar'), Locale('en')],
+            localizationsDelegates: appLocalizationsDelegates,
+            theme: buildTheme(const Locale('ar')),
+            home: const Scaffold(
+              body: ReadingsPage(dateIso: '2026-11-08', initialTab: 'verse'),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+
+      expect(tester.takeException(), isNull);
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      expect(find.text('ولد لنا ولد'), findsOneWidget);
       expect(find.byKey(const Key('verseWhatsappShare')), findsOneWidget);
     });
   });

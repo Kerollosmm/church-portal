@@ -224,6 +224,7 @@ Progress tracked in [`docs/plans/phase3/STATUS.md`](../plans/phase3/STATUS.md). 
       fail on a diff of `assets/verses/daily_verses.json`). Skipped in PR #16 to keep CI free of a network dependency; a test checks the asset's `sourceSha256`.
 - [ ] Optional: an English verse alongside (a public-domain English translation such as KJV/WEB would need its own
       verified source); today the English UI shows the Arabic verse with an English reference.
+- [ ] **Post-idle `HeroVerse` CTA shift on long narrow-screen verses (`lib/ui/pages/home_page.dart` `HeroVerse._loadingSlot`, `lib/state/providers.dart` `dailyVersesIdleGateProvider`):** Since `ADR-126` defers `daily_verses.json` behind `ContentReady.whenIdle`, `HeroVerse` shows the `88 px` `_loadingSlot` (`ADR-088`) for ~3 s after `app-content-ready`; long verses (e.g. Philippians 4:8 at `320 px`) exceed `88 px` and push the hero CTAs down once resolved. Keeping CTAs strictly fixed post-load requires an owner layout decision (moving CTAs above `HeroVerse`, fixing/scrolling the verse box, or caching today's single verse).
 
 ## Occasion themes & hero videos (PR #17, ADR-025/026)
 

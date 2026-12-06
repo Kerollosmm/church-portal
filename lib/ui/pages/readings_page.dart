@@ -462,12 +462,17 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     final versesAsync = ref.watch(dailyVersesProvider);
     final verses = versesAsync.value ?? const [];
     final features = ref.watch(featuresProvider);
+    final hasFixedVerse =
+        features.dailyVerse.mode == DailyVerseConfig.fixed && features.dailyVerse.textAr.trim().isNotEmpty;
     final seasons = features.seasonVerses.isEmpty ? null : ref.watch(seasonsProvider);
+    final seasonsLoading = !hasFixedVerse && seasons != null && !seasons.hasValue && !seasons.hasError;
     final noon = CairoTime.at(_currentDate.year, _currentDate.month, _currentDate.day, 12 * 60);
-    final seasonSet = seasons == null
+    final seasonSet = (seasons == null || seasonsLoading)
         ? const <Verse>[]
         : features.seasonVerses.activeSet(seasons.value ?? const [], noon);
-    final verse = resolveSeasonalVerse(features.dailyVerse, verses, noon, day: _currentDate, seasonSet: seasonSet);
+    final verse = seasonsLoading
+        ? null
+        : resolveSeasonalVerse(features.dailyVerse, verses, noon, day: _currentDate, seasonSet: seasonSet);
     final coptic = CopticDate.fromGregorian(_currentDate).format(arabic: isAr);
 
     final osScale = MediaQuery.textScalerOf(context).scale(16) / 16;
@@ -482,8 +487,8 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     );
     final isTomorrow = _currentIso == tomorrowIso;
 
-    final versesLoading = (!versesAsync.hasValue && !versesAsync.hasError) ||
-        (seasons != null && !seasons.hasValue && !seasons.hasError);
+    final versesLoading =
+        !hasFixedVerse && (seasonsLoading || (seasonSet.isEmpty && !versesAsync.hasValue && !versesAsync.hasError));
     return Material(
       color: Colors.transparent,
       child: SafeArea(
@@ -1136,7 +1141,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     bool isTomorrow = false,
     bool versesLoading = false,
   }) {
-    if (verse == null) {
+    if (verse == null || versesLoading) {
       return Column(
         children: [
           _buildHeader(context, pal, isAr, textScale, coptic, todayIso, isTomorrow: isTomorrow),

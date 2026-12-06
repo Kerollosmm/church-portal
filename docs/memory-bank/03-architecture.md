@@ -168,7 +168,8 @@ flowchart TD
 6. `ChurchPortalApp` watches `contentReadyProvider` (`firstContentArrived`: `settings/church` and `featuresReadyProvider` —
    ungated on `dailyVersesProvider` since PR 6G / ADR-088) and, two frames after it turns true, calls
    `ContentReady.signal()` → `app-content-ready` on `window`, which hides the `web/index.html` loading screen (ADR-038;
-   cap 9 s after `flutter-first-frame`). `ContentReady.whenIdle` (signal + fade + `requestIdleCallback`, hard cap 12 s)
+   cap 9 s after `flutter-first-frame`). `ContentReady.whenIdle` (normally after `signal()` + fade + `requestIdleCallback`,
+   with a 12 s `ContentReady.maxWait` cap from first access that forces `signal()` then `afterIdle` if content readiness has not fired)
    gates the hero video source, the CSS ambient layer, and `dailyVersesProvider` on web (`dailyVersesIdleGateProvider` — `ADR-126`).
 
 ## Error reporting — Sentry (`lib/data/error_reporting.dart`, PR #24, ADR-034)
@@ -287,7 +288,7 @@ flowchart LR
 | `nowProvider` | `StreamProvider<DateTime>` | ticks every 30 s (next mass, "available today", alerts) |
 | `todaySettingsProvider` | `Provider<TodaySettings>` | `featuresProvider.today` (ADR-039/040; no extra listener) |
 | `liturgicalDayProvider` | `Provider<LiturgicalDay>` | now + day start (fixed 18:00 / sunset at `settings/church` lat/lng) |
-| `dailyVersesIdleGateProvider` / `dailyVersesProvider` | `Provider<Future<void> Function()>` / `FutureProvider<List<Verse>>` | Loads `assets/verses/daily_verses.json` (`162.6 KB`) after `ContentReady.whenIdle` on web (`kIsWeb`, immediate off-web; overridable in tests) so it never competes with `app-content-ready` (`ADR-126`) |
+| `dailyVersesIdleGateProvider` / `dailyVersesProvider` | `Provider<Future<void> Function()>` / `FutureProvider<List<Verse>>` | Loads `assets/verses/daily_verses.json` (`162.6 KB`) after `ContentReady.whenIdle` on web (`kIsWeb`, immediate off-web; overridable in tests; capped by `ContentReady.maxWait` = 12 s) so it never competes with `app-content-ready` under normal load (`ADR-126`) |
 | `synaxariumSourceProvider` / `synaxariumProvider` | `Provider` / `FutureProvider<SynaxariumData>` | `/data/today.json` after `ContentReady.whenIdle`, device-cached; empty in seed mode (ADR-040) |
 | `topEventProvider` | `Provider<TopEvent?>` | `resolveTopEvent` (church event > Katameros > computed feasts) |
 | `assistantVisibleProvider` | `Provider<bool>` | `features.enabled(assistant) && fb.available && fb.appCheckActive && settings.assistantEnabled` |
