@@ -274,7 +274,7 @@ App target settings:
   injecting `<link rel="preload" href="main.<hash>.dart.js" as="script" fetchpriority="high">` into `index.html` and route
   `.html` shells),
   allowing `/main.*.dart.js` to be served with `Cache-Control: public, max-age=31536000, immutable` so return visitors
-  never re-download the ~1.35 MB entry bundle. Deferred `main.dart.js_*.part.js` chunks (whose filenames are compiled
+  never re-download the ~1.15 MB entry bundle. Deferred `main.dart.js_*.part.js` chunks (whose filenames are compiled
   into `main.dart.js`), unhashed `main.dart.@(js|mjs|wasm)`, and boot entrypoints (`flutter_bootstrap.js`, `index.html`,
   `version.json`, `firebase-messaging-sw.js`, `push_client.js`) stay immediately revalidated (`no-cache` or
   `no-cache, max-age=0, must-revalidate` — allowing `bfcache` restores without an HTTP request while network loads revalidate with the server on each request) so browsers never load mismatched
