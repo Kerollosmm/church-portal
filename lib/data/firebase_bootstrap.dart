@@ -49,22 +49,61 @@ Settings firestoreSettings({required bool isWeb}) => Settings(
       webPersistentTabManager: isWeb ? const WebPersistentMultipleTabManager() : null,
     );
 
-/// True when `Firebase.initializeApp` threw only because web plugin
+const _deferredAuthInteropTokens = <String>[
+  'firebase_auth',
+  'indexedDBLocalPersistence',
+  'browserLocalPersistence',
+  'browserSessionPersistence',
+  'initializeAuth',
+  'debugErrorMap',
+  'browserPopupRedirectResolver',
+  'getAuthInstance',
+  'FirebaseAuthWeb',
+];
+
+bool _matchesDeferredAuthInterop(Object error, StackTrace? stackTrace) {
+  final detail = stackTrace == null ? '$error' : '$error\n$stackTrace';
+  return _deferredAuthInteropTokens.any(detail.contains);
+}
+
+/// True when `Firebase.initializeApp` threw specifically because web plugin
 /// registration ran `FirebaseAuthWeb`'s `ensurePluginInitialized` while
 /// `firebase-auth.js` was intentionally deferred via `flutterfire_ignore_scripts`
 /// (after `firebase-app.js`, Firestore, and the `[DEFAULT]` app succeeded).
+///
+/// Unrelated initialization errors (such as App Check `localStorage` access
+/// errors) return `false` so [bootstrapFirebase] preserves the unavailable/seed
+/// fallback path.
 @visibleForTesting
 bool isDeferredAuthInitFailure({
-  required bool isWeb,
-  required bool authScriptDeferred,
+  required bool webAuthDeferred,
   required bool hasDefaultApp,
   required Object error,
-}) =>
-    isWeb &&
-    authScriptDeferred &&
-    hasDefaultApp &&
-    error is! TimeoutException &&
-    error is! FirebaseException;
+  StackTrace? stackTrace,
+}) {
+  if (!webAuthDeferred) return false;
+  if (!hasDefaultApp) return false;
+  if (error is TimeoutException) return false;
+  if (error is FirebaseException) return false;
+  return _matchesDeferredAuthInterop(error, stackTrace);
+}
+
+bool _hasDefaultFirebaseApp() {
+  if (!kIsWeb) return false;
+  try {
+    return Firebase.apps.any((a) => a.name == defaultFirebaseAppName);
+  } catch (_) {
+    return false;
+  }
+}
+
+bool _recoverDeferredAuthFailure(Object error, StackTrace stackTrace) =>
+    isDeferredAuthInitFailure(
+      webAuthDeferred: kIsWeb && auth_probe.isFirebaseAuthScriptDeferred(),
+      hasDefaultApp: _hasDefaultFirebaseApp(),
+      error: error,
+      stackTrace: stackTrace,
+    );
 
 /// Initialises Firebase if this platform has a real configuration. Never
 /// throws: on any failure the app keeps running on bundled seed data.
@@ -75,19 +114,8 @@ Future<FirebaseStatus> bootstrapFirebase() async {
   }
   try {
     await Firebase.initializeApp(options: options).timeout(const Duration(seconds: 10));
-  } catch (e) {
-    bool hasDefaultApp = false;
-    if (kIsWeb) {
-      try {
-        hasDefaultApp = Firebase.apps.any((a) => a.name == defaultFirebaseAppName);
-      } catch (_) {}
-    }
-    if (!isDeferredAuthInitFailure(
-      isWeb: kIsWeb,
-      authScriptDeferred: auth_probe.isFirebaseAuthScriptDeferred(),
-      hasDefaultApp: hasDefaultApp,
-      error: e,
-    )) {
+  } catch (e, st) {
+    if (!_recoverDeferredAuthFailure(e, st)) {
       debugPrint('Firebase init failed, using seed data: $e');
       return FirebaseStatus(available: false, error: '$e');
     }

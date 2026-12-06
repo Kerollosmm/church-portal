@@ -4,18 +4,38 @@ import 'dart:io';
 
 import 'package:church_portal/app.dart';
 import 'package:church_portal/core/date_localizations.dart';
+import 'package:church_portal/data/admin_repository.dart';
 import 'package:church_portal/data/auth_loader.dart';
 import 'package:church_portal/data/content_repository.dart';
+import 'package:church_portal/data/error_reporting.dart';
 import 'package:church_portal/data/firebase_bootstrap.dart';
 import 'package:church_portal/data/seed_data.dart';
 import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/state/providers.dart';
 import 'package:church_portal/ui/admin/admin_page.dart';
 import 'package:church_portal/ui/pages/home_page.dart';
-import 'package:firebase_core/firebase_core.dart';
+import 'package:church_portal/ui/widgets/common.dart' show ErrorState;
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+
+class _StubFirestore implements FirebaseFirestore {
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _StubAuth implements FirebaseAuth {
+  @override
+  User? get currentUser => null;
+
+  @override
+  Stream<User?> authStateChanges() => Stream<User?>.value(null);
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
 
 SeedData _loadSeed() {
   final raw = jsonDecode(File('assets/seed/seed.json').readAsStringSync()) as Map<String, dynamic>;
@@ -69,6 +89,41 @@ void main() {
 
       await ensureFirebaseAuthLoaded(loader: loader);
       expect(calls, 2);
+    });
+
+    test('stalled load exceeds timeout, fails shared callers, and clears cache for retry', () async {
+      expect(kAuthScriptLoadTimeout, const Duration(seconds: 10));
+
+      var calls = 0;
+      final neverCompletes = Completer<void>();
+      Future<void> loader() {
+        calls++;
+        return calls == 1 ? neverCompletes.future : Future<void>.value();
+      }
+
+      final first = ensureFirebaseAuthLoaded(
+        loader: loader,
+        timeout: const Duration(milliseconds: 20),
+      );
+      final second = ensureFirebaseAuthLoaded(
+        loader: loader,
+        timeout: const Duration(milliseconds: 20),
+      );
+      expect(identical(first, second), isTrue);
+      expect(calls, 1);
+
+      await expectLater(first, throwsA(isA<TimeoutException>()));
+      await expectLater(second, throwsA(isA<TimeoutException>()));
+
+      await ensureFirebaseAuthLoaded(loader: loader);
+      expect(calls, 2);
+    });
+
+    test('web auth_loader_web uses importModule so module rejections propagate', () {
+      final webLoader = File('lib/data/auth_loader_web.dart').readAsStringSync();
+      expect(webLoader, contains('importModule('));
+      expect(webLoader, contains('firebaseSDKVersion'));
+      expect(webLoader, isNot(contains('injectSrcScript')));
     });
   });
 
@@ -175,50 +230,171 @@ void main() {
       expect(find.byType(CircularProgressIndicator), findsNothing);
       expect(find.text('لوحة التحكم تتطلب إعداد Firebase.'), findsOneWidget);
     });
+
+    testWidgets('AdminPage renders ErrorState on auth load failure and recovers on retry', (tester) async {
+      Object? capturedError;
+      Map<String, String>? capturedTags;
+      ErrorReporting.debugSink = (error, stack, tags) {
+        capturedError = error;
+        capturedTags = tags;
+      };
+      addTearDown(() => ErrorReporting.debugSink = null);
+
+      var attempts = 0;
+      final retryGate = Completer<void>();
+      debugAuthScriptLoader = () {
+        attempts++;
+        if (attempts == 1) {
+          return Future<void>.error(TimeoutException('auth load timed out'));
+        }
+        return retryGate.future;
+      };
+      final repo = AdminRepository(_StubFirestore(), _StubAuth());
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            firebaseStatusProvider.overrideWithValue(const FirebaseStatus(available: true)),
+            adminRepositoryProvider.overrideWith((ref) {
+              final ready = ref.watch(adminAuthLoadedProvider).value ?? false;
+              return ready ? repo : null;
+            }),
+          ],
+          child: const MaterialApp(
+            locale: Locale('ar'),
+            supportedLocales: [Locale('ar'), Locale('en')],
+            localizationsDelegates: appLocalizationsDelegates,
+            home: AdminPage(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Immediate ErrorState with retry button — NOT inaccurate adminUnavailable.
+      expect(attempts, 1);
+      expect(capturedError, isA<TimeoutException>());
+      expect(capturedTags?['section'], 'deferred_chunk');
+      expect(capturedTags?['source'], 'firebase_auth');
+      expect(find.byType(ErrorState), findsOneWidget);
+      expect(find.text('لوحة التحكم تتطلب إعداد Firebase.'), findsNothing);
+      expect(find.byIcon(Icons.refresh), findsOneWidget);
+
+      await tester.tap(find.byIcon(Icons.refresh));
+      await tester.pump();
+      expect(attempts, 2);
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+
+      retryGate.complete();
+      await tester.pumpAndSettle();
+      expect(find.byType(ErrorState), findsNothing);
+      expect(find.byType(AdminLoginForm), findsOneWidget);
+    });
+
+    test('adminAuthLoadedProvider is autoDispose so leaving /admin clears failed state', () async {
+      expect(adminAuthLoadedProvider.isAutoDispose, isTrue);
+      expect(adminRepositoryProvider.isAutoDispose, isTrue);
+
+      var attempts = 0;
+      ErrorReporting.debugSink = (_, _, _) {};
+      addTearDown(() => ErrorReporting.debugSink = null);
+
+      debugAuthScriptLoader = () async {
+        attempts++;
+        if (attempts == 1) throw Exception('network offline');
+      };
+
+      final container = ProviderContainer(
+        overrides: [
+          firebaseStatusProvider.overrideWithValue(const FirebaseStatus(available: true)),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      // Listen and let the first attempt fail, then cancel listener (simulates leaving /admin).
+      final sub1 = container.listen(adminAuthLoadedProvider, (_, _) {});
+      await expectLater(container.read(adminAuthLoadedProvider.future), throwsException);
+      sub1.close();
+      await Future<void>.delayed(Duration.zero);
+
+      // Re-subscribing after autoDispose triggers a fresh load without manual invalidation.
+      final sub2 = container.listen(adminAuthLoadedProvider, (_, _) {});
+      addTearDown(sub2.close);
+      expect(await container.read(adminAuthLoadedProvider.future), isTrue);
+      expect(attempts, 2);
+    });
   });
 
   group('deferred auth bootstrap guard', () {
-    test('recovers only when web has default app and non-Firebase non-timeout error with auth deferred', () {
+    test('recovers on Auth-specific interop failures when web auth script is deferred', () {
       expect(
         isDeferredAuthInitFailure(
-          isWeb: true,
-          authScriptDeferred: true,
+          webAuthDeferred: true,
           hasDefaultApp: true,
-          error: StateError('Null check operator used on a null value'),
+          error: StateError("TypeError: Cannot read properties of undefined (reading 'indexedDBLocalPersistence')"),
         ),
         isTrue,
       );
       expect(
         isDeferredAuthInitFailure(
-          isWeb: false,
-          authScriptDeferred: true,
+          webAuthDeferred: true,
           hasDefaultApp: true,
-          error: StateError('x'),
+          error: StateError("TypeError: undefined is not an object (evaluating 's.firebase_auth.initializeAuth')"),
+        ),
+        isTrue,
+      );
+      expect(
+        isDeferredAuthInitFailure(
+          webAuthDeferred: true,
+          hasDefaultApp: true,
+          error: StateError('Null check operator used on a null value'),
+          stackTrace: StackTrace.fromString('#0 getAuthInstance (package:firebase_auth_web/src/interop/auth.dart:22)'),
+        ),
+        isTrue,
+      );
+    });
+
+    test('preserves unavailable fallback for App Check, unrelated, timeout, or non-deferred failures', () {
+      expect(
+        isDeferredAuthInitFailure(
+          webAuthDeferred: true,
+          hasDefaultApp: true,
+          error: StateError(
+            "SecurityError: Failed to read the 'localStorage' property from 'Window': Access is denied for this document.",
+          ),
+          stackTrace: StackTrace.fromString(
+            '#0 FirebaseAppCheckWeb.registerWith.<anonymous closure> '
+            '(package:firebase_app_check_web/firebase_app_check_web.dart:48)',
+          ),
         ),
         isFalse,
       );
       expect(
         isDeferredAuthInitFailure(
-          isWeb: true,
-          authScriptDeferred: false,
+          webAuthDeferred: true,
           hasDefaultApp: true,
-          error: StateError('x'),
+          error: StateError('Null check operator used on a null value'),
         ),
         isFalse,
       );
       expect(
         isDeferredAuthInitFailure(
-          isWeb: true,
-          authScriptDeferred: true,
+          webAuthDeferred: false,
+          hasDefaultApp: true,
+          error: StateError("Cannot read properties of undefined (reading 'indexedDBLocalPersistence')"),
+        ),
+        isFalse,
+      );
+      expect(
+        isDeferredAuthInitFailure(
+          webAuthDeferred: true,
           hasDefaultApp: false,
-          error: StateError('x'),
+          error: StateError("Cannot read properties of undefined (reading 'indexedDBLocalPersistence')"),
         ),
         isFalse,
       );
       expect(
         isDeferredAuthInitFailure(
-          isWeb: true,
-          authScriptDeferred: true,
+          webAuthDeferred: true,
           hasDefaultApp: true,
           error: TimeoutException('10s'),
         ),
@@ -226,8 +402,7 @@ void main() {
       );
       expect(
         isDeferredAuthInitFailure(
-          isWeb: true,
-          authScriptDeferred: true,
+          webAuthDeferred: true,
           hasDefaultApp: true,
           error: FirebaseException(plugin: 'core', code: 'duplicate-app'),
         ),

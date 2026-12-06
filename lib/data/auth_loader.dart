@@ -1,8 +1,13 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart' show visibleForTesting;
 
 import 'auth_loader_stub.dart' if (dart.library.js_interop) 'auth_loader_web.dart' as impl;
 
 export 'auth_loader_stub.dart' if (dart.library.js_interop) 'auth_loader_web.dart';
+
+/// Maximum time to wait for the deferred Firebase Auth JS module to load.
+const Duration kAuthScriptLoadTimeout = Duration(seconds: 10);
 
 Future<void>? _authLoadFuture;
 
@@ -10,16 +15,25 @@ Future<void>? _authLoadFuture;
 @visibleForTesting
 void Function()? debugOnEnsureFirebaseAuthLoaded;
 
+/// Optional test hook overriding the script loader when [loader] is omitted.
+@visibleForTesting
+Future<void> Function()? debugAuthScriptLoader;
+
 /// Ensures the Firebase Auth JS SDK is loaded on web (single-flight).
 ///
-/// Concurrent and repeated calls share the cached [Future]. If loading fails,
-/// the cache clears so a subsequent retry can succeed.
-Future<void> ensureFirebaseAuthLoaded({Future<void> Function()? loader}) {
+/// Concurrent and repeated calls share the cached [Future]. If loading fails
+/// or exceeds [timeout], the cache clears so a subsequent retry can succeed.
+Future<void> ensureFirebaseAuthLoaded({
+  Future<void> Function()? loader,
+  Duration timeout = kAuthScriptLoadTimeout,
+}) {
   debugOnEnsureFirebaseAuthLoaded?.call();
   final existing = _authLoadFuture;
   if (existing != null) return existing;
   late final Future<void> pending;
-  pending = Future<void>.sync(loader ?? impl.ensureFirebaseAuthScript).catchError((Object error, StackTrace stack) {
+  pending = Future<void>.sync(loader ?? debugAuthScriptLoader ?? impl.ensureFirebaseAuthScript)
+      .timeout(timeout)
+      .catchError((Object error, StackTrace stack) {
     if (identical(_authLoadFuture, pending)) {
       _authLoadFuture = null;
     }
@@ -34,4 +48,5 @@ Future<void> ensureFirebaseAuthLoaded({Future<void> Function()? loader}) {
 void resetAuthLoaderForTesting() {
   _authLoadFuture = null;
   debugOnEnsureFirebaseAuthLoaded = null;
+  debugAuthScriptLoader = null;
 }

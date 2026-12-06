@@ -77,8 +77,8 @@ lib/
     app_update.dart         ApkManifest, UpdateDecision, checkForUpdate, shouldForceUpdate — ADR-058
     readings.dart           DayReadings, ReadingSection, ReadingPassage, parseKatamerosDay, formatCopticDay — ADR-058
   data/
-    firebase_bootstrap.dart firestoreSettings(isWeb:) (40 MB cache on web with WebPersistentMultipleTabManager, ADR-078; 100 MB cache on native, PR 6F-1 / ADR-091), bootstrapFirebase() -> FirebaseStatus{available, appCheckActive (= configured)}; guards intentional web `firebase-auth.js` deferral via `isDeferredAuthInitFailure` + `firebase_bootstrap_auth_*.dart` (ADR-125)
-    auth_loader*.dart       single-flight `ensureFirebaseAuthLoaded()` (web `auth_loader_web.dart` injects `firebase-auth.js` via `FirebaseCoreWeb().injectSrcScript` only when `/admin` mounts; `auth_loader_stub.dart` no-op off web — ADR-125)
+    firebase_bootstrap.dart firestoreSettings(isWeb:) (40 MB cache on web with WebPersistentMultipleTabManager, ADR-078; 100 MB cache on native, PR 6F-1 / ADR-091), bootstrapFirebase() -> FirebaseStatus{available, appCheckActive (= configured)}; guards intentional web `firebase-auth.js` deferral via Auth-interop-specific `isDeferredAuthInitFailure` + `firebase_bootstrap_auth_*.dart` (ADR-125)
+    auth_loader*.dart       single-flight `ensureFirebaseAuthLoaded()` with 10 s timeout (`kAuthScriptLoadTimeout`) and failure cache reset (web `auth_loader_web.dart` imports `firebase-auth.js` via `dart:js_interop` `importModule` only when `/admin` mounts; `auth_loader_stub.dart` no-op off web — ADR-125)
     app_check_providers.dart selectAppCheckPlan (reCAPTCHA Enterprise web / Play Integrity / App Attest / debug); ensureAppCheckActivated() (lazy, ADR-037, deferred with /ask)
     assistant_model.dart    FirebaseAssistantModel (AssistantModel on Firebase AI Logic, imported only by /ask) — PR #19
     content_repository.dart ContentRepository (interface), SeedRepository, FirestoreRepository,
@@ -163,7 +163,7 @@ flowchart TD
    `runApp`, checks `getLaunchPayload()` to queue cold-start notification routes via `navigateToNotification`, and
    refreshes permission (`Android`, `iOS`, and `macOS` support scheduled notifications, while `Linux` skips `zonedSchedule` due to plugin limitations); on `Android`/`iOS` `PushMessaging.initialize(...)` registers foreground/background FCM handlers with foreground APNS alert banners disabled on iOS so `fln.show` never duplicates them;
    `Workmanager` initializes on Android only, keeping `church_portal_replenish_task` on `NetworkType.notRequired` and adding `church_portal_readings_prefetch` (`NetworkType.unmetered`, `ExistingPeriodicWorkPolicy.keep`) for 7-day readings prefetch (iOS replenishes its 64-entry pending cap on app resume).
-4. Repository choice: `status.available ? FirestoreRepository(db, seed) : SeedRepository(seed)`; `adminAuthLoadedProvider` and `adminRepositoryProvider` live in deferred `lib/ui/admin/admin_page.dart` (`AdminRepository` initializes only after `ensureFirebaseAuthLoaded()` when Firebase is available; otherwise `/admin` shows `adminUnavailable`).
+4. Repository choice: `status.available ? FirestoreRepository(db, seed) : SeedRepository(seed)`; `adminAuthLoadedProvider` (`autoDispose`, `retry: null`, `ErrorState` retry in `AdminPage`) and `adminRepositoryProvider` (`autoDispose`) live in deferred `lib/ui/admin/admin_page.dart` (`AdminRepository` initializes only after `ensureFirebaseAuthLoaded()` when Firebase is available; otherwise `/admin` shows `adminUnavailable`).
 5. `ProviderScope(overrides: [firebaseStatusProvider, repositoryProvider, mediaRepositoryProvider])`.
 6. `ChurchPortalApp` watches `contentReadyProvider` (`firstContentArrived`: `settings/church` and `featuresReadyProvider` —
    ungated on `dailyVersesProvider` since PR 6G / ADR-088) and, two frames after it turns true, calls
