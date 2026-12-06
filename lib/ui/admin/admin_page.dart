@@ -10,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../core/l10n.dart';
 import '../../core/theme.dart';
 import '../../data/admin_repository.dart';
+import '../../data/auth_loader.dart';
 import '../../domain/cairo_time.dart';
 import '../../state/providers.dart';
 import '../widgets/coptic_cross.dart';
@@ -32,13 +33,22 @@ import 'unsaved_guard.dart';
 
 const _rememberMePrefKey = 'admin_remember_me';
 
+/// Declared in the deferred `/admin` chunk so `firebase_auth`, [auth_loader],
+/// and [AdminRepository] stay out of `main.dart.js`. On web, `firebase-auth.js`
+/// is skipped at initial boot via `window.flutterfire_ignore_scripts` and
+/// loaded lazily here before constructing [FirebaseAuth.instance].
+final adminAuthLoadedProvider = FutureProvider<bool>((ref) async {
+  if (!ref.watch(firebaseStatusProvider).available) return false;
+  await ensureFirebaseAuthLoaded();
+  return true;
+});
+
 /// Declared in the deferred `/admin` chunk so `firebase_auth` and
 /// [AdminRepository] stay out of `main.dart.js`.
-final adminRepositoryProvider = Provider<AdminRepository?>(
-  (ref) => ref.watch(firebaseStatusProvider).available
-      ? AdminRepository(FirebaseFirestore.instance, FirebaseAuth.instance)
-      : null,
-);
+final adminRepositoryProvider = Provider<AdminRepository?>((ref) {
+  final ready = ref.watch(adminAuthLoadedProvider).value ?? false;
+  return ready ? AdminRepository(FirebaseFirestore.instance, FirebaseAuth.instance) : null;
+});
 
 /// Hidden /admin area: email/password sign-in, role check (admins/{uid}),
 /// then the dashboard.
@@ -113,8 +123,12 @@ class _AdminPageState extends ConsumerState<AdminPage> {
   @override
   Widget build(BuildContext context) {
     registerAdminStrings();
+    final authLoaded = ref.watch(adminAuthLoadedProvider);
     final repo = ref.watch(adminRepositoryProvider);
     _syncRepo(repo);
+    if (repo == null && authLoaded.isLoading) {
+      return const _AdminFrame(child: Center(child: CircularProgressIndicator()));
+    }
     if (repo == null) return _AdminFrame(child: Center(child: Text(context.tr('adminUnavailable'))));
     return StreamBuilder<User?>(
       stream: _authStream,

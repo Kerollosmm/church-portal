@@ -85,6 +85,16 @@ Measured before any optimization changes (commit `45ae476` deployed on Hosting; 
   - P4 Wasm local (`127.0.0.1:5054`): desktop `First Frame` `4.55s`, `Content Ready` `9.20s`, `TBT` `3046ms` (`-59.5%` vs local JS), Total `4.79 MB`, **BP `77`**; mobile `First Frame` `4.55s`, `TBT` `16172ms`, **`Content Ready` `n/a`** (did not fire before trace end across all 3 runs), Total `4.42 MB`, **BP `77`**.
 - **Decision:** **Not adopted (spike closed without merging).** While desktop `Content Ready` improved, mobile `Content Ready` failed to complete within the trace window, `skwasm.js` emitted a `SharedArrayBuffer` deprecation warning without COEP (dropping Lighthouse Best Practices to `77`), Wasm + Skwasm (`3.08 MB` gzip alone) pushed cold `/` transfer to `4.79 MB` (missing both the `<= 0.85 MB` main bundle and `<= 3.0 MB` cold transfer KPIs), and Sentry Wasm stack-trace degradation would also require owner sign-off.
 
+## P5 Optimization Changes (`perf/lazy-firebase-js`, `ADR-125`)
+
+- **Why Step B was needed over Step A:** Public Dart code already avoided `FirebaseAuth` (isolated inside deferred `/admin`, and App Check is already lazy for `/ask` via `ensureAppCheckActivated`). However, Flutter's generated `web_plugin_registrant.dart` registers `firebase_auth_web` at startup, causing `Firebase.initializeApp()` in `bootstrapFirebase()` to eagerly fetch `firebase-auth.js` (`42 KB`), `__/auth/iframe.js` (`95 KB`), and `gapi_iframes` (`36 KB`) (`173 KB` transfer / `556 KB` parsed) on public `/`.
+- **Skip `auth` JS at initial boot (`web/index.html`):** Updated `window.flutterfire_ignore_scripts = ['messaging', 'auth'];` so `firebase_core_web` skips injecting `firebase-auth.js` during `Firebase.initializeApp()`.
+- **Bootstrap guard (`lib/data/firebase_bootstrap.dart`, `firebase_bootstrap_auth_stub.dart`, `firebase_bootstrap_auth_web.dart`):** Added `isDeferredAuthInitFailure(...)` so `bootstrapFirebase()` remains live-ready (`FirebaseStatus(available: true, ...)`) on web when the `[DEFAULT]` app succeeded and `Firebase.initializeApp()` threw only because `FirebaseAuthWeb` plugin initialization ran while `firebase-auth.js` was intentionally deferred.
+- **Single-flight Auth JS loader (`lib/data/auth_loader.dart`, `auth_loader_stub.dart`, `auth_loader_web.dart`):** Added `ensureFirebaseAuthLoaded()` caching the in-flight `Future<void>` (clearing on failure for retries) and calling `FirebaseCoreWeb().injectSrcScript` for `firebase-auth.js` (`firebase_auth`) on web only (no-op off web).
+- **Admin gate & tests (`lib/ui/admin/admin_page.dart`, `test/perf_p5_test.dart`):** Added `adminAuthLoadedProvider` (`FutureProvider<bool>`) inside deferred `/admin` to await `ensureFirebaseAuthLoaded()` before `adminRepositoryProvider` constructs `FirebaseAuth.instance` (rendering a loading spinner while pending), covered by 7 unit/widget tests in `test/perf_p5_test.dart`.
+
+> **Live P5 verification:** Pending post-merge deploy to `https://maximos-domadios-church.web.app` (run `node tool/perf/run_lighthouse.mjs --url=https://maximos-domadios-church.web.app --runs=3` after deploy and record medians here).
+
 ## P0 `--dump-info` Composition (`main.dart.js.info.json`)
 
 Program size: `6,280,407 B` (libraries sum: `5,088,449 B`).

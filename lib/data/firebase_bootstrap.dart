@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 
 import '../config/app_config.dart';
 import '../firebase_options.dart';
+import 'firebase_bootstrap_auth_stub.dart' if (dart.library.js_interop) 'firebase_bootstrap_auth_web.dart' as auth_probe;
 
 class FirebaseStatus {
   final bool available;
@@ -48,6 +49,23 @@ Settings firestoreSettings({required bool isWeb}) => Settings(
       webPersistentTabManager: isWeb ? const WebPersistentMultipleTabManager() : null,
     );
 
+/// True when `Firebase.initializeApp` threw only because web plugin
+/// registration ran `FirebaseAuthWeb`'s `ensurePluginInitialized` while
+/// `firebase-auth.js` was intentionally deferred via `flutterfire_ignore_scripts`
+/// (after `firebase-app.js`, Firestore, and the `[DEFAULT]` app succeeded).
+@visibleForTesting
+bool isDeferredAuthInitFailure({
+  required bool isWeb,
+  required bool authScriptDeferred,
+  required bool hasDefaultApp,
+  required Object error,
+}) =>
+    isWeb &&
+    authScriptDeferred &&
+    hasDefaultApp &&
+    error is! TimeoutException &&
+    error is! FirebaseException;
+
 /// Initialises Firebase if this platform has a real configuration. Never
 /// throws: on any failure the app keeps running on bundled seed data.
 Future<FirebaseStatus> bootstrapFirebase() async {
@@ -58,8 +76,21 @@ Future<FirebaseStatus> bootstrapFirebase() async {
   try {
     await Firebase.initializeApp(options: options).timeout(const Duration(seconds: 10));
   } catch (e) {
-    debugPrint('Firebase init failed, using seed data: $e');
-    return FirebaseStatus(available: false, error: '$e');
+    bool hasDefaultApp = false;
+    if (kIsWeb) {
+      try {
+        hasDefaultApp = Firebase.apps.any((a) => a.name == defaultFirebaseAppName);
+      } catch (_) {}
+    }
+    if (!isDeferredAuthInitFailure(
+      isWeb: kIsWeb,
+      authScriptDeferred: auth_probe.isFirebaseAuthScriptDeferred(),
+      hasDefaultApp: hasDefaultApp,
+      error: e,
+    )) {
+      debugPrint('Firebase init failed, using seed data: $e');
+      return FirebaseStatus(available: false, error: '$e');
+    }
   }
 
   // Offline cache: content stays readable without network after first load.

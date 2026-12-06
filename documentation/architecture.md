@@ -33,7 +33,7 @@ CI/CD. التفاصيل الأعمق بالإنجليزية في [`docs/memory-b
 | `lib/config/app_config.dart` | ثوابت البناء: نموذج Gemini الافتراضي، مفتاح reCAPTCHA، DSN الخاص بـ Sentry، مسار `/admin` |
 | `lib/core/` | الترجمة `l10n.dart`، الثيم `theme.dart`، حفظ اللغة، وسم `<html lang>` والـ canonical، بيئة الحركة |
 | `lib/domain/` | **منطق العمل بلغة Dart خالصة** مع اختبارات: الجداول وتوقيت القاهرة (`CairoTime`)، `features.dart`، الثيمات، آية اليوم، المساعد، الخصوصية في تقارير الأخطاء… |
-| `lib/data/` | الاتصال بـ Firebase: `content_repository.dart` (القراءة العامة)، `admin_repository.dart` (كتابة المشرفين)، `media_repository.dart`، `error_reporting.dart`، `app_check_providers.dart` |
+| `lib/data/` | الاتصال بـ Firebase: `content_repository.dart` (القراءة العامة)، `admin_repository.dart` (كتابة المشرفين)، `firebase_bootstrap.dart` و`auth_loader.dart` (تهيئة Firebase وتأجيل سكربت `firebase-auth.js` على الويب)، `media_repository.dart`، `error_reporting.dart`، `app_check_providers.dart` |
 | `lib/state/providers.dart` | مزودات Riverpod 3 التي تربط البيانات بالواجهة |
 | `lib/ui/pages/` | الصفحات العامة |
 | `lib/ui/admin/` | لوحة التحكم (`admin_page.dart`, `admin_schema.dart`, `features_editor.dart`, `admin_validators.dart` ومجلد `validators/`…) |
@@ -68,6 +68,7 @@ CI/CD. التفاصيل الأعمق بالإنجليزية في [`docs/memory-b
 - اللغة في الرابط: الإنجليزية تضيف `?lang=en`، والعربية بدون أي معامل (الرابط الأساسي). انظر
   [features/localization.md](features/localization.md).
 - `/admin` و `/ask` وجميع الصفحات الفرعية العامة على الويب (`router_pages_web.dart`: `/about`، `/mass-schedule`، `/church-education`، `/church-activities`، `/public-services`، `/contact`، `/search`، `/notifications`، `/readings/:date`، `/section/:slug`، `/page/:slug`، وصفحات التفاصيل) «مؤجلة» (deferred): ملفات JavaScript منفصلة لا يحمّلها الزائر عند فتح الصفحة الرئيسية `/` (`ADR-123`)، بينما تعمل مباشرة على التطبيق والاختبارات (`router_pages_stub.dart`).
+- **التحميل الكسول لـ Firebase Auth على الويب (`ADR-125`):** يضبط `web/index.html` المتغير `window.flutterfire_ignore_scripts = ['messaging', 'auth']` حتى لا يطلب المتصفح `firebase-auth.js` أو `__/auth/iframe.js` أو `gapi_iframes` أثناء تشغيل `bootstrapFirebase()` على الصفحات العامة، مع حارس `isDeferredAuthInitFailure(...)` في `lib/data/firebase_bootstrap.dart` لإبقاء Firestore يعمل بصورة طبيعية عند نجاح `[DEFAULT]`. وعند فتح `/admin` فقط، ينتظر `adminAuthLoadedProvider` دالة `ensureFirebaseAuthLoaded()` (`lib/data/auth_loader*.dart`) لتحميل `firebase-auth.js` مرة واحدة قبل إنشاء `FirebaseAuth.instance` في `adminRepositoryProvider`.
 
 ## 4. Firestore: المجموعات والحقول الرئيسية
 
