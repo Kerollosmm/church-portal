@@ -321,10 +321,7 @@ Progress tracked in [`docs/plans/phase3/STATUS.md`](../plans/phase3/STATUS.md). 
       `consoleErrors` to `tool/perf/run_lighthouse.mjs`. Done in `perf/defer-boot-tickers` (`ADR-129`): added
       `ContentReady.whenSignalled`, `ContentReadyWaiter`, and `BootSafeSpinner` (`FeatureGate` / `DeferredLoader`) and
       gated `HeroStage`, `SkeletonBox`, `_PulseDot`, and boot spinners behind `ContentReady.whenSignalled` /
-      `ContentReady.whenIdle` on web so zero continuous tickers run behind `#splash`. **Still open (pending PR B deploy
-      verification & final `docs/perf-final` PR C):** live 5x cold Lighthouse harness run, updated KPI summary table in
-      `docs/perf/README.md`, optional pre-rendered HTML for public pages, and removing the `Intl.v8BreakIterator` shim
-      in `web/index.html` once Flutter's engine stops calling it.
+      `ContentReady.whenIdle` on web so zero continuous tickers run behind `#splash`. **Performance plan closed (`docs/perf-final`):** live 12x cold Lighthouse harness run on `6b8191a`, updated KPI summary table in `docs/perf/README.md`, and live `--disable-gpu` trace verification completed. **Remaining proposals (#1–#3 — owner decision, not started):** (1) optional pre-rendered HTML for public pages, (2) removing the `Intl.v8BreakIterator` shim in `web/index.html` once Flutter's engine stops calling it, and (3) further `canvaskit.wasm` / `main.dart.js` / scroll-frame optimizations.
 - [ ] Performance budget (Lighthouse in CI), font subsetting (fonts are bundled since PR #15 — `assets/fonts/`, no
       runtime fetch — but not subset). (Deferred
       `/admin` and `/ask` chunks done in PR 3 of the review plan; verify lazy loading in the Network tab on the
