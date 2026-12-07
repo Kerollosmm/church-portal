@@ -666,19 +666,36 @@ void main() {
     });
 
     testWidgets('inline image is loaded lazily, cached, shown and enlargeable', (tester) async {
-      final media = _FakeMedia()..docs['m1'] = _tinyPng;
-      MediaCache.instance.clear();
-      await tester.pumpWidget(_app(
-        const ItemImage(image: inline, size: 48, placeholder: SizedBox(key: placeholderKey)),
-        overrides: [mediaRepositoryProvider.overrideWithValue(media)],
-      ));
-      await tester.pumpAndSettle();
-      expect(find.byKey(const Key('itemImage')), findsOneWidget);
-      expect(tester.widget<Image>(find.byKey(const Key('itemImage'))).semanticLabel, 'Photo of the choir');
-      await tester.tap(find.byKey(const Key('itemImageTap')));
-      await tester.pumpAndSettle();
-      expect(find.byKey(const Key('itemImage')), findsNWidgets(2)); // card + viewer
-      expect(media.loads, 1); // cached
+      final sem = tester.ensureSemantics();
+      try {
+        final media = _FakeMedia()..docs['m1'] = _tinyPng;
+        MediaCache.instance.clear();
+        await tester.pumpWidget(_app(
+          const ItemImage(image: inline, size: 48, placeholder: SizedBox(key: placeholderKey)),
+          overrides: [mediaRepositoryProvider.overrideWithValue(media)],
+        ));
+        await tester.pump();
+        await tester.pump();
+        final imgSemFinder = find.descendant(
+          of: find.byKey(const Key('itemImage')),
+          matching: find.byType(Semantics),
+        );
+        for (var i = 0; i < 40 && imgSemFinder.evaluate().isEmpty; i++) {
+          await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 25)));
+          await tester.pump();
+        }
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('itemImage')), findsOneWidget);
+        final semNode = tester.getSemantics(imgSemFinder);
+        expect(semNode.flagsCollection.isImage, isTrue);
+        expect(semNode.label, 'Photo of the choir');
+        await tester.tap(find.byKey(const Key('itemImageTap')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('itemImage')), findsNWidgets(2)); // card + viewer
+        expect(media.loads, 1); // cached
+      } finally {
+        sem.dispose();
+      }
     });
 
     testWidgets('missing media doc falls back to the placeholder', (tester) async {
@@ -707,23 +724,40 @@ void main() {
     });
 
     testWidgets('priest card: person icon without a photo, the photo with one', (tester) async {
-      final media = _FakeMedia()..docs['m1'] = _tinyPng;
-      MediaCache.instance.clear();
-      await tester.pumpWidget(_app(
-        Column(children: [
-          PriestCard(Priest.fromMap('a', {'name': 'القمص بموا'})),
-          PriestCard(Priest.fromMap('b', {
-            'name': 'القس بيجول',
-            'image': {'source': 'inline', 'mediaId': 'm1'}
-          })),
-        ]),
-        overrides: [mediaRepositoryProvider.overrideWithValue(media)],
-      ));
-      await tester.pumpAndSettle();
-      expect(find.byIcon(Icons.person), findsOneWidget);
-      expect(find.byKey(const Key('itemImage')), findsOneWidget);
-      // alt falls back to the name
-      expect(tester.widget<Image>(find.byKey(const Key('itemImage'))).semanticLabel, 'القس بيجول');
+      final sem = tester.ensureSemantics();
+      try {
+        final media = _FakeMedia()..docs['m1'] = _tinyPng;
+        MediaCache.instance.clear();
+        await tester.pumpWidget(_app(
+          Column(children: [
+            PriestCard(Priest.fromMap('a', {'name': 'القمص بموا'})),
+            PriestCard(Priest.fromMap('b', {
+              'name': 'القس بيجول',
+              'image': {'source': 'inline', 'mediaId': 'm1'}
+            })),
+          ]),
+          overrides: [mediaRepositoryProvider.overrideWithValue(media)],
+        ));
+        await tester.pump();
+        await tester.pump();
+        final imgSemFinder = find.descendant(
+          of: find.byKey(const Key('itemImage')),
+          matching: find.byType(Semantics),
+        );
+        for (var i = 0; i < 40 && imgSemFinder.evaluate().isEmpty; i++) {
+          await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 25)));
+          await tester.pump();
+        }
+        await tester.pumpAndSettle();
+        expect(find.byIcon(Icons.person), findsOneWidget);
+        expect(find.byKey(const Key('itemImage')), findsOneWidget);
+        // alt falls back to the name
+        final semNode = tester.getSemantics(imgSemFinder);
+        expect(semNode.flagsCollection.isImage, isTrue);
+        expect(semNode.label, 'القس بيجول');
+      } finally {
+        sem.dispose();
+      }
     });
   });
 

@@ -396,23 +396,36 @@ void main() {
         client: MockClient((_) async => throw const SocketException('offline')),
       );
 
-      late Future<Uint8List?> pendingLoad;
-      await tester.pumpWidget(
-        MaterialApp(
-          home: MediaImageView(
-            image: const MediaImage(source: MediaSource.url, url: goodUrl, alt: 'Cached Saint'),
-            semanticLabel: 'Cached Saint',
-            urlLoader: (u) => pendingLoad = Zone.root.run(() => offlineCache.get(u)),
-            placeholder: const SizedBox(key: Key('ph')),
+      final sem = tester.ensureSemantics();
+      try {
+        late Future<Uint8List?> pendingLoad;
+        await tester.pumpWidget(
+          MaterialApp(
+            home: MediaImageView(
+              image: const MediaImage(source: MediaSource.url, url: goodUrl, alt: 'Cached Saint'),
+              semanticLabel: 'Cached Saint',
+              urlLoader: (u) => pendingLoad = Zone.root.run(() => offlineCache.get(u)),
+              placeholder: const SizedBox(key: Key('ph')),
+            ),
           ),
-        ),
-      );
-      await tester.runAsync(() => pendingLoad);
-      await tester.pumpAndSettle();
+        );
+        await tester.runAsync(() => pendingLoad);
+        await tester.pump();
+        final imgSemFinder = find.descendant(
+          of: find.byKey(const Key('itemImage')),
+          matching: find.byType(Semantics),
+        );
+        for (var i = 0; i < 40 && imgSemFinder.evaluate().isEmpty; i++) {
+          await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 25)));
+          await tester.pump();
+        }
+        await tester.pumpAndSettle();
 
-      final img = tester.widget<Image>(find.byKey(const Key('itemImage')));
-      expect(img.semanticLabel, 'Cached Saint');
-      expect(img.image, isA<MemoryImage>());
+        final img = tester.widget<Image>(find.byKey(const Key('itemImage')));
+        expect(img.image, isA<MemoryImage>());
+        final semNode = tester.getSemantics(imgSemFinder);
+        expect(semNode.flagsCollection.isImage, isTrue);
+        expect(semNode.label, 'Cached Saint');
 
       // Now test decode error -> evicts corrupt non-zero disk file cleanly.
       const badUrl = 'https://example.org/corrupt-image.png';
@@ -474,6 +487,9 @@ void main() {
       await tester.runAsync(() => pendingLoad);
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('itemImage')), findsOneWidget);
+      } finally {
+        sem.dispose();
+      }
     });
   });
 }

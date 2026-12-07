@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:church_portal/app.dart';
 import 'package:church_portal/core/theme.dart';
@@ -182,38 +184,115 @@ void main() {
     });
 
     testWidgets('content images keep semanticLabel without stray empty child nodes ($langTag)', (tester) async {
+      PaintingBinding.instance.imageCache.clear();
+      PaintingBinding.instance.imageCache.clearLiveImages();
       final sem = tester.ensureSemantics();
-
-      final alt = isAr ? 'صورة قداس العيد' : 'Feast liturgy photo';
-      await tester.pumpWidget(_wrapWidget(
-        SizedBox(
-          width: 120,
-          height: 90,
-          child: MediaImageView(
-            image: MediaImage.inline('m1', alt: alt),
-            loader: (_) async => _png1x1,
-            semanticLabel: alt,
-            cache: MediaCache(),
-            placeholder: const SizedBox.shrink(),
+      try {
+        final alt = isAr ? 'صورة قداس العيد' : 'Feast liturgy photo';
+        final completer = Completer<Uint8List?>();
+        final cache = MediaCache();
+        await tester.pumpWidget(_wrapWidget(
+          SizedBox(
+            width: 120,
+            height: 90,
+            child: MediaImageView(
+              image: MediaImage.inline('m1', alt: alt),
+              loader: (_) => completer.future,
+              semanticLabel: alt,
+              cache: cache,
+              placeholder: const SizedBox(key: Key('imgPh')),
+            ),
           ),
-        ),
-        locale: locale,
-      ));
-      await tester.pump();
-      await tester.pump();
-      await tester.runAsync(() => Future.delayed(const Duration(milliseconds: 50)));
-      await tester.pumpAndSettle();
+          locale: locale,
+        ));
+        await tester.pump();
+        // While loading (before a frame resolves), image semantics must not be exposed.
+        expect(_allSemanticsNodes(tester).where((n) => n.flagsCollection.isImage || n.label.contains(alt)), isEmpty);
 
-      final nodes = _allSemanticsNodes(tester);
-      expect(find.byType(Image), findsOneWidget);
-      final imgNodes = nodes.where((n) => n.flagsCollection.isImage && n.label.contains(alt)).toList();
-      expect(
-        imgNodes,
-        hasLength(1),
-        reason: 'nodes: ${nodes.map((n) => 'id=${n.id} img=${n.flagsCollection.isImage} label=${n.label}').join(' | ')}',
-      );
-      expect(imgNodes.single.hasChildren, isFalse);
-      sem.dispose();
+        completer.complete(_png1x1);
+        await tester.pump();
+        await tester.pump();
+        for (var i = 0; i < 40; i++) {
+          if (_allSemanticsNodes(tester).any((n) => n.flagsCollection.isImage && n.label.contains(alt))) break;
+          await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 25)));
+          await tester.pump();
+        }
+        await tester.pumpAndSettle();
+
+        final nodes = _allSemanticsNodes(tester);
+        expect(find.byType(Image), findsOneWidget);
+        final imgNodes = nodes.where((n) => n.flagsCollection.isImage && n.label.contains(alt)).toList();
+        expect(
+          imgNodes,
+          hasLength(1),
+          reason: 'nodes: ${nodes.map((n) => 'id=${n.id} img=${n.flagsCollection.isImage} label=${n.label}').join(' | ')}',
+        );
+        expect(imgNodes.single.hasChildren, isFalse);
+
+        // Re-mounting with cached bytes triggers synchronous frame handling (wasSync) and preserves the same leaf node.
+        await tester.pumpWidget(_wrapWidget(
+          SizedBox(
+            key: const ValueKey('syncImageSlot'),
+            width: 120,
+            height: 90,
+            child: MediaImageView(
+              image: MediaImage.inline('m1', alt: alt),
+              loader: (_) async => _png1x1,
+              semanticLabel: alt,
+              cache: cache,
+              placeholder: const SizedBox(key: Key('imgPh')),
+            ),
+          ),
+          locale: locale,
+        ));
+        await tester.pump();
+        await tester.pump();
+        final syncNodes = _allSemanticsNodes(tester);
+        final syncImgNodes = syncNodes.where((n) => n.flagsCollection.isImage && n.label.contains(alt)).toList();
+        expect(syncImgNodes, hasLength(1));
+        expect(syncImgNodes.single.hasChildren, isFalse);
+      } finally {
+        sem.dispose();
+      }
+    });
+
+    testWidgets('failed/corrupt images keep placeholder excluded without exposing image semantics ($langTag)',
+        (tester) async {
+      PaintingBinding.instance.imageCache.clear();
+      PaintingBinding.instance.imageCache.clearLiveImages();
+      final sem = tester.ensureSemantics();
+      try {
+        final alt = isAr ? 'صورة تالفة' : 'Broken image';
+        final corruptPng = Uint8List.fromList([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 1, 2]);
+        await tester.pumpWidget(_wrapWidget(
+          SizedBox(
+            width: 120,
+            height: 90,
+            child: MediaImageView(
+              image: MediaImage.inline('m-corrupt', alt: alt),
+              loader: (_) async => corruptPng,
+              semanticLabel: alt,
+              cache: MediaCache(),
+              placeholder: const SizedBox(key: Key('imgErrPh'), child: Icon(Icons.broken_image_outlined)),
+            ),
+          ),
+          locale: locale,
+        ));
+        await tester.pump();
+        await tester.pump();
+        for (var i = 0; i < 40 && find.byKey(const Key('imgErrPh')).evaluate().isEmpty; i++) {
+          await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 25)));
+          await tester.pump();
+        }
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('imgErrPh')), findsOneWidget);
+        final nodes = _allSemanticsNodes(tester);
+        expect(nodes.where((n) => n.flagsCollection.isImage), isEmpty);
+        expect(nodes.where((n) => n.label.contains(alt)), isEmpty);
+      } finally {
+        sem.dispose();
+      }
     });
 
     testWidgets('single-action DirectoryCard merges into one tapable node with full labels ($langTag)', (tester) async {

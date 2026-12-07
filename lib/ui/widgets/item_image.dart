@@ -99,18 +99,17 @@ class _MediaImageViewState extends State<MediaImageView> {
   }
 
   Widget _frame(BuildContext context, Widget child, int? frame, bool wasSync) {
-    if (wasSync) return ExcludeSemantics(child: child);
-    return ExcludeSemantics(
-      child: Stack(fit: StackFit.passthrough, children: [
-        if (frame == null) Positioned.fill(child: widget.placeholder),
-        AnimatedOpacity(
-          opacity: frame == null ? 0 : 1,
-          duration: const Duration(milliseconds: 300),
-          curve: Curves.easeOut,
-          child: child,
-        ),
-      ]),
-    );
+    final label = widget.semanticLabel.isEmpty ? null : widget.semanticLabel;
+    if (wasSync) return _withImageSemantics(label, child);
+    return Stack(fit: StackFit.passthrough, children: [
+      if (frame == null) Positioned.fill(child: ExcludeSemantics(child: widget.placeholder)),
+      AnimatedOpacity(
+        opacity: frame == null ? 0 : 1,
+        duration: const Duration(milliseconds: 300),
+        curve: Curves.easeOut,
+        child: frame == null ? ExcludeSemantics(child: child) : _withImageSemantics(label, child),
+      ),
+    ]);
   }
 
   Widget _error(BuildContext context, Object error, StackTrace? stack) {
@@ -128,7 +127,7 @@ class _MediaImageViewState extends State<MediaImageView> {
   }
 
   Widget _withImageSemantics(String? label, Widget child) => label == null
-      ? child
+      ? ExcludeSemantics(child: child)
       : Semantics(
           container: true,
           image: true,
@@ -139,21 +138,17 @@ class _MediaImageViewState extends State<MediaImageView> {
 
   @override
   Widget build(BuildContext context) {
-    final label = widget.semanticLabel.isEmpty ? null : widget.semanticLabel;
     if (widget.image.isRemote && kIsWeb) {
-      return _withImageSemantics(
-        label,
-        Image(
-          image: _sizedProvider(
-            // Hosts without CORS headers still display on the web (<img> fallback).
-            NetworkImage(widget.image.url, webHtmlElementStrategy: WebHtmlElementStrategy.fallback),
-          ),
-          key: widget.keyed ? const Key('itemImage') : null,
-          fit: widget.fit,
-          excludeFromSemantics: true,
-          frameBuilder: _frame,
-          errorBuilder: _error,
+      return Image(
+        image: _sizedProvider(
+          // Hosts without CORS headers still display on the web (<img> fallback).
+          NetworkImage(widget.image.url, webHtmlElementStrategy: WebHtmlElementStrategy.fallback),
         ),
+        key: widget.keyed ? const Key('itemImage') : null,
+        fit: widget.fit,
+        excludeFromSemantics: true,
+        frameBuilder: _frame,
+        errorBuilder: _error,
       );
     }
     final future = _bytes;
@@ -169,17 +164,14 @@ class _MediaImageViewState extends State<MediaImageView> {
           return ExcludeSemantics(child: widget.placeholder);
         }
         _failedRemoteUrl = null;
-        return _withImageSemantics(
-          label,
-          Image(
-            image: _sizedProvider(MemoryImage(data)),
-            key: widget.keyed ? const Key('itemImage') : null,
-            fit: widget.fit,
-            gaplessPlayback: true,
-            excludeFromSemantics: true,
-            frameBuilder: _frame,
-            errorBuilder: _error,
-          ),
+        return Image(
+          image: _sizedProvider(MemoryImage(data)),
+          key: widget.keyed ? const Key('itemImage') : null,
+          fit: widget.fit,
+          gaplessPlayback: true,
+          excludeFromSemantics: true,
+          frameBuilder: _frame,
+          errorBuilder: _error,
         );
       },
     );
