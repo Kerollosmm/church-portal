@@ -199,21 +199,27 @@ class CustomPageCard extends StatelessWidget {
             Padding(
               padding: const EdgeInsets.all(Space.card),
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Row(children: [
-                  Container(
-                    padding: const EdgeInsets.all(10),
-                    decoration: BoxDecoration(color: context.pal.surfaceAlt, borderRadius: BorderRadius.circular(4)),
-                    child: Icon(Icons.article_rounded, color: context.pal.primary),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Text(title, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16, height: 1.4)),
-                  ),
-                ]),
-                if (sub.isNotEmpty) ...[
-                  const SizedBox(height: Space.s),
-                  Text(sub, style: const TextStyle(height: 1.6)),
-                ],
+                MergeSemantics(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Row(children: [
+                      ExcludeSemantics(
+                        child: Container(
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(color: context.pal.surfaceAlt, borderRadius: BorderRadius.circular(4)),
+                          child: Icon(Icons.article_rounded, color: context.pal.primary),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Text(title, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16, height: 1.4)),
+                      ),
+                    ]),
+                    if (sub.isNotEmpty) ...[
+                      const SizedBox(height: Space.s),
+                      Text(sub, style: const TextStyle(height: 1.6)),
+                    ],
+                  ]),
+                ),
                 const SizedBox(height: 10),
                 ActionChipButton(
                   icon: Icons.arrow_forward_rounded,

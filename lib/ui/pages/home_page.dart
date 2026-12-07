@@ -229,7 +229,7 @@ class _AnnouncementBanner extends StatelessWidget {
         border: Border.all(color: context.pal.ornament.withValues(alpha: 0.6)),
       ),
       child: Row(children: [
-        Icon(Icons.campaign_outlined, color: primary),
+        ExcludeSemantics(child: Icon(Icons.campaign_outlined, color: primary)),
         const SizedBox(width: 10),
         Expanded(child: Text(text, style: const TextStyle(fontWeight: FontWeight.w700, height: 1.6))),
         if (link.isNotEmpty)
@@ -408,6 +408,7 @@ class _PatronsTeaser extends ConsumerWidget {
                           painting,
                           fit: BoxFit.cover,
                           alignment: const Alignment(0, -0.6),
+                          excludeFromSemantics: true,
                           // Width only: both axes would decode the 720×894 portrait
                           // into a square and squash the face before the crop.
                           cacheWidth: (halo * MediaQuery.devicePixelRatioOf(context)).round().clamp(1, 720),
@@ -417,12 +418,16 @@ class _PatronsTeaser extends ConsumerWidget {
               const SizedBox(width: 16),
               Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text(name, style: displayStyle(context, size: narrow ? 20 : 24, color: context.pal.primary)),
-                  const SizedBox(height: 2),
-                  Text(context.pick(saint.bioAr, saint.bioEn),
-                      maxLines: 3,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(color: context.pal.ink, fontSize: 14, height: 1.7)),
+                  MergeSemantics(
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Text(name, style: displayStyle(context, size: narrow ? 20 : 24, color: context.pal.primary)),
+                      const SizedBox(height: 2),
+                      Text(context.pick(saint.bioAr, saint.bioEn),
+                          maxLines: 3,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(color: context.pal.ink, fontSize: 14, height: 1.7)),
+                    ]),
+                  ),
                   if (path != null) DetailsLink(path: path, title: name, id: saint.id),
                 ]),
               ),
@@ -533,7 +538,7 @@ class _QuickContacts extends ConsumerWidget {
           padding: const EdgeInsets.all(16),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Row(children: [
-              Icon(Icons.call_rounded, color: context.pal.primary),
+              ExcludeSemantics(child: Icon(Icons.call_rounded, color: context.pal.primary)),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(context.tr('phones'),
@@ -571,13 +576,15 @@ class PhoneRow extends StatelessWidget {
       padding: const EdgeInsets.symmetric(vertical: 4),
       child: Row(children: [
         Expanded(
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(context.pick(phone.labelAr, phone.labelEn), style: TextStyle(color: context.pal.muted, fontSize: 12)),
-            Directionality(
-              textDirection: TextDirection.ltr,
-              child: Text(phone.number, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16, letterSpacing: 0.5)),
-            ),
-          ]),
+          child: MergeSemantics(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(context.pick(phone.labelAr, phone.labelEn), style: TextStyle(color: context.pal.muted, fontSize: 12)),
+              Directionality(
+                textDirection: TextDirection.ltr,
+                child: Text(phone.number, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16, letterSpacing: 0.5)),
+              ),
+            ]),
+          ),
         ),
         IconButton.filledTonal(
           tooltip: actionSemanticLabel(context.tr('call'), target),

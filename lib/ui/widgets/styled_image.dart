@@ -104,7 +104,7 @@ class CardLead extends ConsumerWidget {
     final img = _shown(ref, image);
     final style = resolveImageStyle(ref, collection, itemStyle);
     final Widget? lead = img == null
-        ? placeholder
+        ? (placeholder == null ? null : ExcludeSemantics(child: placeholder))
         : style == ImageStyles.avatar
             ? HaloAvatar(key: const Key('cardAvatar'), image: img, size: size, label: label, enlargeOnTap: enlargeOnTap)
             : null;

@@ -99,14 +99,15 @@ class _MediaImageViewState extends State<MediaImageView> {
   }
 
   Widget _frame(BuildContext context, Widget child, int? frame, bool wasSync) {
-    if (wasSync) return child;
+    final label = widget.semanticLabel.isEmpty ? null : widget.semanticLabel;
+    if (wasSync) return _withImageSemantics(label, child);
     return Stack(fit: StackFit.passthrough, children: [
-      if (frame == null) Positioned.fill(child: widget.placeholder),
+      if (frame == null) Positioned.fill(child: ExcludeSemantics(child: widget.placeholder)),
       AnimatedOpacity(
         opacity: frame == null ? 0 : 1,
         duration: const Duration(milliseconds: 300),
         curve: Curves.easeOut,
-        child: child,
+        child: frame == null ? ExcludeSemantics(child: child) : _withImageSemantics(label, child),
       ),
     ]);
   }
@@ -115,7 +116,7 @@ class _MediaImageViewState extends State<MediaImageView> {
     if (widget.image.isRemote && !kIsWeb) {
       unawaited((widget.urlEvictor ?? UrlImageCache.instance.evict)(widget.image.url));
     }
-    return widget.placeholder;
+    return ExcludeSemantics(child: widget.placeholder);
   }
 
   ImageProvider<Object> _sizedProvider(ImageProvider<Object> base) {
@@ -125,9 +126,18 @@ class _MediaImageViewState extends State<MediaImageView> {
     return ResizeImage.resizeIfNeeded(widget.cacheWidth, widget.cacheHeight, base);
   }
 
+  Widget _withImageSemantics(String? label, Widget child) => label == null
+      ? ExcludeSemantics(child: child)
+      : Semantics(
+          container: true,
+          image: true,
+          label: label,
+          excludeSemantics: true,
+          child: child,
+        );
+
   @override
   Widget build(BuildContext context) {
-    final label = widget.semanticLabel.isEmpty ? null : widget.semanticLabel;
     if (widget.image.isRemote && kIsWeb) {
       return Image(
         image: _sizedProvider(
@@ -136,14 +146,13 @@ class _MediaImageViewState extends State<MediaImageView> {
         ),
         key: widget.keyed ? const Key('itemImage') : null,
         fit: widget.fit,
-        semanticLabel: label,
-        excludeFromSemantics: label == null,
+        excludeFromSemantics: true,
         frameBuilder: _frame,
         errorBuilder: _error,
       );
     }
     final future = _bytes;
-    if (future == null) return widget.placeholder;
+    if (future == null) return ExcludeSemantics(child: widget.placeholder);
     return FutureBuilder<Uint8List?>(
       future: future,
       builder: (context, snap) {
@@ -152,7 +161,7 @@ class _MediaImageViewState extends State<MediaImageView> {
           if (widget.image.isRemote && snap.connectionState == ConnectionState.done) {
             _failedRemoteUrl = widget.image.url;
           }
-          return widget.placeholder;
+          return ExcludeSemantics(child: widget.placeholder);
         }
         _failedRemoteUrl = null;
         return Image(
@@ -160,8 +169,7 @@ class _MediaImageViewState extends State<MediaImageView> {
           key: widget.keyed ? const Key('itemImage') : null,
           fit: widget.fit,
           gaplessPlayback: true,
-          semanticLabel: label,
-          excludeFromSemantics: label == null,
+          excludeFromSemantics: true,
           frameBuilder: _frame,
           errorBuilder: _error,
         );
@@ -276,7 +284,7 @@ class ItemImage extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final img = image;
     final show = ref.watch(featuresProvider.select((f) => f.showImages));
-    if (img == null || !show) return placeholder;
+    if (img == null || !show) return ExcludeSemantics(child: placeholder);
     final loader = ref.watch(mediaRepositoryProvider)?.load;
     final alt = imageAltFor(img.alt, label, english: !context.isAr);
     final coverCache = (size * MediaQuery.devicePixelRatioOf(context)).round().clamp(1, 720);

@@ -206,7 +206,7 @@ class PageIntro extends ConsumerWidget {
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Icon(Icons.campaign_outlined, color: context.pal.goldText),
+            ExcludeSemantics(child: Icon(Icons.campaign_outlined, color: context.pal.goldText)),
             const SizedBox(width: 10),
             Expanded(child: Text(text, style: TextStyle(height: 1.75, color: context.pal.ink))),
           ],
@@ -362,12 +362,14 @@ class _SkeletonBoxState extends State<SkeletonBox> with SingleTickerProviderStat
       );
 
   @override
-  Widget build(BuildContext context) => _static
-      ? _box(context.pal.surfaceAlt)
-      : AnimatedBuilder(
-          animation: _c,
-          builder: (_, _) => _box(Color.lerp(context.pal.surfaceAlt, context.pal.surface, _c.value)),
-        );
+  Widget build(BuildContext context) => ExcludeSemantics(
+        child: _static
+            ? _box(context.pal.surfaceAlt)
+            : AnimatedBuilder(
+                animation: _c,
+                builder: (_, _) => _box(Color.lerp(context.pal.surfaceAlt, context.pal.surface, _c.value)),
+              ),
+      );
 }
 
 /// A list of card-shaped skeletons.
@@ -549,7 +551,7 @@ class Pill extends StatelessWidget {
     child: Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        if (icon != null) ...[Icon(icon, size: 14, color: fg), const SizedBox(width: 4)],
+        if (icon != null) ...[ExcludeSemantics(child: Icon(icon, size: 14, color: fg)), const SizedBox(width: 4)],
         // Long labels (e.g. several active seasons) wrap/ellipsize instead
         // of overflowing narrow cards.
         Flexible(
@@ -638,9 +640,11 @@ class IconLine extends StatelessWidget {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Padding(
-            padding: const EdgeInsets.only(top: 3),
-            child: Icon(icon, size: 16, color: context.pal.muted),
+          ExcludeSemantics(
+            child: Padding(
+              padding: const EdgeInsets.only(top: 3),
+              child: Icon(icon, size: 16, color: context.pal.muted),
+            ),
           ),
           const SizedBox(width: 6),
           Expanded(
@@ -844,20 +848,22 @@ class _FooterState extends ConsumerState<Footer> {
             const ChurchSeal(size: 56),
             const SizedBox(width: 12),
             Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(name, style: displayStyle(context, size: 18, color: primary, height: 1.45)),
-                  Text(context.tr('denomination'), style: TextStyle(color: context.pal.goldText, fontSize: 13)),
-                  if (s != null && features.enabled(Sections.contactInfo))
-                    Padding(
-                      padding: const EdgeInsets.only(top: 2),
-                      child: Text(
-                        context.pick(s.addressAr, s.addressEn),
-                        style: TextStyle(color: context.pal.muted, fontSize: 13, height: 1.6),
+              child: MergeSemantics(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(name, style: displayStyle(context, size: 18, color: primary, height: 1.45)),
+                    Text(context.tr('denomination'), style: TextStyle(color: context.pal.goldText, fontSize: 13)),
+                    if (s != null && features.enabled(Sections.contactInfo))
+                      Padding(
+                        padding: const EdgeInsets.only(top: 2),
+                        child: Text(
+                          context.pick(s.addressAr, s.addressEn),
+                          style: TextStyle(color: context.pal.muted, fontSize: 13, height: 1.6),
+                        ),
                       ),
-                    ),
-                ],
+                  ],
+                ),
               ),
             ),
           ],
@@ -1111,14 +1117,29 @@ class _FooterState extends ConsumerState<Footer> {
                         )
                       else ...[
                         if (sigButtons.isNotEmpty) Row(mainAxisAlignment: MainAxisAlignment.center, children: sigButtons),
-                        signature,
+                        MergeSemantics(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              signature,
+                              const SizedBox(height: 2),
+                              Text(
+                                '© ${localDigits(context, '$year')} — ${context.tr('rights')}',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(color: context.pal.muted, fontSize: 12.5),
+                              ),
+                            ],
+                          ),
+                        ),
                       ],
-                      const SizedBox(height: 2),
-                      Text(
-                        '© ${localDigits(context, '$year')} — ${context.tr('rights')}',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(color: context.pal.muted, fontSize: 12.5),
-                      ),
+                      if (wide) ...[
+                        const SizedBox(height: 2),
+                        Text(
+                          '© ${localDigits(context, '$year')} — ${context.tr('rights')}',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(color: context.pal.muted, fontSize: 12.5),
+                        ),
+                      ],
                       SteadySeedNote(
                         servingSeed: servingSeed,
                         // Live Firestore: only a lasting fallback is worth a

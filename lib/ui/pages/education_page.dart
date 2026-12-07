@@ -128,21 +128,23 @@ class _TimelineItem extends ConsumerWidget {
         ref.watch(pushSettingsProvider.select((p) => p.remindsFor(EventKey.meeting(m.id))));
     return IntrinsicHeight(
       child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        SizedBox(
-          width: 28,
-          child: Column(children: [
-            const SizedBox(height: 18),
-            Container(
-              width: 14,
-              height: 14,
-              decoration: BoxDecoration(
-                color: context.pal.ornament,
-                shape: BoxShape.circle,
-                border: Border.all(color: context.pal.primary, width: 2),
+        ExcludeSemantics(
+          child: SizedBox(
+            width: 28,
+            child: Column(children: [
+              const SizedBox(height: 18),
+              Container(
+                width: 14,
+                height: 14,
+                decoration: BoxDecoration(
+                  color: context.pal.ornament,
+                  shape: BoxShape.circle,
+                  border: Border.all(color: context.pal.primary, width: 2),
+                ),
               ),
-            ),
-            if (!isLast) Expanded(child: Container(width: 2, color: context.pal.ornament.withValues(alpha: 0.5))),
-          ]),
+              if (!isLast) Expanded(child: Container(width: 2, color: context.pal.ornament.withValues(alpha: 0.5))),
+            ]),
+          ),
         ),
         const SizedBox(width: 8),
         Expanded(

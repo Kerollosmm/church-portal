@@ -246,7 +246,7 @@ class _DetailsBlockViewState extends State<_DetailsBlockView> {
                     ? Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          Divider(height: 1, color: context.pal.hairline),
+                          ExcludeSemantics(child: Divider(height: 1, color: context.pal.hairline)),
                           Padding(
                             padding: const EdgeInsetsDirectional.fromSTEB(16, 12, 16, 16),
                             child: SelectableText(

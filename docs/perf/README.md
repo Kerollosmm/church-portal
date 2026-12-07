@@ -107,6 +107,16 @@ Measured before any optimization changes (commit `45ae476` deployed on Hosting; 
 - **`Icon-192.png` kept uncompressed (`web/icons/Icon-192.png`, `57,431 B`):** Loaded by `web/manifest.json` for PWA installability/Lighthouse checks. Pure lossless compression (`Pillow optimize=True, compress_level=9`) saves only `952 B` (below the `20 KB` threshold), and 256-palette quantization is lossy and was rejected.
 - **Note:** `Live post-deploy verification: Pending merge & deploy (will append before/after harness medians in docs/perf/README.md after Deploy completes).`
 
+## Semantics Trim Pass (`perf/semantics-trim`, `ADR-127`)
+
+- Kept `ensureWebSemantics()` always-on; wrapped purely decorative artwork, ornaments, icons, timeline rails, dividers, skeletons, and fallback placeholders in `ExcludeSemantics`; preserved loaded `MediaImageView` `semanticLabel` (`Semantics(container: true, image: true, excludeSemantics: true)`); and applied `MergeSemantics` only to `DirectoryCard` (single action) and static non-interactive text sub-blocks (`NextMassCard` summary, `PhoneRow` label/number, `_PatronsTeaser` name/bio, `CustomPageCard` title/subtitle, `Footer` identity/signature) — never across multi-action cards (`NextMassCard`, `LiturgyCard`, `PhoneRow`, `_QuickContacts`, `_ActivityCard`, `_FacilityCard`, `ChurchMap`, `AlertBanner`, `TopEventCard`).
+- **Same-machine headed `--profile` scroll comparison (`flutter build web --profile`, Chrome `400x900` & `1400x900`, `40 Hz` virtual display vsync):**
+  - `400 px` BEFORE (`c7979ff`): Flutter `Frame` `p50 = 13.27 ms` / `p95 = 25.15 ms` (`1` frame `> 50 ms`), `SEMANTICS (root)` `p50 = 2.14 ms` / `p95 = 10.29 ms` (`max = 26.32 ms`), `FireAnimationFrame` active `p50 = 18.21 ms` / `p95 = 35.10 ms` (`6` frames `> 50 ms`).
+  - `400 px` AFTER (`perf/semantics-trim`): Flutter `Frame` `p50 = 11.91 ms` / **`p95 = 20.46 ms` (`-18.6%`, `0` frames `> 50 ms`)**, `SEMANTICS (root)` `p50 = 1.93 ms` / **`p95 = 7.68 ms` (`-25.4%`)**, `FireAnimationFrame` active `p50 = 15.96 ms` / `p95 = 28.98 ms` (`3` frames `> 50 ms`).
+  - `1400 px` BEFORE (`c7979ff`): Flutter `Frame` `p50 = 15.83 ms` / `p95 = 28.86 ms` (`0` frames `> 50 ms`), `SEMANTICS (root)` `p50 = 3.30 ms` / `p95 = 12.67 ms`, `FireAnimationFrame` active `p50 = 23.16 ms` / `p95 = 45.07 ms` (`11` frames `> 50 ms`).
+  - `1400 px` AFTER (`perf/semantics-trim`): Flutter `Frame` `p50 = 15.26 ms` / **`p95 = 27.23 ms` (`-5.6%`, `0` frames `> 50 ms`)**, `SEMANTICS (root)` `p50 = 2.60 ms` (`-21.2%`) / **`p95 = 11.98 ms` (`-5.4%`)**, `FireAnimationFrame` active `p50 = 22.50 ms` / `p95 = 41.53 ms` (`11` frames `> 50 ms`).
+- **Note:** Final live harness & `docs/perf/README.md` closeout are on hold pending live PSI font/LCP/TBT fixes.
+
 ## Final KPI Summary (P0 Baseline -> Final P5)
 
 | KPI | P0 Baseline | Final (P5 `05c78d8`) | Target | Status |

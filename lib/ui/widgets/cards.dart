@@ -133,14 +133,16 @@ class LiturgyCard extends ConsumerWidget {
       child: Padding(
         padding: const EdgeInsets.all(14),
         child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Container(
-            width: 46,
-            height: 46,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              gradient: context.pal.barGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter),
+          ExcludeSemantics(
+            child: Container(
+              width: 46,
+              height: 46,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                gradient: context.pal.barGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter),
+              ),
+              child: Icon(_icon, color: context.pal.onBarAccent, size: 22),
             ),
-            child: Icon(_icon, color: context.pal.onBarAccent, size: 22),
           ),
           const SizedBox(width: 12),
           Expanded(
@@ -355,7 +357,7 @@ class NextMassCard extends ConsumerWidget {
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               Row(mainAxisSize: MainAxisSize.min, children: [
-                Icon(Icons.access_time_filled_rounded, color: pal.onBarAccent, size: 20),
+                ExcludeSemantics(child: Icon(Icons.access_time_filled_rounded, color: pal.onBarAccent, size: 20)),
                 const SizedBox(width: 8),
                 Flexible(
                   child: Text(context.tr(seasonal ? 'nextPrayer' : 'nextMass'),
@@ -461,22 +463,29 @@ class NextMassCard extends ConsumerWidget {
             : '${localDigits(context, '$m')} ${context.tr('minutesShort')}';
         countdown = context.tr('startsIn', {'t': t});
       }
-      children.add(Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
-        Pill(
-            eve
-                ? '${n.dayOffset == 0 ? context.tr('tonight') : dayLabel} • ${context.tr('eveOf', {'d': weekdayLabel(context, n.start.add(const Duration(days: 1)).weekday)})}'
-                : '$dayLabel • ${weekdayLabel(context, n.start.weekday)}',
-            color: context.pal.primary),
-        if (countdown != null) Pill(countdown, color: context.pal.goldText, icon: Icons.timer_outlined),
-      ]));
-      children.add(const SizedBox(height: 8));
-      children.add(Text(context.pick(n.liturgy.nameAr, n.liturgy.nameEn),
-          style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800)));
-      children.add(const SizedBox(height: 4));
-      children.add(TimeRangeText(n.liturgy.start, n.liturgy.end, large: true));
-      children.add(const SizedBox(height: 6));
-      children.add(IconLine(Icons.place_outlined, context.pick(n.liturgy.placeAr, n.liturgy.placeEn)));
-      children.add(IconLine(Icons.people_outline, context.pick(n.liturgy.audienceAr, n.liturgy.audienceEn)));
+      children.add(MergeSemantics(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
+              Pill(
+                  eve
+                      ? '${n.dayOffset == 0 ? context.tr('tonight') : dayLabel} • ${context.tr('eveOf', {'d': weekdayLabel(context, n.start.add(const Duration(days: 1)).weekday)})}'
+                      : '$dayLabel • ${weekdayLabel(context, n.start.weekday)}',
+                  color: context.pal.primary),
+              if (countdown != null) Pill(countdown, color: context.pal.goldText, icon: Icons.timer_outlined),
+            ]),
+            const SizedBox(height: 8),
+            Text(context.pick(n.liturgy.nameAr, n.liturgy.nameEn),
+                style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
+            const SizedBox(height: 4),
+            TimeRangeText(n.liturgy.start, n.liturgy.end, large: true),
+            const SizedBox(height: 6),
+            IconLine(Icons.place_outlined, context.pick(n.liturgy.placeAr, n.liturgy.placeEn)),
+            IconLine(Icons.people_outline, context.pick(n.liturgy.audienceAr, n.liturgy.audienceEn)),
+          ],
+        ),
+      ));
       children.add(ProgramDetails(n.liturgy.program, parallelText: parallelText, parallelThen: parallelThen));
       children.add(Padding(
         padding: const EdgeInsets.only(top: 8),
@@ -644,53 +653,58 @@ class DirectoryCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final primary = context.pal.primary;
-    return Card(
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onTap,
-        child: EdgeAccent(
-          child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            // Maroon badge (follows the admin colour preset).
-            Container(
-              width: 52,
-              height: 52,
-              decoration: BoxDecoration(
-                gradient: context.pal.barGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter),
-                borderRadius: BorderRadius.circular(16),
-              ),
-              child: Icon(icon, color: context.pal.onBarAccent, size: 24),
-            ),
-            const SizedBox(width: 14),
-            Expanded(
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(title, style: displayStyle(context, size: 21, color: primary, height: 1.35)),
-                if (subtitle.isNotEmpty) ...[
-                  const SizedBox(height: 2),
-                  Text(
-                    subtitle,
-                    maxLines: subtitleMaxLines,
-                    overflow: subtitleMaxLines != null ? TextOverflow.ellipsis : null,
-                    style: TextStyle(color: context.pal.muted, fontSize: 13.5, height: 1.55),
+    return MergeSemantics(
+      child: Card(
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: EdgeAccent(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                // Maroon badge (follows the admin colour preset).
+                ExcludeSemantics(
+                  child: Container(
+                    width: 52,
+                    height: 52,
+                    decoration: BoxDecoration(
+                      gradient: context.pal.barGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter),
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                    child: Icon(icon, color: context.pal.onBarAccent, size: 24),
                   ),
-                ],
-                const SizedBox(height: 6),
-                // Flexible: "Learn more" wraps instead of overflowing at 320 px / 200% text.
-                Row(children: [
-                  Flexible(
-                    child: Text(context.tr('learnMore'),
-                        style: TextStyle(
-                            color: context.pal.primary, fontWeight: FontWeight.w700, fontSize: 13)),
-                  ),
-                  const SizedBox(width: 4),
-                  Icon(Icons.arrow_forward_rounded,
-                      size: 16, color: context.pal.primary),
-                ]),
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(title, style: displayStyle(context, size: 21, color: primary, height: 1.35)),
+                    if (subtitle.isNotEmpty) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        subtitle,
+                        maxLines: subtitleMaxLines,
+                        overflow: subtitleMaxLines != null ? TextOverflow.ellipsis : null,
+                        style: TextStyle(color: context.pal.muted, fontSize: 13.5, height: 1.55),
+                      ),
+                    ],
+                    const SizedBox(height: 6),
+                    // Flexible: "Learn more" wraps instead of overflowing at 320 px / 200% text.
+                    Row(children: [
+                      Flexible(
+                        child: Text(context.tr('learnMore'),
+                            style: TextStyle(
+                                color: context.pal.primary, fontWeight: FontWeight.w700, fontSize: 13)),
+                      ),
+                      const SizedBox(width: 4),
+                      ExcludeSemantics(
+                        child: Icon(Icons.arrow_forward_rounded, size: 16, color: context.pal.primary),
+                      ),
+                    ]),
+                  ]),
+                ),
               ]),
             ),
-          ]),
-        ),
+          ),
         ),
       ),
     );

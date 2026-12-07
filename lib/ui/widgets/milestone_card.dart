@@ -45,9 +45,11 @@ class MilestoneCard extends StatelessWidget {
                 size: 56,
                 label: title,
                 enlargeOnTap: detail == null,
-                placeholder: CircleAvatar(
-                  backgroundColor: context.pal.ornament.withValues(alpha: 0.18),
-                  child: Icon(_icon, color: context.pal.primary),
+                placeholder: ExcludeSemantics(
+                  child: CircleAvatar(
+                    backgroundColor: context.pal.ornament.withValues(alpha: 0.18),
+                    child: Icon(_icon, color: context.pal.primary),
+                  ),
                 ),
               ),
               if (m.year != null)
