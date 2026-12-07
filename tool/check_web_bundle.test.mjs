@@ -58,19 +58,15 @@ function createSyntheticBuild(t) {
     fs.writeFileSync(path.join(fontDir, font), fontData);
   }
 
-  // 5. assets/FontManifest.json with required Roboto alias (ADR-126)
+  // 5. assets/FontManifest.json with single deduplicated Roboto entry (ADR-128)
   fs.writeFileSync(
     path.join(tmpDir, 'assets', 'FontManifest.json'),
-    JSON.stringify([
-      {
-        family: 'IBMPlexSansArabic',
-        fonts: [{ asset: 'assets/fonts/IBMPlexSansArabic-Regular.ttf' }],
-      },
-      ...DEFAULT_REQUIRED_FONT_FAMILIES.map((family) => ({
+    JSON.stringify(
+      DEFAULT_REQUIRED_FONT_FAMILIES.map((family) => ({
         family,
         fonts: [{ asset: 'assets/fonts/IBMPlexSansArabic-Regular.ttf' }],
-      })),
-    ])
+      }))
+    )
   );
 
   return tmpDir;
@@ -302,8 +298,34 @@ test('checkWebBundle fails when FontManifest.json lacks a populated Roboto famil
     });
     assert.equal(result.success, false);
     assert.equal(result.fontManifest.passed, false);
-    assert.ok(result.errors.some((e) => e.includes('missing required "Roboto" family alias')));
+    assert.ok(result.errors.some((e) => e.includes('missing required "Roboto" family entry')));
   }
+});
+
+test('checkWebBundle fails when FontManifest.json maps the same font asset to multiple families', (t) => {
+  const dir = createSyntheticBuild(t);
+  fs.writeFileSync(
+    path.join(dir, 'assets', 'FontManifest.json'),
+    JSON.stringify([
+      {
+        family: 'Plex',
+        fonts: [{ asset: 'assets/fonts/IBMPlexSansArabic-Regular.ttf' }],
+      },
+      {
+        family: 'Roboto',
+        fonts: [{ asset: 'assets/fonts/IBMPlexSansArabic-Regular.ttf' }],
+      },
+    ])
+  );
+  const result = checkWebBundle(dir, {
+    maxGzipBytes: 50000,
+    minPartCount: 6,
+    minFontBytes: 20480,
+  });
+  assert.equal(result.success, false);
+  assert.equal(result.fontManifest.passed, false);
+  assert.equal(result.fontManifest.duplicateAssets.length, 1);
+  assert.ok(result.errors.some((e) => e.includes('causing duplicate downloads')));
 });
 
 test('checkWebBundle fails when FontManifest.json is missing or malformed', (t) => {

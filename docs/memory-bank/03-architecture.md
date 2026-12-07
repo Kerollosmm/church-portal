@@ -11,7 +11,7 @@
 | Routing | `go_router ^18.1.2` (`lib/router.dart`), **path URL strategy** (`usePathUrlStrategy()` in `main.dart`) |
 | Backend | Firebase: `cloud_firestore`, `firebase_auth` (admins only), `firebase_app_check`, `firebase_ai` (Gemini), `firebase_core` |
 | Time | `timezone ^0.11.2` (IANA `Africa/Cairo`, `lib/domain/cairo_time.dart`) |
-| Fonts | Bundled (SIL OFL 1.1, `assets/fonts/`, licences registered in `main.dart`): **IBM Plex Sans Arabic** (body/UI, family `Plex`), **Lalezar** (poster display titles, `Lalezar`), **Aref Ruqaa** (calligraphic accent word, `Ruqaa`). `pubspec.yaml` also aliases `family: Roboto` to `IBMPlexSansArabic` Regular/Bold (`ADR-126`) so CanvasKit's `SkiaFontCollection.loadAssetFonts` never fetches `Roboto` from `fonts.gstatic.com`, and `ActionChipButton` sets `fontFamily: AppFonts.body`. No `google_fonts`, no runtime fetch (ADR-022 revised, branch `design/coptic-identity`) |
+| Fonts | Bundled (SIL OFL 1.1, `assets/fonts/`, licences registered in `main.dart`): **IBM Plex Sans Arabic** (body/UI, `AppFonts.body = 'Roboto'` — registered once under `family: Roboto` in `pubspec.yaml` pointing to `IBMPlexSansArabic` Regular/Bold so Material defaults and CanvasKit's `FontManifest` share a single font fetch with zero `fonts.gstatic.com` fallback or duplicate `.ttf` downloads, `ADR-126`/`ADR-128`), **Lalezar** (poster display titles, `Lalezar`), **Aref Ruqaa** (calligraphic accent word, `Ruqaa`). In `web/index.html`, `Lalezar-Regular.ttf` is fetched once via `FontFace` for `#splash h1` and handed off once to CanvasKit's `window.fetch`. No `google_fonts`, no runtime fetch (ADR-022 revised, branch `design/coptic-identity`) |
 | Links | `url_launcher` (`lib/core/launch.dart`) |
 | Web interop | `web` package (`<html lang>` sync, map iframe) |
 
@@ -491,7 +491,7 @@ Deferred isolation is mechanically enforced in CI via `python3 tool/fingerprint_
   video)`; `ChurchPortalApp` watches it with `select`, so the 30 s clock does not rebuild the theme).
 - **Public widgets never use `AppColors.burgundy*` directly**: they read `Theme.of(context).colorScheme.primary`
   (`test/accessibility_test.dart`); `primaryDarkOf` for tab gradients.
-- `buildTheme(locale, primary:)`: body `Plex`; headings `AppFonts.heading` (Lalezar); `displayStyle(context, …)` for
+- `buildTheme(locale, primary:)`: body `AppFonts.body` (`'Roboto'`, aliased in `pubspec.yaml` to `IBMPlexSansArabic`); headings `AppFonts.heading` (Lalezar); `displayStyle(context, …)` for
   poster titles; `kPanelRadius` 20, `kPanelShadow` soft warm shadow; cards are translucent cream with a hairline gold
   border.
 - **Layout tokens:** `Space` (`xs 4 · s 8 · m 12 · l 16 · xl 24 · xxl 32`, `grid 16`, `card 16`);
@@ -501,12 +501,15 @@ Deferred isolation is mechanically enforced in CI via `python3 tool/fingerprint_
 - Art & motion (`lib/ui/widgets/golden.dart`): `ArtAssets` (hero wide/tall, Nile, clouds, painted patrons, hero
   video wide/tall + posters), `HaloPortrait` (gold halo ring), `HaloCrossFill`, `LightRaysPainter` (blurred rays),
   `HeroStage` (full-bleed layers: still/poster with Ken Burns, `HeroVideo`, mirrored haze strip, rays — on **web** the
-  haze drift + ray shimmer are one CSS-animated DOM platform view, `HeroAmbientLayer` in `hero_ambient_web.dart`, with
-  the geometry shared in `HeroAmbientSpec` (ADR-037), so Flutter does not repaint per frame; each feathered
+  haze drift renders onto a single `<canvas class="hk-haze">` animated with CSS `transform` and ray shimmer runs across
+  phase canvases in one DOM platform view, `HeroAmbientLayer` in `hero_ambient_web.dart`, with
+  the geometry shared in `HeroAmbientSpec` (ADR-037 / ADR-128), so Flutter does not repaint per frame and no CSS
+  `background-image` div registers as a late LCP candidate; each feathered
   by `BottomFeather` in `hero_feather.dart` so the hero dissolves into the page — no box edges), `TextScrim`
   (elliptical radial glow bleeding past the text). `HeroVideo` (`hero_video.dart`, conditional export): web =
-  native `<video muted playsinline loop>` via `HtmlElementView.fromTagName` with a CSS mask + fade-in on `playing`
-  (`hero_video_web.dart`); Android/iOS = `video_player` (`hero_video_io.dart`), but phones do not build it
+  `<canvas class="hk-video">` via `HtmlElementView.fromTagName` painted from an off-DOM `<video>` (`_minFrameIntervalMs = 32`,
+  ~30 fps) with a CSS mask + fade-in on `playing` (`hero_video_web.dart`, preventing post-splash Desktop LCP hijacking, ADR-128);
+  Android/iOS = `video_player` (`hero_video_io.dart`), but phones do not build it
   (ADR-068). `HeroStage` plays **only the bundled
   clip** on desktop web (`assets/video/hero_clouds.mp4`; 9 s seamless loop since PR #33, ADR-042)
   over its poster. Phones show the poster still (`hero_poster.webp` / `hero_poster_tall.webp`): the PR #17

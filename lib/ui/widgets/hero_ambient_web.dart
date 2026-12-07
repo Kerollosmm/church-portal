@@ -13,10 +13,11 @@ import 'hero_feather.dart';
 /// The hero's gold haze drift and light-ray shimmer as one platform view
 /// (ADR-037), stacked right above the hero `<video>`:
 ///
-/// - **Haze**: the cloud texture, its mirror image and the texture again in
-///   a 3-wide strip, veiled top-to-bottom ([HeroAmbientSpec.hazeVeil]) with a
-///   CSS mask and slid two stage widths per minute with a CSS transform
-///   animation, exactly like the Flutter `_HazeDrift`.
+/// - **Haze**: the cloud texture, its mirror image and the texture again drawn
+///   onto a single 3-tile `<canvas>` strip (so CSS `background-image` never
+///   registers as a late HTML LCP candidate), veiled top-to-bottom
+///   ([HeroAmbientSpec.hazeVeil]) with a CSS mask and slid two stage widths per
+///   minute with a CSS transform animation, exactly like Flutter `_HazeDrift`.
 /// - **Rays**: [HeroAmbientSpec.shimmerPhases] canvases, each drawn once (per
 ///   size) with the same 14 rays as [LightRaysPainter] at evenly spaced
 ///   shimmer phases; CSS opacity animations crossfade between neighbouring
@@ -54,6 +55,9 @@ class _HeroAmbientLayerState extends State<HeroAmbientLayer> {
   static const _rayScale = 0.5;
 
   web.HTMLDivElement? _host;
+  web.HTMLCanvasElement? _hazeCanvas;
+  web.HTMLImageElement? _hazeImage;
+  Size _hazeDrawn = Size.zero;
   final List<web.HTMLCanvasElement> _canvases = [];
   web.ResizeObserver? _observer;
   Size _drawn = Size.zero;
@@ -72,11 +76,10 @@ class _HeroAmbientLayerState extends State<HeroAmbientLayer> {
     return '@keyframes hk-haze{from{transform:translate3d(0,0,0)}to{transform:translate3d(-66.6667%,0,0)}}'
         '@keyframes hk-ray{$tri}'
         '.hk-host{position:relative;width:100%;height:100%;overflow:hidden;pointer-events:none;direction:ltr;isolation:isolate}'
-        '.hk-haze{position:absolute;top:0;left:0;width:300%;height:100%;display:flex;opacity:0;transition:opacity .8s ease-out;'
+        '.hk-haze{position:absolute;top:0;left:0;width:300%;height:100%;display:block;opacity:0;transition:opacity .8s ease-out;'
         'will-change:transform;animation:hk-haze ${HeroAmbientSpec.hazeCycle.inMilliseconds}ms linear infinite;'
         '-webkit-mask-image:linear-gradient(to bottom, $veil);mask-image:linear-gradient(to bottom, $veil)}'
-        '.hk-in .hk-haze{opacity:1}'
-        '.hk-tile{flex:0 0 33.33334%;height:100%;background-position:center;background-size:cover;background-repeat:no-repeat}'
+        '.hk-in .hk-haze.hk-ready{opacity:1}'
         '.hk-rays{position:absolute;inset:0;isolation:isolate;opacity:0;transition:opacity .6s ease-out}'
         '.hk-rays.hk-ready{opacity:1}'
         '.hk-ray{position:absolute;inset:0;width:100%;height:100%;mix-blend-mode:plus-lighter;opacity:0;'
@@ -103,30 +106,12 @@ class _HeroAmbientLayerState extends State<HeroAmbientLayer> {
 
   void _buildLayers(web.HTMLDivElement host) {
     if (widget.haze) {
-      final strip = web.document.createElement('div') as web.HTMLDivElement..className = 'hk-haze';
-      final url = ui_web.assetManager.getAssetUrl(widget.clouds);
-      for (final mirror in [false, true, false]) {
-        final tile = web.document.createElement('div') as web.HTMLDivElement
-          ..className = 'hk-tile'
-          ..style.backgroundImage = 'url("$url")';
-        if (mirror) tile.style.transform = 'scaleX(-1)';
-        strip.append(tile);
-      }
-      host.append(strip);
+      _buildHaze(host);
     }
     if (widget.rays > 0) {
-      final rays = web.document.createElement('div') as web.HTMLDivElement..className = 'hk-rays';
-      final n = HeroAmbientSpec.shimmerPhases;
-      final cycle = HeroAmbientSpec.shimmerCycle.inMilliseconds;
-      for (var k = 0; k < n; k++) {
-        final c = web.document.createElement('canvas') as web.HTMLCanvasElement..className = 'hk-ray';
-        // Phase k peaks at shimmer k/n: start its animation (1 - k/n) into
-        // the cycle (a negative delay), so its weight is tri(t - k/n).
-        c.style.animationDelay = '-${((n - k) % n) * cycle ~/ n}ms';
-        _canvases.add(c);
-        rays.append(c);
-      }
-      host.append(rays);
+      _buildRays(host);
+    }
+    if (widget.haze || widget.rays > 0) {
       _observer = web.ResizeObserver(((JSArray<web.ResizeObserverEntry> _, web.ResizeObserver _) {
         _scheduleDraw();
       }).toJS)
@@ -139,11 +124,52 @@ class _HeroAmbientLayerState extends State<HeroAmbientLayer> {
     }).toJS);
   }
 
+  void _buildHaze(web.HTMLDivElement host) {
+    final canvas = web.document.createElement('canvas') as web.HTMLCanvasElement..className = 'hk-haze';
+    _hazeCanvas = canvas;
+    host.append(canvas);
+    _loadHazeImage(host, widget.clouds);
+  }
+
+  void _loadHazeImage(web.HTMLDivElement host, String cloudsAsset) {
+    _hazeDrawn = Size.zero;
+    final img = web.HTMLImageElement()
+      ..decoding = 'async'
+      ..alt = '';
+    _hazeImage = img;
+    void onReady() {
+      if (!identical(_host, host) || !identical(_hazeImage, img)) return;
+      final size = Size(host.clientWidth.toDouble(), host.clientHeight.toDouble());
+      if (!size.isEmpty) _drawHazeIfNeeded(size);
+    }
+
+    img.addEventListener('load', ((web.Event _) => onReady()).toJS);
+    img.src = ui_web.assetManager.getAssetUrl(cloudsAsset);
+    if (img.complete && img.naturalWidth > 0) onReady();
+  }
+
+  void _buildRays(web.HTMLDivElement host) {
+    final rays = web.document.createElement('div') as web.HTMLDivElement..className = 'hk-rays';
+    final n = HeroAmbientSpec.shimmerPhases;
+    final cycle = HeroAmbientSpec.shimmerCycle.inMilliseconds;
+    for (var k = 0; k < n; k++) {
+      final c = web.document.createElement('canvas') as web.HTMLCanvasElement..className = 'hk-ray';
+      // Phase k peaks at shimmer k/n: start its animation (1 - k/n) into
+      // the cycle (a negative delay), so its weight is tri(t - k/n).
+      c.style.animationDelay = '-${((n - k) % n) * cycle ~/ n}ms';
+      _canvases.add(c);
+      rays.append(c);
+    }
+    host.append(rays);
+  }
+
   void _scheduleDraw() {
     final host = _host;
-    if (host == null || _canvases.isEmpty) return; // layers not built yet (idle)
+    if (host == null || (_hazeCanvas == null && _canvases.isEmpty)) return;
     final size = Size(host.clientWidth.toDouble(), host.clientHeight.toDouble());
-    if (size.isEmpty || size == _drawn) return;
+    if (size.isEmpty) return;
+    _drawHazeIfNeeded(size);
+    if (_canvases.isEmpty || size == _drawn) return;
     _drawn = size;
     final gen = ++_generation;
     final layer = _canvases.first.parentElement as web.HTMLElement?;
@@ -163,6 +189,60 @@ class _HeroAmbientLayerState extends State<HeroAmbientLayer> {
         _drawPhase(_canvases[k], size, k / _canvases.length);
         if (k == _canvases.length - 1) (_canvases.first.parentElement as web.HTMLElement?)?.classList.add('hk-ready');
       });
+    }
+  }
+
+  void _drawHazeIfNeeded(Size size) {
+    final canvas = _hazeCanvas;
+    final img = _hazeImage;
+    if (canvas == null || img == null || !img.complete || img.naturalWidth <= 0) return;
+    if (size == _hazeDrawn) return;
+    _hazeDrawn = size;
+    _drawHazeStrip(canvas, img, size);
+    if (!canvas.classList.contains('hk-ready')) {
+      web.window.requestAnimationFrame(((double _) {
+        if (identical(_hazeCanvas, canvas)) canvas.classList.add('hk-ready');
+      }).toJS);
+    }
+  }
+
+  void _drawHazeStrip(web.HTMLCanvasElement canvas, web.HTMLImageElement img, Size size) {
+    final nw = img.naturalWidth;
+    final nh = img.naturalHeight;
+    if (nw <= 0 || nh <= 0) return;
+    // Cap per-tile backing width to the texture's natural width so wide desktop
+    // viewports avoid oversized GPU backing stores while CSS scales smoothly.
+    final scale = math.min(1.0, nw / size.width);
+    final cw = math.max(3, (size.width * scale * 3).round());
+    final ch = math.max(1, (size.height * scale).round());
+    canvas
+      ..width = cw
+      ..height = ch;
+    final ctx = canvas.getContext('2d') as web.CanvasRenderingContext2D?;
+    if (ctx == null) return;
+    ctx.clearRect(0, 0, cw, ch);
+    final tileW = cw / 3;
+    final cover = math.max(tileW / nw, ch / nh);
+    final drawW = nw * cover;
+    final drawH = nh * cover;
+    final dx = (tileW - drawW) / 2;
+    final dy = (ch - drawH) / 2;
+    for (var i = 0; i < 3; i++) {
+      final x0 = i * tileW;
+      ctx
+        ..save()
+        ..beginPath()
+        ..rect(x0, 0, tileW, ch)
+        ..clip();
+      if (i == 1) {
+        ctx
+          ..translate(x0 + tileW, 0)
+          ..scale(-1, 1);
+      } else {
+        ctx.translate(x0, 0);
+      }
+      ctx.drawImage(img, dx, dy, drawW, drawH);
+      ctx.restore();
     }
   }
 
@@ -222,6 +302,9 @@ class _HeroAmbientLayerState extends State<HeroAmbientLayer> {
     super.didUpdateWidget(old);
     if (old.play != widget.play) _syncPlay();
     if (old.cssFilter != widget.cssFilter) _host?.style.filter = widget.cssFilter;
+    if (old.clouds != widget.clouds && _host != null && _hazeCanvas != null) {
+      _loadHazeImage(_host!, widget.clouds);
+    }
     if (old.rays != widget.rays) {
       _drawn = Size.zero;
       _scheduleDraw();
@@ -234,6 +317,9 @@ class _HeroAmbientLayerState extends State<HeroAmbientLayer> {
     _observer = null;
     _generation++;
     _host = null;
+    _hazeCanvas = null;
+    _hazeImage = null;
+    _hazeDrawn = Size.zero;
     _canvases.clear();
     super.dispose();
   }

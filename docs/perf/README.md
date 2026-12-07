@@ -117,6 +117,20 @@ Measured before any optimization changes (commit `45ae476` deployed on Hosting; 
   - `1400 px` AFTER (`perf/semantics-trim`): Flutter `Frame` `p50 = 15.26 ms` / **`p95 = 27.23 ms` (`-5.6%`, `0` frames `> 50 ms`)**, `SEMANTICS (root)` `p50 = 2.60 ms` (`-21.2%`) / **`p95 = 11.98 ms` (`-5.4%`)**, `FireAnimationFrame` active `p50 = 22.50 ms` / `p95 = 41.53 ms` (`11` frames `> 50 ms`).
 - **Note:** Final live harness & `docs/perf/README.md` closeout are on hold pending live PSI font/LCP/TBT fixes.
 
+## PSI LCP & Duplicate-Fonts Fix Pass (`fix/psi-lcp-and-duplicate-fonts`, `ADR-128`)
+
+- **Desktop LCP hijack fix (`HeroStage` `<canvas>` migration):**
+  - `HeroAmbientLayer` (`lib/ui/widgets/hero_ambient_web.dart`) now draws the 3-tile normal/mirrored/normal `clouds.webp` haze strip onto a single `<canvas class="hk-haze">` (`_buildHaze` / `_loadHazeImage` / `_drawHazeStrip`) instead of CSS `background-image` `<div class="hk-tile">` elements, preventing late HTML image LCP candidates while preserving bottom feather, `HeroAmbientSpec.hazeVeil`, RTL/LTR behavior, and `hk-paused` offscreen pause.
+  - `HeroVideo` (`lib/ui/widgets/hero_video_web.dart`) now renders `assets/video/hero_clouds.mp4` frames onto `<canvas class="hk-video">` (`HtmlElementView.fromTagName(tagName: 'canvas')`) fed by an off-DOM `HTMLVideoElement` (`_createOffDomVideo`, throttled ~30 fps via `_minFrameIntervalMs = 32`), preventing `<video>`'s post-splash first frame (`#flt-pv-1 > video`) from hijacking Desktop LCP (~3.9s–21s) after `#splash` hides.
+  - **Local `--release` verification on `/`:** Lighthouse verified Desktop LCP = **`0.24s`** (`<= 1.0s`), A11y = `100`, SEO = `100`, and CDP checks confirmed `0` `.hk-tile` divs, `0` attached `<video>` elements, and only `div#splash > h1` in LCP entries.
+- **Eliminated duplicate/triple `.ttf` downloads:**
+  - Removed the duplicate `Plex` family entry in `pubspec.yaml` and updated `AppFonts.body = 'Roboto'` in `lib/core/theme.dart` (aliased to `assets/fonts/IBMPlexSansArabic-Regular.ttf` and `assets/fonts/IBMPlexSansArabic-Bold.ttf` weight `700`), stopping CanvasKit's `SkiaFontCollection.loadAssetFonts` from fetching the same `.ttf` twice in parallel.
+  - Replaced `<link rel="preload" as="font" crossorigin>` and `@font-face` rules in `web/index.html` with a single-fetch `Lalezar-Regular.ttf` `FontFace` registration (for `#splash h1`; `#splash` body uses `system-ui`) plus a one-shot `window.fetch` cache handoff (30s safety restore) so CanvasKit reuses the exact in-flight bytes (`0` duplicate wire `.ttf` transfers, `0` `fonts.gstatic.com` requests).
+  - Updated `verifyFontManifest` (`findDuplicateFontAssets`, `duplicateAssets`) in `tool/check_web_bundle.mjs` (plus tests in `tool/check_web_bundle.test.mjs`) to fail if any font asset maps across multiple `FontManifest.json` family entries.
+- **Splash `seal.png` evaluation (skipped):** Evaluated `assets/branding/seal.png` (`384x384`, `27,287 B` / `26.6 KiB`, shared with Flutter `ChurchSeal`/`SealTab`): lossless optimization saved `12 B` and downsizing to `208x208` saved `~14.5 KiB` (below the `15 KiB` net savings threshold) while degrading `3x` retina sharpness; left unchanged.
+- **Lighthouse harness upgrade (`tool/perf/run_lighthouse.mjs` + `tool/perf/run_lighthouse.test.mjs`):** Now extracts and prints `lcpElement` (`LCP Element`), `duplicateTransfers` (`Dupes`: count + wasted bytes for wire transfers with `transferSize > 0`), `scriptEvalMs` (`Script Eval`), and `consoleErrors` (`Console Err`) across runs.
+- **Note:** `Live post-deploy verification for PR #253 / ADR-128 & final PSI numbers: Pending merge & deploy (PR 3 docs/perf-final is on hold pending Step B live CPU profiling).`
+
 ## Final KPI Summary (P0 Baseline -> Final P5)
 
 | KPI | P0 Baseline | Final (P5 `05c78d8`) | Target | Status |

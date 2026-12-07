@@ -65,21 +65,22 @@ render with `PageBody` (+ `Footer`). Content comes from Riverpod providers (hidd
   `occasions.seasonThemes`, revivals / summer = no theme): admin range > active season > Easter dates > selected
   theme. A Holy Week season document turns the site dark from its start to its end even off the computed Easter
   dates; until the seasons list loads, the applied season preset decides (first paint already dark).
-- **Hero video (ADR-068):** desktop web (width >= 600, not Android/iOS) plays the **bundled cloud clip** only
-  (muted, looping, no controls) over its poster. Phones, the Android/iOS app, and mobile browsers do not build the
+- **Hero video (ADR-068 / ADR-128):** desktop web (width >= 600, not Android/iOS) plays the **bundled cloud clip** only
+  (muted, looping, no controls) over its poster, painted onto `<canvas class="hk-video">` from an off-DOM
+  `<video>` (~30 fps, `hero_video_web.dart`) so the first post-splash video frame never hijacks Desktop LCP (`ADR-128`). Phones, the Android/iOS app, and mobile browsers do not build the
   video widget, so the mp4 is not downloaded; they show the existing poster (`hero_poster_tall.webp` below 600 px,
   `hero_poster.webp` otherwise). The painting shows when video is not allowed and there is no poster (page headers).
   Never for reduced motion (`disableAnimations`, web `prefers-reduced-motion`, or off-web `accessibleNavigation` — ADR-084 keeps desktop web motion active when `ensureSemantics()` sets `accessibleNavigation`), data saver,
   `heroMotion` off or under `flutter test`. The YouTube hero video library of PR #17 (ADR-026) was **removed in PR #25
   (ADR-036, owner request 4 Nov 2026)**; a `heroVideos` map already stored in `settings/features` is ignored.
-- **Hero ambient motion on web (ADR-037, PR #29; phones ADR-068):** the haze drift and light-ray shimmer look exactly as before but
-  run as a CSS-animated DOM layer (`HeroAmbientLayer`) on desktop web instead of a per-frame Flutter repaint; see `documentation/features/performance-pagespeed.md`.
+- **Hero ambient motion on web (ADR-037, PR #29; phones ADR-068; canvas haze ADR-128):** the haze drift and light-ray shimmer look exactly as before but
+  run in one DOM platform view (`HeroAmbientLayer` in `hero_ambient_web.dart`, rendering the 3-tile `clouds.webp` strip on `<canvas class="hk-haze">` animated with CSS `transform` instead of CSS `background-image` divs, so no late HTML image steals LCP) on desktop web instead of a per-frame Flutter repaint; see `documentation/features/performance-pagespeed.md`.
   On mobile platforms (Android, iOS) and viewports (< 600 px), ambient tickers, Ken Burns, haze, and the DOM layer are off (`heroAmbientLoopAllowed() == false`, `INV-PERF-01`, ADR-062, ADR-064, ADR-068). Below 600 px the blurred rays are omitted and the home hero is the static poster in a `RepaintBoundary`. The clock also stops when the app is paused.
   Similarly, continuous tickers in `_PulseDot` (1100 ms) and `SkeletonBox` (900 ms) are silenced on mobile, and `Reveal` renders child immediately without `saveLayer` opacity overhead.
 - **Liturgical web loading screen (ADR-044, PR #35; replaces the ADR-037 static hero copy):** `web/index.html` shows,
   on the cream `#FBF3E4` ground (= `manifest.json` `background_color`), the parish seal (`assets/assets/branding/seal.png`,
-  the same 27 KB file the app's `ChurchSeal` loads, 104 px, decorative `alt=""`) with a slow scale pulse, the church
-  name in Lalezar maroon `#6E1C1C` (28 / 36 / 42 px), and a 220×4 px gold track with a shimmer bar. Pulse and shimmer animate only
+  the same 27,287 B / 26.6 KiB `384x384` file the app's `ChurchSeal` loads, 104 px, decorative `alt=""`) with a slow scale pulse, the church
+  name in Lalezar maroon `#6E1C1C` (28 / 36 / 42 px), and a 220×4 px gold track with a shimmer bar. `Lalezar-Regular.ttf` is fetched once by an inline script in `web/index.html` (`FontFace` for `#splash h1` + one-shot `window.fetch` cache handoff to CanvasKit, eliminating duplicate Font-vs-Fetch `.ttf` transfers while `#splash` body uses `system-ui`, ADR-128). Pulse and shimmer animate only
   `transform`, the fade `opacity` (composited; `test/pagespeed_test.dart` bans `left` / `filter` / `width` in keyframes). A visually hidden
   `role="status"` «جارٍ التحميل…» keeps the loading announcement; the failure path (30 s / script error) replaces the
   track with the reload message. `web/index.html` preloads `firebase-app.js` and `firebase-firestore-pipelines.js` with `fetchpriority="low"` (dropping unused `firebase-auth.js` and `firebase-app-check.js` `modulepreload` tags), sets `fetchpriority="high"` on `flutter_bootstrap.js`, and keeps the hidden `display:none` `hero_poster.webp` `<img>` without `fetchpriority="high"` (ADR-103 / ADR-122). The hero posters stay preloaded so the Flutter hero paints

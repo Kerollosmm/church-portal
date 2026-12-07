@@ -367,7 +367,7 @@ Future<void> _loadFonts() async {
     return ByteData.sublistView(bytes);
   }
 
-  final plex = FontLoader('Plex');
+  final plex = FontLoader(AppFonts.body);
   plex.addFont(loadFont('assets/fonts/IBMPlexSansArabic-Regular.ttf'));
   plex.addFont(loadFont('assets/fonts/IBMPlexSansArabic-Bold.ttf'));
   await plex.load();
