@@ -96,11 +96,11 @@ bool mobileMotionSuppressed(BuildContext context) {
 /// Desktop web at width >= 600 may decode the clip. Phones never do, so the
 /// video library stays unloaded and mobile web does not request the mp4.
 bool heroVideoPlatformAllowed({
-  bool isWeb = kIsWeb,
+  bool? isWeb,
   TargetPlatform? platform,
   double? width,
 }) =>
-    isWeb && heroAmbientLoopAllowed(platform: platform, width: width);
+    (isWeb ?? ContentReady.isWeb) && heroAmbientLoopAllowed(platform: platform, width: width);
 
 /// Still image under (or instead of) the clip. Phones use the existing poster
 /// so the preloaded first frame stays on screen and the painting is not a
@@ -634,6 +634,7 @@ class _HeroStageState extends State<HeroStage>
   bool _clipLoading = false;
   bool _domLoading = false;
   bool _layersScheduled = false;
+  final _idleWaiter = ContentReadyWaiter();
 
   @override
   void initState() {
@@ -733,17 +734,30 @@ class _HeroStageState extends State<HeroStage>
   /// ([HeroAmbientLayer], ADR-037) instead of a Flutter repaint every frame.
   bool get _domAmbient => _ambient && heroAmbientInDom;
 
+  bool get _bootReady => !ContentReady.isWeb || ContentReady.idle;
+
   /// The Flutter clock runs only for what Flutter still animates: everything
   /// off the web, and the Ken Burns of the painting (no video) on the web.
-  /// It stops when the app is not in the foreground.
+  /// It stops when the app is not in the foreground and waits for
+  /// [ContentReady.whenIdle] on web so nothing ticks invisibly behind `#splash`.
   bool get _needsClock => _foreground && _ambient && (!heroAmbientInDom || !_videoOn);
 
   void _sync() {
-    final run = _needsClock && visibleInViewport;
+    final run = _needsClock && visibleInViewport && _bootReady;
     if (run && !_clock.isAnimating) {
       _clock.repeat();
     } else if (!run && _clock.isAnimating) {
       _clock.stop();
+    }
+    if (!_bootReady && _needsClock) {
+      _idleWaiter.waitOnce(
+        ContentReady.whenIdle,
+        isMounted: () => mounted,
+        onReady: () {
+          _sync();
+          setState(() {});
+        },
+      );
     }
   }
 
@@ -777,8 +791,9 @@ class _HeroStageState extends State<HeroStage>
             ),
     );
     // Ken Burns only on the painting: the video carries its own motion and
-    // must stay registered with its poster.
-    final kenBurns = _ambient && !_videoOn;
+    // must stay registered with its poster. Also stay still on web until
+    // ContentReady.whenIdle completes.
+    final kenBurns = _ambient && !_videoOn && _bootReady;
     final art = context.pal;
     final tintColors = widget.tint ? art.heroTint : null;
     return ExcludeSemantics(

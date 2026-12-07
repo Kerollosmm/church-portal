@@ -168,9 +168,13 @@ flowchart TD
 6. `ChurchPortalApp` watches `contentReadyProvider` (`firstContentArrived`: `settings/church` and `featuresReadyProvider` —
    ungated on `dailyVersesProvider` since PR 6G / ADR-088) and, two frames after it turns true, calls
    `ContentReady.signal()` → `app-content-ready` on `window`, which hides the `web/index.html` loading screen (ADR-038;
-   cap 9 s after `flutter-first-frame`). `ContentReady.whenIdle` (normally after `signal()` + fade + `requestIdleCallback`,
-   with a 12 s `ContentReady.maxWait` cap from first access that forces `signal()` then `afterIdle` if content readiness has not fired)
-   gates the hero video source, the CSS ambient layer, and `dailyVersesProvider` on web (`dailyVersesIdleGateProvider` — `ADR-126`).
+   cap 9 s after `flutter-first-frame`). `ContentReady.whenSignalled` (completes immediately when `signal()` fires, or
+   off-web / if already signalled, bounded by `ContentReady.maxWait` = 12 s) and `ContentReady.whenIdle` (after
+   `signal()` + fade + `requestIdleCallback`, same 12 s `maxWait` cap) gate repeating boot tickers on web so zero
+   continuous animation frames run invisibly behind `#splash` (`ADR-129`): `SkeletonBox` and `BootSafeSpinner`
+   (`FeatureGate` / `DeferredLoader`) wait on `whenSignalled`, while `HeroStage`, `_PulseDot`, the hero video source,
+   the CSS/canvas ambient layer, and `dailyVersesProvider` (`dailyVersesIdleGateProvider` — `ADR-126`) wait on
+   `whenIdle` (with `ContentReadyWaiter` guarding one-shot registration and `resetForTest()`/`debugIsWebOverride` for tests).
 
 ## Error reporting — Sentry (`lib/data/error_reporting.dart`, PR #24, ADR-034)
 
@@ -530,7 +534,7 @@ Deferred isolation is mechanically enforced in CI via `python3 tool/fingerprint_
 - Accessibility helpers: `TitleWithBadge` (title + `SampleBadge` in a `Wrap`), `Pill` text wraps (2 lines + ellipsis
   by default; `maxLines: null` for the next-mass season list, which must stay complete),
   `ActionChipButton.semanticLabel` / `actionSemanticLabel(action, target)` ("Call — Church office"),
-  `SkeletonBox` is static under `MediaQuery.disableAnimationsOf`.
+  `SkeletonBox` is static under `MediaQuery.disableAnimationsOf` and stays static on web until `ContentReady.whenSignalled` resolves (`ADR-129`), alongside `BootSafeSpinner` (`FeatureGate` / `DeferredLoader`).
 - `CopticCross` widget is the logo (custom painter).
 
 ## Platform-specific bits

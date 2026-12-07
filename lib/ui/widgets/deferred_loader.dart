@@ -147,7 +147,7 @@ class _DeferredLoaderState extends State<DeferredLoader> {
                     child: Semantics(
                       liveRegion: true,
                       label: context.tr('loadingPage'),
-                      child: const CircularProgressIndicator(),
+                      child: const BootSafeSpinner(),
                     ),
                   ),
                 );

@@ -22,7 +22,7 @@ class FeatureGate extends ConsumerWidget {
       setDocumentRouteMeta(path: path, indexable: true);
       return const PageBody(children: [
         SizedBox(height: 60),
-        Center(child: CircularProgressIndicator(key: Key('featuresLoading'))),
+        Center(child: BootSafeSpinner(spinnerKey: Key('featuresLoading'))),
       ]);
     }
     final enabled = ref.watch(featuresProvider.select((f) => f.routeEnabled(path)));

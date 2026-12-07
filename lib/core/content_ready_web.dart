@@ -36,4 +36,14 @@ void afterIdle(void Function() f) {
   });
 }
 
-void cap(Duration after, void Function() f) => Timer(after, f);
+Timer? _capTimer;
+
+void cap(Duration after, void Function() f) {
+  _capTimer?.cancel();
+  _capTimer = Timer(after, f);
+}
+
+void cancelCap() {
+  _capTimer?.cancel();
+  _capTimer = null;
+}

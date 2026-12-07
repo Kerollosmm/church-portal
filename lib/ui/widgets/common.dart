@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/misc.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/content_ready.dart';
 import '../../core/install_env.dart';
 import '../../core/l10n.dart';
 import '../../core/launch.dart';
@@ -336,17 +337,36 @@ class SkeletonBox extends StatefulWidget {
 
 class _SkeletonBoxState extends State<SkeletonBox> with SingleTickerProviderStateMixin {
   late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 900));
+  final _waiter = ContentReadyWaiter();
   bool _static = false;
+
+  void _sync({bool rebuild = false}) {
+    final suppressed = mobileMotionSuppressed(context);
+    final waitForSignal = ContentReady.isWeb && !ContentReady.signalled;
+    final nextStatic = suppressed || waitForSignal;
+    if (nextStatic) {
+      if (_c.isAnimating) _c.stop();
+      if (!suppressed && waitForSignal) {
+        _waiter.waitOnce(
+          ContentReady.whenSignalled,
+          isMounted: () => mounted,
+          onReady: () => _sync(rebuild: true),
+        );
+      }
+    } else if (!_c.isAnimating) {
+      _c.repeat(reverse: true);
+    }
+    if (rebuild && nextStatic != _static) {
+      setState(() => _static = nextStatic);
+    } else {
+      _static = nextStatic;
+    }
+  }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _static = mobileMotionSuppressed(context);
-    if (_static) {
-      _c.stop();
-    } else if (!_c.isAnimating) {
-      _c.repeat(reverse: true);
-    }
+    _sync();
   }
 
   @override
@@ -370,6 +390,39 @@ class _SkeletonBoxState extends State<SkeletonBox> with SingleTickerProviderStat
                 builder: (_, _) => _box(Color.lerp(context.pal.surfaceAlt, context.pal.surface, _c.value)),
               ),
       );
+}
+
+/// Progress spinner that stays static on web while `#splash` covers the
+/// screen (`!ContentReady.signalled`), switching to indeterminate spin
+/// once `ContentReady.whenSignalled` resolves (ADR-129).
+class BootSafeSpinner extends StatefulWidget {
+  final Key? spinnerKey;
+  const BootSafeSpinner({super.key, this.spinnerKey});
+
+  @override
+  State<BootSafeSpinner> createState() => _BootSafeSpinnerState();
+}
+
+class _BootSafeSpinnerState extends State<BootSafeSpinner> {
+  final _waiter = ContentReadyWaiter();
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (ContentReady.isWeb && !ContentReady.signalled) {
+      _waiter.waitOnce(
+        ContentReady.whenSignalled,
+        isMounted: () => mounted,
+        onReady: () => setState(() {}),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final waiting = ContentReady.isWeb && !ContentReady.signalled;
+    return CircularProgressIndicator(key: widget.spinnerKey, value: waiting ? 0.75 : null);
+  }
 }
 
 /// A list of card-shaped skeletons.

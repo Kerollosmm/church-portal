@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/content_ready.dart';
 import '../../core/l10n.dart';
 import '../../core/launch.dart';
 import '../../core/theme.dart';
@@ -231,16 +232,26 @@ class _PulseDot extends StatefulWidget {
 class _PulseDotState extends State<_PulseDot> with SingleTickerProviderStateMixin {
   late final AnimationController _c =
       AnimationController(vsync: this, duration: const Duration(milliseconds: 1100));
+  final _waiter = ContentReadyWaiter();
+
+  void _sync() {
+    final suppressed = mobileMotionSuppressed(context);
+    final waitForIdle = ContentReady.isWeb && !ContentReady.idle;
+    if (suppressed || waitForIdle) {
+      if (_c.isAnimating) _c.stop();
+      _c.value = 1;
+      if (!suppressed && waitForIdle) {
+        _waiter.waitOnce(ContentReady.whenIdle, isMounted: () => mounted, onReady: _sync);
+      }
+    } else if (!_c.isAnimating) {
+      _c.repeat(reverse: true);
+    }
+  }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (mobileMotionSuppressed(context)) {
-      _c.stop();
-      _c.value = 1;
-    } else if (!_c.isAnimating) {
-      _c.repeat(reverse: true);
-    }
+    _sync();
   }
 
   @override
