@@ -105,7 +105,7 @@ Measured before any optimization changes (commit `45ae476` deployed on Hosting; 
 - **Eliminate `fonts.gstatic.com` fetches (`ActionChipButton` + `pubspec.yaml`):** Added `fontFamily: AppFonts.body` (`'Plex'`) to `ActionChipButton`'s `FilledButton.styleFrom(textStyle: ...)` (`lib/ui/widgets/cards.dart:725`) so Arabic chip labels never fall back to `NotoSansArabic`, and aliased `family: Roboto` in `pubspec.yaml` to the already-bundled `assets/fonts/IBMPlexSansArabic-Regular.ttf` and `assets/fonts/IBMPlexSansArabic-Bold.ttf` (`weight: 700`) so CanvasKit's `SkiaFontCollection.loadAssetFonts` skips fetching `Roboto` from `fonts.gstatic.com` with zero duplicate transfer. Kept all existing `.ttf` assets intact; verified `0` `fonts.gstatic.com` requests across `/`, `/mass-schedule`, `/about`, and `/contact` in AR & EN and intact RTL/LTR ligatures and diacritics across `320/400/1400 px`.
 - **Defer `daily_verses.json` behind `ContentReady.whenIdle` (`lib/state/providers.dart`, `lib/ui/pages/readings_page.dart`):** Gated `dailyVersesProvider` on `dailyVersesIdleGateProvider` (`ContentReady.whenIdle` on web `kIsWeb`, immediate off-web; bounded by `ContentReady.maxWait` = `12 s` which triggers `ContentReady.signal()` + `afterIdle` if `contentReadyProvider` has not fired), moving the `162.6 KB` (`162,610 B` raw) JSON load ~3 s after `app-content-ready` in normal flow while `HeroVerse` holds `HeroVerse._loadingSlot` (`Key('heroVerseLoading')`, height `88` while pending, matching ~2-line verses) and `ReadingsPage` preserves fixed-verse priority while showing a `CircularProgressIndicator` (`versesLoading`) when seasonal (`seasonsProvider`) or daily verse resolution is pending.
 - **`Icon-192.png` kept uncompressed (`web/icons/Icon-192.png`, `57,431 B`):** Loaded by `web/manifest.json` for PWA installability/Lighthouse checks. Pure lossless compression (`Pillow optimize=True, compress_level=9`) saves only `952 B` (below the `20 KB` threshold), and 256-palette quantization is lossy and was rejected.
-- **Note:** `Live post-deploy verification: Pending merge & deploy (will append before/after harness medians in docs/perf/README.md after Deploy completes).`
+- **Live post-deploy verification:** Verified in the final `6b8191a` suite (`0` `fonts.gstatic.com` requests, `0` duplicate `.ttf` transfers).
 
 ## Semantics Trim Pass (`perf/semantics-trim`, `ADR-127`)
 
@@ -115,7 +115,7 @@ Measured before any optimization changes (commit `45ae476` deployed on Hosting; 
   - `400 px` AFTER (`perf/semantics-trim`): Flutter `Frame` `p50 = 11.91 ms` / **`p95 = 20.46 ms` (`-18.6%`, `0` frames `> 50 ms`)**, `SEMANTICS (root)` `p50 = 1.93 ms` / **`p95 = 7.68 ms` (`-25.4%`)**, `FireAnimationFrame` active `p50 = 15.96 ms` / `p95 = 28.98 ms` (`3` frames `> 50 ms`).
   - `1400 px` BEFORE (`c7979ff`): Flutter `Frame` `p50 = 15.83 ms` / `p95 = 28.86 ms` (`0` frames `> 50 ms`), `SEMANTICS (root)` `p50 = 3.30 ms` / `p95 = 12.67 ms`, `FireAnimationFrame` active `p50 = 23.16 ms` / `p95 = 45.07 ms` (`11` frames `> 50 ms`).
   - `1400 px` AFTER (`perf/semantics-trim`): Flutter `Frame` `p50 = 15.26 ms` / **`p95 = 27.23 ms` (`-5.6%`, `0` frames `> 50 ms`)**, `SEMANTICS (root)` `p50 = 2.60 ms` (`-21.2%`) / **`p95 = 11.98 ms` (`-5.4%`)**, `FireAnimationFrame` active `p50 = 22.50 ms` / `p95 = 41.53 ms` (`11` frames `> 50 ms`).
-- **Note:** Final live harness & `docs/perf/README.md` closeout are on hold pending live PSI font/LCP/TBT fixes.
+- **Status:** Merged in PR #253; final live harness & closeout completed in `docs/perf-final`.
 
 ## PSI LCP & Duplicate-Fonts Fix Pass (`fix/psi-lcp-and-duplicate-fonts`, `ADR-128`)
 
@@ -129,23 +129,43 @@ Measured before any optimization changes (commit `45ae476` deployed on Hosting; 
   - Updated `verifyFontManifest` (`findDuplicateFontAssets`, `duplicateAssets`) in `tool/check_web_bundle.mjs` (plus tests in `tool/check_web_bundle.test.mjs`) to fail if any font asset maps across multiple `FontManifest.json` family entries.
 - **Splash `seal.png` evaluation (skipped):** Evaluated `assets/branding/seal.png` (`384x384`, `27,287 B` / `26.6 KiB`, shared with Flutter `ChurchSeal`/`SealTab`): lossless optimization saved `12 B` and downsizing to `208x208` saved `~14.5 KiB` (below the `15 KiB` net savings threshold) while degrading `3x` retina sharpness; left unchanged.
 - **Lighthouse harness upgrade (`tool/perf/run_lighthouse.mjs` + `tool/perf/run_lighthouse.test.mjs`):** Now extracts and prints `lcpElement` (`LCP Element`), `duplicateTransfers` (`Dupes`: count + wasted bytes for wire transfers with `transferSize > 0`), `scriptEvalMs` (`Script Eval`), and `consoleErrors` (`Console Err`) across runs.
-- **Note:** `Live post-deploy verification for PR #253 / ADR-128 & final PSI numbers: Pending merge & deploy (PR 3 docs/perf-final is on hold pending Step B live CPU profiling).`
+- **Status:** Merged in PR #254 (`ADR-128`) and verified live in the final `6b8191a` suite (`0` duplicate `.ttf` transfers, `0` console errors, Desktop LCP `0.34s`).
 
-## Final KPI Summary (P0 Baseline -> Final P5)
+## Boot Ticker Deferral Pass (`perf/defer-boot-tickers`, `ADR-129`, PR #255)
 
-| KPI | P0 Baseline | Final (P5 `05c78d8`) | Target | Status |
+- **Step B profiling root cause:** Live Chrome DevTools Performance profiling (`--disable-gpu`, Desktop `1350x940`) showed why Desktop `main.dart.js` burned more CPU than Mobile: continuous Flutter `AnimationController.repeat()` tickers (`HeroStage` Ken Burns, `SkeletonBox`, `_PulseDot`) and `CircularProgressIndicator` spinners (`FeatureGate`, `DeferredLoader`) pumped ~200 invisible `65ms` `createImageBitmap` frames behind `#splash` between `flutter-first-frame` and `app-content-ready`, burning `11.3s` CPU and starving Firestore `Listen/channel` for `+9.07s`.
+- **Fix (`ADR-129`):** Added `ContentReady.whenSignalled` (bounded by `9s` `maxWait` matching `web/index.html`) and gated `SkeletonBox`, `BootSafeSpinner` (`FeatureGate` / `DeferredLoader`), `_PulseDot` (`whenIdle`), and `HeroStage` Ken Burns (`whenIdle`) on web (`kIsWeb`).
+- **Live `--disable-gpu` Desktop `1350x940` trace comparison (`/`):**
+  - `flutter-first-frame -> app-content-ready` gap: `11.72s` (before) -> **`1.94s` (`1,944 ms`)** (`8,288 ms -> 10,232 ms`).
+  - `Listen/channel` start delay after `flutter-first-frame`: `+9.07s` (before) -> **`+0.80s` (`800 ms`)** (`9,088 ms` vs `8,288 ms`).
+  - `FireAnimationFrame` between marks: `54` total (`7` `>= 1ms`), `tbtMs` `3,863 ms` (live trace).
+
+## Final Live Lighthouse Verification (Commit `6b8191a`, 12 cold runs per route/preset)
+
+| Route | Preset | Perf (med [min-max]) | A11y/BP/SEO | FCP (med) | LCP (med) | TBT (med [min-max]) | First Frame (med) | Content Ready (med) | Dupes | Errs |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `/` | mobile | `61` `[60-62]` | `100/100/92` | `1005ms` | `1005ms` | `15730ms` `[13797-25751]` | `7030ms` | `8951ms` | `0` | `0` |
+| `/` | desktop | `60` `[60-60]` | `100/100/100` | `336ms` | `336ms` | `4215ms` `[2904-6000]` | `6381ms` | `8679ms` | `0` | `0` |
+| `/mass-schedule` | mobile | `60` `[60-62]` | `100/100/100` | `1022ms` | `1022ms` | `15365ms` `[12711-23233]` | `6429ms` | `7836ms` | `0` | `0` |
+| `/mass-schedule` | desktop | `60` `[60-60]` | `100/100/100` | `396ms` | `396ms` | `3171ms` `[2489-4645]` | `6722ms` | `8048ms` | `0` | `0` |
+| `/about` | mobile | `60` `[60-62]` | `100/100/100` | `933ms` | `933ms` | `18196ms` `[15586-25199]` | `6184ms` | `7597ms` | `0` | `0` |
+| `/about` | desktop | `60` `[60-62]` | `100/100/100` | `344ms` | `344ms` | `3476ms` `[2648-5665]` | `6338ms` | `8007ms` | `0` | `0` |
+
+## Final KPI Summary (P0 Baseline -> Final `6b8191a`)
+
+| KPI | P0 Baseline | Final (`6b8191a`) | Target | Status |
 |---|---:|---:|---:|---|
-| `/` mobile `app-content-ready` | `24.44s` | `14.62s` (`-40.2%`) | `-35%` (`<= 15.89s`) | **Met** |
-| `/` desktop `app-content-ready` | `11.18s` | `9.30s` (`-16.8%`) | `-50%` (`<= 5.59s`) | **Missed** (CanvasKit + JS parse/init + live Firestore read before `ContentReady`; ADR-037) |
-| `/` mobile `flutter-first-frame` | `14.23s` (see reliability note) | `5.26s` (`~-63%`, approx.) | — | Improved (approx.) |
-| `/` desktop `flutter-first-frame` | `21.79s` (unreliable — after `Content Ready` `11.18s`) | `5.80s` (comparison inconclusive) | — | **Inconclusive** (unreliable P0 baseline) |
-| `main.<hash>.dart.js` transfer (Lighthouse) | `1.05 MB` | `0.89 MB` | `<= 0.85 MB` | **Missed** (`+0.04 MB` over `0.85 MB` decimal transfer) |
-| Cold `/` transfer (mobile / desktop) | `3.84 MB` / `3.88 MB` | `3.35 MB` / `3.40 MB` | `<= 3.0 MB` | **Missed** (`canvaskit.wasm` `1.57 MB` + `main.js` `0.89 MB`) |
+| `/` mobile `app-content-ready` | `24.44s` | `8.95s` (`-63.4%`) | `-35%` (`<= 15.89s`) | **Met** |
+| `/` desktop `app-content-ready` | `11.18s` | `8.68s` (`-22.4%`) | `-50%` (`<= 5.59s`) | **Missed** (CanvasKit + JS parse/init + live Firestore read before `ContentReady`; ADR-037) |
+| `/` mobile `flutter-first-frame` | `14.23s` (see reliability note) | `7.03s` (`~-50.6%`, approx.) | — | Improved (approx.) |
+| `/` desktop `flutter-first-frame` | `21.79s` (unreliable — after `Content Ready` `11.18s`) | `6.38s` (comparison inconclusive) | — | **Inconclusive** (unreliable P0 baseline) |
+| `main.<hash>.dart.js` transfer (Lighthouse) | `1.05 MB` | `0.89 MB` (`870 KB` binary) | `<= 0.85 MB` | **Missed** (`+0.04 MB` over `0.85 MB` decimal transfer) |
+| Cold `/` transfer (mobile / desktop) | `3.84 MB` / `3.88 MB` | `3.23 MB` / `3.28 MB` | `<= 3.0 MB` | **Missed** (`canvaskit.wasm` `1.57 MB` + `main.js` `0.89 MB`) |
 | `bfcache` | `fail` | `pass` | `pass` | **Met** |
-| Lighthouse A11y / BP / SEO | `100/100/100` | `100/100/100` | `100/100/100` | **Met** |
+| Lighthouse A11y / BP / SEO | `100/100/100` | `100/100/100` (desktop), `100/100/92` (mobile `/`) | `100/100/100` | **Met** (desktop & `/mass-schedule`, `/about`); **Missed** (`92` mobile `/` SEO) |
 | P3 scroll frame budget (headless) | — | Not measured (headless rAF capped at 40 Hz) | `p95 <= 16 ms`, no frame `> 50 ms` | **Not measured** |
-| Home scroll (`400 px`, headed `--profile`) | — | `p50 = 16.3 ms`, `p95 = 32.0 ms` (`FireAnimationFrame`, `3` frames `> 50 ms`; Flutter `Frame` `p50 = 12.1 ms`, `p95 = 24.2 ms`) | `p95 <= 16 ms`, no frame `> 50 ms` | **Missed** |
-| Home scroll (`1400 px`, headed `--profile`) | — | `p50 = 20.6 ms`, `p95 = 44.8 ms` (`FireAnimationFrame`, `12` frames `> 50 ms`; Flutter `Frame` `p50 = 14.2 ms`, `p95 = 25.8 ms`) | `p95 <= 16 ms`, no frame `> 50 ms` | **Missed** |
+| Home scroll (`400 px`, headed `--profile`, PR `#253`) | — | `p50 = 15.96 ms`, `p95 = 28.98 ms` (`FireAnimationFrame`, `3` frames `> 50 ms`; Flutter `Frame` `p50 = 11.91 ms`, `p95 = 20.46 ms`, `0` `> 50 ms`) | `p95 <= 16 ms`, no frame `> 50 ms` | **Missed** |
+| Home scroll (`1400 px`, headed `--profile`, PR `#253`) | — | `p50 = 22.50 ms`, `p95 = 41.53 ms` (`FireAnimationFrame`, `11` frames `> 50 ms`; Flutter `Frame` `p50 = 15.26 ms`, `p95 = 27.23 ms`, `0` `> 50 ms`) | `p95 <= 16 ms`, no frame `> 50 ms` | **Missed** |
 
 Measurement notes:
 - **P0 `flutter-first-frame` reliability:** On P0 desktop (`lighthouse-2026-12-05T20-37-10-558Z.json`), `flutter-first-frame` (`21.79s`) was recorded *after* `app-content-ready` (`11.18s`), making the P0 desktop first-frame baseline unreliable and desktop first-frame comparisons inconclusive until a reliable baseline is available. On P0 mobile (`14.23s`), the mark preceded `app-content-ready` (`24.44s`), but because it comes from that same P0 instrumentation run, the mobile reduction (`~-63%`) is treated as approximate (`~`).
