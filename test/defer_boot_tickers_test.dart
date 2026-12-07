@@ -15,6 +15,7 @@ import 'package:church_portal/ui/widgets/deferred_loader.dart';
 import 'package:church_portal/ui/widgets/feature_gate.dart';
 import 'package:church_portal/ui/widgets/golden.dart';
 import 'package:church_portal/ui/widgets/today_widgets.dart';
+import 'package:flutter/semantics.dart' show SemanticsRole;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -349,6 +350,39 @@ void main() {
       load.complete();
       await tester.pumpAndSettle();
       expect(find.text('ready'), findsOneWidget);
+    });
+
+    testWidgets('BootSafeSpinner exposes loadingSpinner semantics without 75% progress value before signal',
+        (tester) async {
+      final semantics = tester.ensureSemantics();
+      try {
+        ContentReady.debugIsWebOverride = true;
+        final load = Completer<void>();
+        await tester.pumpWidget(
+          _appShell(
+            DeferredLoader(
+              loadLibrary: () => load.future,
+              builder: (_) => const Text('ready'),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final node = tester.getSemantics(find.byType(BootSafeSpinner));
+        expect(node.getSemanticsData().role, SemanticsRole.loadingSpinner);
+        expect(node.getSemanticsData().value, isEmpty);
+        expect(node.getSemanticsData().label, 'Loading page…');
+
+        await _signalAndFlush(tester);
+        final afterNode = tester.getSemantics(find.byType(BootSafeSpinner));
+        expect(afterNode.getSemanticsData().role, SemanticsRole.loadingSpinner);
+        expect(afterNode.getSemanticsData().value, isEmpty);
+
+        load.complete();
+        await tester.pumpAndSettle();
+      } finally {
+        semantics.dispose();
+      }
     });
   });
 }

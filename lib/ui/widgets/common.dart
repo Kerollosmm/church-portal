@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart' show ValueListenable, kIsWeb;
+import 'package:flutter/semantics.dart' show SemanticsRole;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart';
 import 'package:go_router/go_router.dart';
@@ -421,7 +422,16 @@ class _BootSafeSpinnerState extends State<BootSafeSpinner> {
   @override
   Widget build(BuildContext context) {
     final waiting = ContentReady.isWeb && !ContentReady.signalled;
-    return CircularProgressIndicator(key: widget.spinnerKey, value: waiting ? 0.75 : null);
+    final indicator = CircularProgressIndicator(
+      key: widget.spinnerKey,
+      value: waiting ? 0.75 : null,
+      semanticsValue: waiting ? '' : null,
+    );
+    if (!waiting) return indicator;
+    return Semantics(
+      role: SemanticsRole.loadingSpinner,
+      child: ExcludeSemantics(child: indicator),
+    );
   }
 }
 
