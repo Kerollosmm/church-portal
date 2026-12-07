@@ -188,7 +188,7 @@ class _HeroVideoState extends State<HeroVideo> {
   void didUpdateWidget(covariant HeroVideo old) {
     super.didUpdateWidget(old);
     if (old.play != widget.play) _sync();
-    if (old.alignment != widget.alignment && _playing) _drawFrame();
+    if (old.alignment != widget.alignment) _drawFrame();
     if (old.cssFilter != widget.cssFilter) _canvas?.style.filter = widget.cssFilter;
   }
 

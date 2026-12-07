@@ -75,9 +75,19 @@ void main() {
 
     test('web hero video draws onto canvas from an off-DOM video so it never steals LCP', () {
       final src = File('lib/ui/widgets/hero_video_web.dart').readAsStringSync().replaceAll('\r\n', '\n');
-      expect(src, contains("HtmlElementView.fromTagName(tagName: 'canvas'"));
-      expect(src, contains("createElement('video') as web.HTMLVideoElement"));
-      expect(src, isNot(contains("HtmlElementView.fromTagName(tagName: 'video'")));
+      for (final required in const [
+        "HtmlElementView.fromTagName(tagName: 'canvas'",
+        "createElement('video') as web.HTMLVideoElement",
+        'if (old.alignment != widget.alignment) _drawFrame();',
+      ]) {
+        expect(src, contains(required));
+      }
+      for (final forbidden in const [
+        "HtmlElementView.fromTagName(tagName: 'video'",
+        'old.alignment != widget.alignment && _playing',
+      ]) {
+        expect(src, isNot(contains(forbidden)));
+      }
     });
   });
 

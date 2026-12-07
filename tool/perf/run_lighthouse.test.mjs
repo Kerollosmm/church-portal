@@ -261,6 +261,30 @@ const LCP_ELEMENT_CASES = [
     expected: 'main > flt-semantics',
   },
   {
+    name: 'legacy LH12 largest-contentful-paint-element nested table fallback when insight is absent',
+    audits: {
+      'largest-contentful-paint-element': {
+        details: {
+          items: [
+            {
+              type: 'table',
+              items: [
+                {
+                  node: {
+                    selector: 'div#splash > h1',
+                    nodeLabel: 'Church Portal Title',
+                    snippet: '<h1>كنيسة القديسين</h1>',
+                  },
+                },
+              ],
+            },
+          ],
+        },
+      },
+    },
+    expected: 'div#splash > h1',
+  },
+  {
     name: 'truncates very long media URLs cleanly',
     audits: {
       'lcp-breakdown-insight': {

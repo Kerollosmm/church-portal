@@ -83,7 +83,7 @@ function findLcpNode(audits) {
   if (insightNode) return insightNode;
   const first = auditItems(audits, 'largest-contentful-paint-element')[0];
   if (!first) return null;
-  return first.node ?? (first.type === 'node' ? first : null);
+  return first.node ?? first.items?.[0]?.node ?? (first.type === 'node' ? first : null);
 }
 
 function readNodeLabel(node) {
