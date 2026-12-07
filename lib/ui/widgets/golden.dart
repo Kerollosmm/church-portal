@@ -214,7 +214,8 @@ class SealTab extends StatelessWidget {
   Widget build(BuildContext context) {
     final pal = context.pal;
     final seal = width * 0.76;
-    return Container(
+    return ExcludeSemantics(
+      child: Container(
       key: const Key('sealTab'),
       width: width,
       height: height,
@@ -253,6 +254,7 @@ class SealTab extends StatelessWidget {
             child: Image.asset(ChurchSeal.asset, fit: BoxFit.cover, filterQuality: FilterQuality.medium, semanticLabel: ''),
           ),
         ),
+      ),
       ),
     );
   }
@@ -337,7 +339,7 @@ class TitleRibbon extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            if (icon != null) ...[Icon(icon, size: 16, color: textColor), const SizedBox(width: 6)],
+            if (icon != null) ...[ExcludeSemantics(child: Icon(icon, size: 16, color: textColor)), const SizedBox(width: 6)],
             Flexible(
               child: Text(
                 text,
@@ -381,12 +383,14 @@ class HaloCrossFill extends StatelessWidget {
   const HaloCrossFill({super.key});
 
   @override
-  Widget build(BuildContext context) => ColoredBox(
-        color: context.pal.background,
-        child: Center(
-          child: FractionallySizedBox(
-            widthFactor: 0.46,
-            child: AspectRatio(aspectRatio: 1, child: CopticCross(color: context.pal.primary)),
+  Widget build(BuildContext context) => ExcludeSemantics(
+        child: ColoredBox(
+          color: context.pal.background,
+          child: Center(
+            child: FractionallySizedBox(
+              widthFactor: 0.46,
+              child: AspectRatio(aspectRatio: 1, child: CopticCross(color: context.pal.primary)),
+            ),
           ),
         ),
       );
@@ -924,8 +928,10 @@ class TextScrim extends StatelessWidget {
             right: -bleed.right,
             top: -bleed.top,
             bottom: -bleed.bottom,
-            child: IgnorePointer(
-              child: CustomPaint(key: Key('textScrimGlow'), painter: _GlowPainter(context.pal.background, opacity)),
+            child: ExcludeSemantics(
+              child: IgnorePointer(
+                child: CustomPaint(key: const Key('textScrimGlow'), painter: _GlowPainter(context.pal.background, opacity)),
+              ),
             ),
           ),
           child,

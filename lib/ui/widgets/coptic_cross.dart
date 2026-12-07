@@ -42,8 +42,9 @@ class CopticCross extends StatelessWidget {
   const CopticCross({super.key, this.size = 32, this.color});
 
   @override
-  Widget build(BuildContext context) =>
-      SizedBox.square(dimension: size, child: CustomPaint(painter: _CrossPainter(color ?? context.pal.cross)));
+  Widget build(BuildContext context) => ExcludeSemantics(
+        child: SizedBox.square(dimension: size, child: CustomPaint(painter: _CrossPainter(color ?? context.pal.cross))),
+      );
 }
 
 class _CrossPainter extends CustomPainter {

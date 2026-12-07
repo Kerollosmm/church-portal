@@ -410,13 +410,15 @@ class TopEventCard extends ConsumerWidget {
         boxShadow: context.pal.panelShadow,
       ),
       child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Icon(
-            switch (e.kind) {
-              TopEventKind.church => Icons.campaign_rounded,
-              TopEventKind.service => Icons.event_note_rounded,
-              _ => Icons.auto_awesome_rounded,
-            },
-            color: primary),
+        ExcludeSemantics(
+          child: Icon(
+              switch (e.kind) {
+                TopEventKind.church => Icons.campaign_rounded,
+                TopEventKind.service => Icons.event_note_rounded,
+                _ => Icons.auto_awesome_rounded,
+              },
+              color: primary),
+        ),
         const SizedBox(width: 12),
         Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: children)),
       ]),
