@@ -28,15 +28,20 @@ export function median(values) {
 
 const MAIN_JS_RE = /\/main(?:\.[0-9a-f]{12})?\.dart\.js(?:[?#]|$)/;
 
+function auditItems(audits, id) {
+  const items = audits?.[id]?.details?.items;
+  return Array.isArray(items) ? items : [];
+}
+
 function findUserTimingMark(lhr, markName) {
-  const items = lhr?.audits?.['user-timings']?.details?.items ?? [];
-  const hit = items.find((item) => item?.name === markName);
+  const hit = auditItems(lhr?.audits, 'user-timings').find((item) => item?.name === markName);
   return hit && Number.isFinite(hit.startTime) ? hit.startTime : null;
 }
 
 function findMainJsTransferBytes(lhr) {
-  const items = lhr?.audits?.['network-requests']?.details?.items ?? [];
-  const hit = items.find((item) => typeof item?.url === 'string' && MAIN_JS_RE.test(item.url));
+  const hit = auditItems(lhr?.audits, 'network-requests').find(
+    (item) => typeof item?.url === 'string' && MAIN_JS_RE.test(item.url)
+  );
   return hit && Number.isFinite(hit.transferSize) ? hit.transferSize : null;
 }
 
@@ -60,6 +65,87 @@ function extractBfcacheFlag(audits) {
   return typeof bfScore === 'number' ? bfScore >= 1 : null;
 }
 
+function stripQuotes(text) {
+  return text.trim().replace(/^(?:&quot;|["'])|(?:&quot;|["'])$/g, '');
+}
+
+function extractMediaUrlFromSnippet(snippet) {
+  if (typeof snippet !== 'string' || !snippet) return null;
+  const srcMatch = snippet.match(/(?:^|[\s<])src\s*=\s*["']([^"']+)["']/i);
+  const urlMatch = snippet.match(/(?:^|[\s:,])url\(\s*([^)]+?)\s*\)/i);
+  const raw = srcMatch ? srcMatch[1].trim() : urlMatch ? stripQuotes(urlMatch[1]) : '';
+  if (!raw) return null;
+  return raw.length > 120 ? `${raw.slice(0, 117)}...` : raw;
+}
+
+function findLcpNode(audits) {
+  const insightNode = auditItems(audits, 'lcp-breakdown-insight').find((item) => item?.type === 'node');
+  if (insightNode) return insightNode;
+  const first = auditItems(audits, 'largest-contentful-paint-element')[0];
+  if (!first) return null;
+  return first.node ?? (first.type === 'node' ? first : null);
+}
+
+function readNodeLabel(node) {
+  const candidate =
+    typeof node.selector === 'string' && node.selector.trim() ? node.selector : node.nodeLabel;
+  if (typeof candidate !== 'string') return '';
+  return candidate.replace(/\s+/g, ' ').trim();
+}
+
+function extractLcpElement(audits) {
+  const node = findLcpNode(audits);
+  if (!node || typeof node !== 'object') return null;
+  const label = readNodeLabel(node);
+  if (!label) return null;
+  const mediaUrl = extractMediaUrlFromSnippet(node.snippet);
+  return mediaUrl && !label.includes(mediaUrl) ? `${label} (${mediaUrl})` : label;
+}
+
+function isPositiveTransfer(item) {
+  if (typeof item?.url !== 'string' || !item.url) return false;
+  return Number.isFinite(item.transferSize) && item.transferSize > 0;
+}
+
+function groupPositiveTransferSizes(items) {
+  const byUrl = new Map();
+  for (const item of items.filter(isPositiveTransfer)) {
+    const sizes = byUrl.get(item.url) ?? [];
+    sizes.push(item.transferSize);
+    byUrl.set(item.url, sizes);
+  }
+  return byUrl;
+}
+
+function summarizeDuplicateUrl([url, sizes]) {
+  const sum = sizes.reduce((acc, n) => acc + n, 0);
+  return { url, count: sizes.length, wastedBytes: Math.max(0, sum - sizes[0]) };
+}
+
+function extractDuplicateTransfers(audits) {
+  const byUrl = groupPositiveTransferSizes(auditItems(audits, 'network-requests'));
+  const urls = [...byUrl.entries()]
+    .filter(([, sizes]) => sizes.length > 1)
+    .map(summarizeDuplicateUrl);
+  const count = urls.reduce((acc, entry) => acc + entry.count - 1, 0);
+  const wastedBytes = urls.reduce((acc, entry) => acc + entry.wastedBytes, 0);
+  return { count, wastedBytes, urls };
+}
+
+function isScriptEvalItem(item) {
+  return item?.group === 'scriptEvaluation' || item?.groupLabel === 'Script Evaluation';
+}
+
+function extractScriptEvalMs(audits) {
+  const hit = auditItems(audits, 'mainthread-work-breakdown').find(isScriptEvalItem);
+  return hit && Number.isFinite(hit.duration) ? hit.duration : null;
+}
+
+function extractConsoleErrors(audits) {
+  const items = audits['errors-in-console']?.details?.items;
+  return Array.isArray(items) ? items.length : null;
+}
+
 export function extractRunMetrics(lhr) {
   const audits = lhr?.audits ?? {};
   return {
@@ -72,6 +158,10 @@ export function extractRunMetrics(lhr) {
     totalBytes: audits['total-byte-weight']?.numericValue ?? null,
     mainJsBytes: findMainJsTransferBytes(lhr),
     bfcachePassed: extractBfcacheFlag(audits),
+    lcpElement: extractLcpElement(audits),
+    duplicateTransfers: extractDuplicateTransfers(audits),
+    scriptEvalMs: extractScriptEvalMs(audits),
+    consoleErrors: extractConsoleErrors(audits),
     runtimeError: lhr?.runtimeError?.code ?? null,
   };
 }
@@ -81,6 +171,24 @@ function summarizeBfcache(runs) {
   if (flags.length === 0) return 'n/a';
   const passCount = flags.filter(Boolean).length;
   return passCount > flags.length / 2 ? 'pass' : 'fail';
+}
+
+function mostCommonString(values) {
+  const counts = new Map();
+  for (const v of values.filter((s) => typeof s === 'string' && s)) {
+    counts.set(v, (counts.get(v) ?? 0) + 1);
+  }
+  let best = null;
+  let bestCount = 0;
+  for (const [value, count] of counts) {
+    if (count > bestCount) [best, bestCount] = [value, count];
+  }
+  return best;
+}
+
+function maxFinite(values) {
+  const nums = values.filter(Number.isFinite);
+  return nums.length === 0 ? null : nums.reduce((a, b) => (b > a ? b : a));
 }
 
 export function summarizeRuns(runs) {
@@ -111,6 +219,11 @@ export function summarizeRuns(runs) {
       totalBytes: median(source.map((r) => r.totalBytes)),
       mainJsBytes: median(source.map((r) => r.mainJsBytes)),
       bfcache: summarizeBfcache(source),
+      lcpElement: mostCommonString(source.map((r) => r.lcpElement)),
+      duplicateTransferCount: median(source.map((r) => r.duplicateTransfers?.count)),
+      duplicateWastedBytes: median(source.map((r) => r.duplicateTransfers?.wastedBytes)),
+      scriptEvalMs: median(source.map((r) => r.scriptEvalMs)),
+      consoleErrors: maxFinite(source.map((r) => r.consoleErrors)),
     });
   }
   return rows;
@@ -133,18 +246,44 @@ function fmtSize(bytes) {
 }
 
 function fmtScore(v) {
-  return v === null || !Number.isFinite(v) ? 'n/a' : String(Math.round(v));
+  return Number.isFinite(v) ? String(Math.round(v)) : 'n/a';
+}
+
+function fmtLcpElement(value) {
+  if (typeof value !== 'string' || !value) return 'n/a';
+  const clean = value.replace(/\s+/g, ' ').trim();
+  if (!clean) return 'n/a';
+  const truncated = clean.length > 48 ? `${clean.slice(0, 47)}…` : clean;
+  return truncated.replace(/\|/g, '\\|');
+}
+
+function fmtDupes(count, wastedBytes) {
+  if (!Number.isFinite(count)) return 'n/a';
+  const rounded = Math.round(count);
+  if (rounded === 0 || !Number.isFinite(wastedBytes)) return String(rounded);
+  return `${rounded} (${fmtSize(wastedBytes)})`;
+}
+
+export function formatIterationNotes(metrics) {
+  const notes = [];
+  if (metrics.duplicateTransfers?.count > 0) {
+    notes.push(`dupes=${metrics.duplicateTransfers.count} (${fmtSize(metrics.duplicateTransfers.wastedBytes)})`);
+  }
+  if (metrics.consoleErrors > 0) {
+    notes.push(`consoleErr=${metrics.consoleErrors}`);
+  }
+  return notes.length > 0 ? ` [${notes.join(', ')}]` : '';
 }
 
 export function formatMarkdownTable(rows) {
   const header =
-    '| Route | Preset | Perf | A11y/BP/SEO | FCP | LCP | TBT | First Frame | Content Ready | Total | main.js | bfcache |';
-  const sep = '|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|';
+    '| Route | Preset | Perf | A11y/BP/SEO | FCP | LCP | TBT | First Frame | Content Ready | Total | main.js | bfcache | LCP Element | Dupes | Script Eval | Console Err |';
+  const sep = '|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---|---:|---:|---:|';
   const lines = [header, sep];
   for (const r of rows) {
     const scores = `${fmtScore(r.a11yScore)}/${fmtScore(r.bpScore)}/${fmtScore(r.seoScore)}`;
     lines.push(
-      `| ${r.route} | ${r.preset} | ${fmtScore(r.perfScore)} | ${scores} | ${fmtSec(r.fcpMs)} | ${fmtSec(r.lcpMs)} | ${fmtMs(r.tbtMs)} | ${fmtSec(r.firstFrameMs)} | ${fmtSec(r.contentReadyMs)} | ${fmtSize(r.totalBytes)} | ${fmtSize(r.mainJsBytes)} | ${r.bfcache} |`
+      `| ${r.route} | ${r.preset} | ${fmtScore(r.perfScore)} | ${scores} | ${fmtSec(r.fcpMs)} | ${fmtSec(r.lcpMs)} | ${fmtMs(r.tbtMs)} | ${fmtSec(r.firstFrameMs)} | ${fmtSec(r.contentReadyMs)} | ${fmtSize(r.totalBytes)} | ${fmtSize(r.mainJsBytes)} | ${r.bfcache} | ${fmtLcpElement(r.lcpElement)} | ${fmtDupes(r.duplicateTransferCount, r.duplicateWastedBytes)} | ${fmtMs(r.scriptEvalMs)} | ${fmtScore(r.consoleErrors)} |`
     );
   }
   return lines.join('\n');
@@ -283,7 +422,7 @@ async function main() {
         });
         runs.push({ route, preset, iteration: i, url: fullUrl, ...metrics });
         process.stderr.write(
-          `perf=${metrics.perfScore ?? 'err'} contentReady=${fmtSec(metrics.contentReadyMs)} total=${fmtSize(metrics.totalBytes)}\n`
+          `perf=${metrics.perfScore ?? 'err'} contentReady=${fmtSec(metrics.contentReadyMs)} total=${fmtSize(metrics.totalBytes)}${formatIterationNotes(metrics)}\n`
         );
       }
     }
