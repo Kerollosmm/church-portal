@@ -169,8 +169,8 @@ flowchart TD
    ungated on `dailyVersesProvider` since PR 6G / ADR-088) and, two frames after it turns true, calls
    `ContentReady.signal()` → `app-content-ready` on `window`, which hides the `web/index.html` loading screen (ADR-038;
    cap 9 s after `flutter-first-frame`). `ContentReady.whenSignalled` (completes immediately when `signal()` fires, or
-   off-web / if already signalled, bounded by `ContentReady.maxWait` = 12 s) and `ContentReady.whenIdle` (after
-   `signal()` + fade + `requestIdleCallback`, same 12 s `maxWait` cap) gate repeating boot tickers on web so zero
+   off-web / if already signalled, bounded by `ContentReady.maxWait` = 9 s, aligned with `web/index.html`'s splash cap) and `ContentReady.whenIdle` (after
+   `signal()` + `600 ms` fade + `requestIdleCallback` up to `2 s` / `2.5 s` safety timer, so up to ~`11.6 s`–`12.1 s` worst case from first access or `9.6 s` without `requestIdleCallback`) gate repeating boot tickers on web so zero
    continuous animation frames run invisibly behind `#splash` (`ADR-129`): `SkeletonBox` and `BootSafeSpinner`
    (`FeatureGate` / `DeferredLoader`) wait on `whenSignalled`, while `HeroStage`, `_PulseDot`, the hero video source,
    the CSS/canvas ambient layer, and `dailyVersesProvider` (`dailyVersesIdleGateProvider` — `ADR-126`) wait on
@@ -292,7 +292,7 @@ flowchart LR
 | `nowProvider` | `StreamProvider<DateTime>` | ticks every 30 s (next mass, "available today", alerts) |
 | `todaySettingsProvider` | `Provider<TodaySettings>` | `featuresProvider.today` (ADR-039/040; no extra listener) |
 | `liturgicalDayProvider` | `Provider<LiturgicalDay>` | now + day start (fixed 18:00 / sunset at `settings/church` lat/lng) |
-| `dailyVersesIdleGateProvider` / `dailyVersesProvider` | `Provider<Future<void> Function()>` / `FutureProvider<List<Verse>>` | Loads `assets/verses/daily_verses.json` (`162.6 KB`) after `ContentReady.whenIdle` on web (`kIsWeb`, immediate off-web; overridable in tests; capped by `ContentReady.maxWait` = 12 s) so it never competes with `app-content-ready` under normal load (`ADR-126`) |
+| `dailyVersesIdleGateProvider` / `dailyVersesProvider` | `Provider<Future<void> Function()>` / `FutureProvider<List<Verse>>` | Loads `assets/verses/daily_verses.json` (`162.6 KB`) after `ContentReady.whenIdle` on web (`kIsWeb`, immediate off-web; overridable in tests; capped by `ContentReady.maxWait` = 9 s) so it never competes with `app-content-ready` under normal load (`ADR-126`, aligned `ADR-129`) |
 | `synaxariumSourceProvider` / `synaxariumProvider` | `Provider` / `FutureProvider<SynaxariumData>` | `/data/today.json` after `ContentReady.whenIdle`, device-cached; empty in seed mode (ADR-040) |
 | `topEventProvider` | `Provider<TopEvent?>` | `resolveTopEvent` (church event > Katameros > computed feasts) |
 | `assistantVisibleProvider` | `Provider<bool>` | `features.enabled(assistant) && fb.available && fb.appCheckActive && settings.assistantEnabled` |

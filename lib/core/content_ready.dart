@@ -24,6 +24,10 @@ class ContentReady {
   @visibleForTesting
   static bool? debugIsWebOverride;
 
+  /// Override `afterIdle` scheduling in tests (`null` uses platform impl).
+  @visibleForTesting
+  static void Function(void Function())? debugAfterIdleOverride;
+
   /// Effective web platform check for readiness gating.
   static bool get isWeb => debugIsWebOverride ?? kIsWeb;
 
@@ -53,14 +57,15 @@ class ContentReady {
   /// Completes after [signal] once the browser is idle (immediately after
   /// [signal] off the web).
   static Future<void> get whenIdle {
-    _armCap();
+    if (!_signalled) _armCap();
     return _idle.future;
   }
 
   static bool _capArmed = false;
 
-  /// Upper bound for [whenSignalled] / [whenIdle] from first use (web).
-  static const maxWait = Duration(seconds: 12);
+  /// Upper bound for [whenSignalled] / [whenIdle] from first use (web, aligned
+  /// with `web/index.html`'s 9 s `splashDone` fallback timeout).
+  static const maxWait = Duration(seconds: 9);
 
   /// Tells the loading screen that real content is on screen (idempotent).
   static void signal() {
@@ -69,8 +74,10 @@ class ContentReady {
     impl.cancelCap();
     if (!_signalledCompleter.isCompleted) _signalledCompleter.complete();
     impl.dispatchContentReady();
-    impl.afterIdle(() {
-      if (!_idle.isCompleted) _idle.complete();
+    final generationIdle = _idle;
+    final scheduleIdle = debugAfterIdleOverride ?? impl.afterIdle;
+    scheduleIdle(() {
+      if (!generationIdle.isCompleted) generationIdle.complete();
     });
   }
 
@@ -83,6 +90,7 @@ class ContentReady {
     _signalledCompleter = Completer<void>();
     _idle = Completer<void>();
     debugIsWebOverride = null;
+    debugAfterIdleOverride = null;
   }
 }
 

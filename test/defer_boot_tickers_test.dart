@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:io';
+
 import 'package:church_portal/core/content_ready.dart';
 import 'package:church_portal/core/date_localizations.dart';
 import 'package:church_portal/core/motion_env.dart';
@@ -8,6 +11,7 @@ import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/domain/today.dart';
 import 'package:church_portal/state/providers.dart';
 import 'package:church_portal/ui/widgets/common.dart';
+import 'package:church_portal/ui/widgets/deferred_loader.dart';
 import 'package:church_portal/ui/widgets/feature_gate.dart';
 import 'package:church_portal/ui/widgets/golden.dart';
 import 'package:church_portal/ui/widgets/today_widgets.dart';
@@ -73,6 +77,41 @@ void main() {
       expect(secondResolved, isTrue);
 
       ContentReady.resetForTest();
+      expect(ContentReady.signalled, isFalse);
+      expect(ContentReady.idle, isFalse);
+    });
+
+    test('maxWait is aligned with web/index.html splashDone timeout (<= 9 s) and whenIdle completes post-signal',
+        () async {
+      final html = File('web/index.html').readAsStringSync();
+      final match = RegExp(r'setTimeout\(splashDone,\s*(\d+)\)').firstMatch(html);
+      expect(match, isNotNull, reason: 'web/index.html must define splashDone fallback timeout');
+      final splashTimeoutMs = int.parse(match!.group(1)!);
+      expect(ContentReady.maxWait, const Duration(seconds: 9));
+      expect(ContentReady.maxWait.inMilliseconds, lessThanOrEqualTo(splashTimeoutMs));
+
+      ContentReady.debugIsWebOverride = true;
+      ContentReady.signal();
+      await expectLater(ContentReady.whenIdle, completes);
+    });
+
+    test('stale afterIdle callback from prior signal() generation does not complete new generation after resetForTest()',
+        () async {
+      void Function()? pendingIdle;
+      ContentReady.debugIsWebOverride = true;
+      ContentReady.debugAfterIdleOverride = (fn) => pendingIdle = fn;
+
+      ContentReady.signal();
+      expect(pendingIdle, isNotNull);
+      expect(ContentReady.signalled, isTrue);
+      expect(ContentReady.idle, isFalse);
+
+      ContentReady.resetForTest();
+      expect(ContentReady.signalled, isFalse);
+      expect(ContentReady.idle, isFalse);
+
+      pendingIdle!();
+      await Future<void>.delayed(Duration.zero);
       expect(ContentReady.signalled, isFalse);
       expect(ContentReady.idle, isFalse);
     });
@@ -265,7 +304,7 @@ void main() {
     });
   });
 
-  group('BootSafeSpinner (FeatureGate) web gating', () {
+  group('BootSafeSpinner (FeatureGate / DeferredLoader) web gating', () {
     testWidgets('stays static determinate before ContentReady.signal() and spins after', (tester) async {
       ContentReady.debugIsWebOverride = true;
       await tester.pumpWidget(
@@ -285,6 +324,31 @@ void main() {
       await _signalAndFlush(tester);
       final after = tester.widget<CircularProgressIndicator>(find.byKey(const Key('featuresLoading')));
       expect(after.value, isNull);
+    });
+
+    testWidgets('DeferredLoader BootSafeSpinner stays static determinate before signal and spins after',
+        (tester) async {
+      ContentReady.debugIsWebOverride = true;
+      final load = Completer<void>();
+      await tester.pumpWidget(
+        _appShell(
+          DeferredLoader(
+            loadLibrary: () => load.future,
+            builder: (_) => const Text('ready'),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final before = tester.widget<CircularProgressIndicator>(find.byType(CircularProgressIndicator));
+      expect(before.value, isNotNull);
+
+      await _signalAndFlush(tester);
+      final after = tester.widget<CircularProgressIndicator>(find.byType(CircularProgressIndicator));
+      expect(after.value, isNull);
+
+      load.complete();
+      await tester.pumpAndSettle();
+      expect(find.text('ready'), findsOneWidget);
     });
   });
 }

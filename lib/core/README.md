@@ -8,7 +8,7 @@ The `lib/core` package delivers foundational platform abstractions, cross-platfo
   - [`ContentReady`](content_ready.dart#L13): Coordinates removal of the web static loading screen and defers heavy decorations until the browser thread is idle.
   - [`ContentReady.signalled`](content_ready.dart#L20): Boolean indicator whether content readiness has been dispatched.
   - [`ContentReady.whenIdle`](content_ready.dart#L24): `Future<void>` completing after `signal()` when browser scheduling reports idle.
-  - [`ContentReady.maxWait`](content_ready.dart#L37): Upper time limit duration (12 seconds) for idle completion.
+  - [`ContentReady.maxWait`](content_ready.dart#L64): Upper time limit duration (9 seconds, aligned with `web/index.html` splash cap) for readiness/idle fallback.
   - [`ContentReady.signal()`](content_ready.dart#L40): Idempotent trigger notifying `web/index.html` to fade out its loading overlay.
 
 - **Document Metadata & Language Sync (`document_lang.dart`)**:
