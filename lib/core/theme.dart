@@ -77,7 +77,10 @@ class AppColors {
 
 /// Bundled font families (pubspec `fonts:`; SIL OFL 1.1).
 class AppFonts {
-  static const body = 'Plex'; // IBM Plex Sans Arabic
+  // Aliased to Roboto in pubspec.yaml (serving IBMPlexSansArabic Regular/Bold)
+  // so Material defaults and CanvasKit's FontManifest share a single font fetch
+  // with zero fonts.gstatic.com fallback or duplicate .ttf downloads (ADR-128).
+  static const body = 'Roboto'; // IBM Plex Sans Arabic
   static const display = 'Lalezar'; // heavy rounded poster display (Arabic + Latin)
   static const accent = 'Ruqaa'; // Aref Ruqaa: calligraphic accent word, verses
 

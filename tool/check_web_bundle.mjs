@@ -115,57 +115,108 @@ function isValidManifestFamily(entry) {
   );
 }
 
-function verifyFontManifest(buildDir, requiredFamilies) {
-  const manifestPath = path.join(buildDir, 'assets', 'FontManifest.json');
-  if (!fs.existsSync(manifestPath)) {
-    return fontManifestFailure(
-      manifestPath,
-      requiredFamilies,
-      'missing',
-      `FontManifest.json not found: ${manifestPath}`
-    );
-  }
-
-  let parsed;
-  try {
-    parsed = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-  } catch (e) {
-    return fontManifestFailure(
-      manifestPath,
-      requiredFamilies,
-      'invalid JSON',
-      `Failed to parse FontManifest.json: ${e.message}`
-    );
-  }
-
-  if (!Array.isArray(parsed)) {
-    return fontManifestFailure(
-      manifestPath,
-      requiredFamilies,
-      'not an array',
-      'FontManifest.json must be a JSON array'
-    );
-  }
-
-  const validFamilies = new Set(parsed.filter(isValidManifestFamily).map((e) => e.family));
-  const result = { manifestPath, passed: true, families: [] };
+function collectManifestFamilyChecks(validFamilies, requiredFamilies) {
+  const families = [];
   const errors = [];
-
   for (const family of requiredFamilies) {
     const present = validFamilies.has(family);
     if (!present) {
       errors.push(
-        `FontManifest.json is missing required "${family}" family alias (ADR-126: prevents fonts.gstatic.com ${family} fallback fetch)`
+        `FontManifest.json is missing required "${family}" family entry (ADR-126/ADR-128: prevents fonts.gstatic.com ${family} fallback fetch)`
       );
-      result.passed = false;
     }
-    result.families.push({ family, passed: present });
+    families.push({ family, passed: present });
   }
+  return { families, errors };
+}
 
+function mapAssetOwners(entries) {
+  const assetOwners = new Map();
+  const pairs = entries.flatMap((entry) =>
+    entry.fonts
+      .map((font) => (typeof font?.asset === 'string' ? font.asset : ''))
+      .filter(Boolean)
+      .map((asset) => [asset, entry.family])
+  );
+  for (const [asset, family] of pairs) {
+    const owners = assetOwners.get(asset) ?? [];
+    owners.push(family);
+    assetOwners.set(asset, owners);
+  }
+  return assetOwners;
+}
+
+function findDuplicateFontAssets(entries) {
+  const duplicates = [];
+  const errors = [];
+  for (const [asset, owners] of mapAssetOwners(entries).entries()) {
+    if (owners.length <= 1) continue;
+    duplicates.push({ asset, families: owners });
+    errors.push(
+      `FontManifest.json maps font asset "${asset}" across multiple entries (${owners.join(', ')}), causing duplicate downloads (ADR-128)`
+    );
+  }
+  return { duplicates, errors };
+}
+
+function readFontManifestArray(manifestPath, requiredFamilies) {
+  if (!fs.existsSync(manifestPath)) {
+    return {
+      failure: fontManifestFailure(
+        manifestPath,
+        requiredFamilies,
+        'missing',
+        `FontManifest.json not found: ${manifestPath}`
+      ),
+    };
+  }
+  try {
+    const parsed = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    if (!Array.isArray(parsed)) {
+      return {
+        failure: fontManifestFailure(
+          manifestPath,
+          requiredFamilies,
+          'not an array',
+          'FontManifest.json must be a JSON array'
+        ),
+      };
+    }
+    return { entries: parsed };
+  } catch (e) {
+    return {
+      failure: fontManifestFailure(
+        manifestPath,
+        requiredFamilies,
+        'invalid JSON',
+        `Failed to parse FontManifest.json: ${e.message}`
+      ),
+    };
+  }
+}
+
+function verifyFontManifest(buildDir, requiredFamilies) {
+  const manifestPath = path.join(buildDir, 'assets', 'FontManifest.json');
+  const read = readFontManifestArray(manifestPath, requiredFamilies);
+  if (read.failure) return read.failure;
+
+  const entries = read.entries.filter(isValidManifestFamily);
+  const validFamilies = new Set(entries.map((e) => e.family));
+  const familyCheck = collectManifestFamilyChecks(validFamilies, requiredFamilies);
+  const dupeCheck = findDuplicateFontAssets(entries);
+  const errors = [...familyCheck.errors, ...dupeCheck.errors];
+  const passed = errors.length === 0;
+  const result = {
+    manifestPath,
+    passed,
+    families: familyCheck.families,
+    duplicateAssets: dupeCheck.duplicates,
+  };
   const lines = [
-    `FontManifest Families (${requiredFamilies.length} required): [${result.passed ? 'PASS' : 'FAIL'}]`,
+    `FontManifest Families (${requiredFamilies.length} required): [${passed ? 'PASS' : 'FAIL'}]`,
     `  Manifest Path: ${manifestPath}`,
     ...result.families.map((f) => `  - ${f.family.padEnd(32)} [${f.passed ? 'PASS' : 'FAIL'}]`),
+    ...result.duplicateAssets.map((d) => `  [DUPE] ${d.asset} -> [${d.families.join(', ')}]`),
     '',
   ];
   return { result, errors, lines };

@@ -57,10 +57,51 @@ void main() {
     test('tests and Android paint the ambient layers in Flutter (DOM layer is web-only)', () {
       expect(heroAmbientInDom, isFalse);
     });
+
+    test('web haze strip uses canvas instead of CSS background-image div so it never steals LCP', () {
+      final src = File('lib/ui/widgets/hero_ambient_web.dart').readAsStringSync().replaceAll('\r\n', '\n');
+      for (final required in const [
+        "createElement('canvas') as web.HTMLCanvasElement..className = 'hk-haze'",
+        'ctx.drawImage(img, dx, dy, drawW, drawH)',
+        '..scale(-1, 1)',
+        'hk-paused',
+      ]) {
+        expect(src, contains(required));
+      }
+      for (final forbidden in const ['hk-tile', 'backgroundImage']) {
+        expect(src, isNot(contains(forbidden)));
+      }
+    });
+
+    test('web hero video draws onto canvas from an off-DOM video so it never steals LCP', () {
+      final src = File('lib/ui/widgets/hero_video_web.dart').readAsStringSync().replaceAll('\r\n', '\n');
+      for (final required in const [
+        "HtmlElementView.fromTagName(tagName: 'canvas'",
+        "createElement('video') as web.HTMLVideoElement",
+        'if (old.alignment != widget.alignment) _drawFrame();',
+      ]) {
+        expect(src, contains(required));
+      }
+      for (final forbidden in const [
+        "HtmlElementView.fromTagName(tagName: 'video'",
+        'old.alignment != widget.alignment && _playing',
+      ]) {
+        expect(src, isNot(contains(forbidden)));
+      }
+    });
   });
 
   group('web/index.html first paint', () {
     final html = File('web/index.html').readAsStringSync();
+
+    test('bundled fonts do not trigger duplicate preload or @font-face vs CanvasKit transfers', () {
+      for (final required in const ['assets/assets/fonts/Lalezar-Regular.ttf', "new FontFace('Lalezar'"]) {
+        expect(html, contains(required));
+      }
+      for (final forbidden in const ['@font-face', 'rel="preload" href="assets/assets/fonts/', 'IBMPlexSansArabic-Regular.ttf']) {
+        expect(html, isNot(contains(forbidden)));
+      }
+    });
 
     test('liturgical splash screen: church seal, name, progress track, fades out', () {
       expect(html, contains('<h1>كنيسة القديسين مكسيموس ودوماديوس والقوي الأنبا موسى الأسود</h1>'));

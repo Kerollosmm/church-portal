@@ -132,7 +132,7 @@ void main() {
   });
 
   group('No Roboto / FallbackFontService font gaps', () {
-    testWidgets('ActionChipButton resolves to AppFonts.body (Plex), never Roboto or null', (tester) async {
+    testWidgets('ActionChipButton resolves to AppFonts.body (Roboto -> IBMPlexSansArabic), never null', (tester) async {
       for (final useAppTheme in [true, false]) {
         for (final enabled in [true, false]) {
           await tester.pumpWidget(
@@ -170,7 +170,7 @@ void main() {
       }
     });
 
-    testWidgets('buildTheme and MaterialApp localized themes never expose Roboto or null fontFamily', (tester) async {
+    testWidgets('buildTheme and MaterialApp localized themes always expose bundled font families', (tester) async {
       for (final lang in const ['ar', 'en']) {
         for (final presetKey in const [ThemePresets.goldenHour, ThemePresets.holyWeek]) {
           final locale = Locale(lang);
@@ -217,7 +217,6 @@ void main() {
                 isTrue,
                 reason: '$lang/$presetKey $label.${entry.key} has fontFamily=$family',
               );
-              expect(family, isNot('Roboto'));
             }
           }
 
@@ -233,7 +232,7 @@ void main() {
       }
     });
 
-    testWidgets('public routes render zero TextSpans with Roboto or null fontFamily (AR and EN)', (tester) async {
+    testWidgets('public routes render zero TextSpans with null or unbundled fontFamily (AR and EN)', (tester) async {
       final raw = jsonDecode(File('assets/seed/seed.json').readAsStringSync()) as Map<String, dynamic>;
       SharedPreferences.setMockInitialValues({
         'church_portal_readings_2026-11-08': jsonEncode({
@@ -274,14 +273,14 @@ void main() {
           router.go(route);
           await tester.pumpAndSettle();
           final bad = _renderedTextFontFamilies(tester)
-              .where((e) => e.$2 == null || e.$2 == 'Roboto' || !_allowedAppFontFamilies.contains(e.$2))
+              .where((e) => e.$2 == null || !_allowedAppFontFamilies.contains(e.$2))
               .toList();
           expect(bad, isEmpty, reason: 'route=$route lang=$lang bad spans=$bad');
         }
       }
     });
 
-    test('pubspec.yaml declares Roboto mapped to bundled IBMPlexSansArabic Regular and Bold', () {
+    test('pubspec.yaml maps Roboto uniquely to bundled IBMPlexSansArabic Regular and Bold with zero duplicate assets', () {
       final lines = File('pubspec.yaml').readAsLinesSync();
       final robotoIdx = lines.indexWhere((l) => RegExp(r'^\s*-\s*family:\s*Roboto\s*$').hasMatch(l));
       expect(robotoIdx, greaterThanOrEqualTo(0), reason: 'Roboto family declaration missing in pubspec.yaml');
@@ -296,6 +295,11 @@ void main() {
       expect(body, contains('assets/fonts/IBMPlexSansArabic-Regular.ttf'));
       expect(body, contains('assets/fonts/IBMPlexSansArabic-Bold.ttf'));
       expect(body, contains('weight: 700'));
+      final declaredAssets = RegExp(r'^\s*-\s*asset:\s*(\S+)\s*$', multiLine: true)
+          .allMatches(lines.join('\n'))
+          .map((m) => m.group(1)!)
+          .toList();
+      expect(declaredAssets.toSet().length, declaredAssets.length, reason: 'duplicate font assets cause parallel downloads');
     });
   });
 

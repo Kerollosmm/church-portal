@@ -70,9 +70,53 @@
   <link rel="icon" href="favicon.ico" sizes="any">
   <link rel="icon" type="image/png" sizes="32x32" href="favicon.png">
   <link rel="icon" type="image/png" sizes="16x16" href="favicon-16.png">
-  <!-- Bundled fonts (no Google Fonts fetch): preload the two faces the first frame uses. -->
-  <link rel="preload" href="assets/assets/fonts/IBMPlexSansArabic-Regular.ttf" as="font" type="font/ttf" crossorigin>
-  <link rel="preload" href="assets/assets/fonts/Lalezar-Regular.ttf" as="font" type="font/ttf" crossorigin>
+  <!-- Bundled fonts (no Google Fonts fetch): fetch Lalezar-Regular.ttf once for
+       both the splash <h1> (via FontFace API) and CanvasKit's FontManifest fetch
+       so no duplicate Font vs Fetch transfer occurs. -->
+  <script>
+    (function () {
+      if (typeof fetch !== 'function') return;
+      var target = new URL('assets/assets/fonts/Lalezar-Regular.ttf', document.baseURI).href;
+      var origFetch = window.fetch.bind(window);
+      var pending = origFetch(target).then(function (res) {
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        return res.arrayBuffer();
+      }).catch(function () {
+        pending = null;
+        return null;
+      });
+      if (typeof FontFace === 'function' && document.fonts) {
+        pending.then(function (buf) {
+          if (!buf) return;
+          try {
+            var face = new FontFace('Lalezar', buf.slice(0));
+            document.fonts.add(face);
+            face.load().catch(function () {});
+          } catch (e) {}
+        });
+      }
+      window.fetch = function (input, init) {
+        var reqUrl = typeof input === 'string' ? input : (input instanceof URL ? input.href : (input && input.url ? input.url : ''));
+        var resolved = '';
+        try { resolved = reqUrl ? new URL(reqUrl, document.baseURI).href : ''; } catch (e) {}
+        var method = (init && init.method) || (typeof Request === 'function' && input instanceof Request ? input.method : 'GET');
+        if (pending && resolved === target && String(method).toUpperCase() === 'GET') {
+          var p = pending;
+          pending = null;
+          window.fetch = origFetch;
+          return p.then(function (buf) {
+            if (buf) return new Response(buf.slice(0), { status: 200, headers: { 'Content-Type': 'font/ttf' } });
+            return origFetch(input, init);
+          });
+        }
+        return origFetch(input, init);
+      };
+      setTimeout(function () {
+        if (window.fetch !== origFetch) window.fetch = origFetch;
+        pending = null;
+      }, 30000);
+    })();
+  </script>
   <!-- Preconnect/preload Firebase JS SDK (pinned to firebase_core_web supportedFirebaseJsSdkVersion) (PR 6G). -->
   <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
   <link rel="preconnect" href="https://firestore.googleapis.com" crossorigin>
@@ -152,8 +196,6 @@
   <link rel="preload" as="image" href="assets/assets/art/hero_poster_tall.webp" media="(max-width: 599.98px)">
   <link rel="preload" as="image" href="assets/assets/art/hero_poster.webp" media="(min-width: 600px)">
   <style>
-    @font-face { font-family: "Lalezar"; src: url("assets/assets/fonts/Lalezar-Regular.ttf") format("truetype"); font-display: swap; }
-    @font-face { font-family: "IBM Plex Sans Arabic"; src: url("assets/assets/fonts/IBMPlexSansArabic-Regular.ttf") format("truetype"); font-display: swap; }
     html, body { margin: 0; height: 100%; background: #FBF3E4; }
     #splash {
       position: fixed;
@@ -168,7 +210,7 @@
       overflow-y: auto;
       background: #FBF3E4;
       color: #6E1C1C;
-      font-family: "IBM Plex Sans Arabic", system-ui, "Segoe UI", Tahoma, sans-serif;
+      font-family: system-ui, "Segoe UI", Tahoma, sans-serif;
       text-align: center;
       transition: opacity 0.6s cubic-bezier(0.4, 0.0, 0.2, 1);
     }
@@ -186,7 +228,7 @@
     #splash h1 {
       margin: 24px 0 16px;
       max-width: 780px;
-      font-family: "Lalezar", "IBM Plex Sans Arabic", system-ui, sans-serif;
+      font-family: "Lalezar", system-ui, sans-serif;
       font-weight: 400;
       font-size: 28px;
       line-height: 1.35;

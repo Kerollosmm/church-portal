@@ -311,8 +311,17 @@ Progress tracked in [`docs/plans/phase3/STATUS.md`](../plans/phase3/STATUS.md). 
 - [ ] PageSpeed beyond ADR-037 (PR #29): TBT / Speed Index stay high because the CanvasKit Flutter app must
       download and start before the real page paints (the static hero splash covers first paint). Done in PR #30
       (ADR-038): the splash stays until the first settings / home data (9 s cap) and the hero video / ambient layer
-      start at page idle. Still open if wanted: pre-rendered HTML for public pages. Remove the `Intl.v8BreakIterator` shim in `web/index.html` once Flutter's
-      engine stops calling it.
+      start at page idle. Done in `fix/psi-lcp-and-duplicate-fonts` (ADR-128): migrated `HeroAmbientLayer` haze and
+      `HeroVideo` on web to `<canvas>` (`hero_ambient_web.dart`, `hero_video_web.dart` off-DOM `<video>`) so post-splash
+      layers no longer hijack Desktop LCP, eliminated duplicate/triple `.ttf` downloads (`AppFonts.body = 'Roboto'` +
+      single `Roboto` entry in `pubspec.yaml` + single-fetch `Lalezar-Regular.ttf` `FontFace`/`window.fetch` handoff in
+      `web/index.html` + `duplicateAssets` guard in `tool/check_web_bundle.mjs`), evaluated `assets/branding/seal.png`
+      (`384x384`, `27,287 B` — kept unchanged because lossless saves `12 B` and `208x208` saves `~14.5 KiB < 15 KiB`
+      while degrading `3x` retina sharpness), and added `lcpElement`, `duplicateTransfers`, `scriptEvalMs`, and
+      `consoleErrors` to `tool/perf/run_lighthouse.mjs`. **Still open (pending Step B live CPU profiling & PR 3
+      `docs/perf-final`):** post-deploy live PSI verification of PR #253 / ADR-128 and live main-thread CPU/TBT
+      profiling; optional pre-rendered HTML for public pages; remove the `Intl.v8BreakIterator` shim in `web/index.html`
+      once Flutter's engine stops calling it.
 - [ ] Performance budget (Lighthouse in CI), font subsetting (fonts are bundled since PR #15 — `assets/fonts/`, no
       runtime fetch — but not subset). (Deferred
       `/admin` and `/ask` chunks done in PR 3 of the review plan; verify lazy loading in the Network tab on the

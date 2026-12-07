@@ -99,13 +99,9 @@ flutter:
   # Bundled, subset fonts (SIL OFL 1.1; licences above, registered in main.dart).
   # "Golden hour" (ADR-022): Lalezar = heavy poster display (ar + en),
   # Aref Ruqaa = calligraphic accent word / verses, IBM Plex Sans Arabic = body/UI.
-  # Roboto aliases Plex so CanvasKit's FontManifest check never fetches Roboto from fonts.gstatic.com.
+  # Registered once as Roboto (AppFonts.body) so CanvasKit never fetches Roboto
+  # from fonts.gstatic.com and never double-fetches IBMPlexSansArabic-*.ttf (ADR-128).
   fonts:
-    - family: Plex
-      fonts:
-        - asset: assets/fonts/IBMPlexSansArabic-Regular.ttf
-        - asset: assets/fonts/IBMPlexSansArabic-Bold.ttf
-          weight: 700
     - family: Roboto
       fonts:
         - asset: assets/fonts/IBMPlexSansArabic-Regular.ttf
