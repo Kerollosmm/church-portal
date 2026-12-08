@@ -30,6 +30,7 @@
 | `RECAPTCHA_SITE_KEY` | متغير | مفتاح reCAPTCHA Enterprise للويب (للنشر من `main` فقط) |
 | `SENTRY_DSN` | متغير اختياري | غير مطلوب؛ الكود فيه DSN عام |
 | `SENTRY_AUTH_TOKEN` | سر (غير موجود بعد) | لرفع source maps مستقبلًا |
+| `CF_WEB_ANALYTICS_TOKEN` | متغير اختياري | رمز موقع Cloudflare Web Analytics؛ يُحقن فقط في بناء `main` للإنتاج (`ADR-130`) |
 
 ### أمان مفاتيح Firebase وتنبيهات GitHub Secret Scanning
 
@@ -37,6 +38,14 @@
 - تنبيه الأمان في GitHub (Secret Scanning Alert #1) جرى إغلاقه كـ **`false_positive`**.
 - في workflow البذر (`.github/workflows/seed.yml`) لا يُكتب المفتاح كنص صريح، بل يُستخرج تلقائيًا أو يُقرأ من متغيرات البيئة.
 - لحماية إضافية (Defense in depth): يُوصى في Google Cloud Console بحصر الـ APIs المسموح بها للمفتاح (API restrictions) على: Identity Toolkit و Firestore و App Check و Token Service. وإذا رغبت في تطبيق قيود نطاقات المتصفح (HTTP referrers) على مفتاح الويب، يجب توفير مفتاح منفصل للـ CI عبر GitHub Secret باسم `FIREBASE_WEB_API_KEY` حتى لا تُحظر طلبات `curl` في سير عمل البذر لعدم وجود متصفح (HTTP referrer).
+
+### قياس الزيارات (Cloudflare Web Analytics — ADR-130)
+
+يستخدم الموقع قياسًا خفيفًا للزيارات بدون ملفات تعريف ارتباط (cookies) عبر Cloudflare Web Analytics في `web/index.html` بعد اكتمال تحميل الصفحة (`window.load`):
+- لا يجمع أي بيانات شخصية، ولا يضيف أي كود إلى حزمة Dart، ويعمل فقط على نطاقات الإنتاج (`maximos-domadios-church.web.app` و`maximos-domadios-church.firebaseapp.com`) مع تجاهل `localhost` وروابط المعاينة والمسار الابتدائي `/admin`.
+- **إعداد المالك المطلوب:**
+  1. أضف المتغير `CF_WEB_ANALYTICS_TOKEN` في **GitHub ← Settings ← Secrets and variables ← Actions ← Variables** بقيمة رمز الموقع من Cloudflare.
+  2. داخل لوحة Cloudflare Web Analytics أضف قاعدة استبعاد للمسار `/admin*` (لأن تتبع التنقل الداخلي في تطبيقات SPA يحسب الانتقال إلى `/admin` إذا بدأ الزائر من صفحة عامة).
 
 ## 2. إضافة مشرف
 

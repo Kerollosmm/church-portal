@@ -14,7 +14,6 @@ import 'package:church_portal/domain/reminders.dart';
 import 'package:church_portal/state/providers.dart';
 import 'package:church_portal/ui/pages/notifications_page.dart';
 import 'package:church_portal/ui/widgets/app_shell.dart';
-import 'package:flutter/foundation.dart' show TargetPlatform, debugDefaultTargetPlatformOverride;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -435,9 +434,10 @@ void main() {
       expect(find.byKey(const Key('quietHoursRemindersSwitch')), findsNothing);
     });
 
-    testWidgets('native iOS shows quiet-hours controls and quietHoursIosNativeNote', (tester) async {
-      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
-      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    testWidgets(
+      'native iOS shows quiet-hours controls and quietHoursIosNativeNote',
+      variant: const TargetPlatformVariant({TargetPlatform.iOS}),
+      (tester) async {
       addTearDown(tester.view.reset);
       tester.view.devicePixelRatio = 1.0;
       tester.view.physicalSize = const Size(320, 900);
@@ -471,10 +471,10 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('native iOS shows English quietHoursIosNativeNote', (tester) async {
-      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
-      addTearDown(() => debugDefaultTargetPlatformOverride = null);
-
+    testWidgets(
+      'native iOS shows English quietHoursIosNativeNote',
+      variant: const TargetPlatformVariant({TargetPlatform.iOS}),
+      (tester) async {
       final pushEnv = _RecordingPushEnv();
       final installEnv = _MemoryInstallEnv();
 
@@ -495,10 +495,10 @@ void main() {
       );
     });
 
-    testWidgets('Android platform shows quiet-hours controls and platform-specific subtitle without iOS note',
-        (tester) async {
-      debugDefaultTargetPlatformOverride = TargetPlatform.android;
-      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    testWidgets(
+      'Android platform shows quiet-hours controls and platform-specific subtitle without iOS note',
+      variant: const TargetPlatformVariant({TargetPlatform.android}),
+      (tester) async {
       final pushEnv = _RecordingPushEnv();
       final installEnv = _MemoryInstallEnv();
 

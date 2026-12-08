@@ -8,7 +8,6 @@ import 'package:church_portal/state/providers.dart';
 import 'package:church_portal/ui/pages/notification_health_page.dart';
 import 'package:church_portal/ui/widgets/app_shell.dart';
 import 'package:church_portal/ui/widgets/common.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -182,10 +181,7 @@ void main() {
     Future<GoRouter> pumpRoutedApp(
       WidgetTester tester, {
       required bool isWeb,
-      required TargetPlatform platform,
     }) async {
-      debugDefaultTargetPlatformOverride = platform;
-      addTearDown(() => debugDefaultTargetPlatformOverride = null);
       final container = ProviderContainer(overrides: [
         isWebProvider.overrideWithValue(isWeb),
         repositoryProvider.overrideWithValue(SeedRepository(SeedData(const {}))),
@@ -211,8 +207,11 @@ void main() {
       return router;
     }
 
-    testWidgets('redirects /notifications/battery to /notifications on web (preserving query)', (tester) async {
-      final router = await pumpRoutedApp(tester, isWeb: true, platform: TargetPlatform.android);
+    testWidgets(
+      'redirects /notifications/battery to /notifications on web (preserving query)',
+      variant: const TargetPlatformVariant({TargetPlatform.android}),
+      (tester) async {
+      final router = await pumpRoutedApp(tester, isWeb: true);
       router.go('/notifications/battery?lang=en');
       for (var i = 0; i < 20; i++) {
         await tester.pump(const Duration(milliseconds: 50));
@@ -221,8 +220,11 @@ void main() {
       expect(router.routerDelegate.currentConfiguration.uri.queryParameters['lang'], 'en');
     });
 
-    testWidgets('redirects /notifications/battery to /notifications on iOS', (tester) async {
-      final router = await pumpRoutedApp(tester, isWeb: false, platform: TargetPlatform.iOS);
+    testWidgets(
+      'redirects /notifications/battery to /notifications on iOS',
+      variant: const TargetPlatformVariant({TargetPlatform.iOS}),
+      (tester) async {
+      final router = await pumpRoutedApp(tester, isWeb: false);
       router.go('/notifications/battery');
       for (var i = 0; i < 20; i++) {
         await tester.pump(const Duration(milliseconds: 50));
@@ -230,8 +232,11 @@ void main() {
       expect(router.routerDelegate.currentConfiguration.uri.path, '/notifications');
     });
 
-    testWidgets('allows /notifications/battery on native Android', (tester) async {
-      final router = await pumpRoutedApp(tester, isWeb: false, platform: TargetPlatform.android);
+    testWidgets(
+      'allows /notifications/battery on native Android',
+      variant: const TargetPlatformVariant({TargetPlatform.android}),
+      (tester) async {
+      final router = await pumpRoutedApp(tester, isWeb: false);
       router.go('/notifications/battery');
       for (var i = 0; i < 35; i++) {
         await tester.pump(const Duration(milliseconds: 100));

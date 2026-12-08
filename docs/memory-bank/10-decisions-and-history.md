@@ -2831,6 +2831,17 @@ supersede them.
   3. **Tests (`test/defer_boot_tickers_test.dart`, `test/content_ready_test.dart`, etc.):** Verified web readiness gating before/after `ContentReady.signal()`, active hero video skipping Ken Burns, `motion: false` / reduced motion / `< 600 px` mobile width / off-screen pause / pre-signal `dispose()` safety, and unchanged off-web synchronous behavior.
 - **Consequences:** Local `--disable-gpu` Desktop `1350x940` `--release` tracing on `/` shows zero continuous Flutter animation pumping during boot, `createImageBitmap` CPU time down from `11,291 ms` to `804 ms` (`-92.9%`), active CPU down from `22,200 ms` to `5,060 ms` (`-77.2%`), `flutter-first-frame -> app-content-ready` gap down from `11.72 s` to `2.80 s`, `Listen/channel` start delay down from `+9.07 s` to `+1.45 s`, and identical post-splash visuals at `320/400/1400 px` RTL/LTR (`0` `fonts.gstatic.com`, `0` duplicate `.ttf` transfers, `check_web_bundle.mjs` `1,131,441 B` gzip `+30,559 B` headroom). Live post-deploy `--disable-gpu` comparison and final `docs/perf-final` closeout follow deploy.
 
+## ADR-130 — Privacy-Light Visitor Measurement via Cloudflare Web Analytics (`feat/cloudflare-web-analytics`)
+
+- **Context:** The portal had zero usage analytics (`lib/`, `web/index.html`, `pubspec.yaml`), leaving weekly visitor counts, top pages, mobile/desktop split, and WhatsApp link attribution (`?src=wa`) unknown. Adding a Dart SDK would grow `main.dart.js` toward the `1,162,000 B` gzip ceiling and risk regressing the `#256` Lighthouse baseline.
+- **Decision:**
+  1. **Deferred, zero-Dart-bundle loader in `web/index.html` (`<script id="cf-web-analytics">`):** Schedules `https://static.cloudflareinsights.com/beacon.min.js` on `window.load` with `defer`, `fetchpriority="low"`, and `data-optional="1"` (so an ad-blocker blocking the beacon never triggers `splashFailed()` in the capture-phase script error listener).
+  2. **Strict production host & initial-route gating:** Loads only when `location.hostname` is `maximos-domadios-church.web.app` or `maximos-domadios-church.firebaseapp.com`, and skips when `location.pathname` or `location.hash` starts with `/admin` (or `#/admin`). Never loads on `localhost`, `127.0.0.1`, PR preview channels (`--pr-*`), `asafra-church-portal.web.app`, or the native Android app (which does not serve `web/index.html`).
+  3. **Build-time token injection (`tool/inject_cf_analytics.mjs` & `.github/workflows/deploy.yml`):** `web/index.html` commits only the dormant placeholder `__CF_WEB_ANALYTICS_TOKEN__`. Production `push` builds on `main` inject `vars.CF_WEB_ANALYTICS_TOKEN` right before `tool/gen_og_shells.mjs` so static per-route OG HTML shells inherit the token while PR previews remain dormant.
+  4. **What is collected & why it is cookieless:** Cloudflare Web Analytics collects aggregate pageviews, SPA route transitions, referrer/query attribution (such as `?src=wa`), device/browser category, and country without setting any cookies, localStorage identifiers, or cross-site tracking, and without sending PII.
+  5. **Mandatory owner dashboard exclusion:** Because Cloudflare's SPA beacon tracks client-side route transitions after booting on a public route, the owner must also add a Cloudflare Web Analytics dashboard path exclusion rule for `/admin*`.
+- **Consequences:** `0 B` Dart bundle growth, zero cookies, no impact on critical-path boot (`#256` baseline preserved), and automated verification in `web/analytics_beacon.test.mjs` and `tool/inject_cf_analytics.test.mjs`.
+
 
 
 

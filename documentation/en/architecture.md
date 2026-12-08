@@ -21,7 +21,8 @@ User Device (Web Browser / Android App)
         ├── Firebase Authentication         ← Admin sign-in only (Email/Password)
         ├── App Check                       ← reCAPTCHA Enterprise (Web) / Play Integrity (Android)
         ├── Firebase AI Logic (Gemini)      ← "Ask the Church" Assistant
-        └── Sentry Error Monitoring         ← Privacy-scrubbed technical error telemetry
+        ├── Sentry Error Monitoring         ← Privacy-scrubbed technical error telemetry
+        └── Cloudflare Web Analytics        ← Optional cookieless public traffic metrics on production (ADR-130)
 ```
 
 ### Free-Tier (Spark Plan) Constraints & Solutions

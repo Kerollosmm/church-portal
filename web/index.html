@@ -346,7 +346,7 @@
       }
     }
     window.addEventListener('error', function (e) {
-      if (e && e.target && e.target.tagName === 'SCRIPT') splashFailed();
+      if (e && e.target && e.target.tagName === 'SCRIPT' && !e.target.hasAttribute('data-optional')) splashFailed();
     }, true);
     setTimeout(splashFailed, 30000);
   </script>
@@ -411,5 +411,37 @@
   </script>
   <script>window.flutterfire_ignore_scripts = ['messaging', 'auth'];</script>
   <script src="flutter_bootstrap.js" async fetchpriority="high" onerror="splashFailed()"></script>
+  <!-- ADR-130: Privacy-light cookieless visitor measurement (Cloudflare Web Analytics).
+       Loaded off the critical path (on window load) ONLY on production hosts when
+       CF_WEB_ANALYTICS_TOKEN is injected at build time and the initial route is not /admin.
+       Owner must also configure a dashboard path exclusion filter for /admin* because the
+       SPA beacon tracks subsequent client-side route transitions. -->
+  <script id="cf-web-analytics">
+    (function () {
+      var token = '__CF_WEB_ANALYTICS_TOKEN__';
+      if (!token || token.indexOf('__') !== -1 || !/^[a-f0-9]{16,64}$/i.test(token)) return;
+      var host = (location.hostname || '').toLowerCase();
+      if (host !== 'maximos-domadios-church.web.app' && host !== 'maximos-domadios-church.firebaseapp.com') return;
+      var path = (location.pathname || '/').toLowerCase();
+      var hash = (location.hash || '').toLowerCase();
+      if (path === '/admin' || path.indexOf('/admin/') === 0 || hash === '#/admin' || hash.indexOf('#/admin/') === 0 || hash.indexOf('#/admin?') === 0) return;
+      function loadBeacon() {
+        if (document.getElementById('cf-web-analytics-beacon')) return;
+        var s = document.createElement('script');
+        s.id = 'cf-web-analytics-beacon';
+        s.defer = true;
+        s.setAttribute('fetchpriority', 'low');
+        s.src = 'https://static.cloudflareinsights.com/beacon.min.js';
+        s.setAttribute('data-cf-beacon', JSON.stringify({ token: token }));
+        s.setAttribute('data-optional', '1');
+        (document.body || document.head || document.documentElement).appendChild(s);
+      }
+      if (document.readyState === 'complete') {
+        loadBeacon();
+      } else {
+        window.addEventListener('load', loadBeacon, { once: true });
+      }
+    })();
+  </script>
 </body>
 </html>
