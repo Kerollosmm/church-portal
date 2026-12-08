@@ -130,6 +130,7 @@ Normalises the service-account secret (first JSON object only, validates, `$RUNN
 | `FIREBASE_SERVICE_ACCOUNT_ASAFRA_CHURCH_PORTAL` | secret | build (read-only sitemap export), deploy-live, deploy-rules, preview, seed |
 | `RECAPTCHA_SITE_KEY` | repository **variable** (optional, not set yet) | live web build |
 | `SENTRY_DSN` | repository **variable** (optional, not set — PR #24) | web builds in `ci.yml` / `deploy.yml` pass it as `--dart-define=SENTRY_DSN` when set; otherwise release builds use the public DSN constant `AppConfig.sentryDefaultDsn` (ADR-034) |
+| `CF_WEB_ANALYTICS_TOKEN` | repository **variable** (optional — `ADR-130`) | `deploy.yml` production `main` builds inject it into `build/web/index.html` via `tool/inject_cf_analytics.mjs` before generating OG shells; omitted on PR previews |
 | Environment `production` | GitHub environment | deploy-live, seed — add **required reviewers** (open task) |
 
 ## PR process

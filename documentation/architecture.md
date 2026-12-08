@@ -17,7 +17,8 @@ CI/CD. التفاصيل الأعمق بالإنجليزية في [`docs/memory-b
         ├── Firebase Auth    ← دخول المشرفين فقط (بريد + كلمة مرور)
         ├── App Check        ← reCAPTCHA Enterprise على الويب / Play Integrity على Android
         ├── Firebase AI Logic (Gemini) ← المساعد الذكي «اسأل الكنيسة»
-        └── Sentry (خدمة خارجية) ← تقارير الأعطال التقنية فقط، بدون بيانات شخصية
+        ├── Sentry (خدمة خارجية) ← تقارير الأعطال التقنية فقط، بدون بيانات شخصية
+        └── Cloudflare Web Analytics (اختياري، بدون cookies) ← إحصاء الزيارات العامة على الإنتاج فقط (`ADR-130`)
 ```
 
 - **الخطة: Spark (مجانية)**. لذلك: لا Cloud Functions، والصور المرفوعة تُخزَّن داخل Firestore نفسها

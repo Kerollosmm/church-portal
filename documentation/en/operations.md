@@ -58,14 +58,18 @@ In extreme emergencies where GitHub Actions is down, an authenticated administra
 # 1. Build web release with reCAPTCHA Enterprise site key
 flutter build web --release --dart-define=RECAPTCHA_SITE_KEY=<YOUR_RECAPTCHA_KEY>
 
-# 2. Build sitemap from Firestore (requires GOOGLE_APPLICATION_CREDENTIALS)
-bash tool/build_sitemap.sh build/web/sitemap.xml
+# 2. (Optional) Inject Cloudflare Web Analytics site token if enabled
+node tool/inject_cf_analytics.mjs build/web/index.html "$CF_WEB_ANALYTICS_TOKEN"
 
-# 3. Fingerprint main web bundle and icon fonts to prevent stale browser cache
+# 3. Build sitemap from Firestore (requires GOOGLE_APPLICATION_CREDENTIALS) and OG shells
+bash tool/build_sitemap.sh build/web/sitemap.xml
+node tool/gen_og_shells.mjs --build-dir build/web --seed assets/seed/seed.json --verify
+
+# 4. Fingerprint main web bundle and icon fonts to prevent stale browser cache
 python3 tool/fingerprint_web_bundle.py build/web
 python3 tool/fingerprint_icon_fonts.py build/web
 
-# 4. Deploy to Firebase Hosting targets
+# 5. Deploy to Firebase Hosting targets
 npx firebase-tools deploy --only hosting:app,hosting:legacy-redirect --project asafra-church-portal
 ```
 
@@ -82,6 +86,7 @@ Configure these settings in **GitHub Repository → Settings → Secrets and var
 | `FIREBASE_WEB_API_KEY` | Secret / Variable | Optional. Extracted automatically from `lib/firebase_options.dart` if omitted. Used only for sending password reset emails to newly seeded admins. |
 | `SENTRY_DSN` | Variable | Optional. A public fallback DSN is already embedded in `AppConfig.sentryDsn`. |
 | `SENTRY_AUTH_TOKEN` | Secret | Optional. Reserved for future release source-map uploads. |
+| `CF_WEB_ANALYTICS_TOKEN` | Variable | Optional. Cloudflare Web Analytics site token for `maximos-domadios-church.web.app`, injected only on `main` production deploys (`ADR-130`). After setting it, merge a commit to `main` to rebuild and activate; filter `/admin*` in dashboard reports (proxy-only collection Rules are unavailable on Firebase Hosting). |
 
 ### Firebase API Key Security
 The Firebase Web API key in `lib/firebase_options.dart` is a **public client identifier**, not a secret. It is embedded in compiled client JavaScript and transmitted openly in browser network headers. Data protection is enforced entirely by `firestore.rules`.

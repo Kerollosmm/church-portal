@@ -96,6 +96,16 @@ jobs:
             || echo "::warning::no /data/today.json in this build (the app falls back to its computed feast list)"
           node tool/fetch_readings.js build/web/data/readings --days=9 --previous-url https://maximos-domadios-church.web.app/data/readings/ \
             || echo "::warning::no readings in this build"
+      - name: Inject Cloudflare Web Analytics token (production only, ADR-130)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          CF_WEB_ANALYTICS_TOKEN: ${{ vars.CF_WEB_ANALYTICS_TOKEN || '' }}
+        run: |
+          if [ -n "$CF_WEB_ANALYTICS_TOKEN" ]; then
+            node tool/inject_cf_analytics.mjs build/web/index.html "$CF_WEB_ANALYTICS_TOKEN"
+          else
+            echo "::notice::CF_WEB_ANALYTICS_TOKEN repository variable is empty: Cloudflare Web Analytics stays dormant"
+          fi
       - name: Static per-route OG HTML shells (#108)
         run: |
           trap 'rm -f "${{ runner.temp }}/public_content.json"' EXIT

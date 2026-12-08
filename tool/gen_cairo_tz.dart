@@ -37,7 +37,8 @@ Future<void> main(List<String> args) async {
   final generated = _formatDartFile(cairoChunk, tzVersion);
   final outFile = File(_outPath);
   if (checkOnly) {
-    if (!outFile.existsSync() || outFile.readAsStringSync() != generated) {
+    final existing = outFile.existsSync() ? outFile.readAsStringSync().replaceAll('\r\n', '\n') : null;
+    if (existing != generated) {
       stderr.writeln('$_outPath is out of date. Run: dart run tool/gen_cairo_tz.dart');
       exitCode = 1;
     } else {

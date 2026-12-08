@@ -94,7 +94,11 @@ void main() {
     });
 
     test('tool/gen_cairo_tz.dart --check confirms generated file matches latest_10y', () {
-      final result = Process.runSync('dart', ['run', 'tool/gen_cairo_tz.dart', '--check']);
+      final result = Process.runSync(
+        'dart',
+        ['run', 'tool/gen_cairo_tz.dart', '--check'],
+        runInShell: Platform.isWindows,
+      );
       expect(result.exitCode, 0, reason: 'stdout:\n${result.stdout}\nstderr:\n${result.stderr}');
     });
 
