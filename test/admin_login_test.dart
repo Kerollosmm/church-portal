@@ -141,6 +141,26 @@ Future<void> _testRememberMeSubmit(WidgetTester tester) async {
   expect(recorded, [false, true]);
 }
 
+Future<void> _testLocaleSwitchTranslatesErrors(WidgetTester tester) async {
+  Future<void> signIn(String e, String p, {rememberMe = false}) async {}
+  Widget form(Locale locale) => _wrap(
+        Scaffold(body: AdminLoginForm(onSignIn: signIn, onResetPassword: (_) async => true)),
+        locale: locale,
+      );
+
+  await tester.pumpWidget(form(const Locale('ar')));
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(const ValueKey('login-submit')));
+  await tester.pumpAndSettle();
+  expect(find.text('أدخل البريد الإلكتروني'), findsOneWidget);
+  expect(find.text('أدخل كلمة المرور'), findsOneWidget);
+
+  await tester.pumpWidget(form(const Locale('en')));
+  await tester.pumpAndSettle();
+  expect(find.text('Enter your email'), findsOneWidget);
+  expect(find.text('Enter your password'), findsOneWidget);
+}
+
 void main() {
   setUpAll(CairoTime.ensureInitialized);
 
@@ -149,5 +169,6 @@ void main() {
     testWidgets('empty submit shows per-field Arabic errors with zero Auth calls', _testArabicEmptyValidation);
     testWidgets('empty submit shows per-field English errors when locale is en', _testEnglishEmptyValidation);
     testWidgets('valid submit passes rememberMe false by default and true when ticked', _testRememberMeSubmit);
+    testWidgets('empty field errors update when locale switches without re-submitting', _testLocaleSwitchTranslatesErrors);
   });
 }

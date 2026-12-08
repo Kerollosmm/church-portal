@@ -459,8 +459,8 @@ class _AdminLoginFormState extends State<AdminLoginForm> {
   final _password = TextEditingController();
   late bool _rememberMe = widget.initialRememberMe;
   bool _busy = false;
-  String? _emailError;
-  String? _passwordError;
+  bool _emailMissing = false;
+  bool _passwordMissing = false;
   String? _error;
 
   @override
@@ -476,8 +476,8 @@ class _AdminLoginFormState extends State<AdminLoginForm> {
     final passwordEmpty = _password.text.isEmpty;
     if (emailEmpty || passwordEmpty) {
       setState(() {
-        _emailError = emailEmpty ? context.tr('emailRequired') : null;
-        _passwordError = passwordEmpty ? context.tr('passwordRequired') : null;
+        _emailMissing = emailEmpty;
+        _passwordMissing = passwordEmpty;
         _error = null;
       });
       return;
@@ -486,8 +486,8 @@ class _AdminLoginFormState extends State<AdminLoginForm> {
     final remember = _rememberMe;
     setState(() {
       _busy = true;
-      _emailError = null;
-      _passwordError = null;
+      _emailMissing = false;
+      _passwordMissing = false;
       _error = null;
     });
     try {
@@ -545,11 +545,11 @@ class _AdminLoginFormState extends State<AdminLoginForm> {
                     keyboardType: TextInputType.emailAddress,
                     textDirection: TextDirection.ltr,
                     autofillHints: const [AutofillHints.email],
-                    onChanged: _emailError == null ? null : (_) => setState(() => _emailError = null),
+                    onChanged: !_emailMissing ? null : (_) => setState(() => _emailMissing = false),
                     decoration: InputDecoration(
                       labelText: context.tr('emailLabel'),
                       prefixIcon: const Icon(Icons.email_outlined),
-                      errorText: _emailError,
+                      errorText: _emailMissing ? context.tr('emailRequired') : null,
                     ),
                   ),
                   const SizedBox(height: 12),
@@ -560,11 +560,11 @@ class _AdminLoginFormState extends State<AdminLoginForm> {
                     textDirection: TextDirection.ltr,
                     autofillHints: const [AutofillHints.password],
                     onSubmitted: (_) => _signIn(),
-                    onChanged: _passwordError == null ? null : (_) => setState(() => _passwordError = null),
+                    onChanged: !_passwordMissing ? null : (_) => setState(() => _passwordMissing = false),
                     decoration: InputDecoration(
                       labelText: context.tr('password'),
                       prefixIcon: const Icon(Icons.lock_outline),
-                      errorText: _passwordError,
+                      errorText: _passwordMissing ? context.tr('passwordRequired') : null,
                     ),
                   ),
                   const SizedBox(height: 8),
