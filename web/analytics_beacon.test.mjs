@@ -127,9 +127,9 @@ describe('web/index.html Cloudflare Web Analytics guard', () => {
     assert.equal(sim.document.cookie, '');
   });
 
-  test('injects on firebaseapp.com alias host when document is already complete', () => {
+  test('injects on canonical web.app host for subpath when document is already complete', () => {
     const sim = createDomSandbox({
-      hostname: 'maximos-domadios-church.firebaseapp.com',
+      hostname: 'maximos-domadios-church.web.app',
       pathname: '/mass-schedule',
       readyState: 'complete',
     });
@@ -141,6 +141,7 @@ describe('web/index.html Cloudflare Web Analytics guard', () => {
     'localhost',
     '127.0.0.1',
     'maximos-domadios-church--pr-257-abc123.web.app',
+    'maximos-domadios-church.firebaseapp.com',
     'asafra-church-portal.web.app',
     'example.com',
   ]) {

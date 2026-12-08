@@ -17,7 +17,7 @@
 ممنوع: الدفع مباشرة إلى `main`، و `git push --force`، وتعديل بيانات الإنتاج يدويًا من الكود.
 
 النشر اليدوي (للطوارئ فقط، بحساب له صلاحية):
-`flutter build web --release --dart-define=RECAPTCHA_SITE_KEY=<المفتاح> && bash tool/build_sitemap.sh build/web/sitemap.xml && python3 tool/fingerprint_web_bundle.py build/web && python3 tool/fingerprint_icon_fonts.py build/web && npx firebase-tools deploy --only hosting:app,hosting:legacy-redirect --project asafra-church-portal`
+`flutter build web --release --dart-define=RECAPTCHA_SITE_KEY=<المفتاح> && ([ -z "$CF_WEB_ANALYTICS_TOKEN" ] || node tool/inject_cf_analytics.mjs build/web/index.html "$CF_WEB_ANALYTICS_TOKEN") && bash tool/build_sitemap.sh build/web/sitemap.xml && node tool/gen_og_shells.mjs --build-dir build/web --seed assets/seed/seed.json --verify && python3 tool/fingerprint_web_bundle.py build/web && python3 tool/fingerprint_icon_fonts.py build/web && npx firebase-tools deploy --only hosting:app,hosting:legacy-redirect --project asafra-church-portal`
 (خطوة الخريطة تحتاج `GOOGLE_APPLICATION_CREDENTIALS`؛ بدونه تُبقي `web/sitemap.xml` الثابتة مع تحذير ولا توقف الأمر.)
 
 ### الأسرار والمتغيرات (GitHub ← Settings ← Secrets and variables ← Actions)
@@ -42,10 +42,10 @@
 ### قياس الزيارات (Cloudflare Web Analytics — ADR-130)
 
 يستخدم الموقع قياسًا خفيفًا للزيارات بدون ملفات تعريف ارتباط (cookies) عبر Cloudflare Web Analytics في `web/index.html` بعد اكتمال تحميل الصفحة (`window.load`):
-- لا يجمع أي بيانات شخصية، ولا يضيف أي كود إلى حزمة Dart، ويعمل فقط على نطاقات الإنتاج (`maximos-domadios-church.web.app` و`maximos-domadios-church.firebaseapp.com`) مع تجاهل `localhost` وروابط المعاينة والمسار الابتدائي `/admin`.
+- لا يجمع أي بيانات شخصية أو سلاسل استعلام (query strings)، ولا يضيف أي كود إلى حزمة Dart، ويعمل فقط على النطاق الإنتاجي الأساسي (`maximos-domadios-church.web.app`) مع تجاهل `.firebaseapp.com` و`localhost` وروابط المعاينة والمسار الابتدائي `/admin`.
 - **إعداد المالك المطلوب:**
-  1. أضف المتغير `CF_WEB_ANALYTICS_TOKEN` في **GitHub ← Settings ← Secrets and variables ← Actions ← Variables** بقيمة رمز الموقع من Cloudflare.
-  2. داخل لوحة Cloudflare Web Analytics أضف قاعدة استبعاد للمسار `/admin*` (لأن تتبع التنقل الداخلي في تطبيقات SPA يحسب الانتقال إلى `/admin` إذا بدأ الزائر من صفحة عامة).
+  1. أضف المتغير `CF_WEB_ANALYTICS_TOKEN` في **GitHub ← Settings ← Secrets and variables ← Actions ← Variables** بقيمة رمز الموقع من Cloudflare لـ `maximos-domadios-church.web.app`، ثم ادمج أي تغيير إلى `main` لتشغيل بناء الإنتاج وحقن الرمز في الموقع الحي.
+  2. لأن الاستضافة على Firebase وليست خلف وكيل Cloudflare، لا تتوفر قواعد حظر الجمع (Rules) الخاصة بالوكيل؛ لذلك يظل التنقل الداخلي (SPA) إلى `/admin` بعد الدخول من صفحة عامة محسوبًا في البيانات الخام، ويُستبعد عند العرض بإضافة فلتر `/admin*` في لوحة Cloudflare Web Analytics.
 
 ## 2. إضافة مشرف
 

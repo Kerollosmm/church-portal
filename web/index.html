@@ -412,16 +412,17 @@
   <script>window.flutterfire_ignore_scripts = ['messaging', 'auth'];</script>
   <script src="flutter_bootstrap.js" async fetchpriority="high" onerror="splashFailed()"></script>
   <!-- ADR-130: Privacy-light cookieless visitor measurement (Cloudflare Web Analytics).
-       Loaded off the critical path (on window load) ONLY on production hosts when
-       CF_WEB_ANALYTICS_TOKEN is injected at build time and the initial route is not /admin.
-       Owner must also configure a dashboard path exclusion filter for /admin* because the
-       SPA beacon tracks subsequent client-side route transitions. -->
+       Loaded off the critical path (on window load) ONLY on the canonical production host
+       (maximos-domadios-church.web.app) when CF_WEB_ANALYTICS_TOKEN is injected at build time
+       and the initial route is not /admin. Because Firebase Hosting is not proxied through
+       Cloudflare, SPA transitions into /admin after entering on a public route cannot be blocked
+       by proxy Rules and should be filtered in the Cloudflare dashboard when viewing reports. -->
   <script id="cf-web-analytics">
     (function () {
       var token = '__CF_WEB_ANALYTICS_TOKEN__';
       if (!token || token.indexOf('__') !== -1 || !/^[a-f0-9]{16,64}$/i.test(token)) return;
       var host = (location.hostname || '').toLowerCase();
-      if (host !== 'maximos-domadios-church.web.app' && host !== 'maximos-domadios-church.firebaseapp.com') return;
+      if (host !== 'maximos-domadios-church.web.app') return;
       var path = (location.pathname || '/').toLowerCase();
       var hash = (location.hash || '').toLowerCase();
       if (path === '/admin' || path.indexOf('/admin/') === 0 || hash === '#/admin' || hash.indexOf('#/admin/') === 0 || hash.indexOf('#/admin?') === 0) return;
