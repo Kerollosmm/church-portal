@@ -11,8 +11,10 @@ import '../../core/l10n.dart';
 import '../../core/push_env.dart';
 import '../../core/theme.dart';
 import '../../data/admin_repository.dart';
+import '../../data/error_reporting.dart';
 import '../../domain/cairo_time.dart';
 import '../../domain/custom_content.dart' show builtInLinkTargets, customPagePath, categoryPath, isValidSlug;
+import '../../domain/error_privacy.dart' show redact, scrubText;
 import '../../domain/features.dart' show FeatureSettings;
 import '../../domain/item_detail.dart' show DetailKind, detailPathFor;
 import '../../domain/push.dart';
@@ -61,6 +63,14 @@ const Map<String, List<String>> _notificationsAdminStrings = {
   'nm_senderNeverHint': [
     'لم تُسجَّل أي دورة إرسال حتى الآن. يجهّزها المسؤول التقني مرة واحدة (دليل التشغيل)؛ حتى ذلك الحين تُحفظ الإعلانات ولا تُرسل.',
     'No sending run has been recorded yet. The technical admin sets it up once (operations guide); until then announcements are saved but not sent.',
+  ],
+  'nm_senderLoading': [
+    'جارٍ التحقق من حالة خدمة الإرسال…',
+    'Checking sending service status…',
+  ],
+  'nm_senderLoadingHint': [
+    'لحظات حتى تصل بيانات الخدمة.',
+    'Waiting for the latest service status.',
   ],
   'nm_scheduledSubtitle': [
     'اكتب إعلانًا (نهضة، قداس، اجتماع…) واختر موعد إرساله؛ يصل كإشعار لكل من فعّل «تنويهات وأخبار».',
@@ -210,6 +220,7 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
   _Draft _initialDraft = _Draft.initial();
   Map<String, String> _draftFieldErrors = const {};
   String? _draftBannerError;
+  String? _draftBannerErrorDetail;
   bool _englishRevealedForError = false;
   bool _previewEnglish = false;
   final Map<String, String> _lastDraftText = {};
@@ -318,6 +329,7 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
       _draftFieldErrors = Map<String, String>.of(_draftFieldErrors)..remove(field);
     }
     _draftBannerError = null;
+    _draftBannerErrorDetail = null;
   }
 
   void _onDraftFieldEdited(String field) {
@@ -519,6 +531,7 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
       _editingExisting = row != null && !retry;
       _draftFieldErrors = const {};
       _draftBannerError = null;
+      _draftBannerErrorDetail = null;
       _englishRevealedForError = false;
       _previewEnglish = false;
       final bool soon;
@@ -661,6 +674,7 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
       setState(() {
         _draftFieldErrors = fieldErrors;
         _draftBannerError = bannerErr;
+        _draftBannerErrorDetail = null;
         if (fieldErrors.containsKey('titleEn') || fieldErrors.containsKey('bodyEn')) {
           _englishRevealedForError = true;
         }
@@ -700,6 +714,7 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
       setState(() {
         _draftFieldErrors = errs;
         _draftBannerError = null;
+        _draftBannerErrorDetail = null;
       });
       _revealAndScrollToFirstError(errs);
       return;
@@ -730,10 +745,29 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
         setState(() {
           _draftFieldErrors = const {};
           _draftBannerError = e.key;
+          _draftBannerErrorDetail = null;
         });
       }
-    } catch (e) {
-      if (mounted) _snack(context.tr('nm_saveFailed', {'e': formatAdminError(e, isAr: context.isAr)}), error: true);
+    } catch (e, st) {
+      final secrets = [row.titleAr, row.titleEn, row.bodyAr, row.bodyEn];
+      final safeDetail = redact(
+        formatAdminError(e, isAr: context.isAr),
+        secrets,
+      );
+      ErrorReporting.capture(
+        redact('$e', secrets),
+        st,
+        section: 'admin_notifications',
+        source: 'save_draft',
+      );
+      if (mounted) {
+        setState(() {
+          _draftFieldErrors = const {};
+          _draftBannerError = 'nm_saveFailed';
+          _draftBannerErrorDetail = safeDetail;
+        });
+        _snack(context.tr('nm_saveFailed', {'e': safeDetail}), error: true);
+      }
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -1011,6 +1045,7 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
           key: ObjectKey(_notificationsStream),
           stream: _notificationsStream,
           builder: (context, notifSnap) {
+            final notifLoading = notifSnap.connectionState == ConnectionState.waiting && !notifSnap.hasData;
             _schedule = NotifySchedule.fromDoc(notifSnap.data?.data);
             return UnsavedGuard(
               dirty: _dirty || _isDraftDirty,
@@ -1048,7 +1083,7 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
-                                _statusCard(context),
+                                _statusCard(context, loading: notifLoading),
                                 const SizedBox(height: 16),
                                 _scheduledSection(context),
                                 const SizedBox(height: 16),
@@ -1146,7 +1181,7 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
 
   // ---- 1. status ----
 
-  Widget _statusCard(BuildContext context) {
+  Widget _statusCard(BuildContext context, {required bool loading}) {
     final health = _schedule.health;
     final last = health.lastRunAt;
     final age = last == null ? null : DateTime.now().toUtc().difference(last);
@@ -1184,22 +1219,52 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
               key: const ValueKey('push-off-banner'), icon: Icons.notifications_off_outlined, color: context.pal.goldText, text: context.tr('nm_pushOffBanner')),
         ],
         const Divider(height: 28),
-        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Icon(icon, color: color, size: 26),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(title, key: const ValueKey('sender-health'), style: TextStyle(color: color, fontWeight: FontWeight.bold, fontSize: 15)),
-              if (last != null)
-                Text(context.tr('nm_lastCheck', {'ago': _ago(last), 'when': _whenText(last)}),
-                    style: TextStyle(color: context.pal.muted, fontSize: 12.5)),
-              const SizedBox(height: 4),
-              Text(detail, style: TextStyle(fontSize: 13, color: context.pal.ink, height: 1.4)),
-              if (health.lastError != null && health.lastError!.isNotEmpty && age != null && age > const Duration(hours: 1))
-                Text(context.tr('nm_lastError', {'e': health.lastError!}), style: TextStyle(fontSize: 12, color: context.pal.alert)),
-            ]),
-          ),
-        ]),
+        if (loading)
+          Row(
+            key: const ValueKey('sender-health-loading'),
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SizedBox(
+                width: 24,
+                height: 24,
+                child: CircularProgressIndicator(strokeWidth: 2, color: context.pal.muted),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      context.tr('nm_senderLoading'),
+                      style: TextStyle(color: context.pal.muted, fontWeight: FontWeight.bold, fontSize: 15),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      context.tr('nm_senderLoadingHint'),
+                      style: TextStyle(fontSize: 13, color: context.pal.ink, height: 1.4),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          )
+        else
+          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Icon(icon, color: color, size: 26),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(title, key: const ValueKey('sender-health'), style: TextStyle(color: color, fontWeight: FontWeight.bold, fontSize: 15)),
+                if (last != null)
+                  Text(context.tr('nm_lastCheck', {'ago': _ago(last), 'when': _whenText(last)}),
+                      style: TextStyle(color: context.pal.muted, fontSize: 12.5)),
+                const SizedBox(height: 4),
+                Text(detail, style: TextStyle(fontSize: 13, color: context.pal.ink, height: 1.4)),
+                if (health.lastError != null && health.lastError!.isNotEmpty && age != null && age > const Duration(hours: 1))
+                  Text(context.tr('nm_lastError', {'e': scrubText(health.lastError!)}), style: TextStyle(fontSize: 12, color: context.pal.alert)),
+              ]),
+            ),
+          ]),
         if (widget.showTechnical) ...[
           const Divider(height: 24),
           Text(context.tr('nm_webHealthTitle'), style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: context.pal.primaryDeep)),
@@ -1638,7 +1703,16 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
         _preview(context),
         if (_draftBannerError case final bannerErr?) ...[
           const SizedBox(height: 10),
-          _banner(context, key: const ValueKey('draft-error'), icon: Icons.error_outline, color: context.pal.alert, text: context.tr(bannerErr)),
+          _banner(
+            context,
+            key: const ValueKey('draft-error'),
+            icon: Icons.error_outline,
+            color: context.pal.alert,
+            text: context.tr(
+              bannerErr,
+              _draftBannerErrorDetail != null ? {'e': _draftBannerErrorDetail!} : const {},
+            ),
+          ),
         ],
         const SizedBox(height: 14),
         Wrap(

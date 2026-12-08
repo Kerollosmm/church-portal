@@ -205,9 +205,9 @@ budget in one write).
 
 Two tabs: «الإشعارات» (`NotificationsAdminSection`, kept alive across tab switches) and «تثبيت التطبيق»
 (`ChurchInfoScreen` over `appInstallDoc`). The notifications tab is one list of cards, Arabic first:
-1. **Status** — master switch (`push`) with on/off explanation and a «متوقفة» banner; sender health from
+1. **Status** — master switch (`push`) with on/off explanation and a «متوقفة» banner; while `_notificationsStream` is in `ConnectionState.waiting` with `!notifSnap.hasData`, `_statusCard` renders a neutral loading indicator (`sender-health-loading`, `nm_senderLoading`, ADR-132) instead of flashing stopped/never-run status; once loaded, sender health from
    `health.lastRunAt` in plain words: ok (≤ 1 h, «آخر فحص منذ …» in Cairo time), late (> 1 h), stopped (> 3 h or
-   `status: error`), never run (no stamp — neutral, not red). Since ADR-060: web push subscriber stats from
+   `status: error`, with `health.lastError` scrubbed via `scrubText`), never run (no stamp — neutral, not red). Since ADR-060: web push subscriber stats from
    `meta/push_topics` (`activeSubscribers`), web reminder planner status from `meta/push_plan` (upcoming reminder topics
    count and next service time in Cairo), and queue rate throttle cap warning banner when meta/push_topics.cronQueue.capReached is true (1,000 web opt-in batch writes/day limit reached). Both `AdvancedOwnerScreen` and `NotificationsAdminSection` (`showTechnical: true`) render these rows via `WebPushHealthRows` (`lib/ui/admin/web_push_health.dart`), which subscribes live to `watchDoc('meta/push_topics')` and `watchDoc('meta/push_plan')` (with 1-minute age recomputation) rather than one-shot `.first` so stale IndexedDB cache emissions are replaced immediately when server snapshots arrive.
 2. **Scheduled announcements** (`schedule`, ≤ 20) — numbered 5-step editor: Arabic title + body (both required, as

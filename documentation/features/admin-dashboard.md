@@ -138,7 +138,7 @@
   والإنجليزية) — **هنا تُعدَّل تسميات الحقول**.
 - `collection_list.dart` (القوائم مع الحذف المؤقت وسلة «المحذوفات مؤخرًا» ٣٠ يومًا `SoftDeleteUndo` / `PendingDelete` وشارات الحالة الصريحة)، `doc_editor.dart` (النموذج العام وشريط `UnsavedBar` ومعاينة القداسات المستبدلة وزر «رجّع آخر حفظ»)،
   `features_editor.dart` (الأقسام والواجهة والثيمات مع «رجّع آخر حفظ»)، `occasion_editor.dart`، `assistant_admin.dart`، `contact_admin.dart`،
-  `notifications_admin.dart`، `admin_screens.dart` (نظرة عامة، بيانات الكنيسة `ChurchInfoScreen` مع «رجّع آخر حفظ»، الرسائل مع تبويب «المحذوفات مؤخرًا»، المشرفون).
+  `notifications_admin.dart` (حالة تحميل محايدة قبل وصول بيانات خدمة الإرسال، وإظهار أخطاء التحقق والحفظ داخل المحرر مع إخفاء أي رموز أو بيانات شخصية، ADR-132)، `admin_screens.dart` (نظرة عامة، بيانات الكنيسة `ChurchInfoScreen` مع «رجّع آخر حفظ»، الرسائل مع تبويب «المحذوفات مؤخرًا»، المشرفون).
 - الأمان والتحقق ومفاتيح الحالة: `confirm_named.dart` (نوافذ التأكيد المسماة ومعاينة الفروقات `confirmSaveDiff`)، و`unsaved_guard.dart` (حماية التعديلات و`PopScope` و`beforeunload`)،
   و`pending_delete.dart` (مؤقت التراجع ١٠ ثوانٍ واسترجاع/حذف نهائي المحذوفات مع حذف `admin_revisions` عند الحذف النهائي)، و`unsaved_bar.dart` (شريط الحفظ الثابت)، و`state_switch.dart` (مفاتيح الحالة المكتوبة `AdminStateSwitch`).
 - المنطق المجرّد: `lib/domain/schedule.dart` (`liturgiesHiddenBy` لحساب القداسات المستبدلة)، و`lib/domain/revisions.dart` (`AdminRevision` و`buildRevisionPayload` و`applyRevisionPatch` لنسخ «رجّع آخر حفظ»).
