@@ -25,7 +25,7 @@
 
 | Packet | Branch / PR | Status | ADR | CodeScene Before → After | Gzip (`check_web_bundle.mjs`) | Notes |
 |---|---|---|---|---|---|---|
-| `PR 0` Cloudflare Web Analytics | `feat/cloudflare-web-analytics` (`#257`) | PR open / ready for owner review | `ADR-130` | New JS `10.0` (`inject_cf_analytics.mjs`, `inject_cf_analytics.test.mjs`, `analytics_beacon.test.mjs`); `gen_cairo_tz.dart` `8.66 → 8.66`; `bundle_isolation_test.dart` `9.37 → 9.37`; `notification_health_page_test.dart` `10.0 → 10.0` | `0 B` Dart delta (`1,131,474 B` / `1,162,000 B` ceiling, `+30,526 B` headroom) | `231/231` JS tests (`25/25` analytics), `2/2` Python tests, `flutter analyze` + `flutter test` green (`fetchpriority="low"` added) |
+| `PR 0` Cloudflare Web Analytics | `feat/cloudflare-web-analytics` (`#257`) | PR open / ready for owner review | `ADR-130` | New JS `10.0` (`inject_cf_analytics.mjs`, `inject_cf_analytics.test.mjs`, `analytics_beacon.test.mjs`); `gen_cairo_tz.dart` `8.66 → 8.66`; `bundle_isolation_test.dart` `9.37 → 9.37`; `notification_health_page_test.dart` `10.0 → 10.0` | `0 B` Dart delta (CI Linux: `1,154,615 B`, headroom `+7,385 B` vs `1,162,000 B`) | `232/232` JS tests (`26/26` analytics), `2/2` Python tests, `flutter analyze` + `flutter test` green (`fetchpriority="low"` added) |
 | `PR A` Admin login remember-me + empty validation | `fix/admin-login-remember-me` | Planned | Pending | — | — | Starts after `PR 0` |
 | `PR B` Admin notifications flash + E1 errors | `fix/admin-notifications-flash-e1` | Planned | Pending | — | — | Starts after `PR A` |
 | `PR C` Confirmed public mobile fixes | `fix/public-mobile-qa-confirmed` | Blocked on Owner Action 3 | Pending | — | — | Confirmed bugs only; drawer stall issue-only unless proven |

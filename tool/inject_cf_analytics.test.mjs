@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test, { describe } from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 import {
   PLACEHOLDER,
@@ -51,5 +52,28 @@ describe('inject_cf_analytics', () => {
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
+  });
+
+  test('deploy.yml injects CF token only on push to main and before gen_og_shells', () => {
+    const deployYmlPath = path.resolve(
+      path.dirname(fileURLToPath(import.meta.url)),
+      '../.github/workflows/deploy.yml',
+    );
+    const yml = fs.readFileSync(deployYmlPath, 'utf8').replace(/\r\n/g, '\n');
+    const injectIdx = yml.indexOf('node tool/inject_cf_analytics.mjs');
+    const ogShellsIdx = yml.indexOf('node tool/gen_og_shells.mjs');
+    assert.ok(injectIdx !== -1, 'deploy.yml should invoke tool/inject_cf_analytics.mjs');
+    assert.ok(ogShellsIdx !== -1, 'deploy.yml should invoke tool/gen_og_shells.mjs');
+    assert.ok(injectIdx < ogShellsIdx, 'CF token injection must run before gen_og_shells');
+
+    const stepStart = yml.lastIndexOf('\n      - name:', injectIdx);
+    const nextStep = yml.indexOf('\n      - ', injectIdx);
+    assert.ok(stepStart !== -1, 'expected a workflow step header before CF token injection');
+    const stepBlock = yml.slice(stepStart, nextStep === -1 ? yml.length : nextStep);
+    assert.match(
+      stepBlock,
+      /^\s*if:\s*github\.event_name\s*==\s*'push'\s*&&\s*github\.ref\s*==\s*'refs\/heads\/main'/m,
+      'CF token injection step must run only on push to main',
+    );
   });
 });
