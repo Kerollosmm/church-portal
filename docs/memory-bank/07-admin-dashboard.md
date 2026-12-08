@@ -34,7 +34,7 @@ flowchart TD
 
 - `adminAccess(uid)` (`lib/ui/admin/admin_access.dart`) reads `admins/{uid}` **from the server** (`Source.server`) so a cold cache never shows "not admin";
   network errors show Retry instead of a misleading denial. The login form `AdminLoginForm` localizes the email field
-  label via `context.tr('emailLabel')` («البريد الإلكتروني» / "Email").
+  label via `context.tr('emailLabel')` («البريد الإلكتروني» / "Email"), always starts with "Remember me" («افتكرني») unchecked (`initialRememberMe: false`) regardless of prior `SharedPreferences` (ADR-131), and validates empty email/password client-side (`emailRequired` / `passwordRequired`) before invoking `onSignIn` / Firebase Auth.
 - `accessChanges(uid)` then streams the `AdminAccess` status live: a demoted owner loses the Admins screen, and a paused,
   expired, or removed admin loses the dashboard immediately. Cache-only "missing" snapshots are skipped.
 

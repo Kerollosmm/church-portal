@@ -2842,6 +2842,14 @@ supersede them.
   5. **Admin SPA navigation & dashboard reporting filters:** Because Firebase Hosting is not proxied through Cloudflare, proxy-only Cloudflare Web Analytics Rules are not available to block ingestion. Initial `/admin` loads never boot the beacon, while client-side SPA transitions into `/admin` from a public route remain measured and should be excluded using a `/admin*` **dashboard filter** when viewing reports.
 - **Consequences:** `0 B` Dart bundle growth, zero cookies, no impact on critical-path boot (`#256` baseline preserved), automated verification in `web/analytics_beacon.test.mjs` and `tool/inject_cf_analytics.test.mjs`, and `PR D` (`?src=wa`) measurement left open since query strings are stripped.
 
+## ADR-131 — Admin Login: Remember-Me Off by Default & Empty-Field Validation (`fix/admin-login-remember-me`)
+
+- **Context (Phase 9 `PR A`):** On shared church/family devices, `_AdminPageState._loadRememberMe()` passed `initialRememberMe: _rememberMe` from `SharedPreferences` (`admin_remember_me`) into `AdminLoginForm`, causing fresh `/admin` login screens to start with «افتكرني (جهاز شخصي)» pre-checked if an earlier session had ticked it. Additionally, `_AdminLoginFormState._signIn()` submitted empty email/password values directly to Firebase Auth instead of validating client-side first.
+- **Decision:**
+  1. **Always start `rememberMe = false` on fresh login (`lib/ui/admin/admin_page.dart`):** Stopped passing `initialRememberMe: _rememberMe` to `AdminLoginForm` in `_AdminPageState.build()` so every fresh login mount defaults to `false` regardless of prior `SharedPreferences`, while keeping `_loadRememberMe()` for already-authenticated reloads (`user != null` → `AdminCheckGate`) and `setPersistence(rememberMe ? Persistence.LOCAL : Persistence.SESSION)` in `lib/ui/admin/admin_access.dart` applied only when ticked for that sign-in.
+  2. **Per-field empty validation (`lib/ui/admin/admin_page.dart`, `lib/ui/admin/admin_strings.dart`):** Added `emailRequired` («أدخل البريد الإلكتروني» / "Enter your email") and `passwordRequired` («أدخل كلمة المرور» / "Enter your password") checks in `_AdminLoginFormState._signIn()` (`_email.text.trim().isEmpty` / `_password.text.isEmpty`), displaying `errorText` per field (cleared on edit) and returning early with zero `onSignIn` / Firebase Auth calls.
+- **Consequences:** Shared devices never inherit a checked remember-me box on `/admin`, empty submits avoid wasted Firebase Auth network calls, and `test/admin_login_test.dart` verifies all cases in AR/EN.
+
 
 
 

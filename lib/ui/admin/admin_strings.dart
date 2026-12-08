@@ -51,6 +51,8 @@ const Map<String, List<String>> adminStrings = {
   'adminStoppedAccount': ['تم إيقاف هذا الحساب مؤقتًا من مالك اللوحة.', 'This admin account is currently paused by an owner.'],
   'adminExpiredAccount': ['انتهت صلاحية هذا الحساب المؤقت.', 'This temporary admin access has expired.'],
   'rememberMe': ['افتكرني (جهاز شخصي)', 'Remember me (personal device)'],
+  'emailRequired': ['أدخل البريد الإلكتروني', 'Enter your email'],
+  'passwordRequired': ['أدخل كلمة المرور', 'Enter your password'],
   'sessionWarnTitle': ['هتخرج تلقائيًا بعد {s} ثانية', 'Signing out in {s} seconds'],
   'sessionWarnBody': ['مفيش نشاط بقالك شوية. عايز تفضل مسجّل؟', 'No activity for a while. Stay signed in?'],
   'staySignedIn': ['خليك مسجّل', 'Stay signed in'],

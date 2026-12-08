@@ -167,7 +167,6 @@ class _AdminPageState extends ConsumerState<AdminPage> {
             child: AdminLoginForm(
               onSignIn: repo.signInWithPersistence,
               onResetPassword: repo.sendPasswordReset,
-              initialRememberMe: _rememberMe,
               onRememberMeSignedIn: _setRememberMe,
             ),
           );
@@ -460,6 +459,8 @@ class _AdminLoginFormState extends State<AdminLoginForm> {
   final _password = TextEditingController();
   late bool _rememberMe = widget.initialRememberMe;
   bool _busy = false;
+  bool _emailMissing = false;
+  bool _passwordMissing = false;
   String? _error;
 
   @override
@@ -471,10 +472,22 @@ class _AdminLoginFormState extends State<AdminLoginForm> {
 
   Future<void> _signIn() async {
     if (_busy) return; // Enter pressed while a sign-in is pending
+    final emailEmpty = _email.text.trim().isEmpty;
+    final passwordEmpty = _password.text.isEmpty;
+    if (emailEmpty || passwordEmpty) {
+      setState(() {
+        _emailMissing = emailEmpty;
+        _passwordMissing = passwordEmpty;
+        _error = null;
+      });
+      return;
+    }
     final failed = context.tr('signInFailed');
     final remember = _rememberMe;
     setState(() {
       _busy = true;
+      _emailMissing = false;
+      _passwordMissing = false;
       _error = null;
     });
     try {
@@ -532,7 +545,12 @@ class _AdminLoginFormState extends State<AdminLoginForm> {
                     keyboardType: TextInputType.emailAddress,
                     textDirection: TextDirection.ltr,
                     autofillHints: const [AutofillHints.email],
-                    decoration: InputDecoration(labelText: context.tr('emailLabel'), prefixIcon: const Icon(Icons.email_outlined)),
+                    onChanged: !_emailMissing ? null : (_) => setState(() => _emailMissing = false),
+                    decoration: InputDecoration(
+                      labelText: context.tr('emailLabel'),
+                      prefixIcon: const Icon(Icons.email_outlined),
+                      errorText: _emailMissing ? context.tr('emailRequired') : null,
+                    ),
                   ),
                   const SizedBox(height: 12),
                   TextField(
@@ -542,9 +560,11 @@ class _AdminLoginFormState extends State<AdminLoginForm> {
                     textDirection: TextDirection.ltr,
                     autofillHints: const [AutofillHints.password],
                     onSubmitted: (_) => _signIn(),
+                    onChanged: !_passwordMissing ? null : (_) => setState(() => _passwordMissing = false),
                     decoration: InputDecoration(
                       labelText: context.tr('password'),
                       prefixIcon: const Icon(Icons.lock_outline),
+                      errorText: _passwordMissing ? context.tr('passwordRequired') : null,
                     ),
                   ),
                   const SizedBox(height: 8),
