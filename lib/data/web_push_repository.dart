@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:crypto/crypto.dart' show sha256;
 import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
 import 'package:http/http.dart' as http;
 
@@ -17,6 +18,13 @@ typedef BatchWriterFn = Future<void> Function(
   Map<String, dynamic> rateData, {
   bool isSetCount1,
 });
+
+/// Computes the per-token daily throttle document ID (`<YYYYMMDD>_<sha256(token)>`)
+/// matching `pushTokenRateId` in `firestore.rules`.
+String pushTokenRateDocId(int dayInt, String token) {
+  final digest = sha256.convert(utf8.encode(token)).toString();
+  return '${dayInt}_$digest';
+}
 
 /// Default web Firebase configuration extracted from DefaultFirebaseOptions.web.
 Map<String, dynamic> defaultWebFirebaseConfig() {
@@ -91,6 +99,8 @@ class WebPushRepository {
   @visibleForTesting
   static BatchWriterFn? debugBatchWriter;
 
+  static const String _legacyTestPushTopicStorageKey = 'church_portal_test_push_topic';
+
   final PushEnv pushEnv;
   final FirebaseFirestore? _firestore;
   final BatchWriterFn? _batchWriter;
@@ -145,6 +155,7 @@ class WebPushRepository {
   String? get lastTokenRefreshCheck => _lastTokenRefreshCheck;
 
   void _loadState() {
+    _clearLegacyTestTopicStorage();
     try {
       final raw = _readLocalStorage();
       if (raw != null && raw.isNotEmpty) {
@@ -187,14 +198,13 @@ class WebPushRepository {
     } catch (_) {}
   }
 
-  String? _readStoredTestTopic() {
+  void _clearLegacyTestTopicStorage() {
     try {
-      final raw = pushEnv.readStorage(testPushTopicStorageKey)?.trim();
-      if (raw == null || raw.isEmpty || !isValidTestPushTopic(raw)) return null;
-      return raw;
-    } catch (_) {
-      return null;
-    }
+      final existing = pushEnv.readStorage(_legacyTestPushTopicStorageKey);
+      if (existing != null && existing.isNotEmpty) {
+        pushEnv.writeStorage(_legacyTestPushTopicStorageKey, '');
+      }
+    } catch (_) {}
   }
 
   /// Request permission and initialize web token.
@@ -224,10 +234,9 @@ class WebPushRepository {
   }) async {
     _lastPrefs = prefs;
     _lastReminders = List.from(reminders);
-    final testTopic = _readStoredTestTopic();
 
     if (_syncedToken == null) {
-      return prefs.types.isEmpty && testTopic == null;
+      return prefs.types.isEmpty;
     }
 
     final plan = computeWebTopicSync(
@@ -237,7 +246,6 @@ class WebPushRepository {
       now: DateTime.now().toUtc(),
       previousSyncedToken: null,
       currentToken: _syncedToken!,
-      testTopic: testTopic,
     );
 
     final remList = plan.rem.split(',').where((s) => s.isNotEmpty).toList();
@@ -351,7 +359,6 @@ class WebPushRepository {
       now: DateTime.now().toUtc(),
       previousSyncedToken: null,
       currentToken: _syncedToken!,
-      testTopic: _readStoredTestTopic(),
     );
 
     final remList = plan.rem.split(',').where((s) => s.isNotEmpty).toList();
@@ -423,7 +430,6 @@ class WebPushRepository {
           now: DateTime.now().toUtc(),
           previousSyncedToken: oldToken,
           currentToken: freshToken,
-          testTopic: _readStoredTestTopic(),
         );
 
         final success = await _executeRetryWrite(
@@ -476,9 +482,7 @@ class WebPushRepository {
     _syncedRem = const [];
     _pendingSync = false;
     _lastSyncedAt = null;
-    try {
-      pushEnv.writeStorage(testPushTopicStorageKey, '');
-    } catch (_) {}
+    _clearLegacyTestTopicStorage();
     _saveState();
     return true;
   }
@@ -608,9 +612,22 @@ class WebPushRepository {
     final batch = firestore.batch();
     final qRef = firestore.collection('push_queue').doc(qid);
     final rateRef = firestore.collection('meta').doc('push_rate');
+    final tokenStr = queueData['token'] as String? ?? '';
+    final dayInt = rateData['day'] as int? ?? 0;
+    final tokenRateRef = firestore.collection('push_rate_tokens').doc(pushTokenRateDocId(dayInt, tokenStr));
 
     batch.set(qRef, queueData);
     batch.set(rateRef, rateData, SetOptions(merge: true));
+    batch.set(
+      tokenRateRef,
+      {
+        'day': dayInt,
+        'count': FieldValue.increment(1),
+        'lastAt': FieldValue.serverTimestamp(),
+        'lastId': qid,
+      },
+      SetOptions(merge: true),
+    );
     await batch.commit();
   }
 

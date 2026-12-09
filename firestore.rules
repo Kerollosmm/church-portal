@@ -1366,8 +1366,39 @@ service cloud.firestore {
         && existsAfter(/databases/$(database)/documents/push_queue/$(request.resource.data.lastId));
     }
 
+    match /push_rate_tokens/{tokenDayId} {
+      allow read, delete: if false;
+      allow create, update: if request.resource.data.keys().hasOnly(['lastAt', 'lastId', 'day', 'count'])
+        && request.resource.data.lastAt == request.time
+        && request.resource.data.lastId is string
+        && request.resource.data.lastId.matches('^[A-Za-z0-9_]{10,64}$')
+        && (resource == null || request.time > resource.data.lastAt + duration.value(3, 's'))
+        && request.resource.data.day is int
+        && request.resource.data.day == request.time.year() * 10000 + request.time.month() * 100 + request.time.day()
+        && tokenDayId.matches('^' + string(request.resource.data.day) + '_[0-9a-f]{64}$')
+        && request.resource.data.count is int
+        && request.resource.data.count >= 1 && request.resource.data.count <= 20
+        && (resource == null
+              ? request.resource.data.count == 1
+              : request.resource.data.count == resource.data.count + 1)
+        && !exists(/databases/$(database)/documents/push_queue/$(request.resource.data.lastId))
+        && existsAfter(/databases/$(database)/documents/push_queue/$(request.resource.data.lastId))
+        && tokenDayId == pushTokenRateId(getAfter(/databases/$(database)/documents/push_queue/$(request.resource.data.lastId)).data);
+    }
+
+    function pushTokenRateId(d) {
+      return string(request.time.year() * 10000 + request.time.month() * 100 + request.time.day())
+        + '_' + hashing.sha256(d.token.toUtf8()).toHexString().lower();
+    }
+
     match /push_queue/{id} {
       allow read, update, delete: if false;
+      // Phase 1 rollout: push_rate_tokens/{tokenDayId} is allowed and strictly validated
+      // above when written by updated clients, while not yet required here so cached old
+      // clients (and the ~30s rules-before-hosting window in deploy.yml) keep working.
+      // Phase 2 (after client rollout): require
+      //   getAfter(/databases/$(database)/documents/push_rate_tokens/$(pushTokenRateId(request.resource.data))).data.lastAt == request.time
+      //   && getAfter(/databases/$(database)/documents/push_rate_tokens/$(pushTokenRateId(request.resource.data))).data.get('lastId', '') == id
       allow create: if validPushQueue(request.resource.data)
         && getAfter(/databases/$(database)/documents/meta/push_rate).data.lastAt == request.time
         && getAfter(/databases/$(database)/documents/meta/push_rate).data.get('lastId', '') == id;
@@ -1378,14 +1409,13 @@ service cloud.firestore {
     }
 
     function isValidWantTopic(t) {
-      return t is string && (t in webTopics() || t.matches('^test_[a-z0-9_]{3,20}$'));
+      return t is string && t in webTopics();
     }
 
     function validWantList(w) {
-      return w is list && w.size() <= 3
+      return w is list && w.size() <= 2
         && (w.size() <= 0 || isValidWantTopic(w[0]))
-        && (w.size() <= 1 || isValidWantTopic(w[1]))
-        && (w.size() <= 2 || isValidWantTopic(w[2]));
+        && (w.size() <= 1 || isValidWantTopic(w[1]));
     }
 
     function remList() {

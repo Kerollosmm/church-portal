@@ -6,7 +6,6 @@ import { batchGetDocs, patchDoc } from './firestore_rest.js';
 import { resolveFirebaseAuth } from './push_auth.js';
 import { getCairoNow, runDailySeasons } from './push_daily.js';
 import { cairoToUtc, getCairoParts } from './push_reminders.js';
-import { isValidTestTopic } from './push_test_topic.js';
 import {
   formatSeasonLogEntry,
   getMissingSeasonTopics,
@@ -16,8 +15,6 @@ import {
   trimSentLog,
   upsertSeasonLogEntry,
 } from './push_season_state.js';
-
-export { isValidTestTopic };
 
 export const MAX_FCM_SENDS_PER_RUN = 16;
 export const MAX_SENT_LOG_SIZE = 30;
@@ -331,47 +328,6 @@ function _topicsForTarget(targets) {
     topics.push('web_announcements_ar', 'web_announcements_en');
   }
   return topics;
-}
-
-async function _runTestTopicOverride({ env, options, topicOverride, sentryUrl, fetchImpl, nowMs, nowIso }) {
-  if (!isValidTestTopic(topicOverride)) {
-    throw new Error(`topic_override must match ^test_[a-z0-9_]{3,20}$: got '${topicOverride}'`);
-  }
-
-  if (options.dryRun) {
-    await sentryCheckIn(sentryUrl, 'ok', fetchImpl);
-    return { status: 'success', reason: 'dry_run', testTopic: topicOverride, fcmSends: 0 };
-  }
-
-  const { projectId, token } = await resolveFirebaseAuth(env, options, fetchImpl, nowMs);
-  const subrequestBudget = { count: 0, max: MAX_SUBREQUESTS_PER_RUN - 1 };
-  const sendRes = await sendFcmMessage(
-    projectId,
-    token,
-    topicOverride,
-    {
-      nid: `test_${nowMs}`,
-      type: 'announcements',
-      lang: 'ar',
-      title: 'تجربة',
-      body: 'هذا إشعار تجريبي. لن يصل لغير أجهزة التجربة.',
-      link: '/notifications',
-      eventKey: '',
-      sentAt: nowIso,
-    },
-    fetchImpl,
-    subrequestBudget,
-  );
-
-  await sentryCheckIn(sentryUrl, 'ok', fetchImpl);
-  const isOk = sendRes.status === 'ok' || sendRes.status === 'unconfirmed';
-  return {
-    status: isOk ? 'success' : 'error',
-    testTopic: topicOverride,
-    fcmSends: 1,
-    sendStatus: sendRes.status,
-    ...(sendRes.name ? { messageName: sendRes.name } : {}),
-  };
 }
 
 async function _handlePushDisabled({ projectId, token, notifications, dryRun, nowIso, sentryUrl, fetchImpl }) {
@@ -711,14 +667,12 @@ async function _persistNotificationState(ctx) {
 function _extractRunContext(env, options) {
   const fetchImpl = options.fetchImpl || fetch;
   const now = options.now || new Date();
-  const topicOverride = typeof options.topicOverride === 'string' ? options.topicOverride.trim() : '';
   return {
     fetchImpl,
     now,
     nowMs: now.getTime(),
     nowIso: now.toISOString(),
     sentryUrl: env.SENTRY_CRONS_URL || options.sentryCronsUrl,
-    topicOverride,
     dryRun: Boolean(options.dryRun),
     trigger: options.trigger || 'cron',
   };
@@ -765,17 +719,12 @@ function _prepareScheduleState(notifications, nowMs) {
  * @param {typeof fetch} [options.fetchImpl] Custom fetch function.
  * @param {Date} [options.now] Custom current time.
  * @param {boolean} [options.dryRun=false] Run without sending or mutating Firestore.
- * @param {string} [options.topicOverride=''] Test topic override (must match `^test_[a-z0-9_]{3,20}$`).
  * @param {Function} [options.mintToken] Custom token minter.
  * @returns {Promise<object>} Summary of the run.
  */
 export async function runPushSender(env, options = {}) {
   const run = _extractRunContext(env, options);
   await sentryCheckIn(run.sentryUrl, 'in_progress', run.fetchImpl);
-
-  if (run.topicOverride) {
-    return _runTestTopicOverride({ env, options, ...run });
-  }
 
   const { projectId, token } = await resolveFirebaseAuth(env, options, run.fetchImpl, run.nowMs);
   const { features, notifications, notifUpdateTime: initialUpdateTime, pushPlanDoc, pushTopicsDoc } =
@@ -818,10 +767,8 @@ if (
 ) {
   const isDryRun = process.argv.includes('--dry-run');
   const trigger = process.argv.includes('--manual') ? 'manual' : 'cron';
-  const topicIdx = process.argv.indexOf('--topic-override');
-  const topicOverride = topicIdx !== -1 && process.argv[topicIdx + 1] ? process.argv[topicIdx + 1] : '';
 
-  runPushSender(process.env, { dryRun: isDryRun, trigger, topicOverride })
+  runPushSender(process.env, { dryRun: isDryRun, trigger })
     .then((res) => {
       console.log('Push sender finished successfully:', JSON.stringify(res, null, 2));
       process.exit(0);

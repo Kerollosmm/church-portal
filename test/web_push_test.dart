@@ -466,9 +466,10 @@ void main() {
       expect(writeCalls, 0);
     });
 
-    test('threads stored testPushTopicStorageKey into want and clears it on unsubscribeAll', () async {
+    test('clears any legacy stored test topic on init and never adds it to want', () async {
+      const legacyKey = 'church_portal_test_push_topic';
       final fakeEnv = FakePushEnv();
-      fakeEnv.storage[testPushTopicStorageKey] = 'test_kerollos1';
+      fakeEnv.storage[legacyKey] = 'test_kerollos1';
       final writes = <Map<String, dynamic>>[];
 
       final repo = WebPushRepository(
@@ -479,6 +480,9 @@ void main() {
       );
       addTearDown(repo.dispose);
 
+      // Legacy stored test topic is immediately cleared on repository initialization
+      expect(fakeEnv.storage[legacyKey], '');
+
       await repo.enable(vapidKey: 'vapid');
       final now = DateTime.now().toUtc();
       final prefs = PushPrefs(types: const {NotifyType.announcements}, lang: 'ar', updatedAt: now);
@@ -486,19 +490,17 @@ void main() {
       final ok = await repo.syncPreferences(prefs: prefs, reminders: const [], immediate: true);
       expect(ok, isTrue);
       expect(writes, hasLength(1));
-      expect(writes.single['want'], ['web_announcements_ar', 'test_kerollos1']);
+      expect(writes.single['want'], ['web_announcements_ar']);
+    });
 
-      // Clearing storage and re-syncing removes test topic from want
-      fakeEnv.storage[testPushTopicStorageKey] = '';
-      final ok2 = await repo.syncPreferences(prefs: prefs, reminders: const [], immediate: true);
-      expect(ok2, isTrue);
-      expect(writes, hasLength(2));
-      expect(writes.last['want'], ['web_announcements_ar']);
-
-      // Re-enroll then unsubscribeAll clears stored test topic
-      fakeEnv.storage[testPushTopicStorageKey] = 'test_kerollos1';
-      await repo.unsubscribeAll();
-      expect(fakeEnv.storage[testPushTopicStorageKey], '');
+    test('pushTokenRateDocId formats UTC day and lowercase SHA-256 hex matching firestore.rules', () {
+      const token = 'test_token_123';
+      final id = pushTokenRateDocId(20261209, token);
+      expect(
+        id,
+        '20261209_bbfcac479ae185baa069d949873434eac6cb1bbbd6f68dc42906224887da7778',
+      );
+      expect(RegExp(r'^20\d{6}_[0-9a-f]{64}$').hasMatch(id), isTrue);
     });
   });
 }

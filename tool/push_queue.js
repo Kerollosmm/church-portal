@@ -11,14 +11,13 @@ import {
   queryCollection,
   setDocRest,
 } from './firestore_rest.js';
-import { isValidTestTopic } from './push_test_topic.js';
-
-export { isValidTestTopic };
+import { getCairoParts } from './push_reminders.js';
 
 export const QUEUE_QUERY_LIMIT = 60;
 export const MAX_IID_CALLS_PER_RUN = 20;
 export const MAX_RETRY_COUNT = 30;
 export const POISON_AGE_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
+export const MAX_PUSH_TOPICS = 500;
 
 export const FIXED_TOPICS = [
   'web_announcements_ar',
@@ -27,8 +26,108 @@ export const FIXED_TOPICS = [
   'web_seasons_en',
 ];
 
+const FIXED_TOPIC_SET = new Set(FIXED_TOPICS);
+
+const REMINDER_TOPIC_RE =
+  /^web_rem_((?:lit|meeting|day|season)-[a-z0-9-]{1,40})(?:_(\d{8}))?_(0|5|10|15|30|60|120|180|1440)_(ar|en)$/;
+
 export function getUtcDayInt(d = new Date()) {
   return d.getUTCFullYear() * 10000 + (d.getUTCMonth() + 1) * 100 + d.getUTCDate();
+}
+
+export function getCairoDayStr(d = new Date()) {
+  const cp = getCairoParts(d);
+  return `${cp.year}${String(cp.month).padStart(2, '0')}${String(cp.day).padStart(2, '0')}`;
+}
+
+export function parseReminderTopic(topic) {
+  if (!topic || typeof topic !== 'string') return null;
+  const m = topic.match(REMINDER_TOPIC_RE);
+  if (!m) return null;
+  return {
+    eventKey: m[1],
+    yyyymmdd: m[2] || null,
+    lead: Number.parseInt(m[3], 10),
+    lang: m[4],
+  };
+}
+
+function addTrimmedKey(set, value) {
+  if (typeof value !== 'string') return;
+  const trimmed = value.trim();
+  if (trimmed) set.add(trimmed);
+}
+
+export function extractActiveEventKeys(pushPlanDoc) {
+  const activeEventKeys = new Set();
+  if (!pushPlanDoc || typeof pushPlanDoc !== 'object') {
+    return { hasPlan: false, activeEventKeys };
+  }
+  const keys = Array.isArray(pushPlanDoc.activeEventKeys) ? pushPlanDoc.activeEventKeys : [];
+  for (const k of keys) {
+    addTrimmedKey(activeEventKeys, k);
+  }
+  const plan = Array.isArray(pushPlanDoc.reminderPlan) ? pushPlanDoc.reminderPlan : [];
+  for (const item of plan) {
+    addTrimmedKey(activeEventKeys, item?.tKey);
+  }
+  return {
+    hasPlan: activeEventKeys.size > 0,
+    activeEventKeys,
+  };
+}
+
+export function isAllowedReminderTopic(topic, { activeEventKeys, hasPlan, todayCairoStr }) {
+  const parsed = parseReminderTopic(topic);
+  if (!parsed) return false;
+  if (parsed.yyyymmdd && todayCairoStr && parsed.yyyymmdd < todayCairoStr) {
+    return false;
+  }
+  if (hasPlan && (!activeEventKeys || !activeEventKeys.has(parsed.eventKey))) {
+    return false;
+  }
+  return true;
+}
+
+function classifyActiveTopic(topic, enabled, opts) {
+  if (!enabled) return null;
+  if (FIXED_TOPIC_SET.has(topic)) return { kind: 'fixed', topic };
+  if (!isAllowedReminderTopic(topic, opts)) return null;
+  const parsed = parseReminderTopic(topic);
+  return { kind: 'reminder', topic, yyyymmdd: parsed.yyyymmdd };
+}
+
+function compareReminderEntries(a, b) {
+  if (!a.yyyymmdd && b.yyyymmdd) return -1;
+  if (a.yyyymmdd && !b.yyyymmdd) return 1;
+  if (a.yyyymmdd && b.yyyymmdd && a.yyyymmdd !== b.yyyymmdd) {
+    return a.yyyymmdd < b.yyyymmdd ? -1 : 1;
+  }
+  if (a.topic < b.topic) return -1;
+  if (a.topic > b.topic) return 1;
+  return 0;
+}
+
+export function prunePushTopics(
+  topics,
+  { activeEventKeys, hasPlan, todayCairoStr, maxTopics = MAX_PUSH_TOPICS } = {},
+) {
+  const opts = { activeEventKeys, hasPlan, todayCairoStr };
+  const classified = Object.entries(topics || {})
+    .map(([topic, enabled]) => classifyActiveTopic(topic, enabled, opts))
+    .filter(Boolean);
+
+  const keptFixed = classified.filter((e) => e.kind === 'fixed').map((e) => e.topic);
+  const keptReminders = classified
+    .filter((e) => e.kind === 'reminder')
+    .sort(compareReminderEntries);
+
+  const limit = Math.max(0, maxTopics);
+  const selected = [
+    ...keptFixed.slice(0, limit),
+    ...keptReminders.slice(0, Math.max(0, limit - keptFixed.length)).map((r) => r.topic),
+  ];
+  return Object.fromEntries(selected.map((t) => [t, true]));
 }
 
 /**
@@ -156,16 +255,19 @@ export async function runPushQueueDrain(env, options = {}) {
     };
   }
 
-  // 2. Fetch metadata docs (meta/push_topics and meta/push_rate) in one batchGet
+  // 2. Fetch metadata docs (meta/push_topics, meta/push_rate, and meta/push_plan) in one batchGet
   const metaDocs = await batchGetDocs(
     projectId,
     token,
-    ['meta/push_topics', 'meta/push_rate'],
+    ['meta/push_topics', 'meta/push_rate', 'meta/push_plan'],
     fetchImpl,
   );
 
   const topicsDoc = metaDocs.get('meta/push_topics')?.data || {};
   const rateDoc = metaDocs.get('meta/push_rate')?.data || {};
+  const planDoc = metaDocs.get('meta/push_plan')?.data || {};
+  const todayCairoStr = getCairoDayStr(now);
+  const planCtx = { ...extractActiveEventKeys(planDoc), todayCairoStr };
 
   const existingTopics = { ...(topicsDoc.topics || {}) };
   const retryCounts = { ...(topicsDoc.retryCounts || {}) };
@@ -250,25 +352,17 @@ export async function runPushQueueDrain(env, options = {}) {
     const newestDoc = docs[docs.length - 1];
     const wantSet = new Set(Array.isArray(newestDoc.data?.want) ? newestDoc.data.want : []);
 
-    // Union rem, drop, prevTokens, and valid test_* want topics across all docs for this token
+    // Union rem, drop, and prevTokens across all docs for this token
     const remTopics = new Set();
     const dropTopics = new Set();
     const prevTokens = new Set();
-    const seenTestTopics = new Set();
 
     for (const d of docs) {
       const data = d.data || {};
-      if (Array.isArray(data.want)) {
-        for (const t of data.want) {
-          if (isValidTestTopic(t)) {
-            seenTestTopics.add(t);
-          }
-        }
-      }
       if (typeof data.rem === 'string' && data.rem.trim()) {
         for (const t of data.rem.split(',')) {
           const s = t.trim();
-          if (s) {
+          if (s && isAllowedReminderTopic(s, planCtx)) {
             remTopics.add(s);
             dropTopics.delete(s);
           }
@@ -277,7 +371,7 @@ export async function runPushQueueDrain(env, options = {}) {
       if (typeof data.drop === 'string' && data.drop.trim()) {
         for (const t of data.drop.split(',')) {
           const s = t.trim();
-          if (s) {
+          if (s && parseReminderTopic(s)) {
             dropTopics.add(s);
             remTopics.delete(s);
           }
@@ -288,31 +382,12 @@ export async function runPushQueueDrain(env, options = {}) {
       }
     }
 
-    const wantedTestTopics = new Set();
-    for (const t of wantSet) {
-      if (isValidTestTopic(t)) {
-        wantedTestTopics.add(t);
-      }
-    }
-
     // Subscribe to want fixed topics
     for (const t of FIXED_TOPICS) {
       if (wantSet.has(t)) {
         if (!addMap.has(t)) addMap.set(t, new Set());
         addMap.get(t).add(tok);
       } else {
-        if (!removeMap.has(t)) removeMap.set(t, new Set());
-        removeMap.get(t).add(tok);
-      }
-    }
-
-    // Subscribe to valid test_* topics in newest want; unsubscribe from any seen in older docs but absent now
-    for (const t of wantedTestTopics) {
-      if (!addMap.has(t)) addMap.set(t, new Set());
-      addMap.get(t).add(tok);
-    }
-    for (const t of seenTestTopics) {
-      if (!wantedTestTopics.has(t)) {
         if (!removeMap.has(t)) removeMap.set(t, new Set());
         removeMap.get(t).add(tok);
       }
@@ -330,17 +405,13 @@ export async function runPushQueueDrain(env, options = {}) {
       removeMap.get(t).add(tok);
     }
 
-    // Unsubscribe prevToken from fixed topics, rem topics, and any test_* topics
+    // Unsubscribe prevToken from fixed topics and rem topics
     for (const pt of prevTokens) {
       for (const t of FIXED_TOPICS) {
         if (!removeMap.has(t)) removeMap.set(t, new Set());
         removeMap.get(t).add(pt);
       }
       for (const t of remTopics) {
-        if (!removeMap.has(t)) removeMap.set(t, new Set());
-        removeMap.get(t).add(pt);
-      }
-      for (const t of seenTestTopics) {
         if (!removeMap.has(t)) removeMap.set(t, new Set());
         removeMap.get(t).add(pt);
       }
@@ -432,7 +503,8 @@ export async function runPushQueueDrain(env, options = {}) {
     }
   }
 
-  // 8. Update meta/push_topics as sole writer
+  // 8. Prune expired/stale/excess topics and update meta/push_topics as sole writer
+  const prunedTopics = prunePushTopics(existingTopics, planCtx);
   cronQueue.lastDrainAt = nowIso;
   cronQueue.queueProcessedCount = queueProcessedCount;
   cronQueue.queueFailedCount = queueFailedCount;
@@ -445,7 +517,7 @@ export async function runPushQueueDrain(env, options = {}) {
       token,
       'meta/push_topics',
       {
-        topics: existingTopics,
+        topics: prunedTopics,
         retryCounts,
         cronQueue,
       },
