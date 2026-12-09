@@ -18,6 +18,7 @@ import '../../domain/today.dart';
 import '../../domain/time_format.dart';
 import '../../state/providers.dart';
 import 'common.dart';
+import 'deferred_action.dart';
 import 'item_image.dart';
 import 'program_details.dart';
 import 'remind_me.dart';
@@ -717,29 +718,38 @@ class ActionChipButton extends StatelessWidget {
   final String label;
   final Color color;
   final VoidCallback? onTap;
+  final bool loading;
 
   /// What screen readers announce instead of the short [label], naming the
   /// target (e.g. "Call — Youth meeting"), so repeated "Call" buttons on a
   /// page can be told apart.
   final String? semanticLabel;
-  const ActionChipButton(
-      {super.key, required this.icon, required this.label, required this.color, this.onTap, this.semanticLabel});
+  const ActionChipButton({
+    super.key,
+    required this.icon,
+    required this.label,
+    required this.color,
+    this.onTap,
+    this.loading = false,
+    this.semanticLabel,
+  });
 
   @override
   Widget build(BuildContext context) {
+    final fg = color.computeLuminance() > 0.25
+        ? context.pal.onPrimary
+        : Colors.white; // palette-exempt: white on darkened brand / band fills (≥ 4.5:1 by construction)
     final button = FilledButton.icon(
       style: FilledButton.styleFrom(
         backgroundColor: color,
         // Brand fills are dark (white text); a light fill (Holy Week's
         // silver primary) gets the theme's dark text.
-        foregroundColor: color.computeLuminance() > 0.25
-            ? context.pal.onPrimary
-            : Colors.white, // palette-exempt: white on darkened brand / band fills (≥ 4.5:1 by construction)
+        foregroundColor: fg,
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
         textStyle: const TextStyle(fontFamily: AppFonts.body, fontWeight: FontWeight.w700, fontSize: 13),
       ),
-      onPressed: onTap,
-      icon: Icon(icon, size: 18),
+      onPressed: loading ? () {} : onTap,
+      icon: loading ? DeferredActionSpinner(color: fg) : Icon(icon, size: 18),
       label: Text(label),
     );
     final s = semanticLabel;
@@ -748,8 +758,8 @@ class ActionChipButton extends StatelessWidget {
       container: true,
       label: s,
       button: true,
-      enabled: onTap != null,
-      onTap: onTap,
+      enabled: onTap != null && !loading,
+      onTap: loading ? null : onTap,
       excludeSemantics: true,
       child: button,
     );
@@ -819,7 +829,7 @@ class ShareLinkButton extends StatelessWidget {
 
 /// "Add to calendar" action chip: triggers deferred `.ics` download on web or
 /// opens Google Calendar on native platforms.
-class AddToCalendarButton extends StatelessWidget {
+class AddToCalendarButton extends StatefulWidget {
   final String uid;
   final String title;
   final DateTime startsAt;
@@ -844,24 +854,49 @@ class AddToCalendarButton extends StatelessWidget {
   });
 
   @override
+  State<AddToCalendarButton> createState() => _AddToCalendarButtonState();
+}
+
+class _AddToCalendarButtonState extends State<AddToCalendarButton> {
+  final _actionHandle = DeferredActionHandle();
+  bool _loading = false;
+
+  @override
+  void dispose() {
+    _actionHandle.dispose();
+    super.dispose();
+  }
+
+  void _export() {
+    if (_loading) return;
+    exportCalendarEventDeferred(
+      context: context,
+      uid: widget.uid,
+      title: widget.title,
+      startsAt: widget.startsAt,
+      endsAt: widget.endsAt,
+      recurringWeekly: widget.recurringWeekly,
+      recurUntil: widget.recurUntil,
+      description: widget.description,
+      location: widget.location,
+      filename: widget.filename,
+      handle: _actionHandle,
+      onLoadingChanged: (loading) {
+        if (mounted) setState(() => _loading = loading);
+      },
+    );
+  }
+
+  @override
   Widget build(BuildContext context) {
     final label = context.tr('addToCalendar');
     return ActionChipButton(
       icon: Icons.event_available_rounded,
       label: label,
-      semanticLabel: actionSemanticLabel(label, title),
+      semanticLabel: actionSemanticLabel(label, widget.title),
       color: context.pal.bar,
-      onTap: () => exportCalendarEventDeferred(
-        uid: uid,
-        title: title,
-        startsAt: startsAt,
-        endsAt: endsAt,
-        recurringWeekly: recurringWeekly,
-        recurUntil: recurUntil,
-        description: description,
-        location: location,
-        filename: filename,
-      ),
+      loading: _loading,
+      onTap: _export,
     );
   }
 }
