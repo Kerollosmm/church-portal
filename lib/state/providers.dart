@@ -250,11 +250,8 @@ final milestonesProvider = StreamProvider<List<Milestone>>(
 );
 final saintsProvider = StreamProvider<List<Saint>>((ref) => _public(ref.watch(repositoryProvider).saints()));
 
-AsyncValue<R> _mapPublic<T, R>(AsyncValue<T> v, R Function(T) f) {
-  if (v.hasValue) return AsyncData<R>(f(v.requireValue));
-  if (v.hasError) return AsyncError<R>(v.error!, v.stackTrace!);
-  return AsyncLoading<R>(progress: v.progress);
-}
+AsyncValue<T> _mapPublic<T>(AsyncValue<T> v, T Function(T) f) =>
+    v.hasValue ? AsyncData<T>(f(v.requireValue)) : v;
 
 /// Visible admin-defined categories (including unusable/duplicate slugs so
 /// `/section/<slug>` can distinguish unavailable slugs from unknown/hidden 404

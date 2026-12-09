@@ -114,6 +114,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
 
   static SearchSourcePhase _phaseOf(AsyncValue<Object?> value) {
     if (value.hasValue) return SearchSourcePhase.ready;
+    if (value.isLoading) return SearchSourcePhase.loading;
     if (value.hasError) return SearchSourcePhase.error;
     return SearchSourcePhase.loading;
   }

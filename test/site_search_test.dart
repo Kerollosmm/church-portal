@@ -523,13 +523,24 @@ void main() {
     });
 
     testWidgets(
-        'errored streams with zero hits show ErrorState and Retry invalidates only failed underlying StreamProviders (including rawCategoriesProvider and rawPagesProvider)',
+        'errored streams with zero hits show ErrorState, transition to SkeletonList while retrying, and invalidate only failed underlying StreamProviders (including rawCategoriesProvider and rawPagesProvider)',
         (tester) async {
       var meetingsSubCount = 0;
+      var activitiesSubCount = 0;
       var categoriesSubCount = 0;
       var pagesSubCount = 0;
+      var failActivities = true;
       var failCategories = true;
       var failPages = true;
+
+      final retryActivitiesCtrl = StreamController<List<Activity>>.broadcast();
+      final retryCategoriesCtrl = StreamController<List<CustomCategory>>.broadcast();
+      final retryPagesCtrl = StreamController<List<CustomPage>>.broadcast();
+      addTearDown(() async {
+        await retryActivitiesCtrl.close();
+        await retryCategoriesCtrl.close();
+        await retryPagesCtrl.close();
+      });
 
       final repo = _ControllableSearchRepo(
         SeedData(loadSeedRaw()),
@@ -537,12 +548,15 @@ void main() {
           meetingsSubCount++;
           return Stream.value(const <Meeting>[]);
         },
+        activitiesStream: () {
+          activitiesSubCount++;
+          if (failActivities) return Stream<List<Activity>>.error(StateError('activities failed'));
+          return retryActivitiesCtrl.stream;
+        },
         categoriesStream: () {
           categoriesSubCount++;
           if (failCategories) return Stream<List<CustomCategory>>.error(StateError('categories failed'));
-          return Stream.value(const [
-            CustomCategory(id: 'cat-1', slug: 'youth-cat', nameAr: 'قسم شباب', nameEn: 'ZZRecoverSection'),
-          ]);
+          return retryCategoriesCtrl.stream;
         },
         entriesStream: () => Stream.value(const [
           CategoryEntry(id: 'entry-1', categoryId: 'cat-1', titleAr: 'عنصر', titleEn: 'Item'),
@@ -550,9 +564,7 @@ void main() {
         pagesStream: () {
           pagesSubCount++;
           if (failPages) return Stream<List<CustomPage>>.error(StateError('pages failed'));
-          return Stream.value(const [
-            CustomPage(id: 'page-1', slug: 'youth-page', titleAr: 'صفحة شباب', titleEn: 'ZZRecoverPage'),
-          ]);
+          return retryPagesCtrl.stream;
         },
       );
 
@@ -562,6 +574,7 @@ void main() {
       expect(find.byType(ErrorState), findsOneWidget);
       expect(find.byKey(const Key('site-search-empty')), findsNothing);
       expect(meetingsSubCount, 1);
+      expect(activitiesSubCount, 1);
       expect(categoriesSubCount, 1);
       expect(pagesSubCount, 1);
 
@@ -571,27 +584,64 @@ void main() {
       expect(retrySize.width, greaterThanOrEqualTo(48));
       expect(retrySize.height, greaterThanOrEqualTo(48));
 
-      // Recover only on retry and verify healthy meetingsProvider is NOT invalidated.
+      // Tapping Retry must immediately show SkeletonList while the invalidated
+      // streams are still pending (Riverpod keeps previous error with isLoading=true).
+      failActivities = false;
       failCategories = false;
       failPages = false;
       await tester.tap(retryBtn);
-      for (var i = 0; i < 10; i++) {
+      for (var i = 0; i < 6; i++) {
         await tester.pump(const Duration(milliseconds: 50));
       }
 
       expect(meetingsSubCount, 1);
+      expect(activitiesSubCount, 2);
       expect(categoriesSubCount, 2);
       expect(pagesSubCount, 2);
+      expect(find.byKey(const Key('site-search-error')), findsNothing);
+      expect(find.byKey(const Key('site-search-loading')), findsOneWidget);
+      expect(find.byType(SkeletonList), findsOneWidget);
+
+      // Resolving the direct StreamProvider first must keep SkeletonList visible
+      // while derived providers (categoriesProvider / customPagesProvider) are still reloading.
+      retryActivitiesCtrl.add(const <Activity>[]);
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+
+      expect(find.byKey(const Key('site-search-error')), findsNothing);
+      expect(find.byKey(const Key('site-search-loading')), findsOneWidget);
+
+      // Emit recovered data on the remaining retried streams.
+      retryCategoriesCtrl.add(const [
+        CustomCategory(id: 'cat-1', slug: 'youth-cat', nameAr: 'قسم شباب', nameEn: 'ZZRecoverSection'),
+      ]);
+      retryPagesCtrl.add(const [
+        CustomPage(id: 'page-1', slug: 'youth-page', titleAr: 'صفحة شباب', titleEn: 'ZZRecoverPage'),
+      ]);
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+
+      expect(find.byKey(const Key('site-search-loading')), findsNothing);
       expect(find.byKey(const Key('site-search-error')), findsNothing);
       expect(find.byKey(const ValueKey('search-hit-customSection-cat-cat-1')), findsOneWidget);
       expect(find.byKey(const ValueKey('search-hit-customPage-page-1')), findsOneWidget);
     });
 
-    testWidgets('partial failure keeps existing hits visible, shows inline retry notice, and recovers on retry',
+    testWidgets('partial failure keeps existing hits visible, shows loading feedback while retrying, and recovers',
         (tester) async {
       var meetingsSubCount = 0;
+      var activitiesSubCount = 0;
       var pagesSubCount = 0;
+      var failActivities = true;
       var failPages = true;
+      final retryActivitiesCtrl = StreamController<List<Activity>>.broadcast();
+      final retryPagesCtrl = StreamController<List<CustomPage>>.broadcast();
+      addTearDown(() async {
+        await retryActivitiesCtrl.close();
+        await retryPagesCtrl.close();
+      });
 
       final repo = _ControllableSearchRepo(
         SeedData(loadSeedRaw()),
@@ -606,10 +656,15 @@ void main() {
             ),
           ]);
         },
+        activitiesStream: () {
+          activitiesSubCount++;
+          if (failActivities) return Stream<List<Activity>>.error(StateError('activities failed'));
+          return retryActivitiesCtrl.stream;
+        },
         pagesStream: () {
           pagesSubCount++;
           if (failPages) return Stream<List<CustomPage>>.error(StateError('pages failed'));
-          return Stream.value(const <CustomPage>[]);
+          return retryPagesCtrl.stream;
         },
       );
 
@@ -625,16 +680,38 @@ void main() {
       expect(retrySize.width, greaterThanOrEqualTo(48));
       expect(retrySize.height, greaterThanOrEqualTo(48));
 
+      // While the retried streams are pending, the partial error banner switches to loading-more.
+      failActivities = false;
       failPages = false;
       await tester.tap(retryBtn);
-      for (var i = 0; i < 10; i++) {
+      for (var i = 0; i < 6; i++) {
         await tester.pump(const Duration(milliseconds: 50));
       }
 
       expect(meetingsSubCount, 1);
+      expect(activitiesSubCount, 2);
       expect(pagesSubCount, 2);
       expect(find.byKey(const ValueKey('search-hit-meeting-search-youth')), findsOneWidget);
       expect(find.byKey(const Key('site-search-partial-error')), findsNothing);
+      expect(find.byKey(const Key('site-search-loading-more')), findsOneWidget);
+
+      // Resolving pages first must keep loading-more visible while direct activitiesProvider is still reloading.
+      retryPagesCtrl.add(const <CustomPage>[]);
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+
+      expect(find.byKey(const Key('site-search-partial-error')), findsNothing);
+      expect(find.byKey(const Key('site-search-loading-more')), findsOneWidget);
+
+      retryActivitiesCtrl.add(const <Activity>[]);
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+
+      expect(find.byKey(const ValueKey('search-hit-meeting-search-youth')), findsOneWidget);
+      expect(find.byKey(const Key('site-search-partial-error')), findsNothing);
+      expect(find.byKey(const Key('site-search-loading-more')), findsNothing);
     });
 
     testWidgets('partial error banner renders cleanly across 320px, 400px, and 1400px in Arabic RTL and English LTR',
