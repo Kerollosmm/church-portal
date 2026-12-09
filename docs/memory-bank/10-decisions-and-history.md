@@ -2850,6 +2850,15 @@ supersede them.
   2. **Per-field empty validation (`lib/ui/admin/admin_page.dart`, `lib/ui/admin/admin_strings.dart`):** Added `emailRequired` («أدخل البريد الإلكتروني» / "Enter your email") and `passwordRequired` («أدخل كلمة المرور» / "Enter your password") checks in `_AdminLoginFormState._signIn()` (`_email.text.trim().isEmpty` / `_password.text.isEmpty`), displaying `errorText` per field (cleared on edit) and returning early with zero `onSignIn` / Firebase Auth calls.
 - **Consequences:** Shared devices never inherit a checked remember-me box on `/admin`, empty submits avoid wasted Firebase Auth network calls, and `test/admin_login_test.dart` verifies all cases in AR/EN.
 
+## ADR-132 — Admin Notifications: Neutral Loading State & Scrubbed Composer Errors (`fix/admin-notifications-flash-e1`)
+
+- **Context (Phase 9 `PR B`):** While `_notificationsStream` in `NotificationsAdminSection` (`lib/ui/admin/notifications_admin.dart`) was in `ConnectionState.waiting` with `!notifSnap.hasData`, `_statusCard` evaluated `_schedule.health` on `NotifySchedule.fromDoc(null)` (`SenderHealth()`), flashing a non-loading status («خدمة الإرسال لم تعمل بعد» / stopped copy) before the first Firestore snapshot arrived. Additionally, unexpected errors thrown by `saveDocsFresh` in `_saveDraft()` only showed an unscrubbed SnackBar without updating the composer banner (`draft-error`) or reporting through `ErrorReporting.capture`.
+- **Decision:**
+  1. **Neutral loading state in `_statusCard` (`lib/ui/admin/notifications_admin.dart`):** Pass `loading: notifSnap.connectionState == ConnectionState.waiting && !notifSnap.hasData` into `_statusCard(context, loading: ...)` so initial loading renders `ValueKey('sender-health-loading')` with `CircularProgressIndicator` and `nm_senderLoading` / `nm_senderLoadingHint`, and never flashes stopped or never-run copy.
+  2. **Token/PII scrubbing & visible E1 composer error banner (`lib/domain/error_privacy.dart`, `lib/ui/admin/notifications_admin.dart`):** Extended `scrubText` in `lib/domain/error_privacy.dart` to redact bearer tokens, FCM registration tokens (`...:APA91b...`), labeled secrets (`token=`, `uid=`, `api_key=`, etc.), and opaque 28+ char tokens. In `_saveDraft()`, unexpected exceptions now redact draft title/body text + scrub tokens/PII, report via `ErrorReporting.capture(..., section: 'admin_notifications', source: 'save_draft')`, and display `ValueKey('draft-error')` (`nm_saveFailed` with `{e}`) alongside the SnackBar; `health.lastError` is also scrubbed via `scrubText`.
+- **Consequences:** Opening `/admin` notifications under slow connections shows a neutral loading indicator instead of flashing stopped/never-run status, every composer validation and save/enqueue failure is visibly surfaced in Arabic/English without leaking tokens or PII, and `test/notifications_admin_test.dart` covers all paths.
+
+
 
 
 
