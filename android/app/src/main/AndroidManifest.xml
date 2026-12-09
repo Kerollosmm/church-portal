@@ -12,6 +12,8 @@
         android:label="كنيسة مكسيموس ودوماديوس"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
+        <!-- PostHog is set up manually from Dart (lib/data/posthog_setup.dart), so disable native auto-init. -->
+        <meta-data android:name="com.posthog.posthog.AUTO_INIT" android:value="false" />
         <activity
             android:name=".MainActivity"
             android:exported="true"

@@ -12,6 +12,7 @@ import '../../core/theme.dart';
 import '../../data/admin_repository.dart';
 import '../../data/auth_loader.dart';
 import '../../data/error_reporting.dart';
+import '../../data/posthog_setup.dart';
 import '../../domain/cairo_time.dart';
 import '../../state/providers.dart';
 import '../widgets/common.dart' show ErrorState;
@@ -81,6 +82,8 @@ class _AdminPageState extends ConsumerState<AdminPage> {
   Stream<AdminAccess>? _accessStream;
   Future<AdminAccess> Function()? _loadAccess;
   VoidCallback? _onSignOut;
+  StreamSubscription<User?>? _identitySub;
+  String? _identifiedUid;
 
   @override
   void initState() {
@@ -88,10 +91,31 @@ class _AdminPageState extends ConsumerState<AdminPage> {
     _loadRememberMe();
   }
 
+  @override
+  void dispose() {
+    _identitySub?.cancel();
+    super.dispose();
+  }
+
+  /// PostHog identity follows Firebase Auth: identify when a user is known
+  /// (sign-in or restored session), reset when they sign out.
+  void _syncIdentity(User? user) {
+    if (user != null) {
+      if (_identifiedUid == user.uid) return;
+      _identifiedUid = user.uid;
+      identifyPostHogUser(user.uid, email: user.email);
+    } else if (_identifiedUid != null) {
+      _identifiedUid = null;
+      resetPostHogUser();
+    }
+  }
+
   void _syncRepo(AdminRepository? repo) {
     if (identical(repo, _repo)) return;
     _repo = repo;
     _authStream = repo?.authChanges();
+    _identitySub?.cancel();
+    _identitySub = repo?.authChanges().listen(_syncIdentity, onError: (_) {});
     _accessUid = null;
     _accessStream = null;
     _loadAccess = null;

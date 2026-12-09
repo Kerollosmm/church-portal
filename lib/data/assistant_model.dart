@@ -1,9 +1,12 @@
+import 'dart:math';
+
 import 'package:firebase_ai/firebase_ai.dart';
 import 'package:firebase_app_check/firebase_app_check.dart';
 import 'package:flutter/foundation.dart';
 
 import '../domain/assistant_conversation.dart';
 import 'app_check_providers.dart';
+import 'posthog_setup.dart';
 
 /// [AssistantModel] on Firebase AI Logic (Gemini Developer API backend,
 /// App Check token attached automatically by the SDK — ADR-029). Stateless:
@@ -49,15 +52,64 @@ class FirebaseAssistantModel implements AssistantModel {
         maxOutputTokens: 1024,
       ),
     );
-    final r = await m
-        .generateContent([
-          for (final t in history) t.user ? Content.text(t.text) : Content.model([TextPart(t.text)]),
-          Content.text(prompt),
-        ])
-        .timeout(const Duration(seconds: 45));
-    return r.text;
+    // AI Observability: one `$ai_generation` per call, one trace per question,
+    // one session per page load. Capture is fire-and-forget (never awaited).
+    final traceId = _aiId('trace');
+    final timer = Stopwatch()..start();
+    List<Map<String, String>> aiInput() => [
+          {'role': 'user', 'content': prompt},
+        ];
+    try {
+      final r = await m
+          .generateContent([
+            for (final t in history) t.user ? Content.text(t.text) : Content.model([TextPart(t.text)]),
+            Content.text(prompt),
+          ])
+          .timeout(const Duration(seconds: 45));
+      final text = r.text;
+      capturePostHogAiGeneration(
+        traceId: traceId,
+        sessionId: _aiSessionId,
+        model: model,
+        provider: 'gemini',
+        input: [
+          for (final t in history) {'role': t.user ? 'user' : 'assistant', 'content': t.text},
+          ...aiInput(),
+        ],
+        output: text,
+        inputTokens: r.usageMetadata?.promptTokenCount,
+        outputTokens: r.usageMetadata?.candidatesTokenCount,
+        latencySeconds: timer.elapsedMilliseconds / 1000,
+        temperature: 0.2,
+        maxTokens: 1024,
+      );
+      return text;
+    } catch (e) {
+      capturePostHogAiGeneration(
+        traceId: traceId,
+        sessionId: _aiSessionId,
+        model: model,
+        provider: 'gemini',
+        input: [
+          for (final t in history) {'role': t.user ? 'user' : 'assistant', 'content': t.text},
+          ...aiInput(),
+        ],
+        latencySeconds: timer.elapsedMilliseconds / 1000,
+        temperature: 0.2,
+        maxTokens: 1024,
+        error: e,
+      );
+      rethrow;
+    }
   }
 }
+
+final _aiRandom = Random();
+
+String _aiId(String kind) => '$kind-${DateTime.now().millisecondsSinceEpoch}-${_aiRandom.nextInt(1 << 30)}';
+
+/// One id per page load: every question of one visit lands in one AI session.
+final String _aiSessionId = _aiId('assistant-session');
 
 /// Web assistant. Android uses [WorkerAssistantModel] via the conditional
 /// export in `assistant_backend.dart`.

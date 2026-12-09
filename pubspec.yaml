@@ -60,6 +60,7 @@ dependencies:
   workmanager: ^0.10.10
   package_info_plus: ^10.2.2
   connectivity_plus: ^6.1.0
+  posthog_flutter: ^6.0.0
 
 dev_dependencies:
   flutter_test:

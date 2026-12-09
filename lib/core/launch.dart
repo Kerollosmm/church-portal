@@ -3,6 +3,7 @@ import 'package:flutter/services.dart' show Clipboard, ClipboardData, MethodChan
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../data/posthog_setup.dart' show capturePostHogEvent;
 import '../domain/models.dart';
 import '../domain/rules.dart';
 import 'l10n.dart';
@@ -99,6 +100,7 @@ Future<ShareOutcome> shareOrCopy(
   }
 
   if (nativeOutcome == ShareOutcome.shared) {
+    capturePostHogEvent('content_shared', {'method': 'native_share'});
     return ShareOutcome.shared;
   }
   if (nativeOutcome == ShareOutcome.cancelled) {
@@ -136,6 +138,7 @@ Future<ShareOutcome> shareOrCopy(
     copiedMessage: copiedMessage,
     copyFailedMessage: copyFailedMessage,
   );
+  if (copied) capturePostHogEvent('content_shared', {'method': 'clipboard'});
   return copied ? ShareOutcome.copied : ShareOutcome.copyFailed;
 }
 
@@ -154,9 +157,15 @@ Future<void> openUrl(String url) async {
   await launchUrl(uri, mode: external ? LaunchMode.externalApplication : LaunchMode.platformDefault, webOnlyWindowName: external ? '_blank' : '_self');
 }
 
-Future<void> callPhone(String number) => openUrl(telLink(number));
+Future<void> callPhone(String number) {
+  capturePostHogEvent('contact_link_clicked', {'method': 'phone'});
+  return openUrl(telLink(number));
+}
 
-Future<void> openWhatsApp(String number, {String? text}) => openUrl(whatsappLink(number, text: text));
+Future<void> openWhatsApp(String number, {String? text}) {
+  capturePostHogEvent('contact_link_clicked', {'method': 'whatsapp'});
+  return openUrl(whatsappLink(number, text: text));
+}
 
 /// Google Maps search URL for the church.
 String mapsSearchUrl(ChurchSettings s) {

@@ -89,8 +89,9 @@ async function runDailyMaintenance(env) {
 }
 
 export default {
-  async fetch(request, env) {
-    return handleAssistantRequest(request, env);
+  async fetch(request, env, ctx) {
+    // waitUntil lets the PostHog AI event finish after the reply is sent.
+    return handleAssistantRequest(request, env, { waitUntil: (p) => ctx?.waitUntil?.(p) });
   },
 
   async scheduled(event, env, ctx) {

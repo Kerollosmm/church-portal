@@ -78,6 +78,15 @@ class AppConfig {
   static const String gitSha = String.fromEnvironment('GIT_SHA');
   static String? get sentryRelease => buildSentryRelease(appVersion, gitSha);
 
+  /// PostHog product analytics. `--dart-define=POSTHOG_PROJECT_TOKEN=…` /
+  /// `--dart-define=POSTHOG_HOST=…` (or `--dart-define-from-file=.env`) override
+  /// the defaults. The project token is public by design (it only lets clients
+  /// send events). Web is initialised by web/posthog_init.js instead.
+  static const String posthogProjectToken = String.fromEnvironment('POSTHOG_PROJECT_TOKEN',
+      defaultValue: 'phc_nnDqCLZUmFQXzjr5Zaqk4c6kZqU927cALAy6XDQSFAyz');
+  static const String posthogHost =
+      String.fromEnvironment('POSTHOG_HOST', defaultValue: 'https://us.i.posthog.com');
+
   /// Hidden admin route.
   static const String adminPath = '/admin';
 }

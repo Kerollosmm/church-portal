@@ -94,6 +94,8 @@
           (reCAPTCHA Enterprise, ~700 KiB, on every page). Dropping those
           keys here means only /ask loads reCAPTCHA again. -->
   <script id="boot-prefs" src="boot_prefs.js"></script>
+  <!-- PostHog product analytics (Flutter Web is initialised here; Android/iOS in lib/data/posthog_setup.dart). -->
+  <script src="posthog_init.js"></script>
   <link rel="manifest" href="manifest.json">
   <!-- First paint (ADR-037, redesigned in ADR-044): a liturgical loading
        screen (parish seal, church name in Lalezar, a thin gold progress

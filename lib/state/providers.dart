@@ -20,6 +20,7 @@ import '../data/content_repository.dart';
 import '../data/error_reporting.dart';
 import '../data/firebase_bootstrap.dart';
 import '../data/media_repository.dart';
+import '../data/posthog_setup.dart' show capturePostHogEvent;
 import '../data/reminder_store.dart';
 import '../data/synaxarium_source.dart';
 import '../domain/assistant_settings.dart';
@@ -373,6 +374,7 @@ class LocaleNotifier extends Notifier<Locale> {
     _userChange = true;
     state = l;
     ref.read(languageStoreProvider).write(l.languageCode);
+    capturePostHogEvent('language_changed', {'language': l.languageCode});
   }
 
   /// The URL asked for [l]; the URL already says so, nothing to rewrite.

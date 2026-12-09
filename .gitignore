@@ -61,6 +61,7 @@ tool/node_modules/
 sa.json
 .env
 .env.*
+!.env.example
 android/key.properties
 *.jks
 *.keystore

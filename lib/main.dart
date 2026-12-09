@@ -15,6 +15,7 @@ import 'data/content_repository.dart';
 import 'data/error_reporting.dart';
 import 'data/firebase_bootstrap.dart';
 import 'data/media_repository.dart';
+import 'data/posthog_setup.dart';
 import 'data/seed_data.dart';
 import 'domain/cairo_time.dart';
 import 'data/local_notifications.dart';
@@ -63,6 +64,7 @@ Future<void> _start() async {
     initInstallStore(),
     initPushStore(),
     initConnectivityEnv().timeout(const Duration(milliseconds: 500), onTimeout: () {}),
+    setupPostHog(),
   ]);
   final seed = results[0] as SeedData;
   final status = results[1] as FirebaseStatus;

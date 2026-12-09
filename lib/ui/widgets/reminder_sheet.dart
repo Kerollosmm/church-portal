@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/launch.dart';
 import '../../core/l10n.dart';
 import '../../core/theme.dart';
+import '../../data/posthog_setup.dart' show capturePostHogEvent;
 import '../../data/reminder_store.dart';
 import '../../domain/cairo_time.dart';
 import '../../domain/calendar_ics.dart';
@@ -105,8 +106,10 @@ Future<void> exportCalendarEvent({
       location: location,
     );
     downloadIcsFile(ics, filename: filename);
+    capturePostHogEvent('calendar_event_exported', {'method': 'ics_download', 'recurring': recurringWeekly});
     return;
   }
+  capturePostHogEvent('calendar_event_exported', {'method': 'google_calendar', 'recurring': recurringWeekly});
   await openUrl(
     singleCalendarUrl(
       title: title,
@@ -424,6 +427,8 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> {
                                     recurringWeekly: _every,
                                     recurUntil: widget.recurUntil,
                                   );
+                                  capturePostHogEvent(
+                                      'calendar_event_exported', {'method': 'google_calendar', 'recurring': _every});
                                   openUrl(gUrl);
                                 },
                               ),
@@ -444,6 +449,8 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> {
                                     ics,
                                     filename: '${safeKey.isEmpty ? 'reminder' : safeKey}.ics',
                                   );
+                                  capturePostHogEvent(
+                                      'calendar_event_exported', {'method': 'ics_download', 'recurring': _every});
                                 },
                               ),
                             ],
@@ -506,6 +513,11 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> {
                                     .put(reminder, replacing: widget.existing);
                                 switch (result) {
                                   case ReminderPutResult.ok:
+                                    capturePostHogEvent('reminder_set', {
+                                      'lead_minutes': reminder.lead,
+                                      'recurring': _every,
+                                      'is_update': widget.existing != null,
+                                    });
                                     Navigator.of(context).pop();
                                   case ReminderPutResult.storageError:
                                     setState(() => _storageError = true);

@@ -4,6 +4,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:posthog_flutter/posthog_flutter.dart';
 
 import 'config/app_config.dart';
 import 'core/theme.dart';
@@ -26,7 +27,12 @@ import 'ui/widgets/feature_gate.dart';
 /// Every public page is wrapped in a [FeatureGate]: a section switched off in
 /// `settings/features` shows "not available" instead of its content.
 NoTransitionPage<void> _page(GoRouterState s, Widget child) =>
-    NoTransitionPage(key: s.pageKey, child: FeatureGate(key: ValueKey(s.uri.path), path: s.uri.path, child: child));
+    // `name` is the route template (e.g. `/readings/:date`), so PostHog's `$screen` is readable and
+    // carries no ids or query text.
+    NoTransitionPage(
+        key: s.pageKey,
+        name: s.topRoute?.path ?? s.uri.path,
+        child: FeatureGate(key: ValueKey(s.uri.path), path: s.uri.path, child: child));
 
 String _redirectWithQuery(String target, GoRouterState s) =>
     s.uri.hasQuery ? '$target?${s.uri.query}' : target;
@@ -198,6 +204,7 @@ GoRouter buildAppRouter(Ref ref, {bool? isWeb, String initialLocation = '/'}) {
     navigatorKey: rootNavigatorKey,
     initialLocation: initialLocation,
     refreshListenable: localeChanges,
+    observers: [PosthogObserver()],
     redirect: (context, state) {
       final notifier = ref.read(localeProvider.notifier);
       final english = ref.read(localeProvider).languageCode == 'en';
@@ -223,6 +230,7 @@ GoRouter buildAppRouter(Ref ref, {bool? isWeb, String initialLocation = '/'}) {
     },
     routes: [
       ShellRoute(
+        observers: [PosthogObserver()],
         builder: (context, state, child) => AppShell(location: state.uri.path, child: child),
         routes: [
           GoRoute(path: '/', pageBuilder: (c, s) => _page(s, const HomePage())),

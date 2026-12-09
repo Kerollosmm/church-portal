@@ -7,6 +7,7 @@ import '../../core/theme.dart';
 import '../../data/assistant_backend.dart';
 import '../../data/assistant_usage_store.dart';
 import '../../data/error_reporting.dart';
+import '../../data/posthog_setup.dart' show capturePostHogEvent, logInfoToPostHog;
 import '../../domain/assistant_context.dart';
 import '../../domain/assistant_conversation.dart';
 import '../../domain/assistant_quota.dart';
@@ -342,6 +343,12 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
         now: DateTime.now(),
         stamp: '[Current Cairo time: ${_cairoStamp()}]',
       );
+      // Outcome only: the question and the reply are never sent.
+      capturePostHogEvent('assistant_question_asked', {
+        'outcome': r.outcome.name,
+        'used_suggestion': preset != null,
+      });
+      logInfoToPostHog('assistant answered', {'outcome': r.outcome.name});
       if (!mounted) return;
       setState(() => _messages.add(switch (r.outcome) {
             AssistantOutcome.answer || AssistantOutcome.refused => _Msg(false, r.text),

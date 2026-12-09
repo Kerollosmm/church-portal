@@ -10,6 +10,7 @@ import '../../core/launch.dart';
 import '../../core/theme.dart';
 import '../../data/content_repository.dart';
 import '../../data/error_reporting.dart';
+import '../../data/posthog_setup.dart' show capturePostHogEvent, logInfoToPostHog;
 import '../../domain/cairo_time.dart';
 import '../../domain/error_privacy.dart';
 import '../../domain/features.dart';
@@ -401,6 +402,16 @@ class _ContactFormState extends ConsumerState<ContactForm> {
     while (true) {
       try {
         final result = await sendOnce();
+        // Category slot and delivery state only: nothing the visitor typed.
+        capturePostHogEvent('contact_form_submitted', {
+          'category': cat?.slot ?? 'unknown',
+          'queued_offline': result.isQueuedOffline,
+          'anonymous': _anonymous,
+        });
+        logInfoToPostHog('contact form submitted', {
+          'category': cat?.slot ?? 'unknown',
+          'queued_offline': result.isQueuedOffline,
+        });
         if (result.isQueuedOffline) {
           _queuedDraftBaseline = draft;
           _queuedRevision = submittedRevision;

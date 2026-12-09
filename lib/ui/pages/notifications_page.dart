@@ -10,6 +10,7 @@ import '../../core/l10n.dart';
 import '../../core/push_env.dart';
 import '../../core/theme.dart';
 import '../../data/error_reporting.dart';
+import '../../data/posthog_setup.dart' show capturePostHogEvent;
 import '../../data/push_messaging.dart';
 import '../../data/web_push_repository.dart' deferred as web_push;
 import '../../domain/features.dart';
@@ -1054,6 +1055,7 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
                         } catch (_) {
                           res = 'default';
                         }
+                        capturePostHogEvent('notification_permission_requested', {'result': res});
                         if (!mounted) return;
                         setState(() {
                           _requestingPermission = false;

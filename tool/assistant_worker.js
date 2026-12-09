@@ -569,7 +569,79 @@ function extractGeminiText(data) {
     .slice(0, 8000);
 }
 
-async function callGemini(fetchImpl, apiKey, payload) {
+let _posthogWarned = false;
+
+/**
+ * PostHog AI Observability: sends one `$ai_generation` event for a Gemini call.
+ * Fire-and-forget (handed to `waitUntil` when the runtime gives one), so the
+ * visitor's reply never waits on PostHog and a PostHog outage never fails it.
+ * Config comes from Worker env vars POSTHOG_PROJECT_TOKEN and POSTHOG_HOST;
+ * when either is missing it warns once and does nothing. Set
+ * POSTHOG_AI_PRIVACY_MODE=true to leave the question and reply text out.
+ * https://posthog.com/docs/ai-observability/privacy-mode
+ */
+function capturePostHogGeneration(env, opts, uid, now, payload, result) {
+  const token = env?.POSTHOG_PROJECT_TOKEN;
+  const host = typeof env?.POSTHOG_HOST === 'string' ? env.POSTHOG_HOST.replace(/\/+$/, '') : '';
+  if (!token || !host) {
+    if (!_posthogWarned) {
+      _posthogWarned = true;
+      console.warn(
+        'POSTHOG_PROJECT_TOKEN / POSTHOG_HOST variable required by PostHog is missing or un-configured, this causes events to be silently missed. This error stops appearing once POSTHOG_PROJECT_TOKEN and POSTHOG_HOST are configured',
+      );
+    }
+    return;
+  }
+  try {
+    const privacyMode = String(env.POSTHOG_AI_PRIVACY_MODE || '').toLowerCase() === 'true';
+    const properties = {
+      $ai_trace_id: crypto.randomUUID(),
+      // One session per verified device (Firebase uid) per Cairo day.
+      $ai_session_id: `assistant-${uid}-${cairoDayKey(now)}`,
+      $ai_span_name: 'assistant_generate',
+      $ai_model: payload.model,
+      $ai_provider: 'gemini',
+      $ai_base_url: 'https://generativelanguage.googleapis.com/v1beta',
+      $ai_temperature: 0.2,
+      $ai_max_tokens: 1024,
+      $ai_latency: result.latency,
+      $ai_http_status: result.status,
+      // Anonymous Firebase uid, no person profile needed.
+      $process_person_profile: false,
+    };
+    if (typeof result.inputTokens === 'number') properties.$ai_input_tokens = result.inputTokens;
+    if (typeof result.outputTokens === 'number') properties.$ai_output_tokens = result.outputTokens;
+    if (result.error) {
+      properties.$ai_is_error = true;
+      properties.$ai_error = result.error;
+    }
+    if (!privacyMode) {
+      properties.$ai_input = [
+        ...payload.history.map((t) => ({ role: t.user ? 'user' : 'assistant', content: t.text })),
+        { role: 'user', content: payload.prompt },
+      ];
+      if (result.text) properties.$ai_output_choices = [{ role: 'assistant', content: result.text }];
+    }
+    const sent = fetch(`${host}/i/v0/e/`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        api_key: token,
+        event: '$ai_generation',
+        distinct_id: uid,
+        properties,
+        timestamp: now.toISOString(),
+      }),
+    }).catch(() => {});
+    if (typeof opts?.waitUntil === 'function') opts.waitUntil(sent);
+  } catch (_) {
+    // Analytics must never affect the reply.
+  }
+}
+
+async function callGemini(fetchImpl, apiKey, payload, track = () => {}) {
+  const startedAt = Date.now();
+  const elapsed = () => (Date.now() - startedAt) / 1000;
   let gemini;
   try {
     gemini = await fetchImpl(
@@ -581,13 +653,27 @@ async function callGemini(fetchImpl, apiKey, payload) {
       },
     );
   } catch (_) {
+    track({ status: 0, latency: elapsed(), error: 'request_failed' });
     return json(502, { error: 'model' });
   }
-  if (!gemini.ok) return json(gemini.status === 429 ? 429 : 502, { error: 'model' });
+  if (!gemini.ok) {
+    track({ status: gemini.status, latency: elapsed(), error: `http_${gemini.status}` });
+    return json(gemini.status === 429 ? 429 : 502, { error: 'model' });
+  }
   try {
-    const text = extractGeminiText(await gemini.json());
+    const data = await gemini.json();
+    const text = extractGeminiText(data);
+    track({
+      status: gemini.status,
+      latency: elapsed(),
+      text,
+      inputTokens: data?.usageMetadata?.promptTokenCount,
+      outputTokens: data?.usageMetadata?.candidatesTokenCount,
+      error: text ? undefined : 'empty_response',
+    });
     return text ? json(200, { text }) : json(502, { error: 'empty' });
   } catch (_) {
+    track({ status: gemini.status, latency: elapsed(), error: 'bad_response' });
     return json(502, { error: 'model' });
   }
 }
@@ -626,8 +712,13 @@ export async function handleAssistantRequest(request, env, opts = {}) {
   if (limited) return limited;
 
   const instruction = await resolveServerSystemInstruction(env, opts, now.getTime());
-  return callGemini(opts.fetchImpl || fetch, env.GEMINI_API_KEY, {
-    ...parsed.body,
-    instruction,
-  });
+  return callGemini(
+    opts.fetchImpl || fetch,
+    env.GEMINI_API_KEY,
+    {
+      ...parsed.body,
+      instruction,
+    },
+    (result) => capturePostHogGeneration(env, opts, uid, now, parsed.body, result),
+  );
 }

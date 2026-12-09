@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/document_lang.dart';
 import '../../core/l10n.dart';
 import '../../core/theme.dart';
+import '../../data/posthog_setup.dart' show capturePostHogEvent;
 import '../../domain/site_search.dart';
 import '../../state/providers.dart';
 import '../widgets/common.dart';
@@ -55,6 +56,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   final _focus = FocusNode();
   Timer? _debounce;
   late String _query;
+  String _lastTrackedQuery = '';
 
   @override
   void initState() {
@@ -87,6 +89,11 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     setState(() => _query = value);
     if (!updateRoute) return;
     final trimmed = value.trim();
+    // Length only: what a visitor typed is never sent.
+    if (trimmed.isNotEmpty && trimmed != _lastTrackedQuery) {
+      _lastTrackedQuery = trimmed;
+      capturePostHogEvent('site_searched', {'query_length': trimmed.length});
+    }
     final path = trimmed.isEmpty ? '/search' : '/search?q=${Uri.encodeQueryComponent(trimmed)}';
     final current = GoRouter.of(context).routeInformationProvider.value.uri;
     final target = Uri.parse(path);

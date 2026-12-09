@@ -2,6 +2,9 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<!-- PostHog is set up manually from Dart (lib/data/posthog_setup.dart), so disable native auto-init. -->
+	<key>com.posthog.posthog.AUTO_INIT</key>
+	<false/>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Admins can choose a photo to show on a priest, saint, activity or announcement card.</string>
 	<key>CADisableMinimumFrameDurationOnPhone</key>
