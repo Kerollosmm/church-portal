@@ -1009,8 +1009,8 @@ const Map<String, List<String>> adminStrings = {
     'Check your account permissions or internet connection, then try again.',
   ],
   'adminErrPermissionDenied': [
-    'صلاحيات غير كافية لقراءة البيانات',
-    'Insufficient permissions to read this data',
+    'صلاحيات غير كافية لتنفيذ هذه العملية',
+    'Insufficient permissions for this action',
   ],
   'adminErrUnavailable': [
     'تعذّر الاتصال بالخادم مؤقتًا',

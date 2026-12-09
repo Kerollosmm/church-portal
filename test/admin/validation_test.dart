@@ -180,12 +180,12 @@ void _testFormatAdminError() {
     (
       FirebaseException(plugin: 'cloud_firestore', code: 'permission-denied', message: 'Missing or insufficient permissions.'),
       true,
-      '[permission-denied] صلاحيات غير كافية لقراءة البيانات',
+      '[permission-denied] صلاحيات غير كافية لتنفيذ هذه العملية',
     ),
     (
       FirebaseException(plugin: 'cloud_firestore', code: 'permission-denied', message: null),
       false,
-      '[permission-denied] Insufficient permissions to read this data',
+      '[permission-denied] Insufficient permissions for this action',
     ),
     (
       FirebaseException(plugin: 'cloud_firestore', code: 'unavailable', message: 'Backend offline'),

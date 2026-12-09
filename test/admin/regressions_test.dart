@@ -207,14 +207,14 @@ Future<void> _testFormattedStreamErrors(WidgetTester tester) async {
   );
   await tester.pumpWidget(adminTestApp(Scaffold(body: ContactCategoriesScreen(repo: contactRepo))));
   await tester.pumpAndSettle();
-  expect(find.text('[permission-denied] Insufficient permissions to read this data'), findsOneWidget);
+  expect(find.text('[permission-denied] Insufficient permissions for this action'), findsOneWidget);
 
   final featuresRepo = SilentOverviewBackend(
     onWatchDoc: (path) => path == 'settings/features' ? Stream<AdminDoc?>.error(err) : null,
   );
   await tester.pumpWidget(adminTestApp(Scaffold(body: FeaturesScreen(repo: featuresRepo))));
   await tester.pumpAndSettle();
-  expect(find.text('[permission-denied] Insufficient permissions to read this data'), findsOneWidget);
+  expect(find.text('[permission-denied] Insufficient permissions for this action'), findsOneWidget);
 
   final advRepo = SilentOverviewBackend(
     onWatchDoc: (path) => path == 'settings/features' ? Stream<AdminDoc?>.error(err) : null,
@@ -223,7 +223,7 @@ Future<void> _testFormattedStreamErrors(WidgetTester tester) async {
     adminTestApp(Scaffold(body: AdvancedOwnerScreen(repo: advRepo, onSendTestError: () async => true))),
   );
   await tester.pumpAndSettle();
-  expect(find.text('[permission-denied] Insufficient permissions to read this data'), findsOneWidget);
+  expect(find.text('[permission-denied] Insufficient permissions for this action'), findsOneWidget);
 }
 
 Future<void> _testAssistantSwitchesErrorRetry(WidgetTester tester) async {

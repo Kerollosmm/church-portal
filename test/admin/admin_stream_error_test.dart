@@ -95,7 +95,7 @@ void main() {
 
       expect(find.byType(AdminStreamErrorView), findsOneWidget);
       expect(find.text('تعذّر تحميل البيانات'), findsOneWidget);
-      expect(find.text('[permission-denied] صلاحيات غير كافية لقراءة البيانات'), findsOneWidget);
+      expect(find.text('[permission-denied] صلاحيات غير كافية لتنفيذ هذه العملية'), findsOneWidget);
       expect(find.textContaining('PERMISSION_DENIED'), findsNothing);
 
       fail = false;
@@ -141,7 +141,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byType(AdminStreamErrorView), findsOneWidget);
-      expect(find.text('[permission-denied] صلاحيات غير كافية لقراءة البيانات'), findsOneWidget);
+      expect(find.text('[permission-denied] صلاحيات غير كافية لتنفيذ هذه العملية'), findsOneWidget);
 
       failPages = false;
       await tester.tap(find.byKey(const Key('adminStreamErrorRetry')));
@@ -167,7 +167,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byType(AdminStreamErrorView), findsOneWidget);
-      expect(find.text('[permission-denied] صلاحيات غير كافية لقراءة البيانات'), findsOneWidget);
+      expect(find.text('[permission-denied] صلاحيات غير كافية لتنفيذ هذه العملية'), findsOneWidget);
 
       fail = false;
       await tester.tap(find.byKey(const Key('adminStreamErrorRetry')));
@@ -214,7 +214,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byType(AdminStreamErrorView), findsOneWidget);
-      expect(find.text('[permission-denied] صلاحيات غير كافية لقراءة البيانات'), findsOneWidget);
+      expect(find.text('[permission-denied] صلاحيات غير كافية لتنفيذ هذه العملية'), findsOneWidget);
 
       failFeed = false;
       await tester.tap(find.byKey(const Key('adminStreamErrorRetry')));
@@ -260,7 +260,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byType(AdminStreamErrorView), findsOneWidget);
-      expect(find.text('[permission-denied] صلاحيات غير كافية لقراءة البيانات'), findsOneWidget);
+      expect(find.text('[permission-denied] صلاحيات غير كافية لتنفيذ هذه العملية'), findsOneWidget);
 
       fail = false;
       await tester.tap(find.byKey(const Key('adminStreamErrorRetry')));
@@ -287,7 +287,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byType(AdminStreamErrorView), findsOneWidget);
-      expect(find.text('[permission-denied] صلاحيات غير كافية لقراءة البيانات'), findsOneWidget);
+      expect(find.text('[permission-denied] صلاحيات غير كافية لتنفيذ هذه العملية'), findsOneWidget);
 
       failSeasons = false;
       failFeatures = true;
@@ -375,7 +375,7 @@ void main() {
 
       expect(find.byType(AdminStreamErrorView), findsOneWidget);
       expect(find.byKey(const ValueKey('push-master-switch')), findsNothing);
-      expect(find.text('[permission-denied] صلاحيات غير كافية لقراءة البيانات'), findsOneWidget);
+      expect(find.text('[permission-denied] صلاحيات غير كافية لتنفيذ هذه العملية'), findsOneWidget);
 
       // Features succeeds, notifications fails: still must not render or populate toggles.
       failFeatures = false;
