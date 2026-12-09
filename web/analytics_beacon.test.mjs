@@ -7,17 +7,20 @@ import vm from 'node:vm';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const INDEX_HTML_PATH = path.resolve(__dirname, 'index.html');
+const CF_ANALYTICS_JS_PATH = path.resolve(__dirname, 'cf_analytics.js');
+const BOOT_SPLASH_JS_PATH = path.resolve(__dirname, 'boot_splash.js');
 const TEST_TOKEN = '0123456789abcdef0123456789abcdef';
 
 function readIndexHtml() {
   return fs.readFileSync(INDEX_HTML_PATH, 'utf8');
 }
 
-function extractInlineScript(html, id) {
-  const escapedId = id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const match = html.match(new RegExp(`<script\\s+id="${escapedId}"[^>]*>([\\s\\S]*?)<\\/script>`));
-  assert.ok(match, `Missing <script id="${id}"> in web/index.html`);
-  return match[1];
+function readCfAnalyticsJs() {
+  return fs.readFileSync(CF_ANALYTICS_JS_PATH, 'utf8');
+}
+
+function readBootSplashJs() {
+  return fs.readFileSync(BOOT_SPLASH_JS_PATH, 'utf8');
 }
 
 function createFakeElement(tagName) {
@@ -47,6 +50,11 @@ function createDomSandbox({ hostname, pathname = '/', hash = '', readyState = 'c
       return el;
     },
   };
+  const tokenMeta = {
+    getAttribute(name) {
+      return name === 'content' ? token : null;
+    },
+  };
   const document = {
     readyState,
     cookie: '',
@@ -58,6 +66,10 @@ function createDomSandbox({ hostname, pathname = '/', hash = '', readyState = 'c
     },
     getElementById(id) {
       return appended.find((el) => el.id === id) ?? null;
+    },
+    querySelector(selector) {
+      if (selector === 'meta[name="cf-web-analytics-token"]') return tokenMeta;
+      return null;
     },
   };
   const window = {
@@ -72,8 +84,7 @@ function createDomSandbox({ hostname, pathname = '/', hash = '', readyState = 'c
     location: { hostname, pathname, hash },
     JSON,
   };
-  const rawScript = extractInlineScript(readIndexHtml(), 'cf-web-analytics');
-  const scriptSource = rawScript.split('__CF_WEB_ANALYTICS_TOKEN__').join(token);
+  const scriptSource = readCfAnalyticsJs();
   vm.runInNewContext(scriptSource, context);
 
   return {
@@ -86,9 +97,9 @@ function createDomSandbox({ hostname, pathname = '/', hash = '', readyState = 'c
 }
 
 function runSplashErrorListener(target) {
-  const html = readIndexHtml();
-  const match = html.match(/window\.addEventListener\(\s*'error'\s*,\s*(function\s*\([^)]*\)\s*\{[\s\S]*?\})\s*,\s*true\s*\);/);
-  assert.ok(match, 'Missing capture-phase script error listener in web/index.html');
+  const js = readBootSplashJs();
+  const match = js.match(/window\.addEventListener\(\s*'error'\s*,\s*(function\s*\([^)]*\)\s*\{[\s\S]*?\})\s*,\s*true\s*\);/);
+  assert.ok(match, 'Missing capture-phase script error listener in web/boot_splash.js');
   let failedCalls = 0;
   const context = {
     splashFailed() {
@@ -103,9 +114,12 @@ function runSplashErrorListener(target) {
 describe('web/index.html Cloudflare Web Analytics guard', () => {
   test('commits placeholder token without fake token and marks optional script error guard', () => {
     const html = readIndexHtml();
-    assert.ok(html.includes('id="cf-web-analytics"'));
-    assert.ok(html.includes('__CF_WEB_ANALYTICS_TOKEN__'));
-    assert.ok(html.includes('data-optional'));
+    const cfJs = readCfAnalyticsJs();
+    const splashJs = readBootSplashJs();
+    assert.ok(html.includes('<meta name="cf-web-analytics-token" content="__CF_WEB_ANALYTICS_TOKEN__">'));
+    assert.ok(html.includes('<script id="cf-web-analytics" src="cf_analytics.js" defer></script>'));
+    assert.ok(cfJs.includes('data-optional'));
+    assert.ok(splashJs.includes('data-optional'));
   });
 
   test('defers beacon until window load on production host and sets zero cookies', () => {

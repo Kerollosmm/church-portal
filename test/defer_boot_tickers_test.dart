@@ -84,9 +84,9 @@ void main() {
 
     test('maxWait is aligned with web/index.html splashDone timeout (<= 9 s) and whenIdle completes post-signal',
         () async {
-      final html = File('web/index.html').readAsStringSync();
-      final match = RegExp(r'setTimeout\(splashDone,\s*(\d+)\)').firstMatch(html);
-      expect(match, isNotNull, reason: 'web/index.html must define splashDone fallback timeout');
+      final splashJs = File('web/boot_splash.js').readAsStringSync();
+      final match = RegExp(r'setTimeout\(splashDone,\s*(\d+)\)').firstMatch(splashJs);
+      expect(match, isNotNull, reason: 'web/boot_splash.js must define splashDone fallback timeout');
       final splashTimeoutMs = int.parse(match!.group(1)!);
       expect(ContentReady.maxWait, const Duration(seconds: 9));
       expect(ContentReady.maxWait.inMilliseconds, lessThanOrEqualTo(splashTimeoutMs));

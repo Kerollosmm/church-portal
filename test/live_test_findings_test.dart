@@ -192,8 +192,8 @@ void main() {
 
   group('2 + 3. index.html boot script', () {
     final html = File('web/index.html').readAsStringSync();
-    final start = html.indexOf('<script id="boot-prefs">');
-    final script = html.substring(start + '<script id="boot-prefs">'.length, html.indexOf('</script>', start));
+    final start = html.indexOf('<script id="boot-prefs" src="boot_prefs.js"></script>');
+    final script = File('web/boot_prefs.js').readAsStringSync();
 
     test('runs after <title> and before Flutter boots', () {
       expect(start, greaterThan(html.indexOf('</title>')));

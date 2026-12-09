@@ -93,10 +93,13 @@ void main() {
 
   group('web/index.html first paint', () {
     final html = File('web/index.html').readAsStringSync();
+    final bootFontJs = File('web/boot_font.js').readAsStringSync();
+    final bootSplashJs = File('web/boot_splash.js').readAsStringSync();
 
     test('bundled fonts do not trigger duplicate preload or @font-face vs CanvasKit transfers', () {
+      expect(html, contains('<script src="boot_font.js"></script>'));
       for (final required in const ['assets/assets/fonts/Lalezar-Regular.ttf', "new FontFace('Lalezar'"]) {
-        expect(html, contains(required));
+        expect(bootFontJs, contains(required));
       }
       for (final forbidden in const ['@font-face', 'rel="preload" href="assets/assets/fonts/', 'IBMPlexSansArabic-Regular.ttf']) {
         expect(html, isNot(contains(forbidden)));
@@ -114,7 +117,8 @@ void main() {
       expect(html, contains('progress-track'));
       expect(html, contains('progress-bar'));
       expect(html, contains('class="sr-only"'));
-      expect(html, contains("s.classList.add('gone')"));
+      expect(html, contains('<script src="boot_splash.js"></script>'));
+      expect(bootSplashJs, contains("s.classList.add('gone')"));
       expect(html, contains('overflow-y: auto;'));
       expect(html, contains('background: #FBF3E4;'));
       // Only composited properties animate (Lighthouse "non-composited
@@ -133,11 +137,11 @@ void main() {
 
     test('the loading screen waits for the first real content, with a cap (ADR-038)', () {
       // Hidden by the app's "app-content-ready" event, not by the first frame alone.
-      expect(html, contains("window.addEventListener('app-content-ready', splashDone)"));
-      final contentReadyIdx = html.indexOf("window.addEventListener('app-content-ready'");
-      final contentReadySnippet = html.substring(contentReadyIdx, contentReadyIdx + 240);
+      expect(bootSplashJs, contains("window.addEventListener('app-content-ready', splashDone)"));
+      final contentReadyIdx = bootSplashJs.indexOf("window.addEventListener('app-content-ready'");
+      final contentReadySnippet = bootSplashJs.substring(contentReadyIdx, contentReadyIdx + 240);
       expect(contentReadySnippet, contains("performance.mark('app-content-ready')"));
-      final firstFrame = html.substring(html.indexOf("addEventListener('flutter-first-frame'"));
+      final firstFrame = bootSplashJs.substring(bootSplashJs.indexOf("addEventListener('flutter-first-frame'"));
       final handler = firstFrame.substring(0, firstFrame.indexOf('});'));
       expect(handler, contains('setTimeout(splashDone, 9000)'));
       expect(handler, contains('window.__appContentReady'));
@@ -146,21 +150,21 @@ void main() {
       // Painted above the Flutter view while it stays up.
       expect(RegExp(r'#splash \{[^}]*z-index: \d+').hasMatch(html), isTrue);
       // The 30 s failure path is still there.
-      expect(html, contains('setTimeout(splashFailed, 30000)'));
+      expect(bootSplashJs, contains('setTimeout(splashFailed, 30000)'));
     });
 
     test('the loading screen stops blocking taps once Flutter has painted its first frame', () {
       expect(RegExp(r'#splash\.gone, #splash\.passthrough \{ pointer-events: none; \}').hasMatch(html), isTrue);
-      final firstFrame = html.substring(html.indexOf("addEventListener('flutter-first-frame'"));
+      final firstFrame = bootSplashJs.substring(bootSplashJs.indexOf("addEventListener('flutter-first-frame'"));
       final handler = firstFrame.substring(0, firstFrame.indexOf('});'));
       expect(handler, contains("classList.add('passthrough')"));
     });
 
     test('Intl.v8BreakIterator is replaced by an Intl.Segmenter shim before Flutter loads', () {
-      final shim = html.indexOf("Object.defineProperty(Intl, 'v8BreakIterator'");
+      final shim = bootSplashJs.indexOf("Object.defineProperty(Intl, 'v8BreakIterator'");
       expect(shim, greaterThan(0));
-      expect(html, contains("new Intl.Segmenter(undefined, { granularity: 'grapheme' })"));
-      expect(shim, lessThan(html.indexOf('flutter_bootstrap.js')));
+      expect(bootSplashJs, contains("new Intl.Segmenter(undefined, { granularity: 'grapheme' })"));
+      expect(html.indexOf('boot_splash.js'), lessThan(html.indexOf('flutter_bootstrap.js')));
     });
 
     test('preconnections and pinned boot preloads exist without daily_verses.json or unused auth/app-check preloads', () {

@@ -4,7 +4,8 @@
   "description": "Firestore security-rules tests (run inside the Firestore emulator)",
   "type": "module",
   "scripts": {
-    "test": "firebase emulators:exec --only firestore --project demo-church-portal --config ../../firebase.json \"node --test $INIT_CWD/rules.test.mjs\""
+    "test": "firebase emulators:exec --only firestore --project demo-church-portal --config ../../firebase.json \"node --test $INIT_CWD/rules.test.mjs\"",
+    "test:hosting": "node run_hosting_test.mjs"
   },
   "devDependencies": {
     "@firebase/rules-unit-testing": "^5.0.0",
