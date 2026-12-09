@@ -185,13 +185,21 @@ Future<void> _testComposerSaveFailureScrubsTokensAndShowsBanner(WidgetTester tes
 }
 
 void _testScrubTextIsIdempotent() {
-  const raw = 'FCM failed token=secret_123 uid=u999 Bearer abc.def.ghi '
+  const raw = 'FCM failed token=secret_123 "token":"q_secret" token="qq_val" '
+      'uid=u999 Bearer abc.def.ghi mariam@abcdefghijklmnopqrstuvwxyzabcd.org '
       'dGhpcyBpcyBhIGZha2U:APA91bFakeSecretTokenValue1234567890';
   final once = scrubText(raw);
   final twice = scrubText(once);
   expect(twice, once);
   expect(once, contains('token=[token]'));
   expect(once, isNot(contains('token=[token]]')));
+  expect(once, isNot(contains('q_secret')));
+  expect(once, isNot(contains('qq_val')));
+  expect(once, isNot(contains('mariam@')));
+  expect(once, contains('[email]'));
+
+  final redacted = redact('echo: اجتماع للخدام لمناقشة طلب خاص', ['اجتماع', 'اجتماع للخدام لمناقشة طلب خاص']);
+  expect(redacted, 'echo: [redacted]');
 }
 
 void main() {

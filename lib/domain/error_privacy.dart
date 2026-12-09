@@ -29,7 +29,7 @@ final RegExp _urlWithQuery = RegExp(r'(https?://[^\s?#"]+)[?#][^\s"]*');
 final RegExp _bearerToken = RegExp(r'Bearer\s+[A-Za-z0-9\-._~+/]+=*', caseSensitive: false);
 final RegExp _fcmToken = RegExp(r'\b[A-Za-z0-9_-]{8,}:APA91b[A-Za-z0-9_-]+\b');
 final RegExp _labeledSecret = RegExp(
-  r'\b(token|fcm_token|registration_token|uid|secret|api_?key|authorization)\s*[:=]\s*(?!\[(?:token|redacted)\])[^\s,;\]\)}"]+',
+  r'(?:"|\b)(token|fcm_token|registration_token|uid|secret|api_?key|authorization)"?\s*[:=]\s*"?(?!\[(?:token|redacted)\])[^\s,;\]\)}"]+"?',
   caseSensitive: false,
 );
 final RegExp _opaqueToken = RegExp(r'\b(?:fcm_[A-Za-z0-9_-]{8,}|[A-Za-z0-9_-]{28,})\b');
@@ -41,22 +41,56 @@ final RegExp _opaqueToken = RegExp(r'\b(?:fcm_[A-Za-z0-9_-]{8,}|[A-Za-z0-9_-]{28
 String scrubText(String text) => text
     .replaceAllMapped(_urlWithUserinfo, (m) => m.group(1)!)
     .replaceAllMapped(_urlWithQuery, (m) => m.group(1)!)
+    .replaceAll(_email, '[email]')
     .replaceAll(_bearerToken, 'Bearer [token]')
     .replaceAll(_fcmToken, '[token]')
     .replaceAllMapped(_labeledSecret, (m) => '${m.group(1)}=[token]')
     .replaceAll(_opaqueToken, '[token]')
-    .replaceAll(_email, '[email]')
     .replaceAll(_longNumber, '[number]');
+
+List<(int, int)> _collectSecretSpans(String text, Iterable<String> secrets) {
+  final unique = secrets.map((s) => s.trim()).where((s) => s.length >= 3).toSet();
+  final spans = <(int, int)>[];
+  for (final s in unique) {
+    for (final m in RegExp.escape(s).allMatches(text)) {
+      spans.add((m.start, m.end));
+    }
+  }
+  spans.sort((a, b) => a.$1 != b.$1 ? a.$1.compareTo(b.$1) : b.$2.compareTo(a.$2));
+  return spans;
+}
+
+String _replaceMergedSpans(String text, List<(int, int)> spans) {
+  if (spans.isEmpty) return text;
+  final buf = StringBuffer();
+  var cursor = 0;
+  var curStart = spans.first.$1;
+  var curEnd = spans.first.$2;
+  for (final (start, end) in spans.skip(1)) {
+    if (start <= curEnd) {
+      curEnd = end > curEnd ? end : curEnd;
+      continue;
+    }
+    buf
+      ..write(text.substring(cursor, curStart))
+      ..write('[redacted]');
+    cursor = curEnd;
+    curStart = start;
+    curEnd = end;
+  }
+  buf
+    ..write(text.substring(cursor, curStart))
+    ..write('[redacted]')
+    ..write(text.substring(curEnd));
+  return buf.toString();
+}
 
 /// [text] with every occurrence of each non-trivial [secret] (a visitor's
 /// question, a contact message) replaced by `[redacted]`, then [scrubText].
+/// Matches all secret spans on the original [text] and merges overlaps.
 String redact(String text, Iterable<String> secrets) {
-  var out = text;
-  for (final s in secrets) {
-    final t = s.trim();
-    if (t.length >= 3) out = out.replaceAll(t, '[redacted]');
-  }
-  return scrubText(out);
+  final spans = _collectSecretSpans(text, secrets);
+  return scrubText(_replaceMergedSpans(text, spans));
 }
 
 const _expectedAssistantErrors = [
