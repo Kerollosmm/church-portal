@@ -481,18 +481,43 @@ async function resolveServerSystemInstruction(env, opts, nowMs) {
   }
 }
 
+function isPlainObject(value) {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
 function readBucket(stored) {
-  if (!stored) return { n: 0, d: {}, i: {}, m: {} };
+  const empty = { n: 0, d: {}, i: {}, m: {} };
+  if (!stored) return empty;
   try {
-    return Object.assign({ n: 0, d: {}, i: {}, m: {} }, JSON.parse(stored));
+    const parsed = JSON.parse(stored);
+    if (!isPlainObject(parsed)) return empty;
+    return {
+      n: typeof parsed.n === 'number' && Number.isFinite(parsed.n) ? parsed.n : 0,
+      d: isPlainObject(parsed.d) ? parsed.d : {},
+      i: isPlainObject(parsed.i) ? parsed.i : {},
+      m: isPlainObject(parsed.m) ? parsed.m : {},
+    };
   } catch (_) {
-    return { n: 0, d: {}, i: {}, m: {} };
+    return empty;
   }
+}
+
+function pruneMinuteMap(minuteMap, minute) {
+  const next = {};
+  for (const [key, entry] of Object.entries(minuteMap)) {
+    if (isPlainObject(entry) && entry.t === minute && typeof entry.n === 'number') {
+      next[key] = entry;
+    }
+  }
+  return next;
 }
 
 function quotaExceededError(bucket, uid, ipKey, minute) {
   const minuteBucket = bucket.m[ipKey];
-  const minuteCount = minuteBucket && minuteBucket.t === minute ? minuteBucket.n : 0;
+  const minuteCount =
+    isPlainObject(minuteBucket) && minuteBucket.t === minute && typeof minuteBucket.n === 'number'
+      ? minuteBucket.n
+      : 0;
   const checks = [
     [bucket.n >= ASSISTANT_LIMITS.globalPerDay, 'global_cap'],
     [(bucket.d[uid] || 0) >= ASSISTANT_LIMITS.devicePerDay, 'device_cap'],
@@ -510,11 +535,16 @@ async function consumeAssistantQuota(env, uid, ip, now) {
   const bucket = readBucket(await env.PUSH_KV.get(key));
   const cap = quotaExceededError(bucket, uid, ipKey, minute);
   if (cap) return json(429, { error: cap });
-  const prevMin = bucket.m[ipKey]?.t === minute ? bucket.m[ipKey].n : 0;
+  // KV remains eventually consistent under concurrent bursts (Durable Objects
+  // require Workers Paid). Pruning prior minutes bounds bucket.m to active IPs
+  // in the current minute (at most globalPerDay).
+  const nextMinuteMap = pruneMinuteMap(bucket.m, minute);
+  const prevMin = nextMinuteMap[ipKey]?.n || 0;
   bucket.n += 1;
   bucket.d[uid] = (bucket.d[uid] || 0) + 1;
   bucket.i[ipKey] = (bucket.i[ipKey] || 0) + 1;
-  bucket.m = { [ipKey]: { t: minute, n: prevMin + 1 } };
+  nextMinuteMap[ipKey] = { t: minute, n: prevMin + 1 };
+  bucket.m = nextMinuteMap;
   await env.PUSH_KV.put(key, JSON.stringify(bucket), { expirationTtl: 60 * 60 * 48 });
   return null;
 }

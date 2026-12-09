@@ -400,3 +400,78 @@ test('formatGroundingSummary formats church info and filters hidden, inactive, a
     ].join('\n'),
   );
 });
+
+test('enforces ipPerMinute per IP when two IPs alternate requests in the same minute', async () => {
+  _resetAssistantWorkerCachesForTesting();
+  const kp = await keyPairPromise;
+  const tokenA = await signFirebaseJwt(kp, { payload: { sub: 'uid-ip-a' } });
+  const tokenB = await signFirebaseJwt(kp, { payload: { sub: 'uid-ip-b' } });
+  const store = kv();
+  const env = { GEMINI_API_KEY: 'secret', PUSH_KV: store };
+  const now = new Date('2026-11-13T10:00:15Z');
+  const { fetchImpl, stats } = makeFetch(kp.jwks);
+
+  for (let i = 0; i < ASSISTANT_LIMITS.ipPerMinute + 5; i += 1) {
+    const resA = await call(env, okBody, { ip: '198.51.100.1', token: tokenA, now, fetchImpl });
+    const resB = await call(env, okBody, { ip: '198.51.100.2', token: tokenB, now, fetchImpl });
+    if (i < ASSISTANT_LIMITS.ipPerMinute) {
+      assert.equal(resA.status, 200, `IP A request ${i + 1} should succeed`);
+      assert.equal(resB.status, 200, `IP B request ${i + 1} should succeed`);
+    } else {
+      assert.equal(resA.status, 429, `IP A request ${i + 1} should be rate limited`);
+      assert.equal(JSON.parse(await resA.text()).error, 'ip_cap');
+      assert.equal(resB.status, 429, `IP B request ${i + 1} should be rate limited`);
+      assert.equal(JSON.parse(await resB.text()).error, 'ip_cap');
+    }
+  }
+
+  assert.equal(stats.geminiCalls, ASSISTANT_LIMITS.ipPerMinute * 2);
+});
+
+test('prunes per-minute entries from earlier minutes when the minute rolls over', async () => {
+  _resetAssistantWorkerCachesForTesting();
+  const kp = await keyPairPromise;
+  const tokenA = await signFirebaseJwt(kp, { payload: { sub: 'uid-rollover-a' } });
+  const tokenB = await signFirebaseJwt(kp, { payload: { sub: 'uid-rollover-b' } });
+  const tokenC = await signFirebaseJwt(kp, { payload: { sub: 'uid-rollover-c' } });
+  const store = kv();
+  const env = { GEMINI_API_KEY: 'secret', PUSH_KV: store };
+  const { fetchImpl } = makeFetch(kp.jwks);
+
+  const minuteOne = new Date('2026-11-13T10:00:15Z');
+  const minuteTwo = new Date('2026-11-13T10:01:15Z');
+  const key = `asst:${cairoDayKey(minuteOne)}`;
+
+  assert.equal((await call(env, okBody, { ip: '198.51.100.1', token: tokenA, now: minuteOne, fetchImpl })).status, 200);
+  assert.equal((await call(env, okBody, { ip: '198.51.100.2', token: tokenB, now: minuteOne, fetchImpl })).status, 200);
+
+  const beforeRollover = JSON.parse(await store.get(key));
+  assert.equal(Object.keys(beforeRollover.m).length, 2);
+
+  assert.equal((await call(env, okBody, { ip: '198.51.100.3', token: tokenC, now: minuteTwo, fetchImpl })).status, 200);
+
+  const afterRollover = JSON.parse(await store.get(key));
+  const entries = Object.values(afterRollover.m);
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0].t, Math.floor(minuteTwo.getTime() / 60000));
+  assert.equal(entries[0].n, 1);
+});
+
+test('recovers safely when stored bucket.m is null or non-object', async () => {
+  _resetAssistantWorkerCachesForTesting();
+  const kp = await keyPairPromise;
+  const token = await signFirebaseJwt(kp);
+  const now = new Date('2026-11-13T10:00:15Z');
+  const key = `asst:${cairoDayKey(now)}`;
+  const { fetchImpl } = makeFetch(kp.jwks);
+
+  for (const malformedM of [null, [], 'invalid', 42]) {
+    const store = kv();
+    await store.put(key, JSON.stringify({ n: 2, d: {}, i: {}, m: malformedM }));
+    const res = await call({ GEMINI_API_KEY: 'secret', PUSH_KV: store }, okBody, { token, now, fetchImpl });
+    assert.equal(res.status, 200);
+    const saved = JSON.parse(await store.get(key));
+    assert.equal(saved.n, 3);
+    assert.equal(Object.keys(saved.m).length, 1);
+  }
+});

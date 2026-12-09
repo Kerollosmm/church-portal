@@ -30,12 +30,19 @@ jobs:
         env:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
           SENTRY_CRONS_URL: ${{ secrets.SENTRY_CRONS_URL }}
+          IN_DRY_RUN: ${{ inputs.dry_run }}
+          IN_TOPIC_OVERRIDE: ${{ inputs.topic_override }}
         run: |
+          # Inputs are passed via env and quoted (no shell interpolation of user input).
           ARGS=(--manual)
-          if [ "${{ inputs.dry_run }}" = "true" ]; then
+          if [ "$IN_DRY_RUN" = "true" ]; then
             ARGS+=(--dry-run)
           fi
-          if [ -n "${{ inputs.topic_override }}" ]; then
-            ARGS+=(--topic-override "${{ inputs.topic_override }}")
+          if [ -n "$IN_TOPIC_OVERRIDE" ]; then
+            if ! (LC_ALL=C; [[ "$IN_TOPIC_OVERRIDE" =~ ^test_[a-z0-9_]{3,20}$ ]]); then
+              echo "::error::Invalid topic_override: must match ^test_[a-z0-9_]{3,20}$" >&2
+              exit 1
+            fi
+            ARGS+=(--topic-override "$IN_TOPIC_OVERRIDE")
           fi
           node tool/push_sender.js "${ARGS[@]}"
