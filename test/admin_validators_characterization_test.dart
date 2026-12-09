@@ -491,6 +491,12 @@ void _registerEditorAndNotifyTests() {
     expect((validateNotifyTemplate('announcements', '   '), validateNotifyTemplate('announcements', 'a' * 301), validateNotifyTemplate('announcements', '{verse}')),
         (null, 'err_max_length', 'err_unknown_placeholder'));
     expect((validNotificationLink('/'), validNotificationLink('/a b'), isValidPushEventKey('lit-morning-1')), (true, false, true));
+    expect(validNotificationLink('/mass-schedule'), isTrue);
+    expect(validNotificationLink('/church-education/id?ref=1&q=%20#hash'), isTrue);
+    expect(validNotificationLink('//example.org'), isFalse);
+    expect(validNotificationLink(r'/\example.org/canary'), isFalse);
+    expect(validNotificationLink(r'/foo\bar'), isFalse);
+    expect(validNotificationLink('/foo\x00bar'), isFalse);
     expect((isValidHm('23:59'), isValidHm('24:00'), isValidVapidKey('A' * 80), isValidVapidKey('A' * 79)), (true, false, true, false));
   });
 

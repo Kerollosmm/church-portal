@@ -2,7 +2,7 @@
 import '../../../domain/push.dart';
 
 final _notifyIdRe = RegExp(r'^[a-z0-9_-]{1,24}$');
-final _notifyLinkRe = RegExp(r'^/[^\s\u001f]{1,200}$');
+final _notifyLinkRe = RegExp(r'^/[^/\\\s\x00-\x1f\x7f][^\\\s\x00-\x1f\x7f]{0,199}$');
 final _pushEventKeyRe = RegExp(r'^(lit|meeting|day|season)-[a-z0-9-]{1,40}$');
 final _hmRe = RegExp(r'^([01]\d|2[0-3]):[0-5]\d$');
 final _vapidKeyRe = RegExp(r'^[A-Za-z0-9_-]{80,100}$');

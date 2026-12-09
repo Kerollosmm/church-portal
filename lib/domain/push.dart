@@ -589,17 +589,22 @@ enum PushPermissionState {
   denied,
 }
 
+final _unsafeNotificationLinkRe = RegExp(r'[\x00-\x1f\x7f\s\\]');
+
 /// Sanitizes deep links received from notifications.
 ///
 /// Allows relative in-app paths starting with `/`.
 /// Defends against open redirects, external protocols (`javascript:`, `https:`),
-/// scheme-relative `//` URLs, or malformed strings by returning `/`.
+/// scheme-relative `//` URLs, backslashes (`\`), control characters, whitespace,
+/// or malformed strings by returning `/`.
 String safeNotificationLink(String? raw) {
   if (raw == null || raw.trim().isEmpty) return '/';
   final trimmed = raw.trim();
 
-  // Reject scheme-relative or protocol URIs
-  if (trimmed.startsWith('//') || trimmed.contains(RegExp(r'^[a-zA-Z][a-zA-Z0-9+.-]*:'))) {
+  // Reject scheme-relative, protocol URIs, backslashes, whitespace, or control chars
+  if (trimmed.startsWith('//') ||
+      _unsafeNotificationLinkRe.hasMatch(trimmed) ||
+      trimmed.contains(RegExp(r'^[a-zA-Z][a-zA-Z0-9+.-]*:'))) {
     return '/';
   }
 

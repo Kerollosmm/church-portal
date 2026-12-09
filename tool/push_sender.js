@@ -57,6 +57,26 @@ export async function sentryCheckIn(cronsUrl, status, fetchImpl = fetch) {
 }
 
 /**
+ * Sanitizes a notification link to a strictly same-origin relative path.
+ * Falls back to '/' for non-relative paths, leading '//', backslashes,
+ * control/whitespace/HTML-quote characters, or cross-origin URL resolution.
+ */
+export function sanitizeNotificationLink(raw) {
+  if (!raw || typeof raw !== 'string') return '/';
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith('/') || trimmed.startsWith('//') || trimmed.includes('\\')) return '/';
+  if (/[\x00-\x1f\x7f<>"'\s]/.test(trimmed)) return '/';
+  try {
+    if (new URL(trimmed, 'https://example.invalid').origin !== 'https://example.invalid') {
+      return '/';
+    }
+  } catch {
+    return '/';
+  }
+  return trimmed;
+}
+
+/**
  * Parses a ScheduledNotification string row (9 \u001f-separated fields).
  */
 export function parseScheduleRow(raw) {
@@ -77,7 +97,7 @@ export function parseScheduleRow(raw) {
     titleEn: titleEn.trim(),
     bodyAr: bodyAr.trim(),
     bodyEn: bodyEn.trim(),
-    link: link.trim(),
+    link: sanitizeNotificationLink(link),
     eventKey: eventKey.trim(),
   };
 }
@@ -89,7 +109,7 @@ function _buildFcmData(data, ttlSeconds) {
     lang: data.lang || 'ar',
     title: data.title,
     body: data.body,
-    link: data.link,
+    link: sanitizeNotificationLink(data.link),
     eventKey: data.eventKey || '',
     sentAt: data.sentAt,
     ttl: `${ttlSeconds}s`,
