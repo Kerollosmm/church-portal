@@ -88,23 +88,30 @@ Future<BuildContext> _pumpLocaleContext(WidgetTester tester, Locale locale) asyn
 }
 
 Future<void> _testAdminStringsSlots(WidgetTester tester) async {
+  const expectedAr = <String, String>{
+    'nm_titleEnLabel': 'العنوان (إنجليزي)',
+    'nm_bodyEnLabel': 'نص الإشعار (إنجليزي)',
+    'nm_tplTitleEn': 'العنوان (إنجليزي)',
+    'nm_tplBodyEn': 'النص (إنجليزي)',
+    'msgLangAr': 'العربية',
+    'msgLangEn': 'الإنجليزية',
+    'adminAccountId': 'معرّف الحساب',
+  };
+  const expectedEn = <String, String>{
+    'nm_titleEnLabel': 'Title (English)',
+    'nm_bodyEnLabel': 'Message (English)',
+    'nm_tplTitleEn': 'Title (English)',
+    'nm_tplBodyEn': 'Text (English)',
+    'msgLangAr': 'Arabic',
+    'msgLangEn': 'English',
+    'adminAccountId': 'Account ID',
+  };
+
   final arCtx = await _pumpLocaleContext(tester, const Locale('ar'));
-  expect(arCtx.tr('nm_titleEnLabel'), 'العنوان (إنجليزي)');
-  expect(arCtx.tr('nm_bodyEnLabel'), 'نص الإشعار (إنجليزي)');
-  expect(arCtx.tr('nm_tplTitleEn'), 'العنوان (إنجليزي)');
-  expect(arCtx.tr('nm_tplBodyEn'), 'النص (إنجليزي)');
-  expect(arCtx.tr('msgLangAr'), 'العربية');
-  expect(arCtx.tr('msgLangEn'), 'الإنجليزية');
-  expect(arCtx.tr('adminAccountId'), 'معرّف الحساب');
+  expect({for (final k in expectedAr.keys) k: arCtx.tr(k)}, expectedAr);
 
   final enCtx = await _pumpLocaleContext(tester, const Locale('en'));
-  expect(enCtx.tr('nm_titleEnLabel'), 'Title (English)');
-  expect(enCtx.tr('nm_bodyEnLabel'), 'Message (English)');
-  expect(enCtx.tr('nm_tplTitleEn'), 'Title (English)');
-  expect(enCtx.tr('nm_tplBodyEn'), 'Text (English)');
-  expect(enCtx.tr('msgLangAr'), 'Arabic');
-  expect(enCtx.tr('msgLangEn'), 'English');
-  expect(enCtx.tr('adminAccountId'), 'Account ID');
+  expect({for (final k in expectedEn.keys) k: enCtx.tr(k)}, expectedEn);
 }
 
 Future<TestAdminBackend> _pumpNotificationEditor(
@@ -162,10 +169,15 @@ Future<void> _testNotificationsHidesEnglishAndPreservesOnSave(WidgetTester teste
   // Arabic template inputs visible; English template inputs hidden.
   expect(find.widgetWithText(TextField, 'العنوان (عربي)'), findsOneWidget);
   expect(find.widgetWithText(TextField, 'النص (عربي)'), findsOneWidget);
-  expect(find.widgetWithText(TextField, 'العنوان (إنجليزي)'), findsNothing);
-  expect(find.widgetWithText(TextField, 'النص (إنجليزي)'), findsNothing);
-  expect(find.text('Title (English)'), findsNothing);
-  expect(find.text('Text (English)'), findsNothing);
+  expect(
+    [
+      find.widgetWithText(TextField, 'العنوان (إنجليزي)'),
+      find.widgetWithText(TextField, 'النص (إنجليزي)'),
+      find.text('Title (English)'),
+      find.text('Text (English)'),
+    ].map((f) => f.evaluate().length),
+    everyElement(0),
+  );
 
   // Edit Arabic title and save -> stored English title/body remain intact.
   await tester.enterText(find.widgetWithText(TextField, 'العنوان (عربي)'), 'آية اليوم الجديدة');
@@ -177,9 +189,10 @@ Future<void> _testNotificationsHidesEnglishAndPreservesOnSave(WidgetTester teste
   final savedRows = (savedFeatures['notifyTypes'] as List).cast<String>();
   final verseRow = savedRows.firstWhere((r) => r.startsWith('verse_daily\u001f'));
   final parts = verseRow.split('\u001f');
-  expect(parts[3], 'آية اليوم الجديدة');
-  expect(parts[4], 'Custom English Verse Title');
-  expect(parts[6], 'Custom EN body {verse}');
+  expect(
+    [parts[3], parts[4], parts[6]],
+    ['آية اليوم الجديدة', 'Custom English Verse Title', 'Custom EN body {verse}'],
+  );
 }
 
 Future<void> _testNotificationsRevealsEnglishOnPlaceholderError(WidgetTester tester) async {
@@ -222,9 +235,14 @@ Future<void> _testContactCategoriesHidesEnglishAndPreservesOnSave(WidgetTester t
   await tester.pumpAndSettle();
 
   expect(find.byKey(const ValueKey('catLabelAr-c1-1')), findsOneWidget);
-  expect(find.byKey(const ValueKey('catLabelEn-c1-1')), findsNothing);
   expect(find.byKey(const ValueKey('subAr-c1-s1-1')), findsOneWidget);
-  expect(find.byKey(const ValueKey('subEn-c1-s1-1')), findsNothing);
+  expect(
+    [
+      find.byKey(const ValueKey('catLabelEn-c1-1')),
+      find.byKey(const ValueKey('subEn-c1-s1-1')),
+    ].map((f) => f.evaluate().length),
+    everyElement(0),
+  );
 
   // Update Arabic category and subtype labels, then save.
   await tester.enterText(find.byKey(const ValueKey('catLabelAr-c1-1')), 'حجز قاعة ومناسبة');
@@ -234,11 +252,12 @@ Future<void> _testContactCategoriesHidesEnglishAndPreservesOnSave(WidgetTester t
   await tester.tap(find.text('حفظ'));
   await tester.pumpAndSettle();
 
-  final saved = ContactSettings.fromMap(repo.docs['settings/contact']);
-  expect(saved.categories.single.labelAr, 'حجز قاعة ومناسبة');
-  expect(saved.categories.single.labelEn, 'Event Booking');
-  expect(saved.categories.single.subtypes.single.labelAr, 'حفل خطوبة');
-  expect(saved.categories.single.subtypes.single.labelEn, 'Engagement');
+  final cat = ContactSettings.fromMap(repo.docs['settings/contact']).categories.single;
+  final sub = cat.subtypes.single;
+  expect(
+    [cat.labelAr, cat.labelEn, sub.labelAr, sub.labelEn],
+    ['حجز قاعة ومناسبة', 'Event Booking', 'حفل خطوبة', 'Engagement'],
+  );
 }
 
 TestAdminBackend _seasonPresetRepo() {
@@ -375,9 +394,14 @@ Future<void> _verifyMessagesViewport(
   final isAr = locale.languageCode == 'ar';
   expect(find.text(formatDateTime(created, arabic: isAr)), findsOneWidget);
   expect(find.text('📅 ${formatLooseDate('2026-06-18', arabic: isAr)}'), findsOneWidget);
-  expect(find.text(isAr ? 'العربية' : 'Arabic'), findsOneWidget);
-  expect(find.text('(ar)'), findsNothing);
-  expect(find.text('📅 2026-06-18'), findsNothing);
+  expect(
+    [
+      find.text(isAr ? 'العربية' : 'Arabic').evaluate().length,
+      find.text('(ar)').evaluate().length,
+      find.text('📅 2026-06-18').evaluate().length,
+    ],
+    [1, 0, 0],
+  );
 }
 
 Future<void> _testMessagesScreenLocalized(WidgetTester tester) async {
