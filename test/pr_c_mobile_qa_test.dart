@@ -188,6 +188,18 @@ void main() {
       const arLinked = 'تواصل عبر [صفحة تواصل معنا](/contact) الساعة 08:00 AM.';
       expect(formatAssistantReply(arLinked, arabic: true), 'تواصل عبر [صفحة تواصل معنا](/contact) الساعة 08:00 ص.');
 
+      const contactAsLabel = 'See [/contact](/contact)';
+      expect(formatAssistantReply(contactAsLabel, arabic: false), contactAsLabel);
+      expect(formatAssistantReply(contactAsLabel, arabic: true), contactAsLabel);
+
+      const urlWithPm = '[الموعد 7 PM](https://example.org/events/7PM)';
+      expect(formatAssistantReply(urlWithPm, arabic: true), '[الموعد 7 م](https://example.org/events/7PM)');
+
+      const mixedStart = '7 PM موعد الاجتماع، للمزيد /contact';
+      expect(arabicScriptRe.hasMatch(mixedStart), isTrue);
+      expect(formatAssistantReply(mixedStart, arabic: arabicScriptRe.hasMatch(mixedStart)),
+          '7 م موعد الاجتماع، للمزيد [صفحة تواصل معنا](/contact)');
+
       const en = 'Liturgy is at 06:30 AM. See /contact.';
       expect(formatAssistantReply(en, arabic: false), 'Liturgy is at 06:30 AM. See [Contact page](/contact).');
     });

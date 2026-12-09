@@ -18,7 +18,7 @@ import '../../domain/error_privacy.dart';
 import '../../domain/features.dart';
 import '../../domain/models.dart' show Season;
 import '../../domain/schedule.dart' show isSeasonActiveAt;
-import '../../domain/simple_markdown.dart' show formatAssistantReply, startsRtl;
+import '../../domain/simple_markdown.dart' show arabicScriptRe, formatAssistantReply;
 import '../../domain/time_format.dart';
 import '../../domain/today.dart' show SynaxariumData;
 import '../../state/providers.dart';
@@ -525,7 +525,8 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   SafeMarkdown(
-                      formatAssistantReply(m.text, arabic: startsRtl(m.text) || (context.isAr && m.error)),
+                      formatAssistantReply(
+                          m.text, arabic: arabicScriptRe.hasMatch(m.text) || (context.isAr && m.error)),
                       style: TextStyle(color: m.error ? context.pal.ink : context.pal.ink, height: 1.6)),
                   if (m.retryQuestion != null) ...[
                     const SizedBox(height: 6),
