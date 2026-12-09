@@ -10,9 +10,11 @@ import '../../data/admin_repository.dart';
 import '../../data/error_reporting.dart';
 import '../../data/image_processing.dart';
 import '../../data/media_repository.dart';
+import '../../domain/admin_whatsapp.dart';
 import '../../domain/cairo_time.dart';
 import '../../domain/custom_content.dart'
     show BlockTypes, CustomPage, ListStyles, PageBlock, PagePlacements, listBlockMaxItems;
+import '../../domain/features.dart' show FeatureSettings;
 import '../../domain/item_detail.dart' show facilityHasDetailContent;
 import '../../domain/media.dart';
 import '../../domain/models.dart';
@@ -27,6 +29,7 @@ import 'admin_strings.dart';
 import 'admin_validators.dart';
 import 'block_editors.dart';
 import 'confirm_named.dart';
+import 'freshness_stamp.dart';
 import 'media_picker_dialog.dart';
 import 'page_preview.dart';
 import 'save_diff.dart';
@@ -156,6 +159,9 @@ class DocEditor extends StatefulWidget {
   /// revisions are hidden from non-owner editors).
   final bool isOwner;
 
+  /// Feature toggles used to gate WhatsApp share links.
+  final FeatureSettings features;
+
   const DocEditor({
     super.key,
     required this.title,
@@ -188,6 +194,7 @@ class DocEditor extends StatefulWidget {
     this.revisionPath,
     this.docExists = true,
     this.isOwner = true,
+    this.features = const FeatureSettings(),
   });
 
   @override
@@ -3521,6 +3528,31 @@ class DocEditorState extends State<DocEditor> {
 
   bool get _canPreviewPage => widget.def?.name == 'pages' && widget.popOnSave;
 
+  bool get _canCopyWhatsApp {
+    final def = widget.def;
+    if (def == null) return false;
+    return adminSectionShareUrl(
+          widget.features,
+          AdminShareItem(collection: def.name, docId: widget.docId, data: collect()),
+        ) !=
+        null;
+  }
+
+  void _copyWhatsApp() {
+    final def = widget.def;
+    if (def == null) return;
+    final text = formatAdminWhatsAppMessage(
+      AdminShareItem(
+        collection: def.name,
+        docId: widget.docId,
+        data: collect(),
+        arabic: context.isAr,
+      ),
+      features: widget.features,
+    );
+    copyAdminWhatsApp(context, text: text);
+  }
+
   void _openPagePreview() {
     final collected = collect();
     final page = CustomPage.fromMap(widget.docId ?? 'preview', collected);
@@ -3672,13 +3704,28 @@ class DocEditorState extends State<DocEditor> {
                           _seasonOverlapWarningBanner(context, overlapping),
                       ],
                       const SizedBox(height: 8),
-                      if (_canRevert || _canPreviewPage)
+                      if (_persisted && widget.def != null)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 8),
+                          child: AdminFreshnessStamp(
+                            key: const ValueKey('editor-freshness-stamp'),
+                            updatedAt: _loadedUpdatedAt,
+                            updatedBy: _shown?.updatedBy ?? '',
+                            fontSize: 12,
+                          ),
+                        ),
+                      if (_canRevert || _canPreviewPage || _canCopyWhatsApp)
                         Wrap(
                           spacing: 12,
                           runSpacing: 8,
                           alignment: WrapAlignment.end,
                           crossAxisAlignment: WrapCrossAlignment.center,
                           children: [
+                            if (_canCopyWhatsApp)
+                              CopyWhatsAppButton(
+                                key: const Key('editor-copy-whatsapp'),
+                                onPressed: _copyWhatsApp,
+                              ),
                             if (_canRevert)
                               OutlinedButton.icon(
                                 key: const Key('editor-revert-last-save'),

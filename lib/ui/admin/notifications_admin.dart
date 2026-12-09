@@ -12,6 +12,7 @@ import '../../core/push_env.dart';
 import '../../core/theme.dart';
 import '../../data/admin_repository.dart';
 import '../../data/error_reporting.dart';
+import '../../domain/admin_whatsapp.dart';
 import '../../domain/cairo_time.dart';
 import '../../domain/custom_content.dart' show builtInLinkTargets, customPagePath, categoryPath, isValidSlug;
 import '../../domain/error_privacy.dart' show redact, scrubText;
@@ -25,6 +26,7 @@ import '../../domain/today.dart';
 import 'admin_strings.dart';
 import 'admin_validators.dart';
 import 'confirm_named.dart';
+import 'freshness_stamp.dart';
 import 'screen_header.dart';
 import 'state_switch.dart';
 import 'unsaved_bar.dart';
@@ -1410,6 +1412,17 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
         Align(
           alignment: AlignmentDirectional.centerEnd,
           child: Wrap(spacing: 4, children: [
+            CopyWhatsAppButton(
+              key: ValueKey('copy-wa-${row.id}'),
+              onPressed: () {
+                final text = formatScheduledPushWhatsAppMessage(
+                  row,
+                  features: FeatureSettings.fromMap(_featuresData),
+                  arabic: context.isAr,
+                );
+                copyAdminWhatsApp(context, text: text);
+              },
+            ),
             if (canEdit)
               TextButton.icon(
                 key: ValueKey('edit-${row.id}'),

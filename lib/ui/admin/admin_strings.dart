@@ -994,6 +994,14 @@ const Map<String, List<String>> adminStrings = {
     'صفحة التفاصيل مخفية عن الزوار حتى يتم إضافة وصف أو مواعيد أو تليفون أو تفاصيل.',
     'The detail page is hidden from visitors until description, hours, phone, or details are added.',
   ],
+  // PR D: WhatsApp copy (?src=wa) & 30-day stale stamp
+  'copyWhatsApp': ['نسخ كرسالة واتساب', 'Copy as WhatsApp message'],
+  'copiedWhatsApp': ['تم نسخ رسالة الواتساب', 'WhatsApp message copied'],
+  'copyWhatsAppFailed': ['تعذر النسخ التلقائي — انسخ النص يدوياً', 'Could not copy automatically — copy manually'],
+  'undatedStamp': ['غير مؤرخ', 'Undated'],
+  'staleStamp': ['منذ أكثر من ٣٠ يوماً — راجعه', 'Over 30 days old — review'],
+  'sectionLastUpdated': ['آخر تحديث للقسم: {t}', 'Section last updated: {t}'],
+  'sectionUndated': ['آخر تحديث للقسم: غير مؤرخ', 'Section last updated: Undated'],
 };
 
 

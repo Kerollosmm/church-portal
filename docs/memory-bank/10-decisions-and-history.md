@@ -2868,6 +2868,15 @@ supersede them.
   4. **Cover loading placeholder (`lib/ui/widgets/styled_image.dart`):** Added `Key('coverLoadingPlaceholder')` (`surfaceAlt` + subtle `Icons.image_outlined`) to `FittedCover`'s foreground `MediaImageView`, preserving ADR-017 optional image parity (`CardCover` still returns `SizedBox.shrink()` when `image == null`).
 - **Consequences:** All 7 tests in `test/pr_c_mobile_qa_test.dart` (covering map scroll/TapRegion, cold `/about/priests/<id>` back navigation, `/readings/2026-02-29`, `formatAssistantReply`, and `FittedCover`/`MilestoneCard` parity) pass alongside the full suite.
 
+## ADR-134 — Admin WhatsApp Copy (`?src=wa`) & 30-Day Stale Stamp (`feat/admin-whatsapp-copy-and-stale-stamp`)
+
+- **Context (Phase 9 `PR D`):** Volunteer servants needed a one-tap way to share announcements, scheduled pushes, and schedule items in parish WhatsApp groups carrying `?src=wa` for Cloudflare Web Analytics attribution, plus visibility into when each item or section was last updated without modifying `firestore.rules` (preserving the 1,000-expression rules budget).
+- **Decision:**
+  1. **Pure-Dart WhatsApp formatter & `?src=wa` attribution (`lib/domain/admin_whatsapp.dart`):** Added `appendWhatsAppAttribution`, `adminSectionShareUrl`, `formatAdminWhatsAppMessage`, and `formatScheduledPushWhatsAppMessage` using `kCanonicalOrigin` (`lib/domain/share.dart` stays untracked for public user shares). All generated links preserve existing query parameters/fragments, append `src=wa`, and respect `FeatureSettings.routeEnabled` / `Sections` toggles (returning `null` / omitting links when a section is disabled). Wired into `CollectionListScreen`, `DocEditor`, and `NotificationsAdminSection` via `CopyWhatsAppButton` and `copyAdminWhatsApp` (`lib/ui/admin/freshness_stamp.dart`).
+  2. **Pure-Dart freshness classification & 30-day stale nudge (`lib/domain/admin_freshness.dart`):** Added `adminAgeDays`, `adminFreshnessOf`, and `sectionFreshnessOf` using `CairoTime` calendar days against existing `updatedAt`/`updatedBy` metadata written by `AdminRepository._stamp` (zero `firestore.rules` changes). Legacy/seeded documents with `updatedAt == null` classify as `AdminFreshness.undated` («غير مؤرخ» / "Undated") and never trigger a stale warning; items/sections `> 30` Cairo calendar days old display the «منذ أكثر من ٣٠ يوماً — راجعه» / "Over 30 days old — review" badge via `AdminFreshnessStamp` in `CollectionListScreen`, `DocEditor`, and `ChurchInfoScreen`.
+- **Consequences:** Servants can copy ready-to-paste WhatsApp messages with `?src=wa` attribution, stale sections/items stand out without false alarms on undated seed docs, `firestore.rules` is untouched, and `test/domain/admin_whatsapp_freshness_test.dart` + `test/admin/admin_whatsapp_freshness_widget_test.dart` cover all cases.
+
+
 
 
 
