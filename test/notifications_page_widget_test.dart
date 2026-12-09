@@ -1944,7 +1944,11 @@ void main() {
     web_push.WebPushRepository.debugBatchWriter = (qid, queueData, rateData, {bool isSetCount1 = false}) async {
       writes.add(Map<String, dynamic>.from(queueData));
     };
-    addTearDown(() => web_push.WebPushRepository.debugBatchWriter = null);
+    web_push.WebPushRepository.debugIsSignedInAdmin = () async => true;
+    addTearDown(() {
+      web_push.WebPushRepository.debugBatchWriter = null;
+      web_push.WebPushRepository.debugIsSignedInAdmin = null;
+    });
 
     final pushEnv = FakeTestPushEnv(
       permission: 'granted',
@@ -1977,6 +1981,50 @@ void main() {
 
     expect(pushEnv.storage[testPushTopicStorageKey], '');
     expect(writes.last['want'], isEmpty);
+  });
+
+  testWidgets('non-admin on web cannot open test-topic dialog, clears stale topic, and omits it from want',
+      (tester) async {
+    final writes = <Map<String, dynamic>>[];
+    web_push.WebPushRepository.debugBatchWriter = (qid, queueData, rateData, {bool isSetCount1 = false}) async {
+      writes.add(Map<String, dynamic>.from(queueData));
+    };
+    web_push.WebPushRepository.debugIsSignedInAdmin = () async => false;
+    addTearDown(() {
+      web_push.WebPushRepository.debugBatchWriter = null;
+      web_push.WebPushRepository.debugIsSignedInAdmin = null;
+    });
+
+    final pushEnv = FakeTestPushEnv(
+      permission: 'granted',
+      storage: {
+        testPushTopicStorageKey: 'test_kerollos1',
+      },
+    );
+    final installEnv = FakeTestInstallEnv();
+
+    await tester.pumpWidget(buildTestable(
+      child: const NotificationsPage(isWeb: true),
+      pushSettings: const PushSettings(
+        enabled: true,
+        offered: [NotifyType.announcements],
+        vapidKey: 'test_vapid_key_01234567890123456789012345678901234567890123456789012345678901234567890123456789',
+      ),
+      pushEnv: pushEnv,
+      installEnv: installEnv,
+    ));
+    await tester.pumpAndSettle();
+
+    // Toggling announcements omits stored test_kerollos1 from want for non-admins
+    await tester.tap(find.text('تنويهات وأخبار'));
+    await tester.pumpAndSettle();
+    expect(writes.last['want'], ['web_announcements_ar']);
+
+    // Long-pressing does not open the test-topic dialog and clears the stale stored test topic
+    await tester.longPress(find.byKey(const ValueKey('notifications-test-topic-enroll')));
+    await tester.pumpAndSettle();
+    expect(find.text('موضوع تجربة الإشعارات'), findsNothing);
+    expect(pushEnv.storage[testPushTopicStorageKey], '');
   });
 }
 

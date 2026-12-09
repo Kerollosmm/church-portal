@@ -4053,14 +4053,14 @@ describe('ADR-060: Web push rules (push_queue, meta/push_rate, meta/push_topics,
       assert.equal(snap.data().day, today);
     });
 
-    // Missing push_rate_tokens in batch is denied
+    // Phase 1 rollout: legacy/cached clients without push_rate_tokens in batch are still allowed
     await resetRate();
     const { batch: bNoTokenRate } = pushBatch(pub, {
       skipTokenRate: true,
     });
-    await assertFails(bNoTokenRate.commit());
+    await assertSucceeds(bNoTokenRate.commit());
 
-    // Mismatched push_rate_tokens doc ID is denied
+    // Mismatched push_rate_tokens doc ID is denied even in Phase 1
     await resetRate();
     const { batch: bWrongTokenRate } = pushBatch(pub, {
       queueData: {

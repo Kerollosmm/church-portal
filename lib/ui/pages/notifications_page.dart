@@ -73,6 +73,10 @@ const Map<String, List<String>> notificationsPageStrings = {
   'notificationsTestButton': ['جرّب إشعارًا', 'Test notification'],
   'notificationsTestSent': ['تم إرسال إشعار تجريبي للمتصفح', 'Test notification sent to browser'],
   'notificationsTestSentApp': ['تم إرسال إشعار تجريبي على هذا الجهاز', 'Test notification sent to this device'],
+  'notificationsTestTopicAdminOnly': [
+    'موضوع التجربة متاح للمشرفين المسجّلين فقط',
+    'Test topics require an active admin sign-in',
+  ],
   'notificationsTestTopicCancel': ['إلغاء', 'Cancel'],
   'notificationsTestTopicFailed': ['تعذّر تحديث الاشتراك في موضوع التجربة', 'Could not update test topic subscription'],
   'notificationsTestTopicHint': [
@@ -377,7 +381,7 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
       }
 
       final rawTestTopic = pushEnv.readStorage(testPushTopicStorageKey)?.trim() ?? '';
-      final hasValidTestTopic = isValidTestPushTopic(rawTestTopic);
+      final hasValidTestTopic = isValidTestPushTopic(rawTestTopic) && (await repo.canUseTestTopic()) == true;
 
       if (repo.syncedToken == null) {
         if (prefs.types.isEmpty && !hasValidTestTopic) {
@@ -452,6 +456,12 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
 
     if (isWeb) {
       if (subscribe) {
+        await web_push.loadLibrary();
+        final repo = _repoFor(pushEnv);
+        if ((await repo.canUseTestTopic()) != true) {
+          pushEnv.writeStorage(testPushTopicStorageKey, '');
+          return false;
+        }
         if (pushSettings.vapidKey.trim().isEmpty) return false;
         if (pushEnv.permission != 'granted') {
           final perm = await pushEnv.requestPermission();
@@ -505,6 +515,26 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
     String? existing;
     if (NotificationsPage.debugTestTopicHook == null) {
       if (isWeb) {
+        await web_push.loadLibrary();
+        final repo = _repoFor(pushEnv);
+        final isAdmin = (await repo.canUseTestTopic()) == true;
+        if (!isAdmin) {
+          final stale = pushEnv.readStorage(testPushTopicStorageKey)?.trim() ?? '';
+          if (stale.isNotEmpty) {
+            pushEnv.writeStorage(testPushTopicStorageKey, '');
+          }
+          if (context.mounted) {
+            ScaffoldMessenger.of(context)
+              ..hideCurrentSnackBar()
+              ..showSnackBar(
+                SnackBar(
+                  content: Text(context.tr('notificationsTestTopicAdminOnly')),
+                  behavior: SnackBarBehavior.floating,
+                ),
+              );
+          }
+          return;
+        }
         final raw = pushEnv.readStorage(testPushTopicStorageKey)?.trim();
         if (raw != null && isValidTestPushTopic(raw)) existing = raw;
       } else {

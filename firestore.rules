@@ -1382,7 +1382,8 @@ service cloud.firestore {
               ? request.resource.data.count == 1
               : request.resource.data.count == resource.data.count + 1)
         && !exists(/databases/$(database)/documents/push_queue/$(request.resource.data.lastId))
-        && existsAfter(/databases/$(database)/documents/push_queue/$(request.resource.data.lastId));
+        && existsAfter(/databases/$(database)/documents/push_queue/$(request.resource.data.lastId))
+        && tokenDayId == pushTokenRateId(getAfter(/databases/$(database)/documents/push_queue/$(request.resource.data.lastId)).data);
     }
 
     function pushTokenRateId(d) {
@@ -1392,11 +1393,15 @@ service cloud.firestore {
 
     match /push_queue/{id} {
       allow read, update, delete: if false;
+      // Phase 1 rollout: push_rate_tokens/{tokenDayId} is allowed and strictly validated
+      // above when written by updated clients, while not yet required here so cached old
+      // clients (and the ~30s rules-before-hosting window in deploy.yml) keep working.
+      // Phase 2 (after client rollout): require
+      //   getAfter(/databases/$(database)/documents/push_rate_tokens/$(pushTokenRateId(request.resource.data))).data.lastAt == request.time
+      //   && getAfter(/databases/$(database)/documents/push_rate_tokens/$(pushTokenRateId(request.resource.data))).data.get('lastId', '') == id
       allow create: if validPushQueue(request.resource.data)
         && getAfter(/databases/$(database)/documents/meta/push_rate).data.lastAt == request.time
-        && getAfter(/databases/$(database)/documents/meta/push_rate).data.get('lastId', '') == id
-        && getAfter(/databases/$(database)/documents/push_rate_tokens/$(pushTokenRateId(request.resource.data))).data.lastAt == request.time
-        && getAfter(/databases/$(database)/documents/push_rate_tokens/$(pushTokenRateId(request.resource.data))).data.get('lastId', '') == id;
+        && getAfter(/databases/$(database)/documents/meta/push_rate).data.get('lastId', '') == id;
     }
 
     function webTopics() {
