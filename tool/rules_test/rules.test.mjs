@@ -2,6 +2,7 @@
 //   cd tool/rules_test && npm ci && npm test
 // (needs Java 11+ for the Firestore emulator).
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { after, before, beforeEach, describe, test } from 'node:test';
@@ -3600,6 +3601,9 @@ describe('ADR-060: Web push rules (push_queue, meta/push_rate, meta/push_topics,
   const getUtcDay = (d = new Date()) =>
     d.getUTCFullYear() * 10000 + (d.getUTCMonth() + 1) * 100 + d.getUTCDate();
 
+  const tokenRateIdFor = (dayInt, token) =>
+    `${dayInt}_${createHash('sha256').update(token).digest('hex')}`;
+
   const resetRate = () =>
     env.withSecurityRulesDisabled(async (ctx) =>
       deleteDoc(doc(ctx.firestore(), 'meta', 'push_rate'))
@@ -3610,21 +3614,38 @@ describe('ADR-060: Web push rules (push_queue, meta/push_rate, meta/push_topics,
       setDoc(doc(ctx.firestore(), 'meta', 'push_rate'), data)
     );
 
+  const seedTokenRate = (dayInt, token, data) =>
+    env.withSecurityRulesDisabled(async (ctx) =>
+      setDoc(doc(ctx.firestore(), 'push_rate_tokens', tokenRateIdFor(dayInt, token)), data)
+    );
+
+  const resetTokenRate = (dayInt, token) =>
+    env.withSecurityRulesDisabled(async (ctx) =>
+      deleteDoc(doc(ctx.firestore(), 'push_rate_tokens', tokenRateIdFor(dayInt, token)))
+    );
+
   const seedMeta = (metaDoc, data) =>
     env.withSecurityRulesDisabled(async (ctx) =>
       setDoc(doc(ctx.firestore(), 'meta', metaDoc), data)
     );
 
   let queueSeq = 0;
-  function pushBatch(fs, { queueData, rateData, queueId } = {}) {
+  function pushBatch(fs, { queueData, rateData, tokenRateData, tokenRateDocId, skipTokenRate = false, queueId } = {}) {
     queueSeq++;
     const qid = queueId ?? `queueDoc${String(queueSeq).padStart(4, '0')}${Date.now()}`;
     const batch = writeBatch(fs);
     const qRef = doc(fs, 'push_queue', qid);
+    const defaultQueue = {
+      token: `tok_${String(queueSeq).padStart(4, '0')}_` + 'A'.repeat(111),
+      want: ['web_announcements_ar', 'web_seasons_ar'],
+      createdAt: serverTimestamp(),
+    };
+    const finalQueue = queueData ?? defaultQueue;
+    const dayInt = rateData?.day ?? getUtcDay();
     const rate = {
       lastAt: serverTimestamp(),
       lastId: qid,
-      day: getUtcDay(),
+      day: dayInt,
       count: 1,
       ...rateData,
     };
@@ -3632,13 +3653,22 @@ describe('ADR-060: Web push rules (push_queue, meta/push_rate, meta/push_topics,
     if (!rateData?.lastId) {
       rate.lastId = qid;
     }
-    const defaultQueue = {
-      token: 'A'.repeat(120),
-      want: ['web_announcements_ar', 'web_seasons_ar'],
-      createdAt: serverTimestamp(),
-    };
-    batch.set(qRef, queueData ?? defaultQueue);
+    batch.set(qRef, finalQueue);
     batch.set(doc(fs, 'meta', 'push_rate'), rate, { merge: true });
+    if (!skipTokenRate) {
+      const trId = tokenRateDocId ?? tokenRateIdFor(dayInt, String(finalQueue.token ?? ''));
+      const tokenRate = {
+        lastAt: serverTimestamp(),
+        lastId: qid,
+        day: dayInt,
+        count: increment(1),
+        ...tokenRateData,
+      };
+      if (!tokenRateData?.lastId) {
+        tokenRate.lastId = qid;
+      }
+      batch.set(doc(fs, 'push_rate_tokens', trId), tokenRate, { merge: true });
+    }
     return { batch, qRef };
   }
 
@@ -3908,11 +3938,32 @@ describe('ADR-060: Web push rules (push_queue, meta/push_rate, meta/push_topics,
     });
     await assertFails(b31.commit());
 
-    // Valid test_* topic in want (alone and alongside 2 fixed web topics)
+    // Unauthenticated visitors and non-admin users CANNOT subscribe to test_* topics
     await resetRate();
-    const { batch: bTestOnly } = pushBatch(pub, {
+    const { batch: bPubTestOnly } = pushBatch(pub, {
       queueData: {
-        token: 'A'.repeat(120),
+        token: 'P'.repeat(120),
+        want: ['test_kerollos1'],
+        createdAt: serverTimestamp(),
+      },
+    });
+    await assertFails(bPubTestOnly.commit());
+
+    await resetRate();
+    const { batch: bStrangerTest } = pushBatch(db(STRANGER), {
+      queueData: {
+        token: 'S'.repeat(120),
+        want: ['web_announcements_ar', 'test_kerollos1'],
+        createdAt: serverTimestamp(),
+      },
+    });
+    await assertFails(bStrangerTest.commit());
+
+    // Authenticated admins CAN subscribe to valid test_* topics (alone and alongside 2 fixed web topics)
+    await resetRate();
+    const { batch: bTestOnly } = pushBatch(db(EDITOR), {
+      queueData: {
+        token: 'E'.repeat(120),
         want: ['test_kerollos1'],
         createdAt: serverTimestamp(),
       },
@@ -3920,16 +3971,16 @@ describe('ADR-060: Web push rules (push_queue, meta/push_rate, meta/push_topics,
     await assertSucceeds(bTestOnly.commit());
 
     await resetRate();
-    const { batch: bTestPlusTwo } = pushBatch(pub, {
+    const { batch: bTestPlusTwo } = pushBatch(db(OWNER), {
       queueData: {
-        token: 'A'.repeat(120),
+        token: 'O'.repeat(120),
         want: ['web_announcements_ar', 'web_seasons_ar', 'test_kerollos1'],
         createdAt: serverTimestamp(),
       },
     });
     await assertSucceeds(bTestPlusTwo.commit());
 
-    // Invalid test_* topics and > 3 items in want are denied
+    // Invalid test_* topics and > 3 items in want are denied even for admins
     for (const badWant of [
       ['test_ab'],
       ['test_ABC'],
@@ -3938,15 +3989,94 @@ describe('ADR-060: Web push rules (push_queue, meta/push_rate, meta/push_topics,
       ['web_announcements_ar', 'web_seasons_ar', 'test_kerollos1', 'test_extra'],
     ]) {
       await resetRate();
-      const { batch: bBadWant } = pushBatch(pub, {
+      const { batch: bBadWant } = pushBatch(db(OWNER), {
         queueData: {
-          token: 'A'.repeat(120),
+          token: 'X'.repeat(120),
           want: badWant,
           createdAt: serverTimestamp(),
         },
       });
       await assertFails(bBadWant.commit());
     }
+  });
+
+  test('per-token daily throttle caps single token at 20/day without locking out other tokens', async () => {
+    await resetRate();
+    const pub = db(null);
+    const today = getUtcDay();
+    const pastDate = new Date(Date.now() - 5000);
+    const spamToken = 'spam_' + 'z'.repeat(115);
+    const otherToken = 'good_' + 'y'.repeat(115);
+
+    await resetTokenRate(today, spamToken);
+    await resetTokenRate(today, otherToken);
+
+    await seedRate({
+      lastAt: Timestamp.fromDate(pastDate),
+      lastId: 'prevGlobal123456',
+      day: today,
+      count: 20,
+    });
+    await seedTokenRate(today, spamToken, {
+      lastAt: Timestamp.fromDate(pastDate),
+      lastId: 'prevSpam12345678',
+      day: today,
+      count: 20,
+    });
+
+    // 21st write for spamToken is denied even though global meta/push_rate count is only 20 (< 1000)
+    const { batch: bSpam } = pushBatch(pub, {
+      queueData: {
+        token: spamToken,
+        want: ['web_announcements_ar'],
+        createdAt: serverTimestamp(),
+      },
+      rateData: { count: increment(1) },
+    });
+    await assertFails(bSpam.commit());
+
+    // Different legitimate token still succeeds
+    const { batch: bOther } = pushBatch(pub, {
+      queueData: {
+        token: otherToken,
+        want: ['web_announcements_ar'],
+        createdAt: serverTimestamp(),
+      },
+      rateData: { count: increment(1) },
+    });
+    await assertSucceeds(bOther.commit());
+
+    // Missing push_rate_tokens in batch is denied
+    await resetRate();
+    const { batch: bNoTokenRate } = pushBatch(pub, {
+      skipTokenRate: true,
+    });
+    await assertFails(bNoTokenRate.commit());
+
+    // Mismatched push_rate_tokens doc ID is denied
+    await resetRate();
+    const { batch: bWrongTokenRate } = pushBatch(pub, {
+      queueData: {
+        token: 'real_' + 'r'.repeat(115),
+        want: ['web_announcements_ar'],
+        createdAt: serverTimestamp(),
+      },
+      tokenRateDocId: tokenRateIdFor(today, 'fake_' + 'f'.repeat(115)),
+    });
+    await assertFails(bWrongTokenRate.commit());
+
+    // Standalone push_rate_tokens write without push_queue is denied
+    await assertFails(setDoc(doc(pub, 'push_rate_tokens', tokenRateIdFor(today, otherToken)), {
+      lastAt: serverTimestamp(),
+      lastId: 'nonexistent12345678',
+      day: today,
+      count: 1,
+    }));
+
+    // Visitors and admins cannot read or delete push_rate_tokens
+    await assertFails(getDoc(doc(pub, 'push_rate_tokens', tokenRateIdFor(today, otherToken))));
+    await assertFails(getDoc(doc(db(OWNER), 'push_rate_tokens', tokenRateIdFor(today, otherToken))));
+    await assertFails(deleteDoc(doc(db(OWNER), 'push_rate_tokens', tokenRateIdFor(today, otherToken))));
   });
 
   test('visitor cannot read, update, or delete push_queue or meta/push_rate', async () => {

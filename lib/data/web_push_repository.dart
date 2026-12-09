@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:crypto/crypto.dart' show sha256;
 import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
 import 'package:http/http.dart' as http;
 
@@ -17,6 +18,13 @@ typedef BatchWriterFn = Future<void> Function(
   Map<String, dynamic> rateData, {
   bool isSetCount1,
 });
+
+/// Computes the per-token daily throttle document ID (`<YYYYMMDD>_<sha256(token)>`)
+/// matching `pushTokenRateId` in `firestore.rules`.
+String pushTokenRateDocId(int dayInt, String token) {
+  final digest = sha256.convert(utf8.encode(token)).toString();
+  return '${dayInt}_$digest';
+}
 
 /// Default web Firebase configuration extracted from DefaultFirebaseOptions.web.
 Map<String, dynamic> defaultWebFirebaseConfig() {
@@ -608,9 +616,22 @@ class WebPushRepository {
     final batch = firestore.batch();
     final qRef = firestore.collection('push_queue').doc(qid);
     final rateRef = firestore.collection('meta').doc('push_rate');
+    final tokenStr = queueData['token'] as String? ?? '';
+    final dayInt = rateData['day'] as int? ?? 0;
+    final tokenRateRef = firestore.collection('push_rate_tokens').doc(pushTokenRateDocId(dayInt, tokenStr));
 
     batch.set(qRef, queueData);
     batch.set(rateRef, rateData, SetOptions(merge: true));
+    batch.set(
+      tokenRateRef,
+      {
+        'day': dayInt,
+        'count': FieldValue.increment(1),
+        'lastAt': FieldValue.serverTimestamp(),
+        'lastId': qid,
+      },
+      SetOptions(merge: true),
+    );
     await batch.commit();
   }
 

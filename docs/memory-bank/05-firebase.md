@@ -187,9 +187,10 @@ Notable details:
   map field is **replaced**, not deep-merged — a page header the admin resets disappears from `pageHeaders`, and a
   cover image switched from inline to a link loses its old `mediaId`/`w`/`h`.
 - **Web push rules (ADR-060):**
-  - `push_queue/{id}`: create-only, read/update/delete denied; validates payload (`token`, `want`, `rem`, `drop`, `retries == 0`, `createdAt == request.time`) and binds `meta/push_rate` in the same batch.
-  - `meta/push_rate`: create/update throttle (3s spacing, integer UTC day, count <= 1000). Evaluates all scalar checks before cross-document existence checks. Read/delete denied to all clients (including admins).
-  - `meta/push_topics` and `meta/push_plan`: read-only for `isAdmin()`, client write denied. `tool/push_queue.js` (Worker Cron 2) stamps `cronQueue.lastDrainAt` and `cronQueue.lastIdleAt` on `meta/push_topics` via `patchDoc` (`updateMask`) even on empty-queue idle runs (`0` `batchGet` reads) so `/admin` health doesn't report stale/never-run timestamps, and both `tool/push_queue.js` and `tool/push_reminders.js` (`meta/push_plan`) rethrow Firestore write failures.
+  - `push_queue/{id}`: create-only, read/update/delete denied; validates payload (`token`, `want`, `rem`, `drop`, `createdAt == request.time`), restricts `test_[a-z0-9_]{3,20}` want topics to `isAdmin()`, and atomically binds both `meta/push_rate` and `push_rate_tokens/{YYYYMMDD_sha256(token)}` in the same batch.
+  - `meta/push_rate`: global create/update throttle (3s spacing, integer UTC day, count <= 1000). Evaluates all scalar checks before cross-document existence checks. Read/delete denied to all clients (including admins).
+  - `push_rate_tokens/{tokenDayId}`: per-token daily create/update throttle (3s spacing, `<YYYYMMDD>_<sha256(token)>` ID, count <= 20/day/token) paired atomically with `push_queue/{id}` so a single client/token cannot exhaust the global 1,000/day cap. Read/delete denied to all clients (including admins).
+  - `meta/push_topics` and `meta/push_plan`: read-only for `isAdmin()`, client write denied. `tool/push_queue.js` (Worker Cron 2) loads `meta/push_plan` alongside `meta/push_topics` and `meta/push_rate`, validates `web_rem_*` topics against active planned event keys and current Cairo date before calling IID `batchAdd` (preserving `drop` unsubscribes and safe fallback when `meta/push_plan` is empty), never persists `test_*` topics permanently in `meta/push_topics.topics`, prunes expired/stale reminder topics, enforces `MAX_PUSH_TOPICS` (500), stamps `cronQueue.lastDrainAt` and `cronQueue.lastIdleAt` via `patchDoc` (`updateMask`) on empty-queue idle runs (`0` `batchGet` reads), and rethrows Firestore write failures (as does `tool/push_reminders.js`).
 
 ## Cloud Storage (not used — Spark)
 
