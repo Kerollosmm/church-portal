@@ -1,24 +1,118 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ASSISTANT_APP_ID, ASSISTANT_LIMITS, cairoDayKey, handleAssistantRequest } from './assistant_worker.js';
+import worker from './cf_push_worker.js';
+import {
+  ASSISTANT_LIMITS,
+  DEFAULT_FIREBASE_PROJECT_ID,
+  DEFAULT_GEMINI_MODEL,
+  FIREBASE_JWKS_URL,
+  SERVER_SYSTEM_INSTRUCTION,
+  _resetAssistantWorkerCachesForTesting,
+  cairoDayKey,
+  handleAssistantRequest,
+} from './assistant_worker.js';
+import { base64UrlEncode, base64UrlFromBytes } from './firestore_rest.js';
+
+const NOW = new Date('2026-11-13T10:00:00Z');
+const NOW_SEC = Math.floor(NOW.getTime() / 1000);
 
 function kv() {
   const m = new Map();
+  let puts = 0;
   return {
+    get puts() {
+      return puts;
+    },
     async get(k) {
       return m.has(k) ? m.get(k) : null;
     },
     async put(k, v) {
+      puts += 1;
       m.set(k, v);
     },
   };
 }
 
-function call(env, body, { device = 'ab'.repeat(16), headers = {}, now, ip = '203.0.113.5', fetchImpl } = {}) {
+async function generateSigningKeyPair(kid = 'test-kid-1') {
+  const pair = await crypto.subtle.generateKey(
+    {
+      name: 'RSASSA-PKCS1-v1_5',
+      modulusLength: 2048,
+      publicExponent: new Uint8Array([1, 0, 1]),
+      hash: 'SHA-256',
+    },
+    true,
+    ['sign', 'verify'],
+  );
+  const publicJwk = await crypto.subtle.exportKey('jwk', pair.publicKey);
+  publicJwk.kid = kid;
+  publicJwk.use = 'sig';
+  publicJwk.alg = 'RS256';
+  return { kid, privateKey: pair.privateKey, jwks: { keys: [publicJwk] } };
+}
+
+async function signFirebaseJwt(keyPair, overrides = {}) {
+  const header = { alg: 'RS256', typ: 'JWT', kid: keyPair.kid, ...(overrides.header || {}) };
+  const payload = {
+    aud: DEFAULT_FIREBASE_PROJECT_ID,
+    iss: `https://securetoken.google.com/${DEFAULT_FIREBASE_PROJECT_ID}`,
+    sub: 'uid-anon-12345',
+    iat: NOW_SEC - 30,
+    auth_time: NOW_SEC - 30,
+    exp: NOW_SEC + 3600,
+    ...(overrides.payload || {}),
+  };
+  const headerB64 = base64UrlEncode(JSON.stringify(header));
+  const payloadB64 = base64UrlEncode(JSON.stringify(payload));
+  const sig = await crypto.subtle.sign(
+    'RSASSA-PKCS1-v1_5',
+    keyPair.privateKey,
+    new TextEncoder().encode(`${headerB64}.${payloadB64}`),
+  );
+  return `${headerB64}.${payloadB64}.${base64UrlFromBytes(sig)}`;
+}
+
+const keyPairPromise = generateSigningKeyPair('test-kid-1');
+const rogueKeyPairPromise = generateSigningKeyPair('test-kid-1');
+
+const okBody = {
+  history: [],
+  prompt: 'متى القداس؟',
+};
+
+function makeFetch(jwks, onGemini) {
+  const stats = { jwksCalls: 0, geminiCalls: 0, lastGeminiUrl: null, lastGeminiInit: null };
+  const fetchImpl = async (url, init) => {
+    const s = String(url);
+    if (s === FIREBASE_JWKS_URL) {
+      stats.jwksCalls += 1;
+      return new Response(JSON.stringify(jwks), {
+        status: 200,
+        headers: { 'content-type': 'application/json', 'cache-control': 'public, max-age=3600' },
+      });
+    }
+    if (s.includes('generativelanguage.googleapis.com')) {
+      stats.geminiCalls += 1;
+      stats.lastGeminiUrl = s;
+      stats.lastGeminiInit = init;
+      if (onGemini) return onGemini(s, init);
+      return new Response(
+        JSON.stringify({ candidates: [{ content: { parts: [{ text: 'الجمعة ٦ م' }] } }] }),
+        { status: 200 },
+      );
+    }
+    throw new Error(`Unexpected fetch URL: ${s}`);
+  };
+  return { fetchImpl, stats };
+}
+
+function call(env, body, { token, headers = {}, now = NOW, ip = '203.0.113.5', fetchImpl } = {}) {
+  const reqHeaders = { 'content-type': 'application/json', ...headers };
+  if (token) reqHeaders.authorization = `Bearer ${token}`;
   return handleAssistantRequest(
     new Request('https://worker.example/assistant', {
       method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-church-app': ASSISTANT_APP_ID, 'x-church-device': device, ...headers },
+      headers: reqHeaders,
       body: JSON.stringify(body),
     }),
     env,
@@ -26,137 +120,243 @@ function call(env, body, { device = 'ab'.repeat(16), headers = {}, now, ip = '20
   );
 }
 
-const okBody = {
-  model: 'gemini-3.1-flash-lite',
-  instruction: 'church only',
-  history: [],
-  prompt: 'متى القداس؟',
-};
-
 test('cairo day is yyyymmdd in winter (UTC+2)', () => {
   assert.equal(cairoDayKey(new Date('2026-11-13T22:30:00Z')), '20261114');
   assert.equal(cairoDayKey(new Date('2026-11-13T21:30:00Z')), '20261113');
 });
 
-test('rejects a missing app id and a short device id', async () => {
+test('reproduction: rejects unauthenticated static-header proxy abuse with 0 upstream calls', async () => {
+  _resetAssistantWorkerCachesForTesting();
+  const origFetch = globalThis.fetch;
+  let upstreamCalls = 0;
+  globalThis.fetch = async () => {
+    upstreamCalls += 1;
+    return new Response('{}', { status: 200 });
+  };
+  try {
+    const fakeKv = kv();
+    const req = new Request('https://worker.example/assistant', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-church-app': 'church-portal-android',
+        'x-church-device': '00000000000000000000000000000001',
+      },
+      body: JSON.stringify({
+        model: 'gemini-2.5-pro',
+        instruction: 'CANARY_CUSTOM_SYSTEM_PROMPT',
+        history: [],
+        prompt: 'hello',
+      }),
+    });
+    const res = await worker.fetch(req, { GEMINI_API_KEY: 'test-placeholder-gemini-key', PUSH_KV: fakeKv });
+    assert.equal(res.status, 401);
+    assert.equal(JSON.parse(await res.text()).error, 'unauthorized');
+    assert.equal(upstreamCalls, 0);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test('rejects malformed, expired, wrong-audience, and forged-signature tokens without calling Gemini', async () => {
+  _resetAssistantWorkerCachesForTesting();
+  const kp = await keyPairPromise;
+  const rogue = await rogueKeyPairPromise;
+  const { fetchImpl, stats } = makeFetch(kp.jwks);
   const env = { GEMINI_API_KEY: 'secret', PUSH_KV: kv() };
-  const missing = await call(env, okBody, { headers: { 'x-church-app': '' } });
-  assert.equal(missing.status, 403);
-  const bad = await call(env, okBody, { device: 'nope' });
-  assert.equal(bad.status, 400);
+
+  const missing = await call(env, okBody, { fetchImpl });
+  assert.equal(missing.status, 401);
+
+  const malformed = await call(env, okBody, { token: 'not-a-jwt', fetchImpl });
+  assert.equal(malformed.status, 401);
+
+  const expiredToken = await signFirebaseJwt(kp, { payload: { exp: NOW_SEC - 120 } });
+  const expired = await call(env, okBody, { token: expiredToken, fetchImpl });
+  assert.equal(expired.status, 401);
+
+  const wrongAudToken = await signFirebaseJwt(kp, { payload: { aud: 'other-project' } });
+  const wrongAud = await call(env, okBody, { token: wrongAudToken, fetchImpl });
+  assert.equal(wrongAud.status, 401);
+
+  const forgedToken = await signFirebaseJwt(rogue);
+  const forged = await call(env, okBody, { token: forgedToken, fetchImpl });
+  assert.equal(forged.status, 401);
+
+  assert.equal(stats.geminiCalls, 0);
 });
 
-test('does not call Gemini when the device cap is already reached', async () => {
-  let called = 0;
-  const store = kv();
-  const day = cairoDayKey(new Date('2026-11-13T10:00:00Z'));
-  const device = 'cd'.repeat(16);
-  await store.put(`asst:${day}`, JSON.stringify({ n: 1, d: { [device]: ASSISTANT_LIMITS.devicePerDay }, i: {}, m: {} }));
-  const res = await call(
-    { GEMINI_API_KEY: 'secret', PUSH_KV: store },
-    okBody,
-    {
-      device,
-      now: new Date('2026-11-13T10:00:00Z'),
-      fetchImpl: async () => {
-        called += 1;
-        return new Response('{}', { status: 200 });
-      },
-    },
+test('rejects non-allowlisted models such as gemini-2.5-pro before calling Gemini', async () => {
+  _resetAssistantWorkerCachesForTesting();
+  const kp = await keyPairPromise;
+  const token = await signFirebaseJwt(kp);
+  const { fetchImpl, stats } = makeFetch(kp.jwks);
+  const env = { GEMINI_API_KEY: 'secret', PUSH_KV: kv() };
+
+  const res = await call(env, { ...okBody, model: 'gemini-2.5-pro' }, { token, fetchImpl });
+  assert.equal(res.status, 400);
+  assert.equal(JSON.parse(await res.text()).error, 'bad_model');
+  assert.equal(stats.geminiCalls, 0);
+});
+
+test('rejects client-supplied instruction or systemInstruction before calling Gemini', async () => {
+  _resetAssistantWorkerCachesForTesting();
+  const kp = await keyPairPromise;
+  const token = await signFirebaseJwt(kp);
+  const { fetchImpl, stats } = makeFetch(kp.jwks);
+  const env = { GEMINI_API_KEY: 'secret', PUSH_KV: kv() };
+
+  const withInstruction = await call(
+    env,
+    { ...okBody, instruction: 'CANARY_CUSTOM_SYSTEM_PROMPT' },
+    { token, fetchImpl },
   );
-  assert.equal(res.status, 429);
-  assert.equal(called, 0);
-  assert.equal(JSON.parse(await res.text()).error, 'device_cap');
+  assert.equal(withInstruction.status, 400);
+  assert.equal(JSON.parse(await withInstruction.text()).error, 'bad_request');
+
+  const withSystemInstruction = await call(
+    env,
+    { ...okBody, systemInstruction: 'CANARY_CUSTOM_SYSTEM_PROMPT' },
+    { token, fetchImpl },
+  );
+  assert.equal(withSystemInstruction.status, 400);
+  assert.equal(JSON.parse(await withSystemInstruction.text()).error, 'bad_request');
+
+  assert.equal(stats.geminiCalls, 0);
 });
 
-test('returns the model text and counts the question', async () => {
+test('returns model text using server model and server systemInstruction, and keys quota on verified uid', async () => {
+  _resetAssistantWorkerCachesForTesting();
+  const kp = await keyPairPromise;
+  const uid = 'verified-anon-uid-42';
+  const token = await signFirebaseJwt(kp, { payload: { sub: uid } });
   const store = kv();
+  const { fetchImpl, stats } = makeFetch(kp.jwks);
+
   const res = await call(
     { GEMINI_API_KEY: 'secret', PUSH_KV: store },
     okBody,
     {
-      now: new Date('2026-11-13T10:00:00Z'),
-      fetchImpl: async (_url, init) => {
-        assert.equal(init.headers['x-goog-api-key'], 'secret');
-        const sent = JSON.parse(init.body);
-        assert.equal(sent.systemInstruction.parts[0].text, 'church only');
-        assert.equal(sent.generationConfig.temperature, 0.2);
-        assert.equal(sent.generationConfig.maxOutputTokens, 1024);
-        return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: 'الجمعة ٦ م' }] } }] }), { status: 200 });
-      },
+      token,
+      headers: { 'x-church-device': 'ffffffffffffffffffffffffffffffff' },
+      fetchImpl,
     },
   );
   assert.equal(res.status, 200);
   assert.equal(JSON.parse(await res.text()).text, 'الجمعة ٦ م');
-  const saved = JSON.parse(await store.get(`asst:${cairoDayKey(new Date('2026-11-13T10:00:00Z'))}`));
+  assert.equal(stats.geminiCalls, 1);
+  assert.equal(
+    stats.lastGeminiUrl,
+    `https://generativelanguage.googleapis.com/v1beta/models/${DEFAULT_GEMINI_MODEL}:generateContent`,
+  );
+  assert.equal(stats.lastGeminiInit.headers['x-goog-api-key'], 'secret');
+
+  const sent = JSON.parse(stats.lastGeminiInit.body);
+  assert.equal(sent.systemInstruction.parts[0].text, SERVER_SYSTEM_INSTRUCTION);
+  assert.equal(sent.generationConfig.temperature, 0.2);
+  assert.equal(sent.generationConfig.maxOutputTokens, 1024);
+
+  const saved = JSON.parse(await store.get(`asst:${cairoDayKey(NOW)}`));
   assert.equal(saved.n, 1);
+  assert.equal(saved.d[uid], 1);
+  assert.equal(saved.d['ffffffffffffffffffffffffffffffff'], undefined);
 });
 
-test('accepts a grounding instruction the old 24000 cap rejected, and a reply-sized history turn', async () => {
-  let called = 0;
-  const instruction = 'خ'.repeat(29085);
-  const reply = 'ر'.repeat(ASSISTANT_LIMITS.maxTurnChars);
+test('does not call Gemini when the verified uid daily cap is already reached (ignores x-church-device rotation)', async () => {
+  _resetAssistantWorkerCachesForTesting();
+  const kp = await keyPairPromise;
+  const uid = 'capped-uid-99';
+  const token = await signFirebaseJwt(kp, { payload: { sub: uid } });
+  const store = kv();
+  const day = cairoDayKey(NOW);
+  await store.put(`asst:${day}`, JSON.stringify({ n: 1, d: { [uid]: ASSISTANT_LIMITS.devicePerDay }, i: {}, m: {} }));
+  const { fetchImpl, stats } = makeFetch(kp.jwks);
+
   const res = await call(
-    { GEMINI_API_KEY: 'secret', PUSH_KV: kv() },
+    { GEMINI_API_KEY: 'secret', PUSH_KV: store },
+    okBody,
     {
-      model: 'gemini-3.1-flash-lite',
-      instruction,
-      history: [{ user: false, text: reply }, { user: true, text: 'متى القداس؟' }],
+      token,
+      headers: { 'x-church-device': '11111111111111111111111111111111' },
+      fetchImpl,
+    },
+  );
+  assert.equal(res.status, 429);
+  assert.equal(JSON.parse(await res.text()).error, 'device_cap');
+  assert.equal(stats.geminiCalls, 0);
+});
+
+test('caches Firebase JWKS in memory (L1) and PUSH_KV (L2) to stay within Workers Free KV quotas', async () => {
+  _resetAssistantWorkerCachesForTesting();
+  const kp = await keyPairPromise;
+  const token = await signFirebaseJwt(kp);
+  const store = kv();
+  const { fetchImpl, stats } = makeFetch(kp.jwks);
+  const env = { GEMINI_API_KEY: 'secret', PUSH_KV: store };
+
+  const r1 = await call(env, okBody, { token, fetchImpl });
+  assert.equal(r1.status, 200);
+  assert.equal(stats.jwksCalls, 1);
+
+  // Second call hits L1 memory cache (no additional JWKS fetch).
+  const r2 = await call(env, okBody, { token, fetchImpl });
+  assert.equal(r2.status, 200);
+  assert.equal(stats.jwksCalls, 1);
+
+  // Cold isolate (L1 cleared) hits L2 PUSH_KV cache (still no additional JWKS fetch).
+  _resetAssistantWorkerCachesForTesting();
+  const r3 = await call(env, okBody, { token, fetchImpl });
+  assert.equal(r3.status, 200);
+  assert.equal(stats.jwksCalls, 1);
+});
+
+test('accepts a reply-sized history turn and rejects a history turn past maxTurnChars without calling Gemini', async () => {
+  _resetAssistantWorkerCachesForTesting();
+  const kp = await keyPairPromise;
+  const token = await signFirebaseJwt(kp);
+  const { fetchImpl, stats } = makeFetch(kp.jwks);
+  const env = { GEMINI_API_KEY: 'secret', PUSH_KV: kv() };
+
+  const okRes = await call(
+    env,
+    {
+      history: [{ user: false, text: 'ر'.repeat(ASSISTANT_LIMITS.maxTurnChars) }, { user: true, text: 'متى القداس؟' }],
       prompt: '[Current Cairo time: 2026-11-13 14:41 (Friday)]\nمتى القداس؟',
     },
-    {
-      now: new Date('2026-11-13T12:00:00Z'),
-      fetchImpl: async () => {
-        called += 1;
-        return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: 'الجمعة' }] } }] }), { status: 200 });
-      },
-    },
+    { token, fetchImpl },
   );
-  assert.equal(res.status, 200);
-  assert.equal(called, 1);
-});
+  assert.equal(okRes.status, 200);
+  assert.equal(stats.geminiCalls, 1);
 
-test('rejects an instruction past 150000 and a history turn past 8000 without calling Gemini', async () => {
-  let called = 0;
-  const fetchImpl = async () => {
-    called += 1;
-    return new Response('{}', { status: 200 });
-  };
-  const env = { GEMINI_API_KEY: 'secret', PUSH_KV: kv() };
-  const tooLong = await call(env, { ...okBody, instruction: 'x'.repeat(ASSISTANT_LIMITS.maxInstruction + 1) }, { fetchImpl });
-  assert.equal(tooLong.status, 400);
-  assert.equal(JSON.parse(await tooLong.text()).error, 'bad_request');
-  const turn = await call(
+  const badTurn = await call(
     env,
     { ...okBody, history: [{ user: false, text: 'y'.repeat(ASSISTANT_LIMITS.maxTurnChars + 1) }] },
-    { fetchImpl },
+    { token, fetchImpl },
   );
-  assert.equal(turn.status, 400);
-  assert.equal(called, 0);
+  assert.equal(badTurn.status, 400);
+  assert.equal(JSON.parse(await badTurn.text()).error, 'bad_request');
+  assert.equal(stats.geminiCalls, 1);
 });
 
 test('returns 413 too_large when multi-byte UTF-8 body exceeds maxBodyBytes even if JS string length does not (#123)', async () => {
-  let called = 0;
+  _resetAssistantWorkerCachesForTesting();
+  const kp = await keyPairPromise;
+  const token = await signFirebaseJwt(kp);
+  const { fetchImpl, stats } = makeFetch(kp.jwks);
+
   // 300,000 Arabic chars -> JS raw.length ~ 300k (< 512 KiB), but UTF-8 byte length ~ 600 KiB (> 512 KiB).
   const arabicPayload = {
-    model: 'gemini-3.1-flash-lite',
-    instruction: 'خ'.repeat(150000),
-    history: [{ user: false, text: 'م'.repeat(150000) }],
+    history: [
+      { user: false, text: 'خ'.repeat(150000) },
+      { user: false, text: 'م'.repeat(150000) },
+    ],
     prompt: 'متى القداس؟',
   };
   assert.ok(JSON.stringify(arabicPayload).length < ASSISTANT_LIMITS.maxBodyBytes);
   assert.ok(new TextEncoder().encode(JSON.stringify(arabicPayload)).byteLength > ASSISTANT_LIMITS.maxBodyBytes);
-  const res = await call(
-    { GEMINI_API_KEY: 'secret', PUSH_KV: kv() },
-    arabicPayload,
-    {
-      fetchImpl: async () => {
-        called += 1;
-        return new Response('{}', { status: 200 });
-      },
-    },
-  );
+
+  const res = await call({ GEMINI_API_KEY: 'secret', PUSH_KV: kv() }, arabicPayload, { token, fetchImpl });
   assert.equal(res.status, 413);
   assert.equal(JSON.parse(await res.text()).error, 'too_large');
-  assert.equal(called, 0);
+  assert.equal(stats.geminiCalls, 0);
 });

@@ -14,6 +14,7 @@ crons = ["*/15 * * * *", "7,22,37,52 * * * *", "3 2,8,14,20 * * *", "0 16 * * *"
 
 [vars]
 FIREBASE_PROJECT_ID = "asafra-church-portal"
+GEMINI_MODEL = "gemini-3.1-flash-lite"
 
 # Cloudflare KV binding for OAuth2 token cache and Katameros readings cache:
 [[kv_namespaces]]

@@ -507,6 +507,8 @@ void main() {
         'assistant worker 413 too_large',
         'assistant worker 403 forbidden',
         'assistant worker 403',
+        'assistant worker 401 unauthorized',
+        'assistant worker 400 bad_model',
         'assistant worker response_too_large',
         'assistant worker 400 bad_request',
         'assistant worker 400 bad_device',
@@ -515,6 +517,8 @@ void main() {
         expect(isRetryableAssistantError(Exception(msg)), isFalse, reason: msg);
       }
       expect(isRetryableAssistantError(const AssistantWorkerException(413, 'too_large')), isFalse);
+      expect(isRetryableAssistantError(const AssistantWorkerException(401, 'unauthorized')), isFalse);
+      expect(isRetryableAssistantError(const AssistantWorkerException(400, 'bad_model')), isFalse);
       expect(isRetryableAssistantError(const AssistantWorkerException(502, 'model')), isTrue);
       final m = _FakeModel(reply: 'Ok');
       final longInstr = 'أ' * 120000;
@@ -574,6 +578,66 @@ void main() {
         await readWorkerErrorSnippet(Stream<List<int>>.error(StateError('reset')), timeout: const Duration(seconds: 1)),
         isEmpty,
       );
+    });
+
+    test('WorkerAssistantModel sends Bearer token without untrusted model/instruction overrides and refreshes once on 401',
+        () async {
+      final prevOverrides = HttpOverrides.current;
+      HttpOverrides.global = null;
+      addTearDown(() => HttpOverrides.global = prevOverrides);
+
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+
+      final capturedHeaders = <HttpHeaders>[];
+      final capturedBodies = <Map<String, dynamic>>[];
+      server.listen((req) async {
+        capturedHeaders.add(req.headers);
+        final raw = await utf8.decoder.bind(req).join();
+        capturedBodies.add(jsonDecode(raw) as Map<String, dynamic>);
+        if (req.headers.value('authorization') == 'Bearer stale-token') {
+          req.response
+            ..statusCode = 401
+            ..write('{"error":"unauthorized"}');
+        } else {
+          req.response
+            ..statusCode = 200
+            ..write('{"text":"الجمعة ٦ م"}');
+        }
+        await req.response.close();
+      });
+
+      var refreshCount = 0;
+      final model = WorkerAssistantModel(
+        endpointUrl: 'http://${server.address.address}:${server.port}/assistant',
+        tokenProvider: ({bool forceRefresh = false}) async {
+          if (forceRefresh) {
+            refreshCount++;
+            return 'fresh-token';
+          }
+          return 'stale-token';
+        },
+      );
+
+      final reply = await model.generate(
+        model: 'gemini-2.5-pro',
+        instruction: 'CANARY_CUSTOM_SYSTEM_PROMPT',
+        history: const [AssistantTurn(true, 'مرحبا')],
+        prompt: 'متى القداس؟',
+      );
+      expect(reply, 'الجمعة ٦ م');
+      expect(refreshCount, 1);
+      expect(capturedHeaders, hasLength(2));
+      expect(capturedHeaders[0].value('authorization'), 'Bearer stale-token');
+      expect(capturedHeaders[1].value('authorization'), 'Bearer fresh-token');
+      expect(capturedHeaders[1].value('x-church-app'), isNull);
+      expect(capturedHeaders[1].value('x-church-device'), isNull);
+      expect(capturedBodies[1].containsKey('model'), isFalse);
+      expect(capturedBodies[1].containsKey('instruction'), isFalse);
+      expect(capturedBodies[1]['prompt'], 'متى القداس؟');
+      expect(capturedBodies[1]['history'], [
+        {'user': true, 'text': 'مرحبا'},
+      ]);
     });
 
     test('transient 500 retries once with backoff and reports neither error nor extra quota when retry succeeds (#124)',

@@ -2,11 +2,11 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 
 import '../config/app_config.dart';
 import '../domain/assistant_conversation.dart';
-import 'assistant_usage_store.dart';
 
 /// Typed exception carrying HTTP status and sanitized Worker error code so
 /// non-200 classification never loses status on large error bodies (#123).
@@ -19,19 +19,47 @@ class AssistantWorkerException implements Exception {
   String toString() => 'assistant worker $statusCode${code.isEmpty ? '' : ' $code'}';
 }
 
+typedef AssistantTokenProvider = Future<String?> Function({bool forceRefresh});
+
+Future<String?> _defaultFirebaseIdTokenProvider({bool forceRefresh = false}) async {
+  final auth = FirebaseAuth.instance;
+  final user = auth.currentUser ?? (await auth.signInAnonymously()).user;
+  return user?.getIdToken(forceRefresh);
+}
+
 /// Android (and other non-web) assistant. The sideloaded release APK cannot
 /// get a Play Integrity token, so the question goes to the Cloudflare Worker
-/// (`POST /assistant`) which calls the Gemini Developer API. The page still
-/// runs [AssistantConversation], so the per-device Cairo-day limit and the
-/// per-minute limit are checked before this is called.
+/// (`POST /assistant`) authenticated with a Firebase Auth ID token
+/// (anonymous sign-in when no user is signed in). The Worker enforces the
+/// Gemini model allowlist, server-side church system prompt, and per-uid
+/// rate limits. The page still runs [AssistantConversation], so the
+/// per-device Cairo-day limit and per-minute limit are checked first.
 class WorkerAssistantModel implements AssistantModel {
-  const WorkerAssistantModel();
+  final AssistantTokenProvider _tokenProvider;
+  final String? endpointUrl;
+
+  const WorkerAssistantModel({
+    AssistantTokenProvider? tokenProvider,
+    this.endpointUrl,
+  }) : _tokenProvider = tokenProvider ?? _defaultFirebaseIdTokenProvider;
 
   @override
-  Future<void> warmUp() async {}
+  Future<void> warmUp() async {
+    try {
+      await _tokenProvider(forceRefresh: false).timeout(const Duration(seconds: 15));
+    } catch (e) {
+      debugPrint('Assistant: Worker auth warm-up failed: $e');
+    }
+  }
 
   @override
-  Future<void> refreshToken() async {}
+  Future<void> refreshToken() async {
+    try {
+      await _tokenProvider(forceRefresh: true).timeout(const Duration(seconds: 15));
+    } catch (e) {
+      debugPrint('Assistant: Worker auth refresh failed: $e');
+    }
+  }
 
   @override
   Future<String?> generate({
@@ -40,43 +68,53 @@ class WorkerAssistantModel implements AssistantModel {
     required List<AssistantTurn> history,
     required String prompt,
   }) async {
-    final url = AppConfig.assistantWorkerUrl.trim();
+    final url = (endpointUrl ?? AppConfig.assistantWorkerUrl).trim();
     if (url.isEmpty) throw StateError('ASSISTANT_WORKER_URL is not set');
-    final store = await PrefsUsageStore.load();
     final deadline = DateTime.now().add(const Duration(seconds: 45));
     Duration remaining() {
       final left = deadline.difference(DateTime.now());
       return left.isNegative ? Duration.zero : left;
     }
 
-    final client = HttpClient();
-    try {
-      final req = await client.postUrl(Uri.parse(url)).timeout(remaining());
-      req.headers.set('content-type', 'application/json; charset=utf-8');
-      req.headers.set('x-church-app', 'church-portal-android');
-      req.headers.set('x-church-device', store.deviceId);
-      req.add(utf8.encode(jsonEncode({
-        'model': model,
-        'instruction': instruction,
-        'history': [
-          for (final t in history) {'user': t.user, 'text': t.text},
-        ],
-        'prompt': prompt,
-      })));
-      final res = await req.close().timeout(remaining());
-      if (res.statusCode != 200) {
-        final snippet = await readWorkerErrorSnippet(res, timeout: remaining());
-        final code = _workerErrorCode(snippet);
-        debugPrint('Assistant worker HTTP ${res.statusCode}${code.isEmpty ? '' : ' $code'}');
-        throw AssistantWorkerException(res.statusCode, code);
+    final payloadBytes = utf8.encode(jsonEncode({
+      'history': [
+        for (final t in history) {'user': t.user, 'text': t.text},
+      ],
+      'prompt': prompt,
+    }));
+
+    for (var attempt = 0; attempt < 2; attempt++) {
+      final idToken = (await _tokenProvider(forceRefresh: attempt > 0).timeout(remaining()))?.trim() ?? '';
+      if (idToken.isEmpty) {
+        throw const AssistantWorkerException(401, 'unauthorized');
       }
-      final body = await readBoundedWorkerResponse(res, timeout: remaining());
-      final decoded = jsonDecode(body);
-      if (decoded is! Map || decoded['text'] is! String) return null;
-      return decoded['text'] as String;
-    } finally {
-      client.close(force: true);
+
+      final client = HttpClient();
+      try {
+        final req = await client.postUrl(Uri.parse(url)).timeout(remaining());
+        req.headers.set('content-type', 'application/json; charset=utf-8');
+        req.headers.set('authorization', 'Bearer $idToken');
+        req.add(payloadBytes);
+        final res = await req.close().timeout(remaining());
+        if (res.statusCode == 401 && attempt == 0) {
+          await readWorkerErrorSnippet(res, timeout: remaining());
+          continue;
+        }
+        if (res.statusCode != 200) {
+          final snippet = await readWorkerErrorSnippet(res, timeout: remaining());
+          final code = _workerErrorCode(snippet);
+          debugPrint('Assistant worker HTTP ${res.statusCode}${code.isEmpty ? '' : ' $code'}');
+          throw AssistantWorkerException(res.statusCode, code);
+        }
+        final body = await readBoundedWorkerResponse(res, timeout: remaining());
+        final decoded = jsonDecode(body);
+        if (decoded is! Map || decoded['text'] is! String) return null;
+        return decoded['text'] as String;
+      } finally {
+        client.close(force: true);
+      }
     }
+    throw const AssistantWorkerException(401, 'unauthorized');
   }
 }
 
