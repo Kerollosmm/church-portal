@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:church_portal/core/install_env.dart';
 import 'package:church_portal/core/theme.dart';
 import 'package:church_portal/domain/app_install.dart';
@@ -79,6 +81,8 @@ void main() {
     InstallSettings? installSettings,
     Locale locale = const Locale('ar'),
     bool contentReady = true,
+    Stream<bool>? connectivityStream,
+    EdgeInsets viewInsets = EdgeInsets.zero,
   }) {
     final settings = installSettings ??
         const InstallSettings(
@@ -99,13 +103,22 @@ void main() {
         installEnvProvider.overrideWithValue(installEnv),
         installSettingsProvider.overrideWithValue(settings),
         contentReadyProvider.overrideWithValue(contentReady),
+        if (connectivityStream != null)
+          connectivityProvider.overrideWith((_) => connectivityStream),
       ],
       child: MaterialApp(
         locale: locale,
         supportedLocales: const [Locale('ar'), Locale('en')],
         localizationsDelegates: GlobalMaterialLocalizations.delegates,
         theme: buildTheme(locale),
-        home: Scaffold(body: child),
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => MediaQuery(
+              data: MediaQuery.of(context).copyWith(viewInsets: viewInsets),
+              child: child,
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -257,6 +270,112 @@ void main() {
 
       expect(find.text(expectedLabel), findsOneWidget);
       expect(find.text(unexpectedLabel), findsNothing);
+    }
+  });
+
+  testWidgets('InstallBanner renders nothing on /ask, /contact, and /search routes', (tester) async {
+    final env = FakeInstallEnv();
+    for (final path in const [
+      '/ask',
+      '/ask/thread',
+      '/contact',
+      '/contact/sent',
+      '/search',
+      '/search?q=mass',
+    ]) {
+      await tester.pumpWidget(buildTestable(
+        child: InstallBanner(currentPath: path, delay: Duration.zero, isWeb: true),
+        installEnv: env,
+        connectivityStream: Stream.value(true),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.text('تطبيق الكنيسة'), findsNothing, reason: 'Banner should be hidden on $path');
+      expect(find.text('تحميل التطبيق'), findsNothing, reason: 'Banner button should be hidden on $path');
+    }
+  });
+
+  testWidgets('InstallBanner hides when connectivityProvider emits false and returns when online', (tester) async {
+    final env = FakeInstallEnv();
+    final connectivity = StreamController<bool>();
+    addTearDown(connectivity.close);
+
+    await tester.pumpWidget(buildTestable(
+      child: const InstallBanner(currentPath: '/', delay: Duration.zero, isWeb: true),
+      installEnv: env,
+      connectivityStream: connectivity.stream,
+    ));
+    connectivity.add(true);
+    await tester.pumpAndSettle();
+    expect(find.text('تطبيق الكنيسة'), findsOneWidget);
+
+    connectivity.add(false);
+    await tester.pumpAndSettle();
+    expect(find.text('تطبيق الكنيسة'), findsNothing);
+
+    connectivity.add(true);
+    await tester.pumpAndSettle();
+    expect(find.text('تطبيق الكنيسة'), findsOneWidget);
+  });
+
+  testWidgets('InstallBanner hides when soft keyboard inset is positive and returns when closed', (tester) async {
+    final env = FakeInstallEnv();
+
+    await tester.pumpWidget(buildTestable(
+      child: const InstallBanner(currentPath: '/', delay: Duration.zero, isWeb: true),
+      installEnv: env,
+      connectivityStream: Stream.value(true),
+      viewInsets: const EdgeInsets.only(bottom: 280),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('تطبيق الكنيسة'), findsNothing);
+
+    await tester.pumpWidget(buildTestable(
+      child: const InstallBanner(currentPath: '/', delay: Duration.zero, isWeb: true),
+      installEnv: env,
+      connectivityStream: Stream.value(true),
+      viewInsets: EdgeInsets.zero,
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('تطبيق الكنيسة'), findsOneWidget);
+  });
+
+  testWidgets('InstallBanner responsive layout across 320, 400, and 1400 px in AR (RTL) and EN (LTR)', (tester) async {
+    addTearDown(tester.view.reset);
+
+    for (final width in const [320.0, 400.0, 1400.0]) {
+      tester.view.physicalSize = Size(width, 800);
+      tester.view.devicePixelRatio = 1.0;
+
+      for (final (locale, expectedTitle) in const [
+        (Locale('ar'), 'تطبيق الكنيسة'),
+        (Locale('en'), 'Church App'),
+      ]) {
+        final env = FakeInstallEnv();
+        await tester.pumpWidget(buildTestable(
+          child: const InstallBanner(currentPath: '/', delay: Duration.zero, isWeb: true),
+          installEnv: env,
+          locale: locale,
+          connectivityStream: Stream.value(true),
+        ));
+        await tester.pumpAndSettle();
+
+        expect(find.text(expectedTitle), findsOneWidget, reason: '$width/$locale on /');
+        expect(tester.takeException(), isNull, reason: '$width/$locale on /');
+
+        for (final suppressedPath in const ['/ask', '/contact', '/search']) {
+          await tester.pumpWidget(buildTestable(
+            child: InstallBanner(currentPath: suppressedPath, delay: Duration.zero, isWeb: true),
+            installEnv: env,
+            locale: locale,
+            connectivityStream: Stream.value(true),
+          ));
+          await tester.pumpAndSettle();
+
+          expect(find.text(expectedTitle), findsNothing, reason: '$width/$locale on $suppressedPath');
+          expect(tester.takeException(), isNull, reason: '$width/$locale on $suppressedPath');
+        }
+      }
     }
   });
 }

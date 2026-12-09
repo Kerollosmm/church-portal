@@ -113,6 +113,8 @@ class _InstallBannerState extends ConsumerState<InstallBanner> {
 
     final env = ref.watch(installEnvProvider);
     final settings = ref.watch(installSettingsProvider);
+    final isOnline = ref.watch(connectivityProvider).value ?? true;
+    final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
 
     final osInfo = detectInstallOs(
       userAgent: env.userAgent,
@@ -132,6 +134,8 @@ class _InstallBannerState extends ConsumerState<InstallBanner> {
       now: now,
       path: widget.currentPath,
       isWeb: widget.isWeb ?? kIsWeb,
+      isOnline: isOnline,
+      keyboardOpen: keyboardOpen,
     );
 
     if (!shouldShow) return const SizedBox.shrink();
