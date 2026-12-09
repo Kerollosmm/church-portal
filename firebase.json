@@ -53,6 +53,10 @@
             {
               "key": "Permissions-Policy",
               "value": "camera=(), microphone=(), geolocation=()"
+            },
+            {
+              "key": "Content-Security-Policy",
+              "value": "default-src 'self'; base-uri 'self'; form-action 'self'; object-src 'none'; frame-ancestors 'self'; script-src 'self' 'wasm-unsafe-eval' blob: 'sha256-YYaa/Ai2XuluQa6sbDZmBFePjXaJErauT33uzHZRB1Y=' 'sha256-YE4XeMtzbmXoK0iniV4w5yeEvANP61G11Z0qhaAcoHU=' 'sha256-N3kpEfDnGZMIvG+dJIvE5lI1NKt7qqDGQieQvkwB0/g=' 'sha256-ZWdHmF/GV+qIgh+aG+BIfWaNlYa1tnUISMgZ5MRRmf8=' 'sha256-ezSeouvPXhXa294oFLBzsoY7k4hg0F/xFROpJYkXCZw=' 'sha256-RCCTzbqIaUVLn5HJYO2nGPBkSuIJeraXWjVL/PU762A=' https://www.gstatic.com https://www.google.com https://browser.sentry-cdn.com https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data: blob: https://fonts.gstatic.com; media-src 'self' blob: data:; worker-src 'self' blob:; connect-src 'self' blob: data: https://www.gstatic.com https://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firebaseinstallations.googleapis.com https://fcmregistrations.googleapis.com https://firebaseappcheck.googleapis.com https://content-firebaseappcheck.googleapis.com https://firebasevertexai.googleapis.com https://generativelanguage.googleapis.com https://www.google.com https://recaptchaenterprise.googleapis.com https://*.ingest.de.sentry.io https://cloudflareinsights.com https://api.katameros.app; frame-src 'self' https://www.google.com https://maps.google.com https://recaptcha.google.com"
             }
           ]
         },
@@ -147,7 +151,7 @@
           ]
         },
         {
-          "source": "/@(flutter_bootstrap.js|flutter_service_worker.js|index.html|version.json|firebase-messaging-sw.js|push_client.js)",
+          "source": "/@(flutter_bootstrap.js|flutter_service_worker.js|index.html|version.json|firebase-messaging-sw.js|push_client.js|boot_font.js|boot_prefs.js|boot_splash.js|cf_analytics.js)",
           "headers": [
             {
               "key": "Cache-Control",

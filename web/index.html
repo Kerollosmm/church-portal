@@ -8,6 +8,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="description" content="كنيسة القديسين مكسيموس ودوماديوس والقوي الأنبا موسى الأسود — آخر شارع 45، العصافرة قبلي، الإسكندرية. مواعيد القداسات، مدارس الأحد، وأرقام التواصل والخريطة.">
   <meta name="theme-color" content="#470812">
+  <meta name="cf-web-analytics-token" content="__CF_WEB_ANALYTICS_TOKEN__">
   <meta property="og:site_name" content="كنيسة القديسين مكسيموس ودوماديوس والقوي الأنبا موسى الأسود">
   <meta property="og:title" content="كنيسة القديسين مكسيموس ودوماديوس والقوي الأنبا موسى الأسود">
   <meta property="og:description" content="مواعيد القداسات والاجتماعات وطرق التواصل — العصافرة قبلي، الإسكندرية">
@@ -73,50 +74,7 @@
   <!-- Bundled fonts (no Google Fonts fetch): fetch Lalezar-Regular.ttf once for
        both the splash <h1> (via FontFace API) and CanvasKit's FontManifest fetch
        so no duplicate Font vs Fetch transfer occurs. -->
-  <script>
-    (function () {
-      if (typeof fetch !== 'function') return;
-      var target = new URL('assets/assets/fonts/Lalezar-Regular.ttf', document.baseURI).href;
-      var origFetch = window.fetch.bind(window);
-      var pending = origFetch(target).then(function (res) {
-        if (!res.ok) throw new Error('HTTP ' + res.status);
-        return res.arrayBuffer();
-      }).catch(function () {
-        pending = null;
-        return null;
-      });
-      if (typeof FontFace === 'function' && document.fonts) {
-        pending.then(function (buf) {
-          if (!buf) return;
-          try {
-            var face = new FontFace('Lalezar', buf.slice(0));
-            document.fonts.add(face);
-            face.load().catch(function () {});
-          } catch (e) {}
-        });
-      }
-      window.fetch = function (input, init) {
-        var reqUrl = typeof input === 'string' ? input : (input instanceof URL ? input.href : (input && input.url ? input.url : ''));
-        var resolved = '';
-        try { resolved = reqUrl ? new URL(reqUrl, document.baseURI).href : ''; } catch (e) {}
-        var method = (init && init.method) || (typeof Request === 'function' && input instanceof Request ? input.method : 'GET');
-        if (pending && resolved === target && String(method).toUpperCase() === 'GET') {
-          var p = pending;
-          pending = null;
-          window.fetch = origFetch;
-          return p.then(function (buf) {
-            if (buf) return new Response(buf.slice(0), { status: 200, headers: { 'Content-Type': 'font/ttf' } });
-            return origFetch(input, init);
-          });
-        }
-        return origFetch(input, init);
-      };
-      setTimeout(function () {
-        if (window.fetch !== origFetch) window.fetch = origFetch;
-        pending = null;
-      }, 30000);
-    })();
-  </script>
+  <script src="boot_font.js"></script>
   <!-- Preconnect/preload Firebase JS SDK (pinned to firebase_core_web supportedFirebaseJsSdkVersion) (PR 6G). -->
   <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
   <link rel="preconnect" href="https://firestore.googleapis.com" crossorigin>
@@ -135,53 +93,7 @@
           re-activates it at Firebase.initializeApp on every later load
           (reCAPTCHA Enterprise, ~700 KiB, on every page). Dropping those
           keys here means only /ask loads reCAPTCHA again. -->
-  <script id="boot-prefs">
-    (function () {
-      try {
-        // The last ?lang= wins, as Dart's Uri.queryParameters reads it (CodeRabbit on PR #39).
-        var q = new URLSearchParams(location.search).getAll('lang').pop();
-        var saved = null;
-        try { saved = localStorage.getItem('church_portal_lang'); } catch (e) {}
-        var lang = q === 'en' || q === 'ar' ? q : (saved === 'en' ? 'en' : 'ar');
-        if (lang === 'en') {
-          document.documentElement.lang = 'en';
-          document.title = 'St. Maximus & Domadius and St. Moses the Black Church';
-        }
-      } catch (e) {}
-      [function () { return localStorage; }, function () { return sessionStorage; }].forEach(function (get) {
-        try {
-          var st = get(), drop = [];
-          for (var i = 0; i < st.length; i++) {
-            var k = st.key(i);
-            if (k && k.indexOf('FlutterFire-') === 0 && k.indexOf('-recaptcha') > 0) drop.push(k);
-          }
-          drop.forEach(function (k) { st.removeItem(k); });
-        } catch (e) {}
-      });
-      // ADR-057: early capture of PWA beforeinstallprompt and appinstalled events.
-      try {
-        window.addEventListener('beforeinstallprompt', function (e) {
-          e.preventDefault();
-          window.__installPrompt = e;
-        });
-        window.addEventListener('appinstalled', function () {
-          try {
-            sessionStorage.setItem('church_portal_installed', '1');
-          } catch (e) {}
-        });
-        // Stale flag in the same tab (sessionStorage survives reloads): where
-        // getInstalledRelatedApps() exists (Chrome Android), an empty result
-        // means the PWA was uninstalled, so the banner may show again.
-        // Elsewhere the flag lasts until the tab closes (documented in ADR-057).
-        if (sessionStorage.getItem('church_portal_installed') === '1'
-            && navigator.getInstalledRelatedApps) {
-          navigator.getInstalledRelatedApps().then(function (apps) {
-            if (!apps || apps.length === 0) sessionStorage.removeItem('church_portal_installed');
-          }).catch(function () {});
-        }
-      } catch (e) {}
-    })();
-  </script>
+  <script id="boot-prefs" src="boot_prefs.js"></script>
   <link rel="manifest" href="manifest.json">
   <!-- First paint (ADR-037, redesigned in ADR-044): a liturgical loading
        screen (parish seal, church name in Lalezar, a thin gold progress
@@ -307,142 +219,14 @@
     </div>
     <div id="splash-text" class="sr-only" role="status" aria-live="polite">جارٍ التحميل…</div>
   </div>
-  <script>
-    var appStarted = false;
-    // Hide the loading screen once (fade, then remove).
-    function splashDone() {
-      var s = document.getElementById('splash'); if (!s || s.classList.contains('gone')) return;
-      // Fade out over the first content frame (its hero art fades in), then remove.
-      s.classList.add('gone');
-      setTimeout(function () { s.remove(); }, 600);
-    }
-    // ADR-038: Flutter's first frame no longer hides the screen by itself —
-    // the app says when its first real content is painted. Cap: 9 s after the
-    // first frame (the app then shows its fallback / loading states).
-    window.addEventListener('app-content-ready', function () {
-      try { if (typeof performance !== 'undefined' && performance.mark) performance.mark('app-content-ready'); } catch (e) {}
-    });
-    window.addEventListener('app-content-ready', splashDone);
-    window.addEventListener('flutter-first-frame', function () {
-      try { if (typeof performance !== 'undefined' && performance.mark) performance.mark('flutter-first-frame'); } catch (e) {}
-      appStarted = true;
-      // The app is up under the loading screen: it stays visible until the
-      // first content paints, but no longer swallows taps and clicks.
-      var sp = document.getElementById('splash'); if (sp) sp.classList.add('passthrough');
-      if (window.__appContentReady) { splashDone(); return; }
-      setTimeout(splashDone, 9000);
-    });
-    // Failure path: replace the progress indicator with a message + reload link if the
-    // bootstrap script fails to load or Flutter never renders a frame.
-    function splashFailed() {
-      if (appStarted) return;
-      var s = document.getElementById('splash'); if (!s) return;
-      var prog = s.querySelector('.progress-track, .ring'); if (prog) prog.remove();
-      var t = document.getElementById('splash-text');
-      if (t) {
-        t.className = 'splash-error';
-        t.innerHTML = 'تعذّر تحميل الموقع. <a href="" onclick="location.reload();return false;" style="color:#6E1C1C;font-weight:700;text-decoration:underline;">أعد المحاولة</a>' +
-          '<br><span lang="en" dir="ltr" style="display:inline-block;margin-top:6px;opacity:0.85;">Could not load the site. <a href="" onclick="location.reload();return false;" style="color:#6E1C1C;font-weight:700;text-decoration:underline;">Reload</a></span>';
-      }
-    }
-    window.addEventListener('error', function (e) {
-      if (e && e.target && e.target.tagName === 'SCRIPT' && !e.target.hasAttribute('data-optional')) splashFailed();
-    }, true);
-    setTimeout(splashFailed, 30000);
-  </script>
-  <script>
-    // Line-break shim (ADR-037). Flutter's web engine finds line-break
-    // opportunities with Chrome's non-standard Intl.v8BreakIterator, which
-    // Chrome reports as a deprecated API (Lighthouse "Uses deprecated APIs").
-    // This replaces it with an implementation on top of the standard
-    // Intl.Segmenter (graphemes) following the UAX #14 rules that matter for
-    // Arabic / Latin text: break after spaces, after dashes / slashes / ZWSP,
-    // around CJK ideographs, mandatory breaks after newlines; never inside a
-    // grapheme. Remove once the engine stops calling v8BreakIterator.
-    (function () {
-      if (typeof Intl !== 'object' || typeof Intl.Segmenter !== 'function' || !('v8BreakIterator' in Intl)) return;
-      var graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
-      var NL = /[\n\v\f\r\u0085\u2028\u2029]/;
-      var SP = /[ \t\u1680\u2000-\u2006\u2008-\u200A\u205F\u3000]/;
-      var NO_BREAK_BEFORE = /[\s)\]}!?,.:;\/\u060C\u061B\u061F\u06D4\u3001\u3002\uFF0C\uFF0E\u00BB\u203A\u2019\u201D%\u066A\u200D\u00A0\u202F\u2060\uFEFF]/;
-      var BREAK_AFTER = /[\u2010\u2012\u2013\u2014\u200B\/|\u00AD]/;
-      var HYPHEN = /-/;
-      var CJK = /[\u2E80-\u9FFF\uAC00-\uD7AF\uF900-\uFAFF\u3040-\u30FF]/;
-      var LETTER = /[\p{L}\p{N}]/u;
-      function Shim() { this._b = [0]; this._i = 0; this._len = 0; this._hard = {}; }
-      Shim.prototype.adoptText = function (text) {
-        text = String(text);
-        var b = [0], hard = {}, starts = [];
-        var it = graphemes.segment(text)[Symbol.iterator](), s;
-        while (!(s = it.next()).done) starts.push(s.value);
-        for (var k = 1; k < starts.length; k++) {
-          var prev = starts[k - 1].segment, next = starts[k].segment, at = starts[k].index;
-          var p = prev.charAt(prev.length - 1), n = next.charAt(0);
-          if (p === '\r' && n === '\n') continue;
-          if (NL.test(p)) { b.push(at); hard[at] = true; continue; }
-          if (NL.test(n) || NO_BREAK_BEFORE.test(n)) continue;
-          if (SP.test(p)) { b.push(at); continue; }
-          if (p === '/' && /\d/.test(n) && k > 1 && /\d/.test(starts[k - 2].segment)) continue;
-          if (BREAK_AFTER.test(p) && (p === '/' || LETTER.test(n))) { b.push(at); continue; }
-          if (/[\u2026}]/.test(p)) { b.push(at); continue; }
-          if (HYPHEN.test(p) && /[\p{L}]/u.test(n) && k > 1 && !/\s/.test(starts[k - 2].segment)) { b.push(at); continue; }
-          if (/[)\]}]/.test(p) && /[(\[{]/.test(n)) { b.push(at); continue; }
-          if (/[?!]/.test(p) && LETTER.test(n)) { b.push(at); continue; }
-          if (/[(\[{]/.test(p)) continue; // UAX #14 LB14: never break after an opening bracket
-          if (CJK.test(p) || CJK.test(n)) { b.push(at); continue; }
-        }
-        if (text.length > 0) { b.push(text.length); hard[text.length] = true; }
-        this._b = b; this._i = 0; this._len = text.length; this._hard = hard;
-      };
-      Shim.prototype.first = function () { this._i = 0; return this._b[0]; };
-      Shim.prototype.next = function () {
-        if (this._i + 1 >= this._b.length) { this._i = this._b.length; return -1; }
-        this._i++; return this._b[this._i];
-      };
-      Shim.prototype.current = function () { return this._i < this._b.length ? this._b[this._i] : -1; };
-      Shim.prototype.breakType = function () {
-        var c = this.current();
-        return this._hard[c] ? 'none' : 'none';
-      };
-      try {
-        Object.defineProperty(Intl, 'v8BreakIterator', { value: Shim, writable: true, configurable: true, enumerable: false });
-      } catch (e) {}
-    })();
-  </script>
-  <script>window.flutterfire_ignore_scripts = ['messaging', 'auth'];</script>
-  <script src="flutter_bootstrap.js" async fetchpriority="high" onerror="splashFailed()"></script>
+  <script src="boot_splash.js"></script>
+  <script src="flutter_bootstrap.js" async fetchpriority="high"></script>
   <!-- ADR-130: Privacy-light cookieless visitor measurement (Cloudflare Web Analytics).
        Loaded off the critical path (on window load) ONLY on the canonical production host
        (maximos-domadios-church.web.app) when CF_WEB_ANALYTICS_TOKEN is injected at build time
        and the initial route is not /admin. Because Firebase Hosting is not proxied through
        Cloudflare, SPA transitions into /admin after entering on a public route cannot be blocked
        by proxy Rules and should be filtered in the Cloudflare dashboard when viewing reports. -->
-  <script id="cf-web-analytics">
-    (function () {
-      var token = '__CF_WEB_ANALYTICS_TOKEN__';
-      if (!token || token.indexOf('__') !== -1 || !/^[a-f0-9]{16,64}$/i.test(token)) return;
-      var host = (location.hostname || '').toLowerCase();
-      if (host !== 'maximos-domadios-church.web.app') return;
-      var path = (location.pathname || '/').toLowerCase();
-      var hash = (location.hash || '').toLowerCase();
-      if (path === '/admin' || path.indexOf('/admin/') === 0 || hash === '#/admin' || hash.indexOf('#/admin/') === 0 || hash.indexOf('#/admin?') === 0) return;
-      function loadBeacon() {
-        if (document.getElementById('cf-web-analytics-beacon')) return;
-        var s = document.createElement('script');
-        s.id = 'cf-web-analytics-beacon';
-        s.defer = true;
-        s.setAttribute('fetchpriority', 'low');
-        s.src = 'https://static.cloudflareinsights.com/beacon.min.js';
-        s.setAttribute('data-cf-beacon', JSON.stringify({ token: token }));
-        s.setAttribute('data-optional', '1');
-        (document.body || document.head || document.documentElement).appendChild(s);
-      }
-      if (document.readyState === 'complete') {
-        loadBeacon();
-      } else {
-        window.addEventListener('load', loadBeacon, { once: true });
-      }
-    })();
-  </script>
+  <script id="cf-web-analytics" src="cf_analytics.js" defer></script>
 </body>
 </html>

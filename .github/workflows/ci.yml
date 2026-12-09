@@ -125,3 +125,6 @@ jobs:
       - name: Firestore rules tests (emulator)
         working-directory: tool/rules_test
         run: npm test
+      - name: Hosting CSP header tests (emulator)
+        working-directory: tool/rules_test
+        run: npm run test:hosting

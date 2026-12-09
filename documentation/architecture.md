@@ -147,8 +147,7 @@ CI/CD. التفاصيل الأعمق بالإنجليزية في [`docs/memory-b
   - `legacy-redirect` → موقع `asafra-church-portal` يحوّل أي رابط بتحويل دائم **301** إلى
     `https://maximos-domadios-church.web.app/<نفس المسار>`.
 - الترويسات: تخزين دائم (`public, max-age=31536000, immutable`) للحزمة المبصّمة `/main.*.dart.js` فقط (`tool/fingerprint_web_bundle.py`، PR 6G)، و`Cache-Control: no-cache` للأجزاء المؤجلة (`main.dart.js_*.part.js`) والنسخة غير المبصّمة، و`no-cache, max-age=0, must-revalidate` للصفحات و`flutter_bootstrap.js` و`index.html` (مما يسمح لـ `bfcache` باستعادة الصفحة، علمًا أن الاستعادة من `bfcache` لا ترسل طلبًا ولا تعيد التحقق من الـ HTML بينما تتحقق التحميلات الأخرى لهذه الموارد مع الخادم عند كل طلب — `ADR-122`)، وتخزين **7 أيام** للصور والخطوط و `canvaskit`، مع ترويسات أمان
-  (`X-Content-Type-Options`, `Referrer-Policy`, `X-Frame-Options`, HSTS, `Permissions-Policy`). لا توجد CSP؛ إن
-  أُضيفت يجب أن تسمح بـ `browser.sentry-cdn.com` و `*.ingest.de.sentry.io`.
+  (`X-Content-Type-Options`, `Referrer-Policy`, `X-Frame-Options`, HSTS, `Permissions-Policy`, و`Content-Security-Policy` مع `object-src 'none'` و`frame-ancestors 'self'` وبدون `'unsafe-inline'` في `script-src`، مع السماح بنطاقات Firebase وreCAPTCHA و`browser.sentry-cdn.com` و`*.ingest.de.sentry.io` وCloudflare Web Analytics وخرائط Google).
 
 ## 9. CI/CD (`.github/workflows/`)
 

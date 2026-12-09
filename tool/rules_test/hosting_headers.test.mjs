@@ -1,0 +1,64 @@
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import test, { describe } from 'node:test';
+
+const HOSTING_HOST = process.env.FIREBASE_HOSTING_EMULATOR_HOST || '127.0.0.1:5000';
+
+function fetchPath(urlPath) {
+  return new Promise((resolve, reject) => {
+    const [host, portStr] = HOSTING_HOST.split(':');
+    const req = http.request(
+      {
+        hostname: host,
+        port: Number(portStr || 5000),
+        path: urlPath,
+        method: 'GET',
+      },
+      (res) => {
+        let body = '';
+        res.setEncoding('utf8');
+        res.on('data', (chunk) => {
+          body += chunk;
+        });
+        res.on('end', () => {
+          resolve({
+            statusCode: res.statusCode,
+            headers: res.headers,
+            body,
+          });
+        });
+      },
+    );
+    req.on('error', reject);
+    req.end();
+  });
+}
+
+describe('Firebase Hosting emulator Content-Security-Policy headers', () => {
+  test('/ and /admin return non-empty Content-Security-Policy with object-src none and frame-ancestors self', async () => {
+    const missingRoutes = [];
+
+    for (const p of ['/', '/admin']) {
+      const res = await fetchPath(p);
+      assert.equal(res.statusCode, 200, `Expected HTTP 200 for ${p}, got ${res.statusCode}`);
+
+      const csp = res.headers['content-security-policy'];
+      const hasHeaderCsp = Boolean(csp && String(csp).trim().length > 0);
+      const hasMetaCsp = /<meta[^>]+http-equiv\s*=\s*["']?content-security-policy["']?/i.test(res.body);
+      if (!hasHeaderCsp && !hasMetaCsp) {
+        missingRoutes.push(p);
+      }
+
+      assert.ok(hasHeaderCsp, `${p} must return a non-empty Content-Security-Policy HTTP header`);
+      assert.match(csp, /\bobject-src\s+'none'/, `${p} CSP must contain object-src 'none'`);
+      assert.match(csp, /\bframe-ancestors\s+'self'/, `${p} CSP must contain frame-ancestors 'self'`);
+      assert.match(csp, /\bdefault-src\s+'self'/, `${p} CSP must contain default-src 'self'`);
+      assert.match(csp, /\bbase-uri\s+'self'/, `${p} CSP must contain base-uri 'self'`);
+      assert.match(csp, /\bscript-src\b[^;]*'wasm-unsafe-eval'/, `${p} CSP script-src must allow wasm-unsafe-eval`);
+      assert.doesNotMatch(csp, /\bscript-src\b[^;]*'unsafe-inline'/, `${p} CSP script-src must not allow unsafe-inline`);
+      assert.doesNotMatch(csp, /\bscript-src\b[^;]*'unsafe-eval'/, `${p} CSP script-src must not allow unsafe-eval`);
+    }
+
+    assert.deepEqual(missingRoutes, [], `Routes missing CSP: ${missingRoutes.join(', ')}`);
+  });
+});

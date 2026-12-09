@@ -307,7 +307,9 @@ void main() {
     );
     expect(cache('**/*.html'), 'no-cache, max-age=0, must-revalidate');
     expect(
-      cache('/@(flutter_bootstrap.js|flutter_service_worker.js|index.html|version.json|firebase-messaging-sw.js|push_client.js)'),
+      cache(
+        '/@(flutter_bootstrap.js|flutter_service_worker.js|index.html|version.json|firebase-messaging-sw.js|push_client.js|boot_font.js|boot_prefs.js|boot_splash.js|cf_analytics.js)',
+      ),
       'no-cache, max-age=0, must-revalidate',
     );
     expect(cache('canvaskit/**'), 'public, max-age=604800');

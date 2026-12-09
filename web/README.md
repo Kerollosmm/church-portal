@@ -5,10 +5,10 @@ The `web` component package provides the web application host shell, Progressive
 
 ## Interface
 - **HTML Shell & Bootstrap Scripts:**
-  - `[web/index.html:#boot-prefs]`: Inline startup script running synchronously after `<title>`, determining initial language from `?lang=` or `localStorage.church_portal_lang`, clearing cached `FlutterFire-*-recaptcha` tokens to maintain lazy App Check activation (ADR-037), and capturing `beforeinstallprompt` / `appinstalled` events (ADR-057).
-  - `[web/index.html:splashDone]`: Lifecycle callback fading out and removing the `#splash` liturgical loading screen when `app-content-ready` triggers or capped at 9 seconds after `flutter-first-frame`.
-  - `[web/index.html:splashFailed]`: Failure fallback displaying an Arabic/English error state and reload anchor if the bootstrap script fails to load or Flutter does not render within 30 seconds.
-  - `[web/index.html:Intl.v8BreakIterator Shim]`: Custom `Intl.v8BreakIterator` polyfill using `Intl.Segmenter` (grapheme granularity) and Unicode UAX #14 rules for Arabic and Latin text word/line breaking.
+  - `[web/boot_font.js]`: Deduplicated single fetch for `Lalezar-Regular.ttf` shared between splash `<h1>` (`FontFace`) and CanvasKit.
+  - `[web/boot_prefs.js]` (`#boot-prefs`): External startup script running synchronously after `<title>`, determining initial language from `?lang=` or `localStorage.church_portal_lang`, clearing cached `FlutterFire-*-recaptcha` tokens to maintain lazy App Check activation (ADR-037), and capturing `beforeinstallprompt` / `appinstalled` events (ADR-057).
+  - `[web/boot_splash.js]` (`splashDone`, `splashFailed`, `Intl.v8BreakIterator` shim): External boot script managing splash screen fade-out (`app-content-ready` / 9s cap after `flutter-first-frame`), 30s failure fallback with CSP-safe click listeners, custom `Intl.Segmenter` UAX #14 shim, and `window.flutterfire_ignore_scripts`.
+  - `[web/cf_analytics.js]` (`#cf-web-analytics`): External Cloudflare Web Analytics loader reading the build-injected token from `<meta name="cf-web-analytics-token">`.
   - `[web/index.html:JSON-LD Schema]`: Structured schema.org `Church` metadata specifying verified coordinates, parish contact phone, social channels, and address.
 - **Push Notification & Service Worker Bridges:**
   - `[web/push_client.js:window.__churchPortalPush]`: Push notification bridge object exposed on `window`:
