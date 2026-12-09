@@ -302,7 +302,54 @@ void main() {
       );
     });
 
-    test('returns false on /admin route', () {
+    test('returns false on /admin, /ask, /contact, and /search routes and subpaths', () {
+      for (final blockedPath in const [
+        '/admin',
+        '/admin/settings',
+        '/ask',
+        '/ask/session',
+        '/ask?q=mass',
+        '/contact',
+        '/contact/sent',
+        '/search',
+        '/search/results',
+        '/search?q=liturgy',
+      ]) {
+        expect(
+          shouldShowInstallBanner(
+            settings: settings,
+            os: InstallOs.android,
+            isStandalone: false,
+            installedEventReceived: false,
+            dismissedUntil: null,
+            now: now,
+            path: blockedPath,
+            isWeb: true,
+          ),
+          isFalse,
+          reason: 'Expected banner to be suppressed on $blockedPath',
+        );
+      }
+
+      for (final allowedPath in const ['/', '/mass-schedule', '/asking']) {
+        expect(
+          shouldShowInstallBanner(
+            settings: settings,
+            os: InstallOs.android,
+            isStandalone: false,
+            installedEventReceived: false,
+            dismissedUntil: null,
+            now: now,
+            path: allowedPath,
+            isWeb: true,
+          ),
+          isTrue,
+          reason: 'Expected banner to be allowed on $allowedPath',
+        );
+      }
+    });
+
+    test('returns false when offline or when soft keyboard is open', () {
       expect(
         shouldShowInstallBanner(
           settings: settings,
@@ -311,8 +358,24 @@ void main() {
           installedEventReceived: false,
           dismissedUntil: null,
           now: now,
-          path: '/admin',
+          path: '/',
           isWeb: true,
+          isOnline: false,
+        ),
+        isFalse,
+      );
+
+      expect(
+        shouldShowInstallBanner(
+          settings: settings,
+          os: InstallOs.ios,
+          isStandalone: false,
+          installedEventReceived: false,
+          dismissedUntil: null,
+          now: now,
+          path: '/mass-schedule',
+          isWeb: true,
+          keyboardOpen: true,
         ),
         isFalse,
       );
@@ -325,10 +388,12 @@ void main() {
           installedEventReceived: false,
           dismissedUntil: null,
           now: now,
-          path: '/admin/settings',
+          path: '/mass-schedule',
           isWeb: true,
+          isOnline: true,
+          keyboardOpen: false,
         ),
-        isFalse,
+        isTrue,
       );
     });
 
