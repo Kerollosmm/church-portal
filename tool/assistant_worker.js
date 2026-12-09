@@ -174,7 +174,7 @@ function validFirebaseClaims(header, payload, projectId, nowSec) {
 
 function parseCacheControlMaxAge(headerValue) {
   const m = /max-age=(\d+)/i.exec(headerValue || '');
-  const raw = m ? parseInt(m[1], 10) : JWKS_DEFAULT_TTL_SEC;
+  const raw = m ? Number.parseInt(m[1], 10) : JWKS_DEFAULT_TTL_SEC;
   if (!Number.isFinite(raw)) return JWKS_DEFAULT_TTL_SEC;
   return Math.max(JWKS_MIN_TTL_SEC, Math.min(JWKS_MAX_TTL_SEC, raw));
 }
@@ -200,32 +200,25 @@ async function importJwksKeys(jwks) {
   return map;
 }
 
-async function loadFirebaseJwks(env, opts, nowMs, forceRefresh = false) {
-  if (!forceRefresh && _jwksCache && nowMs < _jwksCache.expiresAtMs) {
-    return _jwksCache.keysByKid;
-  }
-  if (forceRefresh && _jwksCache && nowMs - _jwksCache.fetchedAtMs < JWKS_REFRESH_COOLDOWN_MS) {
-    return _jwksCache.keysByKid;
-  }
-
-  if (!forceRefresh && env?.PUSH_KV?.get) {
-    try {
-      const stored = await env.PUSH_KV.get(JWKS_KV_KEY);
-      if (stored) {
-        const parsed = JSON.parse(stored);
-        if (parsed?.jwks && typeof parsed.expiresAtMs === 'number' && nowMs < parsed.expiresAtMs) {
-          const keysByKid = await importJwksKeys(parsed.jwks);
-          if (keysByKid.size > 0) {
-            _jwksCache = { keysByKid, expiresAtMs: parsed.expiresAtMs, fetchedAtMs: nowMs };
-            return keysByKid;
-          }
-        }
-      }
-    } catch (_) {
-      // Fail-open to network fetch.
+async function readJwksFromKv(env, nowMs) {
+  if (!env?.PUSH_KV?.get) return null;
+  try {
+    const stored = await env.PUSH_KV.get(JWKS_KV_KEY);
+    if (!stored) return null;
+    const parsed = JSON.parse(stored);
+    if (!parsed?.jwks || typeof parsed.expiresAtMs !== 'number' || nowMs >= parsed.expiresAtMs) {
+      return null;
     }
+    const keysByKid = await importJwksKeys(parsed.jwks);
+    if (keysByKid.size === 0) return null;
+    _jwksCache = { keysByKid, expiresAtMs: parsed.expiresAtMs, fetchedAtMs: nowMs };
+    return keysByKid;
+  } catch (_) {
+    return null;
   }
+}
 
+async function fetchJwksFromNetwork(opts) {
   const fetchImpl = opts.fetchImpl || fetch;
   const url = opts.jwksUrl || FIREBASE_JWKS_URL;
   let res;
@@ -246,17 +239,36 @@ async function loadFirebaseJwks(env, opts, nowMs, forceRefresh = false) {
   if (keysByKid.size === 0) return null;
 
   const ttlSec = parseCacheControlMaxAge(res.headers?.get?.('cache-control'));
-  const expiresAtMs = nowMs + ttlSec * 1000;
-  _jwksCache = { keysByKid, expiresAtMs, fetchedAtMs: nowMs };
+  return { jwks, keysByKid, ttlSec };
+}
 
-  if (env?.PUSH_KV?.put) {
-    try {
-      await env.PUSH_KV.put(JWKS_KV_KEY, JSON.stringify({ jwks, expiresAtMs }), { expirationTtl: ttlSec });
-    } catch (_) {
-      // Do not fail auth on KV cache write error.
-    }
+async function writeJwksToKv(env, jwks, expiresAtMs, ttlSec) {
+  if (!env?.PUSH_KV?.put) return;
+  try {
+    await env.PUSH_KV.put(JWKS_KV_KEY, JSON.stringify({ jwks, expiresAtMs }), { expirationTtl: ttlSec });
+  } catch (_) {
+    // Do not fail auth on KV cache write error.
   }
-  return keysByKid;
+}
+
+async function loadFirebaseJwks(env, opts, nowMs, forceRefresh = false) {
+  if (!forceRefresh && _jwksCache && nowMs < _jwksCache.expiresAtMs) {
+    return _jwksCache.keysByKid;
+  }
+  if (forceRefresh && _jwksCache && nowMs - _jwksCache.fetchedAtMs < JWKS_REFRESH_COOLDOWN_MS) {
+    return _jwksCache.keysByKid;
+  }
+
+  const cached = forceRefresh ? null : await readJwksFromKv(env, nowMs);
+  if (cached) return cached;
+
+  const fetched = await fetchJwksFromNetwork(opts);
+  if (!fetched) return null;
+
+  const expiresAtMs = nowMs + fetched.ttlSec * 1000;
+  _jwksCache = { keysByKid: fetched.keysByKid, expiresAtMs, fetchedAtMs: nowMs };
+  await writeJwksToKv(env, fetched.jwks, expiresAtMs, fetched.ttlSec);
+  return fetched.keysByKid;
 }
 
 async function authorizeRequest(request, env, opts, now) {
@@ -339,114 +351,130 @@ function parseAssistantBody(raw, env) {
   return { body: { model, history: body.history, prompt: body.prompt } };
 }
 
-function formatGroundingSummary(church, liturgies, meetings, alerts) {
+function joinBilingual(ar, en) {
+  return [ar, en].filter(Boolean).join(' / ');
+}
+
+function formatPhoneEntry(p) {
+  return p?.number ? `${p.labelAr || p.labelEn || 'Phone'}: ${p.number}` : '';
+}
+
+function formatChurchHeaderLines(church) {
   const lines = [];
-  if (church?.nameAr || church?.nameEn) {
-    lines.push(`Church: ${[church.nameAr, church.nameEn].filter(Boolean).join(' / ')}`);
-  }
-  if (church?.addressAr || church?.addressEn) {
-    lines.push(`Address: ${[church.addressAr, church.addressEn].filter(Boolean).join(' / ')}`);
-  }
-  if (Array.isArray(church?.phones) && church.phones.length > 0) {
-    const phones = church.phones
-      .map((p) => (p?.number ? `${p.labelAr || p.labelEn || 'Phone'}: ${p.number}` : ''))
-      .filter(Boolean);
-    if (phones.length > 0) lines.push(`Phones: ${phones.join(' | ')}`);
-  }
-  const activeAlerts = alerts.filter((d) => d.data?.visible !== false && d.data?.active !== false && !isSoftDeleted(d.data));
-  if (activeAlerts.length > 0) {
-    lines.push('## Announcements');
-    for (const a of activeAlerts.slice(0, 10)) {
-      const title = [a.data.titleAr, a.data.titleEn].filter(Boolean).join(' / ');
-      const body = [a.data.bodyAr, a.data.bodyEn].filter(Boolean).join(' / ');
-      if (title || body) lines.push(`- ${title}${body ? `: ${body}` : ''}`);
-    }
-  }
+  const name = joinBilingual(church?.nameAr, church?.nameEn);
+  if (name) lines.push(`Church: ${name}`);
+  const address = joinBilingual(church?.addressAr, church?.addressEn);
+  if (address) lines.push(`Address: ${address}`);
+  const phones = Array.isArray(church?.phones) ? church.phones.map(formatPhoneEntry).filter(Boolean) : [];
+  if (phones.length > 0) lines.push(`Phones: ${phones.join(' | ')}`);
+  return lines;
+}
+
+function formatAlertLine(alert) {
+  const title = joinBilingual(alert.data?.titleAr, alert.data?.titleEn);
+  const body = joinBilingual(alert.data?.bodyAr, alert.data?.bodyEn);
+  if (!title && !body) return null;
+  return `- ${title}${body ? `: ${body}` : ''}`;
+}
+
+function formatScheduleLine(item, useName = false) {
+  const title = useName
+    ? joinBilingual(item.data?.nameAr || item.data?.titleAr, item.data?.nameEn || item.data?.titleEn)
+    : joinBilingual(item.data?.titleAr, item.data?.titleEn);
+  const time = [item.data?.start, item.data?.end].filter(Boolean).join('-');
+  const day = item.data?.weekday != null ? `day ${item.data.weekday}` : '';
+  return `- ${[day, time, title].filter(Boolean).join(' ')}`;
+}
+
+function formatSection(heading, items, limit, formatItem) {
+  if (items.length === 0) return [];
+  const formatted = items.slice(0, limit).map(formatItem).filter(Boolean);
+  return formatted.length > 0 ? [heading, ...formatted] : [];
+}
+
+export function formatGroundingSummary(church, liturgies, meetings, alerts) {
+  const activeAlerts = alerts.filter(
+    (d) => d.data?.visible !== false && d.data?.active !== false && !isSoftDeleted(d.data),
+  );
   const visibleLiturgies = liturgies.filter((d) => d.data?.visible !== false && !isSoftDeleted(d.data));
-  if (visibleLiturgies.length > 0) {
-    lines.push('## Liturgies');
-    for (const l of visibleLiturgies.slice(0, 60)) {
-      const title = [l.data.titleAr, l.data.titleEn].filter(Boolean).join(' / ');
-      const time = [l.data.start, l.data.end].filter(Boolean).join('-');
-      const day = l.data.weekday != null ? `day ${l.data.weekday}` : '';
-      lines.push(`- ${[day, time, title].filter(Boolean).join(' ')}`);
-    }
-  }
   const visibleMeetings = meetings.filter((d) => d.data?.visible !== false && !isSoftDeleted(d.data));
-  if (visibleMeetings.length > 0) {
-    lines.push('## Meetings');
-    for (const m of visibleMeetings.slice(0, 40)) {
-      const title = [m.data.nameAr || m.data.titleAr, m.data.nameEn || m.data.titleEn].filter(Boolean).join(' / ');
-      const time = [m.data.start, m.data.end].filter(Boolean).join('-');
-      const day = m.data.weekday != null ? `day ${m.data.weekday}` : '';
-      lines.push(`- ${[day, time, title].filter(Boolean).join(' ')}`);
-    }
-  }
+  const lines = [
+    ...formatChurchHeaderLines(church),
+    ...formatSection('## Announcements', activeAlerts, 10, formatAlertLine),
+    ...formatSection('## Liturgies', visibleLiturgies, 60, (l) => formatScheduleLine(l, false)),
+    ...formatSection('## Meetings', visibleMeetings, 40, (m) => formatScheduleLine(m, true)),
+  ];
   return lines.join('\n').slice(0, MAX_GROUNDING_CHARS);
+}
+
+async function readGroundingFromKv(env, nowMs) {
+  if (!env?.PUSH_KV?.get) return null;
+  try {
+    const stored = await env.PUSH_KV.get(GROUNDING_KV_KEY);
+    if (!stored) return null;
+    const parsed = JSON.parse(stored);
+    if (typeof parsed?.text !== 'string' || typeof parsed.expiresAtMs !== 'number' || nowMs >= parsed.expiresAtMs) {
+      return null;
+    }
+    _groundingCache = { text: parsed.text, expiresAtMs: parsed.expiresAtMs };
+    return parsed.text;
+  } catch (_) {
+    return null;
+  }
+}
+
+async function writeGroundingToKv(env, text, expiresAtMs) {
+  if (!env?.PUSH_KV?.put) return;
+  try {
+    await env.PUSH_KV.put(GROUNDING_KV_KEY, JSON.stringify({ text, expiresAtMs }), {
+      expirationTtl: GROUNDING_TTL_SEC,
+    });
+  } catch (_) {
+    // Non-fatal KV cache write failure.
+  }
+}
+
+async function fetchFirestoreGrounding(env, opts, nowMs) {
+  const sa =
+    typeof env.FIREBASE_SERVICE_ACCOUNT === 'string'
+      ? JSON.parse(env.FIREBASE_SERVICE_ACCOUNT)
+      : env.FIREBASE_SERVICE_ACCOUNT;
+  const projectId = env.FIREBASE_PROJECT_ID || sa?.project_id || DEFAULT_FIREBASE_PROJECT_ID;
+  const fetchImpl = opts.fetchImpl || fetch;
+  const token = await getCachedAccessToken(sa, env, fetchImpl, nowMs);
+  const [settingsMap, liturgies, meetings, alerts] = await Promise.all([
+    batchGetDocs(projectId, token, ['settings/church', 'settings/assistant'], fetchImpl),
+    listCollection(projectId, token, 'liturgies', fetchImpl),
+    listCollection(projectId, token, 'meetings', fetchImpl),
+    listCollection(projectId, token, 'alerts', fetchImpl),
+  ]);
+  const church = settingsMap.get('settings/church')?.data || null;
+  const assistant = settingsMap.get('settings/assistant')?.data || null;
+  const summary = formatGroundingSummary(church, liturgies, meetings, alerts);
+  const adminPersona =
+    typeof assistant?.instructions === 'string' && assistant.instructions.trim()
+      ? `\n\n## Persona (set by the church)\n${assistant.instructions.trim().slice(0, 4000)}`
+      : '';
+  return summary
+    ? `${SERVER_SYSTEM_INSTRUCTION}${adminPersona}\n\n## Church Data\n${summary}`
+    : `${SERVER_SYSTEM_INSTRUCTION}${adminPersona}`;
 }
 
 async function resolveServerSystemInstruction(env, opts, nowMs) {
   if (typeof env?.ASSISTANT_GROUNDING_CONTEXT === 'string' && env.ASSISTANT_GROUNDING_CONTEXT.trim()) {
     return `${SERVER_SYSTEM_INSTRUCTION}\n\n## Church Data\n${env.ASSISTANT_GROUNDING_CONTEXT.trim().slice(0, MAX_GROUNDING_CHARS)}`;
   }
-  if (!env?.FIREBASE_SERVICE_ACCOUNT) {
-    return SERVER_SYSTEM_INSTRUCTION;
-  }
+  if (!env?.FIREBASE_SERVICE_ACCOUNT) return SERVER_SYSTEM_INSTRUCTION;
+  if (_groundingCache && nowMs < _groundingCache.expiresAtMs) return _groundingCache.text;
 
-  if (_groundingCache && nowMs < _groundingCache.expiresAtMs) {
-    return _groundingCache.text;
-  }
-
-  if (env?.PUSH_KV?.get) {
-    try {
-      const stored = await env.PUSH_KV.get(GROUNDING_KV_KEY);
-      if (stored) {
-        const parsed = JSON.parse(stored);
-        if (typeof parsed?.text === 'string' && typeof parsed.expiresAtMs === 'number' && nowMs < parsed.expiresAtMs) {
-          _groundingCache = { text: parsed.text, expiresAtMs: parsed.expiresAtMs };
-          return parsed.text;
-        }
-      }
-    } catch (_) {
-      // Fall through to refresh.
-    }
-  }
+  const cached = await readGroundingFromKv(env, nowMs);
+  if (cached) return cached;
 
   try {
-    const sa =
-      typeof env.FIREBASE_SERVICE_ACCOUNT === 'string'
-        ? JSON.parse(env.FIREBASE_SERVICE_ACCOUNT)
-        : env.FIREBASE_SERVICE_ACCOUNT;
-    const projectId = env.FIREBASE_PROJECT_ID || sa?.project_id || DEFAULT_FIREBASE_PROJECT_ID;
-    const fetchImpl = opts.fetchImpl || fetch;
-    const token = await getCachedAccessToken(sa, env, fetchImpl, nowMs);
-    const [settingsMap, liturgies, meetings, alerts] = await Promise.all([
-      batchGetDocs(projectId, token, ['settings/church', 'settings/assistant'], fetchImpl),
-      listCollection(projectId, token, 'liturgies', fetchImpl),
-      listCollection(projectId, token, 'meetings', fetchImpl),
-      listCollection(projectId, token, 'alerts', fetchImpl),
-    ]);
-    const church = settingsMap.get('settings/church')?.data || null;
-    const assistant = settingsMap.get('settings/assistant')?.data || null;
-    const summary = formatGroundingSummary(church, liturgies, meetings, alerts);
-    const adminPersona =
-      typeof assistant?.instructions === 'string' && assistant.instructions.trim()
-        ? `\n\n## Persona (set by the church)\n${assistant.instructions.trim().slice(0, 4000)}`
-        : '';
-    const fullText = summary
-      ? `${SERVER_SYSTEM_INSTRUCTION}${adminPersona}\n\n## Church Data\n${summary}`
-      : `${SERVER_SYSTEM_INSTRUCTION}${adminPersona}`;
+    const fullText = await fetchFirestoreGrounding(env, opts, nowMs);
     const expiresAtMs = nowMs + GROUNDING_TTL_SEC * 1000;
     _groundingCache = { text: fullText, expiresAtMs };
-    if (env?.PUSH_KV?.put) {
-      try {
-        await env.PUSH_KV.put(GROUNDING_KV_KEY, JSON.stringify({ text: fullText, expiresAtMs }), {
-          expirationTtl: GROUNDING_TTL_SEC,
-        });
-      } catch (_) {
-        // Non-fatal KV cache write failure.
-      }
-    }
+    await writeGroundingToKv(env, fullText, expiresAtMs);
     return fullText;
   } catch (_) {
     return SERVER_SYSTEM_INSTRUCTION;

@@ -9,6 +9,7 @@ import {
   SERVER_SYSTEM_INSTRUCTION,
   _resetAssistantWorkerCachesForTesting,
   cairoDayKey,
+  formatGroundingSummary,
   handleAssistantRequest,
 } from './assistant_worker.js';
 import { base64UrlEncode, base64UrlFromBytes } from './firestore_rest.js';
@@ -359,4 +360,43 @@ test('returns 413 too_large when multi-byte UTF-8 body exceeds maxBodyBytes even
   assert.equal(res.status, 413);
   assert.equal(JSON.parse(await res.text()).error, 'too_large');
   assert.equal(stats.geminiCalls, 0);
+});
+
+test('formatGroundingSummary formats church info and filters hidden, inactive, and soft-deleted items', () => {
+  const summary = formatGroundingSummary(
+    {
+      nameAr: 'كنيسة القديسين',
+      nameEn: 'St. Maximus',
+      addressAr: 'شارع 45',
+      phones: [{ labelAr: 'المكتب', number: '03-123456' }, { labelEn: 'Empty' }],
+    },
+    [
+      { data: { titleAr: 'قداس الجمعة', start: '08:00', end: '10:30', weekday: 5, visible: true } },
+      { data: { titleAr: 'مخفي', visible: false } },
+      { data: { titleAr: 'محذوف', deletedAt: '2026-01-01T00:00:00Z' } },
+    ],
+    [
+      { data: { nameAr: 'اجتماع الشباب', start: '19:00', weekday: 4 } },
+      { data: { nameAr: 'اجتماع مخفي', visible: false } },
+    ],
+    [
+      { data: { titleEn: 'Feast', bodyEn: 'Starts 7 PM', active: true } },
+      { data: { titleEn: 'Inactive', active: false } },
+      { data: { titleEn: 'Deleted', deletedAt: '2026-01-01T00:00:00Z' } },
+    ],
+  );
+  assert.equal(
+    summary,
+    [
+      'Church: كنيسة القديسين / St. Maximus',
+      'Address: شارع 45',
+      'Phones: المكتب: 03-123456',
+      '## Announcements',
+      '- Feast: Starts 7 PM',
+      '## Liturgies',
+      '- day 5 08:00-10:30 قداس الجمعة',
+      '## Meetings',
+      '- day 4 19:00 اجتماع الشباب',
+    ].join('\n'),
+  );
 });
