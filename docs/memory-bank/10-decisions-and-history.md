@@ -2876,6 +2876,14 @@ supersede them.
   2. **Pure-Dart freshness classification & 30-day stale nudge (`lib/domain/admin_freshness.dart`):** Added `adminAgeDays`, `adminFreshnessOf`, and `sectionFreshnessOf` using `CairoTime` calendar days against existing `updatedAt`/`updatedBy` metadata written by `AdminRepository._stamp` (zero `firestore.rules` changes). Legacy/seeded documents with `updatedAt == null` classify as `AdminFreshness.undated` («غير مؤرخ» / "Undated") and never trigger a stale warning; items/sections `> 30` Cairo calendar days old display the «منذ أكثر من ٣٠ يوماً — راجعه» / "Over 30 days old — review" badge via `AdminFreshnessStamp` in `CollectionListScreen`, `DocEditor`, and `ChurchInfoScreen`.
 - **Consequences:** Servants can copy ready-to-paste WhatsApp messages with `?src=wa` attribution, stale sections/items stand out without false alarms on undated seed docs, `firestore.rules` is untouched, and `test/domain/admin_whatsapp_freshness_test.dart` + `test/admin/admin_whatsapp_freshness_widget_test.dart` cover all cases.
 
+## ADR-135 — Suppress `InstallBanner` on Input Routes, Offline, and Open Keyboards
+
+- **Context:** Floating `InstallBanner` at the bottom of `AppShell` could overlap interactive bottom controls on `/ask`, `/contact`, and `/search` on mobile web, prompt unfinishable APK downloads while offline, or sit above an open soft keyboard.
+- **Decision:**
+  1. **Pure-Dart suppression (`lib/domain/app_install.dart`):** Extended `shouldShowInstallBanner` with route suppression for `/admin`, `/ask`, `/contact`, and `/search` (including nested subpaths and query strings) and optional `isOnline` (default `true`) and `keyboardOpen` (default `false`) flags.
+  2. **Widget wiring (`lib/ui/widgets/install_banner.dart`):** `InstallBanner.build` watches `connectivityProvider` and reads `MediaQuery.viewInsetsOf(context).bottom > 0`, passing both to `shouldShowInstallBanner`. `InstallBanner` remains mounted in `AppShell` so its 4-second delay timer and session dismissal state persist across route changes, and `shouldShowInstallEntry` keeps permanent install access in `_AppDrawer` and `Footer`.
+- **Consequences:** Mobile chat, contact, and search controls stay unobstructed, no install prompt appears while offline or typing, and `test/install_banner_test.dart` + `test/install_banner_widget_test.dart` cover all suppression rules and 320/400/1400 px RTL/LTR layouts.
+
 
 
 

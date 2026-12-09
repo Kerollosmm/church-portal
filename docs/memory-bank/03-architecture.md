@@ -440,7 +440,7 @@ Deferred isolation is mechanically enforced in CI via `python3 tool/fingerprint_
   takes another 48 dp) the Mass button is dropped from the bar (it is in the drawer) so the title keeps a readable width.
   On viewports `< 360 px` (ADR-061), `SealTab` scales down to `54×70 dp` (from `64×80 dp`), the title typography
   uses 15 pt 2-line `appShort` (`height: 1.15`), guaranteeing a `>= 130 dp` readable title slot and `>= 6 dp` seal clearance.
-  In short landscape orientations (`height < 420`, `kLandscapeShortHeight`, ADR-061), both `TopUtilityBar` and `InstallBanner` are hidden to preserve vertical reading space.
+  In short landscape orientations (`height < 420`, `kLandscapeShortHeight`, ADR-061), both `TopUtilityBar` and `InstallBanner` are hidden to preserve vertical reading space. `InstallBanner` is also suppressed on interactive input routes (`/ask`, `/contact`, `/search`, and nested subpaths), while `connectivityProvider` reports offline, and whenever a soft keyboard is open (`MediaQuery.viewInsetsOf(context).bottom > 0`), while remaining mounted inside `AppShell` to preserve its delay timer and session dismissal state (ADR-135).
   Phone subpages (`location != '/'`) get a leading
   **Back-to-Home** arrow (`Key('backHome')`, `Icons.arrow_back_rounded`, mirrored in RTL) — every in-app link is a
   sibling `context.go`, so there is nothing to pop, and installed PWAs have no browser back button. On an item

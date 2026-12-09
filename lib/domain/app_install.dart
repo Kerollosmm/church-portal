@@ -278,10 +278,28 @@ class InstallSettings {
       );
 }
 
+const _suppressedInstallBannerPrefixes = <String>[
+  '/admin',
+  '/ask',
+  '/contact',
+  '/search',
+];
+
+bool _isInstallBannerSuppressedPath(String path) {
+  final normalized = path.split('?').first.split('#').first;
+  for (final prefix in _suppressedInstallBannerPrefixes) {
+    if (normalized == prefix || normalized.startsWith('$prefix/')) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /// Decides whether the install banner should be rendered.
 ///
-/// Pure logic: checks platform, admin enable toggle, standalone display mode,
-/// whether appinstalled event was already received, dismiss cooldown, and route.
+/// Pure logic: checks platform, admin enable toggle, connectivity, open soft
+/// keyboard, standalone display mode, whether appinstalled event was already
+/// received, dismiss cooldown, and route.
 bool shouldShowInstallBanner({
   required InstallSettings settings,
   required InstallOs os,
@@ -291,12 +309,16 @@ bool shouldShowInstallBanner({
   required DateTime now,
   required String path,
   required bool isWeb,
+  bool isOnline = true,
+  bool keyboardOpen = false,
 }) {
   if (!isWeb) return false;
   if (!settings.enabled) return false;
+  if (!isOnline) return false;
+  if (keyboardOpen) return false;
   if (isStandalone) return false;
   if (installedEventReceived) return false;
-  if (path.startsWith('/admin')) return false;
+  if (_isInstallBannerSuppressedPath(path)) return false;
   if (os != InstallOs.android && os != InstallOs.ios) return false;
   if (dismissedUntil != null && now.isBefore(dismissedUntil)) return false;
   return true;
