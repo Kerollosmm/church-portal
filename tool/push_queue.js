@@ -50,28 +50,29 @@ export function parseReminderTopic(topic) {
   return {
     eventKey: m[1],
     yyyymmdd: m[2] || null,
-    lead: parseInt(m[3], 10),
+    lead: Number.parseInt(m[3], 10),
     lang: m[4],
   };
 }
 
+function addTrimmedKey(set, value) {
+  if (typeof value !== 'string') return;
+  const trimmed = value.trim();
+  if (trimmed) set.add(trimmed);
+}
+
 export function extractActiveEventKeys(pushPlanDoc) {
   const activeEventKeys = new Set();
-  if (pushPlanDoc && typeof pushPlanDoc === 'object') {
-    if (Array.isArray(pushPlanDoc.activeEventKeys)) {
-      for (const k of pushPlanDoc.activeEventKeys) {
-        if (typeof k === 'string' && k.trim()) {
-          activeEventKeys.add(k.trim());
-        }
-      }
-    }
-    if (Array.isArray(pushPlanDoc.reminderPlan)) {
-      for (const item of pushPlanDoc.reminderPlan) {
-        if (item && typeof item.tKey === 'string' && item.tKey.trim()) {
-          activeEventKeys.add(item.tKey.trim());
-        }
-      }
-    }
+  if (!pushPlanDoc || typeof pushPlanDoc !== 'object') {
+    return { hasPlan: false, activeEventKeys };
+  }
+  const keys = Array.isArray(pushPlanDoc.activeEventKeys) ? pushPlanDoc.activeEventKeys : [];
+  for (const k of keys) {
+    addTrimmedKey(activeEventKeys, k);
+  }
+  const plan = Array.isArray(pushPlanDoc.reminderPlan) ? pushPlanDoc.reminderPlan : [];
+  for (const item of plan) {
+    addTrimmedKey(activeEventKeys, item?.tKey);
   }
   return {
     hasPlan: activeEventKeys.size > 0,
@@ -91,54 +92,45 @@ export function isAllowedReminderTopic(topic, { activeEventKeys, hasPlan, todayC
   return true;
 }
 
+function classifyActiveTopic(topic, enabled, opts) {
+  if (!enabled || isValidTestTopic(topic)) return null;
+  if (FIXED_TOPIC_SET.has(topic)) return { kind: 'fixed', topic };
+  if (!isAllowedReminderTopic(topic, opts)) return null;
+  const parsed = parseReminderTopic(topic);
+  return { kind: 'reminder', topic, yyyymmdd: parsed.yyyymmdd };
+}
+
+function compareReminderEntries(a, b) {
+  if (!a.yyyymmdd && b.yyyymmdd) return -1;
+  if (a.yyyymmdd && !b.yyyymmdd) return 1;
+  if (a.yyyymmdd && b.yyyymmdd && a.yyyymmdd !== b.yyyymmdd) {
+    return a.yyyymmdd < b.yyyymmdd ? -1 : 1;
+  }
+  if (a.topic < b.topic) return -1;
+  if (a.topic > b.topic) return 1;
+  return 0;
+}
+
 export function prunePushTopics(
   topics,
   { activeEventKeys, hasPlan, todayCairoStr, maxTopics = MAX_PUSH_TOPICS } = {},
 ) {
-  const keptFixed = [];
-  const keptReminders = [];
+  const opts = { activeEventKeys, hasPlan, todayCairoStr };
+  const classified = Object.entries(topics || {})
+    .map(([topic, enabled]) => classifyActiveTopic(topic, enabled, opts))
+    .filter(Boolean);
 
-  for (const [topic, enabled] of Object.entries(topics || {})) {
-    if (!enabled) continue;
-    if (FIXED_TOPIC_SET.has(topic)) {
-      keptFixed.push(topic);
-      continue;
-    }
-    if (isValidTestTopic(topic)) {
-      continue;
-    }
-    const parsed = parseReminderTopic(topic);
-    if (!parsed) continue;
-    if (parsed.yyyymmdd && todayCairoStr && parsed.yyyymmdd < todayCairoStr) {
-      continue;
-    }
-    if (hasPlan && (!activeEventKeys || !activeEventKeys.has(parsed.eventKey))) {
-      continue;
-    }
-    keptReminders.push({ topic, yyyymmdd: parsed.yyyymmdd });
-  }
+  const keptFixed = classified.filter((e) => e.kind === 'fixed').map((e) => e.topic);
+  const keptReminders = classified
+    .filter((e) => e.kind === 'reminder')
+    .sort(compareReminderEntries);
 
-  // Prioritize recurring reminders first, then nearest upcoming dates, then lexicographical order.
-  keptReminders.sort((a, b) => {
-    if (!a.yyyymmdd && b.yyyymmdd) return -1;
-    if (a.yyyymmdd && !b.yyyymmdd) return 1;
-    if (a.yyyymmdd && b.yyyymmdd && a.yyyymmdd !== b.yyyymmdd) {
-      return a.yyyymmdd < b.yyyymmdd ? -1 : 1;
-    }
-    return a.topic < b.topic ? -1 : a.topic > b.topic ? 1 : 0;
-  });
-
-  const result = {};
   const limit = Math.max(0, maxTopics);
-  for (const t of keptFixed) {
-    if (Object.keys(result).length >= limit) break;
-    result[t] = true;
-  }
-  const remaining = Math.max(0, limit - Object.keys(result).length);
-  for (let i = 0; i < Math.min(keptReminders.length, remaining); i++) {
-    result[keptReminders[i].topic] = true;
-  }
-  return result;
+  const selected = [
+    ...keptFixed.slice(0, limit),
+    ...keptReminders.slice(0, Math.max(0, limit - keptFixed.length)).map((r) => r.topic),
+  ];
+  return Object.fromEntries(selected.map((t) => [t, true]));
 }
 
 /**

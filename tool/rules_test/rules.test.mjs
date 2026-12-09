@@ -4046,6 +4046,13 @@ describe('ADR-060: Web push rules (push_queue, meta/push_rate, meta/push_topics,
     });
     await assertSucceeds(bOther.commit());
 
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const snap = await getDoc(doc(ctx.firestore(), 'push_rate_tokens', tokenRateIdFor(today, otherToken)));
+      assert.equal(snap.exists(), true);
+      assert.equal(snap.data().count, 1);
+      assert.equal(snap.data().day, today);
+    });
+
     // Missing push_rate_tokens in batch is denied
     await resetRate();
     const { batch: bNoTokenRate } = pushBatch(pub, {
