@@ -118,8 +118,9 @@ Future<TestAdminBackend> _pumpNotificationEditor(
   WidgetTester tester,
   String notifyRow, {
   List<String> pushTypes = const ['verse_daily'],
+  TestAdminBackend? repo,
 }) async {
-  final repo = TestAdminBackend(
+  repo ??= TestAdminBackend(
     initialDocs: {
       'settings/features': {
         'englishEnabled': false,
@@ -206,7 +207,19 @@ Future<void> _testNotificationsRevealsEnglishOnPlaceholderError(WidgetTester tes
     '{verse}',
   ].join('\u001f');
 
-  final repo = await _pumpNotificationEditor(tester, badRow);
+  final repo = StreamingDocBackend(
+    initialDocs: {
+      'settings/features': {
+        'englishEnabled': false,
+        'push': true,
+        'pushTypes': ['verse_daily'],
+        'notifyTypes': [badRow],
+      },
+      'settings/notifications': {'schedule': <Map<String, dynamic>>[]},
+    },
+  );
+  addTearDown(repo.dispose);
+  await _pumpNotificationEditor(tester, badRow, repo: repo);
 
   final titleEnField = find.widgetWithText(TextField, 'العنوان (إنجليزي)');
   final bodyEnField = find.widgetWithText(TextField, 'النص (إنجليزي)');
@@ -221,19 +234,39 @@ Future<void> _testNotificationsRevealsEnglishOnPlaceholderError(WidgetTester tes
   expect(titleEnField, findsOneWidget);
   expect(bodyEnField, findsOneWidget);
 
-  // Finish editing to a valid English title; fields remain visible until save.
+  // A valid English title keeps the fields mounted, with their text and focus.
   await tester.enterText(titleEnField, 'Daily Verse {verse}');
   await tester.pump();
   expect(titleEnField, findsOneWidget);
   expect(bodyEnField, findsOneWidget);
+  expect(tester.widget<TextField>(titleEnField).controller?.text, 'Daily Verse {verse}');
+  expect(tester.widget<TextField>(bodyEnField).controller?.text, '{verse}');
+  final editable = tester.widget<EditableText>(
+    find.descendant(of: titleEnField, matching: find.byType(EditableText)),
+  );
+  expect(editable.focusNode.hasFocus, isTrue);
 
-  // Save persists the clean English title and hides the English fields again.
+  // Save persists the corrected title. Visibility stays latched until the
+  // stored document is loaded back into the form.
   await tester.tap(find.text('حفظ الإعدادات'));
   await tester.pumpAndSettle();
 
   final savedRows = (repo.docs['settings/features']!['notifyTypes'] as List).cast<String>();
   final verseRow = savedRows.firstWhere((r) => r.startsWith('verse_daily\u001f'));
   expect(verseRow.split('\u001f')[4], 'Daily Verse {verse}');
+  expect(titleEnField, findsOneWidget);
+  expect(bodyEnField, findsOneWidget);
+
+  repo.emitDoc('settings/features', {
+    'englishEnabled': false,
+    'push': true,
+    'pushTypes': ['verse_daily'],
+    'notifyTypes': [verseRow],
+    'updatedAt': DateTime.utc(2026, 12, 9, 23, 40),
+  });
+  await tester.pumpAndSettle();
+
+  expect(find.widgetWithText(TextField, 'العنوان (عربي)'), findsOneWidget);
   expect(titleEnField, findsNothing);
   expect(bodyEnField, findsNothing);
 }

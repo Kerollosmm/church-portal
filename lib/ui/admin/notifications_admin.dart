@@ -214,7 +214,6 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
   final Map<NotifyType, Map<String, TextEditingController>> _typeCtrls = {};
 
   bool _englishEnabled = true;
-  final Set<NotifyType> _enTemplateRevealedTypes = {};
   final ExpansibleController _englishTileCtrl = ExpansibleController();
 
   // ---- scheduled announcement editor ----
@@ -226,6 +225,7 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
   String? _draftBannerError;
   String? _draftBannerErrorDetail;
   bool _englishRevealedForError = false;
+  final Set<NotifyType> _englishTemplatesRevealed = {};
   bool _previewEnglish = false;
   final Map<String, String> _lastDraftText = {};
   final _keyTitleAr = GlobalKey();
@@ -306,7 +306,7 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
       _dirty = false;
       _showErrors = false;
       _leadsNote = null;
-      _enTemplateRevealedTypes.clear();
+      _englishTemplatesRevealed.clear();
     }
   }
 
@@ -369,17 +369,6 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
   // settings/features: load + save
   // ---------------------------------------------------------------------------
 
-  bool _hasEnTemplateError(NotifyType type) {
-    final ctrls = _typeCtrls[type]!;
-    for (final k in const ['titleEn', 'bodyEn']) {
-      final t = ctrls[k]!.text;
-      if (unknownPlaceholders(type.name, t).isNotEmpty || t.contains('\u001f') || t.contains('\u001e')) {
-        return true;
-      }
-    }
-    return false;
-  }
-
   /// Copies the stored settings into the form. Runs only for a new snapshot
   /// and never while the admin has unsaved edits; controller listeners are
   /// muted so loading never marks the form dirty (the old screen called
@@ -405,7 +394,7 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
         ..clear()
         ..addAll(s.reminderSources);
       final cfg = NotifyConfig.fromFeatures(FeatureSettings.fromMap(data));
-      _enTemplateRevealedTypes.clear();
+      _englishTemplatesRevealed.clear();
       for (final type in NotifyType.values) {
         final spec = cfg.specFor(type);
         final c = _typeCtrls[type]!;
@@ -415,9 +404,6 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
         c['titleEn']!.text = spec.titleEn;
         c['bodyAr']!.text = spec.bodyAr;
         c['bodyEn']!.text = spec.bodyEn;
-        if (_hasEnTemplateError(type)) {
-          _enTemplateRevealedTypes.add(type);
-        }
       }
     } finally {
       _populating = false;
@@ -472,12 +458,7 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
   Future<void> _saveSettings() async {
     final problem = _settingsProblem();
     if (problem != null) {
-      setState(() {
-        _showErrors = true;
-        for (final type in NotifyType.values) {
-          if (_hasEnTemplateError(type)) _enTemplateRevealedTypes.add(type);
-        }
-      });
+      setState(() => _showErrors = true);
       _snack(context.tr(problem), error: true);
       return;
     }
@@ -493,7 +474,6 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
       setState(() {
         _dirty = false;
         _showErrors = false;
-        _enTemplateRevealedTypes.clear();
       });
       _snack(context.tr('noChanges'));
       return;
@@ -515,7 +495,6 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
       setState(() {
         _dirty = false;
         _showErrors = false;
-        _enTemplateRevealedTypes.clear();
       });
       _snack(context.tr('nm_settingsSaved'));
     } catch (e) {
@@ -1924,6 +1903,11 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
     final time = ctrls['time']!.text.trim();
     final timeBad = !isValidHm(time);
     final days = int.tryParse(ctrls['daysBefore']!.text.trim()) ?? def.daysBefore;
+    // Latch once an unknown placeholder is on screen. Clearing the text must
+    // not unmount the fields mid-edit; a doc reload clears the set.
+    final hasUnknown = unknownPlaceholders(type.name, ctrls['titleEn']!.text).isNotEmpty ||
+        unknownPlaceholders(type.name, ctrls['bodyEn']!.text).isNotEmpty;
+    if (hasUnknown) _englishTemplatesRevealed.add(type);
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       if (_timedTypes.contains(type)) ...[
         Wrap(spacing: 12, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
@@ -1970,7 +1954,7 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
       ],
       _templateField(context, type, ctrls['titleAr']!, context.tr('nm_tplTitleAr'), 120),
       _templateField(context, type, ctrls['bodyAr']!, context.tr('nm_tplBodyAr'), 300, multiline: true),
-      if (_englishEnabled || _enTemplateRevealedTypes.contains(type)) ...[
+      if (_englishEnabled || _englishTemplatesRevealed.contains(type)) ...[
         _templateField(context, type, ctrls['titleEn']!, context.tr('nm_tplTitleEn'), 120, ltr: true),
         _templateField(context, type, ctrls['bodyEn']!, context.tr('nm_tplBodyEn'), 300, multiline: true, ltr: true),
       ],
