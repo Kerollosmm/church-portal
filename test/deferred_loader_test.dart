@@ -318,4 +318,28 @@ void main() {
     final ignores = (app['ignore'] as List).cast<String>();
     expect(ignores, containsAll(<String>['**/*.test.mjs', '**/README.md']));
   });
+
+  test('hosting catch-all CSP connect-src allows Flutter web image and fallback font fetches', () {
+    final cfg = jsonDecode(File('firebase.json').readAsStringSync()) as Map<String, dynamic>;
+    final app = (cfg['hosting'] as List).cast<Map<String, dynamic>>().firstWhere((s) => s['target'] == 'app');
+    final headers = (app['headers'] as List).cast<Map<String, dynamic>>();
+    final catchAll = headers.firstWhere((h) => h['source'] == '**');
+    final list = (catchAll['headers'] as List).cast<Map<String, dynamic>>();
+    final csp = list.firstWhere((h) => h['key'] == 'Content-Security-Policy')['value'] as String;
+    final connectSrcLine = csp
+        .split(';')
+        .map((d) => d.trim())
+        .firstWhere((d) => d.startsWith('connect-src '));
+    final tokens = connectSrcLine.split(RegExp(r'\s+')).skip(1).toList();
+    expect(
+      tokens,
+      containsAll(<String>[
+        'https://fonts.gstatic.com',
+        'https://i.ytimg.com',
+        'https://st-takla.org',
+      ]),
+    );
+    expect(tokens, isNot(contains('https:')));
+    expect(tokens, isNot(contains('*')));
+  });
 }
