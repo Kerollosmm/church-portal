@@ -247,6 +247,182 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(DeferredActionSpinner), findsNothing);
     });
+
+    testWidgets('Retry ignores forceReload when action is already in flight', (tester) async {
+      var forceReloadCalls = 0;
+      var loadCalls = 0;
+      final secondCompleter = Completer<void>();
+
+      debugDeferredActionLoader = (source, load) {
+        loadCalls++;
+        if (loadCalls == 1) {
+          return Future<void>.error(DeferredLoadException('stale chunk'));
+        }
+        return secondCompleter.future;
+      };
+      debugDeferredActionAttemptReload = (_) => false;
+      debugDeferredActionForceReload = () {
+        forceReloadCalls++;
+        return true;
+      };
+
+      await tester.pumpWidget(
+        _wrapApp(
+          child: RemindMeButton(
+            eventKey: 'lit-inflight',
+            title: const {'ar': 'القداس', 'en': 'Divine Liturgy'},
+            startsAt: DateTime.utc(2026, 12, 10, 7, 0),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // First tap fails immediately and displays the Retry snackbar.
+      await tester.tap(find.byType(RemindMeButton));
+      await tester.pumpAndSettle();
+      expect(find.text('Retry'), findsOneWidget);
+
+      // Start a second in-flight action on the same guardKey before tapping Retry.
+      await tester.tap(find.byType(RemindMeButton));
+      await tester.pump();
+      expect(loadCalls, 2);
+      expect(find.byType(DeferredActionSpinner), findsOneWidget);
+
+      // Tapping Retry while in flight must NOT call forceReload().
+      await tester.tap(find.text('Retry'));
+      await tester.pump();
+      expect(forceReloadCalls, 0);
+
+      secondCompleter.completeError(Exception('done'));
+      await tester.pumpAndSettle();
+    });
+
+    testWidgets('Retry ignores forceReload after leaving the page (unmounted context)', (tester) async {
+      var forceReloadCalls = 0;
+      var loadCalls = 0;
+
+      debugDeferredActionLoader = (source, load) {
+        loadCalls++;
+        return Future<void>.error(DeferredLoadException('stale chunk'));
+      };
+      debugDeferredActionAttemptReload = (_) => false;
+      debugDeferredActionForceReload = () {
+        forceReloadCalls++;
+        return true;
+      };
+
+      late NavigatorState nav;
+      await tester.pumpWidget(
+        _wrapApp(
+          wrapInScaffold: false,
+          child: Builder(
+            builder: (ctx) {
+              nav = Navigator.of(ctx);
+              return const Scaffold(body: SizedBox.shrink());
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      unawaited(
+        nav.push(
+          MaterialPageRoute<void>(
+            builder: (_) => Scaffold(
+              body: RemindMeButton(
+                eventKey: 'lit-unmount',
+                title: const {'ar': 'القداس', 'en': 'Divine Liturgy'},
+                startsAt: DateTime.utc(2026, 12, 10, 7, 0),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byType(RemindMeButton));
+      await tester.pumpAndSettle();
+      expect(find.text('Retry'), findsOneWidget);
+
+      // Leave the page so the button's context is unmounted while the snackbar remains.
+      nav.pop();
+      await tester.pumpAndSettle();
+      expect(find.byType(RemindMeButton), findsNothing);
+      expect(find.text('Retry'), findsOneWidget);
+
+      await tester.tap(find.text('Retry'));
+      await tester.pump();
+      expect(forceReloadCalls, 0);
+      expect(loadCalls, 1);
+    });
+
+    testWidgets('Retry clears loading and releases guard when fallback wait is cancelled', (tester) async {
+      var forceReloadCalls = 0;
+      var loadCalls = 0;
+      final loadingStates = <bool>[];
+      final handle = DeferredActionHandle();
+      addTearDown(handle.dispose);
+
+      debugDeferredActionLoader = (source, load) {
+        loadCalls++;
+        if (loadCalls == 1) {
+          return Future<void>.error(DeferredLoadException('stale chunk'));
+        }
+        return Future<void>.value();
+      };
+      debugDeferredActionAttemptReload = (_) => false;
+      debugDeferredActionForceReload = () {
+        forceReloadCalls++;
+        return true;
+      };
+
+      late BuildContext hostContext;
+      await tester.pumpWidget(
+        _wrapApp(
+          child: Builder(
+            builder: (ctx) {
+              hostContext = ctx;
+              return const SizedBox.shrink();
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await runDeferredAction(
+        context: hostContext,
+        loadLibrary: () async {},
+        source: 'test_cancel',
+        onLoaded: () async {},
+        onLoadingChanged: loadingStates.add,
+        handle: handle,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Retry'), findsOneWidget);
+      loadingStates.clear();
+
+      // Tap Retry to enter forceReload fallback wait, then cancel handle before 4s timeout.
+      await tester.tap(find.text('Retry'));
+      await tester.pump();
+      expect(forceReloadCalls, 1);
+      expect(loadingStates, [true]);
+
+      handle.dispose();
+      await tester.pump();
+      expect(loadingStates, [true, false]);
+
+      // In-flight guard must also be released so a subsequent action can proceed.
+      var loaded = false;
+      await runDeferredAction(
+        context: hostContext,
+        loadLibrary: () async {},
+        source: 'test_cancel',
+        onLoaded: () async {
+          loaded = true;
+        },
+      );
+      expect(loaded, isTrue);
+    });
   });
 
   group('AddToCalendarButton deferred loading, error & retry (AR & EN)', () {

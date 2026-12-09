@@ -152,15 +152,20 @@ Future<void> _handleDeferredRetry({
   DeferredActionHandle? handle,
   required Object guardKey,
 }) async {
+  if (context != null && !context.mounted) return;
+
   if (error is DeferredLoadException) {
-    final forceReload = debugDeferredActionForceReload ?? forceReloadStaleDeferredChunk;
-    if (forceReload()) {
-      if (!_inFlightDeferredActions.add(guardKey)) return;
-      onLoadingChanged?.call(true);
-      try {
+    if (!_inFlightDeferredActions.add(guardKey)) return;
+    var loadingStarted = false;
+    try {
+      final forceReload = debugDeferredActionForceReload ?? forceReloadStaleDeferredChunk;
+      if (forceReload()) {
+        loadingStarted = true;
+        onLoadingChanged?.call(true);
         final timedOut = await _waitReloadFallback(handle);
         if (!timedOut) return;
         ErrorReporting.capture(error, stackTrace, section: 'deferred_chunk', source: source);
+        loadingStarted = false;
         onLoadingChanged?.call(false);
         if (context != null && context.mounted) {
           _showDeferredRetrySnackBar(
@@ -175,13 +180,9 @@ Future<void> _handleDeferredRetry({
             guardKey: guardKey,
           );
         }
-      } finally {
-        _inFlightDeferredActions.remove(guardKey);
+        return;
       }
-      return;
-    }
-    if (isStaleDeferredChunkError(error)) {
-      if (context != null && context.mounted) {
+      if (isStaleDeferredChunkError(error)) {
         _showDeferredRetrySnackBar(
           context: context,
           error: error,
@@ -193,8 +194,11 @@ Future<void> _handleDeferredRetry({
           handle: handle,
           guardKey: guardKey,
         );
+        return;
       }
-      return;
+    } finally {
+      if (loadingStarted) onLoadingChanged?.call(false);
+      _inFlightDeferredActions.remove(guardKey);
     }
   }
 
