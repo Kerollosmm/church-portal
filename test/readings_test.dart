@@ -295,6 +295,111 @@ void main() {
     });
   });
 
+  group('buildReadingsOutline', () {
+    ReadingItem reading(String kind, {String titleAr = '', String titleEn = ''}) => ReadingItem(
+          kind: kind,
+          titleAr: titleAr,
+          titleEn: titleEn,
+          refAr: '',
+          refEn: '',
+          introAr: '',
+          introEn: '',
+          textAr: 'نص',
+          textEn: 'Text',
+          conclusionAr: '',
+          conclusionEn: '',
+        );
+
+    test('derives ordered targets for Vespers, Matins, Liturgy, and key Liturgy sub-readings', () {
+      final day = DayReadings(
+        date: '2026-11-08',
+        coptic: '29/2/1743',
+        titleAr: 'الأحد',
+        titleEn: 'Sunday',
+        sections: [
+          ReadingsSection(
+            key: 'vespers',
+            titleAr: 'العشية',
+            titleEn: 'Vespers',
+            readings: [reading('psalm'), reading('gospel')],
+          ),
+          ReadingsSection(
+            key: 'matins',
+            titleAr: 'باكر',
+            titleEn: 'Matins',
+            readings: [reading('psalm'), reading('gospel')],
+          ),
+          ReadingsSection(
+            key: 'liturgy',
+            titleAr: 'القداس',
+            titleEn: 'Liturgy',
+            readings: [
+              reading('pauline', titleAr: 'البولس', titleEn: 'Pauline Epistle'),
+              reading('catholic', titleAr: 'الكاثوليكون', titleEn: 'Catholic Epistle'),
+              reading('acts', titleAr: 'الإبركسيس', titleEn: 'Acts of the Apostles'),
+              reading('synaxarium', titleAr: 'استشهاد القديس مارجرجس الروماني', titleEn: 'Synaxarium'),
+              reading('synaxarium', titleAr: 'تذكار ثانٍ', titleEn: 'Synaxarium'),
+              reading('psalm', titleAr: 'المزمور', titleEn: 'Psalm'),
+              reading('gospel', titleAr: 'الإنجيل', titleEn: 'Gospel'),
+            ],
+          ),
+        ],
+        source: 'api.katameros.app',
+        bibleAr: 'Van Dyck',
+        bibleEn: 'refs-only',
+      );
+
+      final outline = buildReadingsOutline(day);
+
+      expect(
+        outline.map((e) => e.id).toList(),
+        [
+          'section_vespers',
+          'section_matins',
+          'section_liturgy',
+          'reading_liturgy_0',
+          'reading_liturgy_1',
+          'reading_liturgy_2',
+          'reading_liturgy_3',
+          'reading_liturgy_6',
+        ],
+      );
+      expect(
+        outline.map((e) => e.label(true)).toList(),
+        ['العشية', 'باكر', 'القداس', 'البولس', 'الكاثوليكون', 'الإبركسيس', 'السنكسار', 'الإنجيل'],
+      );
+      expect(
+        outline.map((e) => e.label(false)).toList(),
+        ['Vespers', 'Matins', 'Liturgy', 'Pauline', 'Catholic', 'Acts', 'Synaxarium', 'Gospel'],
+      );
+      expect(outline[0].isSectionHeader, isTrue);
+      expect(outline[3].isSectionHeader, isFalse);
+      expect(outline[3].readingIndex, 0);
+      expect(outline[3].kind, 'pauline');
+    });
+
+    test('skips empty sections and disambiguates repeated section keys', () {
+      final day = DayReadings(
+        date: '2026-11-08',
+        coptic: '29/2/1743',
+        titleAr: '',
+        titleEn: '',
+        sections: [
+          const ReadingsSection(key: 'matins', titleAr: 'باكر', titleEn: 'Matins', readings: []),
+          ReadingsSection(key: 'other', titleAr: 'النبوات ١', titleEn: 'Prophecies 1', readings: [reading('other')]),
+          ReadingsSection(key: 'other', titleAr: 'النبوات ٢', titleEn: 'Prophecies 2', readings: [reading('other')]),
+        ],
+        source: 'api.katameros.app',
+        bibleAr: 'Van Dyck',
+        bibleEn: 'refs-only',
+      );
+
+      final outline = buildReadingsOutline(day);
+      expect(outline.map((e) => e.id).toList(), ['section_other', 'section_other_1']);
+      expect(outline.map((e) => e.label(false)).toList(), ['Prophecies 1', 'Prophecies 2']);
+    });
+  });
+
   group('ReadingsStore', () {
     test('returns cached readings without network call', () async {
       SharedPreferences.setMockInitialValues({
