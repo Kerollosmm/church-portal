@@ -398,6 +398,45 @@ void main() {
       expect(outline.map((e) => e.id).toList(), ['section_other', 'section_other_1']);
       expect(outline.map((e) => e.label(false)).toList(), ['Prophecies 1', 'Prophecies 2']);
     });
+
+    test('includes section ordinal in repeated liturgy sub-reading ids and skips empty liturgy sections', () {
+      final day = DayReadings(
+        date: '2026-11-08',
+        coptic: '29/2/1743',
+        titleAr: '',
+        titleEn: '',
+        sections: [
+          const ReadingsSection(key: 'liturgy', titleAr: 'قداس فارغ', titleEn: 'Empty Liturgy', readings: []),
+          ReadingsSection(
+            key: 'liturgy',
+            titleAr: 'القداس ١',
+            titleEn: 'Liturgy 1',
+            readings: [reading('pauline'), reading('gospel')],
+          ),
+          ReadingsSection(
+            key: 'liturgy',
+            titleAr: 'القداس ٢',
+            titleEn: 'Liturgy 2',
+            readings: [reading('pauline'), reading('gospel')],
+          ),
+        ],
+        source: 'api.katameros.app',
+        bibleAr: 'Van Dyck',
+        bibleEn: 'refs-only',
+      );
+
+      final outline = buildReadingsOutline(day);
+      final ids = outline.map((e) => e.id).toList();
+      expect(ids, [
+        'section_liturgy',
+        'reading_liturgy_0',
+        'reading_liturgy_1',
+        'section_liturgy_1',
+        'reading_liturgy_1_0',
+        'reading_liturgy_1_1',
+      ]);
+      expect(ids.toSet().length, ids.length);
+    });
   });
 
   group('ReadingsStore', () {

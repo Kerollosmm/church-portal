@@ -1710,5 +1710,97 @@ void main() {
       final source = File('lib/ui/pages/readings_page.dart').readAsStringSync();
       expect(RegExp(r'\bisAr\s*\?').allMatches(source), isEmpty);
     });
+
+    testWidgets(
+        'empty section followed by duplicate liturgy sections mounts without duplicate GlobalKey errors',
+        (tester) async {
+      addTearDown(tester.view.reset);
+      tester.view.devicePixelRatio = 1.0;
+      tester.view.physicalSize = const Size(800, 2000);
+
+      final duplicateLiturgyFixture = {
+        ...sampleFixture,
+        'sections': [
+          {
+            'key': 'liturgy',
+            'titleAr': 'قداس فارغ',
+            'titleEn': 'Empty Liturgy',
+            'readings': <Map<String, dynamic>>[],
+          },
+          {
+            'key': 'liturgy',
+            'titleAr': 'القداس الأول',
+            'titleEn': 'First Liturgy',
+            'readings': [
+              {
+                'kind': 'pauline',
+                'titleAr': 'البولس ١',
+                'titleEn': 'Pauline 1',
+                'refAr': 'رومية 1:1',
+                'refEn': 'Romans 1:1',
+                'textAr': 'نص البولس الأول',
+                'textEn': 'First Pauline',
+              },
+              {
+                'kind': 'gospel',
+                'titleAr': 'الإنجيل ١',
+                'titleEn': 'Gospel 1',
+                'refAr': 'يوحنا 1:1',
+                'refEn': 'John 1:1',
+                'textAr': 'نص الإنجيل الأول',
+                'textEn': 'First Gospel',
+              },
+            ],
+          },
+          {
+            'key': 'liturgy',
+            'titleAr': 'القداس الثاني',
+            'titleEn': 'Second Liturgy',
+            'readings': [
+              {
+                'kind': 'pauline',
+                'titleAr': 'البولس ٢',
+                'titleEn': 'Pauline 2',
+                'refAr': 'رومية 2:1',
+                'refEn': 'Romans 2:1',
+                'textAr': 'نص البولس الثاني',
+                'textEn': 'Second Pauline',
+              },
+              {
+                'kind': 'gospel',
+                'titleAr': 'الإنجيل ٢',
+                'titleEn': 'Gospel 2',
+                'refAr': 'يوحنا 2:1',
+                'refEn': 'John 2:1',
+                'textAr': 'نص الإنجيل الثاني',
+                'textEn': 'Second Gospel',
+              },
+            ],
+          },
+        ],
+      };
+
+      SharedPreferences.setMockInitialValues({
+        'church_portal_readings_2026-11-08': jsonEncode(duplicateLiturgyFixture),
+      });
+
+      final env = FakeInstallEnv();
+      await tester.pumpWidget(buildTestWidget(
+        installEnv: env,
+        dateIso: '2026-11-08',
+        locale: const Locale('ar'),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(find.byKey(const ValueKey('jumpChip_section_liturgy')), findsOneWidget);
+      expect(find.byKey(const ValueKey('jumpChip_section_liturgy_1')), findsOneWidget);
+      expect(find.byKey(const ValueKey('jumpChip_reading_liturgy_0')), findsOneWidget);
+      expect(find.byKey(const ValueKey('jumpChip_reading_liturgy_1_0')), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('jumpChip_reading_liturgy_1_0')));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    });
   });
 }

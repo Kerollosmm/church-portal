@@ -84,8 +84,8 @@ class _SectionHeaderItem extends _KatamerosItem {
   final String sectionKey;
   final ReadingsSection section;
   @override
-  final String anchorId;
-  _SectionHeaderItem(this.sectionKey, this.section, {required this.anchorId})
+  final String? anchorId;
+  _SectionHeaderItem(this.sectionKey, this.section, {this.anchorId})
       : super(ValueKey('section_$sectionKey'));
 }
 
@@ -93,11 +93,14 @@ class _ReadingCardItem extends _KatamerosItem {
   final String sectionKey;
   final int readingIndex;
   final ReadingItem reading;
-  _ReadingCardItem(this.sectionKey, this.readingIndex, this.reading)
-      : super(ValueKey('reading_${sectionKey}_$readingIndex'));
-
   @override
-  String get anchorId => 'reading_${sectionKey}_$readingIndex';
+  final String anchorId;
+  _ReadingCardItem(
+    this.sectionKey,
+    this.readingIndex,
+    this.reading, {
+    required this.anchorId,
+  }) : super(ValueKey('reading_${sectionKey}_$readingIndex'));
 }
 
 class _AttributionItem extends _KatamerosItem {
@@ -563,14 +566,28 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
 
     final seenSectionCounts = <String, int>{};
     for (final section in readings.sections) {
-      final count = seenSectionCounts[section.key] ?? 0;
-      if (section.readings.isNotEmpty) {
-        seenSectionCounts[section.key] = count + 1;
+      if (section.readings.isEmpty) {
+        items.add(_SectionHeaderItem(section.key, section));
+        continue;
       }
-      final anchorId = count == 0 ? 'section_${section.key}' : 'section_${section.key}_$count';
-      items.add(_SectionHeaderItem(section.key, section, anchorId: anchorId));
+      final count = seenSectionCounts[section.key] ?? 0;
+      seenSectionCounts[section.key] = count + 1;
+      items.add(
+        _SectionHeaderItem(
+          section.key,
+          section,
+          anchorId: readingsSectionAnchorId(section.key, count),
+        ),
+      );
       for (var i = 0; i < section.readings.length; i++) {
-        items.add(_ReadingCardItem(section.key, i, section.readings[i]));
+        items.add(
+          _ReadingCardItem(
+            section.key,
+            i,
+            section.readings[i],
+            anchorId: readingsItemAnchorId(section.key, count, i),
+          ),
+        );
       }
     }
 

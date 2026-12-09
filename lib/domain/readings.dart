@@ -511,6 +511,17 @@ const Map<String, (String ar, String en)> _keySubReadingLabels = {
   'gospel': ('الإنجيل', 'Gospel'),
 };
 
+/// Stable anchor ID for the [sectionOrdinal]-th non-empty section with [sectionKey].
+String readingsSectionAnchorId(String sectionKey, int sectionOrdinal) =>
+    sectionOrdinal == 0 ? 'section_$sectionKey' : 'section_${sectionKey}_$sectionOrdinal';
+
+/// Stable anchor ID for reading [readingIndex] inside the [sectionOrdinal]-th
+/// non-empty section with [sectionKey].
+String readingsItemAnchorId(String sectionKey, int sectionOrdinal, int readingIndex) =>
+    sectionOrdinal == 0
+        ? 'reading_${sectionKey}_$readingIndex'
+        : 'reading_${sectionKey}_${sectionOrdinal}_$readingIndex';
+
 ReadingsOutlineEntry? _sectionOutlineEntry(ReadingsSection section, String sectionId) {
   final secAr = section.titleAr.isNotEmpty ? section.titleAr : section.titleEn;
   final secEn = section.titleEn.isNotEmpty ? section.titleEn : section.titleAr;
@@ -525,6 +536,7 @@ ReadingsOutlineEntry? _sectionOutlineEntry(ReadingsSection section, String secti
 
 void _appendLiturgySubReadings(
   ReadingsSection section,
+  int sectionOrdinal,
   List<ReadingsOutlineEntry> entries,
 ) {
   final seenKinds = <String>{};
@@ -533,7 +545,7 @@ void _appendLiturgySubReadings(
     final labels = _keySubReadingLabels[reading.kind];
     if (labels == null || !seenKinds.add(reading.kind)) continue;
     entries.add(ReadingsOutlineEntry(
-      id: 'reading_${section.key}_$i',
+      id: readingsItemAnchorId(section.key, sectionOrdinal, i),
       sectionKey: section.key,
       readingIndex: i,
       kind: reading.kind,
@@ -551,14 +563,14 @@ void _appendSectionOutline(
   if (section.readings.isEmpty) return;
   final count = seenSectionCounts[section.key] ?? 0;
   seenSectionCounts[section.key] = count + 1;
-  final sectionId = count == 0 ? 'section_${section.key}' : 'section_${section.key}_$count';
+  final sectionId = readingsSectionAnchorId(section.key, count);
 
   final headerEntry = _sectionOutlineEntry(section, sectionId);
   if (headerEntry != null) {
     entries.add(headerEntry);
   }
   if (section.key == 'liturgy') {
-    _appendLiturgySubReadings(section, entries);
+    _appendLiturgySubReadings(section, count, entries);
   }
 }
 
