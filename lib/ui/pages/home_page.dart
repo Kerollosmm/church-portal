@@ -10,6 +10,7 @@ import '../../domain/daily_verse.dart';
 import '../../domain/features.dart';
 import '../../domain/item_detail.dart';
 import '../../domain/models.dart';
+import '../../domain/reminders.dart' show isoDate;
 import '../../domain/season_verses.dart';
 import '../../state/providers.dart';
 import '../widgets/cards.dart';
@@ -199,6 +200,7 @@ class _DirEntry {
 }
 
 const _directory = [
+  _DirEntry(Icons.menu_book_rounded, 'readings', 'dir_readings', '/readings'),
   _DirEntry(Icons.access_time_filled_rounded, 'massSchedule', 'dir_mass', '/mass-schedule'),
   _DirEntry(Icons.school_rounded, 'education', 'dir_edu', '/church-education'),
   _DirEntry(Icons.groups_rounded, 'activities', 'dir_act', '/church-activities'),
@@ -262,6 +264,7 @@ class _Hero extends ConsumerWidget {
     final wide = w >= 900;
     final narrow = w < 600;
     final f = features;
+    final readingsIso = isoDate(ref.watch(liturgicalDayProvider.select((d) => d.date)));
     final title = s == null ? '' : context.pick(f.heroTitleAr, f.heroTitleEn);
     final subtitle = s == null ? '' : context.pick(f.heroSubtitleAr, f.heroSubtitleEn);
     final pad = narrow ? 16.0 : (wide ? 40.0 : 24.0);
@@ -315,6 +318,13 @@ class _Hero extends ConsumerWidget {
             onPressed: () => context.go('/mass-schedule'),
             icon: const Icon(Icons.access_time_filled_rounded, size: 20),
             label: Text(context.tr('massSchedule')),
+          ),
+        if (f.routeEnabled('/readings'))
+          OutlinedButton.icon(
+            key: const Key('heroReadingsButton'),
+            onPressed: () => context.go('/readings/$readingsIso'),
+            icon: const Icon(Icons.menu_book_rounded, size: 20),
+            label: Text(context.tr('readings')),
           ),
         if (f.routeEnabled('/about'))
           OutlinedButton.icon(
