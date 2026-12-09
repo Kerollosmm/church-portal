@@ -1004,7 +1004,7 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('box-c2')));
       await tester.pumpAndSettle();
       expect(find.text('Wedding'), findsOneWidget);
-      expect(find.text('📅 2027-02-14'), findsOneWidget);
+      expect(find.text('📅 14 Feb 2027'), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('bookingStatus-m2')));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Confirmed').last);
