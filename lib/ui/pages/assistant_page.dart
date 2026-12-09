@@ -39,6 +39,14 @@ const Map<String, List<String>> _assistantStrings = {
     "You've reached today's limit of {n} questions on this device. It resets at midnight. Meanwhile, we're happy to help via the [contact page](/contact).",
   ],
   'askTooLong': ['السؤال طويل جدًا (الحد الأقصى {n} حرفًا).', 'The question is too long (at most {n} characters).'],
+  'askQuotaLeft': [
+    'متبقي {left} من {limit} أسئلة اليوم · يتجدد منتصف الليل',
+    '{left} of {limit} questions left today · Resets at Cairo midnight',
+  ],
+  'askQuotaReset': [
+    'انتهى الحد اليومي ({limit}) · يتجدد عند منتصف ليل القاهرة',
+    'Daily limit reached ({limit}) · Resets at Cairo midnight',
+  ],
 };
 
 class _Msg {
@@ -76,6 +84,7 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
   bool _busy = false;
   bool _inBackground = false;
   bool _backgroundedDuringAsk = false;
+  bool _scrollOnResume = false;
   late final AssistantConversation _conversation = AssistantConversation(
     ref.read(assistantModelProvider),
     defaultModel: AppConfig.geminiModel,
@@ -91,9 +100,12 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     ref.read(assistantUsageStoreProvider.future).then(
-          (u) => _conversation.limiter.usage ??= u,
-          onError: (Object _) => _conversation.limiter.usage ??= MemoryUsageStore(),
-        );
+      (u) => _conversation.limiter.usage ??= u,
+      onError: (Object _) {
+        _conversation.limiter.usage ??= MemoryUsageStore();
+        if (mounted) setState(() {});
+      },
+    );
     // Mint the App Check token while the visitor reads the welcome, so the
     // first question does not race it (the model also retries once).
     if (ref.read(firebaseStatusProvider).appCheckActive) {
@@ -108,6 +120,10 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
       if (_busy) _backgroundedDuringAsk = true;
     } else if (state == AppLifecycleState.resumed) {
       _inBackground = false;
+      if (_scrollOnResume) {
+        _scrollOnResume = false;
+        _scrollDown();
+      }
     }
   }
 
@@ -295,51 +311,53 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
   Future<void> _send([String? preset]) async {
     final q = (preset ?? _input.text).trim();
     if (q.isEmpty || _busy) return;
-    // The season decides the daily limit (ADR-042): wait briefly for the
-    // seasons so an exceptional season's higher limit is not missed
-    // (CodeRabbit review on PR #33). On a timeout / error the ordinary limit applies.
-    if (!ref.read(seasonsProvider).hasValue) {
-      try {
-        await ref.read(seasonsProvider.future).timeout(const Duration(seconds: 5));
-      } catch (_) {}
-      if (!mounted) return;
-    }
-    final s = _settings;
-    // The device's daily counter (preloaded in initState; memory-only if
-    // storage fails).
-    if (_conversation.limiter.usage == null) {
-      try {
-        _conversation.limiter.usage ??= await ref.read(assistantUsageStoreProvider.future);
-      } catch (_) {
-        _conversation.limiter.usage ??= MemoryUsageStore();
-      }
-      if (!mounted) return;
-    }
-    // Checked before anything is shown or sent (length, per-minute and
-    // per-device daily limits).
-    final blocked = _conversation.precheck(q, s, DateTime.now());
-    if (blocked != null) {
-      setState(() => _messages.add(_Msg(false, _blockedText(blocked, s), error: true)));
-      _scrollDown();
-      return;
-    }
     final errorText = context.tr('askError');
     _backgroundedDuringAsk = _inBackground;
-    setState(() {
-      _messages.add(_Msg(true, q));
-      _busy = true;
-      if (preset == null) _input.clear();
-    });
+    setState(() => _busy = true);
     _scrollDown();
     try {
+      // The season decides the daily limit (ADR-042): wait briefly for the
+      // seasons so an exceptional season's higher limit is not missed
+      // (CodeRabbit review on PR #33). On a timeout / error the ordinary limit applies.
+      if (!ref.read(seasonsProvider).hasValue) {
+        try {
+          await ref.read(seasonsProvider.future).timeout(const Duration(seconds: 5));
+        } catch (_) {}
+        if (!mounted) return;
+      }
+      final s = _settings;
+      // The device's daily counter (preloaded in initState; memory-only if
+      // storage fails).
+      if (_conversation.limiter.usage == null) {
+        try {
+          _conversation.limiter.usage ??= await ref.read(assistantUsageStoreProvider.future);
+        } catch (_) {
+          _conversation.limiter.usage ??= MemoryUsageStore();
+        }
+        if (!mounted) return;
+      }
+      // Checked before anything is shown or sent (length, per-minute and
+      // per-device daily limits).
+      final now = ref.read(nowProvider).value ?? DateTime.now();
+      final blocked = _conversation.precheck(q, s, now);
+      if (blocked != null) {
+        setState(() => _messages.add(_Msg(false, _blockedText(blocked, s), error: true)));
+        return;
+      }
+      setState(() {
+        _messages.add(_Msg(true, q));
+        if (preset == null) _input.clear();
+      });
+      _scrollDown();
       await _awaitContent();
       if (!mounted) return;
+      final askNow = ref.read(nowProvider).value ?? DateTime.now();
       final r = await _conversation.ask(
         q,
         settings: _settings,
         instruction: _buildInstruction(),
         historyKey: _historyKey(),
-        now: DateTime.now(),
+        now: askNow,
         stamp: '[Current Cairo time: ${_cairoStamp()}]',
       );
       if (!mounted) return;
@@ -386,10 +404,16 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
   }
 
   void _scrollDown() {
+    if (_inBackground) {
+      _scrollOnResume = true;
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_scroll.hasClients) {
-        _scroll.animateTo(_scroll.position.maxScrollExtent,
-            duration: const Duration(milliseconds: 250), curve: Curves.easeOut);
+      if (!_scroll.hasClients) return;
+      final target = _scroll.position.maxScrollExtent;
+      if (_inBackground) {
+        _scroll.jumpTo(target);
+      } else {
+        _scroll.animateTo(target, duration: const Duration(milliseconds: 250), curve: Curves.easeOut);
       }
     });
   }
@@ -408,10 +432,22 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
       );
     }
     if (!settings.hasValue && settings.isLoading) {
-      return const Center(child: CircularProgressIndicator());
+      return Column(children: [
+        CustomizablePageHeader(
+            pageKey: CustomizablePages.ask, title: context.tr('askTitle'), icon: Icons.auto_awesome_rounded),
+        const Expanded(child: Center(child: CircularProgressIndicator())),
+      ]);
     }
     if (!visible) return const AssistantUnavailablePage();
     final cfg = ref.watch(assistantSettingsProvider).value ?? AssistantSettings.defaults;
+    final seasons = ref.watch(seasonsProvider).value ?? const <Season>[];
+    final now = ref.watch(nowProvider).value ?? DateTime.now();
+    final usageStore = ref.watch(assistantUsageStoreProvider).value ?? _conversation.limiter.usage;
+    final effectiveLimit = cfg.withSeasonLimit([
+      for (final season in seasons)
+        if (isSeasonActiveAt(season, now)) season.key,
+    ]).perDay;
+    final remaining = usageStore?.read().remaining(cairoDayKey(now), effectiveLimit);
     // No chips unless the admin turned "Show suggested questions" on; no
     // built-in fallbacks.
     // ADR-051 (issue 7): no chip and no built-in welcome topic for a
@@ -441,24 +477,12 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
                       ActionChip(
                         label: Text(s),
                         avatar: Icon(Icons.lightbulb_outline, size: 18, color: context.pal.goldText),
-                        onPressed: () => _send(s),
+                        onPressed: _busy ? null : () => _send(s),
                       ),
                   ]),
                 ),
               for (final m in _messages) _bubble(m),
-              if (_busy)
-                // Announced by screen readers while the answer is on its way.
-                Semantics(
-                  liveRegion: true,
-                  label: context.tr('sending'),
-                  child: const Padding(
-                    padding: EdgeInsets.all(12),
-                    child: Align(
-                      alignment: AlignmentDirectional.centerStart,
-                      child: SizedBox.square(dimension: 22, child: CircularProgressIndicator(strokeWidth: 2.4)),
-                    ),
-                  ),
-                ),
+              if (_busy) _statusBubble(context),
             ]),
           ),
         ),
@@ -474,31 +498,96 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
           child: Center(
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 800),
-              child: Row(children: [
-                Expanded(
-                  child: TextField(
-                    controller: _input,
-                    key: const Key('askInput'),
-                    maxLength: cfg.maxChars,
-                    minLines: 1,
-                    maxLines: 4,
-                    textInputAction: TextInputAction.send,
-                    onSubmitted: (_) => _send(),
-                    decoration: InputDecoration(hintText: context.tr('askHint'), counterText: ''),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                IconButton.filled(
-                  tooltip: context.tr('send'),
-                  onPressed: _busy ? null : _send,
-                  icon: const Icon(Icons.send_rounded),
-                ),
-              ]),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (remaining != null)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 6),
+                      child: Text(
+                        remaining > 0
+                            ? context.tr('askQuotaLeft', {
+                                'left': localDigits(context, '$remaining'),
+                                'limit': localDigits(context, '$effectiveLimit'),
+                              })
+                            : context.tr('askQuotaReset', {
+                                'limit': localDigits(context, '$effectiveLimit'),
+                              }),
+                        key: const Key('askQuotaCaption'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: TextAlign.center,
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(color: context.pal.muted),
+                      ),
+                    ),
+                  Row(children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _input,
+                        key: const Key('askInput'),
+                        enabled: !_busy,
+                        maxLength: cfg.maxChars,
+                        minLines: 1,
+                        maxLines: 4,
+                        textInputAction: TextInputAction.send,
+                        onSubmitted: _busy ? null : (_) => _send(),
+                        decoration: InputDecoration(hintText: context.tr('askHint'), counterText: ''),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    IconButton.filled(
+                      tooltip: context.tr('send'),
+                      onPressed: _busy ? null : _send,
+                      icon: const Icon(Icons.send_rounded),
+                    ),
+                  ]),
+                ],
+              ),
             ),
           ),
         ),
       ),
     ]);
+  }
+
+  Widget _statusBubble(BuildContext context) {
+    final statusText = context.tr('sending');
+    return Align(
+      alignment: AlignmentDirectional.centerStart,
+      child: Semantics(
+        liveRegion: true,
+        container: true,
+        label: statusText,
+        excludeSemantics: true,
+        child: Container(
+          key: const Key('askStatusBubble'),
+          constraints: const BoxConstraints(maxWidth: 620),
+          margin: const EdgeInsets.symmetric(vertical: 5),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          decoration: BoxDecoration(
+            color: context.pal.surface,
+            borderRadius: BorderRadius.circular(4),
+            border: Border.all(color: context.pal.ornament.withValues(alpha: 0.4)),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const SizedBox.square(
+                dimension: 18,
+                child: CircularProgressIndicator(strokeWidth: 2.2),
+              ),
+              const SizedBox(width: 10),
+              Flexible(
+                child: Text(
+                  statusText,
+                  style: TextStyle(color: context.pal.muted, height: 1.4),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   Widget _bubble(_Msg m) {

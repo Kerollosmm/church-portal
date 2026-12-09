@@ -30,6 +30,12 @@ class DailyUsage {
 
   bool reached(String today, int limit) => countOn(today) >= limit;
 
+  /// Questions remaining on [today] under [limit], clamped at 0.
+  int remaining(String today, int limit) {
+    final left = limit - countOn(today);
+    return left < 0 ? 0 : left;
+  }
+
   bool _isNewerThan(String other) {
     if (day.length != 8) return false;
     if (other.length != 8) return false;
