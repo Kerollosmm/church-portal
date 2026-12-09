@@ -3384,12 +3384,17 @@ describe('ADR-059: settings/notifications (notification manager & FCM sender)', 
   });
 
   test('invalid links and targets rejected in schedule rows', async () => {
-    const badLink = ['r1', '2026-11-10T10:00:00Z', 'all', 'Title', 'Title', 'Body', 'Body', 'https://evil.com', 'lit-1'].join('\u001f');
+    const rowWithLink = (link) =>
+      ['r1', '2026-11-10T10:00:00Z', 'all', 'Title', 'Title', 'Body', 'Body', link, 'lit-1'].join('\u001f');
     const badTarget = ['r1', '2026-11-10T10:00:00Z', 'ios', 'Title', 'Title', 'Body', 'Body', '/', 'lit-1'].join('\u001f');
     const badKey = ['r1', '2026-11-10T10:00:00Z', 'all', 'Title', 'Title', 'Body', 'Body', '/', 'unknown-123'].join('\u001f');
-    await assertFails(setDoc(notifRef(EDITOR), { schedule: [badLink] }));
+    await assertFails(setDoc(notifRef(EDITOR), { schedule: [rowWithLink('https://evil.com')] }));
+    await assertFails(setDoc(notifRef(EDITOR), { schedule: [rowWithLink('//example.org')] }));
+    await assertFails(setDoc(notifRef(EDITOR), { schedule: [rowWithLink('/\\example.org/canary')] }));
+    await assertFails(setDoc(notifRef(EDITOR), { schedule: [rowWithLink('/foo\\bar')] }));
     await assertFails(setDoc(notifRef(EDITOR), { schedule: [badTarget] }));
     await assertFails(setDoc(notifRef(EDITOR), { schedule: [badKey] }));
+    await assertSucceeds(setDoc(notifRef(EDITOR), { schedule: [rowWithLink('/mass-schedule'), rowWithLink('/church-education/id?ref=1#hash')] }));
   });
 });
 

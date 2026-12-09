@@ -27,6 +27,7 @@ import {
   isValidTestTopic,
   parseScheduleRow,
   runPushSender,
+  sanitizeNotificationLink,
   sendFcmMessage,
   sentryCheckIn,
 } from './push_sender.js';
@@ -323,9 +324,26 @@ describe('push_sender', () => {
     assert.equal(parsed.id, 'row1');
     assert.equal(parsed.targets, 'all');
     assert.equal(parsed.titleAr, 'عنوان');
+    assert.equal(parsed.link, '/mass-schedule');
     assert.equal(parsed.eventKey, 'lit-123');
 
     assert.equal(parseScheduleRow('bad-row'), null);
+  });
+
+  test('parseScheduleRow and sanitizeNotificationLink reject // and backslashes', () => {
+    assert.equal(sanitizeNotificationLink('/'), '/');
+    assert.equal(sanitizeNotificationLink('/church-education/id?ref=1&q=%20%2F%5C#hash'), '/church-education/id?ref=1&q=%20%2F%5C#hash');
+    assert.equal(sanitizeNotificationLink('/\\example.org/canary'), '/');
+    assert.equal(sanitizeNotificationLink('//example.org'), '/');
+    assert.equal(sanitizeNotificationLink('/foo\\bar'), '/');
+    assert.equal(sanitizeNotificationLink('https://evil.com'), '/');
+
+    for (const badLink of ['/\\example.org/canary', '//example.org', '/foo\\bar']) {
+      const row = `row1\x1f2026-11-08T18:00:00Z\x1fall\x1fعنوان\x1fTitle\x1fنص\x1fBody\x1f${badLink}\x1flit-123`;
+      const parsed = parseScheduleRow(row);
+      assert.ok(parsed);
+      assert.equal(parsed.link, '/');
+    }
   });
 
   test('sentryCheckIn fails open on network errors', async () => {

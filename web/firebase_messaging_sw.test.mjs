@@ -17,9 +17,14 @@ test('sanitizeLink rejects non-relative or dangerous paths', () => {
   assert.equal(sanitizeLink(null), '/');
   assert.equal(sanitizeLink('https://evil.com'), '/');
   assert.equal(sanitizeLink('//evil.com'), '/');
+  assert.equal(sanitizeLink('//example.org'), '/');
+  assert.equal(sanitizeLink('/\\example.org/canary'), '/');
+  assert.equal(sanitizeLink('/foo\\bar'), '/');
   assert.equal(sanitizeLink('javascript:alert(1)'), '/');
+  assert.equal(sanitizeLink('/'), '/');
   assert.equal(sanitizeLink('/valid/path'), '/valid/path');
   assert.equal(sanitizeLink('/valid/path?ref=1#hash'), '/valid/path?ref=1#hash');
+  assert.equal(sanitizeLink('/church-education/id?ref=1&q=%20%2F%5C#hash'), '/church-education/id?ref=1&q=%20%2F%5C#hash');
   assert.equal(sanitizeLink('/with<tag>'), '/');
   assert.equal(sanitizeLink('/with\x00null'), '/');
   assert.equal(sanitizeLink('/with space'), '/');

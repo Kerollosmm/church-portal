@@ -982,8 +982,15 @@ void main() {
 
     test('honors safe explicit link and rejects unsafe or malformed payloads', () {
       expect(notificationRouteFromPayload('/mass-schedule'), '/mass-schedule');
+      expect(notificationRouteFromPayload('/church-education/id?ref=1&q=%20%2F#hash'), '/church-education/id?ref=1&q=%20%2F#hash');
       expect(notificationRouteFromPayload(jsonEncode({'type': 'announcements', 'link': '/church-education'})), '/church-education');
       expect(notificationRouteFromPayload(jsonEncode({'type': 'announcements', 'link': 'https://evil.test'})), '/');
+      expect(notificationRouteFromPayload(jsonEncode({'type': 'announcements', 'link': r'/\example.org/canary'})), '/');
+      expect(notificationRouteFromPayload(jsonEncode({'type': 'announcements', 'link': '//example.org'})), '/');
+      expect(notificationRouteFromPayload(jsonEncode({'type': 'announcements', 'link': r'/foo\bar'})), '/');
+      expect(notificationRouteFromPayload(r'/\example.org/canary'), '/');
+      expect(notificationRouteFromPayload('//example.org'), '/');
+      expect(notificationRouteFromPayload(r'/foo\bar'), '/');
       expect(notificationRouteFromPayload('https://evil.test'), '/');
       expect(notificationRouteFromPayload('not-valid-json'), '/');
       expect(notificationRouteFromPayload(null), '/');
