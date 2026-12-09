@@ -44,6 +44,14 @@ class FeaturesScreen extends StatefulWidget {
 class _FeaturesScreenState extends State<FeaturesScreen> {
   StreamSubscription<AdminDoc?>? _churchSub;
   AdminDoc? _churchDoc;
+  AdminDoc? _latestChurchDoc;
+  bool _churchLoaded = false;
+  GlobalKey<FeaturesEditorState>? _editorKey;
+
+  bool get _editorLocked {
+    final editor = _editorKey?.currentState;
+    return (editor?.dirty ?? false) || (editor?.saving ?? false);
+  }
 
   @override
   void initState() {
@@ -56,7 +64,11 @@ class _FeaturesScreenState extends State<FeaturesScreen> {
     _churchSub = widget.repo.watchDoc('settings/church').listen(
       (doc) {
         if (!mounted) return;
-        setState(() => _churchDoc = doc);
+        _latestChurchDoc = doc;
+        _churchLoaded = true;
+        if (!_editorLocked) {
+          setState(() => _churchDoc = doc);
+        }
       },
       onError: (_) {
         // Best effort: never block editing settings/features if church stream fails.
@@ -64,11 +76,20 @@ class _FeaturesScreenState extends State<FeaturesScreen> {
     );
   }
 
+  void _reconcileChurchDoc() {
+    if (!mounted || !_churchLoaded || _editorLocked) return;
+    if (!identical(_churchDoc, _latestChurchDoc)) {
+      setState(() => _churchDoc = _latestChurchDoc);
+    }
+  }
+
   @override
   void didUpdateWidget(covariant FeaturesScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.repo != oldWidget.repo) {
       _churchDoc = null;
+      _latestChurchDoc = null;
+      _churchLoaded = false;
       _subscribeChurch();
     }
   }
@@ -108,24 +129,25 @@ class _FeaturesScreenState extends State<FeaturesScreen> {
       }
     }
     if (mounted && _churchDoc?.updatedAt == preChurch?.updatedAt) {
+      final nextChurch = AdminDoc(
+        preChurch?.id ?? 'church',
+        {
+          ...?preChurch?.data,
+          'heroImageUrl': heroImageUrl,
+          'updatedAt': ?expected,
+        },
+      );
       setState(() {
-        _churchDoc = AdminDoc(
-          preChurch?.id ?? 'church',
-          {
-            ...?preChurch?.data,
-            'heroImageUrl': heroImageUrl,
-            'updatedAt': ?expected,
-          },
-        );
+        _churchDoc = nextChurch;
+        if (_latestChurchDoc == null || _latestChurchDoc?.updatedAt == preChurch?.updatedAt) {
+          _latestChurchDoc = nextChurch;
+        }
       });
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final heroImageUrl = (_churchDoc?.data['heroImageUrl'] is String)
-        ? (_churchDoc!.data['heroImageUrl'] as String).trim()
-        : '';
     return FeaturesDocShell<FeaturesEditorState>(
       repo: widget.repo,
       allowedKeys: sectionsAndHomeRevisionKeys,
@@ -141,21 +163,32 @@ class _FeaturesScreenState extends State<FeaturesScreen> {
         required reverting,
         required onRevert,
         required onSave,
-      }) =>
-          FeaturesEditor(
-        key: editorKey,
-        initial: initial,
-        initialHeroImageUrl: heroImageUrl,
-        exists: exists,
-        updatedAt: updatedAt,
-        updatedBy: updatedBy,
-        isOwner: widget.isOwner,
-        canRevert: canRevert,
-        reverting: reverting,
-        onRevert: onRevert,
-        onSave: onSave,
-        onSaveHeroImage: _saveHeroImageUrl,
-      ),
+      }) {
+        if (_editorKey != editorKey) {
+          _editorKey = editorKey;
+          if (_churchLoaded && !identical(_churchDoc, _latestChurchDoc)) {
+            _churchDoc = _latestChurchDoc;
+          }
+        }
+        final heroImageUrl = (_churchDoc?.data['heroImageUrl'] is String)
+            ? (_churchDoc!.data['heroImageUrl'] as String).trim()
+            : '';
+        return FeaturesEditor(
+          key: editorKey,
+          initial: initial,
+          initialHeroImageUrl: heroImageUrl,
+          exists: exists,
+          updatedAt: updatedAt,
+          updatedBy: updatedBy,
+          isOwner: widget.isOwner,
+          canRevert: canRevert,
+          reverting: reverting,
+          onRevert: onRevert,
+          onSave: onSave,
+          onSaveHeroImage: _saveHeroImageUrl,
+          onClean: _reconcileChurchDoc,
+        );
+      },
     );
   }
 }
@@ -249,6 +282,7 @@ class FeaturesEditor extends StatefulWidget {
   final String updatedBy;
   final Future<void> Function(FeatureSettings) onSave;
   final Future<void> Function(String heroImageUrl)? onSaveHeroImage;
+  final VoidCallback? onClean;
   final bool isOwner;
   final bool canRevert;
   final bool reverting;
@@ -260,6 +294,7 @@ class FeaturesEditor extends StatefulWidget {
     required this.onSave,
     this.initialHeroImageUrl = '',
     this.onSaveHeroImage,
+    this.onClean,
     this.exists = true,
     this.updatedAt,
     this.updatedBy = '',
@@ -316,6 +351,7 @@ class FeaturesEditorState extends State<FeaturesEditor> implements FeaturesDomai
   };
   final _formKey = GlobalKey<FormState>();
   late FeatureSettings _savedBaseline = widget.initial;
+  String? _pendingHeroImageUrl;
   bool _dirty = false;
   bool _saving = false;
   bool _pendingReset = false;
@@ -329,13 +365,31 @@ class FeaturesEditorState extends State<FeaturesEditor> implements FeaturesDomai
 
   String get _currentHeroImageUrl => _t['heroImageUrl']!.text.trim();
 
+  void _reconcilePendingHeroImageUrl() {
+    final pending = _pendingHeroImageUrl;
+    if (pending == null) return;
+    _pendingHeroImageUrl = null;
+    if (pending != _savedHeroImageUrl) {
+      _savedHeroImageUrl = pending;
+      _t['heroImageUrl']!.text = pending;
+    }
+  }
+
   @override
   void didUpdateWidget(covariant FeaturesEditor oldWidget) {
     super.didUpdateWidget(oldWidget);
     final nextHero = widget.initialHeroImageUrl.trim();
-    if (!_dirty && !_saving && nextHero != _savedHeroImageUrl) {
-      _savedHeroImageUrl = nextHero;
-      _t['heroImageUrl']!.text = nextHero;
+    final prevHero = oldWidget.initialHeroImageUrl.trim();
+    if (nextHero != prevHero || _pendingHeroImageUrl != null) {
+      if (!_dirty && !_saving) {
+        _pendingHeroImageUrl = null;
+        if (nextHero != _savedHeroImageUrl) {
+          _savedHeroImageUrl = nextHero;
+          _t['heroImageUrl']!.text = nextHero;
+        }
+      } else if (nextHero != prevHero) {
+        _pendingHeroImageUrl = nextHero;
+      }
     }
   }
 
@@ -353,15 +407,29 @@ class FeaturesEditorState extends State<FeaturesEditor> implements FeaturesDomai
     return false;
   }
 
-  void _set(FeatureSettings next) => setState(() {
-        f = next;
-        _dirty = _computeDirty(next);
-      });
+  void _set(FeatureSettings next) {
+    final wasDirty = _dirty;
+    setState(() {
+      f = next;
+      _dirty = _computeDirty(next);
+      if (!_dirty && !_saving) _reconcilePendingHeroImageUrl();
+    });
+    if (wasDirty && !_dirty && !_saving) {
+      widget.onClean?.call();
+    }
+  }
 
   void _onFieldChanged(String _) {
     final nextDirty = _computeDirty(f);
     if (nextDirty != _dirty) {
-      setState(() => _dirty = nextDirty);
+      final becameClean = _dirty && !nextDirty;
+      setState(() {
+        _dirty = nextDirty;
+        if (!_dirty && !_saving) _reconcilePendingHeroImageUrl();
+      });
+      if (becameClean && !_saving) {
+        widget.onClean?.call();
+      }
     }
   }
 
@@ -469,6 +537,7 @@ class FeaturesEditorState extends State<FeaturesEditor> implements FeaturesDomai
       if (heroImageChanged && widget.onSaveHeroImage != null) {
         await widget.onSaveHeroImage!(nextHeroImageUrl);
         _savedHeroImageUrl = nextHeroImageUrl;
+        _pendingHeroImageUrl = null;
       }
       messenger.showSnackBar(SnackBar(content: Text(ok)));
       if (mounted) {
@@ -485,10 +554,16 @@ class FeaturesEditorState extends State<FeaturesEditor> implements FeaturesDomai
       }
     } finally {
       if (mounted) {
-        setState(() => _saving = false);
+        final shouldReconcile = !_pendingReset && !_dirty;
+        setState(() {
+          _saving = false;
+          if (shouldReconcile) _reconcilePendingHeroImageUrl();
+        });
         if (_pendingReset) {
           _pendingReset = false;
           _resetForm();
+        } else if (!_dirty) {
+          widget.onClean?.call();
         }
       }
     }
@@ -501,6 +576,7 @@ class FeaturesEditorState extends State<FeaturesEditor> implements FeaturesDomai
     }
     setState(() {
       f = _savedBaseline;
+      _reconcilePendingHeroImageUrl();
       _t['heroTitleAr']!.text = _savedBaseline.heroTitleAr;
       _t['heroTitleEn']!.text = _savedBaseline.heroTitleEn;
       _t['heroSubtitleAr']!.text = _savedBaseline.heroSubtitleAr;
@@ -520,6 +596,7 @@ class FeaturesEditorState extends State<FeaturesEditor> implements FeaturesDomai
       }
       _dirty = false;
     });
+    widget.onClean?.call();
   }
 
   Future<void> _cancelEdits() async {
@@ -917,14 +994,21 @@ class FeaturesEditorState extends State<FeaturesEditor> implements FeaturesDomai
                 alignment: AlignmentDirectional.centerEnd,
                 child: TextButton.icon(
                   key: ValueKey('pageReset-$p'),
-                  onPressed: () => setState(() {
-                    for (final e in ctrls.entries) {
-                      if (f.englishEnabled || !e.key.endsWith('En')) {
-                        e.value.clear();
+                  onPressed: () {
+                    final wasDirty = _dirty;
+                    setState(() {
+                      for (final e in ctrls.entries) {
+                        if (f.englishEnabled || !e.key.endsWith('En')) {
+                          e.value.clear();
+                        }
                       }
+                      _dirty = _computeDirty(f);
+                      if (!_dirty && !_saving) _reconcilePendingHeroImageUrl();
+                    });
+                    if (wasDirty && !_dirty && !_saving) {
+                      widget.onClean?.call();
                     }
-                    _dirty = _computeDirty(f);
-                  }),
+                  },
                   icon: const Icon(Icons.restart_alt_rounded),
                   label: Text(context.tr('pageReset')),
                 ),

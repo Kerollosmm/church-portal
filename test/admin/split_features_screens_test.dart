@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:church_portal/data/admin_repository.dart';
 import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/features.dart';
@@ -285,5 +287,239 @@ void main() {
         });
       }
     }
+
+    testWidgets('late settings/church load while dirty reconciles after save and after discard', (tester) async {
+      tester.view.physicalSize = const Size(1200, 4000);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      // 1. Reconcile after saving settings/features when settings/church loaded late.
+      final churchCtrl1 = StreamController<AdminDoc?>.broadcast();
+      addTearDown(churchCtrl1.close);
+      final repo1 = _StreamingChurchBackend(
+        churchStream: churchCtrl1.stream,
+        initialDocs: {
+          'settings/features': {
+            ...FeatureSettings.defaults.toMap(),
+            'heroTitleAr': 'العنوان القديم',
+            'updatedAt': DateTime.utc(2026, 11, 1),
+          },
+        },
+      );
+
+      await tester.pumpWidget(adminTestApp(Scaffold(body: FeaturesScreen(repo: repo1)), locale: const Locale('ar')));
+      await tester.pumpAndSettle();
+
+      // Edit heroTitleAr before settings/church emits -> form becomes dirty.
+      await tester.enterText(find.byKey(const ValueKey('features-heroTitleAr')), 'العنوان الجديد');
+      await tester.pumpAndSettle();
+
+      // Now settings/church loads late while dirty.
+      churchCtrl1.add(AdminDoc('church', {
+        'heroImageUrl': 'https://example.com/late-after-save.jpg',
+        'updatedAt': DateTime.utc(2026, 11, 1, 12),
+      }));
+      await tester.pumpAndSettle();
+
+      // Save heroTitleAr (heroImageUrl was untouched).
+      await tester.tap(find.byKey(const Key('features-save')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+      await tester.pumpAndSettle();
+
+      // After save, the late heroImageUrl must be reconciled into the field (not blank/stale).
+      final heroField1 = tester.widget<TextFormField>(find.byKey(const ValueKey('features-heroImageUrl')));
+      expect(heroField1.controller!.text, 'https://example.com/late-after-save.jpg');
+      expect(repo1.docSaves.where((e) => e.$1 == 'settings/church'), isEmpty);
+
+      // Dismiss the Saved SnackBar before mounting the second scenario.
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+
+      // 2. Reconcile after discarding edits when settings/church loaded late.
+      final churchCtrl2 = StreamController<AdminDoc?>.broadcast();
+      addTearDown(churchCtrl2.close);
+      final repo2 = _StreamingChurchBackend(
+        churchStream: churchCtrl2.stream,
+        initialDocs: {
+          'settings/features': {
+            ...FeatureSettings.defaults.toMap(),
+            'heroTitleAr': 'العنوان القديم',
+            'updatedAt': DateTime.utc(2026, 11, 1),
+          },
+        },
+      );
+
+      await tester.pumpWidget(adminTestApp(Scaffold(body: FeaturesScreen(repo: repo2)), locale: const Locale('ar')));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byKey(const ValueKey('features-heroTitleAr')), 'تعديل سيتم إلغاؤه');
+      await tester.pumpAndSettle();
+
+      churchCtrl2.add(AdminDoc('church', {
+        'heroImageUrl': 'https://example.com/late-after-discard.jpg',
+        'updatedAt': DateTime.utc(2026, 11, 1, 13),
+      }));
+      await tester.pumpAndSettle();
+
+      // Tap Discard in UnsavedBar and confirm.
+      await tester.tap(find.byKey(const Key('unsaved-bar-cancel')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('discard-confirm')));
+      await tester.pumpAndSettle();
+
+      final heroField2 = tester.widget<TextFormField>(find.byKey(const ValueKey('features-heroImageUrl')));
+      expect(heroField2.controller!.text, 'https://example.com/late-after-discard.jpg');
+    });
+
+    testWidgets('standalone FeaturesEditor reconciles initialHeroImageUrl arriving while dirty or saving',
+        (tester) async {
+      tester.view.physicalSize = const Size(1200, 4000);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final saveCompleter = Completer<void>();
+      Widget buildEditor(String heroUrl) => adminTestApp(
+            Scaffold(
+              body: FeaturesEditor(
+                initial: FeatureSettings.defaults,
+                initialHeroImageUrl: heroUrl,
+                onSave: (_) => saveCompleter.future,
+              ),
+            ),
+            locale: const Locale('ar'),
+          );
+
+      await tester.pumpWidget(buildEditor(''));
+      await tester.pumpAndSettle();
+
+      // Edit heroTitleAr and start saving.
+      await tester.enterText(find.byKey(const ValueKey('features-heroTitleAr')), 'عنوان محفوظ');
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('features-save')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+      await tester.pump();
+
+      // While _saving == true, initialHeroImageUrl updates from parent.
+      await tester.pumpWidget(buildEditor('https://example.com/arrived-while-saving.jpg'));
+      await tester.pump();
+
+      // Complete save -> heroImageUrl reconciles once saving finishes.
+      saveCompleter.complete();
+      await tester.pumpAndSettle();
+
+      final heroField = tester.widget<TextFormField>(find.byKey(const ValueKey('features-heroImageUrl')));
+      expect(heroField.controller!.text, 'https://example.com/arrived-while-saving.jpg');
+    });
+
+    testWidgets('remote settings/church update while dirty preserves snapshotted expectedUpdatedAt for concurrency check',
+        (tester) async {
+      tester.view.physicalSize = const Size(1200, 4000);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final t1 = DateTime.utc(2026, 11, 1, 10);
+      final t2 = DateTime.utc(2026, 11, 1, 11);
+      final churchCtrl = StreamController<AdminDoc?>.broadcast();
+      addTearDown(churchCtrl.close);
+
+      final repo = _StreamingChurchBackend(
+        churchStream: churchCtrl.stream,
+        serverChurchUpdatedAt: t1,
+        initialDocs: {
+          'settings/features': {
+            ...FeatureSettings.defaults.toMap(),
+            'updatedAt': t1,
+          },
+        },
+      );
+
+      await tester.pumpWidget(adminTestApp(Scaffold(body: FeaturesScreen(repo: repo)), locale: const Locale('ar')));
+      await tester.pumpAndSettle();
+
+      // Initial settings/church arrives at t1.
+      churchCtrl.add(AdminDoc('church', {
+        'heroImageUrl': 'https://example.com/v1.jpg',
+        'updatedAt': t1,
+      }));
+      await tester.pumpAndSettle();
+
+      // Admin A starts editing heroImageUrl (form becomes dirty).
+      await tester.enterText(find.byKey(const ValueKey('features-heroImageUrl')), 'https://example.com/admin-a.jpg');
+      await tester.pumpAndSettle();
+
+      // Remote Admin B updates settings/church to t2 while Admin A has unsaved edits.
+      repo.serverChurchUpdatedAt = t2;
+      churchCtrl.add(AdminDoc('church', {
+        'heroImageUrl': 'https://example.com/admin-b.jpg',
+        'updatedAt': t2,
+      }));
+      await tester.pumpAndSettle();
+
+      // Admin A tries to save -> must pass expectedUpdatedAt == t1 and hit StaleDocumentException.
+      await tester.tap(find.byKey(const Key('features-save')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+      await tester.pumpAndSettle();
+
+      expect(repo.churchExpectedUpdatedAts, [t1]);
+      expect(repo.docSaves.where((e) => e.$1 == 'settings/church'), isEmpty);
+
+      // Dismiss the error SnackBar so UnsavedBar is unobstructed.
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+
+      // Admin A discards edits -> field reconciles to Admin B's v2 and snapshot advances to t2.
+      await tester.tap(find.byKey(const Key('unsaved-bar-cancel')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('discard-confirm')));
+      await tester.pumpAndSettle();
+
+      final heroField = tester.widget<TextFormField>(find.byKey(const ValueKey('features-heroImageUrl')));
+      expect(heroField.controller!.text, 'https://example.com/admin-b.jpg');
+
+      // Subsequent edit now uses expectedUpdatedAt == t2 and succeeds.
+      await tester.enterText(find.byKey(const ValueKey('features-heroImageUrl')), 'https://example.com/admin-a-v2.jpg');
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('features-save')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+      await tester.pumpAndSettle();
+
+      expect(repo.churchExpectedUpdatedAts, [t1, t2]);
+      expect(repo.docSaves.where((e) => e.$1 == 'settings/church'), hasLength(1));
+    });
   });
+}
+
+class _StreamingChurchBackend extends TestAdminBackend {
+  final Stream<AdminDoc?> churchStream;
+  DateTime? serverChurchUpdatedAt;
+  final List<DateTime?> churchExpectedUpdatedAts = [];
+
+  _StreamingChurchBackend({
+    required this.churchStream,
+    this.serverChurchUpdatedAt,
+    super.initialDocs,
+  });
+
+  @override
+  Stream<AdminDoc?> watchDoc(String path) => path == 'settings/church' ? churchStream : super.watchDoc(path);
+
+  @override
+  Future<DateTime?> saveDocFresh(
+    String path,
+    Map<String, dynamic> data, {
+    required DateTime? expectedUpdatedAt,
+    bool allowCreate = false,
+  }) async {
+    if (path == 'settings/church') {
+      churchExpectedUpdatedAts.add(expectedUpdatedAt);
+      if (serverChurchUpdatedAt != null && expectedUpdatedAt != serverChurchUpdatedAt) {
+        throw StaleDocumentException(path);
+      }
+    }
+    return super.saveDocFresh(path, data, expectedUpdatedAt: expectedUpdatedAt, allowCreate: allowCreate);
+  }
 }
