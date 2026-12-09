@@ -206,7 +206,12 @@ class FittedCover extends ConsumerWidget {
             fit: BoxFit.contain,
             semanticLabel: alt,
             cacheWidth: coverCacheW,
-            placeholder: const SizedBox.shrink(),
+            placeholder: Container(
+              key: const Key('coverLoadingPlaceholder'),
+              color: context.pal.surfaceAlt,
+              alignment: Alignment.center,
+              child: Icon(Icons.image_outlined, size: 32, color: context.pal.muted.withValues(alpha: 0.45)),
+            ),
           ),
         ]),
       ),

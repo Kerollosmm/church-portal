@@ -121,15 +121,19 @@ class _MapInteractionGuardState extends State<MapInteractionGuard> {
 
   @override
   Widget build(BuildContext context) {
-    return MouseRegion(
-      onExit: (_) {
+    return TapRegion(
+      onTapOutside: (_) {
         if (_active) _setActive(false);
       },
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          widget.child,
-          if (!_active)
+      child: MouseRegion(
+        onExit: (_) {
+          if (_active) _setActive(false);
+        },
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            IgnorePointer(ignoring: !_active, child: widget.child),
+            if (!_active)
             Positioned.fill(
               child: MouseRegion(
                 cursor: SystemMouseCursors.click,
@@ -195,6 +199,7 @@ class _MapInteractionGuardState extends State<MapInteractionGuard> {
               ),
             ),
         ],
+      ),
       ),
     );
   }

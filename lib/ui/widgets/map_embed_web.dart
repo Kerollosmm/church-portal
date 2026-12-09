@@ -40,7 +40,8 @@ Widget buildMapView(BuildContext context, String embedUrl, Widget fallback) {
         ..bottom = '0'
         ..width = '100%'
         ..height = '100%'
-        ..pointerEvents = 'none';
+        ..pointerEvents = 'none'
+        ..touchAction = 'pan-y';
       iframe.tabIndex = -1;
       _iframes[viewType] = iframe;
       return iframe;
@@ -52,6 +53,7 @@ Widget buildMapView(BuildContext context, String embedUrl, Widget fallback) {
       final iframe = _iframes[viewType];
       if (iframe != null) {
         iframe.style.pointerEvents = active ? 'auto' : 'none';
+        iframe.style.touchAction = active ? 'auto' : 'pan-y';
         iframe.tabIndex = active ? 0 : -1;
       }
     },

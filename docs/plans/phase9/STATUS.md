@@ -10,7 +10,7 @@
 - [x] **Prereq:** `#256` (`442cb59e`) merged on `main`
 - [ ] **Owner Action 1:** Remove test priest card «A test 2026-11-30» via `/admin`
 - [ ] **Owner Action 2:** Set GitHub repository variable `CF_WEB_ANALYTICS_TOKEN` for `maximos-domadios-church.web.app`, merge any subsequent commit to `main` to trigger `deploy.yml` token injection, and apply a `/admin*` dashboard display filter when viewing Cloudflare Web Analytics reports (proxy-only collection Rules are unavailable on Firebase Hosting)
-- [ ] **Owner Action 3 (BLOCKS `PR C`):** 10-minute real-phone check on `/contact` (scroll beside map) and `/readings` date picker (`حسناً`)
+- [x] **Owner Action 3 (BLOCKS `PR C`):** 10-minute real-phone check on `/contact` (scroll beside map) and `/readings` date picker (`حسناً`) — *Done: `/contact` map traps scroll; `/readings` date picker works (excluded from `PR C`).*
 - [ ] **Owner Action 4:** Ask 2–3 church servants how many parishioners know the portal exists
 - [x] **Scope & Order Decisions (Q1–Q6):**
   - `Q1` (`PR 0`): Cookieless Cloudflare Web Analytics in `web/index.html` (`0 B` Dart delta, canonical `maximos-domadios-church.web.app` + initial `/admin` guards).
@@ -27,16 +27,16 @@
 |---|---|---|---|---|---|---|
 | `PR 0` Cloudflare Web Analytics | `feat/cloudflare-web-analytics` (`#257`) | Merged (`53a54ff`) | `ADR-130` | New JS `10.0` (`inject_cf_analytics.mjs`, `inject_cf_analytics.test.mjs`, `analytics_beacon.test.mjs`); `gen_cairo_tz.dart` `8.66 → 8.66`; `bundle_isolation_test.dart` `9.37 → 9.37`; `notification_health_page_test.dart` `10.0 → 10.0` | `0 B` Dart delta (CI Linux: `1,154,615 B`, headroom `+7,385 B` vs `1,162,000 B`) | `232/232` JS tests (`26/26` analytics), `2/2` Python tests, `flutter analyze` + `flutter test` green (`fetchpriority="low"` added) |
 | `PR A` Admin login remember-me + empty validation | `fix/admin-login-remember-me` (`#258`) | Merged (`1e6f8b3`) | `ADR-131` | `admin_strings.dart` `10.0 → 10.0`; `admin_login_test.dart` `10.0` (`pre_commit_code_health_safeguard` passed) | `1,131,505 B` local (`+30,495 B` vs `1,162,000 B`), `0` deferred leaks | Fresh login `rememberMe = false` + per-field empty validation (`0` Auth calls when empty) |
-| `PR B` Admin notifications flash + E1 errors | `fix/admin-notifications-flash-e1` | Ready for review | `ADR-132` | `error_privacy.dart` `7.46`; `notifications_admin_test.dart` `10.0` (`pre_commit_code_health_safeguard` passed) | `1,131,808 B` local (`+30,192 B` vs `1,162,000 B`), `0` deferred leaks | Neutral loading state (`sender-health-loading`), visible E1 composer banner (`draft-error`), token/PII scrubbing |
-| `PR C` Confirmed public mobile fixes | `fix/public-mobile-qa-confirmed` | Blocked on Owner Action 3 | Pending | — | — | Confirmed bugs only; drawer stall issue-only unless proven |
+| `PR B` Admin notifications flash + E1 errors | `fix/admin-notifications-flash-e1` (`#259`) | Merged (`d87d8b0`) | `ADR-132` | `error_privacy.dart` `7.46`; `notifications_admin_test.dart` `10.0` (`pre_commit_code_health_safeguard` passed) | `1,131,808 B` local (`+30,192 B` vs `1,162,000 B`), `0` deferred leaks | Neutral loading state (`sender-health-loading`), visible E1 composer banner (`draft-error`), token/PII scrubbing |
+| `PR C` Confirmed public mobile fixes | `fix/public-mobile-qa-confirmed` | Ready for review | `ADR-133` | `styled_image.dart` `10.0 → 10.0`; `simple_markdown.dart` `5.79 → 5.79`; `pr_c_mobile_qa_test.dart` `10.0` | `1,132,038 B` local (`+29,962 B` vs `1,162,000 B`), `0` deferred leaks | Confirmed bugs only (`/contact` map scroll, cold `/about/priests/<id>` back verified, `/readings/2026-02-29`, `/ask` `ص/م` & `/contact`, `FittedCover` placeholder); `/readings` picker excluded |
 | `PR D` WhatsApp copy (`?src=wa`) + 30-day stale stamp | `feat/admin-whatsapp-copy-and-stale-stamp` | Plan-only (Weeks 2–4) | Pending | — | — | Zero `firestore.rules` changes |
 
 ---
 
 ## 3. بوابة الهاتف الحقيقي (Owner 10-Min Phone Gate Before `PR C`)
 
-- [ ] `/contact`: Verified on real phone whether scrolling beside the map reaches the contact form.
-- [ ] `/readings`: Verified on real phone whether tapping `حسناً` in the date picker applies the chosen date.
+- [x] `/contact`: Verified on real phone whether scrolling beside the map reaches the contact form (confirmed map traps scroll -> fixed in `PR C`).
+- [x] `/readings`: Verified on real phone whether tapping `حسناً` in the date picker applies the chosen date (confirmed working -> excluded from `PR C`).
 
 ---
 

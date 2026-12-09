@@ -242,3 +242,30 @@ bool startsRtl(String s) {
   }
   return false;
 }
+
+/// Matches any Arabic script character (used to detect Arabic replies regardless of leading Latin/digits).
+final arabicScriptRe = RegExp(r'[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]');
+final _mdLinkRe = RegExp(r'\[([^\[\]]+)\]\(([^()\r\n]+)\)');
+final _bareContactRe = RegExp(r'(?<![A-Za-z0-9_/(])/contact(?![A-Za-z0-9_/-])');
+final _amRe = RegExp(r'(\d{1,2}(?::\d{2})?)\s*AM\b', caseSensitive: false);
+final _pmRe = RegExp(r'(\d{1,2}(?::\d{2})?)\s*PM\b', caseSensitive: false);
+
+/// Normalizes assistant replies for consistent display: converts bare `/contact`
+/// paths into clickable Markdown links outside existing Markdown links, and in
+/// Arabic converts `AM`/`PM` to `ص`/`م` outside link targets.
+String formatAssistantReply(String text, {required bool arabic}) {
+  final contactLabel = arabic ? 'صفحة تواصل معنا' : 'Contact page';
+  String localize(String s) =>
+      s.replaceAllMapped(_amRe, (m) => '${m[1]} ص').replaceAllMapped(_pmRe, (m) => '${m[1]} م');
+  return text.splitMapJoin(
+    _mdLinkRe,
+    onMatch: (m) {
+      final label = arabic ? localize(m[1]!) : m[1]!;
+      return '[$label](${m[2]!})';
+    },
+    onNonMatch: (chunk) {
+      final expanded = chunk.replaceAll(_bareContactRe, '[$contactLabel](/contact)');
+      return arabic ? localize(expanded) : expanded;
+    },
+  );
+}

@@ -25,6 +25,10 @@ const Map<String, List<String>> readingsPageStrings = {
     'قراءات هذا اليوم غير متوفرة حاليًا.',
     'Readings for this date are not available right now.',
   ],
+  'readingsInvalidDate': [
+    'التاريخ المطلوب غير صحيح.',
+    'The requested date is invalid.',
+  ],
   'readingsNetworkError': [
     'تعذّر تحميل قراءات هذا اليوم — اتصل بالإنترنت وحاول مجددًا',
     'Could not load readings for this day. Connect to the internet and try again.',
@@ -262,6 +266,14 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
 
   Future<void> _loadReadings({bool forceFetch = false}) async {
     final generation = ++_loadGeneration;
+    if (!_dateValid) {
+      setState(() {
+        _isLoading = false;
+        _readings = null;
+        _errorKind = null;
+      });
+      return;
+    }
     setState(() {
       _isLoading = true;
       _errorKind = null;
@@ -802,6 +814,10 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
       ),
     );
 
+    if (!_dateValid) {
+      return _buildInvalidDateView(pal, sliverHeader);
+    }
+
     if (_isLoading) {
       return CustomScrollView(
         controller: _scrollController,
@@ -1130,6 +1146,51 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     );
   }
 
+  Widget _buildInvalidDateView(OccasionColors pal, SliverToBoxAdapter sliverHeader) {
+    return CustomScrollView(
+      controller: _scrollController,
+      scrollCacheExtent: ScrollCacheExtent.pixels(500),
+      slivers: [
+        sliverHeader,
+        SliverFillRemaining(
+          hasScrollBody: false,
+          child: Center(
+            child: Padding(
+              padding: const EdgeInsets.all(24.0),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.event_busy_rounded, size: 48, color: pal.muted),
+                  const SizedBox(height: 12),
+                  Text(
+                    context.tr('readingsInvalidDate'),
+                    key: const Key('readingsInvalidDateNotice'),
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 14, color: pal.ink, height: 1.5),
+                  ),
+                  const SizedBox(height: 16),
+                  ElevatedButton(
+                    key: const Key('readingsGoToTodayButton'),
+                    onPressed: _goToToday,
+                    child: Wrap(
+                      alignment: WrapAlignment.center,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      spacing: 8,
+                      children: [
+                        const Icon(Icons.today_rounded),
+                        Text(context.tr('readingsGoToToday')),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
   Widget _buildVerseTab(
     Verse? verse,
     OccasionColors pal,
@@ -1141,6 +1202,20 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     bool isTomorrow = false,
     bool versesLoading = false,
   }) {
+    if (!_dateValid) {
+      final sliverHeader = SliverToBoxAdapter(
+        child: _buildHeader(
+          context,
+          pal,
+          isAr,
+          textScale,
+          coptic,
+          todayIso,
+          isTomorrow: isTomorrow,
+        ),
+      );
+      return _buildInvalidDateView(pal, sliverHeader);
+    }
     if (verse == null || versesLoading) {
       return Column(
         children: [
