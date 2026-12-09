@@ -20,6 +20,7 @@ import '../../domain/time_format.dart';
 import '../../state/providers.dart';
 import '../widgets/cards.dart' show ActionChipButton, EdgeAccent, whatsappGreen;
 import '../widgets/common.dart' show BootSafeSpinner, SkeletonList;
+import 'readings_widgets.dart';
 
 /// Max reading column width on desktop/tablet screens (comfortable reading measure).
 const double kReadingsMaxWidth = 800;
@@ -1041,13 +1042,14 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
           if (outline.length >= 2)
             SliverPersistentHeader(
               pinned: true,
-              delegate: _SectionJumpBarDelegate(
+              delegate: ReadingsSectionJumpBarDelegate(
                 entries: outline,
                 activeId: activeOutlineId,
                 pal: pal,
                 isAr: isAr,
                 semanticsLabel: context.tr('readingsJumpBarLabel'),
                 extent: jumpBarExtent,
+                maxWidth: kReadingsMaxWidth,
                 onSelect: (entry) => _jumpToEntry(entry, items),
               ),
             ),
@@ -1168,135 +1170,26 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     required Key copyKey,
   }) {
     final ref = item.reference(isAr);
-    final intro = item.intro(isAr);
-    final text = item.text(isAr);
-    final conclusion = item.conclusion(isAr);
     final copyPayload = formatPassageShareText(
       title: item.title(isAr),
       ref: ref,
-      intro: intro,
-      text: text,
-      conclusion: conclusion,
+      intro: item.intro(isAr),
+      text: item.text(isAr),
+      conclusion: item.conclusion(isAr),
       path: '/readings/$_currentIso?tab=katameros',
     );
-    final hasCopyableBody =
-        intro.isNotEmpty || text.isNotEmpty || conclusion.isNotEmpty || ref.isNotEmpty;
-
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: pal.panel,
-        borderRadius: BorderRadius.circular(kPanelRadius),
-        border: Border.all(color: pal.hairline),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          SelectionArea(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                // Header: Kind & Reference
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 6,
-                  alignment: WrapAlignment.spaceBetween,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    Text(
-                      item.title(isAr),
-                      style: TextStyle(
-                        fontSize: 14.5,
-                        fontWeight: FontWeight.bold,
-                        color: pal.primary,
-                      ),
-                    ),
-                    if (ref.isNotEmpty)
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                        decoration: BoxDecoration(
-                          color: pal.surface,
-                          borderRadius: BorderRadius.circular(999),
-                          border: Border.all(color: pal.hairline),
-                        ),
-                        child: Text(
-                          formatBidiScriptureRef(ref, isRtl: isAr),
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                            color: pal.ink,
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-
-                // Introduction
-                if (intro.isNotEmpty) ...[
-                  const SizedBox(height: 8),
-                  Text(
-                    intro,
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontStyle: FontStyle.italic,
-                      color: pal.muted,
-                      height: 1.4,
-                    ),
-                  ),
-                ],
-
-                // Main text
-                if (text.isNotEmpty) ...[
-                  const SizedBox(height: 8),
-                  Text(
-                    text,
-                    style: TextStyle(
-                      fontSize: 14.5,
-                      height: 1.6,
-                      color: pal.ink,
-                    ),
-                  ),
-                ],
-
-                // Conclusion
-                if (conclusion.isNotEmpty) ...[
-                  const SizedBox(height: 8),
-                  Text(
-                    conclusion,
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontStyle: FontStyle.italic,
-                      color: pal.muted,
-                      height: 1.4,
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
-          if (hasCopyableBody) ...[
-            const SizedBox(height: 8),
-            Align(
-              alignment: AlignmentDirectional.centerEnd,
-              child: TextButton.icon(
-                key: copyKey,
-                style: TextButton.styleFrom(
-                  foregroundColor: pal.primary,
-                  minimumSize: const Size(48, 48),
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                ),
-                icon: const Icon(Icons.copy_rounded, size: 16),
-                label: Text(context.tr('copy')),
-                onPressed: () => copyTextWithFeedback(
-                  context,
-                  text: copyPayload,
-                  copiedMessage: context.tr('copied'),
-                  copyFailedMessage: context.tr('passageCopyFailed'),
-                ),
-              ),
-            ),
-          ],
-        ],
+    return ReadingPassageCard(
+      item: item,
+      formattedRef: ref.isNotEmpty ? formatBidiScriptureRef(ref, isRtl: isAr) : '',
+      pal: pal,
+      isAr: isAr,
+      copyKey: copyKey,
+      copyLabel: context.tr('copy'),
+      onCopy: () => copyTextWithFeedback(
+        context,
+        text: copyPayload,
+        copiedMessage: context.tr('copied'),
+        copyFailedMessage: context.tr('passageCopyFailed'),
       ),
     );
   }
@@ -1498,110 +1391,4 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
       ],
     );
   }
-}
-
-class _SectionJumpBarDelegate extends SliverPersistentHeaderDelegate {
-  final List<ReadingsOutlineEntry> entries;
-  final String activeId;
-  final OccasionColors pal;
-  final bool isAr;
-  final String semanticsLabel;
-  final double extent;
-  final ValueChanged<ReadingsOutlineEntry> onSelect;
-
-  const _SectionJumpBarDelegate({
-    required this.entries,
-    required this.activeId,
-    required this.pal,
-    required this.isAr,
-    required this.semanticsLabel,
-    required this.extent,
-    required this.onSelect,
-  });
-
-  @override
-  double get minExtent => extent;
-
-  @override
-  double get maxExtent => extent;
-
-  @override
-  Widget build(BuildContext context, double shrinkOffset, bool overlapsContent) {
-    return MediaQuery(
-      data: MediaQuery.of(context).copyWith(
-        textScaler: MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.5),
-      ),
-      child: Semantics(
-        container: true,
-        label: semanticsLabel,
-        child: Container(
-          key: const Key('readingsJumpBar'),
-          height: extent,
-          decoration: BoxDecoration(
-            color: pal.background,
-            border: Border(
-              bottom: BorderSide(
-                color: overlapsContent ? pal.hairline : Colors.transparent,
-              ),
-            ),
-          ),
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: kReadingsMaxWidth),
-              child: SizedBox(
-                width: double.infinity,
-                child: ListView.separated(
-                  scrollDirection: Axis.horizontal,
-                  itemCount: entries.length,
-                  separatorBuilder: (_, _) => const SizedBox(width: 8),
-                  itemBuilder: (context, index) {
-                    final entry = entries[index];
-                    final selected = entry.id == activeId;
-                    return Center(
-                      child: Material(
-                        color: selected ? pal.primary : pal.surface,
-                        shape: StadiumBorder(
-                          side: BorderSide(
-                            color: selected ? pal.primary : pal.hairline,
-                          ),
-                        ),
-                        clipBehavior: Clip.antiAlias,
-                        child: InkWell(
-                          key: ValueKey('jumpChip_${entry.id}'),
-                          onTap: () => onSelect(entry),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-                            child: Text(
-                              entry.label(isAr),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 13,
-                                fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
-                                color: selected ? pal.onPrimary : pal.ink,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    );
-                  },
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  @override
-  bool shouldRebuild(_SectionJumpBarDelegate oldDelegate) =>
-      entries != oldDelegate.entries ||
-      activeId != oldDelegate.activeId ||
-      pal != oldDelegate.pal ||
-      isAr != oldDelegate.isAr ||
-      extent != oldDelegate.extent ||
-      semanticsLabel != oldDelegate.semanticsLabel;
 }

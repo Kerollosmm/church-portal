@@ -511,6 +511,57 @@ const Map<String, (String ar, String en)> _keySubReadingLabels = {
   'gospel': ('الإنجيل', 'Gospel'),
 };
 
+ReadingsOutlineEntry? _sectionOutlineEntry(ReadingsSection section, String sectionId) {
+  final secAr = section.titleAr.isNotEmpty ? section.titleAr : section.titleEn;
+  final secEn = section.titleEn.isNotEmpty ? section.titleEn : section.titleAr;
+  if (secAr.isEmpty && secEn.isEmpty) return null;
+  return ReadingsOutlineEntry(
+    id: sectionId,
+    sectionKey: section.key,
+    labelAr: secAr,
+    labelEn: secEn,
+  );
+}
+
+void _appendLiturgySubReadings(
+  ReadingsSection section,
+  List<ReadingsOutlineEntry> entries,
+) {
+  final seenKinds = <String>{};
+  for (var i = 0; i < section.readings.length; i++) {
+    final reading = section.readings[i];
+    final labels = _keySubReadingLabels[reading.kind];
+    if (labels == null || !seenKinds.add(reading.kind)) continue;
+    entries.add(ReadingsOutlineEntry(
+      id: 'reading_${section.key}_$i',
+      sectionKey: section.key,
+      readingIndex: i,
+      kind: reading.kind,
+      labelAr: labels.$1,
+      labelEn: labels.$2,
+    ));
+  }
+}
+
+void _appendSectionOutline(
+  ReadingsSection section,
+  Map<String, int> seenSectionCounts,
+  List<ReadingsOutlineEntry> entries,
+) {
+  if (section.readings.isEmpty) return;
+  final count = seenSectionCounts[section.key] ?? 0;
+  seenSectionCounts[section.key] = count + 1;
+  final sectionId = count == 0 ? 'section_${section.key}' : 'section_${section.key}_$count';
+
+  final headerEntry = _sectionOutlineEntry(section, sectionId);
+  if (headerEntry != null) {
+    entries.add(headerEntry);
+  }
+  if (section.key == 'liturgy') {
+    _appendLiturgySubReadings(section, entries);
+  }
+}
+
 /// Derives ordered jump-bar targets from [readings.sections].
 ///
 /// Emits a target for each non-empty liturgical section (Vespers, Matins,
@@ -521,38 +572,7 @@ List<ReadingsOutlineEntry> buildReadingsOutline(DayReadings readings) {
   final seenSectionCounts = <String, int>{};
 
   for (final section in readings.sections) {
-    if (section.readings.isEmpty) continue;
-    final count = seenSectionCounts[section.key] ?? 0;
-    seenSectionCounts[section.key] = count + 1;
-    final sectionId = count == 0 ? 'section_${section.key}' : 'section_${section.key}_$count';
-
-    final secAr = section.titleAr.isNotEmpty ? section.titleAr : section.titleEn;
-    final secEn = section.titleEn.isNotEmpty ? section.titleEn : section.titleAr;
-    if (secAr.isNotEmpty || secEn.isNotEmpty) {
-      entries.add(ReadingsOutlineEntry(
-        id: sectionId,
-        sectionKey: section.key,
-        labelAr: secAr,
-        labelEn: secEn,
-      ));
-    }
-
-    if (section.key == 'liturgy') {
-      final seenKinds = <String>{};
-      for (var i = 0; i < section.readings.length; i++) {
-        final reading = section.readings[i];
-        final labels = _keySubReadingLabels[reading.kind];
-        if (labels == null || !seenKinds.add(reading.kind)) continue;
-        entries.add(ReadingsOutlineEntry(
-          id: 'reading_${section.key}_$i',
-          sectionKey: section.key,
-          readingIndex: i,
-          kind: reading.kind,
-          labelAr: labels.$1,
-          labelEn: labels.$2,
-        ));
-      }
-    }
+    _appendSectionOutline(section, seenSectionCounts, entries);
   }
 
   return List.unmodifiable(entries);
