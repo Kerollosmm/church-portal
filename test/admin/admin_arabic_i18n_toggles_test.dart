@@ -206,11 +206,36 @@ Future<void> _testNotificationsRevealsEnglishOnPlaceholderError(WidgetTester tes
     '{verse}',
   ].join('\u001f');
 
-  await _pumpNotificationEditor(tester, badRow);
+  final repo = await _pumpNotificationEditor(tester, badRow);
 
-  expect(find.widgetWithText(TextField, 'العنوان (إنجليزي)'), findsOneWidget);
-  expect(find.widgetWithText(TextField, 'النص (إنجليزي)'), findsOneWidget);
+  final titleEnField = find.widgetWithText(TextField, 'العنوان (إنجليزي)');
+  final bodyEnField = find.widgetWithText(TextField, 'النص (إنجليزي)');
+  expect(titleEnField, findsOneWidget);
+  expect(bodyEnField, findsOneWidget);
   expect(find.textContaining('{unknown_ph}'), findsWidgets);
+
+  // Deleting the bad placeholder or typing an incomplete one must NOT unmount
+  // the English fields mid-edit.
+  await tester.enterText(titleEnField, 'Verse {nam');
+  await tester.pump();
+  expect(titleEnField, findsOneWidget);
+  expect(bodyEnField, findsOneWidget);
+
+  // Finish editing to a valid English title; fields remain visible until save.
+  await tester.enterText(titleEnField, 'Daily Verse {verse}');
+  await tester.pump();
+  expect(titleEnField, findsOneWidget);
+  expect(bodyEnField, findsOneWidget);
+
+  // Save persists the clean English title and hides the English fields again.
+  await tester.tap(find.text('حفظ الإعدادات'));
+  await tester.pumpAndSettle();
+
+  final savedRows = (repo.docs['settings/features']!['notifyTypes'] as List).cast<String>();
+  final verseRow = savedRows.firstWhere((r) => r.startsWith('verse_daily\u001f'));
+  expect(verseRow.split('\u001f')[4], 'Daily Verse {verse}');
+  expect(titleEnField, findsNothing);
+  expect(bodyEnField, findsNothing);
 }
 
 Future<void> _testContactCategoriesHidesEnglishAndPreservesOnSave(WidgetTester tester) async {
