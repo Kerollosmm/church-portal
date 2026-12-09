@@ -242,3 +242,17 @@ bool startsRtl(String s) {
   }
   return false;
 }
+
+final _bareContactRe = RegExp(r'(?<![A-Za-z0-9_/(])/contact(?![A-Za-z0-9_/-])');
+final _amRe = RegExp(r'(\d{1,2}(?::\d{2})?)\s*AM\b', caseSensitive: false);
+final _pmRe = RegExp(r'(\d{1,2}(?::\d{2})?)\s*PM\b', caseSensitive: false);
+
+/// Normalizes assistant replies for consistent display: converts bare `/contact`
+/// paths into clickable Markdown links, and in Arabic converts `AM`/`PM` to
+/// `ص`/`م`.
+String formatAssistantReply(String text, {required bool arabic}) {
+  final contactLabel = arabic ? 'صفحة تواصل معنا' : 'Contact page';
+  var out = text.replaceAll(_bareContactRe, '[$contactLabel](/contact)');
+  if (!arabic) return out;
+  return out.replaceAllMapped(_amRe, (m) => '${m[1]} ص').replaceAllMapped(_pmRe, (m) => '${m[1]} م');
+}
