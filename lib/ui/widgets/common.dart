@@ -493,7 +493,12 @@ class ErrorState extends StatelessWidget {
         const SizedBox(height: 8),
         Text(context.tr('loadError'), style: TextStyle(color: context.pal.alert)),
         if (onRetry != null)
-          TextButton.icon(onPressed: onRetry, icon: const Icon(Icons.refresh), label: Text(context.tr('retry'))),
+          TextButton.icon(
+            style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+            onPressed: onRetry,
+            icon: const Icon(Icons.refresh),
+            label: Text(context.tr('retry')),
+          ),
       ],
     ),
   );

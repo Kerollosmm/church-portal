@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/document_lang.dart';
 import '../../core/l10n.dart';
 import '../../core/theme.dart';
+import '../../domain/features.dart';
 import '../../domain/site_search.dart';
 import '../../state/providers.dart';
 import '../widgets/common.dart';
@@ -14,8 +15,13 @@ import '../widgets/common.dart';
 /// Strings only this deferred chunk uses (registered before it builds).
 const Map<String, List<String>> searchPageStrings = {
   'searchHint': ['ابحث عن اجتماع أو خدمة أو صفحة…', 'Search for a meeting, service, or page…'],
-  'searchEmptyHint': ['اكتب كلمة للبحث في محتوى الموقع المحمّل على جهازك.', 'Type a word to search the content already loaded on your device.'],
+  'searchEmptyHint': [
+    'اكتب كلمة للبحث عن القداسات أو الاجتماعات أو الخدمات أو الصفحات.',
+    'Type a word to search liturgies, meetings, services, or pages.',
+  ],
   'searchNoResults': ['لا توجد نتائج مطابقة.', 'No matching results.'],
+  'searchLoadingMore': ['جارٍ تحميل باقي أقسام الكنيسة…', 'Loading more church sections…'],
+  'searchPartialError': ['تعذّر تحميل بعض أقسام الكنيسة حاليًا.', 'Some church sections could not load right now.'],
   'searchKindLiturgy': ['القداسات والصلوات', 'Liturgies & services'],
   'searchKindMeeting': ['الاجتماعات', 'Meetings'],
   'searchKindActivity': ['الأنشطة', 'Activities'],
@@ -106,21 +112,180 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     _commit('', updateRoute: true);
   }
 
-  SiteSearchInput _watchedInput() => SiteSearchInput(
-        features: ref.watch(featuresProvider),
-        now: ref.watch(nowProvider).value ?? DateTime.now(),
-        liturgies: ref.watch(liturgiesProvider).value ?? const [],
-        seasons: ref.watch(seasonsProvider).value ?? const [],
-        meetings: ref.watch(meetingsProvider).value ?? const [],
-        activities: ref.watch(activitiesProvider).value ?? const [],
-        facilities: ref.watch(facilitiesProvider).value ?? const [],
-        priests: ref.watch(priestsProvider).value ?? const [],
-        saints: ref.watch(saintsProvider).value ?? const [],
-        milestones: ref.watch(milestonesProvider).value ?? const [],
-        categories: ref.watch(categoriesProvider).value ?? const [],
-        entries: ref.watch(entriesProvider).value ?? const [],
-        pages: ref.watch(customPagesProvider).value ?? const [],
+  static SearchSourcePhase _phaseOf(AsyncValue<Object?> value) {
+    if (value.hasValue) return SearchSourcePhase.ready;
+    if (value.hasError) return SearchSourcePhase.error;
+    return SearchSourcePhase.loading;
+  }
+
+  ({SiteSearchInput input, SearchSourceStates sources}) _watchSearchData() {
+    final features = ref.watch(featuresProvider);
+    final now = ref.watch(nowProvider).value ?? DateTime.now();
+    final liturgies = ref.watch(liturgiesProvider);
+    final seasons = ref.watch(seasonsProvider);
+    final meetings = ref.watch(meetingsProvider);
+    final activities = ref.watch(activitiesProvider);
+    final facilities = ref.watch(facilitiesProvider);
+    final priests = ref.watch(priestsProvider);
+    final saints = ref.watch(saintsProvider);
+    final milestones = ref.watch(milestonesProvider);
+    final categories = ref.watch(categoriesProvider);
+    final entries = ref.watch(entriesProvider);
+    final pages = ref.watch(customPagesProvider);
+
+    return (
+      input: SiteSearchInput(
+        features: features,
+        now: now,
+        liturgies: liturgies.value ?? const [],
+        seasons: seasons.value ?? const [],
+        meetings: meetings.value ?? const [],
+        activities: activities.value ?? const [],
+        facilities: facilities.value ?? const [],
+        priests: priests.value ?? const [],
+        saints: saints.value ?? const [],
+        milestones: milestones.value ?? const [],
+        categories: categories.value ?? const [],
+        entries: entries.value ?? const [],
+        pages: pages.value ?? const [],
+      ),
+      sources: SearchSourceStates(
+        liturgies: _phaseOf(liturgies),
+        seasons: _phaseOf(seasons),
+        meetings: _phaseOf(meetings),
+        activities: _phaseOf(activities),
+        facilities: _phaseOf(facilities),
+        priests: _phaseOf(priests),
+        saints: _phaseOf(saints),
+        milestones: _phaseOf(milestones),
+        categories: _phaseOf(categories),
+        entries: _phaseOf(entries),
+        pages: _phaseOf(pages),
+      ),
+    );
+  }
+
+  void _retryFailedSources(FeatureSettings features, SearchSourceStates sources) {
+    for (final source in sources.failedEnabledSources(features)) {
+      switch (source) {
+        case SearchSource.liturgies:
+          ref.invalidate(liturgiesProvider);
+        case SearchSource.seasons:
+          ref.invalidate(seasonsProvider);
+        case SearchSource.meetings:
+          ref.invalidate(meetingsProvider);
+        case SearchSource.activities:
+          ref.invalidate(activitiesProvider);
+        case SearchSource.facilities:
+          ref.invalidate(facilitiesProvider);
+        case SearchSource.priests:
+          ref.invalidate(priestsProvider);
+        case SearchSource.saints:
+          ref.invalidate(saintsProvider);
+        case SearchSource.milestones:
+          ref.invalidate(milestonesProvider);
+        case SearchSource.categories:
+          ref.invalidate(rawCategoriesProvider);
+        case SearchSource.entries:
+          ref.invalidate(entriesProvider);
+        case SearchSource.pages:
+          ref.invalidate(rawPagesProvider);
+      }
+    }
+  }
+
+  Widget _buildPartialLoadingNotice(BuildContext context) => Semantics(
+        liveRegion: true,
+        child: Padding(
+          key: const Key('site-search-loading-more'),
+          padding: const EdgeInsets.only(top: 12, bottom: 4),
+          child: Row(
+            children: [
+              SizedBox(
+                width: 16,
+                height: 16,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  color: context.pal.primary,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  context.tr('searchLoadingMore'),
+                  style: TextStyle(color: context.pal.muted, fontSize: 14, height: 1.4),
+                ),
+              ),
+            ],
+          ),
+        ),
       );
+
+  Widget _buildPartialErrorBanner(
+    BuildContext context,
+    FeatureSettings features,
+    SearchSourceStates sources,
+  ) {
+    final retryButton = TextButton.icon(
+      key: const Key('site-search-partial-retry'),
+      style: TextButton.styleFrom(
+        minimumSize: const Size(48, 48),
+        foregroundColor: context.pal.primary,
+      ),
+      onPressed: () => _retryFailedSources(features, sources),
+      icon: const Icon(Icons.refresh, size: 18),
+      label: Text(context.tr('retry')),
+    );
+    final messageRow = Row(
+      children: [
+        Icon(Icons.cloud_off_rounded, size: 20, color: context.pal.alert),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Text(
+            context.tr('searchPartialError'),
+            style: TextStyle(color: context.pal.muted, fontSize: 14, height: 1.4),
+          ),
+        ),
+      ],
+    );
+    return Semantics(
+      liveRegion: true,
+      child: Padding(
+        padding: const EdgeInsets.only(top: 16),
+        child: DecoratedBox(
+          key: const Key('site-search-partial-error'),
+          decoration: BoxDecoration(
+            color: context.pal.surfaceAlt,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: context.pal.hairline),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                if (constraints.maxWidth < 360) {
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      messageRow,
+                      Align(alignment: AlignmentDirectional.centerEnd, child: retryButton),
+                    ],
+                  );
+                }
+                return Row(
+                  children: [
+                    Expanded(child: messageRow),
+                    const SizedBox(width: 8),
+                    retryButton,
+                  ],
+                );
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -128,7 +293,26 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     setDocumentRouteMeta(path: '/search', indexable: false);
     final q = _query.trim();
     final hasQuery = q.isNotEmpty;
-    final groups = hasQuery ? searchSite(_query, _watchedInput()) : const <SearchResultGroup>[];
+
+    final List<SearchResultGroup> groups;
+    final SearchViewState viewState;
+    FeatureSettings? features;
+    SearchSourceStates? sources;
+    if (!hasQuery) {
+      groups = const <SearchResultGroup>[];
+      viewState = const SearchViewState(kind: SearchViewKind.idle);
+    } else {
+      final watched = _watchSearchData();
+      features = watched.input.features;
+      sources = watched.sources;
+      groups = searchSite(_query, watched.input);
+      viewState = resolveSearchViewState(
+        hasQuery: true,
+        groups: groups,
+        features: features,
+        sources: sources,
+      );
+    }
 
     return PageBody(
       header: PageHeader(title: context.tr('search'), icon: Icons.search_rounded),
@@ -160,33 +344,47 @@ class _SearchPageState extends ConsumerState<SearchPage> {
           },
         ),
         const SizedBox(height: 16),
-        if (!hasQuery)
-          Text(context.tr('searchEmptyHint'), style: TextStyle(color: context.pal.muted, height: 1.6))
-        else if (groups.isEmpty)
-          Text(
-            context.tr('searchNoResults'),
-            key: const Key('site-search-empty'),
-            style: TextStyle(color: context.pal.muted, height: 1.6),
-          )
-        else
-          for (final g in groups) ...[
-            SectionTitle(searchKindLabel(context, g.kind), key: ValueKey('search-group-${g.kind.name}')),
-            for (final r in g.items)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 4),
-                child: ListTile(
-                  key: ValueKey('search-hit-${r.kind.name}-${r.id}'),
-                  minTileHeight: 48,
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 8),
-                  title: Text(context.pick(r.titleAr, r.titleEn), style: const TextStyle(fontWeight: FontWeight.w700)),
-                  subtitle: context.pick(r.subtitleAr, r.subtitleEn).trim().isEmpty
-                      ? null
-                      : Text(context.pick(r.subtitleAr, r.subtitleEn), maxLines: 2, overflow: TextOverflow.ellipsis),
-                  trailing: Icon(Icons.chevron_right_rounded, color: context.pal.muted),
-                  onTap: () => context.go(r.route),
-                ),
-              ),
-          ],
+        switch (viewState.kind) {
+          SearchViewKind.idle => Text(
+              context.tr('searchEmptyHint'),
+              style: TextStyle(color: context.pal.muted, height: 1.6),
+            ),
+          SearchViewKind.loading => const SkeletonList(key: Key('site-search-loading')),
+          SearchViewKind.error => ErrorState(
+              key: const Key('site-search-error'),
+              onRetry: () => _retryFailedSources(features!, sources!),
+            ),
+          SearchViewKind.empty => Text(
+              context.tr('searchNoResults'),
+              key: const Key('site-search-empty'),
+              style: TextStyle(color: context.pal.muted, height: 1.6),
+            ),
+          SearchViewKind.results => Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (final g in groups) ...[
+                  SectionTitle(searchKindLabel(context, g.kind), key: ValueKey('search-group-${g.kind.name}')),
+                  for (final r in g.items)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 4),
+                      child: ListTile(
+                        key: ValueKey('search-hit-${r.kind.name}-${r.id}'),
+                        minTileHeight: 48,
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 8),
+                        title: Text(context.pick(r.titleAr, r.titleEn), style: const TextStyle(fontWeight: FontWeight.w700)),
+                        subtitle: context.pick(r.subtitleAr, r.subtitleEn).trim().isEmpty
+                            ? null
+                            : Text(context.pick(r.subtitleAr, r.subtitleEn), maxLines: 2, overflow: TextOverflow.ellipsis),
+                        trailing: Icon(Icons.chevron_right_rounded, color: context.pal.muted),
+                        onTap: () => context.go(r.route),
+                      ),
+                    ),
+                ],
+                if (viewState.hasLoadingSources) _buildPartialLoadingNotice(context),
+                if (viewState.hasFailedSources) _buildPartialErrorBanner(context, features!, sources!),
+              ],
+            ),
+        },
       ],
     );
   }
