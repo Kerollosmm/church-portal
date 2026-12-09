@@ -1,3 +1,4 @@
+import 'cairo_time.dart';
 import 'models.dart';
 import 'rules.dart';
 
@@ -78,4 +79,13 @@ String formatLooseDate(String s, {required bool arabic}) {
   final d = DateTime.tryParse(s);
   if (d != null && s.length >= 8) return formatDate(d, arabic: arabic);
   return arabic ? toArabicDigits(s) : s;
+}
+
+/// "١٤ مايو ٢٠٢٦ · 06:30 م" / "14 May 2026 · 06:30 PM" in Africa/Cairo time.
+String formatDateTime(DateTime instant, {required bool arabic}) {
+  final c = CairoTime.fromInstant(instant);
+  final hm = '${c.hour.toString().padLeft(2, '0')}:${c.minute.toString().padLeft(2, '0')}';
+  final date = formatDate(c, arabic: arabic);
+  final time = arabic ? formatTimeArabic(hm) : formatTimeLatin(hm);
+  return '$date · $time';
 }

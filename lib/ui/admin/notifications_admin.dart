@@ -1946,8 +1946,12 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
       ],
       _templateField(context, type, ctrls['titleAr']!, context.tr('nm_tplTitleAr'), 120),
       _templateField(context, type, ctrls['bodyAr']!, context.tr('nm_tplBodyAr'), 300, multiline: true),
-      _templateField(context, type, ctrls['titleEn']!, context.tr('nm_tplTitleEn'), 120, ltr: true),
-      _templateField(context, type, ctrls['bodyEn']!, context.tr('nm_tplBodyEn'), 300, multiline: true, ltr: true),
+      if (_englishEnabled ||
+          unknownPlaceholders(type.name, ctrls['titleEn']!.text).isNotEmpty ||
+          unknownPlaceholders(type.name, ctrls['bodyEn']!.text).isNotEmpty) ...[
+        _templateField(context, type, ctrls['titleEn']!, context.tr('nm_tplTitleEn'), 120, ltr: true),
+        _templateField(context, type, ctrls['bodyEn']!, context.tr('nm_tplBodyEn'), 300, multiline: true, ltr: true),
+      ],
       _templateSample(context, type),
       Align(
         alignment: AlignmentDirectional.centerEnd,
