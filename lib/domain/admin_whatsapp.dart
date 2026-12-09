@@ -1,3 +1,4 @@
+import 'cairo_time.dart';
 import 'features.dart';
 import 'models.dart';
 import 'share.dart';
@@ -12,6 +13,16 @@ const Map<String, String> _collectionPublicPaths = {
   'priests': '/about',
   'saints': '/about',
   'milestones': '/about',
+};
+
+const Map<String, String> _collectionSections = {
+  'alerts': Sections.alerts,
+  'liturgies': Sections.schedule,
+  'meetings': Sections.meetings,
+  'activities': Sections.activities,
+  'facilities': Sections.services,
+  'saints': Sections.saints,
+  'milestones': Sections.milestones,
 };
 
 /// Describes an admin item being formatted or linked for WhatsApp sharing.
@@ -56,20 +67,36 @@ String? _attributedPath(
   String path,
   AdminShareItem item,
 ) {
-  if (!features.routeEnabled(path)) return null;
-  final parsed = Uri.tryParse(path);
+  final parsed = Uri.tryParse(path.trim());
   if (parsed == null) return null;
+  final cleanPath = parsed.path.isEmpty ? '/' : parsed.path;
+  if (!features.routeEnabled(cleanPath)) return null;
   final params = Map<String, String>.from(parsed.queryParameters);
   if (item.english) params['lang'] = 'en';
-  final target = params.isEmpty ? parsed : parsed.replace(queryParameters: params);
+  final target = params.isEmpty
+      ? parsed.replace(path: cleanPath)
+      : parsed.replace(path: cleanPath, queryParameters: params);
   return appendWhatsAppAttribution(target.toString(), origin: item.origin);
+}
+
+bool _isCollectionSectionEnabled(FeatureSettings features, AdminShareItem item) {
+  if (item.collection == 'priests') {
+    final isDeparted = item.data['status']?.toString() == 'departed';
+    return features.enabled(isDeparted ? Sections.departedPriests : Sections.priests);
+  }
+  final section = _collectionSections[item.collection];
+  return section == null || features.enabled(section);
 }
 
 String? _alertShareUrl(FeatureSettings features, AdminShareItem item) {
   if (!features.enabled(Sections.alerts)) return null;
   final rawLink = '${item.data['link'] ?? ''}'.trim();
-  if (rawLink.startsWith('/') && features.routeEnabled(rawLink)) {
-    return _attributedPath(features, rawLink, item);
+  final parsedLink = Uri.tryParse(rawLink);
+  if (rawLink.startsWith('/') && parsedLink != null) {
+    final clean = parsedLink.path.isEmpty ? '/' : parsedLink.path;
+    if (features.routeEnabled(clean)) {
+      return _attributedPath(features, rawLink, item);
+    }
   }
   return _attributedPath(features, '/', item);
 }
@@ -88,6 +115,7 @@ String? adminSectionShareUrl(FeatureSettings features, AdminShareItem item) {
   if (c.startsWith('/')) return _attributedPath(features, c, item);
   if (c == 'alerts') return _alertShareUrl(features, item);
   if (c == 'pages' || c == 'categories') return _slugShareUrl(features, item);
+  if (!_isCollectionSectionEnabled(features, item)) return null;
   final path = _collectionPublicPaths[c];
   return path == null ? null : _attributedPath(features, path, item);
 }
@@ -99,12 +127,35 @@ String _pickText(Map<String, dynamic> data, String arKey, String enKey, {require
   return primary.isNotEmpty ? primary : (arabic ? en : ar);
 }
 
+String _pickTitle(Map<String, dynamic> data, {required bool arabic}) {
+  if (data.containsKey('titleAr') || data.containsKey('titleEn')) {
+    return _pickText(data, 'titleAr', 'titleEn', arabic: arabic);
+  }
+  if (data.containsKey('nameAr') || data.containsKey('nameEn')) {
+    return _pickText(data, 'nameAr', 'nameEn', arabic: arabic);
+  }
+  return _pickText(data, 'name', 'nameEn', arabic: arabic);
+}
+
+String _pickBody(Map<String, dynamic> data, {required bool arabic}) {
+  for (final pair in const [
+    ('bodyAr', 'bodyEn'),
+    ('descAr', 'descEn'),
+    ('bioAr', 'bioEn'),
+    ('descriptionAr', 'descriptionEn'),
+  ]) {
+    final text = _pickText(data, pair.$1, pair.$2, arabic: arabic);
+    if (text.isNotEmpty) return text;
+  }
+  return '';
+}
+
 String _scheduleMeta(Map<String, dynamic> data, {required bool arabic}) {
   final weekdayRaw = data['weekday'];
   final weekday = weekdayRaw is int ? weekdayRaw : int.tryParse('$weekdayRaw');
   final dayLabel = weekdayName(weekday, arabic: arabic);
   final date = parseDate(data['date']);
-  final dateLabel = date != null ? formatDate(date, arabic: arabic) : '';
+  final dateLabel = date != null ? formatDate(CairoTime.calendarDate(date), arabic: arabic) : '';
   final start = '${data['start'] ?? ''}'.trim();
   final end = '${data['end'] ?? ''}'.trim();
   final timeLabel = arabic ? formatRangeArabic(start, end) : formatRangeLatin(start, end);
@@ -128,13 +179,11 @@ String formatAdminWhatsAppMessage(
   required FeatureSettings features,
 }) {
   final data = item.data;
-  final titleKey = data.containsKey('titleAr') ? 'title' : 'name';
-  final title = _pickText(data, '${titleKey}Ar', '${titleKey}En', arabic: item.arabic);
+  final title = _pickTitle(data, arabic: item.arabic);
   final isSchedule = item.collection == 'liturgies' || item.collection == 'meetings';
-  final bodyKey = data.containsKey('bodyAr') ? 'body' : 'description';
   final body = isSchedule
       ? _scheduleMeta(data, arabic: item.arabic)
-      : _pickText(data, '${bodyKey}Ar', '${bodyKey}En', arabic: item.arabic);
+      : _pickBody(data, arabic: item.arabic);
   final url = adminSectionShareUrl(features, item);
   return _joinLines([title, body, url]);
 }

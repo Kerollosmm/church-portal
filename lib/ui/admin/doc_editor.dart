@@ -268,6 +268,9 @@ class DocEditorState extends State<DocEditor> {
   bool _remoteStale = false;
   bool _sawRemoteSnapshot = false;
   StreamSubscription<AdminDoc?>? _remoteSub;
+  StreamSubscription<AdminDoc?>? _featuresSub;
+  late FeatureSettings _liveFeatures = widget.features;
+  bool? _lastCanCopyWhatsApp;
   AdminRevision? _revision;
   int _revisionEpoch = 0;
   bool _reverting = false;
@@ -401,9 +404,27 @@ class DocEditorState extends State<DocEditor> {
     if (!isNew && widget.watchDoc != null) {
       _remoteSub = widget.watchDoc!().listen(_onRemoteDoc, onError: (_) {});
     }
+    _bindFeaturesWatch();
     if (_persisted && widget.docExists && widget.repo != null && _revisionTarget != null) {
       _loadRevision();
     }
+  }
+
+  void _bindFeaturesWatch() {
+    _featuresSub?.cancel();
+    _liveFeatures = widget.features;
+    final repo = widget.repo;
+    if (repo == null) return;
+    _featuresSub = repo.watchDoc('settings/features').listen(
+      (d) {
+        if (!mounted) return;
+        final next = FeatureSettings.fromMap(d?.data);
+        if (!sameValue(_liveFeatures.toMap(), next.toMap())) {
+          setState(() => _liveFeatures = next);
+        }
+      },
+      onError: (_) {},
+    );
   }
 
   Future<void> _loadRevision() async {
@@ -669,9 +690,15 @@ class DocEditorState extends State<DocEditor> {
       _facilityDraftTick.value++;
     }
     final nextDirty = _computeDirty;
-    if (nextDirty != _dirty || _showErrorSummary || _saveError != null || widget.def?.name == 'seasons') {
+    final nextCanCopy = _canCopyWhatsApp;
+    if (nextDirty != _dirty ||
+        nextCanCopy != _lastCanCopyWhatsApp ||
+        _showErrorSummary ||
+        _saveError != null ||
+        widget.def?.name == 'seasons') {
       setState(() {
         _dirty = nextDirty;
+        _lastCanCopyWhatsApp = nextCanCopy;
         _saveError = null;
         if (_showErrorSummary && _collectErrors().isEmpty) {
           _showErrorSummary = false;
@@ -689,6 +716,7 @@ class DocEditorState extends State<DocEditor> {
   @override
   void dispose() {
     _remoteSub?.cancel();
+    _featuresSub?.cancel();
     _errorFocusTimer?.cancel();
     _scroll.dispose();
     for (final c in _text.values) {
@@ -3532,8 +3560,8 @@ class DocEditorState extends State<DocEditor> {
     final def = widget.def;
     if (def == null) return false;
     return adminSectionShareUrl(
-          widget.features,
-          AdminShareItem(collection: def.name, docId: widget.docId, data: collect()),
+          _liveFeatures,
+          AdminShareItem(collection: def.name, docId: _effectiveDocId, data: collect()),
         ) !=
         null;
   }
@@ -3544,11 +3572,11 @@ class DocEditorState extends State<DocEditor> {
     final text = formatAdminWhatsAppMessage(
       AdminShareItem(
         collection: def.name,
-        docId: widget.docId,
+        docId: _effectiveDocId,
         data: collect(),
         arabic: context.isAr,
       ),
-      features: widget.features,
+      features: _liveFeatures,
     );
     copyAdminWhatsApp(context, text: text);
   }

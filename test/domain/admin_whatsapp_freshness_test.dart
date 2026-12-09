@@ -42,6 +42,16 @@ void main() {
         adminSectionShareUrl(offMeetings, const AdminShareItem(collection: 'meetings', docId: 'm1')),
         isNull,
       );
+      expect(
+        adminSectionShareUrl(offSchedule, const AdminShareItem(collection: '/mass-schedule?lang=en#tonight')),
+        isNull,
+      );
+
+      const offPriestsOnly = FeatureSettings(sections: {Sections.priests: false, Sections.history: true});
+      expect(
+        adminSectionShareUrl(offPriestsOnly, const AdminShareItem(collection: 'priests')),
+        isNull,
+      );
     });
 
     test('returns ?src=wa URL when section is enabled', () {
@@ -117,6 +127,42 @@ void main() {
       expect(msg, contains('الجمعة'));
       expect(msg, contains('الكنيسة الكبرى'));
       expect(msg, contains('https://maximos-domadios-church.web.app/mass-schedule?src=wa'));
+    });
+
+    test('converts Cairo-midnight UTC one-off liturgy date and reads priest name/bioAr and facility descAr', () {
+      final oneOffLiturgy = formatAdminWhatsAppMessage(
+        AdminShareItem(
+          collection: 'liturgies',
+          data: {
+            'nameAr': 'قداس العيد',
+            'date': CairoTime.at(2026, 12, 10).toUtc(),
+            'start': '08:00',
+            'end': '10:00',
+          },
+        ),
+        features: const FeatureSettings(),
+      );
+      expect(oneOffLiturgy, contains('١٠ ديسمبر ٢٠٢٦'));
+
+      final priestMsg = formatAdminWhatsAppMessage(
+        const AdminShareItem(
+          collection: 'priests',
+          data: {'name': 'أبونا فلان', 'bioAr': 'كاهن الكنيسة'},
+        ),
+        features: const FeatureSettings(),
+      );
+      expect(priestMsg, contains('أبونا فلان'));
+      expect(priestMsg, contains('كاهن الكنيسة'));
+
+      final facilityMsg = formatAdminWhatsAppMessage(
+        const AdminShareItem(
+          collection: 'facilities',
+          data: {'nameAr': 'دار الضيافة', 'descAr': 'مفتوحة يومياً'},
+        ),
+        features: const FeatureSettings(),
+      );
+      expect(facilityMsg, contains('دار الضيافة'));
+      expect(facilityMsg, contains('مفتوحة يومياً'));
     });
 
     test('omits share link when section is disabled', () {

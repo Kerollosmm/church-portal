@@ -71,7 +71,7 @@ Future<bool> copyAdminWhatsApp(BuildContext context, {required String text}) =>
       context,
       text: text,
       copiedMessage: context.tr('copiedWhatsApp'),
-      copyFailedMessage: context.tr('copyWhatsAppFailed'),
+      copyFailedMessage: '${context.tr('copyWhatsAppFailed')}\n$text',
     );
 
 /// Compact action button for copying an item or announcement as a WhatsApp

@@ -200,6 +200,7 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
   AdminDoc? _shownFeatures;
   AdminDoc? _lastFeatures;
   Map<String, dynamic> _featuresData = const {};
+  FeatureSettings _latestFeatures = const FeatureSettings();
   Map<String, dynamic> _initialPush = const {};
   bool _showErrors = false;
   String? _leadsNote;
@@ -300,6 +301,7 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
       _shownFeatures = null;
       _lastFeatures = null;
       _featuresData = const {};
+      _latestFeatures = const FeatureSettings();
       _dirty = false;
       _showErrors = false;
       _leadsNote = null;
@@ -1023,6 +1025,7 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
         var changed = false;
         var echo = false;
         if (ready) {
+          _latestFeatures = FeatureSettings.fromMap(latest?.data);
           changed = !_featuresLoaded ||
               !sameTimestamp(latest?.updatedAt, _shownFeatures?.updatedAt) ||
               (latest == null) != (_shownFeatures == null) ||
@@ -1412,17 +1415,22 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
         Align(
           alignment: AlignmentDirectional.centerEnd,
           child: Wrap(spacing: 4, children: [
-            CopyWhatsAppButton(
-              key: ValueKey('copy-wa-${row.id}'),
-              onPressed: () {
-                final text = formatScheduledPushWhatsAppMessage(
-                  row,
-                  features: FeatureSettings.fromMap(_featuresData),
-                  arabic: context.isAr,
-                );
-                copyAdminWhatsApp(context, text: text);
-              },
-            ),
+            if (adminSectionShareUrl(
+                  _latestFeatures,
+                  AdminShareItem(collection: row.link.trim().isEmpty ? '/' : row.link.trim()),
+                ) !=
+                null)
+              CopyWhatsAppButton(
+                key: ValueKey('copy-wa-${row.id}'),
+                onPressed: () {
+                  final text = formatScheduledPushWhatsAppMessage(
+                    row,
+                    features: _latestFeatures,
+                    arabic: context.isAr,
+                  );
+                  copyAdminWhatsApp(context, text: text);
+                },
+              ),
             if (canEdit)
               TextButton.icon(
                 key: ValueKey('edit-${row.id}'),

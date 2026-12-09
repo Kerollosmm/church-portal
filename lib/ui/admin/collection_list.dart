@@ -249,7 +249,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
       (d) {
         if (!mounted) return;
         final next = FeatureSettings.fromMap(d?.data);
-        if (next.englishEnabled != _englishEnabled || d?.data != null) {
+        if (next.englishEnabled != _englishEnabled || !sameValue(_features.toMap(), next.toMap())) {
           setState(() {
             _features = next;
             _englishEnabled = next.englishEnabled;
