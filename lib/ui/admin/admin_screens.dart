@@ -20,6 +20,7 @@ import 'admin_strings.dart';
 import 'admin_validators.dart';
 import 'confirm_named.dart';
 import 'doc_editor.dart';
+import 'freshness_stamp.dart';
 import 'pending_delete.dart';
 import 'screen_header.dart';
 import 'state_switch.dart';
@@ -878,13 +879,17 @@ class _ChurchInfoScreenState extends State<ChurchInfoScreen> {
                 ),
               ],
             ),
-          if (doc?.updatedAt != null)
+          if (doc != null)
             Container(
               width: double.infinity,
               color: context.pal.surfaceAlt,
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-              child: Text(context.tr('updatedBy', {'t': fmtDateTime(doc!.updatedAt!), 'u': doc.updatedBy}),
-                  style: TextStyle(fontSize: 12, color: context.pal.muted)),
+              child: AdminFreshnessStamp(
+                key: ValueKey('doc-freshness-${widget.doc.path}'),
+                updatedAt: doc.updatedAt,
+                updatedBy: doc.updatedBy,
+                fontSize: 12,
+              ),
             ),
           Expanded(
             child: DocEditor(

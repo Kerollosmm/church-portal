@@ -12,6 +12,7 @@ import '../../core/push_env.dart';
 import '../../core/theme.dart';
 import '../../data/admin_repository.dart';
 import '../../data/error_reporting.dart';
+import '../../domain/admin_whatsapp.dart';
 import '../../domain/cairo_time.dart';
 import '../../domain/custom_content.dart' show builtInLinkTargets, customPagePath, categoryPath, isValidSlug;
 import '../../domain/error_privacy.dart' show redact, scrubText;
@@ -25,6 +26,7 @@ import '../../domain/today.dart';
 import 'admin_strings.dart';
 import 'admin_validators.dart';
 import 'confirm_named.dart';
+import 'freshness_stamp.dart';
 import 'screen_header.dart';
 import 'state_switch.dart';
 import 'unsaved_bar.dart';
@@ -198,6 +200,7 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
   AdminDoc? _shownFeatures;
   AdminDoc? _lastFeatures;
   Map<String, dynamic> _featuresData = const {};
+  FeatureSettings _latestFeatures = const FeatureSettings();
   Map<String, dynamic> _initialPush = const {};
   bool _showErrors = false;
   String? _leadsNote;
@@ -298,6 +301,7 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
       _shownFeatures = null;
       _lastFeatures = null;
       _featuresData = const {};
+      _latestFeatures = const FeatureSettings();
       _dirty = false;
       _showErrors = false;
       _leadsNote = null;
@@ -1021,6 +1025,7 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
         var changed = false;
         var echo = false;
         if (ready) {
+          _latestFeatures = FeatureSettings.fromMap(latest?.data);
           changed = !_featuresLoaded ||
               !sameTimestamp(latest?.updatedAt, _shownFeatures?.updatedAt) ||
               (latest == null) != (_shownFeatures == null) ||
@@ -1410,6 +1415,22 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
         Align(
           alignment: AlignmentDirectional.centerEnd,
           child: Wrap(spacing: 4, children: [
+            if (adminSectionShareUrl(
+                  _latestFeatures,
+                  AdminShareItem(collection: row.link.trim().isEmpty ? '/' : row.link.trim()),
+                ) !=
+                null)
+              CopyWhatsAppButton(
+                key: ValueKey('copy-wa-${row.id}'),
+                onPressed: () {
+                  final text = formatScheduledPushWhatsAppMessage(
+                    row,
+                    features: _latestFeatures,
+                    arabic: context.isAr,
+                  );
+                  copyAdminWhatsApp(context, text: text);
+                },
+              ),
             if (canEdit)
               TextButton.icon(
                 key: ValueKey('edit-${row.id}'),

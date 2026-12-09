@@ -34,6 +34,8 @@ Widget adminTestApp(Widget child, {Locale locale = const Locale('en')}) => Mater
     );
 
 Future<void> confirmDeleteTap(WidgetTester tester, Finder finder) async {
+  await tester.ensureVisible(finder);
+  await tester.pump();
   await tester.tap(finder);
   await tester.pump();
   await tester.tap(find.byKey(const ValueKey('confirm-ok')));

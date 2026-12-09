@@ -1205,7 +1205,10 @@ void main() {
       await tester.pumpWidget(_admin(CollectionListScreen(repo: b, def: collectionById('categories')!)));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('admin-collectionNote')), findsOneWidget);
-      await tester.tap(find.byKey(const ValueKey('delete-k1')));
+      final deleteK1 = find.byKey(const ValueKey('delete-k1'));
+      await tester.ensureVisible(deleteK1);
+      await tester.pump();
+      await tester.tap(deleteK1);
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('deleteCategoryDialog')), findsOneWidget);
       expect(find.textContaining('items are hidden from the site, never deleted'), findsOneWidget);

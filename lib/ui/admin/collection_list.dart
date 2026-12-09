@@ -10,6 +10,8 @@ import '../../core/l10n.dart';
 import '../../core/launch.dart';
 import '../../core/theme.dart';
 import '../../data/admin_repository.dart';
+import '../../domain/admin_freshness.dart';
+import '../../domain/admin_whatsapp.dart';
 import '../../domain/item_detail.dart';
 import '../../domain/time_format.dart';
 import '../../domain/cairo_time.dart';
@@ -24,6 +26,7 @@ import 'admin_validators.dart';
 export 'admin_validators.dart' show collectTakenSlugs;
 import 'confirm_named.dart';
 import 'doc_editor.dart';
+import 'freshness_stamp.dart';
 import 'pending_delete.dart';
 import 'schedule_date_preview.dart';
 import 'screen_header.dart';
@@ -208,6 +211,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
       widget.def.name == 'categories' ? _trackStream('pages', widget.repo.watch('pages')) : null;
   StreamSubscription<AdminDoc?>? _featuresSub;
   bool _englishEnabled = true;
+  FeatureSettings _features = const FeatureSettings();
   bool _openingEditor = false;
   bool _selectionMode = false;
   final Set<String> _selectedIds = {};
@@ -240,11 +244,17 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
   void _bindFeatures() {
     _featuresSub?.cancel();
     _englishEnabled = true;
+    _features = const FeatureSettings();
     _featuresSub = widget.repo.watchDoc('settings/features').listen(
       (d) {
         if (!mounted) return;
-        final next = FeatureSettings.fromMap(d?.data).englishEnabled;
-        if (next != _englishEnabled) setState(() => _englishEnabled = next);
+        final next = FeatureSettings.fromMap(d?.data);
+        if (next.englishEnabled != _englishEnabled || !sameValue(_features.toMap(), next.toMap())) {
+          setState(() {
+            _features = next;
+            _englishEnabled = next.englishEnabled;
+          });
+        }
       },
       onError: (_) {},
     );
@@ -963,6 +973,17 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
               style: TextStyle(color: context.pal.muted, fontSize: 12)),
           if (canReorder)
             Text('  ↕ ${context.tr('dragToReorder')}', style: TextStyle(color: context.pal.muted, fontSize: 12)),
+          if (_lastDocs.isNotEmpty)
+            AdminFreshnessStamp(
+              key: ValueKey('section-freshness-${def.name}'),
+              updatedAt: sectionFreshnessOf(
+                _lastDocs.where(_isVisibleDoc).map((d) => d.updatedAt),
+                nowCairo: _now(),
+              ).latestUpdatedAt,
+              nowCairo: _now(),
+              sectionLevel: true,
+              fontSize: 12,
+            ),
         ]),
       ]),
     );
@@ -1356,11 +1377,12 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
             ],
           ),
           subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            if (updated != null)
-              Text(
-                context.tr('updatedBy', {'t': fmtDateTime(updated), 'u': d.updatedBy.isEmpty ? '—' : d.updatedBy}),
-                style: TextStyle(fontSize: 11, color: context.pal.muted),
-              ),
+            AdminFreshnessStamp(
+              key: ValueKey('stamp-${d.id}'),
+              updatedAt: updated,
+              updatedBy: d.updatedBy,
+              nowCairo: _now(),
+            ),
             if (!_selectionMode && narrow && moves.isNotEmpty) Wrap(children: moves),
           ]),
           onTap: _selectionMode ? () => _toggleSelected(d.id) : () => _openEditor(context, d),
@@ -1679,11 +1701,12 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
                 child: _Tag(context.tr('detailPageBadge'), context.pal.primary, margin: EdgeInsetsDirectional.zero),
               ),
             if (sub.isNotEmpty) Text(sub),
-            if (updated != null)
-              Text(
-                context.tr('updatedBy', {'t': fmtDateTime(updated), 'u': d.updatedBy.isEmpty ? '—' : d.updatedBy}),
-                style: TextStyle(fontSize: 11, color: context.pal.muted),
-              ),
+            AdminFreshnessStamp(
+              key: ValueKey('stamp-${d.id}'),
+              updatedAt: updated,
+              updatedBy: d.updatedBy,
+              nowCairo: _now(),
+            ),
             // Phones: the move buttons get their own row so the title keeps its width.
             if (!_selectionMode && narrow && moves.isNotEmpty) Wrap(children: moves),
           ]),
@@ -1711,6 +1734,26 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
                 runSpacing: 4,
                 children: [
                   ?openItem,
+                  if (adminSectionShareUrl(
+                        _features,
+                        AdminShareItem(collection: def.name, docId: d.id, data: d.data),
+                      ) !=
+                      null)
+                    CopyWhatsAppButton(
+                      key: ValueKey('copy-wa-${d.id}'),
+                      onPressed: () {
+                        final text = formatAdminWhatsAppMessage(
+                          AdminShareItem(
+                            collection: def.name,
+                            docId: d.id,
+                            data: d.data,
+                            arabic: context.isAr,
+                          ),
+                          features: _features,
+                        );
+                        copyAdminWhatsApp(context, text: text);
+                      },
+                    ),
                   if (duplicatableCollections.contains(def.name))
                     TextButton.icon(
                       key: ValueKey('duplicate-${d.id}'),
@@ -2530,6 +2573,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
         repo: repo,
         docExists: d != null,
         isOwner: widget.isOwner,
+        features: _features,
       ),
     ));
   }
