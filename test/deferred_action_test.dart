@@ -54,11 +54,10 @@ class _FakeInstallEnv implements InstallEnv {
 Widget _wrapApp({
   required Widget child,
   Locale locale = const Locale('en'),
-  _FakeInstallEnv? env,
-  InstallSettings installSettings = const InstallSettings(enabled: true),
   bool wrapInScaffold = true,
 }) {
-  final installEnv = env ?? _FakeInstallEnv();
+  final installEnv = _FakeInstallEnv();
+  const installSettings = InstallSettings(enabled: true);
   final featuresMap = {
     'installPrompt': installSettings.enabled,
     'installAndroidUrl': installSettings.androidUrl,
@@ -339,7 +338,6 @@ void main() {
         await tester.pumpWidget(
           _wrapApp(
             locale: locale,
-            env: _FakeInstallEnv(),
             child: const InstallBanner(currentPath: '/', delay: Duration.zero, isWeb: true),
           ),
         );
@@ -386,7 +384,6 @@ void main() {
       await tester.pumpWidget(
         _wrapApp(
           locale: const Locale('en'),
-          env: _FakeInstallEnv(),
           child: const SingleChildScrollView(child: Footer(isWeb: true)),
         ),
       );
@@ -432,7 +429,6 @@ void main() {
       await tester.pumpWidget(
         _wrapApp(
           locale: const Locale('ar'),
-          env: _FakeInstallEnv(),
           wrapInScaffold: false,
           child: const AppShell(
             location: '/',
