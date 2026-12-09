@@ -4,8 +4,6 @@ import 'dart:math' as math;
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:crypto/crypto.dart' show sha256;
-import 'package:firebase_auth/firebase_auth.dart';
-import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
 import 'package:http/http.dart' as http;
 
@@ -13,8 +11,6 @@ import '../core/push_env.dart';
 import '../domain/push.dart';
 import '../domain/reminders.dart';
 import '../firebase_options.dart';
-import 'auth_loader.dart';
-import 'firebase_bootstrap_auth_stub.dart' if (dart.library.js_interop) 'firebase_bootstrap_auth_web.dart' as auth_probe;
 
 typedef BatchWriterFn = Future<void> Function(
   String qid,
@@ -28,41 +24,6 @@ typedef BatchWriterFn = Future<void> Function(
 String pushTokenRateDocId(int dayInt, String token) {
   final digest = sha256.convert(utf8.encode(token)).toString();
   return '${dayInt}_$digest';
-}
-
-/// Returns true iff the current Firebase session is a signed-in active admin
-/// (`admins/{uid}` exists, `active != false`, and not expired), mirroring
-/// `isAdmin()` in `firestore.rules`. Fails closed (`false`) on any error.
-Future<bool> isSignedInAdminSession({
-  FirebaseFirestore? firestore,
-  FirebaseAuth? auth,
-}) async {
-  try {
-    if (auth == null && Firebase.apps.isEmpty) return false;
-    if (kIsWeb && auth == null && auth_probe.isFirebaseAuthScriptDeferred()) {
-      await ensureFirebaseAuthLoaded();
-    }
-    final firebaseAuth = auth ?? FirebaseAuth.instance;
-    final user = firebaseAuth.currentUser ??
-        await firebaseAuth.authStateChanges().first.timeout(
-              const Duration(seconds: 3),
-              onTimeout: () => null,
-            );
-    if (user == null) return false;
-    final db = firestore ?? FirebaseFirestore.instance;
-    final snap = await db.doc('admins/${user.uid}').get().timeout(const Duration(seconds: 5));
-    if (!snap.exists) return false;
-    final data = snap.data();
-    if (data == null) return false;
-    if (data['active'] == false) return false;
-    final rawExpires = data['expiresAt'];
-    if (rawExpires is Timestamp && !DateTime.now().toUtc().isBefore(rawExpires.toDate().toUtc())) {
-      return false;
-    }
-    return true;
-  } catch (_) {
-    return false;
-  }
 }
 
 /// Default web Firebase configuration extracted from DefaultFirebaseOptions.web.
@@ -138,14 +99,11 @@ class WebPushRepository {
   @visibleForTesting
   static BatchWriterFn? debugBatchWriter;
 
-  /// Optional debug admin-session checker hook for tests.
-  @visibleForTesting
-  static Future<bool> Function()? debugIsSignedInAdmin;
+  static const String _legacyTestPushTopicStorageKey = 'church_portal_test_push_topic';
 
   final PushEnv pushEnv;
   final FirebaseFirestore? _firestore;
   final BatchWriterFn? _batchWriter;
-  final Future<bool> Function()? isSignedInAdmin;
   final Future<DateTime> Function()? _fetchServerDate;
   final http.Client? _httpClient;
   final bool enableRetryTimer;
@@ -172,7 +130,6 @@ class WebPushRepository {
     PushEnv? pushEnv,
     this._firestore,
     BatchWriterFn? batchWriter,
-    this.isSignedInAdmin,
     this._fetchServerDate,
     this._httpClient,
     this.enableRetryTimer = kIsWeb,
@@ -198,6 +155,7 @@ class WebPushRepository {
   String? get lastTokenRefreshCheck => _lastTokenRefreshCheck;
 
   void _loadState() {
+    _clearLegacyTestTopicStorage();
     try {
       final raw = _readLocalStorage();
       if (raw != null && raw.isNotEmpty) {
@@ -240,34 +198,13 @@ class WebPushRepository {
     } catch (_) {}
   }
 
-  String? _readStoredTestTopic() {
+  void _clearLegacyTestTopicStorage() {
     try {
-      final raw = pushEnv.readStorage(testPushTopicStorageKey)?.trim();
-      if (raw == null || raw.isEmpty || !isValidTestPushTopic(raw)) return null;
-      return raw;
-    } catch (_) {
-      return null;
-    }
-  }
-
-  /// Whether the current session is allowed to enroll `test_*` topics in
-  /// `push_queue` (requires an active signed-in admin per `firestore.rules`).
-  Future<bool> canUseTestTopic() async {
-    final checker = isSignedInAdmin ?? debugIsSignedInAdmin;
-    if (checker != null) {
-      try {
-        return await checker();
-      } catch (_) {
-        return false;
+      final existing = pushEnv.readStorage(_legacyTestPushTopicStorageKey);
+      if (existing != null && existing.isNotEmpty) {
+        pushEnv.writeStorage(_legacyTestPushTopicStorageKey, '');
       }
-    }
-    return isSignedInAdminSession(firestore: _firestore);
-  }
-
-  Future<String?> _resolveActiveTestTopic() async {
-    final stored = _readStoredTestTopic();
-    if (stored == null) return null;
-    return await canUseTestTopic() ? stored : null;
+    } catch (_) {}
   }
 
   /// Request permission and initialize web token.
@@ -297,10 +234,9 @@ class WebPushRepository {
   }) async {
     _lastPrefs = prefs;
     _lastReminders = List.from(reminders);
-    final testTopic = await _resolveActiveTestTopic();
 
     if (_syncedToken == null) {
-      return prefs.types.isEmpty && testTopic == null;
+      return prefs.types.isEmpty;
     }
 
     final plan = computeWebTopicSync(
@@ -310,7 +246,6 @@ class WebPushRepository {
       now: DateTime.now().toUtc(),
       previousSyncedToken: null,
       currentToken: _syncedToken!,
-      testTopic: testTopic,
     );
 
     final remList = plan.rem.split(',').where((s) => s.isNotEmpty).toList();
@@ -417,7 +352,6 @@ class WebPushRepository {
       return false;
     }
 
-    final testTopic = await _resolveActiveTestTopic();
     final plan = computeWebTopicSync(
       prefs: _lastPrefs!,
       currentReminders: _lastReminders,
@@ -425,7 +359,6 @@ class WebPushRepository {
       now: DateTime.now().toUtc(),
       previousSyncedToken: null,
       currentToken: _syncedToken!,
-      testTopic: testTopic,
     );
 
     final remList = plan.rem.split(',').where((s) => s.isNotEmpty).toList();
@@ -490,7 +423,6 @@ class WebPushRepository {
       _saveState();
 
       if (_lastPrefs != null) {
-        final testTopic = await _resolveActiveTestTopic();
         final plan = computeWebTopicSync(
           prefs: _lastPrefs!,
           currentReminders: _lastReminders,
@@ -498,7 +430,6 @@ class WebPushRepository {
           now: DateTime.now().toUtc(),
           previousSyncedToken: oldToken,
           currentToken: freshToken,
-          testTopic: testTopic,
         );
 
         final success = await _executeRetryWrite(
@@ -551,9 +482,7 @@ class WebPushRepository {
     _syncedRem = const [];
     _pendingSync = false;
     _lastSyncedAt = null;
-    try {
-      pushEnv.writeStorage(testPushTopicStorageKey, '');
-    } catch (_) {}
+    _clearLegacyTestTopicStorage();
     _saveState();
     return true;
   }

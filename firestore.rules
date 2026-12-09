@@ -1409,14 +1409,13 @@ service cloud.firestore {
     }
 
     function isValidWantTopic(t) {
-      return t is string && (t in webTopics() || (t.matches('^test_[a-z0-9_]{3,20}$') && isAdmin()));
+      return t is string && t in webTopics();
     }
 
     function validWantList(w) {
-      return w is list && w.size() <= 3
+      return w is list && w.size() <= 2
         && (w.size() <= 0 || isValidWantTopic(w[0]))
-        && (w.size() <= 1 || isValidWantTopic(w[1]))
-        && (w.size() <= 2 || isValidWantTopic(w[2]));
+        && (w.size() <= 1 || isValidWantTopic(w[1]));
     }
 
     function remList() {

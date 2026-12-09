@@ -372,7 +372,7 @@ describe('runPushQueueDrain workflow', () => {
     assert.ok(savedTopics?.fields?.topics?.mapValue?.fields?.['web_rem_lit-sun1_60_ar']);
   });
 
-  test('subscribes valid test_* topics from newest want, ignores invalid strings, and cleans up unenroll & prevToken', async () => {
+  test('ignores test_* and non-fixed strings in want while handling fixed topics and rem/drop normally', async () => {
     const now = new Date('2026-11-15T12:00:00Z');
     const older = new Date('2026-11-15T11:50:00Z').toISOString();
     const newer = new Date('2026-11-15T11:55:00Z').toISOString();
@@ -383,7 +383,6 @@ describe('runPushQueueDrain workflow', () => {
     const tok2 = 'tok2_' + 'z'.repeat(115);
 
     const queueDocsResponse = [
-      // Token 1 older doc: enrolled in test_old_topic and test_keep_topic, plus prevToken
       {
         document: {
           name: 'projects/test-project/databases/(default)/documents/push_queue/docA1',
@@ -395,7 +394,6 @@ describe('runPushQueueDrain workflow', () => {
                 values: [
                   { stringValue: 'web_announcements_ar' },
                   { stringValue: 'test_old_topic' },
-                  { stringValue: 'test_keep_topic' },
                 ],
               },
             },
@@ -404,7 +402,6 @@ describe('runPushQueueDrain workflow', () => {
           },
         },
       },
-      // Token 1 newer doc: keeps test_keep_topic, drops test_old_topic, adds test_kerollos1, plus invalid strings
       {
         document: {
           name: 'projects/test-project/databases/(default)/documents/push_queue/docA2',
@@ -414,13 +411,9 @@ describe('runPushQueueDrain workflow', () => {
               arrayValue: {
                 values: [
                   { stringValue: 'web_announcements_ar' },
-                  { stringValue: 'test_keep_topic' },
                   { stringValue: 'test_kerollos1' },
                   { stringValue: 'all' },
                   { stringValue: 'app_announcements_ar' },
-                  { stringValue: 'test_AB' },
-                  { stringValue: 'test_ab' },
-                  { stringValue: 'test_xx-yy' },
                 ],
               },
             },
@@ -428,7 +421,6 @@ describe('runPushQueueDrain workflow', () => {
           },
         },
       },
-      // Token 2: has invalid test topic in want and a reminder in rem/drop (rem/drop must not be treated as test topics)
       {
         document: {
           name: 'projects/test-project/databases/(default)/documents/push_queue/docB1',
@@ -484,28 +476,18 @@ describe('runPushQueueDrain workflow', () => {
         (c) => c.op === op && c.to === `/topics/${topic}` && c.registration_tokens.includes(token),
       );
 
-    // Subscribed to newest valid test topics
-    assert.ok(hasCall('batchAdd', 'test_keep_topic', tok1));
-    assert.ok(hasCall('batchAdd', 'test_kerollos1', tok1));
-
-    // Unsubscribed tok1 from test_old_topic (present in older doc, missing in newest)
-    assert.ok(hasCall('batchRemove', 'test_old_topic', tok1));
-
-    // Unsubscribed prevToken from all test topics seen for tok1
-    assert.ok(hasCall('batchRemove', 'test_old_topic', oldTok));
-    assert.ok(hasCall('batchRemove', 'test_keep_topic', oldTok));
-    assert.ok(hasCall('batchRemove', 'test_kerollos1', oldTok));
-
-    // Invalid want strings never trigger IID calls
-    for (const bad of ['all', 'app_announcements_ar', 'test_AB', 'test_ab', 'test_xx-yy', 'test_INVALID']) {
+    // Non-fixed and test_* want strings never trigger IID calls
+    for (const ignored of ['test_old_topic', 'test_kerollos1', 'all', 'app_announcements_ar', 'test_INVALID']) {
       assert.equal(
-        iidCalls.some((c) => c.to === `/topics/${bad}`),
+        iidCalls.some((c) => c.to === `/topics/${ignored}`),
         false,
-        `must not call IID for invalid topic ${bad}`,
+        `must not call IID for ignored want topic ${ignored}`,
       );
     }
 
-    // Reminder topics handled normally via rem/drop
+    // Fixed and reminder topics handled normally
+    assert.ok(hasCall('batchAdd', 'web_announcements_ar', tok1));
+    assert.ok(hasCall('batchRemove', 'web_announcements_ar', oldTok));
     assert.ok(hasCall('batchAdd', 'web_rem_meeting-youth_15_ar', tok2));
     assert.ok(hasCall('batchRemove', 'web_rem_day-old_30_ar', tok2));
   });

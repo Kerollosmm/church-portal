@@ -466,55 +466,22 @@ void main() {
       expect(writeCalls, 0);
     });
 
-    test('threads stored testPushTopicStorageKey into want for signed-in admin and clears it on unsubscribeAll', () async {
+    test('clears any legacy stored test topic on init and never adds it to want', () async {
+      const legacyKey = 'church_portal_test_push_topic';
       final fakeEnv = FakePushEnv();
-      fakeEnv.storage[testPushTopicStorageKey] = 'test_kerollos1';
+      fakeEnv.storage[legacyKey] = 'test_kerollos1';
       final writes = <Map<String, dynamic>>[];
 
       final repo = WebPushRepository(
         pushEnv: fakeEnv,
-        isSignedInAdmin: () async => true,
         batchWriter: (qid, queueData, rateData, {bool isSetCount1 = false}) async {
           writes.add(Map<String, dynamic>.from(queueData));
         },
       );
       addTearDown(repo.dispose);
 
-      await repo.enable(vapidKey: 'vapid');
-      final now = DateTime.now().toUtc();
-      final prefs = PushPrefs(types: const {NotifyType.announcements}, lang: 'ar', updatedAt: now);
-
-      final ok = await repo.syncPreferences(prefs: prefs, reminders: const [], immediate: true);
-      expect(ok, isTrue);
-      expect(writes, hasLength(1));
-      expect(writes.single['want'], ['web_announcements_ar', 'test_kerollos1']);
-
-      // Clearing storage and re-syncing removes test topic from want
-      fakeEnv.storage[testPushTopicStorageKey] = '';
-      final ok2 = await repo.syncPreferences(prefs: prefs, reminders: const [], immediate: true);
-      expect(ok2, isTrue);
-      expect(writes, hasLength(2));
-      expect(writes.last['want'], ['web_announcements_ar']);
-
-      // Re-enroll then unsubscribeAll clears stored test topic
-      fakeEnv.storage[testPushTopicStorageKey] = 'test_kerollos1';
-      await repo.unsubscribeAll();
-      expect(fakeEnv.storage[testPushTopicStorageKey], '');
-    });
-
-    test('omits stored testPushTopicStorageKey from want for non-admins so push_queue writes succeed', () async {
-      final fakeEnv = FakePushEnv();
-      fakeEnv.storage[testPushTopicStorageKey] = 'test_kerollos1';
-      final writes = <Map<String, dynamic>>[];
-
-      final repo = WebPushRepository(
-        pushEnv: fakeEnv,
-        isSignedInAdmin: () async => false,
-        batchWriter: (qid, queueData, rateData, {bool isSetCount1 = false}) async {
-          writes.add(Map<String, dynamic>.from(queueData));
-        },
-      );
-      addTearDown(repo.dispose);
+      // Legacy stored test topic is immediately cleared on repository initialization
+      expect(fakeEnv.storage[legacyKey], '');
 
       await repo.enable(vapidKey: 'vapid');
       final now = DateTime.now().toUtc();

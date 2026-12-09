@@ -3943,55 +3943,27 @@ describe('ADR-060: Web push rules (push_queue, meta/push_rate, meta/push_topics,
     });
     await assertFails(b31.commit());
 
-    // Unauthenticated visitors and non-admin users CANNOT subscribe to test_* topics
-    await resetRate();
-    const { batch: bPubTestOnly } = pushBatch(pub, {
-      queueData: {
-        token: 'P'.repeat(120),
-        want: ['test_kerollos1'],
-        createdAt: serverTimestamp(),
-      },
-    });
-    await assertFails(bPubTestOnly.commit());
+    // test_* topics are denied for ALL callers (visitors, strangers, editors, and owners)
+    for (const caller of [pub, db(STRANGER), db(EDITOR), db(OWNER)]) {
+      await resetRate();
+      const { batch: bTestDenied } = pushBatch(caller, {
+        queueData: {
+          token: 'T'.repeat(120),
+          want: ['test_kerollos1'],
+          createdAt: serverTimestamp(),
+        },
+      });
+      await assertFails(bTestDenied.commit());
+    }
 
-    await resetRate();
-    const { batch: bStrangerTest } = pushBatch(db(STRANGER), {
-      queueData: {
-        token: 'S'.repeat(120),
-        want: ['web_announcements_ar', 'test_kerollos1'],
-        createdAt: serverTimestamp(),
-      },
-    });
-    await assertFails(bStrangerTest.commit());
-
-    // Authenticated admins CAN subscribe to valid test_* topics (alone and alongside 2 fixed web topics)
-    await resetRate();
-    const { batch: bTestOnly } = pushBatch(db(EDITOR), {
-      queueData: {
-        token: 'E'.repeat(120),
-        want: ['test_kerollos1'],
-        createdAt: serverTimestamp(),
-      },
-    });
-    await assertSucceeds(bTestOnly.commit());
-
-    await resetRate();
-    const { batch: bTestPlusTwo } = pushBatch(db(OWNER), {
-      queueData: {
-        token: 'O'.repeat(120),
-        want: ['web_announcements_ar', 'web_seasons_ar', 'test_kerollos1'],
-        createdAt: serverTimestamp(),
-      },
-    });
-    await assertSucceeds(bTestPlusTwo.commit());
-
-    // Invalid test_* topics and > 3 items in want are denied even for admins
+    // > 2 items in want (even all valid fixed topics) and invalid test_* strings are denied
     for (const badWant of [
+      ['web_announcements_ar', 'test_kerollos1'],
+      ['web_announcements_ar', 'web_seasons_ar', 'web_announcements_en'],
       ['test_ab'],
       ['test_ABC'],
       ['test_xx-yy'],
       ['test_'],
-      ['web_announcements_ar', 'web_seasons_ar', 'test_kerollos1', 'test_extra'],
     ]) {
       await resetRate();
       const { batch: bBadWant } = pushBatch(db(OWNER), {
