@@ -100,8 +100,19 @@ List<Map<String, dynamic>> splitSavePayload(Map<String, dynamic> payload) {
   ];
 }
 
-String _formatFirebaseException(FirebaseException error) {
+const _firebaseCodeStringKeys = <String, String>{
+  'permission-denied': 'adminErrPermissionDenied',
+  'unavailable': 'adminErrUnavailable',
+  'unauthenticated': 'adminErrUnauthenticated',
+};
+
+String _formatFirebaseException(FirebaseException error, {required bool isAr}) {
   final code = error.code.trim();
+  final guidanceKey = _firebaseCodeStringKeys[code];
+  if (guidanceKey != null) {
+    final pair = adminStrings[guidanceKey]!;
+    return '[$code] ${isAr ? pair[0] : pair[1]}';
+  }
   final message = (error.message ?? '').trim();
   if (code.isNotEmpty && message.isNotEmpty) return '[$code] $message';
   if (code.isNotEmpty) return '[$code]';
@@ -111,7 +122,8 @@ String _formatFirebaseException(FirebaseException error) {
 }
 
 /// Formats an error for administrative error displays, surfacing structured
-/// Firebase error codes (e.g. `[permission-denied]`) instead of raw/opaque strings.
+/// Firebase error codes (e.g. `[permission-denied]`) with plain Arabic-first
+/// guidance instead of raw/opaque strings.
 String formatAdminError(Object error, {bool isAr = true}) {
   if (error is StaleDocumentException) {
     final pair = adminStrings['staleDocError']!;
@@ -121,6 +133,6 @@ String formatAdminError(Object error, {bool isAr = true}) {
     final pair = adminStrings['adminTimeoutError']!;
     return '[timeout] ${isAr ? pair[0] : pair[1]}';
   }
-  if (error is FirebaseException) return _formatFirebaseException(error);
+  if (error is FirebaseException) return _formatFirebaseException(error, isAr: isAr);
   return '$error';
 }

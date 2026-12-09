@@ -12,6 +12,7 @@ import '../../domain/season_preset.dart';
 import '../../domain/time_format.dart';
 import '../widgets/common.dart' show localDigits;
 import 'admin_schema.dart';
+import 'admin_stream_error.dart';
 import 'admin_validators.dart';
 import 'admin_strings.dart';
 import 'collection_list.dart';
@@ -453,6 +454,13 @@ class _SeasonPresetScreenState extends State<SeasonPresetScreen> {
     });
   }
 
+  void _retry() {
+    setState(() {
+      _seasons = widget.repo.watch('seasons');
+      _features = widget.repo.watchDoc('settings/features');
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     registerAdminStrings();
@@ -464,7 +472,15 @@ class _SeasonPresetScreenState extends State<SeasonPresetScreen> {
         stream: _features,
         builder: (context, featuresSnap) {
           if (seasonsSnap.hasError || featuresSnap.hasError) {
-            return Center(child: Text(context.tr('presetLoadFailed', {'e': '${seasonsSnap.error ?? featuresSnap.error}'})));
+            final error = (seasonsSnap.error ?? featuresSnap.error)!;
+            final stackTrace = seasonsSnap.hasError ? seasonsSnap.stackTrace : featuresSnap.stackTrace;
+            return AdminStreamErrorView(
+              error: error,
+              stackTrace: stackTrace,
+              section: 'admin_season_preset',
+              source: seasonsSnap.hasError ? 'seasons_stream' : 'features_stream',
+              onRetry: _retry,
+            );
           }
           if (!seasonsSnap.hasData || featuresSnap.connectionState == ConnectionState.waiting) {
             return const Center(child: CircularProgressIndicator());

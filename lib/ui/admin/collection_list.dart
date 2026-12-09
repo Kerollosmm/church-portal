@@ -21,6 +21,7 @@ import '../../domain/models.dart';
 import '../../domain/schedule.dart' show isSeasonAnnounced;
 import '../../domain/site_search.dart' show normalizeSearchText;
 import 'admin_schema.dart';
+import 'admin_stream_error.dart';
 import 'admin_strings.dart';
 import 'admin_validators.dart';
 export 'admin_validators.dart' show collectTakenSlugs;
@@ -295,6 +296,29 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     }
   }
 
+  void _retry() {
+    _cancelScheduleTimer();
+    setState(() {
+      _screenEpoch++;
+      _lastDocs = const [];
+      _lastPages = null;
+      _selectionMode = false;
+      _selectedIds.clear();
+      _bulkBusy = false;
+      _undo.clearTransitionState();
+      _togglingVisibility.clear();
+      _optimisticVisible.clear();
+      _latestStreamVisible.clear();
+      _settledAtStreamSeq.clear();
+      _streamSeqByCollection.clear();
+      _stream = _trackStream(widget.def.name, widget.repo.watch(widget.def.name));
+      _entriesStream =
+          widget.def.name == 'categories' ? _trackStream('entries', widget.repo.watch('entries')) : null;
+      _pagesStream =
+          widget.def.name == 'categories' ? _trackStream('pages', widget.repo.watch('pages')) : null;
+    });
+  }
+
   @override
   void dispose() {
     _fabCooldownTimer?.cancel();
@@ -431,7 +455,13 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
         builder: (context, snap) {
           if (snap.hasError) {
             _cancelScheduleTimer();
-            return Center(child: Padding(padding: const EdgeInsets.all(24), child: Text('${snap.error}')));
+            return AdminStreamErrorView(
+              error: snap.error!,
+              stackTrace: snap.stackTrace,
+              section: 'admin_${def.name}',
+              source: 'collection_stream',
+              onRetry: _retry,
+            );
           }
           if (!snap.hasData) {
             _cancelScheduleTimer();
@@ -476,7 +506,13 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
               builder: (context, entrySnap) {
                 if (entrySnap.hasError) {
                   _cancelScheduleTimer();
-                  return Center(child: Padding(padding: const EdgeInsets.all(24), child: Text('${entrySnap.error}')));
+                  return AdminStreamErrorView(
+                    error: entrySnap.error!,
+                    stackTrace: entrySnap.stackTrace,
+                    section: 'admin_categories',
+                    source: 'entries_stream',
+                    onRetry: _retry,
+                  );
                 }
                 if (!entrySnap.hasData) {
                   _cancelScheduleTimer();
@@ -488,8 +524,13 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
                   builder: (context, pageSnap) {
                     if (pageSnap.hasError) {
                       _cancelScheduleTimer();
-                      return Center(
-                          child: Padding(padding: const EdgeInsets.all(24), child: Text('${pageSnap.error}')));
+                      return AdminStreamErrorView(
+                        error: pageSnap.error!,
+                        stackTrace: pageSnap.stackTrace,
+                        section: 'admin_categories',
+                        source: 'pages_stream',
+                        onRetry: _retry,
+                      );
                     }
                     if (!pageSnap.hasData) {
                       _cancelScheduleTimer();

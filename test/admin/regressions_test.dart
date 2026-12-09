@@ -207,14 +207,14 @@ Future<void> _testFormattedStreamErrors(WidgetTester tester) async {
   );
   await tester.pumpWidget(adminTestApp(Scaffold(body: ContactCategoriesScreen(repo: contactRepo))));
   await tester.pumpAndSettle();
-  expect(find.text('[permission-denied] Missing permissions'), findsOneWidget);
+  expect(find.text('[permission-denied] Insufficient permissions to read this data'), findsOneWidget);
 
   final featuresRepo = SilentOverviewBackend(
     onWatchDoc: (path) => path == 'settings/features' ? Stream<AdminDoc?>.error(err) : null,
   );
   await tester.pumpWidget(adminTestApp(Scaffold(body: FeaturesScreen(repo: featuresRepo))));
   await tester.pumpAndSettle();
-  expect(find.text('[permission-denied] Missing permissions'), findsOneWidget);
+  expect(find.text('[permission-denied] Insufficient permissions to read this data'), findsOneWidget);
 
   final advRepo = SilentOverviewBackend(
     onWatchDoc: (path) => path == 'settings/features' ? Stream<AdminDoc?>.error(err) : null,
@@ -223,7 +223,7 @@ Future<void> _testFormattedStreamErrors(WidgetTester tester) async {
     adminTestApp(Scaffold(body: AdvancedOwnerScreen(repo: advRepo, onSendTestError: () async => true))),
   );
   await tester.pumpAndSettle();
-  expect(find.text('[permission-denied] Missing permissions'), findsOneWidget);
+  expect(find.text('[permission-denied] Insufficient permissions to read this data'), findsOneWidget);
 }
 
 Future<void> _testAssistantSwitchesErrorRetry(WidgetTester tester) async {
@@ -247,7 +247,7 @@ Future<void> _testAssistantSwitchesErrorRetry(WidgetTester tester) async {
   await tester.pumpAndSettle();
 
   expect(find.byKey(const Key('assistantSwitchesError')), findsOneWidget);
-  expect(find.text('[unavailable] Backend offline'), findsOneWidget);
+  expect(find.text('[unavailable] Service is temporarily unavailable'), findsOneWidget);
   expect(find.byKey(const Key('assistantSectionSwitch')), findsNothing);
   expect(find.byKey(const Key('assistantEnabledSwitch')), findsNothing);
 

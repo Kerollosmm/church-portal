@@ -23,6 +23,7 @@ import '../../domain/reminders.dart' show EventKey, leadLabel;
 import '../../domain/rules.dart' show toArabicDigits;
 import '../../domain/time_format.dart';
 import '../../domain/today.dart';
+import 'admin_stream_error.dart';
 import 'admin_strings.dart';
 import 'admin_validators.dart';
 import 'confirm_named.dart';
@@ -1007,6 +1008,21 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
           );
   }
 
+  void _retry() {
+    setState(() {
+      _featuresStream = widget.repo.watchDoc('settings/features');
+      _notificationsStream = widget.repo.watchDoc('settings/notifications');
+      _featuresLoaded = false;
+      _shownFeatures = null;
+      _lastFeatures = null;
+      _featuresData = const {};
+      _latestFeatures = const FeatureSettings();
+      _dirty = false;
+      _showErrors = false;
+      _leadsNote = null;
+    });
+  }
+
   // ---------------------------------------------------------------------------
   // Build
   // ---------------------------------------------------------------------------
@@ -1020,37 +1036,62 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
       key: ObjectKey(_featuresStream),
       stream: _featuresStream,
       builder: (context, featSnap) {
-        final ready = featSnap.connectionState != ConnectionState.waiting || featSnap.hasData;
-        final latest = featSnap.data;
-        var changed = false;
-        var echo = false;
-        if (ready) {
-          _latestFeatures = FeatureSettings.fromMap(latest?.data);
-          changed = !_featuresLoaded ||
-              !sameTimestamp(latest?.updatedAt, _shownFeatures?.updatedAt) ||
-              (latest == null) != (_shownFeatures == null) ||
-              (latest?.updatedAt == null &&
-                  _shownFeatures?.updatedAt == null &&
-                  !sameValue(latest?.data, _shownFeatures?.data));
-          echo = _featuresLoaded && isEchoOfEditor(_shownFeatures?.data ?? const {}, latest?.data, _collectPushMap());
-          if (changed && (!_dirty && !_saving || echo)) {
-            _shownFeatures = latest;
-            _featuresLoaded = true;
-            _englishEnabled = FeatureSettings.fromMap(latest?.data).englishEnabled;
-            if (!_showDraftEnglish) _previewEnglish = false;
-            if (!_dirty && !_saving) {
-              _populateFeatures(latest, force: true);
-            } else {
-              _lastFeatures = latest;
-              _featuresData = latest?.data ?? const <String, dynamic>{};
-            }
-          }
+        if (featSnap.hasError) {
+          return Scaffold(
+            backgroundColor: context.pal.background,
+            body: AdminStreamErrorView(
+              error: featSnap.error!,
+              stackTrace: featSnap.stackTrace,
+              section: 'admin_notifications',
+              source: 'features_stream',
+              onRetry: _retry,
+            ),
+          );
         }
-        final stale = _featuresLoaded && changed && (_dirty || _saving) && !echo;
         return StreamBuilder<AdminDoc?>(
           key: ObjectKey(_notificationsStream),
           stream: _notificationsStream,
           builder: (context, notifSnap) {
+            if (notifSnap.hasError) {
+              return Scaffold(
+                backgroundColor: context.pal.background,
+                body: AdminStreamErrorView(
+                  error: notifSnap.error!,
+                  stackTrace: notifSnap.stackTrace,
+                  section: 'admin_notifications',
+                  source: 'notifications_stream',
+                  onRetry: _retry,
+                ),
+              );
+            }
+            final ready = featSnap.connectionState != ConnectionState.waiting || featSnap.hasData;
+            final latest = featSnap.data;
+            var changed = false;
+            var echo = false;
+            if (ready) {
+              _latestFeatures = FeatureSettings.fromMap(latest?.data);
+              changed = !_featuresLoaded ||
+                  !sameTimestamp(latest?.updatedAt, _shownFeatures?.updatedAt) ||
+                  (latest == null) != (_shownFeatures == null) ||
+                  (latest?.updatedAt == null &&
+                      _shownFeatures?.updatedAt == null &&
+                      !sameValue(latest?.data, _shownFeatures?.data));
+              echo =
+                  _featuresLoaded && isEchoOfEditor(_shownFeatures?.data ?? const {}, latest?.data, _collectPushMap());
+              if (changed && (!_dirty && !_saving || echo)) {
+                _shownFeatures = latest;
+                _featuresLoaded = true;
+                _englishEnabled = FeatureSettings.fromMap(latest?.data).englishEnabled;
+                if (!_showDraftEnglish) _previewEnglish = false;
+                if (!_dirty && !_saving) {
+                  _populateFeatures(latest, force: true);
+                } else {
+                  _lastFeatures = latest;
+                  _featuresData = latest?.data ?? const <String, dynamic>{};
+                }
+              }
+            }
+            final stale = _featuresLoaded && changed && (_dirty || _saving) && !echo;
             final notifLoading = notifSnap.connectionState == ConnectionState.waiting && !notifSnap.hasData;
             _schedule = NotifySchedule.fromDoc(notifSnap.data?.data);
             return UnsavedGuard(

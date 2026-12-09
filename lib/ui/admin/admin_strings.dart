@@ -1002,6 +1002,24 @@ const Map<String, List<String>> adminStrings = {
   'staleStamp': ['منذ أكثر من ٣٠ يوماً — راجعه', 'Over 30 days old — review'],
   'sectionLastUpdated': ['آخر تحديث للقسم: {t}', 'Section last updated: {t}'],
   'sectionUndated': ['آخر تحديث للقسم: غير مؤرخ', 'Section last updated: Undated'],
+  // Shared admin stream error view & formatted Firebase error guidance
+  'adminStreamLoadErrorTitle': ['تعذّر تحميل البيانات', 'Could not load data'],
+  'adminStreamLoadErrorSubtitle': [
+    'تأكد من صلاحية حسابك أو اتصال الإنترنت ثم حاول مرة أخرى.',
+    'Check your account permissions or internet connection, then try again.',
+  ],
+  'adminErrPermissionDenied': [
+    'صلاحيات غير كافية لقراءة البيانات',
+    'Insufficient permissions to read this data',
+  ],
+  'adminErrUnavailable': [
+    'تعذّر الاتصال بالخادم مؤقتًا',
+    'Service is temporarily unavailable',
+  ],
+  'adminErrUnauthenticated': [
+    'انتهت جلسة تسجيل الدخول — أعد تسجيل الدخول',
+    'Sign-in session expired — please sign in again',
+  ],
 };
 
 

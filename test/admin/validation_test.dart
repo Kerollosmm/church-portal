@@ -176,18 +176,45 @@ void _testCoverImageValidation() {
 }
 
 void _testFormatAdminError() {
-  final cases = <(Object, String)>[
+  final cases = <(Object, bool, String)>[
     (
       FirebaseException(plugin: 'cloud_firestore', code: 'permission-denied', message: 'Missing or insufficient permissions.'),
-      '[permission-denied] Missing or insufficient permissions.',
+      true,
+      '[permission-denied] صلاحيات غير كافية لقراءة البيانات',
     ),
-    (FirebaseException(plugin: 'cloud_firestore', code: 'permission-denied', message: null), '[permission-denied]'),
-    (FirebaseException(plugin: 'cloud_firestore', code: '', message: 'Something went wrong'), 'Something went wrong'),
-    (FirebaseException(plugin: 'cloud_firestore', code: '', message: ''), '[cloud_firestore]'),
-    (Exception('custom error'), 'Exception: custom error'),
+    (
+      FirebaseException(plugin: 'cloud_firestore', code: 'permission-denied', message: null),
+      false,
+      '[permission-denied] Insufficient permissions to read this data',
+    ),
+    (
+      FirebaseException(plugin: 'cloud_firestore', code: 'unavailable', message: 'Backend offline'),
+      true,
+      '[unavailable] تعذّر الاتصال بالخادم مؤقتًا',
+    ),
+    (
+      FirebaseException(plugin: 'cloud_firestore', code: 'unavailable', message: 'Backend offline'),
+      false,
+      '[unavailable] Service is temporarily unavailable',
+    ),
+    (
+      FirebaseException(plugin: 'cloud_firestore', code: 'unauthenticated', message: 'Auth expired'),
+      true,
+      '[unauthenticated] انتهت جلسة تسجيل الدخول — أعد تسجيل الدخول',
+    ),
+    (
+      FirebaseException(plugin: 'cloud_firestore', code: 'unauthenticated', message: 'Auth expired'),
+      false,
+      '[unauthenticated] Sign-in session expired — please sign in again',
+    ),
+    (FirebaseException(plugin: 'cloud_firestore', code: 'not-found', message: 'Doc missing'), true, '[not-found] Doc missing'),
+    (FirebaseException(plugin: 'cloud_firestore', code: 'not-found', message: null), true, '[not-found]'),
+    (FirebaseException(plugin: 'cloud_firestore', code: '', message: 'Something went wrong'), true, 'Something went wrong'),
+    (FirebaseException(plugin: 'cloud_firestore', code: '', message: ''), true, '[cloud_firestore]'),
+    (Exception('custom error'), true, 'Exception: custom error'),
   ];
-  for (final (error, expected) in cases) {
-    expect(formatAdminError(error), expected);
+  for (final (error, isAr, expected) in cases) {
+    expect(formatAdminError(error, isAr: isAr), expected);
   }
 }
 
