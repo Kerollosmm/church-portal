@@ -29,7 +29,7 @@ final RegExp _urlWithQuery = RegExp(r'(https?://[^\s?#"]+)[?#][^\s"]*');
 final RegExp _bearerToken = RegExp(r'Bearer\s+[A-Za-z0-9\-._~+/]+=*', caseSensitive: false);
 final RegExp _fcmToken = RegExp(r'\b[A-Za-z0-9_-]{8,}:APA91b[A-Za-z0-9_-]+\b');
 final RegExp _labeledSecret = RegExp(
-  r'\b(token|fcm_token|registration_token|uid|secret|api_?key|authorization)\s*[:=]\s*[^\s,;\]\)}"]+',
+  r'\b(token|fcm_token|registration_token|uid|secret|api_?key|authorization)\s*[:=]\s*(?!\[(?:token|redacted)\])[^\s,;\]\)}"]+',
   caseSensitive: false,
 );
 final RegExp _opaqueToken = RegExp(r'\b(?:fcm_[A-Za-z0-9_-]{8,}|[A-Za-z0-9_-]{28,})\b');

@@ -6,6 +6,7 @@ import 'package:church_portal/core/theme.dart';
 import 'package:church_portal/data/admin_repository.dart';
 import 'package:church_portal/data/error_reporting.dart';
 import 'package:church_portal/domain/cairo_time.dart';
+import 'package:church_portal/domain/error_privacy.dart';
 import 'package:church_portal/ui/admin/notifications_admin.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -183,9 +184,20 @@ Future<void> _testComposerSaveFailureScrubsTokensAndShowsBanner(WidgetTester tes
   expect(reported, isNot(contains(fakeBody)));
 }
 
+void _testScrubTextIsIdempotent() {
+  const raw = 'FCM failed token=secret_123 uid=u999 Bearer abc.def.ghi '
+      'dGhpcyBpcyBhIGZha2U:APA91bFakeSecretTokenValue1234567890';
+  final once = scrubText(raw);
+  final twice = scrubText(once);
+  expect(twice, once);
+  expect(once, contains('token=[token]'));
+  expect(once, isNot(contains('token=[token]]')));
+}
+
 void main() {
   setUpAll(CairoTime.ensureInitialized);
 
+  test('scrubText is idempotent for labeled and bearer tokens', _testScrubTextIsIdempotent);
   testWidgets('pending stream shows neutral loading instead of stopped flash', _testPendingStreamShowsNeutralLoading);
   testWidgets('composer validation failure shows visible Arabic inline errors', _testComposerValidationErrors);
   testWidgets('composer save failure shows visible banner and scrubs tokens and PII', _testComposerSaveFailureScrubsTokensAndShowsBanner);

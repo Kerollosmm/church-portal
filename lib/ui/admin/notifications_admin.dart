@@ -719,6 +719,7 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
       _revealAndScrollToFirstError(errs);
       return;
     }
+    final isAr = context.isAr;
     setState(() => _saving = true);
     try {
       await widget.repo.saveDocsFresh(['settings/notifications'], (current) {
@@ -751,7 +752,7 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
     } catch (e, st) {
       final secrets = [row.titleAr, row.titleEn, row.bodyAr, row.bodyEn];
       final safeDetail = redact(
-        formatAdminError(e, isAr: context.isAr),
+        formatAdminError(e, isAr: isAr),
         secrets,
       );
       ErrorReporting.capture(
