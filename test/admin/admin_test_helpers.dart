@@ -73,6 +73,7 @@ class TestAdminBackend extends AdminBackend {
   final Map<String, Map<String, dynamic>> docs = {};
   final List<String> deletedIds = [];
   final List<String> savedPaths = [];
+  final List<(String, Map<String, dynamic>)> docSaves = [];
   final List<({String collection, String? id, Map<String, dynamic> data})> savedDocs = [];
   final List<({String collection, List<String> ids, int base})> reorderCalls = [];
   final List<({String collection, String id, Map<String, dynamic> data})> updates = [];
@@ -170,6 +171,7 @@ class TestAdminBackend extends AdminBackend {
   @override
   Future<void> saveDoc(String path, Map<String, dynamic> data) async {
     savedPaths.add(path);
+    docSaves.add((path, Map<String, dynamic>.from(data)));
     docs[path] = data;
   }
 }

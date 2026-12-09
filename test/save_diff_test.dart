@@ -200,8 +200,8 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
-      await tester.ensureVisible(find.byKey(const ValueKey('theme-navy')));
-      await tester.tap(find.byKey(const ValueKey('theme-navy')));
+      await tester.ensureVisible(find.byKey(const ValueKey('features-heroMotion')));
+      await tester.tap(find.byKey(const ValueKey('features-heroMotion')));
       await tester.pump();
       await tester.tap(find.byKey(const Key('features-save')));
       await tester.pumpAndSettle();
@@ -209,8 +209,8 @@ void main() {
       final diffList = find.byKey(const ValueKey('save-diff-list'));
       expect(diffList, findsOneWidget);
       expect(find.text('Confirm saving changes'), findsOneWidget);
-      expect(find.descendant(of: diffList, matching: find.text('Site theme & occasions')), findsOneWidget);
-      expect(find.descendant(of: diffList, matching: find.text('Golden hour (default) → Navy')), findsOneWidget);
+      expect(find.descendant(of: diffList, matching: find.text('Hero motion & video')), findsOneWidget);
+      expect(find.descendant(of: diffList, matching: find.text('Enabled → Off')), findsOneWidget);
 
       // Tap targets meet 48x48 dp accessibility minimum.
       expect(tester.getSize(find.byKey(const ValueKey('confirm-cancel'))).height, greaterThanOrEqualTo(48));
@@ -227,7 +227,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('confirm-ok')));
       await tester.pumpAndSettle();
-      expect(saved?.theme, 'navy');
+      expect(saved?.heroMotion, isFalse);
     });
 
     testWidgets('dirty Today DocEditor shows diff; Cancel does not write; Confirm saves', (tester) async {

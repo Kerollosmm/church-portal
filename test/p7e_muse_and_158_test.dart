@@ -280,7 +280,7 @@ void main() {
       expect(writes.first['heroShowAddress'], isTrue);
     });
 
-    testWidgets('FeaturesEditor hides Save FAB when dirty so only one features-save button renders', (tester) async {
+    testWidgets('FeaturesEditor hides idle Save FAB when clean and shows only UnsavedBar when dirty', (tester) async {
       tester.view.physicalSize = const Size(900, 1400);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
@@ -295,11 +295,12 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
-      // Clean state: idle FAB visible, UnsavedBar hidden.
-      expect(find.byType(FloatingActionButton), findsOneWidget);
-      expect(find.byKey(const Key('features-save-idle')), findsOneWidget);
+      // Clean state: no idle FAB, UnsavedBar hidden.
+      expect(find.byType(FloatingActionButton), findsNothing);
+      expect(find.byKey(const Key('features-save-idle')), findsNothing);
+      expect(find.byKey(const Key('features-save')), findsNothing);
 
-      // Dirty state: FAB hidden, UnsavedBar shows the single Key('features-save') button.
+      // Dirty state: FAB still absent, UnsavedBar shows the single Key('features-save') button.
       await tester.tap(find.byType(Switch).first);
       await tester.pumpAndSettle();
       expect(find.byType(FloatingActionButton), findsNothing);

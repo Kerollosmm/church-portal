@@ -170,9 +170,9 @@ void main() {
       expect(find.text('Hero video library (YouTube)'), findsNothing);
       expect(find.byKey(const ValueKey('heroVideo-builtin')), findsNothing);
       expect(find.byKey(const ValueKey('heroVideo-add')), findsNothing);
-      // The hero motion switch (bundled clip on / off) stays.
+      // The hero motion switch (bundled clip on / off) stays; theme moved to AppearanceScreen.
       expect(find.byKey(const ValueKey('features-heroMotion')), findsOneWidget);
-      expect(find.text('Site theme & occasions'), findsOneWidget);
+      expect(find.text('Site theme & occasions'), findsNothing);
     });
   });
 }

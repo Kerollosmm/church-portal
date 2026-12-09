@@ -10,6 +10,7 @@ import 'package:church_portal/domain/revisions.dart';
 import 'package:church_portal/ui/admin/admin_schema.dart';
 import 'package:church_portal/ui/admin/admin_screens.dart';
 import 'package:church_portal/ui/admin/admin_strings.dart';
+import 'package:church_portal/ui/admin/appearance_editor.dart';
 import 'package:church_portal/ui/admin/collection_list.dart';
 import 'package:church_portal/ui/admin/doc_editor.dart';
 import 'package:church_portal/ui/admin/features_editor.dart';
@@ -678,7 +679,7 @@ void main() {
         },
       );
 
-      await tester.pumpWidget(wrap(FeaturesScreen(repo: repo, isOwner: true)));
+      await tester.pumpWidget(wrap(AppearanceScreen(repo: repo, isOwner: true)));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('editor-revert-last-save')), findsNothing);
 
@@ -697,13 +698,16 @@ void main() {
       expect(repo.docs['settings/features']!['theme'], 'navy');
       expect(repo.revisions['settings__features']?.previous, {'theme': 'goldenHour'});
 
-      // Key isolation: todaySettingsDoc must NOT see FeaturesScreen's 'theme' revision
+      // Key isolation: todaySettingsDoc and FeaturesScreen must NOT see AppearanceScreen's 'theme' revision
       await tester.pumpWidget(wrap(ChurchInfoScreen(repo: repo, doc: todaySettingsDoc, isOwner: false)));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('editor-revert-last-save')), findsNothing);
-
-      // Reopen FeaturesScreen -> revert button visible -> confirm -> restores goldenHour
       await tester.pumpWidget(wrap(FeaturesScreen(repo: repo, isOwner: true)));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('editor-revert-last-save')), findsNothing);
+
+      // Reopen AppearanceScreen -> revert button visible -> confirm -> restores goldenHour
+      await tester.pumpWidget(wrap(AppearanceScreen(repo: repo, isOwner: true)));
       await tester.pumpAndSettle();
       final revertBtn = find.byKey(const Key('editor-revert-last-save'));
       expect(revertBtn, findsOneWidget);
@@ -799,7 +803,7 @@ void main() {
             },
             initialDocs: {
               'settings/features': {
-                'theme': 'navy',
+                'heroTitleAr': 'عنوان جديد',
                 'updatedAt': DateTime.utc(2026, 11, 20, 8, 0),
               },
             },
@@ -816,7 +820,7 @@ void main() {
                 collection: 'settings',
                 docId: 'features',
                 docPath: 'settings/features',
-                previous: const {'theme': 'goldenHour'},
+                previous: const {'heroTitleAr': 'عنوان قديم'},
                 savedAt: DateTime.utc(2026, 11, 20, 8, 0),
                 savedBy: 'admin@church.org',
               ),

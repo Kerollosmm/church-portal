@@ -37,8 +37,26 @@ const ownerOnlyFeaturesRevisionKeys = {
   'installAndroidUrl32',
 };
 
-/// Top-level `settings/features` keys managed by `FeaturesEditor`.
-const featuresEditorRevisionKeys = {
+/// Top-level `settings/features` keys managed by `BannerScreen`.
+const bannerFeatureRevisionKeys = {
+  'bannerEnabled',
+  'bannerAr',
+  'bannerEn',
+  'bannerLink',
+};
+
+/// Top-level `settings/features` keys managed by `AppearanceScreen`.
+const appearanceFeatureRevisionKeys = {
+  'theme',
+  'occasions',
+  'themeColors',
+  'heroSeasonTint',
+  'imageStyles',
+};
+
+/// Top-level `settings/features` keys managed by `FeaturesScreen`
+/// (Sections & home page).
+const sectionsAndHomeRevisionKeys = {
   'sections',
   'homeOrder',
   'homeHidden',
@@ -46,22 +64,21 @@ const featuresEditorRevisionKeys = {
   'heroTitleEn',
   'heroSubtitleAr',
   'heroSubtitleEn',
-  'bannerEnabled',
-  'bannerAr',
-  'bannerEn',
-  'bannerLink',
-  'theme',
   'pageHeaders',
   'footer',
   'heroMotion',
-  'heroSeasonTint',
   'heroShowAddress',
   'aboutMilestones',
-  'imageStyles',
   'dailyVerse',
-  'occasions',
-  'themeColors',
   'englishEnabled',
+};
+
+/// Top-level `settings/features` keys managed across Sections & home,
+/// Top banner, and Appearance & themes.
+const featuresEditorRevisionKeys = {
+  ...sectionsAndHomeRevisionKeys,
+  ...bannerFeatureRevisionKeys,
+  ...appearanceFeatureRevisionKeys,
 };
 
 /// Pure-Dart sentinel telling write backends to delete an added field on revert

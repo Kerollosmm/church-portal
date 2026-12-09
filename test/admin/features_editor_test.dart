@@ -3,6 +3,8 @@ import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/ui/admin/admin_schema.dart';
 import 'package:church_portal/ui/admin/admin_validators.dart';
+import 'package:church_portal/ui/admin/appearance_editor.dart';
+import 'package:church_portal/ui/admin/banner_editor.dart';
 import 'package:church_portal/ui/admin/doc_editor.dart';
 import 'package:church_portal/ui/admin/features_editor.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -26,8 +28,7 @@ void main() {
       final meetingsSwitch = find.descendant(
           of: find.byKey(const ValueKey('section-meetings')), matching: find.byType(Switch));
       await tester.tap(meetingsSwitch);
-      await tester.tap(find.byKey(const ValueKey('theme-navy')));
-      await tester.enterText(find.byKey(const ValueKey('features-bannerEn')), 'Christmas times are out');
+      await tester.enterText(find.byKey(const ValueKey('features-heroTitleEn')), 'Christmas times are out');
       await tester.pump();
       await tester.tap(find.byKey(const Key('features-save')));
       await tester.pumpAndSettle();
@@ -36,8 +37,7 @@ void main() {
       expect(saved, isNotNull);
       expect(saved!.enabled(Sections.meetings), isFalse);
       expect(saved!.enabled(Sections.schedule), isTrue);
-      expect(saved!.theme, 'navy');
-      expect(saved!.bannerEn, 'Christmas times are out');
+      expect(saved!.heroTitleEn, 'Christmas times are out');
     });
 
     testWidgets('rejects an invalid banner link', (tester) async {
@@ -46,7 +46,7 @@ void main() {
       addTearDown(tester.view.reset);
       FeatureSettings? saved;
       await tester.pumpWidget(adminTestApp(Scaffold(
-        body: FeaturesEditor(initial: FeatureSettings.defaults, onSave: (f) async => saved = f),
+        body: BannerEditor(initial: FeatureSettings.defaults, onSave: (f) async => saved = f),
       )));
       await tester.enterText(find.byKey(const ValueKey('features-bannerLink')), 'not a link');
       await tester.pump();
@@ -116,7 +116,9 @@ void main() {
       await tester.pumpWidget(adminTestApp(Scaffold(body: FeaturesEditor(initial: initial, onSave: (f) async => saved = f))));
       await tester.pumpAndSettle();
       expect(page('contact', 'introEn').hitTestable(), findsNothing);
-      await tester.tap(find.byKey(const Key('features-save-idle')));
+      await tester.tap(find.byKey(const ValueKey('features-heroMotion')));
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('features-save')));
       await tester.pumpAndSettle();
       expect(saved, isNull);
       expect(page('contact', 'introEn').hitTestable(), findsOneWidget);
@@ -209,7 +211,7 @@ void main() {
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
       await tester.pumpWidget(adminTestApp(Scaffold(
-        body: FeaturesEditor(initial: FeatureSettings.defaults, onSave: (f) async {}),
+        body: AppearanceEditor(initial: FeatureSettings.defaults, onSave: (f) async {}),
       )));
       final chip = tester.widget<ChoiceChip>(find.byKey(const ValueKey('theme-goldenHour')));
       expect(chip.selected, isTrue);

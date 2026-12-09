@@ -7,6 +7,8 @@ import 'package:church_portal/ui/admin/admin_page.dart';
 import 'package:church_portal/ui/admin/admin_schema.dart';
 import 'package:church_portal/ui/admin/admin_screens.dart';
 import 'package:church_portal/ui/admin/advanced_owner_screen.dart';
+import 'package:church_portal/ui/admin/appearance_editor.dart';
+import 'package:church_portal/ui/admin/banner_editor.dart';
 import 'package:church_portal/ui/admin/collection_list.dart';
 import 'package:church_portal/ui/admin/contact_admin.dart';
 import 'package:church_portal/ui/admin/features_editor.dart';
@@ -22,16 +24,16 @@ void main() {
   setUpAll(CairoTime.ensureInitialized);
 
   group('PR 3E: P2-18 grouped navigation, badge, season hub & owner guards', () {
-    testWidgets('shows 7 editor groups (17 entries) for editor and all 8 groups (22 entries) for owner', (tester) async {
+    testWidgets('shows 7 editor groups (19 entries) for editor and all 8 groups (24 entries) for owner', (tester) async {
       tester.view.physicalSize = const Size(1280, 2600);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
 
       final editorDests = adminDestinations(AdminRoles.editor);
       final ownerDests = adminDestinations(AdminRoles.owner);
-      expect(editorDests, hasLength(17));
-      expect(ownerDests, hasLength(22));
-      expect(ownerDests.map((d) => d.icon).toSet(), hasLength(22));
+      expect(editorDests, hasLength(19));
+      expect(ownerDests, hasLength(24));
+      expect(ownerDests.map((d) => d.icon).toSet(), hasLength(24));
       expect(editorDests.any((d) => d.group == AdminGroup.ownerSettings), isFalse);
 
       final repo = TestAdminBackend();
@@ -213,6 +215,8 @@ void main() {
         'liturgies': () => CollectionListScreen(repo: repo, def: collectionById('liturgies')!),
         'church': () => ChurchInfoScreen(repo: repo),
         'features': () => FeaturesScreen(repo: repo),
+        'banner': () => BannerScreen(repo: repo),
+        'appearance': () => AppearanceScreen(repo: repo),
         'app': () => AppAndNotificationsScreen(repo: repo, role: AdminRoles.editor),
         'seasons': () => SeasonsHubScreen(repo: repo),
         'messages': () => MessagesScreen(repo: repo),
