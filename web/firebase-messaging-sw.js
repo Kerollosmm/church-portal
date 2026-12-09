@@ -9,8 +9,15 @@ const INBOX_LIMIT = 30;
 function sanitizeLink(raw) {
   if (!raw || typeof raw !== 'string') return '/';
   const trimmed = raw.trim();
-  if (!trimmed.startsWith('/') || trimmed.startsWith('//')) return '/';
+  if (!trimmed.startsWith('/') || trimmed.startsWith('//') || trimmed.includes('\\')) return '/';
   if (/[\x00-\x1f\x7f<>"'\s]/.test(trimmed)) return '/';
+  try {
+    if (new URL(trimmed, 'https://example.invalid').origin !== 'https://example.invalid') {
+      return '/';
+    }
+  } catch (_) {
+    return '/';
+  }
   return trimmed;
 }
 

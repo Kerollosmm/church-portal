@@ -212,12 +212,20 @@ void main() {
       expect(safeNotificationLink('/about'), '/about');
       expect(safeNotificationLink('/mass-schedule?date=2026-11-08'), '/mass-schedule?date=2026-11-08');
       expect(safeNotificationLink('/about/priests/fr-maximos'), '/about/priests/fr-maximos');
+      expect(safeNotificationLink('/church-education/id?ref=1&q=%20%2F%5C#hash'), '/church-education/id?ref=1&q=%20%2F%5C#hash');
     });
 
-    test('rejects external URLs, protocol-relative, javascript:, and invalid schemes', () {
+    test('rejects external URLs, protocol-relative, backslashes, whitespace, control chars, and invalid schemes', () {
       expect(safeNotificationLink('https://evil.com'), '/');
       expect(safeNotificationLink('http://evil.com'), '/');
       expect(safeNotificationLink('//evil.com/phish'), '/');
+      expect(safeNotificationLink('//example.org'), '/');
+      expect(safeNotificationLink(r'/\example.org/canary'), '/');
+      expect(safeNotificationLink(r'/foo\bar'), '/');
+      expect(safeNotificationLink('/with space'), '/');
+      expect(safeNotificationLink('/with\x00null'), '/');
+      expect(safeNotificationLink('/with\x1fsep'), '/');
+      expect(safeNotificationLink('/with\x7fdel'), '/');
       expect(safeNotificationLink('javascript:alert(1)'), '/');
       expect(safeNotificationLink('data:text/html,...'), '/');
       expect(safeNotificationLink('file:///etc/passwd'), '/');
