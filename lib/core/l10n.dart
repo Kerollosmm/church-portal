@@ -120,7 +120,12 @@ const Map<String, List<String>> _strings = {
   'contactForm': ['راسلنا', 'Send us a message'],
   'name': ['الاسم', 'Name'],
   'phone': ['رقم الموبايل', 'Mobile number'],
-  'email': ['البريد الإلكتروني (اختياري)', 'Email (optional)'],
+  'email': ['البريد الإلكتروني', 'Email'],
+  'emailOptional': ['البريد الإلكتروني (اختياري)', 'Email (optional)'],
+  'contactMethodHint': [
+    'أدخل رقم الموبايل أو البريد الإلكتروني للتواصل معك',
+    'Enter a mobile number or email so we can reply',
+  ],
   'message': ['رسالتك', 'Your message'],
   'send': ['إرسال', 'Send'],
   'sending': ['جارٍ الإرسال…', 'Sending…'],
@@ -155,6 +160,7 @@ const Map<String, List<String>> _strings = {
   'errPhone': ['رقم مصري غير صحيح (مثال: 01012345678)', 'Invalid Egyptian number (e.g. 01012345678)'],
   'errEmail': ['بريد إلكتروني غير صحيح', 'Invalid email address'],
   'errPhoneOrEmail': ['أدخل رقم الموبايل أو البريد الإلكتروني', 'Enter a mobile number or an email'],
+  'errFormSummary': ['يرجى مراجعة الحقول المطلوبة أعلاه', 'Please review the required fields above'],
   'errMessage': ['الرسالة من 5 إلى 1000 حرف', 'Message must be 5–1000 characters'],
   'privacyNotice': [
     'خصوصيتك: اسمك وبيانات التواصل ورسالتك يطّلع عليها فقط الآباء الكهنة وسكرتارية الكنيسة المفوَّضون، لغرض الرد عليك فقط، ولا تتم مشاركتها مع أي جهة أخرى. تُحفَظ الرسائل على خدمة Google Firebase السحابية، وقد تكون خوادمها خارج مصر.',

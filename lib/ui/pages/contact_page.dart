@@ -189,6 +189,13 @@ class _ContactFormState extends ConsumerState<ContactForm> {
   final _message = TextEditingController();
   final _honeypot = TextEditingController();
   final _date = TextEditingController();
+  final _subtypeKey = GlobalKey();
+  final _dateKey = GlobalKey();
+  final _nameKey = GlobalKey();
+  final _phoneKey = GlobalKey();
+  final _emailKey = GlobalKey();
+  final _messageKey = GlobalKey();
+  final _consentKey = GlobalKey();
   Map<ContactField, ContactError> _errors = const {};
 
   /// Chosen category slot (ADR-028); null = the first visible one.
@@ -315,6 +322,60 @@ class _ContactFormState extends ConsumerState<ContactForm> {
     return mounted;
   }
 
+  void _clearFieldErrors(List<ContactField> fields) {
+    if (!fields.any(_errors.containsKey)) return;
+    setState(() {
+      final next = Map.of(_errors);
+      for (final f in fields) {
+        next.remove(f);
+      }
+      _errors = next;
+    });
+  }
+
+  void _scrollToFirstError(Map<ContactField, ContactError> errors) {
+    const order = [
+      ContactField.subtype,
+      ContactField.date,
+      ContactField.name,
+      ContactField.phone,
+      ContactField.contact,
+      ContactField.email,
+      ContactField.message,
+      ContactField.consent,
+    ];
+    GlobalKey? targetKey;
+    for (final field in order) {
+      if (errors.containsKey(field)) {
+        targetKey = switch (field) {
+          ContactField.subtype => _subtypeKey,
+          ContactField.date => _dateKey,
+          ContactField.name => _nameKey,
+          ContactField.phone || ContactField.contact => _phoneKey,
+          ContactField.email => _emailKey,
+          ContactField.message => _messageKey,
+          ContactField.consent => _consentKey,
+        };
+        break;
+      }
+    }
+    if (targetKey == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final targetCtx = targetKey!.currentContext;
+      if (targetCtx == null) return;
+      final duration = MediaQuery.disableAnimationsOf(context)
+          ? Duration.zero
+          : const Duration(milliseconds: 250);
+      Scrollable.ensureVisible(
+        targetCtx,
+        duration: duration,
+        curve: Curves.easeOutCubic,
+        alignment: 0.15,
+      );
+    });
+  }
+
   String? _err(ContactField f) {
     final e = _errors[f];
     if (e == null) return null;
@@ -359,7 +420,10 @@ class _ContactFormState extends ConsumerState<ContactForm> {
       _errors = v.errors;
       _status = null;
     });
-    if (!v.isValid) return;
+    if (!v.isValid) {
+      _scrollToFirstError(v.errors);
+      return;
+    }
     // Bots fill hidden fields: pretend success, send nothing.
     if (_honeypot.text.isNotEmpty) {
       _done(context.tr('sent'), _ContactStatusTone.success);
@@ -670,94 +734,139 @@ class _ContactFormState extends ConsumerState<ContactForm> {
                 ),
             ],
             if (booking && cat!.subtypes.isNotEmpty) ...[
-              Text(context.tr('bookingType'), style: const TextStyle(fontWeight: FontWeight.w700)),
-              const SizedBox(height: 6),
-              Wrap(spacing: 8, runSpacing: 6, children: [
-                for (final s in cat.subtypes)
-                  ChoiceChip(
-                    key: ValueKey('subtype-${s.key}'),
-                    label: Text(context.pick(s.labelAr, s.labelEn)),
-                    selected: _bookingType == s.key,
-                    onSelected: (_) => setState(() {
-                      _formRevision++;
-                      _bookingType = s.key;
-                      _errors = Map.of(_errors)..remove(ContactField.subtype);
-                    }),
-                  ),
-              ]),
-              if (_err(ContactField.subtype) != null)
-                Padding(
-                  padding: const EdgeInsets.only(top: 4),
-                  child: Text(_err(ContactField.subtype)!,
-                      style: TextStyle(color: context.pal.alert, fontSize: 12.5)),
-                ),
+              Column(
+                key: _subtypeKey,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text('${context.tr('bookingType')} *', style: const TextStyle(fontWeight: FontWeight.w700)),
+                  const SizedBox(height: 6),
+                  Wrap(spacing: 8, runSpacing: 6, children: [
+                    for (final s in cat.subtypes)
+                      ChoiceChip(
+                        key: ValueKey('subtype-${s.key}'),
+                        label: Text(context.pick(s.labelAr, s.labelEn)),
+                        selected: _bookingType == s.key,
+                        onSelected: (_) => setState(() {
+                          _formRevision++;
+                          _bookingType = s.key;
+                          _errors = Map.of(_errors)..remove(ContactField.subtype);
+                        }),
+                      ),
+                  ]),
+                  if (_err(ContactField.subtype) != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Text(_err(ContactField.subtype)!,
+                          style: TextStyle(color: context.pal.alert, fontSize: 12.5)),
+                    ),
+                ],
+              ),
               const SizedBox(height: 10),
             ],
             if (booking) ...[
-              TextField(
-                key: const Key('preferredDate'),
-                controller: _date,
-                readOnly: true,
-                onTap: _pickDate,
-                textDirection: TextDirection.ltr,
-                decoration: InputDecoration(
-                  labelText: '${context.tr('preferredDate')} *',
-                  hintText: 'YYYY-MM-DD',
-                  errorText: _err(ContactField.date),
-                  prefixIcon: const Icon(Icons.event_rounded),
-                  suffixIcon: IconButton(
-                      tooltip: context.tr('pickDate'), icon: const Icon(Icons.calendar_month), onPressed: _pickDate),
+              KeyedSubtree(
+                key: _dateKey,
+                child: TextField(
+                  key: const Key('preferredDate'),
+                  controller: _date,
+                  readOnly: true,
+                  onTap: _pickDate,
+                  textDirection: TextDirection.ltr,
+                  decoration: InputDecoration(
+                    labelText: '${context.tr('preferredDate')} *',
+                    hintText: 'YYYY-MM-DD',
+                    errorText: _err(ContactField.date),
+                    prefixIcon: const Icon(Icons.event_rounded),
+                    suffixIcon: IconButton(
+                        tooltip: context.tr('pickDate'), icon: const Icon(Icons.calendar_month), onPressed: _pickDate),
+                  ),
                 ),
               ),
               const SizedBox(height: 8),
             ],
             if (!anonymous) ...[
-            TextField(
-              controller: _name,
-              maxLength: contactNameMax,
-              autofillHints: const [AutofillHints.name],
-              textInputAction: TextInputAction.next,
-              decoration: InputDecoration(
-                  labelText: context.tr('name'), errorText: _err(ContactField.name), prefixIcon: const Icon(Icons.person)),
+            KeyedSubtree(
+              key: _nameKey,
+              child: TextField(
+                controller: _name,
+                maxLength: contactNameMax,
+                autofillHints: const [AutofillHints.name],
+                textInputAction: TextInputAction.next,
+                onChanged: (_) => _clearFieldErrors(const [ContactField.name]),
+                decoration: InputDecoration(
+                    labelText: '${context.tr('name')} *',
+                    errorText: _err(ContactField.name),
+                    prefixIcon: const Icon(Icons.person)),
+              ),
             ),
             const SizedBox(height: 8),
-            TextField(
-              controller: _phone,
-              keyboardType: TextInputType.phone,
-              autofillHints: const [AutofillHints.telephoneNumber],
-              textInputAction: TextInputAction.next,
-              textDirection: TextDirection.ltr,
-              decoration: InputDecoration(
-                labelText: booking ? '${context.tr('phone')} *' : context.tr('phone'),
-                hintText: '01XXXXXXXXX',
-                errorText: _err(ContactField.phone) ?? contactErr,
-                prefixIcon: const Icon(Icons.phone_iphone),
+            KeyedSubtree(
+              key: _phoneKey,
+              child: TextField(
+                controller: _phone,
+                keyboardType: TextInputType.phone,
+                autofillHints: const [AutofillHints.telephoneNumber],
+                textInputAction: TextInputAction.next,
+                textDirection: TextDirection.ltr,
+                onChanged: (_) => _clearFieldErrors(const [ContactField.phone, ContactField.contact]),
+                decoration: InputDecoration(
+                  labelText: booking ? '${context.tr('phone')} *' : context.tr('phone'),
+                  hintText: '01XXXXXXXXX',
+                  errorText: _err(ContactField.phone),
+                  prefixIcon: const Icon(Icons.phone_iphone),
+                ),
               ),
             ),
             const SizedBox(height: 12),
-            TextField(
-              controller: _email,
-              keyboardType: TextInputType.emailAddress,
-              autofillHints: const [AutofillHints.email],
-              textInputAction: TextInputAction.next,
-              textDirection: TextDirection.ltr,
-              decoration: InputDecoration(
-                labelText: context.tr('email'),
-                errorText: _err(ContactField.email),
-                prefixIcon: const Icon(Icons.alternate_email),
+            KeyedSubtree(
+              key: _emailKey,
+              child: TextField(
+                controller: _email,
+                keyboardType: TextInputType.emailAddress,
+                autofillHints: const [AutofillHints.email],
+                textInputAction: TextInputAction.next,
+                textDirection: TextDirection.ltr,
+                onChanged: (_) => _clearFieldErrors(const [ContactField.email, ContactField.contact]),
+                decoration: InputDecoration(
+                  labelText: context.tr(booking ? 'emailOptional' : 'email'),
+                  errorText: _err(ContactField.email),
+                  prefixIcon: const Icon(Icons.alternate_email),
+                ),
               ),
             ),
+            if (contactErr != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(
+                  contactErr,
+                  key: const Key('contactMethodError'),
+                  style: TextStyle(color: context.pal.alert, fontSize: 12.5),
+                ),
+              )
+            else if (!booking)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(
+                  context.tr('contactMethodHint'),
+                  key: const Key('contactMethodHint'),
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(color: context.pal.muted),
+                ),
+              ),
             const SizedBox(height: 12),
             ],
-            TextField(
-              controller: _message,
-              minLines: 4,
-              maxLines: 8,
-              maxLength: contactMessageMax,
-              decoration: InputDecoration(
-                labelText: context.tr('message'),
-                alignLabelWithHint: true,
-                errorText: _err(ContactField.message),
+            KeyedSubtree(
+              key: _messageKey,
+              child: TextField(
+                controller: _message,
+                minLines: 4,
+                maxLines: 8,
+                maxLength: contactMessageMax,
+                onChanged: (_) => _clearFieldErrors(const [ContactField.message]),
+                decoration: InputDecoration(
+                  labelText: '${context.tr('message')} *',
+                  alignLabelWithHint: true,
+                  errorText: _err(ContactField.message),
+                ),
               ),
             ),
             // Honeypot (invisible to humans).
@@ -766,22 +875,50 @@ class _ContactFormState extends ConsumerState<ContactForm> {
             // Anonymous messages store no identity: the notice says so (ADR-028).
             Text(context.tr(anonymous ? 'privacyNoticeAnon' : 'privacyNotice'),
                 key: const Key('privacyNotice'), style: Theme.of(context).textTheme.bodySmall),
-            CheckboxListTile(
-              value: _consented,
-              onChanged: (v) => setState(() {
-                _formRevision++;
-                _consented = v ?? false;
-                if (_consented && _errors.containsKey(ContactField.consent)) {
-                  _errors = Map.of(_errors)..remove(ContactField.consent);
-                }
-              }),
-              controlAffinity: ListTileControlAffinity.leading,
-              contentPadding: EdgeInsets.zero,
-              title: Text(context.tr(anonymous ? 'consentLabelAnon' : 'consentLabel')),
-              subtitle: _err(ContactField.consent) == null
-                  ? null
-                  : Text(_err(ContactField.consent)!, style: TextStyle(color: context.pal.alert)),
+            KeyedSubtree(
+              key: _consentKey,
+              child: CheckboxListTile(
+                value: _consented,
+                onChanged: (v) => setState(() {
+                  _formRevision++;
+                  _consented = v ?? false;
+                  if (_consented && _errors.containsKey(ContactField.consent)) {
+                    _errors = Map.of(_errors)..remove(ContactField.consent);
+                  }
+                }),
+                controlAffinity: ListTileControlAffinity.leading,
+                contentPadding: EdgeInsets.zero,
+                title: Text(context.tr(anonymous ? 'consentLabelAnon' : 'consentLabel')),
+                subtitle: _err(ContactField.consent) == null
+                    ? null
+                    : Text(_err(ContactField.consent)!, style: TextStyle(color: context.pal.alert)),
+              ),
             ),
+            if (_errors.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Semantics(
+                liveRegion: true,
+                child: Container(
+                  key: const Key('contactValidationSummary'),
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: context.pal.alert.withValues(alpha: 0.08),
+                    border: Border.all(color: context.pal.alert),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Row(children: [
+                    Icon(Icons.warning_amber_rounded, color: context.pal.alert, size: 20),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        context.tr('errFormSummary'),
+                        style: TextStyle(color: context.pal.alert, fontWeight: FontWeight.w600, fontSize: 13),
+                      ),
+                    ),
+                  ]),
+                ),
+              ),
+            ],
             const SizedBox(height: 8),
             FilledButton.icon(
               key: const Key('contactSendButton'),
