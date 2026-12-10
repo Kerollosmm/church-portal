@@ -17,6 +17,7 @@ import '../../domain/time_format.dart';
 import '../widgets/cards.dart' show whatsappGreen;
 import 'admin_access.dart';
 import 'admin_schema.dart';
+import 'admin_stream_error.dart';
 import 'admin_strings.dart';
 import 'admin_validators.dart';
 import 'confirm_named.dart';
@@ -40,6 +41,7 @@ class MessagesFeed extends ChangeNotifier {
   StreamSubscription<List<AdminDoc>>? _sub;
   List<AdminDoc>? _docs;
   Object? _error;
+  StackTrace? _errorStackTrace;
   bool _loadingMore = false;
   bool _disposed = false;
 
@@ -50,6 +52,7 @@ class MessagesFeed extends ChangeNotifier {
   int get limit => _limit;
   List<AdminDoc>? get docs => _docs;
   Object? get error => _error;
+  StackTrace? get errorStackTrace => _errorStackTrace;
   bool get hasData => _docs != null;
   bool get hasError => _error != null;
   bool get loadingMore => _loadingMore;
@@ -63,15 +66,17 @@ class MessagesFeed extends ChangeNotifier {
         if (_disposed) return;
         _docs = data;
         _error = null;
+        _errorStackTrace = null;
         _loadingMore = false;
         notifyListeners();
       },
-      onError: (Object err) {
+      onError: (Object err, StackTrace st) {
         if (_disposed) return;
         if (_loadingMore) {
           _limit = (_limit - pageSize).clamp(pageSize, _limit);
         }
         _error = err;
+        _errorStackTrace = st;
         _loadingMore = false;
         notifyListeners();
       },
@@ -83,6 +88,7 @@ class MessagesFeed extends ChangeNotifier {
     _limit += pageSize;
     _loadingMore = true;
     _error = null;
+    _errorStackTrace = null;
     notifyListeners();
     _subscribe();
   }
@@ -91,6 +97,7 @@ class MessagesFeed extends ChangeNotifier {
     if (_disposed) return;
     _docs = null;
     _error = null;
+    _errorStackTrace = null;
     _loadingMore = false;
     notifyListeners();
     _subscribe();
@@ -823,6 +830,16 @@ class _ChurchInfoScreenState extends State<ChurchInfoScreen> {
   AdminDoc? _shown;
   bool _loaded = false;
 
+  void _retry() {
+    setState(() {
+      _stream = widget.repo.watchDoc(widget.doc.path);
+      _shown = null;
+      _loaded = false;
+      _editorKey = GlobalKey<DocEditorState>();
+    });
+    _bindFeatures();
+  }
+
   @override
   Widget build(BuildContext context) {
     registerAdminStrings();
@@ -833,7 +850,15 @@ class _ChurchInfoScreenState extends State<ChurchInfoScreen> {
       key: ObjectKey(_stream),
       stream: _stream,
       builder: (context, snap) {
-        if (snap.hasError) return Center(child: Text('${snap.error}'));
+        if (snap.hasError) {
+          return AdminStreamErrorView(
+            error: snap.error!,
+            stackTrace: snap.stackTrace,
+            section: 'admin_doc',
+            source: widget.doc.path,
+            onRetry: _retry,
+          );
+        }
         if (!snap.hasData && snap.connectionState == ConnectionState.waiting) {
           return const Center(child: CircularProgressIndicator());
         }
@@ -1075,6 +1100,12 @@ class _MessagesScreenState extends State<MessagesScreen> {
     });
   }
 
+  void _retryDeleted() {
+    setState(() {
+      _deletedStream = widget.repo.watchDeleted('contact_messages', limit: _deletedLimit);
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     registerAdminStrings();
@@ -1092,7 +1123,13 @@ class _MessagesScreenState extends State<MessagesScreen> {
             listenable: feed,
             builder: (context, _) {
               if (!feed.hasData && feed.hasError) {
-                return Center(child: Padding(padding: const EdgeInsets.all(24), child: Text('${feed.error}')));
+                return AdminStreamErrorView(
+                  error: feed.error!,
+                  stackTrace: feed.errorStackTrace,
+                  section: 'admin_messages',
+                  source: 'messages_feed',
+                  onRetry: feed.retry,
+                );
               }
               if (!feed.hasData) return const Center(child: CircularProgressIndicator());
               if (_filter == 'deleted') {
@@ -1103,7 +1140,13 @@ class _MessagesScreenState extends State<MessagesScreen> {
                   stream: deletedStream,
                   builder: (context, delSnap) {
                     if (!delSnap.hasData && delSnap.hasError) {
-                      return Center(child: Padding(padding: const EdgeInsets.all(24), child: Text('${delSnap.error}')));
+                      return AdminStreamErrorView(
+                        error: delSnap.error!,
+                        stackTrace: delSnap.stackTrace,
+                        section: 'admin_messages',
+                        source: 'deleted_messages_stream',
+                        onRetry: _retryDeleted,
+                      );
                     }
                     return _body(
                       context,
@@ -2005,6 +2048,12 @@ class _AdminsScreenState extends State<AdminsScreen> {
     if (widget.repo != oldWidget.repo) _stream = widget.repo.watch('admins');
   }
 
+  void _retry() {
+    setState(() {
+      _stream = widget.repo.watch('admins');
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     registerAdminStrings();
@@ -2022,7 +2071,15 @@ class _AdminsScreenState extends State<AdminsScreen> {
         key: ObjectKey(_stream),
         stream: _stream,
         builder: (context, snap) {
-          if (snap.hasError) return Center(child: Text('${snap.error}'));
+          if (snap.hasError) {
+            return AdminStreamErrorView(
+              error: snap.error!,
+              stackTrace: snap.stackTrace,
+              section: 'admin_admins',
+              source: 'admins_stream',
+              onRetry: _retry,
+            );
+          }
           if (!snap.hasData) return const Center(child: CircularProgressIndicator());
           final admins = [...snap.data!]..sort((a, b) => '${a.data['email']}'.compareTo('${b.data['email']}'));
           return ListView(padding: const EdgeInsets.fromLTRB(12, 12, 12, 90), children: [

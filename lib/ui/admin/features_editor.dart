@@ -152,6 +152,7 @@ class _FeaturesScreenState extends State<FeaturesScreen> {
       repo: widget.repo,
       allowedKeys: sectionsAndHomeRevisionKeys,
       isOwner: widget.isOwner,
+      onRetry: _subscribeChurch,
       builder: (
         context, {
         required editorKey,

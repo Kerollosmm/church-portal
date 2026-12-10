@@ -525,7 +525,22 @@ void _registerEditorAndNotifyTests() {
       (formatAdminError(const StaleDocumentException('p/1'), isAr: true), adminStrings['staleDocError']![0]),
       (formatAdminError(const StaleDocumentException('p/1'), isAr: false), adminStrings['staleDocError']![1]),
       (formatAdminError(TimeoutException('t'), isAr: false), '[timeout] ${adminStrings['adminTimeoutError']![1]}'),
-      (formatAdminError(FirebaseException(plugin: 'cf', code: 'permission-denied', message: 'no')), '[permission-denied] no'),
+      (
+        formatAdminError(FirebaseException(plugin: 'cf', code: 'permission-denied', message: 'no')),
+        '[permission-denied] ${adminStrings['adminErrPermissionDenied']![0]}',
+      ),
+      (
+        formatAdminError(FirebaseException(plugin: 'cf', code: 'permission-denied', message: 'no'), isAr: false),
+        '[permission-denied] ${adminStrings['adminErrPermissionDenied']![1]}',
+      ),
+      (
+        formatAdminError(FirebaseException(plugin: 'cf', code: 'unauthenticated', message: 'expired')),
+        '[unauthenticated] ${adminStrings['adminErrUnauthenticated']![0]}',
+      ),
+      (
+        formatAdminError(FirebaseException(plugin: 'cf', code: 'resource-exhausted', message: 'quota')),
+        '[resource-exhausted] quota',
+      ),
     ];
     for (final (actual, expected) in cases) {
       expect(actual, expected);
@@ -534,7 +549,11 @@ void _registerEditorAndNotifyTests() {
 
   test('formatAdminError covers partial FirebaseException fields and arbitrary errors', () {
     final cases = [
-      (FirebaseException(plugin: 'cf', code: 'unavailable'), '[unavailable]'),
+      (
+        FirebaseException(plugin: 'cf', code: 'unavailable'),
+        '[unavailable] ${adminStrings['adminErrUnavailable']![0]}',
+      ),
+      (FirebaseException(plugin: 'cf', code: 'aborted'), '[aborted]'),
       (FirebaseException(plugin: 'cf', code: '', message: 'msg only'), 'msg only'),
       (FirebaseException(plugin: 'firestore', code: ''), '[firestore]'),
       (FirebaseException(plugin: '', code: ''), '[firebase_error]'),

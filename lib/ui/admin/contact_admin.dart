@@ -7,6 +7,7 @@ import '../../core/theme.dart';
 import '../../data/admin_repository.dart';
 import '../../domain/contact_categories.dart';
 import '../../domain/features.dart';
+import 'admin_stream_error.dart';
 import 'admin_strings.dart';
 import 'admin_validators.dart';
 import 'confirm_named.dart';
@@ -166,6 +167,18 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
     });
   }
 
+  void _retry() {
+    setState(() {
+      _stream = widget.repo.watchDoc('settings/contact');
+      _shown = null;
+      _loaded = false;
+      _cats = null;
+      _savedCats = null;
+      _retired.clear();
+      _dirty = false;
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     registerAdminStrings();
@@ -186,11 +199,12 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
           stream: _stream,
           builder: (context, snap) {
             if (snap.hasError) {
-              return Center(
-                child: Padding(
-                  padding: const EdgeInsets.all(24),
-                  child: Text(formatAdminError(snap.error!, isAr: context.isAr)),
-                ),
+              return AdminStreamErrorView(
+                error: snap.error!,
+                stackTrace: snap.stackTrace,
+                section: 'admin_contact_categories',
+                source: 'contact_stream',
+                onRetry: _retry,
               );
             }
             if (snap.connectionState == ConnectionState.waiting && _cats == null) {

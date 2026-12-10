@@ -6,6 +6,7 @@ import '../../data/admin_repository.dart';
 import '../../data/error_reporting.dart';
 import 'admin_schema.dart';
 import 'admin_screens.dart';
+import 'admin_stream_error.dart';
 import 'admin_strings.dart';
 import 'admin_validators.dart';
 import 'media_sweep_card.dart';
@@ -231,17 +232,28 @@ class _AdvancedOwnerScreenState extends State<AdvancedOwnerScreen> with SingleTi
     );
   }
 
+  void _retryFeatures() {
+    setState(() {
+      _featuresStream = widget.repo.watchDoc('settings/features');
+      _storedVapid = '';
+      _vapidInitialized = false;
+      _vapidDirty = false;
+      _vapidError = null;
+    });
+  }
+
   Widget _buildSystemTab(BuildContext context) {
     return StreamBuilder<AdminDoc?>(
       key: ObjectKey(_featuresStream),
       stream: _featuresStream,
       builder: (context, snap) {
         if (snap.hasError) {
-          return Center(
-            child: Padding(
-              padding: const EdgeInsets.all(24),
-              child: Text(formatAdminError(snap.error!, isAr: context.isAr)),
-            ),
+          return AdminStreamErrorView(
+            error: snap.error!,
+            stackTrace: snap.stackTrace,
+            section: 'admin_advanced',
+            source: 'features_stream',
+            onRetry: _retryFeatures,
           );
         }
         if (snap.connectionState == ConnectionState.waiting && !snap.hasData) {

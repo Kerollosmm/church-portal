@@ -5,6 +5,7 @@ import '../../data/admin_repository.dart';
 import '../../data/error_reporting.dart';
 import '../../domain/features.dart';
 import '../../domain/revisions.dart';
+import 'admin_stream_error.dart';
 import 'admin_strings.dart';
 import 'admin_validators.dart';
 import 'confirm_named.dart';
@@ -26,6 +27,9 @@ class FeaturesDocShell<S extends State<StatefulWidget>> extends StatefulWidget {
   final Set<String> allowedKeys;
   final bool isOwner;
   final Future<void> Function(FeatureSettings f, AdminDoc? preDoc)? onAfterFeaturesSave;
+  final VoidCallback? onRetry;
+  final String errorSection;
+  final String errorSource;
   final Widget Function(
     BuildContext context, {
     required GlobalKey<S> editorKey,
@@ -46,6 +50,9 @@ class FeaturesDocShell<S extends State<StatefulWidget>> extends StatefulWidget {
     required this.builder,
     this.isOwner = true,
     this.onAfterFeaturesSave,
+    this.onRetry,
+    this.errorSection = 'admin_features',
+    this.errorSource = 'features_stream',
   });
 
   @override
@@ -257,6 +264,18 @@ class _FeaturesDocShellState<S extends State<StatefulWidget>> extends State<Feat
     }
   }
 
+  void _retry() {
+    setState(() {
+      _stream = widget.repo.watchDoc('settings/features');
+      _shown = null;
+      _loaded = false;
+      _revision = null;
+      _editorKey = GlobalKey<S>();
+    });
+    _loadRevision();
+    widget.onRetry?.call();
+  }
+
   @override
   Widget build(BuildContext context) {
     registerAdminStrings();
@@ -264,7 +283,15 @@ class _FeaturesDocShellState<S extends State<StatefulWidget>> extends State<Feat
       key: ObjectKey(_stream),
       stream: _stream,
       builder: (context, snap) {
-        if (snap.hasError) return Center(child: Text(formatAdminError(snap.error!, isAr: context.isAr)));
+        if (snap.hasError) {
+          return AdminStreamErrorView(
+            error: snap.error!,
+            stackTrace: snap.stackTrace,
+            section: widget.errorSection,
+            source: widget.errorSource,
+            onRetry: _retry,
+          );
+        }
         if (snap.connectionState == ConnectionState.waiting && !snap.hasData) {
           return const Center(child: CircularProgressIndicator());
         }
