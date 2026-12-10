@@ -108,6 +108,11 @@ class FieldDef {
   /// value is contained in [showWhen.value] (page block types, boolean flags).
   final MapEntry<String, List<Object>>? showWhen;
 
+  /// When true, [DocEditor.collect] preserves the field's stored value even
+  /// while [showWhen] hides it from the form (e.g. `replaceWeekdays` and
+  /// `replaceDates` when `replacesRegular` is temporarily toggled on).
+  final bool preserveWhenHidden;
+
   /// [FieldType.choice]: options loaded at run time (e.g. 'categories': the
   /// admin-defined categories), passed to the editor by the list screen.
   final String dynamicOptions;
@@ -177,6 +182,7 @@ class FieldDef {
       this.group = FieldGroup.basic,
       this.slug = false,
       this.showWhen,
+      this.preserveWhenHidden = false,
       this.dynamicOptions = '',
       this.linkPicker = false,
       this.encodedRows = false,
@@ -559,6 +565,7 @@ const adminCollections = <CollectionDef>[
     FieldDef('replaceWeekdays', 'أيام يحل فيها الموسم محل الجدول العادي (الصوم المنقول)',
         'Weekdays the season replaces the regular schedule (shifted fast)', FieldType.weekdays,
         showWhen: MapEntry('replacesRegular', [false]),
+        preserveWhenHidden: true,
         hintAr: 'للصوم المنقول فقط (المفتاح أعلاه مغلق): علّم الاثنين–الجمعة في الصوم الكبير مثلًا، أو الاثنين–الأربعاء في صوم يونان. السبت والأحد يظلان على الجدول العادي.',
         hintEn: "Shifted fasts only (the switch above off): tick Monday–Friday for Great Lent, or Monday–Wednesday for Jonah's Fast. Saturday and Sunday keep the regular schedule."),
     // ADR-051: an additive season still replaces the regular services on
@@ -567,6 +574,7 @@ const adminCollections = <CollectionDef>[
         'Days the season replaces the regular schedule (feast night)', FieldType.dateList,
         maxRows: 10,
         showWhen: MapEntry('replacesRegular', [false]),
+        preserveWhenHidden: true,
         hintAr: 'للموسم الإضافي فقط (المفتاح أعلاه مغلق): في هذه الأيام تُخفى القداسات والصلوات العادية التي تبدأ داخل الموسم، مثل ليلة العيد. باقي الأيام يبقى الجدول العادي.',
         hintEn: 'Additive seasons only (the switch above off): on these days the regular services starting inside the season are hidden, e.g. the feast night. Every other day keeps the regular schedule.'),
     _imageField,

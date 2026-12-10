@@ -272,6 +272,30 @@ void main() {
       ));
       expect(out, contains('On Monday, Tuesday, Wednesday, Thursday, Friday this season REPLACES'));
       expect(out, contains('weekday-shifted fast'));
+      expect(out, contains('unless replaced by a specific date above or overlapping a season service'));
+    });
+
+    test('bounded weekday-shifted fast with no seasonal liturgies still appears in prompt', () {
+      final s = Season(
+          id: 'gl',
+          key: 'great_lent',
+          nameAr: 'الصوم الكبير',
+          nameEn: 'Great Lent',
+          startsAt: cairo(2027, 3, 8),
+          endsAt: cairo(2027, 4, 23, 23, 59),
+          replacesRegular: false,
+          replaceWeekdays: const [1, 2, 3, 4, 5]);
+      final out = buildAssistantInstruction(AssistantPromptData(
+        settings: _church,
+        liturgies: [lit('regWed', weekday: 3, start: '08:00', end: '10:00')],
+        seasons: [s],
+        meetings: const [],
+        activities: const [],
+        facilities: const [],
+        now: cairo(2027, 3, 10, 10),
+      ));
+      expect(out, contains('Great Lent'));
+      expect(out, contains('On Monday, Tuesday, Wednesday, Thursday, Friday this season REPLACES'));
     });
   });
 

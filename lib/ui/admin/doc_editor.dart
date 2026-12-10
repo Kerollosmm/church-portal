@@ -756,7 +756,7 @@ class DocEditorState extends State<DocEditor> {
         out[f.key] = null;
         continue;
       }
-      if (f.showWhen != null && !f.showWhen!.value.contains(_values[f.showWhen!.key])) {
+      if (f.showWhen != null && !f.showWhen!.value.contains(_values[f.showWhen!.key]) && !f.preserveWhenHidden) {
         if (f.key == 'categoryId') {
           out[f.key] = _values['categoryId'] ?? '';
         } else {

@@ -339,7 +339,7 @@ void _appendSeasonalSchedules(
     ...listed,
     for (final s in d.seasons)
       if (isSeasonAnnounced(s, d.now) &&
-          s.replacesRegular &&
+          (s.replacesRegular || s.replaceWeekdays.isNotEmpty || s.replaceDates.isNotEmpty) &&
           s.startsAt != null &&
           s.endsAt != null &&
           !s.endsAt!.isBefore(d.now) &&
@@ -415,12 +415,15 @@ void _appendSingleSeason(
   // ADR-140: a weekday-shifted fast (Great Lent Mon–Fri, Jonah Mon–Wed)
   // replaces the regular services on those ISO weekdays only.
   if (!s.replacesRegular && s.replaceWeekdays.isNotEmpty) {
+    final bounded = s.startsAt != null && s.endsAt != null;
     final winStart = s.startsAt != null ? _compactSeasonBound(s.startsAt!, isStart: true) : 'start';
     final winEnd = s.endsAt != null ? _compactSeasonBound(s.endsAt!, isStart: false) : 'end';
     final days = [for (final d in s.replaceWeekdays) if (d >= 1 && d <= 7) weekdayNamesEn[d]].join(', ');
-    b.writeln('- On $days this season REPLACES the regular services that start inside '
-        'its window ($winStart -> $winEnd; weekday-shifted fast); on the other days the regular '
-        'services continue.');
+    final scope = bounded
+        ? 'inside its window ($winStart -> $winEnd; weekday-shifted fast)'
+        : 'on days with a season service ($winStart -> $winEnd; unbounded weekday-shifted fast — without both start and end, days without a season service keep regular masses)';
+    b.writeln('- On $days this season REPLACES the regular services $scope; '
+        'on other weekdays the regular services continue unless replaced by a specific date above or overlapping a season service.');
   }
 }
 
@@ -446,7 +449,8 @@ String _seasonRulesLine(List<MapEntry<Season, List<Liturgy>>> ordered) {
           "[REPLACES the day's regular masses], and regular vespers/praise overlapping a season service.",
     if (hasShifted)
       'A weekday-shifted fast still marked [ADDITIVE] replaces the regular services on its listed weekdays '
-          'inside its start and end; on the other days the regular services continue.',
+          'when both start and end are set (otherwise only on listed weekdays that also have a season service); '
+          'on other weekdays the regular services continue unless replaced by a listed date or overlapping a season service.',
     'For today and the next 7 days, "Services today and the next 7 days" below is exactly what the website shows.',
   ].join(' ');
 }
