@@ -135,10 +135,10 @@ Notable details:
   `[a-z0-9_-]{0,30}`, attachmentUrl '' or https with a host, no whitespace, at most 500 characters). `ownFieldsUnchanged` accepts programme-only meeting edits.
   `validFeatures` allows `venues` / `audiences`: `validProgramOptions` = list ≤ 12 whose `join('\u001e')` matches one
   regex of `key␟labelAr␟labelEn` rows. Emulator group "ADR-041".
-- **Season presets (PR #33, ADR-042):** `validFeatures` allows `seasonVerses` (`validSeasonVerses`: ≤ 40 rows, one
+- **Season presets (PR #33, ADR-042; `staged` rules rollout Phase 10 PR-2a):** `validFeatures` allows `seasonVerses` (`validSeasonVerses`: ≤ 40 rows, one
   `join('\u001e')` + regex of `seasonKey␟textAr␟refAr`), `seasonPreset` (`validSeasonPreset`: allowed keys, season id
-  pattern, season key list, timestamps, ≤ 7 known options, `previous` keys typed, its four strings checked as one
-  joined string; null clears it) and `weddingBookingOff` (bool). `validAssistant` allows `perDaySeason` 1–100. The
+  pattern, season key list, timestamps, ≤ 8 known options, `previous` keys typed, its four strings checked as one
+  joined string, and optional `staged` map `hasOnly(['liveUrl', 'liveEndsAt'])` where `liveEndsAt` is null or `timestamp` and `liveUrl` is null, `''`, or a dotted-host `http(s)://` URL ≤ 500 chars with no whitespace/`U+001F` — rules-only rollout with no client changes yet; null clears `seasonPreset`) and `weddingBookingOff` (bool). `validAssistant` allows `perDaySeason` 1–100. The
   apply / restore is one client batch (`AdminRepository.saveDocs`) of `settings/features` + `seasons/{id}`, each doc
   checked by its own rule. Emulator group "ADR-042".
 - `validFeatures`: key allow-list via `keysAllowed` (create: `keys().hasOnly`; update: only the **changed** keys must

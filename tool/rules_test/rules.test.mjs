@@ -4859,6 +4859,12 @@ describe('Phase 10 PR-2a: seasonPreset.staged live target', () => {
   });
 
   test('worst-case whole-doc settings/features save with a staged preset stays under 1,000 expressions', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'admins', EDITOR), {
+        email: 'editor@x.test', role: 'editor', active: true,
+        expiresAt: Timestamp.fromDate(new Date(Date.now() + 86_400_000)),
+      });
+    });
     const owner = db(OWNER);
     await assertSucceeds(setDoc(doc(owner, 'settings', 'features'), {
       ...convert(seed.settings.features), ...stamp(OWNER),
@@ -4875,6 +4881,7 @@ describe('Phase 10 PR-2a: seasonPreset.staged live target', () => {
       staged: { liveUrl: 'https://youtube.com/' + 'x'.repeat(480), liveEndsAt },
     };
     await assertSucceeds(setDoc(ref(), {
+      sections: { ...seed.settings.features.sections, meetings: false, clinics: false },
       heroMotion: false, weddingBookingOff: true, theme: 'holyWeek',
       liveUrl, liveEndsAt,
       seasonPreset: fullPreset,
@@ -4904,6 +4911,9 @@ describe('Phase 10 PR-2a: seasonPreset.staged live target', () => {
     await assertSucceeds(setDoc(ref(), { theme: 'burgundy' }));
     for (const bad of [
       'javascript:alert(1)',
+      'https://localhost?x=a.b',
+      'https://localhost#a.b',
+      'https://user:pass@localhost/x.y',
       'https://youtube.com/live/a b',
       'https://youtube.com/live/a\u001fb',
       'https://youtube.com/' + 'x'.repeat(481),
