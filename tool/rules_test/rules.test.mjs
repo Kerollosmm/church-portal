@@ -871,12 +871,70 @@ describe('SEC-04: season flag, coordinates flag and safe links', () => {
     await assertSucceeds(updateDoc(ref, { coordinatesApproximate: true }));
     await assertFails(updateDoc(ref, { coordinatesApproximate: 'yes' }));
     await assertSucceeds(updateDoc(ref, { facebook: '' }));
-    for (const k of ['facebook', 'youtube', 'instagram', 'whatsappChannel']) {
+    for (const k of ['facebook', 'youtube', 'instagram', 'whatsappChannel', 'mapsUrl', 'heroImageUrl']) {
       await assertSucceeds(updateDoc(ref, { [k]: 'https://example.org/page' }));
       await assertSucceeds(updateDoc(ref, { [k]: 'HTTPS://Example.org/Page' })); // scheme case-insensitive
       await assertFails(updateDoc(ref, { [k]: 'javascript:alert(1)' }), k);
+      await assertFails(updateDoc(ref, { [k]: 'example-custom-scheme://marker' }), k);
       await assertFails(updateDoc(ref, { [k]: '/relative' }), k);
     }
+    // Worst-case full-document write covering all 31 allowed keys + expiring admin + stampOk fallback
+    await env.withSecurityRulesDisabled((ctx) =>
+      setDoc(doc(ctx.firestore(), 'admins', EDITOR), {
+        email: `${EDITOR}@x.test`,
+        role: 'editor',
+        active: true,
+        expiresAt: Timestamp.fromDate(new Date(Date.now() + 3600 * 1000)),
+      }),
+    );
+    const fullChurchFields = {
+      nameAr: 'كنيسة القديسين مكسيموس ودوماديوس',
+      nameEn: 'St. Maximos & St. Domadios Church',
+      addressAr: 'نهاية شارع ٤٥، العصافرة قبلي',
+      addressEn: 'End of Street 45, El-Asafra Qebly',
+      transportAr: 'مواصلات العصافرة',
+      transportEn: 'Asafra transit',
+      lat: 31.26,
+      lng: 30.01,
+      coordinatesApproximate: false,
+      mapsUrl: 'https://www.google.com/maps/search/?api=1&query=test',
+      mapsQuery: 'church',
+      phones: ['01000000000'],
+      whatsapp: '01000000000',
+      whatsappChannel: 'https://whatsapp.com/channel/test',
+      facebook: 'https://facebook.com/test',
+      youtube: 'https://youtube.com/@test',
+      instagram: 'https://instagram.com/test',
+      verseAr: 'آية',
+      verseEn: 'Verse',
+      verseRef: 'Jn 3:16',
+      verseRefAr: 'يو ٣:١٦',
+      heroImageUrl: '',
+      historyAr: 'تاريخ',
+      historyEn: 'History',
+      bishopAr: 'الأنبا',
+      bishopEn: 'Bishop',
+      altars: ['المذبح'],
+      assistantEnabled: true,
+      sample: false,
+    };
+    await assertSucceeds(
+      setDoc(ref, {
+        ...fullChurchFields,
+        updatedAt: serverTimestamp(),
+        updatedBy: `${EDITOR}@x.test`,
+      }),
+    );
+    // Worst-case updateDoc hitting stampOk's resource.data.get(...) fallback and expiresAt check
+    await assertSucceeds(updateDoc(ref, fullChurchFields));
+    await env.withSecurityRulesDisabled((ctx) =>
+      setDoc(doc(ctx.firestore(), 'admins', EDITOR), {
+        email: `${EDITOR}@x.test`,
+        role: 'editor',
+        active: true,
+        expiresAt: null,
+      }),
+    );
   });
 
   test('alert links: http(s) URL or in-app path only', async () => {
@@ -4030,12 +4088,62 @@ describe('ADR-060: Web push rules (push_queue, meta/push_rate, meta/push_topics,
       assert.equal(snap.data().day, today);
     });
 
-    // Phase 1 rollout: legacy/cached clients without push_rate_tokens in batch are still allowed
+    // Phase 2 enforcement: clients omitting push_rate_tokens in batch are denied
     await resetRate();
     const { batch: bNoTokenRate } = pushBatch(pub, {
       skipTokenRate: true,
     });
-    await assertSucceeds(bNoTokenRate.commit());
+    await assertFails(bNoTokenRate.commit());
+
+    // Regression: token already at count: 20 cannot bypass cap by omitting push_rate_tokens
+    await resetRate();
+    await seedRate({
+      lastAt: Timestamp.fromDate(new Date(Date.now() - 10000)),
+      lastId: 'prevQueue000001',
+      day: today,
+      count: 10,
+    });
+    await seedTokenRate(today, spamToken, {
+      lastAt: Timestamp.fromDate(new Date(Date.now() - 10000)),
+      lastId: 'prevQueue000001',
+      day: today,
+      count: 20,
+    });
+    const { batch: bBypass20 } = pushBatch(pub, {
+      queueData: {
+        token: spamToken,
+        want: ['web_announcements_ar'],
+        createdAt: serverTimestamp(),
+      },
+      rateData: { day: today, count: 11 },
+      skipTokenRate: true,
+    });
+    await assertFails(bBypass20.commit());
+
+    // Review Focus: UTC midnight day rollover resets meta/push_rate to 1 and creates new-day push_rate_tokens doc
+    await resetRate();
+    const rolloverToken = 'roll_' + 'w'.repeat(115);
+    await resetTokenRate(today, rolloverToken);
+    const yesterdayDate = new Date(Date.now() - 86400 * 1000);
+    const yesterday =
+      yesterdayDate.getUTCFullYear() * 10000 +
+      (yesterdayDate.getUTCMonth() + 1) * 100 +
+      yesterdayDate.getUTCDate();
+    await seedRate({
+      lastAt: Timestamp.fromDate(new Date(Date.now() - 10000)),
+      lastId: 'prevDayQueue001',
+      day: yesterday,
+      count: 999,
+    });
+    const { batch: bRollover } = pushBatch(pub, {
+      queueData: {
+        token: rolloverToken,
+        want: ['web_announcements_ar'],
+        createdAt: serverTimestamp(),
+      },
+      rateData: { day: today, count: 1 },
+    });
+    await assertSucceeds(bRollover.commit());
 
     // Mismatched push_rate_tokens doc ID is denied even in Phase 1
     await resetRate();

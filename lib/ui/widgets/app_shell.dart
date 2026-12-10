@@ -275,7 +275,7 @@ class _AppShellState extends ConsumerState<AppShell> {
     final pushEnv = ref.read(pushEnvProvider);
     _deepLinksSub = pushEnv.deepLinks.listen((link) {
       if (mounted && link.isNotEmpty) {
-        context.go(link);
+        context.go(safeNotificationLink(link));
       }
     });
 

@@ -246,13 +246,16 @@ void _ensureMessageListener() {
 
   void handleEvent(web.MessageEvent e) {
     try {
+      if (!isTrustedServiceWorkerOrigin(e.origin, web.window.location.origin)) {
+        return;
+      }
       final data = e.data.dartify();
       if (data is Map) {
         final type = data['type'] as String?;
         if (type == 'open') {
           final link = data['link'] as String?;
           if (link != null && link.isNotEmpty) {
-            _deepLinksController.add(link);
+            _deepLinksController.add(safeNotificationLink(link));
           }
         } else if (type == 'received') {
           _inboxEventsController.add(
@@ -263,7 +266,6 @@ void _ensureMessageListener() {
     } catch (_) {}
   }
 
-  web.window.addEventListener('message', handleEvent.toJS);
   try {
     web.window.navigator.serviceWorker.addEventListener('message', handleEvent.toJS);
   } catch (_) {}

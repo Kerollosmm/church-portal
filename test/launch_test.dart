@@ -1,0 +1,95 @@
+import 'package:church_portal/core/launch.dart';
+import 'package:church_portal/domain/models.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  const channel = MethodChannel('plugins.flutter.io/url_launcher');
+
+  List<Map<Object?, Object?>> installMockLauncher() {
+    final calls = <Map<Object?, Object?>>[];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'launch' && call.arguments is Map) {
+        calls.add(Map<Object?, Object?>.from(call.arguments as Map));
+        return true;
+      }
+      if (call.method == 'canLaunch') return true;
+      return null;
+    });
+    addTearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null);
+    });
+    return calls;
+  }
+
+  test('openUrl launches allowlisted https, http, tel, mailto, and scheme-less URLs', () async {
+    final calls = installMockLauncher();
+
+    await openUrl('https://example.org');
+    await openUrl('http://example.org');
+    await openUrl('  HTTPS://example.org/path  ');
+    await openUrl('facebook.com/church');
+    await openUrl('//example.org/path');
+    await openUrl('tel:+201000000000');
+    await openUrl('mailto:info@example.org');
+
+    expect(calls.map((c) => c['url']).toList(), [
+      'https://example.org',
+      'http://example.org',
+      'https://example.org/path',
+      'https://facebook.com/church',
+      'https://example.org/path',
+      'tel:+201000000000',
+      'mailto:info@example.org',
+    ]);
+  });
+
+  test('openUrl blocks non-allowlisted schemes and hostless or empty URLs', () async {
+    final calls = installMockLauncher();
+
+    for (final blocked in const [
+      'example-custom-scheme://marker',
+      'javascript:alert(1)',
+      'intent://scan/#Intent;end',
+      'file:///etc/passwd',
+      'data:text/html,hi',
+      'https://',
+      '',
+      '   ',
+    ]) {
+      await openUrl(blocked);
+    }
+
+    expect(calls, isEmpty);
+  });
+
+  test('mapsSearchUrl returns valid http(s) mapsUrl and falls back on custom schemes', () {
+    ChurchSettings settingsWith(String mapsUrl) => ChurchSettings(
+      nameAr: 'كنيسة',
+      nameEn: 'Church',
+      addressAr: 'العصافرة',
+      addressEn: 'El-Asafra',
+      mapsQuery: 'St Maximos Church',
+      mapsUrl: mapsUrl,
+    );
+    expect(
+      mapsSearchUrl(settingsWith('  https://maps.google.com/?q=church  ')),
+      'https://maps.google.com/?q=church',
+    );
+    for (final bad in const [
+      'example-custom-scheme://marker',
+      'javascript:alert(1)',
+      'https://',
+      '',
+    ]) {
+      expect(
+        mapsSearchUrl(settingsWith(bad)),
+        'https://www.google.com/maps/search/?api=1&query=St%20Maximos%20Church',
+      );
+    }
+  });
+}
