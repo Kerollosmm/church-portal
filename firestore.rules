@@ -1006,19 +1006,24 @@ service cloud.firestore {
 
     // The applied season preset (ADR-042): which season, when, the ticked
     // options and the values it replaced (restored by the admin's button).
+    // Phase 10 PR-2a: an optional `staged` map pre-stages the live target
+    // (liveUrl / liveEndsAt) until the season starts, so the live settings
+    // fields are not touched before then.
     function validSeasonPreset(p) {
       let prev = p.get('previous', {});
+      let opts = p.get('options', []);
+      let st = p.get('staged', null);
       return p is map
-        && p.keys().hasOnly(['seasonId', 'seasonKey', 'appliedAt', 'startsAt', 'endsAt', 'options', 'previous'])
+        && p.keys().hasOnly(['seasonId', 'seasonKey', 'appliedAt', 'startsAt', 'endsAt', 'options', 'previous', 'staged'])
         && p.get('seasonId', '') is string && p.get('seasonId', '').matches('[A-Za-z0-9_-]{1,100}')
         && p.get('seasonKey', '') in seasonKeyList().concat([''])
         && (p.get('appliedAt', null) == null || p.appliedAt is timestamp)
         && (p.get('startsAt', null) == null || p.startsAt is timestamp)
         && (p.get('endsAt', null) == null || p.endsAt is timestamp)
-        && p.get('options', []) is list && p.get('options', []).size() <= 8
-        && p.get('options', []).toSet().size() == p.get('options', []).size()
-        && p.get('options', []).hasOnly(['replaceRegular', 'hideMeetings', 'hideClinics', 'heroMotionOff', 'weddingOff',
-                                          'live', 'pdf', 'theme'])
+        && opts is list && opts.size() <= 8
+        && opts.toSet().size() == opts.size()
+        && opts.hasOnly(['replaceRegular', 'hideMeetings', 'hideClinics', 'heroMotionOff', 'weddingOff',
+                         'live', 'pdf', 'theme'])
         && prev is map
         && prev.keys().hasOnly(['seasonActive', 'replacesRegular', 'meetings', 'clinics', 'heroMotion',
                                 'weddingBookingOff', 'liveUrl', 'liveEndsAt', 'attachmentUrl', 'attachmentLabelAr',
@@ -1034,7 +1039,16 @@ service cloud.firestore {
         && (prev.get('liveEndsAt', null) == null || prev.liveEndsAt is timestamp)
         && (prev.get('liveUrl', '') + '\u001f' + prev.get('attachmentUrl', '') + '\u001f'
             + prev.get('attachmentLabelAr', '') + '\u001f' + prev.get('attachmentLabelEn', ''))
-             .matches('[^\x1f]{0,500}\x1f[^\x1f]{0,600}\x1f[^\x1f]{0,80}\x1f[^\x1f]{0,80}');
+             .matches('[^\x1f]{0,500}\x1f[^\x1f]{0,600}\x1f[^\x1f]{0,80}\x1f[^\x1f]{0,80}')
+        // staged.liveUrl: '' / null / absent, or an http(s) URL with a dotted
+        // host and no whitespace / U+001F control character, <= 500 chars.
+        && (st == null
+            || (st is map && st.keys().hasOnly(['liveUrl', 'liveEndsAt'])
+                && (st.get('liveEndsAt', null) == null || st.liveEndsAt is timestamp)
+                && (st.get('liveUrl', null) == null
+                    || (st.liveUrl is string && st.liveUrl.size() <= 500
+                        && (st.liveUrl == ''
+                            || st.liveUrl.matches('^[Hh][Tt][Tt][Pp][Ss]?://[^/\\s\\x1f]+[.][^/\\s\\x1f]+[^\\s\\x1f]*$'))))));
     }
 
     function validProgramOptions(d, k) {
