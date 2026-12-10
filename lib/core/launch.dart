@@ -139,19 +139,32 @@ Future<ShareOutcome> shareOrCopy(
   return copied ? ShareOutcome.copied : ShareOutcome.copyFailed;
 }
 
+const _allowedUrlSchemes = {'https', 'http', 'tel', 'mailto'};
+
+bool _isHttpUri(Uri? uri) =>
+    uri != null &&
+    (uri.scheme == 'http' || uri.scheme == 'https') &&
+    uri.host.isNotEmpty;
+
 Future<void> openUrl(String url) async {
-  if (url.isEmpty) return;
-  var uri = Uri.tryParse(url.trim());
+  final t = url.trim();
+  if (t.isEmpty) return;
+  var uri = Uri.tryParse(t);
   if (uri == null) return;
   // Scheme-less links (e.g. "facebook.com/church" or "//example.org") would be
   // resolved relative to the portal on web; treat them as https.
   if (!uri.hasScheme) {
-    final t = url.trim();
     uri = Uri.tryParse(t.startsWith('//') ? 'https:$t' : 'https://$t');
     if (uri == null) return;
   }
+  if (!_allowedUrlSchemes.contains(uri.scheme)) return;
   final external = uri.scheme == 'http' || uri.scheme == 'https';
-  await launchUrl(uri, mode: external ? LaunchMode.externalApplication : LaunchMode.platformDefault, webOnlyWindowName: external ? '_blank' : '_self');
+  if (external && uri.host.isEmpty) return;
+  await launchUrl(
+    uri,
+    mode: external ? LaunchMode.externalApplication : LaunchMode.platformDefault,
+    webOnlyWindowName: external ? '_blank' : '_self',
+  );
 }
 
 Future<void> callPhone(String number) => openUrl(telLink(number));
@@ -160,7 +173,8 @@ Future<void> openWhatsApp(String number, {String? text}) => openUrl(whatsappLink
 
 /// Google Maps search URL for the church.
 String mapsSearchUrl(ChurchSettings s) {
-  if (s.mapsUrl.isNotEmpty) return s.mapsUrl;
+  final custom = s.mapsUrl.trim();
+  if (custom.isNotEmpty && _isHttpUri(Uri.tryParse(custom))) return custom;
   final q = s.mapsQuery.isNotEmpty ? s.mapsQuery : s.addressAr;
   return 'https://www.google.com/maps/search/?api=1&query=${Uri.encodeComponent(q)}';
 }
