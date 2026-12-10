@@ -8,6 +8,11 @@ import '../../../domain/custom_content.dart'
         detailsSummaryMax,
         listBlockMaxItems,
         listItemMax;
+import '../../../domain/media.dart' show isValidImageUrl;
+
+/// Validates a [BlockTypes.image] block URL: must be a valid HTTPS image URL.
+String? validateImageBlockUrl(String? raw) =>
+    isValidImageUrl(raw ?? '') ? null : 'blockImageUrl';
 
 /// Validates a heading block in custom pages: Arabic heading text is required.
 String? validateHeadingBlock(Map<String, String> row, String blockType) {
@@ -128,7 +133,7 @@ String? validatePageBlocks(Object? rawBlocks) {
 
 String? _validatePageBlock(PageBlock b) => switch (b.type) {
       BlockTypes.heading => b.textAr.trim().isEmpty ? 'blockHeadingRequired' : null,
-      BlockTypes.image => b.url.startsWith('https://') ? null : 'blockImageUrl',
+      BlockTypes.image => isValidImageUrl(b.url) ? null : 'blockImageUrl',
       BlockTypes.list => _validateListPageBlock(b),
       BlockTypes.details => _validateDetailsPageBlock(b),
       _ => null,
