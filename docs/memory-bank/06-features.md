@@ -327,7 +327,15 @@ counter in `AssistantConversation` still runs first (default 3 per Cairo day, 6 
 
 ### `/search` — `search_page.dart` `SearchPage`
 
-Client-side search over collections already loaded on the device (no extra Firestore reads). Arabic normalization is shared with the admin list filter (`normalizeSearchText`). The page is a deferred chunk; a search icon in the app bar and a drawer row open `/search`. Results are grouped by type and link to the existing detail or list route (`facilities` hits fall back to `/public-services` via `detailItemOpens` when `facilityHasDetailContent` is false, PR 7.4 / ADR-104). The page is `noindex`.
+Client-side search over the 11 public collection streams (no extra Firestore queries). Arabic normalization is shared with the admin list filter (`normalizeSearchText`). The page is a deferred chunk; a search icon in the app bar and a drawer row open `/search`. Results are grouped by type and link to the existing detail or list route (`facilities` hits fall back to `/public-services` via `detailItemOpens` when `facilityHasDetailContent` is false, PR 7.4 / ADR-104). The page is `noindex`.
+
+- **Progressive readiness state machine (`lib/domain/site_search.dart`):** `SearchSourcePhase` (`loading` / `ready` / `error`), `SearchSourceStates` (filtered by `FeatureSettings` so disabled sections never hold loading or trigger error), and `resolveSearchViewState` drive the view:
+  - Idle (`!hasQuery`) shows plain bilingual visitor guidance (`searchEmptyHint`, no device-caching jargon) without subscribing to collection streams.
+  - Cold start / `/search?q=...` deep link with zero hits while any enabled source is `loading` renders `SkeletonList`.
+  - Progressive hits render immediately once any matching collection arrives, with a compact `searchLoadingMore` indicator while other enabled collections finish loading and/or a warm-sand `searchPartialError` inline retry banner if another enabled collection failed.
+  - Zero hits after all enabled streams settle with at least one `error` renders `ErrorState` with a targeted Retry button that invalidates only the failed underlying `StreamProvider` instances (`rawCategoriesProvider` for `categoriesProvider`, `rawPagesProvider` for `customPagesProvider`, and the 9 direct collection `StreamProvider`s).
+  - Zero hits with every enabled source `ready` renders `searchNoResults`.
+  - `SeedRepository` emits immediate `Stream.value` events so offline fallback resolves straight to `ready`.
 
 
 ### Item detail pages (PR #13, ADR-020) — `item_detail_page.dart` `ItemDetailPage`
