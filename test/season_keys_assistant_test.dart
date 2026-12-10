@@ -55,13 +55,15 @@ void main() {
       final l10n = File('lib/core/l10n.dart').readAsStringSync();
       final fn = RegExp(r'function seasonKeyList\(\) \{\s*return \[([^\]]*)\]', multiLine: true).firstMatch(rules)!;
       final ruleKeys = RegExp(r"'([a-z_]+)'").allMatches(fn.group(1)!).map((m) => m.group(1)).toList();
-      expect(ruleKeys, SeasonKeys.all);
+      // Temporary PR-0 bridge until PR-1b adds 'jonah_fast' to SeasonKeys.all.
+      final expectedRuleKeys = [...SeasonKeys.all, 'jonah_fast'];
+      expect(ruleKeys, expectedRuleKeys);
       expect(seasonKeys, SeasonKeys.all);
       expect(SeasonVerses.seasonKeys, SeasonKeys.all);
       expect(SeasonThemes.seasonKeys.toSet(), SeasonKeys.all.toSet());
       expect(SeasonThemes.defaults.keys.toSet(), SeasonKeys.all.toSet());
       // The verse regex knows every key too.
-      expect(rules, contains('(${SeasonKeys.all.join('|')})'));
+      expect(rules, contains('(${expectedRuleKeys.join('|')})'));
       for (final k in SeasonKeys.all) {
         expect(l10n, contains("'opt_$k': ["), reason: 'label for $k');
       }
