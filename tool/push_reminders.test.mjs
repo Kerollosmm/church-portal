@@ -1083,6 +1083,15 @@ describe('runPushReminderPlanner workflow', () => {
         startCp.day,
       );
       assert.equal(new Date(win.serviceEndMs).toISOString(), c.expectedVigilEndUtc, c.name);
+      if (c.openEndedStart) {
+        const openWin = computeServiceWindowUtc(
+          { start: c.openEndedStart },
+          startCp.year,
+          startCp.month,
+          startCp.day,
+        );
+        assert.equal(new Date(openWin.serviceEndMs).toISOString(), c.expectedOpenEndedEndUtc, `${c.name} open-ended`);
+      }
     }
 
     // 4. Overnight vigil from day - 1 suppresses overlapping 04:00 regular service on day

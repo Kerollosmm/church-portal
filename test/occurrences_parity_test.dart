@@ -170,7 +170,64 @@ void main() {
         final endParts = (c['vigilEnd'] as String).split(':').map(int.parse).toList();
         final vigilEnd = CairoTime.at(start.year, start.month, start.day + 1, endParts[0] * 60 + endParts[1]);
         expect(vigilEnd.toUtc().toIso8601String(), equals(c['expectedVigilEndUtc']), reason: c['name'] as String);
+
+        if (c['openEndedStart'] != null) {
+          final openParts = (c['openEndedStart'] as String).split(':').map(int.parse).toList();
+          final openLit = litFromFixture({
+            'id': 'open-dst',
+            'date': '2027-04-29',
+            'start': c['openEndedStart'],
+            'type': 'mass',
+            'nameAr': 'سهرة',
+            'nameEn': 'Vigil',
+          });
+          final occ = buildLiturgyOccurrence(openLit, CairoTime.at(start.year, start.month, start.day), 0);
+          expect(occ, isNotNull);
+          expect(occ!.end.toUtc().toIso8601String(), equals(c['expectedOpenEndedEndUtc']));
+          expect(openParts.length, 2);
+        }
       }
+    });
+
+    test('running overnight occurrence stays visible & suppresses 04:00 after season ends at 00:00', () {
+      final s = seasonFromFixture({
+        'id': 'ends-mid',
+        'key': 'mary_fast',
+        'active': true,
+        'replacesRegular': false,
+        'startsAt': '2027-05-01T00:00:00+03:00',
+        'endsAt': '2027-05-02T00:00:00+03:00',
+      });
+      final vigil = litFromFixture({
+        'id': 'vigil-mid',
+        'seasonKey': 'mary_fast',
+        'date': '2027-05-01',
+        'start': '22:00',
+        'end': '05:00',
+        'type': 'mass',
+        'nameAr': 'سهرة',
+        'nameEn': 'Vigil',
+      });
+      final reg0400 = litFromFixture({
+        'id': 'reg-0400-sun',
+        'weekday': 7,
+        'start': '04:00',
+        'end': '06:00',
+        'type': 'mass',
+        'nameAr': 'قداس باكر',
+        'nameEn': 'Early Mass',
+      });
+      final now = CairoTime.at(2027, 5, 2, 60); // 2027-05-02 01:00 Cairo (after endsAt 00:00)
+      final next = computeNextMass(liturgies: [vigil, reg0400], seasons: [s], now: now);
+      expect(next.happeningNow?.liturgy.id, equals('vigil-mid'));
+      final occToday = occurrencesForDay(
+        liturgies: [vigil, reg0400],
+        seasons: [s],
+        day: CairoTime.at(2027, 5, 2),
+        dayOffset: 0,
+        now: now,
+      );
+      expect(occToday.map((o) => o.liturgy.id), isNot(contains('reg-0400-sun')));
     });
 
     test('overnight vigil from day - 1 suppresses overlapping 04:00 regular service on day', () {

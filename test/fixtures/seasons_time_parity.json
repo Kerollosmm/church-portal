@@ -72,7 +72,9 @@
       "expectedCairoDate": "2027-04-30",
       "vigilStart": "22:00",
       "vigilEnd": "05:00",
-      "expectedVigilEndUtc": "2027-04-30T02:00:00.000Z"
+      "expectedVigilEndUtc": "2027-04-30T02:00:00.000Z",
+      "openEndedStart": "23:30",
+      "expectedOpenEndedEndUtc": "2027-04-29T22:30:00.000Z"
     },
     {
       "name": "fall-back 2027",

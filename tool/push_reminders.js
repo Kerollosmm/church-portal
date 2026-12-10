@@ -265,7 +265,7 @@ export function computeServiceWindowUtc(data, year, month, day) {
     const endDayOffset = eh * 60 + em <= sh * 60 + sm ? 1 : 0;
     serviceEndMs = cairoToUtc(year, month, day + endDayOffset, eh, em).getTime();
   } else {
-    serviceEndMs = serviceStartMs + 120 * 60000;
+    serviceEndMs = cairoToUtc(year, month, day, sh, sm + 120).getTime();
   }
   return { startStr, serviceStart, serviceStartMs, serviceEndMs };
 }

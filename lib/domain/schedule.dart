@@ -150,12 +150,20 @@ bool _isSupersededByRegularReplacesDay(
 
 List<LiturgyOccurrence> _collectOvernightCarryover(
   Iterable<Liturgy> liturgies,
-  List<Season> visibleSeasons,
+  Iterable<Season> seasons,
   tz.TZDateTime dayStart,
-  int dayOffset,
-) {
+  int dayOffset, {
+  DateTime? now,
+  bool includeUnannounced = false,
+}) {
   final prevDay = CairoTime.at(dayStart.year, dayStart.month, dayStart.day - 1);
-  final prevActive = visibleSeasons.where((s) => isSeasonActiveOnDay(s, prevDay)).toList();
+  final prevVisible = carryoverSeasonsForPriorDay(
+    seasons,
+    prevDay,
+    now: now,
+    includeUnannounced: includeUnannounced,
+  );
+  final prevActive = prevVisible.where((s) => isSeasonActiveOnDay(s, prevDay)).toList();
   if (prevActive.isEmpty) return const [];
   final prevCandidates = _collectSeasonalCandidates(liturgies, prevActive, prevDay, dayOffset - 1);
   return [
@@ -195,10 +203,18 @@ List<LiturgyOccurrence> occurrencesForDay({
   bool includeUnannounced = false,
 }) {
   final dayStart = CairoTime.startOfDay(day);
-  final visible = visibleSeasonsFor(seasons, now: now, includeUnannounced: includeUnannounced).toList();
-  final active = visible.where((s) => isSeasonActiveOnDay(s, dayStart)).toList();
+  final active = visibleSeasonsFor(seasons, now: now, includeUnannounced: includeUnannounced)
+      .where((s) => isSeasonActiveOnDay(s, dayStart))
+      .toList();
   final candidates = _collectSeasonalCandidates(liturgies, active, dayStart, dayOffset);
-  final overnightCarryover = _collectOvernightCarryover(liturgies, visible, dayStart, dayOffset);
+  final overnightCarryover = _collectOvernightCarryover(
+    liturgies,
+    seasons,
+    dayStart,
+    dayOffset,
+    now: now,
+    includeUnannounced: includeUnannounced,
+  );
 
   final seasonal = <LiturgyOccurrence>[];
   final replacing = <Season>{
@@ -403,24 +419,34 @@ NextMassResult computeNextMass({
   final running = <LiturgyOccurrence>[];
   LiturgyOccurrence? next;
 
-  bool counts(LiturgyOccurrence o) =>
+  final yesterday = CairoTime.at(today.year, today.month, today.day - 1);
+  final yesterdaySeasons = carryoverSeasonsForPriorDay(
+    seasons,
+    yesterday,
+    now: now,
+    includeUnannounced: includeUnannounced,
+  );
+
+  bool counts(LiturgyOccurrence o, List<Season> sList) =>
       types.contains(o.liturgy.type) ||
       (o.liturgy.seasonKey != null &&
-          visibleSeasons.any((s) => s.key == o.liturgy.seasonKey && isSeasonActiveAt(s, o.start)));
+          sList.any((s) => s.key == o.liturgy.seasonKey && isSeasonActiveAt(s, o.start)));
 
-  List<LiturgyOccurrence> dayOccurrences(tz.TZDateTime d, int offset) => [
-        for (final o in occurrencesForDay(
-          liturgies: liturgies,
-          seasons: visibleSeasons,
-          day: d,
-          dayOffset: offset,
-          now: now,
-          includeUnannounced: includeUnannounced,
-        ))
-          if (counts(o)) o,
-      ];
+  List<LiturgyOccurrence> dayOccurrences(tz.TZDateTime d, int offset) {
+    final sList = offset < 0 ? yesterdaySeasons : visibleSeasons;
+    return [
+      for (final o in occurrencesForDay(
+        liturgies: liturgies,
+        seasons: sList,
+        day: d,
+        dayOffset: offset,
+        now: offset < 0 ? null : now,
+        includeUnannounced: offset < 0 ? true : includeUnannounced,
+      ))
+        if (counts(o, sList)) o,
+    ];
+  }
 
-  final yesterday = CairoTime.at(today.year, today.month, today.day - 1);
   for (final o in dayOccurrences(yesterday, -1)) {
     if (o.isHappeningAt(cairoNow)) running.add(o);
   }
@@ -539,14 +565,19 @@ List<LiturgyOccurrence> occurrencesAround({
   final d = CairoTime.fromInstant(day);
   return [
     for (final k in const [-1, 0, 1])
-      ...occurrencesForDay(
-        liturgies: liturgies,
-        seasons: seasons,
-        day: CairoTime.at(d.year, d.month, d.day + k),
-        dayOffset: dayOffset + k,
-        now: now,
-        includeUnannounced: includeUnannounced,
-      ),
+      ...() {
+        final dayK = CairoTime.at(d.year, d.month, d.day + k);
+        return occurrencesForDay(
+          liturgies: liturgies,
+          seasons: k < 0
+              ? carryoverSeasonsForPriorDay(seasons, dayK, now: now, includeUnannounced: includeUnannounced)
+              : seasons,
+          day: dayK,
+          dayOffset: dayOffset + k,
+          now: k < 0 ? null : now,
+          includeUnannounced: k < 0 ? true : includeUnannounced,
+        );
+      }(),
   ];
 }
 

@@ -64,6 +64,25 @@ Iterable<Season> visibleSeasonsFor(
   return [for (final s in seasons) if (s.active && s.announceUpcoming && s.announceFrom == null) s];
 }
 
+/// Seasons eligible for [prevDay] overnight carryover when viewed at [now]:
+/// includes currently visible seasons plus any active season that had already
+/// started by [now] and had not ended before [prevDay].
+List<Season> carryoverSeasonsForPriorDay(
+  Iterable<Season> seasons,
+  tz.TZDateTime prevDay, {
+  DateTime? now,
+  bool includeUnannounced = false,
+}) {
+  if (includeUnannounced) return seasons.toList();
+  if (now == null) return visibleSeasonsFor(seasons).toList();
+  return [
+    for (final s in seasons)
+      if (isSeasonAnnounced(s, now) ||
+          (s.active && (s.startsAt == null || !now.isBefore(s.startsAt!)) && !seasonEndedBeforeToday(s, prevDay)))
+        s,
+  ];
+}
+
 /// [s] with [Season.active] forced on, so a not-yet-enabled season can be
 /// previewed on a date inside its window. The window itself is unchanged.
 Season seasonForcedActive(Season s) => Season(
