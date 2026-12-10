@@ -4,19 +4,24 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../data/error_reporting.dart';
 import '../../core/install_env.dart';
 import '../../core/l10n.dart';
 import '../../core/launch.dart';
 import '../../core/theme.dart';
 import '../../domain/app_install.dart';
 import '../../state/providers.dart';
+import 'deferred_action.dart';
 // The sideload guide and the install-steps sheets ship in their own web
 // chunk, fetched on tap (ADR-057 size budget).
 import 'apk_install_guide.dart' deferred as guide;
 
 /// App install banner shown at the bottom of the viewport on mobile web (ADR-057).
 class InstallBanner extends ConsumerStatefulWidget {
+  /// Preloads the deferred install-guide chunk outside `FakeAsync` test zones
+  /// so Dart VM deferred loading completes reliably across widget tests.
+  @visibleForTesting
+  static Future<void> preloadGuideForTest() => guide.loadLibrary();
+
   final String currentPath;
   final Duration delay;
   final bool? isWeb;
@@ -33,9 +38,11 @@ class InstallBanner extends ConsumerStatefulWidget {
 }
 
 class _InstallBannerState extends ConsumerState<InstallBanner> {
+  final _actionHandle = DeferredActionHandle();
   Timer? _timer;
   bool _readyToDisplay = false;
   bool _dismissedThisSession = false;
+  String? _loadingTarget;
   void Function()? _unlistenInstall;
 
   @override
@@ -73,6 +80,7 @@ class _InstallBannerState extends ConsumerState<InstallBanner> {
 
   @override
   void dispose() {
+    _actionHandle.dispose();
     _timer?.cancel();
     _unlistenInstall?.call();
     super.dispose();
@@ -238,16 +246,23 @@ class _InstallBannerState extends ConsumerState<InstallBanner> {
     );
   }
 
-  /// Loads the guide chunk, then opens [show] (nothing on a failed fetch).
-  Future<void> _guide(BuildContext context, Future<void> Function(BuildContext) show) async {
-    try {
-      await guide.loadLibrary();
-    } catch (e, st) {
-      ErrorReporting.capture(e, st, section: 'deferred_chunk', source: 'apk_install_guide');
-      return;
-    }
-    if (context.mounted) await show(context);
-  }
+  /// Loads the guide chunk, then opens [show] (shows retry SnackBar on failure).
+  Future<void> _guide(
+    BuildContext context,
+    Future<void> Function(BuildContext) show, {
+    String target = 'primary',
+  }) =>
+      runDeferredAction(
+        context: context,
+        loadLibrary: guide.loadLibrary,
+        source: 'apk_install_guide',
+        handle: _actionHandle,
+        guardKey: _actionHandle,
+        onLoadingChanged: (loading) {
+          if (mounted) setState(() => _loadingTarget = loading ? target : null);
+        },
+        onLoaded: () => show(context),
+      );
 
   Widget _buildActions(
     BuildContext context,
@@ -261,6 +276,9 @@ class _InstallBannerState extends ConsumerState<InstallBanner> {
     final detailsCaption = versionStr.isNotEmpty && sizeStr.isNotEmpty
         ? '$versionStr • $sizeStr'
         : (versionStr.isNotEmpty ? versionStr : sizeStr);
+    final loadingPrimary = _loadingTarget == 'primary';
+    final loadingOlder = _loadingTarget == 'older';
+    final isLoading = _loadingTarget != null;
 
     Widget primaryButton;
     switch (action) {
@@ -271,18 +289,31 @@ class _InstallBannerState extends ConsumerState<InstallBanner> {
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
           ),
           onPressed: () {
+            if (isLoading) return;
             openUrl(resolveInstallUrl(settings.androidUrl, Uri.base));
             _guide(context, (c) => guide.showApkInstallGuide(c, apkSizeMb: settings.apkSizeMb));
           },
-          child: Column(
+          child: Row(
             mainAxisSize: MainAxisSize.min,
+            mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Text(context.tr('installDownloadApk')),
-              if (detailsCaption.isNotEmpty)
-                Text(
-                  detailsCaption,
-                  style: const TextStyle(fontSize: 11, fontWeight: FontWeight.normal),
+              if (loadingPrimary) ...[
+                DeferredActionSpinner(color: context.pal.onBar),
+                const SizedBox(width: 8),
+              ],
+              Flexible(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(context.tr('installDownloadApk')),
+                    if (detailsCaption.isNotEmpty)
+                      Text(
+                        detailsCaption,
+                        style: const TextStyle(fontSize: 11, fontWeight: FontWeight.normal),
+                      ),
+                  ],
                 ),
+              ),
             ],
           ),
         );
@@ -311,10 +342,15 @@ class _InstallBannerState extends ConsumerState<InstallBanner> {
             minimumSize: const Size(48, 48),
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
           ),
-          icon: const Icon(Icons.info_outline, size: 18),
+          icon: loadingPrimary
+              ? DeferredActionSpinner(color: context.pal.onBar)
+              : const Icon(Icons.info_outline, size: 18),
           label: Text(context.tr('installOpenMethod')),
           // No APK and no browser prompt: the browser-menu steps (⋮ → Install).
-          onPressed: () => _guide(context, (c) => guide.showAndroidInstallSteps(c)),
+          onPressed: () {
+            if (isLoading) return;
+            _guide(context, (c) => guide.showAndroidInstallSteps(c));
+          },
         );
         break;
 
@@ -324,9 +360,14 @@ class _InstallBannerState extends ConsumerState<InstallBanner> {
             minimumSize: const Size(48, 48),
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
           ),
-          icon: const Icon(Icons.ios_share, size: 18),
+          icon: loadingPrimary
+              ? DeferredActionSpinner(color: context.pal.onBar)
+              : const Icon(Icons.ios_share, size: 18),
           label: Text(context.tr('installIosAction')),
-          onPressed: () => _guide(context, (c) => guide.showIosInstallSteps(c)),
+          onPressed: () {
+            if (isLoading) return;
+            _guide(context, (c) => guide.showIosInstallSteps(c));
+          },
         );
         break;
 
@@ -375,12 +416,26 @@ class _InstallBannerState extends ConsumerState<InstallBanner> {
             child: Center(
               child: TextButton(
                 onPressed: () {
+                  if (isLoading) return;
                   openUrl(resolveInstallUrl(settings.androidUrl32, Uri.base));
-                  _guide(context, (c) => guide.showApkInstallGuide(c, apkSizeMb: settings.apkSize32Mb));
+                  _guide(
+                    context,
+                    (c) => guide.showApkInstallGuide(c, apkSizeMb: settings.apkSize32Mb),
+                    target: 'older',
+                  );
                 },
-                child: Text(
-                  context.tr('installOlderPhone'),
-                  style: TextStyle(fontSize: 12, color: pal.goldText),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (loadingOlder) ...[
+                      DeferredActionSpinner(color: pal.goldText, size: 14),
+                      const SizedBox(width: 6),
+                    ],
+                    Text(
+                      context.tr('installOlderPhone'),
+                      style: TextStyle(fontSize: 12, color: pal.goldText),
+                    ),
+                  ],
                 ),
               ),
             ),

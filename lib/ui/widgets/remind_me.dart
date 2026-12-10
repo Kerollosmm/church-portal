@@ -1,12 +1,12 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../data/error_reporting.dart';
 import '../../core/l10n.dart';
 import '../../core/theme.dart';
 import '../../data/reminder_store.dart';
 import '../../domain/reminders.dart';
 import '../../state/providers.dart';
+import 'deferred_action.dart';
 // The sheet and «تذكيراتي» ship in their own web chunk, fetched on the first
 // tap (ADR-057 size budget).
 import 'reminder_sheet.dart' deferred as sheet;
@@ -19,6 +19,7 @@ bool? debugCalendarIsWeb;
 /// Loads the deferred reminder-sheet chunk and exports a calendar event
 /// (`.ics` download on web, Google Calendar link on native).
 Future<void> exportCalendarEventDeferred({
+  BuildContext? context,
   required String uid,
   required String title,
   required DateTime startsAt,
@@ -28,29 +29,32 @@ Future<void> exportCalendarEventDeferred({
   String description = '',
   String location = '',
   required String filename,
-}) async {
-  try {
-    await sheet.loadLibrary();
-  } catch (e, st) {
-    ErrorReporting.capture(e, st, section: 'deferred_chunk', source: 'reminder_sheet');
-    return;
-  }
-  await sheet.exportCalendarEvent(
-    uid: uid,
-    title: title,
-    startsAt: startsAt,
-    endsAt: endsAt,
-    recurringWeekly: recurringWeekly,
-    recurUntil: recurUntil,
-    description: description,
-    location: location,
-    filename: filename,
-    isWeb: debugCalendarIsWeb,
-  );
-}
+  void Function(bool loading)? onLoadingChanged,
+  DeferredActionHandle? handle,
+}) =>
+    runDeferredAction(
+      context: context,
+      loadLibrary: sheet.loadLibrary,
+      source: 'reminder_sheet',
+      onLoadingChanged: onLoadingChanged,
+      handle: handle,
+      guardKey: handle ?? 'calendar_export:$uid',
+      onLoaded: () => sheet.exportCalendarEvent(
+        uid: uid,
+        title: title,
+        startsAt: startsAt,
+        endsAt: endsAt,
+        recurringWeekly: recurringWeekly,
+        recurUntil: recurUntil,
+        description: description,
+        location: location,
+        filename: filename,
+        isWeb: debugCalendarIsWeb,
+      ),
+    );
 
 /// Button that lets visitors set a custom reminder for an event or liturgy (ADR-057).
-class RemindMeButton extends ConsumerWidget {
+class RemindMeButton extends ConsumerStatefulWidget {
   /// Preloads the deferred reminder sheet outside `FakeAsync` test zones
   /// so Dart VM deferred loading completes reliably across widget tests.
   @visibleForTesting
@@ -81,30 +85,64 @@ class RemindMeButton extends ConsumerWidget {
   });
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<RemindMeButton> createState() => _RemindMeButtonState();
+}
+
+class _RemindMeButtonState extends ConsumerState<RemindMeButton> {
+  final _actionHandle = DeferredActionHandle();
+  bool _loading = false;
+
+  @override
+  void dispose() {
+    _actionHandle.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final pushSettings = ref.watch(pushSettingsProvider);
     // `push` on, `reminders` offered and the event's source in reminderSources.
-    if (!pushSettings.remindsFor(eventKey)) return const SizedBox.shrink();
+    if (!pushSettings.remindsFor(widget.eventKey)) return const SizedBox.shrink();
 
     // Do not show for past events
     final now = ref.watch(nowProvider).value ?? DateTime.now();
-    if (startsAt.isBefore(now)) return const SizedBox.shrink();
+    if (widget.startsAt.isBefore(now)) return const SizedBox.shrink();
 
     // Exact occurrence (strict: null matches only null), or a recurring
     // «كل مرة» reminder for this event.
-    final activeReminder =
-        ReminderStore.findIn(ref.watch(userRemindersProvider), eventKey, occurrence: occurrence, startsAt: startsAt);
+    final activeReminder = ReminderStore.findIn(
+      ref.watch(userRemindersProvider),
+      widget.eventKey,
+      occurrence: widget.occurrence,
+      startsAt: widget.startsAt,
+    );
 
     final isSet = activeReminder != null;
     final pal = context.pal;
-    final titleText = context.pick(title['ar'] ?? '', title['en'] ?? '');
+    final titleText = context.pick(widget.title['ar'] ?? '', widget.title['en'] ?? '');
+
+    void handleTap() {
+      if (_loading) return;
+      _open(
+        context,
+        eventKey: widget.eventKey,
+        occurrence: widget.occurrence,
+        title: widget.title,
+        startsAt: widget.startsAt,
+        endsAt: widget.endsAt,
+        recurring: widget.recurring,
+        existing: activeReminder,
+      );
+    }
 
     return Semantics(
       button: true,
       label: context.tr('remindMeSemantic', {'title': titleText}),
       child: isSet
           ? OutlinedButton.icon(
-              icon: Icon(Icons.notifications_active, size: 18, color: pal.goldText),
+              icon: _loading
+                  ? DeferredActionSpinner(color: pal.goldText)
+                  : Icon(Icons.notifications_active, size: 18, color: pal.goldText),
               label: Text(
                 context.tr('remindMeSet', {'lead': leadLabel(activeReminder.lead, context.isAr ? 'ar' : 'en')}),
                 style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold, color: pal.goldText),
@@ -114,19 +152,12 @@ class RemindMeButton extends ConsumerWidget {
                 side: BorderSide(color: pal.goldText),
                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
               ),
-              onPressed: () => _open(
-                context,
-                eventKey: eventKey,
-                occurrence: occurrence,
-                title: title,
-                startsAt: startsAt,
-                endsAt: endsAt,
-                recurring: recurring,
-                existing: activeReminder,
-              ),
+              onPressed: handleTap,
             )
           : TextButton.icon(
-              icon: Icon(Icons.notifications_none_outlined, size: 18, color: pal.primary),
+              icon: _loading
+                  ? DeferredActionSpinner(color: pal.primary)
+                  : Icon(Icons.notifications_none_outlined, size: 18, color: pal.primary),
               label: Text(
                 context.tr('remindMe'),
                 style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
@@ -135,20 +166,10 @@ class RemindMeButton extends ConsumerWidget {
                 minimumSize: const Size(48, 48),
                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
               ),
-              onPressed: () => _open(
-                context,
-                eventKey: eventKey,
-                occurrence: occurrence,
-                title: title,
-                startsAt: startsAt,
-                endsAt: endsAt,
-                recurring: recurring,
-                existing: activeReminder,
-              ),
+              onPressed: handleTap,
             ),
     );
   }
-
 
   Future<void> _open(
     BuildContext context, {
@@ -159,24 +180,26 @@ class RemindMeButton extends ConsumerWidget {
     DateTime? endsAt,
     bool recurring = false,
     Reminder? existing,
-  }) async {
-    try {
-      await sheet.loadLibrary();
-    } catch (e, st) {
-      ErrorReporting.capture(e, st, section: 'deferred_chunk', source: 'reminder_sheet');
-      return; // offline: the button simply does nothing this time
-    }
-    if (!context.mounted) return;
-    await sheet.showReminderSheet(
-      context,
-      eventKey: eventKey,
-      occurrence: occurrence,
-      title: title,
-      startsAt: startsAt,
-      endsAt: endsAt,
-      recurring: recurring,
-      recurUntil: recurUntil,
-      existing: existing,
-    );
-  }
+  }) =>
+      runDeferredAction(
+        context: context,
+        loadLibrary: sheet.loadLibrary,
+        source: 'reminder_sheet',
+        handle: _actionHandle,
+        guardKey: _actionHandle,
+        onLoadingChanged: (loading) {
+          if (mounted) setState(() => _loading = loading);
+        },
+        onLoaded: () => sheet.showReminderSheet(
+          context,
+          eventKey: eventKey,
+          occurrence: occurrence,
+          title: title,
+          startsAt: startsAt,
+          endsAt: endsAt,
+          recurring: recurring,
+          recurUntil: widget.recurUntil,
+          existing: existing,
+        ),
+      );
 }
