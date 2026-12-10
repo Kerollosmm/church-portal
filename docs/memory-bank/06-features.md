@@ -533,11 +533,18 @@ Keys (`SeasonKeys.all`, rules `seasonKeyList()`): `holy_week` (أسبوع الآ
 `nativity` (عيد الميلاد), `epiphany`, `marian`, `fast` (general fast), `revival_maximus`
 (نهضة القديسين مكسيموس ودوماديوس), `revival_moses` (نهضة الأنبا موسى الأسود), `summer` (allowed key, no season seeded),
 and since ADR-051 `apostles` (صوم الرسل), `nayrouz` (النيروز وعيد الصليب — one key for 1–17 Tout), `kiahk`
-(شهر كيهك), `great_lent` (الصوم الكبير). Themes: the fasting family → `fasting`, `nayrouz` → `resurrection`.
+(شهر كيهك), `great_lent` (الصوم الكبير), and since ADR-140 `jonah_fast` (صوم يونان — its own key so its three days are not
+mixed with the generic `fast`). Themes: the fasting family → `fasting`, `nayrouz` → `resurrection`.
 **Feast-night override (ADR-051):** `replaceDates` (≤ 10 `YYYY-MM-DD`): on those days an additive season replaces the
 regular services starting inside its window (`Season.replacesOn`); other days stay additive.
+**Weekday-shifted fasts (ADR-140):** `replaceWeekdays` (ISO 1..7, ≤ 7 unique): on those weekdays an additive season
+replaces the regular services starting inside its window; the other weekdays stay additive. Great Lent shifts
+Mon–Fri, Jonah's Fast Mon–Wed, while Saturday/Sunday keep the regular masses. `Season.replacesOn(day)` returns true for
+`replacesRegular || replaceWeekdays.contains(day.weekday) || replaceDates.contains(ymd)`, and Dart `occurrencesForDay`
+plus Node `planOccurrencesForCairoDay` / `doesSeasonReplaceOnDay` share it.
 Seeded 2027 windows (Cairo): Nativity 6–7 Jan; revival Maximus 21–25 Jan; Holy Week 25 Apr 00:00 → 1 May 18:00;
-Pascha 1 May 18:00 → 2 May 23:59; revival Moses 22 Jun → 1 Jul. Seasons must be re-dated each year (admin).
+Pascha 1 May 18:00 → 2 May 23:59; revival Moses 22 Jun → 1 Jul; since ADR-140 Great Lent 8 Mar → 23 Apr (Mon–Fri) and
+Jonah's Fast 22–24 Feb (Mon–Wed) as switched-off `sample` templates. Seasons must be re-dated each year (admin).
 Admin field «يستبدل الجدول العادي» (`replacesRegular`, missing = on): keep it on for feasts/Holy Week, switch it off
 for evening revivals.
 

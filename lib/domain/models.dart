@@ -446,6 +446,13 @@ class Season {
   /// feast night of a revival or a fast). Ignored when [replacesRegular].
   final List<String> replaceDates;
 
+  /// ADR-140: ISO weekdays (1=Mon … 7=Sun) on which an ADDITIVE season still
+  /// replaces the regular services that start inside its window — the
+  /// weekday-shifted fasts (Great Lent Monday–Friday, Jonah's Fast Mon–Wed),
+  /// while Saturday/Sunday keep the regular masses. Ignored when
+  /// [replacesRegular].
+  final List<int> replaceWeekdays;
+
   /// Optional picture (null = keep the icon / initials placeholder).
   final MediaImage? image;
 
@@ -476,6 +483,7 @@ class Season {
     this.active = true,
     this.replacesRegular = true,
     this.replaceDates = const [],
+    this.replaceWeekdays = const [],
     this.image,
     this.imageStyle = '',
     this.program = ProgramInfo.none,
@@ -496,9 +504,11 @@ class Season {
 
   /// Does the season replace the regular services on the Cairo calendar day
   /// [day] (y/m/d read as is)? Always for a full-override season; for an
-  /// additive one only on its [replaceDates] (ADR-051).
+  /// additive one on its [replaceWeekdays] (a weekday-shifted fast) and its
+  /// [replaceDates] (a feast night, ADR-051).
   bool replacesOn(DateTime day) {
     if (replacesRegular) return true;
+    if (replaceWeekdays.contains(day.weekday)) return true;
     if (replaceDates.isEmpty) return false;
     String two(int v) => v.toString().padLeft(2, '0');
     return replaceDates.contains('${day.year}-${two(day.month)}-${two(day.day)}');
@@ -516,6 +526,12 @@ class Season {
             ? [
                 for (final d in m['replaceDates'] as List)
                   if (d is String && _isCalendarDate(d.trim())) d.trim(),
+              ]
+            : const [],
+        replaceWeekdays: m['replaceWeekdays'] is List
+            ? [
+                for (final w in m['replaceWeekdays'] as List)
+                  if (w is int && w >= 1 && w <= 7) w,
               ]
             : const [],
         image: MediaImage.fromMap(m['image']),

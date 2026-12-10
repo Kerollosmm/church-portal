@@ -349,6 +349,7 @@ DateTime presetLiveEnd({required Season season, required Iterable<Liturgy> litur
     endsAt: season.endsAt,
     replacesRegular: season.replacesRegular,
     replaceDates: season.replaceDates,
+    replaceWeekdays: season.replaceWeekdays,
   );
   // Last night's service still running now (an all-night praise at 00:30).
   final yesterday = CairoTime.at(c.year, c.month, c.day - 1);

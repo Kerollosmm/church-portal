@@ -263,13 +263,14 @@ default false in model), `startsAt`/`endsAt` (timestamp), `priority` (int 0–10
 `revival-moses-2027`.
 
 ### `seasons/{id}` — `Season` (not Hideable)
-`key` (**required**, one of `holy_week, pascha, nativity, epiphany, marian, fast, revival_maximus, revival_moses, summer, apostles, nayrouz, kiahk, great_lent`; epiphany / marian / fast ADR-043, the last four ADR-051), `replaceDates` (optional list ≤ 10 of distinct `YYYY-MM-DD` civil Cairo dates: an additive season replaces the regular services on those days only, ADR-051), `nameAr` (**req**),
+`key` (**required**, one of `holy_week, pascha, nativity, epiphany, marian, fast, revival_maximus, revival_moses, summer, apostles, nayrouz, kiahk, great_lent, jonah_fast`; epiphany / marian / fast ADR-043, apostles / nayrouz / kiahk / great_lent ADR-051, `jonah_fast` ADR-140), `replaceDates` (optional list ≤ 10 of distinct `YYYY-MM-DD` civil Cairo dates: an additive season replaces the regular services on those days only, ADR-051), `replaceWeekdays` (optional list ≤ 7 of distinct ISO weekdays `1..7`: a weekday-shifted additive fast replaces the regular services on those days only — Great Lent Mon–Fri, Jonah's Fast Mon–Wed; Sat/Sun keep the regular masses; ignored when `replacesRegular: true`; ADR-140; rules allow null or ≤ 7 unique ints `1..7` via `validReplaceWeekdays(d)`), `nameAr` (**req**),
 `nameEn`, `startsAt`, `endsAt` (timestamps, exact window), `active` (bool, default false in model),
 `replacesRegular` (bool, **missing = true**, PR 1: `true` = its services REPLACE the regular schedule on the days they
 cover — Holy Week, Pascha, Nativity; `false` = ADDITIVE evening revival, regular morning masses continue — see
 `06-features.md`), `announceUpcoming` (bool, **missing = true** for backward compatibility, new admin creates default to `false`: when `false`, hides a future season from «الموسم القادم» / `seasonalSchedule` / search / assistant / pre-season push alerts while keeping automatic activation at `startsAt`; ADR-097), `announceFrom` (optional timestamp, shown only when `announceUpcoming: true`, gates early upcoming display and pre-season alerts until `now >= announceFrom`), `image` (optional; shown beside the season's date range — e.g. a revival poster). No
 `visible`/`order` in the admin form (rules would allow `meta()` keys). Seed: `nativity-2027`, `holy-week-2027`,
-`pascha-2027` (`replacesRegular: true`), `revival-maximus-2027`, `revival-moses-2027` (`replacesRegular: false`), all explicitly seeded with `announceUpcoming: true`.
+`pascha-2027` (`replacesRegular: true`), `revival-maximus-2027`, `revival-moses-2027` (`replacesRegular: false`), all explicitly seeded with `announceUpcoming: true`; since ADR-140 also `great-lent-2027` (`great_lent`, `replaceWeekdays: [1..5]`) and
+`jonah-fast-2027` (`jonah_fast`, `replaceWeekdays: [1..3]`), both `replacesRegular: false`, `sample: true` and `active: false` templates (they ship switched off so the regular schedule is untouched until the church adds their own liturgies).
 
 ### `liturgies/{id}` — `Liturgy` (Hideable)
 | Field | Type | Notes |
@@ -282,7 +283,7 @@ cover — Holy Week, Pascha, Nativity; `false` = ADDITIVE evening revival, regul
 | `start` | "HH:mm" | **required key** (rules: `'start' in d`) |
 | `end` | "HH:mm" or '' | may be `< start` = crosses midnight (`end == start` rejected in `/admin` with `'endSameAsStart'`); missing end → start + 120 min |
 | `placeAr/En`, `audienceAr/En` | string ≤300 | |
-| `seasonKey` | season key or null | null = regular schedule. Keys: holy_week, pascha, nativity, epiphany, marian, fast (the last three ADR-043), revival_maximus, revival_moses, summer, apostles, nayrouz, kiahk, great_lent (ADR-051). An undated seasonal service does not occur on a day its schedule-replacing season has dated services (ADR-043) |
+| `seasonKey` | season key or null | null = regular schedule. Keys: holy_week, pascha, nativity, epiphany, marian, fast (the last three ADR-043), revival_maximus, revival_moses, summer, apostles, nayrouz, kiahk, great_lent (ADR-051), jonah_fast (ADR-140). An undated seasonal service does not occur on a day its schedule-replacing season has dated services (ADR-043) |
 | `replacesDay` | bool, missing = false (ADR-050) | seasonal feast liturgy in an ADDITIVE season: hides every regular mass of its day (off: only the overlapping ones). Rules: `optBool` |
 | `order`, `visible`, `sample` | | |
 Seed: 47 docs, all `sample: true` (ids like `fri-1`, `sun-youth`, `sat-vespers`, `nat-eve`, `rev-max-1…7`,

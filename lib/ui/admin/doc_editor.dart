@@ -756,7 +756,7 @@ class DocEditorState extends State<DocEditor> {
         out[f.key] = null;
         continue;
       }
-      if (f.showWhen != null && !f.showWhen!.value.contains(_values[f.showWhen!.key])) {
+      if (f.showWhen != null && !f.showWhen!.value.contains(_values[f.showWhen!.key]) && !f.preserveWhenHidden) {
         if (f.key == 'categoryId') {
           out[f.key] = _values['categoryId'] ?? '';
         } else {
@@ -2358,26 +2358,23 @@ class DocEditorState extends State<DocEditor> {
         );
       case FieldType.weekdays:
         final set = _values[f.key] as Set<int>;
-        return InputDecorator(
-          decoration: InputDecoration(labelText: label),
-          child: Wrap(spacing: 6, runSpacing: 6, children: [
-            for (var d = 1; d <= 7; d++)
-              FilterChip(
-                label: Text(weekdayName(d, arabic: context.isAr)),
-                selected: set.contains(d),
-                checkmarkColor: context.pal.onBar,
-                labelStyle: TextStyle(
-                  color: set.contains(d) ? context.pal.onBar : context.pal.primary,
-                  fontWeight: FontWeight.w600,
-                ),
-                onSelected: (sel) => setState(() {
-                  sel ? set.add(d) : set.remove(d);
-                  _dirty = _computeDirty;
-                  _saveError = null;
-                }),
+        return _chipField(f, label, Wrap(spacing: 6, runSpacing: 6, children: [
+          for (var d = 1; d <= 7; d++)
+            FilterChip(
+              label: Text(weekdayName(d, arabic: context.isAr)),
+              selected: set.contains(d),
+              checkmarkColor: context.pal.onBar,
+              labelStyle: TextStyle(
+                color: set.contains(d) ? context.pal.onBar : context.pal.primary,
+                fontWeight: FontWeight.w600,
               ),
-          ]),
-        );
+              onSelected: (sel) => setState(() {
+                sel ? set.add(d) : set.remove(d);
+                _dirty = _computeDirty;
+                _saveError = null;
+              }),
+            ),
+        ]));
       case FieldType.choices:
         final set = _values[f.key] as Set<String>;
         return InputDecorator(
@@ -2515,45 +2512,69 @@ class DocEditorState extends State<DocEditor> {
   Widget _dateListEditor(FieldDef f, String label) {
     final set = _values[f.key] as Set<String>;
     final dates = set.toList()..sort();
-    final hint = context.pick(f.hintAr, f.hintEn);
-    return InputDecorator(
-      key: ValueKey('field-${f.key}'),
-      decoration: InputDecoration(labelText: label, helperText: hint.isEmpty ? null : hint, helperMaxLines: 4),
-      child: Wrap(spacing: 6, runSpacing: 6, children: [
-        for (final d in dates)
-          InputChip(
-            key: ValueKey('date-${f.key}-$d'),
-            label: Text(_dateChipLabel(d)),
-            onDeleted: () => setState(() {
-              set.remove(d);
+    return _chipField(f, label, Wrap(spacing: 6, runSpacing: 6, children: [
+      for (final d in dates)
+        InputChip(
+          key: ValueKey('date-${f.key}-$d'),
+          label: Text(_dateChipLabel(d)),
+          onDeleted: () => setState(() {
+            set.remove(d);
+            _dirty = _computeDirty;
+          }),
+          deleteButtonTooltipMessage: context.tr('delete'),
+        ),
+      if (set.length < f.maxRows)
+        ActionChip(
+          key: ValueKey('dateAdd-${f.key}'),
+          avatar: Icon(Icons.add_rounded, size: 18, color: context.pal.primary),
+          label: Text(context.tr('addDate')),
+          onPressed: () async {
+            final epoch = _resetEpoch;
+            final now = CairoTime.now();
+            final picked = await showDatePicker(
+              context: context,
+              initialDate: DateTime(now.year, now.month, now.day),
+              firstDate: DateTime(2000),
+              // The rules accept 20xx years only (validReplaceDates; CodeRabbit on PR #44).
+              lastDate: DateTime(2099, 12, 31),
+              helpText: label,
+            );
+            if (picked == null || !mounted || epoch != _resetEpoch) return;
+            setState(() {
+              set.add(formatPickedDate(picked.year, picked.month, picked.day));
               _dirty = _computeDirty;
-            }),
-            deleteButtonTooltipMessage: context.tr('delete'),
+            });
+          },
+        ),
+    ]));
+  }
+
+  /// A wrapping heading above a chip box. [InputDecorator.labelText] floats
+  /// inside a fixed-height row and clips long Arabic headings at 320 px RTL,
+  /// so [FieldType.weekdays] and [FieldType.dateList] render it as a plain
+  /// [Text] that wraps, with the schema hint under it (ADR-140).
+  Widget _chipField(FieldDef f, String label, Widget child) {
+    final hint = context.pick(f.hintAr, f.hintEn);
+    final headingStyle = Theme.of(context).textTheme.titleSmall?.copyWith(
+          color: context.pal.ink,
+          fontWeight: FontWeight.w600,
+        );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(label, key: ValueKey('heading-${f.key}'), style: headingStyle),
+        if (hint.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 4, bottom: 6),
+            child: Text(hint,
+                style: TextStyle(fontSize: 13.5, color: context.pal.muted, height: 1.4)),
           ),
-        if (set.length < f.maxRows)
-          ActionChip(
-            key: ValueKey('dateAdd-${f.key}'),
-            avatar: Icon(Icons.add_rounded, size: 18, color: context.pal.primary),
-            label: Text(context.tr('addDate')),
-            onPressed: () async {
-              final epoch = _resetEpoch;
-              final now = CairoTime.now();
-              final picked = await showDatePicker(
-                context: context,
-                initialDate: DateTime(now.year, now.month, now.day),
-                firstDate: DateTime(2000),
-                // The rules accept 20xx years only (validReplaceDates; CodeRabbit on PR #44).
-                lastDate: DateTime(2099, 12, 31),
-                helpText: label,
-              );
-              if (picked == null || !mounted || epoch != _resetEpoch) return;
-              setState(() {
-                set.add(formatPickedDate(picked.year, picked.month, picked.day));
-                _dirty = _computeDirty;
-              });
-            },
-          ),
-      ]),
+        InputDecorator(
+          key: ValueKey('field-${f.key}'),
+          decoration: const InputDecoration(),
+          child: child,
+        ),
+      ],
     );
   }
 

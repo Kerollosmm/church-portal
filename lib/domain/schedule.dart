@@ -219,7 +219,7 @@ List<LiturgyOccurrence> occurrencesForDay({
   final seasonal = <LiturgyOccurrence>[];
   final replacing = <Season>{
     for (final s in active)
-      if (s.replacesRegular && s.startsAt != null && s.endsAt != null) s,
+      if (s.replacesOn(dayStart) && s.startsAt != null && s.endsAt != null) s,
   };
   final additive = <Season, List<LiturgyOccurrence>>{};
   for (final (o, windows) in candidates) {

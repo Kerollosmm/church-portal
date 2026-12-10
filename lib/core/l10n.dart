@@ -297,6 +297,7 @@ const Map<String, List<String>> _strings = {
   'opt_marian': ['مواسم السيدة العذراء (صومها وأعيادها)', 'Marian seasons (the Virgin\'s fast and feasts)'],
   'opt_fast': ['الأصوام (عام: صوم الميلاد، صوم يونان…)', 'Fasts (general: the Nativity fast, Nineveh…)'],
   'opt_great_lent': ['الصوم الكبير المقدس', 'Great Lent'],
+  'opt_jonah_fast': ['صوم يونان', "Jonah's Fast"],
   'opt_apostles': ['صوم الآباء الرسل', 'The Apostles\' fast'],
   'opt_kiahk': ['شهر كيهك (التسبحة الكيهكية)', 'The month of Kiahk (Kiahk praises)'],
   'opt_nayrouz': ['النيروز وعيد الصليب', 'El-Nayrouz & the Feast of the Cross'],

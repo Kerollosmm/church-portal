@@ -52,7 +52,8 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
     final seasonList = seasons.value;
     if (!_seasonDefaultApplied && seasonList != null) {
       _seasonDefaultApplied = true;
-      if (activeSeasonsAt(seasonList, now).any((s) => s.replacesRegular)) _seasons = true;
+      final today = CairoTime.startOfDay(CairoTime.fromInstant(now));
+      if (activeSeasonsAt(seasonList, now).any((s) => s.replacesOn(today))) _seasons = true;
     }
 
     final loadedLits = lits.value;

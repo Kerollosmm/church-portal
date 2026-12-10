@@ -889,10 +889,10 @@ class SeasonThemes {
   /// form), in priority order: when two seasons are active at once, the
   /// first mapped one wins (Holy Week over a fast, a feast over a revival).
   /// ADR-051: Nayrouz (festive) after the great feasts; Great Lent, the
-  /// Apostles' fast and Kiahk before the general `fast`.
+  /// Apostles' fast, Jonah's Fast and Kiahk before the general `fast`.
   static const seasonKeys = [
-    'holy_week', 'pascha', 'nativity', 'epiphany', 'nayrouz', 'marian', 'great_lent', 'apostles', 'kiahk', 'fast', //
-    'revival_maximus', 'revival_moses', 'summer',
+    'holy_week', 'pascha', 'nativity', 'epiphany', 'nayrouz', 'marian', 'great_lent', 'apostles', 'kiahk', //
+    'jonah_fast', 'fast', 'revival_maximus', 'revival_moses', 'summer',
   ];
 
   static const defaults = <String, String>{
@@ -908,6 +908,7 @@ class SeasonThemes {
     'great_lent': ThemePresets.fasting,
     'apostles': ThemePresets.fasting,
     'kiahk': ThemePresets.fasting,
+    'jonah_fast': ThemePresets.fasting,
     'nayrouz': ThemePresets.resurrection,
     'revival_maximus': none,
     'revival_moses': none,

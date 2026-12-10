@@ -191,8 +191,15 @@ const isDocVisible = (d) => Boolean(d && !isSoftDeleted(d) && d.hidden !== true 
 
 const seasonKeyOf = (s) => s.data?.key || s.id;
 
-const doesSeasonReplaceOnDay = (seasonData, isoDateStr) => {
+const isoWeekdayOf = (isoDateStr) => {
+  const [year, month, day] = isoDateStr.split('-').map((x) => parseInt(x, 10));
+  return new Date(Date.UTC(year, month - 1, day)).getUTCDay() || 7;
+};
+
+const doesSeasonReplaceOnDay = (seasonData, isoDateStr, weekday) => {
   if (seasonData?.replacesRegular !== false) return true;
+  const isoDay = weekday ?? isoWeekdayOf(isoDateStr);
+  if (Array.isArray(seasonData?.replaceWeekdays) && seasonData.replaceWeekdays.includes(isoDay)) return true;
   return Array.isArray(seasonData?.replaceDates) && seasonData.replaceDates.includes(isoDateStr);
 };
 
@@ -432,7 +439,9 @@ export function planOccurrencesForCairoDay({ liturgies, seasons, year, month, da
   const dayCtx = { year, month, day, isoDateStr, weekday };
   const activeSeasonsOnDay = seasons.filter((s) => isSeasonActiveOnCairoDay(s.data, year, month, day));
   const replacingSeasons = new Set(
-    activeSeasonsOnDay.filter((s) => s.data?.replacesRegular !== false && s.data?.startsAt && s.data?.endsAt),
+    activeSeasonsOnDay.filter(
+      (s) => doesSeasonReplaceOnDay(s.data, isoDateStr, weekday) && s.data?.startsAt && s.data?.endsAt,
+    ),
   );
   const candidates = collectSeasonalCandidatesForDay(liturgies, activeSeasonsOnDay, dayCtx);
   const overnightCarryover = collectOvernightCarryover(liturgies, seasons, year, month, day);
