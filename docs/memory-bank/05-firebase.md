@@ -94,7 +94,7 @@ Match blocks:
 Anything not matched (e.g. a new collection) is **denied** by default — new collections need a rules change.
 
 Notable details:
-- `validSeason(d)` requires `key` in the 13 season keys, `replacesRegular` optional bool (PR 1), and gates optional `announceUpcoming` (`optBool`) and `announceFrom` (`optTimestamp`) on `changed` (ADR-097, emulator tests in `tool/rules_test/rules.test.mjs`); `validLiturgy` requires
+- `validSeason(d)` requires `key` in the 14 season keys (`seasonKeyList()`, adding `jonah_fast` in Phase 10 PR-0 alongside 14-key caps in `validSeasonVerses`, `validSeasonThemes` `{0,13}`, and `validAssistant.exceptionalSeasons` `<= 14`), `replacesRegular` optional bool (PR 1), gates optional `replaceWeekdays` via `validReplaceWeekdays(d)` (`null` or `<= 7` unique ISO `int` weekdays `1..7`) on `changed`, and gates optional `announceUpcoming` (`optBool`) and `announceFrom` (`optTimestamp`) on `changed` (ADR-097, emulator tests in `tool/rules_test/rules.test.mjs`); `validLiturgy` requires
   the `start` key, `seasonKey` ∈ keys, and gates optional `validFrom` / `validUntil` (`optTimestamp`) on `changed` (ADR-098); `validMeeting` likewise allows `validFrom` / `validUntil` with `changed`-gated `optTimestamp` outside `ownMeeting(d)` (worst-case whole-doc emulator test passes under 1,000 expressions).
 - Links (PR 1, SEC-04, ADR-138): `optHttpUrl` (`''` or `^[Hh][Tt][Tt][Pp][Ss]?://[^/ ]+[.][^/ ]+([/?#][^ ]*)?$` — scheme
   case-insensitive like the admin form) on `activities.link`,

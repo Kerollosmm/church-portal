@@ -3006,7 +3006,7 @@ describe('ADR-051: season keys, replaceDates, exceptional seasons', () => {
     await assertSucceeds(updateDoc(ref, { exceptionalSeasons: ['holy_week', 'pascha', 'nativity', 'epiphany', 'marian', 'fast',
       'revival_maximus', 'revival_moses', 'summer', 'apostles', 'nayrouz', 'kiahk', 'great_lent'] }));
     await assertSucceeds(updateDoc(ref, { exceptionalSeasons: null }));
-    for (const bad of ['holy_week', ['lent'], [5], Array.from({ length: 14 }, () => 'fast')]) {
+    for (const bad of ['holy_week', ['lent'], [5], Array.from({ length: 15 }, () => 'fast')]) {
       await assertFails(updateDoc(ref, { exceptionalSeasons: bad }), JSON.stringify(bad));
     }
     await assertFails(setDoc(doc(db(STRANGER), 'settings', 'assistant'), { exceptionalSeasons: [] }));
@@ -4722,6 +4722,106 @@ describe('#143 PR 1b: public read gating on visible/active and deletedAt', () =>
     }
   });
 });
+
+// Phase 10 PR-0: jonah_fast (14th season key) & optional replaceWeekdays (ISO 1..7 unique list).
+describe('Phase 10 PR-0: jonah_fast & replaceWeekdays', () => {
+  const start = Timestamp.fromDate(new Date('Mon 2027-02-22 00:00:00+02:00'));
+  const end = Timestamp.fromDate(new Date('Wed 2027-02-24 23:59:59+02:00'));
+  const all14Keys = [
+    'holy_week', 'pascha', 'nativity', 'epiphany', 'marian', 'fast', 'revival_maximus', 'revival_moses',
+    'summer', 'apostles', 'nayrouz', 'kiahk', 'great_lent', 'jonah_fast',
+  ];
+
+  test('accepts jonah_fast on seasons, liturgies, seasonPreset, seasonVerses, 14-key seasonThemes, and 14-key assistant.exceptionalSeasons', async () => {
+    const ed = db(EDITOR);
+    const ow = db(OWNER);
+    await assertSucceeds(setDoc(doc(ed, 'seasons', 'jonah'), {
+      key: 'jonah_fast', nameAr: 'صوم يونان', active: true, replacesRegular: false, replaceWeekdays: [1, 2, 3],
+    }));
+    await assertSucceeds(setDoc(doc(ed, 'liturgies', 'l-jonah'), {
+      type: 'mass', nameAr: 'قداس صوم يونان', start: '09:00', seasonKey: 'jonah_fast',
+    }));
+    await assertSucceeds(setDoc(doc(ed, 'settings', 'features'), {
+      seasonPreset: {
+        seasonId: 'jonah', seasonKey: 'jonah_fast', appliedAt: start, startsAt: start, endsAt: end,
+        options: ['weddingOff'], previous: { seasonActive: false, weddingBookingOff: false },
+      },
+    }, { merge: true }));
+    await assertSucceeds(setDoc(doc(ow, 'settings', 'features'), {
+      seasonVerses: [['jonah_fast', 'آية صوم يونان', 'يونان ٢: ١'].join('\u001f')],
+    }, { merge: true }));
+    await assertSucceeds(setDoc(doc(ed, 'settings', 'features'), {
+      occasions: {
+        auto: true, easter: true, resurrectionDays: 50, followSeason: true,
+        schedule: Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`r${i + 1}`, 'nativity|2026-12-25|2027-01-08'])),
+        seasonThemes: Object.fromEntries(all14Keys.map((k) => [k, k === 'jonah_fast' ? 'fasting' : 'none'])),
+      },
+    }, { merge: true }));
+    await assertSucceeds(setDoc(doc(ow, 'settings', 'assistant'), {
+      perDay: 3, perDaySeason: 6, exceptionalSeasons: all14Keys,
+    }));
+  });
+
+  test('full 14-key seasonThemes + 12 schedule slots fit one fresh setDoc (expression budget)', async () => {
+    await assertSucceeds(setDoc(doc(db(EDITOR), 'settings', 'features'), {
+      theme: 'goldenHour',
+      occasions: {
+        auto: true, easter: true, resurrectionDays: 50, followSeason: true,
+        schedule: Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`r${i + 1}`, 'nativity|2026-12-25|2027-01-08'])),
+        seasonThemes: Object.fromEntries(all14Keys.map((k) => [k, k === 'jonah_fast' ? 'fasting' : 'none'])),
+      },
+    }));
+  });
+
+  test('accepts valid replaceWeekdays variants and worst-case full seasons/{id} write', async () => {
+    const ed = db(EDITOR);
+    const ref = doc(ed, 'seasons', 'lent');
+    await assertSucceeds(setDoc(ref, {
+      key: 'great_lent', nameAr: 'الصوم الكبير', active: true, replacesRegular: false, replaceWeekdays: [1, 2, 3, 4, 5],
+    }));
+    await assertSucceeds(updateDoc(ref, { replaceWeekdays: [1, 2, 3, 4, 5, 6, 7] }));
+    await assertSucceeds(updateDoc(ref, { replaceWeekdays: [] }));
+    await assertSucceeds(updateDoc(ref, { replaceWeekdays: null }));
+    await assertSucceeds(setDoc(doc(ed, 'seasons', 'omitted'), {
+      key: 'jonah_fast', nameAr: 'صوم يونان', active: true, replacesRegular: false,
+    }));
+    await assertSucceeds(setDoc(doc(ed, 'seasons', 'worst-case'), {
+      key: 'great_lent', nameAr: 'ص'.repeat(300), nameEn: 'n'.repeat(300),
+      startsAt: start, endsAt: end, active: true, replacesRegular: false,
+      replaceWeekdays: [1, 2, 3, 4, 5, 6, 7],
+      replaceDates: Array.from({ length: 10 }, (_, i) => `2027-04-${String(i + 10)}`),
+      announceUpcoming: true, announceFrom: start,
+      speakerAr: 'م'.repeat(200), speakerEn: 's'.repeat(200), topicAr: 'و'.repeat(300), topicEn: 't'.repeat(300),
+      choirAr: 'ك'.repeat(200), choirEn: 'c'.repeat(200), venue: 'main', audience: 'general',
+      attachmentUrl: 'https://drive.google.com/' + 'x'.repeat(470), attachmentLabelAr: 'ك'.repeat(80), attachmentLabelEn: 'b'.repeat(80),
+      image: { source: 'url', url: 'https://img.example.org/a.jpg', alt: 'a'.repeat(200), w: 1600, h: 900 },
+      imageStyle: 'banner',
+    }));
+  });
+
+  test('rejects invalid replaceWeekdays, non-admin writes, unknown key invalid_fast, and >14 assistant keys', async () => {
+    const ed = db(EDITOR);
+    const ref = doc(ed, 'seasons', 'rw-bad');
+    await assertSucceeds(setDoc(ref, { key: 'great_lent', nameAr: 'الصوم الكبير', active: true, replacesRegular: false }));
+    for (const bad of [
+      [0], [8], [1, 1], [1, 2, 3, 4, 5, 6, 7, 1], [1, 2, 3, 4, 5, 6, 7, 8], ['1'], [1.5], '1', [true],
+    ]) {
+      await assertFails(updateDoc(ref, { replaceWeekdays: bad }), JSON.stringify(bad));
+    }
+    for (const client of [db(null), db(STRANGER)]) {
+      await assertFails(setDoc(doc(client, 'seasons', 'unauth-rw'), {
+        key: 'jonah_fast', nameAr: 'صوم يونان', active: true, replacesRegular: false, replaceWeekdays: [1, 2, 3],
+      }));
+    }
+    await assertFails(setDoc(doc(ed, 'seasons', 'bad-key'), {
+      key: 'invalid_fast', nameAr: 'موسم', active: true, replacesRegular: false,
+    }));
+    await assertFails(setDoc(doc(db(OWNER), 'settings', 'assistant'), {
+      exceptionalSeasons: [...all14Keys, 'fast'],
+    }));
+  });
+});
+
 
 
 
