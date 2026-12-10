@@ -181,6 +181,7 @@ const Map<String, List<String>> _strings = {
   'navChurch': ['الكنيسة', 'The church'],
   'aboutChurchCta': ['تعرّف على الكنيسة', 'About the church'],
   'getInTouch': ['تواصل', 'Get in touch'],
+  'dir_readings': ['قراءات القطمارس والسنكسار اليومية', "Today's Katameros and Synaxarium readings"],
   'dir_mass': ['جدول القداسات والعشيات والمواسم', 'Liturgies, vespers and seasons'],
   'dir_edu': ['مدارس الأحد واجتماعات كل المراحل', 'Sunday school and meetings for every age'],
   'dir_act': ['الكورالات والألحان والشباب وإعداد الخدام', 'Choirs, hymns, youth and servant training'],
