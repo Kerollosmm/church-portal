@@ -735,16 +735,17 @@ service cloud.firestore {
         && str(d, 'transportAr', 2000) && str(d, 'transportEn', 2000)
         && optNumber(d, 'lat', -90, 90) && optNumber(d, 'lng', -180, 180)
         && optBool(d, 'coordinatesApproximate')
-        && str(d, 'mapsUrl', 500) && str(d, 'mapsQuery', 200)
+        && d.get('mapsUrl', '') is string && optHttpUrl(d, 'mapsUrl', 500) && str(d, 'mapsQuery', 200)
         && d.get('phones', []) is list && d.get('phones', []).size() <= 20
         && d.get('altars', []) is list && d.get('altars', []).size() <= 20
         && str(d, 'whatsapp', 20)
-        && str(d, 'whatsappChannel', 500) && optHttpUrl(d, 'whatsappChannel', 500)
-        && str(d, 'facebook', 500) && optHttpUrl(d, 'facebook', 500)
-        && str(d, 'youtube', 500) && optHttpUrl(d, 'youtube', 500)
-        && str(d, 'instagram', 500) && optHttpUrl(d, 'instagram', 500)
+        && d.get('whatsappChannel', '') is string && optHttpUrl(d, 'whatsappChannel', 500)
+        && d.get('facebook', '') is string && optHttpUrl(d, 'facebook', 500)
+        && d.get('youtube', '') is string && optHttpUrl(d, 'youtube', 500)
+        && d.get('instagram', '') is string && optHttpUrl(d, 'instagram', 500)
         && str(d, 'verseAr', 300) && str(d, 'verseEn', 300)
-        && str(d, 'verseRef', 60) && str(d, 'verseRefAr', 60) && str(d, 'heroImageUrl', 500)
+        && str(d, 'verseRef', 60) && str(d, 'verseRefAr', 60)
+        && d.get('heroImageUrl', '') is string && optHttpUrl(d, 'heroImageUrl', 500)
         && str(d, 'historyAr', 8000) && str(d, 'historyEn', 8000)
         && str(d, 'bishopAr', 300) && str(d, 'bishopEn', 300)
         && d.get('assistantEnabled', false) is bool && d.get('sample', false) is bool

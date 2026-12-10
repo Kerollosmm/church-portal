@@ -871,12 +871,49 @@ describe('SEC-04: season flag, coordinates flag and safe links', () => {
     await assertSucceeds(updateDoc(ref, { coordinatesApproximate: true }));
     await assertFails(updateDoc(ref, { coordinatesApproximate: 'yes' }));
     await assertSucceeds(updateDoc(ref, { facebook: '' }));
-    for (const k of ['facebook', 'youtube', 'instagram', 'whatsappChannel']) {
+    for (const k of ['facebook', 'youtube', 'instagram', 'whatsappChannel', 'mapsUrl', 'heroImageUrl']) {
       await assertSucceeds(updateDoc(ref, { [k]: 'https://example.org/page' }));
       await assertSucceeds(updateDoc(ref, { [k]: 'HTTPS://Example.org/Page' })); // scheme case-insensitive
       await assertFails(updateDoc(ref, { [k]: 'javascript:alert(1)' }), k);
+      await assertFails(updateDoc(ref, { [k]: 'example-custom-scheme://marker' }), k);
       await assertFails(updateDoc(ref, { [k]: '/relative' }), k);
     }
+    // Worst-case full-document write covering all 31 allowed keys (verifies <1,000 expression budget)
+    await assertSucceeds(
+      setDoc(ref, {
+        nameAr: 'كنيسة القديسين مكسيموس ودوماديوس',
+        nameEn: 'St. Maximos & St. Domadios Church',
+        addressAr: 'نهاية شارع ٤٥، العصافرة قبلي',
+        addressEn: 'End of Street 45, El-Asafra Qebly',
+        transportAr: 'مواصلات العصافرة',
+        transportEn: 'Asafra transit',
+        lat: 31.26,
+        lng: 30.01,
+        coordinatesApproximate: false,
+        mapsUrl: 'https://www.google.com/maps/search/?api=1&query=test',
+        mapsQuery: 'church',
+        phones: ['01000000000'],
+        whatsapp: '01000000000',
+        whatsappChannel: 'https://whatsapp.com/channel/test',
+        facebook: 'https://facebook.com/test',
+        youtube: 'https://youtube.com/@test',
+        instagram: 'https://instagram.com/test',
+        verseAr: 'آية',
+        verseEn: 'Verse',
+        verseRef: 'Jn 3:16',
+        verseRefAr: 'يو ٣:١٦',
+        heroImageUrl: '',
+        historyAr: 'تاريخ',
+        historyEn: 'History',
+        bishopAr: 'الأنبا',
+        bishopEn: 'Bishop',
+        altars: ['المذبح'],
+        assistantEnabled: true,
+        sample: false,
+        updatedAt: serverTimestamp(),
+        updatedBy: `${EDITOR}@x.test`,
+      }),
+    );
   });
 
   test('alert links: http(s) URL or in-app path only', async () => {
