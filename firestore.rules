@@ -933,14 +933,16 @@ service cloud.firestore {
     }
 
     function validFeatures(d) {
+      return validFeaturesBody(d, changedKeys(d), legacyFeatureKeys());
+    }
+
+    function validFeaturesBody(d, changed, legacy) {
       // Like settings/church: an untouched legacy key does not block an edit.
       // Only the keys this write creates or changes are validated (the admin
       // saves the whole document; Firestore evaluates at most 1,000
       // expressions per request). Reusing `changed` instead of calling keysAllowed
       // saves recalculating affectedKeys; ADR-057 keys are checked only when
       // a non-legacy key changes.
-      let changed = changedKeys(d);
-      let legacy = legacyFeatureKeys();
       return (!changed.hasAny(['venues', 'audiences', 'seasonVerses', 'errorReporting', 'pushVapidKey',
                                'installAndroidUrl', 'installAndroidUrl32']) || hasOwnerRole())
         && (changed.hasOnly(legacy) || validInstallPush(d, changed, legacy))
@@ -1004,37 +1006,50 @@ service cloud.firestore {
                      + '(\x1e(holy_week|pascha|nativity|epiphany|marian|fast|revival_maximus|revival_moses|summer|apostles|nayrouz|kiahk|great_lent|jonah_fast)\x1f[^\x1f\x1e]{1,500}\x1f[^\x1f\x1e]{0,60}(\x1f[^\x1f\x1e]{0,500}\x1f[^\x1f\x1e]{0,60})?){0,39}')));
     }
 
-    // The applied season preset (ADR-042): which season, when, the ticked
-    // options and the values it replaced (restored by the admin's button).
-    function validSeasonPreset(p) {
-      let prev = p.get('previous', {});
-      return p is map
-        && p.keys().hasOnly(['seasonId', 'seasonKey', 'appliedAt', 'startsAt', 'endsAt', 'options', 'previous'])
-        && p.get('seasonId', '') is string && p.get('seasonId', '').matches('[A-Za-z0-9_-]{1,100}')
-        && p.get('seasonKey', '') in seasonKeyList().concat([''])
-        && (p.get('appliedAt', null) == null || p.appliedAt is timestamp)
-        && (p.get('startsAt', null) == null || p.startsAt is timestamp)
-        && (p.get('endsAt', null) == null || p.endsAt is timestamp)
-        && p.get('options', []) is list && p.get('options', []).size() <= 8
-        && p.get('options', []).toSet().size() == p.get('options', []).size()
-        && p.get('options', []).hasOnly(['replaceRegular', 'hideMeetings', 'hideClinics', 'heroMotionOff', 'weddingOff',
-                                          'live', 'pdf', 'theme'])
-        && prev is map
+    function validSeasonPresetPrev(prev) {
+      return prev is map
         && prev.keys().hasOnly(['seasonActive', 'replacesRegular', 'meetings', 'clinics', 'heroMotion',
                                 'weddingBookingOff', 'liveUrl', 'liveEndsAt', 'attachmentUrl', 'attachmentLabelAr',
                                 'attachmentLabelEn', 'theme'])
         // The theme the preset replaced (ADR-043): '' or a stored theme key.
-        && prev.get('theme', '') in ['goldenHour', 'holyWeek', 'resurrection', 'nativity', 'epiphany', 'fasting', 'marian', 'navy', 'green', 'brown', 'purple', 'burgundy', '']
-        && (prev.get('seasonActive', null) == null || prev.seasonActive is bool)
-        && (prev.get('replacesRegular', null) == null || prev.replacesRegular is bool)
-        && (prev.get('meetings', null) == null || prev.meetings is bool)
-        && (prev.get('clinics', null) == null || prev.clinics is bool)
-        && (prev.get('heroMotion', null) == null || prev.heroMotion is bool)
-        && (prev.get('weddingBookingOff', null) == null || prev.weddingBookingOff is bool)
-        && (prev.get('liveEndsAt', null) == null || prev.liveEndsAt is timestamp)
+        && prev.get('theme', '').matches('^(|goldenHour|holyWeek|resurrection|nativity|epiphany|fasting|marian|navy|green|brown|purple|burgundy)$')
+        && [prev.get('seasonActive', true), prev.get('replacesRegular', true), prev.get('meetings', true),
+            prev.get('clinics', true), prev.get('heroMotion', true), prev.get('weddingBookingOff', true)]
+             .hasOnly([true, false, null])
+        && optTimestamp(prev, 'liveEndsAt')
         && (prev.get('liveUrl', '') + '\u001f' + prev.get('attachmentUrl', '') + '\u001f'
             + prev.get('attachmentLabelAr', '') + '\u001f' + prev.get('attachmentLabelEn', ''))
              .matches('[^\x1f]{0,500}\x1f[^\x1f]{0,600}\x1f[^\x1f]{0,80}\x1f[^\x1f]{0,80}');
+    }
+
+    function validSeasonPresetStaged(st) {
+      return st == null
+        || (st is map && st.keys().hasOnly(['liveUrl', 'liveEndsAt'])
+            && optTimestamp(st, 'liveEndsAt')
+            && (!('liveUrl' in st) || st.liveUrl == null
+                || (st.liveUrl is string && st.liveUrl.size() <= 500
+                    && (st.liveUrl == ''
+                        || st.liveUrl.matches('^[Hh][Tt][Tt][Pp][Ss]?://[^/?#@\\s\\x1f]+[.][^/?#@\\s\\x1f]+([/?#][^\\s\\x1f]*)?$')))));
+    }
+
+    // The applied season preset (ADR-042): which season, when, the ticked
+    // options and the values it replaced (restored by the admin's button).
+    // Phase 10 PR-2a: an optional `staged` map pre-stages the live target
+    // (liveUrl / liveEndsAt) until the season starts, so the live settings
+    // fields are not touched before then.
+    function validSeasonPreset(p) {
+      let opts = p.get('options', []);
+      return p is map
+        && p.keys().hasOnly(['seasonId', 'seasonKey', 'appliedAt', 'startsAt', 'endsAt', 'options', 'previous', 'staged'])
+        && 'seasonId' in p && p.seasonId is string && p.seasonId.matches('[A-Za-z0-9_-]{1,100}')
+        && p.get('seasonKey', '').matches('^(|holy_week|pascha|nativity|epiphany|marian|fast|revival_maximus|revival_moses|summer|apostles|nayrouz|kiahk|great_lent|jonah_fast)$')
+        && optTimestamp(p, 'appliedAt') && optTimestamp(p, 'startsAt') && optTimestamp(p, 'endsAt')
+        && opts is list && opts.size() <= 8
+        && opts.toSet().size() == opts.size()
+        && opts.hasOnly(['replaceRegular', 'hideMeetings', 'hideClinics', 'heroMotionOff', 'weddingOff',
+                         'live', 'pdf', 'theme'])
+        && validSeasonPresetPrev(p.get('previous', {}))
+        && validSeasonPresetStaged(p.get('staged', null));
     }
 
     function validProgramOptions(d, k) {

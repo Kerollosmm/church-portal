@@ -4822,6 +4822,109 @@ describe('Phase 10 PR-0: jonah_fast & replaceWeekdays', () => {
   });
 });
 
+// ---------------------------------------------------------------------------
+// Phase 10 PR-2a: optional `staged` live-stream target inside seasonPreset.
+// Lets a preset carry the live URL / end time before it is applied, without
+// touching the live settings/features fields until the season starts.
+describe('Phase 10 PR-2a: seasonPreset.staged live target', () => {
+  const ref = () => doc(db(EDITOR), 'settings', 'features');
+  const stamp = (uid = EDITOR) => ({ updatedAt: serverTimestamp(), updatedBy: `${uid}@x.test` });
+  const startsAt = Timestamp.fromDate(new Date('2027-04-20T00:00:00Z'));
+  const liveEndsAt = Timestamp.fromDate(new Date('2027-04-20T20:00:00Z'));
+  const liveUrl = 'https://youtube.com/live/abc';
+  // A legacy preset: no `staged`, and the older hideClinics option spelling.
+  const legacyPreset = {
+    seasonId: 'hw', seasonKey: 'holy_week', appliedAt: startsAt, startsAt, endsAt: liveEndsAt,
+    options: ['replaceRegular', 'hideMeetings', 'hideClinics'],
+    previous: { seasonActive: false, meetings: true, clinics: true },
+  };
+
+  test('accepts a staged live URL and end time, up to 500 URL characters', async () => {
+    await assertSucceeds(setDoc(ref(), {
+      theme: 'holyWeek', seasonPreset: { ...legacyPreset, staged: { liveUrl, liveEndsAt } },
+    }));
+    // 500 characters is the longest accepted URL (501 is refused below).
+    await assertSucceeds(updateDoc(ref(), {
+      seasonPreset: { ...legacyPreset, staged: { liveUrl: 'https://youtube.com/' + 'x'.repeat(480), liveEndsAt } },
+    }));
+  });
+
+  test('accepts empty, null, and omitted staged so legacy presets keep working', async () => {
+    await assertSucceeds(setDoc(ref(), {
+      seasonPreset: { ...legacyPreset, staged: { liveUrl: '', liveEndsAt: null } },
+    }));
+    await assertSucceeds(updateDoc(ref(), { seasonPreset: { ...legacyPreset, staged: {} } }));
+    await assertSucceeds(updateDoc(ref(), { seasonPreset: { ...legacyPreset, staged: null } }));
+    await assertSucceeds(updateDoc(ref(), { seasonPreset: legacyPreset }), 'legacy preset without staged');
+  });
+
+  test('worst-case whole-doc settings/features save with a staged preset stays under 1,000 expressions', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'admins', EDITOR), {
+        email: 'editor@x.test', role: 'editor', active: true,
+        expiresAt: Timestamp.fromDate(new Date(Date.now() + 86_400_000)),
+      });
+    });
+    const owner = db(OWNER);
+    await assertSucceeds(setDoc(doc(owner, 'settings', 'features'), {
+      ...convert(seed.settings.features), ...stamp(OWNER),
+    }));
+    const fullPreset = {
+      ...legacyPreset,
+      options: ['replaceRegular', 'hideMeetings', 'hideClinics', 'heroMotionOff', 'weddingOff', 'live', 'pdf', 'theme'],
+      previous: {
+        seasonActive: false, replacesRegular: false, meetings: true, clinics: true, heroMotion: true,
+        weddingBookingOff: false, liveUrl: 'https://youtube.com/' + 'x'.repeat(480), liveEndsAt: null,
+        attachmentUrl: 'https://drive.google.com/' + 'x'.repeat(575),
+        attachmentLabelAr: 'ك'.repeat(80), attachmentLabelEn: 'b'.repeat(80), theme: 'burgundy',
+      },
+      staged: { liveUrl: 'https://youtube.com/' + 'x'.repeat(480), liveEndsAt },
+    };
+    await assertSucceeds(setDoc(ref(), {
+      sections: { ...seed.settings.features.sections, meetings: false, clinics: false },
+      heroMotion: false, weddingBookingOff: true, theme: 'holyWeek',
+      liveUrl, liveEndsAt,
+      seasonPreset: fullPreset,
+      ...stamp(),
+    }, { merge: true }));
+  });
+
+  test('rejects staged that is not a map', async () => {
+    await assertSucceeds(setDoc(ref(), { theme: 'burgundy' }));
+    for (const staged of ['bad', 123, []]) {
+      await assertFails(updateDoc(ref(), { seasonPreset: { ...legacyPreset, staged } }), JSON.stringify(staged));
+    }
+  });
+
+  test('rejects unknown staged keys and a liveEndsAt that is not a timestamp', async () => {
+    await assertSucceeds(setDoc(ref(), { theme: 'burgundy' }));
+    for (const staged of [
+      { foo: true },
+      { liveUrl, liveEndsAt: '2027-04-20T20:00:00Z' },
+      { liveUrl, liveEndsAt: 12345 },
+    ]) {
+      await assertFails(updateDoc(ref(), { seasonPreset: { ...legacyPreset, staged } }), JSON.stringify(staged).slice(0, 80));
+    }
+  });
+
+  test('rejects unsafe, spaced, control-character, and oversized staged live URLs', async () => {
+    await assertSucceeds(setDoc(ref(), { theme: 'burgundy' }));
+    for (const bad of [
+      'javascript:alert(1)',
+      'https://localhost?x=a.b',
+      'https://localhost#a.b',
+      'https://user:pass@localhost/x.y',
+      'https://youtube.com/live/a b',
+      'https://youtube.com/live/a\u001fb',
+      'https://youtube.com/' + 'x'.repeat(481),
+      123,
+    ]) {
+      await assertFails(updateDoc(ref(), { seasonPreset: { ...legacyPreset, staged: { liveUrl: bad, liveEndsAt } } }),
+        JSON.stringify(bad).slice(0, 80));
+    }
+  });
+});
+
 
 
 
