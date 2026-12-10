@@ -403,5 +403,32 @@ void main() {
       expect(json['nid'], 'ann-1');
       expect(json['link'], '/');
     });
+
+    group('isTrustedServiceWorkerOrigin', () {
+      const origin = 'https://maximos-domadios-church.web.app';
+      test('accepts exact same origin and empty SW origin quirk', () {
+        expect(isTrustedServiceWorkerOrigin(origin, origin), isTrue);
+        expect(isTrustedServiceWorkerOrigin('', origin), isTrue);
+      });
+      test('rejects foreign origins, prefix spoofs, scheme downgrades, and empty expectedOrigin', () {
+        expect(isTrustedServiceWorkerOrigin('https://evil.example', origin), isFalse);
+        expect(isTrustedServiceWorkerOrigin('https://maximos-domadios-church.web.app.evil.com', origin), isFalse);
+        expect(isTrustedServiceWorkerOrigin('http://maximos-domadios-church.web.app', origin), isFalse);
+        expect(isTrustedServiceWorkerOrigin(origin, ''), isFalse);
+      });
+    });
+
+    test('safeNotificationLink and WebInboxItem.fromJson neutralize external/backslash links', () {
+      expect(safeNotificationLink('https://example.invalid/canary'), '/');
+      expect(safeNotificationLink(r'/\example.org/canary'), '/');
+      expect(safeNotificationLink('//evil.com'), '/');
+      final item = WebInboxItem.fromJson({
+        'nid': 'n1',
+        'title': 't',
+        'body': 'b',
+        'link': 'https://example.invalid/canary',
+      });
+      expect(item.link, '/');
+    });
   });
 }

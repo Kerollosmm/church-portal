@@ -597,6 +597,17 @@ String safeNotificationLink(String? raw) {
   return '/';
 }
 
+/// Returns whether a `MessageEvent.origin` received on `navigator.serviceWorker`
+/// can be trusted for the current page origin.
+///
+/// Some browsers emit an empty `origin` (`""`) on same-origin `client.postMessage`
+/// events delivered to `navigator.serviceWorker`. Only call this on the
+/// `navigator.serviceWorker` listener (never on `window` `message` events).
+bool isTrustedServiceWorkerOrigin(String eventOrigin, String expectedOrigin) {
+  if (eventOrigin.isEmpty) return true;
+  return expectedOrigin.isNotEmpty && eventOrigin == expectedOrigin;
+}
+
 bool _listEquals<T>(List<T> a, List<T> b) {
   if (identical(a, b)) return true;
   if (a.length != b.length) return false;
