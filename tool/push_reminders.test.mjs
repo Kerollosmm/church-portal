@@ -1142,10 +1142,12 @@ describe('runPushReminderPlanner workflow', () => {
       },
     };
     const legacy = {
+      sections: { meetings: false },
       seasonPreset: {
         appliedAt: '2027-04-20T04:00:00.000Z',
         endsAt: '2027-05-01T22:00:00.000Z',
         options: ['hideMeetings'],
+        previous: { meetings: true },
       },
     };
     const cases = [
@@ -1155,9 +1157,9 @@ describe('runPushReminderPlanner workflow', () => {
       ['at endsAt (half-open)', staged, endMs, true],
       ['baseline off wins', { sections: { meetings: false } }, startMs - 1, false],
       ['preset without hideMeetings', { seasonPreset: { ...staged.seasonPreset, options: ['live'] } }, startMs, true],
-      ['legacy before appliedAt', legacy, Date.parse('2027-04-19T04:00:00Z'), true],
+      ['legacy before appliedAt', legacy, Date.parse('2027-04-19T04:00:00Z'), false],
       ['legacy at appliedAt', legacy, Date.parse('2027-04-20T04:00:00Z'), false],
-      ['legacy at endsAt', legacy, endMs, true],
+      ['legacy at endsAt restores previous', legacy, endMs, true],
     ];
     for (const [label, feat, ms, expected] of cases) {
       assert.equal(effectiveMeetingsAt(feat, ms), expected, label);

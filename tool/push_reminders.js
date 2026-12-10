@@ -542,16 +542,28 @@ function isMeetingsHiddenByPreset(preset, instantMs) {
   return endMs === null || instantMs < endMs;
 }
 
+function isLegacyExpiredHideMeetings(preset, instantMs) {
+  if (!presetHidesMeetings(preset)) return false;
+  if (preset.staged !== null && typeof preset.staged === 'object') return false;
+  const endMs = parseMsOrNull(preset.endsAt);
+  return endMs !== null && instantMs >= endMs;
+}
+
 /**
  * Whether meetings are shown at [instantMs] (ADR-141): the stored
  * `sections.meetings` switch, overlaid by a `hideMeetings` season preset
  * inside its half-open window — staged `[startsAt, endsAt)`, legacy from
- * `appliedAt`. Read-only: the Worker never writes `settings/features`.
+ * `appliedAt` (falling back to `previous.meetings` after legacy expiry).
+ * Read-only: the Worker never writes `settings/features`.
  */
 export function effectiveMeetingsAt(features, instantMs) {
+  const preset = features && features.seasonPreset;
+  if (isLegacyExpiredHideMeetings(preset, instantMs)) {
+    const prev = preset.previous;
+    return !(prev && prev.meetings === false);
+  }
   const sections = features && features.sections;
   if (sections && sections.meetings === false) return false;
-  const preset = features && features.seasonPreset;
   return !isMeetingsHiddenByPreset(preset, instantMs);
 }
 

@@ -398,6 +398,13 @@ void main() {
       expect(f.today.liveEndsAt, regularLiveEnd);
     });
 
+    test('a cleared staged deadline falls back to stored liveEndsAt', () {
+      final preset = stagedPreset(options: const ['live'])..['staged'] = {'liveUrl': 'https://youtu.be/staged'};
+      final f = baseline(preset: preset).effectiveAt(during);
+      expect(f.today.liveUrl, 'https://youtu.be/staged');
+      expect(f.today.liveEndsAt, regularLiveEnd);
+    });
+
     test('a legacy preset still restores the switches at endsAt', () {
       final stored = FeatureSettings.fromMap({
         'sections': {'meetings': false},

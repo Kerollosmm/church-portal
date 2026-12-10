@@ -501,15 +501,23 @@ PresetWrites planSyncEnd(SeasonPreset p, DateTime seasonEnd, {DateTime? storedLi
 /// legacy preset the same pull-in writes the live `liveEndsAt` when
 /// [storedLiveEndsAt] still equals the preset's old end (not edited by hand
 /// since); a hand-edited live end is left alone.
-PresetWrites planSyncDates(SeasonPreset p, {DateTime? startsAt, DateTime? endsAt, DateTime? storedLiveEndsAt}) {
-  final newEnd = endsAt ?? p.endsAt;
+const _keepDate = Object();
+
+PresetWrites planSyncDates(
+  SeasonPreset p, {
+  Object? startsAt = _keepDate,
+  Object? endsAt = _keepDate,
+  DateTime? storedLiveEndsAt,
+}) {
+  final newStart = identical(startsAt, _keepDate) ? p.startsAt : startsAt as DateTime?;
+  final newEnd = identical(endsAt, _keepDate) ? p.endsAt : endsAt as DateTime?;
   final shortened = newEnd != null && p.endsAt != null && newEnd.isBefore(p.endsAt!);
   final pullStaged = p.isStaged && shortened && p.stagedLiveEndsAt == p.endsAt;
   final synced = SeasonPreset(
     seasonId: p.seasonId,
     seasonKey: p.seasonKey,
     appliedAt: p.appliedAt,
-    startsAt: startsAt ?? p.startsAt,
+    startsAt: newStart,
     endsAt: newEnd,
     options: p.options,
     previous: p.previous,

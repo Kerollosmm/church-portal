@@ -258,6 +258,10 @@ void main() {
       })!;
       final untouched = SeasonPreset.fromMap(planSyncDates(edited, endsAt: shorter).features['seasonPreset'])!;
       expect(untouched.stagedLiveEndsAt, _start);
+
+      final cleared = SeasonPreset.fromMap(planSyncDates(p, startsAt: null, endsAt: null).features['seasonPreset'])!;
+      expect(cleared.startsAt, isNull);
+      expect(cleared.endsAt, isNull);
     });
 
     test('planApplyOverExpired restores an expired staged preset of another season', () {

@@ -566,7 +566,7 @@ class FeatureSettings {
       theme: _stagedTheme(p),
       heroMotion: p.has(PresetOption.heroMotionOff) ? false : heroMotion,
       weddingBookingOff: p.has(PresetOption.weddingOff) ? true : weddingBookingOff,
-      today: stagedLive ? _todayWithLive(today, p.stagedLiveUrl, p.stagedLiveEndsAt) : today,
+      today: stagedLive ? _todayWithLive(today, p.stagedLiveUrl, p.stagedLiveEndsAt ?? today.liveEndsAt) : today,
     );
   }
 

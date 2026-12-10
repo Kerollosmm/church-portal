@@ -144,7 +144,25 @@ class _SeasonPresetScreenState extends State<SeasonPresetScreen> {
   List<Liturgy> _liturgies = const [];
   StreamSubscription<List<AdminDoc>>? _liturgySub;
   Timer? _liturgyStop;
+  Timer? _phaseTimer;
+  DateTime? _phaseTarget;
   bool _liturgiesLoading = false;
+
+  void _schedulePhaseRebuild(SeasonPreset? p, DateTime now) {
+    final target = p == null || !p.isStaged
+        ? p?.endsAt
+        : (p.startsAt != null && now.isBefore(p.startsAt!) ? p.startsAt : p.endsAt);
+    final next = target != null && now.isBefore(target) ? target : null;
+    if (next == _phaseTarget) return;
+    _phaseTimer?.cancel();
+    _phaseTarget = next;
+    if (next == null) return;
+    _phaseTimer = Timer(next.difference(now) + const Duration(milliseconds: 50), () {
+      if (!mounted) return;
+      _phaseTarget = null;
+      setState(() {});
+    });
+  }
 
   DateTime _now() => (widget.now ?? DateTime.now)();
 
@@ -164,6 +182,7 @@ class _SeasonPresetScreenState extends State<SeasonPresetScreen> {
     }
     _liturgySub?.cancel();
     _liturgyStop?.cancel();
+    _phaseTimer?.cancel();
     super.dispose();
   }
 
@@ -405,9 +424,12 @@ class _SeasonPresetScreenState extends State<SeasonPresetScreen> {
       // A staged/running preset (or the same season) still blocks; only an
       // expired preset of another season may be replaced (ADR-141).
       final existing = SeasonPreset.fromMap(stored?['seasonPreset']);
+      final sameExpiredTarget = overExpiredOnScreen &&
+          existing != null &&
+          existing.seasonId == existingOnScreen.seasonId &&
+          existing.appliedAt == existingOnScreen.appliedAt;
       if (seasonDoc == null ||
-          (existing != null &&
-              (existing.seasonId == season.id || !existing.expiredAt(now)))) {
+          (existing != null && (!sameExpiredTarget || existing.seasonId == season.id || !existing.expiredAt(now)))) {
         throw const PresetConflict();
       }
       // The long-replace warning confirmed must still hold for the fresh
@@ -520,6 +542,7 @@ class _SeasonPresetScreenState extends State<SeasonPresetScreen> {
           final raw = featuresSnap.data?.data;
           final seasons = _sorted(seasonsSnap.data!, now);
           final preset = SeasonPreset.fromMap(raw?['seasonPreset']);
+          _schedulePhaseRebuild(preset, now);
           return ListView(
             padding: const EdgeInsets.all(12),
             children: [
@@ -553,7 +576,7 @@ class _SeasonPresetScreenState extends State<SeasonPresetScreen> {
     final season = seasons.where((s) => s.id == p.seasonId).firstOrNull;
     final name = season != null ? _seasonName(context, season) : choiceLabel(context, p.seasonKey);
     // ADR-141 three states: staged (before startsAt), running, expired.
-    final staged = !p.seasonRunningAt(now) && !p.expiredAt(now);
+    final staged = p.isStaged && !p.seasonRunningAt(now) && !p.expiredAt(now);
     final expired = p.expiredAt(now);
     final datesChanged = season != null && (season.startsAt != p.startsAt || season.endsAt != p.endsAt);
     return Card(
