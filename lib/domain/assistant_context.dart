@@ -339,7 +339,7 @@ void _appendSeasonalSchedules(
     ...listed,
     for (final s in d.seasons)
       if (isSeasonAnnounced(s, d.now) &&
-          (s.replacesRegular || s.replaceWeekdays.isNotEmpty || s.replaceDates.isNotEmpty) &&
+          (s.replacesRegular || s.replaceWeekdays.isNotEmpty) &&
           s.startsAt != null &&
           s.endsAt != null &&
           !s.endsAt!.isBefore(d.now) &&
