@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/l10n.dart';
@@ -6,24 +8,23 @@ import '../../data/admin_repository.dart';
 import '../../data/error_reporting.dart';
 import '../../domain/daily_verse.dart';
 import '../../domain/features.dart';
-import '../../domain/image_style.dart';
 import '../../domain/revisions.dart';
-import 'admin_stream_error.dart';
 import 'admin_strings.dart';
 import 'admin_validators.dart';
 import 'confirm_named.dart';
-import 'occasion_editor.dart';
+import 'features_doc_shell.dart';
 import 'save_diff.dart';
 import 'screen_header.dart';
 import 'state_switch.dart';
 import 'unsaved_bar.dart';
 import 'unsaved_guard.dart';
 
-/// Section on/off switches + home layout (settings/features).
+/// Section on/off switches, home layout, unified Hero (including `heroImageUrl`
+/// from `settings/church`), daily verse, page headers, and footer.
 class FeaturesScreen extends StatefulWidget {
   final AdminBackend repo;
 
-  /// Keys of the church seasons active now (ADR-043; "theme in force").
+  /// Kept for backward compatibility; themes now live in `AppearanceScreen`.
   final List<String> activeSeasonKeys;
 
   /// Owner-only controls such as toggling the English version (P2-27b).
@@ -41,299 +42,171 @@ class FeaturesScreen extends StatefulWidget {
 }
 
 class _FeaturesScreenState extends State<FeaturesScreen> {
-  late Stream<AdminDoc?> _stream = widget.repo.watchDoc('settings/features');
-  AdminRevision? _revision;
-  int _revEpoch = 0;
-  bool _reverting = false;
+  StreamSubscription<AdminDoc?>? _churchSub;
+  AdminDoc? _churchDoc;
+  AdminDoc? _latestChurchDoc;
+  bool _churchLoaded = false;
+  GlobalKey<FeaturesEditorState>? _editorKey;
+
+  bool get _editorLocked {
+    final editor = _editorKey?.currentState;
+    return (editor?.dirty ?? false) || (editor?.saving ?? false);
+  }
 
   @override
   void initState() {
     super.initState();
-    _loadRevision();
+    _subscribeChurch();
   }
 
-  Future<void> _loadRevision() async {
-    final epoch = ++_revEpoch;
-    try {
-      final rev = await widget.repo.getRevision('settings', 'features');
-      if (!mounted || epoch != _revEpoch) return;
-      setState(() => _revision = rev);
-    } catch (_) {
-      // Best effort: never block editing if revision fetch fails.
-    }
-  }
-
-  bool get _canRevert {
-    final rev = _revision;
-    if (rev == null || rev.isEmpty) return false;
-    if (rev.ownerOnly && !widget.isOwner) return false;
-    return isRevisionApplicableToKeys(rev, featuresEditorRevisionKeys);
-  }
-
-  Future<void> _handleRevert() async {
-    if (_reverting) return;
-    final rev = _revision;
-    final doc = _shown;
-    if (rev == null || doc == null || !_canRevert) return;
-    final messenger = ScaffoldMessenger.maybeOf(context);
-    final isAr = context.isAr;
-    final currentF = FeatureSettings.fromMap(doc.data);
-    final revertedF = FeatureSettings.fromMap(applyRevisionPatch(currentF.toMap(), rev));
-    var diff = buildFeaturesSaveDiffRows(
-      currentF,
-      revertedF,
-      isAr: isAr,
-      tr: context.tr,
-    );
-    if (diff.isEmpty) {
-      final fallbackRows = [
-        for (final k in rev.affectedKeys.take(maxSaveDiffRows)) SaveDiffRow(label: k, changedOnly: true),
-      ];
-      final overflow = rev.affectedKeys.length > maxSaveDiffRows ? rev.affectedKeys.length - maxSaveDiffRows : 0;
-      diff = SaveDiffSummary(rows: fallbackRows, overflowCount: overflow);
-    }
-    final metaLine = (rev.savedBy.isNotEmpty || rev.savedAt != null)
-        ? context.tr('revertSavedMeta', {
-            'u': rev.savedBy.isNotEmpty ? rev.savedBy : '—',
-            't': rev.savedAt != null ? fmtDateTime(rev.savedAt!) : '—',
-          })
-        : null;
-    final dirty = _editorKey.currentState?.dirty ?? false;
-    final confirmed = await confirmSaveDiff(
-      context,
-      diff,
-      title: context.tr('revertConfirmTitle'),
-      summary: dirty ? context.tr('revertConfirmSummaryDiscardUnsaved') : context.tr('revertConfirmSummary'),
-      actionLabel: context.tr('revertLastSave'),
-      metadataLine: metaLine,
-    );
-    if (!confirmed || !mounted) return;
-
-    final writes = featuresSaveWrites(revertedF, doc.data);
-    final revertedMsg = context.tr('reverted');
-    final failedTpl = context.tr('revertFailed', {'e': '{e}'});
-    setState(() => _reverting = true);
-    try {
-      final result = await widget.repo.revertWithRevision(
-        revision: rev,
-        docWriteChunks: writes,
-        currentDocData: doc.data,
-        expectedDocUpdatedAt: doc.updatedAt,
-        expectedRevSavedAt: rev.savedAt,
-        buildSwappedRevision: (preRevertDoc, currentRev) {
-          final curMap = FeatureSettings.fromMap(preRevertDoc).toMap();
-          final revMap = applyRevisionPatch(curMap, currentRev);
-          return buildRevisionPayload(
-            'settings',
-            'features',
-            curMap,
-            revMap,
-            savedBy: widget.repo.actor,
-          );
-        },
-      );
-      if (!mounted) return;
-      setState(() {
-        _shown = AdminDoc(
-          doc.id,
-          {
-            ...result.docData,
-            'updatedAt': ?result.updatedAt,
-          },
-        );
-        _revision = result.swappedRevision;
-        _editorKey = GlobalKey<FeaturesEditorState>();
-      });
-      messenger?.showSnackBar(SnackBar(content: Text(revertedMsg)));
-    } catch (e) {
-      if (mounted) {
-        messenger?.showSnackBar(
-          SnackBar(content: Text(failedTpl.replaceAll('{e}', formatAdminError(e, isAr: isAr)))),
-        );
-        if (e is StaleDocumentException) {
-          _loadRevision();
+  void _subscribeChurch() {
+    _churchSub?.cancel();
+    _churchSub = widget.repo.watchDoc('settings/church').listen(
+      (doc) {
+        if (!mounted) return;
+        _latestChurchDoc = doc;
+        _churchLoaded = true;
+        if (!_editorLocked) {
+          setState(() => _churchDoc = doc);
         }
-      }
-    } finally {
-      if (mounted) setState(() => _reverting = false);
+      },
+      onError: (_) {
+        // Best effort: never block editing settings/features if church stream fails.
+      },
+    );
+  }
+
+  void _reconcileChurchDoc() {
+    if (!mounted || !_churchLoaded || _editorLocked) return;
+    if (!identical(_churchDoc, _latestChurchDoc)) {
+      setState(() => _churchDoc = _latestChurchDoc);
     }
   }
 
   @override
   void didUpdateWidget(covariant FeaturesScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
-    // A different backend: re-bind the stream and rebuild the form from it.
     if (widget.repo != oldWidget.repo) {
-      _stream = widget.repo.watchDoc('settings/features');
-      _shown = null;
-      _loaded = false;
-      _revision = null;
-      _editorKey = GlobalKey<FeaturesEditorState>();
-      _loadRevision();
-    } else if (widget.isOwner != oldWidget.isOwner) {
-      _loadRevision();
+      _churchDoc = null;
+      _latestChurchDoc = null;
+      _churchLoaded = false;
+      _subscribeChurch();
     }
   }
 
-  /// A fresh key per shown version rebuilds the editor from that version.
-  GlobalKey<FeaturesEditorState> _editorKey = GlobalKey<FeaturesEditorState>();
+  @override
+  void dispose() {
+    _churchSub?.cancel();
+    super.dispose();
+  }
 
-  /// The stored version the editor shows; a newer one replaces it only when
-  /// there are no unsaved local edits (otherwise a banner offers a reload).
-  AdminDoc? _shown;
-  bool _loaded = false;
-
-  void _retry() {
-    setState(() {
-      _stream = widget.repo.watchDoc('settings/features');
-      _shown = null;
-      _loaded = false;
-      _revision = null;
-      _editorKey = GlobalKey<FeaturesEditorState>();
-    });
-    _loadRevision();
+  Future<void> _saveHeroImageUrl(String heroImageUrl) async {
+    final preChurch = _churchDoc;
+    final expected = await widget.repo.saveDocFresh(
+      'settings/church',
+      {'heroImageUrl': heroImageUrl},
+      expectedUpdatedAt: preChurch?.updatedAt,
+      allowCreate: preChurch == null,
+    );
+    if (preChurch != null) {
+      final beforeMap = Map<String, dynamic>.from(preChurch.data);
+      final afterMap = {...beforeMap, 'heroImageUrl': heroImageUrl};
+      final nextRev = buildRevisionPayload(
+        'settings',
+        'church',
+        beforeMap,
+        afterMap,
+        savedBy: widget.repo.actor,
+      );
+      if (nextRev != null) {
+        try {
+          await widget.repo.saveRevision(nextRev, expectedDocUpdatedAt: expected);
+        } catch (e, st) {
+          if (e is! StaleDocumentException) {
+            ErrorReporting.capture(e, st, section: 'admin.revisions');
+          }
+        }
+      }
+    }
+    if (mounted && _churchDoc?.updatedAt == preChurch?.updatedAt) {
+      final nextChurch = AdminDoc(
+        preChurch?.id ?? 'church',
+        {
+          ...?preChurch?.data,
+          'heroImageUrl': heroImageUrl,
+          'updatedAt': ?expected,
+        },
+      );
+      setState(() {
+        _churchDoc = nextChurch;
+        if (_latestChurchDoc == null || _latestChurchDoc?.updatedAt == preChurch?.updatedAt) {
+          _latestChurchDoc = nextChurch;
+        }
+      });
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    registerAdminStrings();
-    return StreamBuilder<AdminDoc?>(
-      // A new stream (another backend) gets a fresh StreamBuilder: a reused one
-      // keeps the old backend's last snapshot while waiting, and that stale
-      // document would then be marked as loaded.
-      key: ObjectKey(_stream),
-      stream: _stream,
-      builder: (context, snap) {
-        if (snap.hasError) {
-          return AdminStreamErrorView(
-            error: snap.error!,
-            stackTrace: snap.stackTrace,
-            section: 'admin_features',
-            source: 'features_stream',
-            onRetry: _retry,
-          );
-        }
-        if (snap.connectionState == ConnectionState.waiting && !snap.hasData) {
-          return const Center(child: CircularProgressIndicator());
-        }
-        final latest = snap.data;
-        final changed = !_loaded || latest?.updatedAt != _shown?.updatedAt || (latest == null) != (_shown == null);
-        final editor = _editorKey.currentState;
-        final saving = editor?.saving ?? false;
-        final dirty = editor?.dirty ?? false;
-        final echo =
-            _loaded && editor != null && isEchoOfEditor(_shown?.data ?? const {}, latest?.data, editor.collect().toMap());
-        if (changed && (!dirty && !saving && !_reverting || echo)) {
-          // The snapshot of our own save keeps the form and its scroll position.
-          if (_loaded && !echo) {
-            _editorKey = GlobalKey<FeaturesEditorState>();
-            _loadRevision();
+    return FeaturesDocShell<FeaturesEditorState>(
+      repo: widget.repo,
+      allowedKeys: sectionsAndHomeRevisionKeys,
+      isOwner: widget.isOwner,
+      onRetry: _subscribeChurch,
+      builder: (
+        context, {
+        required editorKey,
+        required initial,
+        required exists,
+        required updatedAt,
+        required updatedBy,
+        required canRevert,
+        required reverting,
+        required onRevert,
+        required onSave,
+      }) {
+        if (_editorKey != editorKey) {
+          _editorKey = editorKey;
+          if (_churchLoaded && !identical(_churchDoc, _latestChurchDoc)) {
+            _churchDoc = _latestChurchDoc;
           }
-          _shown = latest;
-          _loaded = true;
         }
-        final stale = changed && (dirty || saving) && !echo;
-        final doc = _shown;
-        return Column(children: [
-          if (stale)
-            MaterialBanner(
-              content: Text(context.tr('updatedElsewhere')),
-              actions: [
-                TextButton(
-                  onPressed: () {
-                    setState(() {
-                      _shown = latest;
-                      _editorKey = GlobalKey<FeaturesEditorState>();
-                    });
-                    _loadRevision();
-                  },
-                  child: Text(context.tr('reload')),
-                ),
-              ],
-            ),
-          Expanded(
-            child: FeaturesEditor(
-              key: _editorKey,
-              initial: FeatureSettings.fromMap(doc?.data),
-              exists: doc != null,
-              updatedAt: doc?.updatedAt,
-              updatedBy: doc?.updatedBy ?? '',
-              activeSeasonKeys: widget.activeSeasonKeys,
-              isOwner: widget.isOwner,
-              canRevert: _canRevert,
-              reverting: _reverting,
-              onRevert: _canRevert ? _handleRevert : null,
-              onSave: (f) async {
-                final preDoc = doc;
-                final writes = featuresSaveWrites(f, preDoc?.data);
-                var expected = preDoc?.updatedAt;
-                for (final w in writes) {
-                  expected = await widget.repo.saveDocFresh(
-                    'settings/features',
-                    w,
-                    expectedUpdatedAt: expected,
-                    allowCreate: preDoc == null,
-                  );
-                }
-                if (preDoc != null) {
-                  final beforeMap = FeatureSettings.fromMap(preDoc.data).toMap();
-                  final afterMap = Map<String, dynamic>.from(beforeMap);
-                  for (final w in writes) {
-                    afterMap.addAll(w);
-                  }
-                  final nextRev = buildRevisionPayload(
-                    'settings',
-                    'features',
-                    beforeMap,
-                    afterMap,
-                    savedBy: widget.repo.actor,
-                  );
-                  // Accepted 1-snapshot-per-doc residual (#160): non-owner editors cannot
-                  // replace an existing ownerOnly revision on settings/features so the
-                  // owner's ability to revert owner-only keys is preserved.
-                  if (nextRev != null && (widget.isOwner || _revision?.ownerOnly != true)) {
-                    try {
-                      final savedRev = await widget.repo.saveRevision(
-                        nextRev,
-                        expectedDocUpdatedAt: expected,
-                      );
-                      if (mounted && savedRev != null) {
-                        setState(() => _revision = savedRev);
-                      }
-                    } catch (e, st) {
-                      if (e is! StaleDocumentException) {
-                        ErrorReporting.capture(e, st, section: 'admin.revisions');
-                      }
-                    }
-                  }
-                }
-                if (mounted && _shown?.updatedAt == preDoc?.updatedAt) {
-                  setState(() {
-                    _shown = AdminDoc(
-                      preDoc?.id ?? 'features',
-                      {
-                        ...?preDoc?.data,
-                        for (final w in writes) ...w,
-                        'updatedAt': ?expected,
-                      },
-                    );
-                  });
-                }
-              },
-            ),
-          ),
-        ]);
+        final heroImageUrl = (_churchDoc?.data['heroImageUrl'] is String)
+            ? (_churchDoc!.data['heroImageUrl'] as String).trim()
+            : '';
+        return FeaturesEditor(
+          key: editorKey,
+          initial: initial,
+          initialHeroImageUrl: heroImageUrl,
+          exists: exists,
+          updatedAt: updatedAt,
+          updatedBy: updatedBy,
+          isOwner: widget.isOwner,
+          canRevert: canRevert,
+          reverting: reverting,
+          onRevert: onRevert,
+          onSave: onSave,
+          onSaveHeroImage: _saveHeroImageUrl,
+          onClean: _reconcileChurchDoc,
+        );
       },
     );
   }
 }
 
 /// The writes that save [next] over the [stored] settings/features document:
-/// everything else first, then `pageHeaders` on its own when it changed.
-/// Firestore evaluates at most 1,000 rule expressions per request and every
-/// page header that changes is validated (validPageHeaders): the whole
-/// document plus all 8 pages in one write exceeds it (ADR-020).
-List<Map<String, dynamic>> featuresSaveWrites(FeatureSettings next, Map<String, dynamic>? stored) {
+/// everything else first, then `pageHeaders`, `occasions`, and `themeColors`
+/// in their own writes when changed.
+///
+/// When [allowedKeys] is supplied, only keys within that scope that actually
+/// changed relative to [stored] are written (and an empty base chunk is
+/// omitted), so split screens never clobber keys owned by sibling screens and
+/// stay well within Firestore's 1,000-expression rules budget (ADR-020).
+List<Map<String, dynamic>> featuresSaveWrites(
+  FeatureSettings next,
+  Map<String, dynamic>? stored, {
+  Set<String>? allowedKeys,
+}) {
   // Colour edits are stored auto-corrected for contrast (ADR-025).
   final base = next.copyWith(occasions: next.occasions.withReadableCustom()).toMap();
   final headers = base.remove('pageHeaders');
@@ -342,12 +215,20 @@ List<Map<String, dynamic>> featuresSaveWrites(FeatureSettings next, Map<String, 
   final occasions = base.remove('occasions');
   final colors = base.remove('themeColors');
   final storedF = FeatureSettings.fromMap(stored);
-  final writeOccasions = (stored != null && stored.containsKey('occasions'))
-      ? !sameValue(occasions, storedF.occasions.toMap())
-      : !sameValue(occasions, OccasionConfig.defaults.toMap());
-  final writeColors = (stored != null && stored.containsKey('themeColors'))
-      ? !sameValue(colors, storedF.occasions.colorsToMap())
-      : (colors as Map).isNotEmpty;
+  final storedMap = storedF.toMap();
+
+  final allowHeaders = allowedKeys == null || allowedKeys.contains('pageHeaders');
+  final allowOccasions = allowedKeys == null || allowedKeys.contains('occasions');
+  final allowColors = allowedKeys == null || allowedKeys.contains('themeColors');
+
+  final writeOccasions = allowOccasions &&
+      ((stored != null && stored.containsKey('occasions'))
+          ? !sameValue(occasions, storedF.occasions.toMap())
+          : !sameValue(occasions, OccasionConfig.defaults.toMap()));
+  final writeColors = allowColors &&
+      ((stored != null && stored.containsKey('themeColors'))
+          ? !sameValue(colors, storedF.occasions.colorsToMap())
+          : (colors as Map).isNotEmpty);
   // Owner-only switch (P2-27b): never write it when unchanged so editors
   // saving sections/layout do not hit the owner-only rule check.
   if (next.englishEnabled == storedF.englishEnabled) base.remove('englishEnabled');
@@ -375,10 +256,20 @@ List<Map<String, dynamic>> featuresSaveWrites(FeatureSettings next, Map<String, 
   }
   // Same for dailyVerse: on + daily rotation is the default when missing.
   if (next.dailyVerse.isDefault && (stored == null || !stored.containsKey('dailyVerse'))) base.remove('dailyVerse');
-  final before = FeatureSettings.fromMap(stored).toMap()['pageHeaders'];
+
+  if (allowedKeys != null) {
+    base.removeWhere((k, v) => !allowedKeys.contains(k) || sameValue(v, storedMap[k]));
+  }
+
+  final beforeHeaders = storedMap['pageHeaders'];
+  final writeHeaders = allowHeaders &&
+      (allowedKeys == null
+          ? (stored == null || !stored.containsKey('pageHeaders') || !sameValue(headers, beforeHeaders))
+          : !sameValue(headers, beforeHeaders));
+
   return [
-    base,
-    if (stored == null || !stored.containsKey('pageHeaders') || !sameValue(headers, before)) {'pageHeaders': headers},
+    if (allowedKeys == null || base.isNotEmpty) base,
+    if (writeHeaders) {'pageHeaders': headers},
     if (writeOccasions) {'occasions': occasions},
     if (writeColors) {'themeColors': colors},
   ];
@@ -386,10 +277,13 @@ List<Map<String, dynamic>> featuresSaveWrites(FeatureSettings next, Map<String, 
 
 class FeaturesEditor extends StatefulWidget {
   final FeatureSettings initial;
+  final String initialHeroImageUrl;
   final bool exists;
   final DateTime? updatedAt;
   final String updatedBy;
   final Future<void> Function(FeatureSettings) onSave;
+  final Future<void> Function(String heroImageUrl)? onSaveHeroImage;
+  final VoidCallback? onClean;
   final bool isOwner;
   final bool canRevert;
   final bool reverting;
@@ -399,6 +293,9 @@ class FeaturesEditor extends StatefulWidget {
     super.key,
     required this.initial,
     required this.onSave,
+    this.initialHeroImageUrl = '',
+    this.onSaveHeroImage,
+    this.onClean,
     this.exists = true,
     this.updatedAt,
     this.updatedBy = '',
@@ -409,23 +306,22 @@ class FeaturesEditor extends StatefulWidget {
     this.onRevert,
   });
 
-  /// See [FeaturesScreen.activeSeasonKeys].
+  /// Kept for backward compatibility; themes now live in `AppearanceScreen`.
   final List<String> activeSeasonKeys;
 
   @override
   State<FeaturesEditor> createState() => FeaturesEditorState();
 }
 
-class FeaturesEditorState extends State<FeaturesEditor> {
+class FeaturesEditorState extends State<FeaturesEditor> implements FeaturesDomainEditorState {
   late FeatureSettings f = widget.initial;
+  late String _savedHeroImageUrl = widget.initialHeroImageUrl.trim();
   late final Map<String, TextEditingController> _t = {
     'heroTitleAr': TextEditingController(text: f.heroTitleAr),
     'heroTitleEn': TextEditingController(text: f.heroTitleEn),
     'heroSubtitleAr': TextEditingController(text: f.heroSubtitleAr),
     'heroSubtitleEn': TextEditingController(text: f.heroSubtitleEn),
-    'bannerAr': TextEditingController(text: f.bannerAr),
-    'bannerEn': TextEditingController(text: f.bannerEn),
-    'bannerLink': TextEditingController(text: f.bannerLink),
+    'heroImageUrl': TextEditingController(text: _savedHeroImageUrl),
     'footerNoteAr': TextEditingController(text: f.footer.noteAr),
     'footerNoteEn': TextEditingController(text: f.footer.noteEn),
     'verseTextAr': TextEditingController(text: f.dailyVerse.textAr),
@@ -456,14 +352,47 @@ class FeaturesEditorState extends State<FeaturesEditor> {
   };
   final _formKey = GlobalKey<FormState>();
   late FeatureSettings _savedBaseline = widget.initial;
-  int _resetGen = 0;
+  String? _pendingHeroImageUrl;
   bool _dirty = false;
   bool _saving = false;
   bool _pendingReset = false;
 
   /// Unsaved local edits.
+  @override
   bool get dirty => _dirty;
+
+  @override
   bool get saving => _saving;
+
+  String get _currentHeroImageUrl => _t['heroImageUrl']!.text.trim();
+
+  void _reconcilePendingHeroImageUrl() {
+    final pending = _pendingHeroImageUrl;
+    if (pending == null) return;
+    _pendingHeroImageUrl = null;
+    if (pending != _savedHeroImageUrl) {
+      _savedHeroImageUrl = pending;
+      _t['heroImageUrl']!.text = pending;
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant FeaturesEditor oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final nextHero = widget.initialHeroImageUrl.trim();
+    final prevHero = oldWidget.initialHeroImageUrl.trim();
+    if (nextHero != prevHero || _pendingHeroImageUrl != null) {
+      if (!_dirty && !_saving) {
+        _pendingHeroImageUrl = null;
+        if (nextHero != _savedHeroImageUrl) {
+          _savedHeroImageUrl = nextHero;
+          _t['heroImageUrl']!.text = nextHero;
+        }
+      } else if (nextHero != prevHero) {
+        _pendingHeroImageUrl = nextHero;
+      }
+    }
+  }
 
   @override
   void dispose() {
@@ -473,47 +402,76 @@ class FeaturesEditorState extends State<FeaturesEditor> {
     super.dispose();
   }
 
-  void _set(FeatureSettings next) => setState(() {
-        f = next;
-        _dirty = true;
-      });
+  bool _computeDirty(FeatureSettings current) {
+    if (!sameValue(_collectFrom(current).toMap(), _savedBaseline.toMap())) return true;
+    if (_currentHeroImageUrl != _savedHeroImageUrl) return true;
+    return false;
+  }
 
-  FeatureSettings collect() {
-    final baseHeaderEn = f.englishEnabled ? null : _savedBaseline;
-    return f.copyWith(
+  void _set(FeatureSettings next) {
+    final wasDirty = _dirty;
+    setState(() {
+      f = next;
+      _dirty = _computeDirty(next);
+      if (!_dirty && !_saving) _reconcilePendingHeroImageUrl();
+    });
+    if (wasDirty && !_dirty && !_saving) {
+      widget.onClean?.call();
+    }
+  }
+
+  void _onFieldChanged(String _) {
+    final nextDirty = _computeDirty(f);
+    if (nextDirty != _dirty) {
+      final becameClean = _dirty && !nextDirty;
+      setState(() {
+        _dirty = nextDirty;
+        if (!_dirty && !_saving) _reconcilePendingHeroImageUrl();
+      });
+      if (becameClean && !_saving) {
+        widget.onClean?.call();
+      }
+    }
+  }
+
+  FeatureSettings _collectFrom(FeatureSettings base) {
+    final baseHeaderEn = base.englishEnabled ? null : _savedBaseline;
+    return base.copyWith(
       heroTitleAr: _t['heroTitleAr']!.text.trim(),
       heroTitleEn: baseHeaderEn != null ? baseHeaderEn.heroTitleEn : _t['heroTitleEn']!.text.trim(),
       heroSubtitleAr: _t['heroSubtitleAr']!.text.trim(),
       heroSubtitleEn: baseHeaderEn != null ? baseHeaderEn.heroSubtitleEn : _t['heroSubtitleEn']!.text.trim(),
-      bannerAr: _t['bannerAr']!.text.trim(),
-      bannerEn: baseHeaderEn != null ? baseHeaderEn.bannerEn : _t['bannerEn']!.text.trim(),
-      bannerLink: _t['bannerLink']!.text.trim(),
       pageHeaders: {
         for (final p in CustomizablePages.all)
-          if (_pageCustom(p) case final PageCustom c when !c.isEmpty) p: c,
+          if (_pageCustom(p, englishEnabled: base.englishEnabled) case final PageCustom c when !c.isEmpty) p: c,
       },
       footer: FooterConfig(
-        showPhones: f.footer.showPhones,
-        showSocials: f.footer.showSocials,
-        showQuickLinks: f.footer.showQuickLinks,
+        showPhones: base.footer.showPhones,
+        showSocials: base.footer.showSocials,
+        showQuickLinks: base.footer.showQuickLinks,
         noteAr: _t['footerNoteAr']!.text.trim(),
         noteEn: baseHeaderEn != null ? baseHeaderEn.footer.noteEn : _t['footerNoteEn']!.text.trim(),
       ),
       // Daily mode hides (and so does not validate) the fixed-verse fields:
       // save them cleared so an over-long hidden draft cannot fail the save.
-      dailyVerse: f.dailyVerse.mode == DailyVerseConfig.fixed
-          ? f.dailyVerse.copyWith(
+      dailyVerse: base.dailyVerse.mode == DailyVerseConfig.fixed
+          ? base.dailyVerse.copyWith(
               textAr: _t['verseTextAr']!.text.trim(),
               refAr: _t['verseRefAr']!.text.trim(),
               textEn: baseHeaderEn != null ? baseHeaderEn.dailyVerse.textEn : _t['verseTextEn']!.text.trim(),
-              refEn: baseHeaderEn != null ? baseHeaderEn.dailyVerse.refEn : _t['verseRefEn']!.text.trim())
+              refEn: baseHeaderEn != null ? baseHeaderEn.dailyVerse.refEn : _t['verseRefEn']!.text.trim(),
+            )
           : const DailyVerseConfig(),
     );
   }
 
-  PageCustom _pageCustom(String p) {
+  @override
+  FeatureSettings collect() => _collectFrom(f);
+
+  PageCustom _pageCustom(String p, {bool? englishEnabled}) {
     String v(String k) => _pages[p]![k]!.text.trim();
-    final saved = f.englishEnabled ? null : _savedBaseline.pageHeader(p);
+    final enOn = englishEnabled ?? f.englishEnabled;
+    final saved = enOn ? null : _savedBaseline.pageHeader(p);
     return PageCustom(
       titleAr: v('titleAr'),
       titleEn: saved != null ? saved.titleEn : v('titleEn'),
@@ -551,11 +509,14 @@ class FeaturesEditorState extends State<FeaturesEditor> {
       return;
     }
     final collected = collect();
+    final nextHeroImageUrl = _currentHeroImageUrl;
     final diff = buildFeaturesSaveDiffRows(
       _savedBaseline,
       collected,
       isAr: context.isAr,
       tr: context.tr,
+      beforeHeroImageUrl: _savedHeroImageUrl,
+      afterHeroImageUrl: nextHeroImageUrl,
     );
     if (diff.isNotEmpty) {
       final confirmed = await confirmSaveDiff(context, diff);
@@ -565,24 +526,45 @@ class FeaturesEditorState extends State<FeaturesEditor> {
     final ok = context.tr('saved');
     final failed = context.tr('saveFailed', {'e': '{e}'});
     final isAr = context.isAr;
+    final featuresChanged = !sameValue(collected.toMap(), _savedBaseline.toMap());
+    final heroImageChanged = nextHeroImageUrl != _savedHeroImageUrl;
     setState(() => _saving = true);
     try {
-      await widget.onSave(collected);
+      if (featuresChanged || widget.onSaveHeroImage == null) {
+        await widget.onSave(collected);
+        _savedBaseline = collected;
+        f = collected;
+      }
+      if (heroImageChanged && widget.onSaveHeroImage != null) {
+        await widget.onSaveHeroImage!(nextHeroImageUrl);
+        _savedHeroImageUrl = nextHeroImageUrl;
+        _pendingHeroImageUrl = null;
+      }
       messenger.showSnackBar(SnackBar(content: Text(ok)));
       if (mounted) {
         setState(() {
-          _savedBaseline = collected;
-          _dirty = false;
+          _dirty = _computeDirty(f);
         });
       }
     } catch (e) {
       messenger.showSnackBar(SnackBar(content: Text(failed.replaceAll('{e}', formatAdminError(e, isAr: isAr)))));
+      if (mounted) {
+        setState(() {
+          _dirty = _computeDirty(f);
+        });
+      }
     } finally {
       if (mounted) {
-        setState(() => _saving = false);
+        final shouldReconcile = !_pendingReset && !_dirty;
+        setState(() {
+          _saving = false;
+          if (shouldReconcile) _reconcilePendingHeroImageUrl();
+        });
         if (_pendingReset) {
           _pendingReset = false;
           _resetForm();
+        } else if (!_dirty) {
+          widget.onClean?.call();
         }
       }
     }
@@ -595,13 +577,12 @@ class FeaturesEditorState extends State<FeaturesEditor> {
     }
     setState(() {
       f = _savedBaseline;
+      _reconcilePendingHeroImageUrl();
       _t['heroTitleAr']!.text = _savedBaseline.heroTitleAr;
       _t['heroTitleEn']!.text = _savedBaseline.heroTitleEn;
       _t['heroSubtitleAr']!.text = _savedBaseline.heroSubtitleAr;
       _t['heroSubtitleEn']!.text = _savedBaseline.heroSubtitleEn;
-      _t['bannerAr']!.text = _savedBaseline.bannerAr;
-      _t['bannerEn']!.text = _savedBaseline.bannerEn;
-      _t['bannerLink']!.text = _savedBaseline.bannerLink;
+      _t['heroImageUrl']!.text = _savedHeroImageUrl;
       _t['footerNoteAr']!.text = _savedBaseline.footer.noteAr;
       _t['footerNoteEn']!.text = _savedBaseline.footer.noteEn;
       _t['verseTextAr']!.text = _savedBaseline.dailyVerse.textAr;
@@ -614,9 +595,9 @@ class FeaturesEditorState extends State<FeaturesEditor> {
           e.value.text = (header[e.key] as String?) ?? '';
         }
       }
-      _resetGen++;
       _dirty = false;
     });
+    widget.onClean?.call();
   }
 
   Future<void> _cancelEdits() async {
@@ -652,10 +633,12 @@ class FeaturesEditorState extends State<FeaturesEditor> {
   Widget _text(String key, String label,
           {int maxLength = 300,
           bool url = false,
+          bool allowPath = true,
           TextEditingController? controller,
           Key? fieldKey,
           int lines = 1,
-          bool required = false}) =>
+          bool required = false,
+          String? helperText}) =>
       Padding(
         padding: const EdgeInsets.only(bottom: 10),
         child: TextFormField(
@@ -663,19 +646,88 @@ class FeaturesEditorState extends State<FeaturesEditor> {
           controller: controller ?? _t[key],
           minLines: lines,
           maxLines: lines == 1 ? 1 : 8,
-          onChanged: (_) => _dirty ? null : setState(() => _dirty = true),
+          onChanged: _onFieldChanged,
           textDirection: url ? TextDirection.ltr : null,
           autovalidateMode: AutovalidateMode.onUserInteraction,
           validator: (v) {
             final s = (v ?? '').trim();
             if (required && s.isEmpty) return context.tr('required');
             if (s.length > maxLength) return context.tr('tooLong');
-            if (url && s.isNotEmpty && !isValidUrl(s, allowPath: true)) return context.tr('invalidUrl');
+            if (url && s.isNotEmpty && !isValidUrl(s, allowPath: allowPath)) return context.tr('invalidUrl');
             return null;
           },
-          decoration: InputDecoration(labelText: label, hintText: url ? '/mass-schedule  /  https://…' : null),
+          decoration: InputDecoration(
+            labelText: label,
+            hintText: url ? (allowPath ? '/mass-schedule  /  https://…' : 'https://…') : null,
+            helperText: helperText,
+            helperMaxLines: 3,
+          ),
         ),
       );
+
+  Widget _heroImageField(BuildContext context) {
+    final ctrl = _t['heroImageUrl']!;
+    return ListenableBuilder(
+      listenable: ctrl,
+      builder: (context, _) {
+        final url = ctrl.text.trim();
+        final showPreview = url.isNotEmpty && isValidUrl(url, allowPath: false);
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: TextFormField(
+                  key: const ValueKey('features-heroImageUrl'),
+                  controller: ctrl,
+                  onChanged: _onFieldChanged,
+                  textDirection: TextDirection.ltr,
+                  autovalidateMode: AutovalidateMode.onUserInteraction,
+                  validator: (v) {
+                    final s = (v ?? '').trim();
+                    if (s.length > 500) return context.tr('tooLong');
+                    if (s.isNotEmpty && !isValidUrl(s, allowPath: false)) return context.tr('invalidUrl');
+                    return null;
+                  },
+                  decoration: InputDecoration(
+                    labelText: context.tr('heroImageUrl'),
+                    hintText: 'https://…',
+                    helperText: context.tr('heroImageUrlHint'),
+                    helperMaxLines: 3,
+                  ),
+                ),
+              ),
+              if (showPreview) ...[
+                const SizedBox(width: 10),
+                Container(
+                  key: const ValueKey('features-heroImagePreview'),
+                  width: 60,
+                  height: 44,
+                  margin: const EdgeInsets.only(top: 4),
+                  clipBehavior: Clip.antiAlias,
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(8),
+                    color: context.pal.surfaceAlt,
+                    border: Border.all(color: context.pal.hairline),
+                  ),
+                  child: Image.network(
+                    url,
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, _, _) => Icon(
+                      Icons.image_outlined,
+                      size: 20,
+                      color: context.pal.muted,
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        );
+      },
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -687,22 +739,6 @@ class FeaturesEditorState extends State<FeaturesEditor> {
       onBrowserBackDiscard: _resetForm,
       child: Scaffold(
         backgroundColor: context.pal.background,
-        floatingActionButton: _dirty
-            ? null
-            : FloatingActionButton.extended(
-                key: const Key('features-save-idle'),
-                heroTag: 'features-save',
-                backgroundColor: context.pal.muted,
-                foregroundColor: context.pal.onBar,
-                onPressed: (_saving || widget.reverting) ? null : _save,
-                icon: _saving
-                    ? SizedBox.square(
-                        dimension: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2, color: context.pal.onBar),
-                      )
-                    : const Icon(Icons.save),
-                label: Text(context.tr('save')),
-              ),
         bottomNavigationBar: UnsavedBar(
           dirty: _dirty,
           saving: _saving || widget.reverting,
@@ -711,256 +747,204 @@ class FeaturesEditorState extends State<FeaturesEditor> {
           onCancel: _cancelEdits,
         ),
         body: Form(
-        key: _formKey,
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 820),
-            child: ListView(padding: const EdgeInsets.fromLTRB(16, 16, 16, 100), children: [
-              AdminScreenHeader(
-                title: context.tr('featuresAndHome'),
-                help: context.tr('help_features'),
-                padding: const EdgeInsets.only(bottom: 12),
-              ),
-              if (!widget.exists)
-                Card(
-                  color: context.pal.surfaceAlt,
-                  margin: const EdgeInsets.only(bottom: 14),
-                  child: ListTile(
-                    leading: Icon(Icons.info_outline, color: context.pal.primary),
-                    title: Text(context.tr('featuresDefaultsNote')),
-                  ),
-                ),
-              if (widget.updatedAt != null)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 10),
-                  child: Text(
-                    context.tr('updatedBy', {'t': fmtDateTime(widget.updatedAt!), 'u': widget.updatedBy}),
-                    style: TextStyle(color: context.pal.muted, fontSize: 12),
-                  ),
-                ),
-              if (widget.canRevert && widget.onRevert != null)
-                Padding(
+          key: _formKey,
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 820),
+              child: ListView(padding: const EdgeInsets.fromLTRB(16, 16, 16, 100), children: [
+                AdminScreenHeader(
+                  title: context.tr('featuresAndHome'),
+                  help: context.tr('help_features'),
                   padding: const EdgeInsets.only(bottom: 12),
-                  child: Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      OutlinedButton.icon(
-                        key: const Key('editor-revert-last-save'),
-                        onPressed: (_saving || widget.reverting) ? null : widget.onRevert,
-                        icon: widget.reverting
-                            ? const SizedBox.square(
-                                dimension: 18,
-                                child: CircularProgressIndicator(strokeWidth: 2),
-                              )
-                            : const Icon(Icons.settings_backup_restore_rounded),
-                        label: Text(context.tr(widget.reverting ? 'reverting' : 'revertLastSave')),
-                      ),
-                    ],
-                  ),
                 ),
-              _card(context.tr('sectionsTitle'), Icons.toggle_on_outlined, [
-                Wrap(spacing: 8, children: [
-                  TextButton(
-                    onPressed: () => _set(f.copyWith(
-                      sections: {for (final s in Sections.all) s: s == Sections.assistant ? f.enabled(s) : true},
-                    )),
-                    child: Text(context.tr('enableAll')),
-                  ),
-                ]),
-                for (final s in Sections.all)
-                  if (s != Sections.assistant) ...[
-                  AdminStateSwitch(
-                    key: ValueKey('section-$s'),
-                    contentPadding: const EdgeInsetsDirectional.only(start: 4),
-                    title: Text(context.pick(Sections.labels[s]![0], Sections.labels[s]![1])),
-                    value: f.enabled(s),
-                    onLabel: context.tr('switch_enabled'),
-                    offLabel: context.tr('switch_disabled'),
-                    onChanged: (v) => _set(f.copyWith(sections: {...f.sections, s: v})),
-                  ),
-                  // Where the milestones show (ADR-052): also on the About
-                  // page; the home block has its own switch in the home layout.
-                  if (s == Sections.milestones)
-                    AdminStateSwitch(
-                      key: const ValueKey('features-aboutMilestones'),
-                      contentPadding: const EdgeInsetsDirectional.only(start: 28),
-                      title: Text(context.tr('aboutMilestonesSwitch')),
-                      subtitle: Text(context.tr('aboutMilestonesHint')),
-                      value: f.aboutMilestones,
-                      onLabel: context.tr('switch_enabled'),
-                      offLabel: context.tr('switch_disabled'),
-                      onChanged: f.enabled(Sections.milestones) ? (v) => _set(f.copyWith(aboutMilestones: v)) : null,
+                if (!widget.exists)
+                  Card(
+                    color: context.pal.surfaceAlt,
+                    margin: const EdgeInsets.only(bottom: 14),
+                    child: ListTile(
+                      leading: Icon(Icons.info_outline, color: context.pal.primary),
+                      title: Text(context.tr('featuresDefaultsNote')),
                     ),
-                ],
-                if (widget.isOwner)
-                  AdminStateSwitch(
-                    key: const ValueKey('features-englishEnabled'),
-                    contentPadding: const EdgeInsetsDirectional.only(start: 4),
-                    title: Text(context.tr('englishEnabledSwitch')),
-                    subtitle: Text(context.tr('englishEnabledHint')),
-                    value: f.englishEnabled,
-                    onLabel: context.tr('switch_enabled'),
-                    offLabel: context.tr('switch_disabled'),
-                    onChanged: (v) => _set(f.copyWith(englishEnabled: v)),
                   ),
-              ], hint: context.tr('sectionsHint')),
-              _card(context.tr('homeLayout'), Icons.dashboard_customize_outlined, [
-                ReorderableListView(
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  buildDefaultDragHandles: false,
-                  onReorderItem: (from, to) => _moveBlock(order, from, to),
-                  children: [
-                    for (var i = 0; i < order.length; i++)
-                      _homeBlockTile(context, order[i], i, order.length),
-                  ],
-                ),
-              ], hint: context.tr('homeLayoutHint')),
-              _card(context.tr('heroTexts'), Icons.title_rounded, [
-                _text('heroTitleAr', context.tr('heroTitleAr'), maxLength: 200),
-                if (f.englishEnabled) _text('heroTitleEn', context.tr('heroTitleEn'), maxLength: 200),
-                _text('heroSubtitleAr', context.tr('heroSubtitleAr'), maxLength: 300),
-                if (f.englishEnabled) _text('heroSubtitleEn', context.tr('heroSubtitleEn'), maxLength: 300),
-                AdminStateSwitch(
-                  key: const ValueKey('features-heroMotion'),
-                  contentPadding: const EdgeInsetsDirectional.only(start: 4),
-                  title: Text(context.tr('heroMotion')),
-                  subtitle: Text(context.tr('heroMotionHint')),
-                  value: f.heroMotion,
-                  onLabel: context.tr('switch_enabled'),
-                  offLabel: context.tr('switch_disabled'),
-                  onChanged: (v) => _set(f.copyWith(heroMotion: v)),
-                ),
-                AdminStateSwitch(
-                  key: const ValueKey('features-heroShowAddress'),
-                  contentPadding: const EdgeInsetsDirectional.only(start: 4),
-                  title: Text(context.tr('heroShowAddress')),
-                  subtitle: Text(context.tr('heroShowAddressHint')),
-                  value: f.heroShowAddress,
-                  onLabel: context.tr('switch_visible'),
-                  offLabel: context.tr('switch_hidden'),
-                  onChanged: (v) => _set(f.copyWith(heroShowAddress: v)),
-                ),
-              ], hint: context.tr('heroTextsHint')),
-              _card(context.tr('dailyVerseTitle'), Icons.menu_book_rounded, [
-                AdminStateSwitch(
-                  key: const ValueKey('features-dailyVerse-enabled'),
-                  contentPadding: const EdgeInsetsDirectional.only(start: 4),
-                  title: Text(context.tr('dailyVerseShow')),
-                  value: f.enabled(Sections.dailyVerse),
-                  onLabel: context.tr('switch_visible'),
-                  offLabel: context.tr('switch_hidden'),
-                  onChanged: (v) => _set(f.copyWith(sections: {...f.sections, Sections.dailyVerse: v})),
-                ),
-                Wrap(spacing: 10, runSpacing: 10, children: [
-                  for (final m in DailyVerseConfig.modes)
-                    ChoiceChip(
-                      key: ValueKey('dailyVerse-mode-$m'),
-                      label: Text(context.tr(m == DailyVerseConfig.daily ? 'dailyVerseModeDaily' : 'dailyVerseModeFixed')),
-                      selected: f.dailyVerse.mode == m,
-                      onSelected: (_) => _set(f.copyWith(dailyVerse: f.dailyVerse.copyWith(mode: m))),
-                    ),
-                ]),
-                if (f.dailyVerse.mode == DailyVerseConfig.fixed) ...[
-                  const SizedBox(height: 12),
-                  _text('verseTextAr', context.tr('dailyVerseText'),
-                      maxLength: DailyVerseConfig.maxText, lines: 3, required: true),
-                  _text('verseRefAr', context.tr('dailyVerseRef'), maxLength: DailyVerseConfig.maxRef),
-                  if (f.englishEnabled) ...[
-                    _text('verseTextEn', context.tr('dailyVerseTextEn'), maxLength: DailyVerseConfig.maxText, lines: 3),
-                    _text('verseRefEn', context.tr('dailyVerseRefEn'), maxLength: DailyVerseConfig.maxRef),
-                  ],
-                ],
-              ], hint: context.tr('dailyVerseHint')),
-              _card(context.tr('pageHeadersTitle'), Icons.view_headline_rounded, [
-                for (final p in CustomizablePages.all) _pageTile(context, p),
-              ], hint: context.tr('pageHeadersHint')),
-              _card(context.tr('announcementBanner'), Icons.campaign_outlined, [
-                AdminStateSwitch(
-                  key: const ValueKey('features-bannerEnabled'),
-                  contentPadding: const EdgeInsetsDirectional.only(start: 4),
-                  title: Text(context.tr('showBanner')),
-                  value: f.bannerEnabled,
-                  onLabel: context.tr('switch_visible'),
-                  offLabel: context.tr('switch_hidden'),
-                  onChanged: (v) => _set(f.copyWith(bannerEnabled: v)),
-                ),
-                _text('bannerAr', context.tr('bannerAr'), maxLength: 500),
-                if (f.englishEnabled) _text('bannerEn', context.tr('bannerEn'), maxLength: 500),
-                _text('bannerLink', context.tr('bannerLink'), maxLength: 500, url: true),
-              ]),
-              _card(context.tr('footerTitle'), Icons.call_to_action_outlined, [
-                for (final (k, label, v, set) in [
-                  ('showPhones', 'footerShowPhones', f.footer.showPhones, (bool v) => _setFooter(showPhones: v)),
-                  ('showSocials', 'footerShowSocials', f.footer.showSocials, (bool v) => _setFooter(showSocials: v)),
-                  ('showQuickLinks', 'footerShowQuickLinks', f.footer.showQuickLinks,
-                      (bool v) => _setFooter(showQuickLinks: v)),
-                ])
-                  AdminStateSwitch(
-                    key: ValueKey('footer-$k'),
-                    contentPadding: const EdgeInsetsDirectional.only(start: 4),
-                    title: Text(context.tr(label)),
-                    value: v,
-                    onLabel: context.tr('switch_visible'),
-                    offLabel: context.tr('switch_hidden'),
-                    onChanged: set,
-                  ),
-                _text('footerNoteAr', context.tr('footerNoteAr'),
-                    maxLength: footerNoteMax, fieldKey: const ValueKey('footer-noteAr'), lines: 2),
-                if (f.englishEnabled)
-                  _text('footerNoteEn', context.tr('footerNoteEn'),
-                      maxLength: footerNoteMax, fieldKey: const ValueKey('footer-noteEn'), lines: 2),
-              ], hint: context.tr('footerHint')),
-              _card(context.tr('imageDisplay'), Icons.photo_size_select_large_rounded, [
-                for (final c in ImageStyles.collections)
+                if (widget.updatedAt != null)
                   Padding(
                     padding: const EdgeInsets.only(bottom: 10),
-                    child: DropdownButtonFormField<String>(
-                      key: ValueKey('imageStyle-$c'),
-                      isExpanded: true,
-                      initialValue: f.imageStyleFor(c, ''),
-                      decoration: InputDecoration(
-                        labelText: context.pick(ImageStyles.collectionLabels[c]![0], ImageStyles.collectionLabels[c]![1]),
-                      ),
-                      items: [
-                        for (final v in ImageStyles.all)
-                          DropdownMenuItem(
-                            value: v,
-                            child: Text(context.pick(ImageStyles.labels[v]![0], ImageStyles.labels[v]![1]),
-                                overflow: TextOverflow.ellipsis),
-                          ),
-                      ],
-                      onChanged: (v) {
-                        if (v == null) return;
-                        _set(f.copyWith(imageStyles: {...f.imageStyles, c: v}));
-                      },
+                    child: Text(
+                      context.tr('updatedBy', {'t': fmtDateTime(widget.updatedAt!), 'u': widget.updatedBy}),
+                      style: TextStyle(color: context.pal.muted, fontSize: 12),
                     ),
                   ),
-              ], hint: context.tr('imageDisplayHint')),
-              _card(context.tr('themeColor'), Icons.palette_outlined, [
-                OccasionThemeEditor(
-                    key: ValueKey('theme-editor-$_resetGen'),
-                    value: f,
-                    onChanged: (edit) => _set(edit(f)),
-                    activeSeasonKeys: widget.activeSeasonKeys),
-                // The season theme's wash over the hero painting (ADR-050).
-                AdminStateSwitch(
-                  key: const ValueKey('features-heroSeasonTint'),
-                  contentPadding: const EdgeInsetsDirectional.only(start: 4),
-                  title: Text(context.tr('heroSeasonTint')),
-                  subtitle: Text(context.tr('heroSeasonTintHint')),
-                  value: f.heroSeasonTint,
-                  onLabel: context.tr('switch_enabled'),
-                  offLabel: context.tr('switch_disabled'),
-                  onChanged: (v) => _set(f.copyWith(heroSeasonTint: v)),
-                ),
-              ], hint: context.tr('themeHint')),
-            ]),
+                if (widget.canRevert && widget.onRevert != null)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        OutlinedButton.icon(
+                          key: const Key('editor-revert-last-save'),
+                          onPressed: (_saving || widget.reverting) ? null : widget.onRevert,
+                          icon: widget.reverting
+                              ? const SizedBox.square(
+                                  dimension: 18,
+                                  child: CircularProgressIndicator(strokeWidth: 2),
+                                )
+                              : const Icon(Icons.settings_backup_restore_rounded),
+                          label: Text(context.tr(widget.reverting ? 'reverting' : 'revertLastSave')),
+                        ),
+                      ],
+                    ),
+                  ),
+                _card(context.tr('sectionsTitle'), Icons.toggle_on_outlined, [
+                  Wrap(spacing: 8, children: [
+                    TextButton(
+                      onPressed: () => _set(f.copyWith(
+                        sections: {for (final s in Sections.all) s: s == Sections.assistant ? f.enabled(s) : true},
+                      )),
+                      child: Text(context.tr('enableAll')),
+                    ),
+                  ]),
+                  for (final s in Sections.all)
+                    if (s != Sections.assistant) ...[
+                      AdminStateSwitch(
+                        key: ValueKey('section-$s'),
+                        contentPadding: const EdgeInsetsDirectional.only(start: 4),
+                        title: Text(context.pick(Sections.labels[s]![0], Sections.labels[s]![1])),
+                        value: f.enabled(s),
+                        onLabel: context.tr('switch_enabled'),
+                        offLabel: context.tr('switch_disabled'),
+                        onChanged: (v) => _set(f.copyWith(sections: {...f.sections, s: v})),
+                      ),
+                      // Where the milestones show (ADR-052): also on the About
+                      // page; the home block has its own switch in the home layout.
+                      if (s == Sections.milestones)
+                        AdminStateSwitch(
+                          key: const ValueKey('features-aboutMilestones'),
+                          contentPadding: const EdgeInsetsDirectional.only(start: 28),
+                          title: Text(context.tr('aboutMilestonesSwitch')),
+                          subtitle: Text(context.tr('aboutMilestonesHint')),
+                          value: f.aboutMilestones,
+                          onLabel: context.tr('switch_enabled'),
+                          offLabel: context.tr('switch_disabled'),
+                          onChanged: f.enabled(Sections.milestones) ? (v) => _set(f.copyWith(aboutMilestones: v)) : null,
+                        ),
+                    ],
+                  if (widget.isOwner)
+                    AdminStateSwitch(
+                      key: const ValueKey('features-englishEnabled'),
+                      contentPadding: const EdgeInsetsDirectional.only(start: 4),
+                      title: Text(context.tr('englishEnabledSwitch')),
+                      subtitle: Text(context.tr('englishEnabledHint')),
+                      value: f.englishEnabled,
+                      onLabel: context.tr('switch_enabled'),
+                      offLabel: context.tr('switch_disabled'),
+                      onChanged: (v) => _set(f.copyWith(englishEnabled: v)),
+                    ),
+                ], hint: context.tr('sectionsHint')),
+                _card(context.tr('homeLayout'), Icons.dashboard_customize_outlined, [
+                  ReorderableListView(
+                    shrinkWrap: true,
+                    physics: const NeverScrollableScrollPhysics(),
+                    buildDefaultDragHandles: false,
+                    onReorderItem: (from, to) => _moveBlock(order, from, to),
+                    children: [
+                      for (var i = 0; i < order.length; i++) _homeBlockTile(context, order[i], i, order.length),
+                    ],
+                  ),
+                ], hint: context.tr('homeLayoutHint')),
+                _card(context.tr('heroCardTitle'), Icons.title_rounded, [
+                  _text('heroTitleAr', context.tr('heroTitleAr'), maxLength: 200),
+                  if (f.englishEnabled) _text('heroTitleEn', context.tr('heroTitleEn'), maxLength: 200),
+                  _text('heroSubtitleAr', context.tr('heroSubtitleAr'), maxLength: 300),
+                  if (f.englishEnabled) _text('heroSubtitleEn', context.tr('heroSubtitleEn'), maxLength: 300),
+                  _heroImageField(context),
+                  AdminStateSwitch(
+                    key: const ValueKey('features-heroMotion'),
+                    contentPadding: const EdgeInsetsDirectional.only(start: 4),
+                    title: Text(context.tr('heroMotion')),
+                    subtitle: Text(context.tr('heroMotionHint')),
+                    value: f.heroMotion,
+                    onLabel: context.tr('switch_enabled'),
+                    offLabel: context.tr('switch_disabled'),
+                    onChanged: (v) => _set(f.copyWith(heroMotion: v)),
+                  ),
+                  AdminStateSwitch(
+                    key: const ValueKey('features-heroShowAddress'),
+                    contentPadding: const EdgeInsetsDirectional.only(start: 4),
+                    title: Text(context.tr('heroShowAddress')),
+                    subtitle: Text(context.tr('heroShowAddressHint')),
+                    value: f.heroShowAddress,
+                    onLabel: context.tr('switch_visible'),
+                    offLabel: context.tr('switch_hidden'),
+                    onChanged: (v) => _set(f.copyWith(heroShowAddress: v)),
+                  ),
+                ], hint: context.tr('heroTextsHint')),
+                _card(context.tr('dailyVerseTitle'), Icons.menu_book_rounded, [
+                  AdminStateSwitch(
+                    key: const ValueKey('features-dailyVerse-enabled'),
+                    contentPadding: const EdgeInsetsDirectional.only(start: 4),
+                    title: Text(context.tr('dailyVerseShow')),
+                    value: f.enabled(Sections.dailyVerse),
+                    onLabel: context.tr('switch_visible'),
+                    offLabel: context.tr('switch_hidden'),
+                    onChanged: (v) => _set(f.copyWith(sections: {...f.sections, Sections.dailyVerse: v})),
+                  ),
+                  Wrap(spacing: 10, runSpacing: 10, children: [
+                    for (final m in DailyVerseConfig.modes)
+                      ChoiceChip(
+                        key: ValueKey('dailyVerse-mode-$m'),
+                        label: Text(
+                            context.tr(m == DailyVerseConfig.daily ? 'dailyVerseModeDaily' : 'dailyVerseModeFixed')),
+                        selected: f.dailyVerse.mode == m,
+                        onSelected: (_) => _set(f.copyWith(dailyVerse: f.dailyVerse.copyWith(mode: m))),
+                      ),
+                  ]),
+                  if (f.dailyVerse.mode == DailyVerseConfig.fixed) ...[
+                    const SizedBox(height: 12),
+                    _text('verseTextAr', context.tr('dailyVerseText'),
+                        maxLength: DailyVerseConfig.maxText, lines: 3, required: true),
+                    _text('verseRefAr', context.tr('dailyVerseRef'), maxLength: DailyVerseConfig.maxRef),
+                    if (f.englishEnabled) ...[
+                      _text('verseTextEn', context.tr('dailyVerseTextEn'),
+                          maxLength: DailyVerseConfig.maxText, lines: 3),
+                      _text('verseRefEn', context.tr('dailyVerseRefEn'), maxLength: DailyVerseConfig.maxRef),
+                    ],
+                  ],
+                ], hint: context.tr('dailyVerseHint')),
+                _card(context.tr('pageHeadersTitle'), Icons.view_headline_rounded, [
+                  for (final p in CustomizablePages.all) _pageTile(context, p),
+                ], hint: context.tr('pageHeadersHint')),
+                _card(context.tr('footerTitle'), Icons.call_to_action_outlined, [
+                  for (final (k, label, v, set) in [
+                    ('showPhones', 'footerShowPhones', f.footer.showPhones, (bool v) => _setFooter(showPhones: v)),
+                    ('showSocials', 'footerShowSocials', f.footer.showSocials, (bool v) => _setFooter(showSocials: v)),
+                    (
+                      'showQuickLinks',
+                      'footerShowQuickLinks',
+                      f.footer.showQuickLinks,
+                      (bool v) => _setFooter(showQuickLinks: v)
+                    ),
+                  ])
+                    AdminStateSwitch(
+                      key: ValueKey('footer-$k'),
+                      contentPadding: const EdgeInsetsDirectional.only(start: 4),
+                      title: Text(context.tr(label)),
+                      value: v,
+                      onLabel: context.tr('switch_visible'),
+                      offLabel: context.tr('switch_hidden'),
+                      onChanged: set,
+                    ),
+                  _text('footerNoteAr', context.tr('footerNoteAr'),
+                      maxLength: footerNoteMax, fieldKey: const ValueKey('footer-noteAr'), lines: 2),
+                  if (f.englishEnabled)
+                    _text('footerNoteEn', context.tr('footerNoteEn'),
+                        maxLength: footerNoteMax, fieldKey: const ValueKey('footer-noteEn'), lines: 2),
+                ], hint: context.tr('footerHint')),
+              ]),
+            ),
           ),
         ),
       ),
-    ),
     );
   }
 
@@ -1011,14 +995,21 @@ class FeaturesEditorState extends State<FeaturesEditor> {
                 alignment: AlignmentDirectional.centerEnd,
                 child: TextButton.icon(
                   key: ValueKey('pageReset-$p'),
-                  onPressed: () => setState(() {
-                    for (final e in ctrls.entries) {
-                      if (f.englishEnabled || !e.key.endsWith('En')) {
-                        e.value.clear();
+                  onPressed: () {
+                    final wasDirty = _dirty;
+                    setState(() {
+                      for (final e in ctrls.entries) {
+                        if (f.englishEnabled || !e.key.endsWith('En')) {
+                          e.value.clear();
+                        }
                       }
+                      _dirty = _computeDirty(f);
+                      if (!_dirty && !_saving) _reconcilePendingHeroImageUrl();
+                    });
+                    if (wasDirty && !_dirty && !_saving) {
+                      widget.onClean?.call();
                     }
-                    _dirty = true;
-                  }),
+                  },
                   icon: const Icon(Icons.restart_alt_rounded),
                   label: Text(context.tr('pageReset')),
                 ),

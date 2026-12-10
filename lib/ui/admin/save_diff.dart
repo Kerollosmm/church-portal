@@ -172,6 +172,8 @@ SaveDiffSummary buildFeaturesSaveDiffRows(
   required bool isAr,
   String Function(String key)? tr,
   int maxRows = maxSaveDiffRows,
+  String? beforeHeroImageUrl,
+  String? afterHeroImageUrl,
 }) {
   String t(String key) => _lookup(isAr, key, tr);
   String pick(String ar, String en) => isAr ? ar : en;
@@ -244,6 +246,9 @@ SaveDiffSummary buildFeaturesSaveDiffRows(
   }
   if (before.heroSubtitleEn != after.heroSubtitleEn) {
     addShort(t('heroSubtitleEn'), before.heroSubtitleEn, after.heroSubtitleEn);
+  }
+  if (beforeHeroImageUrl != null && afterHeroImageUrl != null && beforeHeroImageUrl != afterHeroImageUrl) {
+    addShort(t('heroImageUrl'), beforeHeroImageUrl, afterHeroImageUrl);
   }
   if (before.heroMotion != after.heroMotion) {
     all.add(SaveDiffRow(

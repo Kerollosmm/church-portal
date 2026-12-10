@@ -160,8 +160,18 @@ const Map<String, List<String>> adminStrings = {
     'Start here: what needs attention today and quick editing tasks.',
   ],
   'help_features': [
-    'تحكم في ظهور الأقسام وترتيب الصفحة الرئيسية وألوانها.',
-    'Control visible sections, home layout, and site theme.',
+    'تحكم في ظهور الأقسام، وترتيب الصفحة الرئيسية، وواجهة الموقع، وآية اليوم، وعناوين الصفحات، والتذييل.',
+    'Control visible sections, home layout, hero, verse of the day, page headers, and footer.',
+  ],
+  'topBannerTitle': ['شريط الإعلان العلوي', 'Top banner'],
+  'help_banner': [
+    'تحكم في ظهور شريط الإعلان أعلى الصفحة الرئيسية ونصّه ورابطه.',
+    'Control the top announcement banner visibility, text, and link.',
+  ],
+  'appearanceTitle': ['المظهر والثيمات', 'Appearance & themes'],
+  'help_appearance': [
+    'اختر ثيم الموقع وقواعد المواسم وطريقة عرض الصور.',
+    'Choose the site theme, seasonal rules, and image display style.',
   ],
   'help_app': [
     'أرسل إشعارًا أو إعلانًا مجدولًا وتابع سجل الإرسال.',
@@ -531,8 +541,14 @@ const Map<String, List<String>> adminStrings = {
   'homeLayout': ['ترتيب الصفحة الرئيسية', 'Home page layout'],
   'homeLayoutHint': ['اسحب لتغيير الترتيب، واستخدم المفتاح للإظهار أو الإخفاء.', 'Drag to reorder; use the switch to show or hide.'],
   'blockSectionOff': ['القسم المرتبط موقوف — لن يظهر', 'Its section is off — it will not show'],
+  'heroCardTitle': ['واجهة الموقع', 'Site hero'],
   'heroTexts': ['نصوص الواجهة', 'Hero texts'],
   'heroTextsHint': ['اتركها فارغة لاستخدام اسم الكنيسة وعنوانها.', 'Leave empty to use the church name and address.'],
+  'heroImageUrl': ['صورة الواجهة (رابط)', 'Hero image URL'],
+  'heroImageUrlHint': [
+    'رابط https:// لصورة خلفية الواجهة الرئيسية (يُحفظ في بيانات الكنيسة).',
+    'An https:// URL for the hero background image (saved in church info).',
+  ],
   'announcementBanner': ['شريط الإعلان', 'Announcement banner'],
   'showBanner': ['إظهار شريط الإعلان', 'Show the announcement banner'],
   'themeColor': ['ثيم الموقع والمناسبات', 'Site theme & occasions'],

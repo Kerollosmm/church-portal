@@ -23,7 +23,9 @@ import 'admin_screens.dart';
 import 'admin_strings.dart';
 import 'admin_validators.dart';
 import 'advanced_owner_screen.dart';
+import 'appearance_editor.dart';
 import 'assistant_admin.dart';
+import 'banner_editor.dart';
 import 'contact_admin.dart';
 import 'collection_list.dart';
 import 'doc_editor.dart' show AdminLiturgiesScope;
@@ -642,6 +644,8 @@ List<AdminDest> adminDestinations(String role) => [
       AdminDest('seasons', adminIcon('seasons'), 'المواسم', 'Seasons', group: AdminGroup.schedule),
       // Announcements
       AdminDest('alerts', adminIcon('alerts'), 'التنويهات', 'Notices', group: AdminGroup.announcements),
+      const AdminDest('banner', Icons.announcement_outlined, 'شريط الإعلان العلوي', 'Top banner',
+          group: AdminGroup.announcements),
       const AdminDest('app', Icons.notifications_active_outlined, 'الإعلانات والإشعارات', 'Announcements & notifications',
           group: AdminGroup.announcements),
       // Church
@@ -654,6 +658,8 @@ List<AdminDest> adminDestinations(String role) => [
       AdminDest('activities', adminIcon('activities'), 'الأنشطة والكورالات', 'Activities', group: AdminGroup.services),
       // Pages
       const AdminDest('features', Icons.toggle_on_outlined, 'الأقسام والرئيسية', 'Sections & home',
+          group: AdminGroup.pages),
+      const AdminDest('appearance', Icons.palette_outlined, 'المظهر والثيمات', 'Appearance & themes',
           group: AdminGroup.pages),
       AdminDest('pages', adminIcon('pages'), 'الصفحات المخصصة', 'Custom pages', group: AdminGroup.pages),
       AdminDest('categories', adminIcon('categories'), 'الأقسام المخصصة', 'Custom sections', group: AdminGroup.pages),
@@ -770,8 +776,12 @@ class _AdminDashboardState extends State<AdminDashboard> {
       case 'overview':
         return OverviewScreen(repo: repo, role: widget.role, onOpen: _open);
       case 'features':
+        return FeaturesScreen(repo: repo, isOwner: _isOwner);
+      case 'banner':
+        return BannerScreen(repo: repo, isOwner: _isOwner);
+      case 'appearance':
         return Consumer(
-          builder: (context, ref, _) => FeaturesScreen(
+          builder: (context, ref, _) => AppearanceScreen(
             repo: repo,
             isOwner: _isOwner,
             activeSeasonKeys: [

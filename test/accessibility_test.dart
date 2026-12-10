@@ -897,7 +897,7 @@ void main() {
       await tester.pumpWidget(_adminApp(FeaturesScreen(repo: repo)));
       await tester.pumpAndSettle();
       final before = tester.state<FeaturesEditorState>(find.byType(FeaturesEditor));
-      await tester.tap(find.byKey(const ValueKey('theme-navy')));
+      await tester.tap(find.byKey(const ValueKey('features-heroMotion')));
       await tester.pump();
       await tester.tap(find.byKey(const Key('features-save')));
       await tester.pumpAndSettle();
