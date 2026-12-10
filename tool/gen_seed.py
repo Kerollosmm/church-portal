@@ -114,6 +114,11 @@ seasons = {
   "holy-week-2027": {"key": "holy_week", "nameAr": "أسبوع الآلام والبصخة المقدسة", "nameEn": "Holy Week & the Holy Pascha", "startsAt": T("2027-04-25", "00:00", "+03:00"), "endsAt": T("2027-05-01", "18:00", "+03:00"), "active": True, "replacesRegular": True},
   "pascha-2027": {"key": "pascha", "nameAr": "عيد القيامة المجيد", "nameEn": "Feast of the Holy Resurrection", "startsAt": T("2027-05-01", "18:00", "+03:00"), "endsAt": T("2027-05-02", "23:59", "+03:00"), "active": True, "replacesRegular": True},
   "revival-moses-2027": {"key": "revival_moses", "nameAr": "نهضة وتذكار استشهاد القديس القوي الأنبا موسى الأسود", "nameEn": "Revival of the Strong Saint Moses the Black", "startsAt": T("2027-06-22"), "endsAt": T("2027-07-01", "23:59"), "active": True, "replacesRegular": False},
+  # ADR-140 templates: shipped switched off (sample) so the regular schedule
+  # is untouched until the church adds the fast's own liturgies and turns
+  # them on. Great Lent shifts Mon–Fri; Jonah's Fast shifts Mon–Wed.
+  "great-lent-2027": {"key": "great_lent", "nameAr": "الصوم الكبير المقدس", "nameEn": "Great Lent", "startsAt": T("2027-03-08"), "endsAt": T("2027-04-23", "23:59"), "active": False, "replacesRegular": False, "replaceWeekdays": [1, 2, 3, 4, 5], "sample": True},
+  "jonah-fast-2027": {"key": "jonah_fast", "nameAr": "صوم يونان", "nameEn": "Jonah's Fast", "startsAt": T("2027-02-22"), "endsAt": T("2027-02-24", "23:59"), "active": False, "replacesRegular": False, "replaceWeekdays": [1, 2, 3], "sample": True},
 }
 
 # Places are not published either: every liturgy below is a placeholder.

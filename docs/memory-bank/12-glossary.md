@@ -19,11 +19,13 @@
 | عيد القيامة المجيد | Feast of the Resurrection (Easter / Pascha) | `seasonKey: 'pascha'` |
 | عيد الميلاد المجيد | Feast of the Nativity (7 Jan) | `seasonKey: 'nativity'` |
 | صوم الميلاد | Nativity Fast (from 25 Nov) | alert `nativity-fast-2026` |
+| صوم يونان (نينوى) | Jonah's Fast (Nineveh, Mon–Wed) | `seasonKey: 'jonah_fast'`, `replaceWeekdays: [1,2,3]` (ADR-140) |
 | نهضة (روحية) | Revival (days of prayer before a patron's feast) | `revival_maximus`, `revival_moses` |
 | الصيف | Summer (schedule) | `seasonKey: 'summer'` (allowed, unused) |
 | (عيد) استشهاد / نياحة | Martyrdom / repose feast | saint feasts |
 
-Season labels for admins: `opt_holy_week` … `opt_summer` in `lib/core/l10n.dart`.
+Season labels for admins: `opt_holy_week` … `opt_summer` in `lib/core/l10n.dart`, plus ADR-051 `opt_apostles`,
+`opt_nayrouz`, `opt_kiahk`, `opt_great_lent` and ADR-140 `opt_jonah_fast`.
 
 ## Coptic months used
 
@@ -92,6 +94,7 @@ Season labels for admins: `opt_holy_week` … `opt_summer` in `lib/core/l10n.dar
 | أحد الشعانين | Palm Sunday | start of `holyWeek` range |
 | عيد الميلاد / عيد الغطاس | Nativity / Epiphany (Theophany) | themes `nativity`, `epiphany` |
 | الأصوام | The fasts (Great Lent, the Nativity fast…) | theme `fasting` |
+| الصوم المنقول | Weekday-shifted fast (replaces only its ISO weekdays) | `Season.replaceWeekdays`; admin «أيام يحل فيها الموسم محل الجدول العادي (الصوم المنقول)» |
 | أعياد السيدة العذراء | Feasts of the Virgin Mary (Theotokos) | theme `marian` |
 | فرح / عزاء | Wedding / condolence (hall booking occasions) | contact booking subtypes `wedding`, `condolence` (`ContactSettings.defaults`) |
 | حجز قاعة | Hall booking | contact kind `booking` |

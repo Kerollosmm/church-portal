@@ -186,12 +186,20 @@ before the dialog. The assistant form gains «أقصى عدد أسئلة في ا
 **ADR-051:** fasting keys (`fast`, `great_lent`, `apostles`, `kiahk`) tick «إخفاء حجز الأفراح» by default. The live
 option shows «ينتهي شريط البث: …» = tonight's last service of the season + 30 min (23:59 when none; the season's first
 evening when applied ahead; read from one `liturgies` read when a season is picked) with an edit button (date + time
-pickers); `liveEndsAt` gets that value, the auto-revert stays the season end. An additive season's `replaceDates` show
-as chips («يحل محل الجدول العادي في:»). The assistant form adds «المواسم الاستثنائية» (`exceptionalSeasons`,
-`FieldType.choices`: one chip per season key, missing = the defaults ticked). The season form adds «أيام يحل فيها
-الموسم محل الجدول العادي (ليلة العيد)» (`replaceDates`, `FieldType.dateList`: date chips, × to remove, «إضافة تاريخ»
-opens the date picker, ≤ 10). Season validation (`validateDocument`) rejects `replaceDates` outside `[startsAt, endsAt]` (`seasonReplaceDateOutsideWindow`) and duplicate active non-deleted keys (`seasonDuplicateActiveKey`); `overlappingActiveSeasons` displays a non-blocking warning banner in `DocEditor` when active windows overlap, and changing an existing season's `key` confirms with the count of affected `liturgies` and offers to move them in one `batchWrite`. The season-key dropdown lists 13 keys (adds صوم الآباء الرسل، النيروز وعيد الصليب، شهر
-كيهك، الصوم الكبير المقدس). For preparing future seasons without publishing them early (ADR-097, #142), the season form adds «إظهار في المواسم القادمة» (`announceUpcoming`, `missingBool: true`, `newBool: false`) and conditional «تاريخ الإعلان المبكر (اختياري)» (`announceFrom`, `showWhen: MapEntry('announceUpcoming', [true])`); `validateDocument` rejects `announceFrom > startsAt` (`announceAfterStart`), duplicating a season forces `announceUpcoming: false` and shifts `announceFrom` +1 year via `shiftCairoYear`, `CollectionListScreen` tags active future unannounced seasons with «مسودة قادمة» / "Draft upcoming", and `ScheduleDatePreviewSheet` still previews them on their target date with a «غير مُعلَن للزوار بعد» / "Not yet announced to visitors" chip. «اليوم والبث المباشر» → `liveLabelEn` hint: English pages only, blank = "Live now from the
+pickers); `liveEndsAt` gets that value, the auto-revert stays the season end. An additive season shows
+«أيام يحل فيها الموسم محل الجدول العادي (الصوم المنقول)» (`replaceWeekdays`, `FieldType.weekdays`: one chip per ISO
+weekday `1..7`) and «أيام يحل فيها الموسم محل الجدول العادي (ليلة العيد)» (`replaceDates`, chips «يحل محل الجدول العادي
+في:»); both fields appear only while «يستبدل الجدول العادي» is off (`showWhen: MapEntry('replacesRegular', [false])`,
+ADR-140). Their long Arabic headings render as a wrapping `Text` above the chip box (with the schema hint under it)
+instead of a floating `InputDecorator.labelText`, so they do not clip at 320 px RTL. The assistant form adds
+«المواسم الاستثنائية» (`exceptionalSeasons`, `FieldType.choices`: one chip per season key, missing = the defaults ticked).
+The season form adds «أيام يحل فيها الموسم محل الجدول العادي (ليلة العيد)» (`replaceDates`, `FieldType.dateList`: date
+chips, × to remove, «إضافة تاريخ» opens the date picker, ≤ 10). Season validation (`validateDocument`) rejects
+`replaceDates` outside `[startsAt, endsAt]` (`seasonReplaceDateOutsideWindow`) and duplicate active non-deleted keys
+(`seasonDuplicateActiveKey`); `overlappingActiveSeasons` displays a non-blocking warning banner in `DocEditor` when
+active windows overlap, and changing an existing season's `key` confirms with the count of affected `liturgies` and
+offers to move them in one `batchWrite`. The season-key dropdown lists 14 keys (adds صوم الآباء الرسل، النيروز وعيد
+الصليب، شهر كيهك، الصوم الكبير المقدس، صوم يونان). For preparing future seasons without publishing them early (ADR-097, #142), the season form adds «إظهار في المواسم القادمة» (`announceUpcoming`, `missingBool: true`, `newBool: false`) and conditional «تاريخ الإعلان المبكر (اختياري)» (`announceFrom`, `showWhen: MapEntry('announceUpcoming', [true])`); `validateDocument` rejects `announceFrom > startsAt` (`announceAfterStart`), duplicating a season forces `announceUpcoming: false` and shifts `announceFrom` +1 year via `shiftCairoYear`, `CollectionListScreen` tags active future unannounced seasons with «مسودة قادمة» / "Draft upcoming", and `ScheduleDatePreviewSheet` still previews them on their target date with a «غير مُعلَن للزوار بعد» / "Not yet announced to visitors" chip. «اليوم والبث المباشر» → `liveLabelEn` hint: English pages only, blank = "Live now from the
 church".
 
 ### Programme group on liturgies, meetings and seasons (PR #32, ADR-041)

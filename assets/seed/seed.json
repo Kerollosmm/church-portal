@@ -201,6 +201,42 @@
    "replacesRegular": false,
    "deletedAt": null,
    "announceUpcoming": true
+  },
+  "great-lent-2027": {
+   "key": "great_lent",
+   "nameAr": "الصوم الكبير المقدس",
+   "nameEn": "Great Lent",
+   "startsAt": "2027-03-08T00:00:00+02:00",
+   "endsAt": "2027-04-23T23:59:00+02:00",
+   "active": false,
+   "replacesRegular": false,
+   "replaceWeekdays": [
+    1,
+    2,
+    3,
+    4,
+    5
+   ],
+   "sample": true,
+   "deletedAt": null,
+   "announceUpcoming": true
+  },
+  "jonah-fast-2027": {
+   "key": "jonah_fast",
+   "nameAr": "صوم يونان",
+   "nameEn": "Jonah's Fast",
+   "startsAt": "2027-02-22T00:00:00+02:00",
+   "endsAt": "2027-02-24T23:59:00+02:00",
+   "active": false,
+   "replacesRegular": false,
+   "replaceWeekdays": [
+    1,
+    2,
+    3
+   ],
+   "sample": true,
+   "deletedAt": null,
+   "announceUpcoming": true
   }
  },
  "liturgies": {

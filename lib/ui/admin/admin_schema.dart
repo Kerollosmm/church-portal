@@ -553,11 +553,20 @@ const adminCollections = <CollectionDef>[
       FieldType.boolean,
       missingBool: true,
     ),
+    // ADR-140: a weekday-shifted fast (Great Lent Mon–Fri, Jonah's Fast
+    // Mon–Wed) replaces the regular services on those ISO weekdays only;
+    // Saturday/Sunday keep the regular masses.
+    FieldDef('replaceWeekdays', 'أيام يحل فيها الموسم محل الجدول العادي (الصوم المنقول)',
+        'Weekdays the season replaces the regular schedule (shifted fast)', FieldType.weekdays,
+        showWhen: MapEntry('replacesRegular', [false]),
+        hintAr: 'للصوم المنقول فقط (المفتاح أعلاه مغلق): علّم الاثنين–الجمعة في الصوم الكبير مثلًا، أو الاثنين–الأربعاء في صوم يونان. السبت والأحد يظلان على الجدول العادي.',
+        hintEn: "Shifted fasts only (the switch above off): tick Monday–Friday for Great Lent, or Monday–Wednesday for Jonah's Fast. Saturday and Sunday keep the regular schedule."),
     // ADR-051: an additive season still replaces the regular services on
     // these dates only (the feast night).
     FieldDef('replaceDates', 'أيام يحل فيها الموسم محل الجدول العادي (ليلة العيد)',
         'Days the season replaces the regular schedule (feast night)', FieldType.dateList,
         maxRows: 10,
+        showWhen: MapEntry('replacesRegular', [false]),
         hintAr: 'للموسم الإضافي فقط (المفتاح أعلاه مغلق): في هذه الأيام تُخفى القداسات والصلوات العادية التي تبدأ داخل الموسم، مثل ليلة العيد. باقي الأيام يبقى الجدول العادي.',
         hintEn: 'Additive seasons only (the switch above off): on these days the regular services starting inside the season are hidden, e.g. the feast night. Every other day keeps the regular schedule.'),
     _imageField,

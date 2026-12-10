@@ -62,8 +62,7 @@ void main() {
       expect(SeasonThemes.defaults.keys.toSet(), SeasonKeys.all.toSet());
       // The verse regex knows every key too.
       expect(rules, contains('(${SeasonKeys.all.join('|')})'));
-      // The /admin label for the new key arrives with the admin form (Task 2).
-      for (final k in SeasonKeys.all.where((k) => k != SeasonKeys.jonahFast)) {
+      for (final k in SeasonKeys.all) {
         expect(l10n, contains("'opt_$k': ["), reason: 'label for $k');
       }
       expect(SeasonKeys.all, containsAll(['apostles', 'nayrouz', 'kiahk', 'great_lent', 'fast']));
