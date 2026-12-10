@@ -321,6 +321,128 @@ void main() {
     });
   });
 
+  group('season preset overlay (ADR-133 staged / legacy pre-PR-2)', () {
+    final start = DateTime.utc(2027, 4, 25, 4);
+    final end = DateTime.utc(2027, 5, 1, 22);
+    final before = start.subtract(const Duration(days: 3));
+    final during = start.add(const Duration(days: 1));
+    final oldLiveEnd = DateTime.utc(2027, 4, 26, 23, 59);
+    final regularLiveEnd = DateTime.utc(2027, 6, 1);
+
+    Map<String, dynamic> stagedPreset({
+      List<String> options = const ['hideMeetings', 'heroMotionOff', 'weddingOff', 'theme', 'live'],
+      String stagedLiveUrl = 'https://youtu.be/staged',
+      DateTime? stagedLiveEndsAt,
+    }) =>
+        {
+          'seasonId': 'hw',
+          'seasonKey': 'holy_week',
+          'appliedAt': before,
+          'startsAt': start,
+          'endsAt': end,
+          'options': options,
+          'previous': const {'seasonActive': false},
+          'staged': {
+            if (stagedLiveUrl.isNotEmpty) 'liveUrl': stagedLiveUrl,
+            'liveEndsAt': stagedLiveEndsAt ?? end,
+          },
+        };
+
+    FeatureSettings baseline({Map<String, dynamic>? preset}) => FeatureSettings.fromMap({
+          'sections': {'meetings': true},
+          'heroMotion': true,
+          'weddingBookingOff': false,
+          'theme': 'navy',
+          'liveUrl': 'https://youtu.be/regular',
+          'liveEndsAt': regularLiveEnd,
+          'seasonPreset': preset ?? stagedPreset(),
+        });
+
+    void expectBaseline(FeatureSettings f, {bool meetings = true, String? reason}) {
+      expect(f.enabled(Sections.meetings), meetings, reason: reason);
+      expect(f.heroMotion, isTrue, reason: reason);
+      expect(f.weddingBookingOff, isFalse, reason: reason);
+      expect(f.theme, 'navy', reason: reason);
+      expect(f.today.liveUrl, 'https://youtu.be/regular', reason: reason);
+      expect(f.today.liveEndsAt, regularLiveEnd, reason: reason);
+    }
+
+    test('before startsAt a staged preset has no effect at all', () {
+      expectBaseline(baseline().effectiveAt(before));
+    });
+
+    test('inside [startsAt, endsAt) every ticked option overlays the live settings', () {
+      final f = baseline().effectiveAt(during);
+      expect(f.enabled(Sections.meetings), isFalse);
+      expect(f.heroMotion, isFalse);
+      expect(f.weddingBookingOff, isTrue);
+      expect(f.theme, 'holyWeek');
+      expect(f.today.liveUrl, 'https://youtu.be/staged');
+      expect(f.today.liveEndsAt, end);
+      expect(f.today.liveEnabled, isFalse, reason: 'the banner is still switched on by hand');
+    });
+
+    test('at and after endsAt the baseline is untouched', () {
+      for (final at in [end, end.add(const Duration(days: 1))]) {
+        expectBaseline(baseline().effectiveAt(at), reason: '$at');
+      }
+    });
+
+    test('only the ticked options overlay the live settings', () {
+      expectBaseline(baseline(preset: stagedPreset(options: const ['hideMeetings'])).effectiveAt(during), meetings: false);
+    });
+
+    test('a staged live entry with no url leaves today untouched', () {
+      final f = baseline(preset: stagedPreset(options: const ['live'], stagedLiveUrl: '')).effectiveAt(during);
+      expect(f.today.liveUrl, 'https://youtu.be/regular');
+      expect(f.today.liveEndsAt, regularLiveEnd);
+    });
+
+    test('a legacy preset still restores the switches at endsAt', () {
+      final stored = FeatureSettings.fromMap({
+        'sections': {'meetings': false},
+        'heroMotion': false,
+        'weddingBookingOff': true,
+        'seasonPreset': {
+          'seasonId': 'hw',
+          'seasonKey': 'holy_week',
+          'endsAt': end,
+          'options': ['hideMeetings', 'heroMotionOff', 'weddingOff'],
+          'previous': {'meetings': true, 'heroMotion': true, 'weddingBookingOff': false},
+        },
+      });
+      expect(stored.effectiveAt(during).enabled(Sections.meetings), isFalse,
+          reason: 'the stored values apply while the season runs');
+      final f = stored.effectiveAt(end);
+      expect(f.enabled(Sections.meetings), isTrue);
+      expect(f.heroMotion, isTrue);
+      expect(f.weddingBookingOff, isFalse);
+    });
+
+    test('a legacy preset restores the live link at endsAt unless an admin cleared it', () {
+      final preset = {
+        'seasonId': 'hw',
+        'endsAt': end,
+        'options': ['live'],
+        'previous': {'liveUrl': 'https://youtu.be/old', 'liveEndsAt': oldLiveEnd},
+      };
+      final live = FeatureSettings.fromMap({
+        'liveUrl': 'https://youtu.be/preset',
+        'liveEndsAt': end,
+        'seasonPreset': preset,
+      }).effectiveAt(end);
+      expect(live.today.liveUrl, 'https://youtu.be/old');
+      expect(live.today.liveEndsAt, oldLiveEnd);
+      final cleared = FeatureSettings.fromMap({
+        'liveUrl': '',
+        'liveEndsAt': end,
+        'seasonPreset': preset,
+      }).effectiveAt(end);
+      expect(cleared.today.liveUrl, '');
+      expect(cleared.today.liveEndsAt, end);
+    });
+  });
+
   group('englishEnabled & missing English helpers (P2-27b)', () {
     test('englishEnabled defaults true, parses tolerantly, and round-trips through toMap/copyWith/effectiveAt', () {
       expect(FeatureSettings.defaults.englishEnabled, isTrue);

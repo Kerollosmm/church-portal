@@ -230,9 +230,14 @@ the same day with overlapping times in different venues (`parallelServices`) get
 
 #### Season presets, season verses, assistant in seasons, hero v2 (PR #33, ADR-042)
 
-- **Season preset:** after /admin «تجهيز الموسم» is applied, visitors see its switches (weekly schedule replaced,
-  meetings hidden, still hero, no wedding booking choice, live link, season booklet). From the season's
-  `endsAt` on, `featuresProvider` serves `FeatureSettings.effectiveAt` — the saved previous switches — with no write.
+- **Season preset (staged, ADR-133/ADR-141):** applying in /admin «تجهيز الموسم» writes no live switch; the ticked
+  options (weekly schedule replaced, meetings hidden, still hero, no wedding booking choice, live link, season
+  booklet, theme) overlay the stored settings only inside the preset's `[startsAt, endsAt)` window
+  (`FeatureSettings.effectiveAt`, re-evaluated at the window boundaries by `featuresProvider`), so the site is
+  untouched before the season and back to normal at its end with no write. Legacy presets (no `staged` map) keep
+  the ADR-042 behaviour: live values until `endsAt`, then the saved previous switches. The push planner mirrors
+  the meetings overlay (`effectiveMeetingsAt` in `tool/push_reminders.js`) without ever unsubscribing
+  `meeting-{id}`.
 - **Season verses:** `HeroVerse` uses `resolveSeasonalVerse`: fixed admin verse > the active season's set (rotating by
   liturgical day) > the general list.
 - **Contact form:** `weddingBookingOff` drops the `wedding` subtype of booking categories (`withoutWedding`).

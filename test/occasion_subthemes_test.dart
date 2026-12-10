@@ -241,14 +241,15 @@ void main() {
           seasonTheme: seasonTheme,
         );
 
-    test('apply sets the theme and keeps the stored one; restore puts it back; startsAt is kept', () {
+    test('apply stages the theme (no live write); restore only clears the preset; startsAt is kept', () {
       final w = apply();
-      expect(w.features['theme'], 'holyWeek');
+      // ADR-133: the theme is staged, never written live before the season.
+      expect(w.features.keys.toSet(), {'seasonPreset'});
       final p = SeasonPreset.fromMap(w.features['seasonPreset'])!;
+      expect(p.isStaged, isTrue);
       expect(p.has(PresetOption.theme), isTrue);
-      expect(p.prevString(PresetPrev.theme), 'burgundy');
       expect(p.startsAt, start);
-      expect(planRestore(p, sections: const {}, sectionKeys: Sections.all).features['theme'], 'burgundy');
+      expect(planRestore(p, sections: const {}, sectionKeys: Sections.all).features, {'seasonPreset': null});
     });
 
     test('a season key with no theme: the item is dropped, nothing written', () {
@@ -257,19 +258,21 @@ void main() {
       expect(SeasonPreset.fromMap(w.features['seasonPreset'])!.has(PresetOption.theme), isFalse);
     });
 
-    test('after the season end visitors read the previous theme (no write)', () {
-      final f = FeatureSettings.fromMap({'theme': 'holyWeek', 'seasonPreset': apply().features['seasonPreset']});
-      expect(f.theme, 'holyWeek');
-      expect(f.effectiveAt(end).theme, ThemePresets.goldenHour, reason: 'burgundy reads as Golden hour');
+    test('inside the window visitors read the season theme; after the end the stored theme (no write)', () {
+      final f = FeatureSettings.fromMap({'theme': 'navy', 'seasonPreset': apply().features['seasonPreset']});
+      expect(f.theme, 'navy', reason: 'before the season the stored theme applies');
+      expect(f.effectiveAt(start.add(const Duration(days: 1))).theme, 'holyWeek');
+      expect(f.effectiveAt(end).theme, 'navy');
     });
 
-    test('no stored theme before the preset: after the end visitors get the default, like restore (Sentry #37)', () {
+    test('no stored theme before the preset: inside the window the season theme, after the end the default (Sentry #37)', () {
       final w = apply(stored: '');
-      final f = FeatureSettings.fromMap({'theme': 'holyWeek', 'seasonPreset': w.features['seasonPreset']});
+      final f = FeatureSettings.fromMap({'seasonPreset': w.features['seasonPreset']});
       expect(f.effectiveAt(end.subtract(const Duration(minutes: 1))).theme, 'holyWeek');
       expect(f.effectiveAt(end).theme, ThemePresets.goldenHour);
       final p = SeasonPreset.fromMap(w.features['seasonPreset'])!;
-      expect(planRestore(p, sections: const {}, sectionKeys: Sections.all).features['theme'], ThemePresets.goldenHour);
+      expect(planRestore(p, sections: const {}, sectionKeys: Sections.all).features.containsKey('theme'), isFalse,
+          reason: 'a staged preset never wrote the theme, so restore writes nothing');
     });
 
     test('seasonRunningAt: from the season start (or the apply for older presets) to its end', () {

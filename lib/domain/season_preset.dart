@@ -76,9 +76,24 @@ class PresetPrev {
   /// The stored `settings/features.theme` before the preset (ADR-043).
   static const theme = 'theme';
   static const all = [
-    seasonActive, replacesRegular, meetings, heroMotion, weddingBookingOff, liveUrl, liveEndsAt, //
+    seasonActive,
+    replacesRegular,
+    meetings,
+    heroMotion,
+    weddingBookingOff,
+    liveUrl,
+    liveEndsAt, //
     attachmentUrl, attachmentLabelAr, attachmentLabelEn, theme,
   ];
+}
+
+/// The three states of an applied preset at an instant (ADR-133): scheduled
+/// but not yet started, running, or expired.
+enum SeasonPresetPhase { beforeStart, running, expired }
+
+({bool isStaged, String liveUrl, DateTime? liveEndsAt}) _stagedOf(Object? v) {
+  if (v is! Map) return (isStaged: false, liveUrl: '', liveEndsAt: null);
+  return (isStaged: true, liveUrl: v['liveUrl'] is String ? v['liveUrl'] as String : '', liveEndsAt: _date(v['liveEndsAt']));
 }
 
 /// `settings/features.seasonPreset` (null / missing = no preset applied).
@@ -106,6 +121,18 @@ class SeasonPreset {
   /// DateTime / null).
   final Map<String, Object?> previous;
 
+  /// ADR-133: a staged preset (written by the new `planApply`) never touches
+  /// the live switches; its ticked options overlay them only inside
+  /// `[startsAt, endsAt)`. Legacy pre-PR-2 presets have no `staged` map.
+  final bool isStaged;
+
+  /// The live-stream link the preset stages for its window (only when
+  /// [PresetOption.live] was ticked; '' = none staged).
+  final String stagedLiveUrl;
+
+  /// The switch-off instant staged with [stagedLiveUrl].
+  final DateTime? stagedLiveEndsAt;
+
   const SeasonPreset({
     required this.seasonId,
     this.seasonKey = '',
@@ -114,6 +141,9 @@ class SeasonPreset {
     this.endsAt,
     this.options = const [],
     this.previous = const {},
+    this.isStaged = false,
+    this.stagedLiveUrl = '',
+    this.stagedLiveEndsAt,
   });
 
   static final _idRe = RegExp(r'^[A-Za-z0-9_-]{1,100}$');
@@ -124,32 +154,44 @@ class SeasonPreset {
     if (id is! String || !_idRe.hasMatch(id)) return null;
     final opts = v['options'];
     final prev = v['previous'];
+    final staged = _stagedOf(v['staged']);
     return SeasonPreset(
       seasonId: id,
       seasonKey: v['seasonKey'] is String ? v['seasonKey'] as String : '',
       appliedAt: _date(v['appliedAt']),
       startsAt: _date(v['startsAt']),
       endsAt: _date(v['endsAt']),
-      options: opts is List ? [for (final o in opts) if (o is String && PresetOption.all.contains(o)) o] : const [],
+      options: opts is List
+          ? [
+              for (final o in opts)
+                if (o is String && PresetOption.all.contains(o)) o,
+            ]
+          : const [],
       previous: prev is Map
           ? {
               for (final e in prev.entries)
-                if (PresetPrev.all.contains(e.key))
-                  e.key as String: e.key == PresetPrev.liveEndsAt ? _date(e.value) : e.value,
+                if (PresetPrev.all.contains(e.key)) e.key as String: e.key == PresetPrev.liveEndsAt ? _date(e.value) : e.value,
             }
           : const {},
+      isStaged: staged.isStaged,
+      stagedLiveUrl: staged.liveUrl,
+      stagedLiveEndsAt: staged.liveEndsAt,
     );
   }
 
   Map<String, dynamic> toMap() => {
-        'seasonId': seasonId,
-        'seasonKey': seasonKey,
-        'appliedAt': appliedAt,
-        if (startsAt != null) 'startsAt': startsAt,
-        'endsAt': endsAt,
-        'options': options,
-        'previous': previous,
-      };
+    'seasonId': seasonId,
+    'seasonKey': seasonKey,
+    'appliedAt': appliedAt,
+    if (startsAt != null) 'startsAt': startsAt,
+    'endsAt': endsAt,
+    'options': options,
+    'previous': previous,
+    // `{}` when nothing is staged (firestore.rules allows it); legacy
+    // presets omit the key entirely.
+    if (isStaged)
+      'staged': {if (stagedLiveUrl.isNotEmpty) 'liveUrl': stagedLiveUrl, if (stagedLiveEndsAt != null) 'liveEndsAt': stagedLiveEndsAt},
+  };
 
   bool has(String option) => options.contains(option);
 
@@ -162,6 +204,15 @@ class SeasonPreset {
     final from = startsAt ?? appliedAt;
     if (from != null && instant.isBefore(from)) return false;
     return !expiredAt(instant);
+  }
+
+  /// The preset's state at [instant]: before its start, running inside its
+  /// window, or expired at/after its end (ADR-133 three-state watch).
+  SeasonPresetPhase phaseAt(DateTime instant) {
+    final from = startsAt ?? appliedAt;
+    if (from != null && instant.isBefore(from)) return SeasonPresetPhase.beforeStart;
+    if (expiredAt(instant)) return SeasonPresetPhase.expired;
+    return SeasonPresetPhase.running;
   }
 
   bool? prevBool(String key) => previous[key] is bool ? previous[key] as bool : null;
@@ -190,16 +241,11 @@ class PresetRequest {
   /// uses `fast` or `kiahk`) hide wedding bookings: no weddings in a fast
   /// (ADR-051, issue 12).
   static Set<String> defaultsFor(String seasonKey) => switch (seasonKey) {
-        'holy_week' => {
-            PresetOption.replaceRegular,
-            PresetOption.hideMeetings,
-            PresetOption.heroMotionOff,
-            PresetOption.weddingOff,
-          },
-        'pascha' || 'nativity' => {PresetOption.replaceRegular},
-        _ when SeasonKeys.isFast(seasonKey) => {PresetOption.weddingOff},
-        _ => const {},
-      };
+    'holy_week' => {PresetOption.replaceRegular, PresetOption.hideMeetings, PresetOption.heroMotionOff, PresetOption.weddingOff},
+    'pascha' || 'nativity' => {PresetOption.replaceRegular},
+    _ when SeasonKeys.isFast(seasonKey) => {PresetOption.weddingOff},
+    _ => const {},
+  };
 }
 
 /// The writes of one apply / restore: `settings/features` fields and the
@@ -217,7 +263,19 @@ class PresetWrites {
   final Map<String, dynamic> features;
   final String seasonId;
   final Map<String, dynamic> season;
-  const PresetWrites(this.features, this.seasonId, this.season);
+
+  /// Other seasons restored by the same batch (ADR-133 `planApplyOverExpired`:
+  /// the expired preset's season), keyed by season id.
+  final Map<String, Map<String, dynamic>> restoredSeasons;
+  const PresetWrites(this.features, this.seasonId, this.season, {this.restoredSeasons = const {}});
+
+  /// Every document of the batch: `settings/features`, the applied season
+  /// (only when it is written) and each restored season.
+  Map<String, Map<String, dynamic>> get docs => {
+    'settings/features': features,
+    if (season.isNotEmpty) 'seasons/$seasonId': season,
+    for (final e in restoredSeasons.entries) 'seasons/${e.key}': e.value,
+  };
 }
 
 final _httpsRe = RegExp(r'^https://[^/\s]+\.[^/\s]+(\S*)$', caseSensitive: false);
@@ -238,13 +296,22 @@ String? presetProblem(PresetRequest r, Season? season) {
   return null;
 }
 
-/// The apply writes for [r] on [season], given the current stored
-/// `settings/features` map [stored] (raw, not effective) and the current
-/// liveUrl / liveEndsAt / sections / heroMotion values it replaces.
+/// The apply writes for [r] on [season] (ADR-133 staged model).
 ///
-/// Always activates the season (stores its previous `active`). The sections
-/// map is written whole (validSections), from [sections] (effective
-/// switches, missing = on).
+/// Nothing is written to the live `settings/features` switches
+/// (`sections`, `heroMotion`, `weddingBookingOff`, `theme`, `liveUrl`,
+/// `liveEndsAt`): the ticked options travel inside the staged
+/// `seasonPreset` and overlay the live settings only inside
+/// `[startsAt, endsAt)` (see `FeatureSettings.effectiveAt`), so a preset
+/// prepared days ahead changes nothing before the season starts and never
+/// shadows later admin edits. [previous] keeps only the season document's
+/// own replaced values (`seasonActive`, `replacesRegular`, `attachment*`),
+/// which `planRestore` puts back.
+///
+/// Always activates the season (so clients may read it; stores its previous
+/// `active`). The live-switch parameters ([sections], [sectionKeys],
+/// [heroMotion], [weddingBookingOff], [liveUrl], [liveEndsAt],
+/// [storedTheme]) are kept for existing callers and are no longer written.
 PresetWrites planApply({
   required PresetRequest r,
   required Season season,
@@ -261,34 +328,11 @@ PresetWrites planApply({
 }) {
   final o = r.options;
   final prev = <String, Object?>{PresetPrev.seasonActive: season.active};
-  final f = <String, dynamic>{};
   final s = <String, dynamic>{'active': true};
 
   if (o.contains(PresetOption.replaceRegular)) {
     prev[PresetPrev.replacesRegular] = season.replacesRegular;
     s['replacesRegular'] = true;
-  }
-  if (o.contains(PresetOption.hideMeetings)) {
-    final next = {for (final k in sectionKeys) k: sections[k] ?? true};
-    prev[PresetPrev.meetings] = next['meetings'];
-    next['meetings'] = false;
-    f['sections'] = next;
-  }
-  if (o.contains(PresetOption.heroMotionOff)) {
-    prev[PresetPrev.heroMotion] = heroMotion;
-    f['heroMotion'] = false;
-  }
-  if (o.contains(PresetOption.weddingOff)) {
-    prev[PresetPrev.weddingBookingOff] = weddingBookingOff;
-    f['weddingBookingOff'] = true;
-  }
-  if (o.contains(PresetOption.live)) {
-    prev[PresetPrev.liveUrl] = liveUrl;
-    prev[PresetPrev.liveEndsAt] = liveEndsAt;
-    f['liveUrl'] = r.liveUrl.trim();
-    // ADR-051 (issue 10): tonight's end ([presetLiveEnd], editable on the
-    // screen); null = the season's end (older callers).
-    f['liveEndsAt'] = liveEnd ?? season.endsAt;
   }
   if (o.contains(PresetOption.pdf)) {
     prev[PresetPrev.attachmentUrl] = season.program.attachmentUrl;
@@ -298,13 +342,9 @@ PresetWrites planApply({
     s['attachmentLabelAr'] = r.attachmentLabelAr.trim();
     s['attachmentLabelEn'] = r.attachmentLabelEn.trim();
   }
-  // The season's theme by hand (ADR-043); nothing to do when the key brings
-  // no theme.
-  if (o.contains(PresetOption.theme) && seasonTheme != null) {
-    prev[PresetPrev.theme] = storedTheme;
-    f['theme'] = seasonTheme;
-  }
-  f['seasonPreset'] = SeasonPreset(
+  // ADR-051 (issue 10): tonight's end ([presetLiveEnd], editable on the
+  // screen); null = the season's end (older callers). Staged, not live.
+  final staged = SeasonPreset(
     seasonId: season.id,
     seasonKey: season.key,
     appliedAt: now,
@@ -315,8 +355,11 @@ PresetWrites planApply({
         if (o.contains(k) && (k != PresetOption.theme || seasonTheme != null)) k,
     ],
     previous: prev,
-  ).toMap();
-  return PresetWrites(f, season.id, s);
+    isStaged: true,
+    stagedLiveUrl: o.contains(PresetOption.live) ? r.liveUrl.trim() : '',
+    stagedLiveEndsAt: o.contains(PresetOption.live) ? (liveEnd ?? season.endsAt) : null,
+  );
+  return PresetWrites({'seasonPreset': staged.toMap()}, season.id, s);
 }
 
 /// The default end of the live banner the preset sets (ADR-051, issue 10):
@@ -331,7 +374,10 @@ PresetWrites planApply({
 /// by hand every night.
 DateTime presetLiveEnd({required Season season, required Iterable<Liturgy> liturgies, required DateTime now}) {
   // Hidden services never set the end (CodeRabbit on PR #44).
-  final shown = [for (final l in liturgies) if (l.visible) l];
+  final shown = [
+    for (final l in liturgies)
+      if (l.visible) l,
+  ];
   final c = CairoTime.fromInstant(now);
   var day = CairoTime.at(c.year, c.month, c.day);
   final start = season.startsAt;
@@ -385,7 +431,26 @@ DateTime _utc(DateTime d) => DateTime.fromMillisecondsSinceEpoch(d.millisecondsS
 /// The restore writes: every value [p] replaced goes back, and the preset is
 /// cleared (`seasonPreset` = null). [sections] = the current effective
 /// switches (only the ones the preset turned off are put back).
+/// A staged preset never wrote the live switches, so restoring it only
+/// clears the preset and puts the season document's own values back (only
+/// the attachment keys the apply actually recorded).
+PresetWrites _restoreStaged(SeasonPreset p) {
+  final s = <String, dynamic>{};
+  final active = p.prevBool(PresetPrev.seasonActive);
+  if (active != null) s['active'] = active;
+  if (p.has(PresetOption.replaceRegular)) {
+    s['replacesRegular'] = p.prevBool(PresetPrev.replacesRegular) ?? true;
+  }
+  if (p.has(PresetOption.pdf)) {
+    for (final k in [PresetPrev.attachmentUrl, PresetPrev.attachmentLabelAr, PresetPrev.attachmentLabelEn]) {
+      if (p.previous.containsKey(k)) s[k] = p.prevString(k);
+    }
+  }
+  return PresetWrites({'seasonPreset': null}, p.seasonId, s);
+}
+
 PresetWrites planRestore(SeasonPreset p, {required Map<String, bool> sections, required List<String> sectionKeys}) {
+  if (p.isStaged) return _restoreStaged(p);
   final f = <String, dynamic>{'seasonPreset': null};
   final s = <String, dynamic>{};
   final active = p.prevBool(PresetPrev.seasonActive);
@@ -424,14 +489,84 @@ PresetWrites planRestore(SeasonPreset p, {required Map<String, bool> sections, r
 /// to a shortened season end — never pushed later: since ADR-051 the live end
 /// is tonight's ([presetLiveEnd]), and extending it would keep a switched-on
 /// banner for days (CodeRabbit on PR #44).
-PresetWrites planSyncEnd(SeasonPreset p, DateTime seasonEnd, {DateTime? storedLiveEndsAt}) => PresetWrites({
-      'seasonPreset': {...p.toMap(), 'endsAt': seasonEnd},
-      if (p.has(PresetOption.live) &&
-          storedLiveEndsAt != null &&
-          storedLiveEndsAt == p.endsAt &&
-          seasonEnd.isBefore(storedLiveEndsAt))
-        'liveEndsAt': seasonEnd,
-    }, p.seasonId, const {});
+PresetWrites planSyncEnd(SeasonPreset p, DateTime seasonEnd, {DateTime? storedLiveEndsAt}) =>
+    planSyncDates(p, endsAt: seasonEnd, storedLiveEndsAt: storedLiveEndsAt);
+
+/// The `settings/features` write that moves an applied preset's
+/// [SeasonPreset.startsAt] and/or [SeasonPreset.endsAt] to the season's new
+/// dates after the admin changed them (ADR-133; the overlay window and the
+/// legacy auto-revert follow). A shortened season pulls a staged live end
+/// that still equals the preset's old end in to the new end — never pushed
+/// later: extending it would keep a switched-on banner for days. For a
+/// legacy preset the same pull-in writes the live `liveEndsAt` when
+/// [storedLiveEndsAt] still equals the preset's old end (not edited by hand
+/// since); a hand-edited live end is left alone.
+PresetWrites planSyncDates(SeasonPreset p, {DateTime? startsAt, DateTime? endsAt, DateTime? storedLiveEndsAt}) {
+  final newEnd = endsAt ?? p.endsAt;
+  final shortened = newEnd != null && p.endsAt != null && newEnd.isBefore(p.endsAt!);
+  final pullStaged = p.isStaged && shortened && p.stagedLiveEndsAt == p.endsAt;
+  final synced = SeasonPreset(
+    seasonId: p.seasonId,
+    seasonKey: p.seasonKey,
+    appliedAt: p.appliedAt,
+    startsAt: startsAt ?? p.startsAt,
+    endsAt: newEnd,
+    options: p.options,
+    previous: p.previous,
+    isStaged: p.isStaged,
+    stagedLiveUrl: p.stagedLiveUrl,
+    stagedLiveEndsAt: pullStaged ? newEnd : p.stagedLiveEndsAt,
+  );
+  final pullLive = !p.isStaged && p.has(PresetOption.live) && shortened && storedLiveEndsAt != null && storedLiveEndsAt == p.endsAt;
+  return PresetWrites({'seasonPreset': synced.toMap(), if (pullLive) 'liveEndsAt': newEnd}, p.seasonId, const {});
+}
+
+/// Night-2 clearing (ADR-141): drop the staged live target an admin just
+/// overrode by hand in «اليوم والبث المباشر», so the staged preset never
+/// shadows the manual edit when the season starts. Only the edited field is
+/// cleared; null when [p] is legacy or the field is already empty.
+PresetWrites? planClearStagedLive(SeasonPreset p, {required bool clearLiveUrl, required bool clearLiveEndsAt}) {
+  if (!p.isStaged) return null;
+  final clearUrl = clearLiveUrl && p.stagedLiveUrl.isNotEmpty;
+  final clearEnd = clearLiveEndsAt && p.stagedLiveEndsAt != null;
+  if (!clearUrl && !clearEnd) return null;
+  final cleared = SeasonPreset(
+    seasonId: p.seasonId,
+    seasonKey: p.seasonKey,
+    appliedAt: p.appliedAt,
+    startsAt: p.startsAt,
+    endsAt: p.endsAt,
+    options: p.options,
+    previous: p.previous,
+    isStaged: true,
+    stagedLiveUrl: clearUrl ? '' : p.stagedLiveUrl,
+    stagedLiveEndsAt: clearEnd ? null : p.stagedLiveEndsAt,
+  );
+  return PresetWrites({'seasonPreset': cleared.toMap()}, p.seasonId, const {});
+}
+
+/// Applying [applied] when [existing] is an expired preset of another
+/// season (ADR-133): the new preset is written as-is and the expired one is
+/// restored in the same batch — its season document via
+/// [PresetWrites.restoredSeasons], plus (for a legacy preset only) the live
+/// `settings/features` fields it had replaced. A running preset, the same
+/// season, or no existing preset returns [applied] unchanged.
+PresetWrites planApplyOverExpired(
+  PresetWrites applied,
+  SeasonPreset? existing, {
+  required DateTime now,
+  required Map<String, bool> sections,
+}) {
+  if (existing == null || existing.seasonId == applied.seasonId || !existing.expiredAt(now)) return applied;
+  final keys = [for (final k in sections.keys) k, if (!sections.containsKey('meetings')) 'meetings'];
+  final restore = planRestore(existing, sections: sections, sectionKeys: keys);
+  return PresetWrites(
+    {...restore.features, ...applied.features},
+    applied.seasonId,
+    applied.season,
+    restoredSeasons: {existing.seasonId: restore.season},
+  );
+}
 
 /// The days, rounded up, that applying a preset with [options] to [season]
 /// at [now] would replace the whole weekly schedule, when that is more than

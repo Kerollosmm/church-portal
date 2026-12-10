@@ -129,6 +129,30 @@ class CustomizablePages {
 bool? _bool(Object? v) => v is bool ? v : null;
 String _str(Object? v) => v is String ? v : '';
 
+/// [today] with only its live-stream target replaced (the banner switch and
+/// labels stay as stored: the banner is still switched on by hand).
+TodaySettings _todayWithLive(TodaySettings today, String liveUrl, DateTime? liveEndsAt) => TodaySettings(
+      copticStrip: today.copticStrip,
+      dayStartMode: today.dayStartMode,
+      dayStartsAt: today.dayStartsAt,
+      topEvent: today.topEvent,
+      commemoration: today.commemoration,
+      topEventServices: today.topEventServices,
+      liveEnabled: today.liveEnabled,
+      liveUrl: liveUrl,
+      liveLabelAr: today.liveLabelAr,
+      liveLabelEn: today.liveLabelEn,
+      liveEndsAt: liveEndsAt,
+      liveBadgeHideOnHome: today.liveBadgeHideOnHome,
+    );
+
+/// A legacy preset's expired live target: the previous link/end again —
+/// unless an admin already cleared the stored link, which wins.
+TodaySettings _restoredToday(SeasonPreset p, TodaySettings today) {
+  if (!p.has(PresetOption.live) || today.liveUrl.isEmpty) return today;
+  return _todayWithLive(today, p.prevString(PresetPrev.liveUrl), p.prevDate(PresetPrev.liveEndsAt));
+}
+
 /// Admin overrides for one public page: header title / subtitle and an
 /// optional intro note. Empty strings keep the built-in text.
 class PageCustom {
@@ -476,6 +500,8 @@ class FeatureSettings {
     PushSettings? pushSettings,
     List<String>? notifyTypes,
     String? reminderSources,
+    TodaySettings? today,
+    bool? weddingBookingOff,
   }) =>
       FeatureSettings(
         sections: sections ?? this.sections,
@@ -501,67 +527,72 @@ class FeatureSettings {
         occasions: occasions ?? this.occasions,
         errorReporting: errorReporting ?? this.errorReporting,
         englishEnabled: englishEnabled ?? this.englishEnabled,
-        today: today,
+        today: today ?? this.today,
         dayEvents: dayEvents,
         programOptions: programOptions,
         seasonVerses: seasonVerses,
         seasonPreset: seasonPreset,
-        weddingBookingOff: weddingBookingOff,
+        weddingBookingOff: weddingBookingOff ?? this.weddingBookingOff,
         install: install ?? this.install,
         pushSettings: pushSettings ?? this.pushSettings,
         notifyTypes: notifyTypes ?? this.notifyTypes,
         reminderSources: reminderSources ?? this.reminderSources,
       );
 
-  /// What visitors see at [instant] (ADR-042): once the applied season
-  /// preset's season has ended, the switches it changed read their saved
-  /// previous values again — the site returns to normal with no write. The
-  /// stored values change only when an admin presses «استرجاع».
+  /// What visitors see at [instant] (ADR-042 / ADR-133).
+  ///
+  /// A staged preset overlays its ticked options only inside
+  /// `[startsAt, endsAt)` and leaves the stored settings untouched outside
+  /// that window, so the site returns to normal at the season end with no
+  /// write. A legacy pre-PR-2 preset instead wrote the live switches at
+  /// apply time, so at/after its end the switches it changed read their
+  /// saved previous values again. The stored values change only when an
+  /// admin presses «استرجاع».
   FeatureSettings effectiveAt(DateTime instant) {
     final p = seasonPreset;
-    if (p == null || !p.expiredAt(instant)) return this;
-    final next = Map<String, bool>.of(sections);
-    if (p.has(PresetOption.hideMeetings)) next[Sections.meetings] = p.prevBool(PresetPrev.meetings) ?? true;
-    return FeatureSettings(
-      sections: next,
-      homeOrder: homeOrder,
-      homeHidden: homeHidden,
-      heroTitleAr: heroTitleAr,
-      heroTitleEn: heroTitleEn,
-      heroSubtitleAr: heroSubtitleAr,
-      heroSubtitleEn: heroSubtitleEn,
-      bannerEnabled: bannerEnabled,
-      bannerAr: bannerAr,
-      bannerEn: bannerEn,
-      bannerLink: bannerLink,
-      // The preset's theme pick goes back too (ADR-043); an empty previous
-      // theme (none stored before) = the default, as planRestore writes it
-      // (Sentry review on PR #37).
+    if (p == null) return this;
+    if (p.isStaged) return _stagedAt(p, instant);
+    if (!p.expiredAt(instant)) return this;
+    return _legacyRestored(p);
+  }
+
+  /// A staged preset's view at [instant]: the untouched baseline outside
+  /// its window, the ticked options overlaid inside it.
+  FeatureSettings _stagedAt(SeasonPreset p, DateTime instant) {
+    if (!p.seasonRunningAt(instant)) return this;
+    final stagedLive = p.has(PresetOption.live) && p.stagedLiveUrl.isNotEmpty;
+    return copyWith(
+      sections: p.has(PresetOption.hideMeetings) ? {...sections, Sections.meetings: false} : sections,
+      theme: _stagedTheme(p),
+      heroMotion: p.has(PresetOption.heroMotionOff) ? false : heroMotion,
+      weddingBookingOff: p.has(PresetOption.weddingOff) ? true : weddingBookingOff,
+      today: stagedLive ? _todayWithLive(today, p.stagedLiveUrl, p.stagedLiveEndsAt) : today,
+    );
+  }
+
+  String _stagedTheme(SeasonPreset p) {
+    if (!p.has(PresetOption.theme)) return theme;
+    return occasions.themeForSeason(p.seasonKey) ?? theme;
+  }
+
+  /// A legacy preset's view once expired: every ticked switch reads its
+  /// saved previous value again (ADR-042).
+  FeatureSettings _legacyRestored(SeasonPreset p) {
+    return copyWith(
+      sections: _restoredSections(p),
+      // An empty previous theme (none stored before) = the default, as
+      // planRestore writes it (Sentry review on PR #37).
       theme: p.has(PresetOption.theme) ? ThemePresets.normalize(p.prevString(PresetPrev.theme)) : theme,
-      pageHeaders: pageHeaders,
-      footer: footer,
       heroMotion: p.has(PresetOption.heroMotionOff) ? (p.prevBool(PresetPrev.heroMotion) ?? true) : heroMotion,
-      // Kept as stored: the preset never touches it (CodeRabbit on PR #45).
-      heroSeasonTint: heroSeasonTint,
-      heroShowAddress: heroShowAddress,
-      aboutMilestones: aboutMilestones,
-      imageStyles: imageStyles,
-      dailyVerse: dailyVerse,
-      occasions: occasions,
-      errorReporting: errorReporting,
-      englishEnabled: englishEnabled,
-      today: today,
-      dayEvents: dayEvents,
-      programOptions: programOptions,
-      seasonVerses: seasonVerses,
-      seasonPreset: seasonPreset,
       weddingBookingOff:
           p.has(PresetOption.weddingOff) ? (p.prevBool(PresetPrev.weddingBookingOff) ?? false) : weddingBookingOff,
-      install: install,
-      pushSettings: pushSettings,
-      notifyTypes: notifyTypes,
-      reminderSources: reminderSources,
+      today: _restoredToday(p, today),
     );
+  }
+
+  Map<String, bool> _restoredSections(SeasonPreset p) {
+    if (!p.has(PresetOption.hideMeetings)) return sections;
+    return {...sections, Sections.meetings: p.prevBool(PresetPrev.meetings) ?? true};
   }
 
   bool enabled(String section) => sections[section] ?? true;

@@ -10,6 +10,7 @@ import {
   cairoToUtc,
   computeDayEventHashId,
   decodeDayEvents,
+  effectiveMeetingsAt,
   getCairoParts,
   isWithinValidity,
   reminderSourceOf,
@@ -1125,6 +1126,131 @@ describe('runPushReminderPlanner workflow', () => {
       csOccs.map((o) => o.id),
       cs.expectedIdsOnDay,
     );
+  });
+
+  test('ADR-141: staged hideMeetings preset suppresses meetings only inside [startsAt, endsAt)', () => {
+    const startMs = Date.parse('2027-04-25T04:00:00Z');
+    const endMs = Date.parse('2027-05-01T22:00:00Z');
+    const features = {
+      sections: { meetings: true },
+      seasonPreset: {
+        seasonId: 'hw',
+        startsAt: '2027-04-25T04:00:00.000Z',
+        endsAt: '2027-05-01T22:00:00.000Z',
+        options: ['hideMeetings'],
+        staged: {},
+      },
+    };
+    assert.equal(effectiveMeetingsAt(features, startMs - 1), true, 'before startsAt meetings stay on');
+    assert.equal(effectiveMeetingsAt(features, startMs), false, 'at startsAt meetings are hidden');
+    assert.equal(effectiveMeetingsAt(features, endMs - 1), false);
+    assert.equal(effectiveMeetingsAt(features, endMs), true, 'at endsAt meetings return (half-open)');
+    // The stored baseline switch-off wins at every instant.
+    assert.equal(effectiveMeetingsAt({ sections: { meetings: false } }, startMs - 1), false);
+    // A preset without hideMeetings never hides meetings.
+    assert.equal(
+      effectiveMeetingsAt(
+        { seasonPreset: { startsAt: features.seasonPreset.startsAt, endsAt: features.seasonPreset.endsAt, options: ['live'], staged: {} } },
+        startMs,
+      ),
+      true,
+    );
+    // Legacy (no staged map): hidden from appliedAt until endsAt.
+    const legacy = {
+      seasonPreset: {
+        appliedAt: '2027-04-20T04:00:00.000Z',
+        endsAt: '2027-05-01T22:00:00.000Z',
+        options: ['hideMeetings'],
+      },
+    };
+    assert.equal(effectiveMeetingsAt(legacy, Date.parse('2027-04-19T04:00:00Z')), true);
+    assert.equal(effectiveMeetingsAt(legacy, Date.parse('2027-04-20T04:00:00Z')), false);
+    assert.equal(effectiveMeetingsAt(legacy, endMs), true);
+  });
+
+  test('ADR-141: planner skips meetings inside the staged window but keeps meeting-{id} in activeEventKeys', async () => {
+    // Friday 2027-04-30 (ISO weekday 5) inside [2027-04-25, 2027-05-02); now 02:00Z = 04:00 Cairo.
+    const now = new Date('2027-04-30T02:00:00Z');
+    let savedPlan = null;
+    const fakeFetch = async (url, options) => {
+      if (url.includes(':batchGet')) {
+        return new Response(
+          JSON.stringify([
+            {
+              found: {
+                name: 'projects/test-project/databases/(default)/documents/settings/features',
+                fields: {
+                  sections: { mapValue: { fields: { meetings: { booleanValue: true } } } },
+                  seasonPreset: {
+                    mapValue: {
+                      fields: {
+                        seasonId: { stringValue: 'hw' },
+                        startsAt: { timestampValue: '2027-04-25T04:00:00Z' },
+                        endsAt: { timestampValue: '2027-05-02T00:00:00Z' },
+                        options: { arrayValue: { values: [{ stringValue: 'hideMeetings' }] } },
+                        staged: { mapValue: { fields: {} } },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          ]),
+          { status: 200 },
+        );
+      }
+      if (url.includes('/liturgies')) {
+        return new Response(
+          JSON.stringify({
+            documents: [
+              {
+                name: 'projects/test-project/databases/(default)/documents/liturgies/fri1',
+                fields: {
+                  weekday: { integerValue: '5' },
+                  start: { stringValue: '06:30' },
+                  end: { stringValue: '08:30' },
+                  nameAr: { stringValue: 'قداس الجمعة' },
+                  nameEn: { stringValue: 'Friday Liturgy' },
+                },
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.includes('/meetings')) {
+        return new Response(
+          JSON.stringify({
+            documents: [
+              {
+                name: 'projects/test-project/databases/(default)/documents/meetings/youth',
+                fields: {
+                  weekday: { integerValue: '5' },
+                  start: { stringValue: '19:00' },
+                  nameAr: { stringValue: 'اجتماع الشباب' },
+                  nameEn: { stringValue: 'Youth Meeting' },
+                },
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.includes('/seasons')) {
+        return new Response(JSON.stringify({ documents: [] }), { status: 200 });
+      }
+      if (url.includes('meta/push_plan')) {
+        savedPlan = JSON.parse(options.body);
+        return new Response(JSON.stringify({ updateTime: now.toISOString() }), { status: 200 });
+      }
+      return new Response('{}', { status: 200 });
+    };
+    await runPushReminderPlanner({}, { serviceAccount: mockSa, now, mintToken: async () => 'test-token', fetchImpl: fakeFetch });
+    const plannedKeys = savedPlan.fields.reminderPlan.arrayValue.values.map((v) => v.mapValue.fields.tKey.stringValue);
+    const activeKeys = savedPlan.fields.activeEventKeys.arrayValue.values.map((v) => v.stringValue);
+    assert.ok(plannedKeys.includes('lit-fri1'), 'liturgy reminders are unaffected');
+    assert.ok(!plannedKeys.includes('meeting-youth'), 'meeting reminder inside the preset window is skipped');
+    assert.ok(activeKeys.includes('meeting-youth'), 'meeting-{id} stays active so subscribers are not purged');
   });
 
   test('Phase 10 PR-1b: weekday-shifted fast, Annunciation replace date & Jonah isolation', async () => {

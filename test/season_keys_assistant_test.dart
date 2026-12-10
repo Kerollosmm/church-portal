@@ -396,7 +396,7 @@ void main() {
       expect(presetLiveEnd(season: short, liturgies: [eve], now: cairo(2027, 9, 11, 17)).millisecondsSinceEpoch, cairo(2027, 9, 11, 22).millisecondsSinceEpoch);
     });
 
-    test('planApply writes the given end; older callers keep the season end', () {
+    test('planApply stages the given end; older callers keep the season end', () {
       PresetWrites apply(DateTime? liveEnd) => planApply(
             r: const PresetRequest(options: {PresetOption.live}, liveUrl: 'https://youtube.com/live/x'),
             season: marian,
@@ -409,8 +409,11 @@ void main() {
             now: cairo(2027, 8, 10, 9),
             liveEnd: liveEnd,
           );
-      expect(apply(cairo(2027, 8, 10, 22, 30)).features['liveEndsAt'], cairo(2027, 8, 10, 22, 30));
-      expect(apply(null).features['liveEndsAt'], marian.endsAt);
+      // ADR-133: the end is staged inside the preset, never written live.
+      expect(apply(cairo(2027, 8, 10, 22, 30)).features.containsKey('liveEndsAt'), isFalse);
+      expect(SeasonPreset.fromMap(apply(cairo(2027, 8, 10, 22, 30)).features['seasonPreset'])!.stagedLiveEndsAt,
+          cairo(2027, 8, 10, 22, 30));
+      expect(SeasonPreset.fromMap(apply(null).features['seasonPreset'])!.stagedLiveEndsAt, marian.endsAt);
       // The preset end (auto-revert) is still the season's end.
       expect((apply(cairo(2027, 8, 10, 22, 30)).features['seasonPreset'] as Map)['endsAt'], marian.endsAt);
     });

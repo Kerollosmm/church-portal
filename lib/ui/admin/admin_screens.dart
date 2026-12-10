@@ -13,6 +13,7 @@ import '../../domain/contact_categories.dart';
 import '../../domain/features.dart';
 import '../../domain/models.dart';
 import '../../domain/rules.dart' show normalizeDigits, normalizeEgyptianPhone, usableWhatsappLink;
+import '../../domain/season_preset.dart';
 import '../../domain/time_format.dart';
 import '../widgets/cards.dart' show whatsappGreen;
 import 'admin_access.dart';
@@ -26,6 +27,27 @@ import 'freshness_stamp.dart';
 import 'pending_delete.dart';
 import 'screen_header.dart';
 import 'state_switch.dart';
+
+/// Night-2 clearing (ADR-141): a Today save that edited `liveUrl` /
+/// `liveEndsAt` also drops that field from a staged preset's `staged` copy,
+/// so a manual live edit is never shadowed when the season starts. The
+/// cleared `staged` map stays valid (`validSeasonPresetStaged`: omitted keys,
+/// or `{}` when both are gone). [stored] is the loaded document the save's
+/// freshness check is anchored to.
+@visibleForTesting
+Map<String, dynamic> todaySaveWithStagedLiveCleared(Map<String, dynamic> data, Map<String, dynamic>? stored) {
+  final preset = SeasonPreset.fromMap(stored?['seasonPreset']);
+  if (preset == null) return data;
+  final storedToday = FeatureSettings.fromMap(stored).today;
+  final nextToday = FeatureSettings.fromMap({...?stored, ...data}).today;
+  final cleared = planClearStagedLive(
+    preset,
+    clearLiveUrl: nextToday.liveUrl != storedToday.liveUrl,
+    clearLiveEndsAt: nextToday.liveEndsAt != storedToday.liveEndsAt,
+  );
+  if (cleared == null) return data;
+  return {...data, ...cleared.features};
+}
 
 /// Counts open (new), non-soft-deleted messages in a snapshot.
 int countUnreadMessages(Iterable<AdminDoc> docs) =>
@@ -931,10 +953,14 @@ class _ChurchInfoScreenState extends State<ChurchInfoScreen> {
               revisionPath: widget.doc.path,
               docExists: doc != null,
               isOwner: widget.isOwner,
-              onSave: (data) => widget.repo.saveDoc(widget.doc.path, data),
+              // ADR-141 Night-2: manual live edits clear the staged copy.
+              onSave: (data) => widget.repo.saveDoc(
+                widget.doc.path,
+                identical(widget.doc, todaySettingsDoc) ? todaySaveWithStagedLiveCleared(data, doc?.data) : data,
+              ),
               onSaveFresh: (data, expectedUpdatedAt) => widget.repo.saveDocFresh(
                 widget.doc.path,
-                data,
+                identical(widget.doc, todaySettingsDoc) ? todaySaveWithStagedLiveCleared(data, doc?.data) : data,
                 expectedUpdatedAt: expectedUpdatedAt,
                 allowCreate: doc == null,
               ),

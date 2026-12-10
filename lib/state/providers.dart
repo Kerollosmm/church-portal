@@ -122,16 +122,19 @@ final featuresStreamProvider = StreamProvider<FeatureSettings>((ref) => ref.watc
 /// Current feature toggles. Until the doc arrives, everything is on (the
 /// bundled defaults), so the first paint never blanks the page.
 ///
-/// After an applied season preset's season has ended, the switches it changed
-/// read their saved values ([FeatureSettings.effectiveAt], ADR-042). The clock
-/// is watched through a bool, so this rebuilds once at the season end, not on
-/// every tick.
+/// The applied season preset is evaluated at the current instant
+/// ([FeatureSettings.effectiveAt], ADR-042 / ADR-133): a staged preset
+/// overlays only inside its window, a legacy one restores at its end. The
+/// clock is watched through the preset's 3-state phase
+/// (beforeStart / running / expired), so this rebuilds only at the season's
+/// start/end boundaries — including when the preset has no end, where the
+/// beforeStart → running transition at `startsAt` still matters.
 final featuresProvider = Provider<FeatureSettings>((ref) {
   final f = ref.watch(featuresStreamProvider).value ?? FeatureSettings.defaults;
   final p = f.seasonPreset;
-  if (p == null || p.endsAt == null) return f;
-  final ended = ref.watch(nowProvider.select((n) => p.expiredAt(n.value ?? DateTime.now())));
-  return ended ? f.effectiveAt(p.endsAt!) : f;
+  if (p == null) return f;
+  ref.watch(nowProvider.select((n) => p.phaseAt(n.value ?? DateTime.now())));
+  return f.effectiveAt(ref.read(nowProvider).value ?? DateTime.now());
 });
 
 /// False until `settings/features` (or its seed fallback) has arrived, so

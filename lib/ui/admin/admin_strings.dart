@@ -121,6 +121,10 @@ const Map<String, List<String>> adminStrings = {
   'presetAutoRevert': ['يرجع الموقع للزوار تلقائيًا بعد نهاية الموسم ({d})', 'Visitors see the normal site again after the season ends ({d})'],
   'presetAppliedTitle': ['تجهيز «{s}» مطبَّق', '"{s}" preparation is applied'],
   'presetAppliedOn': ['طُبِّق في {a} — ينتهي {e}', 'Applied on {a} — ends {e}'],
+  'presetStagedNote': [
+    'التجهيز مُجهَّز ومُعلَّق: سيُفعَّل تلقائيًا عند بداية الموسم ({d})، ولن يتغيّر شيء للزوار قبلها.',
+    'Prepared and staged: it activates automatically when the season starts ({d}); nothing changes for visitors before then.'
+  ],
   'presetActiveNote': ['الموسم جارٍ. «استرجاع» يعيد كل القيم السابقة الآن.', 'The season is running. "Restore" puts every previous value back now.'],
   'presetExpiredNote': ['انتهى الموسم والزوار يرون الوضع العادي بالفعل. اضغط «استرجاع» لتطابق الإعدادات المحفوظة ذلك.',
       'The season is over and visitors already see the normal site. Press "Restore" so the stored settings match.'],
@@ -134,7 +138,11 @@ const Map<String, List<String>> adminStrings = {
   'presetUndo_pdf': ['ملف البرنامج السابق للموسم', 'The season\'s previous programme file'],
   'presetEndChanged': ['تغيّر تاريخ نهاية الموسم إلى {e}: الرجوع التلقائي ما زال على التاريخ القديم.',
       'The season now ends on {e}: the automatic return still uses the old date.'],
-  'presetSyncEnd': ['نقل الرجوع التلقائي إلى النهاية الجديدة', 'Move the automatic return to the new end'],
+  'presetDatesChanged': [
+    'تغيّرت تواريخ الموسم (يبدأ {s} وينتهي {e}): التجهيز ما زال على التواريخ القديمة.',
+    'The season dates changed (starts {s}, ends {e}); the preparation still uses the old dates.'
+  ],
+  'presetSyncEnd': ['نقل التجهيز إلى التواريخ الجديدة', 'Move the preparation to the new dates'],
   'presetConflict': ['تغيّر تجهيز الموسم أو حُذف الموسم من جهاز آخر الآن؛ لم يُحفظ شيء. راجِع الشاشة وحاول مرة أخرى.',
       'The season preparation changed or the season was deleted on another device just now; nothing was saved. Check the screen and try again.'],
   'presetEnded': ['انتهى هذا الموسم: لا يمكن تجهيزه.', 'This season has ended: it can\'t be prepared.'],

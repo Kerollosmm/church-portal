@@ -16,6 +16,7 @@ import 'package:church_portal/domain/season_preset.dart';
 import 'package:church_portal/domain/season_verses.dart';
 import 'package:church_portal/ui/admin/admin_page.dart' show adminDestinations;
 import 'package:church_portal/ui/admin/admin_schema.dart';
+import 'package:church_portal/ui/admin/admin_screens.dart' show todaySaveWithStagedLiveCleared;
 import 'package:church_portal/ui/admin/season_preset_admin.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -24,15 +25,15 @@ final _start = DateTime.utc(2027, 4, 25, 4); // Palm Sunday eve, Cairo
 final _end = DateTime.utc(2027, 5, 1, 22);
 
 Season _holyWeek({bool active = false, bool replaces = false, DateTime? end}) => Season(
-      id: 'hw',
-      key: 'holy_week',
-      nameAr: 'أسبوع الآلام',
-      nameEn: 'Holy Week',
-      startsAt: _start,
-      endsAt: end ?? _end,
-      active: active,
-      replacesRegular: replaces,
-    );
+  id: 'hw',
+  key: 'holy_week',
+  nameAr: 'أسبوع الآلام',
+  nameEn: 'Holy Week',
+  startsAt: _start,
+  endsAt: end ?? _end,
+  active: active,
+  replacesRegular: replaces,
+);
 
 /// In-memory admin backend recording batched writes.
 class _Backend extends AdminBackend {
@@ -46,9 +47,11 @@ class _Backend extends AdminBackend {
   @override
   Stream<List<AdminDoc>> watch(String collection) => Stream.value(collection == 'seasons' ? seasons : const []);
   @override
-  Stream<AdminDoc?> watchDoc(String path) => Stream.value(path == 'settings/features'
-      ? (features != null ? AdminDoc('features', features!) : null)
-      : seasons.where((d) => 'seasons/${d.id}' == path).firstOrNull);
+  Stream<AdminDoc?> watchDoc(String path) => Stream.value(
+    path == 'settings/features'
+        ? (features != null ? AdminDoc('features', features!) : null)
+        : seasons.where((d) => 'seasons/${d.id}' == path).firstOrNull,
+  );
   @override
   Future<String> save(String collection, String? id, Map<String, dynamic> data) async => id ?? 'new';
   @override
@@ -72,16 +75,16 @@ void main() {
 
   group('season preset: apply / restore', () {
     PresetWrites apply(Set<String> options, {String live = '', String pdf = ''}) => planApply(
-          r: PresetRequest(options: options, liveUrl: live, attachmentUrl: pdf, attachmentLabelAr: 'كتيب البصخة'),
-          season: _holyWeek(),
-          sections: {Sections.meetings: true},
-          sectionKeys: Sections.all,
-          heroMotion: true,
-          weddingBookingOff: false,
-          liveUrl: 'https://youtube.com/old',
-          liveEndsAt: null,
-          now: _start.subtract(const Duration(days: 2)),
-        );
+      r: PresetRequest(options: options, liveUrl: live, attachmentUrl: pdf, attachmentLabelAr: 'كتيب البصخة'),
+      season: _holyWeek(),
+      sections: {Sections.meetings: true},
+      sectionKeys: Sections.all,
+      heroMotion: true,
+      weddingBookingOff: false,
+      liveUrl: 'https://youtube.com/old',
+      liveEndsAt: null,
+      now: _start.subtract(const Duration(days: 2)),
+    );
 
     test('Holy Week defaults: replace, hide meetings, hero still, no weddings', () {
       expect(PresetRequest.defaultsFor('holy_week'), {
@@ -92,9 +95,8 @@ void main() {
       expect(PresetRequest.defaultsFor('revival_moses'), isEmpty);
     });
 
-    test('apply writes the changes and the values they replace; restore puts them back', () {
-      final w = apply(PresetOption.all.toSet(),
-          live: ' https://youtube.com/live/abc ', pdf: 'https://drive.google.com/file/d/x/view');
+    test('apply only stages the preset (no live settings/features switch); restore puts the season back', () {
+      final w = apply(PresetOption.all.toSet(), live: ' https://youtube.com/live/abc ', pdf: 'https://drive.google.com/file/d/x/view');
       expect(w.seasonId, 'hw');
       expect(w.season, {
         'active': true,
@@ -103,47 +105,47 @@ void main() {
         'attachmentLabelAr': 'كتيب البصخة',
         'attachmentLabelEn': '',
       });
-      final sections = w.features['sections'] as Map<String, bool>;
-      expect(sections.keys.toSet(), Sections.all.toSet(), reason: 'written whole (validSections)');
-      expect(sections[Sections.meetings], isFalse);
-      expect(sections[Sections.schedule], isTrue);
-      expect(w.features['heroMotion'], isFalse);
-      expect(w.features['weddingBookingOff'], isTrue);
-      expect(w.features['liveUrl'], 'https://youtube.com/live/abc');
-      expect(w.features['liveEndsAt'], _end);
+      // ADR-133: nothing is written live before the season starts; only the
+      // staged preset travels in settings/features.
+      expect(w.features.keys.toSet(), {'seasonPreset'});
 
       final p = SeasonPreset.fromMap(w.features['seasonPreset'])!;
       expect(p.seasonId, 'hw');
       expect(p.seasonKey, 'holy_week');
       expect(p.endsAt, _end);
+      expect(p.isStaged, isTrue);
+      expect(p.stagedLiveUrl, 'https://youtube.com/live/abc');
+      expect(p.stagedLiveEndsAt, _end);
       // The theme item (ADR-043) needs the season's theme; none was given here,
       // so it is dropped (occasion_subthemes_test covers it).
-      expect(p.options, [for (final o in PresetOption.all) if (o != PresetOption.theme) o]);
-      expect(p.prevBool(PresetPrev.seasonActive), isFalse);
-      expect(p.prevBool(PresetPrev.replacesRegular), isFalse);
-      expect(p.prevBool(PresetPrev.meetings), isTrue);
-      expect(p.prevString(PresetPrev.liveUrl), 'https://youtube.com/old');
+      expect(p.options, [
+        for (final o in PresetOption.all)
+          if (o != PresetOption.theme) o,
+      ]);
+      // Only the season document's own values are kept for restore: the live
+      // switches are never touched, so nothing else has to be put back.
+      expect(p.previous, {
+        PresetPrev.seasonActive: false,
+        PresetPrev.replacesRegular: false,
+        PresetPrev.attachmentUrl: '',
+        PresetPrev.attachmentLabelAr: '',
+        PresetPrev.attachmentLabelEn: '',
+      });
 
-      final r = planRestore(p, sections: sections, sectionKeys: Sections.all);
-      expect(r.features['seasonPreset'], isNull);
-      expect(r.features.containsKey('seasonPreset'), isTrue);
-      final back = r.features['sections'] as Map<String, bool>;
-      expect(back[Sections.meetings], isTrue);
-      expect(r.features['heroMotion'], isTrue);
-      expect(r.features['weddingBookingOff'], isFalse);
-      expect(r.features['liveUrl'], 'https://youtube.com/old');
-      expect(r.features['liveEndsAt'], isNull);
-      expect(r.season['active'], isFalse);
-      expect(r.season['replacesRegular'], isFalse);
-      expect(r.season['attachmentUrl'], '');
+      final r = planRestore(p, sections: {Sections.meetings: true}, sectionKeys: Sections.all);
+      expect(r.features, {'seasonPreset': null});
+      expect(r.season, {'active': false, 'replacesRegular': false, 'attachmentUrl': '', 'attachmentLabelAr': '', 'attachmentLabelEn': ''});
     });
 
-    test('only the ticked options are written and restored', () {
+    test('only the ticked options are staged and restored', () {
       final w = apply({PresetOption.heroMotionOff});
-      expect(w.features.keys.toSet(), {'heroMotion', 'seasonPreset'});
+      expect(w.features.keys.toSet(), {'seasonPreset'});
       expect(w.season, {'active': true});
-      final r = planRestore(SeasonPreset.fromMap(w.features['seasonPreset'])!, sections: const {}, sectionKeys: Sections.all);
-      expect(r.features.keys.toSet(), {'heroMotion', 'seasonPreset'});
+      final p = SeasonPreset.fromMap(w.features['seasonPreset'])!;
+      expect(p.stagedLiveUrl, '');
+      expect(p.stagedLiveEndsAt, isNull);
+      final r = planRestore(p, sections: const {}, sectionKeys: Sections.all);
+      expect(r.features, {'seasonPreset': null});
       expect(r.season, {'active': false});
     });
 
@@ -151,8 +153,10 @@ void main() {
       final s = _holyWeek();
       expect(presetProblem(const PresetRequest(), null), 'season');
       expect(presetProblem(const PresetRequest(options: {PresetOption.live}, liveUrl: 'youtube'), s), 'liveUrl');
-      expect(presetProblem(const PresetRequest(options: {PresetOption.pdf}, attachmentUrl: 'http://drive.google.com/x'), s),
-          'attachmentUrl');
+      expect(
+        presetProblem(const PresetRequest(options: {PresetOption.pdf}, attachmentUrl: 'http://drive.google.com/x'), s),
+        'attachmentUrl',
+      );
       expect(presetProblem(const PresetRequest(options: {PresetOption.live}, liveUrl: 'https://youtu.be/x'), s), isNull);
       // The rules' 500-character cap is checked before the dialog (CodeRabbit review).
       final long = 'https://youtu.be/${'x' * 490}';
@@ -170,7 +174,207 @@ void main() {
       })!;
       expect(p.options, ['heroMotionOff']);
       expect(p.previous, {'heroMotion': true});
+      expect(p.isStaged, isFalse, reason: 'a missing staged map = a legacy pre-PR-2 preset');
       expect(p.expiredAt(DateTime.now()), isFalse, reason: 'no end = until restored by hand');
+    });
+  });
+
+  group('season preset: staged model and date sync (ADR-133)', () {
+    final pascha = Season(
+      id: 'pas',
+      key: 'pascha',
+      nameAr: 'البصخة',
+      nameEn: 'Pascha',
+      startsAt: _start.add(const Duration(days: 60)),
+      endsAt: _end.add(const Duration(days: 60)),
+    );
+
+    PresetWrites applyFor(Season season) => planApply(
+      r: const PresetRequest(options: {PresetOption.hideMeetings}),
+      season: season,
+      sections: {Sections.meetings: true},
+      sectionKeys: Sections.all,
+      heroMotion: true,
+      weddingBookingOff: false,
+      liveUrl: '',
+      liveEndsAt: null,
+      now: _start,
+    );
+
+    test('fromMap reads the staged live target; null or a non-map staged is legacy', () {
+      final staged = SeasonPreset.fromMap({
+        'seasonId': 'hw',
+        'staged': {'liveUrl': 'https://youtu.be/x', 'liveEndsAt': _end},
+      })!;
+      expect(staged.isStaged, isTrue);
+      expect(staged.stagedLiveUrl, 'https://youtu.be/x');
+      expect(staged.stagedLiveEndsAt, _end);
+      for (final raw in [null, 'nope', 5]) {
+        final legacy = SeasonPreset.fromMap({'seasonId': 'hw', 'staged': raw})!;
+        expect(legacy.isStaged, isFalse, reason: '$raw');
+        expect(legacy.stagedLiveUrl, '');
+        expect(legacy.stagedLiveEndsAt, isNull);
+      }
+    });
+
+    test('toMap keeps a staged map, empty when nothing is staged, and omits it for legacy presets', () {
+      final empty = SeasonPreset(seasonId: 'hw', isStaged: true);
+      expect(empty.toMap()['staged'], <String, dynamic>{});
+      final legacy = SeasonPreset(seasonId: 'hw');
+      expect(legacy.toMap().containsKey('staged'), isFalse);
+      final live = SeasonPreset(seasonId: 'hw', isStaged: true, stagedLiveUrl: 'https://youtu.be/x', stagedLiveEndsAt: _end);
+      expect(live.toMap()['staged'], {'liveUrl': 'https://youtu.be/x', 'liveEndsAt': _end});
+      expect(SeasonPreset.fromMap(live.toMap())!.toMap()['staged'], live.toMap()['staged']);
+    });
+
+    test('planSyncDates moves startsAt and endsAt together; only a shortened season pulls the staged live end in', () {
+      final p = SeasonPreset(
+        seasonId: 'hw',
+        seasonKey: 'holy_week',
+        appliedAt: _start,
+        startsAt: _start,
+        endsAt: _end,
+        options: const [PresetOption.live],
+        stagedLiveUrl: 'https://youtu.be/x',
+        stagedLiveEndsAt: _end,
+        isStaged: true,
+      );
+      final laterStart = _start.add(const Duration(hours: 2));
+      final laterEnd = _end.add(const Duration(days: 2));
+      final moved = SeasonPreset.fromMap(planSyncDates(p, startsAt: laterStart, endsAt: laterEnd).features['seasonPreset'])!;
+      expect(moved.startsAt, laterStart);
+      expect(moved.endsAt, laterEnd);
+      expect(moved.stagedLiveEndsAt, _end, reason: 'a later end never keeps a banner for days');
+
+      final shorter = _end.subtract(const Duration(days: 1));
+      final pulled = SeasonPreset.fromMap(planSyncDates(p, endsAt: shorter).features['seasonPreset'])!;
+      expect(pulled.endsAt, shorter);
+      expect(pulled.stagedLiveEndsAt, shorter);
+
+      // A live end changed by hand since the apply is left alone.
+      final edited = SeasonPreset.fromMap({
+        ...p.toMap(),
+        'staged': {'liveUrl': 'https://youtu.be/x', 'liveEndsAt': _start},
+      })!;
+      final untouched = SeasonPreset.fromMap(planSyncDates(edited, endsAt: shorter).features['seasonPreset'])!;
+      expect(untouched.stagedLiveEndsAt, _start);
+    });
+
+    test('planApplyOverExpired restores an expired staged preset of another season', () {
+      final old = SeasonPreset(
+        seasonId: 'old',
+        seasonKey: 'holy_week',
+        appliedAt: _start,
+        startsAt: _start,
+        endsAt: _end,
+        options: const [PresetOption.replaceRegular, PresetOption.pdf],
+        previous: const {
+          PresetPrev.seasonActive: false,
+          PresetPrev.replacesRegular: false,
+          PresetPrev.attachmentUrl: 'https://drive.google.com/old',
+        },
+        isStaged: true,
+      );
+      final applied = applyFor(pascha);
+      final w = planApplyOverExpired(applied, old, now: _end.add(const Duration(days: 1)), sections: {Sections.meetings: true});
+      expect(w.features['seasonPreset'], applied.features['seasonPreset']);
+      expect(w.seasonId, 'pas');
+      expect(w.restoredSeasons, {
+        'old': {'active': false, 'replacesRegular': false, 'attachmentUrl': 'https://drive.google.com/old'},
+      });
+      expect(w.docs.keys, containsAll(['settings/features', 'seasons/pas', 'seasons/old']));
+    });
+
+    test('planApplyOverExpired restores a legacy expired preset\'s live settings/features fields', () {
+      final legacy = SeasonPreset(
+        seasonId: 'old',
+        seasonKey: 'holy_week',
+        appliedAt: _start,
+        endsAt: _end,
+        options: const [PresetOption.heroMotionOff, PresetOption.weddingOff, PresetOption.live],
+        previous: const {
+          PresetPrev.seasonActive: false,
+          PresetPrev.heroMotion: true,
+          PresetPrev.weddingBookingOff: false,
+          PresetPrev.liveUrl: 'https://youtu.be/old',
+          PresetPrev.liveEndsAt: null,
+        },
+      );
+      final w = planApplyOverExpired(applyFor(pascha), legacy, now: _end.add(const Duration(days: 1)), sections: {Sections.meetings: true});
+      expect(w.features['heroMotion'], isTrue);
+      expect(w.features['weddingBookingOff'], isFalse);
+      expect(w.features['liveUrl'], 'https://youtu.be/old');
+      expect(w.features.containsKey('liveEndsAt'), isTrue);
+      expect(w.features['liveEndsAt'], isNull);
+      expect(w.features['seasonPreset'], isNotNull);
+      expect(w.restoredSeasons, {
+        'old': {'active': false},
+      });
+    });
+
+    test('planClearStagedLive clears only the edited staged field (Night-2)', () {
+      final p = SeasonPreset(
+        seasonId: 'hw',
+        seasonKey: 'holy_week',
+        appliedAt: _start,
+        startsAt: _start,
+        endsAt: _end,
+        options: const [PresetOption.live],
+        isStaged: true,
+        stagedLiveUrl: 'https://youtu.be/staged',
+        stagedLiveEndsAt: _end,
+      );
+      final urlCleared = SeasonPreset.fromMap(
+        planClearStagedLive(p, clearLiveUrl: true, clearLiveEndsAt: false)!.features['seasonPreset'],
+      )!;
+      expect(urlCleared.stagedLiveUrl, '');
+      expect(urlCleared.stagedLiveEndsAt, _end);
+      expect(urlCleared.isStaged, isTrue);
+      final endCleared = SeasonPreset.fromMap(
+        planClearStagedLive(p, clearLiveUrl: false, clearLiveEndsAt: true)!.features['seasonPreset'],
+      )!;
+      expect(endCleared.stagedLiveUrl, 'https://youtu.be/staged');
+      expect(endCleared.stagedLiveEndsAt, isNull);
+      final both = SeasonPreset.fromMap(planClearStagedLive(p, clearLiveUrl: true, clearLiveEndsAt: true)!.features['seasonPreset'])!;
+      expect(both.toMap()['staged'], <String, dynamic>{});
+      // Legacy presets and already-empty staged fields have nothing to clear.
+      expect(planClearStagedLive(SeasonPreset(seasonId: 'hw'), clearLiveUrl: true, clearLiveEndsAt: true), isNull);
+      expect(planClearStagedLive(both, clearLiveUrl: true, clearLiveEndsAt: true), isNull);
+    });
+
+    test('today save clearing: editing liveUrl drops staged url, untouched values keep it', () {
+      final stored = <String, dynamic>{
+        'liveUrl': 'https://youtube.com/old',
+        'liveEndsAt': _end,
+        'seasonPreset': {
+          'seasonId': 'hw',
+          'seasonKey': 'holy_week',
+          'appliedAt': _start,
+          'startsAt': _start,
+          'endsAt': _end,
+          'options': ['live'],
+          'previous': {'seasonActive': false},
+          'staged': {'liveUrl': 'https://youtu.be/staged', 'liveEndsAt': _end},
+        },
+      };
+      final urlEdited = todaySaveWithStagedLiveCleared({'liveUrl': 'https://youtube.com/new'}, stored);
+      expect(((urlEdited['seasonPreset'] as Map)['staged'] as Map), {'liveEndsAt': _end});
+      final later = _end.add(const Duration(days: 1));
+      final endEdited = todaySaveWithStagedLiveCleared({'liveEndsAt': later}, stored);
+      expect(((endEdited['seasonPreset'] as Map)['staged'] as Map), {'liveUrl': 'https://youtu.be/staged'});
+      // Unchanged values and unrelated Today edits keep the staged preset as-is.
+      expect(todaySaveWithStagedLiveCleared({'liveUrl': 'https://youtube.com/old'}, stored).containsKey('seasonPreset'), isFalse);
+      expect(todaySaveWithStagedLiveCleared({'topEvent': false}, stored).containsKey('seasonPreset'), isFalse);
+    });
+
+    test('planApplyOverExpired never replaces a running preset or the same season', () {
+      final applied = applyFor(pascha);
+      final running = SeasonPreset(seasonId: 'old', seasonKey: 'holy_week', appliedAt: _start, startsAt: _start, endsAt: _end);
+      final same = SeasonPreset(seasonId: 'pas', startsAt: _start, endsAt: _end, appliedAt: _start);
+      final now = _start.add(const Duration(days: 1));
+      expect(identical(planApplyOverExpired(applied, running, now: now, sections: const {}), applied), isTrue);
+      expect(identical(planApplyOverExpired(applied, same, now: now, sections: const {}), applied), isTrue);
+      expect(identical(planApplyOverExpired(applied, null, now: now, sections: const {}), applied), isTrue);
     });
   });
 
@@ -242,10 +446,14 @@ void main() {
       const general = [Verse(textAr: 'عامة', refAr: 'مز 23')];
       expect(resolveSeasonalVerse(DailyVerseConfig.defaults, general, during, seasonSet: set)!.textAr, 'هوذا الحمل');
       expect(
-          resolveSeasonalVerse(const DailyVerseConfig(mode: DailyVerseConfig.fixed, textAr: 'ثابتة'), general, during,
-                  seasonSet: set)!
-              .textAr,
-          'ثابتة');
+        resolveSeasonalVerse(
+          const DailyVerseConfig(mode: DailyVerseConfig.fixed, textAr: 'ثابتة'),
+          general,
+          during,
+          seasonSet: set,
+        )!.textAr,
+        'ثابتة',
+      );
       expect(resolveSeasonalVerse(DailyVerseConfig.defaults, general, during)!.textAr, 'عامة');
     });
 
@@ -286,8 +494,7 @@ void main() {
 
     test('sync end: the preset end follows the season\'s new end; the live end is only ever pulled in (Sentry review, ADR-051)', () {
       final newEnd = _end.add(const Duration(days: 3));
-      final p = SeasonPreset(seasonId: 'hw', seasonKey: 'holy_week', appliedAt: _start, endsAt: _end,
-          options: const [PresetOption.live]);
+      final p = SeasonPreset(seasonId: 'hw', seasonKey: 'holy_week', appliedAt: _start, endsAt: _end, options: const [PresetOption.live]);
       final w = planSyncEnd(p, newEnd, storedLiveEndsAt: _end);
       expect(SeasonPreset.fromMap(w.features['seasonPreset'])!.endsAt, newEnd);
       // A later season end never keeps a switched-on banner for days (CodeRabbit on PR #44).
@@ -318,19 +525,21 @@ void main() {
     });
 
     test('instructions name the current season and the switched-off sections', () {
-      final text = buildAssistantInstruction(AssistantPromptData(
-        assistant: AssistantSettings.defaults,
-        features: FeatureSettings.fromMap(const {
-          'sections': {'meetings': false},
-        }),
-        settings: const ChurchSettings(nameAr: 'كنيسة', nameEn: 'Church', addressAr: '', addressEn: ''),
-        liturgies: const [],
-        meetings: const [],
-        activities: const [],
-        facilities: const [],
-        seasons: [_holyWeek(active: true)],
-        now: _start.add(const Duration(days: 1)),
-      ));
+      final text = buildAssistantInstruction(
+        AssistantPromptData(
+          assistant: AssistantSettings.defaults,
+          features: FeatureSettings.fromMap(const {
+            'sections': {'meetings': false},
+          }),
+          settings: const ChurchSettings(nameAr: 'كنيسة', nameEn: 'Church', addressAr: '', addressEn: ''),
+          liturgies: const [],
+          meetings: const [],
+          activities: const [],
+          facilities: const [],
+          seasons: [_holyWeek(active: true)],
+          now: _start.add(const Duration(days: 1)),
+        ),
+      );
       expect(text, contains('Current church season: Holy Week (أسبوع الآلام)'));
       expect(text, contains('Switched off on this website right now: '));
       expect(text, contains(Sections.labels[Sections.meetings]![1]));
@@ -350,16 +559,22 @@ void main() {
       final booking = base.categories.firstWhere((c) => c.isBooking);
       final weddingOnly = ContactSettings([
         for (final c in base.categories)
-          c.isBooking ? c.copyWith(subtypes: [for (final s in c.subtypes) if (s.key == 'wedding') s]) : c,
+          c.isBooking
+              ? c.copyWith(
+                  subtypes: [
+                    for (final s in c.subtypes)
+                      if (s.key == 'wedding') s,
+                  ],
+                )
+              : c,
       ]);
       expect(weddingOnly.categories.firstWhere((c) => c.isBooking).subtypes, hasLength(1));
       final off = weddingOnly.withoutWedding();
       expect(off.categories.any((c) => c.isBooking), isFalse);
       expect(off.categories.length, base.categories.length - 1);
       // A booking category with no choices to begin with is left as it is.
-      final noChoices = ContactSettings([
-        for (final c in base.categories) c.isBooking ? c.copyWith(subtypes: const []) : c,
-      ]).withoutWedding();
+      final noChoices = ContactSettings([for (final c in base.categories) c.isBooking ? c.copyWith(subtypes: const []) : c])
+          .withoutWedding();
       expect(noChoices.categories.firstWhere((c) => c.isBooking).slot, booking.slot);
     });
   });
@@ -369,12 +584,16 @@ void main() {
       tester.view.physicalSize = const Size(900, 2400);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
-      await tester.pumpWidget(MaterialApp(
-        locale: const Locale('en'),
-        supportedLocales: const [Locale('ar'), Locale('en')],
-        localizationsDelegates: GlobalMaterialLocalizations.delegates,
-        home: Scaffold(body: SeasonPresetScreen(repo: b, now: () => now)),
-      ));
+      await tester.pumpWidget(
+        MaterialApp(
+          locale: const Locale('en'),
+          supportedLocales: const [Locale('ar'), Locale('en')],
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          home: Scaffold(
+            body: SeasonPresetScreen(repo: b, now: () => now),
+          ),
+        ),
+      );
       await tester.pumpAndSettle();
     }
 
@@ -386,9 +605,12 @@ void main() {
     });
 
     testWidgets('apply: pick the season, keep the defaults, confirm → one batch of two documents', (tester) async {
-      final b = _Backend(seasons: [
-        AdminDoc('hw', {'key': 'holy_week', 'nameAr': 'أسبوع الآلام', 'nameEn': 'Holy Week', 'startsAt': _start, 'endsAt': _end}),
-      ], features: {'heroMotion': true});
+      final b = _Backend(
+        seasons: [
+          AdminDoc('hw', {'key': 'holy_week', 'nameAr': 'أسبوع الآلام', 'nameEn': 'Holy Week', 'startsAt': _start, 'endsAt': _end}),
+        ],
+        features: {'heroMotion': true},
+      );
       await pump(tester, b, _start.subtract(const Duration(days: 3)));
       await tester.tap(find.byKey(const Key('presetSeason')));
       await tester.pumpAndSettle();
@@ -405,14 +627,19 @@ void main() {
       expect(b.batches, hasLength(1));
       final w = b.batches.single;
       expect(w.keys.toSet(), {'settings/features', 'seasons/hw'});
-      expect(w['settings/features']!['heroMotion'], isFalse);
+      // ADR-133: apply writes no live switch; the preset is staged instead.
+      expect(w['settings/features']!.keys.toSet(), {'seasonPreset'});
+      expect((w['settings/features']!['seasonPreset'] as Map)['staged'], isA<Map>());
       expect(w['seasons/hw'], containsPair('replacesRegular', true));
     });
 
     testWidgets('a preset applied meanwhile by another admin is never overwritten (CodeRabbit review)', (tester) async {
-      final b = _Backend(seasons: [
-        AdminDoc('hw', {'key': 'holy_week', 'nameAr': 'أسبوع الآلام', 'nameEn': 'Holy Week', 'startsAt': _start, 'endsAt': _end}),
-      ], features: {'heroMotion': true});
+      final b = _Backend(
+        seasons: [
+          AdminDoc('hw', {'key': 'holy_week', 'nameAr': 'أسبوع الآلام', 'nameEn': 'Holy Week', 'startsAt': _start, 'endsAt': _end}),
+        ],
+        features: {'heroMotion': true},
+      );
       await pump(tester, b, _start.subtract(const Duration(days: 3)));
       await tester.tap(find.byKey(const Key('presetSeason')));
       await tester.pumpAndSettle();
@@ -440,19 +667,22 @@ void main() {
 
     testWidgets('season end moved after the apply: one tap moves the auto-revert (Sentry review)', (tester) async {
       final later = _end.add(const Duration(days: 2));
-      final b = _Backend(seasons: [
-        AdminDoc('hw', {'key': 'holy_week', 'nameAr': 'أسبوع الآلام', 'startsAt': _start, 'endsAt': later, 'active': true}),
-      ], features: {
-        'heroMotion': false,
-        'seasonPreset': {
-          'seasonId': 'hw',
-          'seasonKey': 'holy_week',
-          'appliedAt': _start,
-          'endsAt': _end,
-          'options': ['heroMotionOff'],
-          'previous': {'seasonActive': false, 'heroMotion': true},
+      final b = _Backend(
+        seasons: [
+          AdminDoc('hw', {'key': 'holy_week', 'nameAr': 'أسبوع الآلام', 'startsAt': _start, 'endsAt': later, 'active': true}),
+        ],
+        features: {
+          'heroMotion': false,
+          'seasonPreset': {
+            'seasonId': 'hw',
+            'seasonKey': 'holy_week',
+            'appliedAt': _start,
+            'endsAt': _end,
+            'options': ['heroMotionOff'],
+            'previous': {'seasonActive': false, 'heroMotion': true},
+          },
         },
-      });
+      );
       await pump(tester, b, _start.add(const Duration(days: 1)));
       await tester.tap(find.byKey(const Key('presetSyncEnd')));
       await tester.pumpAndSettle();
@@ -463,9 +693,12 @@ void main() {
     });
 
     testWidgets('an ended season can\'t be applied (CodeRabbit review)', (tester) async {
-      final b = _Backend(seasons: [
-        AdminDoc('hw', {'key': 'holy_week', 'nameAr': 'أسبوع الآلام', 'nameEn': 'Holy Week', 'startsAt': _start, 'endsAt': _end}),
-      ], features: const {});
+      final b = _Backend(
+        seasons: [
+          AdminDoc('hw', {'key': 'holy_week', 'nameAr': 'أسبوع الآلام', 'nameEn': 'Holy Week', 'startsAt': _start, 'endsAt': _end}),
+        ],
+        features: const {},
+      );
       await pump(tester, b, _end.add(const Duration(days: 1)));
       await tester.tap(find.byKey(const Key('presetSeason')));
       await tester.pumpAndSettle();
@@ -476,9 +709,12 @@ void main() {
     });
 
     testWidgets('a bad live link shows an error and writes nothing', (tester) async {
-      final b = _Backend(seasons: [
-        AdminDoc('hw', {'key': 'holy_week', 'nameAr': 'أسبوع الآلام', 'startsAt': _start, 'endsAt': _end}),
-      ], features: const {});
+      final b = _Backend(
+        seasons: [
+          AdminDoc('hw', {'key': 'holy_week', 'nameAr': 'أسبوع الآلام', 'startsAt': _start, 'endsAt': _end}),
+        ],
+        features: const {},
+      );
       await pump(tester, b, _start);
       await tester.tap(find.byKey(const Key('presetSeason')));
       await tester.pumpAndSettle();
@@ -493,21 +729,23 @@ void main() {
       expect(b.batches, isEmpty);
     });
 
-    testWidgets('applied: after the season end it says visitors already see normal; restore writes back',
-        (tester) async {
-      final b = _Backend(seasons: [
-        AdminDoc('hw', {'key': 'holy_week', 'nameAr': 'أسبوع الآلام', 'startsAt': _start, 'endsAt': _end, 'active': true}),
-      ], features: {
-        'heroMotion': false,
-        'seasonPreset': {
-          'seasonId': 'hw',
-          'seasonKey': 'holy_week',
-          'appliedAt': _start,
-          'endsAt': _end,
-          'options': ['heroMotionOff'],
-          'previous': {'seasonActive': false, 'heroMotion': true},
+    testWidgets('applied: after the season end it says visitors already see normal; restore writes back', (tester) async {
+      final b = _Backend(
+        seasons: [
+          AdminDoc('hw', {'key': 'holy_week', 'nameAr': 'أسبوع الآلام', 'startsAt': _start, 'endsAt': _end, 'active': true}),
+        ],
+        features: {
+          'heroMotion': false,
+          'seasonPreset': {
+            'seasonId': 'hw',
+            'seasonKey': 'holy_week',
+            'appliedAt': _start,
+            'endsAt': _end,
+            'options': ['heroMotionOff'],
+            'previous': {'seasonActive': false, 'heroMotion': true},
+          },
         },
-      });
+      );
       await pump(tester, b, _end.add(const Duration(days: 1)));
       expect(find.byKey(const Key('presetExpired')), findsOneWidget);
       await tester.tap(find.byKey(const Key('presetRestore')));
@@ -520,15 +758,108 @@ void main() {
       expect(w['seasons/hw'], {'active': false});
     });
 
-    testWidgets('restore never recreates a deleted season', (tester) async {
-      final b = _Backend(features: {
-        'seasonPreset': {
-          'seasonId': 'gone',
-          'seasonKey': 'pascha',
-          'options': ['replaceRegular'],
-          'previous': {'seasonActive': true, 'replacesRegular': false},
+    testWidgets('staged preset before its start says it activates at startsAt', (tester) async {
+      final b = _Backend(
+        seasons: [
+          AdminDoc('hw', {'key': 'holy_week', 'nameAr': 'أسبوع الآلام', 'startsAt': _start, 'endsAt': _end, 'active': true}),
+        ],
+        features: {
+          'seasonPreset': {
+            'seasonId': 'hw',
+            'seasonKey': 'holy_week',
+            'appliedAt': _start.subtract(const Duration(days: 3)),
+            'startsAt': _start,
+            'endsAt': _end,
+            'options': ['heroMotionOff'],
+            'previous': {'seasonActive': false},
+            'staged': <String, dynamic>{},
+          },
         },
-      });
+      );
+      await pump(tester, b, _start.subtract(const Duration(days: 1)));
+      expect(find.byKey(const Key('presetStaged')), findsOneWidget);
+      expect(find.byKey(const Key('presetActive')), findsNothing);
+      expect(find.byKey(const Key('presetExpired')), findsNothing);
+    });
+
+    testWidgets('moved startsAt and endsAt: sync moves both dates of the staged preset', (tester) async {
+      final laterStart = _start.add(const Duration(hours: 2));
+      final laterEnd = _end.add(const Duration(days: 2));
+      final b = _Backend(
+        seasons: [
+          AdminDoc('hw', {'key': 'holy_week', 'nameAr': 'أسبوع الآلام', 'startsAt': laterStart, 'endsAt': laterEnd, 'active': true}),
+        ],
+        features: {
+          'seasonPreset': {
+            'seasonId': 'hw',
+            'seasonKey': 'holy_week',
+            'appliedAt': _start,
+            'startsAt': _start,
+            'endsAt': _end,
+            'options': ['heroMotionOff'],
+            'previous': {'seasonActive': false},
+            'staged': <String, dynamic>{},
+          },
+        },
+      );
+      await pump(tester, b, _start.subtract(const Duration(days: 1)));
+      expect(find.byKey(const Key('presetSyncEnd')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('presetSyncEnd')));
+      await tester.pumpAndSettle();
+      final synced = SeasonPreset.fromMap(b.batches.single['settings/features']!['seasonPreset'])!;
+      expect(synced.startsAt, laterStart);
+      expect(synced.endsAt, laterEnd);
+    });
+
+    testWidgets('applying over an expired preset of another season restores it in the same batch', (tester) async {
+      final paschaStart = _end.add(const Duration(days: 60));
+      final paschaEnd = paschaStart.add(const Duration(days: 7));
+      final b = _Backend(
+        seasons: [
+          AdminDoc('hw', {'key': 'holy_week', 'nameAr': 'أسبوع الآلام', 'startsAt': _start, 'endsAt': _end, 'active': true}),
+          AdminDoc('pas', {'key': 'pascha', 'nameAr': 'البصخة', 'nameEn': 'Pascha', 'startsAt': paschaStart, 'endsAt': paschaEnd}),
+        ],
+        features: {
+          'seasonPreset': {
+            'seasonId': 'hw',
+            'seasonKey': 'holy_week',
+            'appliedAt': _start,
+            'startsAt': _start,
+            'endsAt': _end,
+            'options': ['replaceRegular'],
+            'previous': {'seasonActive': false, 'replacesRegular': false},
+            'staged': <String, dynamic>{},
+          },
+        },
+      );
+      await pump(tester, b, _end.add(const Duration(days: 1)));
+      expect(find.byKey(const Key('presetExpired')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('presetSeason')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.textContaining('Pascha').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('presetApply')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('presetConfirm')));
+      await tester.pumpAndSettle();
+      expect(b.batches, hasLength(1));
+      final w = b.batches.single;
+      expect(w.keys.toSet(), {'settings/features', 'seasons/pas', 'seasons/hw'});
+      expect((w['settings/features']!['seasonPreset'] as Map)['seasonId'], 'pas');
+      expect(w['seasons/hw'], {'active': false, 'replacesRegular': false});
+    });
+
+    testWidgets('restore never recreates a deleted season', (tester) async {
+      final b = _Backend(
+        features: {
+          'seasonPreset': {
+            'seasonId': 'gone',
+            'seasonKey': 'pascha',
+            'options': ['replaceRegular'],
+            'previous': {'seasonActive': true, 'replacesRegular': false},
+          },
+        },
+      );
       await pump(tester, b, _start);
       expect(find.byKey(const Key('presetActive')), findsOneWidget);
       await tester.tap(find.byKey(const Key('presetRestore')));
@@ -547,14 +878,8 @@ void main() {
       final d = ByteData.sublistView(b);
       return switch (chunk) {
         'VP8 ' => (d.getUint16(26, Endian.little) & 0x3fff, d.getUint16(28, Endian.little) & 0x3fff),
-        'VP8X' => (
-            1 + (b[24] | b[25] << 8 | b[26] << 16),
-            1 + (b[27] | b[28] << 8 | b[29] << 16),
-          ),
-        _ => (
-            (d.getUint32(21, Endian.little) & 0x3fff) + 1,
-            ((d.getUint32(21, Endian.little) >> 14) & 0x3fff) + 1,
-          ),
+        'VP8X' => (1 + (b[24] | b[25] << 8 | b[26] << 16), 1 + (b[27] | b[28] << 8 | b[29] << 16)),
+        _ => ((d.getUint32(21, Endian.little) & 0x3fff) + 1, ((d.getUint32(21, Endian.little) >> 14) & 0x3fff) + 1),
       };
     }
 

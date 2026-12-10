@@ -263,6 +263,44 @@ void main() {
       expect(repo.docs['settings/features']!['liveEnabled'], isTrue);
     });
 
+    testWidgets('ADR-141 Night-2: editing Stream link clears the staged liveUrl in the same save', (tester) async {
+      tester.view.physicalSize = const Size(1000, 2000);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final endsAt = DateTime.utc(2027, 5, 1, 22);
+      final repo = _FakeBackend(docs: {
+        'settings/features': {
+          'liveUrl': 'https://youtube.com/old',
+          'seasonPreset': {
+            'seasonId': 'hw',
+            'seasonKey': 'holy_week',
+            'appliedAt': DateTime.utc(2027, 4, 22),
+            'startsAt': DateTime.utc(2027, 4, 25, 4),
+            'endsAt': endsAt,
+            'options': ['live'],
+            'previous': {'seasonActive': false},
+            'staged': {'liveUrl': 'https://youtu.be/staged', 'liveEndsAt': endsAt},
+          },
+        },
+      });
+      await tester.pumpWidget(_wrap(ChurchInfoScreen(repo: repo, doc: todaySettingsDoc)));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byKey(const ValueKey('field-liveUrl')), 'https://youtube.com/new');
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('editor-save')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+      await tester.pumpAndSettle();
+
+      final saved = repo.docs['settings/features']!;
+      expect(saved['liveUrl'], 'https://youtube.com/new');
+      final staged = (saved['seasonPreset'] as Map)['staged'] as Map;
+      expect(staged.containsKey('liveUrl'), isFalse, reason: 'manual edit wins over the staged copy');
+      expect(staged['liveEndsAt'], endsAt, reason: 'the untouched staged end stays');
+    });
+
     testWidgets('dirty Church DocEditor shows diff at 320px x 200% and Cancel does not write', (tester) async {
       tester.view.physicalSize = const Size(320, 900);
       tester.view.devicePixelRatio = 1;
