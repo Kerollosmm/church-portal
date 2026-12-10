@@ -6,15 +6,15 @@ import 'recurrence_schedule.dart';
 
 bool _instantInSeason(Season s, DateTime instant) {
   if (s.startsAt != null && instant.isBefore(s.startsAt!)) return false;
-  return s.endsAt == null || !instant.isAfter(s.endsAt!);
+  return s.endsAt == null || instant.isBefore(s.endsAt!);
 }
 
 bool _rangeOverlapsSeason(Season s, tz.TZDateTime start, tz.TZDateTime end) {
   if (s.startsAt != null && !s.startsAt!.isBefore(end)) return false;
-  return s.endsAt == null || !s.endsAt!.isBefore(start);
+  return s.endsAt == null || s.endsAt!.isAfter(start);
 }
 
-/// Is [s] active at [instant]? (flag on and instant within [startsAt, endsAt]).
+/// Is [s] active at [instant]? (flag on and instant within [startsAt, endsAt)).
 bool isSeasonActiveAt(Season s, DateTime instant) => s.active && _instantInSeason(s, instant);
 
 /// Is [s] active at any moment during the Cairo calendar day starting at
@@ -376,7 +376,7 @@ Liturgy? _exceptionOnDay(
 bool seasonEndedBeforeToday(Season s, DateTime now) {
   final end = s.endsAt;
   if (end == null) return false;
-  return end.isBefore(CairoTime.startOfDay(CairoTime.fromInstant(now)));
+  return !end.isAfter(CairoTime.startOfDay(CairoTime.fromInstant(now)));
 }
 
 int _compareSeasonLiturgies(Liturgy a, Liturgy b) {

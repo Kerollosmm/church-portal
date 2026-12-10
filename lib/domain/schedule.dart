@@ -148,21 +148,41 @@ bool _isSupersededByRegularReplacesDay(
   return false;
 }
 
+List<LiturgyOccurrence> _collectOvernightCarryover(
+  Iterable<Liturgy> liturgies,
+  List<Season> visibleSeasons,
+  tz.TZDateTime dayStart,
+  int dayOffset,
+) {
+  final prevDay = CairoTime.at(dayStart.year, dayStart.month, dayStart.day - 1);
+  final prevActive = visibleSeasons.where((s) => isSeasonActiveOnDay(s, prevDay)).toList();
+  if (prevActive.isEmpty) return const [];
+  final prevCandidates = _collectSeasonalCandidates(liturgies, prevActive, prevDay, dayOffset - 1);
+  return [
+    for (final (o, _) in prevCandidates)
+      if (o.end.isAfter(dayStart) &&
+          !(o.liturgy.sample && prevCandidates.any((c) => !c.$1.liturgy.sample && _overlapsOccurrence(c.$1, o))))
+        o,
+  ];
+}
+
 bool _isRegularSuperseded(
   LiturgyOccurrence o,
   Set<Season> replacing,
   Map<Season, List<LiturgyOccurrence>> additive,
+  List<LiturgyOccurrence> overnightCarryover,
   Iterable<Liturgy> liturgies,
   tz.TZDateTime dayStart,
 ) {
   if (replacing.any((s) => isSeasonActiveAt(s, o.start))) return true;
   if (_isSupersededByAdditive(o, additive)) return true;
+  if (overnightCarryover.any((x) => _mayReplaceOccurrence(x, o) && _overlapsOccurrence(o, x))) return true;
   return _isSupersededByRegularReplacesDay(o, liturgies, dayStart);
 }
 
 /// Concrete occurrences for a Cairo day, honouring each season's exact time
 /// window: a seasonal service counts only if it starts inside its season's
-/// [startsAt, endsAt].
+/// [startsAt, endsAt).
 ///
 /// Sorted by start time, then real before sample, then order.
 List<LiturgyOccurrence> occurrencesForDay({
@@ -175,10 +195,10 @@ List<LiturgyOccurrence> occurrencesForDay({
   bool includeUnannounced = false,
 }) {
   final dayStart = CairoTime.startOfDay(day);
-  final active = visibleSeasonsFor(seasons, now: now, includeUnannounced: includeUnannounced)
-      .where((s) => isSeasonActiveOnDay(s, dayStart))
-      .toList();
+  final visible = visibleSeasonsFor(seasons, now: now, includeUnannounced: includeUnannounced).toList();
+  final active = visible.where((s) => isSeasonActiveOnDay(s, dayStart)).toList();
   final candidates = _collectSeasonalCandidates(liturgies, active, dayStart, dayOffset);
+  final overnightCarryover = _collectOvernightCarryover(liturgies, visible, dayStart, dayOffset);
 
   final seasonal = <LiturgyOccurrence>[];
   final replacing = <Season>{
@@ -205,7 +225,7 @@ List<LiturgyOccurrence> occurrencesForDay({
     for (final l in liturgies)
       if (l.seasonKey == null && matchesLiturgyDay(l, dayStart) && typeOk(l))
         if (buildLiturgyOccurrence(l, dayStart, dayOffset) case final o?)
-          if (!_isRegularSuperseded(o, replacing, additive, liturgies, dayStart)) o,
+          if (!_isRegularSuperseded(o, replacing, additive, overnightCarryover, liturgies, dayStart)) o,
   ];
   result.sort(compareOccurrences);
   return result;
@@ -348,9 +368,11 @@ bool _seasonCoversWeekdayTimes(Season s, int weekday, int? minA, int? minB) {
   if (s.startsAt == null || s.endsAt == null) return true;
   final startCal = CairoTime.calendarDate(s.startsAt!);
   final endCal = CairoTime.calendarDate(s.endsAt!);
-  final offset = (weekday - startCal.weekday + 7) % 7;
-  final first = startCal.add(Duration(days: offset));
-  if (first.isAfter(endCal)) return false;
+  final startUtc = DateTime.utc(startCal.year, startCal.month, startCal.day);
+  final endUtc = DateTime.utc(endCal.year, endCal.month, endCal.day);
+  final offset = (weekday - startUtc.weekday + 7) % 7;
+  final first = startUtc.add(Duration(days: offset));
+  if (first.isAfter(endUtc)) return false;
 
   bool coversAt(DateTime cal, int? m) {
     final day = CairoTime.at(cal.year, cal.month, cal.day);
@@ -360,8 +382,8 @@ bool _seasonCoversWeekdayTimes(Season s, int weekday, int? minA, int? minB) {
   bool both(DateTime cal) => coversAt(cal, minA) && coversAt(cal, minB);
   if (both(first)) return true;
   final second = first.add(const Duration(days: 7));
-  if (!second.isAfter(endCal) && both(second)) return true;
-  final totalWeeks = endCal.difference(first).inDays ~/ 7;
+  if (!second.isAfter(endUtc) && both(second)) return true;
+  final totalWeeks = endUtc.difference(first).inDays ~/ 7;
   if (totalWeeks >= 2 && both(first.add(Duration(days: totalWeeks * 7)))) return true;
   return false;
 }

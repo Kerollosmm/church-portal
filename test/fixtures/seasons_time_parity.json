@@ -1,0 +1,175 @@
+{
+  "halfOpenTransition": {
+    "holyWeek": {
+      "id": "hw",
+      "key": "holy_week",
+      "active": true,
+      "replacesRegular": true,
+      "startsAt": "2027-04-25T00:00:00+03:00",
+      "endsAt": "2027-05-01T18:00:00+03:00"
+    },
+    "pascha": {
+      "id": "pascha",
+      "key": "pascha",
+      "active": true,
+      "replacesRegular": true,
+      "startsAt": "2027-05-01T18:00:00+03:00",
+      "endsAt": "2027-06-10T00:00:00+03:00"
+    },
+    "boundaryInstant": "2027-05-01T18:00:00+03:00",
+    "boundaryDate": "2027-05-01",
+    "liturgies": [
+      {
+        "id": "hw-sat-morning",
+        "seasonKey": "holy_week",
+        "date": "2027-05-01",
+        "start": "07:00",
+        "end": "09:00",
+        "type": "mass",
+        "nameAr": "قداس سبت النور",
+        "nameEn": "Bright Saturday Liturgy"
+      },
+      {
+        "id": "hw-sat-1800",
+        "seasonKey": "holy_week",
+        "date": "2027-05-01",
+        "start": "18:00",
+        "end": "20:00",
+        "type": "mass",
+        "nameAr": "خدمة منتصف",
+        "nameEn": "Boundary Service"
+      },
+      {
+        "id": "pascha-eve",
+        "seasonKey": "pascha",
+        "date": "2027-05-01",
+        "start": "18:00",
+        "end": "23:00",
+        "type": "mass",
+        "nameAr": "قداس عيد القيامة",
+        "nameEn": "Easter Vigil"
+      }
+    ],
+    "expectedIds": ["hw-sat-morning", "pascha-eve"]
+  },
+  "midnightBoundary": {
+    "season": {
+      "id": "mid-end",
+      "key": "apostles_fast",
+      "active": true,
+      "replacesRegular": true,
+      "startsAt": "2027-04-28T00:00:00+03:00",
+      "endsAt": "2027-05-02T00:00:00+03:00"
+    },
+    "day": "2027-05-02",
+    "expectedActiveOnDay": false
+  },
+  "cairoDstCases": [
+    {
+      "name": "spring-forward 2027",
+      "startInstant": "2027-04-29T01:00:00+02:00",
+      "offsetDays": 1,
+      "expectedCairoDate": "2027-04-30",
+      "vigilStart": "22:00",
+      "vigilEnd": "05:00",
+      "expectedVigilEndUtc": "2027-04-30T02:00:00.000Z"
+    },
+    {
+      "name": "fall-back 2027",
+      "startInstant": "2027-10-28T00:15:00+03:00",
+      "offsetDays": 1,
+      "expectedCairoDate": "2027-10-29",
+      "vigilStart": "22:00",
+      "vigilEnd": "05:00",
+      "expectedVigilEndUtc": "2027-10-29T03:00:00.000Z"
+    }
+  ],
+  "overnightVigilSuppression": {
+    "season": {
+      "id": "vigil-season",
+      "key": "mary_fast",
+      "active": true,
+      "replacesRegular": false,
+      "startsAt": "2027-05-01T00:00:00+03:00",
+      "endsAt": "2027-05-10T00:00:00+03:00"
+    },
+    "day": "2027-05-06",
+    "liturgies": [
+      {
+        "id": "vigil-prev",
+        "seasonKey": "mary_fast",
+        "date": "2027-05-05",
+        "start": "22:00",
+        "end": "05:00",
+        "type": "mass",
+        "nameAr": "سهرة كيهك",
+        "nameEn": "Overnight Vigil"
+      },
+      {
+        "id": "reg-0400",
+        "weekday": 4,
+        "start": "04:00",
+        "end": "06:00",
+        "type": "mass",
+        "nameAr": "قداس باكر",
+        "nameEn": "Early Mass"
+      },
+      {
+        "id": "reg-0700",
+        "weekday": 4,
+        "start": "07:00",
+        "end": "09:00",
+        "type": "mass",
+        "nameAr": "قداس ثاني",
+        "nameEn": "Second Mass"
+      }
+    ],
+    "expectedIdsOnDay": ["reg-0700"]
+  },
+  "crossSeasonSampleSuppression": {
+    "seasons": [
+      {
+        "id": "s-a",
+        "key": "mary_fast",
+        "active": true,
+        "replacesRegular": false,
+        "startsAt": "2027-05-01T00:00:00+03:00",
+        "endsAt": "2027-05-10T00:00:00+03:00"
+      },
+      {
+        "id": "s-b",
+        "key": "apostles_fast",
+        "active": true,
+        "replacesRegular": false,
+        "startsAt": "2027-05-01T00:00:00+03:00",
+        "endsAt": "2027-05-10T00:00:00+03:00"
+      }
+    ],
+    "day": "2027-05-07",
+    "liturgies": [
+      {
+        "id": "sample-a",
+        "seasonKey": "mary_fast",
+        "date": "2027-05-07",
+        "start": "08:00",
+        "end": "10:00",
+        "type": "mass",
+        "sample": true,
+        "nameAr": "خدمة عينة",
+        "nameEn": "Sample Service"
+      },
+      {
+        "id": "real-b",
+        "seasonKey": "apostles_fast",
+        "date": "2027-05-07",
+        "start": "08:30",
+        "end": "10:30",
+        "type": "mass",
+        "sample": false,
+        "nameAr": "خدمة فعلية",
+        "nameEn": "Real Service"
+      }
+    ],
+    "expectedIdsOnDay": ["real-b"]
+  }
+}
