@@ -878,40 +878,61 @@ describe('SEC-04: season flag, coordinates flag and safe links', () => {
       await assertFails(updateDoc(ref, { [k]: 'example-custom-scheme://marker' }), k);
       await assertFails(updateDoc(ref, { [k]: '/relative' }), k);
     }
-    // Worst-case full-document write covering all 31 allowed keys (verifies <1,000 expression budget)
+    // Worst-case full-document write covering all 31 allowed keys + expiring admin + stampOk fallback
+    await env.withSecurityRulesDisabled((ctx) =>
+      setDoc(doc(ctx.firestore(), 'admins', EDITOR), {
+        email: `${EDITOR}@x.test`,
+        role: 'editor',
+        active: true,
+        expiresAt: Timestamp.fromDate(new Date(Date.now() + 3600 * 1000)),
+      }),
+    );
+    const fullChurchFields = {
+      nameAr: 'كنيسة القديسين مكسيموس ودوماديوس',
+      nameEn: 'St. Maximos & St. Domadios Church',
+      addressAr: 'نهاية شارع ٤٥، العصافرة قبلي',
+      addressEn: 'End of Street 45, El-Asafra Qebly',
+      transportAr: 'مواصلات العصافرة',
+      transportEn: 'Asafra transit',
+      lat: 31.26,
+      lng: 30.01,
+      coordinatesApproximate: false,
+      mapsUrl: 'https://www.google.com/maps/search/?api=1&query=test',
+      mapsQuery: 'church',
+      phones: ['01000000000'],
+      whatsapp: '01000000000',
+      whatsappChannel: 'https://whatsapp.com/channel/test',
+      facebook: 'https://facebook.com/test',
+      youtube: 'https://youtube.com/@test',
+      instagram: 'https://instagram.com/test',
+      verseAr: 'آية',
+      verseEn: 'Verse',
+      verseRef: 'Jn 3:16',
+      verseRefAr: 'يو ٣:١٦',
+      heroImageUrl: '',
+      historyAr: 'تاريخ',
+      historyEn: 'History',
+      bishopAr: 'الأنبا',
+      bishopEn: 'Bishop',
+      altars: ['المذبح'],
+      assistantEnabled: true,
+      sample: false,
+    };
     await assertSucceeds(
       setDoc(ref, {
-        nameAr: 'كنيسة القديسين مكسيموس ودوماديوس',
-        nameEn: 'St. Maximos & St. Domadios Church',
-        addressAr: 'نهاية شارع ٤٥، العصافرة قبلي',
-        addressEn: 'End of Street 45, El-Asafra Qebly',
-        transportAr: 'مواصلات العصافرة',
-        transportEn: 'Asafra transit',
-        lat: 31.26,
-        lng: 30.01,
-        coordinatesApproximate: false,
-        mapsUrl: 'https://www.google.com/maps/search/?api=1&query=test',
-        mapsQuery: 'church',
-        phones: ['01000000000'],
-        whatsapp: '01000000000',
-        whatsappChannel: 'https://whatsapp.com/channel/test',
-        facebook: 'https://facebook.com/test',
-        youtube: 'https://youtube.com/@test',
-        instagram: 'https://instagram.com/test',
-        verseAr: 'آية',
-        verseEn: 'Verse',
-        verseRef: 'Jn 3:16',
-        verseRefAr: 'يو ٣:١٦',
-        heroImageUrl: '',
-        historyAr: 'تاريخ',
-        historyEn: 'History',
-        bishopAr: 'الأنبا',
-        bishopEn: 'Bishop',
-        altars: ['المذبح'],
-        assistantEnabled: true,
-        sample: false,
+        ...fullChurchFields,
         updatedAt: serverTimestamp(),
         updatedBy: `${EDITOR}@x.test`,
+      }),
+    );
+    // Worst-case updateDoc hitting stampOk's resource.data.get(...) fallback and expiresAt check
+    await assertSucceeds(updateDoc(ref, fullChurchFields));
+    await env.withSecurityRulesDisabled((ctx) =>
+      setDoc(doc(ctx.firestore(), 'admins', EDITOR), {
+        email: `${EDITOR}@x.test`,
+        role: 'editor',
+        active: true,
+        expiresAt: null,
       }),
     );
   });
