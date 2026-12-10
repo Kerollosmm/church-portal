@@ -8,6 +8,7 @@ import '../../domain/daily_verse.dart';
 import '../../domain/features.dart';
 import '../../domain/image_style.dart';
 import '../../domain/revisions.dart';
+import 'admin_stream_error.dart';
 import 'admin_strings.dart';
 import 'admin_validators.dart';
 import 'confirm_named.dart';
@@ -182,6 +183,17 @@ class _FeaturesScreenState extends State<FeaturesScreen> {
   AdminDoc? _shown;
   bool _loaded = false;
 
+  void _retry() {
+    setState(() {
+      _stream = widget.repo.watchDoc('settings/features');
+      _shown = null;
+      _loaded = false;
+      _revision = null;
+      _editorKey = GlobalKey<FeaturesEditorState>();
+    });
+    _loadRevision();
+  }
+
   @override
   Widget build(BuildContext context) {
     registerAdminStrings();
@@ -192,7 +204,15 @@ class _FeaturesScreenState extends State<FeaturesScreen> {
       key: ObjectKey(_stream),
       stream: _stream,
       builder: (context, snap) {
-        if (snap.hasError) return Center(child: Text(formatAdminError(snap.error!, isAr: context.isAr)));
+        if (snap.hasError) {
+          return AdminStreamErrorView(
+            error: snap.error!,
+            stackTrace: snap.stackTrace,
+            section: 'admin_features',
+            source: 'features_stream',
+            onRetry: _retry,
+          );
+        }
         if (snap.connectionState == ConnectionState.waiting && !snap.hasData) {
           return const Center(child: CircularProgressIndicator());
         }

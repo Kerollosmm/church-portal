@@ -1,11 +1,11 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/l10n.dart';
-import '../../core/theme.dart';
 import '../../data/admin_repository.dart';
 import '../../domain/features.dart';
 import 'admin_schema.dart';
 import 'admin_screens.dart';
+import 'admin_stream_error.dart';
 import 'admin_strings.dart';
 import 'admin_validators.dart';
 import 'state_switch.dart';
@@ -99,38 +99,16 @@ class _AssistantSwitchesState extends State<AssistantSwitches> {
         builder: (context, features) {
           if (church.hasError || features.hasError) {
             final err = (church.error ?? features.error)!;
-            return Card(
-              key: const Key('assistantSwitchesError'),
-              margin: const EdgeInsets.fromLTRB(12, 12, 12, 0),
-              child: Padding(
-                padding: const EdgeInsets.all(14),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Row(
-                      children: [
-                        Icon(Icons.error_outline, color: context.pal.alert),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Text(
-                            formatAdminError(err, isAr: context.isAr),
-                            style: TextStyle(color: context.pal.alert),
-                          ),
-                        ),
-                      ],
-                    ),
-                    Align(
-                      alignment: AlignmentDirectional.centerEnd,
-                      child: TextButton.icon(
-                        key: const Key('assistantSwitchesRetry'),
-                        onPressed: _retry,
-                        icon: const Icon(Icons.refresh, size: 18),
-                        label: Text(context.tr('retry')),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
+            final st = church.hasError ? church.stackTrace : features.stackTrace;
+            return AdminStreamErrorView(
+              error: err,
+              stackTrace: st,
+              section: 'admin_assistant_switches',
+              source: church.hasError ? 'church_stream' : 'features_stream',
+              onRetry: _retry,
+              compact: true,
+              cardKey: const Key('assistantSwitchesError'),
+              retryButtonKey: const Key('assistantSwitchesRetry'),
             );
           }
           final enabled = church.data?.data['assistantEnabled'] == true;
