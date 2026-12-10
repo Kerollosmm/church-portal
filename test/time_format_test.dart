@@ -85,4 +85,25 @@ void main() {
       expect(texts, ['\u206608:00 AM – 09:30 AM\u2069']);
     });
   });
+
+  group('formatDateTime (Cairo wall-clock, locale-aware)', () {
+    test('formats summer DST (EEST UTC+3) instant in Arabic and English', () {
+      // 2026-05-14 15:30 UTC -> 18:30 Cairo (UTC+3)
+      final instant = DateTime.utc(2026, 5, 14, 15, 30);
+      expect(formatDateTime(instant, arabic: true), '١٤ مايو ٢٠٢٦ · 06:30 م');
+      expect(formatDateTime(instant, arabic: false), '14 May 2026 · 06:30 PM');
+    });
+
+    test('formats winter standard time (EET UTC+2) instant and midnight/noon boundaries', () {
+      // 2026-01-06 22:00 UTC -> 2026-01-07 00:00 Cairo (UTC+2)
+      final midnightCairo = DateTime.utc(2026, 1, 6, 22, 0);
+      expect(formatDateTime(midnightCairo, arabic: true), '٧ يناير ٢٠٢٦ · 12:00 ص');
+      expect(formatDateTime(midnightCairo, arabic: false), '7 Jan 2026 · 12:00 AM');
+
+      // 2026-01-07 10:05 UTC -> 2026-01-07 12:05 Cairo (UTC+2)
+      final noonCairo = DateTime.utc(2026, 1, 7, 10, 5);
+      expect(formatDateTime(noonCairo, arabic: true), '٧ يناير ٢٠٢٦ · 12:05 م');
+      expect(formatDateTime(noonCairo, arabic: false), '7 Jan 2026 · 12:05 PM');
+    });
+  });
 }
