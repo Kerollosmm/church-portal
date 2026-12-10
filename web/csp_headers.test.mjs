@@ -87,6 +87,7 @@ describe('Firebase Hosting Content-Security-Policy configuration', () => {
     const connectSrc = directives.get('connect-src') ?? [];
     for (const origin of [
       'https://www.gstatic.com',
+      'https://fonts.gstatic.com',
       'https://firestore.googleapis.com',
       'https://identitytoolkit.googleapis.com',
       'https://securetoken.googleapis.com',
@@ -94,9 +95,18 @@ describe('Firebase Hosting Content-Security-Policy configuration', () => {
       'https://fcmregistrations.googleapis.com',
       'https://*.ingest.de.sentry.io',
       'https://cloudflareinsights.com',
+      'https://api.katameros.app',
+      'https://i.ytimg.com',
+      'https://st-takla.org',
     ]) {
       assert.ok(connectSrc.includes(origin), `connect-src missing ${origin}`);
     }
+    assert.ok(!connectSrc.includes('https:'), 'connect-src must not allow bare https:');
+    assert.ok(!connectSrc.includes('*'), 'connect-src must not allow bare wildcard *');
+    assert.ok(
+      !connectSrc.some((entry) => entry === 'https://*'),
+      'connect-src must not allow https://* wildcard',
+    );
 
     const frameSrc = directives.get('frame-src') ?? [];
     for (const origin of ['https://www.google.com', 'https://maps.google.com']) {
