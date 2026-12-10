@@ -209,10 +209,13 @@ render with `PageBody` (+ `Footer`). Content comes from Riverpod providers (hidd
   order (e.g. New Year's Eve, a 40th-day memorial). Before PR 1 such
   services reached `NextMassCard` and the assistant but never `/mass-schedule` (BUG-02).
 - Seasonal view: `seasonalSchedule(seasons, liturgies)` → **active seasons only** (`s.active`), each with the liturgies
-  of its key; a dated liturgy is attached only when its Cairo day overlaps the season's `[startsAt, endsAt]` (so 2027
-  and 2028 docs sharing a key never cross-attach); equal start times tie-break by `order` (BUG-03). Seasons in effect
+  of its key; a dated liturgy is attached when its Cairo calendar day overlaps the season's `[startsAt, endsAt]` window
+  (so 2027 and 2028 docs sharing a key never cross-attach, though an intraday transition such as May 1 at `18:00` still
+  attaches to both seasons on that calendar day); equal start times tie-break by `order` (BUG-03). Seasons in effect
   now are listed first, then the rest by `startsAt`; title + date range + "Active now" pill +
-  `LiturgyCard(showDate: true)`.
+  `LiturgyCard(showDate: true)`. Instant activity and occurrence checks (`isSeasonActiveAt`, `occurrencesForDay`, and
+  `tool/push_reminders.js`) enforce half-open `[startsAt, endsAt)` boundaries, DST-safe Cairo calendar math, `day - 1`
+  overnight vigil carryover suppression (even when `endsAt == 00:00` today), and cross-season `sample` suppression (`ADR-139`).
 - `LiturgyCard`: name, single-line Western-digit bidi-isolated time range (`TimeRangeText`), place, audience, weekday/date (no sample badge since ADR-046), plus `AddToCalendarButton` (`liturgyCalendar-<id>`, deferred `.ics` download on web / `singleCalendarUrl` on native, weekly `RRULE` for weekly items or single event for dated items).
 - **Plain-link WhatsApp & Native Share (`PR 6E` / `ADR-090`, updated `PR 7A` / `ADR-106`):** `lib/domain/share.dart` defines `kCanonicalOrigin`, `canonicalShareUrl`, `whatsappShareUri`, `formatVerseShareText` (`«{verse}»\n{ref}\n{url}` — `#110`), and `formatPassageShareText` (title + ref + optional intro + passage + conclusion + canonical URL — `#121`) with zero tracking parameters. Native sharing goes through `shareOrCopy` (`lib/core/launch.dart`, backed by Web Share API `navigator.share` in `share_web.dart` + Android `ACTION_SEND` `shareText` in `MainActivity.kt`), returning silently on user cancel (`AbortError`) and falling back cleanly to `copyTextWithFeedback` (`Clipboard.setData` + SnackBar / `SelectableText` error fallback) across `ShareLinkButton` (`item_detail_page.dart`, `category_page.dart`, `custom_page.dart`) and `ReadingsPage` (`#118`); WhatsApp chips remain on `NextMassCard` (`nextMassWhatsappShare`), `/mass-schedule` fallback (`scheduleWhatsappShare`), and `ReadingsPage` (`readingsWhatsappShare` / `verseWhatsappShare`, sending the full verse + ref + URL on the Verse tab).
 
@@ -481,7 +484,7 @@ on); owners can press **Send test error**. Details: `03-architecture.md` → *Er
    - Occurrence = `start` … `end`; `end ≤ start` ⇒ crosses midnight (+24 h); no end ⇒ start + 120 min.
    - **Season replacement:** a seasonal liturgy (`seasonKey`) counts only if its occurrence **starts inside** an
      active season window with that key (`isSeasonActiveAt`: `active` flag on and instant within
-     `[startsAt, endsAt]`). Then, by `Season.replacesRegular` (PR 1, BUG-01):
+     `[startsAt, endsAt)`). Then, by `Season.replacesRegular` (PR 1, BUG-01):
      - **Full override** (`true`: Holy Week, Pascha, Nativity; also any season doc without the field): regular
        liturgies are dropped if they start inside the window of the season — **on every day of the window when the
        season has both `startsAt` and `endsAt`**, whether or not it has a service that day (ADR-053, sims r2 P1 N1:

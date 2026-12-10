@@ -109,4 +109,157 @@ void main() {
       expect(lastWeekly, isNotNull);
     });
   });
+
+  group('Phase 10 PR-1a: half-open [startsAt, endsAt), Cairo DST & overnight vigil parity', () {
+    final parityFile = File('test/fixtures/seasons_time_parity.json');
+    late Map<String, dynamic> parity;
+
+    setUpAll(() {
+      parity = jsonDecode(parityFile.readAsStringSync()) as Map<String, dynamic>;
+    });
+
+    Season seasonFromFixture(Map<String, dynamic> m) => Season.fromMap(m['id'] as String, m);
+
+    Liturgy litFromFixture(Map<String, dynamic> m) => Liturgy.fromMap(m['id'] as String, m);
+
+    dynamic parseCairoDay(String iso) {
+      final p = iso.split('-').map(int.parse).toList();
+      return CairoTime.at(p[0], p[1], p[2]);
+    }
+
+    test('Holy Week -> Pascha 18:00 half-open transition: only Pascha active at 18:00', () {
+      final t = parity['halfOpenTransition'] as Map<String, dynamic>;
+      final hw = seasonFromFixture(t['holyWeek'] as Map<String, dynamic>);
+      final pascha = seasonFromFixture(t['pascha'] as Map<String, dynamic>);
+      final instant = DateTime.parse(t['boundaryInstant'] as String);
+      final day = parseCairoDay(t['boundaryDate'] as String);
+      final lits = [for (final l in t['liturgies'] as List) litFromFixture(l as Map<String, dynamic>)];
+
+      expect(isSeasonActiveAt(hw, instant), isFalse);
+      expect(isSeasonActiveAt(pascha, instant), isTrue);
+
+      final occ = occurrencesForDay(
+        liturgies: lits,
+        seasons: [hw, pascha],
+        day: day,
+        dayOffset: 0,
+        now: day,
+      );
+      expect(occ.map((o) => o.liturgy.id).toList(), equals(List<String>.from(t['expectedIds'] as List)));
+    });
+
+    test('season ending at 00:00 today has ended before today', () {
+      final m = parity['midnightBoundary'] as Map<String, dynamic>;
+      final s = seasonFromFixture(m['season'] as Map<String, dynamic>);
+      final day = parseCairoDay(m['day'] as String);
+
+      expect(seasonEndedBeforeToday(s, day), isTrue);
+      expect(isSeasonActiveOnDay(s, day), isFalse);
+    });
+
+    test('Cairo DST spring-forward and fall-back calendar stepping & overnight vigil end', () {
+      for (final raw in parity['cairoDstCases'] as List) {
+        final c = raw as Map<String, dynamic>;
+        final start = CairoTime.fromInstant(DateTime.parse(c['startInstant'] as String));
+        final offset = c['offsetDays'] as int;
+        final stepped = CairoTime.at(start.year, start.month, start.day + offset);
+        final steppedIso =
+            '${stepped.year}-${stepped.month.toString().padLeft(2, '0')}-${stepped.day.toString().padLeft(2, '0')}';
+        expect(steppedIso, equals(c['expectedCairoDate']), reason: c['name'] as String);
+
+        final endParts = (c['vigilEnd'] as String).split(':').map(int.parse).toList();
+        final vigilEnd = CairoTime.at(start.year, start.month, start.day + 1, endParts[0] * 60 + endParts[1]);
+        expect(vigilEnd.toUtc().toIso8601String(), equals(c['expectedVigilEndUtc']), reason: c['name'] as String);
+
+        if (c['openEndedStart'] != null) {
+          final openParts = (c['openEndedStart'] as String).split(':').map(int.parse).toList();
+          final openLit = litFromFixture({
+            'id': 'open-dst',
+            'date': '2027-04-29',
+            'start': c['openEndedStart'],
+            'type': 'mass',
+            'nameAr': 'سهرة',
+            'nameEn': 'Vigil',
+          });
+          final occ = buildLiturgyOccurrence(openLit, CairoTime.at(start.year, start.month, start.day), 0);
+          expect(occ, isNotNull);
+          expect(occ!.end.toUtc().toIso8601String(), equals(c['expectedOpenEndedEndUtc']));
+          expect(openParts.length, 2);
+        }
+      }
+    });
+
+    test('running overnight occurrence stays visible & suppresses 04:00 after season ends at 00:00', () {
+      final s = seasonFromFixture({
+        'id': 'ends-mid',
+        'key': 'mary_fast',
+        'active': true,
+        'replacesRegular': false,
+        'startsAt': '2027-05-01T00:00:00+03:00',
+        'endsAt': '2027-05-02T00:00:00+03:00',
+      });
+      final vigil = litFromFixture({
+        'id': 'vigil-mid',
+        'seasonKey': 'mary_fast',
+        'date': '2027-05-01',
+        'start': '22:00',
+        'end': '05:00',
+        'type': 'mass',
+        'nameAr': 'سهرة',
+        'nameEn': 'Vigil',
+      });
+      final reg0400 = litFromFixture({
+        'id': 'reg-0400-sun',
+        'weekday': 7,
+        'start': '04:00',
+        'end': '06:00',
+        'type': 'mass',
+        'nameAr': 'قداس باكر',
+        'nameEn': 'Early Mass',
+      });
+      final now = CairoTime.at(2027, 5, 2, 60); // 2027-05-02 01:00 Cairo (after endsAt 00:00)
+      final next = computeNextMass(liturgies: [vigil, reg0400], seasons: [s], now: now);
+      expect(next.happeningNow?.liturgy.id, equals('vigil-mid'));
+      final occToday = occurrencesForDay(
+        liturgies: [vigil, reg0400],
+        seasons: [s],
+        day: CairoTime.at(2027, 5, 2),
+        dayOffset: 0,
+        now: now,
+      );
+      expect(occToday.map((o) => o.liturgy.id), isNot(contains('reg-0400-sun')));
+    });
+
+    test('overnight vigil from day - 1 suppresses overlapping 04:00 regular service on day', () {
+      final v = parity['overnightVigilSuppression'] as Map<String, dynamic>;
+      final s = seasonFromFixture(v['season'] as Map<String, dynamic>);
+      final day = parseCairoDay(v['day'] as String);
+      final lits = [for (final l in v['liturgies'] as List) litFromFixture(l as Map<String, dynamic>)];
+
+      final occ = occurrencesForDay(
+        liturgies: lits,
+        seasons: [s],
+        day: day,
+        dayOffset: 0,
+        now: day,
+      );
+      expect(occ.map((o) => o.liturgy.id).toList(), equals(List<String>.from(v['expectedIdsOnDay'] as List)));
+    });
+
+    test('cross-season sample:true service is suppressed by overlapping real service of another season', () {
+      final cs = parity['crossSeasonSampleSuppression'] as Map<String, dynamic>;
+      final seasons = [for (final s in cs['seasons'] as List) seasonFromFixture(s as Map<String, dynamic>)];
+      final day = parseCairoDay(cs['day'] as String);
+      final lits = [for (final l in cs['liturgies'] as List) litFromFixture(l as Map<String, dynamic>)];
+
+      final occ = occurrencesForDay(
+        liturgies: lits,
+        seasons: seasons,
+        day: day,
+        dayOffset: 0,
+        now: day,
+      );
+      expect(occ.map((o) => o.liturgy.id).toList(), equals(List<String>.from(cs['expectedIdsOnDay'] as List)));
+    });
+  });
 }

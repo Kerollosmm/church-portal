@@ -471,7 +471,7 @@ class NextMassCard extends ConsumerWidget {
             Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
               Pill(
                   eve
-                      ? '${n.dayOffset == 0 ? context.tr('tonight') : dayLabel} • ${context.tr('eveOf', {'d': weekdayLabel(context, n.start.add(const Duration(days: 1)).weekday)})}'
+                      ? '${n.dayOffset == 0 ? context.tr('tonight') : dayLabel} • ${context.tr('eveOf', {'d': weekdayLabel(context, CairoTime.at(n.start.year, n.start.month, n.start.day + 1).weekday)})}'
                       : '$dayLabel • ${weekdayLabel(context, n.start.weekday)}',
                   color: context.pal.primary),
               if (countdown != null) Pill(countdown, color: context.pal.goldText, icon: Icons.timer_outlined),

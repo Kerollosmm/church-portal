@@ -6,15 +6,15 @@ import 'recurrence_schedule.dart';
 
 bool _instantInSeason(Season s, DateTime instant) {
   if (s.startsAt != null && instant.isBefore(s.startsAt!)) return false;
-  return s.endsAt == null || !instant.isAfter(s.endsAt!);
+  return s.endsAt == null || instant.isBefore(s.endsAt!);
 }
 
 bool _rangeOverlapsSeason(Season s, tz.TZDateTime start, tz.TZDateTime end) {
   if (s.startsAt != null && !s.startsAt!.isBefore(end)) return false;
-  return s.endsAt == null || !s.endsAt!.isBefore(start);
+  return s.endsAt == null || s.endsAt!.isAfter(start);
 }
 
-/// Is [s] active at [instant]? (flag on and instant within [startsAt, endsAt]).
+/// Is [s] active at [instant]? (flag on and instant within [startsAt, endsAt)).
 bool isSeasonActiveAt(Season s, DateTime instant) => s.active && _instantInSeason(s, instant);
 
 /// Is [s] active at any moment during the Cairo calendar day starting at
@@ -62,6 +62,25 @@ Iterable<Season> visibleSeasonsFor(
   if (includeUnannounced) return seasons;
   if (now != null) return announcedSeasonsAt(seasons, now);
   return [for (final s in seasons) if (s.active && s.announceUpcoming && s.announceFrom == null) s];
+}
+
+/// Seasons eligible for [prevDay] overnight carryover when viewed at [now]:
+/// includes currently visible seasons plus any active season that had already
+/// started by [now] and had not ended before [prevDay].
+List<Season> carryoverSeasonsForPriorDay(
+  Iterable<Season> seasons,
+  tz.TZDateTime prevDay, {
+  DateTime? now,
+  bool includeUnannounced = false,
+}) {
+  if (includeUnannounced) return seasons.toList();
+  if (now == null) return visibleSeasonsFor(seasons).toList();
+  return [
+    for (final s in seasons)
+      if (isSeasonAnnounced(s, now) ||
+          (s.active && (s.startsAt == null || !now.isBefore(s.startsAt!)) && !seasonEndedBeforeToday(s, prevDay)))
+        s,
+  ];
 }
 
 /// [s] with [Season.active] forced on, so a not-yet-enabled season can be
@@ -376,7 +395,7 @@ Liturgy? _exceptionOnDay(
 bool seasonEndedBeforeToday(Season s, DateTime now) {
   final end = s.endsAt;
   if (end == null) return false;
-  return end.isBefore(CairoTime.startOfDay(CairoTime.fromInstant(now)));
+  return !end.isAfter(CairoTime.startOfDay(CairoTime.fromInstant(now)));
 }
 
 int _compareSeasonLiturgies(Liturgy a, Liturgy b) {

@@ -1022,4 +1022,108 @@ describe('runPushReminderPlanner workflow', () => {
     assert.ok(activeKeys.includes('meeting-mtg-future'));
     assert.ok(!activeKeys.includes('meeting-mtg-expired'));
   });
+
+  test('Phase 10 PR-1a: shared parity fixture (half-open, DST, overnight vigil, cross-season sample)', async () => {
+    const parity = JSON.parse(
+      readFileSync(join(process.cwd(), 'test', 'fixtures', 'seasons_time_parity.json'), 'utf8'),
+    );
+    const {
+      stepCairoDate,
+      computeServiceWindowUtc,
+      isSeasonActiveAtMs,
+      isSeasonActiveOnCairoDay,
+      planOccurrencesForCairoDay,
+    } = await import('./push_reminders.js');
+
+    // 1. Half-open transition (Holy Week -> Pascha at 18:00)
+    const hw = parity.halfOpenTransition.holyWeek;
+    const pascha = parity.halfOpenTransition.pascha;
+    const boundaryMs = Date.parse(parity.halfOpenTransition.boundaryInstant);
+    assert.equal(isSeasonActiveAtMs(hw, boundaryMs), false);
+    assert.equal(isSeasonActiveAtMs(pascha, boundaryMs), true);
+
+    const hwDocs = [
+      { id: hw.id, data: hw },
+      { id: pascha.id, data: pascha },
+    ];
+    const hwLits = parity.halfOpenTransition.liturgies.map((l) => ({ id: l.id, data: l }));
+    const [bY, bM, bD] = parity.halfOpenTransition.boundaryDate.split('-').map(Number);
+    const boundaryOccs = planOccurrencesForCairoDay({
+      liturgies: hwLits,
+      seasons: hwDocs,
+      year: bY,
+      month: bM,
+      day: bD,
+      nowMs: cairoToUtc(bY, bM, bD, 0, 0).getTime(),
+    });
+    assert.deepEqual(
+      boundaryOccs.map((o) => o.id),
+      parity.halfOpenTransition.expectedIds,
+    );
+
+    // 2. Midnight boundary
+    const [mY, mM, mD] = parity.midnightBoundary.day.split('-').map(Number);
+    assert.equal(
+      isSeasonActiveOnCairoDay(parity.midnightBoundary.season, mY, mM, mD),
+      parity.midnightBoundary.expectedActiveOnDay,
+    );
+
+    // 3. Cairo DST spring-forward and fall-back
+    for (const c of parity.cairoDstCases) {
+      const start = new Date(c.startInstant);
+      const cp = stepCairoDate(start, c.offsetDays);
+      const iso = `${cp.year}-${String(cp.month).padStart(2, '0')}-${String(cp.day).padStart(2, '0')}`;
+      assert.equal(iso, c.expectedCairoDate, c.name);
+
+      const startCp = getCairoParts(start);
+      const win = computeServiceWindowUtc(
+        { start: c.vigilStart, end: c.vigilEnd },
+        startCp.year,
+        startCp.month,
+        startCp.day,
+      );
+      assert.equal(new Date(win.serviceEndMs).toISOString(), c.expectedVigilEndUtc, c.name);
+      if (c.openEndedStart) {
+        const openWin = computeServiceWindowUtc(
+          { start: c.openEndedStart },
+          startCp.year,
+          startCp.month,
+          startCp.day,
+        );
+        assert.equal(new Date(openWin.serviceEndMs).toISOString(), c.expectedOpenEndedEndUtc, `${c.name} open-ended`);
+      }
+    }
+
+    // 4. Overnight vigil from day - 1 suppresses overlapping 04:00 regular service on day
+    const ov = parity.overnightVigilSuppression;
+    const [oY, oM, oD] = ov.day.split('-').map(Number);
+    const ovOccs = planOccurrencesForCairoDay({
+      liturgies: ov.liturgies.map((l) => ({ id: l.id, data: l })),
+      seasons: [{ id: ov.season.id, data: ov.season }],
+      year: oY,
+      month: oM,
+      day: oD,
+      nowMs: cairoToUtc(oY, oM, oD, 0, 0).getTime(),
+    });
+    assert.deepEqual(
+      ovOccs.map((o) => o.id),
+      ov.expectedIdsOnDay,
+    );
+
+    // 5. Cross-season sample:true suppression
+    const cs = parity.crossSeasonSampleSuppression;
+    const [cY, cM, cD] = cs.day.split('-').map(Number);
+    const csOccs = planOccurrencesForCairoDay({
+      liturgies: cs.liturgies.map((l) => ({ id: l.id, data: l })),
+      seasons: cs.seasons.map((s) => ({ id: s.id, data: s })),
+      year: cY,
+      month: cM,
+      day: cD,
+      nowMs: cairoToUtc(cY, cM, cD, 0, 0).getTime(),
+    });
+    assert.deepEqual(
+      csOccs.map((o) => o.id),
+      cs.expectedIdsOnDay,
+    );
+  });
 });
