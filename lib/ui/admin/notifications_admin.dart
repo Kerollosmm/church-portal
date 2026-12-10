@@ -226,6 +226,7 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
   String? _draftBannerError;
   String? _draftBannerErrorDetail;
   bool _englishRevealedForError = false;
+  final Set<NotifyType> _englishTemplatesRevealed = {};
   bool _previewEnglish = false;
   final Map<String, String> _lastDraftText = {};
   final _keyTitleAr = GlobalKey();
@@ -306,6 +307,7 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
       _dirty = false;
       _showErrors = false;
       _leadsNote = null;
+      _englishTemplatesRevealed.clear();
     }
   }
 
@@ -393,6 +395,7 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
         ..clear()
         ..addAll(s.reminderSources);
       final cfg = NotifyConfig.fromFeatures(FeatureSettings.fromMap(data));
+      _englishTemplatesRevealed.clear();
       for (final type in NotifyType.values) {
         final spec = cfg.specFor(type);
         final c = _typeCtrls[type]!;
@@ -1941,6 +1944,11 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
     final time = ctrls['time']!.text.trim();
     final timeBad = !isValidHm(time);
     final days = int.tryParse(ctrls['daysBefore']!.text.trim()) ?? def.daysBefore;
+    // Latch once an unknown placeholder is on screen. Clearing the text must
+    // not unmount the fields mid-edit; a doc reload clears the set.
+    final hasUnknown = unknownPlaceholders(type.name, ctrls['titleEn']!.text).isNotEmpty ||
+        unknownPlaceholders(type.name, ctrls['bodyEn']!.text).isNotEmpty;
+    if (hasUnknown) _englishTemplatesRevealed.add(type);
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       if (_timedTypes.contains(type)) ...[
         Wrap(spacing: 12, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
@@ -1987,8 +1995,10 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
       ],
       _templateField(context, type, ctrls['titleAr']!, context.tr('nm_tplTitleAr'), 120),
       _templateField(context, type, ctrls['bodyAr']!, context.tr('nm_tplBodyAr'), 300, multiline: true),
-      _templateField(context, type, ctrls['titleEn']!, context.tr('nm_tplTitleEn'), 120, ltr: true),
-      _templateField(context, type, ctrls['bodyEn']!, context.tr('nm_tplBodyEn'), 300, multiline: true, ltr: true),
+      if (_englishEnabled || _englishTemplatesRevealed.contains(type)) ...[
+        _templateField(context, type, ctrls['titleEn']!, context.tr('nm_tplTitleEn'), 120, ltr: true),
+        _templateField(context, type, ctrls['bodyEn']!, context.tr('nm_tplBodyEn'), 300, multiline: true, ltr: true),
+      ],
       _templateSample(context, type),
       Align(
         alignment: AlignmentDirectional.centerEnd,

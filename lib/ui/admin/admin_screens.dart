@@ -13,6 +13,7 @@ import '../../domain/contact_categories.dart';
 import '../../domain/features.dart';
 import '../../domain/models.dart';
 import '../../domain/rules.dart' show normalizeDigits, normalizeEgyptianPhone, usableWhatsappLink;
+import '../../domain/time_format.dart';
 import '../widgets/cards.dart' show whatsappGreen;
 import 'admin_access.dart';
 import 'admin_schema.dart';
@@ -1582,7 +1583,8 @@ class _MessagesScreenState extends State<MessagesScreen> {
         (m['kind'] == null && (cat?.isBooking ?? false) && m['preferredDate'] != null);
     final sub = cat?.subtype('${m['bookingType'] ?? ''}');
     final subLabel = sub == null ? '${m['bookingType'] ?? ''}' : context.pick(sub.labelAr, sub.labelEn);
-    final date = '${m['preferredDate'] ?? ''}';
+    final date = formatLooseDate('${m['preferredDate'] ?? ''}', arabic: context.isAr);
+    final langLabel = _messageLangLabel(context, m['lang']);
     final catLabel = m['category'] == null
         ? null
         : (cat == null ? context.tr('otherCategory') : context.pick(cat.labelAr, cat.labelEn));
@@ -1601,18 +1603,20 @@ class _MessagesScreenState extends State<MessagesScreen> {
               Text(anonymous ? context.tr('anonymousSender') : '${m['name'] ?? ''}',
                   style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
               if (created is DateTime)
-                Text(fmtDateTime(created), style: TextStyle(color: context.pal.muted, fontSize: 12)),
+                Text(formatDateTime(created, arabic: context.isAr),
+                    style: TextStyle(color: context.pal.muted, fontSize: 12)),
             ],
           ),
         ),
       ]),
-      if (catLabel != null || booking || extraChips.isNotEmpty) ...[
+      if (catLabel != null || booking || langLabel != null || extraChips.isNotEmpty) ...[
         const SizedBox(height: 6),
         Wrap(spacing: 6, runSpacing: 4, children: [
           ...extraChips,
           if (catLabel != null) _InfoChip(catLabel),
           if (booking && subLabel.isNotEmpty) _InfoChip(subLabel),
           if (booking && date.isNotEmpty) _InfoChip('📅 $date'),
+          if (langLabel != null) _InfoChip(langLabel),
         ]),
       ],
       const SizedBox(height: 6),
@@ -1642,7 +1646,6 @@ class _MessagesScreenState extends State<MessagesScreen> {
             label: Text(email, textDirection: TextDirection.ltr),
             onPressed: allowInteractive ? () => openUrl('mailto:$email') : null,
           ),
-        if (m['lang'] != null) Text('(${m['lang']})', style: TextStyle(color: context.pal.muted)),
       ]),
       if (notes.isNotEmpty) ...[
         const SizedBox(height: 8),
@@ -1654,6 +1657,14 @@ class _MessagesScreenState extends State<MessagesScreen> {
         ),
       ],
     ];
+  }
+
+  String? _messageLangLabel(BuildContext context, Object? raw) {
+    final code = '${raw ?? ''}'.trim().toLowerCase();
+    if (code.isEmpty) return null;
+    if (code == 'ar') return context.tr('msgLangAr');
+    if (code == 'en') return context.tr('msgLangEn');
+    return code;
   }
 
   Widget _trashedMessage(BuildContext context, ContactSettings cfg, AdminDoc d) {
@@ -1680,7 +1691,8 @@ class _MessagesScreenState extends State<MessagesScreen> {
               leading: Icon(Icons.delete_outline, color: context.pal.muted),
               extraChips: [
                 _InfoChip(daysLabel),
-                if (deletedAt != null) _InfoChip(context.tr('trashDeletedOn', {'d': fmtDateTime(deletedAt)})),
+                if (deletedAt != null)
+                  _InfoChip(context.tr('trashDeletedOn', {'d': formatDateTime(deletedAt, arabic: context.isAr)})),
               ],
             ),
             const Divider(height: 18),
@@ -1762,7 +1774,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
               const Divider(height: 18),
               Wrap(alignment: WrapAlignment.spaceBetween, crossAxisAlignment: WrapCrossAlignment.center, children: [
                 if (booking)
-                  Row(mainAxisSize: MainAxisSize.min, children: [
+                  Wrap(crossAxisAlignment: WrapCrossAlignment.center, children: [
                     Text('${context.tr('bookingStatus')}: '),
                     DropdownButton<String>(
                       key: ValueKey('bookingStatus-${d.id}'),
@@ -2115,7 +2127,7 @@ class _AdminsScreenState extends State<AdminsScreen> {
         ),
         // The role menu, status switch, expiry picker and remove button wrap cleanly (phones / large text).
         subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          SelectableText('UID: ${a.id}', style: const TextStyle(fontSize: 11)),
+          SelectableText('${context.tr('adminAccountId')}: ${a.id}', style: const TextStyle(fontSize: 11)),
           const SizedBox(height: 6),
           Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
             // Long role labels ellipsize instead of overflowing at 320 px / 200%.
@@ -2290,7 +2302,10 @@ class _AdminsScreenState extends State<AdminsScreen> {
                 TextFormField(
                   controller: uid,
                   textDirection: TextDirection.ltr,
-                  decoration: InputDecoration(labelText: 'UID *', helperText: context.tr('uidHelp')),
+                  decoration: InputDecoration(
+                    labelText: '${context.tr('adminAccountId')} *',
+                    helperText: context.tr('uidHelp'),
+                  ),
                   validator: (v) => isValidAdminUid(v ?? '') ? null : context.tr('invalid'),
                 ),
                 const SizedBox(height: 10),

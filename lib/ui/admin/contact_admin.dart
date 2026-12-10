@@ -1,9 +1,12 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/l10n.dart';
 import '../../core/theme.dart';
 import '../../data/admin_repository.dart';
 import '../../domain/contact_categories.dart';
+import '../../domain/features.dart';
 import 'admin_stream_error.dart';
 import 'admin_strings.dart';
 import 'admin_validators.dart';
@@ -28,6 +31,8 @@ class ContactCategoriesScreen extends StatefulWidget {
 
 class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
   late Stream<AdminDoc?> _stream = widget.repo.watchDoc('settings/contact');
+  StreamSubscription<AdminDoc?>? _featuresSub;
+  bool _englishEnabled = true;
   AdminDoc? _shown;
   bool _loaded = false;
   List<ContactCategory>? _cats;
@@ -44,10 +49,37 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
   int _gen = 0;
 
   @override
+  void initState() {
+    super.initState();
+    _watchFeatures();
+  }
+
+  void _watchFeatures() {
+    _featuresSub?.cancel();
+    _englishEnabled = true;
+    _featuresSub = widget.repo.watchDoc('settings/features').listen(
+      (doc) {
+        final next = FeatureSettings.fromMap(doc?.data).englishEnabled;
+        if (mounted && next != _englishEnabled) {
+          setState(() => _englishEnabled = next);
+        }
+      },
+      onError: (_) {},
+    );
+  }
+
+  @override
+  void dispose() {
+    _featuresSub?.cancel();
+    super.dispose();
+  }
+
+  @override
   void didUpdateWidget(covariant ContactCategoriesScreen old) {
     super.didUpdateWidget(old);
     if (old.repo != widget.repo) {
       _stream = widget.repo.watchDoc('settings/contact');
+      _watchFeatures();
       _shown = null;
       _loaded = false;
       _cats = null;
@@ -297,13 +329,14 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
             validator: (v) => req(v, contactLabelMax),
             onChanged: (v) => _edit(i, cats[i].copyWith(labelAr: v.trim())),
           ),
-          TextFormField(
-            key: ValueKey('catLabelEn-${c.slot}-$_gen'),
-            initialValue: c.labelEn,
-            decoration: InputDecoration(labelText: context.tr('labelEn')),
-            validator: (v) => opt(v, contactLabelMax),
-            onChanged: (v) => _edit(i, cats[i].copyWith(labelEn: v.trim())),
-          ),
+          if (_englishEnabled)
+            TextFormField(
+              key: ValueKey('catLabelEn-${c.slot}-$_gen'),
+              initialValue: c.labelEn,
+              decoration: InputDecoration(labelText: context.tr('labelEn')),
+              validator: (v) => opt(v, contactLabelMax),
+              onChanged: (v) => _edit(i, cats[i].copyWith(labelEn: v.trim())),
+            ),
           const SizedBox(height: 8),
           DropdownButtonFormField<String>(
             key: ValueKey('catKind-${c.slot}'),
@@ -358,20 +391,22 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
                     },
                   ),
                 ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: TextFormField(
-                    key: ValueKey('subEn-${c.slot}-${c.subtypes[j].key}-$_gen'),
-                    initialValue: c.subtypes[j].labelEn,
-                    decoration: InputDecoration(labelText: context.tr('labelEn')),
-                    validator: (v) => opt(v, subtypeLabelMax),
-                    onChanged: (v) {
-                      final subs = [...cats[i].subtypes];
-                      subs[j] = ContactSubtype(subs[j].key, subs[j].labelAr, v.trim().replaceAll('|', '/'));
-                      _edit(i, cats[i].copyWith(subtypes: subs));
-                    },
+                if (_englishEnabled) ...[
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: TextFormField(
+                      key: ValueKey('subEn-${c.slot}-${c.subtypes[j].key}-$_gen'),
+                      initialValue: c.subtypes[j].labelEn,
+                      decoration: InputDecoration(labelText: context.tr('labelEn')),
+                      validator: (v) => opt(v, subtypeLabelMax),
+                      onChanged: (v) {
+                        final subs = [...cats[i].subtypes];
+                        subs[j] = ContactSubtype(subs[j].key, subs[j].labelAr, v.trim().replaceAll('|', '/'));
+                        _edit(i, cats[i].copyWith(subtypes: subs));
+                      },
+                    ),
                   ),
-                ),
+                ],
                 IconButton(
                   tooltip: context.tr('remove'),
                   icon: Icon(Icons.close, color: context.pal.alert),

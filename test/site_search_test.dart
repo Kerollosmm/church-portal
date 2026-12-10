@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -10,6 +11,8 @@ import 'package:church_portal/domain/models.dart';
 import 'package:church_portal/domain/site_search.dart';
 import 'package:church_portal/router.dart';
 import 'package:church_portal/state/providers.dart';
+import 'package:church_portal/ui/pages/search_page.dart';
+import 'package:church_portal/ui/widgets/common.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -169,15 +172,269 @@ void main() {
     });
   });
 
+  group('resolveSearchViewState', () {
+    const sampleGroups = [
+      SearchResultGroup(
+        kind: SearchResultKind.meeting,
+        items: [
+          SearchResult(
+            kind: SearchResultKind.meeting,
+            id: 'y',
+            titleAr: 'اجتماع الشباب',
+            titleEn: 'Youth meeting',
+            route: '/church-education/y',
+          ),
+        ],
+      ),
+    ];
+
+    test('returns idle when hasQuery is false regardless of source phases', () {
+      final state = resolveSearchViewState(
+        hasQuery: false,
+        groups: const [],
+        features: FeatureSettings.defaults,
+        sources: const SearchSourceStates(
+          liturgies: SearchSourcePhase.loading,
+          meetings: SearchSourcePhase.error,
+        ),
+      );
+      expect(state, const SearchViewState(kind: SearchViewKind.idle));
+    });
+
+    test('returns loading on cold start when groups are empty and any enabled source is loading', () {
+      final state = resolveSearchViewState(
+        hasQuery: true,
+        groups: const [],
+        features: FeatureSettings.defaults,
+        sources: const SearchSourceStates(
+          meetings: SearchSourcePhase.loading,
+          pages: SearchSourcePhase.error,
+        ),
+      );
+      expect(
+        state,
+        const SearchViewState(
+          kind: SearchViewKind.loading,
+          hasLoadingSources: true,
+          hasFailedSources: true,
+        ),
+      );
+    });
+
+    test('returns results immediately while other enabled sources load or fail', () {
+      final loadingMore = resolveSearchViewState(
+        hasQuery: true,
+        groups: sampleGroups,
+        features: FeatureSettings.defaults,
+        sources: const SearchSourceStates(liturgies: SearchSourcePhase.loading),
+      );
+      expect(
+        loadingMore,
+        const SearchViewState(
+          kind: SearchViewKind.results,
+          hasLoadingSources: true,
+          hasFailedSources: false,
+        ),
+      );
+
+      final partialError = resolveSearchViewState(
+        hasQuery: true,
+        groups: sampleGroups,
+        features: FeatureSettings.defaults,
+        sources: const SearchSourceStates(pages: SearchSourcePhase.error),
+      );
+      expect(
+        partialError,
+        const SearchViewState(
+          kind: SearchViewKind.results,
+          hasLoadingSources: false,
+          hasFailedSources: true,
+        ),
+      );
+
+      final both = resolveSearchViewState(
+        hasQuery: true,
+        groups: sampleGroups,
+        features: FeatureSettings.defaults,
+        sources: const SearchSourceStates(
+          activities: SearchSourcePhase.loading,
+          categories: SearchSourcePhase.error,
+        ),
+      );
+      expect(
+        both,
+        const SearchViewState(
+          kind: SearchViewKind.results,
+          hasLoadingSources: true,
+          hasFailedSources: true,
+        ),
+      );
+    });
+
+    test('returns error when groups are empty, nothing is loading, and any enabled source failed', () {
+      final state = resolveSearchViewState(
+        hasQuery: true,
+        groups: const [],
+        features: FeatureSettings.defaults,
+        sources: const SearchSourceStates(entries: SearchSourcePhase.error),
+      );
+      expect(
+        state,
+        const SearchViewState(
+          kind: SearchViewKind.error,
+          hasLoadingSources: false,
+          hasFailedSources: true,
+        ),
+      );
+    });
+
+    test('returns empty only when all enabled sources are ready and groups are empty', () {
+      final state = resolveSearchViewState(
+        hasQuery: true,
+        groups: const [],
+        features: FeatureSettings.defaults,
+        sources: const SearchSourceStates(),
+      );
+      expect(state, const SearchViewState(kind: SearchViewKind.empty));
+    });
+
+    test('ignores loading and error phases on disabled FeatureSettings sections', () {
+      final features = FeatureSettings.defaults.copyWith(
+        sections: const {
+          Sections.schedule: false,
+          Sections.meetings: false,
+          Sections.activities: false,
+          Sections.services: false,
+          Sections.priests: false,
+          Sections.departedPriests: false,
+          Sections.saints: false,
+          Sections.milestones: false,
+          Sections.customSections: false,
+          Sections.customPages: false,
+        },
+      );
+      const allPendingOrErrored = SearchSourceStates(
+        liturgies: SearchSourcePhase.loading,
+        seasons: SearchSourcePhase.error,
+        meetings: SearchSourcePhase.loading,
+        activities: SearchSourcePhase.error,
+        facilities: SearchSourcePhase.loading,
+        priests: SearchSourcePhase.error,
+        saints: SearchSourcePhase.loading,
+        milestones: SearchSourcePhase.error,
+        categories: SearchSourcePhase.loading,
+        entries: SearchSourcePhase.error,
+        pages: SearchSourcePhase.error,
+      );
+
+      expect(
+        resolveSearchViewState(
+          hasQuery: true,
+          groups: const [],
+          features: features,
+          sources: allPendingOrErrored,
+        ),
+        const SearchViewState(kind: SearchViewKind.empty),
+      );
+      expect(allPendingOrErrored.failedEnabledSources(features), isEmpty);
+
+      // Enabling only departedPriests activates priests readiness tracking.
+      final departedOnly = features.copyWith(sections: {...features.sections, Sections.departedPriests: true});
+      expect(
+        resolveSearchViewState(
+          hasQuery: true,
+          groups: const [],
+          features: departedOnly,
+          sources: allPendingOrErrored,
+        ),
+        const SearchViewState(kind: SearchViewKind.error, hasFailedSources: true),
+      );
+      expect(allPendingOrErrored.failedEnabledSources(departedOnly), const [SearchSource.priests]);
+
+      // Enabling schedule checks both liturgies and seasons.
+      final scheduleOnly = features.copyWith(sections: {...features.sections, Sections.schedule: true});
+      expect(
+        resolveSearchViewState(
+          hasQuery: true,
+          groups: const [],
+          features: scheduleOnly,
+          sources: const SearchSourceStates(seasons: SearchSourcePhase.loading),
+        ),
+        const SearchViewState(kind: SearchViewKind.loading, hasLoadingSources: true),
+      );
+
+      // Enabling customSections checks both categories and entries.
+      final customSecOnly = features.copyWith(sections: {...features.sections, Sections.customSections: true});
+      expect(
+        const SearchSourceStates(
+          categories: SearchSourcePhase.error,
+          entries: SearchSourcePhase.error,
+          pages: SearchSourcePhase.error,
+        ).failedEnabledSources(customSecOnly),
+        const [SearchSource.categories, SearchSource.entries],
+      );
+    });
+  });
+
   group('SearchPage', () {
-    testWidgets('shows hint, then results, then navigates to the hit route', (tester) async {
+    Map<String, dynamic> loadSeedRaw() =>
+        jsonDecode(File('assets/seed/seed.json').readAsStringSync()) as Map<String, dynamic>;
+
+    Future<void> pumpSearchApp(
+      WidgetTester tester, {
+      required ContentRepository repo,
+      Locale locale = const Locale('en'),
+      String route = '/search',
+      Size size = const Size(900, 1400),
+    }) async {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final container = ProviderContainer(overrides: [
+        repositoryProvider.overrideWithValue(repo),
+        localeProvider.overrideWith(() => _FixedLocale(locale)),
+      ]);
+      addTearDown(container.dispose);
+      final router = container.read(routerProvider);
+
+      await tester.pumpWidget(UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp.router(
+          locale: locale,
+          supportedLocales: const [Locale('ar'), Locale('en')],
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          theme: buildTheme(locale),
+          routerConfig: router,
+        ),
+      ));
+      router.go(route);
+      for (var i = 0; i < 15; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+    }
+
+    test('searchEmptyHint uses plain visitor guidance with no device caching jargon', () {
+      final hint = searchPageStrings['searchEmptyHint']!;
+      expect(hint, hasLength(2));
+      final ar = hint[0];
+      final en = hint[1].toLowerCase();
+      expect(ar, isNot(contains('جهازك')));
+      expect(ar, isNot(contains('المحمّل')));
+      expect(ar, isNot(contains('المحمل')));
+      expect(en, isNot(contains('device')));
+      expect(en, isNot(contains('loaded')));
+      expect(en, isNot(contains('cache')));
+    });
+
+    testWidgets('shows plain hint, then SeedRepository results immediately without SkeletonList, then navigates',
+        (tester) async {
       tester.view.physicalSize = const Size(900, 1400);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
 
-      final raw = jsonDecode(File('assets/seed/seed.json').readAsStringSync()) as Map<String, dynamic>;
       final container = ProviderContainer(overrides: [
-        repositoryProvider.overrideWithValue(_SearchSeedRepo(SeedData(raw))),
+        repositoryProvider.overrideWithValue(_SearchSeedRepo(SeedData(loadSeedRaw()))),
         localeProvider.overrideWith(() => _FixedLocale(const Locale('en'))),
       ]);
       addTearDown(container.dispose);
@@ -199,7 +456,7 @@ void main() {
       }
 
       expect(find.byKey(const Key('site-search-field')), findsOneWidget);
-      expect(find.text('Type a word to search the content already loaded on your device.'), findsOneWidget);
+      expect(find.text('Type a word to search liturgies, meetings, services, or pages.'), findsOneWidget);
 
       await tester.enterText(find.byKey(const Key('site-search-field')), 'ZZYouthUnique');
       await tester.pump(const Duration(milliseconds: 300));
@@ -207,6 +464,7 @@ void main() {
         await tester.pump(const Duration(milliseconds: 50));
       }
 
+      expect(find.byKey(const Key('site-search-loading')), findsNothing);
       final hit = find.byKey(const ValueKey('search-hit-meeting-search-youth'));
       expect(hit, findsOneWidget);
       await tester.tap(hit);
@@ -214,6 +472,282 @@ void main() {
         await tester.pump(const Duration(milliseconds: 50));
       }
       expect(router.routerDelegate.currentConfiguration.uri.path, '/church-education/search-youth');
+    });
+
+    testWidgets('deep link renders SkeletonList while streams load, then progressive hits + loading-more footer',
+        (tester) async {
+      final meetingsCtrl = StreamController<List<Meeting>>.broadcast();
+      final activitiesCtrl = StreamController<List<Activity>>.broadcast();
+      addTearDown(() async {
+        await meetingsCtrl.close();
+        await activitiesCtrl.close();
+      });
+
+      final repo = _ControllableSearchRepo(
+        SeedData(loadSeedRaw()),
+        meetingsStream: () => meetingsCtrl.stream,
+        activitiesStream: () => activitiesCtrl.stream,
+      );
+
+      await pumpSearchApp(tester, repo: repo, route: '/search?q=ZZYouthUnique');
+
+      expect(find.byKey(const Key('site-search-loading')), findsOneWidget);
+      expect(find.byType(SkeletonList), findsOneWidget);
+      expect(find.byKey(const Key('site-search-empty')), findsNothing);
+
+      // Emit matching meeting while activities is still pending -> progressive hit + loading-more notice.
+      meetingsCtrl.add(const [
+        Meeting(
+          id: 'search-youth',
+          stage: 'youth',
+          nameAr: 'اجتماع تجربة',
+          nameEn: 'ZZYouthUnique meeting',
+        ),
+      ]);
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+
+      expect(find.byKey(const Key('site-search-loading')), findsNothing);
+      expect(find.byKey(const ValueKey('search-hit-meeting-search-youth')), findsOneWidget);
+      expect(find.byKey(const Key('site-search-loading-more')), findsOneWidget);
+
+      // Settle remaining pending stream -> loading-more notice disappears.
+      activitiesCtrl.add(const []);
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+
+      expect(find.byKey(const ValueKey('search-hit-meeting-search-youth')), findsOneWidget);
+      expect(find.byKey(const Key('site-search-loading-more')), findsNothing);
+    });
+
+    testWidgets(
+        'errored streams with zero hits show ErrorState, transition to SkeletonList while retrying, and invalidate only failed underlying StreamProviders (including rawCategoriesProvider and rawPagesProvider)',
+        (tester) async {
+      var meetingsSubCount = 0;
+      var activitiesSubCount = 0;
+      var categoriesSubCount = 0;
+      var pagesSubCount = 0;
+      var failActivities = true;
+      var failCategories = true;
+      var failPages = true;
+
+      final retryActivitiesCtrl = StreamController<List<Activity>>.broadcast();
+      final retryCategoriesCtrl = StreamController<List<CustomCategory>>.broadcast();
+      final retryPagesCtrl = StreamController<List<CustomPage>>.broadcast();
+      addTearDown(() async {
+        await retryActivitiesCtrl.close();
+        await retryCategoriesCtrl.close();
+        await retryPagesCtrl.close();
+      });
+
+      final repo = _ControllableSearchRepo(
+        SeedData(loadSeedRaw()),
+        meetingsStream: () {
+          meetingsSubCount++;
+          return Stream.value(const <Meeting>[]);
+        },
+        activitiesStream: () {
+          activitiesSubCount++;
+          if (failActivities) return Stream<List<Activity>>.error(StateError('activities failed'));
+          return retryActivitiesCtrl.stream;
+        },
+        categoriesStream: () {
+          categoriesSubCount++;
+          if (failCategories) return Stream<List<CustomCategory>>.error(StateError('categories failed'));
+          return retryCategoriesCtrl.stream;
+        },
+        entriesStream: () => Stream.value(const [
+          CategoryEntry(id: 'entry-1', categoryId: 'cat-1', titleAr: 'عنصر', titleEn: 'Item'),
+        ]),
+        pagesStream: () {
+          pagesSubCount++;
+          if (failPages) return Stream<List<CustomPage>>.error(StateError('pages failed'));
+          return retryPagesCtrl.stream;
+        },
+      );
+
+      await pumpSearchApp(tester, repo: repo, route: '/search?q=ZZRecover');
+
+      expect(find.byKey(const Key('site-search-error')), findsOneWidget);
+      expect(find.byType(ErrorState), findsOneWidget);
+      expect(find.byKey(const Key('site-search-empty')), findsNothing);
+      expect(meetingsSubCount, 1);
+      expect(activitiesSubCount, 1);
+      expect(categoriesSubCount, 1);
+      expect(pagesSubCount, 1);
+
+      final retryBtn = find.descendant(of: find.byType(ErrorState), matching: find.byType(TextButton));
+      expect(retryBtn, findsOneWidget);
+      final retrySize = tester.getSize(retryBtn);
+      expect(retrySize.width, greaterThanOrEqualTo(48));
+      expect(retrySize.height, greaterThanOrEqualTo(48));
+
+      // Tapping Retry must immediately show SkeletonList while the invalidated
+      // streams are still pending (Riverpod keeps previous error with isLoading=true).
+      failActivities = false;
+      failCategories = false;
+      failPages = false;
+      await tester.tap(retryBtn);
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+
+      expect(meetingsSubCount, 1);
+      expect(activitiesSubCount, 2);
+      expect(categoriesSubCount, 2);
+      expect(pagesSubCount, 2);
+      expect(find.byKey(const Key('site-search-error')), findsNothing);
+      expect(find.byKey(const Key('site-search-loading')), findsOneWidget);
+      expect(find.byType(SkeletonList), findsOneWidget);
+
+      // Resolving the direct StreamProvider first must keep SkeletonList visible
+      // while derived providers (categoriesProvider / customPagesProvider) are still reloading.
+      retryActivitiesCtrl.add(const <Activity>[]);
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+
+      expect(find.byKey(const Key('site-search-error')), findsNothing);
+      expect(find.byKey(const Key('site-search-loading')), findsOneWidget);
+
+      // Emit recovered data on the remaining retried streams.
+      retryCategoriesCtrl.add(const [
+        CustomCategory(id: 'cat-1', slug: 'youth-cat', nameAr: 'قسم شباب', nameEn: 'ZZRecoverSection'),
+      ]);
+      retryPagesCtrl.add(const [
+        CustomPage(id: 'page-1', slug: 'youth-page', titleAr: 'صفحة شباب', titleEn: 'ZZRecoverPage'),
+      ]);
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+
+      expect(find.byKey(const Key('site-search-loading')), findsNothing);
+      expect(find.byKey(const Key('site-search-error')), findsNothing);
+      expect(find.byKey(const ValueKey('search-hit-customSection-cat-cat-1')), findsOneWidget);
+      expect(find.byKey(const ValueKey('search-hit-customPage-page-1')), findsOneWidget);
+    });
+
+    testWidgets('partial failure keeps existing hits visible, shows loading feedback while retrying, and recovers',
+        (tester) async {
+      var meetingsSubCount = 0;
+      var activitiesSubCount = 0;
+      var pagesSubCount = 0;
+      var failActivities = true;
+      var failPages = true;
+      final retryActivitiesCtrl = StreamController<List<Activity>>.broadcast();
+      final retryPagesCtrl = StreamController<List<CustomPage>>.broadcast();
+      addTearDown(() async {
+        await retryActivitiesCtrl.close();
+        await retryPagesCtrl.close();
+      });
+
+      final repo = _ControllableSearchRepo(
+        SeedData(loadSeedRaw()),
+        meetingsStream: () {
+          meetingsSubCount++;
+          return Stream.value(const [
+            Meeting(
+              id: 'search-youth',
+              stage: 'youth',
+              nameAr: 'اجتماع الشباب',
+              nameEn: 'ZZYouthUnique meeting',
+            ),
+          ]);
+        },
+        activitiesStream: () {
+          activitiesSubCount++;
+          if (failActivities) return Stream<List<Activity>>.error(StateError('activities failed'));
+          return retryActivitiesCtrl.stream;
+        },
+        pagesStream: () {
+          pagesSubCount++;
+          if (failPages) return Stream<List<CustomPage>>.error(StateError('pages failed'));
+          return retryPagesCtrl.stream;
+        },
+      );
+
+      await pumpSearchApp(tester, repo: repo, route: '/search?q=ZZYouthUnique');
+
+      expect(find.byKey(const ValueKey('search-hit-meeting-search-youth')), findsOneWidget);
+      expect(find.byKey(const Key('site-search-partial-error')), findsOneWidget);
+      expect(find.text('Some church sections could not load right now.'), findsOneWidget);
+
+      final retryBtn = find.byKey(const Key('site-search-partial-retry'));
+      expect(retryBtn, findsOneWidget);
+      final retrySize = tester.getSize(retryBtn);
+      expect(retrySize.width, greaterThanOrEqualTo(48));
+      expect(retrySize.height, greaterThanOrEqualTo(48));
+
+      // While the retried streams are pending, the partial error banner switches to loading-more.
+      failActivities = false;
+      failPages = false;
+      await tester.tap(retryBtn);
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+
+      expect(meetingsSubCount, 1);
+      expect(activitiesSubCount, 2);
+      expect(pagesSubCount, 2);
+      expect(find.byKey(const ValueKey('search-hit-meeting-search-youth')), findsOneWidget);
+      expect(find.byKey(const Key('site-search-partial-error')), findsNothing);
+      expect(find.byKey(const Key('site-search-loading-more')), findsOneWidget);
+
+      // Resolving pages first must keep loading-more visible while direct activitiesProvider is still reloading.
+      retryPagesCtrl.add(const <CustomPage>[]);
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+
+      expect(find.byKey(const Key('site-search-partial-error')), findsNothing);
+      expect(find.byKey(const Key('site-search-loading-more')), findsOneWidget);
+
+      retryActivitiesCtrl.add(const <Activity>[]);
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+
+      expect(find.byKey(const ValueKey('search-hit-meeting-search-youth')), findsOneWidget);
+      expect(find.byKey(const Key('site-search-partial-error')), findsNothing);
+      expect(find.byKey(const Key('site-search-loading-more')), findsNothing);
+    });
+
+    testWidgets('partial error banner renders cleanly across 320px, 400px, and 1400px in Arabic RTL and English LTR',
+        (tester) async {
+      final raw = loadSeedRaw();
+      for (final locale in const [Locale('ar'), Locale('en')]) {
+        for (final width in const [320.0, 400.0, 1400.0]) {
+          final repo = _ControllableSearchRepo(
+            SeedData(raw),
+            meetingsStream: () => Stream.value(const [
+              Meeting(
+                id: 'search-youth',
+                stage: 'youth',
+                nameAr: 'اجتماع الشباب',
+                nameEn: 'ZZYouthUnique meeting',
+              ),
+            ]),
+            pagesStream: () => Stream<List<CustomPage>>.error(StateError('pages failed')),
+          );
+
+          await pumpSearchApp(
+            tester,
+            repo: repo,
+            locale: locale,
+            route: '/search?q=ZZYouthUnique',
+            size: Size(width, 900),
+          );
+
+          expect(tester.takeException(), isNull, reason: 'overflow at ${locale.languageCode} ${width}px');
+          expect(find.byKey(const ValueKey('search-hit-meeting-search-youth')), findsOneWidget);
+          expect(find.byKey(const Key('site-search-partial-error')), findsOneWidget);
+          final retrySize = tester.getSize(find.byKey(const Key('site-search-partial-retry')));
+          expect(retrySize.width, greaterThanOrEqualTo(48));
+          expect(retrySize.height, greaterThanOrEqualTo(48));
+        }
+      }
     });
   });
 }
@@ -237,4 +771,36 @@ class _SearchSeedRepo extends SeedRepository {
           nameEn: 'ZZYouthUnique meeting',
         ),
       ]);
+}
+
+class _ControllableSearchRepo extends SeedRepository {
+  final Stream<List<Meeting>> Function()? meetingsStream;
+  final Stream<List<Activity>> Function()? activitiesStream;
+  final Stream<List<CustomCategory>> Function()? categoriesStream;
+  final Stream<List<CategoryEntry>> Function()? entriesStream;
+  final Stream<List<CustomPage>> Function()? pagesStream;
+
+  _ControllableSearchRepo(
+    super.seed, {
+    this.meetingsStream,
+    this.activitiesStream,
+    this.categoriesStream,
+    this.entriesStream,
+    this.pagesStream,
+  });
+
+  @override
+  Stream<List<Meeting>> meetings() => meetingsStream?.call() ?? super.meetings();
+
+  @override
+  Stream<List<Activity>> activities() => activitiesStream?.call() ?? super.activities();
+
+  @override
+  Stream<List<CustomCategory>> categories() => categoriesStream?.call() ?? super.categories();
+
+  @override
+  Stream<List<CategoryEntry>> entries() => entriesStream?.call() ?? super.entries();
+
+  @override
+  Stream<List<CustomPage>> pages() => pagesStream?.call() ?? super.pages();
 }
