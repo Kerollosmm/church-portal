@@ -214,8 +214,8 @@ Deployed with the rules on every push to `main`.
 > **Headers, CSP & Sentry:** the app target sends a `Content-Security-Policy` header on `**` (`default-src 'self'`,
 > `base-uri 'self'`, `form-action 'self'`, `object-src 'none'`, `frame-ancestors 'self'`, `script-src` with
 > `'wasm-unsafe-eval'` and no `'unsafe-inline'`, plus explicit allowlists for Firebase JS SDK, reCAPTCHA Enterprise,
-> Sentry `browser.sentry-cdn.com` / `*.ingest.de.sentry.io`, Cloudflare Web Analytics, Katameros fallback, and Google
-> Maps embeds). Boot scripts in `web/index.html` are externalized into `boot_font.js`, `boot_prefs.js`,
+> Sentry `browser.sentry-cdn.com` / `*.ingest.de.sentry.io`, Cloudflare Web Analytics, Katameros fallback, Flutter
+> web image/fallback-font fetches (`i.ytimg.com`, `st-takla.org`, `fonts.gstatic.com`), and Google Maps embeds). Boot scripts in `web/index.html` are externalized into `boot_font.js`, `boot_prefs.js`,
 > `boot_splash.js`, and `cf_analytics.js` (reading the build-injected token from `<meta name="cf-web-analytics-token">`),
 > and verified in CI via `tool/rules_test/hosting_headers.test.mjs` and `web/csp_headers.test.mjs`.
 
