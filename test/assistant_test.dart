@@ -395,6 +395,23 @@ void main() {
       expect(newDeviceId(), isNot(newDeviceId()));
     });
 
+    test('DailyUsage.remaining handles ordinary days, Cairo midnight rollover, clamping, and season limits', () {
+      final beforeMidnight = cairoDayKey(DateTime.utc(2026, 11, 3, 21, 59)); // 20261103
+      final afterMidnight = cairoDayKey(DateTime.utc(2026, 11, 3, 22, 0)); // 20261104
+      expect(DailyUsage.empty.remaining(beforeMidnight, AssistantLimits.perDayDefault), 3);
+      expect(DailyUsage(beforeMidnight, 1).remaining(beforeMidnight, AssistantLimits.perDayDefault), 2);
+      expect(DailyUsage(beforeMidnight, 3).remaining(beforeMidnight, AssistantLimits.perDayDefault), 0);
+      // Clamped at 0 when count exceeds limit or limit is non-positive.
+      expect(DailyUsage(beforeMidnight, 5).remaining(beforeMidnight, AssistantLimits.perDayDefault), 0);
+      expect(DailyUsage(beforeMidnight, 0).remaining(beforeMidnight, 0), 0);
+      // Cairo midnight rollover restores the full daily limit.
+      expect(DailyUsage(beforeMidnight, 3).remaining(afterMidnight, AssistantLimits.perDayDefault), 3);
+      // Exceptional-season limit (6 vs 3).
+      expect(DailyUsage(beforeMidnight, 2).remaining(beforeMidnight, AssistantLimits.perDaySeasonDefault), 4);
+      expect(DailyUsage(beforeMidnight, 6).remaining(beforeMidnight, AssistantLimits.perDaySeasonDefault), 0);
+      expect(DailyUsage(beforeMidnight, 6).remaining(afterMidnight, AssistantLimits.perDaySeasonDefault), 6);
+    });
+
     test('history is capped and cleared when the grounding key changes', () async {
       final m = _FakeModel();
       final c = AssistantConversation(m, defaultModel: 'd', maxHistory: 4);
@@ -1146,6 +1163,7 @@ void main() {
 
       await tester.enterText(find.byKey(const Key('askInput')), 'Next draft');
       await tester.ensureVisible(find.byKey(const Key('askRetryButton')));
+      await tester.pump();
       await tester.tap(find.byKey(const Key('askRetryButton')));
       await tester.pumpAndSettle();
       expect(find.text('At 7 AM.'), findsOneWidget);
@@ -1156,6 +1174,277 @@ void main() {
     testWidgets('"Show suggested questions" on with an empty list shows no chips', (tester) async {
       await pump(tester, settings: AssistantSettings.fromMap({'showSuggestions': true}));
       expect(find.byType(ActionChip), findsNothing);
+    });
+
+    testWidgets('double-tapping Send while seasonsProvider is pending triggers only one generate call', (tester) async {
+      tester.view.physicalSize = const Size(900, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final seasonsCtrl = StreamController<List<Season>>();
+      addTearDown(seasonsCtrl.close);
+      final model = _FakeModel(reply: 'At 7 AM.');
+      final usage = MemoryUsageStore();
+
+      await tester.pumpWidget(ProviderScope(
+        overrides: [
+          repositoryProvider.overrideWithValue(_PendingSeasonsRepo(seed(), AssistantSettings.defaults, seasonsCtrl.stream)),
+          assistantVisibleProvider.overrideWithValue(true),
+          firebaseStatusProvider.overrideWithValue(const FirebaseStatus(available: true, appCheckActive: true)),
+          assistantModelProvider.overrideWithValue(model),
+          assistantUsageStoreProvider.overrideWith((ref) async => usage),
+        ],
+        child: const MaterialApp(
+          locale: Locale('en'),
+          supportedLocales: [Locale('ar'), Locale('en')],
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          home: Scaffold(body: AssistantPage()),
+        ),
+      ));
+      await tester.pump();
+      await tester.pump();
+
+      await tester.enterText(find.byKey(const Key('askInput')), 'When is mass?');
+      // Rapid double-tap on Send before seasonsProvider emits.
+      await tester.tap(find.byTooltip('Send'));
+      await tester.pump();
+      expect(find.byKey(const Key('askStatusBubble')), findsOneWidget);
+      expect(tester.widget<TextField>(find.byKey(const Key('askInput'))).enabled, isFalse);
+      final sendButton = find.ancestor(of: find.byIcon(Icons.send_rounded), matching: find.byType(IconButton));
+      expect(tester.widget<IconButton>(sendButton).onPressed, isNull);
+      await tester.tap(find.byTooltip('Send'), warnIfMissed: false);
+      await tester.pump();
+
+      seasonsCtrl.add(const []);
+      await tester.pumpAndSettle();
+
+      expect(model.calls, hasLength(1));
+      expect(usage.read().count, 1);
+      expect(find.text('At 7 AM.'), findsOneWidget);
+    });
+
+    testWidgets('double-tapping a suggestion chip while assistantUsageStoreProvider is pending triggers only one generate call',
+        (tester) async {
+      tester.view.physicalSize = const Size(900, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final usageCompleter = Completer<AssistantUsageStore>();
+      final model = _FakeModel(reply: 'Friday at 7 AM.');
+
+      await tester.pumpWidget(ProviderScope(
+        overrides: [
+          repositoryProvider.overrideWithValue(
+            _Repo(
+              seed(),
+              AssistantSettings.fromMap({'showSuggestions': true, 'suggestionsEn': 'When is Friday mass?'}),
+            ),
+          ),
+          assistantVisibleProvider.overrideWithValue(true),
+          firebaseStatusProvider.overrideWithValue(const FirebaseStatus(available: true, appCheckActive: true)),
+          assistantModelProvider.overrideWithValue(model),
+          assistantUsageStoreProvider.overrideWith((ref) => usageCompleter.future),
+        ],
+        child: const MaterialApp(
+          locale: Locale('en'),
+          supportedLocales: [Locale('ar'), Locale('en')],
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          home: Scaffold(body: AssistantPage()),
+        ),
+      ));
+      await tester.pump();
+      await tester.pump();
+
+      final chip = find.widgetWithText(ActionChip, 'When is Friday mass?');
+      expect(chip, findsOneWidget);
+      await tester.tap(chip);
+      await tester.pump();
+      // Chip callback is disabled while busy.
+      expect(tester.widget<ActionChip>(chip).onPressed, isNull);
+      await tester.tap(chip, warnIfMissed: false);
+      await tester.pump();
+
+      final usage = MemoryUsageStore();
+      usageCompleter.complete(usage);
+      await tester.pumpAndSettle();
+
+      expect(model.calls, hasLength(1));
+      expect(usage.read().count, 1);
+      expect(find.text('Friday at 7 AM.'), findsOneWidget);
+    });
+
+    testWidgets('blocked precheck keeps _input intact and omits the user bubble', (tester) async {
+      final usage = MemoryUsageStore(usage: DailyUsage(cairoDayKey(DateTime.now()), 3));
+      final model = await pump(tester, reply: 'At 7 AM.', usage: usage);
+
+      await tester.enterText(find.byKey(const Key('askInput')), 'My unsent question');
+      await tester.tap(find.byTooltip('Send'));
+      await tester.pumpAndSettle();
+
+      expect(model.calls, isEmpty);
+      expect(tester.widget<TextField>(find.byKey(const Key('askInput'))).controller?.text, 'My unsent question');
+      expect(find.widgetWithText(SelectableText, 'My unsent question'), findsNothing);
+      expect(find.textContaining("today's limit of 3 questions"), findsOneWidget);
+    });
+
+    testWidgets('busy state shows visible localized progress text with spinner inside liveRegion in EN and AR',
+        (tester) async {
+      for (final (locale, expectedLabel, sendTooltip) in [
+        ('en', 'Sending…', 'Send'),
+        ('ar', 'جارٍ الإرسال…', 'إرسال'),
+      ]) {
+        tester.view.physicalSize = const Size(900, 1600);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        final pending = Completer<String?>();
+        final model = _PendingModel(pending.future, nextReply: 'Done');
+        final semHandle = tester.ensureSemantics();
+
+        await tester.pumpWidget(ProviderScope(
+          key: ValueKey('status-$locale'),
+          overrides: [
+            repositoryProvider.overrideWithValue(_Repo(seed(), AssistantSettings.defaults)),
+            assistantVisibleProvider.overrideWithValue(true),
+            firebaseStatusProvider.overrideWithValue(const FirebaseStatus(available: true, appCheckActive: true)),
+            assistantModelProvider.overrideWithValue(model),
+            assistantUsageStoreProvider.overrideWith((ref) async => MemoryUsageStore()),
+          ],
+          child: MaterialApp(
+            locale: Locale(locale),
+            supportedLocales: const [Locale('ar'), Locale('en')],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            home: const Scaffold(body: AssistantPage()),
+          ),
+        ));
+        await tester.pumpAndSettle();
+
+        await tester.enterText(find.byKey(const Key('askInput')), 'When is mass?');
+        await tester.tap(find.byTooltip(sendTooltip));
+        await tester.pump();
+
+        final statusBubble = find.byKey(const Key('askStatusBubble'));
+        expect(statusBubble, findsOneWidget);
+        expect(find.descendant(of: statusBubble, matching: find.byType(CircularProgressIndicator)), findsOneWidget);
+        expect(find.descendant(of: statusBubble, matching: find.text(expectedLabel)), findsOneWidget);
+        final sem = tester.widget<Semantics>(
+          find.ancestor(of: statusBubble, matching: find.byType(Semantics)).first,
+        );
+        expect(sem.properties.liveRegion, isTrue);
+
+        pending.complete('Done');
+        await tester.pumpAndSettle();
+        expect(statusBubble, findsNothing);
+        semHandle.dispose();
+      }
+    });
+
+    testWidgets('composer quota caption shows initial remaining, decrements on answer, stays on error, and shows reset at 0',
+        (tester) async {
+      final usage = MemoryUsageStore();
+      final model = await pump(
+        tester,
+        settings: AssistantSettings.fromMap({'perDay': 2}),
+        reply: 'At 7 AM.',
+        usage: usage,
+        locale: 'en',
+      );
+
+      expect(find.byKey(const Key('askQuotaCaption')), findsOneWidget);
+      expect(find.text('2 of 2 questions left today · Resets at Cairo midnight'), findsOneWidget);
+
+      // Error does not decrement quota.
+      model.failNext = 2;
+      model.nextError = Exception('400 INVALID_ARGUMENT');
+      await tester.enterText(find.byKey(const Key('askInput')), 'First try');
+      await tester.tap(find.byTooltip('Send'));
+      await tester.pumpAndSettle();
+      expect(find.text('2 of 2 questions left today · Resets at Cairo midnight'), findsOneWidget);
+
+      // Successful answer decrements quota from 2 to 1.
+      model.failNext = 0;
+      await tester.enterText(find.byKey(const Key('askInput')), 'When is mass?');
+      await tester.tap(find.byTooltip('Send'));
+      await tester.pumpAndSettle();
+      expect(find.text('1 of 2 questions left today · Resets at Cairo midnight'), findsOneWidget);
+
+      // Second successful answer reaches 0 and displays reset caption.
+      await tester.enterText(find.byKey(const Key('askInput')), 'And vespers?');
+      await tester.tap(find.byTooltip('Send'));
+      await tester.pumpAndSettle();
+      expect(find.text('Daily limit reached (2) · Resets at Cairo midnight'), findsOneWidget);
+    });
+
+    testWidgets('composer quota caption uses Arabic-Indic digits and reflects exceptional-season limit', (tester) async {
+      tester.view.physicalSize = const Size(900, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final now = DateTime.utc(2026, 12, 15, 10);
+      final usage = MemoryUsageStore(usage: DailyUsage(cairoDayKey(now), 1));
+      final kiahk = Season(
+        id: 'kiahk',
+        key: 'kiahk',
+        nameAr: 'كيهك',
+        nameEn: 'Kiahk',
+        startsAt: DateTime.utc(2026, 12, 10),
+        endsAt: DateTime.utc(2027, 1, 7),
+        active: true,
+      );
+
+      await tester.pumpWidget(ProviderScope(
+        overrides: [
+          repositoryProvider.overrideWithValue(_SeasonsRepo(seed(), AssistantSettings.defaults, [kiahk])),
+          assistantVisibleProvider.overrideWithValue(true),
+          firebaseStatusProvider.overrideWithValue(const FirebaseStatus(available: true, appCheckActive: true)),
+          assistantModelProvider.overrideWithValue(_FakeModel()),
+          assistantUsageStoreProvider.overrideWith((ref) async => usage),
+          nowProvider.overrideWith((ref) => Stream.value(now)),
+        ],
+        child: const MaterialApp(
+          locale: Locale('ar'),
+          supportedLocales: [Locale('ar'), Locale('en')],
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          home: Scaffold(body: AssistantPage()),
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.text('متبقي ٥ من ٦ أسئلة اليوم · يتجدد منتصف الليل'), findsOneWidget);
+    });
+
+    testWidgets('AssistantPage renders cleanly across 320, 400, and 1400 px in RTL and LTR', (tester) async {
+      for (final (size, locale) in [
+        (const Size(320, 720), 'ar'),
+        (const Size(400, 800), 'ar'),
+        (const Size(1400, 900), 'en'),
+      ]) {
+        tester.view.physicalSize = size;
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        await tester.pumpWidget(ProviderScope(
+          key: ValueKey('resp-$locale-${size.width}'),
+          overrides: [
+            repositoryProvider.overrideWithValue(_Repo(seed(), AssistantSettings.defaults)),
+            assistantVisibleProvider.overrideWithValue(true),
+            firebaseStatusProvider.overrideWithValue(const FirebaseStatus(available: true, appCheckActive: true)),
+            assistantModelProvider.overrideWithValue(_FakeModel()),
+            assistantUsageStoreProvider.overrideWith((ref) async => MemoryUsageStore()),
+          ],
+          child: MaterialApp(
+            locale: Locale(locale),
+            supportedLocales: const [Locale('ar'), Locale('en')],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            home: const Scaffold(body: AssistantPage()),
+          ),
+        ));
+        await tester.pumpAndSettle();
+
+        expect(tester.takeException(), isNull);
+        expect(find.byKey(const Key('askQuotaCaption')), findsOneWidget);
+        expect(find.byKey(const Key('askInput')), findsOneWidget);
+      }
     });
   });
 
@@ -1242,6 +1531,40 @@ void main() {
       expect(repo.settingsCalls, greaterThanOrEqualTo(2));
       expect(find.byType(ErrorState), findsNothing);
       expect(find.byKey(const Key('askInput')), findsOneWidget);
+    });
+
+    testWidgets('AssistantGate and AssistantPage render CustomizablePageHeader while settingsProvider is loading',
+        (tester) async {
+      final base = SeedData(jsonDecode(File('assets/seed/seed.json').readAsStringSync()) as Map<String, dynamic>);
+
+      for (final (label, widget) in [
+        ('gate', AssistantGate(builder: (_) => const Text('AssistantLoaded'))),
+        ('page', const AssistantPage()),
+      ]) {
+        final settingsCtrl = StreamController<ChurchSettings>();
+        addTearDown(settingsCtrl.close);
+        await tester.pumpWidget(ProviderScope(
+          key: ValueKey('loading-header-$label'),
+          overrides: [
+            repositoryProvider.overrideWithValue(_PendingSettingsRepo(base, settingsCtrl.stream)),
+            assistantVisibleProvider.overrideWithValue(true),
+            firebaseStatusProvider.overrideWithValue(const FirebaseStatus(available: true, appCheckActive: true)),
+            assistantModelProvider.overrideWithValue(_FakeModel()),
+            assistantUsageStoreProvider.overrideWith((ref) async => MemoryUsageStore()),
+          ],
+          child: MaterialApp(
+            locale: const Locale('en'),
+            supportedLocales: const [Locale('ar'), Locale('en')],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            home: Scaffold(body: widget),
+          ),
+        ));
+        await tester.pump();
+
+        expect(find.byType(CustomizablePageHeader), findsOneWidget, reason: label);
+        expect(find.text('Ask the church'), findsOneWidget, reason: label);
+        expect(find.byType(CircularProgressIndicator), findsOneWidget, reason: label);
+      }
     });
   });
 
@@ -1425,6 +1748,27 @@ class _Repo extends SeedRepository {
   final AssistantSettings assistant;
   @override
   Stream<AssistantSettings> assistantSettings() => Stream.value(assistant);
+}
+
+class _PendingSeasonsRepo extends _Repo {
+  _PendingSeasonsRepo(super.seed, super.assistant, this._seasonsStream);
+  final Stream<List<Season>> _seasonsStream;
+  @override
+  Stream<List<Season>> seasons() => _seasonsStream;
+}
+
+class _SeasonsRepo extends _Repo {
+  _SeasonsRepo(super.seed, super.assistant, this._seasons);
+  final List<Season> _seasons;
+  @override
+  Stream<List<Season>> seasons() => Stream.value(_seasons);
+}
+
+class _PendingSettingsRepo extends SeedRepository {
+  _PendingSettingsRepo(super.seed, this._settingsStream);
+  final Stream<ChurchSettings> _settingsStream;
+  @override
+  Stream<ChurchSettings> settings() => _settingsStream;
 }
 
 /// Seed with the meetings section switched off (ADR-051).

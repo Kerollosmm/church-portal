@@ -30,7 +30,11 @@ class AssistantGate extends ConsumerWidget {
       );
     }
     if (!settings.hasValue && settings.isLoading) {
-      return const Center(child: CircularProgressIndicator());
+      return Column(children: [
+        CustomizablePageHeader(
+            pageKey: CustomizablePages.ask, title: context.tr('askTitle'), icon: Icons.auto_awesome_rounded),
+        const Expanded(child: Center(child: CircularProgressIndicator())),
+      ]);
     }
     final visible = ref.watch(assistantVisibleProvider);
     setDocumentRouteMeta(path: '/ask', indexable: visible);
