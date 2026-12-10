@@ -4030,12 +4030,62 @@ describe('ADR-060: Web push rules (push_queue, meta/push_rate, meta/push_topics,
       assert.equal(snap.data().day, today);
     });
 
-    // Phase 1 rollout: legacy/cached clients without push_rate_tokens in batch are still allowed
+    // Phase 2 enforcement: clients omitting push_rate_tokens in batch are denied
     await resetRate();
     const { batch: bNoTokenRate } = pushBatch(pub, {
       skipTokenRate: true,
     });
-    await assertSucceeds(bNoTokenRate.commit());
+    await assertFails(bNoTokenRate.commit());
+
+    // Regression: token already at count: 20 cannot bypass cap by omitting push_rate_tokens
+    await resetRate();
+    await seedRate({
+      lastAt: Timestamp.fromDate(new Date(Date.now() - 10000)),
+      lastId: 'prevQueue000001',
+      day: today,
+      count: 10,
+    });
+    await seedTokenRate(today, spamToken, {
+      lastAt: Timestamp.fromDate(new Date(Date.now() - 10000)),
+      lastId: 'prevQueue000001',
+      day: today,
+      count: 20,
+    });
+    const { batch: bBypass20 } = pushBatch(pub, {
+      queueData: {
+        token: spamToken,
+        want: ['web_announcements_ar'],
+        createdAt: serverTimestamp(),
+      },
+      rateData: { day: today, count: 11 },
+      skipTokenRate: true,
+    });
+    await assertFails(bBypass20.commit());
+
+    // Review Focus: UTC midnight day rollover resets meta/push_rate to 1 and creates new-day push_rate_tokens doc
+    await resetRate();
+    const rolloverToken = 'roll_' + 'w'.repeat(115);
+    await resetTokenRate(today, rolloverToken);
+    const yesterdayDate = new Date(Date.now() - 86400 * 1000);
+    const yesterday =
+      yesterdayDate.getUTCFullYear() * 10000 +
+      (yesterdayDate.getUTCMonth() + 1) * 100 +
+      yesterdayDate.getUTCDate();
+    await seedRate({
+      lastAt: Timestamp.fromDate(new Date(Date.now() - 10000)),
+      lastId: 'prevDayQueue001',
+      day: yesterday,
+      count: 999,
+    });
+    const { batch: bRollover } = pushBatch(pub, {
+      queueData: {
+        token: rolloverToken,
+        want: ['web_announcements_ar'],
+        createdAt: serverTimestamp(),
+      },
+      rateData: { day: today, count: 1 },
+    });
+    await assertSucceeds(bRollover.commit());
 
     // Mismatched push_rate_tokens doc ID is denied even in Phase 1
     await resetRate();

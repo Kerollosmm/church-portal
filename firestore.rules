@@ -1393,15 +1393,13 @@ service cloud.firestore {
 
     match /push_queue/{id} {
       allow read, update, delete: if false;
-      // Phase 1 rollout: push_rate_tokens/{tokenDayId} is allowed and strictly validated
-      // above when written by updated clients, while not yet required here so cached old
-      // clients (and the ~30s rules-before-hosting window in deploy.yml) keep working.
-      // Phase 2 (after client rollout): require
-      //   getAfter(/databases/$(database)/documents/push_rate_tokens/$(pushTokenRateId(request.resource.data))).data.lastAt == request.time
-      //   && getAfter(/databases/$(database)/documents/push_rate_tokens/$(pushTokenRateId(request.resource.data))).data.get('lastId', '') == id
+      // Phase 2 (enforced): every push_queue write must atomically update both
+      // meta/push_rate (global cap) and push_rate_tokens/{day}_{sha256(token)} (20/day per-token cap).
       allow create: if validPushQueue(request.resource.data)
         && getAfter(/databases/$(database)/documents/meta/push_rate).data.lastAt == request.time
-        && getAfter(/databases/$(database)/documents/meta/push_rate).data.get('lastId', '') == id;
+        && getAfter(/databases/$(database)/documents/meta/push_rate).data.get('lastId', '') == id
+        && getAfter(/databases/$(database)/documents/push_rate_tokens/$(pushTokenRateId(request.resource.data))).data.lastAt == request.time
+        && getAfter(/databases/$(database)/documents/push_rate_tokens/$(pushTokenRateId(request.resource.data))).data.get('lastId', '') == id;
     }
 
     function webTopics() {
