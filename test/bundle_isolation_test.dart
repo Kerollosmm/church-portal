@@ -177,6 +177,7 @@ void main() {
         'accent_milestone',
         'accent_item',
         'dir_about',
+        'dir_readings',
         'dir_mass',
         'dir_edu',
         'dir_act',

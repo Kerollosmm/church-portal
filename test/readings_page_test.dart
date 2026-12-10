@@ -1504,4 +1504,303 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   });
+
+  group('Centered reading column, RTL section headers, sticky jump bar, and loaders', () {
+    testWidgets('at 1400px desktop width, header, jump bar, and Katameros cards center within 800px',
+        (tester) async {
+      addTearDown(tester.view.reset);
+      tester.view.devicePixelRatio = 1.0;
+      tester.view.physicalSize = const Size(1400, 900);
+
+      final env = FakeInstallEnv();
+      await tester.pumpWidget(buildTestWidget(
+        installEnv: env,
+        dateIso: '2026-11-08',
+        locale: const Locale('ar'),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+
+      // Header tab bar & date bar live inside the 800px centered column.
+      final katamerosTabRect = tester.getRect(find.byKey(const Key('katamerosTabButton')));
+      final verseTabRect = tester.getRect(find.byKey(const Key('verseTabButton')));
+      final tabTotalWidth = katamerosTabRect.width + verseTabRect.width;
+      expect(tabTotalWidth, lessThanOrEqualTo(kReadingsMaxWidth));
+      expect(tabTotalWidth, greaterThan(700));
+
+      // Jump bar renders and its chips are inside the centered 800px column.
+      expect(find.byKey(const Key('readingsJumpBar')), findsOneWidget);
+      final firstChip = find.byKey(const ValueKey('jumpChip_section_vespers'));
+      expect(firstChip, findsOneWidget);
+      final chipRect = tester.getRect(firstChip);
+      expect(chipRect.left, greaterThanOrEqualTo((1400 - kReadingsMaxWidth) / 2 - 2));
+      expect(chipRect.right, lessThanOrEqualTo(1400 - (1400 - kReadingsMaxWidth) / 2 + 2));
+
+      // Reading cards and section headers are capped at 800px and centered.
+      final commemorationRect = tester.getRect(find.byKey(const ValueKey('commemoration_item')));
+      expect(commemorationRect.width, closeTo(kReadingsMaxWidth, 1.0));
+      expect(commemorationRect.center.dx, closeTo(700.0, 1.0));
+
+      final readingCardRect = tester.getRect(find.byKey(const ValueKey('reading_vespers_0')));
+      expect(readingCardRect.width, closeTo(kReadingsMaxWidth, 1.0));
+      expect(readingCardRect.center.dx, closeTo(700.0, 1.0));
+    });
+
+    testWidgets('_SectionHeaderItem uses ClipRRect and EdgeAccent with BorderDirectional(start: ...)',
+        (tester) async {
+      final env = FakeInstallEnv();
+      for (final locale in const [Locale('ar'), Locale('en')]) {
+        await tester.pumpWidget(buildTestWidget(
+          installEnv: env,
+          dateIso: '2026-11-08',
+          locale: locale,
+        ));
+        await tester.pumpAndSettle();
+
+        final sectionHeader = find.byKey(const ValueKey('section_vespers'));
+        expect(sectionHeader, findsOneWidget);
+
+        expect(
+          find.descendant(of: sectionHeader, matching: find.byType(ClipRRect)),
+          findsOneWidget,
+        );
+
+        final decoratedBoxes = tester.widgetList<DecoratedBox>(
+          find.descendant(of: sectionHeader, matching: find.byType(DecoratedBox)),
+        );
+        final accentBox = decoratedBoxes.firstWhere(
+          (b) => b.decoration is BoxDecoration && (b.decoration as BoxDecoration).border is BorderDirectional,
+        );
+        final border = (accentBox.decoration as BoxDecoration).border! as BorderDirectional;
+        expect(border.start.width, 3);
+        expect(border.end, BorderSide.none);
+      }
+    });
+
+    testWidgets('tapping a jump bar chip scrolls the matching liturgical reading into view',
+        (tester) async {
+      addTearDown(tester.view.reset);
+      tester.view.devicePixelRatio = 1.0;
+      tester.view.physicalSize = const Size(400, 600);
+
+      final longParagraph = List.filled(18, 'نص طويل لقراءة القطمارس اليومي من الكتاب المقدس.').join(' ');
+      final longFixture = {
+        ...sampleFixture,
+        'sections': [
+          {
+            'key': 'vespers',
+            'titleAr': 'العشية',
+            'titleEn': 'Vespers',
+            'readings': [
+              {
+                'kind': 'psalm',
+                'titleAr': 'المزمور',
+                'titleEn': 'Psalm',
+                'refAr': 'مزامير 144:5,7',
+                'refEn': 'Psalms 144:5,7',
+                'textAr': longParagraph,
+                'textEn': longParagraph,
+              },
+              {
+                'kind': 'gospel',
+                'titleAr': 'الإنجيل',
+                'titleEn': 'Gospel',
+                'refAr': 'لوقا 7:36-50',
+                'refEn': 'Luke 7:36-50',
+                'textAr': longParagraph,
+                'textEn': longParagraph,
+              },
+            ],
+          },
+          {
+            'key': 'liturgy',
+            'titleAr': 'القداس',
+            'titleEn': 'Liturgy',
+            'readings': [
+              {
+                'kind': 'pauline',
+                'titleAr': 'البولس',
+                'titleEn': 'Pauline Epistle',
+                'refAr': 'رومية 3:1-31',
+                'refEn': 'Romans 3:1-31',
+                'textAr': longParagraph,
+                'textEn': longParagraph,
+              },
+              {
+                'kind': 'gospel',
+                'titleAr': 'الإنجيل',
+                'titleEn': 'Gospel',
+                'refAr': 'يوحنا 15:1-12',
+                'refEn': 'John 15:1-12',
+                'textAr': 'أنا الكرمة الحقيقية وأبي الكرام.',
+                'textEn': 'I am the true vine.',
+              },
+            ],
+          },
+        ],
+      };
+
+      SharedPreferences.setMockInitialValues({
+        'church_portal_readings_2026-11-08': jsonEncode(longFixture),
+      });
+
+      final env = FakeInstallEnv();
+      await tester.pumpWidget(buildTestWidget(
+        installEnv: env,
+        dateIso: '2026-11-08',
+        locale: const Locale('ar'),
+      ));
+      await tester.pumpAndSettle();
+
+      // Tap the Liturgy Gospel jump chip (reading_liturgy_1).
+      final gospelChip = find.byKey(const ValueKey('jumpChip_reading_liturgy_1'));
+      expect(gospelChip, findsOneWidget);
+      await tester.ensureVisible(gospelChip);
+      await tester.pumpAndSettle();
+      await tester.tap(gospelChip);
+      await tester.pumpAndSettle();
+
+      // Target Gospel card is now mounted and scrolled into view.
+      final gospelCard = find.byKey(const ValueKey('reading_liturgy_1'));
+      expect(gospelCard, findsOneWidget);
+      final rect = tester.getRect(gospelCard);
+      expect(rect.top, lessThan(600));
+      expect(rect.bottom, greaterThan(0));
+    });
+
+    testWidgets('Katameros loading state renders width-constrained SkeletonList instead of bare spinner',
+        (tester) async {
+      final pending = Completer<http.Response>();
+      SharedPreferences.setMockInitialValues({});
+      final store = ReadingsStore(
+        baseUrl: 'https://hosting.example',
+        katamerosApiBase: 'https://katameros.example/readings/gregorian',
+        client: MockClient((_) => pending.future),
+      );
+      addTearDown(store.close);
+      addTearDown(() {
+        if (!pending.isCompleted) pending.complete(http.Response('Not Found', 404));
+      });
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [installEnvProvider.overrideWithValue(FakeInstallEnv())],
+          child: MaterialApp(
+            locale: const Locale('ar'),
+            supportedLocales: const [Locale('ar'), Locale('en')],
+            localizationsDelegates: appLocalizationsDelegates,
+            theme: buildTheme(const Locale('ar')),
+            home: Scaffold(
+              body: ReadingsPage(dateIso: '2026-12-25', store: store),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      expect(find.byWidgetPredicate((w) => w.runtimeType.toString() == 'SkeletonList'), findsOneWidget);
+
+      pending.complete(http.Response('Not Found', 404));
+      await tester.pumpAndSettle();
+    });
+
+    test('readings_page.dart has zero inline isAr ? ... : ... UI copy ternaries', () {
+      final source = File('lib/ui/pages/readings_page.dart').readAsStringSync();
+      expect(RegExp(r'\bisAr\s*\?').allMatches(source), isEmpty);
+    });
+
+    testWidgets(
+        'empty section followed by duplicate liturgy sections mounts without duplicate GlobalKey errors',
+        (tester) async {
+      addTearDown(tester.view.reset);
+      tester.view.devicePixelRatio = 1.0;
+      tester.view.physicalSize = const Size(800, 2000);
+
+      final duplicateLiturgyFixture = {
+        ...sampleFixture,
+        'sections': [
+          {
+            'key': 'liturgy',
+            'titleAr': 'قداس فارغ',
+            'titleEn': 'Empty Liturgy',
+            'readings': <Map<String, dynamic>>[],
+          },
+          {
+            'key': 'liturgy',
+            'titleAr': 'القداس الأول',
+            'titleEn': 'First Liturgy',
+            'readings': [
+              {
+                'kind': 'pauline',
+                'titleAr': 'البولس ١',
+                'titleEn': 'Pauline 1',
+                'refAr': 'رومية 1:1',
+                'refEn': 'Romans 1:1',
+                'textAr': 'نص البولس الأول',
+                'textEn': 'First Pauline',
+              },
+              {
+                'kind': 'gospel',
+                'titleAr': 'الإنجيل ١',
+                'titleEn': 'Gospel 1',
+                'refAr': 'يوحنا 1:1',
+                'refEn': 'John 1:1',
+                'textAr': 'نص الإنجيل الأول',
+                'textEn': 'First Gospel',
+              },
+            ],
+          },
+          {
+            'key': 'liturgy',
+            'titleAr': 'القداس الثاني',
+            'titleEn': 'Second Liturgy',
+            'readings': [
+              {
+                'kind': 'pauline',
+                'titleAr': 'البولس ٢',
+                'titleEn': 'Pauline 2',
+                'refAr': 'رومية 2:1',
+                'refEn': 'Romans 2:1',
+                'textAr': 'نص البولس الثاني',
+                'textEn': 'Second Pauline',
+              },
+              {
+                'kind': 'gospel',
+                'titleAr': 'الإنجيل ٢',
+                'titleEn': 'Gospel 2',
+                'refAr': 'يوحنا 2:1',
+                'refEn': 'John 2:1',
+                'textAr': 'نص الإنجيل الثاني',
+                'textEn': 'Second Gospel',
+              },
+            ],
+          },
+        ],
+      };
+
+      SharedPreferences.setMockInitialValues({
+        'church_portal_readings_2026-11-08': jsonEncode(duplicateLiturgyFixture),
+      });
+
+      final env = FakeInstallEnv();
+      await tester.pumpWidget(buildTestWidget(
+        installEnv: env,
+        dateIso: '2026-11-08',
+        locale: const Locale('ar'),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(find.byKey(const ValueKey('jumpChip_section_liturgy')), findsOneWidget);
+      expect(find.byKey(const ValueKey('jumpChip_section_liturgy_1')), findsOneWidget);
+      expect(find.byKey(const ValueKey('jumpChip_reading_liturgy_0')), findsOneWidget);
+      expect(find.byKey(const ValueKey('jumpChip_reading_liturgy_1_0')), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('jumpChip_reading_liturgy_1_0')));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    });
+  });
 }

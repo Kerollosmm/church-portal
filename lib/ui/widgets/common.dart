@@ -12,7 +12,6 @@ import '../../core/install_env.dart';
 import '../../core/l10n.dart';
 import '../../core/launch.dart';
 import '../../core/theme.dart';
-import '../../data/error_reporting.dart';
 import 'apk_install_guide.dart' deferred as guide;
 import '../../domain/custom_content.dart' show BuiltInSections;
 import '../../domain/features.dart';
@@ -22,6 +21,7 @@ import '../../domain/time_format.dart';
 import '../../state/providers.dart';
 import '../pages/category_page.dart' show BuiltInSectionPages;
 import 'coptic_cross.dart';
+import 'deferred_action.dart';
 import 'golden.dart';
 
 /// Max width of page content (cards grid, text); wider screens centre it.
@@ -493,7 +493,12 @@ class ErrorState extends StatelessWidget {
         const SizedBox(height: 8),
         Text(context.tr('loadError'), style: TextStyle(color: context.pal.alert)),
         if (onRetry != null)
-          TextButton.icon(onPressed: onRetry, icon: const Icon(Icons.refresh), label: Text(context.tr('retry'))),
+          TextButton.icon(
+            style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+            onPressed: onRetry,
+            icon: const Icon(Icons.refresh),
+            label: Text(context.tr('retry')),
+          ),
       ],
     ),
   );
@@ -751,26 +756,36 @@ String localDigits(BuildContext context, String s) => context.isAr ? toArabicDig
 /// switchable in `settings/features.footer` (and hidden with its section).
 /// "Golden hour": a warm panel over the church in the mist, then the
 /// posters' signature line with the Facebook / WhatsApp icons.
+/// Preloads the deferred install-guide chunk outside `FakeAsync` test zones
+/// so Dart VM deferred loading completes reliably across widget tests.
+@visibleForTesting
+Future<void> preloadInstallGuideForTest() => guide.loadLibrary();
+
 Future<void> _loadInstallGuide(
   BuildContext context,
-  Future<void> Function(BuildContext) show,
-) async {
-  try {
-    await guide.loadLibrary();
-  } catch (e, st) {
-    ErrorReporting.capture(e, st, section: 'deferred_chunk', source: 'apk_install_guide');
-    return;
-  }
-  if (context.mounted) await show(context);
-}
+  Future<void> Function(BuildContext) show, {
+  void Function(bool loading)? onLoadingChanged,
+  DeferredActionHandle? handle,
+}) =>
+    runDeferredAction(
+      context: context,
+      loadLibrary: guide.loadLibrary,
+      source: 'apk_install_guide',
+      onLoadingChanged: onLoadingChanged,
+      handle: handle,
+      guardKey: handle ?? 'apk_install_guide',
+      onLoaded: () => show(context),
+    );
 
 /// Opens the appropriate deferred install sheet or APK download for the
 /// permanent «حمّل التطبيق» entry in the Footer and drawer.
 Future<void> launchInstallEntry(
   BuildContext context,
   InstallEnv env,
-  InstallSettings settings,
-) async {
+  InstallSettings settings, {
+  void Function(bool loading)? onLoadingChanged,
+  DeferredActionHandle? handle,
+}) async {
   final osInfo = detectInstallOs(
     userAgent: env.userAgent,
     platform: env.platform,
@@ -793,23 +808,45 @@ Future<void> launchInstallEntry(
           olderApkSizeMb: hasOlder ? settings.apkSize32Mb : null,
           onDownloadOlder: hasOlder ? () => openUrl(resolveInstallUrl(settings.androidUrl32, Uri.base)) : null,
         ),
+        onLoadingChanged: onLoadingChanged,
+        handle: handle,
       );
     case InstallAction.pwaPrompt:
       final shown = await env.promptInstall();
       if (!shown && context.mounted) {
-        await _loadInstallGuide(context, (c) => guide.showAndroidInstallSteps(c));
+        await _loadInstallGuide(
+          context,
+          (c) => guide.showAndroidInstallSteps(c),
+          onLoadingChanged: onLoadingChanged,
+          handle: handle,
+        );
       }
     case InstallAction.androidSteps:
-      await _loadInstallGuide(context, (c) => guide.showAndroidInstallSteps(c));
+      await _loadInstallGuide(
+        context,
+        (c) => guide.showAndroidInstallSteps(c),
+        onLoadingChanged: onLoadingChanged,
+        handle: handle,
+      );
     case InstallAction.iosSteps:
-      await _loadInstallGuide(context, (c) => guide.showIosInstallSteps(c));
+      await _loadInstallGuide(
+        context,
+        (c) => guide.showIosInstallSteps(c),
+        onLoadingChanged: onLoadingChanged,
+        handle: handle,
+      );
     case InstallAction.none:
       if (env.hasDeferredPrompt) {
         final shown = await env.promptInstall();
         if (shown) return;
       }
       if (context.mounted) {
-        await _loadInstallGuide(context, (c) => guide.showAndroidInstallSteps(c));
+        await _loadInstallGuide(
+          context,
+          (c) => guide.showAndroidInstallSteps(c),
+          onLoadingChanged: onLoadingChanged,
+          handle: handle,
+        );
       }
   }
 }
@@ -823,6 +860,8 @@ class Footer extends ConsumerStatefulWidget {
 }
 
 class _FooterState extends ConsumerState<Footer> {
+  final _installActionHandle = DeferredActionHandle();
+  bool _loadingInstall = false;
   void Function()? _unlistenInstall;
 
   @override
@@ -835,6 +874,7 @@ class _FooterState extends ConsumerState<Footer> {
 
   @override
   void dispose() {
+    _installActionHandle.dispose();
     _unlistenInstall?.call();
     super.dispose();
   }
@@ -1033,9 +1073,22 @@ class _FooterState extends ConsumerState<Footer> {
                         height: 48,
                         child: TextButton.icon(
                           key: const Key('footerInstallApp'),
-                          onPressed: () => launchInstallEntry(context, installEnv, installSettings),
+                          onPressed: () {
+                            if (_loadingInstall) return;
+                            launchInstallEntry(
+                              context,
+                              installEnv,
+                              installSettings,
+                              handle: _installActionHandle,
+                              onLoadingChanged: (loading) {
+                                if (mounted) setState(() => _loadingInstall = loading);
+                              },
+                            );
+                          },
                           style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 4)),
-                          icon: Icon(Icons.download_for_offline_outlined, size: 18, color: primary),
+                          icon: _loadingInstall
+                              ? DeferredActionSpinner(color: primary)
+                              : Icon(Icons.download_for_offline_outlined, size: 18, color: primary),
                           label: Text(
                             context.tr('installAppLink'),
                             style: TextStyle(color: context.pal.ink, fontWeight: FontWeight.w600),

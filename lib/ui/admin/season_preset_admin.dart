@@ -558,7 +558,9 @@ class _SeasonPresetScreenState extends State<SeasonPresetScreen> {
     }
     final season = seasons.where((s) => s.id == _seasonId).firstOrNull;
     final ended = season?.endsAt != null && !_now().isBefore(season!.endsAt!);
-    final occ = FeatureSettings.fromMap(raw).occasions;
+    final features = FeatureSettings.fromMap(raw);
+    final occ = features.occasions;
+    final englishEnabled = features.englishEnabled;
     final seasonTheme = season == null ? null : occ.themeForSeason(season.key);
     final err = _problem;
     return Card(
@@ -666,10 +668,12 @@ class _SeasonPresetScreenState extends State<SeasonPresetScreen> {
                     controller: _pdfLabelAr,
                     maxLength: 80,
                     decoration: InputDecoration(labelText: context.tr('presetPdfLabelAr'))),
-                TextField(
-                    controller: _pdfLabelEn,
-                    maxLength: 80,
-                    decoration: InputDecoration(labelText: context.tr('presetPdfLabelEn'))),
+                if (englishEnabled)
+                  TextField(
+                      key: const Key('presetPdfLabelEn'),
+                      controller: _pdfLabelEn,
+                      maxLength: 80,
+                      decoration: InputDecoration(labelText: context.tr('presetPdfLabelEn'))),
               ],
             ],
             const SizedBox(height: 12),

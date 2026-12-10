@@ -61,9 +61,11 @@ CI/CD. التفاصيل الأعمق بالإنجليزية في [`docs/memory-b
 | `/page/<slug>` | صفحة مخصصة | `customPages` + `visible` للصفحة |
 | `/church-education/<id>` وغيرها | صفحة تفاصيل عنصر | نفس قسم الصفحة الأم |
 | `/ask` | المساعد الذكي (يُحمَّل كجزء منفصل فقط عند تفعيله) | `assistant` |
+| `/search` | البحث العام في محتوى الموقع (جزء منفصل، لا يظهر في محركات البحث) | يستبعد الأقسام الموقوفة تلقائيًا |
 | `/admin` | لوحة التحكم (جزء منفصل، لا يظهر في محركات البحث) | — |
 
 - كل صفحة عامة ملفوفة بـ `FeatureGate`: إذا كان قسمها موقوفًا تظهر رسالة «هذا القسم غير متاح حاليًا».
+- **البحث التدرّجي في `/search` (`lib/domain/site_search.dart`، `lib/ui/pages/search_page.dart`):** يعرض نصًا إرشاديًا مبسّطًا قبل الكتابة، ثم يعرض هيكل التحميل `SkeletonList` أثناء انتظار المجموعات المفعّلة بدل إظهار «لا توجد نتائج» مبكرًا، ويُظهر النتائج فور وصول أي مجموعة مطابقة مع تنبيه خفيف لبقية الأقسام التي ما زالت تُحمَّل أو شريط «إعادة المحاولة» عند تعذّر تحميل بعض الأقسام، ويعرض `ErrorState` إذا تعذّر التحميل دون نتائج. زر «إعادة المحاولة» يعيد طلب المجموعات الفاشلة فقط (`rawCategoriesProvider` و`rawPagesProvider` وبقية مزوّدات التدفق المتعثرة) دون التأثير على الأقسام السليمة، ولا يرسل نص البحث في أي تقارير أخطاء.
 - رابط غير موجود يعرض صفحة «غير موجودة» مع زر العودة للرئيسية (`noindex`).
 - تحويل الروابط الشائعة (Redirects): يتم تحويل المسارات `/activities` → `/church-activities`، و`/priests` → `/about`، و`/notices` → `/notifications`، و`/donations` → `/page/donations` تلقائيًا مع الاحتفاظ بالمعاملات (`query parameters`).
 - اللغة في الرابط: الإنجليزية تضيف `?lang=en`، والعربية بدون أي معامل (الرابط الأساسي). انظر
@@ -147,7 +149,7 @@ CI/CD. التفاصيل الأعمق بالإنجليزية في [`docs/memory-b
   - `legacy-redirect` → موقع `asafra-church-portal` يحوّل أي رابط بتحويل دائم **301** إلى
     `https://maximos-domadios-church.web.app/<نفس المسار>`.
 - الترويسات: تخزين دائم (`public, max-age=31536000, immutable`) للحزمة المبصّمة `/main.*.dart.js` فقط (`tool/fingerprint_web_bundle.py`، PR 6G)، و`Cache-Control: no-cache` للأجزاء المؤجلة (`main.dart.js_*.part.js`) والنسخة غير المبصّمة، و`no-cache, max-age=0, must-revalidate` للصفحات و`flutter_bootstrap.js` و`index.html` (مما يسمح لـ `bfcache` باستعادة الصفحة، علمًا أن الاستعادة من `bfcache` لا ترسل طلبًا ولا تعيد التحقق من الـ HTML بينما تتحقق التحميلات الأخرى لهذه الموارد مع الخادم عند كل طلب — `ADR-122`)، وتخزين **7 أيام** للصور والخطوط و `canvaskit`، مع ترويسات أمان
-  (`X-Content-Type-Options`, `Referrer-Policy`, `X-Frame-Options`, HSTS, `Permissions-Policy`, و`Content-Security-Policy` مع `object-src 'none'` و`frame-ancestors 'self'` وبدون `'unsafe-inline'` في `script-src`، مع السماح بنطاقات Firebase وreCAPTCHA و`browser.sentry-cdn.com` و`*.ingest.de.sentry.io` وCloudflare Web Analytics وخرائط Google).
+  (`X-Content-Type-Options`, `Referrer-Policy`, `X-Frame-Options`, HSTS, `Permissions-Policy`, و`Content-Security-Policy` مع `object-src 'none'` و`frame-ancestors 'self'` وبدون `'unsafe-inline'` في `script-src`، مع السماح بنطاقات Firebase وreCAPTCHA و`browser.sentry-cdn.com` و`*.ingest.de.sentry.io` وCloudflare Web Analytics وخرائط Google ونطاقات جلب الصور والخطوط الاحتياطية لـ Flutter (`i.ytimg.com` و`st-takla.org` و`fonts.gstatic.com`)).
 
 ## 9. CI/CD (`.github/workflows/`)
 

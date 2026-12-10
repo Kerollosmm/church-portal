@@ -98,6 +98,162 @@ class SearchResultGroup {
   const SearchResultGroup({required this.kind, required this.items});
 }
 
+/// Underlying public collections watched by client-side site search.
+enum SearchSource {
+  liturgies,
+  seasons,
+  meetings,
+  activities,
+  facilities,
+  priests,
+  saints,
+  milestones,
+  categories,
+  entries,
+  pages,
+}
+
+/// Readiness phase of one collection stream.
+enum SearchSourcePhase { loading, ready, error }
+
+/// Readiness phases for all 11 public collections searched in memory.
+class SearchSourceStates {
+  final SearchSourcePhase liturgies;
+  final SearchSourcePhase seasons;
+  final SearchSourcePhase meetings;
+  final SearchSourcePhase activities;
+  final SearchSourcePhase facilities;
+  final SearchSourcePhase priests;
+  final SearchSourcePhase saints;
+  final SearchSourcePhase milestones;
+  final SearchSourcePhase categories;
+  final SearchSourcePhase entries;
+  final SearchSourcePhase pages;
+
+  const SearchSourceStates({
+    this.liturgies = SearchSourcePhase.ready,
+    this.seasons = SearchSourcePhase.ready,
+    this.meetings = SearchSourcePhase.ready,
+    this.activities = SearchSourcePhase.ready,
+    this.facilities = SearchSourcePhase.ready,
+    this.priests = SearchSourcePhase.ready,
+    this.saints = SearchSourcePhase.ready,
+    this.milestones = SearchSourcePhase.ready,
+    this.categories = SearchSourcePhase.ready,
+    this.entries = SearchSourcePhase.ready,
+    this.pages = SearchSourcePhase.ready,
+  });
+
+  SearchSourcePhase phaseOf(SearchSource source) => switch (source) {
+        SearchSource.liturgies => liturgies,
+        SearchSource.seasons => seasons,
+        SearchSource.meetings => meetings,
+        SearchSource.activities => activities,
+        SearchSource.facilities => facilities,
+        SearchSource.priests => priests,
+        SearchSource.saints => saints,
+        SearchSource.milestones => milestones,
+        SearchSource.categories => categories,
+        SearchSource.entries => entries,
+        SearchSource.pages => pages,
+      };
+
+  /// Sources whose governing section is currently enabled in [features].
+  List<SearchSource> enabledSources(FeatureSettings features) => [
+        if (features.enabled(Sections.schedule)) ...const [SearchSource.liturgies, SearchSource.seasons],
+        if (features.enabled(Sections.meetings)) SearchSource.meetings,
+        if (features.enabled(Sections.activities)) SearchSource.activities,
+        if (features.enabled(Sections.services)) SearchSource.facilities,
+        if (features.enabled(Sections.priests) || features.enabled(Sections.departedPriests)) SearchSource.priests,
+        if (features.enabled(Sections.saints)) SearchSource.saints,
+        if (features.enabled(Sections.milestones)) SearchSource.milestones,
+        if (features.enabled(Sections.customSections)) ...const [SearchSource.categories, SearchSource.entries],
+        if (features.enabled(Sections.customPages)) SearchSource.pages,
+      ];
+
+  /// Enabled sources currently in [SearchSourcePhase.error].
+  List<SearchSource> failedEnabledSources(FeatureSettings features) => [
+        for (final source in enabledSources(features))
+          if (phaseOf(source) == SearchSourcePhase.error) source,
+      ];
+}
+
+/// Top-level presentation state of `/search`.
+enum SearchViewKind { idle, loading, results, error, empty }
+
+/// Resolved view state for `/search`, including progressive footer flags.
+class SearchViewState {
+  final SearchViewKind kind;
+  final bool hasLoadingSources;
+  final bool hasFailedSources;
+
+  const SearchViewState({
+    required this.kind,
+    this.hasLoadingSources = false,
+    this.hasFailedSources = false,
+  });
+
+  @override
+  bool operator ==(Object other) =>
+      other is SearchViewState &&
+      other.kind == kind &&
+      other.hasLoadingSources == hasLoadingSources &&
+      other.hasFailedSources == hasFailedSources;
+
+  @override
+  int get hashCode => Object.hash(kind, hasLoadingSources, hasFailedSources);
+
+  @override
+  String toString() =>
+      'SearchViewState(kind: $kind, hasLoadingSources: $hasLoadingSources, hasFailedSources: $hasFailedSources)';
+}
+
+/// Resolves the progressive search UI state from query presence, current hits,
+/// enabled feature sections, and per-collection stream readiness.
+SearchViewState resolveSearchViewState({
+  required bool hasQuery,
+  required List<SearchResultGroup> groups,
+  required FeatureSettings features,
+  required SearchSourceStates sources,
+}) {
+  if (!hasQuery) return const SearchViewState(kind: SearchViewKind.idle);
+
+  var anyLoading = false;
+  var anyError = false;
+  for (final source in sources.enabledSources(features)) {
+    switch (sources.phaseOf(source)) {
+      case SearchSourcePhase.loading:
+        anyLoading = true;
+      case SearchSourcePhase.error:
+        anyError = true;
+      case SearchSourcePhase.ready:
+        break;
+    }
+  }
+
+  if (groups.isNotEmpty) {
+    return SearchViewState(
+      kind: SearchViewKind.results,
+      hasLoadingSources: anyLoading,
+      hasFailedSources: anyError,
+    );
+  }
+  if (anyLoading) {
+    return SearchViewState(
+      kind: SearchViewKind.loading,
+      hasLoadingSources: true,
+      hasFailedSources: anyError,
+    );
+  }
+  if (anyError) {
+    return const SearchViewState(
+      kind: SearchViewKind.error,
+      hasFailedSources: true,
+    );
+  }
+  return const SearchViewState(kind: SearchViewKind.empty);
+}
+
 /// Already-loaded client collections searched in memory with zero extra reads.
 class SiteSearchInput {
   final FeatureSettings features;
