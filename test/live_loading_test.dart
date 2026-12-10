@@ -572,9 +572,9 @@ void main() {
       await tester.tap(find.text('Prayer request').last);
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('anonSwitch')), findsNothing, reason: 'a general type is never anonymous');
-      await tester.enterText(find.widgetWithText(TextField, 'Name'), 'Mina');
+      await tester.enterText(find.widgetWithText(TextField, 'Name *'), 'Mina');
       await tester.enterText(find.widgetWithText(TextField, 'Mobile number'), '01012345678');
-      await tester.enterText(find.widgetWithText(TextField, 'Your message'), 'Please pray for my family');
+      await tester.enterText(find.widgetWithText(TextField, 'Your message *'), 'Please pray for my family');
       await tester.tap(find.byType(CheckboxListTile));
       await tester.pump();
       await tester.tap(find.text('Send'));

@@ -292,6 +292,32 @@ function openCdpWebSocket(wsUrl) {
   });
 }
 
+// Runners sometimes start Chrome without ever printing the DevTools websocket
+// (only dbus noise) inside 15s. Wait 60s, and relaunch once on a fresh profile.
+const chromeCdpTimeoutMs = 60000;
+
+function killChrome(proc) {
+  if (!proc || proc.exitCode != null) return;
+  try {
+    process.kill(-proc.pid, 'SIGKILL');
+  } catch {
+    try {
+      proc.kill('SIGKILL');
+    } catch {
+      // already exited
+    }
+  }
+}
+
+function discardChromeProfile(dir) {
+  if (!dir) return;
+  try {
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 150 });
+  } catch {
+    // A SIGKILLed Chrome can still hold the profile for a moment.
+  }
+}
+
 function launchHeadlessChrome(browserPath, userDataDir) {
   return new Promise((resolve, reject) => {
     const proc = spawn(
@@ -307,33 +333,64 @@ function launchHeadlessChrome(browserPath, userDataDir) {
         '--remote-debugging-port=0',
         'about:blank',
       ],
-      { stdio: ['ignore', 'ignore', 'pipe'] },
+      // detached so the browser is its own process group and killChrome can
+      // reap zygote children left behind by a timed-out launch.
+      { detached: true, stdio: ['ignore', 'ignore', 'pipe'] },
     );
 
     let stderr = '';
+    let settled = false;
+    const finish = (fn) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      fn();
+    };
     const timer = setTimeout(() => {
-      proc.kill('SIGKILL');
-      reject(new Error(`Timed out waiting for Chrome CDP endpoint. stderr: ${stderr}`));
-    }, 15000);
+      killChrome(proc);
+      finish(() => {
+        reject(new Error(`Timed out waiting for Chrome CDP endpoint. stderr: ${stderr}`));
+      });
+    }, chromeCdpTimeoutMs);
 
     proc.once('error', (err) => {
-      clearTimeout(timer);
-      reject(err);
+      finish(() => reject(err));
     });
     proc.once('exit', (code) => {
-      clearTimeout(timer);
-      reject(new Error(`Chrome exited prematurely (${code}). stderr: ${stderr}`));
+      finish(() => {
+        reject(new Error(`Chrome exited prematurely (${code}). stderr: ${stderr}`));
+      });
     });
     proc.stderr.on('data', (chunk) => {
       stderr += chunk.toString('utf8');
       const m = stderr.match(/DevTools listening on (ws:\/\/[^\s]+)/);
       if (m) {
-        clearTimeout(timer);
-        proc.removeAllListeners('exit');
-        resolve({ proc, wsUrl: m[1] });
+        finish(() => {
+          proc.removeAllListeners('exit');
+          resolve({ proc, wsUrl: m[1] });
+        });
       }
     });
   });
+}
+
+async function launchHeadlessChromeRetrying(browserPath, userDataDir) {
+  try {
+    const launched = await launchHeadlessChrome(browserPath, userDataDir);
+    return { ...launched, userDataDir };
+  } catch (firstError) {
+    const retryDir = fs.mkdtempSync(path.join(os.tmpdir(), 'auth-loader-chrome-'));
+    try {
+      const launched = await launchHeadlessChrome(browserPath, retryDir);
+      discardChromeProfile(userDataDir);
+      return { ...launched, userDataDir: retryDir };
+    } catch (retryError) {
+      discardChromeProfile(retryDir);
+      const first = firstError instanceof Error ? firstError.message : String(firstError);
+      const message = retryError instanceof Error ? retryError.message : String(retryError);
+      throw new Error(`${message}\nFirst Chrome launch also failed: ${first}`);
+    }
+  }
 }
 
 const TEST_HTML = `<!doctype html>
@@ -402,16 +459,15 @@ describe('auth_loader real Chromium ES module map recovery', () => {
     const addr = server.address();
     baseUrl = `http://127.0.0.1:${addr.port}`;
 
-    const launched = await launchHeadlessChrome(browserPath, userDataDir);
+    const launched = await launchHeadlessChromeRetrying(browserPath, userDataDir);
+    userDataDir = launched.userDataDir;
     chromeProc = launched.proc;
     cdp = await openCdpWebSocket(launched.wsUrl);
   });
 
   after(async () => {
     cdp?.close();
-    if (chromeProc && !chromeProc.killed) {
-      chromeProc.kill('SIGKILL');
-    }
+    killChrome(chromeProc);
     if (server) {
       server.closeAllConnections?.();
       await new Promise((res) => server.close(res));
