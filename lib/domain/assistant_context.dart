@@ -378,7 +378,8 @@ void _appendSingleSeason(
   final hidesToday = !s.replacesRegular &&
       offToday.isNotEmpty &&
       isSeasonActiveOnDay(s, today) &&
-      regularSupersededOn(liturgies: d.liturgies, seasons: [s], day: today, now: d.now).any(offToday.contains);
+      (s.replacesOn(today) ||
+          regularSupersededOn(liturgies: d.liturgies, seasons: [s], day: today, now: d.now).any(offToday.contains));
   final label = _seasonScheduleLabel(s, hidesToday);
   final startBound = s.startsAt != null ? _compactSeasonBound(s.startsAt!, isStart: true) : '';
   final endBound = s.endsAt != null ? _compactSeasonBound(s.endsAt!, isStart: false) : '';
@@ -411,6 +412,16 @@ void _appendSingleSeason(
         'its window ($winStart -> $winEnd; '
         'feast night); regular services outside the window that day still take place.');
   }
+  // ADR-140: a weekday-shifted fast (Great Lent Mon–Fri, Jonah Mon–Wed)
+  // replaces the regular services on those ISO weekdays only.
+  if (!s.replacesRegular && s.replaceWeekdays.isNotEmpty) {
+    final winStart = s.startsAt != null ? _compactSeasonBound(s.startsAt!, isStart: true) : 'start';
+    final winEnd = s.endsAt != null ? _compactSeasonBound(s.endsAt!, isStart: false) : 'end';
+    final days = [for (final d in s.replaceWeekdays) if (d >= 1 && d <= 7) weekdayNamesEn[d]].join(', ');
+    b.writeln('- On $days this season REPLACES the regular services that start inside '
+        'its window ($winStart -> $winEnd; weekday-shifted fast); on the other days the regular '
+        'services continue.');
+  }
 }
 
 String _seasonRulesLine(List<MapEntry<Season, List<Liturgy>>> ordered) {
@@ -421,6 +432,7 @@ String _seasonRulesLine(List<MapEntry<Season, List<Liturgy>>> ordered) {
     (e) => e.key.replacesRegular && (e.key.startsAt == null || e.key.endsAt == null),
   );
   final hasAdditive = ordered.any((e) => !e.key.replacesRegular);
+  final hasShifted = ordered.any((e) => !e.key.replacesRegular && e.key.replaceWeekdays.isNotEmpty);
   return <String>[
     if (hasBoundedReplace)
       'A season marked [REPLACES regular schedule] replaces every regular service between its start and end, '
@@ -432,6 +444,9 @@ String _seasonRulesLine(List<MapEntry<Season, List<Liturgy>>> ordered) {
       'A season marked [ADDITIVE] adds its services: the regular services continue, except a regular mass held '
           'at the same time as a season mass, every regular mass of a day with a season service marked '
           "[REPLACES the day's regular masses], and regular vespers/praise overlapping a season service.",
+    if (hasShifted)
+      'A weekday-shifted fast still marked [ADDITIVE] replaces the regular services on its listed weekdays '
+          'inside its start and end; on the other days the regular services continue.',
     'For today and the next 7 days, "Services today and the next 7 days" below is exactly what the website shows.',
   ].join(' ');
 }

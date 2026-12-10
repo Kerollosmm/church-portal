@@ -1126,4 +1126,53 @@ describe('runPushReminderPlanner workflow', () => {
       cs.expectedIdsOnDay,
     );
   });
+
+  test('Phase 10 PR-1b: weekday-shifted fast, Annunciation replace date & Jonah isolation', async () => {
+    const parity = JSON.parse(
+      readFileSync(join(process.cwd(), 'test', 'fixtures', 'seasons_time_parity.json'), 'utf8'),
+    );
+    const { planOccurrencesForCairoDay } = await import('./push_reminders.js');
+
+    const planned = (fixture, season, liturgies) => {
+      const [year, month, day] = fixture.day.split('-').map(Number);
+      return planOccurrencesForCairoDay({
+        liturgies: liturgies.map((l) => ({ id: l.id, data: l })),
+        seasons: [{ id: season.id, data: season }],
+        year,
+        month,
+        day,
+        nowMs: cairoToUtc(year, month, day, 0, 0).getTime(),
+      }).map((o) => o.id);
+    };
+
+    // 1. Great Lent: shift replacement to Mon–Fri; Sunday keeps the regular masses.
+    const w = parity.shiftedFastWeekdays;
+    const wLits = w.liturgies;
+    assert.deepEqual(
+      planned(w.weekday, w.season, wLits),
+      w.weekday.expectedIds,
+      'Wednesday is replaced',
+    );
+    assert.deepEqual(
+      planned(w.sunday, w.season, wLits),
+      w.sunday.expectedIds,
+      'Sunday stays regular',
+    );
+
+    // 2. Annunciation: one replace date overrides the regular Wednesday mass.
+    const a = w.annunciation;
+    assert.deepEqual(
+      planned(a, a.season, a.liturgies),
+      a.expectedIds,
+      'replaceDates override one feast date',
+    );
+
+    // 3. Jonah's Fast: generic `fast` liturgies are not part of its day.
+    const j = parity.jonahFastIsolation;
+    assert.deepEqual(
+      planned(j, j.season, j.liturgies),
+      j.expectedIds,
+      "Jonah's Fast is isolated from the generic fast key",
+    );
+  });
 });

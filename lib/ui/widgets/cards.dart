@@ -331,7 +331,8 @@ class NextMassCard extends ConsumerWidget {
     // القادمة» whenever the service it shows is not a mass (a revival night,
     // ADR-045).
     final shown = [result?.happeningNow, result?.next].whereType<LiturgyOccurrence>();
-    final seasonal = activeSeasonsAt(seasons.value ?? const [], now).any((s) => s.replacesRegular) ||
+    final today = CairoTime.startOfDay(CairoTime.fromInstant(now));
+    final seasonal = activeSeasonsAt(seasons.value ?? const [], now).any((s) => s.replacesOn(today)) ||
         shown.any((o) => o.liturgy.type != 'mass');
     // Warm panel with a title band in the theme's band colours (maroon on
     // the posters; charcoal with a crimson edge on Holy Week — ADR-043).

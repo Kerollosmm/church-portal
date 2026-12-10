@@ -312,6 +312,7 @@ Map<String, dynamic> _seasonToMap(Season s) => {
       'active': s.active,
       'replacesRegular': s.replacesRegular,
       'replaceDates': s.replaceDates,
+      'replaceWeekdays': s.replaceWeekdays,
       'announceUpcoming': s.announceUpcoming,
       'announceFrom': s.announceFrom?.toIso8601String(),
     };

@@ -95,6 +95,7 @@ Season seasonForcedActive(Season s) => Season(
       active: true,
       replacesRegular: s.replacesRegular,
       replaceDates: s.replaceDates,
+      replaceWeekdays: s.replaceWeekdays,
       image: s.image,
       imageStyle: s.imageStyle,
       program: s.program,

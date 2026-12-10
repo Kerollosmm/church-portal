@@ -55,16 +55,15 @@ void main() {
       final l10n = File('lib/core/l10n.dart').readAsStringSync();
       final fn = RegExp(r'function seasonKeyList\(\) \{\s*return \[([^\]]*)\]', multiLine: true).firstMatch(rules)!;
       final ruleKeys = RegExp(r"'([a-z_]+)'").allMatches(fn.group(1)!).map((m) => m.group(1)).toList();
-      // Temporary PR-0 bridge until PR-1b adds 'jonah_fast' to SeasonKeys.all.
-      final expectedRuleKeys = [...SeasonKeys.all, 'jonah_fast'];
-      expect(ruleKeys, expectedRuleKeys);
+      expect(ruleKeys, SeasonKeys.all);
       expect(seasonKeys, SeasonKeys.all);
       expect(SeasonVerses.seasonKeys, SeasonKeys.all);
       expect(SeasonThemes.seasonKeys.toSet(), SeasonKeys.all.toSet());
       expect(SeasonThemes.defaults.keys.toSet(), SeasonKeys.all.toSet());
       // The verse regex knows every key too.
-      expect(rules, contains('(${expectedRuleKeys.join('|')})'));
-      for (final k in SeasonKeys.all) {
+      expect(rules, contains('(${SeasonKeys.all.join('|')})'));
+      // The /admin label for the new key arrives with the admin form (Task 2).
+      for (final k in SeasonKeys.all.where((k) => k != SeasonKeys.jonahFast)) {
         expect(l10n, contains("'opt_$k': ["), reason: 'label for $k');
       }
       expect(SeasonKeys.all, containsAll(['apostles', 'nayrouz', 'kiahk', 'great_lent', 'fast']));
@@ -73,7 +72,7 @@ void main() {
 
     test('themes: fasting family on the fasting palette, Nayrouz festive red, never violet', () {
       const occ = OccasionConfig.defaults;
-      for (final k in ['great_lent', 'apostles', 'kiahk', 'fast']) {
+      for (final k in ['great_lent', 'apostles', 'kiahk', 'jonah_fast', 'fast']) {
         expect(occ.themeForSeason(k), ThemePresets.fasting, reason: k);
       }
       expect(occ.themeForSeason('nayrouz'), ThemePresets.resurrection);
@@ -95,6 +94,7 @@ void main() {
       expect(v.versesFor('apostles').single.textAr, 'آية الرسل');
       expect(v.versesFor('great_lent').single.textAr, 'آية الصوم');
       expect(v.versesFor('kiahk').single.textAr, 'آية الصوم');
+      expect(v.versesFor('jonah_fast').single.textAr, 'آية الصوم');
       expect(v.versesFor('nayrouz'), isEmpty);
       final lent = Season(
           id: 'gl', key: 'great_lent', nameAr: '', nameEn: '', startsAt: cairo(2027, 3, 8), endsAt: cairo(2027, 4, 23, 23, 59));
@@ -250,6 +250,29 @@ void main() {
       ));
       expect(out, contains('On 2027-07-12 this season REPLACES the regular services that start inside its window'));
       expect(out, contains('regular services outside the window that day still take place'));
+    });
+
+    test('a weekday-shifted fast names its replace weekdays in the prompt', () {
+      final s = Season(
+          id: 'gl',
+          key: 'great_lent',
+          nameAr: 'الصوم الكبير',
+          nameEn: 'Great Lent',
+          startsAt: cairo(2027, 3, 8),
+          endsAt: cairo(2027, 4, 23, 23, 59),
+          replacesRegular: false,
+          replaceWeekdays: const [1, 2, 3, 4, 5]);
+      final out = buildAssistantInstruction(AssistantPromptData(
+        settings: _church,
+        liturgies: [lit('lentWed', weekday: 3, start: '08:00', end: '11:00', season: 'great_lent')],
+        seasons: [s],
+        meetings: const [],
+        activities: const [],
+        facilities: const [],
+        now: cairo(2027, 3, 10, 10),
+      ));
+      expect(out, contains('On Monday, Tuesday, Wednesday, Thursday, Friday this season REPLACES'));
+      expect(out, contains('weekday-shifted fast'));
     });
   });
 
@@ -408,6 +431,24 @@ void main() {
       });
       expect(parsed.replaceDates, ['2027-07-12', '2027-07-13']);
       expect(Season.fromMap('s', {'key': 'fast'}).replaceDates, isEmpty);
+    });
+
+    test('replaceWeekdays: a shifted additive fast replaces only its ISO weekdays (Great Lent)', () {
+      final lent = Season.fromMap('gl', {
+        'key': 'great_lent',
+        'replacesRegular': false,
+        'replaceWeekdays': [1, 2, 3, 4, 5, 0, 8, '3'],
+        'startsAt': '2027-03-08T00:00:00+02:00',
+        'endsAt': '2027-04-24T00:00:00+02:00',
+      });
+      // Out-of-range ints and non-ints are dropped (firestore.rules parity).
+      expect(lent.replaceWeekdays, [1, 2, 3, 4, 5]);
+      expect(lent.replacesOn(DateTime(2027, 3, 10)), isTrue, reason: 'Wednesday');
+      expect(lent.replacesOn(DateTime(2027, 3, 13)), isFalse, reason: 'Saturday is not in [1..5]');
+      expect(lent.replacesOn(DateTime(2027, 3, 14)), isFalse, reason: 'Sunday keeps the regular masses');
+      expect(Season.fromMap('s', {'key': 'fast'}).replaceWeekdays, isEmpty);
+      const full = Season(id: 'hw', key: 'holy_week', nameAr: '', nameEn: '');
+      expect(full.replacesOn(DateTime(2027, 3, 14)), isTrue, reason: 'replacesRegular still wins');
     });
 
     test('admin season form: a date-chip list of at most 10', () {

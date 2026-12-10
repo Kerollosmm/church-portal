@@ -261,5 +261,54 @@ void main() {
       );
       expect(occ.map((o) => o.liturgy.id).toList(), equals(List<String>.from(cs['expectedIdsOnDay'] as List)));
     });
+
+    test('weekday-shifted fast: Great Lent replaces Mon–Fri, Sat/Sun stay regular, Annunciation overrides one date', () {
+      final w = parity['shiftedFastWeekdays'] as Map<String, dynamic>;
+      final season = seasonFromFixture(w['season'] as Map<String, dynamic>);
+      final lits = [for (final l in w['liturgies'] as List) litFromFixture(l as Map<String, dynamic>)];
+
+      for (final key in ['weekday', 'sunday']) {
+        final c = w[key] as Map<String, dynamic>;
+        final day = parseCairoDay(c['day'] as String);
+        final occ = occurrencesForDay(
+          liturgies: lits,
+          seasons: [season],
+          day: day,
+          dayOffset: 0,
+          now: day,
+        );
+        expect(occ.map((o) => o.liturgy.id).toList(), equals(List<String>.from(c['expectedIds'] as List)),
+            reason: c['day'] as String);
+      }
+
+      final a = w['annunciation'] as Map<String, dynamic>;
+      final annunciation = seasonFromFixture(a['season'] as Map<String, dynamic>);
+      final aLits = [for (final l in a['liturgies'] as List) litFromFixture(l as Map<String, dynamic>)];
+      final aDay = parseCairoDay(a['day'] as String);
+      final aOcc = occurrencesForDay(
+        liturgies: aLits,
+        seasons: [annunciation],
+        day: aDay,
+        dayOffset: 0,
+        now: aDay,
+      );
+      expect(aOcc.map((o) => o.liturgy.id).toList(), equals(List<String>.from(a['expectedIds'] as List)));
+    });
+
+    test("Jonah's Fast is its own key: generic fast liturgies never leak into it", () {
+      final j = parity['jonahFastIsolation'] as Map<String, dynamic>;
+      final season = seasonFromFixture(j['season'] as Map<String, dynamic>);
+      final day = parseCairoDay(j['day'] as String);
+      final lits = [for (final l in j['liturgies'] as List) litFromFixture(l as Map<String, dynamic>)];
+
+      final occ = occurrencesForDay(
+        liturgies: lits,
+        seasons: [season],
+        day: day,
+        dayOffset: 0,
+        now: day,
+      );
+      expect(occ.map((o) => o.liturgy.id).toList(), equals(List<String>.from(j['expectedIds'] as List)));
+    });
   });
 }

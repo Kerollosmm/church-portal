@@ -14,7 +14,7 @@ class SeasonKeys {
   static const marian = 'marian';
 
   /// Any fast (kept for older documents and fasts without a key of their
-  /// own, e.g. the Nativity fast before Kiahk, Nineveh / Jonah).
+  /// own, e.g. the Nativity fast before Kiahk).
   static const fast = 'fast';
   static const revivalMaximus = 'revival_maximus';
   static const revivalMoses = 'revival_moses';
@@ -33,17 +33,21 @@ class SeasonKeys {
   /// ADR-051: Great Lent (الصوم الكبير), Preparation week included.
   static const greatLent = 'great_lent';
 
+  /// ADR-140: Jonah's Fast (صوم يونان / Nineveh), its own key so its three
+  /// shifted days are not mixed with the generic `fast` liturgies.
+  static const jonahFast = 'jonah_fast';
+
   /// Every key, in the admin's order (older keys first, so stored
   /// documents keep their place in the lists).
   static const all = [
     holyWeek, pascha, nativity, epiphany, marian, fast, revivalMaximus, revivalMoses, summer, //
-    apostles, nayrouz, kiahk, greatLent,
+    apostles, nayrouz, kiahk, greatLent, jonahFast,
   ];
 
   /// The fasting seasons (ADR-051): weddings are not held, so the season
   /// preset unticks wedding bookings by default; their verses fall back to
   /// the `fast` set when they have none of their own.
-  static const fastFamily = [fast, greatLent, apostles, kiahk];
+  static const fastFamily = [fast, greatLent, apostles, kiahk, jonahFast];
 
   static bool isFast(String key) => fastFamily.contains(key);
 }
