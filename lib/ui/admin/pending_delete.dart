@@ -216,10 +216,7 @@ Future<void> releaseOrphanedDocMedia(
   if (media == null || data == null || docPath.isEmpty) return;
   final orphaned = orphanedDocMediaIds(data, null);
   if (orphaned.isEmpty) return;
-  await Future.wait([
-    for (final mid in orphaned)
-      media.releaseDocMediaRef(mid, docPath).catchError((Object _) => false),
-  ]);
+  await media.releaseDocMediaRefs(orphaned, docPath).catchError((Object _) => <String>{});
 }
 
 /// Best-effort cleanup of a permanently deleted document's `admin_revisions`
@@ -250,10 +247,7 @@ Future<void> _cleanupDeletedDocExtras(
       ...extractRevisionMediaIds(rev),
     };
     if (allIds.isNotEmpty) {
-      await Future.wait([
-        for (final mid in allIds)
-          repo.media!.releaseDocMediaRef(mid, docPath).catchError((Object _) => false),
-      ]);
+      await repo.media!.releaseDocMediaRefs(allIds, docPath).catchError((Object _) => <String>{});
     }
   }
 }

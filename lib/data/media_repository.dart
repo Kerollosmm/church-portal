@@ -45,6 +45,16 @@ abstract class MediaRepository {
   /// document / `admin_revisions` snapshot references [mediaId].
   Future<void> delete(String mediaId);
 
+  /// Batch-deletes unreferenced media documents. When [committedRefsSnapshot]
+  /// is omitted, scans all [mediaContentCollections] and `admin_revisions`
+  /// once for the whole batch. Each candidate absent from the committed
+  /// snapshot runs a single atomic transaction verifying `refs` is empty (or
+  /// absent for legacy docs) before deleting.
+  Future<({Set<String> deleted, Set<String> skippedReferenced})> deleteUnreferencedBatch(
+    Iterable<String> mediaIds, {
+    Map<String, List<String>>? committedRefsSnapshot,
+  });
+
   /// True when [mediaId] can accept [docPath] in `refs` (legacy ref-less doc,
   /// already contains [docPath], or `refs.length < MediaLimits.maxRefs`).
   Future<bool> canAddRef(String mediaId, String? docPath);
@@ -67,14 +77,29 @@ abstract class MediaRepository {
   /// docs without `refs` are never auto-deleted. Returns `true` if deleted.
   Future<bool> releaseDocMediaRef(String mediaId, String docPath);
 
+  /// Batch version of [releaseDocMediaRef]: removes [docPath] from each
+  /// media document's explicit `refs` list and shares a single scan of
+  /// [mediaContentCollections] and `admin_revisions` across all candidates
+  /// whose `refs` became empty. Legacy docs without `refs` are never
+  /// auto-deleted. Returns the set of deleted media IDs.
+  Future<Set<String>> releaseDocMediaRefs(Iterable<String> mediaIds, String docPath);
+
   /// Overwrites `media/{mediaId}.refs` (deduplicated; throws
   /// [MediaRefLimitException] if unique refs exceed [MediaLimits.maxRefs]) for
   /// Owner Orphan Sweep legacy backfill.
   Future<void> setRefs(String mediaId, List<String> refs);
 
   /// Lists uploaded `media/` documents ordered by `createdAt` descending.
-  Future<MediaPage> listPage({int limit = 12, String? startAfterId});
+  /// When [decodePreviews] is `false`, skips Base64 preview decoding and leaves
+  /// [MediaListItem.previewBytes] as `null` without populating [MediaCache].
+  Future<MediaPage> listPage({
+    int limit = 12,
+    String? startAfterId,
+    bool decodePreviews = true,
+  });
 }
+
+enum _BatchDeleteOutcome { deleted, referenced, missing }
 
 /// Spark-plan implementation: base64 bytes in Firestore `media/{mediaId}`.
 class FirestoreMediaRepository implements MediaRepository {
@@ -82,8 +107,13 @@ class FirestoreMediaRepository implements MediaRepository {
 
   /// Email (or uid) of the signed-in admin, stored as `createdBy`.
   final String Function() actor;
+  final Uint8List? Function(Map<String, dynamic>?) decodeDoc;
   final Map<String, DocumentSnapshot<Map<String, dynamic>>> _pageCursors = {};
-  FirestoreMediaRepository(this.db, this.actor);
+  FirestoreMediaRepository(
+    this.db,
+    this.actor, {
+    this.decodeDoc = decodeMediaDoc,
+  });
 
   @override
   String get source => MediaSource.inline;
@@ -110,38 +140,55 @@ class FirestoreMediaRepository implements MediaRepository {
     return MediaImage(source: MediaSource.inline, mediaId: ref.id, alt: alt, w: img.w, h: img.h);
   }
 
-  Future<List<String>> _findCommittedRefsForMedia(String mediaId) async {
-    final found = <String>[];
-    final seen = <String>{};
-    void record(String ref) {
-      if (seen.add(ref)) found.add(ref);
+  /// Scans all 10 [mediaContentCollections] and `admin_revisions` once and
+  /// returns deduplicated committed references keyed by `mediaId`.
+  Future<Map<String, List<String>>> _scanCommittedMediaRefs() async {
+    final found = <String, List<String>>{};
+    final seen = <String, Set<String>>{};
+    void record(String mediaId, String ref) {
+      final set = seen.putIfAbsent(mediaId, () => <String>{});
+      if (set.add(ref)) {
+        found.putIfAbsent(mediaId, () => <String>[]).add(ref);
+      }
     }
 
-    final colSnaps = await Future.wait([
+    final colSnapsFuture = Future.wait([
       for (final col in mediaContentCollections) db.collection(col).get(),
     ]);
+    final revSnapFuture = db.collection('admin_revisions').get();
+    final colSnaps = await colSnapsFuture;
+    final revSnap = await revSnapFuture;
+
     for (var i = 0; i < mediaContentCollections.length; i++) {
       final col = mediaContentCollections[i];
       for (final d in colSnaps[i].docs) {
-        if (extractDocMediaIds(d.data()).contains(mediaId)) {
-          record(canonicalMediaRef(col, d.id));
+        final mediaIds = extractDocMediaIds(d.data());
+        if (mediaIds.isEmpty) continue;
+        final ref = canonicalMediaRef(col, d.id);
+        for (final mid in mediaIds) {
+          record(mid, ref);
         }
       }
     }
-    final revSnap = await db.collection('admin_revisions').get();
     for (final r in revSnap.docs) {
       final data = r.data();
-      if (extractDocMediaIds(data).contains(mediaId) ||
-          _revisionDataReferencesMedia(data, mediaId)) {
-        final col = data['collection'];
-        final docId = data['docId'];
-        final ref = (col is String && col.isNotEmpty && docId is String && docId.isNotEmpty)
-            ? canonicalMediaRef(col, docId)
-            : 'admin_revisions/${r.id}';
-        record(ref);
+      final mediaIds = _extractAllRevisionMediaIds(data);
+      if (mediaIds.isEmpty) continue;
+      final col = data['collection'];
+      final docId = data['docId'];
+      final ref = (col is String && col.isNotEmpty && docId is String && docId.isNotEmpty)
+          ? canonicalMediaRef(col, docId)
+          : 'admin_revisions/${r.id}';
+      for (final mid in mediaIds) {
+        record(mid, ref);
       }
     }
     return found;
+  }
+
+  Future<List<String>> _findCommittedRefsForMedia(String mediaId) async {
+    final all = await _scanCommittedMediaRefs();
+    return all[mediaId] ?? const <String>[];
   }
 
   @override
@@ -174,6 +221,62 @@ class FirestoreMediaRepository implements MediaRepository {
     });
     MediaCache.instance.evict(mediaId);
     _pageCursors.remove(mediaId);
+  }
+
+  @override
+  Future<({Set<String> deleted, Set<String> skippedReferenced})> deleteUnreferencedBatch(
+    Iterable<String> mediaIds, {
+    Map<String, List<String>>? committedRefsSnapshot,
+  }) async {
+    final uniqueIds = <String>[];
+    final seen = <String>{};
+    for (final id in mediaIds) {
+      if (id.isNotEmpty && seen.add(id)) uniqueIds.add(id);
+    }
+    if (uniqueIds.isEmpty) {
+      return (deleted: <String>{}, skippedReferenced: <String>{});
+    }
+
+    final committedRefs = committedRefsSnapshot ?? await _scanCommittedMediaRefs();
+    final deleted = <String>{};
+    final skippedReferenced = <String>{};
+    final toDelete = <String>[];
+    for (final mediaId in uniqueIds) {
+      if (committedRefs[mediaId]?.isNotEmpty == true) {
+        skippedReferenced.add(mediaId);
+      } else {
+        toDelete.add(mediaId);
+      }
+    }
+
+    for (var i = 0; i < toDelete.length; i += 20) {
+      final end = (i + 20) > toDelete.length ? toDelete.length : i + 20;
+      final chunk = toDelete.sublist(i, end);
+      await Future.wait([
+        for (final mediaId in chunk)
+          () async {
+            final ref = db.doc('media/$mediaId');
+            final outcome = await db.runTransaction<_BatchDeleteOutcome>((tx) async {
+              final snap = await tx.get(ref);
+              if (!snap.exists) return _BatchDeleteOutcome.missing;
+              final data = snap.data();
+              if (data != null && data['refs'] is List && (data['refs'] as List).isNotEmpty) {
+                return _BatchDeleteOutcome.referenced;
+              }
+              tx.delete(ref);
+              return _BatchDeleteOutcome.deleted;
+            });
+            if (outcome == _BatchDeleteOutcome.deleted) {
+              deleted.add(mediaId);
+              MediaCache.instance.evict(mediaId);
+              _pageCursors.remove(mediaId);
+            } else if (outcome == _BatchDeleteOutcome.referenced) {
+              skippedReferenced.add(mediaId);
+            }
+          }(),
+      ]);
+    }
+    return (deleted: deleted, skippedReferenced: skippedReferenced);
   }
 
   @override
@@ -245,7 +348,19 @@ class FirestoreMediaRepository implements MediaRepository {
 
   @override
   Future<bool> releaseDocMediaRef(String mediaId, String docPath) async {
-    final mediaRef = db.doc('media/$mediaId');
+    final deleted = await releaseDocMediaRefs([mediaId], docPath);
+    return deleted.contains(mediaId);
+  }
+
+  @override
+  Future<Set<String>> releaseDocMediaRefs(Iterable<String> mediaIds, String docPath) async {
+    final uniqueIds = <String>[];
+    final seen = <String>{};
+    for (final id in mediaIds) {
+      if (id.isNotEmpty && seen.add(id)) uniqueIds.add(id);
+    }
+    if (uniqueIds.isEmpty) return <String>{};
+
     final parts = docPath.split('/');
     final hasRevTarget = parts.length == 2 &&
         parts[0].isNotEmpty &&
@@ -253,78 +368,94 @@ class FirestoreMediaRepository implements MediaRepository {
         parts[0] != 'contact_messages';
     final revRef = hasRevTarget ? db.doc('admin_revisions/${parts[0]}__${parts[1]}') : null;
 
-    final step1 = await db.runTransaction<bool>((tx) async {
-      final snap = await tx.get(mediaRef);
-      if (!snap.exists) return false;
-      final data = snap.data();
-      if (data == null || !data.containsKey('refs') || data['refs'] is! List) {
-        // Legacy doc with no explicit `refs` field: never auto-delete on edit/delete.
-        return false;
-      }
-      final current = [
-        for (final r in data['refs'] as List)
-          if (r is String) r,
-      ];
-      final next = [
-        for (final r in current)
-          if (r != docPath) r,
-      ];
-      if (next.isNotEmpty) {
-        if (next.length != current.length) {
-          tx.update(mediaRef, {'refs': next});
-        }
-        return false;
-      }
-      if (revRef != null) {
-        final revSnap = await tx.get(revRef);
-        if (revSnap.exists && _revisionDataReferencesMedia(revSnap.data(), mediaId)) {
-          if (next.length != current.length) {
-            tx.update(mediaRef, {'refs': next});
+    final emptyCandidates = <String>[];
+    await Future.wait([
+      for (final mediaId in uniqueIds)
+        () async {
+          final mediaRef = db.doc('media/$mediaId');
+          final needsScan = await db.runTransaction<bool>((tx) async {
+            final snap = await tx.get(mediaRef);
+            if (!snap.exists) return false;
+            final data = snap.data();
+            if (data == null || !data.containsKey('refs') || data['refs'] is! List) {
+              // Legacy doc with no explicit `refs` field: never auto-delete on edit/delete.
+              return false;
+            }
+            final current = [
+              for (final r in data['refs'] as List)
+                if (r is String) r,
+            ];
+            final next = [
+              for (final r in current)
+                if (r != docPath) r,
+            ];
+            if (next.isNotEmpty) {
+              if (next.length != current.length) {
+                tx.update(mediaRef, {'refs': next});
+              }
+              return false;
+            }
+            if (revRef != null) {
+              final revSnap = await tx.get(revRef);
+              if (revSnap.exists && _revisionDataReferencesMedia(revSnap.data(), mediaId)) {
+                if (next.length != current.length) {
+                  tx.update(mediaRef, {'refs': next});
+                }
+                return false;
+              }
+            }
+            if (next.length != current.length) {
+              tx.update(mediaRef, {'refs': next});
+            }
+            return true;
+          });
+          if (needsScan) emptyCandidates.add(mediaId);
+        }(),
+    ]);
+
+    if (emptyCandidates.isEmpty) return <String>{};
+
+    final committedRefsMap = await _scanCommittedMediaRefs();
+    final deleted = <String>{};
+    await Future.wait([
+      for (final mediaId in emptyCandidates)
+        () async {
+          final mediaRef = db.doc('media/$mediaId');
+          final committedRefs = committedRefsMap[mediaId] ?? const <String>[];
+          final didDelete = await db.runTransaction<bool>((tx) async {
+            final snap = await tx.get(mediaRef);
+            if (!snap.exists) return false;
+            final data = snap.data();
+            if (data == null || !data.containsKey('refs') || data['refs'] is! List) {
+              return false;
+            }
+            final current = [
+              for (final r in data['refs'] as List)
+                if (r is String) r,
+            ];
+            if (current.isNotEmpty) return false;
+            if (committedRefs.isNotEmpty) {
+              if (committedRefs.length <= MediaLimits.maxRefs) {
+                tx.update(mediaRef, {'refs': committedRefs});
+              }
+              return false;
+            }
+            if (revRef != null) {
+              final revSnap = await tx.get(revRef);
+              if (revSnap.exists && _revisionDataReferencesMedia(revSnap.data(), mediaId)) {
+                return false;
+              }
+            }
+            tx.delete(mediaRef);
+            return true;
+          });
+          if (didDelete) {
+            deleted.add(mediaId);
+            MediaCache.instance.evict(mediaId);
+            _pageCursors.remove(mediaId);
           }
-          return false;
-        }
-      }
-      if (next.length != current.length) {
-        tx.update(mediaRef, {'refs': next});
-      }
-      return true;
-    });
-
-    if (!step1) return false;
-
-    final committedRefs = await _findCommittedRefsForMedia(mediaId);
-    final deleted = await db.runTransaction<bool>((tx) async {
-      final snap = await tx.get(mediaRef);
-      if (!snap.exists) return false;
-      final data = snap.data();
-      if (data == null || !data.containsKey('refs') || data['refs'] is! List) {
-        return false;
-      }
-      final current = [
-        for (final r in data['refs'] as List)
-          if (r is String) r,
-      ];
-      if (current.isNotEmpty) return false;
-      if (committedRefs.isNotEmpty) {
-        if (committedRefs.length <= MediaLimits.maxRefs) {
-          tx.update(mediaRef, {'refs': committedRefs});
-        }
-        return false;
-      }
-      if (revRef != null) {
-        final revSnap = await tx.get(revRef);
-        if (revSnap.exists && _revisionDataReferencesMedia(revSnap.data(), mediaId)) {
-          return false;
-        }
-      }
-      tx.delete(mediaRef);
-      return true;
-    });
-
-    if (deleted) {
-      MediaCache.instance.evict(mediaId);
-      _pageCursors.remove(mediaId);
-    }
+        }(),
+    ]);
     return deleted;
   }
 
@@ -347,7 +478,11 @@ class FirestoreMediaRepository implements MediaRepository {
   }
 
   @override
-  Future<MediaPage> listPage({int limit = 12, String? startAfterId}) async {
+  Future<MediaPage> listPage({
+    int limit = 12,
+    String? startAfterId,
+    bool decodePreviews = true,
+  }) async {
     final pageSize = limit < 1 ? 1 : limit;
     Query<Map<String, dynamic>> q = db
         .collection('media')
@@ -368,7 +503,7 @@ class FirestoreMediaRepository implements MediaRepository {
     for (final d in pageDocs) {
       _pageCursors[d.id] = d;
       final data = d.data();
-      final decoded = decodeMediaDoc(data);
+      final decoded = decodePreviews ? decodeDoc(data) : null;
       if (decoded != null && decoded.isNotEmpty) {
         MediaCache.instance.put(d.id, decoded);
       }
@@ -377,6 +512,19 @@ class FirestoreMediaRepository implements MediaRepository {
     final nextCursor = hasMore && pageDocs.isNotEmpty ? pageDocs.last.id : null;
     return (items: items, nextCursor: nextCursor, hasMore: hasMore);
   }
+}
+
+Set<String> _extractAllRevisionMediaIds(Map<String, dynamic>? revData) {
+  if (revData == null) return const <String>{};
+  final ids = <String>{...extractDocMediaIds(revData)};
+  void addFromMap(Object? raw) {
+    if (raw is! Map) return;
+    ids.addAll(extractDocMediaIds({for (final e in raw.entries) '${e.key}': e.value}));
+  }
+
+  addFromMap(revData['previous']);
+  addFromMap(revData['pendingPreRevert']);
+  return ids;
 }
 
 bool _revisionDataReferencesMedia(Map<String, dynamic>? revData, String mediaId) {
@@ -473,6 +621,13 @@ class ReadOnlyMediaRepository implements MediaRepository {
       throw UnsupportedError('ReadOnlyMediaRepository cannot delete media.');
 
   @override
+  Future<({Set<String> deleted, Set<String> skippedReferenced})> deleteUnreferencedBatch(
+    Iterable<String> mediaIds, {
+    Map<String, List<String>>? committedRefsSnapshot,
+  }) =>
+      throw UnsupportedError('ReadOnlyMediaRepository cannot delete media.');
+
+  @override
   Future<bool> canAddRef(String mediaId, String? docPath) =>
       throw UnsupportedError('ReadOnlyMediaRepository cannot update media refs.');
 
@@ -489,11 +644,19 @@ class ReadOnlyMediaRepository implements MediaRepository {
       throw UnsupportedError('ReadOnlyMediaRepository cannot release media refs.');
 
   @override
+  Future<Set<String>> releaseDocMediaRefs(Iterable<String> mediaIds, String docPath) =>
+      throw UnsupportedError('ReadOnlyMediaRepository cannot release media refs.');
+
+  @override
   Future<void> setRefs(String mediaId, List<String> refs) =>
       throw UnsupportedError('ReadOnlyMediaRepository cannot update media refs.');
 
   @override
-  Future<MediaPage> listPage({int limit = 12, String? startAfterId}) =>
+  Future<MediaPage> listPage({
+    int limit = 12,
+    String? startAfterId,
+    bool decodePreviews = true,
+  }) =>
       throw UnsupportedError('ReadOnlyMediaRepository cannot list media.');
 }
 

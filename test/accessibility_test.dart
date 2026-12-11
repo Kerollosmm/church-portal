@@ -2822,7 +2822,7 @@ class _OrphanMediaRepo implements MediaRepository {
   Future<Uint8List?> load(String mediaId) async => null;
 
   @override
-  Future<MediaPage> listPage({int limit = 12, String? startAfterId}) async => (
+  Future<MediaPage> listPage({int limit = 12, String? startAfterId, bool decodePreviews = true}) async => (
         items: [
           MediaListItem(
             id: 'orphan-1',
@@ -2840,6 +2840,15 @@ class _OrphanMediaRepo implements MediaRepository {
   @override
   Future<void> delete(String mediaId) async {
     if (deleteCompleter != null) await deleteCompleter!.future;
+  }
+
+  @override
+  Future<({Set<String> deleted, Set<String> skippedReferenced})> deleteUnreferencedBatch(
+    Iterable<String> mediaIds, {
+    Map<String, List<String>>? committedRefsSnapshot,
+  }) async {
+    if (deleteCompleter != null) await deleteCompleter!.future;
+    return (deleted: mediaIds.toSet(), skippedReferenced: <String>{});
   }
 
   @override
@@ -2939,6 +2948,15 @@ class _DeleteOnlyMedia implements MediaRepository {
       return true;
     }
     return false;
+  }
+
+  @override
+  Future<Set<String>> releaseDocMediaRefs(Iterable<String> mediaIds, String docPath) async {
+    final removed = <String>{};
+    for (final mediaId in mediaIds) {
+      if (await releaseDocMediaRef(mediaId, docPath)) removed.add(mediaId);
+    }
+    return removed;
   }
 
   @override

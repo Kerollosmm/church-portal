@@ -99,31 +99,110 @@ class _InMemoryMediaDocRef implements DocumentReference<Map<String, dynamic>> {
 }
 
 // ignore: subtype_of_sealed_class
-class _InMemoryMediaColRef implements CollectionReference<Map<String, dynamic>> {
+class _InMemoryMediaQuery implements Query<Map<String, dynamic>> {
   final _InMemoryMediaFirestore db;
-  @override
   final String path;
-  _InMemoryMediaColRef(this.db, this.path);
+  final String? orderByField;
+  final bool descending;
+  final int? limitCount;
+  final String? startAfterId;
+
+  _InMemoryMediaQuery(
+    this.db,
+    this.path, {
+    this.orderByField,
+    this.descending = false,
+    this.limitCount,
+    this.startAfterId,
+  });
+
+  @override
+  Query<Map<String, dynamic>> orderBy(Object field, {bool descending = false}) => _InMemoryMediaQuery(
+        db,
+        path,
+        orderByField: field.toString(),
+        descending: descending,
+        limitCount: limitCount,
+        startAfterId: startAfterId,
+      );
+
+  @override
+  Query<Map<String, dynamic>> limit(int limit) => _InMemoryMediaQuery(
+        db,
+        path,
+        orderByField: orderByField,
+        descending: descending,
+        limitCount: limit,
+        startAfterId: startAfterId,
+      );
+
+  @override
+  Query<Map<String, dynamic>> startAfterDocument(DocumentSnapshot<Object?> documentSnapshot) => _InMemoryMediaQuery(
+        db,
+        path,
+        orderByField: orderByField,
+        descending: descending,
+        limitCount: limitCount,
+        startAfterId: documentSnapshot.id,
+      );
+
+  @override
+  Future<QuerySnapshot<Map<String, dynamic>>> get([GetOptions? options]) async {
+    db.collectionGetCount++;
+    db.scannedCollections.add(path);
+    final prefix = '$path/';
+    final docs = <_InMemoryMediaQueryDocSnap>[
+      for (final e in db.store.entries)
+        if (e.key.startsWith(prefix) && !e.key.substring(prefix.length).contains('/'))
+          _InMemoryMediaQueryDocSnap(e.key.substring(prefix.length), e.value),
+    ];
+    if (orderByField != null) {
+      Comparable<Object>? toComparable(Object? v) {
+        if (v is Timestamp) return v.toDate();
+        if (v is Comparable<Object>) return v;
+        return null;
+      }
+
+      docs.sort((a, b) {
+        final av = toComparable(a.data()[orderByField]);
+        final bv = toComparable(b.data()[orderByField]);
+        int cmp;
+        if (av == null && bv == null) {
+          cmp = a.id.compareTo(b.id);
+        } else if (av == null) {
+          cmp = -1;
+        } else if (bv == null) {
+          cmp = 1;
+        } else {
+          cmp = av.compareTo(bv);
+        }
+        return descending ? -cmp : cmp;
+      });
+    }
+    var sliced = docs;
+    if (startAfterId != null) {
+      final idx = sliced.indexWhere((d) => d.id == startAfterId);
+      sliced = idx < 0 ? const [] : sliced.sublist(idx + 1);
+    }
+    if (limitCount != null && sliced.length > limitCount!) {
+      sliced = sliced.sublist(0, limitCount!);
+    }
+    return _InMemoryMediaQuerySnap(sliced);
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+// ignore: subtype_of_sealed_class
+class _InMemoryMediaColRef extends _InMemoryMediaQuery implements CollectionReference<Map<String, dynamic>> {
+  _InMemoryMediaColRef(super.db, super.path);
 
   @override
   DocumentReference<Map<String, dynamic>> doc([String? docId]) {
     final id = docId ?? 'auto-${++db.seq}';
     return _InMemoryMediaDocRef(db, '$path/$id');
   }
-
-  @override
-  Future<QuerySnapshot<Map<String, dynamic>>> get([GetOptions? options]) async {
-    final prefix = '$path/';
-    final docs = <QueryDocumentSnapshot<Map<String, dynamic>>>[
-      for (final e in db.store.entries)
-        if (e.key.startsWith(prefix) && !e.key.substring(prefix.length).contains('/'))
-          _InMemoryMediaQueryDocSnap(e.key.substring(prefix.length), e.value),
-    ];
-    return _InMemoryMediaQuerySnap(docs);
-  }
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 class _InMemoryMediaTx implements Transaction {
@@ -132,6 +211,7 @@ class _InMemoryMediaTx implements Transaction {
 
   @override
   Future<DocumentSnapshot<T>> get<T>(DocumentReference<T> documentReference) async {
+    db.txGetCount++;
     final path = documentReference.path;
     final id = path.split('/').last;
     return _InMemoryMediaDocSnap(id, db.store[path]) as DocumentSnapshot<T>;
@@ -160,7 +240,18 @@ class _InMemoryMediaTx implements Transaction {
 class _InMemoryMediaFirestore implements FirebaseFirestore {
   final Map<String, Map<String, dynamic>> store = {};
   int seq = 0;
+  int collectionGetCount = 0;
+  int transactionCount = 0;
+  int txGetCount = 0;
+  final List<String> scannedCollections = [];
   Future<void> Function()? onBeforeScanOrRelease;
+
+  void resetCounts() {
+    collectionGetCount = 0;
+    transactionCount = 0;
+    txGetCount = 0;
+    scannedCollections.clear();
+  }
 
   @override
   DocumentReference<Map<String, dynamic>> doc(String path) => _InMemoryMediaDocRef(this, path);
@@ -174,6 +265,7 @@ class _InMemoryMediaFirestore implements FirebaseFirestore {
     Duration timeout = const Duration(seconds: 30),
     int maxAttempts = 5,
   }) async {
+    transactionCount++;
     await onBeforeScanOrRelease?.call();
     return transactionHandler(_InMemoryMediaTx(this));
   }
@@ -219,6 +311,24 @@ class _FakeMedia implements MediaRepository {
   }
 
   @override
+  Future<({Set<String> deleted, Set<String> skippedReferenced})> deleteUnreferencedBatch(
+    Iterable<String> mediaIds, {
+    Map<String, List<String>>? committedRefsSnapshot,
+  }) async {
+    final removed = <String>{};
+    final skipped = <String>{};
+    for (final mediaId in mediaIds) {
+      if (committedRefsSnapshot?[mediaId]?.isNotEmpty == true || refs[mediaId]?.isNotEmpty == true) {
+        skipped.add(mediaId);
+        continue;
+      }
+      await delete(mediaId);
+      removed.add(mediaId);
+    }
+    return (deleted: removed, skippedReferenced: skipped);
+  }
+
+  @override
   Future<bool> canAddRef(String mediaId, String? docPath) async {
     final list = refs[mediaId];
     if (list == null) return true;
@@ -257,12 +367,21 @@ class _FakeMedia implements MediaRepository {
   }
 
   @override
+  Future<Set<String>> releaseDocMediaRefs(Iterable<String> mediaIds, String docPath) async {
+    final removed = <String>{};
+    for (final mediaId in mediaIds) {
+      if (await releaseDocMediaRef(mediaId, docPath)) removed.add(mediaId);
+    }
+    return removed;
+  }
+
+  @override
   Future<void> setRefs(String mediaId, List<String> newRefs) async {
     refs[mediaId] = List<String>.from(newRefs);
   }
 
   @override
-  Future<MediaPage> listPage({int limit = 12, String? startAfterId}) async {
+  Future<MediaPage> listPage({int limit = 12, String? startAfterId, bool decodePreviews = true}) async {
     final ids = docs.keys.toList();
     final startIdx = startAfterId == null ? 0 : (ids.indexOf(startAfterId) + 1);
     final slice = startIdx >= ids.length ? const <String>[] : ids.skip(startIdx).take(limit).toList();
@@ -277,7 +396,7 @@ class _FakeMedia implements MediaRepository {
             bytes: docs[id]!.length,
             createdAt: DateTime.utc(2026, 11, 1),
             refs: refs[id],
-            previewBytes: docs[id],
+            previewBytes: decodePreviews ? docs[id] : null,
           ),
       ],
       nextCursor: hasMore && slice.isNotEmpty ? slice.last : null,
@@ -1454,6 +1573,166 @@ void main() {
       final deletedUnused = await repo.releaseDocMediaRef('m-truly-unused', 'saints/old-doc');
       expect(deletedUnused, isTrue);
       expect(db.store.containsKey('media/m-truly-unused'), isFalse);
+    });
+
+    test('deleteUnreferencedBatch of 20 orphans runs 1 scan of 11 collections and 1 transaction per orphan', () async {
+      final db = _InMemoryMediaFirestore();
+      final orphanIds = [for (var i = 0; i < 20; i++) 'm-orphan-$i'];
+      for (final id in orphanIds) {
+        db.store['media/$id'] = {'refs': <String>[], 'contentType': 'image/webp'};
+      }
+      db.store['media/m-used-in-doc'] = {'refs': <String>[], 'contentType': 'image/webp'};
+      db.store['saints/s1'] = {
+        'image': {'source': 'inline', 'mediaId': 'm-used-in-doc'},
+      };
+      final repo = FirestoreMediaRepository(db, () => 'admin@test');
+      db.resetCounts();
+
+      final result = await repo.deleteUnreferencedBatch([...orphanIds, 'm-used-in-doc']);
+
+      expect(result.deleted, orphanIds.toSet());
+      expect(result.skippedReferenced, {'m-used-in-doc'});
+      // 1 scan of 10 mediaContentCollections + admin_revisions = 11 collection scans (never 220).
+      expect(db.collectionGetCount, 11);
+      // 1 atomic transaction (1 tx.get) per unreferenced orphan = 20 (never 40).
+      expect(db.transactionCount, 20);
+      expect(db.txGetCount, 20);
+      for (final id in orphanIds) {
+        expect(db.store.containsKey('media/$id'), isFalse);
+      }
+      expect(db.store.containsKey('media/m-used-in-doc'), isTrue);
+
+      // When caller supplies a fresh committedRefsSnapshot, zero extra collection scans run,
+      // while the atomic transaction still protects an item that gained a ref concurrently.
+      db.store['media/m-snap-orphan'] = {'refs': <String>[]};
+      db.store['media/m-snap-raced'] = {'refs': ['meetings/m1']};
+      db.resetCounts();
+      final snapRes = await repo.deleteUnreferencedBatch(
+        ['m-snap-orphan', 'm-snap-raced'],
+        committedRefsSnapshot: const {},
+      );
+      expect(db.collectionGetCount, 0);
+      expect(db.transactionCount, 2);
+      expect(snapRes.deleted, {'m-snap-orphan'});
+      expect(snapRes.skippedReferenced, {'m-snap-raced'});
+      expect(db.store.containsKey('media/m-snap-orphan'), isFalse);
+      expect(db.store.containsKey('media/m-snap-raced'), isTrue);
+    });
+
+    test('releaseDocMediaRefs shares 1 scan of 11 collections across 5 empty-ref candidates, heals stale refs, and preserves legacy docs',
+        () async {
+      final db = _InMemoryMediaFirestore();
+      db.store['media/g1'] = {'refs': ['saints/s1']};
+      db.store['media/g2'] = {'refs': ['saints/s1']};
+      db.store['media/g3'] = {'refs': ['saints/s1']};
+      db.store['media/g-healed-doc'] = {'refs': ['saints/s1']};
+      db.store['media/g-healed-rev'] = {'refs': ['saints/s1']};
+      db.store['media/g-legacy'] = {'contentType': 'image/webp'}; // no explicit refs list
+      db.store['meetings/m-live'] = {
+        'gallery': [
+          {'source': 'inline', 'mediaId': 'g-healed-doc'},
+        ],
+      };
+      db.store['admin_revisions/alerts__a1'] = {
+        'collection': 'alerts',
+        'docId': 'a1',
+        'previous': {
+          'image': {'source': 'inline', 'mediaId': 'g-healed-rev'},
+        },
+      };
+      final repo = FirestoreMediaRepository(db, () => 'admin@test');
+      db.resetCounts();
+
+      final deleted = await repo.releaseDocMediaRefs(
+        ['g1', 'g2', 'g3', 'g-healed-doc', 'g-healed-rev', 'g-legacy'],
+        'saints/s1',
+      );
+
+      // At most 1 scan of the 11 collections for all 5 empty-ref candidates.
+      expect(db.collectionGetCount, 11);
+      expect(deleted, {'g1', 'g2', 'g3'});
+      expect(db.store.containsKey('media/g1'), isFalse);
+      expect(db.store.containsKey('media/g2'), isFalse);
+      expect(db.store.containsKey('media/g3'), isFalse);
+      // Stale empty refs healed from committed references.
+      expect(db.store.containsKey('media/g-healed-doc'), isTrue);
+      expect(db.store['media/g-healed-doc']!['refs'], ['meetings/m-live']);
+      expect(db.store.containsKey('media/g-healed-rev'), isTrue);
+      expect(db.store['media/g-healed-rev']!['refs'], ['alerts/a1']);
+      // Legacy ref-less doc is never auto-deleted.
+      expect(db.store.containsKey('media/g-legacy'), isTrue);
+      expect(db.store['media/g-legacy']!.containsKey('refs'), isFalse);
+    });
+
+    test('listPage(decodePreviews: false) returns full metadata with previewBytes == null and zero base64Decode calls',
+        () async {
+      MediaCache.instance.clear();
+      final db = _InMemoryMediaFirestore();
+      final t1 = DateTime.utc(2026, 11, 20, 10, 0);
+      final t2 = DateTime.utc(2026, 11, 19, 10, 0);
+      final b64 = base64Encode(_tinyPng);
+      db.store['media/m-new'] = {
+        'dataBase64': b64,
+        'contentType': 'image/png',
+        'w': 800,
+        'h': 600,
+        'bytes': 12345,
+        'createdAt': Timestamp.fromDate(t1),
+        'createdBy': 'admin@church.org',
+        'refs': ['saints/s1'],
+      };
+      db.store['media/m-legacy'] = {
+        'dataBase64': b64,
+        'contentType': 'image/png',
+        'w': 640,
+        'h': 480,
+        'bytes': 6789,
+        'createdAt': Timestamp.fromDate(t2),
+        'createdBy': 'owner@church.org',
+      };
+
+      var decodeCalls = 0;
+      final repo = FirestoreMediaRepository(
+        db,
+        () => 'admin@church.org',
+        decodeDoc: (data) {
+          decodeCalls++;
+          return decodeMediaDoc(data);
+        },
+      );
+
+      final lazyPage = await repo.listPage(limit: 10, decodePreviews: false);
+      expect(decodeCalls, 0);
+      expect(MediaCache.instance.length, 0);
+      expect(lazyPage.hasMore, isFalse);
+      expect(lazyPage.items.length, 2);
+
+      final first = lazyPage.items[0];
+      expect(first.id, 'm-new');
+      expect(first.w, 800);
+      expect(first.h, 600);
+      expect(first.bytes, 12345);
+      expect(first.createdAt?.toUtc(), t1);
+      expect(first.createdBy, 'admin@church.org');
+      expect(first.refs, ['saints/s1']);
+      expect(first.previewBytes, isNull);
+
+      final second = lazyPage.items[1];
+      expect(second.id, 'm-legacy');
+      expect(second.w, 640);
+      expect(second.h, 480);
+      expect(second.bytes, 6789);
+      expect(second.createdAt?.toUtc(), t2);
+      expect(second.createdBy, 'owner@church.org');
+      expect(second.refs, isNull);
+      expect(second.previewBytes, isNull);
+
+      // Default decodePreviews: true decodes previews and hydrates MediaCache.
+      final eagerPage = await repo.listPage(limit: 10);
+      expect(decodeCalls, 2);
+      expect(eagerPage.items.first.previewBytes, _tinyPng);
+      expect(MediaCache.instance.contains('m-new'), isTrue);
+      expect(MediaCache.instance.contains('m-legacy'), isTrue);
     });
   });
 }

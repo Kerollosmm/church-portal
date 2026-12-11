@@ -6407,6 +6407,12 @@ class _FakePreviewMediaRepo implements MediaRepository {
   @override
   Future<void> delete(String mediaId) async {}
   @override
+  Future<({Set<String> deleted, Set<String> skippedReferenced})> deleteUnreferencedBatch(
+    Iterable<String> mediaIds, {
+    Map<String, List<String>>? committedRefsSnapshot,
+  }) async =>
+      (deleted: <String>{}, skippedReferenced: <String>{});
+  @override
   Future<bool> canAddRef(String mediaId, String? docPath) async => true;
   @override
   Future<void> addRef(String mediaId, String docPath) async {}
@@ -6415,9 +6421,11 @@ class _FakePreviewMediaRepo implements MediaRepository {
   @override
   Future<bool> releaseDocMediaRef(String mediaId, String docPath) async => false;
   @override
+  Future<Set<String>> releaseDocMediaRefs(Iterable<String> mediaIds, String docPath) async => <String>{};
+  @override
   Future<void> setRefs(String mediaId, List<String> refs) async {}
   @override
-  Future<MediaPage> listPage({int limit = 12, String? startAfterId}) async =>
+  Future<MediaPage> listPage({int limit = 12, String? startAfterId, bool decodePreviews = true}) async =>
       const (items: <MediaListItem>[], nextCursor: null, hasMore: false);
 }
 

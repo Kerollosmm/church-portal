@@ -265,6 +265,9 @@ void main() {
 
       expect(() => repo.upload(dummyImg, alt: 'test'), throwsUnsupportedError);
       expect(() => repo.delete('media-1'), throwsUnsupportedError);
+      expect(() => repo.deleteUnreferencedBatch(['media-1', 'media-2']), throwsUnsupportedError);
+      expect(() => repo.releaseDocMediaRefs(['media-1'], 'saints/s1'), throwsUnsupportedError);
+      expect(() => repo.listPage(decodePreviews: false), throwsUnsupportedError);
     });
   });
 }

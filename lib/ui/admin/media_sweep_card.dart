@@ -39,6 +39,7 @@ class _MediaSweepCardState extends State<MediaSweepCard> {
   int _progressDone = 0;
   int _progressTotal = 0;
   MediaAuditResult? _result;
+  List<MediaListItem>? _auditedMediaItems;
   String? _error;
 
   bool get _busy => _scanning || _deleting || _backfilling;
@@ -48,6 +49,7 @@ class _MediaSweepCardState extends State<MediaSweepCard> {
     super.didUpdateWidget(oldWidget);
     if (widget.repo != oldWidget.repo) {
       _result = null;
+      _auditedMediaItems = null;
       _error = null;
     }
   }
@@ -61,7 +63,8 @@ class _MediaSweepCardState extends State<MediaSweepCard> {
     return isAr ? '$kb ك.ب' : '$kb KB';
   }
 
-  Future<MediaAuditResult> _loadAndAudit(MediaRepository media) async {
+  Future<({List<({String collection, String docId, Map<String, dynamic> data})> allDocs, List<Map<String, dynamic>> allRevisions})>
+      _scanLiveDocsAndRevisions() async {
     final colFutures = [
       for (final col in imageCollections) widget.repo.getCollectionOnce(col),
     ];
@@ -76,27 +79,51 @@ class _MediaSweepCardState extends State<MediaSweepCard> {
         allDocs.add((collection: col, docId: d.id, data: d.data));
       }
     }
+    return (
+      allDocs: allDocs,
+      allRevisions: [for (final r in revDocs) r.data],
+    );
+  }
 
+  Future<List<MediaListItem>> _loadMediaMetadata(MediaRepository media) async {
     final mediaItems = <MediaListItem>[];
     String? cursor;
     while (true) {
-      final page = await media.listPage(limit: 20, startAfterId: cursor);
+      final page = await media.listPage(
+        limit: 20,
+        startAfterId: cursor,
+        decodePreviews: false,
+      );
       for (final item in page.items) {
-        final bytes = item.previewBytes;
-        if (bytes != null && bytes.isNotEmpty) {
-          MediaCache.instance.put(item.id, bytes);
-        }
         mediaItems.add(item.withoutPreviewBytes());
       }
       if (!page.hasMore || page.nextCursor == null || page.nextCursor == cursor) break;
       cursor = page.nextCursor;
     }
+    return mediaItems;
+  }
 
+  Future<MediaAuditResult> _auditWithLiveDocs(List<MediaListItem> mediaItems) async {
+    final live = await _scanLiveDocsAndRevisions();
     final now = (widget.clock?.call() ?? DateTime.now()).toUtc();
     return auditMediaLibrary(
       mediaItems: mediaItems,
-      allDocs: allDocs,
-      allRevisions: [for (final r in revDocs) r.data],
+      allDocs: live.allDocs,
+      allRevisions: live.allRevisions,
+      now: now,
+    );
+  }
+
+  Future<MediaAuditResult> _loadAndAudit(MediaRepository media) async {
+    final liveFuture = _scanLiveDocsAndRevisions();
+    final mediaItems = await _loadMediaMetadata(media);
+    final live = await liveFuture;
+    _auditedMediaItems = mediaItems;
+    final now = (widget.clock?.call() ?? DateTime.now()).toUtc();
+    return auditMediaLibrary(
+      mediaItems: mediaItems,
+      allDocs: live.allDocs,
+      allRevisions: live.allRevisions,
       now: now,
     );
   }
@@ -154,9 +181,12 @@ class _MediaSweepCardState extends State<MediaSweepCard> {
     final deletedIds = <String>{};
     var skippedReferenced = 0;
     try {
-      // Re-audit live docs & revisions right before deleting so scan-time
-      // orphans that gained a reference after the scan are skipped safely.
-      final freshAudit = await _loadAndAudit(media);
+      // Re-audit live docs & revisions once right before deleting (reusing the
+      // audited media metadata list) so scan-time orphans that gained a
+      // reference after the scan are skipped safely without re-scanning per item.
+      final mediaItems = _auditedMediaItems ?? await _loadMediaMetadata(media);
+      _auditedMediaItems = mediaItems;
+      final freshAudit = await _auditWithLiveDocs(mediaItems);
       final freshOrphanIds = {for (final o in freshAudit.orphanItems) o.id};
       final stillDeletable = <MediaListItem>[
         for (final item in orphans)
@@ -166,24 +196,31 @@ class _MediaSweepCardState extends State<MediaSweepCard> {
       if (!mounted) return;
       setState(() => _progressTotal = stillDeletable.length);
 
+      final freshCommittedRefs = <String, List<String>>{
+        ...freshAudit.refsMap,
+        for (final id in freshAudit.overflowedIds) id: const ['overflow'],
+      };
+
       for (var i = 0; i < stillDeletable.length; i += 20) {
         final end = (i + 20) > stillDeletable.length ? stillDeletable.length : i + 20;
         final chunk = stillDeletable.sublist(i, end);
-        await Future.wait([
-          for (final item in chunk)
-            media.delete(item.id).then((_) {
-              deletedIds.add(item.id);
-              MediaCache.instance.evict(item.id);
-            }).catchError((Object e) {
-              if (e is MediaReferencedException) {
-                skippedReferenced++;
-                return;
-              }
-              throw e;
-            }),
-        ]);
+        final res = await media.deleteUnreferencedBatch(
+          [for (final item in chunk) item.id],
+          committedRefsSnapshot: freshCommittedRefs,
+        );
+        deletedIds.addAll(res.deleted);
+        skippedReferenced += res.skippedReferenced.length;
+        for (final id in res.deleted) {
+          MediaCache.instance.evict(id);
+        }
         if (!mounted) return;
         setState(() => _progressDone = deletedIds.length);
+      }
+      if (deletedIds.isNotEmpty) {
+        _auditedMediaItems = [
+          for (final item in mediaItems)
+            if (!deletedIds.contains(item.id)) item,
+        ];
       }
       if (!mounted) return;
       final doneMsg = skippedReferenced > 0
@@ -197,6 +234,12 @@ class _MediaSweepCardState extends State<MediaSweepCard> {
         ?..hideCurrentSnackBar()
         ..showSnackBar(SnackBar(content: Text(doneMsg)));
     } catch (e) {
+      if (deletedIds.isNotEmpty && _auditedMediaItems != null) {
+        _auditedMediaItems = [
+          for (final item in _auditedMediaItems!)
+            if (!deletedIds.contains(item.id)) item,
+        ];
+      }
       if (!mounted) return;
       setState(() {
         _result = _result?.withoutDeletedIds(deletedIds);
@@ -221,9 +264,12 @@ class _MediaSweepCardState extends State<MediaSweepCard> {
 
     var updated = 0;
     try {
-      // Re-audit live docs, revisions, and media right before writing so a
-      // photo reused after the initial scan is never overwritten with stale refs.
-      final freshAudit = await _loadAndAudit(media);
+      // Re-audit live docs & revisions right before writing (reusing the
+      // audited media metadata list) so a photo reused after the initial scan
+      // is never overwritten with stale refs.
+      final mediaItems = _auditedMediaItems ?? await _loadMediaMetadata(media);
+      _auditedMediaItems = mediaItems;
+      final freshAudit = await _auditWithLiveDocs(mediaItems);
       final entries = freshAudit.backfillTargets.entries.toList();
       if (!mounted) return;
       if (entries.isEmpty) {
@@ -239,17 +285,36 @@ class _MediaSweepCardState extends State<MediaSweepCard> {
       }
       setState(() => _progressTotal = entries.length);
 
+      final writtenRefs = <String, List<String>>{};
       for (var i = 0; i < entries.length; i += 20) {
         final end = (i + 20) > entries.length ? entries.length : i + 20;
         final chunk = entries.sublist(i, end);
         await Future.wait([
           for (final e in chunk)
             media.setRefs(e.key, e.value).then((_) {
+              writtenRefs[e.key] = List<String>.from(e.value);
               updated++;
             }),
         ]);
         if (!mounted) return;
         setState(() => _progressDone = updated);
+      }
+      if (writtenRefs.isNotEmpty) {
+        _auditedMediaItems = [
+          for (final item in mediaItems)
+            if (writtenRefs.containsKey(item.id))
+              MediaListItem(
+                id: item.id,
+                w: item.w,
+                h: item.h,
+                bytes: item.bytes,
+                createdAt: item.createdAt,
+                createdBy: item.createdBy,
+                refs: writtenRefs[item.id],
+              )
+            else
+              item,
+        ];
       }
       if (!mounted) return;
       final doneMsg = context.tr('adv_sweepBackfillDone', {'n': '$updated'});
