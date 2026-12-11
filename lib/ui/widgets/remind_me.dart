@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/l10n.dart';
 import '../../core/theme.dart';
 import '../../data/reminder_store.dart';
+import '../../domain/push.dart';
 import '../../domain/reminders.dart';
 import '../../state/providers.dart';
 import 'deferred_action.dart';
@@ -118,6 +119,10 @@ class _RemindMeButtonState extends ConsumerState<RemindMeButton> {
     );
 
     final isSet = activeReminder != null;
+    final pushEnv = ref.watch(pushEnvProvider);
+    final perm = ref.watch(pushPermissionProvider);
+    final prefs = ref.watch(pushPrefsProvider);
+    final deliveryActive = pushEnv.isSupported && perm == 'granted' && prefs.types.contains(NotifyType.reminders);
     final pal = context.pal;
     final titleText = context.pick(widget.title['ar'] ?? '', widget.title['en'] ?? '');
 
@@ -141,15 +146,25 @@ class _RemindMeButtonState extends ConsumerState<RemindMeButton> {
       child: isSet
           ? OutlinedButton.icon(
               icon: _loading
-                  ? DeferredActionSpinner(color: pal.goldText)
-                  : Icon(Icons.notifications_active, size: 18, color: pal.goldText),
+                  ? DeferredActionSpinner(color: deliveryActive ? pal.goldText : pal.muted)
+                  : Icon(
+                      deliveryActive ? Icons.notifications_active : Icons.notifications_off_outlined,
+                      size: 18,
+                      color: deliveryActive ? pal.goldText : pal.muted,
+                    ),
               label: Text(
-                context.tr('remindMeSet', {'lead': leadLabel(activeReminder.lead, context.isAr ? 'ar' : 'en')}),
-                style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold, color: pal.goldText),
+                deliveryActive
+                    ? context.tr('remindMeSet', {'lead': leadLabel(activeReminder.lead, context.isAr ? 'ar' : 'en')})
+                    : context.tr('remindMePaused'),
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.bold,
+                  color: deliveryActive ? pal.goldText : pal.muted,
+                ),
               ),
               style: OutlinedButton.styleFrom(
                 minimumSize: const Size(48, 48),
-                side: BorderSide(color: pal.goldText),
+                side: BorderSide(color: deliveryActive ? pal.goldText : pal.muted.withValues(alpha: 0.6)),
                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
               ),
               onPressed: handleTap,

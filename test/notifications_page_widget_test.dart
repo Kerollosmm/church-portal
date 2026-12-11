@@ -247,7 +247,7 @@ void main() {
     ));
     await tester.pumpAndSettle();
 
-    expect(find.text('إشعارات وتنبيهات الكنيسة'), findsOneWidget);
+    expect(find.text('اختر التنبيهات التي تريدها'), findsOneWidget);
     expect(find.text('تنويهات وأخبار'), findsOneWidget);
     expect(find.text('مواسم وأعياد خاصة'), findsOneWidget);
     expect(find.text('تذكيراتي'), findsWidgets);
@@ -478,11 +478,13 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('ذكّرني'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('حفظ التذكير'));
+    await tester.ensureVisible(find.byKey(const Key('remindSaveWithoutAlertsBtn')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('remindSaveWithoutAlertsBtn')));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('remindSheetError')), findsOneWidget);
     expect(find.textContaining('تعذّر حفظ التذكير'), findsOneWidget);
-    expect(find.text('حفظ التذكير'), findsOneWidget); // still open
+    expect(find.byKey(const Key('remindSaveWithoutAlertsBtn')), findsOneWidget); // still open
   });
 
   testWidgets('OEM battery optimization card is not rendered on /notifications (Web & Android)', (tester) async {
@@ -603,12 +605,12 @@ void main() {
 
     expect(pushEnv.requestCalls, 0);
 
-    // Tap switch
+    // Switch is disabled when iosNeedsInstall
     await tester.tap(find.text('تنويهات وأخبار'));
     await tester.pumpAndSettle();
 
     expect(pushEnv.requestCalls, 0);
-    expect(find.text('لتفعيل الإشعارات على iPhone، أضف الموقع أولاً إلى الشاشة الرئيسية.'), findsOneWidget);
+    expect(find.byKey(const Key('notificationsLockedHint')), findsOneWidget);
     expect(find.text('إيقاف كل الإشعارات'), findsNothing);
   });
 
@@ -641,12 +643,12 @@ void main() {
 
     expect(pushEnv.requestCalls, 0);
 
-    // Tap switch
+    // Switch is disabled when inAppBrowser
     await tester.tap(find.text('تنويهات وأخبار'));
     await tester.pumpAndSettle();
 
     expect(pushEnv.requestCalls, 0);
-    expect(find.text('أنت تفتح الموقع من داخل تطبيق. انسخ الرابط وافتحه في متصفحك الأساسي لتفعيل الإشعارات.'), findsOneWidget);
+    expect(find.byKey(const Key('notificationsLockedHint')), findsOneWidget);
     expect(find.text('إيقاف كل الإشعارات'), findsNothing);
   });
 
@@ -679,8 +681,10 @@ void main() {
 
     expect(find.text('إيقاف كل الإشعارات'), findsOneWidget);
 
-    // Tap unsubscribe all
+    // Tap unsubscribe all and confirm
     await tester.tap(find.text('إيقاف كل الإشعارات'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('confirmDialogConfirmBtn')));
     await tester.pumpAndSettle();
 
     expect(find.text('تم إيقاف جميع الإشعارات'), findsOneWidget);
@@ -951,6 +955,8 @@ void main() {
     // Tap unsubscribe all when syncedToken is null: must not request permission or enable
     await tester.tap(find.text('إيقاف كل الإشعارات'));
     await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('confirmDialogConfirmBtn')));
+    await tester.pumpAndSettle();
 
     expect(pushEnv.requestCalls, 0);
     expect(pushEnv.enableCalls, 0);
@@ -1022,6 +1028,8 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('إيقاف كل الإشعارات'));
     await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('confirmDialogConfirmBtn')));
+    await tester.pumpAndSettle();
     expect(writes.length, 2);
     expect(writes.last['want'], isEmpty);
     expect(find.text('تم إيقاف جميع الإشعارات'), findsOneWidget);
@@ -1056,6 +1064,8 @@ void main() {
     await tester.ensureVisible(find.text('إيقاف كل الإشعارات'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('إيقاف كل الإشعارات'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('confirmDialogConfirmBtn')));
     await tester.pumpAndSettle();
 
     expect(find.text('تم إيقاف جميع الإشعارات'), findsNothing);
@@ -1124,13 +1134,17 @@ void main() {
     await tester.pump();
     await tester.tap(find.text('إيقاف كل الإشعارات'));
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.byKey(const Key('confirmDialogConfirmBtn')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
 
     enableCompleter.complete('test_token');
     await tester.pump();
     await tester.pump(const Duration(seconds: 10));
     await tester.pumpAndSettle();
 
-    expect(writes, isEmpty);
+    expect(writes.every((w) => (w['want'] as List).isEmpty), isTrue);
     expect(find.text('تم إيقاف جميع الإشعارات'), findsOneWidget);
     expect(find.text('إيقاف كل الإشعارات'), findsNothing);
   });
@@ -1417,15 +1431,26 @@ void main() {
     ));
     await tester.pumpAndSettle();
 
+    // Switches are locked when permission is denied, while Unsubscribe All still clears & syncs
     await tester.tap(find.text('تنويهات وأخبار'));
+    await tester.pumpAndSettle();
+    expect(writes, isEmpty);
+
+    await tester.ensureVisible(find.text('إيقاف كل الإشعارات'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('إيقاف كل الإشعارات'));
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.byKey(const Key('confirmDialogConfirmBtn')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
     await tester.pump(const Duration(seconds: 10));
     await tester.pumpAndSettle();
 
     expect(pushEnv.requestCalls, 0);
     expect(pushEnv.enableCalls, 0);
     expect(writes, hasLength(1));
-    expect((writes.single['want'] as List).cast<String>(), ['web_seasons_ar']);
+    expect((writes.single['want'] as List).cast<String>(), isEmpty);
   });
 
   testWidgets('clipboard failure reveals manual link fallback and preview URL strips query/fragment', (tester) async {
@@ -1696,7 +1721,7 @@ void main() {
         installEnv: FakeTestInstallEnv(),
       ));
       await tester.pumpAndSettle();
-      expect(find.textContaining('التطبيقات ← كنيسة مكسيموس ودوماديوس'), findsOneWidget);
+      expect(find.textContaining('افتح إعدادات الهاتف ثم التطبيقات'), findsOneWidget);
       expect(find.textContaining('iPhone'), findsNothing);
       expect(find.textContaining('شريط العنوان'), findsNothing);
     } finally {
@@ -1902,6 +1927,8 @@ void main() {
     await tester.ensureVisible(find.text('إيقاف كل الإشعارات'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('إيقاف كل الإشعارات'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('confirmDialogConfirmBtn')));
     await tester.pumpAndSettle();
     expect(writes.last['want'], isEmpty);
   });

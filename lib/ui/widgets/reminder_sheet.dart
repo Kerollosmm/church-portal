@@ -1,17 +1,23 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/launch.dart';
 import '../../core/l10n.dart';
+import '../../core/push_env.dart';
 import '../../core/theme.dart';
+import '../../data/error_reporting.dart';
 import '../../data/reminder_store.dart';
+import '../../data/web_push_repository.dart' deferred as web_push;
 import '../../domain/cairo_time.dart';
 import '../../domain/calendar_ics.dart';
 import '../../domain/push.dart';
 import '../../domain/reminders.dart';
 import '../../domain/time_format.dart';
+import '../../state/notify_providers.dart';
 import '../../state/providers.dart';
+import 'deferred_action.dart';
 import 'ics_download.dart';
 
 /// Strings only this deferred chunk uses (registered before it builds).
@@ -39,6 +45,23 @@ const Map<String, List<String>> reminderSheetStrings = {
   'myRemindersClearExpired': ['مسح التذكيرات المنتهية', 'Clear expired reminders'],
   'remindStorageError': ['تعذّر حفظ التذكير على هذا الجهاز — قد يكون التخزين ممتلئًا أو مقفولًا في وضع التصفح الخاص.', 'Could not save the reminder on this device — storage may be full or blocked in private browsing.'],
   'remindNoLeadLeft': ['فاتت كل مواعيد التنبيه لهذه المرة.', 'All reminder times for this occurrence have passed.'],
+  'remindPausedNoticeDefault': [
+    'الإشعارات غير مفعّلة على هذا الجهاز — لن يصلك التنبيه حتى تسمح بها.',
+    'Notifications are off on this device — alerts will not fire until enabled.',
+  ],
+  'remindPausedNoticeTypeOff': [
+    'تم إيقاف نوع «تذكيراتي» في إعدادات الإشعارات — فعّله ليصلك التنبيه.',
+    '"My reminders" alerts are turned off — enable them to receive alerts.',
+  ],
+  'remindPausedNoticeBlocked': [
+    'الإشعارات محظورة في المتصفح أو الجهاز — افتح صفحة الإشعارات لمعرفة طريقة التفعيل.',
+    'Notifications are blocked — open Notification settings for instructions to enable them.',
+  ],
+  'remindEnableAndSaveBtn': ['تفعيل الإشعارات وحفظ التذكير', 'Enable notifications & save'],
+  'remindSaveWithoutAlertsBtn': ['حفظ بدون تنبيهات الآن', 'Save without alerts for now'],
+  'remindOpenNotificationsBtn': ['إعدادات الإشعارات', 'Notification settings'],
+  'remindDeletedMsg': ['تم حذف التذكير', 'Reminder removed'],
+  'remindUndoAction': ['تراجع', 'Undo'],
 };
 
 /// Displays the bottom sheet allowing the visitor to configure and save a reminder.
@@ -177,14 +200,33 @@ int? initialReminderLead({
   return valid.isEmpty ? null : valid.last;
 }
 
-class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> {
+class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> with WidgetsBindingObserver {
   int? _selectedLead;
   late bool _every;
   bool _storageError = false;
+  bool _enabling = false;
+  final _deferredHandle = DeferredActionHandle();
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _deferredHandle.dispose();
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && !(widget.isWeb ?? kIsWeb)) {
+      ref.read(pushEnvProvider).refreshPermission().then((_) {
+        if (mounted) ref.invalidate(pushPermissionProvider);
+      });
+    }
+  }
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     final pushSettings = ref.read(pushSettingsProvider);
     final now = ref.read(nowProvider).value ?? DateTime.now();
     _every = widget.existing?.every ?? false;
@@ -231,6 +273,13 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> {
     final web = widget.isWeb ?? kIsWeb;
     final pal = context.pal;
     final pushSettings = ref.watch(pushSettingsProvider);
+    final pushEnv = ref.watch(pushEnvProvider);
+    final perm = ref.watch(pushPermissionProvider);
+    final prefs = ref.watch(pushPrefsProvider);
+    final isBlocked = !pushEnv.isSupported || perm == 'denied';
+    final deliveryActive = pushEnv.isSupported && perm == 'granted' && prefs.types.contains(NotifyType.reminders);
+    final canWebEnable = !web || pushSettings.canRequestPermission || perm == 'granted';
+    final canRequestOrEnable = !isBlocked && !deliveryActive && canWebEnable;
     final leads = pushSettings.reminderLeads;
     final now = ref.watch(nowProvider).value ?? DateTime.now();
     // Saveable only with an offered lead whose fire time is still ahead.
@@ -463,83 +512,23 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> {
 
                   const SizedBox(height: 18),
 
+                  if (!deliveryActive)
+                    _buildPausedNotice(
+                      context,
+                      pal,
+                      isBlocked: isBlocked,
+                      permGranted: perm == 'granted',
+                    ),
+
                   // Buttons
-                  LayoutBuilder(
-                    builder: (context, constraints) {
-                      final textScale = MediaQuery.textScalerOf(context).scale(16) / 16;
-                      final isNarrow = constraints.maxWidth < 280 || textScale >= 1.4;
-
-                      final cancelBtn = widget.existing != null
-                          ? OutlinedButton(
-                              style: OutlinedButton.styleFrom(
-                                minimumSize: const Size(48, 48),
-                                foregroundColor: pal.alert,
-                                side: BorderSide(color: pal.alert),
-                              ),
-                              onPressed: () {
-                                ref
-                                    .read(userRemindersProvider.notifier)
-                                    .remove(widget.eventKey, occurrence: widget.existing!.occurrence);
-                                Navigator.of(context).pop();
-                              },
-                              child: Text(context.tr('remindCancelButton')),
-                            )
-                          : null;
-
-                      final saveBtn = FilledButton(
-                        style: FilledButton.styleFrom(minimumSize: const Size(48, 48)),
-                        onPressed: !canSave
-                            ? null
-                            : () {
-                                // «كل مرة» covers every occurrence: stored without one.
-                                final reminder = Reminder(
-                                  eventKey: widget.eventKey,
-                                  occurrence: _every ? null : widget.occurrence,
-                                  lead: _selectedLead!,
-                                  every: _every,
-                                  title: widget.title,
-                                  startsAt: widget.startsAt,
-                                  createdAt: DateTime.now().toUtc(),
-                                );
-                                final result = ref
-                                    .read(userRemindersProvider.notifier)
-                                    .put(reminder, replacing: widget.existing);
-                                switch (result) {
-                                  case ReminderPutResult.ok:
-                                    Navigator.of(context).pop();
-                                  case ReminderPutResult.storageError:
-                                    setState(() => _storageError = true);
-                                  case ReminderPutResult.full:
-                                    final messenger = ScaffoldMessenger.of(context);
-                                    final msg = context.tr('myRemindersMaxReached');
-                                    Navigator.of(context).pop();
-                                    messenger.showSnackBar(SnackBar(content: Text(msg)));
-                                }
-                              },
-                        child: Text(context.tr('remindSaveButton')),
-                      );
-
-                      if (isNarrow && cancelBtn != null) {
-                        return Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            saveBtn,
-                            const SizedBox(height: 8),
-                            cancelBtn,
-                          ],
-                        );
-                      }
-
-                      return Row(
-                        children: [
-                          if (cancelBtn != null) ...[
-                            cancelBtn,
-                            const SizedBox(width: 10),
-                          ],
-                          Expanded(child: saveBtn),
-                        ],
-                      );
-                    },
+                  _buildActionButtons(
+                    context,
+                    pal,
+                    canSave: canSave,
+                    canRequestOrEnable: canRequestOrEnable,
+                    web: web,
+                    pushEnv: pushEnv,
+                    pushSettings: pushSettings,
                   ),
                 ],
               ),
@@ -548,6 +537,269 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> {
         ),
       ),
     );
+  }
+
+  Widget _buildPausedNotice(
+    BuildContext context,
+    OccasionColors pal, {
+    required bool isBlocked,
+    required bool permGranted,
+  }) {
+    final msgKey = isBlocked
+        ? 'remindPausedNoticeBlocked'
+        : (permGranted ? 'remindPausedNoticeTypeOff' : 'remindPausedNoticeDefault');
+    return Container(
+      key: const Key('remindPermissionNotice'),
+      margin: const EdgeInsets.only(bottom: 14),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: pal.goldText.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: pal.goldText.withValues(alpha: 0.45)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(Icons.notifications_off_outlined, size: 18, color: pal.goldText),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  context.tr(msgKey),
+                  style: TextStyle(fontSize: 12.5, color: pal.ink, height: 1.45),
+                ),
+              ),
+            ],
+          ),
+          if (isBlocked) ...[
+            const SizedBox(height: 6),
+            TextButton.icon(
+              key: const Key('remindOpenNotificationsBtn'),
+              style: TextButton.styleFrom(
+                minimumSize: const Size(48, 48),
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+              ),
+              icon: const Icon(Icons.settings_outlined, size: 16),
+              label: Text(context.tr('remindOpenNotificationsBtn')),
+              onPressed: () {
+                final router = GoRouter.maybeOf(context);
+                Navigator.of(context).pop();
+                router?.go('/notifications');
+              },
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  void _saveReminder(BuildContext context) {
+    // «كل مرة» covers every occurrence: stored without one.
+    final reminder = Reminder(
+      eventKey: widget.eventKey,
+      occurrence: _every ? null : widget.occurrence,
+      lead: _selectedLead!,
+      every: _every,
+      title: widget.title,
+      startsAt: widget.startsAt,
+      createdAt: DateTime.now().toUtc(),
+    );
+    final result = ref.read(userRemindersProvider.notifier).put(reminder, replacing: widget.existing);
+    switch (result) {
+      case ReminderPutResult.ok:
+        Navigator.of(context).pop();
+      case ReminderPutResult.storageError:
+        setState(() => _storageError = true);
+      case ReminderPutResult.full:
+        final messenger = ScaffoldMessenger.of(context);
+        final msg = context.tr('myRemindersMaxReached');
+        Navigator.of(context).pop();
+        messenger.showSnackBar(SnackBar(content: Text(msg)));
+    }
+  }
+
+  Widget _buildActionButtons(
+    BuildContext context,
+    OccasionColors pal, {
+    required bool canSave,
+    required bool canRequestOrEnable,
+    required bool web,
+    required PushEnv pushEnv,
+    required PushSettings pushSettings,
+  }) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final textScale = MediaQuery.textScalerOf(context).scale(16) / 16;
+        final isNarrow = constraints.maxWidth < 280 || textScale >= 1.4;
+        final cancelBtn = _buildCancelButton(context, pal);
+
+        if (canRequestOrEnable) {
+          return _buildEnableActions(
+            context,
+            pal,
+            canSave: canSave,
+            isNarrow: isNarrow,
+            cancelBtn: cancelBtn,
+            web: web,
+            pushEnv: pushEnv,
+            pushSettings: pushSettings,
+          );
+        }
+
+        final saveBtn = FilledButton(
+          style: FilledButton.styleFrom(minimumSize: const Size(48, 48)),
+          onPressed: !canSave || _enabling ? null : () => _saveReminder(context),
+          child: Text(context.tr('remindSaveButton')),
+        );
+        if (isNarrow && cancelBtn != null) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [saveBtn, const SizedBox(height: 8), cancelBtn],
+          );
+        }
+        return Row(
+          children: [
+            if (cancelBtn != null) ...[cancelBtn, const SizedBox(width: 10)],
+            Expanded(child: saveBtn),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget? _buildCancelButton(BuildContext context, OccasionColors pal) {
+    final existing = widget.existing;
+    if (existing == null) return null;
+    return OutlinedButton(
+      style: OutlinedButton.styleFrom(
+        minimumSize: const Size(48, 48),
+        foregroundColor: pal.alert,
+        side: BorderSide(color: pal.alert),
+      ),
+      onPressed: () {
+        ref.read(userRemindersProvider.notifier).remove(widget.eventKey, occurrence: existing.occurrence);
+        Navigator.of(context).pop();
+      },
+      child: Text(context.tr('remindCancelButton')),
+    );
+  }
+
+  Widget _buildEnableActions(
+    BuildContext context,
+    OccasionColors pal, {
+    required bool canSave,
+    required bool isNarrow,
+    required Widget? cancelBtn,
+    required bool web,
+    required PushEnv pushEnv,
+    required PushSettings pushSettings,
+  }) {
+    final enableBtn = FilledButton.icon(
+      key: const Key('remindEnableAndSaveBtn'),
+      style: FilledButton.styleFrom(minimumSize: const Size(48, 48)),
+      icon: _enabling
+          ? SizedBox(
+              width: 18,
+              height: 18,
+              child: CircularProgressIndicator(strokeWidth: 2, color: pal.disabledSpinnerFor()),
+            )
+          : const Icon(Icons.notifications_active_outlined, size: 18),
+      onPressed: !canSave || _enabling
+          ? null
+          : () => _enableAndSave(context, web: web, pushEnv: pushEnv, pushSettings: pushSettings),
+      label: Text(context.tr('remindEnableAndSaveBtn')),
+    );
+    final quietBtn = TextButton(
+      key: const Key('remindSaveWithoutAlertsBtn'),
+      style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+      onPressed: !canSave || _enabling ? null : () => _saveReminder(context),
+      child: Text(context.tr('remindSaveWithoutAlertsBtn'), style: TextStyle(color: pal.muted)),
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        enableBtn,
+        const SizedBox(height: 6),
+        if (cancelBtn != null && !isNarrow)
+          Row(children: [cancelBtn, const SizedBox(width: 8), Expanded(child: quietBtn)])
+        else ...[
+          quietBtn,
+          if (cancelBtn != null) ...[const SizedBox(height: 6), cancelBtn],
+        ],
+      ],
+    );
+  }
+
+  Future<void> _enableAndSave(
+    BuildContext context, {
+    required bool web,
+    required PushEnv pushEnv,
+    required PushSettings pushSettings,
+  }) async {
+    setState(() => _enabling = true);
+    var syncOk = true;
+    try {
+      if (ref.read(pushPermissionProvider) != 'granted') {
+        final res = await pushEnv.requestPermission();
+        ref.invalidate(pushPermissionProvider);
+        if (!mounted || !context.mounted) return;
+        if (res != 'granted') {
+          setState(() => _enabling = false);
+          return;
+        }
+      }
+      if (!ref.read(pushPrefsProvider).types.contains(NotifyType.reminders)) {
+        ref.read(pushPrefsProvider.notifier).toggleType(NotifyType.reminders);
+      }
+      if (web) {
+        syncOk = await _syncWebPushOnEnable(pushEnv, pushSettings);
+      } else {
+        ref.read(notifyPlannerProvider).scheduleReplan();
+      }
+    } catch (e, st) {
+      ErrorReporting.capture(e, st, section: 'notifications', source: 'reminder_sheet_enable');
+      syncOk = false;
+    }
+    if (!mounted || !context.mounted) return;
+    setState(() => _enabling = false);
+    if (!syncOk) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(context.tr('remindStorageError'))),
+      );
+      return;
+    }
+    final now = ref.read(nowProvider).value ?? DateTime.now();
+    final lead = _selectedLead;
+    if (lead == null || !pushSettings.reminderLeads.contains(lead) || _leadPast(lead, now)) {
+      return;
+    }
+    _saveReminder(context);
+  }
+
+  Future<bool> _syncWebPushOnEnable(PushEnv pushEnv, PushSettings pushSettings) async {
+    final loaded = await loadDeferredLibraryWithStaleReload(
+      loadLibrary: web_push.loadLibrary,
+      section: 'notifications',
+      source: 'reminder_sheet_enable',
+      handle: _deferredHandle,
+    );
+    if (!loaded || !mounted) return false;
+    final repo = web_push.WebPushRepository.sharedFor(pushEnv);
+    if (!repo.canWriteInEnvironment) return true;
+    if (repo.syncedToken == null) {
+      if (pushSettings.vapidKey.trim().isEmpty) return false;
+      final token = await repo.enable(vapidKey: pushSettings.vapidKey);
+      if (token == null) return false;
+    }
+    if (repo.syncedToken != null && mounted) {
+      await repo.syncPreferences(
+        prefs: ref.read(pushPrefsProvider),
+        reminders: ref.read(userRemindersProvider),
+      );
+    }
+    return repo.syncedToken != null;
   }
 }
 
@@ -633,62 +885,72 @@ class MyRemindersSection extends ConsumerWidget {
                 ),
                 child: Icon(Icons.delete_outline, color: pal.onPrimary),
               ),
-              onDismissed: (_) {
-                ref.read(userRemindersProvider.notifier).remove(r.eventKey, occurrence: r.occurrence);
-              },
-              child: Container(
-                padding: const EdgeInsets.all(14),
-                decoration: BoxDecoration(
-                  color: pal.surface,
+              onDismissed: (_) => _removeWithUndo(context, ref, r),
+              child: Material(
+                color: pal.surface,
+                shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: pal.hairline),
+                  side: BorderSide(color: pal.hairline),
                 ),
-                child: Row(
-                  children: [
-                    Icon(
-                      expired ? Icons.event_busy : Icons.alarm,
-                      color: expired ? pal.muted : pal.goldText,
-                      size: 24,
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            title.isNotEmpty ? title : r.eventKey,
-                            style: TextStyle(
-                              fontWeight: FontWeight.bold,
-                              fontSize: 14.5,
-                              color: expired ? pal.muted : pal.ink,
-                            ),
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            '$dateStr • $timeStr • $lead',
-                            style: TextStyle(fontSize: 12.5, color: pal.muted),
-                          ),
-                          if (r.every)
-                            Padding(
-                              padding: const EdgeInsets.only(top: 4),
-                              child: Text(
-                                context.tr('remindOccurrenceEvery'),
-                                style: TextStyle(fontSize: 11, color: pal.goldText, fontWeight: FontWeight.bold),
+                clipBehavior: Clip.antiAlias,
+                child: InkWell(
+                  onTap: () => showReminderSheet(
+                    context,
+                    eventKey: r.eventKey,
+                    occurrence: r.occurrence,
+                    title: r.title,
+                    startsAt: r.nextStartsAt(now),
+                    recurring: r.every,
+                    existing: r,
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.all(14),
+                    child: Row(
+                      children: [
+                        Icon(
+                          expired ? Icons.event_busy : Icons.alarm,
+                          color: expired ? pal.muted : pal.goldText,
+                          size: 24,
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                title.isNotEmpty ? title : r.eventKey,
+                                style: TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 14.5,
+                                  color: expired ? pal.muted : pal.ink,
+                                ),
                               ),
-                            ),
-                        ],
-                      ),
+                              const SizedBox(height: 4),
+                              Text(
+                                '$dateStr • $timeStr • $lead',
+                                style: TextStyle(fontSize: 12.5, color: pal.muted),
+                              ),
+                              if (r.every)
+                                Padding(
+                                  padding: const EdgeInsets.only(top: 4),
+                                  child: Text(
+                                    context.tr('remindOccurrenceEvery'),
+                                    style: TextStyle(fontSize: 11, color: pal.goldText, fontWeight: FontWeight.bold),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.delete_outline, size: 20),
+                          color: pal.muted,
+                          tooltip: context.tr('remindCancelButton'),
+                          constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+                          onPressed: () => _removeWithUndo(context, ref, r),
+                        ),
+                      ],
                     ),
-                    IconButton(
-                      icon: const Icon(Icons.delete_outline, size: 20),
-                      color: pal.muted,
-                      tooltip: context.tr('remindCancelButton'),
-                      constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-                      onPressed: () {
-                        ref.read(userRemindersProvider.notifier).remove(r.eventKey, occurrence: r.occurrence);
-                      },
-                    ),
-                  ],
+                  ),
                 ),
               ),
             );
@@ -696,5 +958,34 @@ class MyRemindersSection extends ConsumerWidget {
         ),
       ],
     );
+  }
+
+  void _removeWithUndo(BuildContext context, WidgetRef ref, Reminder r) {
+    final notifier = ref.read(userRemindersProvider.notifier);
+    final messenger = ScaffoldMessenger.of(context);
+    final msg = context.tr('remindDeletedMsg');
+    final undoLabel = context.tr('remindUndoAction');
+    final storageErrMsg = context.tr('remindStorageError');
+    final fullErrMsg = context.tr('myRemindersMaxReached');
+    notifier.remove(r.eventKey, occurrence: r.occurrence);
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          duration: const Duration(seconds: 10),
+          content: Text(msg),
+          action: SnackBarAction(
+            label: undoLabel,
+            onPressed: () {
+              final res = notifier.put(r);
+              if (res == ReminderPutResult.storageError) {
+                messenger.showSnackBar(SnackBar(content: Text(storageErrMsg)));
+              } else if (res == ReminderPutResult.full) {
+                messenger.showSnackBar(SnackBar(content: Text(fullErrMsg)));
+              }
+            },
+          ),
+        ),
+      );
   }
 }

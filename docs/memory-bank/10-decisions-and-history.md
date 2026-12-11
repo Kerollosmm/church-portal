@@ -2996,6 +2996,15 @@ supersede them.
   3. **prevToken rotation checkpoint (`tool/push_queue.js`):** Credit `prevToken` cleanup successes to the owning queue item; persist remaining cleanup topics on `prevCleanup` (and clear `prevToken`/`prevCleanup` when finished) so 15/17/22+ reminder-topic rotations checkpoint without incrementing `retryCounts`.
 - **Consequences:** Still zero Dart / `firestore.rules` / `wrangler.toml` changes; still within `MAX_SUBREQUESTS_PER_RUN = 36` and 0 new KV writes. Owner should deploy only after this follow-up merges. Covered by 204 passing Node tests across `tool/*.test.mjs`.
 
+## ADR-147 (assigned at merge) — Honest Reminders Permission Gate, State-Gated `/notifications` & Live `/notifications/battery` Refresh (`feat/honest-reminders-and-notifications-ux`)
+
+- **Context:** Visitors setting reminders saw a gold active badge even when notification permission or `NotifyType.reminders` was disabled (`b63c9a2d`), and `MyRemindersSection` lacked tap-to-edit and undo on delete. Meanwhile `/notifications` stacked redundant intro and status cards, showed `adminPushTypesLabel` to visitors, left switches enabled when blocked, cleared without confirmation, and `/notifications/battery` lacked resume refresh, an Exact Alarms Fix action, consistent late-delivery copy, and a web guard (`f3274eb1`).
+- **Decision:**
+  1. **Honest reminder gate (`lib/ui/widgets/remind_me.dart`, `lib/ui/widgets/reminder_sheet.dart`):** Gate `RemindMeButton` active badge on `pushEnv.isSupported && pushPermissionProvider == 'granted' && pushPrefsProvider.types.contains(NotifyType.reminders)` (showing `remindMePaused` otherwise). Show an inline amber paused notice in `_ReminderConfigSheet` with one-tap enable-and-save (or `/notifications` link when denied) plus quiet local save; add tap-to-edit and a 10-second Undo `SnackBar` in `MyRemindersSection`.
+  2. **State-gated `/notifications` (`lib/ui/pages/notifications_page.dart`):** Collapse the static explainer and status card into one state-driven hero card, replace `adminPushTypesLabel` with `visitorPushTypesTitle`, replace inline padlock emoji/arrows with `Icons.lock_outline` and numbered steps, disable switches and Quiet Hours when `!canConfigurePush`, and add `AlertDialog` confirmation before `Unsubscribe All` and inbox `Clear`.
+  3. **Live `/notifications/battery` (`lib/ui/pages/notification_health_page.dart`):** Add `WidgetsBindingObserver` resume refresh, manual refresh button, `actionKey: 'exact_alarms'` with consistent late-delivery copy, and a web-only notice hiding Android OEM accordions.
+- **Consequences:** Client-only change (`0` Worker or `firestore.rules` changes), preserving deferred chunk isolation (`reminder_sheet.dart` + `notifications_page.dart` + `notification_health_page.dart`) within the `1,162,000 B` gzip `-9` bundle ceiling.
+
 
 
 

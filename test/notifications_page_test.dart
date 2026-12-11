@@ -12,8 +12,12 @@ import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/domain/reminders.dart';
 import 'package:church_portal/state/providers.dart';
+import 'package:church_portal/ui/pages/notification_health_page.dart';
 import 'package:church_portal/ui/pages/notifications_page.dart';
 import 'package:church_portal/ui/widgets/app_shell.dart';
+import 'package:church_portal/ui/widgets/remind_me.dart';
+import 'package:church_portal/ui/widgets/reminder_sheet.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -146,6 +150,7 @@ void main() {
     CairoTime.ensureInitialized();
     await NotificationsPage.preloadWebPushForTest();
     await AppShell.preloadWebPushForTest();
+    await RemindMeButton.preloadSheetForTest();
   });
 
   setUp(() {
@@ -561,6 +566,8 @@ void main() {
       await tester.ensureVisible(clearBtn);
       await tester.pumpAndSettle();
       await tester.tap(clearBtn);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('confirmDialogConfirmBtn')));
       await tester.pump(const Duration(milliseconds: 50));
       await tester.pumpAndSettle();
 
@@ -796,6 +803,8 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(clearBtn);
       await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('confirmDialogConfirmBtn')));
+      await tester.pumpAndSettle();
 
       expect(find.text('تنبيه قداس'), findsNothing);
       expect(find.byKey(const Key('notificationsInboxClearBtn')), findsNothing);
@@ -875,6 +884,389 @@ void main() {
           expect(tester.takeException(), isNull, reason: 'overflow at width=$width lang=${locale.languageCode}');
         }
       }
+    });
+  });
+
+  group('Honest reminders permission gate & MyRemindersSection edit/undo', () {
+    Widget buildReminderHarness({
+      required _RecordingPushEnv pushEnv,
+      required _MemoryInstallEnv installEnv,
+      Locale locale = const Locale('ar'),
+      bool isWeb = false,
+      Widget? child,
+    }) {
+      final now = CairoTime.at(2026, 11, 6, 12 * 60).toUtc();
+      final startsAt = CairoTime.at(2026, 11, 6, 18 * 60).toUtc();
+      final body = child ??
+          Scaffold(
+            body: Center(
+              child: RemindMeButton(
+                eventKey: 'lit-fri',
+                occurrence: '2026-11-06',
+                title: const {'ar': 'القداس الأول (باكر)', 'en': 'First Liturgy'},
+                startsAt: startsAt,
+                recurring: true,
+              ),
+            ),
+          );
+      return ProviderScope(
+        overrides: [
+          repositoryProvider.overrideWithValue(SeedRepository(SeedData(const {}))),
+          nowProvider.overrideWith((ref) => Stream.value(now)),
+          featuresStreamProvider.overrideWith((ref) => Stream.value(FeatureSettings.defaults)),
+          pushSettingsProvider.overrideWithValue(const PushSettings(
+            enabled: true,
+            offered: [NotifyType.announcements, NotifyType.seasons, NotifyType.reminders],
+            reminderSources: {'lit', 'mtg'},
+          )),
+          pushEnvProvider.overrideWithValue(pushEnv),
+          installEnvProvider.overrideWithValue(installEnv),
+          connectivityProvider.overrideWith((ref) => Stream.value(true)),
+          userRemindersProvider.overrideWith(_FakeRemindersNotifier.new),
+        ],
+        child: MaterialApp(
+          locale: locale,
+          supportedLocales: const [Locale('ar'), Locale('en')],
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          theme: buildTheme(locale),
+          home: body,
+        ),
+      );
+    }
+
+    testWidgets('RemindMeButton shows paused state when permission != granted or reminders type disabled',
+        (tester) async {
+      final pushEnv = _RecordingPushEnv(permission: 'default');
+      final installEnv = _MemoryInstallEnv();
+
+      await tester.pumpWidget(buildReminderHarness(pushEnv: pushEnv, installEnv: installEnv));
+      await tester.pumpAndSettle();
+
+      final container = ProviderScope.containerOf(tester.element(find.byType(RemindMeButton)));
+      final startsAt = CairoTime.at(2026, 11, 6, 18 * 60).toUtc();
+      container.read(userRemindersProvider.notifier).put(Reminder(
+            eventKey: 'lit-fri',
+            occurrence: '2026-11-06',
+            lead: 15,
+            every: false,
+            title: const {'ar': 'القداس الأول (باكر)', 'en': 'First Liturgy'},
+            startsAt: startsAt,
+            createdAt: DateTime.utc(2026, 11, 6),
+          ));
+      await tester.pumpAndSettle();
+
+      // Saved reminder with permission='default' must show paused state, not active gold badge
+      expect(find.byIcon(Icons.notifications_off_outlined), findsOneWidget);
+      expect(find.byIcon(Icons.notifications_active), findsNothing);
+      expect(find.textContaining('محفوظ'), findsOneWidget);
+
+      // Even if permission becomes granted, if NotifyType.reminders is off, still paused
+      pushEnv.permission = 'granted';
+      container.invalidate(pushPermissionProvider);
+      container.read(pushPrefsProvider.notifier).clearAll();
+      await tester.pumpAndSettle();
+      expect(find.byIcon(Icons.notifications_off_outlined), findsOneWidget);
+      expect(find.byIcon(Icons.notifications_active), findsNothing);
+
+      // Once permission=='granted' AND NotifyType.reminders is enabled, shows active gold badge
+      container.read(pushPrefsProvider.notifier).toggleType(NotifyType.reminders);
+      await tester.pumpAndSettle();
+      expect(find.byIcon(Icons.notifications_active), findsOneWidget);
+      expect(find.byIcon(Icons.notifications_off_outlined), findsNothing);
+    });
+
+    testWidgets('_ReminderConfigSheet offers one-tap enable & save and quiet save without alerts', (tester) async {
+      final pushEnv = _RecordingPushEnv(permission: 'default');
+      final installEnv = _MemoryInstallEnv();
+
+      await tester.pumpWidget(buildReminderHarness(pushEnv: pushEnv, installEnv: installEnv));
+      await tester.pumpAndSettle();
+
+      final container = ProviderScope.containerOf(tester.element(find.byType(RemindMeButton)));
+      container.read(pushPrefsProvider.notifier).clearAll();
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byType(RemindMeButton));
+      await tester.pumpAndSettle();
+
+      // Inline permission notice + one-tap enable CTA + quiet fallback
+      expect(find.byKey(const Key('remindPermissionNotice')), findsOneWidget);
+      expect(find.byKey(const Key('remindEnableAndSaveBtn')), findsOneWidget);
+      expect(find.byKey(const Key('remindSaveWithoutAlertsBtn')), findsOneWidget);
+
+      // Tap quiet "Save without alerts for now"
+      await tester.ensureVisible(find.byKey(const Key('remindSaveWithoutAlertsBtn')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('remindSaveWithoutAlertsBtn')));
+      await tester.pumpAndSettle();
+
+      expect(container.read(userRemindersProvider), hasLength(1));
+      expect(find.byIcon(Icons.notifications_off_outlined), findsOneWidget);
+
+      // Reopen sheet and tap one-tap "Enable notifications & save"
+      await tester.tap(find.byType(RemindMeButton));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.byKey(const Key('remindEnableAndSaveBtn')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('remindEnableAndSaveBtn')));
+      await tester.pumpAndSettle();
+
+      expect(pushEnv.permission, 'granted');
+      expect(container.read(pushPrefsProvider).types.contains(NotifyType.reminders), isTrue);
+      expect(find.byIcon(Icons.notifications_active), findsOneWidget);
+    });
+
+    testWidgets('_ReminderConfigSheet shows blocked notice when permission is denied and still saves locally',
+        (tester) async {
+      final pushEnv = _RecordingPushEnv(permission: 'denied');
+      final installEnv = _MemoryInstallEnv();
+
+      await tester.pumpWidget(buildReminderHarness(
+        pushEnv: pushEnv,
+        installEnv: installEnv,
+        locale: const Locale('en'),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byType(RemindMeButton));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('remindPermissionNotice')), findsOneWidget);
+      expect(find.byKey(const Key('remindOpenNotificationsBtn')), findsOneWidget);
+      expect(find.byKey(const Key('remindEnableAndSaveBtn')), findsNothing);
+    });
+
+    testWidgets('MyRemindersSection tap-to-edit opens sheet and delete shows 10s Undo snackbar', (tester) async {
+      final pushEnv = _RecordingPushEnv(permission: 'granted');
+      final installEnv = _MemoryInstallEnv();
+      final startsAt = CairoTime.at(2026, 11, 6, 18 * 60).toUtc();
+
+      await tester.pumpWidget(buildReminderHarness(
+        pushEnv: pushEnv,
+        installEnv: installEnv,
+        child: const Scaffold(
+          body: SingleChildScrollView(
+            padding: EdgeInsets.all(16),
+            child: MyRemindersSection(),
+          ),
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      final container = ProviderScope.containerOf(tester.element(find.byType(MyRemindersSection)));
+      container.read(userRemindersProvider.notifier).put(Reminder(
+            eventKey: 'lit-fri',
+            occurrence: '2026-11-06',
+            lead: 15,
+            every: false,
+            title: const {'ar': 'القداس الأول (باكر)', 'en': 'First Liturgy'},
+            startsAt: startsAt,
+            createdAt: DateTime.utc(2026, 11, 6),
+          ));
+      await tester.pumpAndSettle();
+
+      // Tap row to edit
+      await tester.tap(find.text('القداس الأول (باكر)'));
+      await tester.pumpAndSettle();
+      expect(find.text('تذكير بموعد'), findsOneWidget);
+      expect(find.text('إلغاء التذكير'), findsOneWidget);
+
+      // Close sheet
+      Navigator.of(tester.element(find.text('تذكير بموعد'))).pop();
+      await tester.pumpAndSettle();
+
+      // Tap delete icon -> removes reminder & shows Undo snackbar
+      await tester.tap(find.byIcon(Icons.delete_outline).first);
+      await tester.pumpAndSettle();
+      expect(container.read(userRemindersProvider), isEmpty);
+      expect(find.text('تراجع'), findsOneWidget);
+
+      // Tap Undo -> restores reminder
+      await tester.tap(find.text('تراجع'));
+      await tester.pumpAndSettle();
+      expect(container.read(userRemindersProvider), hasLength(1));
+    });
+  });
+
+  group('State-gated /notifications & /notifications/battery', () {
+    testWidgets('blocked state renders single recovery card, visitor heading, no emoji/arrows, and disabled switches',
+        (tester) async {
+      final pushEnv = _RecordingPushEnv(permission: 'denied');
+      final installEnv = _MemoryInstallEnv();
+
+      await tester.pumpWidget(buildHarness(
+        pushEnv: pushEnv,
+        installEnv: installEnv,
+        locale: const Locale('ar'),
+        isWeb: true,
+      ));
+      await tester.pumpAndSettle();
+
+      // Unified hero card: no redundant static explainer card
+      expect(find.text('إشعارات وتنبيهات الكنيسة'), findsNothing);
+      expect(find.text('الإشعارات محظورة في متصفحك'), findsOneWidget);
+      expect(find.byIcon(Icons.lock_outline), findsOneWidget);
+
+      // No padlock emoji or raw arrow characters
+      final textWidgets = tester.widgetList<Text>(find.byType(Text));
+      for (final t in textWidgets) {
+        final s = t.data ?? '';
+        expect(s.contains('🔒'), isFalse);
+        expect(s.contains('←'), isFalse);
+        expect(s.contains('→'), isFalse);
+      }
+
+      // Visitor-facing heading, not admin copy
+      expect(find.text('اختر التنبيهات التي تريدها'), findsOneWidget);
+      expect(find.text('أنواع الإشعارات المتاحة للمستخدمين'), findsNothing);
+
+      // Locked hint & disabled switches
+      expect(find.byKey(const Key('notificationsLockedHint')), findsOneWidget);
+      final switches = tester.widgetList<SwitchListTile>(find.byType(SwitchListTile));
+      expect(switches, isNotEmpty);
+      for (final sw in switches) {
+        expect(sw.onChanged, isNull);
+      }
+    });
+
+    testWidgets('destructive clear actions require confirmation dialog before clearing', (tester) async {
+      final pushEnv = _RecordingPushEnv(
+        permission: 'granted',
+        inboxItems: [
+          WebInboxItem(
+            nid: 'n1',
+            title: 'تنبيه قداس',
+            body: 'غدًا',
+            link: '/',
+            receivedAt: DateTime.utc(2026, 11, 6, 8),
+          ),
+        ],
+      );
+      final installEnv = _MemoryInstallEnv();
+
+      await tester.pumpWidget(buildHarness(
+        pushEnv: pushEnv,
+        installEnv: installEnv,
+        locale: const Locale('ar'),
+        isWeb: true,
+      ));
+      await tester.pumpAndSettle();
+
+      final container = ProviderScope.containerOf(tester.element(find.byType(NotificationsPage)));
+      container.read(pushPrefsProvider.notifier).toggleType(NotifyType.announcements);
+      await tester.pumpAndSettle();
+
+      // Tap Unsubscribe All -> opens dialog; cancel preserves types
+      final unsubBtn = find.text('إيقاف كل الإشعارات');
+      await tester.ensureVisible(unsubBtn);
+      await tester.pumpAndSettle();
+      await tester.tap(unsubBtn);
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('confirmDialogCancelBtn')));
+      await tester.pumpAndSettle();
+      expect(container.read(pushPrefsProvider).types, isNotEmpty);
+
+      // Confirm -> clears types
+      await tester.tap(unsubBtn);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('confirmDialogConfirmBtn')));
+      await tester.pumpAndSettle();
+      expect(container.read(pushPrefsProvider).types, isEmpty);
+
+      // Tap Inbox Clear -> opens dialog; cancel preserves inbox
+      final clearBtn = find.byKey(const Key('notificationsInboxClearBtn'));
+      await tester.ensureVisible(clearBtn);
+      await tester.pumpAndSettle();
+      await tester.tap(clearBtn);
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('confirmDialogCancelBtn')));
+      await tester.pumpAndSettle();
+      expect(find.text('تنبيه قداس'), findsOneWidget);
+
+      // Confirm -> clears inbox
+      await tester.tap(clearBtn);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('confirmDialogConfirmBtn')));
+      await tester.pumpAndSettle();
+      expect(find.text('تنبيه قداس'), findsNothing);
+    });
+
+    testWidgets('/notifications/battery refreshes on resume, shows Exact Alarms Fix + late copy, and guards web',
+        (tester) async {
+      int diagCalls = 0;
+      const channel = MethodChannel('church_portal/device');
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+        channel,
+        (call) async {
+          if (call.method == 'getDiagnostics') {
+            diagCalls++;
+            return <String, dynamic>{
+              'manufacturer': 'Xiaomi',
+              'brand': 'Redmi',
+              'isIgnoringBatteryOptimizations': false,
+              'canScheduleExactAlarms': diagCalls > 1,
+              'notificationsAllowed': true,
+            };
+          }
+          return true;
+        },
+      );
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(channel, null);
+      });
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            repositoryProvider.overrideWithValue(SeedRepository(SeedData(const {}))),
+            featuresStreamProvider.overrideWith((ref) => Stream.value(FeatureSettings.defaults)),
+          ],
+          child: MaterialApp(
+            locale: const Locale('ar'),
+            supportedLocales: const [Locale('ar'), Locale('en')],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            theme: buildTheme(const Locale('ar')),
+            home: const Scaffold(body: NotificationHealthPage(isWeb: false)),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(diagCalls, 1);
+      expect(find.byKey(const Key('healthRefreshBtn')), findsOneWidget);
+      expect(find.textContaining('قد يتأخر'), findsOneWidget);
+      expect(find.textContaining('مبكرًا'), findsNothing);
+      // Exact alarms row now has a Fix button (3 Fix/Open buttons total: notif, exact_alarms, battery)
+      expect(find.text('إصلاح'), findsAtLeastNWidgets(2));
+
+      // Simulate returning from Android Settings (AppLifecycleState.resumed)
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      expect(diagCalls, 2);
+
+      // Web guard hides Android diagnostics & OEM accordions
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            repositoryProvider.overrideWithValue(SeedRepository(SeedData(const {}))),
+            featuresStreamProvider.overrideWith((ref) => Stream.value(FeatureSettings.defaults)),
+          ],
+          child: MaterialApp(
+            locale: const Locale('ar'),
+            supportedLocales: const [Locale('ar'), Locale('en')],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            theme: buildTheme(const Locale('ar')),
+            home: const Scaffold(body: NotificationHealthPage(isWeb: true)),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('twoMinTestButton')), findsNothing);
+      expect(find.byKey(const Key('healthWebOnlyNotice')), findsOneWidget);
     });
   });
 }
