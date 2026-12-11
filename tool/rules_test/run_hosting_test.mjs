@@ -6,7 +6,6 @@ import { fileURLToPath } from 'node:url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '../..');
 const BUILD_WEB_DIR = path.join(REPO_ROOT, 'build', 'web');
-const BUILD_INDEX = path.join(BUILD_WEB_DIR, 'index.html');
 const SRC_INDEX = path.join(REPO_ROOT, 'web', 'index.html');
 
 const createdBuildWeb = !fs.existsSync(BUILD_WEB_DIR);
@@ -20,19 +19,23 @@ function ensureDir(dir) {
   createdDirs.push(dir);
 }
 
-function ensureFixture(relPath, contentOrCopyFrom) {
+function writeMissingFixture(relPath, createFile) {
   const absPath = path.join(BUILD_WEB_DIR, relPath);
   if (fs.existsSync(absPath)) return;
   ensureDir(path.dirname(absPath));
-  if (contentOrCopyFrom instanceof URL || (typeof contentOrCopyFrom === 'object' && contentOrCopyFrom.copyFrom)) {
-    fs.copyFileSync(contentOrCopyFrom.copyFrom, absPath);
-  } else {
-    fs.writeFileSync(absPath, contentOrCopyFrom);
-  }
+  createFile(absPath);
   createdFiles.push(absPath);
 }
 
-ensureFixture('index.html', { copyFrom: SRC_INDEX });
+function ensureFixture(relPath, content) {
+  writeMissingFixture(relPath, (absPath) => fs.writeFileSync(absPath, content));
+}
+
+function ensureCopiedFixture(relPath, srcPath) {
+  writeMissingFixture(relPath, (absPath) => fs.copyFileSync(srcPath, absPath));
+}
+
+ensureCopiedFixture('index.html', SRC_INDEX);
 ensureFixture('assets/assets/video/hero_clouds.mp4', Buffer.from([0x00, 0x00, 0x00, 0x18]));
 ensureFixture('assets/assets/verses/daily_verses.json', '[]');
 ensureFixture('assets/assets/seed/seed.json', '{}');
