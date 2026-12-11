@@ -24,7 +24,7 @@ import '../widgets/reminder_sheet.dart';
 const Map<String, List<String>> notificationsPageStrings = {
   'visitorPushTypesTitle': ['اختر التنبيهات التي تريدها', 'Choose the alerts you want'],
   'notificationsLockedHint': [
-    'فعّل إذن المتصفح أولًا لتغيير هذه الاختيارات',
+    'فعّل إذن الإشعارات أولًا لتغيير هذه الاختيارات',
     'Enable notification permission first to change these choices',
   ],
   'notificationsPrivacyNote': [
@@ -83,14 +83,10 @@ const Map<String, List<String>> notificationsPageStrings = {
   ],
   'notificationsEnableButton': ['تفعيل الإشعارات', 'Enable notifications'],
   'notificationsEnabledChip': ['الإشعارات مفعلة', 'Notifications enabled'],
-  'notificationsExplainerBody': ['اختر التنبيهات التي تهمك لتصلك مواعيد القداسات، تنبيهات مواسم الصوم وأسبوع الآلام، والتذكيرات التي تحددها بنفسك. لا نجمع أي بيانات شخصية ويمكنك إيقاف الإشعارات في أي وقت.', 'Choose the updates you care about: mass schedules, fasting seasons & Holy Week alerts, and reminders you set yourself. No personal data is collected and you can disable notifications at any time.'],
-  'notificationsExplainerTitle': ['إشعارات وتنبيهات الكنيسة', 'Church notifications & alerts'],
   'notificationsInAppBrowser': ['أنت تفتح الموقع من داخل تطبيق (مثل Facebook أو WhatsApp). للحصول على أفضل تجربة وتفعيل التنبيهات، افتح الموقع في متصفح Safari أو Chrome.', 'You are viewing this site inside an app (such as Facebook or WhatsApp). To enable notifications, open the link in Safari or Chrome.'],
-  'notificationsInAppOpenBrowser': ['أنت تفتح الموقع من داخل تطبيق. انسخ الرابط وافتحه في متصفحك الأساسي لتفعيل الإشعارات.', 'You are in an in-app browser. Copy the link and open in Chrome or Safari to enable notifications.'],
   'notificationsInboxClear': ['مسح السجل', 'Clear history'],
   'notificationsInboxEmpty': ['لا توجد إشعارات سابقة في هذا المتصفح.', 'No previous notifications in this browser.'],
   'notificationsInboxTitle': ['سجل الإشعارات المستلمة', 'Received notifications'],
-  'notificationsIosAddFirst': ['لتفعيل الإشعارات على iPhone، أضف الموقع أولاً إلى الشاشة الرئيسية.', 'To enable notifications on iPhone, add the site to your Home Screen first.'],
   'notificationsIosFocusNote': ['على iPhone، يُرجى استخدام نمط التركيز (Focus Mode) في إعدادات الهاتف لتحديد ساعات الهدوء.', 'On iPhone, please use Focus Mode in Settings to set quiet hours.'],
   'notificationsIosNeedsInstallBody': ['على iPhone تعمل الإشعارات من iOS 16.4 فأحدث، بعد إضافة الموقع إلى الشاشة الرئيسية. اضغط زر المشاركة ثم «إضافة إلى الشاشة الرئيسية»، ثم افتح التطبيق من الشاشة الرئيسية لتفعيل الإشعارات.', 'On iPhone, notifications need iOS 16.4 or later and the site added to your Home Screen. Tap the Share button, select "Add to Home Screen", then open the app from your home screen to enable notifications.'],
   'notificationsIosNeedsInstallTitle': ['لتفعيل الإشعارات على iPhone', 'To enable notifications on iPhone'],
@@ -1179,28 +1175,6 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
         if (turnOn && permState != PushPermissionState.granted) {
           if (isWeb) {
             if (!pushSettings.canRequestPermission) return;
-            if (permState == PushPermissionState.iosNeedsInstall) {
-              if (context.mounted) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text(context.tr('notificationsIosAddFirst')),
-                    behavior: SnackBarBehavior.floating,
-                  ),
-                );
-              }
-              return;
-            }
-            if (permState == PushPermissionState.inAppBrowser) {
-              if (context.mounted) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text(context.tr('notificationsInAppOpenBrowser')),
-                    behavior: SnackBarBehavior.floating,
-                  ),
-                );
-              }
-              return;
-            }
             final res = await pushEnv.requestPermission();
             if (!mounted) return;
             if (res == 'granted') {
@@ -1224,17 +1198,6 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
               }
             }
           } else {
-            if (permState == PushPermissionState.denied) {
-              if (context.mounted) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text(context.tr('notificationsPermissionDisabled')),
-                    behavior: SnackBarBehavior.floating,
-                  ),
-                );
-              }
-              return;
-            }
             final res = await pushEnv.requestPermission();
             if (!mounted) return;
             if (res == 'granted') {
@@ -1444,7 +1407,11 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
                     onChanged: enabled ? prefsNotifier.setRemindersRespectQuietHours : null,
                     title: Text(
                       context.tr('quietHoursRemindersTitle'),
-                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14.5, color: pal.ink),
+                      style: TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: 14.5,
+                        color: enabled ? pal.ink : pal.muted,
+                      ),
                     ),
                     activeThumbColor: pal.primary,
                   ),

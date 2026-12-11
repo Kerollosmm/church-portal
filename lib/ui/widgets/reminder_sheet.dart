@@ -572,8 +572,9 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> {
               icon: const Icon(Icons.settings_outlined, size: 16),
               label: Text(context.tr('remindOpenNotificationsBtn')),
               onPressed: () {
+                final router = GoRouter.maybeOf(context);
                 Navigator.of(context).pop();
-                context.go('/notifications');
+                router?.go('/notifications');
               },
             ),
           ],
@@ -687,7 +688,11 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> {
       key: const Key('remindEnableAndSaveBtn'),
       style: FilledButton.styleFrom(minimumSize: const Size(48, 48)),
       icon: _enabling
-          ? SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: pal.onPrimary))
+          ? SizedBox(
+              width: 18,
+              height: 18,
+              child: CircularProgressIndicator(strokeWidth: 2, color: pal.disabledSpinnerFor()),
+            )
           : const Icon(Icons.notifications_active_outlined, size: 18),
       onPressed: !canSave || _enabling
           ? null
@@ -866,7 +871,7 @@ class MyRemindersSection extends ConsumerWidget {
                     eventKey: r.eventKey,
                     occurrence: r.occurrence,
                     title: r.title,
-                    startsAt: r.startsAt,
+                    startsAt: r.nextStartsAt(now),
                     recurring: r.every,
                     existing: r,
                   ),

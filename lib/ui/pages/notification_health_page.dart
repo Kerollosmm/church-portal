@@ -77,6 +77,7 @@ class _NotificationHealthPageState extends ConsumerState<NotificationHealthPage>
       _detectedBrand = detectOemBrand('Android');
     }
 
+    if (!mounted) return;
     try {
       _pendingCount = await ref.read(localNotifierProvider).pendingCount();
     } catch (_) {
