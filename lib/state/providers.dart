@@ -280,8 +280,13 @@ final rawPagesProvider = StreamProvider<List<CustomPage>>((ref) => ref.watch(rep
 /// loaded pages/entries so downstream UI (`AppShell`, `HomePage`) never
 /// rebuilds on 30 s ticks unless `now` crosses an actual `startsAt` or `endsAt`.
 final customScheduleNowProvider = Provider<DateTime>((ref) {
-  final pages = ref.watch(rawPagesProvider).value ?? const <CustomPage>[];
-  final entries = ref.watch(entriesProvider).value ?? const <CategoryEntry>[];
+  final f = ref.watch(featuresProvider);
+  final pages = f.enabled(Sections.customPages)
+      ? (ref.watch(rawPagesProvider).value ?? const <CustomPage>[])
+      : const <CustomPage>[];
+  final entries = f.enabled(Sections.customSections)
+      ? (ref.watch(entriesProvider).value ?? const <CategoryEntry>[])
+      : const <CategoryEntry>[];
   ref.watch(nowProvider.select((n) => (
         hasValue: n.hasValue,
         key: customScheduleStateKey(
@@ -316,6 +321,22 @@ final assistantSettingsProvider =
 /// (overridable in tests; immediate off-web).
 final dailyVersesIdleGateProvider = Provider<Future<void> Function()>(
   (ref) => () => kIsWeb ? ContentReady.whenIdle : Future<void>.value(),
+);
+
+Future<void> _afterFirstFrame() {
+  final completer = Completer<void>();
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    if (!completer.isCompleted) completer.complete();
+  });
+  return completer.future;
+}
+
+/// Idle gate for below-the-fold `HomePage` Firestore listeners (`milestones`,
+/// `saints`, featured pages, custom directory categories). On web, waits for
+/// [ContentReady.whenIdle]; off-web, waits until after the first frame paints.
+/// Overridable in tests.
+final homeDeferredIdleGateProvider = Provider<Future<void> Function()>(
+  (ref) => () => ContentReady.isWeb ? ContentReady.whenIdle : _afterFirstFrame(),
 );
 
 /// The bundled verse-of-the-day list (assets/verses/daily_verses.json).
