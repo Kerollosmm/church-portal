@@ -314,9 +314,19 @@ void main() {
     );
     expect(cache('canvaskit/**'), 'public, max-age=604800');
     expect(cache('**/*.@(png|jpg|jpeg|webp|gif|svg|ico|otf|ttf|woff|woff2)'), 'public, max-age=604800');
+    expect(sources.indexOf('**'), lessThan(sources.indexOf('**/*.mp4')));
+    expect(sources.indexOf('**'), lessThan(sources.indexOf('/assets/assets/verses/daily_verses.json')));
+    expect(sources.indexOf('**'), lessThan(sources.indexOf('/assets/assets/seed/seed.json')));
+    expect(sources.indexOf('**'), lessThan(sources.indexOf('/assets/AssetManifest.bin*')));
+    expect(cache('**/*.mp4'), 'public, max-age=604800');
+    expect(cache('/assets/assets/verses/daily_verses.json'), 'public, max-age=86400, stale-while-revalidate=604800');
+    expect(cache('/assets/assets/seed/seed.json'), 'public, max-age=86400, stale-while-revalidate=604800');
+    expect(cache('/assets/AssetManifest.bin*'), 'public, max-age=86400, stale-while-revalidate=604800');
+    expect(cache('/data/readings/**'), 'public, max-age=3600');
+    expect(cache('/app/android/version.json'), 'no-cache, no-store, must-revalidate');
 
     final ignores = (app['ignore'] as List).cast<String>();
-    expect(ignores, containsAll(<String>['**/*.test.mjs', '**/README.md']));
+    expect(ignores, containsAll(<String>['**/*.test.mjs', '**/README.md', '**/*.map']));
   });
 
   test('hosting catch-all CSP connect-src allows Flutter web image and fallback font fetches', () {

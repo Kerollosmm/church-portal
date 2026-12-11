@@ -233,7 +233,7 @@ stays `asafra-church-portal.firebaseapp.com` (admin sign-in is email/password, n
 
 App target settings:
 
-- `public: build/web` (output of `flutter build web --release`); ignores `firebase.json`, dotfiles, `node_modules`, `**/*.test.mjs`, `**/README.md`.
+- `public: build/web` (output of `flutter build web --release`); ignores `firebase.json`, dotfiles, `node_modules`, `**/*.test.mjs`, `**/README.md`, `**/*.map` (source maps remain in CI build artifacts for debugging / future Sentry symbol uploads but are never deployed to public Hosting).
 - `cleanUrls: true`, `trailingSlash: false`, **rewrite `"regex": "^/[^.]*$"` → `/index.html`** (SPA + path URL
   strategy; ADR-037 — was `**`) — every extension-less path, so the PR #13 item detail URLs (`/clinics/<id>`,
   `/about/priests/<id>`…), `/section/<slug>`, `/page/<slug>`, `/admin`, `/ask` load with HTTP 200 and the app decides
@@ -242,7 +242,7 @@ App target settings:
   `/section/<slug>`, `/page/<slug>` and item pages working when the slug / id contains a dot (Codex review). `web/llms.txt` (ADR-037) describes the site for AI
   agents (H1 + page links, all in the sitemap).
 - Headers on `**` also include `Cross-Origin-Opener-Policy: same-origin-allow-popups` (ADR-037; keeps Google sign-in
-  popups working). The hero `mp4` clips keep Hosting's default cache (fixed, non-fingerprinted paths — CodeRabbit).
+  popups working). Static hero `.mp4` clips (`**/*.mp4`) use `public, max-age=604800` (7 days), and read-only bundled Flutter assets (`/assets/assets/verses/daily_verses.json`, `/assets/assets/seed/seed.json`, `/assets/AssetManifest.bin*`) use `public, max-age=86400, stale-while-revalidate=604800` (1 day + 7-day SWR), while `/version.json`, `/app/android/version.json`, `assets/FontManifest.json`, and HTML routes stay revalidated (`no-cache`).
 - SEO in `web/index.html` (PR 3 of the review plan): a **static** `<link rel="canonical"
   href="https://maximos-domadios-church.web.app/">` in the shell. Since PR #10 (amending ADR-019) Flutter rewrites it
   per route with `setDocumentRouteMeta` (`lib/core/document_lang*.dart`): indexable routes get

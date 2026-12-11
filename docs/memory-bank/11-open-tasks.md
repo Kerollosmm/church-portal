@@ -21,9 +21,10 @@ Status as of 6 Nov 2026 (ADR-056 Phase 2 plan; ADR-055 / PR #49; ADR-054 / PR #4
 7. CI rebuild of the eBible verse asset (source-fidelity check) → *Verse of the day*.
 8. Server-side assistant limit (the 3/day limit is client-side only) → *Assistant follow-ups*.
 9. **Live check 4 Nov 2026 — owner items (not code):** (a) `settings/church.nameAr` reads «…الأنبا موسى **الابيض**»
-   (saved via /admin 4 Nov 12:33): correct it to «الأسود» in /admin → church settings; (b) decide whether
+   (saved via /admin 4 Nov 12:33): correct it to «الأسود» in /admin → church settings; (b) ~~decide whether
    `/main.dart.js.map` (public, ~4.3 MB, exposes the Dart sources, built with `--source-maps` for PageSpeed) should
-   stay public or be deleted from `build/web` before deploy (it could go to Sentry instead once a token exists);
+   stay public or be deleted from `build/web` before deploy~~ — excluded from Hosting via `**/*.map` in `firebase.json`
+   `hosting[0].ignore` while keeping `--source-maps` in CI artifacts for future Sentry symbol upload;
    (c) `/contact` logs Google Maps `InvalidKeyMapError` — check the Maps embed key / its allowed referrers
    (`maximos-domadios-church.web.app`); (d) `/ask` returned «تعذّر الحصول على إجابة الآن» in automated browsers
    (App Check reCAPTCHA Enterprise 403 "App attestation failed", then a 1-day `appCheck/initial-throttle`): test once
