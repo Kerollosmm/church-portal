@@ -7,22 +7,28 @@
 ## 1. استراتيجية المسارين (Two-Lane Execution)
 
 ### المسار أ — `Lane A` (Stitch Loop ينفّذ عبر `CREATE_ASSETS` ونحن نراجع فقط)
+> **قاعدة صارمة — ممنوع ترك Stitch يعمل بمفرده (No Unsupervised Execution):** الحد الأقصى هو `CREATE_ASSETS` على Loop واحد فقط في المرة (يفتح الفرع والـ PR فقط). **ممنوع تماماً `SUBMIT_ASSETS`** وممنوع أي دمج تلقائي، ولا يُمرَّر أي PR للدمج قبل مراجعة الموديل وبوتات المراجعة كاملةً.
+
 يناسب التعديلات المعزولة في Dart / UI / Refactor / Tests التي لا تمس `firestore.rules` أو Cloudflare Workers أو `.github/workflows/`:
 1. **تنظيف الـ Workspace اختياري** بأوامر [DISMISSED-AND-CLOSED.md](DISMISSED-AND-CLOSED.md). لا تحذف `cPeAFnFrr74` ولا `kQPjUCLgHvY` ولا `MABut_cnVZE`. التنظيف ليس بوابة لبدء Phase 11.
 2. **فعّل `CREATE_ASSETS` على Loop واحد فقط في كل مرة** (أو ولّد حلاً لعنصر محدد):
    ```bash
    # لتشغيل Loop معين بنمط فتح الفروع والـ PRs تلقائياً:
-   stitch edit loop <loop-id> -w fe2eaa38-1637-4843-928d-1f3019465e99 --json '{"autonomyLevel":"CREATE_ASSETS"}'
+   stitch edit loop <loop-id> -w fe2eaa38-1637-4843-928d-1f3019465e99 --json '{\"autonomyLevel\":\"CREATE_ASSETS\"}'
    # أو لتوليد حل لعنصر واحد بعينه:
    stitch generate solutions --insight <insight-id> -w fe2eaa38-1637-4843-928d-1f3019465e99
    ```
-3. **راقب عبر `stitch-loop-orchestrator`:**
-   - شغّل `node dist/cli.js tick` بفاصل لا يقل عن **15 دقيقة** (بدون polling أسرع).
-   - يتولى المنسّق انتظار CI، طلب `@coderabbitai full review` مرة واحدة للمسارات الحساسة أو >400 سطر، وطلب لقطات قبل/بعد للواجهات.
-4. **راجع عبر `stitch-loop-pr-review`:**
-   - يخرج تقرير مالك يبدأ بالـ Verdict (`## Verdict: approve to merge` أو `fix first` أو `waiting on screenshots`) مع أدلة `path:line` وروابط runs بتوقيت UTC.
-   - إذا فشل فحص أو طلب CodeRabbit إصلاحاً: نستخدم `agy -p ...` **فقط** لإصلاح ذلك الـ PR على فرعه دون استهلاك توكنز في إعادة البناء من الصفر.
-5. **المالك يدمج فقط:** عبر إضافة label `merge-approved` أو تعليق `/approve-merge <head_sha>` ثم `node dist/cli.js merge --head-sha <sha>`.
+3. **طلب مراجعة كل البوتات على كل PR بدون استثناء (`pr-review-loop` + `stitch-loop-orchestrator`):**
+   - لأن CodeRabbit يتخطى PRs البوتات تلقائياً (`Bot user detected`)، يجب على كل PR يفتحه Stitch (حتى لو كان صغيراً) أن يحصل إلزامياً على:
+     - تعليق `@coderabbitai review` (أو `@coderabbitai full review` مع علامة `stitch-loop:coderabbit-request` إذا كان المسار حساساً أو >400 سطر غير اختبارات).
+     - تعليق `@sentry review` (وفق `REVIEW_BOTS="coderabbitai sentry"` في `.agents/workflow.env`).
+   - شغّل المتابعة بفاصل لا يقل عن **15 دقيقة** (بدون polling أسرع) وانتظر اكتمال كل فحوصات **CI** و**CodeScene** و**SonarCloud** (كل check run يجب أن يكون `completed` وبنتيجة `success` أو `skipped`).
+4. **مراجعة الموديل وراء Stitch + فرز كل تعليقات البوتات (`stitch-loop-pr-review`):**
+   - الموديل (`agy` / Antigravity) يقرأ الـ diff الكامل ويفحص **كل تعليق من CodeRabbit وSentry وCodeScene وSonarCloud**.
+   - يصنّف كل ملاحظة (`Real` / `Intentional` / `Wrong` / `Out of scope`)، ويصلّح الملاحظات الحقيقية باختبارات على نفس الفرع، ويرد داخل كل thread ويغلقه (`resolveReviewThread`)، ويتحقق من لقطات قبل/بعد (`320 / 400 / 1400 px` RTL/LTR) لأي تغيير UI.
+5. **تقرير المالك والدمج (المالك وحده يدمج):**
+   - يصدر الموديل تقرير مالك يبدأ بالـ Verdict (`## Verdict: approve to merge` أو `fix first` أو `waiting on screenshots` أو `waiting on checks`) مع أدلة `path:line` وروابط runs بتوقيت UTC.
+   - المالك وحده يدمج بعد الموافقة عبر إضافة label `merge-approved` أو تعليق `/approve-merge <head_sha>`.
 
 ### المسار ب — `Lane B` (تنفيذ محلي محكوم بالبوابات — Human/Local Gated)
 لا نتركها لـ `CREATE_ASSETS` لأنها تمس مناطق عالية الخطورة أو بوابات نشر خارجية:
