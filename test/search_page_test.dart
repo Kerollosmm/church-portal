@@ -39,7 +39,6 @@ class _TestHarness {
 
 Future<_TestHarness> _pumpApp(
   WidgetTester tester, {
-  ContentRepository? repo,
   Locale locale = const Locale('ar'),
   String initialRoute = '/search',
   Size size = const Size(390, 844),
@@ -48,7 +47,7 @@ Future<_TestHarness> _pumpApp(
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
 
-  final effectiveRepo = repo ?? _FixtureSearchRepo(SeedData(_loadSeedRaw()));
+  final effectiveRepo = _FixtureSearchRepo(SeedData(_loadSeedRaw()));
   final container = ProviderContainer(overrides: [
     repositoryProvider.overrideWithValue(effectiveRepo),
     localeProvider.overrideWith(() => _FixedLocale(locale)),
