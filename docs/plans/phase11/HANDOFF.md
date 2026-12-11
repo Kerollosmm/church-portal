@@ -25,6 +25,15 @@
 
 ---
 
+## 2.5 بوابة المراجعة الإلزامية لـ PRs الـ Stitch (Mandatory Bot & Model Oversight)
+
+- راجع القاعدة الكاملة في [STITCH-LOOP-EXECUTION-GUIDE.md](../stitch-roadmap/STITCH-LOOP-EXECUTION-GUIDE.md): كل PR في المسار أ (`PR-11.1`, `11.2`, `11.4`) يفتح عبر Stitch يجب أن:
+  1. يحصل على `@coderabbitai review` + `@sentry review` (لأن CodeRabbit يتخطى PRs البوتات تلقائياً).
+  2. يكمل كل فحوصات **CI** و**CodeScene** و**SonarCloud** بنجاح.
+  3. يراجعه الموديل بنفسه (الـ diff + كل تعليق بوت)، يفرز ويصلح الملاحظات الحقيقية باختبارات، ويرد ويغلق كل thread، ويرفق لقطات `320/400/1400 px` RTL/LTR عند تعديل أي UI، ولا يُدمج إلا بموافقة المالك.
+
+---
+
 ## 3. أوامر التحقق القياسية (Standard Verification Commands)
 
 ```bash
