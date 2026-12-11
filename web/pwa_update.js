@@ -31,7 +31,6 @@
   var baselineCommit = null;
   var lastCheckAt = 0;
   var inFlight = false;
-  var pollTimer = null;
   var swRegistration = null;
   var waitingWorker = null;
   var currentReleaseId = null;
@@ -49,41 +48,50 @@
     return Date.now();
   }
 
-  function readSession(key) {
+  function noop() {}
+
+  function returnNull() {
+    return null;
+  }
+
+  function invokeSafely(fn) {
     try {
-      return typeof sessionStorage !== 'undefined' ? sessionStorage.getItem(key) : null;
-    } catch (e) {
+      return fn();
+    } catch {
       return null;
     }
+  }
+
+  function readSession(key) {
+    return invokeSafely(function () {
+      return typeof sessionStorage !== 'undefined' ? sessionStorage.getItem(key) : null;
+    });
   }
 
   function writeSession(key, value) {
-    try {
+    invokeSafely(function () {
       if (typeof sessionStorage !== 'undefined') sessionStorage.setItem(key, value);
-    } catch (e) {}
+    });
   }
 
   function readLocal(key) {
-    try {
+    return invokeSafely(function () {
       return typeof localStorage !== 'undefined' ? localStorage.getItem(key) : null;
-    } catch (e) {
-      return null;
-    }
+    });
+  }
+
+  function readHtmlLang() {
+    var el = document.documentElement;
+    if (!el) return '';
+    var attr = invokeSafely(function () {
+      return typeof el.getAttribute === 'function' ? el.getAttribute('lang') : '';
+    });
+    var raw = attr || el.lang || '';
+    return String(raw).trim().toLowerCase();
   }
 
   function detectLang() {
-    var htmlLang = '';
-    try {
-      if (document.documentElement) {
-        htmlLang = (
-          (typeof document.documentElement.getAttribute === 'function'
-            ? document.documentElement.getAttribute('lang')
-            : '') ||
-          document.documentElement.lang ||
-          ''
-        ).trim().toLowerCase();
-      }
-    } catch (e) {}
+    var htmlLang = readHtmlLang();
     if (htmlLang.indexOf('en') === 0) return 'en';
     if (htmlLang.indexOf('ar') === 0) return 'ar';
     return readLocal(STORAGE_LANG_KEY) === 'en' ? 'en' : 'ar';
@@ -108,9 +116,9 @@
       clearTimeout(reloadFallbackTimer);
       reloadFallbackTimer = null;
     }
-    try {
+    invokeSafely(function () {
       location.reload();
-    } catch (e) {}
+    });
   }
 
   function applyToastCopy() {
@@ -125,26 +133,25 @@
   }
 
   function stopLangObserver() {
-    if (langObserver) {
-      try { langObserver.disconnect(); } catch (e) {}
-      langObserver = null;
-    }
+    if (!langObserver) return;
+    var observer = langObserver;
+    langObserver = null;
+    invokeSafely(function () {
+      observer.disconnect();
+    });
   }
 
   function startLangObserver() {
     stopLangObserver();
     if (typeof MutationObserver !== 'function' || !document.documentElement) return;
-    try {
-      langObserver = new MutationObserver(function () {
-        applyToastCopy();
-      });
-      langObserver.observe(document.documentElement, {
+    langObserver = invokeSafely(function () {
+      var observer = new MutationObserver(applyToastCopy);
+      observer.observe(document.documentElement, {
         attributes: true,
         attributeFilter: ['lang'],
       });
-    } catch (e) {
-      langObserver = null;
-    }
+      return observer;
+    });
   }
 
   function hideToast() {
@@ -158,21 +165,30 @@
     dismissBtnEl = null;
   }
 
+  function getWaitingWorker() {
+    if (swRegistration && swRegistration.waiting) return swRegistration.waiting;
+    return waitingWorker;
+  }
+
+  function scheduleFallbackReload() {
+    if (reloadFallbackTimer !== null) clearTimeout(reloadFallbackTimer);
+    reloadFallbackTimer = setTimeout(reloadOnce, RELOAD_FALLBACK_MS);
+  }
+
   function handleUpdateTap() {
     if (reloading) return;
     userRequestedReload = true;
     if (actionBtnEl) actionBtnEl.disabled = true;
 
-    var waiting = (swRegistration && swRegistration.waiting) || waitingWorker;
-    if (waiting && typeof waiting.postMessage === 'function') {
-      try {
-        waiting.postMessage('skipWaiting');
-      } catch (e) {}
-      if (reloadFallbackTimer !== null) clearTimeout(reloadFallbackTimer);
-      reloadFallbackTimer = setTimeout(reloadOnce, RELOAD_FALLBACK_MS);
+    var waiting = getWaitingWorker();
+    if (!waiting || typeof waiting.postMessage !== 'function') {
+      reloadOnce();
       return;
     }
-    reloadOnce();
+    invokeSafely(function () {
+      waiting.postMessage('skipWaiting');
+    });
+    scheduleFallbackReload();
   }
 
   function handleDismissTap() {
@@ -203,23 +219,18 @@
     return svg;
   }
 
-  function showToast(releaseId) {
-    if (!releaseId || isDismissed(releaseId)) return;
-    currentReleaseId = releaseId;
+  function getMountRoot() {
+    if (typeof document.createElement !== 'function') return null;
+    return document.body || document.documentElement || null;
+  }
 
-    if (toastEl) {
-      applyToastCopy();
-      return;
-    }
-
-    var root = document.body || document.documentElement;
-    if (!root || typeof document.createElement !== 'function') return;
-
-    var existing = typeof document.getElementById === 'function'
-      ? document.getElementById(TOAST_ID)
-      : null;
+  function removeExistingToast() {
+    if (typeof document.getElementById !== 'function') return;
+    var existing = document.getElementById(TOAST_ID);
     if (existing && existing.parentNode) existing.parentNode.removeChild(existing);
+  }
 
+  function buildToastElements() {
     var aside = document.createElement('aside');
     aside.id = TOAST_ID;
     aside.setAttribute('role', 'status');
@@ -251,28 +262,58 @@
     messageEl = msg;
     actionBtnEl = updateBtn;
     dismissBtnEl = closeBtn;
+    return aside;
+  }
 
+  function showToast(releaseId) {
+    if (!releaseId || isDismissed(releaseId)) return;
+    currentReleaseId = releaseId;
+
+    if (toastEl) {
+      applyToastCopy();
+      return;
+    }
+
+    var root = getMountRoot();
+    if (!root) return;
+
+    removeExistingToast();
+    var aside = buildToastElements();
     applyToastCopy();
     root.appendChild(aside);
     startLangObserver();
   }
 
+  function parseVersionResponse(res) {
+    if (!res || !res.ok) return null;
+    if (typeof res.json !== 'function') return null;
+    return res.json();
+  }
+
+  function extractCommitSha(data) {
+    if (!data || typeof data !== 'object') return null;
+    if (typeof data.commit !== 'string') return null;
+    var commit = data.commit.trim();
+    return commit.length > 0 ? commit : null;
+  }
+
   function fetchVersionCommit() {
     if (typeof fetch !== 'function') return Promise.resolve(null);
     return fetch(VERSION_URL, { cache: 'no-store' })
-      .then(function (res) {
-        if (!res || !res.ok || typeof res.json !== 'function') return null;
-        return res.json();
-      })
-      .then(function (data) {
-        if (!data || typeof data !== 'object') return null;
-        if (typeof data.commit !== 'string') return null;
-        var commit = data.commit.trim();
-        return commit.length > 0 ? commit : null;
-      })
-      .catch(function () {
-        return null;
-      });
+      .then(parseVersionResponse)
+      .then(extractCommitSha)
+      .catch(returnNull);
+  }
+
+  function handleFetchedCommit(commit, isBaseline) {
+    if (!commit) return;
+    if (baselineCommit === null) {
+      baselineCommit = commit;
+      return;
+    }
+    if (!isBaseline && commit !== baselineCommit) {
+      showToast(commit);
+    }
   }
 
   function checkVersion(isBaseline) {
@@ -281,75 +322,82 @@
     lastCheckAt = now();
     return fetchVersionCommit()
       .then(function (commit) {
-        if (!commit) return;
-        if (baselineCommit === null) {
-          baselineCommit = commit;
-          return;
-        }
-        if (!isBaseline && commit !== baselineCommit) {
-          showToast(commit);
-        }
+        handleFetchedCommit(commit, isBaseline);
       })
-      .catch(function () {})
+      .catch(noop)
       .then(function () {
         inFlight = false;
       });
   }
 
+  function hasActiveController() {
+    return typeof navigator !== 'undefined' &&
+      Boolean(navigator.serviceWorker && navigator.serviceWorker.controller);
+  }
+
   function announceWaitingWorker(worker) {
-    if (!worker) return;
-    if (typeof navigator === 'undefined' || !navigator.serviceWorker || !navigator.serviceWorker.controller) {
-      return;
-    }
+    if (!worker || !hasActiveController()) return;
     waitingWorker = worker;
-    var releaseId = (typeof worker.scriptURL === 'string' && worker.scriptURL.trim())
-      ? worker.scriptURL.trim()
-      : 'sw-waiting';
-    showToast(releaseId);
+    var scriptUrl = typeof worker.scriptURL === 'string' ? worker.scriptURL.trim() : '';
+    showToast(scriptUrl || 'sw-waiting');
+  }
+
+  function isFcmRegistration(reg) {
+    return typeof reg.scope === 'string' && reg.scope.indexOf(FCM_SCOPE_SEGMENT) !== -1;
+  }
+
+  function watchInstallingWorker(installing) {
+    if (!installing || typeof installing.addEventListener !== 'function') return;
+    installing.addEventListener('statechange', function () {
+      if (installing.state === 'installed' && hasActiveController()) {
+        announceWaitingWorker(installing);
+      }
+    });
+  }
+
+  function onRegistrationUpdateFound() {
+    if (swRegistration) watchInstallingWorker(swRegistration.installing);
   }
 
   function watchRegistration(reg) {
-    if (!reg) return;
-    if (typeof reg.scope === 'string' && reg.scope.indexOf(FCM_SCOPE_SEGMENT) !== -1) {
-      return;
-    }
+    if (!reg || isFcmRegistration(reg)) return;
     swRegistration = reg;
 
     if (reg.waiting) {
       announceWaitingWorker(reg.waiting);
     }
-
     if (typeof reg.addEventListener === 'function') {
-      reg.addEventListener('updatefound', function () {
-        var installing = reg.installing;
-        if (!installing || typeof installing.addEventListener !== 'function') return;
-        installing.addEventListener('statechange', function () {
-          if (installing.state === 'installed' && navigator.serviceWorker && navigator.serviceWorker.controller) {
-            announceWaitingWorker(installing);
-          }
-        });
-      });
+      reg.addEventListener('updatefound', onRegistrationUpdateFound);
     }
+  }
+
+  function onControllerChange() {
+    if (userRequestedReload) reloadOnce();
+  }
+
+  function queryRegistration(sw) {
+    if (typeof sw.getRegistration !== 'function') return;
+    var result = invokeSafely(function () {
+      return sw.getRegistration();
+    });
+    Promise.resolve(result).then(watchRegistration).catch(noop);
   }
 
   function attachServiceWorker() {
     if (typeof navigator === 'undefined' || !navigator.serviceWorker) return;
     var sw = navigator.serviceWorker;
-
     if (typeof sw.addEventListener === 'function') {
-      sw.addEventListener('controllerchange', function () {
-        if (!userRequestedReload) return;
-        reloadOnce();
-      });
+      sw.addEventListener('controllerchange', onControllerChange);
     }
+    queryRegistration(sw);
+  }
 
-    if (typeof sw.getRegistration === 'function') {
-      try {
-        Promise.resolve(sw.getRegistration())
-          .then(watchRegistration)
-          .catch(function () {});
-      } catch (e) {}
-    }
+  function triggerSwUpdate() {
+    if (!swRegistration || typeof swRegistration.update !== 'function') return;
+    var result = invokeSafely(function () {
+      return swRegistration.update();
+    });
+    Promise.resolve(result).catch(noop);
   }
 
   function isDocumentVisible() {
@@ -359,31 +407,27 @@
   function onVisibilityChange() {
     if (!isDocumentVisible()) return;
     if (now() - lastCheckAt < VISIBILITY_THROTTLE_MS) return;
-    checkVersion(false);
-    if (swRegistration && typeof swRegistration.update === 'function') {
-      try {
-        Promise.resolve(swRegistration.update()).catch(function () {});
-      } catch (e) {}
-    }
+    void checkVersion(false);
+    triggerSwUpdate();
   }
 
   function onPollTick() {
     if (!isDocumentVisible()) return;
-    checkVersion(false);
+    void checkVersion(false);
   }
 
   function start() {
     if (started) return;
     started = true;
 
-    checkVersion(true);
+    void checkVersion(true);
     attachServiceWorker();
 
     if (typeof document.addEventListener === 'function') {
       document.addEventListener('visibilitychange', onVisibilityChange);
     }
     if (typeof setInterval === 'function') {
-      pollTimer = setInterval(onPollTick, POLL_INTERVAL_MS);
+      setInterval(onPollTick, POLL_INTERVAL_MS);
     }
   }
 
