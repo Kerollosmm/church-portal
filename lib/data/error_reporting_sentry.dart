@@ -19,10 +19,12 @@ SentryEvent scrubEvent(SentryEvent event) {
   // ignore: deprecated_member_use
   event.extra = null;
   _scrubTags(event);
-  _scrubMessageAndExceptions(event);
+  _scrubMessage(event);
+  _scrubExceptions(event);
   if (event.transaction != null) event.transaction = stripQuery(event.transaction!);
   if (event.culprit != null) event.culprit = scrubText(event.culprit!);
-  _scrubBreadcrumbsAndContexts(event);
+  _scrubBreadcrumbs(event);
+  _scrubContexts(event);
   return event;
 }
 
@@ -41,58 +43,65 @@ void _scrubTags(SentryEvent event) {
   final tags = event.tags;
   if (tags == null) return;
   event.tags = {
-    for (final e in tags.entries)
-      if (allowedTags.contains(e.key)) e.key: e.key == 'route' ? stripQuery(e.value) : e.value,
+    for (final e in tags.entries.where((e) => allowedTags.contains(e.key)))
+      e.key: e.key == 'route' ? stripQuery(e.value) : e.value,
   };
 }
 
-void _scrubMessageAndExceptions(SentryEvent event) {
+void _scrubMessage(SentryEvent event) {
   final msg = event.message;
-  if (msg != null) {
-    event.message = SentryMessage(
-      msg.formatted.isEmpty ? msg.formatted : scrubText(msg.formatted),
-      template: msg.template == null ? null : scrubText(msg.template!),
-    );
-  }
-  for (final ex in event.exceptions ?? const <SentryException>[]) {
-    final v = ex.value;
-    if (v != null) ex.value = scrubText(v);
+  if (msg == null) return;
+  final formatted = msg.formatted.isEmpty ? msg.formatted : scrubText(msg.formatted);
+  final template = msg.template;
+  event.message = SentryMessage(
+    formatted,
+    template: template == null ? null : scrubText(template),
+  );
+}
+
+void _scrubExceptions(SentryEvent event) {
+  final exceptions = event.exceptions;
+  if (exceptions == null) return;
+  for (final ex in exceptions.where((e) => e.value != null)) {
+    ex.value = scrubText(ex.value!);
   }
 }
 
-void _scrubBreadcrumbsAndContexts(SentryEvent event) {
+void _scrubBreadcrumbs(SentryEvent event) {
   final crumbs = event.breadcrumbs;
-  if (crumbs != null) {
-    event.breadcrumbs = [
-      for (final b in crumbs) ?scrubBreadcrumb(b),
-    ];
-  }
-  // Custom contexts could carry form state: keep only the SDK's own ones.
-  for (final k in event.contexts.keys.toList()) {
-    if (!sdkContextKeys.contains(k)) event.contexts.remove(k);
-  }
+  if (crumbs == null) return;
+  event.breadcrumbs = [
+    for (final b in crumbs) ?scrubBreadcrumb(b),
+  ];
 }
+
+void _scrubContexts(SentryEvent event) {
+  // Custom contexts could carry form state: keep only the SDK's own ones.
+  final stale = event.contexts.keys.where((k) => !sdkContextKeys.contains(k)).toList();
+  stale.forEach(event.contexts.remove);
+}
+
+const Set<String> _urlBreadcrumbKeys = {'url', 'from', 'to'};
 
 /// Breadcrumbs keep their category and a scrubbed message; URLs lose their
 /// query string; free-text / form keys are dropped. User-interaction crumbs
 /// (taps) are dropped entirely.
 Breadcrumb? scrubBreadcrumb(Breadcrumb? b) {
   if (b == null) return null;
-  final cat = b.category ?? '';
-  if (cat.startsWith('ui.')) return null;
+  if ((b.category ?? '').startsWith('ui.')) return null;
   if (b.message != null) b.message = scrubText(b.message!);
   final data = b.data;
-  if (data != null) {
-    b.data = {
-      for (final e in data.entries)
-        if (!isSensitiveKey(e.key)) e.key: _scrubBreadcrumbValue(e.key, e.value),
-    }..removeWhere((_, v) => v == null);
-  }
+  if (data != null) b.data = _scrubBreadcrumbData(data);
   return b;
 }
 
+Map<String, dynamic> _scrubBreadcrumbData(Map<String, dynamic> data) => {
+      for (final e in data.entries.where((e) => !isSensitiveKey(e.key)))
+        e.key: _scrubBreadcrumbValue(e.key, e.value),
+    }..removeWhere((_, v) => v == null);
+
 Object? _scrubBreadcrumbValue(String key, Object? value) => switch (value) {
-      final String s when key == 'url' || key == 'from' || key == 'to' => stripQuery(s),
+      final String s when _urlBreadcrumbKeys.contains(key) => stripQuery(s),
       final String s => scrubText(s),
       final num n => n,
       final bool v => v,
@@ -209,6 +218,14 @@ class _PendingEnvelopeTransport implements Transport {
 class SentryErrorReportingBackend implements ErrorReportingBackend {
   _PendingEnvelopeTransport? _pendingTransport;
 
+  void _wrapPreInitTransport(SentryFlutterOptions o, SentryInitHooks hooks) {
+    if (!hooks.wrapPreInitTransport) return;
+    // Buffer envelopes sent after FlutterErrorIntegration takes over on web
+    // while WebSdkIntegration is still downloading the JS SDK (client == null).
+    _pendingTransport ??= _PendingEnvelopeTransport(o.transport, hooks.maxPendingCaptures);
+    o.transport = _pendingTransport!;
+  }
+
   @override
   Future<void> init(DeferredSentryConfig config, SentryInitHooks hooks) async {
     final initFn = debugInitSentry ?? (opts) => SentryFlutter.init(opts);
@@ -216,17 +233,9 @@ class SentryErrorReportingBackend implements ErrorReportingBackend {
       configureSentryOptions(
         o,
         config,
-        beforeSend: (event, hint) async {
-          if (!await hooks.gateAllowed()) return null;
-          return scrubEvent(event);
-        },
+        beforeSend: (event, hint) => beforeSendSentry(event, hint, hooks.gateAllowed),
       );
-      if (hooks.wrapPreInitTransport) {
-        // Buffer envelopes sent after FlutterErrorIntegration takes over on web
-        // while WebSdkIntegration is still downloading the JS SDK (client == null).
-        _pendingTransport ??= _PendingEnvelopeTransport(o.transport, hooks.maxPendingCaptures);
-        o.transport = _pendingTransport!;
-      }
+      _wrapPreInitTransport(o, hooks);
       // Restore true originals inside Sentry._callIntegrations right before
       // OnErrorIntegration / FlutterErrorIntegration run (zero async gap).
       o.addIntegrationByIndex(0, _RestoreEarlyHandlersIntegration(hooks.restoreEarlyHandlers));

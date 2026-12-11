@@ -169,10 +169,14 @@ class SeedGate {
     this._read, {
     this.readCache,
     this.listenerGrace = Duration.zero,
+    this.hasLiveListener,
   });
   final Future<bool> Function() _read;
   final Future<bool?> Function()? readCache;
   final Duration listenerGrace;
+  final bool Function()? hasLiveListener;
+
+  bool get _hasActiveListener => listenerGrace > Duration.zero && (hasLiveListener?.call() ?? true);
   Future<bool>? _pending;
   Future<bool?>? _cachePending;
   Future<void>? _refreshPending;
@@ -248,14 +252,14 @@ class SeedGate {
           markSeeded();
           // Skip redundant one-shot refresh when a live settings/church
           // listener is already managing server sync.
-          if (listenerGrace == Duration.zero) _triggerBackgroundRefresh();
+          if (!_hasActiveListener) _triggerBackgroundRefresh();
           return true;
         }
       } catch (_) {
         _cachePending = null;
       }
     }
-    if (listenerGrace > Duration.zero && !_markerAbsent && _pending == null) {
+    if (_hasActiveListener && !_markerAbsent && _pending == null) {
       await _waitForListenerGrace();
       if (_seeded) return true;
       if (_markerAbsent) return false;
@@ -828,6 +832,26 @@ class FirestoreRepository implements ContentRepository {
   /// on cold boot before issuing a fallback one-shot server read.
   static const gateListenerGrace = Duration(seconds: 3);
 
+  int _settingsListeners = 0;
+
+  Stream<T> _trackSettingsListener<T>(Stream<T> source) {
+    StreamSubscription<T>? sub;
+    late final StreamController<T> out;
+    out = StreamController<T>(
+      onListen: () {
+        _settingsListeners++;
+        sub = source.listen(out.add, onError: out.addError, onDone: out.close);
+      },
+      onPause: () => sub?.pause(),
+      onResume: () => sub?.resume(),
+      onCancel: () {
+        _settingsListeners--;
+        return sub?.cancel();
+      },
+    );
+    return out.stream;
+  }
+
   /// `settings/church` existence check (the "database is seeded" marker),
   /// probing local persistence first when cached, letting the live
   /// `settings/church` snapshot listener resolve `_gate` first on cold boot,
@@ -843,6 +867,7 @@ class FirestoreRepository implements ContentRepository {
       return d.exists ? true : null;
     },
     listenerGrace: gateListenerGrace,
+    hasLiveListener: () => _settingsListeners > 0,
   );
 
   Stream<T> _guard<T>(
@@ -971,17 +996,19 @@ class FirestoreRepository implements ContentRepository {
   Stream<ChurchSettings> settings() => _guard(
         'settings',
         () => watchWithFallback<ChurchSettings>(
-          live: db.doc('settings/church').snapshots().asyncMap((d) async {
-            if (!d.exists) {
-              if (!d.metadata.isFromCache) _gate.markAbsent();
-              return (await _loadSeed()).settings;
-            }
-            // settings/church IS the seeding marker: a snapshot showing it
-            // answers the gate for every stream (ADR-038), even when the
-            // one-shot check timed out on a slow cold start.
-            _gate.markSeeded();
-            return ChurchSettings.fromMap(normalizeDoc(d.data()));
-          }),
+          live: _trackSettingsListener(
+            db.doc('settings/church').snapshots().asyncMap((d) async {
+              if (!d.exists) {
+                if (!d.metadata.isFromCache) _gate.markAbsent();
+                return (await _loadSeed()).settings;
+              }
+              // settings/church IS the seeding marker: a snapshot showing it
+              // answers the gate for every stream (ADR-038), even when the
+              // one-shot check timed out on a slow cold start.
+              _gate.markSeeded();
+              return ChurchSettings.fromMap(normalizeDoc(d.data()));
+            }),
+          ),
           timeout: streamWatchdogTimeout,
           readCache: () async {
             final d =

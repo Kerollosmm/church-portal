@@ -140,102 +140,84 @@ void _registerDeferredSentryTests() {
   });
 }
 
+({bool? result, int serverCalls, SeedGate gate}) _runSeedGateScenario({
+  required bool serverResult,
+  required bool? cacheResult,
+  required void Function(FakeAsync async, SeedGate gate, int Function() serverCalls) drive,
+}) {
+  late ({bool? result, int serverCalls, SeedGate gate}) outcome;
+  fakeAsync((async) {
+    var serverCalls = 0;
+    final gate = SeedGate(
+      () async {
+        serverCalls++;
+        return serverResult;
+      },
+      readCache: () async => cacheResult,
+      listenerGrace: const Duration(seconds: 3),
+    );
+    bool? result;
+    gate.check().then((v) => result = v);
+    drive(async, gate, () => serverCalls);
+    async.flushMicrotasks();
+    outcome = (result: result, serverCalls: serverCalls, gate: gate);
+  });
+  return outcome;
+}
+
 void _registerSeedGateDeduplicationTests() {
   group('SeedGate cold-start deduplication', () {
     test('markSeeded during listenerGrace avoids one-shot server read', () {
-      fakeAsync((async) {
-        var serverCalls = 0;
-        final gate = SeedGate(
-          () async {
-            serverCalls++;
-            return true;
-          },
-          readCache: () async => null,
-          listenerGrace: const Duration(seconds: 3),
-        );
-
-        bool? result;
-        gate.check().then((v) => result = v);
-        async.elapse(const Duration(milliseconds: 250));
-        expect(serverCalls, 0);
-
-        gate.markSeeded();
-        async.flushMicrotasks();
-
-        expect(result, isTrue);
-        expect(gate.isSeeded, isTrue);
-        expect(serverCalls, 0);
-      });
+      final res = _runSeedGateScenario(
+        serverResult: true,
+        cacheResult: null,
+        drive: (async, gate, serverCalls) {
+          async.elapse(const Duration(milliseconds: 250));
+          expect(serverCalls(), 0);
+          gate.markSeeded();
+        },
+      );
+      expect(res.result, isTrue);
+      expect(res.gate.isSeeded, isTrue);
+      expect(res.serverCalls, 0);
     });
 
     test('markAbsent during listenerGrace resolves unseeded without one-shot server read', () {
-      fakeAsync((async) {
-        var serverCalls = 0;
-        final gate = SeedGate(
-          () async {
-            serverCalls++;
-            return false;
-          },
-          readCache: () async => null,
-          listenerGrace: const Duration(seconds: 3),
-        );
-
-        bool? result;
-        gate.check().then((v) => result = v);
-        async.elapse(const Duration(milliseconds: 250));
-        gate.markAbsent();
-        async.flushMicrotasks();
-
-        expect(result, isFalse);
-        expect(gate.markerAbsent, isTrue);
-        expect(serverCalls, 0);
-      });
+      final res = _runSeedGateScenario(
+        serverResult: false,
+        cacheResult: null,
+        drive: (async, gate, _) {
+          async.elapse(const Duration(milliseconds: 250));
+          gate.markAbsent();
+        },
+      );
+      expect(res.result, isFalse);
+      expect(res.gate.markerAbsent, isTrue);
+      expect(res.serverCalls, 0);
     });
 
     test('issues one-shot server read if no settings listener resolves before listenerGrace', () {
-      fakeAsync((async) {
-        var serverCalls = 0;
-        final gate = SeedGate(
-          () async {
-            serverCalls++;
-            return true;
-          },
-          readCache: () async => null,
-          listenerGrace: const Duration(seconds: 3),
-        );
-
-        bool? result;
-        gate.check().then((v) => result = v);
-        async.elapse(const Duration(seconds: 2));
-        expect(serverCalls, 0);
-
-        async.elapse(const Duration(seconds: 1));
-        async.flushMicrotasks();
-
-        expect(serverCalls, 1);
-        expect(result, isTrue);
-      });
+      final res = _runSeedGateScenario(
+        serverResult: true,
+        cacheResult: null,
+        drive: (async, _, serverCalls) {
+          async.elapse(const Duration(seconds: 2));
+          expect(serverCalls(), 0);
+          async.elapse(const Duration(seconds: 1));
+        },
+      );
+      expect(res.serverCalls, 1);
+      expect(res.result, isTrue);
     });
 
     test('warm cache with listenerGrace skips redundant background server refresh', () {
-      fakeAsync((async) {
-        var serverCalls = 0;
-        final gate = SeedGate(
-          () async {
-            serverCalls++;
-            return true;
-          },
-          readCache: () async => true,
-          listenerGrace: const Duration(seconds: 3),
-        );
-
-        bool? result;
-        gate.check().then((v) => result = v);
-        async.flushMicrotasks();
-
-        expect(result, isTrue);
-        expect(serverCalls, 0);
-      });
+      final res = _runSeedGateScenario(
+        serverResult: true,
+        cacheResult: true,
+        drive: (_, _, _) {},
+      );
+      expect(res.result, isTrue);
+      expect(res.serverCalls, 0);
     });
   });
 }
