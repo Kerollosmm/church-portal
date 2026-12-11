@@ -86,7 +86,8 @@ String? _validateSeasonDocument(
   if (announceFrom != null && startsAt != null && announceFrom.isAfter(startsAt)) {
     return 'announceAfterStart';
   }
-  final replaceErr = _validateSeasonReplaceDates(data['replaceDates'], startsAt, endsAt);
+  // Hidden by `showWhen` while the season replaces every regular service.
+  final replaceErr = data['replacesRegular'] == true ? null : _validateSeasonReplaceDates(data['replaceDates'], startsAt, endsAt);
   if (replaceErr != null) return replaceErr;
   return _validateSeasonActiveKey(data, existingDocs, docId);
 }

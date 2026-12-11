@@ -538,19 +538,27 @@ PresetWrites? planClearStagedLive(SeasonPreset p, {required bool clearLiveUrl, r
   final clearUrl = clearLiveUrl && p.stagedLiveUrl.isNotEmpty;
   final clearEnd = clearLiveEndsAt && p.stagedLiveEndsAt != null;
   if (!clearUrl && !clearEnd) return null;
+  final stagedUrl = clearUrl ? '' : p.stagedLiveUrl;
+  final stagedEnd = clearEnd ? null : p.stagedLiveEndsAt;
   final cleared = SeasonPreset(
     seasonId: p.seasonId,
     seasonKey: p.seasonKey,
     appliedAt: p.appliedAt,
     startsAt: p.startsAt,
     endsAt: p.endsAt,
-    options: p.options,
+    // Nothing staged for the live stream any more: drop its option too.
+    options: _optionsAfterStagedLiveClear(p.options, stagedUrl, stagedEnd),
     previous: p.previous,
     isStaged: true,
-    stagedLiveUrl: clearUrl ? '' : p.stagedLiveUrl,
-    stagedLiveEndsAt: clearEnd ? null : p.stagedLiveEndsAt,
+    stagedLiveUrl: stagedUrl,
+    stagedLiveEndsAt: stagedEnd,
   );
   return PresetWrites({'seasonPreset': cleared.toMap()}, p.seasonId, const {});
+}
+
+List<String> _optionsAfterStagedLiveClear(List<String> options, String url, DateTime? end) {
+  if (url.isNotEmpty || end != null) return options;
+  return options.where((o) => o != PresetOption.live).toList();
 }
 
 /// Applying [applied] when [existing] is an expired preset of another

@@ -122,8 +122,8 @@ const Map<String, List<String>> adminStrings = {
   'presetAppliedTitle': ['تجهيز «{s}» مطبَّق', '"{s}" preparation is applied'],
   'presetAppliedOn': ['طُبِّق في {a} — ينتهي {e}', 'Applied on {a} — ends {e}'],
   'presetStagedNote': [
-    'التجهيز مُجهَّز ومُعلَّق: سيُفعَّل تلقائيًا عند بداية الموسم ({d})، ولن يتغيّر شيء للزوار قبلها.',
-    'Prepared and staged: it activates automatically when the season starts ({d}); nothing changes for visitors before then.'
+    'هذا التجهيز مُعلَّق الآن: سيُفعَّل تلقائيًا عند بداية الموسم ({d})، ولن يستبدل إعدادات البث أو الإعدادات الحالية قبل ذلك الوقت.',
+    'This preparation is staged now: it will activate automatically when the season starts ({d}) and will not replace the live stream or the current settings before then.'
   ],
   'presetActiveNote': ['الموسم جارٍ. «استرجاع» يعيد كل القيم السابقة الآن.', 'The season is running. "Restore" puts every previous value back now.'],
   'presetExpiredNote': ['انتهى الموسم والزوار يرون الوضع العادي بالفعل. اضغط «استرجاع» لتطابق الإعدادات المحفوظة ذلك.',

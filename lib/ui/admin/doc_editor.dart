@@ -89,6 +89,11 @@ class DocEditor extends StatefulWidget {
   /// is true, [save] calls this instead of [onSave].
   final Future<DateTime?> Function(Map<String, dynamic> data, DateTime? expectedUpdatedAt)? onSaveFresh;
 
+  /// Optional payload transform applied to the collected data (with the
+  /// currently shown stored data) before the save diff, confirmation, writes
+  /// and revision capture, so side-effect keys travel with the save itself.
+  final Map<String, dynamic> Function(Map<String, dynamic> data, Map<String, dynamic>? stored)? transformSaveData;
+
   /// Optional live stream of this existing document so edits made elsewhere
   /// surface the "updated elsewhere" banner with a reload action.
   final Stream<AdminDoc?> Function()? watchDoc;
@@ -170,6 +175,7 @@ class DocEditor extends StatefulWidget {
     required this.onSave,
     this.onSaveWithId,
     this.onSaveFresh,
+    this.transformSaveData,
     this.watchDoc,
     this.data,
     this.docId,
@@ -310,7 +316,12 @@ class DocEditorState extends State<DocEditor> {
     if (rev == null || rev.isEmpty || widget.repo == null) return false;
     if (rev.ownerOnly && !widget.isOwner) return false;
     if (rev.docPath == 'settings/features') {
-      final allowed = {for (final f in widget.fields) f.key};
+      final allowed = {
+        for (final f in widget.fields) f.key,
+        // A transform side effect (e.g. Today's staged-live clearing) is
+        // part of this editor's own save, so its revert stays applicable.
+        if (widget.transformSaveData != null) 'seasonPreset',
+      };
       return isRevisionApplicableToKeys(rev, allowed);
     }
     return true;
@@ -1367,6 +1378,11 @@ class DocEditorState extends State<DocEditor> {
       });
       return false;
     }
+    // Payload-aware transform (e.g. Today clearing a staged live copy): run
+    // it before the payload diff, the confirmation and revision capture
+    // below, so the editor itself carries the transformed data from now on.
+    final storedBeforeSave = _shown?.data ?? widget.data;
+    data = widget.transformSaveData?.call(data, storedBeforeSave) ?? data;
     final savedMsg = context.tr('saved');
     final nav = Navigator.of(context);
     final route = ModalRoute.of(context);
@@ -1514,6 +1530,7 @@ class DocEditorState extends State<DocEditor> {
       }
       if (uploaded.isNotEmpty) {
         data = collect();
+        data = widget.transformSaveData?.call(data, _shown?.data ?? widget.data) ?? data;
         payload = _persisted ? changedFields(_initialValues, data) : data;
       }
       Future<void> attachCommittedChunkRefs() async {
@@ -1576,6 +1593,13 @@ class DocEditorState extends State<DocEditor> {
         }
       }
       _initialValues = data;
+      // Advance the shown snapshot to what was actually saved (including any
+      // transform side-effect keys), so echo detection and the next save's
+      // transform see the new values instead of resurrecting the old ones.
+      _shown = AdminDoc(
+        _shown?.id ?? _effectiveDocId ?? '',
+        {...?_shown?.data, ...data, if (_loadedUpdatedAt != null) 'updatedAt': _loadedUpdatedAt},
+      );
       _remoteStale = false;
       for (final f in widget.fields) {
         if (f.type == FieldType.time && data[f.key] is String) {
@@ -1587,10 +1611,19 @@ class DocEditorState extends State<DocEditor> {
       AdminRevision? activeRevAfterSave = priorRev;
       final revTarget = _revisionTarget;
       if (wasPersisted && widget.repo != null && revTarget != null) {
+        // A transform may add keys that are not form fields (e.g.
+        // `seasonPreset`): take their previous values from the stored doc
+        // shown before this save so Revert restores them instead of
+        // deleting them as newly added keys.
+        final revisionBaseline = {
+          ...baseline,
+          for (final k in data.keys)
+            if (!baseline.containsKey(k) && storedBeforeSave?.containsKey(k) == true) k: storedBeforeSave![k],
+        };
         final candidateRev = buildRevisionPayload(
           revTarget.collection,
           revTarget.docId,
-          baseline,
+          revisionBaseline,
           data,
           savedBy: widget.repo!.actor,
         );

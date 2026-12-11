@@ -6,6 +6,7 @@ import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/domain/models.dart';
 import 'package:church_portal/domain/season_preset.dart';
+import 'package:church_portal/domain/time_format.dart';
 import 'package:church_portal/ui/admin/admin_strings.dart';
 import 'package:church_portal/ui/admin/schedule_date_preview.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -97,6 +98,7 @@ void _registerSimulatedTimeGroup() {
   testWidgets('suppressed regular masses stay inside a collapsed ExpansionTile', _testCollapsedSuppressed);
   testWidgets('the unannounced badge is judged at the simulated moment, not at real now', _testUnannouncedAtSimInstant);
   testWidgets('effective feature pills follow a staged preset inside its window', _testStagedFeaturePills);
+  testWidgets('a next service on a future Cairo day shows its formatted date (#289)', _testFutureDayNextDate);
   testWidgets('lays out without overflow at 320/400/1400 px RTL & LTR, including 200% text', _testResponsiveWidths);
 }
 
@@ -396,4 +398,49 @@ Future<void> _testResponsiveWidths(WidgetTester tester) async {
         }
       }
       tester.view.reset();
+}
+
+Future<void> _testFutureDayNextDate(WidgetTester tester) async {
+  tester.view.physicalSize = const Size(800, 1600);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+
+  // Saturday 2027-04-24: the weekly Sunday liturgy is tomorrow (#289).
+  await tester.pumpWidget(_wrap(
+    ScheduleDatePreviewSheet(
+      liturgies: const [_regular],
+      seasons: const [],
+      initialDate: DateTime(2027, 4, 24),
+      now: cairo(2027, 4, 24, 8, 0),
+    ),
+  ));
+  await tester.pumpAndSettle();
+
+  final nextSection = find.byKey(const ValueKey('preview-next-regular-sun'));
+  expect(nextSection, findsOneWidget);
+  expect(
+    find.descendant(of: nextSection, matching: find.byKey(const Key('preview-next-date'))),
+    findsOneWidget,
+  );
+  expect(
+    find.descendant(
+      of: nextSection,
+      matching: find.textContaining(formatDate(cairo(2027, 4, 25, 7), arabic: true)),
+    ),
+    findsOneWidget,
+  );
+
+  // Same-day «التالي» (Sunday before the liturgy) renders exactly as before.
+  await tester.pumpWidget(_wrap(
+    ScheduleDatePreviewSheet(
+      key: const ValueKey('preview-same-day'),
+      liturgies: const [_regular],
+      seasons: const [],
+      initialDate: DateTime(2027, 4, 25),
+      now: cairo(2027, 4, 25, 6, 0),
+    ),
+  ));
+  await tester.pumpAndSettle();
+  expect(find.byKey(const ValueKey('preview-next-regular-sun')), findsOneWidget);
+  expect(find.byKey(const Key('preview-next-date')), findsNothing);
 }
