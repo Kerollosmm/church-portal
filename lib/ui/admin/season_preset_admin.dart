@@ -144,7 +144,25 @@ class _SeasonPresetScreenState extends State<SeasonPresetScreen> {
   List<Liturgy> _liturgies = const [];
   StreamSubscription<List<AdminDoc>>? _liturgySub;
   Timer? _liturgyStop;
+  Timer? _phaseTimer;
+  DateTime? _phaseTarget;
   bool _liturgiesLoading = false;
+
+  void _schedulePhaseRebuild(SeasonPreset? p, DateTime now) {
+    final target = p == null || !p.isStaged
+        ? p?.endsAt
+        : (p.startsAt != null && now.isBefore(p.startsAt!) ? p.startsAt : p.endsAt);
+    final next = target != null && now.isBefore(target) ? target : null;
+    if (next == _phaseTarget) return;
+    _phaseTimer?.cancel();
+    _phaseTarget = next;
+    if (next == null) return;
+    _phaseTimer = Timer(next.difference(now) + const Duration(milliseconds: 50), () {
+      if (!mounted) return;
+      _phaseTarget = null;
+      setState(() {});
+    });
+  }
 
   DateTime _now() => (widget.now ?? DateTime.now)();
 
@@ -164,6 +182,7 @@ class _SeasonPresetScreenState extends State<SeasonPresetScreen> {
     }
     _liturgySub?.cancel();
     _liturgyStop?.cancel();
+    _phaseTimer?.cancel();
     super.dispose();
   }
 
@@ -327,7 +346,8 @@ class _SeasonPresetScreenState extends State<SeasonPresetScreen> {
 
   /// Writes what [plan] makes of the current `settings/features` and season
   /// documents, read in the same transaction (CodeRabbit review on PR #33).
-  Future<void> _write(String seasonId, PresetWrites Function(Map<String, dynamic>? features, Map<String, dynamic>? season) plan) async {
+  Future<void> _write(String seasonId, PresetWrites Function(Map<String, dynamic>? features, Map<String, dynamic>? season) plan,
+      {List<String> extraPaths = const []}) async {
     final messenger = ScaffoldMessenger.of(context);
     final done = context.tr('saved');
     final conflict = context.tr('presetConflict');
@@ -336,12 +356,15 @@ class _SeasonPresetScreenState extends State<SeasonPresetScreen> {
     setState(() => _saving = true);
     try {
       final seasonPath = 'seasons/$seasonId';
-      await widget.repo.saveDocsFresh(['settings/features', seasonPath], (cur) {
+      await widget.repo.saveDocsFresh(['settings/features', seasonPath, ...extraPaths], (cur) {
         final w = plan(cur['settings/features'], cur[seasonPath]);
         return {
           'settings/features': w.features,
           // Never create a deleted season (its rules need a key and a name).
           if (w.season.isNotEmpty && cur[seasonPath] != null) seasonPath: w.season,
+          // ADR-141: an expired preset's season restored by the same batch.
+          for (final e in w.restoredSeasons.entries)
+            if (e.value.isNotEmpty && cur['seasons/${e.key}'] != null) 'seasons/${e.key}': e.value,
         };
       });
       if (mounted) {
@@ -391,9 +414,24 @@ class _SeasonPresetScreenState extends State<SeasonPresetScreen> {
     final now = _now();
     final edited = _liveEndEdited;
     final liturgies = _liturgies;
+    // ADR-141: applying over an expired preset of another season restores
+    // that season in the same batch; read its document in the transaction.
+    final existingOnScreen = SeasonPreset.fromMap(raw?['seasonPreset']);
+    final overExpiredOnScreen =
+        existingOnScreen != null && existingOnScreen.seasonId != season.id && existingOnScreen.expiredAt(now);
     await _write(season.id, (stored, seasonDoc) {
       // Another admin applied a preset meanwhile, or deleted the season: write nothing.
-      if (SeasonPreset.fromMap(stored?['seasonPreset']) != null || seasonDoc == null) throw const PresetConflict();
+      // A staged/running preset (or the same season) still blocks; only an
+      // expired preset of another season may be replaced (ADR-141).
+      final existing = SeasonPreset.fromMap(stored?['seasonPreset']);
+      final sameExpiredTarget = overExpiredOnScreen &&
+          existing != null &&
+          existing.seasonId == existingOnScreen.seasonId &&
+          existing.appliedAt == existingOnScreen.appliedAt;
+      if (seasonDoc == null ||
+          (existing != null && (!sameExpiredTarget || existing.seasonId == season.id || !existing.expiredAt(now)))) {
+        throw const PresetConflict();
+      }
       // The long-replace warning confirmed must still hold for the fresh
       // season (another admin may have moved its dates or switched its
       // replacement meanwhile; CodeRabbit on PR #48).
@@ -403,10 +441,11 @@ class _SeasonPresetScreenState extends State<SeasonPresetScreen> {
         throw const PresetConflict(replaceChanged: true);
       }
       final f = FeatureSettings.fromMap(stored);
-      return planApply(
+      final enabledSections = {for (final k in Sections.all) k: f.enabled(k)};
+      final applied = planApply(
         r: r,
         season: fresh,
-        sections: {for (final k in Sections.all) k: f.enabled(k)},
+        sections: enabledSections,
         sectionKeys: Sections.all,
         heroMotion: f.heroMotion,
         weddingBookingOff: f.weddingBookingOff,
@@ -421,16 +460,30 @@ class _SeasonPresetScreenState extends State<SeasonPresetScreen> {
             ? liveEnd
             : presetLiveEnd(season: Season.fromMap(season.id, seasonDoc), liturgies: liturgies, now: now),
       );
-    });
+      return planApplyOverExpired(applied, existing, now: now, sections: enabledSections);
+    }, extraPaths: [
+      if (overExpiredOnScreen) 'seasons/${existingOnScreen.seasonId}',
+    ]);
   }
 
-  Future<void> _syncEnd(SeasonPreset p) => _write(p.seasonId, (stored, seasonDoc) {
-        final fresh = SeasonPreset.fromMap(stored?['seasonPreset']);
-        final end = seasonDoc == null ? null : Season.fromMap(p.seasonId, seasonDoc).endsAt;
-        if (fresh == null || fresh.seasonId != p.seasonId || fresh.appliedAt != p.appliedAt || end == null) {
+  /// Moves the preset's window to the season's current dates (ADR-141:
+  /// `startsAt` as well as `endsAt`; a shortened end only pulls the staged
+  /// live end in, see [planSyncDates]).
+  Future<void> _syncDates(SeasonPreset p) => _write(p.seasonId, (stored, seasonDoc) {
+        final freshPreset = SeasonPreset.fromMap(stored?['seasonPreset']);
+        final freshSeason = seasonDoc == null ? null : Season.fromMap(p.seasonId, seasonDoc);
+        if (freshPreset == null ||
+            freshPreset.seasonId != p.seasonId ||
+            freshPreset.appliedAt != p.appliedAt ||
+            freshSeason == null) {
           throw const PresetConflict();
         }
-        return planSyncEnd(fresh, end, storedLiveEndsAt: FeatureSettings.fromMap(stored).today.liveEndsAt);
+        return planSyncDates(
+          freshPreset,
+          startsAt: freshSeason.startsAt,
+          endsAt: freshSeason.endsAt,
+          storedLiveEndsAt: FeatureSettings.fromMap(stored).today.liveEndsAt,
+        );
       });
 
   Future<void> _restore(BuildContext context, SeasonPreset p) async {
@@ -489,6 +542,7 @@ class _SeasonPresetScreenState extends State<SeasonPresetScreen> {
           final raw = featuresSnap.data?.data;
           final seasons = _sorted(seasonsSnap.data!, now);
           final preset = SeasonPreset.fromMap(raw?['seasonPreset']);
+          _schedulePhaseRebuild(preset, now);
           return ListView(
             padding: const EdgeInsets.all(12),
             children: [
@@ -500,9 +554,15 @@ class _SeasonPresetScreenState extends State<SeasonPresetScreen> {
                 ),
               Text(context.tr('presetIntro'), style: TextStyle(color: context.pal.muted)),
               const SizedBox(height: 12),
-              if (preset != null)
-                _appliedCard(context, preset, seasons, raw, now)
-              else
+              if (preset != null) ...[
+                _appliedCard(context, preset, seasons, raw, now),
+                // ADR-141: an expired preset can be replaced by a new one
+                // (the old season is restored in the same batch).
+                if (preset.expiredAt(now)) ...[
+                  const SizedBox(height: 12),
+                  _applyCard(context, seasons, raw),
+                ],
+              ] else
                 _applyCard(context, seasons, raw),
             ],
           );
@@ -515,7 +575,10 @@ class _SeasonPresetScreenState extends State<SeasonPresetScreen> {
       BuildContext context, SeasonPreset p, List<Season> seasons, Map<String, dynamic>? raw, DateTime now) {
     final season = seasons.where((s) => s.id == p.seasonId).firstOrNull;
     final name = season != null ? _seasonName(context, season) : choiceLabel(context, p.seasonKey);
+    // ADR-141 three states: staged (before startsAt), running, expired.
+    final staged = p.isStaged && !p.seasonRunningAt(now) && !p.expiredAt(now);
     final expired = p.expiredAt(now);
+    final datesChanged = season != null && (season.startsAt != p.startsAt || season.endsAt != p.endsAt);
     return Card(
       key: const Key('presetApplied'),
       child: Padding(
@@ -526,10 +589,11 @@ class _SeasonPresetScreenState extends State<SeasonPresetScreen> {
           const SizedBox(height: 6),
           Text(context.tr('presetAppliedOn', {'a': _date(context, p.appliedAt), 'e': _date(context, p.endsAt)})),
           // The season's dates changed after the apply: offer to move the
-          // auto-revert to the new end (Sentry review on PR #33).
-          if (season?.endsAt != null && season!.endsAt != p.endsAt) ...[
+          // preset window to the new dates (Sentry review on PR #33; ADR-141
+          // also syncs a moved startsAt).
+          if (datesChanged) ...[
             const SizedBox(height: 8),
-            Text(context.tr('presetEndChanged', {'e': _date(context, season.endsAt)}),
+            Text(context.tr('presetDatesChanged', {'s': _date(context, season.startsAt), 'e': _date(context, season.endsAt)}),
                 style: TextStyle(color: context.pal.alert, fontSize: 12)),
             Align(
               alignment: AlignmentDirectional.centerStart,
@@ -537,7 +601,7 @@ class _SeasonPresetScreenState extends State<SeasonPresetScreen> {
                 key: const Key('presetSyncEnd'),
                 icon: const Icon(Icons.event_repeat_rounded),
                 label: Text(context.tr('presetSyncEnd')),
-                onPressed: _saving ? null : () => _syncEnd(p),
+                onPressed: _saving ? null : () => _syncDates(p),
               ),
             ),
           ],
@@ -552,8 +616,14 @@ class _SeasonPresetScreenState extends State<SeasonPresetScreen> {
               borderRadius: BorderRadius.circular(8),
             ),
             child: Text(
-              context.tr(expired ? 'presetExpiredNote' : 'presetActiveNote'),
-              key: Key(expired ? 'presetExpired' : 'presetActive'),
+              context.tr(expired
+                  ? 'presetExpiredNote'
+                  : staged
+                      ? 'presetStagedNote'
+                      : 'presetActiveNote', {
+                'd': _date(context, p.startsAt),
+              }),
+              key: Key(expired ? 'presetExpired' : staged ? 'presetStaged' : 'presetActive'),
             ),
           ),
           const SizedBox(height: 12),

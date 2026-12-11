@@ -244,9 +244,10 @@ void main() {
       await tester.tap(find.byKey(const Key('presetConfirm')));
       await tester.pumpAndSettle();
       final f = b.batches.single['settings/features']!;
-      expect(f['weddingBookingOff'], isTrue);
-      expect((f['liveEndsAt'] as DateTime).millisecondsSinceEpoch, cairo(2027, 3, 16, 20).millisecondsSinceEpoch);
-      expect((f['seasonPreset'] as Map)['endsAt'], lentEnd);
+      final p = f['seasonPreset'] as Map;
+      expect(p['options'], contains('weddingOff'));
+      expect(((p['staged'] as Map)['liveEndsAt'] as DateTime).millisecondsSinceEpoch, cairo(2027, 3, 16, 20).millisecondsSinceEpoch);
+      expect(p['endsAt'], lentEnd);
     });
   });
 }

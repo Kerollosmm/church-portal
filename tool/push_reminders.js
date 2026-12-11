@@ -522,33 +522,91 @@ function appendLiturgyReminders(reminderPlan, dayOccurrences, yyyymmdd) {
   }
 }
 
+function presetHidesMeetings(preset) {
+  if (!preset || typeof preset !== 'object') return false;
+  return Array.isArray(preset.options) && preset.options.includes('hideMeetings');
+}
+
+function presetWindowStartMs(preset) {
+  const explicitStart = parseMsOrNull(preset.startsAt);
+  if (explicitStart !== null) return explicitStart;
+  const isStaged = preset.staged !== null && typeof preset.staged === 'object';
+  return isStaged ? null : parseMsOrNull(preset.appliedAt);
+}
+
+function isMeetingsHiddenByPreset(preset, instantMs) {
+  if (!presetHidesMeetings(preset)) return false;
+  const startMs = presetWindowStartMs(preset);
+  if (startMs !== null && instantMs < startMs) return false;
+  const endMs = parseMsOrNull(preset.endsAt);
+  return endMs === null || instantMs < endMs;
+}
+
+function isLegacyExpiredHideMeetings(preset, instantMs) {
+  if (!presetHidesMeetings(preset)) return false;
+  if (preset.staged !== null && typeof preset.staged === 'object') return false;
+  const endMs = parseMsOrNull(preset.endsAt);
+  return endMs !== null && instantMs >= endMs;
+}
+
+/**
+ * Whether meetings are shown at [instantMs] (ADR-141): the stored
+ * `sections.meetings` switch, overlaid by a `hideMeetings` season preset
+ * inside its half-open window — staged `[startsAt, endsAt)`, legacy from
+ * `appliedAt` (falling back to `previous.meetings` after legacy expiry).
+ * Read-only: the Worker never writes `settings/features`.
+ */
+export function effectiveMeetingsAt(features, instantMs) {
+  const preset = features && features.seasonPreset;
+  if (isLegacyExpiredHideMeetings(preset, instantMs)) {
+    const prev = preset.previous;
+    return !(prev && prev.meetings === false);
+  }
+  const sections = features && features.sections;
+  if (sections && sections.meetings === false) return false;
+  return !isMeetingsHiddenByPreset(preset, instantMs);
+}
+
+function formatMeetingReminder(mtgId, data, serviceStart, startStr, yyyymmdd) {
+  const tKey = topicKey(`meeting-${mtgId}`);
+  if (!tKey) return null;
+  return {
+    tKey,
+    startsAtUtc: serviceStart.toISOString(),
+    serviceStartMs: serviceStart.getTime(),
+    leads: REMINDER_LEADS,
+    languages: ['ar', 'en'],
+    titleAr: data.nameAr || 'اجتماع الكنيسة',
+    titleEn: data.nameEn || 'Church Meeting',
+    bodyAr: `يبدأ ${data.nameAr || 'الاجتماع'} الساعة ${startStr}`,
+    bodyEn: `${data.nameEn || 'Meeting'} starts at ${startStr}`,
+    link: `/church-education/${encodeURIComponent(mtgId)}`,
+    isRecurring: true,
+    yyyymmdd,
+  };
+}
+
+function buildMeetingReminder(mtg, dayCtx, nowMs) {
+  const { year, month, day, weekday, isoDateStr, yyyymmdd, features } = dayCtx;
+  const data = mtg.data || {};
+  if (!isDocVisible(data) || data.weekday !== weekday) return null;
+  if (!isWithinValidity(data, isoDateStr)) return null;
+  const startStr = (data.start || '').trim();
+  if (!startStr) return null;
+  const [sh, sm] = startStr.split(':').map((x) => parseInt(x, 10));
+  const serviceStart = cairoToUtc(year, month, day, sh, sm);
+  const serviceStartMs = serviceStart.getTime();
+  if (serviceStartMs < nowMs - 60000) return null;
+  // ADR-141: no reminder while meetings are hidden at this occurrence;
+  // collectActiveEventKeys still keeps meeting-{id} (no purge).
+  if (!effectiveMeetingsAt(features, serviceStartMs)) return null;
+  return formatMeetingReminder(mtg.id, data, serviceStart, startStr, yyyymmdd);
+}
+
 function appendMeetingReminders(reminderPlan, meetings, dayCtx, nowMs) {
-  const { year, month, day, weekday, isoDateStr, yyyymmdd } = dayCtx;
   for (const mtg of meetings) {
-    const data = mtg.data || {};
-    if (!isDocVisible(data) || data.weekday !== weekday || !isWithinValidity(data, isoDateStr)) continue;
-    const startStr = (data.start || '').trim();
-    if (!startStr) continue;
-    const [sh, sm] = startStr.split(':').map((x) => parseInt(x, 10));
-    const serviceStart = cairoToUtc(year, month, day, sh, sm);
-    const serviceStartMs = serviceStart.getTime();
-    if (serviceStartMs < nowMs - 60000) continue;
-    const tKey = topicKey(`meeting-${mtg.id}`);
-    if (!tKey) continue;
-    reminderPlan.push({
-      tKey,
-      startsAtUtc: serviceStart.toISOString(),
-      serviceStartMs,
-      leads: REMINDER_LEADS,
-      languages: ['ar', 'en'],
-      titleAr: data.nameAr || 'اجتماع الكنيسة',
-      titleEn: data.nameEn || 'Church Meeting',
-      bodyAr: `يبدأ ${data.nameAr || 'الاجتماع'} الساعة ${startStr}`,
-      bodyEn: `${data.nameEn || 'Meeting'} starts at ${startStr}`,
-      link: `/church-education/${encodeURIComponent(mtg.id)}`,
-      isRecurring: true,
-      yyyymmdd,
-    });
+    const item = buildMeetingReminder(mtg, dayCtx, nowMs);
+    if (item) reminderPlan.push(item);
   }
 }
 
@@ -627,7 +685,7 @@ export async function runPushReminderPlanner(env, options = {}) {
     const yyyymmdd = `${year}${String(month).padStart(2, '0')}${String(day).padStart(2, '0')}`;
     const isoDateStr = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
     const weekday = new Date(Date.UTC(year, month - 1, day)).getUTCDay() || 7;
-    const dayCtx = { year, month, day, weekday, isoDateStr, yyyymmdd };
+    const dayCtx = { year, month, day, weekday, isoDateStr, yyyymmdd, features };
 
     const dayOccurrences = planOccurrencesForCairoDay({ liturgies, seasons, year, month, day, nowMs });
     appendLiturgyReminders(reminderPlan, dayOccurrences, yyyymmdd);

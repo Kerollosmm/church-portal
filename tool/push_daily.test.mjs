@@ -626,6 +626,20 @@ describe('runDailySeasons announceUpcoming & announceFrom (#142)', () => {
     assert.equal(resStart.alerts[0].daysRemaining, 0);
   });
 
+  test('ADR-141 owner test: active future season with announceUpcoming false has zero pre-season effect', async () => {
+    // 3 days before startsAt: no alert (announceUpcoming gate), exactly as before ADR-141.
+    const threeDaysBefore = new Date('2027-01-03T06:00:00.000Z');
+    const startsAt = new Date('2027-01-06T00:00:00.000Z');
+    const seasonFetch = makeFetch([
+      {
+        id: 'future-draft',
+        data: { key: 'nativity', nameAr: 'مسودة', nameEn: 'Draft', active: true, announceUpcoming: false, startsAt },
+      },
+    ]);
+    const res = await runDailySeasons('p', 'tok', features, {}, [], seasonFetch, threeDaysBefore);
+    assert.deepEqual(res.alerts, []);
+  });
+
   test('runDailySeasons increments subrequestBudget and short-circuits when cap reached', async () => {
     const now = new Date('2027-01-03T06:00:00.000Z');
     let fetchCalls = 0;

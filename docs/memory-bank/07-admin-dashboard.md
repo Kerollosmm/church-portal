@@ -180,9 +180,18 @@ Season dropdown (upcoming first; names carry the year — ADR-043, sim B5) → c
 does not already follow the season) with per-season defaults (`PresetRequest.defaultsFor`), a
 live-link field and a Drive-link + button-text fields when ticked → «تطبيق تجهيز الموسم» → confirmation dialog listing
 every change → one transaction (`saveDocsFresh`: re-reads `settings/features` + the season and re-plans, so another admin's change meanwhile is kept and a preset applied meanwhile is never overwritten) writing `settings/features` + the season. While a preset is applied the screen shows
-it (season, applied / end dates, options), says whether the season is running or over (visitors already back to
-normal), and offers «استرجاع الإعدادات السابقة» (confirmed; never recreates a deleted season). Bad links are refused
-before the dialog. The assistant form gains «أقصى عدد أسئلة في اليوم أثناء المواسم الاستثنائية» (`perDaySeason`).
+it (season, applied / end dates, options) in one of three states (ADR-141): **staged** (`presetStaged` — «التجهيز
+مُجهَّز ومُعلَّق», activates automatically at `startsAt`, nothing changes for visitors before then), **running**
+(`presetActive`) or **expired** (`presetExpired`, visitors already back to normal) — from `expiredAt(now)` /
+`seasonRunningAt(now)`. When the season's `startsAt` or `endsAt` moved after the apply, «نقل التجهيز إلى التواريخ
+الجديدة» (`presetSyncEnd`/`presetDatesChanged`) re-windows the preset via `planSyncDates` (a shortened end only
+pulls a staged `liveEndsAt` still equal to the old end in). An expired preset can be replaced directly: the
+checklist shows under the applied card, a staged/running preset or the same season still blocks, and
+`planApplyOverExpired` restores the old season in the same batch. «استرجاع الإعدادات السابقة» is confirmed and
+never recreates a deleted season. Bad links are refused before the dialog. **Night-2 (ADR-141):** editing
+`liveUrl`/`liveEndsAt` in «اليوم والبث المباشر» (`todaySettingsDoc` via `ChurchInfoScreen`) clears that field from
+`seasonPreset.staged` in the same save (`planClearStagedLive`/`todaySaveWithStagedLiveCleared`), so a manual
+nightly live edit is never shadowed by the older staged copy. The assistant form gains «أقصى عدد أسئلة في اليوم أثناء المواسم الاستثنائية» (`perDaySeason`).
 **ADR-051:** fasting keys (`fast`, `great_lent`, `apostles`, `kiahk`) tick «إخفاء حجز الأفراح» by default. The live
 option shows «ينتهي شريط البث: …» = tonight's last service of the season + 30 min (23:59 when none; the season's first
 evening when applied ahead; read from one `liturgies` read when a season is picked) with an edit button (date + time
