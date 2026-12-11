@@ -740,17 +740,28 @@ function _buildContactAlertPayload(lastMsgId, isBooking, lang, nowIso) {
   };
 }
 
+/**
+ * Sends admin_inbox_{ar,en} alerts for a new contact message.
+ * @returns {Promise<boolean>} true only when both language sends succeed (or dry-run).
+ */
 async function _sendContactAdminAlerts(ctx, lastMsgId, isBooking) {
   const { projectId, token, resultsSummary, dryRun, nowIso, fetchImpl, subrequestBudget } = ctx;
-  for (const lang of ['ar', 'en']) {
-    if (!_hasDispatchBudget(resultsSummary, subrequestBudget)) break;
+  const langs = ['ar', 'en'];
+  for (const lang of langs) {
+    if (!_hasDispatchBudget(resultsSummary, subrequestBudget)) return false;
     const payload = _buildContactAlertPayload(lastMsgId, isBooking, lang, nowIso);
-    if (!dryRun) {
-      await sendFcmMessage(projectId, token, `admin_inbox_${lang}`, payload, fetchImpl, subrequestBudget);
+    if (dryRun) {
+      resultsSummary.fcmSends++;
+      continue;
     }
+    const sendRes = await sendFcmMessage(
+      projectId, token, `admin_inbox_${lang}`, payload, fetchImpl, subrequestBudget,
+    );
     resultsSummary.fcmSends++;
+    if (sendRes.status !== 'ok') return false;
   }
   resultsSummary.contactAlertsSent = (resultsSummary.contactAlertsSent || 0) + 1;
+  return true;
 }
 
 async function _fetchContactMsgData(projectId, token, lastMsgId, fetchImpl) {
@@ -766,6 +777,10 @@ function _readPendingContactMsgId(contactRateDoc, health) {
   return lastMsgId;
 }
 
+/**
+ * Notifies admins of a new contact message. Advances health.lastContactMsgId only when
+ * alerts succeed, or when the message needs no alert (missing / not new / soft-deleted).
+ */
 async function _notifyNewContactMessage(ctx) {
   const { projectId, token, contactRateDoc, health, fetchImpl, subrequestBudget } = ctx;
   const lastMsgId = _readPendingContactMsgId(contactRateDoc, health);
@@ -774,7 +789,8 @@ async function _notifyNewContactMessage(ctx) {
   subrequestBudget.count++;
   const msgData = await _fetchContactMsgData(projectId, token, lastMsgId, fetchImpl);
   if (msgData?.status === 'new' && !isSoftDeleted(msgData)) {
-    await _sendContactAdminAlerts(ctx, lastMsgId, msgData.kind === 'booking');
+    const ok = await _sendContactAdminAlerts(ctx, lastMsgId, msgData.kind === 'booking');
+    if (!ok) return;
   }
   health.lastContactMsgId = lastMsgId;
 }
@@ -808,7 +824,12 @@ export async function runPushSender(env, options = {}) {
     await _dispatchScheduledRows(ctx);
     await _dispatchDailySeasons(ctx);
     const remindersSent = await _dispatchDueReminders(ctx);
-    await _notifyNewContactMessage(ctx);
+    // Contact alerts must never block sent-log / health / remindersSent persistence.
+    try {
+      await _notifyNewContactMessage(ctx);
+    } catch (err) {
+      console.error('Contact admin alert failed (continuing to persist notification state):', err);
+    }
     await _persistNotificationState({ ...ctx, remindersSent });
   }
 

@@ -195,8 +195,19 @@ function _recordIidError(state, topic, tok, err) {
   if (FIXED_TOPIC_SET.has(topic)) state.fixedOrPrevPending.add(tok);
 }
 
-function _recordIidSuccess(state, op, topic, tok) {
+function _creditSucceededOp(state, tok) {
   state.succeededOps.set(tok, (state.succeededOps.get(tok) || 0) + 1);
+}
+
+function _recordIidSuccess(state, op, topic, tok, prevTokenOwner) {
+  const owner = prevTokenOwner?.get(tok);
+  // prevToken cleanup successes credit the owning queue item so rotation checkpoints.
+  if (owner) {
+    _creditSucceededOp(state, owner);
+    _addToSetMap(state.succeededPrevCleanup, tok, topic);
+    return;
+  }
+  _creditSucceededOp(state, tok);
   if (op === 'batchAdd') {
     state.existingTopics[topic] = true;
     if (parseReminderTopic(topic)) _addToSetMap(state.succeededRem, tok, topic);
@@ -212,34 +223,39 @@ function _addToSetMap(map, key, val) {
   map.get(key).add(val);
 }
 
-function _processIidResults(state, op, topic, tokens, results) {
+function _processIidResults(state, op, topic, tokens, results, prevTokenOwner) {
   for (let i = 0; i < tokens.length; i++) {
     const err = results[i]?.error;
     if (err) {
       state.lastIidError = `${op}:${topic}:${err}`;
       _recordIidError(state, topic, tokens[i], err);
     } else {
-      _recordIidSuccess(state, op, topic, tokens[i]);
+      _recordIidSuccess(state, op, topic, tokens[i], prevTokenOwner);
     }
   }
 }
 
-async function _runSingleIidOp(state, entry, token, fetchImpl) {
+/** Abort / network errors have no HTTP status — treat as transient so subscriptions are retried. */
+function _isTransientIidThrown(err) {
+  return Boolean(err?.isTransient) || err?.status == null;
+}
+
+async function _runSingleIidOp(state, entry, token, fetchImpl, prevTokenOwner) {
   const { op, topic, tokens } = entry;
   state.iidCallCount++;
   try {
     const results = await callIidTopic(op, topic, tokens, token, fetchImpl);
-    _processIidResults(state, op, topic, tokens, results);
+    _processIidResults(state, op, topic, tokens, results, prevTokenOwner);
   } catch (err) {
     state.lastIidError = `${op}:${topic}:${err.message || String(err)}`;
     for (const t of tokens) {
-      if (err.isTransient) _recordIidError(state, topic, t, 'transient');
+      if (_isTransientIidThrown(err)) _recordIidError(state, topic, t, 'transient');
       else state.permanentFailed.add(t);
     }
   }
 }
 
-async function _executeIidOps(allOps, existingTopics, token, fetchImpl) {
+async function _executeIidOps(allOps, existingTopics, token, fetchImpl, prevTokenOwner = new Map()) {
   const state = {
     iidCallCount: 0,
     lastIidError: null,
@@ -248,6 +264,7 @@ async function _executeIidOps(allOps, existingTopics, token, fetchImpl) {
     permanentFailed: new Set(),
     succeededRem: new Map(),
     succeededDrop: new Map(),
+    succeededPrevCleanup: new Map(),
     succeededOps: new Map(),
     fixedOrPrevPending: new Set(),
   };
@@ -257,21 +274,49 @@ async function _executeIidOps(allOps, existingTopics, token, fetchImpl) {
       for (const t of entry.tokens) _recordIidError(state, entry.topic, t, 'cap_rollover');
       continue;
     }
-    await _runSingleIidOp(state, entry, token, fetchImpl);
+    await _runSingleIidOp(state, entry, token, fetchImpl, prevTokenOwner);
   }
   return state;
 }
 
+function _remainingPrevCleanup(meta, iidState) {
+  const remaining = new Map();
+  for (const [pt, planned] of meta.prevCleanupByPrev.entries()) {
+    const done = iidState.succeededPrevCleanup.get(pt) || new Set();
+    const left = [...planned].filter((t) => !done.has(t));
+    if (left.length > 0) remaining.set(pt, left);
+  }
+  return remaining;
+}
+
 function _checkpointTokenDocs(tok, docs, meta, iidState) {
-  const hasPrevPending = Array.from(meta.prevTokenOwner.keys()).some((pt) => iidState.failedTransient.has(pt));
+  const prevRemaining = _remainingPrevCleanup(meta, iidState);
+  const hasPrevPending = prevRemaining.size > 0
+    || Array.from(meta.prevTokenOwner.keys()).some((pt) => iidState.failedTransient.has(pt));
   const doneRem = iidState.succeededRem.get(tok) || new Set();
   const doneDrop = iidState.succeededDrop.get(tok) || new Set();
   const remLeft = Array.from(meta.remTopics).filter((t) => !doneRem.has(t));
   const dropLeft = Array.from(meta.dropTopics).filter((t) => !doneDrop.has(t));
   const fixedSynced = !iidState.fixedOrPrevPending.has(tok) && !hasPrevPending;
   const newestDoc = docs[docs.length - 1];
+  const checkpoint = {
+    id: newestDoc.id,
+    rem: remLeft.join(','),
+    drop: dropLeft.join(','),
+    fixedSynced,
+  };
+  if (meta.prevTokenOwner.size > 0) {
+    if (prevRemaining.size === 0) {
+      checkpoint.clearPrev = true;
+    } else {
+      // Persist remaining cleanup topics so the next run does not redo succeeded removes.
+      const first = prevRemaining.entries().next().value;
+      checkpoint.prevToken = first[0];
+      checkpoint.prevCleanup = first[1].join(',');
+    }
+  }
   return {
-    checkpoint: { id: newestDoc.id, rem: remLeft.join(','), drop: dropLeft.join(','), fixedSynced },
+    checkpoint,
     staleDocIds: docs.slice(0, -1).map((d) => d.id),
   };
 }
@@ -281,13 +326,26 @@ function _buildQueueWrites(projectId, deleteList, docsToCheckpoint) {
     ...deleteList.map((id) => ({
       delete: `projects/${projectId}/databases/(default)/documents/push_queue/${id}`,
     })),
-    ...docsToCheckpoint.map((cp) => ({
-      update: {
-        name: `projects/${projectId}/databases/(default)/documents/push_queue/${cp.id}`,
-        fields: toFirestoreFields({ rem: cp.rem, drop: cp.drop, fixedSynced: cp.fixedSynced }),
-      },
-      updateMask: { fieldPaths: ['rem', 'drop', 'fixedSynced'] },
-    })),
+    ...docsToCheckpoint.map((cp) => {
+      const fields = { rem: cp.rem, drop: cp.drop, fixedSynced: cp.fixedSynced };
+      const fieldPaths = ['rem', 'drop', 'fixedSynced'];
+      if (cp.clearPrev) {
+        fields.prevToken = null;
+        fields.prevCleanup = null;
+        fieldPaths.push('prevToken', 'prevCleanup');
+      } else if (cp.prevCleanup != null) {
+        fields.prevToken = cp.prevToken;
+        fields.prevCleanup = cp.prevCleanup;
+        fieldPaths.push('prevToken', 'prevCleanup');
+      }
+      return {
+        update: {
+          name: `projects/${projectId}/databases/(default)/documents/push_queue/${cp.id}`,
+          fields: toFirestoreFields(fields),
+        },
+        updateMask: { fieldPaths },
+      };
+    }),
   ];
 }
 
@@ -463,6 +521,7 @@ export async function runPushQueueDrain(env, options = {}) {
     const remTopics = new Set();
     const dropTopics = new Set();
     const prevTokens = new Set();
+    const prevCleanupByPrev = new Map();
     const allFixedSynced = docs.every((d) => d.data?.fixedSynced === true);
 
     for (const d of docs) {
@@ -486,7 +545,15 @@ export async function runPushQueueDrain(env, options = {}) {
         }
       }
       if (typeof data.prevToken === 'string' && data.prevToken.trim()) {
-        prevTokens.add(data.prevToken.trim());
+        const pt = data.prevToken.trim();
+        prevTokens.add(pt);
+        if (typeof data.prevCleanup === 'string' && data.prevCleanup.trim()) {
+          if (!prevCleanupByPrev.has(pt)) prevCleanupByPrev.set(pt, new Set());
+          for (const t of data.prevCleanup.split(',')) {
+            const s = t.trim();
+            if (s) prevCleanupByPrev.get(pt).add(s);
+          }
+        }
       }
     }
 
@@ -515,21 +582,22 @@ export async function runPushQueueDrain(env, options = {}) {
       removeMap.get(t).add(tok);
     }
 
-    // Unsubscribe prevToken from fixed topics and rem topics
+    // Unsubscribe prevToken from remaining cleanup topics (or FIXED+rem on first pass)
     const prevTokenOwner = new Map();
     for (const pt of prevTokens) {
       prevTokenOwner.set(pt, tok);
-      for (const t of FIXED_TOPICS) {
-        if (!removeMap.has(t)) removeMap.set(t, new Set());
-        removeMap.get(t).add(pt);
+      let cleanup = prevCleanupByPrev.get(pt);
+      if (!cleanup || cleanup.size === 0) {
+        cleanup = new Set([...FIXED_TOPICS, ...remTopics]);
+        prevCleanupByPrev.set(pt, cleanup);
       }
-      for (const t of remTopics) {
+      for (const t of cleanup) {
         if (!removeMap.has(t)) removeMap.set(t, new Set());
         removeMap.get(t).add(pt);
       }
     }
 
-    tokenDocsMap.set(tok, { docs, remTopics, dropTopics, prevTokenOwner });
+    tokenDocsMap.set(tok, { docs, remTopics, dropTopics, prevTokenOwner, prevCleanupByPrev });
   }
 
   // 6. Execute IID calls, remove-first, capped at MAX_IID_CALLS_PER_RUN (20)
@@ -539,14 +607,22 @@ export async function runPushQueueDrain(env, options = {}) {
     ...removeEntries.map(([topic, tokens]) => ({ op: 'batchRemove', topic, tokens: Array.from(tokens) })),
     ...addEntries.map(([topic, tokens]) => ({ op: 'batchAdd', topic, tokens: Array.from(tokens) })),
   ];
-  const iidState = await _executeIidOps(allOps, existingTopics, token, fetchImpl);
+  const allPrevTokenOwners = new Map();
+  for (const meta of tokenDocsMap.values()) {
+    for (const [pt, owner] of meta.prevTokenOwner.entries()) {
+      allPrevTokenOwners.set(pt, owner);
+    }
+  }
+  const iidState = await _executeIidOps(allOps, existingTopics, token, fetchImpl, allPrevTokenOwners);
   if (iidState.lastIidError) lastIidError = iidState.lastIidError;
 
   // 7. Decide doc deletion, checkpoint, or retry for each token group
   const docsToCheckpoint = [];
   for (const [tok, docs] of tokenGroups.entries()) {
     const meta = tokenDocsMap.get(tok);
-    const hasPrevPending = Array.from(meta.prevTokenOwner.keys()).some((pt) => iidState.failedTransient.has(pt));
+    const prevRemaining = _remainingPrevCleanup(meta, iidState);
+    const hasPrevPending = prevRemaining.size > 0
+      || Array.from(meta.prevTokenOwner.keys()).some((pt) => iidState.failedTransient.has(pt));
     if (iidState.permanentFailed.has(tok)) {
       for (const d of docs) {
         docsToDelete.add(d.id);

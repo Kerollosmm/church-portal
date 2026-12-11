@@ -15,6 +15,7 @@ import {
   MAX_RETRY_COUNT,
   POISON_AGE_MS,
   QUEUE_QUERY_LIMIT,
+  callIidTopic,
   getCairoDayStr,
   getUtcDayInt,
   isPermanentIidError,
@@ -713,7 +714,15 @@ function _applyCheckpointCommit(state, init) {
   const writes = JSON.parse(init.body).writes || [];
   for (const w of writes) {
     if (w.delete) state.queueDoc = null;
-    if (w.update) state.queueDoc = { id: state.queueDoc.id, data: { ...state.queueDoc.data, ...fromFirestoreFields(w.update.fields) } };
+    if (w.update) {
+      const patched = fromFirestoreFields(w.update.fields);
+      const next = { ...state.queueDoc.data, ...patched };
+      // Firestore null clears; mirror that for prevToken rotation checkpoints.
+      for (const [k, v] of Object.entries(patched)) {
+        if (v == null) delete next[k];
+      }
+      state.queueDoc = { id: state.queueDoc.id, data: next };
+    }
   }
   return new Response(JSON.stringify({ writeResults: writes.map(() => ({})) }), { status: 200 });
 }
@@ -777,4 +786,108 @@ function _makeCheckpointFetch(state) {
     assert.equal(r2.processed, 1);
     assert.equal(state.queueDoc, null);
   });
+
+  test('PR-11.3b: callIidTopic abort/network errors are transient (doc retained, not permanently evicted)', async () => {
+    await assert.rejects(
+      () => callIidTopic('batchAdd', 'web_announcements_ar', ['tok'], 'access', async () => {
+        throw new Error('The operation was aborted');
+      }),
+      (err) => err.status == null && err.isTransient !== true,
+    );
+
+    const tok = 'tok-net-' + 'n'.repeat(100);
+    let deleted = false;
+    let savedRetry = {};
+    const fakeFetch = async (url, init = {}) => {
+      if (url.includes(':runQuery')) {
+        return new Response(JSON.stringify([{
+          document: {
+            name: 'projects/p/databases/(default)/documents/push_queue/q-net',
+            fields: toFirestoreFields({
+              token: tok,
+              want: ['web_announcements_ar'],
+              rem: '',
+              createdAt: '2026-12-11T10:00:00Z',
+            }),
+          },
+        }]), { status: 200 });
+      }
+      if (url.includes(':batchGet')) {
+        return new Response(JSON.stringify([
+          { missing: 'projects/p/databases/(default)/documents/meta/push_topics' },
+          { missing: 'projects/p/databases/(default)/documents/meta/push_plan' },
+        ]), { status: 200 });
+      }
+      if (url.includes('iid.googleapis.com')) {
+        throw new Error('network down');
+      }
+      if (url.includes('meta/push_topics')) {
+        savedRetry = fromFirestoreFields(JSON.parse(init.body).fields).retryCounts || {};
+        return new Response(JSON.stringify({ updateTime: '2026-12-11T10:00:01Z' }), { status: 200 });
+      }
+      if (url.includes(':commit')) {
+        const writes = JSON.parse(init.body).writes || [];
+        deleted = writes.some((w) => w.delete);
+        return new Response(JSON.stringify({ writeResults: writes.map(() => ({})) }), { status: 200 });
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    };
+
+    const res = await runPushQueueDrain(
+      { FIREBASE_SERVICE_ACCOUNT: JSON.stringify({ project_id: 'p', client_email: 'x@sa.test', private_key: 'k' }) },
+      { fetchImpl: fakeFetch, now: new Date('2026-12-11T10:00:00Z'), mintToken: async () => 'tok' },
+    );
+    assert.equal(res.failed, 0);
+    assert.equal(deleted, false, 'network/abort must not permanently delete the queue doc');
+    assert.equal(savedRetry['q-net'], 1, 'transient failure increments retryCounts once');
+  });
+
+  for (const remCount of [15, 17, 22]) {
+    test(`PR-11.3b: prevToken rotation with ${remCount} reminder topics checkpoints without retryCounts livelock`, async () => {
+      const remTopics = Array.from({ length: remCount }, (_, i) =>
+        `web_rem_lit-e${String(i).padStart(2, '0')}_20261215_60_ar`);
+      const newTok = 'tok-new-' + 'a'.repeat(100);
+      const oldTok = 'tok-old-' + 'b'.repeat(100);
+      const state = {
+        activeEventKeys: Array.from({ length: remCount }, (_, i) => `lit-e${String(i).padStart(2, '0')}`),
+        queueDoc: {
+          id: `q-rot-${remCount}`,
+          data: {
+            token: newTok,
+            prevToken: oldTok,
+            want: [...FIXED_TOPICS],
+            rem: remTopics.join(','),
+            drop: '',
+            createdAt: '2026-12-11T09:00:00Z',
+          },
+        },
+        iidOps: [],
+        savedRetryCounts: {},
+      };
+      const sa = { project_id: 'p', client_email: 'x@sa.test', private_key: 'k' };
+      const runs = [];
+      for (let i = 0; i < 8 && state.queueDoc; i++) {
+        state.iidOps = [];
+        const res = await runPushQueueDrain(
+          { FIREBASE_SERVICE_ACCOUNT: JSON.stringify(sa) },
+          {
+            fetchImpl: _makeCheckpointFetch(state),
+            now: new Date(Date.parse('2026-12-11T10:00:00Z') + i * 15 * 60_000),
+            mintToken: async () => 'tok',
+          },
+        );
+        runs.push({
+          res,
+          hasPrev: Boolean(state.queueDoc?.data?.prevToken),
+          prevCleanup: state.queueDoc?.data?.prevCleanup || '',
+          retry: state.savedRetryCounts[`q-rot-${remCount}`],
+        });
+      }
+      assert.equal(state.queueDoc, null, `rotation with ${remCount} rem topics must complete`);
+      for (const r of runs) {
+        assert.equal(r.retry, undefined, `must not increment retryCounts on forward progress (${remCount} rem)`);
+      }
+      assert.ok(runs[0].res.iidCalls > 0);
+    });
+  }
 });

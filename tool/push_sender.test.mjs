@@ -1791,6 +1791,150 @@ describe('PR-11.3: patchDoc 400 conflict, fetch retries/timeouts, distinct seaso
       assert.equal(msg.data.link, '/admin');
     }
   });
+
+  test('PR-11.3b: contact alert throw does not skip notification state persistence', async () => {
+    let persistedHealth = null;
+    let persistCalls = 0;
+    const fetchImpl = async (url, init = {}) => {
+      if (url.includes(':batchGet')) {
+        const reqBody = JSON.parse(init.body);
+        if (reqBody.documents.some((d) => d.endsWith('contact_messages/msg-boom'))) {
+          throw new Error('batchGet 503 after retries');
+        }
+        return new Response(JSON.stringify([
+          { found: { name: 'projects/pr113-proj/databases/(default)/documents/settings/features', fields: { push: { booleanValue: true } } } },
+          {
+            found: {
+              name: 'projects/pr113-proj/databases/(default)/documents/settings/notifications',
+              fields: toFirestoreFields({
+                health: {},
+                remindersSent: { 'lit-x:20261108:60:ar': '2026-11-08T09:00:00.000Z' },
+                sentLog: ['row1'],
+              }),
+              updateTime: '2026-11-08T09:59:00Z',
+            },
+          },
+          { missing: 'projects/pr113-proj/databases/(default)/documents/meta/push_plan' },
+          { missing: 'projects/pr113-proj/databases/(default)/documents/meta/push_topics' },
+          { found: { name: 'projects/pr113-proj/databases/(default)/documents/meta/contact_rate', fields: toFirestoreFields({ lastMsgId: 'msg-boom' }) } },
+        ]), { status: 200 });
+      }
+      if (url.includes('settings/notifications')) {
+        persistCalls++;
+        persistedHealth = fromFirestoreFields(JSON.parse(init.body).fields).health || {};
+        return new Response(JSON.stringify({ updateTime: '2026-11-08T10:00:01Z' }), { status: 200 });
+      }
+      if (url.includes('fcm.googleapis.com')) {
+        return new Response(JSON.stringify({ name: 'msg/ok' }), { status: 200 });
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    };
+
+    const res = await runPushSender(
+      { FIREBASE_SERVICE_ACCOUNT: JSON.stringify(PR113_SA) },
+      { fetchImpl, now: new Date('2026-11-08T10:00:00Z'), mintToken: async () => 'tok' },
+    );
+    assert.equal(res.status, 'success');
+    assert.equal(persistCalls, 1, 'must persist even when contact alert throws');
+    assert.equal(persistedHealth.lastContactMsgId, undefined, 'must not advance lastContactMsgId on throw');
+    assert.ok(persistedHealth.lastRunAt, 'health.lastRunAt must be written');
+  });
+
+  test('PR-11.3b: lastContactMsgId does not advance when FCM send fails', async () => {
+    let persistedHealth = null;
+    const fetchImpl = async (url, init = {}) => {
+      if (url.includes(':batchGet')) {
+        const reqBody = JSON.parse(init.body);
+        if (reqBody.documents.some((d) => d.endsWith('contact_messages/msg-fail'))) {
+          return new Response(JSON.stringify([{
+            found: {
+              name: 'projects/pr113-proj/databases/(default)/documents/contact_messages/msg-fail',
+              fields: toFirestoreFields({ status: 'new', kind: 'contact' }),
+            },
+          }]), { status: 200 });
+        }
+        return new Response(JSON.stringify([
+          { found: { name: 'projects/pr113-proj/databases/(default)/documents/settings/features', fields: { push: { booleanValue: true } } } },
+          { found: { name: 'projects/pr113-proj/databases/(default)/documents/settings/notifications', fields: toFirestoreFields({ health: {} }), updateTime: '2026-11-08T09:59:00Z' } },
+          { missing: 'projects/pr113-proj/databases/(default)/documents/meta/push_plan' },
+          { missing: 'projects/pr113-proj/databases/(default)/documents/meta/push_topics' },
+          { found: { name: 'projects/pr113-proj/databases/(default)/documents/meta/contact_rate', fields: toFirestoreFields({ lastMsgId: 'msg-fail' }) } },
+        ]), { status: 200 });
+      }
+      if (url.includes('fcm.googleapis.com')) {
+        return new Response(JSON.stringify({ error: { status: 'UNAVAILABLE' } }), { status: 503 });
+      }
+      if (url.includes('settings/notifications')) {
+        persistedHealth = fromFirestoreFields(JSON.parse(init.body).fields).health || {};
+        return new Response(JSON.stringify({ updateTime: '2026-11-08T10:00:01Z' }), { status: 200 });
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    };
+
+    const res = await runPushSender(
+      { FIREBASE_SERVICE_ACCOUNT: JSON.stringify(PR113_SA) },
+      { fetchImpl, now: new Date('2026-11-08T10:00:00Z'), mintToken: async () => 'tok' },
+    );
+    assert.equal(res.status, 'success');
+    assert.equal(res.summary.contactAlertsSent || 0, 0);
+    assert.equal(persistedHealth.lastContactMsgId, undefined);
+  });
+
+  test('PR-11.3b: lastContactMsgId does not advance when dispatch budget is exhausted', async () => {
+    let persistedHealth = null;
+    let fcmCalls = 0;
+    const dueIso = new Date('2026-11-08T09:50:00Z').toISOString();
+    // Fill FCM budget with many due schedule rows so contact alert cannot send both langs.
+    const schedule = Array.from({ length: MAX_FCM_SENDS_PER_RUN }, (_, i) =>
+      `row${i}\x1f${dueIso}\x1fweb\x1fع${i}\x1fT${i}\x1fن${i}\x1fB${i}\x1f/news\x1fevt${i}`);
+
+    const fetchImpl = async (url, init = {}) => {
+      if (url.includes(':batchGet')) {
+        const reqBody = JSON.parse(init.body);
+        if (reqBody.documents.some((d) => d.endsWith('contact_messages/msg-budget'))) {
+          return new Response(JSON.stringify([{
+            found: {
+              name: 'projects/pr113-proj/databases/(default)/documents/contact_messages/msg-budget',
+              fields: toFirestoreFields({ status: 'new', kind: 'contact' }),
+            },
+          }]), { status: 200 });
+        }
+        return new Response(JSON.stringify([
+          { found: { name: 'projects/pr113-proj/databases/(default)/documents/settings/features', fields: { push: { booleanValue: true } } } },
+          {
+            found: {
+              name: 'projects/pr113-proj/databases/(default)/documents/settings/notifications',
+              fields: toFirestoreFields({ schedule, health: {} }),
+              updateTime: '2026-11-08T09:59:00Z',
+            },
+          },
+          { missing: 'projects/pr113-proj/databases/(default)/documents/meta/push_plan' },
+          { missing: 'projects/pr113-proj/databases/(default)/documents/meta/push_topics' },
+          { found: { name: 'projects/pr113-proj/databases/(default)/documents/meta/contact_rate', fields: toFirestoreFields({ lastMsgId: 'msg-budget' }) } },
+        ]), { status: 200 });
+      }
+      if (url.includes('fcm.googleapis.com')) {
+        fcmCalls++;
+        return new Response(JSON.stringify({ name: `msg/${fcmCalls}` }), { status: 200 });
+      }
+      if (url.includes('settings/notifications')) {
+        const parsed = fromFirestoreFields(JSON.parse(init.body).fields);
+        if (parsed.health?.lastContactMsgId !== undefined || Object.keys(parsed).includes('sentLog') || parsed.remindersSent) {
+          persistedHealth = parsed.health || {};
+        }
+        return new Response(JSON.stringify({ updateTime: '2026-11-08T10:00:01Z' }), { status: 200 });
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    };
+
+    const res = await runPushSender(
+      { FIREBASE_SERVICE_ACCOUNT: JSON.stringify(PR113_SA) },
+      { fetchImpl, now: new Date('2026-11-08T10:00:00Z'), mintToken: async () => 'tok' },
+    );
+    assert.equal(res.status, 'success');
+    assert.equal(res.summary.contactAlertsSent || 0, 0);
+    assert.equal(persistedHealth?.lastContactMsgId, undefined, 'budget skip must not swallow the alert');
+  });
 });
 
 
