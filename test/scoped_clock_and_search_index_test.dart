@@ -24,8 +24,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:timezone/timezone.dart' as tz;
 
-tz.TZDateTime _cairo(int y, int m, int d, [int h = 0, int min = 0, int sec = 0]) =>
-    tz.TZDateTime.from(CairoTime.at(y, m, d, h * 60 + min).add(Duration(seconds: sec)), CairoTime.location);
+tz.TZDateTime _cairo(DateTime wall) => tz.TZDateTime.from(
+      CairoTime.at(wall.year, wall.month, wall.day, wall.hour * 60 + wall.minute).add(Duration(seconds: wall.second)),
+      CairoTime.location,
+    );
 
 class _ScopedTestRepo extends SeedRepository {
   final FeatureSettings featureSettings;
@@ -118,8 +120,8 @@ void _registerDomainTests() {
   group('TopEvent & LiturgyOccurrence equality', () {
     test('TopEvent compares value fields and lists element-wise', () {
       final lit = const Liturgy(id: 'l1', type: 'mass', nameAr: 'قداس', nameEn: 'Mass', start: '07:00', end: '09:00');
-      final occ1 = LiturgyOccurrence(lit, _cairo(2026, 12, 11, 7), _cairo(2026, 12, 11, 9), 0);
-      final occ2 = LiturgyOccurrence(lit, _cairo(2026, 12, 11, 7), _cairo(2026, 12, 11, 9), 0);
+      final occ1 = LiturgyOccurrence(lit, _cairo(DateTime.utc(2026, 12, 11, 7)), _cairo(DateTime.utc(2026, 12, 11, 9)), 0);
+      final occ2 = LiturgyOccurrence(lit, _cairo(DateTime.utc(2026, 12, 11, 7)), _cairo(DateTime.utc(2026, 12, 11, 9)), 0);
       final a = TopEvent(kind: TopEventKind.service, titleAr: 'قداس', linesAr: ['أ', 'ب'], service: occ1);
       final b = TopEvent(kind: TopEventKind.service, titleAr: 'قداس', linesAr: ['أ', 'ب'], service: occ2);
       final c = TopEvent(kind: TopEventKind.service, titleAr: 'قداس', linesAr: ['أ', 'ج'], service: occ2);
@@ -136,14 +138,14 @@ void _registerDomainTests() {
           id: 'a1',
           titleAr: 'تنبيه',
           titleEn: 'Alert',
-          startsAt: _cairo(2026, 12, 11, 10, 0),
-          endsAt: _cairo(2026, 12, 11, 12, 0),
+          startsAt: _cairo(DateTime.utc(2026, 12, 11, 10, 0)),
+          endsAt: _cairo(DateTime.utc(2026, 12, 11, 12, 0)),
         ),
       ];
-      final kBefore1 = alertsScheduleStateKey(alerts, _cairo(2026, 12, 11, 9, 59, 0));
-      final kBefore2 = alertsScheduleStateKey(alerts, _cairo(2026, 12, 11, 9, 59, 30));
-      final kInside = alertsScheduleStateKey(alerts, _cairo(2026, 12, 11, 10, 0, 0));
-      final kAfter = alertsScheduleStateKey(alerts, _cairo(2026, 12, 11, 12, 0, 1));
+      final kBefore1 = alertsScheduleStateKey(alerts, _cairo(DateTime.utc(2026, 12, 11, 9, 59, 0)));
+      final kBefore2 = alertsScheduleStateKey(alerts, _cairo(DateTime.utc(2026, 12, 11, 9, 59, 30)));
+      final kInside = alertsScheduleStateKey(alerts, _cairo(DateTime.utc(2026, 12, 11, 10, 0, 0)));
+      final kAfter = alertsScheduleStateKey(alerts, _cairo(DateTime.utc(2026, 12, 11, 12, 0, 1)));
 
       expect(kBefore1, equals(kBefore2));
       expect(kInside, isNot(equals(kBefore1)));
@@ -152,7 +154,7 @@ void _registerDomainTests() {
 
     test('SiteSearchIndex matches searchSite results across Arabic normalization', () {
       final input = SiteSearchInput(
-        now: _cairo(2026, 12, 11, 10, 0),
+        now: _cairo(DateTime.utc(2026, 12, 11, 10, 0)),
         liturgies: const [
           Liturgy(
             id: 'l1',
@@ -190,16 +192,16 @@ void _registerProviderTests() {
       var notifications = 0;
       final sub = container.listen(cairoDateProvider, (_, _) => notifications++);
       addTearDown(sub.close);
-      ctrl.add(_cairo(2026, 12, 11, 23, 59, 0));
+      ctrl.add(_cairo(DateTime.utc(2026, 12, 11, 23, 59, 0)));
       await Future<void>.delayed(const Duration(milliseconds: 10));
       expect(sub.read(), CairoTime.at(2026, 12, 11));
       final afterFirst = notifications;
 
-      ctrl.add(_cairo(2026, 12, 11, 23, 59, 30));
+      ctrl.add(_cairo(DateTime.utc(2026, 12, 11, 23, 59, 30)));
       await Future<void>.delayed(const Duration(milliseconds: 10));
       expect(notifications, afterFirst);
 
-      ctrl.add(_cairo(2026, 12, 12, 0, 0, 0));
+      ctrl.add(_cairo(DateTime.utc(2026, 12, 12, 0, 0, 0)));
       await Future<void>.delayed(const Duration(milliseconds: 10));
       expect(sub.read(), CairoTime.at(2026, 12, 12));
       expect(notifications, afterFirst + 1);
@@ -216,11 +218,11 @@ void _registerProviderTests() {
       ]);
       addTearDown(container.dispose);
 
-      ctrl.add(_cairo(2026, 12, 11, 10, 0, 0));
+      ctrl.add(_cairo(DateTime.utc(2026, 12, 11, 10, 0, 0)));
       await Future<void>.delayed(Duration.zero);
       final first = container.read(siteSearchIndexProvider);
 
-      ctrl.add(_cairo(2026, 12, 11, 10, 0, 30));
+      ctrl.add(_cairo(DateTime.utc(2026, 12, 11, 10, 0, 30)));
       await Future<void>.delayed(Duration.zero);
       final second = container.read(siteSearchIndexProvider);
       expect(identical(first, second), isTrue);
@@ -230,7 +232,7 @@ void _registerProviderTests() {
 
 void _registerIdleRebuildTests() {
   group('Zero extra rebuilds on idle 30s ticks', () {
-    final t0 = _cairo(2026, 12, 11, 10, 0, 0);
+    final t0 = _cairo(DateTime.utc(2026, 12, 11, 10, 0, 0));
 
     testWidgets('TopEventCard and HeroVerse skip idle ticks', (tester) async {
       final repo = _ScopedTestRepo(
@@ -264,7 +266,7 @@ void _registerIdleRebuildTests() {
           today: TodaySettings(
             liveEnabled: true,
             liveUrl: 'https://example.com/live',
-            liveEndsAt: _cairo(2026, 12, 11, 12, 0),
+            liveEndsAt: _cairo(DateTime.utc(2026, 12, 11, 12, 0)),
           ),
         ),
         alertList: [
@@ -272,8 +274,8 @@ void _registerIdleRebuildTests() {
             id: 'a1',
             titleAr: 'تنبيه عاجل',
             titleEn: 'Urgent',
-            startsAt: _cairo(2026, 12, 11, 9, 0),
-            endsAt: _cairo(2026, 12, 11, 12, 0),
+            startsAt: _cairo(DateTime.utc(2026, 12, 11, 9, 0)),
+            endsAt: _cairo(DateTime.utc(2026, 12, 11, 12, 0)),
           ),
         ],
       );
@@ -342,14 +344,14 @@ void _registerIdleRebuildTests() {
 void _registerBoundaryTransitionTests() {
   group('Boundary crossings update immediately', () {
     testWidgets('AlertBanner updates across startsAt and endsAt boundaries', (tester) async {
-      final start = _cairo(2026, 12, 11, 10, 0);
-      final end = _cairo(2026, 12, 11, 10, 5);
+      final start = _cairo(DateTime.utc(2026, 12, 11, 10, 0));
+      final end = _cairo(DateTime.utc(2026, 12, 11, 10, 5));
       final repo = _ScopedTestRepo(
         alertList: [Alert(id: 'a1', titleAr: 'تنبيه مجدول', titleEn: 'Scheduled', startsAt: start, endsAt: end)],
       );
       final ctrl = await _pumpClockedWidget(
         tester,
-        initialNow: _cairo(2026, 12, 11, 9, 59),
+        initialNow: _cairo(DateTime.utc(2026, 12, 11, 9, 59)),
         repo: repo,
         child: const AlertBanner(),
       );
@@ -365,7 +367,7 @@ void _registerBoundaryTransitionTests() {
     });
 
     testWidgets('LiveStreamBanner hides immediately at liveUntil cutoff', (tester) async {
-      final cutoff = _cairo(2026, 12, 11, 11, 0);
+      final cutoff = _cairo(DateTime.utc(2026, 12, 11, 11, 0));
       final repo = _ScopedTestRepo(
         featureSettings: FeatureSettings(
           today: TodaySettings(liveEnabled: true, liveUrl: 'https://example.com/live', liveEndsAt: cutoff),
@@ -373,7 +375,7 @@ void _registerBoundaryTransitionTests() {
       );
       final ctrl = await _pumpClockedWidget(
         tester,
-        initialNow: _cairo(2026, 12, 11, 10, 59),
+        initialNow: _cairo(DateTime.utc(2026, 12, 11, 10, 59)),
         repo: repo,
         child: const LiveStreamBanner(),
       );
@@ -392,13 +394,13 @@ void _registerBoundaryTransitionTests() {
       );
       final ctrl = await _pumpClockedWidget(
         tester,
-        initialNow: _cairo(2026, 12, 11, 23, 59), // Friday
+        initialNow: _cairo(DateTime.utc(2026, 12, 11, 23, 59)), // Friday
         repo: repo,
         child: const EducationPage(),
       );
       expect(find.byIcon(Icons.today_rounded), findsNothing);
 
-      ctrl.add(_cairo(2026, 12, 12, 0, 0)); // Saturday Cairo midnight
+      ctrl.add(_cairo(DateTime.utc(2026, 12, 12, 0, 0))); // Saturday Cairo midnight
       await tester.pumpAndSettle();
       expect(find.byIcon(Icons.today_rounded), findsOneWidget);
     });
@@ -424,7 +426,7 @@ void _registerBoundaryTransitionTests() {
       );
       final ctrl = await _pumpClockedWidget(
         tester,
-        initialNow: _cairo(2026, 12, 11, 9, 59),
+        initialNow: _cairo(DateTime.utc(2026, 12, 11, 9, 59)),
         repo: repo,
         child: LiturgyCard(liturgy: lit, showDate: true),
       );
@@ -434,7 +436,7 @@ void _registerBoundaryTransitionTests() {
       );
       expect(remindButton, findsOneWidget);
 
-      ctrl.add(_cairo(2026, 12, 11, 10, 0, 1));
+      ctrl.add(_cairo(DateTime.utc(2026, 12, 11, 10, 0, 1)));
       await tester.pumpAndSettle();
       expect(remindButton, findsNothing);
     });
