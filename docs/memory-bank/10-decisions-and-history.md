@@ -2987,6 +2987,15 @@ supersede them.
   4. **Zero-PII contact inbox alert (`tool/push_sender.js`):** Added `'meta/contact_rate'` to `_loadRunDocs`'s single `batchGetDocs` call; when `lastMsgId` changes from `health.lastContactMsgId`, fetches `contact_messages/{lastMsgId}` and, if `status === 'new'`, sends generic Arabic/English `admin_inbox_{ar,en}` FCM notices linking to `/admin` within `MAX_SUBREQUESTS_PER_RUN = 36` and with 0 KV writes.
 - **Consequences:** Zero `firestore.rules` or Dart changes; safe before and after `npx wrangler deploy` (owner-gated). Covered by 197 passing Node tests across `tool/*.test.mjs`.
 
+## ADR-146 (assigned at merge) — Worker Follow-up: Contact Alert Persistence, Transient IID Errors & prevToken Rotation (`cursor/pr-11-3b-worker-followup-dbf2`)
+
+- **Context:** Post-merge review of `PR-11.3` (`bb455d4`) found four production bugs before the owner `npx wrangler deploy` gate: (1) `_notifyNewContactMessage` threw on `batchGetDocs` 429/5xx and skipped `_persistNotificationState` (duplicate scheduled/reminder sends); (2) `health.lastContactMsgId` advanced even when FCM failed or the dispatch budget skipped the alert (permanent swallow); (3) `fetchWithTimeout` abort/network errors lacked `err.isTransient`/`err.status`, so `_runSingleIidOp` permanently evicted queue docs; (4) `prevToken` cleanup consumed the 20-call IID cap and credited successes to `prevToken` rather than the owning token, so rotations with ≥15 reminder topics livelocked until `retryCounts` hit 30.
+- **Decision:**
+  1. **Contact alert isolation (`tool/push_sender.js`):** Wrap `_notifyNewContactMessage` in `try/catch` so failures never block `_persistNotificationState`. Advance `health.lastContactMsgId` only when both `admin_inbox_ar`/`admin_inbox_en` sends return `ok` (or the message needs no alert).
+  2. **Transient IID thrown errors (`tool/push_queue.js`):** Treat `err.isTransient || err.status == null` as transient so abort/network failures retry instead of deleting the queue doc.
+  3. **prevToken rotation checkpoint (`tool/push_queue.js`):** Credit `prevToken` cleanup successes to the owning queue item; persist remaining cleanup topics on `prevCleanup` (and clear `prevToken`/`prevCleanup` when finished) so 15/17/22+ reminder-topic rotations checkpoint without incrementing `retryCounts`.
+- **Consequences:** Still zero Dart / `firestore.rules` / `wrangler.toml` changes; still within `MAX_SUBREQUESTS_PER_RUN = 36` and 0 new KV writes. Owner should deploy only after this follow-up merges. Covered by 204 passing Node tests across `tool/*.test.mjs`.
+
 
 
 
