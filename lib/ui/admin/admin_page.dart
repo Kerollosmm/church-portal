@@ -224,7 +224,7 @@ class LanguageToggle extends ConsumerWidget {
     onPressed: () => ref.read(localeProvider.notifier).toggle(),
     icon: Text(
       context.isAr ? 'EN' : 'ع',
-      style: TextStyle(fontWeight: FontWeight.w800, color: context.pal.onPrimaryAccent),
+      style: TextStyle(fontWeight: FontWeight.w800, color: context.pal.ink),
     ),
   );
 }
@@ -591,7 +591,7 @@ class _AdminLoginFormState extends State<AdminLoginForm> {
                     child: _busy
                         ? SizedBox.square(
                             dimension: 18,
-                            child: CircularProgressIndicator(strokeWidth: 2, color: context.pal.onBar),
+                            child: CircularProgressIndicator(strokeWidth: 2, color: context.pal.disabledSpinnerFor()),
                           )
                         : Text(context.tr('signIn')),
                   ),
@@ -938,7 +938,7 @@ class _AdminDashboardState extends State<AdminDashboard> {
             child: Text(
               '$unread',
               style: TextStyle(
-                color: context.pal.onBar,
+                color: context.pal.onAlert,
                 fontSize: 11.5,
                 fontWeight: FontWeight.w800,
               ),

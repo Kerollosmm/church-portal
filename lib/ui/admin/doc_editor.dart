@@ -3637,7 +3637,7 @@ class DocEditorState extends State<DocEditor> {
       onPressed: busy ? null : save,
       icon: _saving
           ? SizedBox.square(
-              dimension: 18, child: CircularProgressIndicator(strokeWidth: 2, color: context.pal.onBar))
+              dimension: 18, child: CircularProgressIndicator(strokeWidth: 2, color: context.pal.disabledSpinnerFor()))
           : const Icon(Icons.save),
       label: Text(context.tr(_saving ? 'saving' : 'save')),
     );
@@ -3658,22 +3658,22 @@ class DocEditorState extends State<DocEditor> {
                             key: const Key('editor-preview-top'),
                             tooltip: context.tr('previewPage'),
                             onPressed: busy ? null : _openPagePreview,
-                            icon: Icon(Icons.visibility_outlined, color: context.pal.onPrimaryAccent),
+                            icon: Icon(Icons.visibility_outlined, color: context.pal.ink),
                           )
                         : TextButton.icon(
                             key: const Key('editor-preview-top'),
                             onPressed: busy ? null : _openPagePreview,
-                            icon: Icon(Icons.visibility_outlined, size: 18, color: context.pal.onPrimaryAccent),
+                            icon: Icon(Icons.visibility_outlined, size: 18, color: context.pal.ink),
                             label: Text(
                               context.tr('previewPage'),
-                              style: TextStyle(color: context.pal.onPrimaryAccent, fontWeight: FontWeight.w700),
+                              style: TextStyle(color: context.pal.ink, fontWeight: FontWeight.w700),
                             ),
                           ),
                   TextButton(
                     key: const Key('editor-save-top'),
                     onPressed: busy ? null : save,
                     child: Text(context.tr(_saving ? 'saving' : 'save'),
-                        style: TextStyle(color: context.pal.onPrimaryAccent, fontWeight: FontWeight.w800)),
+                        style: TextStyle(color: context.pal.primary, fontWeight: FontWeight.w800)),
                   ),
                 ],
               ),

@@ -125,7 +125,7 @@ class _UpdateBannerState extends ConsumerState<UpdateBanner> {
                   onPressed: () => _openUpdateSheet(context, decision),
                   style: FilledButton.styleFrom(
                     backgroundColor: pal.primary,
-                    foregroundColor: pal.onBar,
+                    foregroundColor: readableOn(pal.onPrimary, [pal.primary]),
                     padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
                     visualDensity: VisualDensity.compact,
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
@@ -521,7 +521,7 @@ class _UpdateSheetState extends ConsumerState<UpdateSheet> with WidgetsBindingOb
               label: Text(context.tr('updateNow')),
               style: FilledButton.styleFrom(
                 backgroundColor: pal.primary,
-                foregroundColor: pal.onBar,
+                foregroundColor: readableOn(pal.onPrimary, [pal.primary]),
                 padding: const EdgeInsets.symmetric(vertical: 12),
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
               ),
@@ -636,7 +636,7 @@ class _UpdateSheetState extends ConsumerState<UpdateSheet> with WidgetsBindingOb
                     },
                     style: FilledButton.styleFrom(
                       backgroundColor: pal.primary,
-                      foregroundColor: pal.onBar,
+                      foregroundColor: readableOn(pal.onPrimary, [pal.primary]),
                     ),
                     child: Text(context.tr('updateInstall')),
                   );
@@ -704,7 +704,7 @@ class _UpdateSheetState extends ConsumerState<UpdateSheet> with WidgetsBindingOb
               label: Text(context.tr('updateInstall')),
               style: FilledButton.styleFrom(
                 backgroundColor: pal.primary,
-                foregroundColor: pal.onBar,
+                foregroundColor: readableOn(pal.onPrimary, [pal.primary]),
                 padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 24),
               ),
             ),

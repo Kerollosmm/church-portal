@@ -91,7 +91,7 @@ class UnsavedBar extends StatelessWidget {
                                 height: 16,
                                 child: CircularProgressIndicator(
                                   strokeWidth: 2,
-                                  color: context.pal.onPrimary,
+                                  color: context.pal.disabledSpinnerFor(),
                                 ),
                               ),
                               const SizedBox(width: 8),

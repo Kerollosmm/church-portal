@@ -6,11 +6,14 @@ import 'package:church_portal/app.dart';
 import 'package:church_portal/core/launch.dart';
 import 'package:church_portal/core/theme.dart';
 import 'package:church_portal/data/admin_repository.dart';
+import 'package:church_portal/data/app_updater.dart';
 import 'package:church_portal/data/content_repository.dart';
 import 'package:church_portal/data/media_repository.dart';
 import 'package:church_portal/data/seed_data.dart';
 import 'package:church_portal/domain/cairo_time.dart';
+import 'package:church_portal/domain/custom_content.dart';
 import 'package:church_portal/domain/features.dart';
+import 'package:church_portal/domain/media.dart';
 import 'package:church_portal/router.dart';
 import 'package:church_portal/state/providers.dart';
 import 'package:church_portal/ui/admin/admin_page.dart';
@@ -18,8 +21,12 @@ import 'package:church_portal/ui/admin/admin_schema.dart';
 import 'package:church_portal/ui/admin/admin_screens.dart';
 import 'package:church_portal/ui/admin/admin_validators.dart';
 import 'package:church_portal/ui/admin/collection_list.dart';
+import 'package:church_portal/ui/admin/confirm_named.dart';
 import 'package:church_portal/ui/admin/doc_editor.dart';
 import 'package:church_portal/ui/admin/features_editor.dart';
+import 'package:church_portal/ui/admin/media_sweep_card.dart';
+import 'package:church_portal/ui/admin/page_preview.dart';
+import 'package:church_portal/ui/admin/unsaved_bar.dart';
 import 'package:church_portal/ui/pages/assistant_page.dart';
 import 'package:church_portal/ui/pages/contact_page.dart';
 
@@ -2147,6 +2154,738 @@ void main() {
       });
     });
 
+    group('PR 11.2: Admin AppBar, Holy Week contrast & public update buttons', () {
+      ThemeData themeFor(String key, [Locale locale = const Locale('en')]) =>
+          buildTheme(locale, palette: ThemePresets.palettes[key]!, key: key);
+
+      Color buttonMaterialBg(WidgetTester tester, Finder btnFinder, Color surfaceFallback) {
+        final mat = tester.widget<Material>(find.descendant(of: btnFinder, matching: find.byType(Material)).first);
+        final c = mat.color ?? surfaceFallback;
+        return c.a < 1 ? over(c, surfaceFallback) : c;
+      }
+
+      Color buttonTextFg(WidgetTester tester, Finder btnFinder) {
+        final label = find.descendant(of: btnFinder, matching: find.byType(Text)).first;
+        final t = tester.widget<Text>(label);
+        return t.style?.color ?? DefaultTextStyle.of(tester.element(label)).style.color!;
+      }
+
+      testWidgets('destructive FilledButtons & unread badge keep >= 4.5:1 contrast across light & holyWeek themes',
+          (tester) async {
+        tester.view.physicalSize = const Size(1200, 2400);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        for (final key in const [ThemePresets.goldenHour, ThemePresets.holyWeek]) {
+          final pal = OccasionColors(ThemePresets.palettes[key]!, key: key);
+
+          // 1. confirmNamedAction(destructive: true)
+          await tester.pumpWidget(MaterialApp(
+            locale: const Locale('en'),
+            supportedLocales: const [Locale('ar'), Locale('en')],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            theme: themeFor(key),
+            home: Scaffold(
+              body: Builder(
+                builder: (ctx) => TextButton(
+                  onPressed: () => confirmNamedAction(
+                    ctx,
+                    summary: 'Delete item?',
+                    actionLabel: 'Delete',
+                    destructive: true,
+                  ),
+                  child: const Text('Open'),
+                ),
+              ),
+            ),
+          ));
+          await tester.tap(find.text('Open'));
+          await tester.pumpAndSettle();
+          final confirmBtn = find.byKey(const ValueKey('confirm-ok'));
+          expect(
+            contrast(buttonTextFg(tester, confirmBtn), buttonMaterialBg(tester, confirmBtn, pal.surface)),
+            greaterThanOrEqualTo(4.5),
+            reason: 'confirmNamedAction destructive button in $key',
+          );
+          await tester.tap(find.byKey(const ValueKey('confirm-cancel')));
+          await tester.pumpAndSettle();
+
+          // 2. Category delete dialog FilledButton
+          final catRepo = _ListBackend([
+            AdminDoc('cat1', {'nameAr': 'قسم', 'nameEn': 'Section', 'slug': 'sec', 'order': 10}),
+          ], collectionFilter: 'categories');
+          await tester.pumpWidget(MaterialApp(
+            locale: const Locale('en'),
+            supportedLocales: const [Locale('ar'), Locale('en')],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            theme: themeFor(key),
+            home: Scaffold(body: CollectionListScreen(repo: catRepo, def: collectionById('categories')!)),
+          ));
+          await tester.pumpAndSettle();
+          await tester.tap(find.byKey(const ValueKey('delete-cat1')));
+          await tester.pumpAndSettle();
+          final catDelBtn = find.descendant(
+            of: find.byKey(const Key('deleteCategoryDialog')),
+            matching: find.byType(FilledButton),
+          );
+          expect(
+            contrast(buttonTextFg(tester, catDelBtn), buttonMaterialBg(tester, catDelBtn, pal.surface)),
+            greaterThanOrEqualTo(4.5),
+            reason: 'deleteCategoryDialog FilledButton in $key',
+          );
+          await tester.tap(find.descendant(of: find.byKey(const Key('deleteCategoryDialog')), matching: find.byType(TextButton)));
+          await tester.pumpAndSettle();
+
+          // 3. AdminDashboard unread messages badge
+          final msgRepo = _ListBackend(
+            [AdminDoc('m1', {'status': 'new', 'name': 'A', 'message': 'Hi'})],
+            collectionFilter: 'contact_messages',
+          );
+          await tester.pumpWidget(ProviderScope(
+            child: MaterialApp(
+              locale: const Locale('en'),
+              supportedLocales: const [Locale('ar'), Locale('en')],
+              localizationsDelegates: GlobalMaterialLocalizations.delegates,
+              theme: themeFor(key),
+              home: AdminDashboard(
+                repo: msgRepo,
+                uid: 'u',
+                email: 'admin@example.org',
+                role: AdminRoles.owner,
+                onSignOut: () {},
+              ),
+            ),
+          ));
+          await tester.pumpAndSettle();
+          final badgeFinder = find.byKey(const ValueKey('nav-messages-badge'));
+          expect(badgeFinder, findsOneWidget);
+          final badgeBox = tester.widget<Container>(badgeFinder);
+          final badgeText = tester.widget<Text>(find.descendant(of: badgeFinder, matching: find.byType(Text)));
+          expect(
+            contrast(badgeText.style!.color!, (badgeBox.decoration! as BoxDecoration).color!),
+            greaterThanOrEqualTo(4.5),
+            reason: 'nav-messages-badge in $key',
+          );
+
+          // 4. MediaSweepCard destructive delete button
+          final orphanMedia = _OrphanMediaRepo();
+          final sweepRepo = _ListBackend(const [], mediaRepo: orphanMedia);
+          await tester.pumpWidget(MaterialApp(
+            locale: const Locale('en'),
+            supportedLocales: const [Locale('ar'), Locale('en')],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            theme: themeFor(key),
+            home: Scaffold(body: SingleChildScrollView(child: MediaSweepCard(key: ValueKey('sweep-$key'), repo: sweepRepo))),
+          ));
+          await tester.pumpAndSettle();
+          await tester.tap(find.byKey(const ValueKey('adv-media-scan')));
+          await tester.pumpAndSettle();
+          final sweepDelBtn = find.byKey(const ValueKey('adv-media-delete'));
+          expect(
+            contrast(buttonTextFg(tester, sweepDelBtn), buttonMaterialBg(tester, sweepDelBtn, pal.surface)),
+            greaterThanOrEqualTo(4.5),
+            reason: 'adv-media-delete in $key',
+          );
+        }
+      });
+
+      testWidgets('admin AppBar actions use primary (Save) and ink (Preview & LanguageToggle) with >= 4.5:1 contrast',
+          (tester) async {
+        addTearDown(tester.view.reset);
+        final pagesDef = collectionById('pages')!;
+        for (final key in const [ThemePresets.goldenHour, ThemePresets.holyWeek]) {
+          final pal = OccasionColors(ThemePresets.palettes[key]!, key: key);
+          for (final width in const [400.0, 900.0]) {
+            tester.view.physicalSize = Size(width, 900);
+            tester.view.devicePixelRatio = 1;
+            await tester.pumpWidget(MaterialApp(
+              locale: const Locale('en'),
+              supportedLocales: const [Locale('ar'), Locale('en')],
+              localizationsDelegates: GlobalMaterialLocalizations.delegates,
+              theme: themeFor(key),
+              home: DocEditor(
+                title: 'Edit page',
+                help: '',
+                fields: pagesDef.fields,
+                def: pagesDef,
+                popOnSave: true,
+                onSave: (_) async {},
+              ),
+            ));
+            await tester.pumpAndSettle();
+            final appBarEl = tester.element(find.byType(AppBar).first);
+            final barRaw = Theme.of(appBarEl).appBarTheme.backgroundColor!;
+            for (final under in [pal.background, pal.surface]) {
+              final barGround = over(barRaw, under);
+              final saveText = tester.widget<Text>(
+                  find.descendant(of: find.byKey(const Key('editor-save-top')), matching: find.byType(Text)));
+              expect(saveText.style?.color, pal.primary, reason: 'editor-save-top color in $key @ $width');
+              expect(contrast(saveText.style!.color!, barGround), greaterThanOrEqualTo(4.5),
+                  reason: 'editor-save-top contrast in $key @ $width');
+
+              final previewFinder = find.byKey(const Key('editor-preview-top'));
+              final previewIcon = tester.widget<Icon>(find.descendant(of: previewFinder, matching: find.byType(Icon)));
+              expect(previewIcon.color, pal.ink, reason: 'editor-preview-top icon color in $key @ $width');
+              expect(contrast(previewIcon.color!, barGround), greaterThanOrEqualTo(4.5),
+                  reason: 'editor-preview-top icon contrast in $key @ $width');
+              if (width >= 480) {
+                final previewText = tester.widget<Text>(find.descendant(of: previewFinder, matching: find.byType(Text)));
+                expect(previewText.style?.color, pal.ink, reason: 'editor-preview-top text in $key');
+                expect(contrast(previewText.style!.color!, barGround), greaterThanOrEqualTo(4.5),
+                    reason: 'editor-preview-top text contrast in $key');
+              }
+            }
+          }
+
+          // LanguageToggle on admin AppBar
+          await tester.pumpWidget(ProviderScope(
+            child: MaterialApp(
+              locale: const Locale('en'),
+              supportedLocales: const [Locale('ar'), Locale('en')],
+              localizationsDelegates: GlobalMaterialLocalizations.delegates,
+              theme: themeFor(key),
+              home: Scaffold(appBar: AppBar(actions: const [LanguageToggle()])),
+            ),
+          ));
+          await tester.pumpAndSettle();
+          final langAppBarEl = tester.element(find.byType(AppBar).first);
+          final langBarGround = over(Theme.of(langAppBarEl).appBarTheme.backgroundColor!, pal.background);
+          final langText = tester.widget<Text>(
+              find.descendant(of: find.byType(LanguageToggle), matching: find.byType(Text)));
+          expect(langText.style?.color, pal.ink, reason: 'LanguageToggle color in $key');
+          expect(contrast(langText.style!.color!, langBarGround), greaterThanOrEqualTo(4.5),
+              reason: 'LanguageToggle contrast in $key');
+
+          // PagePreviewScreen preview-lang-toggle
+          await tester.pumpWidget(ProviderScope(
+            child: MaterialApp(
+              locale: const Locale('en'),
+              supportedLocales: const [Locale('ar'), Locale('en')],
+              localizationsDelegates: GlobalMaterialLocalizations.delegates,
+              theme: themeFor(key),
+              home: const PagePreviewScreen(
+                page: CustomPage(id: 'p1', slug: 'p1', titleAr: 'ص', titleEn: 'P'),
+                englishEnabled: true,
+              ),
+            ),
+          ));
+          await tester.pumpAndSettle();
+          final prevAppBarEl = tester.element(find.byType(AppBar).first);
+          final prevBarGround = over(Theme.of(prevAppBarEl).appBarTheme.backgroundColor!, pal.background);
+          final prevToggle = find.byKey(const Key('preview-lang-toggle'));
+          final prevIcon = tester.widget<Icon>(find.descendant(of: prevToggle, matching: find.byType(Icon)));
+          final prevText = tester.widget<Text>(find.descendant(of: prevToggle, matching: find.byType(Text)));
+          expect(prevIcon.color, pal.ink, reason: 'preview-lang-toggle icon in $key');
+          expect(prevText.style?.color, pal.ink, reason: 'preview-lang-toggle text in $key');
+          expect(contrast(prevIcon.color!, prevBarGround), greaterThanOrEqualTo(4.5));
+          expect(contrast(prevText.style!.color!, prevBarGround), greaterThanOrEqualTo(4.5));
+        }
+      });
+
+      testWidgets('disabled FilledButton loading spinners keep >= 3:1 contrast on disabled button surface across themes',
+          (tester) async {
+        tester.view.physicalSize = const Size(1200, 2400);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        // 1. /contact disabled send spinner across all 7 occasion themes
+        for (final key in ThemePresets.occasions) {
+          resetContactRateLimiterForTest();
+          final completer = Completer<ContactSubmitResult>();
+          final repo = _PendingContactRepo(_seed(theme: key), completer);
+          final pal = OccasionColors(ThemePresets.palettes[key]!, key: key);
+          await tester.pumpWidget(ProviderScope(
+            key: ValueKey('contact-scope-$key'),
+            overrides: [
+              repositoryProvider.overrideWithValue(repo),
+              nowProvider.overrideWith((ref) => Stream.value(_now)),
+            ],
+            child: MaterialApp(
+              locale: const Locale('en'),
+              supportedLocales: const [Locale('ar'), Locale('en')],
+              localizationsDelegates: GlobalMaterialLocalizations.delegates,
+              theme: themeFor(key),
+              home: Scaffold(body: SingleChildScrollView(child: ContactForm(key: ValueKey('contact-$key')))),
+            ),
+          ));
+          await tester.pumpAndSettle();
+          final fields = find.byType(TextField);
+          await tester.enterText(fields.at(0), 'Mina Adel');
+          await tester.enterText(fields.at(1), '01012345678');
+          await tester.enterText(fields.at(3), 'Question about liturgy time');
+          await tester.tap(find.byType(CheckboxListTile));
+          await tester.pump();
+          await tester.tap(find.byKey(const Key('contactSendButton')));
+          await tester.pump();
+
+          final btnFinder = find.byKey(const Key('contactSendButton'));
+          expect(tester.widget<FilledButton>(btnFinder).onPressed, isNull, reason: 'contactSendButton disabled in $key');
+          final spinner = tester.widget<CircularProgressIndicator>(
+              find.descendant(of: btnFinder, matching: find.byType(CircularProgressIndicator)));
+          final spinnerColor = spinner.color ?? Theme.of(tester.element(btnFinder)).colorScheme.primary;
+          final btnBg = buttonMaterialBg(tester, btnFinder, pal.surface);
+          expect(contrast(spinnerColor, btnBg), greaterThanOrEqualTo(3.0), reason: 'contactSendButton spinner in $key');
+
+          completer.complete(ContactSubmitResult.sent);
+          await tester.pumpAndSettle();
+        }
+
+        // 2. Admin loading FilledButtons (UnsavedBar, AdminLoginForm, DocEditor, MediaSweepCard, NotificationsAdminSection)
+        for (final key in const [ThemePresets.goldenHour, ThemePresets.holyWeek]) {
+          final pal = OccasionColors(ThemePresets.palettes[key]!, key: key);
+
+          // UnsavedBar
+          await tester.pumpWidget(MaterialApp(
+            locale: const Locale('en'),
+            supportedLocales: const [Locale('ar'), Locale('en')],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            theme: themeFor(key),
+            themeAnimationDuration: Duration.zero,
+            home: Scaffold(body: UnsavedBar(dirty: true, saving: true, onSave: () {}, onCancel: () {})),
+          ));
+          final unsavedBtn = find.byKey(const ValueKey('unsaved-bar-save'));
+          final unsavedSpinner = tester.widget<CircularProgressIndicator>(
+              find.descendant(of: unsavedBtn, matching: find.byType(CircularProgressIndicator)));
+          expect(
+            contrast(unsavedSpinner.color ?? pal.primary, buttonMaterialBg(tester, unsavedBtn, pal.surface)),
+            greaterThanOrEqualTo(3.0),
+            reason: 'unsaved-bar-save spinner in $key',
+          );
+
+          // AdminLoginForm
+          final loginCompleter = Completer<void>();
+          await tester.pumpWidget(MaterialApp(
+            locale: const Locale('en'),
+            supportedLocales: const [Locale('ar'), Locale('en')],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            theme: themeFor(key),
+            home: Scaffold(
+              body: AdminLoginForm(
+                key: ValueKey('login-$key'),
+                onSignIn: (_, _, {rememberMe = false}) => loginCompleter.future,
+                onResetPassword: (_) async => true,
+              ),
+            ),
+          ));
+          await tester.enterText(find.byKey(const ValueKey('login-email')), 'a@example.org');
+          await tester.enterText(find.byKey(const ValueKey('login-password')), 'secret123');
+          await tester.tap(find.byKey(const ValueKey('login-submit')));
+          await tester.pump();
+          final loginBtn = find.byKey(const ValueKey('login-submit'));
+          final loginSpinner = tester.widget<CircularProgressIndicator>(
+              find.descendant(of: loginBtn, matching: find.byType(CircularProgressIndicator)));
+          expect(
+            contrast(loginSpinner.color ?? pal.primary, buttonMaterialBg(tester, loginBtn, pal.surface)),
+            greaterThanOrEqualTo(3.0),
+            reason: 'login-submit spinner in $key',
+          );
+          loginCompleter.complete();
+          await tester.pumpAndSettle();
+
+          // DocEditor
+          final docCompleter = Completer<void>();
+          await tester.pumpWidget(MaterialApp(
+            locale: const Locale('en'),
+            supportedLocales: const [Locale('ar'), Locale('en')],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            theme: themeFor(key),
+            home: DocEditor(
+              key: ValueKey('doc-editor-$key'),
+              title: 'Edit',
+              help: '',
+              fields: const [FieldDef('nameAr', 'الاسم', 'Name', FieldType.text, required: true)],
+              popOnSave: false,
+              onSave: (_) => docCompleter.future,
+            ),
+          ));
+          await tester.enterText(find.byKey(const ValueKey('field-nameAr')), 'Test');
+          await tester.tap(find.byKey(const Key('editor-save')));
+          await tester.pump();
+          final docBtn = find.byKey(const Key('editor-save'));
+          final docSpinner = tester.widget<CircularProgressIndicator>(
+              find.descendant(of: docBtn, matching: find.byType(CircularProgressIndicator)));
+          expect(
+            contrast(docSpinner.color ?? pal.primary, buttonMaterialBg(tester, docBtn, pal.background)),
+            greaterThanOrEqualTo(3.0),
+            reason: 'editor-save spinner in $key',
+          );
+          docCompleter.complete();
+          await tester.pumpAndSettle();
+
+          // MediaSweepCard
+          final sweepDelCompleter = Completer<void>();
+          final sweepRepo = _ListBackend(const [], mediaRepo: _OrphanMediaRepo(deleteCompleter: sweepDelCompleter));
+          await tester.pumpWidget(MaterialApp(
+            locale: const Locale('en'),
+            supportedLocales: const [Locale('ar'), Locale('en')],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            theme: themeFor(key),
+            home: Scaffold(body: SingleChildScrollView(child: MediaSweepCard(key: ValueKey('sweep-$key'), repo: sweepRepo))),
+          ));
+          await tester.pumpAndSettle();
+          await tester.tap(find.byKey(const ValueKey('adv-media-scan')));
+          await tester.pumpAndSettle();
+          await tester.tap(find.byKey(const ValueKey('adv-media-delete')));
+          await tester.pumpAndSettle();
+          await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+          await tester.pump();
+          final sweepDelBtn = find.byKey(const ValueKey('adv-media-delete'));
+          final sweepSpinner = tester.widget<CircularProgressIndicator>(
+              find.descendant(of: sweepDelBtn, matching: find.byType(CircularProgressIndicator)));
+          expect(
+            contrast(sweepSpinner.color ?? pal.primary, buttonMaterialBg(tester, sweepDelBtn, pal.surface)),
+            greaterThanOrEqualTo(3.0),
+            reason: 'adv-media-delete spinner in $key',
+          );
+          sweepDelCompleter.complete();
+          await tester.pumpAndSettle();
+
+          // NotificationsAdminSection
+          final notifSaveCompleter = Completer<void>();
+          final notifRepo = _PendingSaveAdminRepo({
+            'settings/features': {'push': true, 'pushTypes': ['announcements']},
+            'settings/notifications': {'sentLog': <String>[]},
+            'meta/push_plan': <String, dynamic>{},
+            'meta/push_topics': <String, dynamic>{},
+          }, notifSaveCompleter);
+          addTearDown(notifRepo.dispose);
+          await tester.pumpWidget(MaterialApp(
+            locale: const Locale('en'),
+            supportedLocales: const [Locale('ar'), Locale('en')],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            theme: themeFor(key),
+            home: Scaffold(body: NotificationsAdminSection(key: ValueKey('notif-save-$key'), repo: notifRepo)),
+          ));
+          await tester.pumpAndSettle();
+          await tester.tap(find.byKey(const ValueKey('addScheduledPush')));
+          await tester.pumpAndSettle();
+          await tester.enterText(find.byKey(const ValueKey('draft-titleAr')), 'تنبيه');
+          await tester.enterText(find.byKey(const ValueKey('draft-bodyAr')), 'نص التنبيه');
+          await tester.tap(find.byKey(const ValueKey('save-push')));
+          await tester.pumpAndSettle();
+          await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+          await tester.pump();
+          final savePushBtn = find.byKey(const ValueKey('save-push'));
+          final savePushSpinner = tester.widget<CircularProgressIndicator>(
+              find.descendant(of: savePushBtn, matching: find.byType(CircularProgressIndicator)));
+          expect(
+            contrast(savePushSpinner.color ?? pal.primary, buttonMaterialBg(tester, savePushBtn, pal.surface)),
+            greaterThanOrEqualTo(3.0),
+            reason: 'save-push spinner in $key',
+          );
+          notifSaveCompleter.complete();
+          await tester.pumpAndSettle();
+        }
+      });
+
+      testWidgets('admin status pills keep >= 4.5:1 contrast across light & holyWeek themes', (tester) async {
+        tester.view.physicalSize = const Size(1200, 3000);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        for (final key in const [ThemePresets.goldenHour, ThemePresets.holyWeek]) {
+          final pal = OccasionColors(ThemePresets.palettes[key]!, key: key);
+
+          // 1. CollectionListScreen _Tag pills (visible, hidden, stopped, expired, sample, detailPage)
+          final past = DateTime.now().toUtc().subtract(const Duration(days: 5)).toIso8601String();
+          final saintsRepo = _ListBackend([
+            AdminDoc('s-vis', {'nameAr': 'St Vis', 'order': 10, 'visible': true, 'detailsEnabled': true}),
+            AdminDoc('s-hid', {'nameAr': 'St Hid', 'order': 20, 'visible': false, 'sample': true}),
+            AdminDoc('s-stop', {'nameAr': 'St Stop', 'order': 30, 'visible': true, 'active': false}),
+            AdminDoc('s-exp', {'nameAr': 'St Exp', 'order': 50, 'visible': true, 'endsAt': past}),
+          ]);
+          await tester.pumpWidget(MaterialApp(
+            locale: const Locale('en'),
+            supportedLocales: const [Locale('ar'), Locale('en')],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            theme: themeFor(key),
+            home: Scaffold(body: CollectionListScreen(repo: saintsRepo, def: collectionById('saints')!)),
+          ));
+          await tester.pumpAndSettle();
+          for (final tagText in ['Visible', 'Hidden', 'Stopped', 'Expired', 'Sample', 'Detail page']) {
+            final textFinder = find.descendant(of: find.byType(Card), matching: find.text(tagText)).first;
+            final boxFinder = find.ancestor(
+              of: textFinder,
+              matching: find.byWidgetPredicate((w) => w is Container && w.decoration is BoxDecoration && (w.decoration as BoxDecoration).color != null),
+            ).first;
+            final boxColor = (tester.widget<Container>(boxFinder).decoration! as BoxDecoration).color!;
+            final fg = tester.widget<Text>(textFinder).style!.color!;
+            for (final base in [pal.surface, pal.surfaceAlt]) {
+              expect(contrast(fg, over(boxColor, base)), greaterThanOrEqualTo(4.5),
+                  reason: '_Tag "$tagText" in $key on $base');
+            }
+          }
+
+          // 2. NotificationsAdminSection _phaseLook pills (scheduled, ok, partial, unconfirmed, expired, error)
+          final futureAt = DateTime.now().toUtc().add(const Duration(days: 2));
+          final pastAt = DateTime.now().toUtc().subtract(const Duration(days: 2));
+          final notifRepo = _FakeAdminRepo({
+            'settings/features': {'push': true, 'pushTypes': ['announcements']},
+            'settings/notifications': {
+              'schedule': [
+                ScheduledNotification(id: 'n1', atUtc: futureAt, titleAr: 'موعد', bodyAr: 'ب').toRow(),
+                ScheduledNotification(id: 'n2', atUtc: pastAt, titleAr: 'تم', bodyAr: 'ب').toRow(),
+                ScheduledNotification(id: 'n3', atUtc: pastAt, titleAr: 'جزئي', bodyAr: 'ب').toRow(),
+                ScheduledNotification(id: 'n4', atUtc: pastAt, titleAr: 'غير مؤكد', bodyAr: 'ب').toRow(),
+                ScheduledNotification(id: 'n5', atUtc: pastAt, titleAr: 'منتهي', bodyAr: 'ب').toRow(),
+                ScheduledNotification(id: 'n6', atUtc: pastAt, titleAr: 'خطأ', bodyAr: 'ب').toRow(),
+              ],
+              'status': {
+                'n2': {'state': 'ok'},
+                'n3': {'state': 'partial'},
+                'n4': {'state': 'unconfirmed'},
+                'n5': {'state': 'expired'},
+                'n6': {'state': 'error'},
+              },
+              'sentLog': [
+                SentEntry(id: 's1', sentAt: pastAt, titleAr: 'سجل', result: 'ok').toMap(),
+              ],
+            },
+            'meta/push_plan': <String, dynamic>{},
+            'meta/push_topics': <String, dynamic>{},
+          });
+          addTearDown(notifRepo.dispose);
+          await tester.pumpWidget(MaterialApp(
+            locale: const Locale('en'),
+            supportedLocales: const [Locale('ar'), Locale('en')],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            theme: themeFor(key),
+            home: Scaffold(body: NotificationsAdminSection(key: ValueKey('notif-save-$key'), repo: notifRepo)),
+          ));
+          await tester.pumpAndSettle();
+          for (final statusText in ['Scheduled', 'Sent', 'Partly sent', 'Unconfirmed', 'Missed', 'Failed']) {
+            final textFinder = find.text(statusText).first;
+            final boxFinder = find.ancestor(
+              of: textFinder,
+              matching: find.byWidgetPredicate((w) => w is Container && w.decoration is BoxDecoration && (w.decoration as BoxDecoration).color != null),
+            ).first;
+            final boxColor = (tester.widget<Container>(boxFinder).decoration! as BoxDecoration).color!;
+            final fg = tester.widget<Text>(textFinder).style!.color!;
+            final pillIcon = tester.widget<Icon>(find.descendant(of: boxFinder, matching: find.byType(Icon)));
+            for (final base in [pal.surface, pal.surfaceAlt]) {
+              expect(contrast(fg, over(boxColor, base)), greaterThanOrEqualTo(4.5),
+                  reason: '_phaseLook text "$statusText" in $key');
+              expect(contrast(pillIcon.color!, over(boxColor, base)), greaterThanOrEqualTo(4.5),
+                  reason: '_phaseLook icon "$statusText" in $key');
+            }
+          }
+
+          // 3. AdminsScreen self-active pill & MessagesScreen _InfoChip
+          await tester.pumpWidget(MaterialApp(
+            locale: const Locale('en'),
+            supportedLocales: const [Locale('ar'), Locale('en')],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            theme: themeFor(key),
+            home: AdminsScreen(
+              repo: _ListBackend([AdminDoc('self-1', {'email': 'owner@example.org', 'role': 'owner'})]),
+              selfUid: 'self-1',
+            ),
+          ));
+          await tester.pumpAndSettle();
+          final selfBadge = find.byKey(const ValueKey('admin-self-active-self-1'));
+          final selfBoxColor = (tester.widget<Container>(selfBadge).decoration! as BoxDecoration).color!;
+          final selfText = tester.widget<Text>(find.descendant(of: selfBadge, matching: find.byType(Text)));
+          expect(contrast(selfText.style!.color!, over(selfBoxColor, pal.surface)), greaterThanOrEqualTo(4.5),
+              reason: 'admin-self-active in $key');
+
+          // 4. MediaSweepCard _SweepStatChip (alert chip)
+          await tester.pumpWidget(MaterialApp(
+            locale: const Locale('en'),
+            supportedLocales: const [Locale('ar'), Locale('en')],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            theme: themeFor(key),
+            home: Scaffold(
+              body: SingleChildScrollView(
+                child: MediaSweepCard(key: ValueKey('pill-sweep-$key'), repo: _ListBackend(const [], mediaRepo: _OrphanMediaRepo())),
+              ),
+            ),
+          ));
+          await tester.pumpAndSettle();
+          await tester.tap(find.byKey(const ValueKey('adv-media-scan')));
+          await tester.pumpAndSettle();
+          final alertChipText = find.textContaining('Unused photos: 1').first;
+          final alertChipBox = find.ancestor(
+            of: alertChipText,
+            matching: find.byWidgetPredicate((w) => w is Container && w.decoration is BoxDecoration && (w.decoration as BoxDecoration).color != null),
+          ).first;
+          final alertChipBg = (tester.widget<Container>(alertChipBox).decoration! as BoxDecoration).color!;
+          final alertChipFg = tester.widget<Text>(alertChipText).style!.color!;
+          expect(contrast(alertChipFg, over(alertChipBg, pal.surface)), greaterThanOrEqualTo(4.5),
+              reason: '_SweepStatChip alert in $key');
+        }
+      });
+
+      testWidgets('Android update buttons keep >= 4.5:1 foreground contrast on pal.primary across all 7 occasions',
+          (tester) async {
+        const decision = UpdateDecision(
+          hasUpdate: true,
+          forced: false,
+          targetVersion: '2.1.0',
+          targetBuild: 210,
+          notesAr: 'تحديث',
+          notesEn: 'Update',
+          asset: ApkAsset(url: 'https://example.com/app.apk', sha256: 'abc', size: 1000),
+        );
+        for (final key in ThemePresets.occasions) {
+          final pal = OccasionColors(ThemePresets.palettes[key]!, key: key);
+
+          // 1. UpdateBanner: updateNowButton
+          await tester.pumpWidget(ProviderScope(
+            key: ValueKey('upd-banner-$key'),
+            child: MaterialApp(
+              locale: const Locale('en'),
+              supportedLocales: const [Locale('ar'), Locale('en')],
+              localizationsDelegates: GlobalMaterialLocalizations.delegates,
+              theme: themeFor(key),
+              home: const Scaffold(body: UpdateBanner(decision: decision, autoStartDownload: false)),
+            ),
+          ));
+          await tester.pumpAndSettle();
+          final updateNowBtn = find.byKey(const Key('updateNowButton'));
+          expect(
+            contrast(buttonTextFg(tester, updateNowBtn), buttonMaterialBg(tester, updateNowBtn, pal.notice)),
+            greaterThanOrEqualTo(4.5),
+            reason: 'updateNowButton in $key',
+          );
+
+          // 2. UpdateSheet idle: startDownloadButton
+          await tester.pumpWidget(ProviderScope(
+            key: ValueKey('upd-idle-$key'),
+            child: MaterialApp(
+              locale: const Locale('en'),
+              supportedLocales: const [Locale('ar'), Locale('en')],
+              localizationsDelegates: GlobalMaterialLocalizations.delegates,
+              theme: themeFor(key),
+              home: const Scaffold(body: SingleChildScrollView(child: UpdateSheet(decision: decision, autoStart: false))),
+            ),
+          ));
+          await tester.pumpAndSettle();
+          final startBtn = find.byKey(const Key('startDownloadButton'));
+          expect(
+            contrast(buttonTextFg(tester, startBtn), buttonMaterialBg(tester, startBtn, pal.surface)),
+            greaterThanOrEqualTo(4.5),
+            reason: 'startDownloadButton in $key',
+          );
+
+          // 3. UpdateSheet permissionNeeded: retryInstallButton
+          await tester.pumpWidget(ProviderScope(
+            key: ValueKey('upd-perm-$key'),
+            overrides: [appUpdaterProvider.overrideWithValue(_FakeContrastAppUpdater(canInstall: false))],
+            child: MaterialApp(
+              locale: const Locale('en'),
+              supportedLocales: const [Locale('ar'), Locale('en')],
+              localizationsDelegates: GlobalMaterialLocalizations.delegates,
+              theme: themeFor(key),
+              home: const Scaffold(body: SingleChildScrollView(child: UpdateSheet(decision: decision, autoStart: true))),
+            ),
+          ));
+          await tester.pumpAndSettle();
+          final retryInstallBtn = find.byKey(const Key('retryInstallButton'));
+          expect(
+            contrast(buttonTextFg(tester, retryInstallBtn), buttonMaterialBg(tester, retryInstallBtn, pal.surface)),
+            greaterThanOrEqualTo(4.5),
+            reason: 'retryInstallButton in $key',
+          );
+
+          // 4. UpdateSheet readyToInstall: readyInstallButton
+          await tester.pumpWidget(ProviderScope(
+            key: ValueKey('upd-ready-$key'),
+            overrides: [appUpdaterProvider.overrideWithValue(_FakeContrastAppUpdater(canInstall: true))],
+            child: MaterialApp(
+              locale: const Locale('en'),
+              supportedLocales: const [Locale('ar'), Locale('en')],
+              localizationsDelegates: GlobalMaterialLocalizations.delegates,
+              theme: themeFor(key),
+              home: const Scaffold(body: SingleChildScrollView(child: UpdateSheet(decision: decision, autoStart: true))),
+            ),
+          ));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 50));
+          tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+          await tester.pumpAndSettle();
+          final readyInstallBtn = find.byKey(const Key('readyInstallButton'));
+          expect(
+            contrast(buttonTextFg(tester, readyInstallBtn), buttonMaterialBg(tester, readyInstallBtn, pal.surface)),
+            greaterThanOrEqualTo(4.5),
+            reason: 'readyInstallButton in $key',
+          );
+        }
+      });
+    });
+
+}
+
+class _OrphanMediaRepo implements MediaRepository {
+  final Completer<void>? deleteCompleter;
+  _OrphanMediaRepo({this.deleteCompleter});
+
+  @override
+  Future<Uint8List?> load(String mediaId) async => null;
+
+  @override
+  Future<MediaPage> listPage({int limit = 12, String? startAfterId}) async => (
+        items: [
+          MediaListItem(
+            id: 'orphan-1',
+            w: 100,
+            h: 100,
+            bytes: 1200,
+            createdAt: DateTime.utc(2020, 1, 1),
+            refs: const [],
+          ),
+        ],
+        nextCursor: null,
+        hasMore: false,
+      );
+
+  @override
+  Future<void> delete(String mediaId) async {
+    if (deleteCompleter != null) await deleteCompleter!.future;
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _PendingContactRepo extends SeedRepository {
+  final Completer<ContactSubmitResult> completer;
+  _PendingContactRepo(super.seed, this.completer);
+
+  @override
+  Future<ContactSubmitResult> submitContact(Map<String, dynamic> payload, {required String lang}) =>
+      completer.future;
+}
+
+class _PendingSaveAdminRepo extends _FakeAdminRepo {
+  final Completer<void> saveCompleter;
+  _PendingSaveAdminRepo(super.initial, this.saveCompleter);
+
+  @override
+  Future<void> saveDoc(String path, Map<String, dynamic> data) => saveCompleter.future;
+}
+
+class _FakeContrastAppUpdater extends AppUpdater {
+  final bool canInstall;
+  _FakeContrastAppUpdater({required this.canInstall});
+
+  @override
+  Stream<UpdateDownloadProgress> downloadUpdate(
+    ApkAsset asset, {
+    required int build,
+    void Function()? onCancel,
+  }) =>
+      Stream.value(const UpdateDownloadProgress(
+        downloadedBytes: 1000,
+        totalBytes: 1000,
+        percent: 1.0,
+        isDone: true,
+        filePath: '/tmp/church-portal.apk',
+      ));
+
+  @override
+  Future<bool> canRequestPackageInstalls() async => canInstall;
+
+  @override
+  Future<void> installDownloadedUpdate(String filePath, {String? expectedCertSha256}) async {}
 }
 
 class _ListBackend extends _FakeBackend {

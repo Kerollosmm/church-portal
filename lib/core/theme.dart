@@ -199,6 +199,7 @@ class OccasionColors extends ThemeExtension<OccasionColors> {
   Color get noticeInk => Color(accents.noticeInk);
   Color get alertGround => Color(accents.alertGround);
   Color get alert => Color(accents.alert);
+  Color get onAlert => Color(accents.onAlert);
   Color get success => Color(accents.success);
   Color get live => Color(accents.live);
   Color get onLive => Color(accents.onLive);
@@ -229,6 +230,26 @@ class OccasionColors extends ThemeExtension<OccasionColors> {
       palette.onPrimaryAccent, [switchOnTrack.toARGB32() | 0xFF000000], kNonTextContrast));
   Color get switchOffTrack => surfaceAlt;
   Color get switchOffThumb => Color(ensureContrast(palette.muted, [..._cardGrounds, palette.surfaceAlt], kNonTextContrast));
+
+  /// Background colours a disabled [FilledButton] can paint (`ink` at 12 %
+  /// over [background], [surface], and [surfaceAlt]).
+  List<Color> get disabledButtonGrounds => [
+        for (final g in [background, surface, surfaceAlt])
+          Color.alphaBlend(ink.withValues(alpha: 0.12), g),
+      ];
+
+  /// Readable colour (≥ 4.5:1) for a loading spinner inside a disabled
+  /// [FilledButton], tinted from [tint] (defaults to [primary]).
+  Color disabledSpinnerFor([Color? tint]) => readableOn(tint ?? primary, disabledButtonGrounds);
+
+  /// Foreground colour (≥ 4.5:1) for a status pill / badge tinted with [tint]
+  /// at [alpha] over [surface], [surfaceAlt], or [background].
+  Color pillForeground(Color tint, {double alpha = 0.14}) => readableOn(tint, [
+        surface,
+        surfaceAlt,
+        for (final g in [surface, surfaceAlt, background])
+          Color.alphaBlend(tint.withValues(alpha: alpha), g),
+      ]);
 
   /// Translucent panel over imagery ([ThemePalette.panelAlpha]).
   Color get panel => surface.withValues(alpha: ThemePalette.panelAlpha);
@@ -329,6 +350,7 @@ ThemeData buildTheme(Locale locale,
     onSurface: oc.ink,
     onSurfaceVariant: oc.muted,
     error: oc.alert,
+    onError: oc.onAlert,
   ).copyWith(
     // Every scheme role from the palette (ADR-043): Material's seeded
     // tones (tertiary, containers…) can drift to violet on a blue seed.
