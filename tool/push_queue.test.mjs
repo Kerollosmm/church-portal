@@ -710,20 +710,29 @@ describe('runPushQueueDrain workflow', () => {
     }
   });
 
+function _mergeCheckpointFields(existing, patched) {
+  const next = { ...existing, ...patched };
+  // Firestore null clears; mirror that for prevToken rotation checkpoints.
+  Object.keys(patched).filter((k) => patched[k] == null).forEach((k) => { delete next[k]; });
+  return next;
+}
+
+function _applyOneCheckpointWrite(state, write) {
+  if (write.delete) {
+    state.queueDoc = null;
+    return;
+  }
+  if (!write.update || !state.queueDoc) return;
+  const patched = fromFirestoreFields(write.update.fields);
+  state.queueDoc = {
+    id: state.queueDoc.id,
+    data: _mergeCheckpointFields(state.queueDoc.data, patched),
+  };
+}
+
 function _applyCheckpointCommit(state, init) {
   const writes = JSON.parse(init.body).writes || [];
-  for (const w of writes) {
-    if (w.delete) state.queueDoc = null;
-    if (w.update) {
-      const patched = fromFirestoreFields(w.update.fields);
-      const next = { ...state.queueDoc.data, ...patched };
-      // Firestore null clears; mirror that for prevToken rotation checkpoints.
-      for (const [k, v] of Object.entries(patched)) {
-        if (v == null) delete next[k];
-      }
-      state.queueDoc = { id: state.queueDoc.id, data: next };
-    }
-  }
+  writes.forEach((w) => _applyOneCheckpointWrite(state, w));
   return new Response(JSON.stringify({ writeResults: writes.map(() => ({})) }), { status: 200 });
 }
 
