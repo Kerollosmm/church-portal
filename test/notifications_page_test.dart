@@ -10,7 +10,6 @@ import 'package:church_portal/data/seed_data.dart';
 import 'package:church_portal/data/web_push_repository.dart' as web_push;
 import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/features.dart';
-import 'package:church_portal/domain/push.dart';
 import 'package:church_portal/domain/reminders.dart';
 import 'package:church_portal/state/providers.dart';
 import 'package:church_portal/ui/pages/notification_health_page.dart';

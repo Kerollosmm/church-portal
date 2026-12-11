@@ -509,104 +509,14 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> {
                     ),
 
                   // Buttons
-                  LayoutBuilder(
-                    builder: (context, constraints) {
-                      final textScale = MediaQuery.textScalerOf(context).scale(16) / 16;
-                      final isNarrow = constraints.maxWidth < 280 || textScale >= 1.4;
-
-                      final cancelBtn = widget.existing != null
-                          ? OutlinedButton(
-                              style: OutlinedButton.styleFrom(
-                                minimumSize: const Size(48, 48),
-                                foregroundColor: pal.alert,
-                                side: BorderSide(color: pal.alert),
-                              ),
-                              onPressed: () {
-                                ref
-                                    .read(userRemindersProvider.notifier)
-                                    .remove(widget.eventKey, occurrence: widget.existing!.occurrence);
-                                Navigator.of(context).pop();
-                              },
-                              child: Text(context.tr('remindCancelButton')),
-                            )
-                          : null;
-
-                      final saveBtn = FilledButton(
-                        style: FilledButton.styleFrom(minimumSize: const Size(48, 48)),
-                        onPressed: !canSave || _enabling ? null : () => _saveReminder(context),
-                        child: Text(context.tr('remindSaveButton')),
-                      );
-
-                      if (canRequestOrEnable) {
-                        final enableBtn = FilledButton.icon(
-                          key: const Key('remindEnableAndSaveBtn'),
-                          style: FilledButton.styleFrom(minimumSize: const Size(48, 48)),
-                          icon: _enabling
-                              ? SizedBox(
-                                  width: 18,
-                                  height: 18,
-                                  child: CircularProgressIndicator(strokeWidth: 2, color: pal.onPrimary),
-                                )
-                              : const Icon(Icons.notifications_active_outlined, size: 18),
-                          onPressed: !canSave || _enabling
-                              ? null
-                              : () => _enableAndSave(context, web: web, pushEnv: pushEnv, pushSettings: pushSettings),
-                          label: Text(context.tr('remindEnableAndSaveBtn')),
-                        );
-                        final quietBtn = TextButton(
-                          key: const Key('remindSaveWithoutAlertsBtn'),
-                          style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
-                          onPressed: !canSave || _enabling ? null : () => _saveReminder(context),
-                          child: Text(
-                            context.tr('remindSaveWithoutAlertsBtn'),
-                            style: TextStyle(color: pal.muted),
-                          ),
-                        );
-                        return Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            enableBtn,
-                            const SizedBox(height: 6),
-                            if (cancelBtn != null && !isNarrow)
-                              Row(
-                                children: [
-                                  cancelBtn,
-                                  const SizedBox(width: 8),
-                                  Expanded(child: quietBtn),
-                                ],
-                              )
-                            else ...[
-                              quietBtn,
-                              if (cancelBtn != null) ...[
-                                const SizedBox(height: 6),
-                                cancelBtn,
-                              ],
-                            ],
-                          ],
-                        );
-                      }
-
-                      if (isNarrow && cancelBtn != null) {
-                        return Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            saveBtn,
-                            const SizedBox(height: 8),
-                            cancelBtn,
-                          ],
-                        );
-                      }
-
-                      return Row(
-                        children: [
-                          if (cancelBtn != null) ...[
-                            cancelBtn,
-                            const SizedBox(width: 10),
-                          ],
-                          Expanded(child: saveBtn),
-                        ],
-                      );
-                    },
+                  _buildActionButtons(
+                    context,
+                    pal,
+                    canSave: canSave,
+                    canRequestOrEnable: canRequestOrEnable,
+                    web: web,
+                    pushEnv: pushEnv,
+                    pushSettings: pushSettings,
                   ),
                 ],
               ),
@@ -697,6 +607,114 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> {
     }
   }
 
+  Widget _buildActionButtons(
+    BuildContext context,
+    OccasionColors pal, {
+    required bool canSave,
+    required bool canRequestOrEnable,
+    required bool web,
+    required PushEnv pushEnv,
+    required PushSettings pushSettings,
+  }) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final textScale = MediaQuery.textScalerOf(context).scale(16) / 16;
+        final isNarrow = constraints.maxWidth < 280 || textScale >= 1.4;
+        final cancelBtn = _buildCancelButton(context, pal);
+
+        if (canRequestOrEnable) {
+          return _buildEnableActions(
+            context,
+            pal,
+            canSave: canSave,
+            isNarrow: isNarrow,
+            cancelBtn: cancelBtn,
+            web: web,
+            pushEnv: pushEnv,
+            pushSettings: pushSettings,
+          );
+        }
+
+        final saveBtn = FilledButton(
+          style: FilledButton.styleFrom(minimumSize: const Size(48, 48)),
+          onPressed: !canSave || _enabling ? null : () => _saveReminder(context),
+          child: Text(context.tr('remindSaveButton')),
+        );
+        if (isNarrow && cancelBtn != null) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [saveBtn, const SizedBox(height: 8), cancelBtn],
+          );
+        }
+        return Row(
+          children: [
+            if (cancelBtn != null) ...[cancelBtn, const SizedBox(width: 10)],
+            Expanded(child: saveBtn),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget? _buildCancelButton(BuildContext context, OccasionColors pal) {
+    final existing = widget.existing;
+    if (existing == null) return null;
+    return OutlinedButton(
+      style: OutlinedButton.styleFrom(
+        minimumSize: const Size(48, 48),
+        foregroundColor: pal.alert,
+        side: BorderSide(color: pal.alert),
+      ),
+      onPressed: () {
+        ref.read(userRemindersProvider.notifier).remove(widget.eventKey, occurrence: existing.occurrence);
+        Navigator.of(context).pop();
+      },
+      child: Text(context.tr('remindCancelButton')),
+    );
+  }
+
+  Widget _buildEnableActions(
+    BuildContext context,
+    OccasionColors pal, {
+    required bool canSave,
+    required bool isNarrow,
+    required Widget? cancelBtn,
+    required bool web,
+    required PushEnv pushEnv,
+    required PushSettings pushSettings,
+  }) {
+    final enableBtn = FilledButton.icon(
+      key: const Key('remindEnableAndSaveBtn'),
+      style: FilledButton.styleFrom(minimumSize: const Size(48, 48)),
+      icon: _enabling
+          ? SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: pal.onPrimary))
+          : const Icon(Icons.notifications_active_outlined, size: 18),
+      onPressed: !canSave || _enabling
+          ? null
+          : () => _enableAndSave(context, web: web, pushEnv: pushEnv, pushSettings: pushSettings),
+      label: Text(context.tr('remindEnableAndSaveBtn')),
+    );
+    final quietBtn = TextButton(
+      key: const Key('remindSaveWithoutAlertsBtn'),
+      style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+      onPressed: !canSave || _enabling ? null : () => _saveReminder(context),
+      child: Text(context.tr('remindSaveWithoutAlertsBtn'), style: TextStyle(color: pal.muted)),
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        enableBtn,
+        const SizedBox(height: 6),
+        if (cancelBtn != null && !isNarrow)
+          Row(children: [cancelBtn, const SizedBox(width: 8), Expanded(child: quietBtn)])
+        else ...[
+          quietBtn,
+          if (cancelBtn != null) ...[const SizedBox(height: 6), cancelBtn],
+        ],
+      ],
+    );
+  }
+
   Future<void> _enableAndSave(
     BuildContext context, {
     required bool web,
@@ -718,26 +736,7 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> {
         ref.read(pushPrefsProvider.notifier).toggleType(NotifyType.reminders);
       }
       if (web) {
-        final loaded = await loadDeferredLibraryWithStaleReload(
-          loadLibrary: web_push.loadLibrary,
-          section: 'notifications',
-          source: 'reminder_sheet_enable',
-          handle: _deferredHandle,
-        );
-        if (loaded && mounted) {
-          final repo = web_push.WebPushRepository.sharedFor(pushEnv);
-          if (repo.canWriteInEnvironment) {
-            if (repo.syncedToken == null && pushSettings.vapidKey.trim().isNotEmpty) {
-              await repo.enable(vapidKey: pushSettings.vapidKey);
-            }
-            if (repo.syncedToken != null && mounted) {
-              await repo.syncPreferences(
-                prefs: ref.read(pushPrefsProvider),
-                reminders: ref.read(userRemindersProvider),
-              );
-            }
-          }
-        }
+        await _syncWebPushOnEnable(pushEnv, pushSettings);
       } else {
         ref.read(notifyPlannerProvider).scheduleReplan();
       }
@@ -747,6 +746,27 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> {
     if (!mounted || !context.mounted) return;
     setState(() => _enabling = false);
     _saveReminder(context);
+  }
+
+  Future<void> _syncWebPushOnEnable(PushEnv pushEnv, PushSettings pushSettings) async {
+    final loaded = await loadDeferredLibraryWithStaleReload(
+      loadLibrary: web_push.loadLibrary,
+      section: 'notifications',
+      source: 'reminder_sheet_enable',
+      handle: _deferredHandle,
+    );
+    if (!loaded || !mounted) return;
+    final repo = web_push.WebPushRepository.sharedFor(pushEnv);
+    if (!repo.canWriteInEnvironment) return;
+    if (repo.syncedToken == null && pushSettings.vapidKey.trim().isNotEmpty) {
+      await repo.enable(vapidKey: pushSettings.vapidKey);
+    }
+    if (repo.syncedToken != null && mounted) {
+      await repo.syncPreferences(
+        prefs: ref.read(pushPrefsProvider),
+        reminders: ref.read(userRemindersProvider),
+      );
+    }
   }
 }
 
