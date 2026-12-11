@@ -141,6 +141,44 @@ const Map<ScheduleTab, Set<int>> scheduleTabWeekdays = {
   ScheduleTab.other: {1, 2, 4},
 };
 
+/// Maps an ISO weekday (1 = Monday .. 7 = Sunday) to its [ScheduleTab], or
+/// `null` when [weekday] is missing or outside `1..7`.
+ScheduleTab? scheduleTabForWeekday(int? weekday) => switch (weekday) {
+      5 => ScheduleTab.friday,
+      7 => ScheduleTab.sunday,
+      3 => ScheduleTab.wednesday,
+      6 => ScheduleTab.saturday,
+      1 || 2 || 4 => ScheduleTab.other,
+      _ => null,
+    };
+
+/// Lowercase `?day=` query parameter slug for [tab].
+String scheduleTabQuerySlug(ScheduleTab tab) => tab.name;
+
+/// Parses a recognized `?day=` query value to [ScheduleTab], or `null` when
+/// [raw] is missing or unrecognized.
+ScheduleTab? tryParseScheduleTabQuery(String? raw) => switch (raw?.trim().toLowerCase()) {
+      'all' => ScheduleTab.all,
+      'friday' => ScheduleTab.friday,
+      'sunday' => ScheduleTab.sunday,
+      'wednesday' => ScheduleTab.wednesday,
+      'saturday' => ScheduleTab.saturday,
+      'other' => ScheduleTab.other,
+      _ => null,
+    };
+
+/// Parses a `?day=` query value to [ScheduleTab], defaulting to
+/// [ScheduleTab.all] for missing or unrecognized values.
+ScheduleTab parseScheduleTabQuery(String? raw) => tryParseScheduleTabQuery(raw) ?? ScheduleTab.all;
+
+/// Parses a `?season=` query value (`1`/`true` => `true`, `0`/`false` => `false`),
+/// returning `null` when missing or unrecognized.
+bool? parseScheduleSeasonQuery(String? raw) => switch (raw?.trim().toLowerCase()) {
+      '1' || 'true' => true,
+      '0' || 'false' => false,
+      _ => null,
+    };
+
 int _compareTimeOrder(Liturgy a, Liturgy b) {
   final c = (a.startMinutes ?? 0).compareTo(b.startMinutes ?? 0);
   return c != 0 ? c : a.order.compareTo(b.order);

@@ -34,7 +34,10 @@ Future<void> preloadNotificationRoutes() => SynchronousFuture<void>(null);
 
 Widget adminPage() => _syncDeferred('admin_page', (_) => const AdminPage(), fullScreen: true);
 Widget aboutPage() => _syncDeferred('about_page', (_) => const AboutPage());
-Widget massSchedulePage() => _syncDeferred('mass_schedule_page', (_) => const MassSchedulePage());
+Widget massSchedulePage({String? initialDay, String? initialSeason}) => _syncDeferred(
+      'mass_schedule_page',
+      (_) => MassSchedulePage(initialDay: initialDay, initialSeason: initialSeason),
+    );
 Widget educationPage() => _syncDeferred('education_page', (_) => const EducationPage());
 Widget activitiesPage() => _syncDeferred('activities_page', (_) => const ActivitiesPage());
 Widget publicServicesPage() => _syncDeferred('public_services_page', (_) => const PublicServicesPage());

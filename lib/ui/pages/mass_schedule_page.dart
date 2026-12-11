@@ -17,7 +17,10 @@ import '../widgets/cards.dart';
 import '../widgets/common.dart';
 
 class MassSchedulePage extends ConsumerStatefulWidget {
-  const MassSchedulePage({super.key});
+  final String? initialDay;
+  final String? initialSeason;
+
+  const MassSchedulePage({super.key, this.initialDay, this.initialSeason});
 
   @override
   ConsumerState<MassSchedulePage> createState() => _MassSchedulePageState();
@@ -30,6 +33,29 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
 
   /// Audience filter of the seasonal lists (ADR-041); '' = everyone.
   String _audience = '';
+
+  @override
+  void initState() {
+    super.initState();
+    _applyRouteParams();
+  }
+
+  @override
+  void didUpdateWidget(covariant MassSchedulePage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.initialDay != widget.initialDay || oldWidget.initialSeason != widget.initialSeason) {
+      _applyRouteParams();
+    }
+  }
+
+  void _applyRouteParams() {
+    final parsedDay = tryParseScheduleTabQuery(widget.initialDay);
+    final parsedSeason = parseScheduleSeasonQuery(widget.initialSeason);
+    _tab = parsedDay ?? ScheduleTab.all;
+    _seasons = parsedSeason ?? false;
+    _audience = '';
+    _seasonDefaultApplied = parsedDay != null || parsedSeason != null;
+  }
 
   String _tabLabel(ScheduleTab t) => switch (t) {
         ScheduleTab.all => context.tr('allCategories'),

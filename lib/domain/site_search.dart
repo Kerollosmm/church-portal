@@ -8,7 +8,7 @@ import 'features.dart';
 import 'item_detail.dart';
 import 'models.dart';
 import 'rules.dart';
-import 'schedule.dart' show isSeasonAnnounced, isWithinValidityDates;
+import 'schedule.dart' show isSeasonAnnounced, isWithinValidityDates, scheduleTabForWeekday, scheduleTabQuerySlug;
 import 'time_format.dart';
 
 final RegExp _arabicDiacriticsAndTatweel = RegExp(r'[\u0640\u064B-\u065F\u0670]');
@@ -296,6 +296,30 @@ String _programText(ProgramInfo p) =>
 
 String _joinParts(Iterable<String> parts) => parts.where((s) => s.trim().isNotEmpty).join(' • ');
 
+String _liturgySearchRoute(Liturgy l) {
+  if (l.seasonKey != null && l.seasonKey!.isNotEmpty) return '/mass-schedule?season=1';
+  if (l.date != null) return '/mass-schedule';
+  final tab = scheduleTabForWeekday(l.weekday);
+  return tab == null ? '/mass-schedule' : '/mass-schedule?day=${scheduleTabQuerySlug(tab)}';
+}
+
+int _compareLiturgyChronologically(Liturgy a, Liturgy b) {
+  final aDated = a.date != null;
+  final bDated = b.date != null;
+  if (aDated != bDated) return aDated ? 1 : -1;
+  final dayCmp = aDated
+      ? CairoTime.calendarDate(a.date!).compareTo(CairoTime.calendarDate(b.date!))
+      : (a.weekday ?? 8).compareTo(b.weekday ?? 8);
+  if (dayCmp != 0) return dayCmp;
+  final timeCmp = (a.startMinutes ?? 0).compareTo(b.startMinutes ?? 0);
+  return timeCmp != 0 ? timeCmp : a.order.compareTo(b.order);
+}
+
+int _compareLiturgyHit((Liturgy, SearchResult) a, (Liturgy, SearchResult) b) {
+  if (a.$2.titleMatched != b.$2.titleMatched) return a.$2.titleMatched ? -1 : 1;
+  return _compareLiturgyChronologically(a.$1, b.$1);
+}
+
 List<SearchResult> _orderByTitleMatch(List<SearchResult> list) {
   if (list.length <= 1) return list;
   final titleFirst = <SearchResult>[
@@ -356,7 +380,7 @@ List<SearchResultGroup> searchSite(String query, SiteSearchInput input) {
           s.key,
     };
     final todayStart = cairoNow == null ? null : CairoTime.startOfDay(cairoNow);
-    final hits = <SearchResult>[];
+    final hits = <(Liturgy, SearchResult)>[];
     for (final l in input.liturgies) {
       if (!l.visible) continue;
       final isSeasonal = l.seasonKey != null && l.seasonKey!.isNotEmpty;
@@ -394,11 +418,14 @@ List<SearchResultGroup> searchSite(String query, SiteSearchInput input) {
           weekdayName(l.weekday, arabic: true),
           weekdayName(l.weekday, arabic: false),
         ],
-        route: '/mass-schedule',
+        route: _liturgySearchRoute(l),
       );
-      if (hit != null) hits.add(hit);
+      if (hit != null) hits.add((l, hit));
     }
-    addGroup(SearchResultKind.liturgy, hits);
+    if (hits.isNotEmpty) {
+      hits.sort(_compareLiturgyHit);
+      groups.add(SearchResultGroup(kind: SearchResultKind.liturgy, items: [for (final h in hits) h.$2]));
+    }
   }
 
   // 2. Meetings
