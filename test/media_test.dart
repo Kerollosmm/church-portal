@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -532,6 +533,34 @@ void main() {
     test('garbage bytes are refused', () async {
       expect(() => prepareUpload(Uint8List.fromList([1, 2, 3, 4])), throwsA(isA<ImageDecodeException>()));
       expect(() => prepareUpload(Uint8List(0)), throwsA(isA<ImageDecodeException>()));
+    });
+
+    test('oversized raw input is refused before decoding', () async {
+      expect(() => prepareUpload(Uint8List(maxInputBytes + 1)), throwsA(isA<ImageTooLargeException>()));
+    });
+
+    test('prepareUpload runs off the main isolate so timers keep firing', () async {
+      final src = img.Image(width: 2000, height: 1500);
+      for (final p in src) {
+        p
+          ..r = (p.x * 13 + p.y * 5) % 256
+          ..g = (p.y * 11 + p.x * 3) % 256
+          ..b = (p.x * 7 + p.y * 17) % 256;
+      }
+      final input = Uint8List.fromList(img.encodeJpg(src, quality: 92));
+
+      var ticks = 0;
+      final timer = Timer.periodic(const Duration(milliseconds: 5), (_) => ticks++);
+      try {
+        final out = await prepareUpload(input);
+        expect(ticks, greaterThan(0), reason: 'Main isolate event loop should stay responsive during prepareUpload');
+        expect(out.contentType, 'image/jpeg');
+        expect([out.w, out.h], anyOf(equals([800, 600]), equals([640, 480])));
+        expect(out.length, lessThanOrEqualTo(MediaLimits.maxBytes));
+        expect(img.decodeJpg(out.bytes), isNotNull);
+      } finally {
+        timer.cancel();
+      }
     });
   });
 

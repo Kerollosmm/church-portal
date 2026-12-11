@@ -9,6 +9,15 @@ import '../../domain/media.dart';
 import '../image_processing.dart';
 import '../media_repository.dart';
 
+Future<EncodedImage> processUpload(Uint8List bytes) async {
+  final img = await decode(bytes);
+  try {
+    return await compressDecoded(img);
+  } finally {
+    img.close();
+  }
+}
+
 Future<DecodedImage> decode(Uint8List bytes) async {
   try {
     final blob = web.Blob([bytes.toJS].toJS);

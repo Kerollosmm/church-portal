@@ -45,10 +45,5 @@ Future<EncodedImage> compressDecoded(DecodedImage img) async {
 Future<EncodedImage> prepareUpload(Uint8List bytes) async {
   if (bytes.isEmpty) throw const ImageDecodeException();
   if (bytes.length > maxInputBytes) throw const ImageTooLargeException();
-  final img = await decodeImage(bytes);
-  try {
-    return await compressDecoded(img);
-  } finally {
-    img.close();
-  }
+  return codec.processUpload(bytes);
 }
