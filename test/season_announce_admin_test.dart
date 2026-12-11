@@ -86,6 +86,12 @@ Widget _wrap(Widget child, {Locale locale = const Locale('ar')}) => MaterialApp(
       home: Scaffold(body: child),
     );
 
+/// ADR-142: each occurrence tile is keyed by `preview-hit-<id>-<epochMs>`.
+Finder _previewHit(String liturgyId) => find.byWidgetPredicate(
+      (w) => w.key is ValueKey<String> && (w.key! as ValueKey<String>).value.startsWith('preview-hit-$liturgyId-'),
+      description: 'preview tile of $liturgyId',
+    );
+
 void main() {
   setUpAll(() {
     CairoTime.ensureInitialized();
@@ -285,7 +291,7 @@ void main() {
       key: 'nativity',
       nameAr: 'عيد الميلاد مسودة',
       nameEn: 'Nativity Draft',
-      startsAt: _cairo(2099, 1, 6),
+      startsAt: _cairo(2099, 1, 6, 18, 0),
       endsAt: _cairo(2099, 1, 7, 23, 59),
       active: true,
       replacesRegular: true,
@@ -322,7 +328,7 @@ void main() {
 
           expect(find.byKey(const ValueKey('preview-season-nat-draft')), findsOneWidget);
           expect(find.byKey(const ValueKey('preview-unannounced-nat-draft')), findsOneWidget);
-          expect(find.byKey(const ValueKey('preview-hit-nat-mass')), findsOneWidget);
+          expect(_previewHit('nat-mass'), findsOneWidget);
           final expectedLabel =
               locale.languageCode == 'ar' ? 'غير مُعلَن للزوار بعد' : 'Not yet announced to visitors';
           expect(find.text(expectedLabel), findsOneWidget);
@@ -386,7 +392,7 @@ void main() {
 
       expect(find.byKey(const ValueKey('preview-season-nat-eve-draft')), findsOneWidget);
       expect(find.byKey(const ValueKey('preview-unannounced-nat-eve-draft')), findsOneWidget);
-      expect(find.byKey(const ValueKey('preview-hit-nat-mass')), findsOneWidget);
+      expect(_previewHit('nat-mass'), findsOneWidget);
       expect(find.byKey(const ValueKey('preview-next-nat-mass')), findsOneWidget);
       expect(tester.takeException(), isNull);
     });

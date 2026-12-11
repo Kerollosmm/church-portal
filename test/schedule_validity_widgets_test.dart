@@ -30,6 +30,12 @@ import 'package:timezone/timezone.dart' as tz;
 tz.TZDateTime _cairo(int y, int m, int d, [int h = 0, int min = 0]) =>
     CairoTime.at(y, m, d, h * 60 + min);
 
+/// ADR-142: each occurrence tile is keyed by `preview-hit-<id>-<epochMs>`.
+Finder _previewHit(String liturgyId) => find.byWidgetPredicate(
+      (w) => w.key is ValueKey<String> && (w.key! as ValueKey<String>).value.startsWith('preview-hit-$liturgyId-'),
+      description: 'preview tile of $liturgyId',
+    );
+
 class _FakeBackend extends AdminBackend {
   final Map<String, List<AdminDoc>> _lists;
   final List<(String col, String? id, Map<String, dynamic> data)> saves = [];
@@ -370,7 +376,7 @@ void main() {
             ));
             await tester.pumpAndSettle();
             expect(
-              find.byKey(const ValueKey('preview-hit-prev-lit')),
+              _previewHit('prev-lit'),
               shown ? findsOneWidget : findsNothing,
               reason: '$tag w=$width locale=$locale',
             );

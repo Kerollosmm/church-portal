@@ -208,14 +208,6 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
       now: now,
     );
     final showWeekday = _tab == ScheduleTab.all || _tab == ScheduleTab.other;
-    // Services at the same time in another hall, across every list shown
-    // (ADR-041; Codex / CodeRabbit review on PR #32).
-    final opts = ref.watch(featuresProvider.select((f) => f.programOptions));
-    final shown = <String, Liturgy>{
-      for (final l in [...revivals.values.expand((l) => l), ...special, ...list, ...vespers]) l.id: l,
-    };
-    final parallel = parallelServices(shown.values, opts);
-    String parallelOf(Liturgy l) => parallelSummary(context, opts, parallel[l.id] ?? const []);
     // Regular services a season supersedes today: the same function as the
     // home card, so the tab marks them «لا يُقام اليوم» (ADR-050).
     final today = CairoTime.startOfDay(CairoTime.fromInstant(now));
@@ -226,6 +218,16 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
     // marked too; [regularSupersededOn] only names one dated today
     // (CodeRabbit on PR #45).
     bool offToday(Liturgy l) => notToday.contains(l.id) && (l.date != null || l.weekday == today.weekday);
+    // Services at the same time in another hall, across every list shown
+    // (ADR-041; Codex / CodeRabbit review on PR #32). A service not held
+    // today never pairs, so its hall cannot leak into a held one's line
+    // (ADR-142).
+    final opts = ref.watch(featuresProvider.select((f) => f.programOptions));
+    final shown = <String, Liturgy>{
+      for (final l in [...revivals.values.expand((l) => l), ...special, ...list, ...vespers]) l.id: l,
+    };
+    final parallel = parallelServices(shown.values.where((l) => !offToday(l)), opts);
+    String parallelOf(Liturgy l) => parallelSummary(context, opts, parallel[l.id] ?? const []);
     // The reminder's next occurrence skips weeks a season replaces too.
     bool Function(DateTime) heldOn(Liturgy l) => (day) => !regularSupersededOn(
           liturgies: all,
@@ -310,8 +312,9 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
     final grouped = seasonalSchedule(seasons, all, now: now);
     final opts = ref.watch(featuresProvider.select((f) => f.programOptions));
     final allSeasonal = grouped.values.expand((l) => l).toList();
-    // One map for every season shown: services of two seasons can overlap.
-    final parallel = parallelServices(allSeasonal, opts);
+    // One map for every season shown, but two disjoint seasons never pair
+    // their undated weekly services (ADR-142).
+    final parallel = parallelSeasonalServices(grouped, opts);
     // The chosen audience applies only while its chip is shown (CodeRabbit).
     final keys = _audienceKeys(opts, allSeasonal);
     final audience = keys.length >= 2 && keys.contains(_audience) ? _audience : '';

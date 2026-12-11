@@ -33,6 +33,9 @@ lib/
     schedule.dart           public entrypoint re-exporting recurrence_schedule.dart & season_schedule.dart;
                             computeNextMass (runningNow / alsoRunning, ADR-049), occurrencesForDay,
                             occurrencesAround, effectiveLiturgiesForDay, parallelServices, liturgiesHiddenBy
+    schedule_snapshot.dart  ScheduleSource parameter object, NextMassPresentation, resolveNextMassPresentation,
+                            DayScheduleSnapshot, resolveDayScheduleSnapshot, occurrenceSnapshotKey
+                            (the pure visitor view shared by NextMassCard and the admin date preview, ADR-142)
     recurrence_schedule.dart ValidityWindow, isWithinValidityDates, nextValidWeeklyStart, matchesLiturgyDay,
                             buildLiturgyOccurrence, ScheduleTab, regularLiturgiesForTab, vespersAndPraise,
                             vespersAndPraiseForTab, isDatedLiturgyCurrent, upcomingSpecialLiturgies
