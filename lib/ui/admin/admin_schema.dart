@@ -163,6 +163,12 @@ class FieldDef {
   /// while other rows show a compact summary (ADR-027 custom page blocks).
   final bool collapsibleRows;
 
+  /// Optional wire/storage key when multiple mutually-exclusive [showWhen]
+  /// sub-fields share one slot in [encodedRows] (e.g. `imageUrl` -> `url`).
+  final String? storageKey;
+
+  String get effectiveStorageKey => storageKey ?? key;
+
   const FieldDef(this.key, this.labelAr, this.labelEn, this.type,
       {this.required = false,
       this.options = const [],
@@ -194,7 +200,8 @@ class FieldDef {
       this.hidden = false,
       this.advanced = false,
       this.lang = '',
-      this.collapsibleRows = false});
+      this.collapsibleRows = false,
+      this.storageKey});
 
   int get effectiveMaxLength => maxLength > 0
       ? maxLength
@@ -922,9 +929,15 @@ const adminCollections = <CollectionDef>[
           FieldDef('url', 'الرابط', 'Link', FieldType.url,
               allowPath: true,
               linkPicker: true,
-              showWhen: MapEntry('type', [BlockTypes.image, BlockTypes.button, BlockTypes.link]),
-              hintAr: 'للصورة: رابط https للصورة. للزر والرابط: صفحة داخلية أو رابط خارجي.',
-              hintEn: 'Image: the picture\'s https link. Button / link: an in-app page or an external URL.'),
+              showWhen: MapEntry('type', [BlockTypes.button, BlockTypes.link]),
+              hintAr: 'صفحة داخلية في الموقع أو رابط خارجي.',
+              hintEn: 'An in-app page or an external URL.'),
+          FieldDef('imageUrl', 'رابط الصورة (https)', 'Image link (https)', FieldType.url,
+              required: true,
+              storageKey: 'url',
+              showWhen: MapEntry('type', [BlockTypes.image]),
+              hintAr: 'رابط مباشر للصورة يبدأ بـ https:// (مثل رابط صورة من موقع خارجي).',
+              hintEn: 'Direct picture link starting with https:// (external image URL).'),
           FieldDef('account', 'رقم الحساب البنكي (والبنك)', 'Bank account (and bank)', FieldType.text,
               maxLength: blockAccountMax, showWhen: MapEntry('type', [BlockTypes.donation])),
           FieldDef('instapay', 'عنوان/رقم إنستاباي', 'InstaPay address / number', FieldType.text,
@@ -1357,7 +1370,13 @@ const seasonSettingsDoc = DocDef(
 /// [sep] (U+001F); an all-empty optional tail ([FieldDef.encodedOptionalTail])
 /// is left out (ADR-047).
 String encodeRowFields(FieldDef f, Map<String, dynamic> row, [String sep = '\u001f']) {
-  final parts = [for (final sf in f.subFields) '${row[sf.key] ?? ''}'.replaceAll(sep, '')];
+  final seen = <String>{};
+  final parts = <String>[];
+  for (final sf in f.subFields) {
+    final k = sf.effectiveStorageKey;
+    if (!seen.add(k)) continue;
+    parts.add('${row[k] ?? ''}'.replaceAll(sep, ''));
+  }
   final tail = f.encodedOptionalTail.clamp(0, parts.length);
   if (tail > 0 && parts.sublist(parts.length - tail).every((p) => p.trim().isEmpty)) {
     parts.removeRange(parts.length - tail, parts.length);

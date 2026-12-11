@@ -658,7 +658,12 @@ class DocEditorState extends State<DocEditor> {
 
   static Map<String, dynamic> _decodeRow(FieldDef f, String s) {
     final parts = s.split(_rowSep);
-    final map = {for (var i = 0; i < f.subFields.length; i++) f.subFields[i].key: i < parts.length ? parts[i] : ''};
+    final seen = <String>{};
+    final storageKeys = <String>[
+      for (final sf in f.subFields)
+        if (seen.add(sf.effectiveStorageKey)) sf.effectiveStorageKey,
+    ];
+    final map = {for (var i = 0; i < storageKeys.length; i++) storageKeys[i]: i < parts.length ? parts[i] : ''};
     if (f.key == 'dayEvents') {
       final id = map['id']?.toString().trim() ?? '';
       if (id.isEmpty) {
@@ -897,7 +902,11 @@ class DocEditorState extends State<DocEditor> {
                   sf.key == 'textAr' &&
                   r.values['type'] == BlockTypes.heading &&
                   (rc?.text ?? '').trim().isEmpty;
-              bad = fieldBad || anyOfBad || orderBad || uniqueBad || headingBad;
+              final imageUrlBad = f.key == 'blocks' &&
+                  sf.key == 'imageUrl' &&
+                  r.values['type'] == BlockTypes.image &&
+                  validateImageBlockUrl(rc?.text) != null;
+              bad = fieldBad || anyOfBad || orderBad || uniqueBad || headingBad || imageUrlBad;
             }
             if (bad) {
               out.add(_FieldErrorEntry(
@@ -3096,7 +3105,9 @@ class DocEditorState extends State<DocEditor> {
       type: type,
       textAr: row.text['textAr']?.text ?? (row.values['textAr']?.toString() ?? ''),
       textEn: row.text['textEn']?.text ?? (row.values['textEn']?.toString() ?? ''),
-      url: row.text['url']?.text ?? (row.values['url']?.toString() ?? ''),
+      url: type == BlockTypes.image
+          ? (row.text['imageUrl']?.text ?? '')
+          : (row.text['url']?.text ?? (row.values['url']?.toString() ?? '')),
       account: row.text['account']?.text ?? (row.values['account']?.toString() ?? ''),
       instapay: row.text['instapay']?.text ?? (row.values['instapay']?.toString() ?? ''),
       wallet: row.text['wallet']?.text ?? (row.values['wallet']?.toString() ?? ''),
@@ -3418,7 +3429,15 @@ class DocEditorState extends State<DocEditor> {
                                                   }, rows[i].values['type'] as String? ?? '');
                                                   return err == null ? null : context.tr(err);
                                                 }
-                                              : null),
+                                              : f.key == 'blocks' &&
+                                                      sf.key == 'imageUrl' &&
+                                                      rows[i].values['type'] == BlockTypes.image
+                                                  ? () {
+                                                      final err = validateImageBlockUrl(
+                                                          rows[i].text['imageUrl']?.text);
+                                                      return err == null ? null : context.tr(err);
+                                                    }
+                                                  : null),
                         },
                       ),
                     ),
@@ -3938,8 +3957,17 @@ class _Row {
 
   factory _Row.from(List<FieldDef> fields, Map data, VoidCallback onChange, {bool isNew = false}) {
     final r = _Row(fields);
+    final storageKeyCounts = <String, int>{};
     for (final f in fields) {
-      var v = data[f.key];
+      storageKeyCounts[f.effectiveStorageKey] = (storageKeyCounts[f.effectiveStorageKey] ?? 0) + 1;
+    }
+    for (final f in fields) {
+      final isSharedHidden = (storageKeyCounts[f.effectiveStorageKey] ?? 0) > 1 &&
+          f.showWhen != null &&
+          !f.showWhen!.value.contains(r.values[f.showWhen!.key]);
+      var v = isSharedHidden
+          ? ''
+          : (data.containsKey(f.key) ? data[f.key] : data[f.effectiveStorageKey]);
       if (isNew && f.key == 'id' && f.hidden && (v == null || v.toString().trim().isEmpty)) {
         v = DayEvent.generateRandomId();
       }
@@ -4008,29 +4036,37 @@ class _Row {
         bodyEn: englishEnabled ? d.bodyEnCtrl.text : d.initialBodyEn,
       ).toMap();
     }
-    return {
-      for (final f in fields)
-        f.key: (!englishEnabled && f.lang == 'en')
-            ? initial[f.key]
-            : switch (f.type) {
-                FieldType.boolean || FieldType.choice => values[f.key],
-                FieldType.phone => normalizePhoneInput(text[f.key]!.text.trim()),
-                FieldType.time => parseFieldValue(f, text[f.key]!.text),
-                FieldType.date => () {
-                    final raw = normalizeDigits(text[f.key]!.text.trim());
-                    final d = parseFieldDateTime(raw);
-                    return d == null ? raw : formatPickedDate(d.$1, d.$2, d.$3);
-                  }(),
-                FieldType.dateTime => () {
-                    final raw = normalizeDigits(text[f.key]!.text.trim());
-                    final d = parseFieldDateTime(raw);
-                    return d == null || dateTimeRe.firstMatch(raw) == null
-                        ? raw
-                        : formatPickedDateTime(DateTime.utc(d.$1, d.$2, d.$3, d.$4, d.$5));
-                  }(),
-                _ => text[f.key]!.text.trim(),
-              },
-    };
+    final out = <String, dynamic>{};
+    for (final f in fields) {
+      final k = f.effectiveStorageKey;
+      if (!out.containsKey(k)) {
+        out[k] = f.type == FieldType.boolean ? false : '';
+      }
+      if (f.showWhen != null && !f.showWhen!.value.contains(values[f.showWhen!.key])) {
+        continue;
+      }
+      out[k] = (!englishEnabled && f.lang == 'en')
+          ? (initial[k] ?? '')
+          : switch (f.type) {
+              FieldType.boolean || FieldType.choice => values[f.key],
+              FieldType.phone => normalizePhoneInput(text[f.key]!.text.trim()),
+              FieldType.time => parseFieldValue(f, text[f.key]!.text),
+              FieldType.date => () {
+                  final raw = normalizeDigits(text[f.key]!.text.trim());
+                  final d = parseFieldDateTime(raw);
+                  return d == null ? raw : formatPickedDate(d.$1, d.$2, d.$3);
+                }(),
+              FieldType.dateTime => () {
+                  final raw = normalizeDigits(text[f.key]!.text.trim());
+                  final d = parseFieldDateTime(raw);
+                  return d == null || dateTimeRe.firstMatch(raw) == null
+                      ? raw
+                      : formatPickedDateTime(DateTime.utc(d.$1, d.$2, d.$3, d.$4, d.$5));
+                }(),
+              _ => text[f.key]!.text.trim(),
+            };
+    }
+    return out;
   }
 
   void dispose() {

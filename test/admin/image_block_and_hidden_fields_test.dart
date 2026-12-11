@@ -1,0 +1,437 @@
+import 'package:church_portal/domain/cairo_time.dart';
+import 'package:church_portal/domain/custom_content.dart';
+import 'package:church_portal/ui/admin/admin_schema.dart';
+import 'package:church_portal/ui/admin/admin_strings.dart';
+import 'package:church_portal/ui/admin/admin_validators.dart';
+import 'package:church_portal/ui/admin/doc_editor.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'admin_test_helpers.dart';
+
+void main() {
+  setUpAll(() {
+    CairoTime.ensureInitialized();
+    registerAdminStrings();
+  });
+
+  final pagesDef = collectionById('pages')!;
+  final blocksField = pagesDef.fields.firstWhere((f) => f.key == 'blocks');
+
+  group('Image block URL schema & validators (unit)', () {
+    test('pages.blocks splits url (button/link) and imageUrl (image) while encoding 7-slot U+001F', () {
+      final urlField = blocksField.subFields.firstWhere((f) => f.key == 'url');
+      final imageUrlField = blocksField.subFields.firstWhere((f) => f.key == 'imageUrl');
+
+      expect(urlField.allowPath, isTrue);
+      expect(urlField.linkPicker, isTrue);
+      expect(urlField.showWhen?.key, 'type');
+      expect(urlField.showWhen?.value, [BlockTypes.button, BlockTypes.link]);
+      expect(urlField.effectiveStorageKey, 'url');
+
+      expect(imageUrlField.allowPath, isFalse);
+      expect(imageUrlField.linkPicker, isFalse);
+      expect(imageUrlField.required, isTrue);
+      expect(imageUrlField.showWhen?.key, 'type');
+      expect(imageUrlField.showWhen?.value, [BlockTypes.image]);
+      expect(imageUrlField.effectiveStorageKey, 'url');
+      expect(imageUrlField.hintAr, contains('https://'));
+      expect(imageUrlField.hintEn, contains('https://'));
+
+      final encoded = encodeRowFields(blocksField, {
+        'type': BlockTypes.image,
+        'textAr': 'صورة الكنيسة',
+        'textEn': 'Church photo',
+        'url': 'https://example.com/church.jpg',
+        'account': '',
+        'instapay': '',
+        'wallet': '',
+      });
+      final parts = encoded.split(PageBlock.separator);
+      expect(parts, hasLength(PageBlock.fieldOrder.length));
+      expect(
+        encoded,
+        const PageBlock(
+          type: BlockTypes.image,
+          textAr: 'صورة الكنيسة',
+          textEn: 'Church photo',
+          url: 'https://example.com/church.jpg',
+        ).encode(),
+      );
+    });
+
+    test('validateImageBlockUrl and validatePageBlocks enforce isValidImageUrl', () {
+      const valid = [
+        'https://example.com/photo.jpg',
+        'https://cdn.example.org/a/b.webp?v=1#top',
+        '  https://example.com/pic.png  ',
+      ];
+      for (final u in valid) {
+        expect(validateImageBlockUrl(u), isNull, reason: u);
+        expect(
+          validatePageBlocks([PageBlock(type: BlockTypes.image, url: u.trim()).encode()]),
+          isNull,
+          reason: u,
+        );
+      }
+
+      final invalid = [
+        '',
+        '   ',
+        '/mass-schedule',
+        'http://example.com/a.jpg',
+        'https://localhost/a.jpg',
+        'https://example.com/a b.jpg',
+        'https://example.com/${'a' * 500}.jpg',
+      ];
+      for (final u in invalid) {
+        expect(validateImageBlockUrl(u), 'blockImageUrl', reason: u);
+        expect(
+          validatePageBlocks([PageBlock(type: BlockTypes.image, url: u).encode()]),
+          'blockImageUrl',
+          reason: u,
+        );
+      }
+    });
+  });
+
+  group('DocEditor image block URL & hidden sub-fields (widget)', () {
+    const sampleLinks = [
+      ('/mass-schedule', 'مواعيد القداسات'),
+      ('/contact', 'تواصل معنا'),
+    ];
+
+    testWidgets('image block hides linkPicker and shows https://… placeholder & hints; button/link keep linkPicker',
+        (tester) async {
+      tester.view.physicalSize = const Size(1200, 1600);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(adminTestApp(
+        DocEditor(
+          title: 'Edit page',
+          fields: pagesDef.fields,
+          def: pagesDef,
+          popOnSave: false,
+          linkTargets: sampleLinks,
+          data: {
+            'slug': 'img-ui-test',
+            'titleAr': 'صفحة اختبار',
+            'blocks': [
+              const PageBlock(
+                type: BlockTypes.image,
+                textAr: 'تعليق',
+                url: 'https://example.com/a.jpg',
+              ).encode(),
+            ],
+          },
+          onSave: (_) async {},
+        ),
+        locale: const Locale('ar'),
+      ));
+      await tester.pumpAndSettle();
+
+      // Image block is expanded by default (row 0).
+      expect(find.byKey(const ValueKey('linkPick-url')), findsNothing);
+      expect(find.byKey(const ValueKey('linkPick-imageUrl')), findsNothing);
+
+      final imageUrlField = tester.widget<TextField>(
+        find.descendant(
+          of: find.byWidgetPredicate(
+            (w) => w is TextFormField && w.controller?.text == 'https://example.com/a.jpg',
+          ),
+          matching: find.byType(TextField),
+        ),
+      );
+      expect(imageUrlField.decoration?.hintText, 'https://…');
+      expect(imageUrlField.decoration?.helperText, contains('https://'));
+
+      // Switch to button: linkPick-url and path placeholder must appear.
+      final typeDropdown = find.byType(DropdownButtonFormField<String>).first;
+      await tester.ensureVisible(typeDropdown);
+      await tester.tap(typeDropdown);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('زر').last);
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('linkPick-url')), findsOneWidget);
+
+      // Switch to link: linkPick-url remains present.
+      await tester.ensureVisible(typeDropdown);
+      await tester.tap(typeDropdown);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('رابط نصي').last);
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('linkPick-url')), findsOneWidget);
+    });
+
+    testWidgets('invalid image URLs (blank, /path, http://) show inline error and editor-error-summary',
+        (tester) async {
+      tester.view.physicalSize = const Size(1200, 1600);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      Map<String, dynamic>? saved;
+      await tester.pumpWidget(adminTestApp(
+        DocEditor(
+          title: 'Edit page',
+          fields: pagesDef.fields,
+          def: pagesDef,
+          popOnSave: false,
+          linkTargets: sampleLinks,
+          data: {
+            'slug': 'img-validation-test',
+            'titleAr': 'صفحة صور',
+            'blocks': [
+              const PageBlock(type: BlockTypes.image, textAr: 'صورة', url: '').encode(),
+            ],
+          },
+          onSave: (d) async => saved = d,
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      final saveBtn = find.byKey(const Key('editor-save'));
+      final urlInput = find.byWidgetPredicate(
+        (w) => w is TextField && w.decoration?.hintText == 'https://…',
+      );
+      expect(urlInput, findsOneWidget);
+
+      // 1) Blank image URL
+      await tester.ensureVisible(saveBtn);
+      await tester.tap(saveBtn);
+      await tester.pumpAndSettle();
+      expect(saved, isNull);
+      expect(find.byKey(const Key('editor-error-summary')), findsOneWidget);
+      expect(find.byKey(const ValueKey('error-summary-blocks-0-imageUrl')), findsOneWidget);
+
+      // 2) Relative path /mass-schedule
+      await tester.enterText(urlInput, '/mass-schedule');
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(saveBtn);
+      await tester.tap(saveBtn);
+      await tester.pumpAndSettle();
+      expect(saved, isNull);
+      expect(find.byKey(const ValueKey('error-summary-blocks-0-imageUrl')), findsOneWidget);
+
+      // 3) Non-HTTPS http://example.com/a.jpg
+      await tester.enterText(urlInput, 'http://example.com/a.jpg');
+      await tester.pumpAndSettle();
+      expect(find.text(adminStrings['blockImageUrl']![1]), findsOneWidget);
+      await tester.ensureVisible(saveBtn);
+      await tester.tap(saveBtn);
+      await tester.pumpAndSettle();
+      expect(saved, isNull);
+      expect(find.byKey(const ValueKey('error-summary-blocks-0-imageUrl')), findsOneWidget);
+
+      // 4) Valid HTTPS URL unblocks save
+      await tester.enterText(urlInput, 'https://example.com/a.jpg');
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(saveBtn);
+      await tester.tap(saveBtn);
+      await tester.pumpAndSettle();
+      expect(saved, isNotNull);
+      expect(
+        saved!['blocks'],
+        [const PageBlock(type: BlockTypes.image, textAr: 'صورة', url: 'https://example.com/a.jpg').encode()],
+      );
+    });
+
+    testWidgets('tapping imageUrl error in editor-error-summary expands collapsed image block and focuses URL input',
+        (tester) async {
+      tester.view.physicalSize = const Size(1200, 1600);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      Map<String, dynamic>? saved;
+      await tester.pumpWidget(adminTestApp(
+        DocEditor(
+          title: 'Edit page',
+          fields: pagesDef.fields,
+          def: pagesDef,
+          popOnSave: false,
+          data: {
+            'slug': 'collapsed-img-focus',
+            'titleAr': 'صفحة',
+            'blocks': [
+              const PageBlock(type: BlockTypes.paragraph, textAr: 'مقدمة').encode(),
+              const PageBlock(type: BlockTypes.image, textAr: 'صورة', url: 'http://example.com/bad.jpg').encode(),
+            ],
+          },
+          onSave: (d) async => saved = d,
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      // Row 0 (paragraph) is expanded; row 1 (image) starts collapsed so https://… input is not built.
+      final urlInput = find.byWidgetPredicate(
+        (w) => w is TextField && w.decoration?.hintText == 'https://…',
+      );
+      expect(urlInput, findsNothing);
+
+      final saveBtn = find.byKey(const Key('editor-save'));
+      await tester.ensureVisible(saveBtn);
+      await tester.tap(saveBtn);
+      await tester.pumpAndSettle();
+
+      expect(saved, isNull);
+      final errEntry = find.byKey(const ValueKey('error-summary-blocks-1-imageUrl'));
+      expect(errEntry, findsOneWidget);
+
+      await tester.ensureVisible(errEntry);
+      await tester.tap(errEntry);
+      await tester.pumpAndSettle();
+
+      // Block 1 is now expanded and its imageUrl TextField has focus.
+      expect(urlInput, findsOneWidget);
+      final tf = tester.widget<TextField>(urlInput);
+      expect(tf.focusNode?.hasFocus, isTrue);
+    });
+
+    testWidgets(
+        'switching from button/image with invalid URL to paragraph/heading/donation clears hidden url slot and preserves visible textEn when englishEnabled is false',
+        (tester) async {
+      tester.view.physicalSize = const Size(1200, 1600);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      Map<String, dynamic>? saved;
+      await tester.pumpWidget(adminTestApp(
+        DocEditor(
+          title: 'Edit page',
+          fields: pagesDef.fields,
+          def: pagesDef,
+          popOnSave: false,
+          englishEnabled: false,
+          linkTargets: sampleLinks,
+          data: {
+            'slug': 'switch-block-type',
+            'titleAr': 'صفحة تبديل',
+            'blocks': [
+              const PageBlock(
+                type: BlockTypes.button,
+                textAr: 'زر',
+                textEn: 'Keep English',
+                url: 'not a valid url',
+              ).encode(),
+            ],
+          },
+          onSave: (d) async => saved = d,
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      // Switch button (with invalid URL) -> paragraph.
+      final typeDropdown = find.byType(DropdownButtonFormField<String>).first;
+      await tester.ensureVisible(typeDropdown);
+      await tester.tap(typeDropdown);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Paragraph').last);
+      await tester.pumpAndSettle();
+
+      final saveBtn = find.byKey(const Key('editor-save'));
+      await tester.ensureVisible(saveBtn);
+      await tester.tap(saveBtn);
+      await tester.pumpAndSettle();
+
+      expect(saved, isNotNull);
+      final blocks = (saved!['blocks'] as List).cast<String>();
+      expect(blocks, hasLength(1));
+      final decoded = PageBlock.fromStored(blocks.first)!;
+      expect(decoded.type, BlockTypes.paragraph);
+      expect(decoded.textAr, 'زر');
+      expect(decoded.textEn, 'Keep English');
+      expect(decoded.url, '');
+      expect(blocks.first.split(PageBlock.separator), hasLength(PageBlock.fieldOrder.length));
+
+      // Switch to image, enter invalid URL, then switch to donation -> hidden url must be cleared.
+      saved = null;
+      await tester.ensureVisible(typeDropdown);
+      await tester.tap(typeDropdown);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Image (link)').last);
+      await tester.pumpAndSettle();
+
+      final imageUrlInput = find.byWidgetPredicate(
+        (w) => w is TextField && w.decoration?.hintText == 'https://…',
+      );
+      await tester.enterText(imageUrlInput, 'http://bad.example/pic.jpg');
+      await tester.pumpAndSettle();
+
+      await tester.ensureVisible(typeDropdown);
+      await tester.tap(typeDropdown);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Donation info').last);
+      await tester.pumpAndSettle();
+
+      await tester.ensureVisible(saveBtn);
+      await tester.tap(saveBtn);
+      await tester.pumpAndSettle();
+
+      expect(saved, isNotNull);
+      final donationEncoded = (saved!['blocks'] as List).cast<String>().single;
+      final donationDecoded = PageBlock.fromStored(donationEncoded)!;
+      expect(donationDecoded.type, BlockTypes.donation);
+      expect(donationDecoded.url, '');
+      expect(donationDecoded.textEn, 'Keep English');
+      expect(donationEncoded.split(PageBlock.separator), hasLength(PageBlock.fieldOrder.length));
+    });
+
+    testWidgets('existing stored 7-slot U+001F image block loads, edits, and re-saves with identical 7-slot encoding',
+        (tester) async {
+      tester.view.physicalSize = const Size(1200, 1600);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final stored = const PageBlock(
+        type: BlockTypes.image,
+        textAr: 'صورة قديمة',
+        textEn: 'Old photo',
+        url: 'https://example.com/old.jpg',
+      ).encode();
+
+      Map<String, dynamic>? saved;
+      await tester.pumpWidget(adminTestApp(
+        DocEditor(
+          title: 'Edit page',
+          fields: pagesDef.fields,
+          def: pagesDef,
+          popOnSave: false,
+          data: {
+            'slug': 'existing-img-roundtrip',
+            'titleAr': 'صفحة قائمة',
+            'blocks': [stored],
+          },
+          onSave: (d) async => saved = d,
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      final urlInput = find.byWidgetPredicate(
+        (w) => w is TextField && w.decoration?.hintText == 'https://…',
+      );
+      expect(tester.widget<TextField>(urlInput).controller?.text, 'https://example.com/old.jpg');
+
+      await tester.enterText(urlInput, 'https://example.com/new.jpg');
+      await tester.pumpAndSettle();
+
+      final saveBtn = find.byKey(const Key('editor-save'));
+      await tester.ensureVisible(saveBtn);
+      await tester.tap(saveBtn);
+      await tester.pumpAndSettle();
+
+      expect(saved, isNotNull);
+      final resaved = (saved!['blocks'] as List).cast<String>().single;
+      expect(
+        resaved,
+        const PageBlock(
+          type: BlockTypes.image,
+          textAr: 'صورة قديمة',
+          textEn: 'Old photo',
+          url: 'https://example.com/new.jpg',
+        ).encode(),
+      );
+    });
+  });
+}
