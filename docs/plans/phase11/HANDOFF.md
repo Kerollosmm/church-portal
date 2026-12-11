@@ -1,7 +1,7 @@
 # دليل التسليم وسير العمل (Phase 11 Handoff Runbook)
 
 > Read [PLAN.md](PLAN.md), [STATUS.md](STATUS.md), [SMALL-MODEL-GUIDE.md](SMALL-MODEL-GUIDE.md), and the active `PR-*.md` file before starting.
-> **Two-Lane Mode:** `PR-11.1`, `11.2`, `11.4` can be opened by Stitch Loop (`CREATE_ASSETS`) and reviewed via `stitch-loop-pr-review`. `PR-11.3` and `PR-11.5` run locally via `flash` subagents.
+> **Two-Lane Mode:** `PR-11.1`, `11.2`, `11.4` تُفتح عبر Stitch Loop (`CREATE_ASSETS`) وتُراجع بـ `stitch-loop-pr-review`. `PR-11.3` و`PR-11.5` محليان. `PR-11.4` لا ينتظر `wrangler deploy`. `PR-11.5` وحده ينتظر دمج `#282`.
 
 ---
 
@@ -21,7 +21,7 @@
 ## 2. بوابة Cloudflare Worker (`PR-11.3`)
 
 - `tool/push_queue.js`, `tool/push_sender.js`, `tool/push_daily.js`, `tool/push_reminders.js`, `tool/firestore_rest.js` deploy **only** via manual `npx wrangler deploy` by the owner.
-- Remind the owner to run `npx wrangler deploy` immediately after `PR-11.3` merges to `main`.
+- ذكّر المالك بتشغيل `npx wrangler deploy` بعد دمج `PR-11.3` فقط. `PR-11.4` عميل ولا ينتظر هذا النشر. لا تضف نشر Worker إلى CI (`PR-17.3` مُسقَط).
 
 ---
 

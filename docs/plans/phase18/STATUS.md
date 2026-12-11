@@ -1,6 +1,6 @@
 # حالة التنفيذ (Phase 18 Status Tracker — Optional)
 
-> **Baseline:** After Phase 17 (`ADR-178`).
+> **Baseline:** After Phase 17 (ADR at that merge).
 > **Status:** **Optional / Proposed (Plan-Only — Requires Owner Go/No-Go).**
 
 ## 1. بوابات المالك (Owner Gates)
@@ -8,8 +8,8 @@
 
 ## 2. حزم التنفيذ (Execution Table)
 
-| Packet | Lane | Branch / PR | Status | Reserved ADR | CodeScene | Gzip | Notes |
+| Packet | Lane | Branch / PR | Status | ADR | CodeScene | Gzip | Notes |
 |---|---|---|---|---|---|---|---|
-| `PR-18.1` | Owner → Lane A/B | `feat/live-broadcast-hub` | Optional | `ADR-179` | `10.0` on new | `<= 1,162,000 B` | `d3d5f7d9` R1 |
-| `PR-18.2` | Owner → Rules + UI | `feat/news-archive-on-alerts` | Optional | `ADR-180` | `10.0` on new | `<= 1,162,000 B` | `6d50d375` R1 |
-| `PR-18.3` | Owner → Rules + UI | `feat/custom-page-media-block` | Optional | `ADR-181` | `10.0` on new | `<= 1,162,000 B` | `6cffc68b` R1 |
+| `PR-18.1` | Owner → Lane A/B | `feat/live-broadcast-hub` | Optional | `at merge` | `10.0` on new | `<= 1,162,000 B` | `d3d5f7d9` R1 |
+| `PR-18.2` | Owner → Rules + UI | `feat/news-archive-on-alerts` | Optional | `at merge` | `10.0` on new | `<= 1,162,000 B` | `6d50d375` R1 |
+| `PR-18.3` | Owner → Rules + UI | `feat/custom-page-media-block` | Optional | `at merge` | `10.0` on new | `<= 1,162,000 B` | `6cffc68b` R1 |

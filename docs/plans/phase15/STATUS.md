@@ -1,6 +1,6 @@
 # حالة التنفيذ (Phase 15 Status Tracker)
 
-> **Baseline:** After Phase 14 (`ADR-163`).
+> **Baseline:** After Phase 14 (ADR at that merge). Latest on `main`: `ADR-142`.
 > **Status:** **Proposed (Plan-Only).**
 
 ## 1. بوابات المالك (Owner Gates)
@@ -10,10 +10,10 @@
 
 ## 2. حزم التنفيذ (Execution Table)
 
-| Packet | Lane | Branch / PR | Status | Reserved ADR | CodeScene | Gzip | Notes |
+| Packet | Lane | Branch / PR | Status | ADR | CodeScene | Gzip | Notes |
 |---|---|---|---|---|---|---|---|
-| `PR-15.1` | Lane B | `feat/assistant-recovery-quota-and-persist` | Planned | `ADR-164` | `>= baseline` | `<= 1,162,000 B` | `dd5467f3` R1, `6a1929c5`, `26e7ea45` |
-| `PR-15.2` | Lane A | `feat/assistant-liturgical-and-schedule-parity` | Planned | `ADR-165` | `>= baseline` | `<= 1,162,000 B` | `794254dc`, `5041573c`, `a5cba28a`, `d19d81ef` |
-| `PR-15.3` | Lane B | `feat/assistant-worker-grounding-and-kv` | Planned | `ADR-166` | `>= baseline` | `0 B` Dart delta | `924444e9`, `cdc2d0dd` |
+| `PR-15.1` | Lane B | `feat/assistant-recovery-quota-and-persist` | Planned | at merge | `>= baseline` | `<= 1,162,000 B` | `dd5467f3` R1 (+ `719b0610`), `6a1929c5` |
+| `PR-15.2` | Lane A | `feat/assistant-liturgical-and-schedule-parity` | Planned | `at merge` | `>= baseline` | `<= 1,162,000 B` | `794254dc`, `5041573c`, `a5cba28a`, `d19d81ef` |
+| `PR-15.3` | Lane B | `feat/assistant-worker-grounding-and-kv` | Planned | at merge | `>= baseline` | `0 B` Dart delta | `924444e9`, `f6191b7a` KV, `aa91636b` |
 | `PR-15.4a` | Lane B Rules | `chore/assistant-settings-editor-rules` | Planned | — | Rules/tests | `0 B` | `4f3d931e` key-level rules |
-| `PR-15.4b` | Lane A + UI | `feat/assistant-admin-progressive-disclosure` | Planned | `ADR-167` | `>= baseline` | `<= 1,162,000 B` | `4f3d931e` R2 |
+| `PR-15.4b` | Lane A + UI | `feat/assistant-admin-progressive-disclosure` | Planned | `at merge` | `>= baseline` | `<= 1,162,000 B` | `4f3d931e` R2 |

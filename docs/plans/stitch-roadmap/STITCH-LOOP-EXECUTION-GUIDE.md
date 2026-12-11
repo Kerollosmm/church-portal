@@ -8,7 +8,7 @@
 
 ### المسار أ — `Lane A` (Stitch Loop ينفّذ عبر `CREATE_ASSETS` ونحن نراجع فقط)
 يناسب التعديلات المعزولة في Dart / UI / Refactor / Tests التي لا تمس `firestore.rules` أو Cloudflare Workers أو `.github/workflows/`:
-1. **نظّف الـ Workspace أولاً** بأوامر [DISMISSED-AND-CLOSED.md](DISMISSED-AND-CLOSED.md) حتى لا يفتح Stitch PRs مكررة أو مرفوضة.
+1. **تنظيف الـ Workspace اختياري** بأوامر [DISMISSED-AND-CLOSED.md](DISMISSED-AND-CLOSED.md). لا تحذف `cPeAFnFrr74` ولا `kQPjUCLgHvY` ولا `MABut_cnVZE`. التنظيف ليس بوابة لبدء Phase 11.
 2. **فعّل `CREATE_ASSETS` على Loop واحد فقط في كل مرة** (أو ولّد حلاً لعنصر محدد):
    ```bash
    # لتشغيل Loop معين بنمط فتح الفروع والـ PRs تلقائياً:
@@ -39,10 +39,10 @@
 | **Phase 11** | `PR-11.1`, `PR-11.2`, `PR-11.4` | `PR-11.3` (Workers), `PR-11.5` (Hotspots + QA `#289`/`#290`) |
 | **Phase 12** | `PR-12.3`, `PR-12.4` | `PR-12.1` (Sentry/Bundle), `PR-12.2` (Boot/Shim), `PR-12.5` (Media/Trash Worker) |
 | **Phase 13** | `PR-13.2`, `PR-13.3`, `PR-13.4b`, `PR-13.5` | `PR-13.1` (Readings Worker), `PR-13.4a` (Rules), `PR-13.6` (Android Manifest) |
-| **Phase 14** | `PR-14.2`, `PR-14.3`, `PR-14.4`, `PR-14.5` | `PR-14.1` (Navigator/Shell + `DocEditor` guards) |
+| **Phase 14** | `PR-14.2`, `PR-14.3`, `PR-14.4`, `PR-14.5`, `PR-14.6` | `PR-14.1` (Navigator/Shell + `DocEditor` guards) |
 | **Phase 15** | `PR-15.2`, `PR-15.4b` | `PR-15.1` (Worker/KV), `PR-15.3` (Android Worker), `PR-15.4a` (Rules) |
 | **Phase 16** | `PR-16.1`, `PR-16.2`, `PR-16.3`, `PR-16.4a`, `PR-16.4b` | — |
-| **Phase 17** | `PR-17.4`, `PR-17.5a`, `PR-17.5b` | `PR-17.1` (Push Security), `PR-17.2` (CI), `PR-17.3` (Worker CI) |
+| **Phase 17** | `PR-17.5a`, `PR-17.5b` | `PR-17.1` (Push Security), `PR-17.2` (CI), `PR-17.4` (`pubspec.yaml`). `PR-17.3` مُسقَط — `npx wrangler deploy` يبقى يدويًا |
 | **Phase 18** | `PR-18.1` (جزئي UI) | `PR-18.2` (Rules), `PR-18.3` (Rules/CSP) — بعد موافقة المالك |
 
 ---

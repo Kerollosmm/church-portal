@@ -1,6 +1,6 @@
 # المرحلة الثامنة عشرة (اختيارية) — تكافؤ المنافسين (Phase 18 — Optional Competitor Parity)
 
-> **Baseline:** After Phase 17 (`ADR-178`).
+> **Baseline:** After Phase 17 (ADR assigned when Phase 17 merges). Latest on `main` today: `ADR-142`. `PR-17.3` لا يُنفَّذ قبل هذه المرحلة.
 > **Status:** **Optional / Plan-Only — Requires Explicit Owner Go/No-Go Decision for Each PR.**
 > **Source:** Stitch Loop `mViKaBUU1Uo` (`Achieve Competitor Parity`).
 
@@ -8,7 +8,7 @@
 
 ## 0. قرارات المالك وبوابة الموافقة (Owner Go/No-Go Gate)
 
-هذه المرحلة اختيارية بالكامل لأنها تضيف ميزات جديدة مقارنة بالبوابة الحالية (بث مباشر `/live`، أرشيف أخبار `/news`، ومشغل وسائط مدمج `media` block). يُنفّذ كل PR فقط إذا أراد المالك الميزة فعلاً:
+هذه المرحلة اختيارية بالكامل (بث `/live`، أرشيف `/news`، بلوك وسائط). يُنفَّذ كل PR فقط بموافقة المالك. قارئ الكتاب، ومكتبة العظات، وتصدير Excel للوارد، والنص الإنجليزي الكامل للقطمارس مرفوضة في [DISMISSED-AND-CLOSED.md](../stitch-roadmap/DISMISSED-AND-CLOSED.md) ولا تُضاف هنا. `PR-18.3` بلوك تحميل بالنقر فقط، لا كتالوج وسائط.
 
 | PR | Feature | Choice | Why / Constraint |
 |---|---|---|---|
@@ -22,16 +22,16 @@
 
 ```mermaid
 flowchart LR
-  G["Owner Go/No-Go Gate"] --> PR1["PR-18.1 (ADR-179)\nDeferred /live Hub"]
-  PR1 --> PR2["PR-18.2 (ADR-180)\nDeferred /news Archive on alerts"]
-  PR2 --> PR3["PR-18.3 (ADR-181)\nClick-to-Load Media Page Block"]
+  G["Owner Go/No-Go Gate"] --> PR1["PR-18.1 (ADR at merge)\nDeferred /live Hub"]
+  PR1 --> PR2["PR-18.2 (ADR at merge)\nDeferred /news Archive on alerts"]
+  PR2 --> PR3["PR-18.3 (ADR at merge)\nClick-to-Load Media Page Block"]
 ```
 
-| PR | Lane | Branch | Reserved ADR | Stitch Insight | Canvas Links |
+| PR | Lane | Branch | ADR | Stitch Insight | Canvas Links |
 |---|---|---|---|---|---|
-| `PR-18.1` | Owner Gate → Lane A/B | `feat/live-broadcast-hub` | `ADR-179` | `d3d5f7d9-afed-4203-aa1c-dab9b82734ee` (**R1**) | [Live R1](https://stitch.google.com/projects/12225651067681261823?node-id=588839f34fc5402eb27b68669b9321d4) |
-| `PR-18.2` | Owner Gate → Rules + Lane A | `feat/news-archive-on-alerts` | `ADR-180` | `6d50d375-3c27-4b67-b39a-3cb1d31e78e9` (**R1**) | [News R1](https://stitch.google.com/projects/15879464910779682391?node-id=14ca82b478c843da8b41043da60f2b39) |
-| `PR-18.3` | Owner Gate → Rules/CSP + Lane A | `feat/custom-page-media-block` | `ADR-181` | `6cffc68b-9482-4cc0-8dba-a7dac718028c` (**R1**) | [Media R1](https://stitch.google.com/projects/8923955341565201461?node-id=06e95052adc6498382b45c1d43e6f14b) |
+| `PR-18.1` | Owner Gate → Lane A/B | `feat/live-broadcast-hub` | `at merge` | `d3d5f7d9-afed-4203-aa1c-dab9b82734ee` (**R1**) | [Live R1](https://stitch.google.com/projects/12225651067681261823?node-id=588839f34fc5402eb27b68669b9321d4) |
+| `PR-18.2` | Owner Gate → Rules + Lane A | `feat/news-archive-on-alerts` | `at merge` | `6d50d375-3c27-4b67-b39a-3cb1d31e78e9` (**R1**) | [News R1](https://stitch.google.com/projects/15879464910779682391?node-id=14ca82b478c843da8b41043da60f2b39) |
+| `PR-18.3` | Owner Gate → Rules/CSP + Lane A | `feat/custom-page-media-block` | `at merge` | `6cffc68b-9482-4cc0-8dba-a7dac718028c` (**R1**) | [Media R1](https://stitch.google.com/projects/8923955341565201461?node-id=06e95052adc6498382b45c1d43e6f14b) |
 
 ---
 
