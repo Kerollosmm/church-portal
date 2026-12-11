@@ -302,12 +302,17 @@ export function isSoftDeleted(data) {
  * @param {string} token Google OAuth2 Bearer token.
  * @param {string[]} docPaths Relative paths, e.g. ['settings/features', 'settings/notifications'].
  * @param {typeof fetch} [fetchImpl=fetch] Fetch implementation.
+ * @param {string[]|null} [maskFieldPaths=null] Optional Firestore field mask paths (e.g. ['refs']).
  * @returns {Promise<Map<string, { data: object|null, updateTime: string|null }>>} Map of docPath -> doc info.
  */
-export async function batchGetDocs(projectId, token, docPaths, fetchImpl = fetch) {
+export async function batchGetDocs(projectId, token, docPaths, fetchImpl = fetch, maskFieldPaths = null) {
   const url = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents:batchGet`;
   const prefix = `projects/${projectId}/databases/(default)/documents/`;
   const documents = docPaths.map((p) => `${prefix}${p}`);
+  const payload = { documents };
+  if (Array.isArray(maskFieldPaths) && maskFieldPaths.length > 0) {
+    payload.mask = { fieldPaths: maskFieldPaths };
+  }
 
   const res = await fetchWithRetry(fetchImpl, url, {
     method: 'POST',
@@ -315,7 +320,7 @@ export async function batchGetDocs(projectId, token, docPaths, fetchImpl = fetch
       Authorization: `Bearer ${token}`,
       'Content-Type': 'application/json',
     },
-    body: JSON.stringify({ documents }),
+    body: JSON.stringify(payload),
   });
 
   if (!res.ok) {
@@ -664,6 +669,7 @@ export async function deleteDocument(projectId, token, docPath, fetchImpl = fetc
  * @param {string} cutoffIso ISO-8601 UTC cutoff timestamp.
  * @param {number} [limit=20] Maximum documents to return.
  * @param {typeof fetch} [fetchImpl=fetch] Fetch implementation.
+ * @param {string[]|null} [selectFields=null] Optional projection field paths.
  * @returns {Promise<Array<{ id: string, data: object, createTime: string, updateTime: string }>>}
  */
 export async function queryExpiredSoftDeletes(
@@ -673,6 +679,7 @@ export async function queryExpiredSoftDeletes(
   cutoffIso,
   limit = 20,
   fetchImpl = fetch,
+  selectFields = null,
 ) {
   const structuredQuery = {
     from: [{ collectionId }],
@@ -686,6 +693,11 @@ export async function queryExpiredSoftDeletes(
     orderBy: [{ field: { fieldPath: 'deletedAt' }, direction: 'ASCENDING' }],
     limit,
   };
+  if (Array.isArray(selectFields) && selectFields.length > 0) {
+    structuredQuery.select = {
+      fields: selectFields.map((fieldPath) => ({ fieldPath })),
+    };
+  }
   return queryCollection(projectId, token, structuredQuery, fetchImpl);
 }
 

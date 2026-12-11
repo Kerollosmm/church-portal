@@ -17,6 +17,11 @@ import { extractSeasonSentState } from './push_season_state.js';
 export const TRASH_RETENTION_DAYS = 30;
 export const DEFAULT_TRASH_LIMIT_PER_COLLECTION = 20;
 export const DEFAULT_TRASH_MAX_SUBREQUESTS = 35;
+export const TRASH_QUERY_CONCURRENCY = 6;
+
+const CONTACT_TRASH_SELECT_FIELDS = ['deletedAt'];
+const CONTENT_TRASH_SELECT_FIELDS = ['deletedAt', 'image', 'gallery'];
+const MEDIA_REFS_MASK_FIELDS = ['refs'];
 
 /**
  * All 12 content/page collections plus `contact_messages` scanned by the daily
@@ -329,8 +334,10 @@ export function extractRevisionInlineMediaIds(revData) {
   return Array.from(ids);
 }
 
-async function _collectCollectionCandidates(ctx, col, state) {
-  state.subrequests++;
+async function _collectCollectionCandidates(ctx, col) {
+  const selectFields = col === 'contact_messages'
+    ? CONTACT_TRASH_SELECT_FIELDS
+    : CONTENT_TRASH_SELECT_FIELDS;
   const docs = await queryExpiredSoftDeletes(
     ctx.projectId,
     ctx.token,
@@ -338,6 +345,7 @@ async function _collectCollectionCandidates(ctx, col, state) {
     ctx.cutoffIso,
     ctx.maxPerCollection,
     ctx.fetchImpl,
+    selectFields,
   );
   const found = [];
   for (const doc of docs) {
@@ -350,15 +358,33 @@ async function _collectCollectionCandidates(ctx, col, state) {
   return found;
 }
 
+function _takeTrashBatch(startIdx, maxSubrequests, usedSubrequests) {
+  const remainingBudget = maxSubrequests - usedSubrequests;
+  if (remainingBudget <= 0) return { batch: [], capped: true };
+  const remainingCols = TRASH_COLLECTIONS.length - startIdx;
+  const batchSize = Math.min(TRASH_QUERY_CONCURRENCY, remainingCols, remainingBudget);
+  const capped = remainingBudget <= batchSize && startIdx + batchSize < TRASH_COLLECTIONS.length;
+  return {
+    batch: TRASH_COLLECTIONS.slice(startIdx, startIdx + batchSize),
+    capped,
+  };
+}
+
 async function _collectExpiredCandidates(ctx, state) {
   const candidates = [];
-  for (const col of TRASH_COLLECTIONS) {
-    if (state.subrequests >= ctx.maxSubrequests) {
-      state.capped = true;
-      break;
+  for (let i = 0; i < TRASH_COLLECTIONS.length; i += TRASH_QUERY_CONCURRENCY) {
+    const { batch, capped } = _takeTrashBatch(i, ctx.maxSubrequests, state.subrequests);
+    if (capped) state.capped = true;
+    if (batch.length === 0) break;
+
+    state.subrequests += batch.length;
+    const batchResults = await Promise.all(
+      batch.map((col) => _collectCollectionCandidates(ctx, col)),
+    );
+    for (const found of batchResults) {
+      candidates.push(...found);
     }
-    const found = await _collectCollectionCandidates(ctx, col, state);
-    candidates.push(...found);
+    if (state.capped) break;
   }
   // Purge oldest expired items first.
   candidates.sort((a, b) => a.deletedAtMs - b.deletedAtMs);
@@ -478,6 +504,7 @@ async function _reconcileMediaRefs(ctx, state, { mediaIds, docPath, revisions })
     ctx.token,
     mediaIds.map((mid) => `media/${mid}`),
     ctx.fetchImpl,
+    MEDIA_REFS_MASK_FIELDS,
   );
   for (const mid of mediaIds) {
     const info = mediaMap.get(`media/${mid}`);
