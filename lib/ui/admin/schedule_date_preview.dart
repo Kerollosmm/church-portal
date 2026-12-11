@@ -1,4 +1,4 @@
-﻿import 'package:material_ui/material_ui.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../core/l10n.dart';
 import '../../core/theme.dart';
@@ -95,7 +95,7 @@ class _ScheduleDatePreviewSheetState extends State<ScheduleDatePreviewSheet> {
     final seed = widget.initialDate ?? DateTime(now.year, now.month, now.day);
     _day = DateTime(seed.year, seed.month, seed.day);
     // The simulated clock starts at the caller's moment (tests) or Cairo now,
-    // so Â«ÙŠÙÙ‚Ø§Ù… Ø§Ù„Ø¢Ù†Â» is right on the first frame.
+    // so «يُقام الآن» is right on the first frame.
     _time = TimeOfDay(hour: now.hour, minute: now.minute);
   }
 
@@ -370,7 +370,7 @@ class _NowSection extends StatelessWidget {
             Text(context.pick(occurrence.liturgy.nameAr, occurrence.liturgy.nameEn), style: _nameStyle),
           ],
         ),
-        _LtrText(_rangeText(occurrence.liturgy, context.isAr), style: _timeStyle(context)),
+        _RangeText(occurrence.liturgy, style: _timeStyle(context)),
         if (line.isNotEmpty) Text(line, style: _mutedStyle(context)),
       ],
     );
@@ -414,7 +414,7 @@ class _NextSection extends StatelessWidget {
             Text(context.pick(next.liturgy.nameAr, next.liturgy.nameEn), style: _nameStyle),
           ],
         ),
-        _LtrText(_rangeText(next.liturgy, context.isAr), style: _timeStyle(context)),
+        _RangeText(next.liturgy, style: _timeStyle(context)),
         if (line.isNotEmpty) Text(line, style: _mutedStyle(context)),
         for (final o in presentation.nextParallelThen) Text(_thenLine(context, o), style: _mutedStyle(context)),
       ],
@@ -529,7 +529,7 @@ class _PreviewServiceLine extends StatelessWidget {
               Text(context.pick(occurrence.liturgy.nameAr, occurrence.liturgy.nameEn), style: _nameStyle),
             ],
           ),
-          _LtrText(_rangeText(occurrence.liturgy, context.isAr), style: _timeStyle(context)),
+          _RangeText(occurrence.liturgy, style: _timeStyle(context)),
           if (line.isNotEmpty) Text(line, style: _mutedStyle(context)),
         ],
       ),
@@ -558,7 +558,7 @@ class _SuppressedSection extends StatelessWidget {
             dense: true,
             leading: Icon(Icons.block_outlined, color: context.pal.muted),
             title: Text(context.pick(l.nameAr, l.nameEn), style: _nameStyle),
-            subtitle: _LtrText(_rangeText(l, context.isAr), style: _timeStyle(context)),
+            subtitle: _RangeText(l, style: _timeStyle(context)),
           ),
       ],
     );
@@ -591,15 +591,30 @@ class _Section extends StatelessWidget {
 /// A run of text that must stay left-to-right (times with Western digits).
 class _LtrText extends StatelessWidget {
   final String text;
-  final TextStyle? style;
-
-  const _LtrText(this.text, {this.style});
+  const _LtrText(this.text);
 
   @override
   Widget build(BuildContext context) => Directionality(
         textDirection: TextDirection.ltr,
-        child: Text(text, style: style, textAlign: TextAlign.left),
+        child: Text(text, textAlign: TextAlign.left),
       );
+}
+
+/// A formatted service time range keeping Arabic ranges RTL-isolated and
+/// English ranges LTR-isolated so endpoints never flip under BiDi.
+class _RangeText extends StatelessWidget {
+  final Liturgy liturgy;
+  final TextStyle? style;
+
+  const _RangeText(this.liturgy, {this.style});
+
+  @override
+  Widget build(BuildContext context) {
+    final ar = context.isAr;
+    final raw = _rangeText(liturgy, ar);
+    final text = raw.isEmpty ? '' : (ar ? '\u2067$raw\u2069' : '\u2066$raw\u2069');
+    return Text(text, textDirection: ar ? TextDirection.rtl : TextDirection.ltr, style: style);
+  }
 }
 
 String _hm(TimeOfDay time) => '${time.hour.toString().padLeft(2, '0')}:${time.minute.toString().padLeft(2, '0')}';
@@ -619,7 +634,7 @@ String _venueLabel(BuildContext context, ProgramOptions opts, Liturgy liturgy) {
 
 String _sameTimeLine(BuildContext context, ProgramOptions opts, Iterable<Liturgy> liturgies) {
   final names = [for (final l in liturgies) if (_venueLabel(context, opts, l).isNotEmpty) _venueLabel(context, opts, l)];
-  return names.isEmpty ? '' : '${context.tr('previewSameTime')}: ${names.join('ØŒ ')}';
+  return names.isEmpty ? '' : '${context.tr('previewSameTime')}: ${names.join(context.isAr ? '، ' : ', ')}';
 }
 
 String _occurrenceSameTimeLine(BuildContext context, ProgramOptions opts, Iterable<LiturgyOccurrence> list) =>
