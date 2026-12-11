@@ -166,11 +166,13 @@ jobs:
             echo "::notice::SENTRY_AUTH_TOKEN is not set — skipping Sentry web source map upload"
             exit 0
           fi
+          SENTRY_CLI="$RUNNER_TEMP/sentry-cli"
+          bash tool/install_sentry_cli.sh "$SENTRY_CLI"
           APP_VERSION=$(sed -n 's/^version: *//p' pubspec.yaml | head -1)
           SENTRY_RELEASE="church-portal@${APP_VERSION}+${GIT_SHA:0:7}"
           echo "::notice::Uploading web source maps to Sentry (release=$SENTRY_RELEASE, org=$SENTRY_ORG, project=$SENTRY_PROJECT)"
-          npx --yes @sentry/cli sourcemaps inject build/web
-          npx --yes @sentry/cli sourcemaps upload --release "$SENTRY_RELEASE" build/web
+          "$SENTRY_CLI" sourcemaps inject build/web
+          "$SENTRY_CLI" sourcemaps upload --release "$SENTRY_RELEASE" build/web
       - name: Strip source maps from web build
         # Never retain raw .map files in build artifacts or publish them to Firebase Hosting.
         run: |
