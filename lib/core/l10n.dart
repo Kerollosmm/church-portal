@@ -392,6 +392,7 @@ const Map<String, List<String>> _strings = {
   'notifications': ['الإشعارات', 'Notifications'],
   'remindMe': ['ذكّرني', 'Remind me'],
   'remindMeSet': ['مجدول ({lead})', 'Set ({lead})'],
+  'remindMePaused': ['محفوظ — الإشعارات متوقفة', 'Saved — notifications paused'],
   'remindMeSemantic': ['ذكّرني بـ {title}', 'Remind me about {title}'],
   'opt_announcements': ['إعلانات وتنبيهات الكنيسة', 'Church announcements & alerts'],
   'opt_verse_daily': ['آية اليوم الصباحية (خاص بالتطبيق)', 'Daily morning verse (app only)'],
