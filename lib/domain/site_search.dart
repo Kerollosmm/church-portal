@@ -11,37 +11,75 @@ import 'rules.dart';
 import 'schedule.dart' show isSeasonAnnounced, isWithinValidityDates;
 import 'time_format.dart';
 
-final RegExp _arabicDiacriticsAndTatweel = RegExp(r'[\u0640\u064B-\u065F\u0670]');
-final RegExp _collapseWhitespace = RegExp(r'\s+');
+bool _isSearchWhitespace(int c) {
+  if (c <= 0x20) return c == 0x20 || (c >= 0x09 && c <= 0x0D);
+  if (c < 0xA0) return false;
+  return c == 0x00A0 ||
+      c == 0x1680 ||
+      (c >= 0x2000 && c <= 0x200A) ||
+      c == 0x2028 ||
+      c == 0x2029 ||
+      c == 0x202F ||
+      c == 0x205F ||
+      c == 0x3000 ||
+      c == 0xFEFF;
+}
 
 /// Normalizes Arabic and Latin text for client-side search (shared by the
-/// public site search and the admin list filter):
-/// - converts Arabic-Indic / Persian digits to ASCII digits via [normalizeDigits]
+/// public site search and the admin list filter) in a single pass:
+/// - converts Arabic-Indic / Persian digits to ASCII digits
 /// - strips Arabic diacritics (tashkeel) and tatweel
 /// - unifies Arabic Alef variants (`أ إ آ ٱ` -> `ا`), Teh Marbuta (`ة` -> `ه`),
 ///   and Alef Maksura (`ى` -> `ي`)
 /// - lower-cases Latin characters and collapses whitespace.
 String normalizeSearchText(String input) {
   if (input.isEmpty) return '';
-  final digits = normalizeDigits(input);
-  final stripped = digits.replaceAll(_arabicDiacriticsAndTatweel, '');
   final buf = StringBuffer();
-  for (final rune in stripped.runes) {
-    switch (rune) {
-      case 0x0622: // آ
-      case 0x0623: // أ
-      case 0x0625: // إ
-      case 0x0671: // ٱ
-        buf.writeCharCode(0x0627); // ا
-      case 0x0629: // ة
-        buf.writeCharCode(0x0647); // ه
-      case 0x0649: // ى
-        buf.writeCharCode(0x064A); // ي
-      default:
-        buf.writeCharCode(rune);
+  final len = input.length;
+  var pendingSpace = false;
+  var hasWritten = false;
+  var needsUnicodeLower = false;
+
+  for (var i = 0; i < len; i++) {
+    final c = input.codeUnitAt(i);
+    if (_isSearchWhitespace(c)) {
+      if (hasWritten) pendingSpace = true;
+      continue;
     }
+    if (c == 0x0640 || (c >= 0x064B && c <= 0x065F) || c == 0x0670) {
+      continue;
+    }
+
+    int out;
+    if (c >= 0x0041 && c <= 0x005A) {
+      out = c + 32; // ASCII A-Z -> a-z
+    } else if (c >= 0x0660 && c <= 0x0669) {
+      out = 0x0030 + (c - 0x0660); // Arabic-Indic digits -> ASCII
+    } else if (c >= 0x06F0 && c <= 0x06F9) {
+      out = 0x0030 + (c - 0x06F0); // Persian digits -> ASCII
+    } else if (c == 0x0622 || c == 0x0623 || c == 0x0625 || c == 0x0671) {
+      out = 0x0627; // آ أ إ ٱ -> ا
+    } else if (c == 0x0629) {
+      out = 0x0647; // ة -> ه
+    } else if (c == 0x0649) {
+      out = 0x064A; // ى -> ي
+    } else {
+      out = c;
+      if (c > 0x007F && (c < 0x0600 || c > 0x06FF)) {
+        needsUnicodeLower = true;
+      }
+    }
+
+    if (pendingSpace) {
+      buf.writeCharCode(0x20);
+      pendingSpace = false;
+    }
+    buf.writeCharCode(out);
+    hasWritten = true;
   }
-  return buf.toString().toLowerCase().replaceAll(_collapseWhitespace, ' ').trim();
+
+  final res = buf.toString();
+  return needsUnicodeLower ? res.toLowerCase() : res;
 }
 
 /// Tokenizes [query] after [normalizeSearchText].
@@ -89,6 +127,19 @@ class SearchResult {
     required this.route,
     this.titleMatched = false,
   });
+
+  SearchResult _withTitleMatched(bool matched) => matched == titleMatched
+      ? this
+      : SearchResult(
+          kind: kind,
+          id: id,
+          titleAr: titleAr,
+          titleEn: titleEn,
+          subtitleAr: subtitleAr,
+          subtitleEn: subtitleEn,
+          route: route,
+          titleMatched: matched,
+        );
 }
 
 /// Grouped search hits for one [SearchResultKind].
@@ -296,19 +347,65 @@ String _programText(ProgramInfo p) =>
 
 String _joinParts(Iterable<String> parts) => parts.where((s) => s.trim().isNotEmpty).join(' • ');
 
-List<SearchResult> _orderByTitleMatch(List<SearchResult> list) {
-  if (list.length <= 1) return list;
-  final titleFirst = <SearchResult>[
-    for (final r in list)
-      if (r.titleMatched) r,
-    for (final r in list)
-      if (!r.titleMatched) r,
-  ];
-  return titleFirst;
+/// Boundary state key for [SearchIndex] time-dependent visibility:
+/// - Cairo calendar date (for one-off liturgy cutoffs, liturgy/meeting validity
+///   windows, and `seasonEndedBeforeToday`)
+/// - Announced season states (`isSeasonAnnounced` transitions at `announceFrom`
+///   and `startsAt`)
+/// - Scheduled custom page and category entry boundaries (`startsAt` / `endsAt`).
+///
+/// Allows `nowProvider.select(...)` to avoid 30 s index rebuild churn while
+/// invalidating immediately when any visibility boundary is crossed.
+String searchTimeBoundaryKey({
+  required DateTime now,
+  Iterable<Season> seasons = const [],
+  Iterable<CustomPage> pages = const [],
+  Iterable<CategoryEntry> entries = const [],
+}) {
+  final c = CairoTime.fromInstant(now);
+  final buf = StringBuffer()
+    ..write(c.year)
+    ..write('-')
+    ..write(c.month)
+    ..write('-')
+    ..write(c.day)
+    ..write('|');
+  for (final s in seasons) {
+    if (s.key.isNotEmpty && s.active) {
+      buf
+        ..write(s.id)
+        ..write(':')
+        ..write(s.key)
+        ..write(':')
+        ..write(isSeasonAnnounced(s, now) ? '1' : '0')
+        ..write(';');
+    }
+  }
+  buf.write('|');
+  buf.write(customScheduleStateKey(pages: pages, entries: entries, now: now));
+  return buf.toString();
 }
 
-SearchResult? _matchItem({
-  required List<String> tokens,
+class _IndexedSearchEntry {
+  final String normTitle;
+  final String normBody;
+  final SearchResult result;
+
+  const _IndexedSearchEntry({
+    required this.normTitle,
+    required this.normBody,
+    required this.result,
+  });
+}
+
+class _IndexedSearchGroup {
+  final SearchResultKind kind;
+  final List<_IndexedSearchEntry> entries;
+
+  const _IndexedSearchGroup({required this.kind, required this.entries});
+}
+
+_IndexedSearchEntry _buildEntry({
   required SearchResultKind kind,
   required String id,
   required String titleAr,
@@ -320,357 +417,414 @@ SearchResult? _matchItem({
 }) {
   final normTitle = normalizeSearchText('$titleAr $titleEn');
   final normBody = normalizeSearchText([titleAr, titleEn, subtitleAr, subtitleEn, ...extraSearchParts].join(' '));
-  if (!matchesSearchTokens(normBody, tokens)) return null;
-  return SearchResult(
-    kind: kind,
-    id: id,
-    titleAr: titleAr,
-    titleEn: titleEn,
-    subtitleAr: subtitleAr,
-    subtitleEn: subtitleEn,
-    route: route,
-    titleMatched: matchesSearchTokens(normTitle, tokens),
+  return _IndexedSearchEntry(
+    normTitle: normTitle,
+    normBody: normBody,
+    result: SearchResult(
+      kind: kind,
+      id: id,
+      titleAr: titleAr,
+      titleEn: titleEn,
+      subtitleAr: subtitleAr,
+      subtitleEn: subtitleEn,
+      route: route,
+    ),
   );
+}
+
+/// Immutable pre-normalized search index built once per [SiteSearchInput]
+/// snapshot so repeated [query] calls run in $O(N)$ substring checks without
+/// re-normalizing the corpus or re-sorting custom content.
+class SearchIndex {
+  final List<_IndexedSearchGroup> _groups;
+
+  const SearchIndex._(this._groups);
+
+  /// An empty search index.
+  const SearchIndex.empty() : _groups = const [];
+
+  /// Total number of indexed searchable entries across all groups.
+  int get entryCount {
+    var count = 0;
+    for (final g in _groups) {
+      count += g.entries.length;
+    }
+    return count;
+  }
+
+  /// Builds an immutable [SearchIndex] from [input], pre-filtering visible
+  /// items using domain predicates and pre-normalizing titles and bodies.
+  factory SearchIndex(SiteSearchInput input) {
+    final f = input.features;
+    final groups = <_IndexedSearchGroup>[];
+    void addGroup(SearchResultKind kind, List<_IndexedSearchEntry> entries) {
+      if (entries.isNotEmpty) {
+        groups.add(_IndexedSearchGroup(
+          kind: kind,
+          entries: List<_IndexedSearchEntry>.unmodifiable(entries),
+        ));
+      }
+    }
+
+    // 1. Liturgies (only regular or announced active-season services; skip past one-offs and out-of-window weekly ones).
+    final nowInstant = input.now;
+    final cairoNow = nowInstant == null ? null : CairoTime.fromInstant(nowInstant);
+    if (f.enabled(Sections.schedule)) {
+      final activeSeasonKeys = {
+        for (final s in input.seasons)
+          if (s.key.isNotEmpty &&
+              (nowInstant != null ? isSeasonAnnounced(s, nowInstant) : (s.active && s.announceUpcoming)))
+            s.key,
+      };
+      final todayStart = cairoNow == null ? null : CairoTime.startOfDay(cairoNow);
+      final items = <_IndexedSearchEntry>[];
+      for (final l in input.liturgies) {
+        if (!l.visible) continue;
+        final isSeasonal = l.seasonKey != null && l.seasonKey!.isNotEmpty;
+        if (isSeasonal && !activeSeasonKeys.contains(l.seasonKey)) continue;
+        if (todayStart != null && l.date != null) {
+          final cal = CairoTime.calendarDate(l.date!);
+          if (CairoTime.at(cal.year, cal.month, cal.day).isBefore(todayStart)) continue;
+        }
+        if (!isSeasonal && l.date == null && cairoNow != null && !isWithinValidityDates(l.validFrom, l.validUntil, cairoNow)) {
+          continue;
+        }
+        final dayAr = l.date != null
+            ? formatDate(CairoTime.calendarDate(l.date!), arabic: true)
+            : weekdayName(l.weekday, arabic: true);
+        final dayEn = l.date != null
+            ? formatDate(CairoTime.calendarDate(l.date!), arabic: false)
+            : weekdayName(l.weekday, arabic: false);
+        final timeAr = formatRangeArabic(l.start, l.end);
+        final timeEn = formatRangeLatin(l.start, l.end);
+        items.add(_buildEntry(
+          kind: SearchResultKind.liturgy,
+          id: l.id,
+          titleAr: l.nameAr,
+          titleEn: l.nameEn,
+          subtitleAr: _joinParts([dayAr, timeAr, l.placeAr]),
+          subtitleEn: _joinParts([dayEn, timeEn, l.placeEn]),
+          extraSearchParts: [
+            l.type,
+            l.placeAr,
+            l.placeEn,
+            l.audienceAr,
+            l.audienceEn,
+            _programText(l.program),
+            weekdayName(l.weekday, arabic: true),
+            weekdayName(l.weekday, arabic: false),
+          ],
+          route: '/mass-schedule',
+        ));
+      }
+      addGroup(SearchResultKind.liturgy, items);
+    }
+
+    // 2. Meetings
+    if (f.enabled(Sections.meetings)) {
+      final items = <_IndexedSearchEntry>[];
+      for (final m in input.meetings) {
+        if (!m.visible) continue;
+        if (cairoNow != null && m.weekday != null && !isWithinValidityDates(m.validFrom, m.validUntil, cairoNow)) {
+          continue;
+        }
+        final dayAr = weekdayName(m.weekday, arabic: true);
+        final dayEn = weekdayName(m.weekday, arabic: false);
+        final timeAr = formatRangeArabic(m.start, m.end);
+        final timeEn = formatRangeLatin(m.start, m.end);
+        items.add(_buildEntry(
+          kind: SearchResultKind.meeting,
+          id: m.id,
+          titleAr: m.nameAr,
+          titleEn: m.nameEn,
+          subtitleAr: _joinParts([dayAr, timeAr, m.hallAr]),
+          subtitleEn: _joinParts([dayEn, timeEn, m.hallEn]),
+          extraSearchParts: [
+            m.stage,
+            m.hallAr,
+            m.hallEn,
+            m.notes,
+            _programText(m.program),
+            m.details.detailsAr,
+            m.details.detailsEn,
+            _extraFieldsText(m.details),
+          ],
+          route: m.details.detailsEnabled ? detailPathFor(DetailKind.meeting, m.id) : '/church-education',
+        ));
+      }
+      addGroup(SearchResultKind.meeting, items);
+    }
+
+    // 3. Activities
+    if (f.enabled(Sections.activities)) {
+      final items = <_IndexedSearchEntry>[];
+      for (final a in input.activities) {
+        if (!a.visible) continue;
+        items.add(_buildEntry(
+          kind: SearchResultKind.activity,
+          id: a.id,
+          titleAr: a.titleAr,
+          titleEn: a.titleEn,
+          subtitleAr: a.scheduleAr.isNotEmpty ? a.scheduleAr : a.ageRange,
+          subtitleEn: a.scheduleEn.isNotEmpty ? a.scheduleEn : a.ageRange,
+          extraSearchParts: [
+            a.descAr,
+            a.descEn,
+            a.ageRange,
+            a.category,
+            a.details.detailsAr,
+            a.details.detailsEn,
+            _extraFieldsText(a.details),
+          ],
+          route: a.details.detailsEnabled ? detailPathFor(DetailKind.activity, a.id) : '/church-activities',
+        ));
+      }
+      addGroup(SearchResultKind.activity, items);
+    }
+
+    // 4. Facilities / Public services
+    if (f.enabled(Sections.services)) {
+      final items = <_IndexedSearchEntry>[];
+      for (final fac in input.facilities) {
+        if (!fac.visible) continue;
+        items.add(_buildEntry(
+          kind: SearchResultKind.facility,
+          id: fac.id,
+          titleAr: fac.nameAr,
+          titleEn: fac.nameEn,
+          subtitleAr: fac.hoursAr.isNotEmpty ? fac.hoursAr : fac.descAr,
+          subtitleEn: fac.hoursEn.isNotEmpty ? fac.hoursEn : fac.descEn,
+          extraSearchParts: [
+            fac.descAr,
+            fac.descEn,
+            fac.hoursAr,
+            fac.hoursEn,
+            fac.type,
+            fac.phone,
+            fac.details.detailsAr,
+            fac.details.detailsEn,
+            _extraFieldsText(fac.details),
+          ],
+          route: detailItemOpens(fac, f) ? detailPathFor(DetailKind.facility, fac.id) : '/public-services',
+        ));
+      }
+      addGroup(SearchResultKind.facility, items);
+    }
+
+    // 5. Priests (gated separately for serving vs departed)
+    if (f.enabled(Sections.priests) || f.enabled(Sections.departedPriests)) {
+      final items = <_IndexedSearchEntry>[];
+      for (final p in input.priests) {
+        if (!p.visible) continue;
+        final allowed = p.departed ? f.enabled(Sections.departedPriests) : f.enabled(Sections.priests);
+        if (!allowed) continue;
+        final rankAr = p.rank == 'hegumen' ? 'القمص' : 'القس';
+        final rankEn = p.rank == 'hegumen' ? 'Hegumen' : 'Priest';
+        final subAr = p.departed ? '$rankAr • متنيح' : rankAr;
+        final subEn = p.departed ? '$rankEn • Departed' : rankEn;
+        items.add(_buildEntry(
+          kind: SearchResultKind.priest,
+          id: p.id,
+          titleAr: p.name,
+          titleEn: p.nameEn,
+          subtitleAr: subAr,
+          subtitleEn: subEn,
+          extraSearchParts: [
+            p.rank,
+            p.status,
+            p.bioAr,
+            p.bioEn,
+            p.details.detailsAr,
+            p.details.detailsEn,
+            _extraFieldsText(p.details),
+          ],
+          route: p.details.detailsEnabled ? detailPathFor(DetailKind.priest, p.id) : '/about',
+        ));
+      }
+      addGroup(SearchResultKind.priest, items);
+    }
+
+    // 6. Saints
+    if (f.enabled(Sections.saints)) {
+      final items = <_IndexedSearchEntry>[];
+      for (final s in input.saints) {
+        if (!s.visible) continue;
+        items.add(_buildEntry(
+          kind: SearchResultKind.saint,
+          id: s.id,
+          titleAr: s.nameAr,
+          titleEn: s.nameEn,
+          subtitleAr: s.feastCopticAr.isNotEmpty ? s.feastCopticAr : s.feastGregorianAr,
+          subtitleEn: s.feastCopticEn.isNotEmpty ? s.feastCopticEn : s.feastGregorian,
+          extraSearchParts: [
+            s.bioAr,
+            s.bioEn,
+            s.feastCopticAr,
+            s.feastCopticEn,
+            s.feastGregorianAr,
+            s.feastGregorian,
+            s.details.detailsAr,
+            s.details.detailsEn,
+            _extraFieldsText(s.details),
+          ],
+          route: s.details.detailsEnabled ? detailPathFor(DetailKind.saint, s.id) : '/about',
+        ));
+      }
+      addGroup(SearchResultKind.saint, items);
+    }
+
+    // 7. Milestones
+    if (f.enabled(Sections.milestones)) {
+      final items = <_IndexedSearchEntry>[];
+      final fallbackRoute = f.showAboutMilestones && f.routeEnabled('/about') ? '/about' : '/';
+      for (final m in input.milestones) {
+        if (!m.visible) continue;
+        final yearStr = m.year != null ? '${m.year}' : '';
+        items.add(_buildEntry(
+          kind: SearchResultKind.milestone,
+          id: m.id,
+          titleAr: m.titleAr,
+          titleEn: m.titleEn,
+          subtitleAr: yearStr.isNotEmpty ? toArabicDigits(yearStr) : '',
+          subtitleEn: yearStr,
+          extraSearchParts: [
+            m.descAr,
+            m.descEn,
+            yearStr,
+            m.details.detailsAr,
+            m.details.detailsEn,
+            _extraFieldsText(m.details),
+          ],
+          route: m.details.detailsEnabled ? detailPathFor(DetailKind.milestone, m.id) : fallbackRoute,
+        ));
+      }
+      addGroup(SearchResultKind.milestone, items);
+    }
+
+    final customSectionsOn = f.enabled(Sections.customSections);
+    final customPagesOn = f.enabled(Sections.customPages);
+    final customIndex = (customSectionsOn || customPagesOn)
+        ? CustomContentIndex.build(
+            categories: customSectionsOn ? input.categories : const [],
+            entries: customSectionsOn ? input.entries : const [],
+            pages: customPagesOn ? input.pages : const [],
+            now: input.now,
+          )
+        : null;
+
+    // 8. Custom sections & their entries
+    if (customSectionsOn) {
+      final items = <_IndexedSearchEntry>[];
+      for (final c in customIndex!.nonEmptyCategories) {
+        items.add(_buildEntry(
+          kind: SearchResultKind.customSection,
+          id: 'cat-${c.id}',
+          titleAr: c.nameAr,
+          titleEn: c.nameEn,
+          subtitleAr: c.introAr,
+          subtitleEn: c.introEn,
+          extraSearchParts: const [],
+          route: c.path,
+        ));
+
+        for (final e in customIndex.entriesFor(c.id)) {
+          items.add(_buildEntry(
+            kind: SearchResultKind.customSection,
+            id: 'entry-${e.id}',
+            titleAr: e.titleAr,
+            titleEn: e.titleEn,
+            subtitleAr: c.nameAr,
+            subtitleEn: c.nameEn.isNotEmpty ? c.nameEn : c.nameAr,
+            extraSearchParts: [
+              e.descAr,
+              e.descEn,
+              e.contactPhone,
+              e.externalLabelAr,
+              e.externalLabelEn,
+              c.nameAr,
+              c.nameEn,
+            ],
+            route: c.path,
+          ));
+        }
+      }
+      addGroup(SearchResultKind.customSection, items);
+    }
+
+    // 9. Custom pages
+    if (customPagesOn) {
+      final items = <_IndexedSearchEntry>[];
+      for (final p in customIndex!.pages) {
+        final blockTexts = <String>[];
+        for (final b in p.blocks) {
+          if (b.isEmpty ||
+              !isPageBlockVisible(
+                b,
+                features: f,
+                pageSlugs: customIndex.publicPageSlugs,
+                categorySlugs: customIndex.publicCategorySlugs,
+              )) {
+            continue;
+          }
+          blockTexts.add(b.textAr.replaceAll(PageBlock.listSeparator, ' '));
+          blockTexts.add(b.textEn.replaceAll(PageBlock.listSeparator, ' '));
+          if (b.account.isNotEmpty) blockTexts.add(b.account);
+          if (b.instapay.isNotEmpty) blockTexts.add(b.instapay);
+          if (b.wallet.isNotEmpty) blockTexts.add(b.wallet);
+        }
+        items.add(_buildEntry(
+          kind: SearchResultKind.customPage,
+          id: p.id,
+          titleAr: p.titleAr,
+          titleEn: p.titleEn,
+          subtitleAr: p.subtitleAr,
+          subtitleEn: p.subtitleEn,
+          extraSearchParts: blockTexts,
+          route: p.path,
+        ));
+      }
+      addGroup(SearchResultKind.customPage, items);
+    }
+
+    return SearchIndex._(List<_IndexedSearchGroup>.unmodifiable(groups));
+  }
+
+  /// Queries the pre-normalized index in $O(N)$ and returns non-empty groups
+  /// ordered by section type, with title matches ordered before body matches.
+  List<SearchResultGroup> query(String query) {
+    final tokens = searchTokens(query);
+    if (tokens.isEmpty) return const [];
+
+    final groups = <SearchResultGroup>[];
+    for (final group in _groups) {
+      final titleHits = <SearchResult>[];
+      final bodyHits = <SearchResult>[];
+      for (final entry in group.entries) {
+        if (!matchesSearchTokens(entry.normBody, tokens)) continue;
+        if (matchesSearchTokens(entry.normTitle, tokens)) {
+          titleHits.add(entry.result._withTitleMatched(true));
+        } else {
+          bodyHits.add(entry.result);
+        }
+      }
+      if (titleHits.isNotEmpty || bodyHits.isNotEmpty) {
+        groups.add(SearchResultGroup(
+          kind: group.kind,
+          items: titleHits.isEmpty
+              ? bodyHits
+              : bodyHits.isEmpty
+                  ? titleHits
+                  : [...titleHits, ...bodyHits],
+        ));
+      }
+    }
+    return groups;
+  }
 }
 
 /// Searches already-loaded public collections in memory and returns non-empty
 /// groups ordered by section type, honoring [SiteSearchInput.features] toggles.
 List<SearchResultGroup> searchSite(String query, SiteSearchInput input) {
-  final tokens = searchTokens(query);
-  if (tokens.isEmpty) return const [];
-
-  final f = input.features;
-  final groups = <SearchResultGroup>[];
-  void addGroup(SearchResultKind kind, List<SearchResult> items) {
-    if (items.isNotEmpty) groups.add(SearchResultGroup(kind: kind, items: _orderByTitleMatch(items)));
-  }
-
-  // 1. Liturgies (only regular or announced active-season services; skip past one-offs and out-of-window weekly ones).
-  final nowInstant = input.now;
-  final cairoNow = nowInstant == null ? null : CairoTime.fromInstant(nowInstant);
-  if (f.enabled(Sections.schedule)) {
-    final activeSeasonKeys = {
-      for (final s in input.seasons)
-        if (s.key.isNotEmpty &&
-            (nowInstant != null ? isSeasonAnnounced(s, nowInstant) : (s.active && s.announceUpcoming)))
-          s.key,
-    };
-    final todayStart = cairoNow == null ? null : CairoTime.startOfDay(cairoNow);
-    final hits = <SearchResult>[];
-    for (final l in input.liturgies) {
-      if (!l.visible) continue;
-      final isSeasonal = l.seasonKey != null && l.seasonKey!.isNotEmpty;
-      if (isSeasonal && !activeSeasonKeys.contains(l.seasonKey)) continue;
-      if (todayStart != null && l.date != null) {
-        final cal = CairoTime.calendarDate(l.date!);
-        if (CairoTime.at(cal.year, cal.month, cal.day).isBefore(todayStart)) continue;
-      }
-      if (!isSeasonal && l.date == null && cairoNow != null && !isWithinValidityDates(l.validFrom, l.validUntil, cairoNow)) {
-        continue;
-      }
-      final dayAr = l.date != null
-          ? formatDate(CairoTime.calendarDate(l.date!), arabic: true)
-          : weekdayName(l.weekday, arabic: true);
-      final dayEn = l.date != null
-          ? formatDate(CairoTime.calendarDate(l.date!), arabic: false)
-          : weekdayName(l.weekday, arabic: false);
-      final timeAr = formatRangeArabic(l.start, l.end);
-      final timeEn = formatRangeLatin(l.start, l.end);
-      final hit = _matchItem(
-        tokens: tokens,
-        kind: SearchResultKind.liturgy,
-        id: l.id,
-        titleAr: l.nameAr,
-        titleEn: l.nameEn,
-        subtitleAr: _joinParts([dayAr, timeAr, l.placeAr]),
-        subtitleEn: _joinParts([dayEn, timeEn, l.placeEn]),
-        extraSearchParts: [
-          l.type,
-          l.placeAr,
-          l.placeEn,
-          l.audienceAr,
-          l.audienceEn,
-          _programText(l.program),
-          weekdayName(l.weekday, arabic: true),
-          weekdayName(l.weekday, arabic: false),
-        ],
-        route: '/mass-schedule',
-      );
-      if (hit != null) hits.add(hit);
-    }
-    addGroup(SearchResultKind.liturgy, hits);
-  }
-
-  // 2. Meetings
-  if (f.enabled(Sections.meetings)) {
-    final hits = <SearchResult>[];
-    for (final m in input.meetings) {
-      if (!m.visible) continue;
-      if (cairoNow != null && m.weekday != null && !isWithinValidityDates(m.validFrom, m.validUntil, cairoNow)) {
-        continue;
-      }
-      final dayAr = weekdayName(m.weekday, arabic: true);
-      final dayEn = weekdayName(m.weekday, arabic: false);
-      final timeAr = formatRangeArabic(m.start, m.end);
-      final timeEn = formatRangeLatin(m.start, m.end);
-      final hit = _matchItem(
-        tokens: tokens,
-        kind: SearchResultKind.meeting,
-        id: m.id,
-        titleAr: m.nameAr,
-        titleEn: m.nameEn,
-        subtitleAr: _joinParts([dayAr, timeAr, m.hallAr]),
-        subtitleEn: _joinParts([dayEn, timeEn, m.hallEn]),
-        extraSearchParts: [
-          m.stage,
-          m.hallAr,
-          m.hallEn,
-          m.notes,
-          _programText(m.program),
-          m.details.detailsAr,
-          m.details.detailsEn,
-          _extraFieldsText(m.details),
-        ],
-        route: m.details.detailsEnabled ? detailPathFor(DetailKind.meeting, m.id) : '/church-education',
-      );
-      if (hit != null) hits.add(hit);
-    }
-    addGroup(SearchResultKind.meeting, hits);
-  }
-
-  // 3. Activities
-  if (f.enabled(Sections.activities)) {
-    final hits = <SearchResult>[];
-    for (final a in input.activities) {
-      if (!a.visible) continue;
-      final hit = _matchItem(
-        tokens: tokens,
-        kind: SearchResultKind.activity,
-        id: a.id,
-        titleAr: a.titleAr,
-        titleEn: a.titleEn,
-        subtitleAr: a.scheduleAr.isNotEmpty ? a.scheduleAr : a.ageRange,
-        subtitleEn: a.scheduleEn.isNotEmpty ? a.scheduleEn : a.ageRange,
-        extraSearchParts: [
-          a.descAr,
-          a.descEn,
-          a.ageRange,
-          a.category,
-          a.details.detailsAr,
-          a.details.detailsEn,
-          _extraFieldsText(a.details),
-        ],
-        route: a.details.detailsEnabled ? detailPathFor(DetailKind.activity, a.id) : '/church-activities',
-      );
-      if (hit != null) hits.add(hit);
-    }
-    addGroup(SearchResultKind.activity, hits);
-  }
-
-  // 4. Facilities / Public services
-  if (f.enabled(Sections.services)) {
-    final hits = <SearchResult>[];
-    for (final fac in input.facilities) {
-      if (!fac.visible) continue;
-      final hit = _matchItem(
-        tokens: tokens,
-        kind: SearchResultKind.facility,
-        id: fac.id,
-        titleAr: fac.nameAr,
-        titleEn: fac.nameEn,
-        subtitleAr: fac.hoursAr.isNotEmpty ? fac.hoursAr : fac.descAr,
-        subtitleEn: fac.hoursEn.isNotEmpty ? fac.hoursEn : fac.descEn,
-        extraSearchParts: [
-          fac.descAr,
-          fac.descEn,
-          fac.hoursAr,
-          fac.hoursEn,
-          fac.type,
-          fac.phone,
-          fac.details.detailsAr,
-          fac.details.detailsEn,
-          _extraFieldsText(fac.details),
-        ],
-        route: detailItemOpens(fac, f) ? detailPathFor(DetailKind.facility, fac.id) : '/public-services',
-      );
-      if (hit != null) hits.add(hit);
-    }
-    addGroup(SearchResultKind.facility, hits);
-  }
-
-  // 5. Priests (gated separately for serving vs departed)
-  if (f.enabled(Sections.priests) || f.enabled(Sections.departedPriests)) {
-    final hits = <SearchResult>[];
-    for (final p in input.priests) {
-      if (!p.visible) continue;
-      final allowed = p.departed ? f.enabled(Sections.departedPriests) : f.enabled(Sections.priests);
-      if (!allowed) continue;
-      final rankAr = p.rank == 'hegumen' ? 'القمص' : 'القس';
-      final rankEn = p.rank == 'hegumen' ? 'Hegumen' : 'Priest';
-      final subAr = p.departed ? '$rankAr • متنيح' : rankAr;
-      final subEn = p.departed ? '$rankEn • Departed' : rankEn;
-      final hit = _matchItem(
-        tokens: tokens,
-        kind: SearchResultKind.priest,
-        id: p.id,
-        titleAr: p.name,
-        titleEn: p.nameEn,
-        subtitleAr: subAr,
-        subtitleEn: subEn,
-        extraSearchParts: [
-          p.rank,
-          p.status,
-          p.bioAr,
-          p.bioEn,
-          p.details.detailsAr,
-          p.details.detailsEn,
-          _extraFieldsText(p.details),
-        ],
-        route: p.details.detailsEnabled ? detailPathFor(DetailKind.priest, p.id) : '/about',
-      );
-      if (hit != null) hits.add(hit);
-    }
-    addGroup(SearchResultKind.priest, hits);
-  }
-
-  // 6. Saints
-  if (f.enabled(Sections.saints)) {
-    final hits = <SearchResult>[];
-    for (final s in input.saints) {
-      if (!s.visible) continue;
-      final hit = _matchItem(
-        tokens: tokens,
-        kind: SearchResultKind.saint,
-        id: s.id,
-        titleAr: s.nameAr,
-        titleEn: s.nameEn,
-        subtitleAr: s.feastCopticAr.isNotEmpty ? s.feastCopticAr : s.feastGregorianAr,
-        subtitleEn: s.feastCopticEn.isNotEmpty ? s.feastCopticEn : s.feastGregorian,
-        extraSearchParts: [
-          s.bioAr,
-          s.bioEn,
-          s.feastCopticAr,
-          s.feastCopticEn,
-          s.feastGregorianAr,
-          s.feastGregorian,
-          s.details.detailsAr,
-          s.details.detailsEn,
-          _extraFieldsText(s.details),
-        ],
-        route: s.details.detailsEnabled ? detailPathFor(DetailKind.saint, s.id) : '/about',
-      );
-      if (hit != null) hits.add(hit);
-    }
-    addGroup(SearchResultKind.saint, hits);
-  }
-
-  // 7. Milestones
-  if (f.enabled(Sections.milestones)) {
-    final hits = <SearchResult>[];
-    final fallbackRoute = f.showAboutMilestones && f.routeEnabled('/about') ? '/about' : '/';
-    for (final m in input.milestones) {
-      if (!m.visible) continue;
-      final yearStr = m.year != null ? '${m.year}' : '';
-      final hit = _matchItem(
-        tokens: tokens,
-        kind: SearchResultKind.milestone,
-        id: m.id,
-        titleAr: m.titleAr,
-        titleEn: m.titleEn,
-        subtitleAr: yearStr.isNotEmpty ? toArabicDigits(yearStr) : '',
-        subtitleEn: yearStr,
-        extraSearchParts: [
-          m.descAr,
-          m.descEn,
-          yearStr,
-          m.details.detailsAr,
-          m.details.detailsEn,
-          _extraFieldsText(m.details),
-        ],
-        route: m.details.detailsEnabled ? detailPathFor(DetailKind.milestone, m.id) : fallbackRoute,
-      );
-      if (hit != null) hits.add(hit);
-    }
-    addGroup(SearchResultKind.milestone, hits);
-  }
-
-  final pubPages =
-      f.enabled(Sections.customPages) ? publicPages(input.pages, now: input.now) : const <CustomPage>[];
-  final pubCats = f.enabled(Sections.customSections)
-      ? publicNonEmptyCategories(input.categories, input.entries, pubPages, now: input.now)
-      : const <CustomCategory>[];
-
-  // 8. Custom sections & their entries
-  if (f.enabled(Sections.customSections)) {
-    final hits = <SearchResult>[];
-    for (final c in pubCats) {
-      final catHit = _matchItem(
-        tokens: tokens,
-        kind: SearchResultKind.customSection,
-        id: 'cat-${c.id}',
-        titleAr: c.nameAr,
-        titleEn: c.nameEn,
-        subtitleAr: c.introAr,
-        subtitleEn: c.introEn,
-        extraSearchParts: const [],
-        route: c.path,
-      );
-      if (catHit != null) hits.add(catHit);
-
-      for (final e in entriesOf(c.id, input.entries, now: input.now)) {
-        final entryHit = _matchItem(
-          tokens: tokens,
-          kind: SearchResultKind.customSection,
-          id: 'entry-${e.id}',
-          titleAr: e.titleAr,
-          titleEn: e.titleEn,
-          subtitleAr: c.nameAr,
-          subtitleEn: c.nameEn.isNotEmpty ? c.nameEn : c.nameAr,
-          extraSearchParts: [
-            e.descAr,
-            e.descEn,
-            e.contactPhone,
-            e.externalLabelAr,
-            e.externalLabelEn,
-            c.nameAr,
-            c.nameEn,
-          ],
-          route: c.path,
-        );
-        if (entryHit != null) hits.add(entryHit);
-      }
-    }
-    addGroup(SearchResultKind.customSection, hits);
-  }
-
-  // 9. Custom pages
-  if (f.enabled(Sections.customPages)) {
-    final hits = <SearchResult>[];
-    for (final p in pubPages) {
-      final blockTexts = <String>[];
-      for (final b in p.blocks) {
-        if (b.isEmpty || !isPageBlockVisible(b, features: f, pages: pubPages, categories: pubCats)) continue;
-        blockTexts.add(b.textAr.replaceAll(PageBlock.listSeparator, ' '));
-        blockTexts.add(b.textEn.replaceAll(PageBlock.listSeparator, ' '));
-        if (b.account.isNotEmpty) blockTexts.add(b.account);
-        if (b.instapay.isNotEmpty) blockTexts.add(b.instapay);
-        if (b.wallet.isNotEmpty) blockTexts.add(b.wallet);
-      }
-      final hit = _matchItem(
-        tokens: tokens,
-        kind: SearchResultKind.customPage,
-        id: p.id,
-        titleAr: p.titleAr,
-        titleEn: p.titleEn,
-        subtitleAr: p.subtitleAr,
-        subtitleEn: p.subtitleEn,
-        extraSearchParts: blockTexts,
-        route: p.path,
-      );
-      if (hit != null) hits.add(hit);
-    }
-    addGroup(SearchResultKind.customPage, hits);
-  }
-
-  return groups;
+  if (searchTokens(query).isEmpty) return const [];
+  return SearchIndex(input).query(query);
 }
