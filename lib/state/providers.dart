@@ -5,8 +5,9 @@ import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import '../core/app_build_info.dart';
 
 import '../data/app_updater.dart';
 import '../domain/app_update.dart';
@@ -628,12 +629,7 @@ final appUpdaterProvider = Provider<AppUpdater>((ref) => AppUpdater());
 /// Current installed application build number (defaults to 1).
 final currentAppBuildProvider = FutureProvider<int>((ref) async {
   if (kIsWeb) return 1;
-  try {
-    final info = await PackageInfo.fromPlatform();
-    return int.tryParse(info.buildNumber) ?? 1;
-  } catch (_) {
-    return 1;
-  }
+  return readCurrentAppBuild();
 });
 
 /// Evaluates whether an in-app update is available for the current Android client.

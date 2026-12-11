@@ -23,7 +23,10 @@ export const DEFAULT_DEFERRED_MODULES = [
   'ui/pages/about_page.dart',
   'ui/pages/activities_page.dart',
   'ui/pages/assistant_page.dart',
+  'ui/pages/category_page.dart',
   'data/app_check_providers.dart',
+  'data/error_reporting_sentry.dart',
+  'sentry_flutter',
   'ui/pages/contact_page.dart',
   'ui/pages/custom_page.dart',
   'ui/pages/education_page.dart',
@@ -53,24 +56,38 @@ export const DEFAULT_FORBIDDEN_MAIN_SOURCES = [
   'generated_cupertino_localizations.dart',
   'firebase_ai',
   'domain/assistant_context.dart',
+  'state/notify_providers.dart',
+  'workmanager',
+  'package_info_plus',
 ];
 
-function isAllowedWebPluginRegistrant(normSource, normForbidden) {
-  if (normForbidden !== 'connectivity_plus') return false;
-  // Flutter's generated web_plugin_registrant.dart always registers the
-  // federated web plugin stubs inside connectivity_plus/lib/src/web* and
-  // connectivity_plus_platform_interface, even when app code only imports
-  // connectivity_env_web.dart (which uses window.navigator.onLine). Any import
-  // of package:connectivity_plus/connectivity_plus.dart or IO code still fails.
-  return (
-    /(?:^|\/)connectivity_plus_platform_interface(?:[-/]|$)/.test(normSource) ||
-    /(?:^|\/)connectivity_plus-[^/]+\/lib\/src\/(?:connectivity_plus_web\.dart|web\/)/.test(
-      normSource
-    ) ||
-    /(?:^|\/)connectivity_plus\/src\/(?:connectivity_plus_web\.dart|web\/)/.test(
-      normSource
-    )
-  );
+const ALLOWED_WEB_PLUGIN_REGISTRANTS = {
+  connectivity_plus: [
+    /(?:^|\/)connectivity_plus_platform_interface(?:[-/]|$)/,
+    /(?:^|\/)connectivity_plus-[^/]+\/lib\/src\/(?:connectivity_plus_web\.dart|web\/)/,
+    /(?:^|\/)connectivity_plus\/src\/(?:connectivity_plus_web\.dart|web\/)/,
+  ],
+  sentry_flutter: [
+    /(?:^|\/)sentry_flutter-[^/]+\/lib\/sentry_flutter_web\.dart$/,
+    /(?:^|\/)sentry_flutter\/sentry_flutter_web\.dart$/,
+  ],
+  package_info_plus: [
+    /(?:^|\/)package_info_plus_platform_interface(?:[-/]|$)/,
+    /(?:^|\/)package_info_plus-[^/]+\/lib\/src\/package_info_plus_web\.dart$/,
+    /(?:^|\/)package_info_plus\/src\/package_info_plus_web\.dart$/,
+  ],
+  workmanager: [
+    /(?:^|\/)workmanager_platform_interface(?:[-/]|$)/,
+    /(?:^|\/)workmanager_web(?:[-/]|$)/,
+  ],
+};
+
+function isAllowedWebPluginRegistrant(normSource, normTarget) {
+  // Flutter's generated web_plugin_registrant.dart registers federated web
+  // plugin stubs even when app code defers or stubs out the package. Any app
+  // import of the real package entrypoints or SDK sources still fails.
+  const patterns = ALLOWED_WEB_PLUGIN_REGISTRANTS[normTarget];
+  return Boolean(patterns && patterns.some((re) => re.test(normSource)));
 }
 
 export const DEFAULT_REQUIRED_FONTS = [
@@ -378,7 +395,9 @@ function checkDeferredModules(mainSources, partMaps, deferredModules, mainMapNam
 
   for (const mod of deferredModules) {
     const normMod = mod.replace(/\\/g, '/');
-    const matchesInMain = mainSources.filter((s) => s.includes(normMod));
+    const matchesInMain = mainSources.filter(
+      (s) => s.includes(normMod) && !isAllowedWebPluginRegistrant(s, normMod)
+    );
     const partChunks = Object.entries(partMaps)
       .filter(([, sources]) => normalizeSources(sources).some((s) => s.includes(normMod)))
       .map(([pMapFile]) => pMapFile);

@@ -20,7 +20,7 @@ import '../widgets/map_embed.dart';
 import '../widgets/milestone_card.dart';
 import '../widgets/golden.dart';
 import '../widgets/today_widgets.dart';
-import 'category_page.dart' show CustomPageCard, categoryIcon;
+import '../widgets/custom_section_widgets.dart' show CustomPageCard, categoryIcon;
 
 class HomePage extends ConsumerWidget {
   const HomePage({super.key});

@@ -19,6 +19,7 @@ Stream<T> watchWithFallback<T>({
   required Future<T?> Function() readCache,
   Future<T?> Function()? refreshServer,
   T? fallback,
+  FutureOr<T> Function()? loadFallback,
   Object Function()? onMissError,
   void Function(bool onFallback)? onFallback,
 }) {
@@ -65,10 +66,12 @@ Stream<T> watchWithFallback<T>({
       }
       return;
     }
-    if (fallback != null) {
+    if (fallback != null || loadFallback != null) {
+      final resolved = loadFallback != null ? await loadFallback() : fallback as T;
+      if (cancelled || closed || hasLiveData) return;
       onFallbackNow = true;
       onFallback?.call(true);
-      out.add(fallback);
+      out.add(resolved);
       return;
     }
     if (onMissError != null) {

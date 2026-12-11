@@ -20,8 +20,7 @@ import 'domain/cairo_time.dart';
 import 'data/local_notifications.dart';
 import 'data/push_messaging.dart';
 import 'router.dart';
-import 'state/notify_providers.dart';
-import 'package:workmanager/workmanager.dart';
+import 'state/notify_bootstrap.dart';
 import 'state/providers.dart';
 
 // Retained for the app lifetime on web so Flutter keeps the semantics tree active.
@@ -57,24 +56,22 @@ Future<void> _start() async {
   CairoTime.ensureInitialized();
 
   final results = await Future.wait([
-    SeedData.load(),
     bootstrapFirebase(),
     initLanguageStore(),
     initInstallStore(),
     initPushStore(),
     initConnectivityEnv().timeout(const Duration(milliseconds: 500), onTimeout: () {}),
   ]);
-  final seed = results[0] as SeedData;
-  final status = results[1] as FirebaseStatus;
+  final status = results[0] as FirebaseStatus;
   const connectivity = PlatformConnectivityEnv();
 
   final ContentRepository repo = status.available
       ? FirestoreRepository(
           FirebaseFirestore.instance,
-          seed,
+          null,
           isOffline: () => !connectivity.isOnline,
         )
-      : SeedRepository(seed);
+      : SeedRepository(await SeedData.load());
   final MediaRepository? media =
       status.available ? createPublicMediaRepository(FirebaseFirestore.instance) : null;
 
@@ -110,29 +107,7 @@ Future<void> _start() async {
     }
 
     if (isAndroid) {
-      Workmanager().initialize(
-        notificationReplenishCallbackDispatcher,
-      );
-      Workmanager().registerPeriodicTask(
-        'church_portal_replenish_task',
-        'notificationReplenishment',
-        frequency: const Duration(hours: 24),
-        constraints: Constraints(
-          networkType: NetworkType.notRequired,
-          requiresBatteryNotLow: true,
-        ),
-        existingWorkPolicy: ExistingPeriodicWorkPolicy.keep,
-      );
-      Workmanager().registerPeriodicTask(
-        readingsPrefetchUniqueName,
-        readingsPrefetchTaskName,
-        frequency: const Duration(hours: 24),
-        constraints: Constraints(
-          networkType: NetworkType.unmetered,
-          requiresBatteryNotLow: true,
-        ),
-        existingWorkPolicy: ExistingPeriodicWorkPolicy.keep,
-      );
+      registerAndroidBackgroundWork();
     }
   }
 

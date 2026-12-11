@@ -352,3 +352,37 @@ test('checkWebBundle fails when FontManifest.json is missing or malformed', (t) 
   assert.equal(badJsonResult.fontManifest.passed, false);
   assert.ok(badJsonResult.errors.some((e) => e.includes('Failed to parse FontManifest.json')));
 });
+
+test('checkWebBundle allows sentry_flutter, workmanager, and package_info_plus web registrants but catches real leaks', (t) => {
+  const dir = createSyntheticBuild(t);
+  const mainMapPath = path.join(dir, 'main.dart.js.map');
+  const mainMap = JSON.parse(fs.readFileSync(mainMapPath, 'utf8'));
+  mainMap.sources.push(
+    '/pub-cache/sentry_flutter-10.3.0/lib/sentry_flutter_web.dart',
+    '/pub-cache/workmanager_web-0.2.0/lib/workmanager_web.dart',
+    '/pub-cache/workmanager_platform_interface-0.10.5/lib/src/workmanager_platform_interface.dart',
+    '/pub-cache/package_info_plus-10.2.2/lib/src/package_info_plus_web.dart',
+    '/pub-cache/package_info_plus_platform_interface-4.1.0/lib/package_info_platform_interface.dart'
+  );
+  fs.writeFileSync(mainMapPath, JSON.stringify(mainMap));
+
+  const ok = checkWebBundle(dir, { maxGzipBytes: 50000, minPartCount: 6, minFontBytes: 20480 });
+  assert.equal(ok.success, true, ok.errors.join('; '));
+
+  mainMap.sources.push(
+    '../../../lib/ui/pages/category_page.dart',
+    '/pub-cache/sentry_flutter-10.3.0/lib/sentry_flutter.dart',
+    '../../../lib/state/notify_providers.dart',
+    '/pub-cache/workmanager-0.9.0/lib/workmanager.dart',
+    '/pub-cache/package_info_plus-10.2.2/lib/package_info_plus.dart'
+  );
+  fs.writeFileSync(mainMapPath, JSON.stringify(mainMap));
+
+  const fail = checkWebBundle(dir, { maxGzipBytes: 50000, minPartCount: 6, minFontBytes: 20480 });
+  assert.equal(fail.success, false);
+  assert.ok(fail.errors.some((e) => e.includes('LEAKED into main.dart.js.map: ui/pages/category_page.dart')));
+  assert.ok(fail.errors.some((e) => e.includes('LEAKED into main.dart.js.map: sentry_flutter')));
+  assert.ok(fail.errors.some((e) => e.includes('Forbidden source LEAKED into main.dart.js.map: state/notify_providers.dart')));
+  assert.ok(fail.errors.some((e) => e.includes('Forbidden source LEAKED into main.dart.js.map: workmanager')));
+  assert.ok(fail.errors.some((e) => e.includes('Forbidden source LEAKED into main.dart.js.map: package_info_plus')));
+});
