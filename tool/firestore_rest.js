@@ -1,6 +1,50 @@
 // Pure Web-API Firestore REST and Google OAuth2 client (zero native Node dependencies).
 // Compatible with both Cloudflare Workers (workerd) and Node.js 22+.
 
+export const DEFAULT_FETCH_TIMEOUT_MS = 8000;
+
+/**
+ * Wraps fetch with an AbortSignal timeout.
+ */
+export async function fetchWithTimeout(fetchImpl, url, init = {}, timeoutMs = DEFAULT_FETCH_TIMEOUT_MS) {
+  const controller = typeof AbortController === 'function' ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+  try {
+    const opts = controller && !init.signal ? { ...init, signal: controller.signal } : init;
+    return await fetchImpl(url, opts);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+function _shouldRetryStatus(res) {
+  const status = typeof res.status === 'number' ? res.status : (res.ok ? 200 : 500);
+  return status === 429 || status >= 500;
+}
+
+/**
+ * Retries transient 429, 5xx, and network/timeout errors with bounded backoff.
+ */
+export async function fetchWithRetry(
+  fetchImpl,
+  url,
+  init = {},
+  { maxRetries = 2, timeoutMs = DEFAULT_FETCH_TIMEOUT_MS, baseDelayMs = 50 } = {},
+) {
+  let lastErr;
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    try {
+      const res = await fetchWithTimeout(fetchImpl, url, init, timeoutMs);
+      if (!_shouldRetryStatus(res) || attempt === maxRetries) return res;
+    } catch (err) {
+      lastErr = err;
+      if (attempt === maxRetries) throw err;
+    }
+    await new Promise((r) => setTimeout(r, baseDelayMs * (attempt + 1)));
+  }
+  throw lastErr;
+}
+
 /**
  * Converts a PEM-encoded RSA private key to a binary DER ArrayBuffer.
  * Works with PKCS#8 keys (standard for Google Cloud service accounts).
@@ -82,7 +126,7 @@ export async function mintAccessToken(sa, fetchImpl = fetch, nowMs = Date.now())
   params.set('grant_type', 'urn:ietf:params:oauth:grant-type:jwt-bearer');
   params.set('assertion', jwt);
 
-  const res = await fetchImpl(tokenUri, {
+  const res = await fetchWithRetry(fetchImpl, tokenUri, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: params.toString(),
@@ -265,7 +309,7 @@ export async function batchGetDocs(projectId, token, docPaths, fetchImpl = fetch
   const prefix = `projects/${projectId}/databases/(default)/documents/`;
   const documents = docPaths.map((p) => `${prefix}${p}`);
 
-  const res = await fetchImpl(url, {
+  const res = await fetchWithRetry(fetchImpl, url, {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${token}`,
@@ -316,6 +360,11 @@ export async function batchGetDocs(projectId, token, docPaths, fetchImpl = fetch
   return results;
 }
 
+function _isPatchConflict(status, text, currentUpdateTime) {
+  if (status === 409 || status === 412) return true;
+  return Boolean(currentUpdateTime) && status === 400 && text.includes('FAILED_PRECONDITION');
+}
+
 /**
  * Patches a Firestore document with explicit field mask and optional updateTime precondition.
  *
@@ -348,7 +397,7 @@ export async function patchDoc(
   const url = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents/${docPath}?${query.toString()}`;
   const firestoreFields = toFirestoreFields(fields);
 
-  const res = await fetchImpl(url, {
+  const res = await fetchWithRetry(fetchImpl, url, {
     method: 'PATCH',
     headers: {
       Authorization: `Bearer ${token}`,
@@ -357,16 +406,14 @@ export async function patchDoc(
     body: JSON.stringify({ fields: firestoreFields }),
   });
 
-  if (res.status === 409 || res.status === 412) {
-    const text = await res.text();
-    const err = new Error(`Precondition failed on ${docPath}: ${text}`);
-    err.status = res.status;
-    err.isConflict = true;
-    throw err;
-  }
-
   if (!res.ok) {
     const text = await res.text();
+    if (_isPatchConflict(res.status, text, currentUpdateTime)) {
+      const err = new Error(`Precondition failed on ${docPath}: ${text}`);
+      err.status = res.status;
+      err.isConflict = true;
+      throw err;
+    }
     throw new Error(`Firestore patch failed on ${docPath} (${res.status}): ${text}`);
   }
 
@@ -398,7 +445,7 @@ export async function listCollectionPage(
   if (pageToken) qs.set('pageToken', pageToken);
   const url = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents/${collectionId}?${qs.toString()}`;
 
-  const res = await fetchImpl(url, {
+  const res = await fetchWithRetry(fetchImpl, url, {
     method: 'GET',
     headers: {
       Authorization: `Bearer ${token}`,
@@ -454,7 +501,7 @@ export function escapeFieldPath(path) {
 export async function commitWrites(projectId, token, writes, fetchImpl = fetch) {
   const url = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents:commit`;
 
-  const res = await fetchImpl(url, {
+  const res = await fetchWithRetry(fetchImpl, url, {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${token}`,
@@ -483,7 +530,7 @@ export async function commitWrites(projectId, token, writes, fetchImpl = fetch) 
 export async function queryCollection(projectId, token, structuredQuery, fetchImpl = fetch) {
   const url = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents:runQuery`;
 
-  const res = await fetchImpl(url, {
+  const res = await fetchWithRetry(fetchImpl, url, {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${token}`,
@@ -542,7 +589,7 @@ export async function setDocRest(projectId, token, docPath, fields, fetchImpl = 
   const url = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents/${docPath}`;
   const firestoreFields = toFirestoreFields(fields);
 
-  const res = await fetchImpl(url, {
+  const res = await fetchWithRetry(fetchImpl, url, {
     method: 'PATCH',
     headers: {
       Authorization: `Bearer ${token}`,
@@ -580,7 +627,7 @@ export async function deleteDocument(projectId, token, docPath, fetchImpl = fetc
     : '';
   const url = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents/${docPath}${qs}`;
 
-  const res = await fetchImpl(url, {
+  const res = await fetchWithRetry(fetchImpl, url, {
     method: 'DELETE',
     headers: {
       Authorization: `Bearer ${token}`,

@@ -7,9 +7,12 @@ import assert from 'node:assert/strict';
 import {
   base64UrlEncode,
   base64UrlFromBytes,
+  fetchWithRetry,
+  fetchWithTimeout,
   fromFirestoreFields,
   fromFirestoreValue,
   isSoftDeleted,
+  patchDoc,
   pemToDer,
   toFirestoreFields,
   toFirestoreValue,
@@ -24,6 +27,7 @@ import {
   EXPIRE_WINDOW_MS,
   MAX_FCM_SENDS_PER_RUN,
   MAX_SENT_LOG_SIZE,
+  MAX_SUBREQUESTS_PER_RUN,
   parseScheduleRow,
   runPushSender,
   sanitizeNotificationLink,
@@ -1580,6 +1584,212 @@ describe('PR 8.2d: fakeFetch request-sequence and subrequest parity', () => {
     assert.equal(requests[1], 'POST https://fcm.googleapis.com/v1/projects/parity-proj/messages:send');
     assert.equal(requests[2], 'POST https://fcm.googleapis.com/v1/projects/parity-proj/messages:send');
     assert.ok(requests[3].startsWith('PATCH ') && requests[3].includes('settings/notifications'));
+  });
+});
+
+describe('PR-11.3: patchDoc 400 conflict, fetch retries/timeouts, distinct season nid, and contact alerts', () => {
+  const PR113_SA = {
+    project_id: 'pr113-proj',
+    client_email: 'test@sa.test',
+    private_key: '-----BEGIN PRIVATE KEY-----\nMIIEvgIBADANBgkqhkiG9w0BAQEFAASCBKgwggSkAgEAAoIBAQC3\n-----END PRIVATE KEY-----',
+  };
+
+  test('patchDoc treats HTTP 400 FAILED_PRECONDITION with updateTime as isConflict without retrying', async () => {
+    let calls = 0;
+    const fetchImpl = async () => {
+      calls++;
+      return new Response(JSON.stringify({ error: { status: 'FAILED_PRECONDITION', message: 'update_time mismatch' } }), { status: 400 });
+    };
+    await assert.rejects(
+      () => patchDoc('p', 't', 'settings/notifications', { health: {} }, ['health'], '2026-11-08T00:00:00Z', fetchImpl),
+      (err) => err.isConflict === true && err.status === 400,
+    );
+    assert.equal(calls, 1);
+  });
+
+  test('fetchWithRetry retries transient 503 and recovers, and fetchWithTimeout passes AbortSignal', async () => {
+    let calls = 0;
+    let sawSignal = false;
+    const res = await fetchWithRetry(
+      async (_url, init) => {
+        calls++;
+        if (init?.signal) sawSignal = true;
+        if (calls < 3) return new Response('busy', { status: 503 });
+        return new Response('ok', { status: 200 });
+      },
+      'https://example.invalid/test',
+      {},
+      { maxRetries: 2, baseDelayMs: 5 },
+    );
+    assert.equal(res.status, 200);
+    assert.equal(calls, 3);
+    assert.equal(sawSignal, true);
+
+    await assert.rejects(
+      () => fetchWithTimeout(
+        (_url, init) => new Promise((_res, rej) => init.signal.addEventListener('abort', () => rej(new Error('aborted')))),
+        'https://example.invalid/hang',
+        {},
+        15,
+      ),
+      /aborted/,
+    );
+  });
+
+  test('post-send patch failure leaves 10-min claim active so next cron does not re-send FCM', async () => {
+    const t0 = new Date('2026-11-08T10:00:00Z');
+    const dueIso = new Date(t0.getTime() - 60_000).toISOString();
+    let storedStatus = {};
+    let fcmCount = 0;
+    let patchCount = 0;
+    let failPostPatch = true;
+
+    const fetchImpl = async (url, init = {}) => {
+      if (url.includes(':batchGet')) {
+        const body = JSON.stringify([
+          { found: { name: 'projects/pr113-proj/databases/(default)/documents/settings/features', fields: { push: { booleanValue: true } } } },
+          {
+            found: {
+              name: 'projects/pr113-proj/databases/(default)/documents/settings/notifications',
+              fields: toFirestoreFields({
+                schedule: [`row1\x1f${dueIso}\x1fweb\x1fعنوان\x1fTitle\x1fنص\x1fBody\x1f/news\x1fevt1`],
+                status: storedStatus,
+              }),
+              updateTime: '2026-11-08T09:59:00Z',
+            },
+          },
+          { missing: 'projects/pr113-proj/databases/(default)/documents/meta/push_plan' },
+          { missing: 'projects/pr113-proj/databases/(default)/documents/meta/push_topics' },
+          { missing: 'projects/pr113-proj/databases/(default)/documents/meta/contact_rate' },
+        ]);
+        return new Response(body, { status: 200 });
+      }
+      if (url.includes('settings/notifications')) {
+        patchCount++;
+        if (patchCount === 1) {
+          const parsed = fromFirestoreFields(JSON.parse(init.body).fields);
+          storedStatus = parsed.status || {};
+          return new Response(JSON.stringify({ updateTime: '2026-11-08T10:00:01Z' }), { status: 200 });
+        }
+        if (failPostPatch) {
+          return new Response('unavailable', { status: 503 });
+        }
+        return new Response(JSON.stringify({ updateTime: '2026-11-08T10:05:01Z' }), { status: 200 });
+      }
+      if (url.includes('fcm.googleapis.com')) {
+        fcmCount++;
+        return new Response(JSON.stringify({ name: 'msg/1' }), { status: 200 });
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    };
+
+    await assert.rejects(
+      () => runPushSender({ FIREBASE_SERVICE_ACCOUNT: JSON.stringify(PR113_SA) }, { fetchImpl, now: t0, mintToken: async () => 'tok' }),
+      /503/,
+    );
+    assert.equal(fcmCount, 2);
+
+    // 5 minutes later (< 10 min claim): must NOT re-send FCM
+    failPostPatch = false;
+    const t5 = new Date(t0.getTime() + 5 * 60_000);
+    await runPushSender({ FIREBASE_SERVICE_ACCOUNT: JSON.stringify(PR113_SA) }, { fetchImpl, now: t5, mintToken: async () => 'tok' });
+    assert.equal(fcmCount, 2);
+  });
+
+  test('runDailySeasons produces distinct nid for upcoming vs start-day', async () => {
+    const nativityStart = '2027-01-06T16:00:00Z';
+    const seasonDoc = {
+      id: 'nativity',
+      data: {
+        nameAr: 'عيد الميلاد',
+        nameEn: 'Nativity',
+        startsAt: nativityStart,
+        active: true,
+        announceUpcoming: true,
+      },
+    };
+    const mockFetch = async () => new Response(JSON.stringify({
+      documents: [{ name: 'projects/p/databases/(default)/documents/seasons/nativity', fields: toFirestoreFields(seasonDoc.data) }],
+    }), { status: 200 });
+
+    const upcomingRes = await runDailySeasons(
+      'p', 't',
+      { push: true, pushTypes: ['seasons'], notifySeasons: { enabled: true, daysBefore: 3, time: '09:00', titleAr: '{season}', titleEn: '{season}', bodyAr: '{days}', bodyEn: '{days}' } },
+      {}, [], mockFetch, new Date('2027-01-03T08:00:00Z'),
+    );
+    const startRes = await runDailySeasons(
+      'p', 't',
+      { push: true, pushTypes: ['seasons'], notifySeasons: { enabled: true, daysBefore: 3, time: '09:00', titleAr: '{season}', titleEn: '{season}', bodyAr: '{days}', bodyEn: '{days}' } },
+      {}, [], mockFetch, new Date('2027-01-06T08:00:00Z'),
+    );
+    assert.equal(upcomingRes.alerts.length, 1);
+    assert.equal(startRes.alerts.length, 1);
+    assert.notEqual(upcomingRes.alerts[0].nid, startRes.alerts[0].nid);
+    assert.ok(upcomingRes.alerts[0].nid.endsWith(':upcoming'));
+    assert.ok(startRes.alerts[0].nid.endsWith(':start'));
+  });
+
+  test('contact alert sends zero-PII FCM notice on new meta/contact_rate.lastMsgId with 0 KV writes and <= 36 subrequests', async () => {
+    const fcmPayloads = [];
+    let subrequests = 0;
+    let kvWrites = 0;
+    const kv = {
+      get: async () => null,
+      put: async () => { kvWrites++; },
+    };
+
+    const fetchImpl = async (url, init = {}) => {
+      subrequests++;
+      if (url.includes(':batchGet')) {
+        const reqBody = JSON.parse(init.body);
+        if (reqBody.documents.some((d) => d.endsWith('contact_messages/msg-99'))) {
+          return new Response(JSON.stringify([{
+            found: {
+              name: 'projects/pr113-proj/databases/(default)/documents/contact_messages/msg-99',
+              fields: toFirestoreFields({
+                status: 'new',
+                kind: 'booking',
+                name: 'SECRET_NAME',
+                phone: '01234567890',
+                message: 'SECRET_BODY_TEXT',
+              }),
+            },
+          }]), { status: 200 });
+        }
+        return new Response(JSON.stringify([
+          { found: { name: 'projects/pr113-proj/databases/(default)/documents/settings/features', fields: { push: { booleanValue: true } } } },
+          { found: { name: 'projects/pr113-proj/databases/(default)/documents/settings/notifications', fields: toFirestoreFields({ health: {} }), updateTime: '2026-11-08T09:59:00Z' } },
+          { missing: 'projects/pr113-proj/databases/(default)/documents/meta/push_plan' },
+          { missing: 'projects/pr113-proj/databases/(default)/documents/meta/push_topics' },
+          { found: { name: 'projects/pr113-proj/databases/(default)/documents/meta/contact_rate', fields: toFirestoreFields({ lastMsgId: 'msg-99' }) } },
+        ]), { status: 200 });
+      }
+      if (url.includes('fcm.googleapis.com')) {
+        fcmPayloads.push(JSON.parse(init.body).message);
+        return new Response(JSON.stringify({ name: 'msg/ok' }), { status: 200 });
+      }
+      if (url.includes('settings/notifications')) {
+        return new Response(JSON.stringify({ updateTime: '2026-11-08T10:00:01Z' }), { status: 200 });
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    };
+
+    const res = await runPushSender(
+      { FIREBASE_SERVICE_ACCOUNT: JSON.stringify(PR113_SA), PUSH_KV: kv },
+      { fetchImpl, now: new Date('2026-11-08T10:00:00Z'), mintToken: async () => 'tok' },
+    );
+
+    assert.equal(res.summary.contactAlertsSent, 1);
+    assert.equal(fcmPayloads.length, 2);
+    assert.equal(kvWrites, 0);
+    assert.ok(subrequests <= MAX_SUBREQUESTS_PER_RUN);
+    for (const msg of fcmPayloads) {
+      const serialized = JSON.stringify(msg);
+      assert.ok(!serialized.includes('SECRET_NAME'));
+      assert.ok(!serialized.includes('01234567890'));
+      assert.ok(!serialized.includes('SECRET_BODY_TEXT'));
+      assert.equal(msg.data.link, '/admin');
+    }
   });
 });
 

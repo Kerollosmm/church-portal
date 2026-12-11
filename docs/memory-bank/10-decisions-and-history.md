@@ -2977,6 +2977,16 @@ supersede them.
   4. **Android update buttons (`lib/ui/widgets/update_banner_io.dart`):** Switched all 4 `pal.primary` buttons (`updateNowButton`, `startDownloadButton`, `retryInstallButton`, `readyInstallButton`) from `pal.onBar` to `readableOn(pal.onPrimary, [pal.primary])`.
 - **Consequences:** Guarantees `>= 4.5:1` text/badge/button contrast and `>= 3:1` (`>= 4.5:1`) disabled spinner contrast across all 7 occasion themes (`ThemePresets.occasions`), verified by 35 unit checks in `test/golden_hour_test.dart` and 5 widget regression tests in `test/accessibility_test.dart`.
 
+## ADR-145 (assigned at merge) — Worker Conflict/Retry Hardening, Queue Checkpointing, Season Parity & Contact Inbox Alert (`fix/worker-push-livelock-retries-seasons`)
+
+- **Context:** Six Cloudflare Worker gaps (`PR-11.3`: `519b09c1`, `5bf03607`, `845167cc`, `df89814a`, `9586af91`, `0c6bbc15`): (1) `patchDoc` (`tool/firestore_rest.js`) checked only HTTP 409/412 (missing HTTP 400 `FAILED_PRECONDITION`) and Worker fetches had no `AbortSignal` timeout or transient 429/5xx retries; (2) `tool/push_queue.js` ran `batchAdd` before `batchRemove` and never checkpointed partial progress when batches exceeded `MAX_IID_CALLS_PER_RUN` (20); (3) `_buildSeasonAlert` (`tool/push_daily.js`) reused the same `nid` for upcoming and start-day alerts; (4) `tool/push_reminders.js` lacked `isSeasonAnnounced` parity (ADR-139) when planning 7 days ahead; and (5) `contact_messages` arrivals had no Worker inbox alert.
+- **Decision:**
+  1. **Firestore REST resilience (`tool/firestore_rest.js`, `tool/push_sender.js`, `tool/cf_push_worker.js`):** Added `fetchWithTimeout` (`AbortController`, `8000 ms`) and `fetchWithRetry` (2 retries on 429/5xx/network errors) and updated `patchDoc` to mark HTTP 400 `FAILED_PRECONDITION` (when `currentUpdateTime` is present) as `err.isConflict = true` without retrying. Existing 10-minute `CLAIM_STALE_MS` locks prevent duplicate sends if post-send `patchDoc` fails.
+  2. **Remove-first & queue checkpointing (`tool/push_queue.js`):** Ordered `batchRemove` before `batchAdd` and checkpointed remaining `rem`/`drop`/`fixedSynced` fields onto `push_queue/{id}` inside the existing `commitWrites` batch without incrementing `retryCounts` when forward progress occurs.
+  3. **Season `nid` & reminder parity (`tool/push_daily.js`, `tool/push_reminders.js`):** Suffixed `_buildSeasonAlert` `nid` with `:upcoming` vs `:start` (leaving `_isPreSeasonAnnounceReady` untouched), and added `isSeasonAnnounced` in `tool/push_reminders.js` matching `lib/domain/season_schedule.dart` (ADR-139) to hide unannounced future seasons in `planOccurrencesForCairoDay`.
+  4. **Zero-PII contact inbox alert (`tool/push_sender.js`):** Added `'meta/contact_rate'` to `_loadRunDocs`'s single `batchGetDocs` call; when `lastMsgId` changes from `health.lastContactMsgId`, fetches `contact_messages/{lastMsgId}` and, if `status === 'new'`, sends generic Arabic/English `admin_inbox_{ar,en}` FCM notices linking to `/admin` within `MAX_SUBREQUESTS_PER_RUN = 36` and with 0 KV writes.
+- **Consequences:** Zero `firestore.rules` or Dart changes; safe before and after `npx wrangler deploy` (owner-gated). Covered by 197 passing Node tests across `tool/*.test.mjs`.
+
 
 
 
