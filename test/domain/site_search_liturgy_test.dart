@@ -73,8 +73,7 @@ void _testQueryParsingFallbacks() {
   );
 }
 
-Liturgy _weeklyLiturgy(String id, int weekday, String start, {int order = 0, String nameEn = 'Divine Liturgy'}) =>
-    Liturgy(
+Liturgy _weeklyLiturgy(String id, int weekday, String start, {String nameEn = 'Divine Liturgy'}) => Liturgy(
       id: id,
       type: 'mass',
       nameAr: 'قداس',
@@ -82,7 +81,6 @@ Liturgy _weeklyLiturgy(String id, int weekday, String start, {int order = 0, Str
       weekday: weekday,
       start: start,
       end: '10:00',
-      order: order,
       placeEn: 'Main church',
     );
 
@@ -94,8 +92,28 @@ void _testWeeklyChronologicalSorting() {
     _weeklyLiturgy('body-wed-early', 3, '07:00', nameEn: 'Wednesday Early'),
     // Title matches (title contains "main") in scrambled weekday / time / order sequence
     _weeklyLiturgy('title-sun', 7, '06:30', nameEn: 'Main Sunday Mass'),
-    _weeklyLiturgy('title-fri-ord2', 5, '08:00', order: 2, nameEn: 'Main Friday Second'),
-    _weeklyLiturgy('title-fri-ord1', 5, '08:00', order: 1, nameEn: 'Main Friday First'),
+    const Liturgy(
+      id: 'title-fri-ord2',
+      type: 'mass',
+      nameAr: 'قداس',
+      nameEn: 'Main Friday Second',
+      weekday: 5,
+      start: '08:00',
+      end: '10:00',
+      order: 2,
+      placeEn: 'Main church',
+    ),
+    const Liturgy(
+      id: 'title-fri-ord1',
+      type: 'mass',
+      nameAr: 'قداس',
+      nameEn: 'Main Friday First',
+      weekday: 5,
+      start: '08:00',
+      end: '10:00',
+      order: 1,
+      placeEn: 'Main church',
+    ),
     _weeklyLiturgy('title-mon', 1, '07:30', nameEn: 'Main Monday Mass'),
     _weeklyLiturgy('title-fri-early', 5, '06:00', nameEn: 'Main Friday Early'),
   ];
@@ -114,7 +132,7 @@ void _testWeeklyChronologicalSorting() {
   ]);
 }
 
-Liturgy _datedLiturgy(String id, DateTime date, String start, {int order = 0, String? seasonKey}) => Liturgy(
+Liturgy _datedLiturgy(String id, DateTime date, String start, {int order = 0}) => Liturgy(
       id: id,
       type: 'mass',
       nameAr: 'قداس العيد',
@@ -123,7 +141,6 @@ Liturgy _datedLiturgy(String id, DateTime date, String start, {int order = 0, St
       start: start,
       end: '10:00',
       order: order,
-      seasonKey: seasonKey,
     );
 
 void _testDatedChronologicalSorting() {
