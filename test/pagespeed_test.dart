@@ -170,8 +170,10 @@ void main() {
     test('preconnections and pinned boot preloads exist without daily_verses.json or unused auth/app-check preloads', () {
       expect(html, contains('<link rel="preconnect" href="https://www.gstatic.com" crossorigin>'));
       expect(html, contains('<link rel="preconnect" href="https://firestore.googleapis.com" crossorigin>'));
-      expect(html, contains('<link rel="modulepreload" href="https://www.gstatic.com/firebasejs/13.1.0/firebase-app.js" crossorigin fetchpriority="low">'));
-      expect(html, contains('<link rel="modulepreload" href="https://www.gstatic.com/firebasejs/13.1.0/firebase-firestore-pipelines.js" crossorigin fetchpriority="low">'));
+      expect(html, contains('<link rel="modulepreload" href="https://www.gstatic.com/firebasejs/13.1.0/firebase-app.js" crossorigin>'));
+      expect(html, contains('<link rel="modulepreload" href="https://www.gstatic.com/firebasejs/13.1.0/firebase-firestore-pipelines.js" crossorigin>'));
+      expect(html, isNot(contains('firebase-app.js" crossorigin fetchpriority="low"')));
+      expect(html, isNot(contains('firebase-firestore-pipelines.js" crossorigin fetchpriority="low"')));
       expect(html, isNot(contains('firebase-auth.js')));
       expect(html, isNot(contains('firebase-app-check.js')));
       expect(html, isNot(contains('daily_verses.json')));

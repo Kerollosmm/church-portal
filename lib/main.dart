@@ -57,24 +57,22 @@ Future<void> _start() async {
   CairoTime.ensureInitialized();
 
   final results = await Future.wait([
-    SeedData.load(),
     bootstrapFirebase(),
     initLanguageStore(),
     initInstallStore(),
     initPushStore(),
     initConnectivityEnv().timeout(const Duration(milliseconds: 500), onTimeout: () {}),
   ]);
-  final seed = results[0] as SeedData;
-  final status = results[1] as FirebaseStatus;
+  final status = results[0] as FirebaseStatus;
   const connectivity = PlatformConnectivityEnv();
 
   final ContentRepository repo = status.available
       ? FirestoreRepository(
           FirebaseFirestore.instance,
-          seed,
+          null,
           isOffline: () => !connectivity.isOnline,
         )
-      : SeedRepository(seed);
+      : SeedRepository(await SeedData.load());
   final MediaRepository? media =
       status.available ? createPublicMediaRepository(FirebaseFirestore.instance) : null;
 

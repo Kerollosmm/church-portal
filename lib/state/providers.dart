@@ -173,7 +173,7 @@ bool firstContentArrived({
 final errorReportingSwitchProvider = Provider<bool?>((ref) {
   final repo = ref.watch(repositoryProvider);
   return errorReportingSwitch(ref.watch(featuresStreamProvider),
-      seedCopy: repo is FirestoreRepository ? repo.seed.features : null);
+      seedCopy: repo is FirestoreRepository ? repo.seed?.features : null);
 });
 
 /// [errorReportingSwitchProvider]'s rule: the stored value, null while loading
@@ -206,7 +206,7 @@ final featuresLiveProvider = Provider<bool>((ref) {
   final repo = ref.watch(repositoryProvider);
   if (repo is! FirestoreRepository) return true;
   final f = ref.watch(featuresStreamProvider);
-  if (featuresLive(f, seedCopy: repo.seed.features)) return true;
+  if (featuresLive(f, seedCopy: repo.seed?.features)) return true;
   // Only the seed copy so far: start (or read) the patience timer.
   return f.hasValue && ref.watch(_seedPatienceProvider);
 });
@@ -231,8 +231,8 @@ class _SeedPatience extends Notifier<bool> {
 /// [errorReportingSwitch]): false while loading or while [f] is the bundled
 /// [seedCopy]; true for a stored doc or a failed stream.
 @visibleForTesting
-bool featuresLive(AsyncValue<FeatureSettings> f, {required FeatureSettings seedCopy}) {
-  if (f.hasValue) return !identical(f.value, seedCopy);
+bool featuresLive(AsyncValue<FeatureSettings> f, {FeatureSettings? seedCopy}) {
+  if (f.hasValue) return seedCopy == null || !identical(f.value, seedCopy);
   return f.hasError;
 }
 

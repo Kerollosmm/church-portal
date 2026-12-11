@@ -56,3 +56,29 @@ class SeedData {
   List<Milestone> get milestones => _list('milestones', Milestone.fromMap)..sort(compareMilestonesByYear);
   List<Saint> get saints => _list('saints', Saint.fromMap)..sort((a, b) => a.order.compareTo(b.order));
 }
+
+/// Lazy, memoized loader for [SeedData] so `assets/seed/seed.json` is only
+/// read and decoded on demand (offline, fallback, or unseeded database).
+class SeedLoader {
+  SeedLoader({SeedData? initial, Future<SeedData> Function()? load})
+      : _value = initial,
+        _load = load ?? SeedData.load;
+
+  final Future<SeedData> Function() _load;
+  SeedData? _value;
+  Future<SeedData>? _pending;
+
+  /// The already-loaded [SeedData], or `null` if not yet requested.
+  SeedData? get valueOrNull => _value;
+
+  /// Returns the cached [SeedData], loading and memoizing it on first call.
+  Future<SeedData> load() {
+    final existing = _value;
+    if (existing != null) return Future<SeedData>.value(existing);
+    return _pending ??= _load().then((data) {
+      _value = data;
+      _pending = null;
+      return data;
+    });
+  }
+}
