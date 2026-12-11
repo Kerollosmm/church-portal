@@ -49,6 +49,24 @@ bool isSeasonAnnounced(Season s, DateTime now) {
 List<Season> activeSeasonsAt(Iterable<Season> seasons, DateTime instant) =>
     seasons.where((s) => isSeasonActiveAt(s, instant)).toList();
 
+/// Boundary state key for Cairo date plus active seasons' schedule bounds.
+///
+/// Only changes at Cairo midnight or when [now] crosses a season's `startsAt`,
+/// `endsAt`, or `announceFrom` boundary, allowing `nowProvider.select` to
+/// avoid 30s rebuild churn on `MassSchedulePage` and `siteSearchIndexProvider`.
+String seasonsScheduleStateKey(Iterable<Season> seasons, DateTime now) {
+  final c = CairoTime.fromInstant(now);
+  final buf = StringBuffer('${c.year}-${c.month}-${c.day};');
+  for (final s in seasons) {
+    if (!s.active) continue;
+    final started = s.startsAt != null && !now.isBefore(s.startsAt!) ? 1 : 0;
+    final ended = s.endsAt != null && !now.isBefore(s.endsAt!) ? 1 : 0;
+    final announced = s.announceFrom != null && !now.isBefore(s.announceFrom!) ? 1 : 0;
+    buf.write('s:${s.id}:$started:$ended:$announced;');
+  }
+  return buf.toString();
+}
+
 /// Active seasons that should be visible to visitors at [now] (#142).
 List<Season> announcedSeasonsAt(Iterable<Season> seasons, DateTime now) =>
     [for (final s in seasons) if (isSeasonAnnounced(s, now)) s];

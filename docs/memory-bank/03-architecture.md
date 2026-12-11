@@ -292,7 +292,12 @@ flowchart LR
 | `assistantSettingsProvider` | `StreamProvider<AssistantSettings>` | `settings/assistant`, code defaults when missing (and in seed mode) — PR #19 |
 | `assistantModelProvider` | `Provider<AssistantModel>` (in `ui/pages/assistant_page.dart`, deferred chunk) | `FirebaseAssistantModel`; overridden with a fake in tests — PR #19 |
 | `seasonsProvider` | `StreamProvider<List<Season>>` | **not** filtered (seasons have no `visible`/`order`) |
-| `nowProvider` | `StreamProvider<DateTime>` | ticks every 30 s (next mass, "available today", alerts) |
+| `nowProvider` | `StreamProvider<DateTime>` | ticks every 30 s (single underlying clock stream; consumers use scoped providers or `nowProvider.select`) |
+| `cairoDateProvider` | `Provider<DateTime>` | Cairo midnight instant via `nowProvider.select`; date-only widgets rebuild only at Cairo midnight |
+| `seasonsScheduleNowProvider` | `Provider<DateTime>` | boundary-scoped clock over `seasonsScheduleStateKey` (Cairo date + active season `startsAt`/`endsAt`/`announceFrom`) |
+| `visibleAlertsProvider` | `Provider<List<Alert>>` | visible public alerts scoped by `alertsScheduleStateKey` (`AlertBanner` rebuilds only on alert visibility transitions) |
+| `nextMassProvider` | `Provider<NextMassResult>` | shared `computeNextMass` result (`MassSchedulePage` selects `r.next == null`) |
+| `siteSearchIndexProvider` | `Provider<SiteSearchIndex>` | memoized pre-normalized search index (`lib/domain/site_search.dart`), rebuilt only on collection, feature, date, or schedule boundary changes |
 | `todaySettingsProvider` | `Provider<TodaySettings>` | `featuresProvider.today` (ADR-039/040; no extra listener) |
 | `liturgicalDayProvider` | `Provider<LiturgicalDay>` | now + day start (fixed 18:00 / sunset at `settings/church` lat/lng) |
 | `dailyVersesIdleGateProvider` / `dailyVersesProvider` | `Provider<Future<void> Function()>` / `FutureProvider<List<Verse>>` | Loads `assets/verses/daily_verses.json` (`162.6 KB`) after `ContentReady.whenIdle` on web (`kIsWeb`, immediate off-web; overridable in tests; capped by `ContentReady.maxWait` = 9 s) so it never competes with `app-content-ready` under normal load (`ADR-126`, aligned `ADR-129`) |
