@@ -18,8 +18,9 @@ final RegExp _collapseWhitespace = RegExp(r'\s+');
 /// public site search and the admin list filter):
 /// - converts Arabic-Indic / Persian digits to ASCII digits via [normalizeDigits]
 /// - strips Arabic diacritics (tashkeel) and tatweel
-/// - unifies Arabic Alef variants (`أ إ آ ٱ` -> `ا`), Teh Marbuta (`ة` -> `ه`),
-///   and Alef Maksura (`ى` -> `ي`)
+/// - unifies Arabic Alef variants (`أ إ آ ٱ` -> `ا`), hamza carriers
+///   (`ؤ` -> `و`, `ئ` -> `ي`), Teh Marbuta (`ة` -> `ه`), and Alef Maksura
+///   (`ى` -> `ي`)
 /// - lower-cases Latin characters and collapses whitespace.
 String normalizeSearchText(String input) {
   if (input.isEmpty) return '';
@@ -33,10 +34,13 @@ String normalizeSearchText(String input) {
       case 0x0625: // إ
       case 0x0671: // ٱ
         buf.writeCharCode(0x0627); // ا
-      case 0x0629: // ة
-        buf.writeCharCode(0x0647); // ه
+      case 0x0624: // ؤ
+        buf.writeCharCode(0x0648); // و
+      case 0x0626: // ئ
       case 0x0649: // ى
         buf.writeCharCode(0x064A); // ي
+      case 0x0629: // ة
+        buf.writeCharCode(0x0647); // ه
       default:
         buf.writeCharCode(rune);
     }
@@ -64,6 +68,7 @@ enum SearchResultKind {
   priest,
   saint,
   milestone,
+  alert,
   customSection,
   customPage,
 }
@@ -108,6 +113,7 @@ enum SearchSource {
   priests,
   saints,
   milestones,
+  alerts,
   categories,
   entries,
   pages,
@@ -116,7 +122,7 @@ enum SearchSource {
 /// Readiness phase of one collection stream.
 enum SearchSourcePhase { loading, ready, error }
 
-/// Readiness phases for all 11 public collections searched in memory.
+/// Readiness phases for all 12 public collections searched in memory.
 class SearchSourceStates {
   final SearchSourcePhase liturgies;
   final SearchSourcePhase seasons;
@@ -126,6 +132,7 @@ class SearchSourceStates {
   final SearchSourcePhase priests;
   final SearchSourcePhase saints;
   final SearchSourcePhase milestones;
+  final SearchSourcePhase alerts;
   final SearchSourcePhase categories;
   final SearchSourcePhase entries;
   final SearchSourcePhase pages;
@@ -139,6 +146,7 @@ class SearchSourceStates {
     this.priests = SearchSourcePhase.ready,
     this.saints = SearchSourcePhase.ready,
     this.milestones = SearchSourcePhase.ready,
+    this.alerts = SearchSourcePhase.ready,
     this.categories = SearchSourcePhase.ready,
     this.entries = SearchSourcePhase.ready,
     this.pages = SearchSourcePhase.ready,
@@ -153,6 +161,7 @@ class SearchSourceStates {
         SearchSource.priests => priests,
         SearchSource.saints => saints,
         SearchSource.milestones => milestones,
+        SearchSource.alerts => alerts,
         SearchSource.categories => categories,
         SearchSource.entries => entries,
         SearchSource.pages => pages,
@@ -167,6 +176,7 @@ class SearchSourceStates {
         if (features.enabled(Sections.priests) || features.enabled(Sections.departedPriests)) SearchSource.priests,
         if (features.enabled(Sections.saints)) SearchSource.saints,
         if (features.enabled(Sections.milestones)) SearchSource.milestones,
+        if (features.enabled(Sections.alerts)) SearchSource.alerts,
         if (features.enabled(Sections.customSections)) ...const [SearchSource.categories, SearchSource.entries],
         if (features.enabled(Sections.customPages)) SearchSource.pages,
       ];
@@ -266,6 +276,7 @@ class SiteSearchInput {
   final List<Priest> priests;
   final List<Saint> saints;
   final List<Milestone> milestones;
+  final List<Alert> alerts;
   final List<CustomCategory> categories;
   final List<CategoryEntry> entries;
   final List<CustomPage> pages;
@@ -281,6 +292,7 @@ class SiteSearchInput {
     this.priests = const [],
     this.saints = const [],
     this.milestones = const [],
+    this.alerts = const [],
     this.categories = const [],
     this.entries = const [],
     this.pages = const [],
@@ -331,6 +343,35 @@ SearchResult? _matchItem({
     route: route,
     titleMatched: matchesSearchTokens(normTitle, tokens),
   );
+}
+
+String _alertRoute(String? rawLink, FeatureSettings features) {
+  final link = rawLink?.trim() ?? '';
+  if (!link.startsWith('/') || link.startsWith('//')) return '/';
+  final path = Uri.tryParse(link)?.path ?? link;
+  return features.routeEnabled(path) ? link : '/';
+}
+
+List<SearchResult> _searchAlerts(List<String> tokens, SiteSearchInput input) {
+  if (!input.features.enabled(Sections.alerts)) return const [];
+  final visible = input.alerts.where((a) => a.visible);
+  final active = input.now != null ? visibleAlerts(visible, input.now!) : visible.where((a) => a.active);
+  final hits = <SearchResult>[];
+  for (final a in active) {
+    final hit = _matchItem(
+      tokens: tokens,
+      kind: SearchResultKind.alert,
+      id: a.id,
+      titleAr: a.titleAr,
+      titleEn: a.titleEn,
+      subtitleAr: a.bodyAr,
+      subtitleEn: a.bodyEn,
+      extraSearchParts: const [],
+      route: _alertRoute(a.link, input.features),
+    );
+    if (hit != null) hits.add(hit);
+  }
+  return hits;
 }
 
 /// Searches already-loaded public collections in memory and returns non-empty
@@ -593,6 +634,9 @@ List<SearchResultGroup> searchSite(String query, SiteSearchInput input) {
     }
     addGroup(SearchResultKind.milestone, hits);
   }
+
+  // 8. Active announcements / alerts
+  addGroup(SearchResultKind.alert, _searchAlerts(tokens, input));
 
   final pubPages =
       f.enabled(Sections.customPages) ? publicPages(input.pages, now: input.now) : const <CustomPage>[];

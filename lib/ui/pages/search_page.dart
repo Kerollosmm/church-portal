@@ -29,6 +29,7 @@ const Map<String, List<String>> searchPageStrings = {
   'searchKindPriest': ['الآباء الكهنة', 'Priests'],
   'searchKindSaint': ['الشفعاء', 'Patron saints'],
   'searchKindMilestone': ['المحطات', 'Milestones'],
+  'searchKindAlert': ['الإعلانات والتنبيهات', 'Announcements'],
   'searchKindSection': ['الأقسام', 'Sections'],
   'searchKindPage': ['الصفحات', 'Pages'],
   'searchClear': ['مسح', 'Clear'],
@@ -42,6 +43,7 @@ String searchKindLabel(BuildContext context, SearchResultKind kind) => context.t
       SearchResultKind.priest => 'searchKindPriest',
       SearchResultKind.saint => 'searchKindSaint',
       SearchResultKind.milestone => 'searchKindMilestone',
+      SearchResultKind.alert => 'searchKindAlert',
       SearchResultKind.customSection => 'searchKindSection',
       SearchResultKind.customPage => 'searchKindPage',
     });
@@ -112,8 +114,8 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     _commit('', updateRoute: true);
   }
 
-  static SearchSourcePhase _phaseOf(AsyncValue<Object?> value) {
-    if (value.hasValue) return SearchSourcePhase.ready;
+  static SearchSourcePhase _phaseOf(AsyncValue<Object?>? value) {
+    if (value == null || value.hasValue) return SearchSourcePhase.ready;
     if (value.isLoading) return SearchSourcePhase.loading;
     if (value.hasError) return SearchSourcePhase.error;
     return SearchSourcePhase.loading;
@@ -122,33 +124,39 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   ({SiteSearchInput input, SearchSourceStates sources}) _watchSearchData() {
     final features = ref.watch(featuresProvider);
     final now = ref.watch(nowProvider).value ?? DateTime.now();
-    final liturgies = ref.watch(liturgiesProvider);
-    final seasons = ref.watch(seasonsProvider);
-    final meetings = ref.watch(meetingsProvider);
-    final activities = ref.watch(activitiesProvider);
-    final facilities = ref.watch(facilitiesProvider);
-    final priests = ref.watch(priestsProvider);
-    final saints = ref.watch(saintsProvider);
-    final milestones = ref.watch(milestonesProvider);
-    final categories = ref.watch(categoriesProvider);
-    final entries = ref.watch(entriesProvider);
-    final pages = ref.watch(customPagesProvider);
+    final scheduleOn = features.enabled(Sections.schedule);
+    final priestsOn = features.enabled(Sections.priests) || features.enabled(Sections.departedPriests);
+    final customSectionsOn = features.enabled(Sections.customSections);
+
+    final liturgies = scheduleOn ? ref.watch(liturgiesProvider) : null;
+    final seasons = scheduleOn ? ref.watch(seasonsProvider) : null;
+    final meetings = features.enabled(Sections.meetings) ? ref.watch(meetingsProvider) : null;
+    final activities = features.enabled(Sections.activities) ? ref.watch(activitiesProvider) : null;
+    final facilities = features.enabled(Sections.services) ? ref.watch(facilitiesProvider) : null;
+    final priests = priestsOn ? ref.watch(priestsProvider) : null;
+    final saints = features.enabled(Sections.saints) ? ref.watch(saintsProvider) : null;
+    final milestones = features.enabled(Sections.milestones) ? ref.watch(milestonesProvider) : null;
+    final alerts = features.enabled(Sections.alerts) ? ref.watch(alertsProvider) : null;
+    final categories = customSectionsOn ? ref.watch(categoriesProvider) : null;
+    final entries = customSectionsOn ? ref.watch(entriesProvider) : null;
+    final pages = features.enabled(Sections.customPages) ? ref.watch(customPagesProvider) : null;
 
     return (
       input: SiteSearchInput(
         features: features,
         now: now,
-        liturgies: liturgies.value ?? const [],
-        seasons: seasons.value ?? const [],
-        meetings: meetings.value ?? const [],
-        activities: activities.value ?? const [],
-        facilities: facilities.value ?? const [],
-        priests: priests.value ?? const [],
-        saints: saints.value ?? const [],
-        milestones: milestones.value ?? const [],
-        categories: categories.value ?? const [],
-        entries: entries.value ?? const [],
-        pages: pages.value ?? const [],
+        liturgies: liturgies?.value ?? const [],
+        seasons: seasons?.value ?? const [],
+        meetings: meetings?.value ?? const [],
+        activities: activities?.value ?? const [],
+        facilities: facilities?.value ?? const [],
+        priests: priests?.value ?? const [],
+        saints: saints?.value ?? const [],
+        milestones: milestones?.value ?? const [],
+        alerts: alerts?.value ?? const [],
+        categories: categories?.value ?? const [],
+        entries: entries?.value ?? const [],
+        pages: pages?.value ?? const [],
       ),
       sources: SearchSourceStates(
         liturgies: _phaseOf(liturgies),
@@ -159,6 +167,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
         priests: _phaseOf(priests),
         saints: _phaseOf(saints),
         milestones: _phaseOf(milestones),
+        alerts: _phaseOf(alerts),
         categories: _phaseOf(categories),
         entries: _phaseOf(entries),
         pages: _phaseOf(pages),
@@ -185,6 +194,8 @@ class _SearchPageState extends ConsumerState<SearchPage> {
           ref.invalidate(saintsProvider);
         case SearchSource.milestones:
           ref.invalidate(milestonesProvider);
+        case SearchSource.alerts:
+          ref.invalidate(alertsProvider);
         case SearchSource.categories:
           ref.invalidate(rawCategoriesProvider);
         case SearchSource.entries:
