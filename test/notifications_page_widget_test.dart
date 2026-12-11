@@ -1774,12 +1774,9 @@ void main() {
     await tester.tap(find.text('Open sheet'));
     await tester.pumpAndSettle();
 
-    // Before toggling recurring: all leads are marked past for today's web window and primary action is disabled.
+    // Before toggling recurring: all leads are marked past for today's web window and Save is disabled.
     expect(find.text('(Reminder time has passed)'), findsWidgets);
-    expect(
-      tester.widget<FilledButton>(find.byKey(const Key('remindEnableAndSaveBtn'))).onPressed,
-      isNull,
-    );
+    expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Save reminder')).onPressed, isNull);
 
     // One-off Google Calendar link has no RRULE and .ics download uses Blob helper (never data: URL).
     await tester.ensureVisible(find.text('Google Calendar'));
@@ -1806,7 +1803,7 @@ void main() {
     await tester.tap(find.text('Every time (recurring)'));
     await tester.pumpAndSettle();
     expect(find.text('(Reminder time has passed)'), findsNothing);
-    expect(tester.widget<FilledButton>(find.byKey(const Key('remindEnableAndSaveBtn'))).onPressed, isNotNull);
+    expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Save reminder')).onPressed, isNotNull);
 
     // Recurring Google Calendar link and .ics download both include weekly RRULE.
     await tester.ensureVisible(find.text('Google Calendar'));

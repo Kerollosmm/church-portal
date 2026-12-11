@@ -200,7 +200,7 @@ int? initialReminderLead({
   return valid.isEmpty ? null : valid.last;
 }
 
-class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> {
+class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> with WidgetsBindingObserver {
   int? _selectedLead;
   late bool _every;
   bool _storageError = false;
@@ -209,13 +209,24 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _deferredHandle.dispose();
     super.dispose();
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && !(widget.isWeb ?? kIsWeb)) {
+      ref.read(pushEnvProvider).refreshPermission().then((_) {
+        if (mounted) ref.invalidate(pushPermissionProvider);
+      });
+    }
+  }
+
+  @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     final pushSettings = ref.read(pushSettingsProvider);
     final now = ref.read(nowProvider).value ?? DateTime.now();
     _every = widget.existing?.every ?? false;
@@ -267,7 +278,8 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> {
     final prefs = ref.watch(pushPrefsProvider);
     final isBlocked = !pushEnv.isSupported || perm == 'denied';
     final deliveryActive = pushEnv.isSupported && perm == 'granted' && prefs.types.contains(NotifyType.reminders);
-    final canRequestOrEnable = !isBlocked && !deliveryActive;
+    final canWebEnable = !web || pushSettings.canRequestPermission || perm == 'granted';
+    final canRequestOrEnable = !isBlocked && !deliveryActive && canWebEnable;
     final leads = pushSettings.reminderLeads;
     final now = ref.watch(nowProvider).value ?? DateTime.now();
     // Saveable only with an offered lead whose fire time is still ahead.
@@ -727,6 +739,7 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> {
     required PushSettings pushSettings,
   }) async {
     setState(() => _enabling = true);
+    var syncOk = true;
     try {
       if (ref.read(pushPermissionProvider) != 'granted') {
         final res = await pushEnv.requestPermission();
@@ -741,30 +754,44 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> {
         ref.read(pushPrefsProvider.notifier).toggleType(NotifyType.reminders);
       }
       if (web) {
-        await _syncWebPushOnEnable(pushEnv, pushSettings);
+        syncOk = await _syncWebPushOnEnable(pushEnv, pushSettings);
       } else {
         ref.read(notifyPlannerProvider).scheduleReplan();
       }
     } catch (e, st) {
       ErrorReporting.capture(e, st, section: 'notifications', source: 'reminder_sheet_enable');
+      syncOk = false;
     }
     if (!mounted || !context.mounted) return;
     setState(() => _enabling = false);
+    if (!syncOk) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(context.tr('remindStorageError'))),
+      );
+      return;
+    }
+    final now = ref.read(nowProvider).value ?? DateTime.now();
+    final lead = _selectedLead;
+    if (lead == null || !pushSettings.reminderLeads.contains(lead) || _leadPast(lead, now)) {
+      return;
+    }
     _saveReminder(context);
   }
 
-  Future<void> _syncWebPushOnEnable(PushEnv pushEnv, PushSettings pushSettings) async {
+  Future<bool> _syncWebPushOnEnable(PushEnv pushEnv, PushSettings pushSettings) async {
     final loaded = await loadDeferredLibraryWithStaleReload(
       loadLibrary: web_push.loadLibrary,
       section: 'notifications',
       source: 'reminder_sheet_enable',
       handle: _deferredHandle,
     );
-    if (!loaded || !mounted) return;
+    if (!loaded || !mounted) return false;
     final repo = web_push.WebPushRepository.sharedFor(pushEnv);
-    if (!repo.canWriteInEnvironment) return;
-    if (repo.syncedToken == null && pushSettings.vapidKey.trim().isNotEmpty) {
-      await repo.enable(vapidKey: pushSettings.vapidKey);
+    if (!repo.canWriteInEnvironment) return true;
+    if (repo.syncedToken == null) {
+      if (pushSettings.vapidKey.trim().isEmpty) return false;
+      final token = await repo.enable(vapidKey: pushSettings.vapidKey);
+      if (token == null) return false;
     }
     if (repo.syncedToken != null && mounted) {
       await repo.syncPreferences(
@@ -772,6 +799,7 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> {
         reminders: ref.read(userRemindersProvider),
       );
     }
+    return repo.syncedToken != null;
   }
 }
 
@@ -937,6 +965,8 @@ class MyRemindersSection extends ConsumerWidget {
     final messenger = ScaffoldMessenger.of(context);
     final msg = context.tr('remindDeletedMsg');
     final undoLabel = context.tr('remindUndoAction');
+    final storageErrMsg = context.tr('remindStorageError');
+    final fullErrMsg = context.tr('myRemindersMaxReached');
     notifier.remove(r.eventKey, occurrence: r.occurrence);
     messenger
       ..hideCurrentSnackBar()
@@ -946,7 +976,14 @@ class MyRemindersSection extends ConsumerWidget {
           content: Text(msg),
           action: SnackBarAction(
             label: undoLabel,
-            onPressed: () => notifier.put(r),
+            onPressed: () {
+              final res = notifier.put(r);
+              if (res == ReminderPutResult.storageError) {
+                messenger.showSnackBar(SnackBar(content: Text(storageErrMsg)));
+              } else if (res == ReminderPutResult.full) {
+                messenger.showSnackBar(SnackBar(content: Text(fullErrMsg)));
+              }
+            },
           ),
         ),
       );
