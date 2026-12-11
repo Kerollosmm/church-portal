@@ -304,8 +304,26 @@ String inboxBoxOf(Map<String, dynamic> m) {
   return c is String && c.isNotEmpty ? c : 'c1';
 }
 
-/// Whether a message counts as still open (new) in the inbox.
-bool messageIsOpen(Map<String, dynamic> m) => (m['status'] ?? MessageStatus.newMsg) == MessageStatus.newMsg;
+/// Whether an inbox message is a hall-booking request (either explicitly via
+/// `kind == 'booking'` or via the legacy pre-kind booking-category shape).
+bool isBookingMessage(Map<String, dynamic> m, {ContactSettings? settings, ContactCategory? category}) {
+  if (m['kind'] == ContactKinds.booking) return true;
+  if (m['kind'] != null || m['preferredDate'] == null) return false;
+  final cat = category ?? settings?.bySlot(m['category'] is String ? m['category'] as String : 'c1');
+  return cat?.isBooking ?? false;
+}
+
+/// Whether a message counts as still open (`new`, or `contacted` for in-progress
+/// hall bookings) in the inbox.
+bool messageIsOpen(Map<String, dynamic> m) {
+  final status = m['status'] ?? MessageStatus.newMsg;
+  return status == MessageStatus.newMsg || status == MessageStatus.contacted;
+}
+
+/// Target status when bulk-marking inbox messages as handled, or `null` for
+/// hall bookings whose status set ([MessageStatus.booking]) excludes `handled`.
+String? bulkHandledStatusForMessage(Map<String, dynamic> m, {ContactSettings? settings, ContactCategory? category}) =>
+    isBookingMessage(m, settings: settings, category: category) ? null : MessageStatus.handled;
 
 /// A fresh subtype key for a row the admin adds (unique within [taken]).
 String newSubtypeKey(Iterable<String> taken) {

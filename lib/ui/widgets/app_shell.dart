@@ -22,6 +22,7 @@ import '../../state/providers.dart';
 import '../pages/category_page.dart' show categoryIcon;
 import 'common.dart' show launchInstallEntry;
 import 'coptic_cross.dart';
+import 'deferred_action.dart';
 import 'golden.dart';
 import 'install_banner.dart';
 import 'offline_banner.dart';
@@ -225,6 +226,7 @@ class _AppShellState extends ConsumerState<AppShell> {
   ProviderSubscription<PushPrefs>? _pushPrefsSub;
   void Function()? _unlistenInstall;
   dynamic _webPushRepo;
+  final DeferredActionHandle _deferredHandle = DeferredActionHandle();
 
   String get location => widget.location;
 
@@ -256,9 +258,14 @@ class _AppShellState extends ConsumerState<AppShell> {
     final pushEnv = ref.read(pushEnvProvider);
     final hasToken = _webPushRepo?.syncedToken != null || readWebPushStorageState(pushEnv)?.syncedToken != null;
     if (!hasToken) return;
+    final loaded = await loadDeferredLibraryWithStaleReload(
+      loadLibrary: web_push.loadLibrary,
+      section: 'notifications',
+      source: 'web_push_sync',
+      handle: _deferredHandle,
+    );
+    if (!loaded || !mounted) return;
     try {
-      await web_push.loadLibrary();
-      if (!mounted) return;
       final repo = web_push.WebPushRepository.sharedFor(pushEnv);
       _webPushRepo = repo;
       if (repo.syncedToken == null) return;
@@ -313,13 +320,13 @@ class _AppShellState extends ConsumerState<AppShell> {
         final prefs = ref.read(pushPrefsProvider);
         final hasPending = hasPendingWebPushSync(pushEnv);
         if (prefs.types.isNotEmpty || hasPending) {
-          try {
-            await web_push.loadLibrary();
-          } catch (e, st) {
-            ErrorReporting.capture(e, st, section: 'deferred_chunk', source: 'web_push_repository');
-            return;
-          }
-          if (!mounted) return;
+          final loaded = await loadDeferredLibraryWithStaleReload(
+            loadLibrary: web_push.loadLibrary,
+            section: 'deferred_chunk',
+            source: 'web_push_repository',
+            handle: _deferredHandle,
+          );
+          if (!loaded || !mounted) return;
           try {
             final repo = web_push.WebPushRepository.sharedFor(pushEnv);
             _webPushRepo = repo;
@@ -355,6 +362,7 @@ class _AppShellState extends ConsumerState<AppShell> {
 
   @override
   void dispose() {
+    _deferredHandle.dispose();
     _unlistenInstall?.call();
     _deepLinksSub?.cancel();
     _remindersSub?.close();
@@ -892,6 +900,18 @@ class _AppDrawer extends ConsumerWidget {
     required this.isWeb,
   });
 
+  void _popAndGo(BuildContext context, String path) {
+    final scaffold = Scaffold.maybeOf(context);
+    if (scaffold != null && scaffold.isEndDrawerOpen) {
+      scaffold.closeEndDrawer();
+    } else {
+      Navigator.of(context).pop();
+    }
+    if (hostContext.mounted) {
+      GoRouter.of(hostContext).go(path);
+    }
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final items = visibleNavItems(ref.watch(featuresProvider), showAsk: showAsk);
@@ -936,10 +956,7 @@ class _AppDrawer extends ConsumerWidget {
                 selected: _isNavSelected(location, i.path),
                 selectedColor: context.pal.onBar,
                 selectedTileColor: context.pal.bar,
-                onTap: () {
-                  Navigator.of(context).pop();
-                  context.go(i.path);
-                },
+                onTap: () => _popAndGo(context, i.path),
               ),
             ),
         ]);
@@ -980,10 +997,7 @@ class _AppDrawer extends ConsumerWidget {
                           backgroundColor: context.pal.onBar.withValues(alpha: 0.14),
                         ),
                         icon: const Icon(Icons.search_rounded),
-                        onPressed: () {
-                          Navigator.of(context).pop();
-                          context.go('/search');
-                        },
+                        onPressed: () => _popAndGo(context, '/search'),
                       ),
                       const SizedBox(width: 4),
                       IconButton(
@@ -1004,10 +1018,7 @@ class _AppDrawer extends ConsumerWidget {
                     children: [
                       GestureDetector(
                         key: const ValueKey('drawer-seal-open-notifications'),
-                        onLongPress: () {
-                          Navigator.of(context).pop();
-                          context.go('/notifications');
-                        },
+                        onLongPress: () => _popAndGo(context, '/notifications'),
                         child: Container(
                           padding: const EdgeInsets.all(1.5),
                           decoration: BoxDecoration(

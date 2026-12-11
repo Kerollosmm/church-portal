@@ -729,8 +729,9 @@ void main() {
       expect(inboxBoxOf({'category': 'c2'}), 'c2');
       expect(inboxBoxOf({'name': 'legacy'}), 'c1');
       expect(messageIsOpen({'status': 'new'}), isTrue);
+      expect(messageIsOpen({'status': 'contacted'}), isTrue);
       expect(messageIsOpen({}), isTrue);
-      for (final s in ['handled', 'contacted', 'confirmed', 'declined']) {
+      for (final s in ['handled', 'confirmed', 'declined']) {
         expect(messageIsOpen({'status': s}), isFalse);
       }
     });
