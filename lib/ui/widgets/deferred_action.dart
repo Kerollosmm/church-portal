@@ -244,6 +244,7 @@ Future<void> runDeferredAction({
     final override = debugDeferredActionLoader;
     await (override != null ? override(source, loadLibrary) : loadLibrary());
   } catch (e, st) {
+    if (handle?.isDisposed ?? false) return;
     final attemptReload = debugDeferredActionAttemptReload ?? reloadStaleDeferredChunk;
     if (attemptReload(e)) {
       final timedOut = await _waitReloadFallback(handle);
@@ -291,6 +292,7 @@ Future<bool> loadDeferredLibraryWithStaleReload({
     await (override != null ? override(source, loadLibrary) : loadLibrary());
     return true;
   } catch (e, st) {
+    if (handle?.isDisposed ?? false) return false;
     final attemptReload = debugDeferredActionAttemptReload ?? reloadStaleDeferredChunk;
     if (attemptReload(e)) {
       final timedOut = await _waitReloadFallback(handle);

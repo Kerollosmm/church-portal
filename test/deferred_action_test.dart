@@ -777,5 +777,33 @@ void main() {
       );
       expect(ok, isFalse);
     });
+
+    testWidgets('skips stale-chunk reload when owner handle is already disposed', (tester) async {
+      final completer = Completer<void>();
+      var reloadCalled = false;
+      debugDeferredActionLoader = (source, load) => completer.future;
+      debugDeferredActionAttemptReload = (_) {
+        reloadCalled = true;
+        return true;
+      };
+      addTearDown(() {
+        debugDeferredActionLoader = null;
+        debugDeferredActionAttemptReload = null;
+      });
+
+      final handle = DeferredActionHandle();
+      final future = loadDeferredLibraryWithStaleReload(
+        loadLibrary: () async {},
+        section: 'deferred_chunk',
+        source: 'web_push_repository',
+        handle: handle,
+      );
+      handle.dispose();
+      completer.completeError(DeferredLoadException('Loading web_push failed: not loaded'));
+
+      final ok = await future;
+      expect(ok, isFalse);
+      expect(reloadCalled, isFalse);
+    });
   });
 }
