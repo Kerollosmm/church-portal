@@ -69,7 +69,7 @@
   same-origin-allow-popups`.
 - بناء الويب في `ci.yml` و `deploy.yml` يضيف `--source-maps` (خرائط المصدر لأخطاء أوضح في Sentry و Lighthouse).
 - **تحسين مسار الإقلاع الحرج والكاش (`ADR-122` / P1)**:
-  - لا ينتظر `ErrorReporting.run` تهيئة Sentry قبل تشغيل الواجهة؛ تبدأ `runApp` فورًا وتُؤجَّل `SentryFlutter.init` لما بعد أول إطار (+500 مللي ثانية) مع حفظ حتى 16 خطأ مبكرًا لإرسالها لاحقًا واحترام مفتاح إيقاف التقارير في `/admin`.
+  - لا ينتظر `ErrorReporting.run` تهيئة Sentry قبل تشغيل الواجهة؛ تبدأ `runApp` فورًا وتُؤجَّل `SentryFlutter.init` حتى `ContentReady.whenIdle` على الويب (وبعد أول إطار + 500 مللي ثانية على المنصات الأخرى) مع حفظ حتى 16 خطأ مبكرًا لإرسالها لاحقًا واحترام مفتاح إيقاف التقارير في `/admin`.
   - تُعطى إشارات التحميل المسبق لحزم Firebase (`firebase-app.js` و`firebase-firestore-pipelines.js`) في `web/index.html` أولوية منخفضة (`fetchpriority="low"`)، ويضيف سكربت `tool/fingerprint_web_bundle.py` وسم `<link rel="preload" href="main.<hash>.dart.js" as="script" fetchpriority="high">` داخل `index.html` وصفحات المسارات الثابتة تلقائيًا.
   - استبدال `no-cache, no-store, must-revalidate` في `firebase.json` للمسارات و`**/*.html` و`flutter_bootstrap.js` بـ `no-cache, max-age=0, must-revalidate` بما يسمح لـ `bfcache` باستعادة الصفحة عند الرجوع دون إرسال طلب أو إعادة فحص HTML، مع التحقق من الخادم عند كل طلب أو تحميل عادي.
 - **أدوات قياس الأداء وخط الأساس (ADR-121 / P0)**:

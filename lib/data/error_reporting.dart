@@ -14,6 +14,7 @@ import 'package:flutter/widgets.dart';
 import 'package:sentry_flutter/sentry_flutter.dart';
 
 import '../config/app_config.dart';
+import '../core/content_ready.dart';
 import '../domain/error_privacy.dart';
 import 'sentry_js_gate.dart';
 
@@ -448,7 +449,8 @@ class ErrorReporting {
     _previousPlatformOnError = null;
   }
 
-  static Future<void> _defaultWaitAfterFirstFrame() async {
+  static Future<void> _defaultWaitBeforeInit() async {
+    if (ContentReady.isWeb) return ContentReady.whenIdle;
     final binding = WidgetsFlutterBinding.ensureInitialized();
     final completer = Completer<void>();
     final fallback = Timer(const Duration(seconds: 2), () {
@@ -465,7 +467,7 @@ class ErrorReporting {
   static Future<void> _initAfterBoot(_DeferredSentryConfig config) async {
     _PendingEnvelopeTransport? pendingTransport;
     try {
-      await (debugWaitBeforeInit ?? _defaultWaitAfterFirstFrame)();
+      await (debugWaitBeforeInit ?? _defaultWaitBeforeInit)();
       if (!gate.enabled) {
         _restoreEarlyErrorHandlers();
         _initPending = false;
@@ -577,8 +579,9 @@ class ErrorReporting {
   /// Starts [appRunner] immediately without blocking boot on Sentry SDK
   /// initialization. When a DSN is configured, installs temporary early-boot
   /// error handlers (`FlutterError.onError`, `PlatformDispatcher.onError`, and
-  /// `runZonedGuarded` on web), defers `SentryFlutter.init` past the first
-  /// frame (+500 ms), and flushes buffered pre-init captures once active.
+  /// `runZonedGuarded` on web), defers `SentryFlutter.init` until
+  /// [ContentReady.whenIdle] on web (or past the first frame + 500 ms on
+  /// non-web platforms), and flushes buffered pre-init captures once active.
   static Future<void> run(FutureOr<void> Function() appRunner, {String? dsn, String? environment, String? release}) async {
     _registerGateListener();
     final useDsn = dsn ?? AppConfig.sentryDsn;

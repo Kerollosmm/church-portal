@@ -153,8 +153,9 @@ flowchart TD
 0. `main()` = `ErrorReporting.run(_start)` (PR #24, ADR-034; deferred in P1, ADR-122): with a Sentry DSN (release builds, or
    `--dart-define=SENTRY_DSN=…`), installs temporary `FlutterError.onError` / `PlatformDispatcher.onError` handlers
    (plus `runZonedGuarded` on web and `appRunner` error capture) so early uncaught errors buffer into the pre-init
-   queue while `appRunner()` (`_start()`) runs immediately without blocking boot; Sentry initializes after the first
-   Flutter frame (+500 ms) via `SentryFlutter.init` (restoring the true original handlers right before handoff), syncs
+   queue while `appRunner()` (`_start()`) runs immediately without blocking boot; Sentry initializes after
+   `ContentReady.whenIdle` on web (or after the first Flutter frame + 500 ms on non-web platforms) via
+   `SentryFlutter.init` (restoring the true original handlers right before handoff), syncs
    `ErrorReporting.route`, flushes up to 16 buffered pre-init captures, activates the Sentry JS gate on web, and
    skips/closes if `ErrorReporting.gate` turns off beforehand. Without a DSN `_start()` simply runs. Never throws
    because of Sentry.

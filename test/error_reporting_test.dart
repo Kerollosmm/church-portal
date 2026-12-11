@@ -4,6 +4,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:ui' show PlatformDispatcher;
 
+import 'package:church_portal/core/content_ready.dart';
 import 'package:church_portal/data/admin_repository.dart';
 import 'package:church_portal/data/content_repository.dart';
 import 'package:church_portal/data/error_reporting.dart';
@@ -980,6 +981,125 @@ void main() {
       await ErrorReporting.debugInitFuture;
       await ErrorReporting.debugLastFlushFuture;
       expect(transport.sent.single, contains('widget error during webSdk download'));
+    });
+
+    test('default web deferral waits for ContentReady.signal and idle callback while buffering early errors', () async {
+      ContentReady.resetForTest();
+      ErrorReporting.gate.reset();
+      addTearDown(() async {
+        ContentReady.resetForTest();
+        ErrorReporting.debugWaitBeforeInit = null;
+        ErrorReporting.debugInitSentry = null;
+        ErrorReporting.resetForTesting();
+        ErrorReporting.gate.reset();
+        await Sentry.close();
+      });
+
+      void Function()? scheduledIdle;
+      ContentReady.debugIsWebOverride = true;
+      ContentReady.debugAfterIdleOverride = (cb) => scheduledIdle = cb;
+
+      final transport = _RecordingTransport();
+      var initCalls = 0;
+      ErrorReporting.debugInitSentry = (configureOptions) async {
+        final opts = SentryFlutterOptions();
+        configureOptions(opts);
+        initCalls++;
+        await Sentry.init((o) {
+          o.dsn = opts.dsn;
+          o.beforeSend = opts.beforeSend;
+          o.transport = transport;
+        });
+      };
+
+      await ErrorReporting.run(
+        () => ErrorReporting.capture(StateError('pre-idle boot err mina@example.com'), StackTrace.current,
+            section: 'content:settings'),
+        dsn: 'https://public@o1.ingest.de.sentry.io/1',
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(initCalls, 0);
+      expect(ErrorReporting.active, isFalse);
+
+      // ContentReady.signal alone does not initialize until the idle callback runs.
+      ErrorReporting.gate.update(true);
+      ContentReady.signal();
+      await Future<void>.delayed(Duration.zero);
+      expect(initCalls, 0);
+      expect(scheduledIdle, isNotNull);
+
+      scheduledIdle!();
+      await ErrorReporting.debugInitFuture;
+      await ErrorReporting.debugLastFlushFuture;
+      expect(initCalls, 1);
+      expect(ErrorReporting.active, isTrue);
+      expect(transport.sent.single, contains('pre-idle boot err [email]'));
+    });
+
+    test('default web deferral skips Sentry init if gate turns off before ContentReady.whenIdle', () async {
+      ContentReady.resetForTest();
+      ErrorReporting.gate.reset();
+      addTearDown(() {
+        ContentReady.resetForTest();
+        ErrorReporting.debugWaitBeforeInit = null;
+        ErrorReporting.debugInitSentry = null;
+        ErrorReporting.resetForTesting();
+        ErrorReporting.gate.reset();
+      });
+
+      void Function()? scheduledIdle;
+      ContentReady.debugIsWebOverride = true;
+      ContentReady.debugAfterIdleOverride = (cb) => scheduledIdle = cb;
+
+      var initCalls = 0;
+      ErrorReporting.debugInitSentry = (_) async {
+        initCalls++;
+      };
+
+      await ErrorReporting.run(
+        () => ErrorReporting.capture(StateError('dropped before idle'), StackTrace.current, section: 'content:alerts'),
+        dsn: 'https://public@o1.ingest.de.sentry.io/1',
+      );
+      ErrorReporting.gate.update(false);
+      ContentReady.signal();
+      scheduledIdle!();
+      await ErrorReporting.debugInitFuture;
+
+      expect(initCalls, 0);
+      expect(ErrorReporting.active, isFalse);
+    });
+
+    testWidgets('default non-web deferral preserves first-frame plus 500 ms wait without waiting for ContentReady',
+        (tester) async {
+      ContentReady.resetForTest();
+      ErrorReporting.gate.reset();
+      addTearDown(() {
+        ContentReady.resetForTest();
+        ErrorReporting.debugWaitBeforeInit = null;
+        ErrorReporting.debugInitSentry = null;
+        ErrorReporting.resetForTesting();
+        ErrorReporting.gate.reset();
+      });
+
+      ContentReady.debugIsWebOverride = false;
+      var initCalls = 0;
+      ErrorReporting.debugInitSentry = (_) async {
+        initCalls++;
+      };
+
+      await ErrorReporting.run(() {}, dsn: 'https://public@o1.ingest.de.sentry.io/1');
+      ErrorReporting.gate.update(true);
+      await tester.pumpWidget(const SizedBox.shrink());
+      expect(initCalls, 0);
+
+      await tester.pump(const Duration(milliseconds: 499));
+      expect(initCalls, 0);
+
+      await tester.pump(const Duration(milliseconds: 1));
+      await ErrorReporting.debugInitFuture;
+      expect(initCalls, 1);
+      expect(ErrorReporting.active, isTrue);
+      expect(ContentReady.signalled, isFalse);
     });
   });
 }
