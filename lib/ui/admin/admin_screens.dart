@@ -2059,7 +2059,14 @@ class _InfoChip extends StatelessWidget {
           borderRadius: BorderRadius.circular(10),
           border: Border.all(color: context.pal.primary.withValues(alpha: 0.35)),
         ),
-        child: Text(text, style: TextStyle(fontSize: 12.5, color: context.pal.primary, fontWeight: FontWeight.w700)),
+        child: Text(
+          text,
+          style: TextStyle(
+            fontSize: 12.5,
+            color: context.pal.pillForeground(context.pal.primary, alpha: 0),
+            fontWeight: FontWeight.w700,
+          ),
+        ),
       );
 }
 
@@ -2140,6 +2147,7 @@ class _AdminsScreenState extends State<AdminsScreen> {
 
   Widget _tile(BuildContext context, AdminDoc a) {
     final self = a.id == widget.selfUid;
+    final selfFg = self ? context.pal.pillForeground(context.pal.primary, alpha: 0.1) : null;
     final role = a.data['role'] == AdminRoles.owner ? AdminRoles.owner : AdminRoles.editor;
     final active = a.active;
     final expiresAt = a.expiresAt;
@@ -2194,11 +2202,11 @@ class _AdminsScreenState extends State<AdminsScreen> {
                   spacing: 6,
                   runSpacing: 2,
                   children: [
-                    Icon(Icons.verified_user_outlined, size: 16, color: context.pal.primary),
+                    Icon(Icons.verified_user_outlined, size: 16, color: selfFg),
                     Text(
                       context.tr('selfActiveTag'),
                       style: TextStyle(
-                        color: context.pal.primary,
+                        color: selfFg,
                         fontWeight: FontWeight.w700,
                         fontSize: 12,
                       ),

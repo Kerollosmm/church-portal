@@ -922,7 +922,7 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
 
   void _snack(String text, {bool error = false}) {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-      content: Text(text),
+      content: Text(text, style: error ? TextStyle(color: context.pal.onAlert) : null),
       backgroundColor: error ? context.pal.alert : null,
     ));
   }
@@ -1431,15 +1431,7 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
           runSpacing: 6,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-              decoration: BoxDecoration(color: color.withValues(alpha: 0.14), borderRadius: BorderRadius.circular(20)),
-              child: Row(mainAxisSize: MainAxisSize.min, children: [
-                Icon(icon, size: 14, color: color),
-                const SizedBox(width: 4),
-                Text(label, style: TextStyle(color: color, fontWeight: FontWeight.bold, fontSize: 12)),
-              ]),
-            ),
+            _PhasePill(label: label, color: color, icon: icon),
             Text(_whenText(row.atUtc), style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
           ],
         ),
@@ -1802,7 +1794,11 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
               FilledButton.icon(
                 key: const ValueKey('save-push'),
                 icon: _saving
-                    ? SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: context.pal.onPrimary))
+                    ? SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2, color: context.pal.disabledSpinnerFor()),
+                      )
                     : const Icon(Icons.check),
                 label: Text(context.tr(_editingExisting ? 'nm_saveChanges' : 'nm_schedule')),
                 onPressed: _saving ? null : _saveDraft,
@@ -2238,15 +2234,7 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
           ]),
         ),
         const SizedBox(width: 8),
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-          decoration: BoxDecoration(color: color.withValues(alpha: 0.14), borderRadius: BorderRadius.circular(20)),
-          child: Row(mainAxisSize: MainAxisSize.min, children: [
-            Icon(icon, size: 13, color: color),
-            const SizedBox(width: 3),
-            Text(label, style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: color)),
-          ]),
-        ),
+        _PhasePill(label: label, color: color, icon: icon, iconSize: 13, fontSize: 11.5, gap: 3),
       ]),
     );
   }
@@ -2447,6 +2435,37 @@ class _LinkPickerDialogState extends State<_LinkPickerDialog> {
         ),
       ),
       actions: [TextButton(onPressed: () => Navigator.pop(context), child: Text(context.tr('cancel')))],
+    );
+  }
+}
+
+class _PhasePill extends StatelessWidget {
+  final String label;
+  final Color color;
+  final IconData icon;
+  final double iconSize;
+  final double fontSize;
+  final double gap;
+  const _PhasePill({
+    required this.label,
+    required this.color,
+    required this.icon,
+    this.iconSize = 14,
+    this.fontSize = 12,
+    this.gap = 4,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final fg = context.pal.pillForeground(color);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(color: color.withValues(alpha: 0.14), borderRadius: BorderRadius.circular(20)),
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        Icon(icon, size: iconSize, color: fg),
+        SizedBox(width: gap),
+        Text(label, style: TextStyle(color: fg, fontWeight: FontWeight.bold, fontSize: fontSize)),
+      ]),
     );
   }
 }

@@ -99,10 +99,10 @@ class _PagePreviewScreenState extends State<PagePreviewScreen> {
             TextButton.icon(
               key: const Key('preview-lang-toggle'),
               onPressed: _toggleLanguage,
-              icon: Icon(Icons.translate_rounded, size: 18, color: context.pal.onPrimaryAccent),
+              icon: Icon(Icons.translate_rounded, size: 18, color: context.pal.ink),
               label: Text(
                 _previewLocale.languageCode == 'ar' ? 'English' : 'العربية',
-                style: TextStyle(color: context.pal.onPrimaryAccent, fontWeight: FontWeight.w700),
+                style: TextStyle(color: context.pal.ink, fontWeight: FontWeight.w700),
               ),
             ),
         ],

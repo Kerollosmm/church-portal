@@ -900,7 +900,11 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
               const SizedBox(height: 14),
               FilledButton.icon(
                 icon: _requestingPermission
-                    ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                    ? SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2, color: pal.disabledSpinnerFor()),
+                      )
                     : const Icon(Icons.notifications_active),
                 label: Text(_requestingPermission
                     ? context.tr('notificationsAllowing')

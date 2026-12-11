@@ -929,7 +929,8 @@ class _ContactFormState extends ConsumerState<ContactForm> {
               onPressed: (_sending || hasPendingWrites) ? null : _submit,
               icon: _sending
                   ? SizedBox.square(
-                      dimension: 18, child: CircularProgressIndicator(strokeWidth: 2, color: context.pal.onBar))
+                      dimension: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2, color: context.pal.disabledSpinnerFor()))
                   : Icon(hasPendingWrites ? Icons.schedule_send_rounded : Icons.send_rounded),
               label: Text(context.tr(_sending ? 'sending' : 'send')),
             ),

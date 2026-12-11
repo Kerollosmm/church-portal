@@ -523,4 +523,64 @@ void main() {
     expect(ring.gradient, isA<SweepGradient>());
     expect(ring.boxShadow, isNotEmpty);
   });
+
+  group('PR 11.2: 7-occasion contrast & token checks', () {
+    for (final key in ThemePresets.occasions) {
+      test('$key: onAlert keeps >= 4.5:1 on alert in SceneAccents & ColorScheme', () {
+        final p = ThemePresets.palettes[key]!;
+        final accents = SceneAccents.of(key, p);
+        final oc = OccasionColors(p, key: key);
+        expect(accents.all, contains(accents.onAlert));
+        expect(accents.checks(p).where((c) => c.role == 'onAlert' && c.passes), isNotEmpty);
+        expect((oc.onAlert, buildTheme(const Locale('ar'), palette: p, key: key).colorScheme.onError),
+            (Color(accents.onAlert), oc.onAlert));
+        expect(contrastRatio(oc.onAlert.toARGB32(), oc.alert.toARGB32()), greaterThanOrEqualTo(kBodyContrast));
+      });
+
+      test('$key: translucent AppBar foregrounds (primary & ink) keep >= 4.5:1', () {
+        final p = ThemePresets.palettes[key]!;
+        final theme = buildTheme(const Locale('ar'), palette: p, key: key);
+        final grounds = [
+          p.background,
+          blendOver(p.background, 0.92, p.surface),
+          blendOver(p.background, 0.92, kBlack),
+          blendOver(p.background, 0.92, kWhite),
+        ];
+        expect((theme.appBarTheme.backgroundColor!.toARGB32() >> 24) & 0xFF, lessThan(255));
+        expect([for (final g in grounds) if (contrastRatio(p.primary, g) < kBodyContrast) colorToHex(g)], isEmpty);
+        expect([for (final g in grounds) if (contrastRatio(p.ink, g) < kBodyContrast) colorToHex(g)], isEmpty);
+      });
+
+      test('$key: disabled FilledButton spinners keep >= 3:1 contrast', () {
+        final p = ThemePresets.palettes[key]!;
+        final oc = OccasionColors(p, key: key);
+        final bad = [
+          for (final s in [oc.disabledSpinnerFor(), oc.disabledSpinnerFor(oc.alert)])
+            for (final g in oc.disabledButtonGrounds)
+              if (contrastRatio(s.toARGB32(), g.toARGB32()) < kNonTextContrast) colorToHex(g.toARGB32()),
+        ];
+        expect(bad, isEmpty);
+      });
+
+      test('$key: admin status pills keep >= 4.5:1 contrast', () {
+        final p = ThemePresets.palettes[key]!;
+        final oc = OccasionColors(p, key: key);
+        final bad = [
+          for (final tint in [oc.primary, oc.success, oc.goldText, oc.alert, oc.muted])
+            for (final base in [oc.surface, oc.surfaceAlt, oc.background])
+              for (final bg in [base.toARGB32(), Color.alphaBlend(tint.withValues(alpha: 0.14), base).toARGB32()])
+                if (contrastRatio(oc.pillForeground(tint).toARGB32(), bg) < kBodyContrast) colorToHex(bg),
+        ];
+        expect(bad, isEmpty);
+      });
+
+      test('$key: Android update button foreground keeps >= 4.5:1 on primary', () {
+        final p = ThemePresets.palettes[key]!;
+        final oc = OccasionColors(p, key: key);
+        final fg = readableOn(oc.onPrimary, [oc.primary]);
+        expect(fg, oc.onPrimary);
+        expect(contrastRatio(fg.toARGB32(), oc.primary.toARGB32()), greaterThanOrEqualTo(kBodyContrast));
+      });
+    }
+  });
 }

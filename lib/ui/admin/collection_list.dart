@@ -2312,7 +2312,10 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(context.tr('cancel'))),
           FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: context.pal.alert),
+            style: FilledButton.styleFrom(
+              backgroundColor: context.pal.alert,
+              foregroundColor: context.pal.onAlert,
+            ),
             onPressed: () => Navigator.pop(ctx, true),
             child: Text(context.tr('delete')),
           ),
@@ -2968,14 +2971,17 @@ class _Tag extends StatelessWidget {
   const _Tag(this.text, this.color, {this.margin = const EdgeInsetsDirectional.only(start: 6)});
 
   @override
-  Widget build(BuildContext context) => Container(
-        margin: margin,
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-        decoration: BoxDecoration(
-          color: color.withValues(alpha: 0.14),
-          borderRadius: BorderRadius.circular(8),
-          border: Border.all(color: color.withValues(alpha: 0.6)),
-        ),
-        child: Text(text, style: TextStyle(fontSize: 11, color: color, fontWeight: FontWeight.w700)),
-      );
+  Widget build(BuildContext context) {
+    final fg = context.pal.pillForeground(color);
+    return Container(
+      margin: margin,
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: color.withValues(alpha: 0.6)),
+      ),
+      child: Text(text, style: TextStyle(fontSize: 11, color: fg, fontWeight: FontWeight.w700)),
+    );
+  }
 }

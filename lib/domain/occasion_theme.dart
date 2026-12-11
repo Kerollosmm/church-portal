@@ -444,8 +444,8 @@ class SceneAccents {
   /// "Sample data" / "pending" notice box: ground, edge, text.
   final int notice, noticeEdge, noticeInk;
 
-  /// Alert notice ground, alert text, success text.
-  final int alertGround, alert, success;
+  /// Alert notice ground, alert text/fill, text on [alert], success text.
+  final int alertGround, alert, onAlert, success;
 
   /// Live-stream banner ground and its text.
   final int live, onLive;
@@ -475,6 +475,7 @@ class SceneAccents {
     required this.noticeInk,
     required this.alertGround,
     required this.alert,
+    required this.onAlert,
     required this.success,
     required this.live,
     required this.onLive,
@@ -510,6 +511,7 @@ class SceneAccents {
         noticeInk: p.ink,
         alertGround: 0xFFFFF4E0,
         alert: _alertBase,
+        onAlert: kWhite,
         success: _successBase,
         live: _alertBase,
         onLive: kWhite,
@@ -520,11 +522,13 @@ class SceneAccents {
   factory SceneAccents.derive(ThemePalette p) {
     final dark = p.dark;
     final panel = p.panelGrounds;
+    final alertGround = mixColor(p.surface, dark ? crimson : _alertBase, dark ? 0.18 : 0.06);
+    final alert = ensureContrast(_alertBase, [...panel, alertGround]);
+    final onAlert = ensureContrast(dark ? p.background : kWhite, [alert]);
     if (dark) {
       // Black cloth: charcoal bands with ink text and a silver accent, a
       // crimson edge, ash ornaments, greyed halos. No gold, no violet.
       final ornament = mixColor(p.muted, p.background, 0.3);
-      final alertGround = mixColor(p.surface, crimson, 0.18);
       return SceneAccents(
         ornament: ornament,
         bar: p.surfaceAlt,
@@ -546,7 +550,8 @@ class SceneAccents {
         noticeEdge: mixColor(p.goldText, p.background, 0.5),
         noticeInk: ensureContrast(p.ink, [mixColor(p.surfaceAlt, p.goldText, 0.08)]),
         alertGround: alertGround,
-        alert: ensureContrast(_alertBase, [...panel, alertGround]),
+        alert: alert,
+        onAlert: onAlert,
         success: ensureContrast(_successBase, panel),
         live: crimson,
         onLive: ensureContrast(p.ink, [crimson]),
@@ -556,7 +561,6 @@ class SceneAccents {
     final ornament = mixColor(p.onPrimaryAccent, p.goldText, 0.3);
     final ribbon = mixColor(p.muted, p.primary, 0.35);
     final notice = mixColor(p.surface, p.onPrimaryAccent, 0.25);
-    final alertGround = mixColor(p.surface, _alertBase, 0.06);
     return SceneAccents(
       ornament: ornament,
       bar: p.primary,
@@ -577,7 +581,8 @@ class SceneAccents {
       noticeEdge: mixColor(p.onPrimaryAccent, p.goldText, 0.2),
       noticeInk: ensureContrast(p.ink, [notice]),
       alertGround: alertGround,
-      alert: ensureContrast(_alertBase, [...panel, alertGround]),
+      alert: alert,
+      onAlert: onAlert,
       success: ensureContrast(_successBase, panel),
       live: _alertBase,
       onLive: kWhite,
@@ -606,7 +611,7 @@ class SceneAccents {
   List<int> get all => [
         ornament, bar, barDeep, onBar, onBarAccent, ?barEdge, ribbon, ribbonText, //
         sepiaTop, sepiaBottom, sepiaEdge, glow, haloInner, haloMid, haloOuter, shadow, notice, noticeEdge,
-        noticeInk, alertGround, alert, success, live, onLive, cross,
+        noticeInk, alertGround, alert, onAlert, success, live, onLive, cross,
       ];
 
   /// Text-bearing pairs (≥ 4.5:1) on [p].
@@ -619,6 +624,7 @@ class SceneAccents {
         for (final g in [sepiaTop, sepiaBottom]) ContrastCheck('ink', p.ink, g, kBodyContrast, 'sepia'),
         ContrastCheck('noticeInk', noticeInk, notice, kBodyContrast, 'notice'),
         for (final g in [...p.panelGrounds, alertGround]) ContrastCheck('alert', alert, g, kBodyContrast, 'alert'),
+        ContrastCheck('onAlert', onAlert, alert, kBodyContrast, 'alert'),
         ContrastCheck('ink', p.ink, alertGround, kBodyContrast, 'alert'),
         for (final g in p.panelGrounds) ContrastCheck('success', success, g, kBodyContrast, 'panel'),
         ContrastCheck('onLive', onLive, live, kBodyContrast, 'live'),

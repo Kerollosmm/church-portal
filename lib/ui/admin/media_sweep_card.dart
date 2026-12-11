@@ -323,12 +323,21 @@ class _MediaSweepCardState extends State<MediaSweepCard> {
                 ),
                 FilledButton.icon(
                   key: const ValueKey('adv-media-delete'),
-                  style: FilledButton.styleFrom(backgroundColor: context.pal.alert),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: context.pal.alert,
+                    foregroundColor: context.pal.onAlert,
+                  ),
                   onPressed: media == null || _busy || scan == null || scan.orphanItems.isEmpty
                       ? null
                       : _deleteOrphans,
                   icon: _deleting
-                      ? const SizedBox.square(dimension: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                      ? SizedBox.square(
+                          dimension: 16,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: context.pal.disabledSpinnerFor(context.pal.alert),
+                          ),
+                        )
                       : const Icon(Icons.delete_sweep_outlined),
                   label: Text(
                     _deleting
@@ -469,7 +478,7 @@ class _SweepStatChip extends StatelessWidget {
           style: TextStyle(
             fontSize: 12,
             fontWeight: FontWeight.w700,
-            color: alert ? context.pal.alert : context.pal.ink,
+            color: alert ? context.pal.pillForeground(context.pal.alert, alpha: 0.12) : context.pal.ink,
           ),
         ),
       );

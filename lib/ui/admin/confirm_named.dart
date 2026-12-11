@@ -49,7 +49,7 @@ Future<bool> confirmNamedAction(
           style: FilledButton.styleFrom(
             minimumSize: const Size(48, 48),
             backgroundColor: destructive ? ctx.pal.alert : null,
-            foregroundColor: destructive ? ctx.pal.onPrimary : null,
+            foregroundColor: destructive ? ctx.pal.onAlert : null,
           ),
           onPressed: () => Navigator.pop(ctx, true),
           child: Text(actionLabel),
