@@ -41,6 +41,90 @@ flowchart LR
 
 ---
 
+<a id="stitch-start"></a>
+
+## Stitch Start (Lane A)
+
+Workspace: `fe2eaa38-1637-4843-928d-1f3019465e99`. أعداد الـ loops من خريطة insight→loop في 11 ديسمبر 2026. `--insight` يقبل معرّفات مفصولة بفاصلة. أمر `generate solutions` هو البدء. أوامر `edit loop` تُشغَّل بعد فتح PR الحزمة فقط. ثم [ابدأ Stitch ثم راجع](../stitch-roadmap/STITCH-LOOP-EXECUTION-GUIDE.md#start-then-review). جزء القواعد من `2e7b0825` يبقى `PR-13.4a`؛ أغلق أي PR يمس `firestore.rules`.
+
+### `PR-13.2`
+
+- **Workspace:** `fe2eaa38-1637-4843-928d-1f3019465e99`
+- **Loops:** `lX5UrfGy1MI` (1), `5Y60Zn8kT5c` (1), `G8gbndgHyYU` (1)
+- **Insights:** `83823af2-3dcb-4bd0-83a1-62bcc73be814`, `2b44cfcc-826c-4aa1-9cc1-18004e891a8d`, `afc2457a-d926-435f-91f5-3b2833139651`
+
+```bash
+stitch generate solutions --insight 83823af2-3dcb-4bd0-83a1-62bcc73be814,2b44cfcc-826c-4aa1-9cc1-18004e891a8d,afc2457a-d926-435f-91f5-3b2833139651 -w fe2eaa38-1637-4843-928d-1f3019465e99
+```
+
+```bash
+stitch edit loop lX5UrfGy1MI -w fe2eaa38-1637-4843-928d-1f3019465e99 --json '{"autonomyLevel":"CREATE_SUGGESTIONS"}'
+stitch edit loop 5Y60Zn8kT5c -w fe2eaa38-1637-4843-928d-1f3019465e99 --json '{"autonomyLevel":"CREATE_SUGGESTIONS"}'
+stitch edit loop G8gbndgHyYU -w fe2eaa38-1637-4843-928d-1f3019465e99 --json '{"autonomyLevel":"CREATE_SUGGESTIONS"}'
+```
+
+### `PR-13.3`
+
+- **Workspace:** `fe2eaa38-1637-4843-928d-1f3019465e99`
+- **Loops:** `lX5UrfGy1MI` (1), `su8Orm7sTUY` (1), `jOZPZAuKvRs` (2), `mViKaBUU1Uo` (1), `cPeAFnFrr74` (1)
+- **Insights:**
+  - `666b5296-a39f-4870-a06f-042a0d7d756f`
+  - `3d723e00-0437-47fc-83f1-bbfb35920eb8` (`su8Orm7sTUY`, duplicate of `666b5296`)
+  - `b2e5278a-4b22-4ebf-b4c9-bde53999f7e0`
+  - `bfa1e306-d597-489e-a064-371ba9415dc1`
+  - `8c5b73b1-0631-4dfd-8fe5-52bcf9322214`
+  - `44f2b997-000e-4a54-adf5-37ec65ba7408` (`cPeAFnFrr74`)
+
+```bash
+stitch generate solutions --insight 666b5296-a39f-4870-a06f-042a0d7d756f,3d723e00-0437-47fc-83f1-bbfb35920eb8,b2e5278a-4b22-4ebf-b4c9-bde53999f7e0,bfa1e306-d597-489e-a064-371ba9415dc1,8c5b73b1-0631-4dfd-8fe5-52bcf9322214,44f2b997-000e-4a54-adf5-37ec65ba7408 -w fe2eaa38-1637-4843-928d-1f3019465e99
+```
+
+```bash
+stitch edit loop lX5UrfGy1MI -w fe2eaa38-1637-4843-928d-1f3019465e99 --json '{"autonomyLevel":"CREATE_SUGGESTIONS"}'
+stitch edit loop su8Orm7sTUY -w fe2eaa38-1637-4843-928d-1f3019465e99 --json '{"autonomyLevel":"CREATE_SUGGESTIONS"}'
+stitch edit loop jOZPZAuKvRs -w fe2eaa38-1637-4843-928d-1f3019465e99 --json '{"autonomyLevel":"CREATE_SUGGESTIONS"}'
+stitch edit loop mViKaBUU1Uo -w fe2eaa38-1637-4843-928d-1f3019465e99 --json '{"autonomyLevel":"CREATE_SUGGESTIONS"}'
+stitch edit loop cPeAFnFrr74 -w fe2eaa38-1637-4843-928d-1f3019465e99 --json '{"autonomyLevel":"CREATE_SUGGESTIONS"}'
+```
+
+### `PR-13.4b`
+
+- **Workspace:** `fe2eaa38-1637-4843-928d-1f3019465e99`
+- **Loops:** `5Y60Zn8kT5c` (2), `mViKaBUU1Uo` (1), `MABut_cnVZE` (2), `cPeAFnFrr74` (1), `lX5UrfGy1MI` (1)
+- **Insights:** `f9607bf2-a26d-4455-aae9-a83aa8b22553`, `2e7feee6-007d-4914-b8e0-f9d1dd819b69`, `2e7b0825-2e20-4770-a711-09f4ed707f81` (UI half only; rules stay `PR-13.4a`), `10c3cf25-baae-4a2d-8fe9-058638b074d8`, `e1fae7a4-88fc-4dda-bc1f-04665c6a5440`, `c261845e-f9bf-40dd-9d94-9bd01dd50c19`, `b5977649-bb8d-45a7-86b0-99bf256c2330`
+
+```bash
+stitch generate solutions --insight f9607bf2-a26d-4455-aae9-a83aa8b22553,2e7feee6-007d-4914-b8e0-f9d1dd819b69,2e7b0825-2e20-4770-a711-09f4ed707f81,10c3cf25-baae-4a2d-8fe9-058638b074d8,e1fae7a4-88fc-4dda-bc1f-04665c6a5440,c261845e-f9bf-40dd-9d94-9bd01dd50c19,b5977649-bb8d-45a7-86b0-99bf256c2330 -w fe2eaa38-1637-4843-928d-1f3019465e99
+```
+
+```bash
+stitch edit loop 5Y60Zn8kT5c -w fe2eaa38-1637-4843-928d-1f3019465e99 --json '{"autonomyLevel":"CREATE_SUGGESTIONS"}'
+stitch edit loop mViKaBUU1Uo -w fe2eaa38-1637-4843-928d-1f3019465e99 --json '{"autonomyLevel":"CREATE_SUGGESTIONS"}'
+stitch edit loop MABut_cnVZE -w fe2eaa38-1637-4843-928d-1f3019465e99 --json '{"autonomyLevel":"CREATE_SUGGESTIONS"}'
+stitch edit loop cPeAFnFrr74 -w fe2eaa38-1637-4843-928d-1f3019465e99 --json '{"autonomyLevel":"CREATE_SUGGESTIONS"}'
+stitch edit loop lX5UrfGy1MI -w fe2eaa38-1637-4843-928d-1f3019465e99 --json '{"autonomyLevel":"CREATE_SUGGESTIONS"}'
+```
+
+### `PR-13.5`
+
+- **Workspace:** `fe2eaa38-1637-4843-928d-1f3019465e99`
+- **Loops:** `su8Orm7sTUY` (2), `5Y60Zn8kT5c` (1), `_-CnJ_WYaqs` (1), `G8gbndgHyYU` (1), `lX5UrfGy1MI` (1)
+- **Insights:** `57c648c9-f09a-497d-a1dd-1a87dbfdaef4`, `e85150ce-89b9-451a-8962-70150e05adfd`, `99a3b682-fa44-458d-978a-ebe2115e032d`, `14315e5f-b339-46fc-adeb-627e3be286e2`, `75475a82-f3b9-4fc4-adab-d2f6a30d260c`, `22c373b8-e584-48c5-a248-cfd001e6676c` (`lX5UrfGy1MI`)
+
+```bash
+stitch generate solutions --insight 57c648c9-f09a-497d-a1dd-1a87dbfdaef4,e85150ce-89b9-451a-8962-70150e05adfd,99a3b682-fa44-458d-978a-ebe2115e032d,14315e5f-b339-46fc-adeb-627e3be286e2,75475a82-f3b9-4fc4-adab-d2f6a30d260c,22c373b8-e584-48c5-a248-cfd001e6676c -w fe2eaa38-1637-4843-928d-1f3019465e99
+```
+
+```bash
+stitch edit loop su8Orm7sTUY -w fe2eaa38-1637-4843-928d-1f3019465e99 --json '{"autonomyLevel":"CREATE_SUGGESTIONS"}'
+stitch edit loop 5Y60Zn8kT5c -w fe2eaa38-1637-4843-928d-1f3019465e99 --json '{"autonomyLevel":"CREATE_SUGGESTIONS"}'
+stitch edit loop _-CnJ_WYaqs -w fe2eaa38-1637-4843-928d-1f3019465e99 --json '{"autonomyLevel":"CREATE_SUGGESTIONS"}'
+stitch edit loop G8gbndgHyYU -w fe2eaa38-1637-4843-928d-1f3019465e99 --json '{"autonomyLevel":"CREATE_SUGGESTIONS"}'
+stitch edit loop lX5UrfGy1MI -w fe2eaa38-1637-4843-928d-1f3019465e99 --json '{"autonomyLevel":"CREATE_SUGGESTIONS"}'
+```
+
+---
+
 ## 2. الثوابت والضوابط العالمية (Global Gates)
 
 - **Screenshot Gate:** `PR-13.2`, `PR-13.3`, `PR-13.4b` require `320 px`, `400 px`, `1400 px` RTL/LTR screenshots before merge.

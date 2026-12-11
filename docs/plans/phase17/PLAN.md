@@ -41,6 +41,42 @@ flowchart LR
 
 ---
 
+<a id="stitch-start"></a>
+
+## Stitch Start (Lane A)
+
+Workspace: `fe2eaa38-1637-4843-928d-1f3019465e99`. الحلقة `_eSKWCDvnOg` تحمل أيضًا `PR-17.4` (Lane B، `pubspec.yaml`). لا ترفع الحلقة كلها إلى `CREATE_ASSETS`. أمر `generate solutions` هو البدء على insights الحزمة فقط. أمر `edit loop` يُشغَّل بعد فتح PR الحزمة فقط إن كانت الحلقة قد رُفعت. ثم [ابدأ Stitch ثم راجع](../stitch-roadmap/STITCH-LOOP-EXECUTION-GUIDE.md#start-then-review). أغلق أي PR يمس `pubspec.yaml`.
+
+### `PR-17.5a`
+
+- **Workspace:** `fe2eaa38-1637-4843-928d-1f3019465e99`
+- **Loops:** `_eSKWCDvnOg` (4) — these four insights are on this loop.
+- **Insights:** `3d746f5c-8987-465d-8ff9-e90d599fb2b1`, `71bc1d3b-e125-4872-b1ab-7c6ca4be0067`, `d011e566-4f50-49f7-bd13-49e204f81606`, `92028615-9acb-42a8-98e9-5ccc14bc4b59`
+
+```bash
+stitch generate solutions --insight 3d746f5c-8987-465d-8ff9-e90d599fb2b1,71bc1d3b-e125-4872-b1ab-7c6ca4be0067,d011e566-4f50-49f7-bd13-49e204f81606,92028615-9acb-42a8-98e9-5ccc14bc4b59 -w fe2eaa38-1637-4843-928d-1f3019465e99
+```
+
+```bash
+stitch edit loop _eSKWCDvnOg -w fe2eaa38-1637-4843-928d-1f3019465e99 --json '{"autonomyLevel":"CREATE_SUGGESTIONS"}'
+```
+
+### `PR-17.5b`
+
+- **Workspace:** `fe2eaa38-1637-4843-928d-1f3019465e99`
+- **Loops:** `_eSKWCDvnOg` (2) — both insights are on this loop.
+- **Insights:** `157cc533-9d5f-423a-b0e2-6cef38d11f33`, `909bab26-0eec-48e7-bd09-a7b104d87701`
+
+```bash
+stitch generate solutions --insight 157cc533-9d5f-423a-b0e2-6cef38d11f33,909bab26-0eec-48e7-bd09-a7b104d87701 -w fe2eaa38-1637-4843-928d-1f3019465e99
+```
+
+```bash
+stitch edit loop _eSKWCDvnOg -w fe2eaa38-1637-4843-928d-1f3019465e99 --json '{"autonomyLevel":"CREATE_SUGGESTIONS"}'
+```
+
+---
+
 ## 2. الثوابت والضوابط العالمية (Global Gates)
 
 - **Security & Rules (`PR-17.1`):** `@coderabbitai full review` + اختبارات المحاكي + موافقة المالك + `npx wrangler deploy` يدوي قبل تشديد القواعد. لا تتجاوز 50 subrequest للطلب ولا 1,000 كتابة KV/يوم.

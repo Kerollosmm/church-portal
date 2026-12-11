@@ -25,12 +25,17 @@
 
 ---
 
-## 2.5 بوابة المراجعة الإلزامية لـ PRs الـ Stitch (Mandatory Bot & Model Oversight)
+## 2.5 ابدأ Stitch ثم راجع (Start Stitch → Review after Stitch)
 
-- راجع القاعدة الكاملة في [STITCH-LOOP-EXECUTION-GUIDE.md](../stitch-roadmap/STITCH-LOOP-EXECUTION-GUIDE.md): كل PR في المسار أ (`PR-11.1`, `11.2`, `11.4`) يفتح عبر Stitch يجب أن:
-  1. يحصل على `@coderabbitai review` + `@sentry review` (لأن CodeRabbit يتخطى PRs البوتات تلقائياً).
-  2. يكمل كل فحوصات **CI** و**CodeScene** و**SonarCloud** بنجاح.
-  3. يراجعه الموديل بنفسه (الـ diff + كل تعليق بوت)، يفرز ويصلح الملاحظات الحقيقية باختبارات، ويرد ويغلق كل thread، ويرفق لقطات `320/400/1400 px` RTL/LTR عند تعديل أي UI، ولا يُدمج إلا بموافقة المالك.
+اتبع [التسلسل الكامل](../stitch-roadmap/STITCH-LOOP-EXECUTION-GUIDE.md#start-then-review) لكل PR في المسار أ (`PR-11.1`, `11.2`, `11.4`) بترتيب الخطة. أوامر البدء في كتلة Stitch Start داخل حزمة ذلك الـ PR.
+
+1. اختر الـ PR التالي. `PR-11.1` يمتد على 6 loops، والـ loop الواحدة تمتد على حزم أخرى. شغّل `stitch generate solutions --insight <ids> -w fe2eaa38-1637-4843-928d-1f3019465e99` على insights تلك الحزمة فقط.
+2. إذا رُفعت loop إلى `CREATE_ASSETS`، أرجعها فور فتح PR الحزمة إلى `CREATE_SUGGESTIONS` (`--json '{"autonomyLevel":"CREATE_SUGGESTIONS"}'`) وأغلق أي PR خارج النطاق.
+3. انتظر PR الـ Stitch. إن لم يُفتح شيء أو انحرف النطاق، نفّذ الحزمة في فرع نظيف من `origin/main` حسب ملف الـ PR.
+4. بوابة المراجعة: طابق النطاق (الملفات، المهام، سقف `1,162,000 B`، والـ ADR عند الدمج)، ثم `@coderabbitai review` و`@sentry review`، وانتظر **CI** و**CodeScene** و**SonarCloud** (`success` أو `skipped`)، وراجع الـ diff وكل تعليق، وأصلح الملاحظات الحقيقية باختبارات، والتقط لقطات `320/400/1400 px` RTL/LTR إذا تغيّرت الواجهة. اترك الدمج للمالك، ولا تدمج إلا بموافقته وكل البوابات خضراء.
+5. تأكد أن كل loop عادت إلى `CREATE_SUGGESTIONS`، ثم انتقل إلى الـ PR التالي.
+
+`PR-11.3` و`PR-11.5` مسار ب ولا يمرّان بهذا التشغيل.
 
 ---
 
