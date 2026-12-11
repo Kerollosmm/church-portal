@@ -12,6 +12,7 @@ import {
   decodeDayEvents,
   effectiveMeetingsAt,
   getCairoParts,
+  isSeasonAnnounced,
   isWithinValidity,
   reminderSourceOf,
   runPushReminderPlanner,
@@ -1251,5 +1252,39 @@ describe('runPushReminderPlanner workflow', () => {
       j.expectedIds,
       "Jonah's Fast is isolated from the generic fast key",
     );
+  });
+
+  test('PR-11.3: isSeasonAnnounced parity with Dart and planOccurrencesForCairoDay hides unannounced future seasons', async () => {
+    const { planOccurrencesForCairoDay } = await import('./push_reminders.js');
+    const startsAt = cairoToUtc(2027, 1, 6, 18, 0).toISOString();
+    const endsAt = cairoToUtc(2027, 1, 7, 23, 59).toISOString();
+    const announceFrom = cairoToUtc(2027, 1, 1, 9, 0).toISOString();
+
+    assert.equal(isSeasonAnnounced({ active: false, announceUpcoming: true, startsAt, endsAt }, cairoToUtc(2027, 1, 2, 10, 0).getTime()), false);
+    assert.equal(isSeasonAnnounced({ active: false, announceUpcoming: true, startsAt, endsAt }, cairoToUtc(2027, 1, 6, 20, 0).getTime()), false);
+
+    const hiddenFuture = { active: true, announceUpcoming: false, startsAt, endsAt };
+    assert.equal(isSeasonAnnounced(hiddenFuture, cairoToUtc(2026, 12, 15, 0, 0).getTime()), false);
+    assert.equal(isSeasonAnnounced(hiddenFuture, cairoToUtc(2027, 1, 6, 17, 59).getTime()), false);
+    assert.equal(isSeasonAnnounced(hiddenFuture, cairoToUtc(2027, 1, 6, 18, 0).getTime()), true);
+    assert.equal(isSeasonAnnounced(hiddenFuture, cairoToUtc(2027, 1, 7, 12, 0).getTime()), true);
+    assert.equal(isSeasonAnnounced(hiddenFuture, cairoToUtc(2027, 1, 8, 0, 1).getTime()), false);
+
+    const gated = { active: true, announceUpcoming: true, announceFrom, startsAt, endsAt };
+    assert.equal(isSeasonAnnounced(gated, cairoToUtc(2026, 12, 31, 12, 0).getTime()), false);
+    assert.equal(isSeasonAnnounced(gated, cairoToUtc(2027, 1, 1, 9, 0).getTime()), true);
+
+    const occs = planOccurrencesForCairoDay({
+      liturgies: [
+        { id: 'reg-1', data: { type: 'mass', weekday: 4, start: '07:00', end: '09:00', active: true } },
+        { id: 'seas-1', data: { type: 'mass', seasonKey: 'nativity', weekday: 4, start: '19:00', end: '22:00', active: true } },
+      ],
+      seasons: [{ id: 's1', data: { key: 'nativity', active: true, announceUpcoming: false, replacesRegular: true, startsAt, endsAt } }],
+      year: 2027,
+      month: 1,
+      day: 7,
+      nowMs: cairoToUtc(2027, 1, 2, 10, 0).getTime(),
+    });
+    assert.deepEqual(occs.map((o) => o.id), ['reg-1']);
   });
 });

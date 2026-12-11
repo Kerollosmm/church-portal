@@ -206,7 +206,7 @@ function _buildSeasonAlert({ season, daysRemaining, startDateIso, seasonsSpec, r
 
   return {
     logKey,
-    nid: `season:${season.id}:${startDateIso}`,
+    nid: `season:${season.id}:${startDateIso}:${daysRemaining === 0 ? 'start' : 'upcoming'}`,
     seasonId: season.id,
     daysRemaining,
     titleAr: renderTemplate(seasonsSpec.titleAr, varsAr),

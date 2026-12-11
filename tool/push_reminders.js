@@ -222,6 +222,36 @@ const parseMsOrNull = (val) => {
   return Number.isNaN(ms) ? null : ms;
 };
 
+function _isFutureSeasonAnnounced(seasonData, nowMs) {
+  if (seasonData.announceUpcoming === false) return false;
+  const afMs = parseMsOrNull(seasonData.announceFrom);
+  return afMs === null || nowMs >= afMs;
+}
+
+function _hasEndedBeforeToday(seasonData, nowMs) {
+  const eMs = parseMsOrNull(seasonData.endsAt);
+  if (eMs === null) return false;
+  const cp = getCairoParts(new Date(nowMs));
+  const todayStartMs = cairoToUtc(cp.year, cp.month, cp.day, 0, 0).getTime();
+  return eMs <= todayStartMs;
+}
+
+/**
+ * Whether an active, visible season should be announced to visitors at [nowMs] (ADR-139).
+ */
+export function isSeasonAnnounced(seasonData, nowMs) {
+  if (!seasonData || seasonData.active !== true) return false;
+  if (!isDocVisible(seasonData)) return false;
+  const sMs = parseMsOrNull(seasonData.startsAt);
+  if (sMs !== null && nowMs < sMs) return _isFutureSeasonAnnounced(seasonData, nowMs);
+  return !_hasEndedBeforeToday(seasonData, nowMs);
+}
+
+function _announcedSeasonsAt(seasons, nowMs) {
+  if (!Number.isFinite(nowMs)) return seasons;
+  return seasons.filter((s) => isSeasonAnnounced(s.data, nowMs));
+}
+
 /**
  * Half-open [startsAt, endsAt) season check at [instantMs].
  */
@@ -437,14 +467,15 @@ export function planOccurrencesForCairoDay({ liturgies, seasons, year, month, da
   const isoDateStr = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
   const weekday = new Date(Date.UTC(year, month - 1, day)).getUTCDay() || 7;
   const dayCtx = { year, month, day, isoDateStr, weekday };
-  const activeSeasonsOnDay = seasons.filter((s) => isSeasonActiveOnCairoDay(s.data, year, month, day));
+  const visibleSeasons = _announcedSeasonsAt(seasons, nowMs);
+  const activeSeasonsOnDay = visibleSeasons.filter((s) => isSeasonActiveOnCairoDay(s.data, year, month, day));
   const replacingSeasons = new Set(
     activeSeasonsOnDay.filter(
       (s) => doesSeasonReplaceOnDay(s.data, isoDateStr, weekday) && s.data?.startsAt && s.data?.endsAt,
     ),
   );
   const candidates = collectSeasonalCandidatesForDay(liturgies, activeSeasonsOnDay, dayCtx);
-  const overnightCarryover = collectOvernightCarryover(liturgies, seasons, year, month, day);
+  const overnightCarryover = collectOvernightCarryover(liturgies, visibleSeasons, year, month, day);
   const additiveSeasonalCandidates = [];
   const occurrences = [];
 

@@ -5,6 +5,10 @@ import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
+  fromFirestoreFields,
+  toFirestoreFields,
+} from './firestore_rest.js';
+import {
   FIXED_TOPICS,
   MAX_IID_CALLS_PER_RUN,
   MAX_PUSH_TOPICS,
@@ -703,5 +707,74 @@ describe('runPushQueueDrain workflow', () => {
     for (const fixed of FIXED_TOPICS) {
       assert.equal(pruned[fixed], true, `fixed topic ${fixed} must be preserved`);
     }
+  });
+
+function _applyCheckpointCommit(state, init) {
+  const writes = JSON.parse(init.body).writes || [];
+  for (const w of writes) {
+    if (w.delete) state.queueDoc = null;
+    if (w.update) state.queueDoc = { id: state.queueDoc.id, data: { ...state.queueDoc.data, ...fromFirestoreFields(w.update.fields) } };
+  }
+  return new Response(JSON.stringify({ writeResults: writes.map(() => ({})) }), { status: 200 });
+}
+
+function _handleCheckpointIid(state, url, init) {
+  const op = url.includes(':batchRemove') ? 'batchRemove' : 'batchAdd';
+  const body = JSON.parse(init.body);
+  state.iidOps.push({ op, topic: body.to.replace('/topics/', '') });
+  return new Response(JSON.stringify({ results: body.registration_tokens.map(() => ({})) }), { status: 200 });
+}
+
+function _makeCheckpointFetch(state) {
+  return async (url, init = {}) => {
+    if (url.includes(':batchGet')) {
+      return new Response(JSON.stringify([
+        { missing: 'projects/p/databases/(default)/documents/meta/push_topics' },
+        { found: { name: 'projects/p/databases/(default)/documents/meta/push_plan', fields: toFirestoreFields({ activeEventKeys: state.activeEventKeys }) } },
+      ]), { status: 200 });
+    }
+    if (url.includes(':runQuery')) {
+      const docs = state.queueDoc
+        ? [{ document: { name: `projects/p/databases/(default)/documents/push_queue/${state.queueDoc.id}`, fields: toFirestoreFields(state.queueDoc.data) } }]
+        : [{ readTime: '2026-12-09T10:00:00Z' }];
+      return new Response(JSON.stringify(docs), { status: 200 });
+    }
+    if (url.includes('iid.googleapis.com')) return _handleCheckpointIid(state, url, init);
+    if (url.includes('meta/push_topics')) {
+      state.savedRetryCounts = fromFirestoreFields(JSON.parse(init.body).fields).retryCounts || {};
+      return new Response(JSON.stringify({ updateTime: '2026-12-09T10:00:01Z' }), { status: 200 });
+    }
+    if (url.includes(':commit')) return _applyCheckpointCommit(state, init);
+    throw new Error(`Unexpected URL: ${url}`);
+  };
+}
+
+  test('PR-11.3: runs batchRemove before batchAdd and checkpoints >20 ops across 2 runs without incrementing retryCounts', async () => {
+    const remTopics = Array.from({ length: 22 }, (_, i) => `web_rem_lit-e${String(i).padStart(2, '0')}_20261215_60_ar`);
+    const dropTopics = Array.from({ length: 3 }, (_, i) => `web_rem_lit-d${i}_20261215_60_ar`);
+    const state = {
+      activeEventKeys: [...Array.from({ length: 22 }, (_, i) => `lit-e${String(i).padStart(2, '0')}`), 'lit-d0', 'lit-d1', 'lit-d2'],
+      queueDoc: { id: 'q-big', data: { token: 'tok-big', want: FIXED_TOPICS, rem: remTopics.join(','), drop: dropTopics.join(','), createdAt: '2026-12-09T09:00:00Z' } },
+      iidOps: [],
+      savedRetryCounts: {},
+    };
+    const sa = { project_id: 'p', client_email: 'x@sa.test', private_key: 'k' };
+    const r1 = await runPushQueueDrain(
+      { FIREBASE_SERVICE_ACCOUNT: JSON.stringify(sa) },
+      { fetchImpl: _makeCheckpointFetch(state), now: new Date('2026-12-09T10:00:00Z'), mintToken: async () => 'tok' },
+    );
+    assert.equal(r1.iidCalls, 20);
+    assert.equal(state.iidOps[0].op, 'batchRemove');
+    assert.equal(state.iidOps[1].op, 'batchRemove');
+    assert.equal(state.iidOps[2].op, 'batchRemove');
+    assert.ok(state.queueDoc !== null, 'checkpointed doc retained for run 2');
+    assert.equal(state.savedRetryCounts['q-big'], undefined);
+
+    const r2 = await runPushQueueDrain(
+      { FIREBASE_SERVICE_ACCOUNT: JSON.stringify(sa) },
+      { fetchImpl: _makeCheckpointFetch(state), now: new Date('2026-12-09T10:15:00Z'), mintToken: async () => 'tok' },
+    );
+    assert.equal(r2.processed, 1);
+    assert.equal(state.queueDoc, null);
   });
 });

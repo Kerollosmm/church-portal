@@ -2,7 +2,7 @@
 // Runs every 15 minutes on Cloudflare Workers cron (*/15 * * * *) and as a Node 22 CLI fallback.
 // Zero native Node dependencies. Strictly capped at 16 FCM topic sends and <= 25 subrequests per run.
 
-import { batchGetDocs, patchDoc } from './firestore_rest.js';
+import { batchGetDocs, fetchWithTimeout, isSoftDeleted, patchDoc } from './firestore_rest.js';
 import { resolveFirebaseAuth } from './push_auth.js';
 import { getCairoNow, runDailySeasons } from './push_daily.js';
 import { cairoToUtc, getCairoParts } from './push_reminders.js';
@@ -47,7 +47,7 @@ export async function sentryCheckIn(cronsUrl, status, fetchImpl = fetch) {
   if (!cronsUrl || typeof cronsUrl !== 'string') return;
   try {
     const sep = cronsUrl.includes('?') ? '&' : '?';
-    await fetchImpl(`${cronsUrl}${sep}status=${status}`, { method: 'POST' });
+    await fetchWithTimeout(fetchImpl, `${cronsUrl}${sep}status=${status}`, { method: 'POST' });
   } catch {
     // Fail-open: monitoring errors must not abort push delivery
   }
@@ -190,7 +190,7 @@ async function _handleFcmResponse(res, attempts, subrequestBudget) {
 
 async function _sendFcmAttempt({ url, token, body, fetchImpl, attempts, subrequestBudget }) {
   try {
-    const res = await fetchImpl(url, {
+    const res = await fetchWithTimeout(fetchImpl, url, {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${token}`,
@@ -683,11 +683,11 @@ function _docData(docs, key) {
 }
 
 async function _loadRunDocs(projectId, token, fetchImpl) {
-  // 1 HTTP subrequest reads 4 docs (+96 reads/day = ~0.2% of Spark)
+  // 1 HTTP subrequest reads 5 docs (+96 reads/day = ~0.2% of Spark)
   const docs = await batchGetDocs(
     projectId,
     token,
-    ['settings/features', 'settings/notifications', 'meta/push_plan', 'meta/push_topics'],
+    ['settings/features', 'settings/notifications', 'meta/push_plan', 'meta/push_topics', 'meta/contact_rate'],
     fetchImpl,
   );
   return {
@@ -696,6 +696,7 @@ async function _loadRunDocs(projectId, token, fetchImpl) {
     notifUpdateTime: docs.get('settings/notifications')?.updateTime || null,
     pushPlanDoc: _docData(docs, 'meta/push_plan'),
     pushTopicsDoc: _docData(docs, 'meta/push_topics'),
+    contactRateDoc: _docData(docs, 'meta/contact_rate'),
   };
 }
 
@@ -722,12 +723,68 @@ function _prepareScheduleState(notifications, nowMs) {
  * @param {Function} [options.mintToken] Custom token minter.
  * @returns {Promise<object>} Summary of the run.
  */
+function _buildContactAlertPayload(lastMsgId, isBooking, lang, nowIso) {
+  const isAr = lang === 'ar';
+  const body = isBooking
+    ? (isAr ? 'يوجد طلب حجز قاعة جديد بحاجة للمراجعة' : 'A new hall booking request is awaiting review')
+    : (isAr ? 'توجد رسالة تواصل جديدة بحاجة للمراجعة' : 'A new contact message is awaiting review');
+  return {
+    nid: `contact_${lastMsgId}_${lang}`,
+    type: 'contact',
+    lang,
+    title: isAr ? 'رسالة جديدة في صندوق الكنيسة' : 'New Church Inbox Message',
+    body,
+    link: '/admin',
+    eventKey: 'admin-inbox',
+    sentAt: nowIso,
+  };
+}
+
+async function _sendContactAdminAlerts(ctx, lastMsgId, isBooking) {
+  const { projectId, token, resultsSummary, dryRun, nowIso, fetchImpl, subrequestBudget } = ctx;
+  for (const lang of ['ar', 'en']) {
+    if (!_hasDispatchBudget(resultsSummary, subrequestBudget)) break;
+    const payload = _buildContactAlertPayload(lastMsgId, isBooking, lang, nowIso);
+    if (!dryRun) {
+      await sendFcmMessage(projectId, token, `admin_inbox_${lang}`, payload, fetchImpl, subrequestBudget);
+    }
+    resultsSummary.fcmSends++;
+  }
+  resultsSummary.contactAlertsSent = (resultsSummary.contactAlertsSent || 0) + 1;
+}
+
+async function _fetchContactMsgData(projectId, token, lastMsgId, fetchImpl) {
+  const msgPath = `contact_messages/${lastMsgId}`;
+  const msgDocs = await batchGetDocs(projectId, token, [msgPath], fetchImpl);
+  return msgDocs.get(msgPath)?.data || null;
+}
+
+function _readPendingContactMsgId(contactRateDoc, health) {
+  const raw = contactRateDoc?.lastMsgId;
+  const lastMsgId = typeof raw === 'string' ? raw.trim() : '';
+  if (!lastMsgId || lastMsgId === health.lastContactMsgId) return '';
+  return lastMsgId;
+}
+
+async function _notifyNewContactMessage(ctx) {
+  const { projectId, token, contactRateDoc, health, fetchImpl, subrequestBudget } = ctx;
+  const lastMsgId = _readPendingContactMsgId(contactRateDoc, health);
+  if (!lastMsgId || subrequestBudget.count + 3 > subrequestBudget.max) return;
+
+  subrequestBudget.count++;
+  const msgData = await _fetchContactMsgData(projectId, token, lastMsgId, fetchImpl);
+  if (msgData?.status === 'new' && !isSoftDeleted(msgData)) {
+    await _sendContactAdminAlerts(ctx, lastMsgId, msgData.kind === 'booking');
+  }
+  health.lastContactMsgId = lastMsgId;
+}
+
 export async function runPushSender(env, options = {}) {
   const run = _extractRunContext(env, options);
   await sentryCheckIn(run.sentryUrl, 'in_progress', run.fetchImpl);
 
   const { projectId, token } = await resolveFirebaseAuth(env, options, run.fetchImpl, run.nowMs);
-  const { features, notifications, notifUpdateTime: initialUpdateTime, pushPlanDoc, pushTopicsDoc } =
+  const { features, notifications, notifUpdateTime: initialUpdateTime, pushPlanDoc, pushTopicsDoc, contactRateDoc } =
     await _loadRunDocs(projectId, token, run.fetchImpl);
 
   if (features.push !== true) {
@@ -744,13 +801,14 @@ export async function runPushSender(env, options = {}) {
 
   if (!claim.claimConflict) {
     const ctx = {
-      projectId, token, features, notifications, pushPlanDoc, pushTopicsDoc,
+      projectId, token, features, notifications, pushPlanDoc, pushTopicsDoc, contactRateDoc,
       dueRows, statusMap, sentLog, health, resultsSummary, notifUpdateTime: claim.notifUpdateTime,
       ...run, subrequestBudget,
     };
     await _dispatchScheduledRows(ctx);
     await _dispatchDailySeasons(ctx);
     const remindersSent = await _dispatchDueReminders(ctx);
+    await _notifyNewContactMessage(ctx);
     await _persistNotificationState({ ...ctx, remindersSent });
   }
 

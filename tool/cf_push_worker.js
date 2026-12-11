@@ -5,6 +5,7 @@
 // 3. Reminder Planner Cron: 3 2,8,14,20 * * * (runs push_reminders.js)
 // 4. Daily Maintenance Cron: 0 16 * * * (runs readings_syncer.js + 30-day trash purge)
 
+import { fetchWithTimeout } from './firestore_rest.js';
 import { runPushSender } from './push_sender.js';
 import { runPushQueueDrain } from './push_queue.js';
 import { runPushReminderPlanner } from './push_reminders.js';
@@ -68,7 +69,7 @@ async function reportWorkerError(env, err, section) {
   const req = buildSentryStoreRequest(env?.SENTRY_DSN, err, section);
   if (req) {
     try {
-      await fetch(req.url, {
+      await fetchWithTimeout(fetch, req.url, {
         method: req.method,
         headers: req.headers,
         body: req.body,
