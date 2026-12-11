@@ -470,7 +470,13 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     final uri = router.routerDelegate.currentConfiguration.uri;
     final qp = Map<String, String>.from(uri.queryParameters);
     qp['tab'] = targetTab;
-    router.go(Uri(path: '/readings/$targetIso', queryParameters: qp).toString());
+    final target = Uri(path: '/readings/$targetIso', queryParameters: qp);
+    if (uri.path == target.path && uri.query == target.query) return;
+    if (uri.path == target.path) {
+      Router.neglect(context, () => router.replace(target.toString()));
+    } else {
+      router.go(target.toString());
+    }
   }
 
   void _selectTab(int tab) {
