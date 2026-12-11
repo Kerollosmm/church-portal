@@ -525,7 +525,47 @@ bool _slotsOverlap(Liturgy a, Liturgy b, int shift, int aStart, int aEnd) {
 }
 
 /// Services of [list] held at the same time in ANOTHER venue / hall.
-Map<String, List<Liturgy>> parallelServices(Iterable<Liturgy> list, [ProgramOptions? opts]) {
+Map<String, List<Liturgy>> parallelServices(Iterable<Liturgy> list, [ProgramOptions? opts]) =>
+    _parallelServicesMatching(list, opts, (_, _) => true);
+
+/// Services held at the same time in another hall across the seasons of
+/// [grouped] (ADR-142). Services of one season always pair; services of two
+/// seasons pair only while those seasons' windows overlap, so two disjoint
+/// seasons (Great Lent, Apostles' Fast) never cross-pair their undated weekly
+/// services.
+Map<String, List<Liturgy>> parallelSeasonalServices(Map<Season, List<Liturgy>> grouped, [ProgramOptions? opts]) {
+  final seasonOf = <Liturgy, Season>{};
+  for (final MapEntry(key: season, value: services) in grouped.entries) {
+    for (final l in services) {
+      seasonOf[l] = season;
+    }
+  }
+  bool mayPair(Liturgy a, Liturgy b) {
+    final aSeason = seasonOf[a];
+    final bSeason = seasonOf[b];
+    return aSeason != null && bSeason != null && (identical(aSeason, bSeason) || _seasonsOverlap(aSeason, bSeason));
+  }
+
+  return _parallelServicesMatching(seasonOf.keys, opts, mayPair);
+}
+
+/// Do the effective windows of [a] and [b] overlap? Missing bounds are
+/// open-ended and [Season.endsAt] is exclusive, so touching windows do not.
+bool _seasonsOverlap(Season a, Season b) {
+  final aStart = a.startsAt;
+  final aEnd = a.endsAt;
+  final bStart = b.startsAt;
+  final bEnd = b.endsAt;
+  if (aStart != null && bEnd != null && !aStart.isBefore(bEnd)) return false;
+  if (bStart != null && aEnd != null && !bStart.isBefore(aEnd)) return false;
+  return true;
+}
+
+Map<String, List<Liturgy>> _parallelServicesMatching(
+  Iterable<Liturgy> list,
+  ProgramOptions? opts,
+  bool Function(Liturgy a, Liturgy b) mayPair,
+) {
   final items = [
     for (final l in list)
       if (l.startMinutes != null && _placeKey(l, opts).isNotEmpty && _slotDay(l) != null) l,
@@ -537,6 +577,7 @@ Map<String, List<Liturgy>> parallelServices(Iterable<Liturgy> list, [ProgramOpti
     final aEnd = _endMinutes(a);
     for (var j = i + 1; j < items.length; j++) {
       final b = items[j];
+      if (!mayPair(a, b)) continue;
       final shift = _dayShift(_slotDay(a)!, _slotDay(b)!);
       if (shift == null || _placeKey(a, opts) == _placeKey(b, opts)) continue;
       if (_slotsOverlap(a, b, shift, aStart, aEnd)) {

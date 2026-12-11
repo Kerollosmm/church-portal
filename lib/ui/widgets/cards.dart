@@ -13,6 +13,7 @@ import '../../domain/models.dart';
 import '../../domain/reminders.dart';
 import '../../domain/rules.dart';
 import '../../domain/schedule.dart';
+import '../../domain/schedule_snapshot.dart';
 import '../../domain/share.dart';
 import '../../domain/today.dart';
 import '../../domain/time_format.dart';
@@ -280,47 +281,24 @@ class NextMassCard extends ConsumerWidget {
         SkeletonBox(height: 16, width: 180),
       ]);
     } else {
-      final r = computeNextMass(liturgies: lits.value ?? const [], seasons: seasons.value ?? const [], now: now);
-      result = r;
       final s = ref.watch(settingsProvider).value;
-      // The next service's «وفي نفس الوقت: …» line, as on /mass-schedule
-      // (ADR-041; CodeRabbit review on PR #32).
       final opts = ref.watch(featuresProvider.select((f) => f.programOptions));
-      // From that day's real occurrences, so a suppressed or out-of-season
-      // service is never named (Sentry review); with the days either side,
-      // so a service crossing midnight meets the next day's (ADR-049).
-      final next = r.next;
-      // A service the «يُقام الآن» box above already names is not repeated
-      // under the next one (ADR-054, sims r3 P7 12:30).
-      final parallel = next == null
-          ? const <LiturgyOccurrence>[]
-          : [
-              for (final o in parallelOccurrencesOf(
-              next,
-              occurrencesAround(
-                  liturgies: lits.value ?? const [],
-                  seasons: seasons.value ?? const [],
-                  day: next.start,
-                  dayOffset: next.dayOffset,
-                  now: now),
-              opts))
-                if (!r.shownInNowBox(o, opts)) o,
-            ];
-      // One starting later, while the next service runs, is named with its
-      // own time («وبعدها ٠٧:٠٠ ص: …»), not «في نفس الوقت» (ADR-053, sims
-      // r2 P2 O-a); one already running when it starts stays «في نفس الوقت».
-      final parallelText = parallelSummary(context, opts, [
-        for (final o in parallel)
-          if (!o.start.isAfter(next!.start)) o.liturgy,
-      ]);
-      final parallelThen = [
-        for (final o in parallel)
-          if (o.start.isAfter(next!.start)) parallelThenLine(context, opts, o.liturgy, _hm(context, o.start)),
-      ];
+      // The exact same resolver as the admin schedule preview (ADR-142).
+      final presentation = resolveNextMassPresentation(
+        ScheduleSource(liturgies: lits.value ?? const [], seasons: seasons.value ?? const [], opts: opts),
+        now: now,
+      );
+      final r = presentation.result;
+      result = r;
       // The «يُقام الآن» box names the services running at this moment in
       // the other halls (ADR-049 item 1: youth and children's Pascha beside
       // the main church's): no extra read, the card already holds them.
-      final nowParallelText = parallelSummary(context, opts, r.alsoRunning(opts));
+      final parallelText = parallelSummary(context, opts, presentation.nextParallelSameTime);
+      final parallelThen = [
+        for (final o in presentation.nextParallelThen)
+          parallelThenLine(context, opts, o.liturgy, _hm(context, o.start)),
+      ];
+      final nowParallelText = parallelSummary(context, opts, presentation.nowParallel);
       body = _content(context, r, now, ref.watch(todaySettingsProvider), s?.lat, s?.lng, parallelText, opts,
           nowParallelText, parallelThen);
     }
