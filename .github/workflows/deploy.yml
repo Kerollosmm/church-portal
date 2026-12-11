@@ -153,6 +153,34 @@ jobs:
         # The tree-shaken icon fonts keep one file name per build but Hosting
         # caches fonts for 7 days: a hashed name makes a new subset a new URL.
         run: python3 tool/fingerprint_icon_fonts.py build/web
+      - name: Upload web source maps to Sentry
+        env:
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+          SENTRY_ORG: ${{ vars.SENTRY_ORG || 'kerollos-0e' }}
+          SENTRY_PROJECT: ${{ vars.SENTRY_PROJECT || 'church-portal' }}
+          SENTRY_URL: ${{ vars.SENTRY_URL || 'https://de.sentry.io' }}
+          GIT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          if [ -z "$SENTRY_AUTH_TOKEN" ]; then
+            echo "::notice::SENTRY_AUTH_TOKEN is not set — skipping Sentry web source map upload"
+            exit 0
+          fi
+          APP_VERSION=$(sed -n 's/^version: *//p' pubspec.yaml | head -1)
+          SENTRY_RELEASE="church-portal@${APP_VERSION}+${GIT_SHA:0:7}"
+          echo "::notice::Uploading web source maps to Sentry (release=$SENTRY_RELEASE, org=$SENTRY_ORG, project=$SENTRY_PROJECT)"
+          npx --yes @sentry/cli sourcemaps inject build/web
+          npx --yes @sentry/cli sourcemaps upload --release "$SENTRY_RELEASE" build/web
+      - name: Strip source maps from web build
+        # Never retain raw .map files in build artifacts or publish them to Firebase Hosting.
+        run: |
+          set -euo pipefail
+          find build/web -type f -name '*.map' -delete
+          remaining=$(find build/web -type f -name '*.map' | wc -l)
+          if [ "$remaining" -ne 0 ]; then
+            echo "::error::Expected 0 .map files in build/web after stripping, found $remaining"
+            exit 1
+          fi
       - uses: actions/upload-artifact@v5
         with:
           name: web-build

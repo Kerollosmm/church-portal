@@ -85,7 +85,8 @@ Configure these settings in **GitHub Repository → Settings → Secrets and var
 | `RECAPTCHA_SITE_KEY` | Variable | Public reCAPTCHA Enterprise site key ("church-portal-web") required for production builds to enable App Check and the AI Assistant. |
 | `FIREBASE_WEB_API_KEY` | Secret / Variable | Optional. Extracted automatically from `lib/firebase_options.dart` if omitted. Used only for sending password reset emails to newly seeded admins. |
 | `SENTRY_DSN` | Variable | Optional. A public fallback DSN is already embedded in `AppConfig.sentryDsn`. |
-| `SENTRY_AUTH_TOKEN` | Secret | Optional. Reserved for future release source-map uploads. |
+| `SENTRY_AUTH_TOKEN` | Secret | Required to activate CI symbol uploads (`project:releases`, `org:read` scopes). Used by `deploy.yml` (web source maps) and `android.yml` (`build/symbols`). When unset, both workflows log a `::notice::` and skip upload while `deploy.yml` still strips `build/web/**/*.map`. |
+| `SENTRY_ORG` / `SENTRY_PROJECT` / `SENTRY_URL` | Variables | Optional overrides for `@sentry/cli` defaults (`kerollos-0e`, `church-portal`, `https://de.sentry.io`). |
 | `CF_WEB_ANALYTICS_TOKEN` | Variable | Optional. Cloudflare Web Analytics site token for `maximos-domadios-church.web.app`, injected only on `main` production deploys (`ADR-130`). After setting it, merge a commit to `main` to rebuild and activate; filter `/admin*` in dashboard reports (proxy-only collection Rules are unavailable on Firebase Hosting). |
 
 ### Firebase API Key Security
@@ -302,7 +303,7 @@ npx firebase-tools emulators:exec --only firestore --project demo-church-portal 
 
 ## 9. Open Operational Tasks (Summary)
 
-- Upload web source maps and Android symbols to Sentry (requires auth token).
+- Add `SENTRY_AUTH_TOKEN` to GitHub Actions Secrets to activate CI web source map and Android debug symbol uploads (CI wiring and Hosting `.map` stripping shipped in `ADR-149`).
 - In Sentry: disable client IP collection and activate server-side scrubbers.
 - Android assistant: set `GEMINI_API_KEY` (`npx wrangler secret put`), `npx wrangler deploy`, and GitHub variable `ASSISTANT_WORKER_URL`. Web stays on Firebase AI Logic. Do not enforce App Check on Firestore.
 - The on-device assistant limit stays in the app (default 3 questions per Cairo day). The Worker adds a free-plan ceiling on top. The grounding instruction cap is 150,000 characters (the seed prompt alone is about 29,000). After that change lands on `main`, run `npx wrangler deploy`. The installed 1.0.4 APK does not need a rebuild for the cap.

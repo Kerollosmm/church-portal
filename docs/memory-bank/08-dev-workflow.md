@@ -100,7 +100,7 @@ Job **firestore-rules** (15 min): Java Temurin 21 + Node 22 → `npm ci` in `too
    **sitemap from Firestore (PR #30, ADR-038):** Node 22 → `firebase-credentials` (`continue-on-error`) →
    `tool/build_sitemap.sh build/web/sitemap.xml` (read-only export + `dart run tool/gen_sitemap.dart` + XML check;
    any failure = `::warning::` and the static `web/sitemap.xml`) → remove key →
-   `tool/fingerprint_icon_fonts.py` → `tool/fingerprint_web_bundle.py` → artifact `web-build` (3 days) → **preview** job (deploys PR channel) → informational **lighthouse** audit (`treosh/lighthouse-ci-action@v12`, auditing preview URL and `/notifications` without creating extra channels).
+   `tool/fingerprint_web_bundle.py` → `tool/fingerprint_icon_fonts.py` → **Sentry web source map upload** (`npx --yes @sentry/cli sourcemaps inject build/web` + `sourcemaps upload --release church-portal@$APP_VERSION+${GIT_SHA:0:7}`, gated on `secrets.SENTRY_AUTH_TOKEN`, defaulting to `kerollos-0e` / `church-portal` / `https://de.sentry.io`, logging a `::notice::` when unset) → **unconditional `build/web/**/*.map` deletion** (zero `.map` files in the artifact or Hosting, reinforced by `**/*.map` in `firebase.json` `hosting[0].ignore`) → artifact `web-build` (3 days) → **preview** job (deploys PR channel) → informational **lighthouse** audit (`treosh/lighthouse-ci-action@v12`, auditing preview URL and `/notifications` without creating extra channels).
 2. **deploy-live** (push to main, needs build **and deploy-rules** since PR #24 — a new app may write fields the
    old rules reject, so the rules go live first; environment `production`, URL the live site): download artifact →
    Node 22 → `./.github/actions/firebase-credentials` → `npx firebase-tools@latest deploy --only hosting:app,hosting:legacy-redirect`
@@ -112,6 +112,9 @@ Job **firestore-rules** (15 min): Java Temurin 21 + Node 22 → `npm ci` in `too
    `11-open-tasks.md`): credentials → `deploy --only firestore:rules,firestore:indexes`.
 4. **preview** (same-repo PRs, needs build): `hosting:channel:deploy pr-<n> --only app --expires 7d --json` → parse URL → upsert
    one PR comment "Firebase Hosting preview" (github-script).
+
+### `android.yml` — split APK builds & Sentry debug symbols
+Builds signed (`apk-v*` tags) or debug-signed (PR / manual) split APKs with `--obfuscate --split-debug-info=build/symbols`, enforces APK size budgets, deletes the decoded keystore, and — when `secrets.SENTRY_AUTH_TOKEN` is set — registers release `church-portal@$APP_VERSION+${GITHUB_SHA:0:7}` (`npx --yes @sentry/cli release create` / `finalize`) and uploads `build/symbols` via `npx --yes @sentry/cli debug-files upload --include-sources build/symbols` (ELF debug files match `libapp.so` frames by embedded GNU Build ID). When `SENTRY_AUTH_TOKEN` is unset, logs a `::notice::` and exits cleanly.
 
 ### `synaxarium.yml` — daily commemoration (PR #31, ADR-040)
 
@@ -131,6 +134,8 @@ Normalises the service-account secret (first JSON object only, validates, `$RUNN
 | `FIREBASE_SERVICE_ACCOUNT_ASAFRA_CHURCH_PORTAL` | secret | build (read-only sitemap export), deploy-live, deploy-rules, preview, seed |
 | `RECAPTCHA_SITE_KEY` | repository **variable** (optional, not set yet) | live web build |
 | `SENTRY_DSN` | repository **variable** (optional, not set — PR #24) | web builds in `ci.yml` / `deploy.yml` pass it as `--dart-define=SENTRY_DSN` when set; otherwise release builds use the public DSN constant `AppConfig.sentryDefaultDsn` (ADR-034) |
+| `SENTRY_AUTH_TOKEN` | repository **secret** (required to enable symbol uploads) | Sentry auth token (`project:releases`, `org:read` scopes) used by `deploy.yml` (web source maps) and `android.yml` (Android `build/symbols`); when unset, both workflows log a `::notice::` and skip upload cleanly |
+| `SENTRY_ORG` / `SENTRY_PROJECT` / `SENTRY_URL` | repository **variables** (optional) | Override defaults `kerollos-0e`, `church-portal`, and `https://de.sentry.io` (EU region) for `@sentry/cli` in `deploy.yml` and `android.yml` |
 | `CF_WEB_ANALYTICS_TOKEN` | repository **variable** (optional — `ADR-130`) | `deploy.yml` production `main` builds inject it into `build/web/index.html` via `tool/inject_cf_analytics.mjs` before generating OG shells; omitted on PR previews |
 | Environment `production` | GitHub environment | deploy-live, seed — add **required reviewers** (open task) |
 
