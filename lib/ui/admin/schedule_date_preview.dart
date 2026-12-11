@@ -629,7 +629,8 @@ String _themeLabel(BuildContext context, String key) {
 
 String _venueLabel(BuildContext context, ProgramOptions opts, Liturgy liturgy) {
   final venue = opts.venue(liturgy.program.venue);
-  return venue == null ? '' : context.pick(venue.labelAr, venue.labelEn);
+  if (venue != null) return context.pick(venue.labelAr, venue.labelEn);
+  return context.pick(liturgy.placeAr, liturgy.placeEn).trim();
 }
 
 String _sameTimeLine(BuildContext context, ProgramOptions opts, Iterable<Liturgy> liturgies) {

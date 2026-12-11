@@ -534,19 +534,20 @@ Map<String, List<Liturgy>> parallelServices(Iterable<Liturgy> list, [ProgramOpti
 /// seasons (Great Lent, Apostles' Fast) never cross-pair their undated weekly
 /// services.
 Map<String, List<Liturgy>> parallelSeasonalServices(Map<Season, List<Liturgy>> grouped, [ProgramOptions? opts]) {
-  final seasonOf = <Liturgy, Season>{};
+  final seasonsOf = <Liturgy, List<Season>>{};
   for (final MapEntry(key: season, value: services) in grouped.entries) {
     for (final l in services) {
-      seasonOf[l] = season;
+      (seasonsOf[l] ??= []).add(season);
     }
   }
   bool mayPair(Liturgy a, Liturgy b) {
-    final aSeason = seasonOf[a];
-    final bSeason = seasonOf[b];
-    return aSeason != null && bSeason != null && (identical(aSeason, bSeason) || _seasonsOverlap(aSeason, bSeason));
+    final aSeasons = seasonsOf[a];
+    final bSeasons = seasonsOf[b];
+    if (aSeasons == null || bSeasons == null) return false;
+    return aSeasons.any((sa) => bSeasons.any((sb) => identical(sa, sb) || _seasonsOverlap(sa, sb)));
   }
 
-  return _parallelServicesMatching(seasonOf.keys, opts, mayPair);
+  return _parallelServicesMatching(seasonsOf.keys, opts, mayPair);
 }
 
 /// Do the effective windows of [a] and [b] overlap? Missing bounds are

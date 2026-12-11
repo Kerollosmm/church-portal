@@ -416,6 +416,68 @@ void main() {
       expect(liturgyIds(parallel['lent-lower']!), ['lent-main']);
     });
 
+    test('preserves parallel halls when an undated liturgy appears in both 2027 and 2028 seasons', () {
+      final lent2027 = Season(
+        id: 'lent-2027',
+        key: 'lent',
+        nameAr: 'صوم 2027',
+        nameEn: 'Lent 2027',
+        startsAt: DateTime.utc(2027, 3, 1),
+        endsAt: DateTime.utc(2027, 3, 20),
+        replacesRegular: false,
+      );
+      final lent2028 = Season(
+        id: 'lent-2028',
+        key: 'lent',
+        nameAr: 'صوم 2028',
+        nameEn: 'Lent 2028',
+        startsAt: DateTime.utc(2028, 3, 1),
+        endsAt: DateTime.utc(2028, 3, 20),
+        replacesRegular: false,
+      );
+      final revival2027 = Season(
+        id: 'revival-2027',
+        key: 'revival',
+        nameAr: 'نهضة 2027',
+        nameEn: 'Revival 2027',
+        startsAt: DateTime.utc(2027, 3, 10),
+        endsAt: DateTime.utc(2027, 4, 1),
+        replacesRegular: false,
+      );
+      const sharedLent = Liturgy(
+        id: 'lent-fri',
+        type: 'mass',
+        nameAr: 'صلاة lent-fri',
+        nameEn: 'lent-fri',
+        weekday: 5,
+        start: '07:00',
+        end: '09:00',
+        seasonKey: 'lent',
+        program: ProgramInfo(venue: 'main'),
+      );
+      const revivalService = Liturgy(
+        id: 'revival-fri',
+        type: 'mass',
+        nameAr: 'صلاة revival-fri',
+        nameEn: 'revival-fri',
+        weekday: 5,
+        start: '07:00',
+        end: '09:00',
+        seasonKey: 'revival',
+        program: ProgramInfo(venue: 'lower'),
+      );
+      final grouped = {
+        lent2027: const [sharedLent],
+        revival2027: const [revivalService],
+        lent2028: const [sharedLent],
+      };
+
+      final parallel = parallelSeasonalServices(grouped, ProgramOptions.defaults);
+
+      expect(liturgyIds(parallel['lent-fri']!), ['revival-fri']);
+      expect(liturgyIds(parallel['revival-fri']!), ['lent-fri']);
+    });
+
     // touching season windows covered in the parameterized test above
   });
 }
