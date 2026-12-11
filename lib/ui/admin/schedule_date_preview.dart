@@ -402,6 +402,7 @@ class _NextSection extends StatelessWidget {
 
   Widget _nextLine(BuildContext context, LiturgyOccurrence next, NextMassPresentation presentation) {
     final line = _sameTimeLine(context, data.opts, presentation.nextParallelSameTime);
+    final dateLabel = _otherDayLabel(context.isAr, next.start, data.snapshot.dayStart);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -415,6 +416,7 @@ class _NextSection extends StatelessWidget {
           ],
         ),
         _RangeText(next.liturgy, style: _timeStyle(context)),
+        if (dateLabel.isNotEmpty) Text(dateLabel, key: const Key('preview-next-date'), style: _timeStyle(context)),
         if (line.isNotEmpty) Text(line, style: _mutedStyle(context)),
         for (final o in presentation.nextParallelThen) Text(_thenLine(context, o), style: _mutedStyle(context)),
       ],
@@ -621,6 +623,11 @@ String _hm(TimeOfDay time) => '${time.hour.toString().padLeft(2, '0')}:${time.mi
 
 String _rangeText(Liturgy liturgy, bool arabic) =>
     arabic ? formatRangeArabic(liturgy.start, liturgy.end) : formatRangeLatin(liturgy.start, liturgy.end);
+
+/// The next service's date, only when it falls on another Cairo day than the
+/// previewed one (empty for a same-day «التالي»).
+String _otherDayLabel(bool arabic, DateTime start, DateTime dayStart) =>
+    CairoTime.isSameDay(start, dayStart) ? '' : formatDate(start, arabic: arabic);
 
 String _themeLabel(BuildContext context, String key) {
   final pair = ThemePresets.labels[key] ?? ThemePresets.labels[ThemePresets.goldenHour]!;

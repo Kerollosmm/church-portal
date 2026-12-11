@@ -19,6 +19,7 @@ import 'collection_list.dart';
 import 'doc_editor.dart' show choiceLabel;
 import 'schedule_date_preview.dart';
 import 'screen_header.dart';
+import 'unsaved_guard.dart';
 
 /// Combined «المواسم» screen merging the seasons list and pre-season preset
 /// checklist into two tabs (P2-18).
@@ -120,7 +121,10 @@ class SeasonPresetScreen extends StatefulWidget {
   State<SeasonPresetScreen> createState() => _SeasonPresetScreenState();
 }
 
-class _SeasonPresetScreenState extends State<SeasonPresetScreen> {
+class _SeasonPresetScreenState extends State<SeasonPresetScreen> with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
+
   late Stream<List<AdminDoc>> _seasons = widget.repo.watch('seasons');
   late Stream<AdminDoc?> _features = widget.repo.watchDoc('settings/features');
 
@@ -188,7 +192,7 @@ class _SeasonPresetScreenState extends State<SeasonPresetScreen> {
 
   /// Seasons not over yet first (by start), then the past ones.
   List<Season> _sorted(List<AdminDoc> docs, DateTime now) {
-    final all = [for (final d in docs) Season.fromMap(d.id, d.data)];
+    final all = [for (final d in docs) if (!isSoftDeleted(d.data)) Season.fromMap(d.id, d.data)];
     bool over(Season s) => s.endsAt != null && !now.isBefore(s.endsAt!);
     int byStart(Season a, Season b) =>
         (a.startsAt ?? DateTime(9999)).compareTo(b.startsAt ?? DateTime(9999));
@@ -514,9 +518,36 @@ class _SeasonPresetScreenState extends State<SeasonPresetScreen> {
     });
   }
 
+  /// Discards an unapplied draft (browser-back confirmed in [UnsavedGuard]).
+  void _resetDraft() {
+    if (!mounted) return;
+    setState(() {
+      _seasonId = null;
+      _options = {};
+      _liveEnd = null;
+      _liveEndEdited = false;
+      _problem = null;
+      for (final c in [_liveUrl, _pdfUrl, _pdfLabelAr, _pdfLabelEn]) {
+        c.clear();
+      }
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     registerAdminStrings();
+    // Internal hub tab switches never pop (handlePop: false); leaving the
+    // section or closing the tab still prompts while a draft is unapplied.
+    return UnsavedGuard(
+      dirty: _seasonId != null,
+      handlePop: false,
+      onBrowserBackDiscard: _resetDraft,
+      child: _presetBody(),
+    );
+  }
+
+  Widget _presetBody() {
     return StreamBuilder<List<AdminDoc>>(
       key: ObjectKey(_seasons),
       stream: _seasons,

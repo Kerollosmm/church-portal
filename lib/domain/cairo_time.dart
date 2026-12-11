@@ -56,6 +56,9 @@ class CairoTime {
     return DateTime(d.year, d.month, d.day);
   }
 
+  /// Whether [a] and [b] fall on the same Cairo calendar day.
+  static bool isSameDay(DateTime a, DateTime b) => calendarDate(a) == calendarDate(b);
+
   /// Last second (`23:59:59`) of [d]'s inclusive Cairo calendar day, in UTC.
   static DateTime endOfCalendarDayUtc(DateTime d) {
     final cal = calendarDate(d);

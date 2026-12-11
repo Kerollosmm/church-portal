@@ -35,6 +35,10 @@ const Map<String, List<String>> _strings = {
   'eveOf': ['ليلة {d}', 'Eve of {d}'],
   'tonight': ['الليلة', 'Tonight'],
   'liveNow': ['بث مباشر الآن من الكنيسة', 'Live now from the church'],
+  'todayStagedLiveBanner': [
+    'يوجد بث مُعلَّق من تجهيز الموسم سيُفعَّل عند بداية الموسم دون تغيير الإعدادات الحالية الآن. تعديل رابط البث أو وقت إيقافه هنا يُلغي الجزء المُعلَّق المقابل.',
+    'A staged live stream from the season preparation will activate when the season starts, without changing the current settings now. Editing the stream link or its end time here cancels the matching staged part.'
+  ],
   'liveBadge': ['مباشر', 'Live'],
   'watchLive': ['شاهد البث', 'Watch live'],
   'todayEvent': ['حدث اليوم', "Today's event"],

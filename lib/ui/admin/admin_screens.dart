@@ -43,7 +43,10 @@ Map<String, dynamic> todaySaveWithStagedLiveCleared(Map<String, dynamic> data, M
   final cleared = planClearStagedLive(
     preset,
     clearLiveUrl: nextToday.liveUrl != storedToday.liveUrl,
-    clearLiveEndsAt: nextToday.liveEndsAt != storedToday.liveEndsAt,
+    // Compare instants, not DateTime equality: the editor's collected value
+    // is a TZDateTime, which never == a stored UTC DateTime at the same
+    // moment, so an untouched end would otherwise look edited on every save.
+    clearLiveEndsAt: nextToday.liveEndsAt?.microsecondsSinceEpoch != storedToday.liveEndsAt?.microsecondsSinceEpoch,
   );
   if (cleared == null) return data;
   return {...data, ...cleared.features};
@@ -906,6 +909,12 @@ class _ChurchInfoScreenState extends State<ChurchInfoScreen> {
             : _englishEnabled;
         final title = widget.showHeader ? context.pick(widget.doc.labelAr, widget.doc.labelEn) : '';
         final help = widget.showHeader ? context.pick(widget.doc.helpAr, widget.doc.helpEn) : '';
+        final stagedPreset = identical(widget.doc, todaySettingsDoc) ? SeasonPreset.fromMap(doc?.data['seasonPreset']) : null;
+        final stagedLive = stagedPreset != null &&
+                stagedPreset.isStaged &&
+                (stagedPreset.stagedLiveUrl.isNotEmpty || stagedPreset.stagedLiveEndsAt != null)
+            ? stagedPreset
+            : null;
         return Column(children: [
           if (widget.showHeader && widget.header != null)
             AdminScreenHeader(
@@ -939,6 +948,31 @@ class _ChurchInfoScreenState extends State<ChurchInfoScreen> {
                 fontSize: 12,
               ),
             ),
+          if (stagedLive != null)
+            Container(
+              key: const Key('today-staged-live-banner'),
+              width: double.infinity,
+              margin: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(
+                color: context.pal.ornament.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: context.pal.ornament.withValues(alpha: 0.35)),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(Icons.live_tv_outlined, color: context.pal.primary, size: 20),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      context.tr('todayStagedLiveBanner'),
+                      style: TextStyle(color: context.pal.ink, fontSize: 13),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           Expanded(
             child: DocEditor(
               key: _editorKey,
@@ -953,14 +987,13 @@ class _ChurchInfoScreenState extends State<ChurchInfoScreen> {
               revisionPath: widget.doc.path,
               docExists: doc != null,
               isOwner: widget.isOwner,
-              // ADR-141 Night-2: manual live edits clear the staged copy.
-              onSave: (data) => widget.repo.saveDoc(
-                widget.doc.path,
-                identical(widget.doc, todaySettingsDoc) ? todaySaveWithStagedLiveCleared(data, doc?.data) : data,
-              ),
+              // ADR-141 Night-2: manual live edits clear the staged copy
+              // inside DocEditor, before its diff, confirmation and revision.
+              transformSaveData: identical(widget.doc, todaySettingsDoc) ? todaySaveWithStagedLiveCleared : null,
+              onSave: (data) => widget.repo.saveDoc(widget.doc.path, data),
               onSaveFresh: (data, expectedUpdatedAt) => widget.repo.saveDocFresh(
                 widget.doc.path,
-                identical(widget.doc, todaySettingsDoc) ? todaySaveWithStagedLiveCleared(data, doc?.data) : data,
+                data,
                 expectedUpdatedAt: expectedUpdatedAt,
                 allowCreate: doc == null,
               ),
