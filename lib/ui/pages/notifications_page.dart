@@ -17,6 +17,7 @@ import '../../domain/reminders.dart';
 import '../../domain/time_format.dart';
 import '../../state/providers.dart';
 import '../widgets/common.dart';
+import '../widgets/deferred_action.dart';
 import '../widgets/reminder_sheet.dart';
 
 /// Strings only this deferred chunk uses (registered before it builds).
@@ -174,6 +175,7 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
 
   /// The last prompt ended with no choice (still `default`).
   bool _promptDismissed = false;
+  final DeferredActionHandle _deferredHandle = DeferredActionHandle();
 
   @override
   void initState() {
@@ -190,8 +192,14 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
         if (pushEnv.permission != 'granted' && prefs.types.isNotEmpty) return;
         final pushSettings = ref.read(pushSettingsProvider);
         if (!pushSettings.webReady) return;
+        final loaded = await loadDeferredLibraryWithStaleReload(
+          loadLibrary: web_push.loadLibrary,
+          section: 'notifications',
+          source: 'web_push_resume',
+          handle: _deferredHandle,
+        );
+        if (!loaded || !mounted) return;
         try {
-          await web_push.loadLibrary();
           final repo = _repoFor(pushEnv);
           if (!repo.canWriteInEnvironment) return;
           final reminders = mounted ? ref.read(userRemindersProvider) : <Reminder>[];
@@ -225,6 +233,7 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
 
   @override
   void dispose() {
+    _deferredHandle.dispose();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -342,8 +351,14 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
     PushPrefs? overridePrefs,
     bool immediate = false,
   }) async {
+    final loaded = await loadDeferredLibraryWithStaleReload(
+      loadLibrary: web_push.loadLibrary,
+      section: 'notifications',
+      source: 'web_push_sync',
+      handle: _deferredHandle,
+    );
+    if (!loaded) return false;
     try {
-      await web_push.loadLibrary();
       final repo = _repoFor(pushEnv);
       if (!repo.canWriteInEnvironment) return true;
       final hadTokenBefore = repo.syncedToken != null;

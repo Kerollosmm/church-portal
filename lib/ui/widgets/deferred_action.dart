@@ -273,3 +273,30 @@ Future<void> runDeferredAction({
   if (context != null && !context.mounted) return;
   await onLoaded();
 }
+
+/// Loads a headless deferred library (such as `web_push`) with stale-chunk
+/// detection and one automatic page reload on deploy hash mismatch.
+///
+/// Returns `true` when [loadLibrary] succeeds. When a stale-chunk reload is
+/// triggered, waits for the 4-second reload fallback before returning `false`
+/// (and reporting to [ErrorReporting.capture] if the reload did not complete).
+Future<bool> loadDeferredLibraryWithStaleReload({
+  required Future<void> Function() loadLibrary,
+  required String section,
+  required String source,
+  DeferredActionHandle? handle,
+}) async {
+  try {
+    final override = debugDeferredActionLoader;
+    await (override != null ? override(source, loadLibrary) : loadLibrary());
+    return true;
+  } catch (e, st) {
+    final attemptReload = debugDeferredActionAttemptReload ?? reloadStaleDeferredChunk;
+    if (attemptReload(e)) {
+      final timedOut = await _waitReloadFallback(handle);
+      if (!timedOut) return false;
+    }
+    ErrorReporting.capture(e, st, section: section, source: source);
+    return false;
+  }
+}

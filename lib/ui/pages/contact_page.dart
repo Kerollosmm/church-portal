@@ -188,6 +188,7 @@ class _ContactFormState extends ConsumerState<ContactForm> {
   final _email = TextEditingController();
   final _message = TextEditingController();
   final _honeypot = TextEditingController();
+  final _honeypotFocus = FocusNode(skipTraversal: true, canRequestFocus: false);
   final _date = TextEditingController();
   final _subtypeKey = GlobalKey();
   final _dateKey = GlobalKey();
@@ -304,6 +305,7 @@ class _ContactFormState extends ConsumerState<ContactForm> {
     for (final c in [_name, _phone, _email, _message, _honeypot, _date]) {
       c.dispose();
     }
+    _honeypotFocus.dispose();
     super.dispose();
   }
 
@@ -532,6 +534,7 @@ class _ContactFormState extends ConsumerState<ContactForm> {
       _phone.clear();
       _email.clear();
       _message.clear();
+      _honeypot.clear();
       _date.clear();
       _bookingType = '';
       _slot = null;
@@ -638,8 +641,11 @@ class _ContactFormState extends ConsumerState<ContactForm> {
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(16),
-        child: AutofillGroup(
-          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            AutofillGroup(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Text(context.tr('contactForm'),
                 style: TextStyle(fontWeight: FontWeight.w800, fontSize: 17, color: context.pal.primary)),
             if (queue.hasUnverifiedPrevious) ...[
@@ -869,8 +875,6 @@ class _ContactFormState extends ConsumerState<ContactForm> {
                 ),
               ),
             ),
-            // Honeypot (invisible to humans).
-            Offstage(child: TextField(controller: _honeypot)),
             // Egyptian PDPL privacy notice + explicit consent (FR-CT-06).
             // Anonymous messages store no identity: the notice says so (ADR-028).
             Text(context.tr(anonymous ? 'privacyNoticeAnon' : 'privacyNotice'),
@@ -980,6 +984,20 @@ class _ContactFormState extends ConsumerState<ContactForm> {
                 ),
               ),
           ]),
+            ),
+            // Honeypot (invisible to humans, excluded from focus, semantics, and autofill).
+            ExcludeFocus(
+              child: ExcludeSemantics(
+                child: Offstage(
+                  child: TextField(
+                    controller: _honeypot,
+                    focusNode: _honeypotFocus,
+                    autofillHints: null,
+                  ),
+                ),
+              ),
+            ),
+          ],
         ),
       ),
     );

@@ -703,4 +703,79 @@ void main() {
       await tester.pumpAndSettle();
     }
   });
+
+  group('loadDeferredLibraryWithStaleReload', () {
+    testWidgets('returns true on success without calling reload', (tester) async {
+      var reloadCalled = false;
+      debugDeferredActionLoader = (source, load) async {};
+      debugDeferredActionAttemptReload = (_) {
+        reloadCalled = true;
+        return false;
+      };
+      addTearDown(() {
+        debugDeferredActionLoader = null;
+        debugDeferredActionAttemptReload = null;
+      });
+
+      final ok = await loadDeferredLibraryWithStaleReload(
+        loadLibrary: () async {},
+        section: 'notifications',
+        source: 'web_push_sync',
+      );
+      expect(ok, isTrue);
+      expect(reloadCalled, isFalse);
+    });
+
+    testWidgets('triggers stale-chunk reload and falls back to false after 4s timeout', (tester) async {
+      var reloadCalled = false;
+      debugDeferredActionLoader = (source, load) async {
+        throw DeferredLoadException('Loading web_push failed: not loaded');
+      };
+      debugDeferredActionAttemptReload = (_) {
+        reloadCalled = true;
+        return true;
+      };
+      addTearDown(() {
+        debugDeferredActionLoader = null;
+        debugDeferredActionAttemptReload = null;
+      });
+
+      final handle = DeferredActionHandle();
+      addTearDown(handle.dispose);
+
+      bool? result;
+      unawaited(
+        loadDeferredLibraryWithStaleReload(
+          loadLibrary: () async {},
+          section: 'deferred_chunk',
+          source: 'web_push_repository',
+          handle: handle,
+        ).then((v) => result = v),
+      );
+      await tester.pump();
+      expect(reloadCalled, isTrue);
+      expect(result, isNull);
+
+      await tester.pump(const Duration(seconds: 4));
+      expect(result, isFalse);
+    });
+
+    testWidgets('returns false immediately when reload is not attempted', (tester) async {
+      debugDeferredActionLoader = (source, load) async {
+        throw Exception('network error');
+      };
+      debugDeferredActionAttemptReload = (_) => false;
+      addTearDown(() {
+        debugDeferredActionLoader = null;
+        debugDeferredActionAttemptReload = null;
+      });
+
+      final ok = await loadDeferredLibraryWithStaleReload(
+        loadLibrary: () async {},
+        section: 'notifications',
+        source: 'web_push_resume',
+      );
+      expect(ok, isFalse);
+    });
+  });
 }

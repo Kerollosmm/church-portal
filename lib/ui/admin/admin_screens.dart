@@ -1309,6 +1309,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
         if (activeSelectedIds.contains(d.id)) d,
     ];
     final disabledBulk = selectedDocs.isEmpty || _bulkBusy;
+    final hasPlainSelected = selectedDocs.any((d) => bulkHandledStatusForMessage(d.data, settings: cfg) != null);
     return CallbackShortcuts(
       bindings: {
         if (_selectionMode)
@@ -1332,7 +1333,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
                       minimumSize: const Size(48, 48),
                       tapTargetSize: MaterialTapTargetSize.padded,
                     ),
-                    onPressed: disabledBulk ? null : () => _bulkMarkHandled(context, selectedDocs),
+                    onPressed: disabledBulk || !hasPlainSelected ? null : () => _bulkMarkHandled(context, cfg, selectedDocs),
                     icon: const Icon(Icons.check_circle_outline, size: 18),
                     label: Text(context.tr('markHandled')),
                   ),
@@ -1519,11 +1520,15 @@ class _MessagesScreenState extends State<MessagesScreen> {
     return anonymous ? context.tr('anonymousSender') : '${m['name'] ?? ''}'.trim();
   }
 
-  Future<void> _bulkMarkHandled(BuildContext context, List<AdminDoc> targets) async {
-    if (targets.isEmpty || _bulkBusy) return;
+  Future<void> _bulkMarkHandled(BuildContext context, ContactSettings cfg, List<AdminDoc> targets) async {
+    final plainTargets = [
+      for (final d in targets)
+        if (bulkHandledStatusForMessage(d.data, settings: cfg) != null) d,
+    ];
+    if (plainTargets.isEmpty || _bulkBusy) return;
     final repo = widget.repo;
     final messenger = ScaffoldMessenger.of(context);
-    final msg = context.tr('bulkHandled', {'n': '${targets.length}'});
+    final msg = context.tr('bulkHandled', {'n': '${plainTargets.length}'});
     final failed = context.tr('saveFailed', {'e': '{e}'});
     final isAr = context.isAr;
     setState(() => _bulkBusy = true);
@@ -1531,7 +1536,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
       await batchWriteChunked(
         repo,
         updates: {
-          for (final d in targets) ('contact_messages', d.id): {'status': MessageStatus.handled},
+          for (final d in plainTargets) ('contact_messages', d.id): {'status': MessageStatus.handled},
         },
       );
       if (!mounted || !identical(widget.repo, repo)) return;
@@ -1763,7 +1768,8 @@ class _MessagesScreenState extends State<MessagesScreen> {
     final email = (m['email'] ?? '').toString();
     final notes = (m['adminNotes'] ?? '').toString();
     final cat = cfg.bySlot(m['category'] is String ? m['category'] as String : 'c1');
-    final booking = m['kind'] == ContactKinds.booking || (m['kind'] == null && (cat?.isBooking ?? false) && m['preferredDate'] != null);
+    final booking = isBookingMessage(m, category: cat);
+    final validBookingStatus = MessageStatus.booking.contains(status);
     final selected = _selectionMode && _selectedIds.contains(d.id);
     final senderLabel = _senderName(context, d);
     return Card(
@@ -1804,7 +1810,10 @@ class _MessagesScreenState extends State<MessagesScreen> {
                     Text('${context.tr('bookingStatus')}: '),
                     DropdownButton<String>(
                       key: ValueKey('bookingStatus-${d.id}'),
-                      value: MessageStatus.booking.contains(status) ? status : MessageStatus.newMsg,
+                      value: validBookingStatus ? status : null,
+                      hint: validBookingStatus
+                          ? null
+                          : Text(context.tr(MessageStatus.all.contains(status) ? 'status_$status' : 'status_handled')),
                       items: [
                         for (final s in MessageStatus.booking)
                           DropdownMenuItem(value: s, child: Text(context.tr('status_$s'))),
