@@ -40,6 +40,89 @@ flowchart LR
 
 ---
 
+<a id="stitch-start"></a>
+
+## Stitch Start (Lane A)
+
+Workspace: `fe2eaa38-1637-4843-928d-1f3019465e99`. أعداد الـ loops من خريطة insight→loop في 11 ديسمبر 2026. `--insight` يقبل معرّفات مفصولة بفاصلة. أمر `generate solutions` هو البدء. أوامر `edit loop` تُشغَّل بعد فتح PR الحزمة فقط. ثم [ابدأ Stitch ثم راجع](../stitch-roadmap/STITCH-LOOP-EXECUTION-GUIDE.md#start-then-review). `PR-14.1` مسار ب وليس هنا.
+
+### `PR-14.2`
+
+- **Workspace:** `fe2eaa38-1637-4843-928d-1f3019465e99`
+- **Loops:** `atCnROsMlrc` (1)
+- **Insights:** `7c7edd7a-929d-4d3e-ada4-307528179b99` (`atCnROsMlrc`)
+
+```bash
+stitch generate solutions --insight 7c7edd7a-929d-4d3e-ada4-307528179b99 -w fe2eaa38-1637-4843-928d-1f3019465e99
+```
+
+```bash
+stitch edit loop atCnROsMlrc -w fe2eaa38-1637-4843-928d-1f3019465e99 --json '{"autonomyLevel":"CREATE_SUGGESTIONS"}'
+```
+
+### `PR-14.3`
+
+- **Workspace:** `fe2eaa38-1637-4843-928d-1f3019465e99`
+- **Loops:** `atCnROsMlrc` (3) — all three insights are on this loop.
+- **Insights:** `71666689-8896-46b7-900a-97db2c61f2c4`, `7163948d-c3b1-4265-a3ae-0bb4a8ee5302`, `a3721b4c-3f49-495b-a325-6a31ff39da55`
+
+```bash
+stitch generate solutions --insight 71666689-8896-46b7-900a-97db2c61f2c4,7163948d-c3b1-4265-a3ae-0bb4a8ee5302,a3721b4c-3f49-495b-a325-6a31ff39da55 -w fe2eaa38-1637-4843-928d-1f3019465e99
+```
+
+```bash
+stitch edit loop atCnROsMlrc -w fe2eaa38-1637-4843-928d-1f3019465e99 --json '{"autonomyLevel":"CREATE_SUGGESTIONS"}'
+```
+
+### `PR-14.4`
+
+- **Workspace:** `fe2eaa38-1637-4843-928d-1f3019465e99`
+- **Loops:** `atCnROsMlrc` (1), `5Y60Zn8kT5c` (1), `jOZPZAuKvRs` (1)
+- **Insights:** `ce38fc94-4df1-4f46-9e3f-d0d0c3258570`, `b312f34d-6a46-4d32-812f-ca3ef91d6eab`, `7a994cff-0e86-4914-9e9c-4b73cdb258f6`
+
+```bash
+stitch generate solutions --insight ce38fc94-4df1-4f46-9e3f-d0d0c3258570,b312f34d-6a46-4d32-812f-ca3ef91d6eab,7a994cff-0e86-4914-9e9c-4b73cdb258f6 -w fe2eaa38-1637-4843-928d-1f3019465e99
+```
+
+```bash
+stitch edit loop atCnROsMlrc -w fe2eaa38-1637-4843-928d-1f3019465e99 --json '{"autonomyLevel":"CREATE_SUGGESTIONS"}'
+stitch edit loop 5Y60Zn8kT5c -w fe2eaa38-1637-4843-928d-1f3019465e99 --json '{"autonomyLevel":"CREATE_SUGGESTIONS"}'
+stitch edit loop jOZPZAuKvRs -w fe2eaa38-1637-4843-928d-1f3019465e99 --json '{"autonomyLevel":"CREATE_SUGGESTIONS"}'
+```
+
+### `PR-14.5`
+
+- **Workspace:** `fe2eaa38-1637-4843-928d-1f3019465e99`
+- **Loops:** `atCnROsMlrc` (1), `lX5UrfGy1MI` (1), `nPSs9mgMSdM` (1)
+- **Insights:** `f39be9d4-169f-4e7b-bd1c-316632b421c5`, `18d32635-b3db-4d4c-bd7d-8876b3ea9e4f`, `9e0f85c9-3797-4c5e-9473-704cee45d180` (`nPSs9mgMSdM`)
+
+```bash
+stitch generate solutions --insight f39be9d4-169f-4e7b-bd1c-316632b421c5,18d32635-b3db-4d4c-bd7d-8876b3ea9e4f,9e0f85c9-3797-4c5e-9473-704cee45d180 -w fe2eaa38-1637-4843-928d-1f3019465e99
+```
+
+```bash
+stitch edit loop atCnROsMlrc -w fe2eaa38-1637-4843-928d-1f3019465e99 --json '{"autonomyLevel":"CREATE_SUGGESTIONS"}'
+stitch edit loop lX5UrfGy1MI -w fe2eaa38-1637-4843-928d-1f3019465e99 --json '{"autonomyLevel":"CREATE_SUGGESTIONS"}'
+stitch edit loop nPSs9mgMSdM -w fe2eaa38-1637-4843-928d-1f3019465e99 --json '{"autonomyLevel":"CREATE_SUGGESTIONS"}'
+```
+
+### `PR-14.6`
+
+- **Workspace:** `fe2eaa38-1637-4843-928d-1f3019465e99`
+- **Loops:** `kQPjUCLgHvY` (10), `nPSs9mgMSdM` (1)
+- **Insights:** the ten `kQPjUCLgHvY` ids plus `24a90a82-ff30-4651-877b-3460e86daaf2` (`nPSs9mgMSdM`, grouped with `6b27bf0b`): `f90d7a71-cea3-4a9a-8ff6-89544ad49f19`, `6b27bf0b-fa7d-4301-8dcb-6dfeddbdbcfe`, `24a90a82-ff30-4651-877b-3460e86daaf2`, `552073e2-6240-4a73-bc70-d22547bae547`, `1001964e-16f8-4d35-a4ce-efab030fca70`, `e4819b67-2d12-4c59-aaa8-2ac69d199234`, `97298abb-9208-425a-bc37-4dfbabda9fbb`, `165d93b0-6fa7-4560-aa82-15fa83abf773`, `a37396f5-872a-4752-9009-46bd98a2ebeb`, `5bd373e7-9274-41db-bbdd-97b91efa5aec`, `b4b7e7b4-7edb-45ee-9b30-c3ef426af4b7`
+
+```bash
+stitch generate solutions --insight f90d7a71-cea3-4a9a-8ff6-89544ad49f19,6b27bf0b-fa7d-4301-8dcb-6dfeddbdbcfe,24a90a82-ff30-4651-877b-3460e86daaf2,552073e2-6240-4a73-bc70-d22547bae547,1001964e-16f8-4d35-a4ce-efab030fca70,e4819b67-2d12-4c59-aaa8-2ac69d199234,97298abb-9208-425a-bc37-4dfbabda9fbb,165d93b0-6fa7-4560-aa82-15fa83abf773,a37396f5-872a-4752-9009-46bd98a2ebeb,5bd373e7-9274-41db-bbdd-97b91efa5aec,b4b7e7b4-7edb-45ee-9b30-c3ef426af4b7 -w fe2eaa38-1637-4843-928d-1f3019465e99
+```
+
+```bash
+stitch edit loop kQPjUCLgHvY -w fe2eaa38-1637-4843-928d-1f3019465e99 --json '{"autonomyLevel":"CREATE_SUGGESTIONS"}'
+stitch edit loop nPSs9mgMSdM -w fe2eaa38-1637-4843-928d-1f3019465e99 --json '{"autonomyLevel":"CREATE_SUGGESTIONS"}'
+```
+
+---
+
 ## 2. الثوابت والضوابط العالمية (Global Gates)
 
 - **Screenshot Gate:** `PR-14.2`–`PR-14.6` تتطلب `320` (وعند `PR-14.6` أيضًا مقياس نص 200%) / `400` / `1400` RTL/LTR.

@@ -2,7 +2,7 @@
 
 > **Baseline:** `origin/main` @ `6bccfaf` (Latest ADR: `ADR-142`; Phase 10 `#283`–`#288` merged).
 > **Status:** **Proposed (Plan-Only).** دمج `#282` وتنظيف Stitch اختياريان لـ `PR-11.1`–`PR-11.4`. `PR-11.5` وحده ينتظر دمج `#282`.
-> **Source:** Stitch Loop (`stitch find insights --limit 1000 -w fe2eaa38-1637-4843-928d-1f3019465e99`)، زائد قضايا QA `#289` و`#290`.
+> **Source:** Stitch Loops `_-CnJ_WYaqs`, `su8Orm7sTUY`, `5Y60Zn8kT5c`, `cPeAFnFrr74`, `MABut_cnVZE`, `lX5UrfGy1MI`, `G8gbndgHyYU`, `nPSs9mgMSdM`, `jOZPZAuKvRs`, `atCnROsMlrc` (`stitch find insights --limit 1000 -w fe2eaa38-1637-4843-928d-1f3019465e99`)، زائد قضايا QA `#289` و`#290`.
 > **ADR:** يُسنَد عند الدمج (next after `ADR-142`). لا رقم محجوز في عنوان الحزمة.
 
 لا يوجد `docs/plans/phase10/` لنسخ قالب منه. حزم هذه المرحلة هي القالب. المراحل 12–18 جداول في `PLAN.md` فقط.
@@ -63,6 +63,8 @@ flowchart LR
 | `PR-11.5` | Lane B | `fix/today-staged-live-and-phase10-qa` | `d1448f26-976e-437c-b373-86d0d1887b5c`, `c879a923-3b10-4ce8-9a85-d43ec52a6ad1`, `5cdeea5b-149f-4341-bba4-e74d8ac72cd2`, GitHub [`#289`](https://github.com/Kerollosmm/church-portal/issues/289), GitHub [`#290`](https://github.com/Kerollosmm/church-portal/issues/290) | [Today R1](https://stitch.google.com/projects/2001901771449505778?node-id=0f4332df2d874e908eb8d5ab538d841d) |
 
 `cbbfdbd2` (ترقيم الصفحات و409) مغطى جزئيًا على `main`: `listCollectionPage` موجود و`deleteDocument` يعالج 400. المتبقي في `patchDoc` مذكور في حزمة `PR-11.3`.
+
+أوامر **Stitch Start** لمسار أ (workspace، Loop IDs، Insight IDs كاملة، CLI) في [PR-11.1](PR-11.1-drawer-context-and-deferred-retry.md#stitch-start) و[PR-11.2](PR-11.2-admin-appbar-and-holyweek-contrast.md#stitch-start) و[PR-11.4](PR-11.4-honest-reminders-permission-and-notifications.md#stitch-start). التسلسل: [ابدأ Stitch ثم راجع](../stitch-roadmap/STITCH-LOOP-EXECUTION-GUIDE.md#start-then-review).
 
 ---
 

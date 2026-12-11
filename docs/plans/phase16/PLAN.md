@@ -38,6 +38,88 @@ flowchart LR
 
 ---
 
+<a id="stitch-start"></a>
+
+## Stitch Start (Lane A)
+
+Workspace: `fe2eaa38-1637-4843-928d-1f3019465e99`. أعداد الـ loops من خريطة insight→loop في 11 ديسمبر 2026. `--insight` يقبل معرّفات مفصولة بفاصلة. أمر `generate solutions` هو البدء. أوامر `edit loop` تُشغَّل بعد فتح PR الحزمة فقط. ثم [ابدأ Stitch ثم راجع](../stitch-roadmap/STITCH-LOOP-EXECUTION-GUIDE.md#start-then-review).
+
+### `PR-16.1`
+
+- **Workspace:** `fe2eaa38-1637-4843-928d-1f3019465e99`
+- **Loops:** `Pku-KbhE_B4` (6) — all six insights are on this loop.
+- **Insights:** `168a03dd-c5c9-4a72-905d-4ca25d9afbd1`, `1d348a32-e014-4ca2-95bd-aa90737bbb79`, `26b1e15c-78b6-42cd-a2f5-1d4d7cbd3996`, `8942ec3b-5b28-450f-b514-22deb5c39cf4`, `f980746e-e5bd-4b33-863a-6787586dbe43`, `65fc7233-bf23-4330-8160-6b791a5a5782`
+
+```bash
+stitch generate solutions --insight 168a03dd-c5c9-4a72-905d-4ca25d9afbd1,1d348a32-e014-4ca2-95bd-aa90737bbb79,26b1e15c-78b6-42cd-a2f5-1d4d7cbd3996,8942ec3b-5b28-450f-b514-22deb5c39cf4,f980746e-e5bd-4b33-863a-6787586dbe43,65fc7233-bf23-4330-8160-6b791a5a5782 -w fe2eaa38-1637-4843-928d-1f3019465e99
+```
+
+```bash
+stitch edit loop Pku-KbhE_B4 -w fe2eaa38-1637-4843-928d-1f3019465e99 --json '{"autonomyLevel":"CREATE_SUGGESTIONS"}'
+```
+
+### `PR-16.2`
+
+- **Workspace:** `fe2eaa38-1637-4843-928d-1f3019465e99`
+- **Loops:** `Pku-KbhE_B4` (5) — all five insights are on this loop.
+- **Insights:** `2b0ef45b-15c4-49ca-84b6-ecc6c3f00a28`, `b7916515-f4bf-4cdf-9839-67f136f2ea3c`, `e10ff6c8-cd9d-4300-82a2-eccb66c85cfa`, `b74df386-182b-41bf-b81f-318b50c6681e`, `90657417-7d73-4efe-a288-4b38f42c1a46`
+
+```bash
+stitch generate solutions --insight 2b0ef45b-15c4-49ca-84b6-ecc6c3f00a28,b7916515-f4bf-4cdf-9839-67f136f2ea3c,e10ff6c8-cd9d-4300-82a2-eccb66c85cfa,b74df386-182b-41bf-b81f-318b50c6681e,90657417-7d73-4efe-a288-4b38f42c1a46 -w fe2eaa38-1637-4843-928d-1f3019465e99
+```
+
+```bash
+stitch edit loop Pku-KbhE_B4 -w fe2eaa38-1637-4843-928d-1f3019465e99 --json '{"autonomyLevel":"CREATE_SUGGESTIONS"}'
+```
+
+### `PR-16.3`
+
+- **Workspace:** `fe2eaa38-1637-4843-928d-1f3019465e99`
+- **Loops:** `G8gbndgHyYU` (6), `nPSs9mgMSdM` (1)
+- **Insights:** `1fa5ac19-e4e9-416c-b9a4-026c1c69cff3`, `50b13eff-ad6a-4e56-96df-c598d8992572`, `61b578ed-f2aa-48e3-81cf-b95676197bac`, `d86b30c0-effe-43ee-a24e-a6063f4f6e77`, `e1e8b84c-0536-4bfc-aecb-aa9b1a2df524`, `fd78823a-c770-4641-bf4e-ca1e91645ad0` (these six are `G8gbndgHyYU`), `b1090da4-c64b-4fec-8914-f43221e6794b` (`nPSs9mgMSdM`)
+
+```bash
+stitch generate solutions --insight 1fa5ac19-e4e9-416c-b9a4-026c1c69cff3,50b13eff-ad6a-4e56-96df-c598d8992572,61b578ed-f2aa-48e3-81cf-b95676197bac,d86b30c0-effe-43ee-a24e-a6063f4f6e77,e1e8b84c-0536-4bfc-aecb-aa9b1a2df524,fd78823a-c770-4641-bf4e-ca1e91645ad0,b1090da4-c64b-4fec-8914-f43221e6794b -w fe2eaa38-1637-4843-928d-1f3019465e99
+```
+
+```bash
+stitch edit loop G8gbndgHyYU -w fe2eaa38-1637-4843-928d-1f3019465e99 --json '{"autonomyLevel":"CREATE_SUGGESTIONS"}'
+stitch edit loop nPSs9mgMSdM -w fe2eaa38-1637-4843-928d-1f3019465e99 --json '{"autonomyLevel":"CREATE_SUGGESTIONS"}'
+```
+
+### `PR-16.4a`
+
+- **Workspace:** `fe2eaa38-1637-4843-928d-1f3019465e99`
+- **Loops:** `G8gbndgHyYU` (2), `nPSs9mgMSdM` (3)
+- **Insights:** `988185a3-9b73-460a-914d-69419d5bf437`, `edf704da-2ab6-4d39-be1c-a1e24ba96c1e`, `8c3f53db-f00d-49a7-8404-51b8d3dd6045`, `eddf2a3e-94ad-466d-bfc3-f7d51a9eae6a`, `02e49742-5ba0-4a40-93c5-1e2dc0a43324` (`nPSs9mgMSdM`)
+
+```bash
+stitch generate solutions --insight 988185a3-9b73-460a-914d-69419d5bf437,edf704da-2ab6-4d39-be1c-a1e24ba96c1e,8c3f53db-f00d-49a7-8404-51b8d3dd6045,eddf2a3e-94ad-466d-bfc3-f7d51a9eae6a,02e49742-5ba0-4a40-93c5-1e2dc0a43324 -w fe2eaa38-1637-4843-928d-1f3019465e99
+```
+
+```bash
+stitch edit loop G8gbndgHyYU -w fe2eaa38-1637-4843-928d-1f3019465e99 --json '{"autonomyLevel":"CREATE_SUGGESTIONS"}'
+stitch edit loop nPSs9mgMSdM -w fe2eaa38-1637-4843-928d-1f3019465e99 --json '{"autonomyLevel":"CREATE_SUGGESTIONS"}'
+```
+
+### `PR-16.4b`
+
+- **Workspace:** `fe2eaa38-1637-4843-928d-1f3019465e99`
+- **Loops:** `nPSs9mgMSdM` (3), `su8Orm7sTUY` (1), `G8gbndgHyYU` (1)
+- **Insights:** `0ae502ac-4a5f-478c-b063-6cdf91336d27`, `596e2213-7d28-4cb8-8f52-05b4e163182b`, `c15ba995-494c-4471-a562-00a896832707`, `26e1e2dc-5c74-459c-829e-036642b2d6f1`, `e6337ff6-6f34-4abf-b7e8-a7b2dcbd44ea`
+
+```bash
+stitch generate solutions --insight 0ae502ac-4a5f-478c-b063-6cdf91336d27,596e2213-7d28-4cb8-8f52-05b4e163182b,c15ba995-494c-4471-a562-00a896832707,26e1e2dc-5c74-459c-829e-036642b2d6f1,e6337ff6-6f34-4abf-b7e8-a7b2dcbd44ea -w fe2eaa38-1637-4843-928d-1f3019465e99
+```
+
+```bash
+stitch edit loop nPSs9mgMSdM -w fe2eaa38-1637-4843-928d-1f3019465e99 --json '{"autonomyLevel":"CREATE_SUGGESTIONS"}'
+stitch edit loop su8Orm7sTUY -w fe2eaa38-1637-4843-928d-1f3019465e99 --json '{"autonomyLevel":"CREATE_SUGGESTIONS"}'
+stitch edit loop G8gbndgHyYU -w fe2eaa38-1637-4843-928d-1f3019465e99 --json '{"autonomyLevel":"CREATE_SUGGESTIONS"}'
+```
+
+---
+
 ## 2. الثوابت والضوابط العالمية (Global Gates)
 
 - **Screenshot Gate:** `PR-16.2`, `16.3`, `16.4a`, `16.4b` require `320 px` (at `200%` text scale), `400 px`, `1400 px` RTL/LTR screenshots before merge.

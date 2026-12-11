@@ -38,6 +38,42 @@ flowchart LR
 
 ---
 
+<a id="stitch-start"></a>
+
+## Stitch Start (Lane A)
+
+Workspace: `fe2eaa38-1637-4843-928d-1f3019465e99`. أعداد الـ loops من خريطة insight→loop في 11 ديسمبر 2026. `--insight` يقبل معرّفات مفصولة بفاصلة. أمر `generate solutions` هو البدء. أوامر `edit loop` تُشغَّل بعد فتح PR الحزمة فقط. ثم [ابدأ Stitch ثم راجع](../stitch-roadmap/STITCH-LOOP-EXECUTION-GUIDE.md#start-then-review). قواعد `4f3d931e` تبقى `PR-15.4a`؛ أغلق أي PR يمس `firestore.rules`.
+
+### `PR-15.2`
+
+- **Workspace:** `fe2eaa38-1637-4843-928d-1f3019465e99`
+- **Loops:** `HoDj1bYWuW0` (4) — all four insights are on this loop.
+- **Insights:** `794254dc-a8e9-4455-a52f-7ba0e2e10eb1`, `5041573c-cf77-426b-b99d-b2c14dadffde`, `a5cba28a-aa55-477b-b2ab-ac40fe7e43b2`, `d19d81ef-6cd8-45a5-a5a9-153cb5676397`
+
+```bash
+stitch generate solutions --insight 794254dc-a8e9-4455-a52f-7ba0e2e10eb1,5041573c-cf77-426b-b99d-b2c14dadffde,a5cba28a-aa55-477b-b2ab-ac40fe7e43b2,d19d81ef-6cd8-45a5-a5a9-153cb5676397 -w fe2eaa38-1637-4843-928d-1f3019465e99
+```
+
+```bash
+stitch edit loop HoDj1bYWuW0 -w fe2eaa38-1637-4843-928d-1f3019465e99 --json '{"autonomyLevel":"CREATE_SUGGESTIONS"}'
+```
+
+### `PR-15.4b`
+
+- **Workspace:** `fe2eaa38-1637-4843-928d-1f3019465e99`
+- **Loops:** `HoDj1bYWuW0` (1)
+- **Insights:** `4f3d931e-9532-4a53-b71d-1a9e2f3f4044` (`HoDj1bYWuW0`, UI half only)
+
+```bash
+stitch generate solutions --insight 4f3d931e-9532-4a53-b71d-1a9e2f3f4044 -w fe2eaa38-1637-4843-928d-1f3019465e99
+```
+
+```bash
+stitch edit loop HoDj1bYWuW0 -w fe2eaa38-1637-4843-928d-1f3019465e99 --json '{"autonomyLevel":"CREATE_SUGGESTIONS"}'
+```
+
+---
+
 ## 2. الثوابت والضوابط العالمية (Global Gates)
 
 - **ADR-034 (Sentry):** Never log assistant questions or user text in Sentry; narrow Sentry filtering on expected quota/429 rejections.

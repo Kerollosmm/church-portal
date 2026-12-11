@@ -37,6 +37,51 @@ flowchart LR
 
 ---
 
+<a id="stitch-start"></a>
+
+## Stitch Start (Lane A)
+
+Workspace: `fe2eaa38-1637-4843-928d-1f3019465e99`. أعداد الـ loops من خريطة insight→loop في 11 ديسمبر 2026. `--insight` يقبل معرّفات مفصولة بفاصلة. أمر `generate solutions` هو البدء. أوامر `edit loop` تُشغَّل بعد فتح PR الحزمة فقط، لإرجاع loop رُفعت إلى `CREATE_ASSETS`. ثم [ابدأ Stitch ثم راجع](../stitch-roadmap/STITCH-LOOP-EXECUTION-GUIDE.md#start-then-review).
+
+### `PR-12.3`
+
+- **Workspace:** `fe2eaa38-1637-4843-928d-1f3019465e99`
+- **Loops:** `2XEOJeEhyw8` (2) — both insights are on this loop.
+- **Insights:** `2b3b4fff-238b-4e9d-8267-559c31c48fed`, `3097baae-b6c1-41db-a947-69b40046c4e6`
+
+```bash
+stitch generate solutions --insight 2b3b4fff-238b-4e9d-8267-559c31c48fed,3097baae-b6c1-41db-a947-69b40046c4e6 -w fe2eaa38-1637-4843-928d-1f3019465e99
+```
+
+```bash
+stitch edit loop 2XEOJeEhyw8 -w fe2eaa38-1637-4843-928d-1f3019465e99 --json '{"autonomyLevel":"CREATE_SUGGESTIONS"}'
+```
+
+### `PR-12.4`
+
+- **Workspace:** `fe2eaa38-1637-4843-928d-1f3019465e99`
+- **Loops:** `_-CnJ_WYaqs` (1), `2XEOJeEhyw8` (1), `su8Orm7sTUY` (2), `5Y60Zn8kT5c` (1), `lX5UrfGy1MI` (2). The map line totals 7 because the plan row repeats `a9b5a96c` and `b39b93ea` in the goal cell. The distinct ids are the five below.
+- **Insights:**
+  - `dd0211db-df0f-439d-b83f-0b700a17d72e`
+  - `22712d90-8628-4567-a1f1-ce5578969323`
+  - `a9b5a96c-ee60-4845-8d14-4267d8872bdb`
+  - `9a813370-8abb-4c67-9da6-9c74d3cfb50b` (`5Y60Zn8kT5c`; the plan row groups it with `a9b5a96c`)
+  - `b39b93ea-fbe1-49f7-97de-cff00b12d223` (`lX5UrfGy1MI`)
+
+```bash
+stitch generate solutions --insight dd0211db-df0f-439d-b83f-0b700a17d72e,22712d90-8628-4567-a1f1-ce5578969323,a9b5a96c-ee60-4845-8d14-4267d8872bdb,9a813370-8abb-4c67-9da6-9c74d3cfb50b,b39b93ea-fbe1-49f7-97de-cff00b12d223 -w fe2eaa38-1637-4843-928d-1f3019465e99
+```
+
+```bash
+stitch edit loop _-CnJ_WYaqs -w fe2eaa38-1637-4843-928d-1f3019465e99 --json '{"autonomyLevel":"CREATE_SUGGESTIONS"}'
+stitch edit loop 2XEOJeEhyw8 -w fe2eaa38-1637-4843-928d-1f3019465e99 --json '{"autonomyLevel":"CREATE_SUGGESTIONS"}'
+stitch edit loop su8Orm7sTUY -w fe2eaa38-1637-4843-928d-1f3019465e99 --json '{"autonomyLevel":"CREATE_SUGGESTIONS"}'
+stitch edit loop 5Y60Zn8kT5c -w fe2eaa38-1637-4843-928d-1f3019465e99 --json '{"autonomyLevel":"CREATE_SUGGESTIONS"}'
+stitch edit loop lX5UrfGy1MI -w fe2eaa38-1637-4843-928d-1f3019465e99 --json '{"autonomyLevel":"CREATE_SUGGESTIONS"}'
+```
+
+---
+
 ## 2. الثوابت والضوابط العالمية (Global Gates)
 
 - **Web Bundle Ceiling:** `<= 1,162,000 B` gzip `-9` (وحدة البوابة، ليست Brotli)، `0` deferred leaks.

@@ -35,6 +35,58 @@ flowchart LR
 
 ---
 
+<a id="stitch-start"></a>
+
+## Stitch Start (Lane A)
+
+Workspace: `fe2eaa38-1637-4843-928d-1f3019465e99`. كل insight على `mViKaBUU1Uo` (خريطة 11 ديسمبر 2026). لا تبدأ أي أمر قبل موافقة المالك على تلك الحزمة. `--insight` هو البدء. `edit loop` يُشغَّل بعد فتح PR الحزمة فقط. ثم [ابدأ Stitch ثم راجع](../stitch-roadmap/STITCH-LOOP-EXECUTION-GUIDE.md#start-then-review).
+
+`PR-18.2` و`PR-18.3`: جزء `firestore.rules` وCSP مسار ب. إن لمس Stitch القواعد أو CSP، أغلق ذلك الـ PR وافصل القواعد في PR خاص. `PR-18.1` هو جزء الواجهة المؤجلة.
+
+### `PR-18.1`
+
+- **Workspace:** `fe2eaa38-1637-4843-928d-1f3019465e99`
+- **Loops:** `mViKaBUU1Uo` (1)
+- **Insights:** `d3d5f7d9-afed-4203-aa1c-dab9b82734ee` (`mViKaBUU1Uo`)
+
+```bash
+stitch generate solutions --insight d3d5f7d9-afed-4203-aa1c-dab9b82734ee -w fe2eaa38-1637-4843-928d-1f3019465e99
+```
+
+```bash
+stitch edit loop mViKaBUU1Uo -w fe2eaa38-1637-4843-928d-1f3019465e99 --json '{"autonomyLevel":"CREATE_SUGGESTIONS"}'
+```
+
+### `PR-18.2`
+
+- **Workspace:** `fe2eaa38-1637-4843-928d-1f3019465e99`
+- **Loops:** `mViKaBUU1Uo` (1)
+- **Insights:** `6d50d375-3c27-4b67-b39a-3cb1d31e78e9` (`mViKaBUU1Uo`, UI slice; rules stay Lane B)
+
+```bash
+stitch generate solutions --insight 6d50d375-3c27-4b67-b39a-3cb1d31e78e9 -w fe2eaa38-1637-4843-928d-1f3019465e99
+```
+
+```bash
+stitch edit loop mViKaBUU1Uo -w fe2eaa38-1637-4843-928d-1f3019465e99 --json '{"autonomyLevel":"CREATE_SUGGESTIONS"}'
+```
+
+### `PR-18.3`
+
+- **Workspace:** `fe2eaa38-1637-4843-928d-1f3019465e99`
+- **Loops:** `mViKaBUU1Uo` (1)
+- **Insights:** `6cffc68b-9482-4cc0-8dba-a7dac718028c` (`mViKaBUU1Uo`, UI slice; rules and CSP stay Lane B)
+
+```bash
+stitch generate solutions --insight 6cffc68b-9482-4cc0-8dba-a7dac718028c -w fe2eaa38-1637-4843-928d-1f3019465e99
+```
+
+```bash
+stitch edit loop mViKaBUU1Uo -w fe2eaa38-1637-4843-928d-1f3019465e99 --json '{"autonomyLevel":"CREATE_SUGGESTIONS"}'
+```
+
+---
+
 ## 2. الثوابت والضوابط العالمية (Global Gates)
 
 - **Deferred Routes (Rule 12):** `/live`, `/news`, and admin media block editor MUST be `deferred as ...` with `0` leaks in `check_web_bundle.mjs`.
