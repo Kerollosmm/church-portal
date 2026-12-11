@@ -10,6 +10,6 @@ VERSION="3.8.4"
 SHA256="a5adb21837465fad4ac0b12648d2f8b82456cd55f2a80c293f6a342ee8b51374"
 URL="https://github.com/getsentry/sentry-cli/releases/download/${VERSION}/sentry-cli-Linux-x86_64"
 
-curl -fsSL --retry 3 --retry-delay 2 "$URL" -o "$DEST"
+curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 --retry 3 --retry-delay 2 "$URL" -o "$DEST"
 printf '%s  %s\n' "$SHA256" "$DEST" | sha256sum -c - >/dev/null
 chmod 0755 "$DEST"
