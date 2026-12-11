@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -16,13 +17,14 @@ const Map<String, List<String>> notificationHealthStrings = {
 
 /// Screen for OEM battery saver guidance and notification diagnostics (`/notifications/battery`, ADR-058 / §3.6).
 class NotificationHealthPage extends ConsumerStatefulWidget {
-  const NotificationHealthPage({super.key});
+  final bool? isWeb;
+  const NotificationHealthPage({super.key, this.isWeb});
 
   @override
   ConsumerState<NotificationHealthPage> createState() => _NotificationHealthPageState();
 }
 
-class _NotificationHealthPageState extends ConsumerState<NotificationHealthPage> {
+class _NotificationHealthPageState extends ConsumerState<NotificationHealthPage> with WidgetsBindingObserver {
   static const MethodChannel _deviceChannel = MethodChannel('church_portal/device');
 
   OemBrand _detectedBrand = OemBrand.other;
@@ -38,7 +40,25 @@ class _NotificationHealthPageState extends ConsumerState<NotificationHealthPage>
   void initState() {
     super.initState();
     registerStrings(notificationHealthStrings);
-    _runDiagnostics();
+    WidgetsBinding.instance.addObserver(this);
+    if (widget.isWeb ?? kIsWeb) {
+      _isLoading = false;
+    } else {
+      _runDiagnostics();
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && !(widget.isWeb ?? kIsWeb)) {
+      _runDiagnostics();
+    }
   }
 
   Future<void> _runDiagnostics() async {
@@ -118,19 +138,57 @@ class _NotificationHealthPageState extends ConsumerState<NotificationHealthPage>
   Widget build(BuildContext context) {
     final pal = context.pal;
     final isAr = context.isAr;
+    final web = widget.isWeb ?? kIsWeb;
 
     return PageBody(
       header: PageHeader(
         title: context.tr('notifHealthTitle'),
         subtitle: context.tr('notifHealthSubtitle'),
       ),
-      children: _isLoading
-          ? [Center(child: Padding(padding: const EdgeInsets.all(40), child: CircularProgressIndicator(color: pal.primary)))]
-          : [
-              _buildDiagnosticsCard(pal, isAr),
-              const SizedBox(height: 20),
-              _buildBrandGuidance(pal, isAr),
-            ],
+      children: web
+          ? [_buildWebOnlyNotice(pal, isAr)]
+          : (_isLoading
+              ? [
+                  Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(40),
+                      child: CircularProgressIndicator(color: pal.primary),
+                    ),
+                  ),
+                ]
+              : [
+                  _buildDiagnosticsCard(pal, isAr),
+                  const SizedBox(height: 20),
+                  _buildBrandGuidance(pal, isAr),
+                ]),
+    );
+  }
+
+  Widget _buildWebOnlyNotice(OccasionColors pal, bool isAr) {
+    return Container(
+      key: const Key('healthWebOnlyNotice'),
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: pal.panel,
+        borderRadius: BorderRadius.circular(kPanelRadius),
+        border: Border.all(color: pal.ornamentLine),
+        boxShadow: pal.panelShadow,
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(Icons.phone_android_outlined, color: pal.primary, size: 22),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              isAr
+                  ? 'فحص البطارية والمنبّهات الدقيقة خاص بتطبيق الهاتف (Android) فقط.'
+                  : 'Battery and exact-alarm diagnostics apply only to the Android phone app.',
+              style: TextStyle(fontSize: 13.5, color: pal.ink, height: 1.5),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -156,6 +214,14 @@ class _NotificationHealthPageState extends ConsumerState<NotificationHealthPage>
                   style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: pal.primary),
                 ),
               ),
+              IconButton(
+                key: const Key('healthRefreshBtn'),
+                icon: const Icon(Icons.refresh, size: 20),
+                color: pal.primary,
+                tooltip: isAr ? 'تحديث' : 'Refresh',
+                constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+                onPressed: _runDiagnostics,
+              ),
             ],
           ),
           const SizedBox(height: 14),
@@ -179,11 +245,12 @@ class _NotificationHealthPageState extends ConsumerState<NotificationHealthPage>
             ok: _exactAlarmsAllowed,
             detail: switch (_exactAlarmsAllowed) {
               true => isAr ? 'مسموح به (دقيق)' : 'Allowed (Exact)',
-              false => isAr ? 'غير مسموح — يصل التذكير مبكرًا بضع دقائق' : 'Denied — arrives a few minutes early',
+              false => isAr ? 'غير مسموح — قد يتأخر التذكير بضع دقائق' : 'Denied — may arrive a few minutes late',
               null => isAr ? 'غير معروف' : 'Unknown',
             },
             pal: pal,
             isAr: isAr,
+            actionKey: 'exact_alarms',
           ),
           const Divider(height: 16),
 

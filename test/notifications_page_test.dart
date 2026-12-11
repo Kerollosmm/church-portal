@@ -13,10 +13,12 @@ import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/domain/push.dart';
 import 'package:church_portal/domain/reminders.dart';
 import 'package:church_portal/state/providers.dart';
+import 'package:church_portal/ui/pages/notification_health_page.dart';
 import 'package:church_portal/ui/pages/notifications_page.dart';
 import 'package:church_portal/ui/widgets/app_shell.dart';
 import 'package:church_portal/ui/widgets/remind_me.dart';
 import 'package:church_portal/ui/widgets/reminder_sheet.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -565,6 +567,8 @@ void main() {
       await tester.ensureVisible(clearBtn);
       await tester.pumpAndSettle();
       await tester.tap(clearBtn);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('confirmDialogConfirmBtn')));
       await tester.pump(const Duration(milliseconds: 50));
       await tester.pumpAndSettle();
 
@@ -799,6 +803,8 @@ void main() {
       await tester.ensureVisible(clearBtn);
       await tester.pumpAndSettle();
       await tester.tap(clearBtn);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('confirmDialogConfirmBtn')));
       await tester.pumpAndSettle();
 
       expect(find.text('تنبيه قداس'), findsNothing);
@@ -1080,6 +1086,188 @@ void main() {
       await tester.tap(find.text('تراجع'));
       await tester.pumpAndSettle();
       expect(container.read(userRemindersProvider), hasLength(1));
+    });
+  });
+
+  group('State-gated /notifications & /notifications/battery', () {
+    testWidgets('blocked state renders single recovery card, visitor heading, no emoji/arrows, and disabled switches',
+        (tester) async {
+      final pushEnv = _RecordingPushEnv(permission: 'denied');
+      final installEnv = _MemoryInstallEnv();
+
+      await tester.pumpWidget(buildHarness(
+        pushEnv: pushEnv,
+        installEnv: installEnv,
+        locale: const Locale('ar'),
+        isWeb: true,
+      ));
+      await tester.pumpAndSettle();
+
+      // Unified hero card: no redundant static explainer card
+      expect(find.text('إشعارات وتنبيهات الكنيسة'), findsNothing);
+      expect(find.text('الإشعارات محظورة في متصفحك'), findsOneWidget);
+      expect(find.byIcon(Icons.lock_outline), findsOneWidget);
+
+      // No padlock emoji or raw arrow characters
+      final textWidgets = tester.widgetList<Text>(find.byType(Text));
+      for (final t in textWidgets) {
+        final s = t.data ?? '';
+        expect(s.contains('🔒'), isFalse);
+        expect(s.contains('←'), isFalse);
+        expect(s.contains('→'), isFalse);
+      }
+
+      // Visitor-facing heading, not admin copy
+      expect(find.text('اختر التنبيهات التي تريدها'), findsOneWidget);
+      expect(find.text('أنواع الإشعارات المتاحة للمستخدمين'), findsNothing);
+
+      // Locked hint & disabled switches
+      expect(find.byKey(const Key('notificationsLockedHint')), findsOneWidget);
+      final switches = tester.widgetList<SwitchListTile>(find.byType(SwitchListTile));
+      expect(switches, isNotEmpty);
+      for (final sw in switches) {
+        expect(sw.onChanged, isNull);
+      }
+    });
+
+    testWidgets('destructive clear actions require confirmation dialog before clearing', (tester) async {
+      final pushEnv = _RecordingPushEnv(
+        permission: 'granted',
+        inboxItems: [
+          WebInboxItem(
+            nid: 'n1',
+            title: 'تنبيه قداس',
+            body: 'غدًا',
+            link: '/',
+            receivedAt: DateTime.utc(2026, 11, 6, 8),
+          ),
+        ],
+      );
+      final installEnv = _MemoryInstallEnv();
+
+      await tester.pumpWidget(buildHarness(
+        pushEnv: pushEnv,
+        installEnv: installEnv,
+        locale: const Locale('ar'),
+        isWeb: true,
+      ));
+      await tester.pumpAndSettle();
+
+      final container = ProviderScope.containerOf(tester.element(find.byType(NotificationsPage)));
+      container.read(pushPrefsProvider.notifier).toggleType(NotifyType.announcements);
+      await tester.pumpAndSettle();
+
+      // Tap Unsubscribe All -> opens dialog; cancel preserves types
+      final unsubBtn = find.text('إيقاف كل الإشعارات');
+      await tester.ensureVisible(unsubBtn);
+      await tester.pumpAndSettle();
+      await tester.tap(unsubBtn);
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('confirmDialogCancelBtn')));
+      await tester.pumpAndSettle();
+      expect(container.read(pushPrefsProvider).types, isNotEmpty);
+
+      // Confirm -> clears types
+      await tester.tap(unsubBtn);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('confirmDialogConfirmBtn')));
+      await tester.pumpAndSettle();
+      expect(container.read(pushPrefsProvider).types, isEmpty);
+
+      // Tap Inbox Clear -> opens dialog; cancel preserves inbox
+      final clearBtn = find.byKey(const Key('notificationsInboxClearBtn'));
+      await tester.ensureVisible(clearBtn);
+      await tester.pumpAndSettle();
+      await tester.tap(clearBtn);
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('confirmDialogCancelBtn')));
+      await tester.pumpAndSettle();
+      expect(find.text('تنبيه قداس'), findsOneWidget);
+
+      // Confirm -> clears inbox
+      await tester.tap(clearBtn);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('confirmDialogConfirmBtn')));
+      await tester.pumpAndSettle();
+      expect(find.text('تنبيه قداس'), findsNothing);
+    });
+
+    testWidgets('/notifications/battery refreshes on resume, shows Exact Alarms Fix + late copy, and guards web',
+        (tester) async {
+      int diagCalls = 0;
+      const channel = MethodChannel('church_portal/device');
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+        channel,
+        (call) async {
+          if (call.method == 'getDiagnostics') {
+            diagCalls++;
+            return <String, dynamic>{
+              'manufacturer': 'Xiaomi',
+              'brand': 'Redmi',
+              'isIgnoringBatteryOptimizations': false,
+              'canScheduleExactAlarms': diagCalls > 1,
+              'notificationsAllowed': true,
+            };
+          }
+          return true;
+        },
+      );
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(channel, null);
+      });
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            repositoryProvider.overrideWithValue(SeedRepository(SeedData(const {}))),
+            featuresStreamProvider.overrideWith((ref) => Stream.value(FeatureSettings.defaults)),
+          ],
+          child: MaterialApp(
+            locale: const Locale('ar'),
+            supportedLocales: const [Locale('ar'), Locale('en')],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            theme: buildTheme(const Locale('ar')),
+            home: const Scaffold(body: NotificationHealthPage(isWeb: false)),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(diagCalls, 1);
+      expect(find.byKey(const Key('healthRefreshBtn')), findsOneWidget);
+      expect(find.textContaining('قد يتأخر'), findsOneWidget);
+      expect(find.textContaining('مبكرًا'), findsNothing);
+      // Exact alarms row now has a Fix button (3 Fix/Open buttons total: notif, exact_alarms, battery)
+      expect(find.text('إصلاح'), findsAtLeastNWidgets(2));
+
+      // Simulate returning from Android Settings (AppLifecycleState.resumed)
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      expect(diagCalls, 2);
+
+      // Web guard hides Android diagnostics & OEM accordions
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            repositoryProvider.overrideWithValue(SeedRepository(SeedData(const {}))),
+            featuresStreamProvider.overrideWith((ref) => Stream.value(FeatureSettings.defaults)),
+          ],
+          child: MaterialApp(
+            locale: const Locale('ar'),
+            supportedLocales: const [Locale('ar'), Locale('en')],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            theme: buildTheme(const Locale('ar')),
+            home: const Scaffold(body: NotificationHealthPage(isWeb: true)),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('twoMinTestButton')), findsNothing);
+      expect(find.byKey(const Key('healthWebOnlyNotice')), findsOneWidget);
     });
   });
 }

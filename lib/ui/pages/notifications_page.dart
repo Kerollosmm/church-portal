@@ -22,17 +22,49 @@ import '../widgets/reminder_sheet.dart';
 
 /// Strings only this deferred chunk uses (registered before it builds).
 const Map<String, List<String>> notificationsPageStrings = {
-  'adminPushTypesLabel': ['أنواع الإشعارات المتاحة للمستخدمين', 'Notification types offered to visitors'],
+  'visitorPushTypesTitle': ['اختر التنبيهات التي تريدها', 'Choose the alerts you want'],
+  'notificationsLockedHint': [
+    'فعّل إذن المتصفح أولًا لتغيير هذه الاختيارات',
+    'Enable notification permission first to change these choices',
+  ],
+  'notificationsPrivacyNote': [
+    'لا نجمع أي بيانات شخصية ويمكنك إيقاف الإشعارات في أي وقت.',
+    'No personal data is collected and you can disable notifications at any time.',
+  ],
+  'notificationsConfirmUnsubscribeTitle': ['إيقاف كل الإشعارات؟', 'Turn off all notifications?'],
+  'notificationsConfirmUnsubscribeBody': [
+    'سيتم إلغاء تفعيل جميع أنواع التنبيهات على هذا الجهاز. يمكنك إعادة تفعيلها في أي وقت.',
+    'All alert channels on this device will be turned off. You can re-enable them anytime.',
+  ],
+  'notificationsConfirmInboxClearTitle': ['مسح سجل الإشعارات؟', 'Clear notification history?'],
+  'notificationsConfirmInboxClearBody': [
+    'سيتم حذف جميع الإشعارات السابقة المحفوظة في هذا المتصفح.',
+    'All previous notifications saved in this browser will be removed.',
+  ],
+  'notificationsDialogCancel': ['إلغاء', 'Cancel'],
+  'notificationsDialogConfirm': ['تأكيد', 'Confirm'],
   'notificationsAllowBrowserButton': ['السماح بإشعارات المتصفح', 'Allow browser notifications'],
   'notificationsAllowPromptBody': ['اضغط على الزر أدناه للسماح للمتصفح بإرسال إشعارات وتنبيهات الكنيسة عند نشر التنبيهات ومواعيد القداسات.', 'Tap below to allow your browser to deliver church updates, schedules, and reminders.'],
   'notificationsAllowPromptBodyApp': ['اضغط على الزر أدناه للسماح للتطبيق بإرسال إشعارات الكنيسة وآية اليوم والقراءات وتذكيراتك.', 'Tap below to allow the app to deliver church updates, daily verse, readings, and your reminders.'],
   'notificationsAllowPromptTitle': ['تفعيل إشعارات المتصفح', 'Enable browser notifications'],
   'notificationsAllowPromptTitleApp': ['تفعيل إشعارات التطبيق', 'Enable app notifications'],
   'notificationsBatteryGuideLink': ['إذا لم تصلك الإشعارات في وقتها — فحص البطارية والإعدادات', 'Not getting notifications on time? Battery & settings check'],
-  'notificationsBlockedAndroid': ['من إعدادات الهاتف ← التطبيقات ← كنيسة مكسيموس ودوماديوس ← الإشعارات ← سماح', 'Open Device Settings → Apps → Church App → Notifications → Allow'],
-  'notificationsBlockedChrome': ['اضغط أيقونة إعدادات الموقع (أو 🔒) بجوار عنوان الموقع في Chrome ← الأذونات ← الإشعارات ← سماح', 'Tap the site settings / 🔒 icon next to the address bar in Chrome → Permissions → Notifications → Allow'],
-  'notificationsBlockedDesktop': ['اضغط أيقونة 🔒 أو إعدادات الموقع بجوار شريط العنوان في المتصفح ← الأذونات ← الإشعارات ← سماح', 'Click the 🔒 or site settings icon next to your browser address bar → Permissions → Notifications → Allow'],
-  'notificationsBlockedIos': ['من إعدادات iPhone أو iPad ← الإشعارات ← كنيسة مكسيموس ودوماديوس ← السماح بالإشعارات', 'Go to iPhone or iPad Settings → Notifications → Church App → Allow Notifications'],
+  'notificationsBlockedAndroid': [
+    '1. افتح إعدادات الهاتف ثم التطبيقات.\n2. اختر كنيسة مكسيموس ودوماديوس ثم الإشعارات واختر «سماح».',
+    '1. Open Device Settings, then Apps.\n2. Select Church App, open Notifications, and choose Allow.',
+  ],
+  'notificationsBlockedChrome': [
+    '1. اضغط أيقونة القفل أو إعدادات الموقع بجانب شريط العنوان في Chrome.\n2. افتح الأذونات ثم الإشعارات واختر «سماح»، ثم أعد التحقق أدناه.',
+    '1. Tap the lock or site settings icon next to the Chrome address bar.\n2. Open Permissions, then Notifications, choose Allow, and recheck below.',
+  ],
+  'notificationsBlockedDesktop': [
+    '1. اضغط أيقونة القفل أو إعدادات الموقع بجانب شريط العنوان في المتصفح.\n2. افتح الأذونات ثم الإشعارات واختر «سماح»، ثم أعد التحقق أدناه.',
+    '1. Click the lock or site settings icon next to your browser address bar.\n2. Open Permissions, then Notifications, choose Allow, and recheck below.',
+  ],
+  'notificationsBlockedIos': [
+    '1. افتح إعدادات iPhone أو iPad ثم الإشعارات.\n2. اختر كنيسة مكسيموس ودوماديوس ثم فعّل السماح بالإشعارات.',
+    '1. Open iPhone or iPad Settings, then Notifications.\n2. Select Church App and turn on Allow Notifications.',
+  ],
   'notificationsBlockedTitle': ['الإشعارات محظورة في متصفحك', 'Notifications are blocked in your browser'],
   'notificationsBlockedTitleApp': ['الإشعارات غير مفعلة لهذا التطبيق', 'Notifications are blocked for this app'],
   'notificationsComingSoon': ['خدمة الإشعارات عبر المتصفح قادمة قريبًا', 'Web push notifications are coming soon'],
@@ -477,6 +509,9 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
       return ch != PlatformOwnerChannel.none;
     }).toList();
 
+    final canConfigurePush =
+        permState == PushPermissionState.granted || permState == PushPermissionState.defaultState;
+
     return PageBody(
       header: CustomizablePageHeader(
           pageKey: CustomizablePages.notifications,
@@ -486,41 +521,7 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
         children: [
           const PageIntro(pageKey: CustomizablePages.notifications),
 
-          // Explainer card
-          Container(
-            padding: const EdgeInsets.all(18),
-            decoration: BoxDecoration(
-              color: pal.surface,
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: pal.hairline),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Icon(Icons.info_outline, color: pal.goldText, size: 22),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Text(
-                        context.tr('notificationsExplainerTitle'),
-                        style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: pal.primaryDeep),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  context.tr('notificationsExplainerBody'),
-                  style: TextStyle(fontSize: 13.5, color: pal.muted, height: 1.6),
-                ),
-              ],
-            ),
-          ),
-
-          const SizedBox(height: 16),
-
-          // Status & Permission card
+          // Unified state-driven hero card
           _buildStatusCard(
             context,
             pal,
@@ -555,9 +556,17 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
 
           // Per-type toggles section
           Text(
-            context.tr('adminPushTypesLabel'),
+            context.tr('visitorPushTypesTitle'),
             style: AppFonts.heading(size: 18, color: pal.primaryDeep),
           ),
+          if (!canConfigurePush) ...[
+            const SizedBox(height: 6),
+            Text(
+              context.tr('notificationsLockedHint'),
+              key: const Key('notificationsLockedHint'),
+              style: TextStyle(fontSize: 12.5, color: pal.muted),
+            ),
+          ],
           const SizedBox(height: 10),
 
           Material(
@@ -582,6 +591,7 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
                     pushSettings,
                     ref,
                     isWeb: web,
+                    enabled: canConfigurePush,
                   ),
                 ],
               ],
@@ -609,6 +619,12 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
                   side: BorderSide(color: pal.alert),
                 ),
                 onPressed: () async {
+                  final confirmed = await _confirmNotificationsAction(
+                    context,
+                    title: context.tr('notificationsConfirmUnsubscribeTitle'),
+                    body: context.tr('notificationsConfirmUnsubscribeBody'),
+                  );
+                  if (!confirmed || !context.mounted) return;
                   prefsNotifier.clearAll();
                   var ok = true;
                   if (web) {
@@ -650,6 +666,7 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
             prefsNotifier,
             isWeb: web,
             os: osInfo.os,
+            enabled: canConfigurePush,
           ),
 
           const SizedBox(height: 28),
@@ -833,10 +850,19 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
                   ),
                 ],
               ),
-              const SizedBox(height: 8),
-              Text(
-                context.tr(NotificationsPage.blockedInstructionsKey(isWeb: isWeb, os: os)),
-                style: TextStyle(fontSize: 12.5, color: pal.ink, height: 1.4),
+              const SizedBox(height: 10),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(Icons.lock_outline, color: pal.muted, size: 18),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      context.tr(NotificationsPage.blockedInstructionsKey(isWeb: isWeb, os: os)),
+                      style: TextStyle(fontSize: 12.5, color: pal.ink, height: 1.5),
+                    ),
+                  ),
+                ],
               ),
               const SizedBox(height: 12),
               Wrap(
@@ -863,6 +889,11 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
                     },
                   ),
                 ],
+              ),
+              const SizedBox(height: 10),
+              Text(
+                context.tr('notificationsPrivacyNote'),
+                style: TextStyle(fontSize: 12, color: pal.muted, height: 1.4),
               ),
             ],
           ),
@@ -1134,6 +1165,7 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
     PushSettings pushSettings,
     WidgetRef ref, {
     required bool isWeb,
+    required bool enabled,
   }) {
     final isSelected = prefs.types.contains(type);
     final title = context.isAr ? type.labelAr : type.labelEn;
@@ -1141,7 +1173,9 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
 
     return SwitchListTile(
       value: isSelected,
-      onChanged: (turnOn) async {
+      onChanged: !enabled
+          ? null
+          : (turnOn) async {
         if (turnOn && permState != PushPermissionState.granted) {
           if (isWeb) {
             if (!pushSettings.canRequestPermission) return;
@@ -1231,7 +1265,7 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
       },
       title: Text(
         title,
-        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14.5, color: pal.ink),
+        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14.5, color: enabled ? pal.ink : pal.muted),
       ),
       subtitle: Text(
         desc,
@@ -1295,6 +1329,7 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
     PushPrefsNotifier prefsNotifier, {
     required bool isWeb,
     required InstallOs os,
+    required bool enabled,
   }) {
     final fmtTime = context.isAr ? formatTimeArabic : formatTimeLatin;
     return Column(
@@ -1341,10 +1376,14 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
                 SwitchListTile(
                   key: const Key('quietHoursEnabledSwitch'),
                   value: prefs.quietHoursEnabled,
-                  onChanged: prefsNotifier.setQuietHoursEnabled,
+                  onChanged: enabled ? prefsNotifier.setQuietHoursEnabled : null,
                   title: Text(
                     context.tr('quietHoursEnableTitle'),
-                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14.5, color: pal.ink),
+                    style: TextStyle(
+                      fontWeight: FontWeight.bold,
+                      fontSize: 14.5,
+                      color: enabled ? pal.ink : pal.muted,
+                    ),
                   ),
                   subtitle: Text(
                     isWeb ? context.tr('quietHoursSubtitleWeb') : context.tr('quietHoursSubtitleApp'),
@@ -1369,12 +1408,14 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
                           ),
                           icon: const Icon(Icons.bedtime_outlined, size: 18),
                           label: Text('${context.tr('quietHoursFrom')} ${fmtTime(prefs.quiet.from)}'),
-                          onPressed: () => _pickQuietTime(
-                            context,
-                            isFrom: true,
-                            prefs: prefs,
-                            prefsNotifier: prefsNotifier,
-                          ),
+                          onPressed: enabled
+                              ? () => _pickQuietTime(
+                                    context,
+                                    isFrom: true,
+                                    prefs: prefs,
+                                    prefsNotifier: prefsNotifier,
+                                  )
+                              : null,
                         ),
                         OutlinedButton.icon(
                           key: const Key('quietHoursToBtn'),
@@ -1384,12 +1425,14 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
                           ),
                           icon: const Icon(Icons.wb_sunny_outlined, size: 18),
                           label: Text('${context.tr('quietHoursTo')} ${fmtTime(prefs.quiet.to)}'),
-                          onPressed: () => _pickQuietTime(
-                            context,
-                            isFrom: false,
-                            prefs: prefs,
-                            prefsNotifier: prefsNotifier,
-                          ),
+                          onPressed: enabled
+                              ? () => _pickQuietTime(
+                                    context,
+                                    isFrom: false,
+                                    prefs: prefs,
+                                    prefsNotifier: prefsNotifier,
+                                  )
+                              : null,
                         ),
                       ],
                     ),
@@ -1398,7 +1441,7 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
                   SwitchListTile(
                     key: const Key('quietHoursRemindersSwitch'),
                     value: prefs.remindersRespectQuietHours,
-                    onChanged: prefsNotifier.setRemindersRespectQuietHours,
+                    onChanged: enabled ? prefsNotifier.setRemindersRespectQuietHours : null,
                     title: Text(
                       context.tr('quietHoursRemindersTitle'),
                       style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14.5, color: pal.ink),
@@ -1520,6 +1563,12 @@ class _WebPushInboxSectionState extends State<_WebPushInboxSection> {
   }
 
   Future<void> _clear() async {
+    final confirmed = await _confirmNotificationsAction(
+      context,
+      title: context.tr('notificationsConfirmInboxClearTitle'),
+      body: context.tr('notificationsConfirmInboxClearBody'),
+    );
+    if (!confirmed || !mounted) return;
     await widget.pushEnv.clearInbox();
     if (mounted) {
       setState(() {
@@ -1601,5 +1650,34 @@ class _WebPushInboxSectionState extends State<_WebPushInboxSection> {
       ],
     );
   }
+}
+
+Future<bool> _confirmNotificationsAction(
+  BuildContext context, {
+  required String title,
+  required String body,
+}) async {
+  final pal = context.pal;
+  final result = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: Text(title),
+      content: Text(body),
+      actions: [
+        TextButton(
+          key: const Key('confirmDialogCancelBtn'),
+          onPressed: () => Navigator.of(ctx).pop(false),
+          child: Text(context.tr('notificationsDialogCancel')),
+        ),
+        FilledButton(
+          key: const Key('confirmDialogConfirmBtn'),
+          style: FilledButton.styleFrom(backgroundColor: pal.alert, foregroundColor: pal.onAlert),
+          onPressed: () => Navigator.of(ctx).pop(true),
+          child: Text(context.tr('notificationsDialogConfirm')),
+        ),
+      ],
+    ),
+  );
+  return result == true;
 }
 
