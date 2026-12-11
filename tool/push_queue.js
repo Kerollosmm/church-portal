@@ -186,17 +186,32 @@ export function isPermanentIidError(errStr) {
   );
 }
 
-function _recordIidError(state, topic, tok, err) {
+function _creditSucceededOp(state, tok) {
+  state.succeededOps.set(tok, (state.succeededOps.get(tok) || 0) + 1);
+}
+
+/**
+ * Permanent failure on a rotated-out prevToken finishes cleanup: the old token is
+ * unregistered/invalid, so further unsubscribes are unnecessary. Credit the owner once.
+ */
+function _finishDeadPrevToken(state, tok, prevTokenOwner) {
+  const already = state.permanentFailed.has(tok);
+  state.permanentFailed.add(tok);
+  const owner = prevTokenOwner?.get(tok);
+  if (owner && !already) _creditSucceededOp(state, owner);
+}
+
+function _recordIidError(state, topic, tok, err, prevTokenOwner) {
   if (isPermanentIidError(err)) {
+    if (prevTokenOwner?.has(tok)) {
+      _finishDeadPrevToken(state, tok, prevTokenOwner);
+      return;
+    }
     state.permanentFailed.add(tok);
     return;
   }
   state.failedTransient.add(tok);
   if (FIXED_TOPIC_SET.has(topic)) state.fixedOrPrevPending.add(tok);
-}
-
-function _creditSucceededOp(state, tok) {
-  state.succeededOps.set(tok, (state.succeededOps.get(tok) || 0) + 1);
 }
 
 function _recordIidSuccess(state, op, topic, tok, prevTokenOwner) {
@@ -228,7 +243,7 @@ function _processIidResults(state, op, topic, tokens, results, prevTokenOwner) {
     const err = results[i]?.error;
     if (err) {
       state.lastIidError = `${op}:${topic}:${err}`;
-      _recordIidError(state, topic, tokens[i], err);
+      _recordIidError(state, topic, tokens[i], err, prevTokenOwner);
     } else {
       _recordIidSuccess(state, op, topic, tokens[i], prevTokenOwner);
     }
@@ -249,7 +264,8 @@ async function _runSingleIidOp(state, entry, token, fetchImpl, prevTokenOwner) {
   } catch (err) {
     state.lastIidError = `${op}:${topic}:${err.message || String(err)}`;
     for (const t of tokens) {
-      if (_isTransientIidThrown(err)) _recordIidError(state, topic, t, 'transient');
+      if (_isTransientIidThrown(err)) _recordIidError(state, topic, t, 'transient', prevTokenOwner);
+      else if (prevTokenOwner?.has(t)) _finishDeadPrevToken(state, t, prevTokenOwner);
       else state.permanentFailed.add(t);
     }
   }
@@ -270,11 +286,14 @@ async function _executeIidOps(allOps, existingTopics, token, fetchImpl, prevToke
   };
 
   for (const entry of allOps) {
+    // Skip tokens already known dead (e.g. NOT_REGISTERED prevToken) — no further IID spend.
+    const tokens = entry.tokens.filter((t) => !state.permanentFailed.has(t));
+    if (tokens.length === 0) continue;
     if (state.iidCallCount >= MAX_IID_CALLS_PER_RUN) {
-      for (const t of entry.tokens) _recordIidError(state, entry.topic, t, 'cap_rollover');
+      for (const t of tokens) _recordIidError(state, entry.topic, t, 'cap_rollover', prevTokenOwner);
       continue;
     }
-    await _runSingleIidOp(state, entry, token, fetchImpl, prevTokenOwner);
+    await _runSingleIidOp(state, { ...entry, tokens }, token, fetchImpl, prevTokenOwner);
   }
   return state;
 }
@@ -282,6 +301,8 @@ async function _executeIidOps(allOps, existingTopics, token, fetchImpl, prevToke
 function _remainingPrevCleanup(meta, iidState) {
   const remaining = new Map();
   for (const [pt, planned] of meta.prevCleanupByPrev.entries()) {
+    // Unregistered/invalid prevToken: no further unsubscribes needed.
+    if (iidState.permanentFailed.has(pt)) continue;
     const done = iidState.succeededPrevCleanup.get(pt) || new Set();
     const left = [...planned].filter((t) => !done.has(t));
     if (left.length > 0) remaining.set(pt, left);

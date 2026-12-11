@@ -740,7 +740,11 @@ function _handleCheckpointIid(state, url, init) {
   const op = url.includes(':batchRemove') ? 'batchRemove' : 'batchAdd';
   const body = JSON.parse(init.body);
   state.iidOps.push({ op, topic: body.to.replace('/topics/', '') });
-  return new Response(JSON.stringify({ results: body.registration_tokens.map(() => ({})) }), { status: 200 });
+  const dead = state.permanentPrevErrors || {};
+  const results = body.registration_tokens.map((tok) => (
+    dead[tok] ? { error: dead[tok] } : {}
+  ));
+  return new Response(JSON.stringify({ results }), { status: 200 });
 }
 
 function _makeCheckpointFetch(state) {
@@ -851,52 +855,76 @@ function _makeCheckpointFetch(state) {
     assert.equal(savedRetry['q-net'], 1, 'transient failure increments retryCounts once');
   });
 
+  function _makePrevRotationState(remCount, extra = {}) {
+    const remTopics = Array.from({ length: remCount }, (_, i) =>
+      `web_rem_lit-e${String(i).padStart(2, '0')}_20261215_60_ar`);
+    const newTok = 'tok-new-' + 'a'.repeat(100);
+    const oldTok = 'tok-old-' + 'b'.repeat(100);
+    return {
+      activeEventKeys: Array.from({ length: remCount }, (_, i) => `lit-e${String(i).padStart(2, '0')}`),
+      queueDoc: {
+        id: `q-rot-${remCount}${extra.idSuffix || ''}`,
+        data: {
+          token: newTok,
+          prevToken: oldTok,
+          want: [...FIXED_TOPICS],
+          rem: remTopics.join(','),
+          drop: '',
+          createdAt: '2026-12-11T09:00:00Z',
+        },
+      },
+      iidOps: [],
+      savedRetryCounts: {},
+      newTok,
+      oldTok,
+      ...extra,
+    };
+  }
+
+  async function _drainPrevRotation(state, maxRuns = 8) {
+    const sa = { project_id: 'p', client_email: 'x@sa.test', private_key: 'k' };
+    const docId = state.queueDoc.id;
+    const runs = [];
+    for (let i = 0; i < maxRuns && state.queueDoc; i++) {
+      state.iidOps = [];
+      const res = await runPushQueueDrain(
+        { FIREBASE_SERVICE_ACCOUNT: JSON.stringify(sa) },
+        {
+          fetchImpl: _makeCheckpointFetch(state),
+          now: new Date(Date.parse('2026-12-11T10:00:00Z') + i * 15 * 60_000),
+          mintToken: async () => 'tok',
+        },
+      );
+      runs.push({ res, retry: state.savedRetryCounts[docId] });
+    }
+    return runs;
+  }
+
   for (const remCount of [15, 17, 22]) {
     test(`PR-11.3b: prevToken rotation with ${remCount} reminder topics checkpoints without retryCounts livelock`, async () => {
-      const remTopics = Array.from({ length: remCount }, (_, i) =>
-        `web_rem_lit-e${String(i).padStart(2, '0')}_20261215_60_ar`);
-      const newTok = 'tok-new-' + 'a'.repeat(100);
-      const oldTok = 'tok-old-' + 'b'.repeat(100);
-      const state = {
-        activeEventKeys: Array.from({ length: remCount }, (_, i) => `lit-e${String(i).padStart(2, '0')}`),
-        queueDoc: {
-          id: `q-rot-${remCount}`,
-          data: {
-            token: newTok,
-            prevToken: oldTok,
-            want: [...FIXED_TOPICS],
-            rem: remTopics.join(','),
-            drop: '',
-            createdAt: '2026-12-11T09:00:00Z',
-          },
-        },
-        iidOps: [],
-        savedRetryCounts: {},
-      };
-      const sa = { project_id: 'p', client_email: 'x@sa.test', private_key: 'k' };
-      const runs = [];
-      for (let i = 0; i < 8 && state.queueDoc; i++) {
-        state.iidOps = [];
-        const res = await runPushQueueDrain(
-          { FIREBASE_SERVICE_ACCOUNT: JSON.stringify(sa) },
-          {
-            fetchImpl: _makeCheckpointFetch(state),
-            now: new Date(Date.parse('2026-12-11T10:00:00Z') + i * 15 * 60_000),
-            mintToken: async () => 'tok',
-          },
-        );
-        runs.push({
-          res,
-          hasPrev: Boolean(state.queueDoc?.data?.prevToken),
-          prevCleanup: state.queueDoc?.data?.prevCleanup || '',
-          retry: state.savedRetryCounts[`q-rot-${remCount}`],
-        });
-      }
+      const state = _makePrevRotationState(remCount);
+      const runs = await _drainPrevRotation(state);
       assert.equal(state.queueDoc, null, `rotation with ${remCount} rem topics must complete`);
       for (const r of runs) {
         assert.equal(r.retry, undefined, `must not increment retryCounts on forward progress (${remCount} rem)`);
       }
       assert.ok(runs[0].res.iidCalls > 0);
+    });
+  }
+
+  for (const permanentErr of ['NOT_REGISTERED', 'INVALID_ARGUMENT']) {
+    test(`PR-11.3b: prevToken ${permanentErr} finishes cleanup on run 0 (no fixedSynced livelock)`, async () => {
+      const state = _makePrevRotationState(3, {
+        idSuffix: `-${permanentErr.toLowerCase()}`,
+        permanentPrevErrors: {},
+      });
+      state.permanentPrevErrors[state.oldTok] = permanentErr;
+      const docId = state.queueDoc.id;
+      const runs = await _drainPrevRotation(state, 2);
+      assert.equal(runs.length, 1, 'queue doc must complete on run 0');
+      assert.equal(state.queueDoc, null, 'dead prevToken must not stall deletion');
+      assert.equal(runs[0].res.processed, 1);
+      assert.equal(state.savedRetryCounts[docId], undefined);
     });
   }
 });
