@@ -13,6 +13,7 @@ import '../../state/providers.dart';
 import '../widgets/cards.dart';
 import '../widgets/common.dart';
 import '../widgets/golden.dart';
+import '../widgets/highlight_target.dart';
 
 /// Material icon for a category's admin-chosen icon key ([CategoryIcons]).
 IconData categoryIcon(String key) => switch (key) {
@@ -47,7 +48,8 @@ void openLink(BuildContext context, String link) {
 /// not exist at all.
 class CategoryPage extends ConsumerWidget {
   final String slug;
-  const CategoryPage({super.key, required this.slug});
+  final String? highlightId;
+  const CategoryPage({super.key, required this.slug, this.highlightId});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -119,7 +121,13 @@ class CategoryPage extends ConsumerWidget {
                 }
                 return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                   if (items.isNotEmpty)
-                    ResponsiveGrid(children: [for (final e in items) EntryCard(entry: e, category: c)]),
+                    ResponsiveGrid(children: [
+                      for (final e in items)
+                        HighlightTarget(
+                          highlighted: highlightId != null && highlightId == e.id,
+                          child: EntryCard(entry: e, category: c),
+                        ),
+                    ]),
                   if (sPages.isNotEmpty) ...[
                     if (items.isNotEmpty) const SizedBox(height: 16),
                     ResponsiveGrid(children: [

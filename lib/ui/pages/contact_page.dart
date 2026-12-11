@@ -18,6 +18,7 @@ import '../../domain/rules.dart';
 import '../../state/providers.dart';
 import '../widgets/cards.dart';
 import '../widgets/common.dart';
+import '../widgets/highlight_target.dart';
 import '../widgets/map_embed.dart';
 import 'home_page.dart' show PhoneRow;
 
@@ -32,7 +33,8 @@ void resetContactRateLimiterForTest({
     _rateLimiter = ContactRateLimiter(minInterval: minInterval, maxPerWindow: maxPerWindow);
 
 class ContactPage extends ConsumerWidget {
-  const ContactPage({super.key});
+  final String? highlightId;
+  const ContactPage({super.key, this.highlightId});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -53,7 +55,10 @@ class ContactPage extends ConsumerWidget {
           loading: const SkeletonList(count: 2, itemHeight: 220),
           builder: (context, s) {
             final hasInfo = showInfo || showSocial;
-            final info = _InfoColumn(s: s, showInfo: showInfo, showSocial: showSocial);
+            final info = HighlightTarget(
+              highlighted: highlightId == 'contact',
+              child: _InfoColumn(s: s, showInfo: showInfo, showSocial: showSocial),
+            );
             const form = ContactForm();
             final Widget top;
             if (hasInfo && showForm) {

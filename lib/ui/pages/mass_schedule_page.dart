@@ -15,9 +15,13 @@ import '../../domain/time_format.dart';
 import '../../state/providers.dart';
 import '../widgets/cards.dart';
 import '../widgets/common.dart';
+import '../widgets/highlight_target.dart';
 
 class MassSchedulePage extends ConsumerStatefulWidget {
-  const MassSchedulePage({super.key});
+  final String? initialTab;
+  final String? initialSeason;
+  final String? highlightId;
+  const MassSchedulePage({super.key, this.initialTab, this.initialSeason, this.highlightId});
 
   @override
   ConsumerState<MassSchedulePage> createState() => _MassSchedulePageState();
@@ -30,6 +34,40 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
 
   /// Audience filter of the seasonal lists (ADR-041); '' = everyone.
   String _audience = '';
+
+  @override
+  void initState() {
+    super.initState();
+    _applyInitialRoute();
+  }
+
+  @override
+  void didUpdateWidget(covariant MassSchedulePage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.initialTab != widget.initialTab || oldWidget.initialSeason != widget.initialSeason) {
+      _applyInitialRoute();
+    }
+  }
+
+  void _applyInitialRoute() {
+    final season = widget.initialSeason?.trim() ?? '';
+    if (season.isNotEmpty) {
+      _seasons = true;
+      _seasonDefaultApplied = true;
+      return;
+    }
+    final parsed = parseScheduleTab(widget.initialTab);
+    if (parsed != null) {
+      _tab = parsed;
+      _seasons = false;
+      _seasonDefaultApplied = true;
+    }
+  }
+
+  Widget _liturgyItem(Liturgy l, Widget card) => HighlightTarget(
+        highlighted: widget.highlightId != null && widget.highlightId == l.id,
+        child: card,
+      );
 
   String _tabLabel(ScheduleTab t) => switch (t) {
         ScheduleTab.all => context.tr('allCategories'),
@@ -252,12 +290,15 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
         SectionTitle(context.tr('specialServices'), icon: Icons.event_available_rounded),
         ResponsiveGrid(children: [
           for (final l in special)
-            LiturgyCard(
-              liturgy: l,
-              showDate: true,
-              parallelText: parallelOf(l),
-              notHeldToday: offToday(l),
-              heldOn: l.date == null ? heldOn(l) : null,
+            _liturgyItem(
+              l,
+              LiturgyCard(
+                liturgy: l,
+                showDate: true,
+                parallelText: parallelOf(l),
+                notHeldToday: offToday(l),
+                heldOn: l.date == null ? heldOn(l) : null,
+              ),
             ),
         ]),
       ],
@@ -283,25 +324,31 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
       else
         ResponsiveGrid(children: [
           for (final l in list)
-            LiturgyCard(
-              liturgy: l,
-              showWeekday: showWeekday,
-              parallelText: parallelOf(l),
-              notHeldToday: offToday(l),
-              heldOn: l.date == null ? heldOn(l) : null,
+            _liturgyItem(
+              l,
+              LiturgyCard(
+                liturgy: l,
+                showWeekday: showWeekday,
+                parallelText: parallelOf(l),
+                notHeldToday: offToday(l),
+                heldOn: l.date == null ? heldOn(l) : null,
+              ),
             ),
         ]),
       if (vespers.isNotEmpty) ...[
         SectionTitle(context.tr('vespersPraise'), icon: Icons.nightlight_round),
         ResponsiveGrid(children: [
           for (final l in vespers)
-            LiturgyCard(
-                liturgy: l,
-                showWeekday: true,
-                showDate: true,
-                parallelText: parallelOf(l),
-                notHeldToday: offToday(l),
-                heldOn: l.date == null ? heldOn(l) : null),
+            _liturgyItem(
+              l,
+              LiturgyCard(
+                  liturgy: l,
+                  showWeekday: true,
+                  showDate: true,
+                  parallelText: parallelOf(l),
+                  notHeldToday: offToday(l),
+                  heldOn: l.date == null ? heldOn(l) : null),
+            ),
         ]),
       ],
     ];
@@ -450,15 +497,18 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
     return [
       ResponsiveGrid(children: [
         for (final l in shown)
-          LiturgyCard(
-            liturgy: l,
-            showDate: true,
-            parallelText: parallelSummary(context, opts, parallel[l.id] ?? const []),
-            notHeldOn: season == null
-                ? ''
-                : seasonListExceptions(l, season, all, seasons: seasons, from: now)
-                    .map((x) => formatDayMonth(x.date, arabic: context.isAr))
-                    .join(context.isAr ? '، ' : ', '),
+          _liturgyItem(
+            l,
+            LiturgyCard(
+              liturgy: l,
+              showDate: true,
+              parallelText: parallelSummary(context, opts, parallel[l.id] ?? const []),
+              notHeldOn: season == null
+                  ? ''
+                  : seasonListExceptions(l, season, all, seasons: seasons, from: now)
+                      .map((x) => formatDayMonth(x.date, arabic: context.isAr))
+                      .join(context.isAr ? '، ' : ', '),
+            ),
           ),
       ]),
     ];

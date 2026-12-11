@@ -97,6 +97,15 @@ bool? debugBackIsWeb;
 /// The page the visitor was on before the current one (this session only).
 String? _previousInAppLocation;
 
+bool _isSearchLocation(String? loc) => loc != null && (Uri.tryParse(loc)?.path ?? loc) == '/search';
+
+/// Returns the originating `/search?q=...` location when the visitor navigated
+/// here from site search; otherwise returns [defaultParent].
+String resolveBackTarget(String defaultParent, {String? currentPath}) {
+  if (currentPath == '/' || currentPath == '/search') return defaultParent;
+  return _isSearchLocation(_previousInAppLocation) ? _previousInAppLocation! : defaultParent;
+}
+
 /// The in-app Back arrows. Every in-app link is a `context.go`, so a plain
 /// `go(parent)` on the web would push a new history entry and browser Back
 /// would return to the page just left. When the visitor came from [parent]
@@ -158,7 +167,7 @@ String parentRouteOf(
 }
 
 /// l10n key naming the page [parentRoute] (for "Back to …").
-String _parentLabelKey(String parentRoute) => switch (parentRoute) {
+String _parentLabelKey(String parentRoute) => switch (Uri.tryParse(parentRoute)?.path ?? parentRoute) {
       '/mass-schedule' => 'massSchedule',
       '/church-education' => 'education',
       '/church-activities' => 'activities',
@@ -166,6 +175,7 @@ String _parentLabelKey(String parentRoute) => switch (parentRoute) {
       '/about' => 'about',
       '/contact' => 'contact',
       '/notifications' => 'notifications',
+      '/search' => 'search',
       _ => 'home',
     };
 
@@ -175,9 +185,10 @@ String backToLabel(
   String parentRoute, [
   Iterable<CustomCategory> categories = const [],
 ]) {
-  if (parentRoute == '/') return context.tr('backHome');
-  if (parentRoute.startsWith('/section/')) {
-    final slug = parentRoute.substring('/section/'.length);
+  final path = Uri.tryParse(parentRoute)?.path ?? parentRoute;
+  if (path == '/') return context.tr('backHome');
+  if (path.startsWith('/section/')) {
+    final slug = path.substring('/section/'.length);
     for (final c in publicCategories(categories)) {
       if (c.slug == slug) {
         return context.tr('backTo', {'s': context.pick(c.nameAr, c.nameEn)});
@@ -185,7 +196,7 @@ String backToLabel(
     }
     return context.tr('backHome');
   }
-  return context.tr('backTo', {'s': context.tr(_parentLabelKey(parentRoute))});
+  return context.tr('backTo', {'s': context.tr(_parentLabelKey(path))});
 }
 
 /// Status-bar icon style over a band of colour [band]: light icons on a dark
@@ -205,8 +216,9 @@ const serviceNavPaths = ['/mass-schedule', '/church-education', '/church-activit
 class AppShell extends ConsumerStatefulWidget {
   final Widget child;
   final String location;
+  final String? fullLocation;
   final bool? isWeb;
-  const AppShell({super.key, required this.child, required this.location, this.isWeb});
+  const AppShell({super.key, required this.child, required this.location, this.fullLocation, this.isWeb});
 
   /// Preloads the deferred web-push library outside `FakeAsync` test zones.
   @visibleForTesting
@@ -376,9 +388,9 @@ class _AppShellState extends ConsumerState<AppShell> {
   void didUpdateWidget(covariant AppShell oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.location != widget.location) {
-      _previousInAppLocation = oldWidget.location;
+      _previousInAppLocation = oldWidget.fullLocation ?? oldWidget.location;
       final clearFocus = !widget.location.startsWith('/readings');
-      final fromPush = widget.location.contains('from_push=1');
+      final fromPush = (widget.fullLocation ?? widget.location).contains('from_push=1');
       if (clearFocus || fromPush) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (!mounted) return;
@@ -422,7 +434,11 @@ class _AppShellState extends ConsumerState<AppShell> {
         ? ref.watch(customScheduleNowProvider)
         : null;
     // Item detail pages and section-placed custom pages go back to the section that lists them, not Home.
-    final parent = parentRouteOf(location, features, customPages, customCats, customNow);
+    // When arriving from `/search?q=...`, preserve the visitor's active search.
+    final parent = resolveBackTarget(
+      parentRouteOf(location, features, customPages, customCats, customNow),
+      currentPath: location,
+    );
     final toParent = parent != '/' || parseDetailPath(location) != null;
     // Ultra-narrow phones (< 360 px), very large text, or a subpage below
     // 400 px (the Back arrow takes another 48 dp): the highlighted Mass
@@ -727,7 +743,11 @@ class _AppShellState extends ConsumerState<AppShell> {
               ? (ref.read(categoriesProvider).value ?? const <CustomCategory>[])
               : const <CustomCategory>[];
           final customNow = f.enabled(Sections.customPages) ? ref.read(customScheduleNowProvider) : null;
-          context.go(parentRouteOf(location, f, pages, cats, customNow));
+          final backTarget = resolveBackTarget(
+            parentRouteOf(location, f, pages, cats, customNow),
+            currentPath: location,
+          );
+          context.go(backTarget);
           return;
         }
         final now = DateTime.now();

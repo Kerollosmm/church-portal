@@ -13,6 +13,7 @@ import '../../domain/schedule.dart' show ValidityWindow, isWithinValidityDates, 
 import '../../state/providers.dart';
 import '../widgets/cards.dart';
 import '../widgets/common.dart';
+import '../widgets/highlight_target.dart';
 import '../widgets/remind_me.dart';
 
 const stageOrder = [
@@ -47,7 +48,8 @@ const _groups = <(List<String>, String, String, IconData)>[
 int meetingGroupOf(String stage) => _groups.indexWhere((g) => g.$1.contains(stage));
 
 class EducationPage extends ConsumerWidget {
-  const EducationPage({super.key});
+  final String? highlightId;
+  const EducationPage({super.key, this.highlightId});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -82,14 +84,20 @@ class EducationPage extends ConsumerWidget {
               if (items.isEmpty) continue;
               children.add(SectionTitle(context.pick(g.$2, g.$3), icon: g.$4));
               for (var i = 0; i < items.length; i++) {
-                children.add(_TimelineItem(meeting: items[i], isLast: i == items.length - 1, todayWeekday: todayWeekday));
+                children.add(HighlightTarget(
+                  highlighted: highlightId != null && highlightId == items[i].id,
+                  child: _TimelineItem(meeting: items[i], isLast: i == items.length - 1, todayWeekday: todayWeekday),
+                ));
               }
             }
             final other = sorted.where((m) => !stageOrder.contains(m.stage)).toList();
             if (other.isNotEmpty) {
               children.add(SectionTitle(context.tr('otherStages'), icon: Icons.event_note));
               for (var i = 0; i < other.length; i++) {
-                children.add(_TimelineItem(meeting: other[i], isLast: i == other.length - 1, todayWeekday: todayWeekday));
+                children.add(HighlightTarget(
+                  highlighted: highlightId != null && highlightId == other[i].id,
+                  child: _TimelineItem(meeting: other[i], isLast: i == other.length - 1, todayWeekday: todayWeekday),
+                ));
               }
             }
             return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children);

@@ -11,6 +11,7 @@ import '../../domain/rules.dart';
 import '../../state/providers.dart';
 import '../widgets/cards.dart';
 import '../widgets/common.dart';
+import '../widgets/highlight_target.dart';
 
 IconData facilityIcon(String t) => switch (t) {
       'nursery' => Icons.child_friendly_rounded,
@@ -21,7 +22,8 @@ IconData facilityIcon(String t) => switch (t) {
     };
 
 class PublicServicesPage extends ConsumerWidget {
-  const PublicServicesPage({super.key});
+  final String? highlightId;
+  const PublicServicesPage({super.key, this.highlightId});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -38,7 +40,11 @@ class PublicServicesPage extends ConsumerWidget {
           header: SectionTitle(context.tr('facilities'), icon: Icons.domain_rounded),
           isEmpty: (d) => d.isEmpty,
           builder: (context, items) => ResponsiveGrid(children: [
-            for (final f in items) _FacilityCard(f),
+            for (final f in items)
+              HighlightTarget(
+                highlighted: highlightId != null && highlightId == f.id,
+                child: _FacilityCard(f),
+              ),
           ]),
         ),
       ],

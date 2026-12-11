@@ -12,10 +12,12 @@ import '../../state/providers.dart';
 import '../widgets/cards.dart';
 import '../widgets/common.dart';
 import '../widgets/coptic_cross.dart';
+import '../widgets/highlight_target.dart';
 import '../widgets/milestone_card.dart';
 
 class AboutPage extends ConsumerWidget {
-  const AboutPage({super.key});
+  final String? highlightId;
+  const AboutPage({super.key, this.highlightId});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -46,42 +48,49 @@ class AboutPage extends ConsumerWidget {
             final history = context.pick(s.historyAr, s.historyEn).trim();
             return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               if (bishop.isNotEmpty || history.isNotEmpty)
-                Card(
-                  key: const Key('aboutHistoryCard'),
-                  child: Padding(
-                    padding: const EdgeInsets.all(18),
-                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      if (bishop.isNotEmpty)
-                        IconLine(Icons.workspace_premium_rounded, '${context.tr('bishop')}: $bishop',
-                            style: TextStyle(fontWeight: FontWeight.w700, color: context.pal.primary)),
-                      if (bishop.isNotEmpty && history.isNotEmpty) const SizedBox(height: 8),
-                      if (history.isNotEmpty)
-                        Text(history, style: const TextStyle(height: 1.9, fontSize: 15)),
-                    ]),
-                  ),
-                ),
-              if (s.altars.isNotEmpty) SectionTitle(context.tr('altars'), icon: Icons.local_fire_department_rounded),
-              if (s.altars.isNotEmpty) ResponsiveGrid(minItemWidth: 260, children: [
-                for (final a in s.altars)
-                  Card(
+                HighlightTarget(
+                  highlighted: highlightId == 'history',
+                  child: Card(
+                    key: const Key('aboutHistoryCard'),
                     child: Padding(
-                      padding: const EdgeInsets.all(14),
-                      child: Row(children: [
-                        CopticCross(
-                            size: 30,
-                            color: a.kind == 'main'
-                                ? context.pal.ornament
-                                : Color.lerp(context.pal.primary, context.pal.background, 0.15)!),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Text(context.pick(a.nameAr, a.nameEn),
-                              style: TextStyle(
-                                  fontWeight: a.kind == 'main' ? FontWeight.w800 : FontWeight.w600, height: 1.5)),
-                        ),
+                      padding: const EdgeInsets.all(18),
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        if (bishop.isNotEmpty)
+                          IconLine(Icons.workspace_premium_rounded, '${context.tr('bishop')}: $bishop',
+                              style: TextStyle(fontWeight: FontWeight.w700, color: context.pal.primary)),
+                        if (bishop.isNotEmpty && history.isNotEmpty) const SizedBox(height: 8),
+                        if (history.isNotEmpty)
+                          Text(history, style: const TextStyle(height: 1.9, fontSize: 15)),
                       ]),
                     ),
                   ),
-              ]),
+                ),
+              if (s.altars.isNotEmpty) SectionTitle(context.tr('altars'), icon: Icons.local_fire_department_rounded),
+              if (s.altars.isNotEmpty)
+                HighlightTarget(
+                  highlighted: highlightId == 'altars',
+                  child: ResponsiveGrid(minItemWidth: 260, children: [
+                    for (final a in s.altars)
+                      Card(
+                        child: Padding(
+                          padding: const EdgeInsets.all(14),
+                          child: Row(children: [
+                            CopticCross(
+                                size: 30,
+                                color: a.kind == 'main'
+                                    ? context.pal.ornament
+                                    : Color.lerp(context.pal.primary, context.pal.background, 0.15)!),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Text(context.pick(a.nameAr, a.nameEn),
+                                  style: TextStyle(
+                                      fontWeight: a.kind == 'main' ? FontWeight.w800 : FontWeight.w600, height: 1.5)),
+                            ),
+                          ]),
+                        ),
+                      ),
+                  ]),
+                ),
             ]);
           },
         ),
@@ -96,7 +105,11 @@ class AboutPage extends ConsumerWidget {
             isEmpty: (d) => d.isEmpty,
             loading: const SkeletonList(count: 2, itemHeight: 120),
             builder: (context, items) => ResponsiveGrid(children: [
-              for (final m in items) MilestoneCard(m, key: ValueKey('aboutCard-${m.id}')),
+              for (final m in items)
+                HighlightTarget(
+                  highlighted: highlightId != null && highlightId == m.id,
+                  child: MilestoneCard(m, key: ValueKey('aboutCard-${m.id}')),
+                ),
             ]),
           ),
         if (f.enabled(Sections.saints))
@@ -106,7 +119,11 @@ class AboutPage extends ConsumerWidget {
           header: SectionTitle(context.tr('patronSaints'), icon: Icons.auto_awesome_rounded),
           isEmpty: (d) => d.isEmpty,
           builder: (context, saints) => ResponsiveGrid(maxColumns: 2, minItemWidth: 340, children: [
-            for (final s in saints) SaintCard(s, key: ValueKey('aboutCard-${s.id}')),
+            for (final s in saints)
+              HighlightTarget(
+                highlighted: highlightId != null && highlightId == s.id,
+                child: SaintCard(s, key: ValueKey('aboutCard-${s.id}')),
+              ),
           ]),
         ),
         if (showServing || showDeparted)
@@ -123,11 +140,23 @@ class AboutPage extends ConsumerWidget {
                 if (serving.isEmpty)
                   const EmptyState()
                 else
-                  ResponsiveGrid(children: [for (final p in serving) PriestCard(p, key: ValueKey('aboutCard-${p.id}'))]),
+                  ResponsiveGrid(children: [
+                    for (final p in serving)
+                      HighlightTarget(
+                        highlighted: highlightId != null && highlightId == p.id,
+                        child: PriestCard(p, key: ValueKey('aboutCard-${p.id}')),
+                      ),
+                  ]),
               ],
               if (departed.isNotEmpty) ...[
                 SectionTitle(context.tr('departedPriests'), icon: Icons.local_florist_rounded),
-                ResponsiveGrid(children: [for (final p in departed) PriestCard(p, key: ValueKey('aboutCard-${p.id}'))]),
+                ResponsiveGrid(children: [
+                  for (final p in departed)
+                    HighlightTarget(
+                      highlighted: highlightId != null && highlightId == p.id,
+                      child: PriestCard(p, key: ValueKey('aboutCard-${p.id}')),
+                    ),
+                ]),
               ],
             ]);
           },
