@@ -122,7 +122,9 @@ lib/
                             admin_editor_helpers, admin_duplicate_and_slug, admin_notify_validators,
                             admin_field_validators, admin_block_validators, admin_doc_validator})
 tool/
-  cf_push_worker.js         Cloudflare Worker cron-only sender & readings syncer (4 crons, pure Web-API, RS256 JWT, <= 25 subrequests) — ADR-059, ADR-060, ADR-063
+  cf_push_worker.js         Cloudflare Worker cron-only sender & readings syncer (4 crons, pure Web-API, RS256 JWT, <= 25 subrequests) + `POST /assistant` — ADR-059, ADR-060, ADR-063
+  assistant_worker.js       `POST /assistant` handler for Android (Firebase RS256 JWKS with strict `kid` validation, `If-None-Match` + fingerprint unchanged-key KV-write skip, cross-isolate `fetchedAtMs` cooldown, and graceful `PUSH_KV` quota fallback with PII-free Sentry warning) — ADR-154
+  worker_sentry.js          Shared PII-scrubbed Sentry `/api/<projectId>/store/` helper for Worker modules (ADR-034)
   readings_syncer.js        Daily Katameros & Synaxarium ingestion module (pure Web-API, 18:00 Cairo rollover, Firestore REST + PUSH_KV) — ADR-063
   push_sender.js            Node 22 CLI & GitHub Actions fallback sender (tool/push_sender.js --dry-run) — ADR-059
   firestore_rest.js         Lightweight Firestore REST client for batchGet and commit transactions — ADR-059
