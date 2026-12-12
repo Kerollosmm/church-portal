@@ -10,7 +10,7 @@ import 'core/motion_env.dart';
 import 'core/theme.dart';
 import 'data/error_reporting.dart';
 import 'router.dart';
-import 'state/notify_providers.dart';
+import 'state/notify_bootstrap.dart';
 import 'state/providers.dart';
 
 class ChurchPortalApp extends ConsumerWidget {
@@ -19,7 +19,7 @@ class ChurchPortalApp extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     if (!kIsWeb && !MotionEnv.isTest) {
-      ref.watch(notifyPlannerProvider);
+      watchNotifyPlanner(ref);
     }
     final locale = ref.watch(localeProvider);
     final router = ref.watch(routerProvider);
@@ -33,7 +33,7 @@ class ChurchPortalApp extends ConsumerWidget {
     final active = ref.watch(activeThemeProvider.select((t) => (t.key, t.palette)));
     setDocumentLanguage(locale.languageCode);
     // The HTML loading screen waits for the first real content (ADR-038):
-    // tell it once that content has been painted (two frames later).
+    // tell it once that content has been painted (on the first painted frame).
     if (ref.watch(contentReadyProvider)) _signalContentPainted();
     return MaterialApp.router(
       onGenerateTitle: (context) => context.tr('appName'),
@@ -49,9 +49,5 @@ class ChurchPortalApp extends ConsumerWidget {
 
 void _signalContentPainted() {
   if (ContentReady.signalled) return;
-  final binding = WidgetsBinding.instance;
-  binding.addPostFrameCallback((_) {
-    binding.addPostFrameCallback((_) => ContentReady.signal());
-    binding.scheduleFrame();
-  });
+  WidgetsBinding.instance.addPostFrameCallback((_) => ContentReady.signal());
 }

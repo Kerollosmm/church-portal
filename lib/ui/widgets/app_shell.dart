@@ -17,9 +17,9 @@ import '../../domain/features.dart';
 import '../../domain/item_detail.dart';
 import '../../domain/reminders.dart';
 import '../../router.dart' show consumePendingNotificationRoute;
-import '../../state/notify_providers.dart';
+import '../../state/notify_bootstrap.dart';
 import '../../state/providers.dart';
-import '../pages/category_page.dart' show categoryIcon;
+import 'custom_section_widgets.dart' show categoryIcon;
 import 'common.dart' show launchInstallEntry;
 import 'coptic_cross.dart';
 import 'deferred_action.dart';
@@ -273,7 +273,7 @@ class _AppShellState extends ConsumerState<AppShell> {
         context.go(pending);
       }
       if (!kIsWeb && !MotionEnv.isTest) {
-        ref.read(notifyPlannerProvider).scheduleReplan(const Duration(seconds: 2));
+        scheduleNotifyReplan(ref, const Duration(seconds: 2));
       }
     });
     if (widget.isWeb ?? kIsWeb) {

@@ -19,7 +19,7 @@ import '../../domain/models.dart';
 import '../../domain/rules.dart';
 import '../../domain/time_format.dart';
 import '../../state/providers.dart';
-import '../pages/category_page.dart' show BuiltInSectionPages;
+import 'custom_section_widgets.dart' show BuiltInSectionPages;
 import 'coptic_cross.dart';
 import 'deferred_action.dart';
 import 'golden.dart';
