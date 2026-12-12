@@ -845,7 +845,7 @@ class HeroVerse extends ConsumerWidget {
     if (!features.enabled(Sections.dailyVerse)) return const SizedBox.shrink();
     final versesState = ref.watch(dailyVersesProvider);
     final verses = versesState.value ?? const <Verse>[];
-    final now = ref.watch(nowProvider).value ?? DateTime.now();
+    final cairoDate = ref.watch(cairoDateProvider);
     // Season verse set (ADR-042): read only when an admin set season verses.
     // The seasons stream is usually already open for the next-service card;
     // when that card is hidden (or the schedule is off) this opens the one
@@ -857,11 +857,13 @@ class HeroVerse extends ConsumerWidget {
     if (seasons != null && !seasons.hasValue && !seasons.hasError) {
       return _loadingSlot;
     }
+    final seasonList = seasons?.value ?? const <Season>[];
     final seasonSet = seasons == null
         ? const <Verse>[]
-        : features.seasonVerses.activeSet(seasons.value ?? const [], now);
-    final verse = resolveSeasonalVerse(features.dailyVerse, verses, now,
-        day: ref.watch(liturgicalDayProvider).date, seasonSet: seasonSet);
+        : ref.watch(nowProvider.select((n) => features.seasonVerses.activeSet(seasonList, n.value ?? DateTime.now())));
+    final liturgicalDate = ref.watch(liturgicalDayProvider.select((d) => d.date));
+    final verse = resolveSeasonalVerse(features.dailyVerse, verses, cairoDate,
+        day: liturgicalDate, seasonSet: seasonSet);
     if (verse == null) {
       // Hold an unobtrusive slot while bundled verses parse after PR 6G un-gated
       // the splash screen on dailyVersesProvider, avoiding a CTA button jump.

@@ -33,7 +33,9 @@ import '../domain/error_privacy.dart';
 import '../domain/features.dart';
 import '../domain/models.dart';
 import '../domain/reminders.dart';
-import '../domain/schedule.dart' show activeSeasonsAt;
+import '../domain/rules.dart' show alertsScheduleStateKey, visibleAlerts;
+import '../domain/schedule.dart' show NextMassResult, activeSeasonsAt, computeNextMass, seasonsScheduleStateKey;
+import '../domain/site_search.dart' show SiteSearchIndex, SiteSearchInput;
 import '../domain/today.dart';
 
 /// Connectivity environment provider (overridable in tests).
@@ -389,6 +391,92 @@ final dailyVersesProvider = FutureProvider<List<Verse>>((ref) async {
 final nowProvider = StreamProvider<DateTime>((ref) async* {
   yield DateTime.now();
   yield* Stream.periodic(const Duration(seconds: 30), (_) => DateTime.now());
+});
+
+/// Current Cairo calendar date (midnight Cairo wall-clock instant).
+///
+/// Uses [nowProvider.select] so date-only widgets rebuild only at Cairo
+/// midnight instead of on every 30-second clock tick.
+final cairoDateProvider = Provider<DateTime>((ref) {
+  return ref.watch(nowProvider.select((n) {
+    final c = CairoTime.fromInstant(n.value ?? DateTime.now());
+    return CairoTime.at(c.year, c.month, c.day);
+  }));
+});
+
+/// Boundary-aware clock for season-dependent views (`MassSchedulePage`,
+/// `siteSearchIndexProvider`): only notifies at Cairo midnight or when `now`
+/// crosses an active season's `startsAt`, `endsAt`, or `announceFrom`.
+final seasonsScheduleNowProvider = Provider<DateTime>((ref) {
+  final seasons = ref.watch(seasonsProvider).value ?? const <Season>[];
+  ref.watch(nowProvider.select((n) => (
+        hasValue: n.hasValue,
+        key: seasonsScheduleStateKey(seasons, n.value ?? DateTime.now()),
+      )));
+  return ref.read(nowProvider).value ?? DateTime.now();
+});
+
+/// Boundary-aware clock for scheduled alerts, matching [customScheduleNowProvider].
+final _alertsScheduleNowProvider = Provider<DateTime>((ref) {
+  final alerts = ref.watch(alertsProvider).value ?? const <Alert>[];
+  ref.watch(nowProvider.select((n) => (
+        hasValue: n.hasValue,
+        key: alertsScheduleStateKey(alerts, n.value ?? DateTime.now()),
+      )));
+  return ref.read(nowProvider).value ?? DateTime.now();
+});
+
+/// Currently visible public alerts, sorted by priority and recency.
+///
+/// Rebuilds only when [alertsProvider] updates or `now` crosses a scheduled
+/// alert's `startsAt` / `endsAt` boundary.
+final visibleAlertsProvider = Provider<List<Alert>>((ref) {
+  final alerts = ref.watch(alertsProvider).value;
+  if (alerts == null || alerts.isEmpty) return const <Alert>[];
+  final hasScheduled = alerts.any((a) => a.active && (a.startsAt != null || a.endsAt != null));
+  final now = hasScheduled ? ref.watch(_alertsScheduleNowProvider) : DateTime.now();
+  return visibleAlerts(alerts, now);
+});
+
+/// Shared next-mass computation over the loaded liturgies and seasons.
+///
+/// Consumers that only need a derived boolean (such as `MassSchedulePage`'s
+/// fallback share chip) can use `nextMassProvider.select((r) => r.next == null)`
+/// to avoid duplicating [computeNextMass] or rebuilding on idle ticks.
+final nextMassProvider = Provider<NextMassResult>((ref) {
+  final liturgies = ref.watch(liturgiesProvider).value ?? const <Liturgy>[];
+  final seasons = ref.watch(seasonsProvider).value ?? const <Season>[];
+  final now = ref.watch(nowProvider).value ?? DateTime.now();
+  return computeNextMass(liturgies: liturgies, seasons: seasons, now: now);
+});
+
+/// Memoized pre-normalized search index across all public collections.
+///
+/// Rebuilds only when a collection, feature toggle, Cairo date, season
+/// boundary, or custom content schedule boundary changes — never on idle
+/// 30-second ticks or per keystroke.
+final siteSearchIndexProvider = Provider<SiteSearchIndex>((ref) {
+  final features = ref.watch(featuresProvider);
+  ref.watch(cairoDateProvider);
+  ref.watch(seasonsScheduleNowProvider);
+  ref.watch(customScheduleNowProvider);
+  final now = ref.read(nowProvider).value ?? DateTime.now();
+
+  return SiteSearchIndex.build(SiteSearchInput(
+    features: features,
+    now: now,
+    liturgies: ref.watch(liturgiesProvider).value ?? const [],
+    seasons: ref.watch(seasonsProvider).value ?? const [],
+    meetings: ref.watch(meetingsProvider).value ?? const [],
+    activities: ref.watch(activitiesProvider).value ?? const [],
+    facilities: ref.watch(facilitiesProvider).value ?? const [],
+    priests: ref.watch(priestsProvider).value ?? const [],
+    saints: ref.watch(saintsProvider).value ?? const [],
+    milestones: ref.watch(milestonesProvider).value ?? const [],
+    categories: ref.watch(categoriesProvider).value ?? const [],
+    entries: ref.watch(entriesProvider).value ?? const [],
+    pages: ref.watch(customPagesProvider).value ?? const [],
+  ));
 });
 
 /// Whether the assistant entry points should be shown.

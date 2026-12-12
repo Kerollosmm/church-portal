@@ -16,6 +16,18 @@ class LiturgyOccurrence {
   bool isHappeningAt(DateTime instant) => !instant.isBefore(start) && instant.isBefore(end);
 
   @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is LiturgyOccurrence &&
+          other.liturgy == liturgy &&
+          other.start == start &&
+          other.end == end &&
+          other.dayOffset == dayOffset);
+
+  @override
+  int get hashCode => Object.hash(liturgy, start, end, dayOffset);
+
+  @override
   String toString() => 'LiturgyOccurrence(${liturgy.id}, $start-$end, +$dayOffset)';
 }
 
