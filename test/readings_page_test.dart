@@ -7,6 +7,7 @@ import 'package:church_portal/core/launch.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -1803,4 +1804,74 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   });
+
+  group('Route history replacement', () {
+    testWidgets('tab switches replace history while date changes push history', (tester) async {
+      final navUpdates = _recordReadingsNavUpdates();
+      final router = GoRouter(
+        initialLocation: '/readings/2026-11-08?lang=en',
+        routes: [
+          GoRoute(
+            path: '/readings/:date',
+            builder: (context, state) => Scaffold(
+              body: ReadingsPage(
+                dateIso: state.pathParameters['date'] ?? '',
+                initialTab: state.uri.queryParameters['tab'],
+              ),
+            ),
+          ),
+        ],
+      );
+      addTearDown(router.dispose);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [installEnvProvider.overrideWithValue(FakeInstallEnv())],
+          child: MaterialApp.router(
+            locale: const Locale('en'),
+            supportedLocales: const [Locale('ar'), Locale('en')],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            theme: buildTheme(const Locale('en')),
+            routerConfig: router,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      navUpdates.clear();
+
+      await tester.tap(find.byKey(const Key('verseTabButton')));
+      await tester.pumpAndSettle();
+      expect(navUpdates, [(uri: '/readings/2026-11-08?lang=en&tab=verse', replace: true)]);
+
+      await tester.tap(find.byKey(const Key('katamerosTabButton')));
+      await tester.pumpAndSettle();
+      expect(navUpdates.length, 2);
+      expect(navUpdates.last, (uri: '/readings/2026-11-08?lang=en&tab=katameros', replace: true));
+
+      await tester.tap(find.byKey(const Key('prevDayButton')));
+      await tester.pumpAndSettle();
+      expect(navUpdates.length, 3);
+      expect(navUpdates.last, (uri: '/readings/2026-11-07?lang=en&tab=katameros', replace: false));
+    });
+  });
+}
+
+List<({String uri, bool replace})> _recordReadingsNavUpdates() {
+  final updates = <({String uri, bool replace})>[];
+  TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+      .setMockMethodCallHandler(SystemChannels.navigation, (call) async {
+    if (call.method == 'routeInformationUpdated') {
+      final args = call.arguments as Map<Object?, Object?>;
+      updates.add((
+        uri: (args['uri'] ?? args['location']).toString(),
+        replace: args['replace'] == true,
+      ));
+    }
+    return null;
+  });
+  addTearDown(() {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(SystemChannels.navigation, null);
+  });
+  return updates;
 }

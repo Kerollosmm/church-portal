@@ -583,15 +583,16 @@ class _AppShellState extends ConsumerState<AppShell> {
           ),
           const SizedBox(width: 8),
         ],
-        IconButton(
-          key: const Key('appBarSearch'),
-          tooltip: context.tr('search'),
-          style: IconButton.styleFrom(minimumSize: const Size(48, 48)),
-          icon: Icon(Icons.search_rounded, color: primary),
-          onPressed: () {
-            if (!location.startsWith('/search')) context.go('/search');
-          },
-        ),
+        if (features.routeEnabled('/search'))
+          IconButton(
+            key: const Key('appBarSearch'),
+            tooltip: context.tr('search'),
+            style: IconButton.styleFrom(minimumSize: const Size(48, 48)),
+            icon: Icon(Icons.search_rounded, color: primary),
+            onPressed: () {
+              if (!location.startsWith('/search')) context.go('/search');
+            },
+          ),
         if (showBarLang) ...[
           IconButton(
             key: const Key('appBarLanguageToggle'),
@@ -984,7 +985,8 @@ class _AppDrawer extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final items = visibleNavItems(ref.watch(featuresProvider), showAsk: showAsk);
+    final features = ref.watch(featuresProvider);
+    final items = visibleNavItems(features, showAsk: showAsk);
     final settings = ref.watch(settingsProvider).value;
     final installEnv = ref.watch(installEnvProvider);
     final installSettings = ref.watch(installSettingsProvider);
@@ -1059,18 +1061,20 @@ class _AppDrawer extends ConsumerWidget {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.end,
                     children: [
-                      IconButton(
-                        key: const Key('drawerSearch'),
-                        tooltip: context.tr('search'),
-                        color: context.pal.onBar,
-                        style: IconButton.styleFrom(
-                          minimumSize: const Size(48, 48),
-                          backgroundColor: context.pal.onBar.withValues(alpha: 0.14),
+                      if (features.routeEnabled('/search')) ...[
+                        IconButton(
+                          key: const Key('drawerSearch'),
+                          tooltip: context.tr('search'),
+                          color: context.pal.onBar,
+                          style: IconButton.styleFrom(
+                            minimumSize: const Size(48, 48),
+                            backgroundColor: context.pal.onBar.withValues(alpha: 0.14),
+                          ),
+                          icon: const Icon(Icons.search_rounded),
+                          onPressed: () => _popAndGo(context, '/search'),
                         ),
-                        icon: const Icon(Icons.search_rounded),
-                        onPressed: () => _popAndGo(context, '/search'),
-                      ),
-                      const SizedBox(width: 4),
+                        const SizedBox(width: 4),
+                      ],
                       IconButton(
                         tooltip: context.tr('close'),
                         color: context.pal.onBar,

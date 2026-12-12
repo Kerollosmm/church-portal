@@ -18,10 +18,11 @@ import '../widgets/common.dart';
 import '../widgets/highlight_target.dart';
 
 class MassSchedulePage extends ConsumerStatefulWidget {
-  final String? initialTab;
+  final String? initialDay;
   final String? initialSeason;
   final String? highlightId;
-  const MassSchedulePage({super.key, this.initialTab, this.initialSeason, this.highlightId});
+
+  const MassSchedulePage({super.key, this.initialDay, this.initialSeason, this.highlightId});
 
   @override
   ConsumerState<MassSchedulePage> createState() => _MassSchedulePageState();
@@ -38,30 +39,24 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
   @override
   void initState() {
     super.initState();
-    _applyInitialRoute();
+    _applyRouteParams();
   }
 
   @override
   void didUpdateWidget(covariant MassSchedulePage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.initialTab != widget.initialTab || oldWidget.initialSeason != widget.initialSeason) {
-      _applyInitialRoute();
+    if (oldWidget.initialDay != widget.initialDay || oldWidget.initialSeason != widget.initialSeason) {
+      _applyRouteParams();
     }
   }
 
-  void _applyInitialRoute() {
-    final season = widget.initialSeason?.trim() ?? '';
-    if (season.isNotEmpty) {
-      _seasons = true;
-      _seasonDefaultApplied = true;
-      return;
-    }
-    final parsed = parseScheduleTab(widget.initialTab);
-    if (parsed != null) {
-      _tab = parsed;
-      _seasons = false;
-      _seasonDefaultApplied = true;
-    }
+  void _applyRouteParams() {
+    final parsedDay = tryParseScheduleTabQuery(widget.initialDay);
+    final parsedSeason = parseScheduleSeasonQuery(widget.initialSeason);
+    _tab = parsedDay ?? ScheduleTab.all;
+    _seasons = parsedSeason ?? false;
+    _audience = '';
+    _seasonDefaultApplied = parsedDay != null || parsedSeason != null;
   }
 
   Widget _liturgyItem(Liturgy l, Widget card) => HighlightTarget(
@@ -72,6 +67,29 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
   List<Liturgy>? _indexedLits;
   List<Season>? _indexedSeasons;
   ScheduleIndex? _scheduleIndex;
+
+  @override
+  void initState() {
+    super.initState();
+    _applyRouteParams();
+  }
+
+  @override
+  void didUpdateWidget(covariant MassSchedulePage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.initialDay != widget.initialDay || oldWidget.initialSeason != widget.initialSeason) {
+      _applyRouteParams();
+    }
+  }
+
+  void _applyRouteParams() {
+    final parsedDay = tryParseScheduleTabQuery(widget.initialDay);
+    final parsedSeason = parseScheduleSeasonQuery(widget.initialSeason);
+    _tab = parsedDay ?? ScheduleTab.all;
+    _seasons = parsedSeason ?? false;
+    _audience = '';
+    _seasonDefaultApplied = parsedDay != null || parsedSeason != null;
+  }
 
   ScheduleIndex _indexFor(List<Liturgy> lits, List<Season> seasons) {
     final cached = _scheduleIndex;

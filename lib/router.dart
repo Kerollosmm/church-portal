@@ -239,7 +239,7 @@ GoRouter buildAppRouter(Ref ref, {bool? isWeb, String initialLocation = '/'}) {
             pageBuilder: (c, s) => _page(
               s,
               pages.massSchedulePage(
-                initialTab: s.uri.queryParameters['tab'],
+                initialDay: s.uri.queryParameters['day'],
                 initialSeason: s.uri.queryParameters['season'],
                 highlightId: s.uri.queryParameters['highlight'],
               ),

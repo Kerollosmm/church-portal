@@ -40,11 +40,11 @@ Widget adminPage() =>
     _webDeferred('admin_page', admin_page.loadLibrary, (_) => admin_page.AdminPage(), fullScreen: true);
 Widget aboutPage({String? highlightId}) =>
     _webDeferred('about_page', about_page.loadLibrary, (_) => about_page.AboutPage(highlightId: highlightId));
-Widget massSchedulePage({String? initialTab, String? initialSeason, String? highlightId}) => _webDeferred(
+Widget massSchedulePage({String? initialDay, String? initialSeason, String? highlightId}) => _webDeferred(
       'mass_schedule_page',
       mass_schedule_page.loadLibrary,
       (_) => mass_schedule_page.MassSchedulePage(
-        initialTab: initialTab,
+        initialDay: initialDay,
         initialSeason: initialSeason,
         highlightId: highlightId,
       ),

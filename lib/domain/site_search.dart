@@ -8,7 +8,8 @@ import 'features.dart';
 import 'item_detail.dart';
 import 'models.dart';
 import 'rules.dart';
-import 'schedule.dart' show ScheduleTab, isSeasonAnnounced, isWithinValidityDates, scheduleTabForWeekday;
+import 'schedule.dart'
+    show isSeasonAnnounced, isWithinValidityDates, scheduleTabForWeekday, scheduleTabQuerySlug;
 import 'time_format.dart';
 
 bool _isSearchWhitespace(int c) {
@@ -30,6 +31,8 @@ bool _isDiacriticOrTatweel(int c) =>
 
 int _unifyArabicLetter(int c) => switch (c) {
       0x0622 || 0x0623 || 0x0625 || 0x0671 => 0x0627, // آ أ إ ٱ -> ا
+      0x0624 => 0x0648, // ؤ -> و
+      0x0626 => 0x064A, // ئ -> ي
       0x0629 => 0x0647, // ة -> ه
       0x0649 => 0x064A, // ى -> ي
       _ => c,
@@ -48,8 +51,9 @@ bool _mayNeedUnicodeLower(int c) => c > 0x007F && (c < 0x0600 || c > 0x06FF);
 /// public site search and the admin list filter) in a single pass:
 /// - converts Arabic-Indic / Persian digits to ASCII digits
 /// - strips Arabic diacritics (tashkeel) and tatweel
-/// - unifies Arabic Alef variants (`أ إ آ ٱ` -> `ا`), Teh Marbuta (`ة` -> `ه`),
-///   and Alef Maksura (`ى` -> `ي`)
+/// - unifies Arabic Alef variants (`أ إ آ ٱ` -> `ا`), hamza carriers
+///   (`ؤ` -> `و`, `ئ` -> `ي`), Teh Marbuta (`ة` -> `ه`), and Alef Maksura
+///   (`ى` -> `ي`)
 /// - lower-cases Latin characters and collapses whitespace.
 String normalizeSearchText(String input) {
   if (input.isEmpty) return '';
@@ -102,6 +106,7 @@ enum SearchResultKind {
   priest,
   saint,
   milestone,
+  alert,
   churchInfo,
   customSection,
   customPage,
@@ -151,6 +156,7 @@ enum SearchSource {
   priests,
   saints,
   milestones,
+  alerts,
   settings,
   categories,
   entries,
@@ -160,7 +166,7 @@ enum SearchSource {
 /// Readiness phase of one collection stream.
 enum SearchSourcePhase { loading, ready, error }
 
-/// Readiness phases for all 12 public collections searched in memory.
+/// Readiness phases for all 13 public collections searched in memory.
 class SearchSourceStates {
   final SearchSourcePhase liturgies;
   final SearchSourcePhase seasons;
@@ -170,6 +176,7 @@ class SearchSourceStates {
   final SearchSourcePhase priests;
   final SearchSourcePhase saints;
   final SearchSourcePhase milestones;
+  final SearchSourcePhase alerts;
   final SearchSourcePhase settings;
   final SearchSourcePhase categories;
   final SearchSourcePhase entries;
@@ -184,6 +191,7 @@ class SearchSourceStates {
     this.priests = SearchSourcePhase.ready,
     this.saints = SearchSourcePhase.ready,
     this.milestones = SearchSourcePhase.ready,
+    this.alerts = SearchSourcePhase.ready,
     this.settings = SearchSourcePhase.ready,
     this.categories = SearchSourcePhase.ready,
     this.entries = SearchSourcePhase.ready,
@@ -199,6 +207,7 @@ class SearchSourceStates {
         SearchSource.priests => priests,
         SearchSource.saints => saints,
         SearchSource.milestones => milestones,
+        SearchSource.alerts => alerts,
         SearchSource.settings => settings,
         SearchSource.categories => categories,
         SearchSource.entries => entries,
@@ -214,6 +223,7 @@ class SearchSourceStates {
         if (features.enabled(Sections.priests) || features.enabled(Sections.departedPriests)) SearchSource.priests,
         if (features.enabled(Sections.saints)) SearchSource.saints,
         if (features.enabled(Sections.milestones)) SearchSource.milestones,
+        if (features.enabled(Sections.alerts)) SearchSource.alerts,
         if (features.enabled(Sections.contactInfo) || features.enabled(Sections.history)) SearchSource.settings,
         if (features.enabled(Sections.customSections)) ...const [SearchSource.categories, SearchSource.entries],
         if (features.enabled(Sections.customPages)) SearchSource.pages,
@@ -314,6 +324,7 @@ class SiteSearchInput {
   final List<Priest> priests;
   final List<Saint> saints;
   final List<Milestone> milestones;
+  final List<Alert> alerts;
   final ChurchSettings? settings;
   final List<CustomCategory> categories;
   final List<CategoryEntry> entries;
@@ -330,6 +341,7 @@ class SiteSearchInput {
     this.priests = const [],
     this.saints = const [],
     this.milestones = const [],
+    this.alerts = const [],
     this.settings,
     this.categories = const [],
     this.entries = const [],
@@ -394,14 +406,29 @@ String _highlightRoute(String path, String id) => '$path?highlight=${Uri.encodeQ
 
 String _liturgyRoute(Liturgy l) {
   final highlight = Uri.encodeQueryComponent(l.id);
+  final String path;
   if (l.seasonKey != null && l.seasonKey!.isNotEmpty) {
-    final season = Uri.encodeQueryComponent(l.seasonKey!);
-    return '/mass-schedule?season=$season&highlight=$highlight';
+    path = '/mass-schedule?season=1';
+  } else if (l.date != null) {
+    path = '/mass-schedule';
+  } else {
+    final tab = scheduleTabForWeekday(l.weekday);
+    path = tab == null ? '/mass-schedule' : '/mass-schedule?day=${scheduleTabQuerySlug(tab)}';
   }
-  final weekday = l.date != null ? CairoTime.calendarDate(l.date!).weekday : l.weekday;
-  final isSpecialDated = l.date != null && l.type != 'vespers' && l.type != 'praise';
-  final tab = isSpecialDated ? ScheduleTab.all.name : scheduleTabForWeekday(weekday);
-  return '/mass-schedule?tab=$tab&highlight=$highlight';
+  final sep = path.contains('?') ? '&' : '?';
+  return '$path${sep}highlight=$highlight';
+}
+
+int _compareLiturgyChronologically(Liturgy a, Liturgy b) {
+  final aDated = a.date != null;
+  final bDated = b.date != null;
+  if (aDated != bDated) return aDated ? 1 : -1;
+  final dayCmp = aDated
+      ? CairoTime.calendarDate(a.date!).compareTo(CairoTime.calendarDate(b.date!))
+      : (a.weekday ?? 8).compareTo(b.weekday ?? 8);
+  if (dayCmp != 0) return dayCmp;
+  final timeCmp = (a.startMinutes ?? 0).compareTo(b.startMinutes ?? 0);
+  return timeCmp != 0 ? timeCmp : a.order.compareTo(b.order);
 }
 
 String _excerptFor(String raw, List<String> tokens) {
@@ -580,9 +607,12 @@ List<_IndexedSearchEntry> _indexLiturgies(SiteSearchInput input) {
   final activeSeasonKeys = _activeSeasonKeys(input.seasons, input.now);
   final cairoNow = input.now == null ? null : CairoTime.fromInstant(input.now!);
   final todayStart = cairoNow == null ? null : CairoTime.startOfDay(cairoNow);
+  final visible = [
+    for (final l in input.liturgies)
+      if (_isLiturgyVisible(l, activeSeasonKeys, todayStart, cairoNow)) l,
+  ]..sort(_compareLiturgyChronologically);
   final items = <_IndexedSearchEntry>[];
-  for (final l in input.liturgies) {
-    if (!_isLiturgyVisible(l, activeSeasonKeys, todayStart, cairoNow)) continue;
+  for (final l in visible) {
     final dayAr = l.date != null
         ? formatDate(CairoTime.calendarDate(l.date!), arabic: true)
         : weekdayName(l.weekday, arabic: true);
@@ -842,6 +872,35 @@ List<_IndexedSearchEntry> _indexMilestones(SiteSearchInput input) {
     ));
   }
   return items;
+}
+
+String _alertRoute(String? rawLink, FeatureSettings features) {
+  final link = rawLink?.trim() ?? '';
+  if (!link.startsWith('/') || link.startsWith('//')) return '/';
+  final path = Uri.tryParse(link)?.path ?? link;
+  return features.routeEnabled(path) ? link : '/';
+}
+
+List<_IndexedSearchEntry> _indexAlerts(SiteSearchInput input) {
+  final f = input.features;
+  if (!f.enabled(Sections.alerts)) return const [];
+  final visible = input.alerts.where((a) => a.visible);
+  final active = input.now != null ? visibleAlerts(visible, input.now!) : visible.where((a) => a.active);
+  return [
+    for (final a in active)
+      _indexEntry(
+        SearchResult(
+          kind: SearchResultKind.alert,
+          id: a.id,
+          titleAr: a.titleAr,
+          titleEn: a.titleEn,
+          subtitleAr: a.bodyAr,
+          subtitleEn: a.bodyEn,
+          route: _alertRoute(a.link, f),
+        ),
+        const [],
+      ),
+  ];
 }
 
 _IndexedSearchEntry? _indexChurchContact(ChurchSettings s, FeatureSettings f) {
@@ -1108,6 +1167,7 @@ class SearchIndex {
     addGroup(SearchResultKind.priest, _indexPriests(input));
     addGroup(SearchResultKind.saint, _indexSaints(input));
     addGroup(SearchResultKind.milestone, _indexMilestones(input));
+    addGroup(SearchResultKind.alert, _indexAlerts(input));
     addGroup(SearchResultKind.churchInfo, _indexChurchInfo(input));
     _addCustomGroups(input, addGroup);
 

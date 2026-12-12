@@ -94,7 +94,7 @@ Routing is implemented with `go_router` using Flutter's `PathUrlStrategy` for cl
 | `/church-activities` | `ActivitiesPage` (**Deferred on web**) | Controlled by `Sections.activities`. |
 | `/public-services` | `PublicServicesPage` (**Deferred on web**) | Controlled by `Sections.services`. |
 | `/contact` | `ContactPage` (**Deferred on web**) | Accessible if `contactInfo`, `socials`, or `contactForm` is enabled. |
-| `/search` | `SearchPage` (**Deferred on web**) | Always accessible (filters out disabled sections). |
+| `/search` | `SearchPage` (**Deferred on web**) | Accessible if any searchable section (`schedule`, `meetings`, `activities`, `services`, `priests`, `departedPriests`, `saints`, `milestones`, `alerts`, `customSections`, `customPages`) is enabled; watches only enabled collection providers. |
 | `/section/:slug` | `CategoryPage` (**Class deferred on web**) | Controlled by `customSections` toggle and section visibility. |
 | `/page/:slug` | `CustomPageView` (**Deferred on web**) | Controlled by `customPages` toggle and page visibility. |
 | `/church-education/:id`, `/about/saints/:id`, etc. | `ItemDetailPage` (**Deferred on web**) | Follows the parent section's feature gate. |
