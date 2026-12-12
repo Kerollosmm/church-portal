@@ -1,8 +1,16 @@
 import 'dart:async';
 
 import 'package:church_portal/data/content_repository.dart';
+import 'package:church_portal/data/seed_data.dart';
+import 'package:church_portal/domain/features.dart';
+import 'package:church_portal/domain/models.dart';
+import 'package:church_portal/state/providers.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:fake_async/fake_async.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+// ignore_for_file: subtype_of_sealed_class
 
 /// Pumps the microtask / event queues so stream events are delivered.
 Future<void> _settle() => Future<void>.delayed(Duration.zero);
@@ -405,5 +413,377 @@ void main() {
         expect(gate.markerAbsent, isTrue);
       });
     });
+
+    test('SeedGate.check() resolves immediately when whenSeeded completes during a slow readCache()', () {
+      fakeAsync((async) {
+        final slowCache = Completer<bool?>();
+        var serverCalls = 0;
+        final gate = SeedGate(
+          () async {
+            serverCalls++;
+            return true;
+          },
+          readCache: () => slowCache.future,
+        );
+
+        bool? result;
+        gate.check().then((v) => result = v);
+        async.flushMicrotasks();
+        expect(result, isNull);
+        expect(serverCalls, 0);
+
+        // Live settings/church listener proves seeding while readCache() is still pending.
+        gate.markSeeded();
+        async.flushMicrotasks();
+
+        expect(result, isTrue);
+        expect(gate.isSeeded, isTrue);
+        expect(serverCalls, 0, reason: 'must not fire background refresh or server RPC after markSeeded');
+
+        // Late cache failure after resolution must not throw unhandled errors.
+        slowCache.completeError(StateError('slow cache error'));
+        async.flushMicrotasks();
+        expect(gate.isSeeded, isTrue);
+      });
+    });
+
+    test('SeedGate.check() avoids duplicate server _read() while live settings/church listener is active', () {
+      fakeAsync((async) {
+        var serverCalls = 0;
+        final gate = SeedGate(
+          () async {
+            serverCalls++;
+            return true;
+          },
+          readCache: () async => null,
+        );
+        gate.setLiveListenerActive(true);
+
+        bool? result;
+        gate.check().then((v) => result = v);
+        async.flushMicrotasks();
+
+        expect(result, isNull);
+        expect(serverCalls, 0, reason: 'must await live listener instead of issuing duplicate server get()');
+
+        gate.markSeeded();
+        async.flushMicrotasks();
+
+        expect(result, isTrue);
+        expect(gate.isSeeded, isTrue);
+        expect(serverCalls, 0);
+      });
+    });
+
+    test('SeedGate.check() resolves markerAbsent via active live listener without server _read()', () {
+      fakeAsync((async) {
+        var serverCalls = 0;
+        final gate = SeedGate(
+          () async {
+            serverCalls++;
+            return false;
+          },
+          readCache: () async => null,
+        );
+        gate.setLiveListenerActive(true);
+
+        bool? result;
+        gate.check().then((v) => result = v);
+        async.flushMicrotasks();
+        expect(serverCalls, 0);
+
+        gate.markMarkerAbsent();
+        async.flushMicrotasks();
+
+        expect(result, isFalse);
+        expect(gate.markerAbsent, isTrue);
+        expect(serverCalls, 0);
+
+        // Subsequent check while listener is still active returns false immediately with 0 RPCs.
+        bool? second;
+        gate.check().then((v) => second = v);
+        async.flushMicrotasks();
+        expect(second, isFalse);
+        expect(serverCalls, 0);
+      });
+    });
+
+    test('guardSeeded forwards self-confirming snapshots without pausing on cold gate.check() when markerAbsent is false',
+        () {
+      fakeAsync((async) {
+        final slowGate = Completer<bool>();
+        final gate = SeedGate(() => slowGate.future);
+        var pauseCount = 0;
+        final ctl = StreamController<List<int>>(onPause: () => pauseCount++);
+        final values = <List<int>>[];
+        final seedMarks = <bool>[];
+
+        final sub = guardSeeded<List<int>>(
+          gate: gate,
+          live: () => ctl.stream,
+          fallback: const [0],
+          confirms: (v) => v.isNotEmpty,
+          onSeed: seedMarks.add,
+        ).listen(values.add);
+        async.flushMicrotasks();
+
+        // Live self-confirming snapshot arrives while cold gate.check() is still pending.
+        ctl.add([42]);
+        async.flushMicrotasks();
+
+        expect(values, [
+          [42],
+        ]);
+        expect(seedMarks, [false]);
+        expect(pauseCount, 0, reason: 'must not pause subscription on cold gate.check()');
+
+        // Cold gate completing later does not duplicate or overwrite the live emission.
+        slowGate.complete(true);
+        async.flushMicrotasks();
+        expect(values, [
+          [42],
+        ]);
+
+        sub.cancel();
+        unawaited(ctl.close());
+      });
+    });
+
+    test('guardSeeded still pauses and re-checks self-confirming snapshots when markerAbsent is true', () {
+      fakeAsync((async) {
+        var exists = false;
+        final gate = SeedGate(() async => exists);
+        // Prime markerAbsent = true.
+        gate.check();
+        async.flushMicrotasks();
+        expect(gate.markerAbsent, isTrue);
+
+        var pauseCount = 0;
+        final ctl = StreamController<List<int>>(onPause: () => pauseCount++);
+        final values = <List<int>>[];
+        final seedMarks = <bool>[];
+
+        final sub = guardSeeded<List<int>>(
+          gate: gate,
+          live: () => ctl.stream,
+          fallback: const [0],
+          confirms: (v) => v.isNotEmpty,
+          onSeed: seedMarks.add,
+        ).listen(values.add);
+        async.flushMicrotasks();
+
+        ctl.add([42]);
+        async.flushMicrotasks();
+
+        expect(pauseCount, greaterThan(0), reason: 'markerAbsent must still pause and re-check');
+        expect(values, [
+          [0],
+        ]);
+
+        exists = true;
+        ctl.add([99]);
+        async.flushMicrotasks();
+        expect(values.last, [99]);
+        expect(seedMarks.last, isFalse);
+
+        sub.cancel();
+        unawaited(ctl.close());
+      });
+    });
   });
+
+  group('lazy seed loading and stream-first FirestoreRepository', () {
+    test('cold online startup fetches zero seed loads and zero Source.server get() RPCs for settings/church', () {
+      fakeAsync((async) {
+        final db = _BootFakeFirestore();
+        var seedLoads = 0;
+        final repo = FirestoreRepository(
+          db,
+          null,
+          loadSeed: () async {
+            seedLoads++;
+            return SeedData(const {
+              'settings': {
+                'church': {'nameAr': 'كنيسة البذرة', 'nameEn': 'Seed Church'},
+                'features': {'errorReporting': true, 'topEvent': true},
+              },
+            });
+          },
+        );
+
+        final settingsGot = <ChurchSettings>[];
+        final featuresGot = <FeatureSettings>[];
+        final sSub = repo.settings().listen(settingsGot.add);
+        final fSub = repo.features().listen(featuresGot.add);
+        async.flushMicrotasks();
+
+        // No duplicate Source.server get() RPC for settings/church while live listener is active.
+        expect(db.serverGets('settings/church'), 0);
+        expect(seedLoads, 0);
+        expect(repo.seed, isNull);
+
+        // Live snapshots arrive from Firestore.
+        db.docStream('settings/church').add(_BootDocSnap(
+              exists: true,
+              rawData: const {'nameAr': 'كنيسة حية', 'nameEn': 'Live Church'},
+            ));
+        db.docStream('settings/features').add(_BootDocSnap(
+              exists: true,
+              rawData: const {'errorReporting': false, 'topEvent': false},
+            ));
+        async.flushMicrotasks();
+
+        expect(settingsGot, hasLength(1));
+        expect(settingsGot.single.nameEn, 'Live Church');
+        expect(featuresGot, hasLength(1));
+        expect(featuresGot.single.errorReporting, isFalse);
+        expect(seedLoads, 0, reason: 'online boot must never load seed.json');
+        expect(repo.seed, isNull);
+        expect(db.serverGets('settings/church'), 0);
+        expect(repo.servingSeed.value, isFalse);
+
+        sSub.cancel();
+        fSub.cancel();
+        db.dispose();
+      });
+    });
+
+    test('lazy seed loads once on unseeded DB and preserves errorReportingSwitch & featuresLive identity checks', () {
+      fakeAsync((async) {
+        final db = _BootFakeFirestore();
+        var seedLoads = 0;
+        final repo = FirestoreRepository(
+          db,
+          null,
+          loadSeed: () async {
+            seedLoads++;
+            return SeedData(const {
+              'settings': {
+                'church': {'nameAr': 'كنيسة البذرة', 'nameEn': 'Seed Church'},
+                'features': {'errorReporting': true, 'topEvent': true},
+              },
+            });
+          },
+        );
+
+        final container = ProviderContainer(overrides: [
+          repositoryProvider.overrideWithValue(repo),
+        ]);
+        addTearDown(container.dispose);
+
+        container.listen(settingsProvider, (_, _) {});
+        container.listen(featuresStreamProvider, (_, _) {});
+        container.listen(errorReportingSwitchProvider, (_, _) {});
+        container.listen(featuresLiveProvider, (_, _) {});
+        async.flushMicrotasks();
+
+        expect(seedLoads, 0);
+
+        // Server reports settings/church and settings/features do not exist (unseeded DB).
+        db.docStream('settings/church').add(_BootDocSnap(exists: false, isFromCache: false));
+        db.docStream('settings/features').add(_BootDocSnap(exists: false, isFromCache: false));
+        async.flushMicrotasks();
+
+        expect(seedLoads, 1, reason: 'seed loaded lazily once on unseeded fallback');
+        expect(repo.seed, isNotNull);
+        expect(db.serverGets('settings/church'), 0);
+        expect(container.read(settingsProvider).value?.nameEn, 'Seed Church');
+        expect(identical(container.read(featuresStreamProvider).value, repo.seed!.features), isTrue);
+
+        // Bundled seed fallback must still be rejected by errorReportingSwitch and featuresLive.
+        expect(container.read(errorReportingSwitchProvider), isNull);
+        expect(container.read(featuresLiveProvider), isFalse);
+
+        // Once database is seeded and stored docs arrive, both providers accept them immediately.
+        db.docStream('settings/church').add(_BootDocSnap(
+              exists: true,
+              rawData: const {'nameAr': 'كنيسة حية', 'nameEn': 'Live Church'},
+            ));
+        db.docStream('settings/features').add(_BootDocSnap(
+              exists: true,
+              rawData: const {'errorReporting': false, 'topEvent': false},
+            ));
+        async.flushMicrotasks();
+
+        expect(container.read(errorReportingSwitchProvider), isFalse);
+        expect(container.read(featuresLiveProvider), isTrue);
+        expect(seedLoads, 1);
+
+        db.dispose();
+      });
+    });
+  });
+}
+
+class _BootMetadata implements SnapshotMetadata {
+  @override
+  final bool isFromCache;
+  @override
+  bool get hasPendingWrites => false;
+  const _BootMetadata({required this.isFromCache});
+}
+
+class _BootDocSnap implements DocumentSnapshot<Map<String, dynamic>> {
+  @override
+  final bool exists;
+  final Map<String, dynamic>? rawData;
+  @override
+  final SnapshotMetadata metadata;
+
+  _BootDocSnap({required this.exists, this.rawData, bool isFromCache = false})
+      : metadata = _BootMetadata(isFromCache: isFromCache);
+
+  @override
+  Map<String, dynamic>? data() => rawData;
+
+  @override
+  dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
+}
+
+class _BootDocRef implements DocumentReference<Map<String, dynamic>> {
+  @override
+  final String path;
+  final _BootFakeFirestore db;
+  _BootDocRef(this.path, this.db);
+
+  @override
+  Stream<DocumentSnapshot<Map<String, dynamic>>> snapshots({
+    bool includeMetadataChanges = false,
+    ListenSource source = ListenSource.defaultSource,
+  }) =>
+      db.docStream(path).stream;
+
+  @override
+  Future<DocumentSnapshot<Map<String, dynamic>>> get([GetOptions? options]) async {
+    if (options?.source == Source.server) {
+      db._serverGets[path] = (db._serverGets[path] ?? 0) + 1;
+      return _BootDocSnap(exists: false);
+    }
+    return _BootDocSnap(exists: false, isFromCache: true);
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
+}
+
+class _BootFakeFirestore implements FirebaseFirestore {
+  final Map<String, StreamController<DocumentSnapshot<Map<String, dynamic>>>> _docStreams = {};
+  final Map<String, int> _serverGets = {};
+
+  int serverGets(String path) => _serverGets[path] ?? 0;
+
+  StreamController<DocumentSnapshot<Map<String, dynamic>>> docStream(String path) =>
+      _docStreams.putIfAbsent(path, () => StreamController<DocumentSnapshot<Map<String, dynamic>>>.broadcast());
+
+  @override
+  DocumentReference<Map<String, dynamic>> doc(String path) => _BootDocRef(path, this);
+
+  void dispose() {
+    for (final c in _docStreams.values) {
+      c.close();
+    }
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
 }
