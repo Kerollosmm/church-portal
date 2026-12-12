@@ -1,12 +1,11 @@
-// Error tracking with Sentry (ADR-034 / ADR-122): crash / error reports from
-// the web and Android apps, privacy first (PDPL) and switchable in /admin.
+// Error tracking with Sentry (ADR-034): crash / error reports from the web
+// and Android apps, privacy first (PDPL) and switchable in /admin.
 //
 // - Off without a DSN (debug runs and tests; see resolveSentryDsn).
 // - Off while the admin switch `settings/features.errorReporting` is off:
 //   [ErrorReportingGate] answers every event and the SDK is closed.
-// - No visitor identity, form text or URL query strings (`scrubEvent`).
-// - On web, `package:sentry_flutter` is loaded lazily via a deferred chunk
-//   after the first frame + 500 ms so it stays out of `main.dart.js`.
+// - No visitor identity, form text or URL query strings (scrubbed in
+//   `error_reporting_sentry.dart`, deferred on web past the first frame).
 
 import 'dart:async';
 import 'dart:ui' as ui show ErrorCallback, PlatformDispatcher;
@@ -17,11 +16,7 @@ import 'package:flutter/widgets.dart';
 import '../config/app_config.dart';
 import '../domain/error_privacy.dart';
 import 'error_reporting_backend.dart';
-import 'error_reporting_loader_stub.dart'
-    if (dart.library.js_interop) 'error_reporting_loader_web.dart' as backend_loader;
-
-export 'error_reporting_backend.dart'
-    show DeferredSentryConfig, ErrorReportingBackend, PendingErrorCapture, SentryInitHooks;
+import 'error_reporting_loader.dart';
 
 /// Whether reports may be sent, from the admin switch. Default on until
 /// `settings/features` says otherwise; events raised before the switch is
@@ -76,7 +71,8 @@ class ErrorReportingGate {
 }
 
 /// Global entry point: the app reports through here, never through Sentry
-/// directly, so tests and builds without a DSN need nothing.
+/// directly, so tests and builds without a DSN need nothing and web builds
+/// defer loading `package:sentry_flutter` into a lazy chunk.
 class ErrorReporting {
   ErrorReporting._();
 
@@ -90,7 +86,7 @@ class ErrorReporting {
   static bool _initPending = false;
   static bool _gateListenerRegistered = false;
   static ErrorReportingBackend? _backend;
-  static final List<PendingErrorCapture> _pendingCaptures = [];
+  static final List<ErrorReportingCapture> _pendingCaptures = [];
   static FlutterExceptionHandler? _previousFlutterOnError;
   static FlutterExceptionHandler? _earlyFlutterOnError;
   static ui.ErrorCallback? _previousPlatformOnError;
@@ -104,7 +100,7 @@ class ErrorReporting {
     if (p == _route) return;
     _route = p;
     if (_active) {
-      _backend?.setRoute(p ?? '');
+      _backend?.setRoute(p);
     }
   }
 
@@ -148,15 +144,15 @@ class ErrorReporting {
   /// Reports a caught [error]. [section] names the feature (`content:<stream>`,
   /// `assistant`, `contact`, `admin`); the current route is added.
   static void capture(Object error, StackTrace? stack, {required String section, String? source}) {
-    _recordCapture(PendingErrorCapture(error, stack, {'section': section, 'route': ?_route, 'source': ?source}));
+    _recordCapture(ErrorReportingCapture(error, stack, {'section': section, 'route': ?_route, 'source': ?source}));
   }
 
-  static void _recordCapture(PendingErrorCapture item) {
+  static void _recordCapture(ErrorReportingCapture item) {
     debugSink?.call(item.error, item.stack, item.tags);
     if (!gate.enabled) return;
-    final backend = _backend;
-    if (_active && backend != null) {
-      unawaited(backend.capture(item));
+    final activeBackend = _active ? _backend : null;
+    if (activeBackend != null) {
+      unawaited(activeBackend.sendCapture(item));
       return;
     }
     if (_initPending) {
@@ -164,7 +160,7 @@ class ErrorReporting {
     }
   }
 
-  static void _enqueuePendingCapture(PendingErrorCapture item) {
+  static void _enqueuePendingCapture(ErrorReportingCapture item) {
     if (_pendingCaptures.length >= _maxPendingCaptures) {
       _pendingCaptures.removeAt(0);
     }
@@ -181,10 +177,10 @@ class ErrorReporting {
       ?backend.flushBufferedEnvelopes(),
     ];
     if (_pendingCaptures.isNotEmpty) {
-      final batch = List<PendingErrorCapture>.of(_pendingCaptures);
+      final batch = List<ErrorReportingCapture>.of(_pendingCaptures);
       _pendingCaptures.clear();
       flushes.addAll([
-        for (final item in batch) backend.capture(item),
+        for (final item in batch) backend.sendCapture(item),
       ]);
     }
     if (flushes.isEmpty) return;
@@ -202,8 +198,11 @@ class ErrorReporting {
       _pendingCaptures.clear();
       if (_active) {
         _active = false;
-        final backend = _backend;
-        if (backend != null) unawaited(backend.close());
+        final activeBackend = _backend;
+        _backend = null;
+        if (activeBackend != null) {
+          unawaited(activeBackend.close());
+        }
       }
     });
   }
@@ -269,57 +268,62 @@ class ErrorReporting {
     await Future<void>.delayed(const Duration(milliseconds: 500));
   }
 
-  static void _abortInit([ErrorReportingBackend? backend]) {
-    backend?.discardBufferedEnvelopes();
+  static void _abortEarlyInit() {
     _restoreEarlyErrorHandlers();
     _active = false;
+    _backend = null;
     _initPending = false;
     _pendingCaptures.clear();
   }
 
-  static Future<void> _initAfterBoot(DeferredSentryConfig config) async {
+  static void _activateBackend(ErrorReportingBackend backend) {
+    _backend = backend;
+    _active = true;
+    _initPending = false;
+    if (_route != null) {
+      backend.setRoute(_route);
+    }
+    // The Sentry JS SDK (web) reports window errors itself; give it the same gate + scrubbing.
+    backend.installJsGate(gate.allowed);
+    _flushPendingCaptures(backend);
+  }
+
+  static Future<void> _initAfterBoot(ErrorReportingConfig config) async {
     ErrorReportingBackend? backend;
     try {
       await (debugWaitBeforeInit ?? _defaultWaitAfterFirstFrame)();
       if (!gate.enabled) {
-        _abortInit();
+        _abortEarlyInit();
         return;
       }
-      backend = await (debugLoadBackend ?? backend_loader.loadErrorReportingBackend)();
+      backend = await (debugLoadBackend ?? loadErrorReportingBackend)();
       if (!gate.enabled) {
-        _abortInit(backend);
+        _abortEarlyInit();
         return;
       }
       await backend.init(
         config,
-        SentryInitHooks(
-          gateAllowed: gate.allowed,
-          restoreEarlyHandlers: _restoreEarlyErrorHandlers,
-          wrapPreInitTransport: debugWrapPreInitTransport ?? kIsWeb,
-          maxPendingCaptures: _maxPendingCaptures,
-        ),
+        isAllowed: gate.allowed,
+        restoreEarlyHandlers: _restoreEarlyErrorHandlers,
+        wrapPreInitTransport: debugWrapPreInitTransport,
       );
       // Fallback cleanup for mocks or failed setups that do not run o.integrations.
       _restoreEarlyErrorHandlers();
       if (!gate.enabled) {
-        _abortInit(backend);
+        backend.discardBufferedEnvelopes();
+        _abortEarlyInit();
         unawaited(backend.close());
         return;
       }
-      _backend = backend;
-      _active = true;
-      _initPending = false;
-      if (_route != null) {
-        backend.setRoute(_route!);
-      }
-      _flushPendingCaptures(backend);
+      _activateBackend(backend);
     } catch (e) {
-      _abortInit(backend);
+      backend?.discardBufferedEnvelopes();
+      _abortEarlyInit();
       debugPrint('Sentry init failed, running without error reporting: $e');
     }
   }
 
-  static void _scheduleDeferredInit(DeferredSentryConfig config) {
+  static void _scheduleDeferredInit(ErrorReportingConfig config) {
     final initFuture = _initAfterBoot(config);
     debugInitFuture = initFuture;
     unawaited(initFuture);
@@ -327,7 +331,7 @@ class ErrorReporting {
 
   static Future<void> _startWithDeferredInit(
     FutureOr<void> Function() appRunner,
-    DeferredSentryConfig config,
+    ErrorReportingConfig config,
   ) async {
     _installEarlyErrorHandlers();
     _initPending = true;
@@ -350,7 +354,7 @@ class ErrorReporting {
 
   static Future<void> _executeGuardedStart(
     FutureOr<void> Function() appRunner,
-    DeferredSentryConfig config,
+    ErrorReportingConfig config,
   ) {
     final completer = Completer<void>();
     runZonedGuarded(
@@ -366,11 +370,15 @@ class ErrorReporting {
       },
       (Object error, StackTrace stack) {
         _recordCapture(
-          PendingErrorCapture(
+          ErrorReportingCapture(
             error,
             stack,
             {'section': 'unhandled', 'route': ?_route, 'source': 'zone'},
-            isUnhandledZone: true,
+            mechanism: const ErrorReportingMechanism(
+              type: 'runZonedGuarded',
+              handled: false,
+              levelName: 'fatal',
+            ),
           ),
         );
         debugPrint('Uncaught zone error: $error');
@@ -382,17 +390,18 @@ class ErrorReporting {
   /// Starts [appRunner] immediately without blocking boot on Sentry SDK
   /// initialization. When a DSN is configured, installs temporary early-boot
   /// error handlers (`FlutterError.onError`, `PlatformDispatcher.onError`, and
-  /// `runZonedGuarded` on web), defers Sentry chunk load + init past the first
-  /// frame (+500 ms), and flushes buffered pre-init captures once active.
+  /// `runZonedGuarded` on web), defers backend loading and `SentryFlutter.init`
+  /// past the first frame (+500 ms), and flushes buffered pre-init captures
+  /// once active.
   static Future<void> run(FutureOr<void> Function() appRunner, {String? dsn, String? environment, String? release}) async {
     _registerGateListener();
     final useDsn = dsn ?? AppConfig.sentryDsn;
     if (useDsn == null || useDsn.isEmpty) {
-      _abortInit();
+      _abortEarlyInit();
       await appRunner();
       return;
     }
-    final config = DeferredSentryConfig(
+    final config = ErrorReportingConfig(
       dsn: useDsn,
       environment: environment ?? AppConfig.sentryEnvironment,
       release: release ?? AppConfig.sentryRelease,
@@ -408,8 +417,9 @@ class ErrorReporting {
   /// Sends one harmless test event (admin "Send test error", owner only).
   /// Returns false when reporting is not active.
   static Future<bool> sendTestEvent() async {
-    final backend = _backend;
-    if (!_active || !gate.enabled || backend == null) return false;
-    return backend.sendTestEvent();
+    if (!_active || !gate.enabled) return false;
+    final activeBackend = _backend;
+    if (activeBackend == null) return false;
+    return activeBackend.sendTestEvent();
   }
 }

@@ -307,13 +307,13 @@ void main() {
 
     test('switch off → beforeSend drops every event', () async {
       gate.update(false);
-      expect(await beforeSendSentry(_piiEvent(), Hint(), gate.allowed), isNull);
+      expect(await SentryErrorReporting.beforeSend(_piiEvent(), Hint()), isNull);
       gate.update(true);
-      expect(await beforeSendSentry(_piiEvent(), Hint(), gate.allowed), isNotNull);
+      expect(await SentryErrorReporting.beforeSend(_piiEvent(), Hint()), isNotNull);
     });
 
     test('events raised before the switch is known wait for it', () async {
-      final pending = beforeSendSentry(_piiEvent(), Hint(), gate.allowed);
+      final pending = SentryErrorReporting.beforeSend(_piiEvent(), Hint());
       var done = false;
       unawaited(pending.then((_) => done = true));
       await Future<void>.delayed(const Duration(milliseconds: 20));
@@ -345,7 +345,7 @@ void main() {
         o.transport = transport;
         o.sendDefaultPii = false;
         o.sendClientReports = false;
-        o.beforeSend = (e, h) => beforeSendSentry(e, h, gate.allowed);
+        o.beforeSend = SentryErrorReporting.beforeSend;
         o.beforeBreadcrumb = (b, _) => scrubBreadcrumb(b);
       });
       addTearDown(Sentry.close);
@@ -510,7 +510,7 @@ void main() {
       ErrorReporting.gate.reset();
       addTearDown(() async {
         ErrorReporting.debugWaitBeforeInit = null;
-        debugInitSentry = null;
+        SentryErrorReporting.debugInitSentry = null;
         ErrorReporting.resetForTesting();
         ErrorReporting.gate.reset();
         await Sentry.close();
@@ -522,7 +522,7 @@ void main() {
       var initCalls = 0;
 
       ErrorReporting.debugWaitBeforeInit = () => gateCompleter.future;
-      debugInitSentry = (configureOptions) async {
+      SentryErrorReporting.debugInitSentry = (configureOptions) async {
         final opts = SentryFlutterOptions();
         configureOptions(opts);
         initCalls++;
@@ -575,7 +575,7 @@ void main() {
       ErrorReporting.gate.reset();
       addTearDown(() async {
         ErrorReporting.debugWaitBeforeInit = null;
-        debugInitSentry = null;
+        SentryErrorReporting.debugInitSentry = null;
         ErrorReporting.resetForTesting();
         ErrorReporting.gate.reset();
         await Sentry.close();
@@ -584,7 +584,7 @@ void main() {
       final waitGate = Completer<void>();
       final transport = _RecordingTransport();
       ErrorReporting.debugWaitBeforeInit = () => waitGate.future;
-      debugInitSentry = (configureOptions) async {
+      SentryErrorReporting.debugInitSentry = (configureOptions) async {
         final opts = SentryFlutterOptions();
         configureOptions(opts);
         await Sentry.init((o) {
@@ -612,7 +612,7 @@ void main() {
       final initStarted = Completer<void>();
       final initPending = Completer<void>();
       ErrorReporting.debugWaitBeforeInit = () async {};
-      debugInitSentry = (configureOptions) {
+      SentryErrorReporting.debugInitSentry = (configureOptions) {
         initStarted.complete();
         return initPending.future;
       };
@@ -631,7 +631,7 @@ void main() {
       ErrorReporting.gate.reset();
       addTearDown(() {
         ErrorReporting.debugWaitBeforeInit = null;
-        debugInitSentry = null;
+        SentryErrorReporting.debugInitSentry = null;
         ErrorReporting.resetForTesting();
         ErrorReporting.gate.reset();
       });
@@ -639,7 +639,7 @@ void main() {
       final skipGate = Completer<void>();
       var skippedInitCalls = 0;
       ErrorReporting.debugWaitBeforeInit = () => skipGate.future;
-      debugInitSentry = (_) async {
+      SentryErrorReporting.debugInitSentry = (_) async {
         skippedInitCalls++;
       };
       await ErrorReporting.run(() {}, dsn: 'https://public@o1.ingest.de.sentry.io/1');
@@ -659,7 +659,7 @@ void main() {
       FlutterError.onError = spyFlutter;
       addTearDown(() async {
         ErrorReporting.debugWaitBeforeInit = null;
-        debugInitSentry = null;
+        SentryErrorReporting.debugInitSentry = null;
         ErrorReporting.resetForTesting();
         ErrorReporting.gate.reset();
         await Sentry.close();
@@ -673,7 +673,7 @@ void main() {
       var capturedBeforeIntegrations = false;
       var restoredAtIntegrationTime = false;
       ErrorReporting.debugWaitBeforeInit = () => waitGate.future;
-      debugInitSentry = (configureOptions) async {
+      SentryErrorReporting.debugInitSentry = (configureOptions) async {
         // Simulate SentryFlutter.init async work before options.integrations run.
         midInitReached.complete();
         await midInitContinue.future;
@@ -741,7 +741,7 @@ void main() {
       PlatformDispatcher.instance.onError = spyPlatform;
       addTearDown(() async {
         ErrorReporting.debugWaitBeforeInit = null;
-        debugInitSentry = null;
+        SentryErrorReporting.debugInitSentry = null;
         ErrorReporting.resetForTesting();
         ErrorReporting.gate.reset();
         await Sentry.close();
@@ -754,7 +754,7 @@ void main() {
       final transport = _RecordingTransport();
       var stillInstalledDuringInit = false;
       ErrorReporting.debugWaitBeforeInit = () => waitGate.future;
-      debugInitSentry = (configureOptions) async {
+      SentryErrorReporting.debugInitSentry = (configureOptions) async {
         midInitReached.complete();
         await midInitContinue.future;
         stillInstalledDuringInit = !identical(PlatformDispatcher.instance.onError, spyPlatform);
@@ -805,7 +805,7 @@ void main() {
       final origPlatformOnError = PlatformDispatcher.instance.onError;
       addTearDown(() async {
         ErrorReporting.debugWaitBeforeInit = null;
-        debugInitSentry = null;
+        SentryErrorReporting.debugInitSentry = null;
         ErrorReporting.resetForTesting();
         ErrorReporting.gate.reset();
         await Sentry.close();
@@ -816,7 +816,7 @@ void main() {
       var waitGate = Completer<void>();
       final transport = _RecordingTransport();
       ErrorReporting.debugWaitBeforeInit = () => waitGate.future;
-      debugInitSentry = (configureOptions) async {
+      SentryErrorReporting.debugInitSentry = (configureOptions) async {
         final opts = SentryFlutterOptions();
         configureOptions(opts);
         await Sentry.init((o) {
@@ -868,7 +868,7 @@ void main() {
       final origPlatformOnError = PlatformDispatcher.instance.onError;
       addTearDown(() async {
         ErrorReporting.debugWaitBeforeInit = null;
-        debugInitSentry = null;
+        SentryErrorReporting.debugInitSentry = null;
         ErrorReporting.resetForTesting();
         ErrorReporting.gate.reset();
         await Sentry.close();
@@ -884,7 +884,7 @@ void main() {
 
       ErrorReporting.debugUseGuardedZone = true;
       ErrorReporting.debugWaitBeforeInit = () => waitGate.future;
-      debugInitSentry = (configureOptions) async {
+      SentryErrorReporting.debugInitSentry = (configureOptions) async {
         final opts = SentryFlutterOptions();
         configureOptions(opts);
         await Sentry.init((o) {
@@ -941,7 +941,7 @@ void main() {
       ErrorReporting.gate.reset();
       addTearDown(() async {
         ErrorReporting.debugWaitBeforeInit = null;
-        debugInitSentry = null;
+        SentryErrorReporting.debugInitSentry = null;
         ErrorReporting.resetForTesting();
         ErrorReporting.gate.reset();
         await Sentry.close();
@@ -954,7 +954,7 @@ void main() {
 
       ErrorReporting.debugWrapPreInitTransport = true;
       ErrorReporting.debugWaitBeforeInit = () => waitGate.future;
-      debugInitSentry = (configureOptions) async {
+      SentryErrorReporting.debugInitSentry = (configureOptions) async {
         final opts = SentryFlutterOptions()..transport = transport;
         configureOptions(opts);
         await Sentry.init((o) {
@@ -981,6 +981,126 @@ void main() {
       await ErrorReporting.debugInitFuture;
       await ErrorReporting.debugLastFlushFuture;
       expect(transport.sent.single, contains('widget error during webSdk download'));
+    });
+
+    test('disabling gate before boot delay finishes skips loading deferred backend library', () async {
+      ErrorReporting.gate.reset();
+      addTearDown(() {
+        ErrorReporting.debugWaitBeforeInit = null;
+        ErrorReporting.resetForTesting();
+        ErrorReporting.gate.reset();
+      });
+
+      final waitGate = Completer<void>();
+      var loadCalls = 0;
+      ErrorReporting.debugWaitBeforeInit = () => waitGate.future;
+      ErrorReporting.debugLoadBackend = () async {
+        loadCalls++;
+        return createSentryBackend();
+      };
+
+      await ErrorReporting.run(
+        () => ErrorReporting.capture(StateError('dropped before load'), StackTrace.current, section: 'startup'),
+        dsn: 'https://public@o1.ingest.de.sentry.io/1',
+      );
+      ErrorReporting.gate.update(false);
+      waitGate.complete();
+      await ErrorReporting.debugInitFuture;
+
+      expect(loadCalls, 0);
+      expect(ErrorReporting.active, isFalse);
+    });
+
+    test('disabling gate while deferred backend chunk is loading skips Sentry init', () async {
+      ErrorReporting.gate.reset();
+      addTearDown(() {
+        ErrorReporting.debugWaitBeforeInit = null;
+        SentryErrorReporting.debugInitSentry = null;
+        ErrorReporting.resetForTesting();
+        ErrorReporting.gate.reset();
+      });
+
+      final loadStarted = Completer<void>();
+      final loadCompleter = Completer<void>();
+      var initCalls = 0;
+      ErrorReporting.debugWaitBeforeInit = () async {};
+      ErrorReporting.debugLoadBackend = () async {
+        loadStarted.complete();
+        await loadCompleter.future;
+        return createSentryBackend();
+      };
+      SentryErrorReporting.debugInitSentry = (_) async {
+        initCalls++;
+      };
+
+      await ErrorReporting.run(() {}, dsn: 'https://public@o1.ingest.de.sentry.io/1');
+      await loadStarted.future;
+      ErrorReporting.gate.update(false);
+      loadCompleter.complete();
+      await ErrorReporting.debugInitFuture;
+
+      expect(initCalls, 0);
+      expect(ErrorReporting.active, isFalse);
+    });
+
+    test('deferred backend loadLibrary failure restores early handlers and runs without reporting', () async {
+      ErrorReporting.gate.reset();
+      final origFlutterOnError = FlutterError.onError;
+      final origPlatformOnError = PlatformDispatcher.instance.onError;
+      addTearDown(() {
+        ErrorReporting.debugWaitBeforeInit = null;
+        ErrorReporting.resetForTesting();
+        ErrorReporting.gate.reset();
+        FlutterError.onError = origFlutterOnError;
+        PlatformDispatcher.instance.onError = origPlatformOnError;
+      });
+
+      ErrorReporting.debugWaitBeforeInit = () async {};
+      ErrorReporting.debugLoadBackend = () => Future.error(StateError('chunk download failed'));
+
+      await ErrorReporting.run(
+        () => ErrorReporting.capture(StateError('buffered before chunk fail'), StackTrace.current, section: 'startup'),
+        dsn: 'https://public@o1.ingest.de.sentry.io/1',
+      );
+      await ErrorReporting.debugInitFuture;
+
+      expect(ErrorReporting.active, isFalse);
+      expect(identical(FlutterError.onError, origFlutterOnError), isTrue);
+      expect(identical(PlatformDispatcher.instance.onError, origPlatformOnError), isTrue);
+      expect(await ErrorReporting.sendTestEvent(), isFalse);
+    });
+
+    test('sendTestEvent sends a tagged event while active and returns false once disabled', () async {
+      ErrorReporting.gate.reset();
+      addTearDown(() async {
+        ErrorReporting.debugWaitBeforeInit = null;
+        SentryErrorReporting.debugInitSentry = null;
+        ErrorReporting.resetForTesting();
+        ErrorReporting.gate.reset();
+        await Sentry.close();
+      });
+
+      final transport = _RecordingTransport();
+      ErrorReporting.debugWaitBeforeInit = () async {};
+      SentryErrorReporting.debugInitSentry = (configureOptions) async {
+        final opts = SentryFlutterOptions();
+        configureOptions(opts);
+        await Sentry.init((o) {
+          o.dsn = opts.dsn;
+          o.beforeSend = opts.beforeSend;
+          o.transport = transport;
+        });
+      };
+
+      await ErrorReporting.run(() {}, dsn: 'https://public@o1.ingest.de.sentry.io/1');
+      ErrorReporting.gate.update(true);
+      await ErrorReporting.debugInitFuture;
+
+      expect(await ErrorReporting.sendTestEvent(), isTrue);
+      expect(transport.sent.single, allOf(contains('"section":"admin"'), contains('"test":"true"')));
+
+      ErrorReporting.gate.update(false);
+      expect(await ErrorReporting.sendTestEvent(), isFalse);
     });
   });
 }

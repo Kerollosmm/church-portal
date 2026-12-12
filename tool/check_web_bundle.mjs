@@ -59,6 +59,8 @@ export const DEFAULT_FORBIDDEN_MAIN_SOURCES = [
   'state/notify_providers.dart',
   'workmanager',
   'package_info_plus',
+  'sentry_flutter',
+  'sentry-',
 ];
 
 const ALLOWED_WEB_PLUGIN_REGISTRANTS = {
@@ -68,8 +70,7 @@ const ALLOWED_WEB_PLUGIN_REGISTRANTS = {
     /(?:^|\/)connectivity_plus\/src\/(?:connectivity_plus_web\.dart|web\/)/,
   ],
   sentry_flutter: [
-    /(?:^|\/)sentry_flutter-[^/]+\/lib\/sentry_flutter_web\.dart$/,
-    /(?:^|\/)sentry_flutter\/sentry_flutter_web\.dart$/,
+    /(?:^|\/)sentry_flutter(?:-[^/]+)?\/(?:lib\/)?sentry_flutter_web\.dart$/,
   ],
   package_info_plus: [
     /(?:^|\/)package_info_plus_platform_interface(?:[-/]|$)/,
