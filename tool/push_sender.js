@@ -2,6 +2,7 @@
 // Runs every 15 minutes on Cloudflare Workers cron (*/15 * * * *) and as a Node 22 CLI fallback.
 // Zero native Node dependencies. Strictly capped at 16 FCM topic sends and <= 25 subrequests per run.
 
+import { runWithConcurrency } from './async_pool.js';
 import { batchGetDocs, fetchWithTimeout, isSoftDeleted, patchDoc } from './firestore_rest.js';
 import { resolveFirebaseAuth } from './push_auth.js';
 import { getCairoNow, runDailySeasons } from './push_daily.js';
@@ -182,25 +183,33 @@ function _consumeSubrequestSlot(subrequestBudget) {
   return true;
 }
 
-function _waveConcurrency(subrequestBudget, remainingItems) {
-  if (!subrequestBudget) return Math.min(FCM_CONCURRENCY, remainingItems);
+function _hasRetryHeadroom(subrequestBudget, inFlight) {
+  if (!subrequestBudget || inFlight === 0) return true;
   _syncSubrequestCount(subrequestBudget);
-  const remainingBudget = Math.max(0, subrequestBudget.max - subrequestBudget.count);
-  const safeParallel = Math.max(1, Math.floor(remainingBudget / MAX_FCM_ATTEMPTS));
-  return Math.min(FCM_CONCURRENCY, remainingItems, safeParallel);
+  return subrequestBudget.max - subrequestBudget.count > inFlight * (MAX_FCM_ATTEMPTS - 1);
 }
 
-async function _runBoundedFcmTasks(items, subrequestBudget, taskFn) {
-  const results = [];
-  let idx = 0;
-  while (idx < items.length) {
-    const waveSize = _waveConcurrency(subrequestBudget, items.length - idx);
-    const wave = items.slice(idx, idx + waveSize);
-    idx += waveSize;
-    const waveResults = await Promise.all(wave.map((item) => taskFn(item)));
-    results.push(...waveResults);
-  }
-  return results;
+async function _runFcmTasks(items, subrequestBudget, taskFn) {
+  let inFlight = 0;
+  const waiters = [];
+  const acquireSlot = async () => {
+    while (!_hasRetryHeadroom(subrequestBudget, inFlight)) {
+      await new Promise((resolve) => waiters.push(resolve));
+    }
+    inFlight++;
+  };
+  const releaseSlot = () => {
+    inFlight--;
+    while (waiters.length > 0) waiters.shift()();
+  };
+  return runWithConcurrency(items, FCM_CONCURRENCY, async (item) => {
+    await acquireSlot();
+    try {
+      return await taskFn(item);
+    } finally {
+      releaseSlot();
+    }
+  });
 }
 
 async function _handleFcmResponse(res, attempts, subrequestBudget) {
@@ -301,7 +310,7 @@ async function sendSingleSeasonAlert(ctx, alert) {
   const topicsToSend = pendingTopics.slice(0, fcmRemaining);
   if (topicsToSend.length < pendingTopics.length) outcome.hadCap = true;
 
-  const statuses = await _runBoundedFcmTasks(topicsToSend, subrequestBudget, (st) =>
+  const statuses = await _runFcmTasks(topicsToSend, subrequestBudget, (st) =>
     sendSeasonTopic(ctx, alert, st),
   );
   for (let i = 0; i < topicsToSend.length; i++) {
@@ -362,7 +371,7 @@ function _topicsForTarget(targets) {
   return topics;
 }
 
-async function _handlePushDisabled({ projectId, token, notifications, dryRun, nowIso, sentryUrl, fetchImpl }) {
+async function _handlePushDisabled({ projectId, token, notifications, dryRun, nowIso, sentryUrl, fetchImpl, sentryInProgress }) {
   const health = notifications.health || {};
   if (!dryRun) {
     await patchDoc(
@@ -375,6 +384,7 @@ async function _handlePushDisabled({ projectId, token, notifications, dryRun, no
       fetchImpl,
     ).catch(() => {});
   }
+  await sentryInProgress;
   await sentryCheckIn(sentryUrl, 'ok', fetchImpl);
   return { status: 'skipped', reason: 'push_disabled' };
 }
@@ -533,7 +543,7 @@ async function _dispatchScheduledRows(ctx) {
       tasks.push({ row: entry.row, topic });
     }
   }
-  const results = await _runBoundedFcmTasks(tasks, ctx.subrequestBudget, ({ row, topic }) =>
+  const results = await _runFcmTasks(tasks, ctx.subrequestBudget, ({ row, topic }) =>
     _sendScheduledTopic(ctx, row, topic),
   );
   const topicResults = new Map();
@@ -661,7 +671,7 @@ async function _dispatchDueReminders(ctx) {
 
   const fcmRemaining = Math.max(0, MAX_FCM_SENDS_PER_RUN - resultsSummary.fcmSends);
   const tasks = _collectReminderDispatchTasks(dueReminders, topicsMap, remindersSent, fcmRemaining);
-  const results = await _runBoundedFcmTasks(tasks, subrequestBudget, (task) => _sendReminderTask(ctx, task));
+  const results = await _runFcmTasks(tasks, subrequestBudget, (task) => _sendReminderTask(ctx, task));
 
   let remindersSentCount = 0;
   for (let i = 0; i < tasks.length; i++) {
@@ -799,7 +809,7 @@ async function _sendContactAdminAlerts(ctx, lastMsgId, isBooking) {
     return true;
   }
 
-  const results = await _runBoundedFcmTasks(langs, subrequestBudget, (lang) =>
+  const results = await _runFcmTasks(langs, subrequestBudget, (lang) =>
     sendFcmMessage(
       projectId,
       token,
@@ -860,49 +870,55 @@ export async function runPushSender(env, options = {}) {
     fetchTracker.count++;
     return baseFetch(url, init);
   };
-  await sentryCheckIn(run.sentryUrl, 'in_progress', run.fetchImpl);
+  // Overlap startup Sentry check-in with Firebase auth and initial Firestore batchGet.
+  const sentryInProgress = sentryCheckIn(run.sentryUrl, 'in_progress', run.fetchImpl);
 
-  const { projectId, token } = await resolveFirebaseAuth(env, options, run.fetchImpl, run.nowMs);
-  const { features, notifications, notifUpdateTime: initialUpdateTime, pushPlanDoc, pushTopicsDoc, contactRateDoc } =
-    await _loadRunDocs(projectId, token, run.fetchImpl);
+  try {
+    const { projectId, token } = await resolveFirebaseAuth(env, options, run.fetchImpl, run.nowMs);
+    const { features, notifications, notifUpdateTime: initialUpdateTime, pushPlanDoc, pushTopicsDoc, contactRateDoc } =
+      await _loadRunDocs(projectId, token, run.fetchImpl);
 
-  if (features.push !== true) {
-    return _handlePushDisabled({ projectId, token, notifications, ...run });
-  }
-
-  const { statusMap, sentLog, health, dueRows } = _prepareScheduleState(notifications, run.nowMs);
-  const claim = await _claimDueRows({
-    projectId, token, dueRows, statusMap, notifUpdateTime: initialUpdateTime, ...run,
-  });
-
-  const resultsSummary = { sentRows: 0, fcmSends: 0, dailySeasonsSent: 0, claimConflict: claim.claimConflict };
-  const reservedTrailing = (run.dryRun ? 0 : 1) + (run.sentryUrl ? 1 : 0);
-  const subrequestBudget = {
-    count: fetchTracker.count,
-    max: Math.max(fetchTracker.count, MAX_SUBREQUESTS_PER_RUN - reservedTrailing),
-    tracker: fetchTracker,
-  };
-
-  if (!claim.claimConflict) {
-    const ctx = {
-      projectId, token, features, notifications, pushPlanDoc, pushTopicsDoc, contactRateDoc,
-      dueRows, statusMap, sentLog, health, resultsSummary, notifUpdateTime: claim.notifUpdateTime,
-      ...run, subrequestBudget,
-    };
-    await _dispatchScheduledRows(ctx);
-    await _dispatchDailySeasons(ctx);
-    const remindersSent = await _dispatchDueReminders(ctx);
-    // Contact alerts must never block sent-log / health / remindersSent persistence.
-    try {
-      await _notifyNewContactMessage(ctx);
-    } catch (err) {
-      console.error('Contact admin alert failed (continuing to persist notification state):', err);
+    if (features.push !== true) {
+      return await _handlePushDisabled({ projectId, token, notifications, ...run, sentryInProgress });
     }
-    await _persistNotificationState({ ...ctx, remindersSent });
-  }
 
-  await sentryCheckIn(run.sentryUrl, 'ok', run.fetchImpl);
-  return { status: 'success', summary: resultsSummary };
+    const { statusMap, sentLog, health, dueRows } = _prepareScheduleState(notifications, run.nowMs);
+    const claim = await _claimDueRows({
+      projectId, token, dueRows, statusMap, notifUpdateTime: initialUpdateTime, ...run,
+    });
+
+    const resultsSummary = { sentRows: 0, fcmSends: 0, dailySeasonsSent: 0, claimConflict: claim.claimConflict };
+    const reservedTrailing = (run.dryRun ? 0 : 1) + (run.sentryUrl ? 1 : 0);
+    const subrequestBudget = {
+      count: fetchTracker.count,
+      max: Math.max(fetchTracker.count, MAX_SUBREQUESTS_PER_RUN - reservedTrailing),
+      tracker: fetchTracker,
+    };
+
+    if (!claim.claimConflict) {
+      const ctx = {
+        projectId, token, features, notifications, pushPlanDoc, pushTopicsDoc, contactRateDoc,
+        dueRows, statusMap, sentLog, health, resultsSummary, notifUpdateTime: claim.notifUpdateTime,
+        ...run, subrequestBudget,
+      };
+      await _dispatchScheduledRows(ctx);
+      await _dispatchDailySeasons(ctx);
+      const remindersSent = await _dispatchDueReminders(ctx);
+      // Contact alerts must never block sent-log / health / remindersSent persistence.
+      try {
+        await _notifyNewContactMessage(ctx);
+      } catch (err) {
+        console.error('Contact admin alert failed (continuing to persist notification state):', err);
+      }
+      await _persistNotificationState({ ...ctx, remindersSent });
+    }
+
+    await sentryInProgress;
+    await sentryCheckIn(run.sentryUrl, 'ok', run.fetchImpl);
+    return { status: 'success', summary: resultsSummary };
+  } finally {
+    await sentryInProgress;
+  }
 }
 
 // CLI execution (Node.js 22+)

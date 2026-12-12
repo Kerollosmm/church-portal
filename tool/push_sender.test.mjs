@@ -2165,4 +2165,183 @@ describe('PR-P1: bounded FCM concurrency and strict <= 35 Worker subrequest budg
       `worst-case Worker subrequests must stay strictly <= 35, got ${totalSubrequests}`,
     );
   });
+
+  function _makeSentryOverlapDocs(pushEnabled) {
+    return [
+      {
+        found: {
+          name: 'projects/p1-proj/databases/(default)/documents/settings/features',
+          fields: toFirestoreFields({ push: pushEnabled, pushTypes: [] }),
+        },
+      },
+      {
+        found: {
+          name: 'projects/p1-proj/databases/(default)/documents/settings/notifications',
+          fields: toFirestoreFields({ schedule: [], health: {} }),
+          updateTime: '2027-01-06T07:55:00Z',
+        },
+      },
+      { missing: 'projects/p1-proj/databases/(default)/documents/meta/push_plan' },
+      { missing: 'projects/p1-proj/databases/(default)/documents/meta/push_topics' },
+      { missing: 'projects/p1-proj/databases/(default)/documents/meta/contact_rate' },
+    ];
+  }
+
+  function _makeSentryOverlapFetch(pushEnabled, events) {
+    return async (url) => {
+      if (url.includes('status=in_progress')) {
+        events.push('sentry_in_progress_start');
+        await new Promise((r) => setTimeout(r, 80));
+        events.push('sentry_in_progress_end');
+        return new Response('{}', { status: 200 });
+      }
+      if (url.includes('status=ok')) {
+        events.push('sentry_ok');
+        return new Response('{}', { status: 200 });
+      }
+      if (url.includes(':batchGet')) {
+        events.push('batchGet');
+        return new Response(JSON.stringify(_makeSentryOverlapDocs(pushEnabled)), { status: 200 });
+      }
+      if (url.includes('settings/notifications')) {
+        return new Response(JSON.stringify({ updateTime: '2027-01-06T08:00:01Z' }), { status: 200 });
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    };
+  }
+
+  test('startup sentryCheckIn(in_progress) overlaps auth and batchGet and settles before sentryCheckIn(ok)', async () => {
+    for (const pushEnabled of [true, false]) {
+      const events = [];
+      const fetchImpl = _makeSentryOverlapFetch(pushEnabled, events);
+      const res = await runPushSender(
+        {
+          FIREBASE_SERVICE_ACCOUNT: JSON.stringify(P1_SA),
+          SENTRY_CRONS_URL: 'https://sentry.example/api/cron/check-in',
+        },
+        {
+          fetchImpl,
+          now: new Date('2027-01-06T08:00:00.000Z'),
+          mintToken: async () => {
+            events.push('auth');
+            return 'tok-overlap';
+          },
+        },
+      );
+
+      assert.equal(res.status, pushEnabled ? 'success' : 'skipped');
+      const startIdx = events.indexOf('sentry_in_progress_start');
+      const authIdx = events.indexOf('auth');
+      const batchIdx = events.indexOf('batchGet');
+      const endIdx = events.indexOf('sentry_in_progress_end');
+      const okIdx = events.indexOf('sentry_ok');
+
+      assert.ok(startIdx >= 0 && authIdx > startIdx && batchIdx > authIdx);
+      assert.ok(batchIdx < endIdx, `batchGet must run before slow sentry_in_progress resolves: ${events.join(',')}`);
+      assert.ok(endIdx < okIdx, `sentry_in_progress must settle before sentry_ok: ${events.join(',')}`);
+    }
+  });
+
+  function _makeBurstBatchDocs(schedule) {
+    return [
+      {
+        found: {
+          name: 'projects/p1-proj/databases/(default)/documents/settings/features',
+          fields: toFirestoreFields({ push: true, pushTypes: ['announcements'] }),
+        },
+      },
+      {
+        found: {
+          name: 'projects/p1-proj/databases/(default)/documents/settings/notifications',
+          fields: toFirestoreFields({ schedule, health: {} }),
+          updateTime: '2027-01-06T07:55:00Z',
+        },
+      },
+      { missing: 'projects/p1-proj/databases/(default)/documents/meta/push_plan' },
+      { missing: 'projects/p1-proj/databases/(default)/documents/meta/push_topics' },
+      { missing: 'projects/p1-proj/databases/(default)/documents/meta/contact_rate' },
+    ];
+  }
+
+  test('slow/retrying FCM topic does not stall remaining worker slots from completing other topics', async () => {
+    const now = new Date('2027-01-06T08:00:00.000Z');
+    const dueIso = new Date(now.getTime() - 60_000).toISOString();
+    const schedule = [1, 2, 3].map((i) =>
+      `slow${i}\x1f${dueIso}\x1fall\x1fعنوان${i}\x1fT${i}\x1fنص${i}\x1fB${i}\x1f/news\x1fev${i}`,
+    );
+
+    let firstSlowAttempts = 0;
+    const completedOrder = [];
+    const fetchImpl = async (url, init = {}) => {
+      if (url.includes(':batchGet')) {
+        return new Response(JSON.stringify(_makeBurstBatchDocs(schedule)), { status: 200 });
+      }
+      if (url.includes('fcm.googleapis.com')) {
+        const msg = JSON.parse(init.body).message;
+        const key = `${msg.data.nid}:${msg.topic}`;
+        if (key === 'slow1:app_announcements_ar' && firstSlowAttempts === 0) {
+          firstSlowAttempts++;
+          return new Response(JSON.stringify({ error: { status: 'UNAVAILABLE' } }), { status: 503 });
+        }
+        await new Promise((r) => setTimeout(r, 15));
+        completedOrder.push(key);
+        return new Response(JSON.stringify({ name: 'projects/p1-proj/messages/ok' }), { status: 200 });
+      }
+      if (url.includes('settings/notifications')) {
+        return new Response(JSON.stringify({ updateTime: '2027-01-06T08:00:01Z' }), { status: 200 });
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    };
+
+    const res = await runPushSender(
+      { FIREBASE_SERVICE_ACCOUNT: JSON.stringify(P1_SA) },
+      { fetchImpl, now, mintToken: async () => 'tok-slow' },
+    );
+
+    assert.equal(res.status, 'success');
+    assert.equal(res.summary.fcmSends, 12);
+    assert.equal(completedOrder.length, 12);
+    // The retrying topic (300ms backoff) must finish last while the other 11 complete across remaining slots.
+    assert.equal(completedOrder[completedOrder.length - 1], 'slow1:app_announcements_ar');
+  });
+
+  test('16-send FCM burst achieves >2.5x wall-clock speedup over serial baseline within FCM_CONCURRENCY', async () => {
+    const now = new Date('2027-01-06T08:00:00.000Z');
+    const dueIso = new Date(now.getTime() - 60_000).toISOString();
+    const schedule = [1, 2, 3, 4].map((i) =>
+      `burst${i}\x1f${dueIso}\x1fall\x1fعنوان${i}\x1fT${i}\x1fنص${i}\x1fB${i}\x1f/news\x1fev${i}`,
+    );
+
+    const perCallMs = 50;
+    const tracker = _makeParallelFcmTracker(perCallMs, 200);
+    const fetchImpl = async (url) => {
+      if (url.includes(':batchGet')) {
+        return new Response(JSON.stringify(_makeBurstBatchDocs(schedule)), { status: 200 });
+      }
+      if (url.includes('fcm.googleapis.com')) {
+        return tracker.handle();
+      }
+      if (url.includes('settings/notifications')) {
+        return new Response(JSON.stringify({ updateTime: '2027-01-06T08:00:01Z' }), { status: 200 });
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    };
+
+    const startMs = Date.now();
+    const res = await runPushSender(
+      { FIREBASE_SERVICE_ACCOUNT: JSON.stringify(P1_SA) },
+      { fetchImpl, now, mintToken: async () => 'tok-burst' },
+    );
+    const elapsedMs = Date.now() - startMs;
+    const serialBaselineMs = 16 * perCallMs;
+    const { calls, maxInFlight } = tracker.stats();
+
+    assert.equal(res.status, 'success');
+    assert.equal(calls, 16);
+    assert.equal(maxInFlight, FCM_CONCURRENCY);
+    assert.ok(
+      elapsedMs < serialBaselineMs / 2.5,
+      `expected >2.5x speedup over ${serialBaselineMs}ms serial baseline, got ${elapsedMs}ms`,
+    );
+  });
 });

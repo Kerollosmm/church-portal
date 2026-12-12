@@ -3,6 +3,7 @@
 // Drains push_queue, calls Google IID REST for topic subscriptions,
 // and acts as the SOLE WRITER of meta/push_topics.
 
+import { runWithConcurrency } from './async_pool.js';
 import {
   batchGetDocs,
   commitWrites,
@@ -17,7 +18,7 @@ import { getCairoParts } from './push_reminders.js';
 
 export const QUEUE_QUERY_LIMIT = 60;
 export const MAX_IID_CALLS_PER_RUN = 20;
-export const IID_CONCURRENCY = 5;
+export const IID_CONCURRENCY = 4;
 export const MAX_SUBREQUESTS_PER_RUN = 35;
 export const MAX_RETRY_COUNT = 30;
 export const POISON_AGE_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
@@ -296,15 +297,9 @@ async function _dispatchOneIidEntry(state, entry, ctx) {
 
 async function _runIidPhase(state, phaseOps, ctx) {
   if (phaseOps.length === 0) return;
-  const workerCount = Math.min(IID_CONCURRENCY, phaseOps.length);
-  let cursor = 0;
-  const runWorker = async () => {
-    while (cursor < phaseOps.length) {
-      const entry = phaseOps[cursor++];
-      await _dispatchOneIidEntry(state, entry, ctx);
-    }
-  };
-  await Promise.all(Array.from({ length: workerCount }, runWorker));
+  await runWithConcurrency(phaseOps, IID_CONCURRENCY, (entry) =>
+    _dispatchOneIidEntry(state, entry, ctx),
+  );
 }
 
 function _newIidState(existingTopics) {
@@ -552,6 +547,41 @@ function _resolveTokenGroupOutcome(tok, docs, meta, iidState, docsToDelete, docs
   return { processed: 0, failed: _bumpRetriesOrEvict(docs, retryCounts, docsToDelete) };
 }
 
+async function _persistDrainResults({
+  projectId,
+  token,
+  prunedTopics,
+  retryCounts,
+  cronQueue,
+  writes,
+  fetchImpl,
+}) {
+  const metaPromise = setDocRest(
+    projectId,
+    token,
+    'meta/push_topics',
+    {
+      topics: prunedTopics,
+      retryCounts,
+      cronQueue,
+    },
+    fetchImpl,
+  );
+  const queuePromise = writes.length > 0
+    ? commitWrites(projectId, token, writes, fetchImpl)
+    : Promise.resolve();
+
+  const [metaResult, queueResult] = await Promise.allSettled([metaPromise, queuePromise]);
+
+  if (queueResult.status === 'rejected') {
+    console.error('Failed to commit push_queue updates/deletes:', queueResult.reason);
+  }
+  if (metaResult.status === 'rejected') {
+    console.error('Failed to update meta/push_topics:', metaResult.reason);
+    throw metaResult.reason;
+  }
+}
+
 /**
  * Runs the push queue drain job.
  *
@@ -750,36 +780,18 @@ export async function runPushQueueDrain(env, options = {}) {
   cronQueue.queueFailedCount = queueFailedCount;
   cronQueue.lastIidError = lastIidError;
 
-  let metaWriteError = null;
-  try {
-    await setDocRest(
-      projectId,
-      token,
-      'meta/push_topics',
-      {
-        topics: prunedTopics,
-        retryCounts,
-        cronQueue,
-      },
-      fetchImpl,
-    );
-  } catch (err) {
-    console.error('Failed to update meta/push_topics:', err);
-    metaWriteError = err;
-  }
-
-  // 9. Batch delete completed/evicted docs and checkpoint partial progress in 1 commitWrites subrequest
+  // 8-9. Update meta/push_topics and commit push_queue/* deletes/checkpoints concurrently
   const deleteList = Array.from(docsToDelete);
   const writes = _buildQueueWrites(projectId, deleteList, docsToCheckpoint);
-  if (writes.length > 0) {
-    await commitWrites(projectId, token, writes, fetchImpl).catch((err) => {
-      console.error('Failed to commit push_queue updates/deletes:', err);
-    });
-  }
-
-  if (metaWriteError) {
-    throw metaWriteError;
-  }
+  await _persistDrainResults({
+    projectId,
+    token,
+    prunedTopics,
+    retryCounts,
+    cronQueue,
+    writes,
+    fetchImpl,
+  });
 
   return {
     status: 'ok',
