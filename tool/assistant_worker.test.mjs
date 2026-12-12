@@ -10,6 +10,7 @@ import {
   _resetAssistantWorkerCachesForTesting,
   cairoDayKey,
   formatGroundingSummary,
+  handleAssistantRefreshRequest,
   handleAssistantRequest,
 } from './assistant_worker.js';
 import {
@@ -31,8 +32,10 @@ function kv() {
     get puts() {
       return puts;
     },
-    async get(k) {
-      return m.has(k) ? m.get(k) : null;
+    async get(k, opts) {
+      if (!m.has(k)) return null;
+      const val = m.get(k);
+      return opts?.type === 'json' && typeof val === 'string' ? JSON.parse(val) : val;
     },
     async put(k, v) {
       puts += 1;
@@ -369,7 +372,7 @@ test('returns 413 too_large when multi-byte UTF-8 body exceeds maxBodyBytes even
   assert.equal(stats.geminiCalls, 0);
 });
 
-test('formatGroundingSummary formats church info and filters hidden, inactive, and soft-deleted items', () => {
+test('formatGroundingSummary formats church info with production nameAr/nameEn liturgies and filters hidden, inactive, and soft-deleted items', () => {
   const summary = formatGroundingSummary(
     {
       nameAr: 'كنيسة القديسين',
@@ -378,9 +381,9 @@ test('formatGroundingSummary formats church info and filters hidden, inactive, a
       phones: [{ labelAr: 'المكتب', number: '03-123456' }, { labelEn: 'Empty' }],
     },
     [
-      { data: { titleAr: 'قداس الجمعة', start: '08:00', end: '10:30', weekday: 5, visible: true } },
-      { data: { titleAr: 'مخفي', visible: false } },
-      { data: { titleAr: 'محذوف', deletedAt: '2026-01-01T00:00:00Z' } },
+      { data: { nameAr: 'قداس الجمعة', nameEn: 'Friday Liturgy', start: '08:00', end: '10:30', weekday: 5, visible: true } },
+      { data: { nameAr: 'مخفي', visible: false } },
+      { data: { nameAr: 'محذوف', deletedAt: '2026-01-01T00:00:00Z' } },
     ],
     [
       { data: { nameAr: 'اجتماع الشباب', start: '19:00', weekday: 4 } },
@@ -401,7 +404,7 @@ test('formatGroundingSummary formats church info and filters hidden, inactive, a
       '## Announcements',
       '- Feast: Starts 7 PM',
       '## Liturgies',
-      '- day 5 08:00-10:30 قداس الجمعة',
+      '- day 5 08:00-10:30 قداس الجمعة / Friday Liturgy',
       '## Meetings',
       '- day 4 19:00 اجتماع الشباب',
     ].join('\n'),
@@ -483,7 +486,7 @@ test('recovers safely when stored bucket.m is null or non-object', async () => {
   }
 });
 
-test('PR-P1: defers JWKS, grounding, and quota KV writes via ctx.waitUntil without delaying Gemini response', async () => {
+test('PR-P1: defers JWKS and quota KV writes via ctx.waitUntil without delaying Gemini response or calling Firestore', async () => {
   _resetAssistantWorkerCachesForTesting();
   const kp = await keyPairPromise;
   const token = await signFirebaseJwt(kp, { payload: { sub: 'uid-waituntil-1' } });
@@ -510,31 +513,15 @@ test('PR-P1: defers JWKS, grounding, and quota KV writes via ctx.waitUntil witho
     client_email: 'test@sa.test',
     private_key: 'unused',
   };
+  let firestoreCalls = 0;
   const { fetchImpl: baseFetch } = makeFetch(kp.jwks);
   const fetchImpl = async (url, init) => {
-    const s = String(url);
-    if (s.includes('firestore.googleapis.com') && s.includes(':batchGet')) {
-      return new Response(JSON.stringify([
-        {
-          found: {
-            name: `projects/${DEFAULT_FIREBASE_PROJECT_ID}/databases/(default)/documents/settings/church`,
-            fields: { nameEn: { stringValue: 'St. Maximus' } },
-          },
-        },
-        { missing: `projects/${DEFAULT_FIREBASE_PROJECT_ID}/databases/(default)/documents/settings/assistant` },
-      ]), { status: 200 });
-    }
-    if (s.includes('firestore.googleapis.com')) {
-      return new Response(JSON.stringify({ documents: [] }), { status: 200 });
+    if (String(url).includes('firestore.googleapis.com')) {
+      firestoreCalls += 1;
+      throw new Error('POST /assistant must never call Firestore on the hot path');
     }
     return baseFetch(url, init);
   };
-
-  // Pre-seed OAuth token in KV so fetchFirestoreGrounding does not attempt crypto.subtle RSA signing.
-  written.set(
-    `oauth_token_${sa.client_email}`,
-    JSON.stringify({ token: 'cached-oauth', expiresAt: NOW.getTime() + 3600_000 }),
-  );
 
   const { res, waitUntilTasks } = await callWithWaitUntil({
     token,
@@ -544,18 +531,17 @@ test('PR-P1: defers JWKS, grounding, and quota KV writes via ctx.waitUntil witho
     fetchImpl,
   });
 
-  // Response must resolve BEFORE any deferred KV put settles.
   assert.equal(res.status, 200);
   assert.equal(JSON.parse(await res.text()).text, 'الجمعة ٦ م');
-  assert.equal(waitUntilTasks.length, 3, 'JWKS, quota, and grounding KV writes must be registered with ctx.waitUntil');
-  assert.equal(pendingPuts.length, 3, 'Gemini response must not wait for pending KV puts');
+  assert.equal(firestoreCalls, 0, 'POST /assistant must perform zero Firestore calls');
+  assert.equal(waitUntilTasks.length, 2, 'JWKS and quota KV writes must be registered with ctx.waitUntil');
+  assert.equal(pendingPuts.length, 2, 'Gemini response must not wait for pending KV puts');
 
   pendingPuts.forEach((flush) => flush());
   await Promise.all(waitUntilTasks);
 
   assert.ok(written.has('asst:jwks'), 'JWKS cache must be persisted via waitUntil');
   assert.ok(written.has(`asst:${cairoDayKey(NOW)}`), 'quota bucket must be persisted via waitUntil');
-  assert.ok(written.has('asst:grounding'), 'grounding cache must be persisted via waitUntil');
 });
 
 async function generateServiceAccountPem() {
@@ -619,57 +605,6 @@ function makeWaveTrackingKv(initialEntries, delayMs = 15) {
         });
       });
     },
-  };
-}
-
-function buildRunQueryDoc(collectionId, id, fields) {
-  return {
-    document: {
-      name: `projects/${DEFAULT_FIREBASE_PROJECT_ID}/databases/(default)/documents/${collectionId}/${id}`,
-      fields,
-    },
-    readTime: '2026-11-13T10:00:00Z',
-  };
-}
-
-function makeProjectedFirestoreFetch(baseFetch, captured) {
-  return async (url, init) => {
-    const s = String(url);
-    if (s.includes('oauth2.googleapis.com/token')) {
-      captured.oauthCalls += 1;
-      return new Response(JSON.stringify({ access_token: 'minted-oauth-token' }), { status: 200 });
-    }
-    if (s.includes('firestore.googleapis.com') && s.includes(':batchGet')) {
-      captured.batchGetBody = JSON.parse(init.body);
-      return new Response(
-        JSON.stringify([
-          {
-            found: {
-              name: `projects/${DEFAULT_FIREBASE_PROJECT_ID}/databases/(default)/documents/settings/church`,
-              fields: {
-                nameAr: { stringValue: 'كنيسة القديسين' },
-                nameEn: { stringValue: 'St. Maximus' },
-                addressEn: { stringValue: 'Street 45' },
-              },
-            },
-          },
-          {
-            found: {
-              name: `projects/${DEFAULT_FIREBASE_PROJECT_ID}/databases/(default)/documents/settings/assistant`,
-              fields: { instructions: { stringValue: 'Speak warmly.' } },
-            },
-          },
-        ]),
-        { status: 200 },
-      );
-    }
-    if (s.includes('firestore.googleapis.com') && s.includes(':runQuery')) {
-      const body = JSON.parse(init.body);
-      const col = body.structuredQuery.from[0].collectionId;
-      captured.queries.set(col, body.structuredQuery);
-      return new Response(JSON.stringify(captured.queryResponses[col] || []), { status: 200 });
-    }
-    return baseFetch(url, init);
   };
 }
 
@@ -739,100 +674,42 @@ test('imports only the single RSA JWK matching jwt.header.kid on demand and cach
   }
 });
 
-test('fetchFirestoreGrounding sends field masks on batchGetDocs, projected filtered runQuery calls, and defers OAuth KV put', async () => {
+test('POST /assistant reads precomputed asst:grounding from KV with zero Firestore calls and prepends live Cairo timestamp', async () => {
   _resetAssistantWorkerCachesForTesting();
-  _resetL1TokenCacheForTesting();
   const kp = await keyPairPromise;
-  const pem = await saPemPromise;
-  const token = await signFirebaseJwt(kp, { payload: { sub: 'uid-grounding-proj' } });
-  const sa = { project_id: DEFAULT_FIREBASE_PROJECT_ID, client_email: 'proj@sa.test', private_key: pem };
+  const token = await signFirebaseJwt(kp, { payload: { sub: 'uid-grounding-kv' } });
+  const store = kv();
+  await store.put(
+    'asst:grounding',
+    JSON.stringify({
+      text: 'Church: St. Maximus\n- Friday: 1st Divine Liturgy (القداس الإلهي الأول)',
+      builtAtMs: NOW.getTime() - 60_000,
+      expiresAtMs: NOW.getTime() + 86400_000,
+      liturgicalDate: '2026-11-13',
+    }),
+  );
 
-  const captured = {
-    oauthCalls: 0,
-    batchGetBody: null,
-    queries: new Map(),
-    queryResponses: {
-      liturgies: [
-        buildRunQueryDoc('liturgies', 'lit1', {
-          titleAr: { stringValue: 'قداس الأحد' },
-          start: { stringValue: '08:00' },
-          end: { stringValue: '10:30' },
-          weekday: { integerValue: '7' },
-        }),
-      ],
-      meetings: [
-        buildRunQueryDoc('meetings', 'm1', {
-          nameAr: { stringValue: 'اجتماع الشباب' },
-          start: { stringValue: '19:00' },
-          weekday: { integerValue: '5' },
-        }),
-      ],
-      alerts: [
-        buildRunQueryDoc('alerts', 'a1', {
-          titleEn: { stringValue: 'Feast' },
-          bodyEn: { stringValue: '7 PM' },
-          active: { booleanValue: true },
-        }),
-        buildRunQueryDoc('alerts', 'a2', {
-          titleEn: { stringValue: 'Inactive' },
-          active: { booleanValue: false },
-        }),
-      ],
-    },
+  let firestoreCalls = 0;
+  const { fetchImpl: baseFetch, stats } = makeFetch(kp.jwks);
+  const fetchImpl = async (url, init) => {
+    if (String(url).includes('firestore.googleapis.com')) {
+      firestoreCalls += 1;
+      throw new Error('Unexpected Firestore call on POST /assistant');
+    }
+    return baseFetch(url, init);
   };
 
-  const { fetchImpl: baseFetch, stats } = makeFetch(kp.jwks);
-  const fetchImpl = makeProjectedFirestoreFetch(baseFetch, captured);
-  const store = makeWaveTrackingKv([], 0);
-  const { res, waitUntilTasks } = await callWithWaitUntil({
-    token,
-    store,
-    sa,
-    ip: '203.0.113.11',
-    fetchImpl,
-  });
+  const res = await call(
+    { GEMINI_API_KEY: 'secret', PUSH_KV: store, FIREBASE_SERVICE_ACCOUNT: { project_id: DEFAULT_FIREBASE_PROJECT_ID } },
+    okBody,
+    { token, ip: '203.0.113.11', fetchImpl },
+  );
 
   assert.equal(res.status, 200);
-  assert.equal(captured.oauthCalls, 1);
-  assert.deepEqual(captured.batchGetBody.mask, {
-    fieldPaths: ['nameAr', 'nameEn', 'addressAr', 'addressEn', 'phones', 'instructions'],
-  });
-
-  const expectedSpecs = [
-    ['liturgies', ['titleAr', 'titleEn', 'start', 'end', 'weekday'], 60],
-    ['meetings', ['nameAr', 'nameEn', 'titleAr', 'titleEn', 'start', 'end', 'weekday'], 40],
-    ['alerts', ['titleAr', 'titleEn', 'bodyAr', 'bodyEn', 'active'], 15],
-  ];
-  for (const [col, fields, limit] of expectedSpecs) {
-    const q = captured.queries.get(col);
-    assert.ok(q, `expected :runQuery for ${col}`);
-    assert.deepEqual(q.select, { fields: fields.map((fieldPath) => ({ fieldPath })) });
-    assert.equal(q.limit, limit);
-    assert.deepEqual(q.where, {
-      compositeFilter: {
-        op: 'AND',
-        filters: [
-          { fieldFilter: { field: { fieldPath: 'visible' }, op: 'EQUAL', value: { booleanValue: true } } },
-          { unaryFilter: { op: 'IS_NULL', field: { fieldPath: 'deletedAt' } } },
-        ],
-      },
-    });
-  }
-
+  assert.equal(firestoreCalls, 0);
   const sentInstruction = JSON.parse(stats.lastGeminiInit.body).systemInstruction.parts[0].text;
-  assert.ok(sentInstruction.includes('Speak warmly.'));
-  assert.ok(sentInstruction.includes('Church: كنيسة القديسين / St. Maximus'));
-  assert.ok(sentInstruction.includes('- Feast: 7 PM'));
-  assert.ok(!sentInstruction.includes('Inactive'));
-  assert.ok(sentInstruction.includes('- day 7 08:00-10:30 قداس الأحد'));
-  assert.ok(sentInstruction.includes('- day 5 19:00 اجتماع الشباب'));
-
-  // JWKS, quota, OAuth token, and grounding KV puts all registered via ctx.waitUntil.
-  assert.equal(waitUntilTasks.length, 4);
-  assert.equal(store.pendingPuts.length, 4);
-  store.pendingPuts.forEach((flush) => flush());
-  await Promise.all(waitUntilTasks);
-  assert.ok(store.data.has(`oauth_token_${sa.client_email}`));
+  assert.ok(sentInstruction.startsWith('[Current Cairo time: 2026-11-13 12:00 (Friday)]'));
+  assert.ok(sentInstruction.includes('1st Divine Liturgy (القداس الإلهي الأول)'));
 });
 
 test('listCollectionPage and listCollection append mask.fieldPaths only when fieldPaths is provided', async () => {
@@ -1390,6 +1267,103 @@ test('callGemini passes AbortSignal and returns 502 model error on abort', async
   assert.equal(JSON.parse(await res.text()).error, 'model');
   assert.equal(stats.geminiCalls, 1);
   assert.ok(geminiSignal instanceof AbortSignal, 'Gemini fetch must receive an AbortSignal');
+});
+
+function makeAdminRefreshFetch(kp, adminDocsByUid) {
+  const { fetchImpl: baseFetch } = makeFetch(kp.jwks);
+  return async (url, init) => {
+    const s = String(url);
+    if (s.includes(':batchGet')) {
+      const body = JSON.parse(init.body);
+      const docs = body.documents.map((full) => {
+        const rel = full.split('/documents/')[1];
+        if (rel.startsWith('admins/')) {
+          const uid = rel.slice('admins/'.length);
+          const doc = adminDocsByUid[uid];
+          return doc ? { found: { name: full, fields: doc } } : { missing: full };
+        }
+        if (rel === 'settings/church') {
+          return { found: { name: full, fields: { nameEn: { stringValue: 'St. Maximus' } } } };
+        }
+        return { missing: full };
+      });
+      return new Response(JSON.stringify(docs), { status: 200 });
+    }
+    if (s.includes('firestore.googleapis.com')) {
+      const col = new URL(s).pathname.split('/').pop();
+      const documents = col === 'liturgies'
+        ? [{
+            name: `projects/${DEFAULT_FIREBASE_PROJECT_ID}/databases/(default)/documents/liturgies/l1`,
+            fields: {
+              nameAr: { stringValue: 'قداس الأحد' },
+              nameEn: { stringValue: 'Sunday Liturgy' },
+              weekday: { integerValue: '7' },
+              start: { stringValue: '08:00' },
+              end: { stringValue: '10:30' },
+              visible: { booleanValue: true },
+            },
+          }]
+        : [];
+      return new Response(JSON.stringify({ documents }), { status: 200 });
+    }
+    return baseFetch(url, init);
+  };
+}
+
+test('POST /assistant/refresh rejects unauthenticated (401) and non-admin/inactive (403), rebuilds KV for active admin (200), and enforces 60s cooldown (429)', async () => {
+  _resetAssistantWorkerCachesForTesting();
+  _resetL1TokenCacheForTesting();
+  const kp = await keyPairPromise;
+  const sa = { project_id: DEFAULT_FIREBASE_PROJECT_ID, client_email: 'admin@sa.test', private_key: 'unused' };
+  const store = kv();
+  await store.put(`oauth_token_${sa.client_email}`, JSON.stringify({ token: 'cached-oauth', expiresAt: NOW.getTime() + 3600_000 }));
+  const env = { GEMINI_API_KEY: 'secret', PUSH_KV: store, FIREBASE_SERVICE_ACCOUNT: sa };
+  const fetchImpl = makeAdminRefreshFetch(kp, {
+    'uid-owner': { role: { stringValue: 'owner' }, active: { booleanValue: true } },
+    'uid-disabled': { role: { stringValue: 'editor' }, active: { booleanValue: false } },
+  });
+
+  const makeReq = (tok, method = 'POST', origin = 'https://maximos-domadios-church.web.app') =>
+    new Request('https://worker.example/assistant/refresh', {
+      method,
+      headers: { ...(tok ? { authorization: `Bearer ${tok}` } : {}), ...(origin ? { origin } : {}) },
+    });
+
+  // OPTIONS preflight
+  const preflight = await handleAssistantRefreshRequest(makeReq(null, 'OPTIONS'), env, { now: NOW, fetchImpl });
+  assert.equal(preflight.status, 204);
+  assert.equal(preflight.headers.get('access-control-allow-origin'), 'https://maximos-domadios-church.web.app');
+
+  // 401 unauthenticated
+  const unauth = await handleAssistantRefreshRequest(makeReq(null), env, { now: NOW, fetchImpl });
+  assert.equal(unauth.status, 401);
+
+  // 403 non-admin and inactive admin
+  const nonAdminTok = await signFirebaseJwt(kp, { payload: { sub: 'uid-visitor' } });
+  const disabledTok = await signFirebaseJwt(kp, { payload: { sub: 'uid-disabled' } });
+  assert.equal((await handleAssistantRefreshRequest(makeReq(nonAdminTok), env, { now: NOW, fetchImpl })).status, 403);
+  assert.equal((await handleAssistantRefreshRequest(makeReq(disabledTok), env, { now: NOW, fetchImpl })).status, 403);
+
+  // 200 active admin rebuilds asst:grounding in PUSH_KV
+  const ownerTok = await signFirebaseJwt(kp, { payload: { sub: 'uid-owner' } });
+  const ok = await handleAssistantRefreshRequest(makeReq(ownerTok), env, { now: NOW, fetchImpl });
+  assert.equal(ok.status, 200);
+  const okJson = JSON.parse(await ok.text());
+  assert.equal(okJson.ok, true);
+  assert.equal(okJson.liturgicalDate, '2026-11-13');
+  const stored = JSON.parse(await store.get('asst:grounding'));
+  assert.ok(stored.text.includes('Sunday Liturgy (قداس الأحد)'));
+
+  // 429 cooldown within 60s
+  const withinCooldown = new Date(NOW.getTime() + 15_000);
+  const cooled = await handleAssistantRefreshRequest(makeReq(ownerTok), env, { now: withinCooldown, fetchImpl });
+  assert.equal(cooled.status, 429);
+  assert.equal(JSON.parse(await cooled.text()).error, 'cooldown');
+
+  // 200 again after 60s
+  const afterCooldown = new Date(NOW.getTime() + 65_000);
+  const okAgain = await handleAssistantRefreshRequest(makeReq(ownerTok), env, { now: afterCooldown, fetchImpl });
+  assert.equal(okAgain.status, 200);
 });
 
 
