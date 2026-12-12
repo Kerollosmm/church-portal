@@ -1949,88 +1949,95 @@ describe('PR-P1: bounded FCM concurrency and strict <= 35 Worker subrequest budg
     };
   }
 
-  test('parallelizes scheduled rows, season alerts, due reminders, and contact admin alerts within FCM_CONCURRENCY', async () => {
-    assert.ok(MAX_SUBREQUESTS_PER_RUN <= 35, `MAX_SUBREQUESTS_PER_RUN must be <= 35, got ${MAX_SUBREQUESTS_PER_RUN}`);
-    const now = new Date('2027-01-06T08:00:00.000Z');
-    const dueIso = new Date(now.getTime() - 60_000).toISOString();
-    const serviceStartMs = now.getTime() + 60 * 60 * 1000;
-    const tracker = _makeParallelFcmTracker(15, 200);
-    let savedSentLog = [];
-    let savedReminders = {};
-    let savedHealth = {};
+  function _makeP1InitialBatchDocs(dueIso, serviceStartMs) {
+    return [
+      {
+        found: {
+          name: 'projects/p1-proj/databases/(default)/documents/settings/features',
+          fields: toFirestoreFields({ push: true, pushTypes: ['announcements', 'seasons', 'reminders'] }),
+        },
+      },
+      {
+        found: {
+          name: 'projects/p1-proj/databases/(default)/documents/settings/notifications',
+          fields: toFirestoreFields({
+            schedule: [
+              `rowA\x1f${dueIso}\x1fall\x1fأ\x1fA\x1fنص\x1fBody\x1f/news\x1fevA`,
+              `rowB\x1f${dueIso}\x1fweb\x1fب\x1fB\x1fنص\x1fBody\x1f/news\x1fevB`,
+            ],
+            health: {},
+          }),
+          updateTime: '2027-01-06T07:55:00Z',
+        },
+      },
+      {
+        found: {
+          name: 'projects/p1-proj/databases/(default)/documents/meta/push_plan',
+          fields: toFirestoreFields({
+            reminderPlan: [
+              {
+                tKey: 'lit-sun1',
+                yyyymmdd: '20270106',
+                serviceStartMs,
+                leads: [60],
+                languages: ['ar', 'en'],
+                titleAr: 'قداس',
+                titleEn: 'Liturgy',
+                bodyAr: 'يبدأ',
+                bodyEn: 'Starts',
+                link: '/mass-schedule',
+              },
+              {
+                tKey: 'meeting-youth',
+                yyyymmdd: '20270106',
+                serviceStartMs: serviceStartMs - 60_000,
+                leads: [60],
+                languages: ['ar', 'en'],
+                titleAr: 'اجتماع',
+                titleEn: 'Meeting',
+                bodyAr: 'يبدأ',
+                bodyEn: 'Starts',
+                link: '/church-education/youth',
+              },
+            ],
+          }),
+        },
+      },
+      { missing: 'projects/p1-proj/databases/(default)/documents/meta/push_topics' },
+      {
+        found: {
+          name: 'projects/p1-proj/databases/(default)/documents/meta/contact_rate',
+          fields: toFirestoreFields({ lastMsgId: 'msg-p1' }),
+        },
+      },
+    ];
+  }
 
-    const fetchImpl = async (url, init = {}) => {
+  function _handleP1BatchGet(init, dueIso, serviceStartMs) {
+    const reqBody = JSON.parse(init.body);
+    if (reqBody.documents.some((d) => d.endsWith('contact_messages/msg-p1'))) {
+      return new Response(JSON.stringify([{
+        found: {
+          name: 'projects/p1-proj/databases/(default)/documents/contact_messages/msg-p1',
+          fields: toFirestoreFields({ status: 'new', kind: 'message' }),
+        },
+      }]), { status: 200 });
+    }
+    return new Response(JSON.stringify(_makeP1InitialBatchDocs(dueIso, serviceStartMs)), { status: 200 });
+  }
+
+  function _captureP1NotificationPatch(init, saved) {
+    const parsed = fromFirestoreFields(JSON.parse(init.body).fields);
+    saved.sentLog = parsed.sentLog ?? saved.sentLog;
+    saved.remindersSent = parsed.remindersSent ?? saved.remindersSent;
+    saved.health = parsed.health ?? saved.health;
+    return new Response(JSON.stringify({ updateTime: '2027-01-06T08:00:01Z' }), { status: 200 });
+  }
+
+  function _makeP1ParallelFetch(dueIso, serviceStartMs, tracker, saved) {
+    return async (url, init = {}) => {
       if (url.includes(':batchGet')) {
-        const reqBody = JSON.parse(init.body);
-        if (reqBody.documents.some((d) => d.endsWith('contact_messages/msg-p1'))) {
-          return new Response(JSON.stringify([{
-            found: {
-              name: 'projects/p1-proj/databases/(default)/documents/contact_messages/msg-p1',
-              fields: toFirestoreFields({ status: 'new', kind: 'message' }),
-            },
-          }]), { status: 200 });
-        }
-        return new Response(JSON.stringify([
-          {
-            found: {
-              name: 'projects/p1-proj/databases/(default)/documents/settings/features',
-              fields: toFirestoreFields({ push: true, pushTypes: ['announcements', 'seasons', 'reminders'] }),
-            },
-          },
-          {
-            found: {
-              name: 'projects/p1-proj/databases/(default)/documents/settings/notifications',
-              fields: toFirestoreFields({
-                schedule: [
-                  `rowA\x1f${dueIso}\x1fall\x1fأ\x1fA\x1fنص\x1fBody\x1f/news\x1fevA`,
-                  `rowB\x1f${dueIso}\x1fweb\x1fب\x1fB\x1fنص\x1fBody\x1f/news\x1fevB`,
-                ],
-                health: {},
-              }),
-              updateTime: '2027-01-06T07:55:00Z',
-            },
-          },
-          {
-            found: {
-              name: 'projects/p1-proj/databases/(default)/documents/meta/push_plan',
-              fields: toFirestoreFields({
-                reminderPlan: [
-                  {
-                    tKey: 'lit-sun1',
-                    yyyymmdd: '20270106',
-                    serviceStartMs,
-                    leads: [60],
-                    languages: ['ar', 'en'],
-                    titleAr: 'قداس',
-                    titleEn: 'Liturgy',
-                    bodyAr: 'يبدأ',
-                    bodyEn: 'Starts',
-                    link: '/mass-schedule',
-                  },
-                  {
-                    tKey: 'meeting-youth',
-                    yyyymmdd: '20270106',
-                    serviceStartMs: serviceStartMs - 60_000,
-                    leads: [60],
-                    languages: ['ar', 'en'],
-                    titleAr: 'اجتماع',
-                    titleEn: 'Meeting',
-                    bodyAr: 'يبدأ',
-                    bodyEn: 'Starts',
-                    link: '/church-education/youth',
-                  },
-                ],
-              }),
-            },
-          },
-          { missing: 'projects/p1-proj/databases/(default)/documents/meta/push_topics' },
-          {
-            found: {
-              name: 'projects/p1-proj/databases/(default)/documents/meta/contact_rate',
-              fields: toFirestoreFields({ lastMsgId: 'msg-p1' }),
-            },
-          },
-        ]), { status: 200 });
+        return _handleP1BatchGet(init, dueIso, serviceStartMs);
       }
       if (url.includes('/documents/seasons')) {
         return new Response(JSON.stringify({
@@ -2041,14 +2048,20 @@ describe('PR-P1: bounded FCM concurrency and strict <= 35 Worker subrequest budg
         return tracker.handle();
       }
       if (url.includes('settings/notifications')) {
-        const parsed = fromFirestoreFields(JSON.parse(init.body).fields);
-        if (parsed.sentLog) savedSentLog = parsed.sentLog;
-        if (parsed.remindersSent) savedReminders = parsed.remindersSent;
-        if (parsed.health) savedHealth = parsed.health;
-        return new Response(JSON.stringify({ updateTime: '2027-01-06T08:00:01Z' }), { status: 200 });
+        return _captureP1NotificationPatch(init, saved);
       }
       throw new Error(`Unexpected URL: ${url}`);
     };
+  }
+
+  test('parallelizes scheduled rows, season alerts, due reminders, and contact admin alerts within FCM_CONCURRENCY', async () => {
+    assert.ok(MAX_SUBREQUESTS_PER_RUN <= 35, `MAX_SUBREQUESTS_PER_RUN must be <= 35, got ${MAX_SUBREQUESTS_PER_RUN}`);
+    const now = new Date('2027-01-06T08:00:00.000Z');
+    const dueIso = new Date(now.getTime() - 60_000).toISOString();
+    const serviceStartMs = now.getTime() + 60 * 60 * 1000;
+    const tracker = _makeParallelFcmTracker(15, 200);
+    const saved = { sentLog: [], remindersSent: {}, health: {} };
+    const fetchImpl = _makeP1ParallelFetch(dueIso, serviceStartMs, tracker, saved);
 
     const res = await runPushSender(
       { FIREBASE_SERVICE_ACCOUNT: JSON.stringify(P1_SA) },
@@ -2065,12 +2078,12 @@ describe('PR-P1: bounded FCM concurrency and strict <= 35 Worker subrequest budg
     assert.equal(calls, 16);
     assert.ok(maxInFlight > 1, `expected parallel FCM sends (maxInFlight=${maxInFlight})`);
     assert.ok(maxInFlight <= FCM_CONCURRENCY, `maxInFlight ${maxInFlight} must not exceed FCM_CONCURRENCY (${FCM_CONCURRENCY})`);
-    assert.equal(Object.keys(savedReminders).length, 4);
-    assert.equal(savedHealth.lastContactMsgId, 'msg-p1');
-    assert.equal(savedHealth.lastSeasonDate, '2027-01-06');
+    assert.equal(Object.keys(saved.remindersSent).length, 4);
+    assert.equal(saved.health.lastContactMsgId, 'msg-p1');
+    assert.equal(saved.health.lastSeasonDate, '2027-01-06');
     // Deterministic sentLog order: rowA unshifted then rowB unshifted, season upserted at front.
-    assert.ok(savedSentLog.some((e) => e.startsWith('rowA\x1f')));
-    assert.ok(savedSentLog.some((e) => e.startsWith('rowB\x1f')));
+    assert.ok(saved.sentLog.some((e) => e.startsWith('rowA\x1f')));
+    assert.ok(saved.sentLog.some((e) => e.startsWith('rowB\x1f')));
   });
 
   test('worst-case Worker subrequests stay strictly <= 35 with Sentry check-ins, OAuth mint, retries, seasons, reminders, and contact alert', async () => {
