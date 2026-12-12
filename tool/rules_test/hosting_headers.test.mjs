@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import http from 'node:http';
+import path from 'node:path';
 import test, { describe } from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const FIREBASE_JSON_PATH = path.resolve(__dirname, '../../firebase.json');
 
 const HOSTING_HOST = process.env.FIREBASE_HOSTING_EMULATOR_HOST || '127.0.0.1:5000';
 
@@ -82,5 +88,15 @@ describe('Firebase Hosting emulator Content-Security-Policy headers', () => {
         `Unexpected Cache-Control for ${assetPath}`,
       );
     }
+  });
+
+  test('firebase.json hosting[0].ignore excludes **/*.map so source maps are never published', () => {
+    const config = JSON.parse(fs.readFileSync(FIREBASE_JSON_PATH, 'utf8'));
+    const appHosting = config.hosting?.[0];
+    assert.equal(appHosting?.target, 'app');
+    assert.ok(
+      Array.isArray(appHosting?.ignore) && appHosting.ignore.includes('**/*.map'),
+      'hosting[0].ignore must include "**/*.map"',
+    );
   });
 });
