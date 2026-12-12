@@ -169,15 +169,14 @@ test('excludes disabled settings/features sections from both grounding data and 
   ], 'disabled sections excluded');
 });
 
-test('filters alerts by startsAt/endsAt windows and renders live stream, dayEvents, assistant settings, contact, and custom content', async () => {
-  const now = new Date('2026-11-13T10:00:00Z');
+function makeFullGroundingFixture() {
   const dayEventStr = [
     '2026-11-13', '', '19:00', '21:00', 'نهضة القديسين', 'Saints Revival',
     'الأنبا بولس', 'HG Bishop Paul', 'المحبة', 'Love', 'ملاحظة', 'Note',
     'https://example.org/ev', 'https://example.org/prog.pdf', 'البرنامج', 'Programme PDF', 'ev123456',
   ].join('\u001f');
 
-  const { text } = await buildWorkerGrounding({
+  return {
     church: { nameAr: 'كنيسة القديسين', nameEn: 'St. Maximus', phones: [{ labelEn: 'Office', number: '03-555' }] },
     features: {
       liveEnabled: true,
@@ -217,7 +216,63 @@ test('filters alerts by startsAt/endsAt windows and renders live stream, dayEven
         blocks: [{ type: 'donation', account: '1234', instapay: 'church@ipa', textEn: 'Support' }],
       },
     }],
-  }, now);
+  };
+}
+
+function createMockKv() {
+  const kvWrites = [];
+  const kvMap = new Map([
+    ['oauth_token_cron@sa.test', JSON.stringify({ token: 'tok-1', expiresAt: Date.now() + 3600_000 })],
+  ]);
+  const kv = {
+    async get(k, opts) {
+      const v = kvMap.get(k) ?? null;
+      return opts?.type === 'json' && typeof v === 'string' ? JSON.parse(v) : v;
+    },
+    async put(k, v, opts) {
+      kvMap.set(k, v);
+      kvWrites.push({ key: k, value: v, opts });
+    },
+  };
+  return { kv, kvWrites };
+}
+
+function createMockGroundingEnv() {
+  const { kv, kvWrites } = createMockKv();
+  const env = {
+    FIREBASE_PROJECT_ID: DEFAULT_FIREBASE_PROJECT_ID,
+    FIREBASE_SERVICE_ACCOUNT: { project_id: DEFAULT_FIREBASE_PROJECT_ID, client_email: 'cron@sa.test', private_key: 'unused' },
+    PUSH_KV: kv,
+  };
+  return { env, kvWrites };
+}
+
+function createMockGroundingFetch() {
+  const state = { fetchedCollections: [], batchGetPaths: [] };
+  const docBase = `projects/${DEFAULT_FIREBASE_PROJECT_ID}/databases/(default)/documents`;
+  const fetchImpl = async (url, init) => {
+    const s = String(url);
+    if (s.includes(':batchGet')) {
+      state.batchGetPaths = JSON.parse(init.body).documents.map((d) => d.split('/documents/')[1]);
+      return new Response(JSON.stringify([
+        { found: { name: `${docBase}/settings/church`, fields: toFirestoreFields({ nameEn: 'St. Maximus' }) } },
+        { found: { name: `${docBase}/settings/features`, fields: toFirestoreFields({ sections: { milestones: false, customSections: false, customPages: false } }) } },
+        { missing: `${docBase}/settings/assistant` },
+        { missing: `${docBase}/settings/contact` },
+      ]), { status: 200 });
+    }
+    const col = new URL(s).pathname.split('/').pop();
+    state.fetchedCollections.push(col);
+    const docs = col === 'liturgies'
+      ? [{ name: `${docBase}/liturgies/fri-1`, fields: toFirestoreFields({ nameAr: 'قداس الجمعة', nameEn: 'Friday Liturgy', weekday: 5, start: '06:30', end: '08:30', visible: true }) }]
+      : [];
+    return new Response(JSON.stringify({ documents: docs }), { status: 200 });
+  };
+  return { fetchImpl, state };
+}
+
+test('filters alerts by startsAt/endsAt windows and renders live stream, dayEvents, assistant settings, contact, and custom content', async () => {
+  const { text } = await buildWorkerGrounding(makeFullGroundingFixture(), new Date('2026-11-13T10:00:00Z'));
 
   assertIncludesAll(text, [
     'Be extra welcoming.',
@@ -240,61 +295,36 @@ test('filters alerts by startsAt/endsAt windows and renders live stream, dayEven
 
 test('fetchAllGroundingSources skips disabled collections and refreshAssistantGrounding persists KV snapshot with 24h TTL', async () => {
   _resetL1TokenCacheForTesting();
-  const fetchedCollections = [];
-  let batchGetPaths = [];
-  const kvWrites = [];
-  const kvMap = new Map([
-    ['oauth_token_cron@sa.test', JSON.stringify({ token: 'tok-1', expiresAt: Date.now() + 3600_000 })],
-  ]);
-  const env = {
-    FIREBASE_PROJECT_ID: DEFAULT_FIREBASE_PROJECT_ID,
-    FIREBASE_SERVICE_ACCOUNT: { project_id: DEFAULT_FIREBASE_PROJECT_ID, client_email: 'cron@sa.test', private_key: 'unused' },
-    PUSH_KV: {
-      async get(k, opts) {
-        const v = kvMap.get(k) ?? null;
-        return opts?.type === 'json' && typeof v === 'string' ? JSON.parse(v) : v;
-      },
-      async put(k, v, opts) {
-        kvMap.set(k, v);
-        kvWrites.push({ key: k, value: v, opts });
-      },
-    },
-  };
-
-  const fetchImpl = async (url, init) => {
-    const s = String(url);
-    if (s.includes(':batchGet')) {
-      batchGetPaths = JSON.parse(init.body).documents.map((d) => d.split('/documents/')[1]);
-      return new Response(JSON.stringify([
-        { found: { name: `projects/${DEFAULT_FIREBASE_PROJECT_ID}/databases/(default)/documents/settings/church`, fields: toFirestoreFields({ nameEn: 'St. Maximus' }) } },
-        { found: { name: `projects/${DEFAULT_FIREBASE_PROJECT_ID}/databases/(default)/documents/settings/features`, fields: toFirestoreFields({ sections: { milestones: false, customSections: false, customPages: false } }) } },
-        { missing: `projects/${DEFAULT_FIREBASE_PROJECT_ID}/databases/(default)/documents/settings/assistant` },
-        { missing: `projects/${DEFAULT_FIREBASE_PROJECT_ID}/databases/(default)/documents/settings/contact` },
-      ]), { status: 200 });
-    }
-    const col = new URL(s).pathname.split('/').pop();
-    fetchedCollections.push(col);
-    const docs = col === 'liturgies'
-      ? [{ name: `projects/${DEFAULT_FIREBASE_PROJECT_ID}/databases/(default)/documents/liturgies/fri-1`, fields: toFirestoreFields({ nameAr: 'قداس الجمعة', nameEn: 'Friday Liturgy', weekday: 5, start: '06:30', end: '08:30', visible: true }) }]
-      : [];
-    return new Response(JSON.stringify({ documents: docs }), { status: 200 });
-  };
-
+  const { env, kvWrites } = createMockGroundingEnv();
+  const { fetchImpl, state } = createMockGroundingFetch();
   const now = new Date('2026-11-13T10:00:00Z');
+
   const sources = await fetchAllGroundingSources(env, { now, fetchImpl });
-  assert.deepEqual(batchGetPaths, ['settings/church', 'settings/features', 'settings/assistant', 'settings/contact']);
-  assert.equal(fetchedCollections.includes('milestones'), false);
-  assert.equal(fetchedCollections.includes('categories'), false);
-  assert.equal(fetchedCollections.includes('pages'), false);
+  assert.deepEqual(state.batchGetPaths, ['settings/church', 'settings/features', 'settings/assistant', 'settings/contact']);
+  assert.deepEqual(
+    ['milestones', 'categories', 'pages'].map((k) => state.fetchedCollections.includes(k)),
+    [false, false, false],
+  );
   assert.equal(sources.liturgies.length, 1);
 
   const refreshed = await refreshAssistantGrounding(env, { now, fetchImpl });
-  assert.equal(refreshed.liturgicalDate, '2026-11-13');
-  assert.equal(kvWrites.length, 1);
-  assert.equal(kvWrites[0].key, GROUNDING_KV_KEY);
-  assert.equal(kvWrites[0].opts.expirationTtl, GROUNDING_TTL_SEC);
   const stored = JSON.parse(kvWrites[0].value);
-  assert.equal(stored.builtAtMs, now.getTime());
+  assert.deepEqual(
+    {
+      liturgicalDate: refreshed.liturgicalDate,
+      writeCount: kvWrites.length,
+      key: kvWrites[0].key,
+      ttl: kvWrites[0].opts.expirationTtl,
+      builtAtMs: stored.builtAtMs,
+    },
+    {
+      liturgicalDate: '2026-11-13',
+      writeCount: 1,
+      key: GROUNDING_KV_KEY,
+      ttl: GROUNDING_TTL_SEC,
+      builtAtMs: now.getTime(),
+    },
+  );
   assert.ok(stored.text.includes('Friday Liturgy (قداس الجمعة)'));
 });
 

@@ -195,10 +195,14 @@ export function isSectionEnabled(features, key) {
   return sections[key] !== false;
 }
 
+function normalizeDomainToken(raw) {
+  return raw.replace(/^https?:\/\//i, '').split('/')[0].trim().toLowerCase();
+}
+
 function parseSourceDomains(raw) {
   const tokens = str(raw)
     .split(/[\s,;]+/)
-    .map((x) => x.replace(/^https?:\/\//i, '').replace(/\/.*$/, '').trim().toLowerCase())
+    .map(normalizeDomainToken)
     .filter((x) => DOMAIN_RE.test(x));
   return tokens.length > 0 ? [...new Set(tokens)] : DEFAULT_SOURCE_DOMAINS;
 }
@@ -296,19 +300,15 @@ function buildSeasonSummaryLines(seasons, nowMs, todayIso) {
   return [currentLine, buildNextSeasonLine(seasons, nowMs, todayIso)];
 }
 
-function buildCustomTopicLines(features, categories, pages, nowMs) {
-  const lines = [];
-  if (isSectionEnabled(features, 'customSections')) {
-    for (const c of categories.filter(isVisibleDoc).slice(0, MAX_CUSTOM_CATEGORIES)) {
-      lines.push(`- ${bi(c.data.nameAr, c.data.nameEn)}`);
-    }
-  }
-  if (isSectionEnabled(features, 'customPages')) {
-    for (const p of pages.filter((x) => isDocPublishedAt(x, nowMs)).slice(0, MAX_CUSTOM_PAGES)) {
-      lines.push(`- ${bi(p.data.titleAr, p.data.titleEn)}`);
-    }
-  }
-  return lines;
+function buildCustomTopicLines(ctx) {
+  const { features, categories, pages, nowMs } = ctx;
+  const sectionTopics = isSectionEnabled(features, 'customSections')
+    ? categories.filter(isVisibleDoc).slice(0, MAX_CUSTOM_CATEGORIES).map((c) => `- ${bi(c.data.nameAr, c.data.nameEn)}`)
+    : [];
+  const pageTopics = isSectionEnabled(features, 'customPages')
+    ? pages.filter((x) => isDocPublishedAt(x, nowMs)).slice(0, MAX_CUSTOM_PAGES).map((p) => `- ${bi(p.data.titleAr, p.data.titleEn)}`)
+    : [];
+  return [...sectionTopics, ...pageTopics];
 }
 
 function buildOffSectionLines(church, features) {
@@ -321,7 +321,7 @@ function buildOffSectionLines(church, features) {
 }
 
 function buildScopeLines(ctx) {
-  const { church, features, assistant, seasons, categories, pages, nowMs, todayIso } = ctx;
+  const { church, features, assistant, seasons, nowMs, todayIso } = ctx;
   const addr = isSectionEnabled(features, 'contactInfo') ? bi(church.addressAr, church.addressEn) : '';
   return [
     `Church: ${bi(church.nameAr, church.nameEn)}, a Coptic Orthodox church${opt(' at ', addr)}.`,
@@ -332,7 +332,7 @@ function buildScopeLines(ctx) {
     '## Scope (always applies)',
     'You ONLY answer questions about this church, its services, this website and the Coptic Orthodox faith. Allowed topics:',
     ...assistant.topics.filter((t) => topicAllowed(t, features)).map((t) => `- ${t}`),
-    ...buildCustomTopicLines(features, categories, pages, nowMs),
+    ...buildCustomTopicLines(ctx),
     '- The Coptic Orthodox faith: saints, rites and sacraments, feasts and fasts, hymns, the Bible, the church calendar and church history',
     ...buildOffSectionLines(church, features),
     ...(isSectionEnabled(features, 'schedule') ? buildSeasonSummaryLines(seasons, nowMs, todayIso) : []),
@@ -341,7 +341,8 @@ function buildScopeLines(ctx) {
   ];
 }
 
-function buildGroundingRuleLines({ church, features, assistant, todayIso, copticLine }) {
+function buildGroundingRuleLines(ctx) {
+  const { church, features, assistant, todayIso, copticLine } = ctx;
   const unconfirmedRule = assistant.mentionUnconfirmed
     ? 'Items marked [UNCONFIRMED] are not yet confirmed by the church. Mention it at most once, briefly, and only when asked about that specific item.'
     : 'Never say that any information is unconfirmed, provisional or a sample.';
@@ -451,17 +452,21 @@ function formatDayEventLine(ev, extra) {
   );
 }
 
+function tryFormatDayEvent(raw, base, windowCtx) {
+  const extra = parseExtraDayEventFields(raw);
+  if (!base || !extra?.visible) return null;
+  const ev = { ...base, date: toCairoIsoDate(base.date), endDate: toCairoIsoDate(base.endDate) };
+  return isDayEventActiveInWindow(ev, windowCtx) ? formatDayEventLine(ev, extra) : null;
+}
+
 function collectDayEventLines(rawList, decodedStrings, windowCtx) {
-  const lines = [];
   let strIdx = 0;
-  for (const raw of rawList) {
-    const base = typeof raw === 'string' ? decodedStrings[strIdx++] : raw;
-    const extra = parseExtraDayEventFields(raw);
-    if (!base || !extra?.visible) continue;
-    const ev = { ...base, date: toCairoIsoDate(base.date), endDate: toCairoIsoDate(base.endDate) };
-    if (isDayEventActiveInWindow(ev, windowCtx)) lines.push(formatDayEventLine(ev, extra));
-  }
-  return lines;
+  return rawList
+    .map((raw) => {
+      const base = typeof raw === 'string' ? decodedStrings[strIdx++] : raw;
+      return tryFormatDayEvent(raw, base, windowCtx);
+    })
+    .filter(Boolean);
 }
 
 async function buildDayEventsLines(features, now, nowMs) {
@@ -497,7 +502,8 @@ function buildSocialLines(church) {
   return pairs.map(([label, val]) => opt(`${label}: `, str(val))).filter(Boolean);
 }
 
-async function buildContactsAndAlertsLines({ church, features, alerts, now, nowMs }) {
+async function buildContactsAndAlertsLines(ctx) {
+  const { church, features, alerts, now, nowMs } = ctx;
   const lines = ['', '## Contacts'];
   if (isSectionEnabled(features, 'contactInfo')) lines.push(...buildContactInfoLines(church));
   if (isSectionEnabled(features, 'socials')) lines.push(...buildSocialLines(church));
@@ -566,48 +572,59 @@ function formatSeasonOverrideNotes(d) {
   return notes;
 }
 
-function formatSingleSeasonBlock(s, liturgies, assistant, nowMs) {
-  const sKey = s.data.key || s.id;
-  const sLits = liturgies
+function formatSeasonLiturgyLine(l, season, assistant) {
+  const ld = l.data;
+  const when = toCairoIsoDate(ld.date) || WEEKDAY_NAMES_EN[ld.weekday] || 'every day';
+  const replaces = ld.replacesDay === true && season.data.replacesRegular === false;
+  const rep = replaces ? " [REPLACES the day's regular masses]" : '';
+  return `- ${unconfirmedTag(ld.sample, assistant)}${when}: ${formatLiturgyLine(ld)}${rep}`;
+}
+
+function sortSeasonLiturgies(liturgies, sKey) {
+  return liturgies
     .filter((l) => l.data.seasonKey === sKey)
     .sort((a, b) => compareLiturgyDocs(a, b, Boolean(a.data.date && b.data.date)));
-  const lines = [formatSeasonHeader(s, nowMs)];
+}
+
+function formatSingleSeasonBlock(s, ctx) {
+  const sKey = s.data.key || s.id;
+  const sLits = sortSeasonLiturgies(ctx.liturgies, sKey);
+  const lines = [formatSeasonHeader(s, ctx.nowMs)];
   if (sLits.length === 0 && s.data.replacesRegular !== false) {
     lines.push('- No season services are listed yet: regular services are NOT held between these dates.');
   }
-  for (const l of sLits) {
-    const ld = l.data;
-    const when = toCairoIsoDate(ld.date) || WEEKDAY_NAMES_EN[ld.weekday] || 'every day';
-    const rep = ld.replacesDay === true && s.data.replacesRegular === false ? " [REPLACES the day's regular masses]" : '';
-    lines.push(`- ${unconfirmedTag(ld.sample, assistant)}${when}: ${formatLiturgyLine(ld)}${rep}`);
-  }
+  lines.push(...sLits.map((l) => formatSeasonLiturgyLine(l, s, ctx.assistant)));
   return [...lines, ...formatSeasonOverrideNotes(s.data)];
 }
 
-function buildHolySeasonsLines(liturgies, announcedSeasons, assistant, nowMs) {
+function buildHolySeasonsLines(announcedSeasons, ctx) {
   if (announcedSeasons.length === 0) return [];
   const ordered = [...announcedSeasons].sort(
     (a, b) => (parseMs(a.data.startsAt) ?? Infinity) - (parseMs(b.data.startsAt) ?? Infinity),
   );
-  return ['', '## Holy seasons', ...ordered.flatMap((s) => formatSingleSeasonBlock(s, liturgies, assistant, nowMs))];
+  return ['', '## Holy seasons', ...ordered.flatMap((s) => formatSingleSeasonBlock(s, ctx))];
 }
 
-function findSupersededRegulars(liturgies, announcedSeasons, target, occIds) {
+function isRegularWeeklyLiturgy(doc, iso) {
+  const d = doc.data;
+  if (d.seasonKey || toCairoIsoDate(d.date)) return false;
+  return d.weekday != null && isWithinValidity(d, iso);
+}
+
+function findSupersededRegulars(dayCtx, target, occIds) {
   const iso = ymdParts(target);
   const weekday = isoWeekday(iso);
-  const hasSeasonToday = announcedSeasons.some((s) => isSeasonActiveOnCairoDay(s.data, target.year, target.month, target.day));
+  const hasSeasonToday = dayCtx.announcedSeasons.some(
+    (s) => isSeasonActiveOnCairoDay(s.data, target.year, target.month, target.day),
+  );
   if (!hasSeasonToday) return [];
-  return liturgies.filter(
-    (l) =>
-      !l.data.seasonKey &&
-      !toCairoIsoDate(l.data.date) &&
-      l.data.weekday === weekday &&
-      isWithinValidity(l.data, iso) &&
-      !occIds.has(l.id),
+  return dayCtx.liturgies.filter(
+    (l) => isRegularWeeklyLiturgy(l, iso) && l.data.weekday === weekday && !occIds.has(l.id),
   );
 }
 
-function formatDayScheduleLines({ liturgies, announcedSeasons, assistant, target, offset }) {
+function formatDayScheduleLines(dayCtx) {
+  const { liturgies, announcedSeasons, assistant, target, offset } = dayCtx;
   const iso = ymdParts(target);
   const prefix = offset === 0 ? 'Today ' : offset === 1 ? 'Tomorrow ' : '';
   const label = `${prefix}${iso} (${WEEKDAY_NAMES_EN[isoWeekday(iso)]})`;
@@ -622,7 +639,7 @@ function formatDayScheduleLines({ liturgies, announcedSeasons, assistant, target
   const lines = occs.length === 0
     ? [`- ${label}: no services listed.`]
     : occs.map((o) => `- ${label}: ${unconfirmedTag(o.data.sample, assistant)}${formatLiturgyLine(o.data)}`);
-  const superseded = findSupersededRegulars(liturgies, announcedSeasons, target, new Set(occs.map((o) => o.id)));
+  const superseded = findSupersededRegulars(dayCtx, target, new Set(occs.map((o) => o.id)));
   if (superseded.length > 0) {
     const names = superseded.map((l) => `${bi(l.data.nameAr, l.data.nameEn)} ${formatRangeLatin(l.data.start, l.data.end)}`).join('; ');
     lines.push(`- ${label}, NOT held (the season replaces them): ${names}`);
@@ -630,7 +647,8 @@ function formatDayScheduleLines({ liturgies, announcedSeasons, assistant, target
   return lines;
 }
 
-function buildUpcoming7DayLines({ liturgies, announcedSeasons, assistant, now }) {
+function buildUpcoming7DayLines(upcomingCtx) {
+  const { liturgies, announcedSeasons, assistant, now } = upcomingCtx;
   const lines = ['', '## Services today and the next 7 days (exactly as the website shows them)'];
   for (let offset = 0; offset <= 7; offset += 1) {
     const target = stepCairoDate(now, offset);
@@ -639,20 +657,23 @@ function buildUpcoming7DayLines({ liturgies, announcedSeasons, assistant, now })
   return lines;
 }
 
-function buildScheduleLines({ liturgies, seasons, features, assistant, now, nowMs, todayIso }) {
+function formatRegularLiturgyItem(l, assistant) {
+  const untilNote = opt('; valid until ', toCairoIsoDate(l.data.validUntil));
+  return `- ${unconfirmedTag(l.data.sample, assistant)}${WEEKDAY_NAMES_EN[l.data.weekday]}: ${formatLiturgyLine(l.data)}${untilNote}`;
+}
+
+function buildScheduleLines(ctx) {
+  const { liturgies, seasons, features, assistant, now, nowMs, todayIso } = ctx;
   if (!isSectionEnabled(features, 'schedule')) return [];
   const visibleLits = liturgies.filter(isVisibleDoc);
   const regular = visibleLits
-    .filter((l) => !l.data.seasonKey && !toCairoIsoDate(l.data.date) && l.data.weekday != null && isWithinValidity(l.data, todayIso))
+    .filter((l) => isRegularWeeklyLiturgy(l, todayIso))
     .sort((a, b) => compareLiturgyDocs(a, b, false));
 
   const lines = [
     '',
     '## Weekly liturgy schedule (regular)',
-    ...regular.map((l) => {
-      const untilNote = opt('; valid until ', toCairoIsoDate(l.data.validUntil));
-      return `- ${unconfirmedTag(l.data.sample, assistant)}${WEEKDAY_NAMES_EN[l.data.weekday]}: ${formatLiturgyLine(l.data)}${untilNote}`;
-    }),
+    ...regular.map((l) => formatRegularLiturgyItem(l, assistant)),
   ];
 
   const oneOff = visibleLits
@@ -667,7 +688,8 @@ function buildScheduleLines({ liturgies, seasons, features, assistant, now, nowM
   }
 
   const announcedSeasons = seasons.filter((s) => isSeasonAnnounced(s.data, nowMs));
-  lines.push(...buildHolySeasonsLines(visibleLits, announcedSeasons, assistant, nowMs));
+  const seasonCtx = { liturgies: visibleLits, assistant, nowMs };
+  lines.push(...buildHolySeasonsLines(announcedSeasons, seasonCtx));
   lines.push(...buildUpcoming7DayLines({ liturgies: visibleLits, announcedSeasons, assistant, now }));
   return lines;
 }
@@ -682,7 +704,8 @@ function formatMeetingLine(m, assistant) {
   );
 }
 
-function buildMeetingsLines(meetings, features, assistant, todayIso) {
+function buildMeetingsLines(ctx) {
+  const { meetings, features, assistant, todayIso } = ctx;
   if (!isSectionEnabled(features, 'meetings')) return [];
   const visible = meetings.filter((m) => isVisibleDoc(m) && (m.data.weekday == null || isWithinValidity(m.data, todayIso)));
   return visible.length > 0 ? ['', '## Sunday school & meetings', ...visible.map((m) => formatMeetingLine(m, assistant))] : [];
@@ -795,14 +818,18 @@ function isDocPublishedAt(doc, nowMs) {
   return expMs === null || nowMs < expMs;
 }
 
+function isHiddenWeddingBooking(c, weddingOff, subs) {
+  if (!weddingOff || c.kind !== 'booking') return false;
+  return asList(c.subtypes).length > 0 && !subs;
+}
+
 function formatContactCategoryLine(c, weddingOff) {
-  const rawSubs = asList(c.subtypes);
-  const subs = rawSubs
+  const subs = asList(c.subtypes)
     .filter((s) => !(weddingOff && s?.key === 'wedding'))
     .map((s) => bi(s.labelAr, s.labelEn))
     .filter(Boolean)
     .join(', ');
-  if (weddingOff && c.kind === 'booking' && rawSubs.length > 0 && !subs) return null;
+  if (isHiddenWeddingBooking(c, weddingOff, subs)) return null;
   return `- ${bi(c.labelAr, c.labelEn)}: ${str(c.kind) || 'general message'}${opt('; occasions: ', subs)}`;
 }
 
@@ -860,47 +887,70 @@ function formatCustomPageBlock(block) {
   return formatter ? formatter(block, text) : text;
 }
 
-function buildCustomSectionsLines(categories, entries, assistant, nowMs) {
-  const lines = [];
-  for (const c of categories.filter(isVisibleDoc).slice(0, MAX_CUSTOM_CATEGORIES)) {
-    const items = entries.filter((e) => e.data?.categoryId === c.id && isDocPublishedAt(e, nowMs)).slice(0, MAX_CUSTOM_ITEMS);
-    lines.push('', `## ${bi(c.data.nameAr, c.data.nameEn)} (page /section/${str(c.data.slug)})`);
-    const intro = bi(clip(c.data.introAr, 300), clip(c.data.introEn, 300));
-    if (intro) lines.push(intro);
-    for (const e of items) {
-      const d = e.data;
-      const linkLabel = bi(d.externalLabelAr, d.externalLabelEn) || 'link';
-      lines.push(
-        `- ${unconfirmedTag(d.sample, assistant)}${bi(d.titleAr, d.titleEn)}` +
-        `${opt(': ', bi(clip(d.descAr, 300), clip(d.descEn, 300)))}` +
-        `${opt('; phone ', str(d.contactPhone))}${opt(`; ${linkLabel}: `, str(d.externalUrl))}`,
-      );
-    }
-  }
-  return lines;
+function formatCustomEntryLine(e, assistant) {
+  const d = e.data;
+  const linkLabel = bi(d.externalLabelAr, d.externalLabelEn) || 'link';
+  return (
+    `- ${unconfirmedTag(d.sample, assistant)}${bi(d.titleAr, d.titleEn)}` +
+    `${opt(': ', bi(clip(d.descAr, 300), clip(d.descEn, 300)))}` +
+    `${opt('; phone ', str(d.contactPhone))}${opt(`; ${linkLabel}: `, str(d.externalUrl))}`
+  );
 }
 
-function buildCustomPagesLines(pages, nowMs) {
-  const lines = [];
-  for (const p of pages.filter((x) => isDocPublishedAt(x, nowMs)).slice(0, MAX_CUSTOM_PAGES)) {
-    lines.push('', `## ${bi(p.data.titleAr, p.data.titleEn)} (page /page/${str(p.data.slug)})`);
-    const sub = bi(p.data.subtitleAr, p.data.subtitleEn);
-    if (sub) lines.push(sub);
-    let budget = PAGE_TEXT_BUDGET;
-    for (const b of asList(p.data.blocks)) {
-      const line = formatCustomPageBlock(b);
-      if (!line || budget - line.length < 0) continue;
-      budget -= line.length;
-      lines.push(line);
-    }
-  }
-  return lines;
-}
-
-function buildCustomContentLines({ categories, entries, pages, features, assistant, nowMs }) {
+function formatCustomSection(c, ctx) {
+  const { entries, assistant, nowMs } = ctx;
+  const items = entries
+    .filter((e) => e.data?.categoryId === c.id && isDocPublishedAt(e, nowMs))
+    .slice(0, MAX_CUSTOM_ITEMS);
+  const intro = bi(clip(c.data.introAr, 300), clip(c.data.introEn, 300));
   return [
-    ...(isSectionEnabled(features, 'customSections') ? buildCustomSectionsLines(categories, entries, assistant, nowMs) : []),
-    ...(isSectionEnabled(features, 'customPages') ? buildCustomPagesLines(pages, nowMs) : []),
+    '',
+    `## ${bi(c.data.nameAr, c.data.nameEn)} (page /section/${str(c.data.slug)})`,
+    ...(intro ? [intro] : []),
+    ...items.map((e) => formatCustomEntryLine(e, assistant)),
+  ];
+}
+
+function buildCustomSectionsLines(ctx) {
+  return ctx.categories
+    .filter(isVisibleDoc)
+    .slice(0, MAX_CUSTOM_CATEGORIES)
+    .flatMap((c) => formatCustomSection(c, ctx));
+}
+
+function collectBudgetedPageBlocks(blocks) {
+  const lines = [];
+  let budget = PAGE_TEXT_BUDGET;
+  for (const b of asList(blocks)) {
+    const line = formatCustomPageBlock(b);
+    if (!line || budget - line.length < 0) continue;
+    budget -= line.length;
+    lines.push(line);
+  }
+  return lines;
+}
+
+function formatCustomPage(p) {
+  const sub = bi(p.data.subtitleAr, p.data.subtitleEn);
+  return [
+    '',
+    `## ${bi(p.data.titleAr, p.data.titleEn)} (page /page/${str(p.data.slug)})`,
+    ...(sub ? [sub] : []),
+    ...collectBudgetedPageBlocks(p.data.blocks),
+  ];
+}
+
+function buildCustomPagesLines(ctx) {
+  return ctx.pages
+    .filter((x) => isDocPublishedAt(x, ctx.nowMs))
+    .slice(0, MAX_CUSTOM_PAGES)
+    .flatMap(formatCustomPage);
+}
+
+function buildCustomContentLines(ctx) {
+  return [
+    ...(isSectionEnabled(ctx.features, 'customSections') ? buildCustomSectionsLines(ctx) : []),
+    ...(isSectionEnabled(ctx.features, 'customPages') ? buildCustomPagesLines(ctx) : []),
   ];
 }
 
@@ -934,7 +984,7 @@ export async function buildWorkerGrounding(data, now = new Date()) {
     ...buildGroundingRuleLines(ctx),
     ...(await buildContactsAndAlertsLines(ctx)),
     ...buildScheduleLines(ctx),
-    ...buildMeetingsLines(ctx.meetings, ctx.features, ctx.assistant, ctx.todayIso),
+    ...buildMeetingsLines(ctx),
     ...buildActivitiesLines(ctx.activities, ctx.features, ctx.assistant),
     ...buildFacilitiesLines(ctx.facilities, ctx.features, ctx.assistant),
     ...buildHistoryLines(ctx.church, ctx.features),
