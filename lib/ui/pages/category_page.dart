@@ -68,6 +68,7 @@ class CategoryPage extends ConsumerWidget {
         final shareUrl = shareableUrlForPath(path, english: !context.isAr);
         return PageBody(
           key: Key('category-${c.slug}'),
+          eager: (highlightId ?? '').isNotEmpty,
           header: PageHeader(title: title, icon: categoryIcon(c.icon)),
           children: [
             if (intro.isNotEmpty)

@@ -82,7 +82,7 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
   Widget build(BuildContext context) {
     final lits = ref.watch(liturgiesProvider);
     final seasons = ref.watch(seasonsProvider);
-    final now = ref.watch(nowProvider).value ?? DateTime.now();
+    final now = ref.watch(seasonsScheduleNowProvider);
 
     // Open the seasonal view by default while a season that REPLACES the
     // regular schedule is in effect (an additive evening revival keeps the
@@ -103,13 +103,14 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
     final waitingForPages = primaryEmpty && linked.waiting;
     final suppressEmpty = primaryEmpty && linked.hasPages;
 
+    final hasNoNextMass = ref.watch(nextMassProvider.select((r) => r.next == null));
     final showScheduleShareFallback = !suppressEmpty &&
         !waitingForPages &&
         lits.hasValue &&
-        ((!seasons.hasValue && seasons.hasError) ||
-            computeNextMass(liturgies: allLits, seasons: allSeasons, now: now).next == null);
+        ((!seasons.hasValue && seasons.hasError) || hasNoNextMass);
 
     return PageBody(
+      eager: (widget.highlightId ?? '').isNotEmpty,
       header: CustomizablePageHeader(
           pageKey: CustomizablePages.schedule,
           

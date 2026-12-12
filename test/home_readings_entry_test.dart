@@ -110,8 +110,13 @@ Finder _findHeroReadingsButton() => find.descendant(
       matching: find.byKey(const Key('heroReadingsButton')),
     );
 
-Finder _expectDirectoryReadingsCard({required String title, required String subtitle}) {
+Future<Finder> _expectDirectoryReadingsCard(
+  WidgetTester tester, {
+  required String title,
+  required String subtitle,
+}) async {
   final dir = find.byKey(const ValueKey('home-directory'));
+  await tester.scrollUntilVisible(dir, 400, scrollable: find.byType(Scrollable).last);
   expect(dir, findsOneWidget);
   final card = find.descendant(
     of: dir,
@@ -207,7 +212,8 @@ Future<void> _testHeroReadingsWithSeasonalLiturgy(WidgetTester tester) async {
 Future<void> _testServiceDirectoryReadingsCard(WidgetTester tester) async {
   // English (LTR)
   final enNavigated = await _pumpHome(tester, _cairo(2026, 11, 4, 10));
-  final enCard = _expectDirectoryReadingsCard(
+  final enCard = await _expectDirectoryReadingsCard(
+    tester,
     title: 'Daily readings',
     subtitle: "Today's Katameros and Synaxarium readings",
   );
@@ -223,7 +229,8 @@ Future<void> _testServiceDirectoryReadingsCard(WidgetTester tester) async {
     _cairo(2026, 11, 4, 10),
     const _HomePumpOptions(locale: Locale('ar')),
   );
-  _expectDirectoryReadingsCard(
+  await _expectDirectoryReadingsCard(
+    tester,
     title: 'قراءات اليوم',
     subtitle: 'قراءات القطمارس والسنكسار اليومية',
   );
@@ -241,6 +248,7 @@ Future<void> _testReadingsFeatureToggleHidesEntries(WidgetTester tester) async {
   expect(find.descendant(of: hero, matching: find.text('Daily readings')), findsNothing);
 
   final dir = find.byKey(const ValueKey('home-directory'));
+  await tester.scrollUntilVisible(dir, 400, scrollable: find.byType(Scrollable).last);
   expect(find.descendant(of: dir, matching: find.text('Daily readings')), findsNothing);
   expect(find.descendant(of: dir, matching: find.text("Today's Katameros and Synaxarium readings")), findsNothing);
   // Other directory cards remain visible.
@@ -256,9 +264,11 @@ Future<void> _expectResponsiveReadingsEntry(WidgetTester tester, Locale locale, 
   expect(tester.takeException(), isNull, reason: 'overflow at ${locale.languageCode} ${width}px');
   expect(find.byKey(const Key('heroReadingsButton')), findsOneWidget,
       reason: 'hero readings button missing at ${locale.languageCode} ${width}px');
+  final dir = find.byKey(const ValueKey('home-directory'));
+  await tester.scrollUntilVisible(dir, 400, scrollable: find.byType(Scrollable).last);
   expect(
     find.descendant(
-      of: find.byKey(const ValueKey('home-directory')),
+      of: dir,
       matching: find.text(locale.languageCode == 'ar' ? 'قراءات اليوم' : 'Daily readings'),
     ),
     findsOneWidget,

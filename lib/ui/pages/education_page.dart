@@ -53,13 +53,14 @@ class EducationPage extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final now = ref.watch(nowProvider).value ?? DateTime.now();
-    final cairoNow = CairoTime.fromInstant(now);
+    final cairoDate = ref.watch(cairoDateProvider);
+    final cairoNow = CairoTime.fromInstant(cairoDate);
     // FR-E-03: meetings held today (Cairo calendar) get a "Today" badge.
     final todayWeekday = cairoNow.weekday;
     bool isCurrent(Meeting m) =>
         m.weekday == null || isWithinValidityDates(m.validFrom, m.validUntil, cairoNow);
     return PageBody(
+      eager: (highlightId ?? '').isNotEmpty,
       header: CustomizablePageHeader(
           pageKey: CustomizablePages.education,
           title: context.tr('education'), subtitle: context.tr('dir_edu'), icon: Icons.school_rounded),
@@ -124,16 +125,20 @@ class _TimelineItem extends ConsumerWidget {
     final detail = cardDetailPath(DetailKind.meeting, m.id, m.details);
     // The meeting's own Facebook / WhatsApp links are "socials" (ADR-020).
     final socials = itemSocialsShown(m.details, ref.watch(featuresProvider));
-    final now = ref.watch(nowProvider).value ?? DateTime.now();
-    final nextStart = nextValidWeeklyStart(
-      m.weekday == null ? const [] : [m.weekday!],
-      parseHm(m.start),
-      now,
-      window: ValidityWindow(validFrom: m.validFrom, validUntil: m.validUntil),
-    );
-    final showRemind = nextStart != null &&
-        !nextStart.isBefore(now) &&
-        ref.watch(pushSettingsProvider.select((p) => p.remindsFor(EventKey.meeting(m.id))));
+    final remindsEnabled = ref.watch(pushSettingsProvider.select((p) => p.remindsFor(EventKey.meeting(m.id))));
+    final nextStart = !remindsEnabled
+        ? null
+        : ref.watch(nowProvider.select((n) {
+            final now = n.value ?? DateTime.now();
+            final next = nextValidWeeklyStart(
+              m.weekday == null ? const [] : [m.weekday!],
+              parseHm(m.start),
+              now,
+              window: ValidityWindow(validFrom: m.validFrom, validUntil: m.validUntil),
+            );
+            return next != null && !next.isBefore(now) ? next : null;
+          }));
+    final showRemind = nextStart != null;
     return IntrinsicHeight(
       child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         ExcludeSemantics(

@@ -28,6 +28,7 @@ class AboutPage extends ConsumerWidget {
     final waitingForPages = linked.waiting;
     final hasLinkedPages = linked.hasPages;
     return PageBody(
+      eager: (highlightId ?? '').isNotEmpty,
       header: CustomizablePageHeader(
           pageKey: CustomizablePages.about,
           title: context.tr('about'), subtitle: context.tr('dir_about'), icon: Icons.church_rounded),

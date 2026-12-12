@@ -28,6 +28,7 @@ class PublicServicesPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     return PageBody(
+      eager: (highlightId ?? '').isNotEmpty,
       header: CustomizablePageHeader(
           pageKey: CustomizablePages.services,
           

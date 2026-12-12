@@ -145,54 +145,24 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     return SearchSourcePhase.loading;
   }
 
-  ({SiteSearchInput input, SearchSourceStates sources}) _watchSearchData() {
+  ({SiteSearchIndex index, FeatureSettings features, SearchSourceStates sources}) _watchSearchData() {
     final features = ref.watch(featuresProvider);
-    final now = ref.watch(nowProvider).value ?? DateTime.now();
-    final liturgies = ref.watch(liturgiesProvider);
-    final seasons = ref.watch(seasonsProvider);
-    final meetings = ref.watch(meetingsProvider);
-    final activities = ref.watch(activitiesProvider);
-    final facilities = ref.watch(facilitiesProvider);
-    final priests = ref.watch(priestsProvider);
-    final saints = ref.watch(saintsProvider);
-    final milestones = ref.watch(milestonesProvider);
-    final settings = ref.watch(settingsProvider);
-    final categories = ref.watch(categoriesProvider);
-    final entries = ref.watch(entriesProvider);
-    final pages = ref.watch(customPagesProvider);
-
-    return (
-      input: SiteSearchInput(
-        features: features,
-        now: now,
-        liturgies: liturgies.value ?? const [],
-        seasons: seasons.value ?? const [],
-        meetings: meetings.value ?? const [],
-        activities: activities.value ?? const [],
-        facilities: facilities.value ?? const [],
-        priests: priests.value ?? const [],
-        saints: saints.value ?? const [],
-        milestones: milestones.value ?? const [],
-        settings: settings.value,
-        categories: categories.value ?? const [],
-        entries: entries.value ?? const [],
-        pages: pages.value ?? const [],
-      ),
-      sources: SearchSourceStates(
-        liturgies: _phaseOf(liturgies),
-        seasons: _phaseOf(seasons),
-        meetings: _phaseOf(meetings),
-        activities: _phaseOf(activities),
-        facilities: _phaseOf(facilities),
-        priests: _phaseOf(priests),
-        saints: _phaseOf(saints),
-        milestones: _phaseOf(milestones),
-        settings: _phaseOf(settings),
-        categories: _phaseOf(categories),
-        entries: _phaseOf(entries),
-        pages: _phaseOf(pages),
-      ),
+    final index = ref.watch(siteSearchIndexProvider);
+    final sources = SearchSourceStates(
+      liturgies: ref.watch(liturgiesProvider.select(_phaseOf)),
+      seasons: ref.watch(seasonsProvider.select(_phaseOf)),
+      meetings: ref.watch(meetingsProvider.select(_phaseOf)),
+      activities: ref.watch(activitiesProvider.select(_phaseOf)),
+      facilities: ref.watch(facilitiesProvider.select(_phaseOf)),
+      priests: ref.watch(priestsProvider.select(_phaseOf)),
+      saints: ref.watch(saintsProvider.select(_phaseOf)),
+      milestones: ref.watch(milestonesProvider.select(_phaseOf)),
+      settings: ref.watch(settingsProvider.select(_phaseOf)),
+      categories: ref.watch(categoriesProvider.select(_phaseOf)),
+      entries: ref.watch(entriesProvider.select(_phaseOf)),
+      pages: ref.watch(customPagesProvider.select(_phaseOf)),
     );
+    return (index: index, features: features, sources: sources);
   }
 
   void _retryFailedSources(FeatureSettings features, SearchSourceStates sources) {
@@ -396,9 +366,9 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       viewState = const SearchViewState(kind: SearchViewKind.idle);
     } else {
       final watched = _watchSearchData();
-      features = watched.input.features;
+      features = watched.features;
       sources = watched.sources;
-      groups = searchSite(_query, watched.input);
+      groups = watched.index.search(_query);
       viewState = resolveSearchViewState(
         hasQuery: true,
         groups: groups,

@@ -54,6 +54,7 @@ class _ActivitiesPageState extends ConsumerState<ActivitiesPage> {
   @override
   Widget build(BuildContext context) {
     return PageBody(
+      eager: (widget.highlightId ?? '').isNotEmpty,
       header: CustomizablePageHeader(
           pageKey: CustomizablePages.activities,
           title: context.tr('activities'), subtitle: context.tr('dir_act'), icon: Icons.groups_rounded),
