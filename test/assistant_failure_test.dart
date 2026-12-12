@@ -64,14 +64,23 @@ SeedData _loadSeed() => SeedData(
       jsonDecode(File('assets/seed/seed.json').readAsStringSync()) as Map<String, dynamic>,
     );
 
+class _PageOptions {
+  const _PageOptions({
+    this.online = true,
+    this.locale = 'ar',
+    this.size = const Size(400, 800),
+  });
+  final bool online;
+  final String locale;
+  final Size size;
+}
+
 Future<GoRouter> _pumpAssistantPage(
-  WidgetTester tester, {
-  required _StubModel model,
-  bool online = true,
-  String locale = 'ar',
-  Size size = const Size(400, 800),
+  WidgetTester tester,
+  _StubModel model, {
+  _PageOptions options = const _PageOptions(),
 }) async {
-  tester.view.physicalSize = size;
+  tester.view.physicalSize = options.size;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   final router = GoRouter(
@@ -83,17 +92,17 @@ Future<GoRouter> _pumpAssistantPage(
   );
   addTearDown(router.dispose);
   await tester.pumpWidget(ProviderScope(
-    key: ValueKey('ask-fail-$locale-${size.width}-$online-${identityHashCode(model)}'),
+    key: ValueKey('ask-fail-${options.locale}-${options.size.width}-${options.online}-${identityHashCode(model)}'),
     overrides: [
       repositoryProvider.overrideWithValue(SeedRepository(_loadSeed())),
       assistantVisibleProvider.overrideWithValue(true),
       firebaseStatusProvider.overrideWithValue(const FirebaseStatus(available: true, appCheckActive: true)),
-      connectivityProvider.overrideWithValue(AsyncData(online)),
+      connectivityProvider.overrideWithValue(AsyncData(options.online)),
       assistantModelProvider.overrideWithValue(model),
       assistantUsageStoreProvider.overrideWith((ref) async => MemoryUsageStore()),
     ],
     child: MaterialApp.router(
-      locale: Locale(locale),
+      locale: Locale(options.locale),
       supportedLocales: const [Locale('ar'), Locale('en')],
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
       routerConfig: router,
@@ -103,12 +112,19 @@ Future<GoRouter> _pumpAssistantPage(
   return router;
 }
 
+Future<void> _submitQuestion(WidgetTester tester, String question, {String tooltip = 'إرسال'}) async {
+  await tester.enterText(find.byKey(const Key('askInput')), question);
+  await tester.tap(find.byTooltip(tooltip));
+  await tester.pumpAndSettle();
+}
+
 void main() {
   setUpAll(CairoTime.ensureInitialized);
   _registerClassificationTests();
   _registerRetryTests();
   _registerAndroidGatingTests();
-  _registerWidgetTests();
+  _registerOfflineWidgetTests();
+  _registerFailureRenderingTests();
 }
 
 void _registerClassificationTests() {
@@ -268,15 +284,12 @@ void _registerAndroidGatingTests() {
   });
 }
 
-void _registerWidgetTests() {
-  group('AssistantPage offline pre-check and typed failure UI', () {
+void _registerOfflineWidgetTests() {
+  group('AssistantPage offline pre-check', () {
     testWidgets('short-circuits when connectivityProvider is offline and navigates via /contact chip', (tester) async {
       final model = _StubModel(reply: 'Should never run');
-      final router = await _pumpAssistantPage(tester, model: model, online: false, locale: 'ar');
-
-      await tester.enterText(find.byKey(const Key('askInput')), 'متى قداس الجمعة؟');
-      await tester.tap(find.byTooltip('إرسال'));
-      await tester.pumpAndSettle();
+      final router = await _pumpAssistantPage(tester, model, options: const _PageOptions(online: false));
+      await _submitQuestion(tester, 'متى قداس الجمعة؟');
 
       expect(
         (model.calls, find.textContaining('مفيش اتصال بالإنترنت').evaluate().length, find.byKey(const Key('askRetryButton')).evaluate().length),
@@ -290,7 +303,11 @@ void _registerWidgetTests() {
         ('/contact', 1),
       );
     });
+  });
+}
 
+void _registerFailureRenderingTests() {
+  group('AssistantPage typed failure UI', () {
     testWidgets('renders tailored everyday-Arabic message, /contact chip, and retry rules for each failure kind',
         (tester) async {
       final cases = <(Object, String, bool)>[
@@ -301,11 +318,8 @@ void _registerWidgetTests() {
         (Exception('unexpected boom'), 'حصلت مشكلة ومقدرناش نرد دلوقتي', true),
       ];
       for (final (err, expectedAr, expectRetry) in cases) {
-        final model = _StubModel(error: err);
-        await _pumpAssistantPage(tester, model: model, locale: 'ar');
-        await tester.enterText(find.byKey(const Key('askInput')), 'متى القداس؟');
-        await tester.tap(find.byTooltip('إرسال'));
-        await tester.pumpAndSettle();
+        await _pumpAssistantPage(tester, _StubModel(error: err));
+        await _submitQuestion(tester, 'متى القداس؟');
 
         expect(
           (
@@ -326,11 +340,12 @@ void _registerWidgetTests() {
         (Size(1400, 900), 'en', 'Send'),
       ];
       for (final (size, locale, sendTooltip) in viewports) {
-        final model = _StubModel(error: Exception('503 overloaded'));
-        await _pumpAssistantPage(tester, model: model, locale: locale, size: size);
-        await tester.enterText(find.byKey(const Key('askInput')), 'When is mass?');
-        await tester.tap(find.byTooltip(sendTooltip));
-        await tester.pumpAndSettle();
+        await _pumpAssistantPage(
+          tester,
+          _StubModel(error: Exception('503 overloaded')),
+          options: _PageOptions(locale: locale, size: size),
+        );
+        await _submitQuestion(tester, 'When is mass?', tooltip: sendTooltip);
 
         expect(
           (
