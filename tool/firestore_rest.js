@@ -523,6 +523,51 @@ export async function commitWrites(projectId, token, writes, fetchImpl = fetch) 
   return await res.json();
 }
 
+export const GRPC_STATUS_OK = 0;
+export const GRPC_STATUS_NOT_FOUND = 5;
+export const GRPC_STATUS_FAILED_PRECONDITION = 9;
+
+export function firestoreDocName(projectId, docPath) {
+  return `projects/${projectId}/databases/(default)/documents/${docPath}`;
+}
+
+export function buildDeleteWrite(projectId, docPath, currentUpdateTime = null) {
+  const write = { delete: firestoreDocName(projectId, docPath) };
+  if (currentUpdateTime) write.currentDocument = { updateTime: currentUpdateTime };
+  return write;
+}
+
+export function buildPatchWrite(projectId, docPath, fields, maskFields, currentUpdateTime = null) {
+  const write = {
+    update: { name: firestoreDocName(projectId, docPath), fields: toFirestoreFields(fields) },
+    updateMask: { fieldPaths: maskFields },
+  };
+  if (currentUpdateTime) write.currentDocument = { updateTime: currentUpdateTime };
+  return write;
+}
+
+/**
+ * Applies independent writes via Firestore REST :batchWrite. Per-write errors
+ * (e.g. gRPC code 9 FAILED_PRECONDITION, 5 NOT_FOUND) are reported in `status[]`.
+ */
+export async function batchWriteDocs(projectId, token, writes, fetchImpl = fetch) {
+  const url = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents:batchWrite`;
+  const res = await fetchWithRetry(fetchImpl, url, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ writes }),
+  });
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(`Firestore batchWrite failed (${res.status}): ${text}`);
+  }
+  const json = await res.json();
+  return {
+    writeResults: Array.isArray(json?.writeResults) ? json.writeResults : [],
+    status: Array.isArray(json?.status) ? json.status : [],
+  };
+}
+
 /**
  * Runs a structured query against Firestore via :runQuery endpoint.
  *
