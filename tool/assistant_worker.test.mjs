@@ -1347,3 +1347,49 @@ test('degrades gracefully without HTTP 500 when PUSH_KV.get throws synchronously
   }
 });
 
+test('fetchJwksFromNetwork passes AbortSignal and returns 401 unauthorized on abort', async () => {
+  _resetAssistantWorkerCachesForTesting();
+  const kp = await keyPairPromise;
+  const token = await signFirebaseJwt(kp, { payload: { sub: 'uid-jwks-abort' } });
+  const signals = [];
+  const fetchImpl = async (url, init) => {
+    if (String(url) === FIREBASE_JWKS_URL) {
+      signals.push(init?.signal);
+      throw new DOMException('The operation was aborted.', 'AbortError');
+    }
+    throw new Error(`Unexpected fetch URL: ${url}`);
+  };
+
+  const res = await call(
+    { GEMINI_API_KEY: 'secret', PUSH_KV: kv() },
+    okBody,
+    { token, fetchImpl },
+  );
+  assert.equal(res.status, 401);
+  assert.equal(JSON.parse(await res.text()).error, 'unauthorized');
+  assert.ok(signals.length >= 1, 'must attempt JWKS fetch');
+  assert.ok(signals.every((s) => s instanceof AbortSignal), 'every JWKS fetch must receive an AbortSignal');
+});
+
+test('callGemini passes AbortSignal and returns 502 model error on abort', async () => {
+  _resetAssistantWorkerCachesForTesting();
+  const kp = await keyPairPromise;
+  const token = await signFirebaseJwt(kp, { payload: { sub: 'uid-gemini-abort' } });
+  let geminiSignal = null;
+  const { fetchImpl, stats } = makeFetch(kp.jwks, (_url, init) => {
+    geminiSignal = init?.signal;
+    throw new DOMException('The operation was aborted.', 'AbortError');
+  });
+
+  const res = await call(
+    { GEMINI_API_KEY: 'secret', PUSH_KV: kv() },
+    okBody,
+    { token, fetchImpl },
+  );
+  assert.equal(res.status, 502);
+  assert.equal(JSON.parse(await res.text()).error, 'model');
+  assert.equal(stats.geminiCalls, 1);
+  assert.ok(geminiSignal instanceof AbortSignal, 'Gemini fetch must receive an AbortSignal');
+});
+
+

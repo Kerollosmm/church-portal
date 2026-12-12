@@ -276,3 +276,73 @@ test('syncDailyReadingsAndSynaxarium: executes full sync to Firestore and KV on 
   assert.equal(kvPutVal.titleAr, 'تذكار سنوي');
   assert.equal(kvTtl, 7 * 86400);
 });
+
+test('syncDailyReadingsAndSynaxarium: attaches AbortSignal and retries once on Katameros HTTP 503', async () => {
+  let attempts = 0;
+  const signals = [];
+  const rawPayload = {
+    title: 'تذكار عابر',
+    copticDate: '3/3/1743',
+    sections: [
+      {
+        id: 3,
+        title: 'القداس',
+        subSections: [
+          {
+            id: 1,
+            title: 'المزمور والإنجيل',
+            readings: [
+              { id: 1, title: 'المزمور', passages: [{ bookId: 19, ref: '23:1', verses: [{ text: 'الرب راعي' }] }] },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+
+  const mockFetch = async (_url, init) => {
+    attempts += 1;
+    signals.push(init?.signal);
+    if (attempts === 1) return new Response('Service Unavailable', { status: 503 });
+    return new Response(JSON.stringify(rawPayload), { status: 200 });
+  };
+  const mockKv = { get: async () => null, put: async () => {} };
+
+  const res = await syncDailyReadingsAndSynaxarium(
+    { PUSH_KV: mockKv },
+    { targetDate: '2026-11-12', fetchImpl: mockFetch },
+  );
+
+  assert.equal(res.status, 'ok');
+  assert.equal(res.readingsCount, 1);
+  assert.equal(attempts, 2);
+  assert.ok(signals.every((s) => s instanceof AbortSignal));
+});
+
+test('syncDailyReadingsAndSynaxarium: returns graceful error after 2 aborted Katameros attempts', async () => {
+  let attempts = 0;
+  const signals = [];
+  const origError = console.error;
+  console.error = () => {};
+
+  const mockFetch = async (_url, init) => {
+    attempts += 1;
+    signals.push(init?.signal);
+    throw new DOMException('The operation was aborted.', 'AbortError');
+  };
+  const mockKv = { get: async () => null, put: async () => {} };
+
+  try {
+    const res = await syncDailyReadingsAndSynaxarium(
+      { PUSH_KV: mockKv },
+      { targetDate: '2026-11-12', fetchImpl: mockFetch },
+    );
+    assert.equal(res.status, 'error');
+    assert.equal(res.readingsCount, 0);
+    assert.equal(attempts, 2);
+    assert.ok(signals.every((s) => s instanceof AbortSignal));
+  } finally {
+    console.error = origError;
+  }
+});
+
