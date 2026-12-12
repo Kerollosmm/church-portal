@@ -3661,16 +3661,15 @@ class DocEditorState extends State<DocEditor> {
     final page = CustomPage.fromMap(widget.docId ?? 'preview', collected);
     final pendingHero = _pending['image'];
     final pendingAlt = _text['image']?.text.trim() ?? '';
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        fullscreenDialog: true,
-        builder: (_) => PagePreviewScreen(
-          page: page,
-          pendingHeroBytes: pendingHero?.bytes,
-          pendingHeroAlt: pendingAlt,
-          media: widget.media,
-          englishEnabled: widget.englishEnabled,
-        ),
+    pushAdminRoute<void>(
+      context,
+      fullscreenDialog: true,
+      builder: (_) => PagePreviewScreen(
+        page: page,
+        pendingHeroBytes: pendingHero?.bytes,
+        pendingHeroAlt: pendingAlt,
+        media: widget.media,
+        englishEnabled: widget.englishEnabled,
       ),
     );
   }

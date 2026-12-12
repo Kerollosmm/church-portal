@@ -15,6 +15,9 @@ void registerDiscardHandler(DiscardHandler handler) => impl.registerDiscardHandl
 void unregisterDiscardHandler(DiscardHandler handler) => impl.unregisterDiscardHandler(handler);
 
 @visibleForTesting
+int get debugDirtyTokenCount => impl.debugDirtyTokenCount;
+
+@visibleForTesting
 void debugTriggerBeforeUnload() => impl.debugTriggerBeforeUnload();
 
 @visibleForTesting
@@ -74,6 +77,19 @@ class UnsavedGuardRegistry extends ChangeNotifier {
 
   bool get isDirty => _dirtyTokens.isNotEmpty;
   int get dirtyCount => _dirtyTokens.length;
+  bool get isDisposed => _disposed;
+
+  @override
+  void addListener(VoidCallback listener) {
+    if (_disposed) return;
+    super.addListener(listener);
+  }
+
+  @override
+  void removeListener(VoidCallback listener) {
+    if (_disposed) return;
+    super.removeListener(listener);
+  }
 
   void register(Object token) {
     if (_dirtyTokens.add(token)) {
@@ -127,6 +143,39 @@ class UnsavedGuardScope extends InheritedNotifier<UnsavedGuardRegistry> {
     final elem = context.getElementForInheritedWidgetOfExactType<UnsavedGuardScope>();
     return (elem?.widget as UnsavedGuardScope?)?.notifier;
   }
+}
+
+/// Pushes a route onto [Navigator.of(context)] while bridging any active
+/// [UnsavedGuardScope] so pushed editors (e.g. `DocEditor`) report dirty state
+/// back to `AdminDashboard` and `AdminSessionGuard`.
+Future<T?> pushAdminRoute<T>(
+  BuildContext context, {
+  required WidgetBuilder builder,
+  bool fullscreenDialog = false,
+}) {
+  final registry = UnsavedGuardScope.registryOf(context);
+  return Navigator.of(context).push<T>(
+    MaterialPageRoute<T>(
+      fullscreenDialog: fullscreenDialog,
+      builder: (routeContext) {
+        final child = builder(routeContext);
+        if (registry == null || registry.isDisposed) return child;
+        return UnsavedGuardScope(registry: registry, child: child);
+      },
+    ),
+  );
+}
+
+/// Pops all pushed routes and modal dialogs above [context]'s hosting route on
+/// the root [Navigator], bypassing [PopScope] so forced sign-out or account
+/// revocation never strands a dirty editor above the login or locked screen.
+void popRoutesAboveAdmin(BuildContext context) {
+  if (!context.mounted) return;
+  final adminRoute = ModalRoute.of(context);
+  if (adminRoute != null && adminRoute.isCurrent) return;
+  final nav = Navigator.maybeOf(context, rootNavigator: true);
+  if (nav == null) return;
+  nav.popUntil((route) => identical(route, adminRoute) || route.isFirst);
 }
 
 /// Protects unsaved edits against accidental navigation and browser closing.

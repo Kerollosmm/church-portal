@@ -83,11 +83,22 @@ class _AdminPageState extends ConsumerState<AdminPage> {
   Stream<AdminAccess>? _accessStream;
   Future<AdminAccess> Function()? _loadAccess;
   VoidCallback? _onSignOut;
+  bool _hadAuthenticatedUser = false;
+  bool _popScheduled = false;
 
   @override
   void initState() {
     super.initState();
     _loadRememberMe();
+  }
+
+  void _schedulePopAboveAdmin() {
+    if (_popScheduled) return;
+    _popScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _popScheduled = false;
+      if (mounted) popRoutesAboveAdmin(context);
+    });
   }
 
   void _syncRepo(AdminRepository? repo) {
@@ -132,6 +143,7 @@ class _AdminPageState extends ConsumerState<AdminPage> {
   }
 
   Future<void> _handleSignOut(AdminRepository repo) async {
+    popRoutesAboveAdmin(context);
     await _setRememberMe(false);
     await repo.signOut();
   }
@@ -165,6 +177,10 @@ class _AdminPageState extends ConsumerState<AdminPage> {
         }
         if (user == null) {
           _clearUser();
+          if (_hadAuthenticatedUser) {
+            _hadAuthenticatedUser = false;
+            _schedulePopAboveAdmin();
+          }
           return _AdminFrame(
             child: AdminLoginForm(
               onSignIn: repo.signInWithPersistence,
@@ -173,6 +189,7 @@ class _AdminPageState extends ConsumerState<AdminPage> {
             ),
           );
         }
+        _hadAuthenticatedUser = true;
         _syncUser(repo, user.uid);
         return AdminCheckGate(
           key: ValueKey(user.uid),
@@ -262,6 +279,17 @@ class _AdminCheckGateState extends State<AdminCheckGate> {
   DateTime? _expiredForTarget;
   AdminAccess? _lastLiveAccess;
   int _expiryGen = 0;
+  bool _wasAllowed = false;
+  bool _popScheduled = false;
+
+  void _schedulePopAboveAdmin() {
+    if (_popScheduled) return;
+    _popScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _popScheduled = false;
+      if (mounted) popRoutesAboveAdmin(context);
+    });
+  }
 
   @override
   void didUpdateWidget(covariant AdminCheckGate oldWidget) {
@@ -378,7 +406,13 @@ class _AdminCheckGateState extends State<AdminCheckGate> {
             }
             if (live.hasError) {
               final retained = _lastLiveAccess;
-              if (retained == null) return _errorScreen(context);
+              if (retained == null) {
+                if (_wasAllowed) {
+                  _wasAllowed = false;
+                  _schedulePopAboveAdmin();
+                }
+                return _errorScreen(context);
+              }
               return _forAccess(context, retained);
             }
             final current = live.data ?? _lastLiveAccess ?? adm.data ?? const AdminAccess(status: AdminAccountStatus.none);
@@ -399,6 +433,10 @@ class _AdminCheckGateState extends State<AdminCheckGate> {
     _ensureExpiryTimer(access);
 
     if (!access.isAllowed) {
+      if (_wasAllowed) {
+        _wasAllowed = false;
+        _schedulePopAboveAdmin();
+      }
       final (IconData icon, String message) = switch (access.status) {
         AdminAccountStatus.stopped => (Icons.pause_circle_outline, context.tr('adminStoppedAccount')),
         AdminAccountStatus.expired => (
@@ -428,6 +466,7 @@ class _AdminCheckGateState extends State<AdminCheckGate> {
         ),
       );
     }
+    _wasAllowed = true;
     return AdminDashboard(
       repo: widget.repo,
       uid: widget.uid,
@@ -757,13 +796,18 @@ class _AdminDashboardState extends State<AdminDashboard> {
     if (mounted) setState(() => _current = id);
   }
 
+  void _handleSessionSignOut() {
+    popRoutesAboveAdmin(context);
+    widget.onSignOut();
+  }
+
   Future<void> _handleSignOut(bool inDrawer) async {
     if (_unsaved.isDirty) {
       final discard = await confirmDiscardChanges(context);
       if (!discard || !mounted) return;
     }
     if (inDrawer && mounted) Navigator.of(context).pop();
-    widget.onSignOut();
+    _handleSessionSignOut();
   }
 
   bool get _isOwner => widget.role == AdminRoles.owner;
@@ -970,7 +1014,7 @@ class _AdminDashboardState extends State<AdminDashboard> {
           enabled: !widget.rememberMe,
           policy: widget.sessionPolicy,
           unsaved: _unsaved,
-          onSignOut: widget.onSignOut,
+          onSignOut: _handleSessionSignOut,
           child: ListenableBuilder(
             listenable: _unsaved,
             builder: (context, child) => PopScope(

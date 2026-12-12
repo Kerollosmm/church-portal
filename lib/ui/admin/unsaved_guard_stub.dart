@@ -28,6 +28,8 @@ VoidCallback addBeforeUnloadFlush(VoidCallback callback) {
   return () => _stubFlushCallbacks.remove(callback);
 }
 
+int get debugDirtyTokenCount => _dirtyCount;
+
 void debugTriggerBeforeUnload() {
   for (final cb in List<VoidCallback>.of(_stubFlushCallbacks)) {
     try {
