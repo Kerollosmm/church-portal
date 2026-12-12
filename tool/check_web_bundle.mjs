@@ -25,8 +25,6 @@ export const DEFAULT_DEFERRED_MODULES = [
   'ui/pages/assistant_page.dart',
   'ui/pages/category_page.dart',
   'data/app_check_providers.dart',
-  'data/error_reporting_sentry.dart',
-  'sentry_flutter',
   'ui/pages/contact_page.dart',
   'ui/pages/custom_page.dart',
   'ui/pages/education_page.dart',
@@ -40,6 +38,7 @@ export const DEFAULT_DEFERRED_MODULES = [
   'ui/widgets/apk_install_guide.dart',
   'data/web_push_repository.dart',
   'ui/widgets/reminder_sheet.dart',
+  'data/error_reporting_sentry.dart',
 ];
 
 export const DEFAULT_FORBIDDEN_MAIN_SOURCES = [
