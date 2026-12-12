@@ -202,17 +202,24 @@ class ScheduleIndex {
   int _replacesDayMassFlags(Iterable<Liturgy> liturgies, {tz.TZDateTime? dayStart}) {
     var flags = 0;
     for (final l in liturgies) {
-      if (!_isReplacesDayMass(l)) continue;
-      if (dayStart != null &&
-          (l.validFrom != null || l.validUntil != null) &&
-          !isWithinValidityDates(l.validFrom, l.validUntil, dayStart)) {
-        continue;
-      }
-      flags |= 1;
-      if (!l.sample) return 3;
+      final hit = _replacesDayMassFlagFor(l, dayStart);
+      if (hit == 0) continue;
+      if (hit == 3) return 3;
+      flags |= hit;
     }
     return flags;
   }
+
+  int _replacesDayMassFlagFor(Liturgy l, tz.TZDateTime? dayStart) {
+    if (!_isReplacesDayMass(l)) return 0;
+    if (dayStart != null && _replacesDayMassOutsideValidity(l, dayStart)) return 0;
+    if (!l.sample) return 3;
+    return 1;
+  }
+
+  bool _replacesDayMassOutsideValidity(Liturgy l, tz.TZDateTime dayStart) =>
+      (l.validFrom != null || l.validUntil != null) &&
+      !isWithinValidityDates(l.validFrom, l.validUntil, dayStart);
 
   /// Regular (`seasonKey == null`) liturgies matching [dayStart], preserving
   /// input order.
