@@ -1,10 +1,18 @@
+import 'dart:async';
 import 'dart:ui' show PointerDeviceKind;
 
+import 'package:church_portal/data/admin_repository.dart';
 import 'package:church_portal/domain/cairo_time.dart';
+import 'package:church_portal/ui/admin/admin_access.dart';
 import 'package:church_portal/ui/admin/admin_page.dart';
+import 'package:church_portal/ui/admin/admin_schema.dart';
+import 'package:church_portal/ui/admin/collection_list.dart';
+import 'package:church_portal/ui/admin/doc_editor.dart';
+import 'package:church_portal/ui/admin/page_preview.dart';
 import 'package:church_portal/ui/admin/session_policy.dart';
 import 'package:church_portal/ui/admin/unsaved_guard.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'admin_test_helpers.dart';
@@ -307,4 +315,318 @@ void main() {
       expect(find.text('متابعة التعديل'), findsNothing);
     });
   });
+
+  group('Pushed admin routes, root Overlay warning, and auth-exit cleanup', () {
+    testWidgets(
+      'pushed DocEditor from CollectionListScreen bridges UnsavedGuardScope dirty state and resets on save',
+      _testPushedDocEditorDirtyRegistration,
+    );
+    testWidgets(
+      'idle warning banner stays visible and hit-testable above DocEditor, PagePreviewScreen, and modal dialog at 320px x 200% RTL Arabic',
+      _testIdleWarningAbovePushedRoutesAt320x200,
+    );
+    testWidgets(
+      'idle limit confirms discard above dirty pushed DocEditor, honors Keep editing / Discard, and auto-signs out after 60s',
+      _testIdleLimitConfirmAndTimeoutOnPushedDocEditor,
+    );
+    testWidgets(
+      'AdminCheckGate live revocation (stopped, expired, removed) pops dirty DocEditor, PagePreviewScreen, and modal dialog cleanly',
+      _testAccessRevocationPopsEditorPreviewAndDialog,
+    );
+  });
+}
+
+TestAdminBackend _pagesAndPriestsRepo() => TestAdminBackend(
+      initialCollections: {
+        'priests': [
+          AdminDoc('p1', {'name': 'أبونا مرقس', 'status': 'serving', 'order': 10}),
+        ],
+        'pages': [
+          AdminDoc('pg1', {
+            'titleAr': 'التبرعات',
+            'slug': 'donations',
+            'visible': true,
+            'order': 10,
+          }),
+        ],
+      },
+    );
+
+class _SessionSignOutHost extends StatefulWidget {
+  final TestAdminBackend repo;
+  final String initial;
+
+  const _SessionSignOutHost({required this.repo, required this.initial});
+
+  @override
+  State<_SessionSignOutHost> createState() => _SessionSignOutHostState();
+}
+
+class _SessionSignOutHostState extends State<_SessionSignOutHost> {
+  bool _signedIn = true;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_signedIn) {
+      return Scaffold(
+        body: AdminLoginForm(
+          onSignIn: (_, _, {rememberMe = false}) async => setState(() => _signedIn = true),
+          onResetPassword: (_) async => true,
+        ),
+      );
+    }
+    return AdminDashboard(
+      repo: widget.repo,
+      uid: 'u1',
+      email: 'servant@church.org',
+      role: AdminRoles.editor,
+      initial: widget.initial,
+      rememberMe: false,
+      onSignOut: () => setState(() => _signedIn = false),
+    );
+  }
+}
+
+Future<void> _openFirstListItem(WidgetTester tester, String label) async {
+  final item = find.text(label);
+  if (item.evaluate().isEmpty) {
+    await tester.scrollUntilVisible(item, 200, scrollable: find.byType(Scrollable).first);
+  }
+  await tester.ensureVisible(item);
+  await tester.pumpAndSettle();
+  await tester.tap(item);
+  await tester.pumpAndSettle();
+  expect(find.byType(DocEditor), findsOneWidget);
+}
+
+Future<void> _testPushedDocEditorDirtyRegistration(WidgetTester tester) async {
+  final repo = _pagesAndPriestsRepo();
+  final unsaved = UnsavedGuardRegistry();
+  addTearDown(unsaved.dispose);
+
+  await tester.pumpWidget(adminTestApp(
+    UnsavedGuardScope(
+      registry: unsaved,
+      child: AdminSessionGuard(
+        enabled: true,
+        unsaved: unsaved,
+        onSignOut: () {},
+        child: CollectionListScreen(repo: repo, def: collectionById('priests')!),
+      ),
+    ),
+    locale: const Locale('ar'),
+  ));
+  await tester.pumpAndSettle();
+
+  await _openFirstListItem(tester, 'أبونا مرقس');
+  expect(unsaved.isDirty, isFalse);
+
+  await tester.enterText(find.byKey(const Key('field-name')), 'أبونا مرقس الجديد');
+  await tester.pump();
+  expect(unsaved.isDirty, isTrue);
+  expect(debugDirtyTokenCount, greaterThan(0));
+
+  await tester.tap(find.byKey(const Key('editor-save-top')));
+  await tester.pumpAndSettle();
+  expect(find.byType(DocEditor), findsNothing);
+  expect(unsaved.isDirty, isFalse);
+  expect(debugDirtyTokenCount, 0);
+}
+
+Future<void> _expectOverlayWarningDismissedOnTap(WidgetTester tester) async {
+  await tester.pump(const Duration(minutes: 29));
+  expect(find.byKey(const ValueKey('session-idle-warning')), findsOneWidget);
+  expect(tester.takeException(), isNull);
+
+  await tester.tap(find.byKey(const ValueKey('session-stay-btn')));
+  await tester.pump();
+  expect(find.byKey(const ValueKey('session-idle-warning')), findsNothing);
+}
+
+Future<void> _testIdleWarningAbovePushedRoutesAt320x200(WidgetTester tester) async {
+  tester.view.physicalSize = const Size(320, 600);
+  tester.view.devicePixelRatio = 1;
+  tester.platformDispatcher.textScaleFactorTestValue = 2.0;
+  addTearDown(tester.view.reset);
+  addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+
+  final repo = _pagesAndPriestsRepo();
+  final unsaved = UnsavedGuardRegistry();
+  addTearDown(unsaved.dispose);
+  var signedOut = 0;
+
+  await tester.pumpWidget(adminTestApp(
+    UnsavedGuardScope(
+      registry: unsaved,
+      child: AdminSessionGuard(
+        enabled: true,
+        unsaved: unsaved,
+        onSignOut: () => signedOut++,
+        child: CollectionListScreen(repo: repo, def: collectionById('pages')!),
+      ),
+    ),
+    locale: const Locale('ar'),
+  ));
+  await tester.pumpAndSettle();
+
+  await _openFirstListItem(tester, 'التبرعات');
+  await tester.enterText(find.byKey(const Key('field-titleAr')), 'التبرعات المحدثة');
+  await tester.pump();
+
+  // Push PagePreviewScreen above DocEditor and verify 29m overlay warning fits & hits cleanly
+  await tester.tap(find.byKey(const Key('editor-preview-top')));
+  await tester.pumpAndSettle();
+  expect(find.byType(PagePreviewScreen), findsOneWidget);
+  await _expectOverlayWarningDismissedOnTap(tester);
+  expect(signedOut, 0);
+
+  // Pop preview back to DocEditor and verify unsaved text is still intact
+  Navigator.of(tester.element(find.byType(PagePreviewScreen))).pop();
+  await tester.pumpAndSettle();
+  final editedTitle = tester
+      .widget<EditableText>(find.descendant(of: find.byKey(const Key('field-titleAr')), matching: find.byType(EditableText)))
+      .controller
+      .text;
+  expect(editedTitle, 'التبرعات المحدثة');
+
+  // Open a modal dialog above DocEditor and verify overlay warning renders & hits above it
+  showDialog<void>(
+    context: tester.element(find.byType(DocEditor)),
+    builder: (_) => const AlertDialog(key: ValueKey('modal-above-editor'), content: Text('حوار مفتوح')),
+  );
+  await tester.pumpAndSettle();
+  expect(find.byKey(const ValueKey('modal-above-editor')), findsOneWidget);
+  await _expectOverlayWarningDismissedOnTap(tester);
+}
+
+Future<void> _testIdleLimitConfirmAndTimeoutOnPushedDocEditor(WidgetTester tester) async {
+  tester.view.physicalSize = const Size(1200, 900);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+
+  final repo = _pagesAndPriestsRepo();
+  await tester.pumpWidget(ProviderScope(
+    child: adminTestApp(
+      _SessionSignOutHost(repo: repo, initial: 'priests'),
+      locale: const Locale('ar'),
+    ),
+  ));
+  await tester.pumpAndSettle();
+
+  await _openFirstListItem(tester, 'أبونا مرقس');
+  await tester.enterText(find.byKey(const Key('field-name')), 'تعديل غير محفوظ');
+  await tester.pump();
+
+  // 30m idle on dirty pushed DocEditor opens discard confirmation above the editor
+  await tester.pump(const Duration(minutes: 30));
+  await tester.pumpAndSettle();
+  expect(find.byKey(const ValueKey('discard-keep')), findsOneWidget);
+  expect(find.byType(AdminLoginForm), findsNothing);
+
+  // Keep editing cancels sign-out and preserves draft
+  await tester.tap(find.byKey(const ValueKey('discard-keep')));
+  await tester.pumpAndSettle();
+  expect(find.byType(DocEditor), findsOneWidget);
+
+  // Next 30m idle -> Discard signs out cleanly and pops DocEditor
+  await tester.pump(const Duration(minutes: 30));
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(const ValueKey('discard-confirm')));
+  await tester.pumpAndSettle();
+  expect(find.byType(DocEditor), findsNothing);
+  expect(find.byType(AdminLoginForm), findsOneWidget);
+  expect(debugDirtyTokenCount, 0);
+
+  // Sign back in and verify 60s unanswered confirm timeout auto-signs out and pops DocEditor
+  await tester.enterText(find.byKey(const ValueKey('login-email')), 'servant@church.org');
+  await tester.enterText(find.byKey(const ValueKey('login-password')), 'secret123');
+  await tester.tap(find.byKey(const ValueKey('login-submit')));
+  await tester.pumpAndSettle();
+
+  await _openFirstListItem(tester, 'أبونا مرقس');
+  await tester.enterText(find.byKey(const Key('field-name')), 'تعديل مهمل');
+  await tester.pump();
+
+  await tester.pump(const Duration(minutes: 30));
+  await tester.pumpAndSettle();
+  expect(find.byKey(const ValueKey('discard-keep')), findsOneWidget);
+
+  await tester.pump(const Duration(seconds: 60));
+  await tester.pumpAndSettle();
+  expect(find.byType(DocEditor), findsNothing);
+  expect(find.byType(AdminLoginForm), findsOneWidget);
+  expect(debugDirtyTokenCount, 0);
+}
+
+void _expectPushedRoutesCleared(String expectedMsg) {
+  expect(find.byKey(const ValueKey('revoked-modal')), findsNothing);
+  expect(find.byType(PagePreviewScreen), findsNothing);
+  expect(find.byType(DocEditor), findsNothing);
+  _expectLockedAndClean(expectedMsg);
+}
+
+void _expectLockedAndClean(String expectedMsg) {
+  expect(find.textContaining(expectedMsg), findsOneWidget);
+  expect(debugDirtyTokenCount, 0);
+}
+
+Future<void> _testAccessRevocationPopsEditorPreviewAndDialog(WidgetTester tester) async {
+  tester.view.physicalSize = const Size(1200, 2500);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+
+  final cases = <(String, AdminAccess, String)>[
+    ('stopped', const AdminAccess(role: 'editor', status: AdminAccountStatus.stopped), 'تم إيقاف هذا الحساب مؤقتًا من مالك اللوحة.'),
+    (
+      'expired',
+      AdminAccess(role: 'editor', status: AdminAccountStatus.expired, expiresAt: DateTime.utc(2020, 1, 1)),
+      'انتهت صلاحية هذا الحساب المؤقت.',
+    ),
+    ('none', const AdminAccess(status: AdminAccountStatus.none), 'هذا الحساب ليس لديه صلاحية التعديل'),
+  ];
+
+  for (final (id, revokedAccess, expectedMsg) in cases) {
+    final repo = _pagesAndPriestsRepo();
+    final ctrl = StreamController<AdminAccess>.broadcast();
+    addTearDown(ctrl.close);
+
+    await tester.pumpWidget(ProviderScope(
+      child: KeyedSubtree(
+        key: ValueKey('revoke-$id'),
+        child: adminTestApp(
+          AdminCheckGate(
+            repo: repo,
+            uid: 'u-$id',
+            email: 'servant@church.org',
+            loadAccess: () async => const AdminAccess(role: 'editor', status: AdminAccountStatus.active),
+            accessChanges: ctrl.stream,
+            rememberMe: true,
+            onSignOut: () {},
+          ),
+          locale: const Locale('ar'),
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('nav-pages')));
+    await tester.pumpAndSettle();
+    await _openFirstListItem(tester, 'التبرعات');
+    await tester.enterText(find.byKey(const Key('field-titleAr')), 'مسودة $id');
+    await tester.pump();
+    expect(debugDirtyTokenCount, greaterThan(0));
+
+    await tester.tap(find.byKey(const Key('editor-preview-top')));
+    await tester.pumpAndSettle();
+    showDialog<void>(
+      context: tester.element(find.byType(PagePreviewScreen)),
+      builder: (_) => const AlertDialog(key: ValueKey('revoked-modal'), content: Text('نافذة')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('revoked-modal')), findsOneWidget);
+
+    ctrl.add(revokedAccess);
+    await tester.pumpAndSettle();
+    _expectPushedRoutesCleared(expectedMsg);
+  }
 }

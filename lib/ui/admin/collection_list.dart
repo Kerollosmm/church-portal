@@ -31,6 +31,7 @@ import 'freshness_stamp.dart';
 import 'pending_delete.dart';
 import 'schedule_date_preview.dart';
 import 'screen_header.dart';
+import 'unsaved_guard.dart';
 
 enum ListFilter { all, visible, hidden, unconfirmed, deleted }
 
@@ -2582,7 +2583,8 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
               if (_isVisibleDoc(x)) x,
           ]
         : const [];
-    Navigator.of(context).push(MaterialPageRoute<void>(
+    pushAdminRoute<void>(
+      context,
       fullscreenDialog: true,
       builder: (_) => DocEditor(
         title: editorTitle,
@@ -2625,7 +2627,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
         isOwner: widget.isOwner,
         features: _features,
       ),
-    ));
+    );
   }
 
   int _compareTrashedDocs(AdminDoc a, AdminDoc b) {

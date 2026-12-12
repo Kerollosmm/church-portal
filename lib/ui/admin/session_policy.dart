@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/gestures.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -61,6 +62,8 @@ class _AdminSessionGuardState extends State<AdminSessionGuard> with WidgetsBindi
   DateTime? _confirmShownAt;
   void Function(bool discard)? _dismissConfirmDialog;
   VoidCallback? _removeFocusListener;
+  OverlayEntry? _warningOverlay;
+  bool _overlayInsertScheduled = false;
   bool _warning = false;
   bool _confirmingUnsaved = false;
   bool _listenersAttached = false;
@@ -88,7 +91,7 @@ class _AdminSessionGuardState extends State<AdminSessionGuard> with WidgetsBindi
       _cancelTimers();
       _lastActivityAt = null;
       _dismissConfirmDialog?.call(false);
-      if (_warning) setState(() => _warning = false);
+      _setWarning(false);
     } else if (widget.enabled && widget.policy != oldWidget.policy) {
       _resetTimers();
     }
@@ -98,6 +101,8 @@ class _AdminSessionGuardState extends State<AdminSessionGuard> with WidgetsBindi
   void dispose() {
     _detachListeners();
     _cancelTimers();
+    _removeWarningOverlay();
+    _dismissConfirmDialog = null;
     super.dispose();
   }
 
@@ -153,6 +158,55 @@ class _AdminSessionGuardState extends State<AdminSessionGuard> with WidgetsBindi
     _confirmTimer = null;
   }
 
+  void _setWarning(bool visible, {int? secondsLeft}) {
+    _warning = visible;
+    if (secondsLeft != null) {
+      _secondsLeft = secondsLeft > 0 ? secondsLeft : 0;
+    }
+    _syncWarningOverlay();
+  }
+
+  void _syncWarningOverlay() {
+    if (!mounted || !widget.enabled || !_warning) {
+      _removeWarningOverlay();
+      return;
+    }
+    final existing = _warningOverlay;
+    if (existing != null) {
+      existing.markNeedsBuild();
+      return;
+    }
+    _insertWarningOverlay();
+  }
+
+  void _insertWarningOverlay() {
+    if (!mounted || !widget.enabled || !_warning || _warningOverlay != null) return;
+    if (SchedulerBinding.instance.schedulerPhase == SchedulerPhase.persistentCallbacks) {
+      if (_overlayInsertScheduled) return;
+      _overlayInsertScheduled = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _overlayInsertScheduled = false;
+        _insertWarningOverlay();
+      });
+      return;
+    }
+    final overlay = Overlay.maybeOf(context, rootOverlay: true);
+    if (overlay == null) return;
+    final entry = OverlayEntry(builder: _buildWarningBanner);
+    _warningOverlay = entry;
+    overlay.insert(entry);
+  }
+
+  void _removeWarningOverlay() {
+    final entry = _warningOverlay;
+    _warningOverlay = null;
+    if (entry == null) return;
+    try {
+      entry.remove();
+    } catch (_) {}
+    entry.dispose();
+  }
+
   void _recordActivity() {
     if (!mounted || !widget.enabled || _confirmingUnsaved) return;
     final last = _lastActivityAt;
@@ -161,7 +215,7 @@ class _AdminSessionGuardState extends State<AdminSessionGuard> with WidgetsBindi
       return;
     }
     if (_warning) {
-      setState(() => _warning = false);
+      _setWarning(false);
     }
     _resetTimers();
   }
@@ -192,18 +246,13 @@ class _AdminSessionGuardState extends State<AdminSessionGuard> with WidgetsBindi
     final untilSignOut = policy.idleLimit - elapsed;
     if (elapsed >= policy.warnAt) {
       final remaining = untilSignOut.inSeconds;
-      if (!_warning || _secondsLeft != remaining) {
-        setState(() {
-          _warning = true;
-          _secondsLeft = remaining > 0 ? remaining : 0;
-        });
-      }
+      _setWarning(true, secondsLeft: remaining);
       _startCountdown();
       _signOutTimer = Timer(untilSignOut, _onIdleLimit);
       return;
     }
     if (_warning) {
-      setState(() => _warning = false);
+      _setWarning(false);
     }
     _secondsLeft = policy.warnBefore.inSeconds;
     _warnTimer = Timer(policy.warnAt - elapsed, _showWarning);
@@ -234,10 +283,7 @@ class _AdminSessionGuardState extends State<AdminSessionGuard> with WidgetsBindi
   void _showWarning() {
     if (!mounted || !widget.enabled || _confirmingUnsaved) return;
     final remaining = (widget.policy.idleLimit - widget.policy.warnAt).inSeconds;
-    setState(() {
-      _warning = true;
-      _secondsLeft = remaining > 0 ? remaining : 0;
-    });
+    _setWarning(true, secondsLeft: remaining);
     _startCountdown();
   }
 
@@ -246,7 +292,8 @@ class _AdminSessionGuardState extends State<AdminSessionGuard> with WidgetsBindi
     _countdownTimer = Timer.periodic(const Duration(seconds: 1), (_) {
       if (!mounted || !_warning) return;
       if (_secondsLeft > 0) {
-        setState(() => _secondsLeft--);
+        _secondsLeft--;
+        _syncWarningOverlay();
       }
     });
   }
@@ -259,13 +306,13 @@ class _AdminSessionGuardState extends State<AdminSessionGuard> with WidgetsBindi
     _countdownTimer?.cancel();
     _countdownTimer = null;
     if (!mounted || !widget.enabled || _confirmingUnsaved) return;
+    if (_warning) _setWarning(false);
     if (!widget.unsaved.isDirty) {
       widget.onSignOut();
       return;
     }
     _confirmingUnsaved = true;
     _confirmShownAt = _now();
-    if (_warning) setState(() => _warning = false);
     _confirmTimer?.cancel();
     _confirmTimer = Timer(widget.policy.confirmTimeout, () {
       _dismissConfirmDialog?.call(true);
@@ -287,10 +334,94 @@ class _AdminSessionGuardState extends State<AdminSessionGuard> with WidgetsBindi
     }
   }
 
+  Widget _buildWarningBanner(BuildContext overlayContext) {
+    final theme = mounted ? Theme.of(context) : Theme.of(overlayContext);
+    return Positioned(
+      top: 8,
+      left: 12,
+      right: 12,
+      child: Theme(
+        data: theme,
+        child: Builder(
+          builder: (bannerContext) {
+            final secs = bannerContext.isAr ? toArabicDigits('$_secondsLeft') : '$_secondsLeft';
+            return SafeArea(
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 560),
+                  child: Material(
+                    key: const ValueKey('session-idle-warning'),
+                    elevation: 6,
+                    borderRadius: BorderRadius.circular(12),
+                    color: bannerContext.pal.surface,
+                    child: Container(
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: bannerContext.pal.alert, width: 1.5),
+                      ),
+                      child: Wrap(
+                        spacing: 12,
+                        runSpacing: 8,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        alignment: WrapAlignment.spaceBetween,
+                        children: [
+                          ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 360),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.timer_outlined, color: bannerContext.pal.alert),
+                                const SizedBox(width: 10),
+                                Flexible(
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        bannerContext.tr('sessionWarnTitle', {'s': secs}),
+                                        style: TextStyle(fontWeight: FontWeight.w800, color: bannerContext.pal.alert),
+                                      ),
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        bannerContext.tr('sessionWarnBody'),
+                                        style: TextStyle(fontSize: 13, color: bannerContext.pal.ink),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          FilledButton(
+                            key: const ValueKey('session-stay-btn'),
+                            onPressed: _recordActivity,
+                            child: Text(bannerContext.tr('staySignedIn')),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     registerAdminStrings();
-    final content = Focus(
+    if (_warningOverlay != null && _warningOverlay!.mounted) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _warningOverlay != null && _warningOverlay!.mounted) {
+          _warningOverlay!.markNeedsBuild();
+        }
+      });
+    }
+    return Focus(
       canRequestFocus: false,
       skipTraversal: true,
       onKeyEvent: (_, _) {
@@ -305,80 +436,6 @@ class _AdminSessionGuardState extends State<AdminSessionGuard> with WidgetsBindi
         onPointerSignal: (_) => _recordActivity(),
         child: widget.child,
       ),
-    );
-    final showBanner = widget.enabled && _warning;
-    final secs = context.isAr ? toArabicDigits('$_secondsLeft') : '$_secondsLeft';
-    return Stack(
-      fit: StackFit.passthrough,
-      children: [
-        content,
-        if (showBanner)
-          Positioned(
-            top: 8,
-            left: 12,
-            right: 12,
-            child: SafeArea(
-              child: Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 560),
-                  child: Material(
-                    key: const ValueKey('session-idle-warning'),
-                    elevation: 6,
-                    borderRadius: BorderRadius.circular(12),
-                    color: context.pal.surface,
-                    child: Container(
-                      padding: const EdgeInsets.all(14),
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: context.pal.alert, width: 1.5),
-                      ),
-                      child: Wrap(
-                        spacing: 12,
-                        runSpacing: 8,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        alignment: WrapAlignment.spaceBetween,
-                        children: [
-                          ConstrainedBox(
-                            constraints: const BoxConstraints(maxWidth: 360),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(Icons.timer_outlined, color: context.pal.alert),
-                                const SizedBox(width: 10),
-                                Flexible(
-                                  child: Column(
-                                    mainAxisSize: MainAxisSize.min,
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        context.tr('sessionWarnTitle', {'s': secs}),
-                                        style: TextStyle(fontWeight: FontWeight.w800, color: context.pal.alert),
-                                      ),
-                                      const SizedBox(height: 2),
-                                      Text(
-                                        context.tr('sessionWarnBody'),
-                                        style: TextStyle(fontSize: 13, color: context.pal.ink),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          FilledButton(
-                            key: const ValueKey('session-stay-btn'),
-                            onPressed: _recordActivity,
-                            child: Text(context.tr('staySignedIn')),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-      ],
     );
   }
 }
