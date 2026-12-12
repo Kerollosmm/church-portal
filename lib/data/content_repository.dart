@@ -170,7 +170,6 @@ class SeedGate {
   final Future<bool?> Function()? readCache;
   Future<bool>? _pending;
   Future<bool?>? _cachePending;
-  Future<void>? _refreshPending;
   bool _seeded = false;
   bool _markerAbsent = false;
   final Completer<void> _seededSignal = Completer<void>();
@@ -192,18 +191,6 @@ class SeedGate {
     if (!_seededSignal.isCompleted) _seededSignal.complete();
   }
 
-  void _triggerBackgroundRefresh() {
-    if (_refreshPending != null) return;
-    _refreshPending = () async {
-      try {
-        await _read();
-      } catch (e) {
-        debugPrint('settings/church background refresh skipped: $e');
-      }
-    }();
-    unawaited(_refreshPending);
-  }
-
   Future<bool> check() async {
     if (_seeded) return true;
     final cacheReader = readCache;
@@ -214,7 +201,6 @@ class SeedGate {
         if (_seeded) return true;
         if (cached == true) {
           markSeeded();
-          _triggerBackgroundRefresh();
           return true;
         }
       } catch (_) {
@@ -732,8 +718,9 @@ class FirestoreRepository implements ContentRepository {
   }
 
   /// `settings/church` existence check (the "database is seeded" marker),
-  /// probing local persistence first when cached while firing an immediate
-  /// background server refresh.
+  /// probing local persistence first when cached and relying on
+  /// `settings()`'s live `snapshots()` listener to refresh from the server
+  /// without a redundant `Source.server` `.get()`.
   late final SeedGate _gate = SeedGate(
     () => db
         .doc('settings/church')

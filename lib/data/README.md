@@ -15,7 +15,7 @@ The `lib/data` layer manages all local persistence, remote networking, platform 
 - [`SeedRepository`](content_repository.dart#L60): Offline/unconfigured fallback content repository backed by `SeedData`.
 - [`FirestoreRepository`](content_repository.dart#L453): Live Firestore content repository with fallback guards.
 - [`ContactUnavailableException`](content_repository.dart#L14): Thrown when contact submission is attempted without live Firebase.
-- [`SeedGate`](content_repository.dart#L138): Seeding marker tracker detecting if `settings/church` exists in Firestore (probing `Source.cache` first and triggering a background `Source.server` refresh).
+- [`SeedGate`](content_repository.dart#L167): Seeding marker tracker detecting if `settings/church` exists in Firestore (probing `Source.cache` first and relying on `settings()`'s live `snapshots()` listener on cache hits instead of firing a redundant `Source.server` read).
 - [`guardSeeded`](content_repository.dart#L205): Stream wrapper preventing stranded fallbacks while awaiting seeding confirmation.
 - [`settleFirst`](content_repository.dart#L406): Stream combinator delaying empty cache reads for custom content (`customPatience` 8 s) while settling non-empty cache reads faster (`1.5 s` in PR 6F-1; `isOffline` `0 ms` hook prepared for PR 6F-2).
 - [`watchWithFallback`](stream_watchdog.dart#L15): Bounded stream watchdog for `liturgies`, `seasons`, `settings`, and `features` falling back to `Source.cache` (plus optional `refreshServer`), seed (`settings`/`features` only), or `onMissError` (time-sensitive `liturgies`/`seasons`) on listener stall while keeping the live stream subscribed.
