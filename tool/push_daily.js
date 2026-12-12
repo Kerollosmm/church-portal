@@ -58,23 +58,26 @@ export const DEFAULT_SEASONS_SPEC = {
   defaultLink: '/mass-schedule',
 };
 
+const CAIRO_DATE_FORMATTER = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Africa/Cairo',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
+
+const CAIRO_TIME_FORMATTER = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Africa/Cairo',
+  hour: '2-digit',
+  minute: '2-digit',
+  hour12: false,
+});
+
 /**
  * Returns the current date (YYYY-MM-DD) and time (HH:mm) in Africa/Cairo.
  */
 export function getCairoNow(now = new Date()) {
-  const dateStr = new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Africa/Cairo',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).format(now);
-
-  const parts = new Intl.DateTimeFormat('en-GB', {
-    timeZone: 'Africa/Cairo',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  }).formatToParts(now);
+  const dateStr = CAIRO_DATE_FORMATTER.format(now);
+  const parts = CAIRO_TIME_FORMATTER.formatToParts(now);
 
   const hh = (parts.find((p) => p.type === 'hour')?.value || '00').padStart(2, '0');
   const mm = (parts.find((p) => p.type === 'minute')?.value || '00').padStart(2, '0');

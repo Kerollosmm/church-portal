@@ -45,20 +45,25 @@ export function reminderSourceOf(rawEventKey) {
   return '';
 }
 
+const CAIRO_PARTS_FORMATTER = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'Africa/Cairo',
+  year: 'numeric',
+  month: 'numeric',
+  day: 'numeric',
+  hour: 'numeric',
+  minute: 'numeric',
+  second: 'numeric',
+  hour12: false,
+});
+
+const formatIsoDate = (year, month, day) =>
+  `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+
 /**
  * Gets date/time parts in Africa/Cairo timezone.
  */
 export function getCairoParts(d) {
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone: 'Africa/Cairo',
-    year: 'numeric',
-    month: 'numeric',
-    day: 'numeric',
-    hour: 'numeric',
-    minute: 'numeric',
-    second: 'numeric',
-    hour12: false,
-  }).formatToParts(d);
+  const parts = CAIRO_PARTS_FORMATTER.formatToParts(d);
   const map = {};
   for (const p of parts) {
     if (p.type !== 'literal') map[p.type] = parseInt(p.value, 10);
@@ -263,6 +268,43 @@ export function isSeasonActiveAtMs(seasonData, instantMs) {
   return eMs === null || instantMs < eMs;
 }
 
+function isSeasonActiveInBounds(seasonData, dayStartMs, dayEndMs) {
+  if (!seasonData || seasonData.active !== true || !isDocVisible(seasonData)) return false;
+  const sMs = parseMsOrNull(seasonData.startsAt);
+  if (sMs !== null && sMs >= dayEndMs) return false;
+  const eMs = parseMsOrNull(seasonData.endsAt);
+  return eMs === null || eMs > dayStartMs;
+}
+
+function getCachedDayBounds(dayBoundsCache, year, month, day) {
+  const key = formatIsoDate(year, month, day);
+  const cached = dayBoundsCache.get(key);
+  if (cached) return cached;
+  const dayStartMs = cairoToUtc(year, month, day, 0, 0).getTime();
+  const next = new Date(Date.UTC(year, month - 1, day + 1));
+  const dayEndMs = cairoToUtc(
+    next.getUTCFullYear(),
+    next.getUTCMonth() + 1,
+    next.getUTCDate(),
+    0,
+    0,
+  ).getTime();
+  const bounds = { dayStartMs, dayEndMs };
+  dayBoundsCache.set(key, bounds);
+  return bounds;
+}
+
+function isSeasonActiveOnDayCached(index, seasonData, dayRef) {
+  if (!seasonData || seasonData.active !== true || !isDocVisible(seasonData)) return false;
+  const { dayStartMs, dayEndMs } = getCachedDayBounds(
+    index.dayBoundsCache,
+    dayRef.year,
+    dayRef.month,
+    dayRef.day,
+  );
+  return isSeasonActiveInBounds(seasonData, dayStartMs, dayEndMs);
+}
+
 /**
  * Half-open [startsAt, endsAt) season overlap with Cairo day [year-month-day].
  */
@@ -277,10 +319,7 @@ export function isSeasonActiveOnCairoDay(seasonData, year, month, day) {
     0,
     0,
   ).getTime();
-  const sMs = parseMsOrNull(seasonData.startsAt);
-  if (sMs !== null && sMs >= dayEndMs) return false;
-  const eMs = parseMsOrNull(seasonData.endsAt);
-  return eMs === null || eMs > dayStartMs;
+  return isSeasonActiveInBounds(seasonData, dayStartMs, dayEndMs);
 }
 
 /**
@@ -317,46 +356,75 @@ export function hasOverlappingRealSeasonService(candidate, allCandidates) {
   );
 }
 
-function seasonHasRealServices(s, liturgies) {
-  const sKey = seasonKeyOf(s);
-  return liturgies.some((l) => {
-    const ld = l.data || {};
-    if (!isDocVisible(ld) || ld.seasonKey !== sKey || ld.sample === true) return false;
-    if (!(ld.start || '').trim()) return false;
-    const lDateIso = toCairoIsoDate(ld.date);
-    if (!lDateIso) return true;
-    const [ly, lm, lday] = lDateIso.split('-').map((x) => parseInt(x, 10));
-    if (!isSeasonActiveOnCairoDay(s.data, ly, lm, lday)) return false;
-    const win = computeServiceWindowUtc(ld, ly, lm, lday);
-    return win != null && isSeasonActiveAtMs(s.data, win.serviceStartMs);
-  });
+function createPlannerIndex(liturgies, seasons, nowMs) {
+  const regularLiturgies = [];
+  const seasonalByKey = new Map();
+  for (const lit of liturgies) {
+    const data = lit.data || {};
+    if (!isDocVisible(data)) continue;
+    const entry = { id: lit.id, data, dateIso: toCairoIsoDate(data.date) };
+    if (!data.seasonKey) {
+      regularLiturgies.push(entry);
+      continue;
+    }
+    let list = seasonalByKey.get(data.seasonKey);
+    if (!list) {
+      list = [];
+      seasonalByKey.set(data.seasonKey, list);
+    }
+    list.push(entry);
+  }
+  return {
+    visibleSeasons: _announcedSeasonsAt(seasons, nowMs),
+    regularLiturgies,
+    seasonalByKey,
+    dayBoundsCache: new Map(),
+    realServicesCache: new Map(),
+    dayCandidatesCache: new Map(),
+  };
 }
 
-function isUndatedSeasonalSuppressed(s, cand, liturgies, dayCtx) {
+function isRealSeasonalService(s, entry, index) {
+  const ld = entry.data;
+  if (ld.sample === true || !(ld.start || '').trim()) return false;
+  if (!entry.dateIso) return true;
+  const [ly, lm, lday] = entry.dateIso.split('-').map((x) => parseInt(x, 10));
+  if (!isSeasonActiveOnDayCached(index, s.data, { year: ly, month: lm, day: lday })) return false;
+  const win = computeServiceWindowUtc(ld, ly, lm, lday);
+  return win != null && isSeasonActiveAtMs(s.data, win.serviceStartMs);
+}
+
+function seasonHasRealServices(s, index) {
+  const cached = index.realServicesCache.get(s);
+  if (cached !== undefined) return cached;
+  const list = index.seasonalByKey.get(seasonKeyOf(s)) || [];
+  const result = list.some((entry) => isRealSeasonalService(s, entry, index));
+  index.realServicesCache.set(s, result);
+  return result;
+}
+
+function doesDatedServiceSuppress(s, other, win, dayCtx) {
+  const od = other.data;
+  if (od.sample === true || other.dateIso !== dayCtx.isoDateStr) return false;
+  const oWin = computeServiceWindowUtc(od, dayCtx.year, dayCtx.month, dayCtx.day);
+  if (!oWin || !isSeasonActiveAtMs(s.data, oWin.serviceStartMs)) return false;
+  if (doesSeasonReplaceOnDay(s.data, dayCtx.isoDateStr)) return true;
+  return win.serviceStartMs < oWin.serviceEndMs && oWin.serviceStartMs < win.serviceEndMs;
+}
+
+function isUndatedSeasonalSuppressed(s, cand, index, dayCtx) {
   const sKey = seasonKeyOf(s);
   const { data, dataDateIso, win } = cand;
   if (data.seasonKey !== sKey) return false;
   if (dataDateIso && data.sample !== true) return false;
-  if (data.sample === true && seasonHasRealServices(s, liturgies)) return true;
-  const { year, month, day, isoDateStr } = dayCtx;
-  for (const other of liturgies) {
-    const od = other.data || {};
-    if (!isDocVisible(od) || od.seasonKey !== sKey || od.sample === true) continue;
-    const oDateIso = toCairoIsoDate(od.date);
-    if (!oDateIso || oDateIso !== isoDateStr) continue;
-    if (!isSeasonActiveOnCairoDay(s.data, year, month, day)) continue;
-    const oWin = computeServiceWindowUtc(od, year, month, day);
-    if (!oWin || !isSeasonActiveAtMs(s.data, oWin.serviceStartMs)) continue;
-    if (doesSeasonReplaceOnDay(s.data, isoDateStr)) return true;
-    if (win.serviceStartMs < oWin.serviceEndMs && oWin.serviceStartMs < win.serviceEndMs) return true;
-  }
-  return false;
+  if (data.sample === true && seasonHasRealServices(s, index)) return true;
+  if (!isSeasonActiveOnDayCached(index, s.data, dayCtx)) return false;
+  const list = index.seasonalByKey.get(sKey) || [];
+  return list.some((other) => doesDatedServiceSuppress(s, other, win, dayCtx));
 }
 
-function buildSeasonalCandidate(lit, liturgies, activeSeasons, dayCtx) {
-  const data = lit.data || {};
-  if (!isDocVisible(data) || !data.seasonKey) return null;
-  const dataDateIso = toCairoIsoDate(data.date);
+function buildSeasonalCandidate(entry, index, activeSeasons, dayCtx) {
+  const { data, dateIso: dataDateIso } = entry;
   if (dataDateIso && dataDateIso !== dayCtx.isoDateStr) return null;
   if (!dataDateIso && data.weekday !== dayCtx.weekday) return null;
   const win = computeServiceWindowUtc(data, dayCtx.year, dayCtx.month, dayCtx.day);
@@ -366,11 +434,11 @@ function buildSeasonalCandidate(lit, liturgies, activeSeasons, dayCtx) {
     (s) =>
       seasonKeyOf(s) === data.seasonKey &&
       isSeasonActiveAtMs(s.data, win.serviceStartMs) &&
-      !isUndatedSeasonalSuppressed(s, cand, liturgies, dayCtx),
+      !isUndatedSeasonalSuppressed(s, cand, index, dayCtx),
   );
   if (matchingSeasons.length === 0) return null;
   return {
-    id: lit.id,
+    id: entry.id,
     lit: data,
     win,
     startMs: win.serviceStartMs,
@@ -379,31 +447,40 @@ function buildSeasonalCandidate(lit, liturgies, activeSeasons, dayCtx) {
   };
 }
 
-function collectSeasonalCandidatesForDay(liturgies, activeSeasons, dayCtx) {
+function collectSeasonalCandidatesForDay(index, activeSeasons, dayCtx) {
+  const cached = index.dayCandidatesCache.get(dayCtx.isoDateStr);
+  if (cached) return cached;
   const candidates = [];
-  for (const lit of liturgies) {
-    const built = buildSeasonalCandidate(lit, liturgies, activeSeasons, dayCtx);
-    if (built) candidates.push(built);
+  const seenKeys = new Set(activeSeasons.map(seasonKeyOf));
+  for (const sKey of seenKeys) {
+    for (const entry of index.seasonalByKey.get(sKey) || []) {
+      const built = buildSeasonalCandidate(entry, index, activeSeasons, dayCtx);
+      if (built) candidates.push(built);
+    }
   }
+  index.dayCandidatesCache.set(dayCtx.isoDateStr, candidates);
   return candidates;
 }
 
-function collectOvernightCarryover(liturgies, seasons, year, month, day) {
-  const prev = new Date(Date.UTC(year, month - 1, day - 1));
+function collectOvernightCarryover(index, dayCtx) {
+  const prev = new Date(Date.UTC(dayCtx.year, dayCtx.month - 1, dayCtx.day - 1));
   const pYear = prev.getUTCFullYear();
   const pMonth = prev.getUTCMonth() + 1;
   const pDay = prev.getUTCDate();
-  const prevActive = seasons.filter((s) => isSeasonActiveOnCairoDay(s.data, pYear, pMonth, pDay));
-  if (prevActive.length === 0) return [];
   const prevCtx = {
     year: pYear,
     month: pMonth,
     day: pDay,
-    isoDateStr: `${pYear}-${String(pMonth).padStart(2, '0')}-${String(pDay).padStart(2, '0')}`,
+    isoDateStr: formatIsoDate(pYear, pMonth, pDay),
     weekday: prev.getUTCDay() || 7,
   };
-  const prevCandidates = collectSeasonalCandidatesForDay(liturgies, prevActive, prevCtx);
-  const dayStartMs = cairoToUtc(year, month, day, 0, 0).getTime();
+  let prevCandidates = index.dayCandidatesCache.get(prevCtx.isoDateStr);
+  if (!prevCandidates) {
+    const prevActive = index.visibleSeasons.filter((s) => isSeasonActiveOnDayCached(index, s.data, prevCtx));
+    prevCandidates = collectSeasonalCandidatesForDay(index, prevActive, prevCtx);
+  }
+  if (prevCandidates.length === 0) return [];
+  const { dayStartMs } = getCachedDayBounds(index.dayBoundsCache, dayCtx.year, dayCtx.month, dayCtx.day);
   return prevCandidates.filter(
     (c) => !hasOverlappingRealSeasonService(c, prevCandidates) && c.endMs > dayStartMs,
   );
@@ -448,34 +525,36 @@ function applySeasonalCandidateWindows(cand, isoDateStr, replacingSeasons, addit
   }
 }
 
-function buildRegularOccurrenceIfActive(lit, dayCtx, supCtx, nowMs) {
-  const data = lit.data || {};
-  if (!isDocVisible(data) || data.seasonKey) return null;
-  const litDateIso = toCairoIsoDate(data.date);
+function buildRegularOccurrenceIfActive(entry, dayCtx, supCtx, nowMs) {
+  const { data, dateIso: litDateIso } = entry;
   if (litDateIso && litDateIso !== dayCtx.isoDateStr) return null;
   if (!litDateIso && (data.weekday !== dayCtx.weekday || !isWithinValidity(data, dayCtx.isoDateStr))) return null;
   const win = computeServiceWindowUtc(data, dayCtx.year, dayCtx.month, dayCtx.day);
   if (!win || win.serviceStartMs < nowMs - 60000) return null;
   if (isRegularLiturgySuperseded(data, win, supCtx)) return null;
-  return { id: lit.id, data, ...win, isSeasonal: false, isRecurring: !litDateIso };
+  return { id: entry.id, data, ...win, isSeasonal: false, isRecurring: !litDateIso };
+}
+
+function collectReplacingSeasons(activeSeasonsOnDay, isoDateStr, weekday) {
+  return new Set(
+    activeSeasonsOnDay.filter(
+      (s) => doesSeasonReplaceOnDay(s.data, isoDateStr, weekday) && s.data?.startsAt && s.data?.endsAt,
+    ),
+  );
 }
 
 /**
  * Plans seasonal and regular liturgy occurrences for one Cairo calendar day.
  */
-export function planOccurrencesForCairoDay({ liturgies, seasons, year, month, day, nowMs = -Infinity }) {
-  const isoDateStr = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-  const weekday = new Date(Date.UTC(year, month - 1, day)).getUTCDay() || 7;
+export function planOccurrencesForCairoDay({ liturgies, seasons, year, month, day, nowMs = -Infinity, _index }) {
+  const isoDateStr = formatIsoDate(year, month, day);
+  const weekday = isoWeekdayOf(isoDateStr);
   const dayCtx = { year, month, day, isoDateStr, weekday };
-  const visibleSeasons = _announcedSeasonsAt(seasons, nowMs);
-  const activeSeasonsOnDay = visibleSeasons.filter((s) => isSeasonActiveOnCairoDay(s.data, year, month, day));
-  const replacingSeasons = new Set(
-    activeSeasonsOnDay.filter(
-      (s) => doesSeasonReplaceOnDay(s.data, isoDateStr, weekday) && s.data?.startsAt && s.data?.endsAt,
-    ),
-  );
-  const candidates = collectSeasonalCandidatesForDay(liturgies, activeSeasonsOnDay, dayCtx);
-  const overnightCarryover = collectOvernightCarryover(liturgies, visibleSeasons, year, month, day);
+  const index = _index || createPlannerIndex(liturgies, seasons, nowMs);
+  const activeSeasonsOnDay = index.visibleSeasons.filter((s) => isSeasonActiveOnDayCached(index, s.data, dayCtx));
+  const replacingSeasons = collectReplacingSeasons(activeSeasonsOnDay, isoDateStr, weekday);
+  const candidates = collectSeasonalCandidatesForDay(index, activeSeasonsOnDay, dayCtx);
+  const overnightCarryover = collectOvernightCarryover(index, dayCtx);
   const additiveSeasonalCandidates = [];
   const occurrences = [];
 
@@ -488,8 +567,8 @@ export function planOccurrencesForCairoDay({ liturgies, seasons, year, month, da
   }
 
   const supCtx = { replacingSeasons, additiveSeasonalCandidates, overnightCarryover };
-  for (const lit of liturgies) {
-    const occ = buildRegularOccurrenceIfActive(lit, dayCtx, supCtx, nowMs);
+  for (const entry of index.regularLiturgies) {
+    const occ = buildRegularOccurrenceIfActive(entry, dayCtx, supCtx, nowMs);
     if (occ) occurrences.push(occ);
   }
 
@@ -709,16 +788,25 @@ export async function runPushReminderPlanner(env, options = {}) {
   const todayCp = getCairoParts(now);
   const todayCairoIso = `${todayCp.year}-${String(todayCp.month).padStart(2, '0')}-${String(todayCp.day).padStart(2, '0')}`;
   const activeEventKeys = collectActiveEventKeys(liturgies, meetings, dayEvents, todayCairoIso);
+  const plannerIndex = createPlannerIndex(liturgies, seasons, nowMs);
   const reminderPlan = [];
 
   for (let offset = 0; offset <= 2; offset++) {
     const { year, month, day } = stepCairoDate(now, offset);
     const yyyymmdd = `${year}${String(month).padStart(2, '0')}${String(day).padStart(2, '0')}`;
-    const isoDateStr = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    const isoDateStr = formatIsoDate(year, month, day);
     const weekday = new Date(Date.UTC(year, month - 1, day)).getUTCDay() || 7;
     const dayCtx = { year, month, day, weekday, isoDateStr, yyyymmdd, features };
 
-    const dayOccurrences = planOccurrencesForCairoDay({ liturgies, seasons, year, month, day, nowMs });
+    const dayOccurrences = planOccurrencesForCairoDay({
+      liturgies,
+      seasons,
+      year,
+      month,
+      day,
+      nowMs,
+      _index: plannerIndex,
+    });
     appendLiturgyReminders(reminderPlan, dayOccurrences, yyyymmdd);
     appendMeetingReminders(reminderPlan, meetings, dayCtx, nowMs);
     appendDayEventReminders(reminderPlan, dayEvents, dayCtx, nowMs);
