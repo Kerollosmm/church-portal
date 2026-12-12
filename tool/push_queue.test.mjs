@@ -11,6 +11,7 @@ import {
 import {
   FIXED_TOPICS,
   IID_CONCURRENCY,
+  MAX_DROP_TOPICS_PER_TOKEN,
   MAX_IID_CALLS_PER_RUN,
   MAX_PUSH_TOPICS,
   MAX_RETRY_COUNT,
@@ -30,6 +31,7 @@ describe('push_queue constants and helpers', () => {
   test('constants match ADR-060 architecture lock', () => {
     assert.equal(QUEUE_QUERY_LIMIT, 60);
     assert.equal(MAX_IID_CALLS_PER_RUN, 20);
+    assert.equal(MAX_DROP_TOPICS_PER_TOKEN, 30);
     assert.equal(MAX_RETRY_COUNT, 30);
     assert.equal(POISON_AGE_MS, 7 * 86400 * 1000);
     assert.equal(FIXED_TOPICS.length, 4);
@@ -527,7 +529,7 @@ describe('runPushQueueDrain workflow', () => {
               stringValue: `${fabricatedRem},web_rem_lit-sun1_20261209_60_ar,web_rem_lit-sun1_20261208_60_ar`,
             },
             drop: {
-              stringValue: 'web_rem_lit-old_20200101_60_ar',
+              stringValue: 'web_rem_lit-old_20200101_60_ar,web_rem_lit-inert001_20200101_60_ar',
             },
             createdAt: { stringValue: now.toISOString() },
           },
@@ -556,6 +558,7 @@ describe('runPushQueueDrain workflow', () => {
                       fields: {
                         web_announcements_ar: { booleanValue: true },
                         'web_rem_lit-expired_20200101_60_ar': { booleanValue: true },
+                        'web_rem_lit-old_20200101_60_ar': { booleanValue: true },
                         'web_rem_lit-removed_60_ar': { booleanValue: true },
                         'web_rem_lit-sun1_60_ar': { booleanValue: true },
                         test_stale_topic: { booleanValue: true },
@@ -640,10 +643,16 @@ describe('runPushQueueDrain workflow', () => {
       'valid active reminder should call IID batchAdd',
     );
 
-    // drop (batchRemove) still works for expired topics so devices can cleanly unsubscribe
+    // drop (batchRemove) still works for tracked expired topics so devices can cleanly unsubscribe
     assert.ok(
       iidCalls.some((c) => c.op === 'batchRemove' && c.to === '/topics/web_rem_lit-old_20200101_60_ar'),
-      'drop should still trigger batchRemove for expired topics',
+      'drop should still trigger batchRemove for tracked expired topics',
+    );
+    // Untracked fabricated past-dated drop topics must be ignored
+    assert.equal(
+      iidCalls.some((c) => c.op === 'batchRemove' && c.to === '/topics/web_rem_lit-inert001_20200101_60_ar'),
+      false,
+      'untracked fabricated drop topics must not trigger IID batchRemove',
     );
 
     // Persisted meta/push_topics.topics only retains valid active + fixed topics
@@ -1185,5 +1194,209 @@ function _makeCheckpointFetch(state) {
       elapsedMs < serialBaselineMs / 2.5,
       `expected >2.5x speedup over ${serialBaselineMs}ms serial baseline, got ${elapsedMs}ms`,
     );
+  });
+
+  function _applyQueueCommitWrites(queueDocs, writes) {
+    for (const w of writes) {
+      if (w.delete) {
+        queueDocs.delete(w.delete.split('/').pop());
+        continue;
+      }
+      if (!w.update) continue;
+      const id = w.update.name.split('/').pop();
+      const existing = queueDocs.get(id);
+      if (!existing) continue;
+      queueDocs.set(id, {
+        id,
+        data: _mergeCheckpointFields(existing.data, fromFirestoreFields(w.update.fields)),
+      });
+    }
+  }
+
+  function _makeFairQueueFetch({ queueDocs, activeEventKeys = null, onIidOp }) {
+    const planEntry = activeEventKeys
+      ? { found: { name: 'projects/p/databases/(default)/documents/meta/push_plan', fields: toFirestoreFields({ activeEventKeys }) } }
+      : { missing: 'projects/p/databases/(default)/documents/meta/push_plan' };
+    return async (url, init = {}) => {
+      if (url.includes(':runQuery')) {
+        const docs = Array.from(queueDocs.values(), (d) => ({
+          document: {
+            name: `projects/p/databases/(default)/documents/push_queue/${d.id}`,
+            fields: toFirestoreFields(d.data),
+          },
+        }));
+        return new Response(JSON.stringify(docs), { status: 200 });
+      }
+      if (url.includes(':batchGet')) {
+        return new Response(JSON.stringify([
+          { missing: 'projects/p/databases/(default)/documents/meta/push_topics' },
+          planEntry,
+        ]), { status: 200 });
+      }
+      if (url.includes('iid.googleapis.com')) {
+        const op = url.includes(':batchRemove') ? 'batchRemove' : 'batchAdd';
+        const body = JSON.parse(init.body);
+        const topic = body.to.replace('/topics/', '');
+        const custom = onIidOp?.({ op, topic, tokens: body.registration_tokens });
+        if (custom) return custom;
+        return new Response(JSON.stringify({ results: body.registration_tokens.map(() => ({})) }), { status: 200 });
+      }
+      if (url.includes('meta/push_topics')) {
+        return new Response(JSON.stringify({ updateTime: '2026-12-09T12:00:01Z' }), { status: 200 });
+      }
+      if (url.includes(':commit')) {
+        const writes = JSON.parse(init.body).writes || [];
+        _applyQueueCommitWrites(queueDocs, writes);
+        return new Response(JSON.stringify({ writeResults: writes.map(() => ({})) }), { status: 200 });
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    };
+  }
+
+  function _runDrainWithSa(fetchImpl, isoNow) {
+    const sa = { project_id: 'p', client_email: 'x@sa.test', private_key: 'k' };
+    return runPushQueueDrain(
+      { FIREBASE_SERVICE_ACCOUNT: JSON.stringify(sa) },
+      { fetchImpl, now: new Date(isoNow), mintToken: async () => 'tok' },
+    );
+  }
+
+  test('untracked fabricated drop flood (50 drops across 2 docs) does not trigger IID batchRemove or starve legitimate web_announcements_ar subscriber', async () => {
+    const attackerTok = 'attackerTok_' + 'a'.repeat(110);
+    const legitTok = 'legitTok_' + 'b'.repeat(110);
+    const makeFabricatedDrop = (start, count) =>
+      Array.from({ length: count }, (_, i) =>
+        `web_rem_lit-inert${String(start + i).padStart(3, '0')}_20200101_0_ar`,
+      ).join(',');
+
+    const queueDocs = new Map([
+      ['atk1', { id: 'atk1', data: { token: attackerTok, want: [], rem: '', drop: makeFabricatedDrop(0, 25), createdAt: '2026-12-09T11:50:00Z' } }],
+      ['atk2', { id: 'atk2', data: { token: attackerTok, want: [], rem: '', drop: makeFabricatedDrop(25, 25), createdAt: '2026-12-09T11:51:00Z' } }],
+      ['legit1', { id: 'legit1', data: { token: legitTok, want: ['web_announcements_ar'], rem: '', drop: '', createdAt: '2026-12-09T11:52:00Z' } }],
+    ]);
+
+    const iidCalls = [];
+    const fetchImpl = _makeFairQueueFetch({
+      queueDocs,
+      activeEventKeys: ['lit-sun1'],
+      onIidOp: (entry) => { iidCalls.push(entry); },
+    });
+
+    const res = await _runDrainWithSa(fetchImpl, '2026-12-09T12:00:00Z');
+    const fabricatedDropRemoves = iidCalls.filter(
+      (c) => c.op === 'batchRemove' && c.topic.includes('lit-inert'),
+    ).length;
+    const legitBatchAdd = iidCalls.filter(
+      (c) => c.op === 'batchAdd' && c.topic === 'web_announcements_ar' && c.tokens.includes(legitTok),
+    ).length;
+
+    assert.equal(res.status, 'ok');
+    assert.equal(fabricatedDropRemoves, 0, 'untracked fabricated drops must not spend IID calls');
+    assert.ok(legitBatchAdd > 0, 'legitimate subscriber must receive web_announcements_ar batchAdd on Run 1');
+    assert.equal(queueDocs.has('legit1'), false, 'legitimate queue doc must complete and be deleted on Run 1');
+  });
+
+  test('caps per-token drop union at MAX_DROP_TOPICS_PER_TOKEN and schedules fair IID share so valid drop backlog does not starve another token', async () => {
+    const heavyTok = 'heavyTok_' + 'h'.repeat(110);
+    const legitTok = 'legitTok_' + 'l'.repeat(110);
+    const activeEventKeys = [
+      ...Array.from({ length: 40 }, (_, i) => `lit-drop${String(i).padStart(2, '0')}`),
+      'lit-legit01',
+    ];
+    const makeDrops = (start, count) =>
+      Array.from({ length: count }, (_, i) =>
+        `web_rem_lit-drop${String(start + i).padStart(2, '0')}_20261215_60_ar`,
+      ).join(',');
+
+    const queueDocs = new Map([
+      ['heavy1', { id: 'heavy1', data: { token: heavyTok, want: [], rem: '', drop: makeDrops(0, 20), createdAt: '2026-12-09T11:50:00Z' } }],
+      ['heavy2', { id: 'heavy2', data: { token: heavyTok, want: [], rem: '', drop: makeDrops(20, 20), createdAt: '2026-12-09T11:51:00Z' } }],
+      ['legit1', { id: 'legit1', data: { token: legitTok, want: ['web_announcements_ar'], rem: 'web_rem_lit-legit01_20261215_60_ar', drop: '', createdAt: '2026-12-09T11:52:00Z' } }],
+    ]);
+
+    const runOps = [];
+    let currentOps = [];
+    const fetchImpl = _makeFairQueueFetch({
+      queueDocs,
+      activeEventKeys,
+      onIidOp: (entry) => { currentOps.push(entry); },
+    });
+
+    // Run 1
+    currentOps = [];
+    const r1 = await _runDrainWithSa(fetchImpl, '2026-12-09T12:00:00Z');
+    runOps.push(currentOps);
+
+    assert.equal(r1.iidCalls, MAX_IID_CALLS_PER_RUN);
+    assert.ok(
+      currentOps.some((c) => c.op === 'batchAdd' && c.topic === 'web_announcements_ar' && c.tokens.includes(legitTok)),
+      'legitimate subscriber fixed batchAdd must run on Run 1 despite heavy drop backlog',
+    );
+    assert.ok(
+      currentOps.some((c) => c.op === 'batchAdd' && c.topic === 'web_rem_lit-legit01_20261215_60_ar' && c.tokens.includes(legitTok)),
+      'legitimate subscriber reminder batchAdd must run on Run 1 via fair scheduling',
+    );
+    assert.equal(queueDocs.has('legit1'), false, 'legitimate subscriber must complete on Run 1');
+    assert.equal(queueDocs.has('heavy1'), false, 'stale heavy1 doc must be deleted on checkpoint');
+    assert.equal(queueDocs.has('heavy2'), true, 'heavy2 checkpoint doc retained for remaining drops');
+
+    // Run 2 should finish the remaining capped drops (total <= MAX_DROP_TOPICS_PER_TOKEN)
+    currentOps = [];
+    await _runDrainWithSa(fetchImpl, '2026-12-09T12:15:00Z');
+    runOps.push(currentOps);
+
+    assert.equal(queueDocs.size, 0, 'heavy token checkpoint must complete on Run 2');
+    const totalHeavyDropRemoves = runOps
+      .flat()
+      .filter((c) => c.op === 'batchRemove' && c.topic.startsWith('web_rem_lit-drop'))
+      .length;
+    assert.equal(
+      totalHeavyDropRemoves,
+      MAX_DROP_TOPICS_PER_TOKEN,
+      `per-token drop union must be capped at ${MAX_DROP_TOPICS_PER_TOKEN}`,
+    );
+    assert.equal(
+      currentOps.some((c) => FIXED_TOPICS.includes(c.topic)),
+      false,
+      'Run 2 must not repeat already-synced fixed-topic ops',
+    );
+  });
+
+  test('checkpoints partial fixed-topic completion so already-succeeded fixed batchRemove ops are not repeated when fixed batchAdd rolls over', async () => {
+    const tok = 'tok-partial-fixed-' + 'p'.repeat(100);
+    const queueDocs = new Map([
+      ['q-fixed', { id: 'q-fixed', data: { token: tok, want: ['web_announcements_ar'], rem: '', drop: '', createdAt: '2026-12-09T11:50:00Z' } }],
+    ]);
+
+    let failAnnouncementsAdd = true;
+    let currentOps = [];
+    const fetchImpl = _makeFairQueueFetch({
+      queueDocs,
+      onIidOp: ({ op, topic }) => {
+        currentOps.push({ op, topic });
+        if (failAnnouncementsAdd && op === 'batchAdd' && topic === 'web_announcements_ar') {
+          return new Response('Service Unavailable', { status: 503 });
+        }
+        return null;
+      },
+    });
+
+    // Run 1: 3 fixed batchRemove succeed, 1 fixed batchAdd fails transiently -> checkpoints fixedDone
+    currentOps = [];
+    await _runDrainWithSa(fetchImpl, '2026-12-09T12:00:00Z');
+    assert.equal(queueDocs.has('q-fixed'), true, 'doc should checkpoint after partial fixed progress');
+    assert.equal(queueDocs.get('q-fixed').data.fixedSynced, false);
+    const doneSet = new Set(queueDocs.get('q-fixed').data.fixedDone.split(',').filter(Boolean));
+    assert.deepEqual(
+      Array.from(doneSet).sort(),
+      ['web_announcements_en', 'web_seasons_ar', 'web_seasons_en'],
+    );
+
+    // Run 2: IID recovers -> only web_announcements_ar batchAdd runs; the 3 fixed batchRemove calls are NOT repeated
+    failAnnouncementsAdd = false;
+    currentOps = [];
+    await _runDrainWithSa(fetchImpl, '2026-12-09T12:15:00Z');
+    assert.deepEqual(currentOps, [{ op: 'batchAdd', topic: 'web_announcements_ar' }]);
+    assert.equal(queueDocs.size, 0, 'doc should complete and be deleted on Run 2');
   });
 });
