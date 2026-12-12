@@ -999,7 +999,10 @@ void main() {
       ]);
       addTearDown(container.dispose);
 
-      Future<void> flush() => Future<void>.delayed(const Duration(milliseconds: 10));
+      Future<void> flush() async {
+        await Future<void>.delayed(Duration.zero);
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
 
       // Keep provider alive and track rebuilds.
       final sub = container.listen(searchIndexProvider, (_, _) {});
@@ -1011,6 +1014,14 @@ void main() {
         Meeting(id: 'm1', stage: 'youth', nameAr: 'اجتماع الشباب', nameEn: 'ZZInitialMeeting'),
       ]);
       nowCtrl.add(DateTime.utc(2026, 12, 5, 10, 0));
+      await Future.wait([
+        container.read(liturgiesProvider.future),
+        container.read(seasonsProvider.future),
+        container.read(meetingsProvider.future),
+        container.read(rawCategoriesProvider.future),
+        container.read(entriesProvider.future),
+        container.read(nowProvider.future),
+      ]);
       await flush();
 
       final baseIndex = container.read(searchIndexProvider).index;
