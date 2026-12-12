@@ -320,6 +320,11 @@ void main() {
     ));
     await tester.pumpAndSettle();
 
+    await tester.scrollUntilVisible(
+      find.text('قداس الصباح الباكر'),
+      300,
+      scrollable: find.byType(Scrollable).last,
+    );
     expect(find.text('قداس الصباح الباكر'), findsOneWidget);
     // Verified: shows 07:00 Cairo time, never 05:00 UTC
     expect(
@@ -459,6 +464,11 @@ void main() {
       initialReminders: [weekly],
     ));
     await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.byType(MyRemindersSection),
+      300,
+      scrollable: find.byType(Scrollable).last,
+    );
     expect(find.text('مسح التذكيرات المنتهية'), findsNothing);
     expect(find.textContaining('٨'), findsWidgets);
     expect(find.byIcon(Icons.event_busy), findsNothing);

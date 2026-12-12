@@ -160,18 +160,21 @@ void main() {
       expect(handler, contains("classList.add('passthrough')"));
     });
 
-    test('Intl.v8BreakIterator is replaced by an Intl.Segmenter shim before Flutter loads', () {
+    test('Intl.v8BreakIterator is replaced by a code-unit scanner shim before Flutter loads', () {
       final shim = bootSplashJs.indexOf("Object.defineProperty(Intl, 'v8BreakIterator'");
       expect(shim, greaterThan(0));
-      expect(bootSplashJs, contains("new Intl.Segmenter(undefined, { granularity: 'grapheme' })"));
+      expect(bootSplashJs, contains('charCodeAt'));
+      expect(bootSplashJs, isNot(contains('Intl.Segmenter')));
       expect(html.indexOf('boot_splash.js'), lessThan(html.indexOf('flutter_bootstrap.js')));
     });
 
     test('preconnections and pinned boot preloads exist without daily_verses.json or unused auth/app-check preloads', () {
       expect(html, contains('<link rel="preconnect" href="https://www.gstatic.com" crossorigin>'));
       expect(html, contains('<link rel="preconnect" href="https://firestore.googleapis.com" crossorigin>'));
-      expect(html, contains('<link rel="modulepreload" href="https://www.gstatic.com/firebasejs/13.1.0/firebase-app.js" crossorigin fetchpriority="low">'));
-      expect(html, contains('<link rel="modulepreload" href="https://www.gstatic.com/firebasejs/13.1.0/firebase-firestore-pipelines.js" crossorigin fetchpriority="low">'));
+      expect(html, contains('<link rel="modulepreload" href="https://www.gstatic.com/firebasejs/13.1.0/firebase-app.js" crossorigin>'));
+      expect(html, contains('<link rel="modulepreload" href="https://www.gstatic.com/firebasejs/13.1.0/firebase-firestore-pipelines.js" crossorigin>'));
+      expect(html, isNot(contains('firebase-app.js" crossorigin fetchpriority="low"')));
+      expect(html, isNot(contains('firebase-firestore-pipelines.js" crossorigin fetchpriority="low"')));
       expect(html, isNot(contains('firebase-auth.js')));
       expect(html, isNot(contains('firebase-app-check.js')));
       expect(html, isNot(contains('daily_verses.json')));

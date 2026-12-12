@@ -20,7 +20,7 @@ import '../widgets/map_embed.dart';
 import '../widgets/milestone_card.dart';
 import '../widgets/golden.dart';
 import '../widgets/today_widgets.dart';
-import 'category_page.dart' show CustomPageCard, categoryIcon;
+import '../widgets/custom_section_widgets.dart' show CustomPageCard, categoryIcon;
 
 class HomePage extends ConsumerWidget {
   const HomePage({super.key});
@@ -79,6 +79,7 @@ class HomePage extends ConsumerWidget {
     if (!patronsPlaced) children.add(const KeyedSubtree(key: ValueKey('home-patrons'), child: _PatronsTeaser()));
     return PageBody(
       header: _Hero(settings: settings, features: features),
+      cacheExtent: 100,
       children: children,
     );
   }
@@ -94,59 +95,9 @@ class HomePage extends ConsumerWidget {
       case HomeBlocks.quickContacts:
         return const Padding(padding: EdgeInsets.only(bottom: 12), child: _QuickContacts());
       case HomeBlocks.milestones:
-        return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          SectionTitle(context.tr('ourStory'), accent: context.tr('accentStory')),
-          AsyncSection<List<Milestone>>(
-            provider: milestonesProvider,
-            retry: milestonesProvider,
-            isEmpty: (d) => d.isEmpty,
-            loading: const SkeletonList(count: 4, itemHeight: 120),
-            builder: (context, items) => ResponsiveGrid(
-              children: [for (final m in items) MilestoneCard(m, key: ValueKey('homeMilestone-${m.id}'))],
-            ),
-          ),
-        ]);
+        return const _MilestonesBlock();
       case HomeBlocks.directory:
-        final showAsk = ref.watch(assistantVisibleProvider);
-        final customNow = f.enabled(Sections.customSections) ? ref.watch(customScheduleNowProvider) : null;
-        final customCats = f.enabled(Sections.customSections)
-            ? publicNonEmptyCategories(
-                ref.watch(categoriesProvider).value ?? const [],
-                ref.watch(entriesProvider).value ?? const [],
-                f.enabled(Sections.customPages)
-                    ? (ref.watch(customPagesProvider).value ?? const [])
-                    : const [],
-                now: customNow,
-              )
-            : const <CustomCategory>[];
-        final cards = [
-          for (final d in _directory)
-            if (f.routeEnabled(d.path))
-              DirectoryCard(
-                  icon: d.icon,
-                  title: context.tr(d.title),
-                  subtitle: context.tr(d.subtitle),
-                  onTap: () => context.go(d.path)),
-          for (final c in customCats)
-            DirectoryCard(
-                key: ValueKey('dir-cat-${c.slug}'),
-                icon: categoryIcon(c.icon),
-                title: context.pick(c.nameAr, c.nameEn),
-                subtitle: context.pick(c.introAr.trim(), c.introEn.trim()),
-                subtitleMaxLines: 3,
-                onTap: () => context.go(c.path)),
-          if (showAsk)
-            DirectoryCard(
-                icon: Icons.auto_awesome_rounded,
-                title: context.tr('ask'),
-                subtitle: context.tr('dir_ask'),
-                onTap: () => context.go('/ask')),
-        ];
-        if (cards.isEmpty) return const SizedBox.shrink();
-        return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          SectionTitle(context.tr('directory'), accent: context.tr('accentServices')),
-          ResponsiveGrid(children: cards),
-        ]);
+        return _DirectoryBlock(features: f);
       case HomeBlocks.map:
         return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           SectionTitle(context.tr('location'), accent: context.tr('accentLocation')),
@@ -157,6 +108,182 @@ class HomePage extends ConsumerWidget {
   }
 }
 
+/// Defers building [builder] (and attaching its Firestore listeners) until
+/// either [homeDeferredIdleGateProvider] resolves or the slot approaches the
+/// viewport ([ViewportVisibility]). Renders [placeholder] until activated.
+class _DeferredHomeSection extends ConsumerStatefulWidget {
+  final Widget placeholder;
+  final WidgetBuilder builder;
+  const _DeferredHomeSection({required this.placeholder, required this.builder});
+
+  @override
+  ConsumerState<_DeferredHomeSection> createState() => _DeferredHomeSectionState();
+}
+
+class _DeferredHomeSectionState extends ConsumerState<_DeferredHomeSection>
+    with ViewportVisibility<_DeferredHomeSection> {
+  bool _active = false;
+  bool _scheduled = false;
+  ScrollPosition? _scrollPosition;
+  bool _userScrolled = false;
+
+  @override
+  double get viewportLead => 400;
+
+  @override
+  void initState() {
+    super.initState();
+    _scheduleIdle();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final position = Scrollable.maybeOf(context)?.position;
+    if (position != null && position.hasPixels && position.pixels != 0) {
+      _userScrolled = true;
+    }
+    if (position == _scrollPosition) return;
+    _scrollPosition?.removeListener(_onScroll);
+    _scrollPosition = position;
+    _scrollPosition?.addListener(_onScroll);
+  }
+
+  @override
+  void dispose() {
+    _scrollPosition?.removeListener(_onScroll);
+    super.dispose();
+  }
+
+  void _onScroll() {
+    if ((_scrollPosition?.pixels ?? 0) != 0) _userScrolled = true;
+  }
+
+  void _scheduleIdle() {
+    if (_scheduled || _active) return;
+    _scheduled = true;
+    ref.read(homeDeferredIdleGateProvider)().then((_) => _activate());
+  }
+
+  void _activate() {
+    if (_active || !mounted) return;
+    setState(() => _active = true);
+  }
+
+  @override
+  void onViewportVisibility(bool visible) {
+    // Only scroll-driven reveals count before idle; avoid activating every
+    // placeholder that merely sits within [viewportLead] on first layout.
+    if (visible && _userScrolled) _activate();
+  }
+
+  @override
+  Widget build(BuildContext context) => _active ? widget.builder(context) : widget.placeholder;
+}
+
+class _MilestonesBlock extends StatelessWidget {
+  const _MilestonesBlock();
+
+  @override
+  Widget build(BuildContext context) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SectionTitle(context.tr('ourStory'), accent: context.tr('accentStory')),
+          _DeferredHomeSection(
+            placeholder: const SkeletonList(count: 4, itemHeight: 120),
+            builder: (_) => AsyncSection<List<Milestone>>(
+              provider: milestonesProvider,
+              retry: milestonesProvider,
+              isEmpty: (d) => d.isEmpty,
+              loading: const SkeletonList(count: 4, itemHeight: 120),
+              builder: (context, items) => ResponsiveGrid(
+                children: [for (final m in items) MilestoneCard(m, key: ValueKey('homeMilestone-${m.id}'))],
+              ),
+            ),
+          ),
+        ],
+      );
+}
+
+class _DirectoryBlock extends ConsumerWidget {
+  final FeatureSettings features;
+  const _DirectoryBlock({required this.features});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final showAsk = ref.watch(assistantVisibleProvider);
+    final builtIn = [
+      for (final d in _directory)
+        if (features.routeEnabled(d.path))
+          DirectoryCard(
+            icon: d.icon,
+            title: context.tr(d.title),
+            subtitle: context.tr(d.subtitle),
+            onTap: () => context.go(d.path),
+          ),
+    ];
+    final askCard = showAsk
+        ? DirectoryCard(
+            icon: Icons.auto_awesome_rounded,
+            title: context.tr('ask'),
+            subtitle: context.tr('dir_ask'),
+            onTap: () => context.go('/ask'),
+          )
+        : null;
+    final staticCards = [...builtIn, ?askCard];
+    if (!features.enabled(Sections.customSections)) {
+      return _section(context, staticCards);
+    }
+    return _DeferredHomeSection(
+      placeholder: _section(context, staticCards),
+      builder: (_) => _DirectoryWithCustom(features: features, builtIn: builtIn, askCard: askCard),
+    );
+  }
+
+  static Widget _section(BuildContext context, List<Widget> cards) {
+    if (cards.isEmpty) return const SizedBox.shrink();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SectionTitle(context.tr('directory'), accent: context.tr('accentServices')),
+        ResponsiveGrid(children: cards),
+      ],
+    );
+  }
+}
+
+class _DirectoryWithCustom extends ConsumerWidget {
+  final FeatureSettings features;
+  final List<Widget> builtIn;
+  final Widget? askCard;
+  const _DirectoryWithCustom({required this.features, required this.builtIn, this.askCard});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final customNow = ref.watch(customScheduleNowProvider);
+    final customCats = publicNonEmptyCategories(
+      ref.watch(categoriesProvider).value ?? const [],
+      ref.watch(entriesProvider).value ?? const [],
+      features.enabled(Sections.customPages) ? (ref.watch(customPagesProvider).value ?? const []) : const [],
+      now: customNow,
+    );
+    final cards = [
+      ...builtIn,
+      for (final c in customCats)
+        DirectoryCard(
+          key: ValueKey('dir-cat-${c.slug}'),
+          icon: categoryIcon(c.icon),
+          title: context.pick(c.nameAr, c.nameEn),
+          subtitle: context.pick(c.introAr.trim(), c.introEn.trim()),
+          subtitleMaxLines: 3,
+          onTap: () => context.go(c.path),
+        ),
+      ?askCard,
+    ];
+    return _DirectoryBlock._section(context, cards);
+  }
+}
+
 class _FeaturedPages extends ConsumerWidget {
   const _FeaturedPages();
 
@@ -164,8 +291,21 @@ class _FeaturedPages extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final f = ref.watch(featuresProvider);
     if (!f.enabled(Sections.customPages)) return const SizedBox.shrink();
-    final now = ref.watch(customScheduleNowProvider);
-    final pages = featuredPages(ref.watch(customPagesProvider).value ?? const [], now: now);
+    return const _DeferredHomeSection(
+      placeholder: SizedBox(height: 1),
+      builder: _buildContent,
+    );
+  }
+
+  static Widget _buildContent(BuildContext _) => const _FeaturedPagesContent();
+}
+
+class _FeaturedPagesContent extends ConsumerWidget {
+  const _FeaturedPagesContent();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final pages = featuredPages(ref.watch(customPagesProvider).value ?? const []);
     if (pages.isEmpty) return const SizedBox.shrink();
     return Padding(
       padding: const EdgeInsets.only(top: 16),
@@ -379,11 +519,34 @@ class _Hero extends ConsumerWidget {
 class _PatronsTeaser extends ConsumerWidget {
   const _PatronsTeaser();
 
+  static const _skeleton = Padding(
+    key: Key('patronsBandSkeleton'),
+    padding: EdgeInsets.only(top: 28),
+    child: SkeletonBox(height: 240, radius: 28),
+  );
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final f = ref.watch(featuresProvider);
     if (!f.enabled(Sections.saints) || !f.routeEnabled('/about')) return const SizedBox.shrink();
-    final saints = ref.watch(saintsProvider).value ?? const <Saint>[];
+    return const _DeferredHomeSection(
+      placeholder: _skeleton,
+      builder: _buildContent,
+    );
+  }
+
+  static Widget _buildContent(BuildContext _) => const _PatronsTeaserContent();
+}
+
+class _PatronsTeaserContent extends ConsumerWidget {
+  const _PatronsTeaserContent();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final f = ref.watch(featuresProvider);
+    final saintsAsync = ref.watch(saintsProvider);
+    if (saintsAsync.isLoading && !saintsAsync.hasValue) return _PatronsTeaser._skeleton;
+    final saints = saintsAsync.value ?? const <Saint>[];
     if (saints.isEmpty) return const SizedBox.shrink();
     final w = MediaQuery.sizeOf(context).width;
     final wide = w >= 1000;
@@ -682,7 +845,7 @@ class HeroVerse extends ConsumerWidget {
     if (!features.enabled(Sections.dailyVerse)) return const SizedBox.shrink();
     final versesState = ref.watch(dailyVersesProvider);
     final verses = versesState.value ?? const <Verse>[];
-    final now = ref.watch(nowProvider).value ?? DateTime.now();
+    final cairoDate = ref.watch(cairoDateProvider);
     // Season verse set (ADR-042): read only when an admin set season verses.
     // The seasons stream is usually already open for the next-service card;
     // when that card is hidden (or the schedule is off) this opens the one
@@ -694,11 +857,13 @@ class HeroVerse extends ConsumerWidget {
     if (seasons != null && !seasons.hasValue && !seasons.hasError) {
       return _loadingSlot;
     }
+    final seasonList = seasons?.value ?? const <Season>[];
     final seasonSet = seasons == null
         ? const <Verse>[]
-        : features.seasonVerses.activeSet(seasons.value ?? const [], now);
-    final verse = resolveSeasonalVerse(features.dailyVerse, verses, now,
-        day: ref.watch(liturgicalDayProvider).date, seasonSet: seasonSet);
+        : ref.watch(nowProvider.select((n) => features.seasonVerses.activeSet(seasonList, n.value ?? DateTime.now())));
+    final liturgicalDate = ref.watch(liturgicalDayProvider.select((d) => d.date));
+    final verse = resolveSeasonalVerse(features.dailyVerse, verses, cairoDate,
+        day: liturgicalDate, seasonSet: seasonSet);
     if (verse == null) {
       // Hold an unobtrusive slot while bundled verses parse after PR 6G un-gated
       // the splash screen on dailyVersesProvider, avoiding a CTA button jump.

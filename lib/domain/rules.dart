@@ -25,6 +25,23 @@ List<Alert> visibleAlerts(Iterable<Alert> alerts, DateTime now) {
   return list;
 }
 
+/// Boundary state key for loaded active alerts with schedule bounds.
+///
+/// Only changes when [now] crosses an actual `startsAt` (`>=`) or `endsAt`
+/// (`>`) of an active alert, allowing `nowProvider.select` to avoid 30s
+/// rebuild churn on `AlertBanner`.
+String alertsScheduleStateKey(Iterable<Alert> alerts, DateTime now) {
+  final buf = StringBuffer();
+  for (final a in alerts) {
+    if (!a.active) continue;
+    if (a.startsAt == null && a.endsAt == null) continue;
+    final started = a.startsAt != null && !now.isBefore(a.startsAt!) ? 1 : 0;
+    final ended = a.endsAt != null && now.isAfter(a.endsAt!) ? 1 : 0;
+    buf.write('a:${a.id}:$started:$ended;');
+  }
+  return buf.toString();
+}
+
 /// ISO weekday (1=Mon..7=Sun) of [now] in Cairo.
 int cairoWeekday(DateTime now) => CairoTime.fromInstant(now).weekday;
 

@@ -11,7 +11,6 @@ import '../../domain/features.dart';
 import '../../domain/item_detail.dart';
 import '../../domain/models.dart';
 import '../../domain/reminders.dart';
-import '../../domain/rules.dart';
 import '../../domain/schedule.dart';
 import '../../domain/schedule_snapshot.dart';
 import '../../domain/share.dart';
@@ -127,7 +126,12 @@ class LiturgyCard extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l = liturgy;
-    final now = ref.watch(nowProvider).value ?? DateTime.now();
+    final cairoDate = ref.watch(cairoDateProvider);
+    final nextState = ref.watch(nowProvider.select((n) {
+      final instant = n.value ?? DateTime.now();
+      final occ = nextLiturgyOccurrence(l, instant, skipToday: notHeldToday, heldOn: heldOn);
+      return (occ: occ, past: occ == null || occ.isBefore(instant));
+    }));
     final dayText = showDate && l.date != null
         ? formatDate(CairoTime.calendarDate(l.date!), arabic: context.isAr)
         : (showWeekday || showDate) ? weekdayLabel(context, l.weekday) : '';
@@ -168,7 +172,7 @@ class LiturgyCard extends ConsumerWidget {
               if (l.seasonKey == null &&
                   l.date == null &&
                   l.validUntil != null &&
-                  isWithinValidityDates(l.validFrom, l.validUntil, CairoTime.fromInstant(now)))
+                  isWithinValidityDates(l.validFrom, l.validUntil, CairoTime.fromInstant(cairoDate)))
                 Padding(
                   padding: const EdgeInsets.only(bottom: 4),
                   child: Pill(
@@ -188,11 +192,11 @@ class LiturgyCard extends ConsumerWidget {
               IconLine(Icons.place_outlined, context.pick(l.placeAr, l.placeEn)),
               IconLine(Icons.people_outline, context.pick(l.audienceAr, l.audienceEn)),
               ProgramDetails(l.program, parallelText: parallelText),
-              if (nextLiturgyOccurrence(l, now, skipToday: notHeldToday, heldOn: heldOn) case final next?) ...[
+              if (nextState.occ case final next?) ...[
                 Builder(builder: (context) {
                   final showRemind =
                       ref.watch(pushSettingsProvider.select((p) => p.remindsFor(EventKey.liturgy(l.id)))) &&
-                          !next.isBefore(now);
+                          !nextState.past;
                   final hasCalendar = l.startMinutes != null &&
                       (l.date != null || (l.weekday != null && l.weekday! >= 1 && l.weekday! <= 7));
                   if (!showRemind && !hasCalendar) return const SizedBox.shrink();
@@ -541,10 +545,7 @@ class _AlertBannerState extends ConsumerState<AlertBanner> {
   Widget build(BuildContext context) {
     final features = ref.watch(featuresProvider);
     if (!features.enabled(Sections.alerts)) return const SizedBox.shrink();
-    final alerts = ref.watch(alertsProvider).value;
-    final now = ref.watch(nowProvider).value ?? DateTime.now();
-    if (alerts == null) return const SizedBox.shrink();
-    final visible = visibleAlerts(alerts, now);
+    final visible = ref.watch(visibleAlertsProvider);
     if (visible.isEmpty) return const SizedBox.shrink();
     final hidden = visible.length - _collapsedCount;
     final compact =

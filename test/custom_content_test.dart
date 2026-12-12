@@ -2346,10 +2346,14 @@ void main() {
       await tester.pumpAndSettle();
 
       // On 1280x800, scroll down to bring featured pages into viewport
-      await tester.drag(find.byType(CustomScrollView), const Offset(0, -500));
+      final featuredFinder = find.byKey(const ValueKey('home-featuredPages'));
+      await tester.scrollUntilVisible(
+        featuredFinder,
+        400,
+        scrollable: find.descendant(of: find.byType(CustomScrollView), matching: find.byType(Scrollable)).first,
+      );
       await tester.pumpAndSettle();
 
-      final featuredFinder = find.byKey(const ValueKey('home-featuredPages'));
       expect(featuredFinder, findsOneWidget);
       final singleCardFinder = find.byKey(Key('featuredPage-${p1.slug}'));
       expect(singleCardFinder, findsOneWidget);
@@ -2939,13 +2943,20 @@ void main() {
       );
 
       final (router, _) = await _pump(tester, '/church-activities', size: const Size(420, 3000), repo: repoAll);
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('sectionPage-extra-church-activities')),
+        400,
+        scrollable: find.byType(Scrollable).last,
+      );
       expect(find.byKey(const Key('sectionPage-extra-church-activities')), findsOneWidget);
       expect(find.text('Extra Activities & choirs'), findsOneWidget);
 
       for (final sec in BuiltInSections.all) {
         router.go('/${sec.slug}');
         await tester.pumpAndSettle();
-        expect(find.byKey(Key('sectionPage-extra-${sec.slug}')), findsOneWidget, reason: '/${sec.slug}');
+        final secCard = find.byKey(Key('sectionPage-extra-${sec.slug}'));
+        await tester.scrollUntilVisible(secCard, 400, scrollable: find.byType(Scrollable).last);
+        expect(secCard, findsOneWidget, reason: '/${sec.slug}');
         expect(tester.takeException(), isNull, reason: '/${sec.slug}');
       }
 
@@ -3419,6 +3430,7 @@ void main() {
       );
       await tester.pump();
       await tester.pump();
+      await tester.scrollUntilVisible(find.byType(SkeletonList), 400, scrollable: find.byType(Scrollable).last);
       expect(find.byType(SkeletonList), findsOneWidget);
       expect(find.byType(EmptyState), findsNothing);
       expect(find.text('Our priests'), findsNothing);
@@ -3435,6 +3447,11 @@ void main() {
         ),
       ]);
       await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('sectionPage-about-guide')),
+        400,
+        scrollable: find.byType(Scrollable).last,
+      );
       expect(find.byKey(const Key('sectionPage-about-guide')), findsOneWidget);
       expect(find.byType(SkeletonList), findsNothing);
       expect(find.byType(EmptyState), findsNothing);
@@ -3457,6 +3474,7 @@ void main() {
       );
       await tester.pump();
       await tester.pump();
+      await tester.scrollUntilVisible(find.byType(SkeletonList), 400, scrollable: find.byType(Scrollable).last);
       expect(find.byType(SkeletonList), findsOneWidget);
       expect(find.byType(EmptyState), findsNothing);
       expect(find.text('Our priests'), findsNothing);

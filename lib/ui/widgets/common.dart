@@ -19,7 +19,7 @@ import '../../domain/models.dart';
 import '../../domain/rules.dart';
 import '../../domain/time_format.dart';
 import '../../state/providers.dart';
-import '../pages/category_page.dart' show BuiltInSectionPages;
+import 'custom_section_widgets.dart' show BuiltInSectionPages;
 import 'coptic_cross.dart';
 import 'deferred_action.dart';
 import 'golden.dart';
@@ -42,32 +42,34 @@ class _PageSectionScope extends InheritedWidget {
 class PageBody extends StatelessWidget {
   final List<Widget> children;
   final Widget? header;
-  const PageBody({super.key, required this.children, this.header});
+  final double? cacheExtent;
+  const PageBody({super.key, required this.children, this.header, this.cacheExtent});
 
   @override
   Widget build(BuildContext context) {
     final pad = MediaQuery.sizeOf(context).width < 600 ? 16.0 : 24.0;
     final h = header;
     final sid = h is CustomizablePageHeader ? BuiltInSections.idForPageKey(h.pageKey) : null;
-    final bodyColumn = Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        for (final c in children) Reveal(child: c),
-        if (sid != null) BuiltInSectionPages(sectionId: sid),
-      ],
-    );
-    return CustomScrollView(
+    final itemCount = children.length + (sid != null ? 1 : 0);
+    final maxInnerWidth = kMaxContentWidth - pad * 2;
+    final scrollView = CustomScrollView(
+      scrollCacheExtent: cacheExtent != null ? ScrollCacheExtent.pixels(cacheExtent!) : null,
       slivers: [
         if (header != null) SliverToBoxAdapter(child: header),
-        SliverToBoxAdapter(
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: kMaxContentWidth),
-              child: Padding(
-                padding: EdgeInsets.fromLTRB(pad, 20, pad, 32),
-                child: sid != null ? _PageSectionScope(sectionId: sid, child: bodyColumn) : bodyColumn,
-              ),
-            ),
+        SliverPadding(
+          padding: EdgeInsets.fromLTRB(pad, 20, pad, 32),
+          sliver: SliverList.builder(
+            itemCount: itemCount,
+            itemBuilder: (context, index) {
+              final Widget item =
+                  index < children.length ? Reveal(child: children[index]) : BuiltInSectionPages(sectionId: sid!);
+              return Center(
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(maxWidth: maxInnerWidth),
+                  child: SizedBox(width: double.infinity, child: item),
+                ),
+              );
+            },
           ),
         ),
         const SliverFillRemaining(
@@ -76,6 +78,7 @@ class PageBody extends StatelessWidget {
         ),
       ],
     );
+    return sid != null ? _PageSectionScope(sectionId: sid, child: scrollView) : scrollView;
   }
 }
 

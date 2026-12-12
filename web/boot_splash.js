@@ -55,96 +55,222 @@ setTimeout(splashFailed, 30000);
 // Line-break shim (ADR-037). Flutter's web engine finds line-break
 // opportunities with Chrome's non-standard Intl.v8BreakIterator, which
 // Chrome reports as a deprecated API (Lighthouse "Uses deprecated APIs").
-// This replaces it with an implementation on top of the standard
-// Intl.Segmenter (graphemes) following the UAX #14 rules that matter for
-// Arabic / Latin text: break after spaces, after dashes / slashes / ZWSP,
-// around CJK ideographs, mandatory breaks after newlines; never inside a
-// grapheme. Remove once the engine stops calling v8BreakIterator.
+// This replaces it with a single-pass UTF-16 code-unit scanner following
+// the UAX #14 rules that matter for Arabic / Latin / CJK text: break after
+// spaces, after dashes / slashes / ZWSP, around CJK ideographs, mandatory
+// breaks after newlines; never inside a grapheme cluster. Remove once the
+// engine stops calling v8BreakIterator.
 (function () {
   function shouldInstallShim() {
-    if (typeof Intl !== 'object') return false;
-    if (typeof Intl.Segmenter !== 'function') return false;
+    if (typeof Intl !== 'object' || !Intl) return false;
     return 'v8BreakIterator' in Intl;
   }
   if (!shouldInstallShim()) return;
 
-  var graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
-  var NL = /[\n\v\f\r\u0085\u2028\u2029]/;
-  var SP = /[ \t\u1680\u2000-\u2006\u2008-\u200A\u205F\u3000]/;
-  var NO_BREAK_BEFORE = /(?:\u200D|[\s)\]}!?,.:;\/\u060C\u061B\u061F\u06D4\u3001\u3002\uFF0C\uFF0E\u00BB\u203A\u2019\u201D%\u066A\u00A0\u202F\u2060\uFEFF])/;
-  var BREAK_AFTER = /[\u2010\u2012\u2013\u2014\u200B\/|\u00AD]/;
-  var HYPHEN = /-/;
-  var CJK = /[\u2E80-\u9FFF\uAC00-\uD7AF\uF900-\uFAFF\u3040-\u30FF]/;
-  var LETTER = /[\p{L}\p{N}]/u;
-  var UNICODE_LETTER = /[\p{L}]/u;
-  var DIGIT = /\d/;
-  var OPEN_BRACKET = /[(\[{]/;
-  var CLOSE_BRACKET = /[)\]}]/;
+  var F_NL = 1;
+  var F_SP = 2;
+  var F_WS = 4;
+  var F_NBB = 8;
+  var F_BA = 16;
+  var F_DIGIT = 32;
+  var F_ALPHA = 64;
+  var F_OPEN = 128;
+  var F_CLOSE = 256;
 
-  function isNumericSlash(p, n, prev2) {
-    if (p !== '/') return false;
-    if (!prev2 || !DIGIT.test(n)) return false;
-    return DIGIT.test(prev2);
+  function markCodes(tbl, str, flag) {
+    for (var i = 0; i < str.length; i++) tbl[str.charCodeAt(i)] |= flag;
   }
 
-  function isBreakAfterChar(p, n) {
-    if (!BREAK_AFTER.test(p)) return false;
-    return p === '/' || LETTER.test(n);
+  function markRange(tbl, from, to, flag) {
+    for (var c = from; c <= to; c++) tbl[c] |= flag;
   }
 
-  function isWordHyphen(p, n, prev2) {
-    if (!HYPHEN.test(p) || !prev2) return false;
-    if (!UNICODE_LETTER.test(n)) return false;
-    return !/\s/.test(prev2);
+  function buildAsciiTable() {
+    var tbl = new Uint16Array(128);
+    markRange(tbl, 0x0A, 0x0D, F_NL | F_WS | F_NBB);
+    markCodes(tbl, ' \t', F_SP | F_WS | F_NBB);
+    markCodes(tbl, ')]}!?,.:;/%', F_NBB);
+    markCodes(tbl, '/|', F_BA);
+    markRange(tbl, 0x30, 0x39, F_DIGIT);
+    markRange(tbl, 0x41, 0x5A, F_ALPHA);
+    markRange(tbl, 0x61, 0x7A, F_ALPHA);
+    markCodes(tbl, '([{', F_OPEN);
+    markCodes(tbl, ')]}', F_CLOSE);
+    return tbl;
   }
 
-  function isPunctuationBreak(p, n) {
-    if (/[\u2026}]/.test(p)) return true;
-    if (CLOSE_BRACKET.test(p) && OPEN_BRACKET.test(n)) return true;
-    return /[?!]/.test(p) && LETTER.test(n);
+  var ASCII = buildAsciiTable();
+  var NON_ASCII_SP = new Set([
+    0x1680, 0x2000, 0x2001, 0x2002, 0x2003, 0x2004,
+    0x2005, 0x2006, 0x2008, 0x2009, 0x200A, 0x205F, 0x3000,
+  ]);
+  var NON_ASCII_WS = new Set([
+    0x00A0, 0x1680, 0x2000, 0x2001, 0x2002, 0x2003, 0x2004, 0x2005,
+    0x2006, 0x2007, 0x2008, 0x2009, 0x200A, 0x2028, 0x2029, 0x202F,
+    0x205F, 0x3000, 0xFEFF,
+  ]);
+  var NON_ASCII_NBB = new Set([
+    0x00A0, 0x00BB, 0x060C, 0x061B, 0x061F, 0x066A, 0x06D4,
+    0x1680, 0x2000, 0x2001, 0x2002, 0x2003, 0x2004, 0x2005,
+    0x2006, 0x2007, 0x2008, 0x2009, 0x200A, 0x200D, 0x2019,
+    0x201D, 0x2028, 0x2029, 0x202F, 0x203A, 0x205F, 0x2060,
+    0x3000, 0x3001, 0x3002, 0xFEFF, 0xFF0C, 0xFF0E,
+  ]);
+  var NON_ASCII_BA = new Set([0x00AD, 0x200B, 0x2010, 0x2012, 0x2013, 0x2014]);
+  var COMBINING_RANGES = [
+    0x0300, 0x036F,
+    0x0610, 0x061A,
+    0x0670, 0x0670,
+    0x06D6, 0x06DC,
+    0x06DF, 0x06E4,
+    0x06E7, 0x06E8,
+    0x06EA, 0x06ED,
+    0x1AB0, 0x1AFF,
+    0x1DC0, 0x1DFF,
+    0x20D0, 0x20FF,
+    0xFE00, 0xFE0F,
+    0xFE20, 0xFE2F,
+  ];
+  var LETTER_RE = /[\p{L}\p{N}]/u;
+  var UNICODE_LETTER_RE = /[\p{L}]/u;
+
+  function inRanges(c, ranges) {
+    for (var i = 0; i < ranges.length; i += 2) {
+      if (c < ranges[i]) return false;
+      if (c <= ranges[i + 1]) return true;
+    }
+    return false;
   }
 
-  function isBreakAfterToken(p, n, prev2) {
-    if (isBreakAfterChar(p, n)) return true;
-    if (isPunctuationBreak(p, n)) return true;
-    return isWordHyphen(p, n, prev2);
+  function isNewline(c) {
+    if (c < 128) return (ASCII[c] & F_NL) !== 0;
+    if (c === 0x0085) return true;
+    return c === 0x2028 || c === 0x2029;
   }
 
-  function canSoftBreak(p, n, prev2) {
-    if (SP.test(p)) return true;
-    if (isNumericSlash(p, n, prev2)) return false;
-    if (isBreakAfterToken(p, n, prev2)) return true;
-    if (OPEN_BRACKET.test(p)) return false;
-    return CJK.test(p) || CJK.test(n);
+  function isSpace(c) {
+    if (c < 128) return (ASCII[c] & F_SP) !== 0;
+    if (c < 0x1680) return false;
+    return NON_ASCII_SP.has(c);
   }
 
-  function classifyBreak(p, n, prev2) {
-    if (p === '\r' && n === '\n') return 0;
-    if (NL.test(p)) return 2;
-    if (NL.test(n) || NO_BREAK_BEFORE.test(n)) return 0;
-    return canSoftBreak(p, n, prev2) ? 1 : 0;
+  function isWhitespace(c) {
+    if (c < 128) return (ASCII[c] & F_WS) !== 0;
+    if (c < 0x00A0) return false;
+    return NON_ASCII_WS.has(c);
   }
 
-  function collectGraphemes(text) {
-    var starts = [];
-    var it = graphemes.segment(text)[Symbol.iterator](), s;
-    while (!(s = it.next()).done) starts.push(s.value);
-    return starts;
+  function isNoBreakBefore(c) {
+    if (c < 128) return (ASCII[c] & F_NBB) !== 0;
+    if (c >= 0x0620 && c <= 0x065F) return false;
+    if (c >= 0x0670 && c <= 0x06D3) return false;
+    return NON_ASCII_NBB.has(c);
   }
 
-  function Shim() { this._b = [0]; this._i = 0; this._len = 0; this._hard = {}; }
+  function isExtend(c) {
+    if (c < 0x0300) return false;
+    if (c >= 0x0620 && c <= 0x064A) return false;
+    if (c >= 0x064B && c <= 0x065F) return true;
+    if (c >= 0xDC00 && c <= 0xDFFF) return true;
+    return inRanges(c, COMBINING_RANGES);
+  }
+
+  function isArabicLetter(c) {
+    if (c >= 0x0620 && c <= 0x064A) return true;
+    return c >= 0x0671 && c <= 0x06D3;
+  }
+
+  function isLetterOrDigit(text, i, c) {
+    if (c < 128) return (ASCII[c] & (F_ALPHA | F_DIGIT)) !== 0;
+    if (isArabicLetter(c)) return true;
+    if (c >= 0x0660 && c <= 0x0669) return true;
+    return LETTER_RE.test(text.charAt(i));
+  }
+
+  function isUnicodeLetter(text, i, c) {
+    if (c < 128) return (ASCII[c] & F_ALPHA) !== 0;
+    if (isArabicLetter(c)) return true;
+    return UNICODE_LETTER_RE.test(text.charAt(i));
+  }
+
+  function isCjk(c) {
+    if (c < 0x2E80) return false;
+    if (c <= 0x9FFF) return true;
+    if (c >= 0xAC00 && c <= 0xD7AF) return true;
+    return c >= 0xF900 && c <= 0xFAFF;
+  }
+
+  function isBreakAfterCode(c) {
+    if (c < 128) return (ASCII[c] & F_BA) !== 0;
+    if (c === 0x00AD) return true;
+    if (c < 0x200B || c > 0x2014) return false;
+    return NON_ASCII_BA.has(c);
+  }
+
+  function isNumericSlash(text, i, pc, nc) {
+    if (pc !== 0x2F || i < 2) return false;
+    if (nc >= 128 || (ASCII[nc] & F_DIGIT) === 0) return false;
+    var p2 = text.charCodeAt(i - 2);
+    return p2 < 128 && (ASCII[p2] & F_DIGIT) !== 0;
+  }
+
+  function isBreakAfterChar(text, i, pc, nc) {
+    if (!isBreakAfterCode(pc)) return false;
+    return pc === 0x2F || isLetterOrDigit(text, i, nc);
+  }
+
+  function isWordHyphen(text, i, pc, nc) {
+    if (pc !== 0x2D || i < 2) return false;
+    if (!isUnicodeLetter(text, i, nc)) return false;
+    return !isWhitespace(text.charCodeAt(i - 2));
+  }
+
+  function isCloseBeforeOpen(pc, nc) {
+    if (pc >= 128 || nc >= 128) return false;
+    return (ASCII[pc] & F_CLOSE) !== 0 && (ASCII[nc] & F_OPEN) !== 0;
+  }
+
+  function isPunctuationBreak(text, i, pc, nc) {
+    if (pc === 0x2026 || pc === 0x7D) return true;
+    if (isCloseBeforeOpen(pc, nc)) return true;
+    if (pc === 0x3F || pc === 0x21) return isLetterOrDigit(text, i, nc);
+    return false;
+  }
+
+  function isBreakAfterToken(text, i, pc, nc) {
+    if (isBreakAfterChar(text, i, pc, nc)) return true;
+    if (isPunctuationBreak(text, i, pc, nc)) return true;
+    return isWordHyphen(text, i, pc, nc);
+  }
+
+  function canSoftBreak(text, i, pc, nc) {
+    if (isSpace(pc)) return true;
+    if (isNumericSlash(text, i, pc, nc)) return false;
+    if (isBreakAfterToken(text, i, pc, nc)) return true;
+    if (pc < 128 && (ASCII[pc] & F_OPEN) !== 0) return false;
+    return isCjk(pc) || isCjk(nc);
+  }
+
+  function shouldBreakAt(text, i, pc, nc) {
+    if (pc === 0x0D && nc === 0x0A) return false;
+    if (isNewline(pc)) return true;
+    if (isExtend(nc)) return false;
+    if (isNewline(nc) || isNoBreakBefore(nc)) return false;
+    return canSoftBreak(text, i, pc, nc);
+  }
+
+  function Shim() { this._b = [0]; this._i = 0; this._len = 0; }
   Shim.prototype.adoptText = function (text) {
     text = String(text);
-    var b = [0], hard = {}, starts = collectGraphemes(text);
-    for (var k = 1; k < starts.length; k++) {
-      var prev = starts[k - 1].segment, next = starts[k].segment, at = starts[k].index;
-      var prev2 = k > 1 ? starts[k - 2].segment : '';
-      var kind = classifyBreak(prev.charAt(prev.length - 1), next.charAt(0), prev2);
-      if (kind > 0) b.push(at);
-      if (kind === 2) hard[at] = true;
+    var len = text.length;
+    var b = [0];
+    for (var i = 1; i < len; i++) {
+      if (shouldBreakAt(text, i, text.charCodeAt(i - 1), text.charCodeAt(i))) {
+        b.push(i);
+      }
     }
-    if (text.length > 0) { b.push(text.length); hard[text.length] = true; }
-    this._b = b; this._i = 0; this._len = text.length; this._hard = hard;
+    if (len > 0) b.push(len);
+    this._b = b; this._i = 0; this._len = len;
   };
   Shim.prototype.first = function () { this._i = 0; return this._b[0]; };
   Shim.prototype.next = function () {
