@@ -229,4 +229,87 @@ describe('cf_push_worker fetch', () => {
       _resetAssistantWorkerCachesForTesting();
     }
   });
+
+  test('routes POST /assistant/refresh to handleAssistantRefreshRequest (401 without token)', async () => {
+    const req = new Request('https://worker.example/assistant/refresh', { method: 'POST' });
+    const res = await worker.fetch(req, {}, { waitUntil: () => {} });
+    assert.equal(res.status, 401);
+    assert.equal(JSON.parse(await res.text()).error, 'unauthorized');
+  });
+});
+
+describe('cf_push_worker scheduled grounding refresh', () => {
+  test('populates asst:grounding in PUSH_KV during both 3 2,8,14,20 * * * and 0 16 * * * crons', async () => {
+    const { _resetL1TokenCacheForTesting } = await import('./firestore_rest.js');
+    _resetL1TokenCacheForTesting();
+    const sa = { project_id: 'asafra-church-portal', client_email: 'cron@sa.test', private_key: 'unused' };
+    const origFetch = globalThis.fetch;
+
+    for (const cron of ['3 2,8,14,20 * * *', '0 16 * * *']) {
+      _resetL1TokenCacheForTesting();
+      const kvMap = new Map([
+        [`oauth_token_${sa.client_email}`, JSON.stringify({ token: 'cached-oauth', expiresAt: Date.now() + 3600_000 })],
+      ]);
+      const fakeKv = {
+        async get(k, opts) {
+          const val = kvMap.get(k) ?? null;
+          return opts?.type === 'json' && typeof val === 'string' ? JSON.parse(val) : val;
+        },
+        async put(k, v) {
+          kvMap.set(k, v);
+        },
+      };
+      globalThis.fetch = async (url, init) => {
+        const s = String(url);
+        if (s.includes(':batchGet')) {
+          const docs = JSON.parse(init.body).documents.map((full) =>
+            full.endsWith('settings/church')
+              ? { found: { name: full, fields: { nameEn: { stringValue: 'St. Maximus' } } } }
+              : { missing: full },
+          );
+          return new Response(JSON.stringify(docs), { status: 200 });
+        }
+        if (s.includes(':runQuery')) return new Response(JSON.stringify([]), { status: 200 });
+        if (s.includes('firestore.googleapis.com') && init?.method === 'PATCH') {
+          return new Response(JSON.stringify({ fields: {} }), { status: 200 });
+        }
+        if (s.includes('firestore.googleapis.com')) {
+          const col = new URL(s).pathname.split('/').pop();
+          const documents = col === 'liturgies'
+            ? [{
+                name: 'projects/asafra-church-portal/databases/(default)/documents/liturgies/fri-1',
+                fields: {
+                  nameAr: { stringValue: 'قداس الجمعة' },
+                  nameEn: { stringValue: 'Friday Liturgy' },
+                  weekday: { integerValue: '5' },
+                  start: { stringValue: '06:30' },
+                  end: { stringValue: '08:30' },
+                  visible: { booleanValue: true },
+                },
+              }]
+            : [];
+          return new Response(JSON.stringify({ documents }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ sections: [] }), { status: 200 });
+      };
+
+      const pending = [];
+      try {
+        await worker.scheduled(
+          { cron },
+          { FIREBASE_SERVICE_ACCOUNT: sa, PUSH_KV: fakeKv },
+          { waitUntil: (p) => pending.push(p) },
+        );
+        await Promise.all(pending);
+      } finally {
+        globalThis.fetch = origFetch;
+      }
+
+      assert.ok(kvMap.has('asst:grounding'), `cron ${cron} must populate asst:grounding in PUSH_KV`);
+      const stored = JSON.parse(kvMap.get('asst:grounding'));
+      assert.ok(stored.text.includes('Friday Liturgy (قداس الجمعة)'), `cron ${cron} must preserve liturgy nameAr/nameEn`);
+      assert.equal(typeof stored.builtAtMs, 'number');
+      assert.equal(typeof stored.liturgicalDate, 'string');
+    }
+  });
 });

@@ -11,7 +11,8 @@ import { runPushQueueDrain } from './push_queue.js';
 import { runPushReminderPlanner } from './push_reminders.js';
 import { purgeExpiredTrash } from './push_daily.js';
 import { syncDailyReadingsAndSynaxarium } from './readings_syncer.js';
-import { handleAssistantRequest } from './assistant_worker.js';
+import { handleAssistantRefreshRequest, handleAssistantRequest } from './assistant_worker.js';
+import { refreshAssistantGrounding } from './assistant_grounding.js';
 import { handlePushQueueRequest } from './push_queue_http.js';
 import { buildSentryStoreRequest } from './worker_sentry.js';
 
@@ -31,6 +32,20 @@ async function reportWorkerError(env, err, section) {
   }
 }
 
+async function runGroundingRefreshSafe(env) {
+  if (!env?.FIREBASE_SERVICE_ACCOUNT || !env?.PUSH_KV) return;
+  try {
+    await refreshAssistantGrounding(env, {});
+  } catch (err) {
+    await reportWorkerError(env, err, 'assistant_grounding');
+  }
+}
+
+async function runReminderPlannerWithGrounding(env) {
+  await runPushReminderPlanner(env, {});
+  await runGroundingRefreshSafe(env);
+}
+
 async function runDailyMaintenance(env) {
   try {
     await syncDailyReadingsAndSynaxarium(env);
@@ -40,6 +55,7 @@ async function runDailyMaintenance(env) {
   // Runs sequentially after readings sync so the cached OAuth token is reused
   // and readings failures never block daily 30-day trash cleanup (#146).
   await purgeExpiredTrash(env);
+  await runGroundingRefreshSafe(env);
 }
 
 export default {
@@ -47,6 +63,9 @@ export default {
     const path = new URL(request.url).pathname.replace(/\/$/, '') || '/';
     if (path === '/push-queue') {
       return handlePushQueueRequest(request, env, ctx);
+    }
+    if (path === '/assistant/refresh') {
+      return handleAssistantRefreshRequest(request, env, ctx);
     }
     return handleAssistantRequest(request, env, ctx);
   },
@@ -61,7 +80,7 @@ export default {
       runner = runPushQueueDrain(env, {});
       section = 'push_queue_drain';
     } else if (cron === '3 2,8,14,20 * * *') {
-      runner = runPushReminderPlanner(env, {});
+      runner = runReminderPlannerWithGrounding(env);
       section = 'push_reminder_planner';
     } else if (cron === '0 16 * * *') {
       runner = runDailyMaintenance(env);

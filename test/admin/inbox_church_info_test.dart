@@ -974,7 +974,7 @@ void main() {
         ));
         await tester.pumpAndSettle();
 
-        // Since active inbox streams exclude deletedAt != null (ADR-159), open
+        // Since active inbox streams exclude deletedAt != null (ADR-160), open
         // Recently Deleted so watchDeleted loads msg-expired and runs lazy purge
         // without deleting media (removeMedia: false).
         await tester.tap(find.byKey(const ValueKey('filter-deleted')));

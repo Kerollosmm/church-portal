@@ -10,7 +10,16 @@
  * optional Firestore grounding context are cached in memory (L1) and KV (L2)
  * to stay well within Workers Free KV write quotas (1,000 writes/day).
  */
-import { batchGetDocs, fetchWithTimeout, getCachedAccessToken, isSoftDeleted, queryCollection } from './firestore_rest.js';
+import { fetchWithTimeout, isSoftDeleted } from './firestore_rest.js';
+import {
+  GROUNDING_KV_KEY,
+  GROUNDING_REFRESH_COOLDOWN_MS,
+  MAX_GROUNDING_CHARS,
+  formatCairoTimestampLine,
+  refreshAssistantGrounding,
+  verifyActiveAdmin,
+} from './assistant_grounding.js';
+import { isAllowedOrigin } from './push_queue_http.js';
 import { buildSentryStoreRequest, scrubSentryText } from './worker_sentry.js';
 
 export const DEFAULT_GEMINI_MODEL = 'gemini-3.1-flash-lite';
@@ -58,17 +67,9 @@ const JWKS_MAX_TTL_SEC = 86400;
 const JWKS_DEFAULT_TTL_SEC = 3600;
 const JWKS_REFRESH_COOLDOWN_MS = 60 * 1000;
 const KV_WARN_COOLDOWN_MS = 60 * 1000;
-const GROUNDING_KV_KEY = 'asst:grounding';
-const GROUNDING_TTL_SEC = 3600;
-const MAX_GROUNDING_CHARS = 30000;
-const SETTINGS_GROUNDING_MASK = ['nameAr', 'nameEn', 'addressAr', 'addressEn', 'phones', 'instructions'];
-const LITURGY_GROUNDING_FIELDS = ['titleAr', 'titleEn', 'start', 'end', 'weekday'];
-const MEETING_GROUNDING_FIELDS = ['nameAr', 'nameEn', 'titleAr', 'titleEn', 'start', 'end', 'weekday'];
-const ALERT_GROUNDING_FIELDS = ['titleAr', 'titleEn', 'bodyAr', 'bodyEn', 'active'];
-const GROUNDING_QUERY_LIMITS = { liturgies: 60, meetings: 40, alerts: 15 };
 
 let _jwksCache = null; // { rawByKid: Map<string, object>, cryptoByKid: Map<string, CryptoKey>, expiresAtMs: number, fetchedAtMs: number, etag: string | null, fingerprint: string }
-let _groundingCache = null; // { text: string, expiresAtMs: number }
+let _groundingCache = null; // { text: string, expiresAtMs: number, builtAtMs: number, liturgicalDate: string | null }
 let _quotaFallback = null; // { day: string, bucket: { n: number, d: object, i: object, m: object } }
 let _lastKvWarnAtMs = -Infinity;
 
@@ -543,12 +544,11 @@ function formatAlertLine(alert) {
   return `- ${title}${body ? `: ${body}` : ''}`;
 }
 
-function formatScheduleLine(item, useName = false) {
-  const title = useName
-    ? joinBilingual(item.data?.nameAr || item.data?.titleAr, item.data?.nameEn || item.data?.titleEn)
-    : joinBilingual(item.data?.titleAr, item.data?.titleEn);
-  const time = [item.data?.start, item.data?.end].filter(Boolean).join('-');
-  const day = item.data?.weekday != null ? `day ${item.data.weekday}` : '';
+function formatScheduleLine(item) {
+  const d = item?.data || {};
+  const title = joinBilingual(d.nameAr || d.titleAr, d.nameEn || d.titleEn);
+  const time = [d.start, d.end].filter(Boolean).join('-');
+  const day = d.weekday != null ? `day ${d.weekday}` : '';
   return `- ${[day, time, title].filter(Boolean).join(' ')}`;
 }
 
@@ -567,20 +567,29 @@ export function formatGroundingSummary(church, liturgies, meetings, alerts) {
   const lines = [
     ...formatChurchHeaderLines(church),
     ...formatSection('## Announcements', activeAlerts, 10, formatAlertLine),
-    ...formatSection('## Liturgies', visibleLiturgies, 60, (l) => formatScheduleLine(l, false)),
-    ...formatSection('## Meetings', visibleMeetings, 40, (m) => formatScheduleLine(m, true)),
+    ...formatSection('## Liturgies', visibleLiturgies, 60, formatScheduleLine),
+    ...formatSection('## Meetings', visibleMeetings, 40, formatScheduleLine),
   ];
   return lines.join('\n').slice(0, MAX_GROUNDING_CHARS);
+}
+
+function isFiniteNumber(v) {
+  return typeof v === 'number' && Number.isFinite(v);
 }
 
 function parseGroundingKvPayload(stored, nowMs) {
   if (!stored) return null;
   try {
     const parsed = JSON.parse(stored);
-    if (typeof parsed?.text !== 'string' || typeof parsed.expiresAtMs !== 'number' || nowMs >= parsed.expiresAtMs) {
+    if (typeof parsed?.text !== 'string' || !isFiniteNumber(parsed.expiresAtMs) || nowMs >= parsed.expiresAtMs) {
       return null;
     }
-    return { text: parsed.text, expiresAtMs: parsed.expiresAtMs };
+    return {
+      text: parsed.text,
+      expiresAtMs: parsed.expiresAtMs,
+      builtAtMs: isFiniteNumber(parsed.builtAtMs) ? parsed.builtAtMs : 0,
+      liturgicalDate: typeof parsed.liturgicalDate === 'string' ? parsed.liturgicalDate : null,
+    };
   } catch (_) {
     return null;
   }
@@ -596,95 +605,10 @@ async function readGroundingFromKv(env, nowMs, prefetchedKvPromise = null) {
     const entry = parseGroundingKvPayload(stored, nowMs);
     if (!entry) return null;
     _groundingCache = entry;
-    return entry.text;
+    return entry;
   } catch (_) {
     return null;
   }
-}
-
-async function writeGroundingToKv(env, text, expiresAtMs) {
-  if (!env?.PUSH_KV?.put) return;
-  try {
-    await env.PUSH_KV.put(GROUNDING_KV_KEY, JSON.stringify({ text, expiresAtMs }), {
-      expirationTtl: GROUNDING_TTL_SEC,
-    });
-  } catch (_) {
-    // Non-fatal KV cache write failure.
-  }
-}
-
-function buildGroundingQuery(collectionId, fieldPaths, limit) {
-  return {
-    select: {
-      fields: fieldPaths.map((fieldPath) => ({ fieldPath })),
-    },
-    from: [{ collectionId }],
-    where: {
-      compositeFilter: {
-        op: 'AND',
-        filters: [
-          {
-            fieldFilter: {
-              field: { fieldPath: 'visible' },
-              op: 'EQUAL',
-              value: { booleanValue: true },
-            },
-          },
-          {
-            unaryFilter: {
-              op: 'IS_NULL',
-              field: { fieldPath: 'deletedAt' },
-            },
-          },
-        ],
-      },
-    },
-    limit,
-  };
-}
-
-function parseServiceAccount(raw) {
-  return typeof raw === 'string' ? JSON.parse(raw) : raw;
-}
-
-function buildSystemInstructionText(summary, assistant) {
-  const personaText = typeof assistant?.instructions === 'string' ? assistant.instructions.trim() : '';
-  const adminPersona = personaText ? `\n\n## Persona (set by the church)\n${personaText.slice(0, 4000)}` : '';
-  return summary
-    ? `${SERVER_SYSTEM_INSTRUCTION}${adminPersona}\n\n## Church Data\n${summary}`
-    : `${SERVER_SYSTEM_INSTRUCTION}${adminPersona}`;
-}
-
-async function fetchFirestoreGrounding(env, opts, nowMs, ctx = null) {
-  const sa = parseServiceAccount(env.FIREBASE_SERVICE_ACCOUNT);
-  const projectId = env.FIREBASE_PROJECT_ID || sa?.project_id || DEFAULT_FIREBASE_PROJECT_ID;
-  const fetchImpl = opts.fetchImpl || fetch;
-  const token = await getCachedAccessToken(sa, env, fetchImpl, nowMs, ctx);
-  const [settingsMap, liturgies, meetings, alerts] = await Promise.all([
-    batchGetDocs(projectId, token, ['settings/church', 'settings/assistant'], fetchImpl, SETTINGS_GROUNDING_MASK),
-    queryCollection(
-      projectId,
-      token,
-      buildGroundingQuery('liturgies', LITURGY_GROUNDING_FIELDS, GROUNDING_QUERY_LIMITS.liturgies),
-      fetchImpl,
-    ),
-    queryCollection(
-      projectId,
-      token,
-      buildGroundingQuery('meetings', MEETING_GROUNDING_FIELDS, GROUNDING_QUERY_LIMITS.meetings),
-      fetchImpl,
-    ),
-    queryCollection(
-      projectId,
-      token,
-      buildGroundingQuery('alerts', ALERT_GROUNDING_FIELDS, GROUNDING_QUERY_LIMITS.alerts),
-      fetchImpl,
-    ),
-  ]);
-  const church = settingsMap.get('settings/church')?.data || null;
-  const assistant = settingsMap.get('settings/assistant')?.data || null;
-  const summary = formatGroundingSummary(church, liturgies, meetings, alerts);
-  return buildSystemInstructionText(summary, assistant);
 }
 
 function getStaticGroundingText(env) {
@@ -692,28 +616,22 @@ function getStaticGroundingText(env) {
   return raw ? `${SERVER_SYSTEM_INSTRUCTION}\n\n## Church Data\n${raw.slice(0, MAX_GROUNDING_CHARS)}` : null;
 }
 
-function isFirestoreGroundingActive(env) {
-  return !getStaticGroundingText(env) && Boolean(env?.FIREBASE_SERVICE_ACCOUNT);
+function withLiveCairoTimestamp(snapshotText, now) {
+  return `${formatCairoTimestampLine(now)}\n\n${snapshotText}`;
 }
 
-async function resolveServerSystemInstruction(env, opts, { nowMs, ctx = null, groundingKvPromise = null }) {
+async function resolveServerSystemInstruction(env, { now, nowMs, groundingKvPromise = null }) {
   const staticText = getStaticGroundingText(env);
   if (staticText) return staticText;
-  if (!env?.FIREBASE_SERVICE_ACCOUNT) return SERVER_SYSTEM_INSTRUCTION;
-  if (_groundingCache && nowMs < _groundingCache.expiresAtMs) return _groundingCache.text;
+  if (_groundingCache && nowMs < _groundingCache.expiresAtMs) {
+    return withLiveCairoTimestamp(_groundingCache.text, now);
+  }
 
   const cached = await readGroundingFromKv(env, nowMs, groundingKvPromise);
-  if (cached) return cached;
+  if (cached) return withLiveCairoTimestamp(cached.text, now);
 
-  try {
-    const fullText = await fetchFirestoreGrounding(env, opts, nowMs, ctx);
-    const expiresAtMs = nowMs + GROUNDING_TTL_SEC * 1000;
-    _groundingCache = { text: fullText, expiresAtMs };
-    await scheduleKvWrite(ctx, writeGroundingToKv(env, fullText, expiresAtMs));
-    return fullText;
-  } catch (_) {
-    return SERVER_SYSTEM_INSTRUCTION;
-  }
+  // Fail-open fallback: zero Firestore calls on POST /assistant hot path.
+  return SERVER_SYSTEM_INSTRUCTION;
 }
 
 function isPlainObject(value) {
@@ -934,7 +852,7 @@ function safeNullableKvGet(kv, key) {
 }
 
 function needsGroundingPrefetch(env, nowMs) {
-  if (!hasAssistantEnv(env) || !isFirestoreGroundingActive(env)) return false;
+  if (!hasAssistantEnv(env) || getStaticGroundingText(env)) return false;
   return !(_groundingCache && nowMs < _groundingCache.expiresAtMs);
 }
 
@@ -1007,13 +925,116 @@ export async function handleAssistantRequest(request, env, ctxOrOpts = {}, maybe
   });
   if (limited) return limited;
 
-  const instruction = await resolveServerSystemInstruction(env, opts, {
+  const instruction = await resolveServerSystemInstruction(env, {
+    now,
     nowMs: precheck.nowMs,
-    ctx,
     groundingKvPromise: wave.groundingKvPromise,
   });
   return callGemini(opts.fetchImpl || fetch, env.GEMINI_API_KEY, {
     ...parsed.body,
     instruction,
   });
+}
+
+function refreshCorsHeaders(origin) {
+  const headers = { 'cache-control': 'no-store', vary: 'Origin' };
+  if (origin) headers['access-control-allow-origin'] = origin;
+  return headers;
+}
+
+function refreshJson(status, body, origin = null) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'content-type': 'application/json; charset=utf-8', ...refreshCorsHeaders(origin) },
+  });
+}
+
+function refreshPreflight(origin) {
+  return new Response(null, {
+    status: 204,
+    headers: {
+      ...refreshCorsHeaders(origin),
+      'access-control-allow-methods': 'POST, OPTIONS',
+      'access-control-allow-headers': 'Authorization, Content-Type',
+      'access-control-max-age': '86400',
+    },
+  });
+}
+
+function validateRefreshSync(request, env, now, corsOrigin) {
+  const path = new URL(request.url).pathname.replace(/\/$/, '') || '/';
+  if (path !== '/assistant/refresh') return { error: refreshJson(404, { error: 'not_found' }, corsOrigin) };
+  if (request.method === 'OPTIONS') {
+    return { error: corsOrigin ? refreshPreflight(corsOrigin) : refreshJson(403, { error: 'forbidden_origin' }) };
+  }
+  if (request.method !== 'POST') return { error: refreshJson(405, { error: 'method_not_allowed' }, corsOrigin) };
+
+  const jwt = parseBearerJwt(request);
+  const nowMs = now.getTime();
+  if (!jwt || !validFirebaseClaims(jwt.header, jwt.payload, resolveProjectId(env), Math.floor(nowMs / 1000))) {
+    return { error: refreshJson(401, { error: 'unauthorized' }, corsOrigin) };
+  }
+  return { jwt, nowMs };
+}
+
+async function checkRefreshCooldown(env, nowMs) {
+  let builtAtMs = _groundingCache?.builtAtMs || 0;
+  if (builtAtMs === 0) {
+    const cached = await readGroundingFromKv(env, nowMs);
+    builtAtMs = cached?.builtAtMs || 0;
+  }
+  const elapsed = nowMs - builtAtMs;
+  if (builtAtMs > 0 && elapsed >= 0 && elapsed < GROUNDING_REFRESH_COOLDOWN_MS) {
+    return Math.ceil((GROUNDING_REFRESH_COOLDOWN_MS - elapsed) / 1000);
+  }
+  return 0;
+}
+
+async function executeGroundingRefresh(env, { now, fetchImpl, ctx, corsOrigin }) {
+  try {
+    const result = await refreshAssistantGrounding(env, { now, fetchImpl, ctx });
+    _groundingCache = {
+      text: result.text,
+      expiresAtMs: result.expiresAtMs,
+      builtAtMs: result.builtAtMs,
+      liturgicalDate: result.liturgicalDate,
+    };
+    return refreshJson(
+      200,
+      { ok: true, builtAtMs: result.builtAtMs, liturgicalDate: result.liturgicalDate, chars: result.chars },
+      corsOrigin,
+    );
+  } catch (_) {
+    return refreshJson(502, { error: 'refresh_failed' }, corsOrigin);
+  }
+}
+
+async function authorizeAdminRefresh(env, precheck, { now, opts, ctx, corsOrigin }) {
+  const uid = await verifyJwtSignature(precheck.jwt, env, opts, { nowMs: precheck.nowMs, ctx });
+  if (typeof uid !== 'string') return refreshJson(401, { error: 'unauthorized' }, corsOrigin);
+  if (!env?.FIREBASE_SERVICE_ACCOUNT || !env?.PUSH_KV) {
+    return refreshJson(503, { error: 'unconfigured' }, corsOrigin);
+  }
+  const isAdmin = await verifyActiveAdmin(env, uid, { now, fetchImpl: opts.fetchImpl, ctx });
+  if (!isAdmin) return refreshJson(403, { error: 'forbidden' }, corsOrigin);
+  const retryAfterSec = await checkRefreshCooldown(env, precheck.nowMs);
+  return retryAfterSec > 0 ? refreshJson(429, { error: 'cooldown', retryAfterSec }, corsOrigin) : null;
+}
+
+/**
+ * Admin-authenticated `POST /assistant/refresh` endpoint.
+ * Verifies the Firebase ID token, confirms an active `admins/{uid}` record,
+ * enforces a 60-second cooldown, and rebuilds `asst:grounding` in PUSH_KV.
+ */
+export async function handleAssistantRefreshRequest(request, env, ctxOrOpts = {}, maybeOpts) {
+  const { ctx, opts } = resolveRequestOptions(ctxOrOpts, maybeOpts);
+  const now = opts.now || new Date();
+  const origin = request.headers.get('origin') || '';
+  const corsOrigin = isAllowedOrigin(origin, env) ? origin : null;
+  const precheck = validateRefreshSync(request, env, now, corsOrigin);
+  if (precheck.error) return precheck.error;
+
+  const authError = await authorizeAdminRefresh(env, precheck, { now, opts, ctx, corsOrigin });
+  if (authError) return authError;
+  return executeGroundingRefresh(env, { now, fetchImpl: opts.fetchImpl, ctx, corsOrigin });
 }
