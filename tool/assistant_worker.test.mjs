@@ -1031,3 +1031,293 @@ test('benchmark: before-and-after serial round-trips, cold-isolate latency, and 
       `firestorePayloadBytes=${baselinePayloadBytes}->${postFixPayloadBytes}`,
   );
 });
+
+test('rejects malformed, unsafe-charset, or overlong kid claims before any JWKS lookup or KV write', async () => {
+  _resetAssistantWorkerCachesForTesting();
+  const kp = await keyPairPromise;
+  const store = kv();
+  const { fetchImpl, stats } = makeFetch(kp.jwks);
+  const env = { GEMINI_API_KEY: 'secret', PUSH_KV: store };
+
+  const badKids = [
+    '',
+    ' ',
+    'kid with space',
+    '../etc/passwd',
+    'kid:colon',
+    'kid$dollar',
+    'a'.repeat(65),
+  ];
+
+  for (const kid of badKids) {
+    const token = await signFirebaseJwt(kp, { header: { kid } });
+    const res = await call(env, okBody, { token, fetchImpl });
+    assert.equal(res.status, 401, `expected 401 for invalid kid ${JSON.stringify(kid)}`);
+  }
+
+  assert.equal(stats.jwksCalls, 0, 'invalid kid must never trigger a JWKS network fetch');
+  assert.equal(store.puts, 0, 'invalid kid must never write to PUSH_KV');
+});
+
+test('100 forged JWTs with distinct unknown kid values trigger 0 PUSH_KV.put writes when JWKS is unchanged (304 or identical 200)', async () => {
+  _resetAssistantWorkerCachesForTesting();
+  const kp = await keyPairPromise;
+  const store = kv();
+  const etag = '"google-jwks-v1"';
+  const receivedIfNoneMatch = [];
+  let jwksCalls = 0;
+
+  // Mode 1: server returns 304 Not Modified when If-None-Match matches.
+  let return304 = true;
+  const fetchImpl = async (url, init) => {
+    if (String(url) === FIREBASE_JWKS_URL) {
+      jwksCalls += 1;
+      const inm = init?.headers?.['If-None-Match'] || null;
+      receivedIfNoneMatch.push(inm);
+      if (return304 && inm === etag) {
+        return new Response(null, {
+          status: 304,
+          headers: { 'cache-control': 'public, max-age=3600', etag },
+        });
+      }
+      return new Response(JSON.stringify(kp.jwks), {
+        status: 200,
+        headers: { 'content-type': 'application/json', 'cache-control': 'public, max-age=3600', etag },
+      });
+    }
+    if (String(url).includes('generativelanguage.googleapis.com')) {
+      return new Response(
+        JSON.stringify({ candidates: [{ content: { parts: [{ text: 'ok' }] } }] }),
+        { status: 200 },
+      );
+    }
+    throw new Error(`Unexpected fetch URL: ${url}`);
+  };
+
+  const env = { GEMINI_API_KEY: 'secret', PUSH_KV: store };
+
+  // Seed initial valid JWKS into KV (1 put for asst:jwks + 1 put for quota).
+  const validToken = await signFirebaseJwt(kp, { payload: { sub: 'uid-seed-jwks' } });
+  assert.equal((await call(env, okBody, { token: validToken, fetchImpl })).status, 200);
+  const putsAfterSeed = store.puts;
+  const storedJwks = JSON.parse(await store.get('asst:jwks'));
+  assert.equal(storedJwks.etag, etag);
+  assert.equal(storedJwks.fetchedAtMs, NOW.getTime());
+
+  // Send 100 forged JWTs with distinct unknown kids across cooldown boundaries (50 with 304, 50 with identical 200).
+  let currentMs = NOW.getTime();
+  for (let i = 0; i < 100; i += 1) {
+    if (i === 50) return304 = false;
+    // Advance clock past the 60s cooldown every 10 requests so network refreshes actually occur.
+    if (i % 10 === 0 && i > 0) currentMs += 65_000;
+    const nowSec = Math.floor(currentMs / 1000);
+    const forgedToken = await signFirebaseJwt(kp, {
+      header: { kid: `forged-unknown-kid-${i}` },
+      payload: { iat: nowSec - 10, auth_time: nowSec - 10, exp: nowSec + 3600 },
+    });
+    const res = await call(env, okBody, { token: forgedToken, now: new Date(currentMs), fetchImpl });
+    assert.equal(res.status, 401);
+  }
+
+  assert.equal(store.puts, putsAfterSeed, 'unchanged JWKS (304 or identical 200) must produce 0 PUSH_KV.put writes');
+  assert.ok(jwksCalls > 1, 'refresh attempts past cooldown should still check Google JWKS');
+  assert.ok(receivedIfNoneMatch.includes(etag), 'forced refresh must send cached ETag in If-None-Match');
+});
+
+test('fresh isolate reading asst:jwks honors cached fetchedAtMs cooldown without fetching JWKS or writing KV', async () => {
+  _resetAssistantWorkerCachesForTesting();
+  const kp = await keyPairPromise;
+  const store = kv();
+  const etag = '"google-jwks-v1"';
+  await store.put(
+    'asst:jwks',
+    JSON.stringify({
+      jwks: kp.jwks,
+      expiresAtMs: NOW.getTime() + 3600_000,
+      fetchedAtMs: NOW.getTime(),
+      etag,
+    }),
+  );
+  const putsBefore = store.puts;
+  const { fetchImpl, stats } = makeFetch(kp.jwks);
+  const env = { GEMINI_API_KEY: 'secret', PUSH_KV: store };
+
+  // 15 seconds later on a fresh isolate, an unknown kid must honor the 60s cooldown from KV.
+  const withinCooldown = new Date(NOW.getTime() + 15_000);
+  const nowSec = Math.floor(withinCooldown.getTime() / 1000);
+  const unknownKidToken = await signFirebaseJwt(kp, {
+    header: { kid: 'fresh-isolate-unknown-kid' },
+    payload: { iat: nowSec - 10, auth_time: nowSec - 10, exp: nowSec + 3600 },
+  });
+
+  const res = await call(env, okBody, { token: unknownKidToken, now: withinCooldown, fetchImpl });
+  assert.equal(res.status, 401);
+  assert.equal(stats.jwksCalls, 0, 'fresh isolate must honor cached fetchedAtMs cooldown before hitting Google JWKS');
+  assert.equal(store.puts, putsBefore, 'fresh isolate must perform 0 KV writes during cooldown');
+});
+
+test('accepts legitimate Google JWKS key rotation after cooldown and persists rotated keys to KV', async () => {
+  _resetAssistantWorkerCachesForTesting();
+  const oldKp = await keyPairPromise;
+  const rotatedKp = await generateSigningKeyPair('rotated-kid-2');
+  const store = kv();
+  await store.put(
+    'asst:jwks',
+    JSON.stringify({
+      jwks: oldKp.jwks,
+      expiresAtMs: NOW.getTime() + 3600_000,
+      fetchedAtMs: NOW.getTime(),
+      etag: '"etag-old"',
+    }),
+  );
+
+  let jwksCalls = 0;
+  const fetchImpl = async (url, init) => {
+    if (String(url) === FIREBASE_JWKS_URL) {
+      jwksCalls += 1;
+      assert.equal(init?.headers?.['If-None-Match'], '"etag-old"');
+      return new Response(JSON.stringify(rotatedKp.jwks), {
+        status: 200,
+        headers: {
+          'content-type': 'application/json',
+          'cache-control': 'public, max-age=3600',
+          etag: '"etag-new"',
+        },
+      });
+    }
+    if (String(url).includes('generativelanguage.googleapis.com')) {
+      return new Response(
+        JSON.stringify({ candidates: [{ content: { parts: [{ text: 'rotated-ok' }] } }] }),
+        { status: 200 },
+      );
+    }
+    throw new Error(`Unexpected fetch URL: ${url}`);
+  };
+
+  const afterCooldown = new Date(NOW.getTime() + 65_000);
+  const nowSec = Math.floor(afterCooldown.getTime() / 1000);
+  const rotatedToken = await signFirebaseJwt(rotatedKp, {
+    payload: { sub: 'uid-rotated-1', iat: nowSec - 10, auth_time: nowSec - 10, exp: nowSec + 3600 },
+  });
+
+  const res = await call(
+    { GEMINI_API_KEY: 'secret', PUSH_KV: store },
+    okBody,
+    { token: rotatedToken, now: afterCooldown, fetchImpl },
+  );
+  assert.equal(res.status, 200);
+  assert.equal(JSON.parse(await res.text()).text, 'rotated-ok');
+  assert.equal(jwksCalls, 1);
+
+  const updatedJwks = JSON.parse(await store.get('asst:jwks'));
+  assert.equal(updatedJwks.etag, '"etag-new"');
+  assert.equal(updatedJwks.fetchedAtMs, afterCooldown.getTime());
+  assert.equal(updatedJwks.jwks.keys[0].kid, 'rotated-kid-2');
+});
+
+test('degrades gracefully without HTTP 500 when PUSH_KV.put throws 429 quota error and emits PII-free Sentry warning', async () => {
+  _resetAssistantWorkerCachesForTesting();
+  const kp = await keyPairPromise;
+  const uid = 'uid-secret-parishioner-77';
+  const clientIp = '198.51.100.77';
+  const promptText = 'Private parishioner question about confession';
+  const token = await signFirebaseJwt(kp, { payload: { sub: uid } });
+
+  const sentryEvents = [];
+  const origWarn = console.warn;
+  const warnMessages = [];
+  console.warn = (...args) => warnMessages.push(args.join(' '));
+
+  const kvData = new Map([
+    ['asst:jwks', JSON.stringify({ jwks: kp.jwks, expiresAtMs: NOW.getTime() + 3600_000, fetchedAtMs: NOW.getTime() })],
+  ]);
+  const quotaExceededKv = {
+    async get(k) {
+      return kvData.has(k) ? kvData.get(k) : null;
+    },
+    async put() {
+      throw new Error(`KV put failed: 429 Too Many Requests for Bearer ${token} ${clientIp} user@example.com`);
+    },
+  };
+
+  const { fetchImpl: baseFetch } = makeFetch(kp.jwks);
+  const fetchImpl = async (url, init) => {
+    if (String(url).includes('sentry.io')) {
+      sentryEvents.push({ url: String(url), body: JSON.parse(init.body) });
+      return new Response('{}', { status: 200 });
+    }
+    return baseFetch(url, init);
+  };
+
+  const env = {
+    GEMINI_API_KEY: 'secret',
+    PUSH_KV: quotaExceededKv,
+    SENTRY_DSN: 'https://pubKey123@o456.ingest.de.sentry.io/789',
+  };
+
+  try {
+    const res = await call(env, { history: [], prompt: promptText }, { token, ip: clientIp, fetchImpl });
+    assert.equal(res.status, 200, 'PUSH_KV.put 429 must not return HTTP 500');
+    assert.equal(JSON.parse(await res.text()).text, 'الجمعة ٦ م');
+
+    assert.equal(sentryEvents.length, 1, 'must emit a Sentry warning when PUSH_KV.put fails');
+    const event = sentryEvents[0].body;
+    assert.equal(event.level, 'warning');
+    assert.equal(event.tags.section, 'assistant_quota');
+    assert.ok(event.message.includes('quota_kv_put_failed'));
+    assert.equal(event.message.includes(token), false, 'Sentry message must not contain raw JWT');
+    assert.equal(event.message.includes(uid), false, 'Sentry message must not contain uid');
+    assert.equal(event.message.includes(clientIp), false, 'Sentry message must not contain client IP');
+    assert.equal(event.message.includes(promptText), false, 'Sentry message must not contain prompt');
+    assert.equal(event.message.includes('user@example.com'), false, 'Sentry message must not contain email');
+    assert.equal(warnMessages.length, 1);
+    assert.equal(warnMessages[0].includes(token), false);
+    assert.equal(warnMessages[0].includes(clientIp), false);
+
+    // Degraded in-memory rate limiter must still enforce ipPerMinute cap while KV puts keep failing.
+    for (let i = 1; i < ASSISTANT_LIMITS.ipPerMinute; i += 1) {
+      const okRes = await call(env, okBody, { token, ip: clientIp, fetchImpl });
+      assert.equal(okRes.status, 200);
+    }
+    const cappedRes = await call(env, okBody, { token, ip: clientIp, fetchImpl });
+    assert.equal(cappedRes.status, 429, 'degraded in-memory limiter must still enforce ipPerMinute');
+    assert.equal(JSON.parse(await cappedRes.text()).error, 'ip_cap');
+  } finally {
+    console.warn = origWarn;
+  }
+});
+
+test('degrades gracefully without HTTP 500 when PUSH_KV.get throws synchronously or rejects', async () => {
+  _resetAssistantWorkerCachesForTesting();
+  const kp = await keyPairPromise;
+  const token = await signFirebaseJwt(kp, { payload: { sub: 'uid-kv-get-fail' } });
+  const origWarn = console.warn;
+  console.warn = () => {};
+
+  const failingGetKv = {
+    get(k) {
+      if (k === 'asst:jwks') {
+        return Promise.resolve(
+          JSON.stringify({ jwks: kp.jwks, expiresAtMs: NOW.getTime() + 3600_000, fetchedAtMs: NOW.getTime() }),
+        );
+      }
+      throw new Error('KV get transient outage');
+    },
+    async put() {
+      throw new Error('should not overwrite KV when read failed');
+    },
+  };
+
+  const { fetchImpl } = makeFetch(kp.jwks);
+  try {
+    const res = await call(
+      { GEMINI_API_KEY: 'secret', PUSH_KV: failingGetKv },
+      okBody,
+      { token, fetchImpl },
+    );
+    assert.equal(res.status, 200, 'PUSH_KV.get failure must fall back to in-memory limiter without HTTP 500');
+  } finally {
+    console.warn = origWarn;
+  }
+});
+
