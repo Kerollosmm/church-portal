@@ -223,10 +223,17 @@ GoRouter buildAppRouter(Ref ref, {bool? isWeb, String initialLocation = '/'}) {
     },
     routes: [
       ShellRoute(
-        builder: (context, state, child) => AppShell(location: state.uri.path, child: child),
+        builder: (context, state, child) => AppShell(
+          location: state.uri.path,
+          fullLocation: state.uri.toString(),
+          child: child,
+        ),
         routes: [
           GoRoute(path: '/', pageBuilder: (c, s) => _page(s, const HomePage())),
-          GoRoute(path: '/about', pageBuilder: (c, s) => _page(s, pages.aboutPage())),
+          GoRoute(
+            path: '/about',
+            pageBuilder: (c, s) => _page(s, pages.aboutPage(highlightId: s.uri.queryParameters['highlight'])),
+          ),
           GoRoute(
             path: '/mass-schedule',
             pageBuilder: (c, s) => _page(
@@ -234,15 +241,28 @@ GoRouter buildAppRouter(Ref ref, {bool? isWeb, String initialLocation = '/'}) {
               pages.massSchedulePage(
                 initialDay: s.uri.queryParameters['day'],
                 initialSeason: s.uri.queryParameters['season'],
+                highlightId: s.uri.queryParameters['highlight'],
               ),
             ),
           ),
-          GoRoute(path: '/church-education', pageBuilder: (c, s) => _page(s, pages.educationPage())),
-          GoRoute(path: '/church-activities', pageBuilder: (c, s) => _page(s, pages.activitiesPage())),
+          GoRoute(
+            path: '/church-education',
+            pageBuilder: (c, s) => _page(s, pages.educationPage(highlightId: s.uri.queryParameters['highlight'])),
+          ),
+          GoRoute(
+            path: '/church-activities',
+            pageBuilder: (c, s) => _page(s, pages.activitiesPage(highlightId: s.uri.queryParameters['highlight'])),
+          ),
           GoRoute(path: '/activities', redirect: (_, s) => _redirectWithQuery('/church-activities', s)),
           GoRoute(path: '/priests', redirect: (_, s) => _redirectWithQuery('/about', s)),
-          GoRoute(path: '/public-services', pageBuilder: (c, s) => _page(s, pages.publicServicesPage())),
-          GoRoute(path: '/contact', pageBuilder: (c, s) => _page(s, pages.contactPage())),
+          GoRoute(
+            path: '/public-services',
+            pageBuilder: (c, s) => _page(s, pages.publicServicesPage(highlightId: s.uri.queryParameters['highlight'])),
+          ),
+          GoRoute(
+            path: '/contact',
+            pageBuilder: (c, s) => _page(s, pages.contactPage(highlightId: s.uri.queryParameters['highlight'])),
+          ),
           GoRoute(
             path: '/search',
             pageBuilder: (c, s) => _page(
@@ -263,7 +283,10 @@ GoRouter buildAppRouter(Ref ref, {bool? isWeb, String initialLocation = '/'}) {
             path: '/section/:slug',
             pageBuilder: (c, s) => _page(
               s,
-              pages.categoryPage(slug: s.pathParameters['slug'] ?? ''),
+              pages.categoryPage(
+                slug: s.pathParameters['slug'] ?? '',
+                highlightId: s.uri.queryParameters['highlight'],
+              ),
             ),
           ),
           GoRoute(

@@ -38,27 +38,46 @@ Future<void> preloadNotificationRoutes() => Future.wait([
 
 Widget adminPage() =>
     _webDeferred('admin_page', admin_page.loadLibrary, (_) => admin_page.AdminPage(), fullScreen: true);
-Widget aboutPage() =>
-    _webDeferred('about_page', about_page.loadLibrary, (_) => about_page.AboutPage());
-Widget massSchedulePage({String? initialDay, String? initialSeason}) => _webDeferred(
+Widget aboutPage({String? highlightId}) =>
+    _webDeferred('about_page', about_page.loadLibrary, (_) => about_page.AboutPage(highlightId: highlightId));
+Widget massSchedulePage({String? initialDay, String? initialSeason, String? highlightId}) => _webDeferred(
       'mass_schedule_page',
       mass_schedule_page.loadLibrary,
-      (_) => mass_schedule_page.MassSchedulePage(initialDay: initialDay, initialSeason: initialSeason),
+      (_) => mass_schedule_page.MassSchedulePage(
+        initialDay: initialDay,
+        initialSeason: initialSeason,
+        highlightId: highlightId,
+      ),
     );
-Widget educationPage() =>
-    _webDeferred('education_page', education_page.loadLibrary, (_) => education_page.EducationPage());
-Widget activitiesPage() =>
-    _webDeferred('activities_page', activities_page.loadLibrary, (_) => activities_page.ActivitiesPage());
-Widget publicServicesPage() =>
-    _webDeferred('public_services_page', public_services_page.loadLibrary, (_) => public_services_page.PublicServicesPage());
-Widget contactPage() =>
-    _webDeferred('contact_page', contact_page.loadLibrary, (_) => contact_page.ContactPage());
+Widget educationPage({String? highlightId}) => _webDeferred(
+      'education_page',
+      education_page.loadLibrary,
+      (_) => education_page.EducationPage(highlightId: highlightId),
+    );
+Widget activitiesPage({String? highlightId}) => _webDeferred(
+      'activities_page',
+      activities_page.loadLibrary,
+      (_) => activities_page.ActivitiesPage(highlightId: highlightId),
+    );
+Widget publicServicesPage({String? highlightId}) => _webDeferred(
+      'public_services_page',
+      public_services_page.loadLibrary,
+      (_) => public_services_page.PublicServicesPage(highlightId: highlightId),
+    );
+Widget contactPage({String? highlightId}) => _webDeferred(
+      'contact_page',
+      contact_page.loadLibrary,
+      (_) => contact_page.ContactPage(highlightId: highlightId),
+    );
 Widget searchPage({required String initialQuery}) =>
     _webDeferred('search_page', search_page.loadLibrary, (_) => search_page.SearchPage(initialQuery: initialQuery));
 Widget notificationsPage() =>
     _webDeferred('notifications_page', notifications_page.loadLibrary, (_) => notifications_page.NotificationsPage());
-Widget categoryPage({required String slug}) =>
-    _webDeferred('category_page', category_page.loadLibrary, (_) => category_page.CategoryPage(slug: slug));
+Widget categoryPage({required String slug, String? highlightId}) => _webDeferred(
+      'category_page',
+      category_page.loadLibrary,
+      (_) => category_page.CategoryPage(slug: slug, highlightId: highlightId),
+    );
 Widget customPage({required String slug}) =>
     _webDeferred('custom_page', custom_page.loadLibrary, (_) => custom_page.CustomPageView(slug: slug));
 Widget notificationHealthPage() =>

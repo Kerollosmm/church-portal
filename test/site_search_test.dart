@@ -168,7 +168,7 @@ void main() {
           .expand((g) => g.items)
           .toList();
       expect(nurseryHits.single.id, 'nursery');
-      expect(nurseryHits.single.route, '/public-services');
+      expect(nurseryHits.single.route, '/public-services?highlight=nursery');
 
       final hallsHits = searchSite('القاعات', SiteSearchInput(facilities: [nursery, halls, hallsDisabled]))
           .expand((g) => g.items)
@@ -180,7 +180,7 @@ void main() {
           .expand((g) => g.items)
           .toList();
       expect(disabledHits.single.id, 'halls-off');
-      expect(disabledHits.single.route, '/public-services');
+      expect(disabledHits.single.route, '/public-services?highlight=halls-off');
     });
 
     test('SearchIndex.query matches searchSite across all groups and title-match ordering', () {
@@ -1102,6 +1102,168 @@ void main() {
       final afterDayBoundary = container.read(searchIndexProvider).index;
       expect(identical(afterDayBoundary, afterSeasonBoundary), isFalse);
       expect(afterDayBoundary.query('ZZOneOffMass'), isEmpty);
+    });
+  });
+
+  _registerDeepLinkAndChurchInfoTests();
+}
+
+void _registerDeepLinkAndChurchInfoTests() {
+  group('deep-link & highlight routes', () {
+    test('weekly liturgy builds /mass-schedule?tab=<weekday>&highlight=<id>', () {
+      const sun = Liturgy(
+        id: 'lit-sun',
+        type: 'mass',
+        nameAr: 'قداس الأحد',
+        nameEn: 'Sunday Liturgy',
+        weekday: 7,
+        start: '07:00',
+        end: '09:00',
+      );
+      const mon = Liturgy(
+        id: 'lit-mon',
+        type: 'mass',
+        nameAr: 'قداس الاثنين',
+        nameEn: 'Monday Liturgy',
+        weekday: 1,
+        start: '07:00',
+        end: '09:00',
+      );
+      final sunHits = searchSite('الاحد', const SiteSearchInput(liturgies: [sun])).expand((g) => g.items).toList();
+      final monHits = searchSite('الاثنين', const SiteSearchInput(liturgies: [mon])).expand((g) => g.items).toList();
+      expect(sunHits.single.route, '/mass-schedule?day=sunday&highlight=lit-sun');
+      expect(monHits.single.route, '/mass-schedule?day=other&highlight=lit-mon');
+    });
+
+    test('seasonal liturgy builds /mass-schedule?season=1&highlight=<id>', () {
+      final pascha = Liturgy(
+        id: 'lit-pascha',
+        type: 'vespers',
+        nameAr: 'بصخة مسائية',
+        nameEn: 'Evening Pascha',
+        seasonKey: 'holy_week',
+        date: DateTime.utc(2026, 4, 8),
+        start: '18:00',
+        end: '20:30',
+      );
+      final season = Season(
+        id: 's1',
+        key: 'holy_week',
+        nameAr: 'أسبوع الآلام',
+        nameEn: 'Holy Week',
+        startsAt: DateTime.utc(2026, 4, 5),
+        endsAt: DateTime.utc(2026, 4, 13),
+        active: true,
+      );
+      final hits = searchSite(
+        'بصخه',
+        SiteSearchInput(liturgies: [pascha], seasons: [season], now: DateTime.utc(2026, 4, 8)),
+      ).expand((g) => g.items).toList();
+      expect(hits.single.route, '/mass-schedule?season=1&highlight=lit-pascha');
+    });
+
+    test('non-detail custom entry appends ?highlight=<id>', () {
+      const cat = CustomCategory(id: 'cat1', slug: 'library', nameAr: 'المكتبة', visible: true);
+      const entry = CategoryEntry(
+        id: 'e1',
+        categoryId: 'cat1',
+        titleAr: 'كتاب البستان',
+        visible: true,
+      );
+      final hits = searchSite(
+        'البستان',
+        const SiteSearchInput(categories: [cat], entries: [entry]),
+      ).expand((g) => g.items).toList();
+      expect(hits.single.route, '/section/library?highlight=e1');
+    });
+  });
+
+  group('ChurchSettings indexing', () {
+    const sampleSettings = ChurchSettings(
+      nameAr: 'كنيسة القديسين مكسيموس ودوماديوس',
+      nameEn: 'Sts. Maximos & Domadios Church',
+      addressAr: 'شارع ٤٥ العصافرة قبلي الإسكندرية',
+      addressEn: '45 St, Asafra Qebly, Alexandria',
+      transportAr: 'ترام فيكتوريا ثم ميكروباص شارع ٤٥',
+      transportEn: 'Victoria tram then 45 St microbus',
+      phones: [
+        PhoneEntry(labelAr: 'سكرتارية الكنيسة', labelEn: 'Church office', number: '03-5551234'),
+      ],
+      historyAr: 'تأسست الكنيسة عام ١٩٧٨ في قلب العصافرة',
+      historyEn: 'Founded in 1978 in the heart of Asafra',
+      bishopAr: 'نيافة الأنبا إيلاريون',
+      bishopEn: 'H.G. Bishop Hilarion',
+      altars: [
+        Altar(nameAr: 'مذبح القديسين مكسيموس ودوماديوس', nameEn: 'Sts. Maximos & Domadios Altar', kind: 'main'),
+      ],
+    );
+
+    test('matches phone, address, and transport as churchInfo -> /contact?highlight=...', () {
+      final phoneHits = searchSite('5551234', const SiteSearchInput(settings: sampleSettings));
+      final addrHits = searchSite('العصافره', const SiteSearchInput(settings: sampleSettings));
+      final transHits = searchSite('ميكروباص', const SiteSearchInput(settings: sampleSettings));
+      expect(phoneHits.single.kind, SearchResultKind.churchInfo);
+      expect(phoneHits.single.items.single.route, '/contact?highlight=contact');
+      expect(addrHits.first.items.any((i) => i.route == '/contact?highlight=contact'), isTrue);
+      expect(transHits.single.items.single.route, '/contact?highlight=contact');
+    });
+
+    test('matches history, bishop, and altars as churchInfo -> /about?highlight=...', () {
+      final histHits = searchSite('1978', const SiteSearchInput(settings: sampleSettings));
+      final bishopHits = searchSite('ايلاريون', const SiteSearchInput(settings: sampleSettings));
+      final altarHits = searchSite('مذبح', const SiteSearchInput(settings: sampleSettings));
+      expect(histHits.single.items.single.route, '/about?highlight=history');
+      expect(bishopHits.single.items.single.route, '/about?highlight=history');
+      expect(altarHits.single.items.single.route, '/about?highlight=altars');
+    });
+
+    test('respects contactInfo and history feature flags', () {
+      const noContact = FeatureSettings(sections: {Sections.contactInfo: false, Sections.history: true});
+      const noHistory = FeatureSettings(sections: {Sections.contactInfo: true, Sections.history: false});
+      final phoneHidden = searchSite('5551234', const SiteSearchInput(settings: sampleSettings, features: noContact));
+      final altarHidden = searchSite('مذبح', const SiteSearchInput(settings: sampleSettings, features: noHistory));
+      expect(phoneHidden, isEmpty);
+      expect(altarHidden, isEmpty);
+    });
+
+    test('resolveSearchViewState gates SearchSource.settings on contactInfo || history', () {
+      const bothOff = FeatureSettings(sections: {Sections.contactInfo: false, Sections.history: false});
+      final idleSettled = resolveSearchViewState(
+        hasQuery: true,
+        groups: const [],
+        features: bothOff,
+        sources: const SearchSourceStates(settings: SearchSourcePhase.loading),
+      );
+      final loadingWhenOn = resolveSearchViewState(
+        hasQuery: true,
+        groups: const [],
+        features: FeatureSettings.defaults,
+        sources: const SearchSourceStates(settings: SearchSourcePhase.loading),
+      );
+      expect(idleSettled.kind, SearchViewKind.empty);
+      expect(loadingWhenOn.kind, SearchViewKind.loading);
+    });
+  });
+
+  group('deep-field match snippets', () {
+    test('populates matchSnippetAr/En when query matches deep field only', () {
+      const meeting = Meeting(
+        id: 'm1',
+        stage: 'youth',
+        nameAr: 'اجتماع الشباب',
+        nameEn: 'Youth Meeting',
+        details: ItemDetails(
+          detailsAr: 'دراسة إنجيل يوحنا مع كورال الكنيسة',
+          detailsEn: 'Gospel of John study with the church choir',
+        ),
+        program: ProgramInfo(speakerAr: 'أبونا مرقس'),
+        visible: true,
+      );
+      final deepHit = searchSite('يوحنا', const SiteSearchInput(meetings: [meeting])).single.items.single;
+      final titleHit = searchSite('الشباب', const SiteSearchInput(meetings: [meeting])).single.items.single;
+      expect(deepHit.matchSnippetAr, contains('يوحنا'));
+      expect(deepHit.matchSnippetEn, isNotEmpty);
+      expect(titleHit.matchSnippetAr, isEmpty);
     });
   });
 }

@@ -14,6 +14,7 @@ import '../widgets/cards.dart';
 import '../widgets/common.dart';
 import '../widgets/custom_section_widgets.dart';
 import '../widgets/golden.dart';
+import '../widgets/highlight_target.dart';
 
 export '../widgets/custom_section_widgets.dart' show BuiltInSectionPages, CustomPageCard, categoryIcon;
 
@@ -34,7 +35,8 @@ void openLink(BuildContext context, String link) {
 /// not exist at all.
 class CategoryPage extends ConsumerWidget {
   final String slug;
-  const CategoryPage({super.key, required this.slug});
+  final String? highlightId;
+  const CategoryPage({super.key, required this.slug, this.highlightId});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -66,6 +68,7 @@ class CategoryPage extends ConsumerWidget {
         final shareUrl = shareableUrlForPath(path, english: !context.isAr);
         return PageBody(
           key: Key('category-${c.slug}'),
+          eager: (highlightId ?? '').isNotEmpty,
           header: PageHeader(title: title, icon: categoryIcon(c.icon)),
           children: [
             if (intro.isNotEmpty)
@@ -106,7 +109,13 @@ class CategoryPage extends ConsumerWidget {
                 }
                 return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                   if (items.isNotEmpty)
-                    ResponsiveGrid(children: [for (final e in items) EntryCard(entry: e, category: c)]),
+                    ResponsiveGrid(children: [
+                      for (final e in items)
+                        HighlightTarget(
+                          highlighted: highlightId != null && highlightId == e.id,
+                          child: EntryCard(entry: e, category: c),
+                        ),
+                    ]),
                   if (sPages.isNotEmpty) ...[
                     if (items.isNotEmpty) const SizedBox(height: 16),
                     ResponsiveGrid(children: [

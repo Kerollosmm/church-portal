@@ -43,7 +43,8 @@ class PageBody extends StatelessWidget {
   final List<Widget> children;
   final Widget? header;
   final double? cacheExtent;
-  const PageBody({super.key, required this.children, this.header, this.cacheExtent});
+  final bool eager;
+  const PageBody({super.key, required this.children, this.header, this.cacheExtent, this.eager = false});
 
   @override
   Widget build(BuildContext context) {
@@ -52,13 +53,22 @@ class PageBody extends StatelessWidget {
     final sid = h is CustomizablePageHeader ? BuiltInSections.idForPageKey(h.pageKey) : null;
     final itemCount = children.length + (sid != null ? 1 : 0);
     final maxInnerWidth = kMaxContentWidth - pad * 2;
-    final scrollView = CustomScrollView(
-      scrollCacheExtent: cacheExtent != null ? ScrollCacheExtent.pixels(cacheExtent!) : null,
-      slivers: [
-        if (header != null) SliverToBoxAdapter(child: header),
-        SliverPadding(
-          padding: EdgeInsets.fromLTRB(pad, 20, pad, 32),
-          sliver: SliverList.builder(
+    final Widget bodySliver = eager
+        ? SliverToBoxAdapter(
+            child: Center(
+              child: ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: maxInnerWidth),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (final c in children) Reveal(child: c),
+                    if (sid != null) BuiltInSectionPages(sectionId: sid),
+                  ],
+                ),
+              ),
+            ),
+          )
+        : SliverList.builder(
             itemCount: itemCount,
             itemBuilder: (context, index) {
               final Widget item =
@@ -70,7 +80,14 @@ class PageBody extends StatelessWidget {
                 ),
               );
             },
-          ),
+          );
+    final scrollView = CustomScrollView(
+      scrollCacheExtent: cacheExtent != null ? ScrollCacheExtent.pixels(cacheExtent!) : null,
+      slivers: [
+        if (header != null) SliverToBoxAdapter(child: header),
+        SliverPadding(
+          padding: EdgeInsets.fromLTRB(pad, 20, pad, 32),
+          sliver: bodySliver,
         ),
         const SliverFillRemaining(
           hasScrollBody: false,

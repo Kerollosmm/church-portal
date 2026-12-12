@@ -30,6 +30,8 @@ const _allSearchableOff = <String, bool>{
   Sections.saints: false,
   Sections.milestones: false,
   Sections.alerts: false,
+  Sections.contactInfo: false,
+  Sections.history: false,
   Sections.customSections: false,
   Sections.customPages: false,
 };
@@ -153,7 +155,7 @@ void _registerAlertSearchTests() {
 }
 
 void _registerRouteSectionTests() {
-  test('routeSections maps /search to all 11 searchable sections', () {
+  test('routeSections maps /search to all 13 searchable sections', () {
     expect(sectionsForPath('/search'), const [
       Sections.schedule,
       Sections.meetings,
@@ -164,6 +166,8 @@ void _registerRouteSectionTests() {
       Sections.saints,
       Sections.milestones,
       Sections.alerts,
+      Sections.contactInfo,
+      Sections.history,
       Sections.customSections,
       Sections.customPages,
     ]);
@@ -216,7 +220,7 @@ void _registerSearchPageTests() {
     expect(watched, {'alerts'});
     expect(find.byKey(const ValueKey('search-group-alert')), findsOneWidget);
     expect(find.byKey(const ValueKey('search-hit-alert-urgent-1')), findsOneWidget);
-    expect(find.text('Announcements'), findsOneWidget);
+    expect(find.text('Announcements (1)'), findsOneWidget);
   });
 
   testWidgets('retrying failed alertsProvider invalidates alertsProvider and recovers', (tester) async {

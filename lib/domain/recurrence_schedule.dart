@@ -146,6 +146,17 @@ LiturgyOccurrence? buildLiturgyOccurrence(Liturgy l, tz.TZDateTime day, int dayO
 /// Day tabs on the mass-schedule page.
 enum ScheduleTab { all, friday, sunday, wednesday, saturday, other }
 
+/// Parses a `?tab=` query parameter into a [ScheduleTab], or null if unknown.
+ScheduleTab? parseScheduleTab(String? raw) => switch (raw?.trim().toLowerCase()) {
+      'all' => ScheduleTab.all,
+      'friday' => ScheduleTab.friday,
+      'sunday' => ScheduleTab.sunday,
+      'wednesday' => ScheduleTab.wednesday,
+      'saturday' => ScheduleTab.saturday,
+      'other' => ScheduleTab.other,
+      _ => null,
+    };
+
 const Map<ScheduleTab, Set<int>> scheduleTabWeekdays = {
   ScheduleTab.all: {1, 2, 3, 4, 5, 6, 7},
   ScheduleTab.friday: {5},

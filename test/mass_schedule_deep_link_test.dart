@@ -214,7 +214,7 @@ Future<void> _testSearchToSchedulePreservesEnglish(WidgetTester tester) async {
 
   final weeklyUri = router.routeInformationProvider.value.uri;
   expect(weeklyUri.path, '/mass-schedule');
-  expect(weeklyUri.queryParameters, const {'day': 'friday', 'lang': 'en'});
+  expect(weeklyUri.queryParameters, const {'day': 'friday', 'highlight': 'fri-mass', 'lang': 'en'});
   expect(_chipByLabel(tester, 'Friday').selected, isTrue);
 
   router.go('/search?q=lent&lang=en');
@@ -224,7 +224,7 @@ Future<void> _testSearchToSchedulePreservesEnglish(WidgetTester tester) async {
 
   final seasonalUri = router.routeInformationProvider.value.uri;
   expect(seasonalUri.path, '/mass-schedule');
-  expect(seasonalUri.queryParameters, const {'season': '1', 'lang': 'en'});
+  expect(seasonalUri.queryParameters, const {'season': '1', 'highlight': 'lent-youth', 'lang': 'en'});
   expect(tester.widget<SwitchListTile>(find.byType(SwitchListTile)).value, isTrue);
 }
 

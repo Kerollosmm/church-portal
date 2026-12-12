@@ -199,13 +199,13 @@ void _testLiturgyDeepLinkRoutes() {
   ).single.items;
   final routes = {for (final r in hits) r.id: r.route};
   expect(routes, const {
-    'mon': '/mass-schedule?day=other',
-    'wed': '/mass-schedule?day=wednesday',
-    'fri': '/mass-schedule?day=friday',
-    'sat': '/mass-schedule?day=saturday',
-    'sun': '/mass-schedule?day=sunday',
-    'no-day': '/mass-schedule',
-    'dated-feast': '/mass-schedule',
-    'seasonal-fri': '/mass-schedule?season=1',
+    'mon': '/mass-schedule?day=other&highlight=mon',
+    'wed': '/mass-schedule?day=wednesday&highlight=wed',
+    'fri': '/mass-schedule?day=friday&highlight=fri',
+    'sat': '/mass-schedule?day=saturday&highlight=sat',
+    'sun': '/mass-schedule?day=sunday&highlight=sun',
+    'no-day': '/mass-schedule?highlight=no-day',
+    'dated-feast': '/mass-schedule?highlight=dated-feast',
+    'seasonal-fri': '/mass-schedule?season=1&highlight=seasonal-fri',
   });
 }

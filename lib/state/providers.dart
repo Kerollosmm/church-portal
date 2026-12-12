@@ -486,6 +486,9 @@ final siteSearchIndexProvider = Provider<SearchIndex>((ref) {
     saints: _watchListIf(ref, features.enabled(Sections.saints), saintsProvider),
     milestones: _watchListIf(ref, features.enabled(Sections.milestones), milestonesProvider),
     alerts: _watchListIf(ref, alertsOn, alertsProvider),
+    settings: (features.enabled(Sections.contactInfo) || features.enabled(Sections.history))
+        ? ref.watch(settingsProvider).value
+        : null,
     categories: _watchListIf(ref, customSectionsOn, categoriesProvider),
     entries: _watchListIf(ref, customSectionsOn, entriesProvider),
     pages: _watchListIf(ref, customPagesOn, customPagesProvider),

@@ -11,6 +11,7 @@ import '../../domain/rules.dart';
 import '../../state/providers.dart';
 import '../widgets/cards.dart';
 import '../widgets/common.dart';
+import '../widgets/highlight_target.dart';
 
 const _categoryOrder = [
   'service', 'choir', 'hymns', 'youth', 'servants', 'media', 'drama', //
@@ -35,7 +36,8 @@ IconData activityIcon(String c) => switch (c) {
     };
 
 class ActivitiesPage extends ConsumerStatefulWidget {
-  const ActivitiesPage({super.key});
+  final String? highlightId;
+  const ActivitiesPage({super.key, this.highlightId});
 
   @override
   ConsumerState<ActivitiesPage> createState() => _ActivitiesPageState();
@@ -52,6 +54,7 @@ class _ActivitiesPageState extends ConsumerState<ActivitiesPage> {
   @override
   Widget build(BuildContext context) {
     return PageBody(
+      eager: (widget.highlightId ?? '').isNotEmpty,
       header: CustomizablePageHeader(
           pageKey: CustomizablePages.activities,
           title: context.tr('activities'), subtitle: context.tr('dir_act'), icon: Icons.groups_rounded),
@@ -116,7 +119,13 @@ class _ActivitiesPageState extends ConsumerState<ActivitiesPage> {
               for (final cat in visibleCategories) ...[
                 SectionTitle(_categoryLabel(context, cat),
                     key: Key('activityHeader-$cat'), icon: activityIcon(cat)),
-                ResponsiveGrid(children: [for (final a in grouped[cat]!) _ActivityCard(a)]),
+                ResponsiveGrid(children: [
+                  for (final a in grouped[cat]!)
+                    HighlightTarget(
+                      highlighted: widget.highlightId != null && widget.highlightId == a.id,
+                      child: _ActivityCard(a),
+                    ),
+                ]),
               ],
             ]);
           },

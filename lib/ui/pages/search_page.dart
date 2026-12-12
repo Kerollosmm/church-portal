@@ -38,6 +38,7 @@ final searchIndexProvider = Provider<SearchIndexSnapshot>((ref) {
   final scheduleOn = features.enabled(Sections.schedule);
   final priestsOn = features.enabled(Sections.priests) || features.enabled(Sections.departedPriests);
   final alertsOn = features.enabled(Sections.alerts);
+  final churchInfoOn = features.enabled(Sections.contactInfo) || features.enabled(Sections.history);
   final customSectionsOn = features.enabled(Sections.customSections);
   final customPagesOn = features.enabled(Sections.customPages);
 
@@ -54,6 +55,7 @@ final searchIndexProvider = Provider<SearchIndexSnapshot>((ref) {
     saints: phase(features.enabled(Sections.saints), saintsProvider),
     milestones: phase(features.enabled(Sections.milestones), milestonesProvider),
     alerts: phase(alertsOn, alertsProvider),
+    settings: phase(churchInfoOn, settingsProvider),
     categories: phase(customSectionsOn, categoriesProvider),
     entries: phase(customSectionsOn, entriesProvider),
     pages: phase(customPagesOn, customPagesProvider),
@@ -80,9 +82,14 @@ const Map<String, List<String>> searchPageStrings = {
   'searchKindSaint': ['الشفعاء', 'Patron saints'],
   'searchKindMilestone': ['المحطات', 'Milestones'],
   'searchKindAlert': ['الإعلانات والتنبيهات', 'Announcements'],
+  'searchKindChurchInfo': ['بيانات الكنيسة', 'Church info'],
   'searchKindSection': ['الأقسام', 'Sections'],
   'searchKindPage': ['الصفحات', 'Pages'],
   'searchClear': ['مسح', 'Clear'],
+  'searchCountOne': ['نتيجة واحدة مطابقة', '1 matching result'],
+  'searchCountTwo': ['نتيجتان مطابقتان', '2 matching results'],
+  'searchCountFew': ['{n} نتائج مطابقة', '{n} matching results'],
+  'searchCountMany': ['{n} نتيجة مطابقة', '{n} matching results'],
 };
 
 String searchKindLabel(BuildContext context, SearchResultKind kind) => context.tr(switch (kind) {
@@ -94,9 +101,18 @@ String searchKindLabel(BuildContext context, SearchResultKind kind) => context.t
       SearchResultKind.saint => 'searchKindSaint',
       SearchResultKind.milestone => 'searchKindMilestone',
       SearchResultKind.alert => 'searchKindAlert',
+      SearchResultKind.churchInfo => 'searchKindChurchInfo',
       SearchResultKind.customSection => 'searchKindSection',
       SearchResultKind.customPage => 'searchKindPage',
     });
+
+String _totalCountLabel(BuildContext context, int count) {
+  final n = localDigits(context, '$count');
+  if (count == 1) return context.tr('searchCountOne', {'n': n});
+  if (count == 2) return context.tr('searchCountTwo', {'n': n});
+  if (count <= 10) return context.tr('searchCountFew', {'n': n});
+  return context.tr('searchCountMany', {'n': n});
+}
 
 /// Client-side public site search over already-loaded collections (this file
 /// is a deferred chunk, fetched only on `/search`).
@@ -113,12 +129,14 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   final _focus = FocusNode();
   Timer? _debounce;
   late String _query;
+  late bool _hasInput;
 
   @override
   void initState() {
     super.initState();
     registerStrings(searchPageStrings);
     _query = widget.initialQuery;
+    _hasInput = widget.initialQuery.isNotEmpty;
     _controller = TextEditingController(text: widget.initialQuery);
   }
 
@@ -129,6 +147,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       _debounce?.cancel();
       _controller.text = widget.initialQuery;
       _query = widget.initialQuery;
+      _hasInput = widget.initialQuery.isNotEmpty;
     }
   }
 
@@ -161,6 +180,10 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   }
 
   void _onChanged(String value) {
+    final hasText = value.isNotEmpty;
+    if (_hasInput != hasText) {
+      setState(() => _hasInput = hasText);
+    }
     _debounce?.cancel();
     _debounce = Timer(const Duration(milliseconds: 250), () => _commit(value, updateRoute: true));
   }
@@ -168,6 +191,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   void _clear() {
     _debounce?.cancel();
     _controller.clear();
+    _hasInput = false;
     _focus.requestFocus();
     _commit('', updateRoute: true);
   }
@@ -193,6 +217,8 @@ class _SearchPageState extends ConsumerState<SearchPage> {
           ref.invalidate(milestonesProvider);
         case SearchSource.alerts:
           ref.invalidate(alertsProvider);
+        case SearchSource.settings:
+          ref.invalidate(settingsProvider);
         case SearchSource.categories:
           ref.invalidate(rawCategoriesProvider);
         case SearchSource.entries:
@@ -296,6 +322,67 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     );
   }
 
+  Widget _buildResultTile(BuildContext context, SearchResult r) {
+    final sub = context.pick(r.subtitleAr, r.subtitleEn).trim();
+    final snippet = context.pick(r.matchSnippetAr, r.matchSnippetEn).trim();
+    Widget? subtitle;
+    if (sub.isNotEmpty || snippet.isNotEmpty) {
+      subtitle = Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (sub.isNotEmpty) Text(sub, maxLines: 2, overflow: TextOverflow.ellipsis),
+          if (snippet.isNotEmpty)
+            Padding(
+              padding: EdgeInsets.only(top: sub.isNotEmpty ? 2 : 0),
+              child: Text(
+                snippet,
+                key: ValueKey('search-snippet-${r.kind.name}-${r.id}'),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 12, fontStyle: FontStyle.italic, color: context.pal.muted),
+              ),
+            ),
+        ],
+      );
+    }
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 4),
+      child: ListTile(
+        key: ValueKey('search-hit-${r.kind.name}-${r.id}'),
+        minTileHeight: 48,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 8),
+        title: Text(context.pick(r.titleAr, r.titleEn), style: const TextStyle(fontWeight: FontWeight.w700)),
+        subtitle: subtitle,
+        trailing: Icon(Icons.chevron_right_rounded, color: context.pal.muted),
+        onTap: () => context.go(r.route),
+      ),
+    );
+  }
+
+  Widget _buildResults(
+    BuildContext context,
+    List<SearchResultGroup> groups,
+    SearchViewState viewState,
+    FeatureSettings features,
+    SearchSourceStates sources,
+  ) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (final g in groups) ...[
+          SectionTitle(
+            '${searchKindLabel(context, g.kind)} (${localDigits(context, '${g.items.length}')})',
+            key: ValueKey('search-group-${g.kind.name}'),
+          ),
+          for (final r in g.items) _buildResultTile(context, r),
+        ],
+        if (viewState.hasLoadingSources) _buildPartialLoadingNotice(context),
+        if (viewState.hasFailedSources) _buildPartialErrorBanner(context, features, sources),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     registerStrings(searchPageStrings);
@@ -322,6 +409,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
         sources: sources,
       );
     }
+    final totalHits = groups.fold<int>(0, (sum, g) => sum + g.items.length);
 
     return PageBody(
       header: PageHeader(title: context.tr('search'), icon: Icons.search_rounded),
@@ -336,15 +424,15 @@ class _SearchPageState extends ConsumerState<SearchPage> {
           decoration: InputDecoration(
             hintText: context.tr('searchHint'),
             prefixIcon: const Icon(Icons.search_rounded),
-            suffixIcon: q.isEmpty
-                ? null
-                : IconButton(
+            suffixIcon: _controller.text.isNotEmpty
+                ? IconButton(
                     key: const Key('site-search-clear'),
                     tooltip: context.tr('searchClear'),
                     style: IconButton.styleFrom(minimumSize: const Size(48, 48)),
                     onPressed: _clear,
                     icon: const Icon(Icons.close_rounded),
-                  ),
+                  )
+                : null,
           ),
           onChanged: _onChanged,
           onSubmitted: (v) {
@@ -352,6 +440,15 @@ class _SearchPageState extends ConsumerState<SearchPage> {
             _commit(v, updateRoute: true);
           },
         ),
+        if (viewState.kind == SearchViewKind.results)
+          Padding(
+            padding: const EdgeInsets.only(top: 10),
+            child: Text(
+              _totalCountLabel(context, totalHits),
+              key: const Key('site-search-total-count'),
+              style: TextStyle(color: context.pal.muted, fontSize: 13, fontWeight: FontWeight.w600),
+            ),
+          ),
         const SizedBox(height: 16),
         switch (viewState.kind) {
           SearchViewKind.idle => Text(
@@ -368,31 +465,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
               key: const Key('site-search-empty'),
               style: TextStyle(color: context.pal.muted, height: 1.6),
             ),
-          SearchViewKind.results => Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                for (final g in groups) ...[
-                  SectionTitle(searchKindLabel(context, g.kind), key: ValueKey('search-group-${g.kind.name}')),
-                  for (final r in g.items)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 4),
-                      child: ListTile(
-                        key: ValueKey('search-hit-${r.kind.name}-${r.id}'),
-                        minTileHeight: 48,
-                        contentPadding: const EdgeInsets.symmetric(horizontal: 8),
-                        title: Text(context.pick(r.titleAr, r.titleEn), style: const TextStyle(fontWeight: FontWeight.w700)),
-                        subtitle: context.pick(r.subtitleAr, r.subtitleEn).trim().isEmpty
-                            ? null
-                            : Text(context.pick(r.subtitleAr, r.subtitleEn), maxLines: 2, overflow: TextOverflow.ellipsis),
-                        trailing: Icon(Icons.chevron_right_rounded, color: context.pal.muted),
-                        onTap: () => context.go(r.route),
-                      ),
-                    ),
-                ],
-                if (viewState.hasLoadingSources) _buildPartialLoadingNotice(context),
-                if (viewState.hasFailedSources) _buildPartialErrorBanner(context, features!, sources!),
-              ],
-            ),
+          SearchViewKind.results => _buildResults(context, groups, viewState, features!, sources!),
         },
       ],
     );

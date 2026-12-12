@@ -33,20 +33,25 @@ Widget _syncDeferred(String source, WidgetBuilder builder, {bool fullScreen = fa
 Future<void> preloadNotificationRoutes() => SynchronousFuture<void>(null);
 
 Widget adminPage() => _syncDeferred('admin_page', (_) => const AdminPage(), fullScreen: true);
-Widget aboutPage() => _syncDeferred('about_page', (_) => const AboutPage());
-Widget massSchedulePage({String? initialDay, String? initialSeason}) => _syncDeferred(
+Widget aboutPage({String? highlightId}) =>
+    _syncDeferred('about_page', (_) => AboutPage(highlightId: highlightId));
+Widget massSchedulePage({String? initialDay, String? initialSeason, String? highlightId}) => _syncDeferred(
       'mass_schedule_page',
-      (_) => MassSchedulePage(initialDay: initialDay, initialSeason: initialSeason),
+      (_) => MassSchedulePage(initialDay: initialDay, initialSeason: initialSeason, highlightId: highlightId),
     );
-Widget educationPage() => _syncDeferred('education_page', (_) => const EducationPage());
-Widget activitiesPage() => _syncDeferred('activities_page', (_) => const ActivitiesPage());
-Widget publicServicesPage() => _syncDeferred('public_services_page', (_) => const PublicServicesPage());
-Widget contactPage() => _syncDeferred('contact_page', (_) => const ContactPage());
+Widget educationPage({String? highlightId}) =>
+    _syncDeferred('education_page', (_) => EducationPage(highlightId: highlightId));
+Widget activitiesPage({String? highlightId}) =>
+    _syncDeferred('activities_page', (_) => ActivitiesPage(highlightId: highlightId));
+Widget publicServicesPage({String? highlightId}) =>
+    _syncDeferred('public_services_page', (_) => PublicServicesPage(highlightId: highlightId));
+Widget contactPage({String? highlightId}) =>
+    _syncDeferred('contact_page', (_) => ContactPage(highlightId: highlightId));
 Widget searchPage({required String initialQuery}) =>
     _syncDeferred('search_page', (_) => SearchPage(initialQuery: initialQuery));
 Widget notificationsPage() => _syncDeferred('notifications_page', (_) => const NotificationsPage());
-Widget categoryPage({required String slug}) =>
-    _syncDeferred('category_page', (_) => CategoryPage(slug: slug));
+Widget categoryPage({required String slug, String? highlightId}) =>
+    _syncDeferred('category_page', (_) => CategoryPage(slug: slug, highlightId: highlightId));
 Widget customPage({required String slug}) =>
     _syncDeferred('custom_page', (_) => CustomPageView(slug: slug));
 Widget notificationHealthPage() =>

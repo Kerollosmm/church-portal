@@ -669,6 +669,8 @@ const routeSections = <String, List<String>>{
     Sections.saints,
     Sections.milestones,
     Sections.alerts,
+    Sections.contactInfo,
+    Sections.history,
     Sections.customSections,
     Sections.customPages,
   ],
