@@ -19,7 +19,7 @@ Stream<T> watchWithFallback<T>({
   required Future<T?> Function() readCache,
   Future<T?> Function()? refreshServer,
   T? fallback,
-  Future<T> Function()? loadFallback,
+  FutureOr<T> Function()? loadFallback,
   Object Function()? onMissError,
   void Function(bool onFallback)? onFallback,
 }) {
@@ -50,7 +50,7 @@ Stream<T> watchWithFallback<T>({
     }
   }
 
-  Future<T?> readCacheSafely() async {
+  Future<T?> safeReadCache() async {
     try {
       return await readCache();
     } catch (_) {
@@ -59,16 +59,16 @@ Stream<T> watchWithFallback<T>({
   }
 
   Future<void> emitFallback() async {
-    final fb = fallback != null ? fallback as T : await loadFallback!();
+    final resolved = loadFallback != null ? await loadFallback() : fallback as T;
     if (cancelled || closed || hasLiveData) return;
     onFallbackNow = true;
     onFallback?.call(true);
-    out.add(fb);
+    out.add(resolved);
   }
 
   Future<void> onTimeout() async {
     if (cancelled || closed || hasLiveData) return;
-    final cached = await readCacheSafely();
+    final cached = await safeReadCache();
     if (cancelled || closed || hasLiveData) return;
     if (cached != null) {
       out.add(cached);

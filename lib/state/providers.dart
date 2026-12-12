@@ -5,8 +5,9 @@ import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import '../core/app_build_info.dart';
 
 import '../data/app_updater.dart';
 import '../domain/app_update.dart';
@@ -280,8 +281,13 @@ final rawPagesProvider = StreamProvider<List<CustomPage>>((ref) => ref.watch(rep
 /// loaded pages/entries so downstream UI (`AppShell`, `HomePage`) never
 /// rebuilds on 30 s ticks unless `now` crosses an actual `startsAt` or `endsAt`.
 final customScheduleNowProvider = Provider<DateTime>((ref) {
-  final pages = ref.watch(rawPagesProvider).value ?? const <CustomPage>[];
-  final entries = ref.watch(entriesProvider).value ?? const <CategoryEntry>[];
+  final f = ref.watch(featuresProvider);
+  final pages = f.enabled(Sections.customPages)
+      ? (ref.watch(rawPagesProvider).value ?? const <CustomPage>[])
+      : const <CustomPage>[];
+  final entries = f.enabled(Sections.customSections)
+      ? (ref.watch(entriesProvider).value ?? const <CategoryEntry>[])
+      : const <CategoryEntry>[];
   ref.watch(nowProvider.select((n) => (
         hasValue: n.hasValue,
         key: customScheduleStateKey(
@@ -316,6 +322,22 @@ final assistantSettingsProvider =
 /// (overridable in tests; immediate off-web).
 final dailyVersesIdleGateProvider = Provider<Future<void> Function()>(
   (ref) => () => kIsWeb ? ContentReady.whenIdle : Future<void>.value(),
+);
+
+Future<void> _afterFirstFrame() {
+  final completer = Completer<void>();
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    if (!completer.isCompleted) completer.complete();
+  });
+  return completer.future;
+}
+
+/// Idle gate for below-the-fold `HomePage` Firestore listeners (`milestones`,
+/// `saints`, featured pages, custom directory categories). On web, waits for
+/// [ContentReady.whenIdle]; off-web, waits until after the first frame paints.
+/// Overridable in tests.
+final homeDeferredIdleGateProvider = Provider<Future<void> Function()>(
+  (ref) => () => ContentReady.isWeb ? ContentReady.whenIdle : _afterFirstFrame(),
 );
 
 /// The bundled verse-of-the-day list (assets/verses/daily_verses.json).
@@ -628,12 +650,7 @@ final appUpdaterProvider = Provider<AppUpdater>((ref) => AppUpdater());
 /// Current installed application build number (defaults to 1).
 final currentAppBuildProvider = FutureProvider<int>((ref) async {
   if (kIsWeb) return 1;
-  try {
-    final info = await PackageInfo.fromPlatform();
-    return int.tryParse(info.buildNumber) ?? 1;
-  } catch (_) {
-    return 1;
-  }
+  return readCurrentAppBuild();
 });
 
 /// Evaluates whether an in-app update is available for the current Android client.

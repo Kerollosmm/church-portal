@@ -165,13 +165,23 @@ Map<String, dynamic> normalizeDoc(Map<String, dynamic>? data) =>
 /// seeding check that timed out on a slow cold start.
 @visibleForTesting
 class SeedGate {
-  SeedGate(this._read, {this.readCache});
+  SeedGate(
+    this._read, {
+    this.readCache,
+    this.listenerGrace = Duration.zero,
+    this.hasLiveListener,
+  });
   static const _liveListenerTimeout = Duration(seconds: 8);
   final Future<bool> Function() _read;
   final Future<bool?> Function()? readCache;
+  final Duration listenerGrace;
+  final bool Function()? hasLiveListener;
+
+  bool get _hasActiveListener => listenerGrace > Duration.zero && (hasLiveListener?.call() ?? true);
   Future<bool>? _pending;
   Future<bool?>? _cachePending;
-  Future<void>? _refreshPending;
+  Future<void>? _gracePending;
+  Completer<void>? _absentSignal;
   Completer<bool>? _liveResult;
   bool _liveListenerActive = false;
   bool _liveListenerAnsweredAbsent = false;
@@ -226,6 +236,8 @@ class SeedGate {
     if (_seeded) return;
     _markerAbsent = true;
     if (_liveListenerActive) _liveListenerAnsweredAbsent = true;
+    final absent = _absentSignal;
+    if (absent != null && !absent.isCompleted) absent.complete();
     _takeLive()?.complete(false);
   }
 
@@ -235,16 +247,24 @@ class SeedGate {
     _takeLive()?.completeError(error, stackTrace);
   }
 
-  void _triggerBackgroundRefresh() {
-    if (_refreshPending != null) return;
-    _refreshPending = () async {
-      try {
-        await _read();
-      } catch (e) {
-        debugPrint('settings/church background refresh skipped: $e');
-      }
-    }();
-    unawaited(_refreshPending);
+  /// Records proof from the live server `settings/church` listener that the
+  /// marker document does not exist, avoiding a duplicate one-shot server read.
+  void markAbsent() => markMarkerAbsent();
+
+  Future<void> _waitForListenerGrace() {
+    final existing = _gracePending;
+    if (existing != null) return existing;
+    final absent = _absentSignal ??= Completer<void>();
+    final wait = Future.any<void>([
+      whenSeeded,
+      absent.future,
+      Future<void>.delayed(listenerGrace),
+    ]).whenComplete(() {
+      _gracePending = null;
+      _absentSignal = null;
+    });
+    _gracePending = wait;
+    return wait;
   }
 
   Future<bool> check() async {
@@ -265,7 +285,6 @@ class SeedGate {
         _cachePending = null;
         if (cached) {
           markSeeded();
-          _triggerBackgroundRefresh();
           return true;
         }
       } catch (_) {
@@ -275,6 +294,11 @@ class SeedGate {
     }
     if (_liveListenerActive && _liveListenerAnsweredAbsent && !_seeded) {
       return false;
+    }
+    if (_hasActiveListener && !_markerAbsent && _pending == null) {
+      await _waitForListenerGrace();
+      if (_seeded) return true;
+      if (_markerAbsent) return false;
     }
     try {
       // A proof from the settings/church listener ([markSeeded]) answers at
@@ -325,12 +349,13 @@ Stream<T> guardSeeded<T>({
   required SeedGate gate,
   required Stream<T> Function() live,
   T? fallback,
-  Future<T> Function()? loadFallback,
+  FutureOr<T> Function()? loadFallback,
   required void Function(bool onSeed) onSeed,
   bool Function(T v)? confirms,
   Duration? fallbackDelay,
   String label = '',
 }) {
+  assert(fallback != null || loadFallback != null, 'guardSeeded requires fallback or loadFallback');
   // A plain controller (not an async* generator) so cancelling takes effect
   // at once, even while waiting for the next snapshot.
   late final StreamController<T> out;
@@ -361,12 +386,15 @@ Stream<T> guardSeeded<T>({
     out.add(v);
   }
 
-  Future<void> emitFallback({bool onError = false}) async {
-    if (cancelled || out.isClosed || (!onError && (confirmed || emitted))) return;
-    final v = loadFallback == null ? fallback as T : await loadFallback();
-    if (cancelled || out.isClosed || (!onError && (confirmed || emitted))) return;
-    emit(v, seed: true);
-    if (onError) unawaited(out.close());
+  Future<void> emitFallback({bool closeAfter = false}) async {
+    if (cancelled || out.isClosed || (!closeAfter && (done || confirmed || emitted))) return;
+    final resolved = loadFallback != null ? await loadFallback() : fallback as T;
+    if (cancelled || out.isClosed || (!closeAfter && (done || confirmed || emitted))) return;
+    emit(resolved, seed: true);
+    if (closeAfter) {
+      done = true;
+      await out.close();
+    }
   }
 
   out = StreamController<T>(
@@ -389,7 +417,7 @@ Stream<T> guardSeeded<T>({
           if (rechecking || !checkDone) {
             fallbackDue = true;
           } else {
-            emitFallback();
+            unawaited(emitFallback());
           }
         });
       }
@@ -433,7 +461,7 @@ Stream<T> guardSeeded<T>({
               holding = true;
               if (fallbackDue && !emitted) {
                 fallbackDue = false;
-                emitFallback();
+                await emitFallback();
               }
               return;
             }
@@ -448,7 +476,7 @@ Stream<T> guardSeeded<T>({
         ErrorReporting.capture(e, st, section: 'content:$label');
         done = true; // keeps showing the seed: the "bundled content" mark stays
         unawaited(s.cancel());
-        emitFallback(onError: true);
+        unawaited(emitFallback(closeAfter: true));
       });
       s.onDone(() {
         fallbackTimer?.cancel();
@@ -474,10 +502,10 @@ Stream<T> guardSeeded<T>({
       // A live value already went out (proved by whenSeeded or by itself).
       if (confirmed || emitted) return;
       if (fallbackDelay == null) {
-        emitFallback();
+        await emitFallback();
       } else if (fallbackDue && !rechecking) {
         fallbackDue = false;
-        emitFallback();
+        await emitFallback();
       }
     },
     onCancel: () async {
@@ -616,11 +644,15 @@ Stream<List<T>> guardTimeSensitive<T>({
   required Duration timeout,
   required Future<List<T>?> Function() readCache,
   List<T>? unseededFallback,
-  Future<List<T>> Function()? loadUnseededFallback,
+  FutureOr<List<T>> Function()? loadUnseededFallback,
   required void Function(bool onSeed) onSeed,
   required Object Function() onMissError,
   void Function(Object e, StackTrace st)? onStreamError,
 }) {
+  assert(
+    unseededFallback != null || loadUnseededFallback != null,
+    'guardTimeSensitive requires unseededFallback or loadUnseededFallback',
+  );
   late final StreamController<List<T>> filtered;
   StreamSubscription<({List<T> value, bool isFromCache})>? sub;
   var cancelled = false;
@@ -636,8 +668,11 @@ Stream<List<T>> guardTimeSensitive<T>({
     onSeed(v);
   }
 
+  Future<List<T>> resolveUnseededFallback() async =>
+      loadUnseededFallback != null ? await loadUnseededFallback() : unseededFallback!;
+
   Future<void> emitUnseededFallback() async {
-    final fb = loadUnseededFallback == null ? unseededFallback as List<T> : await loadUnseededFallback();
+    final fb = await resolveUnseededFallback();
     if (cancelled || filtered.isClosed || gate.isSeeded) return;
     setSeedMark(true);
     filtered.add(fb);
@@ -646,13 +681,13 @@ Stream<List<T>> guardTimeSensitive<T>({
   filtered = StreamController<List<T>>(
     onListen: () {
       if (!gate.isSeeded) {
-        unawaited(gate.check().then((seeded) {
+        unawaited(gate.check().then((seeded) async {
           if (cancelled || filtered.isClosed) return;
           if (!seeded && !gate.isSeeded && gate.markerAbsent && !onSeedNow && lastAcceptedCache != null) {
             heldLive ??= lastAcceptedCache;
             lastAcceptedCache = null;
             holdingEmptyServer = false;
-            emitUnseededFallback();
+            await emitUnseededFallback();
           }
         }));
       }
@@ -695,9 +730,10 @@ Stream<List<T>> guardTimeSensitive<T>({
                 lastAcceptedCache = null;
                 holdingEmptyServer = false;
                 hasAcceptedValue = true;
-                setSeedMark(true);
                 if (!wasOnSeed) {
-                  emitUnseededFallback();
+                  unawaited(emitUnseededFallback());
+                } else {
+                  setSeedMark(true);
                 }
                 return;
               }
@@ -730,7 +766,7 @@ Stream<List<T>> guardTimeSensitive<T>({
             heldLive = null;
             lastAcceptedCache = null;
             holdingEmptyServer = true;
-            emitUnseededFallback();
+            await emitUnseededFallback();
           } else {
             holdingEmptyServer = true;
           }
@@ -764,7 +800,7 @@ Stream<List<T>> guardTimeSensitive<T>({
         final seeded = await gate.check();
         if (cancelled || filtered.isClosed) return null;
         if (!seeded && !gate.isSeeded) {
-          final fb = loadUnseededFallback != null ? await loadUnseededFallback() : unseededFallback as List<T>;
+          final fb = await resolveUnseededFallback();
           if (cancelled || filtered.isClosed || gate.isSeeded) return null;
           setSeedMark(true);
           return fb;
@@ -847,8 +883,9 @@ class FirestoreRepository implements ContentRepository {
   }
 
   /// `settings/church` existence check (the "database is seeded" marker),
-  /// probing local persistence first when cached while firing an immediate
-  /// background server refresh.
+  /// probing local persistence first when cached, letting the live
+  /// `settings/church` snapshot listener resolve `_gate` first on cold boot,
+  /// and issuing a one-shot server read only if no listener is active.
   late final SeedGate _gate = SeedGate(
     () => db
         .doc('settings/church')
@@ -865,7 +902,7 @@ class FirestoreRepository implements ContentRepository {
     String key,
     Stream<T> Function() live, {
     T? fallback,
-    Future<T> Function()? loadFallback,
+    FutureOr<T> Function()? loadFallback,
     bool Function(T v)? confirms,
     Duration? fallbackDelay,
   }) =>

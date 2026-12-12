@@ -20,8 +20,7 @@ import 'domain/cairo_time.dart';
 import 'data/local_notifications.dart';
 import 'data/push_messaging.dart';
 import 'router.dart';
-import 'state/notify_providers.dart';
-import 'package:workmanager/workmanager.dart';
+import 'state/notify_bootstrap.dart';
 import 'state/providers.dart';
 
 // Retained for the app lifetime on web so Flutter keeps the semantics tree active.
@@ -108,29 +107,7 @@ Future<void> _start() async {
     }
 
     if (isAndroid) {
-      Workmanager().initialize(
-        notificationReplenishCallbackDispatcher,
-      );
-      Workmanager().registerPeriodicTask(
-        'church_portal_replenish_task',
-        'notificationReplenishment',
-        frequency: const Duration(hours: 24),
-        constraints: Constraints(
-          networkType: NetworkType.notRequired,
-          requiresBatteryNotLow: true,
-        ),
-        existingWorkPolicy: ExistingPeriodicWorkPolicy.keep,
-      );
-      Workmanager().registerPeriodicTask(
-        readingsPrefetchUniqueName,
-        readingsPrefetchTaskName,
-        frequency: const Duration(hours: 24),
-        constraints: Constraints(
-          networkType: NetworkType.unmetered,
-          requiresBatteryNotLow: true,
-        ),
-        existingWorkPolicy: ExistingPeriodicWorkPolicy.keep,
-      );
+      registerAndroidBackgroundWork();
     }
   }
 
