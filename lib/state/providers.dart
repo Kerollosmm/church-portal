@@ -337,7 +337,17 @@ Future<void> _afterFirstFrame() {
 /// [ContentReady.whenIdle]; off-web, waits until after the first frame paints.
 /// Overridable in tests.
 final homeDeferredIdleGateProvider = Provider<Future<void> Function()>(
-  (ref) => () => ContentReady.isWeb ? ContentReady.whenIdle : _afterFirstFrame(),
+  (ref) => () async {
+    if (ContentReady.isWeb) {
+      await ContentReady.whenIdle;
+    } else {
+      await _afterFirstFrame();
+    }
+    // Keep below-the-fold Home listeners aligned with custom-nav idle gating
+    // (tests override [customNavIdleGateProvider] without replacing this gate).
+    final customPending = ref.read(customNavIdleGateProvider)();
+    if (customPending != null) await customPending;
+  },
 );
 
 /// Post-`app-content-ready` gate for attaching custom navigation Firestore

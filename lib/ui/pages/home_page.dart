@@ -123,6 +123,8 @@ class _DeferredHomeSectionState extends ConsumerState<_DeferredHomeSection>
     with ViewportVisibility<_DeferredHomeSection> {
   bool _active = false;
   bool _scheduled = false;
+  ScrollPosition? _scrollPosition;
+  bool _userScrolled = false;
 
   @override
   double get viewportLead => 400;
@@ -131,6 +133,26 @@ class _DeferredHomeSectionState extends ConsumerState<_DeferredHomeSection>
   void initState() {
     super.initState();
     _scheduleIdle();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final position = Scrollable.maybeOf(context)?.position;
+    if (position == _scrollPosition) return;
+    _scrollPosition?.removeListener(_onScroll);
+    _scrollPosition = position;
+    _scrollPosition?.addListener(_onScroll);
+  }
+
+  @override
+  void dispose() {
+    _scrollPosition?.removeListener(_onScroll);
+    super.dispose();
+  }
+
+  void _onScroll() {
+    if ((_scrollPosition?.pixels ?? 0) != 0) _userScrolled = true;
   }
 
   void _scheduleIdle() {
@@ -146,7 +168,9 @@ class _DeferredHomeSectionState extends ConsumerState<_DeferredHomeSection>
 
   @override
   void onViewportVisibility(bool visible) {
-    if (visible) _activate();
+    // Only scroll-driven reveals count before idle; avoid activating every
+    // placeholder that merely sits within [viewportLead] on first layout.
+    if (visible && _userScrolled) _activate();
   }
 
   @override
