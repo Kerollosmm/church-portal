@@ -13,7 +13,7 @@ Status as of 6 Nov 2026 (ADR-056 Phase 2 plan; ADR-055 / PR #49; ADR-054 / PR #4
 0. ~~**Follow-up: `firestore.rules` cleanup (`clinics` collection)**~~ — `/clinics/{id}`, `validClinic`, `ownClinic`, and `rules.test.mjs` collection tests removed in PR 5A (`chore/p5a-pure-deletions`, ADR-082); legacy `settings/features` allow-list keys (`sections.clinics`, `pageHeaders.clinics`, `seasonPreset.previous.clinics`, `imageStyles.clinics`) intentionally kept (`D1`) until live `settings/features` is checked.
 
 1. ~~Footer note «تعرض البيانات المحفوظة مع التطبيق» shows on the live site while Firestore works~~ — fixed in PR #30 (ADR-038) → *Live data follow-ups*.
-2. Sentry web source maps + Android symbols need a Sentry auth token → *Error tracking — Sentry*.
+2. Owner: add `SENTRY_AUTH_TOKEN` GitHub Secret to activate CI web source map + Android symbol uploads (CI wiring + Hosting `.map` stripping shipped in ADR-150) → *Error tracking — Sentry*.
 3. Sentry project privacy: *Prevent Storing of IP Addresses* + server-side data scrubbers → *Error tracking — Sentry*.
 4. Redeploy the assistant Worker so the 150k instruction cap is live (`npx wrangler deploy` on `main`). No APK rebuild for that cap → *Infrastructure & security*.
 5. ~~Custom sections / pages are not in the sitemap~~ (PR #30: generated from Firestore at deploy, ADR-038); still not named in the assistant's allowed topics → *Custom sections*.
@@ -21,9 +21,10 @@ Status as of 6 Nov 2026 (ADR-056 Phase 2 plan; ADR-055 / PR #49; ADR-054 / PR #4
 7. CI rebuild of the eBible verse asset (source-fidelity check) → *Verse of the day*.
 8. Server-side assistant limit (the 3/day limit is client-side only) → *Assistant follow-ups*.
 9. **Live check 4 Nov 2026 — owner items (not code):** (a) `settings/church.nameAr` reads «…الأنبا موسى **الابيض**»
-   (saved via /admin 4 Nov 12:33): correct it to «الأسود» in /admin → church settings; (b) decide whether
+   (saved via /admin 4 Nov 12:33): correct it to «الأسود» in /admin → church settings; (b) ~~decide whether
    `/main.dart.js.map` (public, ~4.3 MB, exposes the Dart sources, built with `--source-maps` for PageSpeed) should
-   stay public or be deleted from `build/web` before deploy (it could go to Sentry instead once a token exists);
+   stay public or be deleted from `build/web` before deploy~~ — excluded from Hosting via `**/*.map` in `firebase.json`
+   `hosting[0].ignore` and stripped by `deploy.yml` after Sentry sourcemap upload (ADR-150);
    (c) `/contact` logs Google Maps `InvalidKeyMapError` — check the Maps embed key / its allowed referrers
    (`maximos-domadios-church.web.app`); (d) `/ask` returned «تعذّر الحصول على إجابة الآن» in automated browsers
    (App Check reCAPTCHA Enterprise 403 "App attestation failed", then a 1-day `appCheck/initial-throttle`): test once
@@ -353,14 +354,8 @@ Progress tracked in [`docs/plans/phase3/STATUS.md`](../plans/phase3/STATUS.md). 
       console, or later move the call behind a Cloud Function proxy (Blaze) that counts per App Check token.
 
 ## Error tracking — Sentry (PR #24, ADR-034)
-- [ ] **Web source maps**: upload `build/web/*.js.map` (dart2js `--source-maps`) to Sentry for readable stack traces —
-      needs a Sentry auth token (repo **secret** `SENTRY_AUTH_TOKEN`, org `kerollos-0e`, project `church-portal`) and a
-      `sentry-cli sourcemaps upload --release church-portal@<version>+<sha7>` step in `deploy.yml` (main only); never
-      deploy the `.map` files to Hosting.
-- [ ] **Android symbols**: release APKs are not obfuscated yet; when `--obfuscate --split-debug-info` (and R8 /
-      ProGuard mappings) are turned on, upload the Dart symbols + mapping with `sentry_dart_plugin` / `sentry-cli`
-      (same auth token). There is no Android CI build yet: build with
-      `flutter build apk --release --dart-define=SENTRY_ENVIRONMENT=production --dart-define=GIT_SHA=$(git rev-parse HEAD) --dart-define=APP_VERSION=1.0.3+4`.
+- [x] **Web source maps & Hosting `.map` stripping (ADR-150)**: `deploy.yml` installs the pinned standalone `sentry-cli` binary (`tool/install_sentry_cli.sh`, SHA-256 verified) and runs `sourcemaps inject build/web` + `sourcemaps upload --release church-portal@$APP_VERSION+${GIT_SHA:0:7}` when `secrets.SENTRY_AUTH_TOKEN` is set (defaulting to `kerollos-0e` / `church-portal` / `https://de.sentry.io`), then unconditionally deletes `build/web/**/*.map` before artifact upload; `firebase.json` `hosting[0].ignore` also excludes `**/*.map`. **Owner action:** create a Sentry auth token (`project:releases`, `org:read`) and save it as GitHub Actions secret `SENTRY_AUTH_TOKEN`.
+- [x] **Android symbols (ADR-150)**: `android.yml` builds with `--obfuscate --split-debug-info=build/symbols` and — when `secrets.SENTRY_AUTH_TOKEN` is set — installs `sentry-cli` via `tool/install_sentry_cli.sh`, registers/finalizes `church-portal@$APP_VERSION+${GITHUB_SHA:0:7}` (`releases new` / `finalize`), and uploads `build/symbols` via `debug-files upload --include-sources build/symbols`. **Owner action:** same `SENTRY_AUTH_TOKEN` GitHub secret.
 - [ ] **DSN as a repo variable**: the agent's GitHub API has no Actions-variables endpoint, so release builds use the
       public DSN constant in `AppConfig.sentryDefaultDsn`. Optional: add the repository variable `SENTRY_DSN`
       (Settings → Secrets and variables → Actions → Variables); `ci.yml` / `deploy.yml` already pass it when set.

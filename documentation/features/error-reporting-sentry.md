@@ -35,12 +35,12 @@
 
 ## كيف تعمل تقنيًا
 
-- `lib/main.dart`: `main() => ErrorReporting.run(_start)` يلف بدء التطبيق كله بـ `SentryFlutter.init` (الحزمة
-  `sentry_flutter` 10.3.0).
-- `lib/data/error_reporting.dart`: الإعداد، `beforeSend` الذي **ينتظر قيمة المفتاح** (حتى 10 ثوانٍ ثم الافتراضي)
-  ويرجع `null` عند الإيقاف، و `ErrorReporting.capture(e, st, section: …)` للاستخدام في الكود.
-- `lib/domain/error_privacy.dart`: التنقيح (`scrubEvent`، `scrubBreadcrumb`، `scrubEventJson`)، وتحديد الـ DSN والبيئة والإصدار.
-- على الويب، مكتبة Sentry JavaScript تخضع لنفس المفتاح والتنقيح عبر `lib/data/sentry_js_gate_web.dart`.
+- `lib/main.dart`: `main() => ErrorReporting.run(_start)` يلف بدء التطبيق كله بواجهة خفيفة لا تستورد `sentry_flutter` مباشرة.
+- `lib/data/error_reporting.dart`: بوابة `ErrorReportingGate`، وحجز الأخطاء المبكرة (حتى 16 خطأً في الذاكرة) عبر `FlutterError.onError` و`PlatformDispatcher.onError` و`runZonedGuarded` على الويب، ثم تأجيل تحميل وتهيئة Sentry لما بعد أول إطار بـ 500 مللي ثانية، مع تخطّي التحميل تمامًا إذا كان المفتاح موقوفًا.
+- `lib/data/error_reporting_loader.dart` (`error_reporting_loader_web.dart` / `error_reporting_loader_io.dart`): محمّل مشروط حسب المنصة؛ على الويب يحمّل `lib/data/error_reporting_sentry.dart` عبر `deferred as` في حزمة `.part.js` منفصلة حتى يبقى `main.<hash>.dart.js` أصغر، وعلى Android والاختبارات يحمّله مباشرة.
+- `lib/data/error_reporting_sentry.dart`: إعداد `SentryFlutter.init` (الحزمة `sentry_flutter` 10.3.0)، و`SentryErrorReporting.beforeSend` الذي **ينتظر قيمة المفتاح** (حتى 10 ثوانٍ ثم الافتراضي) ويرجع `null` عند الإيقاف، وتنقيح `scrubEvent` و`scrubBreadcrumb`.
+- `lib/domain/error_privacy.dart`: دوال التنقيح الصافية (`scrubText`، `stripQuery`، `scrubEventJson`)، وتحديد الـ DSN والبيئة والإصدار.
+- على الويب، مكتبة Sentry JavaScript تخضع لنفس المفتاح والتنقيح عبر `lib/data/sentry_js_gate_web.dart` (يُحمَّل أيضًا داخل الحزمة المؤجلة).
 - **DSN**: `--dart-define=SENTRY_DSN` إن وُجد (القيمة الفارغة = إيقاف)، وإلا إصدارات release تستخدم الـ DSN العام في
   `AppConfig.sentryDefaultDsn`. إصدارات debug والاختبارات لا ترسل شيئًا.
 - **البيئة**: `production` (النشر من `main`)، `preview` (معاينات PR)، `ci` (بناء CI)، `debug` (محلي).
