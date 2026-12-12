@@ -189,10 +189,10 @@ class SeedGate {
   /// Completes once the database is known to be seeded.
   Future<void> get whenSeeded => _seededSignal.future;
 
-  void _resolveLive(bool value) {
+  Completer<bool>? _takeLive() {
     final pending = _liveResult;
     _liveResult = null;
-    if (pending != null && !pending.isCompleted) pending.complete(value);
+    return (pending != null && !pending.isCompleted) ? pending : null;
   }
 
   /// Marks whether a live `settings/church` snapshot listener is active.
@@ -200,24 +200,14 @@ class SeedGate {
   /// issuing a duplicate `Source.server` `get()` RPC.
   void setLiveListenerActive(bool active) {
     _liveListenerActive = active;
-    if (!active) {
-      _liveListenerAnsweredAbsent = false;
-      final pending = _liveResult;
-      _liveResult = null;
-      if (pending != null && !pending.isCompleted) {
-        if (_seeded) {
-          pending.complete(true);
-        } else {
-          _read().then(
-            (v) {
-              if (!pending.isCompleted) pending.complete(v);
-            },
-            onError: (Object e, StackTrace st) {
-              if (!pending.isCompleted) pending.completeError(e, st);
-            },
-          );
-        }
-      }
+    if (active) return;
+    _liveListenerAnsweredAbsent = false;
+    final pending = _takeLive();
+    if (pending == null) return;
+    if (_seeded) {
+      pending.complete(true);
+    } else {
+      unawaited(_read().then(pending.complete, onError: pending.completeError));
     }
   }
 
@@ -227,7 +217,7 @@ class SeedGate {
     _markerAbsent = false;
     _liveListenerAnsweredAbsent = false;
     if (!_seededSignal.isCompleted) _seededSignal.complete();
-    _resolveLive(true);
+    _takeLive()?.complete(true);
   }
 
   /// Records a server-confirmed absence of `settings/church` from the live
@@ -236,15 +226,13 @@ class SeedGate {
     if (_seeded) return;
     _markerAbsent = true;
     if (_liveListenerActive) _liveListenerAnsweredAbsent = true;
-    _resolveLive(false);
+    _takeLive()?.complete(false);
   }
 
   /// Records that the live `settings/church` listener failed before answering.
   void markLiveListenerError(Object error, StackTrace stackTrace) {
     _liveListenerAnsweredAbsent = false;
-    final pending = _liveResult;
-    _liveResult = null;
-    if (pending != null && !pending.isCompleted) pending.completeError(error, stackTrace);
+    _takeLive()?.completeError(error, stackTrace);
   }
 
   void _triggerBackgroundRefresh() {
@@ -373,21 +361,12 @@ Stream<T> guardSeeded<T>({
     out.add(v);
   }
 
-  void deliverFallback(T v, bool onError) {
-    if (cancelled || out.isClosed) return;
-    if (!onError && (confirmed || emitted)) return;
+  Future<void> emitFallback({bool onError = false}) async {
+    if (cancelled || out.isClosed || (!onError && (confirmed || emitted))) return;
+    final v = loadFallback == null ? fallback as T : await loadFallback();
+    if (cancelled || out.isClosed || (!onError && (confirmed || emitted))) return;
     emit(v, seed: true);
-    if (onError) out.close();
-  }
-
-  void emitFallback({bool onError = false}) {
-    if (cancelled || out.isClosed) return;
-    if (!onError && (confirmed || emitted)) return;
-    if (loadFallback == null) {
-      deliverFallback(fallback as T, onError);
-    } else {
-      unawaited(loadFallback().then((v) => deliverFallback(v, onError)));
-    }
+    if (onError) unawaited(out.close());
   }
 
   out = StreamController<T>(
@@ -657,18 +636,11 @@ Stream<List<T>> guardTimeSensitive<T>({
     onSeed(v);
   }
 
-  void deliverUnseeded(List<T> fb) {
+  Future<void> emitUnseededFallback() async {
+    final fb = loadUnseededFallback == null ? unseededFallback as List<T> : await loadUnseededFallback();
     if (cancelled || filtered.isClosed || gate.isSeeded) return;
     setSeedMark(true);
     filtered.add(fb);
-  }
-
-  void emitUnseededFallback() {
-    if (loadUnseededFallback == null) {
-      deliverUnseeded(unseededFallback as List<T>);
-    } else {
-      unawaited(loadUnseededFallback().then(deliverUnseeded));
-    }
   }
 
   filtered = StreamController<List<T>>(
@@ -820,22 +792,31 @@ Query<Map<String, dynamic>> publicContentQuery(Query<Map<String, dynamic>> col, 
 /// network with empty cache, ...) that stream falls back to the seed too.
 class FirestoreRepository implements ContentRepository {
   final FirebaseFirestore db;
-  final SeedLoader _seedLoader;
+  final Future<SeedData> Function() _loadSeed;
+  SeedData? _seed;
+  Future<SeedData>? _seedPending;
   final bool Function()? isOffline;
   FirestoreRepository(
     this.db,
     SeedData? seed, {
     this.isOffline,
     Future<SeedData> Function()? loadSeed,
-  }) : _seedLoader = SeedLoader(initial: seed, load: loadSeed);
+  })  : _seed = seed,
+        _loadSeed = loadSeed ?? SeedData.load;
 
   /// The already-loaded bundled seed, or `null` while no fallback has needed
   /// `assets/seed/seed.json`.
-  SeedData? get seed => _seedLoader.valueOrNull;
+  SeedData? get seed => _seed;
 
-  Future<SeedData> _ensureSeed() => _seedLoader.load();
-
-  Future<T> _seedPick<T>(T Function(SeedData) pick) => _ensureSeed().then(pick);
+  Future<SeedData> _ensureSeed() {
+    final existing = _seed;
+    if (existing != null) return Future<SeedData>.value(existing);
+    return _seedPending ??= _loadSeed().then((data) {
+      _seed = data;
+      _seedPending = null;
+      return data;
+    });
+  }
 
   @override
   bool get isLive => true;
@@ -857,9 +838,10 @@ class FirestoreRepository implements ContentRepository {
   }
 
   void _onSettingsListener(int delta) {
-    final prev = _settingsListenerCount;
-    _settingsListenerCount = (prev + delta).clamp(0, 1 << 30);
-    if ((prev > 0) != (_settingsListenerCount > 0)) {
+    final wasActive = _settingsListenerCount > 0;
+    final next = _settingsListenerCount + delta;
+    _settingsListenerCount = next < 0 ? 0 : next;
+    if (wasActive != (_settingsListenerCount > 0)) {
       _gate.setLiveListenerActive(_settingsListenerCount > 0);
     }
   }
@@ -961,16 +943,7 @@ class FirestoreRepository implements ContentRepository {
 
   Stream<List<T>> _col<T>(
     String name,
-    T Function(String, Map<String, dynamic>) f,
-    List<T> Function(SeedData) pickFallback, {
-    int Function(T a, T b)? sort,
-  }) =>
-      _watchTimeSensitiveCol(name, f, pickFallback, sort: sort);
-
-  Stream<List<T>> _watchTimeSensitiveCol<T>(
-    String name,
-    T Function(String, Map<String, dynamic>) f,
-    List<T> Function(SeedData) pickFallback, {
+    T Function(String, Map<String, dynamic>) f, {
     int Function(T a, T b)? sort,
   }) {
     var hasForwardedNonEmpty = false;
@@ -994,78 +967,62 @@ class FirestoreRepository implements ContentRepository {
         final list = _docs(snap, f, sort: sort);
         return list.isEmpty ? null : list;
       },
-      loadUnseededFallback: () => _seedPick(pickFallback),
+      loadUnseededFallback: () async => (await _ensureSeed()).list(name, f, sort: sort),
       onSeed: (onSeed) => _markFallback(name, onSeed),
       onMissError: () => TimeoutException('Firestore stream $name timed out', streamWatchdogTimeout),
       onStreamError: (e, st) => ErrorReporting.capture(e, st, section: 'content:$name'),
     );
   }
 
-  Stream<T> _docWithLazySeed<T>(
-    String path,
-    T Function(Map<String, dynamic>) parse,
-    T Function(SeedData) pickSeed, {
-    bool isMarker = false,
-  }) {
-    late final StreamController<T> controller;
-    StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? sub;
-    var detached = false;
-    void detach() {
-      if (detached) return;
-      detached = true;
-      if (isMarker) _onSettingsListener(-1);
-    }
-
-    controller = StreamController<T>(
+  Stream<ChurchSettings> _settingsLive() {
+    late final StreamController<ChurchSettings> controller;
+    StreamSubscription<ChurchSettings>? sub;
+    controller = StreamController<ChurchSettings>(
       onListen: () {
-        if (isMarker) _onSettingsListener(1);
-        sub = db.doc(path).snapshots().listen(
-          (d) {
-            if (d.exists) {
-              if (isMarker) _gate.markSeeded();
-              if (!controller.isClosed) controller.add(parse(normalizeDoc(d.data())));
-              return;
-            }
-            if (isMarker && !d.metadata.isFromCache) _gate.markMarkerAbsent();
-            final existing = _seedLoader.valueOrNull;
-            if (existing != null) {
-              if (!controller.isClosed) controller.add(pickSeed(existing));
-              return;
-            }
-            sub?.pause();
-            unawaited(_ensureSeed().then((loaded) {
-              if (!controller.isClosed) controller.add(pickSeed(loaded));
-              if (!detached) sub?.resume();
-            }));
-          },
+        _onSettingsListener(1);
+        sub = db.doc('settings/church').snapshots().asyncMap<ChurchSettings>((d) {
+          if (d.exists) {
+            _gate.markSeeded();
+            return ChurchSettings.fromMap(normalizeDoc(d.data()));
+          }
+          if (!d.metadata.isFromCache) _gate.markMarkerAbsent();
+          return _seed?.settings ?? _seedSettings();
+        }).listen(
+          controller.add,
           onError: (Object e, StackTrace st) {
-            if (isMarker) _gate.markLiveListenerError(e, st);
-            if (!controller.isClosed) controller.addError(e, st);
+            _gate.markLiveListenerError(e, st);
+            controller.addError(e, st);
           },
           onDone: () {
-            detach();
-            if (!controller.isClosed) controller.close();
+            if (sub != null) {
+              sub = null;
+              _onSettingsListener(-1);
+            }
+            controller.close();
           },
         );
       },
       onPause: () => sub?.pause(),
       onResume: () => sub?.resume(),
-      onCancel: () async {
-        detach();
-        await sub?.cancel();
+      onCancel: () {
+        final s = sub;
+        if (s == null) return null;
+        sub = null;
+        _onSettingsListener(-1);
+        return s.cancel();
       },
     );
     return controller.stream;
   }
 
-  Future<ChurchSettings> _seedSettings() => _seedPick((s) => s.settings);
-  Future<FeatureSettings> _seedFeatures() => _seedPick((s) => s.features);
+  Future<ChurchSettings> _seedSettings() => _ensureSeed().then((s) => s.settings);
+  Future<FeatureSettings> _seedFeatures() => _ensureSeed().then((s) => s.features);
 
   @override
   Stream<ChurchSettings> settings() => _guard(
         'settings',
         () => watchWithFallback<ChurchSettings>(
-          live: _docWithLazySeed('settings/church', ChurchSettings.fromMap, (s) => s.settings, isMarker: true),
+          live: _settingsLive(),
           timeout: streamWatchdogTimeout,
           readCache: () async {
             final d =
@@ -1086,7 +1043,10 @@ class FirestoreRepository implements ContentRepository {
   Stream<FeatureSettings> features() => _guard(
         'features',
         () => watchWithFallback<FeatureSettings>(
-          live: _docWithLazySeed('settings/features', FeatureSettings.fromMap, (s) => s.features),
+          live: db.doc('settings/features').snapshots().asyncMap<FeatureSettings>((d) {
+            if (d.exists) return FeatureSettings.fromMap(normalizeDoc(d.data()));
+            return _seed?.features ?? _seedFeatures();
+          }),
           timeout: streamWatchdogTimeout,
           readCache: () async {
             final d = await db
@@ -1111,26 +1071,23 @@ class FirestoreRepository implements ContentRepository {
         confirms: (v) => !identical(v, seed?.features),
       );
   @override
-  Stream<List<Alert>> alerts() => _col('alerts', Alert.fromMap, (s) => s.alerts);
+  Stream<List<Alert>> alerts() => _col('alerts', Alert.fromMap);
   @override
-  Stream<List<Season>> seasons() => _watchTimeSensitiveCol('seasons', Season.fromMap, (s) => s.seasons);
+  Stream<List<Season>> seasons() => _col('seasons', Season.fromMap);
   @override
-  Stream<List<Liturgy>> liturgies() => _watchTimeSensitiveCol('liturgies', Liturgy.fromMap, (s) => s.liturgies);
+  Stream<List<Liturgy>> liturgies() => _col('liturgies', Liturgy.fromMap);
   @override
-  Stream<List<Meeting>> meetings() => _col('meetings', Meeting.fromMap, (s) => s.meetings);
+  Stream<List<Meeting>> meetings() => _col('meetings', Meeting.fromMap);
   @override
-  Stream<List<Activity>> activities() => _col('activities', Activity.fromMap, (s) => s.activities);
+  Stream<List<Activity>> activities() => _col('activities', Activity.fromMap);
   @override
-  Stream<List<Facility>> facilities() => _col('facilities', Facility.fromMap, (s) => s.facilities);
+  Stream<List<Facility>> facilities() => _col('facilities', Facility.fromMap);
   @override
-  Stream<List<Priest>> priests() =>
-      _col('priests', Priest.fromMap, (s) => s.priests, sort: (a, b) => a.order.compareTo(b.order));
+  Stream<List<Priest>> priests() => _col('priests', Priest.fromMap, sort: (a, b) => a.order.compareTo(b.order));
   @override
-  Stream<List<Milestone>> milestones() =>
-      _col('milestones', Milestone.fromMap, (s) => s.milestones, sort: compareMilestonesByYear);
+  Stream<List<Milestone>> milestones() => _col('milestones', Milestone.fromMap, sort: compareMilestonesByYear);
   @override
-  Stream<List<Saint>> saints() =>
-      _col('saints', Saint.fromMap, (s) => s.saints, sort: (a, b) => a.order.compareTo(b.order));
+  Stream<List<Saint>> saints() => _col('saints', Saint.fromMap, sort: (a, b) => a.order.compareTo(b.order));
   @override
   Stream<List<CustomCategory>> categories() => _custom('categories', CustomCategory.fromMap);
   @override
