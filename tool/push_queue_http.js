@@ -36,6 +36,8 @@ const TOKEN_RE = /^[A-Za-z0-9:_-]{100,400}$/;
 const REM_LIST_RE =
   /^$|^web_rem_(lit|meeting|day|season)-[a-z0-9-]{1,40}(_[0-9]{8})?_(0|5|10|15|30|60|120|180|1440)_(ar|en)(,web_rem_(lit|meeting|day|season)-[a-z0-9-]{1,40}(_[0-9]{8})?_(0|5|10|15|30|60|120|180|1440)_(ar|en)){0,29}$/;
 
+const MAX_REM_LENGTH = 2600;
+const KV_TTL_SECONDS = 60 * 60 * 48;
 const FIXED_TOPIC_SET = new Set(FIXED_TOPICS);
 const ALLOWED_PAYLOAD_KEYS = new Set(['token', 'prevToken', 'want', 'rem', 'drop']);
 const UTF8_ENCODER = new TextEncoder();
@@ -52,20 +54,26 @@ function isPlainObject(value) {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
 
+function asPlainObject(value) {
+  return isPlainObject(value) ? value : {};
+}
+
+function asFiniteCount(value) {
+  return typeof value === 'number' && Number.isFinite(value) ? value : 0;
+}
+
 function resolveExtraOrigins(env) {
-  if (typeof env?.PUSH_QUEUE_ALLOWED_ORIGINS !== 'string') return null;
-  const set = new Set();
-  for (const part of env.PUSH_QUEUE_ALLOWED_ORIGINS.split(',')) {
-    const trimmed = part.trim();
-    if (trimmed) set.add(trimmed);
-  }
-  return set.size > 0 ? set : null;
+  const raw = env ? env.PUSH_QUEUE_ALLOWED_ORIGINS : null;
+  if (typeof raw !== 'string') return null;
+  const parts = raw.split(',').map((s) => s.trim()).filter(Boolean);
+  return parts.length > 0 ? new Set(parts) : null;
 }
 
 export function isAllowedOrigin(origin, env) {
   if (typeof origin !== 'string' || !origin) return false;
-  if (ALLOWED_HOSTING_ORIGINS.has(origin)) return true;
-  if (PREVIEW_ORIGIN_RE.test(origin)) return true;
+  if (ALLOWED_HOSTING_ORIGINS.has(origin) || PREVIEW_ORIGIN_RE.test(origin)) {
+    return true;
+  }
   const extra = resolveExtraOrigins(env);
   return Boolean(extra && extra.has(origin));
 }
@@ -91,100 +99,204 @@ function jsonResponse(status, body, origin = null) {
   });
 }
 
+function preflightResponse(origin) {
+  return new Response(null, {
+    status: 204,
+    headers: {
+      ...corsHeaders(origin),
+      'access-control-allow-methods': 'POST, OPTIONS',
+      'access-control-allow-headers': 'Content-Type',
+      'access-control-max-age': '86400',
+    },
+  });
+}
+
+function toHex(bytes) {
+  return [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
 async function sha12(text) {
   const digest = await crypto.subtle.digest('SHA-256', UTF8_ENCODER.encode(text));
-  return [...new Uint8Array(digest)]
-    .slice(0, 6)
-    .map((b) => b.toString(16).padStart(2, '0'))
-    .join('');
+  return toHex(new Uint8Array(digest).slice(0, 6));
+}
+
+function emptyBucket() {
+  return { n: 0, i: {}, t: {}, m: {} };
 }
 
 function getMemQuota(day) {
   if (_memQuota && _memQuota.day === day) return _memQuota;
   _memQuota = {
     day,
-    n: 0,
-    i: {},
-    t: {},
-    m: {},
+    ...emptyBucket(),
     ipAttempts: {},
     ipMinAttempts: {},
   };
   return _memQuota;
 }
 
+function isActiveMinuteEntry(entry, minute) {
+  return isPlainObject(entry) && entry.t === minute && typeof entry.n === 'number';
+}
+
 function pruneMinuteMap(map, minute) {
   const next = {};
-  for (const [k, v] of Object.entries(map || {})) {
-    if (isPlainObject(v) && v.t === minute && typeof v.n === 'number') {
+  for (const [k, v] of Object.entries(asPlainObject(map))) {
+    if (isActiveMinuteEntry(v, minute)) {
       next[k] = v;
     }
   }
   return next;
 }
 
-function readKvBucket(raw) {
-  const empty = { n: 0, i: {}, t: {}, m: {} };
-  if (!raw) return empty;
+function parseJsonOrObject(raw) {
   try {
-    const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
-    if (!isPlainObject(parsed)) return empty;
-    return {
-      n: typeof parsed.n === 'number' && Number.isFinite(parsed.n) ? parsed.n : 0,
-      i: isPlainObject(parsed.i) ? parsed.i : {},
-      t: isPlainObject(parsed.t) ? parsed.t : {},
-      m: isPlainObject(parsed.m) ? parsed.m : {},
-    };
+    return typeof raw === 'string' ? JSON.parse(raw) : raw;
   } catch (_) {
-    return empty;
+    return null;
   }
+}
+
+function readKvBucket(raw) {
+  if (!raw) return emptyBucket();
+  const parsed = parseJsonOrObject(raw);
+  if (!isPlainObject(parsed)) return emptyBucket();
+  return {
+    n: asFiniteCount(parsed.n),
+    i: asPlainObject(parsed.i),
+    t: asPlainObject(parsed.t),
+    m: asPlainObject(parsed.m),
+  };
 }
 
 function minuteCountFor(minuteMap, ipKey, minute) {
-  const entry = minuteMap?.[ipKey];
-  if (isPlainObject(entry) && entry.t === minute && typeof entry.n === 'number') {
-    return entry.n;
-  }
-  return 0;
+  const entry = minuteMap ? minuteMap[ipKey] : null;
+  return isActiveMinuteEntry(entry, minute) ? entry.n : 0;
 }
 
-function mergeBuckets(kvBucket, mem, ipKey, tokenKey, minute) {
+function countFor(map, key) {
+  return map[key] || 0;
+}
+
+function mergeBuckets(kvBucket, mem, scope) {
+  const { ipKey, tokenKey, minute } = scope;
   const merged = {
     n: Math.max(kvBucket.n, mem.n),
     i: { ...kvBucket.i },
     t: { ...kvBucket.t },
     m: { ...kvBucket.m },
   };
-  const memIp = mem.i[ipKey] || 0;
-  if (memIp > (merged.i[ipKey] || 0)) merged.i[ipKey] = memIp;
-  const memTok = mem.t[tokenKey] || 0;
-  if (memTok > (merged.t[tokenKey] || 0)) merged.t[tokenKey] = memTok;
-  const memMin = minuteCountFor(mem.m, ipKey, minute);
-  const kvMin = minuteCountFor(merged.m, ipKey, minute);
-  if (memMin > kvMin) merged.m[ipKey] = { t: minute, n: memMin };
+  merged.i[ipKey] = Math.max(countFor(merged.i, ipKey), countFor(mem.i, ipKey));
+  merged.t[tokenKey] = Math.max(countFor(merged.t, tokenKey), countFor(mem.t, tokenKey));
+  const bestMin = Math.max(minuteCountFor(merged.m, ipKey, minute), minuteCountFor(mem.m, ipKey, minute));
+  if (bestMin > 0) {
+    merged.m[ipKey] = { t: minute, n: bestMin };
+  }
   return merged;
 }
 
 function checkMemAttemptLimits(mem, ipKey, minute) {
-  const minAttempts = minuteCountFor(mem.ipMinAttempts, ipKey, minute);
-  if (minAttempts >= PUSH_QUEUE_LIMITS.ipPerMinute) return 'ip_cap';
-  if ((mem.ipAttempts[ipKey] || 0) >= PUSH_QUEUE_LIMITS.ipPerDay) return 'ip_cap';
+  if (minuteCountFor(mem.ipMinAttempts, ipKey, minute) >= PUSH_QUEUE_LIMITS.ipPerMinute) {
+    return 'ip_cap';
+  }
+  if (countFor(mem.ipAttempts, ipKey) >= PUSH_QUEUE_LIMITS.ipPerDay) {
+    return 'ip_cap';
+  }
   return null;
 }
 
 function recordMemAttempt(mem, ipKey, minute) {
   mem.ipMinAttempts = pruneMinuteMap(mem.ipMinAttempts, minute);
-  const prevMin = mem.ipMinAttempts[ipKey]?.n || 0;
+  const prevMin = minuteCountFor(mem.ipMinAttempts, ipKey, minute);
   mem.ipMinAttempts[ipKey] = { t: minute, n: prevMin + 1 };
-  mem.ipAttempts[ipKey] = (mem.ipAttempts[ipKey] || 0) + 1;
+  mem.ipAttempts[ipKey] = countFor(mem.ipAttempts, ipKey) + 1;
 }
 
-function checkQuotaCaps(bucket, ipKey, tokenKey, minute) {
+function checkQuotaCaps(bucket, scope) {
+  const { ipKey, tokenKey, minute } = scope;
   if (bucket.n >= PUSH_QUEUE_LIMITS.globalPerDay) return 'global_cap';
-  if ((bucket.i[ipKey] || 0) >= PUSH_QUEUE_LIMITS.ipPerDay) return 'ip_cap';
+  if (countFor(bucket.i, ipKey) >= PUSH_QUEUE_LIMITS.ipPerDay) return 'ip_cap';
   if (minuteCountFor(bucket.m, ipKey, minute) >= PUSH_QUEUE_LIMITS.ipPerMinute) return 'ip_cap';
-  if ((bucket.t[tokenKey] || 0) >= PUSH_QUEUE_LIMITS.tokenPerDay) return 'token_cap';
+  if (countFor(bucket.t, tokenKey) >= PUSH_QUEUE_LIMITS.tokenPerDay) return 'token_cap';
   return null;
+}
+
+function isValidToken(value) {
+  return typeof value === 'string' && TOKEN_RE.test(value);
+}
+
+function isValidReminderCsv(value) {
+  return typeof value === 'string' && value.length <= MAX_REM_LENGTH && REM_LIST_RE.test(value);
+}
+
+function parseRawPayload(rawBody) {
+  if (typeof rawBody !== 'string' || rawBody.length === 0) {
+    return { error: 'invalid_json' };
+  }
+  if (UTF8_ENCODER.encode(rawBody).byteLength > PUSH_QUEUE_LIMITS.maxBodyBytes) {
+    return { error: 'payload_too_large' };
+  }
+  try {
+    return { parsed: JSON.parse(rawBody) };
+  } catch (_) {
+    return { error: 'invalid_json' };
+  }
+}
+
+function hasOnlyAllowedKeys(obj) {
+  return Object.keys(obj).every((key) => ALLOWED_PAYLOAD_KEYS.has(key));
+}
+
+function validatePrevToken(value) {
+  if (value === undefined || value === null) return { value: null };
+  if (!isValidToken(value)) return { error: 'invalid_prev_token' };
+  return { value };
+}
+
+function validateWantTopics(want) {
+  if (!Array.isArray(want) || want.length > 2) return false;
+  return want.every((topic) => typeof topic === 'string' && FIXED_TOPIC_SET.has(topic));
+}
+
+function validateOptionalReminder(value, errorCode) {
+  if (value === undefined) return { value: '' };
+  if (!isValidReminderCsv(value)) return { error: errorCode };
+  return { value };
+}
+
+function validateRequiredFields(parsed) {
+  if (!isPlainObject(parsed)) return { error: 'invalid_payload' };
+  if (!hasOnlyAllowedKeys(parsed)) return { error: 'unknown_field' };
+  if (!isValidToken(parsed.token)) return { error: 'invalid_token_format' };
+  if (!validateWantTopics(parsed.want)) return { error: 'invalid_want' };
+  return null;
+}
+
+function validateOptionalFields(parsed) {
+  const prev = validatePrevToken(parsed.prevToken);
+  if (prev.error) return prev;
+  const rem = validateOptionalReminder(parsed.rem, 'invalid_rem');
+  if (rem.error) return rem;
+  const drop = validateOptionalReminder(parsed.drop, 'invalid_drop');
+  if (drop.error) return drop;
+  return { prevToken: prev.value, rem: rem.value, drop: drop.value };
+}
+
+function validateParsedPayload(parsed) {
+  const reqErr = validateRequiredFields(parsed);
+  if (reqErr) return reqErr;
+  const optional = validateOptionalFields(parsed);
+  if (optional.error) return optional;
+
+  return {
+    payload: {
+      token: parsed.token,
+      prevToken: optional.prevToken,
+      want: parsed.want,
+      rem: optional.rem,
+      drop: optional.drop,
+    },
+  };
 }
 
 /**
@@ -192,122 +304,227 @@ function checkQuotaCaps(bucket, ipKey, tokenKey, minute) {
  * `validPushQueue()` in `firestore.rules`.
  */
 export function validatePushQueuePayload(rawBody) {
-  if (typeof rawBody !== 'string' || rawBody.length === 0) {
-    return { error: 'invalid_json' };
-  }
-  if (UTF8_ENCODER.encode(rawBody).byteLength > PUSH_QUEUE_LIMITS.maxBodyBytes) {
-    return { error: 'payload_too_large' };
-  }
+  const raw = parseRawPayload(rawBody);
+  if (raw.error) return raw;
+  return validateParsedPayload(raw.parsed);
+}
 
-  let parsed;
-  try {
-    parsed = JSON.parse(rawBody);
-  } catch (_) {
-    return { error: 'invalid_json' };
-  }
-  if (!isPlainObject(parsed)) {
-    return { error: 'invalid_payload' };
-  }
-
-  for (const key of Object.keys(parsed)) {
-    if (!ALLOWED_PAYLOAD_KEYS.has(key)) {
-      return { error: 'unknown_field' };
-    }
-  }
-
-  if (typeof parsed.token !== 'string' || !TOKEN_RE.test(parsed.token)) {
-    return { error: 'invalid_token_format' };
-  }
-
-  let prevToken = null;
-  if (parsed.prevToken !== undefined && parsed.prevToken !== null) {
-    if (typeof parsed.prevToken !== 'string' || !TOKEN_RE.test(parsed.prevToken)) {
-      return { error: 'invalid_prev_token' };
-    }
-    prevToken = parsed.prevToken;
-  }
-
-  if (!Array.isArray(parsed.want) || parsed.want.length > 2) {
-    return { error: 'invalid_want' };
-  }
-  for (const topic of parsed.want) {
-    if (typeof topic !== 'string' || !FIXED_TOPIC_SET.has(topic)) {
-      return { error: 'invalid_want' };
-    }
-  }
-
-  let rem = '';
-  if (parsed.rem !== undefined) {
-    if (typeof parsed.rem !== 'string' || parsed.rem.length > 2600 || !REM_LIST_RE.test(parsed.rem)) {
-      return { error: 'invalid_rem' };
-    }
-    rem = parsed.rem;
-  }
-
-  let drop = '';
-  if (parsed.drop !== undefined) {
-    if (typeof parsed.drop !== 'string' || parsed.drop.length > 2600 || !REM_LIST_RE.test(parsed.drop)) {
-      return { error: 'invalid_drop' };
-    }
-    drop = parsed.drop;
-  }
-
-  return {
-    payload: {
-      token: parsed.token,
-      prevToken,
-      want: parsed.want,
-      rem,
-      drop,
-    },
-  };
+function isExecutionContext(value) {
+  return Boolean(value) && typeof value.waitUntil === 'function';
 }
 
 function resolveRequestOptions(ctxOrOpts, maybeOpts) {
   if (maybeOpts) return { ctx: ctxOrOpts || null, opts: maybeOpts };
-  if (ctxOrOpts && typeof ctxOrOpts.waitUntil === 'function') {
-    return { ctx: ctxOrOpts, opts: {} };
-  }
-  return { ctx: ctxOrOpts?.ctx || null, opts: ctxOrOpts || {} };
+  if (isExecutionContext(ctxOrOpts)) return { ctx: ctxOrOpts, opts: {} };
+  const opts = ctxOrOpts || {};
+  return { ctx: opts.ctx || null, opts };
 }
 
 function scheduleKvWrite(ctx, promise) {
-  if (ctx && typeof ctx.waitUntil === 'function') {
+  if (isExecutionContext(ctx)) {
     ctx.waitUntil(promise);
     return Promise.resolve();
   }
   return promise;
 }
 
-async function verifyTokenWithIid(payload, accessToken, fetchImpl) {
-  const op = payload.want.length > 0 ? 'batchAdd' : 'batchRemove';
-  const topic = payload.want.length > 0 ? payload.want[0] : FIXED_TOPICS[0];
+function selectIidProbe(want) {
+  if (want.length > 0) return { op: 'batchAdd', topic: want[0] };
+  return { op: 'batchRemove', topic: FIXED_TOPICS[0] };
+}
 
+function classifyIidException(err) {
+  const isTransient = Boolean(err && err.isTransient) || (err && err.status == null);
+  const reason = err && err.message ? err.message : String(err);
+  return { ok: false, permanent: !isTransient, reason };
+}
+
+async function verifyTokenWithIid(payload, accessToken, fetchImpl) {
+  const { op, topic } = selectIidProbe(payload.want);
   try {
     const results = await callIidTopic(op, topic, [payload.token], accessToken, fetchImpl);
-    const err = results[0]?.error;
-    if (!err) return { ok: true };
-    return { ok: false, permanent: isPermanentIidError(err), reason: err };
+    const first = results[0];
+    if (!first || !first.error) return { ok: true };
+    return { ok: false, permanent: isPermanentIidError(first.error), reason: first.error };
   } catch (err) {
-    const isTransient = Boolean(err?.isTransient) || err?.status == null;
-    return { ok: false, permanent: !isTransient, reason: err?.message || String(err) };
+    return classifyIidException(err);
   }
 }
 
 function generateQueueId(nowMs) {
   const randBytes = new Uint8Array(6);
   crypto.getRandomValues(randBytes);
-  const suffix = [...randBytes].map((b) => b.toString(16).padStart(2, '0')).join('');
-  return `q${nowMs}_${suffix}`;
+  return `q${nowMs}_${toHex(randBytes)}`;
+}
+
+async function loadKvBucket(env, kvKey) {
+  const kv = env ? env.PUSH_KV : null;
+  if (!kv || typeof kv.get !== 'function') return emptyBucket();
+  try {
+    return readKvBucket(await kv.get(kvKey));
+  } catch (_) {
+    return emptyBucket();
+  }
 }
 
 async function persistKvQuota(env, kvKey, bucket) {
+  const kv = env ? env.PUSH_KV : null;
+  if (!kv || typeof kv.put !== 'function') return;
   try {
-    if (!env?.PUSH_KV?.put) return;
-    await env.PUSH_KV.put(kvKey, JSON.stringify(bucket), { expirationTtl: 60 * 60 * 48 });
+    await kv.put(kvKey, JSON.stringify(bucket), { expirationTtl: KV_TTL_SECONDS });
   } catch (err) {
-    console.warn('[push_queue_http] PUSH_KV.put failed:', err?.message || err);
+    console.warn('[push_queue_http] PUSH_KV.put failed:', err ? err.message : err);
   }
+}
+
+function checkMethodAndOrigin(request, origin, originAllowed) {
+  if (request.method === 'OPTIONS') {
+    return originAllowed
+      ? preflightResponse(origin)
+      : jsonResponse(403, { error: 'forbidden_origin' });
+  }
+  if (request.method !== 'POST') {
+    return jsonResponse(405, { error: 'method_not_allowed' }, originAllowed ? origin : null);
+  }
+  if (!originAllowed) {
+    return jsonResponse(403, { error: 'forbidden_origin' });
+  }
+  return null;
+}
+
+async function readAndValidateBody(request, origin) {
+  let rawBody;
+  try {
+    rawBody = await request.text();
+  } catch (_) {
+    return { response: jsonResponse(400, { error: 'invalid_json' }, origin) };
+  }
+  const validated = validatePushQueuePayload(rawBody);
+  if (validated.error) {
+    const status = validated.error === 'payload_too_large' ? 413 : 400;
+    return { response: jsonResponse(status, { error: validated.error }, origin) };
+  }
+  return { payload: validated.payload };
+}
+
+function resolveServiceAccount(env, opts) {
+  const rawSa = (env && env.FIREBASE_SERVICE_ACCOUNT) || opts.serviceAccount;
+  if (!rawSa) return null;
+  const parsed = parseJsonOrObject(rawSa);
+  return isPlainObject(parsed) ? parsed : null;
+}
+
+async function buildQuotaScope(request, payload, opts) {
+  const now = opts.now || new Date();
+  const nowMs = now.getTime();
+  const day = String(getUtcDayInt(now));
+  const minute = Math.floor(nowMs / 60000);
+  const clientIp = opts.ip || request.headers.get('cf-connecting-ip') || '0';
+  const [ipKey, tokenKey] = await Promise.all([
+    sha12(`${day}:ip:${clientIp}`),
+    sha12(`${day}:tok:${payload.token}`),
+  ]);
+  return { nowMs, day, minute, kvKey: `pushq:${day}`, ipKey, tokenKey };
+}
+
+async function evaluateQuota(env, scope) {
+  const mem = getMemQuota(scope.day);
+  const memCap = checkMemAttemptLimits(mem, scope.ipKey, scope.minute);
+  if (memCap) return { cap: memCap };
+
+  const kvBucket = await loadKvBucket(env, scope.kvKey);
+  const merged = mergeBuckets(kvBucket, mem, scope);
+  const cap = checkQuotaCaps(merged, scope);
+  if (cap) return { cap };
+
+  recordMemAttempt(mem, scope.ipKey, scope.minute);
+  return { mem, merged };
+}
+
+async function mintAccessToken(params) {
+  const { sa, env, ctx, opts, fetchImpl, nowMs } = params;
+  try {
+    if (opts.mintToken) {
+      return await opts.mintToken(sa, fetchImpl, nowMs);
+    }
+    return await getCachedAccessToken(sa, env, fetchImpl, nowMs, ctx);
+  } catch (_) {
+    return null;
+  }
+}
+
+function buildQueueDocument(payload, nowMs) {
+  const doc = {
+    token: payload.token,
+    want: payload.want,
+    rem: payload.rem,
+    drop: payload.drop,
+    createdAt: new Date(nowMs),
+  };
+  if (payload.prevToken) {
+    doc.prevToken = payload.prevToken;
+  }
+  return doc;
+}
+
+async function enqueueDocument(params) {
+  const { projectId, accessToken, payload, nowMs, fetchImpl } = params;
+  const qid = generateQueueId(nowMs);
+  try {
+    await setDocRest(projectId, accessToken, `push_queue/${qid}`, buildQueueDocument(payload, nowMs), fetchImpl);
+    return qid;
+  } catch (_) {
+    return null;
+  }
+}
+
+function commitQuotaCounters(merged, mem, scope) {
+  const { ipKey, tokenKey, minute } = scope;
+  const nextMinuteMap = pruneMinuteMap(merged.m, minute);
+  const prevMin = minuteCountFor(nextMinuteMap, ipKey, minute);
+  merged.n += 1;
+  merged.i[ipKey] = countFor(merged.i, ipKey) + 1;
+  merged.t[tokenKey] = countFor(merged.t, tokenKey) + 1;
+  nextMinuteMap[ipKey] = { t: minute, n: prevMin + 1 };
+  merged.m = nextMinuteMap;
+
+  mem.n = merged.n;
+  mem.i[ipKey] = merged.i[ipKey];
+  mem.t[tokenKey] = merged.t[tokenKey];
+  mem.m = { ...merged.m };
+}
+
+function resolveProjectId(env, sa) {
+  return (env && env.FIREBASE_PROJECT_ID) || sa.project_id || DEFAULT_FIREBASE_PROJECT_ID;
+}
+
+function iidErrorResponse(iidCheck, origin) {
+  if (iidCheck.permanent) {
+    return jsonResponse(400, { error: 'invalid_token' }, origin);
+  }
+  return jsonResponse(503, { error: 'iid_unavailable' }, origin);
+}
+
+async function processValidatedPushQueue(params) {
+  const { request, env, ctx, opts, origin, payload, sa } = params;
+  const scope = await buildQuotaScope(request, payload, opts);
+  const quota = await evaluateQuota(env, scope);
+  if (quota.cap) return jsonResponse(429, { error: quota.cap }, origin);
+
+  const fetchImpl = opts.fetchImpl || fetch;
+  const accessToken = await mintAccessToken({ sa, env, ctx, opts, fetchImpl, nowMs: scope.nowMs });
+  if (!accessToken) return jsonResponse(503, { error: 'auth_unavailable' }, origin);
+
+  const iidCheck = await verifyTokenWithIid(payload, accessToken, fetchImpl);
+  if (!iidCheck.ok) return iidErrorResponse(iidCheck, origin);
+
+  const projectId = resolveProjectId(env, sa);
+  const qid = await enqueueDocument({ projectId, accessToken, payload, nowMs: scope.nowMs, fetchImpl });
+  if (!qid) return jsonResponse(503, { error: 'enqueue_failed' }, origin);
+
+  commitQuotaCounters(quota.merged, quota.mem, scope);
+  await scheduleKvWrite(ctx, persistKvQuota(env, scope.kvKey, quota.merged));
+  return jsonResponse(200, { ok: true, id: qid }, origin);
 }
 
 /**
@@ -318,147 +535,22 @@ export async function handlePushQueueRequest(request, env, ctxOrOpts = {}, maybe
   const origin = request.headers.get('origin') || '';
   const originAllowed = isAllowedOrigin(origin, env);
 
-  if (request.method === 'OPTIONS') {
-    if (!originAllowed) {
-      return jsonResponse(403, { error: 'forbidden_origin' });
-    }
-    return new Response(null, {
-      status: 204,
-      headers: {
-        ...corsHeaders(origin),
-        'access-control-allow-methods': 'POST, OPTIONS',
-        'access-control-allow-headers': 'Content-Type',
-        'access-control-max-age': '86400',
-      },
-    });
-  }
+  const gateResponse = checkMethodAndOrigin(request, origin, originAllowed);
+  if (gateResponse) return gateResponse;
 
-  if (request.method !== 'POST') {
-    return jsonResponse(405, { error: 'method_not_allowed' }, originAllowed ? origin : null);
-  }
+  const bodyResult = await readAndValidateBody(request, origin);
+  if (bodyResult.response) return bodyResult.response;
 
-  if (!originAllowed) {
-    return jsonResponse(403, { error: 'forbidden_origin' });
-  }
+  const sa = resolveServiceAccount(env, opts);
+  if (!sa) return jsonResponse(503, { error: 'unconfigured' }, origin);
 
-  let rawBody;
-  try {
-    rawBody = await request.text();
-  } catch (_) {
-    return jsonResponse(400, { error: 'invalid_json' }, origin);
-  }
-
-  const validated = validatePushQueuePayload(rawBody);
-  if (validated.error) {
-    const status = validated.error === 'payload_too_large' ? 413 : 400;
-    return jsonResponse(status, { error: validated.error }, origin);
-  }
-  const { payload } = validated;
-
-  let rawSa = env?.FIREBASE_SERVICE_ACCOUNT || opts.serviceAccount;
-  if (!rawSa) {
-    return jsonResponse(503, { error: 'unconfigured' }, origin);
-  }
-  let sa;
-  try {
-    sa = typeof rawSa === 'string' ? JSON.parse(rawSa) : rawSa;
-  } catch (_) {
-    return jsonResponse(503, { error: 'unconfigured' }, origin);
-  }
-
-  const now = opts.now || new Date();
-  const nowMs = now.getTime();
-  const day = String(getUtcDayInt(now));
-  const minute = Math.floor(nowMs / 60000);
-  const clientIp = opts.ip || request.headers.get('cf-connecting-ip') || '0';
-  const [ipKey, tokenKey] = await Promise.all([
-    sha12(`${day}:ip:${clientIp}`),
-    sha12(`${day}:tok:${payload.token}`),
-  ]);
-
-  // 1. In-memory isolate IP rate-limit check (0 KV reads/writes, 0 IID calls).
-  const mem = getMemQuota(day);
-  const memCap = checkMemAttemptLimits(mem, ipKey, minute);
-  if (memCap) {
-    return jsonResponse(429, { error: memCap }, origin);
-  }
-
-  // 2. Read-only KV quota check before calling IID (0 KV writes).
-  const kvKey = `pushq:${day}`;
-  let kvBucket = { n: 0, i: {}, t: {}, m: {} };
-  if (env?.PUSH_KV?.get) {
-    try {
-      const stored = await env.PUSH_KV.get(kvKey);
-      kvBucket = readKvBucket(stored);
-    } catch (_) {
-      // Fall back to in-memory isolate bucket on KV read failure.
-    }
-  }
-  const merged = mergeBuckets(kvBucket, mem, ipKey, tokenKey, minute);
-  const cap = checkQuotaCaps(merged, ipKey, tokenKey, minute);
-  if (cap) {
-    return jsonResponse(429, { error: cap }, origin);
-  }
-
-  // Record this IP attempt in-memory before hitting IID so repeated fabricated-token
-  // probes are throttled in-memory without ever spending KV writes.
-  recordMemAttempt(mem, ipKey, minute);
-
-  const fetchImpl = opts.fetchImpl || fetch;
-  const projectId = env?.FIREBASE_PROJECT_ID || sa.project_id || DEFAULT_FIREBASE_PROJECT_ID;
-
-  let accessToken;
-  try {
-    if (opts.mintToken) {
-      accessToken = await opts.mintToken(sa, fetchImpl, nowMs);
-    } else {
-      accessToken = await getCachedAccessToken(sa, env, fetchImpl, nowMs, ctx);
-    }
-  } catch (_) {
-    return jsonResponse(503, { error: 'auth_unavailable' }, origin);
-  }
-
-  // 3. Validate the FCM registration token against Google IID BEFORE consuming global
-  //    daily quota or writing to Firestore.
-  const iidCheck = await verifyTokenWithIid(payload, accessToken, fetchImpl);
-  if (!iidCheck.ok) {
-    if (iidCheck.permanent) {
-      return jsonResponse(400, { error: 'invalid_token' }, origin);
-    }
-    return jsonResponse(503, { error: 'iid_unavailable' }, origin);
-  }
-
-  // 4. Enqueue into Firestore push_queue/{id} using the Worker service account.
-  const qid = generateQueueId(nowMs);
-  const queueDoc = {
-    token: payload.token,
-    ...(payload.prevToken ? { prevToken: payload.prevToken } : {}),
-    want: payload.want,
-    rem: payload.rem,
-    drop: payload.drop,
-    createdAt: new Date(nowMs),
-  };
-
-  try {
-    await setDocRest(projectId, accessToken, `push_queue/${qid}`, queueDoc, fetchImpl);
-  } catch (_) {
-    return jsonResponse(503, { error: 'enqueue_failed' }, origin);
-  }
-
-  // 5. Commit daily/minute quota counters only after IID validation + enqueue succeed.
-  const nextMinuteMap = pruneMinuteMap(merged.m, minute);
-  const prevMin = nextMinuteMap[ipKey]?.n || 0;
-  merged.n += 1;
-  merged.i[ipKey] = (merged.i[ipKey] || 0) + 1;
-  merged.t[tokenKey] = (merged.t[tokenKey] || 0) + 1;
-  nextMinuteMap[ipKey] = { t: minute, n: prevMin + 1 };
-  merged.m = nextMinuteMap;
-
-  mem.n = merged.n;
-  mem.i[ipKey] = merged.i[ipKey];
-  mem.t[tokenKey] = merged.t[tokenKey];
-  mem.m = { ...merged.m };
-
-  await scheduleKvWrite(ctx, persistKvQuota(env, kvKey, merged));
-  return jsonResponse(200, { ok: true, id: qid }, origin);
+  return processValidatedPushQueue({
+    request,
+    env,
+    ctx,
+    opts,
+    origin,
+    payload: bodyResult.payload,
+    sa,
+  });
 }

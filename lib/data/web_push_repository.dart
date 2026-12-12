@@ -531,19 +531,7 @@ class WebPushRepository {
     };
 
     if (_batchWriter == null) {
-      for (var attempt = 0; attempt < 2; attempt++) {
-        try {
-          await _postToWorker(payload);
-          return true;
-        } on UnsupportedError {
-          return false;
-        } catch (_) {
-          if (attempt == 0 && httpRetryDelay > Duration.zero) {
-            await Future.delayed(httpRetryDelay);
-          }
-        }
-      }
-      return false;
+      return _postToWorkerWithRetry(payload);
     }
 
     final qid = 'q${DateTime.now().millisecondsSinceEpoch}${math.Random().nextInt(999999).toString().padLeft(6, '0')}';
@@ -623,23 +611,28 @@ class WebPushRepository {
     Map<String, dynamic> rateData, {
     required bool isSetCount1,
   }) async {
-    if (_batchWriter != null) {
-      await _batchWriter(qid, queueData, rateData, isSetCount1: isSetCount1);
-      return;
-    }
-
-    final payload = <String, dynamic>{
-      'token': queueData['token'],
-      if (queueData['prevToken'] is String && (queueData['prevToken'] as String).isNotEmpty)
-        'prevToken': queueData['prevToken'],
-      'want': queueData['want'],
-      if (queueData['rem'] is String) 'rem': queueData['rem'],
-      if (queueData['drop'] is String) 'drop': queueData['drop'],
-    };
-    await _postToWorker(payload);
+    await _batchWriter!(qid, queueData, rateData, isSetCount1: isSetCount1);
   }
 
-  Future<void> _postToWorker(Map<String, dynamic> payload) async {
+  Future<bool> _postToWorkerWithRetry(Map<String, dynamic> payload) async {
+    for (var attempt = 0; attempt < 2; attempt++) {
+      try {
+        await _postToWorker(payload);
+        return true;
+      } on UnsupportedError {
+        return false;
+      } catch (_) {
+        if (attempt == 0 && httpRetryDelay > Duration.zero) {
+          await Future.delayed(httpRetryDelay);
+        }
+      }
+    }
+    return false;
+  }
+
+  static const Set<int> _permanentRejectionStatuses = {400, 403, 405, 413};
+
+  Uri _resolveWorkerUri() {
     if (_workerUrl.isEmpty) {
       throw UnsupportedError('PUSH_QUEUE_WORKER_URL is not configured');
     }
@@ -647,7 +640,11 @@ class WebPushRepository {
     if (uri == null || !uri.hasScheme || uri.host.isEmpty) {
       throw UnsupportedError('Invalid PUSH_QUEUE_WORKER_URL');
     }
+    return uri;
+  }
 
+  Future<void> _postToWorker(Map<String, dynamic> payload) async {
+    final uri = _resolveWorkerUri();
     final ownedClient = _httpClient == null;
     final client = _httpClient ?? http.Client();
     try {
@@ -662,7 +659,7 @@ class WebPushRepository {
       if (res.statusCode >= 200 && res.statusCode < 300) {
         return;
       }
-      if (res.statusCode == 400 || res.statusCode == 403 || res.statusCode == 405 || res.statusCode == 413) {
+      if (_permanentRejectionStatuses.contains(res.statusCode)) {
         throw UnsupportedError('Push queue rejected permanently (HTTP ${res.statusCode})');
       }
       throw Exception('Push queue transient failure (HTTP ${res.statusCode})');
