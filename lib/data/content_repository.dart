@@ -179,7 +179,6 @@ class SeedGate {
   bool get _hasActiveListener => listenerGrace > Duration.zero && (hasLiveListener?.call() ?? true);
   Future<bool>? _pending;
   Future<bool?>? _cachePending;
-  Future<void>? _refreshPending;
   Future<void>? _gracePending;
   Completer<void>? _absentSignal;
   bool _seeded = false;
@@ -212,18 +211,6 @@ class SeedGate {
     if (absent != null && !absent.isCompleted) absent.complete();
   }
 
-  void _triggerBackgroundRefresh() {
-    if (_refreshPending != null) return;
-    _refreshPending = () async {
-      try {
-        await _read();
-      } catch (e) {
-        debugPrint('settings/church background refresh skipped: $e');
-      }
-    }();
-    unawaited(_refreshPending);
-  }
-
   Future<void> _waitForListenerGrace() {
     final existing = _gracePending;
     if (existing != null) return existing;
@@ -250,9 +237,6 @@ class SeedGate {
         if (_seeded) return true;
         if (cached == true) {
           markSeeded();
-          // Skip redundant one-shot refresh when a live settings/church
-          // listener is already managing server sync.
-          if (!_hasActiveListener) _triggerBackgroundRefresh();
           return true;
         }
       } catch (_) {
