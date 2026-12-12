@@ -399,14 +399,16 @@ void main() {
         expect(find.text(locale.languageCode == 'ar' ? 'قداس الأحد' : 'Sunday Mass'), findsAtLeastNWidgets(1));
         expect(find.text(locale.languageCode == 'ar' ? 'قداس الجمعة' : 'Friday Mass'), findsAtLeastNWidgets(1));
         // Vespers section is visible under "All".
-        expect(find.text(locale.languageCode == 'ar' ? 'صلوات العشية والتسبحة' : 'Vespers & Midnight Praise'),
-            findsOneWidget);
+        final vespersTitle = find.text(locale.languageCode == 'ar' ? 'صلوات العشية والتسبحة' : 'Vespers & Midnight Praise');
+        await tester.scrollUntilVisible(vespersTitle, 300, scrollable: find.byType(Scrollable).first);
+        expect(vespersTitle, findsOneWidget);
 
         // Tap Sunday chip -> vespers section disappears completely because Saturday vespers doesn't match Sunday.
-        await tester.tap(find.widgetWithText(ChoiceChip, locale.languageCode == 'ar' ? 'الأحد' : 'Sunday'));
+        final sundayChip = find.widgetWithText(ChoiceChip, locale.languageCode == 'ar' ? 'الأحد' : 'Sunday');
+        await tester.scrollUntilVisible(sundayChip, -300, scrollable: find.byType(Scrollable).first);
+        await tester.tap(sundayChip);
         await tester.pumpAndSettle();
-        expect(find.text(locale.languageCode == 'ar' ? 'صلوات العشية والتسبحة' : 'Vespers & Midnight Praise'),
-            findsNothing);
+        expect(vespersTitle, findsNothing);
         expect(tester.takeException(), isNull);
       }
     }

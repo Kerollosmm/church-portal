@@ -8,10 +8,11 @@ import 'package:flutter_test/flutter_test.dart';
 
 // ignore_for_file: subtype_of_sealed_class
 
-/// Records `where` and any unexpected query calls (#143, ADR-094).
+/// Records `where`, `limit`, and any unexpected query calls (#143, ADR-094).
 class _RecordingQuery implements CollectionReference<Map<String, dynamic>> {
   final String name;
   final List<(Object, Map<Symbol, dynamic>)> calls;
+  final List<int> limits;
   final List<Symbol> otherCalls;
   final void Function(String name, bool filtered)? onRead;
   final Stream<QuerySnapshot<Map<String, dynamic>>> Function()? snapshotsFn;
@@ -20,11 +21,13 @@ class _RecordingQuery implements CollectionReference<Map<String, dynamic>> {
   _RecordingQuery(
     this.name, {
     List<(Object, Map<Symbol, dynamic>)>? calls,
+    List<int>? limits,
     List<Symbol>? otherCalls,
     this.onRead,
     this.snapshotsFn,
     this.getFn,
   })  : calls = calls ?? [],
+        limits = limits ?? [],
         otherCalls = otherCalls ?? [];
 
   @override
@@ -47,12 +50,15 @@ class _RecordingQuery implements CollectionReference<Map<String, dynamic>> {
     if (i.memberName == #where) {
       final named = {for (final e in i.namedArguments.entries) if (e.value != null) e.key: e.value};
       calls.add((i.positionalArguments.first as Object, named));
+    } else if (i.memberName == #limit) {
+      limits.add(i.positionalArguments.first as int);
     } else {
       otherCalls.add(i.memberName);
     }
     return _RecordingQuery(
       name,
       calls: calls,
+      limits: limits,
       otherCalls: otherCalls,
       onRead: onRead,
       snapshotsFn: snapshotsFn,
@@ -127,7 +133,7 @@ void main() {
     'priests', 'milestones', 'saints', 'categories', 'entries', 'pages',
   ];
 
-  test('content collections and pages filter visible == true and deletedAt == null with no extra calls', () {
+  test('content collections and pages filter visible == true, deletedAt == null, and apply safe limit', () {
     for (final col in visibleCols) {
       final q = _RecordingQuery(col);
       final out = publicContentQuery(q, col) as _RecordingQuery;
@@ -135,17 +141,29 @@ void main() {
       expect(out.calls.map((c) => c.$1).toList(), ['visible', 'deletedAt'], reason: col);
       expect(out.calls[0].$2, {#isEqualTo: true}, reason: col);
       expect(out.calls[1].$2, {#isNull: true}, reason: col);
+      expect(out.limits, [publicCollectionLimits[col]], reason: col);
       expect(out.otherCalls, isEmpty, reason: col);
     }
   });
 
-  test('seasons filter active == true and deletedAt == null with no extra calls', () {
+  test('seasons filter active == true, deletedAt == null, and apply safe limit', () {
     final out = publicContentQuery(_RecordingQuery('seasons'), 'seasons') as _RecordingQuery;
     expect(out.calls.length, 2);
     expect(out.calls.map((c) => c.$1).toList(), ['active', 'deletedAt']);
     expect(out.calls[0].$2, {#isEqualTo: true});
     expect(out.calls[1].$2, {#isNull: true});
+    expect(out.limits, [publicCollectionLimits['seasons']]);
     expect(out.otherCalls, isEmpty);
+  });
+
+  test('publicContentQuery accepts explicit limit override and fallback for unknown collections', () {
+    final custom = publicContentQuery(_RecordingQuery('entries'), 'entries', limit: 25) as _RecordingQuery;
+    expect(custom.limits, [25]);
+    expect(custom.otherCalls, isEmpty);
+
+    final fallback = publicContentQuery(_RecordingQuery('other'), 'other') as _RecordingQuery;
+    expect(fallback.limits, [defaultPublicCollectionLimit]);
+    expect(fallback.otherCalls, isEmpty);
   });
 
   test('FirestoreRepository routes all 12 public reads and cache fallbacks through publicContentQuery', () {
@@ -179,6 +197,7 @@ void main() {
         expect(q.calls.map((c) => c.$1).toList(), ['visible', 'deletedAt'], reason: col);
         expect(q.calls[0].$2, {#isEqualTo: true}, reason: col);
         expect(q.calls[1].$2, {#isNull: true}, reason: col);
+        expect(q.limits, [publicCollectionLimits[col]], reason: col);
         expect(q.otherCalls, isEmpty, reason: col);
       }
       final seasons = db.queries['seasons']!;
@@ -186,6 +205,7 @@ void main() {
       expect(seasons.calls.map((c) => c.$1).toList(), ['active', 'deletedAt']);
       expect(seasons.calls[0].$2, {#isEqualTo: true});
       expect(seasons.calls[1].$2, {#isNull: true});
+      expect(seasons.limits, [publicCollectionLimits['seasons']]);
       expect(seasons.otherCalls, isEmpty);
 
       expect(db.cacheGets, containsAll(['seasons', 'liturgies', 'categories', 'entries', 'pages']));
