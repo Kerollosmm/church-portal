@@ -240,7 +240,7 @@ node backfill_visibility.js --dry-run   # يجب أن يطبع "0 docs need back
 - **حدود واستهلاك الكوتا (Spark Quota Protection):**
   - يعتمد المحرك على استعلام REST `:batchGet` يقرأ وثيقتين فقط في كل ربع ساعة، بالإضافة إلى استعلام المواسم مرة واحدة عند منتصف الليل بتوقيت القاهرة (~197 قراءة فقط يوميًا).
   - يحدد المحرك سقف الإرسال بحد أقصى 16 إشعار FCM أو ≤ 25 طلبًا فرعيًا لكل تشغيل.
-  - لا يوجد مسار `POST /trigger` لإرسال الإشعارات. المسار العام الوحيد هو `POST /assistant` لأسئلة تطبيق Android، بسقف يومي على نفس `PUSH_KV` (خطة Workers المجانية).
+  - لا يوجد مسار `POST /trigger` لإرسال الإشعارات. المسار العام الوحيد هو `POST /assistant` لأسئلة تطبيق Android، بسقف يومي على نفس `PUSH_KV` (خطة Workers المجانية). يحمي المحرك حصة الكتابة اليومية (`1,000` كتابة/يوم) عبر التحقق الصارم من صيغة `kid` قبل جلب مفاتيح Google JWKS، وإرسال ترويسة `If-None-Match` مع تخطي الكتابة في `asst:jwks` عند عدم تغيّر المفاتيح (`304 Not Modified` أو تطابق البصمة)، واحترام مهلة التبريد (`fetchedAtMs`) حتى في النسخ الباردة الجديدة. وعند تعذّر القراءة أو الكتابة في `PUSH_KV` (مثل خطأ حصة `429`) ينتقل حساب الحصة تلقائيًا إلى ذاكرة احتياطية مؤقتة دون إرجاع `HTTP 500` مع إرسال تنبيه خالٍ من البيانات الشخصية إلى Sentry (`section: assistant_quota` — `ADR-154`).
 - **المسار الاحتياطي اليدوي في GitHub Actions (`.github/workflows/push-sender.yml`):**
   - مسار يُشغَّل يدويًا فقط (`workflow_dispatch`) من GitHub ← Actions ← **Push Sender (Manual Fallback)** لتشغيل `node tool/push_sender.js` على Node 22. لا يوجد cron على هذا المسار، ولا تُستخدم جدولة الـ Worker لتجربة الإرسال.
   - **السر المطلوب:** `FIREBASE_SERVICE_ACCOUNT` (JSON) في GitHub Secrets. بدونه يفشل التشغيل. هذا غير سر النشر `FIREBASE_SERVICE_ACCOUNT_ASAFRA_CHURCH_PORTAL`. اختياري: `SENTRY_CRONS_URL`.

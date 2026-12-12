@@ -10,7 +10,8 @@
  * optional Firestore grounding context are cached in memory (L1) and KV (L2)
  * to stay well within Workers Free KV write quotas (1,000 writes/day).
  */
-import { batchGetDocs, getCachedAccessToken, isSoftDeleted, queryCollection } from './firestore_rest.js';
+import { batchGetDocs, fetchWithTimeout, getCachedAccessToken, isSoftDeleted, queryCollection } from './firestore_rest.js';
+import { buildSentryStoreRequest, scrubSentryText } from './worker_sentry.js';
 
 export const DEFAULT_GEMINI_MODEL = 'gemini-3.1-flash-lite';
 export const DEFAULT_FIREBASE_PROJECT_ID = 'asafra-church-portal';
@@ -49,11 +50,13 @@ export const SERVER_SYSTEM_INSTRUCTION = [
 
 const UTF8_ENCODER = new TextEncoder();
 const CLOCK_SKEW_SEC = 60;
+const KID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 const JWKS_KV_KEY = 'asst:jwks';
 const JWKS_MIN_TTL_SEC = 300;
 const JWKS_MAX_TTL_SEC = 86400;
 const JWKS_DEFAULT_TTL_SEC = 3600;
 const JWKS_REFRESH_COOLDOWN_MS = 60 * 1000;
+const KV_WARN_COOLDOWN_MS = 60 * 1000;
 const GROUNDING_KV_KEY = 'asst:grounding';
 const GROUNDING_TTL_SEC = 3600;
 const MAX_GROUNDING_CHARS = 30000;
@@ -63,12 +66,16 @@ const MEETING_GROUNDING_FIELDS = ['nameAr', 'nameEn', 'titleAr', 'titleEn', 'sta
 const ALERT_GROUNDING_FIELDS = ['titleAr', 'titleEn', 'bodyAr', 'bodyEn', 'active'];
 const GROUNDING_QUERY_LIMITS = { liturgies: 60, meetings: 40, alerts: 15 };
 
-let _jwksCache = null; // { rawByKid: Map<string, object>, cryptoByKid: Map<string, CryptoKey>, expiresAtMs: number, fetchedAtMs: number }
+let _jwksCache = null; // { rawByKid: Map<string, object>, cryptoByKid: Map<string, CryptoKey>, expiresAtMs: number, fetchedAtMs: number, etag: string | null, fingerprint: string }
 let _groundingCache = null; // { text: string, expiresAtMs: number }
+let _quotaFallback = null; // { day: string, bucket: { n: number, d: object, i: object, m: object } }
+let _lastKvWarnAtMs = -Infinity;
 
 export function _resetAssistantWorkerCachesForTesting() {
   _jwksCache = null;
   _groundingCache = null;
+  _quotaFallback = null;
+  _lastKvWarnAtMs = -Infinity;
 }
 
 /**
@@ -167,7 +174,7 @@ function parseBearerJwt(request) {
 
 function validFirebaseClaims(header, payload, projectId, nowSec) {
   if (header.alg !== 'RS256') return false;
-  if (typeof header.kid !== 'string' || header.kid.length === 0 || header.kid.length > 128) return false;
+  if (typeof header.kid !== 'string' || !KID_PATTERN.test(header.kid)) return false;
   if (payload.aud !== projectId) return false;
   if (payload.iss !== `https://securetoken.google.com/${projectId}`) return false;
   if (typeof payload.sub !== 'string' || payload.sub.length === 0 || payload.sub.length > 128) return false;
@@ -215,6 +222,25 @@ async function getOrImportVerifyKey(cache, kid) {
   }
 }
 
+function canonicalizeJwk(jwk) {
+  const sorted = {};
+  for (const key of Object.keys(jwk).sort((a, b) => a.localeCompare(b))) {
+    sorted[key] = jwk[key];
+  }
+  return sorted;
+}
+
+function jwksFingerprint(rawByKid) {
+  const entries = [...rawByKid.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([, jwk]) => canonicalizeJwk(jwk));
+  return JSON.stringify(entries);
+}
+
+function normalizeEtag(raw) {
+  return typeof raw === 'string' && raw.trim() ? raw.trim() : null;
+}
+
 function parseJwksKvPayload(stored, nowMs) {
   if (!stored) return null;
   try {
@@ -224,7 +250,16 @@ function parseJwksKvPayload(stored, nowMs) {
     }
     const rawByKid = indexJwksByKid(parsed.jwks);
     if (rawByKid.size === 0) return null;
-    return { rawByKid, cryptoByKid: new Map(), expiresAtMs: parsed.expiresAtMs, fetchedAtMs: 0 };
+    const fetchedAtMs =
+      typeof parsed.fetchedAtMs === 'number' && Number.isFinite(parsed.fetchedAtMs) ? parsed.fetchedAtMs : 0;
+    return {
+      rawByKid,
+      cryptoByKid: new Map(),
+      expiresAtMs: parsed.expiresAtMs,
+      fetchedAtMs,
+      etag: normalizeEtag(parsed.etag),
+      fingerprint: jwksFingerprint(rawByKid),
+    };
   } catch (_) {
     return null;
   }
@@ -246,14 +281,20 @@ async function readJwksFromKv(env, nowMs, prefetchedKvPromise = null) {
   }
 }
 
-async function fetchJwksFromNetwork(opts) {
+async function fetchJwksFromNetwork(opts, cachedEtag = null) {
   const fetchImpl = opts.fetchImpl || fetch;
   const url = opts.jwksUrl || FIREBASE_JWKS_URL;
+  const init = cachedEtag ? { method: 'GET', headers: { 'If-None-Match': cachedEtag } } : { method: 'GET' };
   let res;
   try {
-    res = await fetchImpl(url, { method: 'GET' });
+    res = await fetchImpl(url, init);
   } catch (_) {
     return null;
+  }
+  const ttlSec = parseCacheControlMaxAge(res?.headers?.get?.('cache-control'));
+  const etag = normalizeEtag(res?.headers?.get?.('etag')) || cachedEtag;
+  if (res?.status === 304) {
+    return { notModified: true, ttlSec, etag };
   }
   if (!res?.ok) return null;
 
@@ -266,8 +307,14 @@ async function fetchJwksFromNetwork(opts) {
   const rawByKid = indexJwksByKid(jwks);
   if (rawByKid.size === 0) return null;
 
-  const ttlSec = parseCacheControlMaxAge(res.headers?.get?.('cache-control'));
-  return { jwks, rawByKid, ttlSec };
+  return {
+    notModified: false,
+    jwks,
+    rawByKid,
+    ttlSec,
+    etag: normalizeEtag(res.headers?.get?.('etag')),
+    fingerprint: jwksFingerprint(rawByKid),
+  };
 }
 
 function scheduleKvWrite(ctx, writePromise) {
@@ -290,33 +337,97 @@ function resolveRequestOptions(ctxOrOpts, maybeOpts) {
   return { ctx: opts.ctx || null, opts };
 }
 
-async function writeJwksToKv(env, jwks, expiresAtMs, ttlSec) {
+async function writeJwksToKv(env, jwks, expiresAtMs, ttlSec, { fetchedAtMs, etag = null }) {
   if (!env?.PUSH_KV?.put) return;
+  const payload = { jwks, expiresAtMs, fetchedAtMs };
+  if (etag) payload.etag = etag;
   try {
-    await env.PUSH_KV.put(JWKS_KV_KEY, JSON.stringify({ jwks, expiresAtMs }), { expirationTtl: ttlSec });
+    await env.PUSH_KV.put(JWKS_KV_KEY, JSON.stringify(payload), { expirationTtl: ttlSec });
   } catch (_) {
     // Do not fail auth on KV cache write error.
   }
 }
 
+function isJwksCooldownActive(cache, nowMs) {
+  return Boolean(cache && nowMs - cache.fetchedAtMs < JWKS_REFRESH_COOLDOWN_MS);
+}
+
 function isJwksL1Usable(nowMs, forceRefresh) {
   if (!_jwksCache) return false;
   if (!forceRefresh) return nowMs < _jwksCache.expiresAtMs;
-  return nowMs - _jwksCache.fetchedAtMs < JWKS_REFRESH_COOLDOWN_MS;
+  return isJwksCooldownActive(_jwksCache, nowMs);
+}
+
+async function resolveJwksBeforeNetwork(env, { nowMs, forceRefresh, jwksKvPromise }) {
+  if (!forceRefresh) {
+    const cached = await readJwksFromKv(env, nowMs, jwksKvPromise);
+    return { hit: cached, previousCache: cached || _jwksCache };
+  }
+  if (_jwksCache) {
+    return { hit: null, previousCache: _jwksCache };
+  }
+  // Fresh isolate: read cached `fetchedAtMs` from `asst:jwks` before hitting the network.
+  const kvCache = await readJwksFromKv(env, nowMs, jwksKvPromise);
+  const hit = isJwksCooldownActive(kvCache, nowMs) ? kvCache : null;
+  return { hit, previousCache: kvCache };
+}
+
+function isJwksUnchanged(previousCache, fetched) {
+  if (!previousCache) return false;
+  return fetched.notModified || fetched.fingerprint === previousCache.fingerprint;
+}
+
+function buildUpdatedJwksCache(previousCache, fetched, nowMs, expiresAtMs) {
+  if (isJwksUnchanged(previousCache, fetched)) {
+    return {
+      cache: {
+        rawByKid: previousCache.rawByKid,
+        cryptoByKid: previousCache.cryptoByKid,
+        expiresAtMs,
+        fetchedAtMs: nowMs,
+        etag: fetched.etag || previousCache.etag,
+        fingerprint: previousCache.fingerprint,
+      },
+      shouldPersist: false,
+    };
+  }
+  if (fetched.notModified) return null;
+  return {
+    cache: {
+      rawByKid: fetched.rawByKid,
+      cryptoByKid: new Map(),
+      expiresAtMs,
+      fetchedAtMs: nowMs,
+      etag: fetched.etag,
+      fingerprint: fetched.fingerprint,
+    },
+    shouldPersist: true,
+  };
 }
 
 async function loadFirebaseJwks(env, opts, { nowMs, forceRefresh = false, ctx = null, jwksKvPromise = null }) {
   if (isJwksL1Usable(nowMs, forceRefresh)) return _jwksCache;
 
-  const cached = forceRefresh ? null : await readJwksFromKv(env, nowMs, jwksKvPromise);
-  if (cached) return cached;
+  const { hit, previousCache } = await resolveJwksBeforeNetwork(env, { nowMs, forceRefresh, jwksKvPromise });
+  if (hit) return hit;
 
-  const fetched = await fetchJwksFromNetwork(opts);
+  const fetched = await fetchJwksFromNetwork(opts, previousCache?.etag || null);
   if (!fetched) return null;
 
   const expiresAtMs = nowMs + fetched.ttlSec * 1000;
-  _jwksCache = { rawByKid: fetched.rawByKid, cryptoByKid: new Map(), expiresAtMs, fetchedAtMs: nowMs };
-  await scheduleKvWrite(ctx, writeJwksToKv(env, fetched.jwks, expiresAtMs, fetched.ttlSec));
+  const updated = buildUpdatedJwksCache(previousCache, fetched, nowMs, expiresAtMs);
+  if (!updated) return null;
+
+  _jwksCache = updated.cache;
+  if (updated.shouldPersist) {
+    await scheduleKvWrite(
+      ctx,
+      writeJwksToKv(env, fetched.jwks, expiresAtMs, fetched.ttlSec, {
+        fetchedAtMs: nowMs,
+        etag: fetched.etag,
+      }),
+    );
+  }
   return _jwksCache;
 }
 
@@ -650,11 +761,81 @@ function quotaExceededError(bucket, uid, ipKey, minute) {
   return checks.find(([hit]) => hit)?.[1] ?? null;
 }
 
-async function consumeAssistantQuota(env, uid, { day, minute, quotaKvPromise, ipKeyPromise, ctx = null }) {
+async function reportAssistantKvWarning(env, opts, code, err, nowMs) {
+  if (nowMs - _lastKvWarnAtMs < KV_WARN_COOLDOWN_MS) return;
+  _lastKvWarnAtMs = nowMs;
+  const safeDetail = scrubSentryText(err?.message || err);
+  console.warn(`[assistant_worker] ${code}: ${safeDetail}`);
+  const req = buildSentryStoreRequest(env?.SENTRY_DSN, `${code}: ${safeDetail}`, 'assistant_quota', 'warning');
+  if (!req) return;
+  try {
+    await fetchWithTimeout(opts?.fetchImpl || fetch, req.url, {
+      method: req.method,
+      headers: req.headers,
+      body: req.body,
+    });
+  } catch (_) {
+    // Never fail /assistant on telemetry delivery error.
+  }
+}
+
+function getFallbackBucket(day) {
+  if (_quotaFallback && _quotaFallback.day === day) return _quotaFallback.bucket;
+  const bucket = { n: 0, d: {}, i: {}, m: {} };
+  _quotaFallback = { day, bucket };
+  return bucket;
+}
+
+function mergeQuotaBuckets(kvBucket, memBucket, uid, ipKey, minute) {
+  const merged = {
+    n: Math.max(kvBucket.n, memBucket.n),
+    d: { ...kvBucket.d },
+    i: { ...kvBucket.i },
+    m: { ...kvBucket.m },
+  };
+  const memUid = memBucket.d[uid] || 0;
+  if (memUid > (merged.d[uid] || 0)) merged.d[uid] = memUid;
+  const memIp = memBucket.i[ipKey] || 0;
+  if (memIp > (merged.i[ipKey] || 0)) merged.i[ipKey] = memIp;
+  const memMin = memBucket.m[ipKey];
+  if (isPlainObject(memMin) && memMin.t === minute && typeof memMin.n === 'number') {
+    const kvMin = merged.m[ipKey];
+    const kvMinCount =
+      isPlainObject(kvMin) && kvMin.t === minute && typeof kvMin.n === 'number' ? kvMin.n : 0;
+    if (memMin.n > kvMinCount) merged.m[ipKey] = { t: minute, n: memMin.n };
+  }
+  return merged;
+}
+
+async function writeQuotaToKv(env, opts, key, bucket, day, nowMs) {
+  try {
+    if (!env?.PUSH_KV?.put) throw new Error('PUSH_KV.put unavailable');
+    await env.PUSH_KV.put(key, JSON.stringify(bucket), { expirationTtl: 60 * 60 * 48 });
+  } catch (err) {
+    _quotaFallback = { day, bucket };
+    await reportAssistantKvWarning(env, opts, 'quota_kv_put_failed', err, nowMs);
+  }
+}
+
+async function consumeAssistantQuota(
+  env,
+  uid,
+  { day, minute, quotaKvPromise, ipKeyPromise, ctx = null, opts = {}, nowMs = Date.now() },
+) {
   const key = `asst:${day}`;
   const [quotaRes, ipKey] = await Promise.all([quotaKvPromise, ipKeyPromise]);
-  if (!quotaRes.ok) throw quotaRes.error;
-  const bucket = readBucket(quotaRes.value);
+  let kvReadFailed = false;
+  let bucket;
+  if (!quotaRes.ok) {
+    kvReadFailed = true;
+    bucket = getFallbackBucket(day);
+    await scheduleKvWrite(ctx, reportAssistantKvWarning(env, opts, 'quota_kv_get_failed', quotaRes.error, nowMs));
+  } else {
+    bucket = readBucket(quotaRes.value);
+    if (_quotaFallback && _quotaFallback.day === day) {
+      bucket = mergeQuotaBuckets(bucket, _quotaFallback.bucket, uid, ipKey, minute);
+    }
+  }
   const cap = quotaExceededError(bucket, uid, ipKey, minute);
   if (cap) return json(429, { error: cap });
   // KV remains eventually consistent under concurrent bursts (Durable Objects
@@ -667,10 +848,11 @@ async function consumeAssistantQuota(env, uid, { day, minute, quotaKvPromise, ip
   bucket.i[ipKey] = (bucket.i[ipKey] || 0) + 1;
   nextMinuteMap[ipKey] = { t: minute, n: prevMin + 1 };
   bucket.m = nextMinuteMap;
-  await scheduleKvWrite(
-    ctx,
-    env.PUSH_KV.put(key, JSON.stringify(bucket), { expirationTtl: 60 * 60 * 48 }),
-  );
+  if (kvReadFailed) {
+    _quotaFallback = { day, bucket };
+    return null;
+  }
+  await scheduleKvWrite(ctx, writeQuotaToKv(env, opts, key, bucket, day, nowMs));
   return null;
 }
 
@@ -732,6 +914,15 @@ function safePromise(promise) {
   );
 }
 
+function safeInvokePromise(fn) {
+  return Promise.resolve()
+    .then(fn)
+    .then(
+      (value) => ({ ok: true, value }),
+      (error) => ({ ok: false, error }),
+    );
+}
+
 function safeNullableKvGet(kv, key) {
   if (!kv?.get) return null;
   return Promise.resolve()
@@ -758,7 +949,7 @@ function startPrefetchWave(request, env, opts, now) {
     minute: Math.floor(nowMs / 60000),
     rawBodyPromise: safePromise(request.text()),
     jwksKvPromise,
-    quotaKvPromise: configured ? safePromise(env.PUSH_KV.get(`asst:${day}`)) : null,
+    quotaKvPromise: configured ? safeInvokePromise(() => env.PUSH_KV.get(`asst:${day}`)) : null,
     ipKeyPromise: configured ? sha12(`${day}:${resolveClientIp(request, opts)}`) : null,
     groundingKvPromise,
   };
@@ -808,6 +999,8 @@ export async function handleAssistantRequest(request, env, ctxOrOpts = {}, maybe
     quotaKvPromise: wave.quotaKvPromise,
     ipKeyPromise: wave.ipKeyPromise,
     ctx,
+    opts,
+    nowMs: precheck.nowMs,
   });
   if (limited) return limited;
 
