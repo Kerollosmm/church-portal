@@ -303,7 +303,7 @@ npx firebase-tools emulators:exec --only firestore --project demo-church-portal 
 
 ## 9. Open Operational Tasks (Summary)
 
-- Add `SENTRY_AUTH_TOKEN` to GitHub Actions Secrets to activate CI web source map and Android debug symbol uploads (CI wiring and Hosting `.map` stripping shipped in `ADR-149`).
+- Add `SENTRY_AUTH_TOKEN` to GitHub Actions Secrets to activate CI web source map and Android debug symbol uploads (CI wiring and Hosting `.map` stripping shipped in `ADR-150`).
 - In Sentry: disable client IP collection and activate server-side scrubbers.
 - Android assistant: set `GEMINI_API_KEY` (`npx wrangler secret put`), `npx wrangler deploy`, and GitHub variable `ASSISTANT_WORKER_URL`. Web stays on Firebase AI Logic. Do not enforce App Check on Firestore.
 - The on-device assistant limit stays in the app (default 3 questions per Cairo day). The Worker adds a free-plan ceiling on top. The grounding instruction cap is 150,000 characters (the seed prompt alone is about 29,000). After that change lands on `main`, run `npx wrangler deploy`. The installed 1.0.4 APK does not need a rebuild for the cap.
