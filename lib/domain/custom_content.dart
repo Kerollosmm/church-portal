@@ -88,15 +88,17 @@ String _canonicalInternalPath(String path) => switch (path) {
     };
 
 /// Whether [block] should be rendered on a public custom page given [features]
-/// and the loaded public [pages] / [categories]. Internal button and link
-/// targets whose route is disabled or whose target `/page/<slug>` or
-/// `/section/<slug>` does not exist (or is hidden) are hidden; external links
-/// are unchanged.
+/// and the loaded public [pages] / [categories] (or prebuilt [pageSlugs] /
+/// [categorySlugs] sets for O(1) lookup). Internal button and link targets
+/// whose route is disabled or whose target `/page/<slug>` or `/section/<slug>`
+/// does not exist (or is hidden) are hidden; external links are unchanged.
 bool isPageBlockVisible(
   PageBlock block, {
   required FeatureSettings features,
   Iterable<CustomPage>? pages,
   Iterable<CustomCategory>? categories,
+  Set<String>? pageSlugs,
+  Set<String>? categorySlugs,
 }) {
   if (block.type != BlockTypes.button && block.type != BlockTypes.link) return true;
   final raw = block.url.trim();
@@ -111,11 +113,19 @@ bool isPageBlockVisible(
   if (target == '/page' || target.startsWith('/page/')) {
     final slug = target.length > '/page/'.length ? target.substring('/page/'.length) : '';
     if (slug.isEmpty || slug.contains('/')) return false;
-    if (pages != null && !pages.any((p) => p.slug == slug)) return false;
+    if (pageSlugs != null) {
+      if (!pageSlugs.contains(slug)) return false;
+    } else if (pages != null && !pages.any((p) => p.slug == slug)) {
+      return false;
+    }
   } else if (target == '/section' || target.startsWith('/section/')) {
     final slug = target.length > '/section/'.length ? target.substring('/section/'.length) : '';
     if (slug.isEmpty || slug.contains('/')) return false;
-    if (categories != null && !categories.any((c) => c.slug == slug)) return false;
+    if (categorySlugs != null) {
+      if (!categorySlugs.contains(slug)) return false;
+    } else if (categories != null && !categories.any((c) => c.slug == slug)) {
+      return false;
+    }
   }
   return true;
 }
@@ -699,6 +709,97 @@ List<CustomPage> featuredPages(Iterable<CustomPage> all, {DateTime? now}) {
   ];
 }
 
+/// Immutable single-pass index over custom categories, entries, and pages.
+///
+/// Computes public pages once ($O(P \log P)$), groups visible scheduled entries
+/// by `categoryId` in one pass ($O(E + \sum E_c \log E_c)$), computes non-empty
+/// public categories in $O(C \log C)$, and exposes O(1) slug lookup sets for
+/// [isPageBlockVisible].
+class CustomContentIndex {
+  final List<CustomPage> pages;
+  final List<CustomCategory> nonEmptyCategories;
+  final Map<String, List<CategoryEntry>> entriesByCategory;
+  final Map<String, List<CustomPage>> sectionPagesByCategory;
+  final Set<String> publicPageSlugs;
+  final Set<String> publicCategorySlugs;
+
+  const CustomContentIndex._({
+    required this.pages,
+    required this.nonEmptyCategories,
+    required this.entriesByCategory,
+    required this.sectionPagesByCategory,
+    required this.publicPageSlugs,
+    required this.publicCategorySlugs,
+  });
+
+  factory CustomContentIndex.build({
+    Iterable<CustomCategory> categories = const [],
+    Iterable<CategoryEntry> entries = const [],
+    Iterable<CustomPage> pages = const [],
+    DateTime? now,
+  }) {
+    final pubPages = publicPages(pages, now: now);
+    final pageSlugs = <String>{for (final p in pubPages) p.slug};
+
+    final sectionPagesBuckets = <String, List<CustomPage>>{};
+    for (final p in pubPages) {
+      if (p.effectivePlacement == PagePlacements.section && p.categoryId.isNotEmpty) {
+        (sectionPagesBuckets[p.categoryId] ??= <CustomPage>[]).add(p);
+      }
+    }
+    final sectionPagesMap = <String, List<CustomPage>>{
+      for (final b in sectionPagesBuckets.entries) b.key: List<CustomPage>.unmodifiable(b.value),
+    };
+
+    final indexedEntries = <String, List<(int, CategoryEntry)>>{};
+    var idx = 0;
+    for (final e in entries) {
+      if (e.visible && isWithinSchedule(e.startsAt, e.endsAt, now)) {
+        (indexedEntries[e.categoryId] ??= <(int, CategoryEntry)>[]).add((idx, e));
+      }
+      idx++;
+    }
+    final entriesMap = <String, List<CategoryEntry>>{};
+    for (final b in indexedEntries.entries) {
+      final list = b.value;
+      if (list.length > 1) {
+        list.sort((a, b) {
+          final o = a.$2.order.compareTo(b.$2.order);
+          return o != 0 ? o : a.$1.compareTo(b.$1);
+        });
+      }
+      entriesMap[b.key] = List<CategoryEntry>.unmodifiable([for (final item in list) item.$2]);
+    }
+
+    final pubCats = publicCategories(categories);
+    final nonEmpty = <CustomCategory>[
+      for (final c in pubCats)
+        if ((entriesMap[c.id]?.isNotEmpty ?? false) || (sectionPagesMap[c.id]?.isNotEmpty ?? false)) c,
+    ];
+    final catSlugs = <String>{for (final c in nonEmpty) c.slug};
+
+    return CustomContentIndex._(
+      pages: List<CustomPage>.unmodifiable(pubPages),
+      nonEmptyCategories: List<CustomCategory>.unmodifiable(nonEmpty),
+      entriesByCategory: Map<String, List<CategoryEntry>>.unmodifiable(entriesMap),
+      sectionPagesByCategory: Map<String, List<CustomPage>>.unmodifiable(sectionPagesMap),
+      publicPageSlugs: Set<String>.unmodifiable(pageSlugs),
+      publicCategorySlugs: Set<String>.unmodifiable(catSlugs),
+    );
+  }
+
+  /// Visible scheduled entries for [categoryId], sorted stably by `order`.
+  List<CategoryEntry> entriesFor(String categoryId) => entriesByCategory[categoryId] ?? const [];
+
+  /// Visible scheduled section pages placed inside [categoryId], sorted stably by `order`.
+  List<CustomPage> sectionPagesFor(String categoryId) => sectionPagesByCategory[categoryId] ?? const [];
+
+  /// Whether [categoryId] has at least one visible scheduled entry or section page.
+  bool hasContent(String categoryId) =>
+      (entriesByCategory[categoryId]?.isNotEmpty ?? false) ||
+      (sectionPagesByCategory[categoryId]?.isNotEmpty ?? false);
+}
+
 /// True when [category] (either a custom category or one of
 /// [BuiltInSections.all]) has at least one visible scheduled entry or at least
 /// one visible scheduled section page.
@@ -719,10 +820,12 @@ List<CustomCategory> publicNonEmptyCategories(
   Iterable<CustomPage> pages, {
   DateTime? now,
 }) =>
-    [
-      for (final c in publicCategories(categories))
-        if (isCategoryNonEmpty(c, entries, pages, now: now)) c,
-    ];
+    CustomContentIndex.build(
+      categories: categories,
+      entries: entries,
+      pages: pages,
+      now: now,
+    ).nonEmptyCategories;
 
 /// A link button target an admin can pick (notices' "Learn more", page
 /// buttons): an in-app path or an external URL.

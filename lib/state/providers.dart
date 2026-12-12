@@ -35,7 +35,7 @@ import '../domain/models.dart';
 import '../domain/reminders.dart';
 import '../domain/rules.dart' show alertsScheduleStateKey, visibleAlerts;
 import '../domain/schedule.dart' show NextMassResult, activeSeasonsAt, computeNextMass, seasonsScheduleStateKey;
-import '../domain/site_search.dart' show SiteSearchIndex, SiteSearchInput;
+import '../domain/site_search.dart' show SearchIndex, SiteSearchInput;
 import '../domain/today.dart';
 
 /// Connectivity environment provider (overridable in tests).
@@ -455,14 +455,14 @@ final nextMassProvider = Provider<NextMassResult>((ref) {
 /// Rebuilds only when a collection, feature toggle, Cairo date, season
 /// boundary, or custom content schedule boundary changes — never on idle
 /// 30-second ticks or per keystroke.
-final siteSearchIndexProvider = Provider<SiteSearchIndex>((ref) {
+final siteSearchIndexProvider = Provider<SearchIndex>((ref) {
   final features = ref.watch(featuresProvider);
   ref.watch(cairoDateProvider);
   ref.watch(seasonsScheduleNowProvider);
   ref.watch(customScheduleNowProvider);
   final now = ref.read(nowProvider).value ?? DateTime.now();
 
-  return SiteSearchIndex.build(SiteSearchInput(
+  return SearchIndex(SiteSearchInput(
     features: features,
     now: now,
     liturgies: ref.watch(liturgiesProvider).value ?? const [],
