@@ -1,0 +1,296 @@
+import 'dart:async';
+
+import 'package:church_portal/core/theme.dart';
+import 'package:church_portal/data/content_repository.dart';
+import 'package:church_portal/data/seed_data.dart';
+import 'package:church_portal/domain/cairo_time.dart';
+import 'package:church_portal/domain/custom_content.dart';
+import 'package:church_portal/domain/features.dart';
+import 'package:church_portal/domain/models.dart';
+import 'package:church_portal/state/providers.dart';
+import 'package:church_portal/ui/pages/home_page.dart';
+import 'package:church_portal/ui/widgets/app_shell.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
+import 'package:material_ui/material_ui.dart';
+
+class _TrackingRepo extends SeedRepository {
+  _TrackingRepo(super.seed, {this.customCategories = const [], this.customEntries = const [], this.customPages = const []});
+
+  final List<CustomCategory> customCategories;
+  final List<CategoryEntry> customEntries;
+  final List<CustomPage> customPages;
+
+  int milestonesCalls = 0;
+  int saintsCalls = 0;
+  int categoriesCalls = 0;
+  int entriesCalls = 0;
+  int pagesCalls = 0;
+
+  @override
+  Stream<List<Milestone>> milestones() {
+    milestonesCalls++;
+    return super.milestones();
+  }
+
+  @override
+  Stream<List<Saint>> saints() {
+    saintsCalls++;
+    return super.saints();
+  }
+
+  @override
+  Stream<List<CustomCategory>> categories() {
+    categoriesCalls++;
+    return Stream.value(customCategories);
+  }
+
+  @override
+  Stream<List<CategoryEntry>> entries() {
+    entriesCalls++;
+    return Stream.value(customEntries);
+  }
+
+  @override
+  Stream<List<CustomPage>> pages() {
+    pagesCalls++;
+    return Stream.value(customPages);
+  }
+}
+
+SeedData _sampleSeed({Map<String, dynamic> sections = const {}}) => SeedData({
+      'settings': {
+        'church': {
+          'nameAr': 'كنيسة القديسين',
+          'nameEn': 'Saints Church',
+          'phones': [
+            {'labelAr': 'مكتب الكنيسة', 'labelEn': 'Office', 'number': '01000000000', 'isMobile': true},
+          ],
+        },
+        'features': {
+          'sections': sections,
+        },
+      },
+      'liturgies': {
+        'sun-1': {
+          'titleAr': 'القداس الأول',
+          'titleEn': 'First Liturgy',
+          'dayOfWeek': 7,
+          'start': '07:00',
+          'end': '09:00',
+          'visible': true,
+        },
+      },
+      'milestones': {
+        'ms-1': {'year': '1990', 'titleAr': 'تأسيس الكنيسة', 'titleEn': 'Founding', 'visible': true},
+      },
+      'saints': {
+        'maximus-domadius': {
+          'nameAr': 'القديسان مكسيموس ودوماديوس',
+          'nameEn': 'Sts Maximus & Domadius',
+          'bioAr': 'سيرة',
+          'bioEn': 'Bio',
+          'visible': true,
+        },
+      },
+    });
+
+_TrackingRepo _sampleTrackingRepo({Map<String, dynamic> sections = const {}}) => _TrackingRepo(
+      _sampleSeed(sections: sections),
+      customCategories: const [
+        CustomCategory(id: 'cat-1', slug: 'youth', nameAr: 'خدمة الشباب', nameEn: 'Youth', showInNav: true),
+      ],
+      customEntries: const [
+        CategoryEntry(id: 'ent-1', categoryId: 'cat-1', titleAr: 'اجتماع الشباب', titleEn: 'Youth Meeting'),
+      ],
+      customPages: const [
+        CustomPage(id: 'pg-1', slug: 'guide', titleAr: 'دليل الكنيسة', titleEn: 'Church Guide', showInNav: true, featured: true),
+      ],
+    );
+
+Widget _shellApp({required String location, required _TrackingRepo repo}) {
+  final router = GoRouter(
+    initialLocation: location,
+    routes: [
+      ShellRoute(
+        builder: (context, state, child) => AppShell(location: state.uri.toString(), isWeb: false, child: child),
+        routes: [
+          GoRoute(path: '/readings', builder: (_, _) => const Text('ReadingsStub')),
+          GoRoute(path: '/contact', builder: (_, _) => const Text('ContactStub')),
+          GoRoute(path: '/section/:slug', builder: (_, _) => const Text('SectionStub')),
+        ],
+      ),
+    ],
+  );
+  return ProviderScope(
+    overrides: [
+      repositoryProvider.overrideWithValue(repo),
+      nowProvider.overrideWith((ref) => Stream.value(CairoTime.at(2026, 11, 7, 10 * 60))),
+      dailyVersesProvider.overrideWith((ref) async => const []),
+    ],
+    child: MaterialApp.router(
+      routerConfig: router,
+      locale: const Locale('ar'),
+      theme: buildTheme(const Locale('ar')),
+      supportedLocales: const [Locale('ar'), Locale('en')],
+      localizationsDelegates: GlobalMaterialLocalizations.delegates,
+    ),
+  );
+}
+
+Widget _homeApp({required _TrackingRepo repo, required Future<void> Function() idleGate}) {
+  final router = GoRouter(
+    initialLocation: '/',
+    routes: [
+      GoRoute(path: '/', builder: (_, _) => const Scaffold(body: HomePage())),
+    ],
+  );
+  return ProviderScope(
+    overrides: [
+      repositoryProvider.overrideWithValue(repo),
+      nowProvider.overrideWith((ref) => Stream.value(CairoTime.at(2026, 11, 7, 10 * 60))),
+      dailyVersesProvider.overrideWith((ref) async => const []),
+      homeDeferredIdleGateProvider.overrideWithValue(idleGate),
+    ],
+    child: MaterialApp.router(
+      routerConfig: router,
+      locale: const Locale('ar'),
+      theme: buildTheme(const Locale('ar')),
+      supportedLocales: const [Locale('ar'), Locale('en')],
+      localizationsDelegates: GlobalMaterialLocalizations.delegates,
+    ),
+  );
+}
+
+void _registerAppShellTests() {
+  group('AppShell customNavItems narrow viewport gating', () {
+    testWidgets('/readings on narrow viewport with closed drawer does not subscribe to custom collections',
+        (tester) async {
+      await tester.binding.setSurfaceSize(const Size(390, 844));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final repo = _sampleTrackingRepo();
+
+      await tester.pumpWidget(_shellApp(location: '/readings', repo: repo));
+      await tester.pumpAndSettle();
+
+      expect(find.text('ReadingsStub'), findsOneWidget);
+      expect((repo.categoriesCalls, repo.pagesCalls, repo.entriesCalls), (0, 0, 0));
+    });
+
+    testWidgets('/contact on narrow viewport with closed drawer does not subscribe, drawer open attaches listeners',
+        (tester) async {
+      await tester.binding.setSurfaceSize(const Size(390, 844));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final repo = _sampleTrackingRepo();
+
+      await tester.pumpWidget(_shellApp(location: '/contact', repo: repo));
+      await tester.pumpAndSettle();
+
+      expect((repo.categoriesCalls, repo.pagesCalls, repo.entriesCalls), (0, 0, 0));
+
+      final scaffold = tester.state<ScaffoldState>(find.byType(Scaffold).first);
+      scaffold.openEndDrawer();
+      await tester.pumpAndSettle();
+
+      expect(repo.categoriesCalls, greaterThan(0));
+      expect(repo.pagesCalls, greaterThan(0));
+      expect(find.text('خدمة الشباب'), findsOneWidget);
+    });
+  });
+}
+
+void _registerHomeDeferralTests() {
+  group('HomePage deferred off-screen listeners', () {
+    testWidgets('renders above-the-fold immediately and defers milestones/saints/custom nav until idle',
+        (tester) async {
+      await tester.binding.setSurfaceSize(const Size(390, 844));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final repo = _sampleTrackingRepo();
+      final idle = Completer<void>();
+
+      await tester.pumpWidget(_homeApp(repo: repo, idleGate: () => idle.future));
+      await tester.pump();
+      await tester.pump();
+
+      expect(find.byKey(const Key('homeHero')), findsOneWidget);
+      expect(
+        (repo.milestonesCalls, repo.saintsCalls, repo.categoriesCalls, repo.entriesCalls, repo.pagesCalls),
+        (0, 0, 0, 0, 0),
+      );
+      expect(find.byKey(const Key('patronsBandSkeleton')), findsOneWidget);
+
+      idle.complete();
+      await tester.pumpAndSettle();
+
+      expect((repo.milestonesCalls, repo.saintsCalls), (1, 1));
+      expect(find.byKey(const ValueKey('homeMilestone-ms-1')), findsOneWidget);
+      expect(find.byKey(const ValueKey('homePatron-maximus-domadius')), findsOneWidget);
+    });
+
+    testWidgets('scrolling to off-screen sections triggers deferred listeners even before idle completes',
+        (tester) async {
+      await tester.binding.setSurfaceSize(const Size(390, 844));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final repo = _sampleTrackingRepo();
+      final idle = Completer<void>();
+
+      await tester.pumpWidget(_homeApp(repo: repo, idleGate: () => idle.future));
+      await tester.pump();
+      await tester.pump();
+
+      expect(repo.milestonesCalls, 0);
+      expect(repo.saintsCalls, 0);
+
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, -1400));
+      await tester.pumpAndSettle();
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, -1200));
+      await tester.pumpAndSettle();
+
+      expect((repo.saintsCalls, repo.milestonesCalls), (1, 1));
+      expect(find.byKey(const ValueKey('homePatron-maximus-domadius')), findsOneWidget);
+      expect(find.byKey(const ValueKey('homeMilestone-ms-1')), findsOneWidget);
+    });
+  });
+}
+
+void _registerFeatureToggleTests() {
+  group('Feature toggles prevent listener subscriptions when off', () {
+    testWidgets('disabled sections never subscribe even after idle and drawer open', (tester) async {
+      await tester.binding.setSurfaceSize(const Size(390, 844));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final repo = _sampleTrackingRepo(sections: const {
+        Sections.milestones: false,
+        Sections.saints: false,
+        Sections.customSections: false,
+        Sections.customPages: false,
+      });
+
+      await tester.pumpWidget(_homeApp(repo: repo, idleGate: () async {}));
+      await tester.pumpAndSettle();
+
+      expect(
+        (repo.milestonesCalls, repo.saintsCalls, repo.categoriesCalls, repo.entriesCalls, repo.pagesCalls),
+        (0, 0, 0, 0, 0),
+      );
+    });
+
+    test('shouldSubscribeCustomNav gates narrow closed-drawer built-in routes', () {
+      final results = [
+        shouldSubscribeCustomNav(wide: false, drawerOpen: false, location: '/readings'),
+        shouldSubscribeCustomNav(wide: false, drawerOpen: false, location: '/contact'),
+        shouldSubscribeCustomNav(wide: false, drawerOpen: true, location: '/contact'),
+        shouldSubscribeCustomNav(wide: false, drawerOpen: false, location: '/section/youth'),
+      ];
+      expect(results, [false, false, true, true]);
+    });
+  });
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(CairoTime.ensureInitialized);
+  _registerAppShellTests();
+  _registerHomeDeferralTests();
+  _registerFeatureToggleTests();
+}

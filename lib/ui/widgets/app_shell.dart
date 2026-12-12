@@ -17,9 +17,9 @@ import '../../domain/features.dart';
 import '../../domain/item_detail.dart';
 import '../../domain/reminders.dart';
 import '../../router.dart' show consumePendingNotificationRoute;
-import '../../state/notify_providers.dart';
+import '../../state/notify_bootstrap.dart';
 import '../../state/providers.dart';
-import '../pages/category_page.dart' show categoryIcon;
+import 'custom_section_widgets.dart' show categoryIcon;
 import 'common.dart' show launchInstallEntry;
 import 'coptic_cross.dart';
 import 'deferred_action.dart';
@@ -42,28 +42,28 @@ class NavItem {
   String label(BuildContext context) => labelAr == null ? context.tr(key) : context.pick(labelAr!, labelEn ?? '');
 }
 
-/// Menu entries of admin-defined custom pages switched into the menu
-/// ("The church" group). Watches only `featuresProvider` and
-/// `customPagesProvider` (which already filters by schedule).
-List<NavItem> customNavPages(WidgetRef ref) {
-  final f = ref.watch(featuresProvider);
-  if (!f.enabled(Sections.customPages)) return const [];
-  final pages = ref.watch(customPagesProvider).value ?? const <CustomPage>[];
-  return [
-    for (final p in pages)
-      if (p.inNav) NavItem('page-${p.slug}', p.path, Icons.article_rounded, labelAr: p.titleAr, labelEn: p.titleEn),
-  ];
-}
+/// Whether [location] is a custom section or custom page route.
+bool isCustomContentRoute(String location) =>
+    location.startsWith('/section/') || location.startsWith('/page/');
 
-/// Menu entries of admin-defined categories ("Church services" group).
-List<NavItem> customNavCategories(WidgetRef ref) {
+/// Whether [AppShell] should subscribe to custom navigation collections.
+/// Mobile/narrow layouts defer subscriptions until the drawer opens or a
+/// custom route is active.
+bool shouldSubscribeCustomNav({
+  required bool wide,
+  required bool drawerOpen,
+  required String location,
+}) =>
+    wide || drawerOpen || isCustomContentRoute(location);
+
+List<NavItem> _customNavCategories(WidgetRef ref) {
   final f = ref.watch(featuresProvider);
   if (!f.enabled(Sections.customSections)) return const [];
   final customNow = ref.watch(customScheduleNowProvider);
   final rawCats = ref.watch(categoriesProvider).value ?? const <CustomCategory>[];
   final entries = ref.watch(entriesProvider).value ?? const <CategoryEntry>[];
   final pages = f.enabled(Sections.customPages)
-      ? ref.watch(customPagesProvider).value ?? const <CustomPage>[]
+      ? (ref.watch(customPagesProvider).value ?? const <CustomPage>[])
       : const <CustomPage>[];
   final cats = publicNonEmptyCategories(rawCats, entries, pages, now: customNow);
   return [
@@ -72,12 +72,35 @@ List<NavItem> customNavCategories(WidgetRef ref) {
   ];
 }
 
+List<NavItem> _customNavPages(WidgetRef ref) {
+  final f = ref.watch(featuresProvider);
+  if (!f.enabled(Sections.customPages)) return const [];
+  final customNow = ref.watch(customScheduleNowProvider);
+  final pages = ref.watch(customPagesProvider).value ?? const <CustomPage>[];
+  return [
+    for (final p in pages)
+      if (p.inNav && isWithinSchedule(p.startsAt, p.endsAt, customNow))
+        NavItem('page-${p.slug}', p.path, Icons.article_rounded, labelAr: p.titleAr, labelEn: p.titleEn),
+  ];
+}
+
+bool _isCustomNavLoading(WidgetRef ref) {
+  final f = ref.watch(featuresProvider);
+  final sectionsLoading = f.enabled(Sections.customSections) &&
+      (ref.watch(categoriesProvider).isLoading || ref.watch(entriesProvider).isLoading);
+  final pagesLoading = f.enabled(Sections.customPages) && ref.watch(customPagesProvider).isLoading;
+  return sectionsLoading || pagesLoading;
+}
+
 /// Menu entries of admin-defined categories ("Church services" group) and
 /// of custom pages switched into the menu ("The church" group).
-({List<NavItem> categories, List<NavItem> pages}) customNavItems(WidgetRef ref) => (
-      categories: customNavCategories(ref),
-      pages: customNavPages(ref),
-    );
+({List<NavItem> categories, List<NavItem> pages}) customNavItems(WidgetRef ref, {bool enabled = true}) {
+  if (!enabled) return (categories: const [], pages: const []);
+  return (
+    categories: _customNavCategories(ref),
+    pages: _customNavPages(ref),
+  );
+}
 
 const navItems = [
   NavItem('home', '/', Icons.home_rounded),
@@ -250,7 +273,7 @@ class _AppShellState extends ConsumerState<AppShell> {
         context.go(pending);
       }
       if (!kIsWeb && !MotionEnv.isTest) {
-        ref.read(notifyPlannerProvider).scheduleReplan(const Duration(seconds: 2));
+        scheduleNotifyReplan(ref, const Duration(seconds: 2));
       }
     });
     if (widget.isWeb ?? kIsWeb) {
@@ -637,6 +660,7 @@ class _AppShellState extends ConsumerState<AppShell> {
               location: location,
               showAsk: showAsk,
               showLang: ready && features.englishEnabled,
+              loadCustomNav: shouldSubscribeCustomNav(wide: wide, drawerOpen: _drawerOpen, location: location),
               hostContext: context,
               isWeb: widget.isWeb ?? kIsWeb,
             ),
@@ -724,13 +748,15 @@ class _AppShellState extends ConsumerState<AppShell> {
         }
         if (location != '/') {
           final f = ref.read(featuresProvider);
-          final pages = f.enabled(Sections.customPages)
+          final onCustomPage = location.startsWith('/page/');
+          final pages = onCustomPage && f.enabled(Sections.customPages)
               ? (ref.read(customPagesProvider).value ?? const <CustomPage>[])
               : const <CustomPage>[];
-          final cats = f.enabled(Sections.customSections)
+          final cats = onCustomPage && f.enabled(Sections.customSections)
               ? (ref.read(categoriesProvider).value ?? const <CustomCategory>[])
               : const <CustomCategory>[];
-          final customNow = f.enabled(Sections.customPages) ? ref.read(customScheduleNowProvider) : null;
+          final customNow =
+              onCustomPage && f.enabled(Sections.customPages) ? ref.read(customScheduleNowProvider) : null;
           context.go(parentRouteOf(location, f, pages, cats, customNow));
           return;
         }
@@ -773,7 +799,7 @@ class _CustomNavPages extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     if (!ref.watch(customNavReadyProvider)) return const SizedBox.shrink();
-    final pages = customNavPages(ref);
+    final pages = _customNavPages(ref);
     if (pages.isEmpty) return const SizedBox.shrink();
     final primary = context.pal.primary;
     return Row(
@@ -839,7 +865,7 @@ class _ServicesMenu extends ConsumerWidget {
     final items = [
       for (final i in navItems)
         if (serviceNavPaths.contains(i.path) && f.routeEnabled(i.path)) i,
-      if (customReady) ...customNavCategories(ref),
+      if (customReady) ..._customNavCategories(ref),
     ];
     if (items.isEmpty) return const SizedBox.shrink();
     final selected = items.any((i) => location == i.path || location.startsWith('${i.path}/'));
@@ -912,12 +938,14 @@ class _AppDrawer extends ConsumerWidget {
   final String location;
   final bool showAsk;
   final bool showLang;
+  final bool loadCustomNav;
   final BuildContext hostContext;
   final bool isWeb;
   const _AppDrawer({
     required this.location,
     required this.showAsk,
     this.showLang = true,
+    this.loadCustomNav = true,
     required this.hostContext,
     required this.isWeb,
   });
@@ -947,7 +975,8 @@ class _AppDrawer extends ConsumerWidget {
       isWeb: isWeb,
     );
     final primary = context.pal.primary;
-    final custom = customNavItems(ref);
+    final custom = customNavItems(ref, enabled: loadCustomNav);
+    final customLoading = loadCustomNav && _isCustomNavLoading(ref);
     final pushOn = ref.watch(pushSettingsProvider.select((p) => p.enabled));
     final church = [
       for (final i in items) if (!serviceNavPaths.contains(i.path) && i.path != '/ask') i,
@@ -1068,6 +1097,25 @@ class _AppDrawer extends ConsumerWidget {
             const SizedBox(height: 6),
             if (church.isNotEmpty) group(context.tr('navChurch'), church),
             if (services.isNotEmpty) group(context.tr('churchServices'), services),
+            if (customLoading)
+              Padding(
+                key: const Key('drawerCustomNavLoading'),
+                padding: const EdgeInsetsDirectional.fromSTEB(24, 6, 20, 6),
+                child: Row(
+                  children: [
+                    SizedBox(
+                      width: 14,
+                      height: 14,
+                      child: CircularProgressIndicator(strokeWidth: 2, color: context.pal.muted),
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      context.tr('loadingPage'),
+                      style: TextStyle(color: context.pal.muted, fontSize: 12.5),
+                    ),
+                  ],
+                ),
+              ),
             if (showInstall)
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
