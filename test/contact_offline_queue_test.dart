@@ -264,6 +264,8 @@ void main() {
       expect(result.msgId, 'msgOffline123456');
       expect(result.pendingCommit, isNotNull);
       expect(batch.writes.map((w) => w.path), ['contact_messages/msgOffline123456', 'meta/contact_rate']);
+      expect(batch.writes.first.data.containsKey('deletedAt'), isTrue);
+      expect(batch.writes.first.data['deletedAt'], isNull);
       expect(batch.writes.last.data['lastMsgId'], 'msgOffline123456');
 
       var settled = false;

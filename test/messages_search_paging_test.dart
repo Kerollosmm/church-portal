@@ -19,12 +19,16 @@ Widget _app(Widget child, {Locale locale = const Locale('en')}) => MaterialApp(
 class _CountingMessagesBackend extends AdminBackend {
   final List<AdminDoc> messages;
   final List<int> watchLatestLimits = [];
+  final List<int> watchOpenLimits = [];
   final List<int> watchDeletedLimits = [];
   final List<String> otherWatched = [];
   int activeMessageListeners = 0;
   int totalMessageSubscriptions = 0;
   final Set<StreamController<List<AdminDoc>>> _controllers = {};
+  final Set<StreamController<List<AdminDoc>>> _openControllers = {};
   final Set<StreamController<List<AdminDoc>>> _deletedControllers = {};
+  final Map<StreamController<List<AdminDoc>>, int> _latestLimits = {};
+  final Map<StreamController<List<AdminDoc>>, int> _openLimits = {};
   final Map<StreamController<List<AdminDoc>>, int> _deletedLimits = {};
 
   _CountingMessagesBackend(this.messages);
@@ -55,19 +59,55 @@ class _CountingMessagesBackend extends AdminBackend {
       onCancel: () {
         activeMessageListeners--;
         _controllers.remove(ctrl);
+        _latestLimits.remove(ctrl);
       },
     );
     _controllers.add(ctrl);
+    _latestLimits[ctrl] = limit;
     return ctrl.stream;
   }
 
+  @override
+  Stream<List<AdminDoc>> watchOpenMessages({int limit = 100}) {
+    watchOpenLimits.add(limit);
+    late StreamController<List<AdminDoc>> ctrl;
+    ctrl = StreamController<List<AdminDoc>>(
+      onListen: () {
+        activeMessageListeners++;
+        totalMessageSubscriptions++;
+        ctrl.add(_sliceOpen(limit));
+      },
+      onCancel: () {
+        activeMessageListeners--;
+        _openControllers.remove(ctrl);
+        _openLimits.remove(ctrl);
+      },
+    );
+    _openControllers.add(ctrl);
+    _openLimits[ctrl] = limit;
+    return ctrl.stream;
+  }
+
+  static int _cmpCreatedAtDesc(AdminDoc a, AdminDoc b) {
+    final ta = a.data['createdAt'], tb = b.data['createdAt'];
+    if (ta is DateTime && tb is DateTime) return tb.compareTo(ta);
+    return ta is DateTime ? -1 : (tb is DateTime ? 1 : 0);
+  }
+
   List<AdminDoc> _slice(int limit) {
-    final sorted = [...messages]..sort((a, b) {
-        final ta = a.data['createdAt'], tb = b.data['createdAt'];
-        if (ta is DateTime && tb is DateTime) return tb.compareTo(ta);
-        return ta is DateTime ? -1 : (tb is DateTime ? 1 : 0);
-      });
-    return sorted.length <= limit ? sorted : sorted.sublist(0, limit);
+    final active = [
+      for (final d in messages)
+        if (d.data['deletedAt'] == null) d,
+    ]..sort(_cmpCreatedAtDesc);
+    return active.length <= limit ? active : active.sublist(0, limit);
+  }
+
+  List<AdminDoc> _sliceOpen(int limit) {
+    final open = [
+      for (final d in messages)
+        if (d.data['deletedAt'] == null && messageIsOpen(d.data)) d,
+    ]..sort(_cmpCreatedAtDesc);
+    return open.length <= limit ? open : open.sublist(0, limit);
   }
 
   List<AdminDoc> _sliceDeleted(int limit) {
@@ -102,17 +142,19 @@ class _CountingMessagesBackend extends AdminBackend {
   }
 
   void emitAll() {
-    for (var i = 0; i < _controllers.length; i++) {
-      final c = _controllers.elementAt(i);
+    for (final c in _controllers.toList()) {
       if (!c.isClosed) {
-        final limit = watchLatestLimits.isEmpty ? 50 : watchLatestLimits.last;
-        c.add(_slice(limit));
+        c.add(_slice(_latestLimits[c] ?? 50));
+      }
+    }
+    for (final c in _openControllers.toList()) {
+      if (!c.isClosed) {
+        c.add(_sliceOpen(_openLimits[c] ?? 100));
       }
     }
     for (final c in _deletedControllers.toList()) {
       if (!c.isClosed) {
-        final limit = _deletedLimits[c] ?? 50;
-        c.add(_sliceDeleted(limit));
+        c.add(_sliceDeleted(_deletedLimits[c] ?? 50));
       }
     }
   }
@@ -155,6 +197,9 @@ class _CountingMessagesBackend extends AdminBackend {
 
   void dispose() {
     for (final c in _controllers.toList()) {
+      c.close();
+    }
+    for (final c in _openControllers.toList()) {
       c.close();
     }
     for (final c in _deletedControllers.toList()) {
@@ -209,13 +254,13 @@ void main() {
   });
 
   group('MessagesFeed shared stream and paging', () {
-    test('shares one listener, tracks unread count, and increases limit on loadMore', () async {
+    test('reports older open messages immediately via watchOpenMessages and pages watchLatest', () async {
       final msgs = List.generate(
         75,
         (i) => AdminDoc('m$i', {
           'name': 'Sender $i',
           'message': 'Message $i',
-          'status': i < 3 ? 'new' : 'handled',
+          'status': i < 2 ? 'new' : (i == 2 ? 'contacted' : 'handled'),
           'createdAt': DateTime.utc(2026, 11, 1).add(Duration(minutes: i)),
         }),
       );
@@ -226,22 +271,52 @@ void main() {
       addTearDown(feed.dispose);
       await Future<void>.delayed(Duration.zero);
 
-      expect(repo.totalMessageSubscriptions, 1);
-      expect(repo.activeMessageListeners, 1);
+      expect(repo.watchOpenLimits, [100]);
       expect(repo.watchLatestLimits, [50]);
+      expect(feed.unreadCount, 3);
+      expect(feed.isOpenCapped, isFalse);
+
       expect(feed.docs, hasLength(50));
       expect(feed.canLoadMore, isTrue);
-      // Newest 50 are m74..m25 (all 'handled'); m0..m2 are older.
-      expect(feed.unreadCount, 0);
 
       feed.loadMore();
       await Future<void>.delayed(Duration.zero);
 
       expect(repo.watchLatestLimits, [50, 100]);
-      expect(repo.activeMessageListeners, 1);
+      expect(repo.activeMessageListeners, 2);
       expect(feed.docs, hasLength(75));
       expect(feed.canLoadMore, isFalse);
-      expect(feed.unreadCount, 3);
+    });
+
+    test('sets isOpenCapped at 100 open messages and expands via loadMoreOpen', () async {
+      final msgs = List.generate(
+        105,
+        (i) => AdminDoc('open-$i', {
+          'name': 'Open $i',
+          'message': 'Body $i',
+          'status': 'new',
+          'createdAt': DateTime.utc(2026, 11, 1).add(Duration(minutes: i)),
+        }),
+      );
+      final repo = _CountingMessagesBackend(msgs);
+      addTearDown(repo.dispose);
+
+      final feed = MessagesFeed(repo);
+      addTearDown(feed.dispose);
+      await Future<void>.delayed(Duration.zero);
+
+      expect(feed.unreadCount, 100);
+      expect(feed.isOpenCapped, isTrue);
+      expect(feed.unreadBadgeLabel, '100+');
+      expect(feed.canLoadMoreOpen, isTrue);
+
+      feed.loadMoreOpen();
+      await Future<void>.delayed(Duration.zero);
+
+      expect(repo.watchOpenLimits, [100, 200]);
+      expect(feed.unreadCount, 105);
+      expect(feed.isOpenCapped, isFalse);
+      expect(feed.unreadBadgeLabel, '105');
     });
 
     test('reverts limit when loadMore fails and preserves existing docs', () async {
@@ -355,6 +430,10 @@ void main() {
       await tester.pumpWidget(_app(MessagesScreen(repo: repo), locale: const Locale('ar')));
       await tester.pumpAndSettle();
 
+      // Switch to All tab to exercise the 50-doc watchLatest paging.
+      await tester.tap(find.byKey(const ValueKey('filter-all')));
+      await tester.pumpAndSettle();
+
       expect(repo.watchLatestLimits, [50]);
       // Newest message (msg-59) is present; oldest (msg-0) is not loaded yet.
       expect(find.byKey(const ValueKey('msg-59')), findsOneWidget);
@@ -403,7 +482,10 @@ void main() {
       await tester.pumpWidget(_app(MessagesScreen(repo: repo), locale: const Locale('en')));
       await tester.pumpAndSettle();
 
-      // Visitor 0 is on page 2 (older than newest 50).
+      // Switch to All tab where Visitor 0 is on page 2 (older than newest 50).
+      await tester.tap(find.byKey(const ValueKey('filter-all')));
+      await tester.pumpAndSettle();
+
       await tester.enterText(find.byKey(const Key('messages-search')), 'Visitor 0');
       await tester.pumpAndSettle();
       expect(find.text('No messages'), findsOneWidget);
@@ -453,18 +535,18 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
-      // Only 1 listener opened for contact_messages across AdminDashboard + OverviewScreen.
-      expect(repo.totalMessageSubscriptions, 1);
-      expect(repo.activeMessageListeners, 1);
+      // Bounded open + latest listeners shared across AdminDashboard + OverviewScreen.
+      expect(repo.totalMessageSubscriptions, 2);
+      expect(repo.activeMessageListeners, 2);
       expect(repo.otherWatched, isNot(contains('contact_messages')));
       final badge = find.byKey(const ValueKey('nav-messages-badge'));
       expect(find.descendant(of: badge, matching: find.text('2')), findsOneWidget);
 
-      // Navigate to MessagesScreen -> STILL only 1 subscription total!
+      // Navigate to MessagesScreen -> STILL only 2 subscriptions total!
       await tester.tap(find.byKey(const ValueKey('nav-messages')));
       await tester.pumpAndSettle();
-      expect(repo.totalMessageSubscriptions, 1);
-      expect(repo.activeMessageListeners, 1);
+      expect(repo.totalMessageSubscriptions, 2);
+      expect(repo.activeMessageListeners, 2);
 
       // Mark one message done -> both MessagesScreen and nav badge update via the shared stream.
       await tester.tap(find.byKey(const ValueKey('msgToggleStatus-m2')));
@@ -472,11 +554,135 @@ void main() {
       expect(find.byKey(const ValueKey('m2')), findsNothing);
       expect(find.descendant(of: badge, matching: find.text('1')), findsOneWidget);
 
-      // Navigate back to OverviewScreen -> STILL only 1 subscription total!
+      // Navigate back to OverviewScreen -> STILL only 2 subscriptions total!
       await tester.tap(find.byKey(const ValueKey('nav-overview')));
       await tester.pumpAndSettle();
-      expect(repo.totalMessageSubscriptions, 1);
-      expect(repo.activeMessageListeners, 1);
+      expect(repo.totalMessageSubscriptions, 2);
+      expect(repo.activeMessageListeners, 2);
+    });
+
+    testWidgets('older open messages remain visible in badge, OverviewScreen, counters, and Needs reply behind 50 handled docs',
+        (tester) async {
+      tester.view.physicalSize = const Size(1280, 2400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final msgs = List.generate(
+        75,
+        (i) => AdminDoc('m$i', {
+          'category': i == 2 ? 'c2' : 'c1',
+          'kind': i == 2 ? 'booking' : 'general',
+          'name': 'Sender $i',
+          'message': 'Message $i',
+          'status': i < 2 ? 'new' : (i == 2 ? 'contacted' : 'handled'),
+          'createdAt': DateTime.utc(2026, 11, 1).add(Duration(minutes: i)),
+        }),
+      );
+      final repo = _CountingMessagesBackend(msgs);
+      addTearDown(repo.dispose);
+
+      await tester.pumpWidget(ProviderScope(
+        child: _app(
+          AdminDashboard(
+            repo: repo,
+            uid: 'u1',
+            email: 'admin@church.org',
+            role: AdminRoles.editor,
+            onSignOut: () {},
+          ),
+          locale: const Locale('en'),
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      final badge = find.byKey(const ValueKey('nav-messages-badge'));
+      expect(find.descendant(of: badge, matching: find.text('3')), findsOneWidget);
+      final att = find.byKey(const ValueKey('attention-newMessages'));
+      expect(find.descendant(of: att, matching: find.textContaining('3')), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('nav-messages')));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('m0')), findsOneWidget);
+      expect(find.byKey(const ValueKey('m1')), findsOneWidget);
+      expect(find.byKey(const ValueKey('m2')), findsOneWidget);
+      expect(find.descendant(of: find.byKey(const ValueKey('box-all')), matching: find.textContaining('(3)')), findsOneWidget);
+    });
+
+    testWidgets('50 soft-deleted recent messages do not empty Handled and All tabs', (tester) async {
+      tester.view.physicalSize = const Size(1000, 1800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final deletedAt = DateTime.now().toUtc().subtract(const Duration(days: 1));
+      final msgs = [
+        for (var i = 0; i < 10; i++)
+          AdminDoc('live-$i', {
+            'name': 'Live $i',
+            'message': 'Active handled $i',
+            'status': 'handled',
+            'createdAt': DateTime.utc(2026, 10, 1).add(Duration(hours: i)),
+          }),
+        for (var i = 0; i < 50; i++)
+          AdminDoc('del-$i', {
+            'name': 'Deleted $i',
+            'message': 'Spam $i',
+            'status': 'handled',
+            'createdAt': DateTime.utc(2026, 11, 1).add(Duration(hours: i)),
+            'deletedAt': deletedAt,
+          }),
+      ];
+      final repo = _CountingMessagesBackend(msgs);
+      addTearDown(repo.dispose);
+
+      await tester.pumpWidget(_app(MessagesScreen(repo: repo), locale: const Locale('en')));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('filter-handled')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('live-9')), findsOneWidget);
+      expect(find.byKey(const ValueKey('del-49')), findsNothing);
+
+      await tester.tap(find.byKey(const ValueKey('filter-all')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('live-9')), findsOneWidget);
+    });
+
+    testWidgets('100+ open messages show 100+ cap indicator on nav badge and OverviewScreen', (tester) async {
+      tester.view.physicalSize = const Size(1280, 2400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final msgs = List.generate(
+        105,
+        (i) => AdminDoc('open-$i', {
+          'name': 'Sender $i',
+          'message': 'Need help $i',
+          'status': 'new',
+          'createdAt': DateTime.utc(2026, 11, 1).add(Duration(minutes: i)),
+        }),
+      );
+      final repo = _CountingMessagesBackend(msgs);
+      addTearDown(repo.dispose);
+
+      await tester.pumpWidget(ProviderScope(
+        child: _app(
+          AdminDashboard(
+            repo: repo,
+            uid: 'u1',
+            email: 'admin@church.org',
+            role: AdminRoles.editor,
+            onSignOut: () {},
+          ),
+          locale: const Locale('en'),
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      final badge = find.byKey(const ValueKey('nav-messages-badge'));
+      expect(find.descendant(of: badge, matching: find.text('100+')), findsOneWidget);
+      final att = find.byKey(const ValueKey('attention-newMessages'));
+      expect(find.descendant(of: att, matching: find.textContaining('100+')), findsOneWidget);
     });
 
     testWidgets('Recently Deleted filter shows trashed messages beyond the 50-item feed limit via bounded query',

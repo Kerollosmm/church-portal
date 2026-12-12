@@ -1154,5 +1154,24 @@ void main() {
         AttentionKind.missingEnglish,
       ]);
     });
+
+    test('withCappedNewMessages marks only newMessages as capped with + label', () {
+      final items = attentionItems(
+        newMessages: 100,
+        alerts: const [],
+        unconfirmed: 2,
+        streamOn: false,
+        streamUrl: '',
+        englishOn: false,
+        missingEnglish: 0,
+        now: now,
+      );
+      final uncapped = withCappedNewMessages(items, capped: false);
+      expect(uncapped.first.countLabel, '100');
+      final capped = withCappedNewMessages(items, capped: true);
+      expect(capped.first.capped, isTrue);
+      expect(capped.first.countLabel, '100+');
+      expect(capped.last.countLabel, '2');
+    });
   });
 }
