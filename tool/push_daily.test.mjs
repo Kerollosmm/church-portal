@@ -5,12 +5,14 @@ import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
+  batchGetDocs,
   deleteDocument,
   queryExpiredSoftDeletes,
   toFirestoreFields,
 } from './firestore_rest.js';
 import {
   TRASH_COLLECTIONS,
+  TRASH_QUERY_CONCURRENCY,
   extractInlineMediaIds,
   purgeExpiredTrash,
   runDailySeasons,
@@ -39,6 +41,58 @@ describe('firestore_rest trash helpers', () => {
       orderBy: [{ field: { fieldPath: 'deletedAt' }, direction: 'ASCENDING' }],
       limit: 15,
     });
+  });
+
+  test('queryExpiredSoftDeletes includes select projection only when selectFields is non-empty', async () => {
+    const bodies = [];
+    const mockFetch = async (_url, init) => {
+      bodies.push(JSON.parse(init.body));
+      return new Response(JSON.stringify([{ readTime: '2026-11-28T00:00:00Z' }]), { status: 200 });
+    };
+
+    await queryExpiredSoftDeletes('proj', 'tok', 'saints', '2026-10-29T00:00:00.000Z', 10, mockFetch, [
+      'deletedAt',
+      'image',
+      'gallery',
+    ]);
+    assert.deepEqual(bodies[0].structuredQuery.select, {
+      fields: [{ fieldPath: 'deletedAt' }, { fieldPath: 'image' }, { fieldPath: 'gallery' }],
+    });
+
+    await queryExpiredSoftDeletes('proj', 'tok', 'saints', '2026-10-29T00:00:00.000Z', 10, mockFetch, []);
+    assert.equal('select' in bodies[1].structuredQuery, false);
+  });
+
+  test('batchGetDocs omits mask by default and sends mask.fieldPaths when provided', async () => {
+    const bodies = [];
+    const mockFetch = async (_url, init) => {
+      bodies.push(JSON.parse(init.body));
+      return new Response(
+        JSON.stringify([
+          {
+            found: {
+              name: 'projects/proj/databases/(default)/documents/media/m1',
+              updateTime: '2026-11-01T00:00:00Z',
+              fields: toFirestoreFields({ refs: ['saints/s1'] }),
+            },
+          },
+        ]),
+        { status: 200 },
+      );
+    };
+
+    await batchGetDocs('proj', 'tok', ['media/m1'], mockFetch);
+    assert.equal('mask' in bodies[0], false);
+
+    const maskedRes = await batchGetDocs('proj', 'tok', ['media/m1'], mockFetch, ['refs']);
+    assert.deepEqual(bodies[1].mask, { fieldPaths: ['refs'] });
+    assert.deepEqual(maskedRes.get('media/m1'), {
+      data: { refs: ['saints/s1'] },
+      updateTime: '2026-11-01T00:00:00Z',
+    });
+
+    await batchGetDocs('proj', 'tok', ['media/m1'], mockFetch, []);
+    assert.equal('mask' in bodies[2], false);
   });
 
   test('deleteDocument treats 404 as idempotent and deletes 200', async () => {
@@ -909,5 +963,207 @@ describe('PR 8.2c: fakeFetch request-count parity', () => {
     assert.equal(res.mediaRefsUpdatedCount, 1);
     assert.equal(res.subrequests, 18);
     assert.deepEqual(counts, { queries: 13, gets: 1, batchGets: 1, patches: 1, deletes: 2, total: 18 });
+  });
+});
+
+describe('purgeExpiredTrash field masks and bounded parallel queries', () => {
+  const now = new Date('2026-11-28T16:00:00.000Z');
+  const expired31d = '2026-10-28T15:59:59.000Z';
+  const sa = { project_id: 'test-proj', client_email: 'x@test.iam.gserviceaccount.com', private_key: 'k' };
+
+  function makeFoundEntry(path, fields) {
+    const found = {
+      name: `projects/test-proj/databases/(default)/documents/${path}`,
+      updateTime: '2026-11-01T00:00:00Z',
+    };
+    if (fields) found.fields = toFirestoreFields(fields);
+    return { found };
+  }
+
+  function makeExpiredQueryDoc(path, fields) {
+    return {
+      document: {
+        name: `projects/test-proj/databases/(default)/documents/${path}`,
+        updateTime: '2026-10-28T16:00:00.000000Z',
+        fields: toFirestoreFields(fields),
+      },
+    };
+  }
+
+  function resolveMaskTestMedia(name) {
+    if (name.endsWith('/media/med-legacy')) {
+      // Firestore omits `fields` when a masked field does not exist on a legacy document.
+      return { found: { name, updateTime: '2026-11-01T00:00:00Z' } };
+    }
+    if (name.endsWith('/media/med-orphan')) {
+      return {
+        found: {
+          name,
+          updateTime: '2026-11-01T00:00:00Z',
+          fields: toFirestoreFields({ refs: ['saints/s-old'] }),
+        },
+      };
+    }
+    return { missing: name };
+  }
+
+  function createMaskInspectionFetch(records) {
+    const expiredDocsByCol = {
+      saints: [
+        makeExpiredQueryDoc('saints/s-old', {
+          deletedAt: new Date(expired31d),
+          image: { source: 'inline', mediaId: 'med-legacy' },
+          gallery: [{ source: 'inline', mediaId: 'med-orphan' }],
+        }),
+      ],
+      alerts: [makeExpiredQueryDoc('alerts/a-nomedia', { deletedAt: new Date(expired31d) })],
+    };
+
+    return async (url, init) => {
+      if (url.endsWith(':runQuery')) {
+        const sq = JSON.parse(init.body).structuredQuery;
+        const col = sq.from[0].collectionId;
+        records.selectByCol.set(col, sq.select?.fields);
+        const rows = expiredDocsByCol[col] || [{ readTime: now.toISOString() }];
+        return new Response(JSON.stringify(rows), { status: 200 });
+      }
+      if (url.endsWith(':batchGet')) {
+        const body = JSON.parse(init.body);
+        records.batchGetBodies.push(body);
+        return new Response(JSON.stringify(body.documents.map(resolveMaskTestMedia)), { status: 200 });
+      }
+      if (init?.method === 'GET' && url.includes('/documents/admin_revisions')) {
+        return new Response(JSON.stringify({ documents: [] }), { status: 200 });
+      }
+      if (init?.method === 'PATCH') {
+        records.patchedPaths.push(url.split('/documents/')[1].split('?')[0]);
+        return new Response('{}', { status: 200 });
+      }
+      if (init?.method === 'DELETE') {
+        records.deletedPaths.push(url.split('/documents/')[1].split('?')[0]);
+        return new Response('{}', { status: 200 });
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    };
+  }
+
+  async function runTrashWithBudget(maxSubrequests) {
+    const queriedCols = [];
+    let inFlight = 0;
+    let maxInFlight = 0;
+
+    const mockFetch = async (url, init) => {
+      if (!url.endsWith(':runQuery')) throw new Error(`Unexpected fetch: ${url}`);
+      queriedCols.push(JSON.parse(init.body).structuredQuery.from[0].collectionId);
+      inFlight++;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      inFlight--;
+      return new Response(JSON.stringify([{ readTime: now.toISOString() }]), { status: 200 });
+    };
+
+    const res = await purgeExpiredTrash(
+      { FIREBASE_SERVICE_ACCOUNT: sa },
+      { fetchImpl: mockFetch, now, mintToken: async () => 'tok', maxSubrequests },
+    );
+    return { res, queriedCols, maxInFlight };
+  }
+
+  async function measureBatchGetAvgMs(docPaths, mockFetch, maskFieldPaths, iterations) {
+    let result;
+    const start = performance.now();
+    for (let i = 0; i < iterations; i++) {
+      result = await batchGetDocs('test-proj', 'tok', docPaths, mockFetch, maskFieldPaths);
+    }
+    return { result, avgMs: (performance.now() - start) / iterations };
+  }
+
+  test('sends expected select.fields and mask.fieldPaths while keeping legacy ref-less media untouched', async () => {
+    const records = {
+      selectByCol: new Map(),
+      batchGetBodies: [],
+      deletedPaths: [],
+      patchedPaths: [],
+    };
+
+    const res = await purgeExpiredTrash(
+      { FIREBASE_SERVICE_ACCOUNT: sa },
+      { fetchImpl: createMaskInspectionFetch(records), now, mintToken: async () => 'tok' },
+    );
+
+    assert.deepEqual(records.selectByCol.get('contact_messages'), [{ fieldPath: 'deletedAt' }]);
+    const contentCollections = TRASH_COLLECTIONS.filter((col) => col !== 'contact_messages');
+    for (const col of contentCollections) {
+      assert.deepEqual(
+        records.selectByCol.get(col),
+        [{ fieldPath: 'deletedAt' }, { fieldPath: 'image' }, { fieldPath: 'gallery' }],
+        `unexpected select projection for ${col}`,
+      );
+    }
+
+    assert.equal(records.batchGetBodies.length, 1);
+    assert.deepEqual(records.batchGetBodies[0].mask, { fieldPaths: ['refs'] });
+    assert.equal(res.purgedCount, 2);
+    assert.equal(res.mediaDeletedCount, 1);
+    assert.deepEqual(records.patchedPaths, []);
+    assert.deepEqual(records.deletedPaths, ['alerts/a-nomedia', 'saints/s-old', 'media/med-orphan']);
+  });
+
+  test('queries TRASH_COLLECTIONS in bounded parallel batches of up to 6 and caps maxSubrequests accurately', async () => {
+    const cases = [
+      { budget: 35, expectedCount: TRASH_COLLECTIONS.length, expectedMaxInFlight: TRASH_QUERY_CONCURRENCY, capped: false },
+      { budget: 13, expectedCount: TRASH_COLLECTIONS.length, expectedMaxInFlight: TRASH_QUERY_CONCURRENCY, capped: false },
+      { budget: 12, expectedCount: 12, expectedMaxInFlight: TRASH_QUERY_CONCURRENCY, capped: true },
+      { budget: 8, expectedCount: 8, expectedMaxInFlight: TRASH_QUERY_CONCURRENCY, capped: true },
+      { budget: 4, expectedCount: 4, expectedMaxInFlight: 4, capped: true },
+      { budget: 0, expectedCount: 0, expectedMaxInFlight: 0, capped: true },
+    ];
+
+    for (const { budget, expectedCount, expectedMaxInFlight, capped } of cases) {
+      const { res, queriedCols, maxInFlight } = await runTrashWithBudget(budget);
+      assert.deepEqual(queriedCols, TRASH_COLLECTIONS.slice(0, expectedCount));
+      assert.equal(maxInFlight, expectedMaxInFlight);
+      assert.equal(res.subrequests, expectedCount);
+      assert.equal(res.capped, capped);
+    }
+  });
+
+  test('benchmark: refs field mask reduces batchGet payload bytes and JSON.parse time', async () => {
+    const docPaths = Array.from({ length: 10 }, (_, i) => `media/med-${i}`);
+    // Matches MediaLimits.maxBase64Chars (950,000 chars) in lib/domain/media.dart.
+    const largeBase64 = 'A'.repeat(950_000);
+
+    const unmaskedJson = JSON.stringify(
+      docPaths.map((p) => makeFoundEntry(p, { contentType: 'image/webp', dataBase64: largeBase64, refs: ['saints/s-old'] })),
+    );
+    const maskedJson = JSON.stringify(
+      docPaths.map((p) => makeFoundEntry(p, { refs: ['saints/s-old'] })),
+    );
+
+    const unmaskedBytes = Buffer.byteLength(unmaskedJson, 'utf8');
+    const maskedBytes = Buffer.byteLength(maskedJson, 'utf8');
+    assert.ok(
+      maskedBytes * 1000 < unmaskedBytes,
+      `expected >1000x payload reduction (unmasked=${unmaskedBytes}B, masked=${maskedBytes}B)`,
+    );
+
+    const mockFetch = async (_url, init) => {
+      const fieldPaths = JSON.parse(init.body).mask?.fieldPaths;
+      const isRefsMasked = Array.isArray(fieldPaths) && fieldPaths.length === 1 && fieldPaths[0] === 'refs';
+      return new Response(isRefsMasked ? maskedJson : unmaskedJson, { status: 200 });
+    };
+
+    const unmasked = await measureBatchGetAvgMs(docPaths, mockFetch, null, 3);
+    const masked = await measureBatchGetAvgMs(docPaths, mockFetch, ['refs'], 3);
+
+    for (const p of docPaths) {
+      assert.deepEqual(masked.result.get(p).data.refs, unmasked.result.get(p).data.refs);
+      assert.equal(masked.result.get(p).updateTime, unmasked.result.get(p).updateTime);
+      assert.equal('dataBase64' in masked.result.get(p).data, false);
+    }
+    assert.ok(
+      masked.avgMs < unmasked.avgMs,
+      `expected masked batchGet (${masked.avgMs.toFixed(2)}ms) to be faster than unmasked (${unmasked.avgMs.toFixed(2)}ms)`,
+    );
   });
 });
