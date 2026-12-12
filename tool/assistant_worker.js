@@ -224,7 +224,7 @@ async function getOrImportVerifyKey(cache, kid) {
 
 function canonicalizeJwk(jwk) {
   const sorted = {};
-  for (const key of Object.keys(jwk).sort()) {
+  for (const key of Object.keys(jwk).sort((a, b) => a.localeCompare(b))) {
     sorted[key] = jwk[key];
   }
   return sorted;
@@ -232,7 +232,7 @@ function canonicalizeJwk(jwk) {
 
 function jwksFingerprint(rawByKid) {
   const entries = [...rawByKid.entries()]
-    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .sort(([a], [b]) => a.localeCompare(b))
     .map(([, jwk]) => canonicalizeJwk(jwk));
   return JSON.stringify(entries);
 }
@@ -358,54 +358,76 @@ function isJwksL1Usable(nowMs, forceRefresh) {
   return isJwksCooldownActive(_jwksCache, nowMs);
 }
 
+async function resolveJwksBeforeNetwork(env, { nowMs, forceRefresh, jwksKvPromise }) {
+  if (!forceRefresh) {
+    const cached = await readJwksFromKv(env, nowMs, jwksKvPromise);
+    return { hit: cached, previousCache: cached || _jwksCache };
+  }
+  if (_jwksCache) {
+    return { hit: null, previousCache: _jwksCache };
+  }
+  // Fresh isolate: read cached `fetchedAtMs` from `asst:jwks` before hitting the network.
+  const kvCache = await readJwksFromKv(env, nowMs, jwksKvPromise);
+  const hit = isJwksCooldownActive(kvCache, nowMs) ? kvCache : null;
+  return { hit, previousCache: kvCache };
+}
+
+function isJwksUnchanged(previousCache, fetched) {
+  if (!previousCache) return false;
+  return fetched.notModified || fetched.fingerprint === previousCache.fingerprint;
+}
+
+function buildUpdatedJwksCache(previousCache, fetched, nowMs, expiresAtMs) {
+  if (isJwksUnchanged(previousCache, fetched)) {
+    return {
+      cache: {
+        rawByKid: previousCache.rawByKid,
+        cryptoByKid: previousCache.cryptoByKid,
+        expiresAtMs,
+        fetchedAtMs: nowMs,
+        etag: fetched.etag || previousCache.etag,
+        fingerprint: previousCache.fingerprint,
+      },
+      shouldPersist: false,
+    };
+  }
+  if (fetched.notModified) return null;
+  return {
+    cache: {
+      rawByKid: fetched.rawByKid,
+      cryptoByKid: new Map(),
+      expiresAtMs,
+      fetchedAtMs: nowMs,
+      etag: fetched.etag,
+      fingerprint: fetched.fingerprint,
+    },
+    shouldPersist: true,
+  };
+}
+
 async function loadFirebaseJwks(env, opts, { nowMs, forceRefresh = false, ctx = null, jwksKvPromise = null }) {
   if (isJwksL1Usable(nowMs, forceRefresh)) return _jwksCache;
 
-  let previousCache = _jwksCache;
-  if (!forceRefresh) {
-    const cached = await readJwksFromKv(env, nowMs, jwksKvPromise);
-    if (cached) return cached;
-  } else if (!previousCache) {
-    // Fresh isolate: read cached `fetchedAtMs` from `asst:jwks` before hitting the network.
-    previousCache = await readJwksFromKv(env, nowMs, jwksKvPromise);
-    if (isJwksCooldownActive(previousCache, nowMs)) return previousCache;
-  }
+  const { hit, previousCache } = await resolveJwksBeforeNetwork(env, { nowMs, forceRefresh, jwksKvPromise });
+  if (hit) return hit;
 
   const fetched = await fetchJwksFromNetwork(opts, previousCache?.etag || null);
   if (!fetched) return null;
 
   const expiresAtMs = nowMs + fetched.ttlSec * 1000;
-  const unchanged =
-    Boolean(previousCache) &&
-    (fetched.notModified || fetched.fingerprint === previousCache.fingerprint);
-  if (unchanged) {
-    _jwksCache = {
-      rawByKid: previousCache.rawByKid,
-      cryptoByKid: previousCache.cryptoByKid,
-      expiresAtMs,
-      fetchedAtMs: nowMs,
-      etag: fetched.etag || previousCache.etag,
-      fingerprint: previousCache.fingerprint,
-    };
-    return _jwksCache;
-  }
-  if (fetched.notModified) return null;
+  const updated = buildUpdatedJwksCache(previousCache, fetched, nowMs, expiresAtMs);
+  if (!updated) return null;
 
-  _jwksCache = {
-    rawByKid: fetched.rawByKid,
-    cryptoByKid: new Map(),
-    expiresAtMs,
-    fetchedAtMs: nowMs,
-    etag: fetched.etag,
-    fingerprint: fetched.fingerprint,
-  };
-  await scheduleKvWrite(
-    ctx,
-    writeJwksToKv(env, fetched.jwks, expiresAtMs, fetched.ttlSec, {
-      fetchedAtMs: nowMs,
-      etag: fetched.etag,
-    }),
-  );
+  _jwksCache = updated.cache;
+  if (updated.shouldPersist) {
+    await scheduleKvWrite(
+      ctx,
+      writeJwksToKv(env, fetched.jwks, expiresAtMs, fetched.ttlSec, {
+        fetchedAtMs: nowMs,
+        etag: fetched.etag,
+      }),
+    );
+  }
   return _jwksCache;
 }
 

@@ -1059,33 +1059,30 @@ test('rejects malformed, unsafe-charset, or overlong kid claims before any JWKS 
   assert.equal(store.puts, 0, 'invalid kid must never write to PUSH_KV');
 });
 
-test('100 forged JWTs with distinct unknown kid values trigger 0 PUSH_KV.put writes when JWKS is unchanged (304 or identical 200)', async () => {
-  _resetAssistantWorkerCachesForTesting();
-  const kp = await keyPairPromise;
-  const store = kv();
-  const etag = '"google-jwks-v1"';
-  const receivedIfNoneMatch = [];
-  let jwksCalls = 0;
+function handleConditionalJwksRequest(jwks, etag, init, state) {
+  state.jwksCalls += 1;
+  const inm = init?.headers?.['If-None-Match'] || null;
+  state.receivedIfNoneMatch.push(inm);
+  if (state.return304 && inm === etag) {
+    return new Response(null, {
+      status: 304,
+      headers: { 'cache-control': 'public, max-age=3600', etag },
+    });
+  }
+  return new Response(JSON.stringify(jwks), {
+    status: 200,
+    headers: { 'content-type': 'application/json', 'cache-control': 'public, max-age=3600', etag },
+  });
+}
 
-  // Mode 1: server returns 304 Not Modified when If-None-Match matches.
-  let return304 = true;
+function makeConditionalJwksFetch(jwks, etag) {
+  const state = { return304: true, jwksCalls: 0, receivedIfNoneMatch: [] };
   const fetchImpl = async (url, init) => {
-    if (String(url) === FIREBASE_JWKS_URL) {
-      jwksCalls += 1;
-      const inm = init?.headers?.['If-None-Match'] || null;
-      receivedIfNoneMatch.push(inm);
-      if (return304 && inm === etag) {
-        return new Response(null, {
-          status: 304,
-          headers: { 'cache-control': 'public, max-age=3600', etag },
-        });
-      }
-      return new Response(JSON.stringify(kp.jwks), {
-        status: 200,
-        headers: { 'content-type': 'application/json', 'cache-control': 'public, max-age=3600', etag },
-      });
+    const s = String(url);
+    if (s === FIREBASE_JWKS_URL) {
+      return handleConditionalJwksRequest(jwks, etag, init, state);
     }
-    if (String(url).includes('generativelanguage.googleapis.com')) {
+    if (s.includes('generativelanguage.googleapis.com')) {
       return new Response(
         JSON.stringify({ candidates: [{ content: { parts: [{ text: 'ok' }] } }] }),
         { status: 200 },
@@ -1093,7 +1090,32 @@ test('100 forged JWTs with distinct unknown kid values trigger 0 PUSH_KV.put wri
     }
     throw new Error(`Unexpected fetch URL: ${url}`);
   };
+  return { fetchImpl, state };
+}
 
+async function sendForgedUnknownKidBatch({ env, kp, fetchImpl, startIndex, count, startMs }) {
+  let currentMs = startMs;
+  for (let offset = 0; offset < count; offset += 1) {
+    const i = startIndex + offset;
+    // Advance clock past the 60s cooldown every 10 requests so network refreshes actually occur.
+    if (i > 0 && i % 10 === 0) currentMs += 65_000;
+    const nowSec = Math.floor(currentMs / 1000);
+    const forgedToken = await signFirebaseJwt(kp, {
+      header: { kid: `forged-unknown-kid-${i}` },
+      payload: { iat: nowSec - 10, auth_time: nowSec - 10, exp: nowSec + 3600 },
+    });
+    const res = await call(env, okBody, { token: forgedToken, now: new Date(currentMs), fetchImpl });
+    assert.equal(res.status, 401);
+  }
+  return currentMs;
+}
+
+test('100 forged JWTs with distinct unknown kid values trigger 0 PUSH_KV.put writes when JWKS is unchanged (304 or identical 200)', async () => {
+  _resetAssistantWorkerCachesForTesting();
+  const kp = await keyPairPromise;
+  const store = kv();
+  const etag = '"google-jwks-v1"';
+  const { fetchImpl, state } = makeConditionalJwksFetch(kp.jwks, etag);
   const env = { GEMINI_API_KEY: 'secret', PUSH_KV: store };
 
   // Seed initial valid JWKS into KV (1 put for asst:jwks + 1 put for quota).
@@ -1105,23 +1127,27 @@ test('100 forged JWTs with distinct unknown kid values trigger 0 PUSH_KV.put wri
   assert.equal(storedJwks.fetchedAtMs, NOW.getTime());
 
   // Send 100 forged JWTs with distinct unknown kids across cooldown boundaries (50 with 304, 50 with identical 200).
-  let currentMs = NOW.getTime();
-  for (let i = 0; i < 100; i += 1) {
-    if (i === 50) return304 = false;
-    // Advance clock past the 60s cooldown every 10 requests so network refreshes actually occur.
-    if (i % 10 === 0 && i > 0) currentMs += 65_000;
-    const nowSec = Math.floor(currentMs / 1000);
-    const forgedToken = await signFirebaseJwt(kp, {
-      header: { kid: `forged-unknown-kid-${i}` },
-      payload: { iat: nowSec - 10, auth_time: nowSec - 10, exp: nowSec + 3600 },
-    });
-    const res = await call(env, okBody, { token: forgedToken, now: new Date(currentMs), fetchImpl });
-    assert.equal(res.status, 401);
-  }
+  const after304Ms = await sendForgedUnknownKidBatch({
+    env,
+    kp,
+    fetchImpl,
+    startIndex: 0,
+    count: 50,
+    startMs: NOW.getTime(),
+  });
+  state.return304 = false;
+  await sendForgedUnknownKidBatch({
+    env,
+    kp,
+    fetchImpl,
+    startIndex: 50,
+    count: 50,
+    startMs: after304Ms,
+  });
 
   assert.equal(store.puts, putsAfterSeed, 'unchanged JWKS (304 or identical 200) must produce 0 PUSH_KV.put writes');
-  assert.ok(jwksCalls > 1, 'refresh attempts past cooldown should still check Google JWKS');
-  assert.ok(receivedIfNoneMatch.includes(etag), 'forced refresh must send cached ETag in If-None-Match');
+  assert.ok(state.jwksCalls > 1, 'refresh attempts past cooldown should still check Google JWKS');
+  assert.ok(state.receivedIfNoneMatch.includes(etag), 'forced refresh must send cached ETag in If-None-Match');
 });
 
 test('fresh isolate reading asst:jwks honors cached fetchedAtMs cooldown without fetching JWKS or writing KV', async () => {
