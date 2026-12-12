@@ -462,6 +462,62 @@ class DayEvent implements Hideable {
     final endMin = e ?? 24 * 60;
     return !now.isBefore(CairoTime.at(l.year, l.month, l.day, endMin));
   }
+
+  bool _matchesText(DayEvent other) =>
+      other.titleAr == titleAr &&
+      other.titleEn == titleEn &&
+      other.speakerAr == speakerAr &&
+      other.speakerEn == speakerEn &&
+      other.topicAr == topicAr &&
+      other.topicEn == topicEn &&
+      other.noteAr == noteAr &&
+      other.noteEn == noteEn;
+
+  bool _matchesSchedule(DayEvent other) =>
+      other.date == date &&
+      other.endDate == endDate &&
+      other.start == start &&
+      other.end == end &&
+      other.visible == visible &&
+      other.order == order;
+
+  bool _matchesLinks(DayEvent other) =>
+      other.link == link &&
+      other.attachmentUrl == attachmentUrl &&
+      other.attachmentLabelAr == attachmentLabelAr &&
+      other.attachmentLabelEn == attachmentLabelEn &&
+      other.image == image;
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+    if (other is! DayEvent || other.id != id) return false;
+    return _matchesText(other) && _matchesSchedule(other) && _matchesLinks(other);
+  }
+
+  @override
+  int get hashCode => Object.hashAll([
+        id,
+        titleAr,
+        titleEn,
+        date,
+        endDate,
+        start,
+        end,
+        speakerAr,
+        speakerEn,
+        topicAr,
+        topicEn,
+        noteAr,
+        noteEn,
+        link,
+        attachmentUrl,
+        attachmentLabelAr,
+        attachmentLabelEn,
+        image,
+        visible,
+        order,
+      ]);
 }
 
 /// One day of the Katameros commemoration document.
@@ -551,6 +607,43 @@ class TopEvent {
     this.service,
     this.tonight = false,
   });
+
+  static bool _listEq(List<String> a, List<String> b) {
+    if (identical(a, b)) return true;
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
+  }
+
+  bool _matchesHeader(TopEvent other) =>
+      other.kind == kind &&
+      other.titleAr == titleAr &&
+      other.titleEn == titleEn &&
+      other.tonight == tonight &&
+      other.fromKatameros == fromKatameros;
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+    if (other is! TopEvent || !_matchesHeader(other)) return false;
+    if (other.event != event || other.service != service) return false;
+    return _listEq(linesAr, other.linesAr) && _listEq(linesEn, other.linesEn);
+  }
+
+  @override
+  int get hashCode => Object.hash(
+        kind,
+        titleAr,
+        titleEn,
+        Object.hashAll(linesAr),
+        Object.hashAll(linesEn),
+        event,
+        service,
+        tonight,
+        fromKatameros,
+      );
 }
 
 int _compareDayEvents(DayEvent a, DayEvent b) {
