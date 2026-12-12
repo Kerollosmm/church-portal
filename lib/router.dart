@@ -227,7 +227,16 @@ GoRouter buildAppRouter(Ref ref, {bool? isWeb, String initialLocation = '/'}) {
         routes: [
           GoRoute(path: '/', pageBuilder: (c, s) => _page(s, const HomePage())),
           GoRoute(path: '/about', pageBuilder: (c, s) => _page(s, pages.aboutPage())),
-          GoRoute(path: '/mass-schedule', pageBuilder: (c, s) => _page(s, pages.massSchedulePage())),
+          GoRoute(
+            path: '/mass-schedule',
+            pageBuilder: (c, s) => _page(
+              s,
+              pages.massSchedulePage(
+                initialDay: s.uri.queryParameters['day'],
+                initialSeason: s.uri.queryParameters['season'],
+              ),
+            ),
+          ),
           GoRoute(path: '/church-education', pageBuilder: (c, s) => _page(s, pages.educationPage())),
           GoRoute(path: '/church-activities', pageBuilder: (c, s) => _page(s, pages.activitiesPage())),
           GoRoute(path: '/activities', redirect: (_, s) => _redirectWithQuery('/church-activities', s)),

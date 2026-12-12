@@ -40,8 +40,11 @@ Widget adminPage() =>
     _webDeferred('admin_page', admin_page.loadLibrary, (_) => admin_page.AdminPage(), fullScreen: true);
 Widget aboutPage() =>
     _webDeferred('about_page', about_page.loadLibrary, (_) => about_page.AboutPage());
-Widget massSchedulePage() =>
-    _webDeferred('mass_schedule_page', mass_schedule_page.loadLibrary, (_) => mass_schedule_page.MassSchedulePage());
+Widget massSchedulePage({String? initialDay, String? initialSeason}) => _webDeferred(
+      'mass_schedule_page',
+      mass_schedule_page.loadLibrary,
+      (_) => mass_schedule_page.MassSchedulePage(initialDay: initialDay, initialSeason: initialSeason),
+    );
 Widget educationPage() =>
     _webDeferred('education_page', education_page.loadLibrary, (_) => education_page.EducationPage());
 Widget activitiesPage() =>

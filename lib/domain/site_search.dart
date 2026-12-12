@@ -8,7 +8,7 @@ import 'features.dart';
 import 'item_detail.dart';
 import 'models.dart';
 import 'rules.dart';
-import 'schedule.dart' show isSeasonAnnounced, isWithinValidityDates;
+import 'schedule.dart' show isSeasonAnnounced, isWithinValidityDates, scheduleTabForWeekday, scheduleTabQuerySlug;
 import 'time_format.dart';
 
 bool _isSearchWhitespace(int c) {
@@ -358,6 +358,25 @@ String _programText(ProgramInfo p) =>
 
 String _joinParts(Iterable<String> parts) => parts.where((s) => s.trim().isNotEmpty).join(' • ');
 
+String _liturgySearchRoute(Liturgy l) {
+  if (l.seasonKey != null && l.seasonKey!.isNotEmpty) return '/mass-schedule?season=1';
+  if (l.date != null) return '/mass-schedule';
+  final tab = scheduleTabForWeekday(l.weekday);
+  return tab == null ? '/mass-schedule' : '/mass-schedule?day=${scheduleTabQuerySlug(tab)}';
+}
+
+int _compareLiturgyChronologically(Liturgy a, Liturgy b) {
+  final aDated = a.date != null;
+  final bDated = b.date != null;
+  if (aDated != bDated) return aDated ? 1 : -1;
+  final dayCmp = aDated
+      ? CairoTime.calendarDate(a.date!).compareTo(CairoTime.calendarDate(b.date!))
+      : (a.weekday ?? 8).compareTo(b.weekday ?? 8);
+  if (dayCmp != 0) return dayCmp;
+  final timeCmp = (a.startMinutes ?? 0).compareTo(b.startMinutes ?? 0);
+  return timeCmp != 0 ? timeCmp : a.order.compareTo(b.order);
+}
+
 /// Boundary state key for [SearchIndex] time-dependent visibility:
 /// - Cairo calendar date (for one-off liturgy cutoffs, liturgy/meeting validity
 ///   windows, and `seasonEndedBeforeToday`)
@@ -480,9 +499,12 @@ List<_IndexedSearchEntry> _indexLiturgies(SiteSearchInput input) {
   final activeSeasonKeys = _activeSeasonKeys(input.seasons, input.now);
   final cairoNow = input.now == null ? null : CairoTime.fromInstant(input.now!);
   final todayStart = cairoNow == null ? null : CairoTime.startOfDay(cairoNow);
+  final visible = [
+    for (final l in input.liturgies)
+      if (_isLiturgyVisible(l, activeSeasonKeys, todayStart, cairoNow)) l,
+  ]..sort(_compareLiturgyChronologically);
   final items = <_IndexedSearchEntry>[];
-  for (final l in input.liturgies) {
-    if (!_isLiturgyVisible(l, activeSeasonKeys, todayStart, cairoNow)) continue;
+  for (final l in visible) {
     final dayAr = l.date != null
         ? formatDate(CairoTime.calendarDate(l.date!), arabic: true)
         : weekdayName(l.weekday, arabic: true);
@@ -506,7 +528,7 @@ List<_IndexedSearchEntry> _indexLiturgies(SiteSearchInput input) {
         weekdayName(l.weekday, arabic: true),
         weekdayName(l.weekday, arabic: false),
       ],
-      route: '/mass-schedule',
+      route: _liturgySearchRoute(l),
     ));
   }
   return items;
