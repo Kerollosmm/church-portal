@@ -16,6 +16,7 @@ String _activeBundleId() {
 /// reload is blocked or fails.
 bool reloadStaleDeferredChunk(Object error) {
   try {
+    if (!web.window.navigator.onLine) return false;
     final storage = web.window.sessionStorage;
     final bundleId = _activeBundleId();
     if (!shouldReloadDeferredChunk(error, storage.getItem(deferredReloadFlag), bundleId: bundleId)) {
@@ -29,10 +30,11 @@ bool reloadStaleDeferredChunk(Object error) {
   }
 }
 
-/// Unconditional page reload for user-initiated Retry after a failed deferred chunk load
-/// (covers both stale-hash mismatches and bfcache-restored pages requesting removed parts).
+/// Page reload for user-initiated Retry after a stale or missing deferred chunk
+/// load when the browser reports online.
 bool forceReloadStaleDeferredChunk() {
   try {
+    if (!web.window.navigator.onLine) return false;
     web.window.location.reload();
     return true;
   } catch (_) {

@@ -2,9 +2,10 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/connectivity_env.dart';
 import '../../core/l10n.dart';
 import '../../data/error_reporting.dart';
-import 'deferred_chunk_policy.dart' show isStaleDeferredChunkError;
+import 'deferred_chunk_policy.dart' show isStaleDeferredChunkError, shouldForceReloadOnDeferredRetry;
 import 'deferred_chunk_reload.dart';
 
 /// Test seam overriding deferred `loadLibrary()` calls in [runDeferredAction].
@@ -18,6 +19,10 @@ bool Function(Object error)? debugDeferredActionAttemptReload;
 /// Test seam overriding [forceReloadStaleDeferredChunk] in [runDeferredAction].
 @visibleForTesting
 bool Function()? debugDeferredActionForceReload;
+
+/// Test seam overriding online connectivity checks in [runDeferredAction].
+@visibleForTesting
+bool Function()? debugDeferredActionIsOnline;
 
 const Duration _kDeferredReloadTimeout = Duration(seconds: 4);
 
@@ -154,7 +159,8 @@ Future<void> _handleDeferredRetry({
 }) async {
   if (context != null && !context.mounted) return;
 
-  if (error is DeferredLoadException) {
+  final online = debugDeferredActionIsOnline?.call() ?? const PlatformConnectivityEnv().isOnline;
+  if (shouldForceReloadOnDeferredRetry(error, isOnline: online)) {
     if (!_inFlightDeferredActions.add(guardKey)) return;
     var loadingStarted = false;
     try {

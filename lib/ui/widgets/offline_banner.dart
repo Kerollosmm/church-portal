@@ -25,6 +25,7 @@ class OfflineBanner extends ConsumerWidget {
     return Semantics(
       liveRegion: true,
       container: true,
+      excludeSemantics: true,
       label: text,
       child: Container(
         key: const Key('offlineBanner'),

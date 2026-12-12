@@ -117,6 +117,7 @@ void main() {
     debugDeferredActionLoader = null;
     debugDeferredActionAttemptReload = null;
     debugDeferredActionForceReload = null;
+    debugDeferredActionIsOnline = null;
     debugCalendarIsWeb = null;
   });
 
@@ -256,7 +257,7 @@ void main() {
       debugDeferredActionLoader = (source, load) {
         loadCalls++;
         if (loadCalls == 1) {
-          return Future<void>.error(DeferredLoadException('stale chunk'));
+          return Future<void>.error(DeferredLoadException('stale chunk not loaded'));
         }
         return secondCompleter.future;
       };
@@ -303,7 +304,7 @@ void main() {
 
       debugDeferredActionLoader = (source, load) {
         loadCalls++;
-        return Future<void>.error(DeferredLoadException('stale chunk'));
+        return Future<void>.error(DeferredLoadException('stale chunk not loaded'));
       };
       debugDeferredActionAttemptReload = (_) => false;
       debugDeferredActionForceReload = () {
@@ -366,7 +367,7 @@ void main() {
       debugDeferredActionLoader = (source, load) {
         loadCalls++;
         if (loadCalls == 1) {
-          return Future<void>.error(DeferredLoadException('stale chunk'));
+          return Future<void>.error(DeferredLoadException('stale chunk not loaded'));
         }
         return Future<void>.value();
       };
@@ -422,6 +423,93 @@ void main() {
         },
       );
       expect(loaded, isTrue);
+    });
+
+    testWidgets('offline DeferredLoadException Retry runs in place without page reload and recovers when back online',
+        (tester) async {
+      var online = false;
+      var loadCalls = 0;
+      var forceReloadCalls = 0;
+
+      const offlineErr =
+          'Loading https://maximos-domadios-church.web.app/main.dart.js_12.part.js failed: Failed to fetch';
+      debugDeferredActionIsOnline = () => online;
+      debugDeferredActionAttemptReload = (_) => false;
+      debugDeferredActionForceReload = () {
+        forceReloadCalls++;
+        return true;
+      };
+      debugDeferredActionLoader = (source, load) {
+        loadCalls++;
+        if (!online) return Future<void>.error(DeferredLoadException(offlineErr));
+        return load();
+      };
+
+      await tester.pumpWidget(
+        _wrapApp(
+          locale: const Locale('en'),
+          child: RemindMeButton(
+            eventKey: 'lit-offline',
+            title: const {'ar': 'القداس', 'en': 'Divine Liturgy'},
+            startsAt: DateTime.utc(2026, 12, 10, 7, 0),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byType(RemindMeButton));
+      await tester.pumpAndSettle();
+      expect((loadCalls, forceReloadCalls, find.text('Retry').evaluate().length), (1, 0, 1));
+
+      // Still offline: tapping Retry invokes runDeferredAction in place, never forceReload.
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+      expect((loadCalls, forceReloadCalls, find.text('Retry').evaluate().length), (2, 0, 1));
+
+      // Back online: tapping Retry opens the reminder sheet without page reload.
+      online = true;
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+      expect((loadCalls, forceReloadCalls, find.byType(BottomSheet).evaluate().length), (3, 0, 1));
+    });
+
+    testWidgets('online bfcache HTTP 404 DeferredLoadException Retry triggers forceReload', (tester) async {
+      var loadCalls = 0;
+      var forceReloadCalls = 0;
+
+      const missingPart =
+          'Loading https://maximos-domadios-church.web.app/main.dart.js_12.part.js failed: HTTP 404';
+      debugDeferredActionIsOnline = () => true;
+      debugDeferredActionAttemptReload = (_) => false;
+      debugDeferredActionForceReload = () {
+        forceReloadCalls++;
+        return true;
+      };
+      debugDeferredActionLoader = (source, load) {
+        loadCalls++;
+        return Future<void>.error(DeferredLoadException(missingPart));
+      };
+
+      await tester.pumpWidget(
+        _wrapApp(
+          locale: const Locale('en'),
+          child: RemindMeButton(
+            eventKey: 'lit-404',
+            title: const {'ar': 'القداس', 'en': 'Divine Liturgy'},
+            startsAt: DateTime.utc(2026, 12, 10, 7, 0),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byType(RemindMeButton));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Retry'));
+      await tester.pump();
+      expect((forceReloadCalls, loadCalls), (1, 1));
+
+      await tester.pump(const Duration(seconds: 4, milliseconds: 100));
+      await tester.pumpAndSettle();
     });
   });
 
