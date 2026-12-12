@@ -1,0 +1,125 @@
+{
+  "reminderSources": [
+    { "name": "absent", "raw": null, "absent": true, "expected": ["day", "lit", "mtg"] },
+    { "name": "null", "raw": null, "expected": ["day", "lit", "mtg"] },
+    { "name": "emptyString", "raw": "", "expected": [] },
+    { "name": "whitespaceString", "raw": "   ", "expected": [] },
+    { "name": "emptyArray", "raw": [], "expected": [] },
+    { "name": "csvSubset", "raw": "lit,day", "expected": ["day", "lit"] },
+    { "name": "csvWithSpacesAndUnknown", "raw": " mtg , unknown , lit ", "expected": ["lit", "mtg"] },
+    { "name": "arraySubset", "raw": ["mtg"], "expected": ["mtg"] },
+    { "name": "unknownOnlyString", "raw": "foo,bar", "expected": ["day", "lit", "mtg"] },
+    { "name": "unknownOnlyArray", "raw": ["foo"], "expected": ["day", "lit", "mtg"] }
+  ],
+  "sourceOf": [
+    { "eventKey": "lit-sun-early", "expected": "lit" },
+    { "eventKey": "season-holy-week", "expected": "lit" },
+    { "eventKey": "meeting-youth", "expected": "mtg" },
+    { "eventKey": "day-revival-1", "expected": "day" },
+    { "eventKey": "custom-other", "expected": "custom" }
+  ],
+  "pushTypes": [
+    { "name": "absent", "absent": true, "expected": { "announcements": true, "seasons": true, "reminders": true } },
+    { "name": "null", "raw": null, "expected": { "announcements": true, "seasons": true, "reminders": true } },
+    { "name": "explicitEmpty", "raw": [], "expected": { "announcements": false, "seasons": false, "reminders": false } },
+    { "name": "onlyAnnouncements", "raw": ["announcements"], "expected": { "announcements": true, "seasons": false, "reminders": false } },
+    { "name": "seasonsAndReminders", "raw": ["seasons", "reminders"], "expected": { "announcements": false, "seasons": true, "reminders": true } },
+    { "name": "unknownOnly", "raw": ["invalid_type"], "expected": { "announcements": true, "seasons": true, "reminders": true } }
+  ],
+  "timeFormat": [
+    { "hm": "00:00", "ar": "12:00 ص", "en": "12:00 AM" },
+    { "hm": "00:05", "ar": "12:05 ص", "en": "12:05 AM" },
+    { "hm": "06:30", "ar": "06:30 ص", "en": "06:30 AM" },
+    { "hm": "11:59", "ar": "11:59 ص", "en": "11:59 AM" },
+    { "hm": "12:00", "ar": "12:00 م", "en": "12:00 PM" },
+    { "hm": "12:30", "ar": "12:30 م", "en": "12:30 PM" },
+    { "hm": "18:05", "ar": "06:05 م", "en": "06:05 PM" },
+    { "hm": "21:59", "ar": "09:59 م", "en": "09:59 PM" },
+    { "hm": "22:00", "ar": "10:00 م", "en": "10:00 PM" },
+    { "hm": "23:59", "ar": "11:59 م", "en": "11:59 PM" },
+    { "hm": "invalid", "ar": "invalid", "en": "invalid" }
+  ],
+  "workerQuietHours": [
+    { "hm": "00:00", "quiet": true },
+    { "hm": "05:59", "quiet": true },
+    { "hm": "06:00", "quiet": false },
+    { "hm": "09:00", "quiet": false },
+    { "hm": "21:59", "quiet": false },
+    { "hm": "22:00", "quiet": true },
+    { "hm": "23:59", "quiet": true }
+  ],
+  "reminderTemplates": [
+    {
+      "name": "defaultSpecWithPlace",
+      "notifyTypes": [],
+      "eventAr": "قداس الأحد",
+      "eventEn": "Sunday Liturgy",
+      "startHm": "06:30",
+      "placeAr": "الكنيسة الكبرى",
+      "placeEn": "Main Church",
+      "lead": 60,
+      "date": "2027-05-02",
+      "expected": {
+        "titleAr": "تذكير: قداس الأحد",
+        "titleEn": "Reminder: Sunday Liturgy",
+        "bodyAr": "يبدأ الساعة 06:30 ص الكنيسة الكبرى",
+        "bodyEn": "Starts at 06:30 AM Main Church"
+      }
+    },
+    {
+      "name": "defaultSpecEmptyPlaceTrimsSpace",
+      "notifyTypes": [],
+      "eventAr": "اجتماع الشباب",
+      "eventEn": "Youth Meeting",
+      "startHm": "19:30",
+      "placeAr": "",
+      "placeEn": "",
+      "lead": 15,
+      "date": "2027-05-03",
+      "expected": {
+        "titleAr": "تذكير: اجتماع الشباب",
+        "titleEn": "Reminder: Youth Meeting",
+        "bodyAr": "يبدأ الساعة 07:30 م",
+        "bodyEn": "Starts at 07:30 PM"
+      }
+    },
+    {
+      "name": "customSpecAllPlaceholdersLead60",
+      "notifyTypes": [
+        "reminders\u001f\u001f\u001fتنبيه ({lead}): {event}\u001fAlert ({lead}): {event}\u001f{event} يوم {date} الساعة {time} {place}\u001f{event} on {date} at {time} {place}"
+      ],
+      "eventAr": "عشية الجمعة",
+      "eventEn": "Friday Vespers",
+      "startHm": "18:00",
+      "placeAr": "قاعة الأنبا موسى",
+      "placeEn": "St. Moses Hall",
+      "lead": 60,
+      "date": "2027-05-07",
+      "expected": {
+        "titleAr": "تنبيه (قبل ساعة): عشية الجمعة",
+        "titleEn": "Alert (1 hour before): Friday Vespers",
+        "bodyAr": "عشية الجمعة يوم 2027-05-07 الساعة 06:00 م قاعة الأنبا موسى",
+        "bodyEn": "Friday Vespers on 2027-05-07 at 06:00 PM St. Moses Hall"
+      }
+    },
+    {
+      "name": "customSpecLead0EmptyPlace",
+      "notifyTypes": [
+        "reminders\u001f\u001f\u001f{event} — {lead}\u001f{event} — {lead}\u001fالموعد {time}  {place}  بتاريخ {date}\u001fTime {time}  {place}  on {date}"
+      ],
+      "eventAr": "نهضة الشفعاء",
+      "eventEn": "Saints Revival",
+      "startHm": "00:15",
+      "placeAr": "",
+      "placeEn": "",
+      "lead": 0,
+      "date": "2027-05-08",
+      "expected": {
+        "titleAr": "نهضة الشفعاء — في الموعد",
+        "titleEn": "Saints Revival — At event time",
+        "bodyAr": "الموعد 12:15 ص بتاريخ 2027-05-08",
+        "bodyEn": "Time 12:15 AM on 2027-05-08"
+      }
+    }
+  ]
+}
