@@ -2,12 +2,15 @@
 // Standard Web APIs only (compatible with Cloudflare Workers and Node.js 22+).
 
 import {
+  GRPC_STATUS_FAILED_PRECONDITION,
+  GRPC_STATUS_OK,
   batchGetDocs,
-  deleteDocument,
+  batchWriteDocs,
+  buildDeleteWrite,
+  buildPatchWrite,
   isSoftDeleted,
   listCollection,
   listCollectionPage,
-  patchDoc,
   queryExpiredSoftDeletes,
 } from './firestore_rest.js';
 import { resolveFirebaseAuth } from './push_auth.js';
@@ -22,6 +25,9 @@ export const TRASH_QUERY_CONCURRENCY = 6;
 const CONTACT_TRASH_SELECT_FIELDS = ['deletedAt'];
 const CONTENT_TRASH_SELECT_FIELDS = ['deletedAt', 'image', 'gallery'];
 const MEDIA_REFS_MASK_FIELDS = ['refs'];
+const BATCH_GET_MAX_DOCS = 100;
+const BATCH_WRITE_MAX_WRITES = 500;
+const MIN_MEDIA_BATCH_SUBREQUESTS = 3;
 
 /**
  * All 12 content/page collections plus `contact_messages` scanned by the daily
@@ -450,103 +456,17 @@ function _createRevisionsIndex(ctx, state) {
   };
 }
 
-async function _deleteMediaDoc(ctx, state, mid, updateTime) {
-  state.subrequests++;
-  const delRes = await deleteDocument(
-    ctx.projectId,
-    ctx.token,
-    `media/${mid}`,
-    ctx.fetchImpl,
-    updateTime || null,
-  ).catch((err) => (err?.isConflict ? { deleted: false, conflict: true } : { deleted: false }));
-
-  if (delRes.conflict) state.skippedConflicts++;
-  else if (delRes.deleted) state.mediaDeletedCount++;
-}
-
-async function _patchMediaRefs(ctx, state, { mid, remainingRefs, updateTime }) {
-  state.subrequests++;
-  try {
-    await patchDoc(
-      ctx.projectId,
-      ctx.token,
-      `media/${mid}`,
-      { refs: remainingRefs },
-      ['refs'],
-      updateTime || null,
-      ctx.fetchImpl,
-    );
-    state.mediaRefsUpdatedCount++;
-  } catch (err) {
-    if (err?.isConflict) state.skippedConflicts++;
+function _chunkArray(items, size) {
+  const chunks = [];
+  for (let i = 0; i < items.length; i += size) {
+    chunks.push(items.slice(i, i + size));
   }
+  return chunks;
 }
 
 function _shouldDeleteMedia(remainingRefs, revisions, mid) {
   if (remainingRefs.length > 0) return false;
   return revisions.isComplete() && !revisions.isHeldByOther(mid);
-}
-
-async function _reconcileSingleMediaRef(ctx, state, { mid, info, docPath, revisions }) {
-  const data = info?.data;
-  // Legacy doc without explicit `refs` field: never auto-delete; leave for owner sweep.
-  if (!Array.isArray(data?.refs)) return;
-
-  const remainingRefs = data.refs.filter((r) => typeof r === 'string' && r !== docPath);
-  if (_shouldDeleteMedia(remainingRefs, revisions, mid)) {
-    await _deleteMediaDoc(ctx, state, mid, info.updateTime);
-  } else if (remainingRefs.length !== data.refs.length) {
-    await _patchMediaRefs(ctx, state, { mid, remainingRefs, updateTime: info.updateTime });
-  }
-}
-
-async function _reconcileMediaRefs(ctx, state, { mediaIds, docPath, revisions }) {
-  state.subrequests++;
-  const mediaMap = await batchGetDocs(
-    ctx.projectId,
-    ctx.token,
-    mediaIds.map((mid) => `media/${mid}`),
-    ctx.fetchImpl,
-    MEDIA_REFS_MASK_FIELDS,
-  );
-  for (const mid of mediaIds) {
-    const info = mediaMap.get(`media/${mid}`);
-    await _reconcileSingleMediaRef(ctx, state, { mid, info, docPath, revisions });
-  }
-}
-
-async function _deleteExpiredParent(ctx, state, { col, doc, mediaCount, hasOwnRev }) {
-  // Reserve worst-case subrequests for parent delete, optional own revision delete,
-  // media batchGet, and per-media patch/delete before deleting the parent.
-  const revDeleteBudget = hasOwnRev ? 1 : 0;
-  const mediaBudget = mediaCount > 0 ? 1 + mediaCount : 0;
-  if (state.subrequests + 1 + revDeleteBudget + mediaBudget > ctx.maxSubrequests) {
-    state.capped = true;
-    return false;
-  }
-  state.subrequests++;
-  const res = await deleteDocument(
-    ctx.projectId,
-    ctx.token,
-    `${col}/${doc.id}`,
-    ctx.fetchImpl,
-    doc.updateTime || null,
-  );
-  if (res.conflict) {
-    state.skippedConflicts++;
-    return false;
-  }
-  return true;
-}
-
-async function _ensureRevisionsForCandidate(ctx, state, revisions, docMediaIds) {
-  if (ctx.dryRun || docMediaIds.length === 0) return true;
-  if (!revisions.isLoaded() && state.subrequests + 3 + docMediaIds.length > ctx.maxSubrequests) {
-    state.capped = true;
-    return false;
-  }
-  await revisions.ensureLoaded();
-  return true;
 }
 
 function _resolveCandidateOwnRevision(revisions, ownRevId) {
@@ -559,50 +479,210 @@ function _collectCandidateMediaIds(docMediaIds, ownRevData) {
   return Array.from(new Set([...docMediaIds, ...extractRevisionInlineMediaIds(ownRevData)]));
 }
 
-async function _cleanupOwnRevision(ctx, state, revisions, { ownRevId, ownRevData }) {
-  if (!ownRevData || !ownRevId) return;
-  state.subrequests++;
-  await deleteDocument(ctx.projectId, ctx.token, `admin_revisions/${ownRevId}`, ctx.fetchImpl).catch(() => {});
-  revisions.releaseOwn(ownRevId, ownRevData);
-}
-
-async function _postPurgeCleanup(ctx, state, revisions, { ownRevId, ownRevData, mediaIds, docPath }) {
-  if (ctx.dryRun) return;
-  await _cleanupOwnRevision(ctx, state, revisions, { ownRevId, ownRevData });
-  if (mediaIds.length > 0) {
-    await _reconcileMediaRefs(ctx, state, { mediaIds, docPath, revisions });
-  }
-}
-
-async function _purgeSingleCandidate(ctx, state, { col, doc }, revisions) {
+function _annotateCandidate({ col, doc }) {
   const isContact = col === 'contact_messages';
-  const docMediaIds = isContact ? [] : extractInlineMediaIds(doc.data);
-  const ownRevId = isContact ? null : `${col}__${doc.id}`;
-
-  const ready = await _ensureRevisionsForCandidate(ctx, state, revisions, docMediaIds);
-  if (!ready) return;
-
-  const ownRevData = _resolveCandidateOwnRevision(revisions, ownRevId);
-  const mediaIds = _collectCandidateMediaIds(docMediaIds, ownRevData);
-
-  if (!ctx.dryRun) {
-    const deleted = await _deleteExpiredParent(ctx, state, {
-      col,
-      doc,
-      mediaCount: mediaIds.length,
-      hasOwnRev: Boolean(ownRevData),
-    });
-    if (!deleted) return;
-  }
-
-  state.purgedCount++;
-  state.purgedByCollection[col] = (state.purgedByCollection[col] || 0) + 1;
-  await _postPurgeCleanup(ctx, state, revisions, {
-    ownRevId,
-    ownRevData,
-    mediaIds,
+  return {
+    col,
+    doc,
     docPath: `${col}/${doc.id}`,
-  });
+    ownRevId: isContact ? null : `${col}__${doc.id}`,
+    docMediaIds: isContact ? [] : extractInlineMediaIds(doc.data),
+  };
+}
+
+function _computeBatchSubrequests(parentCount, uniqueMediaCount, ownRevCount) {
+  const parentChunks = parentCount > 0 ? Math.ceil(parentCount / BATCH_WRITE_MAX_WRITES) : 0;
+  const mediaGetChunks = uniqueMediaCount > 0 ? Math.ceil(uniqueMediaCount / BATCH_GET_MAX_DOCS) : 0;
+  const cleanupWrites = ownRevCount + uniqueMediaCount;
+  const cleanupChunks = cleanupWrites > 0 ? Math.ceil(cleanupWrites / BATCH_WRITE_MAX_WRITES) : 0;
+  return parentChunks + mediaGetChunks + cleanupChunks;
+}
+
+function _selectCandidatesWithinBudget(annotated, revisions, remainingBudget) {
+  const selected = [];
+  const uniqueMediaIds = new Set();
+  let ownRevCount = 0;
+  let capped = false;
+  for (const item of annotated) {
+    if (item.docMediaIds.length > 0 && !revisions.isLoaded()) {
+      capped = true;
+      continue;
+    }
+    const ownRevData = _resolveCandidateOwnRevision(revisions, item.ownRevId);
+    const mediaIds = _collectCandidateMediaIds(item.docMediaIds, ownRevData);
+    const nextMedia = new Set([...uniqueMediaIds, ...mediaIds]);
+    const nextOwnRevs = ownRevCount + (ownRevData ? 1 : 0);
+    if (_computeBatchSubrequests(selected.length + 1, nextMedia.size, nextOwnRevs) > remainingBudget) {
+      capped = true;
+      continue;
+    }
+    selected.push({ ...item, ownRevData, mediaIds });
+    for (const mid of mediaIds) uniqueMediaIds.add(mid);
+    ownRevCount = nextOwnRevs;
+  }
+  return { selected, capped };
+}
+
+async function _prepareSelectedCandidates(ctx, state, candidates, revisions) {
+  const annotated = candidates.map(_annotateCandidate);
+  const remainingBeforeRevs = ctx.maxSubrequests - state.subrequests;
+  if (remainingBeforeRevs <= 0) {
+    state.capped = true;
+    return [];
+  }
+  if (annotated.some((c) => c.docMediaIds.length > 0)) {
+    if (remainingBeforeRevs >= 1 + MIN_MEDIA_BATCH_SUBREQUESTS) await revisions.ensureLoaded();
+    else state.capped = true;
+  }
+  const { selected, capped } = _selectCandidatesWithinBudget(annotated, revisions, ctx.maxSubrequests - state.subrequests);
+  if (capped) state.capped = true;
+  return selected;
+}
+
+function _applyParentDeleteStatus(state, candidate, code, deletedCandidates) {
+  if (code === GRPC_STATUS_FAILED_PRECONDITION) {
+    state.skippedConflicts++;
+    return;
+  }
+  if (code !== GRPC_STATUS_OK) return;
+  state.purgedCount++;
+  state.purgedByCollection[candidate.col] = (state.purgedByCollection[candidate.col] || 0) + 1;
+  deletedCandidates.push(candidate);
+}
+
+async function _executeParentDeletes(ctx, state, selected) {
+  const deletedCandidates = [];
+  for (const chunk of _chunkArray(selected, BATCH_WRITE_MAX_WRITES)) {
+    const writes = chunk.map((c) => buildDeleteWrite(ctx.projectId, c.docPath, c.doc.updateTime || null));
+    state.subrequests++;
+    const { status } = await batchWriteDocs(ctx.projectId, ctx.token, writes, ctx.fetchImpl);
+    for (let i = 0; i < chunk.length; i++) {
+      _applyParentDeleteStatus(state, chunk[i], status[i]?.code ?? GRPC_STATUS_OK, deletedCandidates);
+    }
+  }
+  return deletedCandidates;
+}
+
+function _recordCandidateMediaRefs(deletedDocPathsByMediaId, docPath, mediaIds) {
+  for (const mid of mediaIds) {
+    let paths = deletedDocPathsByMediaId.get(mid);
+    if (!paths) {
+      paths = new Set();
+      deletedDocPathsByMediaId.set(mid, paths);
+    }
+    paths.add(docPath);
+  }
+}
+
+function _collectDeletedMediaRefs(deletedCandidates, revisions) {
+  const deletedDocPathsByMediaId = new Map();
+  for (const c of deletedCandidates) {
+    if (c.ownRevId && c.ownRevData) revisions.releaseOwn(c.ownRevId, c.ownRevData);
+    _recordCandidateMediaRefs(deletedDocPathsByMediaId, c.docPath, c.mediaIds);
+  }
+  return deletedDocPathsByMediaId;
+}
+
+async function _fetchMediaRefsBatched(ctx, state, mediaIds) {
+  const mediaMap = new Map();
+  for (const chunk of _chunkArray(mediaIds, BATCH_GET_MAX_DOCS)) {
+    state.subrequests++;
+    const chunkMap = await batchGetDocs(ctx.projectId, ctx.token, chunk.map((mid) => `media/${mid}`), ctx.fetchImpl, MEDIA_REFS_MASK_FIELDS);
+    for (const [k, v] of chunkMap.entries()) mediaMap.set(k, v);
+  }
+  return mediaMap;
+}
+
+function _buildMediaCleanupOp(ctx, revisions, mid, deletedPaths, info) {
+  const data = info?.data;
+  if (!Array.isArray(data?.refs)) return null;
+  const remainingRefs = data.refs.filter((r) => typeof r === 'string' && !deletedPaths.has(r));
+  if (_shouldDeleteMedia(remainingRefs, revisions, mid)) {
+    return { kind: 'media_delete', write: buildDeleteWrite(ctx.projectId, `media/${mid}`, info.updateTime || null) };
+  }
+  if (remainingRefs.length !== data.refs.length) {
+    return { kind: 'media_patch', write: buildPatchWrite(ctx.projectId, `media/${mid}`, { refs: remainingRefs }, MEDIA_REFS_MASK_FIELDS, info.updateTime || null) };
+  }
+  return null;
+}
+
+function _buildRevisionDeleteOps(projectId, deletedCandidates) {
+  return deletedCandidates
+    .filter((c) => c.ownRevId && c.ownRevData)
+    .map((c) => ({
+      kind: 'revision_delete',
+      write: buildDeleteWrite(projectId, `admin_revisions/${c.ownRevId}`),
+    }));
+}
+
+function _buildMediaCleanupOps(ctx, deletedDocPathsByMediaId, mediaMap, revisions) {
+  const ops = [];
+  for (const [mid, deletedPaths] of deletedDocPathsByMediaId.entries()) {
+    const op = _buildMediaCleanupOp(ctx, revisions, mid, deletedPaths, mediaMap.get(`media/${mid}`));
+    if (op) ops.push(op);
+  }
+  return ops;
+}
+
+function _buildCleanupOps(ctx, deletedCandidates, deletedDocPathsByMediaId, mediaMap, revisions) {
+  return [
+    ..._buildRevisionDeleteOps(ctx.projectId, deletedCandidates),
+    ..._buildMediaCleanupOps(ctx, deletedDocPathsByMediaId, mediaMap, revisions),
+  ];
+}
+
+function _applyCleanupStatus(state, kind, code) {
+  if (code === GRPC_STATUS_FAILED_PRECONDITION) {
+    if (kind !== 'revision_delete') state.skippedConflicts++;
+    return;
+  }
+  if (code !== GRPC_STATUS_OK) return;
+  if (kind === 'media_delete') state.mediaDeletedCount++;
+  else if (kind === 'media_patch') state.mediaRefsUpdatedCount++;
+}
+
+async function _executeCleanupWrites(ctx, state, cleanupOps) {
+  for (const chunk of _chunkArray(cleanupOps, BATCH_WRITE_MAX_WRITES)) {
+    state.subrequests++;
+    const { status } = await batchWriteDocs(ctx.projectId, ctx.token, chunk.map((op) => op.write), ctx.fetchImpl);
+    for (let i = 0; i < chunk.length; i++) _applyCleanupStatus(state, chunk[i].kind, status[i]?.code ?? GRPC_STATUS_OK);
+  }
+}
+
+async function _executePostPurgeCleanup(ctx, state, deletedCandidates, revisions) {
+  if (deletedCandidates.length === 0) return;
+  const deletedDocPathsByMediaId = _collectDeletedMediaRefs(deletedCandidates, revisions);
+  const mediaIds = Array.from(deletedDocPathsByMediaId.keys());
+  const mediaMap = mediaIds.length > 0 ? await _fetchMediaRefsBatched(ctx, state, mediaIds) : new Map();
+  const cleanupOps = _buildCleanupOps(ctx, deletedCandidates, deletedDocPathsByMediaId, mediaMap, revisions);
+  if (cleanupOps.length > 0) await _executeCleanupWrites(ctx, state, cleanupOps);
+}
+
+function _applyDryRunCounts(ctx, state, candidates) {
+  if (state.subrequests >= ctx.maxSubrequests) {
+    state.capped = true;
+    return;
+  }
+  for (const { col } of candidates) {
+    state.purgedCount++;
+    state.purgedByCollection[col] = (state.purgedByCollection[col] || 0) + 1;
+  }
+}
+
+function _buildPurgeSummary(ctx, state, candidatesCount) {
+  return {
+    status: 'ok',
+    cutoffIso: ctx.cutoffIso,
+    candidatesCount,
+    purgedCount: state.purgedCount,
+    mediaDeletedCount: state.mediaDeletedCount,
+    mediaRefsUpdatedCount: state.mediaRefsUpdatedCount,
+    skippedConflicts: state.skippedConflicts,
+    purgedByCollection: state.purgedByCollection,
+    subrequests: state.subrequests,
+    capped: state.capped,
+    dryRun: ctx.dryRun,
+  };
 }
 
 /**
@@ -650,27 +730,20 @@ export async function purgeExpiredTrash(env, options = {}) {
   };
 
   const candidates = await _collectExpiredCandidates(ctx, state);
-  const revisions = _createRevisionsIndex(ctx, state);
-
-  for (const candidate of candidates) {
-    if (state.subrequests >= ctx.maxSubrequests) {
-      state.capped = true;
-      break;
-    }
-    await _purgeSingleCandidate(ctx, state, candidate, revisions);
+  if (candidates.length === 0) {
+    return _buildPurgeSummary(ctx, state, 0);
+  }
+  if (ctx.dryRun) {
+    _applyDryRunCounts(ctx, state, candidates);
+    return _buildPurgeSummary(ctx, state, candidates.length);
   }
 
-  return {
-    status: 'ok',
-    cutoffIso: ctx.cutoffIso,
-    candidatesCount: candidates.length,
-    purgedCount: state.purgedCount,
-    mediaDeletedCount: state.mediaDeletedCount,
-    mediaRefsUpdatedCount: state.mediaRefsUpdatedCount,
-    skippedConflicts: state.skippedConflicts,
-    purgedByCollection: state.purgedByCollection,
-    subrequests: state.subrequests,
-    capped: state.capped,
-    dryRun: ctx.dryRun,
-  };
+  const revisions = _createRevisionsIndex(ctx, state);
+  const selected = await _prepareSelectedCandidates(ctx, state, candidates, revisions);
+  if (selected.length > 0) {
+    const deletedCandidates = await _executeParentDeletes(ctx, state, selected);
+    await _executePostPurgeCleanup(ctx, state, deletedCandidates, revisions);
+  }
+
+  return _buildPurgeSummary(ctx, state, candidates.length);
 }
