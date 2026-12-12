@@ -199,10 +199,107 @@
       0% { transform: translateX(-100%); }
       100% { transform: translateX(223%); }
     }
+    #pwa-update-toast {
+      position: fixed;
+      bottom: calc(20px + env(safe-area-inset-bottom, 0px));
+      left: 50%;
+      transform: translateX(-50%);
+      width: calc(100% - 32px);
+      max-width: 358px;
+      z-index: 2147482900;
+      box-sizing: border-box;
+      background: #5E1919;
+      color: #FAF3E6;
+      border-radius: 16px;
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.28), 0 4px 10px -4px rgba(0, 0, 0, 0.2);
+      padding: 10px 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      font-family: "IBM Plex Sans Arabic", system-ui, -apple-system, "Segoe UI", Tahoma, sans-serif;
+      animation: pwa-toast-in 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .pwa-update-toast__message {
+      font-size: 13px;
+      font-weight: 500;
+      line-height: 1.35;
+      color: #FAF3E6;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      min-width: 0;
+    }
+    .pwa-update-toast__actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+    .pwa-update-toast__action {
+      background: #E5C06E;
+      color: #5E1919;
+      border: 0;
+      border-radius: 9999px;
+      padding: 6px 14px;
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 700;
+      line-height: 1.25;
+      cursor: pointer;
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.15);
+      transition: background-color 0.15s ease, transform 0.1s ease;
+    }
+    .pwa-update-toast__action:hover {
+      background: #ECCB7E;
+    }
+    .pwa-update-toast__action:active {
+      transform: scale(0.96);
+    }
+    .pwa-update-toast__action:disabled {
+      opacity: 0.7;
+      cursor: default;
+    }
+    .pwa-update-toast__action:focus-visible,
+    .pwa-update-toast__close:focus-visible {
+      outline: 2px solid #FAF3E6;
+      outline-offset: 2px;
+    }
+    .pwa-update-toast__close {
+      background: transparent;
+      color: rgba(250, 243, 230, 0.85);
+      border: 0;
+      border-radius: 9999px;
+      padding: 4px;
+      width: 28px;
+      height: 28px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: color 0.15s ease, background-color 0.15s ease;
+    }
+    .pwa-update-toast__close:hover {
+      color: #FFFFFF;
+      background: rgba(255, 255, 255, 0.1);
+    }
+    @keyframes pwa-toast-in {
+      from {
+        opacity: 0;
+        transform: translate(-50%, 16px);
+      }
+      to {
+        opacity: 1;
+        transform: translate(-50%, 0);
+      }
+    }
     @media (prefers-reduced-motion: reduce) {
       #splash { transition: none; }
       #splash .seal { animation: none; }
       #splash .progress-bar { animation: none; width: 100%; transform: none; background: #C9963F; }
+      #pwa-update-toast { animation: none; }
+      .pwa-update-toast__action, .pwa-update-toast__close { transition: none; }
     }
   </style>
 </head>
@@ -228,5 +325,6 @@
        Cloudflare, SPA transitions into /admin after entering on a public route cannot be blocked
        by proxy Rules and should be filtered in the Cloudflare dashboard when viewing reports. -->
   <script id="cf-web-analytics" src="cf_analytics.js" defer></script>
+  <script src="pwa_update.js" defer data-optional="1"></script>
 </body>
 </html>

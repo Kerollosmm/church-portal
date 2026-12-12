@@ -3031,26 +3031,21 @@ supersede them.
   3. **Graceful degradation & zero runtime cost:** When `SENTRY_AUTH_TOKEN` is unset (fork PRs or unconfigured environments), both workflows emit a `::notice::` and exit 0 while still stripping `.map` files from Hosting builds. Zero changes to Dart code, `pubspec.yaml`, or runtime bundle/APK budgets.
 - **Consequences:** Setting `SENTRY_AUTH_TOKEN` in GitHub Actions Secrets immediately enables full Dart symbolication on web and Android; `/main.*.dart.js.map` is no longer served by Firebase Hosting (`404`).
 
-<<<<<<< HEAD
+## ADR-151 (assigned at merge) — Replace `Intl.v8BreakIterator` Grapheme-Regex Shim with UTF-16 Code-Unit Scanner (`web/boot_splash.js`)
+
+- **Context:** The `Intl.v8BreakIterator` shim (ADR-037, moved from `web/index.html` into `web/boot_splash.js` in PR #266 for strict CSP) ran synchronously on the main thread for every Flutter Web paragraph via `Intl.Segmenter`, allocating a `starts` array of grapheme objects, running up to 11 regexes per grapheme pair, and populating a dead `this._hard` map ignored by `breakType()` (`return 'none'`).
+- **Decision:** Replaced the `Intl.Segmenter` loop in `web/boot_splash.js` with a single-pass UTF-16 `charCodeAt` scanner backed by a 128-entry `Uint16Array` ASCII classification table, fast numeric range checks for Arabic/CJK/combining marks (including tashkeel, variation selectors, and low surrogates), hoisted fallback Unicode regexes (`/[\p{L}\p{N}]/u` and `/[\p{L}]/u`) only for non-ASCII/non-Arabic characters, and removed `this._hard`. Added `web/line_break_shim.test.mjs` verifying zero break-offset mismatches across all 366 bilingual verses in `assets/verses/daily_verses.json` and edge cases plus a median-based performance regression check, and updated `test/pagespeed_test.dart`.
+- **Consequences:** Faster synchronous `adoptText` on both short paragraphs and long Arabic readings with identical line-breaking semantics across Arabic, Latin, CJK, and emoji sequences; Firefox/Safari remain untouched via the `'v8BreakIterator' in Intl` guard.
+
 ## ADR-153 (assigned at merge) — Split Remaining Eager Web Imports & Streamline Cold Boot Pipeline (`stitch/split-web-imports-streamline-cold-boot-jm1`)
 
 - **Context:** After ADR-149 (lazy Sentry backend on `main`), `main.<hash>.dart.js` still eagerly pulled `category_page.dart`, `notify_providers.dart`, `workmanager`, and `package_info_plus`, and cold mobile `app-content-ready` waited on avoidable boot bottlenecks: `fetchpriority="low"` on Firebase JS `modulepreload` tags, eager `SeedData.load()` before `runApp()`, a duplicate `settings/church` one-shot `Source.server` read alongside the live listener, and a nested double `addPostFrameCallback` before `ContentReady.signal()`.
-=======
-## ADR-151 (assigned at merge) — Split Remaining Eager Web Imports & Streamline Cold Boot Pipeline (`stitch/split-web-imports-streamline-cold-boot-jm1-a8ede658-9007-4db2-b3e1-97fe95aef747`)
-
-- **Context:** Building on ADR-149's deferred Sentry backend, `main.<hash>.dart.js` still eagerly pulled `category_page.dart`, `notify_providers.dart`, `workmanager`, and `package_info_plus`, and cold mobile `app-content-ready` waited on four avoidable boot bottlenecks: `fetchpriority="low"` on Firebase JS `modulepreload` tags, eager `SeedData.load()` before `runApp()`, a duplicate `settings/church` one-shot `Source.server` read alongside the live listener, and a nested double `addPostFrameCallback` before `ContentReady.signal()`.
->>>>>>> origin/stitch/split-web-imports-streamline-cold-boot-jm1-a8ede658-9007-4db2-b3e1-97fe95aef747
 - **Decision:**
   1. **Isolated `category_page.dart` (`lib/ui/widgets/custom_section_widgets.dart`):** Extracted `categoryIcon`, `CustomPageCard`, and `BuiltInSectionPages` so `home_page.dart`, `app_shell.dart`, and `common.dart` no longer pull `category_page.dart` into `main.dart.js`.
   2. **Conditional platform stubs (`lib/state/notify_bootstrap*.dart`, `lib/core/app_build_info*.dart`):** Stubbed `notify_providers.dart`, `workmanager`, and `package_info_plus` on web while preserving full Android behavior on IO builds.
   3. **Cold-boot streamlining (`web/index.html`, `lib/main.dart`, `lib/data/content_repository.dart`, `lib/data/stream_watchdog.dart`, `lib/app.dart`):** Removed `fetchpriority="low"` from `firebase-app.js` and `firebase-firestore-pipelines.js` preloads; deferred `SeedData.load()` lazily onto stream fallbacks when Firebase is available; added `SeedGate.listenerGrace` (`3 s`) + `markAbsent()` so the live `settings/church` snapshot resolves the gate without a duplicate one-shot server read; collapsed `_signalContentPainted()` to a single post-frame callback.
-<<<<<<< HEAD
   4. **Bundle guardrails (`tool/check_web_bundle.mjs`):** Tracked `ui/pages/category_page.dart` as a deferred module and forbade `state/notify_providers.dart`, `workmanager`, and `package_info_plus` in `main.dart.js.map` (allowing only Flutter's generated web plugin registrant stubs); Sentry deferral remains ADR-149's `data/error_reporting_sentry.dart` guard only.
 - **Consequences:** `main.<hash>.dart.js` stays within the `1,162,000 B` gzip `-9` ceiling; zero `firestore.rules` or Worker changes; Spark read count reduced by 1 `settings/church` read per cold web boot. Covered by `test/cold_boot_optimization_test.dart`, `test/pagespeed_test.dart`, and `tool/check_web_bundle.test.mjs`.
-=======
-  4. **Bundle guardrails (`tool/check_web_bundle.mjs`):** Tracked `ui/pages/category_page.dart` and `sentry_flutter` as deferred modules alongside `data/error_reporting_sentry.dart` and forbade `state/notify_providers.dart`, `workmanager`, and `package_info_plus` in `main.dart.js.map` (allowing only Flutter's generated web plugin registrant stubs).
-- **Consequences:** `main.<hash>.dart.js` stays well under the 850 KB Brotli target and `1,162,000 B` gzip `-9` ceiling; zero `firestore.rules` or Worker changes; Spark read count reduced by 1 `settings/church` read per cold web boot. Covered by `test/cold_boot_optimization_test.dart`, `test/error_reporting_test.dart`, `test/pagespeed_test.dart`, and `tool/check_web_bundle.test.mjs`.
->>>>>>> origin/stitch/split-web-imports-streamline-cold-boot-jm1-a8ede658-9007-4db2-b3e1-97fe95aef747
 
 
 

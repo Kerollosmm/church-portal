@@ -160,10 +160,11 @@ void main() {
       expect(handler, contains("classList.add('passthrough')"));
     });
 
-    test('Intl.v8BreakIterator is replaced by an Intl.Segmenter shim before Flutter loads', () {
+    test('Intl.v8BreakIterator is replaced by a code-unit scanner shim before Flutter loads', () {
       final shim = bootSplashJs.indexOf("Object.defineProperty(Intl, 'v8BreakIterator'");
       expect(shim, greaterThan(0));
-      expect(bootSplashJs, contains("new Intl.Segmenter(undefined, { granularity: 'grapheme' })"));
+      expect(bootSplashJs, contains('charCodeAt'));
+      expect(bootSplashJs, isNot(contains('Intl.Segmenter')));
       expect(html.indexOf('boot_splash.js'), lessThan(html.indexOf('flutter_bootstrap.js')));
     });
 
