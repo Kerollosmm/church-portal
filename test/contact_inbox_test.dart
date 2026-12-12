@@ -35,6 +35,7 @@ class _InboxBackend implements AdminBackend {
   Future<void> batchWrite({
     Map<(String, String), Map<String, dynamic>> updates = const {},
     List<(String, String)> deletes = const [],
+    bool existingOnly = false,
   }) async {
     for (final entry in updates.entries) {
       writes.add((entry.key.$1, entry.key.$2, Map<String, dynamic>.from(entry.value)));
