@@ -15,7 +15,7 @@ The `lib/data` layer manages all local persistence, remote networking, platform 
 - [`SeedRepository`](content_repository.dart#L60): Offline/unconfigured fallback content repository backed by `SeedData`.
 - [`FirestoreRepository`](content_repository.dart#L453): Live Firestore content repository with fallback guards.
 - [`ContactUnavailableException`](content_repository.dart#L14): Thrown when contact submission is attempted without live Firebase.
-- [`SeedGate`](content_repository.dart#L138): Seeding marker tracker detecting if `settings/church` exists in Firestore (probing `Source.cache` first and triggering a background `Source.server` refresh).
+- [`SeedGate`](content_repository.dart#L167): Seeding marker tracker detecting if `settings/church` exists in Firestore (probing `Source.cache` first and relying on `settings()`'s live `snapshots()` listener on cache hits instead of firing a redundant `Source.server` read).
 - [`guardSeeded`](content_repository.dart#L205): Stream wrapper preventing stranded fallbacks while awaiting seeding confirmation.
 - [`settleFirst`](content_repository.dart#L406): Stream combinator delaying empty cache reads for custom content (`customPatience` 8 s) while settling non-empty cache reads faster (`1.5 s` in PR 6F-1; `isOffline` `0 ms` hook prepared for PR 6F-2).
 - [`watchWithFallback`](stream_watchdog.dart#L15): Bounded stream watchdog for `liturgies`, `seasons`, `settings`, and `features` falling back to `Source.cache` (plus optional `refreshServer`), seed (`settings`/`features` only), or `onMissError` (time-sensitive `liturgies`/`seasons`) on listener stall while keeping the live stream subscribed.
@@ -49,9 +49,10 @@ The `lib/data` layer manages all local persistence, remote networking, platform 
 - [`AppCheckPlan`](app_check_providers.dart#L12): Chosen provider plan across web, Android, Apple, and debug targets.
 - [`selectAppCheckPlan`](app_check_providers.dart#L45): Provider selection algorithm based on platform and debug configuration.
 - [`ensureAppCheckActivated`](app_check_providers.dart#L83): Lazy activation of App Check on first assistant request (deferred with `/ask`).
-- [`ErrorReportingGate`](error_reporting.dart#L22): Reactive gate synchronizing error reporting with the admin feature switch.
-- [`ErrorReporting`](error_reporting.dart#L143): Global telemetry entry point managing Sentry lifecycle and breadcrumbs.
-- [`scrubEvent`](error_reporting.dart#L71), [`scrubBreadcrumb`](error_reporting.dart#L119): Sanitizers eliminating PII, query params, and sensitive contexts.
+- [`ErrorReportingGate`](error_reporting.dart#L24): Reactive gate synchronizing error reporting with the admin feature switch.
+- [`ErrorReporting`](error_reporting.dart#L75): Lightweight, Sentry-free telemetry facade managing early-boot handlers, bounded pre-init buffering, and deferred backend loading.
+- [`ErrorReportingBackend`](error_reporting_backend.dart#L42), [`loadErrorReportingBackend`](error_reporting_loader.dart#L5): Conditional platform loader (`error_reporting_loader_web.dart` uses `deferred as` on web; `error_reporting_loader_io.dart` loads directly on Android/VM).
+- [`SentryErrorReporting`](error_reporting_sentry.dart#L168), [`scrubEvent`](error_reporting_sentry.dart#L55), [`scrubBreadcrumb`](error_reporting_sentry.dart#L95): Deferred Sentry SDK backend and sanitizers eliminating PII, query params, and sensitive contexts.
 - [`installSentryJsGate`](sentry_js_gate.dart#L4): Browser-level gate ensuring web window errors adhere to admin switch and PII scrubbing.
 
 ### AI Assistant & Device Local Stores

@@ -25,21 +25,50 @@ List<Alert> visibleAlerts(Iterable<Alert> alerts, DateTime now) {
   return list;
 }
 
+/// Boundary state key for loaded active alerts with schedule bounds.
+///
+/// Only changes when [now] crosses an actual `startsAt` (`>=`) or `endsAt`
+/// (`>`) of an active alert, allowing `nowProvider.select` to avoid 30s
+/// rebuild churn on `AlertBanner`.
+String alertsScheduleStateKey(Iterable<Alert> alerts, DateTime now) {
+  final buf = StringBuffer();
+  for (final a in alerts) {
+    if (!a.active) continue;
+    if (a.startsAt == null && a.endsAt == null) continue;
+    final started = a.startsAt != null && !now.isBefore(a.startsAt!) ? 1 : 0;
+    final ended = a.endsAt != null && now.isAfter(a.endsAt!) ? 1 : 0;
+    buf.write('a:${a.id}:$started:$ended;');
+  }
+  return buf.toString();
+}
+
 /// ISO weekday (1=Mon..7=Sun) of [now] in Cairo.
 int cairoWeekday(DateTime now) => CairoTime.fromInstant(now).weekday;
 
 // ---------------------------------------------------------------- Digits & phone
 
 const _arabicIndic = ['٠', '١', '٢', '٣', '٤', '٥', '٦', '٧', '٨', '٩'];
-const _persian = ['۰', '۱', '۲', '۳', '۴', '۵', '۶', '۷', '۸', '۹'];
 
-/// Converts Arabic-Indic / Persian digits to ASCII digits.
+/// Converts Arabic-Indic / Persian digits to ASCII digits in a single pass.
 String normalizeDigits(String input) {
-  var s = input;
-  for (var i = 0; i < 10; i++) {
-    s = s.replaceAll(_arabicIndic[i], '$i').replaceAll(_persian[i], '$i');
+  StringBuffer? buf;
+  final len = input.length;
+  for (var i = 0; i < len; i++) {
+    final c = input.codeUnitAt(i);
+    int? mapped;
+    if (c >= 0x0660 && c <= 0x0669) {
+      mapped = 0x0030 + (c - 0x0660);
+    } else if (c >= 0x06F0 && c <= 0x06F9) {
+      mapped = 0x0030 + (c - 0x06F0);
+    }
+    if (mapped != null) {
+      buf ??= StringBuffer()..write(input.substring(0, i));
+      buf.writeCharCode(mapped);
+    } else if (buf != null) {
+      buf.writeCharCode(c);
+    }
   }
-  return s;
+  return buf == null ? input : buf.toString();
 }
 
 /// Converts ASCII digits to Arabic-Indic digits.

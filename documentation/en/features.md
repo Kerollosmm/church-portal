@@ -186,7 +186,7 @@ This document provides a comprehensive, feature-by-feature manual for all 31 cap
 ### 25. Error Reporting & Sentry Observability
 - **Visitor Experience:** Seamless error recovery; uncaught exceptions render friendly fallback cards without crashing the browser session.
 - **Admin Control (`/admin` → Error Reporting):** Master toggle to enable or disable Sentry telemetry; diagnostic "Send Test Error" trigger for owners.
-- **Technical Implementation:** Integrated via `sentry_flutter` (deferred past the first Flutter frame + 500ms in `ErrorReporting.run` with bounded pre-init buffering — ADR-122) with client-side PII scrubbing stripping visitor names, emails, phones, and assistant queries.
+- **Technical Implementation:** Integrated via `sentry_flutter` inside a web-deferred backend chunk (`lib/data/error_reporting_sentry.dart`, loaded via `deferred as` past the first Flutter frame + 500ms in `ErrorReporting.run` with bounded pre-init buffering and skipped when disabled — ADR-122/ADR-149) with client-side PII scrubbing stripping visitor names, emails, phones, and assistant queries.
 
 ### 26. Search Engine Optimization (SEO)
 - **Visitor Experience:** Rich per-route link previews with accurate titles, descriptions, and HTTPS/fallback seal images when shared on WhatsApp, Facebook, or iMessage (`#108`), plus native OS share sheets (`navigator.share` / Android `ACTION_SEND`) with clean clipboard fallback (`#118`), `«{verse}»\n{ref}\n{url}` verse sharing (`#110`), and selectable Katameros readings with per-passage Copy (`#121`).

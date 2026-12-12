@@ -3,6 +3,7 @@ import 'package:timezone/timezone.dart' as tz;
 import 'cairo_time.dart';
 import 'models.dart';
 import 'recurrence_schedule.dart';
+import 'schedule_index.dart';
 
 bool _instantInSeason(Season s, DateTime instant) {
   if (s.startsAt != null && instant.isBefore(s.startsAt!)) return false;
@@ -48,6 +49,24 @@ bool isSeasonAnnounced(Season s, DateTime now) {
 
 List<Season> activeSeasonsAt(Iterable<Season> seasons, DateTime instant) =>
     seasons.where((s) => isSeasonActiveAt(s, instant)).toList();
+
+/// Boundary state key for Cairo date plus active seasons' schedule bounds.
+///
+/// Only changes at Cairo midnight or when [now] crosses a season's `startsAt`,
+/// `endsAt`, or `announceFrom` boundary, allowing `nowProvider.select` to
+/// avoid 30s rebuild churn on `MassSchedulePage` and `siteSearchIndexProvider`.
+String seasonsScheduleStateKey(Iterable<Season> seasons, DateTime now) {
+  final c = CairoTime.fromInstant(now);
+  final buf = StringBuffer('${c.year}-${c.month}-${c.day};');
+  for (final s in seasons) {
+    if (!s.active) continue;
+    final started = s.startsAt != null && !now.isBefore(s.startsAt!) ? 1 : 0;
+    final ended = s.endsAt != null && !now.isBefore(s.endsAt!) ? 1 : 0;
+    final announced = s.announceFrom != null && !now.isBefore(s.announceFrom!) ? 1 : 0;
+    buf.write('s:${s.id}:$started:$ended:$announced;');
+  }
+  return buf.toString();
+}
 
 /// Active seasons that should be visible to visitors at [now] (#142).
 List<Season> announcedSeasonsAt(Iterable<Season> seasons, DateTime now) =>
@@ -182,6 +201,41 @@ bool _hasSuppressingDatedReal(
   return false;
 }
 
+bool _hasSuppressingDatedRealIndexed(
+  Season s,
+  Liturgy l,
+  ScheduleIndex index,
+  tz.TZDateTime dayStart,
+) {
+  final dated = index.seasonalByKey[s.key]?.byDate[tzDayKey(dayStart)];
+  if (dated == null || dated.isEmpty) return false;
+  final replaces = s.replacesOn(dayStart);
+  LiturgyOccurrence? mine;
+  var computedMine = false;
+  for (final d in dated) {
+    if (d.sample) continue;
+    final date = d.date;
+    if (date == null || !_dateInSeason(date, s)) continue;
+    final o = buildLiturgyOccurrence(d, dayStart, 0);
+    if (o == null || !isSeasonActiveAt(s, o.start)) continue;
+    if (replaces) return true;
+    if (!computedMine) {
+      mine = buildLiturgyOccurrence(l, dayStart, 0);
+      computedMine = true;
+    }
+    if (mine == null || _occurrencesOverlap(o, mine)) return true;
+  }
+  return false;
+}
+
+/// Indexed variant of [undatedSuppressedOn] backed by [ScheduleIndex].
+bool undatedSuppressedOnIndexed(Season s, Liturgy l, ScheduleIndex index, tz.TZDateTime dayStart) {
+  if (l.seasonKey != s.key) return false;
+  if (l.date != null && !l.sample) return false;
+  if (l.sample && index.seasonHasRealServicesFor(s)) return true;
+  return _hasSuppressingDatedRealIndexed(s, l, index, dayStart);
+}
+
 /// Does the seasonal service [l] of [s] give way on the Cairo day
 /// [dayStart]? (ADR-043 B4, widened in ADR-045 B5 and ADR-050)
 bool undatedSuppressedOn(Season s, Liturgy l, Iterable<Liturgy> all, tz.TZDateTime dayStart) {
@@ -260,6 +314,90 @@ bool _isActiveOnWeekdayDay(Liturgy l, Season s, tz.TZDateTime day) {
   return o != null && isSeasonActiveAt(s, o.start);
 }
 
+Map<String, List<Season>> _groupActiveSeasonsByKey(Iterable<Season> seasons) {
+  final map = <String, List<Season>>{};
+  for (final s in seasons) {
+    if (s.active) (map[s.key] ??= []).add(s);
+  }
+  return map;
+}
+
+bool _mayOverlapMinutes(Liturgy a, Liturgy b) {
+  final aStart = a.startMinutes;
+  final bStart = b.startMinutes;
+  if (aStart == null || bStart == null) return false;
+  var aEnd = a.endMinutes ?? (aStart + 120);
+  if (aEnd <= aStart) aEnd += 24 * 60;
+  var bEnd = b.endMinutes ?? (bStart + 120);
+  if (bEnd <= bStart) bEnd += 24 * 60;
+  // 60-minute buffer keeps this pre-filter 100% safe across Cairo DST transitions.
+  return aStart < bEnd + 60 && bStart < aEnd + 60;
+}
+
+Map<String, List<Season>> _overlappingOtherSeasonsByKey(
+  Season target,
+  ScheduleIndex index,
+  Map<String, List<Season>> activeSeasonsByKey,
+  tz.TZDateTime rangeStart,
+  tz.TZDateTime rangeEndExclusive,
+) {
+  final out = <String, List<Season>>{};
+  for (final MapEntry(key: key, value: list) in activeSeasonsByKey.entries) {
+    if (key == target.key || index.seasonalByKey[key]?.hasReal != true) continue;
+    for (final s2 in list) {
+      if (_rangeOverlapsSeason(s2, rangeStart, rangeEndExclusive)) {
+        (out[key] ??= []).add(s2);
+      }
+    }
+  }
+  return out;
+}
+
+Liturgy? _otherSeasonServiceHidingIndexed(
+  Liturgy l,
+  Season s,
+  ScheduleIndex index,
+  Map<String, List<Season>> activeSeasonsByKey,
+  tz.TZDateTime dayStart,
+) {
+  if (!l.sample || activeSeasonsByKey.isEmpty) return null;
+  if (l.startMinutes == null) return null;
+
+  LiturgyOccurrence? mine;
+  Liturgy? best;
+  var bestOrder = 1 << 30;
+
+  void scanList(List<Liturgy>? list, List<Season> seasonsForKey) {
+    if (list == null || list.isEmpty) return;
+    for (final d in list) {
+      if (d.sample) continue;
+      final order = index.liturgyOrder[d] ?? 0;
+      if (order >= bestOrder) break;
+      if (!_mayOverlapMinutes(l, d)) continue;
+      mine ??= buildLiturgyOccurrence(l, dayStart, 0);
+      if (mine == null) return;
+      final o = buildLiturgyOccurrence(d, dayStart, 0);
+      if (o == null || !_occurrencesOverlap(o, mine!)) continue;
+      if (seasonsForKey.any((s2) => isSeasonActiveAt(s2, o.start) && !undatedSuppressedOnIndexed(s2, d, index, dayStart))) {
+        best = d;
+        bestOrder = order;
+        break;
+      }
+    }
+  }
+
+  final weekday = dayStart.weekday;
+  final dayKey = tzDayKey(dayStart);
+  for (final MapEntry(key: key, value: seasonsForKey) in activeSeasonsByKey.entries) {
+    if (key == s.key || seasonsForKey.isEmpty) continue;
+    final bucket = index.seasonalByKey[key];
+    if (bucket == null || !bucket.hasReal) continue;
+    scanList(bucket.byWeekday[weekday], seasonsForKey);
+    scanList(bucket.byDate[dayKey], seasonsForKey);
+  }
+  return best;
+}
+
 bool _hasVisibleWeekdayInWindow(
   Liturgy l,
   Season s,
@@ -269,19 +407,114 @@ bool _hasVisibleWeekdayInWindow(
 ) {
   final first = CairoTime.calendarDate(s.startsAt!);
   final last = CairoTime.calendarDate(s.endsAt!);
+  final startDay = CairoTime.at(first.year, first.month, first.day);
   final lastDay = CairoTime.at(last.year, last.month, last.day);
-  var day = CairoTime.at(first.year, first.month, first.day);
+  final cutoffDay = CairoTime.at(first.year, first.month, first.day + 399);
+  final limitDay = lastDay.isAfter(cutoffDay) ? cutoffDay : lastDay;
+  final offset = (l.weekday! - startDay.weekday + 7) % 7;
+  var day = CairoTime.at(startDay.year, startDay.month, startDay.day + offset);
   var sawWeekday = false;
 
-  for (var i = 0; i < 400 && !day.isAfter(lastDay); i++) {
+  while (!day.isAfter(limitDay)) {
     if (_isActiveOnWeekdayDay(l, s, day)) {
       sawWeekday = true;
       if (_isDayVisibleForUndatedSample(l, s, all, seasons, day, crossCheck)) return true;
     }
-    day = CairoTime.at(day.year, day.month, day.day + 1);
+    day = CairoTime.at(day.year, day.month, day.day + 7);
   }
-  if (!day.isAfter(lastDay)) return true;
+  if (lastDay.isAfter(cutoffDay)) return true;
   return !sawWeekday;
+}
+
+bool _hasVisibleWeekdayInWindowIndexed(
+  Liturgy l,
+  Season s,
+  ScheduleIndex index,
+  Map<String, List<Season>> activeSeasonsByKey,
+  bool crossCheck,
+) {
+  final first = CairoTime.calendarDate(s.startsAt!);
+  final last = CairoTime.calendarDate(s.endsAt!);
+  final startDay = CairoTime.at(first.year, first.month, first.day);
+  final lastDay = CairoTime.at(last.year, last.month, last.day);
+  final cutoffDay = CairoTime.at(first.year, first.month, first.day + 399);
+  final limitDay = lastDay.isAfter(cutoffDay) ? cutoffDay : lastDay;
+  final offset = (l.weekday! - startDay.weekday + 7) % 7;
+  var day = CairoTime.at(startDay.year, startDay.month, startDay.day + offset);
+  var sawWeekday = false;
+
+  while (!day.isAfter(limitDay)) {
+    if (_isActiveOnWeekdayDay(l, s, day)) {
+      sawWeekday = true;
+      if (!undatedSuppressedOnIndexed(s, l, index, day) &&
+          (!crossCheck || _otherSeasonServiceHidingIndexed(l, s, index, activeSeasonsByKey, day) == null)) {
+        return true;
+      }
+    }
+    day = CairoTime.at(day.year, day.month, day.day + 7);
+  }
+  if (lastDay.isAfter(cutoffDay)) return true;
+  return !sawWeekday;
+}
+
+bool _datedLiturgyInSeasonIndexed(
+  Liturgy l,
+  Season s,
+  ScheduleIndex index,
+  Map<String, List<Season>> activeSeasonsByKey,
+) {
+  if (!_dateInSeason(l.date!, s)) return false;
+  if (l.sample && index.seasonHasRealServicesFor(s)) return false;
+  final d = CairoTime.calendarDate(l.date!);
+  final day = CairoTime.at(d.year, d.month, d.day);
+  return !undatedSuppressedOnIndexed(s, l, index, day) &&
+      _otherSeasonServiceHidingIndexed(l, s, index, activeSeasonsByKey, day) == null;
+}
+
+bool _crossSeasonCheckIndexed(
+  Liturgy l,
+  Season s,
+  ScheduleIndex index,
+  Map<String, List<Season>> activeSeasonsByKey,
+) {
+  if (!l.sample) return false;
+  for (final key in activeSeasonsByKey.keys) {
+    if (key != s.key && index.seasonalByKey[key]?.hasReal == true) return true;
+  }
+  return false;
+}
+
+bool _liturgyInSeasonIndexed(
+  Liturgy l,
+  Season s,
+  ScheduleIndex index,
+  Map<String, List<Season>> activeSeasonsByKey,
+) {
+  if (l.seasonKey != s.key) return false;
+  if (l.date != null) return _datedLiturgyInSeasonIndexed(l, s, index, activeSeasonsByKey);
+  if (l.sample && index.seasonHasRealServicesFor(s)) return false;
+  if (s.startsAt == null || s.endsAt == null || l.weekday == null) return true;
+
+  final ownDated = index.hasOwnDatedRealServiceFor(s);
+  var overlappingByKey = const <String, List<Season>>{};
+  if (l.sample && _crossSeasonCheckIndexed(l, s, index, activeSeasonsByKey)) {
+    final first = CairoTime.calendarDate(s.startsAt!);
+    final last = CairoTime.calendarDate(s.endsAt!);
+    final startDay = CairoTime.at(first.year, first.month, first.day);
+    final lastDay = CairoTime.at(last.year, last.month, last.day);
+    final cutoffDay = CairoTime.at(first.year, first.month, first.day + 399);
+    final limitDay = lastDay.isAfter(cutoffDay) ? cutoffDay : lastDay;
+    overlappingByKey = _overlappingOtherSeasonsByKey(
+      s,
+      index,
+      activeSeasonsByKey,
+      startDay,
+      CairoTime.at(limitDay.year, limitDay.month, limitDay.day + 1),
+    );
+  }
+  final crossCheck = overlappingByKey.isNotEmpty;
+  if (!ownDated && !crossCheck) return true;
+  return _hasVisibleWeekdayInWindowIndexed(l, s, index, overlappingByKey, crossCheck);
 }
 
 bool _isDayVisibleForUndatedSample(
@@ -359,35 +592,87 @@ List<SeasonListException> seasonListExceptions(
   Iterable<Season> seasons = const [],
   DateTime? from,
   bool includeUnannounced = false,
+  ScheduleIndex? index,
 }) {
   if (!_canHaveSampleExceptions(l, s)) return const [];
+  if (index != null) {
+    if (index.seasonHasRealServicesFor(s)) return const [];
+    final hasOtherReal = index.seasonalByKey.entries.any((e) => e.key != s.key && e.value.hasReal);
+    if (!hasOtherReal) return const [];
+  }
   final visibleSeasons = visibleSeasonsFor(seasons, now: from, includeUnannounced: includeUnannounced).toList();
-  if (!_crossSeasonCheck(l, s, all, visibleSeasons)) return const [];
+  final visibleByKey = _groupActiveSeasonsByKey(visibleSeasons);
+  if (visibleByKey.isEmpty) return const [];
 
   final last = CairoTime.calendarDate(s.endsAt!);
   final lastDay = CairoTime.at(last.year, last.month, last.day);
-  var day = _initialExceptionScanDay(s, from);
+  final startDay = _initialExceptionScanDay(s, from);
+  if (startDay.isAfter(lastDay)) return const [];
+
+  final cutoffDay = CairoTime.at(startDay.year, startDay.month, startDay.day + 399);
+  final limitDay = lastDay.isAfter(cutoffDay) ? cutoffDay : lastDay;
+  final rangeEndExclusive = CairoTime.at(limitDay.year, limitDay.month, limitDay.day + 1);
+
+  final idx = index ?? ScheduleIndex(liturgies: all, seasons: seasons);
+  if (idx.seasonHasRealServicesFor(s)) return const [];
+
+  final overlappingByKey = _overlappingOtherSeasonsByKey(s, idx, visibleByKey, startDay, rangeEndExclusive);
+  if (overlappingByKey.isEmpty) return const [];
+
+  // Narrow scan bounds to the union of overlapping other-season windows.
+  tz.TZDateTime? minOtherStart;
+  tz.TZDateTime? maxOtherEnd;
+  var hasOpenStart = false;
+  var hasOpenEnd = false;
+  for (final list in overlappingByKey.values) {
+    for (final s2 in list) {
+      if (s2.startsAt == null) {
+        hasOpenStart = true;
+      } else {
+        final c = CairoTime.calendarDate(s2.startsAt!);
+        final d = CairoTime.at(c.year, c.month, c.day);
+        if (minOtherStart == null || d.isBefore(minOtherStart)) minOtherStart = d;
+      }
+      if (s2.endsAt == null) {
+        hasOpenEnd = true;
+      } else {
+        final c = CairoTime.calendarDate(s2.endsAt!);
+        final d = CairoTime.at(c.year, c.month, c.day);
+        if (maxOtherEnd == null || d.isAfter(maxOtherEnd)) maxOtherEnd = d;
+      }
+    }
+  }
+
+  final scanStart = (!hasOpenStart && minOtherStart != null && minOtherStart.isAfter(startDay))
+      ? minOtherStart
+      : startDay;
+  final scanLimit = (!hasOpenEnd && maxOtherEnd != null && maxOtherEnd.isBefore(limitDay))
+      ? maxOtherEnd
+      : limitDay;
+  if (scanStart.isAfter(scanLimit)) return const [];
+
+  final offset = (l.weekday! - scanStart.weekday + 7) % 7;
+  var day = CairoTime.at(scanStart.year, scanStart.month, scanStart.day + offset);
 
   final out = <SeasonListException>[];
-  for (var i = 0; i < 400 && !day.isAfter(lastDay); i++) {
-    final by = _exceptionOnDay(l, s, all, visibleSeasons, day);
+  while (!day.isAfter(scanLimit)) {
+    final by = _exceptionOnDayIndexed(l, s, idx, overlappingByKey, day);
     if (by != null) out.add(SeasonListException(DateTime(day.year, day.month, day.day), by));
-    day = CairoTime.at(day.year, day.month, day.day + 1);
+    day = CairoTime.at(day.year, day.month, day.day + 7);
   }
   return out;
 }
 
-Liturgy? _exceptionOnDay(
+Liturgy? _exceptionOnDayIndexed(
   Liturgy l,
   Season s,
-  Iterable<Liturgy> all,
-  List<Season> visibleSeasons,
+  ScheduleIndex index,
+  Map<String, List<Season>> visibleByKey,
   tz.TZDateTime day,
 ) {
-  if (day.weekday != l.weekday) return null;
   final o = buildLiturgyOccurrence(l, day, 0);
-  if (o == null || !isSeasonActiveAt(s, o.start) || undatedSuppressedOn(s, l, all, day)) return null;
-  return otherSeasonServiceHiding(l, s, all, visibleSeasons, day);
+  if (o == null || !isSeasonActiveAt(s, o.start) || undatedSuppressedOnIndexed(s, l, index, day)) return null;
+  return _otherSeasonServiceHidingIndexed(l, s, index, visibleByKey, day);
 }
 
 /// Has [s] ended before the Cairo day of [now] began? Such a season is no
@@ -399,13 +684,13 @@ bool seasonEndedBeforeToday(Season s, DateTime now) {
   return !end.isAfter(CairoTime.startOfDay(CairoTime.fromInstant(now)));
 }
 
-int _compareSeasonLiturgies(Liturgy a, Liturgy b) {
-  final da = a.date ?? DateTime(2000, 1, a.weekday ?? 0);
-  final db = b.date ?? DateTime(2000, 1, b.weekday ?? 0);
-  final c = da.compareTo(db);
-  if (c != 0) return c;
-  final t = (a.startMinutes ?? 0).compareTo(b.startMinutes ?? 0);
-  return t != 0 ? t : a.order.compareTo(b.order);
+final List<DateTime> _weekdaySortDates = List<DateTime>.generate(8, (w) => DateTime(2000, 1, w), growable: false);
+
+DateTime _seasonSortDate(Liturgy l) {
+  final d = l.date;
+  if (d != null) return d;
+  final w = l.weekday ?? 0;
+  return (w >= 0 && w <= 7) ? _weekdaySortDates[w] : DateTime(2000, 1, w);
 }
 
 bool _isContextSeason(Season s, DateTime? now) {
@@ -430,13 +715,30 @@ Map<Season, List<Liturgy>> seasonalSchedule(
   Iterable<Liturgy> all, {
   Iterable<Season>? context,
   DateTime? now,
+  ScheduleIndex? index,
 }) {
   final ctx = (context ?? seasons).where((s) => _isContextSeason(s, now)).toList();
   final sorted = seasons.where((s) => _isListedSeason(s, now)).toList()..sort(_compareSeasonStart);
+  if (sorted.isEmpty) return {};
+
+  final idx = index ?? ScheduleIndex(liturgies: all, seasons: context ?? seasons);
+  final ctxByKey = _groupActiveSeasonsByKey(ctx);
   final map = <Season, List<Liturgy>>{};
   for (final s in sorted) {
-    final ls = all.where((l) => liturgyInSeason(l, s, all, ctx)).toList()..sort(_compareSeasonLiturgies);
-    if (ls.isNotEmpty) map[s] = ls;
+    final bucket = idx.seasonalByKey[s.key];
+    if (bucket == null || bucket.all.isEmpty) continue;
+    final keyed = <(Liturgy, DateTime, int)>[
+      for (final l in bucket.all)
+        if (_liturgyInSeasonIndexed(l, s, idx, ctxByKey)) (l, _seasonSortDate(l), l.startMinutes ?? 0),
+    ];
+    if (keyed.isEmpty) continue;
+    keyed.sort((a, b) {
+      final c = a.$2.compareTo(b.$2);
+      if (c != 0) return c;
+      final t = a.$3.compareTo(b.$3);
+      return t != 0 ? t : a.$1.order.compareTo(b.$1.order);
+    });
+    map[s] = [for (final item in keyed) item.$1];
   }
   return map;
 }

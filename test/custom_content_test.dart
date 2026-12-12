@@ -2346,10 +2346,14 @@ void main() {
       await tester.pumpAndSettle();
 
       // On 1280x800, scroll down to bring featured pages into viewport
-      await tester.drag(find.byType(CustomScrollView), const Offset(0, -500));
+      final featuredFinder = find.byKey(const ValueKey('home-featuredPages'));
+      await tester.scrollUntilVisible(
+        featuredFinder,
+        400,
+        scrollable: find.descendant(of: find.byType(CustomScrollView), matching: find.byType(Scrollable)).first,
+      );
       await tester.pumpAndSettle();
 
-      final featuredFinder = find.byKey(const ValueKey('home-featuredPages'));
       expect(featuredFinder, findsOneWidget);
       final singleCardFinder = find.byKey(Key('featuredPage-${p1.slug}'));
       expect(singleCardFinder, findsOneWidget);
@@ -2939,13 +2943,20 @@ void main() {
       );
 
       final (router, _) = await _pump(tester, '/church-activities', size: const Size(420, 3000), repo: repoAll);
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('sectionPage-extra-church-activities')),
+        400,
+        scrollable: find.byType(Scrollable).last,
+      );
       expect(find.byKey(const Key('sectionPage-extra-church-activities')), findsOneWidget);
       expect(find.text('Extra Activities & choirs'), findsOneWidget);
 
       for (final sec in BuiltInSections.all) {
         router.go('/${sec.slug}');
         await tester.pumpAndSettle();
-        expect(find.byKey(Key('sectionPage-extra-${sec.slug}')), findsOneWidget, reason: '/${sec.slug}');
+        final secCard = find.byKey(Key('sectionPage-extra-${sec.slug}'));
+        await tester.scrollUntilVisible(secCard, 400, scrollable: find.byType(Scrollable).last);
+        expect(secCard, findsOneWidget, reason: '/${sec.slug}');
         expect(tester.takeException(), isNull, reason: '/${sec.slug}');
       }
 
@@ -3419,6 +3430,7 @@ void main() {
       );
       await tester.pump();
       await tester.pump();
+      await tester.scrollUntilVisible(find.byType(SkeletonList), 400, scrollable: find.byType(Scrollable).last);
       expect(find.byType(SkeletonList), findsOneWidget);
       expect(find.byType(EmptyState), findsNothing);
       expect(find.text('Our priests'), findsNothing);
@@ -3435,6 +3447,11 @@ void main() {
         ),
       ]);
       await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('sectionPage-about-guide')),
+        400,
+        scrollable: find.byType(Scrollable).last,
+      );
       expect(find.byKey(const Key('sectionPage-about-guide')), findsOneWidget);
       expect(find.byType(SkeletonList), findsNothing);
       expect(find.byType(EmptyState), findsNothing);
@@ -3457,6 +3474,7 @@ void main() {
       );
       await tester.pump();
       await tester.pump();
+      await tester.scrollUntilVisible(find.byType(SkeletonList), 400, scrollable: find.byType(Scrollable).last);
       expect(find.byType(SkeletonList), findsOneWidget);
       expect(find.byType(EmptyState), findsNothing);
       expect(find.text('Our priests'), findsNothing);
@@ -6267,6 +6285,102 @@ void main() {
 
       await _pump(tester, '/section/does-not-exist');
       expect(find.byKey(const Key('categoryShare')), findsNothing);
+    });
+  });
+
+  group('CustomContentIndex', () {
+    test('builds public pages, grouped entries, non-empty categories, and O(1) slug sets in one pass', () {
+      final now = DateTime.utc(2026, 12, 5, 10, 0);
+      final categories = [
+        const CustomCategory(id: 'c2', slug: 'sec-b', nameAr: 'ب', order: 2),
+        const CustomCategory(id: 'c1', slug: 'sec-a', nameAr: 'أ', order: 1),
+        const CustomCategory(id: 'c-dup', slug: 'sec-a', nameAr: 'مكرر', order: 3),
+        const CustomCategory(id: 'c-empty', slug: 'sec-empty', nameAr: 'فارغ', order: 0),
+        const CustomCategory(id: 'c-hidden', slug: 'sec-hidden', nameAr: 'مخفي', visible: false),
+      ];
+      final entries = [
+        CategoryEntry(id: 'e2', categoryId: 'c1', titleAr: 'ثاني', order: 2),
+        CategoryEntry(id: 'e1', categoryId: 'c1', titleAr: 'أول', order: 1),
+        CategoryEntry(id: 'e-tie', categoryId: 'c1', titleAr: 'أول مكرر', order: 1),
+        CategoryEntry(id: 'e-hidden', categoryId: 'c-empty', titleAr: 'مخفي', visible: false),
+        CategoryEntry(id: 'e-future', categoryId: 'c-empty', titleAr: 'مستقبلي', startsAt: DateTime.utc(2026, 12, 6)),
+      ];
+      final pages = [
+        CustomPage(
+          id: 'p-sec',
+          slug: 'sec-page',
+          titleAr: 'صفحة قسم',
+          placement: PagePlacements.section,
+          categoryId: 'c2',
+          order: 2,
+        ),
+        CustomPage(
+          id: 'p-link',
+          slug: 'link-page',
+          titleAr: 'صفحة رابط',
+          placement: PagePlacements.link,
+          order: 1,
+        ),
+        CustomPage(
+          id: 'p-expired',
+          slug: 'expired-page',
+          titleAr: 'منتهية',
+          placement: PagePlacements.section,
+          categoryId: 'c-empty',
+          endsAt: DateTime.utc(2026, 12, 4),
+        ),
+      ];
+
+      final index = CustomContentIndex.build(
+        categories: categories,
+        entries: entries,
+        pages: pages,
+        now: now,
+      );
+
+      expect(index.pages.map((p) => p.id).toList(), publicPages(pages, now: now).map((p) => p.id).toList());
+      expect(index.publicPageSlugs, {'link-page', 'sec-page'});
+      expect(
+        index.nonEmptyCategories.map((c) => c.id).toList(),
+        publicNonEmptyCategories(categories, entries, pages, now: now).map((c) => c.id).toList(),
+      );
+      expect(index.nonEmptyCategories.map((c) => c.id).toList(), ['c1', 'c2']);
+      expect(index.publicCategorySlugs, {'sec-a', 'sec-b'});
+      expect(index.entriesFor('c1').map((e) => e.id).toList(), ['e1', 'e-tie', 'e2']);
+      expect(index.entriesFor('c2'), isEmpty);
+      expect(index.sectionPagesFor('c2').map((p) => p.id).toList(), ['p-sec']);
+      expect(index.hasContent('c1'), isTrue);
+      expect(index.hasContent('c2'), isTrue);
+      expect(index.hasContent('c-empty'), isFalse);
+
+      // O(1) slug-set lookups in isPageBlockVisible match Iterable lookups.
+      final f = FeatureSettings.defaults;
+      for (final url in const [
+        '/page/link-page',
+        '/page/expired-page',
+        '/page/missing',
+        '/section/sec-a',
+        '/section/sec-empty',
+        '/section/missing',
+        'https://example.com',
+      ]) {
+        final block = PageBlock(type: BlockTypes.link, textAr: 'رابط', url: url);
+        expect(
+          isPageBlockVisible(
+            block,
+            features: f,
+            pageSlugs: index.publicPageSlugs,
+            categorySlugs: index.publicCategorySlugs,
+          ),
+          isPageBlockVisible(
+            block,
+            features: f,
+            pages: index.pages,
+            categories: index.nonEmptyCategories,
+          ),
+          reason: 'url=$url',
+        );
+      }
     });
   });
 }

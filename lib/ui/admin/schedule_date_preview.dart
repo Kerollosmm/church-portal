@@ -87,6 +87,22 @@ class _ScheduleDatePreviewSheetState extends State<ScheduleDatePreviewSheet> {
   late TimeOfDay _time;
   bool _includeInactive = false;
 
+  // Cached per (liturgies, seasons, includeInactive) so date/time switches reuse one ScheduleIndex.
+  List<Liturgy>? _indexLiturgies;
+  List<Season>? _indexSeasons;
+  bool? _indexIncludeInactive;
+  List<Season>? _previewSeasons;
+  ScheduleIndex? _scheduleIndex;
+
+  // Memoized _PreviewData per (_day, _time, _includeInactive, liturgies, seasons, features).
+  DateTime? _memoDay;
+  TimeOfDay? _memoTime;
+  bool? _memoIncludeInactive;
+  List<Liturgy>? _memoLiturgies;
+  List<Season>? _memoSeasons;
+  FeatureSettings? _memoFeatures;
+  _PreviewData? _memoData;
+
   @override
   void initState() {
     super.initState();
@@ -99,21 +115,63 @@ class _ScheduleDatePreviewSheetState extends State<ScheduleDatePreviewSheet> {
     _time = TimeOfDay(hour: now.hour, minute: now.minute);
   }
 
+  ScheduleIndex _ensureScheduleIndex() {
+    if (_scheduleIndex != null &&
+        identical(_indexLiturgies, widget.liturgies) &&
+        identical(_indexSeasons, widget.seasons) &&
+        _indexIncludeInactive == _includeInactive) {
+      return _scheduleIndex!;
+    }
+    final previewSeasons = seasonsForVisitorPreview(widget.seasons, includeInactive: _includeInactive);
+    final idx = ScheduleIndex(liturgies: widget.liturgies, seasons: previewSeasons);
+    _indexLiturgies = widget.liturgies;
+    _indexSeasons = widget.seasons;
+    _indexIncludeInactive = _includeInactive;
+    _previewSeasons = previewSeasons;
+    _scheduleIndex = idx;
+    return idx;
+  }
+
   _PreviewData _resolve() {
+    final cached = _memoData;
+    if (cached != null &&
+        _memoDay == _day &&
+        _memoTime == _time &&
+        _memoIncludeInactive == _includeInactive &&
+        identical(_memoLiturgies, widget.liturgies) &&
+        identical(_memoSeasons, widget.seasons) &&
+        identical(_memoFeatures, widget.features)) {
+      return cached;
+    }
+    final idx = _ensureScheduleIndex();
     final dayStart = CairoTime.at(_day.year, _day.month, _day.day);
     final simInstant = CairoTime.at(_day.year, _day.month, _day.day, _time.hour * 60 + _time.minute);
     final source = ScheduleSource(
       liturgies: widget.liturgies,
-      seasons: seasonsForVisitorPreview(widget.seasons, includeInactive: _includeInactive),
+      seasons: _previewSeasons!,
       opts: widget.features.programOptions,
       includeUnannounced: true,
     );
-    return _PreviewData(
-      snapshot: resolveDayScheduleSnapshot(source, day: dayStart, simInstant: simInstant, storedSeasons: widget.seasons),
+    final data = _PreviewData(
+      snapshot: resolveDayScheduleSnapshot(
+        source,
+        day: dayStart,
+        simInstant: simInstant,
+        storedSeasons: widget.seasons,
+        index: idx,
+      ),
       features: widget.features.effectiveAt(simInstant),
       opts: widget.features.programOptions,
       time: _time,
     );
+    _memoDay = _day;
+    _memoTime = _time;
+    _memoIncludeInactive = _includeInactive;
+    _memoLiturgies = widget.liturgies;
+    _memoSeasons = widget.seasons;
+    _memoFeatures = widget.features;
+    _memoData = data;
+    return data;
   }
 
   Future<void> _pickDate() async {

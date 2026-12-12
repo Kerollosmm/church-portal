@@ -7,10 +7,96 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/document_lang.dart';
 import '../../core/l10n.dart';
 import '../../core/theme.dart';
+import '../../domain/custom_content.dart';
 import '../../domain/features.dart';
+import '../../domain/models.dart';
 import '../../domain/site_search.dart';
 import '../../state/providers.dart';
 import '../widgets/common.dart';
+
+/// Snapshot of the pre-normalized [SearchIndex], active feature toggles, and
+/// per-collection stream readiness phases watched by `/search`.
+typedef SearchIndexSnapshot = ({
+  SearchIndex index,
+  FeatureSettings features,
+  SearchSourceStates sources,
+});
+
+SearchSourcePhase _searchSourcePhaseOf(AsyncValue<Object?> value) {
+  if (value.hasValue) return SearchSourcePhase.ready;
+  if (value.isLoading) return SearchSourcePhase.loading;
+  if (value.hasError) return SearchSourcePhase.error;
+  return SearchSourcePhase.loading;
+}
+
+/// Derived Riverpod provider that builds an immutable [SearchIndex] once per
+/// content snapshot, feature-toggle change, or schedule/validity time boundary,
+/// so typing on `/search` only executes `index.query(_query)`.
+final searchIndexProvider = Provider<SearchIndexSnapshot>((ref) {
+  final features = ref.watch(featuresProvider);
+  final liturgies = ref.watch(liturgiesProvider);
+  final seasons = ref.watch(seasonsProvider);
+  final meetings = ref.watch(meetingsProvider);
+  final activities = ref.watch(activitiesProvider);
+  final facilities = ref.watch(facilitiesProvider);
+  final priests = ref.watch(priestsProvider);
+  final saints = ref.watch(saintsProvider);
+  final milestones = ref.watch(milestonesProvider);
+  final categories = ref.watch(categoriesProvider);
+  final entries = ref.watch(entriesProvider);
+  final pages = ref.watch(customPagesProvider);
+
+  final seasonsList = seasons.value ?? const <Season>[];
+  final entriesList = entries.value ?? const <CategoryEntry>[];
+  final pagesList = pages.value ?? const <CustomPage>[];
+
+  ref.watch(nowProvider.select((n) => (
+        hasValue: n.hasValue,
+        key: searchTimeBoundaryKey(
+          now: n.value ?? DateTime.now(),
+          seasons: seasonsList,
+          pages: pagesList,
+          entries: entriesList,
+        ),
+      )));
+  final now = ref.read(nowProvider).value ?? DateTime.now();
+
+  final input = SiteSearchInput(
+    features: features,
+    now: now,
+    liturgies: liturgies.value ?? const [],
+    seasons: seasonsList,
+    meetings: meetings.value ?? const [],
+    activities: activities.value ?? const [],
+    facilities: facilities.value ?? const [],
+    priests: priests.value ?? const [],
+    saints: saints.value ?? const [],
+    milestones: milestones.value ?? const [],
+    categories: categories.value ?? const [],
+    entries: entriesList,
+    pages: pagesList,
+  );
+
+  final sources = SearchSourceStates(
+    liturgies: _searchSourcePhaseOf(liturgies),
+    seasons: _searchSourcePhaseOf(seasons),
+    meetings: _searchSourcePhaseOf(meetings),
+    activities: _searchSourcePhaseOf(activities),
+    facilities: _searchSourcePhaseOf(facilities),
+    priests: _searchSourcePhaseOf(priests),
+    saints: _searchSourcePhaseOf(saints),
+    milestones: _searchSourcePhaseOf(milestones),
+    categories: _searchSourcePhaseOf(categories),
+    entries: _searchSourcePhaseOf(entries),
+    pages: _searchSourcePhaseOf(pages),
+  );
+
+  return (
+    index: SearchIndex(input),
+    features: features,
+    sources: sources,
+  );
+});
 
 /// Strings only this deferred chunk uses (registered before it builds).
 const Map<String, List<String>> searchPageStrings = {
@@ -118,60 +204,6 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     _controller.clear();
     _focus.requestFocus();
     _commit('', updateRoute: true);
-  }
-
-  static SearchSourcePhase _phaseOf(AsyncValue<Object?> value) {
-    if (value.hasValue) return SearchSourcePhase.ready;
-    if (value.isLoading) return SearchSourcePhase.loading;
-    if (value.hasError) return SearchSourcePhase.error;
-    return SearchSourcePhase.loading;
-  }
-
-  ({SiteSearchInput input, SearchSourceStates sources}) _watchSearchData() {
-    final features = ref.watch(featuresProvider);
-    final now = ref.watch(nowProvider).value ?? DateTime.now();
-    final liturgies = ref.watch(liturgiesProvider);
-    final seasons = ref.watch(seasonsProvider);
-    final meetings = ref.watch(meetingsProvider);
-    final activities = ref.watch(activitiesProvider);
-    final facilities = ref.watch(facilitiesProvider);
-    final priests = ref.watch(priestsProvider);
-    final saints = ref.watch(saintsProvider);
-    final milestones = ref.watch(milestonesProvider);
-    final categories = ref.watch(categoriesProvider);
-    final entries = ref.watch(entriesProvider);
-    final pages = ref.watch(customPagesProvider);
-
-    return (
-      input: SiteSearchInput(
-        features: features,
-        now: now,
-        liturgies: liturgies.value ?? const [],
-        seasons: seasons.value ?? const [],
-        meetings: meetings.value ?? const [],
-        activities: activities.value ?? const [],
-        facilities: facilities.value ?? const [],
-        priests: priests.value ?? const [],
-        saints: saints.value ?? const [],
-        milestones: milestones.value ?? const [],
-        categories: categories.value ?? const [],
-        entries: entries.value ?? const [],
-        pages: pages.value ?? const [],
-      ),
-      sources: SearchSourceStates(
-        liturgies: _phaseOf(liturgies),
-        seasons: _phaseOf(seasons),
-        meetings: _phaseOf(meetings),
-        activities: _phaseOf(activities),
-        facilities: _phaseOf(facilities),
-        priests: _phaseOf(priests),
-        saints: _phaseOf(saints),
-        milestones: _phaseOf(milestones),
-        categories: _phaseOf(categories),
-        entries: _phaseOf(entries),
-        pages: _phaseOf(pages),
-      ),
-    );
   }
 
   void _retryFailedSources(FeatureSettings features, SearchSourceStates sources) {
@@ -311,10 +343,10 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       groups = const <SearchResultGroup>[];
       viewState = const SearchViewState(kind: SearchViewKind.idle);
     } else {
-      final watched = _watchSearchData();
-      features = watched.input.features;
-      sources = watched.sources;
-      groups = searchSite(_query, watched.input);
+      final snapshot = ref.watch(searchIndexProvider);
+      features = snapshot.features;
+      sources = snapshot.sources;
+      groups = snapshot.index.query(_query);
       viewState = resolveSearchViewState(
         hasQuery: true,
         groups: groups,

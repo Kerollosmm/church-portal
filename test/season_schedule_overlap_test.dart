@@ -375,10 +375,11 @@ void main() {
       await pump(tester, const MassSchedulePage(), cairo(2027, 3, 16, 7, 30), p7, [lent27],
           theme: ThemePresets.fasting, scroll: false);
       final other = find.widgetWithText(ChoiceChip, 'باقي الأيام');
-      await tester.ensureVisible(other);
+      await tester.scrollUntilVisible(other, 300, scrollable: find.byType(Scrollable).first);
       await tester.pumpAndSettle();
       await tester.tap(other);
       await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(find.text('خدمة tue-real'), 300, scrollable: find.byType(Scrollable).first);
       expect(find.text('خدمة tue-real'), findsOneWidget);
       expect(find.byKey(const Key('notHeldToday')), findsNothing);
     });

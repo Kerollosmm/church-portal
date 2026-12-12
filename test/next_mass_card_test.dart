@@ -115,6 +115,7 @@ void main() {
     await tester.pump();
 
     expect(find.byType(SkeletonList), findsNothing);
+    await tester.scrollUntilVisible(find.byType(LiturgyCard), 300, scrollable: find.byType(Scrollable).first);
     expect(find.byType(LiturgyCard), findsOneWidget);
     expect(find.text('قداس اليوم الحي'), findsWidgets);
     expect(tester.takeException(), isNull);
@@ -178,17 +179,37 @@ void main() {
     await tester.pump();
 
     // Weekly schedule stays unblocked while surfacing seasons unavailability notice; NextMassCard waits/errors safely.
-    expect(find.byType(LiturgyCard), findsOneWidget);
-    expect(find.byKey(const Key('seasonsErrorNotice')), findsOneWidget);
     expect(find.byType(ErrorState), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('seasonsErrorNotice')),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.byKey(const Key('seasonsErrorNotice')), findsOneWidget);
+    await tester.scrollUntilVisible(find.byType(LiturgyCard), 300, scrollable: find.byType(Scrollable).first);
+    expect(find.byType(LiturgyCard), findsOneWidget);
     expect(tester.takeException(), isNull);
 
     // Toggle seasonal switch ON -> shows ErrorState + retry instead of fake empty state.
-    await tester.ensureVisible(find.byType(SwitchListTile));
+    await tester.scrollUntilVisible(find.byType(SwitchListTile), -300, scrollable: find.byType(Scrollable).first);
     await tester.pump();
     await tester.tap(find.byType(SwitchListTile));
     await tester.pump();
-    expect(find.byType(ErrorState), findsNWidgets(2));
+    final nextMassError = find.descendant(of: find.byType(NextMassCard), matching: find.byType(ErrorState));
+    await tester.scrollUntilVisible(nextMassError, -300, scrollable: find.byType(Scrollable).first);
+    expect(nextMassError, findsOneWidget);
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, -400));
+    await tester.pump();
+    expect(
+      find.byWidgetPredicate((w) => w is ErrorState).evaluate().length,
+      greaterThanOrEqualTo(1),
+    );
+    expect(
+      find.byType(ErrorState).evaluate().any(
+        (e) => e.findAncestorWidgetOfExactType<NextMassCard>() == null,
+      ),
+      isTrue,
+    );
     expect(find.byKey(const Key('noCurrentSeasons')), findsNothing);
     expect(tester.takeException(), isNull);
   });

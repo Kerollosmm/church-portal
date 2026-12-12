@@ -85,19 +85,15 @@ List<LiturgyOccurrence> computeLiturgyOccurrences(
   List<Liturgy> liturgies,
   List<Season> seasons,
   tz.TZDateTime cNow,
-) {
-  final list = <LiturgyOccurrence>[];
-  for (var d = 0; d < 60; d++) {
-    list.addAll(occurrencesForDay(
+) =>
+    occurrencesForDayRange(
       liturgies: liturgies,
       seasons: seasons,
-      day: CairoTime.at(cNow.year, cNow.month, cNow.day + d),
-      dayOffset: d,
+      startDay: cNow,
+      dayCount: 60,
+      startOffset: 0,
       now: cNow,
-    ));
-  }
-  return list;
-}
+    );
 
 /// Computes meeting occurrences for up to 60 days in Cairo time.
 List<MeetingOccurrence> computeMeetingOccurrences(

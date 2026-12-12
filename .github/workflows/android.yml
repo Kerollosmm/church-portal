@@ -56,6 +56,34 @@ jobs:
           check app-armeabi-v7a-release.apk ${{ vars.APK_ARM32_MAX || 18874368 }}
       - run: rm -f "$RUNNER_TEMP/release.jks"
         if: always()
+      - name: Upload Android debug symbols to Sentry
+        # ELF .symbols files in build/symbols match libapp.so frames by embedded
+        # GNU Build ID (debug-files upload does not accept --release/--dist);
+        # creating/finalizing the release registers the matching release slug.
+        env:
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+          SENTRY_ORG: ${{ vars.SENTRY_ORG || 'kerollos-0e' }}
+          SENTRY_PROJECT: ${{ vars.SENTRY_PROJECT || 'church-portal' }}
+          SENTRY_URL: ${{ vars.SENTRY_URL || 'https://de.sentry.io' }}
+        run: |
+          set -euo pipefail
+          if [ -z "$SENTRY_AUTH_TOKEN" ]; then
+            echo "::notice::SENTRY_AUTH_TOKEN is not set — skipping Sentry Android debug symbol upload"
+            exit 0
+          fi
+          if [ ! -d build/symbols ]; then
+            echo "::warning::build/symbols directory not found — skipping Sentry Android debug symbol upload"
+            exit 0
+          fi
+          SENTRY_CLI="$RUNNER_TEMP/sentry-cli"
+          bash tool/install_sentry_cli.sh "$SENTRY_CLI"
+          APP_VERSION=$(sed -n 's/^version: *//p' pubspec.yaml | head -1)
+          BUILD=${APP_VERSION#*+}
+          SENTRY_RELEASE="church-portal@${APP_VERSION}+${GITHUB_SHA:0:7}"
+          echo "::notice::Uploading Android debug symbols to Sentry (release=$SENTRY_RELEASE, dist=$BUILD, org=$SENTRY_ORG, project=$SENTRY_PROJECT)"
+          "$SENTRY_CLI" releases new "$SENTRY_RELEASE"
+          "$SENTRY_CLI" debug-files upload --include-sources build/symbols
+          "$SENTRY_CLI" releases finalize "$SENTRY_RELEASE"
       - uses: actions/upload-artifact@v5
         with: { name: apk, path: build/app/outputs/flutter-apk/*.apk, retention-days: 14 }
       - name: GitHub Release (tags only)

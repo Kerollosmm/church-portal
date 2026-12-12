@@ -16,6 +16,18 @@ class LiturgyOccurrence {
   bool isHappeningAt(DateTime instant) => !instant.isBefore(start) && instant.isBefore(end);
 
   @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is LiturgyOccurrence &&
+          other.liturgy == liturgy &&
+          other.start == start &&
+          other.end == end &&
+          other.dayOffset == dayOffset);
+
+  @override
+  int get hashCode => Object.hash(liturgy, start, end, dayOffset);
+
+  @override
   String toString() => 'LiturgyOccurrence(${liturgy.id}, $start-$end, +$dayOffset)';
 }
 
@@ -44,8 +56,10 @@ class ValidityWindow {
 
 /// Whether the Cairo calendar date of [day] falls inside the inclusive
 /// `[validFrom, validUntil]` window (`null` = unbounded).
-bool isWithinValidityDates(DateTime? validFrom, DateTime? validUntil, DateTime day) =>
-    ValidityWindow(validFrom: validFrom, validUntil: validUntil).contains(day);
+bool isWithinValidityDates(DateTime? validFrom, DateTime? validUntil, DateTime day) {
+  if (validFrom == null && validUntil == null) return true;
+  return ValidityWindow(validFrom: validFrom, validUntil: validUntil).contains(day);
+}
 
 DateTime _effectiveStartDate(DateTime todayCal, ValidityWindow window) {
   final from = window.fromCal;

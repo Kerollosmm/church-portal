@@ -31,6 +31,22 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
   /// Audience filter of the seasonal lists (ADR-041); '' = everyone.
   String _audience = '';
 
+  List<Liturgy>? _indexedLits;
+  List<Season>? _indexedSeasons;
+  ScheduleIndex? _scheduleIndex;
+
+  ScheduleIndex _indexFor(List<Liturgy> lits, List<Season> seasons) {
+    final cached = _scheduleIndex;
+    if (cached != null && identical(_indexedLits, lits) && identical(_indexedSeasons, seasons)) {
+      return cached;
+    }
+    final next = ScheduleIndex(liturgies: lits, seasons: seasons);
+    _indexedLits = lits;
+    _indexedSeasons = seasons;
+    _scheduleIndex = next;
+    return next;
+  }
+
   String _tabLabel(ScheduleTab t) => switch (t) {
         ScheduleTab.all => context.tr('allCategories'),
         ScheduleTab.friday => context.tr('friday'),
@@ -44,7 +60,7 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
   Widget build(BuildContext context) {
     final lits = ref.watch(liturgiesProvider);
     final seasons = ref.watch(seasonsProvider);
-    final now = ref.watch(nowProvider).value ?? DateTime.now();
+    final now = ref.watch(seasonsScheduleNowProvider);
 
     // Open the seasonal view by default while a season that REPLACES the
     // regular schedule is in effect (an additive evening revival keeps the
@@ -60,6 +76,7 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
     final loadedSeasons = seasons.value;
     final allLits = loadedLits ?? const <Liturgy>[];
     final allSeasons = loadedSeasons ?? const <Season>[];
+    final scheduleIndex = _indexFor(allLits, allSeasons);
     final primaryEmpty = loadedLits != null && loadedSeasons != null && loadedLits.isEmpty && loadedSeasons.isEmpty;
     final linked = linkedBuiltInState(ref, BuiltInSections.schedule);
     final waitingForPages = primaryEmpty && linked.waiting;
@@ -69,7 +86,7 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
         !waitingForPages &&
         lits.hasValue &&
         ((!seasons.hasValue && seasons.hasError) ||
-            computeNextMass(liturgies: allLits, seasons: allSeasons, now: now).next == null);
+            computeNextMass(liturgies: allLits, seasons: allSeasons, now: now, index: scheduleIndex).next == null);
 
     return PageBody(
       header: CustomizablePageHeader(
@@ -136,10 +153,10 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
         else if (_seasons && seasons.hasError && !seasons.hasValue)
           ErrorState(onRetry: () => ref.invalidate(seasonsProvider))
         else if (!suppressEmpty && _seasons)
-          ..._seasonal(context, allSeasons, allLits, now)
+          ..._seasonal(context, allSeasons, allLits, now, scheduleIndex)
         else if (!suppressEmpty) ...[
           if (!seasons.hasValue && seasons.hasError) _seasonsErrorNotice(context),
-          ..._weekly(context, allLits, allSeasons, now),
+          ..._weekly(context, allLits, allSeasons, now, scheduleIndex),
         ],
       ],
     );
@@ -195,7 +212,13 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
         ),
       );
 
-  List<Widget> _weekly(BuildContext context, List<Liturgy> all, List<Season> seasons, DateTime now) {
+  List<Widget> _weekly(
+    BuildContext context,
+    List<Liturgy> all,
+    List<Season> seasons,
+    DateTime now,
+    ScheduleIndex scheduleIndex,
+  ) {
     final list = regularLiturgiesForTab(all, _tab, now: now);
     final vespers = vespersAndPraiseForTab(all, _tab, now: now);
     final special = upcomingSpecialLiturgies(all, now);
@@ -206,13 +229,15 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
       all,
       context: seasons,
       now: now,
+      index: scheduleIndex,
     );
     final showWeekday = _tab == ScheduleTab.all || _tab == ScheduleTab.other;
     // Regular services a season supersedes today: the same function as the
     // home card, so the tab marks them «لا يُقام اليوم» (ADR-050).
     final today = CairoTime.startOfDay(CairoTime.fromInstant(now));
     final notToday = {
-      for (final l in regularSupersededOn(liturgies: all, seasons: seasons, day: today, now: now)) l.id,
+      for (final l in regularSupersededOn(liturgies: all, seasons: seasons, day: today, now: now, index: scheduleIndex))
+        l.id,
     };
     // A dated one-off (a special service or vespers) superseded today is
     // marked too; [regularSupersededOn] only names one dated today
@@ -234,6 +259,7 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
           seasons: seasons,
           day: CairoTime.fromInstant(day),
           now: now,
+          index: scheduleIndex,
         ).any((x) => x.id == l.id);
     return [
       for (final e in revivals.entries) ...[
@@ -244,7 +270,8 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
         ),
         Padding(padding: const EdgeInsets.only(bottom: Space.s), child: ProgramDetails(e.key.program)),
         // No audience chips in this view: never filter (Sentry review).
-        ..._seasonCards(context, e.value, parallel, season: e.key, all: all, seasons: seasons, now: now),
+        ..._seasonCards(context, e.value, parallel,
+            season: e.key, all: all, seasons: seasons, now: now, scheduleIndex: scheduleIndex),
       ],
       // One-off dated services outside any season (e.g. a feast or New
       // Year's Eve), which the weekly tabs cannot show.
@@ -307,9 +334,15 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
     ];
   }
 
-  List<Widget> _seasonal(BuildContext context, List<Season> seasons, List<Liturgy> all, DateTime now) {
+  List<Widget> _seasonal(
+    BuildContext context,
+    List<Season> seasons,
+    List<Liturgy> all,
+    DateTime now,
+    ScheduleIndex scheduleIndex,
+  ) {
     // A season that ended before today is no longer listed (ADR-054).
-    final grouped = seasonalSchedule(seasons, all, now: now);
+    final grouped = seasonalSchedule(seasons, all, now: now, index: scheduleIndex);
     final opts = ref.watch(featuresProvider.select((f) => f.programOptions));
     final allSeasonal = grouped.values.expand((l) => l).toList();
     // One map for every season shown, but two disjoint seasons never pair
@@ -369,7 +402,7 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
         out.add(Padding(padding: const EdgeInsets.only(bottom: Space.m), child: ProgramDetails(s.program)));
       }
       out.addAll(_seasonCards(context, e.value, parallel,
-          audience: audience, season: s, all: all, seasons: seasons, now: now));
+          audience: audience, season: s, all: all, seasons: seasons, now: now, scheduleIndex: scheduleIndex));
     }
     return [?none, ..._audienceFilter(context, keys, audience), ...out];
   }
@@ -441,7 +474,8 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
       Season? season,
       List<Liturgy> all = const [],
       List<Season> seasons = const [],
-      DateTime? now}) {
+      DateTime? now,
+      ScheduleIndex? scheduleIndex}) {
     final opts = ref.watch(featuresProvider.select((f) => f.programOptions));
     final shown = audience.isEmpty
         ? list
@@ -456,7 +490,7 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
             parallelText: parallelSummary(context, opts, parallel[l.id] ?? const []),
             notHeldOn: season == null
                 ? ''
-                : seasonListExceptions(l, season, all, seasons: seasons, from: now)
+                : seasonListExceptions(l, season, all, seasons: seasons, from: now, index: scheduleIndex)
                     .map((x) => formatDayMonth(x.date, arabic: context.isAr))
                     .join(context.isAr ? '، ' : ', '),
           ),
