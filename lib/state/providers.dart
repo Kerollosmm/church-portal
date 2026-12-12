@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/misc.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../config/app_config.dart';
 import '../core/app_build_info.dart';
 
 import '../data/app_updater.dart';
@@ -496,14 +497,30 @@ final siteSearchIndexProvider = Provider<SearchIndex>((ref) {
   ));
 });
 
+/// Pure platform-availability rule for `/ask`: web requires App Check, while
+/// native (Android) builds also require `ASSISTANT_WORKER_URL` so unconfigured
+/// APKs hide `/ask` instead of throwing `StateError`.
+@visibleForTesting
+bool isAssistantAvailableForPlatform({
+  required bool isWeb,
+  required bool appCheckActive,
+  required String workerUrl,
+}) =>
+    appCheckActive && (isWeb || workerUrl.trim().isNotEmpty);
+
 /// Whether the assistant entry points should be shown.
 final assistantVisibleProvider = Provider<bool>((ref) {
   final fb = ref.watch(firebaseStatusProvider);
   final s = ref.watch(settingsProvider).value;
   if (!ref.watch(featuresProvider).enabled(Sections.assistant)) return false;
-  // Firebase AI Logic is App Check-enforced: without an active App Check
-  // provider (e.g. no reCAPTCHA site key) requests would fail, so hide it.
-  return fb.available && fb.appCheckActive && (s?.assistantEnabled ?? false);
+  // Firebase AI Logic is App Check-enforced on web; Android routes through the
+  // Cloudflare Worker and requires ASSISTANT_WORKER_URL.
+  final configured = isAssistantAvailableForPlatform(
+    isWeb: kIsWeb,
+    appCheckActive: fb.appCheckActive,
+    workerUrl: AppConfig.assistantWorkerUrl,
+  );
+  return fb.available && configured && (s?.assistantEnabled ?? false);
 });
 
 /// Selected language. Two kinds of change, kept apart so the router can sync

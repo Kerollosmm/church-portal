@@ -71,10 +71,29 @@ enum AssistantOutcome {
   error,
 }
 
+/// Typed classification of why an assistant call failed, used to show clear
+/// visitor guidance and decide whether retrying can succeed.
+enum AssistantFailureKind {
+  offline,
+  overloaded,
+  timeout,
+  throttled,
+  unconfigured,
+  generic;
+
+  /// Whether retrying the same question may succeed.
+  bool get retryable => this != throttled && this != unconfigured;
+}
+
 class AssistantReply {
   final AssistantOutcome outcome;
   final String text;
-  const AssistantReply(this.outcome, [this.text = '']);
+  final AssistantFailureKind? failureKind;
+  const AssistantReply(this.outcome, [this.text = '', this.failureKind]);
+  const AssistantReply.error(AssistantFailureKind kind)
+      : outcome = AssistantOutcome.error,
+        text = '',
+        failureKind = kind;
   bool get ok =>
       outcome == AssistantOutcome.answer ||
       outcome == AssistantOutcome.refused ||
@@ -160,46 +179,80 @@ bool isTransientServerError(Object e) {
 Duration retryDelayFor(Object? lastError, Duration baseDelay) =>
     lastError != null && isTransientServerError(lastError) ? baseDelay * 2 : baseDelay;
 
-/// Whether one more identical call may succeed: App Check (token refreshed),
-/// network, timeout and server errors are; quota / rate limits, invalid
-/// requests, oversized payloads (413), forbidden app checks (403 forbidden)
-/// and safety blocks are not (#123, #124, #126).
+const _unconfiguredTokens = ['assistant_worker_url', 'unconfigured'];
+const _throttledTokens = ['app-check/throttled', 'throttled', '403', 'forbidden'];
+const _offlineTokens = [
+  'socketexception',
+  'failed host lookup',
+  'network is unreachable',
+  'failed to fetch',
+  'offline',
+  'no internet',
+  'err_internet_disconnected',
+  'err_name_not_resolved',
+];
+const _timeoutTokens = ['timed out', 'timeout'];
+const _overloadTokens = ['429', 'resource_exhausted', 'resource exhausted', 'too many requests'];
+
+const _nonRetryableTokens = [
+  'app-check/throttled',
+  'throttled',
+  '403',
+  'forbidden',
+  'unconfigured',
+  'assistant_worker_url',
+  '413',
+  'too_large',
+  'response_too_large',
+  'payload too large',
+  'request entity too large',
+  'assistant worker 401',
+  'unauthorized',
+  'bad_model',
+  'bad_request',
+  'bad_device',
+  'bad_json',
+  'global_cap',
+  'device_cap',
+  'ip_cap',
+  '429',
+  'quota',
+  'resource_exhausted',
+  'resource exhausted',
+  'rate limit',
+  'too many requests',
+  'invalid_argument',
+  'invalid argument',
+  '400',
+  'safety',
+  'blocked',
+  'billing',
+];
+
+/// Classifies an assistant failure into a typed [AssistantFailureKind].
+/// Checks [isTimeoutAssistantError] first so timeout durations whose microsecond
+/// digits contain status codes (e.g. `403000`, `429000`) always stay [timeout].
+AssistantFailureKind classifyAssistantFailure(Object error) {
+  if (isTimeoutAssistantError(error)) return AssistantFailureKind.timeout;
+  final t = error.toString().toLowerCase();
+  if (_unconfiguredTokens.any(t.contains)) return AssistantFailureKind.unconfigured;
+  if (_throttledTokens.any(t.contains)) return AssistantFailureKind.throttled;
+  if (_offlineTokens.any(t.contains)) return AssistantFailureKind.offline;
+  if (_timeoutTokens.any(t.contains)) return AssistantFailureKind.timeout;
+  if (isTransientServerError(error) || _overloadTokens.any(t.contains)) {
+    return AssistantFailureKind.overloaded;
+  }
+  return AssistantFailureKind.generic;
+}
+
+/// Whether one more identical call may succeed: transient App Check (token
+/// refreshed), network, timeout, and 5xx server errors are; App Check throttles,
+/// 403/forbidden, unconfigured worker URL, quota/rate limits, invalid requests,
+/// oversized payloads (413), and safety blocks are not (#123, #124, #126).
 bool isRetryableAssistantError(Object e) {
-  if (isAppCheckError(e)) return true;
   if (isTimeoutAssistantError(e)) return true;
   final t = e.toString().toLowerCase();
-  const permanent = [
-    '413',
-    'too_large',
-    'response_too_large',
-    'payload too large',
-    'request entity too large',
-    'forbidden',
-    'assistant worker 403',
-    'assistant worker 401',
-    'unauthorized',
-    'bad_model',
-    'bad_request',
-    'bad_device',
-    'bad_json',
-    'unconfigured',
-    'global_cap',
-    'device_cap',
-    'ip_cap',
-    '429',
-    'quota',
-    'resource_exhausted',
-    'resource exhausted',
-    'rate limit',
-    'too many requests',
-    'invalid_argument',
-    'invalid argument',
-    '400',
-    'safety',
-    'blocked',
-    'billing',
-  ];
-  return !permanent.any(t.contains);
+  return !_nonRetryableTokens.any(t.contains);
 }
 
 /// Limits for client-side payload trimming (#123).
@@ -394,19 +447,21 @@ class AssistantConversation {
     ));
     final dayBefore = limiter.currentDay;
     _inFlight++;
-    final String text;
+    final ({String text, AssistantFailureKind? failureKind}) result;
     try {
-      text = await _runWithRetry(settings, payload, [q, prompt]);
+      result = await _runWithRetry(settings, payload, [q, prompt]);
     } finally {
       _inFlight--;
     }
-    if (text.isEmpty) return const AssistantReply(AssistantOutcome.error);
+    if (result.text.isEmpty) {
+      return AssistantReply.error(result.failureKind ?? AssistantFailureKind.generic);
+    }
     // Count only usable responses; guard newer days written while in flight without blocking clock corrections.
     limiter.record(now, preserveNewer: limiter.currentDay != dayBefore);
-    return _buildSuccessfulReply(text, prompt, settings, arabic);
+    return _buildSuccessfulReply(result.text, prompt, settings, arabic);
   }
 
-  Future<String> _runWithRetry(
+  Future<({String text, AssistantFailureKind? failureKind})> _runWithRetry(
     AssistantSettings settings,
     AssistantRequest payload,
     List<String> secrets,
@@ -432,10 +487,12 @@ class AssistantConversation {
         lastError = null;
       } catch (e, st) {
         wasBackgrounded = wasBackgrounded || (isBackgrounded?.call() ?? false);
-        if (isTimeoutAssistantError(e) && wasBackgrounded) return '';
+        if (isTimeoutAssistantError(e) && wasBackgrounded) {
+          return (text: '', failureKind: AssistantFailureKind.timeout);
+        }
         if (!isRetryableAssistantError(e)) {
           _report(e, st, secrets, wasBackgrounded: wasBackgrounded);
-          return '';
+          return (text: '', failureKind: classifyAssistantFailure(e));
         }
         lastError = (e, st);
         text = '';
@@ -443,8 +500,9 @@ class AssistantConversation {
     }
     if (text.isEmpty && lastError != null) {
       _report(lastError.$1, lastError.$2, secrets, wasBackgrounded: wasBackgrounded);
+      return (text: '', failureKind: classifyAssistantFailure(lastError.$1));
     }
-    return text;
+    return (text: text, failureKind: text.isEmpty ? AssistantFailureKind.generic : null);
   }
 
   AssistantReply _buildSuccessfulReply(

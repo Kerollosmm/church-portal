@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../config/app_config.dart';
@@ -54,7 +55,8 @@ class _Msg {
   final String text;
   final bool error;
   final String? retryQuestion;
-  const _Msg(this.user, this.text, {this.error = false, this.retryQuestion});
+  final AssistantFailureKind? failureKind;
+  const _Msg(this.user, this.text, {this.error = false, this.retryQuestion, this.failureKind});
 }
 
 /// The model behind the assistant. Web: Firebase AI Logic. Android: the
@@ -137,6 +139,7 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
   void _watchGrounding() {
     final f = ref.watch(featuresProvider);
     ref
+      ..watch(connectivityProvider)
       ..watch(featuresStreamProvider)
       ..watch(liturgiesProvider)
       ..watch(seasonsProvider)
@@ -308,36 +311,71 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
     return '${n.year}-${two(n.month)}-${two(n.day)} ${two(n.hour)}:${two(n.minute)} (${weekdayNamesEn[n.weekday]})';
   }
 
+  bool _isOnline() =>
+      ref.read(connectivityProvider).value ?? ref.read(connectivityEnvProvider).isOnline;
+
+  static String _failureKey(AssistantFailureKind kind) => switch (kind) {
+        AssistantFailureKind.offline => 'askErrorOffline',
+        AssistantFailureKind.overloaded => 'askErrorOverloaded',
+        AssistantFailureKind.timeout => 'askErrorTimeout',
+        AssistantFailureKind.throttled => 'askErrorThrottled',
+        AssistantFailureKind.unconfigured => 'askErrorUnconfigured',
+        AssistantFailureKind.generic => 'askErrorGeneric',
+      };
+
+  _Msg _failureMsg(AssistantFailureKind kind, String question) => _Msg(
+        false,
+        context.tr(_failureKey(kind)),
+        error: true,
+        retryQuestion: kind.retryable ? question : null,
+        failureKind: kind,
+      );
+
+  Future<bool> _ensurePrecheckReady() async {
+    // The season decides the daily limit (ADR-042): wait briefly for the
+    // seasons so an exceptional season's higher limit is not missed.
+    if (!ref.read(seasonsProvider).hasValue) {
+      try {
+        await ref.read(seasonsProvider.future).timeout(const Duration(seconds: 5));
+      } catch (_) {}
+      if (!mounted) return false;
+    }
+    if (_conversation.limiter.usage == null) {
+      try {
+        _conversation.limiter.usage ??= await ref.read(assistantUsageStoreProvider.future);
+      } catch (_) {
+        _conversation.limiter.usage ??= MemoryUsageStore();
+      }
+      if (!mounted) return false;
+    }
+    return true;
+  }
+
+  _Msg _replyToMsg(AssistantReply r, String q, AssistantSettings s) => switch (r.outcome) {
+        AssistantOutcome.answer || AssistantOutcome.refused => _Msg(false, r.text),
+        AssistantOutcome.sourceSearch => _Msg(false, _sourceSearchText(q, s)),
+        AssistantOutcome.error => _failureMsg(r.failureKind ?? AssistantFailureKind.generic, q),
+        final o => _Msg(false, _blockedText(o, s), error: true),
+      };
+
   Future<void> _send([String? preset]) async {
     final q = (preset ?? _input.text).trim();
     if (q.isEmpty || _busy) return;
-    final errorText = context.tr('askError');
+    if (!_isOnline()) {
+      setState(() {
+        _messages.add(_Msg(true, q));
+        if (preset == null) _input.clear();
+        _messages.add(_failureMsg(AssistantFailureKind.offline, q));
+      });
+      _scrollDown();
+      return;
+    }
     _backgroundedDuringAsk = _inBackground;
     setState(() => _busy = true);
     _scrollDown();
     try {
-      // The season decides the daily limit (ADR-042): wait briefly for the
-      // seasons so an exceptional season's higher limit is not missed
-      // (CodeRabbit review on PR #33). On a timeout / error the ordinary limit applies.
-      if (!ref.read(seasonsProvider).hasValue) {
-        try {
-          await ref.read(seasonsProvider.future).timeout(const Duration(seconds: 5));
-        } catch (_) {}
-        if (!mounted) return;
-      }
+      if (!await _ensurePrecheckReady()) return;
       final s = _settings;
-      // The device's daily counter (preloaded in initState; memory-only if
-      // storage fails).
-      if (_conversation.limiter.usage == null) {
-        try {
-          _conversation.limiter.usage ??= await ref.read(assistantUsageStoreProvider.future);
-        } catch (_) {
-          _conversation.limiter.usage ??= MemoryUsageStore();
-        }
-        if (!mounted) return;
-      }
-      // Checked before anything is shown or sent (length, per-minute and
-      // per-device daily limits).
       final now = ref.read(nowProvider).value ?? DateTime.now();
       final blocked = _conversation.precheck(q, s, now);
       if (blocked != null) {
@@ -361,12 +399,7 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
         stamp: '[Current Cairo time: ${_cairoStamp()}]',
       );
       if (!mounted) return;
-      setState(() => _messages.add(switch (r.outcome) {
-            AssistantOutcome.answer || AssistantOutcome.refused => _Msg(false, r.text),
-            AssistantOutcome.sourceSearch => _Msg(false, _sourceSearchText(q, s)),
-            AssistantOutcome.error => _Msg(false, errorText, error: true, retryQuestion: q),
-            final o => _Msg(false, _blockedText(o, s), error: true),
-          }));
+      setState(() => _messages.add(_replyToMsg(r, q, s)));
     } catch (e, st) {
       debugPrint('Assistant error: ${e.runtimeType}');
       final bgTimeout = isTimeoutAssistantError(e) && (_inBackground || _backgroundedDuringAsk);
@@ -374,7 +407,7 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
         ErrorReporting.capture(AssistantFailure.from(e, [q]), st, section: 'assistant');
       }
       if (!mounted) return;
-      setState(() => _messages.add(_Msg(false, errorText, error: true, retryQuestion: q)));
+      setState(() => _messages.add(_failureMsg(classifyAssistantFailure(e), q)));
     } finally {
       if (mounted) {
         setState(() => _busy = false);
@@ -617,18 +650,33 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
                       formatAssistantReply(
                           m.text, arabic: arabicScriptRe.hasMatch(m.text) || (context.isAr && m.error)),
                       style: TextStyle(color: m.error ? context.pal.ink : context.pal.ink, height: 1.6)),
-                  if (m.retryQuestion != null) ...[
-                    const SizedBox(height: 6),
-                    TextButton.icon(
-                      key: const Key('askRetryButton'),
-                      onPressed: _busy ? null : () => _send(m.retryQuestion),
-                      icon: const Icon(Icons.refresh_rounded, size: 18),
-                      label: Text(context.tr('retry')),
-                    ),
+                  if (_failureActions(m) case final actions when actions.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: actions),
                   ],
                 ],
               ),
       ),
     );
+  }
+
+  List<Widget> _failureActions(_Msg m) {
+    final showContact = m.failureKind != null && ref.watch(featuresProvider).routeEnabled('/contact');
+    return [
+      if (m.retryQuestion != null)
+        TextButton.icon(
+          key: const Key('askRetryButton'),
+          onPressed: _busy ? null : () => _send(m.retryQuestion),
+          icon: const Icon(Icons.refresh_rounded, size: 18),
+          label: Text(context.tr('retry')),
+        ),
+      if (showContact)
+        ActionChip(
+          key: const Key('askFailureContactChip'),
+          avatar: const Icon(Icons.mail_outline_rounded, size: 18),
+          label: Text(context.tr('contact')),
+          onPressed: () => context.go('/contact'),
+        ),
+    ];
   }
 }
