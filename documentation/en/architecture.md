@@ -60,7 +60,8 @@ lib/
 │   ├── admin_repository.dart  # Authenticated Firestore write operations and audit logging
 │   ├── media_repository.dart  # Inline Firestore media storage and compression handlers
 │   ├── app_check_providers.dart# Platform-specific App Check provider selection
-│   └── error_reporting.dart   # Sentry telemetry with strict client-side PII scrubbing
+│   ├── error_reporting.dart   # Lightweight telemetry facade & early-boot error buffer
+│   └── error_reporting_sentry.dart # Deferred Sentry SDK backend & client-side PII scrubbing
 ├── state/
 │   └── providers.dart         # Riverpod 3 providers binding repositories to UI components
 └── ui/
