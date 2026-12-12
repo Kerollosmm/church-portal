@@ -1,4 +1,5 @@
 // Pure-Dart codec (Android, iOS, tests): `image` package, JPEG output.
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:image/image.dart' as img;
@@ -6,6 +7,17 @@ import 'package:image/image.dart' as img;
 import '../../domain/media.dart';
 import '../image_processing.dart';
 import '../media_repository.dart';
+
+Future<EncodedImage> processUpload(Uint8List bytes) => Isolate.run(() => _processUpload(bytes));
+
+Future<EncodedImage> _processUpload(Uint8List bytes) async {
+  final decoded = await decode(bytes);
+  try {
+    return await compressDecoded(decoded);
+  } finally {
+    decoded.close();
+  }
+}
 
 Future<DecodedImage> decode(Uint8List bytes) async {
   final decoded = img.decodeImage(bytes);

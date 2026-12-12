@@ -4,7 +4,8 @@
 Platform-conditional image decoding and encoding backend for client-side image processing. Provides dedicated implementations for IO platforms (Android, iOS, desktop, test runners) via pure-Dart `package:image` and for Web platforms via browser canvas and `createImageBitmap` APIs (leveraging browser WebP capabilities and canvas blob conversion).
 
 ## Interface
-- `Future<DecodedImage> decode(Uint8List bytes)`: Platform-specific image decoder entry point ([`image_codec_io.dart:decode`](image_codec_io.dart#L10), [`image_codec_web.dart:decode`](image_codec_web.dart#L12)).
+- `Future<EncodedImage> processUpload(Uint8List bytes)`: Platform-specific full decode + compress + close pipeline ([`image_codec_io.dart:processUpload`](image_codec_io.dart#L11) runs in a background isolate via `Isolate.run`, [`image_codec_web.dart:processUpload`](image_codec_web.dart#L12) runs directly with async browser APIs).
+- `Future<DecodedImage> decode(Uint8List bytes)`: Platform-specific image decoder entry point ([`image_codec_io.dart:decode`](image_codec_io.dart#L22), [`image_codec_web.dart:decode`](image_codec_web.dart#L21)).
 - `_IoImage`: Pure-Dart `DecodedImage` implementation caching resized variants and encoding to JPEG with alpha flattened onto white ([`image_codec_io.dart:_IoImage`](image_codec_io.dart#L16)).
 - `_WebImage`: Web browser `DecodedImage` implementation utilizing `HTMLCanvasElement`, `ImageBitmap`, and `toBlob` supporting WebP with JPEG/PNG fallback ([`image_codec_web.dart:_WebImage`](image_codec_web.dart#L27)).
 
