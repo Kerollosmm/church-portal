@@ -157,16 +157,6 @@ ScheduleTab? parseScheduleTab(String? raw) => switch (raw?.trim().toLowerCase())
       _ => null,
     };
 
-/// Returns the `?tab=` query value matching an ISO [weekday] (1=Mon..7=Sun).
-String scheduleTabForWeekday(int? weekday) => switch (weekday) {
-      5 => ScheduleTab.friday.name,
-      7 => ScheduleTab.sunday.name,
-      3 => ScheduleTab.wednesday.name,
-      6 => ScheduleTab.saturday.name,
-      1 || 2 || 4 => ScheduleTab.other.name,
-      _ => ScheduleTab.all.name,
-    };
-
 const Map<ScheduleTab, Set<int>> scheduleTabWeekdays = {
   ScheduleTab.all: {1, 2, 3, 4, 5, 6, 7},
   ScheduleTab.friday: {5},

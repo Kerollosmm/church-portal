@@ -68,29 +68,6 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
   List<Season>? _indexedSeasons;
   ScheduleIndex? _scheduleIndex;
 
-  @override
-  void initState() {
-    super.initState();
-    _applyRouteParams();
-  }
-
-  @override
-  void didUpdateWidget(covariant MassSchedulePage oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.initialDay != widget.initialDay || oldWidget.initialSeason != widget.initialSeason) {
-      _applyRouteParams();
-    }
-  }
-
-  void _applyRouteParams() {
-    final parsedDay = tryParseScheduleTabQuery(widget.initialDay);
-    final parsedSeason = parseScheduleSeasonQuery(widget.initialSeason);
-    _tab = parsedDay ?? ScheduleTab.all;
-    _seasons = parsedSeason ?? false;
-    _audience = '';
-    _seasonDefaultApplied = parsedDay != null || parsedSeason != null;
-  }
-
   ScheduleIndex _indexFor(List<Liturgy> lits, List<Season> seasons) {
     final cached = _scheduleIndex;
     if (cached != null && identical(_indexedLits, lits) && identical(_indexedSeasons, seasons)) {
