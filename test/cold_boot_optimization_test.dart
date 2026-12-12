@@ -16,25 +16,81 @@ import 'package:fake_async/fake_async.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-({bool? result, int serverCalls, SeedGate gate}) _runSeedGateScenario({
-  required bool serverResult,
-  required bool? cacheResult,
-  required void Function(FakeAsync async, SeedGate gate, int Function() serverCalls) drive,
-}) {
+typedef _SeedGateCase = ({
+  String name,
+  bool serverResult,
+  bool? cacheResult,
+  void Function(FakeAsync async, SeedGate gate, int Function() serverCalls) drive,
+  bool expectedResult,
+  int expectedServerCalls,
+  bool Function(SeedGate gate) gateCheck,
+});
+
+final List<_SeedGateCase> _seedGateCases = [
+  (
+    name: 'markSeeded during listenerGrace avoids one-shot server read',
+    serverResult: true,
+    cacheResult: null,
+    drive: (async, gate, serverCalls) {
+      async.elapse(const Duration(milliseconds: 250));
+      expect(serverCalls(), 0);
+      gate.markSeeded();
+    },
+    expectedResult: true,
+    expectedServerCalls: 0,
+    gateCheck: (gate) => gate.isSeeded,
+  ),
+  (
+    name: 'markAbsent during listenerGrace resolves unseeded without one-shot server read',
+    serverResult: false,
+    cacheResult: null,
+    drive: (async, gate, _) {
+      async.elapse(const Duration(milliseconds: 250));
+      gate.markAbsent();
+    },
+    expectedResult: false,
+    expectedServerCalls: 0,
+    gateCheck: (gate) => gate.markerAbsent,
+  ),
+  (
+    name: 'issues one-shot server read if no settings listener resolves before listenerGrace',
+    serverResult: true,
+    cacheResult: null,
+    drive: (async, _, serverCalls) {
+      async.elapse(const Duration(seconds: 2));
+      expect(serverCalls(), 0);
+      async.elapse(const Duration(seconds: 1));
+    },
+    expectedResult: true,
+    expectedServerCalls: 1,
+    gateCheck: (_) => true,
+  ),
+  (
+    name: 'warm cache with listenerGrace skips redundant background server refresh',
+    serverResult: true,
+    cacheResult: true,
+    drive: (_, _, _) {},
+    expectedResult: true,
+    expectedServerCalls: 0,
+    gateCheck: (_) => true,
+  ),
+];
+
+({bool? result, int serverCalls, SeedGate gate}) _runSeedGateScenario(_SeedGateCase scenario) {
   late ({bool? result, int serverCalls, SeedGate gate}) outcome;
   fakeAsync((async) {
     var serverCalls = 0;
     final gate = SeedGate(
       () async {
         serverCalls++;
-        return serverResult;
+        return scenario.serverResult;
       },
-      readCache: () async => cacheResult,
+      readCache: () async => scenario.cacheResult,
       listenerGrace: const Duration(seconds: 3),
     );
     bool? result;
     gate.check().then((v) => result = v);
-    drive(async, gate, () => serverCalls);
+    scenario.drive(async, gate, () => serverCalls);
     async.flushMicrotasks();
     outcome = (result: result, serverCalls: serverCalls, gate: gate);
   });
@@ -43,58 +99,14 @@ import 'package:flutter_test/flutter_test.dart';
 
 void _registerSeedGateDeduplicationTests() {
   group('SeedGate cold-start deduplication', () {
-    test('markSeeded during listenerGrace avoids one-shot server read', () {
-      final res = _runSeedGateScenario(
-        serverResult: true,
-        cacheResult: null,
-        drive: (async, gate, serverCalls) {
-          async.elapse(const Duration(milliseconds: 250));
-          expect(serverCalls(), 0);
-          gate.markSeeded();
-        },
-      );
-      expect(res.result, isTrue);
-      expect(res.gate.isSeeded, isTrue);
-      expect(res.serverCalls, 0);
-    });
-
-    test('markAbsent during listenerGrace resolves unseeded without one-shot server read', () {
-      final res = _runSeedGateScenario(
-        serverResult: false,
-        cacheResult: null,
-        drive: (async, gate, _) {
-          async.elapse(const Duration(milliseconds: 250));
-          gate.markAbsent();
-        },
-      );
-      expect(res.result, isFalse);
-      expect(res.gate.markerAbsent, isTrue);
-      expect(res.serverCalls, 0);
-    });
-
-    test('issues one-shot server read if no settings listener resolves before listenerGrace', () {
-      final res = _runSeedGateScenario(
-        serverResult: true,
-        cacheResult: null,
-        drive: (async, _, serverCalls) {
-          async.elapse(const Duration(seconds: 2));
-          expect(serverCalls(), 0);
-          async.elapse(const Duration(seconds: 1));
-        },
-      );
-      expect(res.serverCalls, 1);
-      expect(res.result, isTrue);
-    });
-
-    test('warm cache with listenerGrace skips redundant background server refresh', () {
-      final res = _runSeedGateScenario(
-        serverResult: true,
-        cacheResult: true,
-        drive: (_, _, _) {},
-      );
-      expect(res.result, isTrue);
-      expect(res.serverCalls, 0);
-    });
+    for (final scenario in _seedGateCases) {
+      test(scenario.name, () {
+        final res = _runSeedGateScenario(scenario);
+        expect(res.result, scenario.expectedResult);
+        expect(scenario.gateCheck(res.gate), isTrue);
+        expect(res.serverCalls, scenario.expectedServerCalls);
+      });
+    }
   });
 }
 
