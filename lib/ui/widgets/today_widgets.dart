@@ -173,8 +173,8 @@ class LiveStreamBanner extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final t = ref.watch(todaySettingsProvider);
-    final now = ref.watch(nowProvider).value ?? DateTime.now();
-    if (!t.liveOn(now)) return const SizedBox.shrink();
+    final liveActive = ref.watch(nowProvider.select((n) => t.liveOn(n.value ?? DateTime.now())));
+    if (!liveActive) return const SizedBox.shrink();
     final custom = t.liveLabelFor(arabic: context.isAr);
     final label = custom.isEmpty ? context.tr('liveNow') : custom;
     // The theme's live colours (red; deep crimson on Holy Week — ADR-043).
@@ -343,11 +343,10 @@ class TopEventCard extends ConsumerWidget {
         ));
       }
       if (ev.start.isNotEmpty) {
-        final now = ref.watch(nowProvider).value ?? DateTime.now();
         final m = parseHm(ev.start) ?? 0;
         // The occurrence the card shows: an overnight one that started
         // yesterday (then already past: no button), today, or tomorrow.
-        final day = ev.reminderDay(now);
+        final day = ref.watch(nowProvider.select((n) => ev.reminderDay(n.value ?? DateTime.now())));
         final startsAt = CairoTime.at(day.year, day.month, day.day, m);
         children.add(Padding(
           padding: const EdgeInsets.only(top: 8),

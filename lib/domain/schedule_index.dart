@@ -132,17 +132,29 @@ class ScheduleIndex {
 
   void _indexSeasonalLiturgy(Liturgy l, String key, DateTime? date) {
     final b = seasonalByKey.putIfAbsent(key, SeasonLiturgyBucket.new);
+    _addToSeasonalBucket(b, l, date);
+  }
+
+  void _addToSeasonalBucket(SeasonLiturgyBucket b, Liturgy l, DateTime? date) {
     b.all.add(l);
     if (!l.sample) b.hasReal = true;
     if (date != null) {
-      (b.byDate[storedDateDayKey(date)] ??= []).add(l);
-      if (!l.sample) b.datedReal.add(l);
+      _indexSeasonalOnDate(b, l, date);
       return;
     }
+    _indexSeasonalUndated(b, l);
+  }
+
+  void _indexSeasonalOnDate(SeasonLiturgyBucket b, Liturgy l, DateTime date) {
+    (b.byDate[storedDateDayKey(date)] ??= []).add(l);
+    if (!l.sample) b.datedReal.add(l);
+  }
+
+  void _indexSeasonalUndated(SeasonLiturgyBucket b, Liturgy l) {
     if (!l.sample && l.startMinutes != null) b.hasUndatedRealWithStart = true;
-    if (l.weekday case final w? when w >= 1 && w <= 7) {
-      b.byWeekday[w].add(l);
-    }
+    final weekday = l.weekday;
+    if (weekday == null || weekday < 1 || weekday > 7) return;
+    b.byWeekday[weekday].add(l);
   }
 
   /// Indexed [seasonHasRealServices] check using the pre-partitioned bucket.

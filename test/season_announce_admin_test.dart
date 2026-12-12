@@ -466,6 +466,8 @@ void main() {
           await tester.pumpAndSettle();
 
           expect(find.byKey(const Key('noCurrentSeasons')), findsNothing);
+          await tester.drag(find.byType(CustomScrollView), const Offset(0, -500));
+          await tester.pumpAndSettle();
           expect(
             find.text(locale.languageCode == 'ar' ? 'عيد الميلاد مسودة' : 'Nativity Draft'),
             findsWidgets,
