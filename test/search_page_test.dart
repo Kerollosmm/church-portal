@@ -156,7 +156,7 @@ void _registerLiturgyDeepLinkTests() {
 
     final uri = harness.router.routerDelegate.currentConfiguration.uri;
     expect(uri.path, '/mass-schedule');
-    expect(uri.queryParameters['tab'], 'friday');
+    expect(uri.queryParameters['day'], 'friday');
     expect(uri.queryParameters['highlight'], 'lit-fri');
 
     final fridayChip = tester.widget<ChoiceChip>(find.widgetWithText(ChoiceChip, 'Friday'));
@@ -174,7 +174,7 @@ void _registerLiturgyDeepLinkTests() {
 
     final uri = harness.router.routerDelegate.currentConfiguration.uri;
     expect(uri.path, '/mass-schedule');
-    expect(uri.queryParameters['season'], 'holy-week');
+    expect(uri.queryParameters['season'], '1');
     expect(uri.queryParameters['highlight'], 'lit-hw');
 
     final seasonSwitch = tester.widget<SwitchListTile>(find.byType(SwitchListTile));

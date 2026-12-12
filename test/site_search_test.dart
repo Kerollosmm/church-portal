@@ -1131,11 +1131,11 @@ void _registerDeepLinkAndChurchInfoTests() {
       );
       final sunHits = searchSite('الاحد', const SiteSearchInput(liturgies: [sun])).expand((g) => g.items).toList();
       final monHits = searchSite('الاثنين', const SiteSearchInput(liturgies: [mon])).expand((g) => g.items).toList();
-      expect(sunHits.single.route, '/mass-schedule?tab=sunday&highlight=lit-sun');
-      expect(monHits.single.route, '/mass-schedule?tab=other&highlight=lit-mon');
+      expect(sunHits.single.route, '/mass-schedule?day=sunday&highlight=lit-sun');
+      expect(monHits.single.route, '/mass-schedule?day=other&highlight=lit-mon');
     });
 
-    test('seasonal liturgy builds /mass-schedule?season=<key>&highlight=<id>', () {
+    test('seasonal liturgy builds /mass-schedule?season=1&highlight=<id>', () {
       final pascha = Liturgy(
         id: 'lit-pascha',
         type: 'vespers',
@@ -1159,7 +1159,7 @@ void _registerDeepLinkAndChurchInfoTests() {
         'بصخه',
         SiteSearchInput(liturgies: [pascha], seasons: [season], now: DateTime.utc(2026, 4, 8)),
       ).expand((g) => g.items).toList();
-      expect(hits.single.route, '/mass-schedule?season=holy_week&highlight=lit-pascha');
+      expect(hits.single.route, '/mass-schedule?season=1&highlight=lit-pascha');
     });
 
     test('non-detail custom entry appends ?highlight=<id>', () {
