@@ -61,6 +61,7 @@ describe('Firebase Hosting emulator Content-Security-Policy headers', () => {
       assert.match(csp, /\bdefault-src\s+'self'/, `${p} CSP must contain default-src 'self'`);
       assert.match(csp, /\bbase-uri\s+'self'/, `${p} CSP must contain base-uri 'self'`);
       assert.match(csp, /\bscript-src\b[^;]*'wasm-unsafe-eval'/, `${p} CSP script-src must allow wasm-unsafe-eval`);
+      assert.match(csp, /\bconnect-src\b[^;]*https:\/\/\*\.workers\.dev/, `${p} CSP connect-src must allow https://*.workers.dev`);
       assert.doesNotMatch(csp, /\bscript-src\b[^;]*'unsafe-inline'/, `${p} CSP script-src must not allow unsafe-inline`);
       assert.doesNotMatch(csp, /\bscript-src\b[^;]*'unsafe-eval'/, `${p} CSP script-src must not allow unsafe-eval`);
     }

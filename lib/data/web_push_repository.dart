@@ -7,6 +7,7 @@ import 'package:crypto/crypto.dart' show sha256;
 import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
 import 'package:http/http.dart' as http;
 
+import '../config/app_config.dart';
 import '../core/push_env.dart';
 import '../domain/push.dart';
 import '../domain/reminders.dart';
@@ -102,12 +103,13 @@ class WebPushRepository {
   static const String _legacyTestPushTopicStorageKey = 'church_portal_test_push_topic';
 
   final PushEnv pushEnv;
-  final FirebaseFirestore? _firestore;
   final BatchWriterFn? _batchWriter;
   final Future<DateTime> Function()? _fetchServerDate;
   final http.Client? _httpClient;
+  final String _workerUrl;
   final bool enableRetryTimer;
   final Duration retryBaseDelay;
+  final Duration httpRetryDelay;
 
   Timer? _debounceTimer;
   Timer? _retryTimer;
@@ -128,22 +130,25 @@ class WebPushRepository {
 
   WebPushRepository({
     PushEnv? pushEnv,
-    this._firestore,
+    FirebaseFirestore? firestore,
     BatchWriterFn? batchWriter,
     this._fetchServerDate,
     this._httpClient,
+    String? workerUrl,
     this.enableRetryTimer = kIsWeb,
     this.retryBaseDelay = const Duration(seconds: 15),
+    this.httpRetryDelay = const Duration(milliseconds: 500),
   })  : pushEnv = pushEnv ?? const PlatformPushEnv(),
-        _batchWriter = batchWriter ?? debugBatchWriter {
+        _batchWriter = batchWriter ?? debugBatchWriter,
+        _workerUrl = (workerUrl ?? AppConfig.resolvedPushQueueWorkerUrl).trim() {
     _loadState();
   }
 
   @visibleForTesting
   int get pendingRetryAttempts => _retryAttempts;
 
-  /// Whether this repository has a configured Firestore/debug write sink.
-  bool get canWriteInEnvironment => kIsWeb || _firestore != null || _batchWriter != null;
+  /// Whether this repository has a configured Worker endpoint or test batch writer.
+  bool get canWriteInEnvironment => kIsWeb || _batchWriter != null || _workerUrl.isNotEmpty;
 
   bool get isSupported => pushEnv.isSupported;
   String get permission => pushEnv.permission;
@@ -504,7 +509,12 @@ class WebPushRepository {
     return DateTime.now().toUtc();
   }
 
-  /// Executes the deterministic 4-step retry sequence with server date sync.
+  /// Executes the subscription sync write.
+  ///
+  /// Production web clients POST to the Cloudflare Worker `/push-queue` endpoint
+  /// (with one short retry on transient 429/5xx/network errors and fail-fast on
+  /// permanent 400/403 rejections). Test harnesses injecting [batchWriter] or
+  /// [debugBatchWriter] retain the deterministic 4-step retry sequence.
   Future<bool> _executeRetryWrite({
     required String token,
     required String? prevToken,
@@ -512,14 +522,22 @@ class WebPushRepository {
     required String rem,
     required String drop,
   }) async {
-    final qid = 'q${DateTime.now().millisecondsSinceEpoch}${math.Random().nextInt(999999).toString().padLeft(6, '0')}';
-
-    final queueData = <String, dynamic>{
+    final payload = <String, dynamic>{
       'token': token,
       if (prevToken != null && prevToken.isNotEmpty) 'prevToken': prevToken,
       'want': want,
       'rem': rem,
       'drop': drop,
+    };
+
+    if (_batchWriter == null) {
+      return _postToWorkerWithRetry(payload);
+    }
+
+    final qid = 'q${DateTime.now().millisecondsSinceEpoch}${math.Random().nextInt(999999).toString().padLeft(6, '0')}';
+
+    final queueData = <String, dynamic>{
+      ...payload,
       'createdAt': FieldValue.serverTimestamp(),
     };
 
@@ -593,42 +611,63 @@ class WebPushRepository {
     Map<String, dynamic> rateData, {
     required bool isSetCount1,
   }) async {
-    if (_batchWriter != null) {
-      await _batchWriter(qid, queueData, rateData, isSetCount1: isSetCount1);
-      return;
-    }
+    await _batchWriter!(qid, queueData, rateData, isSetCount1: isSetCount1);
+  }
 
-    if (!kIsWeb && _firestore == null) {
-      throw UnsupportedError('Firestore is not available for web push in VM environment without injection');
+  Future<bool> _postToWorkerWithRetry(Map<String, dynamic> payload) async {
+    for (var attempt = 0; attempt < 2; attempt++) {
+      try {
+        await _postToWorker(payload);
+        return true;
+      } on UnsupportedError {
+        return false;
+      } catch (_) {
+        if (attempt == 0 && httpRetryDelay > Duration.zero) {
+          await Future.delayed(httpRetryDelay);
+        }
+      }
     }
+    return false;
+  }
 
-    FirebaseFirestore firestore;
+  static const Set<int> _permanentRejectionStatuses = {400, 403, 405, 413};
+
+  Uri _resolveWorkerUri() {
+    if (_workerUrl.isEmpty) {
+      throw UnsupportedError('PUSH_QUEUE_WORKER_URL is not configured');
+    }
+    final uri = Uri.tryParse(_workerUrl);
+    if (uri == null || !uri.hasScheme || uri.host.isEmpty) {
+      throw UnsupportedError('Invalid PUSH_QUEUE_WORKER_URL');
+    }
+    return uri;
+  }
+
+  Future<void> _postToWorker(Map<String, dynamic> payload) async {
+    final uri = _resolveWorkerUri();
+    final ownedClient = _httpClient == null;
+    final client = _httpClient ?? http.Client();
     try {
-      firestore = _firestore ?? FirebaseFirestore.instance;
-    } catch (_) {
-      throw UnsupportedError('Firestore is not available');
+      final res = await client
+          .post(
+            uri,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+            body: jsonEncode(payload),
+          )
+          .timeout(const Duration(seconds: 15));
+
+      if (res.statusCode >= 200 && res.statusCode < 300) {
+        return;
+      }
+      if (_permanentRejectionStatuses.contains(res.statusCode)) {
+        throw UnsupportedError('Push queue rejected permanently (HTTP ${res.statusCode})');
+      }
+      throw Exception('Push queue transient failure (HTTP ${res.statusCode})');
+    } finally {
+      if (ownedClient) {
+        client.close();
+      }
     }
-
-    final batch = firestore.batch();
-    final qRef = firestore.collection('push_queue').doc(qid);
-    final rateRef = firestore.collection('meta').doc('push_rate');
-    final tokenStr = queueData['token'] as String? ?? '';
-    final dayInt = rateData['day'] as int? ?? 0;
-    final tokenRateRef = firestore.collection('push_rate_tokens').doc(pushTokenRateDocId(dayInt, tokenStr));
-
-    batch.set(qRef, queueData);
-    batch.set(rateRef, rateData, SetOptions(merge: true));
-    batch.set(
-      tokenRateRef,
-      {
-        'day': dayInt,
-        'count': FieldValue.increment(1),
-        'lastAt': FieldValue.serverTimestamp(),
-        'lastId': qid,
-      },
-      SetOptions(merge: true),
-    );
-    await batch.commit();
   }
 
   Future<bool> showTestNotification({String? title, String? body, String? link}) =>

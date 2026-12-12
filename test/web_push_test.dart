@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 
 import 'package:church_portal/core/push_env.dart';
 import 'package:church_portal/data/web_push_repository.dart';
@@ -501,6 +503,91 @@ void main() {
         '20261209_bbfcac479ae185baa069d949873434eac6cb1bbbd6f68dc42906224887da7778',
       );
       expect(RegExp(r'^20\d{6}_[0-9a-f]{64}$').hasMatch(id), isTrue);
+    });
+
+    test('POSTs subscription sync payload to Worker /push-queue endpoint when batchWriter is omitted', () async {
+      final fakeEnv = FakePushEnv()..tokenToReturn = 'valid_tok_${'a' * 110}';
+      final requests = <http.Request>[];
+      final client = MockClient((req) async {
+        requests.add(req);
+        return http.Response('{"ok":true,"id":"q123"}', 200);
+      });
+
+      final repo = WebPushRepository(
+        pushEnv: fakeEnv,
+        httpClient: client,
+        workerUrl: 'https://church-portal-push-sender.example.workers.dev/push-queue',
+        httpRetryDelay: Duration.zero,
+      );
+      addTearDown(repo.dispose);
+
+      await repo.enable(vapidKey: 'test_vapid');
+      final ok = await repo.syncPreferences(
+        prefs: PushPrefs(
+          types: const {NotifyType.announcements},
+          lang: 'ar',
+          updatedAt: DateTime.now().toUtc(),
+        ),
+        reminders: const [],
+        immediate: true,
+      );
+
+      expect(ok, isTrue);
+      expect(repo.hasPendingSync, isFalse);
+      expect(requests, hasLength(1));
+      expect(requests.single.method, 'POST');
+      expect(requests.single.url.toString(), 'https://church-portal-push-sender.example.workers.dev/push-queue');
+      final decoded = jsonDecode(requests.single.body) as Map<String, dynamic>;
+      expect(decoded['token'], fakeEnv.tokenToReturn);
+      expect(decoded['want'], ['web_announcements_ar']);
+      expect(decoded['rem'], '');
+      expect(decoded['drop'], '');
+    });
+
+    test('fails fast on permanent 400 invalid_token and retries once on transient 503', () async {
+      final fakeEnv = FakePushEnv()..tokenToReturn = 'valid_tok_${'b' * 110}';
+      var calls400 = 0;
+      final client400 = MockClient((req) async {
+        calls400++;
+        return http.Response('{"error":"invalid_token"}', 400);
+      });
+      final repo400 = WebPushRepository(
+        pushEnv: fakeEnv,
+        httpClient: client400,
+        workerUrl: 'https://church-portal-push-sender.example.workers.dev/push-queue',
+        httpRetryDelay: Duration.zero,
+      );
+      addTearDown(repo400.dispose);
+      await repo400.enable(vapidKey: 'test_vapid');
+      final ok400 = await repo400.syncPreferences(
+        prefs: PushPrefs(types: const {NotifyType.announcements}, lang: 'ar', updatedAt: DateTime.now().toUtc()),
+        reminders: const [],
+        immediate: true,
+      );
+      expect(ok400, isFalse);
+      expect(calls400, 1);
+
+      var calls503 = 0;
+      final client503 = MockClient((req) async {
+        calls503++;
+        if (calls503 == 1) return http.Response('{"error":"iid_unavailable"}', 503);
+        return http.Response('{"ok":true,"id":"q456"}', 200);
+      });
+      final repo503 = WebPushRepository(
+        pushEnv: FakePushEnv()..tokenToReturn = 'valid_tok_${'c' * 110}',
+        httpClient: client503,
+        workerUrl: 'https://church-portal-push-sender.example.workers.dev/push-queue',
+        httpRetryDelay: Duration.zero,
+      );
+      addTearDown(repo503.dispose);
+      await repo503.enable(vapidKey: 'test_vapid');
+      final ok503 = await repo503.syncPreferences(
+        prefs: PushPrefs(types: const {NotifyType.announcements}, lang: 'ar', updatedAt: DateTime.now().toUtc()),
+        reminders: const [],
+        immediate: true,
+      );
+      expect(ok503, isTrue);
+      expect(calls503, 2);
     });
   });
 }
