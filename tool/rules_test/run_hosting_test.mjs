@@ -6,16 +6,43 @@ import { fileURLToPath } from 'node:url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '../..');
 const BUILD_WEB_DIR = path.join(REPO_ROOT, 'build', 'web');
-const BUILD_INDEX = path.join(BUILD_WEB_DIR, 'index.html');
 const SRC_INDEX = path.join(REPO_ROOT, 'web', 'index.html');
 
 const createdBuildWeb = !fs.existsSync(BUILD_WEB_DIR);
-const createdIndex = !fs.existsSync(BUILD_INDEX);
+const createdFiles = [];
+const createdDirs = [];
 
-if (createdIndex) {
-  fs.mkdirSync(BUILD_WEB_DIR, { recursive: true });
-  fs.copyFileSync(SRC_INDEX, BUILD_INDEX);
+function ensureDir(dir) {
+  if (fs.existsSync(dir)) return;
+  ensureDir(path.dirname(dir));
+  fs.mkdirSync(dir);
+  createdDirs.push(dir);
 }
+
+function writeMissingFixture(relPath, createFile) {
+  const absPath = path.join(BUILD_WEB_DIR, relPath);
+  if (fs.existsSync(absPath)) return;
+  ensureDir(path.dirname(absPath));
+  createFile(absPath);
+  createdFiles.push(absPath);
+}
+
+function ensureFixture(relPath, content) {
+  writeMissingFixture(relPath, (absPath) => fs.writeFileSync(absPath, content));
+}
+
+function ensureCopiedFixture(relPath, srcPath) {
+  writeMissingFixture(relPath, (absPath) => fs.copyFileSync(srcPath, absPath));
+}
+
+ensureCopiedFixture('index.html', SRC_INDEX);
+ensureFixture('assets/assets/video/hero_clouds.mp4', Buffer.from([0x00, 0x00, 0x00, 0x18]));
+ensureFixture('assets/assets/verses/daily_verses.json', '[]');
+ensureFixture('assets/assets/seed/seed.json', '{}');
+ensureFixture('assets/AssetManifest.bin', Buffer.from([0x00]));
+ensureFixture('assets/AssetManifest.bin.json', '{}');
+ensureFixture('assets/FontManifest.json', '[]');
+ensureFixture('version.json', '{"version":"0.0.0"}');
 
 const firebaseBin = path.join(
   __dirname,
@@ -47,10 +74,17 @@ try {
   );
   process.exitCode = res.status ?? 1;
 } finally {
-  if (createdIndex) {
-    fs.rmSync(BUILD_INDEX, { force: true });
+  for (const file of createdFiles.reverse()) {
+    fs.rmSync(file, { force: true });
   }
-  if (createdBuildWeb) {
+  for (const dir of createdDirs.reverse()) {
+    try {
+      fs.rmdirSync(dir);
+    } catch {
+      // Leave directory if non-empty
+    }
+  }
+  if (createdBuildWeb && fs.existsSync(BUILD_WEB_DIR)) {
     try {
       fs.rmdirSync(BUILD_WEB_DIR);
     } catch {
