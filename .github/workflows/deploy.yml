@@ -156,6 +156,9 @@ jobs:
         # caches fonts for 7 days: a hashed name makes a new subset a new URL.
         run: python3 tool/fingerprint_icon_fonts.py build/web
       - name: Upload web source maps to Sentry
+        id: sentry_upload
+        continue-on-error: true
+        timeout-minutes: 5
         env:
           SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
           SENTRY_ORG: ${{ vars.SENTRY_ORG || 'kerollos-0e' }}
@@ -175,15 +178,21 @@ jobs:
           echo "::notice::Uploading web source maps to Sentry (release=$SENTRY_RELEASE, org=$SENTRY_ORG, project=$SENTRY_PROJECT)"
           "$SENTRY_CLI" sourcemaps inject build/web
           "$SENTRY_CLI" sourcemaps upload --release "$SENTRY_RELEASE" build/web
+      - name: Warn on Sentry web source map upload failure
+        if: steps.sentry_upload.outcome == 'failure'
+        run: echo "::warning::Sentry web source map upload failed; continuing deploy without updated source maps"
       - name: Strip source maps from web build
         # Never retain raw .map files in build artifacts or publish them to Firebase Hosting.
+        if: "!cancelled()"
         run: |
           set -euo pipefail
-          find build/web -type f -name '*.map' -delete
-          remaining=$(find build/web -type f -name '*.map' | wc -l)
-          if [ "$remaining" -ne 0 ]; then
-            echo "::error::Expected 0 .map files in build/web after stripping, found $remaining"
-            exit 1
+          if [ -d build/web ]; then
+            find build/web -type f -name '*.map' -delete
+            remaining=$(find build/web -type f -name '*.map' | wc -l)
+            if [ "$remaining" -ne 0 ]; then
+              echo "::error::Expected 0 .map files in build/web after stripping, found $remaining"
+              exit 1
+            fi
           fi
       - uses: actions/upload-artifact@v5
         with:

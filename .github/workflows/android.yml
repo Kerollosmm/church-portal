@@ -60,6 +60,9 @@ jobs:
         # ELF .symbols files in build/symbols match libapp.so frames by embedded
         # GNU Build ID (debug-files upload does not accept --release/--dist);
         # creating/finalizing the release registers the matching release slug.
+        id: sentry_upload
+        continue-on-error: true
+        timeout-minutes: 5
         env:
           SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
           SENTRY_ORG: ${{ vars.SENTRY_ORG || 'kerollos-0e' }}
@@ -84,6 +87,9 @@ jobs:
           "$SENTRY_CLI" releases new "$SENTRY_RELEASE"
           "$SENTRY_CLI" debug-files upload --include-sources build/symbols
           "$SENTRY_CLI" releases finalize "$SENTRY_RELEASE"
+      - name: Warn on Sentry Android debug symbol upload failure
+        if: steps.sentry_upload.outcome == 'failure'
+        run: echo "::warning::Sentry Android debug symbol upload failed; continuing APK release without updated debug symbols"
       - uses: actions/upload-artifact@v5
         with: { name: apk, path: build/app/outputs/flutter-apk/*.apk, retention-days: 14 }
       - name: GitHub Release (tags only)
