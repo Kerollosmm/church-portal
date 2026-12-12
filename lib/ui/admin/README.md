@@ -17,7 +17,7 @@ The `admin` package implements the authenticated back-office management console 
   - `adminStrings`, `registerAdminStrings()`: Deferred admin-only localization table kept out of `main.dart.js`.
 - `session_policy.dart`:
   - `SessionPolicy`: Pure Dart idle-timeout policy (30-minute idle limit, 60-second warning).
-  - `AdminSessionGuard`: Activity monitor resetting the idle clock on pointer and keyboard input, showing the countdown warning banner, and running `confirmDiscardChanges` before signing out if a form is dirty.
+  - `AdminSessionGuard`: Activity monitor resetting the idle clock on pointer and keyboard input, showing the countdown warning banner in the root `Overlay` (above pushed editors, previews, and dialogs), and running `confirmDiscardChanges` before signing out if a form is dirty.
 - `admin_schema.dart`:
   - Adds `donationPageTemplate()` returning pre-filled donation page defaults with empty financial fields (P1-15), marks `slug` fields as `advanced: true` (P1-14), and adds `placement` + `categoryId` (`showWhen: placement == 'section'`) + `featured` fields to `pages` (P1-18).
   - `FieldType`, `FieldGroup`, `FieldDef`, `CollectionDef`, `DocDef`, `seasonKeys`, `imageCollections`, `adminCollections`, `churchInfoDoc`, `assistantSettingsDoc`, `todaySettingsDoc`, `seasonSettingsDoc`.
@@ -93,6 +93,7 @@ The `admin` package implements the authenticated back-office management console 
   - `confirmDiscardChanges(BuildContext context)`: Dialog prompting user before discarding unsaved edits with prominent `FilledButton` «متابعة التعديل» and `TextButton` «تجاهل».
   - `UnsavedGuardRegistry`: Change notifier tracking dirty tokens across embedded admin tabs.
   - `UnsavedGuardScope`: Inherited notifier exposing `UnsavedGuardRegistry` down the widget tree.
+  - `pushAdminRoute` / `popRoutesAboveAdmin`: Shared route helpers that bridge `UnsavedGuardScope` into pushed `DocEditor`/`PagePreviewScreen` routes and unconditionally pop pushed routes and modal dialogs above `/admin` on sign-out or access revocation (ADR-161).
   - `UnsavedGuard`: Widget wrapping form views with `PopScope` and synchronizing with web `beforeunload`.
   - `addDirtyToken()`, `removeDirtyToken()`, `addBeforeUnloadFlush(VoidCallback callback)`: Cross-platform web hooks for browser unload protection.
 - `web_push_health.dart`:

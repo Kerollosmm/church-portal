@@ -37,6 +37,7 @@ flowchart TD
   label via `context.tr('emailLabel')` («البريد الإلكتروني» / "Email"), always starts with "Remember me" («افتكرني») unchecked (`initialRememberMe: false`) regardless of prior `SharedPreferences` (ADR-131), and validates empty email/password client-side (`emailRequired` / `passwordRequired`) before invoking `onSignIn` / Firebase Auth.
 - `accessChanges(uid)` then streams the `AdminAccess` status live: a demoted owner loses the Admins screen, and a paused,
   expired, or removed admin loses the dashboard immediately. Cache-only "missing" snapshots are skipped.
+- **Session guard & pushed-route cleanup (ADR-161):** `CollectionListScreen._openEditor` and `DocEditor._openPagePreview` push via `pushAdminRoute` (`lib/ui/admin/unsaved_guard.dart`), bridging `AdminDashboard`'s `UnsavedGuardScope` so dirty edits in pushed editors trigger `confirmDiscardChanges` at the 30-minute idle limit. `AdminSessionGuard` renders its 60-second idle warning banner (`ValueKey('session-idle-warning')`, `ValueKey('session-stay-btn')`) in the root `Overlay` above pushed editors, previews, and modal dialogs, and `AdminPage` / `AdminCheckGate` / `AdminDashboard` call `popRoutesAboveAdmin` on sign-out or live access revocation so no editor, preview, dialog, or dirty browser listener stays mounted above `AdminLoginForm` or the locked screen.
 
 ## Roles
 
