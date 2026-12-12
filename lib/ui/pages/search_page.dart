@@ -8,10 +8,61 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/document_lang.dart';
 import '../../core/l10n.dart';
 import '../../core/theme.dart';
+import '../../domain/custom_content.dart';
 import '../../domain/features.dart';
+import '../../domain/models.dart';
 import '../../domain/site_search.dart';
 import '../../state/providers.dart';
 import '../widgets/common.dart';
+
+/// Snapshot of the pre-normalized [SearchIndex], active feature toggles, and
+/// per-collection stream readiness phases watched by `/search`.
+typedef SearchIndexSnapshot = ({
+  SearchIndex index,
+  FeatureSettings features,
+  SearchSourceStates sources,
+});
+
+SearchSourcePhase _searchSourcePhaseOf(AsyncValue<Object?> value) {
+  if (value.hasValue) return SearchSourcePhase.ready;
+  if (value.isLoading) return SearchSourcePhase.loading;
+  if (value.hasError) return SearchSourcePhase.error;
+  return SearchSourcePhase.loading;
+}
+
+/// Watches [siteSearchIndexProvider] for the memoized index and only
+/// subscribes to collection streams for enabled sections when computing
+/// [SearchSourceStates] for progressive loading UI.
+final searchIndexProvider = Provider<SearchIndexSnapshot>((ref) {
+  final features = ref.watch(featuresProvider);
+  final index = ref.watch(siteSearchIndexProvider);
+
+  final scheduleOn = features.enabled(Sections.schedule);
+  final priestsOn = features.enabled(Sections.priests) || features.enabled(Sections.departedPriests);
+  final alertsOn = features.enabled(Sections.alerts);
+  final customSectionsOn = features.enabled(Sections.customSections);
+  final customPagesOn = features.enabled(Sections.customPages);
+
+  SearchSourcePhase phase(bool enabled, ProviderListenable<AsyncValue<Object?>> provider) =>
+      enabled ? _searchSourcePhaseOf(ref.watch(provider)) : SearchSourcePhase.ready;
+
+  final sources = SearchSourceStates(
+    liturgies: phase(scheduleOn, liturgiesProvider),
+    seasons: phase(scheduleOn, seasonsProvider),
+    meetings: phase(features.enabled(Sections.meetings), meetingsProvider),
+    activities: phase(features.enabled(Sections.activities), activitiesProvider),
+    facilities: phase(features.enabled(Sections.services), facilitiesProvider),
+    priests: phase(priestsOn, priestsProvider),
+    saints: phase(features.enabled(Sections.saints), saintsProvider),
+    milestones: phase(features.enabled(Sections.milestones), milestonesProvider),
+    alerts: phase(alertsOn, alertsProvider),
+    categories: phase(customSectionsOn, categoriesProvider),
+    entries: phase(customSectionsOn, entriesProvider),
+    pages: phase(customPagesOn, customPagesProvider),
+  );
+
+  return (index: index, features: features, sources: sources);
+});
 
 /// Strings only this deferred chunk uses (registered before it builds).
 const Map<String, List<String>> searchPageStrings = {
@@ -113,40 +164,6 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     _controller.clear();
     _focus.requestFocus();
     _commit('', updateRoute: true);
-  }
-
-  static SearchSourcePhase _phaseOf(AsyncValue<Object?> value) {
-    if (value.hasValue) return SearchSourcePhase.ready;
-    if (value.isLoading) return SearchSourcePhase.loading;
-    if (value.hasError) return SearchSourcePhase.error;
-    return SearchSourcePhase.loading;
-  }
-
-  SearchSourcePhase _watchPhase(bool enabled, ProviderListenable<AsyncValue<Object?>> provider) =>
-      enabled ? ref.watch(provider.select(_phaseOf)) : SearchSourcePhase.ready;
-
-  ({SiteSearchIndex index, FeatureSettings features, SearchSourceStates sources}) _watchSearchData() {
-    final features = ref.watch(featuresProvider);
-    final scheduleOn = features.enabled(Sections.schedule);
-    final priestsOn = features.enabled(Sections.priests) || features.enabled(Sections.departedPriests);
-    final customSectionsOn = features.enabled(Sections.customSections);
-
-    final index = ref.watch(siteSearchIndexProvider);
-    final sources = SearchSourceStates(
-      liturgies: _watchPhase(scheduleOn, liturgiesProvider),
-      seasons: _watchPhase(scheduleOn, seasonsProvider),
-      meetings: _watchPhase(features.enabled(Sections.meetings), meetingsProvider),
-      activities: _watchPhase(features.enabled(Sections.activities), activitiesProvider),
-      facilities: _watchPhase(features.enabled(Sections.services), facilitiesProvider),
-      priests: _watchPhase(priestsOn, priestsProvider),
-      saints: _watchPhase(features.enabled(Sections.saints), saintsProvider),
-      milestones: _watchPhase(features.enabled(Sections.milestones), milestonesProvider),
-      alerts: _watchPhase(features.enabled(Sections.alerts), alertsProvider),
-      categories: _watchPhase(customSectionsOn, categoriesProvider),
-      entries: _watchPhase(customSectionsOn, entriesProvider),
-      pages: _watchPhase(features.enabled(Sections.customPages), customPagesProvider),
-    );
-    return (index: index, features: features, sources: sources);
   }
 
   void _retryFailedSources(FeatureSettings features, SearchSourceStates sources) {
@@ -288,10 +305,10 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       groups = const <SearchResultGroup>[];
       viewState = const SearchViewState(kind: SearchViewKind.idle);
     } else {
-      final watched = _watchSearchData();
-      features = watched.features;
-      sources = watched.sources;
-      groups = watched.index.search(_query);
+      final snapshot = ref.watch(searchIndexProvider);
+      features = snapshot.features;
+      sources = snapshot.sources;
+      groups = snapshot.index.query(_query);
       viewState = resolveSearchViewState(
         hasQuery: true,
         groups: groups,

@@ -8,6 +8,7 @@ import 'package:church_portal/data/seed_data.dart';
 import 'package:church_portal/domain/custom_content.dart';
 import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/domain/models.dart';
+import 'package:church_portal/domain/rules.dart';
 import 'package:church_portal/domain/site_search.dart';
 import 'package:church_portal/router.dart';
 import 'package:church_portal/state/providers.dart';
@@ -31,6 +32,15 @@ void main() {
       expect(normalizeSearchText('اَلْقُدَّاس'), 'القداس');
       expect(normalizeSearchText('القدــــاس'), 'القداس');
       expect(normalizeSearchText('  Youth   Meeting '), 'youth meeting');
+    });
+
+    test('handles Persian digits, all Alef variants, interleaved diacritics, and non-ASCII Latin casing', () {
+      expect(normalizeDigits('٠١٢٣٤٥٦٧٨٩-۰۱۲۳۴۵۶۷۸۹'), '0123456789-0123456789');
+      expect(normalizeDigits('plain-ascii-123'), 'plain-ascii-123');
+      expect(normalizeSearchText('آدم أبيض إنسان ٱسم'), 'ادم ابيض انسان اسم');
+      expect(normalizeSearchText('۰۱۲۳٤٥٦'), '0123456');
+      expect(normalizeSearchText('foo  \u064B\u0640  bar\t\nÉCOLE'), 'foo bar école');
+      expect(normalizeSearchText('   \u064B\u0640   '), '');
     });
   });
 
@@ -169,6 +179,111 @@ void main() {
           .toList();
       expect(disabledHits.single.id, 'halls-off');
       expect(disabledHits.single.route, '/public-services');
+    });
+
+    test('SearchIndex.query matches searchSite across all groups and title-match ordering', () {
+      final now = DateTime.utc(2026, 12, 5, 10, 0);
+      final input = SiteSearchInput(
+        now: now,
+        seasons: [
+          Season(
+            id: 's1',
+            key: 'nativity',
+            nameAr: 'صوم الميلاد',
+            nameEn: 'Nativity Fast',
+            active: true,
+            startsAt: DateTime.utc(2026, 11, 25),
+            endsAt: DateTime.utc(2027, 1, 8),
+          ),
+        ],
+        liturgies: const [
+          Liturgy(
+            id: 'lit-body',
+            type: 'mass',
+            nameAr: 'قداس صباحي',
+            nameEn: 'Morning liturgy',
+            placeAr: 'الكنيسة الكبرى شباب',
+            weekday: 5,
+            start: '07:00',
+            end: '09:00',
+          ),
+          Liturgy(
+            id: 'lit-title',
+            type: 'mass',
+            nameAr: 'قداس الشباب',
+            nameEn: 'Youth liturgy',
+            weekday: 5,
+            start: '09:00',
+            end: '11:00',
+          ),
+        ],
+        meetings: const [
+          Meeting(id: 'm-body', stage: 'family', nameAr: 'اجتماع الأسرة', nameEn: 'Family meeting', notes: 'كلمة شباب'),
+          Meeting(id: 'm-title', stage: 'youth', nameAr: 'اجتماع الشباب', nameEn: 'Youth meeting'),
+        ],
+        activities: const [
+          Activity(id: 'a1', titleAr: 'كورال الشباب', titleEn: 'Youth choir', category: 'choir'),
+        ],
+        facilities: const [
+          Facility(id: 'f1', type: 'library', nameAr: 'مكتبة الشباب', nameEn: 'Youth library', descAr: 'خدمة شباب'),
+        ],
+        priests: const [
+          Priest(id: 'p1', name: 'أبونا بطرس', nameEn: 'Fr. Peter', bioAr: 'مسؤول اجتماع الشباب'),
+        ],
+        saints: const [
+          Saint(id: 'st1', nameAr: 'الأنبا موسى', nameEn: 'St. Moses', bioAr: 'شفيع الشباب'),
+        ],
+        milestones: const [
+          Milestone(id: 'ms1', year: 1995, titleAr: 'خدمة الشباب', titleEn: 'Youth service', descAr: 'بداية الخدمة'),
+        ],
+        categories: const [
+          CustomCategory(id: 'cat1', slug: 'youth-sec', nameAr: 'قسم الشباب'),
+          CustomCategory(id: 'cat-empty', slug: 'empty-sec', nameAr: 'قسم شباب فارغ'),
+        ],
+        entries: const [
+          CategoryEntry(id: 'e1', categoryId: 'cat1', titleAr: 'رحلة الشباب', descAr: 'تفاصيل'),
+        ],
+        pages: const [
+          CustomPage(
+            id: 'pg1',
+            slug: 'youth-page',
+            titleAr: 'صفحة الشباب',
+            blocks: [
+              PageBlock(type: BlockTypes.link, textAr: 'قسم الشباب', url: '/section/youth-sec'),
+              PageBlock(type: BlockTypes.link, textAr: 'رابط مخفي', url: '/section/empty-sec'),
+            ],
+          ),
+        ],
+      );
+
+      final index = SearchIndex(input);
+      for (final q in ['شباب', 'youth', 'رابط مخفي', '١٩٩٥', '   ']) {
+        final expected = searchSite(q, input);
+        final actual = index.query(q);
+        expect(actual.map((g) => g.kind).toList(), expected.map((g) => g.kind).toList(), reason: 'query=$q');
+        for (var i = 0; i < expected.length; i++) {
+          expect(
+            actual[i].items.map((r) => (r.id, r.titleAr, r.titleEn, r.subtitleAr, r.subtitleEn, r.route, r.titleMatched)).toList(),
+            expected[i].items.map((r) => (r.id, r.titleAr, r.titleEn, r.subtitleAr, r.subtitleEn, r.route, r.titleMatched)).toList(),
+            reason: 'query=$q group=${expected[i].kind}',
+          );
+        }
+      }
+
+      // Title matches must come before body matches within each group.
+      final hits = index.query('شباب');
+      final litGroup = hits.firstWhere((g) => g.kind == SearchResultKind.liturgy);
+      expect(litGroup.items.map((r) => r.id).toList(), ['lit-title', 'lit-body']);
+      expect(litGroup.items.first.titleMatched, isTrue);
+      expect(litGroup.items.last.titleMatched, isFalse);
+
+      final mtgGroup = hits.firstWhere((g) => g.kind == SearchResultKind.meeting);
+      expect(mtgGroup.items.map((r) => r.id).toList(), ['m-title', 'm-body']);
+      expect(mtgGroup.items.first.titleMatched, isTrue);
+      expect(mtgGroup.items.last.titleMatched, isFalse);
+
+      // Link block pointing to an empty category must not be indexed.
+      expect(index.query('رابط مخفي'), isEmpty);
     });
   });
 
@@ -749,6 +864,215 @@ void main() {
         }
       }
     });
+
+    testWidgets('changing query across multiple searches reuses the same SearchIndex without rebuilding',
+        (tester) async {
+      tester.view.physicalSize = const Size(900, 1400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final fixedNow = DateTime.utc(2026, 12, 5, 10, 0);
+      final repo = _ControllableSearchRepo(
+        SeedData(loadSeedRaw()),
+        meetingsStream: () => Stream.value(const [
+          Meeting(id: 'm1', stage: 'youth', nameAr: 'اجتماع الشباب', nameEn: 'ZZAlpha meeting'),
+          Meeting(id: 'm2', stage: 'family', nameAr: 'اجتماع الأسرة', nameEn: 'ZZBeta meeting'),
+        ]),
+      );
+
+      final container = ProviderContainer(overrides: [
+        repositoryProvider.overrideWithValue(repo),
+        localeProvider.overrideWith(() => _FixedLocale(const Locale('en'))),
+        nowProvider.overrideWith((ref) => Stream.value(fixedNow)),
+      ]);
+      addTearDown(container.dispose);
+      final router = container.read(routerProvider);
+
+      await tester.pumpWidget(UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp.router(
+          locale: const Locale('en'),
+          supportedLocales: const [Locale('ar'), Locale('en')],
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          theme: buildTheme(const Locale('en')),
+          routerConfig: router,
+        ),
+      ));
+      router.go('/search?q=ZZAlpha');
+      for (var i = 0; i < 15; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+
+      expect(find.byKey(const ValueKey('search-hit-meeting-m1')), findsOneWidget);
+      final firstIndex = container.read(searchIndexProvider).index;
+
+      // Change query to ZZBeta -> results update, but SearchIndex instance is identical.
+      await tester.enterText(find.byKey(const Key('site-search-field')), 'ZZBeta');
+      await tester.pump(const Duration(milliseconds: 300));
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      expect(find.byKey(const ValueKey('search-hit-meeting-m2')), findsOneWidget);
+      expect(find.byKey(const ValueKey('search-hit-meeting-m1')), findsNothing);
+      final secondIndex = container.read(searchIndexProvider).index;
+      expect(identical(firstIndex, secondIndex), isTrue);
+
+      // Change query to a non-matching term -> still reuses exact same SearchIndex.
+      await tester.enterText(find.byKey(const Key('site-search-field')), 'ZZNoMatch');
+      await tester.pump(const Duration(milliseconds: 300));
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      expect(find.byKey(const Key('site-search-empty')), findsOneWidget);
+      final thirdIndex = container.read(searchIndexProvider).index;
+      expect(identical(firstIndex, thirdIndex), isTrue);
+    });
+
+    test('searchIndexProvider ignores non-boundary clock ticks and rebuilds on collection, feature, or boundary changes',
+        () async {
+      final meetingsCtrl = StreamController<List<Meeting>>.broadcast();
+      final featuresCtrl = StreamController<FeatureSettings>.broadcast();
+      final nowCtrl = StreamController<DateTime>.broadcast();
+      addTearDown(() async {
+        await meetingsCtrl.close();
+        await featuresCtrl.close();
+        await nowCtrl.close();
+      });
+
+      final entryStart = DateTime.utc(2026, 12, 5, 12, 0);
+      final seasonAnnounce = DateTime.utc(2026, 12, 5, 14, 0);
+      final repo = _ControllableSearchRepo(
+        SeedData(loadSeedRaw()),
+        featuresStream: () => featuresCtrl.stream,
+        meetingsStream: () => meetingsCtrl.stream,
+        liturgiesStream: () => Stream.value([
+          Liturgy(
+            id: 'lit-oneoff',
+            type: 'mass',
+            nameAr: 'قداس اليوم',
+            nameEn: 'ZZOneOffMass',
+            date: DateTime.utc(2026, 12, 5),
+            start: '08:00',
+            end: '10:00',
+          ),
+          const Liturgy(
+            id: 'lit-season',
+            type: 'mass',
+            nameAr: 'قداس موسمي',
+            nameEn: 'ZZSeasonMass',
+            seasonKey: 'advent',
+            weekday: 5,
+            start: '07:00',
+            end: '09:00',
+          ),
+        ]),
+        seasonsStream: () => Stream.value([
+          Season(
+            id: 's-adv',
+            key: 'advent',
+            nameAr: 'صوم الميلاد',
+            nameEn: 'Nativity Fast',
+            active: true,
+            startsAt: DateTime.utc(2026, 12, 10),
+            endsAt: DateTime.utc(2027, 1, 8),
+            announceUpcoming: true,
+            announceFrom: seasonAnnounce,
+          ),
+        ]),
+        categoriesStream: () => Stream.value(const [
+          CustomCategory(id: 'c1', slug: 'events', nameAr: 'فعاليات'),
+        ]),
+        entriesStream: () => Stream.value([
+          CategoryEntry(
+            id: 'e-sched',
+            categoryId: 'c1',
+            titleAr: 'حدث مجدول',
+            titleEn: 'ZZScheduledEntry',
+            startsAt: entryStart,
+          ),
+        ]),
+      );
+
+      final container = ProviderContainer(overrides: [
+        repositoryProvider.overrideWithValue(repo),
+        nowProvider.overrideWith((ref) => nowCtrl.stream),
+      ]);
+      addTearDown(container.dispose);
+
+      Future<void> flush() async {
+        await Future<void>.delayed(Duration.zero);
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+
+      // Keep provider alive and track rebuilds.
+      final sub = container.listen(searchIndexProvider, (_, _) {});
+      addTearDown(sub.close);
+      await flush();
+
+      featuresCtrl.add(FeatureSettings.defaults);
+      meetingsCtrl.add(const [
+        Meeting(id: 'm1', stage: 'youth', nameAr: 'اجتماع الشباب', nameEn: 'ZZInitialMeeting'),
+      ]);
+      nowCtrl.add(DateTime.utc(2026, 12, 5, 10, 0));
+      await Future.wait([
+        container.read(liturgiesProvider.future),
+        container.read(seasonsProvider.future),
+        container.read(meetingsProvider.future),
+        container.read(rawCategoriesProvider.future),
+        container.read(entriesProvider.future),
+        container.read(nowProvider.future),
+      ]);
+      await flush();
+
+      final baseIndex = container.read(searchIndexProvider).index;
+      expect(baseIndex.query('ZZInitialMeeting'), isNotEmpty);
+      expect(baseIndex.query('ZZScheduledEntry'), isEmpty);
+      expect(baseIndex.query('ZZSeasonMass'), isEmpty);
+      expect(baseIndex.query('ZZOneOffMass'), isNotEmpty);
+
+      // 1. Non-boundary 30s clock tick -> must NOT rebuild SearchIndex.
+      nowCtrl.add(DateTime.utc(2026, 12, 5, 10, 0, 30));
+      await flush();
+      expect(identical(container.read(searchIndexProvider).index, baseIndex), isTrue);
+
+      // 2. Collection update -> MUST rebuild SearchIndex.
+      meetingsCtrl.add(const [
+        Meeting(id: 'm1', stage: 'youth', nameAr: 'اجتماع الشباب', nameEn: 'ZZInitialMeeting'),
+        Meeting(id: 'm2', stage: 'youth', nameAr: 'اجتماع جديد', nameEn: 'ZZAddedMeeting'),
+      ]);
+      await flush();
+      final afterCollection = container.read(searchIndexProvider).index;
+      expect(identical(afterCollection, baseIndex), isFalse);
+      expect(afterCollection.query('ZZAddedMeeting'), isNotEmpty);
+
+      // 3. Feature toggle update -> MUST rebuild SearchIndex.
+      featuresCtrl.add(FeatureSettings.defaults.copyWith(sections: const {Sections.meetings: false}));
+      await flush();
+      final afterFeature = container.read(searchIndexProvider).index;
+      expect(identical(afterFeature, afterCollection), isFalse);
+      expect(afterFeature.query('ZZAddedMeeting'), isEmpty);
+
+      // 4. Custom entry schedule boundary crossed -> MUST rebuild SearchIndex.
+      nowCtrl.add(DateTime.utc(2026, 12, 5, 12, 0));
+      await flush();
+      final afterEntryBoundary = container.read(searchIndexProvider).index;
+      expect(identical(afterEntryBoundary, afterFeature), isFalse);
+      expect(afterEntryBoundary.query('ZZScheduledEntry'), isNotEmpty);
+
+      // 5. Season announceFrom boundary crossed -> MUST rebuild SearchIndex.
+      nowCtrl.add(DateTime.utc(2026, 12, 5, 14, 0));
+      await flush();
+      final afterSeasonBoundary = container.read(searchIndexProvider).index;
+      expect(identical(afterSeasonBoundary, afterEntryBoundary), isFalse);
+      expect(afterSeasonBoundary.query('ZZSeasonMass'), isNotEmpty);
+
+      // 6. Cairo midnight day boundary crossed -> past one-off liturgy drops out.
+      nowCtrl.add(DateTime.utc(2026, 12, 6, 0, 5));
+      await flush();
+      final afterDayBoundary = container.read(searchIndexProvider).index;
+      expect(identical(afterDayBoundary, afterSeasonBoundary), isFalse);
+      expect(afterDayBoundary.query('ZZOneOffMass'), isEmpty);
+    });
   });
 }
 
@@ -774,6 +1098,9 @@ class _SearchSeedRepo extends SeedRepository {
 }
 
 class _ControllableSearchRepo extends SeedRepository {
+  final Stream<FeatureSettings> Function()? featuresStream;
+  final Stream<List<Liturgy>> Function()? liturgiesStream;
+  final Stream<List<Season>> Function()? seasonsStream;
   final Stream<List<Meeting>> Function()? meetingsStream;
   final Stream<List<Activity>> Function()? activitiesStream;
   final Stream<List<CustomCategory>> Function()? categoriesStream;
@@ -782,12 +1109,24 @@ class _ControllableSearchRepo extends SeedRepository {
 
   _ControllableSearchRepo(
     super.seed, {
+    this.featuresStream,
+    this.liturgiesStream,
+    this.seasonsStream,
     this.meetingsStream,
     this.activitiesStream,
     this.categoriesStream,
     this.entriesStream,
     this.pagesStream,
   });
+
+  @override
+  Stream<FeatureSettings> features() => featuresStream?.call() ?? super.features();
+
+  @override
+  Stream<List<Liturgy>> liturgies() => liturgiesStream?.call() ?? super.liturgies();
+
+  @override
+  Stream<List<Season>> seasons() => seasonsStream?.call() ?? super.seasons();
 
   @override
   Stream<List<Meeting>> meetings() => meetingsStream?.call() ?? super.meetings();

@@ -320,8 +320,9 @@ void _appendSchedules(StringBuffer b, AssistantPromptData d, tz.TZDateTime cairo
   }
 
   final announced = announcedSeasonsAt(d.seasons, d.now);
-  _appendSeasonalSchedules(b, d, cairoNow, announced);
-  _appendUpcomingDaysSchedule(b, d, cairoNow);
+  final scheduleIndex = ScheduleIndex(liturgies: d.liturgies, seasons: d.seasons);
+  _appendSeasonalSchedules(b, d, cairoNow, announced, scheduleIndex);
+  _appendUpcomingDaysSchedule(b, d, cairoNow, announced, scheduleIndex);
 }
 
 void _appendSeasonalSchedules(
@@ -329,9 +330,10 @@ void _appendSeasonalSchedules(
   AssistantPromptData d,
   tz.TZDateTime cairoNow,
   List<Season> announced,
+  ScheduleIndex scheduleIndex,
 ) {
   // A season that ended before today is not listed (ADR-054).
-  final listed = seasonalSchedule(d.seasons, d.liturgies, now: d.now);
+  final listed = seasonalSchedule(d.seasons, d.liturgies, now: d.now, index: scheduleIndex);
   // A full-override season with exact dates replaces the regular schedule
   // in its window even with no service listed (ADR-053), so it is named
   // too, or the weekly list would read as held there (CodeRabbit on PR #47).
@@ -354,9 +356,15 @@ void _appendSeasonalSchedules(
     ..writeln('## Holy seasons')
     ..writeln(_seasonRulesLine(ordered));
   final today = CairoTime.startOfDay(cairoNow);
-  final offToday = regularSupersededOn(liturgies: d.liturgies, seasons: announced, day: today, now: d.now).toSet();
+  final offToday = regularSupersededOn(
+    liturgies: d.liturgies,
+    seasons: announced,
+    day: today,
+    now: d.now,
+    index: scheduleIndex,
+  ).toSet();
   for (final e in ordered) {
-    _appendSingleSeason(b, d, e, today, offToday, announced);
+    _appendSingleSeason(b, d, e, today, offToday, announced, scheduleIndex);
   }
 }
 
@@ -367,6 +375,7 @@ void _appendSingleSeason(
   tz.TZDateTime today,
   Set<Liturgy> offToday,
   List<Season> announced,
+  ScheduleIndex scheduleIndex,
 ) {
   final s = entry.key;
   // The label says what the schedule really does today (ADR-050,
@@ -379,7 +388,8 @@ void _appendSingleSeason(
       offToday.isNotEmpty &&
       isSeasonActiveOnDay(s, today) &&
       (s.replacesOn(today) ||
-          regularSupersededOn(liturgies: d.liturgies, seasons: [s], day: today, now: d.now).any(offToday.contains));
+          regularSupersededOn(liturgies: d.liturgies, seasons: [s], day: today, now: d.now, index: scheduleIndex)
+              .any(offToday.contains));
   final label = _seasonScheduleLabel(s, hidesToday);
   final startBound = s.startsAt != null ? _compactSeasonBound(s.startsAt!, isStart: true) : '';
   final endBound = s.endsAt != null ? _compactSeasonBound(s.endsAt!, isStart: false) : '';
@@ -395,7 +405,7 @@ void _appendSingleSeason(
     final when = l.date != null ? _ymd(l.date!) : (l.weekday != null ? weekdayNamesEn[l.weekday!] : 'every day');
     // A listed sample not held on some days: another season's real
     // service takes its time then (ADR-054, sims r3 P3 item 9).
-    final except = seasonListExceptions(l, s, d.liturgies, seasons: announced, from: d.now)
+    final except = seasonListExceptions(l, s, d.liturgies, seasons: announced, from: d.now, index: scheduleIndex)
         .map((x) => 'not on ${_ymd(x.date)}: replaced by ${_bi(x.by.nameAr, x.by.nameEn)}')
         .join('; ');
     b.writeln(

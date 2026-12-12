@@ -6287,6 +6287,102 @@ void main() {
       expect(find.byKey(const Key('categoryShare')), findsNothing);
     });
   });
+
+  group('CustomContentIndex', () {
+    test('builds public pages, grouped entries, non-empty categories, and O(1) slug sets in one pass', () {
+      final now = DateTime.utc(2026, 12, 5, 10, 0);
+      final categories = [
+        const CustomCategory(id: 'c2', slug: 'sec-b', nameAr: 'ب', order: 2),
+        const CustomCategory(id: 'c1', slug: 'sec-a', nameAr: 'أ', order: 1),
+        const CustomCategory(id: 'c-dup', slug: 'sec-a', nameAr: 'مكرر', order: 3),
+        const CustomCategory(id: 'c-empty', slug: 'sec-empty', nameAr: 'فارغ', order: 0),
+        const CustomCategory(id: 'c-hidden', slug: 'sec-hidden', nameAr: 'مخفي', visible: false),
+      ];
+      final entries = [
+        CategoryEntry(id: 'e2', categoryId: 'c1', titleAr: 'ثاني', order: 2),
+        CategoryEntry(id: 'e1', categoryId: 'c1', titleAr: 'أول', order: 1),
+        CategoryEntry(id: 'e-tie', categoryId: 'c1', titleAr: 'أول مكرر', order: 1),
+        CategoryEntry(id: 'e-hidden', categoryId: 'c-empty', titleAr: 'مخفي', visible: false),
+        CategoryEntry(id: 'e-future', categoryId: 'c-empty', titleAr: 'مستقبلي', startsAt: DateTime.utc(2026, 12, 6)),
+      ];
+      final pages = [
+        CustomPage(
+          id: 'p-sec',
+          slug: 'sec-page',
+          titleAr: 'صفحة قسم',
+          placement: PagePlacements.section,
+          categoryId: 'c2',
+          order: 2,
+        ),
+        CustomPage(
+          id: 'p-link',
+          slug: 'link-page',
+          titleAr: 'صفحة رابط',
+          placement: PagePlacements.link,
+          order: 1,
+        ),
+        CustomPage(
+          id: 'p-expired',
+          slug: 'expired-page',
+          titleAr: 'منتهية',
+          placement: PagePlacements.section,
+          categoryId: 'c-empty',
+          endsAt: DateTime.utc(2026, 12, 4),
+        ),
+      ];
+
+      final index = CustomContentIndex.build(
+        categories: categories,
+        entries: entries,
+        pages: pages,
+        now: now,
+      );
+
+      expect(index.pages.map((p) => p.id).toList(), publicPages(pages, now: now).map((p) => p.id).toList());
+      expect(index.publicPageSlugs, {'link-page', 'sec-page'});
+      expect(
+        index.nonEmptyCategories.map((c) => c.id).toList(),
+        publicNonEmptyCategories(categories, entries, pages, now: now).map((c) => c.id).toList(),
+      );
+      expect(index.nonEmptyCategories.map((c) => c.id).toList(), ['c1', 'c2']);
+      expect(index.publicCategorySlugs, {'sec-a', 'sec-b'});
+      expect(index.entriesFor('c1').map((e) => e.id).toList(), ['e1', 'e-tie', 'e2']);
+      expect(index.entriesFor('c2'), isEmpty);
+      expect(index.sectionPagesFor('c2').map((p) => p.id).toList(), ['p-sec']);
+      expect(index.hasContent('c1'), isTrue);
+      expect(index.hasContent('c2'), isTrue);
+      expect(index.hasContent('c-empty'), isFalse);
+
+      // O(1) slug-set lookups in isPageBlockVisible match Iterable lookups.
+      final f = FeatureSettings.defaults;
+      for (final url in const [
+        '/page/link-page',
+        '/page/expired-page',
+        '/page/missing',
+        '/section/sec-a',
+        '/section/sec-empty',
+        '/section/missing',
+        'https://example.com',
+      ]) {
+        final block = PageBlock(type: BlockTypes.link, textAr: 'رابط', url: url);
+        expect(
+          isPageBlockVisible(
+            block,
+            features: f,
+            pageSlugs: index.publicPageSlugs,
+            categorySlugs: index.publicCategorySlugs,
+          ),
+          isPageBlockVisible(
+            block,
+            features: f,
+            pages: index.pages,
+            categories: index.nonEmptyCategories,
+          ),
+          reason: 'url=$url',
+        );
+      }
+    });
+  });
 }
 
 final _asyncSectionTestProvider = StreamProvider<List<String>>((_) => const Stream.empty());

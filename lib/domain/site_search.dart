@@ -11,12 +11,44 @@ import 'rules.dart';
 import 'schedule.dart' show isSeasonAnnounced, isWithinValidityDates;
 import 'time_format.dart';
 
-final RegExp _arabicDiacriticsAndTatweel = RegExp(r'[\u0640\u064B-\u065F\u0670]');
-final RegExp _collapseWhitespace = RegExp(r'\s+');
+bool _isSearchWhitespace(int c) {
+  if (c <= 0x20) return c == 0x20 || (c >= 0x09 && c <= 0x0D);
+  if (c < 0xA0) return false;
+  return c == 0x00A0 ||
+      c == 0x1680 ||
+      (c >= 0x2000 && c <= 0x200A) ||
+      c == 0x2028 ||
+      c == 0x2029 ||
+      c == 0x202F ||
+      c == 0x205F ||
+      c == 0x3000 ||
+      c == 0xFEFF;
+}
+
+bool _isDiacriticOrTatweel(int c) =>
+    c == 0x0640 || (c >= 0x064B && c <= 0x065F) || c == 0x0670;
+
+int _unifyArabicLetter(int c) => switch (c) {
+      0x0622 || 0x0623 || 0x0625 || 0x0671 => 0x0627, // آ أ إ ٱ -> ا
+      0x0624 => 0x0648, // ؤ -> و
+      0x0626 => 0x064A, // ئ -> ي
+      0x0629 => 0x0647, // ة -> ه
+      0x0649 => 0x064A, // ى -> ي
+      _ => c,
+    };
+
+int _normalizeSearchChar(int c) {
+  if (c >= 0x0041 && c <= 0x005A) return c + 32; // ASCII A-Z -> a-z
+  if (c >= 0x0660 && c <= 0x0669) return 0x0030 + (c - 0x0660); // Arabic-Indic digits -> ASCII
+  if (c >= 0x06F0 && c <= 0x06F9) return 0x0030 + (c - 0x06F0); // Persian digits -> ASCII
+  return _unifyArabicLetter(c);
+}
+
+bool _mayNeedUnicodeLower(int c) => c > 0x007F && (c < 0x0600 || c > 0x06FF);
 
 /// Normalizes Arabic and Latin text for client-side search (shared by the
-/// public site search and the admin list filter):
-/// - converts Arabic-Indic / Persian digits to ASCII digits via [normalizeDigits]
+/// public site search and the admin list filter) in a single pass:
+/// - converts Arabic-Indic / Persian digits to ASCII digits
 /// - strips Arabic diacritics (tashkeel) and tatweel
 /// - unifies Arabic Alef variants (`أ إ آ ٱ` -> `ا`), hamza carriers
 ///   (`ؤ` -> `و`, `ئ` -> `ي`), Teh Marbuta (`ة` -> `ه`), and Alef Maksura
@@ -24,28 +56,33 @@ final RegExp _collapseWhitespace = RegExp(r'\s+');
 /// - lower-cases Latin characters and collapses whitespace.
 String normalizeSearchText(String input) {
   if (input.isEmpty) return '';
-  final digits = normalizeDigits(input);
-  final stripped = digits.replaceAll(_arabicDiacriticsAndTatweel, '');
   final buf = StringBuffer();
-  for (final rune in stripped.runes) {
-    switch (rune) {
-      case 0x0622: // آ
-      case 0x0623: // أ
-      case 0x0625: // إ
-      case 0x0671: // ٱ
-        buf.writeCharCode(0x0627); // ا
-      case 0x0624: // ؤ
-        buf.writeCharCode(0x0648); // و
-      case 0x0626: // ئ
-      case 0x0649: // ى
-        buf.writeCharCode(0x064A); // ي
-      case 0x0629: // ة
-        buf.writeCharCode(0x0647); // ه
-      default:
-        buf.writeCharCode(rune);
+  final len = input.length;
+  var pendingSpace = false;
+  var hasWritten = false;
+  var needsUnicodeLower = false;
+
+  for (var i = 0; i < len; i++) {
+    final c = input.codeUnitAt(i);
+    if (_isSearchWhitespace(c)) {
+      pendingSpace = pendingSpace || hasWritten;
+      continue;
     }
+    if (_isDiacriticOrTatweel(c)) continue;
+
+    final out = _normalizeSearchChar(c);
+    needsUnicodeLower = needsUnicodeLower || _mayNeedUnicodeLower(out);
+
+    if (pendingSpace) {
+      buf.writeCharCode(0x20);
+      pendingSpace = false;
+    }
+    buf.writeCharCode(out);
+    hasWritten = true;
   }
-  return buf.toString().toLowerCase().replaceAll(_collapseWhitespace, ' ').trim();
+
+  final res = buf.toString();
+  return needsUnicodeLower ? res.toLowerCase() : res;
 }
 
 /// Tokenizes [query] after [normalizeSearchText].
@@ -94,6 +131,19 @@ class SearchResult {
     required this.route,
     this.titleMatched = false,
   });
+
+  SearchResult _withTitleMatched(bool matched) => matched == titleMatched
+      ? this
+      : SearchResult(
+          kind: kind,
+          id: id,
+          titleAr: titleAr,
+          titleEn: titleEn,
+          subtitleAr: subtitleAr,
+          subtitleEn: subtitleEn,
+          route: route,
+          titleMatched: matched,
+        );
 }
 
 /// Grouped search hits for one [SearchResultKind].
@@ -308,139 +358,117 @@ String _programText(ProgramInfo p) =>
 
 String _joinParts(Iterable<String> parts) => parts.where((s) => s.trim().isNotEmpty).join(' • ');
 
-List<SearchResult> _orderByTitleMatch(List<SearchResult> list) {
-  if (list.length <= 1) return list;
-  final titleFirst = <SearchResult>[
-    for (final r in list)
-      if (r.titleMatched) r,
-    for (final r in list)
-      if (!r.titleMatched) r,
-  ];
-  return titleFirst;
+/// Boundary state key for [SearchIndex] time-dependent visibility:
+/// - Cairo calendar date (for one-off liturgy cutoffs, liturgy/meeting validity
+///   windows, and `seasonEndedBeforeToday`)
+/// - Announced season states (`isSeasonAnnounced` transitions at `announceFrom`
+///   and `startsAt`)
+/// - Scheduled custom page and category entry boundaries (`startsAt` / `endsAt`).
+///
+/// Allows `nowProvider.select(...)` to avoid 30 s index rebuild churn while
+/// invalidating immediately when any visibility boundary is crossed.
+String searchTimeBoundaryKey({
+  required DateTime now,
+  Iterable<Season> seasons = const [],
+  Iterable<CustomPage> pages = const [],
+  Iterable<CategoryEntry> entries = const [],
+}) {
+  final c = CairoTime.fromInstant(now);
+  final buf = StringBuffer()
+    ..write(c.year)
+    ..write('-')
+    ..write(c.month)
+    ..write('-')
+    ..write(c.day)
+    ..write('|');
+  for (final s in seasons) {
+    if (s.key.isNotEmpty && s.active) {
+      buf
+        ..write(s.id)
+        ..write(':')
+        ..write(s.key)
+        ..write(':')
+        ..write(isSeasonAnnounced(s, now) ? '1' : '0')
+        ..write(';');
+    }
+  }
+  buf.write('|');
+  buf.write(customScheduleStateKey(pages: pages, entries: entries, now: now));
+  return buf.toString();
 }
 
-/// One pre-normalized public item ready for fast token matching.
 class _IndexedSearchEntry {
-  final SearchResult result;
   final String normTitle;
   final String normBody;
+  final SearchResult result;
 
   const _IndexedSearchEntry({
-    required this.result,
     required this.normTitle,
     required this.normBody,
+    required this.result,
   });
-
-  SearchResult withTitleMatched(bool matched) => matched == result.titleMatched
-      ? result
-      : SearchResult(
-          kind: result.kind,
-          id: result.id,
-          titleAr: result.titleAr,
-          titleEn: result.titleEn,
-          subtitleAr: result.subtitleAr,
-          subtitleEn: result.subtitleEn,
-          route: result.route,
-          titleMatched: matched,
-        );
 }
 
-_IndexedSearchEntry _indexEntry(SearchResult result, [Iterable<String> extraSearchParts = const []]) =>
-    _IndexedSearchEntry(
-      result: result,
-      normTitle: normalizeSearchText('${result.titleAr} ${result.titleEn}'),
-      normBody: normalizeSearchText([
-        result.titleAr,
-        result.titleEn,
-        result.subtitleAr,
-        result.subtitleEn,
-        ...extraSearchParts,
-      ].join(' ')),
-    );
+class _IndexedSearchGroup {
+  final SearchResultKind kind;
+  final List<_IndexedSearchEntry> entries;
 
-String _alertRoute(String? rawLink, FeatureSettings features) {
-  final link = rawLink?.trim() ?? '';
-  if (!link.startsWith('/') || link.startsWith('//')) return '/';
-  final path = Uri.tryParse(link)?.path ?? link;
-  return features.routeEnabled(path) ? link : '/';
+  const _IndexedSearchGroup({required this.kind, required this.entries});
 }
 
-/// Pre-normalized in-memory site search index.
-///
-/// Built once per collection / date update so repeated keystrokes only run
-/// substring token matching against cached normalized text.
-class SiteSearchIndex {
-  final Map<SearchResultKind, List<_IndexedSearchEntry>> _groups;
+_IndexedSearchEntry _buildEntry({
+  required SearchResultKind kind,
+  required String id,
+  required String titleAr,
+  required String titleEn,
+  String subtitleAr = '',
+  String subtitleEn = '',
+  required Iterable<String> extraSearchParts,
+  required String route,
+}) {
+  final normTitle = normalizeSearchText('$titleAr $titleEn');
+  final normBody = normalizeSearchText([titleAr, titleEn, subtitleAr, subtitleEn, ...extraSearchParts].join(' '));
+  return _IndexedSearchEntry(
+    normTitle: normTitle,
+    normBody: normBody,
+    result: SearchResult(
+      kind: kind,
+      id: id,
+      titleAr: titleAr,
+      titleEn: titleEn,
+      subtitleAr: subtitleAr,
+      subtitleEn: subtitleEn,
+      route: route,
+    ),
+  );
+}
 
-  const SiteSearchIndex._(this._groups);
-
-  /// Number of indexed public items across all enabled sections.
-  int get itemCount => _groups.values.fold(0, (sum, list) => sum + list.length);
-
-  /// Builds a pre-normalized search index from [input], honoring feature
-  /// toggles, validity windows, and scheduled custom content visibility.
-  factory SiteSearchIndex.build(SiteSearchInput input) {
-    final f = input.features;
-    final groups = <SearchResultKind, List<_IndexedSearchEntry>>{};
-    void put(SearchResultKind kind, List<_IndexedSearchEntry> entries) {
-      if (entries.isNotEmpty) groups[kind] = entries;
-    }
-
-    if (f.enabled(Sections.schedule)) put(SearchResultKind.liturgy, _indexLiturgies(input));
-    if (f.enabled(Sections.meetings)) put(SearchResultKind.meeting, _indexMeetings(input));
-    if (f.enabled(Sections.activities)) put(SearchResultKind.activity, _indexActivities(input));
-    if (f.enabled(Sections.services)) put(SearchResultKind.facility, _indexFacilities(input));
-    if (f.enabled(Sections.priests) || f.enabled(Sections.departedPriests)) {
-      put(SearchResultKind.priest, _indexPriests(input));
-    }
-    if (f.enabled(Sections.saints)) put(SearchResultKind.saint, _indexSaints(input));
-    if (f.enabled(Sections.milestones)) put(SearchResultKind.milestone, _indexMilestones(input));
-    if (f.enabled(Sections.alerts)) put(SearchResultKind.alert, _indexAlerts(input));
-
-    final pubPages =
-        f.enabled(Sections.customPages) ? publicPages(input.pages, now: input.now) : const <CustomPage>[];
-    final pubCats = f.enabled(Sections.customSections)
-        ? publicNonEmptyCategories(input.categories, input.entries, pubPages, now: input.now)
-        : const <CustomCategory>[];
-
-    if (f.enabled(Sections.customSections)) {
-      put(SearchResultKind.customSection, _indexCustomSections(input, pubCats));
-    }
-    if (f.enabled(Sections.customPages)) {
-      put(SearchResultKind.customPage, _indexCustomPages(f, pubPages, pubCats));
-    }
-
-    return SiteSearchIndex._(groups);
+Set<String> _activeSeasonKeys(List<Season> seasons, DateTime? nowInstant) {
+  final keys = <String>{};
+  for (final s in seasons) {
+    if (s.key.isEmpty) continue;
+    final announced = nowInstant != null ? isSeasonAnnounced(s, nowInstant) : (s.active && s.announceUpcoming);
+    if (announced) keys.add(s.key);
   }
-
-  /// Searches this pre-normalized index for [query], returning non-empty
-  /// groups ordered by section type with title matches ranked first.
-  List<SearchResultGroup> search(String query) {
-    final tokens = searchTokens(query);
-    if (tokens.isEmpty) return const [];
-    final groups = <SearchResultGroup>[];
-    for (final entry in _groups.entries) {
-      final hits = <SearchResult>[];
-      for (final item in entry.value) {
-        if (!matchesSearchTokens(item.normBody, tokens)) continue;
-        hits.add(item.withTitleMatched(matchesSearchTokens(item.normTitle, tokens)));
-      }
-      if (hits.isNotEmpty) {
-        groups.add(SearchResultGroup(kind: entry.key, items: _orderByTitleMatch(hits)));
-      }
-    }
-    return groups;
-  }
+  return keys;
 }
 
-bool _isSearchableLiturgy(Liturgy l, Set<String> activeSeasonKeys, DateTime? cairoNow, DateTime? todayStart) {
+bool _isBeforeToday(DateTime? date, DateTime? todayStart) {
+  if (todayStart == null || date == null) return false;
+  final cal = CairoTime.calendarDate(date);
+  return CairoTime.at(cal.year, cal.month, cal.day).isBefore(todayStart);
+}
+
+bool _isLiturgyVisible(
+  Liturgy l,
+  Set<String> activeSeasonKeys,
+  DateTime? todayStart,
+  DateTime? cairoNow,
+) {
   if (!l.visible) return false;
   final isSeasonal = l.seasonKey != null && l.seasonKey!.isNotEmpty;
   if (isSeasonal && !activeSeasonKeys.contains(l.seasonKey)) return false;
-  if (todayStart != null && l.date != null) {
-    final cal = CairoTime.calendarDate(l.date!);
-    if (CairoTime.at(cal.year, cal.month, cal.day).isBefore(todayStart)) return false;
-  }
+  if (_isBeforeToday(l.date, todayStart)) return false;
   if (!isSeasonal && l.date == null && cairoNow != null) {
     return isWithinValidityDates(l.validFrom, l.validUntil, cairoNow);
   }
@@ -448,37 +476,27 @@ bool _isSearchableLiturgy(Liturgy l, Set<String> activeSeasonKeys, DateTime? cai
 }
 
 List<_IndexedSearchEntry> _indexLiturgies(SiteSearchInput input) {
-  final nowInstant = input.now;
-  final cairoNow = nowInstant == null ? null : CairoTime.fromInstant(nowInstant);
+  if (!input.features.enabled(Sections.schedule)) return const [];
+  final activeSeasonKeys = _activeSeasonKeys(input.seasons, input.now);
+  final cairoNow = input.now == null ? null : CairoTime.fromInstant(input.now!);
   final todayStart = cairoNow == null ? null : CairoTime.startOfDay(cairoNow);
-  final activeSeasonKeys = {
-    for (final s in input.seasons)
-      if (s.key.isNotEmpty &&
-          (nowInstant != null ? isSeasonAnnounced(s, nowInstant) : (s.active && s.announceUpcoming)))
-        s.key,
-  };
-  final entries = <_IndexedSearchEntry>[];
+  final items = <_IndexedSearchEntry>[];
   for (final l in input.liturgies) {
-    if (!_isSearchableLiturgy(l, activeSeasonKeys, cairoNow, todayStart)) continue;
+    if (!_isLiturgyVisible(l, activeSeasonKeys, todayStart, cairoNow)) continue;
     final dayAr = l.date != null
         ? formatDate(CairoTime.calendarDate(l.date!), arabic: true)
         : weekdayName(l.weekday, arabic: true);
     final dayEn = l.date != null
         ? formatDate(CairoTime.calendarDate(l.date!), arabic: false)
         : weekdayName(l.weekday, arabic: false);
-    final timeAr = formatRangeArabic(l.start, l.end);
-    final timeEn = formatRangeLatin(l.start, l.end);
-    entries.add(_indexEntry(
-      SearchResult(
-        kind: SearchResultKind.liturgy,
-        id: l.id,
-        titleAr: l.nameAr,
-        titleEn: l.nameEn,
-        subtitleAr: _joinParts([dayAr, timeAr, l.placeAr]),
-        subtitleEn: _joinParts([dayEn, timeEn, l.placeEn]),
-        route: '/mass-schedule',
-      ),
-      [
+    items.add(_buildEntry(
+      kind: SearchResultKind.liturgy,
+      id: l.id,
+      titleAr: l.nameAr,
+      titleEn: l.nameEn,
+      subtitleAr: _joinParts([dayAr, formatRangeArabic(l.start, l.end), l.placeAr]),
+      subtitleEn: _joinParts([dayEn, formatRangeLatin(l.start, l.end), l.placeEn]),
+      extraSearchParts: [
         l.type,
         l.placeAr,
         l.placeEn,
@@ -488,34 +506,29 @@ List<_IndexedSearchEntry> _indexLiturgies(SiteSearchInput input) {
         weekdayName(l.weekday, arabic: true),
         weekdayName(l.weekday, arabic: false),
       ],
+      route: '/mass-schedule',
     ));
   }
-  return entries;
+  return items;
 }
 
 List<_IndexedSearchEntry> _indexMeetings(SiteSearchInput input) {
+  if (!input.features.enabled(Sections.meetings)) return const [];
   final cairoNow = input.now == null ? null : CairoTime.fromInstant(input.now!);
-  final entries = <_IndexedSearchEntry>[];
+  final items = <_IndexedSearchEntry>[];
   for (final m in input.meetings) {
     if (!m.visible) continue;
     if (cairoNow != null && m.weekday != null && !isWithinValidityDates(m.validFrom, m.validUntil, cairoNow)) {
       continue;
     }
-    final dayAr = weekdayName(m.weekday, arabic: true);
-    final dayEn = weekdayName(m.weekday, arabic: false);
-    final timeAr = formatRangeArabic(m.start, m.end);
-    final timeEn = formatRangeLatin(m.start, m.end);
-    entries.add(_indexEntry(
-      SearchResult(
-        kind: SearchResultKind.meeting,
-        id: m.id,
-        titleAr: m.nameAr,
-        titleEn: m.nameEn,
-        subtitleAr: _joinParts([dayAr, timeAr, m.hallAr]),
-        subtitleEn: _joinParts([dayEn, timeEn, m.hallEn]),
-        route: m.details.detailsEnabled ? detailPathFor(DetailKind.meeting, m.id) : '/church-education',
-      ),
-      [
+    items.add(_buildEntry(
+      kind: SearchResultKind.meeting,
+      id: m.id,
+      titleAr: m.nameAr,
+      titleEn: m.nameEn,
+      subtitleAr: _joinParts([weekdayName(m.weekday, arabic: true), formatRangeArabic(m.start, m.end), m.hallAr]),
+      subtitleEn: _joinParts([weekdayName(m.weekday, arabic: false), formatRangeLatin(m.start, m.end), m.hallEn]),
+      extraSearchParts: [
         m.stage,
         m.hallAr,
         m.hallEn,
@@ -525,86 +538,87 @@ List<_IndexedSearchEntry> _indexMeetings(SiteSearchInput input) {
         m.details.detailsEn,
         _extraFieldsText(m.details),
       ],
+      route: m.details.detailsEnabled ? detailPathFor(DetailKind.meeting, m.id) : '/church-education',
     ));
   }
-  return entries;
+  return items;
 }
 
-List<_IndexedSearchEntry> _indexActivities(SiteSearchInput input) => [
-      for (final a in input.activities)
-        if (a.visible)
-          _indexEntry(
-            SearchResult(
-              kind: SearchResultKind.activity,
-              id: a.id,
-              titleAr: a.titleAr,
-              titleEn: a.titleEn,
-              subtitleAr: a.scheduleAr.isNotEmpty ? a.scheduleAr : a.ageRange,
-              subtitleEn: a.scheduleEn.isNotEmpty ? a.scheduleEn : a.ageRange,
-              route: a.details.detailsEnabled ? detailPathFor(DetailKind.activity, a.id) : '/church-activities',
-            ),
-            [
-              a.descAr,
-              a.descEn,
-              a.ageRange,
-              a.category,
-              a.details.detailsAr,
-              a.details.detailsEn,
-              _extraFieldsText(a.details),
-            ],
-          ),
-    ];
+List<_IndexedSearchEntry> _indexActivities(SiteSearchInput input) {
+  if (!input.features.enabled(Sections.activities)) return const [];
+  final items = <_IndexedSearchEntry>[];
+  for (final a in input.activities) {
+    if (!a.visible) continue;
+    items.add(_buildEntry(
+      kind: SearchResultKind.activity,
+      id: a.id,
+      titleAr: a.titleAr,
+      titleEn: a.titleEn,
+      subtitleAr: a.scheduleAr.isNotEmpty ? a.scheduleAr : a.ageRange,
+      subtitleEn: a.scheduleEn.isNotEmpty ? a.scheduleEn : a.ageRange,
+      extraSearchParts: [
+        a.descAr,
+        a.descEn,
+        a.ageRange,
+        a.category,
+        a.details.detailsAr,
+        a.details.detailsEn,
+        _extraFieldsText(a.details),
+      ],
+      route: a.details.detailsEnabled ? detailPathFor(DetailKind.activity, a.id) : '/church-activities',
+    ));
+  }
+  return items;
+}
 
 List<_IndexedSearchEntry> _indexFacilities(SiteSearchInput input) {
   final f = input.features;
-  return [
-    for (final fac in input.facilities)
-      if (fac.visible)
-        _indexEntry(
-          SearchResult(
-            kind: SearchResultKind.facility,
-            id: fac.id,
-            titleAr: fac.nameAr,
-            titleEn: fac.nameEn,
-            subtitleAr: fac.hoursAr.isNotEmpty ? fac.hoursAr : fac.descAr,
-            subtitleEn: fac.hoursEn.isNotEmpty ? fac.hoursEn : fac.descEn,
-            route: detailItemOpens(fac, f) ? detailPathFor(DetailKind.facility, fac.id) : '/public-services',
-          ),
-          [
-            fac.descAr,
-            fac.descEn,
-            fac.hoursAr,
-            fac.hoursEn,
-            fac.type,
-            fac.phone,
-            fac.details.detailsAr,
-            fac.details.detailsEn,
-            _extraFieldsText(fac.details),
-          ],
-        ),
-  ];
+  if (!f.enabled(Sections.services)) return const [];
+  final items = <_IndexedSearchEntry>[];
+  for (final fac in input.facilities) {
+    if (!fac.visible) continue;
+    items.add(_buildEntry(
+      kind: SearchResultKind.facility,
+      id: fac.id,
+      titleAr: fac.nameAr,
+      titleEn: fac.nameEn,
+      subtitleAr: fac.hoursAr.isNotEmpty ? fac.hoursAr : fac.descAr,
+      subtitleEn: fac.hoursEn.isNotEmpty ? fac.hoursEn : fac.descEn,
+      extraSearchParts: [
+        fac.descAr,
+        fac.descEn,
+        fac.hoursAr,
+        fac.hoursEn,
+        fac.type,
+        fac.phone,
+        fac.details.detailsAr,
+        fac.details.detailsEn,
+        _extraFieldsText(fac.details),
+      ],
+      route: detailItemOpens(fac, f) ? detailPathFor(DetailKind.facility, fac.id) : '/public-services',
+    ));
+  }
+  return items;
 }
 
 List<_IndexedSearchEntry> _indexPriests(SiteSearchInput input) {
   final f = input.features;
-  final entries = <_IndexedSearchEntry>[];
+  if (!f.enabled(Sections.priests) && !f.enabled(Sections.departedPriests)) return const [];
+  final items = <_IndexedSearchEntry>[];
   for (final p in input.priests) {
     if (!p.visible) continue;
     final allowed = p.departed ? f.enabled(Sections.departedPriests) : f.enabled(Sections.priests);
     if (!allowed) continue;
     final rankAr = p.rank == 'hegumen' ? 'القمص' : 'القس';
     final rankEn = p.rank == 'hegumen' ? 'Hegumen' : 'Priest';
-    entries.add(_indexEntry(
-      SearchResult(
-        kind: SearchResultKind.priest,
-        id: p.id,
-        titleAr: p.name,
-        titleEn: p.nameEn,
-        subtitleAr: p.departed ? '$rankAr • متنيح' : rankAr,
-        subtitleEn: p.departed ? '$rankEn • Departed' : rankEn,
-        route: p.details.detailsEnabled ? detailPathFor(DetailKind.priest, p.id) : '/about',
-      ),
-      [
+    items.add(_buildEntry(
+      kind: SearchResultKind.priest,
+      id: p.id,
+      titleAr: p.name,
+      titleEn: p.nameEn,
+      subtitleAr: p.departed ? '$rankAr • متنيح' : rankAr,
+      subtitleEn: p.departed ? '$rankEn • Departed' : rankEn,
+      extraSearchParts: [
         p.rank,
         p.status,
         p.bioAr,
@@ -613,56 +627,57 @@ List<_IndexedSearchEntry> _indexPriests(SiteSearchInput input) {
         p.details.detailsEn,
         _extraFieldsText(p.details),
       ],
+      route: p.details.detailsEnabled ? detailPathFor(DetailKind.priest, p.id) : '/about',
     ));
   }
-  return entries;
+  return items;
 }
 
-List<_IndexedSearchEntry> _indexSaints(SiteSearchInput input) => [
-      for (final s in input.saints)
-        if (s.visible)
-          _indexEntry(
-            SearchResult(
-              kind: SearchResultKind.saint,
-              id: s.id,
-              titleAr: s.nameAr,
-              titleEn: s.nameEn,
-              subtitleAr: s.feastCopticAr.isNotEmpty ? s.feastCopticAr : s.feastGregorianAr,
-              subtitleEn: s.feastCopticEn.isNotEmpty ? s.feastCopticEn : s.feastGregorian,
-              route: s.details.detailsEnabled ? detailPathFor(DetailKind.saint, s.id) : '/about',
-            ),
-            [
-              s.bioAr,
-              s.bioEn,
-              s.feastCopticAr,
-              s.feastCopticEn,
-              s.feastGregorianAr,
-              s.feastGregorian,
-              s.details.detailsAr,
-              s.details.detailsEn,
-              _extraFieldsText(s.details),
-            ],
-          ),
-    ];
+List<_IndexedSearchEntry> _indexSaints(SiteSearchInput input) {
+  if (!input.features.enabled(Sections.saints)) return const [];
+  final items = <_IndexedSearchEntry>[];
+  for (final s in input.saints) {
+    if (!s.visible) continue;
+    items.add(_buildEntry(
+      kind: SearchResultKind.saint,
+      id: s.id,
+      titleAr: s.nameAr,
+      titleEn: s.nameEn,
+      subtitleAr: s.feastCopticAr.isNotEmpty ? s.feastCopticAr : s.feastGregorianAr,
+      subtitleEn: s.feastCopticEn.isNotEmpty ? s.feastCopticEn : s.feastGregorian,
+      extraSearchParts: [
+        s.bioAr,
+        s.bioEn,
+        s.feastCopticAr,
+        s.feastCopticEn,
+        s.feastGregorianAr,
+        s.feastGregorian,
+        s.details.detailsAr,
+        s.details.detailsEn,
+        _extraFieldsText(s.details),
+      ],
+      route: s.details.detailsEnabled ? detailPathFor(DetailKind.saint, s.id) : '/about',
+    ));
+  }
+  return items;
+}
 
 List<_IndexedSearchEntry> _indexMilestones(SiteSearchInput input) {
   final f = input.features;
+  if (!f.enabled(Sections.milestones)) return const [];
+  final items = <_IndexedSearchEntry>[];
   final fallbackRoute = f.showAboutMilestones && f.routeEnabled('/about') ? '/about' : '/';
-  final entries = <_IndexedSearchEntry>[];
   for (final m in input.milestones) {
     if (!m.visible) continue;
     final yearStr = m.year != null ? '${m.year}' : '';
-    entries.add(_indexEntry(
-      SearchResult(
-        kind: SearchResultKind.milestone,
-        id: m.id,
-        titleAr: m.titleAr,
-        titleEn: m.titleEn,
-        subtitleAr: yearStr.isNotEmpty ? toArabicDigits(yearStr) : '',
-        subtitleEn: yearStr,
-        route: m.details.detailsEnabled ? detailPathFor(DetailKind.milestone, m.id) : fallbackRoute,
-      ),
-      [
+    items.add(_buildEntry(
+      kind: SearchResultKind.milestone,
+      id: m.id,
+      titleAr: m.titleAr,
+      titleEn: m.titleEn,
+      subtitleAr: yearStr.isNotEmpty ? toArabicDigits(yearStr) : '',
+      subtitleEn: yearStr,
+      extraSearchParts: [
         m.descAr,
         m.descEn,
         yearStr,
@@ -670,112 +685,229 @@ List<_IndexedSearchEntry> _indexMilestones(SiteSearchInput input) {
         m.details.detailsEn,
         _extraFieldsText(m.details),
       ],
+      route: m.details.detailsEnabled ? detailPathFor(DetailKind.milestone, m.id) : fallbackRoute,
     ));
   }
-  return entries;
+  return items;
+}
+
+String _alertRoute(String? rawLink, FeatureSettings features) {
+  final link = rawLink?.trim() ?? '';
+  if (!link.startsWith('/') || link.startsWith('//')) return '/';
+  final path = Uri.tryParse(link)?.path ?? link;
+  return features.routeEnabled(path) ? link : '/';
 }
 
 List<_IndexedSearchEntry> _indexAlerts(SiteSearchInput input) {
+  final f = input.features;
+  if (!f.enabled(Sections.alerts)) return const [];
   final visible = input.alerts.where((a) => a.visible);
   final active = input.now != null ? visibleAlerts(visible, input.now!) : visible.where((a) => a.active);
   return [
     for (final a in active)
-      _indexEntry(
-        SearchResult(
-          kind: SearchResultKind.alert,
-          id: a.id,
-          titleAr: a.titleAr,
-          titleEn: a.titleEn,
-          subtitleAr: a.bodyAr,
-          subtitleEn: a.bodyEn,
-          route: _alertRoute(a.link, input.features),
-        ),
+      _buildEntry(
+        kind: SearchResultKind.alert,
+        id: a.id,
+        titleAr: a.titleAr,
+        titleEn: a.titleEn,
+        subtitleAr: a.bodyAr,
+        subtitleEn: a.bodyEn,
+        extraSearchParts: const [],
+        route: _alertRoute(a.link, f),
       ),
   ];
 }
 
-List<_IndexedSearchEntry> _indexCustomSections(SiteSearchInput input, List<CustomCategory> pubCats) {
-  final entries = <_IndexedSearchEntry>[];
-  for (final c in pubCats) {
-    entries.add(_indexEntry(
-      SearchResult(
-        kind: SearchResultKind.customSection,
-        id: 'cat-${c.id}',
-        titleAr: c.nameAr,
-        titleEn: c.nameEn,
-        subtitleAr: c.introAr,
-        subtitleEn: c.introEn,
-        route: c.path,
-      ),
-    ));
-    for (final e in entriesOf(c.id, input.entries, now: input.now)) {
-      entries.add(_indexEntry(
-        SearchResult(
+List<_IndexedSearchEntry> _indexCategoryEntries(CustomCategory category, CustomContentIndex customIndex) => [
+      for (final e in customIndex.entriesFor(category.id))
+        _buildEntry(
           kind: SearchResultKind.customSection,
           id: 'entry-${e.id}',
           titleAr: e.titleAr,
           titleEn: e.titleEn,
-          subtitleAr: c.nameAr,
-          subtitleEn: c.nameEn.isNotEmpty ? c.nameEn : c.nameAr,
-          route: c.path,
-        ),
-        [
-          e.descAr,
-          e.descEn,
-          e.contactPhone,
-          e.externalLabelAr,
-          e.externalLabelEn,
-          c.nameAr,
-          c.nameEn,
-        ],
-      ));
-    }
-  }
-  return entries;
-}
-
-List<String> _visiblePageBlockTexts(
-  CustomPage page,
-  FeatureSettings features,
-  List<CustomPage> pubPages,
-  List<CustomCategory> pubCats,
-) {
-  final blockTexts = <String>[];
-  for (final b in page.blocks) {
-    if (b.isEmpty || !isPageBlockVisible(b, features: features, pages: pubPages, categories: pubCats)) continue;
-    blockTexts.add(b.textAr.replaceAll(PageBlock.listSeparator, ' '));
-    blockTexts.add(b.textEn.replaceAll(PageBlock.listSeparator, ' '));
-    if (b.account.isNotEmpty) blockTexts.add(b.account);
-    if (b.instapay.isNotEmpty) blockTexts.add(b.instapay);
-    if (b.wallet.isNotEmpty) blockTexts.add(b.wallet);
-  }
-  return blockTexts;
-}
-
-List<_IndexedSearchEntry> _indexCustomPages(
-  FeatureSettings features,
-  List<CustomPage> pubPages,
-  List<CustomCategory> pubCats,
-) =>
-    [
-      for (final p in pubPages)
-        _indexEntry(
-          SearchResult(
-            kind: SearchResultKind.customPage,
-            id: p.id,
-            titleAr: p.titleAr,
-            titleEn: p.titleEn,
-            subtitleAr: p.subtitleAr,
-            subtitleEn: p.subtitleEn,
-            route: p.path,
-          ),
-          _visiblePageBlockTexts(p, features, pubPages, pubCats),
+          subtitleAr: category.nameAr,
+          subtitleEn: category.nameEn.isNotEmpty ? category.nameEn : category.nameAr,
+          extraSearchParts: [
+            e.descAr,
+            e.descEn,
+            e.contactPhone,
+            e.externalLabelAr,
+            e.externalLabelEn,
+            category.nameAr,
+            category.nameEn,
+          ],
+          route: category.path,
         ),
     ];
+
+List<_IndexedSearchEntry> _indexCustomSections(CustomContentIndex customIndex) {
+  final items = <_IndexedSearchEntry>[];
+  for (final c in customIndex.nonEmptyCategories) {
+    items.add(_buildEntry(
+      kind: SearchResultKind.customSection,
+      id: 'cat-${c.id}',
+      titleAr: c.nameAr,
+      titleEn: c.nameEn,
+      subtitleAr: c.introAr,
+      subtitleEn: c.introEn,
+      extraSearchParts: const [],
+      route: c.path,
+    ));
+    items.addAll(_indexCategoryEntries(c, customIndex));
+  }
+  return items;
+}
+
+List<String> _collectVisibleBlockTexts(
+  CustomPage page,
+  FeatureSettings features,
+  CustomContentIndex customIndex,
+) {
+  final texts = <String>[];
+  for (final b in page.blocks) {
+    final visible = !b.isEmpty &&
+        isPageBlockVisible(
+          b,
+          features: features,
+          pageSlugs: customIndex.publicPageSlugs,
+          categorySlugs: customIndex.publicCategorySlugs,
+        );
+    if (!visible) continue;
+    texts.add(b.textAr.replaceAll(PageBlock.listSeparator, ' '));
+    texts.add(b.textEn.replaceAll(PageBlock.listSeparator, ' '));
+    if (b.account.isNotEmpty) texts.add(b.account);
+    if (b.instapay.isNotEmpty) texts.add(b.instapay);
+    if (b.wallet.isNotEmpty) texts.add(b.wallet);
+  }
+  return texts;
+}
+
+List<_IndexedSearchEntry> _indexCustomPages(CustomContentIndex customIndex, FeatureSettings features) => [
+      for (final p in customIndex.pages)
+        _buildEntry(
+          kind: SearchResultKind.customPage,
+          id: p.id,
+          titleAr: p.titleAr,
+          titleEn: p.titleEn,
+          subtitleAr: p.subtitleAr,
+          subtitleEn: p.subtitleEn,
+          extraSearchParts: _collectVisibleBlockTexts(p, features, customIndex),
+          route: p.path,
+        ),
+    ];
+
+void _addCustomGroups(
+  SiteSearchInput input,
+  void Function(SearchResultKind kind, List<_IndexedSearchEntry> entries) addGroup,
+) {
+  final f = input.features;
+  final customSectionsOn = f.enabled(Sections.customSections);
+  final customPagesOn = f.enabled(Sections.customPages);
+  if (!customSectionsOn && !customPagesOn) return;
+  final customIndex = CustomContentIndex.build(
+    categories: customSectionsOn ? input.categories : const [],
+    entries: customSectionsOn ? input.entries : const [],
+    pages: customPagesOn ? input.pages : const [],
+    now: input.now,
+  );
+  if (customSectionsOn) addGroup(SearchResultKind.customSection, _indexCustomSections(customIndex));
+  if (customPagesOn) addGroup(SearchResultKind.customPage, _indexCustomPages(customIndex, f));
+}
+
+/// Immutable pre-normalized search index built once per [SiteSearchInput]
+/// snapshot so repeated [query] calls run in $O(N)$ substring checks without
+/// re-normalizing the corpus or re-sorting custom content.
+class SearchIndex {
+  final List<_IndexedSearchGroup> _groups;
+
+  const SearchIndex._(this._groups);
+
+  /// An empty search index.
+  const SearchIndex.empty() : _groups = const [];
+
+  /// Total number of indexed searchable entries across all groups.
+  int get entryCount {
+    var count = 0;
+    for (final g in _groups) {
+      count += g.entries.length;
+    }
+    return count;
+  }
+
+  /// Alias for [entryCount] kept for compatibility with [SiteSearchIndex].
+  int get itemCount => entryCount;
+
+  /// Builds an immutable [SearchIndex] from [input], pre-filtering visible
+  /// items using domain predicates and pre-normalizing titles and bodies.
+  factory SearchIndex(SiteSearchInput input) {
+    final groups = <_IndexedSearchGroup>[];
+    void addGroup(SearchResultKind kind, List<_IndexedSearchEntry> entries) {
+      if (entries.isNotEmpty) {
+        groups.add(_IndexedSearchGroup(
+          kind: kind,
+          entries: List<_IndexedSearchEntry>.unmodifiable(entries),
+        ));
+      }
+    }
+
+    addGroup(SearchResultKind.liturgy, _indexLiturgies(input));
+    addGroup(SearchResultKind.meeting, _indexMeetings(input));
+    addGroup(SearchResultKind.activity, _indexActivities(input));
+    addGroup(SearchResultKind.facility, _indexFacilities(input));
+    addGroup(SearchResultKind.priest, _indexPriests(input));
+    addGroup(SearchResultKind.saint, _indexSaints(input));
+    addGroup(SearchResultKind.milestone, _indexMilestones(input));
+    addGroup(SearchResultKind.alert, _indexAlerts(input));
+    _addCustomGroups(input, addGroup);
+
+    return SearchIndex._(List<_IndexedSearchGroup>.unmodifiable(groups));
+  }
+
+  /// Compatibility factory alias for [SiteSearchIndex.build].
+  factory SearchIndex.build(SiteSearchInput input) => SearchIndex(input);
+
+  /// Queries the pre-normalized index in $O(N)$ and returns non-empty groups
+  /// ordered by section type, with title matches ordered before body matches.
+  List<SearchResultGroup> query(String query) {
+    final tokens = searchTokens(query);
+    if (tokens.isEmpty) return const [];
+
+    final groups = <SearchResultGroup>[];
+    for (final group in _groups) {
+      final titleHits = <SearchResult>[];
+      final bodyHits = <SearchResult>[];
+      for (final entry in group.entries) {
+        if (!matchesSearchTokens(entry.normBody, tokens)) continue;
+        if (matchesSearchTokens(entry.normTitle, tokens)) {
+          titleHits.add(entry.result._withTitleMatched(true));
+        } else {
+          bodyHits.add(entry.result);
+        }
+      }
+      if (titleHits.isNotEmpty || bodyHits.isNotEmpty) {
+        groups.add(SearchResultGroup(
+          kind: group.kind,
+          items: titleHits.isEmpty
+              ? bodyHits
+              : bodyHits.isEmpty
+                  ? titleHits
+                  : [...titleHits, ...bodyHits],
+        ));
+      }
+    }
+    return groups;
+  }
+
+  /// Compatibility alias for [query].
+  List<SearchResultGroup> search(String query) => this.query(query);
+}
+
+/// Alias for [SearchIndex] kept for compatibility with `SiteSearchIndex` callers.
+typedef SiteSearchIndex = SearchIndex;
 
 /// Searches already-loaded public collections in memory and returns non-empty
 /// groups ordered by section type, honoring [SiteSearchInput.features] toggles.
 List<SearchResultGroup> searchSite(String query, SiteSearchInput input) {
   if (searchTokens(query).isEmpty) return const [];
-  return SiteSearchIndex.build(input).search(query);
+  return SearchIndex(input).query(query);
 }
