@@ -4,7 +4,7 @@
 // 1. Firestore REST: readings/<YYYY-MM-DD>
 // 2. Cloudflare KV: PUSH_KV under reading:<YYYY-MM-DD> (TTL 7 days)
 
-import { getCachedAccessToken, setDocRest } from './firestore_rest.js';
+import { DEFAULT_FETCH_TIMEOUT_MS, fetchWithRetry, getCachedAccessToken, setDocRest } from './firestore_rest.js';
 
 export const BIBLE_BOOKS_EN = {
   1: 'Genesis', 2: 'Exodus', 3: 'Leviticus', 4: 'Numbers', 5: 'Deuteronomy',
@@ -242,12 +242,17 @@ export function countReadingsAndSynaxarium(dayReadings) {
 export async function fetchKatamerosRaw(dateIso, fetchImpl = fetch) {
   const ddmmyyyy = formatDdMmYyyy(dateIso);
   const url = `${API_BASE}/${ddmmyyyy}?languageId=3`;
-  const res = await fetchImpl(url, {
-    headers: {
-      Accept: 'application/json',
-      'User-Agent': 'church-portal (github.com/Kerollosmm/church-portal)',
+  const res = await fetchWithRetry(
+    fetchImpl,
+    url,
+    {
+      headers: {
+        Accept: 'application/json',
+        'User-Agent': 'church-portal (github.com/Kerollosmm/church-portal)',
+      },
     },
-  });
+    { maxRetries: 1, timeoutMs: DEFAULT_FETCH_TIMEOUT_MS },
+  );
 
   if (!res.ok) {
     throw new Error(`Katameros API failed (${res.status}) for ${dateIso}: ${url}`);
