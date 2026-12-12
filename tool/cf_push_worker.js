@@ -12,6 +12,7 @@ import { runPushReminderPlanner } from './push_reminders.js';
 import { purgeExpiredTrash } from './push_daily.js';
 import { syncDailyReadingsAndSynaxarium } from './readings_syncer.js';
 import { handleAssistantRequest } from './assistant_worker.js';
+import { handlePushQueueRequest } from './push_queue_http.js';
 import { buildSentryStoreRequest } from './worker_sentry.js';
 
 export { buildSentryStoreRequest };
@@ -43,6 +44,10 @@ async function runDailyMaintenance(env) {
 
 export default {
   async fetch(request, env, ctx) {
+    const path = new URL(request.url).pathname.replace(/\/$/, '') || '/';
+    if (path === '/push-queue') {
+      return handlePushQueueRequest(request, env, ctx);
+    }
     return handleAssistantRequest(request, env, ctx);
   },
 

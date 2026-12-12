@@ -3735,316 +3735,68 @@ describe('ADR-060: Web push rules (push_queue, meta/push_rate, meta/push_topics,
     return { batch, qRef };
   }
 
-  test('valid opt-in batch with recurring and once-off topics succeeds', async () => {
+  test('direct client create/read/update/delete on push_queue, meta/push_rate, and push_rate_tokens is denied for all callers', async () => {
     await resetRate();
-    const pub = db(null);
-    const max30Topics = Array.from({ length: 30 }, (_, i) =>
-      `web_rem_lit-${'x'.repeat(40)}_60_ar`
-    ).join(',');
+    const today = getUtcDay();
+    const validToken = 'token_' + 'b'.repeat(120);
+    await resetTokenRate(today, validToken);
 
-    const { batch } = pushBatch(pub, {
-      queueData: {
-        token: 'token_' + 'b'.repeat(120),
-        want: ['web_announcements_ar', 'web_seasons_ar'],
-        rem: 'web_rem_lit-sun1_60_ar,web_rem_day-5d16df6bbc_20261115_15_ar',
-        drop: 'web_rem_season-pascha_1440_ar',
-        createdAt: serverTimestamp(),
-      },
-    });
-    await assertSucceeds(batch.commit());
-
-    // 30 max-length topics under size <= 2600
-    await resetRate();
-    const { batch: b30 } = pushBatch(pub, {
-      queueId: 'queueDocMax30Topics1234',
-      queueData: {
-        token: 'token_' + 'c'.repeat(120),
-        want: ['web_announcements_en'],
-        rem: max30Topics,
-        createdAt: serverTimestamp(),
-      },
-    });
-    await assertSucceeds(b30.commit());
-
-    // want: [] unsubscribe-all succeeds
-    await resetRate();
-    const { batch: bUnsub } = pushBatch(pub, {
-      queueId: 'queueDocUnsub12345678',
-      queueData: {
-        token: 'token_' + 'd'.repeat(120),
-        want: [],
-        rem: '',
-        drop: 'web_rem_lit-sun1_60_ar',
-        createdAt: serverTimestamp(),
-      },
-    });
-    await assertSucceeds(bUnsub.commit());
-  });
-
-  test('standalone push_queue or standalone meta/push_rate is denied', async () => {
-    await resetRate();
-    const pub = db(null);
-
-    // Standalone push_queue without meta/push_rate
-    await assertFails(setDoc(doc(pub, 'push_queue', 'alone1234567890'), {
-      token: 'A'.repeat(120),
-      want: ['web_announcements_ar'],
-      createdAt: serverTimestamp(),
-    }));
-
-    // Standalone meta/push_rate without creating push_queue doc
-    await assertFails(setDoc(doc(pub, 'meta', 'push_rate'), {
-      lastAt: serverTimestamp(),
-      lastId: 'nonexistent12345678',
-      day: getUtcDay(),
-      count: 1,
-    }));
-  });
-
-  test('throttle spacing: write within 3 seconds is denied', async () => {
-    await resetRate();
-    const pub = db(null);
-
-    // Seed a rate doc whose lastAt is recent (less than 3 seconds ago)
-    await seedRate({
-      lastAt: serverTimestamp(),
-      lastId: 'prev1234567890',
-      day: getUtcDay(),
-      count: 1,
-    });
-
-    const { batch } = pushBatch(pub, {
-      rateData: {
-        lastAt: serverTimestamp(),
-        day: getUtcDay(),
-        count: 2,
-      },
-    });
-    await assertFails(batch.commit());
-  });
-
-  test('daily cap: count == 1001 is denied', async () => {
-    await resetRate();
-    const pub = db(null);
-
-    const pastDate = new Date(Date.now() - 5000);
-    await seedRate({
-      lastAt: Timestamp.fromDate(pastDate),
-      lastId: 'prev1234567890',
-      day: getUtcDay(),
-      count: 1000,
-    });
-
-    const { batch } = pushBatch(pub, {
-      rateData: {
-        lastAt: serverTimestamp(),
-        day: getUtcDay(),
-        count: 1001,
-      },
-    });
-    await assertFails(batch.commit());
-  });
-
-  test('increment(1) on same UTC day is allowed without reading meta/push_rate', async () => {
-    await resetRate();
-    const pub = db(null);
-
-    const pastDate = new Date(Date.now() - 5000);
-    await seedRate({
-      lastAt: Timestamp.fromDate(pastDate),
-      lastId: 'prev1234567890',
-      day: getUtcDay(),
-      count: 5,
-    });
-
-    const { batch } = pushBatch(pub, {
-      rateData: {
-        lastAt: serverTimestamp(),
-        day: getUtcDay(),
-        count: increment(1),
-      },
-    });
-    await assertSucceeds(batch.commit());
-  });
-
-  test('UTC day rollover: increment(1) denied, literal count: 1 allowed', async () => {
-    await resetRate();
-    const pub = db(null);
-
-    const yesterdayUtcInt = 20261108; // yesterday
-    const todayUtcInt = getUtcDay(); // today
-    const pastDate = new Date(Date.now() - 5000);
-
-    await seedRate({
-      lastAt: Timestamp.fromDate(pastDate),
-      lastId: 'prev1234567890',
-      day: yesterdayUtcInt,
-      count: 42,
-    });
-
-    // increment(1) yields 43 != 1 on a new day -> denied
-    const { batch: bInc } = pushBatch(pub, {
-      rateData: {
-        lastAt: serverTimestamp(),
-        day: todayUtcInt,
-        count: increment(1),
-      },
-    });
-    await assertFails(bInc.commit());
-
-    // count: 2 on a new day -> denied
-    const { batch: bCount2 } = pushBatch(pub, {
-      rateData: {
-        lastAt: serverTimestamp(),
-        day: todayUtcInt,
-        count: 2,
-      },
-    });
-    await assertFails(bCount2.commit());
-
-    // wrong day integer -> denied
-    const { batch: bWrongDay } = pushBatch(pub, {
-      rateData: {
-        lastAt: serverTimestamp(),
-        day: 20261101,
-        count: 1,
-      },
-    });
-    await assertFails(bWrongDay.commit());
-
-    // literal count: 1 on a new day -> allowed
-    const { batch: bCount1 } = pushBatch(pub, {
-      rateData: {
-        lastAt: serverTimestamp(),
-        day: todayUtcInt,
-        count: 1,
-      },
-    });
-    await assertSucceeds(bCount1.commit());
-  });
-
-  test('invalid topics, tokens, and leads are denied', async () => {
-    await resetRate();
-    const pub = db(null);
-
-    // Malformed token
-    const { batch: bBadToken } = pushBatch(pub, {
-      queueData: {
-        token: 'short',
-        want: ['web_announcements_ar'],
-        createdAt: serverTimestamp(),
-      },
-    });
-    await assertFails(bBadToken.commit());
-
-    // Local-owned or illegal want topic
-    const { batch: bVerse } = pushBatch(pub, {
-      queueData: {
-        token: 'A'.repeat(120),
-        want: ['web_verse_daily_ar'],
-        createdAt: serverTimestamp(),
-      },
-    });
-    await assertFails(bVerse.commit());
-
-    const { batch: bAppTopic } = pushBatch(pub, {
-      queueData: {
-        token: 'A'.repeat(120),
-        want: ['app_announcements_ar'],
-        createdAt: serverTimestamp(),
-      },
-    });
-    await assertFails(bAppTopic.commit());
-
-    // Uppercase in rem
-    const { batch: bUpper } = pushBatch(pub, {
-      queueData: {
-        token: 'A'.repeat(120),
-        want: ['web_announcements_ar'],
-        rem: 'web_rem_lit-SUN1_60_ar',
-        createdAt: serverTimestamp(),
-      },
-    });
-    await assertFails(bUpper.commit());
-
-    // Suffix > 40 characters
-    const { batch: bLongSuffix } = pushBatch(pub, {
-      queueData: {
-        token: 'A'.repeat(120),
-        want: ['web_announcements_ar'],
-        rem: `web_rem_lit-${'a'.repeat(41)}_60_ar`,
-        createdAt: serverTimestamp(),
-      },
-    });
-    await assertFails(bLongSuffix.commit());
-
-    // Invalid lead (7 minutes)
-    const { batch: bBadLead } = pushBatch(pub, {
-      queueData: {
-        token: 'A'.repeat(120),
-        want: ['web_announcements_ar'],
-        rem: 'web_rem_lit-sun1_7_ar',
-        createdAt: serverTimestamp(),
-      },
-    });
-    await assertFails(bBadLead.commit());
-
-    // 31st topic in rem
-    const rem31 = Array.from({ length: 31 }, (_, i) => `web_rem_lit-${i}_60_ar`).join(',');
-    const { batch: b31 } = pushBatch(pub, {
-      queueData: {
-        token: 'A'.repeat(120),
-        want: ['web_announcements_ar'],
-        rem: rem31,
-        createdAt: serverTimestamp(),
-      },
-    });
-    await assertFails(b31.commit());
-
-    // test_* topics are denied for ALL callers (visitors, strangers, editors, and owners)
-    for (const caller of [pub, db(STRANGER), db(EDITOR), db(OWNER)]) {
-      await resetRate();
-      const { batch: bTestDenied } = pushBatch(caller, {
+    for (const caller of [db(null), db(STRANGER), db(EDITOR), db(OWNER)]) {
+      // Full atomic batch (previously allowed for unauthenticated clients) is now denied
+      const { batch } = pushBatch(caller, {
         queueData: {
-          token: 'T'.repeat(120),
-          want: ['test_kerollos1'],
+          token: validToken,
+          want: ['web_announcements_ar', 'web_seasons_ar'],
+          rem: 'web_rem_lit-sun1_60_ar',
+          drop: 'web_rem_season-pascha_1440_ar',
           createdAt: serverTimestamp(),
         },
       });
-      await assertFails(bTestDenied.commit());
-    }
+      await assertFails(batch.commit());
 
-    // > 2 items in want (even all valid fixed topics) and invalid test_* strings are denied
-    for (const badWant of [
-      ['web_announcements_ar', 'test_kerollos1'],
-      ['web_announcements_ar', 'web_seasons_ar', 'web_announcements_en'],
-      ['test_ab'],
-      ['test_ABC'],
-      ['test_xx-yy'],
-      ['test_'],
-    ]) {
-      await resetRate();
-      const { batch: bBadWant } = pushBatch(db(OWNER), {
-        queueData: {
-          token: 'X'.repeat(120),
-          want: badWant,
-          createdAt: serverTimestamp(),
-        },
-      });
-      await assertFails(bBadWant.commit());
+      // Standalone creates are denied
+      await assertFails(setDoc(doc(caller, 'push_queue', 'alone1234567890'), {
+        token: validToken,
+        want: ['web_announcements_ar'],
+        createdAt: serverTimestamp(),
+      }));
+      await assertFails(setDoc(doc(caller, 'meta', 'push_rate'), {
+        lastAt: serverTimestamp(),
+        lastId: 'alone1234567890',
+        day: today,
+        count: 1,
+      }));
+      await assertFails(setDoc(doc(caller, 'push_rate_tokens', tokenRateIdFor(today, validToken)), {
+        lastAt: serverTimestamp(),
+        lastId: 'alone1234567890',
+        day: today,
+        count: 1,
+      }));
+
+      // Reads, updates, and deletes are denied
+      await assertFails(getDoc(doc(caller, 'push_queue', 'anyDoc')));
+      await assertFails(getDocs(collection(caller, 'push_queue')));
+      await assertFails(updateDoc(doc(caller, 'push_queue', 'anyDoc'), { token: 'new' }));
+      await assertFails(deleteDoc(doc(caller, 'push_queue', 'anyDoc')));
+
+      await assertFails(getDoc(doc(caller, 'meta', 'push_rate')));
+      await assertFails(deleteDoc(doc(caller, 'meta', 'push_rate')));
+
+      await assertFails(getDoc(doc(caller, 'push_rate_tokens', tokenRateIdFor(today, validToken))));
+      await assertFails(deleteDoc(doc(caller, 'push_rate_tokens', tokenRateIdFor(today, validToken))));
     }
   });
 
-  test('per-token daily throttle caps single token at 20/day without locking out other tokens', async () => {
+  test('regression: synthetic token rotation batch write is denied with permission-denied', async () => {
     await resetRate();
     const pub = db(null);
     const today = getUtcDay();
     const pastDate = new Date(Date.now() - 5000);
-    const spamToken = 'spam_' + 'z'.repeat(115);
-    const otherToken = 'good_' + 'y'.repeat(115);
+    const syntheticTokenA = 'inert_synthetic_token_A_' + '0'.repeat(76);
+    const syntheticTokenB = 'inert_synthetic_token_B_' + '0'.repeat(76);
 
-    await resetTokenRate(today, spamToken);
-    await resetTokenRate(today, otherToken);
+    await resetTokenRate(today, syntheticTokenA);
+    await resetTokenRate(today, syntheticTokenB);
 
     await seedRate({
       lastAt: Timestamp.fromDate(pastDate),
@@ -4052,134 +3804,39 @@ describe('ADR-060: Web push rules (push_queue, meta/push_rate, meta/push_topics,
       day: today,
       count: 20,
     });
-    await seedTokenRate(today, spamToken, {
+    await seedTokenRate(today, syntheticTokenA, {
       lastAt: Timestamp.fromDate(pastDate),
       lastId: 'prevSpam12345678',
       day: today,
       count: 20,
     });
 
-    // 21st write for spamToken is denied even though global meta/push_rate count is only 20 (< 1000)
-    const { batch: bSpam } = pushBatch(pub, {
+    const { batch: bA } = pushBatch(pub, {
       queueData: {
-        token: spamToken,
+        token: syntheticTokenA,
         want: ['web_announcements_ar'],
         createdAt: serverTimestamp(),
       },
       rateData: { count: increment(1) },
     });
-    await assertFails(bSpam.commit());
+    await assertFails(bA.commit());
 
-    // Different legitimate token still succeeds
-    const { batch: bOther } = pushBatch(pub, {
+    // Previously succeeded by rotating to a fresh fabricated token; now denied
+    const { batch: bB } = pushBatch(pub, {
       queueData: {
-        token: otherToken,
+        token: syntheticTokenB,
         want: ['web_announcements_ar'],
         createdAt: serverTimestamp(),
       },
       rateData: { count: increment(1) },
     });
-    await assertSucceeds(bOther.commit());
+    await assertFails(bB.commit());
 
+    // Verify meta/push_rate was not incremented
     await env.withSecurityRulesDisabled(async (ctx) => {
-      const snap = await getDoc(doc(ctx.firestore(), 'push_rate_tokens', tokenRateIdFor(today, otherToken)));
-      assert.equal(snap.exists(), true);
-      assert.equal(snap.data().count, 1);
-      assert.equal(snap.data().day, today);
+      const snap = await getDoc(doc(ctx.firestore(), 'meta', 'push_rate'));
+      assert.equal(snap.data().count, 20);
     });
-
-    // Phase 2 enforcement: clients omitting push_rate_tokens in batch are denied
-    await resetRate();
-    const { batch: bNoTokenRate } = pushBatch(pub, {
-      skipTokenRate: true,
-    });
-    await assertFails(bNoTokenRate.commit());
-
-    // Regression: token already at count: 20 cannot bypass cap by omitting push_rate_tokens
-    await resetRate();
-    await seedRate({
-      lastAt: Timestamp.fromDate(new Date(Date.now() - 10000)),
-      lastId: 'prevQueue000001',
-      day: today,
-      count: 10,
-    });
-    await seedTokenRate(today, spamToken, {
-      lastAt: Timestamp.fromDate(new Date(Date.now() - 10000)),
-      lastId: 'prevQueue000001',
-      day: today,
-      count: 20,
-    });
-    const { batch: bBypass20 } = pushBatch(pub, {
-      queueData: {
-        token: spamToken,
-        want: ['web_announcements_ar'],
-        createdAt: serverTimestamp(),
-      },
-      rateData: { day: today, count: 11 },
-      skipTokenRate: true,
-    });
-    await assertFails(bBypass20.commit());
-
-    // Review Focus: UTC midnight day rollover resets meta/push_rate to 1 and creates new-day push_rate_tokens doc
-    await resetRate();
-    const rolloverToken = 'roll_' + 'w'.repeat(115);
-    await resetTokenRate(today, rolloverToken);
-    const yesterdayDate = new Date(Date.now() - 86400 * 1000);
-    const yesterday =
-      yesterdayDate.getUTCFullYear() * 10000 +
-      (yesterdayDate.getUTCMonth() + 1) * 100 +
-      yesterdayDate.getUTCDate();
-    await seedRate({
-      lastAt: Timestamp.fromDate(new Date(Date.now() - 10000)),
-      lastId: 'prevDayQueue001',
-      day: yesterday,
-      count: 999,
-    });
-    const { batch: bRollover } = pushBatch(pub, {
-      queueData: {
-        token: rolloverToken,
-        want: ['web_announcements_ar'],
-        createdAt: serverTimestamp(),
-      },
-      rateData: { day: today, count: 1 },
-    });
-    await assertSucceeds(bRollover.commit());
-
-    // Mismatched push_rate_tokens doc ID is denied even in Phase 1
-    await resetRate();
-    const { batch: bWrongTokenRate } = pushBatch(pub, {
-      queueData: {
-        token: 'real_' + 'r'.repeat(115),
-        want: ['web_announcements_ar'],
-        createdAt: serverTimestamp(),
-      },
-      tokenRateDocId: tokenRateIdFor(today, 'fake_' + 'f'.repeat(115)),
-    });
-    await assertFails(bWrongTokenRate.commit());
-
-    // Standalone push_rate_tokens write without push_queue is denied
-    await assertFails(setDoc(doc(pub, 'push_rate_tokens', tokenRateIdFor(today, otherToken)), {
-      lastAt: serverTimestamp(),
-      lastId: 'nonexistent12345678',
-      day: today,
-      count: 1,
-    }));
-
-    // Visitors and admins cannot read or delete push_rate_tokens
-    await assertFails(getDoc(doc(pub, 'push_rate_tokens', tokenRateIdFor(today, otherToken))));
-    await assertFails(getDoc(doc(db(OWNER), 'push_rate_tokens', tokenRateIdFor(today, otherToken))));
-    await assertFails(deleteDoc(doc(db(OWNER), 'push_rate_tokens', tokenRateIdFor(today, otherToken))));
-  });
-
-  test('visitor cannot read, update, or delete push_queue or meta/push_rate', async () => {
-    const pub = db(null);
-    await assertFails(getDoc(doc(pub, 'push_queue', 'anyDoc')));
-    await assertFails(getDocs(collection(pub, 'push_queue')));
-    await assertFails(updateDoc(doc(pub, 'push_queue', 'anyDoc'), { token: 'new' }));
-    await assertFails(deleteDoc(doc(pub, 'push_queue', 'anyDoc')));
-
-    await assertFails(getDoc(doc(pub, 'meta', 'push_rate')));
-    await assertFails(deleteDoc(doc(pub, 'meta', 'push_rate')));
   });
 
   test('admin can read meta/push_topics & meta/push_plan; visitors cannot; admin writes denied', async () => {

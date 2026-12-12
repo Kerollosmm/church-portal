@@ -23,6 +23,21 @@ class AppConfig {
   /// sets the repository variable `ASSISTANT_WORKER_URL`. Web does not use it.
   static const String assistantWorkerUrl = String.fromEnvironment('ASSISTANT_WORKER_URL');
 
+  /// Web Push queue endpoint (the Cloudflare Worker `/push-queue`).
+  /// Configured via `--dart-define=PUSH_QUEUE_WORKER_URL=...`. If omitted but
+  /// `ASSISTANT_WORKER_URL` is set, derives `/push-queue` from the same Worker origin.
+  static const String pushQueueWorkerUrl = String.fromEnvironment('PUSH_QUEUE_WORKER_URL');
+
+  static String get resolvedPushQueueWorkerUrl {
+    final explicit = pushQueueWorkerUrl.trim();
+    if (explicit.isNotEmpty) return explicit;
+    final assistant = assistantWorkerUrl.trim();
+    if (assistant.isEmpty) return '';
+    final uri = Uri.tryParse(assistant);
+    if (uri == null || !uri.hasScheme || uri.host.isEmpty) return '';
+    return uri.replace(path: '/push-queue', query: null, fragment: null).toString();
+  }
+
   /// reCAPTCHA **Enterprise** SITE key of the web app (Firebase console →
   /// App Check → Apps → Web, provider "reCAPTCHA Enterprise"). CI passes the
   /// repository variable RECAPTCHA_SITE_KEY for live builds. PLACEHOLDER
