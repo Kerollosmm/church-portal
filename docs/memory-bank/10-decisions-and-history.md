@@ -3031,6 +3031,7 @@ supersede them.
   3. **Graceful degradation & zero runtime cost:** When `SENTRY_AUTH_TOKEN` is unset (fork PRs or unconfigured environments), both workflows emit a `::notice::` and exit 0 while still stripping `.map` files from Hosting builds. Zero changes to Dart code, `pubspec.yaml`, or runtime bundle/APK budgets.
 - **Consequences:** Setting `SENTRY_AUTH_TOKEN` in GitHub Actions Secrets immediately enables full Dart symbolication on web and Android; `/main.*.dart.js.map` is no longer served by Firebase Hosting (`404`).
 
+<<<<<<< HEAD
 ## ADR-152 (assigned at merge) — Remove Redundant `SeedGate` Server Read & Defer Off-Screen Home / Drawer Listeners (`stitch/remove-seedgate-read-defer-listeners`)
 
 - **Context:** Cold Home visits opened up to 10 concurrent Firestore listeners (~70 document reads), `AppShell` subscribed to custom navigation collections (`categories`, `customPages`, `entries`) across routes, and `SeedGate.check()` fired a redundant one-shot `Source.server` `.get()` on `settings/church` even after a warm cache hit, despite `settingsProvider`'s live `snapshots()` listener already refreshing `settings/church` and confirming seeding. Under feast-day traffic spikes this risked exhausting Firebase Spark's 50,000 daily read quota.
@@ -3039,6 +3040,13 @@ supersede them.
   2. **Deferred below-the-fold `HomePage` listeners (`lib/ui/pages/home_page.dart`, `lib/state/providers.dart`):** Add `homeDeferredIdleGateProvider` (`ContentReady.whenIdle` on web, post-first-frame off-web) and `_DeferredHomeSection` (idle gate OR `ViewportVisibility` within 400 px) to defer `milestonesProvider`, `saintsProvider`, `_FeaturedPages`, and custom directory categories while preserving immediate above-the-fold rendering and lightweight skeletons.
   3. **Gated `AppShell` custom nav & feature toggles (`lib/ui/widgets/app_shell.dart`, `lib/state/providers.dart`):** Add `shouldSubscribeCustomNav` and `{bool enabled}` gating on `customNavItems`, split desktop `_customNavPages` / `_customNavCategories`, gate `PopScope` custom reads on `/page/` routes, show an Arabic loading fallback in `_AppDrawer`, and feature-gate `customScheduleNowProvider` so disabled sections never open Firestore listeners.
 - **Consequences:** Zero `firestore.rules`, seed, or backend changes; warm reloads eliminate redundant `settings/church` reads; narrow built-in routes with closed drawers open zero custom-content listeners; quick cold-cache Home bounces avoid below-the-fold Firestore reads. Covered by unit and widget tests in `test/content_guard_test.dart` and `test/listener_deferral_test.dart`.
+=======
+## ADR-151 (assigned at merge) — Replace `Intl.v8BreakIterator` Grapheme-Regex Shim with UTF-16 Code-Unit Scanner (`web/boot_splash.js`)
+
+- **Context:** The `Intl.v8BreakIterator` shim (ADR-037, moved from `web/index.html` into `web/boot_splash.js` in PR #266 for strict CSP) ran synchronously on the main thread for every Flutter Web paragraph via `Intl.Segmenter`, allocating a `starts` array of grapheme objects, running up to 11 regexes per grapheme pair, and populating a dead `this._hard` map ignored by `breakType()` (`return 'none'`).
+- **Decision:** Replaced the `Intl.Segmenter` loop in `web/boot_splash.js` with a single-pass UTF-16 `charCodeAt` scanner backed by a 128-entry `Uint16Array` ASCII classification table, fast numeric range checks for Arabic/CJK/combining marks (including tashkeel, variation selectors, and low surrogates), hoisted fallback Unicode regexes (`/[\p{L}\p{N}]/u` and `/[\p{L}]/u`) only for non-ASCII/non-Arabic characters, and removed `this._hard`. Added `web/line_break_shim.test.mjs` verifying zero break-offset mismatches across all 366 bilingual verses in `assets/verses/daily_verses.json` and edge cases plus a median-based performance regression check, and updated `test/pagespeed_test.dart`.
+- **Consequences:** Faster synchronous `adoptText` on both short paragraphs and long Arabic readings with identical line-breaking semantics across Arabic, Latin, CJK, and emoji sequences; Firefox/Safari remain untouched via the `'v8BreakIterator' in Intl` guard.
+>>>>>>> origin/main
 
 
 
