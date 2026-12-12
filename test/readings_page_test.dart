@@ -1329,7 +1329,7 @@ void main() {
       addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
       tester.view.devicePixelRatio = 1.0;
 
-      final fixedNow = CairoTime.at(2026, 11, 20, 19 * 60).toUtc();
+      final fixedNow = CairoTime.at(2026, 11, 20, 12 * 60).toUtc();
       final store = ReadingsStore(
         baseUrl: 'https://hosting.example',
         katamerosApiBase: 'https://katameros.example/readings/gregorian',
@@ -1805,6 +1805,75 @@ void main() {
     });
   });
 
+  group('Evening liturgical rollover alignment', () {
+    testWidgets('after 18:00 rollover, active liturgical day hides tomorrow badge and Today jumps to it',
+        (tester) async {
+      final eveningNow = CairoTime.at(2026, 11, 4, 19 * 60).toUtc(); // liturgical day = 2026-11-05
+      final store = _makeRolloverReadingsStore();
+      addTearDown(store.close);
+
+      // Active liturgical day (2026-11-05): neither tomorrow badge nor Today button shown.
+      await tester.pumpWidget(_buildRolloverReadingsHarness(
+        store: store,
+        dateIso: '2026-11-05',
+        nowStream: Stream.value(eveningNow),
+      ));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('tomorrowReadingsBadge')), findsNothing);
+      expect(find.byKey(const Key('readingsHeaderTodayButton')), findsNothing);
+
+      // Next liturgical day (2026-11-06): tomorrow badge and Today button shown.
+      await tester.pumpWidget(_buildRolloverReadingsHarness(
+        store: store,
+        dateIso: '2026-11-06',
+        nowStream: Stream.value(eveningNow),
+      ));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('tomorrowReadingsBadge')), findsOneWidget);
+      expect(find.byKey(const Key('readingsHeaderTodayButton')), findsOneWidget);
+
+      // Ended civil day (2026-11-04): no tomorrow badge, Today button jumps to 2026-11-05.
+      await tester.pumpWidget(_buildRolloverReadingsHarness(
+        store: store,
+        dateIso: '2026-11-04',
+        nowStream: Stream.value(eveningNow),
+      ));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('tomorrowReadingsBadge')), findsNothing);
+      expect(find.byKey(const Key('readingsHeaderTodayButton')), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('readingsHeaderTodayButton')));
+      await tester.pumpAndSettle();
+      expect(find.text('Readings 2026-11-05'), findsOneWidget);
+      expect(find.byKey(const Key('readingsHeaderTodayButton')), findsNothing);
+      expect(find.byKey(const Key('tomorrowReadingsBadge')), findsNothing);
+    });
+
+    testWidgets('crossing 18:00 rollover while ReadingsPage stays open updates badge and Today button',
+        (tester) async {
+      final nowController = StreamController<DateTime>();
+      addTearDown(nowController.close);
+      nowController.add(CairoTime.at(2026, 11, 4, 17 * 60 + 59).toUtc());
+
+      final store = _makeRolloverReadingsStore();
+      addTearDown(store.close);
+
+      await tester.pumpWidget(_buildRolloverReadingsHarness(
+        store: store,
+        dateIso: '2026-11-05',
+        nowStream: nowController.stream,
+      ));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('tomorrowReadingsBadge')), findsOneWidget);
+      expect(find.byKey(const Key('readingsHeaderTodayButton')), findsOneWidget);
+
+      nowController.add(CairoTime.at(2026, 11, 4, 18 * 60 + 1).toUtc());
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('tomorrowReadingsBadge')), findsNothing);
+      expect(find.byKey(const Key('readingsHeaderTodayButton')), findsNothing);
+    });
+  });
+
   group('Route history replacement', () {
     testWidgets('tab switches replace history while date changes push history', (tester) async {
       final navUpdates = _recordReadingsNavUpdates();
@@ -1874,4 +1943,38 @@ List<({String uri, bool replace})> _recordReadingsNavUpdates() {
         .setMockMethodCallHandler(SystemChannels.navigation, null);
   });
   return updates;
+}
+
+ReadingsStore _makeRolloverReadingsStore() => ReadingsStore(
+      baseUrl: 'https://hosting.example',
+      katamerosApiBase: 'https://katameros.example/readings/gregorian',
+      client: MockClient((req) async {
+        final match = RegExp(r'\d{4}-\d{2}-\d{2}').firstMatch(req.url.path);
+        final iso = match?.group(0) ?? '2026-11-05';
+        return http.Response.bytes(
+          utf8.encode(jsonEncode({...sampleFixture, 'date': iso, 'titleAr': 'قراءات $iso', 'titleEn': 'Readings $iso'})),
+          200,
+        );
+      }),
+    );
+
+Widget _buildRolloverReadingsHarness({
+  required ReadingsStore store,
+  required String dateIso,
+  required Stream<DateTime> nowStream,
+}) {
+  return ProviderScope(
+    key: ValueKey('rollover-$dateIso-${nowStream.hashCode}'),
+    overrides: [
+      installEnvProvider.overrideWithValue(FakeInstallEnv()),
+      nowProvider.overrideWith((ref) => nowStream),
+    ],
+    child: MaterialApp(
+      locale: const Locale('en'),
+      supportedLocales: const [Locale('ar'), Locale('en')],
+      localizationsDelegates: appLocalizationsDelegates,
+      theme: buildTheme(const Locale('en')),
+      home: Scaffold(body: ReadingsPage(dateIso: dateIso, store: store)),
+    ),
+  );
 }
