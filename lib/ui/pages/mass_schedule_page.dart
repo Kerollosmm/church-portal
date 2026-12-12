@@ -82,7 +82,6 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
     final waitingForPages = primaryEmpty && linked.waiting;
     final suppressEmpty = primaryEmpty && linked.hasPages;
 
-    final hasNoNextMass = ref.watch(nextMassProvider.select((r) => r.next == null));
     final showScheduleShareFallback = !suppressEmpty &&
         !waitingForPages &&
         lits.hasValue &&
