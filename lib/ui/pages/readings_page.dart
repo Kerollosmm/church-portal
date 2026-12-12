@@ -356,11 +356,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     return dt;
   }
 
-  DateTime _todayCairoDate() {
-    final instant = ref.read(nowProvider).value;
-    final now = instant == null ? CairoTime.now() : CairoTime.fromInstant(instant);
-    return DateTime.utc(now.year, now.month, now.day);
-  }
+  DateTime _todayCairoDate() => ref.read(liturgicalDayProvider).date;
 
   static String _formatIso(DateTime date) {
     final y = date.year.toString().padLeft(4, '0');
@@ -633,14 +629,9 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
 
     final osScale = MediaQuery.textScalerOf(context).scale(16) / 16;
     final effectiveBodyScale = (osScale * textScale).clamp(0.85, 2.5);
-    final (todayIso, tomorrowIso) = ref.watch(
-      nowProvider.select((asyncNow) {
-        final instant = asyncNow.value;
-        final now = instant == null ? CairoTime.now() : CairoTime.fromInstant(instant);
-        final todayUtc = DateTime.utc(now.year, now.month, now.day);
-        return (_formatIso(todayUtc), _formatIso(todayUtc.add(const Duration(days: 1))));
-      }),
-    );
+    final todayUtc = ref.watch(liturgicalDayProvider.select((d) => d.date));
+    final todayIso = _formatIso(todayUtc);
+    final tomorrowIso = _formatIso(todayUtc.add(const Duration(days: 1)));
     final isTomorrow = _currentIso == tomorrowIso;
 
     final versesLoading =

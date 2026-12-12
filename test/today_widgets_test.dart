@@ -8,7 +8,7 @@ import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/domain/occasion_theme.dart' show ThemePresets, contrastRatio;
 import 'package:church_portal/domain/today.dart';
-import 'package:church_portal/router.dart' show routeClockProvider, routerProvider;
+import 'package:church_portal/router.dart' show routerProvider;
 import 'package:church_portal/state/providers.dart';
 import 'package:church_portal/ui/admin/admin_page.dart' show adminDestinations;
 import 'package:church_portal/ui/admin/admin_schema.dart';
@@ -637,7 +637,7 @@ void main() {
       );
     });
 
-    testWidgets('bare /readings redirect stays on Cairo civil today even after 18:00 rollover', (tester) async {
+    testWidgets('bare /readings redirect opens active liturgical day after 18:00 rollover', (tester) async {
       tester.view.physicalSize = const Size(900, 1400);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
@@ -645,7 +645,6 @@ void main() {
       final container = ProviderContainer(overrides: [
         repositoryProvider.overrideWithValue(SeedRepository(SeedData(const {}))),
         nowProvider.overrideWith((ref) => Stream.value(cairo(2026, 11, 4, 19).toUtc())),
-        routeClockProvider.overrideWithValue(() => cairo(2026, 11, 4, 19)),
       ]);
       addTearDown(container.dispose);
       final router = container.read(routerProvider);
@@ -663,7 +662,7 @@ void main() {
       for (var i = 0; i < 10; i++) {
         await tester.pump(const Duration(milliseconds: 50));
       }
-      expect(router.routerDelegate.currentConfiguration.uri.path, '/readings/2026-11-04');
+      expect(router.routerDelegate.currentConfiguration.uri.path, '/readings/2026-11-05');
     });
   });
 }

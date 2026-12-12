@@ -43,15 +43,14 @@ Map<String, dynamic> _seedChurch() =>
         as Map<String, dynamic>;
 
 Future<(ProviderContainer, _MemoryStore)> _pumpApp(WidgetTester tester,
-    {String? saved, bool? assistantVisible, DateTime Function()? clock}) async {
+    {String? saved, bool? assistantVisible, Stream<DateTime>? nowStream}) async {
   tester.view.physicalSize = const Size(1200, 3000);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   final store = _MemoryStore(saved);
   final container = ProviderContainer(overrides: [
     repositoryProvider.overrideWithValue(SeedRepository(_seed())),
-    nowProvider.overrideWith((ref) => Stream.value(CairoTime.at(2026, 11, 1, 12 * 60).toUtc())),
-    if (clock != null) routeClockProvider.overrideWithValue(clock),
+    nowProvider.overrideWith((ref) => nowStream ?? Stream.value(CairoTime.at(2026, 11, 1, 12 * 60).toUtc())),
     languageStoreProvider.overrideWithValue(store),
     if (assistantVisible != null) assistantVisibleProvider.overrideWithValue(assistantVisible),
   ]);
@@ -361,13 +360,14 @@ void main() {
       expect(applied.last.noIndex, isFalse);
     });
 
-    testWidgets('/readings without date redirects to today in Cairo time and preserves query params', (tester) async {
+    testWidgets('/readings without date redirects to active liturgical day and preserves query params', (tester) async {
       final applied = <DocumentHeadSpec>[];
       debugOnRouteMeta = applied.add;
       addTearDown(() => debugOnRouteMeta = null);
-      // Keep nowProvider stale before midnight (23:59:50) while clock advances past Cairo midnight (00:00:05).
-      var clockNow = DateTime.utc(2026, 11, 1, 21, 59, 50); // 2026-11-01 23:59:50 Africa/Cairo (UTC+2)
-      final (container, _) = await _pumpApp(tester, clock: () => clockNow);
+      final nowController = StreamController<DateTime>();
+      addTearDown(nowController.close);
+      nowController.add(DateTime.utc(2026, 11, 1, 15, 59, 50)); // 2026-11-01 17:59:50 Africa/Cairo (before 18:00)
+      final (container, _) = await _pumpApp(tester, nowStream: nowController.stream);
       final router = container.read(routerProvider);
 
       router.go('/readings');
@@ -378,7 +378,8 @@ void main() {
       expect(applied.last.canonicalUrl, 'https://maximos-domadios-church.web.app/readings/2026-11-01');
       expect(applied.last.noIndex, isFalse);
 
-      clockNow = DateTime.utc(2026, 11, 1, 22, 0, 5); // 2026-11-02 00:00:05 Africa/Cairo (UTC+2)
+      nowController.add(DateTime.utc(2026, 11, 1, 16, 0, 5)); // 2026-11-01 18:00:05 Africa/Cairo (after 18:00)
+      await tester.pump();
       router.go('/readings/?lang=en&tab=verse');
       for (var i = 0; i < 10; i++) {
         await tester.pump(const Duration(milliseconds: 50));

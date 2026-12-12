@@ -306,8 +306,7 @@ GoRouter buildAppRouter(Ref ref, {bool? isWeb, String initialLocation = '/'}) {
           GoRoute(
             path: '/readings',
             redirect: (_, s) {
-              final cairoNow = CairoTime.fromInstant(ref.read(routeClockProvider)());
-              final todayIso = isoDate(CairoTime.calendarDate(cairoNow));
+              final todayIso = isoDate(ref.read(liturgicalDayProvider).date);
               return _redirectWithQuery('/readings/$todayIso', s);
             },
           ),
