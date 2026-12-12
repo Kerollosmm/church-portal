@@ -55,6 +55,28 @@ const LEAD_LABELS_EN = {
   1440: '1 day before',
 };
 
+const SOURCE_PREFIX_ALIASES = new Map([
+  ['meeting', 'mtg'],
+  ['season', 'lit'],
+]);
+
+const LEAD_FORMATTERS = {
+  ar: {
+    table: LEAD_LABELS_AR,
+    hours: (h) => `قبل ${h} ساعات`,
+    minutes: (m) => `قبل ${m} دقيقة`,
+  },
+  en: {
+    table: LEAD_LABELS_EN,
+    hours: (h) => `${h} hours before`,
+    minutes: (m) => `${m} minutes before`,
+  },
+};
+
+function _normalizeToken(token) {
+  return token == null ? '' : String(token).trim();
+}
+
 function _rawSourceTokens(rawSources) {
   if (typeof rawSources === 'string') return rawSources.split(',');
   if (Array.isArray(rawSources)) return rawSources;
@@ -66,6 +88,15 @@ function _isExplicitlyEmptySources(rawSources) {
   return Array.isArray(rawSources) && rawSources.length === 0;
 }
 
+function _collectValidSources(tokens) {
+  const parsed = new Set();
+  for (const token of tokens) {
+    const clean = _normalizeToken(token);
+    if (VALID_SOURCES_SET.has(clean)) parsed.add(clean);
+  }
+  return parsed;
+}
+
 /**
  * Parses features.reminderSources matching lib/domain/push.dart:325-334.
  * Absent or non-empty with no valid tokens defaults to all three sources;
@@ -75,15 +106,10 @@ function _isExplicitlyEmptySources(rawSources) {
  * @returns {Set<string>}
  */
 export function parseReminderSources(rawSources) {
-  if (rawSources === null || rawSources === undefined) return new Set(ALL_REMINDER_SOURCES);
   const tokens = _rawSourceTokens(rawSources);
   if (!tokens) return new Set(ALL_REMINDER_SOURCES);
 
-  const parsed = new Set();
-  for (const token of tokens) {
-    const clean = token == null ? '' : String(token).trim();
-    if (VALID_SOURCES_SET.has(clean)) parsed.add(clean);
-  }
+  const parsed = _collectValidSources(tokens);
   if (parsed.size > 0 || _isExplicitlyEmptySources(rawSources)) return parsed;
   return new Set(ALL_REMINDER_SOURCES);
 }
@@ -96,10 +122,8 @@ export function parseReminderSources(rawSources) {
  * @returns {string}
  */
 export function reminderSourceOf(eventKey) {
-  const prefix = String(eventKey || '').split('-')[0];
-  if (prefix === 'meeting') return 'mtg';
-  if (prefix === 'season') return 'lit';
-  return prefix;
+  const prefix = String(eventKey ?? '').split('-')[0];
+  return SOURCE_PREFIX_ALIASES.get(prefix) ?? prefix;
 }
 
 /**
@@ -131,10 +155,8 @@ export function isPushTypeEnabled(features, type) {
   if (!Array.isArray(rawTypes)) return true;
   if (rawTypes.length === 0) return false;
 
-  const valid = rawTypes
-    .map((entry) => (entry == null ? '' : String(entry).trim()))
-    .filter((entry) => VALID_TYPES_SET.has(entry));
-  return valid.length === 0 ? true : valid.includes(type);
+  const valid = rawTypes.map(_normalizeToken).filter((entry) => VALID_TYPES_SET.has(entry));
+  return valid.length === 0 || valid.includes(type);
 }
 
 function _parseHmMinutes(hm) {
@@ -143,7 +165,7 @@ function _parseHmMinutes(hm) {
   if (!m) return null;
   const h = Number(m[1]);
   const mi = Number(m[2]);
-  if (h < 0 || h > 23 || mi < 0 || mi > 59) return null;
+  if (h > 23 || mi > 59) return null;
   return h * 60 + mi;
 }
 
@@ -182,19 +204,19 @@ export function isWorkerQuietHours(hm) {
   return mins >= 22 * 60 || mins < 6 * 60;
 }
 
+function _langKey(lang) {
+  return String(lang ?? '').trim().toLowerCase() === 'en' ? 'en' : 'ar';
+}
+
 /**
  * Localized display label for reminder lead times (minutes before event).
  * Mirrors leadLabel in lib/domain/reminders.dart:249-277.
  */
 export function leadLabel(lead, lang) {
-  const isEn = String(lang || '').trim().toLowerCase() === 'en';
-  const table = isEn ? LEAD_LABELS_EN : LEAD_LABELS_AR;
-  if (Object.hasOwn(table, lead)) return table[lead];
-  if (lead >= 60 && lead % 60 === 0) {
-    const hours = Math.floor(lead / 60);
-    return isEn ? `${hours} hours before` : `قبل ${hours} ساعات`;
-  }
-  return isEn ? `${lead} minutes before` : `قبل ${lead} دقيقة`;
+  const fmt = LEAD_FORMATTERS[_langKey(lang)];
+  if (Object.hasOwn(fmt.table, lead)) return fmt.table[lead];
+  if (lead >= 60 && lead % 60 === 0) return fmt.hours(Math.floor(lead / 60));
+  return fmt.minutes(lead);
 }
 
 function _strOrDefault(value, fallback) {
@@ -222,11 +244,11 @@ function _parseRemindersSpecRow(row) {
  */
 export function getRemindersSpec(features) {
   const rows = Array.isArray(features?.notifyTypes) ? features.notifyTypes : [];
-  for (const row of rows) {
-    const parsed = _parseRemindersSpecRow(row);
-    if (parsed) return parsed;
-  }
-  return DEFAULT_REMINDERS_SPEC;
+  return rows.map(_parseRemindersSpecRow).find(Boolean) ?? DEFAULT_REMINDERS_SPEC;
+}
+
+function _wrapToken(key) {
+  return key.startsWith('{') && key.endsWith('}') ? key : `{${key}}`;
 }
 
 /**
@@ -235,9 +257,8 @@ export function getRemindersSpec(features) {
  */
 export function renderReminderTemplate(template, vars) {
   let out = String(template ?? '');
-  for (const [key, val] of Object.entries(vars || {})) {
-    const token = key.startsWith('{') && key.endsWith('}') ? key : `{${key}}`;
-    out = out.replaceAll(token, val ?? '');
+  for (const [key, val] of Object.entries(vars ?? {})) {
+    out = out.replaceAll(_wrapToken(key), val ?? '');
   }
   return out
     .split('\n')
