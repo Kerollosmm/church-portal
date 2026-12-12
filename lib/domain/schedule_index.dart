@@ -120,14 +120,19 @@ class ScheduleIndex {
     _indexSeasonalLiturgy(l, key, date);
   }
 
+  static bool _isIsoWeekday(int? weekday) {
+    if (weekday == null) return false;
+    return weekday >= 1 && weekday <= 7;
+  }
+
   void _indexRegularLiturgy(Liturgy l, DateTime? date) {
     if (date != null) {
       (regularByDate[storedDateDayKey(date)] ??= []).add(l);
       return;
     }
-    if (l.weekday case final w? when w >= 1 && w <= 7) {
-      regularByWeekday[w].add(l);
-    }
+    final weekday = l.weekday;
+    if (!_isIsoWeekday(weekday)) return;
+    regularByWeekday[weekday!].add(l);
   }
 
   void _indexSeasonalLiturgy(Liturgy l, String key, DateTime? date) {
@@ -150,11 +155,16 @@ class ScheduleIndex {
     if (!l.sample) b.datedReal.add(l);
   }
 
+  static bool _undatedRealWithStartTime(Liturgy l) {
+    if (l.sample) return false;
+    return l.startMinutes != null;
+  }
+
   void _indexSeasonalUndated(SeasonLiturgyBucket b, Liturgy l) {
-    if (!l.sample && l.startMinutes != null) b.hasUndatedRealWithStart = true;
+    if (_undatedRealWithStartTime(l)) b.hasUndatedRealWithStart = true;
     final weekday = l.weekday;
-    if (weekday == null || weekday < 1 || weekday > 7) return;
-    b.byWeekday[weekday].add(l);
+    if (!_isIsoWeekday(weekday)) return;
+    b.byWeekday[weekday!].add(l);
   }
 
   /// Indexed [seasonHasRealServices] check using the pre-partitioned bucket.
@@ -172,13 +182,20 @@ class ScheduleIndex {
   bool _datedRealLiturgyHasOccurrenceInSeason(Liturgy l, Season s) {
     if (l.startMinutes == null) return false;
     final date = l.date;
-    if (date == null || !_indexDateInSeason(date, s)) return false;
+    if (date == null) return false;
+    if (!_indexDateInSeason(date, s)) return false;
     final d = CairoTime.calendarDate(date);
     final o = buildLiturgyOccurrence(l, CairoTime.at(d.year, d.month, d.day), 0);
     if (o == null) return false;
-    if (s.startsAt != null && o.start.isBefore(s.startsAt!)) return false;
-    return s.endsAt == null || o.start.isBefore(s.endsAt!);
+    if (_occurrenceStartsBeforeSeason(s, o)) return false;
+    return _occurrenceBeforeSeasonEnd(s, o);
   }
+
+  static bool _occurrenceStartsBeforeSeason(Season s, LiturgyOccurrence o) =>
+      s.startsAt != null && o.start.isBefore(s.startsAt!);
+
+  static bool _occurrenceBeforeSeasonEnd(Season s, LiturgyOccurrence o) =>
+      s.endsAt == null || o.start.isBefore(s.endsAt!);
 
   /// Indexed `_hasOwnDatedRealService` check using the pre-partitioned bucket.
   bool hasOwnDatedRealServiceFor(Season s) {
@@ -208,8 +225,12 @@ class ScheduleIndex {
     return flags | weekdayFlags;
   }
 
-  static bool _isReplacesDayMass(Liturgy l) =>
-      l.visible && l.replacesDay && l.type == 'mass' && l.startMinutes != null;
+  static bool _isReplacesDayMass(Liturgy l) {
+    if (!l.visible) return false;
+    if (!l.replacesDay) return false;
+    if (l.type != 'mass') return false;
+    return l.startMinutes != null;
+  }
 
   int _replacesDayMassFlags(Iterable<Liturgy> liturgies, {tz.TZDateTime? dayStart}) {
     var flags = 0;
@@ -229,9 +250,10 @@ class ScheduleIndex {
     return 1;
   }
 
-  bool _replacesDayMassOutsideValidity(Liturgy l, tz.TZDateTime dayStart) =>
-      (l.validFrom != null || l.validUntil != null) &&
-      !isWithinValidityDates(l.validFrom, l.validUntil, dayStart);
+  bool _replacesDayMassOutsideValidity(Liturgy l, tz.TZDateTime dayStart) {
+    if (l.validFrom == null && l.validUntil == null) return false;
+    return !isWithinValidityDates(l.validFrom, l.validUntil, dayStart);
+  }
 
   /// Regular (`seasonKey == null`) liturgies matching [dayStart], preserving
   /// input order.
@@ -248,9 +270,10 @@ class ScheduleIndex {
     );
   }
 
-  static bool _regularLiturgyValidOn(Liturgy l, tz.TZDateTime dayStart) =>
-      (l.validFrom == null && l.validUntil == null) ||
-      isWithinValidityDates(l.validFrom, l.validUntil, dayStart);
+  static bool _regularLiturgyValidOn(Liturgy l, tz.TZDateTime dayStart) {
+    if (l.validFrom == null && l.validUntil == null) return true;
+    return isWithinValidityDates(l.validFrom, l.validUntil, dayStart);
+  }
 
   List<Liturgy> _regularWeekdayLiturgiesOn(List<Liturgy> weekdayList, tz.TZDateTime dayStart) => [
         for (final l in weekdayList)
@@ -268,6 +291,12 @@ bool _indexDateInSeason(DateTime date, Season s) {
   final d = CairoTime.calendarDate(date);
   final start = CairoTime.at(d.year, d.month, d.day);
   final end = CairoTime.at(d.year, d.month, d.day + 1);
-  if (s.startsAt != null && !s.startsAt!.isBefore(end)) return false;
-  return s.endsAt == null || s.endsAt!.isAfter(start);
+  if (_seasonStartsOnOrAfterDayEnd(s, end)) return false;
+  return _seasonEndsAfterDayStart(s, start);
 }
+
+bool _seasonStartsOnOrAfterDayEnd(Season s, tz.TZDateTime dayEnd) =>
+    s.startsAt != null && !s.startsAt!.isBefore(dayEnd);
+
+bool _seasonEndsAfterDayStart(Season s, tz.TZDateTime dayStart) =>
+    s.endsAt == null || s.endsAt!.isAfter(dayStart);
