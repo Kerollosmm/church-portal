@@ -411,7 +411,10 @@ describe('push_sender', () => {
               {
                 found: {
                   name: 'projects/p/databases/(default)/documents/settings/features',
-                  fields: { push: { booleanValue: true }, pushTypes: { arrayValue: { values: [] } } },
+                  fields: {
+                    push: { booleanValue: true },
+                    pushTypes: { arrayValue: { values: [{ stringValue: 'announcements' }] } },
+                  },
                 },
               },
               {
@@ -516,7 +519,10 @@ describe('push_sender', () => {
               {
                 found: {
                   name: 'projects/p/databases/(default)/documents/settings/features',
-                  fields: { push: { booleanValue: true }, pushTypes: { arrayValue: { values: [] } } },
+                  fields: {
+                    push: { booleanValue: true },
+                    pushTypes: { arrayValue: { values: [{ stringValue: 'announcements' }] } },
+                  },
                 },
               },
               {
@@ -1348,7 +1354,13 @@ function buildSeasonBatchResponse(state) {
         name: 'projects/p/databases/(default)/documents/settings/features',
         fields: {
           push: { booleanValue: true },
-          pushTypes: { arrayValue: { values: [{ stringValue: 'seasons' }] } },
+          pushTypes: {
+            arrayValue: {
+              values: state.schedule
+                ? [{ stringValue: 'seasons' }, { stringValue: 'announcements' }]
+                : [{ stringValue: 'seasons' }],
+            },
+          },
         },
       },
     },
@@ -1648,7 +1660,12 @@ describe('PR-11.3: patchDoc 400 conflict, fetch retries/timeouts, distinct seaso
     const fetchImpl = async (url, init = {}) => {
       if (url.includes(':batchGet')) {
         const body = JSON.stringify([
-          { found: { name: 'projects/pr113-proj/databases/(default)/documents/settings/features', fields: { push: { booleanValue: true } } } },
+          {
+            found: {
+              name: 'projects/pr113-proj/databases/(default)/documents/settings/features',
+              fields: toFirestoreFields({ push: true, pushTypes: ['announcements'] }),
+            },
+          },
           {
             found: {
               name: 'projects/pr113-proj/databases/(default)/documents/settings/notifications',
@@ -1758,7 +1775,12 @@ describe('PR-11.3: patchDoc 400 conflict, fetch retries/timeouts, distinct seaso
           }]), { status: 200 });
         }
         return new Response(JSON.stringify([
-          { found: { name: 'projects/pr113-proj/databases/(default)/documents/settings/features', fields: { push: { booleanValue: true } } } },
+          {
+            found: {
+              name: 'projects/pr113-proj/databases/(default)/documents/settings/features',
+              fields: toFirestoreFields({ push: true, pushTypes: [] }),
+            },
+          },
           { found: { name: 'projects/pr113-proj/databases/(default)/documents/settings/notifications', fields: toFirestoreFields({ health: {} }), updateTime: '2026-11-08T09:59:00Z' } },
           { missing: 'projects/pr113-proj/databases/(default)/documents/meta/push_plan' },
           { missing: 'projects/pr113-proj/databases/(default)/documents/meta/push_topics' },
@@ -1795,7 +1817,12 @@ describe('PR-11.3: patchDoc 400 conflict, fetch retries/timeouts, distinct seaso
 
   function _pr113ContactDocs(msgId, notifFields) {
     return [
-      { found: { name: 'projects/pr113-proj/databases/(default)/documents/settings/features', fields: { push: { booleanValue: true } } } },
+      {
+        found: {
+          name: 'projects/pr113-proj/databases/(default)/documents/settings/features',
+          fields: toFirestoreFields({ push: true, pushTypes: ['announcements'] }),
+        },
+      },
       {
         found: {
           name: 'projects/pr113-proj/databases/(default)/documents/settings/notifications',
@@ -2343,5 +2370,154 @@ describe('PR-P1: bounded FCM concurrency and strict <= 35 Worker subrequest budg
       elapsedMs < serialBaselineMs / 2.5,
       `expected >2.5x speedup over ${serialBaselineMs}ms serial baseline, got ${elapsedMs}ms`,
     );
+  });
+});
+
+describe('ADR-162: cross-runtime notification config parity in push_sender', () => {
+  const ADR162_SA = {
+    project_id: 'adr162-proj',
+    client_email: 'test@sa.test',
+    private_key: '-----BEGIN PRIVATE KEY-----\nMIIEvgIBADANBgkqhkiG9w0BAQEFAASCBKgwggSkAgEAAoIBAQC3\n-----END PRIVATE KEY-----',
+  };
+
+  function makeAdr162Fetch({ features, notifications, pushPlan, onFcm, onPatch }) {
+    return async (url, init = {}) => {
+      if (url.includes(':batchGet')) {
+        const docs = [
+          { found: { name: 'projects/adr162-proj/databases/(default)/documents/settings/features', fields: toFirestoreFields(features) } },
+          {
+            found: {
+              name: 'projects/adr162-proj/databases/(default)/documents/settings/notifications',
+              fields: toFirestoreFields(notifications || {}),
+              updateTime: '2026-11-08T07:55:00Z',
+            },
+          },
+          pushPlan
+            ? { found: { name: 'projects/adr162-proj/databases/(default)/documents/meta/push_plan', fields: toFirestoreFields(pushPlan) } }
+            : { missing: 'projects/adr162-proj/databases/(default)/documents/meta/push_plan' },
+          { missing: 'projects/adr162-proj/databases/(default)/documents/meta/push_topics' },
+          { missing: 'projects/adr162-proj/databases/(default)/documents/meta/contact_rate' },
+        ];
+        return new Response(JSON.stringify(docs), { status: 200 });
+      }
+      if (url.includes('fcm.googleapis.com')) {
+        onFcm(JSON.parse(init.body).message);
+        return new Response(JSON.stringify({ name: 'msg/ok' }), { status: 200 });
+      }
+      if (init.method === 'PATCH') {
+        onPatch(url, fromFirestoreFields(JSON.parse(init.body).fields));
+        return new Response(JSON.stringify({ updateTime: '2026-11-08T08:00:01Z' }), { status: 200 });
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    };
+  }
+
+  test('skips claiming and sending scheduled announcements when announcements is absent from explicit pushTypes', async () => {
+    const now = new Date('2026-11-08T08:00:00Z');
+    const dueIso = new Date(now.getTime() - 60_000).toISOString();
+    const sent = [];
+    const patches = [];
+
+    const fetchImpl = makeAdr162Fetch({
+      features: { push: true, pushTypes: ['reminders'] },
+      notifications: { schedule: [`row1\x1f${dueIso}\x1fall\x1fعنوان\x1fTitle\x1fنص\x1fBody\x1f/\x1f`] },
+      onFcm: (m) => sent.push(m),
+      onPatch: (_u, fields) => patches.push(fields),
+    });
+
+    const res = await runPushSender(
+      { FIREBASE_SERVICE_ACCOUNT: JSON.stringify(ADR162_SA) },
+      { fetchImpl, now, mintToken: async () => 'tok' },
+    );
+
+    assert.equal(res.status, 'success');
+    assert.equal(sent.length, 0);
+    assert.equal(res.summary.sentRows, 0);
+    assert.equal(patches.length, 1, 'must not issue a claim PATCH before final state persist');
+    assert.deepEqual(patches[0].status, {});
+  });
+
+  test('filters reminderPlan by reminderSources immediately and resolves per-lead templates + legacy fallback', async () => {
+    const now = new Date('2026-11-08T08:00:00Z');
+    const serviceStartMs = now.getTime() + 60 * 60 * 1000;
+    const sent = [];
+
+    const fetchImpl = makeAdr162Fetch({
+      features: {
+        push: true,
+        pushTypes: ['reminders'],
+        reminderSources: 'lit,day',
+        notifyTypes: [
+          'reminders\x1f\x1f\x1fتنبيه ({lead}): {event}\x1fAlert ({lead}): {event}\x1f{time} {place} ({date})\x1f{time} {place} ({date})',
+        ],
+      },
+      pushPlan: {
+        reminderPlan: [
+          {
+            tKey: 'lit-sun-1',
+            yyyymmdd: '20261108',
+            serviceStartMs,
+            leads: [60],
+            languages: ['ar', 'en'],
+            titleAr: 'old',
+            titleEn: 'old',
+            bodyAr: 'old',
+            bodyEn: 'old',
+            tplVars: {
+              eventAr: 'قداس الأحد',
+              eventEn: 'Sunday Liturgy',
+              timeAr: '11:00 ص',
+              timeEn: '11:00 AM',
+              placeAr: 'الكنيسة الكبرى',
+              placeEn: 'Main Church',
+              date: '2026-11-08',
+            },
+            link: '/mass-schedule',
+          },
+          {
+            tKey: 'meeting-youth',
+            yyyymmdd: '20261108',
+            serviceStartMs,
+            leads: [60],
+            languages: ['ar', 'en'],
+            titleAr: 'اجتماع الشباب',
+            titleEn: 'Youth Meeting',
+            bodyAr: 'disabled',
+            bodyEn: 'disabled',
+            link: '/church-education/youth',
+          },
+          {
+            tKey: 'day-legacy',
+            yyyymmdd: '20261108',
+            serviceStartMs,
+            leads: [60],
+            languages: ['ar'],
+            titleAr: 'تذكير قديم',
+            titleEn: 'Legacy Reminder',
+            bodyAr: 'يبدأ {lead}',
+            bodyEn: 'Starts {lead}',
+            link: '/',
+          },
+        ],
+      },
+      onFcm: (m) => sent.push(m),
+      onPatch: () => {},
+    });
+
+    const res = await runPushSender(
+      { FIREBASE_SERVICE_ACCOUNT: JSON.stringify(ADR162_SA) },
+      { fetchImpl, now, mintToken: async () => 'tok' },
+    );
+
+    assert.equal(res.status, 'success');
+    assert.equal(sent.length, 3, '2 langs for lit-sun-1 + 1 lang for day-legacy; meeting-youth skipped');
+    const litAr = sent.find((m) => m.data.eventKey === 'lit-sun-1' && m.data.lang === 'ar');
+    const litEn = sent.find((m) => m.data.eventKey === 'lit-sun-1' && m.data.lang === 'en');
+    const dayAr = sent.find((m) => m.data.eventKey === 'day-legacy');
+    assert.equal(litAr.data.title, 'تنبيه (قبل ساعة): قداس الأحد');
+    assert.equal(litAr.data.body, '11:00 ص الكنيسة الكبرى (2026-11-08)');
+    assert.equal(litEn.data.title, 'Alert (1 hour before): Sunday Liturgy');
+    assert.equal(litEn.data.body, '11:00 AM Main Church (2026-11-08)');
+    assert.equal(dayAr.data.body, 'يبدأ قبل ساعة');
   });
 });

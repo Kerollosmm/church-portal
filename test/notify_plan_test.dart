@@ -1038,5 +1038,84 @@ void main() {
       expect(uncapped.first.key, equals('item-1'));
       expect(uncapped.last.key, equals('item-75'));
     });
+
+    test('ADR-162: filters reminders by features.pushSettings.reminderSources and renders custom templates', () {
+      final now = CairoTime.at(2026, 11, 7, 5 * 60);
+      final litStart = CairoTime.at(2026, 11, 7, 8 * 60);
+      final mtgStart = CairoTime.at(2026, 11, 7, 19 * 60 + 30);
+      final dayStart = CairoTime.at(2026, 11, 7, 18 * 60);
+
+      final lit = Liturgy(
+        id: 'sun-1',
+        type: 'mass',
+        nameAr: 'قداس الأحد',
+        nameEn: 'Sunday Mass',
+        start: '08:00',
+        end: '10:00',
+        placeAr: 'الكنيسة الكبرى',
+        placeEn: 'Main Church',
+      );
+      final litOcc = LiturgyOccurrence(lit, litStart, litStart.add(const Duration(hours: 2)), 0);
+
+      final litReminder = Reminder(
+        eventKey: 'lit-sun-1',
+        occurrence: '2026-11-07',
+        lead: 60,
+        title: const {'ar': 'قداس الأحد', 'en': 'Sunday Mass'},
+        startsAt: litStart,
+        createdAt: now,
+      );
+      final mtgReminder = Reminder(
+        eventKey: 'meeting-youth',
+        occurrence: '2026-11-07',
+        lead: 30,
+        title: const {'ar': 'اجتماع الشباب', 'en': 'Youth Meeting'},
+        startsAt: mtgStart,
+        createdAt: now,
+      );
+      final dayReminder = Reminder(
+        eventKey: 'day-revival',
+        occurrence: '2026-11-07',
+        lead: 15,
+        title: const {'ar': 'نهضة الشفعاء', 'en': 'Saints Revival'},
+        startsAt: dayStart,
+        createdAt: now,
+      );
+
+      final features = FeatureSettings(
+        pushSettings: PushSettings(
+          enabled: true,
+          offered: NotifyType.values,
+          reminderSources: const {'lit', 'day'},
+        ),
+        notifyTypes: const [
+          'reminders\u001f\u001f\u001fتنبيه ({lead}): {event}\u001fAlert ({lead}): {event}\u001fالساعة {time} {place} ({date})\u001fAt {time} {place} ({date})',
+        ],
+      );
+
+      final plan = planNotifications(
+        now: now,
+        prefs: PushPrefs(types: const {NotifyType.reminders}, updatedAt: now),
+        features: features,
+        reminders: [litReminder, mtgReminder, dayReminder],
+        verseConfig: DailyVerseConfig.defaults,
+        verses: const [],
+        liturgies: [litOcc],
+        meetings: const [],
+        dayEvents: const [],
+        cachedReadings: const {},
+        computedFeasts: const [],
+      );
+
+      expect(plan.length, equals(2));
+      expect(plan.any((n) => n.key.contains('meeting-youth')), isFalse);
+      final litNotif = plan.firstWhere((n) => n.key.contains('lit-sun-1'));
+      final dayNotif = plan.firstWhere((n) => n.key.contains('day-revival'));
+      expect(litNotif.titleAr, equals('تنبيه (قبل ساعة): قداس الأحد'));
+      expect(litNotif.bodyAr, equals('الساعة 08:00 ص الكنيسة الكبرى (2026-11-07)'));
+      expect(litNotif.titleEn, equals('Alert (1 hour before): Sunday Mass'));
+      expect(litNotif.bodyEn, equals('At 08:00 AM Main Church (2026-11-07)'));
+      expect(dayNotif.bodyAr, equals('الساعة 06:00 م (2026-11-07)'));
+    });
   });
 }

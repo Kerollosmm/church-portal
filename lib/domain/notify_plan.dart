@@ -194,6 +194,9 @@ PlannedNotification? _buildReminderNotification({
   required DateTime now,
   required PushPrefs prefs,
   required bool exactAlarmsAllowed,
+  required NotifyTypeSpec spec,
+  String placeAr = '',
+  String placeEn = '',
 }) {
   final nominalFire = effectiveStart.subtract(Duration(minutes: reminder.lead));
   final scheduledAt = reminderFireTime(
@@ -212,13 +215,33 @@ PlannedNotification? _buildReminderNotification({
 
   final rawAr = reminder.title['ar']?.trim() ?? '';
   final rawEn = reminder.title['en']?.trim() ?? '';
-  final titleAr = rawAr.isNotEmpty ? 'تذكير: $rawAr' : 'تذكير';
-  final titleEn = rawEn.isNotEmpty ? 'Reminder: $rawEn' : 'Reminder';
+  final eventAr = rawAr.isNotEmpty ? rawAr : rawEn;
+  final eventEn = rawEn.isNotEmpty ? rawEn : rawAr;
+  final cleanPlaceAr = placeAr.trim();
+  final cleanPlaceEn = placeEn.trim().isNotEmpty ? placeEn.trim() : cleanPlaceAr;
 
   final cOcc = CairoTime.fromInstant(effectiveStart);
   final hm = '${cOcc.hour.toString().padLeft(2, '0')}:${cOcc.minute.toString().padLeft(2, '0')}';
-  final bodyAr = '${leadLabel(reminder.lead, 'ar')} — ${formatTimeArabic(hm)}';
-  final bodyEn = '${leadLabel(reminder.lead, 'en')} — ${formatTimeLatin(hm)}';
+  final varsAr = {
+    'event': eventAr,
+    'time': formatTimeArabic(hm),
+    'place': cleanPlaceAr,
+    'lead': leadLabel(reminder.lead, 'ar'),
+    'date': dateIso,
+  };
+  final varsEn = {
+    'event': eventEn,
+    'time': formatTimeLatin(hm),
+    'place': cleanPlaceEn,
+    'lead': leadLabel(reminder.lead, 'en'),
+    'date': dateIso,
+  };
+  final renderedTitleAr = renderReminderTemplate(spec.titleAr, varsAr);
+  final renderedTitleEn = renderReminderTemplate(spec.titleEn, varsEn);
+  final titleAr = eventAr.isEmpty && renderedTitleAr == 'تذكير:' ? 'تذكير' : (renderedTitleAr.isNotEmpty ? renderedTitleAr : 'تذكير');
+  final titleEn = eventEn.isEmpty && renderedTitleEn == 'Reminder:' ? 'Reminder' : (renderedTitleEn.isNotEmpty ? renderedTitleEn : 'Reminder');
+  final bodyAr = renderReminderTemplate(spec.bodyAr, varsAr);
+  final bodyEn = renderReminderTemplate(spec.bodyEn, varsEn);
 
   final key = 'local:reminders:$dateIso:${reminder.eventKey}:${reminder.lead}';
   final payload = jsonEncode({
@@ -495,6 +518,7 @@ List<PlannedNotification> planNotifications({
 
   // 2. User Reminders
   if (isLocalTypeAllowed(NotifyType.reminders)) {
+    final reminderSpec = notifyConfig.specFor(NotifyType.reminders);
     // Liturgy occurrences cover a known date range (the provider computes ~60 days). Inside it, a
     // `lit-` reminder whose service has no occurrence that day is replaced / removed; outside it (or
     // before the liturgies have loaded) nothing can be concluded, so the stored time is kept.
@@ -503,6 +527,7 @@ List<PlannedNotification> planNotifications({
         litDays.isNotEmpty && iso.compareTo(litDays.first) >= 0 && iso.compareTo(litDays.last) <= 0;
 
     for (final reminder in reminders) {
+      if (!features.pushSettings.remindsFor(reminder.eventKey)) continue;
       if (reminder.every) {
         // Recurring reminder: schedule up to 4 upcoming occurrences within 60 days
         var scheduledOccurrences = 0;
@@ -524,6 +549,8 @@ List<PlannedNotification> planNotifications({
           // Check if replaced
           bool replaced = false;
           tz.TZDateTime effectiveStart = candidateStartsAt;
+          var placeAr = '';
+          var placeEn = '';
 
           if (reminder.eventKey.startsWith('lit-') && covered(candDateIso)) {
             final matching = liturgies.where((o) =>
@@ -535,6 +562,8 @@ List<PlannedNotification> planNotifications({
               replaced = true;
             } else {
               effectiveStart = matching.first.start;
+              placeAr = matching.first.liturgy.placeAr;
+              placeEn = matching.first.liturgy.placeEn;
             }
           } else if (reminder.eventKey.startsWith('meeting-')) {
             final sameDayMeetings = meetings.where((m) => isoDate(m.start) == candDateIso).toList();
@@ -544,6 +573,8 @@ List<PlannedNotification> planNotifications({
                   'meeting-${m.meeting.id}' == reminder.eventKey).toList();
               if (matching.isNotEmpty) {
                 effectiveStart = CairoTime.fromInstant(matching.first.start);
+                placeAr = matching.first.meeting.hallAr;
+                placeEn = matching.first.meeting.hallEn;
               }
             }
           }
@@ -556,6 +587,9 @@ List<PlannedNotification> planNotifications({
               now: now,
               prefs: prefs,
               exactAlarmsAllowed: exactAlarmsAllowed,
+              spec: reminderSpec,
+              placeAr: placeAr,
+              placeEn: placeEn,
             );
             if (planned != null) {
               reminderNotifications.add(planned);
@@ -571,6 +605,8 @@ List<PlannedNotification> planNotifications({
         var startsAt = CairoTime.fromInstant(reminder.startsAt);
         final remDateIso = reminder.occurrence ?? isoDate(startsAt);
         bool replaced = false;
+        var placeAr = '';
+        var placeEn = '';
 
         if (reminder.eventKey.startsWith('lit-') && covered(remDateIso)) {
           final matching = liturgies.where((o) =>
@@ -580,6 +616,8 @@ List<PlannedNotification> planNotifications({
             replaced = true;
           } else {
             startsAt = matching.first.start;
+            placeAr = matching.first.liturgy.placeAr;
+            placeEn = matching.first.liturgy.placeEn;
           }
         } else if (reminder.eventKey.startsWith('meeting-')) {
           final sameDayMeetings = meetings.where((m) => isoDate(m.start) == remDateIso).toList();
@@ -589,6 +627,8 @@ List<PlannedNotification> planNotifications({
                 'meeting-${m.meeting.id}' == reminder.eventKey).toList();
             if (matching.isNotEmpty) {
               startsAt = CairoTime.fromInstant(matching.first.start);
+              placeAr = matching.first.meeting.hallAr;
+              placeEn = matching.first.meeting.hallEn;
             }
           }
         } else if (reminder.eventKey.startsWith('day-')) {
@@ -613,6 +653,9 @@ List<PlannedNotification> planNotifications({
             now: now,
             prefs: prefs,
             exactAlarmsAllowed: exactAlarmsAllowed,
+            spec: reminderSpec,
+            placeAr: placeAr,
+            placeEn: placeEn,
           );
           if (planned != null) {
             reminderNotifications.add(planned);

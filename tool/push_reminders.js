@@ -10,6 +10,13 @@ import {
   listCollection,
   setDocRest,
 } from './firestore_rest.js';
+import {
+  formatTimeArabic,
+  formatTimeLatin,
+  getRemindersSpec,
+  parseReminderSources,
+  renderReminderTemplate,
+} from './push_config.js';
 
 /**
  * Normalizes a raw event key to its canonical topic key.
@@ -606,29 +613,55 @@ function collectActiveEventKeys(liturgies, meetings, dayEvents, todayCairoIso) {
   return Array.from(keys);
 }
 
-function appendLiturgyReminders(reminderPlan, dayOccurrences, yyyymmdd) {
+function _buildReminderPlanItem(opts) {
+  const { tKey, serviceStart, startStr, link, isRecurring, dayCtx, eventAr, eventEn, placeAr, placeEn } = opts;
+  const { isoDateStr, yyyymmdd, remindersSpec } = dayCtx;
+  const timeAr = formatTimeArabic(startStr);
+  const timeEn = formatTimeLatin(startStr);
+  const varsAr = { event: eventAr, time: timeAr, place: placeAr, date: isoDateStr };
+  const varsEn = { event: eventEn, time: timeEn, place: placeEn, date: isoDateStr };
+  return {
+    tKey,
+    startsAtUtc: serviceStart.toISOString(),
+    serviceStartMs: serviceStart.getTime(),
+    leads: REMINDER_LEADS,
+    languages: ['ar', 'en'],
+    titleAr: renderReminderTemplate(remindersSpec.titleAr, varsAr),
+    titleEn: renderReminderTemplate(remindersSpec.titleEn, varsEn),
+    bodyAr: renderReminderTemplate(remindersSpec.bodyAr, varsAr),
+    bodyEn: renderReminderTemplate(remindersSpec.bodyEn, varsEn),
+    tplVars: { eventAr, eventEn, timeAr, timeEn, placeAr, placeEn, date: isoDateStr },
+    link,
+    isRecurring,
+    yyyymmdd,
+  };
+}
+
+function _trimmedOr(val, fallback) {
+  const s = typeof val === 'string' ? val.trim() : '';
+  return s || fallback;
+}
+
+function appendLiturgyReminders(reminderPlan, dayOccurrences, dayCtx) {
   for (const occ of dayOccurrences) {
-    const { id, data, startStr, serviceStart, serviceStartMs, isSeasonal, isRecurring } = occ;
+    const { id, data, startStr, serviceStart, isSeasonal, isRecurring } = occ;
     const tKey = topicKey(`lit-${id}`);
     if (!tKey) continue;
-    reminderPlan.push({
-      tKey,
-      startsAtUtc: serviceStart.toISOString(),
-      serviceStartMs,
-      leads: REMINDER_LEADS,
-      languages: ['ar', 'en'],
-      titleAr: data.nameAr || (isSeasonal ? 'خدمة موسمية' : 'القداس الإلهي'),
-      titleEn: data.nameEn || (isSeasonal ? 'Seasonal Service' : 'Divine Liturgy'),
-      bodyAr: isSeasonal
-        ? `تبدأ ${data.nameAr || 'الخدمة'} الساعة ${startStr}`
-        : `يبدأ ${data.nameAr || 'القداس'} الساعة ${startStr} بكنيسة القديسين`,
-      bodyEn: isSeasonal
-        ? `${data.nameEn || 'Service'} starts at ${startStr}`
-        : `${data.nameEn || 'Liturgy'} starts at ${startStr} at Saints Church`,
-      link: '/mass-schedule',
-      isRecurring,
-      yyyymmdd,
-    });
+    const placeAr = _trimmedOr(data.placeAr, '');
+    reminderPlan.push(
+      _buildReminderPlanItem({
+        tKey,
+        serviceStart,
+        startStr,
+        link: '/mass-schedule',
+        isRecurring,
+        dayCtx,
+        eventAr: _trimmedOr(data.nameAr, isSeasonal ? 'خدمة موسمية' : 'القداس الإلهي'),
+        eventEn: _trimmedOr(data.nameEn, isSeasonal ? 'Seasonal Service' : 'Divine Liturgy'),
+        placeAr,
+        placeEn: _trimmedOr(data.placeEn, placeAr),
+      }),
+    );
   }
 }
 
@@ -677,27 +710,29 @@ export function effectiveMeetingsAt(features, instantMs) {
   return !isMeetingsHiddenByPreset(preset, instantMs);
 }
 
-function formatMeetingReminder(mtgId, data, serviceStart, startStr, yyyymmdd) {
+function formatMeetingReminder(mtgId, data, serviceStart, startStr, dayCtx) {
   const tKey = topicKey(`meeting-${mtgId}`);
   if (!tKey) return null;
-  return {
+  const eventAr = (data.nameAr || '').trim() || 'اجتماع الكنيسة';
+  const eventEn = (data.nameEn || '').trim() || 'Church Meeting';
+  const placeAr = (data.hallAr || '').trim();
+  const placeEn = (data.hallEn || '').trim() || placeAr;
+  return _buildReminderPlanItem({
     tKey,
-    startsAtUtc: serviceStart.toISOString(),
-    serviceStartMs: serviceStart.getTime(),
-    leads: REMINDER_LEADS,
-    languages: ['ar', 'en'],
-    titleAr: data.nameAr || 'اجتماع الكنيسة',
-    titleEn: data.nameEn || 'Church Meeting',
-    bodyAr: `يبدأ ${data.nameAr || 'الاجتماع'} الساعة ${startStr}`,
-    bodyEn: `${data.nameEn || 'Meeting'} starts at ${startStr}`,
+    serviceStart,
+    startStr,
     link: `/church-education/${encodeURIComponent(mtgId)}`,
     isRecurring: true,
-    yyyymmdd,
-  };
+    dayCtx,
+    eventAr,
+    eventEn,
+    placeAr,
+    placeEn,
+  });
 }
 
 function buildMeetingReminder(mtg, dayCtx, nowMs) {
-  const { year, month, day, weekday, isoDateStr, yyyymmdd, features } = dayCtx;
+  const { year, month, day, weekday, isoDateStr, features } = dayCtx;
   const data = mtg.data || {};
   if (!isDocVisible(data) || data.weekday !== weekday) return null;
   if (!isWithinValidity(data, isoDateStr)) return null;
@@ -710,7 +745,7 @@ function buildMeetingReminder(mtg, dayCtx, nowMs) {
   // ADR-141: no reminder while meetings are hidden at this occurrence;
   // collectActiveEventKeys still keeps meeting-{id} (no purge).
   if (!effectiveMeetingsAt(features, serviceStartMs)) return null;
-  return formatMeetingReminder(mtg.id, data, serviceStart, startStr, yyyymmdd);
+  return formatMeetingReminder(mtg.id, data, serviceStart, startStr, dayCtx);
 }
 
 function appendMeetingReminders(reminderPlan, meetings, dayCtx, nowMs) {
@@ -720,31 +755,34 @@ function appendMeetingReminders(reminderPlan, meetings, dayCtx, nowMs) {
   }
 }
 
+function _buildDayEventReminder(de, dayCtx, nowMs) {
+  const { year, month, day, isoDateStr } = dayCtx;
+  if (isoDateStr < de.date || isoDateStr > de.endDate) return null;
+  const startStr = _trimmedOr(de.start, '18:00');
+  const [sh, sm] = startStr.split(':').map((x) => parseInt(x, 10));
+  const serviceStart = cairoToUtc(year, month, day, sh, sm);
+  if (serviceStart.getTime() < nowMs - 60000) return null;
+  const tKey = topicKey(`day-${de.id}`);
+  if (!tKey) return null;
+  const eventAr = _trimmedOr(de.titleAr, 'مناسبة كنسية');
+  return _buildReminderPlanItem({
+    tKey,
+    serviceStart,
+    startStr,
+    link: _trimmedOr(de.link, '/'),
+    isRecurring: false,
+    dayCtx,
+    eventAr,
+    eventEn: _trimmedOr(de.titleEn, eventAr),
+    placeAr: '',
+    placeEn: '',
+  });
+}
+
 function appendDayEventReminders(reminderPlan, dayEvents, dayCtx, nowMs) {
-  const { year, month, day, isoDateStr, yyyymmdd } = dayCtx;
   for (const de of dayEvents) {
-    if (isoDateStr < de.date || isoDateStr > de.endDate) continue;
-    const startStr = (de.start || '').trim() || '18:00';
-    const [sh, sm] = startStr.split(':').map((x) => parseInt(x, 10));
-    const serviceStart = cairoToUtc(year, month, day, sh, sm);
-    const serviceStartMs = serviceStart.getTime();
-    if (serviceStartMs < nowMs - 60000) continue;
-    const tKey = topicKey(`day-${de.id}`);
-    if (!tKey) continue;
-    reminderPlan.push({
-      tKey,
-      startsAtUtc: serviceStart.toISOString(),
-      serviceStartMs,
-      leads: REMINDER_LEADS,
-      languages: ['ar', 'en'],
-      titleAr: de.titleAr || 'مناسبة كنسية',
-      titleEn: de.titleEn || de.titleAr || 'Church Event',
-      bodyAr: `تبدأ «${de.titleAr}» الساعة ${startStr}`,
-      bodyEn: `"${de.titleEn || de.titleAr}" starts at ${startStr}`,
-      link: de.link || '/',
-      isRecurring: false,
-      yyyymmdd,
-    });
+    const item = _buildDayEventReminder(de, dayCtx, nowMs);
+    if (item) reminderPlan.push(item);
   }
 }
 
@@ -784,11 +822,13 @@ export async function runPushReminderPlanner(env, options = {}) {
   ]);
 
   const features = settingsDocs.get('settings/features')?.data || {};
+  const enabledSources = parseReminderSources(features.reminderSources);
+  const remindersSpec = getRemindersSpec(features);
   const dayEvents = await decodeDayEvents(features.dayEvents || []);
   const todayCp = getCairoParts(now);
   const todayCairoIso = `${todayCp.year}-${String(todayCp.month).padStart(2, '0')}-${String(todayCp.day).padStart(2, '0')}`;
   const activeEventKeys = collectActiveEventKeys(liturgies, meetings, dayEvents, todayCairoIso);
-  const plannerIndex = createPlannerIndex(liturgies, seasons, nowMs);
+  const plannerIndex = enabledSources.has('lit') ? createPlannerIndex(liturgies, seasons, nowMs) : null;
   const reminderPlan = [];
 
   for (let offset = 0; offset <= 2; offset++) {
@@ -796,20 +836,26 @@ export async function runPushReminderPlanner(env, options = {}) {
     const yyyymmdd = `${year}${String(month).padStart(2, '0')}${String(day).padStart(2, '0')}`;
     const isoDateStr = formatIsoDate(year, month, day);
     const weekday = new Date(Date.UTC(year, month - 1, day)).getUTCDay() || 7;
-    const dayCtx = { year, month, day, weekday, isoDateStr, yyyymmdd, features };
+    const dayCtx = { year, month, day, weekday, isoDateStr, yyyymmdd, features, remindersSpec };
 
-    const dayOccurrences = planOccurrencesForCairoDay({
-      liturgies,
-      seasons,
-      year,
-      month,
-      day,
-      nowMs,
-      _index: plannerIndex,
-    });
-    appendLiturgyReminders(reminderPlan, dayOccurrences, yyyymmdd);
-    appendMeetingReminders(reminderPlan, meetings, dayCtx, nowMs);
-    appendDayEventReminders(reminderPlan, dayEvents, dayCtx, nowMs);
+    if (enabledSources.has('lit')) {
+      const dayOccurrences = planOccurrencesForCairoDay({
+        liturgies,
+        seasons,
+        year,
+        month,
+        day,
+        nowMs,
+        _index: plannerIndex,
+      });
+      appendLiturgyReminders(reminderPlan, dayOccurrences, dayCtx);
+    }
+    if (enabledSources.has('mtg')) {
+      appendMeetingReminders(reminderPlan, meetings, dayCtx, nowMs);
+    }
+    if (enabledSources.has('day')) {
+      appendDayEventReminders(reminderPlan, dayEvents, dayCtx, nowMs);
+    }
   }
 
   reminderPlan.sort((a, b) => a.serviceStartMs - b.serviceStartMs);

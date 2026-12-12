@@ -796,7 +796,10 @@ const Map<String, List<String>> adminStrings = {
   'nm_daysBefore': ['قبل بدايته بـ {n}', '{n} day(s) before'],
   'nm_userTimeHint': ['هذا هو الوقت الافتراضي؛ يستطيع كل مستخدم تغييره من صفحة الإشعارات على هاتفه.', 'This is the default; each user can change it on their phone.'],
   'nm_feastTimeHint': ['يُعرض إشعار العيد في هذا الوقت صباح يوم العيد.', 'The feast notification shows at this time on the feast day.'],
-  'nm_seasonsTimeHint': ['تنبيه الموسم يُرسل مرة واحدة في اليوم بعد هذا الوقت (ولا يُرسل بين ١٠ مساءً و٦ صباحًا).', 'The season alert goes out once a day after this time (never 10 pm–6 am).'],
+  'nm_seasonsTimeHint': [
+    'تنبيه الموسم يُرسل مرة واحدة في اليوم بعد هذا الوقت ضمن النافذة المسموحة 06:00 ص–09:59 م (06:00–21:59) بتوقيت القاهرة، ولا يُرسل خلال ساعات الهدوء (22:00–05:59).',
+    'The season alert goes out once a day after this time within the allowed 06:00–21:59 Cairo window (never during quiet hours 22:00–05:59).',
+  ],
   'nm_tplTitleAr': ['العنوان (عربي)', 'Title (Arabic)'],
   'nm_tplBodyAr': ['النص (عربي)', 'Text (Arabic)'],
   'nm_tplTitleEn': ['العنوان (إنجليزي)', 'Title (English)'],

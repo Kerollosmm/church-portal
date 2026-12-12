@@ -738,4 +738,21 @@ void main() {
     expect(find.text('مجدول التذكيرات يعمل بانتظام'), findsOneWidget);
     expect(find.text('تأخر مجدول التذكيرات (أكثر من ٧ ساعات)'), findsNothing);
   });
+
+  testWidgets('ADR-162: seasons send time inside quiet hours (22:00-05:59) shows error and blocks save', (tester) async {
+    for (final badHm in const ['22:30', '05:30']) {
+      repo = _FakeAdminRepo(seed(notifyTypes: [
+        ['seasons', badHm, '3', '', '', '', ''].join(_s),
+      ]));
+      await pump(tester);
+
+      await tapKey(tester, 'customize-seasons');
+      expect(find.byKey(const ValueKey('err-seasons-quiet-time')), findsOneWidget, reason: 'hm=$badHm');
+
+      // Flip a switch so the unsaved bar appears, then try to save — must be blocked by quiet-hours error.
+      await tapKey(tester, 'src-mtg');
+      await tapKey(tester, 'save-settings');
+      expect(repo.saves['settings/features'] ?? const [], isEmpty, reason: 'hm=$badHm must not save');
+    }
+  });
 }

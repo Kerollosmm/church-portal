@@ -1449,3 +1449,112 @@ describe('Intl.DateTimeFormat singleton reuse and seed-dataset planner parity', 
     }
   });
 });
+
+describe('ADR-162: reminderSources filtering, custom templates, and ADR-049 12-hour times', () => {
+  const ADR162_SA = {
+    project_id: 'adr162-rem-proj',
+    client_email: 'test@sa.test',
+    private_key: '-----BEGIN PRIVATE KEY-----\nMIIEvgIBADANBgkqhkiG9w0BAQEFAASCBKgwggSkAgEAAoIBAQC3\n-----END PRIVATE KEY-----',
+  };
+
+  function makePlannerFetch(featuresFields, captured) {
+    return async (url, init = {}) => {
+      if (url.includes(':batchGet')) {
+        return new Response(
+          JSON.stringify([
+            { found: { name: 'projects/adr162-rem-proj/databases/(default)/documents/settings/features', fields: featuresFields } },
+          ]),
+          { status: 200 },
+        );
+      }
+      if (url.includes('/documents/liturgies')) {
+        return new Response(
+          JSON.stringify({
+            documents: [
+              {
+                name: 'projects/adr162-rem-proj/databases/(default)/documents/liturgies/sun-mass',
+                fields: {
+                  weekday: { integerValue: '7' },
+                  start: { stringValue: '06:30' },
+                  end: { stringValue: '08:30' },
+                  nameAr: { stringValue: 'قداس الأحد' },
+                  nameEn: { stringValue: 'Sunday Mass' },
+                  placeAr: { stringValue: 'الكنيسة الكبرى' },
+                  placeEn: { stringValue: 'Main Church' },
+                },
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.includes('/documents/meetings')) {
+        return new Response(
+          JSON.stringify({
+            documents: [
+              {
+                name: 'projects/adr162-rem-proj/databases/(default)/documents/meetings/youth',
+                fields: {
+                  weekday: { integerValue: '7' },
+                  start: { stringValue: '19:30' },
+                  nameAr: { stringValue: 'اجتماع الشباب' },
+                  nameEn: { stringValue: 'Youth Meeting' },
+                  hallAr: { stringValue: 'قاعة الأنبا موسى' },
+                  hallEn: { stringValue: 'St. Moses Hall' },
+                },
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.includes('/documents/seasons')) {
+        return new Response(JSON.stringify({ documents: [] }), { status: 200 });
+      }
+      if (url.includes('meta/push_plan') && init.method === 'PATCH') {
+        captured.plan = JSON.parse(init.body);
+        return new Response(JSON.stringify({}), { status: 200 });
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    };
+  }
+
+  test('skips disabled reminderSources without purging activeEventKeys and renders custom ADR-049 templates', async () => {
+    // Sunday 2026-11-08 02:00 UTC = 04:00 Cairo
+    const now = new Date('2026-11-08T02:00:00Z');
+    const captured = {};
+    const fetchImpl = makePlannerFetch(
+      {
+        reminderSources: { stringValue: 'lit' },
+        notifyTypes: {
+          arrayValue: {
+            values: [
+              {
+                stringValue:
+                  'reminders\x1f\x1f\x1fموعد {event}\x1fEvent: {event}\x1fالساعة {time} — {place} ({date})\x1fAt {time} — {place} ({date})',
+              },
+            ],
+          },
+        },
+      },
+      captured,
+    );
+
+    const res = await runPushReminderPlanner(
+      { FIREBASE_SERVICE_ACCOUNT: JSON.stringify(ADR162_SA) },
+      { fetchImpl, now, mintToken: async () => 'tok' },
+    );
+
+    assert.equal(res.status, 'ok');
+    const planItems = (captured.plan.fields.reminderPlan.arrayValue.values || []).map((v) => v.mapValue.fields);
+    const activeKeys = (captured.plan.fields.activeEventKeys.arrayValue.values || []).map((v) => v.stringValue);
+
+    assert.equal(planItems.length, 1);
+    assert.equal(planItems[0].tKey.stringValue, 'lit-sun-mass');
+    assert.equal(planItems[0].titleAr.stringValue, 'موعد قداس الأحد');
+    assert.equal(planItems[0].bodyAr.stringValue, 'الساعة 06:30 ص — الكنيسة الكبرى (2026-11-08)');
+    assert.equal(planItems[0].bodyEn.stringValue, 'At 06:30 AM — Main Church (2026-11-08)');
+    assert.ok(activeKeys.includes('lit-sun-mass'));
+    assert.ok(activeKeys.includes('meeting-youth'), 'must keep meeting topic active to avoid purging subscriptions');
+  });
+});
