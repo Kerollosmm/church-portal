@@ -4,6 +4,31 @@
 
 export const DEFAULT_CONCURRENCY = 4;
 
+function normalizeItems(items) {
+  if (Array.isArray(items)) return items;
+  return items ? Array.from(items) : [];
+}
+
+function resolveConcurrency(limit, itemCount) {
+  const parsed = Number.isFinite(limit) ? Math.floor(limit) : DEFAULT_CONCURRENCY;
+  return Math.max(1, Math.min(itemCount, parsed));
+}
+
+async function runPoolWorker(state, fn) {
+  while (!state.hasError && state.nextIndex < state.list.length) {
+    const idx = state.nextIndex++;
+    try {
+      state.results[idx] = await fn(state.list[idx], idx);
+    } catch (err) {
+      if (!state.hasError) {
+        state.hasError = true;
+        state.firstError = err;
+      }
+      return;
+    }
+  }
+}
+
 /**
  * Runs an async callback over `items` with at most `limit` concurrent invocations.
  *
@@ -14,32 +39,21 @@ export const DEFAULT_CONCURRENCY = 4;
  * @returns {Promise<R[]>} Results mapped in the exact input order.
  */
 export async function runWithConcurrency(items, limit, fn) {
-  const list = Array.isArray(items) ? items : Array.from(items || []);
+  const list = normalizeItems(items);
   if (list.length === 0) return [];
 
-  const parsedLimit = Number.isFinite(limit) ? Math.floor(limit) : DEFAULT_CONCURRENCY;
-  const concurrency = Math.max(1, Math.min(list.length, parsedLimit));
-  const results = new Array(list.length);
-  let nextIndex = 0;
-  let hasError = false;
-  let firstError;
-
-  const worker = async () => {
-    while (!hasError && nextIndex < list.length) {
-      const idx = nextIndex++;
-      try {
-        results[idx] = await fn(list[idx], idx);
-      } catch (err) {
-        if (!hasError) {
-          hasError = true;
-          firstError = err;
-        }
-        return;
-      }
-    }
+  const concurrency = resolveConcurrency(limit, list.length);
+  const state = {
+    list,
+    results: new Array(list.length),
+    nextIndex: 0,
+    hasError: false,
+    firstError: undefined,
   };
 
-  await Promise.all(Array.from({ length: concurrency }, worker));
-  if (hasError) throw firstError;
-  return results;
+  await Promise.all(
+    Array.from({ length: concurrency }, () => runPoolWorker(state, fn)),
+  );
+  if (state.hasError) throw state.firstError;
+  return state.results;
 }
