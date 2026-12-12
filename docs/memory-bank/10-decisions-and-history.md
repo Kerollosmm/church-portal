@@ -3056,6 +3056,15 @@ supersede them.
   4. **Bundle guardrails (`tool/check_web_bundle.mjs`):** Tracked `ui/pages/category_page.dart` as a deferred module and forbade `state/notify_providers.dart`, `workmanager`, and `package_info_plus` in `main.dart.js.map` (allowing only Flutter's generated web plugin registrant stubs); Sentry deferral remains ADR-149's `data/error_reporting_sentry.dart` guard only.
 - **Consequences:** `main.<hash>.dart.js` stays within the `1,162,000 B` gzip `-9` ceiling; zero `firestore.rules` or Worker changes; Spark read count reduced by 1 `settings/church` read per cold web boot. Covered by `test/cold_boot_optimization_test.dart`, `test/pagespeed_test.dart`, and `tool/check_web_bundle.test.mjs`.
 
+## ADR-154 (assigned at merge) — Locale-Aware Arabic Letter-Spacing Zeroing in Theme Builder (`stitch/fix-arabic-theme-letter-spacing-jm1`)
+
+- **Context:** `buildTheme(Locale locale, ...)` (`lib/core/theme.dart`) ignored `locale`, allowing Flutter's Material 3 `tall2021` text geometry to apply non-zero `letterSpacing` to 9 of 15 `TextTheme` roles (`displayLarge` `-0.25`, `titleMedium` `0.15`, `titleSmall` `0.1`, `bodyLarge` `0.5`, `bodyMedium` `0.25`, `bodySmall` `0.4`, `labelLarge` `0.1`, `labelMedium` `0.5`, `labelSmall` `0.5`) in Arabic. On Flutter/CanvasKit, non-zero `letterSpacing` inserts gaps between joined Arabic characters and breaks cursive legibility across public pages and `/admin`.
+- **Decision:**
+  1. **Pure-Dart locale rule (`lib/domain/typography.dart`):** Added `shouldZeroLetterSpacing(String languageCode)` normalizing the primary language subtag to `'ar'` (`ar`, `AR`, `ar-EG`, `ar_EG` → `true`; `en`, `en-US`, `''`, etc. → `false`).
+  2. **Locale-aware `TextTheme` (`lib/core/theme.dart`):** Extracted `_buildTextTheme` and `_zeroLetterSpacing`; when `shouldZeroLetterSpacing(locale.languageCode)` is `true`, explicitly sets `letterSpacing: 0` on all 15 `TextTheme` styles (after merging `AppFonts.heading` and body line heights) so `ThemeData.localize` preserves `0.0` over `tall2021`. English keeps unmodified Material 3 `englishLike2021` letter spacing; font families, weights, colors, line heights, and explicit LTR phone number overrides (`PhoneRow` `0.5`, `Footer` `0.4`) remain unchanged.
+- **Consequences:** All 15 Material 3 text roles render with continuous Arabic cursive joins across public and admin screens with zero new fonts, packages, or `firestore.rules` changes, while preserving English tracking and LTR phone spacing. Covered by unit and widget tests in `test/arabic_letter_spacing_test.dart`.
+
+
 
 
 
