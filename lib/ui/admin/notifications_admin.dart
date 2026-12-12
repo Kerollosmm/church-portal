@@ -111,6 +111,10 @@ const Map<String, List<String>> _notificationsAdminStrings = {
     'بدأ إرسال هذا الإعلان بالفعل فلا يمكن تعديله. استخدم «أعد الإرسال» إن لزم.',
     'Sending already started, so it cannot be edited. Use “Send again” if needed.',
   ],
+  'nm_errSeasonsQuietTime': [
+    'لا يمكن اختيار وقت بين 10:00 م و05:59 ص (ساعات الهدوء). اختر وقتًا بين 06:00 ص و09:59 م بتوقيت القاهرة.',
+    'Cannot choose a time between 10:00 PM and 05:59 AM (quiet hours). Pick a time between 06:00 AM and 09:59 PM Cairo time.',
+  ],
 };
 
 /// Admin screen for scheduled announcements and visitor notifications
@@ -446,7 +450,9 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
     if (widget.showTechnical && !isValidVapidKey(_vapidCtrl.text.trim())) return 'nm_errVapid';
     for (final type in NotifyType.values) {
       final c = _typeCtrls[type]!;
-      if (!isValidHm(c['time']!.text.trim())) return 'nm_errTime';
+      final timeText = c['time']!.text.trim();
+      if (!isValidHm(timeText)) return 'nm_errTime';
+      if (type == NotifyType.seasons && isWorkerQuietHours(timeText)) return 'nm_errSeasonsQuietTime';
       for (final k in ['titleAr', 'titleEn', 'bodyAr', 'bodyEn']) {
         final t = c[k]!.text;
         if (unknownPlaceholders(type.name, t).isNotEmpty) return 'err_unknown_placeholder';
@@ -1939,6 +1945,7 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
     final def = NotifyTypeSpec.builtInDefaults[type]!;
     final time = ctrls['time']!.text.trim();
     final timeBad = !isValidHm(time);
+    final seasonsQuietBad = type == NotifyType.seasons && !timeBad && isWorkerQuietHours(time);
     final days = int.tryParse(ctrls['daysBefore']!.text.trim()) ?? def.daysBefore;
     // Latch once an unknown placeholder is on screen. Clearing the text must
     // not unmount the fields mid-edit; a doc reload clears the set.
@@ -1979,6 +1986,15 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
             ),
         ]),
         if (timeBad && _showErrors) Text(context.tr('nm_errTime'), style: TextStyle(color: context.pal.alert, fontSize: 12.5)),
+        if (seasonsQuietBad)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text(
+              context.tr('nm_errSeasonsQuietTime'),
+              key: const ValueKey('err-seasons-quiet-time'),
+              style: TextStyle(color: context.pal.alert, fontSize: 12.5),
+            ),
+          ),
         Padding(
           padding: const EdgeInsets.only(top: 4, bottom: 10),
           child: Text(

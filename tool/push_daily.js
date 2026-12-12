@@ -14,6 +14,7 @@ import {
   queryExpiredSoftDeletes,
 } from './firestore_rest.js';
 import { resolveFirebaseAuth } from './push_auth.js';
+import { isPushTypeEnabled } from './push_config.js';
 import { toCairoIsoDate } from './push_reminders.js';
 import { extractSeasonSentState } from './push_season_state.js';
 
@@ -152,8 +153,7 @@ function _readTimestampString(value) {
 
 function _hasSeasonsPushEnabled(features) {
   if (features?.push !== true) return 'push_disabled';
-  const pushTypes = Array.isArray(features?.pushTypes) ? features.pushTypes : [];
-  return pushTypes.includes('seasons') ? null : 'seasons_type_disabled';
+  return isPushTypeEnabled(features, 'seasons') ? null : 'seasons_type_disabled';
 }
 
 function _isQuietHours(hhmm) {
