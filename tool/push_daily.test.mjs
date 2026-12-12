@@ -1450,3 +1450,40 @@ describe('getCairoNow singleton formatters', () => {
     assert.equal(dtfCalls, 0, 'expected 0 Intl.DateTimeFormat allocations after module load');
   });
 });
+
+describe('ADR-162: absent pushTypes defaults to seasons enabled', () => {
+  test('runDailySeasons evaluates seasons normally when features.pushTypes is omitted', async () => {
+    const mockFetch = async () =>
+      new Response(
+        JSON.stringify({
+          documents: [
+            {
+              name: 'projects/p/databases/(default)/documents/seasons/nativity',
+              fields: {
+                nameAr: { stringValue: 'عيد الميلاد' },
+                nameEn: { stringValue: 'Nativity' },
+                startsAt: { timestampValue: '2027-01-06T16:00:00Z' },
+                active: { booleanValue: true },
+                announceUpcoming: { booleanValue: true },
+              },
+            },
+          ],
+        }),
+        { status: 200 },
+      );
+
+    const res = await runDailySeasons(
+      'p',
+      'tok',
+      { push: true },
+      {},
+      [],
+      mockFetch,
+      new Date('2027-01-06T08:00:00Z'),
+    );
+
+    assert.equal(res.skippedReason, undefined);
+    assert.equal(res.alerts.length, 1);
+    assert.equal(res.alerts[0].seasonId, 'nativity');
+  });
+});
