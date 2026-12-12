@@ -475,3 +475,85 @@ test('recovers safely when stored bucket.m is null or non-object', async () => {
     assert.equal(Object.keys(saved.m).length, 1);
   }
 });
+
+test('PR-P1: defers JWKS, grounding, and quota KV writes via ctx.waitUntil without delaying Gemini response', async () => {
+  _resetAssistantWorkerCachesForTesting();
+  const kp = await keyPairPromise;
+  const token = await signFirebaseJwt(kp, { payload: { sub: 'uid-waituntil-1' } });
+  const written = new Map();
+  const pendingPuts = [];
+  const store = {
+    async get(k, opts) {
+      if (!written.has(k)) return null;
+      const val = written.get(k);
+      return opts?.type === 'json' && typeof val === 'string' ? JSON.parse(val) : val;
+    },
+    put(k, v) {
+      return new Promise((resolve) => {
+        pendingPuts.push(() => {
+          written.set(k, v);
+          resolve();
+        });
+      });
+    },
+  };
+
+  const sa = {
+    project_id: DEFAULT_FIREBASE_PROJECT_ID,
+    client_email: 'test@sa.test',
+    private_key: 'unused',
+  };
+  const { fetchImpl: baseFetch } = makeFetch(kp.jwks);
+  const fetchImpl = async (url, init) => {
+    const s = String(url);
+    if (s.includes('firestore.googleapis.com') && s.includes(':batchGet')) {
+      return new Response(JSON.stringify([
+        {
+          found: {
+            name: `projects/${DEFAULT_FIREBASE_PROJECT_ID}/databases/(default)/documents/settings/church`,
+            fields: { nameEn: { stringValue: 'St. Maximus' } },
+          },
+        },
+        { missing: `projects/${DEFAULT_FIREBASE_PROJECT_ID}/databases/(default)/documents/settings/assistant` },
+      ]), { status: 200 });
+    }
+    if (s.includes('firestore.googleapis.com')) {
+      return new Response(JSON.stringify({ documents: [] }), { status: 200 });
+    }
+    return baseFetch(url, init);
+  };
+
+  // Pre-seed OAuth token in KV so fetchFirestoreGrounding does not attempt crypto.subtle RSA signing.
+  written.set(
+    `oauth_token_${sa.client_email}`,
+    JSON.stringify({ token: 'cached-oauth', expiresAt: NOW.getTime() + 3600_000 }),
+  );
+
+  const waitUntilTasks = [];
+  const ctx = { waitUntil: (p) => waitUntilTasks.push(p) };
+  const req = new Request('https://worker.example/assistant', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+    body: JSON.stringify(okBody),
+  });
+
+  const res = await handleAssistantRequest(
+    req,
+    { GEMINI_API_KEY: 'secret', PUSH_KV: store, FIREBASE_SERVICE_ACCOUNT: sa },
+    ctx,
+    { now: NOW, ip: '203.0.113.9', fetchImpl },
+  );
+
+  // Response must resolve BEFORE any deferred KV put settles.
+  assert.equal(res.status, 200);
+  assert.equal(JSON.parse(await res.text()).text, 'الجمعة ٦ م');
+  assert.equal(waitUntilTasks.length, 3, 'JWKS, quota, and grounding KV writes must be registered with ctx.waitUntil');
+  assert.equal(pendingPuts.length, 3, 'Gemini response must not wait for pending KV puts');
+
+  pendingPuts.forEach((flush) => flush());
+  await Promise.all(waitUntilTasks);
+
+  assert.ok(written.has('asst:jwks'), 'JWKS cache must be persisted via waitUntil');
+  assert.ok(written.has(`asst:${cairoDayKey(NOW)}`), 'quota bucket must be persisted via waitUntil');
+  assert.ok(written.has('asst:grounding'), 'grounding cache must be persisted via waitUntil');
+});

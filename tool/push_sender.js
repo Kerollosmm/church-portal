@@ -17,6 +17,7 @@ import {
 } from './push_season_state.js';
 
 export const MAX_FCM_SENDS_PER_RUN = 16;
+export const FCM_CONCURRENCY = 4;
 export const MAX_SENT_LOG_SIZE = 30;
 export const CLAIM_STALE_MS = 10 * 60 * 1000; // 10 minutes
 export const EXPIRE_WINDOW_MS = 24 * 60 * 60 * 1000; // 24 hours
@@ -24,7 +25,7 @@ export const EXPIRE_WINDOW_MS = 24 * 60 * 60 * 1000; // 24 hours
 const MAX_TOPIC_ATTEMPTS = 3;
 const MAX_FCM_ATTEMPTS = 3;
 // Cloudflare Worker Free Tier allows 50 external fetch subrequests and 10 ms CPU time per invocation.
-export const MAX_SUBREQUESTS_PER_RUN = 36; // Keep ample headroom under the 50 subrequest cap
+export const MAX_SUBREQUESTS_PER_RUN = 35; // Strictly <= 35 external subrequests per invocation
 
 /**
  * Calculates remaining seconds until 23:59:59 Africa/Cairo end of day.
@@ -161,16 +162,45 @@ async function _parseFcmError(res, attempts, isTransient) {
   return { status: `${prefix}:${code}` };
 }
 
+function _syncSubrequestCount(subrequestBudget) {
+  if (subrequestBudget?.tracker && subrequestBudget.tracker.count > subrequestBudget.count) {
+    subrequestBudget.count = subrequestBudget.tracker.count;
+  }
+}
+
 function _canRetryFcm(attempts, subrequestBudget) {
   if (attempts >= MAX_FCM_ATTEMPTS) return false;
+  _syncSubrequestCount(subrequestBudget);
   return !subrequestBudget || subrequestBudget.count < subrequestBudget.max;
 }
 
 function _consumeSubrequestSlot(subrequestBudget) {
   if (!subrequestBudget) return true;
+  _syncSubrequestCount(subrequestBudget);
   if (subrequestBudget.count >= subrequestBudget.max) return false;
   subrequestBudget.count++;
   return true;
+}
+
+function _waveConcurrency(subrequestBudget, remainingItems) {
+  if (!subrequestBudget) return Math.min(FCM_CONCURRENCY, remainingItems);
+  _syncSubrequestCount(subrequestBudget);
+  const remainingBudget = Math.max(0, subrequestBudget.max - subrequestBudget.count);
+  const safeParallel = Math.max(1, Math.floor(remainingBudget / MAX_FCM_ATTEMPTS));
+  return Math.min(FCM_CONCURRENCY, remainingItems, safeParallel);
+}
+
+async function _runBoundedFcmTasks(items, subrequestBudget, taskFn) {
+  const results = [];
+  let idx = 0;
+  while (idx < items.length) {
+    const waveSize = _waveConcurrency(subrequestBudget, items.length - idx);
+    const wave = items.slice(idx, idx + waveSize);
+    idx += waveSize;
+    const waveResults = await Promise.all(wave.map((item) => taskFn(item)));
+    results.push(...waveResults);
+  }
+  return results;
 }
 
 async function _handleFcmResponse(res, attempts, subrequestBudget) {
@@ -262,18 +292,20 @@ async function sendSeasonTopic(ctx, alert, st) {
 }
 
 async function sendSingleSeasonAlert(ctx, alert) {
-  const { resultsSummary } = ctx;
+  const { resultsSummary, subrequestBudget } = ctx;
   const sentSet = new Set(Array.isArray(alert.topicsSent) ? alert.topicsSent : []);
   const pendingTopics = getMissingSeasonTopics(alert.topicsSent);
   const outcome = { sentTopicsCount: 0, hadRealFailure: false, hadCap: false };
 
-  for (const st of pendingTopics) {
-    if (resultsSummary.fcmSends >= MAX_FCM_SENDS_PER_RUN) {
-      outcome.hadCap = true;
-      break;
-    }
-    const status = await sendSeasonTopic(ctx, alert, st);
-    if (recordSeasonTopicOutcome(status, st, sentSet, outcome)) {
+  const fcmRemaining = Math.max(0, MAX_FCM_SENDS_PER_RUN - resultsSummary.fcmSends);
+  const topicsToSend = pendingTopics.slice(0, fcmRemaining);
+  if (topicsToSend.length < pendingTopics.length) outcome.hadCap = true;
+
+  const statuses = await _runBoundedFcmTasks(topicsToSend, subrequestBudget, (st) =>
+    sendSeasonTopic(ctx, alert, st),
+  );
+  for (let i = 0; i < topicsToSend.length; i++) {
+    if (recordSeasonTopicOutcome(statuses[i], topicsToSend[i], sentSet, outcome)) {
       resultsSummary.fcmSends++;
     }
   }
@@ -473,14 +505,14 @@ async function _sendScheduledTopic(ctx, row, topic) {
   );
 }
 
-async function _dispatchSingleScheduledRow(ctx, { row, neededTopics }) {
+function _applyScheduledRowResults(ctx, { row, neededTopics }, topicResults) {
   const { statusMap, sentLog, resultsSummary, nowIso, trigger } = ctx;
   const rowStatus = statusMap[row.id] || {};
   const topicsState = { ...(rowStatus.topics || {}) };
   const attempts = { ...(rowStatus.attempts || {}) };
 
   for (const t of neededTopics) {
-    const res = await _sendScheduledTopic(ctx, row, t);
+    const res = topicResults.get(`${row.id}\x1f${t}`);
     if (res.status !== 'retry:subrequest_cap') {
       attempts[t] = (attempts[t] || 0) + 1;
       resultsSummary.fcmSends++;
@@ -495,8 +527,21 @@ async function _dispatchSingleScheduledRow(ctx, { row, neededTopics }) {
 }
 
 async function _dispatchScheduledRows(ctx) {
+  const tasks = [];
   for (const entry of ctx.dueRows) {
-    await _dispatchSingleScheduledRow(ctx, entry);
+    for (const topic of entry.neededTopics) {
+      tasks.push({ row: entry.row, topic });
+    }
+  }
+  const results = await _runBoundedFcmTasks(tasks, ctx.subrequestBudget, ({ row, topic }) =>
+    _sendScheduledTopic(ctx, row, topic),
+  );
+  const topicResults = new Map();
+  for (let i = 0; i < tasks.length; i++) {
+    topicResults.set(`${tasks[i].row.id}\x1f${tasks[i].topic}`, results[i]);
+  }
+  for (const entry of ctx.dueRows) {
+    _applyScheduledRowResults(ctx, entry, topicResults);
   }
 }
 
@@ -576,59 +621,57 @@ function _buildReminderPayload({ item, lead, lang, nowMs, nowIso }) {
   };
 }
 
-async function _dispatchSingleReminderLang(ctx, item, lead, lang) {
-  const { projectId, token, topicsMap, remindersSent, resultsSummary, dryRun, nowMs, nowIso, fetchImpl, subrequestBudget } = ctx;
-  const yyyymmdd = item.yyyymmdd || '';
-  const stampKey = `${item.tKey}:${yyyymmdd}:${lead}:${lang}`;
-  if (remindersSent[stampKey]) return 0;
-
-  const target = _resolveReminderTarget(
-    topicsMap,
-    `web_rem_${item.tKey}_${yyyymmdd}_${lead}_${lang}`,
-    `web_rem_${item.tKey}_${lead}_${lang}`,
-  );
-  if (!target) return 0;
-
-  const payload = _buildReminderPayload({ item, lead, lang, nowMs, nowIso });
-  const sendRes = dryRun
-    ? { status: 'dry_run' }
-    : await sendFcmMessage(projectId, token, target, payload, fetchImpl, subrequestBudget);
-
-  resultsSummary.fcmSends++;
-  if (sendRes.status === 'ok' || dryRun) {
-    remindersSent[stampKey] = nowIso;
-    return 1;
+function _collectReminderDispatchTasks(dueReminders, topicsMap, remindersSent, maxCount) {
+  const tasks = [];
+  const seen = new Set();
+  for (const { item, lead } of dueReminders) {
+    const languages = Array.isArray(item.languages) ? item.languages : ['ar', 'en'];
+    const yyyymmdd = item.yyyymmdd || '';
+    for (const lang of languages) {
+      if (tasks.length >= maxCount) return tasks;
+      const stampKey = `${item.tKey}:${yyyymmdd}:${lead}:${lang}`;
+      if (remindersSent[stampKey] || seen.has(stampKey)) continue;
+      const target = _resolveReminderTarget(
+        topicsMap,
+        `web_rem_${item.tKey}_${yyyymmdd}_${lead}_${lang}`,
+        `web_rem_${item.tKey}_${lead}_${lang}`,
+      );
+      if (!target) continue;
+      seen.add(stampKey);
+      tasks.push({ item, lead, lang, stampKey, target });
+    }
   }
-  return 0;
+  return tasks;
 }
 
-function _hasDispatchBudget(resultsSummary, subrequestBudget) {
-  return resultsSummary.fcmSends < MAX_FCM_SENDS_PER_RUN && subrequestBudget.count < subrequestBudget.max;
-}
-
-async function _dispatchReminderItem(ctx, item, lead) {
-  let count = 0;
-  const languages = Array.isArray(item.languages) ? item.languages : ['ar', 'en'];
-  for (const lang of languages) {
-    if (!_hasDispatchBudget(ctx.resultsSummary, ctx.subrequestBudget)) break;
-    count += await _dispatchSingleReminderLang(ctx, item, lead, lang);
-  }
-  return count;
+async function _sendReminderTask(ctx, task) {
+  const { projectId, token, dryRun, nowMs, nowIso, fetchImpl, subrequestBudget } = ctx;
+  if (dryRun) return { status: 'dry_run' };
+  const payload = _buildReminderPayload({ item: task.item, lead: task.lead, lang: task.lang, nowMs, nowIso });
+  return sendFcmMessage(projectId, token, task.target, payload, fetchImpl, subrequestBudget);
 }
 
 async function _dispatchDueReminders(ctx) {
-  const { features, pushPlanDoc, pushTopicsDoc, notifications, resultsSummary, nowMs } = ctx;
+  const { features, pushPlanDoc, pushTopicsDoc, notifications, resultsSummary, dryRun, nowMs, nowIso, subrequestBudget } = ctx;
   const remindersTypeEnabled = !Array.isArray(features.pushTypes) || features.pushTypes.includes('reminders');
   const reminderPlan = remindersTypeEnabled && Array.isArray(pushPlanDoc.reminderPlan) ? pushPlanDoc.reminderPlan : [];
   const remindersSent = { ...(notifications.remindersSent || {}) };
   const topicsMap = pushTopicsDoc.topics || null;
   const dueReminders = _collectDueReminders(reminderPlan, nowMs);
 
+  const fcmRemaining = Math.max(0, MAX_FCM_SENDS_PER_RUN - resultsSummary.fcmSends);
+  const tasks = _collectReminderDispatchTasks(dueReminders, topicsMap, remindersSent, fcmRemaining);
+  const results = await _runBoundedFcmTasks(tasks, subrequestBudget, (task) => _sendReminderTask(ctx, task));
+
   let remindersSentCount = 0;
-  const remCtx = { ...ctx, topicsMap, remindersSent };
-  for (const { item, lead } of dueReminders) {
-    if (!_hasDispatchBudget(resultsSummary, ctx.subrequestBudget)) break;
-    remindersSentCount += await _dispatchReminderItem(remCtx, item, lead);
+  for (let i = 0; i < tasks.length; i++) {
+    const sendRes = results[i];
+    if (sendRes.status === 'retry:subrequest_cap') continue;
+    resultsSummary.fcmSends++;
+    if (sendRes.status === 'ok' || dryRun) {
+      remindersSent[tasks[i].stampKey] = nowIso;
+      remindersSentCount++;
+    }
   }
 
   resultsSummary.remindersSent = remindersSentCount;
@@ -747,19 +790,31 @@ function _buildContactAlertPayload(lastMsgId, isBooking, lang, nowIso) {
 async function _sendContactAdminAlerts(ctx, lastMsgId, isBooking) {
   const { projectId, token, resultsSummary, dryRun, nowIso, fetchImpl, subrequestBudget } = ctx;
   const langs = ['ar', 'en'];
-  for (const lang of langs) {
-    if (!_hasDispatchBudget(resultsSummary, subrequestBudget)) return false;
-    const payload = _buildContactAlertPayload(lastMsgId, isBooking, lang, nowIso);
-    if (dryRun) {
-      resultsSummary.fcmSends++;
-      continue;
-    }
-    const sendRes = await sendFcmMessage(
-      projectId, token, `admin_inbox_${lang}`, payload, fetchImpl, subrequestBudget,
-    );
-    resultsSummary.fcmSends++;
-    if (sendRes.status !== 'ok') return false;
+  _syncSubrequestCount(subrequestBudget);
+  if (resultsSummary.fcmSends + langs.length > MAX_FCM_SENDS_PER_RUN) return false;
+  if (!dryRun && subrequestBudget.count + langs.length > subrequestBudget.max) return false;
+  if (dryRun) {
+    resultsSummary.fcmSends += langs.length;
+    resultsSummary.contactAlertsSent = (resultsSummary.contactAlertsSent || 0) + 1;
+    return true;
   }
+
+  const results = await _runBoundedFcmTasks(langs, subrequestBudget, (lang) =>
+    sendFcmMessage(
+      projectId,
+      token,
+      `admin_inbox_${lang}`,
+      _buildContactAlertPayload(lastMsgId, isBooking, lang, nowIso),
+      fetchImpl,
+      subrequestBudget,
+    ),
+  );
+  let allOk = true;
+  for (const sendRes of results) {
+    if (sendRes.status !== 'retry:subrequest_cap') resultsSummary.fcmSends++;
+    if (sendRes.status !== 'ok') allOk = false;
+  }
+  if (!allOk) return false;
   resultsSummary.contactAlertsSent = (resultsSummary.contactAlertsSent || 0) + 1;
   return true;
 }
@@ -784,10 +839,12 @@ function _readPendingContactMsgId(contactRateDoc, health) {
 async function _notifyNewContactMessage(ctx) {
   const { projectId, token, contactRateDoc, health, fetchImpl, subrequestBudget } = ctx;
   const lastMsgId = _readPendingContactMsgId(contactRateDoc, health);
+  _syncSubrequestCount(subrequestBudget);
   if (!lastMsgId || subrequestBudget.count + 3 > subrequestBudget.max) return;
 
   subrequestBudget.count++;
   const msgData = await _fetchContactMsgData(projectId, token, lastMsgId, fetchImpl);
+  _syncSubrequestCount(subrequestBudget);
   if (msgData?.status === 'new' && !isSoftDeleted(msgData)) {
     const ok = await _sendContactAdminAlerts(ctx, lastMsgId, msgData.kind === 'booking');
     if (!ok) return;
@@ -797,6 +854,12 @@ async function _notifyNewContactMessage(ctx) {
 
 export async function runPushSender(env, options = {}) {
   const run = _extractRunContext(env, options);
+  const fetchTracker = { count: 0 };
+  const baseFetch = run.fetchImpl;
+  run.fetchImpl = (url, init) => {
+    fetchTracker.count++;
+    return baseFetch(url, init);
+  };
   await sentryCheckIn(run.sentryUrl, 'in_progress', run.fetchImpl);
 
   const { projectId, token } = await resolveFirebaseAuth(env, options, run.fetchImpl, run.nowMs);
@@ -813,7 +876,12 @@ export async function runPushSender(env, options = {}) {
   });
 
   const resultsSummary = { sentRows: 0, fcmSends: 0, dailySeasonsSent: 0, claimConflict: claim.claimConflict };
-  const subrequestBudget = { count: 4, max: MAX_SUBREQUESTS_PER_RUN - 1 };
+  const reservedTrailing = (run.dryRun ? 0 : 1) + (run.sentryUrl ? 1 : 0);
+  const subrequestBudget = {
+    count: fetchTracker.count,
+    max: Math.max(fetchTracker.count, MAX_SUBREQUESTS_PER_RUN - reservedTrailing),
+    tracker: fetchTracker,
+  };
 
   if (!claim.claimConflict) {
     const ctx = {

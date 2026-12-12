@@ -45,20 +45,22 @@ export function reminderSourceOf(rawEventKey) {
   return '';
 }
 
+const CAIRO_PARTS_FORMATTER = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'Africa/Cairo',
+  year: 'numeric',
+  month: 'numeric',
+  day: 'numeric',
+  hour: 'numeric',
+  minute: 'numeric',
+  second: 'numeric',
+  hour12: false,
+});
+
 /**
  * Gets date/time parts in Africa/Cairo timezone.
  */
 export function getCairoParts(d) {
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone: 'Africa/Cairo',
-    year: 'numeric',
-    month: 'numeric',
-    day: 'numeric',
-    hour: 'numeric',
-    minute: 'numeric',
-    second: 'numeric',
-    hour12: false,
-  }).formatToParts(d);
+  const parts = CAIRO_PARTS_FORMATTER.formatToParts(d);
   const map = {};
   for (const p of parts) {
     if (p.type !== 'literal') map[p.type] = parseInt(p.value, 10);

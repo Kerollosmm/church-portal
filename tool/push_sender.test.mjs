@@ -25,6 +25,7 @@ import {
 } from './push_daily.js';
 import {
   EXPIRE_WINDOW_MS,
+  FCM_CONCURRENCY,
   MAX_FCM_SENDS_PER_RUN,
   MAX_SENT_LOG_SIZE,
   MAX_SUBREQUESTS_PER_RUN,
@@ -1913,6 +1914,236 @@ describe('PR-11.3: patchDoc 400 conflict, fetch retries/timeouts, distinct seaso
     assert.equal(res.status, 'success');
     assert.equal(res.summary.contactAlertsSent || 0, 0);
     assert.equal(persistedHealth?.lastContactMsgId, undefined, 'budget skip must not swallow the alert');
+  });
+});
+
+describe('PR-P1: bounded FCM concurrency and strict <= 35 Worker subrequest budget', () => {
+  const P1_SA = {
+    project_id: 'p1-proj',
+    client_email: 'test@sa.test',
+    private_key: '-----BEGIN PRIVATE KEY-----\nMIIEvgIBADANBgkqhkiG9w0BAQEFAASCBKgwggSkAgEAAoIBAQC3\n-----END PRIVATE KEY-----',
+  };
+
+  function _delay(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+
+  function _makeParallelFcmTracker(delayMs = 15, status = 200) {
+    let inFlight = 0;
+    let maxInFlight = 0;
+    let calls = 0;
+    const handle = async () => {
+      calls++;
+      inFlight++;
+      if (inFlight > maxInFlight) maxInFlight = inFlight;
+      await _delay(delayMs);
+      inFlight--;
+      if (status >= 500) {
+        return new Response(JSON.stringify({ error: { status: 'UNAVAILABLE' } }), { status });
+      }
+      return new Response(JSON.stringify({ name: `msg/${calls}` }), { status: 200 });
+    };
+    return {
+      handle,
+      stats: () => ({ calls, maxInFlight }),
+    };
+  }
+
+  test('parallelizes scheduled rows, season alerts, due reminders, and contact admin alerts within FCM_CONCURRENCY', async () => {
+    assert.ok(MAX_SUBREQUESTS_PER_RUN <= 35, `MAX_SUBREQUESTS_PER_RUN must be <= 35, got ${MAX_SUBREQUESTS_PER_RUN}`);
+    const now = new Date('2027-01-06T08:00:00.000Z');
+    const dueIso = new Date(now.getTime() - 60_000).toISOString();
+    const serviceStartMs = now.getTime() + 60 * 60 * 1000;
+    const tracker = _makeParallelFcmTracker(15, 200);
+    let savedSentLog = [];
+    let savedReminders = {};
+    let savedHealth = {};
+
+    const fetchImpl = async (url, init = {}) => {
+      if (url.includes(':batchGet')) {
+        const reqBody = JSON.parse(init.body);
+        if (reqBody.documents.some((d) => d.endsWith('contact_messages/msg-p1'))) {
+          return new Response(JSON.stringify([{
+            found: {
+              name: 'projects/p1-proj/databases/(default)/documents/contact_messages/msg-p1',
+              fields: toFirestoreFields({ status: 'new', kind: 'message' }),
+            },
+          }]), { status: 200 });
+        }
+        return new Response(JSON.stringify([
+          {
+            found: {
+              name: 'projects/p1-proj/databases/(default)/documents/settings/features',
+              fields: toFirestoreFields({ push: true, pushTypes: ['announcements', 'seasons', 'reminders'] }),
+            },
+          },
+          {
+            found: {
+              name: 'projects/p1-proj/databases/(default)/documents/settings/notifications',
+              fields: toFirestoreFields({
+                schedule: [
+                  `rowA\x1f${dueIso}\x1fall\x1fأ\x1fA\x1fنص\x1fBody\x1f/news\x1fevA`,
+                  `rowB\x1f${dueIso}\x1fweb\x1fب\x1fB\x1fنص\x1fBody\x1f/news\x1fevB`,
+                ],
+                health: {},
+              }),
+              updateTime: '2027-01-06T07:55:00Z',
+            },
+          },
+          {
+            found: {
+              name: 'projects/p1-proj/databases/(default)/documents/meta/push_plan',
+              fields: toFirestoreFields({
+                reminderPlan: [
+                  {
+                    tKey: 'lit-sun1',
+                    yyyymmdd: '20270106',
+                    serviceStartMs,
+                    leads: [60],
+                    languages: ['ar', 'en'],
+                    titleAr: 'قداس',
+                    titleEn: 'Liturgy',
+                    bodyAr: 'يبدأ',
+                    bodyEn: 'Starts',
+                    link: '/mass-schedule',
+                  },
+                  {
+                    tKey: 'meeting-youth',
+                    yyyymmdd: '20270106',
+                    serviceStartMs: serviceStartMs - 60_000,
+                    leads: [60],
+                    languages: ['ar', 'en'],
+                    titleAr: 'اجتماع',
+                    titleEn: 'Meeting',
+                    bodyAr: 'يبدأ',
+                    bodyEn: 'Starts',
+                    link: '/church-education/youth',
+                  },
+                ],
+              }),
+            },
+          },
+          { missing: 'projects/p1-proj/databases/(default)/documents/meta/push_topics' },
+          {
+            found: {
+              name: 'projects/p1-proj/databases/(default)/documents/meta/contact_rate',
+              fields: toFirestoreFields({ lastMsgId: 'msg-p1' }),
+            },
+          },
+        ]), { status: 200 });
+      }
+      if (url.includes('/documents/seasons')) {
+        return new Response(JSON.stringify({
+          documents: [makeSeasonDoc('nativity', 'الميلاد', 'Nativity')],
+        }), { status: 200 });
+      }
+      if (url.includes('fcm.googleapis.com')) {
+        return tracker.handle();
+      }
+      if (url.includes('settings/notifications')) {
+        const parsed = fromFirestoreFields(JSON.parse(init.body).fields);
+        if (parsed.sentLog) savedSentLog = parsed.sentLog;
+        if (parsed.remindersSent) savedReminders = parsed.remindersSent;
+        if (parsed.health) savedHealth = parsed.health;
+        return new Response(JSON.stringify({ updateTime: '2027-01-06T08:00:01Z' }), { status: 200 });
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    };
+
+    const res = await runPushSender(
+      { FIREBASE_SERVICE_ACCOUNT: JSON.stringify(P1_SA) },
+      { fetchImpl, now, mintToken: async () => 'tok-p1' },
+    );
+
+    const { calls, maxInFlight } = tracker.stats();
+    assert.equal(res.status, 'success');
+    assert.equal(res.summary.sentRows, 2);
+    assert.equal(res.summary.dailySeasonsSent, 1);
+    assert.equal(res.summary.remindersSent, 4);
+    assert.equal(res.summary.contactAlertsSent, 1);
+    assert.equal(res.summary.fcmSends, 16);
+    assert.equal(calls, 16);
+    assert.ok(maxInFlight > 1, `expected parallel FCM sends (maxInFlight=${maxInFlight})`);
+    assert.ok(maxInFlight <= FCM_CONCURRENCY, `maxInFlight ${maxInFlight} must not exceed FCM_CONCURRENCY (${FCM_CONCURRENCY})`);
+    assert.equal(Object.keys(savedReminders).length, 4);
+    assert.equal(savedHealth.lastContactMsgId, 'msg-p1');
+    assert.equal(savedHealth.lastSeasonDate, '2027-01-06');
+    // Deterministic sentLog order: rowA unshifted then rowB unshifted, season upserted at front.
+    assert.ok(savedSentLog.some((e) => e.startsWith('rowA\x1f')));
+    assert.ok(savedSentLog.some((e) => e.startsWith('rowB\x1f')));
+  });
+
+  test('worst-case Worker subrequests stay strictly <= 35 with Sentry check-ins, OAuth mint, retries, seasons, reminders, and contact alert', async () => {
+    const now = new Date('2027-01-06T08:00:00.000Z');
+    const dueIso = new Date(now.getTime() - 60_000).toISOString();
+    let totalSubrequests = 0;
+
+    const schedule = [1, 2, 3, 4].map((i) =>
+      `row${i}\x1f${dueIso}\x1fall\x1fعنوان${i}\x1fT${i}\x1fنص${i}\x1fB${i}\x1f/news\x1fev${i}`,
+    );
+
+    const fetchImpl = async (url) => {
+      totalSubrequests++;
+      if (url.includes('sentry.example')) {
+        return new Response('{}', { status: 200 });
+      }
+      if (url.includes('oauth2.googleapis.com')) {
+        return new Response(JSON.stringify({ access_token: 'minted-tok', expires_in: 3600 }), { status: 200 });
+      }
+      if (url.includes(':batchGet')) {
+        return new Response(JSON.stringify([
+          {
+            found: {
+              name: 'projects/p1-proj/databases/(default)/documents/settings/features',
+              fields: toFirestoreFields({ push: true, pushTypes: ['announcements', 'seasons', 'reminders'] }),
+            },
+          },
+          {
+            found: {
+              name: 'projects/p1-proj/databases/(default)/documents/settings/notifications',
+              fields: toFirestoreFields({ schedule, health: {} }),
+              updateTime: '2027-01-06T07:55:00Z',
+            },
+          },
+          { missing: 'projects/p1-proj/databases/(default)/documents/meta/push_plan' },
+          { missing: 'projects/p1-proj/databases/(default)/documents/meta/push_topics' },
+          {
+            found: {
+              name: 'projects/p1-proj/databases/(default)/documents/meta/contact_rate',
+              fields: toFirestoreFields({ lastMsgId: 'msg-overflow' }),
+            },
+          },
+        ]), { status: 200 });
+      }
+      if (url.includes('fcm.googleapis.com')) {
+        return new Response(JSON.stringify({ error: { status: 'UNAVAILABLE' } }), { status: 503 });
+      }
+      if (url.includes('settings/notifications')) {
+        return new Response(JSON.stringify({ updateTime: '2027-01-06T08:00:01Z' }), { status: 200 });
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    };
+
+    const res = await runPushSender(
+      {
+        FIREBASE_SERVICE_ACCOUNT: JSON.stringify(P1_SA),
+        SENTRY_CRONS_URL: 'https://sentry.example/api/cron/check-in',
+      },
+      {
+        fetchImpl,
+        now,
+        mintToken: async (_sa, f) => {
+          await f('https://oauth2.googleapis.com/token', { method: 'POST' });
+          return 'minted-tok';
+        },
+      },
+    );
+
+    assert.equal(res.status, 'success');
+    assert.ok(
+      totalSubrequests <= 35,
+      `worst-case Worker subrequests must stay strictly <= 35, got ${totalSubrequests}`,
+    );
   });
 });
 
