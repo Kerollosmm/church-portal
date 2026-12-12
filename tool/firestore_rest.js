@@ -441,15 +441,6 @@ export async function patchDoc(
   };
 }
 
-/**
- * Lists documents in a Firestore collection (e.g. 'seasons').
- *
- * @param {string} projectId Google Cloud Project ID.
- * @param {string} token Google OAuth2 Bearer token.
- * @param {string} collectionId Collection name.
- * @param {typeof fetch} [fetchImpl=fetch] Fetch implementation.
- * @returns {Promise<Array<{ id: string, data: object, updateTime: string }>>}
- */
 function _appendFieldMaskParams(qs, fieldPaths) {
   if (!Array.isArray(fieldPaths)) return;
   for (const fp of fieldPaths) {
@@ -459,6 +450,15 @@ function _appendFieldMaskParams(qs, fieldPaths) {
   }
 }
 
+/**
+ * Lists documents in a Firestore collection (e.g. 'seasons').
+ *
+ * @param {string} projectId Google Cloud Project ID.
+ * @param {string} token Google OAuth2 Bearer token.
+ * @param {string} collectionId Collection name.
+ * @param {typeof fetch} [fetchImpl=fetch] Fetch implementation.
+ * @returns {Promise<Array<{ id: string, data: object, updateTime: string }>>}
+ */
 export async function listCollectionPage(
   projectId,
   token,

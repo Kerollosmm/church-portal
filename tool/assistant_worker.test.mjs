@@ -536,20 +536,13 @@ test('PR-P1: defers JWKS, grounding, and quota KV writes via ctx.waitUntil witho
     JSON.stringify({ token: 'cached-oauth', expiresAt: NOW.getTime() + 3600_000 }),
   );
 
-  const waitUntilTasks = [];
-  const ctx = { waitUntil: (p) => waitUntilTasks.push(p) };
-  const req = new Request('https://worker.example/assistant', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
-    body: JSON.stringify(okBody),
+  const { res, waitUntilTasks } = await callWithWaitUntil({
+    token,
+    store,
+    sa,
+    ip: '203.0.113.9',
+    fetchImpl,
   });
-
-  const res = await handleAssistantRequest(
-    req,
-    { GEMINI_API_KEY: 'secret', PUSH_KV: store, FIREBASE_SERVICE_ACCOUNT: sa },
-    ctx,
-    { now: NOW, ip: '203.0.113.9', fetchImpl },
-  );
 
   // Response must resolve BEFORE any deferred KV put settles.
   assert.equal(res.status, 200);
@@ -566,23 +559,31 @@ test('PR-P1: defers JWKS, grounding, and quota KV writes via ctx.waitUntil witho
 });
 
 async function generateServiceAccountPem() {
-  const pair = await crypto.subtle.generateKey(
-    {
-      name: 'RSASSA-PKCS1-v1_5',
-      modulusLength: 2048,
-      publicExponent: new Uint8Array([1, 0, 1]),
-      hash: 'SHA-256',
-    },
-    true,
-    ['sign', 'verify'],
-  );
-  const pkcs8 = new Uint8Array(await crypto.subtle.exportKey('pkcs8', pair.privateKey));
+  const { privateKey } = await keyPairPromise;
+  const pkcs8 = new Uint8Array(await crypto.subtle.exportKey('pkcs8', privateKey));
   let bin = '';
   for (let i = 0; i < pkcs8.length; i += 1) bin += String.fromCharCode(pkcs8[i]);
   return `-----BEGIN PRIVATE KEY-----\n${btoa(bin)}\n-----END PRIVATE KEY-----`;
 }
 
 const saPemPromise = generateServiceAccountPem();
+
+async function callWithWaitUntil({ token, store, sa, ip, fetchImpl }) {
+  const waitUntilTasks = [];
+  const ctx = { waitUntil: (p) => waitUntilTasks.push(p) };
+  const req = new Request('https://worker.example/assistant', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+    body: JSON.stringify(okBody),
+  });
+  const res = await handleAssistantRequest(
+    req,
+    { GEMINI_API_KEY: 'secret', PUSH_KV: store, FIREBASE_SERVICE_ACCOUNT: sa },
+    ctx,
+    { now: NOW, ip, fetchImpl },
+  );
+  return { res, waitUntilTasks };
+}
 
 function makeWaveTrackingKv(initialEntries, delayMs = 15) {
   const data = new Map(initialEntries);
@@ -684,20 +685,13 @@ test('cold-isolate warm-KV request reads asst:jwks, asst:<day>, and asst:groundi
   ]);
   const sa = { project_id: DEFAULT_FIREBASE_PROJECT_ID, client_email: 'wave@sa.test', private_key: 'unused' };
   const { fetchImpl, stats } = makeFetch(kp.jwks);
-  const waitUntilTasks = [];
-  const ctx = { waitUntil: (p) => waitUntilTasks.push(p) };
-
-  const req = new Request('https://worker.example/assistant', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
-    body: JSON.stringify(okBody),
+  const { res, waitUntilTasks } = await callWithWaitUntil({
+    token,
+    store,
+    sa,
+    ip: '203.0.113.10',
+    fetchImpl,
   });
-  const res = await handleAssistantRequest(
-    req,
-    { GEMINI_API_KEY: 'secret', PUSH_KV: store, FIREBASE_SERVICE_ACCOUNT: sa },
-    ctx,
-    { now: NOW, ip: '203.0.113.10', fetchImpl },
-  );
 
   assert.equal(res.status, 200);
   assert.equal(stats.jwksCalls, 0);
@@ -790,20 +784,13 @@ test('fetchFirestoreGrounding sends field masks on batchGetDocs, projected filte
   const { fetchImpl: baseFetch, stats } = makeFetch(kp.jwks);
   const fetchImpl = makeProjectedFirestoreFetch(baseFetch, captured);
   const store = makeWaveTrackingKv([], 0);
-  const waitUntilTasks = [];
-  const ctx = { waitUntil: (p) => waitUntilTasks.push(p) };
-
-  const req = new Request('https://worker.example/assistant', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
-    body: JSON.stringify(okBody),
+  const { res, waitUntilTasks } = await callWithWaitUntil({
+    token,
+    store,
+    sa,
+    ip: '203.0.113.11',
+    fetchImpl,
   });
-  const res = await handleAssistantRequest(
-    req,
-    { GEMINI_API_KEY: 'secret', PUSH_KV: store, FIREBASE_SERVICE_ACCOUNT: sa },
-    ctx,
-    { now: NOW, ip: '203.0.113.11', fetchImpl },
-  );
 
   assert.equal(res.status, 200);
   assert.equal(captured.oauthCalls, 1);
@@ -980,20 +967,15 @@ test('benchmark: before-and-after serial round-trips, cold-isolate latency, and 
   );
   const sa = { project_id: DEFAULT_FIREBASE_PROJECT_ID, client_email: 'bench@sa.test', private_key: 'unused' };
   const { fetchImpl } = makeFetch(kp.jwks);
-  const waitUntilTasks = [];
-  const ctx = { waitUntil: (p) => waitUntilTasks.push(p) };
 
   const startMs = performance.now();
-  const res = await handleAssistantRequest(
-    new Request('https://worker.example/assistant', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
-      body: JSON.stringify(okBody),
-    }),
-    { GEMINI_API_KEY: 'secret', PUSH_KV: store, FIREBASE_SERVICE_ACCOUNT: sa },
-    ctx,
-    { now: NOW, ip: '203.0.113.99', fetchImpl },
-  );
+  const { res, waitUntilTasks } = await callWithWaitUntil({
+    token,
+    store,
+    sa,
+    ip: '203.0.113.99',
+    fetchImpl,
+  });
   const postFixColdLatencyMs = performance.now() - startMs;
   assert.equal(res.status, 200);
 
