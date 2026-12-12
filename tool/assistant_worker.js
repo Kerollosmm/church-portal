@@ -242,6 +242,26 @@ async function fetchJwksFromNetwork(opts) {
   return { jwks, keysByKid, ttlSec };
 }
 
+function scheduleKvWrite(ctx, writePromise) {
+  const safe = Promise.resolve(writePromise).catch(() => {});
+  if (typeof ctx?.waitUntil === 'function') {
+    ctx.waitUntil(safe);
+    return Promise.resolve();
+  }
+  return safe;
+}
+
+function resolveRequestOptions(ctxOrOpts, maybeOpts) {
+  if (maybeOpts && typeof maybeOpts === 'object') {
+    return { ctx: ctxOrOpts || null, opts: maybeOpts };
+  }
+  if (ctxOrOpts && typeof ctxOrOpts.waitUntil === 'function') {
+    return { ctx: ctxOrOpts, opts: ctxOrOpts };
+  }
+  const opts = ctxOrOpts && typeof ctxOrOpts === 'object' ? ctxOrOpts : {};
+  return { ctx: opts.ctx || null, opts };
+}
+
 async function writeJwksToKv(env, jwks, expiresAtMs, ttlSec) {
   if (!env?.PUSH_KV?.put) return;
   try {
@@ -251,7 +271,7 @@ async function writeJwksToKv(env, jwks, expiresAtMs, ttlSec) {
   }
 }
 
-async function loadFirebaseJwks(env, opts, nowMs, forceRefresh = false) {
+async function loadFirebaseJwks(env, opts, nowMs, forceRefresh = false, ctx = null) {
   if (!forceRefresh && _jwksCache && nowMs < _jwksCache.expiresAtMs) {
     return _jwksCache.keysByKid;
   }
@@ -267,11 +287,11 @@ async function loadFirebaseJwks(env, opts, nowMs, forceRefresh = false) {
 
   const expiresAtMs = nowMs + fetched.ttlSec * 1000;
   _jwksCache = { keysByKid: fetched.keysByKid, expiresAtMs, fetchedAtMs: nowMs };
-  await writeJwksToKv(env, fetched.jwks, expiresAtMs, fetched.ttlSec);
+  await scheduleKvWrite(ctx, writeJwksToKv(env, fetched.jwks, expiresAtMs, fetched.ttlSec));
   return fetched.keysByKid;
 }
 
-async function authorizeRequest(request, env, opts, now) {
+async function authorizeRequest(request, env, opts, now, ctx = null) {
   const path = new URL(request.url).pathname.replace(/\/$/, '') || '/';
   if (request.method !== 'POST' || path !== '/assistant') return json(404, { error: 'not_found' });
 
@@ -288,10 +308,10 @@ async function authorizeRequest(request, env, opts, now) {
     return json(401, { error: 'unauthorized' });
   }
 
-  let keysByKid = await loadFirebaseJwks(env, opts, nowMs, false);
+  let keysByKid = await loadFirebaseJwks(env, opts, nowMs, false, ctx);
   let verifyKey = keysByKid?.get(jwt.header.kid) || null;
   if (!verifyKey) {
-    keysByKid = await loadFirebaseJwks(env, opts, nowMs, true);
+    keysByKid = await loadFirebaseJwks(env, opts, nowMs, true, ctx);
     verifyKey = keysByKid?.get(jwt.header.kid) || null;
   }
   if (!verifyKey) return json(401, { error: 'unauthorized' });
@@ -460,7 +480,7 @@ async function fetchFirestoreGrounding(env, opts, nowMs) {
     : `${SERVER_SYSTEM_INSTRUCTION}${adminPersona}`;
 }
 
-async function resolveServerSystemInstruction(env, opts, nowMs) {
+async function resolveServerSystemInstruction(env, opts, nowMs, ctx = null) {
   if (typeof env?.ASSISTANT_GROUNDING_CONTEXT === 'string' && env.ASSISTANT_GROUNDING_CONTEXT.trim()) {
     return `${SERVER_SYSTEM_INSTRUCTION}\n\n## Church Data\n${env.ASSISTANT_GROUNDING_CONTEXT.trim().slice(0, MAX_GROUNDING_CHARS)}`;
   }
@@ -474,7 +494,7 @@ async function resolveServerSystemInstruction(env, opts, nowMs) {
     const fullText = await fetchFirestoreGrounding(env, opts, nowMs);
     const expiresAtMs = nowMs + GROUNDING_TTL_SEC * 1000;
     _groundingCache = { text: fullText, expiresAtMs };
-    await writeGroundingToKv(env, fullText, expiresAtMs);
+    await scheduleKvWrite(ctx, writeGroundingToKv(env, fullText, expiresAtMs));
     return fullText;
   } catch (_) {
     return SERVER_SYSTEM_INSTRUCTION;
@@ -527,7 +547,7 @@ function quotaExceededError(bucket, uid, ipKey, minute) {
   return checks.find(([hit]) => hit)?.[1] ?? null;
 }
 
-async function consumeAssistantQuota(env, uid, ip, now) {
+async function consumeAssistantQuota(env, uid, ip, now, ctx = null) {
   const day = cairoDayKey(now);
   const ipKey = await sha12(`${day}:${ip}`);
   const minute = Math.floor(now.getTime() / 60000);
@@ -545,7 +565,10 @@ async function consumeAssistantQuota(env, uid, ip, now) {
   bucket.i[ipKey] = (bucket.i[ipKey] || 0) + 1;
   nextMinuteMap[ipKey] = { t: minute, n: prevMin + 1 };
   bucket.m = nextMinuteMap;
-  await env.PUSH_KV.put(key, JSON.stringify(bucket), { expirationTtl: 60 * 60 * 48 });
+  await scheduleKvWrite(
+    ctx,
+    env.PUSH_KV.put(key, JSON.stringify(bucket), { expirationTtl: 60 * 60 * 48 }),
+  );
   return null;
 }
 
@@ -611,21 +634,23 @@ function hasAssistantEnv(env) {
  *   ASSISTANT_GROUNDING_CONTEXT?: string,
  *   PUSH_KV?: { get: Function, put: Function },
  * }} env
- * @param {{ now?: Date, fetchImpl?: typeof fetch, ip?: string, jwksUrl?: string }} [opts]
+ * @param {{ waitUntil?: Function, now?: Date, fetchImpl?: typeof fetch, ip?: string, jwksUrl?: string, ctx?: { waitUntil?: Function } }} [ctxOrOpts]
+ * @param {{ now?: Date, fetchImpl?: typeof fetch, ip?: string, jwksUrl?: string }} [maybeOpts]
  */
-export async function handleAssistantRequest(request, env, opts = {}) {
+export async function handleAssistantRequest(request, env, ctxOrOpts = {}, maybeOpts) {
+  const { ctx, opts } = resolveRequestOptions(ctxOrOpts, maybeOpts);
   const now = opts.now || new Date();
-  const uid = await authorizeRequest(request, env, opts, now);
+  const uid = await authorizeRequest(request, env, opts, now, ctx);
   if (typeof uid !== 'string') return uid;
 
   const parsed = parseAssistantBody(await request.text(), env);
   if (parsed.error) return parsed.error;
   if (!hasAssistantEnv(env)) return json(503, { error: 'unconfigured' });
 
-  const limited = await consumeAssistantQuota(env, uid, resolveClientIp(request, opts), now);
+  const limited = await consumeAssistantQuota(env, uid, resolveClientIp(request, opts), now, ctx);
   if (limited) return limited;
 
-  const instruction = await resolveServerSystemInstruction(env, opts, now.getTime());
+  const instruction = await resolveServerSystemInstruction(env, opts, now.getTime(), ctx);
   return callGemini(opts.fetchImpl || fetch, env.GEMINI_API_KEY, {
     ...parsed.body,
     instruction,

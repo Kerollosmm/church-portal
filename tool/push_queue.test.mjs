@@ -10,9 +10,11 @@ import {
 } from './firestore_rest.js';
 import {
   FIXED_TOPICS,
+  IID_CONCURRENCY,
   MAX_IID_CALLS_PER_RUN,
   MAX_PUSH_TOPICS,
   MAX_RETRY_COUNT,
+  MAX_SUBREQUESTS_PER_RUN,
   POISON_AGE_MS,
   QUEUE_QUERY_LIMIT,
   callIidTopic,
@@ -927,4 +929,103 @@ function _makeCheckpointFetch(state) {
       assert.equal(state.savedRetryCounts[docId], undefined);
     });
   }
+
+  test('PR-P1: parallelizes IID calls within IID_CONCURRENCY, enforces strict batchRemove-before-batchAdd barrier, and stays <= 35 subrequests', async () => {
+    assert.ok(MAX_SUBREQUESTS_PER_RUN <= 35);
+    const remTopics = Array.from({ length: 8 }, (_, i) => `web_rem_lit-a${i}_20261215_60_ar`);
+    const dropTopics = Array.from({ length: 8 }, (_, i) => `web_rem_lit-r${i}_20261215_60_ar`);
+    const activeEventKeys = [
+      ...Array.from({ length: 8 }, (_, i) => `lit-a${i}`),
+      ...Array.from({ length: 8 }, (_, i) => `lit-r${i}`),
+    ];
+
+    let inFlight = 0;
+    let maxInFlight = 0;
+    let totalSubrequests = 0;
+    let removeCompleted = 0;
+    let addStartedBeforeAllRemovesDone = false;
+
+    const fakeFetch = async (url, init = {}) => {
+      totalSubrequests++;
+      if (url.includes('oauth2.googleapis.com')) {
+        return new Response(JSON.stringify({ access_token: 'tok', expires_in: 3600 }), { status: 200 });
+      }
+      if (url.includes(':runQuery')) {
+        return new Response(JSON.stringify([{
+          document: {
+            name: 'projects/p/databases/(default)/documents/push_queue/q-par',
+            fields: toFirestoreFields({
+              token: 'tok-par-' + 'x'.repeat(100),
+              want: FIXED_TOPICS,
+              rem: remTopics.join(','),
+              drop: dropTopics.join(','),
+              createdAt: '2026-12-09T09:00:00Z',
+            }),
+          },
+        }]), { status: 200 });
+      }
+      if (url.includes(':batchGet')) {
+        return new Response(JSON.stringify([
+          { missing: 'projects/p/databases/(default)/documents/meta/push_topics' },
+          { found: { name: 'projects/p/databases/(default)/documents/meta/push_rate', fields: toFirestoreFields({ day: 20261208, count: 5 }) } },
+          { found: { name: 'projects/p/databases/(default)/documents/meta/push_plan', fields: toFirestoreFields({ activeEventKeys }) } },
+        ]), { status: 200 });
+      }
+      if (url.includes('iid.googleapis.com')) {
+        const op = url.includes(':batchRemove') ? 'batchRemove' : 'batchAdd';
+        if (op === 'batchAdd' && removeCompleted < dropTopics.length) {
+          addStartedBeforeAllRemovesDone = true;
+        }
+        inFlight++;
+        if (inFlight > maxInFlight) maxInFlight = inFlight;
+        await new Promise((r) => setTimeout(r, 15));
+        inFlight--;
+        if (op === 'batchRemove') removeCompleted++;
+        const body = JSON.parse(init.body);
+        return new Response(JSON.stringify({ results: body.registration_tokens.map(() => ({})) }), { status: 200 });
+      }
+      if (url.includes('meta/push_rate') || url.includes('meta/push_topics')) {
+        return new Response(JSON.stringify({ updateTime: '2026-12-09T10:00:01Z' }), { status: 200 });
+      }
+      if (url.includes(':commit')) {
+        const writes = JSON.parse(init.body).writes || [];
+        return new Response(JSON.stringify({ writeResults: writes.map(() => ({})) }), { status: 200 });
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    };
+
+    const sa = { project_id: 'p', client_email: 'x@sa.test', private_key: 'k' };
+    const res = await runPushQueueDrain(
+      { FIREBASE_SERVICE_ACCOUNT: JSON.stringify(sa) },
+      {
+        fetchImpl: fakeFetch,
+        now: new Date('2026-12-09T10:00:00Z'),
+        mintToken: async (_s, f) => {
+          await f('https://oauth2.googleapis.com/token', { method: 'POST' });
+          return 'tok';
+        },
+      },
+    );
+
+    assert.equal(res.status, 'ok');
+    assert.equal(res.iidCalls, 20);
+    assert.equal(addStartedBeforeAllRemovesDone, false, 'all batchRemove ops must finish before any batchAdd starts');
+    assert.ok(maxInFlight > 1, `expected concurrent IID calls (maxInFlight=${maxInFlight})`);
+    assert.ok(maxInFlight <= IID_CONCURRENCY, `maxInFlight ${maxInFlight} must not exceed IID_CONCURRENCY (${IID_CONCURRENCY})`);
+    assert.ok(totalSubrequests <= 35, `total subrequests must be <= 35, got ${totalSubrequests}`);
+  });
+
+  test('PR-P1: dead-token short-circuiting skips remaining waves for permanentFailed prevToken', async () => {
+    const state = _makePrevRotationState(10, {
+      idSuffix: '-dead-shortcircuit',
+      permanentPrevErrors: {},
+    });
+    state.permanentPrevErrors[state.oldTok] = 'NOT_REGISTERED';
+    const runs = await _drainPrevRotation(state, 2);
+    assert.equal(runs.length, 1);
+    assert.equal(state.queueDoc, null);
+    assert.equal(runs[0].res.processed, 1);
+    const removeCalls = state.iidOps.filter((o) => o.op === 'batchRemove').length;
+    assert.ok(removeCalls <= IID_CONCURRENCY, `dead prevToken should short-circuit after first wave (removeCalls=${removeCalls})`);
+  });
 });

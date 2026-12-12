@@ -90,8 +90,8 @@ async function runDailyMaintenance(env) {
 }
 
 export default {
-  async fetch(request, env) {
-    return handleAssistantRequest(request, env);
+  async fetch(request, env, ctx) {
+    return handleAssistantRequest(request, env, ctx);
   },
 
   async scheduled(event, env, ctx) {

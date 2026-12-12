@@ -1290,6 +1290,27 @@ describe('runPushReminderPlanner workflow', () => {
     });
     assert.deepEqual(occs.map((o) => o.id), ['reg-1']);
   });
+
+  test('PR-P1: getCairoParts reuses hoisted Intl.DateTimeFormat without per-call instantiation', () => {
+    const OrigDateTimeFormat = Intl.DateTimeFormat;
+    let constructions = 0;
+    Intl.DateTimeFormat = function SpyDateTimeFormat(...args) {
+      constructions++;
+      return new OrigDateTimeFormat(...args);
+    };
+    try {
+      const winter = getCairoParts(new Date('2026-11-06T04:30:15Z'));
+      const summer = getCairoParts(new Date('2027-07-03T03:30:45Z'));
+      const midnight = getCairoParts(new Date('2026-11-06T22:00:00Z'));
+
+      assert.equal(constructions, 0, 'getCairoParts must reuse module-level Intl.DateTimeFormat');
+      assert.deepEqual(winter, { year: 2026, month: 11, day: 6, hour: 6, minute: 30, second: 15 });
+      assert.deepEqual(summer, { year: 2027, month: 7, day: 3, hour: 6, minute: 30, second: 45 });
+      assert.deepEqual(midnight, { year: 2026, month: 11, day: 7, hour: 0, minute: 0, second: 0 });
+    } finally {
+      Intl.DateTimeFormat = OrigDateTimeFormat;
+    }
+  });
 });
 
 describe('Intl.DateTimeFormat singleton reuse and seed-dataset planner parity', () => {

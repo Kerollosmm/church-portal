@@ -147,3 +147,86 @@ describe('cf_push_worker scheduled', () => {
     assert.equal(sentryCalls[0].body.tags.section, 'trash_purge');
   });
 });
+
+describe('cf_push_worker fetch', () => {
+  test('PR-P1: forwards ExecutionContext ctx to handleAssistantRequest so KV writes use ctx.waitUntil', async () => {
+    const {
+      DEFAULT_FIREBASE_PROJECT_ID,
+      FIREBASE_JWKS_URL,
+      _resetAssistantWorkerCachesForTesting,
+    } = await import('./assistant_worker.js');
+    const { base64UrlEncode, base64UrlFromBytes } = await import('./firestore_rest.js');
+    _resetAssistantWorkerCachesForTesting();
+
+    const pair = await crypto.subtle.generateKey(
+      { name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' },
+      true,
+      ['sign', 'verify'],
+    );
+    const pubJwk = await crypto.subtle.exportKey('jwk', pair.publicKey);
+    pubJwk.kid = 'cf-fetch-kid';
+    pubJwk.use = 'sig';
+    pubJwk.alg = 'RS256';
+    const nowSec = Math.floor(Date.now() / 1000);
+    const hdr = base64UrlEncode(JSON.stringify({ alg: 'RS256', typ: 'JWT', kid: 'cf-fetch-kid' }));
+    const pay = base64UrlEncode(JSON.stringify({
+      aud: DEFAULT_FIREBASE_PROJECT_ID,
+      iss: `https://securetoken.google.com/${DEFAULT_FIREBASE_PROJECT_ID}`,
+      sub: 'uid-cf-fetch',
+      iat: nowSec - 10,
+      auth_time: nowSec - 10,
+      exp: nowSec + 3600,
+    }));
+    const sig = await crypto.subtle.sign('RSASSA-PKCS1-v1_5', pair.privateKey, new TextEncoder().encode(`${hdr}.${pay}`));
+    const jwt = `${hdr}.${pay}.${base64UrlFromBytes(sig)}`;
+
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = async (url) => {
+      const s = String(url);
+      if (s === FIREBASE_JWKS_URL) {
+        return new Response(JSON.stringify({ keys: [pubJwk] }), {
+          status: 200,
+          headers: { 'content-type': 'application/json', 'cache-control': 'public, max-age=3600' },
+        });
+      }
+      if (s.includes('generativelanguage.googleapis.com')) {
+        return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: 'ok' }] } }] }), { status: 200 });
+      }
+      throw new Error(`Unexpected URL: ${s}`);
+    };
+
+    const pendingPuts = [];
+    const kvMap = new Map();
+    const fakeKv = {
+      get: async (k) => (kvMap.has(k) ? kvMap.get(k) : null),
+      put: (k, v) => new Promise((resolve) => {
+        pendingPuts.push(() => {
+          kvMap.set(k, v);
+          resolve();
+        });
+      }),
+    };
+    const waitUntilTasks = [];
+    const ctx = { waitUntil: (p) => waitUntilTasks.push(p) };
+
+    try {
+      const req = new Request('https://worker.example/assistant', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${jwt}` },
+        body: JSON.stringify({ history: [], prompt: 'hello' }),
+      });
+      const res = await worker.fetch(req, { GEMINI_API_KEY: 'secret', PUSH_KV: fakeKv }, ctx);
+      assert.equal(res.status, 200);
+      assert.equal(JSON.parse(await res.text()).text, 'ok');
+      assert.equal(waitUntilTasks.length, 2, 'JWKS and quota KV puts must be forwarded to ctx.waitUntil');
+      assert.equal(pendingPuts.length, 2, 'worker.fetch must not block on KV puts when ctx.waitUntil is provided');
+
+      pendingPuts.forEach((flush) => flush());
+      await Promise.all(waitUntilTasks);
+      assert.ok(kvMap.has('asst:jwks'));
+    } finally {
+      globalThis.fetch = origFetch;
+      _resetAssistantWorkerCachesForTesting();
+    }
+  });
+});

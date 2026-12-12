@@ -17,9 +17,13 @@ import { getCairoParts } from './push_reminders.js';
 
 export const QUEUE_QUERY_LIMIT = 60;
 export const MAX_IID_CALLS_PER_RUN = 20;
+export const IID_CONCURRENCY = 5;
+export const MAX_SUBREQUESTS_PER_RUN = 35;
 export const MAX_RETRY_COUNT = 30;
 export const POISON_AGE_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 export const MAX_PUSH_TOPICS = 500;
+
+const RESERVED_TRAILING_SUBREQUESTS = 2; // meta/push_topics write + push_queue commitWrites
 
 export const FIXED_TOPICS = [
   'web_announcements_ar',
@@ -269,7 +273,6 @@ function _recordThrownIidFailure(state, topic, tok, err, prevTokenOwner) {
 
 async function _runSingleIidOp(state, entry, token, fetchImpl, prevTokenOwner) {
   const { op, topic, tokens } = entry;
-  state.iidCallCount++;
   try {
     const results = await callIidTopic(op, topic, tokens, token, fetchImpl);
     _processIidResults(state, op, topic, tokens, results, prevTokenOwner);
@@ -279,15 +282,29 @@ async function _runSingleIidOp(state, entry, token, fetchImpl, prevTokenOwner) {
   }
 }
 
-async function _dispatchOneIidEntry(state, entry, token, fetchImpl, prevTokenOwner) {
+async function _dispatchOneIidEntry(state, entry, ctx) {
   // Skip tokens already known dead (e.g. NOT_REGISTERED prevToken) — no further IID spend.
   const tokens = entry.tokens.filter((t) => !state.permanentFailed.has(t));
   if (tokens.length === 0) return;
-  if (state.iidCallCount < MAX_IID_CALLS_PER_RUN) {
-    await _runSingleIidOp(state, { ...entry, tokens }, token, fetchImpl, prevTokenOwner);
+  if (state.iidCallCount < ctx.maxIidCalls) {
+    state.iidCallCount++;
+    await _runSingleIidOp(state, { ...entry, tokens }, ctx.token, ctx.fetchImpl, ctx.prevTokenOwner);
     return;
   }
-  tokens.forEach((t) => _recordIidError(state, entry.topic, t, 'cap_rollover', prevTokenOwner));
+  tokens.forEach((t) => _recordIidError(state, entry.topic, t, 'cap_rollover', ctx.prevTokenOwner));
+}
+
+async function _runIidPhase(state, phaseOps, ctx) {
+  if (phaseOps.length === 0) return;
+  const workerCount = Math.min(IID_CONCURRENCY, phaseOps.length);
+  let cursor = 0;
+  const runWorker = async () => {
+    while (cursor < phaseOps.length) {
+      const entry = phaseOps[cursor++];
+      await _dispatchOneIidEntry(state, entry, ctx);
+    }
+  };
+  await Promise.all(Array.from({ length: workerCount }, runWorker));
 }
 
 function _newIidState(existingTopics) {
@@ -305,11 +322,21 @@ function _newIidState(existingTopics) {
   };
 }
 
-async function _executeIidOps(allOps, existingTopics, token, fetchImpl, prevTokenOwner = new Map()) {
+async function _executeIidOps(
+  allOps,
+  existingTopics,
+  token,
+  fetchImpl,
+  prevTokenOwner = new Map(),
+  maxIidCalls = MAX_IID_CALLS_PER_RUN,
+) {
   const state = _newIidState(existingTopics);
-  for (const entry of allOps) {
-    await _dispatchOneIidEntry(state, entry, token, fetchImpl, prevTokenOwner);
-  }
+  const ctx = { token, fetchImpl, prevTokenOwner, maxIidCalls };
+  const removeOps = allOps.filter((e) => e.op === 'batchRemove');
+  const addOps = allOps.filter((e) => e.op !== 'batchRemove');
+  // Preserve strict remove-first phase ordering before starting any batchAdd calls.
+  await _runIidPhase(state, removeOps, ctx);
+  await _runIidPhase(state, addOps, ctx);
   return state;
 }
 
@@ -533,7 +560,12 @@ function _resolveTokenGroupOutcome(tok, docs, meta, iidState, docsToDelete, docs
  * @returns {Promise<object>} Summary of the drain run.
  */
 export async function runPushQueueDrain(env, options = {}) {
-  const fetchImpl = options.fetchImpl || fetch;
+  const baseFetch = options.fetchImpl || fetch;
+  const fetchTracker = { count: 0 };
+  const fetchImpl = (url, init) => {
+    fetchTracker.count++;
+    return baseFetch(url, init);
+  };
   const now = options.now || new Date();
   const nowMs = now.getTime();
   const nowIso = now.toISOString();
@@ -682,7 +714,12 @@ export async function runPushQueueDrain(env, options = {}) {
     tokenDocsMap.set(tok, _planTokenGroupOps(tok, docs, planCtx, addMap, removeMap));
   }
 
-  // 6. Execute IID calls, remove-first, capped at MAX_IID_CALLS_PER_RUN (20)
+  // 6. Execute IID calls, remove-first, bounded concurrency, capped at MAX_IID_CALLS_PER_RUN and <=35 total subrequests
+  const remainingForIid = Math.max(
+    0,
+    MAX_SUBREQUESTS_PER_RUN - RESERVED_TRAILING_SUBREQUESTS - fetchTracker.count,
+  );
+  const maxIidCalls = Math.min(MAX_IID_CALLS_PER_RUN, remainingForIid);
   const allOps = [
     ...Array.from(removeMap.entries()).map(([topic, tokens]) => ({
       op: 'batchRemove', topic, tokens: Array.from(tokens),
@@ -692,7 +729,7 @@ export async function runPushQueueDrain(env, options = {}) {
     })),
   ];
   const iidState = await _executeIidOps(
-    allOps, existingTopics, token, fetchImpl, _collectPrevTokenOwners(tokenDocsMap),
+    allOps, existingTopics, token, fetchImpl, _collectPrevTokenOwners(tokenDocsMap), maxIidCalls,
   );
   if (iidState.lastIidError) lastIidError = iidState.lastIidError;
 
