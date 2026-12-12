@@ -388,7 +388,7 @@ function isRealSeasonalService(s, entry, index) {
   const ld = entry.data;
   if (ld.sample === true || !(ld.start || '').trim()) return false;
   if (!entry.dateIso) return true;
-  const [ly, lm, lday] = entry.dateIso.split('-').map((x) => parseInt(x, 10));
+  const [ly, lm, lday] = entry.dateIso.split('-').map((x) => Number.parseInt(x, 10));
   if (!isSeasonActiveOnDayCached(index, s.data, { year: ly, month: lm, day: lday })) return false;
   const win = computeServiceWindowUtc(ld, ly, lm, lday);
   return win != null && isSeasonActiveAtMs(s.data, win.serviceStartMs);
