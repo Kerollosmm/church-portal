@@ -606,16 +606,29 @@ function _buildMediaCleanupOp(ctx, revisions, mid, deletedPaths, info) {
   return null;
 }
 
-function _buildCleanupOps(ctx, deletedCandidates, deletedDocPathsByMediaId, mediaMap, revisions) {
+function _buildRevisionDeleteOps(projectId, deletedCandidates) {
+  return deletedCandidates
+    .filter((c) => c.ownRevId && c.ownRevData)
+    .map((c) => ({
+      kind: 'revision_delete',
+      write: buildDeleteWrite(projectId, `admin_revisions/${c.ownRevId}`),
+    }));
+}
+
+function _buildMediaCleanupOps(ctx, deletedDocPathsByMediaId, mediaMap, revisions) {
   const ops = [];
-  for (const c of deletedCandidates) {
-    if (c.ownRevId && c.ownRevData) ops.push({ kind: 'revision_delete', write: buildDeleteWrite(ctx.projectId, `admin_revisions/${c.ownRevId}`) });
-  }
   for (const [mid, deletedPaths] of deletedDocPathsByMediaId.entries()) {
     const op = _buildMediaCleanupOp(ctx, revisions, mid, deletedPaths, mediaMap.get(`media/${mid}`));
     if (op) ops.push(op);
   }
   return ops;
+}
+
+function _buildCleanupOps(ctx, deletedCandidates, deletedDocPathsByMediaId, mediaMap, revisions) {
+  return [
+    ..._buildRevisionDeleteOps(ctx.projectId, deletedCandidates),
+    ..._buildMediaCleanupOps(ctx, deletedDocPathsByMediaId, mediaMap, revisions),
+  ];
 }
 
 function _applyCleanupStatus(state, kind, code) {
