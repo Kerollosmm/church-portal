@@ -22,6 +22,7 @@ export const MAX_SUBREQUESTS_PER_RUN = 35;
 export const MAX_RETRY_COUNT = 30;
 export const POISON_AGE_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 export const MAX_PUSH_TOPICS = 500;
+export const MAX_DROP_TOPICS_PER_TOKEN = 30;
 
 const RESERVED_TRAILING_SUBREQUESTS = 2; // meta/push_topics write + push_queue commitWrites
 
@@ -227,6 +228,9 @@ function _recordIidSuccess(state, op, topic, tok, prevTokenOwner) {
     return;
   }
   _creditSucceededOp(state, tok);
+  if (FIXED_TOPIC_SET.has(topic)) {
+    _addToSetMap(state.succeededFixed, tok, topic);
+  }
   if (op === 'batchAdd') {
     state.existingTopics[topic] = true;
     if (parseReminderTopic(topic)) _addToSetMap(state.succeededRem, tok, topic);
@@ -316,10 +320,75 @@ function _newIidState(existingTopics) {
     permanentFailed: new Set(),
     succeededRem: new Map(),
     succeededDrop: new Map(),
+    succeededFixed: new Map(),
     succeededPrevCleanup: new Map(),
     succeededOps: new Map(),
     fixedOrPrevPending: new Set(),
   };
+}
+
+function _opPriorityOwners(entry, prevTokenOwner) {
+  const owners = new Set();
+  for (const tok of entry.tokens) {
+    owners.add(prevTokenOwner?.get(tok) || tok);
+  }
+  return Array.from(owners);
+}
+
+function _compareOpKind(a, b) {
+  if (a.op === b.op) return 0;
+  return a.op === 'batchRemove' ? -1 : 1;
+}
+
+/**
+ * Orders IID ops for fairness across tokens while prioritizing batched fixed-topic ops:
+ * 1. Fixed-topic ops (at most 8 calls total, batched across all tokens).
+ * 2. Shared multi-owner non-fixed ops (benefiting multiple tokens per IID call).
+ * 3. Single-owner non-fixed ops interleaved round-robin by owner token (remove-first within each owner).
+ */
+function _orderFairIidOps(allOps, prevTokenOwner) {
+  const fixedOps = [];
+  const sharedOps = [];
+  const perOwner = new Map();
+
+  for (const entry of allOps) {
+    if (FIXED_TOPIC_SET.has(entry.topic)) {
+      fixedOps.push(entry);
+      continue;
+    }
+    const owners = _opPriorityOwners(entry, prevTokenOwner);
+    if (owners.length > 1) {
+      sharedOps.push(entry);
+      continue;
+    }
+    const owner = owners[0] || '';
+    if (!perOwner.has(owner)) perOwner.set(owner, []);
+    perOwner.get(owner).push(entry);
+  }
+
+  fixedOps.sort(_compareOpKind);
+  sharedOps.sort(_compareOpKind);
+  const ownerQueues = [];
+  for (const ops of perOwner.values()) {
+    ops.sort(_compareOpKind);
+    ownerQueues.push(ops);
+  }
+
+  const interleaved = [];
+  let depth = 0;
+  let remaining = true;
+  while (remaining) {
+    remaining = false;
+    for (const q of ownerQueues) {
+      if (depth < q.length) {
+        interleaved.push(q[depth]);
+        remaining = true;
+      }
+    }
+    depth++;
+  }
+
+  return [...fixedOps, ...sharedOps, ...interleaved];
 }
 
 async function _executeIidOps(
@@ -332,10 +401,14 @@ async function _executeIidOps(
 ) {
   const state = _newIidState(existingTopics);
   const ctx = { token, fetchImpl, prevTokenOwner, maxIidCalls };
-  const removeOps = allOps.filter((e) => e.op === 'batchRemove');
-  const addOps = allOps.filter((e) => e.op !== 'batchRemove');
-  // Preserve strict remove-first phase ordering before starting any batchAdd calls.
-  await _runIidPhase(state, removeOps, ctx);
+  const fairOps = _orderFairIidOps(allOps, prevTokenOwner);
+  const fairWindow = fairOps.slice(0, maxIidCalls);
+  const reservedAddCalls = fairWindow.filter((e) => e.op !== 'batchRemove').length;
+  const removePhaseCap = Math.max(0, maxIidCalls - reservedAddCalls);
+  const removeOps = fairOps.filter((e) => e.op === 'batchRemove');
+  const addOps = fairOps.filter((e) => e.op !== 'batchRemove');
+  // Preserve strict remove-first phase barrier while reserving fair-window slots for batchAdd.
+  await _runIidPhase(state, removeOps, { ...ctx, maxIidCalls: removePhaseCap });
   await _runIidPhase(state, addOps, ctx);
   return state;
 }
@@ -374,22 +447,31 @@ function _checkpointTokenDocs(tok, docs, meta, iidState) {
   const prevRemaining = _remainingPrevCleanup(meta, iidState);
   const doneRem = iidState.succeededRem.get(tok) || new Set();
   const doneDrop = iidState.succeededDrop.get(tok) || new Set();
+  const doneFixed = new Set(meta.syncedFixed || []);
+  for (const t of iidState.succeededFixed.get(tok) || []) doneFixed.add(t);
   const remLeft = Array.from(meta.remTopics).filter((t) => !doneRem.has(t));
   const dropLeft = Array.from(meta.dropTopics).filter((t) => !doneDrop.has(t));
-  const fixedSynced = !iidState.fixedOrPrevPending.has(tok) && !_hasPrevPending(meta, iidState);
+  const fixedSynced =
+    !iidState.fixedOrPrevPending.has(tok) && FIXED_TOPICS.every((t) => doneFixed.has(t));
   const checkpoint = {
     id: docs[docs.length - 1].id,
     rem: remLeft.join(','),
     drop: dropLeft.join(','),
     fixedSynced,
+    fixedDone: fixedSynced ? '' : Array.from(doneFixed).join(','),
   };
   _attachPrevCheckpoint(checkpoint, meta, prevRemaining);
   return { checkpoint, staleDocIds: docs.slice(0, -1).map((d) => d.id) };
 }
 
 function _checkpointWriteFields(cp) {
-  const fields = { rem: cp.rem, drop: cp.drop, fixedSynced: cp.fixedSynced };
-  const fieldPaths = ['rem', 'drop', 'fixedSynced'];
+  const fields = {
+    rem: cp.rem,
+    drop: cp.drop,
+    fixedSynced: cp.fixedSynced,
+    fixedDone: cp.fixedDone ?? '',
+  };
+  const fieldPaths = ['rem', 'drop', 'fixedSynced', 'fixedDone'];
   if (cp.clearPrev) {
     fields.prevToken = null;
     fields.prevCleanup = null;
@@ -434,7 +516,7 @@ function _eachCommaTopic(raw, onTopic) {
   }
 }
 
-function _collectDocTopicUnions(docs, planCtx) {
+function _collectDocTopicUnions(docs, planCtx, existingTopics = {}) {
   const remTopics = new Set();
   const dropTopics = new Set();
   const prevTokens = new Set();
@@ -448,8 +530,11 @@ function _collectDocTopicUnions(docs, planCtx) {
     });
     _eachCommaTopic(data.drop, (s) => {
       if (!parseReminderTopic(s)) return;
-      dropTopics.add(s);
+      if (existingTopics?.[s] !== true && !isAllowedReminderTopic(s, planCtx)) return;
       remTopics.delete(s);
+      if (dropTopics.size < MAX_DROP_TOPICS_PER_TOKEN) {
+        dropTopics.add(s);
+      }
     });
     if (typeof data.prevToken !== 'string' || !data.prevToken.trim()) continue;
     const pt = data.prevToken.trim();
@@ -476,17 +561,25 @@ function _planPrevTokenCleanup(tok, prevTokens, remTopics, prevCleanupByPrev, re
   return prevTokenOwner;
 }
 
-function _planTokenGroupOps(tok, docs, planCtx, addMap, removeMap) {
+function _planTokenGroupOps(tok, docs, planCtx, existingTopics, addMap, removeMap) {
   docs.sort((a, b) => {
     const ta = a.data?.createdAt ? new Date(a.data.createdAt).getTime() : 0;
     const tb = b.data?.createdAt ? new Date(b.data.createdAt).getTime() : 0;
     return ta - tb;
   });
-  const wantSet = new Set(Array.isArray(docs[docs.length - 1].data?.want) ? docs[docs.length - 1].data.want : []);
-  const unions = _collectDocTopicUnions(docs, planCtx);
+  const latestDoc = docs[docs.length - 1];
+  const wantSet = new Set(Array.isArray(latestDoc.data?.want) ? latestDoc.data.want : []);
+  const unions = _collectDocTopicUnions(docs, planCtx, existingTopics);
   const allFixedSynced = docs.every((d) => d.data?.fixedSynced === true);
-  if (!allFixedSynced) {
+  const syncedFixed = new Set();
+  if (allFixedSynced) {
+    for (const t of FIXED_TOPICS) syncedFixed.add(t);
+  } else {
+    _eachCommaTopic(latestDoc.data?.fixedDone, (s) => {
+      if (FIXED_TOPIC_SET.has(s)) syncedFixed.add(s);
+    });
     for (const t of FIXED_TOPICS) {
+      if (syncedFixed.has(t)) continue;
       if (wantSet.has(t)) _addTopicToken(addMap, t, tok);
       else _addTopicToken(removeMap, t, tok);
     }
@@ -500,6 +593,7 @@ function _planTokenGroupOps(tok, docs, planCtx, addMap, removeMap) {
     docs,
     remTopics: unions.remTopics,
     dropTopics: unions.dropTopics,
+    syncedFixed,
     prevTokenOwner,
     prevCleanupByPrev: unions.prevCleanupByPrev,
   };
@@ -711,7 +805,7 @@ export async function runPushQueueDrain(env, options = {}) {
   const removeMap = new Map();
   const tokenDocsMap = new Map();
   for (const [tok, docs] of tokenGroups.entries()) {
-    tokenDocsMap.set(tok, _planTokenGroupOps(tok, docs, planCtx, addMap, removeMap));
+    tokenDocsMap.set(tok, _planTokenGroupOps(tok, docs, planCtx, existingTopics, addMap, removeMap));
   }
 
   // 6. Execute IID calls, remove-first, bounded concurrency, capped at MAX_IID_CALLS_PER_RUN and <=35 total subrequests
