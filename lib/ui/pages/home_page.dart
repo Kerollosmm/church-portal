@@ -79,6 +79,7 @@ class HomePage extends ConsumerWidget {
     if (!patronsPlaced) children.add(const KeyedSubtree(key: ValueKey('home-patrons'), child: _PatronsTeaser()));
     return PageBody(
       header: _Hero(settings: settings, features: features),
+      cacheExtent: 100,
       children: children,
     );
   }
@@ -139,6 +140,9 @@ class _DeferredHomeSectionState extends ConsumerState<_DeferredHomeSection>
   void didChangeDependencies() {
     super.didChangeDependencies();
     final position = Scrollable.maybeOf(context)?.position;
+    if (position != null && position.hasPixels && position.pixels != 0) {
+      _userScrolled = true;
+    }
     if (position == _scrollPosition) return;
     _scrollPosition?.removeListener(_onScroll);
     _scrollPosition = position;
@@ -301,8 +305,7 @@ class _FeaturedPagesContent extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final now = ref.watch(customScheduleNowProvider);
-    final pages = featuredPages(ref.watch(customPagesProvider).value ?? const [], now: now);
+    final pages = featuredPages(ref.watch(customPagesProvider).value ?? const []);
     if (pages.isEmpty) return const SizedBox.shrink();
     return Padding(
       padding: const EdgeInsets.only(top: 16),
