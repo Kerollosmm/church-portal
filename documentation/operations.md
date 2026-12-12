@@ -29,7 +29,8 @@
 | `FIREBASE_WEB_API_KEY` | متغير أو سر اختياري | غير مطلوب؛ يُستخرج تلقائيًا من `lib/firebase_options.dart` لإرسال رابط تعيين كلمة المرور للمشرف الجديد |
 | `RECAPTCHA_SITE_KEY` | متغير | مفتاح reCAPTCHA Enterprise للويب (للنشر من `main` فقط) |
 | `SENTRY_DSN` | متغير اختياري | غير مطلوب؛ الكود فيه DSN عام |
-| `SENTRY_AUTH_TOKEN` | سر (غير موجود بعد) | لرفع source maps مستقبلًا |
+| `SENTRY_AUTH_TOKEN` | سر (مطلوب لتفعيل رفع الرموز) | رمز مصادقة Sentry (بصلاحيات `project:releases` و`org:read`) لرفع خرائط المصدر للويب (`deploy.yml`) ورموز Android (`android.yml` من `build/symbols`). عند عدم ضبطه يتخطى CI الرفع بإشعار `::notice::` دون فشل، مع الاستمرار في حذف ملفات `*.map` قبل النشر على Hosting |
+| `SENTRY_ORG` / `SENTRY_PROJECT` / `SENTRY_URL` | متغيرات اختيارية | لتجاوز القيم الافتراضية لـ `@sentry/cli`: المؤسسة `kerollos-0e`، المشروع `church-portal`، والخادم الإقليمي `https://de.sentry.io` |
 | `CF_WEB_ANALYTICS_TOKEN` | متغير اختياري | رمز موقع Cloudflare Web Analytics؛ يُحقن فقط في بناء `main` للإنتاج (`ADR-130`) |
 
 ### أمان مفاتيح Firebase وتنبيهات GitHub Secret Scanning
@@ -106,7 +107,14 @@ node backfill_visibility.js --dry-run   # يجب أن يطبع "0 docs need back
    ثم ابحث عن مشكلة `Test error from /admin (ignore)` بوسم `test: true`.
 5. **Uptime**: مراقب uptime في Sentry يرسل تنبيهًا إن توقف الموقع. التنبيهات تصل لبريد المطوّر. Seer / Autofix مفعّل.
 6. لإيقاف كل التقارير فورًا: مفتاح «إرسال تقارير الأخطاء (Sentry)».
-7. الخطة التعليمية تنتهي **3 نوفمبر 2027**.
+7. **تفعيل رفع خرائط المصدر ورموز Android (`ADR-150`):**
+   - أنشئ Organization Auth Token (أو رمز بصلاحيات `project:releases` و`org:read`) من إعدادات Sentry للمؤسسة `kerollos-0e` (منطقة EU: `https://de.sentry.io`).
+   - أضفه كسر في **GitHub ← Settings ← Secrets and variables ← Actions ← Secrets** باسم `SENTRY_AUTH_TOKEN` (اختياريًا يمكنك ضبط المتغيرات `SENTRY_ORG` / `SENTRY_PROJECT` / `SENTRY_URL` إذا تغيّرت القيم الافتراضية).
+   - بعد النشر التالي على `main` (`deploy.yml`) أو وسم `apk-v*` (`android.yml`):
+     1. تحقق في سجل GitHub Actions من ظهور `Uploading web source maps to Sentry` أو `Uploading Android debug symbols to Sentry` بنجاح.
+     2. تحقق أن طلب `https://maximos-domadios-church.web.app/main.<hash>.dart.js.map` يرجع **HTTP 404** (ملفات `.map` تُحذف قبل النشر ومستبعدة في `firebase.json`).
+     3. أرسل خطأً تجريبيًا من `/admin` وتأكد في Sentry من ظهور أسماء ملفات وأسطر Dart الحقيقية دون أخطاء `js_invalid_sourcemap_location` أو `js_missing_sources_content`، وتأكد في أحداث Android من فك رموز `libapp.so`.
+8. الخطة التعليمية تنتهي **3 نوفمبر 2027**.
 
 ## 5. مشاكل شائعة وحلولها
 
@@ -264,7 +272,7 @@ npx firebase-tools emulators:exec --only firestore --project demo-church-portal 
 
 ## 7. مهام تشغيلية مفتوحة (ملخص)
 
-- رفع source maps للويب ورموز Android إلى Sentry (يحتاج auth token).
+- إضافة سر `SENTRY_AUTH_TOKEN` في GitHub Secrets لتفعيل رفع source maps للويب ورموز Android إلى Sentry (مسارات CI وحذف `.map` جاهزة منذ `ADR-150`).
 - في Sentry: إيقاف تخزين IP وتفعيل مُنقّيات الخادم.
 - توقيع release و Play Integrity لتطبيق Android.
 - حد من جهة الخادم للمساعد.
