@@ -79,6 +79,7 @@ lib/
                             oemIntentTryList, getOemSteps — ADR-058
     app_update.dart         ApkManifest, UpdateDecision, checkForUpdate, shouldForceUpdate — ADR-058
     readings.dart           DayReadings, ReadingSection, ReadingPassage, parseKatamerosDay, formatCopticDay — ADR-058
+    typography.dart         shouldZeroLetterSpacing (pure-Dart locale rule zeroing Material 3 letterSpacing for Arabic — ADR-154)
   data/
     firebase_bootstrap.dart firestoreSettings(isWeb:) (40 MB cache on web with WebPersistentMultipleTabManager, ADR-078; 100 MB cache on native, PR 6F-1 / ADR-091), bootstrapFirebase() -> FirebaseStatus{available, appCheckActive (= configured)}; guards intentional web `firebase-auth.js` deferral via Auth-interop-specific `isDeferredAuthInitFailure` + `firebase_bootstrap_auth_*.dart` (ADR-125)
     auth_loader*.dart       single-flight `ensureFirebaseAuthLoaded()` with 10 s timeout (`kAuthScriptLoadTimeout`), failure cache reset, and `?retry=N` module cache-busting (web `auth_loader_web.dart` imports `firebase-auth.js` via `dart:js_interop` `importModule` only when `/admin` mounts; `auth_loader_stub.dart` no-op off web — ADR-125)
@@ -101,7 +102,7 @@ lib/
     app_updater*.dart       AppUpdater, PlatformAppUpdater (resumable streaming download, Range resume, SHA-256 validation, FileProvider install) — ADR-058
   state/providers.dart      all Riverpod providers (see below)
   state/notify_providers.dart localNotifierProvider, notifyPlannerProvider (debounced planner, WorkManager replenishment & unmetered 7-day readings prefetch) — ADR-058, ADR-091
-  core/                     theme.dart (AppColors, buildTheme), l10n.dart (_strings, tr/pick/isAr),
+  core/                     theme.dart (AppColors, buildTheme — zeroes all 15 TextTheme letterSpacing values for Arabic via shouldZeroLetterSpacing while keeping English Material 3 defaults and LTR phone overrides, ADR-154), l10n.dart (_strings, tr/pick/isAr),
                             launch.dart (openUrl, callPhone, openWhatsApp, maps URLs), document_lang*.dart,
                             locale_storage*.dart (LanguageStore: localStorage on web, SharedPreferences on IO, ADR-058)
   ui/pages/                 one file per public route; item_detail_page.dart (ItemDetailPage) serves the 7 detail

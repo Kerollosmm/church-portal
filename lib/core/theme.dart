@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../domain/occasion_theme.dart';
+import '../domain/typography.dart';
 
 /// "Golden hour" visual identity (docs/design/direction.md, ADR-022): the
 /// soul of the parish's own Facebook / WhatsApp posters — luminous
@@ -390,19 +391,7 @@ ThemeData buildTheme(Locale locale,
     scaffoldBackgroundColor: oc.background,
     extensions: [oc],
   );
-  TextStyle? head(TextStyle? s) => s?.merge(AppFonts.heading(color: oc.ink));
-  final t = base.textTheme.apply(bodyColor: oc.ink, displayColor: oc.ink);
-  final text = t.copyWith(
-    displayLarge: head(t.displayLarge),
-    displayMedium: head(t.displayMedium),
-    displaySmall: head(t.displaySmall),
-    headlineLarge: head(t.headlineLarge),
-    headlineMedium: head(t.headlineMedium),
-    headlineSmall: head(t.headlineSmall),
-    titleLarge: head(t.titleLarge),
-    bodyLarge: t.bodyLarge?.copyWith(height: 1.75),
-    bodyMedium: t.bodyMedium?.copyWith(height: 1.7),
-  );
+  final text = _buildTextTheme(base, oc, locale);
   const buttonText = TextStyle(fontFamily: AppFonts.body, fontWeight: FontWeight.w700, fontSize: 15);
   return base.copyWith(
     textTheme: text,
@@ -490,3 +479,38 @@ ThemeData buildTheme(Locale locale,
     listTileTheme: const ListTileThemeData(shape: stadium),
   );
 }
+
+TextTheme _buildTextTheme(ThemeData base, OccasionColors oc, Locale locale) {
+  TextStyle? head(TextStyle? s) => s?.merge(AppFonts.heading(color: oc.ink));
+  final t = base.textTheme.apply(bodyColor: oc.ink, displayColor: oc.ink);
+  final text = t.copyWith(
+    displayLarge: head(t.displayLarge),
+    displayMedium: head(t.displayMedium),
+    displaySmall: head(t.displaySmall),
+    headlineLarge: head(t.headlineLarge),
+    headlineMedium: head(t.headlineMedium),
+    headlineSmall: head(t.headlineSmall),
+    titleLarge: head(t.titleLarge),
+    bodyLarge: t.bodyLarge?.copyWith(height: 1.75),
+    bodyMedium: t.bodyMedium?.copyWith(height: 1.7),
+  );
+  return shouldZeroLetterSpacing(locale.languageCode) ? _zeroLetterSpacing(text) : text;
+}
+
+TextTheme _zeroLetterSpacing(TextTheme t) => t.copyWith(
+      displayLarge: t.displayLarge?.copyWith(letterSpacing: 0),
+      displayMedium: t.displayMedium?.copyWith(letterSpacing: 0),
+      displaySmall: t.displaySmall?.copyWith(letterSpacing: 0),
+      headlineLarge: t.headlineLarge?.copyWith(letterSpacing: 0),
+      headlineMedium: t.headlineMedium?.copyWith(letterSpacing: 0),
+      headlineSmall: t.headlineSmall?.copyWith(letterSpacing: 0),
+      titleLarge: t.titleLarge?.copyWith(letterSpacing: 0),
+      titleMedium: t.titleMedium?.copyWith(letterSpacing: 0),
+      titleSmall: t.titleSmall?.copyWith(letterSpacing: 0),
+      bodyLarge: t.bodyLarge?.copyWith(letterSpacing: 0),
+      bodyMedium: t.bodyMedium?.copyWith(letterSpacing: 0),
+      bodySmall: t.bodySmall?.copyWith(letterSpacing: 0),
+      labelLarge: t.labelLarge?.copyWith(letterSpacing: 0),
+      labelMedium: t.labelMedium?.copyWith(letterSpacing: 0),
+      labelSmall: t.labelSmall?.copyWith(letterSpacing: 0),
+    );
