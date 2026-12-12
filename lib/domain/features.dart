@@ -659,6 +659,19 @@ const routeSections = <String, List<String>>{
   '/about': [Sections.history, Sections.saints, Sections.priests, Sections.departedPriests, Sections.milestones],
   '/contact': [Sections.contactInfo, Sections.socials, Sections.contactForm],
   '/ask': [Sections.assistant],
+  '/search': [
+    Sections.schedule,
+    Sections.meetings,
+    Sections.activities,
+    Sections.services,
+    Sections.priests,
+    Sections.departedPriests,
+    Sections.saints,
+    Sections.milestones,
+    Sections.alerts,
+    Sections.customSections,
+    Sections.customPages,
+  ],
   // Admin-defined content (ADR-027): `/section/<slug>` and `/page/<slug>`
   // follow their top-level entry (prefix-aware `sectionsForPath`).
   '/section': [Sections.customSections],

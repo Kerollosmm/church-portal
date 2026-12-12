@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -450,32 +451,44 @@ final nextMassProvider = Provider<NextMassResult>((ref) {
   return computeNextMass(liturgies: liturgies, seasons: seasons, now: now);
 });
 
-/// Memoized pre-normalized search index across all public collections.
+List<T> _watchListIf<T>(Ref ref, bool enabled, ProviderListenable<AsyncValue<List<T>>> provider) =>
+    enabled ? (ref.watch(provider).value ?? const []) : const [];
+
+/// Memoized pre-normalized search index across all enabled public collections.
 ///
-/// Rebuilds only when a collection, feature toggle, Cairo date, season
-/// boundary, or custom content schedule boundary changes — never on idle
-/// 30-second ticks or per keystroke.
+/// Rebuilds only when an enabled collection, feature toggle, Cairo date,
+/// season boundary, alert boundary, or custom content schedule boundary
+/// changes — never on idle 30-second ticks or per keystroke, and never
+/// subscribing to providers for disabled sections.
 final siteSearchIndexProvider = Provider<SearchIndex>((ref) {
   final features = ref.watch(featuresProvider);
+  final scheduleOn = features.enabled(Sections.schedule);
+  final priestsOn = features.enabled(Sections.priests) || features.enabled(Sections.departedPriests);
+  final alertsOn = features.enabled(Sections.alerts);
+  final customSectionsOn = features.enabled(Sections.customSections);
+  final customPagesOn = features.enabled(Sections.customPages);
+
   ref.watch(cairoDateProvider);
-  ref.watch(seasonsScheduleNowProvider);
-  ref.watch(customScheduleNowProvider);
+  if (scheduleOn) ref.watch(seasonsScheduleNowProvider);
+  if (alertsOn) ref.watch(_alertsScheduleNowProvider);
+  if (customSectionsOn || customPagesOn) ref.watch(customScheduleNowProvider);
   final now = ref.read(nowProvider).value ?? DateTime.now();
 
   return SearchIndex(SiteSearchInput(
     features: features,
     now: now,
-    liturgies: ref.watch(liturgiesProvider).value ?? const [],
-    seasons: ref.watch(seasonsProvider).value ?? const [],
-    meetings: ref.watch(meetingsProvider).value ?? const [],
-    activities: ref.watch(activitiesProvider).value ?? const [],
-    facilities: ref.watch(facilitiesProvider).value ?? const [],
-    priests: ref.watch(priestsProvider).value ?? const [],
-    saints: ref.watch(saintsProvider).value ?? const [],
-    milestones: ref.watch(milestonesProvider).value ?? const [],
-    categories: ref.watch(categoriesProvider).value ?? const [],
-    entries: ref.watch(entriesProvider).value ?? const [],
-    pages: ref.watch(customPagesProvider).value ?? const [],
+    liturgies: _watchListIf(ref, scheduleOn, liturgiesProvider),
+    seasons: _watchListIf(ref, scheduleOn, seasonsProvider),
+    meetings: _watchListIf(ref, features.enabled(Sections.meetings), meetingsProvider),
+    activities: _watchListIf(ref, features.enabled(Sections.activities), activitiesProvider),
+    facilities: _watchListIf(ref, features.enabled(Sections.services), facilitiesProvider),
+    priests: _watchListIf(ref, priestsOn, priestsProvider),
+    saints: _watchListIf(ref, features.enabled(Sections.saints), saintsProvider),
+    milestones: _watchListIf(ref, features.enabled(Sections.milestones), milestonesProvider),
+    alerts: _watchListIf(ref, alertsOn, alertsProvider),
+    categories: _watchListIf(ref, customSectionsOn, categoriesProvider),
+    entries: _watchListIf(ref, customSectionsOn, entriesProvider),
+    pages: _watchListIf(ref, customPagesOn, customPagesProvider),
   ));
 });
 

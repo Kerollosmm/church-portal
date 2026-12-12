@@ -1,15 +1,14 @@
 import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/document_lang.dart';
 import '../../core/l10n.dart';
 import '../../core/theme.dart';
-import '../../domain/custom_content.dart';
 import '../../domain/features.dart';
-import '../../domain/models.dart';
 import '../../domain/site_search.dart';
 import '../../state/providers.dart';
 import '../widgets/common.dart';
@@ -29,73 +28,38 @@ SearchSourcePhase _searchSourcePhaseOf(AsyncValue<Object?> value) {
   return SearchSourcePhase.loading;
 }
 
-/// Derived Riverpod provider that builds an immutable [SearchIndex] once per
-/// content snapshot, feature-toggle change, or schedule/validity time boundary,
-/// so typing on `/search` only executes `index.query(_query)`.
+/// Watches [siteSearchIndexProvider] for the memoized index and only
+/// subscribes to collection streams for enabled sections when computing
+/// [SearchSourceStates] for progressive loading UI.
 final searchIndexProvider = Provider<SearchIndexSnapshot>((ref) {
   final features = ref.watch(featuresProvider);
-  final liturgies = ref.watch(liturgiesProvider);
-  final seasons = ref.watch(seasonsProvider);
-  final meetings = ref.watch(meetingsProvider);
-  final activities = ref.watch(activitiesProvider);
-  final facilities = ref.watch(facilitiesProvider);
-  final priests = ref.watch(priestsProvider);
-  final saints = ref.watch(saintsProvider);
-  final milestones = ref.watch(milestonesProvider);
-  final categories = ref.watch(categoriesProvider);
-  final entries = ref.watch(entriesProvider);
-  final pages = ref.watch(customPagesProvider);
+  final index = ref.watch(siteSearchIndexProvider);
 
-  final seasonsList = seasons.value ?? const <Season>[];
-  final entriesList = entries.value ?? const <CategoryEntry>[];
-  final pagesList = pages.value ?? const <CustomPage>[];
+  final scheduleOn = features.enabled(Sections.schedule);
+  final priestsOn = features.enabled(Sections.priests) || features.enabled(Sections.departedPriests);
+  final alertsOn = features.enabled(Sections.alerts);
+  final customSectionsOn = features.enabled(Sections.customSections);
+  final customPagesOn = features.enabled(Sections.customPages);
 
-  ref.watch(nowProvider.select((n) => (
-        hasValue: n.hasValue,
-        key: searchTimeBoundaryKey(
-          now: n.value ?? DateTime.now(),
-          seasons: seasonsList,
-          pages: pagesList,
-          entries: entriesList,
-        ),
-      )));
-  final now = ref.read(nowProvider).value ?? DateTime.now();
-
-  final input = SiteSearchInput(
-    features: features,
-    now: now,
-    liturgies: liturgies.value ?? const [],
-    seasons: seasonsList,
-    meetings: meetings.value ?? const [],
-    activities: activities.value ?? const [],
-    facilities: facilities.value ?? const [],
-    priests: priests.value ?? const [],
-    saints: saints.value ?? const [],
-    milestones: milestones.value ?? const [],
-    categories: categories.value ?? const [],
-    entries: entriesList,
-    pages: pagesList,
-  );
+  SearchSourcePhase phase(bool enabled, ProviderListenable<AsyncValue<Object?>> provider) =>
+      enabled ? _searchSourcePhaseOf(ref.watch(provider)) : SearchSourcePhase.ready;
 
   final sources = SearchSourceStates(
-    liturgies: _searchSourcePhaseOf(liturgies),
-    seasons: _searchSourcePhaseOf(seasons),
-    meetings: _searchSourcePhaseOf(meetings),
-    activities: _searchSourcePhaseOf(activities),
-    facilities: _searchSourcePhaseOf(facilities),
-    priests: _searchSourcePhaseOf(priests),
-    saints: _searchSourcePhaseOf(saints),
-    milestones: _searchSourcePhaseOf(milestones),
-    categories: _searchSourcePhaseOf(categories),
-    entries: _searchSourcePhaseOf(entries),
-    pages: _searchSourcePhaseOf(pages),
+    liturgies: phase(scheduleOn, liturgiesProvider),
+    seasons: phase(scheduleOn, seasonsProvider),
+    meetings: phase(features.enabled(Sections.meetings), meetingsProvider),
+    activities: phase(features.enabled(Sections.activities), activitiesProvider),
+    facilities: phase(features.enabled(Sections.services), facilitiesProvider),
+    priests: phase(priestsOn, priestsProvider),
+    saints: phase(features.enabled(Sections.saints), saintsProvider),
+    milestones: phase(features.enabled(Sections.milestones), milestonesProvider),
+    alerts: phase(alertsOn, alertsProvider),
+    categories: phase(customSectionsOn, categoriesProvider),
+    entries: phase(customSectionsOn, entriesProvider),
+    pages: phase(customPagesOn, customPagesProvider),
   );
 
-  return (
-    index: SearchIndex(input),
-    features: features,
-    sources: sources,
-  );
+  return (index: index, features: features, sources: sources);
 });
 
 /// Strings only this deferred chunk uses (registered before it builds).
@@ -115,6 +79,7 @@ const Map<String, List<String>> searchPageStrings = {
   'searchKindPriest': ['الآباء الكهنة', 'Priests'],
   'searchKindSaint': ['الشفعاء', 'Patron saints'],
   'searchKindMilestone': ['المحطات', 'Milestones'],
+  'searchKindAlert': ['الإعلانات والتنبيهات', 'Announcements'],
   'searchKindSection': ['الأقسام', 'Sections'],
   'searchKindPage': ['الصفحات', 'Pages'],
   'searchClear': ['مسح', 'Clear'],
@@ -128,6 +93,7 @@ String searchKindLabel(BuildContext context, SearchResultKind kind) => context.t
       SearchResultKind.priest => 'searchKindPriest',
       SearchResultKind.saint => 'searchKindSaint',
       SearchResultKind.milestone => 'searchKindMilestone',
+      SearchResultKind.alert => 'searchKindAlert',
       SearchResultKind.customSection => 'searchKindSection',
       SearchResultKind.customPage => 'searchKindPage',
     });
@@ -217,6 +183,8 @@ class _SearchPageState extends ConsumerState<SearchPage> {
           ref.invalidate(saintsProvider);
         case SearchSource.milestones:
           ref.invalidate(milestonesProvider);
+        case SearchSource.alerts:
+          ref.invalidate(alertsProvider);
         case SearchSource.categories:
           ref.invalidate(rawCategoriesProvider);
         case SearchSource.entries:

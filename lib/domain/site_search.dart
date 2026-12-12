@@ -30,6 +30,8 @@ bool _isDiacriticOrTatweel(int c) =>
 
 int _unifyArabicLetter(int c) => switch (c) {
       0x0622 || 0x0623 || 0x0625 || 0x0671 => 0x0627, // آ أ إ ٱ -> ا
+      0x0624 => 0x0648, // ؤ -> و
+      0x0626 => 0x064A, // ئ -> ي
       0x0629 => 0x0647, // ة -> ه
       0x0649 => 0x064A, // ى -> ي
       _ => c,
@@ -48,8 +50,9 @@ bool _mayNeedUnicodeLower(int c) => c > 0x007F && (c < 0x0600 || c > 0x06FF);
 /// public site search and the admin list filter) in a single pass:
 /// - converts Arabic-Indic / Persian digits to ASCII digits
 /// - strips Arabic diacritics (tashkeel) and tatweel
-/// - unifies Arabic Alef variants (`أ إ آ ٱ` -> `ا`), Teh Marbuta (`ة` -> `ه`),
-///   and Alef Maksura (`ى` -> `ي`)
+/// - unifies Arabic Alef variants (`أ إ آ ٱ` -> `ا`), hamza carriers
+///   (`ؤ` -> `و`, `ئ` -> `ي`), Teh Marbuta (`ة` -> `ه`), and Alef Maksura
+///   (`ى` -> `ي`)
 /// - lower-cases Latin characters and collapses whitespace.
 String normalizeSearchText(String input) {
   if (input.isEmpty) return '';
@@ -102,6 +105,7 @@ enum SearchResultKind {
   priest,
   saint,
   milestone,
+  alert,
   customSection,
   customPage,
 }
@@ -159,6 +163,7 @@ enum SearchSource {
   priests,
   saints,
   milestones,
+  alerts,
   categories,
   entries,
   pages,
@@ -167,7 +172,7 @@ enum SearchSource {
 /// Readiness phase of one collection stream.
 enum SearchSourcePhase { loading, ready, error }
 
-/// Readiness phases for all 11 public collections searched in memory.
+/// Readiness phases for all 12 public collections searched in memory.
 class SearchSourceStates {
   final SearchSourcePhase liturgies;
   final SearchSourcePhase seasons;
@@ -177,6 +182,7 @@ class SearchSourceStates {
   final SearchSourcePhase priests;
   final SearchSourcePhase saints;
   final SearchSourcePhase milestones;
+  final SearchSourcePhase alerts;
   final SearchSourcePhase categories;
   final SearchSourcePhase entries;
   final SearchSourcePhase pages;
@@ -190,6 +196,7 @@ class SearchSourceStates {
     this.priests = SearchSourcePhase.ready,
     this.saints = SearchSourcePhase.ready,
     this.milestones = SearchSourcePhase.ready,
+    this.alerts = SearchSourcePhase.ready,
     this.categories = SearchSourcePhase.ready,
     this.entries = SearchSourcePhase.ready,
     this.pages = SearchSourcePhase.ready,
@@ -204,6 +211,7 @@ class SearchSourceStates {
         SearchSource.priests => priests,
         SearchSource.saints => saints,
         SearchSource.milestones => milestones,
+        SearchSource.alerts => alerts,
         SearchSource.categories => categories,
         SearchSource.entries => entries,
         SearchSource.pages => pages,
@@ -218,6 +226,7 @@ class SearchSourceStates {
         if (features.enabled(Sections.priests) || features.enabled(Sections.departedPriests)) SearchSource.priests,
         if (features.enabled(Sections.saints)) SearchSource.saints,
         if (features.enabled(Sections.milestones)) SearchSource.milestones,
+        if (features.enabled(Sections.alerts)) SearchSource.alerts,
         if (features.enabled(Sections.customSections)) ...const [SearchSource.categories, SearchSource.entries],
         if (features.enabled(Sections.customPages)) SearchSource.pages,
       ];
@@ -317,6 +326,7 @@ class SiteSearchInput {
   final List<Priest> priests;
   final List<Saint> saints;
   final List<Milestone> milestones;
+  final List<Alert> alerts;
   final List<CustomCategory> categories;
   final List<CategoryEntry> entries;
   final List<CustomPage> pages;
@@ -332,6 +342,7 @@ class SiteSearchInput {
     this.priests = const [],
     this.saints = const [],
     this.milestones = const [],
+    this.alerts = const [],
     this.categories = const [],
     this.entries = const [],
     this.pages = const [],
@@ -680,6 +691,33 @@ List<_IndexedSearchEntry> _indexMilestones(SiteSearchInput input) {
   return items;
 }
 
+String _alertRoute(String? rawLink, FeatureSettings features) {
+  final link = rawLink?.trim() ?? '';
+  if (!link.startsWith('/') || link.startsWith('//')) return '/';
+  final path = Uri.tryParse(link)?.path ?? link;
+  return features.routeEnabled(path) ? link : '/';
+}
+
+List<_IndexedSearchEntry> _indexAlerts(SiteSearchInput input) {
+  final f = input.features;
+  if (!f.enabled(Sections.alerts)) return const [];
+  final visible = input.alerts.where((a) => a.visible);
+  final active = input.now != null ? visibleAlerts(visible, input.now!) : visible.where((a) => a.active);
+  return [
+    for (final a in active)
+      _buildEntry(
+        kind: SearchResultKind.alert,
+        id: a.id,
+        titleAr: a.titleAr,
+        titleEn: a.titleEn,
+        subtitleAr: a.bodyAr,
+        subtitleEn: a.bodyEn,
+        extraSearchParts: const [],
+        route: _alertRoute(a.link, f),
+      ),
+  ];
+}
+
 List<_IndexedSearchEntry> _indexCategoryEntries(CustomCategory category, CustomContentIndex customIndex) => [
       for (final e in customIndex.entriesFor(category.id))
         _buildEntry(
@@ -819,6 +857,7 @@ class SearchIndex {
     addGroup(SearchResultKind.priest, _indexPriests(input));
     addGroup(SearchResultKind.saint, _indexSaints(input));
     addGroup(SearchResultKind.milestone, _indexMilestones(input));
+    addGroup(SearchResultKind.alert, _indexAlerts(input));
     _addCustomGroups(input, addGroup);
 
     return SearchIndex._(List<_IndexedSearchGroup>.unmodifiable(groups));
