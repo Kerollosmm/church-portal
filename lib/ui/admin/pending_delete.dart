@@ -740,6 +740,7 @@ class SoftDeleteUndo {
           updates: {
             for (final id in batchIds) (collection, id): {'deletedAt': deleteNow},
           },
+          existingOnly: true,
         );
         written = true;
       } catch (e) {
@@ -1166,6 +1167,7 @@ class SoftDeleteUndo {
             updates: {
               for (final item in group) (item.collection, item.id): {'deletedAt': null},
             },
+            existingOnly: true,
           );
           return false;
         } catch (e) {

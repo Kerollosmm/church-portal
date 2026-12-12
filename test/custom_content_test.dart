@@ -194,9 +194,10 @@ class _Backend extends AdminBackend {
   Future<void> batchWrite({
     Map<(String, String), Map<String, dynamic>> updates = const {},
     List<(String, String)> deletes = const [],
+    bool existingOnly = false,
   }) async {
     batchCalls.add((updates: updates, deletes: deletes));
-    await super.batchWrite(updates: updates, deletes: deletes);
+    await super.batchWrite(updates: updates, deletes: deletes, existingOnly: existingOnly);
   }
   @override
   Future<void> reorder(String collection, List<String> ids, {int base = 0}) async {}

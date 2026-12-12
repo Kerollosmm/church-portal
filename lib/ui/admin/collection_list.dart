@@ -1939,6 +1939,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
         updates: {
           for (final d in targets) (def.name, d.id): {'visible': visible},
         },
+        existingOnly: true,
       );
       if (!mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return;
       setState(() {
@@ -1992,6 +1993,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
         updates: {
           for (final d in targets) (def.name, d.id): {'sample': false},
         },
+        existingOnly: true,
       );
       if (!mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return;
       setState(() {
@@ -2115,6 +2117,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
       await batchWriteChunked(
         repo,
         updates: updates,
+        existingOnly: true,
       );
       if (!mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return;
       setState(() {
@@ -2332,7 +2335,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
           ('pages', id): {'placement': PagePlacements.link, 'categoryId': ''},
         (def.name, d.id): {'deletedAt': now, 'visible': false},
       };
-      await widget.repo.batchWrite(updates: updates);
+      await widget.repo.batchWrite(updates: updates, existingOnly: true);
       _undo.showSnack(messenger, SnackBar(content: Text(linkedPages.isEmpty ? deletedMsg : deletedWithPagesMsg)));
     } catch (e) {
       if (!mounted) return;
@@ -2605,10 +2608,13 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
         onSaveWithMovedServices: editDef.name == 'seasons' && d != null
             ? (seasonData, fromKey, toKey, serviceIds) async {
                 final seasonId = id!;
-                await repo.batchWrite(updates: {
-                  (editDef.name, seasonId): seasonData,
-                  for (final sid in serviceIds) ('liturgies', sid): {'seasonKey': toKey},
-                });
+                await repo.batchWrite(
+                  updates: {
+                    (editDef.name, seasonId): seasonData,
+                    for (final sid in serviceIds) ('liturgies', sid): {'seasonKey': toKey},
+                  },
+                  existingOnly: true,
+                );
               }
             : null,
         englishEnabled: englishEnabled,

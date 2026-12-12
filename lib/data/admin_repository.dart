@@ -248,11 +248,14 @@ abstract class AdminBackend {
 
   /// Atomically applies document updates and deletions in one WriteBatch.
   /// [updates] maps `(collection, id)` to fields to merge; [deletes] lists
-  /// `(collection, id)` pairs to delete. The default runs sequentially for
-  /// in-memory test backends.
+  /// `(collection, id)` pairs to delete. When [existingOnly] is true, every
+  /// updated document is expected to already exist, skipping pre-write
+  /// existence reads and using `batch.update` in [AdminRepository]. The
+  /// default runs sequentially for in-memory test backends.
   Future<void> batchWrite({
     Map<(String, String), Map<String, dynamic>> updates = const {},
     List<(String, String)> deletes = const [],
+    bool existingOnly = false,
   }) async {
     for (final e in updates.entries) {
       await update(e.key.$1, e.key.$2, e.value);
@@ -278,11 +281,12 @@ Future<void> batchWriteChunked(
   Map<(String, String), Map<String, dynamic>> updates = const {},
   List<(String, String)> deletes = const [],
   int chunkSize = AdminRepository.maxBatchOps,
+  bool existingOnly = false,
 }) async {
   assert(chunkSize > 0);
   if (updates.isEmpty && deletes.isEmpty) return;
   if (updates.length + deletes.length <= chunkSize) {
-    await repo.batchWrite(updates: updates, deletes: deletes);
+    await repo.batchWrite(updates: updates, deletes: deletes, existingOnly: existingOnly);
     return;
   }
   var chunkUpdates = <(String, String), Map<String, dynamic>>{};
@@ -290,7 +294,7 @@ Future<void> batchWriteChunked(
   var count = 0;
   Future<void> flush() async {
     if (count == 0) return;
-    await repo.batchWrite(updates: chunkUpdates, deletes: chunkDeletes);
+    await repo.batchWrite(updates: chunkUpdates, deletes: chunkDeletes, existingOnly: existingOnly);
     chunkUpdates = <(String, String), Map<String, dynamic>>{};
     chunkDeletes = <(String, String)>[];
     count = 0;
@@ -715,24 +719,27 @@ class AdminRepository implements AdminBackend {
   Future<void> batchWrite({
     Map<(String, String), Map<String, dynamic>> updates = const {},
     List<(String, String)> deletes = const [],
+    bool existingOnly = false,
   }) async {
     if (updates.isEmpty && deletes.isEmpty) return;
     final withKeysByKey = <(String, String), Map<String, dynamic>>{};
-    final needsExistenceCheck = <(String, String)>[];
-    for (final e in updates.entries) {
-      final withKeys = withPresenceKeys(e.key.$1, e.value);
-      if (!identical(withKeys, e.value)) {
-        withKeysByKey[e.key] = withKeys;
-        needsExistenceCheck.add(e.key);
-      }
-    }
     final existsByKey = <(String, String), bool>{};
-    if (needsExistenceCheck.isNotEmpty) {
-      final snaps = await Future.wait([
-        for (final key in needsExistenceCheck) db.collection(key.$1).doc(key.$2).get(),
-      ]);
-      for (var i = 0; i < needsExistenceCheck.length; i++) {
-        existsByKey[needsExistenceCheck[i]] = snaps[i].exists;
+    if (!existingOnly) {
+      final needsExistenceCheck = <(String, String)>[];
+      for (final e in updates.entries) {
+        final withKeys = withPresenceKeys(e.key.$1, e.value);
+        if (!identical(withKeys, e.value)) {
+          withKeysByKey[e.key] = withKeys;
+          needsExistenceCheck.add(e.key);
+        }
+      }
+      if (needsExistenceCheck.isNotEmpty) {
+        final snaps = await Future.wait([
+          for (final key in needsExistenceCheck) db.collection(key.$1).doc(key.$2).get(),
+        ]);
+        for (var i = 0; i < needsExistenceCheck.length; i++) {
+          existsByKey[needsExistenceCheck[i]] = snaps[i].exists;
+        }
       }
     }
 
@@ -746,13 +753,18 @@ class AdminRepository implements AdminBackend {
     }
 
     for (final e in updates.entries) {
-      final payload = existsByKey[e.key] == false ? withKeysByKey[e.key]! : e.value;
-      final stamped = _stamp(payload);
-      batch.set(
-        db.collection(e.key.$1).doc(e.key.$2),
-        stamped,
-        SetOptions(mergeFields: stamped.keys.toList()),
-      );
+      final ref = db.collection(e.key.$1).doc(e.key.$2);
+      if (existingOnly) {
+        batch.update(ref, _stamp(e.value));
+      } else {
+        final payload = existsByKey[e.key] == false ? withKeysByKey[e.key]! : e.value;
+        final stamped = _stamp(payload);
+        batch.set(
+          ref,
+          stamped,
+          SetOptions(mergeFields: stamped.keys.toList()),
+        );
+      }
       if (++count >= maxBatchOps) await flush();
     }
     for (final d in deletes) {

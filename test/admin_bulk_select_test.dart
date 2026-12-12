@@ -23,6 +23,7 @@ Widget _app(Widget child, {Locale locale = const Locale('en')}) => MaterialApp(
 class _BulkTestBackend extends AdminBackend {
   final Map<String, List<AdminDoc>> collections = {};
   final List<({Map<(String, String), Map<String, dynamic>> updates, List<(String, String)> deletes})> batchCalls = [];
+  final List<bool> batchExistingOnlyFlags = [];
   final List<String> deletedIds = [];
 
   _BulkTestBackend(Map<String, List<AdminDoc>> initial) {
@@ -42,9 +43,11 @@ class _BulkTestBackend extends AdminBackend {
   Future<void> batchWrite({
     Map<(String, String), Map<String, dynamic>> updates = const {},
     List<(String, String)> deletes = const [],
+    bool existingOnly = false,
   }) async {
     batchCalls.add((updates: Map.of(updates), deletes: List.of(deletes)));
-    await super.batchWrite(updates: updates, deletes: deletes);
+    batchExistingOnlyFlags.add(existingOnly);
+    await super.batchWrite(updates: updates, deletes: deletes, existingOnly: existingOnly);
   }
 
   @override
@@ -85,10 +88,13 @@ class _BulkTestBackend extends AdminBackend {
 
 class _CountingFirestore implements FirebaseFirestore {
   final List<int> committedBatchSizes = [];
+  int getCount = 0;
+  int setCount = 0;
+  int updateCount = 0;
 
   @override
   CollectionReference<Map<String, dynamic>> collection(String collectionPath) =>
-      _FakeCollectionRef(collectionPath);
+      _FakeCollectionRef(this, collectionPath);
 
   @override
   WriteBatch batch() => _CountingWriteBatch(this);
@@ -99,12 +105,14 @@ class _CountingFirestore implements FirebaseFirestore {
 
 // ignore: subtype_of_sealed_class
 class _FakeCollectionRef implements CollectionReference<Map<String, dynamic>> {
+  final _CountingFirestore db;
   @override
   final String path;
-  _FakeCollectionRef(this.path);
+  _FakeCollectionRef(this.db, this.path);
 
   @override
-  DocumentReference<Map<String, dynamic>> doc([String? path]) => _FakeDocRef('${this.path}/$path', path ?? '');
+  DocumentReference<Map<String, dynamic>> doc([String? path]) =>
+      _FakeDocRef(db, '${this.path}/$path', path ?? '');
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -112,14 +120,18 @@ class _FakeCollectionRef implements CollectionReference<Map<String, dynamic>> {
 
 // ignore: subtype_of_sealed_class
 class _FakeDocRef implements DocumentReference<Map<String, dynamic>> {
+  final _CountingFirestore db;
   @override
   final String path;
   @override
   final String id;
-  _FakeDocRef(this.path, this.id);
+  _FakeDocRef(this.db, this.path, this.id);
 
   @override
-  Future<DocumentSnapshot<Map<String, dynamic>>> get([GetOptions? options]) async => _FakeDocSnap(id);
+  Future<DocumentSnapshot<Map<String, dynamic>>> get([GetOptions? options]) async {
+    db.getCount++;
+    return _FakeDocSnap(id);
+  }
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -147,10 +159,16 @@ class _CountingWriteBatch implements WriteBatch {
   _CountingWriteBatch(this.db);
 
   @override
-  void set<T>(DocumentReference<T> document, T data, [SetOptions? options]) => _ops++;
+  void set<T>(DocumentReference<T> document, T data, [SetOptions? options]) {
+    _ops++;
+    db.setCount++;
+  }
 
   @override
-  void update<T>(DocumentReference<T> document, T data) => _ops++;
+  void update<T>(DocumentReference<T> document, T data) {
+    _ops++;
+    db.updateCount++;
+  }
 
   @override
   void delete(DocumentReference<Object?> document) => _ops++;
@@ -193,6 +211,38 @@ void main() {
       };
       await repo.batchWrite(updates: updates);
       expect(db.committedBatchSizes, [400, 50]);
+    });
+
+    test('batchWriteChunked forwards existingOnly: true across all chunks', () async {
+      final repo = _BulkTestBackend({});
+      final updates = <(String, String), Map<String, dynamic>>{
+        for (var i = 0; i < 850; i++) ('liturgies', 'l$i'): {'sample': false},
+      };
+      await batchWriteChunked(repo, updates: updates, existingOnly: true);
+      expect(repo.batchCalls.map((c) => c.updates.length).toList(), [400, 400, 50]);
+      expect(repo.batchExistingOnlyFlags, [true, true, true]);
+    });
+
+    test('batchWriteChunked with existingOnly: true reduces 450-doc pre-write reads from 450 to 0', () async {
+      final updates = <(String, String), Map<String, dynamic>>{
+        for (var i = 0; i < 450; i++) ('liturgies', 'l$i'): {'visible': false},
+      };
+
+      final defaultDb = _CountingFirestore();
+      final defaultRepo = AdminRepository(defaultDb, _FakeAuth());
+      await batchWriteChunked(defaultRepo, updates: updates);
+      expect(defaultDb.committedBatchSizes, [400, 50]);
+      expect(defaultDb.getCount, 450);
+      expect(defaultDb.setCount, 450);
+      expect(defaultDb.updateCount, 0);
+
+      final existingOnlyDb = _CountingFirestore();
+      final existingOnlyRepo = AdminRepository(existingOnlyDb, _FakeAuth());
+      await batchWriteChunked(existingOnlyRepo, updates: updates, existingOnly: true);
+      expect(existingOnlyDb.committedBatchSizes, [400, 50]);
+      expect(existingOnlyDb.getCount, 0);
+      expect(existingOnlyDb.setCount, 0);
+      expect(existingOnlyDb.updateCount, 450);
     });
   });
 

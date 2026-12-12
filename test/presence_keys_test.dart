@@ -29,6 +29,8 @@ class _FakeAuth implements FirebaseAuth {
 class _FakeFirestore implements FirebaseFirestore {
   final Map<String, Map<String, dynamic>> store = {};
   int _tick = 0;
+  int getCount = 0;
+  int batchUpdateCount = 0;
 
   DateTime nextServerTime() => DateTime.utc(2026, 11, 20, 10, 0, ++_tick);
 
@@ -106,6 +108,7 @@ class _FakeDocRef implements DocumentReference<Map<String, dynamic>> {
 
   @override
   Future<DocumentSnapshot<Map<String, dynamic>>> get([GetOptions? options]) async {
+    db.getCount++;
     final raw = db.store[path];
     return _FakeSnap(id, raw == null ? null : Map<String, dynamic>.from(raw));
   }
@@ -140,17 +143,35 @@ class _FakeSnap implements DocumentSnapshot<Map<String, dynamic>> {
 
 class _FakeBatch implements WriteBatch {
   final _FakeFirestore db;
-  final List<({String path, Map<String, dynamic>? data, SetOptions? options, bool isDelete})> _ops = [];
+  final List<({String path, Map<String, dynamic>? data, SetOptions? options, bool isDelete, bool isUpdate})> _ops = [];
   _FakeBatch(this.db);
 
   @override
   void set<T>(DocumentReference<T> document, T data, [SetOptions? options]) {
-    _ops.add((path: document.path, data: Map<String, dynamic>.from(data as Map), options: options, isDelete: false));
+    _ops.add((
+      path: document.path,
+      data: Map<String, dynamic>.from(data as Map),
+      options: options,
+      isDelete: false,
+      isUpdate: false,
+    ));
+  }
+
+  @override
+  void update<T>(DocumentReference<T> document, T data) {
+    final mapped = (data as Map).map((k, v) => MapEntry(k.toString(), v));
+    _ops.add((
+      path: document.path,
+      data: mapped,
+      options: SetOptions(mergeFields: mapped.keys.toList()),
+      isDelete: false,
+      isUpdate: true,
+    ));
   }
 
   @override
   void delete(DocumentReference<Object?> document) {
-    _ops.add((path: document.path, data: null, options: null, isDelete: true));
+    _ops.add((path: document.path, data: null, options: null, isDelete: true, isUpdate: false));
   }
 
   @override
@@ -159,6 +180,12 @@ class _FakeBatch implements WriteBatch {
     for (final op in _ops) {
       if (op.isDelete) {
         db.store.remove(op.path);
+      } else if (op.isUpdate) {
+        if (!db.store.containsKey(op.path)) {
+          throw FirebaseException(plugin: 'cloud_firestore', code: 'not-found');
+        }
+        db.batchUpdateCount++;
+        db.store[op.path] = db.applyWrite(db.store[op.path], op.data!, op.options, t);
       } else {
         db.store[op.path] = db.applyWrite(db.store[op.path], op.data!, op.options, t);
       }
@@ -445,6 +472,85 @@ void main() {
       // Non-content missing doc stays untouched.
       expect(db.store['admins/u1']!.containsKey('visible'), isFalse);
       expect(db.store['admins/u1']!.containsKey('deletedAt'), isFalse);
+    });
+
+    test('batchWrite with existingOnly: true issues 0 .get() reads and uses batch.update without altering presence keys',
+        () async {
+      final db = _FakeFirestore();
+      final deletedTs = Timestamp.fromDate(DateTime.utc(2026, 11, 3));
+      db.store['liturgies/l1'] = {'nameAr': 'قداس', 'visible': false, 'deletedAt': deletedTs};
+      db.store['seasons/s1'] = {'key': 'lent', 'active': false, 'deletedAt': null};
+      db.store['pages/p1'] = {'slug': 'about', 'visible': true, 'deletedAt': null};
+      db.store['entries/e1'] = {'titleAr': 'خبر', 'visible': true, 'deletedAt': deletedTs};
+      db.store['categories/c1'] = {'nameAr': 'قسم', 'visible': false, 'deletedAt': null};
+      final repo = AdminRepository(db, _FakeAuth());
+
+      // Baseline: default batchWrite performs N .get() reads for partial updates on public-visible collections.
+      await repo.batchWrite(
+        updates: {
+          ('liturgies', 'l1'): {'sample': false},
+          ('seasons', 's1'): {'nameAr': 'الصوم'},
+          ('pages', 'p1'): {'categoryId': ''},
+        },
+      );
+      expect(db.getCount, 3);
+      expect(db.batchUpdateCount, 0);
+
+      // With existingOnly: true, 0 .get() reads are issued and batch.update writes stamped fields.
+      db.getCount = 0;
+      db.batchUpdateCount = 0;
+      await repo.batchWrite(
+        updates: {
+          ('liturgies', 'l1'): {'seasonKey': 'lent'},
+          ('seasons', 's1'): {'nameEn': 'Great Lent'},
+          ('pages', 'p1'): {'placement': 'link', 'categoryId': ''},
+          ('entries', 'e1'): {'sample': false},
+          ('categories', 'c1'): {'order': 20},
+        },
+        existingOnly: true,
+      );
+
+      expect(db.getCount, 0);
+      expect(db.batchUpdateCount, 5);
+
+      expect(db.store['liturgies/l1']!['seasonKey'], 'lent');
+      expect(db.store['liturgies/l1']!['visible'], isFalse);
+      expect(db.store['liturgies/l1']!['deletedAt'], deletedTs);
+      expect(db.store['liturgies/l1']!['updatedBy'], 'admin@church.org');
+      expect(db.store['liturgies/l1']!['updatedAt'], isA<Timestamp>());
+
+      expect(db.store['seasons/s1']!['nameEn'], 'Great Lent');
+      expect(db.store['seasons/s1']!['active'], isFalse);
+      expect(db.store['seasons/s1']!['deletedAt'], isNull);
+
+      expect(db.store['pages/p1']!['placement'], 'link');
+      expect(db.store['pages/p1']!['visible'], isTrue);
+      expect(db.store['pages/p1']!['deletedAt'], isNull);
+
+      expect(db.store['entries/e1']!['sample'], isFalse);
+      expect(db.store['entries/e1']!['visible'], isTrue);
+      expect(db.store['entries/e1']!['deletedAt'], deletedTs);
+
+      expect(db.store['categories/c1']!['order'], 20);
+      expect(db.store['categories/c1']!['visible'], isFalse);
+      expect(db.store['categories/c1']!['deletedAt'], isNull);
+    });
+
+    test('batchWrite with existingOnly: true rejects missing document instead of creating it', () async {
+      final db = _FakeFirestore();
+      final repo = AdminRepository(db, _FakeAuth());
+
+      await expectLater(
+        repo.batchWrite(
+          updates: {
+            ('liturgies', 'missing-doc'): {'visible': false},
+          },
+          existingOnly: true,
+        ),
+        throwsA(isA<FirebaseException>().having((e) => e.code, 'code', 'not-found')),
+      );
+      expect(db.getCount, 0);
+      expect(db.store.containsKey('liturgies/missing-doc'), isFalse);
     });
   });
 }
