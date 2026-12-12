@@ -220,19 +220,27 @@ class ScheduleIndex {
     final weekdayList = regularByWeekday[dayStart.weekday];
     final datedList = regularByDate[tzDayKey(dayStart)];
     if (datedList == null || datedList.isEmpty) {
-      return [
-        for (final l in weekdayList)
-          if ((l.validFrom == null && l.validUntil == null) || isWithinValidityDates(l.validFrom, l.validUntil, dayStart))
-            l,
-      ];
+      return _regularWeekdayLiturgiesOn(weekdayList, dayStart);
     }
     if (weekdayList.isEmpty) return datedList;
-    final combined = <Liturgy>[
-      for (final l in weekdayList)
-        if ((l.validFrom == null && l.validUntil == null) || isWithinValidityDates(l.validFrom, l.validUntil, dayStart))
-          l,
-      ...datedList,
-    ]..sort((a, b) => (liturgyOrder[a] ?? 0).compareTo(liturgyOrder[b] ?? 0));
+    return _mergeRegularWeekdayAndDated(
+      _regularWeekdayLiturgiesOn(weekdayList, dayStart),
+      datedList,
+    );
+  }
+
+  static bool _regularLiturgyValidOn(Liturgy l, tz.TZDateTime dayStart) =>
+      (l.validFrom == null && l.validUntil == null) ||
+      isWithinValidityDates(l.validFrom, l.validUntil, dayStart);
+
+  List<Liturgy> _regularWeekdayLiturgiesOn(List<Liturgy> weekdayList, tz.TZDateTime dayStart) => [
+        for (final l in weekdayList)
+          if (_regularLiturgyValidOn(l, dayStart)) l,
+      ];
+
+  List<Liturgy> _mergeRegularWeekdayAndDated(List<Liturgy> weekday, List<Liturgy> dated) {
+    final combined = <Liturgy>[...weekday, ...dated]
+      ..sort((a, b) => (liturgyOrder[a] ?? 0).compareTo(liturgyOrder[b] ?? 0));
     return combined;
   }
 }

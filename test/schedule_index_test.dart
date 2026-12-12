@@ -5,72 +5,112 @@ import 'package:church_portal/domain/schedule_snapshot.dart';
 import 'package:church_portal/state/notify_providers.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-Liturgy _lit({
-  required String id,
-  String type = 'mass',
-  int? weekday,
-  DateTime? date,
-  DateTime? validFrom,
-  DateTime? validUntil,
-  String start = '08:00',
-  String end = '10:00',
-  String placeAr = 'الكنيسة الكبرى',
-  String placeEn = 'Main Church',
-  String? seasonKey,
-  int order = 0,
-  bool sample = false,
-  bool replacesDay = false,
-  bool visible = true,
-}) =>
-    Liturgy(
-      id: id,
-      type: type,
-      nameAr: id,
-      nameEn: id,
-      weekday: weekday,
-      date: date,
-      validFrom: validFrom,
-      validUntil: validUntil,
-      start: start,
-      end: end,
-      placeAr: placeAr,
-      placeEn: placeEn,
-      seasonKey: seasonKey,
-      order: order,
-      sample: sample,
-      replacesDay: replacesDay,
-      visible: visible,
-    );
+/// Typed liturgy inputs for schedule index equivalence tests.
+final class LiturgyFixture {
+  const LiturgyFixture({
+    required this.id,
+    this.type = 'mass',
+    this.weekday,
+    this.date,
+    this.validFrom,
+    this.validUntil,
+    this.start = '08:00',
+    this.end = '10:00',
+    this.placeAr = 'الكنيسة الكبرى',
+    this.placeEn = 'Main Church',
+    this.seasonKey,
+    this.order = 0,
+    this.sample = false,
+    this.replacesDay = false,
+    this.visible = true,
+  });
 
-Season _sea({
-  required String id,
-  required String key,
-  DateTime? startsAt,
-  DateTime? endsAt,
-  bool active = true,
-  bool replacesRegular = true,
-  List<String> replaceDates = const [],
-  List<int> replaceWeekdays = const [],
-  bool announceUpcoming = true,
-  DateTime? announceFrom,
-}) =>
-    Season(
-      id: id,
-      key: key,
-      nameAr: id,
-      nameEn: id,
-      startsAt: startsAt,
-      endsAt: endsAt,
-      active: active,
-      replacesRegular: replacesRegular,
-      replaceDates: replaceDates,
-      replaceWeekdays: replaceWeekdays,
-      announceUpcoming: announceUpcoming,
-      announceFrom: announceFrom,
-    );
+  final String id;
+  final String type;
+  final int? weekday;
+  final DateTime? date;
+  final DateTime? validFrom;
+  final DateTime? validUntil;
+  final String start;
+  final String end;
+  final String placeAr;
+  final String placeEn;
+  final String? seasonKey;
+  final int order;
+  final bool sample;
+  final bool replacesDay;
+  final bool visible;
+
+  Liturgy build() => Liturgy(
+        id: id,
+        type: type,
+        nameAr: id,
+        nameEn: id,
+        weekday: weekday,
+        date: date,
+        validFrom: validFrom,
+        validUntil: validUntil,
+        start: start,
+        end: end,
+        placeAr: placeAr,
+        placeEn: placeEn,
+        seasonKey: seasonKey,
+        order: order,
+        sample: sample,
+        replacesDay: replacesDay,
+        visible: visible,
+      );
+}
+
+Liturgy lit(LiturgyFixture spec) => spec.build();
+
+/// Typed season inputs for schedule index equivalence tests.
+final class SeasonFixture {
+  const SeasonFixture({
+    required this.id,
+    required this.key,
+    this.startsAt,
+    this.endsAt,
+    this.active = true,
+    this.replacesRegular = true,
+    this.replaceDates = const [],
+    this.replaceWeekdays = const [],
+    this.announceUpcoming = true,
+    this.announceFrom,
+  });
+
+  final String id;
+  final String key;
+  final DateTime? startsAt;
+  final DateTime? endsAt;
+  final bool active;
+  final bool replacesRegular;
+  final List<String> replaceDates;
+  final List<int> replaceWeekdays;
+  final bool announceUpcoming;
+  final DateTime? announceFrom;
+
+  Season build() => Season(
+        id: id,
+        key: key,
+        nameAr: id,
+        nameEn: id,
+        startsAt: startsAt,
+        endsAt: endsAt,
+        active: active,
+        replacesRegular: replacesRegular,
+        replaceDates: replaceDates,
+        replaceWeekdays: replaceWeekdays,
+        announceUpcoming: announceUpcoming,
+        announceFrom: announceFrom,
+      );
+}
+
+Season sea(SeasonFixture spec) => spec.build();
 
 List<String> _occKeys(Iterable<LiturgyOccurrence> list) => [
-      for (final o in list) '${o.liturgy.id}@${o.start.millisecondsSinceEpoch}-${o.end.millisecondsSinceEpoch}:${o.dayOffset}',
+      for (final o in list)
+        '${o.liturgy.id}@${o.start.millisecondsSinceEpoch}-${o.end.millisecondsSinceEpoch}:${o.dayOffset}',
     ];
 
 void main() {
@@ -82,53 +122,53 @@ void main() {
       expect(MergedTimeIntervals.empty.overlapsMs(0, 100), isFalse);
 
       final day = CairoTime.at(2026, 6, 1);
-      final o1 = buildLiturgyOccurrence(_lit(id: 'a', weekday: 1, start: '06:00', end: '08:00'), day, 0)!;
-      final o2 = buildLiturgyOccurrence(_lit(id: 'b', weekday: 1, start: '07:30', end: '09:30'), day, 0)!;
-      final o3 = buildLiturgyOccurrence(_lit(id: 'c', weekday: 1, start: '09:30', end: '11:00'), day, 0)!;
-      final o4 = buildLiturgyOccurrence(_lit(id: 'd', weekday: 1, start: '14:00', end: '16:00'), day, 0)!;
+      final o1 = buildLiturgyOccurrence(lit(LiturgyFixture(id: 'a', weekday: 1, start: '06:00', end: '08:00')), day, 0)!;
+      final o2 = buildLiturgyOccurrence(lit(LiturgyFixture(id: 'b', weekday: 1, start: '07:30', end: '09:30')), day, 0)!;
+      final o3 = buildLiturgyOccurrence(lit(LiturgyFixture(id: 'c', weekday: 1, start: '09:30', end: '11:00')), day, 0)!;
+      final o4 = buildLiturgyOccurrence(lit(LiturgyFixture(id: 'd', weekday: 1, start: '14:00', end: '16:00')), day, 0)!;
 
       final merged = MergedTimeIntervals.fromOccurrences([o4, o2, o1, o3]);
       expect(merged.isEmpty, isFalse);
 
       // Inside merged [06:00, 11:00)
-      final probeHit = buildLiturgyOccurrence(_lit(id: 'p1', weekday: 1, start: '08:30', end: '10:00'), day, 0)!;
+      final probeHit = buildLiturgyOccurrence(lit(LiturgyFixture(id: 'p1', weekday: 1, start: '08:30', end: '10:00')), day, 0)!;
       expect(merged.overlapsOccurrence(probeHit), isTrue);
 
       // Gap [11:00, 14:00) — touching endpoints must not overlap
-      final probeGap = buildLiturgyOccurrence(_lit(id: 'p2', weekday: 1, start: '11:00', end: '14:00'), day, 0)!;
+      final probeGap = buildLiturgyOccurrence(lit(LiturgyFixture(id: 'p2', weekday: 1, start: '11:00', end: '14:00')), day, 0)!;
       expect(merged.overlapsOccurrence(probeGap), isFalse);
 
       // Touching start of [14:00, 16:00)
-      final probeHit2 = buildLiturgyOccurrence(_lit(id: 'p3', weekday: 1, start: '15:59', end: '17:00'), day, 0)!;
+      final probeHit2 = buildLiturgyOccurrence(lit(LiturgyFixture(id: 'p3', weekday: 1, start: '15:59', end: '17:00')), day, 0)!;
       expect(merged.overlapsOccurrence(probeHit2), isTrue);
     });
   });
 
   group('ScheduleIndex differential equivalence', () {
     test('Cairo DST spring-forward (2026-04-24) and fall-back (2026-10-29) overnight vigils and parallelServices', () {
-      final dstSeasonSpring = _sea(
+      final dstSeasonSpring = sea(SeasonFixture(
         id: 'spring-vigil',
         key: 'spring_vigil',
         startsAt: CairoTime.at(2026, 4, 23, 0),
         endsAt: CairoTime.at(2026, 4, 25, 0),
         replacesRegular: false,
-      );
-      final dstSeasonFall = _sea(
+      ));
+      final dstSeasonFall = sea(SeasonFixture(
         id: 'fall-vigil',
         key: 'fall_vigil',
         startsAt: CairoTime.at(2026, 10, 28, 0),
         endsAt: CairoTime.at(2026, 10, 30, 0),
         replacesRegular: false,
-      );
+      ));
       final lits = [
         // Spring forward night: Thu Apr 23 22:00 -> Fri Apr 24 03:00
-        _lit(id: 'vigil-spring', seasonKey: 'spring_vigil', date: DateTime(2026, 4, 23), start: '22:00', end: '03:00', placeAr: 'الكنيسة الكبرى'),
-        _lit(id: 'early-spring', weekday: 5, start: '02:00', end: '04:00', placeAr: 'قاعة الأنبا موسى'),
-        _lit(id: 'dated-parallel-spring', date: DateTime(2026, 4, 24), start: '02:00', end: '04:00', placeAr: 'قاعة العذراء'),
+        lit(LiturgyFixture(id: 'vigil-spring', seasonKey: 'spring_vigil', date: DateTime(2026, 4, 23), start: '22:00', end: '03:00', placeAr: 'الكنيسة الكبرى')),
+        lit(LiturgyFixture(id: 'early-spring', weekday: 5, start: '02:00', end: '04:00', placeAr: 'قاعة الأنبا موسى')),
+        lit(LiturgyFixture(id: 'dated-parallel-spring', date: DateTime(2026, 4, 24), start: '02:00', end: '04:00', placeAr: 'قاعة العذراء')),
         // Fall back night: Thu Oct 29 22:00 -> Fri Oct 30 03:00
-        _lit(id: 'vigil-fall', seasonKey: 'fall_vigil', date: DateTime(2026, 10, 29), start: '22:00', end: '03:00', placeAr: 'الكنيسة الكبرى'),
-        _lit(id: 'early-fall', weekday: 5, start: '02:00', end: '04:00', placeAr: 'قاعة الأنبا موسى'),
-        _lit(id: 'dated-parallel-fall', date: DateTime(2026, 10, 30), start: '02:00', end: '04:00', placeAr: 'قاعة العذراء'),
+        lit(LiturgyFixture(id: 'vigil-fall', seasonKey: 'fall_vigil', date: DateTime(2026, 10, 29), start: '22:00', end: '03:00', placeAr: 'الكنيسة الكبرى')),
+        lit(LiturgyFixture(id: 'early-fall', weekday: 5, start: '02:00', end: '04:00', placeAr: 'قاعة الأنبا موسى')),
+        lit(LiturgyFixture(id: 'dated-parallel-fall', date: DateTime(2026, 10, 30), start: '02:00', end: '04:00', placeAr: 'قاعة العذراء')),
       ];
       final seasons = [dstSeasonSpring, dstSeasonFall];
       final idx = ScheduleIndex(liturgies: lits, seasons: seasons);
@@ -162,17 +202,17 @@ void main() {
     });
 
     test('overnight vigil spanning season end boundary at 00:00 stays consistent across range sweep and snapshot', () {
-      final endingSeason = _sea(
+      final endingSeason = sea(SeasonFixture(
         id: 'feast-eve',
         key: 'feast_eve',
         startsAt: CairoTime.at(2026, 5, 1, 0),
         endsAt: CairoTime.at(2026, 5, 2, 0), // ends at midnight May 2
         replacesRegular: false,
-      );
+      ));
       final lits = [
-        _lit(id: 'eve-vigil', seasonKey: 'feast_eve', date: DateTime(2026, 5, 1), start: '21:00', end: '04:30', placeAr: 'الكنيسة الكبرى'),
-        _lit(id: 'reg-early', weekday: 6, start: '04:00', end: '06:00', placeAr: 'الكنيسة الكبرى'),
-        _lit(id: 'reg-late', weekday: 6, start: '08:00', end: '10:00', placeAr: 'قاعة الأنبا موسى'),
+        lit(LiturgyFixture(id: 'eve-vigil', seasonKey: 'feast_eve', date: DateTime(2026, 5, 1), start: '21:00', end: '04:30', placeAr: 'الكنيسة الكبرى')),
+        lit(LiturgyFixture(id: 'reg-early', weekday: 6, start: '04:00', end: '06:00', placeAr: 'الكنيسة الكبرى')),
+        lit(LiturgyFixture(id: 'reg-late', weekday: 6, start: '08:00', end: '10:00', placeAr: 'قاعة الأنبا موسى')),
       ];
       final seasons = [endingSeason];
       final idx = ScheduleIndex(liturgies: lits, seasons: seasons);
@@ -203,16 +243,16 @@ void main() {
     });
 
     test('parallelSeasonalServices handles disjoint, touching exclusive endsAt, overlapping, and open-ended seasons', () {
-      final s1 = _sea(id: 's1', key: 'k1', startsAt: CairoTime.at(2026, 3, 1), endsAt: CairoTime.at(2026, 4, 1));
-      final s2Touching = _sea(id: 's2', key: 'k2', startsAt: CairoTime.at(2026, 4, 1), endsAt: CairoTime.at(2026, 5, 1));
-      final s3Overlap = _sea(id: 's3', key: 'k3', startsAt: CairoTime.at(2026, 3, 15), endsAt: CairoTime.at(2026, 4, 15));
-      final s4Open = _sea(id: 's4', key: 'k4', startsAt: null, endsAt: null);
+      final s1 = sea(SeasonFixture(id: 's1', key: 'k1', startsAt: CairoTime.at(2026, 3, 1), endsAt: CairoTime.at(2026, 4, 1)));
+      final s2Touching = sea(SeasonFixture(id: 's2', key: 'k2', startsAt: CairoTime.at(2026, 4, 1), endsAt: CairoTime.at(2026, 5, 1)));
+      final s3Overlap = sea(SeasonFixture(id: 's3', key: 'k3', startsAt: CairoTime.at(2026, 3, 15), endsAt: CairoTime.at(2026, 4, 15)));
+      final s4Open = sea(SeasonFixture(id: 's4', key: 'k4', startsAt: null, endsAt: null));
 
-      final l1 = _lit(id: 'l1', seasonKey: 'k1', weekday: 5, start: '08:00', end: '10:00', placeAr: 'قاعة ١');
-      final l2 = _lit(id: 'l2', seasonKey: 'k2', weekday: 5, start: '08:00', end: '10:00', placeAr: 'قاعة ٢');
-      final l3 = _lit(id: 'l3', seasonKey: 'k3', weekday: 5, start: '08:00', end: '10:00', placeAr: 'قاعة ٣');
-      final l4 = _lit(id: 'l4', seasonKey: 'k4', weekday: 5, start: '08:00', end: '10:00', placeAr: 'قاعة ٤');
-      final l1SameSeason = _lit(id: 'l1b', seasonKey: 'k1', weekday: 5, start: '08:30', end: '10:30', placeAr: 'قاعة ٥');
+      final l1 = lit(LiturgyFixture(id: 'l1', seasonKey: 'k1', weekday: 5, start: '08:00', end: '10:00', placeAr: 'قاعة ١'));
+      final l2 = lit(LiturgyFixture(id: 'l2', seasonKey: 'k2', weekday: 5, start: '08:00', end: '10:00', placeAr: 'قاعة ٢'));
+      final l3 = lit(LiturgyFixture(id: 'l3', seasonKey: 'k3', weekday: 5, start: '08:00', end: '10:00', placeAr: 'قاعة ٣'));
+      final l4 = lit(LiturgyFixture(id: 'l4', seasonKey: 'k4', weekday: 5, start: '08:00', end: '10:00', placeAr: 'قاعة ٤'));
+      final l1SameSeason = lit(LiturgyFixture(id: 'l1b', seasonKey: 'k1', weekday: 5, start: '08:30', end: '10:30', placeAr: 'قاعة ٥'));
 
       final grouped = <Season, List<Liturgy>>{
         s1: [l1, l1SameSeason],
@@ -238,19 +278,19 @@ void main() {
     test('resolveDayScheduleSnapshot preserves includeUnannounced: false for supersededRegular and sweep-line parallels', () {
       // Unannounced future season (announceUpcoming: false) active on preview day 2026-06-10
       // while simInstant is BEFORE startsAt (2026-06-01) so isSeasonAnnounced is false!
-      final unannounced = _sea(
+      final unannounced = sea(SeasonFixture(
         id: 'future-unannounced',
         key: 'future_u',
         startsAt: CairoTime.at(2026, 6, 10, 0),
         endsAt: CairoTime.at(2026, 6, 12, 0),
         replacesRegular: true,
         announceUpcoming: false,
-      );
+      ));
       final lits = [
-        _lit(id: 'reg-wed-1', weekday: 3, start: '07:00', end: '09:00', placeAr: 'الكنيسة الكبرى'),
-        _lit(id: 'reg-wed-2', weekday: 3, start: '07:30', end: '09:30', placeAr: 'قاعة الأنبا موسى'),
-        _lit(id: 'seas-wed-1', seasonKey: 'future_u', date: DateTime(2026, 6, 10), start: '08:00', end: '10:00', placeAr: 'الكنيسة الكبرى'),
-        _lit(id: 'seas-wed-2', seasonKey: 'future_u', date: DateTime(2026, 6, 10), start: '08:30', end: '10:30', placeAr: 'قاعة العذراء'),
+        lit(LiturgyFixture(id: 'reg-wed-1', weekday: 3, start: '07:00', end: '09:00', placeAr: 'الكنيسة الكبرى')),
+        lit(LiturgyFixture(id: 'reg-wed-2', weekday: 3, start: '07:30', end: '09:30', placeAr: 'قاعة الأنبا موسى')),
+        lit(LiturgyFixture(id: 'seas-wed-1', seasonKey: 'future_u', date: DateTime(2026, 6, 10), start: '08:00', end: '10:00', placeAr: 'الكنيسة الكبرى')),
+        lit(LiturgyFixture(id: 'seas-wed-2', seasonKey: 'future_u', date: DateTime(2026, 6, 10), start: '08:30', end: '10:30', placeAr: 'قاعة العذراء')),
       ];
       final seasons = [unannounced];
       final idx = ScheduleIndex(liturgies: lits, seasons: seasons);
@@ -282,7 +322,7 @@ void main() {
     });
 
     test('weekday-shifted fasts (replaceWeekdays), feast-night replaceDates, and regular replacesDay', () {
-      final lent = _sea(
+      final lent = sea(SeasonFixture(
         id: 'lent',
         key: 'lent',
         startsAt: CairoTime.at(2026, 2, 16, 0),
@@ -290,15 +330,15 @@ void main() {
         replacesRegular: false,
         replaceWeekdays: const [1, 2, 3, 4, 5],
         replaceDates: const ['2026-03-29'], // Sunday feast override
-      );
+      ));
       final lits = [
-        _lit(id: 'reg-mon', weekday: 1, start: '07:00', end: '09:00'),
-        _lit(id: 'reg-sun', weekday: 7, start: '07:00', end: '09:00'),
-        _lit(id: 'reg-sat-1', weekday: 6, start: '07:00', end: '09:00'),
-        _lit(id: 'reg-sat-2', weekday: 6, start: '09:00', end: '11:00', sample: true),
-        _lit(id: 'reg-sat-override', date: DateTime(2026, 3, 28), start: '08:00', end: '10:00', replacesDay: true),
-        _lit(id: 'lent-mon', seasonKey: 'lent', weekday: 1, start: '12:00', end: '14:00'),
-        _lit(id: 'lent-annunc', seasonKey: 'lent', date: DateTime(2026, 3, 29), start: '08:00', end: '10:00'),
+        lit(LiturgyFixture(id: 'reg-mon', weekday: 1, start: '07:00', end: '09:00')),
+        lit(LiturgyFixture(id: 'reg-sun', weekday: 7, start: '07:00', end: '09:00')),
+        lit(LiturgyFixture(id: 'reg-sat-1', weekday: 6, start: '07:00', end: '09:00')),
+        lit(LiturgyFixture(id: 'reg-sat-2', weekday: 6, start: '09:00', end: '11:00', sample: true)),
+        lit(LiturgyFixture(id: 'reg-sat-override', date: DateTime(2026, 3, 28), start: '08:00', end: '10:00', replacesDay: true)),
+        lit(LiturgyFixture(id: 'lent-mon', seasonKey: 'lent', weekday: 1, start: '12:00', end: '14:00')),
+        lit(LiturgyFixture(id: 'lent-annunc', seasonKey: 'lent', date: DateTime(2026, 3, 29), start: '08:00', end: '10:00')),
       ];
       final seasons = [lent];
       final idx = ScheduleIndex(liturgies: lits, seasons: seasons);
@@ -322,22 +362,22 @@ void main() {
 
     test('seasons longer than 400 days enforce exact 400-day horizon in seasonalSchedule and seasonListExceptions', () {
       // 405-day season starting Monday 2026-01-05 (day 0) -> day 399 is 2027-02-08 (Monday), day 406 is 2027-02-15 (Monday)
-      final longSeason = _sea(
+      final longSeason = sea(SeasonFixture(
         id: 'long-sample',
         key: 'long_s',
         startsAt: CairoTime.at(2026, 1, 5, 0),
         endsAt: CairoTime.at(2027, 2, 20, 23 * 60),
-      );
-      final overridingSeason = _sea(
+      ));
+      final overridingSeason = sea(SeasonFixture(
         id: 'other-real',
         key: 'other_r',
         startsAt: CairoTime.at(2026, 1, 1, 0),
         endsAt: CairoTime.at(2027, 3, 1, 0),
-      );
-      final sampleMon = _lit(id: 'sample-mon', seasonKey: 'long_s', weekday: 1, start: '08:00', end: '10:00', sample: true);
+      ));
+      final sampleMon = lit(LiturgyFixture(id: 'sample-mon', seasonKey: 'long_s', weekday: 1, start: '08:00', end: '10:00', sample: true));
       // Real service in another season on EVERY Monday -> hides sampleMon on all days in [0..399],
       // but because longSeason extends past 400 days, _hasVisibleWeekdayInWindow must still return true!
-      final blockerMon = _lit(id: 'blocker-mon', seasonKey: 'other_r', weekday: 1, start: '08:00', end: '10:00', sample: false);
+      final blockerMon = lit(LiturgyFixture(id: 'blocker-mon', seasonKey: 'other_r', weekday: 1, start: '08:00', end: '10:00', sample: false));
 
       final lits = [sampleMon, blockerMon];
       final seasons = [longSeason, overridingSeason];
@@ -354,18 +394,18 @@ void main() {
     });
 
     test('computeLiturgyOccurrences 60-day sweep matches day-by-day occurrencesForDay', () {
-      final season = _sea(
+      final season = sea(SeasonFixture(
         id: 'kiahk',
         key: 'kiahk',
         startsAt: CairoTime.at(2026, 12, 10, 0),
         endsAt: CairoTime.at(2027, 1, 7, 0),
         replacesRegular: false,
-      );
+      ));
       final lits = [
-        _lit(id: 'kiahk-sat-vigil', seasonKey: 'kiahk', weekday: 6, start: '21:00', end: '04:00'),
-        _lit(id: 'reg-sun-early', weekday: 7, start: '03:00', end: '05:00'),
-        _lit(id: 'reg-sun-late', weekday: 7, start: '08:00', end: '10:00'),
-        _lit(id: 'reg-wed', weekday: 3, start: '07:00', end: '09:00'),
+        lit(LiturgyFixture(id: 'kiahk-sat-vigil', seasonKey: 'kiahk', weekday: 6, start: '21:00', end: '04:00')),
+        lit(LiturgyFixture(id: 'reg-sun-early', weekday: 7, start: '03:00', end: '05:00')),
+        lit(LiturgyFixture(id: 'reg-sun-late', weekday: 7, start: '08:00', end: '10:00')),
+        lit(LiturgyFixture(id: 'reg-wed', weekday: 3, start: '07:00', end: '09:00')),
       ];
       final seasons = [season];
       final cNow = CairoTime.at(2026, 12, 1, 8 * 60);
