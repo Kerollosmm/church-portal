@@ -366,7 +366,7 @@ console.
   unsupported (the error must name the model or "model" **and** say 404 / not found / unsupported / deprecated — an
   unrelated 404 is just an error) is replaced by the default for the rest of the visit.
 - **Visible** only when `assistantVisibleProvider` is true: section `assistant` on **and** Firebase available **and**
-  App Check active **and** `settings/church.assistantEnabled == true`.
+  App Check active **and** (on non-web / Android) `AppConfig.assistantWorkerUrl` non-empty (`isAssistantAvailableForPlatform`, ADR-158) **and** `settings/church.assistantEnabled == true`.
 - **Instruction** (`lib/domain/assistant_context.dart`, `lib/domain/assistant_schedule_context.dart`, `buildAssistantInstruction`):
   1. Church name (+ address when contact info is on).
   2. **Persona** — `settings/assistant.instructions` or `AssistantSettings.defaultInstructions` (tone, ≤ ~6 lines,

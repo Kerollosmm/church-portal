@@ -1,0 +1,347 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:church_portal/data/content_repository.dart';
+import 'package:church_portal/data/firebase_bootstrap.dart';
+import 'package:church_portal/data/seed_data.dart';
+import 'package:church_portal/domain/assistant_conversation.dart';
+import 'package:church_portal/domain/assistant_quota.dart';
+import 'package:church_portal/domain/assistant_settings.dart';
+import 'package:church_portal/domain/cairo_time.dart';
+import 'package:church_portal/domain/features.dart';
+import 'package:church_portal/domain/models.dart';
+import 'package:church_portal/state/providers.dart';
+import 'package:church_portal/ui/pages/assistant_page.dart';
+import 'package:church_portal/ui/widgets/assistant_gate.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
+import 'package:material_ui/material_ui.dart';
+
+class _StubModel implements AssistantModel {
+  _StubModel({this.reply = 'At 7 AM.', this.error});
+  final String reply;
+  Object? error;
+  int calls = 0;
+  int refreshes = 0;
+
+  @override
+  Future<void> warmUp() async {}
+
+  @override
+  Future<void> refreshToken() async => refreshes++;
+
+  @override
+  Future<String?> generate({
+    required String model,
+    required String instruction,
+    required List<AssistantTurn> history,
+    required String prompt,
+  }) async {
+    calls++;
+    final e = error;
+    if (e != null) throw e;
+    return reply;
+  }
+}
+
+class _EnabledChurchRepo extends SeedRepository {
+  _EnabledChurchRepo(super.seed);
+  @override
+  Stream<ChurchSettings> settings() => Stream.value(
+        const ChurchSettings(
+          nameAr: 'كنيسة',
+          nameEn: 'Church',
+          addressAr: 'العصافرة',
+          addressEn: 'El-Asafra',
+          assistantEnabled: true,
+        ),
+      );
+}
+
+SeedData _loadSeed() => SeedData(
+      jsonDecode(File('assets/seed/seed.json').readAsStringSync()) as Map<String, dynamic>,
+    );
+
+Future<GoRouter> _pumpAssistantPage(
+  WidgetTester tester, {
+  required _StubModel model,
+  bool online = true,
+  String locale = 'ar',
+  Size size = const Size(400, 800),
+}) async {
+  tester.view.physicalSize = size;
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+  final router = GoRouter(
+    initialLocation: '/ask',
+    routes: [
+      GoRoute(path: '/ask', builder: (_, _) => const Scaffold(body: AssistantPage())),
+      GoRoute(path: '/contact', builder: (_, _) => const Scaffold(body: Text('CONTACT_DEST'))),
+    ],
+  );
+  addTearDown(router.dispose);
+  await tester.pumpWidget(ProviderScope(
+    key: ValueKey('ask-fail-$locale-${size.width}-$online-${identityHashCode(model)}'),
+    overrides: [
+      repositoryProvider.overrideWithValue(SeedRepository(_loadSeed())),
+      assistantVisibleProvider.overrideWithValue(true),
+      firebaseStatusProvider.overrideWithValue(const FirebaseStatus(available: true, appCheckActive: true)),
+      connectivityProvider.overrideWithValue(AsyncData(online)),
+      assistantModelProvider.overrideWithValue(model),
+      assistantUsageStoreProvider.overrideWith((ref) async => MemoryUsageStore()),
+    ],
+    child: MaterialApp.router(
+      locale: Locale(locale),
+      supportedLocales: const [Locale('ar'), Locale('en')],
+      localizationsDelegates: GlobalMaterialLocalizations.delegates,
+      routerConfig: router,
+    ),
+  ));
+  await tester.pumpAndSettle();
+  return router;
+}
+
+void main() {
+  setUpAll(CairoTime.ensureInitialized);
+  _registerClassificationTests();
+  _registerRetryTests();
+  _registerAndroidGatingTests();
+  _registerWidgetTests();
+}
+
+void _registerClassificationTests() {
+  group('AssistantFailureKind classification', () {
+    test('classifies offline, overloaded, timeout, throttled, unconfigured, and generic errors', () {
+      final cases = <(Object, AssistantFailureKind)>[
+        (const SocketException('Failed host lookup'), AssistantFailureKind.offline),
+        (Exception('Client is offline'), AssistantFailureKind.offline),
+        (Exception('Failed to fetch'), AssistantFailureKind.offline),
+        (Exception('Gemini Developer API is overloaded. Please try again later.'), AssistantFailureKind.overloaded),
+        (Exception('503 Service Unavailable'), AssistantFailureKind.overloaded),
+        (Exception('429 RESOURCE_EXHAUSTED'), AssistantFailureKind.overloaded),
+        (TimeoutException('Future not completed', const Duration(seconds: 44, microseconds: 403000)), AssistantFailureKind.timeout),
+        (Exception('Request timed out'), AssistantFailureKind.timeout),
+        (Exception('[app-check/throttled] AppCheck: Requests throttled due to previous 403 error.'), AssistantFailureKind.throttled),
+        (Exception('403 Forbidden'), AssistantFailureKind.throttled),
+        (StateError('ASSISTANT_WORKER_URL is not set'), AssistantFailureKind.unconfigured),
+        (Exception('assistant worker 503 unconfigured'), AssistantFailureKind.unconfigured),
+        (Exception('unexpected error'), AssistantFailureKind.generic),
+      ];
+      for (final (err, expected) in cases) {
+        expect(classifyAssistantFailure(err), expected, reason: '$err');
+      }
+    });
+
+    test('retryable flag suppresses retry only for throttled and unconfigured', () {
+      final expected = {
+        AssistantFailureKind.offline: true,
+        AssistantFailureKind.overloaded: true,
+        AssistantFailureKind.timeout: true,
+        AssistantFailureKind.throttled: false,
+        AssistantFailureKind.unconfigured: false,
+        AssistantFailureKind.generic: true,
+      };
+      for (final entry in expected.entries) {
+        expect(entry.key.retryable, entry.value, reason: '${entry.key}');
+      }
+    });
+  });
+}
+
+void _registerRetryTests() {
+  group('isRetryableAssistantError and retry/backoff rules', () {
+    test('rejects throttled, 403, forbidden, and unconfigured; allows transient App Check and 503', () {
+      final nonRetryable = <Object>[
+        Exception('[app-check/throttled] AppCheck: Requests throttled due to previous 403 error.'),
+        Exception('Requests throttled'),
+        Exception('403 Forbidden'),
+        Exception('403 App Check token is invalid'),
+        StateError('ASSISTANT_WORKER_URL is not set'),
+        Exception('assistant worker 503 unconfigured'),
+      ];
+      for (final err in nonRetryable) {
+        expect(isRetryableAssistantError(err), isFalse, reason: '$err');
+      }
+      final retryable = <Object>[
+        Exception('Firebase App Check token is invalid.'),
+        Exception('503 Gemini Developer API is overloaded'),
+        TimeoutException('45 s', const Duration(seconds: 44, microseconds: 403000)),
+      ];
+      for (final err in retryable) {
+        expect(isRetryableAssistantError(err), isTrue, reason: '$err');
+      }
+    });
+
+    test('throttled and 403 errors never retry or call refreshToken()', () async {
+      for (final err in [
+        Exception('[app-check/throttled] AppCheck: Requests throttled due to previous 403 error.'),
+        Exception('403 Forbidden'),
+      ]) {
+        final model = _StubModel(error: err);
+        final conv = AssistantConversation(model, defaultModel: 'd', retryDelay: Duration.zero);
+        final reply = await conv.ask(
+          'متى القداس؟',
+          settings: AssistantSettings.defaults,
+          instruction: 'INSTR',
+          historyKey: 'k',
+          now: DateTime(2026, 12, 12, 12),
+        );
+        expect(
+          (reply.outcome, reply.failureKind, model.calls, model.refreshes),
+          (AssistantOutcome.error, AssistantFailureKind.throttled, 1, 0),
+          reason: '$err',
+        );
+      }
+    });
+
+    test('transient 503 retries once with 2x backoff and returns overloaded when both fail', () async {
+      final delays = <Duration>[];
+      final model = _StubModel(error: Exception('503 Gemini Developer API is overloaded'));
+      final conv = AssistantConversation(
+        model,
+        defaultModel: 'd',
+        retryDelay: const Duration(milliseconds: 50),
+        wait: (d) async => delays.add(d),
+      );
+      final reply = await conv.ask(
+        'متى القداس؟',
+        settings: AssistantSettings.defaults,
+        instruction: 'INSTR',
+        historyKey: 'k',
+        now: DateTime(2026, 12, 12, 12),
+      );
+      expect(
+        (reply.outcome, reply.failureKind, model.calls, delays.length, delays.firstOrNull),
+        (AssistantOutcome.error, AssistantFailureKind.overloaded, 2, 1, const Duration(milliseconds: 100)),
+      );
+    });
+  });
+}
+
+void _registerAndroidGatingTests() {
+  group('Android /ask visibility gating', () {
+    test('isAssistantAvailableForPlatform hides /ask on non-web when workerUrl is empty', () {
+      const cases = <(bool, bool, String, bool)>[
+        (false, true, '', false),
+        (false, true, '   ', false),
+        (false, true, 'https://worker.example/assistant', true),
+        (false, false, 'https://worker.example/assistant', false),
+        (true, true, '', true),
+        (true, false, '', false),
+      ];
+      for (final (isWeb, appCheckActive, workerUrl, expected) in cases) {
+        final actual = isAssistantAvailableForPlatform(
+          isWeb: isWeb,
+          appCheckActive: appCheckActive,
+          workerUrl: workerUrl,
+        );
+        expect(actual, expected, reason: 'isWeb=$isWeb appCheck=$appCheckActive worker="$workerUrl"');
+      }
+    });
+
+    testWidgets('unconfigured native build hides /ask and renders AssistantUnavailablePage', (tester) async {
+      final container = ProviderContainer(overrides: [
+        repositoryProvider.overrideWithValue(_EnabledChurchRepo(_loadSeed())),
+        firebaseStatusProvider.overrideWithValue(const FirebaseStatus(available: true, appCheckActive: true)),
+        featuresStreamProvider.overrideWithValue(const AsyncData(FeatureSettings.defaults)),
+      ]);
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          locale: const Locale('ar'),
+          supportedLocales: const [Locale('ar'), Locale('en')],
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          home: Scaffold(body: AssistantGate(builder: (_) => const Text('LOADED'))),
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(
+        (container.read(assistantVisibleProvider), find.byType(AssistantUnavailablePage).evaluate().length, find.text('LOADED').evaluate().length),
+        (false, 1, 0),
+      );
+    });
+  });
+}
+
+void _registerWidgetTests() {
+  group('AssistantPage offline pre-check and typed failure UI', () {
+    testWidgets('short-circuits when connectivityProvider is offline and navigates via /contact chip', (tester) async {
+      final model = _StubModel(reply: 'Should never run');
+      final router = await _pumpAssistantPage(tester, model: model, online: false, locale: 'ar');
+
+      await tester.enterText(find.byKey(const Key('askInput')), 'متى قداس الجمعة؟');
+      await tester.tap(find.byTooltip('إرسال'));
+      await tester.pumpAndSettle();
+
+      expect(
+        (model.calls, find.textContaining('مفيش اتصال بالإنترنت').evaluate().length, find.byKey(const Key('askRetryButton')).evaluate().length),
+        (0, 1, 1),
+      );
+      expect(find.byKey(const Key('askFailureContactChip')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('askFailureContactChip')));
+      await tester.pumpAndSettle();
+      expect(
+        (router.routerDelegate.currentConfiguration.uri.path, find.text('CONTACT_DEST').evaluate().length),
+        ('/contact', 1),
+      );
+    });
+
+    testWidgets('renders tailored everyday-Arabic message, /contact chip, and retry rules for each failure kind',
+        (tester) async {
+      final cases = <(Object, String, bool)>[
+        (Exception('Gemini Developer API is overloaded'), 'المساعد مشغول شوية دلوقتي', true),
+        (TimeoutException('45 s'), 'الرد اتأخر شوية', true),
+        (Exception('[app-check/throttled] AppCheck: Requests throttled due to previous 403 error.'), 'الخدمة مش متاحة مؤقتًا', false),
+        (StateError('ASSISTANT_WORKER_URL is not set'), 'المساعد مش مفعّل في النسخة دي', false),
+        (Exception('unexpected boom'), 'حصلت مشكلة ومقدرناش نرد دلوقتي', true),
+      ];
+      for (final (err, expectedAr, expectRetry) in cases) {
+        final model = _StubModel(error: err);
+        await _pumpAssistantPage(tester, model: model, locale: 'ar');
+        await tester.enterText(find.byKey(const Key('askInput')), 'متى القداس؟');
+        await tester.tap(find.byTooltip('إرسال'));
+        await tester.pumpAndSettle();
+
+        expect(
+          (
+            find.textContaining(expectedAr).evaluate().length,
+            find.byKey(const Key('askFailureContactChip')).evaluate().length,
+            find.byKey(const Key('askRetryButton')).evaluate().length,
+          ),
+          (1, 1, expectRetry ? 1 : 0),
+          reason: '$err',
+        );
+      }
+    });
+
+    testWidgets('renders failure bubble cleanly across 320, 400, and 1400 px in RTL and LTR', (tester) async {
+      const viewports = <(Size, String, String)>[
+        (Size(320, 720), 'ar', 'إرسال'),
+        (Size(400, 800), 'ar', 'إرسال'),
+        (Size(1400, 900), 'en', 'Send'),
+      ];
+      for (final (size, locale, sendTooltip) in viewports) {
+        final model = _StubModel(error: Exception('503 overloaded'));
+        await _pumpAssistantPage(tester, model: model, locale: locale, size: size);
+        await tester.enterText(find.byKey(const Key('askInput')), 'When is mass?');
+        await tester.tap(find.byTooltip(sendTooltip));
+        await tester.pumpAndSettle();
+
+        expect(
+          (
+            tester.takeException(),
+            find.byKey(const Key('askRetryButton')).evaluate().length,
+            find.byKey(const Key('askFailureContactChip')).evaluate().length,
+          ),
+          (null, 1, 1),
+          reason: '$locale ${size.width}px',
+        );
+      }
+    });
+  });
+}
