@@ -1009,36 +1009,48 @@ function resolveProjectId(env, sa) {
   return str(env?.FIREBASE_PROJECT_ID) || sa?.project_id || DEFAULT_FIREBASE_PROJECT_ID;
 }
 
+function getSettingDocData(settingsMap, path) {
+  return asObj(settingsMap.get(path)?.data);
+}
+
+async function resolveFirestoreContext(env, opts) {
+  const safeOpts = asObj(opts);
+  const now = safeOpts.now || new Date();
+  const fetchImpl = safeOpts.fetchImpl || fetch;
+  const sa = parseServiceAccount(env.FIREBASE_SERVICE_ACCOUNT);
+  const projectId = resolveProjectId(env, sa);
+  const token = await getCachedAccessToken(sa, env, fetchImpl, now.getTime(), safeOpts.ctx || null);
+  return { now, fetchImpl, projectId, token };
+}
+
+async function fetchEnabledCollections({ projectId, token, fetchImpl }, features) {
+  const enabled = CONDITIONAL_COLLECTIONS.filter((spec) =>
+    spec.sections.some((sec) => isSectionEnabled(features, sec)),
+  );
+  const fetched = await Promise.all(
+    enabled.map((spec) =>
+      listCollection(projectId, token, spec.id, fetchImpl).then((docs) => [spec.id, docs]),
+    ),
+  );
+  const byCollection = Object.fromEntries(fetched);
+  return Object.fromEntries(COLLECTION_KEYS.map((k) => [k, byCollection[k] || []]));
+}
+
 /**
  * Fetches all 16 Firestore sources (4 settings docs via batchGetDocs + up to 12
  * collections via listCollection, skipping collections disabled in settings/features).
  */
 export async function fetchAllGroundingSources(env, opts = {}) {
-  const now = opts.now || new Date();
-  const fetchImpl = opts.fetchImpl || fetch;
-  const sa = parseServiceAccount(env.FIREBASE_SERVICE_ACCOUNT);
-  const projectId = resolveProjectId(env, sa);
-  const token = await getCachedAccessToken(sa, env, fetchImpl, now.getTime(), opts.ctx || null);
-
-  const settingsMap = await batchGetDocs(projectId, token, SETTINGS_DOC_PATHS, fetchImpl);
-  const features = asObj(settingsMap.get('settings/features')?.data);
-
-  const enabledCollections = CONDITIONAL_COLLECTIONS.filter((spec) =>
-    spec.sections.some((sec) => isSectionEnabled(features, sec)),
-  );
-  const fetched = await Promise.all(
-    enabledCollections.map((spec) =>
-      listCollection(projectId, token, spec.id, fetchImpl).then((docs) => [spec.id, docs]),
-    ),
-  );
-  const byCollection = Object.fromEntries(fetched);
-  const collections = Object.fromEntries(COLLECTION_KEYS.map((k) => [k, byCollection[k] || []]));
+  const fsCtx = await resolveFirestoreContext(env, opts);
+  const settingsMap = await batchGetDocs(fsCtx.projectId, fsCtx.token, SETTINGS_DOC_PATHS, fsCtx.fetchImpl);
+  const features = getSettingDocData(settingsMap, 'settings/features');
+  const collections = await fetchEnabledCollections(fsCtx, features);
 
   return {
-    church: asObj(settingsMap.get('settings/church')?.data),
+    church: getSettingDocData(settingsMap, 'settings/church'),
     features,
-    assistant: asObj(settingsMap.get('settings/assistant')?.data),
-    contact: asObj(settingsMap.get('settings/contact')?.data),
+    assistant: getSettingDocData(settingsMap, 'settings/assistant'),
+    contact: getSettingDocData(settingsMap, 'settings/contact'),
     ...collections,
   };
 }
@@ -1081,12 +1093,8 @@ export function isAdminDocActive(docData, nowMs = Date.now()) {
  */
 export async function verifyActiveAdmin(env, uid, opts = {}) {
   if (!uid || !env?.FIREBASE_SERVICE_ACCOUNT) return false;
-  const nowMs = (opts.now || new Date()).getTime();
-  const fetchImpl = opts.fetchImpl || fetch;
-  const sa = parseServiceAccount(env.FIREBASE_SERVICE_ACCOUNT);
-  const projectId = resolveProjectId(env, sa);
-  const token = await getCachedAccessToken(sa, env, fetchImpl, nowMs, opts.ctx || null);
+  const { now, fetchImpl, projectId, token } = await resolveFirestoreContext(env, opts);
   const path = `admins/${uid}`;
   const docs = await batchGetDocs(projectId, token, [path], fetchImpl);
-  return isAdminDocActive(docs.get(path)?.data, nowMs);
+  return isAdminDocActive(docs.get(path)?.data, now.getTime());
 }
