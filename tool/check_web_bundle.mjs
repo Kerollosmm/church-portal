@@ -37,6 +37,7 @@ export const DEFAULT_DEFERRED_MODULES = [
   'ui/widgets/apk_install_guide.dart',
   'data/web_push_repository.dart',
   'ui/widgets/reminder_sheet.dart',
+  'data/error_reporting_sentry.dart',
 ];
 
 export const DEFAULT_FORBIDDEN_MAIN_SOURCES = [
@@ -53,9 +54,17 @@ export const DEFAULT_FORBIDDEN_MAIN_SOURCES = [
   'generated_cupertino_localizations.dart',
   'firebase_ai',
   'domain/assistant_context.dart',
+  'sentry_flutter',
+  'sentry-',
 ];
 
 function isAllowedWebPluginRegistrant(normSource, normForbidden) {
+  if (normForbidden === 'sentry_flutter') {
+    // Flutter's generated web_plugin_registrant.dart always registers
+    // SentryFlutterWeb from sentry_flutter_web.dart even when app code loads
+    // package:sentry_flutter/sentry_flutter.dart via a deferred chunk.
+    return /(?:^|\/)sentry_flutter(?:-[^/]+)?\/(?:lib\/)?sentry_flutter_web\.dart$/.test(normSource);
+  }
   if (normForbidden !== 'connectivity_plus') return false;
   // Flutter's generated web_plugin_registrant.dart always registers the
   // federated web plugin stubs inside connectivity_plus/lib/src/web* and
