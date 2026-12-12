@@ -3031,6 +3031,12 @@ supersede them.
   3. **Graceful degradation & zero runtime cost:** When `SENTRY_AUTH_TOKEN` is unset (fork PRs or unconfigured environments), both workflows emit a `::notice::` and exit 0 while still stripping `.map` files from Hosting builds. Zero changes to Dart code, `pubspec.yaml`, or runtime bundle/APK budgets.
 - **Consequences:** Setting `SENTRY_AUTH_TOKEN` in GitHub Actions Secrets immediately enables full Dart symbolication on web and Android; `/main.*.dart.js.map` is no longer served by Firebase Hosting (`404`).
 
+## ADR-151 (assigned at merge) — Replace `Intl.v8BreakIterator` Grapheme-Regex Shim with UTF-16 Code-Unit Scanner (`web/boot_splash.js`)
+
+- **Context:** The `Intl.v8BreakIterator` shim (ADR-037, moved from `web/index.html` into `web/boot_splash.js` in PR #266 for strict CSP) ran synchronously on the main thread for every Flutter Web paragraph via `Intl.Segmenter`, allocating a `starts` array of grapheme objects, running up to 11 regexes per grapheme pair, and populating a dead `this._hard` map ignored by `breakType()` (`return 'none'`).
+- **Decision:** Replaced the `Intl.Segmenter` loop in `web/boot_splash.js` with a single-pass UTF-16 `charCodeAt` scanner backed by a 128-entry `Uint16Array` ASCII classification table, fast numeric range checks for Arabic/CJK/combining marks (including tashkeel, variation selectors, and low surrogates), hoisted fallback Unicode regexes (`/[\p{L}\p{N}]/u` and `/[\p{L}]/u`) only for non-ASCII/non-Arabic characters, and removed `this._hard`. Added `web/line_break_shim.test.mjs` verifying zero break-offset mismatches across all 366 bilingual verses in `assets/verses/daily_verses.json` and edge cases plus a median-based performance regression check, and updated `test/pagespeed_test.dart`.
+- **Consequences:** Faster synchronous `adoptText` on both short paragraphs and long Arabic readings with identical line-breaking semantics across Arabic, Latin, CJK, and emoji sequences; Firefox/Safari remain untouched via the `'v8BreakIterator' in Intl` guard.
+
 
 
 
