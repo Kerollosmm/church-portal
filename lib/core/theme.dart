@@ -332,6 +332,27 @@ const List<BoxShadow> kPanelShadow = [
   BoxShadow(color: Color(0x14603208), blurRadius: 6, offset: Offset(0, 2)),
 ];
 
+TextTheme _zeroLetterSpacing(TextTheme t) {
+  TextStyle? zero(TextStyle? s) => s?.copyWith(letterSpacing: 0);
+  return t.copyWith(
+    displayLarge: zero(t.displayLarge),
+    displayMedium: zero(t.displayMedium),
+    displaySmall: zero(t.displaySmall),
+    headlineLarge: zero(t.headlineLarge),
+    headlineMedium: zero(t.headlineMedium),
+    headlineSmall: zero(t.headlineSmall),
+    titleLarge: zero(t.titleLarge),
+    titleMedium: zero(t.titleMedium),
+    titleSmall: zero(t.titleSmall),
+    bodyLarge: zero(t.bodyLarge),
+    bodyMedium: zero(t.bodyMedium),
+    bodySmall: zero(t.bodySmall),
+    labelLarge: zero(t.labelLarge),
+    labelMedium: zero(t.labelMedium),
+    labelSmall: zero(t.labelSmall),
+  );
+}
+
 /// The site theme for [palette] (the occasion theme in force, already
 /// contrast-normalised); [primary] overrides its accent (tests, previews).
 ThemeData buildTheme(Locale locale,
@@ -392,7 +413,7 @@ ThemeData buildTheme(Locale locale,
   );
   TextStyle? head(TextStyle? s) => s?.merge(AppFonts.heading(color: oc.ink));
   final t = base.textTheme.apply(bodyColor: oc.ink, displayColor: oc.ink);
-  final text = t.copyWith(
+  final rawText = t.copyWith(
     displayLarge: head(t.displayLarge),
     displayMedium: head(t.displayMedium),
     displaySmall: head(t.displaySmall),
@@ -403,9 +424,12 @@ ThemeData buildTheme(Locale locale,
     bodyLarge: t.bodyLarge?.copyWith(height: 1.75),
     bodyMedium: t.bodyMedium?.copyWith(height: 1.7),
   );
+  final zeroSpacing = localeNeedsZeroLetterSpacing(locale.languageCode);
+  final text = zeroSpacing ? _zeroLetterSpacing(rawText) : rawText;
   const buttonText = TextStyle(fontFamily: AppFonts.body, fontWeight: FontWeight.w700, fontSize: 15);
   return base.copyWith(
     textTheme: text,
+    primaryTextTheme: zeroSpacing ? _zeroLetterSpacing(base.primaryTextTheme) : null,
     appBarTheme: AppBarTheme(
       backgroundColor: oc.background.withValues(alpha: 0.92),
       foregroundColor: oc.ink,
