@@ -149,6 +149,33 @@ export function _resetL1TokenCacheForTesting() {
   _l1ExpiresAt = 0;
 }
 
+async function _readAccessTokenFromKv(env, kvKey, nowMs, marginMs) {
+  if (!env?.PUSH_KV) return null;
+  try {
+    const kvVal = await env.PUSH_KV.get(kvKey, { type: 'json' });
+    if (kvVal?.token && typeof kvVal.expiresAt === 'number' && nowMs < kvVal.expiresAt - marginMs) {
+      return kvVal;
+    }
+  } catch (_) {
+    // Fail-open: KV read error does not block execution
+  }
+  return null;
+}
+
+async function _persistAccessTokenToKv(env, kvKey, payload, ctx) {
+  if (!env?.PUSH_KV?.put) return;
+  const putPromise = Promise.resolve()
+    .then(() => env.PUSH_KV.put(kvKey, JSON.stringify(payload), { expirationTtl: 3300 }))
+    .catch(() => {
+      // Fail-open: KV write error does not block execution
+    });
+  if (typeof ctx?.waitUntil === 'function') {
+    ctx.waitUntil(putPromise);
+  } else {
+    await putPromise;
+  }
+}
+
 /**
  * Two-tier Google OAuth2 access token cache (ADR-060):
  * - L1: In-memory module cache (valid within the same isolate invocation)
@@ -159,9 +186,10 @@ export function _resetL1TokenCacheForTesting() {
  * @param {object} [env=null] Cloudflare Workers env (may contain PUSH_KV).
  * @param {typeof fetch} [fetchImpl=fetch] Fetch implementation.
  * @param {number} [nowMs=Date.now()] Current timestamp in ms.
+ * @param {{ waitUntil?: Function }|null} [ctx=null] Optional Workers ExecutionContext for non-blocking KV writes.
  * @returns {Promise<string>} Bearer access token.
  */
-export async function getCachedAccessToken(sa, env = null, fetchImpl = fetch, nowMs = Date.now()) {
+export async function getCachedAccessToken(sa, env = null, fetchImpl = fetch, nowMs = Date.now(), ctx = null) {
   const marginMs = 5 * 60 * 1000; // 5 minute safety buffer
 
   // Check L1 cache
@@ -172,17 +200,11 @@ export async function getCachedAccessToken(sa, env = null, fetchImpl = fetch, no
   const kvKey = `oauth_token_${sa.client_email || 'default'}`;
 
   // Check L2 KV cache if available
-  if (env?.PUSH_KV) {
-    try {
-      const kvVal = await env.PUSH_KV.get(kvKey, { type: 'json' });
-      if (kvVal?.token && typeof kvVal.expiresAt === 'number' && nowMs < kvVal.expiresAt - marginMs) {
-        _l1Token = kvVal.token;
-        _l1ExpiresAt = kvVal.expiresAt;
-        return _l1Token;
-      }
-    } catch (_) {
-      // Fail-open: KV read error does not block execution
-    }
+  const kvVal = await _readAccessTokenFromKv(env, kvKey, nowMs, marginMs);
+  if (kvVal) {
+    _l1Token = kvVal.token;
+    _l1ExpiresAt = kvVal.expiresAt;
+    return _l1Token;
   }
 
   // Mint new token
@@ -192,17 +214,7 @@ export async function getCachedAccessToken(sa, env = null, fetchImpl = fetch, no
   _l1ExpiresAt = expiresAt;
 
   // Persist to L2 KV (55 min TTL = 3300s)
-  if (env?.PUSH_KV?.put) {
-    try {
-      await env.PUSH_KV.put(
-        kvKey,
-        JSON.stringify({ token, expiresAt }),
-        { expirationTtl: 3300 },
-      );
-    } catch (_) {
-      // Fail-open: KV write error does not block execution
-    }
-  }
+  await _persistAccessTokenToKv(env, kvKey, { token, expiresAt }, ctx);
 
   return token;
 }
@@ -438,6 +450,15 @@ export async function patchDoc(
  * @param {typeof fetch} [fetchImpl=fetch] Fetch implementation.
  * @returns {Promise<Array<{ id: string, data: object, updateTime: string }>>}
  */
+function _appendFieldMaskParams(qs, fieldPaths) {
+  if (!Array.isArray(fieldPaths)) return;
+  for (const fp of fieldPaths) {
+    if (typeof fp === 'string' && fp.length > 0) {
+      qs.append('mask.fieldPaths', fp);
+    }
+  }
+}
+
 export async function listCollectionPage(
   projectId,
   token,
@@ -445,9 +466,11 @@ export async function listCollectionPage(
   pageSize = 100,
   pageToken = null,
   fetchImpl = fetch,
+  fieldPaths = null,
 ) {
   const qs = new URLSearchParams({ pageSize: String(pageSize) });
   if (pageToken) qs.set('pageToken', pageToken);
+  _appendFieldMaskParams(qs, fieldPaths);
   const url = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents/${collectionId}?${qs.toString()}`;
 
   const res = await fetchWithRetry(fetchImpl, url, {
@@ -474,8 +497,8 @@ export async function listCollectionPage(
   return { docs, nextPageToken: json.nextPageToken || null };
 }
 
-export async function listCollection(projectId, token, collectionId, fetchImpl = fetch) {
-  const { docs } = await listCollectionPage(projectId, token, collectionId, 100, null, fetchImpl);
+export async function listCollection(projectId, token, collectionId, fetchImpl = fetch, fieldPaths = null) {
+  const { docs } = await listCollectionPage(projectId, token, collectionId, 100, null, fetchImpl, fieldPaths);
   return docs;
 }
 

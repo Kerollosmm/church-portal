@@ -10,7 +10,7 @@
  * optional Firestore grounding context are cached in memory (L1) and KV (L2)
  * to stay well within Workers Free KV write quotas (1,000 writes/day).
  */
-import { batchGetDocs, getCachedAccessToken, isSoftDeleted, listCollection } from './firestore_rest.js';
+import { batchGetDocs, getCachedAccessToken, isSoftDeleted, queryCollection } from './firestore_rest.js';
 
 export const DEFAULT_GEMINI_MODEL = 'gemini-3.1-flash-lite';
 export const DEFAULT_FIREBASE_PROJECT_ID = 'asafra-church-portal';
@@ -57,8 +57,13 @@ const JWKS_REFRESH_COOLDOWN_MS = 60 * 1000;
 const GROUNDING_KV_KEY = 'asst:grounding';
 const GROUNDING_TTL_SEC = 3600;
 const MAX_GROUNDING_CHARS = 30000;
+const SETTINGS_GROUNDING_MASK = ['nameAr', 'nameEn', 'addressAr', 'addressEn', 'phones', 'instructions'];
+const LITURGY_GROUNDING_FIELDS = ['titleAr', 'titleEn', 'start', 'end', 'weekday'];
+const MEETING_GROUNDING_FIELDS = ['nameAr', 'nameEn', 'titleAr', 'titleEn', 'start', 'end', 'weekday'];
+const ALERT_GROUNDING_FIELDS = ['titleAr', 'titleEn', 'bodyAr', 'bodyEn', 'active'];
+const GROUNDING_QUERY_LIMITS = { liturgies: 60, meetings: 40, alerts: 15 };
 
-let _jwksCache = null; // { keysByKid: Map<string, CryptoKey>, expiresAtMs: number, fetchedAtMs: number }
+let _jwksCache = null; // { rawByKid: Map<string, object>, cryptoByKid: Map<string, CryptoKey>, expiresAtMs: number, fetchedAtMs: number }
 let _groundingCache = null; // { text: string, expiresAtMs: number }
 
 export function _resetAssistantWorkerCachesForTesting() {
@@ -179,40 +184,63 @@ function parseCacheControlMaxAge(headerValue) {
   return Math.max(JWKS_MIN_TTL_SEC, Math.min(JWKS_MAX_TTL_SEC, raw));
 }
 
-async function importJwksKeys(jwks) {
-  const map = new Map();
+function indexJwksByKid(jwks) {
+  const rawByKid = new Map();
   const keys = Array.isArray(jwks?.keys) ? jwks.keys : [];
   for (const jwk of keys) {
-    if (!jwk || typeof jwk.kid !== 'string' || jwk.kty !== 'RSA') continue;
-    try {
-      const key = await crypto.subtle.importKey(
-        'jwk',
-        jwk,
-        { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
-        false,
-        ['verify'],
-      );
-      map.set(jwk.kid, key);
-    } catch (_) {
-      // Skip malformed key entry.
+    if (jwk && typeof jwk.kid === 'string' && jwk.kty === 'RSA') {
+      rawByKid.set(jwk.kid, jwk);
     }
   }
-  return map;
+  return rawByKid;
 }
 
-async function readJwksFromKv(env, nowMs) {
-  if (!env?.PUSH_KV?.get) return null;
+async function getOrImportVerifyKey(cache, kid) {
+  if (!cache) return null;
+  if (cache.cryptoByKid.has(kid)) return cache.cryptoByKid.get(kid);
+  const jwk = cache.rawByKid.get(kid);
+  if (!jwk) return null;
   try {
-    const stored = await env.PUSH_KV.get(JWKS_KV_KEY);
-    if (!stored) return null;
+    const key = await crypto.subtle.importKey(
+      'jwk',
+      jwk,
+      { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
+      false,
+      ['verify'],
+    );
+    cache.cryptoByKid.set(kid, key);
+    return key;
+  } catch (_) {
+    return null;
+  }
+}
+
+function parseJwksKvPayload(stored, nowMs) {
+  if (!stored) return null;
+  try {
     const parsed = JSON.parse(stored);
     if (!parsed?.jwks || typeof parsed.expiresAtMs !== 'number' || nowMs >= parsed.expiresAtMs) {
       return null;
     }
-    const keysByKid = await importJwksKeys(parsed.jwks);
-    if (keysByKid.size === 0) return null;
-    _jwksCache = { keysByKid, expiresAtMs: parsed.expiresAtMs, fetchedAtMs: nowMs };
-    return keysByKid;
+    const rawByKid = indexJwksByKid(parsed.jwks);
+    if (rawByKid.size === 0) return null;
+    return { rawByKid, cryptoByKid: new Map(), expiresAtMs: parsed.expiresAtMs, fetchedAtMs: 0 };
+  } catch (_) {
+    return null;
+  }
+}
+
+async function readJwksFromKv(env, nowMs, prefetchedKvPromise = null) {
+  try {
+    const stored = prefetchedKvPromise
+      ? await prefetchedKvPromise
+      : env?.PUSH_KV?.get
+        ? await env.PUSH_KV.get(JWKS_KV_KEY)
+        : null;
+    const cache = parseJwksKvPayload(stored, nowMs);
+    if (!cache) return null;
+    _jwksCache = cache;
+    return cache;
   } catch (_) {
     return null;
   }
@@ -235,11 +263,11 @@ async function fetchJwksFromNetwork(opts) {
   } catch (_) {
     return null;
   }
-  const keysByKid = await importJwksKeys(jwks);
-  if (keysByKid.size === 0) return null;
+  const rawByKid = indexJwksByKid(jwks);
+  if (rawByKid.size === 0) return null;
 
   const ttlSec = parseCacheControlMaxAge(res.headers?.get?.('cache-control'));
-  return { jwks, keysByKid, ttlSec };
+  return { jwks, rawByKid, ttlSec };
 }
 
 function scheduleKvWrite(ctx, writePromise) {
@@ -271,48 +299,54 @@ async function writeJwksToKv(env, jwks, expiresAtMs, ttlSec) {
   }
 }
 
-async function loadFirebaseJwks(env, opts, nowMs, forceRefresh = false, ctx = null) {
-  if (!forceRefresh && _jwksCache && nowMs < _jwksCache.expiresAtMs) {
-    return _jwksCache.keysByKid;
-  }
-  if (forceRefresh && _jwksCache && nowMs - _jwksCache.fetchedAtMs < JWKS_REFRESH_COOLDOWN_MS) {
-    return _jwksCache.keysByKid;
-  }
+function isJwksL1Usable(nowMs, forceRefresh) {
+  if (!_jwksCache) return false;
+  if (!forceRefresh) return nowMs < _jwksCache.expiresAtMs;
+  return nowMs - _jwksCache.fetchedAtMs < JWKS_REFRESH_COOLDOWN_MS;
+}
 
-  const cached = forceRefresh ? null : await readJwksFromKv(env, nowMs);
+async function loadFirebaseJwks(env, opts, { nowMs, forceRefresh = false, ctx = null, jwksKvPromise = null }) {
+  if (isJwksL1Usable(nowMs, forceRefresh)) return _jwksCache;
+
+  const cached = forceRefresh ? null : await readJwksFromKv(env, nowMs, jwksKvPromise);
   if (cached) return cached;
 
   const fetched = await fetchJwksFromNetwork(opts);
   if (!fetched) return null;
 
   const expiresAtMs = nowMs + fetched.ttlSec * 1000;
-  _jwksCache = { keysByKid: fetched.keysByKid, expiresAtMs, fetchedAtMs: nowMs };
+  _jwksCache = { rawByKid: fetched.rawByKid, cryptoByKid: new Map(), expiresAtMs, fetchedAtMs: nowMs };
   await scheduleKvWrite(ctx, writeJwksToKv(env, fetched.jwks, expiresAtMs, fetched.ttlSec));
-  return fetched.keysByKid;
+  return _jwksCache;
 }
 
-async function authorizeRequest(request, env, opts, now, ctx = null) {
+function resolveProjectId(env) {
+  return typeof env?.FIREBASE_PROJECT_ID === 'string' && env.FIREBASE_PROJECT_ID.trim()
+    ? env.FIREBASE_PROJECT_ID.trim()
+    : DEFAULT_FIREBASE_PROJECT_ID;
+}
+
+function validateRequestSync(request, env, now) {
   const path = new URL(request.url).pathname.replace(/\/$/, '') || '/';
-  if (request.method !== 'POST' || path !== '/assistant') return json(404, { error: 'not_found' });
+  if (request.method !== 'POST' || path !== '/assistant') return { error: json(404, { error: 'not_found' }) };
 
   const jwt = parseBearerJwt(request);
-  if (!jwt) return json(401, { error: 'unauthorized' });
+  if (!jwt) return { error: json(401, { error: 'unauthorized' }) };
 
-  const projectId =
-    typeof env?.FIREBASE_PROJECT_ID === 'string' && env.FIREBASE_PROJECT_ID.trim()
-      ? env.FIREBASE_PROJECT_ID.trim()
-      : DEFAULT_FIREBASE_PROJECT_ID;
   const nowMs = now.getTime();
   const nowSec = Math.floor(nowMs / 1000);
-  if (!validFirebaseClaims(jwt.header, jwt.payload, projectId, nowSec)) {
-    return json(401, { error: 'unauthorized' });
+  if (!validFirebaseClaims(jwt.header, jwt.payload, resolveProjectId(env), nowSec)) {
+    return { error: json(401, { error: 'unauthorized' }) };
   }
+  return { jwt, nowMs };
+}
 
-  let keysByKid = await loadFirebaseJwks(env, opts, nowMs, false, ctx);
-  let verifyKey = keysByKid?.get(jwt.header.kid) || null;
+async function verifyJwtSignature(jwt, env, opts, { nowMs, ctx = null, jwksKvPromise = null }) {
+  let cache = await loadFirebaseJwks(env, opts, { nowMs, forceRefresh: false, ctx, jwksKvPromise });
+  let verifyKey = await getOrImportVerifyKey(cache, jwt.header.kid);
   if (!verifyKey) {
-    keysByKid = await loadFirebaseJwks(env, opts, nowMs, true, ctx);
-    verifyKey = keysByKid?.get(jwt.header.kid) || null;
+    cache = await loadFirebaseJwks(env, opts, { nowMs, forceRefresh: true, ctx });
+    verifyKey = await getOrImportVerifyKey(cache, jwt.header.kid);
   }
   if (!verifyKey) return json(401, { error: 'unauthorized' });
 
@@ -427,17 +461,30 @@ export function formatGroundingSummary(church, liturgies, meetings, alerts) {
   return lines.join('\n').slice(0, MAX_GROUNDING_CHARS);
 }
 
-async function readGroundingFromKv(env, nowMs) {
-  if (!env?.PUSH_KV?.get) return null;
+function parseGroundingKvPayload(stored, nowMs) {
+  if (!stored) return null;
   try {
-    const stored = await env.PUSH_KV.get(GROUNDING_KV_KEY);
-    if (!stored) return null;
     const parsed = JSON.parse(stored);
     if (typeof parsed?.text !== 'string' || typeof parsed.expiresAtMs !== 'number' || nowMs >= parsed.expiresAtMs) {
       return null;
     }
-    _groundingCache = { text: parsed.text, expiresAtMs: parsed.expiresAtMs };
-    return parsed.text;
+    return { text: parsed.text, expiresAtMs: parsed.expiresAtMs };
+  } catch (_) {
+    return null;
+  }
+}
+
+async function readGroundingFromKv(env, nowMs, prefetchedKvPromise = null) {
+  try {
+    const stored = prefetchedKvPromise
+      ? await prefetchedKvPromise
+      : env?.PUSH_KV?.get
+        ? await env.PUSH_KV.get(GROUNDING_KV_KEY)
+        : null;
+    const entry = parseGroundingKvPayload(stored, nowMs);
+    if (!entry) return null;
+    _groundingCache = entry;
+    return entry.text;
   } catch (_) {
     return null;
   }
@@ -454,44 +501,100 @@ async function writeGroundingToKv(env, text, expiresAtMs) {
   }
 }
 
-async function fetchFirestoreGrounding(env, opts, nowMs) {
-  const sa =
-    typeof env.FIREBASE_SERVICE_ACCOUNT === 'string'
-      ? JSON.parse(env.FIREBASE_SERVICE_ACCOUNT)
-      : env.FIREBASE_SERVICE_ACCOUNT;
-  const projectId = env.FIREBASE_PROJECT_ID || sa?.project_id || DEFAULT_FIREBASE_PROJECT_ID;
-  const fetchImpl = opts.fetchImpl || fetch;
-  const token = await getCachedAccessToken(sa, env, fetchImpl, nowMs);
-  const [settingsMap, liturgies, meetings, alerts] = await Promise.all([
-    batchGetDocs(projectId, token, ['settings/church', 'settings/assistant'], fetchImpl),
-    listCollection(projectId, token, 'liturgies', fetchImpl),
-    listCollection(projectId, token, 'meetings', fetchImpl),
-    listCollection(projectId, token, 'alerts', fetchImpl),
-  ]);
-  const church = settingsMap.get('settings/church')?.data || null;
-  const assistant = settingsMap.get('settings/assistant')?.data || null;
-  const summary = formatGroundingSummary(church, liturgies, meetings, alerts);
-  const adminPersona =
-    typeof assistant?.instructions === 'string' && assistant.instructions.trim()
-      ? `\n\n## Persona (set by the church)\n${assistant.instructions.trim().slice(0, 4000)}`
-      : '';
+function buildGroundingQuery(collectionId, fieldPaths, limit) {
+  return {
+    select: {
+      fields: fieldPaths.map((fieldPath) => ({ fieldPath })),
+    },
+    from: [{ collectionId }],
+    where: {
+      compositeFilter: {
+        op: 'AND',
+        filters: [
+          {
+            fieldFilter: {
+              field: { fieldPath: 'visible' },
+              op: 'EQUAL',
+              value: { booleanValue: true },
+            },
+          },
+          {
+            unaryFilter: {
+              op: 'IS_NULL',
+              field: { fieldPath: 'deletedAt' },
+            },
+          },
+        ],
+      },
+    },
+    limit,
+  };
+}
+
+function parseServiceAccount(raw) {
+  return typeof raw === 'string' ? JSON.parse(raw) : raw;
+}
+
+function buildSystemInstructionText(summary, assistant) {
+  const personaText = typeof assistant?.instructions === 'string' ? assistant.instructions.trim() : '';
+  const adminPersona = personaText ? `\n\n## Persona (set by the church)\n${personaText.slice(0, 4000)}` : '';
   return summary
     ? `${SERVER_SYSTEM_INSTRUCTION}${adminPersona}\n\n## Church Data\n${summary}`
     : `${SERVER_SYSTEM_INSTRUCTION}${adminPersona}`;
 }
 
-async function resolveServerSystemInstruction(env, opts, nowMs, ctx = null) {
-  if (typeof env?.ASSISTANT_GROUNDING_CONTEXT === 'string' && env.ASSISTANT_GROUNDING_CONTEXT.trim()) {
-    return `${SERVER_SYSTEM_INSTRUCTION}\n\n## Church Data\n${env.ASSISTANT_GROUNDING_CONTEXT.trim().slice(0, MAX_GROUNDING_CHARS)}`;
-  }
+async function fetchFirestoreGrounding(env, opts, nowMs, ctx = null) {
+  const sa = parseServiceAccount(env.FIREBASE_SERVICE_ACCOUNT);
+  const projectId = env.FIREBASE_PROJECT_ID || sa?.project_id || DEFAULT_FIREBASE_PROJECT_ID;
+  const fetchImpl = opts.fetchImpl || fetch;
+  const token = await getCachedAccessToken(sa, env, fetchImpl, nowMs, ctx);
+  const [settingsMap, liturgies, meetings, alerts] = await Promise.all([
+    batchGetDocs(projectId, token, ['settings/church', 'settings/assistant'], fetchImpl, SETTINGS_GROUNDING_MASK),
+    queryCollection(
+      projectId,
+      token,
+      buildGroundingQuery('liturgies', LITURGY_GROUNDING_FIELDS, GROUNDING_QUERY_LIMITS.liturgies),
+      fetchImpl,
+    ),
+    queryCollection(
+      projectId,
+      token,
+      buildGroundingQuery('meetings', MEETING_GROUNDING_FIELDS, GROUNDING_QUERY_LIMITS.meetings),
+      fetchImpl,
+    ),
+    queryCollection(
+      projectId,
+      token,
+      buildGroundingQuery('alerts', ALERT_GROUNDING_FIELDS, GROUNDING_QUERY_LIMITS.alerts),
+      fetchImpl,
+    ),
+  ]);
+  const church = settingsMap.get('settings/church')?.data || null;
+  const assistant = settingsMap.get('settings/assistant')?.data || null;
+  const summary = formatGroundingSummary(church, liturgies, meetings, alerts);
+  return buildSystemInstructionText(summary, assistant);
+}
+
+function getStaticGroundingText(env) {
+  const raw = typeof env?.ASSISTANT_GROUNDING_CONTEXT === 'string' ? env.ASSISTANT_GROUNDING_CONTEXT.trim() : '';
+  return raw ? `${SERVER_SYSTEM_INSTRUCTION}\n\n## Church Data\n${raw.slice(0, MAX_GROUNDING_CHARS)}` : null;
+}
+
+function isFirestoreGroundingActive(env) {
+  return !getStaticGroundingText(env) && Boolean(env?.FIREBASE_SERVICE_ACCOUNT);
+}
+
+async function resolveServerSystemInstruction(env, opts, { nowMs, ctx = null, groundingKvPromise = null }) {
+  const staticText = getStaticGroundingText(env);
+  if (staticText) return staticText;
   if (!env?.FIREBASE_SERVICE_ACCOUNT) return SERVER_SYSTEM_INSTRUCTION;
   if (_groundingCache && nowMs < _groundingCache.expiresAtMs) return _groundingCache.text;
 
-  const cached = await readGroundingFromKv(env, nowMs);
+  const cached = await readGroundingFromKv(env, nowMs, groundingKvPromise);
   if (cached) return cached;
 
   try {
-    const fullText = await fetchFirestoreGrounding(env, opts, nowMs);
+    const fullText = await fetchFirestoreGrounding(env, opts, nowMs, ctx);
     const expiresAtMs = nowMs + GROUNDING_TTL_SEC * 1000;
     _groundingCache = { text: fullText, expiresAtMs };
     await scheduleKvWrite(ctx, writeGroundingToKv(env, fullText, expiresAtMs));
@@ -547,12 +650,11 @@ function quotaExceededError(bucket, uid, ipKey, minute) {
   return checks.find(([hit]) => hit)?.[1] ?? null;
 }
 
-async function consumeAssistantQuota(env, uid, ip, now, ctx = null) {
-  const day = cairoDayKey(now);
-  const ipKey = await sha12(`${day}:${ip}`);
-  const minute = Math.floor(now.getTime() / 60000);
+async function consumeAssistantQuota(env, uid, { day, minute, quotaKvPromise, ipKeyPromise, ctx = null }) {
   const key = `asst:${day}`;
-  const bucket = readBucket(await env.PUSH_KV.get(key));
+  const [quotaRes, ipKey] = await Promise.all([quotaKvPromise, ipKeyPromise]);
+  if (!quotaRes.ok) throw quotaRes.error;
+  const bucket = readBucket(quotaRes.value);
   const cap = quotaExceededError(bucket, uid, ipKey, minute);
   if (cap) return json(429, { error: cap });
   // KV remains eventually consistent under concurrent bursts (Durable Objects
@@ -623,6 +725,51 @@ function hasAssistantEnv(env) {
   return Boolean(env?.GEMINI_API_KEY && env?.PUSH_KV);
 }
 
+function safePromise(promise) {
+  return Promise.resolve(promise).then(
+    (value) => ({ ok: true, value }),
+    (error) => ({ ok: false, error }),
+  );
+}
+
+function safeNullableKvGet(kv, key) {
+  if (!kv?.get) return null;
+  return Promise.resolve()
+    .then(() => kv.get(key))
+    .catch(() => null);
+}
+
+function needsGroundingPrefetch(env, nowMs) {
+  if (!hasAssistantEnv(env) || !isFirestoreGroundingActive(env)) return false;
+  return !(_groundingCache && nowMs < _groundingCache.expiresAtMs);
+}
+
+function startPrefetchWave(request, env, opts, now) {
+  const nowMs = now.getTime();
+  const day = cairoDayKey(now);
+  const configured = hasAssistantEnv(env);
+  const jwksKvPromise = isJwksL1Usable(nowMs, false) ? null : safeNullableKvGet(env?.PUSH_KV, JWKS_KV_KEY);
+  const groundingKvPromise = needsGroundingPrefetch(env, nowMs)
+    ? safeNullableKvGet(env?.PUSH_KV, GROUNDING_KV_KEY)
+    : null;
+
+  return {
+    day,
+    minute: Math.floor(nowMs / 60000),
+    rawBodyPromise: safePromise(request.text()),
+    jwksKvPromise,
+    quotaKvPromise: configured ? safePromise(env.PUSH_KV.get(`asst:${day}`)) : null,
+    ipKeyPromise: configured ? sha12(`${day}:${resolveClientIp(request, opts)}`) : null,
+    groundingKvPromise,
+  };
+}
+
+async function resolveParsedBody(rawBodyPromise, env) {
+  const rawBodyRes = await rawBodyPromise;
+  if (!rawBodyRes.ok) throw rawBodyRes.error;
+  return parseAssistantBody(rawBodyRes.value, env);
+}
+
 /**
  * @param {Request} request
  * @param {{
@@ -640,17 +787,35 @@ function hasAssistantEnv(env) {
 export async function handleAssistantRequest(request, env, ctxOrOpts = {}, maybeOpts) {
   const { ctx, opts } = resolveRequestOptions(ctxOrOpts, maybeOpts);
   const now = opts.now || new Date();
-  const uid = await authorizeRequest(request, env, opts, now, ctx);
+  const precheck = validateRequestSync(request, env, now);
+  if (precheck.error) return precheck.error;
+
+  const wave = startPrefetchWave(request, env, opts, now);
+  const uid = await verifyJwtSignature(precheck.jwt, env, opts, {
+    nowMs: precheck.nowMs,
+    ctx,
+    jwksKvPromise: wave.jwksKvPromise,
+  });
   if (typeof uid !== 'string') return uid;
 
-  const parsed = parseAssistantBody(await request.text(), env);
+  const parsed = await resolveParsedBody(wave.rawBodyPromise, env);
   if (parsed.error) return parsed.error;
   if (!hasAssistantEnv(env)) return json(503, { error: 'unconfigured' });
 
-  const limited = await consumeAssistantQuota(env, uid, resolveClientIp(request, opts), now, ctx);
+  const limited = await consumeAssistantQuota(env, uid, {
+    day: wave.day,
+    minute: wave.minute,
+    quotaKvPromise: wave.quotaKvPromise,
+    ipKeyPromise: wave.ipKeyPromise,
+    ctx,
+  });
   if (limited) return limited;
 
-  const instruction = await resolveServerSystemInstruction(env, opts, now.getTime(), ctx);
+  const instruction = await resolveServerSystemInstruction(env, opts, {
+    nowMs: precheck.nowMs,
+    ctx,
+    groundingKvPromise: wave.groundingKvPromise,
+  });
   return callGemini(opts.fetchImpl || fetch, env.GEMINI_API_KEY, {
     ...parsed.body,
     instruction,
