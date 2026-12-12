@@ -243,12 +243,11 @@ void main() {
       expect((forceReloadCalls, loadCalls, find.text('loaded').evaluate().length), (0, 2, 1));
     });
 
-    testWidgets('offline Retry calls loadLibrary() in place without page reload and recovers when back online',
+    testWidgets('offline Retry calls loadLibrary() in place without page reload and never crashes the app',
         (tester) async {
-      var online = false;
       var loadCalls = 0;
       var forceReloadCalls = 0;
-      debugDeferredLoaderIsOnline = () => online;
+      debugDeferredLoaderIsOnline = () => false;
       debugAttemptStaleChunkReload = (_) => false;
       debugForcePageReload = () {
         forceReloadCalls++;
@@ -268,7 +267,7 @@ void main() {
             body: DeferredLoader(
               loadLibrary: () {
                 loadCalls++;
-                if (!online) return Future<void>.error(DeferredLoadException(offlineErr));
+                if (loadCalls < 3) return Future<void>.error(DeferredLoadException(offlineErr));
                 return Future<void>.value();
               },
               builder: (_) => const Text('loaded'),
@@ -285,15 +284,13 @@ void main() {
       await tester.pumpAndSettle();
       expect((loadCalls, forceReloadCalls, find.byType(ErrorState).evaluate().length), (2, 0, 1));
 
-      // Connectivity returns: tapping Retry loads the route in place.
-      online = true;
+      // Next in-place Retry succeeds without triggering a page reload.
       await tester.tap(find.byIcon(Icons.refresh));
       await tester.pumpAndSettle();
       expect((loadCalls, forceReloadCalls, find.text('loaded').evaluate().length), (3, 0, 1));
     });
 
-    testWidgets('online transient DeferredLoadException retries loadLibrary() in place without page reload',
-        (tester) async {
+    testWidgets('online DeferredLoadException triggers page reload on Retry even without 404 text', (tester) async {
       var loadCalls = 0;
       var forceReloadCalls = 0;
       debugDeferredLoaderIsOnline = () => true;
@@ -308,7 +305,8 @@ void main() {
         debugForcePageReload = null;
       });
 
-      const transientErr =
+      // Real dart2js script-load failures often omit "404" in the exception text.
+      const scriptLoadErr =
           'Loading https://maximos-domadios-church.web.app/main.dart.js_15.part.js failed: Failed to fetch';
       await tester.pumpWidget(
         MaterialApp(
@@ -316,8 +314,7 @@ void main() {
             body: DeferredLoader(
               loadLibrary: () {
                 loadCalls++;
-                if (loadCalls == 1) return Future<void>.error(DeferredLoadException(transientErr));
-                return Future<void>.value();
+                return Future<void>.error(DeferredLoadException(scriptLoadErr));
               },
               builder: (_) => const Text('loaded'),
             ),
@@ -327,8 +324,13 @@ void main() {
 
       await tester.pumpAndSettle();
       await tester.tap(find.byIcon(Icons.refresh));
-      await tester.pumpAndSettle();
-      expect((loadCalls, forceReloadCalls, find.text('loaded').evaluate().length), (2, 0, 1));
+      await tester.pump();
+      expect((loadCalls, forceReloadCalls, find.byType(CircularProgressIndicator).evaluate().length), (1, 1, 1));
+
+      // Complete the 4 s reload fallback timer cleanly so no timers remain pending.
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pump();
+      expect(find.byType(ErrorState), findsOneWidget);
     });
   });
 
@@ -367,24 +369,26 @@ void main() {
     expect(shouldReloadDeferredChunk(Exception('network'), null), isFalse);
   });
 
-  test('shouldForceReloadOnDeferredRetry reloads only when online with stale or HTTP 404 chunk error', () {
+  test('shouldForceReloadOnDeferredRetry reloads whenever online with any DeferredLoadException', () {
     const stale = 'Loading https://maximos-domadios-church.web.app/main.dart.js_15.part.js failed: '
         'Success callback invoked but part main.dart.js_15.part.js not loaded.';
     const missing404 = 'Loading https://maximos-domadios-church.web.app/main.dart.js_15.part.js failed: HTTP 404';
-    const status404 = 'Loading https://maximos-domadios-church.web.app/main.dart.js_15.part.js failed: status 404';
-    const notFound404 = 'Loading https://maximos-domadios-church.web.app/main.dart.js_15.part.js failed: 404 Not Found';
-    const transient = 'Loading https://maximos-domadios-church.web.app/main.dart.js_404.part.js failed: Failed to fetch';
+    const scriptErrWithout404 =
+        'Loading https://maximos-domadios-church.web.app/main.dart.js_15.part.js failed: script load error';
+    const failedToFetch =
+        'Loading https://maximos-domadios-church.web.app/main.dart.js_15.part.js failed: Failed to fetch';
 
     final cases = <(Object error, bool isOnline, bool expected)>[
       (DeferredLoadException(stale), true, true),
       (DeferredLoadException(missing404), true, true),
-      (DeferredLoadException(status404), true, true),
-      (DeferredLoadException(notFound404), true, true),
+      (DeferredLoadException(scriptErrWithout404), true, true),
+      (DeferredLoadException(failedToFetch), true, true),
       (DeferredLoadException(stale), false, false),
       (DeferredLoadException(missing404), false, false),
-      (DeferredLoadException(transient), true, false),
-      (DeferredLoadException(transient), false, false),
+      (DeferredLoadException(scriptErrWithout404), false, false),
+      (DeferredLoadException(failedToFetch), false, false),
       (Exception('HTTP 404'), true, false),
+      (StateError('transient'), true, false),
     ];
 
     for (final (error, online, expected) in cases) {

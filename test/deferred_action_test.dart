@@ -425,15 +425,13 @@ void main() {
       expect(loaded, isTrue);
     });
 
-    testWidgets('offline DeferredLoadException Retry runs in place without page reload and recovers when back online',
-        (tester) async {
-      var online = false;
+    testWidgets('offline DeferredLoadException Retry runs in place without page reload', (tester) async {
       var loadCalls = 0;
       var forceReloadCalls = 0;
 
       const offlineErr =
           'Loading https://maximos-domadios-church.web.app/main.dart.js_12.part.js failed: Failed to fetch';
-      debugDeferredActionIsOnline = () => online;
+      debugDeferredActionIsOnline = () => false;
       debugDeferredActionAttemptReload = (_) => false;
       debugDeferredActionForceReload = () {
         forceReloadCalls++;
@@ -441,7 +439,7 @@ void main() {
       };
       debugDeferredActionLoader = (source, load) {
         loadCalls++;
-        if (!online) return Future<void>.error(DeferredLoadException(offlineErr));
+        if (loadCalls < 3) return Future<void>.error(DeferredLoadException(offlineErr));
         return load();
       };
 
@@ -466,19 +464,18 @@ void main() {
       await tester.pumpAndSettle();
       expect((loadCalls, forceReloadCalls, find.text('Retry').evaluate().length), (2, 0, 1));
 
-      // Back online: tapping Retry opens the reminder sheet without page reload.
-      online = true;
+      // Subsequent in-place Retry opens the reminder sheet without page reload.
       await tester.tap(find.text('Retry'));
       await tester.pumpAndSettle();
       expect((loadCalls, forceReloadCalls, find.byType(BottomSheet).evaluate().length), (3, 0, 1));
     });
 
-    testWidgets('online bfcache HTTP 404 DeferredLoadException Retry triggers forceReload', (tester) async {
+    testWidgets('online DeferredLoadException Retry triggers forceReload even without 404 text', (tester) async {
       var loadCalls = 0;
       var forceReloadCalls = 0;
 
-      const missingPart =
-          'Loading https://maximos-domadios-church.web.app/main.dart.js_12.part.js failed: HTTP 404';
+      const missingPartNo404 =
+          'Loading https://maximos-domadios-church.web.app/main.dart.js_12.part.js failed: script load error';
       debugDeferredActionIsOnline = () => true;
       debugDeferredActionAttemptReload = (_) => false;
       debugDeferredActionForceReload = () {
@@ -487,7 +484,7 @@ void main() {
       };
       debugDeferredActionLoader = (source, load) {
         loadCalls++;
-        return Future<void>.error(DeferredLoadException(missingPart));
+        return Future<void>.error(DeferredLoadException(missingPartNo404));
       };
 
       await tester.pumpWidget(

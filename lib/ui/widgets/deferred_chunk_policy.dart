@@ -16,33 +16,20 @@ String activeBundleIdFromUrls(Iterable<String> scriptUrls) {
   return '1';
 }
 
-final _missingChunk404Re = RegExp(
-  r'(?:http|status|failed:)\s*:?\s*404\b|\b404\s+not\s+found\b',
-  caseSensitive: false,
-);
-
 /// Whether [error] is a stale deferred-chunk hash mismatch (`'not loaded'`).
 bool isStaleDeferredChunkError(Object error) =>
     error is DeferredLoadException && error.toString().contains('not loaded');
 
-/// Whether [error] is a missing deferred-chunk HTTP 404 failure (for example,
-/// a `bfcache`-restored page requesting a `.part.js` chunk removed by a newer
-/// deploy).
-bool isMissingDeferredChunkError(Object error) =>
-    error is DeferredLoadException && _missingChunk404Re.hasMatch(error.toString());
-
-bool _isReloadableDeferredChunkError(Object error) =>
-    isStaleDeferredChunkError(error) || isMissingDeferredChunkError(error);
-
 /// Whether tapping Retry after [error] should perform a full page reload
 /// instead of retrying `loadLibrary()` in place.
 ///
-/// Reloads only when the browser reports [isOnline] and [error] indicates a
-/// stale deploy hash mismatch (`'not loaded'`) or a deleted `.part.js` chunk
-/// (HTTP 404). Offline or transient [DeferredLoadException] failures retry
-/// `loadLibrary()` in place so the loaded app stays active.
+/// Reloads whenever the browser reports [isOnline] and [error] is a
+/// [DeferredLoadException] (covering both stale-deploy `'not loaded'` hash
+/// mismatches and `bfcache`-restored pages whose deleted `.part.js` script
+/// fails without `"404"` in the exception text). Offline failures retry
+/// `loadLibrary()` in place so the loaded web portal stays active.
 bool shouldForceReloadOnDeferredRetry(Object error, {required bool isOnline}) =>
-    isOnline && _isReloadableDeferredChunkError(error);
+    isOnline && error is DeferredLoadException;
 
 /// The stale-part failure reloads once per bundle version. Dart uses
 /// [DeferredLoadException] for a network drop too (`Loading … failed: …`); that
