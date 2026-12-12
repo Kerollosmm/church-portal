@@ -68,6 +68,28 @@ describe('Firebase Hosting emulator Content-Security-Policy headers', () => {
     assert.deepEqual(missingRoutes, [], `Routes missing CSP: ${missingRoutes.join(', ')}`);
   });
 
+  test('static MP4 and bundled Flutter JSON/manifest assets return expected Cache-Control headers', async () => {
+    const cases = [
+      ['/assets/assets/video/hero_clouds.mp4', 'public, max-age=604800'],
+      ['/assets/assets/verses/daily_verses.json', 'public, max-age=86400, stale-while-revalidate=604800'],
+      ['/assets/assets/seed/seed.json', 'public, max-age=86400, stale-while-revalidate=604800'],
+      ['/assets/AssetManifest.bin', 'public, max-age=86400, stale-while-revalidate=604800'],
+      ['/assets/AssetManifest.bin.json', 'public, max-age=86400, stale-while-revalidate=604800'],
+      ['/assets/FontManifest.json', 'no-cache'],
+      ['/version.json', 'no-cache, max-age=0, must-revalidate'],
+    ];
+
+    for (const [assetPath, expectedCacheControl] of cases) {
+      const res = await fetchPath(assetPath);
+      assert.equal(res.statusCode, 200, `Expected HTTP 200 for ${assetPath}, got ${res.statusCode}`);
+      assert.equal(
+        res.headers['cache-control'],
+        expectedCacheControl,
+        `Unexpected Cache-Control for ${assetPath}`,
+      );
+    }
+  });
+
   test('firebase.json hosting[0].ignore excludes **/*.map so source maps are never published', () => {
     const config = JSON.parse(fs.readFileSync(FIREBASE_JSON_PATH, 'utf8'));
     const appHosting = config.hosting?.[0];
