@@ -50,21 +50,48 @@ class NextMassPresentation {
 
 /// The single next-mass resolver shared by the public card and the admin
 /// preview, so both name the same service and the same parallel halls.
-NextMassPresentation resolveNextMassPresentation(ScheduleSource source, {required DateTime now}) {
+NextMassPresentation resolveNextMassPresentation(
+  ScheduleSource source, {
+  required DateTime now,
+  ScheduleIndex? index,
+}) {
+  final idx = index ?? ScheduleIndex(liturgies: source.liturgies, seasons: source.seasons);
   final result = computeNextMass(
     liturgies: source.liturgies,
     seasons: source.seasons,
     now: now,
     includeUnannounced: source.includeUnannounced,
+    index: idx,
   );
   final next = result.next;
   if (next == null) {
     return NextMassPresentation(result: result, nowParallel: result.alsoRunning(source.opts));
   }
-  final parallels = _parallelsAroundNext(source, result, next, now);
+  final around = occurrencesAround(
+    liturgies: source.liturgies,
+    seasons: source.seasons,
+    day: CairoTime.startOfDay(CairoTime.fromInstant(next.start)),
+    dayOffset: next.dayOffset,
+    now: now,
+    includeUnannounced: source.includeUnannounced,
+    index: idx,
+  );
+  final parallels = [
+    for (final o in parallelOccurrencesOf(next, around, source.opts))
+      if (!result.shownInNowBox(o, source.opts)) o,
+  ];
+  return _buildNextMassPresentation(result, parallels, source.opts);
+}
+
+NextMassPresentation _buildNextMassPresentation(
+  NextMassResult result,
+  List<LiturgyOccurrence> parallels,
+  ProgramOptions opts,
+) {
+  final next = result.next!;
   return NextMassPresentation(
     result: result,
-    nowParallel: result.alsoRunning(source.opts),
+    nowParallel: result.alsoRunning(opts),
     // One starting later, while the next service runs, is named with its own
     // time («وبعدها ٠٧:٠٠ ص: …»), not «في نفس الوقت» (ADR-053); one already
     // running when it starts stays «في نفس الوقت».
@@ -73,28 +100,31 @@ NextMassPresentation resolveNextMassPresentation(ScheduleSource source, {require
   );
 }
 
+NextMassPresentation _resolveNextMassPresentationCached(_SnapshotDayCache cache) {
+  final result = cache.computeNextMass();
+  final next = result.next;
+  if (next == null) {
+    return NextMassPresentation(result: result, nowParallel: result.alsoRunning(cache.source.opts));
+  }
+  final parallels = _parallelsAroundNextCached(cache, result, next);
+  return _buildNextMassPresentation(result, parallels, cache.source.opts);
+}
+
 /// From that day's real occurrences, so a suppressed or out-of-season service
 /// is never named; with the days either side, so a service crossing midnight
 /// meets the next day's (ADR-049).
-List<LiturgyOccurrence> _parallelsAroundNext(
-  ScheduleSource source,
+List<LiturgyOccurrence> _parallelsAroundNextCached(
+  _SnapshotDayCache cache,
   NextMassResult result,
   LiturgyOccurrence next,
-  DateTime now,
 ) {
-  final around = occurrencesAround(
-    liturgies: source.liturgies,
-    seasons: source.seasons,
-    day: next.start,
-    dayOffset: next.dayOffset,
-    now: now,
-    includeUnannounced: source.includeUnannounced,
-  );
+  final nextDayStart = CairoTime.startOfDay(CairoTime.fromInstant(next.start));
+  final around = cache.around(nextDayStart, next.dayOffset);
   // A service the «يُقام الآن» box already names is not repeated under the
   // next one (ADR-054).
   return [
-    for (final o in parallelOccurrencesOf(next, around, source.opts))
-      if (!result.shownInNowBox(o, source.opts)) o,
+    for (final o in parallelOccurrencesOf(next, around, cache.source.opts))
+      if (!result.shownInNowBox(o, cache.source.opts)) o,
   ];
 }
 
@@ -149,53 +179,226 @@ DayScheduleSnapshot resolveDayScheduleSnapshot(
   required tz.TZDateTime day,
   required DateTime simInstant,
   Iterable<Season>? storedSeasons,
+  ScheduleIndex? index,
 }) {
+  final idx = index ?? ScheduleIndex(liturgies: source.liturgies, seasons: source.seasons);
   final dayStart = CairoTime.startOfDay(CairoTime.fromInstant(day));
-  final around = _around(source, dayStart, simInstant);
+  final cache = _SnapshotDayCache(index: idx, source: source, simInstant: simInstant);
+  final around = cache.around(dayStart, 0);
   final ongoing = _ongoingFromPreviousDay(around, dayStart, simInstant);
-  final occurrences = occurrencesForDay(
-    liturgies: source.liturgies,
-    seasons: source.seasons,
-    day: dayStart,
-    dayOffset: 0,
-    now: simInstant,
-    includeUnannounced: source.includeUnannounced,
-  );
+  final occurrences = cache.getStandard(dayStart, 0);
   return DayScheduleSnapshot(
     dayStart: dayStart,
     simInstant: simInstant,
     seasonsInEffect: _seasonsInEffect(source.seasons, dayStart),
     ongoingFromPreviousDay: ongoing,
     occurrences: occurrences,
-    supersededRegular: _supersededRegular(source, dayStart, simInstant),
+    supersededRegular: cache.supersededRegular(dayStart, occurrences),
     parallelByOccurrenceKey: _parallelsByKey([...ongoing, ...occurrences], around, source.opts),
     // Judged on the stored season, not a preview copy: «include inactive»
     // forces a disabled season on, and a disabled season is never announced.
     announcedBySeasonId: _announcements(storedSeasons ?? source.seasons, simInstant),
-    nextPresentation: resolveNextMassPresentation(source, now: simInstant),
+    nextPresentation: _resolveNextMassPresentationCached(cache),
   );
 }
 
-List<LiturgyOccurrence> _around(ScheduleSource source, tz.TZDateTime dayStart, DateTime simInstant) =>
-    occurrencesAround(
+typedef _CachedDay = ({int dayOffset, List<LiturgyOccurrence> occurrences, DaySeasonalCarryover carryover});
+
+class _SnapshotDayCache {
+  final ScheduleIndex index;
+  final ScheduleSource source;
+  final DateTime simInstant;
+  late final List<Season> visibleSeasons =
+      visibleSeasonsFor(source.seasons, now: simInstant, includeUnannounced: source.includeUnannounced).toList();
+
+  final Map<int, _CachedDay> _standardByDayKey = {};
+  final Map<int, _CachedDay> _carryoverByDayKey = {};
+
+  _SnapshotDayCache({
+    required this.index,
+    required this.source,
+    required this.simInstant,
+  });
+
+  static List<LiturgyOccurrence> _retagOffset(List<LiturgyOccurrence> list, int cachedOffset, int requestedOffset) {
+    if (cachedOffset == requestedOffset) return list;
+    return [for (final o in list) LiturgyOccurrence(o.liturgy, o.start, o.end, requestedOffset)];
+  }
+
+  static bool _sameSeasons(List<Season> a, List<Season> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (!identical(a[i], b[i])) return false;
+    }
+    return true;
+  }
+
+  DaySeasonalCarryover? _priorCarryoverFor(tz.TZDateTime dayStart) {
+    final prevDay = CairoTime.at(dayStart.year, dayStart.month, dayStart.day - 1);
+    final prevKey = tzDayKey(prevDay);
+    return _standardByDayKey[prevKey]?.carryover ?? _carryoverByDayKey[prevKey]?.carryover;
+  }
+
+  List<LiturgyOccurrence> getStandard(tz.TZDateTime dayStart, int dayOffset) {
+    final key = tzDayKey(dayStart);
+    final cached = _standardByDayKey[key];
+    if (cached != null) return _retagOffset(cached.occurrences, cached.dayOffset, dayOffset);
+
+    final resolved = occurrencesForDayWithCarryover(
+      index: index,
+      seasons: source.seasons,
+      day: dayStart,
+      dayOffset: dayOffset,
+      now: simInstant,
+      includeUnannounced: source.includeUnannounced,
+      priorDayCarryover: _priorCarryoverFor(dayStart),
+    );
+    _standardByDayKey[key] = (
+      dayOffset: dayOffset,
+      occurrences: resolved.occurrences,
+      carryover: resolved.carryover,
+    );
+    return resolved.occurrences;
+  }
+
+  List<LiturgyOccurrence> getCarryover(tz.TZDateTime dayStart, int dayOffset) {
+    final key = tzDayKey(dayStart);
+    final cached = _carryoverByDayKey[key];
+    if (cached != null) return _retagOffset(cached.occurrences, cached.dayOffset, dayOffset);
+
+    final carryoverSeasons = carryoverSeasonsForPriorDay(
+      source.seasons,
+      dayStart,
+      now: simInstant,
+      includeUnannounced: source.includeUnannounced,
+    );
+    if (_sameSeasons(carryoverSeasons, visibleSeasons)) {
+      final std = _standardByDayKey[key];
+      if (std != null) {
+        _carryoverByDayKey[key] = std;
+        return _retagOffset(std.occurrences, std.dayOffset, dayOffset);
+      }
+    }
+
+    final resolved = occurrencesForDayWithCarryover(
+      index: index,
+      seasons: carryoverSeasons,
+      day: dayStart,
+      dayOffset: dayOffset,
+      now: null,
+      includeUnannounced: true,
+      priorDayCarryover: _priorCarryoverFor(dayStart),
+    );
+    final entry = (
+      dayOffset: dayOffset,
+      occurrences: resolved.occurrences,
+      carryover: resolved.carryover,
+    );
+    _carryoverByDayKey[key] = entry;
+    if (_sameSeasons(carryoverSeasons, visibleSeasons)) {
+      _standardByDayKey[key] = entry;
+    }
+    return resolved.occurrences;
+  }
+
+  List<LiturgyOccurrence> around(tz.TZDateTime dayStart, int dayOffset) {
+    final prevDay = CairoTime.at(dayStart.year, dayStart.month, dayStart.day - 1);
+    final nextDay = CairoTime.at(dayStart.year, dayStart.month, dayStart.day + 1);
+    return [
+      ...getCarryover(prevDay, dayOffset - 1),
+      ...getStandard(dayStart, dayOffset),
+      ...getStandard(nextDay, dayOffset + 1),
+    ];
+  }
+
+  List<Liturgy> supersededRegular(tz.TZDateTime dayStart, List<LiturgyOccurrence> dayOccurrences) {
+    if (!source.includeUnannounced) {
+      return regularSupersededFromOccurrences(index, dayStart, dayOccurrences);
+    }
+    // When source.includeUnannounced is true, _supersededRegular must still use
+    // includeUnannounced: false. Reuse dayOccurrences when no unannounced season
+    // is active on dayStart or carrying over from the prior day.
+    final prevDay = CairoTime.at(dayStart.year, dayStart.month, dayStart.day - 1);
+    final announcedToday = [
+      for (final s in visibleSeasonsFor(source.seasons, now: simInstant, includeUnannounced: false))
+        if (isSeasonActiveOnDay(s, dayStart)) s,
+    ];
+    final previewToday = [
+      for (final s in visibleSeasons)
+        if (isSeasonActiveOnDay(s, dayStart)) s,
+    ];
+    final announcedPrev = [
+      for (final s in carryoverSeasonsForPriorDay(source.seasons, prevDay, now: simInstant, includeUnannounced: false))
+        if (isSeasonActiveOnDay(s, prevDay)) s,
+    ];
+    final previewPrev = [
+      for (final s in carryoverSeasonsForPriorDay(source.seasons, prevDay, now: simInstant, includeUnannounced: true))
+        if (isSeasonActiveOnDay(s, prevDay)) s,
+    ];
+    if (_sameSeasons(announcedToday, previewToday) && _sameSeasons(announcedPrev, previewPrev)) {
+      return regularSupersededFromOccurrences(index, dayStart, dayOccurrences);
+    }
+    return regularSupersededOn(
       liturgies: source.liturgies,
       seasons: source.seasons,
       day: dayStart,
-      dayOffset: 0,
+      now: simInstant,
+      includeUnannounced: false,
+      index: index,
+    );
+  }
+
+  NextMassResult computeNextMass({
+    Set<String> types = const {'mass'},
+    int lookAheadDays = 7,
+  }) {
+    final cairoNow = CairoTime.fromInstant(simInstant);
+    final today = CairoTime.startOfDay(cairoNow);
+    final running = <LiturgyOccurrence>[];
+    LiturgyOccurrence? next;
+
+    final yesterday = CairoTime.at(today.year, today.month, today.day - 1);
+    final yesterdaySeasons = carryoverSeasonsForPriorDay(
+      source.seasons,
+      yesterday,
       now: simInstant,
       includeUnannounced: source.includeUnannounced,
     );
 
+    bool counts(LiturgyOccurrence o, List<Season> sList) =>
+        types.contains(o.liturgy.type) ||
+        (o.liturgy.seasonKey != null &&
+            sList.any((s) => s.key == o.liturgy.seasonKey && isSeasonActiveAt(s, o.start)));
+
+    for (final o in getCarryover(yesterday, -1)) {
+      if (counts(o, yesterdaySeasons) && o.isHappeningAt(cairoNow)) running.add(o);
+    }
+
+    for (var offset = 0; offset <= lookAheadDays && next == null; offset++) {
+      final d = CairoTime.at(today.year, today.month, today.day + offset);
+      for (final o in getStandard(d, offset)) {
+        if (!counts(o, visibleSeasons)) continue;
+        if (offset == 0 && o.isHappeningAt(cairoNow)) {
+          running.add(o);
+          continue;
+        }
+        if (o.start.isAfter(cairoNow)) {
+          next = o;
+          break;
+        }
+      }
+    }
+    return NextMassResult(
+      happeningNow: running.isEmpty ? null : running.first,
+      runningNow: List.unmodifiable(running),
+      next: next,
+      activeSeasons: activeSeasonsAt(visibleSeasons, cairoNow),
+    );
+  }
+}
+
 List<Season> _seasonsInEffect(Iterable<Season> seasons, tz.TZDateTime dayStart) =>
     [for (final s in seasons) if (isSeasonActiveOnDay(s, dayStart)) s];
-
-List<Liturgy> _supersededRegular(ScheduleSource source, tz.TZDateTime dayStart, DateTime simInstant) =>
-    regularSupersededOn(
-      liturgies: source.liturgies,
-      seasons: source.seasons,
-      day: dayStart,
-      now: simInstant,
-    );
 
 Map<String, bool> _announcements(Iterable<Season> stored, DateTime simInstant) =>
     {for (final s in stored) s.id: isSeasonAnnounced(s, simInstant)};
@@ -210,9 +413,86 @@ List<LiturgyOccurrence> _ongoingFromPreviousDay(
         if (o.start.isBefore(dayStart) && o.end.isAfter(simInstant)) o,
     ];
 
+typedef _SweepOccurrence = ({
+  LiturgyOccurrence occurrence,
+  String placeKey,
+  int startMs,
+  int endMs,
+  String? snapshotKey,
+});
+
+int _occurrenceEndMs(LiturgyOccurrence o) =>
+    (o.liturgy.endMinutes == null ? o.start.add(const Duration(minutes: 1)) : o.end).millisecondsSinceEpoch;
+
 Map<String, List<LiturgyOccurrence>> _parallelsByKey(
   List<LiturgyOccurrence> shown,
   List<LiturgyOccurrence> around,
   ProgramOptions opts,
-) =>
-    {for (final o in shown) occurrenceSnapshotKey(o): parallelOccurrencesOf(o, around, opts)};
+) {
+  final result = <String, List<LiturgyOccurrence>>{};
+  final shownItems = <_SweepOccurrence>[];
+  for (final o in shown) {
+    final key = occurrenceSnapshotKey(o);
+    final pk = liturgyPlaceKey(o.liturgy, opts);
+    if (pk.isEmpty) {
+      result[key] = const [];
+      continue;
+    }
+    result[key] = <LiturgyOccurrence>[];
+    shownItems.add((
+      occurrence: o,
+      placeKey: pk,
+      startMs: o.start.millisecondsSinceEpoch,
+      endMs: _occurrenceEndMs(o),
+      snapshotKey: key,
+    ));
+  }
+  if (shownItems.isEmpty || around.isEmpty) return result;
+
+  final aroundItems = <_SweepOccurrence>[];
+  for (final o in around) {
+    final pk = liturgyPlaceKey(o.liturgy, opts);
+    if (pk.isEmpty) continue;
+    aroundItems.add((
+      occurrence: o,
+      placeKey: pk,
+      startMs: o.start.millisecondsSinceEpoch,
+      endMs: _occurrenceEndMs(o),
+      snapshotKey: null,
+    ));
+  }
+  if (aroundItems.isEmpty) return result;
+
+  shownItems.sort((a, b) => a.startMs.compareTo(b.startMs));
+  aroundItems.sort((a, b) => a.startMs.compareTo(b.startMs));
+
+  final active = <_SweepOccurrence>[];
+  var ptr = 0;
+
+  for (final s in shownItems) {
+    final out = result[s.snapshotKey!]!;
+    // Prune active occurrences that ended at or before s.startMs.
+    active.retainWhere((a) => a.endMs > s.startMs);
+    // Advance ptr for all around occurrences starting at or before s.startMs.
+    while (ptr < aroundItems.length && aroundItems[ptr].startMs <= s.startMs) {
+      final a = aroundItems[ptr++];
+      if (a.endMs > s.startMs) active.add(a);
+    }
+    // All active items overlap s (a.startMs <= s.startMs < a.endMs and s.startMs < s.endMs).
+    for (final a in active) {
+      if (a.occurrence.liturgy.id != s.occurrence.liturgy.id && a.placeKey != s.placeKey) {
+        out.add(a.occurrence);
+      }
+    }
+    // Scan forward for around items starting strictly after s.startMs and before s.endMs.
+    for (var k = ptr; k < aroundItems.length; k++) {
+      final a = aroundItems[k];
+      if (a.startMs >= s.endMs) break;
+      if (a.occurrence.liturgy.id != s.occurrence.liturgy.id && a.placeKey != s.placeKey) {
+        out.add(a.occurrence);
+      }
+    }
+  }
+
+  return result;
+}

@@ -56,8 +56,10 @@ class ValidityWindow {
 
 /// Whether the Cairo calendar date of [day] falls inside the inclusive
 /// `[validFrom, validUntil]` window (`null` = unbounded).
-bool isWithinValidityDates(DateTime? validFrom, DateTime? validUntil, DateTime day) =>
-    ValidityWindow(validFrom: validFrom, validUntil: validUntil).contains(day);
+bool isWithinValidityDates(DateTime? validFrom, DateTime? validUntil, DateTime day) {
+  if (validFrom == null && validUntil == null) return true;
+  return ValidityWindow(validFrom: validFrom, validUntil: validUntil).contains(day);
+}
 
 DateTime _effectiveStartDate(DateTime todayCal, ValidityWindow window) {
   final from = window.fromCal;
