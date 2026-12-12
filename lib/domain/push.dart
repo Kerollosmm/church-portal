@@ -3,6 +3,7 @@
 
 import 'cairo_time.dart';
 import 'features.dart' show FeatureSettings;
+import 'models.dart' show parseHm;
 import 'reminders.dart' show Reminder, isoDate;
 
 /// Notification category offered to users.
@@ -771,6 +772,28 @@ String renderTemplate(String template, Map<String, String> vars) {
     result = result.replaceAll(key, v);
   });
   return result;
+}
+
+final _multiSpaceRe = RegExp(r'[ \t]{2,}');
+
+/// Renders a reminder template and collapses redundant horizontal spaces
+/// (e.g. when `{place}` is empty) while preserving explicit line breaks.
+/// Mirrors `renderReminderTemplate` in `tool/push_config.js` (ADR-162).
+String renderReminderTemplate(String template, Map<String, String> vars) {
+  final rendered = renderTemplate(template, vars);
+  return rendered
+      .split('\n')
+      .map((line) => line.replaceAll(_multiSpaceRe, ' ').trim())
+      .join('\n')
+      .trim();
+}
+
+/// Whether a Cairo `"HH:mm"` send time falls inside Worker quiet hours
+/// (`22:00`–`23:59` or `00:00`–`05:59`), matching `_isQuietHours` in `tool/push_daily.js`.
+bool isWorkerQuietHours(String hm) {
+  final mins = parseHm(hm.trim());
+  if (mins == null) return false;
+  return mins >= 22 * 60 || mins < 6 * 60;
 }
 
 /// Returns a list of placeholders in [text] that are not allowed for [typeId].

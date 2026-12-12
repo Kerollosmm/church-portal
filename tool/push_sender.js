@@ -5,6 +5,13 @@
 import { runWithConcurrency } from './async_pool.js';
 import { batchGetDocs, fetchWithTimeout, isSoftDeleted, patchDoc } from './firestore_rest.js';
 import { resolveFirebaseAuth } from './push_auth.js';
+import {
+  getRemindersSpec,
+  isPushTypeEnabled,
+  isReminderSourceEnabled,
+  leadLabel,
+  renderReminderTemplate,
+} from './push_config.js';
 import { getCairoNow, runDailySeasons } from './push_daily.js';
 import { cairoToUtc, getCairoParts } from './push_reminders.js';
 import {
@@ -537,6 +544,7 @@ function _applyScheduledRowResults(ctx, { row, neededTopics }, topicResults) {
 }
 
 async function _dispatchScheduledRows(ctx) {
+  if (!isPushTypeEnabled(ctx.features, 'announcements') || ctx.dueRows.length === 0) return;
   const tasks = [];
   for (const entry of ctx.dueRows) {
     for (const topic of entry.neededTopics) {
@@ -616,14 +624,43 @@ function _resolveReminderTarget(topicsMap, onceTopic, recurringTopic) {
   return useOnce ? onceTopic : recurringTopic;
 }
 
-function _buildReminderPayload({ item, lead, lang, nowMs, nowIso }) {
+function _pickLang(isEn, enVal, arVal) {
+  return isEn ? enVal : arVal;
+}
+
+function _resolveReminderText(item, lead, lang, remindersSpec) {
+  const isEn = lang === 'en';
+  const leadText = leadLabel(lead, lang);
+  const tplVars = item.tplVars;
+  if (tplVars && typeof tplVars === 'object') {
+    const vars = {
+      event: _pickLang(isEn, tplVars.eventEn, tplVars.eventAr),
+      time: _pickLang(isEn, tplVars.timeEn, tplVars.timeAr),
+      place: _pickLang(isEn, tplVars.placeEn, tplVars.placeAr),
+      lead: leadText,
+      date: tplVars.date || '',
+    };
+    return {
+      title: renderReminderTemplate(_pickLang(isEn, remindersSpec.titleEn, remindersSpec.titleAr), vars),
+      body: renderReminderTemplate(_pickLang(isEn, remindersSpec.bodyEn, remindersSpec.bodyAr), vars),
+    };
+  }
+  const leadVars = { lead: leadText };
+  return {
+    title: renderReminderTemplate(_pickLang(isEn, item.titleEn, item.titleAr), leadVars),
+    body: renderReminderTemplate(_pickLang(isEn, item.bodyEn, item.bodyAr), leadVars),
+  };
+}
+
+function _buildReminderPayload({ item, lead, lang, nowMs, nowIso, remindersSpec }) {
   const yyyymmdd = item.yyyymmdd || '';
+  const { title, body } = _resolveReminderText(item, lead, lang, remindersSpec);
   return {
     nid: `rem_${item.tKey}_${yyyymmdd}_${lead}_${lang}`,
     type: 'reminders',
     lang,
-    title: lang === 'en' ? item.titleEn : item.titleAr,
-    body: lang === 'en' ? item.bodyEn : item.bodyAr,
+    title,
+    body,
     link: item.link || '/',
     eventKey: item.tKey,
     sentAt: nowIso,
@@ -655,23 +692,33 @@ function _collectReminderDispatchTasks(dueReminders, topicsMap, remindersSent, m
 }
 
 async function _sendReminderTask(ctx, task) {
-  const { projectId, token, dryRun, nowMs, nowIso, fetchImpl, subrequestBudget } = ctx;
+  const { projectId, token, dryRun, nowMs, nowIso, fetchImpl, subrequestBudget, remindersSpec } = ctx;
   if (dryRun) return { status: 'dry_run' };
-  const payload = _buildReminderPayload({ item: task.item, lead: task.lead, lang: task.lang, nowMs, nowIso });
+  const payload = _buildReminderPayload({
+    item: task.item,
+    lead: task.lead,
+    lang: task.lang,
+    nowMs,
+    nowIso,
+    remindersSpec,
+  });
   return sendFcmMessage(projectId, token, task.target, payload, fetchImpl, subrequestBudget);
 }
 
 async function _dispatchDueReminders(ctx) {
   const { features, pushPlanDoc, pushTopicsDoc, notifications, resultsSummary, dryRun, nowMs, nowIso, subrequestBudget } = ctx;
-  const remindersTypeEnabled = !Array.isArray(features.pushTypes) || features.pushTypes.includes('reminders');
-  const reminderPlan = remindersTypeEnabled && Array.isArray(pushPlanDoc.reminderPlan) ? pushPlanDoc.reminderPlan : [];
+  const remindersTypeEnabled = isPushTypeEnabled(features, 'reminders');
+  const remindersSpec = getRemindersSpec(features);
+  const rawPlan = remindersTypeEnabled && Array.isArray(pushPlanDoc.reminderPlan) ? pushPlanDoc.reminderPlan : [];
+  const reminderPlan = rawPlan.filter((item) => isReminderSourceEnabled(features, item?.tKey));
   const remindersSent = { ...(notifications.remindersSent || {}) };
   const topicsMap = pushTopicsDoc.topics || null;
   const dueReminders = _collectDueReminders(reminderPlan, nowMs);
 
   const fcmRemaining = Math.max(0, MAX_FCM_SENDS_PER_RUN - resultsSummary.fcmSends);
   const tasks = _collectReminderDispatchTasks(dueReminders, topicsMap, remindersSent, fcmRemaining);
-  const results = await _runFcmTasks(tasks, subrequestBudget, (task) => _sendReminderTask(ctx, task));
+  const reminderCtx = { ...ctx, remindersSpec };
+  const results = await _runFcmTasks(tasks, subrequestBudget, (task) => _sendReminderTask(reminderCtx, task));
 
   let remindersSentCount = 0;
   for (let i = 0; i < tasks.length; i++) {
@@ -753,7 +800,7 @@ async function _loadRunDocs(projectId, token, fetchImpl) {
   };
 }
 
-function _prepareScheduleState(notifications, nowMs) {
+function _prepareScheduleState(notifications, nowMs, announcementsEnabled = true) {
   const rawSchedule = Array.isArray(notifications.schedule) ? notifications.schedule : [];
   const scheduleRows = rawSchedule.map(parseScheduleRow).filter(Boolean);
   const statusMap = { ...(notifications.status || {}) };
@@ -761,7 +808,7 @@ function _prepareScheduleState(notifications, nowMs) {
   const health = { ...(notifications.health || {}) };
 
   _pruneOrphanedStatuses(statusMap, scheduleRows);
-  const dueRows = _selectDueScheduleRows(scheduleRows, statusMap, nowMs);
+  const dueRows = announcementsEnabled ? _selectDueScheduleRows(scheduleRows, statusMap, nowMs) : [];
   return { statusMap, sentLog, health, dueRows };
 }
 
@@ -882,7 +929,12 @@ export async function runPushSender(env, options = {}) {
       return await _handlePushDisabled({ projectId, token, notifications, ...run, sentryInProgress });
     }
 
-    const { statusMap, sentLog, health, dueRows } = _prepareScheduleState(notifications, run.nowMs);
+    const announcementsEnabled = isPushTypeEnabled(features, 'announcements');
+    const { statusMap, sentLog, health, dueRows } = _prepareScheduleState(
+      notifications,
+      run.nowMs,
+      announcementsEnabled,
+    );
     const claim = await _claimDueRows({
       projectId, token, dueRows, statusMap, notifUpdateTime: initialUpdateTime, ...run,
     });
