@@ -3128,6 +3128,17 @@ supersede them.
   3. **Auth-exit & live revocation route cleanup (`lib/ui/admin/admin_page.dart`):** Invoked `popRoutesAboveAdmin(context)` on sign-out (`_AdminPageState._handleSignOut`, `_AdminDashboardState._handleSessionSignOut`), on authenticated-to-signed-out stream transitions in `_AdminPageState`, and on allowed-to-disallowed/error transitions in `_AdminCheckGateState` (stopped, expired, or removed accounts).
 - **Consequences:** All 12 collection item editors report dirty edits to `AdminSessionGuard` and trigger `confirmDiscardChanges` at the 30-minute idle limit; the 60-second idle warning banner remains visible and hit-testable above `DocEditor`, `PagePreviewScreen`, and modal dialogs at 320px width and 200% text scale in RTL Arabic; zero pushed routes or active dirty browser listeners remain after sign-out or revocation. Zero public-route, `go_router`, `firestore.rules`, or `main.dart.js` changes (all edits stay inside the deferred `/admin` chunk). Covered by `test/admin/session_policy_test.dart` and `test/admin/unsaved_test.dart`.
 
+## ADR-165 — Scope `ci.yml` Push Trigger to `main` and Guard `main` Concurrency (`stitch/ci-scope-main-push-and-concurrency-jm1`)
+
+- **Context:** `.github/workflows/ci.yml` previously triggered on both `push` for `branches: ['**']` and `pull_request` with `concurrency.group: ci-${{ github.ref }}` and unconditional `cancel-in-progress: true`. Every push to an open in-repo pull request therefore launched two parallel `CI` runs (one on `refs/heads/<branch>` and one on `refs/pull/<n>/merge`), doubling GitHub Actions runner usage, while rapid merges to `main` cancelled active `main` CI verification runs in `ci-refs/heads/main`.
+- **Decision:**
+  1. **Scope `push` to `main` (`.github/workflows/ci.yml`):** Restricted `on.push.branches` from `['**']` to `[main]`, matching `.github/workflows/deploy.yml`, while keeping `on.pull_request` unfiltered (no branch or path filters) so all in-repo, fork, and docs-only pull requests continue reporting required `analyze-test-build` and `firestore-rules` checks.
+  2. **Manual branch runs (`workflow_dispatch`):** Added `workflow_dispatch:` under `on` so contributors can still run `CI` on demand for any feature branch prior to opening a pull request.
+  3. **Guard `main` concurrency (`cancel-in-progress`):** Kept `concurrency.group: ci-${{ github.ref }}` and changed `cancel-in-progress` to `${{ github.ref != 'refs/heads/main' }}`, so superseded PR/branch runs still cancel immediately while `main` runs complete without interruption.
+  4. **Docs sync (`docs/memory-bank/08-dev-workflow.md`, `documentation/architecture.md`):** Updated both English memory-bank and Arabic architecture CI/CD tables in the same PR.
+- **Consequences:** Open in-repo PRs trigger a single `CI` run per push instead of two; rapid merges to `main` execute `CI` sequentially without cancelling active `main` checks; all job IDs, pinned action versions, script paths, and verification gates in `ci.yml` remain unchanged. Zero application code, `firestore.rules`, `deploy.yml`, `android.yml`, or seed changes.
+
+
 
 
 
