@@ -49,9 +49,10 @@ The `lib/data` layer manages all local persistence, remote networking, platform 
 - [`AppCheckPlan`](app_check_providers.dart#L12): Chosen provider plan across web, Android, Apple, and debug targets.
 - [`selectAppCheckPlan`](app_check_providers.dart#L45): Provider selection algorithm based on platform and debug configuration.
 - [`ensureAppCheckActivated`](app_check_providers.dart#L83): Lazy activation of App Check on first assistant request (deferred with `/ask`).
-- [`ErrorReportingGate`](error_reporting.dart#L22): Reactive gate synchronizing error reporting with the admin feature switch.
-- [`ErrorReporting`](error_reporting.dart#L143): Global telemetry entry point managing Sentry lifecycle and breadcrumbs.
-- [`scrubEvent`](error_reporting.dart#L71), [`scrubBreadcrumb`](error_reporting.dart#L119): Sanitizers eliminating PII, query params, and sensitive contexts.
+- [`ErrorReportingGate`](error_reporting.dart#L24): Reactive gate synchronizing error reporting with the admin feature switch.
+- [`ErrorReporting`](error_reporting.dart#L75): Lightweight, Sentry-free telemetry facade managing early-boot handlers, bounded pre-init buffering, and deferred backend loading.
+- [`ErrorReportingBackend`](error_reporting_backend.dart#L42), [`loadErrorReportingBackend`](error_reporting_loader.dart#L5): Conditional platform loader (`error_reporting_loader_web.dart` uses `deferred as` on web; `error_reporting_loader_io.dart` loads directly on Android/VM).
+- [`SentryErrorReporting`](error_reporting_sentry.dart#L168), [`scrubEvent`](error_reporting_sentry.dart#L55), [`scrubBreadcrumb`](error_reporting_sentry.dart#L95): Deferred Sentry SDK backend and sanitizers eliminating PII, query params, and sensitive contexts.
 - [`installSentryJsGate`](sentry_js_gate.dart#L4): Browser-level gate ensuring web window errors adhere to admin switch and PII scrubbing.
 
 ### AI Assistant & Device Local Stores
