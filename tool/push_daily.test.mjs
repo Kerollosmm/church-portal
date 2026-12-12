@@ -14,6 +14,7 @@ import {
   TRASH_COLLECTIONS,
   TRASH_QUERY_CONCURRENCY,
   extractInlineMediaIds,
+  getCairoNow,
   purgeExpiredTrash,
   runDailySeasons,
 } from './push_daily.js';
@@ -1165,5 +1166,35 @@ describe('purgeExpiredTrash field masks and bounded parallel queries', () => {
       masked.avgMs < unmasked.avgMs,
       `expected masked batchGet (${masked.avgMs.toFixed(2)}ms) to be faster than unmasked (${unmasked.avgMs.toFixed(2)}ms)`,
     );
+  });
+});
+
+describe('getCairoNow singleton formatters', () => {
+  test('reuses hoisted Intl.DateTimeFormat instances across repeated calls and formats EET/EEST accurately', () => {
+    const cases = [
+      { label: 'winter EET morning', iso: '2026-12-12T08:03:00.000Z', expected: { dateIso: '2026-12-12', hhmm: '10:03' } },
+      { label: 'winter EET day rollover', iso: '2027-01-06T22:15:00.000Z', expected: { dateIso: '2027-01-07', hhmm: '00:15' } },
+      { label: 'summer EEST morning', iso: '2026-07-15T06:30:00.000Z', expected: { dateIso: '2026-07-15', hhmm: '09:30' } },
+      { label: 'summer EEST day rollover', iso: '2026-07-15T21:05:00.000Z', expected: { dateIso: '2026-07-16', hhmm: '00:05' } },
+    ];
+
+    let dtfCalls = 0;
+    const OrigDTF = globalThis.Intl.DateTimeFormat;
+    globalThis.Intl.DateTimeFormat = function (...args) {
+      dtfCalls++;
+      return new OrigDTF(...args);
+    };
+    try {
+      for (const { label, iso, expected } of cases) {
+        assert.deepEqual(getCairoNow(new Date(iso)), expected, label);
+      }
+      // Repeat calls to confirm zero allocations on warm paths
+      for (let i = 0; i < 10; i++) {
+        getCairoNow(new Date('2026-12-12T08:03:00.000Z'));
+      }
+    } finally {
+      globalThis.Intl.DateTimeFormat = OrigDTF;
+    }
+    assert.equal(dtfCalls, 0, 'expected 0 Intl.DateTimeFormat allocations after module load');
   });
 });
