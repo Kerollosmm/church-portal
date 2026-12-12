@@ -852,48 +852,54 @@ _IndexedSearchEntry? _indexChurchContact(ChurchSettings s, FeatureSettings f) {
   );
 }
 
-List<_IndexedSearchEntry> _indexChurchHistory(ChurchSettings s, FeatureSettings f) {
-  final entries = <_IndexedSearchEntry>[];
-  final aboutEnabled = f.routeEnabled('/about');
+_IndexedSearchEntry? _indexChurchHistoryEntry(ChurchSettings s, bool aboutEnabled) {
   final hasBishop = s.bishopAr.trim().isNotEmpty || s.bishopEn.trim().isNotEmpty;
   final hasHistory = s.historyAr.trim().isNotEmpty || s.historyEn.trim().isNotEmpty;
-  if (hasBishop || hasHistory) {
-    entries.add(_indexEntry(
-      SearchResult(
-        kind: SearchResultKind.churchInfo,
-        id: 'church-history',
-        titleAr: 'تاريخ الكنيسة والأسقف',
-        titleEn: 'Church history & bishop',
-        subtitleAr: s.bishopAr.isNotEmpty ? s.bishopAr : s.historyAr,
-        subtitleEn: s.bishopEn.isNotEmpty ? s.bishopEn : s.historyEn,
-        route: aboutEnabled ? _highlightRoute('/about', 'history') : '/',
-      ),
-      [s.bishopAr, s.bishopEn, s.historyAr, s.historyEn],
-      [
-        if (hasBishop) _DeepField(labelAr: 'الأسقف', labelEn: 'bishop', textAr: s.bishopAr, textEn: s.bishopEn),
-        if (hasHistory)
-          _DeepField(labelAr: 'تاريخ الكنيسة', labelEn: 'church history', textAr: s.historyAr, textEn: s.historyEn),
-      ],
-    ));
-  }
-  if (s.altars.isNotEmpty) {
-    final altarsAr = _joinParts([for (final a in s.altars) a.nameAr]);
-    final altarsEn = _joinParts([for (final a in s.altars) a.nameEn.isNotEmpty ? a.nameEn : a.nameAr]);
-    entries.add(_indexEntry(
-      SearchResult(
-        kind: SearchResultKind.churchInfo,
-        id: 'church-altars',
-        titleAr: 'مذابح الكنيسة',
-        titleEn: 'Church altars',
-        subtitleAr: altarsAr,
-        subtitleEn: altarsEn,
-        route: aboutEnabled ? _highlightRoute('/about', 'altars') : '/',
-      ),
-      const [],
-      [_DeepField(labelAr: 'المذابح', labelEn: 'altars', textAr: altarsAr, textEn: altarsEn)],
-    ));
-  }
-  return entries;
+  if (!hasBishop && !hasHistory) return null;
+  return _indexEntry(
+    SearchResult(
+      kind: SearchResultKind.churchInfo,
+      id: 'church-history',
+      titleAr: 'تاريخ الكنيسة والأسقف',
+      titleEn: 'Church history & bishop',
+      subtitleAr: s.bishopAr.isNotEmpty ? s.bishopAr : s.historyAr,
+      subtitleEn: s.bishopEn.isNotEmpty ? s.bishopEn : s.historyEn,
+      route: aboutEnabled ? _highlightRoute('/about', 'history') : '/',
+    ),
+    [s.bishopAr, s.bishopEn, s.historyAr, s.historyEn],
+    [
+      if (hasBishop) _DeepField(labelAr: 'الأسقف', labelEn: 'bishop', textAr: s.bishopAr, textEn: s.bishopEn),
+      if (hasHistory)
+        _DeepField(labelAr: 'تاريخ الكنيسة', labelEn: 'church history', textAr: s.historyAr, textEn: s.historyEn),
+    ],
+  );
+}
+
+_IndexedSearchEntry? _indexChurchAltarsEntry(ChurchSettings s, bool aboutEnabled) {
+  if (s.altars.isEmpty) return null;
+  final altarsAr = _joinParts([for (final a in s.altars) a.nameAr]);
+  final altarsEn = _joinParts([for (final a in s.altars) a.nameEn.isNotEmpty ? a.nameEn : a.nameAr]);
+  return _indexEntry(
+    SearchResult(
+      kind: SearchResultKind.churchInfo,
+      id: 'church-altars',
+      titleAr: 'مذابح الكنيسة',
+      titleEn: 'Church altars',
+      subtitleAr: altarsAr,
+      subtitleEn: altarsEn,
+      route: aboutEnabled ? _highlightRoute('/about', 'altars') : '/',
+    ),
+    const [],
+    [_DeepField(labelAr: 'المذابح', labelEn: 'altars', textAr: altarsAr, textEn: altarsEn)],
+  );
+}
+
+List<_IndexedSearchEntry> _indexChurchHistory(ChurchSettings s, FeatureSettings f) {
+  final aboutEnabled = f.routeEnabled('/about');
+  return [
+    ?_indexChurchHistoryEntry(s, aboutEnabled),
+    ?_indexChurchAltarsEntry(s, aboutEnabled),
+  ];
 }
 
 List<_IndexedSearchEntry> _indexChurchInfo(SiteSearchInput input) {
