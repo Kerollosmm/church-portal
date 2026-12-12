@@ -1028,4 +1028,162 @@ function _makeCheckpointFetch(state) {
     const removeCalls = state.iidOps.filter((o) => o.op === 'batchRemove').length;
     assert.ok(removeCalls <= IID_CONCURRENCY, `dead prevToken should short-circuit after first wave (removeCalls=${removeCalls})`);
   });
+
+  function _makeDisjointWriteFetch({ failMeta, events, onWriteState }) {
+    let writeInFlight = 0;
+    let maxWriteInFlight = 0;
+    return async (url, init = {}) => {
+      if (url.includes(':runQuery')) {
+        return new Response(JSON.stringify([{
+          document: {
+            name: 'projects/p/databases/(default)/documents/push_queue/q-disjoint',
+            fields: toFirestoreFields({
+              token: 'tok-disjoint-' + 'x'.repeat(100),
+              want: FIXED_TOPICS,
+              createdAt: '2026-12-09T09:00:00Z',
+            }),
+          },
+        }]), { status: 200 });
+      }
+      if (url.includes(':batchGet')) {
+        return new Response(JSON.stringify([
+          { missing: 'projects/p/databases/(default)/documents/meta/push_topics' },
+          { missing: 'projects/p/databases/(default)/documents/meta/push_rate' },
+          { missing: 'projects/p/databases/(default)/documents/meta/push_plan' },
+        ]), { status: 200 });
+      }
+      if (url.includes('iid.googleapis.com')) {
+        const body = JSON.parse(init.body);
+        return new Response(JSON.stringify({ results: body.registration_tokens.map(() => ({})) }), { status: 200 });
+      }
+      if (url.includes('meta/push_topics') || url.includes(':commit')) {
+        const label = url.includes(':commit') ? 'commit' : 'meta';
+        events.push(`${label}_start`);
+        writeInFlight++;
+        if (writeInFlight > maxWriteInFlight) maxWriteInFlight = writeInFlight;
+        onWriteState(maxWriteInFlight);
+        await new Promise((r) => setTimeout(r, 40));
+        writeInFlight--;
+        events.push(`${label}_end`);
+        if (label === 'meta' && failMeta) {
+          return new Response('Internal Server Error', { status: 500 });
+        }
+        return new Response(JSON.stringify({ writeResults: [{}] }), { status: 200 });
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    };
+  }
+
+  test('executes setDocRest(meta/push_topics) and commitWrites(push_queue/*) concurrently in parallel', async () => {
+    const events = [];
+    let maxWriteInFlight = 0;
+    const sa = { project_id: 'p', client_email: 'x@sa.test', private_key: 'k' };
+    const fetchImpl = _makeDisjointWriteFetch({
+      failMeta: false,
+      events,
+      onWriteState: (m) => { maxWriteInFlight = m; },
+    });
+
+    const res = await runPushQueueDrain(
+      { FIREBASE_SERVICE_ACCOUNT: JSON.stringify(sa) },
+      { fetchImpl, now: new Date('2026-12-09T10:00:00Z'), mintToken: async () => 'tok' },
+    );
+
+    assert.equal(res.status, 'ok');
+    assert.equal(res.deleted, 1);
+    assert.equal(maxWriteInFlight, 2, `expected meta/push_topics and commitWrites in-flight together, events=${events.join(',')}`);
+  });
+
+  test('meta/push_topics HTTP 500 still commits push_queue deletes before rethrowing', async () => {
+    const events = [];
+    const sa = { project_id: 'p', client_email: 'x@sa.test', private_key: 'k' };
+    const fetchImpl = _makeDisjointWriteFetch({
+      failMeta: true,
+      events,
+      onWriteState: () => {},
+    });
+
+    await assert.rejects(
+      () => runPushQueueDrain(
+        { FIREBASE_SERVICE_ACCOUNT: JSON.stringify(sa) },
+        { fetchImpl, now: new Date('2026-12-09T10:00:00Z'), mintToken: async () => 'tok' },
+      ),
+      /500/,
+    );
+
+    assert.ok(events.includes('commit_start'), 'commitWrites must start even when meta/push_topics fails');
+    assert.ok(events.includes('commit_end'), 'commitWrites must finish before meta/push_topics error is rethrown');
+  });
+
+  function _makeBenchDrainFetch({ remTopics, dropTopics, activeEventKeys, perCallMs, stats }) {
+    return async (url, init = {}) => {
+      if (url.includes(':runQuery')) {
+        return new Response(JSON.stringify([{
+          document: {
+            name: 'projects/p/databases/(default)/documents/push_queue/q-bench',
+            fields: toFirestoreFields({
+              token: 'tok-bench-' + 'x'.repeat(100),
+              want: FIXED_TOPICS,
+              rem: remTopics.join(','),
+              drop: dropTopics.join(','),
+              createdAt: '2026-12-09T09:00:00Z',
+            }),
+          },
+        }]), { status: 200 });
+      }
+      if (url.includes(':batchGet')) {
+        return new Response(JSON.stringify([
+          { missing: 'projects/p/databases/(default)/documents/meta/push_topics' },
+          { missing: 'projects/p/databases/(default)/documents/meta/push_rate' },
+          { found: { name: 'projects/p/databases/(default)/documents/meta/push_plan', fields: toFirestoreFields({ activeEventKeys }) } },
+        ]), { status: 200 });
+      }
+      if (url.includes('iid.googleapis.com')) {
+        const isRemove = url.includes(':batchRemove');
+        if (!isRemove && stats.removeCompleted < dropTopics.length) stats.addBeforeRemoveDone = true;
+        stats.inFlight++;
+        if (stats.inFlight > stats.maxInFlight) stats.maxInFlight = stats.inFlight;
+        await new Promise((r) => setTimeout(r, perCallMs));
+        stats.inFlight--;
+        if (isRemove) stats.removeCompleted++;
+        const body = JSON.parse(init.body);
+        return new Response(JSON.stringify({ results: body.registration_tokens.map(() => ({})) }), { status: 200 });
+      }
+      if (url.includes('meta/push_topics') || url.includes(':commit')) {
+        return new Response(JSON.stringify({ writeResults: [{}] }), { status: 200 });
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    };
+  }
+
+  test('20-call IID drain achieves >2.5x wall-clock speedup over serial baseline within IID_CONCURRENCY', async () => {
+    const remTopics = Array.from({ length: 8 }, (_, i) => `web_rem_lit-b${i}_20261215_60_ar`);
+    const dropTopics = Array.from({ length: 8 }, (_, i) => `web_rem_lit-d${i}_20261215_60_ar`);
+    const activeEventKeys = [
+      ...Array.from({ length: 8 }, (_, i) => `lit-b${i}`),
+      ...Array.from({ length: 8 }, (_, i) => `lit-d${i}`),
+    ];
+
+    const perCallMs = 50;
+    const stats = { inFlight: 0, maxInFlight: 0, removeCompleted: 0, addBeforeRemoveDone: false };
+    const fetchImpl = _makeBenchDrainFetch({ remTopics, dropTopics, activeEventKeys, perCallMs, stats });
+    const sa = { project_id: 'p', client_email: 'x@sa.test', private_key: 'k' };
+
+    const startMs = Date.now();
+    const res = await runPushQueueDrain(
+      { FIREBASE_SERVICE_ACCOUNT: JSON.stringify(sa) },
+      { fetchImpl, now: new Date('2026-12-09T10:00:00Z'), mintToken: async () => 'tok' },
+    );
+    const elapsedMs = Date.now() - startMs;
+    const serialBaselineMs = 20 * perCallMs;
+
+    assert.equal(res.status, 'ok');
+    assert.equal(res.iidCalls, 20);
+    assert.equal(stats.addBeforeRemoveDone, false);
+    assert.equal(stats.maxInFlight, IID_CONCURRENCY);
+    assert.ok(
+      elapsedMs < serialBaselineMs / 2.5,
+      `expected >2.5x speedup over ${serialBaselineMs}ms serial baseline, got ${elapsedMs}ms`,
+    );
+  });
 });
