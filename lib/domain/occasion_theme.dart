@@ -1185,3 +1185,10 @@ class ThemeResolution {
   final String? seasonKey;
   const ThemeResolution(this.theme, this.source, [this.range, this.seasonKey]);
 }
+
+final _localeTagSep = RegExp(r'[-_]');
+
+/// Whether [languageCode] uses a joined cursive script (Arabic) where non-zero
+/// Material 3 `letterSpacing` breaks glyph connections in Flutter/CanvasKit.
+bool localeNeedsZeroLetterSpacing(String languageCode) =>
+    languageCode.trim().toLowerCase().split(_localeTagSep).first == 'ar';

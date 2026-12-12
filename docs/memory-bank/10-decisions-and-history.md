@@ -3065,6 +3065,14 @@ supersede them.
   3. **Graceful `consumeAssistantQuota` fallback & PII-free Sentry warning (`tool/assistant_worker.js`, `tool/worker_sentry.js`, `tool/cf_push_worker.js`):** Extract shared `buildSentryStoreRequest`/`scrubSentryText` into `tool/worker_sentry.js` (also scrubbing IPs and emails per ADR-034). Wrap `PUSH_KV.get` (`safeInvokePromise`) and `PUSH_KV.put` (`writeQuotaToKv`) in `try/catch`, fall back cleanly to an isolate in-memory degraded rate-limit bucket on KV errors without overwriting KV after a read failure, and emit a throttled, PII-free Sentry warning (`level: 'warning'`, `tags.section: 'assistant_quota'`).
 - **Consequences:** Zero `PUSH_KV.put` writes under forged unknown-`kid` floods when Google's JWKS has not rotated; legitimate `/assistant` requests never return HTTP 500 on KV quota 429 or transient KV errors; zero Dart, `firestore.rules`, or `wrangler.toml` changes (requires manual `npx wrangler deploy` after merge). Covered by unit tests in `tool/assistant_worker.test.mjs` and `tool/cf_push_worker.test.mjs`.
 
+## ADR-155 (assigned at merge) — Locale-Aware Arabic Letter-Spacing Zeroing in Theme Builder (`stitch/fix-arabic-theme-letter-spacing-jm1`)
+
+- **Context:** Flutter's Material 3 `Typography.material2021()` (`englishLike2021` and `tall2021`) assigns non-zero `letterSpacing` to 9 of 15 `TextTheme` roles (`displayLarge` `-0.25`, `titleMedium` `0.15`, `titleSmall` `0.1`, `labelLarge` `0.1`, `labelMedium` `0.5`, `labelSmall` `0.5`, `bodyLarge` `0.5`, `bodyMedium` `0.25`, `bodySmall` `0.4`). `buildTheme(Locale locale, ...)` in `lib/core/theme.dart` did not inspect `locale` or clear `letterSpacing`, causing CanvasKit/Flutter to insert gaps between joined cursive Arabic glyphs across public pages and the admin dashboard.
+- **Decision:**
+  1. **Pure domain rule (`lib/domain/occasion_theme.dart`):** Added `localeNeedsZeroLetterSpacing(String languageCode)` returning `true` when the normalized primary subtag is `'ar'` (pure Dart, unit-tested without widgets).
+  2. **Theme builder (`lib/core/theme.dart`):** In `buildTheme`, when `localeNeedsZeroLetterSpacing(locale.languageCode)` is `true`, `_zeroLetterSpacing` explicitly sets `letterSpacing: 0` on all 15 `TextTheme` (and `primaryTextTheme`) styles so the non-null `0.0` value survives `MaterialApp`'s `ThemeData.localize(..., Typography.tall2021)`. English (`en`) leaves all styles untouched to preserve Material 3 tracking, and explicit LTR phone number overrides (`PhoneRow` `0.5`, `Footer` `0.4`) remain intact in both locales.
+- **Consequences:** All Arabic headings, body paragraphs, labels, chips, and buttons render with continuous cursive joins across public and admin screens; zero new fonts, packages, or web bundle overhead; existing font families, weights, line heights, and contrast tokens are unchanged. Covered by `test/theme_letter_spacing_test.dart`.
+
 
 
 
