@@ -105,29 +105,43 @@ class ScheduleIndex {
   }) {
     var i = 0;
     for (final l in liturgies) {
-      liturgyOrder[l] = i++;
-      final key = l.seasonKey;
-      final date = l.date;
-      if (key == null) {
-        if (date != null) {
-          (regularByDate[storedDateDayKey(date)] ??= []).add(l);
-        } else if (l.weekday case final w? when w >= 1 && w <= 7) {
-          regularByWeekday[w].add(l);
-        }
-      } else {
-        final b = seasonalByKey[key] ??= SeasonLiturgyBucket();
-        b.all.add(l);
-        if (!l.sample) b.hasReal = true;
-        if (date != null) {
-          (b.byDate[storedDateDayKey(date)] ??= []).add(l);
-          if (!l.sample) b.datedReal.add(l);
-        } else {
-          if (!l.sample && l.startMinutes != null) b.hasUndatedRealWithStart = true;
-          if (l.weekday case final w? when w >= 1 && w <= 7) {
-            b.byWeekday[w].add(l);
-          }
-        }
-      }
+      _indexLiturgy(l, i++);
+    }
+  }
+
+  void _indexLiturgy(Liturgy l, int order) {
+    liturgyOrder[l] = order;
+    final key = l.seasonKey;
+    final date = l.date;
+    if (key == null) {
+      _indexRegularLiturgy(l, date);
+      return;
+    }
+    _indexSeasonalLiturgy(l, key, date);
+  }
+
+  void _indexRegularLiturgy(Liturgy l, DateTime? date) {
+    if (date != null) {
+      (regularByDate[storedDateDayKey(date)] ??= []).add(l);
+      return;
+    }
+    if (l.weekday case final w? when w >= 1 && w <= 7) {
+      regularByWeekday[w].add(l);
+    }
+  }
+
+  void _indexSeasonalLiturgy(Liturgy l, String key, DateTime? date) {
+    final b = seasonalByKey.putIfAbsent(key, SeasonLiturgyBucket.new);
+    b.all.add(l);
+    if (!l.sample) b.hasReal = true;
+    if (date != null) {
+      (b.byDate[storedDateDayKey(date)] ??= []).add(l);
+      if (!l.sample) b.datedReal.add(l);
+      return;
+    }
+    if (!l.sample && l.startMinutes != null) b.hasUndatedRealWithStart = true;
+    if (l.weekday case final w? when w >= 1 && w <= 7) {
+      b.byWeekday[w].add(l);
     }
   }
 
@@ -138,18 +152,20 @@ class ScheduleIndex {
     if (bucket.hasUndatedRealWithStart) return true;
     if (!s.active) return false;
     for (final l in bucket.datedReal) {
-      if (l.startMinutes == null) continue;
-      final date = l.date!;
-      if (!_indexDateInSeason(date, s)) continue;
-      final d = CairoTime.calendarDate(date);
-      final o = buildLiturgyOccurrence(l, CairoTime.at(d.year, d.month, d.day), 0);
-      if (o != null &&
-          (s.startsAt == null || !o.start.isBefore(s.startsAt!)) &&
-          (s.endsAt == null || o.start.isBefore(s.endsAt!))) {
-        return true;
-      }
+      if (_datedRealLiturgyHasOccurrenceInSeason(l, s)) return true;
     }
     return false;
+  }
+
+  bool _datedRealLiturgyHasOccurrenceInSeason(Liturgy l, Season s) {
+    if (l.startMinutes == null) return false;
+    final date = l.date;
+    if (date == null || !_indexDateInSeason(date, s)) return false;
+    final d = CairoTime.calendarDate(date);
+    final o = buildLiturgyOccurrence(l, CairoTime.at(d.year, d.month, d.day), 0);
+    if (o == null) return false;
+    if (s.startsAt != null && o.start.isBefore(s.startsAt!)) return false;
+    return s.endsAt == null || o.start.isBefore(s.endsAt!);
   }
 
   /// Indexed `_hasOwnDatedRealService` check using the pre-partitioned bucket.
@@ -168,15 +184,28 @@ class ScheduleIndex {
     var flags = 0;
     final dated = regularByDate[tzDayKey(dayStart)];
     if (dated != null) {
-      for (final l in dated) {
-        if (!l.visible || !l.replacesDay || l.type != 'mass' || l.startMinutes == null) continue;
-        flags |= 1;
-        if (!l.sample) return 3;
-      }
+      final datedFlags = _replacesDayMassFlags(dated);
+      if (datedFlags == 3) return 3;
+      flags = datedFlags;
     }
-    for (final l in regularByWeekday[dayStart.weekday]) {
-      if (!l.visible || !l.replacesDay || l.type != 'mass' || l.startMinutes == null) continue;
-      if ((l.validFrom != null || l.validUntil != null) && !isWithinValidityDates(l.validFrom, l.validUntil, dayStart)) {
+    final weekdayFlags = _replacesDayMassFlags(
+      regularByWeekday[dayStart.weekday],
+      dayStart: dayStart,
+    );
+    if (weekdayFlags == 3) return 3;
+    return flags | weekdayFlags;
+  }
+
+  static bool _isReplacesDayMass(Liturgy l) =>
+      l.visible && l.replacesDay && l.type == 'mass' && l.startMinutes != null;
+
+  int _replacesDayMassFlags(Iterable<Liturgy> liturgies, {tz.TZDateTime? dayStart}) {
+    var flags = 0;
+    for (final l in liturgies) {
+      if (!_isReplacesDayMass(l)) continue;
+      if (dayStart != null &&
+          (l.validFrom != null || l.validUntil != null) &&
+          !isWithinValidityDates(l.validFrom, l.validUntil, dayStart)) {
         continue;
       }
       flags |= 1;
