@@ -10,6 +10,7 @@ import 'package:church_portal/data/app_updater.dart';
 import 'package:church_portal/data/content_repository.dart';
 import 'package:church_portal/data/media_repository.dart';
 import 'package:church_portal/data/seed_data.dart';
+import 'package:church_portal/domain/assistant_conversation.dart';
 import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/custom_content.dart';
 import 'package:church_portal/domain/features.dart';
@@ -652,11 +653,13 @@ void main() {
       tester.view.physicalSize = const Size(900, 1600);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
+      final pending = Completer<String?>();
       await tester.pumpWidget(ProviderScope(
         overrides: [
           repositoryProvider.overrideWithValue(SeedRepository(_seed())),
           nowProvider.overrideWith((ref) => Stream.value(_now)),
           assistantVisibleProvider.overrideWithValue(true),
+          assistantModelProvider.overrideWithValue(_PendingAssistantModel(pending)),
         ],
         child: MaterialApp(
           locale: const Locale('en'),
@@ -676,7 +679,8 @@ void main() {
       final live = find.ancestor(of: spinner, matching: find.byWidgetPredicate(isLiveRegion));
       expect(live, findsOneWidget);
       expect(tester.widget<Semantics>(live).properties.label, 'Sending…');
-      await tester.pumpAndSettle(); // no Firebase here: the turn ends with an error message
+      pending.complete('Friday at 7:00 AM');
+      await tester.pumpAndSettle();
     });
 
     testWidgets('ActionChipButton exposes its semantic label as a button', (tester) async {
@@ -3075,4 +3079,24 @@ class _FakeAdminRepo extends AdminBackend {
       c.close();
     }
   }
+}
+
+class _PendingAssistantModel implements AssistantModel {
+  final Completer<String?> pending;
+  const _PendingAssistantModel(this.pending);
+
+  @override
+  Future<void> warmUp() async {}
+
+  @override
+  Future<void> refreshToken() async {}
+
+  @override
+  Future<String?> generate({
+    required String model,
+    required String instruction,
+    required List<AssistantTurn> history,
+    required String prompt,
+  }) =>
+      pending.future;
 }

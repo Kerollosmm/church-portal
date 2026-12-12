@@ -460,7 +460,7 @@ void main() {
     });
 
     test('other model errors (App Check, network) are an error, not a fallback', () async {
-      final m = _FakeModel(errorFor: {'gemini-3.1-flash-lite': Exception('403 App Check token is invalid')});
+      final m = _FakeModel(errorFor: {'gemini-3.1-flash-lite': Exception('App Check token is invalid')});
       final c = AssistantConversation(m, defaultModel: 'gemini-3.1-flash-lite');
       expect((await _ask(c, 'q')).outcome, AssistantOutcome.error);
       // Retried once automatically, never a model switch.
@@ -481,7 +481,8 @@ void main() {
       final q = AssistantConversation(quota, defaultModel: 'd', retryDelay: Duration.zero);
       expect((await _ask(q, 'q')).outcome, AssistantOutcome.error);
       expect(quota.calls, hasLength(1));
-      expect(isRetryableAssistantError(Exception('403 App Check token is invalid')), isTrue);
+      expect(isRetryableAssistantError(Exception('App Check token is invalid')), isTrue);
+      expect(isRetryableAssistantError(Exception('403 App Check token is invalid')), isFalse);
       expect(isRetryableAssistantError(TimeoutException('45 s')), isTrue);
       expect(
         isRetryableAssistantError(

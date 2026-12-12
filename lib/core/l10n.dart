@@ -179,6 +179,30 @@ const Map<String, List<String>> _strings = {
   'schedule': ['المواعيد', 'Schedule'],
   'askTitle': ['اسأل الكنيسة', 'Ask the church'],
   'askUnavailable': ['المساعد غير متاح حاليًا.', 'The assistant is not available right now.'],
+  'askErrorOffline': [
+    'مفيش اتصال بالإنترنت دلوقتي. راجع الاتصال وحاول تاني، أو تواصل معنا.',
+    'You appear to be offline right now. Check your connection and try again, or contact us.',
+  ],
+  'askErrorOverloaded': [
+    'المساعد مشغول شوية دلوقتي بسبب ضغط الطلبات. استنى لحظة وحاول تاني، أو تواصل معنا.',
+    'The assistant is busy right now due to high demand. Please wait a moment and try again, or contact us.',
+  ],
+  'askErrorTimeout': [
+    'الرد اتأخر شوية بسبب بطء الاتصال. حاول مرة تانية، أو تواصل معنا مباشرة.',
+    'The reply took too long on a slow connection. Please try again, or contact us directly.',
+  ],
+  'askErrorThrottled': [
+    'الخدمة مش متاحة مؤقتًا على الجهاز ده. تقدر تتواصل مع الكنيسة مباشرة من صفحة التواصل.',
+    'The assistant is temporarily unavailable on this device. You can reach the church directly via the contact page.',
+  ],
+  'askErrorUnconfigured': [
+    'المساعد مش مفعّل في النسخة دي من التطبيق. تقدر تتواصل مع الكنيسة مباشرة من صفحة التواصل.',
+    'The assistant is not configured in this build. You can reach the church directly via the contact page.',
+  ],
+  'askErrorGeneric': [
+    'حصلت مشكلة ومقدرناش نرد دلوقتي. حاول مرة تانية، أو تواصل معنا.',
+    'Something went wrong and we could not answer right now. Please try again, or contact us.',
+  ],
   'admin': ['لوحة التحكم', 'Admin'],
   'password': ['كلمة المرور', 'Password'],
   'notFound': ['الصفحة غير موجودة', 'Page not found'],
