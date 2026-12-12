@@ -144,12 +144,20 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     if (!mounted) return;
     setState(() => _query = value);
     if (!updateRoute) return;
-    final trimmed = value.trim();
-    final path = trimmed.isEmpty ? '/search' : '/search?q=${Uri.encodeQueryComponent(trimmed)}';
     final current = GoRouter.of(context).routeInformationProvider.value.uri;
-    final target = Uri.parse(path);
+    final qp = Map<String, String>.from(current.queryParameters);
+    final trimmed = value.trim();
+    if (trimmed.isEmpty) {
+      qp.remove('q');
+    } else {
+      qp['q'] = trimmed;
+    }
+    final target = Uri(
+      path: '/search',
+      queryParameters: qp.isEmpty ? null : qp,
+    );
     if (current.path == target.path && current.query == target.query) return;
-    context.go(path);
+    Router.neglect(context, () => context.replace(target.toString()));
   }
 
   void _onChanged(String value) {

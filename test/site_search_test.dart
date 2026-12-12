@@ -14,8 +14,10 @@ import 'package:church_portal/router.dart';
 import 'package:church_portal/state/providers.dart';
 import 'package:church_portal/ui/pages/search_page.dart';
 import 'package:church_portal/ui/widgets/common.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 void main() {
@@ -495,7 +497,7 @@ void main() {
     Map<String, dynamic> loadSeedRaw() =>
         jsonDecode(File('assets/seed/seed.json').readAsStringSync()) as Map<String, dynamic>;
 
-    Future<void> pumpSearchApp(
+    Future<GoRouter> pumpSearchApp(
       WidgetTester tester, {
       required ContentRepository repo,
       Locale locale = const Locale('en'),
@@ -527,6 +529,7 @@ void main() {
       for (var i = 0; i < 15; i++) {
         await tester.pump(const Duration(milliseconds: 50));
       }
+      return router;
     }
 
     test('searchEmptyHint uses plain visitor guidance with no device caching jargon', () {
@@ -865,6 +868,33 @@ void main() {
       }
     });
 
+    testWidgets('debounced commits and clear preserve lang=en and replace history without redundant redirects',
+        (tester) async {
+      final navUpdates = _recordNavigationUpdates();
+      final repo = _SearchSeedRepo(SeedData(loadSeedRaw()));
+      final router = await pumpSearchApp(tester, repo: repo, route: '/search?lang=en');
+      navUpdates.clear();
+
+      await _enterDebouncedQuery(tester, 'ZZYouth');
+      expect(navUpdates, [(uri: '/search?lang=en&q=ZZYouth', replace: true)]);
+      expect(router.routeInformationProvider.value.uri.toString(), '/search?lang=en&q=ZZYouth');
+
+      await _enterDebouncedQuery(tester, 'ZZYouthUnique');
+      expect(navUpdates.length, 2);
+      expect(navUpdates.last, (uri: '/search?lang=en&q=ZZYouthUnique', replace: true));
+
+      await _enterDebouncedQuery(tester, 'ZZYouthUnique ');
+      expect(navUpdates.length, 2);
+
+      await tester.tap(find.byKey(const Key('site-search-clear')));
+      for (var i = 0; i < 8; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      expect(navUpdates.length, 3);
+      expect(navUpdates.last, (uri: '/search?lang=en', replace: true));
+      expect(navUpdates.every((u) => u.replace), isTrue);
+    });
+
     testWidgets('changing query across multiple searches reuses the same SearchIndex without rebuilding',
         (tester) async {
       tester.view.physicalSize = const Size(900, 1400);
@@ -1074,6 +1104,34 @@ void main() {
       expect(afterDayBoundary.query('ZZOneOffMass'), isEmpty);
     });
   });
+}
+
+Future<void> _enterDebouncedQuery(WidgetTester tester, String value) async {
+  await tester.enterText(find.byKey(const Key('site-search-field')), value);
+  await tester.pump(const Duration(milliseconds: 300));
+  for (var i = 0; i < 6; i++) {
+    await tester.pump(const Duration(milliseconds: 50));
+  }
+}
+
+List<({String uri, bool replace})> _recordNavigationUpdates() {
+  final updates = <({String uri, bool replace})>[];
+  TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+      .setMockMethodCallHandler(SystemChannels.navigation, (call) async {
+    if (call.method == 'routeInformationUpdated') {
+      final args = call.arguments as Map<Object?, Object?>;
+      updates.add((
+        uri: (args['uri'] ?? args['location']).toString(),
+        replace: args['replace'] == true,
+      ));
+    }
+    return null;
+  });
+  addTearDown(() {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(SystemChannels.navigation, null);
+  });
+  return updates;
 }
 
 class _FixedLocale extends LocaleNotifier {
