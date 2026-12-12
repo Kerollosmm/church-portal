@@ -527,7 +527,7 @@ List<PlannedNotification> planNotifications({
         litDays.isNotEmpty && iso.compareTo(litDays.first) >= 0 && iso.compareTo(litDays.last) <= 0;
 
     for (final reminder in reminders) {
-      if (!features.pushSettings.remindsFor(reminder.eventKey)) continue;
+      if (!features.pushSettings.reminderSources.contains(PushSettings.sourceOf(reminder.eventKey))) continue;
       if (reminder.every) {
         // Recurring reminder: schedule up to 4 upcoming occurrences within 60 days
         var scheduledOccurrences = 0;

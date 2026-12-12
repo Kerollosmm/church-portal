@@ -1117,5 +1117,44 @@ void main() {
       expect(litNotif.bodyEn, equals('At 08:00 AM Main Church (2026-11-07)'));
       expect(dayNotif.bodyAr, equals('الساعة 06:00 م (2026-11-07)'));
     });
+
+    test('ADR-162: schedules local reminders even when web push enabled is false', () {
+      final now = CairoTime.at(2026, 11, 7, 5 * 60);
+      final plan = planNotifications(
+        now: now,
+        prefs: PushPrefs(types: const {NotifyType.reminders}, updatedAt: now),
+        features: FeatureSettings(
+          pushSettings: PushSettings(enabled: false, reminderSources: const {'lit'}),
+        ),
+        reminders: [
+          Reminder(
+            eventKey: 'lit-sun-1',
+            occurrence: '2026-11-07',
+            lead: 30,
+            title: const {'ar': 'قداس', 'en': 'Mass'},
+            startsAt: CairoTime.at(2026, 11, 7, 8 * 60),
+            createdAt: now,
+          ),
+          Reminder(
+            eventKey: 'meeting-youth',
+            occurrence: '2026-11-07',
+            lead: 30,
+            title: const {'ar': 'اجتماع', 'en': 'Meeting'},
+            startsAt: CairoTime.at(2026, 11, 7, 19 * 60),
+            createdAt: now,
+          ),
+        ],
+        verseConfig: DailyVerseConfig.defaults,
+        verses: const [],
+        liturgies: const [],
+        meetings: const [],
+        dayEvents: const [],
+        cachedReadings: const {},
+        computedFeasts: const [],
+      );
+
+      expect(plan.length, equals(1));
+      expect(plan.single.key, contains('lit-sun-1'));
+    });
   });
 }
