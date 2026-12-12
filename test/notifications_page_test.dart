@@ -256,6 +256,11 @@ void main() {
           ));
           await tester.pumpAndSettle();
 
+          await tester.scrollUntilVisible(
+            find.byKey(const Key('quietHoursRemindersSwitch')),
+            300,
+            scrollable: find.byType(Scrollable).last,
+          );
           expect(find.byKey(const Key('quietHoursEnabledSwitch')), findsOneWidget);
           expect(find.byKey(const Key('quietHoursFromBtn')), findsOneWidget);
           expect(find.byKey(const Key('quietHoursToBtn')), findsOneWidget);
@@ -291,7 +296,7 @@ void main() {
 
       // Toggle remindersRespectQuietHours ON -> persists & calls AppShell syncQuietHours
       final remSwitch = find.byKey(const Key('quietHoursRemindersSwitch'));
-      await tester.ensureVisible(remSwitch);
+      await tester.scrollUntilVisible(remSwitch, 300, scrollable: find.byType(Scrollable).last);
       await tester.pumpAndSettle();
       await tester.tap(remSwitch);
       await tester.pumpAndSettle();
@@ -346,7 +351,7 @@ void main() {
 
       // Pick From = 11:30 PM -> '23:30'
       final fromBtn = find.byKey(const Key('quietHoursFromBtn'));
-      await tester.ensureVisible(fromBtn);
+      await tester.scrollUntilVisible(fromBtn, 300, scrollable: find.byType(Scrollable).last);
       await tester.pumpAndSettle();
       await tester.tap(fromBtn);
       await tester.pumpAndSettle();
@@ -515,6 +520,11 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('quietHoursEnabledSwitch')),
+        300,
+        scrollable: find.byType(Scrollable).last,
+      );
       expect(find.byKey(const Key('quietHoursEnabledSwitch')), findsOneWidget);
       expect(find.textContaining('Shifts daily verse'), findsOneWidget);
       expect(find.byKey(const Key('quietHoursIosNativeNote')), findsNothing);
@@ -563,7 +573,7 @@ void main() {
       await tester.pumpAndSettle();
 
       final clearBtn = find.text('إيقاف كل الإشعارات');
-      await tester.ensureVisible(clearBtn);
+      await tester.scrollUntilVisible(clearBtn, 300, scrollable: find.byType(Scrollable).last);
       await tester.pumpAndSettle();
       await tester.tap(clearBtn);
       await tester.pumpAndSettle();
@@ -716,6 +726,11 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('notificationsInboxEmptyCard')),
+        300,
+        scrollable: find.byType(Scrollable).last,
+      );
       expect(find.text('سجل الإشعارات المستلمة'), findsOneWidget);
       expect(find.text('لا توجد إشعارات سابقة في هذا المتصفح.'), findsOneWidget);
       expect(find.byKey(const Key('notificationsInboxEmptyCard')), findsOneWidget);
@@ -737,6 +752,11 @@ void main() {
         ));
         await tester.pumpAndSettle();
 
+        await tester.scrollUntilVisible(
+          find.byKey(const Key('notificationsInboxEmptyCard')),
+          300,
+          scrollable: find.byType(Scrollable).last,
+        );
         if (locale.languageCode == 'ar') {
           expect(find.text('سجل الإشعارات المستلمة'), findsOneWidget);
           expect(find.text('لا توجد إشعارات سابقة في هذا المتصفح.'), findsOneWidget);
@@ -792,6 +812,11 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('notificationsInboxClearBtn')),
+        300,
+        scrollable: find.byType(Scrollable).last,
+      );
       expect(find.text('سجل الإشعارات المستلمة'), findsOneWidget);
       expect(find.text('تنبيه قداس'), findsOneWidget);
       expect(find.text('غدًا الساعة ٨ صباحًا'), findsOneWidget);
@@ -835,6 +860,12 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('notificationsInboxEmptyCard')),
+        300,
+        scrollable: find.byType(Scrollable).last,
+      );
+
       final dupItem = WebInboxItem(
         nid: 'dup-1',
         title: 'خبر واحد',
@@ -857,6 +888,11 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
+      await tester.scrollUntilVisible(
+        find.text('منشور جديد'),
+        300,
+        scrollable: find.byType(Scrollable).last,
+      );
       expect(find.text('منشور جديد'), findsOneWidget);
       expect(find.text('خبر واحد'), findsNothing);
     });
@@ -880,6 +916,11 @@ void main() {
           ));
           await tester.pumpAndSettle();
 
+          await tester.scrollUntilVisible(
+            find.byKey(const Key('notificationsInboxEmptyCard')),
+            300,
+            scrollable: find.byType(Scrollable).last,
+          );
           expect(find.byKey(const Key('notificationsInboxEmptyCard')), findsOneWidget);
           expect(tester.takeException(), isNull, reason: 'overflow at width=$width lang=${locale.languageCode}');
         }

@@ -558,7 +558,7 @@ class _AppShellState extends ConsumerState<AppShell> {
                 if (features.routeEnabled('/about')) _navText(context, 'about', '/about'),
                 _ServicesMenu(location: location),
                 if (features.routeEnabled('/readings')) _navText(context, 'readings', '/readings'),
-                for (final p in _customNavPages(ref)) _navItemText(context, p),
+                _CustomNavPages(location: location),
                 if (showAsk) _navText(context, 'ask', '/ask'),
                 if (features.routeEnabled('/notifications')) _navText(context, 'notifications', '/notifications'),
                 if (features.routeEnabled('/contact')) _navText(context, 'contact', '/contact'),
@@ -777,17 +777,6 @@ class _AppShellState extends ConsumerState<AppShell> {
     );
   }
 
-  Widget _navItemText(BuildContext context, NavItem item) {
-    final selected = _isNavSelected(widget.location, item.path);
-    final primary = context.pal.primary;
-    return _NavLabel(
-      label: item.label(context),
-      selected: selected,
-      color: selected ? primary : context.pal.ink,
-      onTap: () => context.go(item.path),
-    );
-  }
-
   Widget _navText(BuildContext context, String key, String path) {
     final selected = _isNavSelected(widget.location, path);
     final primary = context.pal.primary;
@@ -796,6 +785,34 @@ class _AppShellState extends ConsumerState<AppShell> {
       selected: selected,
       color: selected ? primary : context.pal.ink,
       onTap: () => context.go(path),
+    );
+  }
+}
+
+/// Isolated leaf widget for wide-screen custom page links so `_AppShellState`
+/// never watches `customPagesProvider` and custom page streams stay idle-gated
+/// until `ContentReady.whenIdle` completes on web.
+class _CustomNavPages extends ConsumerWidget {
+  final String location;
+  const _CustomNavPages({required this.location});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    if (!ref.watch(customNavReadyProvider)) return const SizedBox.shrink();
+    final pages = _customNavPages(ref);
+    if (pages.isEmpty) return const SizedBox.shrink();
+    final primary = context.pal.primary;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        for (final p in pages)
+          _NavLabel(
+            label: p.label(context),
+            selected: _isNavSelected(location, p.path),
+            color: _isNavSelected(location, p.path) ? primary : context.pal.ink,
+            onTap: () => context.go(p.path),
+          ),
+      ],
     );
   }
 }
@@ -844,10 +861,11 @@ class _ServicesMenu extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final f = ref.watch(featuresProvider);
+    final customReady = ref.watch(customNavReadyProvider);
     final items = [
       for (final i in navItems)
         if (serviceNavPaths.contains(i.path) && f.routeEnabled(i.path)) i,
-      ..._customNavCategories(ref),
+      if (customReady) ..._customNavCategories(ref),
     ];
     if (items.isEmpty) return const SizedBox.shrink();
     final selected = items.any((i) => location == i.path || location.startsWith('${i.path}/'));

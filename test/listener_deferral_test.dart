@@ -202,7 +202,7 @@ void _registerAppShellTests() {
 
 void _registerHomeDeferralTests() {
   group('HomePage deferred off-screen listeners', () {
-    testWidgets('renders above-the-fold immediately and defers milestones/saints/custom nav until idle',
+    testWidgets('renders above-the-fold immediately and defers milestones/saints/custom nav until scrolled',
         (tester) async {
       await tester.binding.setSurfaceSize(const Size(390, 844));
       addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -218,14 +218,30 @@ void _registerHomeDeferralTests() {
         (repo.milestonesCalls, repo.saintsCalls, repo.categoriesCalls, repo.entriesCalls, repo.pagesCalls),
         (0, 0, 0, 0, 0),
       );
-      expect(find.byKey(const Key('patronsBandSkeleton')), findsOneWidget);
+      expect(find.byKey(const Key('patronsBandSkeleton')), findsNothing);
 
       idle.complete();
       await tester.pumpAndSettle();
 
-      expect((repo.milestonesCalls, repo.saintsCalls), (1, 1));
-      expect(find.byKey(const ValueKey('homeMilestone-ms-1')), findsOneWidget);
+      // Below-the-fold sections remain unmounted in the lazy SliverList until scrolled into view.
+      expect((repo.milestonesCalls, repo.saintsCalls), (0, 0));
+
+      final scrollable = find.byType(Scrollable).first;
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('homePatron-maximus-domadius')),
+        400,
+        scrollable: scrollable,
+      );
+      expect(repo.saintsCalls, 1);
       expect(find.byKey(const ValueKey('homePatron-maximus-domadius')), findsOneWidget);
+
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('homeMilestone-ms-1')),
+        400,
+        scrollable: scrollable,
+      );
+      expect(repo.milestonesCalls, 1);
+      expect(find.byKey(const ValueKey('homeMilestone-ms-1')), findsOneWidget);
     });
 
     testWidgets('scrolling to off-screen sections triggers deferred listeners even before idle completes',
@@ -242,13 +258,21 @@ void _registerHomeDeferralTests() {
       expect(repo.milestonesCalls, 0);
       expect(repo.saintsCalls, 0);
 
-      await tester.drag(find.byType(CustomScrollView), const Offset(0, -1400));
-      await tester.pumpAndSettle();
-      await tester.drag(find.byType(CustomScrollView), const Offset(0, -1200));
-      await tester.pumpAndSettle();
-
-      expect((repo.saintsCalls, repo.milestonesCalls), (1, 1));
+      final scrollable = find.byType(Scrollable).first;
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('homePatron-maximus-domadius')),
+        400,
+        scrollable: scrollable,
+      );
+      expect(repo.saintsCalls, 1);
       expect(find.byKey(const ValueKey('homePatron-maximus-domadius')), findsOneWidget);
+
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('homeMilestone-ms-1')),
+        400,
+        scrollable: scrollable,
+      );
+      expect(repo.milestonesCalls, 1);
       expect(find.byKey(const ValueKey('homeMilestone-ms-1')), findsOneWidget);
     });
   });

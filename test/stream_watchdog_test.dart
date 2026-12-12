@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:church_portal/data/content_repository.dart';
 import 'package:church_portal/data/seed_data.dart';
+import 'package:church_portal/domain/custom_content.dart';
 import 'package:church_portal/data/stream_watchdog.dart';
 import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/domain/models.dart';
@@ -699,7 +700,7 @@ void main() {
         final sub = repo.facilities().listen(values.add, onError: errors.add);
         async.flushMicrotasks();
 
-        expect(db.metadataFlags['facilities'], isTrue);
+        expect(db.metadataFlags['facilities'], isFalse);
         db.stream('facilities').add(_FakeQuerySnapshot(
               docs: [_facilityDoc('fac-cached', 'Cached Hall')],
               isFromCache: true,
@@ -904,6 +905,62 @@ void main() {
         db.dispose();
       });
     });
+
+    test('8. _custom avoids duplicate cache->server metadata transitions and redundant doc parsing', () {
+      fakeAsync((async) {
+        final db = _FakeFirestore()..churchExists = true;
+        final repo = FirestoreRepository(db, _colSeed());
+        final values = <List<CustomPage>>[];
+        var dataReads = 0;
+
+        final doc = _CountingQueryDocSnap('page-1', {
+          'slug': 'about-us',
+          'titleAr': 'صفحة',
+          'titleEn': 'Page',
+          'visible': true,
+          'deletedAt': null,
+          'order': 1,
+        }, onRead: () => dataReads++);
+
+        final sub = repo.pages().listen(values.add);
+        async.flushMicrotasks();
+
+        // Warm non-empty cache arrives first.
+        db.stream('pages').add(_FakeQuerySnapshot(
+              docs: [doc],
+              isFromCache: true,
+              docChanges: [_FakeDocChange()],
+            ));
+        async.flushMicrotasks();
+        final readsAfterCache = dataReads;
+        expect(readsAfterCache, greaterThan(0));
+        expect(values, isEmpty);
+
+        // Server confirms the same docs with no docChanges: settles without re-parsing docs.
+        db.stream('pages').add(_FakeQuerySnapshot(
+              docs: [doc],
+              isFromCache: false,
+              docChanges: const [],
+            ));
+        async.flushMicrotasks();
+        expect(values, hasLength(1));
+        expect(values.single.map((p) => p.slug), ['about-us']);
+        expect(dataReads, readsAfterCache);
+
+        // Subsequent metadata-only sync event with no docChanges is dropped before parsing or emitting.
+        db.stream('pages').add(_FakeQuerySnapshot(
+              docs: [doc],
+              isFromCache: false,
+              docChanges: const [],
+            ));
+        async.flushMicrotasks();
+        expect(values, hasLength(1));
+        expect(dataReads, readsAfterCache);
+
+        sub.cancel();
+        db.dispose();
+      });
+    });
   });
 }
 
@@ -943,6 +1000,22 @@ class _FakeMetadata implements SnapshotMetadata {
 }
 
 class _FakeDocChange implements DocumentChange<Map<String, dynamic>> {
+  @override
+  dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
+}
+
+class _CountingQueryDocSnap implements QueryDocumentSnapshot<Map<String, dynamic>> {
+  @override
+  final String id;
+  final Map<String, dynamic> _data;
+  final void Function() onRead;
+  _CountingQueryDocSnap(this.id, this._data, {required this.onRead});
+  @override
+  Map<String, dynamic> data() {
+    onRead();
+    return _data;
+  }
+
   @override
   dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
 }
@@ -1001,7 +1074,7 @@ class _FakeCollectionQuery implements CollectionReference<Map<String, dynamic>> 
 
   @override
   dynamic noSuchMethod(Invocation i) {
-    if (i.memberName == #where) return this;
+    if (i.memberName == #where || i.memberName == #limit) return this;
     return super.noSuchMethod(i);
   }
 }

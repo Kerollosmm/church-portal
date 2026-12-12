@@ -749,14 +749,44 @@ Stream<List<T>> guardTimeSensitive<T>({
   );
 }
 
+/// Safe per-collection upper bounds for public Firestore listeners so no public
+/// query streams an unbounded collection.
+const Map<String, int> publicCollectionLimits = {
+  'alerts': 50,
+  'seasons': 50,
+  'liturgies': 100,
+  'meetings': 100,
+  'activities': 100,
+  'facilities': 100,
+  'priests': 50,
+  'milestones': 100,
+  'saints': 50,
+  'categories': 50,
+  'entries': 300,
+  'pages': 100,
+};
+
+/// Fallback upper bound when [publicContentQuery] is called for a collection
+/// not listed in [publicCollectionLimits].
+const int defaultPublicCollectionLimit = 200;
+
 /// The public read of content collection [name] (#143, ADR-094): only
 /// documents the tightened rules let anyone read — `visible == true` (on
 /// `seasons`: `active == true`) and `deletedAt == null`. Equality filters
 /// only, sorted client-side, so no composite index is needed. A document
 /// lacking either field never matches (ADR-094 backfill + `withPresenceKeys`).
-/// Admin reads stay bare (`AdminRepository.watch`).
-Query<Map<String, dynamic>> publicContentQuery(Query<Map<String, dynamic>> col, String name) =>
-    col.where(name == 'seasons' ? 'active' : 'visible', isEqualTo: true).where('deletedAt', isNull: true);
+/// Applies a safe `.limit()` upper bound (overridable via [limit]) so no public
+/// listener is unbounded. Admin reads stay bare (`AdminRepository.watch`).
+Query<Map<String, dynamic>> publicContentQuery(
+  Query<Map<String, dynamic>> col,
+  String name, {
+  int? limit,
+}) {
+  final effectiveLimit = limit ?? publicCollectionLimits[name] ?? defaultPublicCollectionLimit;
+  final filtered =
+      col.where(name == 'seasons' ? 'active' : 'visible', isEqualTo: true).where('deletedAt', isNull: true);
+  return effectiveLimit > 0 ? filtered.limit(effectiveLimit) : filtered;
+}
 
 /// Live Firestore implementation (offline persistence is enabled at startup).
 ///
@@ -916,18 +946,32 @@ class FirestoreRepository implements ContentRepository {
         name,
         () {
           final col = _publicQuery(name);
+          List<T>? cachedDocs;
+          var settled = false;
+          final source = col.snapshots(includeMetadataChanges: true).where((snap) {
+            // Drop pure cache->server metadata sync transitions once settled.
+            if (settled && snap.docChanges.isEmpty) return false;
+            return true;
+          }).map((snap) {
+            final docs = (snap.docChanges.isEmpty && cachedDocs != null) ? cachedDocs! : _docs(snap, f);
+            cachedDocs = docs;
+            return (
+              value: docs,
+              provisional: snap.metadata.isFromCache,
+              changed: snap.docChanges.isNotEmpty,
+            );
+          });
           return settleFirst<List<T>>(
-            source: col.snapshots(includeMetadataChanges: true).map((snap) => (
-                  value: _docs(snap, f),
-                  provisional: snap.metadata.isFromCache,
-                  changed: snap.docChanges.isNotEmpty,
-                )),
+            source: source,
             patience: customPatience,
             isOffline: isOffline,
             isNonEmpty: (list) => list.isNotEmpty,
             onTimeout: () async =>
                 _docs(await col.get(const GetOptions(source: Source.cache)).timeout(customCacheRead), f),
-          );
+          ).map((list) {
+            settled = true;
+            return list;
+          });
         },
         fallback: <T>[],
         confirms: (list) => list.isNotEmpty,
@@ -949,7 +993,7 @@ class FirestoreRepository implements ContentRepository {
     int Function(T a, T b)? sort,
   }) {
     var hasForwardedNonEmpty = false;
-    final raw = _publicQuery(name).snapshots(includeMetadataChanges: true).where((snap) {
+    final raw = _publicQuery(name).snapshots().where((snap) {
       // Skip pure cache->server metadata sync transitions that add no doc changes.
       final skip = hasForwardedNonEmpty && snap.docChanges.isEmpty && !snap.metadata.isFromCache;
       if (!skip && snap.docs.any((d) => !isSoftDeleted(d.data()))) {
