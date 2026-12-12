@@ -974,10 +974,17 @@ void main() {
         ));
         await tester.pumpAndSettle();
 
-        // Lazy purge ran on >30d msg-expired without deleting media (removeMedia: false)
+        // Since active inbox streams exclude deletedAt != null (ADR-158), open
+        // Recently Deleted so watchDeleted loads msg-expired and runs lazy purge
+        // without deleting media (removeMedia: false).
+        await tester.tap(find.byKey(const ValueKey('filter-deleted')));
+        await tester.pumpAndSettle();
         expect(repo.deletedIds, contains('contact_messages/msg-expired'));
         expect(mediaRepo.deleted, isEmpty);
         expect(mediaRepo.refs['m2'], ['contact_messages/msg-expired']);
+
+        await tester.tap(find.byKey(const ValueKey('filter-new')));
+        await tester.pumpAndSettle();
 
         // Soft-delete msg-anim, let Undo SnackBar present, queue unrelated SnackBar, then unmount MessagesScreen
         await tester.tap(find.byTooltip('حذف').first);

@@ -31,6 +31,20 @@ test('never overwrites visible:false, active:false or an existing deletedAt', ()
   assert.equal(missingPatch('seasons', { active: false, deletedAt: ts }), null);
 });
 
+test('contact_messages backfill adds only deletedAt: null when absent', () => {
+  const ts = { seconds: 1 };
+  assert.deepEqual(missingPatch('contact_messages', { status: 'new' }), { deletedAt: null });
+  assert.equal(missingPatch('contact_messages', { status: 'new', deletedAt: null }), null);
+  assert.equal(missingPatch('contact_messages', { status: 'handled', deletedAt: ts }), null);
+  const planned = planBackfill(
+    { contact_messages: [{ id: 'm1', data: { status: 'new' } }, { id: 'm2', data: { status: 'handled', deletedAt: null } }] },
+    ['contact_messages'],
+  );
+  assert.deepEqual(planned.counts.contact_messages, { total: 2, missing: 1 });
+  assert.equal(planned.writes.length, 1);
+  assert.deepEqual(planned.writes[0].patch, { deletedAt: null });
+});
+
 test('plan counts per collection and is idempotent once applied', () => {
   const docs = {
     liturgies: [{ id: 'a', data: {} }, { id: 'b', data: { visible: false, deletedAt: null } }],

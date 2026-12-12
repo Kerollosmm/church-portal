@@ -40,10 +40,10 @@ const message = () => ({
 });
 
 /** A contact message batched with the throttle doc, as the app writes it. */
-function contactBatch(fs, { rate } = {}) {
+function contactBatch(fs, { rate, msg } = {}) {
   const batch = writeBatch(fs);
   const msgRef = doc(collection(fs, 'contact_messages'));
-  batch.set(msgRef, message());
+  batch.set(msgRef, msg ?? message());
   batch.set(doc(fs, 'meta', 'contact_rate'), rate ?? { lastAt: serverTimestamp(), lastMsgId: msgRef.id });
   return batch;
 }
@@ -802,6 +802,17 @@ describe('SEC-01: contact throttle cannot be pinged on its own', () => {
       });
     });
     await assertSucceeds(contactBatch(db(null)).commit());
+  });
+
+  test('contact_messages create allows deletedAt: null and rejects non-null deletedAt', async () => {
+    const pub = db(null);
+    await assertSucceeds(contactBatch(pub, { msg: { ...message(), deletedAt: null } }).commit());
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'meta', 'contact_rate'), {
+        lastAt: Timestamp.fromMillis(Date.now() - 11000), lastMsgId: 'OldMessageId00000001',
+      });
+    });
+    await assertFails(contactBatch(pub, { msg: { ...message(), deletedAt: Timestamp.now() } }).commit());
   });
 });
 

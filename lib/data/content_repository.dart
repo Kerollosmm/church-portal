@@ -1213,6 +1213,7 @@ class FirestoreRepository implements ContentRepository {
       ...payload,
       'lang': lang,
       'status': 'new',
+      'deletedAt': null,
       'createdAt': FieldValue.serverTimestamp(),
     });
     batch.set(db.doc('meta/contact_rate'), {
