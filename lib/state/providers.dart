@@ -4,9 +4,11 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import '../core/app_build_info.dart';
 
 import '../data/app_updater.dart';
 import '../domain/app_update.dart';
@@ -32,7 +34,9 @@ import '../domain/error_privacy.dart';
 import '../domain/features.dart';
 import '../domain/models.dart';
 import '../domain/reminders.dart';
-import '../domain/schedule.dart' show activeSeasonsAt;
+import '../domain/rules.dart' show alertsScheduleStateKey, visibleAlerts;
+import '../domain/schedule.dart' show NextMassResult, activeSeasonsAt, computeNextMass, seasonsScheduleStateKey;
+import '../domain/site_search.dart' show SiteSearchIndex, SiteSearchInput;
 import '../domain/today.dart';
 
 /// Connectivity environment provider (overridable in tests).
@@ -280,8 +284,13 @@ final rawPagesProvider = StreamProvider<List<CustomPage>>((ref) => ref.watch(rep
 /// loaded pages/entries so downstream UI (`AppShell`, `HomePage`) never
 /// rebuilds on 30 s ticks unless `now` crosses an actual `startsAt` or `endsAt`.
 final customScheduleNowProvider = Provider<DateTime>((ref) {
-  final pages = ref.watch(rawPagesProvider).value ?? const <CustomPage>[];
-  final entries = ref.watch(entriesProvider).value ?? const <CategoryEntry>[];
+  final f = ref.watch(featuresProvider);
+  final pages = f.enabled(Sections.customPages)
+      ? (ref.watch(rawPagesProvider).value ?? const <CustomPage>[])
+      : const <CustomPage>[];
+  final entries = f.enabled(Sections.customSections)
+      ? (ref.watch(entriesProvider).value ?? const <CategoryEntry>[])
+      : const <CategoryEntry>[];
   ref.watch(nowProvider.select((n) => (
         hasValue: n.hasValue,
         key: customScheduleStateKey(
@@ -318,6 +327,58 @@ final dailyVersesIdleGateProvider = Provider<Future<void> Function()>(
   (ref) => () => kIsWeb ? ContentReady.whenIdle : Future<void>.value(),
 );
 
+Future<void> _afterFirstFrame() {
+  final completer = Completer<void>();
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    if (!completer.isCompleted) completer.complete();
+  });
+  return completer.future;
+}
+
+/// Idle gate for below-the-fold `HomePage` Firestore listeners (`milestones`,
+/// `saints`, featured pages, custom directory categories). On web, waits for
+/// [ContentReady.whenIdle]; off-web, waits until after the first frame paints.
+/// Overridable in tests.
+final homeDeferredIdleGateProvider = Provider<Future<void> Function()>(
+  (ref) => () async {
+    if (ContentReady.isWeb) {
+      await ContentReady.whenIdle;
+    } else {
+      await _afterFirstFrame();
+    }
+    // Keep below-the-fold Home listeners aligned with custom-nav idle gating
+    // (tests override [customNavIdleGateProvider] without replacing this gate).
+    final customPending = ref.read(customNavIdleGateProvider)();
+    if (customPending != null) await customPending;
+  },
+);
+
+/// Post-`app-content-ready` gate for attaching custom navigation Firestore
+/// streams (`categories`, `entries`, `pages`) on web so they do not compete
+/// with frame-1 above-the-fold data (overridable in tests; returns `null` for
+/// immediate synchronous readiness off-web or once already idle).
+final customNavIdleGateProvider = Provider<Future<void>? Function()>(
+  (ref) => () => ContentReady.isWeb && !ContentReady.idle ? ContentReady.whenIdle : null,
+);
+
+/// True once [customNavIdleGateProvider] has resolved. Immediately true
+/// off-web (including widget tests unless overridden) so navigation tests
+/// remain deterministic.
+final customNavReadyProvider = NotifierProvider<CustomNavReadyNotifier, bool>(CustomNavReadyNotifier.new);
+
+class CustomNavReadyNotifier extends Notifier<bool> {
+  @override
+  bool build() {
+    final pending = ref.watch(customNavIdleGateProvider)();
+    if (pending == null) return true;
+    var disposed = false;
+    ref.onDispose(() => disposed = true);
+    unawaited(pending.then((_) {
+      if (!disposed) state = true;
+    }));
+    return false;
+  }
+}
 /// The bundled verse-of-the-day list (assets/verses/daily_verses.json).
 /// Read as bytes and decoded here (no `compute` isolate) so it also works in
 /// widget tests, where it is usually overridden.
@@ -331,6 +392,104 @@ final dailyVersesProvider = FutureProvider<List<Verse>>((ref) async {
 final nowProvider = StreamProvider<DateTime>((ref) async* {
   yield DateTime.now();
   yield* Stream.periodic(const Duration(seconds: 30), (_) => DateTime.now());
+});
+
+/// Current Cairo calendar date (midnight Cairo wall-clock instant).
+///
+/// Uses [nowProvider.select] so date-only widgets rebuild only at Cairo
+/// midnight instead of on every 30-second clock tick.
+final cairoDateProvider = Provider<DateTime>((ref) {
+  return ref.watch(nowProvider.select((n) {
+    final c = CairoTime.fromInstant(n.value ?? DateTime.now());
+    return CairoTime.at(c.year, c.month, c.day);
+  }));
+});
+
+/// Boundary-aware clock for season-dependent views (`MassSchedulePage`,
+/// `siteSearchIndexProvider`): only notifies at Cairo midnight or when `now`
+/// crosses an active season's `startsAt`, `endsAt`, or `announceFrom`.
+final seasonsScheduleNowProvider = Provider<DateTime>((ref) {
+  final seasons = ref.watch(seasonsProvider).value ?? const <Season>[];
+  ref.watch(nowProvider.select((n) => (
+        hasValue: n.hasValue,
+        key: seasonsScheduleStateKey(seasons, n.value ?? DateTime.now()),
+      )));
+  return ref.read(nowProvider).value ?? DateTime.now();
+});
+
+/// Boundary-aware clock for scheduled alerts, matching [customScheduleNowProvider].
+final _alertsScheduleNowProvider = Provider<DateTime>((ref) {
+  final alerts = ref.watch(alertsProvider).value ?? const <Alert>[];
+  ref.watch(nowProvider.select((n) => (
+        hasValue: n.hasValue,
+        key: alertsScheduleStateKey(alerts, n.value ?? DateTime.now()),
+      )));
+  return ref.read(nowProvider).value ?? DateTime.now();
+});
+
+/// Currently visible public alerts, sorted by priority and recency.
+///
+/// Rebuilds only when [alertsProvider] updates or `now` crosses a scheduled
+/// alert's `startsAt` / `endsAt` boundary.
+final visibleAlertsProvider = Provider<List<Alert>>((ref) {
+  final alerts = ref.watch(alertsProvider).value;
+  if (alerts == null || alerts.isEmpty) return const <Alert>[];
+  final hasScheduled = alerts.any((a) => a.active && (a.startsAt != null || a.endsAt != null));
+  final now = hasScheduled ? ref.watch(_alertsScheduleNowProvider) : DateTime.now();
+  return visibleAlerts(alerts, now);
+});
+
+/// Shared next-mass computation over the loaded liturgies and seasons.
+///
+/// Consumers that only need a derived boolean (such as `MassSchedulePage`'s
+/// fallback share chip) can use `nextMassProvider.select((r) => r.next == null)`
+/// to avoid duplicating [computeNextMass] or rebuilding on idle ticks.
+final nextMassProvider = Provider<NextMassResult>((ref) {
+  final liturgies = ref.watch(liturgiesProvider).value ?? const <Liturgy>[];
+  final seasons = ref.watch(seasonsProvider).value ?? const <Season>[];
+  final now = ref.watch(nowProvider).value ?? DateTime.now();
+  return computeNextMass(liturgies: liturgies, seasons: seasons, now: now);
+});
+
+List<T> _watchListIf<T>(Ref ref, bool enabled, ProviderListenable<AsyncValue<List<T>>> provider) =>
+    enabled ? (ref.watch(provider).value ?? const []) : const [];
+
+/// Memoized pre-normalized search index across all enabled public collections.
+///
+/// Rebuilds only when an enabled collection, feature toggle, Cairo date,
+/// season boundary, alert boundary, or custom content schedule boundary
+/// changes — never on idle 30-second ticks or per keystroke, and never
+/// subscribing to providers for disabled sections.
+final siteSearchIndexProvider = Provider<SiteSearchIndex>((ref) {
+  final features = ref.watch(featuresProvider);
+  final scheduleOn = features.enabled(Sections.schedule);
+  final priestsOn = features.enabled(Sections.priests) || features.enabled(Sections.departedPriests);
+  final alertsOn = features.enabled(Sections.alerts);
+  final customSectionsOn = features.enabled(Sections.customSections);
+  final customPagesOn = features.enabled(Sections.customPages);
+
+  ref.watch(cairoDateProvider);
+  if (scheduleOn) ref.watch(seasonsScheduleNowProvider);
+  if (alertsOn) ref.watch(_alertsScheduleNowProvider);
+  if (customSectionsOn || customPagesOn) ref.watch(customScheduleNowProvider);
+  final now = ref.read(nowProvider).value ?? DateTime.now();
+
+  return SiteSearchIndex.build(SiteSearchInput(
+    features: features,
+    now: now,
+    liturgies: _watchListIf(ref, scheduleOn, liturgiesProvider),
+    seasons: _watchListIf(ref, scheduleOn, seasonsProvider),
+    meetings: _watchListIf(ref, features.enabled(Sections.meetings), meetingsProvider),
+    activities: _watchListIf(ref, features.enabled(Sections.activities), activitiesProvider),
+    facilities: _watchListIf(ref, features.enabled(Sections.services), facilitiesProvider),
+    priests: _watchListIf(ref, priestsOn, priestsProvider),
+    saints: _watchListIf(ref, features.enabled(Sections.saints), saintsProvider),
+    milestones: _watchListIf(ref, features.enabled(Sections.milestones), milestonesProvider),
+    alerts: _watchListIf(ref, alertsOn, alertsProvider),
+    categories: _watchListIf(ref, customSectionsOn, categoriesProvider),
+    entries: _watchListIf(ref, customSectionsOn, entriesProvider),
+    pages: _watchListIf(ref, customPagesOn, customPagesProvider),
+  ));
 });
 
 /// Whether the assistant entry points should be shown.
@@ -628,12 +787,7 @@ final appUpdaterProvider = Provider<AppUpdater>((ref) => AppUpdater());
 /// Current installed application build number (defaults to 1).
 final currentAppBuildProvider = FutureProvider<int>((ref) async {
   if (kIsWeb) return 1;
-  try {
-    final info = await PackageInfo.fromPlatform();
-    return int.tryParse(info.buildNumber) ?? 1;
-  } catch (_) {
-    return 1;
-  }
+  return readCurrentAppBuild();
 });
 
 /// Evaluates whether an in-app update is available for the current Android client.

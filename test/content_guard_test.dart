@@ -355,34 +355,31 @@ void main() {
       await sub.cancel();
     });
 
-    test('SeedGate with readCache=true resolves immediately while firing background server refresh', () {
+    test('SeedGate with readCache=true resolves immediately without a server read', () {
       fakeAsync((async) {
-        final server = Completer<bool>();
         var serverCalls = 0;
         final gate = SeedGate(
-          () {
+          () async {
             serverCalls++;
-            return server.future;
+            return true;
           },
           readCache: () async => true,
         );
 
         bool? result;
+        var seededNotified = false;
+        gate.whenSeeded.then((_) => seededNotified = true);
         gate.check().then((v) => result = v);
         async.flushMicrotasks();
 
         expect(result, isTrue);
         expect(gate.isSeeded, isTrue);
-        expect(serverCalls, 1);
-
-        // Background server error later does not throw unhandled or un-seed the gate.
-        server.completeError(TimeoutException('offline'));
-        async.flushMicrotasks();
-        expect(gate.isSeeded, isTrue);
+        expect(seededNotified, isTrue);
+        expect(serverCalls, 0);
       });
     });
 
-    test('SeedGate with readCache=null/false waits for server check', () {
+    test('SeedGate with readCache=null/false waits for server check and detects unseeded db', () {
       fakeAsync((async) {
         final server = Completer<bool>();
         var serverCalls = 0;
@@ -401,10 +398,11 @@ void main() {
         expect(result, isNull);
         expect(serverCalls, 1);
 
-        server.complete(true);
+        server.complete(false);
         async.flushMicrotasks();
-        expect(result, isTrue);
-        expect(gate.isSeeded, isTrue);
+        expect(result, isFalse);
+        expect(gate.isSeeded, isFalse);
+        expect(gate.markerAbsent, isTrue);
       });
     });
   });

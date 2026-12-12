@@ -106,8 +106,8 @@ class _RemindMeButtonState extends ConsumerState<RemindMeButton> {
     if (!pushSettings.remindsFor(widget.eventKey)) return const SizedBox.shrink();
 
     // Do not show for past events
-    final now = ref.watch(nowProvider).value ?? DateTime.now();
-    if (widget.startsAt.isBefore(now)) return const SizedBox.shrink();
+    final isPast = ref.watch(nowProvider.select((n) => widget.startsAt.isBefore(n.value ?? DateTime.now())));
+    if (isPast) return const SizedBox.shrink();
 
     // Exact occurrence (strict: null matches only null), or a recurring
     // «كل مرة» reminder for this event.

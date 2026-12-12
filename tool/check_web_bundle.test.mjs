@@ -223,7 +223,7 @@ test('checkWebBundle fails when a forbidden main source leaks into main.dart.js.
   }
 });
 
-test('checkWebBundle ignores firebase_auth_web, firebase_app_check_web, and connectivity_plus web registrants in main.dart.js.map', (t) => {
+test('checkWebBundle ignores firebase_auth_web, firebase_app_check_web, connectivity_plus, and sentry_flutter web registrants in main.dart.js.map', (t) => {
   const dir = createSyntheticBuild(t);
   const mainMapPath = path.join(dir, 'main.dart.js.map');
   const mainMap = JSON.parse(fs.readFileSync(mainMapPath, 'utf8'));
@@ -233,6 +233,7 @@ test('checkWebBundle ignores firebase_auth_web, firebase_app_check_web, and conn
     '../../../.pub-cache/hosted/pub.dev/connectivity_plus_platform_interface-2.1.0/lib/connectivity_plus_platform_interface.dart',
     '../../../.pub-cache/hosted/pub.dev/connectivity_plus-6.1.5/lib/src/connectivity_plus_web.dart',
     '../../../.pub-cache/hosted/pub.dev/connectivity_plus-6.1.5/lib/src/web/dart_html_connectivity_plugin.dart',
+    '../../../.pub-cache/hosted/pub.dev/sentry_flutter-10.3.0/lib/sentry_flutter_web.dart',
   );
   fs.writeFileSync(mainMapPath, JSON.stringify(mainMap));
 
@@ -254,6 +255,24 @@ test('checkWebBundle fails when connectivity_plus library entrypoint leaks into 
   assert.equal(result.success, false);
   assert.equal(result.deferredIsolation.passed, false);
   assert.ok(result.errors.some((e) => e.includes('Forbidden source LEAKED into main.dart.js.map: connectivity_plus')));
+});
+
+test('checkWebBundle fails when sentry_flutter or sentry library entrypoint leaks into main.dart.js.map', (t) => {
+  for (const [source, expected] of [
+    ['../../../.pub-cache/hosted/pub.dev/sentry_flutter-10.3.0/lib/sentry_flutter.dart', 'sentry_flutter'],
+    ['../../../.pub-cache/hosted/pub.dev/sentry-10.3.0/lib/sentry.dart', 'sentry-'],
+  ]) {
+    const dir = createSyntheticBuild(t);
+    const mainMapPath = path.join(dir, 'main.dart.js.map');
+    const mainMap = JSON.parse(fs.readFileSync(mainMapPath, 'utf8'));
+    mainMap.sources.push(source);
+    fs.writeFileSync(mainMapPath, JSON.stringify(mainMap));
+
+    const result = checkWebBundle(dir);
+    assert.equal(result.success, false, `Expected failure for ${source}`);
+    assert.equal(result.deferredIsolation.passed, false);
+    assert.ok(result.errors.some((e) => e.includes(`Forbidden source LEAKED into main.dart.js.map: ${expected}`)));
+  }
 });
 
 test('checkWebBundle accepts fingerprinted main.<hash>.dart.js and main.<hash>.dart.js.map while keeping .part.js pattern', (t) => {
@@ -351,4 +370,38 @@ test('checkWebBundle fails when FontManifest.json is missing or malformed', (t) 
   assert.equal(badJsonResult.success, false);
   assert.equal(badJsonResult.fontManifest.passed, false);
   assert.ok(badJsonResult.errors.some((e) => e.includes('Failed to parse FontManifest.json')));
+});
+
+test('checkWebBundle allows sentry_flutter, workmanager, and package_info_plus web registrants but catches real leaks', (t) => {
+  const dir = createSyntheticBuild(t);
+  const mainMapPath = path.join(dir, 'main.dart.js.map');
+  const mainMap = JSON.parse(fs.readFileSync(mainMapPath, 'utf8'));
+  mainMap.sources.push(
+    '/pub-cache/sentry_flutter-10.3.0/lib/sentry_flutter_web.dart',
+    '/pub-cache/workmanager_web-0.2.0/lib/workmanager_web.dart',
+    '/pub-cache/workmanager_platform_interface-0.10.5/lib/src/workmanager_platform_interface.dart',
+    '/pub-cache/package_info_plus-10.2.2/lib/src/package_info_plus_web.dart',
+    '/pub-cache/package_info_plus_platform_interface-4.1.0/lib/package_info_platform_interface.dart'
+  );
+  fs.writeFileSync(mainMapPath, JSON.stringify(mainMap));
+
+  const ok = checkWebBundle(dir, { maxGzipBytes: 50000, minPartCount: 6, minFontBytes: 20480 });
+  assert.equal(ok.success, true, ok.errors.join('; '));
+
+  mainMap.sources.push(
+    '../../../lib/ui/pages/category_page.dart',
+    '/pub-cache/sentry_flutter-10.3.0/lib/sentry_flutter.dart',
+    '../../../lib/state/notify_providers.dart',
+    '/pub-cache/workmanager-0.9.0/lib/workmanager.dart',
+    '/pub-cache/package_info_plus-10.2.2/lib/package_info_plus.dart'
+  );
+  fs.writeFileSync(mainMapPath, JSON.stringify(mainMap));
+
+  const fail = checkWebBundle(dir, { maxGzipBytes: 50000, minPartCount: 6, minFontBytes: 20480 });
+  assert.equal(fail.success, false);
+  assert.ok(fail.errors.some((e) => e.includes('LEAKED into main.dart.js.map: ui/pages/category_page.dart')));
+  assert.ok(fail.errors.some((e) => e.includes('LEAKED into main.dart.js.map: sentry_flutter')));
+  assert.ok(fail.errors.some((e) => e.includes('Forbidden source LEAKED into main.dart.js.map: state/notify_providers.dart')));
+  assert.ok(fail.errors.some((e) => e.includes('Forbidden source LEAKED into main.dart.js.map: workmanager')));
+  assert.ok(fail.errors.some((e) => e.includes('Forbidden source LEAKED into main.dart.js.map: package_info_plus')));
 });

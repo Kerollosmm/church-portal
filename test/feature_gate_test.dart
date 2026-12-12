@@ -80,6 +80,11 @@ void main() {
 
   testWidgets('all sections on: meetings page and nav entries are shown', (tester) async {
     final router = await _pump(tester, _seedWith(const {'meetings': true}));
+    await tester.scrollUntilVisible(
+      find.byKey(const ValueKey('home-directory')),
+      400,
+      scrollable: find.descendant(of: find.byType(CustomScrollView), matching: find.byType(Scrollable)).first,
+    );
     expect(find.text('Church education'), findsWidgets);
     router.go('/church-education');
     await tester.pumpAndSettle();
