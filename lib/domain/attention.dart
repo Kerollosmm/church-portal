@@ -14,12 +14,37 @@ class AttentionItem {
   final AttentionKind kind;
   final int count;
   final String targetScreenId;
+  final bool capped;
 
   const AttentionItem({
     required this.kind,
     required this.count,
     required this.targetScreenId,
+    this.capped = false,
   });
+
+  /// Formatted count string, appending `+` when backed by a capped query.
+  String get countLabel => capped ? '$count+' : '$count';
+}
+
+/// Marks the [AttentionKind.newMessages] item as capped (e.g. `100+`) when
+/// the open-messages stream reached its current query limit.
+List<AttentionItem> withCappedNewMessages(
+  List<AttentionItem> items, {
+  required bool capped,
+}) {
+  if (!capped) return items;
+  return [
+    for (final item in items)
+      item.kind == AttentionKind.newMessages
+          ? AttentionItem(
+              kind: item.kind,
+              count: item.count,
+              targetScreenId: item.targetScreenId,
+              capped: true,
+            )
+          : item,
+  ];
 }
 
 /// Window within which an active alert counts as "about to end".

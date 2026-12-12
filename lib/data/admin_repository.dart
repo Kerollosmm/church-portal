@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 
+import '../domain/contact_categories.dart';
 import '../domain/revisions.dart';
 import 'content_repository.dart';
 import 'media_repository.dart';
@@ -101,17 +102,34 @@ abstract class AdminBackend {
   /// without overriding it.
   Future<List<AdminDoc>> getCollectionOnce(String collection) => watch(collection).first;
 
-  /// Watches up to [limit] documents of [collection] ordered newest-first by
-  /// `createdAt`. Defaults to a client-side slice of [watch] so test fakes
-  /// only need to implement [watch].
+  static int _compareCreatedAtDesc(AdminDoc a, AdminDoc b) {
+    final ta = a.data['createdAt'], tb = b.data['createdAt'];
+    if (ta is DateTime && tb is DateTime) return tb.compareTo(ta);
+    return ta is DateTime ? -1 : (tb is DateTime ? 1 : 0);
+  }
+
+  /// Watches up to [limit] non-deleted documents of [collection] ordered
+  /// newest-first by `createdAt`. Defaults to a client-side filter/slice of
+  /// [watch] so test fakes only need to implement [watch].
   Stream<List<AdminDoc>> watchLatest(String collection, {int limit = 50}) =>
       watch(collection).map((docs) {
-        final sorted = [...docs]..sort((a, b) {
-            final ta = a.data['createdAt'], tb = b.data['createdAt'];
-            if (ta is DateTime && tb is DateTime) return tb.compareTo(ta);
-            return ta is DateTime ? -1 : (tb is DateTime ? 1 : 0);
-          });
-        return sorted.length <= limit ? sorted : sorted.sublist(0, limit);
+        final active = [
+          for (final d in docs)
+            if (d.data['deletedAt'] == null) d,
+        ]..sort(_compareCreatedAtDesc);
+        return active.length <= limit ? active : active.sublist(0, limit);
+      });
+
+  /// Watches up to [limit] open (`new` or `contacted`), non-deleted
+  /// `contact_messages` ordered newest-first by `createdAt`. Defaults to
+  /// filtering [watch] so test fakes only need to implement [watch].
+  Stream<List<AdminDoc>> watchOpenMessages({int limit = 100}) =>
+      watch('contact_messages').map((docs) {
+        final open = [
+          for (final d in docs)
+            if (d.data['deletedAt'] == null && messageIsOpen(d.data)) d,
+        ]..sort(_compareCreatedAtDesc);
+        return open.length <= limit ? open : open.sublist(0, limit);
       });
 
   /// Watches up to [limit] soft-deleted documents of [collection] ordered
@@ -376,6 +394,17 @@ class AdminRepository implements AdminBackend {
   @override
   Stream<List<AdminDoc>> watchLatest(String collection, {int limit = 50}) => db
       .collection(collection)
+      .where('deletedAt', isNull: true)
+      .orderBy('createdAt', descending: true)
+      .limit(limit)
+      .snapshots()
+      .map((s) => s.docs.map((d) => AdminDoc(d.id, normalizeDoc(d.data()))).toList());
+
+  @override
+  Stream<List<AdminDoc>> watchOpenMessages({int limit = 100}) => db
+      .collection('contact_messages')
+      .where('deletedAt', isNull: true)
+      .where('status', whereIn: const [MessageStatus.newMsg, MessageStatus.contacted])
       .orderBy('createdAt', descending: true)
       .limit(limit)
       .snapshots()

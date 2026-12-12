@@ -980,7 +980,7 @@ class _AdminDashboardState extends State<AdminDashboard> {
               borderRadius: BorderRadius.circular(12),
             ),
             child: Text(
-              '$unread',
+              _messagesFeed.unreadBadgeLabel,
               style: TextStyle(
                 color: context.pal.onAlert,
                 fontSize: 11.5,

@@ -1475,8 +1475,9 @@ service cloud.firestore {
     function validContactMessage(d) {
       let cat = ('category' in d && contactIdOk(d.category)) ? contactCat(d.category) : null;
       return d.keys().hasOnly(['name', 'phone', 'email', 'message', 'lang', 'status', 'createdAt', 'category', 'kind',
-                               'anonymous', 'bookingType', 'preferredDate'])
+                               'anonymous', 'bookingType', 'preferredDate', 'deletedAt'])
         && d.keys().hasAll(['message', 'status', 'createdAt'])
+        && (!('deletedAt' in d) || d.deletedAt == null)
         && d.message is string && d.message.size() >= 5 && d.message.size() <= 1000
         && d.message.matches('[\\s\\S]*\\S[\\s\\S]*')
         && (!('lang' in d) || d.lang in ['ar', 'en'])

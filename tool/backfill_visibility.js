@@ -34,6 +34,7 @@ const VISIBLE_COLLECTIONS = [
 ];
 /** Every collection the backfill visits: content + seasons + pages. */
 const COLLECTIONS = [...VISIBLE_COLLECTIONS, 'seasons', 'pages'];
+const CONTACT_MESSAGES_COLLECTION = 'contact_messages';
 const BATCH_SIZE = 400;
 
 /**
@@ -44,6 +45,9 @@ function missingPatch(col, data) {
   const d = data || {};
   const patch = {};
   if (!Object.prototype.hasOwnProperty.call(d, 'deletedAt')) patch.deletedAt = null;
+  if (col === CONTACT_MESSAGES_COLLECTION) {
+    return Object.keys(patch).length ? patch : null;
+  }
   if (col === 'seasons') {
     if (!Object.prototype.hasOwnProperty.call(d, 'active')) patch.active = true;
   } else if (!Object.prototype.hasOwnProperty.call(d, 'visible')) {
@@ -56,10 +60,10 @@ function missingPatch(col, data) {
  * Plans the writes for [docsByCol] (collection -> [{id, data, updateTime?}]).
  * Returns { counts: {col: {total, missing}}, writes: [{col, id, patch, updateTime}] }.
  */
-function planBackfill(docsByCol) {
+function planBackfill(docsByCol, collections = COLLECTIONS) {
   const counts = {};
   const writes = [];
-  for (const col of COLLECTIONS) {
+  for (const col of collections) {
     const docs = docsByCol[col] || [];
     let missing = 0;
     for (const { id, data, updateTime } of docs) {
@@ -137,8 +141,7 @@ async function commitPart(db, part, maxAttempts = 5) {
   return 0;
 }
 
-async function main() {
-  const args = process.argv.slice(2);
+function parseCliOptions(args) {
   const opt = (n) => {
     const i = args.indexOf(n);
     return i >= 0 ? args[i + 1] : undefined;
@@ -149,20 +152,26 @@ async function main() {
     process.exit(2);
   }
   const projectId = opt('--project') || process.env.GCLOUD_PROJECT || 'asafra-church-portal';
+  const targetCols = args.includes('--contact-messages') ? [CONTACT_MESSAGES_COLLECTION] : COLLECTIONS;
+  return { apply, projectId, targetCols };
+}
+
+async function main() {
+  const { apply, projectId, targetCols } = parseCliOptions(process.argv.slice(2));
   // Required lazily so the unit tests run without firebase-admin installed.
   const admin = require('firebase-admin');
   admin.initializeApp({ projectId });
   const db = admin.firestore();
 
   const docsByCol = {};
-  for (const col of COLLECTIONS) {
+  for (const col of targetCols) {
     const snap = await db.collection(col).get();
     docsByCol[col] = snap.docs.map((d) => ({ id: d.id, data: d.data(), updateTime: d.updateTime }));
   }
-  const { counts, writes } = planBackfill(docsByCol);
+  const { counts, writes } = planBackfill(docsByCol, targetCols);
   console.log(`project ${projectId} — ${apply ? 'APPLY' : 'dry run'}`);
-  for (const col of COLLECTIONS) {
-    console.log(`  ${col.padEnd(12)} ${String(counts[col].total).padStart(4)} docs, ${counts[col].missing} need backfill`);
+  for (const col of targetCols) {
+    console.log(`  ${col.padEnd(16)} ${String(counts[col].total).padStart(4)} docs, ${counts[col].missing} need backfill`);
   }
   if (!writes.length) {
     console.log('0 docs need backfill');
@@ -180,7 +189,18 @@ async function main() {
   console.log(`Backfilled ${written} docs. Run again with --dry-run: it must report 0 docs need backfill.`);
 }
 
-module.exports = { VISIBLE_COLLECTIONS, COLLECTIONS, BATCH_SIZE, missingPatch, planBackfill, chunk, isConflict, refreshWrites, commitPart };
+module.exports = {
+  VISIBLE_COLLECTIONS,
+  COLLECTIONS,
+  CONTACT_MESSAGES_COLLECTION,
+  BATCH_SIZE,
+  missingPatch,
+  planBackfill,
+  chunk,
+  isConflict,
+  refreshWrites,
+  commitPart,
+};
 
 if (require.main === module) {
   main().catch((e) => {

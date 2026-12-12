@@ -22,8 +22,16 @@ class _InboxBackend implements AdminBackend {
       );
 
   @override
-  Stream<List<AdminDoc>> watchLatest(String collection, {int limit = 50}) =>
-      Stream.value(collection == 'contact_messages' ? messages.take(limit).toList() : const []);
+  Stream<List<AdminDoc>> watchLatest(String collection, {int limit = 50}) => Stream.value(
+        collection == 'contact_messages'
+            ? messages.where((d) => d.data['deletedAt'] == null).take(limit).toList()
+            : const [],
+      );
+
+  @override
+  Stream<List<AdminDoc>> watchOpenMessages({int limit = 100}) => Stream.value(
+        messages.where((d) => d.data['deletedAt'] == null && messageIsOpen(d.data)).take(limit).toList(),
+      );
 
   @override
   Stream<List<AdminDoc>> watchDeleted(String collection, {int limit = 50}) => Stream.value(const []);
