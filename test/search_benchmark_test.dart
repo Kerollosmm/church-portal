@@ -4,8 +4,20 @@ import 'package:church_portal/domain/models.dart';
 import 'package:church_portal/domain/site_search.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-List<Liturgy> _syntheticLiturgies(int scale) => [
-      for (var i = 0; i < 20 * scale; i++)
+/// Scales synthetic search corpus sizes for benchmark tests (1x, 4x, …).
+final class SyntheticSearchCorpusScale {
+  const SyntheticSearchCorpusScale(this.factor);
+
+  final int factor;
+
+  int scaled(int base) => base * factor;
+
+  int get categoryCount => scaled(25);
+  int get pageCount => scaled(25);
+}
+
+List<Liturgy> _syntheticLiturgies(SyntheticSearchCorpusScale scale) => [
+      for (var i = 0; i < scale.scaled(20); i++)
         Liturgy(
           id: 'lit-$i',
           type: 'mass',
@@ -20,8 +32,8 @@ List<Liturgy> _syntheticLiturgies(int scale) => [
         ),
     ];
 
-List<Meeting> _syntheticMeetings(int scale) => [
-      for (var i = 0; i < 25 * scale; i++)
+List<Meeting> _syntheticMeetings(SyntheticSearchCorpusScale scale) => [
+      for (var i = 0; i < scale.scaled(25); i++)
         Meeting(
           id: 'mtg-$i',
           stage: 'youth',
@@ -36,8 +48,8 @@ List<Meeting> _syntheticMeetings(int scale) => [
         ),
     ];
 
-List<Activity> _syntheticActivities(int scale) => [
-      for (var i = 0; i < 15 * scale; i++)
+List<Activity> _syntheticActivities(SyntheticSearchCorpusScale scale) => [
+      for (var i = 0; i < scale.scaled(15); i++)
         Activity(
           id: 'act-$i',
           titleAr: 'كورال وكشافة رقم $i',
@@ -48,8 +60,8 @@ List<Activity> _syntheticActivities(int scale) => [
         ),
     ];
 
-List<Facility> _syntheticFacilities(int scale) => [
-      for (var i = 0; i < 10 * scale; i++)
+List<Facility> _syntheticFacilities(SyntheticSearchCorpusScale scale) => [
+      for (var i = 0; i < scale.scaled(10); i++)
         Facility(
           id: 'fac-$i',
           type: 'library',
@@ -61,8 +73,8 @@ List<Facility> _syntheticFacilities(int scale) => [
         ),
     ];
 
-List<Priest> _syntheticPriests(int scale) => [
-      for (var i = 0; i < 10 * scale; i++)
+List<Priest> _syntheticPriests(SyntheticSearchCorpusScale scale) => [
+      for (var i = 0; i < scale.scaled(10); i++)
         Priest(
           id: 'priest-$i',
           name: 'أبونا يوحنا $i',
@@ -73,8 +85,8 @@ List<Priest> _syntheticPriests(int scale) => [
         ),
     ];
 
-List<Saint> _syntheticSaints(int scale) => [
-      for (var i = 0; i < 8 * scale; i++)
+List<Saint> _syntheticSaints(SyntheticSearchCorpusScale scale) => [
+      for (var i = 0; i < scale.scaled(8); i++)
         Saint(
           id: 'saint-$i',
           nameAr: 'القديس مكسيموس $i',
@@ -84,8 +96,8 @@ List<Saint> _syntheticSaints(int scale) => [
         ),
     ];
 
-List<Milestone> _syntheticMilestones(int scale) => [
-      for (var i = 0; i < 10 * scale; i++)
+List<Milestone> _syntheticMilestones(SyntheticSearchCorpusScale scale) => [
+      for (var i = 0; i < scale.scaled(10); i++)
         Milestone(
           id: 'ms-$i',
           year: 1970 + (i % 50),
@@ -96,45 +108,45 @@ List<Milestone> _syntheticMilestones(int scale) => [
         ),
     ];
 
-List<CustomCategory> _syntheticCategories(int catCount) => [
-      for (var i = 0; i < catCount; i++)
+List<CustomCategory> _syntheticCategories(SyntheticSearchCorpusScale scale) => [
+      for (var i = 0; i < scale.categoryCount; i++)
         CustomCategory(
           id: 'cat-$i',
           slug: 'section-$i',
           nameAr: 'قسم مخصص رقم $i',
           nameEn: 'Custom Section $i',
           introAr: 'مقدمة القسم المخصص $i',
-          order: catCount - i,
+          order: scale.categoryCount - i,
         ),
     ];
 
-List<CategoryEntry> _syntheticEntries(int catCount) => [
-      for (var i = 0; i < catCount * 4; i++)
+List<CategoryEntry> _syntheticEntries(SyntheticSearchCorpusScale scale) => [
+      for (var i = 0; i < scale.categoryCount * 4; i++)
         CategoryEntry(
           id: 'entry-$i',
-          categoryId: 'cat-${i % catCount}',
+          categoryId: 'cat-${i % scale.categoryCount}',
           titleAr: 'عنصر خدمة رقم $i',
           titleEn: 'Section Entry $i',
-          descAr: 'تفاصيل العنصر في القسم رقم ${i % catCount}',
+          descAr: 'تفاصيل العنصر في القسم رقم ${i % scale.categoryCount}',
           descEn: 'Entry details $i',
           order: i % 10,
         ),
     ];
 
-List<PageBlock> _syntheticPageBlocks(int pageIndex, int pageCount, int catCount) => [
+List<PageBlock> _syntheticPageBlocks(SyntheticSearchCorpusScale scale, int pageIndex) => [
       for (var b = 0; b < pageMaxBlocks; b++)
         PageBlock(
           type: b.isEven ? BlockTypes.link : BlockTypes.button,
           textAr: 'رابط داخلي $b في صفحة $pageIndex',
           textEn: 'Internal link $b on page $pageIndex',
           url: b.isEven
-              ? '/page/page-${(pageIndex + b) % pageCount}'
-              : '/section/section-${(pageIndex + b) % catCount}',
+              ? '/page/page-${(pageIndex + b) % scale.pageCount}'
+              : '/section/section-${(pageIndex + b) % scale.categoryCount}',
         ),
     ];
 
-List<CustomPage> _syntheticPages(int pageCount, int catCount) => [
-      for (var i = 0; i < pageCount; i++)
+List<CustomPage> _syntheticPages(SyntheticSearchCorpusScale scale) => [
+      for (var i = 0; i < scale.pageCount; i++)
         CustomPage(
           id: 'page-$i',
           slug: 'page-$i',
@@ -142,18 +154,17 @@ List<CustomPage> _syntheticPages(int pageCount, int catCount) => [
           titleEn: 'Custom Page $i',
           subtitleAr: 'معلومات مهمة رقم $i',
           placement: i % 3 == 0 ? PagePlacements.section : PagePlacements.link,
-          categoryId: i % 3 == 0 ? 'cat-${i % catCount}' : '',
-          order: pageCount - i,
-          blocks: _syntheticPageBlocks(i, pageCount, catCount),
+          categoryId: i % 3 == 0 ? 'cat-${i % scale.categoryCount}' : '',
+          order: scale.pageCount - i,
+          blocks: _syntheticPageBlocks(scale, i),
         ),
     ];
 
-/// Builds a synthetic [SiteSearchInput] scaled by [scale] (1x, 4x, ...),
+/// Builds a synthetic [SiteSearchInput] scaled by [scaleFactor] (1, 4, …),
 /// including custom categories, entries, and custom pages with up to
 /// [pageMaxBlocks] internal `/page/<slug>` and `/section/<slug>` link blocks.
-SiteSearchInput _buildSyntheticCorpus(int scale, {required DateTime now}) {
-  final catCount = 25 * scale;
-  final pageCount = 25 * scale;
+SiteSearchInput _buildSyntheticCorpus(int scaleFactor, {required DateTime now}) {
+  final scale = SyntheticSearchCorpusScale(scaleFactor);
   return SiteSearchInput(
     features: FeatureSettings.defaults,
     now: now,
@@ -175,9 +186,9 @@ SiteSearchInput _buildSyntheticCorpus(int scale, {required DateTime now}) {
     priests: _syntheticPriests(scale),
     saints: _syntheticSaints(scale),
     milestones: _syntheticMilestones(scale),
-    categories: _syntheticCategories(catCount),
-    entries: _syntheticEntries(catCount),
-    pages: _syntheticPages(pageCount, catCount),
+    categories: _syntheticCategories(scale),
+    entries: _syntheticEntries(scale),
+    pages: _syntheticPages(scale),
   );
 }
 
