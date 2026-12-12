@@ -2086,17 +2086,35 @@ describe('PR-P1: bounded FCM concurrency and strict <= 35 Worker subrequest budg
     assert.ok(saved.sentLog.some((e) => e.startsWith('rowB\x1f')));
   });
 
-  test('worst-case Worker subrequests stay strictly <= 35 with Sentry check-ins, OAuth mint, retries, seasons, reminders, and contact alert', async () => {
-    const now = new Date('2027-01-06T08:00:00.000Z');
-    const dueIso = new Date(now.getTime() - 60_000).toISOString();
-    let totalSubrequests = 0;
+  function _makeP1WorstCaseBatchDocs(schedule) {
+    return [
+      {
+        found: {
+          name: 'projects/p1-proj/databases/(default)/documents/settings/features',
+          fields: toFirestoreFields({ push: true, pushTypes: ['announcements', 'seasons', 'reminders'] }),
+        },
+      },
+      {
+        found: {
+          name: 'projects/p1-proj/databases/(default)/documents/settings/notifications',
+          fields: toFirestoreFields({ schedule, health: {} }),
+          updateTime: '2027-01-06T07:55:00Z',
+        },
+      },
+      { missing: 'projects/p1-proj/databases/(default)/documents/meta/push_plan' },
+      { missing: 'projects/p1-proj/databases/(default)/documents/meta/push_topics' },
+      {
+        found: {
+          name: 'projects/p1-proj/databases/(default)/documents/meta/contact_rate',
+          fields: toFirestoreFields({ lastMsgId: 'msg-overflow' }),
+        },
+      },
+    ];
+  }
 
-    const schedule = [1, 2, 3, 4].map((i) =>
-      `row${i}\x1f${dueIso}\x1fall\x1fعنوان${i}\x1fT${i}\x1fنص${i}\x1fB${i}\x1f/news\x1fev${i}`,
-    );
-
-    const fetchImpl = async (url) => {
-      totalSubrequests++;
+  function _makeP1WorstCaseFetch(schedule, onSubrequest) {
+    return async (url) => {
+      onSubrequest();
       if (url.includes('sentry.example')) {
         return new Response('{}', { status: 200 });
       }
@@ -2104,29 +2122,7 @@ describe('PR-P1: bounded FCM concurrency and strict <= 35 Worker subrequest budg
         return new Response(JSON.stringify({ access_token: 'minted-tok', expires_in: 3600 }), { status: 200 });
       }
       if (url.includes(':batchGet')) {
-        return new Response(JSON.stringify([
-          {
-            found: {
-              name: 'projects/p1-proj/databases/(default)/documents/settings/features',
-              fields: toFirestoreFields({ push: true, pushTypes: ['announcements', 'seasons', 'reminders'] }),
-            },
-          },
-          {
-            found: {
-              name: 'projects/p1-proj/databases/(default)/documents/settings/notifications',
-              fields: toFirestoreFields({ schedule, health: {} }),
-              updateTime: '2027-01-06T07:55:00Z',
-            },
-          },
-          { missing: 'projects/p1-proj/databases/(default)/documents/meta/push_plan' },
-          { missing: 'projects/p1-proj/databases/(default)/documents/meta/push_topics' },
-          {
-            found: {
-              name: 'projects/p1-proj/databases/(default)/documents/meta/contact_rate',
-              fields: toFirestoreFields({ lastMsgId: 'msg-overflow' }),
-            },
-          },
-        ]), { status: 200 });
+        return new Response(JSON.stringify(_makeP1WorstCaseBatchDocs(schedule)), { status: 200 });
       }
       if (url.includes('fcm.googleapis.com')) {
         return new Response(JSON.stringify({ error: { status: 'UNAVAILABLE' } }), { status: 503 });
@@ -2136,6 +2132,17 @@ describe('PR-P1: bounded FCM concurrency and strict <= 35 Worker subrequest budg
       }
       throw new Error(`Unexpected URL: ${url}`);
     };
+  }
+
+  test('worst-case Worker subrequests stay strictly <= 35 with Sentry check-ins, OAuth mint, retries, seasons, reminders, and contact alert', async () => {
+    const now = new Date('2027-01-06T08:00:00.000Z');
+    const dueIso = new Date(now.getTime() - 60_000).toISOString();
+    let totalSubrequests = 0;
+
+    const schedule = [1, 2, 3, 4].map((i) =>
+      `row${i}\x1f${dueIso}\x1fall\x1fعنوان${i}\x1fT${i}\x1fنص${i}\x1fB${i}\x1f/news\x1fev${i}`,
+    );
+    const fetchImpl = _makeP1WorstCaseFetch(schedule, () => { totalSubrequests++; });
 
     const res = await runPushSender(
       {
@@ -2159,5 +2166,3 @@ describe('PR-P1: bounded FCM concurrency and strict <= 35 Worker subrequest budg
     );
   });
 });
-
-
