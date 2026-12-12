@@ -271,6 +271,24 @@ class TestMediaRepo implements MediaRepository {
   }
 
   @override
+  Future<({Set<String> deleted, Set<String> skippedReferenced})> deleteUnreferencedBatch(
+    Iterable<String> mediaIds, {
+    Map<String, List<String>>? committedRefsSnapshot,
+  }) async {
+    final removed = <String>{};
+    final skipped = <String>{};
+    for (final mediaId in mediaIds) {
+      if (committedRefsSnapshot?[mediaId]?.isNotEmpty == true || refs[mediaId]?.isNotEmpty == true) {
+        skipped.add(mediaId);
+        continue;
+      }
+      await delete(mediaId);
+      removed.add(mediaId);
+    }
+    return (deleted: removed, skippedReferenced: skipped);
+  }
+
+  @override
   Future<bool> canAddRef(String mediaId, String? docPath) async {
     final list = refs[mediaId];
     if (list == null) return true;
@@ -307,12 +325,21 @@ class TestMediaRepo implements MediaRepository {
   }
 
   @override
+  Future<Set<String>> releaseDocMediaRefs(Iterable<String> mediaIds, String docPath) async {
+    final removed = <String>{};
+    for (final mediaId in mediaIds) {
+      if (await releaseDocMediaRef(mediaId, docPath)) removed.add(mediaId);
+    }
+    return removed;
+  }
+
+  @override
   Future<void> setRefs(String mediaId, List<String> newRefs) async {
     refs[mediaId] = List<String>.from(newRefs);
   }
 
   @override
-  Future<MediaPage> listPage({int limit = 12, String? startAfterId}) async =>
+  Future<MediaPage> listPage({int limit = 12, String? startAfterId, bool decodePreviews = true}) async =>
       const (items: <MediaListItem>[], nextCursor: null, hasMore: false);
 }
 

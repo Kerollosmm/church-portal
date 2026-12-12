@@ -1664,13 +1664,11 @@ class DocEditorState extends State<DocEditor> {
       };
       final toRelease = candidateOrphans.difference(stillReferenced).toList();
       if (toRelease.isNotEmpty && savedDocPath != null && widget.media != null) {
-        await Future.wait([
-          for (final mid in toRelease)
-            widget.media!.releaseDocMediaRef(mid, savedDocPath).catchError((Object e, StackTrace st) {
-              ErrorReporting.capture(e, st, section: 'admin.media');
-              return false;
-            }),
-        ]);
+        try {
+          await widget.media!.releaseDocMediaRefs(toRelease, savedDocPath);
+        } catch (e, st) {
+          ErrorReporting.capture(e, st, section: 'admin.media');
+        }
       }
       _saveBaseline = null;
       targetMessenger()?.showSnackBar(SnackBar(content: Text(savedMsg)));
@@ -1702,10 +1700,12 @@ class DocEditorState extends State<DocEditor> {
           releaseDocPath: initialRefPath,
         );
         if (initialRefPath != null && widget.media != null) {
-          for (final mid in preAttachedRefs) {
-            if (!stored.contains(mid) && !baselineIds.contains(mid)) {
-              unawaited(widget.media!.releaseDocMediaRef(mid, initialRefPath).catchError((Object _) => false));
-            }
+          final rollbackIds = [
+            for (final mid in preAttachedRefs)
+              if (!stored.contains(mid) && !baselineIds.contains(mid)) mid,
+          ];
+          if (rollbackIds.isNotEmpty) {
+            unawaited(widget.media!.releaseDocMediaRefs(rollbackIds, initialRefPath).catchError((Object _) => <String>{}));
           }
         }
       }
@@ -1896,13 +1896,15 @@ class DocEditorState extends State<DocEditor> {
 
   void _deleteMedia(List<String> ids, {String? releaseDocPath}) {
     final media = widget.media;
-    if (media == null) return;
-    for (final id in ids) {
-      if (releaseDocPath != null && releaseDocPath.isNotEmpty) {
-        unawaited(media.releaseDocMediaRef(id, releaseDocPath).catchError((Object _) => false));
-      } else {
-        unawaited(media.delete(id).catchError((Object _) {})); // orphan clean-up is best effort
-      }
+    if (media == null || ids.isEmpty) return;
+    if (releaseDocPath != null && releaseDocPath.isNotEmpty) {
+      unawaited(media.releaseDocMediaRefs(ids, releaseDocPath).catchError((Object _) => <String>{}));
+    } else {
+      unawaited(
+        media
+            .deleteUnreferencedBatch(ids)
+            .catchError((Object _) => (deleted: <String>{}, skippedReferenced: <String>{})),
+      );
     }
   }
 

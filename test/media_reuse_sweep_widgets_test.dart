@@ -27,9 +27,11 @@ class _TrackedMediaRepo implements MediaRepository {
   final List<String> uploads = [];
   final List<({String mediaId, String docPath})> addRefCalls = [];
   final List<({String mediaId, String docPath})> releaseCalls = [];
+  final List<({List<String> mediaIds, String docPath})> releaseBatchCalls = [];
   final List<String> deletedIds = [];
+  final List<({List<String> mediaIds, bool hasSnapshot})> deleteBatchCalls = [];
   final List<({String mediaId, List<String> refs})> setRefsCalls = [];
-  final List<({int limit, String? startAfterId})> listPageCalls = [];
+  final List<({int limit, String? startAfterId, bool decodePreviews})> listPageCalls = [];
   final List<String> loadCalls = [];
 
   _TrackedMediaRepo({List<MediaListItem> initialItems = const []}) : items = List.of(initialItems) {
@@ -66,6 +68,30 @@ class _TrackedMediaRepo implements MediaRepository {
     items.removeWhere((e) => e.id == mediaId);
     bytesById.remove(mediaId);
     refsById.remove(mediaId);
+  }
+
+  @override
+  Future<({Set<String> deleted, Set<String> skippedReferenced})> deleteUnreferencedBatch(
+    Iterable<String> mediaIds, {
+    Map<String, List<String>>? committedRefsSnapshot,
+  }) async {
+    final ids = mediaIds.toList();
+    deleteBatchCalls.add((mediaIds: ids, hasSnapshot: committedRefsSnapshot != null));
+    final deleted = <String>{};
+    final skipped = <String>{};
+    for (final mediaId in ids) {
+      if (committedRefsSnapshot?[mediaId]?.isNotEmpty == true) {
+        skipped.add(mediaId);
+        continue;
+      }
+      try {
+        await delete(mediaId);
+        deleted.add(mediaId);
+      } on MediaReferencedException {
+        skipped.add(mediaId);
+      }
+    }
+    return (deleted: deleted, skippedReferenced: skipped);
   }
 
   @override
@@ -110,6 +136,19 @@ class _TrackedMediaRepo implements MediaRepository {
   }
 
   @override
+  Future<Set<String>> releaseDocMediaRefs(Iterable<String> mediaIds, String docPath) async {
+    final ids = mediaIds.toList();
+    releaseBatchCalls.add((mediaIds: ids, docPath: docPath));
+    final deleted = <String>{};
+    for (final mediaId in ids) {
+      if (await releaseDocMediaRef(mediaId, docPath)) {
+        deleted.add(mediaId);
+      }
+    }
+    return deleted;
+  }
+
+  @override
   Future<void> setRefs(String mediaId, List<String> refs) async {
     final deduped = refs.where((r) => r.isNotEmpty).toSet().toList();
     if (deduped.length > MediaLimits.maxRefs) {
@@ -120,8 +159,8 @@ class _TrackedMediaRepo implements MediaRepository {
   }
 
   @override
-  Future<MediaPage> listPage({int limit = 12, String? startAfterId}) async {
-    listPageCalls.add((limit: limit, startAfterId: startAfterId));
+  Future<MediaPage> listPage({int limit = 12, String? startAfterId, bool decodePreviews = true}) async {
+    listPageCalls.add((limit: limit, startAfterId: startAfterId, decodePreviews: decodePreviews));
     final startIdx = startAfterId == null ? 0 : (items.indexWhere((e) => e.id == startAfterId) + 1);
     final slice = startIdx >= items.length ? const <MediaListItem>[] : items.skip(startIdx).take(limit).toList();
     final hasMore = startIdx + slice.length < items.length;
@@ -136,7 +175,7 @@ class _TrackedMediaRepo implements MediaRepository {
             createdAt: item.createdAt,
             createdBy: item.createdBy,
             refs: refsById[item.id] == null ? null : List<String>.from(refsById[item.id]!),
-            previewBytes: bytesById[item.id],
+            previewBytes: decodePreviews ? bytesById[item.id] : null,
           ),
       ],
       nextCursor: hasMore && slice.isNotEmpty ? slice.last.id : null,
@@ -634,9 +673,11 @@ void main() {
         await scrollAndTap(find.byKey(const ValueKey('adv-media-scan')));
         expect(tester.takeException(), isNull, reason: 'scan width=$width locale=$locale');
 
-        // Verify listPage was called in pages of 20 (26 items -> 2 calls)
+        // Verify listPage was called in pages of 20 (26 items -> 2 calls) with decodePreviews: false
         expect(media.listPageCalls.length, 2);
         expect(media.listPageCalls.first.limit, 20);
+        expect(media.listPageCalls.every((c) => c.decodePreviews == false), isTrue);
+        expect(MediaCache.instance.contains('m-live-legacy'), isFalse);
         expect(find.byKey(const ValueKey('adv-orphan-m-orphan-0')), findsOneWidget);
         expect(find.byKey(const ValueKey('adv-orphan-m-trash')), findsNothing);
         expect(find.byKey(const ValueKey('adv-orphan-m-rev')), findsNothing);
@@ -644,19 +685,23 @@ void main() {
         // 22 orphans * 10,000 B = 220 KB
         expect(find.textContaining('220'), findsWidgets);
 
-        // Delete orphans via confirmNamedAction
+        // Delete orphans via confirmNamedAction (reuses audited metadata & uses batch delete)
         await scrollAndTap(find.byKey(const ValueKey('adv-media-delete')));
         expect(find.byType(AlertDialog), findsOneWidget);
         expect(find.textContaining('22'), findsWidgets);
         await tester.tap(find.byKey(const ValueKey('confirm-ok')));
         await tester.pumpAndSettle();
 
+        expect(media.listPageCalls.length, 2, reason: 'delete must reuse audited media list without re-paginating');
+        expect(media.deleteBatchCalls.length, 2);
+        expect(media.deleteBatchCalls.every((c) => c.hasSnapshot), isTrue);
         expect(media.deletedIds.length, 22);
         expect(media.deletedIds, everyElement(startsWith('m-orphan-')));
         expect(media.bytesById.keys, containsAll(['m-live-legacy', 'm-trash', 'm-rev', 'm-recent']));
 
-        // Backfill legacy refs
+        // Backfill legacy refs (reuses audited metadata without re-paginating)
         await scrollAndTap(find.byKey(const ValueKey('adv-media-backfill')));
+        expect(media.listPageCalls.length, 2, reason: 'backfill must reuse audited media list without re-paginating');
         expect(media.setRefsCalls.map((e) => e.mediaId), contains('m-live-legacy'));
         expect(media.refsById['m-live-legacy'], ['saints/s1']);
       }

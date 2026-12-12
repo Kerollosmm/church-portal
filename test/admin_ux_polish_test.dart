@@ -65,6 +65,19 @@ class _FakeMedia implements MediaRepository {
   }
 
   @override
+  Future<({Set<String> deleted, Set<String> skippedReferenced})> deleteUnreferencedBatch(
+    Iterable<String> mediaIds, {
+    Map<String, List<String>>? committedRefsSnapshot,
+  }) async {
+    final removed = <String>{};
+    for (final id in mediaIds) {
+      await delete(id);
+      removed.add(id);
+    }
+    return (deleted: removed, skippedReferenced: <String>{});
+  }
+
+  @override
   Future<void> addRef(String id, String docPath) async {
     refs.putIfAbsent(id, () => []).add(docPath);
   }
@@ -76,6 +89,15 @@ class _FakeMedia implements MediaRepository {
   Future<bool> releaseDocMediaRef(String id, String docPath) async {
     released.add((id, docPath));
     return false;
+  }
+
+  @override
+  Future<Set<String>> releaseDocMediaRefs(Iterable<String> mediaIds, String docPath) async {
+    final removed = <String>{};
+    for (final id in mediaIds) {
+      if (await releaseDocMediaRef(id, docPath)) removed.add(id);
+    }
+    return removed;
   }
 
   @override
