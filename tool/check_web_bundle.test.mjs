@@ -223,7 +223,7 @@ test('checkWebBundle fails when a forbidden main source leaks into main.dart.js.
   }
 });
 
-test('checkWebBundle ignores firebase_auth_web, firebase_app_check_web, and connectivity_plus web registrants in main.dart.js.map', (t) => {
+test('checkWebBundle ignores firebase_auth_web, firebase_app_check_web, connectivity_plus, and sentry_flutter web registrants in main.dart.js.map', (t) => {
   const dir = createSyntheticBuild(t);
   const mainMapPath = path.join(dir, 'main.dart.js.map');
   const mainMap = JSON.parse(fs.readFileSync(mainMapPath, 'utf8'));
@@ -233,6 +233,7 @@ test('checkWebBundle ignores firebase_auth_web, firebase_app_check_web, and conn
     '../../../.pub-cache/hosted/pub.dev/connectivity_plus_platform_interface-2.1.0/lib/connectivity_plus_platform_interface.dart',
     '../../../.pub-cache/hosted/pub.dev/connectivity_plus-6.1.5/lib/src/connectivity_plus_web.dart',
     '../../../.pub-cache/hosted/pub.dev/connectivity_plus-6.1.5/lib/src/web/dart_html_connectivity_plugin.dart',
+    '../../../.pub-cache/hosted/pub.dev/sentry_flutter-10.3.0/lib/sentry_flutter_web.dart',
   );
   fs.writeFileSync(mainMapPath, JSON.stringify(mainMap));
 
@@ -254,6 +255,24 @@ test('checkWebBundle fails when connectivity_plus library entrypoint leaks into 
   assert.equal(result.success, false);
   assert.equal(result.deferredIsolation.passed, false);
   assert.ok(result.errors.some((e) => e.includes('Forbidden source LEAKED into main.dart.js.map: connectivity_plus')));
+});
+
+test('checkWebBundle fails when sentry_flutter or sentry library entrypoint leaks into main.dart.js.map', (t) => {
+  for (const [source, expected] of [
+    ['../../../.pub-cache/hosted/pub.dev/sentry_flutter-10.3.0/lib/sentry_flutter.dart', 'sentry_flutter'],
+    ['../../../.pub-cache/hosted/pub.dev/sentry-10.3.0/lib/sentry.dart', 'sentry-'],
+  ]) {
+    const dir = createSyntheticBuild(t);
+    const mainMapPath = path.join(dir, 'main.dart.js.map');
+    const mainMap = JSON.parse(fs.readFileSync(mainMapPath, 'utf8'));
+    mainMap.sources.push(source);
+    fs.writeFileSync(mainMapPath, JSON.stringify(mainMap));
+
+    const result = checkWebBundle(dir);
+    assert.equal(result.success, false, `Expected failure for ${source}`);
+    assert.equal(result.deferredIsolation.passed, false);
+    assert.ok(result.errors.some((e) => e.includes(`Forbidden source LEAKED into main.dart.js.map: ${expected}`)));
+  }
 });
 
 test('checkWebBundle accepts fingerprinted main.<hash>.dart.js and main.<hash>.dart.js.map while keeping .part.js pattern', (t) => {
