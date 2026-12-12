@@ -170,3 +170,50 @@ test('fingerprint_web_bundle.py exits non-zero and leaves main.dart.js intact on
   assert.throws(() => execFileSync('python3', [SCRIPT, badBootstrap], { stdio: 'pipe' }));
   assert.equal(fs.existsSync(path.join(badBootstrap, 'main.dart.js')), true);
 });
+
+test('fingerprint_web_bundle.py hashes post-Sentry-injection bytes and preserves debugId comments and map metadata', (t) => {
+  const uninjectedDir = createFixture(t);
+  execFileSync('python3', [SCRIPT, uninjectedDir], { stdio: 'pipe' });
+  const uninjectedMain = fs
+    .readdirSync(uninjectedDir)
+    .find((f) => /^main\.[0-9a-f]{12}\.dart\.js$/.test(f));
+
+  const debugId = '12345678-9abc-4def-8123-456789abcdef';
+  const sentrySnippet = `!function(){try{var e="undefined"!=typeof window?window:globalThis,n=(new e.Error).stack;n&&(e._sentryDebugIds=e._sentryDebugIds||{},e._sentryDebugIds[n]="${debugId}",e._sentryDebugIdIdentifier="sentry-dbid-${debugId}")}catch(e){}}();`;
+  const debugIdComment = `//# debugId=${debugId}`;
+
+  const injectedDir = createFixture(t);
+  fs.writeFileSync(
+    path.join(injectedDir, 'main.dart.js'),
+    `${sentrySnippet}\nconsole.log("synthetic main");\n//# sourceMappingURL=main.dart.js.map\n${debugIdComment}\n`,
+  );
+  const mapPath = path.join(injectedDir, 'main.dart.js.map');
+  const mapJson = JSON.parse(fs.readFileSync(mapPath, 'utf8'));
+  mapJson.debugId = debugId;
+  fs.writeFileSync(mapPath, JSON.stringify(mapJson));
+
+  execFileSync('python3', [SCRIPT, injectedDir], { stdio: 'pipe' });
+
+  const injectedMain = fs
+    .readdirSync(injectedDir)
+    .find((f) => /^main\.[0-9a-f]{12}\.dart\.js$/.test(f));
+  assert.ok(injectedMain, 'expected fingerprinted main.<12hex>.dart.js');
+  assert.notEqual(
+    injectedMain,
+    uninjectedMain,
+    'post-injection bundle must produce a different content hash than un-injected bytes',
+  );
+
+  const injectedMap = `${injectedMain}.map`;
+  const mainContent = fs.readFileSync(path.join(injectedDir, injectedMain), 'utf8');
+  assert.ok(mainContent.includes(`//# sourceMappingURL=${injectedMap}`), 'sourceMappingURL updated to hashed map');
+  assert.equal(mainContent.includes('//# sourceMappingURL=main.dart.js.map'), false);
+  assert.ok(mainContent.includes(sentrySnippet), 'Sentry debug ID snippet preserved verbatim');
+  assert.ok(mainContent.includes(debugIdComment), 'trailing //# debugId= comment preserved verbatim');
+
+  const parsedMap = JSON.parse(fs.readFileSync(path.join(injectedDir, injectedMap), 'utf8'));
+  assert.equal(parsedMap.debugId, debugId, 'debugId preserved in hashed sourcemap');
+
+  const bootstrap = fs.readFileSync(path.join(injectedDir, 'flutter_bootstrap.js'), 'utf8');
+  assert.ok(bootstrap.includes(`"mainJsPath":"${injectedMain}"`), 'flutter_bootstrap.js references post-injection hash');
+});
