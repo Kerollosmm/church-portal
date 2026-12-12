@@ -155,6 +155,27 @@ void main() {
       expect(tester.takeException(), isNull);
       expect(find.byKey(const Key('offlineBanner')), findsNothing);
     });
+
+    testWidgets('announces localized offline text once as a live region in Arabic and English', (tester) async {
+      final handle = tester.ensureSemantics();
+      try {
+        for (final (locale, expected) in [
+          (const Locale('ar'), 'لا يوجد اتصال بالإنترنت — يتم عرض البيانات المحفوظة'),
+          (const Locale('en'), 'You are offline — showing saved data'),
+        ]) {
+          await tester.pumpWidget(wrap(stream: Stream.value(false), locale: locale));
+          await tester.pump();
+
+          final node = tester.getSemantics(find.byType(OfflineBanner));
+          final data = node.getSemanticsData();
+          expect(data.label, expected, reason: 'locale=${locale.languageCode}');
+          expect(data.flagsCollection.isLiveRegion, isTrue, reason: 'locale=${locale.languageCode}');
+          expect(node.childrenCount, 0, reason: 'locale=${locale.languageCode}');
+        }
+      } finally {
+        handle.dispose();
+      }
+    });
   });
 
   group('connectivity_env_io resume & connectivityProvider ordering', () {

@@ -242,6 +242,96 @@ void main() {
       await tester.pumpAndSettle();
       expect((forceReloadCalls, loadCalls, find.text('loaded').evaluate().length), (0, 2, 1));
     });
+
+    testWidgets('offline Retry calls loadLibrary() in place without page reload and never crashes the app',
+        (tester) async {
+      var loadCalls = 0;
+      var forceReloadCalls = 0;
+      debugDeferredLoaderIsOnline = () => false;
+      debugAttemptStaleChunkReload = (_) => false;
+      debugForcePageReload = () {
+        forceReloadCalls++;
+        return true;
+      };
+      addTearDown(() {
+        debugDeferredLoaderIsOnline = null;
+        debugAttemptStaleChunkReload = null;
+        debugForcePageReload = null;
+      });
+
+      const offlineErr =
+          'Loading https://maximos-domadios-church.web.app/main.dart.js_15.part.js failed: Failed to fetch';
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: DeferredLoader(
+              loadLibrary: () {
+                loadCalls++;
+                if (loadCalls < 3) return Future<void>.error(DeferredLoadException(offlineErr));
+                return Future<void>.value();
+              },
+              builder: (_) => const Text('loaded'),
+            ),
+          ),
+        ),
+      );
+
+      await tester.pumpAndSettle();
+      expect((loadCalls, forceReloadCalls, find.byType(ErrorState).evaluate().length), (1, 0, 1));
+
+      // Still offline: Retry invokes loadLibrary() in place and never reloads the page.
+      await tester.tap(find.byIcon(Icons.refresh));
+      await tester.pumpAndSettle();
+      expect((loadCalls, forceReloadCalls, find.byType(ErrorState).evaluate().length), (2, 0, 1));
+
+      // Next in-place Retry succeeds without triggering a page reload.
+      await tester.tap(find.byIcon(Icons.refresh));
+      await tester.pumpAndSettle();
+      expect((loadCalls, forceReloadCalls, find.text('loaded').evaluate().length), (3, 0, 1));
+    });
+
+    testWidgets('online DeferredLoadException triggers page reload on Retry even without 404 text', (tester) async {
+      var loadCalls = 0;
+      var forceReloadCalls = 0;
+      debugDeferredLoaderIsOnline = () => true;
+      debugAttemptStaleChunkReload = (_) => false;
+      debugForcePageReload = () {
+        forceReloadCalls++;
+        return true;
+      };
+      addTearDown(() {
+        debugDeferredLoaderIsOnline = null;
+        debugAttemptStaleChunkReload = null;
+        debugForcePageReload = null;
+      });
+
+      // Real dart2js script-load failures often omit "404" in the exception text.
+      const scriptLoadErr =
+          'Loading https://maximos-domadios-church.web.app/main.dart.js_15.part.js failed: Failed to fetch';
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: DeferredLoader(
+              loadLibrary: () {
+                loadCalls++;
+                return Future<void>.error(DeferredLoadException(scriptLoadErr));
+              },
+              builder: (_) => const Text('loaded'),
+            ),
+          ),
+        ),
+      );
+
+      await tester.pumpAndSettle();
+      await tester.tap(find.byIcon(Icons.refresh));
+      await tester.pump();
+      expect((loadCalls, forceReloadCalls, find.byType(CircularProgressIndicator).evaluate().length), (1, 1, 1));
+
+      // Complete the 4 s reload fallback timer cleanly so no timers remain pending.
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pump();
+      expect(find.byType(ErrorState), findsOneWidget);
+    });
   });
 
   test('reload flag is scoped to active bundle id so a later deploy can auto-reload once', () {
@@ -277,6 +367,37 @@ void main() {
       isFalse,
     );
     expect(shouldReloadDeferredChunk(Exception('network'), null), isFalse);
+  });
+
+  test('shouldForceReloadOnDeferredRetry reloads whenever online with any DeferredLoadException', () {
+    const stale = 'Loading https://maximos-domadios-church.web.app/main.dart.js_15.part.js failed: '
+        'Success callback invoked but part main.dart.js_15.part.js not loaded.';
+    const missing404 = 'Loading https://maximos-domadios-church.web.app/main.dart.js_15.part.js failed: HTTP 404';
+    const scriptErrWithout404 =
+        'Loading https://maximos-domadios-church.web.app/main.dart.js_15.part.js failed: script load error';
+    const failedToFetch =
+        'Loading https://maximos-domadios-church.web.app/main.dart.js_15.part.js failed: Failed to fetch';
+
+    final cases = <(Object error, bool isOnline, bool expected)>[
+      (DeferredLoadException(stale), true, true),
+      (DeferredLoadException(missing404), true, true),
+      (DeferredLoadException(scriptErrWithout404), true, true),
+      (DeferredLoadException(failedToFetch), true, true),
+      (DeferredLoadException(stale), false, false),
+      (DeferredLoadException(missing404), false, false),
+      (DeferredLoadException(scriptErrWithout404), false, false),
+      (DeferredLoadException(failedToFetch), false, false),
+      (Exception('HTTP 404'), true, false),
+      (StateError('transient'), true, false),
+    ];
+
+    for (final (error, online, expected) in cases) {
+      expect(
+        shouldForceReloadOnDeferredRetry(error, isOnline: online),
+        expected,
+        reason: 'error=$error online=$online',
+      );
+    }
   });
 
   test('unhashed Flutter bundles revalidate after the long-lived js rule', () {

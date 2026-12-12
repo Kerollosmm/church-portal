@@ -2,10 +2,11 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/connectivity_env.dart';
 import '../../data/error_reporting.dart';
 import '../../core/l10n.dart';
 import 'common.dart';
-import 'deferred_chunk_policy.dart' show isStaleDeferredChunkError;
+import 'deferred_chunk_policy.dart' show isStaleDeferredChunkError, shouldForceReloadOnDeferredRetry;
 import 'deferred_chunk_reload.dart';
 
 /// Test seam overriding [reloadStaleDeferredChunk] on VM unit tests.
@@ -15,6 +16,10 @@ bool Function(Object error)? debugAttemptStaleChunkReload;
 /// Test seam overriding [forceReloadStaleDeferredChunk] on VM unit tests.
 @visibleForTesting
 bool Function()? debugForcePageReload;
+
+/// Test seam overriding online connectivity checks on VM unit tests.
+@visibleForTesting
+bool Function()? debugDeferredLoaderIsOnline;
 
 /// Loads a deferred library (`import '...' deferred as x;`) before building
 /// the widget it provides, so heavy routes (the admin dashboard, the
@@ -79,7 +84,7 @@ class _DeferredLoaderState extends State<DeferredLoader> {
 
   Future<void> _load() {
     _lastError = null;
-    return widget.loadLibrary().catchError((Object e, StackTrace st) {
+    final future = widget.loadLibrary().catchError((Object e, StackTrace st) {
       // Web only: the script arrived but its hash does not match ("not loaded").
       // One reload fetches a matching pair. If the reload is blocked or hangs,
       // fall through after 4 s to the retry card instead of spinning forever (#122).
@@ -89,11 +94,16 @@ class _DeferredLoaderState extends State<DeferredLoader> {
       ErrorReporting.capture(e, st, section: 'deferred_chunk', source: widget.source);
       throw e;
     });
+    // FutureBuilder subscribes on the next frame; prevent fast offline rejections
+    // from firing unhandled zone errors before build() attaches.
+    future.ignore();
+    return future;
   }
 
   void _retry() {
     final err = _lastError;
-    if (err is DeferredLoadException) {
+    final online = debugDeferredLoaderIsOnline?.call() ?? const PlatformConnectivityEnv().isOnline;
+    if (err != null && shouldForceReloadOnDeferredRetry(err, isOnline: online)) {
       final forceReload = debugForcePageReload ?? forceReloadStaleDeferredChunk;
       if (forceReload()) {
         setState(() {

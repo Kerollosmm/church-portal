@@ -20,6 +20,17 @@ String activeBundleIdFromUrls(Iterable<String> scriptUrls) {
 bool isStaleDeferredChunkError(Object error) =>
     error is DeferredLoadException && error.toString().contains('not loaded');
 
+/// Whether tapping Retry after [error] should perform a full page reload
+/// instead of retrying `loadLibrary()` in place.
+///
+/// Reloads whenever the browser reports [isOnline] and [error] is a
+/// [DeferredLoadException] (covering both stale-deploy `'not loaded'` hash
+/// mismatches and `bfcache`-restored pages whose deleted `.part.js` script
+/// fails without `"404"` in the exception text). Offline failures retry
+/// `loadLibrary()` in place so the loaded web portal stays active.
+bool shouldForceReloadOnDeferredRetry(Object error, {required bool isOnline}) =>
+    isOnline && error is DeferredLoadException;
+
 /// The stale-part failure reloads once per bundle version. Dart uses
 /// [DeferredLoadException] for a network drop too (`Loading … failed: …`); that
 /// one keeps the retry card so an offline visit does not spend the single reload.
