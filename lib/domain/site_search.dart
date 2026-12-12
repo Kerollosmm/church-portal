@@ -796,6 +796,9 @@ class SearchIndex {
     return count;
   }
 
+  /// Alias for [entryCount] kept for compatibility with [SiteSearchIndex].
+  int get itemCount => entryCount;
+
   /// Builds an immutable [SearchIndex] from [input], pre-filtering visible
   /// items using domain predicates and pre-normalizing titles and bodies.
   factory SearchIndex(SiteSearchInput input) {
@@ -820,6 +823,9 @@ class SearchIndex {
 
     return SearchIndex._(List<_IndexedSearchGroup>.unmodifiable(groups));
   }
+
+  /// Compatibility factory alias for [SiteSearchIndex.build].
+  factory SearchIndex.build(SiteSearchInput input) => SearchIndex(input);
 
   /// Queries the pre-normalized index in $O(N)$ and returns non-empty groups
   /// ordered by section type, with title matches ordered before body matches.
@@ -852,7 +858,13 @@ class SearchIndex {
     }
     return groups;
   }
+
+  /// Compatibility alias for [query].
+  List<SearchResultGroup> search(String query) => this.query(query);
 }
+
+/// Alias for [SearchIndex] kept for compatibility with `SiteSearchIndex` callers.
+typedef SiteSearchIndex = SearchIndex;
 
 /// Searches already-loaded public collections in memory and returns non-empty
 /// groups ordered by section type, honoring [SiteSearchInput.features] toggles.
