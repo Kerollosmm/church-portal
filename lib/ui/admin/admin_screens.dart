@@ -56,35 +56,59 @@ Map<String, dynamic> todaySaveWithStagedLiveCleared(Map<String, dynamic> data, M
 int countUnreadMessages(Iterable<AdminDoc> docs) =>
     docs.where((d) => !isSoftDeleted(d.data) && messageIsOpen(d.data)).length;
 
-/// Shared bounded live feed for `contact_messages` so the nav badge,
-/// [OverviewScreen], and [MessagesScreen] share one Firestore listener.
+/// Shared bounded live feeds for `contact_messages` so the nav badge,
+/// [OverviewScreen], and [MessagesScreen] share one open-messages listener
+/// (limit 100) and one non-deleted recent-messages listener (limit 50).
 class MessagesFeed extends ChangeNotifier {
   static const int pageSize = 50;
+  static const int openPageSize = 100;
 
   final AdminBackend repo;
   int _limit;
+  int _openLimit;
   StreamSubscription<List<AdminDoc>>? _sub;
+  StreamSubscription<List<AdminDoc>>? _openSub;
   List<AdminDoc>? _docs;
+  List<AdminDoc>? _openDocs;
   Object? _error;
   StackTrace? _errorStackTrace;
+  Object? _openError;
+  StackTrace? _openErrorStackTrace;
   bool _loadingMore = false;
+  bool _loadingMoreOpen = false;
   bool _disposed = false;
 
-  MessagesFeed(this.repo, {int initialLimit = pageSize}) : _limit = initialLimit {
-    _subscribe();
+  MessagesFeed(
+    this.repo, {
+    int initialLimit = pageSize,
+    int initialOpenLimit = openPageSize,
+  })  : _limit = initialLimit,
+        _openLimit = initialOpenLimit {
+    _subscribeOpen();
+    _subscribeLatest();
   }
 
   int get limit => _limit;
+  int get openLimit => _openLimit;
   List<AdminDoc>? get docs => _docs;
-  Object? get error => _error;
-  StackTrace? get errorStackTrace => _errorStackTrace;
-  bool get hasData => _docs != null;
-  bool get hasError => _error != null;
+  List<AdminDoc>? get openDocs => _openDocs;
+  Object? get error => _openError ?? _error;
+  StackTrace? get errorStackTrace => _openError != null ? _openErrorStackTrace : _errorStackTrace;
+  Object? get latestError => _error;
+  Object? get openError => _openError;
+  bool get hasData => _docs != null && _openDocs != null;
+  bool get hasOpenData => _openDocs != null;
+  bool get hasError => _error != null || _openError != null;
+  bool get hasOpenError => _openError != null;
   bool get loadingMore => _loadingMore;
+  bool get loadingMoreOpen => _loadingMoreOpen;
   bool get canLoadMore => _docs != null && _docs!.length >= _limit;
-  int get unreadCount => countUnreadMessages(_docs ?? const <AdminDoc>[]);
+  bool get canLoadMoreOpen => _openDocs != null && _openDocs!.length >= _openLimit;
+  int get unreadCount => countUnreadMessages(_openDocs ?? const <AdminDoc>[]);
+  bool get isOpenCapped => _openDocs != null && _openDocs!.length >= _openLimit;
+  String get unreadBadgeLabel => isOpenCapped ? '$unreadCount+' : '$unreadCount';
 
-  void _subscribe() {
+  void _subscribeLatest() {
     _sub?.cancel();
     _sub = repo.watchLatest('contact_messages', limit: _limit).listen(
       (data) {
@@ -108,6 +132,30 @@ class MessagesFeed extends ChangeNotifier {
     );
   }
 
+  void _subscribeOpen() {
+    _openSub?.cancel();
+    _openSub = repo.watchOpenMessages(limit: _openLimit).listen(
+      (data) {
+        if (_disposed) return;
+        _openDocs = data;
+        _openError = null;
+        _openErrorStackTrace = null;
+        _loadingMoreOpen = false;
+        notifyListeners();
+      },
+      onError: (Object err, StackTrace st) {
+        if (_disposed) return;
+        if (_loadingMoreOpen) {
+          _openLimit = (_openLimit - openPageSize).clamp(openPageSize, _openLimit);
+        }
+        _openError = err;
+        _openErrorStackTrace = st;
+        _loadingMoreOpen = false;
+        notifyListeners();
+      },
+    );
+  }
+
   void loadMore() {
     if (_disposed || _loadingMore || !canLoadMore) return;
     _limit += pageSize;
@@ -115,17 +163,32 @@ class MessagesFeed extends ChangeNotifier {
     _error = null;
     _errorStackTrace = null;
     notifyListeners();
-    _subscribe();
+    _subscribeLatest();
+  }
+
+  void loadMoreOpen() {
+    if (_disposed || _loadingMoreOpen || !canLoadMoreOpen) return;
+    _openLimit += openPageSize;
+    _loadingMoreOpen = true;
+    _openError = null;
+    _openErrorStackTrace = null;
+    notifyListeners();
+    _subscribeOpen();
   }
 
   void retry() {
     if (_disposed) return;
     _docs = null;
+    _openDocs = null;
     _error = null;
     _errorStackTrace = null;
+    _openError = null;
+    _openErrorStackTrace = null;
     _loadingMore = false;
+    _loadingMoreOpen = false;
     notifyListeners();
-    _subscribe();
+    _subscribeOpen();
+    _subscribeLatest();
   }
 
   @override
@@ -133,6 +196,8 @@ class MessagesFeed extends ChangeNotifier {
     _disposed = true;
     _sub?.cancel();
     _sub = null;
+    _openSub?.cancel();
+    _openSub = null;
     super.dispose();
   }
 }
@@ -213,7 +278,7 @@ class _OverviewScreenState extends State<OverviewScreen> {
   }
 
   void _syncSharedFeedWatch(MessagesFeed shared) {
-    if (shared.hasData || shared.hasError) {
+    if (shared.hasOpenData || shared.hasOpenError) {
       _clearStreamWatch('contact_messages');
     } else if (!_timedOut.contains('contact_messages') && !_streamTimers.containsKey('contact_messages')) {
       _startStreamTimer('contact_messages');
@@ -224,7 +289,7 @@ class _OverviewScreenState extends State<OverviewScreen> {
     if (!mounted) return;
     final shared = _sharedFeed;
     if (shared == null) return;
-    if (shared.hasData || shared.hasError) {
+    if (shared.hasOpenData || shared.hasOpenError) {
       _clearStreamWatch('contact_messages');
     }
     setState(() {});
@@ -314,7 +379,7 @@ class _OverviewScreenState extends State<OverviewScreen> {
     _localMessagesSub?.cancel();
     const key = 'contact_messages';
     _startStreamTimer(key);
-    _localMessagesSub = widget.repo.watchLatest(key, limit: MessagesFeed.pageSize).listen(
+    _localMessagesSub = widget.repo.watchOpenMessages(limit: MessagesFeed.openPageSize).listen(
           (d) => setState(() {
             _docs[key] = d;
             _failed.remove(key);
@@ -391,8 +456,11 @@ class _OverviewScreenState extends State<OverviewScreen> {
     registerAdminStrings();
     final onOpen = widget.onOpen;
     final sharedFeed = _sharedFeed;
-    final messages = sharedFeed != null ? sharedFeed.docs : _docs['contact_messages'];
-    final newMessages = countUnreadMessages(messages ?? const <AdminDoc>[]);
+    final openMessages = sharedFeed != null ? sharedFeed.openDocs : _docs['contact_messages'];
+    final newMessages = sharedFeed != null ? sharedFeed.unreadCount : countUnreadMessages(openMessages ?? const <AdminDoc>[]);
+    final newMessagesCapped = sharedFeed != null
+        ? sharedFeed.isOpenCapped
+        : (openMessages != null && openMessages.length >= MessagesFeed.openPageSize);
     final f = FeatureSettings.fromMap(_features?.data);
     final alertsList = _currentAlerts();
     var unconfirmed = 0;
@@ -428,26 +496,29 @@ class _OverviewScreenState extends State<OverviewScreen> {
       unconfirmedSubtitle = context.tr('att_unconfirmedBreakdown', {'c': '${top.count}', 'sec': top.label});
     }
     final currentNow = widget.now?.call() ?? DateTime.now();
-    final attention = attentionItems(
-      newMessages: newMessages,
-      alerts: alertsList,
-      unconfirmed: unconfirmed,
-      streamOn: f.today.liveEnabled,
-      streamUrl: f.today.liveUrl,
-      englishOn: f.englishEnabled,
-      missingEnglish: missingEnglish,
-      now: currentNow,
-      unconfirmedTarget: unconfirmedTarget ?? 'liturgies',
-      missingEnglishTarget: missingEnglishTarget ?? 'liturgies',
+    final attention = withCappedNewMessages(
+      attentionItems(
+        newMessages: newMessages,
+        alerts: alertsList,
+        unconfirmed: unconfirmed,
+        streamOn: f.today.liveEnabled,
+        streamUrl: f.today.liveUrl,
+        englishOn: f.englishEnabled,
+        missingEnglish: missingEnglish,
+        now: currentNow,
+        unconfirmedTarget: unconfirmedTarget ?? 'liturgies',
+        missingEnglishTarget: missingEnglishTarget ?? 'liturgies',
+      ),
+      capped: newMessagesCapped,
     );
-    final messagesFailed = sharedFeed != null ? sharedFeed.hasError : _failed.contains('contact_messages');
+    final messagesFailed = sharedFeed != null ? sharedFeed.hasOpenError : _failed.contains('contact_messages');
     final messagesTimedOut = _timedOut.contains('contact_messages') &&
-        !(sharedFeed?.hasData ?? false) &&
-        !(sharedFeed?.hasError ?? false);
+        !(sharedFeed?.hasOpenData ?? false) &&
+        !(sharedFeed?.hasOpenError ?? false);
     final hasError = _failed.isNotEmpty || _timedOut.isNotEmpty || messagesFailed || messagesTimedOut;
     final featuresFailed =
         _failed.contains('settings/features') || _timedOut.contains('settings/features');
-    final messagesReady = sharedFeed != null ? sharedFeed.hasData : _docs.containsKey('contact_messages');
+    final messagesReady = sharedFeed != null ? sharedFeed.hasOpenData : _docs.containsKey('contact_messages');
     final ready = !hasError && _featuresLoaded && _watchedCollections.every(_docs.containsKey) && messagesReady;
 
     final edited = <(String, AdminDoc)>[
@@ -691,7 +762,7 @@ class _OverviewScreenState extends State<OverviewScreen> {
       AttentionKind.newMessages => (
           Icons.mail_outline,
           context.pal.alert,
-          context.tr('att_newMessages', {'n': '${item.count}'}),
+          context.tr('att_newMessages', {'n': item.countLabel}),
         ),
       AttentionKind.expiringAlerts => (
           Icons.campaign_outlined,
@@ -1226,6 +1297,16 @@ class _MessagesScreenState extends State<MessagesScreen> {
     );
   }
 
+  List<AdminDoc> _sortedVisible(List<AdminDoc> source) {
+    final visible = source.where(_undo.isVisible).toList();
+    visible.sort((a, b) {
+      final ta = a.data['createdAt'], tb = b.data['createdAt'];
+      if (ta is DateTime && tb is DateTime) return tb.compareTo(ta);
+      return ta is DateTime ? -1 : (tb is DateTime ? 1 : 0);
+    });
+    return visible;
+  }
+
   Widget _body(
     BuildContext context,
     ContactSettings cfg,
@@ -1234,19 +1315,18 @@ class _MessagesScreenState extends State<MessagesScreen> {
     List<AdminDoc>? deletedDocs,
     bool deletedLoading = false,
   }) {
+    final openDocs = feed.openDocs ?? const <AdminDoc>[];
     _undo.checkLazyPurge(widget.repo, _messagesDef, docs);
     if (deletedDocs != null) {
       _undo.checkLazyPurge(widget.repo, _messagesDef, deletedDocs);
     }
-    final visible = docs.where(_undo.isVisible).toList();
-    final all = [...visible]..sort((a, b) {
-        final ta = a.data['createdAt'], tb = b.data['createdAt'];
-        if (ta is DateTime && tb is DateTime) return tb.compareTo(ta);
-        return ta is DateTime ? -1 : (tb is DateTime ? 1 : 0);
-      });
+    final openVisible = _sortedVisible(openDocs);
+    final latestVisible = _sortedVisible(docs);
     final trashCandidates = <String, AdminDoc>{
       for (final d in deletedDocs ?? const <AdminDoc>[]) d.id: d,
       for (final d in docs)
+        if (_undo.isTrashed(d)) d.id: d,
+      for (final d in openDocs)
         if (_undo.isTrashed(d)) d.id: d,
     };
     final trashed = trashCandidates.values.where(_undo.isTrashed).toList()
@@ -1263,33 +1343,35 @@ class _MessagesScreenState extends State<MessagesScreen> {
       });
     final trashedCount = trashed.length;
     final inTrash = _filter == 'deleted';
+    final inOpen = _filter == 'new';
     final canLoadMore = inTrash
         ? (deletedDocs != null && deletedDocs.length >= _deletedLimit)
-        : feed.canLoadMore;
+        : (inOpen ? feed.canLoadMoreOpen : feed.canLoadMore);
     final slots = {for (final c in cfg.categories) c.slot};
     String boxOf(AdminDoc d) {
       final b = inboxBoxOf(d.data);
       return b == 'anonymous' || slots.contains(b) ? b : 'other';
     }
 
-    int open(String box) => all.where((d) => (box == 'all' || boxOf(d) == box) && messageIsOpen(d.data)).length;
+    int open(String box) => openVisible.where((d) => (box == 'all' || boxOf(d) == box) && messageIsOpen(d.data)).length;
+    final hasOther = openVisible.any((d) => boxOf(d) == 'other') ||
+        latestVisible.any((d) => boxOf(d) == 'other') ||
+        trashed.any((d) => boxOf(d) == 'other');
     final boxes = <(String, String)>[
       ('all', context.tr('msg_all')),
       for (final c in cfg.categories) (c.slot, context.pick(c.labelAr, c.labelEn)),
       ('anonymous', context.tr('inboxAnonymous')),
-      if (all.any((d) => boxOf(d) == 'other') || trashed.any((d) => boxOf(d) == 'other'))
-        ('other', context.tr('otherCategory')),
+      if (hasOther) ('other', context.tr('otherCategory')),
     ];
     final box = boxes.any((b) => b.$1 == _box) ? _box : 'all';
     final anonymousLabel = context.tr('anonymousSender');
     final otherLabel = context.tr('otherCategory');
     final query = _search.text;
-    final list = (inTrash ? trashed : all).where((d) {
+    final source = inTrash ? trashed : (inOpen ? openVisible : latestVisible);
+    final list = source.where((d) {
       if (box != 'all' && boxOf(d) != box) return false;
-      if (!inTrash) {
-        final isOpen = messageIsOpen(d.data);
-        if (!(_filter == 'all' || (_filter == 'new' ? isOpen : !isOpen))) return false;
-      }
+      if (_filter == 'handled' && messageIsOpen(d.data)) return false;
+      if (inOpen && !messageIsOpen(d.data)) return false;
       return messageMatchesQuery(
         d,
         cfg,
@@ -1306,14 +1388,19 @@ class _MessagesScreenState extends State<MessagesScreen> {
           labelStyle: TextStyle(color: selected ? context.pal.onBar : context.pal.primary),
           onSelected: (_) => onTap(),
         );
+    final activeLoadingMore = inOpen ? feed.loadingMoreOpen : feed.loadingMore;
+    final activeError = inOpen ? feed.openError : feed.latestError;
+    final onLoadMore = inTrash
+        ? _loadMoreDeleted
+        : (activeLoadingMore ? null : (inOpen ? feed.loadMoreOpen : feed.loadMore));
     Widget loadMoreSection() => Padding(
           padding: const EdgeInsets.fromLTRB(12, 8, 12, 32),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              if (!inTrash && feed.hasError) ...[
+              if (!inTrash && activeError != null) ...[
                 Text(
-                  formatAdminError(feed.error!, isAr: context.isAr),
+                  formatAdminError(activeError, isAr: context.isAr),
                   textAlign: TextAlign.center,
                   style: TextStyle(color: context.pal.alert),
                 ),
@@ -1322,8 +1409,8 @@ class _MessagesScreenState extends State<MessagesScreen> {
               Center(
                 child: OutlinedButton.icon(
                   key: const Key('messages-load-more'),
-                  onPressed: inTrash ? _loadMoreDeleted : (feed.loadingMore ? null : feed.loadMore),
-                  icon: !inTrash && feed.loadingMore
+                  onPressed: onLoadMore,
+                  icon: !inTrash && activeLoadingMore
                       ? const SizedBox(
                           width: 16,
                           height: 16,
