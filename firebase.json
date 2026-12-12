@@ -188,7 +188,7 @@
           ]
         },
         {
-          "source": "/@(flutter_bootstrap.js|flutter_service_worker.js|index.html|version.json|firebase-messaging-sw.js|push_client.js|boot_font.js|boot_prefs.js|boot_splash.js|cf_analytics.js)",
+          "source": "/@(flutter_bootstrap.js|flutter_service_worker.js|index.html|version.json|firebase-messaging-sw.js|push_client.js|boot_font.js|boot_prefs.js|boot_splash.js|cf_analytics.js|pwa_update.js)",
           "headers": [
             {
               "key": "Cache-Control",
