@@ -209,6 +209,40 @@ describe('purgeExpiredTrash', () => {
     );
   }
 
+  function makeTrashDoc(relPath, fields, updateTime = '2026-10-28T16:00:00.000000Z') {
+    return {
+      document: {
+        name: `projects/test-proj/databases/(default)/documents/${relPath}`,
+        updateTime,
+        fields: toFirestoreFields(fields),
+      },
+    };
+  }
+
+  function makeMediaFound(name, refs, updateTime = '2026-11-01T00:00:00Z') {
+    return { found: { name, updateTime, fields: toFirestoreFields({ refs }) } };
+  }
+
+  function makeTrashFetch({ docsByCol = {}, onBatchGet = null, deletedPaths = [], patchedDocs = [], statusForWrite = null, onBatchWrite = null } = {}) {
+    return async (url, init) => {
+      if (url.endsWith(':runQuery')) {
+        const col = JSON.parse(init.body).structuredQuery.from[0].collectionId;
+        return new Response(JSON.stringify(docsByCol[col] || [{ readTime: now.toISOString() }]), { status: 200 });
+      }
+      if (init?.method === 'GET' && url.includes('/documents/admin_revisions')) {
+        return new Response(JSON.stringify({ documents: [] }), { status: 200 });
+      }
+      if (url.endsWith(':batchGet') && onBatchGet) {
+        return new Response(JSON.stringify(onBatchGet(JSON.parse(init.body).documents)), { status: 200 });
+      }
+      if (url.endsWith(':batchWrite')) {
+        onBatchWrite?.(JSON.parse(init.body).writes);
+        return parseBatchWrite(init, { deletedPaths, patchedDocs, statusForWrite });
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    };
+  }
+
   test('covers all 12 content/page collections + contact_messages, purges >30d and skips <30d', async () => {
     assert.equal(TRASH_COLLECTIONS.length, 13);
     assert.ok(TRASH_COLLECTIONS.includes('contact_messages'));
@@ -653,61 +687,15 @@ describe('purgeExpiredTrash', () => {
     const deletedPaths = [];
     const gallery1 = Array.from({ length: 8 }, (_, i) => ({ source: 'inline', mediaId: `g1-img-${i}` }));
     const gallery2 = Array.from({ length: 8 }, (_, i) => ({ source: 'inline', mediaId: `g2-img-${i}` }));
-    const mockFetch = async (url, init) => {
-      if (url.endsWith(':runQuery')) {
-        const col = JSON.parse(init.body).structuredQuery.from[0].collectionId;
-        if (col === 'saints') {
-          return new Response(
-            JSON.stringify([
-              {
-                document: {
-                  name: 'projects/test-proj/databases/(default)/documents/saints/gal-1',
-                  updateTime: '2026-10-28T16:00:00.000000Z',
-                  fields: toFirestoreFields({ deletedAt: new Date(expired31d), gallery: gallery1 }),
-                },
-              },
-            ]),
-            { status: 200 },
-          );
-        }
-        if (col === 'alerts') {
-          return new Response(
-            JSON.stringify([
-              {
-                document: {
-                  name: 'projects/test-proj/databases/(default)/documents/alerts/gal-2',
-                  updateTime: '2026-10-28T16:00:00.000000Z',
-                  fields: toFirestoreFields({ deletedAt: new Date(expiredExact30d), gallery: gallery2 }),
-                },
-              },
-            ]),
-            { status: 200 },
-          );
-        }
-        return new Response(JSON.stringify([{ readTime: now.toISOString() }]), { status: 200 });
-      }
-      if (init?.method === 'GET' && url.includes('/documents/admin_revisions')) {
-        return new Response(JSON.stringify({ documents: [] }), { status: 200 });
-      }
-      if (url.endsWith(':batchGet')) {
-        const body = JSON.parse(init.body);
-        const docs = body.documents.map((name) => {
-          const owner = name.includes('/g1-img-') ? 'saints/gal-1' : 'alerts/gal-2';
-          return {
-            found: {
-              name,
-              updateTime: '2026-11-01T00:00:00Z',
-              fields: toFirestoreFields({ refs: [owner] }),
-            },
-          };
-        });
-        return new Response(JSON.stringify(docs), { status: 200 });
-      }
-      if (url.endsWith(':batchWrite')) {
-        return parseBatchWrite(init, { deletedPaths });
-      }
-      throw new Error(`Unexpected fetch: ${url}`);
-    };
+    const mockFetch = makeTrashFetch({
+      docsByCol: {
+        saints: [makeTrashDoc('saints/gal-1', { deletedAt: new Date(expired31d), gallery: gallery1 })],
+        alerts: [makeTrashDoc('alerts/gal-2', { deletedAt: new Date(expiredExact30d), gallery: gallery2 })],
+      },
+      onBatchGet: (names) =>
+        names.map((name) => makeMediaFound(name, [name.includes('/g1-img-') ? 'saints/gal-1' : 'alerts/gal-2'])),
+      deletedPaths,
+    });
 
     const res = await purgeExpiredTrash(
       { FIREBASE_SERVICE_ACCOUNT: sa },
@@ -725,78 +713,32 @@ describe('purgeExpiredTrash', () => {
     const batchWriteCalls = [];
     const deletedPaths = [];
     const patchedDocs = [];
-    const mockFetch = async (url, init) => {
-      if (url.endsWith(':runQuery')) {
-        const col = JSON.parse(init.body).structuredQuery.from[0].collectionId;
-        if (col === 'saints') {
-          return new Response(
-            JSON.stringify([
-              {
-                document: {
-                  name: 'projects/test-proj/databases/(default)/documents/saints/s1',
-                  updateTime: '2026-10-28T16:00:00.000000Z',
-                  fields: toFirestoreFields({
-                    deletedAt: new Date(expired31d),
-                    image: { source: 'inline', mediaId: 'med-shared' },
-                    gallery: [{ source: 'inline', mediaId: 'med-kept' }],
-                  }),
-                },
-              },
-            ]),
-            { status: 200 },
-          );
-        }
-        if (col === 'alerts') {
-          return new Response(
-            JSON.stringify([
-              {
-                document: {
-                  name: 'projects/test-proj/databases/(default)/documents/alerts/a1',
-                  updateTime: '2026-10-28T16:00:00.000000Z',
-                  fields: toFirestoreFields({
-                    deletedAt: new Date(expiredExact30d),
-                    image: { source: 'inline', mediaId: 'med-shared' },
-                  }),
-                },
-              },
-            ]),
-            { status: 200 },
-          );
-        }
-        return new Response(JSON.stringify([{ readTime: now.toISOString() }]), { status: 200 });
-      }
-      if (init?.method === 'GET' && url.includes('/documents/admin_revisions')) {
-        return new Response(JSON.stringify({ documents: [] }), { status: 200 });
-      }
-      if (url.endsWith(':batchGet')) {
-        const body = JSON.parse(init.body);
-        assert.equal(body.documents.length, 2); // deduplicated across both parents
-        const docs = body.documents.map((name) => {
-          if (name.endsWith('/media/med-shared')) {
-            return {
-              found: {
-                name,
-                updateTime: '2026-11-01T00:00:00Z',
-                fields: toFirestoreFields({ refs: ['saints/s1', 'alerts/a1'] }),
-              },
-            };
-          }
-          return {
-            found: {
-              name,
-              updateTime: '2026-11-01T00:00:00Z',
-              fields: toFirestoreFields({ refs: ['saints/s1', 'meetings/m-live'] }),
-            },
-          };
-        });
-        return new Response(JSON.stringify(docs), { status: 200 });
-      }
-      if (url.endsWith(':batchWrite')) {
-        batchWriteCalls.push(JSON.parse(init.body).writes);
-        return parseBatchWrite(init, { deletedPaths, patchedDocs });
-      }
-      throw new Error(`Unexpected fetch: ${url}`);
-    };
+    const mockFetch = makeTrashFetch({
+      docsByCol: {
+        saints: [
+          makeTrashDoc('saints/s1', {
+            deletedAt: new Date(expired31d),
+            image: { source: 'inline', mediaId: 'med-shared' },
+            gallery: [{ source: 'inline', mediaId: 'med-kept' }],
+          }),
+        ],
+        alerts: [
+          makeTrashDoc('alerts/a1', {
+            deletedAt: new Date(expiredExact30d),
+            image: { source: 'inline', mediaId: 'med-shared' },
+          }),
+        ],
+      },
+      onBatchGet: (names) => {
+        assert.equal(names.length, 2); // deduplicated across both parents
+        return names.map((name) =>
+          makeMediaFound(name, name.endsWith('/media/med-shared') ? ['saints/s1', 'alerts/a1'] : ['saints/s1', 'meetings/m-live']),
+        );
+      },
+      deletedPaths,
+      patchedDocs,
+      onBatchWrite: (writes) => batchWriteCalls.push(writes),
+    });
 
     const res = await purgeExpiredTrash(
       { FIREBASE_SERVICE_ACCOUNT: sa },
@@ -807,8 +749,7 @@ describe('purgeExpiredTrash', () => {
     assert.equal(res.mediaRefsUpdatedCount, 1);
     assert.equal(batchWriteCalls.length, 2);
     // Cleanup batch contains exactly 1 delete for med-shared and 1 update for med-kept
-    const cleanupWrites = batchWriteCalls[1];
-    assert.equal(cleanupWrites.length, 2);
+    assert.equal(batchWriteCalls[1].length, 2);
     assert.ok(deletedPaths.includes('media/med-shared'));
     assert.equal(patchedDocs.length, 1);
     assert.equal(patchedDocs[0].rel, 'media/med-kept');
@@ -818,68 +759,29 @@ describe('purgeExpiredTrash', () => {
   test('isolates per-document parent conflict so sibling parent still purges and cleans up its media', async () => {
     const deletedPaths = [];
     const batchGetDocsRequested = [];
-    const mockFetch = async (url, init) => {
-      if (url.endsWith(':runQuery')) {
-        const col = JSON.parse(init.body).structuredQuery.from[0].collectionId;
-        if (col === 'saints') {
-          return new Response(
-            JSON.stringify([
-              {
-                document: {
-                  name: 'projects/test-proj/databases/(default)/documents/saints/restored',
-                  updateTime: '2026-10-28T16:00:00.000000Z',
-                  fields: toFirestoreFields({
-                    deletedAt: new Date(expired31d),
-                    image: { source: 'inline', mediaId: 'med-keep' },
-                  }),
-                },
-              },
-              {
-                document: {
-                  name: 'projects/test-proj/databases/(default)/documents/saints/purged',
-                  updateTime: '2026-10-28T16:00:00.000000Z',
-                  fields: toFirestoreFields({
-                    deletedAt: new Date(expiredExact30d),
-                    image: { source: 'inline', mediaId: 'med-del' },
-                  }),
-                },
-              },
-            ]),
-            { status: 200 },
-          );
-        }
-        return new Response(JSON.stringify([{ readTime: now.toISOString() }]), { status: 200 });
-      }
-      if (init?.method === 'GET' && url.includes('/documents/admin_revisions')) {
-        return new Response(JSON.stringify({ documents: [] }), { status: 200 });
-      }
-      if (url.endsWith(':batchGet')) {
-        const body = JSON.parse(init.body);
-        batchGetDocsRequested.push(...body.documents);
-        return new Response(
-          JSON.stringify(
-            body.documents.map((name) => ({
-              found: {
-                name,
-                updateTime: '2026-11-01T00:00:00Z',
-                fields: toFirestoreFields({ refs: ['saints/purged'] }),
-              },
-            })),
-          ),
-          { status: 200 },
-        );
-      }
-      if (url.endsWith(':batchWrite')) {
-        return parseBatchWrite(init, {
-          deletedPaths,
-          statusForWrite: (w) =>
-            w.delete?.endsWith('/saints/restored')
-              ? { code: GRPC_STATUS_FAILED_PRECONDITION, message: 'FAILED_PRECONDITION' }
-              : { code: GRPC_STATUS_OK },
-        });
-      }
-      throw new Error(`Unexpected fetch: ${url}`);
-    };
+    const mockFetch = makeTrashFetch({
+      docsByCol: {
+        saints: [
+          makeTrashDoc('saints/restored', {
+            deletedAt: new Date(expired31d),
+            image: { source: 'inline', mediaId: 'med-keep' },
+          }),
+          makeTrashDoc('saints/purged', {
+            deletedAt: new Date(expiredExact30d),
+            image: { source: 'inline', mediaId: 'med-del' },
+          }),
+        ],
+      },
+      onBatchGet: (names) => {
+        batchGetDocsRequested.push(...names);
+        return names.map((name) => makeMediaFound(name, ['saints/purged']));
+      },
+      deletedPaths,
+      statusForWrite: (w) =>
+        w.delete?.endsWith('/saints/restored')
+          ? { code: GRPC_STATUS_FAILED_PRECONDITION, message: 'FAILED_PRECONDITION' }
+          : { code: GRPC_STATUS_OK },
+    });
 
     const res = await purgeExpiredTrash(
       { FIREBASE_SERVICE_ACCOUNT: sa },

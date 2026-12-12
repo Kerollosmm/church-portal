@@ -539,6 +539,17 @@ async function _prepareSelectedCandidates(ctx, state, candidates, revisions) {
   return selected;
 }
 
+function _applyParentDeleteStatus(state, candidate, code, deletedCandidates) {
+  if (code === GRPC_STATUS_FAILED_PRECONDITION) {
+    state.skippedConflicts++;
+    return;
+  }
+  if (code !== GRPC_STATUS_OK) return;
+  state.purgedCount++;
+  state.purgedByCollection[candidate.col] = (state.purgedByCollection[candidate.col] || 0) + 1;
+  deletedCandidates.push(candidate);
+}
+
 async function _executeParentDeletes(ctx, state, selected) {
   const deletedCandidates = [];
   for (const chunk of _chunkArray(selected, BATCH_WRITE_MAX_WRITES)) {
@@ -546,27 +557,28 @@ async function _executeParentDeletes(ctx, state, selected) {
     state.subrequests++;
     const { status } = await batchWriteDocs(ctx.projectId, ctx.token, writes, ctx.fetchImpl);
     for (let i = 0; i < chunk.length; i++) {
-      const code = status[i]?.code ?? GRPC_STATUS_OK;
-      if (code === GRPC_STATUS_FAILED_PRECONDITION) state.skippedConflicts++;
-      else if (code === GRPC_STATUS_OK) {
-        state.purgedCount++;
-        state.purgedByCollection[chunk[i].col] = (state.purgedByCollection[chunk[i].col] || 0) + 1;
-        deletedCandidates.push(chunk[i]);
-      }
+      _applyParentDeleteStatus(state, chunk[i], status[i]?.code ?? GRPC_STATUS_OK, deletedCandidates);
     }
   }
   return deletedCandidates;
+}
+
+function _recordCandidateMediaRefs(deletedDocPathsByMediaId, docPath, mediaIds) {
+  for (const mid of mediaIds) {
+    let paths = deletedDocPathsByMediaId.get(mid);
+    if (!paths) {
+      paths = new Set();
+      deletedDocPathsByMediaId.set(mid, paths);
+    }
+    paths.add(docPath);
+  }
 }
 
 function _collectDeletedMediaRefs(deletedCandidates, revisions) {
   const deletedDocPathsByMediaId = new Map();
   for (const c of deletedCandidates) {
     if (c.ownRevId && c.ownRevData) revisions.releaseOwn(c.ownRevId, c.ownRevData);
-    for (const mid of c.mediaIds) {
-      let paths = deletedDocPathsByMediaId.get(mid);
-      if (!paths) deletedDocPathsByMediaId.set(mid, (paths = new Set()));
-      paths.add(c.docPath);
-    }
+    _recordCandidateMediaRefs(deletedDocPathsByMediaId, c.docPath, c.mediaIds);
   }
   return deletedDocPathsByMediaId;
 }
