@@ -318,6 +318,33 @@ final dailyVersesIdleGateProvider = Provider<Future<void> Function()>(
   (ref) => () => kIsWeb ? ContentReady.whenIdle : Future<void>.value(),
 );
 
+/// Post-`app-content-ready` gate for attaching custom navigation Firestore
+/// streams (`categories`, `entries`, `pages`) on web so they do not compete
+/// with frame-1 above-the-fold data (overridable in tests; returns `null` for
+/// immediate synchronous readiness off-web or once already idle).
+final customNavIdleGateProvider = Provider<Future<void>? Function()>(
+  (ref) => () => ContentReady.isWeb && !ContentReady.idle ? ContentReady.whenIdle : null,
+);
+
+/// True once [customNavIdleGateProvider] has resolved. Immediately true
+/// off-web (including widget tests unless overridden) so navigation tests
+/// remain deterministic.
+final customNavReadyProvider = NotifierProvider<CustomNavReadyNotifier, bool>(CustomNavReadyNotifier.new);
+
+class CustomNavReadyNotifier extends Notifier<bool> {
+  @override
+  bool build() {
+    final pending = ref.watch(customNavIdleGateProvider)();
+    if (pending == null) return true;
+    var disposed = false;
+    ref.onDispose(() => disposed = true);
+    unawaited(pending.then((_) {
+      if (!disposed) state = true;
+    }));
+    return false;
+  }
+}
+
 /// The bundled verse-of-the-day list (assets/verses/daily_verses.json).
 /// Read as bytes and decoded here (no `compute` isolate) so it also works in
 /// widget tests, where it is usually overridden.

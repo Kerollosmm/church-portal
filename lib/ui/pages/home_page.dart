@@ -70,7 +70,7 @@ class HomePage extends ConsumerWidget {
         i++;
         continue;
       }
-      children.add(KeyedSubtree(key: ValueKey('home-$b'), child: _block(context, ref, b, settings.value, features)));
+      children.add(KeyedSubtree(key: ValueKey('home-$b'), child: _block(context, b, settings.value, features)));
     }
 
     if (!featuredPlaced) {
@@ -79,11 +79,12 @@ class HomePage extends ConsumerWidget {
     if (!patronsPlaced) children.add(const KeyedSubtree(key: ValueKey('home-patrons'), child: _PatronsTeaser()));
     return PageBody(
       header: _Hero(settings: settings, features: features),
+      cacheExtent: 100,
       children: children,
     );
   }
 
-  Widget _block(BuildContext context, WidgetRef ref, String b, ChurchSettings? s, FeatureSettings f) {
+  Widget _block(BuildContext context, String b, ChurchSettings? s, FeatureSettings f) {
     switch (b) {
       case HomeBlocks.banner:
         return _AnnouncementBanner(features: f);
@@ -94,59 +95,9 @@ class HomePage extends ConsumerWidget {
       case HomeBlocks.quickContacts:
         return const Padding(padding: EdgeInsets.only(bottom: 12), child: _QuickContacts());
       case HomeBlocks.milestones:
-        return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          SectionTitle(context.tr('ourStory'), accent: context.tr('accentStory')),
-          AsyncSection<List<Milestone>>(
-            provider: milestonesProvider,
-            retry: milestonesProvider,
-            isEmpty: (d) => d.isEmpty,
-            loading: const SkeletonList(count: 4, itemHeight: 120),
-            builder: (context, items) => ResponsiveGrid(
-              children: [for (final m in items) MilestoneCard(m, key: ValueKey('homeMilestone-${m.id}'))],
-            ),
-          ),
-        ]);
+        return const _MilestonesBlock();
       case HomeBlocks.directory:
-        final showAsk = ref.watch(assistantVisibleProvider);
-        final customNow = f.enabled(Sections.customSections) ? ref.watch(customScheduleNowProvider) : null;
-        final customCats = f.enabled(Sections.customSections)
-            ? publicNonEmptyCategories(
-                ref.watch(categoriesProvider).value ?? const [],
-                ref.watch(entriesProvider).value ?? const [],
-                f.enabled(Sections.customPages)
-                    ? (ref.watch(customPagesProvider).value ?? const [])
-                    : const [],
-                now: customNow,
-              )
-            : const <CustomCategory>[];
-        final cards = [
-          for (final d in _directory)
-            if (f.routeEnabled(d.path))
-              DirectoryCard(
-                  icon: d.icon,
-                  title: context.tr(d.title),
-                  subtitle: context.tr(d.subtitle),
-                  onTap: () => context.go(d.path)),
-          for (final c in customCats)
-            DirectoryCard(
-                key: ValueKey('dir-cat-${c.slug}'),
-                icon: categoryIcon(c.icon),
-                title: context.pick(c.nameAr, c.nameEn),
-                subtitle: context.pick(c.introAr.trim(), c.introEn.trim()),
-                subtitleMaxLines: 3,
-                onTap: () => context.go(c.path)),
-          if (showAsk)
-            DirectoryCard(
-                icon: Icons.auto_awesome_rounded,
-                title: context.tr('ask'),
-                subtitle: context.tr('dir_ask'),
-                onTap: () => context.go('/ask')),
-        ];
-        if (cards.isEmpty) return const SizedBox.shrink();
-        return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          SectionTitle(context.tr('directory'), accent: context.tr('accentServices')),
-          ResponsiveGrid(children: cards),
-        ]);
+        return const _DirectoryBlock();
       case HomeBlocks.map:
         return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           SectionTitle(context.tr('location'), accent: context.tr('accentLocation')),
@@ -157,6 +108,75 @@ class HomePage extends ConsumerWidget {
   }
 }
 
+class _MilestonesBlock extends ConsumerWidget {
+  const _MilestonesBlock();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      SectionTitle(context.tr('ourStory'), accent: context.tr('accentStory')),
+      AsyncSection<List<Milestone>>(
+        provider: milestonesProvider,
+        retry: milestonesProvider,
+        isEmpty: (d) => d.isEmpty,
+        loading: const SkeletonList(count: 4, itemHeight: 120),
+        builder: (context, items) => ResponsiveGrid(
+          children: [for (final m in items) MilestoneCard(m, key: ValueKey('homeMilestone-${m.id}'))],
+        ),
+      ),
+    ]);
+  }
+}
+
+class _DirectoryBlock extends ConsumerWidget {
+  const _DirectoryBlock();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final f = ref.watch(featuresProvider);
+    final showAsk = ref.watch(assistantVisibleProvider);
+    final customNow = f.enabled(Sections.customSections) ? ref.watch(customScheduleNowProvider) : null;
+    final customCats = f.enabled(Sections.customSections)
+        ? publicNonEmptyCategories(
+            ref.watch(categoriesProvider).value ?? const [],
+            ref.watch(entriesProvider).value ?? const [],
+            f.enabled(Sections.customPages)
+                ? (ref.watch(customPagesProvider).value ?? const [])
+                : const [],
+            now: customNow,
+          )
+        : const <CustomCategory>[];
+    final cards = [
+      for (final d in _directory)
+        if (f.routeEnabled(d.path))
+          DirectoryCard(
+              icon: d.icon,
+              title: context.tr(d.title),
+              subtitle: context.tr(d.subtitle),
+              onTap: () => context.go(d.path)),
+      for (final c in customCats)
+        DirectoryCard(
+            key: ValueKey('dir-cat-${c.slug}'),
+            icon: categoryIcon(c.icon),
+            title: context.pick(c.nameAr, c.nameEn),
+            subtitle: context.pick(c.introAr.trim(), c.introEn.trim()),
+            subtitleMaxLines: 3,
+            onTap: () => context.go(c.path)),
+      if (showAsk)
+        DirectoryCard(
+            icon: Icons.auto_awesome_rounded,
+            title: context.tr('ask'),
+            subtitle: context.tr('dir_ask'),
+            onTap: () => context.go('/ask')),
+    ];
+    if (cards.isEmpty) return const SizedBox.shrink();
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      SectionTitle(context.tr('directory'), accent: context.tr('accentServices')),
+      ResponsiveGrid(children: cards),
+    ]);
+  }
+}
+
 class _FeaturedPages extends ConsumerWidget {
   const _FeaturedPages();
 
@@ -164,8 +184,7 @@ class _FeaturedPages extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final f = ref.watch(featuresProvider);
     if (!f.enabled(Sections.customPages)) return const SizedBox.shrink();
-    final now = ref.watch(customScheduleNowProvider);
-    final pages = featuredPages(ref.watch(customPagesProvider).value ?? const [], now: now);
+    final pages = featuredPages(ref.watch(customPagesProvider).value ?? const []);
     if (pages.isEmpty) return const SizedBox.shrink();
     return Padding(
       padding: const EdgeInsets.only(top: 16),

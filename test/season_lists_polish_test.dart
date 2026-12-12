@@ -213,6 +213,7 @@ void main() {
         await tester.tap(find.byType(Switch));
         await tester.pumpAndSettle();
         final pill = find.byKey(const Key('notHeldOn'));
+        await tester.scrollUntilVisible(pill, 300, scrollable: find.byType(Scrollable).first);
         expect(pill, findsOneWidget);
         expect(find.descendant(of: pill, matching: find.text(text)), findsOneWidget);
         final card = find.ancestor(of: pill, matching: find.byType(LiturgyCard));

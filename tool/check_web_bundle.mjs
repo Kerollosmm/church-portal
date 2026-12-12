@@ -12,7 +12,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 
-export const DEFAULT_MAX_GZIP_BYTES = 1162000; // 1,162,000 bytes (~1.11 MB; measured 1,127,607 B + ~3% headroom)
+export const DEFAULT_MAX_GZIP_BYTES = 1185000; // 1,185,000 bytes (~1.13 MB; measured 1,167,106 B after lazy SliverList PageBody + ~1.5% headroom)
 export const DEFAULT_MIN_PART_COUNT = 6;
 export const DEFAULT_MIN_FONT_BYTES = 20 * 1024; // 20 KB
 

@@ -42,38 +42,42 @@ class NavItem {
   String label(BuildContext context) => labelAr == null ? context.tr(key) : context.pick(labelAr!, labelEn ?? '');
 }
 
-/// Menu entries of admin-defined categories ("Church services" group) and
-/// of custom pages switched into the menu ("The church" group).
-({List<NavItem> categories, List<NavItem> pages}) customNavItems(WidgetRef ref) {
+/// Menu entries of admin-defined custom pages switched into the menu
+/// ("The church" group). Watches only `featuresProvider` and
+/// `customPagesProvider` (which already filters by schedule).
+List<NavItem> customNavPages(WidgetRef ref) {
   final f = ref.watch(featuresProvider);
-  final customNow = (f.enabled(Sections.customSections) || f.enabled(Sections.customPages))
-      ? ref.watch(customScheduleNowProvider)
-      : null;
-  // Each list follows its section switch (Sections.customSections / customPages).
-  final rawCats = f.enabled(Sections.customSections)
-      ? ref.watch(categoriesProvider).value ?? const <CustomCategory>[]
-      : const <CustomCategory>[];
+  if (!f.enabled(Sections.customPages)) return const [];
+  final pages = ref.watch(customPagesProvider).value ?? const <CustomPage>[];
+  return [
+    for (final p in pages)
+      if (p.inNav) NavItem('page-${p.slug}', p.path, Icons.article_rounded, labelAr: p.titleAr, labelEn: p.titleEn),
+  ];
+}
+
+/// Menu entries of admin-defined categories ("Church services" group).
+List<NavItem> customNavCategories(WidgetRef ref) {
+  final f = ref.watch(featuresProvider);
+  if (!f.enabled(Sections.customSections)) return const [];
+  final customNow = ref.watch(customScheduleNowProvider);
+  final rawCats = ref.watch(categoriesProvider).value ?? const <CustomCategory>[];
+  final entries = ref.watch(entriesProvider).value ?? const <CategoryEntry>[];
   final pages = f.enabled(Sections.customPages)
       ? ref.watch(customPagesProvider).value ?? const <CustomPage>[]
       : const <CustomPage>[];
-  final entries = f.enabled(Sections.customSections)
-      ? ref.watch(entriesProvider).value ?? const <CategoryEntry>[]
-      : const <CategoryEntry>[];
-  final cats = f.enabled(Sections.customSections)
-      ? publicNonEmptyCategories(rawCats, entries, pages, now: customNow)
-      : const <CustomCategory>[];
-  return (
-    categories: [
-      for (final c in cats)
-        if (c.showInNav) NavItem('cat-${c.slug}', c.path, categoryIcon(c.icon), labelAr: c.nameAr, labelEn: c.nameEn),
-    ],
-    pages: [
-      for (final p in pages)
-        if (p.inNav && isWithinSchedule(p.startsAt, p.endsAt, customNow))
-          NavItem('page-${p.slug}', p.path, Icons.article_rounded, labelAr: p.titleAr, labelEn: p.titleEn),
-    ],
-  );
+  final cats = publicNonEmptyCategories(rawCats, entries, pages, now: customNow);
+  return [
+    for (final c in cats)
+      if (c.showInNav) NavItem('cat-${c.slug}', c.path, categoryIcon(c.icon), labelAr: c.nameAr, labelEn: c.nameEn),
+  ];
 }
+
+/// Menu entries of admin-defined categories ("Church services" group) and
+/// of custom pages switched into the menu ("The church" group).
+({List<NavItem> categories, List<NavItem> pages}) customNavItems(WidgetRef ref) => (
+      categories: customNavCategories(ref),
+      pages: customNavPages(ref),
+    );
 
 const navItems = [
   NavItem('home', '/', Icons.home_rounded),
@@ -531,7 +535,7 @@ class _AppShellState extends ConsumerState<AppShell> {
                 if (features.routeEnabled('/about')) _navText(context, 'about', '/about'),
                 _ServicesMenu(location: location),
                 if (features.routeEnabled('/readings')) _navText(context, 'readings', '/readings'),
-                for (final p in customNavItems(ref).pages) _navItemText(context, p),
+                _CustomNavPages(location: location),
                 if (showAsk) _navText(context, 'ask', '/ask'),
                 if (features.routeEnabled('/notifications')) _navText(context, 'notifications', '/notifications'),
                 if (features.routeEnabled('/contact')) _navText(context, 'contact', '/contact'),
@@ -747,17 +751,6 @@ class _AppShellState extends ConsumerState<AppShell> {
     );
   }
 
-  Widget _navItemText(BuildContext context, NavItem item) {
-    final selected = _isNavSelected(widget.location, item.path);
-    final primary = context.pal.primary;
-    return _NavLabel(
-      label: item.label(context),
-      selected: selected,
-      color: selected ? primary : context.pal.ink,
-      onTap: () => context.go(item.path),
-    );
-  }
-
   Widget _navText(BuildContext context, String key, String path) {
     final selected = _isNavSelected(widget.location, path);
     final primary = context.pal.primary;
@@ -766,6 +759,34 @@ class _AppShellState extends ConsumerState<AppShell> {
       selected: selected,
       color: selected ? primary : context.pal.ink,
       onTap: () => context.go(path),
+    );
+  }
+}
+
+/// Isolated leaf widget for wide-screen custom page links so `_AppShellState`
+/// never watches `customPagesProvider` and custom page streams stay idle-gated
+/// until `ContentReady.whenIdle` completes on web.
+class _CustomNavPages extends ConsumerWidget {
+  final String location;
+  const _CustomNavPages({required this.location});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    if (!ref.watch(customNavReadyProvider)) return const SizedBox.shrink();
+    final pages = customNavPages(ref);
+    if (pages.isEmpty) return const SizedBox.shrink();
+    final primary = context.pal.primary;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        for (final p in pages)
+          _NavLabel(
+            label: p.label(context),
+            selected: _isNavSelected(location, p.path),
+            color: _isNavSelected(location, p.path) ? primary : context.pal.ink,
+            onTap: () => context.go(p.path),
+          ),
+      ],
     );
   }
 }
@@ -814,10 +835,11 @@ class _ServicesMenu extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final f = ref.watch(featuresProvider);
+    final customReady = ref.watch(customNavReadyProvider);
     final items = [
       for (final i in navItems)
         if (serviceNavPaths.contains(i.path) && f.routeEnabled(i.path)) i,
-      ...customNavItems(ref).categories,
+      if (customReady) ...customNavCategories(ref),
     ];
     if (items.isEmpty) return const SizedBox.shrink();
     final selected = items.any((i) => location == i.path || location.startsWith('${i.path}/'));
