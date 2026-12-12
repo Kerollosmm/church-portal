@@ -3,13 +3,17 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:church_portal/core/connectivity_env.dart';
+import 'package:church_portal/core/content_ready.dart';
 import 'package:church_portal/core/theme.dart';
 import 'package:church_portal/data/content_repository.dart';
 import 'package:church_portal/data/firebase_bootstrap.dart';
 import 'package:church_portal/data/seed_data.dart';
+import 'package:church_portal/domain/cairo_time.dart';
+import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/router.dart';
 import 'package:church_portal/state/providers.dart';
 import 'package:church_portal/ui/pages/contact_page.dart';
+import 'package:church_portal/ui/widgets/app_shell.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -1284,7 +1288,168 @@ void main() {
       expect(await store.has(), isTrue);
       expect(loadCalls, 2);
     });
+
+    test('PendingContactMarkerStore.has() skips SharedPreferences on web when localStorage key is absent or empty',
+        () async {
+      SharedPreferences.setMockInitialValues({});
+      var loadCalls = 0;
+      String? rawValue;
+      final store = PendingContactMarkerStore.forTest(
+        isWeb: true,
+        loadPrefs: () {
+          loadCalls++;
+          return SharedPreferences.getInstance();
+        },
+        readWebRaw: (key) {
+          expect(key, contactPendingMarkerKey);
+          return rawValue;
+        },
+      );
+
+      rawValue = null;
+      expect(await store.has(), isFalse);
+      expect(loadCalls, 0);
+
+      rawValue = '';
+      expect(await store.has(), isFalse);
+      expect(loadCalls, 0);
+    });
+
+    test('PendingContactMarkerStore.has() catches web localStorage errors without calling SharedPreferences',
+        () async {
+      var loadCalls = 0;
+      final store = PendingContactMarkerStore.forTest(
+        isWeb: true,
+        loadPrefs: () {
+          loadCalls++;
+          return SharedPreferences.getInstance();
+        },
+        readWebRaw: (_) => throw StateError('SecurityError'),
+      );
+
+      expect(await store.has(), isFalse);
+      expect(loadCalls, 0);
+    });
+
+    test('PendingContactMarkerStore.has() reads SharedPreferences on web when localStorage key is present', () async {
+      SharedPreferences.setMockInitialValues({
+        contactPendingMarkerKey: jsonEncode({'msgId': 'web-1', 'timestamp': 1700000000000}),
+      });
+      var loadCalls = 0;
+      final store = PendingContactMarkerStore.forTest(
+        isWeb: true,
+        loadPrefs: () {
+          loadCalls++;
+          return SharedPreferences.getInstance();
+        },
+        readWebRaw: (_) => '"{\\"msgId\\":\\"web-1\\"}"',
+      );
+
+      expect(await store.has(), isTrue);
+      expect(loadCalls, 1);
+
+      await store.clear();
+      expect(await SharedPreferences.getInstance().then((sp) => sp.getString(contactPendingMarkerKey)), isNull);
+    });
+
+    testWidgets('AppShell defers contactQueueProvider initialization until ContentReady.whenIdle completes',
+        (tester) async {
+      CairoTime.ensureInitialized();
+      ContentReady.resetForTest();
+      addTearDown(ContentReady.resetForTest);
+
+      void Function()? pendingIdle;
+      ContentReady.debugAfterIdleOverride = (cb) => pendingIdle = cb;
+
+      var queueBuilds = 0;
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            repositoryProvider.overrideWithValue(SeedRepository(SeedData(const {}))),
+            featuresProvider.overrideWithValue(FeatureSettings.defaults),
+            featuresReadyProvider.overrideWithValue(true),
+            nowProvider.overrideWith((_) => Stream.value(CairoTime.at(2026, 11, 7, 10 * 60))),
+            contactQueueProvider.overrideWith(() => _TrackingContactQueueNotifier(() => queueBuilds++)),
+          ],
+          child: MaterialApp(
+            locale: const Locale('ar'),
+            theme: buildTheme(const Locale('ar')),
+            supportedLocales: const [Locale('ar'), Locale('en')],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            home: const AppShell(
+              location: '/',
+              isWeb: false,
+              child: Text('Home'),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(queueBuilds, 0);
+
+      ContentReady.signal();
+      await tester.pump();
+      expect(pendingIdle, isNotNull);
+      expect(queueBuilds, 0);
+
+      pendingIdle!();
+      await tester.pump();
+      expect(queueBuilds, 1);
+    });
+
+    testWidgets('AppShell skips contactQueueProvider read if unmounted before ContentReady.whenIdle', (tester) async {
+      CairoTime.ensureInitialized();
+      ContentReady.resetForTest();
+      addTearDown(ContentReady.resetForTest);
+
+      void Function()? pendingIdle;
+      ContentReady.debugAfterIdleOverride = (cb) => pendingIdle = cb;
+
+      var queueBuilds = 0;
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            repositoryProvider.overrideWithValue(SeedRepository(SeedData(const {}))),
+            featuresProvider.overrideWithValue(FeatureSettings.defaults),
+            featuresReadyProvider.overrideWithValue(true),
+            nowProvider.overrideWith((_) => Stream.value(CairoTime.at(2026, 11, 7, 10 * 60))),
+            contactQueueProvider.overrideWith(() => _TrackingContactQueueNotifier(() => queueBuilds++)),
+          ],
+          child: MaterialApp(
+            locale: const Locale('ar'),
+            theme: buildTheme(const Locale('ar')),
+            supportedLocales: const [Locale('ar'), Locale('en')],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            home: const AppShell(
+              location: '/',
+              isWeb: false,
+              child: Text('Home'),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      ContentReady.signal();
+      pendingIdle?.call();
+      await tester.pump();
+
+      expect(queueBuilds, 0);
+    });
   });
+}
+
+class _TrackingContactQueueNotifier extends ContactQueueNotifier {
+  final VoidCallback onBuild;
+  _TrackingContactQueueNotifier(this.onBuild);
+
+  @override
+  ContactQueueState build() {
+    onBuild();
+    return const ContactQueueState();
+  }
 }
 
 Future<void> _flushAsyncSteps() async {

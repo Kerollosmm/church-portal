@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/back_navigation.dart';
+import '../../core/content_ready.dart';
 import '../../core/l10n.dart';
 import '../../core/motion_env.dart';
 import '../../core/push_env.dart' show hasPendingWebPushSync, readWebPushStorageState;
@@ -266,6 +267,7 @@ class _AppShellState extends ConsumerState<AppShell> {
   void Function()? _unlistenInstall;
   dynamic _webPushRepo;
   final DeferredActionHandle _deferredHandle = DeferredActionHandle();
+  final ContentReadyWaiter _contactQueueWaiter = ContentReadyWaiter();
 
   String get location => widget.location;
 
@@ -276,8 +278,14 @@ class _AppShellState extends ConsumerState<AppShell> {
     _unlistenInstall = ref.read(installEnvProvider).listenInstallChanges(() {
       if (mounted) setState(() {});
     });
-    // Trigger best-effort verification of any previous offline contact marker on startup.
-    ref.read(contactQueueProvider);
+    // Defer best-effort verification of any previous offline contact marker until
+    // real content is painted and the browser is idle so public routes do not
+    // instantiate ContactQueueNotifier on frame 1 before app-content-ready.
+    _contactQueueWaiter.waitOnce(
+      ContentReady.whenIdle,
+      isMounted: () => mounted,
+      onReady: () => ref.read(contactQueueProvider),
+    );
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       final pending = consumePendingNotificationRoute();

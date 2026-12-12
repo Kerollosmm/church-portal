@@ -14,6 +14,7 @@ import '../data/app_updater.dart';
 import '../domain/app_update.dart';
 
 import '../core/connectivity_env.dart';
+import '../core/contact_marker_storage.dart';
 import '../core/content_ready.dart';
 import '../core/install_env.dart';
 import '../core/locale_storage.dart';
@@ -986,10 +987,23 @@ class ContactSubmissionRequest {
 @visibleForTesting
 class PendingContactMarkerStore {
   final Future<SharedPreferences> Function() _loadPrefs;
+  final bool _useWebFastPath;
+  final String? Function(String key) _readWebRaw;
   Future<SharedPreferences>? _prefsFuture;
 
   PendingContactMarkerStore([Future<SharedPreferences> Function()? loadPrefs])
-      : _loadPrefs = loadPrefs ?? SharedPreferences.getInstance;
+      : _loadPrefs = loadPrefs ?? SharedPreferences.getInstance,
+        _useWebFastPath = kIsWeb && loadPrefs == null,
+        _readWebRaw = readWebContactMarkerRaw;
+
+  @visibleForTesting
+  PendingContactMarkerStore.forTest({
+    Future<SharedPreferences> Function()? loadPrefs,
+    bool isWeb = kIsWeb,
+    String? Function(String key)? readWebRaw,
+  })  : _loadPrefs = loadPrefs ?? SharedPreferences.getInstance,
+        _useWebFastPath = isWeb,
+        _readWebRaw = readWebRaw ?? readWebContactMarkerRaw;
 
   Future<SharedPreferences> _prefs() async {
     final existing = _prefsFuture;
@@ -1025,6 +1039,14 @@ class PendingContactMarkerStore {
   }
 
   Future<bool> has() async {
+    if (_useWebFastPath) {
+      try {
+        final raw = _readWebRaw(contactPendingMarkerKey);
+        if (raw == null || raw.isEmpty) return false;
+      } catch (_) {
+        return false;
+      }
+    }
     try {
       final sp = await _prefs();
       final raw = sp.getString(contactPendingMarkerKey);
