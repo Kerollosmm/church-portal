@@ -3,6 +3,7 @@
 // Drains push_queue, calls Google IID REST for topic subscriptions,
 // and acts as the SOLE WRITER of meta/push_topics.
 
+import { runWithConcurrency } from './async_pool.js';
 import {
   batchGetDocs,
   commitWrites,
@@ -17,7 +18,7 @@ import { getCairoParts } from './push_reminders.js';
 
 export const QUEUE_QUERY_LIMIT = 60;
 export const MAX_IID_CALLS_PER_RUN = 20;
-export const IID_CONCURRENCY = 5;
+export const IID_CONCURRENCY = 4;
 export const MAX_SUBREQUESTS_PER_RUN = 35;
 export const MAX_RETRY_COUNT = 30;
 export const POISON_AGE_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
@@ -300,15 +301,9 @@ async function _dispatchOneIidEntry(state, entry, ctx) {
 
 async function _runIidPhase(state, phaseOps, ctx) {
   if (phaseOps.length === 0) return;
-  const workerCount = Math.min(IID_CONCURRENCY, phaseOps.length);
-  let cursor = 0;
-  const runWorker = async () => {
-    while (cursor < phaseOps.length) {
-      const entry = phaseOps[cursor++];
-      await _dispatchOneIidEntry(state, entry, ctx);
-    }
-  };
-  await Promise.all(Array.from({ length: workerCount }, runWorker));
+  await runWithConcurrency(phaseOps, IID_CONCURRENCY, (entry) =>
+    _dispatchOneIidEntry(state, entry, ctx),
+  );
 }
 
 function _newIidState(existingTopics) {
@@ -340,6 +335,21 @@ function _compareOpKind(a, b) {
   return a.op === 'batchRemove' ? -1 : 1;
 }
 
+function _appendRoundAtDepth(queues, depth, out) {
+  for (const q of queues) {
+    if (depth < q.length) out.push(q[depth]);
+  }
+}
+
+function _interleaveRoundRobin(queues) {
+  const result = [];
+  const maxLen = queues.reduce((m, q) => Math.max(m, q.length), 0);
+  for (let depth = 0; depth < maxLen; depth++) {
+    _appendRoundAtDepth(queues, depth, result);
+  }
+  return result;
+}
+
 /**
  * Orders IID ops for fairness across tokens while prioritizing batched fixed-topic ops:
  * 1. Fixed-topic ops (at most 8 calls total, batched across all tokens).
@@ -368,27 +378,9 @@ function _orderFairIidOps(allOps, prevTokenOwner) {
 
   fixedOps.sort(_compareOpKind);
   sharedOps.sort(_compareOpKind);
-  const ownerQueues = [];
-  for (const ops of perOwner.values()) {
-    ops.sort(_compareOpKind);
-    ownerQueues.push(ops);
-  }
+  const ownerQueues = Array.from(perOwner.values(), (ops) => ops.sort(_compareOpKind));
 
-  const interleaved = [];
-  let depth = 0;
-  let remaining = true;
-  while (remaining) {
-    remaining = false;
-    for (const q of ownerQueues) {
-      if (depth < q.length) {
-        interleaved.push(q[depth]);
-        remaining = true;
-      }
-    }
-    depth++;
-  }
-
-  return [...fixedOps, ...sharedOps, ...interleaved];
+  return [...fixedOps, ...sharedOps, ..._interleaveRoundRobin(ownerQueues)];
 }
 
 async function _executeIidOps(
@@ -561,6 +553,28 @@ function _planPrevTokenCleanup(tok, prevTokens, remTopics, prevCleanupByPrev, re
   return prevTokenOwner;
 }
 
+function _resolveSyncedFixed(docs, latestDoc) {
+  if (docs.every((d) => d.data?.fixedSynced === true)) {
+    return new Set(FIXED_TOPICS);
+  }
+  const synced = new Set();
+  _eachCommaTopic(latestDoc.data?.fixedDone, (s) => {
+    if (FIXED_TOPIC_SET.has(s)) synced.add(s);
+  });
+  return synced;
+}
+
+function _planFixedTopicOps(tok, docs, latestDoc, addMap, removeMap) {
+  const syncedFixed = _resolveSyncedFixed(docs, latestDoc);
+  if (syncedFixed.size === FIXED_TOPICS.length) return syncedFixed;
+  const wantSet = new Set(Array.isArray(latestDoc.data?.want) ? latestDoc.data.want : []);
+  for (const t of FIXED_TOPICS) {
+    if (syncedFixed.has(t)) continue;
+    _addTopicToken(wantSet.has(t) ? addMap : removeMap, t, tok);
+  }
+  return syncedFixed;
+}
+
 function _planTokenGroupOps(tok, docs, planCtx, existingTopics, addMap, removeMap) {
   docs.sort((a, b) => {
     const ta = a.data?.createdAt ? new Date(a.data.createdAt).getTime() : 0;
@@ -568,22 +582,8 @@ function _planTokenGroupOps(tok, docs, planCtx, existingTopics, addMap, removeMa
     return ta - tb;
   });
   const latestDoc = docs[docs.length - 1];
-  const wantSet = new Set(Array.isArray(latestDoc.data?.want) ? latestDoc.data.want : []);
   const unions = _collectDocTopicUnions(docs, planCtx, existingTopics);
-  const allFixedSynced = docs.every((d) => d.data?.fixedSynced === true);
-  const syncedFixed = new Set();
-  if (allFixedSynced) {
-    for (const t of FIXED_TOPICS) syncedFixed.add(t);
-  } else {
-    _eachCommaTopic(latestDoc.data?.fixedDone, (s) => {
-      if (FIXED_TOPIC_SET.has(s)) syncedFixed.add(s);
-    });
-    for (const t of FIXED_TOPICS) {
-      if (syncedFixed.has(t)) continue;
-      if (wantSet.has(t)) _addTopicToken(addMap, t, tok);
-      else _addTopicToken(removeMap, t, tok);
-    }
-  }
+  const syncedFixed = _planFixedTopicOps(tok, docs, latestDoc, addMap, removeMap);
   for (const t of unions.remTopics) _addTopicToken(addMap, t, tok);
   for (const t of unions.dropTopics) _addTopicToken(removeMap, t, tok);
   const prevTokenOwner = _planPrevTokenCleanup(
@@ -644,6 +644,41 @@ function _resolveTokenGroupOutcome(tok, docs, meta, iidState, docsToDelete, docs
     return { processed: 0, failed: 0 };
   }
   return { processed: 0, failed: _bumpRetriesOrEvict(docs, retryCounts, docsToDelete) };
+}
+
+async function _persistDrainResults({
+  projectId,
+  token,
+  prunedTopics,
+  retryCounts,
+  cronQueue,
+  writes,
+  fetchImpl,
+}) {
+  const metaPromise = setDocRest(
+    projectId,
+    token,
+    'meta/push_topics',
+    {
+      topics: prunedTopics,
+      retryCounts,
+      cronQueue,
+    },
+    fetchImpl,
+  );
+  const queuePromise = writes.length > 0
+    ? commitWrites(projectId, token, writes, fetchImpl)
+    : Promise.resolve();
+
+  const [metaResult, queueResult] = await Promise.allSettled([metaPromise, queuePromise]);
+
+  if (queueResult.status === 'rejected') {
+    console.error('Failed to commit push_queue updates/deletes:', queueResult.reason);
+  }
+  if (metaResult.status === 'rejected') {
+    console.error('Failed to update meta/push_topics:', metaResult.reason);
+    throw metaResult.reason;
+  }
 }
 
 /**
@@ -844,36 +879,18 @@ export async function runPushQueueDrain(env, options = {}) {
   cronQueue.queueFailedCount = queueFailedCount;
   cronQueue.lastIidError = lastIidError;
 
-  let metaWriteError = null;
-  try {
-    await setDocRest(
-      projectId,
-      token,
-      'meta/push_topics',
-      {
-        topics: prunedTopics,
-        retryCounts,
-        cronQueue,
-      },
-      fetchImpl,
-    );
-  } catch (err) {
-    console.error('Failed to update meta/push_topics:', err);
-    metaWriteError = err;
-  }
-
-  // 9. Batch delete completed/evicted docs and checkpoint partial progress in 1 commitWrites subrequest
+  // 8-9. Update meta/push_topics and commit push_queue/* deletes/checkpoints concurrently
   const deleteList = Array.from(docsToDelete);
   const writes = _buildQueueWrites(projectId, deleteList, docsToCheckpoint);
-  if (writes.length > 0) {
-    await commitWrites(projectId, token, writes, fetchImpl).catch((err) => {
-      console.error('Failed to commit push_queue updates/deletes:', err);
-    });
-  }
-
-  if (metaWriteError) {
-    throw metaWriteError;
-  }
+  await _persistDrainResults({
+    projectId,
+    token,
+    prunedTopics,
+    retryCounts,
+    cronQueue,
+    writes,
+    fetchImpl,
+  });
 
   return {
     status: 'ok',

@@ -1038,52 +1038,188 @@ function _makeCheckpointFetch(state) {
     assert.ok(removeCalls <= IID_CONCURRENCY, `dead prevToken should short-circuit after first wave (removeCalls=${removeCalls})`);
   });
 
-  test('untracked fabricated drop flood (50 drops across 2 docs) does not trigger IID batchRemove or starve legitimate web_announcements_ar subscriber', async () => {
-    const now = new Date('2026-12-09T12:00:00Z');
-    const attackerTok = 'attackerTok_' + 'a'.repeat(110);
-    const legitTok = 'legitTok_' + 'b'.repeat(110);
-    const makeFabricatedDrop = (start, count) =>
-      Array.from({ length: count }, (_, i) =>
-        `web_rem_lit-inert${String(start + i).padStart(3, '0')}_20200101_0_ar`,
-      ).join(',');
-
-    const queueDocs = new Map([
-      ['atk1', {
-        id: 'atk1',
-        data: {
-          token: attackerTok,
-          want: [],
-          rem: '',
-          drop: makeFabricatedDrop(0, 25),
-          createdAt: '2026-12-09T11:50:00Z',
-        },
-      }],
-      ['atk2', {
-        id: 'atk2',
-        data: {
-          token: attackerTok,
-          want: [],
-          rem: '',
-          drop: makeFabricatedDrop(25, 25),
-          createdAt: '2026-12-09T11:51:00Z',
-        },
-      }],
-      ['legit1', {
-        id: 'legit1',
-        data: {
-          token: legitTok,
-          want: ['web_announcements_ar'],
-          rem: '',
-          drop: '',
-          createdAt: '2026-12-09T11:52:00Z',
-        },
-      }],
-    ]);
-
-    const iidCalls = [];
-    const fakeFetch = async (url, init = {}) => {
+  function _makeDisjointWriteFetch({ failMeta, events, onWriteState }) {
+    let writeInFlight = 0;
+    let maxWriteInFlight = 0;
+    return async (url, init = {}) => {
       if (url.includes(':runQuery')) {
-        const docs = Array.from(queueDocs.values()).map((d) => ({
+        return new Response(JSON.stringify([{
+          document: {
+            name: 'projects/p/databases/(default)/documents/push_queue/q-disjoint',
+            fields: toFirestoreFields({
+              token: 'tok-disjoint-' + 'x'.repeat(100),
+              want: FIXED_TOPICS,
+              createdAt: '2026-12-09T09:00:00Z',
+            }),
+          },
+        }]), { status: 200 });
+      }
+      if (url.includes(':batchGet')) {
+        return new Response(JSON.stringify([
+          { missing: 'projects/p/databases/(default)/documents/meta/push_topics' },
+          { missing: 'projects/p/databases/(default)/documents/meta/push_rate' },
+          { missing: 'projects/p/databases/(default)/documents/meta/push_plan' },
+        ]), { status: 200 });
+      }
+      if (url.includes('iid.googleapis.com')) {
+        const body = JSON.parse(init.body);
+        return new Response(JSON.stringify({ results: body.registration_tokens.map(() => ({})) }), { status: 200 });
+      }
+      if (url.includes('meta/push_topics') || url.includes(':commit')) {
+        const label = url.includes(':commit') ? 'commit' : 'meta';
+        events.push(`${label}_start`);
+        writeInFlight++;
+        if (writeInFlight > maxWriteInFlight) maxWriteInFlight = writeInFlight;
+        onWriteState(maxWriteInFlight);
+        await new Promise((r) => setTimeout(r, 40));
+        writeInFlight--;
+        events.push(`${label}_end`);
+        if (label === 'meta' && failMeta) {
+          return new Response('Internal Server Error', { status: 500 });
+        }
+        return new Response(JSON.stringify({ writeResults: [{}] }), { status: 200 });
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    };
+  }
+
+  test('executes setDocRest(meta/push_topics) and commitWrites(push_queue/*) concurrently in parallel', async () => {
+    const events = [];
+    let maxWriteInFlight = 0;
+    const sa = { project_id: 'p', client_email: 'x@sa.test', private_key: 'k' };
+    const fetchImpl = _makeDisjointWriteFetch({
+      failMeta: false,
+      events,
+      onWriteState: (m) => { maxWriteInFlight = m; },
+    });
+
+    const res = await runPushQueueDrain(
+      { FIREBASE_SERVICE_ACCOUNT: JSON.stringify(sa) },
+      { fetchImpl, now: new Date('2026-12-09T10:00:00Z'), mintToken: async () => 'tok' },
+    );
+
+    assert.equal(res.status, 'ok');
+    assert.equal(res.deleted, 1);
+    assert.equal(maxWriteInFlight, 2, `expected meta/push_topics and commitWrites in-flight together, events=${events.join(',')}`);
+  });
+
+  test('meta/push_topics HTTP 500 still commits push_queue deletes before rethrowing', async () => {
+    const events = [];
+    const sa = { project_id: 'p', client_email: 'x@sa.test', private_key: 'k' };
+    const fetchImpl = _makeDisjointWriteFetch({
+      failMeta: true,
+      events,
+      onWriteState: () => {},
+    });
+
+    await assert.rejects(
+      () => runPushQueueDrain(
+        { FIREBASE_SERVICE_ACCOUNT: JSON.stringify(sa) },
+        { fetchImpl, now: new Date('2026-12-09T10:00:00Z'), mintToken: async () => 'tok' },
+      ),
+      /500/,
+    );
+
+    assert.ok(events.includes('commit_start'), 'commitWrites must start even when meta/push_topics fails');
+    assert.ok(events.includes('commit_end'), 'commitWrites must finish before meta/push_topics error is rethrown');
+  });
+
+  function _makeBenchDrainFetch({ remTopics, dropTopics, activeEventKeys, perCallMs, stats }) {
+    return async (url, init = {}) => {
+      if (url.includes(':runQuery')) {
+        return new Response(JSON.stringify([{
+          document: {
+            name: 'projects/p/databases/(default)/documents/push_queue/q-bench',
+            fields: toFirestoreFields({
+              token: 'tok-bench-' + 'x'.repeat(100),
+              want: FIXED_TOPICS,
+              rem: remTopics.join(','),
+              drop: dropTopics.join(','),
+              createdAt: '2026-12-09T09:00:00Z',
+            }),
+          },
+        }]), { status: 200 });
+      }
+      if (url.includes(':batchGet')) {
+        return new Response(JSON.stringify([
+          { missing: 'projects/p/databases/(default)/documents/meta/push_topics' },
+          { missing: 'projects/p/databases/(default)/documents/meta/push_rate' },
+          { found: { name: 'projects/p/databases/(default)/documents/meta/push_plan', fields: toFirestoreFields({ activeEventKeys }) } },
+        ]), { status: 200 });
+      }
+      if (url.includes('iid.googleapis.com')) {
+        const isRemove = url.includes(':batchRemove');
+        if (!isRemove && stats.removeCompleted < dropTopics.length) stats.addBeforeRemoveDone = true;
+        stats.inFlight++;
+        if (stats.inFlight > stats.maxInFlight) stats.maxInFlight = stats.inFlight;
+        await new Promise((r) => setTimeout(r, perCallMs));
+        stats.inFlight--;
+        if (isRemove) stats.removeCompleted++;
+        const body = JSON.parse(init.body);
+        return new Response(JSON.stringify({ results: body.registration_tokens.map(() => ({})) }), { status: 200 });
+      }
+      if (url.includes('meta/push_topics') || url.includes(':commit')) {
+        return new Response(JSON.stringify({ writeResults: [{}] }), { status: 200 });
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    };
+  }
+
+  test('20-call IID drain achieves >2.5x wall-clock speedup over serial baseline within IID_CONCURRENCY', async () => {
+    const remTopics = Array.from({ length: 8 }, (_, i) => `web_rem_lit-b${i}_20261215_60_ar`);
+    const dropTopics = Array.from({ length: 8 }, (_, i) => `web_rem_lit-d${i}_20261215_60_ar`);
+    const activeEventKeys = [
+      ...Array.from({ length: 8 }, (_, i) => `lit-b${i}`),
+      ...Array.from({ length: 8 }, (_, i) => `lit-d${i}`),
+    ];
+
+    const perCallMs = 50;
+    const stats = { inFlight: 0, maxInFlight: 0, removeCompleted: 0, addBeforeRemoveDone: false };
+    const fetchImpl = _makeBenchDrainFetch({ remTopics, dropTopics, activeEventKeys, perCallMs, stats });
+    const sa = { project_id: 'p', client_email: 'x@sa.test', private_key: 'k' };
+
+    const startMs = Date.now();
+    const res = await runPushQueueDrain(
+      { FIREBASE_SERVICE_ACCOUNT: JSON.stringify(sa) },
+      { fetchImpl, now: new Date('2026-12-09T10:00:00Z'), mintToken: async () => 'tok' },
+    );
+    const elapsedMs = Date.now() - startMs;
+    const serialBaselineMs = 20 * perCallMs;
+
+    assert.equal(res.status, 'ok');
+    assert.equal(res.iidCalls, 20);
+    assert.equal(stats.addBeforeRemoveDone, false);
+    assert.equal(stats.maxInFlight, IID_CONCURRENCY);
+    assert.ok(
+      elapsedMs < serialBaselineMs / 2.5,
+      `expected >2.5x speedup over ${serialBaselineMs}ms serial baseline, got ${elapsedMs}ms`,
+    );
+  });
+
+  function _applyQueueCommitWrites(queueDocs, writes) {
+    for (const w of writes) {
+      if (w.delete) {
+        queueDocs.delete(w.delete.split('/').pop());
+        continue;
+      }
+      if (!w.update) continue;
+      const id = w.update.name.split('/').pop();
+      const existing = queueDocs.get(id);
+      if (!existing) continue;
+      queueDocs.set(id, {
+        id,
+        data: _mergeCheckpointFields(existing.data, fromFirestoreFields(w.update.fields)),
+      });
+    }
+  }
+
+  function _makeFairQueueFetch({ queueDocs, activeEventKeys = null, onIidOp }) {
+    const planEntry = activeEventKeys
+      ? { found: { name: 'projects/p/databases/(default)/documents/meta/push_plan', fields: toFirestoreFields({ activeEventKeys }) } }
+      : { missing: 'projects/p/databases/(default)/documents/meta/push_plan' };
+    return async (url, init = {}) => {
+      if (url.includes(':runQuery')) {
+        const docs = Array.from(queueDocs.values(), (d) => ({
           document: {
             name: `projects/p/databases/(default)/documents/push_queue/${d.id}`,
             fields: toFirestoreFields(d.data),
@@ -1094,36 +1230,59 @@ function _makeCheckpointFetch(state) {
       if (url.includes(':batchGet')) {
         return new Response(JSON.stringify([
           { missing: 'projects/p/databases/(default)/documents/meta/push_topics' },
-          { found: { name: 'projects/p/databases/(default)/documents/meta/push_plan', fields: toFirestoreFields({ activeEventKeys: ['lit-sun1'] }) } },
+          planEntry,
         ]), { status: 200 });
       }
       if (url.includes('iid.googleapis.com')) {
         const op = url.includes(':batchRemove') ? 'batchRemove' : 'batchAdd';
         const body = JSON.parse(init.body);
-        iidCalls.push({ op, topic: body.to.replace('/topics/', ''), tokens: body.registration_tokens });
+        const topic = body.to.replace('/topics/', '');
+        const custom = onIidOp?.({ op, topic, tokens: body.registration_tokens });
+        if (custom) return custom;
         return new Response(JSON.stringify({ results: body.registration_tokens.map(() => ({})) }), { status: 200 });
       }
       if (url.includes('meta/push_topics')) {
-        return new Response(JSON.stringify({ updateTime: now.toISOString() }), { status: 200 });
+        return new Response(JSON.stringify({ updateTime: '2026-12-09T12:00:01Z' }), { status: 200 });
       }
       if (url.includes(':commit')) {
         const writes = JSON.parse(init.body).writes || [];
-        for (const w of writes) {
-          if (w.delete) {
-            queueDocs.delete(w.delete.split('/').pop());
-          }
-        }
+        _applyQueueCommitWrites(queueDocs, writes);
         return new Response(JSON.stringify({ writeResults: writes.map(() => ({})) }), { status: 200 });
       }
       throw new Error(`Unexpected URL: ${url}`);
     };
+  }
 
+  function _runDrainWithSa(fetchImpl, isoNow) {
     const sa = { project_id: 'p', client_email: 'x@sa.test', private_key: 'k' };
-    const res = await runPushQueueDrain(
+    return runPushQueueDrain(
       { FIREBASE_SERVICE_ACCOUNT: JSON.stringify(sa) },
-      { fetchImpl: fakeFetch, now, mintToken: async () => 'tok' },
+      { fetchImpl, now: new Date(isoNow), mintToken: async () => 'tok' },
     );
+  }
 
+  test('untracked fabricated drop flood (50 drops across 2 docs) does not trigger IID batchRemove or starve legitimate web_announcements_ar subscriber', async () => {
+    const attackerTok = 'attackerTok_' + 'a'.repeat(110);
+    const legitTok = 'legitTok_' + 'b'.repeat(110);
+    const makeFabricatedDrop = (start, count) =>
+      Array.from({ length: count }, (_, i) =>
+        `web_rem_lit-inert${String(start + i).padStart(3, '0')}_20200101_0_ar`,
+      ).join(',');
+
+    const queueDocs = new Map([
+      ['atk1', { id: 'atk1', data: { token: attackerTok, want: [], rem: '', drop: makeFabricatedDrop(0, 25), createdAt: '2026-12-09T11:50:00Z' } }],
+      ['atk2', { id: 'atk2', data: { token: attackerTok, want: [], rem: '', drop: makeFabricatedDrop(25, 25), createdAt: '2026-12-09T11:51:00Z' } }],
+      ['legit1', { id: 'legit1', data: { token: legitTok, want: ['web_announcements_ar'], rem: '', drop: '', createdAt: '2026-12-09T11:52:00Z' } }],
+    ]);
+
+    const iidCalls = [];
+    const fetchImpl = _makeFairQueueFetch({
+      queueDocs,
+      activeEventKeys: ['lit-sun1'],
+      onIidOp: (entry) => { iidCalls.push(entry); },
+    });
+
+    const res = await _runDrainWithSa(fetchImpl, '2026-12-09T12:00:00Z');
     const fabricatedDropRemoves = iidCalls.filter(
       (c) => c.op === 'batchRemove' && c.topic.includes('lit-inert'),
     ).length;
@@ -1150,91 +1309,22 @@ function _makeCheckpointFetch(state) {
       ).join(',');
 
     const queueDocs = new Map([
-      ['heavy1', {
-        id: 'heavy1',
-        data: {
-          token: heavyTok,
-          want: [],
-          rem: '',
-          drop: makeDrops(0, 20),
-          createdAt: '2026-12-09T11:50:00Z',
-        },
-      }],
-      ['heavy2', {
-        id: 'heavy2',
-        data: {
-          token: heavyTok,
-          want: [],
-          rem: '',
-          drop: makeDrops(20, 20),
-          createdAt: '2026-12-09T11:51:00Z',
-        },
-      }],
-      ['legit1', {
-        id: 'legit1',
-        data: {
-          token: legitTok,
-          want: ['web_announcements_ar'],
-          rem: 'web_rem_lit-legit01_20261215_60_ar',
-          drop: '',
-          createdAt: '2026-12-09T11:52:00Z',
-        },
-      }],
+      ['heavy1', { id: 'heavy1', data: { token: heavyTok, want: [], rem: '', drop: makeDrops(0, 20), createdAt: '2026-12-09T11:50:00Z' } }],
+      ['heavy2', { id: 'heavy2', data: { token: heavyTok, want: [], rem: '', drop: makeDrops(20, 20), createdAt: '2026-12-09T11:51:00Z' } }],
+      ['legit1', { id: 'legit1', data: { token: legitTok, want: ['web_announcements_ar'], rem: 'web_rem_lit-legit01_20261215_60_ar', drop: '', createdAt: '2026-12-09T11:52:00Z' } }],
     ]);
 
     const runOps = [];
     let currentOps = [];
-    const fakeFetch = async (url, init = {}) => {
-      if (url.includes(':runQuery')) {
-        const docs = Array.from(queueDocs.values()).map((d) => ({
-          document: {
-            name: `projects/p/databases/(default)/documents/push_queue/${d.id}`,
-            fields: toFirestoreFields(d.data),
-          },
-        }));
-        return new Response(JSON.stringify(docs), { status: 200 });
-      }
-      if (url.includes(':batchGet')) {
-        return new Response(JSON.stringify([
-          { missing: 'projects/p/databases/(default)/documents/meta/push_topics' },
-          { found: { name: 'projects/p/databases/(default)/documents/meta/push_plan', fields: toFirestoreFields({ activeEventKeys }) } },
-        ]), { status: 200 });
-      }
-      if (url.includes('iid.googleapis.com')) {
-        const op = url.includes(':batchRemove') ? 'batchRemove' : 'batchAdd';
-        const body = JSON.parse(init.body);
-        currentOps.push({ op, topic: body.to.replace('/topics/', ''), tokens: body.registration_tokens });
-        return new Response(JSON.stringify({ results: body.registration_tokens.map(() => ({})) }), { status: 200 });
-      }
-      if (url.includes('meta/push_topics')) {
-        return new Response(JSON.stringify({ updateTime: '2026-12-09T12:00:01Z' }), { status: 200 });
-      }
-      if (url.includes(':commit')) {
-        const writes = JSON.parse(init.body).writes || [];
-        for (const w of writes) {
-          if (w.delete) {
-            queueDocs.delete(w.delete.split('/').pop());
-          } else if (w.update) {
-            const id = w.update.name.split('/').pop();
-            const existing = queueDocs.get(id);
-            if (existing) {
-              const patched = fromFirestoreFields(w.update.fields);
-              queueDocs.set(id, { id, data: _mergeCheckpointFields(existing.data, patched) });
-            }
-          }
-        }
-        return new Response(JSON.stringify({ writeResults: writes.map(() => ({})) }), { status: 200 });
-      }
-      throw new Error(`Unexpected URL: ${url}`);
-    };
+    const fetchImpl = _makeFairQueueFetch({
+      queueDocs,
+      activeEventKeys,
+      onIidOp: (entry) => { currentOps.push(entry); },
+    });
 
-    const sa = { project_id: 'p', client_email: 'x@sa.test', private_key: 'k' };
     // Run 1
     currentOps = [];
-    const r1 = await runPushQueueDrain(
-      { FIREBASE_SERVICE_ACCOUNT: JSON.stringify(sa) },
-      { fetchImpl: fakeFetch, now: new Date('2026-12-09T12:00:00Z'), mintToken: async () => 'tok' },
-    );
+    const r1 = await _runDrainWithSa(fetchImpl, '2026-12-09T12:00:00Z');
     runOps.push(currentOps);
 
     assert.equal(r1.iidCalls, MAX_IID_CALLS_PER_RUN);
@@ -1252,10 +1342,7 @@ function _makeCheckpointFetch(state) {
 
     // Run 2 should finish the remaining capped drops (total <= MAX_DROP_TOPICS_PER_TOKEN)
     currentOps = [];
-    await runPushQueueDrain(
-      { FIREBASE_SERVICE_ACCOUNT: JSON.stringify(sa) },
-      { fetchImpl: fakeFetch, now: new Date('2026-12-09T12:15:00Z'), mintToken: async () => 'tok' },
-    );
+    await _runDrainWithSa(fetchImpl, '2026-12-09T12:15:00Z');
     runOps.push(currentOps);
 
     assert.equal(queueDocs.size, 0, 'heavy token checkpoint must complete on Run 2');
@@ -1268,7 +1355,6 @@ function _makeCheckpointFetch(state) {
       MAX_DROP_TOPICS_PER_TOKEN,
       `per-token drop union must be capped at ${MAX_DROP_TOPICS_PER_TOKEN}`,
     );
-    // Run 2 must not repeat fixed-topic removes that already succeeded on Run 1
     assert.equal(
       currentOps.some((c) => FIXED_TOPICS.includes(c.topic)),
       false,
@@ -1279,75 +1365,25 @@ function _makeCheckpointFetch(state) {
   test('checkpoints partial fixed-topic completion so already-succeeded fixed batchRemove ops are not repeated when fixed batchAdd rolls over', async () => {
     const tok = 'tok-partial-fixed-' + 'p'.repeat(100);
     const queueDocs = new Map([
-      ['q-fixed', {
-        id: 'q-fixed',
-        data: {
-          token: tok,
-          want: ['web_announcements_ar'],
-          rem: '',
-          drop: '',
-          createdAt: '2026-12-09T11:50:00Z',
-        },
-      }],
+      ['q-fixed', { id: 'q-fixed', data: { token: tok, want: ['web_announcements_ar'], rem: '', drop: '', createdAt: '2026-12-09T11:50:00Z' } }],
     ]);
 
     let failAnnouncementsAdd = true;
     let currentOps = [];
-    const fakeFetch = async (url, init = {}) => {
-      if (url.includes(':runQuery')) {
-        const docs = Array.from(queueDocs.values()).map((d) => ({
-          document: {
-            name: `projects/p/databases/(default)/documents/push_queue/${d.id}`,
-            fields: toFirestoreFields(d.data),
-          },
-        }));
-        return new Response(JSON.stringify(docs), { status: 200 });
-      }
-      if (url.includes(':batchGet')) {
-        return new Response(JSON.stringify([
-          { missing: 'projects/p/databases/(default)/documents/meta/push_topics' },
-          { missing: 'projects/p/databases/(default)/documents/meta/push_plan' },
-        ]), { status: 200 });
-      }
-      if (url.includes('iid.googleapis.com')) {
-        const op = url.includes(':batchRemove') ? 'batchRemove' : 'batchAdd';
-        const body = JSON.parse(init.body);
-        const topic = body.to.replace('/topics/', '');
+    const fetchImpl = _makeFairQueueFetch({
+      queueDocs,
+      onIidOp: ({ op, topic }) => {
         currentOps.push({ op, topic });
         if (failAnnouncementsAdd && op === 'batchAdd' && topic === 'web_announcements_ar') {
           return new Response('Service Unavailable', { status: 503 });
         }
-        return new Response(JSON.stringify({ results: body.registration_tokens.map(() => ({})) }), { status: 200 });
-      }
-      if (url.includes('meta/push_topics')) {
-        return new Response(JSON.stringify({ updateTime: '2026-12-09T12:00:01Z' }), { status: 200 });
-      }
-      if (url.includes(':commit')) {
-        const writes = JSON.parse(init.body).writes || [];
-        for (const w of writes) {
-          if (w.delete) {
-            queueDocs.delete(w.delete.split('/').pop());
-          } else if (w.update) {
-            const id = w.update.name.split('/').pop();
-            const existing = queueDocs.get(id);
-            if (existing) {
-              const patched = fromFirestoreFields(w.update.fields);
-              queueDocs.set(id, { id, data: _mergeCheckpointFields(existing.data, patched) });
-            }
-          }
-        }
-        return new Response(JSON.stringify({ writeResults: writes.map(() => ({})) }), { status: 200 });
-      }
-      throw new Error(`Unexpected URL: ${url}`);
-    };
+        return null;
+      },
+    });
 
-    const sa = { project_id: 'p', client_email: 'x@sa.test', private_key: 'k' };
     // Run 1: 3 fixed batchRemove succeed, 1 fixed batchAdd fails transiently -> checkpoints fixedDone
     currentOps = [];
-    await runPushQueueDrain(
-      { FIREBASE_SERVICE_ACCOUNT: JSON.stringify(sa) },
-      { fetchImpl: fakeFetch, now: new Date('2026-12-09T12:00:00Z'), mintToken: async () => 'tok' },
-    );
+    await _runDrainWithSa(fetchImpl, '2026-12-09T12:00:00Z');
     assert.equal(queueDocs.has('q-fixed'), true, 'doc should checkpoint after partial fixed progress');
     assert.equal(queueDocs.get('q-fixed').data.fixedSynced, false);
     const doneSet = new Set(queueDocs.get('q-fixed').data.fixedDone.split(',').filter(Boolean));
@@ -1359,10 +1395,7 @@ function _makeCheckpointFetch(state) {
     // Run 2: IID recovers -> only web_announcements_ar batchAdd runs; the 3 fixed batchRemove calls are NOT repeated
     failAnnouncementsAdd = false;
     currentOps = [];
-    await runPushQueueDrain(
-      { FIREBASE_SERVICE_ACCOUNT: JSON.stringify(sa) },
-      { fetchImpl: fakeFetch, now: new Date('2026-12-09T12:15:00Z'), mintToken: async () => 'tok' },
-    );
+    await _runDrainWithSa(fetchImpl, '2026-12-09T12:15:00Z');
     assert.deepEqual(currentOps, [{ op: 'batchAdd', topic: 'web_announcements_ar' }]);
     assert.equal(queueDocs.size, 0, 'doc should complete and be deleted on Run 2');
   });

@@ -5,7 +5,13 @@ import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
+  GRPC_STATUS_FAILED_PRECONDITION,
+  GRPC_STATUS_NOT_FOUND,
+  GRPC_STATUS_OK,
   batchGetDocs,
+  batchWriteDocs,
+  buildDeleteWrite,
+  buildPatchWrite,
   deleteDocument,
   queryExpiredSoftDeletes,
   toFirestoreFields,
@@ -105,6 +111,63 @@ describe('firestore_rest trash helpers', () => {
     const r200 = await deleteDocument('proj', 'tok', 'saints/s1', mock200);
     assert.deepEqual(r200, { deleted: true, status: 200 });
   });
+
+  test('buildDeleteWrite and buildPatchWrite construct expected Firestore Write payloads', () => {
+    assert.deepEqual(buildDeleteWrite('proj', 'saints/s1'), {
+      delete: 'projects/proj/databases/(default)/documents/saints/s1',
+    });
+    assert.deepEqual(buildDeleteWrite('proj', 'saints/s1', '2026-11-01T00:00:00Z'), {
+      delete: 'projects/proj/databases/(default)/documents/saints/s1',
+      currentDocument: { updateTime: '2026-11-01T00:00:00Z' },
+    });
+    assert.deepEqual(
+      buildPatchWrite('proj', 'media/m1', { refs: ['a/1'] }, ['refs'], '2026-11-01T00:00:00Z'),
+      {
+        update: {
+          name: 'projects/proj/databases/(default)/documents/media/m1',
+          fields: toFirestoreFields({ refs: ['a/1'] }),
+        },
+        updateMask: { fieldPaths: ['refs'] },
+        currentDocument: { updateTime: '2026-11-01T00:00:00Z' },
+      },
+    );
+  });
+
+  test('batchWriteDocs returns mixed status[] entries and throws on HTTP errors', async () => {
+    let captured;
+    const writes = [
+      buildDeleteWrite('proj', 'saints/ok', '2026-11-01T00:00:00Z'),
+      buildDeleteWrite('proj', 'saints/conflict', '2026-11-01T00:00:00Z'),
+      buildDeleteWrite('proj', 'saints/missing'),
+    ];
+    const mockFetch = async (url, init) => {
+      captured = { url, method: init.method, auth: init.headers.Authorization, body: JSON.parse(init.body) };
+      return new Response(
+        JSON.stringify({
+          writeResults: [{}, {}, {}],
+          status: [
+            { code: GRPC_STATUS_OK },
+            { code: GRPC_STATUS_FAILED_PRECONDITION, message: 'updateTime mismatch' },
+            { code: GRPC_STATUS_NOT_FOUND, message: 'not found' },
+          ],
+        }),
+        { status: 200 },
+      );
+    };
+
+    const res = await batchWriteDocs('proj', 'tok', writes, mockFetch);
+    assert.ok(captured.url.endsWith('/projects/proj/databases/(default)/documents:batchWrite'));
+    assert.equal(captured.method, 'POST');
+    assert.equal(captured.auth, 'Bearer tok');
+    assert.deepEqual(captured.body, { writes });
+    assert.equal(res.writeResults.length, 3);
+    assert.equal(res.status[0].code, GRPC_STATUS_OK);
+    assert.equal(res.status[1].code, GRPC_STATUS_FAILED_PRECONDITION);
+    assert.equal(res.status[2].code, GRPC_STATUS_NOT_FOUND);
+
+    const mockErr = async () => new Response('permission denied', { status: 403 });
+    await assert.rejects(() => batchWriteDocs('proj', 'tok', writes, mockErr), /Firestore batchWrite failed \(403\)/);
+  });
 });
 
 describe('extractInlineMediaIds', () => {
@@ -128,6 +191,57 @@ describe('purgeExpiredTrash', () => {
   const expiredExact30d = '2026-10-29T16:00:00.000Z';
   const fresh29d = '2026-10-30T16:00:00.000Z';
   const sa = { project_id: 'test-proj', client_email: 'x@test.iam.gserviceaccount.com', private_key: 'k' };
+
+  function parseBatchWrite(init, { deletedPaths = [], patchedDocs = [], statusForWrite = null } = {}) {
+    const body = JSON.parse(init.body);
+    const status = body.writes.map((w) => {
+      const s = statusForWrite ? statusForWrite(w) : { code: GRPC_STATUS_OK };
+      const code = s?.code ?? GRPC_STATUS_OK;
+      if (code === GRPC_STATUS_OK) {
+        if (w.delete) deletedPaths.push(w.delete.split('/documents/')[1]);
+        else if (w.update) patchedDocs.push({ rel: w.update.name.split('/documents/')[1], write: w });
+      }
+      return s;
+    });
+    return new Response(
+      JSON.stringify({ writeResults: body.writes.map(() => ({})), status }),
+      { status: 200 },
+    );
+  }
+
+  function makeTrashDoc(relPath, fields, updateTime = '2026-10-28T16:00:00.000000Z') {
+    return {
+      document: {
+        name: `projects/test-proj/databases/(default)/documents/${relPath}`,
+        updateTime,
+        fields: toFirestoreFields(fields),
+      },
+    };
+  }
+
+  function makeMediaFound(name, refs, updateTime = '2026-11-01T00:00:00Z') {
+    return { found: { name, updateTime, fields: toFirestoreFields({ refs }) } };
+  }
+
+  function makeTrashFetch({ docsByCol = {}, onBatchGet = null, deletedPaths = [], patchedDocs = [], statusForWrite = null, onBatchWrite = null } = {}) {
+    return async (url, init) => {
+      if (url.endsWith(':runQuery')) {
+        const col = JSON.parse(init.body).structuredQuery.from[0].collectionId;
+        return new Response(JSON.stringify(docsByCol[col] || [{ readTime: now.toISOString() }]), { status: 200 });
+      }
+      if (init?.method === 'GET' && url.includes('/documents/admin_revisions')) {
+        return new Response(JSON.stringify({ documents: [] }), { status: 200 });
+      }
+      if (url.endsWith(':batchGet') && onBatchGet) {
+        return new Response(JSON.stringify(onBatchGet(JSON.parse(init.body).documents)), { status: 200 });
+      }
+      if (url.endsWith(':batchWrite')) {
+        onBatchWrite?.(JSON.parse(init.body).writes);
+        return parseBatchWrite(init, { deletedPaths, patchedDocs, statusForWrite });
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    };
+  }
 
   test('covers all 12 content/page collections + contact_messages, purges >30d and skips <30d', async () => {
     assert.equal(TRASH_COLLECTIONS.length, 13);
@@ -211,16 +325,8 @@ describe('purgeExpiredTrash', () => {
         });
         return new Response(JSON.stringify(docs), { status: 200 });
       }
-      if (init?.method === 'PATCH') {
-        const rel = url.split('/documents/')[1].split('?')[0];
-        const body = JSON.parse(init.body);
-        patchedDocs.push({ rel, body });
-        return new Response(JSON.stringify({ name: rel, fields: body.fields, updateTime: '2026-11-28T16:00:01Z' }), { status: 200 });
-      }
-      if (init?.method === 'DELETE') {
-        const rel = url.split('/documents/')[1].split('?')[0];
-        deletedPaths.push(rel);
-        return new Response('{}', { status: 200 });
+      if (url.endsWith(':batchWrite')) {
+        return parseBatchWrite(init, { deletedPaths, patchedDocs });
       }
       throw new Error(`Unexpected fetch: ${url}`);
     };
@@ -234,6 +340,7 @@ describe('purgeExpiredTrash', () => {
     assert.equal(res.status, 'ok');
     assert.equal(res.purgedCount, 2);
     assert.equal(res.mediaDeletedCount, 1);
+    assert.equal(res.mediaRefsUpdatedCount, 1);
     assert.equal(res.capped, false);
     assert.deepEqual(deletedPaths, [
       'contact_messages/msg-old',
@@ -242,7 +349,7 @@ describe('purgeExpiredTrash', () => {
     ]);
     assert.equal(patchedDocs.length, 1);
     assert.equal(patchedDocs[0].rel, 'media/med-2');
-    assert.deepEqual(patchedDocs[0].body.fields.refs.arrayValue.values, [{ stringValue: 'meetings/m-live' }]);
+    assert.deepEqual(patchedDocs[0].write.update.fields.refs.arrayValue.values, [{ stringValue: 'meetings/m-live' }]);
   });
 
   test('never deletes legacy ref-less media or media kept by another admin_revision snapshot', async () => {
@@ -333,15 +440,8 @@ describe('purgeExpiredTrash', () => {
         });
         return new Response(JSON.stringify(docs), { status: 200 });
       }
-      if (init?.method === 'PATCH') {
-        const rel = url.split('/documents/')[1].split('?')[0];
-        const body = JSON.parse(init.body);
-        patchedDocs.push({ rel, body });
-        return new Response(JSON.stringify({ name: rel, fields: body.fields, updateTime: '2026-11-28T16:00:01Z' }), { status: 200 });
-      }
-      if (init?.method === 'DELETE') {
-        deletedPaths.push(url.split('/documents/')[1].split('?')[0]);
-        return new Response('{}', { status: 200 });
+      if (url.endsWith(':batchWrite')) {
+        return parseBatchWrite(init, { deletedPaths, patchedDocs });
       }
       throw new Error(`Unexpected fetch: ${url}`);
     };
@@ -361,7 +461,7 @@ describe('purgeExpiredTrash', () => {
     ]);
     assert.equal(patchedDocs.length, 1);
     assert.equal(patchedDocs[0].rel, 'media/med-rev-held');
-    assert.deepEqual(patchedDocs[0].body.fields.refs.arrayValue.values, []);
+    assert.deepEqual(patchedDocs[0].write.update.fields.refs.arrayValue.values, []);
   });
 
   test('respects updateTime conflict on media delete without counting as deleted', async () => {
@@ -405,13 +505,14 @@ describe('purgeExpiredTrash', () => {
           { status: 200 },
         );
       }
-      if (init?.method === 'DELETE') {
-        const rel = url.split('/documents/')[1].split('?')[0];
-        if (rel === 'media/med-raced') {
-          return new Response('{"error":{"code":400,"status":"FAILED_PRECONDITION"}}', { status: 400 });
-        }
-        deletedPaths.push(rel);
-        return new Response('{}', { status: 200 });
+      if (url.endsWith(':batchWrite')) {
+        return parseBatchWrite(init, {
+          deletedPaths,
+          statusForWrite: (w) =>
+            w.delete?.endsWith('/media/med-raced')
+              ? { code: GRPC_STATUS_FAILED_PRECONDITION, message: 'FAILED_PRECONDITION' }
+              : { code: GRPC_STATUS_OK },
+        });
       }
       throw new Error(`Unexpected fetch: ${url}`);
     };
@@ -447,22 +548,30 @@ describe('purgeExpiredTrash', () => {
         }
         return new Response(JSON.stringify([{ readTime: now.toISOString() }]), { status: 200 });
       }
-      if (init?.method === 'DELETE') {
-        deletedPaths.push(url.split('/documents/')[1]);
-        return new Response('{}', { status: 200 });
+      if (url.endsWith(':batchWrite')) {
+        return parseBatchWrite(init, { deletedPaths });
       }
       throw new Error(`Unexpected fetch: ${url}`);
     };
 
-    // 13 queries + 3 deletes = 16 maxSubrequests
+    // With batchWrite, all 10 media-free contacts purge in 1 batchWrite (14 total).
     const res = await purgeExpiredTrash(
       { FIREBASE_SERVICE_ACCOUNT: sa },
       { fetchImpl: mockFetch, now, mintToken: async () => 'tok', maxSubrequests: 16 },
     );
-    assert.equal(res.subrequests, 16);
-    assert.equal(res.purgedCount, 3);
-    assert.equal(res.capped, true);
-    assert.equal(deletedPaths.length, 3);
+    assert.equal(res.subrequests, 14);
+    assert.equal(res.purgedCount, 10);
+    assert.equal(res.capped, false);
+    assert.equal(deletedPaths.length, 10);
+
+    // When budget is exhausted right after discovery (13), no writes are issued.
+    const cappedRes = await purgeExpiredTrash(
+      { FIREBASE_SERVICE_ACCOUNT: sa },
+      { fetchImpl: mockFetch, now, mintToken: async () => 'tok', maxSubrequests: 13 },
+    );
+    assert.equal(cappedRes.subrequests, 13);
+    assert.equal(cappedRes.purgedCount, 0);
+    assert.equal(cappedRes.capped, true);
   });
 
   test('does not delete parent doc when remaining budget cannot cover all its inline media', async () => {
@@ -504,17 +613,16 @@ describe('purgeExpiredTrash', () => {
         }
         return new Response(JSON.stringify([{ readTime: now.toISOString() }]), { status: 200 });
       }
-      if (init?.method === 'DELETE') {
-        deletedPaths.push(url.split('/documents/')[1].split('?')[0]);
-        return new Response('{}', { status: 200 });
+      if (url.endsWith(':batchWrite')) {
+        return parseBatchWrite(init, { deletedPaths });
       }
       throw new Error(`Unexpected fetch: ${url}`);
     };
 
     // 13 queries + 3 remaining = 16 maxSubrequests.
-    // Even though 1 + 2 = 3 would fit naive media deletes, ref-safe cleanup
-    // needs admin_revisions + batchGet + media writes/deletes (> 3 remaining),
-    // so saints/s-media must NOT be deleted while alerts/a-nomedia still purges.
+    // Media-bearing candidates need 4 subrequests (admin_revisions + parent batchWrite
+    // + media batchGet + cleanup batchWrite), so saints/s-media must NOT be deleted
+    // while alerts/a-nomedia still purges in 1 batchWrite.
     const res = await purgeExpiredTrash(
       { FIREBASE_SERVICE_ACCOUNT: sa },
       { fetchImpl: mockFetch, now, mintToken: async () => 'tok', maxSubrequests: 16 },
@@ -522,11 +630,12 @@ describe('purgeExpiredTrash', () => {
     assert.equal(res.capped, true);
     assert.equal(res.purgedCount, 1);
     assert.equal(res.mediaDeletedCount, 0);
+    assert.equal(res.subrequests, 14);
     assert.deepEqual(deletedPaths, ['alerts/a-nomedia']);
   });
 
   test('skips a doc restored after the query (updateTime precondition) and keeps its media', async () => {
-    const deleteUrls = [];
+    const batchWrites = [];
     const mockFetch = async (url, init) => {
       if (url.endsWith(':runQuery')) {
         const col = JSON.parse(init.body).structuredQuery.from[0].collectionId;
@@ -549,9 +658,11 @@ describe('purgeExpiredTrash', () => {
       if (init?.method === 'GET' && url.includes('/documents/admin_revisions')) {
         return new Response(JSON.stringify({ documents: [] }), { status: 200 });
       }
-      if (init?.method === 'DELETE') {
-        deleteUrls.push(url);
-        return new Response('{"error":{"code":400,"status":"FAILED_PRECONDITION"}}', { status: 400 });
+      if (url.endsWith(':batchWrite')) {
+        batchWrites.push(JSON.parse(init.body).writes);
+        return parseBatchWrite(init, {
+          statusForWrite: () => ({ code: GRPC_STATUS_FAILED_PRECONDITION, message: 'FAILED_PRECONDITION' }),
+        });
       }
       throw new Error(`Unexpected fetch: ${url}`);
     };
@@ -560,15 +671,131 @@ describe('purgeExpiredTrash', () => {
       { FIREBASE_SERVICE_ACCOUNT: sa },
       { fetchImpl: mockFetch, now, mintToken: async () => 'tok' },
     );
-    assert.equal(deleteUrls.length, 1);
-    assert.ok(deleteUrls[0].includes('saints/restored?currentDocument.updateTime=2026-10-28T16%3A00%3A00.000000Z'));
+    assert.equal(batchWrites.length, 1);
+    assert.deepEqual(batchWrites[0], [
+      {
+        delete: 'projects/test-proj/databases/(default)/documents/saints/restored',
+        currentDocument: { updateTime: '2026-10-28T16:00:00.000000Z' },
+      },
+    ]);
     assert.equal(res.purgedCount, 0);
     assert.equal(res.skippedConflicts, 1);
     assert.equal(res.mediaDeletedCount, 0);
   });
 
-  test('dryRun queries without issuing DELETE requests', async () => {
-    let deletes = 0;
+  test('purges two 8-image gallery candidates completely in 17 subrequests (capped: false)', async () => {
+    const deletedPaths = [];
+    const gallery1 = Array.from({ length: 8 }, (_, i) => ({ source: 'inline', mediaId: `g1-img-${i}` }));
+    const gallery2 = Array.from({ length: 8 }, (_, i) => ({ source: 'inline', mediaId: `g2-img-${i}` }));
+    const mockFetch = makeTrashFetch({
+      docsByCol: {
+        saints: [makeTrashDoc('saints/gal-1', { deletedAt: new Date(expired31d), gallery: gallery1 })],
+        alerts: [makeTrashDoc('alerts/gal-2', { deletedAt: new Date(expiredExact30d), gallery: gallery2 })],
+      },
+      onBatchGet: (names) =>
+        names.map((name) => makeMediaFound(name, [name.includes('/g1-img-') ? 'saints/gal-1' : 'alerts/gal-2'])),
+      deletedPaths,
+    });
+
+    const res = await purgeExpiredTrash(
+      { FIREBASE_SERVICE_ACCOUNT: sa },
+      { fetchImpl: mockFetch, now, mintToken: async () => 'tok' },
+    );
+    assert.equal(res.purgedCount, 2);
+    assert.equal(res.mediaDeletedCount, 16);
+    assert.equal(res.mediaRefsUpdatedCount, 0);
+    assert.equal(res.capped, false);
+    assert.equal(res.subrequests, 17); // 13 discovery + 1 revisions + 1 parent batchWrite + 1 batchGet + 1 cleanup batchWrite
+    assert.equal(deletedPaths.length, 18);
+  });
+
+  test('deletes shared media doc referenced by two purged candidates in one write instead of patch-then-delete', async () => {
+    const batchWriteCalls = [];
+    const deletedPaths = [];
+    const patchedDocs = [];
+    const mockFetch = makeTrashFetch({
+      docsByCol: {
+        saints: [
+          makeTrashDoc('saints/s1', {
+            deletedAt: new Date(expired31d),
+            image: { source: 'inline', mediaId: 'med-shared' },
+            gallery: [{ source: 'inline', mediaId: 'med-kept' }],
+          }),
+        ],
+        alerts: [
+          makeTrashDoc('alerts/a1', {
+            deletedAt: new Date(expiredExact30d),
+            image: { source: 'inline', mediaId: 'med-shared' },
+          }),
+        ],
+      },
+      onBatchGet: (names) => {
+        assert.equal(names.length, 2); // deduplicated across both parents
+        return names.map((name) =>
+          makeMediaFound(name, name.endsWith('/media/med-shared') ? ['saints/s1', 'alerts/a1'] : ['saints/s1', 'meetings/m-live']),
+        );
+      },
+      deletedPaths,
+      patchedDocs,
+      onBatchWrite: (writes) => batchWriteCalls.push(writes),
+    });
+
+    const res = await purgeExpiredTrash(
+      { FIREBASE_SERVICE_ACCOUNT: sa },
+      { fetchImpl: mockFetch, now, mintToken: async () => 'tok' },
+    );
+    assert.equal(res.purgedCount, 2);
+    assert.equal(res.mediaDeletedCount, 1);
+    assert.equal(res.mediaRefsUpdatedCount, 1);
+    assert.equal(batchWriteCalls.length, 2);
+    // Cleanup batch contains exactly 1 delete for med-shared and 1 update for med-kept
+    assert.equal(batchWriteCalls[1].length, 2);
+    assert.ok(deletedPaths.includes('media/med-shared'));
+    assert.equal(patchedDocs.length, 1);
+    assert.equal(patchedDocs[0].rel, 'media/med-kept');
+    assert.deepEqual(patchedDocs[0].write.update.fields.refs.arrayValue.values, [{ stringValue: 'meetings/m-live' }]);
+  });
+
+  test('isolates per-document parent conflict so sibling parent still purges and cleans up its media', async () => {
+    const deletedPaths = [];
+    const batchGetDocsRequested = [];
+    const mockFetch = makeTrashFetch({
+      docsByCol: {
+        saints: [
+          makeTrashDoc('saints/restored', {
+            deletedAt: new Date(expired31d),
+            image: { source: 'inline', mediaId: 'med-keep' },
+          }),
+          makeTrashDoc('saints/purged', {
+            deletedAt: new Date(expiredExact30d),
+            image: { source: 'inline', mediaId: 'med-del' },
+          }),
+        ],
+      },
+      onBatchGet: (names) => {
+        batchGetDocsRequested.push(...names);
+        return names.map((name) => makeMediaFound(name, ['saints/purged']));
+      },
+      deletedPaths,
+      statusForWrite: (w) =>
+        w.delete?.endsWith('/saints/restored')
+          ? { code: GRPC_STATUS_FAILED_PRECONDITION, message: 'FAILED_PRECONDITION' }
+          : { code: GRPC_STATUS_OK },
+    });
+
+    const res = await purgeExpiredTrash(
+      { FIREBASE_SERVICE_ACCOUNT: sa },
+      { fetchImpl: mockFetch, now, mintToken: async () => 'tok' },
+    );
+    assert.equal(res.purgedCount, 1);
+    assert.equal(res.skippedConflicts, 1);
+    assert.equal(res.mediaDeletedCount, 1);
+    assert.deepEqual(batchGetDocsRequested, ['projects/test-proj/databases/(default)/documents/media/med-del']);
+    assert.deepEqual(deletedPaths, ['saints/purged', 'media/med-del']);
+  });
+
+  test('dryRun queries without issuing batchWrite or DELETE requests', async () => {
+    let writes = 0;
     const mockFetch = async (url, init) => {
       if (url.endsWith(':runQuery')) {
         const sq = JSON.parse(init.body).structuredQuery;
@@ -588,8 +815,8 @@ describe('purgeExpiredTrash', () => {
         }
         return new Response(JSON.stringify([{ readTime: now.toISOString() }]), { status: 200 });
       }
-      if (init?.method === 'DELETE') {
-        deletes++;
+      if (init?.method === 'DELETE' || url.endsWith(':batchWrite')) {
+        writes++;
         return new Response('{}', { status: 200 });
       }
       throw new Error(`Unexpected fetch: ${url}`);
@@ -599,7 +826,7 @@ describe('purgeExpiredTrash', () => {
       { FIREBASE_SERVICE_ACCOUNT: sa },
       { fetchImpl: mockFetch, now, mintToken: async () => 'tok', dryRun: true },
     );
-    assert.equal(deletes, 0);
+    assert.equal(writes, 0);
     assert.equal(res.dryRun, true);
     assert.equal(res.purgedCount, 1);
   });
@@ -769,12 +996,13 @@ describe('PR 8.2c: fakeFetch request-count parity', () => {
   const sa = { project_id: 'test-proj', client_email: 'x@test.iam.gserviceaccount.com', private_key: 'k' };
 
   function makeCounterFetch(handler) {
-    const counts = { queries: 0, gets: 0, batchGets: 0, patches: 0, deletes: 0, total: 0 };
+    const counts = { queries: 0, gets: 0, batchGets: 0, batchWrites: 0, patches: 0, deletes: 0, total: 0 };
     const fetchImpl = async (url, init = {}) => {
       counts.total++;
       const method = (init.method || 'GET').toUpperCase();
       if (url.endsWith(':runQuery')) counts.queries++;
       else if (url.endsWith(':batchGet')) counts.batchGets++;
+      else if (url.endsWith(':batchWrite')) counts.batchWrites++;
       else if (method === 'GET') counts.gets++;
       else if (method === 'PATCH') counts.patches++;
       else if (method === 'DELETE') counts.deletes++;
@@ -804,7 +1032,7 @@ describe('PR 8.2c: fakeFetch request-count parity', () => {
       const budget = { count: 0, max: 35 };
       const res = await runDailySeasons('p', 'tok', f, h, [], fetchImpl, t, budget);
       assert.equal(res.skippedReason, expectedReason);
-      assert.deepEqual(counts, { queries: 0, gets: 0, batchGets: 0, patches: 0, deletes: 0, total: 0 });
+      assert.deepEqual(counts, { queries: 0, gets: 0, batchGets: 0, batchWrites: 0, patches: 0, deletes: 0, total: 0 });
       assert.equal(budget.count, 0);
     }
 
@@ -814,7 +1042,7 @@ describe('PR 8.2c: fakeFetch request-count parity', () => {
     const activeBudget = { count: 2, max: 35 };
     const activeRes = await runDailySeasons('p', 'tok', features, {}, [], activeFetch, activeNow, activeBudget);
     assert.equal(activeRes.skippedReason, undefined);
-    assert.deepEqual(activeCounts, { queries: 0, gets: 1, batchGets: 0, patches: 0, deletes: 0, total: 1 });
+    assert.deepEqual(activeCounts, { queries: 0, gets: 1, batchGets: 0, batchWrites: 0, patches: 0, deletes: 0, total: 1 });
     assert.equal(activeBudget.count, 3);
   });
 
@@ -846,10 +1074,10 @@ describe('PR 8.2c: fakeFetch request-count parity', () => {
       { fetchImpl, now, mintToken: async () => 'tok', dryRun: true },
     );
     assert.equal(res.subrequests, 13);
-    assert.deepEqual(counts, { queries: 13, gets: 0, batchGets: 0, patches: 0, deletes: 0, total: 13 });
+    assert.deepEqual(counts, { queries: 13, gets: 0, batchGets: 0, batchWrites: 0, patches: 0, deletes: 0, total: 13 });
   });
 
-  test('purgeExpiredTrash conflict on parent delete issues 13 queries, 1 revisions GET, 1 DELETE', async () => {
+  test('purgeExpiredTrash conflict on parent delete issues 13 queries, 1 revisions GET, 1 batchWrite', async () => {
     const { counts, fetchImpl } = makeCounterFetch(async (url, init) => {
       if (url.endsWith(':runQuery')) {
         const col = JSON.parse(init.body).structuredQuery.from[0].collectionId;
@@ -866,8 +1094,15 @@ describe('PR 8.2c: fakeFetch request-count parity', () => {
       if (init?.method === 'GET' && url.includes('/documents/admin_revisions')) {
         return new Response(JSON.stringify({ documents: [] }), { status: 200 });
       }
-      if (init?.method === 'DELETE') {
-        return new Response('{"error":{"code":400,"status":"FAILED_PRECONDITION"}}', { status: 400 });
+      if (url.endsWith(':batchWrite')) {
+        const body = JSON.parse(init.body);
+        return new Response(
+          JSON.stringify({
+            writeResults: body.writes.map(() => ({})),
+            status: body.writes.map(() => ({ code: GRPC_STATUS_FAILED_PRECONDITION, message: 'FAILED_PRECONDITION' })),
+          }),
+          { status: 200 },
+        );
       }
       throw new Error(`Unexpected fetch: ${url}`);
     });
@@ -878,10 +1113,10 @@ describe('PR 8.2c: fakeFetch request-count parity', () => {
     );
     assert.equal(res.skippedConflicts, 1);
     assert.equal(res.subrequests, 15);
-    assert.deepEqual(counts, { queries: 13, gets: 1, batchGets: 0, patches: 0, deletes: 1, total: 15 });
+    assert.deepEqual(counts, { queries: 13, gets: 1, batchGets: 0, batchWrites: 1, patches: 0, deletes: 0, total: 15 });
   });
 
-  test('purgeExpiredTrash subrequest cap issues 13 queries and 3 deletes', async () => {
+  test('purgeExpiredTrash batches 10 expired contacts into 1 batchWrite (14 total subrequests)', async () => {
     const expiredContacts = Array.from({ length: 10 }, (_, i) =>
       docEntry(`contact_messages/m${i}`, { deletedAt: new Date(expired31d) }),
     );
@@ -890,7 +1125,16 @@ describe('PR 8.2c: fakeFetch request-count parity', () => {
         const col = JSON.parse(init.body).structuredQuery.from[0].collectionId;
         return makeRunQueryResponse(col, { contact_messages: expiredContacts });
       }
-      if (init?.method === 'DELETE') return new Response('{}', { status: 200 });
+      if (url.endsWith(':batchWrite')) {
+        const body = JSON.parse(init.body);
+        return new Response(
+          JSON.stringify({
+            writeResults: body.writes.map(() => ({})),
+            status: body.writes.map(() => ({ code: GRPC_STATUS_OK })),
+          }),
+          { status: 200 },
+        );
+      }
       throw new Error(`Unexpected fetch: ${url}`);
     });
 
@@ -898,9 +1142,10 @@ describe('PR 8.2c: fakeFetch request-count parity', () => {
       { FIREBASE_SERVICE_ACCOUNT: sa },
       { fetchImpl, now, mintToken: async () => 'tok', maxSubrequests: 16 },
     );
-    assert.equal(res.capped, true);
-    assert.equal(res.subrequests, 16);
-    assert.deepEqual(counts, { queries: 13, gets: 0, batchGets: 0, patches: 0, deletes: 3, total: 16 });
+    assert.equal(res.capped, false);
+    assert.equal(res.purgedCount, 10);
+    assert.equal(res.subrequests, 14);
+    assert.deepEqual(counts, { queries: 13, gets: 0, batchGets: 0, batchWrites: 1, patches: 0, deletes: 0, total: 14 });
   });
 
   function makeMediaBatchGetResponse(body) {
@@ -916,11 +1161,13 @@ describe('PR 8.2c: fakeFetch request-count parity', () => {
     return new Response(JSON.stringify(docs), { status: 200 });
   }
 
-  function makePatchOkResponse(url, init) {
-    const rel = url.split('/documents/')[1].split('?')[0];
+  function makeBatchWriteOkResponse(init) {
     const body = JSON.parse(init.body);
     return new Response(
-      JSON.stringify({ name: rel, fields: body.fields, updateTime: '2026-11-28T16:00:01Z' }),
+      JSON.stringify({
+        writeResults: body.writes.map(() => ({})),
+        status: body.writes.map(() => ({ code: GRPC_STATUS_OK })),
+      }),
       { status: 200 },
     );
   }
@@ -930,8 +1177,7 @@ describe('PR 8.2c: fakeFetch request-count parity', () => {
       return new Response(JSON.stringify({ documents: [] }), { status: 200 });
     }
     if (url.endsWith(':batchGet')) return makeMediaBatchGetResponse(JSON.parse(init.body));
-    if (method === 'PATCH') return makePatchOkResponse(url, init);
-    if (method === 'DELETE') return new Response('{}', { status: 200 });
+    if (url.endsWith(':batchWrite')) return makeBatchWriteOkResponse(init);
     throw new Error(`Unexpected fetch: ${url}`);
   }
 
@@ -952,7 +1198,7 @@ describe('PR 8.2c: fakeFetch request-count parity', () => {
     };
   }
 
-  test('purgeExpiredTrash media ref-counting issues 13 queries, 1 GET, 1 batchGet, 1 PATCH, 2 DELETEs', async () => {
+  test('purgeExpiredTrash media ref-counting issues 13 queries, 1 GET, 1 batchGet, 2 batchWrites', async () => {
     const { counts, fetchImpl } = makeCounterFetch(makeMediaRefCountHandler());
 
     const res = await purgeExpiredTrash(
@@ -962,8 +1208,8 @@ describe('PR 8.2c: fakeFetch request-count parity', () => {
     assert.equal(res.purgedCount, 1);
     assert.equal(res.mediaDeletedCount, 1);
     assert.equal(res.mediaRefsUpdatedCount, 1);
-    assert.equal(res.subrequests, 18);
-    assert.deepEqual(counts, { queries: 13, gets: 1, batchGets: 1, patches: 1, deletes: 2, total: 18 });
+    assert.equal(res.subrequests, 17);
+    assert.deepEqual(counts, { queries: 13, gets: 1, batchGets: 1, batchWrites: 2, patches: 0, deletes: 0, total: 17 });
   });
 });
 
@@ -1036,13 +1282,19 @@ describe('purgeExpiredTrash field masks and bounded parallel queries', () => {
       if (init?.method === 'GET' && url.includes('/documents/admin_revisions')) {
         return new Response(JSON.stringify({ documents: [] }), { status: 200 });
       }
-      if (init?.method === 'PATCH') {
-        records.patchedPaths.push(url.split('/documents/')[1].split('?')[0]);
-        return new Response('{}', { status: 200 });
-      }
-      if (init?.method === 'DELETE') {
-        records.deletedPaths.push(url.split('/documents/')[1].split('?')[0]);
-        return new Response('{}', { status: 200 });
+      if (url.endsWith(':batchWrite')) {
+        const body = JSON.parse(init.body);
+        for (const w of body.writes) {
+          if (w.delete) records.deletedPaths.push(w.delete.split('/documents/')[1]);
+          else if (w.update) records.patchedPaths.push(w.update.name.split('/documents/')[1]);
+        }
+        return new Response(
+          JSON.stringify({
+            writeResults: body.writes.map(() => ({})),
+            status: body.writes.map(() => ({ code: GRPC_STATUS_OK })),
+          }),
+          { status: 200 },
+        );
       }
       throw new Error(`Unexpected fetch: ${url}`);
     };

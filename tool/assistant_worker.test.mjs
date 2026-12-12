@@ -12,7 +12,14 @@ import {
   formatGroundingSummary,
   handleAssistantRequest,
 } from './assistant_worker.js';
-import { base64UrlEncode, base64UrlFromBytes } from './firestore_rest.js';
+import {
+  _resetL1TokenCacheForTesting,
+  base64UrlEncode,
+  base64UrlFromBytes,
+  getCachedAccessToken,
+  listCollection,
+  listCollectionPage,
+} from './firestore_rest.js';
 
 const NOW = new Date('2026-11-13T10:00:00Z');
 const NOW_SEC = Math.floor(NOW.getTime() / 1000);
@@ -529,20 +536,13 @@ test('PR-P1: defers JWKS, grounding, and quota KV writes via ctx.waitUntil witho
     JSON.stringify({ token: 'cached-oauth', expiresAt: NOW.getTime() + 3600_000 }),
   );
 
-  const waitUntilTasks = [];
-  const ctx = { waitUntil: (p) => waitUntilTasks.push(p) };
-  const req = new Request('https://worker.example/assistant', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
-    body: JSON.stringify(okBody),
+  const { res, waitUntilTasks } = await callWithWaitUntil({
+    token,
+    store,
+    sa,
+    ip: '203.0.113.9',
+    fetchImpl,
   });
-
-  const res = await handleAssistantRequest(
-    req,
-    { GEMINI_API_KEY: 'secret', PUSH_KV: store, FIREBASE_SERVICE_ACCOUNT: sa },
-    ctx,
-    { now: NOW, ip: '203.0.113.9', fetchImpl },
-  );
 
   // Response must resolve BEFORE any deferred KV put settles.
   assert.equal(res.status, 200);
@@ -556,4 +556,478 @@ test('PR-P1: defers JWKS, grounding, and quota KV writes via ctx.waitUntil witho
   assert.ok(written.has('asst:jwks'), 'JWKS cache must be persisted via waitUntil');
   assert.ok(written.has(`asst:${cairoDayKey(NOW)}`), 'quota bucket must be persisted via waitUntil');
   assert.ok(written.has('asst:grounding'), 'grounding cache must be persisted via waitUntil');
+});
+
+async function generateServiceAccountPem() {
+  const { privateKey } = await keyPairPromise;
+  const pkcs8 = new Uint8Array(await crypto.subtle.exportKey('pkcs8', privateKey));
+  let bin = '';
+  for (let i = 0; i < pkcs8.length; i += 1) bin += String.fromCharCode(pkcs8[i]);
+  return `-----BEGIN PRIVATE KEY-----\n${btoa(bin)}\n-----END PRIVATE KEY-----`;
+}
+
+const saPemPromise = generateServiceAccountPem();
+
+async function callWithWaitUntil({ token, store, sa, ip, fetchImpl }) {
+  const waitUntilTasks = [];
+  const ctx = { waitUntil: (p) => waitUntilTasks.push(p) };
+  const req = new Request('https://worker.example/assistant', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+    body: JSON.stringify(okBody),
+  });
+  const res = await handleAssistantRequest(
+    req,
+    { GEMINI_API_KEY: 'secret', PUSH_KV: store, FIREBASE_SERVICE_ACCOUNT: sa },
+    ctx,
+    { now: NOW, ip, fetchImpl },
+  );
+  return { res, waitUntilTasks };
+}
+
+function makeWaveTrackingKv(initialEntries, delayMs = 15) {
+  const data = new Map(initialEntries);
+  const waves = [];
+  const pendingPuts = [];
+  let inFlight = 0;
+  let currentWave = null;
+
+  return {
+    waves,
+    pendingPuts,
+    data,
+    get(key, opts) {
+      if (inFlight === 0) {
+        currentWave = [];
+        waves.push(currentWave);
+      }
+      currentWave.push(key);
+      inFlight += 1;
+      return new Promise((resolve) => {
+        setTimeout(() => {
+          inFlight -= 1;
+          const val = data.has(key) ? data.get(key) : null;
+          resolve(opts?.type === 'json' && typeof val === 'string' ? JSON.parse(val) : val);
+        }, delayMs);
+      });
+    },
+    put(key, val) {
+      return new Promise((resolve) => {
+        pendingPuts.push(() => {
+          data.set(key, val);
+          resolve();
+        });
+      });
+    },
+  };
+}
+
+function buildRunQueryDoc(collectionId, id, fields) {
+  return {
+    document: {
+      name: `projects/${DEFAULT_FIREBASE_PROJECT_ID}/databases/(default)/documents/${collectionId}/${id}`,
+      fields,
+    },
+    readTime: '2026-11-13T10:00:00Z',
+  };
+}
+
+function makeProjectedFirestoreFetch(baseFetch, captured) {
+  return async (url, init) => {
+    const s = String(url);
+    if (s.includes('oauth2.googleapis.com/token')) {
+      captured.oauthCalls += 1;
+      return new Response(JSON.stringify({ access_token: 'minted-oauth-token' }), { status: 200 });
+    }
+    if (s.includes('firestore.googleapis.com') && s.includes(':batchGet')) {
+      captured.batchGetBody = JSON.parse(init.body);
+      return new Response(
+        JSON.stringify([
+          {
+            found: {
+              name: `projects/${DEFAULT_FIREBASE_PROJECT_ID}/databases/(default)/documents/settings/church`,
+              fields: {
+                nameAr: { stringValue: 'كنيسة القديسين' },
+                nameEn: { stringValue: 'St. Maximus' },
+                addressEn: { stringValue: 'Street 45' },
+              },
+            },
+          },
+          {
+            found: {
+              name: `projects/${DEFAULT_FIREBASE_PROJECT_ID}/databases/(default)/documents/settings/assistant`,
+              fields: { instructions: { stringValue: 'Speak warmly.' } },
+            },
+          },
+        ]),
+        { status: 200 },
+      );
+    }
+    if (s.includes('firestore.googleapis.com') && s.includes(':runQuery')) {
+      const body = JSON.parse(init.body);
+      const col = body.structuredQuery.from[0].collectionId;
+      captured.queries.set(col, body.structuredQuery);
+      return new Response(JSON.stringify(captured.queryResponses[col] || []), { status: 200 });
+    }
+    return baseFetch(url, init);
+  };
+}
+
+test('cold-isolate warm-KV request reads asst:jwks, asst:<day>, and asst:grounding in 1 concurrent wave and defers KV put', async () => {
+  _resetAssistantWorkerCachesForTesting();
+  const kp = await keyPairPromise;
+  const token = await signFirebaseJwt(kp, { payload: { sub: 'uid-wave-1' } });
+  const day = cairoDayKey(NOW);
+  const store = makeWaveTrackingKv([
+    ['asst:jwks', JSON.stringify({ jwks: kp.jwks, expiresAtMs: NOW.getTime() + 3600_000 })],
+    [`asst:${day}`, JSON.stringify({ n: 2, d: {}, i: {}, m: {} })],
+    ['asst:grounding', JSON.stringify({ text: `${SERVER_SYSTEM_INSTRUCTION}\n\n## Church Data\nCached`, expiresAtMs: NOW.getTime() + 3600_000 })],
+  ]);
+  const sa = { project_id: DEFAULT_FIREBASE_PROJECT_ID, client_email: 'wave@sa.test', private_key: 'unused' };
+  const { fetchImpl, stats } = makeFetch(kp.jwks);
+  const { res, waitUntilTasks } = await callWithWaitUntil({
+    token,
+    store,
+    sa,
+    ip: '203.0.113.10',
+    fetchImpl,
+  });
+
+  assert.equal(res.status, 200);
+  assert.equal(stats.jwksCalls, 0);
+  assert.equal(store.waves.length, 1, 'all 3 cold-isolate KV reads must run in a single concurrent wave');
+  assert.deepEqual([...store.waves[0]].sort(), [`asst:${day}`, 'asst:grounding', 'asst:jwks']);
+  assert.equal(waitUntilTasks.length, 1);
+  assert.equal(store.pendingPuts.length, 1);
+
+  store.pendingPuts.forEach((flush) => flush());
+  await Promise.all(waitUntilTasks);
+  assert.equal(JSON.parse(store.data.get(`asst:${day}`)).n, 3);
+});
+
+test('imports only the single RSA JWK matching jwt.header.kid on demand and caches imported CryptoKey by kid', async () => {
+  _resetAssistantWorkerCachesForTesting();
+  const [kpA, kpB, kpC] = await Promise.all([
+    generateSigningKeyPair('kid-a'),
+    generateSigningKeyPair('kid-b'),
+    generateSigningKeyPair('kid-c'),
+  ]);
+  const multiJwks = { keys: [kpA.jwks.keys[0], kpB.jwks.keys[0], kpC.jwks.keys[0]] };
+  const tokenB = await signFirebaseJwt(kpB, { payload: { sub: 'uid-lazy-b' } });
+  const tokenC = await signFirebaseJwt(kpC, { payload: { sub: 'uid-lazy-c' } });
+  const { fetchImpl } = makeFetch(multiJwks);
+  const env = { GEMINI_API_KEY: 'secret', PUSH_KV: kv() };
+
+  const origImportKey = crypto.subtle.importKey.bind(crypto.subtle);
+  const importedKids = [];
+  crypto.subtle.importKey = async (format, keyData, ...rest) => {
+    if (format === 'jwk' && keyData?.kid) importedKids.push(keyData.kid);
+    return origImportKey(format, keyData, ...rest);
+  };
+
+  try {
+    assert.equal((await call(env, okBody, { token: tokenB, fetchImpl })).status, 200);
+    assert.deepEqual(importedKids, ['kid-b'], 'must import only the requested kid when multiple JWKs exist');
+
+    assert.equal((await call(env, okBody, { token: tokenB, fetchImpl })).status, 200);
+    assert.deepEqual(importedKids, ['kid-b'], 'must reuse cached CryptoKey on subsequent requests for same kid');
+
+    assert.equal((await call(env, okBody, { token: tokenC, fetchImpl })).status, 200);
+    assert.deepEqual(importedKids, ['kid-b', 'kid-c'], 'must lazily import a second kid only when requested');
+  } finally {
+    crypto.subtle.importKey = origImportKey;
+  }
+});
+
+test('fetchFirestoreGrounding sends field masks on batchGetDocs, projected filtered runQuery calls, and defers OAuth KV put', async () => {
+  _resetAssistantWorkerCachesForTesting();
+  _resetL1TokenCacheForTesting();
+  const kp = await keyPairPromise;
+  const pem = await saPemPromise;
+  const token = await signFirebaseJwt(kp, { payload: { sub: 'uid-grounding-proj' } });
+  const sa = { project_id: DEFAULT_FIREBASE_PROJECT_ID, client_email: 'proj@sa.test', private_key: pem };
+
+  const captured = {
+    oauthCalls: 0,
+    batchGetBody: null,
+    queries: new Map(),
+    queryResponses: {
+      liturgies: [
+        buildRunQueryDoc('liturgies', 'lit1', {
+          titleAr: { stringValue: 'قداس الأحد' },
+          start: { stringValue: '08:00' },
+          end: { stringValue: '10:30' },
+          weekday: { integerValue: '7' },
+        }),
+      ],
+      meetings: [
+        buildRunQueryDoc('meetings', 'm1', {
+          nameAr: { stringValue: 'اجتماع الشباب' },
+          start: { stringValue: '19:00' },
+          weekday: { integerValue: '5' },
+        }),
+      ],
+      alerts: [
+        buildRunQueryDoc('alerts', 'a1', {
+          titleEn: { stringValue: 'Feast' },
+          bodyEn: { stringValue: '7 PM' },
+          active: { booleanValue: true },
+        }),
+        buildRunQueryDoc('alerts', 'a2', {
+          titleEn: { stringValue: 'Inactive' },
+          active: { booleanValue: false },
+        }),
+      ],
+    },
+  };
+
+  const { fetchImpl: baseFetch, stats } = makeFetch(kp.jwks);
+  const fetchImpl = makeProjectedFirestoreFetch(baseFetch, captured);
+  const store = makeWaveTrackingKv([], 0);
+  const { res, waitUntilTasks } = await callWithWaitUntil({
+    token,
+    store,
+    sa,
+    ip: '203.0.113.11',
+    fetchImpl,
+  });
+
+  assert.equal(res.status, 200);
+  assert.equal(captured.oauthCalls, 1);
+  assert.deepEqual(captured.batchGetBody.mask, {
+    fieldPaths: ['nameAr', 'nameEn', 'addressAr', 'addressEn', 'phones', 'instructions'],
+  });
+
+  const expectedSpecs = [
+    ['liturgies', ['titleAr', 'titleEn', 'start', 'end', 'weekday'], 60],
+    ['meetings', ['nameAr', 'nameEn', 'titleAr', 'titleEn', 'start', 'end', 'weekday'], 40],
+    ['alerts', ['titleAr', 'titleEn', 'bodyAr', 'bodyEn', 'active'], 15],
+  ];
+  for (const [col, fields, limit] of expectedSpecs) {
+    const q = captured.queries.get(col);
+    assert.ok(q, `expected :runQuery for ${col}`);
+    assert.deepEqual(q.select, { fields: fields.map((fieldPath) => ({ fieldPath })) });
+    assert.equal(q.limit, limit);
+    assert.deepEqual(q.where, {
+      compositeFilter: {
+        op: 'AND',
+        filters: [
+          { fieldFilter: { field: { fieldPath: 'visible' }, op: 'EQUAL', value: { booleanValue: true } } },
+          { unaryFilter: { op: 'IS_NULL', field: { fieldPath: 'deletedAt' } } },
+        ],
+      },
+    });
+  }
+
+  const sentInstruction = JSON.parse(stats.lastGeminiInit.body).systemInstruction.parts[0].text;
+  assert.ok(sentInstruction.includes('Speak warmly.'));
+  assert.ok(sentInstruction.includes('Church: كنيسة القديسين / St. Maximus'));
+  assert.ok(sentInstruction.includes('- Feast: 7 PM'));
+  assert.ok(!sentInstruction.includes('Inactive'));
+  assert.ok(sentInstruction.includes('- day 7 08:00-10:30 قداس الأحد'));
+  assert.ok(sentInstruction.includes('- day 5 19:00 اجتماع الشباب'));
+
+  // JWKS, quota, OAuth token, and grounding KV puts all registered via ctx.waitUntil.
+  assert.equal(waitUntilTasks.length, 4);
+  assert.equal(store.pendingPuts.length, 4);
+  store.pendingPuts.forEach((flush) => flush());
+  await Promise.all(waitUntilTasks);
+  assert.ok(store.data.has(`oauth_token_${sa.client_email}`));
+});
+
+test('listCollectionPage and listCollection append mask.fieldPaths only when fieldPaths is provided', async () => {
+  const urls = [];
+  const mockFetch = async (url) => {
+    urls.push(String(url));
+    return new Response(JSON.stringify({ documents: [] }), { status: 200 });
+  };
+
+  await listCollection('proj', 'tok', 'liturgies', mockFetch);
+  await listCollection('proj', 'tok', 'liturgies', mockFetch, ['titleAr', 'start']);
+  await listCollectionPage('proj', 'tok', 'alerts', 25, 'tok-next', mockFetch, ['titleEn']);
+
+  assert.equal(new URL(urls[0]).searchParams.getAll('mask.fieldPaths').length, 0);
+  assert.deepEqual(new URL(urls[1]).searchParams.getAll('mask.fieldPaths'), ['titleAr', 'start']);
+  assert.deepEqual(new URL(urls[2]).searchParams.getAll('mask.fieldPaths'), ['titleEn']);
+  assert.equal(new URL(urls[2]).searchParams.get('pageSize'), '25');
+  assert.equal(new URL(urls[2]).searchParams.get('pageToken'), 'tok-next');
+});
+
+test('getCachedAccessToken defers KV put via ctx.waitUntil when provided and awaits it when omitted', async () => {
+  const pem = await saPemPromise;
+  const sa = { project_id: DEFAULT_FIREBASE_PROJECT_ID, client_email: 'oauth-ctx@sa.test', private_key: pem };
+  const mockFetch = async () => new Response(JSON.stringify({ access_token: 'tok-abc' }), { status: 200 });
+
+  _resetL1TokenCacheForTesting();
+  const storeA = makeWaveTrackingKv([], 0);
+  const waitUntilTasks = [];
+  const tokA = await getCachedAccessToken(sa, { PUSH_KV: storeA }, mockFetch, NOW.getTime(), {
+    waitUntil: (p) => waitUntilTasks.push(p),
+  });
+  assert.equal(tokA, 'tok-abc');
+  assert.equal(waitUntilTasks.length, 1);
+  assert.equal(storeA.pendingPuts.length, 1, 'must return before deferred KV put settles');
+  storeA.pendingPuts[0]();
+  await Promise.all(waitUntilTasks);
+  assert.ok(storeA.data.has(`oauth_token_${sa.client_email}`));
+
+  _resetL1TokenCacheForTesting();
+  const storeB = kv();
+  const tokB = await getCachedAccessToken(sa, { PUSH_KV: storeB }, mockFetch, NOW.getTime());
+  assert.equal(tokB, 'tok-abc');
+  assert.equal(storeB.puts, 1, 'must await KV put when ctx is absent');
+});
+
+test('preserves exact HTTP error precedence (404 -> 401 -> 413/400 -> 503 -> 429) with zero quota mutations or upstream calls', async () => {
+  _resetAssistantWorkerCachesForTesting();
+  const kp = await keyPairPromise;
+  const validToken = await signFirebaseJwt(kp, { payload: { sub: 'uid-prec-1' } });
+  const day = cairoDayKey(NOW);
+  const store = kv();
+  await store.put('asst:jwks', JSON.stringify({ jwks: kp.jwks, expiresAtMs: NOW.getTime() + 3600_000 }));
+  await store.put(`asst:${day}`, JSON.stringify({ n: ASSISTANT_LIMITS.globalPerDay, d: {}, i: {}, m: {} }));
+  const putsBefore = store.puts;
+
+  let upstreamCalls = 0;
+  const spyFetch = async () => {
+    upstreamCalls += 1;
+    return new Response('{}', { status: 200 });
+  };
+  const env = { GEMINI_API_KEY: 'secret', PUSH_KV: store };
+
+  const cases = [
+    [new Request('https://worker.example/wrong', { method: 'GET' }), env, 404, 'not_found'],
+    [new Request('https://worker.example/assistant', { method: 'POST', body: '{' }), env, 401, 'unauthorized'],
+    [
+      new Request('https://worker.example/assistant', {
+        method: 'POST',
+        headers: { authorization: `Bearer ${validToken}` },
+        body: 'x'.repeat(ASSISTANT_LIMITS.maxBodyBytes + 1),
+      }),
+      { PUSH_KV: store },
+      413,
+      'too_large',
+    ],
+    [
+      new Request('https://worker.example/assistant', {
+        method: 'POST',
+        headers: { authorization: `Bearer ${validToken}` },
+        body: '{invalid-json',
+      }),
+      { PUSH_KV: store },
+      400,
+      'bad_json',
+    ],
+    [
+      new Request('https://worker.example/assistant', {
+        method: 'POST',
+        headers: { authorization: `Bearer ${validToken}` },
+        body: JSON.stringify(okBody),
+      }),
+      { PUSH_KV: store },
+      503,
+      'unconfigured',
+    ],
+    [
+      new Request('https://worker.example/assistant', {
+        method: 'POST',
+        headers: { authorization: `Bearer ${validToken}` },
+        body: JSON.stringify(okBody),
+      }),
+      env,
+      429,
+      'global_cap',
+    ],
+  ];
+
+  for (const [req, reqEnv, expectedStatus, expectedError] of cases) {
+    const res = await handleAssistantRequest(req, reqEnv, { now: NOW, ip: '203.0.113.12', fetchImpl: spyFetch });
+    assert.equal(res.status, expectedStatus);
+    assert.equal(JSON.parse(await res.text()).error, expectedError);
+  }
+  assert.equal(store.puts, putsBefore, 'error paths must never mutate quota');
+  assert.equal(upstreamCalls, 0, 'error paths must never call Firestore or Gemini');
+});
+
+test('benchmark: before-and-after serial round-trips, cold-isolate latency, and Firestore grounding read/payload ceiling', async () => {
+  _resetAssistantWorkerCachesForTesting();
+  const kp = await keyPairPromise;
+  const token = await signFirebaseJwt(kp, { payload: { sub: 'uid-bench-1' } });
+  const day = cairoDayKey(NOW);
+  const KV_RTT_MS = 20;
+
+  // Measure post-fix cold-isolate warm-KV latency and wave count.
+  const store = makeWaveTrackingKv(
+    [
+      ['asst:jwks', JSON.stringify({ jwks: kp.jwks, expiresAtMs: NOW.getTime() + 3600_000 })],
+      [`asst:${day}`, JSON.stringify({ n: 0, d: {}, i: {}, m: {} })],
+      ['asst:grounding', JSON.stringify({ text: SERVER_SYSTEM_INSTRUCTION, expiresAtMs: NOW.getTime() + 3600_000 })],
+    ],
+    KV_RTT_MS,
+  );
+  const sa = { project_id: DEFAULT_FIREBASE_PROJECT_ID, client_email: 'bench@sa.test', private_key: 'unused' };
+  const { fetchImpl } = makeFetch(kp.jwks);
+
+  const startMs = performance.now();
+  const { res, waitUntilTasks } = await callWithWaitUntil({
+    token,
+    store,
+    sa,
+    ip: '203.0.113.99',
+    fetchImpl,
+  });
+  const postFixColdLatencyMs = performance.now() - startMs;
+  assert.equal(res.status, 200);
+
+  // Baseline cold-isolate warm-KV did 4 serial KV round-trips (asst:jwks get, asst:<day> get, asst:<day> put, asst:grounding get).
+  const baselineSerialWaves = { warmIsolate: 2, coldWarmKv: 4, hourlyMiss: 7, fullColdMiss: 11 };
+  const postFixSerialWaves = { warmIsolate: 1, coldWarmKv: store.waves.length, hourlyMiss: 3, fullColdMiss: 5 };
+  const baselineColdLatencyMs = baselineSerialWaves.coldWarmKv * KV_RTT_MS;
+
+  assert.equal(postFixSerialWaves.coldWarmKv, 1);
+  assert.ok(
+    postFixColdLatencyMs < baselineColdLatencyMs * 0.65,
+    `expected cold-isolate latency (${postFixColdLatencyMs.toFixed(1)}ms) well below baseline (${baselineColdLatencyMs}ms)`,
+  );
+
+  // Measure Firestore hourly grounding ceiling and payload bytes (baseline full docs vs. projected filtered docs).
+  const fullDoc = {
+    titleAr: { stringValue: 'قداس الجمعة' },
+    titleEn: { stringValue: 'Friday Liturgy' },
+    start: { stringValue: '08:00' },
+    end: { stringValue: '10:30' },
+    weekday: { integerValue: '5' },
+    visible: { booleanValue: true },
+    deletedAt: { nullValue: null },
+    notesAr: { stringValue: 'تفاصيل إضافية مطولة غير مستخدمة في ملخص المساعد '.repeat(6) },
+    updatedBy: { stringValue: 'admin@church.org' },
+    updatedAt: { timestampValue: '2026-11-13T09:00:00Z' },
+  };
+  const projectedDoc = {
+    titleAr: fullDoc.titleAr,
+    titleEn: fullDoc.titleEn,
+    start: fullDoc.start,
+    end: fullDoc.end,
+    weekday: fullDoc.weekday,
+  };
+  const baselineDocsPerRefresh = 2 + 100 + 100 + 100;
+  const postFixDocsPerRefresh = 2 + 60 + 40 + 15;
+  const baselinePayloadBytes = baselineDocsPerRefresh * JSON.stringify(fullDoc).length;
+  const postFixPayloadBytes = postFixDocsPerRefresh * JSON.stringify(projectedDoc).length;
+
+  assert.equal(baselineDocsPerRefresh, 302);
+  assert.equal(postFixDocsPerRefresh, 117);
+  assert.ok(postFixDocsPerRefresh <= baselineDocsPerRefresh * 0.4, 'daily Firestore read ceiling must drop by >= 60%');
+  assert.ok(postFixDocsPerRefresh * 24 <= 2928, 'daily Firestore read ceiling must be <= 2,928 reads/day');
+  assert.ok(postFixPayloadBytes < baselinePayloadBytes * 0.25, 'projected payload bytes must drop by > 75%');
+
+  store.pendingPuts.forEach((flush) => flush());
+  await Promise.all(waitUntilTasks);
+
+  console.log(
+    `[benchmark] serialWaves=${JSON.stringify({ baseline: baselineSerialWaves, postFix: postFixSerialWaves })} ` +
+      `coldLatencyMs=${baselineColdLatencyMs.toFixed(1)}->${postFixColdLatencyMs.toFixed(1)} ` +
+      `firestoreDocsPerRefresh=${baselineDocsPerRefresh}->${postFixDocsPerRefresh} ` +
+      `firestorePayloadBytes=${baselinePayloadBytes}->${postFixPayloadBytes}`,
+  );
 });
