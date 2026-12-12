@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { toFirestoreFields } from './firestore_rest.js';
 import {
   cairoToUtc,
   computeDayEventHashId,
@@ -14,8 +15,10 @@ import {
   getCairoParts,
   isSeasonAnnounced,
   isWithinValidity,
+  planOccurrencesForCairoDay,
   reminderSourceOf,
   runPushReminderPlanner,
+  stepCairoDate,
   topicKey,
 } from './push_reminders.js';
 
@@ -1286,5 +1289,142 @@ describe('runPushReminderPlanner workflow', () => {
       nowMs: cairoToUtc(2027, 1, 2, 10, 0).getTime(),
     });
     assert.deepEqual(occs.map((o) => o.id), ['reg-1']);
+  });
+});
+
+describe('Intl.DateTimeFormat singleton reuse and seed-dataset planner parity', () => {
+  const mockSa = {
+    project_id: 'seed-parity-project',
+    client_email: 'parity@test.iam.gserviceaccount.com',
+    private_key: 'fake-key',
+  };
+  const base = 'projects/seed-parity-project/databases/(default)/documents';
+  const seed = JSON.parse(readFileSync(join(process.cwd(), 'assets', 'seed', 'seed.json'), 'utf8'));
+
+  const toCollectionDocs = (col, map) =>
+    Object.entries(map || {}).map(([id, data]) => ({
+      name: `${base}/${col}/${id}`,
+      fields: toFirestoreFields(data),
+    }));
+
+  const seedResponses = {
+    batchGet: JSON.stringify([
+      { found: { name: `${base}/settings/features`, fields: toFirestoreFields(seed.settings?.features || {}) } },
+    ]),
+    liturgies: JSON.stringify({ documents: toCollectionDocs('liturgies', seed.liturgies) }),
+    meetings: JSON.stringify({ documents: toCollectionDocs('meetings', seed.meetings) }),
+    seasons: JSON.stringify({ documents: toCollectionDocs('seasons', seed.seasons) }),
+  };
+
+  function makeSeedFetch(nowIso, onSave) {
+    return async (url, opts) => {
+      if (url.includes(':batchGet')) return new Response(seedResponses.batchGet, { status: 200 });
+      if (url.includes('/liturgies')) return new Response(seedResponses.liturgies, { status: 200 });
+      if (url.includes('/meetings')) return new Response(seedResponses.meetings, { status: 200 });
+      if (url.includes('/seasons')) return new Response(seedResponses.seasons, { status: 200 });
+      if (url.includes('meta/push_plan')) {
+        onSave(JSON.parse(opts.body));
+        return new Response(JSON.stringify({ updateTime: nowIso }), { status: 200 });
+      }
+      return new Response('{}', { status: 200 });
+    };
+  }
+
+  function extractPlanLiturgyEntries(savedPlan) {
+    const items = savedPlan.fields.reminderPlan.arrayValue.values || [];
+    return items
+      .map((v) => v.mapValue.fields)
+      .filter((f) => f.tKey.stringValue.startsWith('lit-'))
+      .map((f) => ({
+        tKey: f.tKey.stringValue,
+        startsAtUtc: f.startsAtUtc.stringValue,
+        yyyymmdd: f.yyyymmdd.stringValue,
+        isRecurring: f.isRecurring.booleanValue,
+      }));
+  }
+
+  function buildStandaloneLiturgyEntries(now) {
+    const liturgies = Object.entries(seed.liturgies || {}).map(([id, data]) => ({ id, data }));
+    const seasons = Object.entries(seed.seasons || {}).map(([id, data]) => ({ id, data }));
+    const nowMs = now.getTime();
+    const expected = [];
+    for (let offset = 0; offset <= 2; offset++) {
+      const { year, month, day } = stepCairoDate(now, offset);
+      const yyyymmdd = `${year}${String(month).padStart(2, '0')}${String(day).padStart(2, '0')}`;
+      const occs = planOccurrencesForCairoDay({ liturgies, seasons, year, month, day, nowMs });
+      for (const occ of occs) {
+        const tKey = topicKey(`lit-${occ.id}`);
+        if (!tKey) continue;
+        expected.push({
+          tKey,
+          startsAtUtc: occ.serviceStart.toISOString(),
+          yyyymmdd,
+          isRecurring: occ.isRecurring,
+          serviceStartMs: occ.serviceStartMs,
+        });
+      }
+    }
+    expected.sort((a, b) => a.serviceStartMs - b.serviceStartMs);
+    return expected.map(({ tKey, startsAtUtc, yyyymmdd, isRecurring }) => ({
+      tKey,
+      startsAtUtc,
+      yyyymmdd,
+      isRecurring,
+    }));
+  }
+
+  async function runSeedPlannerWithSpy(nowIso) {
+    let savedPlan = null;
+    let dtfCalls = 0;
+    const OrigDTF = globalThis.Intl.DateTimeFormat;
+    globalThis.Intl.DateTimeFormat = function (...args) {
+      dtfCalls++;
+      return new OrigDTF(...args);
+    };
+    try {
+      const res = await runPushReminderPlanner(
+        {},
+        {
+          serviceAccount: mockSa,
+          now: new Date(nowIso),
+          mintToken: async () => 'test-token',
+          fetchImpl: makeSeedFetch(nowIso, (plan) => {
+            savedPlan = plan;
+          }),
+        },
+      );
+      return { res, savedPlan, dtfCalls };
+    } finally {
+      globalThis.Intl.DateTimeFormat = OrigDTF;
+    }
+  }
+
+  test('reuses hoisted Intl.DateTimeFormat (0 warm allocations) and preserves exact seed parity across seasons and DST', async () => {
+    const scenarios = [
+      { label: 'non-season', iso: '2026-12-12T08:03:00Z', expectedKey: 'lit-sat-vespers' },
+      { label: 'Nativity', iso: '2027-01-06T08:03:00Z', expectedKey: 'lit-nat-eve' },
+      { label: 'Holy Week', iso: '2027-04-28T08:03:00Z', expectedKey: 'lit-hw-thursday' },
+      { label: 'Revival Moses', iso: '2027-06-25T08:03:00Z', expectedKey: 'lit-rev-moses-5' },
+      { label: 'spring-forward DST', iso: '2026-04-24T08:03:00Z', expectedKey: 'lit-sat-1' },
+      { label: 'fall-back DST', iso: '2026-10-29T08:03:00Z', expectedKey: 'lit-thu-vespers' },
+    ];
+
+    let baselineActiveKeys = null;
+    for (const { label, iso, expectedKey } of scenarios) {
+      const { res, savedPlan, dtfCalls } = await runSeedPlannerWithSpy(iso);
+      assert.equal(dtfCalls, 0, `${label}: expected 0 Intl.DateTimeFormat allocations after module load`);
+      assert.equal(res.status, 'ok', `${label}: planner status`);
+
+      const actualLits = extractPlanLiturgyEntries(savedPlan);
+      const expectedLits = buildStandaloneLiturgyEntries(new Date(iso));
+      assert.deepEqual(actualLits, expectedLits, `${label}: reminderPlan liturgy parity mismatch`);
+
+      const activeKeys = savedPlan.fields.activeEventKeys.arrayValue.values.map((v) => v.stringValue);
+      if (baselineActiveKeys === null) {
+        baselineActiveKeys = activeKeys;
+      }
+      assert.deepEqual(activeKeys, baselineActiveKeys, `${label}: activeEventKeys must remain stable`);
+      assert.ok(actualLits.some((e) => e.tKey === expectedKey), `${label}: expected ${expectedKey} in reminderPlan`);
+    }
   });
 });
