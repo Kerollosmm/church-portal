@@ -3056,6 +3056,14 @@ supersede them.
   4. **Bundle guardrails (`tool/check_web_bundle.mjs`):** Tracked `ui/pages/category_page.dart` as a deferred module and forbade `state/notify_providers.dart`, `workmanager`, and `package_info_plus` in `main.dart.js.map` (allowing only Flutter's generated web plugin registrant stubs); Sentry deferral remains ADR-149's `data/error_reporting_sentry.dart` guard only.
 - **Consequences:** `main.<hash>.dart.js` stays within the `1,162,000 B` gzip `-9` ceiling; zero `firestore.rules` or Worker changes; Spark read count reduced by 1 `settings/church` read per cold web boot. Covered by `test/cold_boot_optimization_test.dart`, `test/pagespeed_test.dart`, and `tool/check_web_bundle.test.mjs`.
 
+## ADR-154 (assigned at merge) — Locale-Aware Arabic Letter-Spacing Zeroing in Theme Builder (`stitch/fix-arabic-theme-letter-spacing-jm1`)
+
+- **Context:** Flutter's Material 3 `Typography.material2021()` (`englishLike2021` and `tall2021`) assigns non-zero `letterSpacing` to 9 of 15 `TextTheme` roles (`displayLarge` `-0.25`, `titleMedium` `0.15`, `titleSmall` `0.1`, `labelLarge` `0.1`, `labelMedium` `0.5`, `labelSmall` `0.5`, `bodyLarge` `0.5`, `bodyMedium` `0.25`, `bodySmall` `0.4`). `buildTheme(Locale locale, ...)` in `lib/core/theme.dart` did not inspect `locale` or clear `letterSpacing`, causing CanvasKit/Flutter to insert gaps between joined cursive Arabic glyphs across public pages and the admin dashboard.
+- **Decision:**
+  1. **Pure domain rule (`lib/domain/occasion_theme.dart`):** Added `localeNeedsZeroLetterSpacing(String languageCode)` returning `true` when the normalized primary subtag is `'ar'` (pure Dart, unit-tested without widgets).
+  2. **Theme builder (`lib/core/theme.dart`):** In `buildTheme`, when `localeNeedsZeroLetterSpacing(locale.languageCode)` is `true`, `_zeroLetterSpacing` explicitly sets `letterSpacing: 0` on all 15 `TextTheme` (and `primaryTextTheme`) styles so the non-null `0.0` value survives `MaterialApp`'s `ThemeData.localize(..., Typography.tall2021)`. English (`en`) leaves all styles untouched to preserve Material 3 tracking, and explicit LTR phone number overrides (`PhoneRow` `0.5`, `Footer` `0.4`) remain intact in both locales.
+- **Consequences:** All Arabic headings, body paragraphs, labels, chips, and buttons render with continuous cursive joins across public and admin screens; zero new fonts, packages, or web bundle overhead; existing font families, weights, line heights, and contrast tokens are unchanged. Covered by `test/theme_letter_spacing_test.dart`.
+
 
 
 

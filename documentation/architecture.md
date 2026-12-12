@@ -32,7 +32,7 @@ CI/CD. التفاصيل الأعمق بالإنجليزية في [`docs/memory-b
 | `lib/main.dart` | نقطة البداية: `ErrorReporting.run(_start)` (Sentry)، تحميل النسخة المدمجة `SeedData.load()` وتشغيل Firebase معًا، ثم اختيار مصدر البيانات |
 | `lib/app.dart`, `lib/router.dart` | التطبيق، الثيم، والتوجيه (`go_router`) |
 | `lib/config/app_config.dart` | ثوابت البناء: نموذج Gemini الافتراضي، مفتاح reCAPTCHA، DSN الخاص بـ Sentry، مسار `/admin` |
-| `lib/core/` | الترجمة `l10n.dart`، الثيم `theme.dart`، حفظ اللغة، وسم `<html lang>` والـ canonical، بيئة الحركة |
+| `lib/core/` | الترجمة `l10n.dart`، الثيم `theme.dart` (تصفير `letterSpacing` لكل أنماط النص في العربية عبر `localeNeedsZeroLetterSpacing` وفق `ADR-154` مع الإبقاء على تباعد Material 3 في الإنجليزية وأرقام الهواتف `LTR`)، حفظ اللغة، وسم `<html lang>` والـ canonical، بيئة الحركة |
 | `lib/domain/` | **منطق العمل بلغة Dart خالصة** مع اختبارات: الجداول وتوقيت القاهرة (`CairoTime`)، `features.dart`، الثيمات، آية اليوم، المساعد، الخصوصية في تقارير الأخطاء… |
 | `lib/data/` | الاتصال بـ Firebase: `content_repository.dart` (القراءة العامة)، `admin_repository.dart` (كتابة المشرفين)، `firebase_bootstrap.dart` و`auth_loader.dart` (تهيئة Firebase وتأجيل سكربت `firebase-auth.js` على الويب)، `media_repository.dart`، `error_reporting.dart`، `app_check_providers.dart` |
 | `lib/state/providers.dart` | مزودات Riverpod 3 التي تربط البيانات بالواجهة |
