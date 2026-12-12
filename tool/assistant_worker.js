@@ -14,6 +14,7 @@ import { batchGetDocs, fetchWithTimeout, getCachedAccessToken, isSoftDeleted, qu
 import { buildSentryStoreRequest, scrubSentryText } from './worker_sentry.js';
 
 export const DEFAULT_GEMINI_MODEL = 'gemini-3.1-flash-lite';
+export const GEMINI_FETCH_TIMEOUT_MS = 15000;
 export const DEFAULT_FIREBASE_PROJECT_ID = 'asafra-church-portal';
 export const FIREBASE_JWKS_URL =
   'https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com';
@@ -287,7 +288,7 @@ async function fetchJwksFromNetwork(opts, cachedEtag = null) {
   const init = cachedEtag ? { method: 'GET', headers: { 'If-None-Match': cachedEtag } } : { method: 'GET' };
   let res;
   try {
-    res = await fetchImpl(url, init);
+    res = await fetchWithTimeout(fetchImpl, url, init);
   } catch (_) {
     return null;
   }
@@ -879,13 +880,15 @@ function extractGeminiText(data) {
 async function callGemini(fetchImpl, apiKey, payload) {
   let gemini;
   try {
-    gemini = await fetchImpl(
+    gemini = await fetchWithTimeout(
+      fetchImpl,
       `https://generativelanguage.googleapis.com/v1beta/models/${payload.model}:generateContent`,
       {
         method: 'POST',
         headers: { 'content-type': 'application/json', 'x-goog-api-key': apiKey },
         body: buildGeminiPayload(payload),
       },
+      GEMINI_FETCH_TIMEOUT_MS,
     );
   } catch (_) {
     return json(502, { error: 'model' });
