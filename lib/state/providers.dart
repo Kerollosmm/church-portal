@@ -1228,7 +1228,10 @@ class ContactQueueNotifier extends Notifier<ContactQueueState> {
           request.payload,
           lang: request.lang,
         );
-    if (_isStale(gen)) return result;
+    if (_isStale(gen)) {
+      result.pendingCommit?.ignore();
+      return result;
+    }
     if (result.isSent) {
       await _completeImmediateSend(request, gen);
       return result;
@@ -1256,7 +1259,10 @@ class ContactQueueNotifier extends Notifier<ContactQueueState> {
   ) async {
     _markerWrittenInSession = true;
     await _markerStore.save(result.msgId);
-    if (_isStale(gen)) return;
+    if (_isStale(gen)) {
+      result.pendingCommit?.ignore();
+      return;
+    }
     state = state.asPending(request.draft);
     final pending = result.pendingCommit;
     if (pending != null) {

@@ -9,12 +9,14 @@ import 'package:church_portal/data/content_repository.dart';
 import 'package:church_portal/data/firebase_bootstrap.dart';
 import 'package:church_portal/data/seed_data.dart';
 import 'package:church_portal/domain/cairo_time.dart';
+import 'package:church_portal/domain/contact_categories.dart';
 import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/router.dart';
 import 'package:church_portal/state/providers.dart';
 import 'package:church_portal/ui/pages/contact_page.dart';
 import 'package:church_portal/ui/widgets/app_shell.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -1439,6 +1441,327 @@ void main() {
       await tester.pump();
 
       expect(queueBuilds, 0);
+    });
+  });
+
+  group('ADR-181 Lie-fi 15-second contact timeout queued-offline handoff', () {
+    FirestoreRepository makeLieFiRepo({
+      required SeedData seed,
+      required _FakeDocRef msgDoc,
+      required Completer<void> commit,
+      required bool queueInCache,
+      Duration timeout = FirestoreRepository.defaultContactSubmitTimeout,
+    }) {
+      final rateDoc = _FakeDocRef('contact_rate', 'meta/contact_rate');
+      final batch = _FakeWriteBatch(
+        commit,
+        onCommit: () {
+          if (queueInCache) {
+            msgDoc.cacheState.existsInCache = true;
+            msgDoc.cacheState.pendingInCache = true;
+          }
+        },
+      );
+      final db = _FakeContactFirestore(msgDoc: msgDoc, rateDoc: rateDoc, activeBatch: batch);
+      return FirestoreRepository(db, seed, isOffline: () => false, contactSubmitTimeout: timeout);
+    }
+
+    test('online 15s timeout with locally queued pending write returns queuedOffline instead of throwing', () {
+      final seed = _loadSeed();
+      fakeAsync((async) {
+        final msgDoc = _FakeDocRef('msgLieFi123456', 'contact_messages/msgLieFi123456');
+        final commit = Completer<void>();
+        final repo = makeLieFiRepo(seed: seed, msgDoc: msgDoc, commit: commit, queueInCache: true);
+
+        ContactSubmitResult? result;
+        Object? error;
+        unawaited(
+          repo
+              .submitContact(
+                {'name': 'Mina', 'phone': '01012345678', 'email': '', 'message': 'Slow network test'},
+                lang: 'ar',
+              )
+              .then((r) => result = r, onError: (Object e) => error = e),
+        );
+
+        // Must not fire before the 15-second online timeout elapses.
+        async.elapse(const Duration(seconds: 14));
+        expect(result, isNull);
+        expect(error, isNull);
+
+        // At 15s, TimeoutException triggers _waitForPendingWrite (Source.cache) -> queuedOffline.
+        async.elapse(const Duration(seconds: 1));
+        expect(error, isNull);
+        expect(result, isNotNull);
+        expect(result!.isQueuedOffline, isTrue);
+        expect(result!.msgId, 'msgLieFi123456');
+        expect(result!.pendingCommit, isNotNull);
+
+        var settled = false;
+        unawaited(result!.pendingCommit!.then((_) => settled = true));
+        async.flushMicrotasks();
+        expect(settled, isFalse);
+
+        commit.complete();
+        async.flushMicrotasks();
+        expect(settled, isTrue);
+      });
+    });
+
+    test('online timeout without local pending write throws TimeoutException and absorbs late commit rejection',
+        () async {
+      final seed = _loadSeed();
+      final unhandledErrors = <Object>[];
+
+      await runZonedGuarded(() async {
+        final msgDoc = _FakeDocRef('msgUnqueued123', 'contact_messages/msgUnqueued123');
+        final commit = Completer<void>();
+        final repo = makeLieFiRepo(
+          seed: seed,
+          msgDoc: msgDoc,
+          commit: commit,
+          queueInCache: false,
+          timeout: const Duration(milliseconds: 20),
+        );
+
+        await expectLater(
+          repo.submitContact(
+            {'name': 'Mina', 'phone': '01012345678', 'email': '', 'message': 'Unqueued timeout'},
+            lang: 'ar',
+          ),
+          throwsA(isA<TimeoutException>()),
+        );
+
+        // Late rejection on the orphaned commitFuture must never leak as an unhandled zone error.
+        commit.completeError(
+          FirebaseException(plugin: 'cloud_firestore', code: 'unavailable', message: 'offline'),
+        );
+        await _flushAsyncSteps();
+      }, (error, _) => unhandledErrors.add(error));
+
+      expect(unhandledErrors, isEmpty);
+    });
+
+    test('ContactQueueNotifier persists marker, enters pending, and resolves to sent on late lie-fi commit success',
+        () async {
+      final seed = _loadSeed();
+      final msgDoc = _FakeDocRef('msgLieFiSent01', 'contact_messages/msgLieFiSent01');
+      final commit = Completer<void>();
+      final repo = makeLieFiRepo(
+        seed: seed,
+        msgDoc: msgDoc,
+        commit: commit,
+        queueInCache: true,
+        timeout: const Duration(milliseconds: 20),
+      );
+      final env = _FakeConnectivityEnv(online: true);
+      addTearDown(env.dispose);
+
+      final container = ProviderContainer(
+        overrides: [
+          repositoryProvider.overrideWithValue(repo),
+          connectivityEnvProvider.overrideWithValue(env),
+          connectivityProvider.overrideWith((_) => Stream.value(true)),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      var syncedCalls = 0;
+      const draft = ContactDraft(name: 'Mina', phone: '01012345678', message: 'Lie-fi message', consented: true);
+      final result = await container.read(contactQueueProvider.notifier).submit(
+            ContactSubmissionRequest(
+              payload: const {'name': 'Mina', 'phone': '01012345678', 'email': '', 'message': 'Lie-fi message'},
+              lang: 'ar',
+              draft: draft,
+              onSynced: () => syncedCalls++,
+            ),
+          );
+
+      expect(result.isQueuedOffline, isTrue);
+      expect(container.read(contactQueueProvider).phase, ContactQueuePhase.pending);
+      expect(container.read(contactQueueProvider).hasPendingWrites, isTrue);
+
+      final sp = await SharedPreferences.getInstance();
+      final rawMarker = sp.getString(contactPendingMarkerKey);
+      expect(rawMarker, isNotNull);
+      final decoded = jsonDecode(rawMarker!) as Map<String, dynamic>;
+      expect(decoded.keys.toSet(), {'msgId', 'timestamp'});
+      expect(decoded['msgId'], 'msgLieFiSent01');
+      expect(rawMarker, isNot(contains('Lie-fi message')));
+
+      commit.complete();
+      await _flushAsyncSteps();
+
+      expect(container.read(contactQueueProvider).phase, ContactQueuePhase.sent);
+      expect(container.read(contactQueueProvider).hasPendingWrites, isFalse);
+      expect(sp.getString(contactPendingMarkerKey), isNull);
+      expect(syncedCalls, 1);
+    });
+
+    test('ContactQueueNotifier transitions to failed cleanly with zero unhandled zone errors on late lie-fi rejection',
+        () async {
+      final seed = _loadSeed();
+      final unhandledErrors = <Object>[];
+
+      await runZonedGuarded(() async {
+        final msgDoc = _FakeDocRef('msgLieFiFail01', 'contact_messages/msgLieFiFail01');
+        final commit = Completer<void>();
+        final repo = makeLieFiRepo(
+          seed: seed,
+          msgDoc: msgDoc,
+          commit: commit,
+          queueInCache: true,
+          timeout: const Duration(milliseconds: 20),
+        );
+        final env = _FakeConnectivityEnv(online: true);
+        addTearDown(env.dispose);
+
+        final container = ProviderContainer(
+          overrides: [
+            repositoryProvider.overrideWithValue(repo),
+            connectivityEnvProvider.overrideWithValue(env),
+            connectivityProvider.overrideWith((_) => Stream.value(true)),
+          ],
+        );
+        addTearDown(container.dispose);
+
+        var rejectedCalls = 0;
+        const draft = ContactDraft(name: 'Mina', phone: '01012345678', message: 'Lie-fi reject', consented: true);
+        final result = await container.read(contactQueueProvider.notifier).submit(
+              ContactSubmissionRequest(
+                payload: const {'name': 'Mina', 'phone': '01012345678', 'email': '', 'message': 'Lie-fi reject'},
+                lang: 'ar',
+                draft: draft,
+                onRejected: () => rejectedCalls++,
+              ),
+            );
+
+        expect(result.isQueuedOffline, isTrue);
+        expect(container.read(contactQueueProvider).phase, ContactQueuePhase.pending);
+
+        commit.completeError(
+          FirebaseException(plugin: 'cloud_firestore', code: 'permission-denied', message: 'throttle'),
+        );
+        await _flushAsyncSteps();
+
+        final state = container.read(contactQueueProvider);
+        expect(state.phase, ContactQueuePhase.failed);
+        expect(state.hasPendingWrites, isFalse);
+        expect(state.draft?.message, 'Lie-fi reject');
+        expect(rejectedCalls, 1);
+
+        final sp = await SharedPreferences.getInstance();
+        expect(sp.getString(contactPendingMarkerKey), isNull);
+      }, (error, _) => unhandledErrors.add(error));
+
+      expect(unhandledErrors, isEmpty);
+    });
+
+    Future<void> pumpLieFiContactForm(
+      WidgetTester tester, {
+      required SeedData seed,
+      required FirestoreRepository repo,
+      required _FakeConnectivityEnv env,
+    }) async {
+      await tester.binding.setSurfaceSize(const Size(1200, 1800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            firebaseStatusProvider.overrideWithValue(const FirebaseStatus(available: true)),
+            repositoryProvider.overrideWithValue(repo),
+            featuresStreamProvider.overrideWith((_) => Stream.value(seed.features)),
+            settingsProvider.overrideWith((_) => Stream.value(seed.settings)),
+            contactSettingsProvider.overrideWith((_) => Stream.value(ContactSettings.defaults)),
+            dailyVersesProvider.overrideWith((_) async => const []),
+            connectivityEnvProvider.overrideWithValue(env),
+            connectivityProvider.overrideWith((_) => Stream.value(true)),
+          ],
+          child: MaterialApp(
+            locale: const Locale('ar'),
+            theme: buildTheme(const Locale('ar')),
+            supportedLocales: const [Locale('ar'), Locale('en')],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            home: const Scaffold(body: SingleChildScrollView(child: ContactForm())),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('ContactPage shows everyday-Arabic queued pending feedback instead of red timeoutRetry on lie-fi',
+        (tester) async {
+      final seed = _loadSeed();
+      final msgDoc = _FakeDocRef('msgLieFiPage01', 'contact_messages/msgLieFiPage01');
+      final commit = Completer<void>();
+      final repo = makeLieFiRepo(
+        seed: seed,
+        msgDoc: msgDoc,
+        commit: commit,
+        queueInCache: true,
+        timeout: const Duration(milliseconds: 40),
+      );
+      final env = _FakeConnectivityEnv(online: true);
+      addTearDown(env.dispose);
+
+      await pumpLieFiContactForm(tester, seed: seed, repo: repo, env: env);
+
+      const msgText = 'رسالة على شبكة بطيئة جدا';
+      await _fillValidContactForm(tester, message: msgText);
+      await tester.tap(find.byKey(const Key('contactSendButton')));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pumpAndSettle();
+
+      // Must show everyday-Arabic pending-delivery feedback, NOT red timeoutRetry error.
+      expect(find.byKey(const Key('contactQueuedStatus')), findsOneWidget);
+      expect(find.text('محفوظة وهتتبعت أول ما النت يرجع — خلي التطبيق مفتوح'), findsOneWidget);
+      expect(find.textContaining('لم نتمكن من تأكيد وصول رسالتك'), findsNothing);
+      expect(tester.widget<FilledButton>(find.byKey(const Key('contactSendButton'))).onPressed, isNull);
+
+      // Late flush completes -> transitions to sent and clears form.
+      commit.complete();
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('contactQueuedStatus')), findsNothing);
+      expect(find.text('تم إرسال رسالتك. شكرًا لك، سنتواصل معك قريبًا.'), findsOneWidget);
+      expect(find.text(msgText), findsNothing);
+    });
+
+    testWidgets('ContactPage preserves red timeoutRetry, draft, and 60s cooldown on genuine unqueued timeout',
+        (tester) async {
+      final seed = _loadSeed();
+      final msgDoc = _FakeDocRef('msgUnqPage01', 'contact_messages/msgUnqPage01');
+      final commit = Completer<void>();
+      final repo = makeLieFiRepo(
+        seed: seed,
+        msgDoc: msgDoc,
+        commit: commit,
+        queueInCache: false,
+        timeout: const Duration(milliseconds: 20),
+      );
+      final env = _FakeConnectivityEnv(online: true);
+      addTearDown(env.dispose);
+
+      await pumpLieFiContactForm(tester, seed: seed, repo: repo, env: env);
+
+      const msgText = 'رسالة لم تدخل الطابور المحلي';
+      await _fillValidContactForm(tester, message: msgText);
+      await tester.tap(find.byKey(const Key('contactSendButton')));
+      // Advance past the 20 ms timeout + 40 * 25 ms cache poll window.
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 1200)));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('contactQueuedStatus')), findsNothing);
+      expect(find.byKey(const Key('contactStatusBanner')), findsOneWidget);
+      expect(find.textContaining('لم نتمكن من تأكيد وصول رسالتك'), findsOneWidget);
+      // Draft must stay in the form.
+      expect(find.text(msgText), findsOneWidget);
+
+      // Immediate resend hits the 60-second client cooldown.
+      await tester.tap(find.byKey(const Key('contactSendButton')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('برجاء الانتظار'), findsOneWidget);
     });
   });
 }
