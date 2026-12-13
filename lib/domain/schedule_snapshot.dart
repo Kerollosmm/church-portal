@@ -67,13 +67,19 @@ NextMassPresentation resolveNextMassPresentation(
   if (next == null) {
     return NextMassPresentation(result: result, nowParallel: result.alsoRunning(source.opts));
   }
+  final nextSeasons = visibleSeasonsWithImminent(
+    source.seasons,
+    now: now,
+    imminentDays: 1,
+    includeUnannounced: source.includeUnannounced,
+  );
   final around = occurrencesAround(
     liturgies: source.liturgies,
-    seasons: source.seasons,
+    seasons: nextSeasons,
     day: CairoTime.startOfDay(CairoTime.fromInstant(next.start)),
     dayOffset: next.dayOffset,
-    now: now,
-    includeUnannounced: source.includeUnannounced,
+    now: null,
+    includeUnannounced: true,
     index: idx,
   );
   final parallels = [
@@ -119,7 +125,7 @@ List<LiturgyOccurrence> _parallelsAroundNextCached(
   LiturgyOccurrence next,
 ) {
   final nextDayStart = CairoTime.startOfDay(CairoTime.fromInstant(next.start));
-  final around = cache.around(nextDayStart, next.dayOffset);
+  final around = cache.aroundForNextMass(nextDayStart, next.dayOffset);
   // A service the «يُقام الآن» box already names is not repeated under the
   // next one (ADR-054).
   return [
@@ -210,8 +216,16 @@ class _SnapshotDayCache {
   final DateTime simInstant;
   late final List<Season> visibleSeasons =
       visibleSeasonsFor(source.seasons, now: simInstant, includeUnannounced: source.includeUnannounced).toList();
+  late final List<Season> nextMassSeasons = visibleSeasonsWithImminent(
+    source.seasons,
+    now: simInstant,
+    imminentDays: 1,
+    includeUnannounced: source.includeUnannounced,
+  );
+  late final bool _nextMassMatchesStandard = _sameSeasons(nextMassSeasons, visibleSeasons);
 
   final Map<int, _CachedDay> _standardByDayKey = {};
+  final Map<int, _CachedDay> _nextMassByDayKey = {};
   final Map<int, _CachedDay> _carryoverByDayKey = {};
 
   _SnapshotDayCache({
@@ -301,6 +315,42 @@ class _SnapshotDayCache {
     return resolved.occurrences;
   }
 
+  List<LiturgyOccurrence> getNextMassDay(tz.TZDateTime dayStart, int dayOffset) {
+    if (_nextMassMatchesStandard) return getStandard(dayStart, dayOffset);
+    final key = tzDayKey(dayStart);
+    final cached = _nextMassByDayKey[key];
+    if (cached != null) return _retagOffset(cached.occurrences, cached.dayOffset, dayOffset);
+
+    final prevDay = CairoTime.at(dayStart.year, dayStart.month, dayStart.day - 1);
+    final prevKey = tzDayKey(prevDay);
+    final resolved = occurrencesForDayWithCarryover(
+      index: index,
+      seasons: nextMassSeasons,
+      day: dayStart,
+      dayOffset: dayOffset,
+      now: null,
+      includeUnannounced: true,
+      priorDayCarryover: _nextMassByDayKey[prevKey]?.carryover ?? _carryoverByDayKey[prevKey]?.carryover,
+    );
+    _nextMassByDayKey[key] = (
+      dayOffset: dayOffset,
+      occurrences: resolved.occurrences,
+      carryover: resolved.carryover,
+    );
+    return resolved.occurrences;
+  }
+
+  List<LiturgyOccurrence> aroundForNextMass(tz.TZDateTime dayStart, int dayOffset) {
+    if (_nextMassMatchesStandard) return around(dayStart, dayOffset);
+    final prevDay = CairoTime.at(dayStart.year, dayStart.month, dayStart.day - 1);
+    final nextDay = CairoTime.at(dayStart.year, dayStart.month, dayStart.day + 1);
+    return [
+      ...getNextMassDay(prevDay, dayOffset - 1),
+      ...getNextMassDay(dayStart, dayOffset),
+      ...getNextMassDay(nextDay, dayOffset + 1),
+    ];
+  }
+
   List<LiturgyOccurrence> around(tz.TZDateTime dayStart, int dayOffset) {
     final prevDay = CairoTime.at(dayStart.year, dayStart.month, dayStart.day - 1);
     final nextDay = CairoTime.at(dayStart.year, dayStart.month, dayStart.day + 1);
@@ -376,8 +426,8 @@ class _SnapshotDayCache {
 
     for (var offset = 0; offset <= lookAheadDays && next == null; offset++) {
       final d = CairoTime.at(today.year, today.month, today.day + offset);
-      for (final o in getStandard(d, offset)) {
-        if (!counts(o, visibleSeasons)) continue;
+      for (final o in getNextMassDay(d, offset)) {
+        if (!counts(o, nextMassSeasons)) continue;
         if (offset == 0 && o.isHappeningAt(cairoNow)) {
           running.add(o);
           continue;
@@ -392,7 +442,7 @@ class _SnapshotDayCache {
       happeningNow: running.isEmpty ? null : running.first,
       runningNow: List.unmodifiable(running),
       next: next,
-      activeSeasons: activeSeasonsAt(visibleSeasons, cairoNow),
+      activeSeasons: activeSeasonsAt(nextMassSeasons, cairoNow),
     );
   }
 }

@@ -63,6 +63,7 @@ void main() {
       ];
 
   Widget wrap(Widget child, List<dynamic> overrides, {Locale locale = const Locale('ar')}) => ProviderScope(
+        key: UniqueKey(),
         overrides: overrides.cast(),
         child: MaterialApp(
           locale: locale,
@@ -72,12 +73,15 @@ void main() {
         ),
       );
 
-  testWidgets('NextMassCard renders liturgy without blocking when seasonsProvider never emits', (tester) async {
+  testWidgets('NextMassCard stays in skeleton while seasonsProvider is loading and renders once both emit (ADR-173)',
+      (tester) async {
     final lit = todayLiturgy();
     for (final (width, locale, expectedName) in [
       (320.0, const Locale('ar'), 'قداس اليوم الحي'),
       (1400.0, const Locale('en'), 'Live Today Mass'),
     ]) {
+      final seasonsCtl = StreamController<List<Season>>.broadcast();
+      addTearDown(seasonsCtl.close);
       tester.view.physicalSize = Size(width, 900);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
@@ -86,11 +90,18 @@ void main() {
         const SingleChildScrollView(child: NextMassCard()),
         baseOverrides(
           liturgiesOverride: liturgiesProvider.overrideWithValue(AsyncData([lit])),
-          seasonsOverride: seasonsProvider.overrideWith((_) => const Stream<List<Season>>.empty()),
+          seasonsOverride: seasonsProvider.overrideWith((_) => seasonsCtl.stream),
         ),
         locale: locale,
       ));
       await tester.pump();
+
+      // Atomic loading: never flash a regular mass before seasonsProvider emits.
+      expect(find.byType(SkeletonBox), findsWidgets);
+      expect(find.textContaining(expectedName), findsNothing);
+
+      seasonsCtl.add(const []);
+      await tester.pumpAndSettle();
 
       expect(find.textContaining(expectedName), findsOneWidget);
       expect(find.byType(SkeletonBox), findsNothing);

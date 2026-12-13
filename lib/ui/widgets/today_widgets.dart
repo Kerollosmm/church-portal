@@ -9,6 +9,7 @@ import '../../core/theme.dart';
 import '../../domain/cairo_time.dart';
 import '../../domain/models.dart' show parseHm;
 import '../../domain/reminders.dart';
+import '../../domain/season_mode.dart';
 import '../../domain/today.dart';
 import '../../state/providers.dart';
 import 'cards.dart' show calendarEndsAt;
@@ -378,7 +379,11 @@ class TopEventCard extends ConsumerWidget {
           startsAt: o.start,
           endsAt: o.end,
           recurring: o.liturgy.date == null,
-          recurUntil: o.liturgy.calendarRecurUntil,
+          recurUntil: liturgyRecurUntil(
+            o.liturgy,
+            seasons: ref.watch(seasonsProvider).value ?? const [],
+            now: o.start,
+          ),
         ),
       ));
     } else {
