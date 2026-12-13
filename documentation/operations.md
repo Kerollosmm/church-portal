@@ -29,7 +29,7 @@
 | `FIREBASE_WEB_API_KEY` | متغير أو سر اختياري | غير مطلوب؛ يُستخرج تلقائيًا من `lib/firebase_options.dart` لإرسال رابط تعيين كلمة المرور للمشرف الجديد |
 | `RECAPTCHA_SITE_KEY` | متغير | مفتاح reCAPTCHA Enterprise للويب (للنشر من `main` فقط) |
 | `SENTRY_DSN` | متغير اختياري | غير مطلوب؛ الكود فيه DSN عام |
-| `SENTRY_AUTH_TOKEN` | سر (مطلوب لتفعيل رفع الرموز) | رمز مصادقة Sentry (بصلاحيات `project:releases` و`org:read`) لرفع خرائط المصدر للويب (`deploy.yml`) ورموز Android (`android.yml` من `build/symbols`). عند عدم ضبطه يتخطى CI الرفع بإشعار `::notice::` دون فشل، مع الاستمرار في حذف ملفات `*.map` قبل النشر على Hosting |
+| `SENTRY_AUTH_TOKEN` | سر (مطلوب لتفعيل رفع الرموز) | رمز مصادقة Sentry (بصلاحيات `project:releases` و`org:read`) لرفع خرائط المصدر للويب (`deploy.yml`) ورموز Android (`android.yml` من `build/symbols`). عند عدم ضبطه يتخطى CI الرفع بإشعار `::notice::` دون فشل، وعند فشل الرفع أو انتهاء مهلته يُصدر تحذيرًا `::warning::` دون تعطيل النشر أو إصدار APK، مع الاستمرار في حذف ملفات `*.map` قبل النشر على Hosting (`ADR-164`) |
 | `SENTRY_ORG` / `SENTRY_PROJECT` / `SENTRY_URL` | متغيرات اختيارية | لتجاوز القيم الافتراضية لـ `@sentry/cli`: المؤسسة `kerollos-0e`، المشروع `church-portal`، والخادم الإقليمي `https://de.sentry.io` |
 | `CF_WEB_ANALYTICS_TOKEN` | متغير اختياري | رمز موقع Cloudflare Web Analytics؛ يُحقن فقط في بناء `main` للإنتاج (`ADR-130`) |
 
