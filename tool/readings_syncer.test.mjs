@@ -160,27 +160,23 @@ test('syncDailyReadingsAndSynaxarium: skips duplicate write when KV already has 
   assert.equal(res.synaxariumCount, 1);
 });
 
-test('syncDailyReadingsAndSynaxarium: handles unreachable Katameros API gracefully', async () => {
+test('syncDailyReadingsAndSynaxarium: throws on unreachable Katameros API so caller reports to Sentry', async () => {
   const mockFetch = async () => new Response('Internal Server Error', { status: 500 });
   const mockKv = {
     get: async () => null,
-    put: async () => {},
+    put: async () => assert.fail('Should not write to KV when Katameros fetch fails'),
   };
 
-  const res = await syncDailyReadingsAndSynaxarium(
-    { PUSH_KV: mockKv },
-    {
-      targetDate: '2026-11-12',
-      fetchImpl: mockFetch,
-    }
+  await assert.rejects(
+    () => syncDailyReadingsAndSynaxarium(
+      { PUSH_KV: mockKv },
+      { targetDate: '2026-11-12', fetchImpl: mockFetch, baseDelayMs: 1 },
+    ),
+    /Katameros API failed \(500\)/,
   );
-
-  assert.equal(res.status, 'error');
-  assert.equal(res.date, '2026-11-12');
-  assert.ok(res.error.includes('Katameros API failed (500)'));
 });
 
-test('syncDailyReadingsAndSynaxarium: executes full sync to Firestore and KV on fresh date', async () => {
+test('syncDailyReadingsAndSynaxarium: executes full bilingual sync to Firestore and KV on fresh date', async () => {
   _resetL1TokenCacheForTesting();
 
   const { privateKey } = generateKeyPairSync('rsa', {
@@ -194,7 +190,7 @@ test('syncDailyReadingsAndSynaxarium: executes full sync to Firestore and KV on 
     private_key: privateKey,
   };
 
-  const rawApiFixture = {
+  const rawArFixture = {
     title: 'تذكار سنوي',
     copticDate: '3/3/1743',
     sections: [
@@ -213,6 +209,29 @@ test('syncDailyReadingsAndSynaxarium: executes full sync to Firestore and KV on 
               },
             ],
           },
+          {
+            id: 10,
+            title: 'السنكسار',
+            readings: [{ id: 2, title: 'تذكار رئيس الملائكة ميخائيل', html: '<p>نص</p>' }],
+          },
+        ],
+      },
+    ],
+  };
+
+  const rawEnFixture = {
+    title: 'Annual Commemoration',
+    copticDate: '3/3/1743',
+    sections: [
+      {
+        id: 3,
+        title: 'Liturgy',
+        subSections: [
+          {
+            id: 10,
+            title: 'Synaxarium',
+            readings: [{ id: 2, title: 'Commemoration of Archangel Michael' }],
+          },
         ],
       },
     ],
@@ -225,8 +244,11 @@ test('syncDailyReadingsAndSynaxarium: executes full sync to Firestore and KV on 
   let kvTtl = null;
 
   const mockFetch = async (url, options) => {
-    if (url.includes('api.katameros.app')) {
-      return new Response(JSON.stringify(rawApiFixture), { status: 200 });
+    if (url.includes('languageId=3')) {
+      return new Response(JSON.stringify(rawArFixture), { status: 200 });
+    }
+    if (url.includes('languageId=2')) {
+      return new Response(JSON.stringify(rawEnFixture), { status: 200 });
     }
     if (url.includes('oauth2.googleapis.com')) {
       return new Response(JSON.stringify({ access_token: 'fake_access_token' }), { status: 200 });
@@ -262,23 +284,57 @@ test('syncDailyReadingsAndSynaxarium: executes full sync to Firestore and KV on 
 
   assert.equal(res.status, 'ok');
   assert.equal(res.date, '2026-11-12');
-  assert.equal(res.readingsCount, 1);
-  assert.equal(res.synaxariumCount, 0);
+  assert.equal(res.readingsCount, 2);
+  assert.equal(res.synaxariumCount, 1);
 
-  // Check Firestore write
+  // Check Firestore write includes bilingual commemoration fields
   assert.ok(writtenDocUrl.includes('/projects/test-project/databases/(default)/documents/readings/2026-11-12'));
-  assert.equal(writtenDocBody.fields.date.stringValue, '2026-11-12');
-  assert.equal(writtenDocBody.fields.titleAr.stringValue, 'تذكار سنوي');
+  assert.equal(writtenDocBody.fields.feastAr.stringValue, 'تذكار سنوي');
+  assert.equal(writtenDocBody.fields.feastEn.stringValue, 'Annual Commemoration');
+  assert.equal(writtenDocBody.fields.synaxariumAr.arrayValue.values[0].stringValue, 'تذكار رئيس الملائكة ميخائيل');
+  assert.equal(writtenDocBody.fields.synaxariumEn.arrayValue.values[0].stringValue, 'Commemoration of Archangel Michael');
 
   // Check KV write
   assert.equal(kvPutKey, 'reading:2026-11-12');
-  assert.equal(kvPutVal.date, '2026-11-12');
-  assert.equal(kvPutVal.titleAr, 'تذكار سنوي');
+  assert.equal(kvPutVal.titleEn, 'Annual Commemoration');
+  assert.deepEqual(kvPutVal.synaxariumEn, ['Commemoration of Archangel Michael']);
   assert.equal(kvTtl, 7 * 86400);
 });
 
+test('syncDailyReadingsAndSynaxarium: throws on Firestore write error and does not mark KV cached', async () => {
+  _resetL1TokenCacheForTesting();
+  const sa = { project_id: 'test-project', client_email: 'fs@sa.test', private_key: 'unused' };
+  const kvMap = new Map([
+    [`oauth_token_${sa.client_email}`, JSON.stringify({ token: 'cached-token', expiresAt: Date.now() + 3600_000 })],
+  ]);
+  const mockKv = {
+    get: async (k, opts) => {
+      const v = kvMap.get(k) ?? null;
+      return opts?.type === 'json' && typeof v === 'string' ? JSON.parse(v) : v;
+    },
+    put: async (k) => {
+      if (k.startsWith('reading:')) assert.fail('Must not cache reading in KV when Firestore write fails');
+    },
+  };
+  const mockFetch = async (url) => {
+    if (String(url).includes('api.katameros.app')) {
+      return new Response(JSON.stringify({ title: 'تذكار', sections: [] }), { status: 200 });
+    }
+    return new Response('Permission Denied', { status: 403 });
+  };
+
+  await assert.rejects(
+    () => syncDailyReadingsAndSynaxarium(
+      { PUSH_KV: mockKv, FIREBASE_PROJECT_ID: 'test-project', FIREBASE_SERVICE_ACCOUNT: sa },
+      { targetDate: '2026-11-12', fetchImpl: mockFetch, baseDelayMs: 1 },
+    ),
+    /Firestore setDoc failed on readings\/2026-11-12 \(403\)/,
+  );
+});
+
 test('syncDailyReadingsAndSynaxarium: attaches AbortSignal and retries once on Katameros HTTP 503', async () => {
-  let attempts = 0;
+  let arAttempts = 0;
+  let enAttempts = 0;
   const signals = [];
   const rawPayload = {
     title: 'تذكار عابر',
@@ -300,49 +356,94 @@ test('syncDailyReadingsAndSynaxarium: attaches AbortSignal and retries once on K
     ],
   };
 
-  const mockFetch = async (_url, init) => {
-    attempts += 1;
+  const mockFetch = async (url, init) => {
     signals.push(init?.signal);
-    if (attempts === 1) return new Response('Service Unavailable', { status: 503 });
-    return new Response(JSON.stringify(rawPayload), { status: 200 });
+    if (String(url).includes('languageId=3')) {
+      arAttempts += 1;
+      if (arAttempts === 1) return new Response('Service Unavailable', { status: 503 });
+      return new Response(JSON.stringify(rawPayload), { status: 200 });
+    }
+    enAttempts += 1;
+    return new Response(JSON.stringify({ title: 'Transient Feast', sections: [] }), { status: 200 });
   };
   const mockKv = { get: async () => null, put: async () => {} };
 
   const res = await syncDailyReadingsAndSynaxarium(
     { PUSH_KV: mockKv },
-    { targetDate: '2026-11-12', fetchImpl: mockFetch },
+    { targetDate: '2026-11-12', fetchImpl: mockFetch, baseDelayMs: 1 },
   );
 
   assert.equal(res.status, 'ok');
-  assert.equal(res.readingsCount, 1);
-  assert.equal(attempts, 2);
+  assert.equal(arAttempts, 2);
+  assert.equal(enAttempts, 1);
   assert.ok(signals.every((s) => s instanceof AbortSignal));
 });
 
-test('syncDailyReadingsAndSynaxarium: returns graceful error after 2 aborted Katameros attempts', async () => {
+test('syncDailyReadingsAndSynaxarium: aborts on timeout and throws after 1 retry', async () => {
   let attempts = 0;
-  const signals = [];
-  const origError = console.error;
-  console.error = () => {};
+  let abortedCount = 0;
 
-  const mockFetch = async (_url, init) => {
+  const mockFetch = (_url, init) => new Promise((_resolve, reject) => {
     attempts += 1;
-    signals.push(init?.signal);
-    throw new DOMException('The operation was aborted.', 'AbortError');
-  };
+    init.signal.addEventListener('abort', () => {
+      abortedCount += 1;
+      reject(new DOMException('The operation was aborted.', 'AbortError'));
+    }, { once: true });
+  });
   const mockKv = { get: async () => null, put: async () => {} };
 
-  try {
-    const res = await syncDailyReadingsAndSynaxarium(
+  await assert.rejects(
+    () => syncDailyReadingsAndSynaxarium(
       { PUSH_KV: mockKv },
-      { targetDate: '2026-11-12', fetchImpl: mockFetch },
-    );
-    assert.equal(res.status, 'error');
-    assert.equal(res.readingsCount, 0);
-    assert.equal(attempts, 2);
-    assert.ok(signals.every((s) => s instanceof AbortSignal));
-  } finally {
-    console.error = origError;
+      { targetDate: '2026-11-12', fetchImpl: mockFetch, timeoutMs: 15, baseDelayMs: 1 },
+    ),
+    { name: 'AbortError' },
+  );
+  assert.equal(attempts, 2);
+  assert.equal(abortedCount, 2);
+});
+
+test('DST rollover: 15:00 UTC and 16:00 UTC cover 18:00 Cairo in both EEST (summer) and EET (winter) with 1 write/day', async () => {
+  for (const scenario of [
+    // Summer EEST (UTC+3): 15:00 UTC = 18:00 Cairo -> rolls to 2026-07-02; 16:00 UTC = 19:00 Cairo -> skips 2026-07-02
+    { name: 'summer', t15: '2026-07-01T15:00:00Z', t16: '2026-07-01T16:00:00Z', expectedDate: '2026-07-02', seedKey: null },
+    // Winter EET (UTC+2): 15:00 UTC = 17:00 Cairo -> skips cached 2026-11-11; 16:00 UTC = 18:00 Cairo -> syncs 2026-11-12
+    { name: 'winter', t15: '2026-11-11T15:00:00Z', t16: '2026-11-11T16:00:00Z', expectedDate: '2026-11-12', seedKey: 'reading:2026-11-11' },
+  ]) {
+    const kv = new Map();
+    if (scenario.seedKey) {
+      kv.set(scenario.seedKey, JSON.stringify({ date: '2026-11-11', sections: [{ key: 'liturgy', readings: [{ kind: 'gospel' }] }] }));
+    }
+    let kvReads = 0;
+    let kvWrites = 0;
+    let katamerosCalls = 0;
+    const mockKv = {
+      get: async (k, opts) => {
+        kvReads += 1;
+        const v = kv.get(k) ?? null;
+        return opts?.type === 'json' && typeof v === 'string' ? JSON.parse(v) : v;
+      },
+      put: async (k, v) => {
+        kvWrites += 1;
+        kv.set(k, v);
+      },
+    };
+    const mockFetch = async () => {
+      katamerosCalls += 1;
+      return new Response(JSON.stringify({
+        title: 'Feast',
+        sections: [{ id: 3, title: 'القداس', subSections: [{ id: 1, title: 'المزمور والإنجيل', readings: [{ id: 1, passages: [] }] }] }],
+      }), { status: 200 });
+    };
+
+    const r1 = await syncDailyReadingsAndSynaxarium({ PUSH_KV: mockKv }, { nowMs: Date.parse(scenario.t15), fetchImpl: mockFetch });
+    const r2 = await syncDailyReadingsAndSynaxarium({ PUSH_KV: mockKv }, { nowMs: Date.parse(scenario.t16), fetchImpl: mockFetch });
+
+    assert.equal(kvReads, 2, `${scenario.name}: at most 2 KV reads/day`);
+    assert.equal(kvWrites, 1, `${scenario.name}: exactly 1 KV write/day`);
+    assert.equal(katamerosCalls, 2, `${scenario.name}: 1 AR + 1 EN fetch/day`);
+    assert.ok(kv.has(`reading:${scenario.expectedDate}`), `${scenario.name}: synced ${scenario.expectedDate}`);
+    assert.notEqual(r1.status, r2.status, `${scenario.name}: one ok, one skipped`);
   }
 });
 

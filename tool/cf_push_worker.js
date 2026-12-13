@@ -3,7 +3,7 @@
 // 1. Delivery Cron: */15 * * * * (runs push_sender.js)
 // 2. Queue Drain Cron: 7,22,37,52 * * * * (runs push_queue.js)
 // 3. Reminder Planner Cron: 3 2,8,14,20 * * * (runs push_reminders.js)
-// 4. Daily Maintenance Cron: 0 16 * * * (runs readings_syncer.js + 30-day trash purge)
+// 4. Daily Maintenance Cron: 0 15,16 * * * (runs readings_syncer.js + 30-day trash purge across EET/EEST)
 
 import { fetchWithTimeout } from './firestore_rest.js';
 import { runPushSender } from './push_sender.js';
@@ -82,7 +82,7 @@ export default {
     } else if (cron === '3 2,8,14,20 * * *') {
       runner = runReminderPlannerWithGrounding(env);
       section = 'push_reminder_planner';
-    } else if (cron === '0 16 * * *') {
+    } else if (cron === '0 15,16 * * *' || cron === '0 15 * * *' || cron === '0 16 * * *') {
       runner = runDailyMaintenance(env);
       section = 'trash_purge';
     } else {
