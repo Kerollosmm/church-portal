@@ -203,9 +203,15 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
     return PageBody(
       eager: (widget.highlightId ?? '').isNotEmpty,
       header: CustomizablePageHeader(
-          pageKey: CustomizablePages.schedule,
-          
-          title: context.tr('massSchedule'), subtitle: context.tr('dir_mass'), icon: Icons.access_time_filled_rounded),
+        pageKey: CustomizablePages.schedule,
+        title: context.tr('massSchedule'),
+        subtitle: context.tr('dir_mass'),
+        icon: Icons.access_time_filled_rounded,
+        lastUpdated: latestUpdatedAt([
+          for (final l in allLits) l.updatedAt,
+          for (final s in allSeasons) s.updatedAt,
+        ]),
+      ),
       children: [
         const PageIntro(pageKey: CustomizablePages.schedule),
         const AlertBanner(),
