@@ -96,6 +96,7 @@ const Map<String, List<String>> _strings = {
   'regularSchedule': ['الجدول الأسبوعي', 'Weekly schedule'],
   'viewWeeklySchedule': ['عرض الجدول الأسبوعي', 'View weekly schedule'],
   'activeNow': ['مُفعّل الآن', 'Active now'],
+  'lastUpdated': ['آخر تحديث', 'Last updated'],
   'noCurrentSeasons': ['لا توجد مواسم حالية', 'No current seasons'],
   'nextSeasonLine': ['الموسم القادم: {name} — يبدأ {date}', 'Next season: {name} — starts {date}'],
   'seasonPendingBody': [
