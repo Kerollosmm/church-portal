@@ -98,14 +98,24 @@ SeedData _seedWithHalls() {
 
 final _cairoNoon = CairoTime.at(2026, 11, 1, 14 * 60 + 30).toUtc();
 
+class _RouterTestConfig {
+  final String initial;
+  final Locale locale;
+  final Size size;
+  final FeatureSettings? features;
+  const _RouterTestConfig(
+    this.initial, {
+    this.locale = const Locale('ar'),
+    this.size = const Size(400, 1400),
+    this.features,
+  });
+}
+
 Future<(GoRouter, _FakeHallRepo)> _pumpRouterApp(
-  WidgetTester tester, {
-  required String initial,
-  Locale locale = const Locale('ar'),
-  Size size = const Size(400, 1400),
-  FeatureSettings? features,
-}) async {
-  tester.view.physicalSize = size;
+  WidgetTester tester,
+  _RouterTestConfig config,
+) async {
+  tester.view.physicalSize = config.size;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   MediaCache.instance.clear();
@@ -114,8 +124,8 @@ Future<(GoRouter, _FakeHallRepo)> _pumpRouterApp(
     repositoryProvider.overrideWithValue(repo),
     mediaRepositoryProvider.overrideWithValue(null),
     nowProvider.overrideWith((ref) => Stream.value(_cairoNoon)),
-    localeProvider.overrideWith(() => _FixedLocale(locale)),
-    if (features != null) featuresProvider.overrideWithValue(features),
+    localeProvider.overrideWith(() => _FixedLocale(config.locale)),
+    if (config.features != null) featuresProvider.overrideWithValue(config.features!),
   ]);
   addTearDown(container.dispose);
   final router = container.read(routerProvider);
@@ -123,26 +133,24 @@ Future<(GoRouter, _FakeHallRepo)> _pumpRouterApp(
     UncontrolledProviderScope(
       container: container,
       child: MaterialApp.router(
-        locale: locale,
+        locale: config.locale,
         supportedLocales: const [Locale('ar'), Locale('en')],
         localizationsDelegates: appLocalizationsDelegates,
-        theme: buildTheme(locale),
+        theme: buildTheme(config.locale),
         routerConfig: router,
       ),
     ),
   );
   await tester.pumpAndSettle();
-  router.go(initial);
+  router.go(config.initial);
   await tester.pumpAndSettle();
   return (router, repo);
 }
 
-void _registerDomainValidationTests() {
+void _registerBookingTimeValidationTests() {
   final bookingCat = ContactSettings.defaults.bySlot('c2')!;
-  final generalCat = ContactSettings.defaults.bySlot('c1')!;
-  final anonCat = ContactSettings.defaults.bySlot('c3')!;
 
-  group('validateContactForm booking time & deceasedName (ADR-178)', () {
+  group('validateContactForm booking time (ADR-178)', () {
     test('accepts valid condolence booking with Cairo-future time and deceasedName', () {
       final v = validateContactForm(ContactFormInput(
         name: '  مينا   جرجس ',
@@ -202,6 +210,15 @@ void _registerDomainValidationTests() {
       expect(futureDay.isValid, isTrue);
       expect(futureDay.payload!.containsKey('deceasedName'), isFalse);
     });
+  });
+}
+
+void _registerDeceasedAndNonBookingTests() {
+  final bookingCat = ContactSettings.defaults.bySlot('c2')!;
+  final generalCat = ContactSettings.defaults.bySlot('c1')!;
+  final anonCat = ContactSettings.defaults.bySlot('c3')!;
+
+  group('validateContactForm deceasedName & non-booking omission (ADR-178)', () {
 
     test('requires deceasedName (2-80 chars) only on condolence and omits it elsewhere', () {
       final missing = validateContactForm(ContactFormInput(
@@ -271,11 +288,11 @@ void _registerDomainValidationTests() {
   });
 }
 
-void _registerDeepLinkAndCtaTests() {
+void _registerCtaAndQueryTests() {
   group('Hall booking CTAs & /contact query deep-linking', () {
     testWidgets('Book hall CTA appears only on halls card and navigates to pre-selected condolence form',
         (tester) async {
-      final (router, _) = await _pumpRouterApp(tester, initial: '/public-services');
+      final (router, _) = await _pumpRouterApp(tester, const _RouterTestConfig('/public-services'));
       expect(find.byKey(const ValueKey('bookHall-halls')), findsOneWidget);
       expect(find.byKey(const ValueKey('bookHall-nursery')), findsNothing);
 
@@ -288,7 +305,7 @@ void _registerDeepLinkAndCtaTests() {
     });
 
     testWidgets('ItemDetailPage shows Book hall CTA for halls and hides it when contactForm is off', (tester) async {
-      final (router, _) = await _pumpRouterApp(tester, initial: '/public-services/halls');
+      final (router, _) = await _pumpRouterApp(tester, const _RouterTestConfig('/public-services/halls'));
       expect(find.byKey(const Key('detailBookHall')), findsOneWidget);
 
       await tester.tap(find.byKey(const Key('detailBookHall')));
@@ -296,28 +313,34 @@ void _registerDeepLinkAndCtaTests() {
       expect(router.routeInformationProvider.value.uri.toString(), '/contact?category=c2&subtype=condolence');
 
       final disabled = FeatureSettings.fromMap({'sections': {'contactForm': false}});
-      await _pumpRouterApp(tester, initial: '/public-services/halls', features: disabled);
+      await _pumpRouterApp(tester, _RouterTestConfig('/public-services/halls', features: disabled));
       expect(find.byKey(const Key('detailBookHall')), findsNothing);
     });
 
     testWidgets('invalid query falls back to first visible category and weddingBookingOff keeps condolence',
         (tester) async {
-      await _pumpRouterApp(tester, initial: '/contact?category=missing&subtype=condolence');
+      await _pumpRouterApp(tester, const _RouterTestConfig('/contact?category=missing&subtype=condolence'));
       expect(find.byKey(const Key('preferredTime')), findsNothing);
       expect(find.byKey(const Key('deceasedName')), findsNothing);
 
       final fasting = FeatureSettings.fromMap({'weddingBookingOff': true});
-      await _pumpRouterApp(tester, initial: '/contact?category=c2&subtype=condolence', features: fasting);
+      await _pumpRouterApp(
+        tester,
+        _RouterTestConfig('/contact?category=c2&subtype=condolence', features: fasting),
+      );
       expect(find.byKey(const ValueKey('subtype-wedding')), findsNothing);
       expect(find.byKey(const ValueKey('subtype-condolence')), findsOneWidget);
       expect(find.byKey(const Key('deceasedName')), findsOneWidget);
     });
+  });
+}
 
+void _registerDraftAndLayoutTests() {
+  group('Hall booking offline draft & responsive layout', () {
     testWidgets('offline draft preserves preferredTime and deceasedName on queue failure', (tester) async {
       final (_, repo) = await _pumpRouterApp(
         tester,
-        initial: '/contact?category=c2&subtype=condolence',
-        size: const Size(420, 2200),
+        const _RouterTestConfig('/contact?category=c2&subtype=condolence', size: Size(420, 2200)),
       );
       repo.queueCommit = Completer<void>();
 
@@ -358,9 +381,7 @@ void _registerDeepLinkAndCtaTests() {
       ]) {
         await _pumpRouterApp(
           tester,
-          initial: '/contact?category=c2&subtype=condolence',
-          locale: loc,
-          size: Size(width, 1600),
+          _RouterTestConfig('/contact?category=c2&subtype=condolence', locale: loc, size: Size(width, 1600)),
         );
         expect(tester.takeException(), isNull, reason: 'overflow at $width ${loc.languageCode}');
         expect(find.byKey(const Key('preferredTime')), findsOneWidget);
@@ -385,9 +406,9 @@ void _registerAdminInboxTests() {
         'message': 'حجز قاعة',
         'status': MessageStatus.newMsg,
       });
-      expect(messageMatchesQuery(doc, ContactSettings.defaults, '18:00'), isTrue);
-      expect(messageMatchesQuery(doc, ContactSettings.defaults, 'جرجس'), isTrue);
-      expect(messageMatchesQuery(doc, ContactSettings.defaults, '6:00 PM'), isTrue);
+      for (final q in const ['18:00', 'جرجس', '6:00 PM']) {
+        expect(messageMatchesQuery(doc, ContactSettings.defaults, q), isTrue, reason: 'query=$q');
+      }
       expect(messageMatchesQuery(doc, ContactSettings.defaults, 'unmatched-xyz'), isFalse);
     });
 
@@ -435,7 +456,9 @@ void main() {
     resetContactRateLimiterForTest();
   });
 
-  _registerDomainValidationTests();
-  _registerDeepLinkAndCtaTests();
+  _registerBookingTimeValidationTests();
+  _registerDeceasedAndNonBookingTests();
+  _registerCtaAndQueryTests();
+  _registerDraftAndLayoutTests();
   _registerAdminInboxTests();
 }
