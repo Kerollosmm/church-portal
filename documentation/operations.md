@@ -107,9 +107,10 @@ node backfill_visibility.js --dry-run   # يجب أن يطبع "0 docs need back
    ثم ابحث عن مشكلة `Test error from /admin (ignore)` بوسم `test: true`.
 5. **Uptime**: مراقب uptime في Sentry يرسل تنبيهًا إن توقف الموقع. التنبيهات تصل لبريد المطوّر. Seer / Autofix مفعّل.
 6. لإيقاف كل التقارير فورًا: مفتاح «إرسال تقارير الأخطاء (Sentry)».
-7. **تفعيل رفع خرائط المصدر ورموز Android (`ADR-150`):**
+7. **تفعيل رفع خرائط المصدر ورموز Android (`ADR-150` / `ADR-163`):**
    - أنشئ Organization Auth Token (أو رمز بصلاحيات `project:releases` و`org:read`) من إعدادات Sentry للمؤسسة `kerollos-0e` (منطقة EU: `https://de.sentry.io`).
    - أضفه كسر في **GitHub ← Settings ← Secrets and variables ← Actions ← Secrets** باسم `SENTRY_AUTH_TOKEN` (اختياريًا يمكنك ضبط المتغيرات `SENTRY_ORG` / `SENTRY_PROJECT` / `SENTRY_URL` إذا تغيّرت القيم الافتراضية).
+   - يحقن `deploy.yml` معرّفات التصحيح (`sentry-cli sourcemaps inject`) قبل تبصيم الحزمة (`tool/fingerprint_web_bundle.py`) لضمان مطابقة بصمة `main.<hash>.dart.js` للمحتوى النهائي، ثم يرفع خرائط المصدر المبصّمة قبل حذف ملفات `*.map`.
    - بعد النشر التالي على `main` (`deploy.yml`) أو وسم `apk-v*` (`android.yml`):
      1. تحقق في سجل GitHub Actions من ظهور `Uploading web source maps to Sentry` أو `Uploading Android debug symbols to Sentry` بنجاح.
      2. تحقق أن طلب `https://maximos-domadios-church.web.app/main.<hash>.dart.js.map` يرجع **HTTP 404** (ملفات `.map` تُحذف قبل النشر ومستبعدة في `firebase.json`).

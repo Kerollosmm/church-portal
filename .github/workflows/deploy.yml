@@ -147,6 +147,26 @@ jobs:
       - name: Remove key
         if: always()
         run: rm -f "$RUNNER_TEMP/sa.json"
+      - name: Inject Sentry debug IDs into web bundle
+        # Inject debug IDs before fingerprinting so tool/fingerprint_web_bundle.py
+        # hashes the final deployed main.dart.js bytes for immutable caching (ADR-163).
+        id: sentry_inject
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "$SENTRY_AUTH_TOKEN" ]; then
+            echo "::notice::SENTRY_AUTH_TOKEN is not set — skipping Sentry debug ID injection"
+            exit 0
+          fi
+          SENTRY_CLI="$RUNNER_TEMP/sentry-cli"
+          bash tool/install_sentry_cli.sh "$SENTRY_CLI"
+          "$SENTRY_CLI" sourcemaps inject build/web
+      - name: Warn on Sentry web debug ID injection failure
+        if: steps.sentry_inject.outcome == 'failure'
+        run: echo "::warning::Sentry web debug ID injection failed; continuing deploy without injected debug IDs"
       - name: Fingerprint main web bundle (cache busting, PR 6G)
         # Rename ONLY main.dart.js -> main.<hash>.dart.js (+ .map) and rewrite
         # flutter_bootstrap.js so /main.*.dart.js can use immutable caching.
@@ -172,11 +192,12 @@ jobs:
             exit 0
           fi
           SENTRY_CLI="$RUNNER_TEMP/sentry-cli"
-          bash tool/install_sentry_cli.sh "$SENTRY_CLI"
+          if [ ! -x "$SENTRY_CLI" ]; then
+            bash tool/install_sentry_cli.sh "$SENTRY_CLI"
+          fi
           APP_VERSION=$(sed -n 's/^version: *//p' pubspec.yaml | head -1)
           SENTRY_RELEASE="church-portal@${APP_VERSION}+${GIT_SHA:0:7}"
           echo "::notice::Uploading web source maps to Sentry (release=$SENTRY_RELEASE, org=$SENTRY_ORG, project=$SENTRY_PROJECT)"
-          "$SENTRY_CLI" sourcemaps inject build/web
           "$SENTRY_CLI" sourcemaps upload --release "$SENTRY_RELEASE" build/web
       - name: Warn on Sentry web source map upload failure
         if: steps.sentry_upload.outcome == 'failure'
