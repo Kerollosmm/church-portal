@@ -215,10 +215,10 @@ void main() {
       final prevIcon = tester.widget<Icon>(find.descendant(of: prevBtn, matching: find.byType(Icon)));
       final nextIcon = tester.widget<Icon>(find.descendant(of: nextBtn, matching: find.byType(Icon)));
 
-      expect(prevIcon.icon, Icons.arrow_back_rounded);
-      expect(nextIcon.icon, Icons.arrow_forward_rounded);
-      expect(prevIcon.icon?.matchTextDirection, isTrue);
-      expect(nextIcon.icon?.matchTextDirection, isTrue);
+      expect(prevIcon.icon, Icons.arrow_forward_rounded);
+      expect(nextIcon.icon, Icons.arrow_back_rounded);
+      expect(prevIcon.textDirection, TextDirection.ltr);
+      expect(nextIcon.textDirection, TextDirection.ltr);
 
       // Verify localized date displayed initially (no raw ISO date)
       final nov8 = DateTime.utc(2026, 11, 8);
@@ -562,7 +562,7 @@ void main() {
         expect(headerScaler.scale(16) / 16, lessThanOrEqualTo(1.5));
 
         // Verse tab body textScaler is clamped to 2.5
-        final verseBody = tester.element(find.byType(SingleChildScrollView));
+        final verseBody = tester.element(find.byKey(const Key('dailyVerseCard')));
         expect(MediaQuery.textScalerOf(verseBody), const TextScaler.linear(2.5));
       });
     }

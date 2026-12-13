@@ -468,8 +468,9 @@ void main() {
       expect(headerBtn.style?.backgroundColor?.resolve({}), whatsappGreen);
       expect(headerBtn.style?.foregroundColor?.resolve({}), Colors.white);
 
-      final verseBtn = find.byKey(const Key('verseWhatsappShare'));
+      final verseBtn = find.byKey(const Key('readingsWhatsappShare'));
       expect(verseBtn, findsOneWidget);
+      expect(find.byKey(const Key('verseWhatsappShare')), findsNothing);
       await tester.ensureVisible(verseBtn);
       await tester.tap(verseBtn);
       await tester.pump();
@@ -534,7 +535,8 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      await tester.tap(find.byKey(const Key('shareVerseButton')));
+      expect(find.byKey(const Key('shareVerseButton')), findsNothing);
+      await tester.tap(find.byKey(const Key('shareReadingButton')));
       await tester.pump();
 
       expect(nativeCalls, hasLength(1));
@@ -548,7 +550,7 @@ void main() {
       // User cancels native share -> does not overwrite clipboard automatically,
       // and offers an explicit Copy action in the SnackBar.
       debugNativeShare = ({required String title, required String text, String? url}) async => ShareOutcome.cancelled;
-      await tester.tap(find.byKey(const Key('shareVerseButton')));
+      await tester.tap(find.byKey(const Key('shareReadingButton')));
       await tester.pumpAndSettle();
       expect(copied, isEmpty);
       expect(find.text('لم تكتمل المشاركة'), findsOneWidget);
@@ -562,7 +564,7 @@ void main() {
 
       // Native share unavailable -> falls back cleanly to clipboard copy.
       debugNativeShare = ({required String title, required String text, String? url}) async => null;
-      await tester.tap(find.byKey(const Key('shareVerseButton')));
+      await tester.tap(find.byKey(const Key('shareReadingButton')));
       await tester.pump();
       expect(
         copied.single,
