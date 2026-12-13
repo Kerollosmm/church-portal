@@ -89,3 +89,15 @@ String formatDateTime(DateTime instant, {required bool arabic}) {
   final time = arabic ? formatTimeArabic(hm) : formatTimeLatin(hm);
   return '$date · $time';
 }
+
+/// Returns the latest non-null UTC instant in [instants], or `null` when all
+/// entries are absent (ADR-175).
+DateTime? latestUpdatedAt(Iterable<DateTime?> instants) {
+  DateTime? latest;
+  for (final instant in instants) {
+    if (instant == null) continue;
+    final utc = instant.toUtc();
+    if (latest == null || utc.isAfter(latest)) latest = utc;
+  }
+  return latest;
+}

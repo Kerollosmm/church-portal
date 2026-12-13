@@ -473,6 +473,9 @@ class Season {
   /// [announceUpcoming] == true starts showing as upcoming (#142).
   final DateTime? announceFrom;
 
+  /// Server-stamped last update instant from Firestore (`updatedAt`, ADR-175).
+  final DateTime? updatedAt;
+
   const Season({
     required this.id,
     required this.key,
@@ -489,6 +492,7 @@ class Season {
     this.program = ProgramInfo.none,
     this.announceUpcoming = true,
     this.announceFrom,
+    this.updatedAt,
   });
 
   static final _ymdRe = RegExp(r'^(\d{4})-(\d{2})-(\d{2})$');
@@ -539,6 +543,7 @@ class Season {
         program: ProgramInfo.fromMap(m),
         announceUpcoming: m['announceUpcoming'] is bool ? m['announceUpcoming'] as bool : true,
         announceFrom: parseDate(m['announceFrom']),
+        updatedAt: parseDate(m['updatedAt']),
       );
 }
 
@@ -571,6 +576,10 @@ class Liturgy implements Hideable {
   /// ADR-050). Off (the default), a seasonal mass hides only the regular
   /// masses that overlap it in time.
   final bool replacesDay;
+
+  /// Server-stamped last update instant from Firestore (`updatedAt`, ADR-175).
+  final DateTime? updatedAt;
+
   const Liturgy({
     this.visible = true,
     required this.id,
@@ -592,6 +601,7 @@ class Liturgy implements Hideable {
     this.sample = false,
     this.program = ProgramInfo.none,
     this.replacesDay = false,
+    this.updatedAt,
   });
   factory Liturgy.fromMap(String id, Map<String, dynamic> m) => Liturgy(
         visible: m['visible'] is bool ? m['visible'] as bool : true,
@@ -614,6 +624,7 @@ class Liturgy implements Hideable {
         sample: _b(m['sample']),
         program: ProgramInfo.fromMap(m),
         replacesDay: _b(m['replacesDay']),
+        updatedAt: parseDate(m['updatedAt']),
       );
   int? get startMinutes => parseHm(start);
   int? get endMinutes => parseHm(end);
@@ -647,6 +658,10 @@ class Meeting implements Hideable {
   /// Optional programme details (speaker, topic, choir, venue, audience, PDF
   /// link; ADR-041).
   final ProgramInfo program;
+
+  /// Server-stamped last update instant from Firestore (`updatedAt`, ADR-175).
+  final DateTime? updatedAt;
+
   const Meeting({
     this.visible = true,
     this.order = 0,
@@ -669,6 +684,7 @@ class Meeting implements Hideable {
     this.imageStyle = '',
     this.details = ItemDetails.none,
     this.program = ProgramInfo.none,
+    this.updatedAt,
   });
   factory Meeting.fromMap(String id, Map<String, dynamic> m) => Meeting(
         visible: m['visible'] is bool ? m['visible'] as bool : true,
@@ -692,6 +708,7 @@ class Meeting implements Hideable {
         imageStyle: _s(m['imageStyle']),
         details: ItemDetails.fromMap(m),
         program: ProgramInfo.fromMap(m),
+        updatedAt: parseDate(m['updatedAt']),
       );
 }
 
@@ -715,6 +732,10 @@ class Activity implements Hideable {
 
   /// How [image] is displayed on the card (ImageStyles); '' = section default.
   final String imageStyle;
+
+  /// Server-stamped last update instant from Firestore (`updatedAt`, ADR-175).
+  final DateTime? updatedAt;
+
   const Activity({
     this.visible = true,
     this.order = 0,
@@ -733,6 +754,7 @@ class Activity implements Hideable {
     this.imageStyle = '',
     this.sample = false,
     this.details = ItemDetails.none,
+    this.updatedAt,
   });
   factory Activity.fromMap(String id, Map<String, dynamic> m) => Activity(
         visible: m['visible'] is bool ? m['visible'] as bool : true,
@@ -752,6 +774,7 @@ class Activity implements Hideable {
         imageStyle: _s(m['imageStyle']),
         sample: _b(m['sample']),
         details: ItemDetails.fromMap(m, urlKey: 'link'),
+        updatedAt: parseDate(m['updatedAt']),
       );
 }
 

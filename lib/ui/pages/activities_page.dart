@@ -8,6 +8,7 @@ import '../../domain/features.dart';
 import '../../domain/item_detail.dart';
 import '../../domain/models.dart';
 import '../../domain/rules.dart';
+import '../../domain/time_format.dart';
 import '../../state/providers.dart';
 import '../widgets/cards.dart';
 import '../widgets/common.dart';
@@ -53,11 +54,16 @@ class _ActivitiesPageState extends ConsumerState<ActivitiesPage> {
 
   @override
   Widget build(BuildContext context) {
+    final activities = ref.watch(activitiesProvider).value;
     return PageBody(
       eager: (widget.highlightId ?? '').isNotEmpty,
       header: CustomizablePageHeader(
-          pageKey: CustomizablePages.activities,
-          title: context.tr('activities'), subtitle: context.tr('dir_act'), icon: Icons.groups_rounded),
+        pageKey: CustomizablePages.activities,
+        title: context.tr('activities'),
+        subtitle: context.tr('dir_act'),
+        icon: Icons.groups_rounded,
+        lastUpdated: activities == null ? null : latestUpdatedAt([for (final a in activities) a.updatedAt]),
+      ),
       children: [
         const PageIntro(pageKey: CustomizablePages.activities),
         AsyncSection<List<Activity>>(
