@@ -261,7 +261,14 @@ GoRouter buildAppRouter(Ref ref, {bool? isWeb, String initialLocation = '/'}) {
           ),
           GoRoute(
             path: '/contact',
-            pageBuilder: (c, s) => _page(s, pages.contactPage(highlightId: s.uri.queryParameters['highlight'])),
+            pageBuilder: (c, s) => _page(
+              s,
+              pages.contactPage(
+                highlightId: s.uri.queryParameters['highlight'],
+                initialCategory: s.uri.queryParameters['category'],
+                initialSubtype: s.uri.queryParameters['subtype'],
+              ),
+            ),
           ),
           GoRoute(
             path: '/search',

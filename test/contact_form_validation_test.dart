@@ -371,22 +371,31 @@ Future<void> _verifySingleSubtypeAutoSelection(WidgetTester tester) async {
   expect(condolenceChip.selected, isTrue);
 
   // Fill required booking fields without tapping the subtype chip; blur empty phone first to verify required check.
-  final fields = find.descendant(of: find.byType(ContactForm), matching: find.byType(TextField));
-  await tester.tap(fields.at(2));
-  await tester.tap(fields.at(1));
+  final nameField = find.widgetWithText(TextField, 'الاسم *');
+  final phoneField = find.widgetWithText(TextField, 'رقم الموبايل *');
+  final msgField = find.widgetWithText(TextField, 'رسالتك *');
+  await tester.tap(phoneField);
+  await tester.tap(nameField);
   await tester.pump();
   expect(find.text('رقم الموبايل مطلوب لطلب الحجز'), findsOneWidget);
 
-  await tester.enterText(fields.at(1), 'مينا جرجس');
-  await tester.enterText(fields.at(2), '\u200E+20 010\u20131234\u20145678\u200F');
-  await tester.enterText(fields.at(4), 'طلب حجز قاعة عزاء يوم الأحد');
+  await tester.enterText(find.byKey(const Key('deceasedName')), 'جرجس حنا');
+  await tester.enterText(nameField, 'مينا جرجس');
+  await tester.enterText(phoneField, '\u200E+20 010\u20131234\u20145678\u200F');
+  await tester.enterText(msgField, 'طلب حجز قاعة عزاء يوم الأحد');
   await tester.tap(find.byKey(const Key('preferredDate')));
   await tester.pumpAndSettle();
   final okLabel = MaterialLocalizations.of(tester.element(find.byType(DatePickerDialog))).okButtonLabel;
   await tester.tap(find.text(okLabel));
   await tester.pumpAndSettle();
+  await tester.tap(find.byKey(const Key('preferredTime')));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text(okLabel));
+  await tester.pumpAndSettle();
+  await tester.ensureVisible(find.byType(CheckboxListTile));
   await tester.tap(find.byType(CheckboxListTile));
   await tester.pump();
+  await tester.ensureVisible(find.byKey(const Key('contactSendButton')));
   await tester.tap(find.byKey(const Key('contactSendButton')));
   await tester.pumpAndSettle();
 

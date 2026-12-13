@@ -1098,6 +1098,7 @@ bool messageMatchesQuery(
   final sub = cat?.subtype('${m['bookingType'] ?? ''}');
   final created = m['createdAt'];
 
+  final preferredTime = (m['preferredTime'] ?? '').toString().trim();
   final parts = <String>[
     if (anonymous) ...[anonymousLabel, 'anonymous', 'مجهول'] else '${m['name'] ?? ''}',
     phone,
@@ -1107,6 +1108,9 @@ bool messageMatchesQuery(
     '${m['message'] ?? ''}',
     '${m['adminNotes'] ?? ''}',
     '${m['preferredDate'] ?? ''}',
+    preferredTime,
+    if (parseHm(preferredTime) != null) ...[formatTimeArabic(preferredTime), formatTimeLatin(preferredTime)],
+    '${m['deceasedName'] ?? ''}',
     '${m['kind'] ?? ''}',
     if (created is DateTime) ...[fmtDateTime(created), fmtDate(created)],
     if (catKey != null)
@@ -1735,6 +1739,13 @@ class _MessagesScreenState extends State<MessagesScreen> {
     final sub = cat?.subtype('${m['bookingType'] ?? ''}');
     final subLabel = sub == null ? '${m['bookingType'] ?? ''}' : context.pick(sub.labelAr, sub.labelEn);
     final date = formatLooseDate('${m['preferredDate'] ?? ''}', arabic: context.isAr);
+    final timeRaw = '${m['preferredTime'] ?? ''}'.trim();
+    final timeLabel = timeRaw.isEmpty
+        ? ''
+        : (parseHm(timeRaw) == null
+            ? timeRaw
+            : (context.isAr ? formatTimeArabic(timeRaw) : formatTimeLatin(timeRaw)));
+    final deceased = '${m['deceasedName'] ?? ''}'.trim();
     final langLabel = _messageLangLabel(context, m['lang']);
     final catLabel = m['category'] == null
         ? null
@@ -1767,6 +1778,8 @@ class _MessagesScreenState extends State<MessagesScreen> {
           if (catLabel != null) _InfoChip(catLabel),
           if (booking && subLabel.isNotEmpty) _InfoChip(subLabel),
           if (booking && date.isNotEmpty) _InfoChip('📅 $date'),
+          if (booking && timeLabel.isNotEmpty) _InfoChip('🕒 $timeLabel'),
+          if (booking && deceased.isNotEmpty) _InfoChip('${context.tr('deceasedName')}: $deceased'),
           if (langLabel != null) _InfoChip(langLabel),
         ]),
       ],

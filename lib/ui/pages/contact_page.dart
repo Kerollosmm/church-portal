@@ -34,7 +34,9 @@ void resetContactRateLimiterForTest({
 
 class ContactPage extends ConsumerWidget {
   final String? highlightId;
-  const ContactPage({super.key, this.highlightId});
+  final String? initialCategory;
+  final String? initialSubtype;
+  const ContactPage({super.key, this.highlightId, this.initialCategory, this.initialSubtype});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -60,14 +62,17 @@ class ContactPage extends ConsumerWidget {
               highlighted: highlightId == 'contact',
               child: _InfoColumn(s: s, showInfo: showInfo, showSocial: showSocial),
             );
-            const form = ContactForm();
+            final form = ContactForm(
+              initialCategory: initialCategory,
+              initialSubtype: initialSubtype,
+            );
             final Widget top;
             if (hasInfo && showForm) {
               top = wide
                   ? Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
                       Expanded(child: info),
                       const SizedBox(width: 16),
-                      const Expanded(child: form),
+                      Expanded(child: form),
                     ])
                   : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [info, const SizedBox(height: 16), form]);
             } else {
@@ -182,7 +187,9 @@ bool _isPermissionDeniedError(Object error) {
 /// Public contact form (no login). Validated client-side with the same
 /// limits enforced by firestore.rules, plus a client-side rate limit.
 class ContactForm extends ConsumerStatefulWidget {
-  const ContactForm({super.key});
+  final String? initialCategory;
+  final String? initialSubtype;
+  const ContactForm({super.key, this.initialCategory, this.initialSubtype});
 
   @override
   ConsumerState<ContactForm> createState() => _ContactFormState();
@@ -200,8 +207,12 @@ class _ContactFormState extends ConsumerState<ContactForm> {
   final _messageFocus = FocusNode();
   final _honeypotFocus = FocusNode(skipTraversal: true, canRequestFocus: false);
   final _date = TextEditingController();
+  final _time = TextEditingController();
+  final _deceasedName = TextEditingController();
   final _subtypeKey = GlobalKey();
   final _dateKey = GlobalKey();
+  final _timeKey = GlobalKey();
+  final _deceasedNameKey = GlobalKey();
   final _nameKey = GlobalKey();
   final _phoneKey = GlobalKey();
   final _emailKey = GlobalKey();
@@ -243,10 +254,17 @@ class _ContactFormState extends ConsumerState<ContactForm> {
     }
   }
 
+  void _applyInitialSelection() {
+    final initCat = widget.initialCategory?.trim();
+    final initSub = widget.initialSubtype?.trim();
+    if (initCat != null && initCat.isNotEmpty) _slot = initCat;
+    if (initSub != null && initSub.isNotEmpty) _bookingType = initSub;
+  }
+
   @override
   void initState() {
     super.initState();
-    for (final c in [_name, _phone, _email, _message, _date]) {
+    for (final c in [_name, _phone, _email, _message, _date, _time, _deceasedName]) {
       c.addListener(_bumpRevision);
     }
     _nameFocus.addListener(_onNameFocusChange);
@@ -258,6 +276,24 @@ class _ContactFormState extends ConsumerState<ContactForm> {
       _runWithoutRevisionBump(() => _restoreDraft(queue.draft!));
       _queuedDraftBaseline = queue.draft;
       _queuedRevision = _formRevision;
+    } else {
+      _applyInitialSelection();
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant ContactForm oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final queryChanged = widget.initialCategory != oldWidget.initialCategory ||
+        widget.initialSubtype != oldWidget.initialSubtype;
+    if (queryChanged && !ref.read(contactQueueProvider).hasPendingWrites) {
+      _runWithoutRevisionBump(() {
+        _slot = widget.initialCategory?.trim();
+        if (_slot != null && _slot!.isEmpty) _slot = null;
+        _bookingType = widget.initialSubtype?.trim() ?? '';
+        _resetCount++;
+        _errors = const {};
+      });
     }
   }
 
@@ -271,6 +307,8 @@ class _ContactFormState extends ConsumerState<ContactForm> {
     if (canRestoreText(_email.text, base?.email ?? '')) _email.text = draft.email;
     if (canRestoreText(_message.text, base?.message ?? '')) _message.text = draft.message;
     if (canRestoreText(_date.text, base?.preferredDate ?? '')) _date.text = draft.preferredDate;
+    if (canRestoreText(_time.text, base?.preferredTime ?? '')) _time.text = draft.preferredTime;
+    if (canRestoreText(_deceasedName.text, base?.deceasedName ?? '')) _deceasedName.text = draft.deceasedName;
 
     var slotChanged = false;
     if (base != null ? _slot == base.slot : _slot == null) {
@@ -299,6 +337,8 @@ class _ContactFormState extends ConsumerState<ContactForm> {
         email: _email.text,
         message: _message.text,
         preferredDate: _date.text,
+        preferredTime: _time.text,
+        deceasedName: _deceasedName.text,
         slot: _slot,
         bookingType: bookingType ?? _bookingType,
         anonymous: _anonymous,
@@ -313,14 +353,14 @@ class _ContactFormState extends ConsumerState<ContactForm> {
       _retryDelayCompleter!.complete();
     }
     _retryDelayCompleter = null;
-    for (final c in [_name, _phone, _email, _message, _date]) {
+    for (final c in [_name, _phone, _email, _message, _date, _time, _deceasedName]) {
       c.removeListener(_bumpRevision);
     }
     _nameFocus.removeListener(_onNameFocusChange);
     _phoneFocus.removeListener(_onPhoneFocusChange);
     _emailFocus.removeListener(_onEmailFocusChange);
     _messageFocus.removeListener(_onMessageFocusChange);
-    for (final c in [_name, _phone, _email, _message, _honeypot, _date]) {
+    for (final c in [_name, _phone, _email, _message, _honeypot, _date, _time, _deceasedName]) {
       c.dispose();
     }
     for (final f in [_nameFocus, _phoneFocus, _emailFocus, _messageFocus, _honeypotFocus]) {
@@ -407,6 +447,8 @@ class _ContactFormState extends ConsumerState<ContactForm> {
     const order = [
       ContactField.subtype,
       ContactField.date,
+      ContactField.time,
+      ContactField.deceasedName,
       ContactField.name,
       ContactField.phone,
       ContactField.contact,
@@ -420,6 +462,8 @@ class _ContactFormState extends ConsumerState<ContactForm> {
         targetKey = switch (field) {
           ContactField.subtype => _subtypeKey,
           ContactField.date => _dateKey,
+          ContactField.time => _timeKey,
+          ContactField.deceasedName => _deceasedNameKey,
           ContactField.name => _nameKey,
           ContactField.phone || ContactField.contact => _phoneKey,
           ContactField.email => _emailKey,
@@ -463,6 +507,9 @@ class _ContactFormState extends ConsumerState<ContactForm> {
       ContactError.phoneRequired => 'errPhoneRequired',
       ContactError.subtypeRequired => 'errSubtype',
       ContactError.dateInvalid => 'errDate',
+      ContactError.timeInvalid => 'errTime',
+      ContactError.timeInPast => 'errTimePast',
+      ContactError.deceasedNameLength => 'errDeceasedName',
     });
   }
 
@@ -488,7 +535,9 @@ class _ContactFormState extends ConsumerState<ContactForm> {
       anonymous: _anonymous,
       bookingType: effectiveBookingType,
       preferredDate: _date.text,
-      today: _cairoToday(),
+      preferredTime: _time.text,
+      deceasedName: _deceasedName.text,
+      now: ref.read(nowProvider).value ?? DateTime.now(),
     ));
     setState(() {
       _errors = v.errors;
@@ -608,6 +657,8 @@ class _ContactFormState extends ConsumerState<ContactForm> {
       _message.clear();
       _honeypot.clear();
       _date.clear();
+      _time.clear();
+      _deceasedName.clear();
       _bookingType = '';
       _slot = null;
       _resetCount++;
@@ -622,11 +673,6 @@ class _ContactFormState extends ConsumerState<ContactForm> {
   DateTime _cairoTodayDate() {
     final c = CairoTime.fromInstant(ref.read(nowProvider).value ?? DateTime.now());
     return DateTime(c.year, c.month, c.day);
-  }
-
-  String _cairoToday() {
-    final c = _cairoTodayDate();
-    return '${c.year}-${_two(c.month)}-${_two(c.day)}';
   }
 
   /// The selected category (the first visible one by default), or null when
@@ -654,9 +700,110 @@ class _ContactFormState extends ConsumerState<ContactForm> {
     if (picked == null || !mounted) return;
     setState(() {
       _date.text = '${picked.year}-${_two(picked.month)}-${_two(picked.day)}';
-      _errors = Map.of(_errors)..remove(ContactField.date);
+      final next = Map.of(_errors)..remove(ContactField.date);
+      if (next[ContactField.time] == ContactError.timeInPast) next.remove(ContactField.time);
+      _errors = next;
     });
   }
+
+  Future<void> _pickTime() async {
+    final nowCairo = CairoTime.fromInstant(ref.read(nowProvider).value ?? DateTime.now());
+    final parsedMin = parseHm(_time.text);
+    final initial = parsedMin != null
+        ? TimeOfDay(hour: parsedMin ~/ 60, minute: parsedMin % 60)
+        : TimeOfDay(hour: nowCairo.hour, minute: nowCairo.minute);
+    final picked = await showTimePicker(
+      context: context,
+      initialTime: initial,
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context).copyWith(alwaysUse24HourFormat: true),
+        child: child!,
+      ),
+    );
+    if (picked == null || !mounted) return;
+    setState(() {
+      _time.text = '${_two(picked.hour)}:${_two(picked.minute)}';
+      _errors = Map.of(_errors)..remove(ContactField.time);
+    });
+  }
+
+  Widget _buildDateTimeFields(BuildContext context) {
+    final dateField = KeyedSubtree(
+      key: _dateKey,
+      child: TextField(
+        key: const Key('preferredDate'),
+        controller: _date,
+        readOnly: true,
+        onTap: _pickDate,
+        textDirection: TextDirection.ltr,
+        decoration: InputDecoration(
+          labelText: '${context.tr('preferredDate')} *',
+          hintText: 'YYYY-MM-DD',
+          errorText: _err(ContactField.date),
+          suffixIcon: IconButton(
+            tooltip: context.tr('pickDate'),
+            icon: Icon(Icons.calendar_today_rounded, color: context.pal.goldText),
+            onPressed: _pickDate,
+          ),
+        ),
+      ),
+    );
+    final timeField = KeyedSubtree(
+      key: _timeKey,
+      child: TextField(
+        key: const Key('preferredTime'),
+        controller: _time,
+        readOnly: true,
+        onTap: _pickTime,
+        textDirection: TextDirection.ltr,
+        decoration: InputDecoration(
+          labelText: '${context.tr('preferredTime')} *',
+          hintText: 'HH:MM',
+          errorText: _err(ContactField.time),
+          suffixIcon: IconButton(
+            tooltip: context.tr('pickTime'),
+            icon: Icon(Icons.schedule_rounded, color: context.pal.goldText),
+            onPressed: _pickTime,
+          ),
+        ),
+      ),
+    );
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (constraints.maxWidth >= 300) {
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(child: dateField),
+              const SizedBox(width: 8),
+              Expanded(child: timeField),
+            ],
+          );
+        }
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [dateField, const SizedBox(height: 8), timeField],
+        );
+      },
+    );
+  }
+
+  Widget _buildDeceasedNameField(BuildContext context) => KeyedSubtree(
+        key: _deceasedNameKey,
+        child: TextField(
+          key: const Key('deceasedName'),
+          controller: _deceasedName,
+          maxLength: contactNameMax,
+          textInputAction: TextInputAction.next,
+          onChanged: (_) => _clearFieldErrors(const [ContactField.deceasedName]),
+          decoration: InputDecoration(
+            labelText: '${context.tr('deceasedName')} *',
+            hintText: context.tr('deceasedNameHint'),
+            errorText: _err(ContactField.deceasedName),
+            prefixIcon: Icon(Icons.local_florist_outlined, color: context.pal.goldText),
+          ),
+        ),
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -710,7 +857,7 @@ class _ContactFormState extends ConsumerState<ContactForm> {
     final cat = _category(cfg);
     final anonymous = _anonymous && (cat?.allowsAnonymous ?? false);
     final booking = cat?.isBooking ?? false;
-    final effectiveBookingType = _effectiveBookingType(cat);
+    final effectiveSub = _effectiveBookingType(cat);
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(16),
@@ -824,11 +971,13 @@ class _ContactFormState extends ConsumerState<ContactForm> {
                       ChoiceChip(
                         key: ValueKey('subtype-${s.key}'),
                         label: Text(context.pick(s.labelAr, s.labelEn)),
-                        selected: effectiveBookingType == s.key,
+                        selected: effectiveSub == s.key,
                         onSelected: (_) => setState(() {
                           _formRevision++;
                           _bookingType = s.key;
-                          _errors = Map.of(_errors)..remove(ContactField.subtype);
+                          final next = Map.of(_errors)..remove(ContactField.subtype);
+                          if (s.key != condolenceBookingType) next.remove(ContactField.deceasedName);
+                          _errors = next;
                         }),
                       ),
                   ]),
@@ -843,25 +992,12 @@ class _ContactFormState extends ConsumerState<ContactForm> {
               const SizedBox(height: 10),
             ],
             if (booking) ...[
-              KeyedSubtree(
-                key: _dateKey,
-                child: TextField(
-                  key: const Key('preferredDate'),
-                  controller: _date,
-                  readOnly: true,
-                  onTap: _pickDate,
-                  textDirection: TextDirection.ltr,
-                  decoration: InputDecoration(
-                    labelText: '${context.tr('preferredDate')} *',
-                    hintText: 'YYYY-MM-DD',
-                    errorText: _err(ContactField.date),
-                    prefixIcon: const Icon(Icons.event_rounded),
-                    suffixIcon: IconButton(
-                        tooltip: context.tr('pickDate'), icon: const Icon(Icons.calendar_month), onPressed: _pickDate),
-                  ),
-                ),
-              ),
+              _buildDateTimeFields(context),
               const SizedBox(height: 8),
+              if (effectiveSub == condolenceBookingType) ...[
+                _buildDeceasedNameField(context),
+                const SizedBox(height: 8),
+              ],
             ],
             if (!anonymous) ...[
             KeyedSubtree(
