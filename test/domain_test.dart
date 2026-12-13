@@ -541,6 +541,35 @@ void main() {
       expect(normalizeEgyptianPhone('20225551234'), '0225551234');
       expect(normalizeEgyptianPhone('201012345678'), '01012345678');
     });
+    test('forgiving phone normalization (directional marks, dashes, duplicate zero)', () {
+      const validCases = <(String, String)>[
+        ('\u200E+20\u202A 010\u20131234\u20145678\u202C', '01012345678'),
+        ('\u200F\u061C0020 0115\u2013123\u20144567', '01151234567'),
+        ('+20 010 1234 5678', '01012345678'),
+        ('+20 02 2555 1234', '0225551234'),
+        ('+20 03 555 1234', '035551234'),
+        ('0020 012 3456 7890', '01234567890'),
+        ('20 010 1234 5678', '01012345678'),
+        ('20 02 2555 1234', '0225551234'),
+        ('20 03 555 1234', '035551234'),
+        ('\u200E+٢٠ ٠١٥\u2013١٢٣٤\u2014٥٦٧٨\u200F', '01512345678'),
+      ];
+      for (final (raw, expected) in validCases) {
+        expect(normalizeEgyptianPhone(raw), expected, reason: raw);
+      }
+      expect(usableWhatsappLink('\u200E+20 010\u20131234\u20145678\u200F'), 'https://wa.me/201012345678');
+      const invalidCases = <String>[
+        '20 013 1234 5678',
+        '20010123456789',
+        '2010123456789',
+        '200101234567',
+        '+20 001012345678',
+        '0020 001012345678',
+      ];
+      for (final raw in invalidCases) {
+        expect(normalizeEgyptianPhone(raw), isNull, reason: raw);
+      }
+    });
     test('mobile vs landline', () {
       expect(isEgyptianMobile('0101 234 5678'), isTrue);
       expect(isEgyptianMobile('+201012345678'), isTrue);
@@ -563,16 +592,31 @@ void main() {
       expect(usableWhatsappLink('19123'), isNull); // hotline
     });
     test('errors', () {
+      final vEmpty = validateContactForm(const ContactFormInput(name: '   ', message: '  '));
+      expect(vEmpty.errors[ContactField.name], ContactError.nameEmpty);
+      expect(vEmpty.errors[ContactField.message], ContactError.messageEmpty);
+      expect(vEmpty.errors[ContactField.contact], ContactError.phoneOrEmailRequired);
+
       final v = validateContactForm(const ContactFormInput(name: 'M', message: 'hey'));
       expect(v.isValid, isFalse);
-      expect(v.errors[ContactField.name], ContactError.nameLength);
-      expect(v.errors[ContactField.contact], ContactError.phoneOrEmailRequired);
-      expect(v.errors[ContactField.message], ContactError.messageLength);
-      final v2 = validateContactForm(ContactFormInput(name: 'Mina', phone: '0123', email: 'bad@', message: 'x' * 1001));
+      expect(v.errors[ContactField.name], ContactError.nameTooShort);
+      expect(v.errors[ContactField.message], ContactError.messageTooShort);
+
+      final v2 = validateContactForm(ContactFormInput(name: 'a' * 81, phone: '0123', email: 'bad@', message: 'x' * 1001));
+      expect(v2.errors[ContactField.name], ContactError.nameTooLong);
       expect(v2.errors[ContactField.phone], ContactError.phoneInvalid);
       expect(v2.errors[ContactField.email], ContactError.emailInvalid);
-      expect(v2.errors[ContactField.message], ContactError.messageLength);
+      expect(v2.errors[ContactField.message], ContactError.messageTooLong);
       expect(v2.errors.containsKey(ContactField.contact), isFalse);
+    });
+    test('per-field validators for blur', () {
+      expect(validateContactPhone(''), isNull);
+      expect(validateContactPhone('', required: true), ContactError.phoneRequired);
+      expect(validateContactPhone('\u200E+20 010\u20131234\u20145678'), isNull);
+      expect(validateContactEmail(''), isNull);
+      expect(validateContactEmail('bad@'), ContactError.emailInvalid);
+      expect(validateContactName('  '), ContactError.nameEmpty);
+      expect(validateContactMessage('hi'), ContactError.messageTooShort);
     });
     test('rate limiter', () {
       final rl = ContactRateLimiter();
