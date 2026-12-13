@@ -974,6 +974,43 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     );
   }
 
+  Widget _buildErrorActions(bool isNotAvailable, String todayIso) {
+    final isOtherDay = _currentIso != todayIso;
+    if (isNotAvailable && isOtherDay) {
+      return ElevatedButton(
+        key: const Key('readingsGoToTodayButton'),
+        onPressed: _goToToday,
+        child: _buttonLabel(Icons.today_rounded, context.tr('readingsGoToToday')),
+      );
+    }
+    final retryButton = ElevatedButton(
+      key: const Key('readingsRetryButton'),
+      onPressed: () => _loadReadings(forceFetch: true),
+      child: _buttonLabel(Icons.refresh_rounded, context.tr('readingsRetry')),
+    );
+    if (isNotAvailable || !isOtherDay) return retryButton;
+    return Wrap(
+      alignment: WrapAlignment.center,
+      spacing: 12,
+      runSpacing: 12,
+      children: [
+        retryButton,
+        OutlinedButton(
+          key: const Key('readingsGoToTodayButton'),
+          onPressed: _goToToday,
+          child: _buttonLabel(Icons.today_rounded, context.tr('readingsGoToToday')),
+        ),
+      ],
+    );
+  }
+
+  Widget _buttonLabel(IconData icon, String label) => Wrap(
+        alignment: WrapAlignment.center,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 8,
+        children: [Icon(icon), Text(label)],
+      );
+
   Widget _buildKatamerosTab(
     Verse? verse,
     OccasionColors pal,
@@ -1021,7 +1058,6 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
 
     if (_errorKind != null || _readings == null) {
       final isNotAvailable = _errorKind == _ReadingsErrorKind.notAvailable;
-      final showGoToday = isNotAvailable && _currentIso != todayIso;
       return CustomScrollView(
         controller: _scrollController,
         scrollCacheExtent: ScrollCacheExtent.pixels(500),
@@ -1047,34 +1083,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
                       style: TextStyle(fontSize: 14, color: pal.ink, height: 1.5),
                     ),
                     const SizedBox(height: 16),
-                    if (showGoToday)
-                      ElevatedButton(
-                        key: const Key('readingsGoToTodayButton'),
-                        onPressed: _goToToday,
-                        child: Wrap(
-                          alignment: WrapAlignment.center,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          spacing: 8,
-                          children: [
-                            const Icon(Icons.today_rounded),
-                            Text(context.tr('readingsGoToToday')),
-                          ],
-                        ),
-                      )
-                    else
-                      ElevatedButton(
-                        key: const Key('readingsRetryButton'),
-                        onPressed: () => _loadReadings(forceFetch: true),
-                        child: Wrap(
-                          alignment: WrapAlignment.center,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          spacing: 8,
-                          children: [
-                            const Icon(Icons.refresh_rounded),
-                            Text(context.tr('readingsRetry')),
-                          ],
-                        ),
-                      ),
+                    _buildErrorActions(isNotAvailable, todayIso),
                   ],
                 ),
               ),
