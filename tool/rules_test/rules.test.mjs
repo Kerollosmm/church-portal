@@ -2453,6 +2453,87 @@ describe('ADR-028: contact categories, bookings and anonymous messages', () => {
     // Admin hard-delete succeeds
     await assertSucceeds(deleteDoc(ref));
   });
+
+  test('ADR-177: bookings accept optional preferredTime (HH:MM) and condolence accepts optional deceasedName (2..80)', async () => {
+    const pub = db(null);
+    const condolence = { ...booking, bookingType: 'condolence' };
+    const validCases = [
+      { ...booking, preferredTime: '00:00' },
+      { ...booking, preferredTime: '09:30' },
+      { ...booking, preferredTime: '23:59' },
+      { ...condolence, preferredTime: '18:00', deceasedName: 'أب' },
+      { ...condolence, deceasedName: 'المرحوم فؤاد جرجس' },
+      // Worst-case max-size condolence booking payload (verifies expression budget)
+      {
+        ...condolence, name: 'ن'.repeat(80), message: 'م'.repeat(1000),
+        preferredTime: '23:59', deceasedName: 'ع'.repeat(80),
+      },
+      // Backwards compatibility (two-phase rollout before PR-13.4b): condolence without new fields
+      condolence,
+    ];
+    for (const msg of validCases) {
+      await assertSucceeds(send(pub, msg));
+      await reset();
+    }
+    // Booking without bookingType still accepts preferredTime
+    const untypedBooking = { ...booking, preferredTime: '14:00' };
+    delete untypedBooking.bookingType;
+    await assertSucceeds(send(pub, untypedBooking));
+  });
+
+  test('ADR-177: rejects malformed preferredTime/deceasedName and rejects deceasedName on non-condolence bookings', async () => {
+    const pub = db(null);
+    const condolence = { ...booking, bookingType: 'condolence' };
+    const untypedBooking = { ...booking, deceasedName: 'المرحوم فؤاد جرجس' };
+    delete untypedBooking.bookingType;
+    const invalidCases = [
+      { ...booking, preferredTime: '' },
+      { ...booking, preferredTime: '9:30' },
+      { ...booking, preferredTime: '24:00' },
+      { ...booking, preferredTime: '12:60' },
+      { ...booking, preferredTime: '14:00:00' },
+      { ...booking, preferredTime: '2:00 PM' },
+      { ...booking, preferredTime: 1400 },
+      { ...booking, preferredTime: null },
+      { ...condolence, deceasedName: '' },
+      { ...condolence, deceasedName: 'أ' },
+      { ...condolence, deceasedName: '   ' },
+      { ...condolence, deceasedName: 'ن'.repeat(81) },
+      { ...condolence, deceasedName: 123 },
+      { ...condolence, deceasedName: null },
+      { ...booking, deceasedName: 'المرحوم فؤاد جرجس' },
+      untypedBooking,
+    ];
+    for (const bad of invalidCases) {
+      await assertFails(send(pub, bad));
+    }
+  });
+
+  test('ADR-177: rejects preferredTime and deceasedName on general, complaint, anonymous, and legacy messages', async () => {
+    const pub = db(null);
+    const complaint = { category: 'c3', kind: 'complaint', name: 'Mina', phone: '01012345678', email: '', message: 'شكوى مع اسم' };
+    const legacy = { name: 'Mina', phone: '01012345678', email: '', message: 'Hello there' };
+    const invalidCases = [
+      { ...general, preferredTime: '14:00' },
+      { ...general, deceasedName: 'المرحوم فؤاد جرجس' },
+      { ...complaint, preferredTime: '14:00' },
+      { ...complaint, deceasedName: 'المرحوم فؤاد جرجس' },
+      { ...anon, preferredTime: '14:00' },
+      { ...anon, deceasedName: 'المرحوم فؤاد جرجس' },
+      { ...legacy, preferredTime: '14:00' },
+      { ...legacy, deceasedName: 'المرحوم فؤاد جرجس' },
+    ];
+    for (const bad of invalidCases) {
+      await assertFails(send(pub, bad));
+    }
+  });
+
+  test('ADR-177: admins cannot modify preferredTime or deceasedName on update', async () => {
+    const ed = db(EDITOR);
+    const stamp = { updatedAt: serverTimestamp(), updatedBy: `${EDITOR}@x.test` };
+    await assertFails(updateDoc(doc(ed, 'contact_messages', 'm1'), { preferredTime: '15:00', ...stamp }));
+    await assertFails(updateDoc(doc(ed, 'contact_messages', 'm1'), { deceasedName: 'تعديل الاسم', ...stamp }));
+  });
 });
 
 describe('PR #19: stable contact category ids (never re-label old messages)', () => {

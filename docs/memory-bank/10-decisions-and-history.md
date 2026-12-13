@@ -3258,6 +3258,20 @@ supersede them.
   5. **Firestore rules hardening (`firestore.rules`):** Hardened `validLiturgy` (non-empty `HH:mm` `start`, `end != start`, at least one of `weekday`/`date`, and `weekday`/`date` mutual exclusion guarded by `resource == null || changed.hasAny(['weekday', 'date'])` so unrelated metadata edits on legacy docs still succeed) and added inline `startsAt < endsAt` checks in `validSeason` and `validSeasonPreset` using `let` bindings to stay well under Firestore's 1,000-expression-per-request limit.
 - **Consequences:** Overlapping active seasons resolve identically across the app and push reminder planner, regular `replacesDay` masses suppress reminders consistently, missing `active` flags never trigger daily season alerts, and malformed liturgy/season writes are rejected in both the admin UI and `firestore.rules`. Covered by `test/occurrences_parity_test.dart`, `test/season_replace_window_test.dart`, `test/admin_validators_characterization_test.dart`, `tool/push_reminders.test.mjs`, `tool/push_daily.test.mjs`, and `tool/rules_test/rules.test.mjs`.
 
+## ADR-177 — Phase 13 PR-13.4a: Hall Booking `preferredTime` & `deceasedName` Firestore Rules (`stitch/pr-13-4a-hall-booking-rules-jm1-1d2ec8a5-1a2f-4cc1-9290-2fa4d2eaef02`)
+
+- **Context:** Phase 13 schedules condolence hall booking enhancements (`preferredTime` for bookings and `deceasedName` for condolence bookings) as a two-phase rollout: a rules-only PR (`PR-13.4a`) merged and deployed via `deploy-rules` ahead of the UI PR (`PR-13.4b`), so cached clients continue submitting bookings without breakage while Firestore security rules are ready to validate the new fields. Previously, `validContactMessage` and `validIdentifiedMessage` in `firestore.rules` strictly allow-listed only `bookingType` and `preferredDate` for bookings.
+- **Decision:**
+  1. **Allow-list & scope (`firestore.rules` — `validContactMessage`):** Added `preferredTime` and `deceasedName` to the `contact_messages` key allow-list (`hasOnly`) and explicitly rejected both keys on legacy (no-category) and anonymous (`anonymous: true`) messages.
+  2. **Booking & condolence validation (`firestore.rules` — `validIdentifiedMessage`):**
+     - Allowed optional `preferredTime` on `kind == 'booking'` messages validated as 24-hour `HH:MM` (`^([01][0-9]|2[0-3]):[0-5][0-9]$`).
+     - Allowed optional `deceasedName` strictly when `kind == 'booking'` and `bookingType == 'condolence'`, validated as a non-whitespace-only string of `2..80` characters (`size() >= 2 && size() <= 80 && matches('[\\s\\S]*\\S[\\s\\S]*')`).
+     - Rejected both `preferredTime` and `deceasedName` on all non-booking identified messages (`general`, `complaint`, `suggestion`), and rejected `deceasedName` on non-condolence bookings (e.g. `wedding` or omitted `bookingType`).
+     - Kept both fields optional at the rules layer for two-phase rollout compatibility with cached clients prior to `PR-13.4b`, preserved `meta/contact_rate` 10-second throttling and `validContactMessageUpdate` immutability, and used simple type/size/regex guards well within Firestore's 1,000-expression limit.
+  3. **Emulator tests (`tool/rules_test/rules.test.mjs`):** Added ADR-177 tests verifying valid `preferredTime` and `deceasedName` (including worst-case max-size condolence booking payloads and backwards-compatible omission), malformed values, non-condolence/non-booking/anonymous/legacy rejections, and admin update immutability.
+- **Consequences:** Firestore rules safely accept and validate `preferredTime` and `deceasedName` ahead of `PR-13.4b` with zero UI/Dart/bundle changes and zero breakage for live clients. Covered by `tool/rules_test/rules.test.mjs`.
+
+
 
 
 
