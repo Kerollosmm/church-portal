@@ -1,9 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' show Tristate;
 
 import 'package:church_portal/core/launch.dart';
 
+import 'package:flutter/semantics.dart' show SemanticsRole;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -18,6 +20,7 @@ import 'package:church_portal/core/theme.dart';
 import 'package:church_portal/data/readings_store.dart';
 import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/coptic_calendar.dart';
+import 'package:church_portal/domain/daily_verse.dart';
 import 'package:church_portal/domain/occasion_theme.dart' show ThemePresets, contrastRatio;
 import 'package:church_portal/domain/time_format.dart';
 import 'package:church_portal/state/providers.dart';
@@ -515,10 +518,16 @@ void main() {
 
         expect(tester.takeException(), isNull);
 
-        // Header controls scale factor is clamped <= 1.5
+        // Header controls and sticky jump bar allow up to 2.0x OS text scaling (WCAG 1.4.4, ADR-171)
         final fontCtrl = tester.element(find.byKey(const Key('fontSizeControl')));
         final headerScaler = MediaQuery.textScalerOf(fontCtrl);
-        expect(headerScaler.scale(16) / 16, lessThanOrEqualTo(1.5));
+        expect(headerScaler.scale(16) / 16, lessThanOrEqualTo(2.0));
+        expect(headerScaler.scale(16) / 16, closeTo(2.0, 0.01));
+
+        final jumpBar = tester.element(find.byKey(const Key('readingsJumpBar')));
+        final jumpBarScaler = MediaQuery.textScalerOf(jumpBar);
+        expect(jumpBarScaler.scale(16) / 16, lessThanOrEqualTo(2.0));
+        expect(jumpBarScaler.scale(16) / 16, closeTo(2.0, 0.01));
 
         // Scroll down to bring reading card into view in SliverList
         final itemTitle = lang == 'ar' ? 'المزمور' : 'Psalm';
@@ -555,10 +564,11 @@ void main() {
 
         expect(tester.takeException(), isNull);
 
-        // Header controls scale factor is clamped <= 1.5
+        // Header controls allow up to 2.0x OS text scaling (WCAG 1.4.4, ADR-171)
         final fontCtrl = tester.element(find.byKey(const Key('fontSizeControl')));
         final headerScaler = MediaQuery.textScalerOf(fontCtrl);
-        expect(headerScaler.scale(16) / 16, lessThanOrEqualTo(1.5));
+        expect(headerScaler.scale(16) / 16, lessThanOrEqualTo(2.0));
+        expect(headerScaler.scale(16) / 16, closeTo(2.0, 0.01));
 
         // Verse tab body textScaler is clamped to 2.5
         final verseBody = tester.element(find.byType(SingleChildScrollView));
@@ -1992,6 +2002,358 @@ void main() {
         expect(cacheDecodes, 0);
       },
     );
+  });
+
+  group('WCAG 2.2 semantics, 200% scaling, and 48dp touch targets (ADR-171)', () {
+    testWidgets('tab bar and tabs expose tabBar/tab roles and toggle selected state', (tester) async {
+      final sem = tester.ensureSemantics();
+      try {
+        await tester.pumpWidget(buildTestWidget(
+          installEnv: FakeInstallEnv(),
+          dateIso: '2026-11-08',
+          locale: const Locale('en'),
+        ));
+        await tester.pumpAndSettle();
+
+        final tabBarFinder = find.byWidgetPredicate(
+          (w) => w is Semantics && w.properties.role == SemanticsRole.tabBar,
+        );
+        expect(tabBarFinder, findsOneWidget);
+        expect(
+          tester.getSemantics(tabBarFinder).getSemanticsData().role,
+          SemanticsRole.tabBar,
+        );
+
+        final katamerosTab = find.byKey(const Key('katamerosTabButton'));
+        final verseTab = find.byKey(const Key('verseTabButton'));
+
+        var katData = tester.getSemantics(katamerosTab).getSemanticsData();
+        var verseData = tester.getSemantics(verseTab).getSemanticsData();
+        expect(katData.role, SemanticsRole.tab);
+        expect(katData.flagsCollection.isButton, isTrue);
+        expect(katData.flagsCollection.isSelected, Tristate.isTrue);
+        expect(verseData.role, SemanticsRole.tab);
+        expect(verseData.flagsCollection.isButton, isTrue);
+        expect(verseData.flagsCollection.isSelected, Tristate.isFalse);
+
+        await tester.tap(verseTab);
+        await tester.pumpAndSettle();
+
+        katData = tester.getSemantics(katamerosTab).getSemanticsData();
+        verseData = tester.getSemantics(verseTab).getSemanticsData();
+        expect(katData.flagsCollection.isSelected, Tristate.isFalse);
+        expect(verseData.flagsCollection.isSelected, Tristate.isTrue);
+      } finally {
+        sem.dispose();
+      }
+    });
+
+    testWidgets('jump bar chips expose button and selected semantics and toggle on tap', (tester) async {
+      final sem = tester.ensureSemantics();
+      try {
+        tester.view.physicalSize = const Size(800, 1400);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        await tester.pumpWidget(buildTestWidget(
+          installEnv: FakeInstallEnv(),
+          dateIso: '2026-11-08',
+          locale: const Locale('en'),
+        ));
+        await tester.pumpAndSettle();
+
+        final firstChip = find.byKey(const ValueKey('jumpChip_section_vespers'));
+        final secondChip = find.byKey(const ValueKey('jumpChip_reading_liturgy_0'));
+
+        var firstData = tester.getSemantics(firstChip).getSemanticsData();
+        var secondData = tester.getSemantics(secondChip).getSemanticsData();
+        expect(firstData.flagsCollection.isButton, isTrue);
+        expect(firstData.flagsCollection.isSelected, Tristate.isTrue);
+        expect(secondData.flagsCollection.isButton, isTrue);
+        expect(secondData.flagsCollection.isSelected, Tristate.isFalse);
+
+        await tester.tap(secondChip);
+        await tester.pumpAndSettle();
+
+        firstData = tester.getSemantics(firstChip).getSemanticsData();
+        secondData = tester.getSemantics(secondChip).getSemanticsData();
+        expect(firstData.flagsCollection.isSelected, Tristate.isFalse);
+        expect(secondData.flagsCollection.isSelected, Tristate.isTrue);
+      } finally {
+        sem.dispose();
+      }
+    });
+
+    testWidgets('date header, commemoration, section headers, and passage titles expose header semantics',
+        (tester) async {
+      final sem = tester.ensureSemantics();
+      try {
+        tester.view.physicalSize = const Size(800, 2000);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        await tester.pumpWidget(buildTestWidget(
+          installEnv: FakeInstallEnv(),
+          dateIso: '2026-11-08',
+          locale: const Locale('en'),
+        ));
+        await tester.pumpAndSettle();
+
+        expect(
+          tester.getSemantics(find.byKey(const Key('readingsDateHeaderText'))).getSemanticsData().flagsCollection.isHeader,
+          isTrue,
+        );
+        expect(
+          tester.getSemantics(find.text('Feast of the Three Major Feasts')).getSemanticsData().flagsCollection.isHeader,
+          isTrue,
+        );
+        expect(
+          tester
+              .getSemantics(
+                find.descendant(
+                  of: find.byKey(const ValueKey('section_vespers')),
+                  matching: find.text('Vespers'),
+                ),
+              )
+              .getSemanticsData()
+              .flagsCollection
+              .isHeader,
+          isTrue,
+        );
+        expect(
+          tester.getSemantics(find.text('Psalm').first).getSemanticsData().flagsCollection.isHeader,
+          isTrue,
+        );
+      } finally {
+        sem.dispose();
+      }
+    });
+
+    for (final lang in const ['ar', 'en']) {
+      testWidgets('fontSizeReset exposes button role, enabled state, and localized label ($lang)', (tester) async {
+        final sem = tester.ensureSemantics();
+        try {
+          await tester.pumpWidget(buildTestWidget(
+            installEnv: FakeInstallEnv(),
+            dateIso: '2026-11-08',
+            locale: Locale(lang),
+          ));
+          await tester.pumpAndSettle();
+
+          final expectedPrefix = lang == 'ar' ? 'إعادة ضبط حجم الخط' : 'Reset text size';
+          final resetFinder = find.byKey(const Key('fontSizeReset'));
+
+          var resetData = tester.getSemantics(resetFinder).getSemanticsData();
+          expect(resetData.flagsCollection.isButton, isTrue);
+          expect(resetData.flagsCollection.isEnabled, Tristate.isFalse);
+          expect(resetData.label, '$expectedPrefix 100%');
+
+          await tester.tap(find.byKey(const Key('fontSizePlus')));
+          await tester.pumpAndSettle();
+
+          resetData = tester.getSemantics(resetFinder).getSemanticsData();
+          expect(resetData.flagsCollection.isButton, isTrue);
+          expect(resetData.flagsCollection.isEnabled, Tristate.isTrue);
+          expect(resetData.label, '$expectedPrefix 115%');
+
+          await tester.tap(resetFinder);
+          await tester.pumpAndSettle();
+
+          resetData = tester.getSemantics(resetFinder).getSemanticsData();
+          expect(resetData.flagsCollection.isEnabled, Tristate.isFalse);
+          expect(resetData.label, '$expectedPrefix 100%');
+        } finally {
+          sem.dispose();
+        }
+      });
+    }
+
+    testWidgets('loading, error, invalid-date, and verse loading/empty states expose liveRegion semantics',
+        (tester) async {
+      final sem = tester.ensureSemantics();
+      try {
+        // 1. Katameros loading state
+        final pending = Completer<http.Response>();
+        final loadingStore = ReadingsStore(
+          baseUrl: 'https://hosting.example',
+          katamerosApiBase: 'https://katameros.example/readings/gregorian',
+          client: MockClient((_) => pending.future),
+        );
+        addTearDown(loadingStore.close);
+
+        await tester.pumpWidget(
+          ProviderScope(
+            key: const ValueKey('live-region-katameros'),
+            overrides: [
+              installEnvProvider.overrideWithValue(FakeInstallEnv()),
+              nowProvider.overrideWith((ref) => Stream.value(DateTime.utc(2026, 11, 8, 10))),
+            ],
+            child: MaterialApp(
+              locale: const Locale('en'),
+              supportedLocales: const [Locale('ar'), Locale('en')],
+              localizationsDelegates: appLocalizationsDelegates,
+              theme: buildTheme(const Locale('en')),
+              home: Scaffold(body: ReadingsPage(dateIso: '2026-12-25', store: loadingStore)),
+            ),
+          ),
+        );
+        await tester.pump();
+
+        final skeletonFinder = find.byWidgetPredicate((w) => w.runtimeType.toString() == 'SkeletonList');
+        final loadingData = tester.getSemantics(skeletonFinder).getSemanticsData();
+        expect(loadingData.flagsCollection.isLiveRegion, isTrue);
+        expect(loadingData.label, contains('Loading readings'));
+
+        // 2. Katameros error state (complete pending with 404 -> notAvailable)
+        pending.complete(http.Response('Not Found', 404));
+        await tester.pumpAndSettle();
+
+        final errorTextFinder = find.text('Readings for this date are not available right now.');
+        expect(errorTextFinder, findsOneWidget);
+        expect(tester.getSemantics(errorTextFinder).getSemanticsData().flagsCollection.isLiveRegion, isTrue);
+
+        // 3. Invalid-date state
+        await tester.pumpWidget(
+          ProviderScope(
+            key: const ValueKey('live-region-invalid-date'),
+            overrides: [
+              installEnvProvider.overrideWithValue(FakeInstallEnv()),
+              nowProvider.overrideWith((ref) => Stream.value(DateTime.utc(2026, 11, 8, 10))),
+            ],
+            child: MaterialApp(
+              locale: const Locale('en'),
+              supportedLocales: const [Locale('ar'), Locale('en')],
+              localizationsDelegates: appLocalizationsDelegates,
+              theme: buildTheme(const Locale('en')),
+              home: Scaffold(body: ReadingsPage(dateIso: 'not-a-date', store: loadingStore)),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final invalidNotice = find.byKey(const Key('readingsInvalidDateNotice'));
+        expect(invalidNotice, findsOneWidget);
+        expect(tester.getSemantics(invalidNotice).getSemanticsData().flagsCollection.isLiveRegion, isTrue);
+
+        // 4. Verse loading state
+        final verseCompleter = Completer<List<Verse>>();
+        await tester.pumpWidget(
+          ProviderScope(
+            key: const ValueKey('live-region-verse'),
+            overrides: [
+              installEnvProvider.overrideWithValue(FakeInstallEnv()),
+              nowProvider.overrideWith((ref) => Stream.value(DateTime.utc(2026, 11, 8, 10))),
+              dailyVersesProvider.overrideWith((ref) => verseCompleter.future),
+            ],
+            child: MaterialApp(
+              locale: const Locale('en'),
+              supportedLocales: const [Locale('ar'), Locale('en')],
+              localizationsDelegates: appLocalizationsDelegates,
+              theme: buildTheme(const Locale('en')),
+              home: Scaffold(body: ReadingsPage(dateIso: '2026-11-08', initialTab: 'verse', store: loadingStore)),
+            ),
+          ),
+        );
+        await tester.pump();
+
+        final verseLoadingNode = tester.getSemantics(find.byType(CircularProgressIndicator)).getSemanticsData();
+        expect(verseLoadingNode.flagsCollection.isLiveRegion, isTrue);
+        expect(verseLoadingNode.label, contains('Loading readings'));
+
+        // 5. Verse empty state
+        verseCompleter.complete(const <Verse>[]);
+        await tester.pumpAndSettle();
+
+        final emptyVerseFinder = find.text('No verse available for this day');
+        expect(emptyVerseFinder, findsOneWidget);
+        expect(tester.getSemantics(emptyVerseFinder).getSemanticsData().flagsCollection.isLiveRegion, isTrue);
+      } finally {
+        sem.dispose();
+      }
+    });
+
+    testWidgets('all header and jump-bar controls meet 48dp touch targets and androidTapTargetGuideline',
+        (tester) async {
+      final sem = tester.ensureSemantics();
+      try {
+        tester.view.physicalSize = const Size(400, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        // Use a non-today date and 1.15x reader scale so both Today button and fontSizeReset are active.
+        final env = FakeInstallEnv(storage: {
+          readingFontScaleStorageKey: {'scale': 1.15},
+        });
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              installEnvProvider.overrideWithValue(env),
+              nowProvider.overrideWith((ref) => Stream.value(DateTime.utc(2026, 11, 10, 10))),
+            ],
+            child: MaterialApp(
+              locale: const Locale('en'),
+              supportedLocales: const [Locale('ar'), Locale('en')],
+              localizationsDelegates: appLocalizationsDelegates,
+              theme: buildTheme(const Locale('en')),
+              home: const Scaffold(body: ReadingsPage(dateIso: '2026-11-08')),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        for (final key in const [
+          Key('prevDayButton'),
+          Key('pickReadingsDateButton'),
+          Key('nextDayButton'),
+          Key('katamerosTabButton'),
+          Key('verseTabButton'),
+          Key('fontSizeMinus'),
+          Key('fontSizeReset'),
+          Key('fontSizePlus'),
+          Key('readingsHeaderTodayButton'),
+          Key('readingsWhatsappShare'),
+          Key('shareReadingButton'),
+        ]) {
+          final size = tester.getSize(find.byKey(key));
+          expect(size.width, greaterThanOrEqualTo(48.0), reason: '$key width=${size.width}');
+          expect(size.height, greaterThanOrEqualTo(48.0), reason: '$key height=${size.height}');
+        }
+
+        for (final chipKey in const [
+          ValueKey('jumpChip_section_vespers'),
+          ValueKey('jumpChip_reading_liturgy_0'),
+        ]) {
+          final size = tester.getSize(find.byKey(chipKey));
+          expect(size.width, greaterThanOrEqualTo(48.0), reason: '$chipKey width=${size.width}');
+          expect(size.height, greaterThanOrEqualTo(48.0), reason: '$chipKey height=${size.height}');
+        }
+
+        await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
+      } finally {
+        sem.dispose();
+      }
+    });
+
+    testWidgets('header and jump bar clamp OS text scaling at 2.0x when OS scale exceeds 200%', (tester) async {
+      tester.view.physicalSize = const Size(320, 640);
+      tester.view.devicePixelRatio = 1.0;
+      tester.platformDispatcher.textScaleFactorTestValue = 2.5;
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+
+      await tester.pumpWidget(buildTestWidget(
+        installEnv: FakeInstallEnv(),
+        dateIso: '2026-11-08',
+        locale: const Locale('ar'),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      final headerScale = MediaQuery.textScalerOf(tester.element(find.byKey(const Key('fontSizeControl')))).scale(16) / 16;
+      final jumpScale = MediaQuery.textScalerOf(tester.element(find.byKey(const Key('readingsJumpBar')))).scale(16) / 16;
+      expect(headerScale, closeTo(2.0, 0.01));
+      expect(jumpScale, closeTo(2.0, 0.01));
+    });
   });
 }
 
