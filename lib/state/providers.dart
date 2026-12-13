@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
+import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform, kIsWeb, visibleForTesting;
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart';
@@ -24,6 +24,7 @@ import '../data/content_repository.dart';
 import '../data/error_reporting.dart';
 import '../data/firebase_bootstrap.dart';
 import '../data/media_repository.dart';
+import '../data/readings_store.dart';
 import '../data/reminder_store.dart';
 import '../data/synaxarium_source.dart';
 import '../domain/assistant_settings.dart';
@@ -639,6 +640,53 @@ final liturgicalDayProvider = Provider<LiturgicalDay>((ref) {
 
 /// Reads /data/today.json (overridden in tests).
 final synaxariumSourceProvider = Provider<SynaxariumSource>((ref) => SynaxariumSource());
+
+/// Shared Katameros readings store (ADR-168) keeping `_memoryCache` alive
+/// across `/readings/:date` route transitions and failing fast when offline.
+final readingsStoreProvider = Provider<ReadingsStore>((ref) {
+  ref.listen<AsyncValue<bool>>(connectivityProvider, (_, _) {});
+  final store = ReadingsStore(
+    isOffline: () {
+      final online = ref.read(connectivityProvider).value ?? ref.read(connectivityEnvProvider).isOnline;
+      return !online;
+    },
+  );
+  ref.onDispose(store.close);
+  return store;
+});
+
+/// True on platforms without Android WorkManager background readings prefetch
+/// (web and iOS, ADR-168).
+@visibleForTesting
+bool shouldRunForegroundReadingsPrefetch({
+  bool isWeb = kIsWeb,
+  TargetPlatform? platform,
+}) =>
+    isWeb || (platform ?? defaultTargetPlatform) == TargetPlatform.iOS;
+
+/// Overridable platform check for [readingsIdlePrefetchProvider].
+final readingsPrefetchPlatformSupportedProvider = Provider<bool>(
+  (ref) => shouldRunForegroundReadingsPrefetch(),
+);
+
+/// Post-`app-content-ready` idle gate for foreground readings prefetch
+/// (overridable in tests).
+final readingsPrefetchIdleGateProvider = Provider<Future<void> Function()>(
+  (ref) => () => ContentReady.whenIdle,
+);
+
+/// Bounded once-per-Cairo-day 3-day foreground readings prefetch on web and
+/// iOS after [ContentReady.whenIdle] when online (ADR-168).
+final readingsIdlePrefetchProvider = FutureProvider<bool>((ref) async {
+  if (!ref.watch(readingsPrefetchPlatformSupportedProvider)) return false;
+  if (!ref.watch(repositoryProvider).isLive) return false;
+  final online = ref.watch(connectivityProvider).value ?? ref.read(connectivityEnvProvider).isOnline;
+  if (!online) return false;
+  final today = ref.watch(cairoDateProvider);
+  await ref.read(readingsPrefetchIdleGateProvider)();
+  if (!ref.mounted) return false;
+  return ref.read(readingsStoreProvider).prefetchForegroundWindow(todayCairo: today);
+});
 
 /// The Katameros commemoration (/data/today.json), loaded after the page is
 /// complete and idle; empty in seed mode (no Firebase: offline or tests).
