@@ -328,6 +328,7 @@ class ReadingPassageCard extends StatelessWidget {
             ),
             child: Text(
               formattedRef,
+              textDirection: item.isReferenceRtl(isAr) ? TextDirection.rtl : TextDirection.ltr,
               style: TextStyle(
                 fontSize: 12,
                 fontWeight: FontWeight.w600,
@@ -339,11 +340,12 @@ class ReadingPassageCard extends StatelessWidget {
     );
   }
 
-  Widget _buildItalicNote(String note) {
+  Widget _buildItalicNote(String note, {required bool isRtl}) {
     return Padding(
       padding: const EdgeInsets.only(top: 8),
       child: Text(
         note,
+        textDirection: isRtl ? TextDirection.rtl : TextDirection.ltr,
         style: TextStyle(
           fontSize: 13,
           fontStyle: FontStyle.italic,
@@ -398,12 +400,13 @@ class ReadingPassageCard extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 _buildHeader(),
-                if (intro.isNotEmpty) _buildItalicNote(intro),
+                if (intro.isNotEmpty) _buildItalicNote(intro, isRtl: item.isIntroRtl(isAr)),
                 if (text.isNotEmpty)
                   Padding(
                     padding: const EdgeInsets.only(top: 8),
                     child: Text(
                       text,
+                      textDirection: item.isTextRtl(isAr) ? TextDirection.rtl : TextDirection.ltr,
                       style: TextStyle(
                         fontSize: 14.5,
                         height: 1.6,
@@ -411,7 +414,7 @@ class ReadingPassageCard extends StatelessWidget {
                       ),
                     ),
                   ),
-                if (conclusion.isNotEmpty) _buildItalicNote(conclusion),
+                if (conclusion.isNotEmpty) _buildItalicNote(conclusion, isRtl: item.isConclusionRtl(isAr)),
               ],
             ),
           ),
