@@ -10,6 +10,7 @@ import '../../domain/item_detail.dart';
 import '../../domain/models.dart';
 import '../../domain/reminders.dart';
 import '../../domain/schedule.dart' show ValidityWindow, isWithinValidityDates, nextValidWeeklyStart;
+import '../../domain/time_format.dart';
 import '../../state/providers.dart';
 import '../widgets/cards.dart';
 import '../widgets/common.dart';
@@ -55,6 +56,7 @@ class EducationPage extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final cairoDate = ref.watch(cairoDateProvider);
     final cairoNow = CairoTime.fromInstant(cairoDate);
+    final meetings = ref.watch(meetingsProvider).value;
     // FR-E-03: meetings held today (Cairo calendar) get a "Today" badge.
     final todayWeekday = cairoNow.weekday;
     bool isCurrent(Meeting m) =>
@@ -62,8 +64,12 @@ class EducationPage extends ConsumerWidget {
     return PageBody(
       eager: (highlightId ?? '').isNotEmpty,
       header: CustomizablePageHeader(
-          pageKey: CustomizablePages.education,
-          title: context.tr('education'), subtitle: context.tr('dir_edu'), icon: Icons.school_rounded),
+        pageKey: CustomizablePages.education,
+        title: context.tr('education'),
+        subtitle: context.tr('dir_edu'),
+        icon: Icons.school_rounded,
+        lastUpdated: meetings == null ? null : latestUpdatedAt([for (final m in meetings) m.updatedAt]),
+      ),
       children: [
         const PageIntro(pageKey: CustomizablePages.education),
         AsyncSection<List<Meeting>>(

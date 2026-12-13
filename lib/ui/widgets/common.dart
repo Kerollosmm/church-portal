@@ -114,6 +114,7 @@ class PageHeader extends ConsumerWidget {
   final IconData? icon;
   final Widget? portrait;
   final String backdrop;
+  final DateTime? lastUpdated;
   const PageHeader({
     super.key,
     required this.title,
@@ -122,6 +123,7 @@ class PageHeader extends ConsumerWidget {
     this.accent,
     this.portrait,
     this.backdrop = ArtAssets.heroWide,
+    this.lastUpdated,
   });
 
   @override
@@ -169,6 +171,24 @@ class PageHeader extends ConsumerWidget {
                         child: TitleRibbon(sub),
                       ),
                     ],
+                    if (lastUpdated != null) ...[
+                      const SizedBox(height: 10),
+                      TextScrim(
+                        bleed: const EdgeInsets.symmetric(horizontal: 36, vertical: 16),
+                        child: Text(
+                          '${context.tr('lastUpdated')}: ${formatDateTime(lastUpdated!, arabic: context.isAr)}',
+                          key: const Key('pageHeaderLastUpdated'),
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            color: context.pal.muted,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w500,
+                            height: 1.4,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ),
+                    ],
                   ],
                 ),
               ),
@@ -190,7 +210,15 @@ class CustomizablePageHeader extends ConsumerWidget {
   final String title;
   final String? subtitle;
   final IconData? icon;
-  const CustomizablePageHeader({super.key, required this.pageKey, required this.title, this.subtitle, this.icon});
+  final DateTime? lastUpdated;
+  const CustomizablePageHeader({
+    super.key,
+    required this.pageKey,
+    required this.title,
+    this.subtitle,
+    this.icon,
+    this.lastUpdated,
+  });
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -205,6 +233,7 @@ class CustomizablePageHeader extends ConsumerWidget {
       subtitle: st.isNotEmpty ? st : subtitle,
       icon: icon,
       accent: context.trOrNull('accent_$pageKey'),
+      lastUpdated: lastUpdated,
     );
   }
 }
