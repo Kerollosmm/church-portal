@@ -17,6 +17,8 @@ void main() {
 
   testWidgets('opening /mass-schedule?day=friday selects Friday tab even during an active replacing season',
       _testDayDeepLinkOverridesReplacingSeason);
+  testWidgets('opening /mass-schedule?season=0 keeps weekly schedule even during an active replacing season',
+      _testSeasonZeroDeepLinkOverridesReplacingSeason);
   testWidgets('opening /mass-schedule?season=1 activates seasonal view and invalid query params fall back safely',
       _testSeasonDeepLinkAndInvalidFallback);
   testWidgets('updating route query params syncs the mounted MassSchedulePage tab, season switch, and audience filter',
@@ -154,6 +156,19 @@ Future<void> _testDayDeepLinkOverridesReplacingSeason(WidgetTester tester) async
   expect([modeToggle.selected.single, _chipByLabel(tester, 'Friday').selected], const [false, true]);
   expect(find.text('Friday Mass'), findsOneWidget);
   expect(find.text('Sunday Mass'), findsNothing);
+}
+
+Future<void> _testSeasonZeroDeepLinkOverridesReplacingSeason(WidgetTester tester) async {
+  await _pumpRouterApp(
+    tester,
+    seasons: [_lentSeason(replacesRegular: true)],
+    initialRoute: '/mass-schedule?season=0&lang=en',
+  );
+
+  final modeToggle = tester.widget<SegmentedButton<bool>>(find.byKey(const Key('scheduleModeToggle')));
+  expect([modeToggle.selected.single, _chipByLabel(tester, 'All').selected], const [false, true]);
+  expect(find.text('Friday Mass'), findsOneWidget);
+  expect(find.text('Sunday Mass'), findsOneWidget);
 }
 
 Future<void> _testSeasonDeepLinkAndInvalidFallback(WidgetTester tester) async {
