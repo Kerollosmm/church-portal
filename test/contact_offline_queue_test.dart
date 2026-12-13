@@ -857,18 +857,21 @@ void main() {
       await tester.tap(find.byKey(const Key('contactSendButton')));
       await tester.pump();
 
-      // Attempt 1 failed with permission-denied -> waiting 11 s with draft preserved and «جارٍ الإرسال…».
+      // Attempt 1 failed with permission-denied -> waiting 11 s with draft preserved, «جارٍ الإرسال…», and immediate countdown banner.
       expect(repo.submitCount, 1);
       expect(find.text('جارٍ الإرسال…'), findsOneWidget);
       expect(find.text(msgText), findsOneWidget);
-      expect(find.byKey(const Key('contactStatusBanner')), findsNothing);
+      final retryBanner = find.byKey(const Key('contactStatusBanner'));
+      expect(retryBanner, findsOneWidget);
+      expect(find.descendant(of: retryBanner, matching: find.textContaining('١١')), findsOneWidget);
       expect(tester.widget<FilledButton>(find.byKey(const Key('contactSendButton'))).onPressed, isNull);
 
-      // At 10 s it must still be waiting (no second attempt yet).
+      // At 10 s it must still be waiting (no second attempt yet), countdown at ١.
       await tester.pump(const Duration(seconds: 10));
       expect(repo.submitCount, 1);
       expect(find.text('جارٍ الإرسال…'), findsOneWidget);
       expect(find.text(msgText), findsOneWidget);
+      expect(find.descendant(of: retryBanner, matching: find.textContaining('١')), findsOneWidget);
 
       // At 11 s the single retry fires and succeeds.
       await tester.pump(const Duration(seconds: 1));
@@ -923,6 +926,12 @@ void main() {
         await tester.tap(find.byKey(const Key('contactSendButton')));
         await tester.pump();
         expect(repo.submitCount, 1);
+        final waitBanner = find.byKey(const Key('contactStatusBanner'));
+        expect(waitBanner, findsOneWidget);
+        expect(
+          find.descendant(of: waitBanner, matching: find.textContaining(locale.languageCode == 'ar' ? '١١' : '11')),
+          findsOneWidget,
+        );
 
         await tester.pump(const Duration(seconds: 11));
         await tester.pumpAndSettle();

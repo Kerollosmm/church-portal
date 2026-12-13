@@ -97,10 +97,50 @@ class _InfoColumn extends StatelessWidget {
   final bool showInfo, showSocial;
   const _InfoColumn({required this.s, this.showInfo = true, this.showSocial = true});
 
+  bool get _hasSocials =>
+      [s.whatsappChannel, s.whatsapp, s.facebook, s.youtube, s.instagram].any((u) => u.isNotEmpty);
+
+  Widget _buildAddressActions(BuildContext context, String address) => Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          FilledButton.icon(
+            key: const Key('addressDirectionsBtn'),
+            onPressed: () => openUrl(mapsDirectionsUrl(s)),
+            icon: const Icon(Icons.directions),
+            label: Text(context.tr('directions')),
+          ),
+          OutlinedButton.icon(
+            key: const Key('addressOpenMapsBtn'),
+            onPressed: () => openUrl(mapsSearchUrl(s)),
+            icon: const Icon(Icons.location_on_outlined),
+            label: Text(context.tr('openInMaps')),
+          ),
+          if (address.isNotEmpty)
+            OutlinedButton.icon(
+              key: const Key('addressCopyBtn'),
+              style: OutlinedButton.styleFrom(
+                backgroundColor: context.pal.surfaceAlt,
+                foregroundColor: context.pal.ink,
+                side: BorderSide(color: context.pal.hairline),
+              ),
+              onPressed: () => copyTextWithFeedback(
+                context,
+                text: address,
+                copiedMessage: context.tr('copied'),
+                copyFailedMessage: address,
+              ),
+              icon: const Icon(Icons.copy_rounded, size: 18),
+              label: Text(context.tr('copyAddress')),
+            ),
+        ],
+      );
+
   @override
   Widget build(BuildContext context) {
+    final address = context.pick(s.addressAr, s.addressEn);
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      if (showInfo) ...[
+      if (showInfo && s.phones.isNotEmpty) ...[
       Card(
         child: Padding(
           padding: const EdgeInsets.all(16),
@@ -114,7 +154,7 @@ class _InfoColumn extends StatelessWidget {
       ),
       const SizedBox(height: 12),
       ],
-      if (showSocial) ...[
+      if (showSocial && _hasSocials) ...[
       Card(
         child: Padding(
           padding: const EdgeInsets.all(16),
@@ -164,12 +204,14 @@ class _InfoColumn extends StatelessWidget {
             Text(context.tr('address'),
                 style: TextStyle(fontWeight: FontWeight.w800, fontSize: 17, color: context.pal.primary)),
             const SizedBox(height: 6),
-            IconLine(Icons.location_on_outlined, context.pick(s.addressAr, s.addressEn),
+            IconLine(Icons.location_on_outlined, address,
                 style: const TextStyle(fontWeight: FontWeight.w700, height: 1.5)),
             const SizedBox(height: 10),
             Text(context.tr('transport'), style: const TextStyle(fontWeight: FontWeight.w800)),
             const SizedBox(height: 4),
             IconLine(Icons.directions_bus_outlined, context.pick(s.transportAr, s.transportEn)),
+            const SizedBox(height: 12),
+            _buildAddressActions(context, address),
           ]),
         ),
       ),
@@ -369,13 +411,29 @@ class _ContactFormState extends ConsumerState<ContactForm> {
     super.dispose();
   }
 
+  void _setRetryStatus(int seconds) {
+    if (!mounted) return;
+    setState(() {
+      _status = context.tr('contactRetryingIn', {'t': localDigits(context, '$seconds')});
+      _statusTone = _ContactStatusTone.retrying;
+    });
+  }
+
   Future<bool> _waitForThrottleRetry() async {
     if (!mounted) return false;
+    var remaining = _throttleRetryDelay.inSeconds;
+    _setRetryStatus(remaining);
     final completer = Completer<void>();
     _retryDelayCompleter = completer;
-    _retryTimer = Timer(_throttleRetryDelay, () {
-      _retryTimer = null;
-      if (!completer.isCompleted) completer.complete();
+    _retryTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      remaining--;
+      if (!mounted || remaining <= 0) {
+        timer.cancel();
+        _retryTimer = null;
+        if (!completer.isCompleted) completer.complete();
+        return;
+      }
+      _setRetryStatus(remaining);
     });
     await completer.future;
     if (identical(_retryDelayCompleter, completer)) {
@@ -1171,10 +1229,10 @@ class _ContactFormState extends ConsumerState<ContactForm> {
                     decoration: BoxDecoration(
                       color: switch (visibleTone) {
                         _ContactStatusTone.success => context.pal.success.withValues(alpha: 0.1),
-                        _ContactStatusTone.queued => context.pal.notice,
+                        _ContactStatusTone.queued || _ContactStatusTone.retrying => context.pal.notice,
                         _ContactStatusTone.error => context.pal.alert.withValues(alpha: 0.1),
                       },
-                      border: visibleTone == _ContactStatusTone.queued
+                      border: (visibleTone == _ContactStatusTone.queued || visibleTone == _ContactStatusTone.retrying)
                           ? Border.all(color: context.pal.noticeEdge)
                           : null,
                       borderRadius: BorderRadius.circular(4),
@@ -1184,11 +1242,12 @@ class _ContactFormState extends ConsumerState<ContactForm> {
                         switch (visibleTone) {
                           _ContactStatusTone.success => Icons.check_circle,
                           _ContactStatusTone.queued => Icons.schedule_send_rounded,
+                          _ContactStatusTone.retrying => Icons.schedule_rounded,
                           _ContactStatusTone.error => Icons.error_outline,
                         },
                         color: switch (visibleTone) {
                           _ContactStatusTone.success => context.pal.success,
-                          _ContactStatusTone.queued => context.pal.noticeInk,
+                          _ContactStatusTone.queued || _ContactStatusTone.retrying => context.pal.noticeInk,
                           _ContactStatusTone.error => context.pal.alert,
                         },
                       ),
@@ -1196,7 +1255,7 @@ class _ContactFormState extends ConsumerState<ContactForm> {
                       Expanded(
                         child: Text(
                           visibleStatus,
-                          style: visibleTone == _ContactStatusTone.queued
+                          style: (visibleTone == _ContactStatusTone.queued || visibleTone == _ContactStatusTone.retrying)
                               ? TextStyle(color: context.pal.noticeInk, fontWeight: FontWeight.w600)
                               : null,
                         ),
@@ -1226,4 +1285,4 @@ class _ContactFormState extends ConsumerState<ContactForm> {
   }
 }
 
-enum _ContactStatusTone { success, queued, error }
+enum _ContactStatusTone { success, queued, retrying, error }
