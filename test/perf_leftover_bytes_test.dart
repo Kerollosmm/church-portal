@@ -471,7 +471,7 @@ void main() {
       await _releaseGateAndWaitForVerses(tester, container, gate);
 
       expect(tester.takeException(), isNull);
-      expect(find.byKey(const Key('verseWhatsappShare')), findsOneWidget);
+      expect(find.byKey(const Key('dailyVerseCard')), findsOneWidget);
     });
 
     testWidgets(
@@ -532,7 +532,7 @@ void main() {
       expect(tester.takeException(), isNull);
       expect(find.byType(CircularProgressIndicator), findsOneWidget);
       expect(find.text('آية عامة'), findsNothing);
-      expect(find.byKey(const Key('verseWhatsappShare')), findsNothing);
+      expect(find.byKey(const Key('dailyVerseCard')), findsNothing);
 
       seasonsController.add([
         Season(
@@ -619,7 +619,7 @@ void main() {
       expect(tester.takeException(), isNull);
       expect(find.byType(CircularProgressIndicator), findsNothing);
       expect(find.text('آية ثابتة'), findsOneWidget);
-      expect(find.byKey(const Key('verseWhatsappShare')), findsOneWidget);
+      expect(find.byKey(const Key('dailyVerseCard')), findsOneWidget);
     });
 
     testWidgets(
@@ -686,7 +686,7 @@ void main() {
       expect(tester.takeException(), isNull);
       expect(find.byType(CircularProgressIndicator), findsNothing);
       expect(find.text('ولد لنا ولد'), findsOneWidget);
-      expect(find.byKey(const Key('verseWhatsappShare')), findsOneWidget);
+      expect(find.byKey(const Key('dailyVerseCard')), findsOneWidget);
     });
   });
 }
