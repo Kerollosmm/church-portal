@@ -3290,6 +3290,18 @@ supersede them.
   3. **Emulator tests (`tool/rules_test/rules.test.mjs`):** Added ADR-177 tests verifying valid `preferredTime` and `deceasedName` (including worst-case max-size condolence booking payloads and backwards-compatible omission), malformed values, non-condolence/non-booking/anonymous/legacy rejections, and admin update immutability.
 - **Consequences:** Firestore rules safely accept and validate `preferredTime` and `deceasedName` ahead of `PR-13.4b` with zero UI/Dart/bundle changes and zero breakage for live clients. Covered by `tool/rules_test/rules.test.mjs`.
 
+## ADR-178 — Phase 13 PR-13.4b: Deep-Link Halls to Enhanced Contact Booking Form (UI Half) (`stitch/hall-booking-deeplink-ui-jm1-0dfe2df1-80df-4129-9b5d-5efbf3878c4d`)
+
+- **Context:** Following `PR-13.4a` (`ADR-177`, which allow-listed `preferredTime` and condolence `deceasedName` in `firestore.rules`), bereaved families still had no direct booking CTA on hall cards in `/public-services` or facility detail pages, `/contact` ignored `category`/`subtype` query parameters, and `ContactForm` / `validateContactForm` / `ContactDraft` / admin inbox lacked preferred time and deceased name support.
+- **Decision:**
+  1. **Public Services & Detail CTAs (`lib/ui/pages/public_services_page.dart`, `lib/ui/pages/item_detail_page.dart`):** Added a `Book hall` (`حجز قاعة`) `ActionChipButton` on `halls` facility cards and facility detail quick actions whenever `Sections.contactForm` is enabled, navigating to `/contact?category=c2&subtype=condolence`.
+  2. **Router Query Forwarding (`lib/router.dart`, `lib/router_pages_stub.dart`, `lib/router_pages_web.dart`):** Forwarded optional `category` and `subtype` query parameters from `/contact` into `ContactPage` and `ContactForm`.
+  3. **Domain Validation (`lib/domain/rules.dart`):** Extended `ContactField`, `ContactError`, `ContactFormInput`, and `validateContactForm` (via `_validateBookingFields` + `isValid24HourTime`) to require 24-hour `preferredTime` (`HH:MM`, rejecting times earlier than the current `CairoTime` clock on Cairo today) for bookings and `deceasedName` (`2–80` chars) strictly for `condolence` bookings, omitting `deceasedName` on non-condolence bookings and both fields on non-booking/anonymous/legacy messages to match `ADR-177` rules.
+  4. **Enhanced Booking UI & Offline Queue (`lib/ui/pages/contact_page.dart`, `lib/state/providers.dart`, `lib/core/l10n.dart`):** Pre-selected matching visible category/subtype from query params with safe fallback and `weddingBookingOff` (`ContactSettings.withoutWedding()`) respect; added a responsive 24-hour `preferredTime` picker beside `preferredDate` and a `deceasedName` input for condolence bookings; persisted both fields in `ContactDraft`; preserved default-unchecked PDPL consent, honeypot isolation, and 10-second `meta/contact_rate` retry.
+  5. **Admin Inbox (`lib/ui/admin/admin_screens.dart`):** Rendered `preferredTime` and `deceasedName` chips on booking cards and matched both (raw and localized time formats) in `messageMatchesQuery`.
+- **Consequences:** Families can launch a pre-filled condolence hall booking in one tap from `/public-services` or facility detail pages, with full Cairo-time validation, offline draft recovery, and admin inbox visibility/search, without touching `firestore.rules` or exceeding web bundle budgets. Covered by `test/hall_booking_deeplink_test.dart` and updated `test/custom_content_test.dart`.
+
+
 
 
 

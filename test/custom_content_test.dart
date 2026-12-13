@@ -747,13 +747,14 @@ void main() {
       expect(g.errors.keys, containsAll([ContactField.name, ContactField.contact]));
     });
 
-    test('bookings need a phone, an occasion and a date from today', () {
+    test('bookings need a phone, an occasion, a date from today, a time, and deceasedName for condolence', () {
       final c2 = d.bySlot('c2');
       var v = validateContactForm(ContactFormInput(
           name: 'Mina', email: 'm@x.org', message: 'Hall please', category: c2, preferredDate: '2026-10-01', today: '2026-11-01'));
       expect(v.errors[ContactField.phone], ContactError.phoneRequired);
       expect(v.errors[ContactField.subtype], ContactError.subtypeRequired);
       expect(v.errors[ContactField.date], ContactError.dateInvalid);
+      expect(v.errors[ContactField.time], ContactError.timeInvalid);
       v = validateContactForm(ContactFormInput(
           name: 'Mina',
           phone: '01012345678',
@@ -761,6 +762,8 @@ void main() {
           category: c2,
           bookingType: 'condolence',
           preferredDate: '2026-11-01',
+          preferredTime: '18:00',
+          deceasedName: 'Girgis Hanna',
           today: '2026-11-01'));
       expect(v.payload, {
         'category': 'c2',
@@ -771,6 +774,8 @@ void main() {
         'message': 'Hall please',
         'bookingType': 'condolence',
         'preferredDate': '2026-11-01',
+        'preferredTime': '18:00',
+        'deceasedName': 'Girgis Hanna',
       });
       expect(isValidIsoDate('2027-02-30'), isFalse);
       // Legacy callers (no category) keep the original payload shape.
@@ -962,6 +967,15 @@ void main() {
         '2026-11-02',
       );
 
+      await tester.tap(find.byKey(const Key('preferredTime')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('OK'));
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<TextField>(find.byKey(const Key('preferredTime'))).controller!.text,
+        '00:30',
+      );
+
       await tester.tap(find.byKey(const ValueKey('subtype-wedding')));
       await tester.enterText(find.widgetWithText(TextField, 'Name *'), 'Mina');
       await tester.enterText(find.widgetWithText(TextField, 'Mobile number *'), '01012345678');
@@ -972,6 +986,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(repo.sent.single['preferredDate'], '2026-11-02');
+      expect(repo.sent.single['preferredTime'], '00:30');
     });
   });
 
