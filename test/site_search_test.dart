@@ -183,6 +183,44 @@ void main() {
       expect(disabledHits.single.route, '/public-services?highlight=halls-off');
     });
 
+    test('does not leak detailsAr, detailsEn, or extraFields into search when detailsEnabled is false (ADR-176)', () {
+      const secretDetails = ItemDetails(
+        detailsEnabled: false,
+        detailsAr: 'كلمة-سرية-عربي',
+        detailsEn: 'ZZSecretDetailText',
+        extraFields: [CustomField(titleAr: 'ملحوظة', titleEn: 'Note', valueAr: 'قيمة-سرية', valueEn: 'ZZSecretExtra')],
+      );
+      final input = SiteSearchInput(
+        meetings: const [
+          Meeting(id: 'm1', stage: 'youth', nameAr: 'اجتماع عام', nameEn: 'Public Meeting', details: secretDetails),
+        ],
+        activities: const [
+          Activity(id: 'a1', titleAr: 'نشاط عام', titleEn: 'Public Activity', category: 'general', details: secretDetails),
+        ],
+        facilities: const [
+          Facility(id: 'f1', type: 'library', nameAr: 'مكتبة عامة', nameEn: 'Public Library', details: secretDetails),
+        ],
+        priests: const [
+          Priest(id: 'p1', name: 'أبونا مينا', nameEn: 'Fr. Mina', details: secretDetails),
+        ],
+        saints: const [
+          Saint(id: 's1', nameAr: 'مارمينا', nameEn: 'St. Mina', details: secretDetails),
+        ],
+        milestones: const [
+          Milestone(id: 'ms1', year: 2000, titleAr: 'محطة عامة', titleEn: 'Public Milestone', details: secretDetails),
+        ],
+      );
+
+      for (final secretQuery in const ['كلمة-سرية-عربي', 'ZZSecretDetailText', 'قيمة-سرية', 'ZZSecretExtra']) {
+        expect(searchSite(secretQuery, input), isEmpty, reason: 'secret query "$secretQuery" must not match');
+      }
+
+      // Public title fields still match and route to list highlight fallbacks.
+      final publicHits = searchSite('Public', input).expand((g) => g.items).toList();
+      expect(publicHits.map((h) => h.id), containsAll(['m1', 'a1', 'f1', 'ms1']));
+      expect(publicHits.every((h) => h.route.contains('?highlight=')), isTrue);
+    });
+
     test('SearchIndex.query matches searchSite across all groups and title-match ordering', () {
       final now = DateTime.utc(2026, 12, 5, 10, 0);
       final input = SiteSearchInput(

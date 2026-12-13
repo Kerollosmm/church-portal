@@ -553,7 +553,9 @@ class NotFoundPage extends StatelessWidget {
   }
   final pagesAsync = ref.watch(customPagesProvider);
   final pages = pagesAsync.value;
-  if (pages == null) return (waiting: pagesAsync.isLoading, hasPages: false);
+  // Check !hasError alongside isLoading: Riverpod 3 keeps isLoading true
+  // during automatic retry backoff on AsyncError.
+  if (pages == null) return (waiting: pagesAsync.isLoading && !pagesAsync.hasError, hasPages: false);
   final now = ref.watch(customScheduleNowProvider);
   return (waiting: false, hasPages: BuiltInSections.isNonEmpty(sid, pages, now: now));
 }
