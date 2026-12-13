@@ -8,6 +8,7 @@ import 'season_schedule.dart';
 
 export 'recurrence_schedule.dart';
 export 'schedule_index.dart';
+export 'season_mode.dart';
 export 'season_schedule.dart';
 
 class NextMassResult {
@@ -591,7 +592,12 @@ NextMassResult computeNextMass({
   final idx = index ?? ScheduleIndex(liturgies: liturgies, seasons: seasons);
   final cairoNow = CairoTime.fromInstant(now);
   final today = CairoTime.startOfDay(cairoNow);
-  final visibleSeasons = visibleSeasonsFor(seasons, now: now, includeUnannounced: includeUnannounced).toList();
+  final visibleSeasons = visibleSeasonsWithImminent(
+    seasons,
+    now: now,
+    imminentDays: 1,
+    includeUnannounced: includeUnannounced,
+  );
   final running = <LiturgyOccurrence>[];
   LiturgyOccurrence? next;
 
@@ -612,8 +618,8 @@ NextMassResult computeNextMass({
       seasons: sList,
       day: d,
       dayOffset: offset,
-      now: offset < 0 ? null : now,
-      includeUnannounced: offset < 0 ? true : includeUnannounced,
+      now: null,
+      includeUnannounced: true,
       priorDayCarryover: prevCarryover,
     );
     prevCarryover = resolved.carryover;
