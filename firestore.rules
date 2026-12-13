@@ -1497,13 +1497,15 @@ service cloud.firestore {
     // A public contact message. Legacy shape (no category): name + phone or
     // email, as before. With a category (ADR-028): the slot must exist and be
     // switched on and `kind` must match it; bookings need a phone and a
-    // preferred date (YYYY-MM-DD) and may name a subtype key; an anonymous
-    // message (only for a category that allows it, complaint / suggestion)
-    // carries NO name, phone or email key at all.
+    // preferred date (YYYY-MM-DD) and may name a subtype key, an optional
+    // 24-hour preferredTime (HH:MM), and — only when bookingType == 'condolence'
+    // — an optional deceasedName (2..80 non-whitespace chars, ADR-177); an
+    // anonymous message (only for a category that allows it, complaint /
+    // suggestion) carries NO name, phone or email key at all.
     function validContactMessage(d) {
       let cat = ('category' in d && contactIdOk(d.category)) ? contactCat(d.category) : null;
       return d.keys().hasOnly(['name', 'phone', 'email', 'message', 'lang', 'status', 'createdAt', 'category', 'kind',
-                               'anonymous', 'bookingType', 'preferredDate', 'deletedAt'])
+                               'anonymous', 'bookingType', 'preferredDate', 'preferredTime', 'deceasedName', 'deletedAt'])
         && d.keys().hasAll(['message', 'status', 'createdAt'])
         && (!('deletedAt' in d) || d.deletedAt == null)
         && d.message is string && d.message.size() >= 5 && d.message.size() <= 1000
@@ -1514,10 +1516,10 @@ service cloud.firestore {
         && (('category' in d)
               ? (cat is string && 'kind' in d && d.kind in ['general', 'booking', 'complaint', 'suggestion']
                  && cat.matches(d.kind + '\\x1f1\\x1f[\\s\\S]*'))
-              : !d.keys().hasAny(['kind', 'anonymous', 'bookingType', 'preferredDate']))
+              : !d.keys().hasAny(['kind', 'anonymous', 'bookingType', 'preferredDate', 'preferredTime', 'deceasedName']))
         && d.get('anonymous', false) is bool
         && (d.get('anonymous', false) == true
-              ? (!d.keys().hasAny(['name', 'phone', 'email', 'bookingType', 'preferredDate'])
+              ? (!d.keys().hasAny(['name', 'phone', 'email', 'bookingType', 'preferredDate', 'preferredTime', 'deceasedName'])
                  && cat is string && cat.matches('(complaint|suggestion)\\x1f1\\x1f1\\x1f[\\s\\S]*'))
               : validIdentifiedMessage(d));
     }
@@ -1536,8 +1538,13 @@ service cloud.firestore {
                  && d.get('preferredDate', '') is string
                  // A real calendar date in 2000–2099 (days per month; 29 Feb only in leap years).
                  && d.get('preferredDate', '').matches('20[0-9]{2}-((0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01])|(0[469]|11)-(0[1-9]|[12][0-9]|30)|02-(0[1-9]|1[0-9]|2[0-8]))|20(0[048]|[2468][048]|[13579][26])-02-29')
-                 && (!('bookingType' in d) || (d.bookingType is string && d.bookingType.matches('[a-z0-9_-]{1,30}'))))
-              : !d.keys().hasAny(['bookingType', 'preferredDate']));
+                 && (!('bookingType' in d) || (d.bookingType is string && d.bookingType.matches('[a-z0-9_-]{1,30}')))
+                 && (!('preferredTime' in d) || (d.preferredTime is string && d.preferredTime.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$')))
+                 && (!('deceasedName' in d)
+                     || (d.get('bookingType', '') == 'condolence'
+                         && d.deceasedName is string && d.deceasedName.size() >= 2 && d.deceasedName.size() <= 80
+                         && d.deceasedName.matches('[\\s\\S]*\\S[\\s\\S]*'))))
+              : !d.keys().hasAny(['bookingType', 'preferredDate', 'preferredTime', 'deceasedName']));
     }
   }
 }
