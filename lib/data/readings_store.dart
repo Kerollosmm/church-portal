@@ -37,6 +37,8 @@ class ReadingsStore {
   static const String prefix = 'church_portal_readings_';
   static const String defaultKatamerosApiBase = 'https://api.katameros.app/readings/gregorian';
   static const Duration fetchTimeout = Duration(seconds: 8);
+  static const int defaultPrefetchConcurrency = 4;
+  static const int maxPrefetchConcurrency = 4;
   final http.Client _client;
   final bool _ownsClient;
   final String _baseUrl;
@@ -44,6 +46,8 @@ class ReadingsStore {
   final FirestoreReadingReader _firestoreReader;
   @visibleForTesting
   final Future<void> Function(SharedPreferences prefs, String key, String value)? cacheWriter;
+  @visibleForTesting
+  final void Function(String dateIso)? onCacheDecode;
   final Map<String, DayReadings> _memoryCache = {};
 
   ReadingsStore({
@@ -52,6 +56,7 @@ class ReadingsStore {
     String? katamerosApiBase,
     FirestoreReadingReader? firestoreReader,
     this.cacheWriter,
+    this.onCacheDecode,
   })  : _client = client ?? http.Client(),
         _ownsClient = client == null,
         _baseUrl = _trimSlash(baseUrl ?? AppConfig.dataOrigin),
@@ -70,8 +75,9 @@ class ReadingsStore {
     }
   }
 
-  DayReadings? _tryDecodeCached(String? cachedJson) {
+  DayReadings? _tryDecodeCached(String dateIso, String? cachedJson) {
     if (cachedJson == null || cachedJson.isEmpty) return null;
+    onCacheDecode?.call(dateIso);
     try {
       final data = jsonDecode(cachedJson);
       final map = _asJsonMap(data);
@@ -86,6 +92,19 @@ class ReadingsStore {
     if (data is Map<String, dynamic>) return data;
     if (data is Map) return Map<String, dynamic>.from(data);
     return null;
+  }
+
+  /// Returns `true` when [dateIso] (`YYYY-MM-DD`) is already present in memory
+  /// or as a non-empty entry in local storage, without decoding JSON or
+  /// constructing [DayReadings].
+  Future<bool> hasFreshCachedReadings(
+    String dateIso, {
+    SharedPreferences? prefs,
+  }) async {
+    if (_memoryCache.containsKey(dateIso)) return true;
+    final sp = prefs ?? await SharedPreferences.getInstance();
+    final raw = sp.get('$prefix$dateIso');
+    return raw is String && raw.trim().isNotEmpty;
   }
 
   Future<void> _persistCache(SharedPreferences prefs, String dateIso, String payload) async {
@@ -179,7 +198,8 @@ class ReadingsStore {
     }
 
     final prefs = await SharedPreferences.getInstance();
-    final cached = _tryDecodeCached(prefs.getString('$prefix$dateIso'));
+    final rawCached = prefs.get('$prefix$dateIso');
+    final cached = _tryDecodeCached(dateIso, rawCached is String ? rawCached : null);
     if (!forceFetch && cached != null) {
       _memoryCache[dateIso] = cached;
       return ReadingsLoaded(cached, fromCache: true);
@@ -257,21 +277,60 @@ class ReadingsStore {
     return removed;
   }
 
+  Future<List<String>> _collectMissingPrefetchDates(
+    DateTime today, {
+    required int days,
+    required int startOffset,
+    required SharedPreferences prefs,
+  }) async {
+    final missingDates = <String>[];
+    for (var i = startOffset; i < startOffset + days; i++) {
+      final target = CairoTime.at(today.year, today.month, today.day + i);
+      final dateIso = isoDate(target);
+      if (!await hasFreshCachedReadings(dateIso, prefs: prefs)) {
+        missingDates.add(dateIso);
+      }
+    }
+    return missingDates;
+  }
+
+  Future<void> _prefetchDatesInPool(List<String> dates, int maxConcurrency) async {
+    if (dates.isEmpty) return;
+    final concurrency = maxConcurrency.clamp(1, maxPrefetchConcurrency);
+    final workerCount = concurrency < dates.length ? concurrency : dates.length;
+    var nextIndex = 0;
+    Future<void> runWorker() async {
+      while (nextIndex < dates.length) {
+        final dateIso = dates[nextIndex++];
+        await fetchReadings(dateIso);
+      }
+    }
+
+    await Future.wait(List.generate(workerCount, (_) => runWorker()));
+  }
+
   /// Prefetches [days] starting at `today + startOffset` (default 11 Cairo days:
-  /// yesterday through `+9` days, skipping already cached days) and prunes
-  /// cached days older than yesterday in Africa/Cairo time.
+  /// yesterday through `+9` days), skipping days that already pass
+  /// [hasFreshCachedReadings] without JSON decoding, fetching remaining days
+  /// through a bounded concurrency pool (capped at [maxPrefetchConcurrency]),
+  /// and pruning cached days older than yesterday in Africa/Cairo time.
   Future<void> prefetchUpcomingDays({
     DateTime? todayCairo,
     int days = 11,
     int startOffset = -1,
+    int maxConcurrency = defaultPrefetchConcurrency,
   }) async {
     CairoTime.ensureInitialized();
     final base = todayCairo == null ? CairoTime.now() : CairoTime.fromInstant(todayCairo);
     final today = CairoTime.startOfDay(base);
-    for (var i = startOffset; i < startOffset + days; i++) {
-      final target = CairoTime.at(today.year, today.month, today.day + i);
-      await fetchReadings(isoDate(target));
-    }
+    final prefs = await SharedPreferences.getInstance();
+    final missingDates = await _collectMissingPrefetchDates(
+      today,
+      days: days,
+      startOffset: startOffset,
+      prefs: prefs,
+    );
+    await _prefetchDatesInPool(missingDates, maxConcurrency);
     final yesterday = CairoTime.at(today.year, today.month, today.day - 1);
     await pruneOldReadings(isoDate(yesterday));
   }

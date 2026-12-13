@@ -18,6 +18,7 @@ import '../../domain/season_verses.dart';
 import '../../domain/share.dart';
 import '../../domain/time_format.dart';
 import '../../state/providers.dart';
+import '../../state/readings_providers.dart';
 import '../widgets/cards.dart' show ActionChipButton, EdgeAccent, whatsappGreen;
 import '../widgets/common.dart' show BootSafeSpinner, SkeletonList;
 import 'readings_widgets.dart';
@@ -148,7 +149,6 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
   DayReadings? _readings;
   _ReadingsErrorKind? _errorKind;
   late ReadingsStore _store;
-  late bool _ownsStore;
   final ScrollController _scrollController = ScrollController();
   final Map<String, GlobalKey> _anchorKeys = {};
   String? _activeOutlineId;
@@ -158,8 +158,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
   @override
   void initState() {
     super.initState();
-    _ownsStore = widget.store == null;
-    _store = widget.store ?? ReadingsStore();
+    _store = widget.store ?? ref.read(readingsStoreProvider);
     final parsed = _tryParseIsoDate(widget.dateIso);
     _dateValid = parsed != null;
     _currentDate = parsed ?? _todayCairoDate();
@@ -176,9 +175,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     super.didUpdateWidget(oldWidget);
     var storeChanged = false;
     if (!identical(oldWidget.store, widget.store)) {
-      if (_ownsStore) _store.close();
-      _ownsStore = widget.store == null;
-      _store = widget.store ?? ReadingsStore();
+      _store = widget.store ?? ref.read(readingsStoreProvider);
       storeChanged = true;
     }
     if (oldWidget.dateIso != widget.dateIso || storeChanged) {
@@ -201,9 +198,6 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
 
   @override
   void dispose() {
-    if (_ownsStore) {
-      _store.close();
-    }
     _scrollController.dispose();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       try {

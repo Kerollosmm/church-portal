@@ -619,13 +619,21 @@ void notificationReplenishCallbackDispatcher() {
 Future<bool> executeReadingsPrefetchTask({
   DateTime? now,
   ReadingsStore? store,
+  @visibleForTesting ReadingsStore Function()? storeFactory,
 }) async {
   CairoTime.ensureInitialized();
   if (!kIsWeb && defaultTargetPlatform == TargetPlatform.linux) {
     return true;
   }
-  final target = store ?? ReadingsStore();
-  await target.prefetchUpcomingDays(todayCairo: now);
+  final ownsStore = store == null;
+  final target = store ?? (storeFactory ?? ReadingsStore.new)();
+  try {
+    await target.prefetchUpcomingDays(todayCairo: now);
+  } finally {
+    if (ownsStore) {
+      target.close();
+    }
+  }
   return true;
 }
 
