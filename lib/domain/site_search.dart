@@ -377,17 +377,22 @@ String _extraFieldsText(ItemDetails d) => [
 String _programText(ProgramInfo p) =>
     '${p.speakerAr} ${p.speakerEn} ${p.topicAr} ${p.topicEn} ${p.choirAr} ${p.choirEn} ${p.attachmentLabelAr} ${p.attachmentLabelEn}';
 
-List<_DeepField> _detailsDeepFields(ItemDetails d) => [
-      if (d.detailsAr.trim().isNotEmpty || d.detailsEn.trim().isNotEmpty)
-        _DeepField(labelAr: 'التفاصيل', labelEn: 'details', textAr: d.detailsAr, textEn: d.detailsEn),
-      for (final f in d.extraFields)
-        _DeepField(
-          labelAr: f.titleAr.trim().isNotEmpty ? f.titleAr.trim() : 'التفاصيل',
-          labelEn: f.titleEn.trim().isNotEmpty ? f.titleEn.trim() : 'details',
-          textAr: f.valueAr,
-          textEn: f.valueEn,
-        ),
-    ];
+Iterable<String> _detailsSearchParts(ItemDetails d, {required bool enabled}) =>
+    enabled ? [d.detailsAr, d.detailsEn, _extraFieldsText(d)] : const [];
+
+List<_DeepField> _detailsDeepFields(ItemDetails d, {required bool enabled}) => enabled
+    ? [
+        if (d.detailsAr.trim().isNotEmpty || d.detailsEn.trim().isNotEmpty)
+          _DeepField(labelAr: 'التفاصيل', labelEn: 'details', textAr: d.detailsAr, textEn: d.detailsEn),
+        for (final f in d.extraFields)
+          _DeepField(
+            labelAr: f.titleAr.trim().isNotEmpty ? f.titleAr.trim() : 'التفاصيل',
+            labelEn: f.titleEn.trim().isNotEmpty ? f.titleEn.trim() : 'details',
+            textAr: f.valueAr,
+            textEn: f.valueEn,
+          ),
+      ]
+    : const [];
 
 List<_DeepField> _programDeepFields(ProgramInfo p) => [
       if (p.speakerAr.trim().isNotEmpty || p.speakerEn.trim().isNotEmpty)
@@ -658,6 +663,7 @@ List<_IndexedSearchEntry> _indexMeetings(SiteSearchInput input) {
     if (cairoNow != null && m.weekday != null && !isWithinValidityDates(m.validFrom, m.validUntil, cairoNow)) {
       continue;
     }
+    final hasDetails = m.details.detailsEnabled;
     items.add(_indexEntry(
       SearchResult(
         kind: SearchResultKind.meeting,
@@ -666,7 +672,7 @@ List<_IndexedSearchEntry> _indexMeetings(SiteSearchInput input) {
         titleEn: m.nameEn,
         subtitleAr: _joinParts([weekdayName(m.weekday, arabic: true), formatRangeArabic(m.start, m.end), m.hallAr]),
         subtitleEn: _joinParts([weekdayName(m.weekday, arabic: false), formatRangeLatin(m.start, m.end), m.hallEn]),
-        route: m.details.detailsEnabled ? detailPathFor(DetailKind.meeting, m.id) : _highlightRoute('/church-education', m.id),
+        route: hasDetails ? detailPathFor(DetailKind.meeting, m.id) : _highlightRoute('/church-education', m.id),
       ),
       [
         m.stage,
@@ -674,14 +680,12 @@ List<_IndexedSearchEntry> _indexMeetings(SiteSearchInput input) {
         m.hallEn,
         m.notes,
         _programText(m.program),
-        m.details.detailsAr,
-        m.details.detailsEn,
-        _extraFieldsText(m.details),
+        ..._detailsSearchParts(m.details, enabled: hasDetails),
       ],
       [
         if (m.notes.trim().isNotEmpty) _DeepField(labelAr: 'الملاحظات', labelEn: 'notes', textAr: m.notes, textEn: m.notes),
         ..._programDeepFields(m.program),
-        ..._detailsDeepFields(m.details),
+        ..._detailsDeepFields(m.details, enabled: hasDetails),
       ],
     ));
   }
@@ -710,14 +714,12 @@ List<_IndexedSearchEntry> _indexActivities(SiteSearchInput input) {
             a.descEn,
             a.ageRange,
             a.category,
-            a.details.detailsAr,
-            a.details.detailsEn,
-            _extraFieldsText(a.details),
+            ..._detailsSearchParts(a.details, enabled: a.details.detailsEnabled),
           ],
           [
             if (a.descAr.trim().isNotEmpty || a.descEn.trim().isNotEmpty)
               _DeepField(labelAr: 'الوصف', labelEn: 'description', textAr: a.descAr, textEn: a.descEn),
-            ..._detailsDeepFields(a.details),
+            ..._detailsDeepFields(a.details, enabled: a.details.detailsEnabled),
           ],
         ),
   ];
@@ -726,41 +728,41 @@ List<_IndexedSearchEntry> _indexActivities(SiteSearchInput input) {
 List<_IndexedSearchEntry> _indexFacilities(SiteSearchInput input) {
   final f = input.features;
   if (!f.enabled(Sections.services)) return const [];
-  return [
-    for (final fac in input.facilities)
-      if (fac.visible)
-        _indexEntry(
-          SearchResult(
-            kind: SearchResultKind.facility,
-            id: fac.id,
-            titleAr: fac.nameAr,
-            titleEn: fac.nameEn,
-            subtitleAr: fac.hoursAr.isNotEmpty ? fac.hoursAr : fac.descAr,
-            subtitleEn: fac.hoursEn.isNotEmpty ? fac.hoursEn : fac.descEn,
-            route: detailItemOpens(fac, f)
-                ? detailPathFor(DetailKind.facility, fac.id)
-                : _highlightRoute('/public-services', fac.id),
-          ),
-          [
-            fac.descAr,
-            fac.descEn,
-            fac.hoursAr,
-            fac.hoursEn,
-            fac.type,
-            fac.phone,
-            fac.details.detailsAr,
-            fac.details.detailsEn,
-            _extraFieldsText(fac.details),
-          ],
-          [
-            if (fac.phone.trim().isNotEmpty)
-              _DeepField(labelAr: 'الهاتف', labelEn: 'phone', textAr: fac.phone, textEn: fac.phone),
-            if (fac.descAr.trim().isNotEmpty || fac.descEn.trim().isNotEmpty)
-              _DeepField(labelAr: 'الوصف', labelEn: 'description', textAr: fac.descAr, textEn: fac.descEn),
-            ..._detailsDeepFields(fac.details),
-          ],
-        ),
-  ];
+  final items = <_IndexedSearchEntry>[];
+  for (final fac in input.facilities) {
+    if (!fac.visible) continue;
+    final hasDetails = detailItemOpens(fac, f);
+    items.add(_indexEntry(
+      SearchResult(
+        kind: SearchResultKind.facility,
+        id: fac.id,
+        titleAr: fac.nameAr,
+        titleEn: fac.nameEn,
+        subtitleAr: fac.hoursAr.isNotEmpty ? fac.hoursAr : fac.descAr,
+        subtitleEn: fac.hoursEn.isNotEmpty ? fac.hoursEn : fac.descEn,
+        route: hasDetails
+            ? detailPathFor(DetailKind.facility, fac.id)
+            : _highlightRoute('/public-services', fac.id),
+      ),
+      [
+        fac.descAr,
+        fac.descEn,
+        fac.hoursAr,
+        fac.hoursEn,
+        fac.type,
+        fac.phone,
+        ..._detailsSearchParts(fac.details, enabled: hasDetails),
+      ],
+      [
+        if (fac.phone.trim().isNotEmpty)
+          _DeepField(labelAr: 'الهاتف', labelEn: 'phone', textAr: fac.phone, textEn: fac.phone),
+        if (fac.descAr.trim().isNotEmpty || fac.descEn.trim().isNotEmpty)
+          _DeepField(labelAr: 'الوصف', labelEn: 'description', textAr: fac.descAr, textEn: fac.descEn),
+        ..._detailsDeepFields(fac.details, enabled: hasDetails),
+      ],
+    ));
+  }
+  return items;
 }
 
 List<_IndexedSearchEntry> _indexPriests(SiteSearchInput input) {
@@ -773,6 +775,7 @@ List<_IndexedSearchEntry> _indexPriests(SiteSearchInput input) {
     if (!allowed) continue;
     final rankAr = p.rank == 'hegumen' ? 'القمص' : 'القس';
     final rankEn = p.rank == 'hegumen' ? 'Hegumen' : 'Priest';
+    final hasDetails = p.details.detailsEnabled;
     items.add(_indexEntry(
       SearchResult(
         kind: SearchResultKind.priest,
@@ -781,21 +784,19 @@ List<_IndexedSearchEntry> _indexPriests(SiteSearchInput input) {
         titleEn: p.nameEn,
         subtitleAr: p.departed ? '$rankAr • متنيح' : rankAr,
         subtitleEn: p.departed ? '$rankEn • Departed' : rankEn,
-        route: p.details.detailsEnabled ? detailPathFor(DetailKind.priest, p.id) : _highlightRoute('/about', p.id),
+        route: hasDetails ? detailPathFor(DetailKind.priest, p.id) : _highlightRoute('/about', p.id),
       ),
       [
         p.rank,
         p.status,
         p.bioAr,
         p.bioEn,
-        p.details.detailsAr,
-        p.details.detailsEn,
-        _extraFieldsText(p.details),
+        ..._detailsSearchParts(p.details, enabled: hasDetails),
       ],
       [
         if (p.bioAr.trim().isNotEmpty || p.bioEn.trim().isNotEmpty)
           _DeepField(labelAr: 'السيرة', labelEn: 'biography', textAr: p.bioAr, textEn: p.bioEn),
-        ..._detailsDeepFields(p.details),
+        ..._detailsDeepFields(p.details, enabled: hasDetails),
       ],
     ));
   }
@@ -824,14 +825,12 @@ List<_IndexedSearchEntry> _indexSaints(SiteSearchInput input) {
             s.feastCopticEn,
             s.feastGregorianAr,
             s.feastGregorian,
-            s.details.detailsAr,
-            s.details.detailsEn,
-            _extraFieldsText(s.details),
+            ..._detailsSearchParts(s.details, enabled: s.details.detailsEnabled),
           ],
           [
             if (s.bioAr.trim().isNotEmpty || s.bioEn.trim().isNotEmpty)
               _DeepField(labelAr: 'السيرة', labelEn: 'biography', textAr: s.bioAr, textEn: s.bioEn),
-            ..._detailsDeepFields(s.details),
+            ..._detailsDeepFields(s.details, enabled: s.details.detailsEnabled),
           ],
         ),
   ];
@@ -846,6 +845,7 @@ List<_IndexedSearchEntry> _indexMilestones(SiteSearchInput input) {
     if (!m.visible) continue;
     final yearStr = m.year != null ? '${m.year}' : '';
     final fallbackRoute = useAbout ? _highlightRoute('/about', m.id) : '/';
+    final hasDetails = m.details.detailsEnabled;
     items.add(_indexEntry(
       SearchResult(
         kind: SearchResultKind.milestone,
@@ -854,20 +854,18 @@ List<_IndexedSearchEntry> _indexMilestones(SiteSearchInput input) {
         titleEn: m.titleEn,
         subtitleAr: yearStr.isNotEmpty ? toArabicDigits(yearStr) : '',
         subtitleEn: yearStr,
-        route: m.details.detailsEnabled ? detailPathFor(DetailKind.milestone, m.id) : fallbackRoute,
+        route: hasDetails ? detailPathFor(DetailKind.milestone, m.id) : fallbackRoute,
       ),
       [
         m.descAr,
         m.descEn,
         yearStr,
-        m.details.detailsAr,
-        m.details.detailsEn,
-        _extraFieldsText(m.details),
+        ..._detailsSearchParts(m.details, enabled: hasDetails),
       ],
       [
         if (m.descAr.trim().isNotEmpty || m.descEn.trim().isNotEmpty)
           _DeepField(labelAr: 'الوصف', labelEn: 'description', textAr: m.descAr, textEn: m.descEn),
-        ..._detailsDeepFields(m.details),
+        ..._detailsDeepFields(m.details, enabled: hasDetails),
       ],
     ));
   }

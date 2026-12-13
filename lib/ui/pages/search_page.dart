@@ -23,8 +23,13 @@ typedef SearchIndexSnapshot = ({
 
 SearchSourcePhase _searchSourcePhaseOf(AsyncValue<Object?> value) {
   if (value.hasValue) return SearchSourcePhase.ready;
-  if (value.isLoading) return SearchSourcePhase.loading;
+  // Manual ref.invalidate on a settled AsyncError sets isRefreshing=true so
+  // Retry immediately shows loading feedback; otherwise check hasError before
+  // isLoading because Riverpod 3 keeps isLoading true during automatic retry
+  // backoff on AsyncError.
+  if (value.isRefreshing) return SearchSourcePhase.loading;
   if (value.hasError) return SearchSourcePhase.error;
+  if (value.isLoading) return SearchSourcePhase.loading;
   return SearchSourcePhase.loading;
 }
 

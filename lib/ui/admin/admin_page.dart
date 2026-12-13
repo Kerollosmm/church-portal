@@ -155,15 +155,18 @@ class _AdminPageState extends ConsumerState<AdminPage> {
     final repo = ref.watch(adminRepositoryProvider);
     _syncRepo(repo);
     if (repo == null) {
-      if (authLoaded.isLoading) {
-        return const _AdminFrame(child: Center(child: CircularProgressIndicator()));
-      }
-      if (authLoaded.hasError) {
+      // Check error before isLoading: Riverpod 3 keeps isLoading true during
+      // automatic retry backoff on AsyncError, while manual ref.invalidate
+      // sets isRefreshing so tapping Retry immediately shows a spinner.
+      if (!authLoaded.hasValue && authLoaded.hasError && !authLoaded.isRefreshing) {
         return _AdminFrame(
           child: Center(
             child: ErrorState(onRetry: () => ref.invalidate(adminAuthLoadedProvider)),
           ),
         );
+      }
+      if (!authLoaded.hasValue && authLoaded.isLoading) {
+        return const _AdminFrame(child: Center(child: CircularProgressIndicator()));
       }
       return _AdminFrame(child: Center(child: Text(context.tr('adminUnavailable'))));
     }
