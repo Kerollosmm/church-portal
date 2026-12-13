@@ -98,8 +98,45 @@ class _InfoColumn extends StatelessWidget {
   final bool showInfo, showSocial;
   const _InfoColumn({required this.s, this.showInfo = true, this.showSocial = true});
 
+  bool get _hasDestination {
+    if (s.mapsQuery.trim().isNotEmpty) return true;
+    if (s.lat != null && s.lng != null) return true;
+    return s.addressAr.trim().isNotEmpty;
+  }
+
+  Widget? _buildAddressActions(BuildContext context, String address) {
+    final hasDirections = _hasDestination;
+    final hasAddress = address.isNotEmpty;
+    if (!hasDirections && !hasAddress) return null;
+    return Wrap(spacing: 8, runSpacing: 8, children: [
+      if (hasDirections)
+        ActionChipButton(
+          key: const Key('contactAddressDirections'),
+          icon: Icons.directions_rounded,
+          label: context.tr('directions'),
+          color: context.pal.goldText,
+          onTap: () => openUrl(mapsDirectionsUrl(s)),
+        ),
+      if (hasAddress)
+        ActionChipButton(
+          key: const Key('contactAddressCopy'),
+          icon: Icons.copy_rounded,
+          label: context.tr('copyAddress'),
+          color: context.pal.muted,
+          onTap: () => copyTextWithFeedback(
+            context,
+            text: address,
+            copiedMessage: context.tr('addressCopied'),
+            copyFailedMessage: context.tr('addressCopyFailed', {'a': address}),
+          ),
+        ),
+    ]);
+  }
+
   @override
   Widget build(BuildContext context) {
+    final address = context.pick(s.addressAr, s.addressEn).trim();
+    final addressActions = _buildAddressActions(context, address);
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       if (showInfo) ...[
       Card(
@@ -171,6 +208,10 @@ class _InfoColumn extends StatelessWidget {
             Text(context.tr('transport'), style: const TextStyle(fontWeight: FontWeight.w800)),
             const SizedBox(height: 4),
             IconLine(Icons.directions_bus_outlined, context.pick(s.transportAr, s.transportEn)),
+            if (addressActions != null) ...[
+              const SizedBox(height: 12),
+              addressActions,
+            ],
           ]),
         ),
       ),

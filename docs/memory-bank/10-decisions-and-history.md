@@ -3327,6 +3327,17 @@ supersede them.
   2. **Queue & UI reuse (`lib/state/providers.dart`, `lib/ui/pages/contact_page.dart`):** Reused `ContactQueueNotifier._queueOfflineSubmission` and `_observePendingCommit` so lie-fi queued writes persist `contact_pending_marker` (`msgId` + `timestamp` only, ADR-034), transition cleanly to `sent` or handled/scrubbed `failed` (with rate-limiter recording and draft preservation), and display everyday-Arabic `contactQueuedOffline` feedback (`Key('contactQueuedStatus')`) instead of red `sendTimeoutRetry`. Defensively ignored `result.pendingCommit` on stale-generation early returns in `ContactQueueNotifier`. Preserved the 60-second client cooldown, draft retention, and `sendTimeoutRetry` banner for genuine unqueued timeouts, with zero changes to Firestore batch structure or `firestore.rules`.
 - **Consequences:** Slow/lie-fi contact submissions unify with the offline pending-write queue, eliminating orphaned commit future rejections and premature red timeout errors while staying at zero extra Spark reads/writes. Covered by `test/contact_offline_queue_test.dart`.
 
+## ADR-184 — Phase 13 PR-13.4c: Directions and Copy Address Actions on the Contact Address Card (`stitch/contact-address-directions-copy-jm1-bdf8fae1-b921-4073-8a84-b8db6410dd9a`)
+
+- **Context:** `_InfoColumn` in `lib/ui/pages/contact_page.dart` rendered the church address and transport note with non-interactive `IconLine` rows and no action buttons, even though `transportAr`/`transportEn` in `assets/seed/seed.json` instruct visitors to use the Directions button. On viewports below `900 px`, `ContactPage` stacks `ContactForm` and the `380 px` `ChurchMap` frame above the map's Directions button, forcing visitors to scroll past the form just to launch GPS navigation or copy the address.
+- **Decision:**
+  1. **Bilingual address copy strings (`lib/core/l10n.dart`):** Added `copyAddress`, `addressCopied`, and `addressCopyFailed` (with `{a}` placeholder) next to `linkCopied`/`linkCopyFailed`, reusing the existing `directions` label (`الاتجاهات (GPS)` / `Directions (GPS)`).
+  2. **Address card action chips (`lib/ui/pages/contact_page.dart`):** Added a `Wrap(spacing: 8, runSpacing: 8)` of `ActionChipButton` controls directly beneath the transport `IconLine` inside the Address `Card` in `_InfoColumn`:
+     - **Directions** (`Key('contactAddressDirections')`, `openUrl(mapsDirectionsUrl(s))`), rendered only when `mapsQuery`, coordinates (`lat` and `lng`), or `addressAr` exist (matching `_hasDestination` in `lib/ui/pages/item_detail_page.dart`).
+     - **Copy address** (`Key('contactAddressCopy')`, `copyTextWithFeedback` with localized `addressCopied` / `addressCopyFailed`), rendered only when `context.pick(s.addressAr, s.addressEn).trim()` is non-empty.
+     - Omitted the `Wrap` and spacer completely when neither action is available, preserving `ContactForm`, `ChurchMap`, desktop `>= 900 px` layout, and `Sections.contactInfo` gating unchanged.
+- **Consequences:** Mobile and desktop visitors can launch GPS navigation or copy the localized church address in one tap directly from the Address card without scrolling past `ContactForm`, with selectable fallback SnackBar feedback on clipboard errors and clean wrapping at `320 px` / `200%` text scale. Covered by `test/contact_address_actions_test.dart`.
+
 
 
 

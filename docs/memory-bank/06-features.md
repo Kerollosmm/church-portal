@@ -266,10 +266,13 @@ the same day with overlapping times in different venues (`parallelServices`) get
 - Facilities grid (`facilityIcon` by type, description, hours, call + WhatsApp button when `details.whatsapp` or `isEgyptianMobile(phone)`).
 
 ### `/contact` — `contact_page.dart` `ContactPage`
-- `_InfoColumn`: phones (`PhoneRow`, call + WhatsApp for `isMobile`) and address/transport (section `contactInfo`);
-  social buttons — WhatsApp channel, WhatsApp chat, Facebook, YouTube, Instagram, each only if set (section
-  `socials`). `ContactForm` (section `contactForm`). Map at the bottom (contactInfo). Info and form side by side
-  on ≥ 900 px.
+- `_InfoColumn`: phones (`PhoneRow`, call + WhatsApp for `isMobile`) and address/transport with one-tap **Directions**
+  (`Key('contactAddressDirections')`, calling `openUrl(mapsDirectionsUrl(s))` whenever `mapsQuery`, `lat`/`lng`, or
+  `addressAr` is present) and **Copy address** (`Key('contactAddressCopy')`, calling `copyTextWithFeedback` with the
+  localized address when non-empty) `ActionChipButton` controls inside a `Wrap(spacing: 8, runSpacing: 8)` (ADR-184,
+  section `contactInfo`); social buttons — WhatsApp channel, WhatsApp chat, Facebook, YouTube, Instagram, each only if
+  set (section `socials`). `ContactForm` (section `contactForm`). Map at the bottom (contactInfo). Info and form side by
+  side on ≥ 900 px.
 
 ### `/section/<slug>` — `category_page.dart` `CategoryPage` (PR #18, ADR-027)
 An admin-defined category: poster header with its name, optional intro panel, `ShareLinkButton` (`Key('categoryShare')`, copying `shareableUrlForPath` with title semantic label), then its visible items
