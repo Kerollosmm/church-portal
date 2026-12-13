@@ -48,7 +48,7 @@ sequenceDiagram
 4. **Squash-Merge to `main`:** Squash-merging automatically triggers the production release in `deploy.yml`:
    - Deploys Firestore security rules and composite indexes.
    - Executes `tool/build_sitemap.sh` to generate `sitemap.xml` directly from Firestore (falls back to static sitemap if Firestore is unreachable).
-   - Fingerprints main web bundle (`tool/fingerprint_web_bundle.py`) and icon fonts (`tool/fingerprint_icon_fonts.py`).
+   - Injects Sentry debug IDs (`sentry-cli sourcemaps inject build/web`, when `SENTRY_AUTH_TOKEN` is set, `ADR-163`), fingerprints main web bundle (`tool/fingerprint_web_bundle.py`) and icon fonts (`tool/fingerprint_icon_fonts.py`), uploads fingerprinted source maps to Sentry (`ADR-150`), and strips all `*.map` files from `build/web`.
    - Deploys static build artifacts to Firebase Hosting target `app` (`maximos-domadios-church`) and target `legacy-redirect` (`asafra-church-portal`).
 
 ### Emergency Manual Deployment
