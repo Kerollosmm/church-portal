@@ -829,8 +829,12 @@ bool _isActiveProgrammeOccurrence(
 LiturgyOccurrence? programmeServiceAt(DateTime now, Iterable<Liturgy> liturgies, Iterable<Season> seasons) {
   if (liturgies.isEmpty || seasons.isEmpty) return null;
   final c = CairoTime.fromInstant(now);
+  final yesterday = CairoTime.at(c.year, c.month, c.day - 1);
+  final yesterdaySeasons = carryoverSeasonsForPriorDay(seasons, yesterday, now: now);
+  final todaySeasons = visibleSeasonsWithImminent(seasons, now: now, imminentDays: 0);
+  if (yesterdaySeasons.isEmpty && todaySeasons.isEmpty) return null;
   final seasonsByKey = <String, List<Season>>{};
-  for (final s in seasons) {
+  for (final s in {...yesterdaySeasons, ...todaySeasons}) {
     (seasonsByKey[s.key] ??= []).add(s);
   }
 
@@ -838,10 +842,10 @@ LiturgyOccurrence? programmeServiceAt(DateTime now, Iterable<Liturgy> liturgies,
     for (final offset in const [-1, 0])
       for (final o in occurrencesForDay(
           liturgies: liturgies,
-          seasons: seasons,
+          seasons: offset < 0 ? yesterdaySeasons : todaySeasons,
           day: CairoTime.at(c.year, c.month, c.day + offset),
           dayOffset: offset,
-          now: now))
+          includeUnannounced: true))
         if (_isActiveProgrammeOccurrence(o, now, seasonsByKey)) o,
   ]..sort((a, b) => a.start.compareTo(b.start));
   return candidates.isEmpty ? null : candidates.first;

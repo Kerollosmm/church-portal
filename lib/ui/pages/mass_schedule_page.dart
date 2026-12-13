@@ -434,6 +434,12 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
     ];
   }
 
+  void _switchToWeekly() => setState(() {
+        _seasons = false;
+        _audience = '';
+        _seasonDefaultApplied = true;
+      });
+
   List<Widget> _seasonal(
     BuildContext context,
     List<Season> seasons,
@@ -443,6 +449,9 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
   ) {
     // A season that ended before today is no longer listed (ADR-054).
     final grouped = seasonalSchedule(seasons, all, now: now, index: scheduleIndex);
+    final activeNow = activeSeasonsAt(seasons, now);
+    final activeEmpty = [for (final s in activeNow) if (!grouped.containsKey(s)) s];
+    final special = upcomingSpecialLiturgies(all, now);
     final opts = ref.watch(featuresProvider.select((f) => f.programOptions));
     final allSeasonal = grouped.values.expand((l) => l).toList();
     // One map for every season shown, but two disjoint seasons never pair
@@ -452,24 +461,35 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
     final keys = _audienceKeys(opts, allSeasonal);
     final audience = keys.length >= 2 && keys.contains(_audience) ? _audience : '';
     final showImages = ref.watch(featuresProvider.select((f) => f.showImages));
-    // No season in effect now (all ended / none enabled yet): a friendly
-    // empty state naming the next season, from the seasons already loaded
-    // (ADR-055). Upcoming seasons with services stay listed below it.
-    final none = activeSeasonsAt(seasons, now).isEmpty ? _noCurrentSeasons(context, seasons, now) : null;
-    if (grouped.isEmpty) return [none ?? const EmptyState(icon: Icons.event_busy)];
+    final hasAnyContent = grouped.isNotEmpty || activeEmpty.isNotEmpty || special.isNotEmpty;
+    if (activeNow.isEmpty && !hasAnyContent) {
+      return [_noCurrentSeasons(context, seasons, now)];
+    }
+
+    final out = <Widget>[];
+    if (activeNow.isNotEmpty) {
+      out.add(_seasonModeBanner(context, activeNow));
+    }
+    if (activeEmpty.isNotEmpty) {
+      out.add(KeyedSubtree(
+        key: const Key('seasonPendingNotice'),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [for (final s in activeEmpty) _seasonPendingCard(context, s)],
+        ),
+      ));
+    }
+    out.addAll(_audienceFilter(context, keys, audience));
+
     // Seasons in effect now come first, then the others in date order.
     final entries = [
       ...grouped.entries.where((e) => isSeasonActiveAt(e.key, now)),
       ...grouped.entries.where((e) => !isSeasonActiveAt(e.key, now)),
     ];
-    final out = <Widget>[];
     for (final e in entries) {
       final s = e.key;
       final active = isSeasonActiveAt(s, now);
-      final range = [
-        if (s.startsAt != null) formatDate(CairoTime.calendarDate(s.startsAt!), arabic: context.isAr),
-        if (s.endsAt != null) formatDate(CairoTime.calendarDate(s.endsAt!), arabic: context.isAr),
-      ].join(' – ');
+      final range = formatSeasonDateRange(s, arabic: context.isAr);
       out.add(SectionTitle(
         context.pick(s.nameAr, s.nameEn),
         icon: Icons.auto_awesome_rounded,
@@ -504,26 +524,161 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
       out.addAll(_seasonCards(context, e.value, parallel,
           audience: audience, season: s, all: all, seasons: seasons, now: now, scheduleIndex: scheduleIndex));
     }
-    return [?none, ..._audienceFilter(context, keys, audience), ...out];
+
+    if (special.isNotEmpty) {
+      final specialParallel = parallelServices(special, opts);
+      out.add(SectionTitle(context.tr('specialServices'), icon: Icons.event_available_rounded));
+      out.add(ResponsiveGrid(children: [
+        for (final l in special)
+          _liturgyItem(
+            l,
+            LiturgyCard(
+              liturgy: l,
+              showDate: true,
+              parallelText: parallelSummary(context, opts, specialParallel[l.id] ?? const []),
+            ),
+          ),
+      ]));
+    }
+
+    if (activeNow.isEmpty) {
+      out.add(_compactNoCurrentSeasons(context, seasons, now));
+    }
+    return out;
+  }
+
+  Widget _seasonModeBanner(BuildContext context, List<Season> activeSeasons) {
+    final pal = context.pal;
+    final mode = classifyActiveSeasonsMode(activeSeasons);
+    final showWeeklyLink = mode != SeasonMode.fullPause;
+    return Container(
+      key: const Key('seasonModeBanner'),
+      margin: const EdgeInsets.only(top: Space.m),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      decoration: BoxDecoration(
+        color: pal.surfaceAlt,
+        borderRadius: BorderRadius.circular(14),
+        border: BorderDirectional(start: BorderSide(color: pal.primary, width: 4)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            seasonModeBannerText(activeSeasons, arabic: context.isAr),
+            style: TextStyle(color: pal.ink, height: 1.55, fontWeight: FontWeight.w600),
+          ),
+          if (showWeeklyLink) ...[
+            const SizedBox(height: 6),
+            TextButton(
+              key: const Key('seasonModeWeeklyLink'),
+              onPressed: _switchToWeekly,
+              style: TextButton.styleFrom(
+                minimumSize: const Size(48, 48),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+                foregroundColor: pal.primary,
+              ),
+              child: Text(
+                context.tr('viewWeeklySchedule'),
+                style: const TextStyle(fontWeight: FontWeight.w800, decoration: TextDecoration.underline),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _seasonPendingCard(BuildContext context, Season s) {
+    final pal = context.pal;
+    final range = formatSeasonDateRange(s, arabic: context.isAr);
+    return Card(
+      key: ValueKey('seasonPendingNotice-${s.id}'),
+      margin: const EdgeInsets.only(top: Space.m),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(children: [
+              Icon(Icons.auto_awesome_rounded, color: pal.primary, size: 20),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  context.pick(s.nameAr, s.nameEn),
+                  style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
+                ),
+              ),
+            ]),
+            if (range.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              IconLine(Icons.date_range_rounded, range),
+            ],
+            const SizedBox(height: 8),
+            Text(context.tr('seasonPendingBody'), style: TextStyle(color: pal.ink, height: 1.55)),
+            const SizedBox(height: 8),
+            TextButton.icon(
+              key: ValueKey('seasonPendingWeeklyLink-${s.id}'),
+              onPressed: _switchToWeekly,
+              style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+              icon: const Icon(Icons.calendar_month_rounded, size: 18),
+              label: Text(context.tr('viewWeeklySchedule')),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  String? _nextSeasonDetail(BuildContext context, List<Season> seasons, DateTime now) {
+    final next = nextUpcomingSeason(seasons, now);
+    if (next == null) return null;
+    final start = CairoTime.calendarDate(next.startsAt!);
+    final today = CairoTime.fromInstant(now);
+    final date = start.year == today.year
+        ? formatDayMonth(start, arabic: context.isAr)
+        : formatDate(start, arabic: context.isAr);
+    return context.tr('nextSeasonLine', {'name': context.pick(next.nameAr, next.nameEn), 'date': date});
   }
 
   /// «لا توجد مواسم حالية» + «الموسم القادم: … — يبدأ ٢٥ نوفمبر» (ADR-055).
-  Widget _noCurrentSeasons(BuildContext context, List<Season> seasons, DateTime now) {
-    final next = nextUpcomingSeason(seasons, now);
-    String? line;
-    if (next != null) {
-      final start = CairoTime.calendarDate(next.startsAt!);
-      final today = CairoTime.fromInstant(now);
-      final date = start.year == today.year
-          ? formatDayMonth(start, arabic: context.isAr)
-          : formatDate(start, arabic: context.isAr);
-      line = context.tr('nextSeasonLine', {'name': context.pick(next.nameAr, next.nameEn), 'date': date});
-    }
-    return EmptyState(
+  Widget _noCurrentSeasons(BuildContext context, List<Season> seasons, DateTime now) => EmptyState(
+        key: const Key('noCurrentSeasons'),
+        icon: Icons.event_available_rounded,
+        message: context.tr('noCurrentSeasons'),
+        detail: _nextSeasonDetail(context, seasons, now),
+      );
+
+  /// Compact inline notice shown below upcoming seasons / special services
+  /// when no season is active today (ADR-173).
+  Widget _compactNoCurrentSeasons(BuildContext context, List<Season> seasons, DateTime now) {
+    final pal = context.pal;
+    final detail = _nextSeasonDetail(context, seasons, now);
+    return Container(
       key: const Key('noCurrentSeasons'),
-      icon: Icons.event_available_rounded,
-      message: context.tr('noCurrentSeasons'),
-      detail: line,
+      margin: const EdgeInsets.only(top: Space.l),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      decoration: BoxDecoration(
+        color: pal.surfaceAlt,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: pal.ornamentLine),
+      ),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Icon(Icons.event_available_rounded, color: pal.muted, size: 20),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(context.tr('noCurrentSeasons'),
+                  style: TextStyle(color: pal.ink, fontWeight: FontWeight.w700)),
+              if (detail != null) ...[
+                const SizedBox(height: 2),
+                Text(detail, style: TextStyle(color: pal.muted, fontSize: 13)),
+              ],
+            ],
+          ),
+        ),
+      ]),
     );
   }
 
@@ -605,6 +760,7 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
               liturgy: l,
               showDate: true,
               parallelText: parallelSummary(context, opts, parallel[l.id] ?? const []),
+              recurUntil: liturgyRecurUntil(l, season: season, seasons: seasons, now: now),
               notHeldOn: season == null
                   ? ''
                   : seasonListExceptions(l, season, all, seasons: seasons, from: now, index: scheduleIndex)

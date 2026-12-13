@@ -83,6 +83,28 @@ Iterable<Season> visibleSeasonsFor(
   return [for (final s in seasons) if (s.active && s.announceUpcoming && s.announceFrom == null) s];
 }
 
+/// Seasons visible for imminent schedule lookahead at [now]: every announced
+/// season plus any active season starting before the end of
+/// `today + imminentDays` in Cairo time (`imminentDays = 0` = later today;
+/// `imminentDays = 1` = later today or tomorrow). Distant unannounced future
+/// seasons remain hidden unless [includeUnannounced] is true.
+List<Season> visibleSeasonsWithImminent(
+  Iterable<Season> seasons, {
+  required DateTime now,
+  int imminentDays = 1,
+  bool includeUnannounced = false,
+}) {
+  if (includeUnannounced) return seasons.toList();
+  final today = CairoTime.startOfDay(CairoTime.fromInstant(now));
+  final cutoff = CairoTime.at(today.year, today.month, today.day + imminentDays + 1);
+  return [
+    for (final s in seasons)
+      if (isSeasonAnnounced(s, now) ||
+          (s.active && s.startsAt != null && !seasonEndedBeforeToday(s, now) && s.startsAt!.isBefore(cutoff)))
+        s,
+  ];
+}
+
 /// Seasons eligible for [prevDay] overnight carryover when viewed at [now]:
 /// includes currently visible seasons plus any active season that had already
 /// started by [now] and had not ended before [prevDay].

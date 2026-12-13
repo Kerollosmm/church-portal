@@ -102,6 +102,10 @@ class LiturgyCard extends ConsumerWidget {
   /// Season-aware "is this service held on that day" for the reminder's
   /// next occurrence (Cairo start of day); null = every week.
   final bool Function(DateTime day)? heldOn;
+
+  /// Optional explicit recurrence upper bound (e.g. parent season end date).
+  final DateTime? recurUntil;
+
   const LiturgyCard(
       {super.key,
       required this.liturgy,
@@ -110,7 +114,8 @@ class LiturgyCard extends ConsumerWidget {
       this.parallelText = '',
       this.notHeldToday = false,
       this.heldOn,
-      this.notHeldOn = ''});
+      this.notHeldOn = '',
+      this.recurUntil});
 
   /// The days a listed season sample is not held (ADR-054), already
   /// formatted («٢٣ يونيو»); '' = none.
@@ -206,6 +211,14 @@ class LiturgyCard extends ConsumerWidget {
                       ? ref.watch(settingsProvider).value
                       : null;
                   final isWeekly = l.date == null;
+                  final effectiveRecurUntil = recurUntil ??
+                      (l.seasonKey != null && isWeekly
+                          ? liturgyRecurUntil(
+                              l,
+                              seasons: ref.watch(seasonsProvider).value ?? const [],
+                              now: next,
+                            )
+                          : l.calendarRecurUntil);
                   return Padding(
                     padding: const EdgeInsets.only(top: 8),
                     child: Wrap(
@@ -222,7 +235,7 @@ class LiturgyCard extends ConsumerWidget {
                               ? null
                               : calendarEndsAt(next, startMinutes: l.startMinutes!, endMinutes: l.endMinutes),
                           recurring: isWeekly,
-                          recurUntil: l.calendarRecurUntil,
+                          recurUntil: effectiveRecurUntil,
                         ),
                         if (hasCalendar)
                           AddToCalendarButton(
@@ -234,7 +247,7 @@ class LiturgyCard extends ConsumerWidget {
                             startsAt: next,
                             endsAt: calendarEndsAt(next, startMinutes: l.startMinutes!, endMinutes: l.endMinutes),
                             recurringWeekly: isWeekly,
-                            recurUntil: l.calendarRecurUntil,
+                            recurUntil: effectiveRecurUntil,
                             description: shareableUrlForPath('/mass-schedule', english: !context.isAr),
                             location: calendarLocation(context, settings, place: servicePlace(context, opts, l)),
                             filename: safeIcsFilename('liturgy_${l.id}', fallback: 'liturgy'),
@@ -288,9 +301,10 @@ class NextMassCard extends ConsumerWidget {
     } else {
       final s = ref.watch(settingsProvider).value;
       final opts = ref.watch(featuresProvider.select((f) => f.programOptions));
+      final loadedSeasons = seasons.value ?? const <Season>[];
       // The exact same resolver as the admin schedule preview (ADR-142).
       final presentation = resolveNextMassPresentation(
-        ScheduleSource(liturgies: lits.value ?? const [], seasons: seasons.value ?? const [], opts: opts),
+        ScheduleSource(liturgies: lits.value ?? const [], seasons: loadedSeasons, opts: opts),
         now: now,
       );
       final r = presentation.result;
@@ -305,7 +319,7 @@ class NextMassCard extends ConsumerWidget {
       ];
       final nowParallelText = parallelSummary(context, opts, presentation.nowParallel);
       body = _content(context, r, now, ref.watch(todaySettingsProvider), s?.lat, s?.lng, parallelText, opts,
-          nowParallelText, parallelThen);
+          nowParallelText, parallelThen, loadedSeasons);
     }
 
     final pal = context.pal;
@@ -374,14 +388,15 @@ class NextMassCard extends ConsumerWidget {
       [String parallelText = '',
       ProgramOptions opts = ProgramOptions.defaults,
       String nowParallelText = '',
-      List<String> parallelThen = const []]) {
+      List<String> parallelThen = const [],
+      List<Season> allSeasons = const []]) {
     if (r.isEmpty) return EmptyState(message: context.tr('noUpcoming'), icon: Icons.event_busy);
     final children = <Widget>[];
     if (r.activeSeasons.isNotEmpty) {
       children.add(Padding(
         padding: const EdgeInsets.only(bottom: 8),
         child: Pill(
-          context.tr('seasonActive', {'s': r.activeSeasons.map((s) => context.pick(s.nameAr, s.nameEn)).join('، ')}),
+          seasonModeCardLabel(r.activeSeasons, arabic: context.isAr),
           maxLines: null, // every active season name must stay readable
           // Balanced lines: a long name never leaves «ش)» alone (ADR-054).
           balanced: true,
@@ -486,7 +501,7 @@ class NextMassCard extends ConsumerWidget {
               startsAt: n.start,
               endsAt: n.end,
               recurring: n.liturgy.date == null,
-              recurUntil: n.liturgy.calendarRecurUntil,
+              recurUntil: liturgyRecurUntil(n.liturgy, seasons: allSeasons, now: n.start),
             ),
             ActionChipButton(
               key: const Key('nextMassWhatsappShare'),
@@ -870,7 +885,11 @@ class _AddToCalendarButtonState extends State<AddToCalendarButton> {
 
   @override
   Widget build(BuildContext context) {
-    final label = context.tr('addToCalendar');
+    final label = widget.recurringWeekly && widget.recurUntil != null
+        ? context.tr('addToCalendarUntil', {
+            'd': formatDayMonth(CairoTime.calendarDate(widget.recurUntil!), arabic: context.isAr),
+          })
+        : context.tr('addToCalendar');
     return ActionChipButton(
       icon: Icons.event_available_rounded,
       label: label,
