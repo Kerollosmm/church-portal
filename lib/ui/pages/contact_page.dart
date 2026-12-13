@@ -194,6 +194,10 @@ class _ContactFormState extends ConsumerState<ContactForm> {
   final _email = TextEditingController();
   final _message = TextEditingController();
   final _honeypot = TextEditingController();
+  final _nameFocus = FocusNode();
+  final _phoneFocus = FocusNode();
+  final _emailFocus = FocusNode();
+  final _messageFocus = FocusNode();
   final _honeypotFocus = FocusNode(skipTraversal: true, canRequestFocus: false);
   final _date = TextEditingController();
   final _subtypeKey = GlobalKey();
@@ -245,6 +249,10 @@ class _ContactFormState extends ConsumerState<ContactForm> {
     for (final c in [_name, _phone, _email, _message, _date]) {
       c.addListener(_bumpRevision);
     }
+    _nameFocus.addListener(_onNameFocusChange);
+    _phoneFocus.addListener(_onPhoneFocusChange);
+    _emailFocus.addListener(_onEmailFocusChange);
+    _messageFocus.addListener(_onMessageFocusChange);
     final queue = ref.read(contactQueueProvider);
     if (queue.draft != null) {
       _runWithoutRevisionBump(() => _restoreDraft(queue.draft!));
@@ -285,14 +293,14 @@ class _ContactFormState extends ConsumerState<ContactForm> {
     }
   }
 
-  ContactDraft _collectDraft() => ContactDraft(
+  ContactDraft _collectDraft({String? bookingType}) => ContactDraft(
         name: _name.text,
         phone: _phone.text,
         email: _email.text,
         message: _message.text,
         preferredDate: _date.text,
         slot: _slot,
-        bookingType: _bookingType,
+        bookingType: bookingType ?? _bookingType,
         anonymous: _anonymous,
         consented: _consented,
       );
@@ -308,10 +316,16 @@ class _ContactFormState extends ConsumerState<ContactForm> {
     for (final c in [_name, _phone, _email, _message, _date]) {
       c.removeListener(_bumpRevision);
     }
+    _nameFocus.removeListener(_onNameFocusChange);
+    _phoneFocus.removeListener(_onPhoneFocusChange);
+    _emailFocus.removeListener(_onEmailFocusChange);
+    _messageFocus.removeListener(_onMessageFocusChange);
     for (final c in [_name, _phone, _email, _message, _honeypot, _date]) {
       c.dispose();
     }
-    _honeypotFocus.dispose();
+    for (final f in [_nameFocus, _phoneFocus, _emailFocus, _messageFocus, _honeypotFocus]) {
+      f.dispose();
+    }
     super.dispose();
   }
 
@@ -339,6 +353,54 @@ class _ContactFormState extends ConsumerState<ContactForm> {
       }
       _errors = next;
     });
+  }
+
+  void _setFieldError(ContactField field, ContactError? error) {
+    if (_errors[field] == error) return;
+    setState(() {
+      final next = Map.of(_errors);
+      if (error == null) {
+        next.remove(field);
+      } else {
+        next[field] = error;
+      }
+      _errors = next;
+    });
+  }
+
+  ContactCategory? _currentCategory() => _category(
+        _contactSettings(ref.read(contactSettingsProvider).value, ref.read(featuresProvider).weddingBookingOff),
+      );
+
+  /// Auto-selects the sole remaining booking subtype (e.g. condolence during
+  /// fasts when `weddingBookingOff` hides weddings) without overriding manual
+  /// selections or restored queued drafts.
+  String _effectiveBookingType(ContactCategory? cat) {
+    if (cat == null || !cat.isBooking) return '';
+    if (cat.subtype(_bookingType) != null) return _bookingType;
+    if (cat.subtypes.length == 1) return cat.subtypes.single.key;
+    return '';
+  }
+
+  void _onNameFocusChange() => _onFieldBlur(_nameFocus, ContactField.name);
+  void _onPhoneFocusChange() => _onFieldBlur(_phoneFocus, ContactField.phone);
+  void _onEmailFocusChange() => _onFieldBlur(_emailFocus, ContactField.email);
+  void _onMessageFocusChange() => _onFieldBlur(_messageFocus, ContactField.message);
+
+  void _onFieldBlur(FocusNode node, ContactField field) {
+    if (!mounted || node.hasFocus || _sending) return;
+    final cat = _currentCategory();
+    final anonymous = _anonymous && (cat?.allowsAnonymous ?? false);
+    if (anonymous && field != ContactField.message) return;
+    final booking = cat?.isBooking ?? false;
+    final error = switch (field) {
+      ContactField.name => validateContactName(_name.text),
+      ContactField.phone => validateContactPhone(_phone.text, required: booking),
+      ContactField.email => validateContactEmail(_email.text),
+      ContactField.message => validateContactMessage(_message.text),
+      _ => null,
+    };
+    _setFieldError(field, error);
   }
 
   void _scrollToFirstError(Map<ContactField, ContactError> errors) {
@@ -388,11 +450,15 @@ class _ContactFormState extends ConsumerState<ContactForm> {
     final e = _errors[f];
     if (e == null) return null;
     return context.tr(switch (e) {
-      ContactError.nameLength => 'errNameLength',
+      ContactError.nameEmpty => 'errNameEmpty',
+      ContactError.nameTooShort => 'errNameTooShort',
+      ContactError.nameTooLong => 'errNameTooLong',
       ContactError.phoneInvalid => 'errPhone',
       ContactError.emailInvalid => 'errEmail',
       ContactError.phoneOrEmailRequired => 'errPhoneOrEmail',
-      ContactError.messageLength => 'errMessage',
+      ContactError.messageEmpty => 'errMessageEmpty',
+      ContactError.messageTooShort => 'errMessageTooShort',
+      ContactError.messageTooLong => 'errMessageTooLong',
       ContactError.consentRequired => 'errConsent',
       ContactError.phoneRequired => 'errPhoneRequired',
       ContactError.subtypeRequired => 'errSubtype',
@@ -410,8 +476,8 @@ class _ContactFormState extends ConsumerState<ContactForm> {
   Future<void> _submit() async {
     if (_sending || ref.read(contactQueueProvider).hasPendingWrites) return; // a submission is already in flight or queued
     FocusScope.of(context).unfocus();
-    final cat = _category(
-        _contactSettings(ref.read(contactSettingsProvider).value, ref.read(featuresProvider).weddingBookingOff));
+    final cat = _currentCategory();
+    final effectiveBookingType = _effectiveBookingType(cat);
     final v = validateContactForm(ContactFormInput(
       name: _name.text,
       phone: _phone.text,
@@ -420,7 +486,7 @@ class _ContactFormState extends ConsumerState<ContactForm> {
       consented: _consented,
       category: cat,
       anonymous: _anonymous,
-      bookingType: _bookingType,
+      bookingType: effectiveBookingType,
       preferredDate: _date.text,
       today: _cairoToday(),
     ));
@@ -455,7 +521,7 @@ class _ContactFormState extends ConsumerState<ContactForm> {
       failed: context.tr('sendFailed'),
     );
     ref.read(contactQueueProvider.notifier).clearNotice();
-    final draft = _collectDraft();
+    final draft = _collectDraft(bookingType: effectiveBookingType);
     final submittedRevision = _formRevision;
     setState(() => _sending = true);
 
@@ -644,6 +710,7 @@ class _ContactFormState extends ConsumerState<ContactForm> {
     final cat = _category(cfg);
     final anonymous = _anonymous && (cat?.allowsAnonymous ?? false);
     final booking = cat?.isBooking ?? false;
+    final effectiveBookingType = _effectiveBookingType(cat);
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(16),
@@ -757,7 +824,7 @@ class _ContactFormState extends ConsumerState<ContactForm> {
                       ChoiceChip(
                         key: ValueKey('subtype-${s.key}'),
                         label: Text(context.pick(s.labelAr, s.labelEn)),
-                        selected: _bookingType == s.key,
+                        selected: effectiveBookingType == s.key,
                         onSelected: (_) => setState(() {
                           _formRevision++;
                           _bookingType = s.key;
@@ -801,6 +868,7 @@ class _ContactFormState extends ConsumerState<ContactForm> {
               key: _nameKey,
               child: TextField(
                 controller: _name,
+                focusNode: _nameFocus,
                 maxLength: contactNameMax,
                 autofillHints: const [AutofillHints.name],
                 textInputAction: TextInputAction.next,
@@ -808,6 +876,7 @@ class _ContactFormState extends ConsumerState<ContactForm> {
                 decoration: InputDecoration(
                     labelText: '${context.tr('name')} *',
                     errorText: _err(ContactField.name),
+                    errorMaxLines: 2,
                     prefixIcon: const Icon(Icons.person)),
               ),
             ),
@@ -816,6 +885,7 @@ class _ContactFormState extends ConsumerState<ContactForm> {
               key: _phoneKey,
               child: TextField(
                 controller: _phone,
+                focusNode: _phoneFocus,
                 keyboardType: TextInputType.phone,
                 autofillHints: const [AutofillHints.telephoneNumber],
                 textInputAction: TextInputAction.next,
@@ -824,7 +894,10 @@ class _ContactFormState extends ConsumerState<ContactForm> {
                 decoration: InputDecoration(
                   labelText: booking ? '${context.tr('phone')} *' : context.tr('phone'),
                   hintText: '01XXXXXXXXX',
+                  helperText: context.tr('phoneHelper'),
+                  helperMaxLines: 2,
                   errorText: _err(ContactField.phone),
+                  errorMaxLines: 2,
                   prefixIcon: const Icon(Icons.phone_iphone),
                 ),
               ),
@@ -834,6 +907,7 @@ class _ContactFormState extends ConsumerState<ContactForm> {
               key: _emailKey,
               child: TextField(
                 controller: _email,
+                focusNode: _emailFocus,
                 keyboardType: TextInputType.emailAddress,
                 autofillHints: const [AutofillHints.email],
                 textInputAction: TextInputAction.next,
@@ -842,6 +916,7 @@ class _ContactFormState extends ConsumerState<ContactForm> {
                 decoration: InputDecoration(
                   labelText: context.tr(booking ? 'emailOptional' : 'email'),
                   errorText: _err(ContactField.email),
+                  errorMaxLines: 2,
                   prefixIcon: const Icon(Icons.alternate_email),
                 ),
               ),
@@ -870,6 +945,7 @@ class _ContactFormState extends ConsumerState<ContactForm> {
               key: _messageKey,
               child: TextField(
                 controller: _message,
+                focusNode: _messageFocus,
                 minLines: 4,
                 maxLines: 8,
                 maxLength: contactMessageMax,
@@ -877,7 +953,10 @@ class _ContactFormState extends ConsumerState<ContactForm> {
                 decoration: InputDecoration(
                   labelText: '${context.tr('message')} *',
                   alignLabelWithHint: true,
+                  helperText: context.tr('messageHelper'),
+                  helperMaxLines: 2,
                   errorText: _err(ContactField.message),
+                  errorMaxLines: 2,
                 ),
               ),
             ),

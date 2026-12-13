@@ -4,23 +4,39 @@ import 'dart:io';
 import 'package:church_portal/data/content_repository.dart';
 import 'package:church_portal/data/seed_data.dart';
 import 'package:church_portal/domain/cairo_time.dart';
+import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/state/providers.dart';
 import 'package:church_portal/ui/pages/contact_page.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
+class _RecordingRepo extends SeedRepository {
+  final List<Map<String, dynamic>> submitted = [];
+  _RecordingRepo(super.seed);
+
+  @override
+  Future<ContactSubmitResult> submitContact(Map<String, dynamic> payload, {required String lang}) async {
+    submitted.add(Map<String, dynamic>.from(payload));
+    return ContactSubmitResult.sent;
+  }
+}
+
 class _FormPumpConfig {
   final Locale locale;
   final Size size;
   final bool disableAnimations;
   final ScrollController? scrollController;
+  final bool weddingBookingOff;
+  final ContentRepository? repo;
 
   const _FormPumpConfig({
     this.locale = const Locale('ar'),
     this.size = const Size(400, 1200),
     this.disableAnimations = false,
     this.scrollController,
+    this.weddingBookingOff = false,
+    this.repo,
   });
 }
 
@@ -75,8 +91,10 @@ Future<void> _pumpContactForm(
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
-        repositoryProvider.overrideWithValue(SeedRepository(_seed())),
+        repositoryProvider.overrideWithValue(config.repo ?? SeedRepository(_seed())),
         nowProvider.overrideWith((ref) => Stream.value(CairoTime.at(2026, 11, 1, 12 * 60).toUtc())),
+        if (config.weddingBookingOff)
+          featuresProvider.overrideWithValue(const FeatureSettings(weddingBookingOff: true)),
       ],
       child: MaterialApp(
         locale: config.locale,
@@ -106,19 +124,19 @@ Future<void> _verifyInitialAndBasicClearing(WidgetTester tester, Finder fields) 
   await tester.tap(find.byKey(const Key('contactSendButton')));
   await tester.pumpAndSettle();
 
-  expect(find.text('الاسم من 2 إلى 80 حرفًا'), findsOneWidget);
+  expect(find.text('اكتب اسمك'), findsOneWidget);
   expect(find.byKey(const Key('contactMethodError')), findsOneWidget);
   expect(find.text('أدخل رقم الموبايل أو البريد الإلكتروني'), findsOneWidget);
-  expect(find.text('الرسالة من 5 إلى 1000 حرف'), findsOneWidget);
+  expect(find.text('اكتب رسالتك'), findsOneWidget);
   expect(find.byKey(const Key('contactValidationSummary')), findsOneWidget);
   expect(find.descendant(of: form, matching: find.byIcon(Icons.error_outline)), findsNothing);
   expect(tester.widget<TextField>(fields.at(1)).decoration?.errorText, isNull);
 
   await tester.enterText(fields.at(0), 'مينا');
   await tester.pump();
-  expect(find.text('الاسم من 2 إلى 80 حرفًا'), findsNothing);
+  expect(find.text('اكتب اسمك'), findsNothing);
   expect(find.text('أدخل رقم الموبايل أو البريد الإلكتروني'), findsOneWidget);
-  expect(find.text('الرسالة من 5 إلى 1000 حرف'), findsOneWidget);
+  expect(find.text('اكتب رسالتك'), findsOneWidget);
 
   await tester.enterText(fields.at(1), '010');
   await tester.pump();
@@ -129,12 +147,12 @@ Future<void> _verifyInvalidAndSharedContactClearing(WidgetTester tester, Finder 
   await tester.enterText(fields.at(2), 'not-an-email');
   await tester.tap(find.byKey(const Key('contactSendButton')));
   await tester.pumpAndSettle();
-  expect(find.text('رقم مصري غير صحيح (مثال: 01012345678)'), findsOneWidget);
+  expect(find.text('رقم مصري غير صحيح (مثال: ٠١٠١٢٣٤٥٦٧٨)'), findsOneWidget);
   expect(find.text('بريد إلكتروني غير صحيح'), findsOneWidget);
 
   await tester.enterText(fields.at(1), '01012345678');
-  await tester.pump();
-  expect(find.text('رقم مصري غير صحيح (مثال: 01012345678)'), findsNothing);
+  await tester.pumpAndSettle();
+  expect(find.text('رقم مصري غير صحيح (مثال: ٠١٠١٢٣٤٥٦٧٨)'), findsNothing);
   expect(find.text('بريد إلكتروني غير صحيح'), findsOneWidget);
 
   await tester.enterText(fields.at(2), 'mina@example.com');
@@ -142,8 +160,8 @@ Future<void> _verifyInvalidAndSharedContactClearing(WidgetTester tester, Finder 
   expect(find.text('بريد إلكتروني غير صحيح'), findsNothing);
 
   await tester.enterText(fields.at(3), 'أريد الاستفسار عن موعد القداس');
-  await tester.pump();
-  expect(find.text('الرسالة من 5 إلى 1000 حرف'), findsNothing);
+  await tester.pumpAndSettle();
+  expect(find.text('اكتب رسالتك'), findsNothing);
 
   await tester.enterText(fields.at(1), '');
   await tester.enterText(fields.at(2), '');
@@ -300,10 +318,110 @@ void _registerResponsiveLayoutTests() {
   });
 }
 
+Future<void> _selectHallBooking(WidgetTester tester, String label) async {
+  await tester.tap(find.byKey(const Key('contactCategory')));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text(label).last);
+  await tester.pumpAndSettle();
+}
+
+Future<void> _verifyBlurValidationAndHelperTexts(WidgetTester tester) async {
+  await _pumpContactForm(tester, const _FormPumpConfig(size: Size(400, 2000)));
+  final fields = find.descendant(of: find.byType(ContactForm), matching: find.byType(TextField));
+
+  expect(find.text('مثال: ٠١٠١٢٣٤٥٦٧٨ أو رقم أرضي (يقبل +٢٠)'), findsOneWidget);
+  expect(find.text('على الأقل ٥ أحرف'), findsOneWidget);
+
+  // Blur name with 1 character -> nameTooShort only, no premature message/contact errors.
+  await tester.enterText(fields.at(0), 'أ');
+  await tester.tap(fields.at(1));
+  await tester.pump();
+  expect(find.text('الاسم قصير جدًا (على الأقل ٢ حرف)'), findsOneWidget);
+  expect(find.text('اكتب رسالتك'), findsNothing);
+  expect(find.byKey(const Key('contactMethodError')), findsNothing);
+
+  // Blur empty optional phone and empty optional email -> no format errors.
+  await tester.tap(fields.at(2));
+  await tester.pump();
+  expect(tester.widget<TextField>(fields.at(1)).decoration?.errorText, isNull);
+
+  await tester.tap(fields.at(3));
+  await tester.pump();
+  expect(tester.widget<TextField>(fields.at(2)).decoration?.errorText, isNull);
+
+  // Blur invalid phone -> Arabic-Indic example error; blur short message -> messageTooShort.
+  await tester.enterText(fields.at(1), '0131234567');
+  await tester.enterText(fields.at(3), 'أهلا');
+  await tester.tap(fields.at(0));
+  await tester.pump();
+  expect(find.text('رقم مصري غير صحيح (مثال: ٠١٠١٢٣٤٥٦٧٨)'), findsOneWidget);
+  expect(find.text('الرسالة قصيرة جدًا (على الأقل ٥ أحرف)'), findsOneWidget);
+}
+
+Future<void> _verifySingleSubtypeAutoSelection(WidgetTester tester) async {
+  final repo = _RecordingRepo(_seed());
+  await _pumpContactForm(
+    tester,
+    _FormPumpConfig(size: const Size(400, 2000), weddingBookingOff: true, repo: repo),
+  );
+  await _selectHallBooking(tester, _arLabels['hallBooking']!);
+
+  expect(find.byKey(const ValueKey('subtype-wedding')), findsNothing);
+  final condolenceChip = tester.widget<ChoiceChip>(find.byKey(const ValueKey('subtype-condolence')));
+  expect(condolenceChip.selected, isTrue);
+
+  // Fill required booking fields without tapping the subtype chip; blur empty phone first to verify required check.
+  final fields = find.descendant(of: find.byType(ContactForm), matching: find.byType(TextField));
+  await tester.tap(fields.at(2));
+  await tester.tap(fields.at(1));
+  await tester.pump();
+  expect(find.text('رقم الموبايل مطلوب لطلب الحجز'), findsOneWidget);
+
+  await tester.enterText(fields.at(1), 'مينا جرجس');
+  await tester.enterText(fields.at(2), '\u200E+20 010\u20131234\u20145678\u200F');
+  await tester.enterText(fields.at(4), 'طلب حجز قاعة عزاء يوم الأحد');
+  await tester.tap(find.byKey(const Key('preferredDate')));
+  await tester.pumpAndSettle();
+  final okLabel = MaterialLocalizations.of(tester.element(find.byType(DatePickerDialog))).okButtonLabel;
+  await tester.tap(find.text(okLabel));
+  await tester.pumpAndSettle();
+  await tester.tap(find.byType(CheckboxListTile));
+  await tester.pump();
+  await tester.tap(find.byKey(const Key('contactSendButton')));
+  await tester.pumpAndSettle();
+
+  expect(repo.submitted, hasLength(1));
+  expect(repo.submitted.single['bookingType'], 'condolence');
+  expect(repo.submitted.single['phone'], '01012345678');
+}
+
+Future<void> _verifyMultipleSubtypesRequireExplicitTap(WidgetTester tester) async {
+  await _pumpContactForm(tester, const _FormPumpConfig(size: Size(400, 2000)));
+  await _selectHallBooking(tester, _arLabels['hallBooking']!);
+
+  final weddingChip = tester.widget<ChoiceChip>(find.byKey(const ValueKey('subtype-wedding')));
+  final condolenceChip = tester.widget<ChoiceChip>(find.byKey(const ValueKey('subtype-condolence')));
+  expect(weddingChip.selected, isFalse);
+  expect(condolenceChip.selected, isFalse);
+
+  await tester.tap(find.byKey(const Key('contactSendButton')));
+  await tester.pumpAndSettle();
+  expect(find.text('اختر نوع المناسبة'), findsOneWidget);
+}
+
+void _registerBlurAndAutoSubtypeTests() {
+  group('ContactForm on-blur validation and single-subtype auto-selection', () {
+    testWidgets('validates on blur without premature errors and shows helper texts', _verifyBlurValidationAndHelperTexts);
+    testWidgets('auto-selects sole remaining subtype under weddingBookingOff and submits', _verifySingleSubtypeAutoSelection);
+    testWidgets('requires explicit subtype tap when two or more subtypes exist', _verifyMultipleSubtypesRequireExplicitTap);
+  });
+}
+
 void main() {
   setUpAll(CairoTime.ensureInitialized);
   _registerInlineErrorClearingTests();
   _registerScrollRecoveryTests();
   _registerLabelParityTests();
   _registerResponsiveLayoutTests();
+  _registerBlurAndAutoSubtypeTests();
 }
