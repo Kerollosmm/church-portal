@@ -24,9 +24,9 @@ import '../data/content_repository.dart';
 import '../data/error_reporting.dart';
 import '../data/firebase_bootstrap.dart';
 import '../data/media_repository.dart';
-import '../data/readings_store.dart';
 import '../data/reminder_store.dart';
 import '../data/synaxarium_source.dart';
+import 'readings_providers.dart' show readingsStoreProvider;
 import '../domain/assistant_settings.dart';
 import '../domain/cairo_time.dart';
 import '../domain/contact_categories.dart';
@@ -640,20 +640,6 @@ final liturgicalDayProvider = Provider<LiturgicalDay>((ref) {
 
 /// Reads /data/today.json (overridden in tests).
 final synaxariumSourceProvider = Provider<SynaxariumSource>((ref) => SynaxariumSource());
-
-/// Shared Katameros readings store (ADR-168) keeping `_memoryCache` alive
-/// across `/readings/:date` route transitions and failing fast when offline.
-final readingsStoreProvider = Provider<ReadingsStore>((ref) {
-  ref.listen<AsyncValue<bool>>(connectivityProvider, (_, _) {});
-  final store = ReadingsStore(
-    isOffline: () {
-      final online = ref.read(connectivityProvider).value ?? ref.read(connectivityEnvProvider).isOnline;
-      return !online;
-    },
-  );
-  ref.onDispose(store.close);
-  return store;
-});
 
 /// True on platforms without Android WorkManager background readings prefetch
 /// (web and iOS, ADR-168).

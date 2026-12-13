@@ -3,11 +3,64 @@ import 'dart:convert';
 
 import 'package:church_portal/data/readings_store.dart';
 import 'package:church_portal/domain/cairo_time.dart';
+import 'package:church_portal/state/notify_providers.dart';
+import 'package:church_portal/state/readings_providers.dart';
 import 'package:fake_async/fake_async.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+class _TrackingClient extends http.BaseClient {
+  final Future<http.Response> Function(http.Request) _handler;
+  int closeCalls = 0;
+
+  _TrackingClient(this._handler);
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    final req = http.Request(request.method, request.url)..headers.addAll(request.headers);
+    final res = await _handler(req);
+    return http.StreamedResponse(
+      Stream.value(res.bodyBytes),
+      res.statusCode,
+      headers: res.headers,
+      request: request,
+    );
+  }
+
+  @override
+  void close() {
+    closeCalls++;
+    super.close();
+  }
+}
+
+class _SpyReadingsStore extends ReadingsStore {
+  final bool shouldThrow;
+  int closeCalls = 0;
+
+  _SpyReadingsStore({this.shouldThrow = false, super.client});
+
+  @override
+  Future<void> prefetchUpcomingDays({
+    DateTime? todayCairo,
+    int days = 11,
+    int startOffset = -1,
+    int maxConcurrency = ReadingsStore.defaultPrefetchConcurrency,
+  }) async {
+    if (shouldThrow) {
+      throw StateError('simulated prefetch failure');
+    }
+  }
+
+  @override
+  void close() {
+    closeCalls++;
+    super.close();
+  }
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -376,6 +429,223 @@ void main() {
       expect(res, isA<ReadingsLoaded>());
       expect(fsCalls, 1);
       expect((res as ReadingsLoaded).readings.titleAr, 'تذكار من القطمارس');
+    });
+  });
+
+  group('hasFreshCachedReadings and bounded parallel prefetch (ADR-167)', () {
+    Map<String, dynamic> fixtureFor(String iso) => {...hostingJson, 'date': iso};
+
+    test('hasFreshCachedReadings checks memory and non-empty disk entries without decoding JSON', () async {
+      var decodeCalls = 0;
+      SharedPreferences.setMockInitialValues({
+        'church_portal_readings_2026-11-30': jsonEncode(fixtureFor('2026-11-30')),
+        'church_portal_readings_2026-12-01': '',
+        'church_portal_readings_2026-12-02': '   ',
+      });
+      await SharedPreferences.getInstance();
+
+      final store = ReadingsStore(
+        onCacheDecode: (_) => decodeCalls++,
+        client: MockClient((_) async => throw StateError('unexpected HTTP')),
+      );
+
+      expect(await store.hasFreshCachedReadings('2026-11-30'), isTrue);
+      expect(await store.hasFreshCachedReadings('2026-12-01'), isFalse);
+      expect(await store.hasFreshCachedReadings('2026-12-02'), isFalse);
+      expect(await store.hasFreshCachedReadings('2026-12-03'), isFalse);
+      expect(decodeCalls, 0);
+
+      // Memory cache hit also avoids JSON decoding.
+      final loaded = await store.fetchReadings('2026-11-30');
+      expect(loaded, isA<ReadingsLoaded>());
+      expect(decodeCalls, 1);
+      SharedPreferences.setMockInitialValues({});
+      await SharedPreferences.getInstance();
+      expect(await store.hasFreshCachedReadings('2026-11-30'), isTrue);
+      expect(decodeCalls, 1);
+    });
+
+    test('benchmark: bounded parallel prefetch over 11 uncached days completes in <= 40% of sequential baseline and respects concurrency cap',
+        () {
+      fakeAsync((async) {
+        const requestDelay = Duration(milliseconds: 100);
+        const sequentialBaselineMs = 11 * 100; // 1100 ms
+        final baseTime = DateTime.utc(2026, 7, 15, 10, 0);
+
+        for (final concurrency in [3, 4]) {
+          SharedPreferences.setMockInitialValues({});
+          var inFlight = 0;
+          var maxInFlight = 0;
+          var requestCount = 0;
+
+          final store = ReadingsStore(
+            baseUrl: 'https://hosting.example',
+            client: MockClient((req) async {
+              inFlight++;
+              if (inFlight > maxInFlight) maxInFlight = inFlight;
+              requestCount++;
+              try {
+                await Future<void>.delayed(requestDelay);
+                final iso = req.url.pathSegments.last.replaceAll('.json', '');
+                return http.Response.bytes(utf8.encode(jsonEncode(fixtureFor(iso))), 200);
+              } finally {
+                inFlight--;
+              }
+            }),
+          );
+
+          final startElapsed = async.elapsed;
+          var completed = false;
+          store.prefetchUpcomingDays(todayCairo: baseTime, maxConcurrency: concurrency).then((_) {
+            completed = true;
+          });
+
+          // Advance simulated clock in 50 ms increments until completion.
+          while (!completed && (async.elapsed - startElapsed).inMilliseconds < sequentialBaselineMs) {
+            async.elapse(const Duration(milliseconds: 50));
+          }
+
+          final parallelMs = (async.elapsed - startElapsed).inMilliseconds;
+          expect(completed, isTrue, reason: 'prefetch with concurrency $concurrency did not complete');
+          expect(requestCount, 11);
+          expect(maxInFlight, concurrency);
+          expect(maxInFlight, lessThanOrEqualTo(ReadingsStore.maxPrefetchConcurrency));
+          expect(
+            parallelMs,
+            lessThanOrEqualTo((sequentialBaselineMs * 0.40).round()),
+            reason: 'concurrency $concurrency took ${parallelMs}ms vs ${sequentialBaselineMs}ms baseline',
+          );
+        }
+      });
+    });
+
+    test('warm prefetch on 11 cached days performs 0 HTTP requests and 0 JSON decodes while pruning expired dates',
+        () async {
+      final initial = <String, Object>{
+        'church_portal_readings_2026-07-12': jsonEncode(fixtureFor('2026-07-12')), // older -> pruned
+        'church_portal_readings_2026-07-13': jsonEncode(fixtureFor('2026-07-13')), // older -> pruned
+      };
+      // Seed 11 warm days: 2026-07-14 (yesterday) through 2026-07-24 (+9).
+      for (var day = 14; day <= 24; day++) {
+        final iso = '2026-07-${day.toString().padLeft(2, '0')}';
+        initial['church_portal_readings_$iso'] = jsonEncode(fixtureFor(iso));
+      }
+      SharedPreferences.setMockInitialValues(initial);
+      await SharedPreferences.getInstance();
+
+      var httpCalls = 0;
+      var decodeCalls = 0;
+      final store = ReadingsStore(
+        baseUrl: 'https://hosting.example',
+        onCacheDecode: (_) => decodeCalls++,
+        client: MockClient((_) async {
+          httpCalls++;
+          return http.Response('unexpected', 500);
+        }),
+      );
+
+      await store.prefetchUpcomingDays(todayCairo: DateTime.utc(2026, 7, 15, 10, 0));
+
+      expect(httpCalls, 0);
+      expect(decodeCalls, 0);
+      final remaining = await store.listCachedDates();
+      expect(remaining, hasLength(11));
+      expect(remaining, isNot(contains('2026-07-12')));
+      expect(remaining, isNot(contains('2026-07-13')));
+      expect(remaining.first, '2026-07-14');
+      expect(remaining.last, '2026-07-24');
+    });
+
+    test('Hosting 404 falls back to Katameros API inside bounded prefetch pool without stalling other days', () async {
+      final katamerosDates = <String>[];
+      final store = ReadingsStore(
+        baseUrl: 'https://hosting.example',
+        katamerosApiBase: 'https://katameros.example/readings/gregorian',
+        client: MockClient((req) async {
+          if (req.url.host == 'hosting.example') {
+            final iso = req.url.pathSegments.last.replaceAll('.json', '');
+            if (iso == '2026-07-23' || iso == '2026-07-24') {
+              return http.Response('Not Found', 404);
+            }
+            return http.Response.bytes(utf8.encode(jsonEncode(fixtureFor(iso))), 200);
+          }
+          katamerosDates.add(req.url.pathSegments.last);
+          return http.Response.bytes(utf8.encode(jsonEncode(katamerosRaw)), 200);
+        }),
+      );
+
+      await store.prefetchUpcomingDays(todayCairo: DateTime.utc(2026, 7, 15, 10, 0));
+
+      expect(katamerosDates, unorderedEquals(['23-07-2026', '24-07-2026']));
+      expect(await store.listCachedDates(), hasLength(11));
+    });
+  });
+
+  group('executeReadingsPrefetchTask and readingsStoreProvider lifecycle (ADR-167)', () {
+    test('executeReadingsPrefetchTask closes owned ReadingsStore and http.Client on normal completion', () async {
+      final trackingClient = _TrackingClient(
+        (_) async => http.Response.bytes(utf8.encode(jsonEncode(hostingJson)), 200),
+      );
+
+      final result = await http.runWithClient(
+        () => executeReadingsPrefetchTask(now: DateTime.utc(2026, 7, 15, 10, 0)),
+        () => trackingClient,
+      );
+
+      expect(result, isTrue);
+      expect(trackingClient.closeCalls, 1);
+    });
+
+    test('executeReadingsPrefetchTask closes owned ReadingsStore and http.Client when prefetch throws', () async {
+      final trackingClient = _TrackingClient(
+        (_) async => http.Response('unused', 200),
+      );
+      late _SpyReadingsStore createdStore;
+
+      await expectLater(
+        () => http.runWithClient(
+          () => executeReadingsPrefetchTask(
+            now: DateTime.utc(2026, 7, 15, 10, 0),
+            storeFactory: () => createdStore = _SpyReadingsStore(shouldThrow: true),
+          ),
+          () => trackingClient,
+        ),
+        throwsStateError,
+      );
+
+      expect(createdStore.closeCalls, 1);
+      expect(trackingClient.closeCalls, 1);
+    });
+
+    test('executeReadingsPrefetchTask does not close an externally injected ReadingsStore', () async {
+      final externalClient = _TrackingClient(
+        (_) async => http.Response.bytes(utf8.encode(jsonEncode(hostingJson)), 200),
+      );
+      final externalStore = _SpyReadingsStore(client: externalClient);
+
+      final result = await executeReadingsPrefetchTask(
+        now: DateTime.utc(2026, 7, 15, 10, 0),
+        store: externalStore,
+      );
+
+      expect(result, isTrue);
+      expect(externalStore.closeCalls, 0);
+      expect(externalClient.closeCalls, 0);
+    });
+
+    test('disposing ProviderContainer invokes ReadingsStore.close() via readingsStoreProvider ref.onDispose', () {
+      final trackingClient = _TrackingClient((_) async => http.Response('unused', 200));
+
+      http.runWithClient(() {
+        final container = ProviderContainer();
+        final store1 = container.read(readingsStoreProvider);
+        final store2 = container.read(readingsStoreProvider);
+        expect(identical(store1, store2), isTrue);
+        expect(trackingClient.closeCalls, 0);
+
+        container.dispose();
+        expect(trackingClient.closeCalls, 1);
+      }, () => trackingClient);
     });
   });
 }

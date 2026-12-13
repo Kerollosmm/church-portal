@@ -18,6 +18,7 @@ import '../../domain/season_verses.dart';
 import '../../domain/share.dart';
 import '../../domain/time_format.dart';
 import '../../state/providers.dart';
+import '../../state/readings_providers.dart';
 import '../widgets/cards.dart' show ActionChipButton, EdgeAccent, whatsappGreen;
 import '../widgets/common.dart' show BootSafeSpinner, SkeletonList;
 import 'readings_widgets.dart';

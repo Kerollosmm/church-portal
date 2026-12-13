@@ -7,6 +7,7 @@ import 'package:church_portal/data/readings_store.dart';
 import 'package:church_portal/data/seed_data.dart';
 import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/state/providers.dart';
+import 'package:church_portal/state/readings_providers.dart';
 import 'package:church_portal/ui/pages/readings_page.dart';
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';

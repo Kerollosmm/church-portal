@@ -97,10 +97,11 @@ lib/
     local_notifications*.dart LocalNotifier, PlatformLocalNotifier (flutter_local_notifications wrapper, channels, exact alarms) — ADR-058
     push_messaging*.dart    PushMessaging (conditional imports: io = FirebaseMessaging background handler + 100-nid ring buffer + event:X slot sharing; stub/web = no-op) — ADR-059
     web_push_repository.dart WebPushRepository (deferred chunk, push_queue batch writes with meta/push_rate throttle, 4-step retry with HTTP Date sync, unsubscribeAll) — ADR-060
-    readings_store.dart     ReadingsStore (shared via `readingsStoreProvider`, connectivity fail-fast, combined 8s Tier 1/Tier 2 timeout, bounded 3-day Cairo idle foreground prefetch on web/iOS via `readingsIdlePrefetchProvider` + Android 11-day WorkManager `prefetchUpcomingDays`, automatic pruning) — ADR-058, ADR-091, ADR-168
+    readings_store.dart     ReadingsStore (shared via `readingsStoreProvider`, connectivity fail-fast, combined 8s Tier 1/Tier 2/Tier 3 timeout, lightweight `hasFreshCachedReadings` presence check, bounded parallel Cairo 11-day WorkManager `prefetchUpcomingDays` capped at 4 concurrent requests, bounded 3-day Cairo idle foreground prefetch on web/iOS via `readingsIdlePrefetchProvider`, automatic pruning) — ADR-058, ADR-091, ADR-167, ADR-168
     app_updater*.dart       AppUpdater, PlatformAppUpdater (resumable streaming download, Range resume, SHA-256 validation, FileProvider install) — ADR-058
   state/providers.dart      all Riverpod providers (see below)
-  state/notify_providers.dart localNotifierProvider, notifyPlannerProvider (debounced planner, WorkManager replenishment & unmetered 7-day readings prefetch) — ADR-058, ADR-091
+  state/readings_providers.dart shared application-scoped connectivity-aware readingsStoreProvider with ref.onDispose(store.close) — ADR-167, ADR-168
+  state/notify_providers.dart localNotifierProvider, notifyPlannerProvider (debounced planner, WorkManager replenishment & unmetered 11-day readings prefetch with try/finally ReadingsStore.close()) — ADR-058, ADR-091, ADR-167
   core/                     theme.dart (AppColors, buildTheme), l10n.dart (_strings, tr/pick/isAr),
                             launch.dart (openUrl, callPhone, openWhatsApp, maps URLs), document_lang*.dart,
                             locale_storage*.dart (LanguageStore: localStorage on web, SharedPreferences on IO, ADR-058)
