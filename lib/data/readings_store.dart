@@ -6,6 +6,7 @@ import '../config/app_config.dart';
 import '../domain/cairo_time.dart';
 import '../domain/readings.dart';
 import '../domain/reminders.dart';
+import 'firestore_readings_reader.dart';
 
 /// Outcome of [ReadingsStore.fetchReadings].
 sealed class ReadingsFetchResult {
@@ -30,8 +31,8 @@ class ReadingsNetworkError extends ReadingsFetchResult {
 ///
 /// Stores daily readings JSON under `church_portal_readings_<date>`.
 /// Operates offline from the cache, fetches missing days from Firebase Hosting
-/// (falling back to live `api.katameros.app` on Hosting 404), and prunes days
-/// older than yesterday.
+/// (falling back to Firestore `readings/<date>` and then live `api.katameros.app`
+/// on Hosting 404/410), and prunes days older than yesterday.
 class ReadingsStore {
   static const String prefix = 'church_portal_readings_';
   static const String defaultKatamerosApiBase = 'https://api.katameros.app/readings/gregorian';
@@ -42,6 +43,7 @@ class ReadingsStore {
   final bool _ownsClient;
   final String _baseUrl;
   final String _katamerosApiBase;
+  final FirestoreReadingReader _firestoreReader;
   @visibleForTesting
   final Future<void> Function(SharedPreferences prefs, String key, String value)? cacheWriter;
   @visibleForTesting
@@ -52,12 +54,17 @@ class ReadingsStore {
     http.Client? client,
     String? baseUrl,
     String? katamerosApiBase,
+    FirestoreReadingReader? firestoreReader,
     this.cacheWriter,
     this.onCacheDecode,
   })  : _client = client ?? http.Client(),
         _ownsClient = client == null,
         _baseUrl = _trimSlash(baseUrl ?? AppConfig.dataOrigin),
-        _katamerosApiBase = _trimSlash(katamerosApiBase ?? defaultKatamerosApiBase);
+        _katamerosApiBase = _trimSlash(katamerosApiBase ?? defaultKatamerosApiBase),
+        _firestoreReader = firestoreReader ?? _defaultFirestoreReader;
+
+  static Future<Map<String, dynamic>?> _defaultFirestoreReader(String dateIso) =>
+      readFirestoreReadingDoc(dateIso, timeout: fetchTimeout);
 
   static String _trimSlash(String url) => url.endsWith('/') ? url.substring(0, url.length - 1) : url;
 
@@ -73,15 +80,17 @@ class ReadingsStore {
     onCacheDecode?.call(dateIso);
     try {
       final data = jsonDecode(cachedJson);
-      if (data is Map<String, dynamic>) {
-        return DayReadings.fromJson(data);
-      }
-      if (data is Map) {
-        return DayReadings.fromJson(Map<String, dynamic>.from(data));
-      }
+      final map = _asJsonMap(data);
+      if (map != null) return DayReadings.fromJson(map);
     } catch (_) {
       // Corrupt cache -> ignore
     }
+    return null;
+  }
+
+  static Map<String, dynamic>? _asJsonMap(Object? data) {
+    if (data is Map<String, dynamic>) return data;
+    if (data is Map) return Map<String, dynamic>.from(data);
     return null;
   }
 
@@ -112,12 +121,74 @@ class ReadingsStore {
     }
   }
 
+  Future<ReadingsLoaded> _storeAndReturn(
+    SharedPreferences prefs,
+    String dateIso,
+    DayReadings readings,
+    String rawPayload,
+  ) async {
+    _memoryCache[dateIso] = readings;
+    await _persistCache(prefs, dateIso, rawPayload);
+    return ReadingsLoaded(readings, fromCache: false);
+  }
+
+  Future<({DayReadings? readings, String? body, bool missing})> _fetchFromHosting(String dateIso) async {
+    try {
+      final url = Uri.parse('$_baseUrl/data/readings/$dateIso.json');
+      final res = await _client.get(url, headers: const {'Accept': 'application/json'}).timeout(fetchTimeout);
+      if (res.statusCode == 200) {
+        final body = utf8.decode(res.bodyBytes);
+        final map = _asJsonMap(jsonDecode(body));
+        if (map != null) return (readings: DayReadings.fromJson(map), body: body, missing: false);
+      } else if (res.statusCode == 404 || res.statusCode == 410) {
+        return (readings: null, body: null, missing: true);
+      }
+    } catch (_) {
+      // Offline, timeout, 5xx, or corrupt JSON -> do NOT stall on fallback tiers.
+    }
+    return (readings: null, body: null, missing: false);
+  }
+
+  Future<DayReadings?> _fetchFromFirestore(String dateIso) async {
+    try {
+      final doc = await _firestoreReader(dateIso).timeout(fetchTimeout);
+      if (doc == null) return null;
+      final readings = DayReadings.fromJson(doc);
+      return readings.sections.isNotEmpty ? readings : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<({DayReadings? readings, bool unavailable})> _fetchFromKatameros(String dateIso) async {
+    try {
+      final apiDate = formatKatamerosApiDate(dateIso);
+      final url = Uri.parse('$_katamerosApiBase/$apiDate?languageId=3');
+      final res = await _client.get(url, headers: const {'Accept': 'application/json'}).timeout(fetchTimeout);
+      if (res.statusCode == 200) {
+        final map = _asJsonMap(jsonDecode(utf8.decode(res.bodyBytes)));
+        if (map != null) {
+          final readings = DayReadings.fromKatamerosApi(map, dateIso);
+          return readings.sections.isEmpty
+              ? (readings: null, unavailable: true)
+              : (readings: readings, unavailable: false);
+        }
+      } else if (res.statusCode == 400 || res.statusCode == 404 || res.statusCode == 410) {
+        return (readings: null, unavailable: true);
+      }
+    } catch (_) {
+      // Network error / timeout / non-JSON on Katameros fallback
+    }
+    return (readings: null, unavailable: false);
+  }
+
   /// Fetches readings for [dateIso] (`YYYY-MM-DD`) and distinguishes not-available
   /// dates (`ReadingsNotAvailable`) from connectivity failures (`ReadingsNetworkError`).
   ///
   /// Tier 1: Hosting `/data/readings/<date>.json`.
-  /// Tier 2 (only on Hosting 404/410): live Katameros API with CORS-safelisted
-  /// `Accept: application/json` header.
+  /// Tier 2 (only on Hosting 404/410): Firestore `readings/<date>`.
+  /// Tier 3 (only on Hosting 404/410 + Firestore miss/error): live Katameros API
+  /// with CORS-safelisted `Accept: application/json` header.
   Future<ReadingsFetchResult> fetchReadings(
     String dateIso, {
     bool forceFetch = false,
@@ -134,68 +205,22 @@ class ReadingsStore {
       return ReadingsLoaded(cached, fromCache: true);
     }
 
-    // Tier 1: Firebase Hosting static JSON.
-    var tryKatamerosFallback = false;
-    var katamerosUnavailable = false;
-    try {
-      final url = Uri.parse('$_baseUrl/data/readings/$dateIso.json');
-      final res = await _client.get(url, headers: const {
-        'Accept': 'application/json',
-      }).timeout(fetchTimeout);
-
-      if (res.statusCode == 200) {
-        final body = utf8.decode(res.bodyBytes);
-        final decoded = jsonDecode(body);
-        if (decoded is Map<String, dynamic>) {
-          final readings = DayReadings.fromJson(decoded);
-          _memoryCache[dateIso] = readings;
-          await _persistCache(prefs, dateIso, body);
-          return ReadingsLoaded(readings, fromCache: false);
-        }
-        if (decoded is Map) {
-          final readings = DayReadings.fromJson(Map<String, dynamic>.from(decoded));
-          _memoryCache[dateIso] = readings;
-          await _persistCache(prefs, dateIso, body);
-          return ReadingsLoaded(readings, fromCache: false);
-        }
-      } else if (res.statusCode == 404 || res.statusCode == 410) {
-        tryKatamerosFallback = true;
-      }
-    } catch (_) {
-      // Offline, timeout, 5xx, or corrupt JSON -> do NOT stall another 8 s on Tier 2.
+    final hosting = await _fetchFromHosting(dateIso);
+    if (hosting.readings != null) {
+      return _storeAndReturn(prefs, dateIso, hosting.readings!, hosting.body!);
     }
 
-    if (tryKatamerosFallback) {
-      // Tier 2: Live Katameros API fallback (Accept-only keeps CORS simple GET).
-      try {
-        final apiDate = formatKatamerosApiDate(dateIso);
-        final url = Uri.parse('$_katamerosApiBase/$apiDate?languageId=3');
-        final res = await _client.get(url, headers: const {
-          'Accept': 'application/json',
-        }).timeout(fetchTimeout);
-
-        if (res.statusCode == 200) {
-          final body = utf8.decode(res.bodyBytes);
-          final decoded = jsonDecode(body);
-          final map = decoded is Map<String, dynamic>
-              ? decoded
-              : (decoded is Map ? Map<String, dynamic>.from(decoded) : null);
-          if (map != null) {
-            final readings = DayReadings.fromKatamerosApi(map, dateIso);
-            if (readings.sections.isEmpty) {
-              katamerosUnavailable = true;
-            } else {
-              _memoryCache[dateIso] = readings;
-              await _persistCache(prefs, dateIso, jsonEncode(readings.toJson()));
-              return ReadingsLoaded(readings, fromCache: false);
-            }
-          }
-        } else if (res.statusCode == 400 || res.statusCode == 404 || res.statusCode == 410) {
-          katamerosUnavailable = true;
-        }
-      } catch (_) {
-        // Network error / timeout / non-JSON on Katameros fallback
+    var katamerosUnavailable = false;
+    if (hosting.missing) {
+      final fsReadings = await _fetchFromFirestore(dateIso);
+      if (fsReadings != null) {
+        return _storeAndReturn(prefs, dateIso, fsReadings, jsonEncode(fsReadings.toJson()));
       }
+      final katameros = await _fetchFromKatameros(dateIso);
+      if (katameros.readings != null) {
+        return _storeAndReturn(prefs, dateIso, katameros.readings!, jsonEncode(katameros.readings!.toJson()));
+      }
+      katamerosUnavailable = katameros.unavailable;
     }
 
     if (cached != null) {

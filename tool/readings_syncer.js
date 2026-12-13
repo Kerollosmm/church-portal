@@ -102,112 +102,153 @@ export function copticDateOfIso(dateIso) {
   return `${day}/${month}/${year}`;
 }
 
+function isSynaxariumSubSection(sub) {
+  return sub?.id === 10 || /سنكسار|synaxar/i.test(sub?.title || '');
+}
+
 /**
- * Normalizes raw Katameros Arabic API response into canonical DayReadings payload.
+ * Extracts up to 6 Synaxarium commemoration titles from a raw Katameros payload.
  *
- * @param {object} raw Raw API JSON from Katameros.
- * @param {string} dateIso 'YYYY-MM-DD'.
- * @returns {object} Canonical DayReadings JSON.
+ * @param {object|null|undefined} raw Raw API JSON from Katameros.
+ * @returns {string[]}
  */
-export function parseKatamerosDay(raw, dateIso) {
-  const sections = [];
-  for (const s of raw.sections || []) {
-    let key = 'other';
-    let titleAr = clean(s.title);
-    let titleEn = 'Other';
-    if (s.id === 1 || /عشية|vespers/i.test(titleAr)) {
-      key = 'vespers';
-      titleEn = 'Vespers';
-    } else if (s.id === 2 || /باكر|matins/i.test(titleAr)) {
-      key = 'matins';
-      titleEn = 'Matins';
-    } else if (s.id === 3 || /قداس|liturgy/i.test(titleAr)) {
-      key = 'liturgy';
-      titleEn = 'Liturgy';
-    }
-
-    const readings = [];
-    for (const sub of s.subSections || []) {
-      const subTitle = clean(sub.title);
-      for (const r of sub.readings || []) {
-        let kind = 'other';
-        let rTitleAr = clean(r.title);
-        let rTitleEn = 'Reading';
-
-        if (sub.id === 1 || /مزمور.*إنجيل|psalm.*gospel/i.test(subTitle)) {
-          const hasPsalm = readings.some((x) => x.kind === 'psalm');
-          if (!hasPsalm) {
-            kind = 'psalm';
-            rTitleAr = 'المزمور';
-            rTitleEn = 'Psalm';
-          } else {
-            kind = 'gospel';
-            rTitleAr = 'الإنجيل';
-            rTitleEn = 'Gospel';
-          }
-        } else if (sub.id === 3 || /بولس|pauline/i.test(subTitle)) {
-          kind = 'pauline';
-          rTitleAr = 'البولس';
-          rTitleEn = 'Pauline Epistle';
-        } else if (sub.id === 4 || /كاثوليكون|catholic/i.test(subTitle)) {
-          kind = 'catholic';
-          rTitleAr = 'الكاثوليكون';
-          rTitleEn = 'Catholic Epistle';
-        } else if (sub.id === 5 || /ابرك|إبرك|acts/i.test(subTitle)) {
-          kind = 'acts';
-          rTitleAr = 'الإبركسيس';
-          rTitleEn = 'Acts of the Apostles';
-        } else if (sub.id === 10 || /سنكسار|synaxar/i.test(subTitle)) {
-          kind = 'synaxarium';
-          rTitleAr = clean(r.title) || 'السنكسار';
-          rTitleEn = 'Synaxarium';
-        }
-
-        const passages = r.passages || [];
-        const refArParts = [];
-        const refEnParts = [];
-        const verseTexts = [];
-
-        for (const p of passages) {
-          const bookAr = clean(p.bookTranslation);
-          const bookEn = BIBLE_BOOKS_EN[p.bookId] || (p.bookId === 19 ? 'Psalms' : bookAr);
-          const ref = clean(p.ref);
-          if (bookAr || ref) refArParts.push(`${bookAr} ${ref}`.trim());
-          if (bookEn || ref) refEnParts.push(`${bookEn} ${ref}`.trim());
-          for (const v of p.verses || []) {
-            const vt = clean(v.text);
-            if (vt) verseTexts.push(vt);
-          }
-        }
-
-        let textAr = verseTexts.join(' ');
-        if (!textAr && r.html) {
-          textAr = stripHtml(r.html);
-        }
-
-        readings.push({
-          kind,
-          titleAr: rTitleAr || rTitleEn,
-          titleEn: rTitleEn,
-          refAr: refArParts.join('; '),
-          refEn: refEnParts.join('; '),
-          introAr: clean(r.introduction),
-          introEn: '',
-          textAr,
-          textEn: '',
-          conclusionAr: clean(r.conclusion),
-          conclusionEn: '',
-        });
-      }
-    }
-    sections.push({ key, titleAr, titleEn, readings });
+export function extractSynaxariumTitles(raw) {
+  const subs = (raw?.sections || []).flatMap((s) => s.subSections || []).filter(isSynaxariumSubSection);
+  const titles = [];
+  for (const r of subs.flatMap((sub) => sub.readings || [])) {
+    const t = clean(r.title);
+    if (t) titles.push(t);
+    if (titles.length >= 6) break;
   }
+  return titles;
+}
+
+const SECTION_RULES = [
+  { id: 1, re: /عشية|vespers/i, key: 'vespers', titleEn: 'Vespers' },
+  { id: 2, re: /باكر|matins/i, key: 'matins', titleEn: 'Matins' },
+  { id: 3, re: /قداس|liturgy/i, key: 'liturgy', titleEn: 'Liturgy' },
+];
+
+const SUBSECTION_RULES = [
+  { id: 3, re: /بولس|pauline/i, kind: 'pauline', titleAr: 'البولس', titleEn: 'Pauline Epistle' },
+  { id: 4, re: /كاثوليكون|catholic/i, kind: 'catholic', titleAr: 'الكاثوليكون', titleEn: 'Catholic Epistle' },
+  { id: 5, re: /ابرك|إبرك|acts/i, kind: 'acts', titleAr: 'الإبركسيس', titleEn: 'Acts of the Apostles' },
+  { id: 10, re: /سنكسار|synaxar/i, kind: 'synaxarium', titleAr: '', titleEn: 'Synaxarium' },
+];
+
+function classifySection(s) {
+  const titleAr = clean(s.title);
+  const match = SECTION_RULES.find((rule) => s.id === rule.id || rule.re.test(titleAr));
+  return {
+    key: match ? match.key : 'other',
+    titleAr,
+    titleEn: match ? match.titleEn : 'Other',
+  };
+}
+
+function classifyReading(sub, r, hasPsalm) {
+  const subTitle = clean(sub.title);
+  if (sub.id === 1 || /مزمور.*إنجيل|psalm.*gospel/i.test(subTitle)) {
+    return hasPsalm
+      ? { kind: 'gospel', titleAr: 'الإنجيل', titleEn: 'Gospel' }
+      : { kind: 'psalm', titleAr: 'المزمور', titleEn: 'Psalm' };
+  }
+  const match = SUBSECTION_RULES.find((rule) => sub.id === rule.id || rule.re.test(subTitle));
+  if (!match) {
+    return { kind: 'other', titleAr: clean(r.title) || 'Reading', titleEn: 'Reading' };
+  }
+  const titleAr = match.kind === 'synaxarium' ? clean(r.title) || 'السنكسار' : match.titleAr;
+  return { kind: match.kind, titleAr, titleEn: match.titleEn };
+}
+
+function formatPassageRef(book, ref) {
+  return book || ref ? `${book} ${ref}`.trim() : '';
+}
+
+function extractVerseTexts(verses) {
+  const texts = [];
+  for (const v of verses || []) {
+    const vt = clean(v.text);
+    if (vt) texts.push(vt);
+  }
+  return texts;
+}
+
+function extractPassagesData(passages, html) {
+  const refArParts = [];
+  const refEnParts = [];
+  const verseTexts = [];
+
+  for (const p of passages || []) {
+    const bookAr = clean(p.bookTranslation);
+    const bookEn = BIBLE_BOOKS_EN[p.bookId] || bookAr;
+    const ref = clean(p.ref);
+    const refAr = formatPassageRef(bookAr, ref);
+    const refEn = formatPassageRef(bookEn, ref);
+    if (refAr) refArParts.push(refAr);
+    if (refEn) refEnParts.push(refEn);
+    verseTexts.push(...extractVerseTexts(p.verses));
+  }
+
+  const textAr = verseTexts.join(' ') || (html ? stripHtml(html) : '');
+  return { refAr: refArParts.join('; '), refEn: refEnParts.join('; '), textAr };
+}
+
+function parseReadingItem(sub, r, hasPsalm) {
+  const meta = classifyReading(sub, r, hasPsalm);
+  const { refAr, refEn, textAr } = extractPassagesData(r.passages, r.html);
+  return {
+    kind: meta.kind,
+    titleAr: meta.titleAr || meta.titleEn,
+    titleEn: meta.titleEn,
+    refAr,
+    refEn,
+    introAr: clean(r.introduction),
+    introEn: '',
+    textAr,
+    textEn: '',
+    conclusionAr: clean(r.conclusion),
+    conclusionEn: '',
+  };
+}
+
+function parseSection(s) {
+  const { key, titleAr, titleEn } = classifySection(s);
+  const readings = [];
+  for (const sub of s.subSections || []) {
+    for (const r of sub.readings || []) {
+      const hasPsalm = readings.some((x) => x.kind === 'psalm');
+      readings.push(parseReadingItem(sub, r, hasPsalm));
+    }
+  }
+  return { key, titleAr, titleEn, readings };
+}
+
+/**
+ * Normalizes raw Katameros Arabic API response (and optional English response)
+ * into canonical DayReadings payload with bilingual commemoration fields.
+ *
+ * @param {object} raw Raw Arabic API JSON from Katameros (`languageId=3`).
+ * @param {string} dateIso 'YYYY-MM-DD'.
+ * @param {object|null} [rawEn=null] Optional raw English API JSON (`languageId=2`).
+ * @returns {object} Canonical DayReadings JSON with bilingual commemoration fields.
+ */
+export function parseKatamerosDay(raw, dateIso, rawEn = null) {
+  const sections = (raw.sections || []).map(parseSection);
+  const feastAr = clean(raw.title);
+  const feastEn = clean(rawEn?.title);
+  const synaxariumAr = extractSynaxariumTitles(raw);
+  const synaxariumEn = rawEn ? extractSynaxariumTitles(rawEn) : [];
 
   return {
     date: dateIso,
     coptic: clean(raw.copticDate) || copticDateOfIso(dateIso),
-    titleAr: clean(raw.title),
-    titleEn: '',
+    titleAr: feastAr,
+    titleEn: feastEn,
+    feastAr,
+    feastEn,
+    synaxariumAr,
+    synaxariumEn,
     sections,
     source: 'api.katameros.app',
     bibleAr: 'Van Dyck',
@@ -233,15 +274,17 @@ export function countReadingsAndSynaxarium(dayReadings) {
 }
 
 /**
- * Fetches Katameros API for a specific date in ISO format.
+ * Fetches Katameros API for a specific date in ISO format with AbortController timeout and 1 retry.
  *
  * @param {string} dateIso 'YYYY-MM-DD'
  * @param {typeof fetch} [fetchImpl=fetch]
+ * @param {{ languageId?: number, timeoutMs?: number, baseDelayMs?: number }} [options={}]
  * @returns {Promise<object>} Raw API JSON
  */
-export async function fetchKatamerosRaw(dateIso, fetchImpl = fetch) {
+export async function fetchKatamerosRaw(dateIso, fetchImpl = fetch, options = {}) {
+  const { languageId = 3, timeoutMs = DEFAULT_FETCH_TIMEOUT_MS, baseDelayMs = 50 } = options;
   const ddmmyyyy = formatDdMmYyyy(dateIso);
-  const url = `${API_BASE}/${ddmmyyyy}?languageId=3`;
+  const url = `${API_BASE}/${ddmmyyyy}?languageId=${languageId}`;
   const res = await fetchWithRetry(
     fetchImpl,
     url,
@@ -251,7 +294,7 @@ export async function fetchKatamerosRaw(dateIso, fetchImpl = fetch) {
         'User-Agent': 'church-portal (github.com/Kerollosmm/church-portal)',
       },
     },
-    { maxRetries: 1, timeoutMs: DEFAULT_FETCH_TIMEOUT_MS },
+    { maxRetries: 1, timeoutMs, baseDelayMs },
   );
 
   if (!res.ok) {
@@ -259,6 +302,60 @@ export async function fetchKatamerosRaw(dateIso, fetchImpl = fetch) {
   }
 
   return await res.json();
+}
+
+function resolveServiceAccount(env, options) {
+  let rawSa = env?.FIREBASE_SERVICE_ACCOUNT || options.serviceAccount;
+  if (!rawSa && typeof process !== 'undefined' && process.env?.FIREBASE_SERVICE_ACCOUNT) {
+    rawSa = process.env.FIREBASE_SERVICE_ACCOUNT;
+  }
+  return rawSa || null;
+}
+
+async function readExistingKvReadings(env, kvKey, force) {
+  if (force || !env?.PUSH_KV?.get) return null;
+  try {
+    const existing = await env.PUSH_KV.get(kvKey, { type: 'json' });
+    if (existing?.sections?.length > 0) return existing;
+  } catch (e) {
+    console.warn(`[readings_syncer] KV check error for ${kvKey}:`, e);
+  }
+  return null;
+}
+
+async function writeReadingsToFirestore(env, dateIso, dayReadings, options) {
+  const rawSa = resolveServiceAccount(env, options);
+  if (!rawSa) {
+    console.warn(`[readings_syncer] No FIREBASE_SERVICE_ACCOUNT provided; skipping Firestore write.`);
+    return;
+  }
+  const sa = typeof rawSa === 'string' ? JSON.parse(rawSa) : rawSa;
+  const projectId = env?.FIREBASE_PROJECT_ID || sa.project_id || 'asafra-church-portal';
+  const token = await getCachedAccessToken(sa, env, options.fetchImpl, options.nowMs);
+  await setDocRest(projectId, token, `readings/${dateIso}`, dayReadings, options.fetchImpl);
+}
+
+function resolveSyncConfig(options) {
+  const fetchImpl = options.fetchImpl || fetch;
+  const nowMs = options.nowMs || Date.now();
+  const dateIso = options.targetDate || calculateLiturgicalRolloverDate(new Date(nowMs));
+  const force = Boolean(options.force);
+  const fetchOpts = {
+    timeoutMs: options.timeoutMs ?? DEFAULT_FETCH_TIMEOUT_MS,
+    baseDelayMs: options.baseDelayMs ?? 50,
+  };
+  return { fetchImpl, nowMs, dateIso, force, fetchOpts };
+}
+
+async function writeReadingsToKv(env, kvKey, dayReadings) {
+  if (!env?.PUSH_KV?.put) return;
+  try {
+    await env.PUSH_KV.put(kvKey, JSON.stringify(dayReadings), {
+      expirationTtl: KV_TTL_SECONDS,
+    });
+  } catch (e) {
+    console.warn(`[readings_syncer] Failed to write KV for ${kvKey}:`, e);
+  }
 }
 
 /**
@@ -270,82 +367,38 @@ export async function fetchKatamerosRaw(dateIso, fetchImpl = fetch) {
  * @param {boolean} [options.force=false] Force overwrite even if KV/Firestore already has fresh data.
  * @param {typeof fetch} [options.fetchImpl=fetch] Fetch implementation.
  * @param {number} [options.nowMs=Date.now()]
- * @returns {Promise<{ date: string, status: 'ok' | 'skipped' | 'error', readingsCount: number, synaxariumCount: number, error?: string }>}
+ * @param {number} [options.timeoutMs=DEFAULT_FETCH_TIMEOUT_MS]
+ * @param {number} [options.baseDelayMs=50]
+ * @returns {Promise<{ date: string, status: 'ok' | 'skipped', readingsCount: number, synaxariumCount: number }>}
  */
 export async function syncDailyReadingsAndSynaxarium(env, options = {}) {
-  const fetchImpl = options.fetchImpl || fetch;
-  const nowMs = options.nowMs || Date.now();
-  const dateIso = options.targetDate || calculateLiturgicalRolloverDate(new Date(nowMs));
-  const force = Boolean(options.force);
+  const { fetchImpl, nowMs, dateIso, force, fetchOpts } = resolveSyncConfig(options);
 
   // 1. Idempotency check via KV
   const kvKey = `reading:${dateIso}`;
-  if (!force && env?.PUSH_KV?.get) {
-    try {
-      const existing = await env.PUSH_KV.get(kvKey, { type: 'json' });
-      if (existing && existing.sections && existing.sections.length > 0) {
-        const { readingsCount, synaxariumCount } = countReadingsAndSynaxarium(existing);
-        return {
-          date: dateIso,
-          status: 'skipped',
-          readingsCount,
-          synaxariumCount,
-        };
-      }
-    } catch (e) {
-      console.warn(`[readings_syncer] KV check error for ${kvKey}:`, e);
-    }
+  const existing = await readExistingKvReadings(env, kvKey, force);
+  if (existing) {
+    const { readingsCount, synaxariumCount } = countReadingsAndSynaxarium(existing);
+    return { date: dateIso, status: 'skipped', readingsCount, synaxariumCount };
   }
 
-  // 2. Fetch from Katameros API
-  let rawData;
-  try {
-    rawData = await fetchKatamerosRaw(dateIso, fetchImpl);
-  } catch (err) {
-    console.error(`[readings_syncer] Failed to fetch Katameros readings for ${dateIso}:`, err);
-    return {
-      date: dateIso,
-      status: 'error',
-      readingsCount: 0,
-      synaxariumCount: 0,
-      error: err?.message || String(err),
-    };
-  }
+  // 2. Fetch Arabic (languageId=3) and English (languageId=2) from Katameros API; propagate errors to Sentry.
+  const rawAr = await fetchKatamerosRaw(dateIso, fetchImpl, { ...fetchOpts, languageId: 3 });
+  const rawEn = await fetchKatamerosRaw(dateIso, fetchImpl, { ...fetchOpts, languageId: 2 });
 
-  // 3. Normalize DayReadings payload
-  const dayReadings = parseKatamerosDay(rawData, dateIso);
+  // 3. Normalize bilingual DayReadings payload
+  const dayReadings = parseKatamerosDay(rawAr, dateIso, rawEn);
   const { readingsCount, synaxariumCount } = countReadingsAndSynaxarium(dayReadings);
 
-  // 4. Resolve Firebase Service Account & token
-  let rawSa = env?.FIREBASE_SERVICE_ACCOUNT || options.serviceAccount;
-  if (!rawSa && typeof process !== 'undefined' && process.env?.FIREBASE_SERVICE_ACCOUNT) {
-    rawSa = process.env.FIREBASE_SERVICE_ACCOUNT;
-  }
-
-  if (rawSa) {
-    const sa = typeof rawSa === 'string' ? JSON.parse(rawSa) : rawSa;
-    const projectId = env?.FIREBASE_PROJECT_ID || sa.project_id || 'asafra-church-portal';
-    try {
-      const token = await getCachedAccessToken(sa, env, fetchImpl, nowMs);
-      await setDocRest(projectId, token, `readings/${dateIso}`, dayReadings, fetchImpl);
-    } catch (err) {
-      console.error(`[readings_syncer] Firestore write failed for readings/${dateIso}:`, err);
-      // We still attempt to cache in KV even if Firestore write had an issue
-    }
-  } else {
-    console.warn(`[readings_syncer] No FIREBASE_SERVICE_ACCOUNT provided; skipping Firestore write.`);
-  }
+  // 4. Write to Firestore readings/<date> (propagate errors; never mark KV cached if Firestore fails).
+  await writeReadingsToFirestore(env, dateIso, dayReadings, {
+    ...options,
+    fetchImpl,
+    nowMs,
+  });
 
   // 5. Cache in PUSH_KV with 7-day TTL
-  if (env?.PUSH_KV?.put) {
-    try {
-      await env.PUSH_KV.put(kvKey, JSON.stringify(dayReadings), {
-        expirationTtl: KV_TTL_SECONDS,
-      });
-    } catch (e) {
-      console.warn(`[readings_syncer] Failed to write KV for ${kvKey}:`, e);
-    }
-  }
+  await writeReadingsToKv(env, kvKey, dayReadings);
 
   return {
     date: dateIso,

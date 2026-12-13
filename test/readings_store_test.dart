@@ -366,6 +366,70 @@ void main() {
       expect(memRes, isA<ReadingsLoaded>());
       expect((memRes as ReadingsLoaded).readings.titleAr, 'تذكار من القطمارس');
     });
+
+    test('Hosting 404/410 falls back to Firestore readings/<date> before Katameros and caches in SharedPreferences',
+        () async {
+      final hostsCalled = <String>[];
+      final fsDates = <String>[];
+      final store = ReadingsStore(
+        baseUrl: 'https://hosting.example',
+        katamerosApiBase: 'https://katameros.example/readings/gregorian',
+        firestoreReader: (dateIso) async {
+          fsDates.add(dateIso);
+          return {...hostingJson, 'date': dateIso, 'titleAr': 'قراءات من فايرستور'};
+        },
+        client: MockClient((req) async {
+          hostsCalled.add(req.url.host);
+          return http.Response('Not Found', req.url.path.contains('12-05') ? 404 : 410);
+        }),
+      );
+
+      final res = await store.fetchReadings('2026-12-05');
+      expect(res, isA<ReadingsLoaded>());
+      expect((res as ReadingsLoaded).readings.titleAr, 'قراءات من فايرستور');
+      expect(hostsCalled, ['hosting.example']);
+      expect(fsDates, ['2026-12-05']);
+
+      // Persisted in SharedPreferences so a fresh store instance serves from cache with 0 reads.
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getString('${ReadingsStore.prefix}2026-12-05'), contains('قراءات من فايرستور'));
+      final freshStore = ReadingsStore(
+        baseUrl: 'https://hosting.example',
+        firestoreReader: (_) async => fail('Should not query Firestore when cached'),
+        client: MockClient((_) async => fail('Should not hit network when cached')),
+      );
+      final cachedRes = await freshStore.fetchReadings('2026-12-05');
+      expect((cachedRes as ReadingsLoaded).fromCache, isTrue);
+    });
+
+    test('Hosting 404 + Firestore miss/error falls back to live Katameros API; Hosting 200 skips Firestore', () async {
+      var fsCalls = 0;
+      final store = ReadingsStore(
+        baseUrl: 'https://hosting.example',
+        katamerosApiBase: 'https://katameros.example/readings/gregorian',
+        firestoreReader: (_) async {
+          fsCalls++;
+          throw Exception('firestore unavailable');
+        },
+        client: MockClient((req) async {
+          if (req.url.path.contains('11-30')) {
+            return http.Response.bytes(utf8.encode(jsonEncode(hostingJson)), 200);
+          }
+          if (req.url.host == 'hosting.example') return http.Response('Not Found', 404);
+          return http.Response.bytes(utf8.encode(jsonEncode(katamerosRaw)), 200);
+        }),
+      );
+
+      // Hosting 200 -> skips Firestore
+      expect(await store.fetchReadings('2026-11-30'), isA<ReadingsLoaded>());
+      expect(fsCalls, 0);
+
+      // Hosting 404 -> tries Firestore -> falls back to Katameros
+      final res = await store.fetchReadings('2026-12-06');
+      expect(res, isA<ReadingsLoaded>());
+      expect(fsCalls, 1);
+      expect((res as ReadingsLoaded).readings.titleAr, 'تذكار من القطمارس');
+    });
   });
 
   group('hasFreshCachedReadings and bounded parallel prefetch (ADR-167)', () {

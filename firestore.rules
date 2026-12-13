@@ -1398,6 +1398,16 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    // ---------------------- daily readings (ADR-063 / ADR-166) -----------
+    // Written only by the Cloudflare Worker service account (readings/<date>);
+    // public single-document get only (collection list denied to protect Spark
+    // read quota); all client writes denied.
+    match /readings/{date} {
+      allow get: if true;
+      allow list: if false;
+      allow write: if false;
+    }
+
     // ------------------- contact categories (ADR-028) -------------------
     // Category ids are stable (PR #19): the four defaults keep c1…c4 and the
     // admin editor gives every new category a fresh random id ('c' + 10

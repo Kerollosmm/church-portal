@@ -105,7 +105,7 @@ describe('cf_push_worker scheduled', () => {
     assert.equal(JSON.parse(fetchCalls[1].init.body).tags.section, 'push_reminder_planner');
   });
 
-  test('daily cron 0 16 * * * runs trash purge even if Katameros readings fail, and reports trash_purge error to Sentry', async () => {
+  test('daily cron 0 15,16 * * * reports readings_syncer errors to Sentry and still runs trash purge', async () => {
     const origFetch = globalThis.fetch;
     const origConsoleError = console.error;
     const hadServiceAccount = Object.prototype.hasOwnProperty.call(process.env, 'FIREBASE_SERVICE_ACCOUNT');
@@ -128,7 +128,7 @@ describe('cf_push_worker scheduled', () => {
 
     try {
       await worker.scheduled(
-        { cron: '0 16 * * *' },
+        { cron: '0 15,16 * * *' },
         { SENTRY_DSN: 'https://pubKey123@o456.ingest.us.sentry.io/789' },
         { waitUntil: (p) => pending.push(p) },
       );
@@ -143,8 +143,9 @@ describe('cf_push_worker scheduled', () => {
       }
     }
 
-    assert.equal(sentryCalls.length, 1);
-    assert.equal(sentryCalls[0].body.tags.section, 'trash_purge');
+    assert.equal(sentryCalls.length, 2);
+    assert.equal(sentryCalls[0].body.tags.section, 'readings_syncer');
+    assert.equal(sentryCalls[1].body.tags.section, 'trash_purge');
   });
 });
 
@@ -239,13 +240,13 @@ describe('cf_push_worker fetch', () => {
 });
 
 describe('cf_push_worker scheduled grounding refresh', () => {
-  test('populates asst:grounding in PUSH_KV during both 3 2,8,14,20 * * * and 0 16 * * * crons', async () => {
+  test('populates asst:grounding in PUSH_KV during both 3 2,8,14,20 * * * and 0 15,16 * * * crons', async () => {
     const { _resetL1TokenCacheForTesting } = await import('./firestore_rest.js');
     _resetL1TokenCacheForTesting();
     const sa = { project_id: 'asafra-church-portal', client_email: 'cron@sa.test', private_key: 'unused' };
     const origFetch = globalThis.fetch;
 
-    for (const cron of ['3 2,8,14,20 * * *', '0 16 * * *']) {
+    for (const cron of ['3 2,8,14,20 * * *', '0 15,16 * * *']) {
       _resetL1TokenCacheForTesting();
       const kvMap = new Map([
         [`oauth_token_${sa.client_email}`, JSON.stringify({ token: 'cached-oauth', expiresAt: Date.now() + 3600_000 })],

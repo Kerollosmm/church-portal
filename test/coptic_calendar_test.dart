@@ -195,6 +195,46 @@ void main() {
       expect(d.dayOf(DateTime.utc(2026, 11, 1)), isNotNull);
       expect(d.dayOf(DateTime.utc(2026, 11, 4)), isNull);
     });
+
+    test('stale today.json falls back to Firestore readings/<date> with bilingual fields and caches merged result',
+        () async {
+      SharedPreferences.setMockInitialValues({SynaxariumSource.storeKey: file('2026-11-01')});
+      var httpGets = 0;
+      var fsGets = 0;
+      final src = SynaxariumSource(
+        client: MockClient((r) async {
+          httpGets++;
+          return http.Response.bytes(utf8.encode(file('2026-11-02')), 200);
+        }),
+        prefs: SharedPreferences.getInstance,
+        firestoreReader: (dateIso) async {
+          fsGets++;
+          return {
+            'date': dateIso,
+            'coptic': '10/3/1743',
+            'feastAr': 'عيد الملاك ميخائيل',
+            'feastEn': 'Feast of Archangel Michael',
+            'synaxariumAr': ['تذكار رئيس الملائكة ميخائيل'],
+            'synaxariumEn': ['Commemoration of Archangel Michael'],
+          };
+        },
+      );
+
+      final loaded = await src.load(DateTime.utc(2026, 11, 19));
+      final day = loaded.dayOf(DateTime.utc(2026, 11, 19))!;
+      expect(httpGets, 1);
+      expect(fsGets, 1);
+      expect(day.feastAr, 'عيد الملاك ميخائيل');
+      expect(day.feastEn, 'Feast of Archangel Michael');
+      expect(day.ar, ['تذكار رئيس الملائكة ميخائيل']);
+      expect(day.en, ['Commemoration of Archangel Michael']);
+      // Merged with Hosting's existing day and cached locally: second load hits cache with 0 network/Firestore reads.
+      expect(loaded.dayOf(DateTime.utc(2026, 11, 2)), isNotNull);
+      final cached = await src.load(DateTime.utc(2026, 11, 19));
+      expect(cached.dayOf(DateTime.utc(2026, 11, 19))!.feastEn, 'Feast of Archangel Michael');
+      expect(httpGets, 1);
+      expect(fsGets, 1);
+    });
   });
 
   group('top event of the day', () {
