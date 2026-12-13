@@ -443,7 +443,7 @@ void main() {
           ));
           await tester.pumpAndSettle();
 
-          await tester.tap(find.byType(Switch));
+          await tester.tap(find.byKey(const Key('scheduleModeSeasons')));
           await tester.pumpAndSettle();
 
           expect(find.byKey(const Key('noCurrentSeasons')), findsOneWidget);
