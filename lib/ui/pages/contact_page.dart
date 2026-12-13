@@ -15,6 +15,7 @@ import '../../domain/error_privacy.dart';
 import '../../domain/features.dart';
 import '../../domain/models.dart';
 import '../../domain/rules.dart';
+import '../../domain/time_format.dart';
 import '../../state/providers.dart';
 import '../widgets/cards.dart';
 import '../widgets/common.dart';
@@ -218,6 +219,7 @@ class _ContactFormState extends ConsumerState<ContactForm> {
   final _emailKey = GlobalKey();
   final _messageKey = GlobalKey();
   final _consentKey = GlobalKey();
+  final _statusBannerKey = GlobalKey();
   Map<ContactField, ContactError> _errors = const {};
 
   /// Chosen category slot (ADR-028); null = the first visible one.
@@ -490,6 +492,23 @@ class _ContactFormState extends ConsumerState<ContactForm> {
     });
   }
 
+  void _scrollToStatusBanner() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final targetCtx = _statusBannerKey.currentContext;
+      if (targetCtx == null) return;
+      final duration = MediaQuery.disableAnimationsOf(context)
+          ? Duration.zero
+          : const Duration(milliseconds: 250);
+      Scrollable.ensureVisible(
+        targetCtx,
+        duration: duration,
+        curve: Curves.easeOutCubic,
+        alignment: 0.5,
+      );
+    });
+  }
+
   String? _err(ContactField f) {
     final e = _errors[f];
     if (e == null) return null;
@@ -523,7 +542,9 @@ class _ContactFormState extends ConsumerState<ContactForm> {
   Future<void> _submit() async {
     if (_sending || ref.read(contactQueueProvider).hasPendingWrites) return; // a submission is already in flight or queued
     FocusScope.of(context).unfocus();
-    final cat = _currentCategory();
+    final rawCfg = ref.read(contactSettingsProvider).value ?? ContactSettings.defaults;
+    final cfg = _contactSettings(rawCfg, ref.read(featuresProvider).weddingBookingOff);
+    final cat = _category(cfg);
     final effectiveBookingType = _effectiveBookingType(cat);
     final v = validateContactForm(ContactFormInput(
       name: _name.text,
@@ -559,12 +580,22 @@ class _ContactFormState extends ConsumerState<ContactForm> {
         _status = context.tr('rateLimited', {'t': localDigits(context, '${wait.inSeconds + 1}')});
         _statusTone = _ContactStatusTone.error;
       });
+      _scrollToStatusBanner();
       return;
     }
     final lang = context.isAr ? 'ar' : 'en';
+    final isAnonymous = _anonymous && (cat?.allowsAnonymous ?? false);
+    final isBooking = cat?.isBooking ?? false;
+    final submittedSummary = ContactSubmissionSummary(
+      anonymous: isAnonymous,
+      slot: cat?.slot ?? _slot,
+      bookingType: isBooking ? effectiveBookingType : '',
+      preferredDate: isBooking ? _date.text.trim() : '',
+    );
     final msgs = (
-      sent: context.tr('sent'),
+      sent: _confirmationMessage(submittedSummary, cfg, rawCfg),
       queuedOffline: context.tr('contactQueuedOffline'),
+      retrying: context.tr('retryingAutomatically'),
       timeoutRetry: context.tr('sendTimeoutRetry'),
       unavailable: context.tr('contactUnavailable'),
       failed: context.tr('sendFailed'),
@@ -579,6 +610,7 @@ class _ContactFormState extends ConsumerState<ContactForm> {
             payload: v.payload!,
             lang: lang,
             draft: draft,
+            summary: submittedSummary,
             onSynced: () => _rateLimiter.recordSubmission(DateTime.now()),
             onRejected: () => _rateLimiter.recordSubmission(DateTime.now()),
           ),
@@ -613,10 +645,18 @@ class _ContactFormState extends ConsumerState<ContactForm> {
         if (permDenied && !retriedPermissionDenied) {
           retriedPermissionDenied = true;
           // Wait out a possible global 10 s meta/contact_rate collision while
-          // keeping "Sending…" and the draft intact, then retry once (which
-          // mints a fresh document ID inside submitContact). If the retry
-          // still fails, report a clear error without calling it "busy" since
-          // validation rejections also throw permission-denied.
+          // keeping "Sending…", a calm automatic-retry notice, and the draft
+          // intact, then retry once (which mints a fresh document ID inside
+          // submitContact). If the retry still fails, report a clear error
+          // without calling it "busy" since validation rejections also throw
+          // permission-denied.
+          if (mounted) {
+            setState(() {
+              _status = msgs.retrying;
+              _statusTone = _ContactStatusTone.retrying;
+            });
+            _scrollToStatusBanner();
+          }
           final stillMounted = await _waitForThrottleRetry();
           if (!stillMounted) return;
           continue;
@@ -645,6 +685,7 @@ class _ContactFormState extends ConsumerState<ContactForm> {
         _clearFormFields();
       }
     });
+    _scrollToStatusBanner();
   }
 
   void _clearFormFields() {
@@ -683,6 +724,41 @@ class _ContactFormState extends ConsumerState<ContactForm> {
       if (c.slot == _slot) return c;
     }
     return list.isEmpty ? null : list.first;
+  }
+
+  ContactCategory? _categoryForSlot(ContactSettings cfg, ContactSettings rawCfg, String? slot) {
+    if (slot != null && slot.isNotEmpty) {
+      return cfg.bySlot(slot) ?? rawCfg.bySlot(slot);
+    }
+    final list = cfg.visible;
+    return list.isEmpty ? null : list.first;
+  }
+
+  String _bookingOccasionLabel(ContactCategory? cat, ContactSettings rawCfg, String? slot, String bookingType) {
+    if (bookingType.isEmpty) return '';
+    final sub = cat?.subtype(bookingType) ?? rawCfg.bySlot(slot)?.subtype(bookingType);
+    if (sub != null) {
+      final label = context.pick(sub.labelAr, sub.labelEn).trim();
+      if (label.isNotEmpty) return label;
+    }
+    return bookingType;
+  }
+
+  String _confirmationMessage(ContactSubmissionSummary? summary, ContactSettings cfg, ContactSettings rawCfg) {
+    if (summary == null) return context.tr('sent');
+    if (summary.anonymous) return context.tr('sentAnonymous');
+    final cat = _categoryForSlot(cfg, rawCfg, summary.slot);
+    final preferredDate = summary.preferredDate.trim();
+    final isBooking = (cat?.isBooking ?? false) || summary.bookingType.isNotEmpty || preferredDate.isNotEmpty;
+    if (isBooking && preferredDate.isNotEmpty) {
+      final dateLabel = formatLooseDate(preferredDate, arabic: context.isAr);
+      final occasion = _bookingOccasionLabel(cat, rawCfg, summary.slot, summary.bookingType);
+      if (occasion.isNotEmpty) {
+        return context.tr('sentBooking', {'occasion': occasion, 'date': dateLabel});
+      }
+      return context.tr('sentBookingDateOnly', {'date': dateLabel});
+    }
+    return context.tr('sent');
   }
 
   Future<void> _pickDate() async {
@@ -810,9 +886,11 @@ class _ContactFormState extends ConsumerState<ContactForm> {
     ref.listen<ContactQueueState>(contactQueueProvider, (prev, next) {
       if (!mounted) return;
       if (prev?.phase == ContactQueuePhase.pending && next.phase == ContactQueuePhase.sent) {
+        final rawCfg = ref.read(contactSettingsProvider).value ?? ContactSettings.defaults;
+        final cfg = _contactSettings(rawCfg, ref.read(featuresProvider).weddingBookingOff);
         setState(() {
           _sending = false;
-          _status = context.tr('sent');
+          _status = _confirmationMessage(next.summary, cfg, rawCfg);
           _statusTone = _ContactStatusTone.success;
           if (_queuedRevision == null || _formRevision == _queuedRevision) {
             _clearFormFields();
@@ -821,6 +899,7 @@ class _ContactFormState extends ConsumerState<ContactForm> {
             _queuedRevision = null;
           }
         });
+        _scrollToStatusBanner();
       } else if (prev?.phase != ContactQueuePhase.failed && next.phase == ContactQueuePhase.failed) {
         setState(() {
           _sending = false;
@@ -832,6 +911,7 @@ class _ContactFormState extends ConsumerState<ContactForm> {
           _status = context.tr('contactQueuedFailed');
           _statusTone = _ContactStatusTone.error;
         });
+        _scrollToStatusBanner();
       }
     });
 
@@ -1157,6 +1237,7 @@ class _ContactFormState extends ConsumerState<ContactForm> {
             ),
             if (visibleStatus != null)
               Padding(
+                key: _statusBannerKey,
                 padding: const EdgeInsets.only(top: 12),
                 // Screen readers announce the send result.
                 child: Semantics(
@@ -1171,10 +1252,10 @@ class _ContactFormState extends ConsumerState<ContactForm> {
                     decoration: BoxDecoration(
                       color: switch (visibleTone) {
                         _ContactStatusTone.success => context.pal.success.withValues(alpha: 0.1),
-                        _ContactStatusTone.queued => context.pal.notice,
+                        _ContactStatusTone.queued || _ContactStatusTone.retrying => context.pal.notice,
                         _ContactStatusTone.error => context.pal.alert.withValues(alpha: 0.1),
                       },
-                      border: visibleTone == _ContactStatusTone.queued
+                      border: visibleTone == _ContactStatusTone.queued || visibleTone == _ContactStatusTone.retrying
                           ? Border.all(color: context.pal.noticeEdge)
                           : null,
                       borderRadius: BorderRadius.circular(4),
@@ -1184,11 +1265,12 @@ class _ContactFormState extends ConsumerState<ContactForm> {
                         switch (visibleTone) {
                           _ContactStatusTone.success => Icons.check_circle,
                           _ContactStatusTone.queued => Icons.schedule_send_rounded,
+                          _ContactStatusTone.retrying => Icons.sync_rounded,
                           _ContactStatusTone.error => Icons.error_outline,
                         },
                         color: switch (visibleTone) {
                           _ContactStatusTone.success => context.pal.success,
-                          _ContactStatusTone.queued => context.pal.noticeInk,
+                          _ContactStatusTone.queued || _ContactStatusTone.retrying => context.pal.noticeInk,
                           _ContactStatusTone.error => context.pal.alert,
                         },
                       ),
@@ -1196,7 +1278,7 @@ class _ContactFormState extends ConsumerState<ContactForm> {
                       Expanded(
                         child: Text(
                           visibleStatus,
-                          style: visibleTone == _ContactStatusTone.queued
+                          style: visibleTone == _ContactStatusTone.queued || visibleTone == _ContactStatusTone.retrying
                               ? TextStyle(color: context.pal.noticeInk, fontWeight: FontWeight.w600)
                               : null,
                         ),
@@ -1226,4 +1308,4 @@ class _ContactFormState extends ConsumerState<ContactForm> {
   }
 }
 
-enum _ContactStatusTone { success, queued, error }
+enum _ContactStatusTone { success, queued, retrying, error }
