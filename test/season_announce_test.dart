@@ -616,7 +616,10 @@ void main() {
             .any((o) => o.liturgy.seasonKey == 'nativity'),
         isFalse,
       );
-      expect(programmeServiceAt(beforeStartMorning, allLits, [draftFri]), isNull);
+      // ADR-173: programmeServiceAt surfaces same-day active seasons starting later today
+      // even when announceUpcoming is false (while keeping future-day unannounced seasons hidden).
+      expect(programmeServiceAt(beforeStartMorning, allLits, [draftFri])?.liturgy.id, 'draft-fri-eve');
+      expect(programmeServiceAt(_cairo(2027, 1, 7, 10, 0), allLits, [draftFri]), isNull);
 
       // Admin preview path (includeUnannounced: true) still sees the draft season on that date.
       expect(
