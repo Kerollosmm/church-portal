@@ -7,6 +7,7 @@ import '../config/app_config.dart';
 import '../domain/cairo_time.dart';
 import '../domain/readings.dart';
 import '../domain/reminders.dart';
+import 'firestore_readings_reader.dart';
 
 /// Outcome of [ReadingsStore.fetchReadings].
 sealed class ReadingsFetchResult {
@@ -31,9 +32,9 @@ class ReadingsNetworkError extends ReadingsFetchResult {
 ///
 /// Stores daily readings JSON under `church_portal_readings_<date>`.
 /// Operates offline from the cache, fails fast when offline, fetches missing
-/// days from Firebase Hosting (falling back to live `api.katameros.app` on
-/// Hosting 404/410 within a single combined timeout), and prunes days older
-/// than yesterday.
+/// days from Firebase Hosting (falling back to Firestore `readings/<date>` and
+/// then live `api.katameros.app` on Hosting 404/410 within a single combined
+/// timeout), and prunes days older than yesterday.
 class ReadingsStore {
   static const String prefix = 'church_portal_readings_';
 
@@ -48,6 +49,7 @@ class ReadingsStore {
   final bool _ownsClient;
   final String _baseUrl;
   final String _katamerosApiBase;
+  final FirestoreReadingReader _firestoreReader;
   final bool Function()? isOffline;
   @visibleForTesting
   final Future<void> Function(SharedPreferences prefs, String key, String value)? cacheWriter;
@@ -58,12 +60,17 @@ class ReadingsStore {
     http.Client? client,
     String? baseUrl,
     String? katamerosApiBase,
+    FirestoreReadingReader? firestoreReader,
     this.isOffline,
     this.cacheWriter,
   })  : _client = client ?? http.Client(),
         _ownsClient = client == null,
         _baseUrl = _trimSlash(baseUrl ?? AppConfig.dataOrigin),
-        _katamerosApiBase = _trimSlash(katamerosApiBase ?? defaultKatamerosApiBase);
+        _katamerosApiBase = _trimSlash(katamerosApiBase ?? defaultKatamerosApiBase),
+        _firestoreReader = firestoreReader ?? _defaultFirestoreReader;
+
+  static Future<Map<String, dynamic>?> _defaultFirestoreReader(String dateIso) =>
+      readFirestoreReadingDoc(dateIso, timeout: fetchTimeout);
 
   static String _trimSlash(String url) => url.endsWith('/') ? url.substring(0, url.length - 1) : url;
 
@@ -107,6 +114,17 @@ class ReadingsStore {
     }
   }
 
+  Future<ReadingsLoaded> _storeAndReturn(
+    SharedPreferences prefs,
+    String dateIso,
+    DayReadings readings,
+    String rawPayload,
+  ) async {
+    _memoryCache[dateIso] = readings;
+    await _persistCache(prefs, dateIso, rawPayload);
+    return ReadingsLoaded(readings, fromCache: false);
+  }
+
   Future<ReadingsFetchResult?> _fetchHostingTier(
     String dateIso,
     SharedPreferences prefs,
@@ -119,19 +137,31 @@ class ReadingsStore {
       if (res.statusCode == 200) {
         final body = utf8.decode(res.bodyBytes);
         final map = _asJsonMap(jsonDecode(body));
-        if (map != null) {
-          final readings = DayReadings.fromJson(map);
-          _memoryCache[dateIso] = readings;
-          await _persistCache(prefs, dateIso, body);
-          return ReadingsLoaded(readings, fromCache: false);
-        }
+        if (map != null) return await _storeAndReturn(prefs, dateIso, DayReadings.fromJson(map), body);
       } else if (res.statusCode == 404 || res.statusCode == 410) {
-        return null; // Signal Tier 2 Katameros fallback.
+        return null; // Signal Firestore / Katameros fallback.
       }
     } catch (_) {
-      // Offline, timeout, 5xx, or corrupt JSON -> do NOT fall back to Tier 2.
+      // Offline, timeout, 5xx, or corrupt JSON -> do NOT stall on fallback tiers.
     }
     return const ReadingsNetworkError();
+  }
+
+  Future<ReadingsFetchResult?> _fetchFirestoreTier(
+    String dateIso,
+    SharedPreferences prefs,
+    bool Function() isTimedOut,
+  ) async {
+    try {
+      final doc = await _firestoreReader(dateIso);
+      if (isTimedOut()) return const ReadingsNetworkError();
+      if (doc == null) return null;
+      final readings = DayReadings.fromJson(doc);
+      if (readings.sections.isEmpty) return null;
+      return await _storeAndReturn(prefs, dateIso, readings, jsonEncode(readings.toJson()));
+    } catch (_) {
+      return null;
+    }
   }
 
   Future<ReadingsFetchResult> _fetchKatamerosTier(
@@ -149,9 +179,7 @@ class ReadingsStore {
         if (map != null) {
           final readings = DayReadings.fromKatamerosApi(map, dateIso);
           if (readings.sections.isEmpty) return const ReadingsNotAvailable();
-          _memoryCache[dateIso] = readings;
-          await _persistCache(prefs, dateIso, jsonEncode(readings.toJson()));
-          return ReadingsLoaded(readings, fromCache: false);
+          return await _storeAndReturn(prefs, dateIso, readings, jsonEncode(readings.toJson()));
         }
       } else if (res.statusCode == 400 || res.statusCode == 404 || res.statusCode == 410) {
         return const ReadingsNotAvailable();
@@ -189,6 +217,9 @@ class ReadingsStore {
     final hostingResult = await _fetchHostingTier(dateIso, prefs, isTimedOut);
     if (hostingResult != null) return hostingResult;
     if (isTimedOut()) return const ReadingsNetworkError();
+    final firestoreResult = await _fetchFirestoreTier(dateIso, prefs, isTimedOut);
+    if (firestoreResult != null) return firestoreResult;
+    if (isTimedOut()) return const ReadingsNetworkError();
     return _fetchKatamerosTier(dateIso, prefs, isTimedOut);
   }
 
@@ -196,9 +227,10 @@ class ReadingsStore {
   /// dates (`ReadingsNotAvailable`) from connectivity failures (`ReadingsNetworkError`).
   ///
   /// Tier 1: Hosting `/data/readings/<date>.json`.
-  /// Tier 2 (only on Hosting 404/410): live Katameros API with CORS-safelisted
-  /// `Accept: application/json` header. Both tiers share a single [fetchTimeout]
-  /// combined deadline.
+  /// Tier 2 (only on Hosting 404/410): Firestore `readings/<date>`.
+  /// Tier 3 (only on Hosting 404/410 + Firestore miss/error): live Katameros API
+  /// with CORS-safelisted `Accept: application/json` header. All tiers share a
+  /// single [fetchTimeout] combined deadline.
   Future<ReadingsFetchResult> fetchReadings(
     String dateIso, {
     bool forceFetch = false,
