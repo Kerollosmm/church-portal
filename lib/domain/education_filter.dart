@@ -125,7 +125,7 @@ EducationFilterResult filterEducationMeetings(
   final filtered = active == EducationFilterKeys.today
       ? sorted.where((m) => m.weekday == todayWeekday).toList()
       : sorted;
-  final sections = _buildSections(filtered, active);
+  final sections = _EducationSectionBuilder(filtered, active).build();
   return EducationFilterResult(
     availableFilters: available,
     activeFilter: active,
@@ -163,47 +163,47 @@ String _resolveActiveFilter(String selected, List<String> available) {
   return available.contains(selected) ? selected : EducationFilterKeys.all;
 }
 
-List<EducationSection> _buildSections(List<Meeting> meetings, String activeFilter) {
-  final sections = educationStageGroups
-      .map((group) => _groupSection(group, meetings, activeFilter))
-      .whereType<EducationSection>()
-      .toList();
-  final other = _otherStagesSection(meetings, activeFilter);
-  if (other != null) sections.add(other);
-  return sections;
+class _EducationSectionBuilder {
+  final List<Meeting> meetings;
+  final String activeFilter;
+
+  const _EducationSectionBuilder(this.meetings, this.activeFilter);
+
+  bool get _includesOther =>
+      activeFilter == EducationFilterKeys.all || activeFilter == EducationFilterKeys.today;
+
+  List<EducationSection> build() {
+    final sections = educationStageGroups
+        .map(_groupSection)
+        .whereType<EducationSection>()
+        .toList();
+    final other = _otherStagesSection();
+    if (other != null) sections.add(other);
+    return sections;
+  }
+
+  EducationSection? _groupSection(EducationStageGroup group) {
+    if (!_includesOther && activeFilter != group.key) return null;
+    final items = meetings.where((m) => group.stages.contains(m.stage)).toList();
+    if (items.isEmpty) return null;
+    return EducationSection(
+      key: group.key,
+      labelAr: group.labelAr,
+      labelEn: group.labelEn,
+      meetings: items,
+    );
+  }
+
+  EducationSection? _otherStagesSection() {
+    if (!_includesOther) return null;
+    final other = meetings.where((m) => !stageOrder.contains(m.stage)).toList();
+    if (other.isEmpty) return null;
+    return EducationSection(
+      key: EducationFilterKeys.otherStages,
+      labelAr: '',
+      labelEn: '',
+      isOther: true,
+      meetings: other,
+    );
+  }
 }
-
-EducationSection? _groupSection(
-  EducationStageGroup group,
-  List<Meeting> meetings,
-  String activeFilter,
-) {
-  if (_isGroupExcluded(group.key, activeFilter)) return null;
-  final items = meetings.where((m) => group.stages.contains(m.stage)).toList();
-  if (items.isEmpty) return null;
-  return EducationSection(
-    key: group.key,
-    labelAr: group.labelAr,
-    labelEn: group.labelEn,
-    meetings: items,
-  );
-}
-
-EducationSection? _otherStagesSection(List<Meeting> meetings, String activeFilter) {
-  if (!_includesOtherStages(activeFilter)) return null;
-  final other = meetings.where((m) => !stageOrder.contains(m.stage)).toList();
-  if (other.isEmpty) return null;
-  return EducationSection(
-    key: EducationFilterKeys.otherStages,
-    labelAr: '',
-    labelEn: '',
-    isOther: true,
-    meetings: other,
-  );
-}
-
-bool _includesOtherStages(String activeFilter) =>
-    activeFilter == EducationFilterKeys.all || activeFilter == EducationFilterKeys.today;
-
-bool _isGroupExcluded(String groupKey, String activeFilter) =>
-    !_includesOtherStages(activeFilter) && activeFilter != groupKey;

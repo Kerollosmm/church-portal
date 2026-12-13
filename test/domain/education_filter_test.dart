@@ -3,52 +3,10 @@ import 'package:church_portal/domain/education_filter.dart';
 import 'package:church_portal/domain/models.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-Meeting _meeting({
-  required String id,
-  required String stage,
-  int? weekday = 5,
-  String start = '18:00',
-}) =>
-    Meeting(
-      id: id,
-      stage: stage,
-      nameAr: 'اجتماع $id',
-      nameEn: 'Meeting $id',
-      weekday: weekday,
-      start: start,
-    );
-
-Meeting _orderedMeeting(String id, String stage, int order, String start) => Meeting(
-      id: id,
-      stage: stage,
-      nameAr: 'اجتماع $id',
-      nameEn: 'Meeting $id',
-      weekday: 5,
-      order: order,
-      start: start,
-    );
-
-Meeting _datedMeeting({
-  required String id,
-  int? weekday = 5,
-  DateTime? validFrom,
-  DateTime? validUntil,
-}) =>
-    Meeting(
-      id: id,
-      stage: 'youth',
-      nameAr: 'اجتماع $id',
-      nameEn: 'Meeting $id',
-      weekday: weekday,
-      start: '18:00',
-      validFrom: validFrom,
-      validUntil: validUntil,
-    );
-
-final _sampleMeetings = [
-  _meeting(id: 'ss1', stage: 'primary', weekday: 5, start: '10:00'),
-  _meeting(id: 'yg1', stage: 'youth', weekday: 4, start: '19:00'),
-  _meeting(id: 'sp1', stage: 'family', weekday: 5, start: '20:00'),
+const _sampleMeetings = [
+  Meeting(id: 'ss1', stage: 'primary', nameAr: 'ابتدائي', nameEn: 'Primary', weekday: 5, start: '10:00'),
+  Meeting(id: 'yg1', stage: 'youth', nameAr: 'الشباب', nameEn: 'Youth', weekday: 4, start: '19:00'),
+  Meeting(id: 'sp1', stage: 'family', nameAr: 'الأسرة', nameEn: 'Family', weekday: 5, start: '20:00'),
 ];
 
 void main() {
@@ -77,13 +35,13 @@ void _testMeetingGroupOf() {
 }
 
 void _testSortEducationMeetings() {
-  final sorted = sortEducationMeetings([
-    _orderedMeeting('custom', 'choir_prep', 1, '09:00'),
-    _orderedMeeting('fam', 'family', 1, '19:00'),
-    _orderedMeeting('p_late', 'primary', 1, '11:00'),
-    _orderedMeeting('p_early', 'primary', 1, '09:00'),
-    _orderedMeeting('p_first', 'primary', 0, '12:00'),
-    _orderedMeeting('angels', 'angels', 5, '10:00'),
+  final sorted = sortEducationMeetings(const [
+    Meeting(id: 'custom', stage: 'choir_prep', nameAr: 'ألحان', nameEn: 'Choir', weekday: 5, order: 1, start: '09:00'),
+    Meeting(id: 'fam', stage: 'family', nameAr: 'الأسرة', nameEn: 'Family', weekday: 5, order: 1, start: '19:00'),
+    Meeting(id: 'p_late', stage: 'primary', nameAr: 'ابتدائي', nameEn: 'Primary', weekday: 5, order: 1, start: '11:00'),
+    Meeting(id: 'p_early', stage: 'primary', nameAr: 'ابتدائي', nameEn: 'Primary', weekday: 5, order: 1, start: '09:00'),
+    Meeting(id: 'p_first', stage: 'primary', nameAr: 'ابتدائي', nameEn: 'Primary', weekday: 5, order: 0, start: '12:00'),
+    Meeting(id: 'angels', stage: 'angels', nameAr: 'الملائكة', nameEn: 'Angels', weekday: 5, order: 5, start: '10:00'),
   ]);
 
   expect(sorted.map((m) => m.id).toList(), [
@@ -159,9 +117,9 @@ void _testTodayAcrossGroups() {
 }
 
 void _testFallbackToAll() {
-  final updated = [
-    _meeting(id: 'ss1', stage: 'primary', weekday: 5),
-    _meeting(id: 'sp1', stage: 'family', weekday: 4),
+  const updated = [
+    Meeting(id: 'ss1', stage: 'primary', nameAr: 'ابتدائي', nameEn: 'Primary', weekday: 5, start: '18:00'),
+    Meeting(id: 'sp1', stage: 'family', nameAr: 'الأسرة', nameEn: 'Family', weekday: 4, start: '18:00'),
   ];
   final res = filterEducationMeetings(
     updated,
@@ -173,9 +131,9 @@ void _testFallbackToAll() {
 }
 
 void _testHideFilterBar() {
-  final singleGroupNoToday = [
-    _meeting(id: 'ss1', stage: 'primary', weekday: 5),
-    _meeting(id: 'ss2', stage: 'secondary', weekday: 6),
+  const singleGroupNoToday = [
+    Meeting(id: 'ss1', stage: 'primary', nameAr: 'ابتدائي', nameEn: 'Primary', weekday: 5, start: '18:00'),
+    Meeting(id: 'ss2', stage: 'secondary', nameAr: 'ثانوي', nameEn: 'Secondary', weekday: 6, start: '18:00'),
   ];
   final res = filterEducationMeetings(
     singleGroupNoToday,
@@ -189,10 +147,10 @@ void _testHideFilterBar() {
 }
 
 void _testCustomStages() {
-  final withCustom = [
-    _meeting(id: 'ss1', stage: 'primary', weekday: 4),
-    _meeting(id: 'yg1', stage: 'youth', weekday: 5),
-    _meeting(id: 'custom1', stage: 'deacons_kids', weekday: 5),
+  const withCustom = [
+    Meeting(id: 'ss1', stage: 'primary', nameAr: 'ابتدائي', nameEn: 'Primary', weekday: 4, start: '18:00'),
+    Meeting(id: 'yg1', stage: 'youth', nameAr: 'الشباب', nameEn: 'Youth', weekday: 5, start: '18:00'),
+    Meeting(id: 'custom1', stage: 'deacons_kids', nameAr: 'شمامسة', nameEn: 'Deacons', weekday: 5, start: '18:00'),
   ];
 
   final allRes = filterEducationMeetings(withCustom, todayWeekday: 5);
@@ -232,18 +190,31 @@ void _registerValidityTests() {
 
 void _testValidityWindow() {
   final day = CairoTime.at(2026, 12, 11, 12 * 60);
-  final valid = _datedMeeting(
+  final valid = Meeting(
     id: 'v1',
+    stage: 'youth',
+    nameAr: 'الشباب',
+    nameEn: 'Youth',
+    weekday: 5,
+    start: '18:00',
     validFrom: DateTime.utc(2026, 12, 1),
     validUntil: DateTime.utc(2026, 12, 31),
   );
-  final expired = _datedMeeting(
+  final expired = Meeting(
     id: 'v2',
+    stage: 'youth',
+    nameAr: 'الشباب',
+    nameEn: 'Youth',
+    weekday: 5,
+    start: '18:00',
     validUntil: DateTime.utc(2026, 12, 10),
   );
-  final noWeekday = _datedMeeting(
+  final noWeekday = Meeting(
     id: 'v3',
-    weekday: null,
+    stage: 'youth',
+    nameAr: 'الشباب',
+    nameEn: 'Youth',
+    start: '18:00',
     validUntil: DateTime.utc(2026, 1, 1),
   );
 
