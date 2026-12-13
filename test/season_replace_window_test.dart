@@ -354,4 +354,33 @@ void reviewFixes() {
       expect(ids(seasonalSchedule([long, other], lits)[long]!), ['s']);
     });
   });
+
+  group('ADR-174: overlapping real-season precedence in season_replace_window_test', () {
+    test('short replacing season suppresses longer replacing and additive seasons, independent of input order', () {
+      final lent = season('lent-2027', 'great_lent', cairo(2027, 3, 1), cairo(2027, 5, 2), replaces: false);
+      final paschaWeek = season('hw-2027', 'holy_week', cairo(2027, 4, 25), cairo(2027, 5, 2), replaces: true);
+      final feastDay = season('feast-2027', 'pascha', cairo(2027, 4, 30), cairo(2027, 5, 1), replaces: true);
+      final lits = [
+        ...regular,
+        lit('lent-fri', weekday: 5, start: '08:00', end: '10:00', season: 'great_lent'),
+        lit('hw-fri', weekday: 5, start: '08:00', end: '10:00', season: 'holy_week'),
+        lit('feast-fri', weekday: 5, start: '08:00', end: '10:00', season: 'pascha'),
+      ];
+      final fwd = occIds(lits, [lent, paschaWeek, feastDay], cairo(2027, 4, 30));
+      final rev = occIds(lits, [feastDay, paschaWeek, lent], cairo(2027, 4, 30));
+      expect([fwd, rev], [['feast-fri'], ['feast-fri']]);
+    });
+
+    test('suppressed additive overnight vigil does not carry over to block next morning regular mass', () {
+      final replacing = season('hw-2027', 'holy_week', cairo(2027, 4, 29), cairo(2027, 4, 30), replaces: true);
+      final additive = season('rev-2027', 'revival_moses', cairo(2027, 4, 28), cairo(2027, 5, 2), replaces: false);
+      final lits = [
+        lit('fri-early', weekday: 5, start: '00:30', end: '02:00'),
+        lit('hw-thu-real', date: DateTime(2027, 4, 29), start: '18:00', end: '21:00', season: 'holy_week'),
+        lit('rev-vigil', date: DateTime(2027, 4, 29), start: '22:00', end: '01:30', season: 'revival_moses'),
+      ];
+      // On 29 Apr, replacing holy_week suppresses additive rev-vigil; on 30 Apr, fri-early is not blocked.
+      expect(occIds(lits, [replacing, additive], cairo(2027, 4, 30)), ['fri-early']);
+    });
+  });
 }
