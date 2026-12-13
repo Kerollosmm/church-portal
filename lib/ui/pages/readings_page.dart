@@ -1,6 +1,7 @@
 // ignore: unnecessary_import
 import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:flutter/scheduler.dart' show SchedulerBinding;
+import 'package:flutter/semantics.dart' show SemanticsRole;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
@@ -60,6 +61,8 @@ const Map<String, List<String>> readingsPageStrings = {
   'readingsShare': ['مشاركة', 'Share'],
   'readingsSmallerText': ['تصغير الخط', 'Smaller text'],
   'readingsLargerText': ['تكبير الخط', 'Larger text'],
+  'readingsResetText': ['إعادة ضبط حجم الخط', 'Reset text size'],
+  'readingsLoading': ['جارٍ تحميل القراءات', 'Loading readings'],
   'readingsCommemoration': ['مناسبة اليوم', "Today's Commemoration"],
   'readingsNoVerseForDay': [
     'لا توجد آية محددة لهذا اليوم',
@@ -710,7 +713,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
   }) {
     return MediaQuery(
       data: MediaQuery.of(context).copyWith(
-        textScaler: MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.5),
+        textScaler: MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 2.0),
       ),
       child: Container(
         padding: const EdgeInsets.fromLTRB(16, 20, 16, 4),
@@ -736,6 +739,70 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     final isRtl = Directionality.of(context) == TextDirection.rtl;
     final headerDateLabel =
         '${weekdayName(_currentDate.weekday, arabic: isAr)} ${formatDate(_currentDate, arabic: isAr)} • $coptic';
+    final scaleFactor = MediaQuery.textScalerOf(context).scale(16) / 16;
+    final prevButton = IconButton(
+      key: const Key('prevDayButton'),
+      icon: Icon(
+        isRtl ? Icons.arrow_forward_rounded : Icons.arrow_back_rounded,
+        textDirection: TextDirection.ltr,
+      ),
+      tooltip: context.tr('readingsPrevDay'),
+      onPressed: () => _shiftDay(-1),
+    );
+    final pickButton = IconButton(
+      key: const Key('pickReadingsDateButton'),
+      icon: const Icon(Icons.calendar_today_rounded, size: 18),
+      tooltip: context.tr('readingsPickDate'),
+      onPressed: _pickDate,
+    );
+    final nextButton = IconButton(
+      key: const Key('nextDayButton'),
+      icon: Icon(
+        isRtl ? Icons.arrow_back_rounded : Icons.arrow_forward_rounded,
+        textDirection: TextDirection.ltr,
+      ),
+      tooltip: context.tr('readingsNextDay'),
+      onPressed: () => _shiftDay(1),
+    );
+    final dateColumn = Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (isTomorrow)
+          Container(
+            key: const Key('tomorrowReadingsBadge'),
+            margin: const EdgeInsets.only(bottom: 3),
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+            decoration: BoxDecoration(
+              color: pal.primary,
+              borderRadius: BorderRadius.circular(999),
+            ),
+            child: Text(
+              context.tr('tomorrowReadings'),
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+                color: pal.onPrimary,
+              ),
+            ),
+          ),
+        Semantics(
+          header: true,
+          child: Text(
+            headerDateLabel,
+            key: const Key('readingsDateHeaderText'),
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w700,
+              color: pal.ink,
+              height: 1.3,
+            ),
+            softWrap: true,
+          ),
+        ),
+      ],
+    );
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
       decoration: BoxDecoration(
@@ -743,134 +810,118 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
         borderRadius: BorderRadius.circular(kPanelRadius),
         border: Border.all(color: pal.hairline),
       ),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          IconButton(
-            key: const Key('prevDayButton'),
-            icon: Icon(
-              isRtl ? Icons.arrow_forward_rounded : Icons.arrow_back_rounded,
-              textDirection: TextDirection.ltr,
-            ),
-            tooltip: context.tr('readingsPrevDay'),
-            onPressed: () => _shiftDay(-1),
-          ),
-          Expanded(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 4),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (isTomorrow)
-                    Container(
-                      key: const Key('tomorrowReadingsBadge'),
-                      margin: const EdgeInsets.only(bottom: 3),
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                      decoration: BoxDecoration(
-                        color: pal.primary,
-                        borderRadius: BorderRadius.circular(999),
-                      ),
-                      child: Text(
-                        context.tr('tomorrowReadings'),
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w700,
-                          color: pal.onPrimary,
-                        ),
-                      ),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          if (scaleFactor > 1.5 && constraints.maxWidth < 400) {
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    prevButton,
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [pickButton, nextButton],
                     ),
-                  Text(
-                    headerDateLabel,
-                    key: const Key('readingsDateHeaderText'),
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w700,
-                      color: pal.ink,
-                    ),
-                    softWrap: true,
-                  ),
-                ],
+                  ],
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(8, 0, 8, 4),
+                  child: dateColumn,
+                ),
+              ],
+            );
+          }
+          return Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              prevButton,
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  child: dateColumn,
+                ),
+              ),
+              pickButton,
+              nextButton,
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildTabButton({
+    required Key key,
+    required String label,
+    required bool selected,
+    required OccasionColors pal,
+    required VoidCallback onTap,
+  }) {
+    return Expanded(
+      child: Semantics(
+        role: SemanticsRole.tab,
+        button: true,
+        selected: selected,
+        child: InkWell(
+          key: key,
+          borderRadius: BorderRadius.circular(999),
+          onTap: onTap,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 48),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+              decoration: BoxDecoration(
+                color: selected ? pal.primary : Colors.transparent,
+                borderRadius: BorderRadius.circular(999),
+              ),
+              alignment: Alignment.center,
+              child: Text(
+                label,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.bold,
+                  color: selected ? pal.onPrimary : pal.ink,
+                  height: 1.25,
+                ),
               ),
             ),
           ),
-          IconButton(
-            key: const Key('pickReadingsDateButton'),
-            icon: const Icon(Icons.calendar_today_rounded, size: 18),
-            tooltip: context.tr('readingsPickDate'),
-            onPressed: _pickDate,
-          ),
-          IconButton(
-            key: const Key('nextDayButton'),
-            icon: Icon(
-              isRtl ? Icons.arrow_back_rounded : Icons.arrow_forward_rounded,
-              textDirection: TextDirection.ltr,
-            ),
-            tooltip: context.tr('readingsNextDay'),
-            onPressed: () => _shiftDay(1),
-          ),
-        ],
+        ),
       ),
     );
   }
 
   Widget _buildTabSelector(OccasionColors pal, bool isAr) {
-    return Container(
-      decoration: BoxDecoration(
-        color: pal.surface,
-        borderRadius: BorderRadius.circular(999),
-        border: Border.all(color: pal.hairline),
-      ),
-      child: Row(
-        children: [
-          Expanded(
-            child: InkWell(
+    return Semantics(
+      role: SemanticsRole.tabBar,
+      container: true,
+      child: Container(
+        decoration: BoxDecoration(
+          color: pal.surface,
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(color: pal.hairline),
+        ),
+        child: Row(
+          children: [
+            _buildTabButton(
               key: const Key('katamerosTabButton'),
-              borderRadius: BorderRadius.circular(999),
+              label: context.tr('readingsTabKatameros'),
+              selected: _selectedTab == 0,
+              pal: pal,
               onTap: () => _selectTab(0),
-              child: Container(
-                padding: const EdgeInsets.symmetric(vertical: 8),
-                decoration: BoxDecoration(
-                  color: _selectedTab == 0 ? pal.primary : Colors.transparent,
-                  borderRadius: BorderRadius.circular(999),
-                ),
-                alignment: Alignment.center,
-                child: Text(
-                  context.tr('readingsTabKatameros'),
-                  style: TextStyle(
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.bold,
-                    color: _selectedTab == 0 ? pal.onPrimary : pal.ink,
-                  ),
-                ),
-              ),
             ),
-          ),
-          Expanded(
-            child: InkWell(
+            _buildTabButton(
               key: const Key('verseTabButton'),
-              borderRadius: BorderRadius.circular(999),
+              label: context.tr('readingsTabVerse'),
+              selected: _selectedTab == 1,
+              pal: pal,
               onTap: () => _selectTab(1),
-              child: Container(
-                padding: const EdgeInsets.symmetric(vertical: 8),
-                decoration: BoxDecoration(
-                  color: _selectedTab == 1 ? pal.primary : Colors.transparent,
-                  borderRadius: BorderRadius.circular(999),
-                ),
-                alignment: Alignment.center,
-                child: Text(
-                  context.tr('readingsTabVerse'),
-                  style: TextStyle(
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.bold,
-                    color: _selectedTab == 1 ? pal.onPrimary : pal.ink,
-                  ),
-                ),
-              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -888,7 +939,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
       child: Wrap(
         alignment: WrapAlignment.spaceBetween,
         crossAxisAlignment: WrapCrossAlignment.center,
-        spacing: 8,
+        spacing: 6,
         runSpacing: 6,
         children: [
           _buildFontSizeControl(pal, isAr, textScale),
@@ -896,9 +947,9 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
             OutlinedButton.icon(
               key: const Key('readingsHeaderTodayButton'),
               style: OutlinedButton.styleFrom(
-                visualDensity: VisualDensity.compact,
                 tapTargetSize: MaterialTapTargetSize.padded,
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                minimumSize: const Size(48, 48),
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
               ),
               icon: const Icon(Icons.today_rounded, size: 16),
               label: Text(context.tr('readingsToday')),
@@ -933,6 +984,8 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
   }
 
   Widget _buildFontSizeControl(OccasionColors pal, bool isAr, double textScale) {
+    final scalePercent = (textScale * 100).round();
+    final canReset = textScale != 1.0;
     return Container(
       key: const Key('fontSizeControl'),
       decoration: BoxDecoration(
@@ -947,25 +1000,41 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
             key: const Key('fontSizeMinus'),
             tooltip: context.tr('readingsSmallerText'),
             icon: const Icon(Icons.remove_rounded, size: 18),
-            visualDensity: VisualDensity.compact,
+            constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+            style: IconButton.styleFrom(
+              tapTargetSize: MaterialTapTargetSize.padded,
+              minimumSize: const Size(48, 48),
+            ),
             onPressed: textScale > 0.85
                 ? () => ref.read(readingTextScaleProvider.notifier).decrease()
                 : null,
           ),
-          InkWell(
-            key: const Key('fontSizeReset'),
-            borderRadius: BorderRadius.circular(4),
-            onTap: textScale != 1.0
-                ? () => ref.read(readingTextScaleProvider.notifier).reset()
-                : null,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-              child: Text(
-                '${(textScale * 100).round()}%',
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.bold,
-                  color: textScale != 1.0 ? pal.primary : pal.ink,
+          Semantics(
+            button: true,
+            enabled: canReset,
+            label: '${context.tr('readingsResetText')} $scalePercent%',
+            excludeSemantics: true,
+            child: InkWell(
+              key: const Key('fontSizeReset'),
+              borderRadius: BorderRadius.circular(4),
+              onTap: canReset
+                  ? () => ref.read(readingTextScaleProvider.notifier).reset()
+                  : null,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                  child: Center(
+                    widthFactor: 1.0,
+                    child: Text(
+                      '$scalePercent%',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.bold,
+                        color: canReset ? pal.primary : pal.ink,
+                      ),
+                    ),
+                  ),
                 ),
               ),
             ),
@@ -974,7 +1043,11 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
             key: const Key('fontSizePlus'),
             tooltip: context.tr('readingsLargerText'),
             icon: const Icon(Icons.add_rounded, size: 18),
-            visualDensity: VisualDensity.compact,
+            constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+            style: IconButton.styleFrom(
+              tapTargetSize: MaterialTapTargetSize.padded,
+              minimumSize: const Size(48, 48),
+            ),
             onPressed: textScale < 2.0
                 ? () => ref.read(readingTextScaleProvider.notifier).increase()
                 : null,
@@ -1078,7 +1151,11 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
             sliver: SliverToBoxAdapter(
               child: _centeredColumn(
-                const SkeletonList(count: 4, itemHeight: 120),
+                Semantics(
+                  liveRegion: true,
+                  label: context.tr('readingsLoading'),
+                  child: const SkeletonList(count: 4, itemHeight: 120),
+                ),
               ),
             ),
           ),
@@ -1107,10 +1184,13 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
                       color: pal.muted,
                     ),
                     const SizedBox(height: 12),
-                    Text(
-                      context.tr(isNotAvailable ? 'readingsNotAvailable' : 'readingsNetworkError'),
-                      textAlign: TextAlign.center,
-                      style: TextStyle(fontSize: 14, color: pal.ink, height: 1.5),
+                    Semantics(
+                      liveRegion: true,
+                      child: Text(
+                        context.tr(isNotAvailable ? 'readingsNotAvailable' : 'readingsNetworkError'),
+                        textAlign: TextAlign.center,
+                        style: TextStyle(fontSize: 14, color: pal.ink, height: 1.5),
+                      ),
                     ),
                     const SizedBox(height: 16),
                     _buildErrorActions(isNotAvailable, todayIso),
@@ -1128,8 +1208,8 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     final outlineIds = {for (final e in outline) e.id};
     final activeOutlineId =
         outline.isEmpty ? '' : (outlineIds.contains(_activeOutlineId) ? _activeOutlineId! : outline.first.id);
-    final headerScale = MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.5).scale(16) / 16;
-    final jumpBarExtent = (54.0 + (headerScale - 1.0) * 20.0).ceilToDouble().clamp(54.0, 70.0);
+    final headerScale = MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 2.0).scale(16) / 16;
+    final jumpBarExtent = (56.0 + (headerScale - 1.0) * 16.0).ceilToDouble().clamp(56.0, 72.0);
     _currentOutline = outline;
     _currentJumpBarExtent = jumpBarExtent;
 
@@ -1209,13 +1289,16 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
                     ),
                   ),
                   const SizedBox(height: 4),
-                  Text(
-                    title,
-                    style: TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.bold,
-                      color: pal.primary,
-                      height: 1.4,
+                  Semantics(
+                    header: true,
+                    child: Text(
+                      title,
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.bold,
+                        color: pal.primary,
+                        height: 1.4,
+                      ),
                     ),
                   ),
                 ],
@@ -1232,12 +1315,15 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
                   color: pal.primary,
                   child: Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                    child: Text(
-                      section.title(isAr),
-                      style: TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.bold,
-                        color: pal.primary,
+                    child: Semantics(
+                      header: true,
+                      child: Text(
+                        section.title(isAr),
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.bold,
+                          color: pal.primary,
+                        ),
                       ),
                     ),
                   ),
@@ -1313,11 +1399,14 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
                 children: [
                   Icon(Icons.event_busy_rounded, size: 48, color: pal.muted),
                   const SizedBox(height: 12),
-                  Text(
-                    context.tr('readingsInvalidDate'),
-                    key: const Key('readingsInvalidDateNotice'),
-                    textAlign: TextAlign.center,
-                    style: TextStyle(fontSize: 14, color: pal.ink, height: 1.5),
+                  Semantics(
+                    liveRegion: true,
+                    child: Text(
+                      context.tr('readingsInvalidDate'),
+                      key: const Key('readingsInvalidDateNotice'),
+                      textAlign: TextAlign.center,
+                      style: TextStyle(fontSize: 14, color: pal.ink, height: 1.5),
+                    ),
                   ),
                   const SizedBox(height: 16),
                   ElevatedButton(
@@ -1378,12 +1467,16 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
                 textScaler: TextScaler.linear(effectiveBodyScale),
               ),
               child: Center(
-                child: versesLoading
-                    ? const BootSafeSpinner()
-                    : Text(
-                        context.tr('readingsNoVerseForDay'),
-                        style: TextStyle(fontSize: 14, color: pal.muted),
-                      ),
+                child: Semantics(
+                  liveRegion: true,
+                  label: versesLoading ? context.tr('readingsLoading') : null,
+                  child: versesLoading
+                      ? const BootSafeSpinner()
+                      : Text(
+                          context.tr('readingsNoVerseForDay'),
+                          style: TextStyle(fontSize: 14, color: pal.muted),
+                        ),
+                ),
               ),
             ),
           ),

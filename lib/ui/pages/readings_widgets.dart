@@ -37,7 +37,7 @@ class ReadingsSectionJumpBarDelegate extends SliverPersistentHeaderDelegate {
   Widget build(BuildContext context, double shrinkOffset, bool overlapsContent) {
     return MediaQuery(
       data: MediaQuery.of(context).copyWith(
-        textScaler: MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.5),
+        textScaler: MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 2.0),
       ),
       child: Semantics(
         container: true,
@@ -55,7 +55,7 @@ class ReadingsSectionJumpBarDelegate extends SliverPersistentHeaderDelegate {
                 ),
               ),
             ),
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 3),
             child: Center(
               child: ConstrainedBox(
                 constraints: BoxConstraints(maxWidth: maxWidth),
@@ -192,32 +192,36 @@ class _ReadingsJumpBarStripState extends State<_ReadingsJumpBarStrip> {
   Widget _buildChip(ReadingsOutlineEntry entry) {
     final selected = entry.id == widget.activeId;
     final pal = widget.pal;
-    return KeyedSubtree(
-      key: _keyForChip(entry.id),
-      child: Center(
-        child: Material(
-          color: selected ? pal.primary : pal.surface,
-          shape: StadiumBorder(
-            side: BorderSide(color: selected ? pal.primary : pal.hairline),
-          ),
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            key: ValueKey('jumpChip_${entry.id}'),
-            onTap: () => widget.onSelect(entry),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: 45),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                child: Center(
-                  widthFactor: 1.0,
-                  child: Text(
-                    entry.label(widget.isAr),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
-                      color: selected ? pal.onPrimary : pal.ink,
+    return Semantics(
+      button: true,
+      selected: selected,
+      child: KeyedSubtree(
+        key: _keyForChip(entry.id),
+        child: Center(
+          child: Material(
+            color: selected ? pal.primary : pal.surface,
+            shape: StadiumBorder(
+              side: BorderSide(color: selected ? pal.primary : pal.hairline),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              key: ValueKey('jumpChip_${entry.id}'),
+              onTap: () => widget.onSelect(entry),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 5),
+                  child: Center(
+                    widthFactor: 1.0,
+                    child: Text(
+                      entry.label(widget.isAr),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
+                        color: selected ? pal.onPrimary : pal.ink,
+                      ),
                     ),
                   ),
                 ),
@@ -310,12 +314,15 @@ class ReadingPassageCard extends StatelessWidget {
       alignment: WrapAlignment.spaceBetween,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        Text(
-          item.title(isAr),
-          style: TextStyle(
-            fontSize: 14.5,
-            fontWeight: FontWeight.bold,
-            color: pal.primary,
+        Semantics(
+          header: true,
+          child: Text(
+            item.title(isAr),
+            style: TextStyle(
+              fontSize: 14.5,
+              fontWeight: FontWeight.bold,
+              color: pal.primary,
+            ),
           ),
         ),
         if (formattedRef.isNotEmpty)
