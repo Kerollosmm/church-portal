@@ -19,7 +19,7 @@ import '../../domain/share.dart';
 import '../../domain/time_format.dart';
 import '../../state/providers.dart';
 import '../../state/readings_providers.dart';
-import '../widgets/cards.dart' show ActionChipButton, EdgeAccent, whatsappGreen;
+import '../widgets/cards.dart' show EdgeAccent, whatsappGreen;
 import '../widgets/common.dart' show BootSafeSpinner, SkeletonList;
 import 'readings_widgets.dart';
 
@@ -150,9 +150,14 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
   _ReadingsErrorKind? _errorKind;
   late ReadingsStore _store;
   final ScrollController _scrollController = ScrollController();
+  final GlobalKey _jumpBarKey = GlobalKey();
+  final GlobalKey _scrollViewKey = GlobalKey();
   final Map<String, GlobalKey> _anchorKeys = {};
+  List<ReadingsOutlineEntry> _currentOutline = const [];
+  double _currentJumpBarExtent = 58.0;
   String? _activeOutlineId;
   int _jumpGeneration = 0;
+  bool _isProgrammaticJump = false;
   double _scrollAccumulator = 0.0;
 
   @override
@@ -218,6 +223,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
   void _resetScroll({bool postFrame = false}) {
     _scrollAccumulator = 0.0;
     _jumpGeneration++;
+    _isProgrammaticJump = false;
     _activeOutlineId = null;
     _anchorKeys.clear();
     if (postFrame) {
@@ -238,78 +244,130 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
 
   GlobalKey _anchorKeyFor(String id) => _anchorKeys.putIfAbsent(id, GlobalKey.new);
 
+  double _jumpBarBottomY() {
+    final barBox = _jumpBarKey.currentContext?.findRenderObject() as RenderBox?;
+    if (barBox != null && barBox.attached && barBox.hasSize) {
+      return barBox.localToGlobal(Offset.zero).dy + barBox.size.height;
+    }
+    final viewBox = _scrollViewKey.currentContext?.findRenderObject() as RenderBox?;
+    if (viewBox != null && viewBox.attached && viewBox.hasSize) {
+      return viewBox.localToGlobal(Offset.zero).dy + _currentJumpBarExtent;
+    }
+    return _currentJumpBarExtent;
+  }
+
+  Future<void> _alignAnchorBelowJumpBar(GlobalKey key, int gen) async {
+    for (var pass = 0; pass < 2; pass++) {
+      if (!mounted || gen != _jumpGeneration || !_scrollController.hasClients) return;
+      final box = key.currentContext?.findRenderObject() as RenderBox?;
+      if (box == null || !box.attached || !box.hasSize) return;
+      final desiredTop = _jumpBarBottomY() + 8.0;
+      final delta = box.localToGlobal(Offset.zero).dy - desiredTop;
+      if (delta.abs() <= 2.0) return;
+      final pos = _scrollController.position;
+      final target = (pos.pixels + delta).clamp(pos.minScrollExtent, pos.maxScrollExtent);
+      if ((target - pos.pixels).abs() <= 1.0) return;
+      await _scrollController.animateTo(
+        target,
+        duration: Duration(milliseconds: pass == 0 ? 260 : 120),
+        curve: Curves.easeOutCubic,
+      );
+      await SchedulerBinding.instance.endOfFrame;
+    }
+  }
+
   Future<void> _jumpToEntry(ReadingsOutlineEntry entry, List<_KatamerosItem> items) async {
     final gen = ++_jumpGeneration;
+    _isProgrammaticJump = true;
     if (_activeOutlineId != entry.id) {
       setState(() => _activeOutlineId = entry.id);
     }
-    final key = _anchorKeyFor(entry.id);
-    final ctx = key.currentContext;
-    if (ctx != null) {
-      await Scrollable.ensureVisible(
-        ctx,
-        duration: const Duration(milliseconds: 280),
-        curve: Curves.easeOutCubic,
-        alignment: 0.08,
-      );
-      return;
-    }
-
-    final targetIndex = items.indexWhere((it) => it.anchorId == entry.id);
-    if (targetIndex < 0 || !_scrollController.hasClients) return;
-
-    final pos = _scrollController.position;
-    if (pos.maxScrollExtent > 0) {
-      final fraction = (targetIndex / items.length).clamp(0.0, 1.0);
-      final estimated = (pos.maxScrollExtent * fraction).clamp(pos.minScrollExtent, pos.maxScrollExtent);
-      _scrollController.jumpTo(estimated);
-      await SchedulerBinding.instance.endOfFrame;
-      if (!mounted || gen != _jumpGeneration) return;
-    }
-
-    for (var step = 0; step < 12; step++) {
-      final foundCtx = key.currentContext;
-      if (foundCtx != null && foundCtx.mounted) {
-        await Scrollable.ensureVisible(
-          foundCtx,
-          duration: const Duration(milliseconds: 250),
-          curve: Curves.easeOutCubic,
-          alignment: 0.08,
-        );
+    try {
+      final key = _anchorKeyFor(entry.id);
+      if (key.currentContext != null) {
+        await _alignAnchorBelowJumpBar(key, gen);
         return;
       }
-      if (!_scrollController.hasClients) return;
-      final currentPos = _scrollController.position;
-      int? nearestMountedIndex;
-      for (var i = 0; i < items.length; i++) {
-        final id = items[i].anchorId;
-        if (id != null && _anchorKeys[id]?.currentContext != null) {
-          nearestMountedIndex = i;
-          break;
-        }
-      }
-      final direction = (nearestMountedIndex == null || nearestMountedIndex < targetIndex) ? 1.0 : -1.0;
-      final delta = currentPos.viewportDimension * 0.75 * direction;
-      final nextOffset = (currentPos.pixels + delta).clamp(currentPos.minScrollExtent, currentPos.maxScrollExtent);
-      if ((nextOffset - currentPos.pixels).abs() < 1.0) break;
-      _scrollController.jumpTo(nextOffset);
-      await SchedulerBinding.instance.endOfFrame;
-      if (!mounted || gen != _jumpGeneration) return;
-    }
 
-    final finalCtx = key.currentContext;
-    if (finalCtx != null && finalCtx.mounted && gen == _jumpGeneration) {
-      await Scrollable.ensureVisible(
-        finalCtx,
-        duration: const Duration(milliseconds: 250),
-        curve: Curves.easeOutCubic,
-        alignment: 0.08,
-      );
+      final targetIndex = items.indexWhere((it) => it.anchorId == entry.id);
+      if (targetIndex < 0 || !_scrollController.hasClients) return;
+
+      final pos = _scrollController.position;
+      if (pos.maxScrollExtent > 0) {
+        final fraction = (targetIndex / items.length).clamp(0.0, 1.0);
+        final estimated = (pos.maxScrollExtent * fraction).clamp(pos.minScrollExtent, pos.maxScrollExtent);
+        _scrollController.jumpTo(estimated);
+        await SchedulerBinding.instance.endOfFrame;
+        if (!mounted || gen != _jumpGeneration) return;
+      }
+
+      for (var step = 0; step < 12; step++) {
+        final foundCtx = key.currentContext;
+        if (foundCtx != null && foundCtx.mounted) {
+          await _alignAnchorBelowJumpBar(key, gen);
+          return;
+        }
+        if (!_scrollController.hasClients) return;
+        final currentPos = _scrollController.position;
+        int? nearestMountedIndex;
+        for (var i = 0; i < items.length; i++) {
+          final id = items[i].anchorId;
+          if (id != null && _anchorKeys[id]?.currentContext != null) {
+            nearestMountedIndex = i;
+            break;
+          }
+        }
+        final direction = (nearestMountedIndex == null || nearestMountedIndex < targetIndex) ? 1.0 : -1.0;
+        final delta = currentPos.viewportDimension * 0.75 * direction;
+        final nextOffset = (currentPos.pixels + delta).clamp(currentPos.minScrollExtent, currentPos.maxScrollExtent);
+        if ((nextOffset - currentPos.pixels).abs() < 1.0) break;
+        _scrollController.jumpTo(nextOffset);
+        await SchedulerBinding.instance.endOfFrame;
+        if (!mounted || gen != _jumpGeneration) return;
+      }
+
+      final finalCtx = key.currentContext;
+      if (finalCtx != null && finalCtx.mounted && gen == _jumpGeneration) {
+        await _alignAnchorBelowJumpBar(key, gen);
+      }
+    } finally {
+      if (gen == _jumpGeneration) {
+        _isProgrammaticJump = false;
+      }
+    }
+  }
+
+  String? _resolveVisibleOutlineId(List<ReadingsOutlineEntry> outline, double thresholdY) {
+    String? lastPassed;
+    int? firstMountedIdx;
+    for (var i = 0; i < outline.length; i++) {
+      final id = outline[i].id;
+      final box = _anchorKeys[id]?.currentContext?.findRenderObject() as RenderBox?;
+      if (box == null || !box.attached || !box.hasSize) continue;
+      firstMountedIdx ??= i;
+      if (box.localToGlobal(Offset.zero).dy <= thresholdY) {
+        lastPassed = id;
+      }
+    }
+    if (lastPassed != null) return lastPassed;
+    if (firstMountedIdx == null) return null;
+    return outline[firstMountedIdx > 0 ? firstMountedIdx - 1 : 0].id;
+  }
+
+  void _syncActiveOutlineFromScroll() {
+    final outline = _currentOutline;
+    if (outline.length < 2) return;
+    final nextId = _resolveVisibleOutlineId(outline, _jumpBarBottomY() + 16.0);
+    if (nextId != null && nextId != _activeOutlineId) {
+      setState(() => _activeOutlineId = nextId);
     }
   }
 
   bool _onScrollNotification(ScrollUpdateNotification n) {
     if (_selectedTab != 0 || n.metrics.axis != Axis.vertical) return false;
+    if (!_isProgrammaticJump) {
+      _syncActiveOutlineFromScroll();
+    }
     final offset = n.metrics.pixels;
     if (offset <= 24.0) {
       _scrollAccumulator = 0.0;
@@ -658,7 +716,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
         textScaler: MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.5),
       ),
       child: Container(
-        padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+        padding: const EdgeInsets.fromLTRB(16, 20, 16, 4),
         color: pal.background,
         child: _centeredColumn(
           Column(
@@ -666,9 +724,9 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               _buildDayNavBar(pal, isAr, coptic, isTomorrow: isTomorrow),
-              const SizedBox(height: 6),
+              const SizedBox(height: 4),
               _buildTabSelector(pal, isAr),
-              const SizedBox(height: 6),
+              const SizedBox(height: 4),
               _buildControlsRow(pal, isAr, textScale, todayIso, verse: verse),
             ],
           ),
@@ -678,6 +736,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
   }
 
   Widget _buildDayNavBar(OccasionColors pal, bool isAr, String coptic, {bool isTomorrow = false}) {
+    final isRtl = Directionality.of(context) == TextDirection.rtl;
     final headerDateLabel =
         '${weekdayName(_currentDate.weekday, arabic: isAr)} ${formatDate(_currentDate, arabic: isAr)} • $coptic';
     return Container(
@@ -692,7 +751,10 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
         children: [
           IconButton(
             key: const Key('prevDayButton'),
-            icon: const Icon(Icons.arrow_back_rounded),
+            icon: Icon(
+              isRtl ? Icons.arrow_forward_rounded : Icons.arrow_back_rounded,
+              textDirection: TextDirection.ltr,
+            ),
             tooltip: context.tr('readingsPrevDay'),
             onPressed: () => _shiftDay(-1),
           ),
@@ -744,7 +806,10 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
           ),
           IconButton(
             key: const Key('nextDayButton'),
-            icon: const Icon(Icons.arrow_forward_rounded),
+            icon: Icon(
+              isRtl ? Icons.arrow_back_rounded : Icons.arrow_forward_rounded,
+              textDirection: TextDirection.ltr,
+            ),
             tooltip: context.tr('readingsNextDay'),
             onPressed: () => _shiftDay(1),
           ),
@@ -959,17 +1024,16 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
         children: [Icon(icon), Text(label)],
       );
 
-  Widget _buildKatamerosTab(
-    Verse? verse,
+  Widget _buildCollapsibleHeaderSliver(
     OccasionColors pal,
     bool isAr,
     double textScale,
     String coptic,
-    double effectiveBodyScale,
     String todayIso, {
     bool isTomorrow = false,
+    Verse? verse,
   }) {
-    final sliverHeader = SliverToBoxAdapter(
+    return SliverFloatingHeader(
       child: _buildHeader(
         context,
         pal,
@@ -980,6 +1044,27 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
         isTomorrow: isTomorrow,
         verse: verse,
       ),
+    );
+  }
+
+  Widget _buildKatamerosTab(
+    Verse? verse,
+    OccasionColors pal,
+    bool isAr,
+    double textScale,
+    String coptic,
+    double effectiveBodyScale,
+    String todayIso, {
+    bool isTomorrow = false,
+  }) {
+    final sliverHeader = _buildCollapsibleHeaderSliver(
+      pal,
+      isAr,
+      textScale,
+      coptic,
+      todayIso,
+      isTomorrow: isTomorrow,
+      verse: verse,
     );
 
     if (!_dateValid) {
@@ -1047,11 +1132,14 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     final activeOutlineId =
         outline.isEmpty ? '' : (outlineIds.contains(_activeOutlineId) ? _activeOutlineId! : outline.first.id);
     final headerScale = MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.5).scale(16) / 16;
-    final jumpBarExtent = (42.0 + (headerScale - 1.0) * 24.0).ceilToDouble().clamp(42.0, 58.0);
+    final jumpBarExtent = (54.0 + (headerScale - 1.0) * 20.0).ceilToDouble().clamp(54.0, 70.0);
+    _currentOutline = outline;
+    _currentJumpBarExtent = jumpBarExtent;
 
     return NotificationListener<ScrollUpdateNotification>(
       onNotification: _onScrollNotification,
       child: CustomScrollView(
+        key: _scrollViewKey,
         controller: _scrollController,
         scrollCacheExtent: ScrollCacheExtent.pixels(500),
         slivers: [
@@ -1067,6 +1155,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
                 semanticsLabel: context.tr('readingsJumpBarLabel'),
                 extent: jumpBarExtent,
                 maxWidth: kReadingsMaxWidth,
+                barKey: _jumpBarKey,
                 onSelect: (entry) => _jumpToEntry(entry, items),
               ),
             ),
@@ -1211,7 +1300,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     );
   }
 
-  Widget _buildInvalidDateView(OccasionColors pal, SliverToBoxAdapter sliverHeader) {
+  Widget _buildInvalidDateView(OccasionColors pal, Widget sliverHeader) {
     return CustomScrollView(
       controller: _scrollController,
       scrollCacheExtent: ScrollCacheExtent.pixels(500),
@@ -1267,25 +1356,26 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     bool isTomorrow = false,
     bool versesLoading = false,
   }) {
+    final sliverHeader = _buildCollapsibleHeaderSliver(
+      pal,
+      isAr,
+      textScale,
+      coptic,
+      todayIso,
+      isTomorrow: isTomorrow,
+      verse: verse,
+    );
     if (!_dateValid) {
-      final sliverHeader = SliverToBoxAdapter(
-        child: _buildHeader(
-          context,
-          pal,
-          isAr,
-          textScale,
-          coptic,
-          todayIso,
-          isTomorrow: isTomorrow,
-        ),
-      );
       return _buildInvalidDateView(pal, sliverHeader);
     }
     if (verse == null || versesLoading) {
-      return Column(
-        children: [
-          _buildHeader(context, pal, isAr, textScale, coptic, todayIso, isTomorrow: isTomorrow),
-          Expanded(
+      return CustomScrollView(
+        controller: _scrollController,
+        scrollCacheExtent: ScrollCacheExtent.pixels(500),
+        slivers: [
+          sliverHeader,
+          SliverFillRemaining(
+            hasScrollBody: false,
             child: MediaQuery(
               data: MediaQuery.of(context).copyWith(
                 textScaler: TextScaler.linear(effectiveBodyScale),
@@ -1306,20 +1396,23 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
 
     final disp = verse.display(english: !isAr);
 
-    return Column(
-      children: [
-        _buildHeader(context, pal, isAr, textScale, coptic, todayIso, isTomorrow: isTomorrow, verse: verse),
-        Expanded(
-          child: MediaQuery(
-            data: MediaQuery.of(context).copyWith(
-              textScaler: TextScaler.linear(effectiveBodyScale),
-            ),
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.all(20),
+    return CustomScrollView(
+      controller: _scrollController,
+      scrollCacheExtent: ScrollCacheExtent.pixels(500),
+      slivers: [
+        sliverHeader,
+        SliverPadding(
+          padding: const EdgeInsets.all(20),
+          sliver: SliverToBoxAdapter(
+            child: MediaQuery(
+              data: MediaQuery.of(context).copyWith(
+                textScaler: TextScaler.linear(effectiveBodyScale),
+              ),
               child: Center(
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 600),
                   child: Container(
+                    key: const Key('dailyVerseCard'),
                     padding: const EdgeInsets.all(24),
                     decoration: BoxDecoration(
                       color: pal.panel,
@@ -1327,77 +1420,42 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
                       border: Border.all(color: pal.ornamentLine),
                       boxShadow: pal.panelShadow,
                     ),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.center,
-                      children: [
-                        SelectionArea(
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            crossAxisAlignment: CrossAxisAlignment.center,
-                            children: [
-                              Icon(Icons.format_quote_rounded, size: 36, color: pal.primary),
-                              const SizedBox(height: 12),
-                              Text(
-                                disp.text,
-                                textAlign: TextAlign.center,
-                                style: TextStyle(
-                                  fontSize: 18.5,
-                                  height: 1.7,
-                                  fontWeight: FontWeight.bold,
-                                  color: pal.primary,
-                                ),
-                              ),
-                              const SizedBox(height: 16),
-                              Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-                                decoration: BoxDecoration(
-                                  color: pal.surface,
-                                  borderRadius: BorderRadius.circular(999),
-                                  border: Border.all(color: pal.hairline),
-                                ),
-                                child: Text(
-                                  formatBidiScriptureRef(disp.ref, isRtl: isAr),
-                                  style: TextStyle(
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w600,
-                                    color: pal.ink,
-                                  ),
-                                ),
-                              ),
-                            ],
+                    child: SelectionArea(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: [
+                          Icon(Icons.format_quote_rounded, size: 36, color: pal.primary),
+                          const SizedBox(height: 12),
+                          Text(
+                            disp.text,
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              fontSize: 18.5,
+                              height: 1.7,
+                              fontWeight: FontWeight.bold,
+                              color: pal.primary,
+                            ),
                           ),
-                        ),
-                        const SizedBox(height: 24),
-                        Wrap(
-                          alignment: WrapAlignment.center,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          spacing: 8,
-                          runSpacing: 8,
-                          children: [
-                            OutlinedButton(
-                              key: const Key('shareVerseButton'),
-                              onPressed: () => _shareReading(verse),
-                              child: Wrap(
-                                alignment: WrapAlignment.center,
-                                crossAxisAlignment: WrapCrossAlignment.center,
-                                spacing: 8,
-                                children: [
-                                  const Icon(Icons.share_rounded, size: 16),
-                                  Text(context.tr('readingsShareVerse')),
-                                ],
+                          const SizedBox(height: 16),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+                            decoration: BoxDecoration(
+                              color: pal.surface,
+                              borderRadius: BorderRadius.circular(999),
+                              border: Border.all(color: pal.hairline),
+                            ),
+                            child: Text(
+                              formatBidiScriptureRef(disp.ref, isRtl: isAr),
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                color: pal.ink,
                               ),
                             ),
-                            ActionChipButton(
-                              key: const Key('verseWhatsappShare'),
-                              icon: Icons.chat_rounded,
-                              label: context.tr('shareWhatsapp'),
-                              color: whatsappGreen,
-                              onTap: () => _shareReadingWhatsapp(verse),
-                            ),
-                          ],
-                        ),
-                      ],
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ),
