@@ -48,12 +48,9 @@ void main() {
   });
 
   group('Schedule page header freshness line', () {
-    testWidgets('MassSchedulePage renders Arabic freshness line from max of liturgies and seasons', _testMassScheduleAr);
-    testWidgets('MassSchedulePage renders English freshness line and leaves Footer unchanged', _testMassScheduleEn);
-    testWidgets('MassSchedulePage hides freshness line on bundled seed data (updatedAt == null)', _testMassScheduleSeedHidden);
-    testWidgets('EducationPage shows localized freshness line and hides it when absent', _testEducationFreshness);
-    testWidgets('ActivitiesPage shows localized freshness line and hides it when absent', _testActivitiesFreshness);
-    testWidgets('MassSchedulePage header fits 320px phone width without overflow', _testNarrowPhoneNoOverflow);
+    for (final c in _freshnessCases) {
+      testWidgets(c.label, (tester) => _runFreshnessCase(tester, c));
+    }
   });
 }
 
@@ -93,6 +90,37 @@ void _testLatestMixedInstants() {
   expect(result!.isUtc, isTrue);
 }
 
+typedef _FreshnessCase = ({
+  String label,
+  Widget page,
+  Locale locale,
+  Size size,
+  List<Override> overrides,
+  String? expectedText,
+  bool checkFooterClean,
+});
+
+List<Override> _massOverrides({DateTime? litUpdated, DateTime? seasonUpdated}) => [
+      liturgiesProvider.overrideWithValue(AsyncData([
+        Liturgy(id: 'l1', type: 'mass', nameAr: 'قداس الجمعة', nameEn: 'Friday Mass', weekday: 5, start: '07:30', end: '10:00', updatedAt: litUpdated),
+      ])),
+      seasonsProvider.overrideWithValue(AsyncData([
+        if (seasonUpdated != null)
+          Season(id: 's1', key: 'kiahk', nameAr: 'كيهك', nameEn: 'Kiahk', active: false, updatedAt: seasonUpdated),
+      ])),
+    ];
+
+final List<_FreshnessCase> _freshnessCases = [
+  (label: 'MassSchedulePage renders Arabic freshness line from max of liturgies and seasons', page: const MassSchedulePage(), locale: const Locale('ar'), size: const Size(1280, 900), overrides: _massOverrides(litUpdated: _dec08, seasonUpdated: _dec10), expectedText: 'آخر تحديث: ١٠ ديسمبر ٢٠٢٦ · 06:30 م', checkFooterClean: false),
+  (label: 'MassSchedulePage renders English freshness line and leaves Footer unchanged', page: const MassSchedulePage(), locale: const Locale('en'), size: const Size(1280, 900), overrides: _massOverrides(litUpdated: _may14), expectedText: 'Last updated: 14 May 2026 · 06:30 PM', checkFooterClean: true),
+  (label: 'MassSchedulePage hides freshness line on bundled seed data (updatedAt == null)', page: const MassSchedulePage(), locale: const Locale('ar'), size: const Size(1280, 900), overrides: _massOverrides(), expectedText: null, checkFooterClean: false),
+  (label: 'MassSchedulePage header fits 320px phone width without overflow', page: const MassSchedulePage(), locale: const Locale('ar'), size: const Size(320, 800), overrides: _massOverrides(litUpdated: _dec10), expectedText: 'آخر تحديث: ١٠ ديسمبر ٢٠٢٦ · 06:30 م', checkFooterClean: false),
+  (label: 'EducationPage renders Arabic freshness line from latest meeting', page: const EducationPage(), locale: const Locale('ar'), size: const Size(1280, 900), overrides: [meetingsProvider.overrideWithValue(AsyncData([Meeting(id: 'm1', stage: 'youth', nameAr: 'اجتماع الشباب', nameEn: 'Youth', weekday: 5, start: '19:00', updatedAt: _dec08), Meeting(id: 'm2', stage: 'primary', nameAr: 'ابتدائي', nameEn: 'Primary', weekday: 5, start: '10:00', updatedAt: _dec10)]))], expectedText: 'آخر تحديث: ١٠ ديسمبر ٢٠٢٦ · 06:30 م', checkFooterClean: false),
+  (label: 'EducationPage hides freshness line when updatedAt is absent', page: const EducationPage(), locale: const Locale('en'), size: const Size(1280, 900), overrides: [meetingsProvider.overrideWithValue(const AsyncData([Meeting(id: 'm1', stage: 'youth', nameAr: 'اجتماع', nameEn: 'Youth', weekday: 5, start: '19:00')]))], expectedText: null, checkFooterClean: false),
+  (label: 'ActivitiesPage renders English freshness line from latest activity', page: const ActivitiesPage(), locale: const Locale('en'), size: const Size(1280, 900), overrides: [activitiesProvider.overrideWithValue(AsyncData([Activity(id: 'a1', category: 'choir', titleAr: 'كورال', titleEn: 'Choir', updatedAt: _may14)]))], expectedText: 'Last updated: 14 May 2026 · 06:30 PM', checkFooterClean: false),
+  (label: 'ActivitiesPage hides freshness line when updatedAt is absent', page: const ActivitiesPage(), locale: const Locale('ar'), size: const Size(1280, 900), overrides: [activitiesProvider.overrideWithValue(const AsyncData([Activity(id: 'a1', category: 'choir', titleAr: 'كورال', titleEn: 'Choir')]))], expectedText: null, checkFooterClean: false),
+];
+
 List<Override> _baseOverrides(List<Override> extra) => [
       repositoryProvider.overrideWithValue(SeedRepository(SeedData(const {}))),
       nowProvider.overrideWithValue(AsyncData(_now)),
@@ -102,167 +130,34 @@ List<Override> _baseOverrides(List<Override> extra) => [
       ...extra,
     ];
 
-Future<void> _pumpPage(WidgetTester tester, Widget page, ({Locale locale, Size size, List<Override> overrides}) cfg) async {
-  tester.view.physicalSize = cfg.size;
+Future<void> _runFreshnessCase(WidgetTester tester, _FreshnessCase c) async {
+  tester.view.physicalSize = c.size;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   await tester.pumpWidget(
     ProviderScope(
-      overrides: _baseOverrides(cfg.overrides),
+      overrides: _baseOverrides(c.overrides),
       child: MaterialApp(
-        locale: cfg.locale,
+        locale: c.locale,
         supportedLocales: const [Locale('ar'), Locale('en')],
         localizationsDelegates: GlobalMaterialLocalizations.delegates,
-        theme: buildTheme(cfg.locale),
-        home: Scaffold(body: page),
+        theme: buildTheme(c.locale),
+        home: Scaffold(body: c.page),
       ),
     ),
   );
   await tester.pumpAndSettle();
-}
 
-Future<void> _testMassScheduleAr(WidgetTester tester) async {
-  await _pumpPage(
-    tester,
-    const MassSchedulePage(),
-    (
-      locale: const Locale('ar'),
-      size: const Size(1280, 900),
-      overrides: [
-        liturgiesProvider.overrideWithValue(AsyncData([
-          Liturgy(id: 'l1', type: 'mass', nameAr: 'قداس الجمعة', nameEn: 'Friday Mass', weekday: 5, start: '07:30', end: '10:00', updatedAt: _dec08),
-        ])),
-        seasonsProvider.overrideWithValue(AsyncData([
-          Season(id: 's1', key: 'kiahk', nameAr: 'كيهك', nameEn: 'Kiahk', active: false, updatedAt: _dec10),
-        ])),
-      ],
-    ),
-  );
   final stamp = find.byKey(const Key('pageHeaderLastUpdated'));
-  expect(stamp, findsOneWidget);
-  expect(tester.widget<Text>(stamp).data, 'آخر تحديث: ١٠ ديسمبر ٢٠٢٦ · 06:30 م');
-}
-
-Future<void> _testMassScheduleEn(WidgetTester tester) async {
-  await _pumpPage(
-    tester,
-    const MassSchedulePage(),
-    (
-      locale: const Locale('en'),
-      size: const Size(1280, 900),
-      overrides: [
-        liturgiesProvider.overrideWithValue(AsyncData([
-          Liturgy(id: 'l1', type: 'mass', nameAr: 'قداس', nameEn: 'Mass', weekday: 5, start: '07:30', end: '10:00', updatedAt: _may14),
-        ])),
-        seasonsProvider.overrideWithValue(const AsyncData(<Season>[])),
-      ],
-    ),
-  );
-  final stamp = find.byKey(const Key('pageHeaderLastUpdated'));
-  expect(stamp, findsOneWidget);
-  expect(tester.widget<Text>(stamp).data, 'Last updated: 14 May 2026 · 06:30 PM');
-  expect(find.descendant(of: find.byType(Footer), matching: find.textContaining('Last updated')), findsNothing);
-}
-
-Future<void> _testMassScheduleSeedHidden(WidgetTester tester) async {
-  await _pumpPage(
-    tester,
-    const MassSchedulePage(),
-    (
-      locale: const Locale('ar'),
-      size: const Size(1280, 900),
-      overrides: [
-        liturgiesProvider.overrideWithValue(const AsyncData([
-          Liturgy(id: 'l1', type: 'mass', nameAr: 'قداس', nameEn: 'Mass', weekday: 5, start: '07:30', end: '10:00'),
-        ])),
-        seasonsProvider.overrideWithValue(const AsyncData(<Season>[])),
-      ],
-    ),
-  );
-  expect(find.byKey(const Key('pageHeaderLastUpdated')), findsNothing);
-  expect(find.textContaining('آخر تحديث'), findsNothing);
-}
-
-Future<void> _testEducationFreshness(WidgetTester tester) async {
-  await _pumpPage(
-    tester,
-    const EducationPage(),
-    (
-      locale: const Locale('ar'),
-      size: const Size(1280, 900),
-      overrides: [
-        meetingsProvider.overrideWithValue(AsyncData([
-          Meeting(id: 'm1', stage: 'youth', nameAr: 'اجتماع الشباب', nameEn: 'Youth', weekday: 5, start: '19:00', updatedAt: _dec08),
-          Meeting(id: 'm2', stage: 'primary', nameAr: 'ابتدائي', nameEn: 'Primary', weekday: 5, start: '10:00', updatedAt: _dec10),
-        ])),
-      ],
-    ),
-  );
-  expect(find.text('آخر تحديث: ١٠ ديسمبر ٢٠٢٦ · 06:30 م'), findsOneWidget);
-
-  await _pumpPage(
-    tester,
-    const EducationPage(),
-    (
-      locale: const Locale('en'),
-      size: const Size(1280, 900),
-      overrides: [
-        meetingsProvider.overrideWithValue(const AsyncData([
-          Meeting(id: 'm1', stage: 'youth', nameAr: 'اجتماع', nameEn: 'Youth', weekday: 5, start: '19:00'),
-        ])),
-      ],
-    ),
-  );
-  expect(find.byKey(const Key('pageHeaderLastUpdated')), findsNothing);
-}
-
-Future<void> _testActivitiesFreshness(WidgetTester tester) async {
-  await _pumpPage(
-    tester,
-    const ActivitiesPage(),
-    (
-      locale: const Locale('en'),
-      size: const Size(1280, 900),
-      overrides: [
-        activitiesProvider.overrideWithValue(AsyncData([
-          Activity(id: 'a1', category: 'choir', titleAr: 'كورال', titleEn: 'Choir', updatedAt: _may14),
-        ])),
-      ],
-    ),
-  );
-  expect(find.text('Last updated: 14 May 2026 · 06:30 PM'), findsOneWidget);
-
-  await _pumpPage(
-    tester,
-    const ActivitiesPage(),
-    (
-      locale: const Locale('ar'),
-      size: const Size(1280, 900),
-      overrides: [
-        activitiesProvider.overrideWithValue(const AsyncData([
-          Activity(id: 'a1', category: 'choir', titleAr: 'كورال', titleEn: 'Choir'),
-        ])),
-      ],
-    ),
-  );
-  expect(find.byKey(const Key('pageHeaderLastUpdated')), findsNothing);
-}
-
-Future<void> _testNarrowPhoneNoOverflow(WidgetTester tester) async {
-  await _pumpPage(
-    tester,
-    const MassSchedulePage(),
-    (
-      locale: const Locale('ar'),
-      size: const Size(320, 800),
-      overrides: [
-        liturgiesProvider.overrideWithValue(AsyncData([
-          Liturgy(id: 'l1', type: 'mass', nameAr: 'قداس', nameEn: 'Mass', weekday: 5, start: '07:30', end: '10:00', updatedAt: _dec10),
-        ])),
-        seasonsProvider.overrideWithValue(const AsyncData(<Season>[])),
-      ],
-    ),
-  );
-  expect(find.byKey(const Key('pageHeaderLastUpdated')), findsOneWidget);
+  if (c.expectedText == null) {
+    expect(stamp, findsNothing);
+    expect(find.textContaining('آخر تحديث'), findsNothing);
+  } else {
+    expect(stamp, findsOneWidget);
+    expect(tester.widget<Text>(stamp).data, c.expectedText);
+  }
+  if (c.checkFooterClean) {
+    expect(find.descendant(of: find.byType(Footer), matching: find.textContaining('Last updated')), findsNothing);
+  }
   expect(tester.takeException(), isNull);
 }
