@@ -49,6 +49,35 @@ Future<void> _pumpFrames(WidgetTester tester, {int count = 6}) async {
   }
 }
 
+void _checkRetryBackoffState(
+  AsyncValue<Object?> state, {
+  bool? retrying,
+  bool? isRefreshing,
+}) {
+  expect(
+    (
+      hasValue: state.hasValue,
+      hasError: state.hasError,
+      isLoading: state.isLoading,
+      retrying: retrying == null ? null : state.retrying,
+      isRefreshing: isRefreshing == null ? null : state.isRefreshing,
+    ),
+    (
+      hasValue: false,
+      hasError: true,
+      isLoading: true,
+      retrying: retrying,
+      isRefreshing: isRefreshing,
+    ),
+  );
+}
+
+void _checkSearchErrorRendered() {
+  expect(find.byKey(const Key('site-search-error')), findsOneWidget);
+  expect(find.byKey(const Key('site-search-loading')), findsNothing);
+  expect(find.byType(SkeletonList), findsNothing);
+}
+
 Future<void> _testSearchPageRetryBackoffError(WidgetTester tester) async {
   tester.view.physicalSize = const Size(390, 844);
   tester.view.devicePixelRatio = 1;
@@ -95,17 +124,9 @@ Future<void> _testSearchPageRetryBackoffError(WidgetTester tester) async {
   router.go('/search?q=ZZBackoffHit');
   await _pumpFrames(tester, count: 12);
 
-  final actState = container.read(activitiesProvider);
-  expect(actState.hasValue, isFalse);
-  expect(actState.hasError, isTrue);
-  expect(actState.isLoading, isTrue);
-  expect(actState.retrying, isTrue);
-
-  final snapshot = container.read(searchIndexProvider);
-  expect(snapshot.sources.activities, SearchSourcePhase.error);
-  expect(find.byKey(const Key('site-search-error')), findsOneWidget);
-  expect(find.byKey(const Key('site-search-loading')), findsNothing);
-  expect(find.byType(SkeletonList), findsNothing);
+  _checkRetryBackoffState(container.read(activitiesProvider), retrying: true);
+  expect(container.read(searchIndexProvider).sources.activities, SearchSourcePhase.error);
+  _checkSearchErrorRendered();
 
   // Manual retry via ErrorState immediately invalidates and recovers.
   failActivities = false;
@@ -197,10 +218,7 @@ Future<void> _testLinkedBuiltInStateRetryBackoff(WidgetTester tester) async {
   );
   await _pumpFrames(tester);
 
-  final pagesState = container.read(customPagesProvider);
-  expect(pagesState.hasValue, isFalse);
-  expect(pagesState.hasError, isTrue);
-  expect(pagesState.isLoading, isTrue);
+  _checkRetryBackoffState(container.read(customPagesProvider));
   expect(captured, (waiting: false, hasPages: false));
   expect(find.byType(EmptyState), findsOneWidget);
   expect(find.byType(SkeletonList), findsNothing);
@@ -214,10 +232,7 @@ Future<void> _testAdminPageAuthRetryBackoff(WidgetTester tester) async {
     AsyncError<bool>(Exception('auth script load failed'), StackTrace.empty),
     isRefresh: false,
   );
-  expect(backoffError.hasValue, isFalse);
-  expect(backoffError.hasError, isTrue);
-  expect(backoffError.isLoading, isTrue);
-  expect(backoffError.isRefreshing, isFalse);
+  _checkRetryBackoffState(backoffError, isRefreshing: false);
 
   final observer = _InvalidationObserver();
   final container = ProviderContainer(
