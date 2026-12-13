@@ -68,12 +68,13 @@ Future<void> pumpSeasonal(WidgetTester tester, DateTime now, List<Season> season
         home: const Scaffold(body: MassSchedulePage())),
   ));
   await tester.pumpAndSettle();
-  // Turn the seasonal switch on (a replacing season in effect opens it already).
-  if (!tester.widget<Switch>(find.byType(Switch)).value) {
-    await tester.tap(find.byType(Switch));
+  // Open the seasonal segment (a replacing season in effect opens it already).
+  final toggle = tester.widget<SegmentedButton<bool>>(find.byKey(const Key('scheduleModeToggle')));
+  if (!toggle.selected.single) {
+    await tester.tap(find.byKey(const Key('scheduleModeSeasons')));
     await tester.pumpAndSettle();
   }
-  expect(tester.widget<Switch>(find.byType(Switch)).value, isTrue);
+  expect(tester.widget<SegmentedButton<bool>>(find.byKey(const Key('scheduleModeToggle'))).selected, const {true});
 }
 
 void main() {

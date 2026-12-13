@@ -150,8 +150,8 @@ Future<void> _testDayDeepLinkOverridesReplacingSeason(WidgetTester tester) async
     initialRoute: '/mass-schedule?day=friday&lang=en',
   );
 
-  final switchTile = tester.widget<SwitchListTile>(find.byType(SwitchListTile));
-  expect([switchTile.value, _chipByLabel(tester, 'Friday').selected], const [false, true]);
+  final modeToggle = tester.widget<SegmentedButton<bool>>(find.byKey(const Key('scheduleModeToggle')));
+  expect([modeToggle.selected.single, _chipByLabel(tester, 'Friday').selected], const [false, true]);
   expect(find.text('Friday Mass'), findsOneWidget);
   expect(find.text('Sunday Mass'), findsNothing);
 }
@@ -163,13 +163,13 @@ Future<void> _testSeasonDeepLinkAndInvalidFallback(WidgetTester tester) async {
     initialRoute: '/mass-schedule?season=1&lang=en',
   );
 
-  expect(tester.widget<SwitchListTile>(find.byType(SwitchListTile)).value, isTrue);
+  expect(tester.widget<SegmentedButton<bool>>(find.byKey(const Key('scheduleModeToggle'))).selected, const {true});
   expect(find.text('Great Lent'), findsAtLeastNWidgets(1));
 
   // Invalid day & season parameters do not throw and fall back to default weekly view.
   router.go('/mass-schedule?day=bogus&season=maybe&lang=en');
   await _settleFrames(tester);
-  expect(tester.widget<SwitchListTile>(find.byType(SwitchListTile)).value, isFalse);
+  expect(tester.widget<SegmentedButton<bool>>(find.byKey(const Key('scheduleModeToggle'))).selected, const {false});
   expect(_chipByLabel(tester, 'All').selected, isTrue);
 }
 
@@ -184,7 +184,7 @@ Future<void> _testRouteQueryUpdatesMountedPage(WidgetTester tester) async {
 
   router.go('/mass-schedule?season=1&lang=en');
   await _settleFrames(tester);
-  expect(tester.widget<SwitchListTile>(find.byType(SwitchListTile)).value, isTrue);
+  expect(tester.widget<SegmentedButton<bool>>(find.byKey(const Key('scheduleModeToggle'))).selected, const {true});
 
   // Select a seasonal audience chip, then navigate to another day tab and back to season=1.
   await tester.tap(find.byKey(const Key('audience-youth')));
@@ -225,7 +225,7 @@ Future<void> _testSearchToSchedulePreservesEnglish(WidgetTester tester) async {
   final seasonalUri = router.routeInformationProvider.value.uri;
   expect(seasonalUri.path, '/mass-schedule');
   expect(seasonalUri.queryParameters, const {'season': '1', 'highlight': 'lent-youth', 'lang': 'en'});
-  expect(tester.widget<SwitchListTile>(find.byType(SwitchListTile)).value, isTrue);
+  expect(tester.widget<SegmentedButton<bool>>(find.byKey(const Key('scheduleModeToggle'))).selected, const {true});
 }
 
 class _TestLocale extends LocaleNotifier {

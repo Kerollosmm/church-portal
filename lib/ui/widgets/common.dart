@@ -472,7 +472,10 @@ class EmptyState extends StatelessWidget {
 
   /// Optional second line under [message] (e.g. «الموسم القادم: …», ADR-055).
   final String? detail;
-  const EmptyState({super.key, this.message, this.icon = Icons.inbox_outlined, this.detail});
+
+  /// Optional recovery action button rendered below [message] / [detail] (ADR-172).
+  final Widget? action;
+  const EmptyState({super.key, this.message, this.icon = Icons.inbox_outlined, this.detail, this.action});
 
   @override
   Widget build(BuildContext context) => Padding(
@@ -494,6 +497,10 @@ class EmptyState extends StatelessWidget {
             textAlign: TextAlign.center,
             style: TextStyle(color: context.pal.primary, fontWeight: FontWeight.w700),
           ),
+        ],
+        if (action != null) ...[
+          const SizedBox(height: 12),
+          action!,
         ],
       ],
     ),
