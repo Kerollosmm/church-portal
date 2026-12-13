@@ -26,7 +26,7 @@ import '../widgets/program_details.dart';
 import '../widgets/remind_me.dart';
 import 'activities_page.dart' show activityIcon;
 import 'education_page.dart' show meetingGroupOf, stageLabels;
-import 'public_services_page.dart' show facilityIcon;
+import 'public_services_page.dart' show facilityIcon, hallBookingRoute;
 
 /// Public detail page of one item (`/church-education/<id>`, `/about/priests/<id>`…,
 /// ADR-020). Resolves the item from the collection stream the list page
@@ -189,6 +189,9 @@ class _Entry {
   /// Activities (like their card): a mobile contact phone is also WhatsApp.
   final bool whatsappFromPhone;
 
+  /// Halls facility: offers a direct "Book hall" action when contactForm is on.
+  final bool isHall;
+
   const _Entry({
     required this.title,
     required this.icon,
@@ -207,6 +210,7 @@ class _Entry {
     this.reminderTitle = const {},
     this.onSite = false,
     this.whatsappFromPhone = false,
+    this.isHall = false,
   });
 
   static String _validityText(BuildContext context, DateTime? validFrom, DateTime? validUntil) {
@@ -280,6 +284,7 @@ class _Entry {
           facts: [_Fact(Icons.schedule_rounded, context.tr('factHours'), context.pick(f.hoursAr, f.hoursEn))],
           summary: context.pick(f.descAr, f.descEn),
           onSite: true,
+          isHall: f.type == 'halls',
         );
       case Priest p:
         final rank = context.tr(p.rank == 'hegumen' ? 'hegumen' : 'priest');
@@ -607,6 +612,15 @@ class _DetailView extends ConsumerWidget {
     final english = !context.isAr;
     final url = absoluteDetailUrl(kCanonicalOrigin, kind, id, english: english);
     return [
+      if (e.isHall && features.enabled(Sections.contactForm))
+        ActionChipButton(
+          key: const Key('detailBookHall'),
+          icon: Icons.event_available_rounded,
+          label: context.tr('bookHall'),
+          semanticLabel: actionSemanticLabel(context.tr('bookHall'), e.title),
+          color: context.pal.primary,
+          onTap: () => context.go(hallBookingRoute),
+        ),
       if (nextStart != null && startMin != null)
         AddToCalendarButton(
           key: const Key('detailAddToCalendar'),

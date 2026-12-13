@@ -138,7 +138,7 @@ final _emailRe = RegExp(r"^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-
 
 bool isValidEmail(String s) => s.length <= 254 && _emailRe.hasMatch(s.trim());
 
-enum ContactField { name, phone, email, contact, message, consent, subtype, date }
+enum ContactField { name, phone, email, contact, message, consent, subtype, date, time, deceasedName }
 
 /// Error codes (localised by the UI).
 enum ContactError {
@@ -157,6 +157,15 @@ enum ContactError {
 
   /// Booking: a preferred date, today or later.
   dateInvalid,
+
+  /// Booking: a preferred 24-hour time (HH:MM).
+  timeInvalid,
+
+  /// Booking: chosen time on Cairo today is earlier than the current clock.
+  timeInPast,
+
+  /// Condolence booking: deceased person's name (2–80 chars).
+  deceasedNameLength,
 }
 
 class ContactFormInput {
@@ -175,12 +184,21 @@ class ContactFormInput {
   /// phone and email are ignored and never stored.
   final bool anonymous;
 
-  /// Booking only: subtype key and preferred date (YYYY-MM-DD).
-  final String bookingType, preferredDate;
+  /// Booking only: subtype key, preferred date (YYYY-MM-DD), preferred time
+  /// (24-hour HH:MM), and condolence deceased name (ADR-178).
+  final String bookingType, preferredDate, preferredTime, deceasedName;
 
   /// Cairo calendar date (YYYY-MM-DD) a preferred date may not precede;
-  /// '' = not checked.
+  /// '' = derived from [now] if provided, otherwise not checked.
   final String today;
+
+  /// Cairo wall-clock time (24-hour HH:MM) a preferred time on [today] may not
+  /// precede; '' = derived from [now] if provided, otherwise not checked.
+  final String nowTime;
+
+  /// Optional instant converted through [CairoTime] to derive [today] and
+  /// [nowTime] when either is omitted.
+  final DateTime? now;
 
   const ContactFormInput({
     required this.name,
@@ -192,7 +210,11 @@ class ContactFormInput {
     this.anonymous = false,
     this.bookingType = '',
     this.preferredDate = '',
+    this.preferredTime = '',
+    this.deceasedName = '',
     this.today = '',
+    this.nowTime = '',
+    this.now,
   });
 }
 
@@ -204,7 +226,9 @@ class ContactValidation {
 }
 
 const contactNameMin = 2, contactNameMax = 80, contactMessageMin = 5, contactMessageMax = 1000;
+const condolenceBookingType = 'condolence';
 final _isoDate = RegExp(r'^(20[0-9]{2})-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$');
+final _time24Re = RegExp(r'^([01][0-9]|2[0-3]):([0-5][0-9])$');
 
 /// A real calendar date in 2000–2099 written as YYYY-MM-DD.
 bool isValidIsoDate(String s) {
@@ -213,6 +237,61 @@ bool isValidIsoDate(String s) {
   final y = int.parse(m.group(1)!), mo = int.parse(m.group(2)!), d = int.parse(m.group(3)!);
   final dt = DateTime.utc(y, mo, d);
   return dt.year == y && dt.month == mo && dt.day == d;
+}
+
+/// A valid 24-hour clock string written as HH:MM (00:00–23:59).
+bool isValid24HourTime(String s) => _time24Re.hasMatch(s);
+
+String _pad2(int n) => n.toString().padLeft(2, '0');
+
+(String today, String nowTime) _resolveCairoClock(ContactFormInput input) {
+  var today = input.today.trim();
+  var nowTime = input.nowTime.trim();
+  if (input.now != null && (today.isEmpty || nowTime.isEmpty)) {
+    final c = CairoTime.fromInstant(input.now!);
+    if (today.isEmpty) today = '${c.year}-${_pad2(c.month)}-${_pad2(c.day)}';
+    if (nowTime.isEmpty) nowTime = '${_pad2(c.hour)}:${_pad2(c.minute)}';
+  }
+  return (today, nowTime);
+}
+
+void _validateBookingFields(
+  ContactFormInput input,
+  ContactCategory cat,
+  Map<ContactField, ContactError> errors,
+  Map<String, dynamic> extra,
+) {
+  if (cat.subtypes.isNotEmpty) {
+    if (cat.subtype(input.bookingType) == null) {
+      errors[ContactField.subtype] = ContactError.subtypeRequired;
+    } else {
+      extra['bookingType'] = input.bookingType;
+    }
+  }
+  final (today, nowTime) = _resolveCairoClock(input);
+  final d = input.preferredDate.trim();
+  final dateOk = isValidIsoDate(d) && (today.isEmpty || d.compareTo(today) >= 0);
+  if (!dateOk) {
+    errors[ContactField.date] = ContactError.dateInvalid;
+  } else {
+    extra['preferredDate'] = d;
+  }
+  final t = normalizeDigits(input.preferredTime).trim();
+  if (!isValid24HourTime(t)) {
+    errors[ContactField.time] = ContactError.timeInvalid;
+  } else if (dateOk && today.isNotEmpty && d == today && isValid24HourTime(nowTime) && t.compareTo(nowTime) < 0) {
+    errors[ContactField.time] = ContactError.timeInPast;
+  } else {
+    extra['preferredTime'] = t;
+  }
+  if (extra['bookingType'] == condolenceBookingType) {
+    final deceased = input.deceasedName.trim().replaceAll(RegExp(r'\s+'), ' ');
+    if (deceased.length < contactNameMin || deceased.length > contactNameMax) {
+      errors[ContactField.deceasedName] = ContactError.deceasedNameLength;
+    } else {
+      extra['deceasedName'] = deceased;
+    }
+  }
 }
 
 /// Validates the contact form. On success returns the sanitised payload
@@ -255,22 +334,7 @@ ContactValidation validateContactForm(ContactFormInput input) {
     errors[ContactField.contact] = ContactError.phoneOrEmailRequired;
   }
   final extra = <String, dynamic>{};
-  if (booking) {
-    final subtypes = cat!.subtypes;
-    if (subtypes.isNotEmpty) {
-      if (cat.subtype(input.bookingType) == null) {
-        errors[ContactField.subtype] = ContactError.subtypeRequired;
-      } else {
-        extra['bookingType'] = input.bookingType;
-      }
-    }
-    final d = input.preferredDate.trim();
-    if (!isValidIsoDate(d) || (input.today.isNotEmpty && d.compareTo(input.today) < 0)) {
-      errors[ContactField.date] = ContactError.dateInvalid;
-    } else {
-      extra['preferredDate'] = d;
-    }
-  }
+  if (booking) _validateBookingFields(input, cat!, errors, extra);
   if (errors.isNotEmpty) return ContactValidation(errors, null);
   return ContactValidation(const {}, {
     ...tag,
