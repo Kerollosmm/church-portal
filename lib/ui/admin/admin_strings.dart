@@ -911,6 +911,18 @@ const Map<String, List<String>> adminStrings = {
     'تنبيه: تتداخل فترة هذا الموسم مع موسم مفعّل آخر ({names}).',
     'Warning: this season overlaps in dates with another active season ({names}).',
   ],
+  'weekdayAndDateConflict': [
+    'لا يمكن اختيار يوم الأسبوع وتاريخ محدد معًا. اختر أحدهما فقط.',
+    'Cannot set both a weekday and a specific date. Choose only one.',
+  ],
+  'seasonalLiturgyOutsideWindow': [
+    'تاريخ ووقت هذه الخدمة يقع خارج فترة الموسم المحدد.',
+    'This service date and time fall outside the selected season window.',
+  ],
+  'liturgyOverlapWarning': [
+    'تنبيه: يتداخل وقت هذه الخدمة مع خدمة ظاهرة أخرى في نفس اليوم ({names}). يمكن الحفظ إذا كانت في قاعة أخرى.',
+    'Warning: this service overlaps in time with another visible service on the same day ({names}). You may still save if it is in another hall.',
+  ],
   'seasonKeyChangeTitle': ['تغيير نوع الموسم', 'Change season key'],
   'seasonKeyChangeBody': [
     'توجد {c} خدمة مرتبطة حاليًا بموسم «{old}». تغيير نوع الموسم إلى «{new}» بدون نقلها سيفصلها عن جدوله.',

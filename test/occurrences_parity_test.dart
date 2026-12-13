@@ -311,4 +311,93 @@ void main() {
       expect(occ.map((o) => o.liturgy.id).toList(), equals(List<String>.from(j['expectedIds'] as List)));
     });
   });
+
+  group('ADR-174: deterministic real-season precedence', () {
+    Liturgy makeLit(String id, String seasonKey, {String start = '08:00', String end = '10:00', DateTime? date}) =>
+        Liturgy(
+          id: id,
+          type: 'mass',
+          nameAr: 'خدمة $id',
+          nameEn: 'Service $id',
+          weekday: date == null ? 5 : null,
+          date: date,
+          start: start,
+          end: end,
+          seasonKey: seasonKey,
+        );
+
+    Season makeSeason(
+      String id,
+      String key, {
+      DateTime? startsAt,
+      DateTime? endsAt,
+      bool replacesRegular = true,
+    }) =>
+        Season(
+          id: id,
+          key: key,
+          nameAr: 'موسم $id',
+          nameEn: 'Season $id',
+          startsAt: startsAt,
+          endsAt: endsAt,
+          replacesRegular: replacesRegular,
+        );
+
+    test('replacing season suppresses overlapping additive real season at active times only', () {
+      final day = CairoTime.at(2027, 4, 30);
+      final replacing = makeSeason('hw', 'holy_week', startsAt: CairoTime.at(2027, 4, 25), endsAt: CairoTime.at(2027, 4, 30, 12 * 60));
+      final additive = makeSeason('lent', 'great_lent', startsAt: CairoTime.at(2027, 3, 1), endsAt: CairoTime.at(2027, 5, 2), replacesRegular: false);
+      final lits = [
+        makeLit('hw-morning', 'holy_week', start: '08:00', end: '10:00'),
+        makeLit('lent-morning', 'great_lent', start: '08:00', end: '10:00'),
+        makeLit('lent-evening', 'great_lent', start: '18:00', end: '20:00'),
+      ];
+      final ids = occurrencesForDay(liturgies: lits, seasons: [additive, replacing], day: day, dayOffset: 0, now: day)
+          .map((o) => o.liturgy.id)
+          .toList();
+      expect(ids, ['hw-morning', 'lent-evening']);
+    });
+
+    test('multiple replacing seasons pick bounded before unbounded, then shorter duration', () {
+      final day = CairoTime.at(2027, 4, 30);
+      final unbounded = makeSeason('unbounded', 'fast');
+      final longBounded = makeSeason('long', 'great_lent', startsAt: CairoTime.at(2027, 3, 1), endsAt: CairoTime.at(2027, 5, 2));
+      final shortBounded = makeSeason('short', 'holy_week', startsAt: CairoTime.at(2027, 4, 25), endsAt: CairoTime.at(2027, 5, 2));
+      final lits = [
+        makeLit('u-mass', 'fast'),
+        makeLit('l-mass', 'great_lent'),
+        makeLit('s-mass', 'holy_week'),
+      ];
+      final boundedVsUnbounded = occurrencesForDay(liturgies: lits, seasons: [unbounded, longBounded], day: day, dayOffset: 0, now: day)
+          .map((o) => o.liturgy.id)
+          .toList();
+      final shorterWins = occurrencesForDay(liturgies: lits, seasons: [unbounded, longBounded, shortBounded], day: day, dayOffset: 0, now: day)
+          .map((o) => o.liturgy.id)
+          .toList();
+      expect([boundedVsUnbounded, shorterWins], [['l-mass'], ['s-mass']]);
+    });
+
+    test('equal-duration replacing seasons tie-break by latest startsAt, then key, then id', () {
+      final day = CairoTime.at(2027, 4, 30);
+      final earlier = makeSeason('s-early', 'apostles', startsAt: CairoTime.at(2027, 4, 28), endsAt: CairoTime.at(2027, 5, 2));
+      final later = makeSeason('s-late', 'summer', startsAt: CairoTime.at(2027, 4, 29), endsAt: CairoTime.at(2027, 5, 3));
+      final sameA = makeSeason('s-b', 'epiphany', startsAt: CairoTime.at(2027, 4, 29), endsAt: CairoTime.at(2027, 5, 3));
+      final sameId1 = makeSeason('id-a', 'epiphany', startsAt: CairoTime.at(2027, 4, 29), endsAt: CairoTime.at(2027, 5, 3));
+      final lits = [
+        makeLit('m-early', 'apostles'),
+        makeLit('m-late', 'summer'),
+        makeLit('m-epi', 'epiphany'),
+      ];
+      final latestWins = occurrencesForDay(liturgies: lits, seasons: [earlier, later], day: day, dayOffset: 0, now: day)
+          .map((o) => o.liturgy.id)
+          .toList();
+      final keyWins = occurrencesForDay(liturgies: lits, seasons: [later, sameA], day: day, dayOffset: 0, now: day)
+          .map((o) => o.liturgy.id)
+          .toList();
+      final idTie = occurrencesForDay(liturgies: lits, seasons: [sameA, sameId1], day: day, dayOffset: 0, now: day)
+          .map((o) => o.liturgy.id)
+          .toList();
+      expect([latestWins, keyWins, idTie], [['m-late'], ['m-epi'], ['m-epi']]);
+    });
+  });
 }

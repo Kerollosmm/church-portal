@@ -4,6 +4,7 @@ import 'package:church_portal/data/admin_repository.dart';
 import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/custom_content.dart';
 import 'package:church_portal/domain/media.dart';
+import 'package:church_portal/domain/models.dart' show Season;
 import 'package:church_portal/domain/push.dart';
 import 'package:church_portal/ui/admin/admin_schema.dart';
 import 'package:church_portal/ui/admin/admin_strings.dart';
@@ -12,12 +13,14 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  setUpAll(CairoTime.ensureInitialized);
   group('Group 1 — Slugs & Trash Restore', _registerSlugAndRestoreTests);
   group('Group 2 — Duplication & Cairo Year-Shift', _registerDuplicationTests);
   group('Group 3 — Scalar Parsers & Formatters', _registerScalarParserTests);
   group('Group 4 — Row & Page-Block Validators', _registerRowAndBlockTests);
   group('Group 5 — validateDocument per Collection & Precedence', _registerValidateDocumentTests);
   group('Group 6 — Editor State, Save Split, Notifications & Errors', _registerEditorAndNotifyTests);
+  group('Group 7 — ADR-174 Liturgy Validation & Overlap Warnings', _registerLiturgyValidationAndOverlapTests);
 }
 
 FieldDef _numField(FieldType type, {num? min, num? max}) => FieldDef('k', 'ك', 'k', type, min: min, max: max);
@@ -562,5 +565,83 @@ void _registerEditorAndNotifyTests() {
     for (final (err, expected) in cases) {
       expect(formatAdminError(err), expected);
     }
+  });
+}
+
+void _registerLiturgyValidationAndOverlapTests() {
+  final liturgiesDef = collectionById('liturgies');
+
+  test('validateDocument rejects liturgies setting both weekday and date', () {
+    final err = validateDocument(liturgiesDef, {
+      'nameAr': 'قداس',
+      'weekday': 7,
+      'date': DateTime.utc(2027, 4, 30),
+      'start': '07:00',
+      'end': '09:00',
+    });
+    expect(err, 'weekdayAndDateConflict');
+    expect(adminStrings.containsKey('weekdayAndDateConflict'), isTrue);
+  });
+
+  test('validateDocument enforces bounded season window for dated seasonal liturgies and allows unbounded/unconfigured', () {
+    final bounded = Season(
+      id: 'hw',
+      key: 'holy_week',
+      nameAr: 'أسبوع الآلام',
+      nameEn: 'Holy Week',
+      startsAt: CairoTime.at(2027, 4, 25),
+      endsAt: CairoTime.at(2027, 5, 1, 18 * 60),
+    );
+    final unbounded = Season(
+      id: 'open',
+      key: 'fast',
+      nameAr: 'صوم',
+      nameEn: 'Fast',
+      startsAt: CairoTime.at(2027, 4, 25),
+    );
+    final outside = validateDocument(
+      liturgiesDef,
+      {'nameAr': 'خدمة', 'date': CairoTime.at(2027, 5, 1), 'start': '19:00', 'seasonKey': 'holy_week'},
+      seasons: [bounded],
+    );
+    final inside = validateDocument(
+      liturgiesDef,
+      {'nameAr': 'خدمة', 'date': CairoTime.at(2027, 5, 1), 'start': '17:00', 'seasonKey': 'holy_week'},
+      seasons: [bounded],
+    );
+    final unconfigured = validateDocument(
+      liturgiesDef,
+      {'nameAr': 'خدمة', 'date': CairoTime.at(2027, 6, 1), 'start': '09:00', 'seasonKey': 'nativity'},
+      seasons: [bounded],
+    );
+    final openAllowed = validateDocument(
+      liturgiesDef,
+      {'nameAr': 'خدمة', 'date': CairoTime.at(2027, 6, 1), 'start': '09:00', 'seasonKey': 'fast'},
+      seasons: [unbounded],
+    );
+    expect((outside, inside, unconfigured, openAllowed), ('seasonalLiturgyOutsideWindow', null, null, null));
+  });
+
+  test('overlappingLiturgies detects same-day and midnight-crossing overlaps while ignoring hidden/deleted/different seasonKey', () {
+    final existing = [
+      const AdminDoc('self', {'nameAr': 'ذات', 'weekday': 5, 'start': '08:00', 'end': '10:00'}),
+      const AdminDoc('hit', {'nameAr': 'تداخل', 'weekday': 5, 'start': '09:00', 'end': '11:00'}),
+      const AdminDoc('hidden', {'nameAr': 'مخفي', 'weekday': 5, 'start': '08:30', 'end': '09:30', 'visible': false}),
+      AdminDoc('trashed', {'nameAr': 'محذوف', 'weekday': 5, 'start': '08:30', 'end': '09:30', 'deletedAt': DateTime.utc(2027, 1, 1)}),
+      const AdminDoc('other-season', {'nameAr': 'موسم', 'weekday': 5, 'start': '08:30', 'end': '09:30', 'seasonKey': 'holy_week'}),
+      const AdminDoc('vigil', {'nameAr': 'تسبحة', 'weekday': 6, 'start': '22:30', 'end': '01:00'}),
+      AdminDoc('expired', {'nameAr': 'منتهي', 'weekday': 5, 'start': '08:30', 'end': '09:30', 'validUntil': DateTime.utc(2027, 4, 1)}),
+    ];
+    final dayHits = overlappingLiturgies(
+      {'weekday': 5, 'start': '08:00', 'end': '10:00', 'validFrom': DateTime.utc(2027, 4, 10)},
+      existingDocs: existing,
+      docId: 'self',
+    );
+    final vigilHits = overlappingLiturgies(
+      {'weekday': 6, 'start': '23:30', 'end': '02:00'},
+      existingDocs: existing,
+    );
+    expect([dayHits.map((d) => d.id).toList(), vigilHits.map((d) => d.id).toList()], [['hit'], ['vigil']]);
+    expect(adminStrings.containsKey('liturgyOverlapWarning'), isTrue);
   });
 }

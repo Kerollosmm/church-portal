@@ -192,6 +192,89 @@ bool _isSupersededByAdditive(
   return false;
 }
 
+bool _isBoundedSeason(Season s) => s.startsAt != null && s.endsAt != null;
+
+/// Deterministic precedence comparator for overlapping replacing seasons:
+/// 1. bounded [startsAt, endsAt) before unbounded,
+/// 2. shorter duration first (both bounded),
+/// 3. latest startsAt next (non-null before null),
+/// 4. lexicographic key then id.
+int _compareReplacingSeason(Season a, Season b) {
+  final aBounded = _isBoundedSeason(a);
+  final bBounded = _isBoundedSeason(b);
+  if (aBounded != bBounded) return aBounded ? -1 : 1;
+  if (aBounded) {
+    final aDur = a.endsAt!.millisecondsSinceEpoch - a.startsAt!.millisecondsSinceEpoch;
+    final bDur = b.endsAt!.millisecondsSinceEpoch - b.startsAt!.millisecondsSinceEpoch;
+    final durCmp = aDur.compareTo(bDur);
+    if (durCmp != 0) return durCmp;
+  }
+  final startCmp = _compareLatestStart(a.startsAt, b.startsAt);
+  if (startCmp != 0) return startCmp;
+  final keyCmp = a.key.compareTo(b.key);
+  return keyCmp != 0 ? keyCmp : a.id.compareTo(b.id);
+}
+
+int _compareLatestStart(DateTime? a, DateTime? b) {
+  if (a != null && b != null) return b.millisecondsSinceEpoch.compareTo(a.millisecondsSinceEpoch);
+  if (a == null && b == null) return 0;
+  return a != null ? -1 : 1;
+}
+
+Season? _winningReplacingSeasonAt(Iterable<Season> replacing, DateTime instant) {
+  Season? best;
+  for (final s in replacing) {
+    if (!isSeasonActiveAt(s, instant)) continue;
+    if (best == null || _compareReplacingSeason(s, best) < 0) best = s;
+  }
+  return best;
+}
+
+Set<Season> _collectReplacingSeasonsForDay(
+  List<Season> active,
+  List<_SeasonalCandidate> candidates,
+  tz.TZDateTime dayStart,
+) {
+  final replacing = <Season>{
+    for (final s in active)
+      if (s.replacesOn(dayStart) && _isBoundedSeason(s)) s,
+  };
+  for (final c in candidates) {
+    for (final s in c.windows) {
+      if (s.replacesOn(dayStart)) replacing.add(s);
+    }
+  }
+  return replacing;
+}
+
+Set<Season> _collectRealReplacingSeasonsForDay(
+  List<_SeasonalCandidate> candidates,
+  tz.TZDateTime dayStart,
+) {
+  final realReplacing = <Season>{};
+  for (final c in candidates) {
+    if (c.occ.liturgy.sample) continue;
+    for (final s in c.windows) {
+      if (s.replacesOn(dayStart)) realReplacing.add(s);
+    }
+  }
+  return realReplacing;
+}
+
+List<_SeasonalCandidate> _filterCandidatesBySeasonPrecedence(
+  List<_SeasonalCandidate> candidates,
+  Set<Season> realReplacing,
+) {
+  if (candidates.isEmpty || realReplacing.isEmpty) return candidates;
+  return [
+    for (final c in candidates)
+      if (_winningReplacingSeasonAt(realReplacing, c.occ.start) case final winner?)
+        if (c.windows.contains(winner)) c else ...const []
+      else
+        c,
+  ];
+}
+
 List<LiturgyOccurrence> _collectOvernightCarryoverIndexed(
   ScheduleIndex index,
   Iterable<Season> seasons,
@@ -223,8 +306,10 @@ List<LiturgyOccurrence> _collectOvernightCarryoverIndexed(
     ];
   }
 
-  final prevCandidates = _collectSeasonalCandidatesIndexed(index, prevActive, prevDay, dayOffset - 1);
-  if (prevCandidates.isEmpty) return const [];
+  final rawPrevCandidates = _collectSeasonalCandidatesIndexed(index, prevActive, prevDay, dayOffset - 1);
+  if (rawPrevCandidates.isEmpty) return const [];
+  final prevRealReplacing = _collectRealReplacingSeasonsForDay(rawPrevCandidates, prevDay);
+  final prevCandidates = _filterCandidatesBySeasonPrecedence(rawPrevCandidates, prevRealReplacing);
   final prevRealIntervals = _realCandidateIntervals(prevCandidates);
   return [
     for (final c in prevCandidates)
@@ -268,7 +353,7 @@ DayOccurrencesWithCarryover occurrencesForDayWithCarryover({
     for (final s in visibleSeasonsFor(seasons, now: now, includeUnannounced: includeUnannounced))
       if (isSeasonActiveOnDay(s, dayStart)) s,
   ];
-  final candidates = _collectSeasonalCandidatesIndexed(index, active, dayStart, dayOffset);
+  final rawCandidates = _collectSeasonalCandidatesIndexed(index, active, dayStart, dayOffset);
   final overnightCarryover = _collectOvernightCarryoverIndexed(
     index,
     seasons,
@@ -279,11 +364,10 @@ DayOccurrencesWithCarryover occurrencesForDayWithCarryover({
     priorDayCarryover: priorDayCarryover,
   );
 
+  final replacing = _collectReplacingSeasonsForDay(active, rawCandidates, dayStart);
+  final realReplacing = _collectRealReplacingSeasonsForDay(rawCandidates, dayStart);
+  final candidates = _filterCandidatesBySeasonPrecedence(rawCandidates, realReplacing);
   final seasonal = <LiturgyOccurrence>[];
-  final replacing = <Season>{
-    for (final s in active)
-      if (s.replacesOn(dayStart) && s.startsAt != null && s.endsAt != null) s,
-  };
   final additive = <Season, List<LiturgyOccurrence>>{};
   if (candidates.isNotEmpty) {
     final realIntervals = _realCandidateIntervals(candidates);
@@ -292,9 +376,7 @@ DayOccurrencesWithCarryover occurrencesForDayWithCarryover({
       final hidden = o.liturgy.sample && realIntervals.overlapsOccurrence(o);
       if (!hidden) seasonal.add(o);
       for (final s in c.windows) {
-        if (s.replacesOn(dayStart)) {
-          replacing.add(s);
-        } else if (!hidden) {
+        if (!s.replacesOn(dayStart) && !hidden) {
           (additive[s] ??= []).add(o);
         }
       }

@@ -1199,20 +1199,25 @@ class DocEditorState extends State<DocEditor> {
     );
   }
 
-  Widget _seasonOverlapWarningBanner(BuildContext context, List<AdminDoc> overlapping) {
-    final names = [
-      for (final o in overlapping)
-        (() {
-          final v = context.pick('${o.data['nameAr'] ?? ''}', '${o.data['nameEn'] ?? ''}').trim();
-          return v.isEmpty ? o.id : v;
-        })(),
-    ].join(context.isAr ? '، ' : ', ');
-    return _warningCard(
-      context,
-      key: const Key('season-overlap-warning'),
-      message: context.tr('seasonOverlapWarning', {'names': names}),
-    );
-  }
+  String _joinOverlapDocNames(BuildContext context, List<AdminDoc> overlapping) => [
+        for (final o in overlapping)
+          (() {
+            final v = context.pick('${o.data['nameAr'] ?? ''}', '${o.data['nameEn'] ?? ''}').trim();
+            return v.isEmpty ? o.id : v;
+          })(),
+      ].join(context.isAr ? '، ' : ', ');
+
+  Widget _seasonOverlapWarningBanner(BuildContext context, List<AdminDoc> overlapping) => _warningCard(
+        context,
+        key: const Key('season-overlap-warning'),
+        message: context.tr('seasonOverlapWarning', {'names': _joinOverlapDocNames(context, overlapping)}),
+      );
+
+  Widget _liturgyOverlapWarningBanner(BuildContext context, List<AdminDoc> overlapping) => _warningCard(
+        context,
+        key: const Key('liturgy-overlap-warning'),
+        message: context.tr('liturgyOverlapWarning', {'names': _joinOverlapDocNames(context, overlapping)}),
+      );
 
   static const _facilityContentTextKeys = [
     'descAr',
@@ -1366,6 +1371,7 @@ class DocEditorState extends State<DocEditor> {
       data,
       existingDocs: widget.existingDocs,
       docId: widget.docId,
+      seasons: widget.seasons,
     );
     if (docErr != null) {
       final msg = context.tr(docErr);
@@ -1790,6 +1796,7 @@ class DocEditorState extends State<DocEditor> {
       revertedDoc,
       existingDocs: widget.existingDocs,
       docId: widget.docId,
+      seasons: widget.seasons,
     );
     if (docErr != null) {
       final msg = context.tr(docErr);
@@ -3804,6 +3811,15 @@ class DocEditorState extends State<DocEditor> {
                             )
                             case final overlapping when overlapping.isNotEmpty)
                           _seasonOverlapWarningBanner(context, overlapping),
+                      ],
+                      if (widget.def?.name == 'liturgies' && _hasInitialValues) ...[
+                        if (overlappingLiturgies(
+                              collect(),
+                              existingDocs: widget.existingDocs,
+                              docId: widget.docId,
+                            )
+                            case final overlapping when overlapping.isNotEmpty)
+                          _liturgyOverlapWarningBanner(context, overlapping),
                       ],
                       const SizedBox(height: 8),
                       if (_persisted && widget.def != null)

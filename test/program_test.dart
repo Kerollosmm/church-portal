@@ -298,7 +298,7 @@ void main() {
       for (final k in ProgramInfo.keys) {
         expect(fn, contains("'$k'"), reason: k);
       }
-      for (final f in ['validSeason(d)', 'validLiturgy(d)', 'validMeeting(d, changed)']) {
+      for (final f in ['validSeason(d)', 'validLiturgy(d, changed)', 'validMeeting(d, changed)']) {
         final i = rules.indexOf('function $f');
         expect(rules.substring(i, rules.indexOf('}', i)), contains('programKeys()'), reason: f);
       }

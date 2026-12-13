@@ -14,6 +14,7 @@ import {
   effectiveMeetingsAt,
   getCairoParts,
   isSeasonAnnounced,
+  isSupersededByRegularReplacesDay,
   isWithinValidity,
   planOccurrencesForCairoDay,
   reminderSourceOf,
@@ -1556,5 +1557,84 @@ describe('ADR-162: reminderSources filtering, custom templates, and ADR-049 12-h
     assert.equal(planItems[0].bodyEn.stringValue, 'At 06:30 AM — Main Church (2026-11-08)');
     assert.ok(activeKeys.includes('lit-sun-mass'));
     assert.ok(activeKeys.includes('meeting-youth'), 'must keep meeting topic active to avoid purging subscriptions');
+  });
+});
+
+describe('ADR-174: deterministic real-season precedence and regular replacesDay parity', () => {
+  test('replacing season suppresses overlapping additive real season only during its active window', () => {
+    const seasons = [
+      {
+        id: 'lent',
+        data: {
+          key: 'great_lent',
+          active: true,
+          replacesRegular: false,
+          startsAt: '2027-03-01T00:00:00+02:00',
+          endsAt: '2027-05-02T00:00:00+03:00',
+        },
+      },
+      {
+        id: 'hw',
+        data: {
+          key: 'holy_week',
+          active: true,
+          replacesRegular: true,
+          startsAt: '2027-04-25T00:00:00+02:00',
+          endsAt: '2027-04-30T12:00:00+03:00',
+        },
+      },
+    ];
+    const liturgies = [
+      { id: 'hw-m', data: { type: 'mass', nameAr: 'بصخة', weekday: 5, start: '08:00', end: '10:00', seasonKey: 'holy_week' } },
+      { id: 'lent-m', data: { type: 'mass', nameAr: 'صوم صباحي', weekday: 5, start: '08:00', end: '10:00', seasonKey: 'great_lent' } },
+      { id: 'lent-e', data: { type: 'mass', nameAr: 'صوم مسائي', weekday: 5, start: '18:00', end: '20:00', seasonKey: 'great_lent' } },
+    ];
+    const occ = planOccurrencesForCairoDay({ liturgies, seasons, year: 2027, month: 4, day: 30 });
+    assert.deepEqual(occ.map((o) => o.id), ['hw-m', 'lent-e']);
+  });
+
+  test('overlapping replacing seasons pick bounded before unbounded, shorter duration, latest startsAt, then key/id', () => {
+    const liturgies = [
+      { id: 'u', data: { type: 'mass', nameAr: 'u', weekday: 5, start: '08:00', end: '10:00', seasonKey: 'fast' } },
+      { id: 'l', data: { type: 'mass', nameAr: 'l', weekday: 5, start: '08:00', end: '10:00', seasonKey: 'great_lent' } },
+      { id: 's', data: { type: 'mass', nameAr: 's', weekday: 5, start: '08:00', end: '10:00', seasonKey: 'holy_week' } },
+      { id: 'e', data: { type: 'mass', nameAr: 'e', weekday: 5, start: '08:00', end: '10:00', seasonKey: 'epiphany' } },
+    ];
+    const unbounded = { id: 'u', data: { key: 'fast', active: true, replacesRegular: true } };
+    const longS = { id: 'l', data: { key: 'great_lent', active: true, replacesRegular: true, startsAt: '2027-03-01T00:00:00+02:00', endsAt: '2027-05-02T00:00:00+03:00' } };
+    const shortEarly = { id: 's1', data: { key: 'holy_week', active: true, replacesRegular: true, startsAt: '2027-04-28T00:00:00+02:00', endsAt: '2027-05-02T00:00:00+03:00' } };
+    const shortLate = { id: 's2', data: { key: 'epiphany', active: true, replacesRegular: true, startsAt: '2027-04-29T00:00:00+02:00', endsAt: '2027-05-03T00:00:00+03:00' } };
+
+    const r1 = planOccurrencesForCairoDay({ liturgies, seasons: [unbounded, longS], year: 2027, month: 4, day: 30 });
+    const r2 = planOccurrencesForCairoDay({ liturgies, seasons: [longS, shortEarly], year: 2027, month: 4, day: 30 });
+    const r3 = planOccurrencesForCairoDay({ liturgies, seasons: [shortEarly, shortLate], year: 2027, month: 4, day: 30 });
+    assert.deepEqual([r1.map((o) => o.id), r2.map((o) => o.id), r3.map((o) => o.id)], [['l'], ['s'], ['e']]);
+  });
+
+  test('regular replacesDay mass suppresses non-replacing regular masses on the same Cairo day with real-over-sample guard', () => {
+    const liturgies = [
+      { id: 'reg-1', data: { type: 'mass', nameAr: 'قداس معتاد', weekday: 5, start: '07:00', end: '09:00' } },
+      { id: 'reg-sample', data: { type: 'mass', nameAr: 'قداس عينة', weekday: 5, start: '09:00', end: '11:00', sample: true } },
+      { id: 'reg-vespers', data: { type: 'vespers', nameAr: 'عشية', weekday: 5, start: '18:00', end: '19:00' } },
+      { id: 'feast-dated', data: { type: 'mass', nameAr: 'قداس عيد', date: '2027-04-30', start: '08:00', end: '10:30', replacesDay: true } },
+    ];
+    const occ = planOccurrencesForCairoDay({ liturgies, seasons: [], year: 2027, month: 4, day: 30 });
+    assert.deepEqual(occ.map((o) => o.id), ['feast-dated', 'reg-vespers']);
+
+    // Sample replacesDay mass suppresses sample regular mass, but NOT real regular mass.
+    const sampleOnly = [
+      { id: 'real-m', data: { type: 'mass', nameAr: 'حقيقي', weekday: 5, start: '07:00', end: '09:00' } },
+      { id: 'samp-m', data: { type: 'mass', nameAr: 'عينة', weekday: 5, start: '09:00', end: '11:00', sample: true } },
+      { id: 'samp-rep', data: { type: 'mass', nameAr: 'عينة بديلة', weekday: 5, start: '08:00', end: '10:00', sample: true, replacesDay: true } },
+    ];
+    const occ2 = planOccurrencesForCairoDay({ liturgies: sampleOnly, seasons: [], year: 2027, month: 4, day: 30 });
+    assert.deepEqual(occ2.map((o) => o.id), ['real-m', 'samp-rep']);
+
+    // Respects validity window on weekly replacesDay mass.
+    const dayCtx = { year: 2027, month: 4, day: 30, isoDateStr: '2027-04-30', weekday: 5 };
+    const expiredRep = [
+      { id: 'exp', data: { type: 'mass', weekday: 5, start: '08:00', replacesDay: true, validUntil: '2027-04-29' } },
+    ];
+    assert.equal(isSupersededByRegularReplacesDay({ type: 'mass' }, expiredRep, dayCtx), false);
   });
 });

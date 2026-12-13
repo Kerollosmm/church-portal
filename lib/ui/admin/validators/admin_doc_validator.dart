@@ -1,7 +1,7 @@
 // Document-level cross-field validation and season overlap checks for admin saves.
 import '../../../data/admin_repository.dart' show AdminDoc;
 import '../../../domain/cairo_time.dart';
-import '../../../domain/models.dart' show isSoftDeleted, parseDate;
+import '../../../domain/models.dart' show Season, isSoftDeleted, parseDate;
 import 'admin_block_validators.dart';
 import 'admin_field_validators.dart';
 import 'admin_input_parsers.dart';
@@ -13,19 +13,22 @@ String? validateDocument(
   Map<String, dynamic> data, {
   List<AdminDoc> existingDocs = const [],
   String? docId,
+  List<Season> seasons = const [],
 }) {
   final anyOfErr = _validateRequiredAnyOf(def, data);
   if (anyOfErr != null) return anyOfErr;
+  final liturgyErr = _validateLiturgyDocument(def, data, seasons);
+  if (liturgyErr != null) return liturgyErr;
   final timeErr = _validateTimeOrder(def, data);
   if (timeErr != null) return timeErr;
   final startsAt = parseDate(data['startsAt']);
   final endsAt = parseDate(data['endsAt']);
   final dateOrderErr = _validateDateOrder(data, startsAt, endsAt);
   if (dateOrderErr != null) return dateOrderErr;
-  if (def?.name == 'seasons') {
-    final seasonErr = _validateSeasonDocument(data, startsAt, endsAt, existingDocs, docId);
-    if (seasonErr != null) return seasonErr;
-  }
+  final seasonErr = def?.name == 'seasons'
+      ? _validateSeasonDocument(data, startsAt, endsAt, existingDocs, docId)
+      : null;
+  if (seasonErr != null) return seasonErr;
   final leadErr = _validateReminderDefaultLead(data);
   if (leadErr != null) return leadErr;
   final blockErr = validatePageBlocks(data['blocks']);
@@ -33,6 +36,40 @@ String? validateDocument(
   // A cover image with a bad link blocks the save (old docs may carry one);
   // it is never dropped silently.
   return invalidImageUrl(data['image']) != null ? 'invalidCoverImage' : null;
+}
+
+String? _validateLiturgyDocument(CollectionDef? def, Map<String, dynamic> data, List<Season> seasons) {
+  if (def?.name != 'liturgies') return null;
+  if (!_isBlankValue(data['weekday']) && !_isBlankValue(data['date'])) {
+    return 'weekdayAndDateConflict';
+  }
+  return _validateDatedSeasonalLiturgyWindow(data, seasons);
+}
+
+String? _validateDatedSeasonalLiturgyWindow(Map<String, dynamic> data, List<Season> seasons) {
+  final key = _nonEmptyString(data['seasonKey'])?.trim() ?? '';
+  if (key.isEmpty) return null;
+  final date = parseDate(data['date']);
+  if (date == null) return null;
+  final matching = [for (final s in seasons) if (s.key == key) s];
+  if (matching.isEmpty || matching.any((s) => s.startsAt == null || s.endsAt == null)) {
+    return null;
+  }
+  return matching.any((s) => _datedLiturgyFitsBoundedSeason(data, date, s))
+      ? null
+      : 'seasonalLiturgyOutsideWindow';
+}
+
+bool _datedLiturgyFitsBoundedSeason(Map<String, dynamic> data, DateTime date, Season season) {
+  final cal = CairoTime.calendarDate(date);
+  final st = parseFieldTime(_nonEmptyString(data['start']) ?? '');
+  if (st != null) {
+    final startInstant = CairoTime.at(cal.year, cal.month, cal.day, st.$1 * 60 + st.$2);
+    return !startInstant.isBefore(season.startsAt!) && startInstant.isBefore(season.endsAt!);
+  }
+  final dayStart = CairoTime.at(cal.year, cal.month, cal.day);
+  final dayEnd = CairoTime.at(cal.year, cal.month, cal.day + 1);
+  return season.startsAt!.isBefore(dayEnd) && season.endsAt!.isAfter(dayStart);
 }
 
 String? _validateRequiredAnyOf(CollectionDef? def, Map<String, dynamic> data) {
@@ -167,3 +204,103 @@ bool _isValidSeasonWindow(DateTime? start, DateTime? end) =>
 
 bool _windowsOverlap(DateTime? s1, DateTime? e1, DateTime? s2, DateTime? e2) =>
     (s1 == null || e2 == null || s1.isBefore(e2)) && (s2 == null || e1 == null || s2.isBefore(e1));
+
+/// Visible, non-deleted sibling liturgies in [existingDocs] whose `[start, end)`
+/// interval (including midnight-crossing times) overlaps [data] on the same
+/// `seasonKey` and day/validity window.
+List<AdminDoc> overlappingLiturgies(
+  Map<String, dynamic> data, {
+  List<AdminDoc> existingDocs = const [],
+  String? docId,
+}) {
+  final target = _parseLiturgySlot(data);
+  if (target == null) return const [];
+  return [
+    for (final other in existingDocs)
+      if (_isOverlappingLiturgySibling(other, docId, target)) other,
+  ];
+}
+
+class _LiturgySlot {
+  final String seasonKey;
+  final int? dateDayKey;
+  final int weekday;
+  final int? validFromKey;
+  final int? validUntilKey;
+  final int startMin;
+  final int endMin;
+  const _LiturgySlot({
+    required this.seasonKey,
+    required this.dateDayKey,
+    required this.weekday,
+    required this.validFromKey,
+    required this.validUntilKey,
+    required this.startMin,
+    required this.endMin,
+  });
+}
+
+int _calendarDayKey(DateTime date) {
+  final c = CairoTime.calendarDate(date);
+  return c.year * 10000 + c.month * 100 + c.day;
+}
+
+int? _optionalDayKey(Object? raw) {
+  final d = parseDate(raw);
+  return d == null ? null : _calendarDayKey(d);
+}
+
+(int, int)? _parseLiturgyIntervalMinutes(Map<String, dynamic> data) {
+  final st = parseFieldTime(_nonEmptyString(data['start']) ?? '');
+  if (st == null) return null;
+  final startMin = st.$1 * 60 + st.$2;
+  final endStr = _nonEmptyString(data['end']);
+  if (endStr == null) return (startMin, startMin + 120);
+  final et = parseFieldTime(endStr);
+  if (et == null) return (startMin, startMin + 120);
+  final rawEnd = et.$1 * 60 + et.$2;
+  if (rawEnd == startMin) return null;
+  return (startMin, rawEnd < startMin ? rawEnd + 24 * 60 : rawEnd);
+}
+
+_LiturgySlot? _parseLiturgySlot(Map<String, dynamic> data) {
+  if (isSoftDeleted(data) || data['visible'] == false) return null;
+  final interval = _parseLiturgyIntervalMinutes(data);
+  if (interval == null) return null;
+  final date = parseDate(data['date']);
+  final cal = date == null ? null : CairoTime.calendarDate(date);
+  final weekday = cal != null ? cal.weekday : (data['weekday'] is int ? data['weekday'] as int : null);
+  if (weekday == null || weekday < 1 || weekday > 7) return null;
+  return _LiturgySlot(
+    seasonKey: _nonEmptyString(data['seasonKey'])?.trim() ?? '',
+    dateDayKey: cal == null ? null : cal.year * 10000 + cal.month * 100 + cal.day,
+    weekday: weekday,
+    validFromKey: _optionalDayKey(data['validFrom']),
+    validUntilKey: _optionalDayKey(data['validUntil']),
+    startMin: interval.$1,
+    endMin: interval.$2,
+  );
+}
+
+bool _isOverlappingLiturgySibling(AdminDoc other, String? docId, _LiturgySlot target) {
+  if (docId != null && other.id == docId) return false;
+  final slot = _parseLiturgySlot(other.data);
+  if (slot == null || slot.seasonKey != target.seasonKey) return false;
+  if (!_liturgyDaysOverlap(target, slot)) return false;
+  return target.startMin < slot.endMin && slot.startMin < target.endMin;
+}
+
+bool _liturgyDaysOverlap(_LiturgySlot a, _LiturgySlot b) {
+  if (a.dateDayKey != null && b.dateDayKey != null) return a.dateDayKey == b.dateDayKey;
+  if (a.weekday != b.weekday) return false;
+  if (a.dateDayKey != null) return _dayKeyInRange(a.dateDayKey!, b.validFromKey, b.validUntilKey);
+  if (b.dateDayKey != null) return _dayKeyInRange(b.dateDayKey!, a.validFromKey, a.validUntilKey);
+  return _dayRangesOverlap(a.validFromKey, a.validUntilKey, b.validFromKey, b.validUntilKey);
+}
+
+bool _dayKeyInRange(int dayKey, int? fromKey, int? untilKey) =>
+    (fromKey == null || dayKey >= fromKey) && (untilKey == null || dayKey <= untilKey);
+
+bool _dayRangesOverlap(int? fromA, int? untilA, int? fromB, int? untilB) =>
+    (fromA == null || untilB == null || fromA <= untilB) &&
+    (fromB == null || untilA == null || fromB <= untilA);
