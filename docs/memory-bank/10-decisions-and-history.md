@@ -3159,6 +3159,16 @@ supersede them.
   3. **Non-blocking Android upload (`.github/workflows/android.yml`):** Added `id: sentry_upload`, `continue-on-error: true`, and `timeout-minutes: 5` on `Upload Android debug symbols to Sentry`, followed by a `Warn on Sentry Android debug symbol upload failure` step (`if: steps.sentry_upload.outcome == 'failure'`) emitting a `::warning::`.
 - **Consequences:** Sentry outages, stalled `sentry-cli` downloads, or upload failures emit visible `::warning::` annotations without blocking Hosting deploys, PR previews, or Android APK releases; absent `SENTRY_AUTH_TOKEN` still exits `0` with `::notice::` without triggering warnings; raw `*.map` files are never uploaded to artifacts or Hosting even on partial `sourcemaps inject` failure. Zero Dart, JS, Firestore rules, or web bundle changes.
 
+## ADR-165 — Scope `ci.yml` Push Trigger to `main` and Guard `main` Concurrency (`stitch/ci-scope-main-push-and-concurrency-jm1`)
+
+- **Context:** `.github/workflows/ci.yml` previously triggered on both `push` for `branches: ['**']` and `pull_request` with `concurrency.group: ci-${{ github.ref }}` and unconditional `cancel-in-progress: true`. Every push to an open in-repo pull request therefore launched two parallel `CI` runs (one on `refs/heads/<branch>` and one on `refs/pull/<n>/merge`), doubling GitHub Actions runner usage, while rapid merges to `main` cancelled active `main` CI verification runs in `ci-refs/heads/main`.
+- **Decision:**
+  1. **Scope `push` to `main` (`.github/workflows/ci.yml`):** Restricted `on.push.branches` from `['**']` to `[main]`, matching `.github/workflows/deploy.yml`, while keeping `on.pull_request` unfiltered (no branch or path filters) so all in-repo, fork, and docs-only pull requests continue reporting required `analyze-test-build` and `firestore-rules` checks.
+  2. **Manual branch runs (`workflow_dispatch`):** Added `workflow_dispatch:` under `on` so contributors can still run `CI` on demand for any feature branch prior to opening a pull request.
+  3. **Guard `main` concurrency (`cancel-in-progress`):** Kept `concurrency.group: ci-${{ github.ref }}` and changed `cancel-in-progress` to `${{ github.ref != 'refs/heads/main' }}`, so superseded PR/branch runs still cancel immediately while `main` runs complete without interruption.
+  4. **Docs sync (`docs/memory-bank/08-dev-workflow.md`, `documentation/architecture.md`):** Updated both English memory-bank and Arabic architecture CI/CD tables in the same PR.
+- **Consequences:** Open in-repo PRs trigger a single `CI` run per push instead of two; rapid merges to `main` execute `CI` sequentially without cancelling active `main` checks; all job IDs, pinned action versions, script paths, and verification gates in `ci.yml` remain unchanged. Zero application code, `firestore.rules`, `deploy.yml`, `android.yml`, or seed changes.
+
 
 
 

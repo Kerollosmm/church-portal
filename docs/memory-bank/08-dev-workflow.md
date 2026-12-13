@@ -84,7 +84,7 @@ Runs in the **`production` environment** with the service-account secret. Inputs
 
 ## CI/CD (`.github/workflows/`)
 
-### `ci.yml` — every push (all branches) and PR; concurrency `ci-<ref>`, cancel in progress
+### `ci.yml` — `push` to `main`, every `pull_request`, and manual `workflow_dispatch`; concurrency `ci-<ref>` (`cancel-in-progress` enabled except on `refs/heads/main`)
 Job **analyze-test-build** (ubuntu, 30 min): checkout → `subosito/flutter-action@v2` (pinned `flutter-version: '3.50.0'`, `channel: 'stable'`, cached) →
 `flutter --version` → `flutter pub get` → `dart run tool/gen_cairo_tz.dart --check` (verifies `lib/domain/cairo_tzdata.dart` matches `package:timezone` `latest_10y.dart`) → check pinned `firebasejs/<ver>` preloads in `web/index.html` match `firebase_core_web` → `flutter analyze` → `flutter test` → `flutter build web --release`
 (Sentry defines: `SENTRY_ENVIRONMENT=ci`, `GIT_SHA`, `APP_VERSION`, `SENTRY_DSN` when the variable is set) →
