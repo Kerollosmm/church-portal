@@ -340,7 +340,7 @@ void _registerDraftAndLayoutTests() {
     testWidgets('offline draft preserves preferredTime and deceasedName on queue failure', (tester) async {
       final (_, repo) = await _pumpRouterApp(
         tester,
-        const _RouterTestConfig('/contact?category=c2&subtype=condolence', size: Size(420, 2200)),
+        const _RouterTestConfig('/contact?category=c2&subtype=condolence', size: Size(420, 2400)),
       );
       repo.queueCommit = Completer<void>();
 
@@ -362,6 +362,7 @@ void _registerDraftAndLayoutTests() {
       await tester.tap(find.byType(CheckboxListTile));
       await tester.pump();
 
+      await tester.ensureVisible(find.byKey(const Key('contactSendButton')));
       await tester.tap(find.byKey(const Key('contactSendButton')));
       await tester.pumpAndSettle();
       expect(repo.sent.single['deceasedName'], 'جرجس حنا');

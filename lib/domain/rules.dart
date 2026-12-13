@@ -74,19 +74,23 @@ String normalizeDigits(String input) {
 /// Converts ASCII digits to Arabic-Indic digits.
 String toArabicDigits(String input) => input.replaceAllMapped(RegExp(r'\d'), (m) => _arabicIndic[int.parse(m[0]!)]);
 
+final _phoneStripRe = RegExp(r'[\s\-().\u2013\u2014\u200E\u200F\u202A-\u202E\u061C]');
+
+String _withLeadingZero(String rest) => rest.startsWith('0') ? rest : '0$rest';
+
+String _stripEgyptPrefix(String s) {
+  if (s.startsWith('+20')) return _withLeadingZero(s.substring(3));
+  if (s.startsWith('0020')) return _withLeadingZero(s.substring(4));
+  // Bare country code without '+': 20 + [optional duplicate 0] + mobile/landline.
+  if (s.startsWith('200') && s.length >= 11 && s.length <= 13) return s.substring(2);
+  if (s.startsWith('20') && s.length >= 10 && s.length <= 12) return '0${s.substring(2)}';
+  return s;
+}
+
 /// Normalises an Egyptian phone to the local form (e.g. 01012345678 /
 /// 035551234). Returns null when it is not a valid Egyptian number.
 String? normalizeEgyptianPhone(String raw) {
-  var s = normalizeDigits(raw).replaceAll(RegExp(r'[\s\-().]'), '');
-  if (s.startsWith('+20')) {
-    s = '0${s.substring(3)}';
-  } else if (s.startsWith('0020')) {
-    s = '0${s.substring(4)}';
-  } else if (s.startsWith('20') && s.length >= 10 && s.length <= 12) {
-    // Bare country code without '+': 20 + mobile (12) / Cairo landline (11) /
-    // Alexandria & other landlines (10-11).
-    s = '0${s.substring(2)}';
-  }
+  final s = _stripEgyptPrefix(normalizeDigits(raw).replaceAll(_phoneStripRe, ''));
   if (RegExp(r'^01[0125]\d{8}$').hasMatch(s)) return s; // mobile
   if (RegExp(r'^02\d{8}$').hasMatch(s)) return s; // Cairo landline
   if (RegExp(r'^03\d{7}$').hasMatch(s)) return s; // Alexandria landline
@@ -142,11 +146,15 @@ enum ContactField { name, phone, email, contact, message, consent, subtype, date
 
 /// Error codes (localised by the UI).
 enum ContactError {
-  nameLength,
+  nameEmpty,
+  nameTooShort,
+  nameTooLong,
   phoneInvalid,
   emailInvalid,
   phoneOrEmailRequired,
-  messageLength,
+  messageEmpty,
+  messageTooShort,
+  messageTooLong,
   consentRequired,
 
   /// Booking: a phone number is required (the office calls back).
@@ -294,6 +302,38 @@ void _validateBookingFields(
   }
 }
 
+/// Validates a single contact name value (used on blur and submit).
+ContactError? validateContactName(String raw) {
+  final name = raw.trim().replaceAll(RegExp(r'\s+'), ' ');
+  if (name.isEmpty) return ContactError.nameEmpty;
+  if (name.length < contactNameMin) return ContactError.nameTooShort;
+  if (name.length > contactNameMax) return ContactError.nameTooLong;
+  return null;
+}
+
+/// Validates a single contact phone value (used on blur and submit).
+ContactError? validateContactPhone(String raw, {bool required = false}) {
+  final phoneRaw = raw.trim();
+  if (phoneRaw.isEmpty) return required ? ContactError.phoneRequired : null;
+  return normalizeEgyptianPhone(phoneRaw) == null ? ContactError.phoneInvalid : null;
+}
+
+/// Validates a single contact email value (used on blur and submit).
+ContactError? validateContactEmail(String raw) {
+  final email = raw.trim();
+  if (email.isEmpty) return null;
+  return isValidEmail(email) ? null : ContactError.emailInvalid;
+}
+
+/// Validates a single contact message value (used on blur and submit).
+ContactError? validateContactMessage(String raw) {
+  final message = raw.trim();
+  if (message.isEmpty) return ContactError.messageEmpty;
+  if (message.length < contactMessageMin) return ContactError.messageTooShort;
+  if (message.length > contactMessageMax) return ContactError.messageTooLong;
+  return null;
+}
+
 /// Validates the contact form. On success returns the sanitised payload
 /// (without lang/createdAt/status, which the data layer adds) matching the
 /// Firestore rule in firestore.rules (validContactMessage). An anonymous
@@ -304,9 +344,8 @@ ContactValidation validateContactForm(ContactFormInput input) {
   final anonymous = input.anonymous && (cat?.allowsAnonymous ?? false);
   final booking = cat?.isBooking ?? false;
   final message = input.message.trim();
-  if (message.length < contactMessageMin || message.length > contactMessageMax) {
-    errors[ContactField.message] = ContactError.messageLength;
-  }
+  final messageErr = validateContactMessage(message);
+  if (messageErr != null) errors[ContactField.message] = messageErr;
   if (!input.consented) errors[ContactField.consent] = ContactError.consentRequired;
   final tag = <String, dynamic>{if (cat != null) 'category': cat.slot, if (cat != null) 'kind': cat.kind};
   if (anonymous) {
@@ -317,17 +356,15 @@ ContactValidation validateContactForm(ContactFormInput input) {
   final name = input.name.trim().replaceAll(RegExp(r'\s+'), ' ');
   final phoneRaw = input.phone.trim();
   final email = input.email.trim();
-  if (name.length < contactNameMin || name.length > contactNameMax) {
-    errors[ContactField.name] = ContactError.nameLength;
-  }
+  final nameErr = validateContactName(name);
+  if (nameErr != null) errors[ContactField.name] = nameErr;
   String? phone;
   if (phoneRaw.isNotEmpty) {
     phone = normalizeEgyptianPhone(phoneRaw);
     if (phone == null) errors[ContactField.phone] = ContactError.phoneInvalid;
   }
-  if (email.isNotEmpty && !isValidEmail(email)) {
-    errors[ContactField.email] = ContactError.emailInvalid;
-  }
+  final emailErr = validateContactEmail(email);
+  if (emailErr != null) errors[ContactField.email] = emailErr;
   if (booking && phoneRaw.isEmpty) {
     errors[ContactField.phone] = ContactError.phoneRequired;
   } else if (phoneRaw.isEmpty && email.isEmpty) {

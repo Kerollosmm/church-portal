@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:church_portal/domain/media.dart';
 import 'package:church_portal/domain/models.dart';
+import 'package:church_portal/domain/rules.dart' show normalizeEgyptianPhone;
 import 'package:flutter_test/flutter_test.dart';
 
 const _inline = {'source': 'inline', 'mediaId': 'm1', 'alt': 'Photo'};
@@ -228,6 +229,29 @@ void main() {
       expect(rules, contains("optList(d, 'gallery', ${MediaLimits.maxGalleryItems})"));
       expect(rules, contains("optList(d, 'extraFields', ${MediaLimits.maxExtraFields})"));
       expect(rules, contains('d.keys().size() <= 80'));
+    });
+
+    test('validIdentifiedMessage phone regex accepts all normalizeEgyptianPhone outputs', () {
+      final start = rules.indexOf('function validIdentifiedMessage(');
+      expect(start, greaterThan(0));
+      final body = rules.substring(start, rules.indexOf('\n    }', start));
+      expect(body, contains(r"d.phone.matches('^[0-9+]{5,15}$')"));
+
+      final rulesPhoneRe = RegExp(r'^[0-9+]{5,15}$');
+      const samples = <String>[
+        '\u200E+20 010\u20131234\u20145678\u200F',
+        '0020 0115 123 4567',
+        '20 012 3456 7890',
+        '20 02 2555 1234',
+        '20 03 555 1234',
+        '٠١٥١٢٣٤٥٦٧٨',
+        '19123',
+      ];
+      for (final raw in samples) {
+        final normalized = normalizeEgyptianPhone(raw);
+        expect(normalized, isNotNull, reason: raw);
+        expect(rulesPhoneRe.hasMatch(normalized!), isTrue, reason: normalized);
+      }
     });
   });
 }

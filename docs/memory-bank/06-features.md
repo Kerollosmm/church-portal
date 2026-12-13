@@ -573,12 +573,11 @@ Shown only when `active` and now ∈ `[startsAt, endsAt]` (open-ended if null); 
 recent `startsAt`. In `admin_schema.dart`, `priority` (0–1000, higher shows first) is directly accessible in the basic form fields (not collapsed in advanced). Links: a single leading `/` = in-app route (`context.go`), `//…` or scheme = external. Public shortcut `/notices` redirects to `/notifications`.
 
 ### Phones (`normalizeEgyptianPhone`)
-Accepts Arabic-Indic/Persian digits, spaces, dashes, `+20`/`0020`/bare `20` prefixes. Valid: mobile `01[0125]` + 8
-digits, Cairo `02` + 8, Alexandria `03` + 7, other governorates `0[4-9]` + 7–8, 5-digit hotlines `1xxxx`.
+Accepts Arabic-Indic/Persian digits, spaces, parentheses, dots, hyphens/en-dashes/em-dashes (`\u2013`, `\u2014`), Unicode directional marks (`\u200E`, `\u200F`, `\u202A-\u202E`, `\u061C`), and `+20`/`0020`/bare `20` prefixes with or without a duplicate leading `0` (`ADR-179`). Valid: mobile `01[0125]` + 8 digits, Cairo `02` + 8, Alexandria `03` + 7, other governorates `0[4-9]` + 7–8, 5-digit hotlines `1xxxx` (all matching `firestore.rules` `^[0-9+]{5,15}$`).
 `isEgyptianMobile` gates WhatsApp buttons.
 
 ### Contact form (`validateContactForm`, `ContactRateLimiter`, `ContactForm`, rules)
-- Name 2–80 (whitespace collapsed); phone (valid Egyptian) **or** email required; email RFC-ish ≤ 254; message 5–1000.
+- Name 2–80 (whitespace collapsed); phone (valid Egyptian) **or** email required; email RFC-ish ≤ 254; message 5–1000. Split `ContactError` codes (`nameEmpty`/`nameTooShort`/`nameTooLong`, `messageEmpty`/`messageTooShort`/`messageTooLong`) render everyday Arabic copy with Arabic-Indic digits, `FocusNode` listeners validate name/phone/email/message inline on blur without scrolling or flagging empty optional fields, phone/message inputs show `helperText`, and booking categories with a sole remaining subtype (e.g. `condolence` under `weddingBookingOff`) auto-select it without overriding manual selections or restored drafts (`ADR-179`).
 - Honeypot `Offstage` field: if filled, pretend success and send nothing.
 - **Client throttle** (`ContactRateLimiter`, shared per session): ≥ 60 s between sends and ≤ 3 per hour → message
   «برجاء الانتظار N ثانية».
