@@ -17,20 +17,18 @@ String? validateDocument(
 }) {
   final anyOfErr = _validateRequiredAnyOf(def, data);
   if (anyOfErr != null) return anyOfErr;
-  if (def?.name == 'liturgies') {
-    final liturgyErr = _validateLiturgyDocument(data, seasons);
-    if (liturgyErr != null) return liturgyErr;
-  }
+  final liturgyErr = _validateLiturgyDocument(def, data, seasons);
+  if (liturgyErr != null) return liturgyErr;
   final timeErr = _validateTimeOrder(def, data);
   if (timeErr != null) return timeErr;
   final startsAt = parseDate(data['startsAt']);
   final endsAt = parseDate(data['endsAt']);
   final dateOrderErr = _validateDateOrder(data, startsAt, endsAt);
   if (dateOrderErr != null) return dateOrderErr;
-  if (def?.name == 'seasons') {
-    final seasonErr = _validateSeasonDocument(data, startsAt, endsAt, existingDocs, docId);
-    if (seasonErr != null) return seasonErr;
-  }
+  final seasonErr = def?.name == 'seasons'
+      ? _validateSeasonDocument(data, startsAt, endsAt, existingDocs, docId)
+      : null;
+  if (seasonErr != null) return seasonErr;
   final leadErr = _validateReminderDefaultLead(data);
   if (leadErr != null) return leadErr;
   final blockErr = validatePageBlocks(data['blocks']);
@@ -40,7 +38,8 @@ String? validateDocument(
   return invalidImageUrl(data['image']) != null ? 'invalidCoverImage' : null;
 }
 
-String? _validateLiturgyDocument(Map<String, dynamic> data, List<Season> seasons) {
+String? _validateLiturgyDocument(CollectionDef? def, Map<String, dynamic> data, List<Season> seasons) {
+  if (def?.name != 'liturgies') return null;
   if (!_isBlankValue(data['weekday']) && !_isBlankValue(data['date'])) {
     return 'weekdayAndDateConflict';
   }

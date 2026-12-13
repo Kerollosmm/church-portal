@@ -4660,11 +4660,15 @@ describe('ADR-174: validLiturgy, validSeason, and validSeasonPreset write harden
     await assertSucceeds(updateDoc(doc(ed, 'liturgies', 'legacy-both'), { visible: false }));
     await assertFails(updateDoc(doc(ed, 'liturgies', 'legacy-both'), { weekday: 6 }));
     await assertSucceeds(updateDoc(doc(ed, 'liturgies', 'legacy-both'), { date: null }));
+    const legacySnap = await assertSucceeds(getDoc(doc(ed, 'liturgies', 'legacy-both')));
+    assert.equal(legacySnap.data().date, null);
   });
 
   test('validSeason and validSeasonPreset reject inverted or equal startsAt/endsAt timestamps', async () => {
     const ed = db(EDITOR);
     await assertSucceeds(setDoc(doc(ed, 'seasons', 'ok-s'), { key: 'holy_week', nameAr: 'أسبوع الآلام', startsAt: tStart, endsAt: tEnd }));
+    const seasonSnap = await assertSucceeds(getDoc(doc(ed, 'seasons', 'ok-s')));
+    assert.equal(seasonSnap.data().key, 'holy_week');
     await assertSucceeds(setDoc(doc(ed, 'seasons', 'open-s'), { key: 'holy_week', nameAr: 'مفتوح', startsAt: tStart, endsAt: null }));
     await assertFails(setDoc(doc(ed, 'seasons', 'eq-s'), { key: 'holy_week', nameAr: 'مساوي', startsAt: tStart, endsAt: tStart }));
     await assertFails(setDoc(doc(ed, 'seasons', 'inv-s'), { key: 'holy_week', nameAr: 'معكوس', startsAt: tEnd, endsAt: tStart }));
@@ -4719,6 +4723,8 @@ describe('ADR-174: validLiturgy, validSeason, and validSeasonPreset write harden
       updatedAt: serverTimestamp(),
       updatedBy: `${EDITOR}@x.test`,
     }));
+    const liturgySnap = await assertSucceeds(getDoc(doc(ed, 'liturgies', 'worst-case-liturgy')));
+    assert.equal(liturgySnap.data().weekday, 5);
   });
 });
 

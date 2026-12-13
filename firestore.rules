@@ -486,9 +486,7 @@ service cloud.firestore {
         'type', 'nameAr', 'nameEn', 'weekday', 'date', 'start', 'end', 'placeAr', 'placeEn',
         'audienceAr', 'audienceEn', 'seasonKey', 'replacesDay', 'validFrom', 'validUntil',
         'visible', 'sample', 'order', 'deletedAt', 'updatedAt', 'updatedBy',
-        'speakerAr', 'speakerEn', 'topicAr', 'topicEn', 'choirAr', 'choirEn',
-        'venue', 'audience', 'attachmentUrl', 'attachmentLabelAr', 'attachmentLabelEn',
-      ])
+      ].concat(programKeys()))
         && validProgram(d, changed)
         // ADR-050: a feast liturgy that replaces the day's regular masses.
         && d.get('replacesDay', false) is bool
