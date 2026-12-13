@@ -88,6 +88,29 @@ final RegExp _paulineRe = RegExp(r'بولس|pauline', caseSensitive: false);
 final RegExp _catholicRe = RegExp(r'كاثوليكون|catholic', caseSensitive: false);
 final RegExp _actsRe = RegExp(r'ابرك|إبرك|acts', caseSensitive: false);
 final RegExp _synaxarRe = RegExp(r'سنكسار|synaxar', caseSensitive: false);
+final RegExp _trailingScriptureRange = RegExp(r'([0-9٠-٩۰-۹][0-9٠-٩۰-۹\s:,\-–—./]*)$');
+
+String _formatBidiScriptureSegment(String segment) {
+  final m = _trailingScriptureRange.firstMatch(segment);
+  if (m == null) return segment;
+  final prefix = segment.substring(0, m.start);
+  final range = m.group(1)!;
+  return '$prefix\u2066$range\u2069';
+}
+
+/// Isolates the trailing chapter/verse range LTR (`\u2066...\u2069`) in RTL text
+/// for each `;`-separated passage segment so `متى 10:24-33`,
+/// `1 كورنثوس 12: 1-11`, and multi-passage refs keep book names RTL and
+/// numeric ranges LTR.
+String formatBidiScriptureRef(String ref, {required bool isRtl}) {
+  if (!isRtl || ref.isEmpty) return ref;
+  if (!ref.contains(';')) return _formatBidiScriptureSegment(ref);
+  return ref
+      .split(';')
+      .map((segment) => _formatBidiScriptureSegment(segment.trim()))
+      .where((segment) => segment.isNotEmpty)
+      .join('; ');
+}
 
 String _cleanApiText(dynamic value) => value is String ? value.replaceAll(_wsRe, ' ').trim() : '';
 
@@ -421,20 +444,28 @@ class ReadingItem {
     return refEn.isNotEmpty ? refEn : refAr;
   }
 
+  bool isReferenceRtl(bool isAr) => isAr || (refEn.isEmpty && refAr.isNotEmpty);
+
   String intro(bool isAr) {
     if (isAr) return introAr;
     return introEn.isNotEmpty ? introEn : introAr;
   }
+
+  bool isIntroRtl(bool isAr) => isAr || (introEn.isEmpty && introAr.isNotEmpty);
 
   String text(bool isAr) {
     if (isAr) return textAr;
     return textEn.isNotEmpty ? textEn : textAr;
   }
 
+  bool isTextRtl(bool isAr) => isAr || (textEn.isEmpty && textAr.isNotEmpty);
+
   String conclusion(bool isAr) {
     if (isAr) return conclusionAr;
     return conclusionEn.isNotEmpty ? conclusionEn : conclusionAr;
   }
+
+  bool isConclusionRtl(bool isAr) => isAr || (conclusionEn.isEmpty && conclusionAr.isNotEmpty);
 
   factory ReadingItem.fromJson(Map<String, dynamic> json) {
     return ReadingItem(
@@ -588,5 +619,39 @@ List<ReadingsOutlineEntry> buildReadingsOutline(DayReadings readings) {
   }
 
   return List.unmodifiable(entries);
+}
+
+/// Resolves the active [ReadingsOutlineEntry.id] while scrolling Katameros readings.
+///
+/// [anchorTops] maps mounted outline entry IDs to their global top Y offset in
+/// logical pixels. Unmounted sliver anchors (absent from [anchorTops]) are
+/// ignored. Resets to `outline.first.id` when [scrollOffset] <= `24.0`, picks
+/// the last mounted entry whose top is at or above [thresholdY], and falls back
+/// to the entry immediately preceding the first mounted entry when all mounted
+/// anchors lie below [thresholdY]. Returns `null` when [outline] is empty or
+/// when no outline anchors are mounted while scrolled past `24.0`.
+String? resolveActiveReadingsOutlineId({
+  required List<ReadingsOutlineEntry> outline,
+  required Map<String, double> anchorTops,
+  required double thresholdY,
+  required double scrollOffset,
+}) {
+  if (outline.isEmpty) return null;
+  if (scrollOffset <= 24.0) return outline.first.id;
+
+  String? activeId;
+  int? firstMountedIndex;
+  for (var i = 0; i < outline.length; i++) {
+    final entry = outline[i];
+    final top = anchorTops[entry.id];
+    if (top == null) continue;
+    firstMountedIndex ??= i;
+    if (top <= thresholdY) {
+      activeId = entry.id;
+    }
+  }
+  if (activeId != null) return activeId;
+  if (firstMountedIndex == null) return null;
+  return firstMountedIndex > 0 ? outline[firstMountedIndex - 1].id : outline.first.id;
 }
 

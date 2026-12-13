@@ -23,6 +23,8 @@ import '../widgets/cards.dart' show ActionChipButton, EdgeAccent, whatsappGreen;
 import '../widgets/common.dart' show BootSafeSpinner, SkeletonList;
 import 'readings_widgets.dart';
 
+export '../../domain/readings.dart' show formatBidiScriptureRef;
+
 /// Max reading column width on desktop/tablet screens (comfortable reading measure).
 const double kReadingsMaxWidth = 800;
 
@@ -128,19 +130,6 @@ class ReadingsPage extends ConsumerStatefulWidget {
   ConsumerState<ReadingsPage> createState() => _ReadingsPageState();
 }
 
-final _trailingScriptureRange = RegExp(r'([0-9٠-٩۰-۹][0-9٠-٩۰-۹\s:,\-–—.;/]*)$');
-
-/// Isolates the trailing chapter/verse range LTR (`\u2066...\u2069`) in RTL text
-/// so `متى 10:24-33` and `1 كورنثوس 12: 1-11` keep the book name RTL and numbers LTR.
-String formatBidiScriptureRef(String ref, {required bool isRtl}) {
-  if (!isRtl || ref.isEmpty) return ref;
-  final m = _trailingScriptureRange.firstMatch(ref);
-  if (m == null) return ref;
-  final prefix = ref.substring(0, m.start);
-  final range = m.group(1)!;
-  return '$prefix\u2066$range\u2069';
-}
-
 class _ReadingsPageState extends ConsumerState<ReadingsPage> {
   late DateTime _currentDate;
   late bool _dateValid;
@@ -151,8 +140,11 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
   late ReadingsStore _store;
   final ScrollController _scrollController = ScrollController();
   final Map<String, GlobalKey> _anchorKeys = {};
+  final GlobalKey _jumpBarKey = GlobalKey();
   String? _activeOutlineId;
   int _jumpGeneration = 0;
+  bool _isJumping = false;
+  bool _outlineSyncScheduled = false;
   double _scrollAccumulator = 0.0;
 
   @override
@@ -218,6 +210,8 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
   void _resetScroll({bool postFrame = false}) {
     _scrollAccumulator = 0.0;
     _jumpGeneration++;
+    _isJumping = false;
+    _outlineSyncScheduled = false;
     _activeOutlineId = null;
     _anchorKeys.clear();
     if (postFrame) {
@@ -240,71 +234,127 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
 
   Future<void> _jumpToEntry(ReadingsOutlineEntry entry, List<_KatamerosItem> items) async {
     final gen = ++_jumpGeneration;
-    if (_activeOutlineId != entry.id) {
-      setState(() => _activeOutlineId = entry.id);
-    }
-    final key = _anchorKeyFor(entry.id);
-    final ctx = key.currentContext;
-    if (ctx != null) {
-      await Scrollable.ensureVisible(
-        ctx,
-        duration: const Duration(milliseconds: 280),
-        curve: Curves.easeOutCubic,
-        alignment: 0.08,
-      );
-      return;
-    }
-
-    final targetIndex = items.indexWhere((it) => it.anchorId == entry.id);
-    if (targetIndex < 0 || !_scrollController.hasClients) return;
-
-    final pos = _scrollController.position;
-    if (pos.maxScrollExtent > 0) {
-      final fraction = (targetIndex / items.length).clamp(0.0, 1.0);
-      final estimated = (pos.maxScrollExtent * fraction).clamp(pos.minScrollExtent, pos.maxScrollExtent);
-      _scrollController.jumpTo(estimated);
-      await SchedulerBinding.instance.endOfFrame;
-      if (!mounted || gen != _jumpGeneration) return;
-    }
-
-    for (var step = 0; step < 12; step++) {
-      final foundCtx = key.currentContext;
-      if (foundCtx != null && foundCtx.mounted) {
+    _isJumping = true;
+    try {
+      if (_activeOutlineId != entry.id) {
+        setState(() => _activeOutlineId = entry.id);
+      }
+      final key = _anchorKeyFor(entry.id);
+      final ctx = key.currentContext;
+      if (ctx != null) {
         await Scrollable.ensureVisible(
-          foundCtx,
-          duration: const Duration(milliseconds: 250),
+          ctx,
+          duration: const Duration(milliseconds: 280),
           curve: Curves.easeOutCubic,
           alignment: 0.08,
         );
         return;
       }
-      if (!_scrollController.hasClients) return;
-      final currentPos = _scrollController.position;
-      int? nearestMountedIndex;
-      for (var i = 0; i < items.length; i++) {
-        final id = items[i].anchorId;
-        if (id != null && _anchorKeys[id]?.currentContext != null) {
-          nearestMountedIndex = i;
-          break;
+
+      final targetIndex = items.indexWhere((it) => it.anchorId == entry.id);
+      if (targetIndex < 0 || !_scrollController.hasClients) return;
+
+      final pos = _scrollController.position;
+      if (pos.maxScrollExtent > 0) {
+        final fraction = (targetIndex / items.length).clamp(0.0, 1.0);
+        final estimated = (pos.maxScrollExtent * fraction).clamp(pos.minScrollExtent, pos.maxScrollExtent);
+        _scrollController.jumpTo(estimated);
+        await SchedulerBinding.instance.endOfFrame;
+        if (!mounted || gen != _jumpGeneration) return;
+      }
+
+      for (var step = 0; step < 12; step++) {
+        final foundCtx = key.currentContext;
+        if (foundCtx != null && foundCtx.mounted) {
+          await Scrollable.ensureVisible(
+            foundCtx,
+            duration: const Duration(milliseconds: 250),
+            curve: Curves.easeOutCubic,
+            alignment: 0.08,
+          );
+          return;
+        }
+        if (!_scrollController.hasClients) return;
+        final currentPos = _scrollController.position;
+        int? nearestMountedIndex;
+        for (var i = 0; i < items.length; i++) {
+          final id = items[i].anchorId;
+          if (id != null && _anchorKeys[id]?.currentContext != null) {
+            nearestMountedIndex = i;
+            break;
+          }
+        }
+        final direction = (nearestMountedIndex == null || nearestMountedIndex < targetIndex) ? 1.0 : -1.0;
+        final delta = currentPos.viewportDimension * 0.75 * direction;
+        final nextOffset = (currentPos.pixels + delta).clamp(currentPos.minScrollExtent, currentPos.maxScrollExtent);
+        if ((nextOffset - currentPos.pixels).abs() < 1.0) break;
+        _scrollController.jumpTo(nextOffset);
+        await SchedulerBinding.instance.endOfFrame;
+        if (!mounted || gen != _jumpGeneration) return;
+      }
+
+      final finalCtx = key.currentContext;
+      if (finalCtx != null && finalCtx.mounted && gen == _jumpGeneration) {
+        await Scrollable.ensureVisible(
+          finalCtx,
+          duration: const Duration(milliseconds: 250),
+          curve: Curves.easeOutCubic,
+          alignment: 0.08,
+        );
+      }
+    } finally {
+      if (gen == _jumpGeneration) {
+        _isJumping = false;
+      }
+    }
+  }
+
+  double? _jumpBarThresholdY() {
+    final barRender = _jumpBarKey.currentContext?.findRenderObject();
+    if (barRender is RenderBox && barRender.hasSize && barRender.attached) {
+      return barRender.localToGlobal(Offset(0, barRender.size.height)).dy + 12.0;
+    }
+    return null;
+  }
+
+  void _scheduleOutlineSync() {
+    if (_isJumping || _outlineSyncScheduled || _readings == null) return;
+    _outlineSyncScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _outlineSyncScheduled = false;
+      if (!mounted || _isJumping || _selectedTab != 0) return;
+      _syncActiveOutlineFromScroll();
+    });
+  }
+
+  void _syncActiveOutlineFromScroll() {
+    final readings = _readings;
+    if (readings == null || !_scrollController.hasClients) return;
+    final outline = buildReadingsOutline(readings);
+    if (outline.length < 2) return;
+
+    final scrollOffset = _scrollController.position.pixels;
+    final anchorTops = <String, double>{};
+    if (scrollOffset > 24.0) {
+      for (final entry in outline) {
+        final render = _anchorKeys[entry.id]?.currentContext?.findRenderObject();
+        if (render is RenderBox && render.hasSize && render.attached) {
+          anchorTops[entry.id] = render.localToGlobal(Offset.zero).dy;
         }
       }
-      final direction = (nearestMountedIndex == null || nearestMountedIndex < targetIndex) ? 1.0 : -1.0;
-      final delta = currentPos.viewportDimension * 0.75 * direction;
-      final nextOffset = (currentPos.pixels + delta).clamp(currentPos.minScrollExtent, currentPos.maxScrollExtent);
-      if ((nextOffset - currentPos.pixels).abs() < 1.0) break;
-      _scrollController.jumpTo(nextOffset);
-      await SchedulerBinding.instance.endOfFrame;
-      if (!mounted || gen != _jumpGeneration) return;
     }
 
-    final finalCtx = key.currentContext;
-    if (finalCtx != null && finalCtx.mounted && gen == _jumpGeneration) {
-      await Scrollable.ensureVisible(
-        finalCtx,
-        duration: const Duration(milliseconds: 250),
-        curve: Curves.easeOutCubic,
-        alignment: 0.08,
-      );
+    final thresholdY = _jumpBarThresholdY();
+    if (thresholdY == null && scrollOffset > 24.0) return;
+
+    final nextId = resolveActiveReadingsOutlineId(
+      outline: outline,
+      anchorTops: anchorTops,
+      thresholdY: thresholdY ?? 0.0,
+      scrollOffset: scrollOffset,
+    );
+    if (nextId != null && nextId != _activeOutlineId) {
+      setState(() => _activeOutlineId = nextId);
     }
   }
 
@@ -314,6 +364,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     if (offset <= 24.0) {
       _scrollAccumulator = 0.0;
       ref.read(readerFocusModeProvider.notifier).setFocus(false);
+      _scheduleOutlineSync();
       return false;
     }
     final dy = n.scrollDelta ?? 0.0;
@@ -332,6 +383,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
         ref.read(readerFocusModeProvider.notifier).setFocus(false);
       }
     }
+    _scheduleOutlineSync();
     return false;
   }
 
@@ -1059,6 +1111,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
                 extent: jumpBarExtent,
                 maxWidth: kReadingsMaxWidth,
                 onSelect: (entry) => _jumpToEntry(entry, items),
+                barKey: _jumpBarKey,
               ),
             ),
           SliverPadding(
@@ -1188,7 +1241,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     );
     return ReadingPassageCard(
       item: item,
-      formattedRef: ref.isNotEmpty ? formatBidiScriptureRef(ref, isRtl: isAr) : '',
+      formattedRef: ref.isNotEmpty ? formatBidiScriptureRef(ref, isRtl: item.isReferenceRtl(isAr)) : '',
       pal: pal,
       isAr: isAr,
       copyKey: copyKey,
@@ -1296,6 +1349,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     }
 
     final disp = verse.display(english: !isAr);
+    final verseDir = disp.rtl ? TextDirection.rtl : TextDirection.ltr;
 
     return Column(
       children: [
@@ -1332,6 +1386,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
                               Text(
                                 disp.text,
                                 textAlign: TextAlign.center,
+                                textDirection: verseDir,
                                 style: TextStyle(
                                   fontSize: 18.5,
                                   height: 1.7,
@@ -1348,7 +1403,8 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
                                   border: Border.all(color: pal.hairline),
                                 ),
                                 child: Text(
-                                  formatBidiScriptureRef(disp.ref, isRtl: isAr),
+                                  formatBidiScriptureRef(disp.ref, isRtl: disp.rtl),
+                                  textDirection: verseDir,
                                   style: TextStyle(
                                     fontSize: 13,
                                     fontWeight: FontWeight.w600,

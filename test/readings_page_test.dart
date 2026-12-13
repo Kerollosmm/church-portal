@@ -18,6 +18,7 @@ import 'package:church_portal/core/theme.dart';
 import 'package:church_portal/data/readings_store.dart';
 import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/coptic_calendar.dart';
+import 'package:church_portal/domain/daily_verse.dart';
 import 'package:church_portal/domain/occasion_theme.dart' show ThemePresets, contrastRatio;
 import 'package:church_portal/domain/time_format.dart';
 import 'package:church_portal/state/providers.dart';
@@ -1992,6 +1993,223 @@ void main() {
         expect(cacheDecodes, 0);
       },
     );
+  });
+
+  group('Multi-passage bidi refs, Arabic fallback RTL, and jump bar scroll sync (ADR-170)', () {
+    testWidgets('Katameros card in English mode applies TextDirection.rtl to Arabic fallback fields and isolates multi-passage Arabic refs',
+        (tester) async {
+      final fallbackFixture = {
+        ...sampleFixture,
+        'sections': [
+          {
+            'key': 'liturgy',
+            'titleAr': 'القداس',
+            'titleEn': 'Liturgy',
+            'readings': [
+              {
+                'kind': 'pauline',
+                'titleAr': 'البولس',
+                'titleEn': 'Pauline Epistle',
+                'refAr': '1 كورنثوس 12: 1-11; 2 كورنثوس 4: 6-10',
+                'refEn': '',
+                'introAr': 'فصل من رسالة معلمنا بولس',
+                'introEn': '',
+                'textAr': 'وَأَمَّا مِنْ جِهَةِ الْمَوَاهِبِ الرُّوحِيَّةِ أَيُّهَا الإِخْوَةُ.',
+                'textEn': '',
+                'conclusionAr': 'نعمة الله الآب',
+                'conclusionEn': '',
+              },
+              {
+                'kind': 'gospel',
+                'titleAr': 'الإنجيل',
+                'titleEn': 'Gospel',
+                'refAr': 'يوحنا 15:1-12',
+                'refEn': 'John 15:1-12',
+                'introAr': 'مقدمة عربية',
+                'introEn': 'English intro',
+                'textAr': 'نص عربي',
+                'textEn': 'English gospel passage.',
+                'conclusionAr': 'خاتمة عربية',
+                'conclusionEn': 'English conclusion',
+              },
+            ],
+          },
+        ],
+      };
+
+      SharedPreferences.setMockInitialValues({
+        'church_portal_readings_2026-11-08': jsonEncode(fallbackFixture),
+      });
+
+      await tester.pumpWidget(buildTestWidget(
+        installEnv: FakeInstallEnv(),
+        dateIso: '2026-11-08',
+        locale: const Locale('en'),
+      ));
+      await tester.pumpAndSettle();
+
+      const expectedFormattedRef = '1 كورنثوس \u206612: 1-11\u2069; 2 كورنثوس \u20664: 6-10\u2069';
+      expect(tester.widget<Text>(find.text(expectedFormattedRef)).textDirection, TextDirection.rtl);
+      expect(tester.widget<Text>(find.text('فصل من رسالة معلمنا بولس')).textDirection, TextDirection.rtl);
+      expect(
+        tester.widget<Text>(find.text('وَأَمَّا مِنْ جِهَةِ الْمَوَاهِبِ الرُّوحِيَّةِ أَيُّهَا الإِخْوَةُ.')).textDirection,
+        TextDirection.rtl,
+      );
+      expect(tester.widget<Text>(find.text('نعمة الله الآب')).textDirection, TextDirection.rtl);
+
+      // English-populated passage remains LTR.
+      expect(tester.widget<Text>(find.text('John 15:1-12')).textDirection, TextDirection.ltr);
+      expect(tester.widget<Text>(find.text('English intro')).textDirection, TextDirection.ltr);
+      expect(tester.widget<Text>(find.text('English gospel passage.')).textDirection, TextDirection.ltr);
+      expect(tester.widget<Text>(find.text('English conclusion')).textDirection, TextDirection.ltr);
+    });
+
+    testWidgets('Daily Verse tab in English mode uses disp.rtl for Arabic fallback text and bidi reference',
+        (tester) async {
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            installEnvProvider.overrideWithValue(FakeInstallEnv()),
+            dailyVersesProvider.overrideWith(
+              (ref) async => const [
+                Verse(
+                  textAr: 'الرَّبُّ رَاعِيَّ فَلَا يُعْوِزُنِي شَيْءٌ.',
+                  refAr: '1 كورنثوس 12: 1-11; مزامير 23:1',
+                  textEn: '',
+                  refEn: '',
+                ),
+              ],
+            ),
+          ],
+          child: MaterialApp(
+            locale: const Locale('en'),
+            supportedLocales: const [Locale('ar'), Locale('en')],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            theme: buildTheme(const Locale('en')),
+            home: const Scaffold(
+              body: ReadingsPage(dateIso: '2026-11-08', initialTab: 'verse'),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      const expectedRef = '1 كورنثوس \u206612: 1-11\u2069; مزامير \u206623:1\u2069';
+      expect(
+        tester.widget<Text>(find.text('الرَّبُّ رَاعِيَّ فَلَا يُعْوِزُنِي شَيْءٌ.')).textDirection,
+        TextDirection.rtl,
+      );
+      expect(tester.widget<Text>(find.text(expectedRef)).textDirection, TextDirection.rtl);
+    });
+
+    testWidgets('manual vertical scroll updates active jump bar chip and preserves chip-tap navigation',
+        (tester) async {
+      addTearDown(tester.view.reset);
+      tester.view.devicePixelRatio = 1.0;
+      tester.view.physicalSize = const Size(400, 600);
+
+      final longParagraph = List.filled(20, 'نص طويل لقراءة القطمارس اليومي من الكتاب المقدس.').join(' ');
+      final longFixture = {
+        ...sampleFixture,
+        'sections': [
+          {
+            'key': 'vespers',
+            'titleAr': 'العشية',
+            'titleEn': 'Vespers',
+            'readings': [
+              {
+                'kind': 'psalm',
+                'titleAr': 'المزمور',
+                'titleEn': 'Psalm',
+                'refAr': 'مزامير 144:5,7',
+                'refEn': 'Psalms 144:5,7',
+                'textAr': longParagraph,
+                'textEn': longParagraph,
+              },
+              {
+                'kind': 'gospel',
+                'titleAr': 'الإنجيل',
+                'titleEn': 'Gospel',
+                'refAr': 'لوقا 7:36-50',
+                'refEn': 'Luke 7:36-50',
+                'textAr': longParagraph,
+                'textEn': longParagraph,
+              },
+            ],
+          },
+          {
+            'key': 'liturgy',
+            'titleAr': 'القداس',
+            'titleEn': 'Liturgy',
+            'readings': [
+              {
+                'kind': 'pauline',
+                'titleAr': 'البولس',
+                'titleEn': 'Pauline Epistle',
+                'refAr': 'رومية 3:1-31',
+                'refEn': 'Romans 3:1-31',
+                'textAr': longParagraph,
+                'textEn': longParagraph,
+              },
+              {
+                'kind': 'gospel',
+                'titleAr': 'الإنجيل',
+                'titleEn': 'Gospel',
+                'refAr': 'يوحنا 15:1-12',
+                'refEn': 'John 15:1-12',
+                'textAr': longParagraph,
+                'textEn': longParagraph,
+              },
+            ],
+          },
+        ],
+      };
+
+      SharedPreferences.setMockInitialValues({
+        'church_portal_readings_2026-11-08': jsonEncode(longFixture),
+      });
+
+      await tester.pumpWidget(buildTestWidget(
+        installEnv: FakeInstallEnv(),
+        dateIso: '2026-11-08',
+        locale: const Locale('ar'),
+      ));
+      await tester.pumpAndSettle();
+
+      bool isChipSelected(String id) {
+        final chip = find.byKey(ValueKey('jumpChip_$id'));
+        final mat = tester.widget<Material>(
+          find.ancestor(of: chip, matching: find.byType(Material)).first,
+        );
+        final pal = Theme.of(tester.element(chip)).extension<OccasionColors>()!;
+        return mat.color == pal.primary;
+      }
+
+      // Initially Vespers is selected.
+      expect(isChipSelected('section_vespers'), isTrue);
+      expect(isChipSelected('reading_liturgy_1'), isFalse);
+
+      // Manually scroll down until the Liturgy Gospel card reaches near the top.
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('reading_liturgy_1')),
+        250,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, -350));
+      await tester.pumpAndSettle();
+
+      expect(isChipSelected('reading_liturgy_1'), isTrue);
+      expect(isChipSelected('section_vespers'), isFalse);
+
+      // Tap Vespers chip -> jumps back to top and keeps Vespers active.
+      final vespersChip = find.byKey(const ValueKey('jumpChip_section_vespers'));
+      await tester.ensureVisible(vespersChip);
+      await tester.pumpAndSettle();
+      await tester.tap(vespersChip);
+      await tester.pumpAndSettle();
+
+      expect(isChipSelected('section_vespers'), isTrue);
+    });
   });
 }
 

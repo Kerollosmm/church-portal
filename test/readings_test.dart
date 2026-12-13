@@ -439,6 +439,208 @@ void main() {
     });
   });
 
+  group('formatBidiScriptureRef', () {
+    test('isolates every trailing numeric range in single and multi-passage Arabic refs', () {
+      expect(formatBidiScriptureRef('', isRtl: true), '');
+      expect(formatBidiScriptureRef('متى 10:24-33', isRtl: true), 'متى \u206610:24-33\u2069');
+      expect(
+        formatBidiScriptureRef('1 كورنثوس 12: 1-11', isRtl: true),
+        '1 كورنثوس \u206612: 1-11\u2069',
+      );
+      expect(
+        formatBidiScriptureRef('مزامير 144:5,7; مزامير 145:1-3', isRtl: true),
+        'مزامير \u2066144:5,7\u2069; مزامير \u2066145:1-3\u2069',
+      );
+      expect(
+        formatBidiScriptureRef('1 كورنثوس 12: 1-11; 2 كورنثوس 4: 6-10', isRtl: true),
+        '1 كورنثوس \u206612: 1-11\u2069; 2 كورنثوس \u20664: 6-10\u2069',
+      );
+      expect(
+        formatBidiScriptureRef('يوحنا ٣: ١٦; رومية ٨: ٢٨', isRtl: true),
+        'يوحنا \u2066٣: ١٦\u2069; رومية \u2066٨: ٢٨\u2069',
+      );
+      expect(formatBidiScriptureRef('1 كورنثوس', isRtl: true), '1 كورنثوس');
+      expect(
+        formatBidiScriptureRef('1 Corinthians 12:1-11; 2 Corinthians 4:6-10', isRtl: false),
+        '1 Corinthians 12:1-11; 2 Corinthians 4:6-10',
+      );
+    });
+  });
+
+  group('ReadingItem RTL fallback helpers', () {
+    test('detects RTL in Arabic mode and when English fields fall back to Arabic', () {
+      const arabicFallback = ReadingItem(
+        kind: 'psalm',
+        titleAr: 'المزمور',
+        titleEn: 'Psalm',
+        refAr: 'مزامير 23:1-3',
+        refEn: '',
+        introAr: 'مزمور لداود',
+        introEn: '',
+        textAr: 'الرَّبُّ رَاعِيَّ',
+        textEn: '',
+        conclusionAr: 'هللويا',
+        conclusionEn: '',
+      );
+
+      expect(arabicFallback.isReferenceRtl(true), isTrue);
+      expect(arabicFallback.isIntroRtl(true), isTrue);
+      expect(arabicFallback.isTextRtl(true), isTrue);
+      expect(arabicFallback.isConclusionRtl(true), isTrue);
+
+      expect(arabicFallback.isReferenceRtl(false), isTrue);
+      expect(arabicFallback.isIntroRtl(false), isTrue);
+      expect(arabicFallback.isTextRtl(false), isTrue);
+      expect(arabicFallback.isConclusionRtl(false), isTrue);
+
+      const bilingual = ReadingItem(
+        kind: 'gospel',
+        titleAr: 'الإنجيل',
+        titleEn: 'Gospel',
+        refAr: 'يوحنا 3:16',
+        refEn: 'John 3:16',
+        introAr: 'مقدمة',
+        introEn: 'Intro',
+        textAr: 'نص',
+        textEn: 'English text',
+        conclusionAr: 'خاتمة',
+        conclusionEn: 'Conclusion',
+      );
+
+      expect(bilingual.isReferenceRtl(false), isFalse);
+      expect(bilingual.isIntroRtl(false), isFalse);
+      expect(bilingual.isTextRtl(false), isFalse);
+      expect(bilingual.isConclusionRtl(false), isFalse);
+
+      const mixedRefsOnly = ReadingItem(
+        kind: 'pauline',
+        titleAr: 'البولس',
+        titleEn: 'Pauline Epistle',
+        refAr: 'رومية 8:1',
+        refEn: 'Romans 8:1',
+        introAr: '',
+        introEn: '',
+        textAr: 'نص عربي',
+        textEn: '',
+        conclusionAr: '',
+        conclusionEn: '',
+      );
+
+      expect(mixedRefsOnly.isReferenceRtl(false), isFalse);
+      expect(mixedRefsOnly.isIntroRtl(false), isFalse);
+      expect(mixedRefsOnly.isTextRtl(false), isTrue);
+      expect(mixedRefsOnly.isConclusionRtl(false), isFalse);
+    });
+  });
+
+  group('resolveActiveReadingsOutlineId', () {
+    const outline = [
+      ReadingsOutlineEntry(id: 'section_vespers', sectionKey: 'vespers', labelAr: 'العشية', labelEn: 'Vespers'),
+      ReadingsOutlineEntry(id: 'section_liturgy', sectionKey: 'liturgy', labelAr: 'القداس', labelEn: 'Liturgy'),
+      ReadingsOutlineEntry(
+        id: 'reading_liturgy_0',
+        sectionKey: 'liturgy',
+        readingIndex: 0,
+        kind: 'pauline',
+        labelAr: 'البولس',
+        labelEn: 'Pauline',
+      ),
+      ReadingsOutlineEntry(
+        id: 'reading_liturgy_1',
+        sectionKey: 'liturgy',
+        readingIndex: 1,
+        kind: 'gospel',
+        labelAr: 'الإنجيل',
+        labelEn: 'Gospel',
+      ),
+    ];
+
+    test('handles empty outline, top-of-scroll reset, progressive scroll, and unmounted anchors', () {
+      expect(
+        resolveActiveReadingsOutlineId(
+          outline: const [],
+          anchorTops: const {},
+          thresholdY: 120,
+          scrollOffset: 0,
+        ),
+        isNull,
+      );
+
+      expect(
+        resolveActiveReadingsOutlineId(
+          outline: outline,
+          anchorTops: const {'section_liturgy': 80},
+          thresholdY: 120,
+          scrollOffset: 24.0,
+        ),
+        'section_vespers',
+      );
+
+      expect(
+        resolveActiveReadingsOutlineId(
+          outline: outline,
+          anchorTops: const {
+            'section_vespers': -200,
+            'section_liturgy': 110,
+            'reading_liturgy_0': 200,
+          },
+          thresholdY: 120,
+          scrollOffset: 300,
+        ),
+        'section_liturgy',
+      );
+
+      expect(
+        resolveActiveReadingsOutlineId(
+          outline: outline,
+          anchorTops: const {
+            'reading_liturgy_0': 90,
+            'reading_liturgy_1': 450,
+          },
+          thresholdY: 120,
+          scrollOffset: 600,
+        ),
+        'reading_liturgy_0',
+      );
+
+      // Earlier anchor scrolled off and unmounted; next mounted anchor still below threshold.
+      expect(
+        resolveActiveReadingsOutlineId(
+          outline: outline,
+          anchorTops: const {
+            'section_liturgy': 320,
+            'reading_liturgy_0': 480,
+          },
+          thresholdY: 120,
+          scrollOffset: 200,
+        ),
+        'section_vespers',
+      );
+
+      // First anchor mounted below threshold.
+      expect(
+        resolveActiveReadingsOutlineId(
+          outline: outline,
+          anchorTops: const {'section_vespers': 180},
+          thresholdY: 120,
+          scrollOffset: 40,
+        ),
+        'section_vespers',
+      );
+
+      // No anchors mounted while scrolled past 24.0 -> preserve current active id.
+      expect(
+        resolveActiveReadingsOutlineId(
+          outline: outline,
+          anchorTops: const {},
+          thresholdY: 120,
+          scrollOffset: 900,
+        ),
+        isNull,
+      );
+    });
+  });
+
   group('ReadingsStore', () {
     test('returns cached readings without network call', () async {
       SharedPreferences.setMockInitialValues({
