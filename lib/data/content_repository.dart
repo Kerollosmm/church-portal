@@ -857,16 +857,20 @@ Query<Map<String, dynamic>> publicContentQuery(
 /// yet) every stream serves the bundled seed; if a query fails (permissions,
 /// network with empty cache, ...) that stream falls back to the seed too.
 class FirestoreRepository implements ContentRepository {
+  static const defaultContactSubmitTimeout = Duration(seconds: 15);
+
   final FirebaseFirestore db;
   final Future<SeedData> Function() _loadSeed;
   SeedData? _seed;
   Future<SeedData>? _seedPending;
   final bool Function()? isOffline;
+  final Duration contactSubmitTimeout;
   FirestoreRepository(
     this.db,
     SeedData? seed, {
     this.isOffline,
     Future<SeedData> Function()? loadSeed,
+    this.contactSubmitTimeout = defaultContactSubmitTimeout,
   })  : _seed = seed,
         _loadSeed = loadSeed ?? SeedData.load;
 
@@ -1222,23 +1226,44 @@ class FirestoreRepository implements ContentRepository {
     });
     final commitFuture = batch.commit();
     if (isOffline?.call() ?? false) {
-      var done = false;
-      String outcome;
-      try {
-        outcome = await Future.any<String>([
-          commitFuture.then((_) => 'sent'),
-          _waitForPendingWrite(msgRef, isDone: () => done).then((observed) => observed ? 'queued' : 'unobserved'),
-        ]);
-      } finally {
-        done = true;
-      }
-      if (outcome == 'sent') return ContactSubmitResult.sent;
-      if (outcome == 'queued') {
-        return ContactSubmitResult.queuedOffline(msgId: msgRef.id, pendingCommit: commitFuture);
-      }
+      final result = await _checkQueuedOrSent(commitFuture, msgRef);
+      if (result != null) return result;
     }
-    await commitFuture.timeout(const Duration(seconds: 15));
-    return ContactSubmitResult.sent;
+    try {
+      await commitFuture.timeout(contactSubmitTimeout);
+      return ContactSubmitResult.sent;
+    } on TimeoutException {
+      // On slow / lie-fi networks where navigator.onLine stays true, Firestore
+      // may still have queued the batch in local persistence before the 15 s
+      // timeout fired. Hand off to the pending-write queue so the marker is
+      // persisted and commitFuture is observed; otherwise absorb late errors
+      // on the orphaned future before propagating TimeoutException (ADR-181).
+      final result = await _checkQueuedOrSent(commitFuture, msgRef);
+      if (result != null) return result;
+      commitFuture.ignore();
+      rethrow;
+    }
+  }
+
+  static Future<ContactSubmitResult?> _checkQueuedOrSent(
+    Future<void> commitFuture,
+    DocumentReference<Map<String, dynamic>> msgRef,
+  ) async {
+    var done = false;
+    String outcome;
+    try {
+      outcome = await Future.any<String>([
+        commitFuture.then((_) => 'sent'),
+        _waitForPendingWrite(msgRef, isDone: () => done).then((observed) => observed ? 'queued' : 'unobserved'),
+      ]);
+    } finally {
+      done = true;
+    }
+    if (outcome == 'sent') return ContactSubmitResult.sent;
+    if (outcome == 'queued') {
+      return ContactSubmitResult.queuedOffline(msgId: msgRef.id, pendingCommit: commitFuture);
+    }
+    return null;
   }
 
   @override
