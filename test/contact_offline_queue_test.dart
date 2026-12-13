@@ -9,6 +9,7 @@ import 'package:church_portal/data/content_repository.dart';
 import 'package:church_portal/data/firebase_bootstrap.dart';
 import 'package:church_portal/data/seed_data.dart';
 import 'package:church_portal/domain/cairo_time.dart';
+import 'package:church_portal/domain/contact_categories.dart';
 import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/router.dart';
 import 'package:church_portal/state/providers.dart';
@@ -857,13 +858,18 @@ void main() {
       await tester.tap(find.byKey(const Key('contactSendButton')));
       await tester.pump();
 
-      // Attempt 1 failed with permission-denied -> waiting 11 s with draft preserved, «جارٍ الإرسال…», and immediate countdown banner.
+      // Attempt 1 failed with permission-denied -> waiting 11 s with draft preserved,
+      // «جارٍ الإرسال…» on the button, and immediate live countdown notice (no "busy" wording).
       expect(repo.submitCount, 1);
       expect(find.text('جارٍ الإرسال…'), findsOneWidget);
       expect(find.text(msgText), findsOneWidget);
       final retryBanner = find.byKey(const Key('contactStatusBanner'));
       expect(retryBanner, findsOneWidget);
       expect(find.descendant(of: retryBanner, matching: find.textContaining('١١')), findsOneWidget);
+      final retryBannerText =
+          tester.widget<Text>(find.descendant(of: retryBanner, matching: find.byType(Text))).data!;
+      expect(retryBannerText.toLowerCase(), isNot(contains('busy')));
+      expect(retryBannerText, isNot(contains('مشغول')));
       expect(tester.widget<FilledButton>(find.byKey(const Key('contactSendButton'))).onPressed, isNull);
 
       // At 10 s it must still be waiting (no second attempt yet), countdown at ١.
@@ -1448,6 +1454,492 @@ void main() {
       await tester.pump();
 
       expect(queueBuilds, 0);
+    });
+  });
+
+  group('PR-13.4b Contextual post-submit confirmation, retry notice, and banner scroll', () {
+    Future<void> pumpContextualForm(
+      WidgetTester tester, {
+      required SeedData seed,
+      required _QueuedContactRepo repo,
+      required _FakeConnectivityEnv env,
+      Locale locale = const Locale('ar'),
+      Size surfaceSize = const Size(400, 960),
+      Stream<ContactSettings>? contactSettingsStream,
+      ScrollController? scrollController,
+      bool disableAnimations = false,
+    }) async {
+      await tester.binding.setSurfaceSize(surfaceSize);
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      await tester.pumpWidget(
+        ProviderScope(
+          key: ValueKey('ctx-${locale.languageCode}-${surfaceSize.height}-$disableAnimations'),
+          overrides: [
+            firebaseStatusProvider.overrideWithValue(const FirebaseStatus(available: true)),
+            repositoryProvider.overrideWithValue(repo),
+            featuresStreamProvider.overrideWith((_) => Stream.value(seed.features)),
+            settingsProvider.overrideWith((_) => Stream.value(seed.settings)),
+            if (contactSettingsStream != null)
+              contactSettingsProvider.overrideWith((_) => contactSettingsStream),
+            dailyVersesProvider.overrideWith((_) async => const []),
+            nowProvider.overrideWith((_) => Stream.value(CairoTime.at(2026, 12, 10, 12 * 60).toUtc())),
+            connectivityEnvProvider.overrideWithValue(env),
+            connectivityProvider.overrideWith((_) => Stream.value(env.online)),
+          ],
+          child: MaterialApp(
+            locale: locale,
+            theme: buildTheme(locale),
+            supportedLocales: const [Locale('ar'), Locale('en')],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(context).copyWith(disableAnimations: disableAnimations),
+              child: child!,
+            ),
+            home: Scaffold(
+              body: SingleChildScrollView(
+                controller: scrollController,
+                child: const ContactForm(),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    test('ContactQueueNotifier preserves non-PII ContactSubmissionSummary across immediate and offline-synced transitions',
+        () async {
+      final seed = _loadSeed();
+      final repo = _QueuedContactRepo(seed)..queueNext = false;
+      final env = _FakeConnectivityEnv(online: true);
+      final container = ProviderContainer(
+        overrides: [
+          repositoryProvider.overrideWithValue(repo),
+          connectivityEnvProvider.overrideWithValue(env),
+          connectivityProvider.overrideWith((_) => Stream.value(true)),
+        ],
+      );
+      addTearDown(() {
+        env.dispose();
+        container.dispose();
+      });
+
+      const bookingDraft = ContactDraft(
+        name: 'مينا',
+        phone: '01012345678',
+        message: 'طلب حجز قاعة',
+        slot: 'c2',
+        bookingType: 'wedding',
+        preferredDate: '2026-12-20',
+        consented: true,
+      );
+
+      // Immediate online send preserves summary and drops draft (no PII).
+      await container.read(contactQueueProvider.notifier).submit(
+            const ContactSubmissionRequest(
+              payload: {'category': 'c2', 'kind': 'booking', 'message': 'طلب حجز قاعة'},
+              lang: 'ar',
+              draft: bookingDraft,
+            ),
+          );
+      final onlineState = container.read(contactQueueProvider);
+      expect(onlineState.phase, ContactQueuePhase.sent);
+      expect(onlineState.draft, isNull);
+      expect(
+        onlineState.summary,
+        const ContactSubmissionSummary(
+          anonymous: false,
+          slot: 'c2',
+          bookingType: 'wedding',
+          preferredDate: '2026-12-20',
+        ),
+      );
+
+      // Offline queued -> synced preserves anonymous summary and drops draft.
+      final commit = Completer<void>();
+      repo
+        ..queueNext = true
+        ..nextCommit = commit;
+      const anonDraft = ContactDraft(
+        message: 'شكوى مجهولة',
+        slot: 'c3',
+        anonymous: true,
+        consented: true,
+      );
+      await container.read(contactQueueProvider.notifier).submit(
+            const ContactSubmissionRequest(
+              payload: {'category': 'c3', 'kind': 'complaint', 'anonymous': true, 'message': 'شكوى مجهولة'},
+              lang: 'ar',
+              draft: anonDraft,
+            ),
+          );
+      expect(container.read(contactQueueProvider).phase, ContactQueuePhase.pending);
+      expect(
+        container.read(contactQueueProvider).summary,
+        const ContactSubmissionSummary(anonymous: true, slot: 'c3'),
+      );
+
+      commit.complete();
+      await _flushAsyncSteps();
+      final syncedState = container.read(contactQueueProvider);
+      expect(syncedState.phase, ContactQueuePhase.sent);
+      expect(syncedState.draft, isNull);
+      expect(syncedState.summary, const ContactSubmissionSummary(anonymous: true, slot: 'c3'));
+    });
+
+    testWidgets('online anonymous submission shows non-reply confirmation in AR and EN', (tester) async {
+      for (final (locale, complaintLabel, expectedCopy) in [
+        (
+          const Locale('ar'),
+          'شكوى',
+          'تم إرسال رسالتك دون ذكر الاسم. شكرًا لك؛ لن نتمكن من الرد عليك لعدم حفظ بيانات تواصل.',
+        ),
+        (
+          const Locale('en'),
+          'Complaint',
+          'Your anonymous message has been sent. Thank you — no contact details were stored, so we cannot reply.',
+        ),
+      ]) {
+        resetContactRateLimiterForTest();
+        final seed = _loadSeed();
+        final repo = _QueuedContactRepo(seed)..queueNext = false;
+        final env = _FakeConnectivityEnv(online: true);
+        addTearDown(env.dispose);
+
+        await pumpContextualForm(tester, seed: seed, repo: repo, env: env, locale: locale);
+
+        // Select complaint category and enable anonymous switch.
+        await tester.tap(find.byKey(const Key('contactCategory')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(complaintLabel).last);
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byKey(const Key('anonSwitch')));
+        await tester.pumpAndSettle();
+
+        final visibleFields = find.descendant(of: find.byType(ContactForm), matching: find.byType(TextField));
+        expect(visibleFields, findsOneWidget);
+        await tester.enterText(visibleFields.first, 'رسالة مجهولة للمتابعة فقط');
+        await tester.pumpAndSettle();
+
+        final consent = find.descendant(of: find.byType(ContactForm), matching: find.byType(Checkbox));
+        await tester.ensureVisible(consent);
+        await tester.tap(consent);
+        await tester.pumpAndSettle();
+
+        await tester.ensureVisible(find.byKey(const Key('contactSendButton')));
+        await tester.tap(find.byKey(const Key('contactSendButton')));
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('contactStatusBanner')), findsOneWidget);
+        expect(find.text(expectedCopy), findsOneWidget);
+        expect(find.textContaining('سنتواصل معك'), findsNothing);
+        expect(find.textContaining('get back to you'), findsNothing);
+      }
+    });
+
+    testWidgets('offline-synced anonymous submission shows anonymous confirmation after commit', (tester) async {
+      final seed = _loadSeed();
+      final commit = Completer<void>();
+      final repo = _QueuedContactRepo(seed)
+        ..queueNext = true
+        ..nextCommit = commit;
+      final env = _FakeConnectivityEnv(online: false);
+      addTearDown(env.dispose);
+
+      await pumpContextualForm(tester, seed: seed, repo: repo, env: env, locale: const Locale('ar'));
+
+      await tester.tap(find.byKey(const Key('contactCategory')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('اقتراح').last);
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('anonSwitch')));
+      await tester.pumpAndSettle();
+
+      final visibleFields = find.descendant(of: find.byType(ContactForm), matching: find.byType(TextField));
+      await tester.enterText(visibleFields.first, 'اقتراح مجهول أثناء انقطاع الإنترنت');
+      await tester.pumpAndSettle();
+
+      final consent = find.descendant(of: find.byType(ContactForm), matching: find.byType(Checkbox));
+      await tester.ensureVisible(consent);
+      await tester.tap(consent);
+      await tester.pumpAndSettle();
+
+      await tester.ensureVisible(find.byKey(const Key('contactSendButton')));
+      await tester.tap(find.byKey(const Key('contactSendButton')));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('contactQueuedStatus')), findsOneWidget);
+
+      commit.complete();
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('contactStatusBanner')), findsOneWidget);
+      expect(
+        find.text('تم إرسال رسالتك دون ذكر الاسم. شكرًا لك؛ لن نتمكن من الرد عليك لعدم حفظ بيانات تواصل.'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('online and offline-synced hall booking confirmations summarize occasion and date (AR & EN)',
+        (tester) async {
+      for (final (locale, categoryLabel, expectedText, offline) in [
+        (
+          const Locale('ar'),
+          'حجز قاعة',
+          'تم إرسال طلب حجز (فرح) بتاريخ ٢٠ ديسمبر ٢٠٢٦. سيتواصل معك مكتب الكنيسة لتأكيد الموعد.',
+          false,
+        ),
+        (
+          const Locale('en'),
+          'Hall booking',
+          'Booking request (Wedding) for 20 Dec 2026 sent. The church office will contact you to confirm.',
+          true,
+        ),
+      ]) {
+        resetContactRateLimiterForTest();
+        final seed = _loadSeed();
+        final commit = Completer<void>();
+        final repo = _QueuedContactRepo(seed)
+          ..queueNext = offline
+          ..nextCommit = offline ? commit : null;
+        final env = _FakeConnectivityEnv(online: !offline);
+        addTearDown(env.dispose);
+
+        await pumpContextualForm(
+          tester,
+          seed: seed,
+          repo: repo,
+          env: env,
+          locale: locale,
+          surfaceSize: const Size(600, 960),
+        );
+
+        // Choose hall booking category.
+        await tester.tap(find.byKey(const Key('contactCategory')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(categoryLabel).last);
+        await tester.pumpAndSettle();
+
+        // Pick wedding subtype.
+        await tester.tap(find.byKey(const ValueKey('subtype-wedding')));
+        await tester.pumpAndSettle();
+
+        // Pick preferred date 2026-12-20 via date picker.
+        await tester.tap(find.byKey(const Key('preferredDate')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('20'));
+        await tester.pumpAndSettle();
+        final okLabel = locale.languageCode == 'ar' ? 'حسنًا' : 'OK';
+        await tester.tap(find.text(okLabel));
+        await tester.pumpAndSettle();
+
+        // Pick preferred time via time picker (required by ADR-178).
+        await tester.tap(find.byKey(const Key('preferredTime')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(okLabel));
+        await tester.pumpAndSettle();
+
+        // Visible text fields: preferredDate(0), preferredTime(1), name(2), phone(3), email(4), message(5).
+        final fields = find.descendant(of: find.byType(ContactForm), matching: find.byType(TextField));
+        await tester.ensureVisible(fields.at(2));
+        await tester.enterText(fields.at(2), 'مينا عاطف');
+        await tester.ensureVisible(fields.at(3));
+        await tester.enterText(fields.at(3), '01012345678');
+        await tester.ensureVisible(fields.at(5));
+        await tester.enterText(fields.at(5), 'طلب حجز قاعة للمناسبة');
+        await tester.pumpAndSettle();
+
+        final consent = find.descendant(of: find.byType(ContactForm), matching: find.byType(Checkbox));
+        await tester.ensureVisible(consent);
+        await tester.tap(consent);
+        await tester.pumpAndSettle();
+
+        await tester.ensureVisible(find.byKey(const Key('contactSendButton')));
+        await tester.tap(find.byKey(const Key('contactSendButton')));
+        await tester.pumpAndSettle();
+
+        if (offline) {
+          expect(find.byKey(const Key('contactQueuedStatus')), findsOneWidget);
+          commit.complete();
+          await tester.pumpAndSettle();
+        }
+
+        expect(find.byKey(const Key('contactStatusBanner')), findsOneWidget);
+        expect(find.text(expectedText), findsOneWidget);
+      }
+    });
+
+    testWidgets('mid-queue category/subtype removal falls back gracefully and preserves user edits', (tester) async {
+      final seed = _loadSeed();
+      final commit = Completer<void>();
+      final repo = _QueuedContactRepo(seed)
+        ..queueNext = true
+        ..nextCommit = commit;
+      final env = _FakeConnectivityEnv(online: false);
+      final settingsCtl = StreamController<ContactSettings>.broadcast();
+      addTearDown(() {
+        env.dispose();
+        settingsCtl.close();
+      });
+
+      const initialSettings = ContactSettings([
+        ContactCategory(slot: 'c1', labelAr: 'استفسار عام', labelEn: 'General inquiry', order: 10),
+        ContactCategory(
+          slot: 'c2',
+          labelAr: 'حجز قاعة',
+          labelEn: 'Hall booking',
+          kind: ContactKinds.booking,
+          order: 20,
+          subtypes: [ContactSubtype('gala', 'حفل خاص', 'Special gala')],
+        ),
+      ]);
+
+      await pumpContextualForm(
+        tester,
+        seed: seed,
+        repo: repo,
+        env: env,
+        locale: const Locale('en'),
+        surfaceSize: const Size(600, 960),
+        contactSettingsStream: settingsCtl.stream,
+      );
+      settingsCtl.add(initialSettings);
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('contactCategory')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Hall booking').last);
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('subtype-gala')));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('preferredDate')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('20'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('OK'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('preferredTime')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('OK'));
+      await tester.pumpAndSettle();
+
+      final fields = find.descendant(of: find.byType(ContactForm), matching: find.byType(TextField));
+      await tester.enterText(fields.at(2), 'Mina Atef');
+      await tester.enterText(fields.at(3), '01012345678');
+      await tester.enterText(fields.at(5), 'Initial booking notes');
+      await tester.pumpAndSettle();
+
+      final consent = find.descendant(of: find.byType(ContactForm), matching: find.byType(Checkbox));
+      await tester.ensureVisible(consent);
+      await tester.tap(consent);
+      await tester.pumpAndSettle();
+
+      await tester.ensureVisible(find.byKey(const Key('contactSendButton')));
+      await tester.tap(find.byKey(const Key('contactSendButton')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('contactQueuedStatus')), findsOneWidget);
+
+      // Visitor edits message while queued, and admin removes the booking category mid-queue.
+      await tester.enterText(fields.at(5), 'Draft for a follow-up message');
+      await tester.pumpAndSettle();
+      settingsCtl.add(const ContactSettings([
+        ContactCategory(slot: 'c1', labelAr: 'استفسار عام', labelEn: 'General inquiry', order: 10),
+      ]));
+      await tester.pumpAndSettle();
+
+      commit.complete();
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(find.byKey(const Key('contactStatusBanner')), findsOneWidget);
+      expect(
+        find.text('Booking request (gala) for 20 Dec 2026 sent. The church office will contact you to confirm.'),
+        findsOneWidget,
+      );
+      expect(find.text('Draft for a follow-up message'), findsOneWidget);
+    });
+
+    testWidgets('English 11s permission-denied retry shows live countdown banner without busy wording', (tester) async {
+      final seed = _loadSeed();
+      final repo = _QueuedContactRepo(seed)
+        ..queueNext = false
+        ..scriptedFailures.add(
+          FirebaseException(plugin: 'cloud_firestore', code: 'permission-denied', message: 'Missing permissions'),
+        );
+      final env = _FakeConnectivityEnv(online: true);
+      addTearDown(env.dispose);
+
+      await pumpContextualForm(tester, seed: seed, repo: repo, env: env, locale: const Locale('en'));
+
+      await _fillValidContactForm(tester, message: 'Message hitting throttle window');
+      await tester.tap(find.byKey(const Key('contactSendButton')));
+      await tester.pump();
+
+      expect(repo.submitCount, 1);
+      final retryBanner = find.byKey(const Key('contactStatusBanner'));
+      expect(retryBanner, findsOneWidget);
+      final retryText = tester.widget<Text>(find.descendant(of: retryBanner, matching: find.byType(Text))).data!;
+      expect(retryText, contains('Retrying send in 11s'));
+      expect(retryText.toLowerCase(), isNot(contains('busy')));
+      expect(find.text('Sending…'), findsOneWidget);
+
+      await tester.pump(const Duration(seconds: 11));
+      await tester.pumpAndSettle();
+
+      expect(repo.submitCount, 2);
+      expect(find.text('Message sent. Thank you — we will get back to you soon.'), findsOneWidget);
+    });
+
+    testWidgets('status banner scrolls into view when it appears in a short viewport (respecting disableAnimations)',
+        (tester) async {
+      for (final disableAnimations in [false, true]) {
+        resetContactRateLimiterForTest();
+        final seed = _loadSeed();
+        final repo = _QueuedContactRepo(seed)..queueNext = false;
+        final env = _FakeConnectivityEnv(online: true);
+        final scrollController = ScrollController();
+        addTearDown(() {
+          env.dispose();
+          scrollController.dispose();
+        });
+
+        await pumpContextualForm(
+          tester,
+          seed: seed,
+          repo: repo,
+          env: env,
+          locale: const Locale('ar'),
+          surfaceSize: const Size(390, 460),
+          scrollController: scrollController,
+          disableAnimations: disableAnimations,
+        );
+
+        await _fillValidContactForm(tester, message: 'رسالة لاختبار التمرير التلقائي');
+
+        // Scroll back to the top so the bottom status banner will render off-screen when created.
+        scrollController.jumpTo(0);
+        await tester.pumpAndSettle();
+        expect(scrollController.offset, 0);
+
+        // Trigger submit directly via the button's onPressed to simulate tapping while scrolled near top
+        // or when the newly inserted status banner expands below the viewport fold.
+        final btn = tester.widget<FilledButton>(find.byKey(const Key('contactSendButton')));
+        btn.onPressed!.call();
+        await tester.pumpAndSettle();
+
+        final bannerFinder = find.byKey(const Key('contactStatusBanner'));
+        expect(bannerFinder, findsOneWidget);
+        expect(scrollController.offset, greaterThan(0));
+        final bannerRect = tester.getRect(bannerFinder);
+        expect(bannerRect.top, greaterThanOrEqualTo(0));
+        expect(bannerRect.bottom, lessThanOrEqualTo(460));
+      }
     });
   });
 }

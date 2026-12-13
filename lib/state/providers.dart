@@ -1005,12 +1005,49 @@ class ContactDraft {
   });
 }
 
+/// Non-PII submission metadata preserved across [ContactQueueState] transitions
+/// so post-submit confirmation copy reflects anonymous and booking flows
+/// without retaining visitor identity or message text (ADR-034, ADR-180).
+@immutable
+class ContactSubmissionSummary {
+  final bool anonymous;
+  final String? slot;
+  final String bookingType;
+  final String preferredDate;
+
+  const ContactSubmissionSummary({
+    this.anonymous = false,
+    this.slot,
+    this.bookingType = '',
+    this.preferredDate = '',
+  });
+
+  factory ContactSubmissionSummary.fromDraft(ContactDraft draft) => ContactSubmissionSummary(
+        anonymous: draft.anonymous,
+        slot: draft.slot,
+        bookingType: draft.bookingType,
+        preferredDate: draft.preferredDate,
+      );
+
+  @override
+  bool operator ==(Object other) =>
+      other is ContactSubmissionSummary &&
+      other.anonymous == anonymous &&
+      other.slot == slot &&
+      other.bookingType == bookingType &&
+      other.preferredDate == preferredDate;
+
+  @override
+  int get hashCode => Object.hash(anonymous, slot, bookingType, preferredDate);
+}
+
 enum ContactQueuePhase { idle, pending, sent, failed }
 
 @immutable
 class ContactQueueState {
   final ContactQueuePhase phase;
   final ContactDraft? draft;
+  final ContactSubmissionSummary? summary;
   final bool hasPendingWrites;
   final bool hasUnverifiedPrevious;
   final Object? error;
@@ -1018,16 +1055,21 @@ class ContactQueueState {
   const ContactQueueState({
     this.phase = ContactQueuePhase.idle,
     this.draft,
+    this.summary,
     this.hasPendingWrites = false,
     this.hasUnverifiedPrevious = false,
     this.error,
   });
 
-  ContactQueueState asSent() => const ContactQueueState(phase: ContactQueuePhase.sent);
+  ContactQueueState asSent([ContactSubmissionSummary? summary]) => ContactQueueState(
+        phase: ContactQueuePhase.sent,
+        summary: summary,
+      );
 
-  ContactQueueState asPending(ContactDraft draft) => ContactQueueState(
+  ContactQueueState asPending(ContactDraft draft, [ContactSubmissionSummary? summary]) => ContactQueueState(
         phase: ContactQueuePhase.pending,
         draft: draft,
+        summary: summary ?? ContactSubmissionSummary.fromDraft(draft),
         hasPendingWrites: true,
       );
 
@@ -1040,6 +1082,7 @@ class ContactQueueState {
   ContactQueueState withUnverifiedPrevious(bool value) => ContactQueueState(
         phase: phase,
         draft: draft,
+        summary: summary,
         hasPendingWrites: hasPendingWrites,
         hasUnverifiedPrevious: value,
         error: error,
@@ -1051,6 +1094,7 @@ class ContactSubmissionRequest {
   final Map<String, dynamic> payload;
   final String lang;
   final ContactDraft draft;
+  final ContactSubmissionSummary? summary;
   final VoidCallback? onSynced;
   final VoidCallback? onRejected;
 
@@ -1058,9 +1102,12 @@ class ContactSubmissionRequest {
     required this.payload,
     required this.lang,
     required this.draft,
+    this.summary,
     this.onSynced,
     this.onRejected,
   });
+
+  ContactSubmissionSummary get resolvedSummary => summary ?? ContactSubmissionSummary.fromDraft(draft);
 }
 
 @visibleForTesting
@@ -1246,7 +1293,7 @@ class ContactQueueNotifier extends Notifier<ContactQueueState> {
     }
     request.onSynced?.call();
     if (_isStale(gen)) return;
-    state = state.asSent();
+    state = state.asSent(request.resolvedSummary);
   }
 
   Future<void> _queueOfflineSubmission(
@@ -1257,7 +1304,7 @@ class ContactQueueNotifier extends Notifier<ContactQueueState> {
     _markerWrittenInSession = true;
     await _markerStore.save(result.msgId);
     if (_isStale(gen)) return;
-    state = state.asPending(request.draft);
+    state = state.asPending(request.draft, request.resolvedSummary);
     final pending = result.pendingCommit;
     if (pending != null) {
       unawaited(_observePendingCommit(pending, request, gen));
@@ -1287,6 +1334,6 @@ class ContactQueueNotifier extends Notifier<ContactQueueState> {
     await _markerStore.clear();
     if (_isStale(gen)) return;
     request.onSynced?.call();
-    state = state.asSent();
+    state = state.asSent(request.resolvedSummary);
   }
 }
