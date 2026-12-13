@@ -114,7 +114,7 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
             (states) => states.contains(WidgetState.selected) ? pal.onBar : pal.primary,
           ),
           side: WidgetStatePropertyAll(BorderSide(color: pal.ornamentLine)),
-          textStyle: const WidgetStatePropertyAll(TextStyle(fontWeight: FontWeight.w800)),
+          textStyle: const WidgetStatePropertyAll(TextStyle(fontFamily: AppFonts.body, fontWeight: FontWeight.w800)),
           padding: const WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 12, vertical: 12)),
           minimumSize: const WidgetStatePropertyAll(Size(0, 48)),
         ),
