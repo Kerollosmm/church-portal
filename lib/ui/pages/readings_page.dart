@@ -24,6 +24,8 @@ import '../widgets/cards.dart' show EdgeAccent, whatsappGreen;
 import '../widgets/common.dart' show BootSafeSpinner, SkeletonList;
 import 'readings_widgets.dart';
 
+export '../../domain/readings.dart' show formatBidiScriptureRef;
+
 /// Max reading column width on desktop/tablet screens (comfortable reading measure).
 const double kReadingsMaxWidth = 800;
 
@@ -131,19 +133,6 @@ class ReadingsPage extends ConsumerStatefulWidget {
   ConsumerState<ReadingsPage> createState() => _ReadingsPageState();
 }
 
-final _trailingScriptureRange = RegExp(r'([0-9٠-٩۰-۹][0-9٠-٩۰-۹\s:,\-–—.;/]*)$');
-
-/// Isolates the trailing chapter/verse range LTR (`\u2066...\u2069`) in RTL text
-/// so `متى 10:24-33` and `1 كورنثوس 12: 1-11` keep the book name RTL and numbers LTR.
-String formatBidiScriptureRef(String ref, {required bool isRtl}) {
-  if (!isRtl || ref.isEmpty) return ref;
-  final m = _trailingScriptureRange.firstMatch(ref);
-  if (m == null) return ref;
-  final prefix = ref.substring(0, m.start);
-  final range = m.group(1)!;
-  return '$prefix\u2066$range\u2069';
-}
-
 class _ReadingsPageState extends ConsumerState<ReadingsPage> {
   late DateTime _currentDate;
   late bool _dateValid;
@@ -161,6 +150,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
   String? _activeOutlineId;
   int _jumpGeneration = 0;
   bool _isProgrammaticJump = false;
+  bool _outlineSyncScheduled = false;
   double _scrollAccumulator = 0.0;
 
   @override
@@ -227,6 +217,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     _scrollAccumulator = 0.0;
     _jumpGeneration++;
     _isProgrammaticJump = false;
+    _outlineSyncScheduled = false;
     _activeOutlineId = null;
     _anchorKeys.clear();
     if (postFrame) {
@@ -340,27 +331,35 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     }
   }
 
-  String? _resolveVisibleOutlineId(List<ReadingsOutlineEntry> outline, double thresholdY) {
-    String? lastPassed;
-    int? firstMountedIdx;
-    for (var i = 0; i < outline.length; i++) {
-      final id = outline[i].id;
-      final box = _anchorKeys[id]?.currentContext?.findRenderObject() as RenderBox?;
-      if (box == null || !box.attached || !box.hasSize) continue;
-      firstMountedIdx ??= i;
-      if (box.localToGlobal(Offset.zero).dy <= thresholdY) {
-        lastPassed = id;
-      }
-    }
-    if (lastPassed != null) return lastPassed;
-    if (firstMountedIdx == null) return null;
-    return outline[firstMountedIdx > 0 ? firstMountedIdx - 1 : 0].id;
+  void _scheduleOutlineSync() {
+    if (_isProgrammaticJump || _outlineSyncScheduled || _readings == null) return;
+    _outlineSyncScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _outlineSyncScheduled = false;
+      if (!mounted || _isProgrammaticJump || _selectedTab != 0) return;
+      _syncActiveOutlineFromScroll();
+    });
   }
 
   void _syncActiveOutlineFromScroll() {
     final outline = _currentOutline;
-    if (outline.length < 2) return;
-    final nextId = _resolveVisibleOutlineId(outline, _jumpBarBottomY() + 16.0);
+    if (outline.length < 2 || !_scrollController.hasClients) return;
+    final scrollOffset = _scrollController.position.pixels;
+    final anchorTops = <String, double>{};
+    if (scrollOffset > 24.0) {
+      for (final entry in outline) {
+        final box = _anchorKeys[entry.id]?.currentContext?.findRenderObject() as RenderBox?;
+        if (box != null && box.attached && box.hasSize) {
+          anchorTops[entry.id] = box.localToGlobal(Offset.zero).dy;
+        }
+      }
+    }
+    final nextId = resolveActiveReadingsOutlineId(
+      outline: outline,
+      anchorTops: anchorTops,
+      thresholdY: _jumpBarBottomY() + 16.0,
+      scrollOffset: scrollOffset,
+    );
     if (nextId != null && nextId != _activeOutlineId) {
       setState(() => _activeOutlineId = nextId);
     }
@@ -368,9 +367,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
 
   bool _onScrollNotification(ScrollUpdateNotification n) {
     if (_selectedTab != 0 || n.metrics.axis != Axis.vertical) return false;
-    if (!_isProgrammaticJump) {
-      _syncActiveOutlineFromScroll();
-    }
+    _scheduleOutlineSync();
     final offset = n.metrics.pixels;
     if (offset <= 24.0) {
       _scrollAccumulator = 0.0;
@@ -1372,7 +1369,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     );
     return ReadingPassageCard(
       item: item,
-      formattedRef: ref.isNotEmpty ? formatBidiScriptureRef(ref, isRtl: isAr) : '',
+      formattedRef: ref.isNotEmpty ? formatBidiScriptureRef(ref, isRtl: item.isReferenceRtl(isAr)) : '',
       pal: pal,
       isAr: isAr,
       copyKey: copyKey,
@@ -1488,6 +1485,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     }
 
     final disp = verse.display(english: !isAr);
+    final verseDir = disp.rtl ? TextDirection.rtl : TextDirection.ltr;
 
     return CustomScrollView(
       controller: _scrollController,
@@ -1523,6 +1521,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
                           Text(
                             disp.text,
                             textAlign: TextAlign.center,
+                            textDirection: verseDir,
                             style: TextStyle(
                               fontSize: 18.5,
                               height: 1.7,
@@ -1539,7 +1538,8 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
                               border: Border.all(color: pal.hairline),
                             ),
                             child: Text(
-                              formatBidiScriptureRef(disp.ref, isRtl: isAr),
+                              formatBidiScriptureRef(disp.ref, isRtl: disp.rtl),
+                              textDirection: verseDir,
                               style: TextStyle(
                                 fontSize: 13,
                                 fontWeight: FontWeight.w600,
