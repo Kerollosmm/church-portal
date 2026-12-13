@@ -3338,7 +3338,7 @@ void main() {
       expect(find.byKey(const Key('sectionPage-schedule-guide')), findsOneWidget);
       expect(find.byType(EmptyState), findsNothing);
       expect(find.text('Regular schedule'), findsNothing);
-      expect(find.byType(SwitchListTile), findsNothing);
+      expect(find.byKey(const Key('scheduleModeToggle')), findsNothing);
       expect(tester.takeException(), isNull);
     });
 
@@ -3363,7 +3363,7 @@ void main() {
       expect(find.byType(EmptyState), findsNothing);
       expect(find.byType(NextMassCard), findsNothing);
       expect(find.text('No upcoming liturgies this week'), findsNothing);
-      expect(find.byType(SwitchListTile), findsNothing);
+      expect(find.byKey(const Key('scheduleModeToggle')), findsNothing);
 
       loadingCtrl.add(const [
         CustomPage(
@@ -3381,7 +3381,7 @@ void main() {
       expect(find.byType(SkeletonList), findsNothing);
       expect(find.byType(EmptyState), findsNothing);
       expect(find.byType(NextMassCard), findsNothing);
-      expect(find.byType(SwitchListTile), findsNothing);
+      expect(find.byKey(const Key('scheduleModeToggle')), findsNothing);
       expect(tester.takeException(), isNull);
     });
 
@@ -3411,7 +3411,7 @@ void main() {
       expect(find.byType(SkeletonList), findsNothing);
       expect(find.byType(NextMassCard), findsOneWidget);
       expect(find.text('No upcoming liturgies this week'), findsOneWidget);
-      expect(find.byType(SwitchListTile), findsOneWidget);
+      expect(find.byKey(const Key('scheduleModeToggle')), findsOneWidget);
       expect(find.byType(EmptyState), findsWidgets);
       expect(tester.takeException(), isNull);
     });

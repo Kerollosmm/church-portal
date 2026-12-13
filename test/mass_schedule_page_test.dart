@@ -165,7 +165,7 @@ Future<void> _testSeasonalDisjointExcluded(WidgetTester tester) async {
       now: CairoTime.at(2027, 3, 12, 12),
     );
 
-    await tester.tap(find.byType(SwitchListTile));
+    await tester.tap(find.byKey(const Key('scheduleModeSeasons')));
     await tester.pumpAndSettle();
 
     expect(find.text('Great Lent'), findsAtLeastNWidgets(1));

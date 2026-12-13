@@ -210,7 +210,7 @@ void main() {
           (tester) async {
         await pump(tester, const MassSchedulePage(), cairo(2027, 6, 22, 11), datedOnce, both,
             locale: loc, scroll: false);
-        await tester.tap(find.byType(Switch));
+        await tester.tap(find.byKey(const Key('scheduleModeSeasons')));
         await tester.pumpAndSettle();
         final pill = find.byKey(const Key('notHeldOn'));
         await tester.scrollUntilVisible(pill, 300, scrollable: find.byType(Scrollable).first);

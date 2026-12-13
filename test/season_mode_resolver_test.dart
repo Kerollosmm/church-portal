@@ -425,7 +425,10 @@ void main() {
       await tester.scrollUntilVisible(weeklyLink, -300, scrollable: find.byType(Scrollable).first);
       await tester.tap(weeklyLink);
       await tester.pumpAndSettle();
-      expect(tester.widget<Switch>(find.byType(Switch)).value, isFalse);
+      expect(
+        tester.widget<SegmentedButton<bool>>(find.byKey(const Key('scheduleModeToggle'))).selected,
+        const {false},
+      );
     });
 
     testWidgets('Active replacing season with zero liturgies shows named pending notice instead of generic EmptyState',

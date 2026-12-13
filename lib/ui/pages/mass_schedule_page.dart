@@ -40,6 +40,7 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
   void initState() {
     super.initState();
     _applyRouteParams();
+    _syncInitialSeasonDefault();
   }
 
   @override
@@ -47,6 +48,7 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.initialDay != widget.initialDay || oldWidget.initialSeason != widget.initialSeason) {
       _applyRouteParams();
+      _syncInitialSeasonDefault();
     }
   }
 
@@ -57,6 +59,87 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
     _seasons = parsedSeason ?? false;
     _audience = '';
     _seasonDefaultApplied = parsedDay != null || parsedSeason != null;
+  }
+
+  bool _hasActiveReplacingSeason(List<Season> seasons, DateTime now) {
+    final today = CairoTime.startOfDay(CairoTime.fromInstant(now));
+    return activeSeasonsAt(seasons, now).any((s) => s.replacesOn(today));
+  }
+
+  void _syncInitialSeasonDefault() {
+    final seasonList = ref.read(seasonsProvider).value;
+    final now = ref.read(nowProvider).value;
+    if (_seasonDefaultApplied || seasonList == null || now == null) return;
+    _seasonDefaultApplied = true;
+    if (_hasActiveReplacingSeason(seasonList, now)) {
+      _seasons = true;
+    }
+  }
+
+  void _tryApplySeasonDefault() {
+    final seasonList = ref.read(seasonsProvider).value;
+    final now = ref.read(nowProvider).value;
+    if (_seasonDefaultApplied || seasonList == null || now == null) return;
+    final openSeasons = _hasActiveReplacingSeason(seasonList, now);
+    setState(() {
+      _seasonDefaultApplied = true;
+      if (openSeasons) _seasons = true;
+    });
+  }
+
+  void _selectMode(bool seasonal) {
+    if (_seasons == seasonal && _seasonDefaultApplied) return;
+    setState(() {
+      _seasons = seasonal;
+      // The audience chips live in the seasonal view only: never
+      // leave a hidden filter on (Sentry review).
+      _audience = '';
+      // The visitor chose: never override it with the season default.
+      _seasonDefaultApplied = true;
+    });
+  }
+
+  Widget _scheduleModeToggle(BuildContext context) {
+    final pal = context.pal;
+    return SizedBox(
+      width: double.infinity,
+      child: SegmentedButton<bool>(
+        key: const Key('scheduleModeToggle'),
+        showSelectedIcon: false,
+        style: ButtonStyle(
+          backgroundColor: WidgetStateProperty.resolveWith(
+            (states) => states.contains(WidgetState.selected) ? pal.bar : pal.surface,
+          ),
+          foregroundColor: WidgetStateProperty.resolveWith(
+            (states) => states.contains(WidgetState.selected) ? pal.onBar : pal.primary,
+          ),
+          side: WidgetStatePropertyAll(BorderSide(color: pal.ornamentLine)),
+          textStyle: const WidgetStatePropertyAll(TextStyle(fontFamily: AppFonts.body, fontWeight: FontWeight.w800)),
+          padding: const WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 12, vertical: 12)),
+          minimumSize: const WidgetStatePropertyAll(Size(0, 48)),
+        ),
+        segments: [
+          ButtonSegment<bool>(
+            value: false,
+            label: Text(
+              context.tr('regularSchedule'),
+              key: const Key('scheduleModeWeekly'),
+              textAlign: TextAlign.center,
+            ),
+          ),
+          ButtonSegment<bool>(
+            value: true,
+            label: Text(
+              context.tr('churchSeasons'),
+              key: const Key('scheduleModeSeasons'),
+              textAlign: TextAlign.center,
+            ),
+          ),
+        ],
+        selected: {_seasons},
+        onSelectionChanged: (selection) => _selectMode(selection.first),
+      ),
+    );
   }
 
   Widget _liturgyItem(Liturgy l, Widget card) => HighlightTarget(
@@ -90,19 +173,15 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
 
   @override
   Widget build(BuildContext context) {
+    // Open the seasonal view by default once seasons and clock resolve while a
+    // season that REPLACES the regular schedule is in effect (ADR-172: reactive
+    // listeners so state never mutates during build).
+    ref.listen<AsyncValue<List<Season>>>(seasonsProvider, (_, _) => _tryApplySeasonDefault());
+    ref.listen<AsyncValue<DateTime>>(nowProvider, (_, _) => _tryApplySeasonDefault());
     final lits = ref.watch(liturgiesProvider);
     final seasons = ref.watch(seasonsProvider);
+    final waitingSeasons = ref.watch(seasonsGateWaitingProvider);
     final now = ref.watch(seasonsScheduleNowProvider);
-
-    // Open the seasonal view by default while a season that REPLACES the
-    // regular schedule is in effect (an additive evening revival keeps the
-    // weekly tabs: its regular morning masses continue).
-    final seasonList = seasons.value;
-    if (!_seasonDefaultApplied && seasonList != null) {
-      _seasonDefaultApplied = true;
-      final today = CairoTime.startOfDay(CairoTime.fromInstant(now));
-      if (activeSeasonsAt(seasonList, now).any((s) => s.replacesOn(today))) _seasons = true;
-    }
 
     final loadedLits = lits.value;
     final loadedSeasons = seasons.value;
@@ -114,7 +193,8 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
     final waitingForPages = primaryEmpty && linked.waiting;
     final suppressEmpty = primaryEmpty && linked.hasPages;
 
-    final showScheduleShareFallback = !suppressEmpty &&
+    final showScheduleShareFallback = !waitingSeasons &&
+        !suppressEmpty &&
         !waitingForPages &&
         lits.hasValue &&
         ((!seasons.hasValue && seasons.hasError) ||
@@ -150,36 +230,14 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
             ),
           ],
           const SizedBox(height: 12),
-          Card(
-            child: SwitchListTile(
-              value: _seasons,
-              onChanged: (v) => setState(() {
-                _seasons = v;
-                // The audience chips live in the seasonal view only: never
-                // leave a hidden filter on (Sentry review).
-                _audience = '';
-                // The visitor chose: never override it with the season default.
-                _seasonDefaultApplied = true;
-              }),
-              // ON / OFF clearly apart on every theme, Holy Week's charcoal
-              // included (ADR-049): palette roles only (ADR-043).
-              activeThumbColor: context.pal.switchOnThumb,
-              activeTrackColor: context.pal.switchOnTrack,
-              inactiveThumbColor: context.pal.switchOffThumb,
-              inactiveTrackColor: context.pal.switchOffTrack,
-              trackOutlineColor: WidgetStateProperty.resolveWith(
-                  (states) => states.contains(WidgetState.selected) ? context.pal.switchOnTrack : context.pal.switchOffThumb),
-              secondary: Icon(Icons.auto_awesome_rounded, color: context.pal.primary),
-              title: Text(context.tr('holySeasons'), style: const TextStyle(fontWeight: FontWeight.w800)),
-              subtitle: Text(context.tr('holySeasonsHint')),
-            ),
-          ),
+          _scheduleModeToggle(context),
         ],
         // Check error before isLoading: Riverpod 3 keeps isLoading true during
         // automatic retry backoff on AsyncError.
         if (lits.hasError && !lits.hasValue)
           ErrorState(onRetry: () => ref.invalidate(liturgiesProvider))
         else if ((!lits.hasValue && lits.isLoading) ||
+            waitingSeasons ||
             (_seasons && !seasons.hasValue && !seasons.hasError && seasons.isLoading) ||
             waitingForPages)
           const Padding(padding: EdgeInsets.only(top: 16), child: SkeletonList(count: 4))
@@ -677,7 +735,22 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
     final shown = audience.isEmpty
         ? list
         : [for (final l in list) if (audienceMatches(l, audience, opts)) l];
-    if (shown.isEmpty) return const [EmptyState(icon: Icons.event_busy)];
+    if (shown.isEmpty) {
+      if (audience.isEmpty) return const [EmptyState(icon: Icons.event_busy)];
+      return [
+        EmptyState(
+          key: Key('emptyAudienceState-${season?.id ?? 'season'}'),
+          icon: Icons.event_busy,
+          message: context.tr('noAudienceServices'),
+          action: OutlinedButton.icon(
+            key: Key('resetAudienceFilter-${season?.id ?? 'season'}'),
+            onPressed: () => setState(() => _audience = ''),
+            icon: const Icon(Icons.filter_alt_off_rounded, size: 18),
+            label: Text(context.tr('showAllAudiences')),
+          ),
+        ),
+      ];
+    }
     return [
       ResponsiveGrid(children: [
         for (final l in shown)

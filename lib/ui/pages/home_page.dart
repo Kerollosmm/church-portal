@@ -445,40 +445,48 @@ class _Hero extends ConsumerWidget {
           const SizedBox(height: 8),
           TitleRibbon(heroLine, key: const Key('heroRibbon'), icon: subtitle.isNotEmpty ? null : Icons.place_outlined),
         ],
-        const SizedBox(height: 18),
-        // Verse of the day (settings/features.dailyVerse, ADR-024): daily
-        // rotation or the admin's fixed verse, in the hero's own verse
-        // panel; sections.dailyVerse shows / hides it.
-        const HeroVerse(),
       ],
       const SizedBox(height: 20),
-      Wrap(alignment: WrapAlignment.center, spacing: 12, runSpacing: 10, children: [
-        if (f.routeEnabled('/mass-schedule'))
-          FilledButton.icon(
-            onPressed: () => context.go('/mass-schedule'),
-            icon: const Icon(Icons.access_time_filled_rounded, size: 20),
-            label: Text(context.tr('massSchedule')),
-          ),
-        if (f.routeEnabled('/readings'))
-          OutlinedButton.icon(
-            key: const Key('heroReadingsButton'),
-            onPressed: () => context.go('/readings/$readingsIso'),
-            icon: const Icon(Icons.menu_book_rounded, size: 20),
-            label: Text(context.tr('readings')),
-          ),
-        if (f.routeEnabled('/about'))
-          OutlinedButton.icon(
-            onPressed: () => context.go('/about'),
-            icon: const Icon(Icons.church_outlined, size: 20),
-            label: Text(context.tr('aboutChurchCta')),
-          )
-        else if (f.routeEnabled('/contact'))
-          OutlinedButton.icon(
-            onPressed: () => context.go('/contact'),
-            icon: const Icon(Icons.call_rounded, size: 20),
-            label: Text(context.tr('contact')),
-          ),
-      ]),
+      Wrap(
+        key: const Key('heroCtaCluster'),
+        alignment: WrapAlignment.center,
+        spacing: 12,
+        runSpacing: 10,
+        children: [
+          if (f.routeEnabled('/mass-schedule'))
+            FilledButton.icon(
+              onPressed: () => context.go('/mass-schedule'),
+              icon: const Icon(Icons.access_time_filled_rounded, size: 20),
+              label: Text(context.tr('massSchedule')),
+            ),
+          if (f.routeEnabled('/readings'))
+            OutlinedButton.icon(
+              key: const Key('heroReadingsButton'),
+              onPressed: () => context.go('/readings/$readingsIso'),
+              icon: const Icon(Icons.menu_book_rounded, size: 20),
+              label: Text(context.tr('readings')),
+            ),
+          if (f.routeEnabled('/about'))
+            OutlinedButton.icon(
+              onPressed: () => context.go('/about'),
+              icon: const Icon(Icons.church_outlined, size: 20),
+              label: Text(context.tr('aboutChurchCta')),
+            )
+          else if (f.routeEnabled('/contact'))
+            OutlinedButton.icon(
+              onPressed: () => context.go('/contact'),
+              icon: const Icon(Icons.call_rounded, size: 20),
+              label: Text(context.tr('contact')),
+            ),
+        ],
+      ),
+      if (s != null) ...[
+        const SizedBox(height: 24),
+        // Verse of the day (settings/features.dailyVerse, ADR-024 / ADR-172):
+        // placed below the primary CTAs so post-idle hydration fades in
+        // smoothly without shifting any interactive button above it.
+        const HeroVerse(),
+      ],
     ]);
 
     return ConstrainedBox(
@@ -497,7 +505,8 @@ class _Hero extends ConsumerWidget {
             poster: narrow ? ArtAssets.heroPosterTall : ArtAssets.heroPoster,
           ),
         ),
-        Center(
+        Align(
+          alignment: Alignment.topCenter,
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 960),
             child: Padding(
@@ -878,7 +887,7 @@ class HeroVerse extends ConsumerWidget {
     final shown = verse.display(english: !context.isAr);
     final reference = shown.ref;
     final ground = context.pal.background;
-    return ConstrainedBox(
+    final verseContent = ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 640),
       child: TextScrim(
         key: const Key('heroVerse'),
@@ -909,6 +918,14 @@ class HeroVerse extends ConsumerWidget {
           ),
         ),
       ),
+    );
+    final fadeDuration = MediaQuery.disableAnimationsOf(context) ? Duration.zero : const Duration(milliseconds: 240);
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0, end: 1),
+      duration: fadeDuration,
+      curve: Curves.easeOut,
+      child: verseContent,
+      builder: (_, value, child) => Opacity(opacity: value, child: child),
     );
   }
 }

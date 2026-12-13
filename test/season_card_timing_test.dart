@@ -513,23 +513,22 @@ void main() {
       }
     });
 
-    testWidgets('Holy Week: the switch uses the palette roles, ON and OFF distinct', (tester) async {
+    testWidgets('Holy Week: the mode toggle uses palette roles with accessible contrast and switches cleanly',
+        (tester) async {
       await pump(tester, const MassSchedulePage(), cairo(2027, 4, 29, 18, 30), hwLits, [holyWeek27],
           theme: ThemePresets.holyWeek, scroll: false);
       final oc = OccasionColors(ThemePresets.palettes[ThemePresets.holyWeek]!.normalized(), key: ThemePresets.holyWeek);
-      final tile = tester.widget<SwitchListTile>(find.byType(SwitchListTile));
-      expect(tile.value, isTrue, reason: 'Holy Week opens the seasonal view');
-      expect(tile.activeTrackColor, oc.switchOnTrack);
-      expect(tile.activeThumbColor, oc.switchOnThumb);
-      expect(tile.inactiveTrackColor, oc.switchOffTrack);
-      expect(tile.inactiveThumbColor, oc.switchOffThumb);
-      expect(tile.trackOutlineColor?.resolve({WidgetState.selected}), oc.switchOnTrack);
-      expect(tile.trackOutlineColor?.resolve({}), oc.switchOffThumb);
-      // Holy Week: crimson thumb on the ash track; the old ash-on-ash is gone.
-      expect(oc.switchOnThumb, isNot(oc.ornament));
-      await tester.tap(find.byType(SwitchListTile));
+      final toggle = tester.widget<SegmentedButton<bool>>(find.byKey(const Key('scheduleModeToggle')));
+      expect(toggle.selected, const {true}, reason: 'Holy Week opens the seasonal view');
+      expect(toggle.style?.backgroundColor?.resolve({WidgetState.selected}), oc.bar);
+      expect(toggle.style?.foregroundColor?.resolve({WidgetState.selected}), oc.onBar);
+      expect(toggle.style?.backgroundColor?.resolve({}), oc.surface);
+      expect(toggle.style?.foregroundColor?.resolve({}), oc.primary);
+      expect(contrastRatio(oc.onBar.toARGB32(), oc.bar.toARGB32()), greaterThanOrEqualTo(4.5));
+      expect(contrastRatio(oc.primary.toARGB32(), oc.surface.toARGB32()), greaterThanOrEqualTo(4.5));
+      await tester.tap(find.byKey(const Key('scheduleModeWeekly')));
       await tester.pumpAndSettle();
-      expect(tester.widget<SwitchListTile>(find.byType(SwitchListTile)).value, isFalse);
+      expect(tester.widget<SegmentedButton<bool>>(find.byKey(const Key('scheduleModeToggle'))).selected, const {false});
       expect(tester.takeException(), isNull);
     });
   });
