@@ -146,6 +146,19 @@ const Map<String, List<String>> _strings = {
   'send': ['إرسال', 'Send'],
   'sending': ['جارٍ الإرسال…', 'Sending…'],
   'sent': ['تم إرسال رسالتك. شكرًا لك، سنتواصل معك قريبًا.', 'Message sent. Thank you — we will get back to you soon.'],
+  'sentAnonymous': [
+    'تم إرسال رسالتك دون ذكر الاسم. شكرًا لك؛ لن نتمكن من الرد عليك لعدم حفظ بيانات تواصل.',
+    'Your anonymous message has been sent. Thank you — no contact details were stored, so we cannot reply.',
+  ],
+  'sentBooking': [
+    'تم إرسال طلب حجز ({occasion}) بتاريخ {date}. سيتواصل معك مكتب الكنيسة لتأكيد الموعد.',
+    'Booking request ({occasion}) for {date} sent. The church office will contact you to confirm.',
+  ],
+  'sentBookingDateOnly': [
+    'تم إرسال طلب الحجز بتاريخ {date}. سيتواصل معك مكتب الكنيسة لتأكيد الموعد.',
+    'Booking request for {date} sent. The church office will contact you to confirm.',
+  ],
+  'retryingAutomatically': ['جارٍ إعادة المحاولة تلقائيًا…', 'Retrying automatically…'],
   'sendTimeoutRetry': [
     'لم نتمكن من تأكيد وصول رسالتك بسبب ضعف الاتصال، وقد تصل لاحقًا. لا تُعِد إرسالها (رسالتك ما زالت في النموذج)، واتصل بمكتب الكنيسة للتأكد من وصولها.',
     'We could not confirm that your message arrived (weak connection); it may still arrive. Please do not send it again (it is still in the form) — call the church office to check.'
