@@ -4625,7 +4625,8 @@ describe('ADR-166: readings/{date} public single-doc get, no list, no client wri
     });
     for (const uid of [STRANGER, EDITOR, OWNER]) {
       const client = db(uid);
-      await assertSucceeds(getDoc(doc(client, 'readings', '2026-11-12')));
+      const snap = await assertSucceeds(getDoc(doc(client, 'readings', '2026-11-12')));
+      assert.equal(snap.data().date, '2026-11-12');
       await assertFails(getDocs(collection(client, 'readings')));
       await assertFails(setDoc(doc(client, 'readings', '2026-11-14'), sampleReading));
       await assertFails(updateDoc(doc(client, 'readings', '2026-11-12'), { titleAr: 'x' }));

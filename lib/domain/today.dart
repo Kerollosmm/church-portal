@@ -549,19 +549,20 @@ class SynaxariumDay {
     return first.isNotEmpty ? first : _str(fallback).trim();
   }
 
+  static String? _synaxariumTitle(Object? rawReading) {
+    if (rawReading is! Map || rawReading['kind'] != 'synaxarium') return null;
+    final t = _str(rawReading['titleAr']).trim();
+    return t.isEmpty ? null : t;
+  }
+
+  static Iterable<String> _readingsSynaxariumTitles(Object? rawSection) {
+    if (rawSection is! Map || rawSection['readings'] is! List) return const [];
+    return (rawSection['readings'] as List).map(_synaxariumTitle).whereType<String>();
+  }
+
   static List<String> _sectionSynaxariumTitles(Object? rawSections) {
     if (rawSections is! List) return const [];
-    final titles = <String>[];
-    for (final sec in rawSections) {
-      if (sec is! Map || sec['readings'] is! List) continue;
-      for (final r in sec['readings'] as List) {
-        if (r is! Map || r['kind'] != 'synaxarium') continue;
-        final t = _str(r['titleAr']).trim();
-        if (t.isNotEmpty) titles.add(t);
-        if (titles.length >= 6) return titles;
-      }
-    }
-    return titles;
+    return rawSections.expand(_readingsSynaxariumTitles).take(6).toList();
   }
 
   /// Maps a Firestore `readings/<date>` document into a [SynaxariumDay], or
