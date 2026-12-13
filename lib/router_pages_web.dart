@@ -64,10 +64,14 @@ Widget publicServicesPage({String? highlightId}) => _webDeferred(
       public_services_page.loadLibrary,
       (_) => public_services_page.PublicServicesPage(highlightId: highlightId),
     );
-Widget contactPage({String? highlightId}) => _webDeferred(
+Widget contactPage({String? highlightId, String? initialCategory, String? initialSubtype}) => _webDeferred(
       'contact_page',
       contact_page.loadLibrary,
-      (_) => contact_page.ContactPage(highlightId: highlightId),
+      (_) => contact_page.ContactPage(
+        highlightId: highlightId,
+        initialCategory: initialCategory,
+        initialSubtype: initialSubtype,
+      ),
     );
 Widget searchPage({required String initialQuery}) =>
     _webDeferred('search_page', search_page.loadLibrary, (_) => search_page.SearchPage(initialQuery: initialQuery));

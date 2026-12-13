@@ -1702,7 +1702,14 @@ void main() {
         final env = _FakeConnectivityEnv(online: !offline);
         addTearDown(env.dispose);
 
-        await pumpContextualForm(tester, seed: seed, repo: repo, env: env, locale: locale);
+        await pumpContextualForm(
+          tester,
+          seed: seed,
+          repo: repo,
+          env: env,
+          locale: locale,
+          surfaceSize: const Size(600, 960),
+        );
 
         // Choose hall booking category.
         await tester.tap(find.byKey(const Key('contactCategory')));
@@ -1719,17 +1726,24 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(find.text('20'));
         await tester.pumpAndSettle();
-        await tester.tap(find.text(locale.languageCode == 'ar' ? 'حسنًا' : 'OK'));
+        final okLabel = locale.languageCode == 'ar' ? 'حسنًا' : 'OK';
+        await tester.tap(find.text(okLabel));
         await tester.pumpAndSettle();
 
-        // Visible text fields: preferredDate(0), name(1), phone(2), email(3), message(4).
+        // Pick preferred time via time picker (required by ADR-178).
+        await tester.tap(find.byKey(const Key('preferredTime')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(okLabel));
+        await tester.pumpAndSettle();
+
+        // Visible text fields: preferredDate(0), preferredTime(1), name(2), phone(3), email(4), message(5).
         final fields = find.descendant(of: find.byType(ContactForm), matching: find.byType(TextField));
-        await tester.ensureVisible(fields.at(1));
-        await tester.enterText(fields.at(1), 'مينا عاطف');
         await tester.ensureVisible(fields.at(2));
-        await tester.enterText(fields.at(2), '01012345678');
-        await tester.ensureVisible(fields.at(4));
-        await tester.enterText(fields.at(4), 'طلب حجز قاعة للمناسبة');
+        await tester.enterText(fields.at(2), 'مينا عاطف');
+        await tester.ensureVisible(fields.at(3));
+        await tester.enterText(fields.at(3), '01012345678');
+        await tester.ensureVisible(fields.at(5));
+        await tester.enterText(fields.at(5), 'طلب حجز قاعة للمناسبة');
         await tester.pumpAndSettle();
 
         final consent = find.descendant(of: find.byType(ContactForm), matching: find.byType(Checkbox));
@@ -1783,6 +1797,7 @@ void main() {
         repo: repo,
         env: env,
         locale: const Locale('en'),
+        surfaceSize: const Size(600, 960),
         contactSettingsStream: settingsCtl.stream,
       );
       settingsCtl.add(initialSettings);
@@ -1803,10 +1818,15 @@ void main() {
       await tester.tap(find.text('OK'));
       await tester.pumpAndSettle();
 
+      await tester.tap(find.byKey(const Key('preferredTime')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('OK'));
+      await tester.pumpAndSettle();
+
       final fields = find.descendant(of: find.byType(ContactForm), matching: find.byType(TextField));
-      await tester.enterText(fields.at(1), 'Mina Atef');
-      await tester.enterText(fields.at(2), '01012345678');
-      await tester.enterText(fields.at(4), 'Initial booking notes');
+      await tester.enterText(fields.at(2), 'Mina Atef');
+      await tester.enterText(fields.at(3), '01012345678');
+      await tester.enterText(fields.at(5), 'Initial booking notes');
       await tester.pumpAndSettle();
 
       final consent = find.descendant(of: find.byType(ContactForm), matching: find.byType(Checkbox));
@@ -1820,7 +1840,7 @@ void main() {
       expect(find.byKey(const Key('contactQueuedStatus')), findsOneWidget);
 
       // Visitor edits message while queued, and admin removes the booking category mid-queue.
-      await tester.enterText(fields.at(4), 'Draft for a follow-up message');
+      await tester.enterText(fields.at(5), 'Draft for a follow-up message');
       await tester.pumpAndSettle();
       settingsCtl.add(const ContactSettings([
         ContactCategory(slot: 'c1', labelAr: 'استفسار عام', labelEn: 'General inquiry', order: 10),

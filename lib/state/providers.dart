@@ -983,6 +983,8 @@ class ContactDraft {
   final String email;
   final String message;
   final String preferredDate;
+  final String preferredTime;
+  final String deceasedName;
   final String? slot;
   final String bookingType;
   final bool anonymous;
@@ -994,6 +996,8 @@ class ContactDraft {
     this.email = '',
     this.message = '',
     this.preferredDate = '',
+    this.preferredTime = '',
+    this.deceasedName = '',
     this.slot,
     this.bookingType = '',
     this.anonymous = false,

@@ -45,8 +45,14 @@ Widget activitiesPage({String? highlightId}) =>
     _syncDeferred('activities_page', (_) => ActivitiesPage(highlightId: highlightId));
 Widget publicServicesPage({String? highlightId}) =>
     _syncDeferred('public_services_page', (_) => PublicServicesPage(highlightId: highlightId));
-Widget contactPage({String? highlightId}) =>
-    _syncDeferred('contact_page', (_) => ContactPage(highlightId: highlightId));
+Widget contactPage({String? highlightId, String? initialCategory, String? initialSubtype}) => _syncDeferred(
+      'contact_page',
+      (_) => ContactPage(
+        highlightId: highlightId,
+        initialCategory: initialCategory,
+        initialSubtype: initialSubtype,
+      ),
+    );
 Widget searchPage({required String initialQuery}) =>
     _syncDeferred('search_page', (_) => SearchPage(initialQuery: initialQuery));
 Widget notificationsPage() => _syncDeferred('notifications_page', (_) => const NotificationsPage());

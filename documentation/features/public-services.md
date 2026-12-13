@@ -19,4 +19,4 @@
 ## الحدود والمشاكل المعروفة
 
 - الحضانة والتوظيف والقاعات والمكتبة بلا مصدر مؤكد بعد؛ أُزيلت الأرقام والمواعيد غير الموثقة.
-- حجز القاعات للمناسبات يتم من نموذج التواصل (نوع «حجز»)، انظر [contact-form-and-inbox.md](contact-form-and-inbox.md).
+- بطاقة القاعات (`type == 'halls'`) وصفحة تفاصيلها تعرضان زر **«حجز قاعة»** (عند تفعيل نموذج المراسلة `contactForm`) للانتقال مباشرةً إلى `/contact?category=c2&subtype=condolence`، انظر [contact-form-and-inbox.md](contact-form-and-inbox.md).
