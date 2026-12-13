@@ -102,34 +102,17 @@ void main() {
       expect(classifyActiveSeasonsMode([revival, greatLent, holyWeek]), SeasonMode.fullPause);
     });
 
-    test('produces distinct AR card labels for each season mode', () {
-      final fullAr = seasonModeCardLabel([holyWeek], arabic: true);
-      final shiftAr = seasonModeCardLabel([greatLent], arabic: true);
-      final addAr = seasonModeCardLabel([revival], arabic: true);
-      expect({fullAr, shiftAr, addAr}.length, 3);
-      expect(
-        [fullAr, shiftAr, addAr],
-        [
-          contains('تتوقف القداسات المعتادة'),
-          contains('الاثنين إلى الجمعة'),
-          contains('بجانب القداسات المعتادة'),
-        ],
-      );
-    });
-
-    test('produces distinct EN card labels for each season mode', () {
-      final fullEn = seasonModeCardLabel([holyWeek], arabic: false);
-      final shiftEn = seasonModeCardLabel([greatLent], arabic: false);
-      final addEn = seasonModeCardLabel([revival], arabic: false);
-      expect({fullEn, shiftEn, addEn}.length, 3);
-      expect(
-        [fullEn, shiftEn, addEn],
-        [
-          contains('Regular masses paused'),
-          contains('Monday to Friday'),
-          contains('Alongside regular masses'),
-        ],
-      );
+    test('produces distinct AR & EN card labels for each season mode', () {
+      for (final (arabic, expected) in [
+        (true, ['تتوقف القداسات المعتادة', 'الاثنين إلى الجمعة', 'بجانب القداسات المعتادة']),
+        (false, ['Regular masses paused', 'Monday to Friday', 'Alongside regular masses']),
+      ]) {
+        final labels = [holyWeek, greatLent, revival]
+            .map((s) => seasonModeCardLabel([s], arabic: arabic))
+            .toList();
+        expect(labels.toSet().length, 3);
+        expect(labels, expected.map(contains).toList());
+      }
     });
 
     test('produces AR & EN weekday-shift banner texts with date range and remaining days', () {
