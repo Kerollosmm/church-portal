@@ -1,0 +1,206 @@
+import 'dart:async';
+
+import 'package:church_portal/core/theme.dart';
+import 'package:church_portal/data/content_repository.dart';
+import 'package:church_portal/data/seed_data.dart';
+import 'package:church_portal/domain/cairo_time.dart';
+import 'package:church_portal/domain/custom_content.dart';
+import 'package:church_portal/domain/features.dart';
+import 'package:church_portal/domain/models.dart';
+import 'package:church_portal/state/providers.dart';
+import 'package:church_portal/ui/pages/education_page.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show Override;
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+
+const _church = ChurchSettings(
+  nameAr: 'كنيسة',
+  nameEn: 'Church',
+  addressAr: 'العصافرة',
+  addressEn: 'El-Asafra',
+);
+
+// Friday 2026-12-11 10:00 UTC -> 12:00 Cairo (ISO weekday 5).
+final _fridayCairo = DateTime.utc(2026, 12, 11, 10, 0);
+// Monday 2026-12-14 10:00 UTC -> 12:00 Cairo (ISO weekday 1).
+final _mondayCairo = DateTime.utc(2026, 12, 14, 10, 0);
+
+const _sampleMeetings = [
+  Meeting(id: 'm_ss', stage: 'primary', nameAr: 'ابتدائي', nameEn: 'Primary class', weekday: 5, start: '10:00'),
+  Meeting(id: 'm_yg', stage: 'youth', nameAr: 'اجتماع الشباب', nameEn: 'Youth meeting', weekday: 4, start: '19:00'),
+  Meeting(id: 'm_sp', stage: 'family', nameAr: 'اجتماع الأسرة', nameEn: 'Family meeting', weekday: 5, start: '20:00'),
+  Meeting(id: 'm_ot', stage: 'custom_stage', nameAr: 'اجتماع خاص إضافي', nameEn: 'Extra stage meeting', weekday: 5, start: '17:00'),
+];
+
+List<Override> _baseOverrides({
+  required DateTime nowUtc,
+  required Override meetingsOverride,
+}) =>
+    [
+      repositoryProvider.overrideWithValue(SeedRepository(SeedData(const {}))),
+      settingsProvider.overrideWithValue(const AsyncData(_church)),
+      featuresStreamProvider.overrideWithValue(const AsyncData(FeatureSettings.defaults)),
+      customPagesProvider.overrideWithValue(const AsyncData(<CustomPage>[])),
+      nowProvider.overrideWithValue(AsyncData(nowUtc)),
+      meetingsOverride,
+    ];
+
+Future<void> _pumpEducation(
+  WidgetTester tester, {
+  required List<Override> overrides,
+  Locale locale = const Locale('en'),
+  Size size = const Size(1280, 900),
+}) async {
+  tester.view.physicalSize = size;
+  tester.view.devicePixelRatio = 1.0;
+  addTearDown(() {
+    tester.view.resetPhysicalSize();
+    tester.view.resetDevicePixelRatio();
+  });
+
+  await tester.pumpWidget(ProviderScope(
+    overrides: overrides,
+    child: MaterialApp(
+      locale: locale,
+      supportedLocales: const [Locale('ar'), Locale('en')],
+      localizationsDelegates: GlobalMaterialLocalizations.delegates,
+      theme: buildTheme(
+        locale,
+        palette: ThemePresets.palettes[ThemePresets.goldenHour]!.normalized(),
+        key: ThemePresets.goldenHour,
+      ),
+      home: const Scaffold(body: EducationPage()),
+    ),
+  ));
+  await tester.pumpAndSettle();
+}
+
+void main() {
+  setUpAll(CairoTime.ensureInitialized);
+
+  group('EducationPage stage-group & today filter chips', () {
+    testWidgets('filters by stage group, today, and back to all on chip taps', (tester) async {
+      await _pumpEducation(
+        tester,
+        overrides: _baseOverrides(
+          nowUtc: _fridayCairo,
+          meetingsOverride: meetingsProvider.overrideWithValue(const AsyncData(_sampleMeetings)),
+        ),
+      );
+
+      expect(find.byKey(const Key('educationFilter-all')), findsOneWidget);
+      expect(find.byKey(const Key('educationFilter-sundaySchool')), findsOneWidget);
+      expect(find.byKey(const Key('educationFilter-youthGraduates')), findsOneWidget);
+      expect(find.byKey(const Key('educationFilter-specialMeetings')), findsOneWidget);
+      expect(find.byKey(const Key('educationFilter-today')), findsOneWidget);
+      expect(find.text('Extra stage meeting'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('educationFilter-youthGraduates')));
+      await tester.pumpAndSettle();
+      expect(find.text('Youth meeting'), findsOneWidget);
+      expect(find.text('Primary class'), findsNothing);
+      expect(find.text('Family meeting'), findsNothing);
+      expect(find.text('Extra stage meeting'), findsNothing);
+      expect(find.byKey(const Key('educationHeader-youthGraduates')), findsOneWidget);
+      expect(find.byKey(const Key('educationHeader-sundaySchool')), findsNothing);
+
+      await tester.tap(find.byKey(const Key('educationFilter-today')));
+      await tester.pumpAndSettle();
+      expect(find.text('Primary class'), findsOneWidget);
+      expect(find.text('Family meeting'), findsOneWidget);
+      expect(find.text('Extra stage meeting'), findsOneWidget);
+      expect(find.text('Youth meeting'), findsNothing);
+      expect(find.byKey(const Key('educationHeader-otherStages')), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('educationFilter-all')));
+      await tester.pumpAndSettle();
+      expect(find.text('Youth meeting'), findsOneWidget);
+      expect(find.text('Primary class'), findsOneWidget);
+    });
+
+    testWidgets('omits today chip when no meeting matches todayWeekday', (tester) async {
+      await _pumpEducation(
+        tester,
+        overrides: _baseOverrides(
+          nowUtc: _mondayCairo,
+          meetingsOverride: meetingsProvider.overrideWithValue(const AsyncData(_sampleMeetings)),
+        ),
+      );
+
+      expect(find.byKey(const Key('educationFilter-all')), findsOneWidget);
+      expect(find.byKey(const Key('educationFilter-sundaySchool')), findsOneWidget);
+      expect(find.byKey(const Key('educationFilter-today')), findsNothing);
+    });
+
+    testWidgets('hides filter bar when fewer than two filter options exist', (tester) async {
+      const singleGroup = [
+        Meeting(id: 'm1', stage: 'primary', nameAr: 'ابتدائي', nameEn: 'Primary class', weekday: 5, start: '10:00'),
+      ];
+      await _pumpEducation(
+        tester,
+        overrides: _baseOverrides(
+          nowUtc: _mondayCairo,
+          meetingsOverride: meetingsProvider.overrideWithValue(const AsyncData(singleGroup)),
+        ),
+      );
+
+      expect(find.byKey(const Key('educationFilter-all')), findsNothing);
+      expect(find.byType(ChoiceChip), findsNothing);
+      expect(find.text('Primary class'), findsOneWidget);
+    });
+
+    testWidgets('falls back to all when live update removes meetings for active filter', (tester) async {
+      final controller = StreamController<List<Meeting>>();
+      addTearDown(controller.close);
+      controller.add(_sampleMeetings);
+
+      await _pumpEducation(
+        tester,
+        overrides: _baseOverrides(
+          nowUtc: _fridayCairo,
+          meetingsOverride: meetingsProvider.overrideWith((ref) => controller.stream),
+        ),
+      );
+
+      await tester.tap(find.byKey(const Key('educationFilter-youthGraduates')));
+      await tester.pumpAndSettle();
+      expect(find.text('Youth meeting'), findsOneWidget);
+      expect(find.text('Primary class'), findsNothing);
+
+      controller.add(const [
+        Meeting(id: 'm_ss', stage: 'primary', nameAr: 'ابتدائي', nameEn: 'Primary class', weekday: 5, start: '10:00'),
+        Meeting(id: 'm_sp', stage: 'family', nameAr: 'اجتماع الأسرة', nameEn: 'Family meeting', weekday: 5, start: '20:00'),
+      ]);
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('educationFilter-youthGraduates')), findsNothing);
+      expect(find.text('Primary class'), findsOneWidget);
+      expect(find.text('Family meeting'), findsOneWidget);
+    });
+  });
+
+  group('EducationPage responsive & locale layout', () {
+    for (final locale in const [Locale('ar'), Locale('en')]) {
+      for (final width in const [320.0, 400.0, 1400.0]) {
+        testWidgets('renders chips cleanly in ${locale.languageCode} at ${width.toInt()}px', (tester) async {
+          await _pumpEducation(
+            tester,
+            locale: locale,
+            size: Size(width, 900),
+            overrides: _baseOverrides(
+              nowUtc: _fridayCairo,
+              meetingsOverride: meetingsProvider.overrideWithValue(const AsyncData(_sampleMeetings)),
+            ),
+          );
+
+          expect(tester.takeException(), isNull);
+          expect(find.byKey(const Key('educationFilter-all')), findsOneWidget);
+          expect(find.byKey(const Key('educationFilter-today')), findsOneWidget);
+          final dir = Directionality.of(tester.element(find.byKey(const Key('educationFilter-all'))));
+          expect(dir, locale.languageCode == 'ar' ? TextDirection.rtl : TextDirection.ltr);
+        });
+      }
+    }
+  });
+}
