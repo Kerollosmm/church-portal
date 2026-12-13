@@ -544,6 +544,52 @@ class SynaxariumDay {
         coptic: _str(m['coptic']),
       );
 
+  static String _firstNonEmpty(Object? primary, Object? fallback) {
+    final first = _str(primary).trim();
+    return first.isNotEmpty ? first : _str(fallback).trim();
+  }
+
+  static List<String> _sectionSynaxariumTitles(Object? rawSections) {
+    if (rawSections is! List) return const [];
+    final titles = <String>[];
+    for (final sec in rawSections) {
+      if (sec is! Map || sec['readings'] is! List) continue;
+      for (final r in sec['readings'] as List) {
+        if (r is! Map || r['kind'] != 'synaxarium') continue;
+        final t = _str(r['titleAr']).trim();
+        if (t.isNotEmpty) titles.add(t);
+        if (titles.length >= 6) return titles;
+      }
+    }
+    return titles;
+  }
+
+  /// Maps a Firestore `readings/<date>` document into a [SynaxariumDay], or
+  /// `null` when it has neither feast nor commemoration titles.
+  static SynaxariumDay? fromReadingDoc(Map<String, dynamic> m) {
+    final arPrimary = _list(m['synaxariumAr']);
+    final arFallback = arPrimary.isNotEmpty ? arPrimary : _list(m['ar']);
+    final ar = arFallback.isNotEmpty ? arFallback : _sectionSynaxariumTitles(m['sections']);
+    final enPrimary = _list(m['synaxariumEn']);
+    final en = enPrimary.isNotEmpty ? enPrimary : _list(m['en']);
+    final day = SynaxariumDay(
+      feastAr: _firstNonEmpty(m['feastAr'], m['titleAr']),
+      feastEn: _firstNonEmpty(m['feastEn'], m['titleEn']),
+      ar: ar,
+      en: en,
+      coptic: _str(m['coptic']).trim(),
+    );
+    return day.isEmpty ? null : day;
+  }
+
+  Map<String, dynamic> toMap() => {
+        'feastAr': feastAr,
+        'feastEn': feastEn,
+        'ar': ar,
+        'en': en,
+        'coptic': coptic,
+      };
+
   bool get isEmpty => feastAr.isEmpty && feastEn.isEmpty && ar.isEmpty && en.isEmpty;
 }
 
@@ -569,6 +615,12 @@ class SynaxariumData {
     }
     return SynaxariumData(days: days, fetchedAt: parseDate(m['fetchedAt']));
   }
+
+  Map<String, dynamic> toMap() => {
+        'source': 'api.katameros.app',
+        'fetchedAt': ?fetchedAt?.toIso8601String(),
+        'days': {for (final e in days.entries) e.key: e.value.toMap()},
+      };
 
   SynaxariumDay? dayOf(DateTime date) => days[isoDate(date)];
 }

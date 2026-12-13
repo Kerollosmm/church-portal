@@ -4593,6 +4593,47 @@ describe('Phase 10 PR-2a: seasonPreset.staged live target', () => {
   });
 });
 
+describe('ADR-166: readings/{date} public single-doc get, no list, no client writes', () => {
+  const sampleReading = {
+    date: '2026-11-12',
+    coptic: '3/3/1743',
+    titleAr: 'تذكار رئيس الملائكة ميخائيل',
+    titleEn: 'Commemoration of Archangel Michael',
+    feastAr: 'تذكار رئيس الملائكة ميخائيل',
+    feastEn: 'Commemoration of Archangel Michael',
+    synaxariumAr: ['تذكار رئيس الملائكة ميخائيل'],
+    synaxariumEn: ['Commemoration of Archangel Michael'],
+    sections: [],
+  };
+
+  test('unauthenticated clients can get readings/<date> and cannot list or write', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'readings', '2026-11-12'), sampleReading);
+    });
+    const pub = db(null);
+    const snap = await assertSucceeds(getDoc(doc(pub, 'readings', '2026-11-12')));
+    assert.equal(snap.data().date, '2026-11-12');
+    await assertFails(getDocs(collection(pub, 'readings')));
+    await assertFails(setDoc(doc(pub, 'readings', '2026-11-13'), sampleReading));
+    await assertFails(updateDoc(doc(pub, 'readings', '2026-11-12'), { titleEn: 'Tampered' }));
+    await assertFails(deleteDoc(doc(pub, 'readings', '2026-11-12')));
+  });
+
+  test('authenticated clients and admins cannot list or write readings', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'readings', '2026-11-12'), sampleReading);
+    });
+    for (const uid of [STRANGER, EDITOR, OWNER]) {
+      const client = db(uid);
+      await assertSucceeds(getDoc(doc(client, 'readings', '2026-11-12')));
+      await assertFails(getDocs(collection(client, 'readings')));
+      await assertFails(setDoc(doc(client, 'readings', '2026-11-14'), sampleReading));
+      await assertFails(updateDoc(doc(client, 'readings', '2026-11-12'), { titleAr: 'x' }));
+      await assertFails(deleteDoc(doc(client, 'readings', '2026-11-12')));
+    }
+  });
+});
+
 
 
 
