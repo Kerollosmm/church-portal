@@ -252,6 +252,38 @@ class ReadingsStore {
     return removed;
   }
 
+  Future<List<String>> _collectMissingPrefetchDates(
+    DateTime today, {
+    required int days,
+    required int startOffset,
+    required SharedPreferences prefs,
+  }) async {
+    final missingDates = <String>[];
+    for (var i = startOffset; i < startOffset + days; i++) {
+      final target = CairoTime.at(today.year, today.month, today.day + i);
+      final dateIso = isoDate(target);
+      if (!await hasFreshCachedReadings(dateIso, prefs: prefs)) {
+        missingDates.add(dateIso);
+      }
+    }
+    return missingDates;
+  }
+
+  Future<void> _prefetchDatesInPool(List<String> dates, int maxConcurrency) async {
+    if (dates.isEmpty) return;
+    final concurrency = maxConcurrency.clamp(1, maxPrefetchConcurrency);
+    final workerCount = concurrency < dates.length ? concurrency : dates.length;
+    var nextIndex = 0;
+    Future<void> runWorker() async {
+      while (nextIndex < dates.length) {
+        final dateIso = dates[nextIndex++];
+        await fetchReadings(dateIso);
+      }
+    }
+
+    await Future.wait(List.generate(workerCount, (_) => runWorker()));
+  }
+
   /// Prefetches [days] starting at `today + startOffset` (default 11 Cairo days:
   /// yesterday through `+9` days), skipping days that already pass
   /// [hasFreshCachedReadings] without JSON decoding, fetching remaining days
@@ -267,26 +299,13 @@ class ReadingsStore {
     final base = todayCairo == null ? CairoTime.now() : CairoTime.fromInstant(todayCairo);
     final today = CairoTime.startOfDay(base);
     final prefs = await SharedPreferences.getInstance();
-    final missingDates = <String>[];
-    for (var i = startOffset; i < startOffset + days; i++) {
-      final target = CairoTime.at(today.year, today.month, today.day + i);
-      final dateIso = isoDate(target);
-      if (!await hasFreshCachedReadings(dateIso, prefs: prefs)) {
-        missingDates.add(dateIso);
-      }
-    }
-    if (missingDates.isNotEmpty) {
-      final concurrency = maxConcurrency.clamp(1, maxPrefetchConcurrency);
-      final workerCount = concurrency < missingDates.length ? concurrency : missingDates.length;
-      var nextIndex = 0;
-      Future<void> runWorker() async {
-        while (nextIndex < missingDates.length) {
-          final dateIso = missingDates[nextIndex++];
-          await fetchReadings(dateIso);
-        }
-      }
-      await Future.wait(List.generate(workerCount, (_) => runWorker()));
-    }
+    final missingDates = await _collectMissingPrefetchDates(
+      today,
+      days: days,
+      startOffset: startOffset,
+      prefs: prefs,
+    );
+    await _prefetchDatesInPool(missingDates, maxConcurrency);
     final yesterday = CairoTime.at(today.year, today.month, today.day - 1);
     await pruneOldReadings(isoDate(yesterday));
   }
