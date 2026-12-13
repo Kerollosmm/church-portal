@@ -63,6 +63,7 @@ void main() {
       ];
 
   Widget wrap(Widget child, List<dynamic> overrides, {Locale locale = const Locale('ar')}) => ProviderScope(
+        key: ValueKey(locale.languageCode),
         overrides: overrides.cast(),
         child: MaterialApp(
           locale: locale,
@@ -72,7 +73,8 @@ void main() {
         ),
       );
 
-  testWidgets('NextMassCard renders liturgy without blocking when seasonsProvider never emits', (tester) async {
+  testWidgets('NextMassCard gates on seasonsProvider for 1.5s then falls back when seasonsProvider never emits',
+      (tester) async {
     final lit = todayLiturgy();
     for (final (width, locale, expectedName) in [
       (320.0, const Locale('ar'), 'قداس اليوم الحي'),
@@ -92,13 +94,20 @@ void main() {
       ));
       await tester.pump();
 
+      // Holds skeleton within the 1.5s gate so replacing seasons never flash weekly masses.
+      expect(find.byType(SkeletonBox), findsWidgets);
+      expect(find.textContaining(expectedName), findsNothing);
+
+      // Falls back cleanly once the 1.5s gate elapses.
+      await tester.pump(seasonsGateTimeout);
+      await tester.pump();
       expect(find.textContaining(expectedName), findsOneWidget);
       expect(find.byType(SkeletonBox), findsNothing);
       expect(tester.takeException(), isNull);
     }
   });
 
-  testWidgets('MassSchedulePage weekly view renders schedule without blocking when seasonsProvider never emits',
+  testWidgets('MassSchedulePage weekly view gates on seasonsProvider for 1.5s then falls back when seasonsProvider never emits',
       (tester) async {
     final lit = todayLiturgy();
     tester.view.physicalSize = const Size(400, 900);
@@ -114,6 +123,11 @@ void main() {
     ));
     await tester.pump();
 
+    expect(find.byType(SkeletonList), findsOneWidget);
+    expect(find.byType(LiturgyCard), findsNothing);
+
+    await tester.pump(seasonsGateTimeout);
+    await tester.pump();
     expect(find.byType(SkeletonList), findsNothing);
     await tester.scrollUntilVisible(find.byType(LiturgyCard), 300, scrollable: find.byType(Scrollable).first);
     expect(find.byType(LiturgyCard), findsOneWidget);
@@ -156,6 +170,7 @@ void main() {
     expect(attempts, beforeTap + 1);
 
     ctl.add([lit]);
+    await tester.pump(seasonsGateTimeout);
     await tester.pumpAndSettle();
     expect(find.text('قداس اليوم الحي'), findsWidgets);
     expect(find.byType(ErrorState), findsNothing);
@@ -190,10 +205,14 @@ void main() {
     expect(find.byType(LiturgyCard), findsOneWidget);
     expect(tester.takeException(), isNull);
 
-    // Toggle seasonal switch ON -> shows ErrorState + retry instead of fake empty state.
-    await tester.scrollUntilVisible(find.byType(SwitchListTile), -300, scrollable: find.byType(Scrollable).first);
+    // Switch to seasonal mode -> shows ErrorState + retry instead of fake empty state.
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('scheduleModeSeasons')),
+      -300,
+      scrollable: find.byType(Scrollable).first,
+    );
     await tester.pump();
-    await tester.tap(find.byType(SwitchListTile));
+    await tester.tap(find.byKey(const Key('scheduleModeSeasons')));
     await tester.pump();
     final nextMassError = find.descendant(of: find.byType(NextMassCard), matching: find.byType(ErrorState));
     await tester.scrollUntilVisible(nextMassError, -300, scrollable: find.byType(Scrollable).first);

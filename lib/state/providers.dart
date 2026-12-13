@@ -246,6 +246,30 @@ bool featuresLive(AsyncValue<FeatureSettings> f, {FeatureSettings? seedCopy}) {
 /// Public lists: items an admin hid are dropped, the rest sorted by `order`.
 Stream<List<T>> _public<T extends Hideable>(Stream<List<T>> s) => s.map(publicItems);
 
+/// Maximum time `NextMassCard` and `MassSchedulePage` wait for [seasonsProvider]
+/// before falling back to regular weekly masses (ADR-172).
+const seasonsGateTimeout = Duration(milliseconds: 1500);
+
+/// True while [seasonsProvider] has neither a value nor an error and the
+/// bounded [seasonsGateTimeout] fallback has not yet elapsed (ADR-172).
+final seasonsGateWaitingProvider = Provider<bool>((ref) {
+  final seasons = ref.watch(seasonsProvider);
+  if (seasons.hasValue || seasons.hasError) return false;
+  return !ref.watch(_seasonsGateTimedOutProvider);
+});
+
+final _seasonsGateTimedOutProvider =
+    NotifierProvider.autoDispose<_SeasonsGateTimedOut, bool>(_SeasonsGateTimedOut.new);
+
+class _SeasonsGateTimedOut extends Notifier<bool> {
+  @override
+  bool build() {
+    final t = Timer(seasonsGateTimeout, () => state = true);
+    ref.onDispose(t.cancel);
+    return false;
+  }
+}
+
 final alertsProvider = StreamProvider<List<Alert>>((ref) => _public(ref.watch(repositoryProvider).alerts()));
 final seasonsProvider = StreamProvider<List<Season>>((ref) => ref.watch(repositoryProvider).seasons());
 final liturgiesProvider = StreamProvider<List<Liturgy>>((ref) => _public(ref.watch(repositoryProvider).liturgies()));

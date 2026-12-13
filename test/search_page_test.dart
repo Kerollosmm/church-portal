@@ -177,8 +177,8 @@ void _registerLiturgyDeepLinkTests() {
     expect(uri.queryParameters['season'], '1');
     expect(uri.queryParameters['highlight'], 'lit-hw');
 
-    final seasonSwitch = tester.widget<SwitchListTile>(find.byType(SwitchListTile));
-    expect(seasonSwitch.value, isTrue);
+    final modeToggle = tester.widget<SegmentedButton<bool>>(find.byKey(const Key('scheduleModeToggle')));
+    expect(modeToggle.selected, const {true});
     expect(find.byKey(const Key('highlighted-target')), findsOneWidget);
   });
 }

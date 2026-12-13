@@ -264,6 +264,7 @@ class NextMassCard extends ConsumerWidget {
     final showScheduleLink = showFullScheduleLink && routePath != '/mass-schedule';
     final lits = ref.watch(liturgiesProvider);
     final seasons = ref.watch(seasonsProvider);
+    final waitingSeasons = ref.watch(seasonsGateWaitingProvider);
     final now = ref.watch(nowProvider).value ?? DateTime.now();
 
     Widget body;
@@ -276,7 +277,7 @@ class NextMassCard extends ConsumerWidget {
         if (!lits.hasValue) ref.invalidate(liturgiesProvider);
         if (!seasons.hasValue) ref.invalidate(seasonsProvider);
       });
-    } else if (!lits.hasValue && lits.isLoading) {
+    } else if ((!lits.hasValue && lits.isLoading) || waitingSeasons) {
       body = const Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         SkeletonBox(height: 14, width: 120),
         SizedBox(height: 10),

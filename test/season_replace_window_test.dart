@@ -306,9 +306,12 @@ void main() {
     });
   });
 
-  testWidgets('P7 O3: the seasonal switch subtitle mentions the fasts', (tester) async {
+  testWidgets('P7 O3: the symmetric schedule mode toggle labels weekly and church seasons', (tester) async {
     await pump(tester, const MassSchedulePage(), cairo(2027, 3, 16, 13), regular, const [], scroll: false);
-    expect(find.text('عرض مواعيد أسبوع الآلام والأعياد والأصوام والنهضات الروحية'), findsOneWidget);
+    expect(find.byKey(const Key('scheduleModeToggle')), findsOneWidget);
+    expect(find.byKey(const Key('scheduleModeWeekly')), findsOneWidget);
+    expect(find.byKey(const Key('scheduleModeSeasons')), findsOneWidget);
+    expect(find.text('المواسم الكنسية'), findsOneWidget);
   });
 }
 
