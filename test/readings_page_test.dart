@@ -21,6 +21,7 @@ import 'package:church_portal/domain/coptic_calendar.dart';
 import 'package:church_portal/domain/occasion_theme.dart' show ThemePresets, contrastRatio;
 import 'package:church_portal/domain/time_format.dart';
 import 'package:church_portal/state/providers.dart';
+import 'package:church_portal/state/readings_providers.dart';
 import 'package:church_portal/ui/pages/readings_page.dart';
 import 'package:church_portal/ui/widgets/app_shell.dart';
 import 'package:church_portal/ui/widgets/golden.dart';
@@ -1922,6 +1923,75 @@ void main() {
       expect(navUpdates.length, 3);
       expect(navUpdates.last, (uri: '/readings/2026-11-07?lang=en&tab=katameros', replace: false));
     });
+
+    testWidgets(
+      'revisiting /readings/:date under the same ProviderScope serves from shared _memoryCache with 0 HTTP calls and 0 SharedPreferences decodes (ADR-167)',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({});
+        var httpCalls = 0;
+        var cacheDecodes = 0;
+        final sharedStore = ReadingsStore(
+          baseUrl: 'https://hosting.example',
+          onCacheDecode: (_) => cacheDecodes++,
+          client: MockClient((req) async {
+            httpCalls++;
+            return http.Response.bytes(utf8.encode(jsonEncode(sampleFixture)), 200);
+          }),
+        );
+        addTearDown(sharedStore.close);
+
+        final router = GoRouter(
+          initialLocation: '/readings/2026-11-08',
+          routes: [
+            GoRoute(
+              path: '/home',
+              builder: (_, _) => const Scaffold(body: Center(child: Text('Home Screen'))),
+            ),
+            GoRoute(
+              path: '/readings/:date',
+              builder: (_, state) => Scaffold(
+                body: ReadingsPage(dateIso: state.pathParameters['date']!),
+              ),
+            ),
+          ],
+        );
+        addTearDown(router.dispose);
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              installEnvProvider.overrideWithValue(FakeInstallEnv()),
+              readingsStoreProvider.overrideWithValue(sharedStore),
+            ],
+            child: MaterialApp.router(
+              routerConfig: router,
+              locale: const Locale('ar'),
+              supportedLocales: const [Locale('ar'), Locale('en')],
+              localizationsDelegates: appLocalizationsDelegates,
+              theme: buildTheme(const Locale('ar')),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('تذكار الأعياد الثلاثة السيدية'), findsOneWidget);
+        expect(httpCalls, 1);
+        expect(cacheDecodes, 0);
+
+        // Navigate away to dispose ReadingsPage; shared store must stay open and keep _memoryCache.
+        router.go('/home');
+        await tester.pumpAndSettle();
+        expect(find.text('Home Screen'), findsOneWidget);
+        expect(find.byType(ReadingsPage), findsNothing);
+
+        // Revisit the same date: must hit _memoryCache with 0 HTTP calls and 0 SharedPreferences JSON decodes.
+        router.go('/readings/2026-11-08');
+        await tester.pumpAndSettle();
+        expect(find.text('تذكار الأعياد الثلاثة السيدية'), findsOneWidget);
+        expect(httpCalls, 1);
+        expect(cacheDecodes, 0);
+      },
+    );
   });
 }
 
