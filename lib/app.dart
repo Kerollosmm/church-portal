@@ -21,6 +21,9 @@ class ChurchPortalApp extends ConsumerWidget {
     if (!kIsWeb && !MotionEnv.isTest) {
       watchNotifyPlanner(ref);
     }
+    if (!MotionEnv.isTest) {
+      ref.listen(readingsIdlePrefetchProvider, (_, _) {});
+    }
     final locale = ref.watch(localeProvider);
     final router = ref.watch(routerProvider);
     // Admin switch for error reports (settings/features.errorReporting, ADR-034).

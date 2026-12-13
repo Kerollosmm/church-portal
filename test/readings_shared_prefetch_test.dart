@@ -1,0 +1,507 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:church_portal/core/connectivity_env.dart';
+import 'package:church_portal/data/content_repository.dart';
+import 'package:church_portal/data/readings_store.dart';
+import 'package:church_portal/data/seed_data.dart';
+import 'package:church_portal/domain/cairo_time.dart';
+import 'package:church_portal/state/providers.dart';
+import 'package:church_portal/state/readings_providers.dart';
+import 'package:church_portal/ui/pages/readings_page.dart';
+import 'package:fake_async/fake_async.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(CairoTime.ensureInitialized);
+  setUp(() => SharedPreferences.setMockInitialValues({}));
+
+  _registerOfflineFailFastTests();
+  _registerCombinedDeadlineTests();
+  _registerSharedProviderTests();
+  _registerIdlePrefetchWindowTest();
+  _registerIdlePrefetchRecoveryTests();
+  _registerReadingsPageCacheRetentionTest();
+  _registerReadingsPageErrorActionTests();
+  _registerReadingsPageErrorLayoutTest();
+}
+
+Map<String, dynamic> _sampleReadingJson(String dateIso, {String titleAr = 'قراءات اليوم'}) => {
+      'date': dateIso,
+      'coptic': '21/3/1743',
+      'titleAr': titleAr,
+      'titleEn': '',
+      'sections': [
+        {
+          'key': 'liturgy',
+          'titleAr': 'القداس',
+          'titleEn': 'Liturgy',
+          'readings': [
+            {
+              'kind': 'gospel',
+              'titleAr': 'الإنجيل',
+              'titleEn': 'Gospel',
+              'refAr': 'يوحنا 3:16',
+              'refEn': 'John 3:16',
+              'introAr': '',
+              'introEn': '',
+              'textAr': 'لأنه هكذا أحب الله العالم',
+              'textEn': '',
+              'conclusionAr': '',
+              'conclusionEn': '',
+            },
+          ],
+        },
+      ],
+      'source': 'api.katameros.app',
+      'bibleAr': 'Van Dyck',
+      'bibleEn': 'refs-only',
+    };
+
+class _FakeConnectivityEnv extends ConnectivityEnv {
+  bool _online;
+  final _ctrl = StreamController<bool>.broadcast();
+
+  _FakeConnectivityEnv([this._online = true]);
+
+  @override
+  bool get isOnline => _online;
+
+  @override
+  Future<bool> checkOnline() async => _online;
+
+  @override
+  Stream<bool> get onOnlineChanged => _ctrl.stream;
+
+  void setOnline(bool next) {
+    _online = next;
+    _ctrl.add(next);
+  }
+
+  void dispose() => unawaited(_ctrl.close());
+}
+
+class _LiveSeedRepository extends SeedRepository {
+  _LiveSeedRepository(super.seed);
+
+  @override
+  bool get isLive => true;
+}
+
+class _MinimalSeedData extends SeedData {
+  _MinimalSeedData() : super({'settings': const <String, dynamic>{}});
+}
+
+ReadingsStore _makeStore({
+  required http.Client client,
+  bool Function()? isOffline,
+}) =>
+    ReadingsStore(
+      baseUrl: 'https://hosting.example',
+      katamerosApiBase: 'https://katameros.example/readings/gregorian',
+      client: client,
+      isOffline: isOffline,
+    );
+
+void _registerOfflineFailFastTests() {
+  group('ReadingsStore offline fail-fast', () {
+    test('returns ReadingsNetworkError immediately with 0 HTTP calls when offline and uncached', () async {
+      var httpCalls = 0;
+      final store = _makeStore(
+        isOffline: () => true,
+        client: MockClient((_) async {
+          httpCalls++;
+          return http.Response('ok', 200);
+        }),
+      );
+
+      final res = await store.fetchReadings('2026-12-10');
+      expect(res, isA<ReadingsNetworkError>());
+      expect(httpCalls, 0);
+    });
+
+    test('serves cached readings and falls back to cache on forceFetch when offline', () async {
+      SharedPreferences.setMockInitialValues({
+        '${ReadingsStore.prefix}2026-12-10': jsonEncode(_sampleReadingJson('2026-12-10')),
+      });
+      var httpCalls = 0;
+      final store = _makeStore(
+        isOffline: () => true,
+        client: MockClient((_) async {
+          httpCalls++;
+          return http.Response('error', 500);
+        }),
+      );
+
+      final cachedRes = await store.fetchReadings('2026-12-10');
+      final forcedRes = await store.fetchReadings('2026-12-10', forceFetch: true);
+      expect(cachedRes, isA<ReadingsLoaded>());
+      expect((forcedRes as ReadingsLoaded).fromCache, isTrue);
+      expect(httpCalls, 0);
+    });
+  });
+}
+
+void _registerCombinedDeadlineTests() {
+  group('ReadingsStore combined deadline', () {
+    test('enforces a single 8s combined deadline across slow Hosting 404 and hanging Katameros', () {
+      fakeAsync((async) {
+        final katamerosHang = Completer<http.Response>();
+        final hosts = <String>[];
+        final store = _makeStore(
+          client: MockClient((req) async {
+            hosts.add(req.url.host);
+            if (req.url.host == 'hosting.example') {
+              await Future<void>.delayed(const Duration(seconds: 5));
+              return http.Response('Not Found', 404);
+            }
+            return katamerosHang.future;
+          }),
+        );
+
+        ReadingsFetchResult? out;
+        store.fetchReadings('2026-12-11').then((v) => out = v);
+
+        async.elapse(const Duration(seconds: 7, milliseconds: 900));
+        expect(out, isNull);
+
+        async.elapse(const Duration(milliseconds: 200));
+        expect(out, isA<ReadingsNetworkError>());
+        expect(hosts, ['hosting.example', 'katameros.example']);
+      });
+    });
+
+    test('never starts Katameros fallback if Hosting 404 arrives after combined deadline', () {
+      fakeAsync((async) {
+        final hostingLate = Completer<http.Response>();
+        final hosts = <String>[];
+        final store = _makeStore(
+          client: MockClient((req) {
+            hosts.add(req.url.host);
+            return hostingLate.future;
+          }),
+        );
+
+        ReadingsFetchResult? out;
+        store.fetchReadings('2026-12-12').then((v) => out = v);
+        async.elapse(const Duration(seconds: 8, milliseconds: 50));
+        expect(out, isA<ReadingsNetworkError>());
+
+        hostingLate.complete(http.Response('Not Found', 404));
+        async.flushMicrotasks();
+        expect(hosts, ['hosting.example']);
+      });
+    });
+  });
+}
+
+void _registerSharedProviderTests() {
+  group('readingsStoreProvider lifecycle and connectivity', () {
+    test('retains a single instance across connectivity toggles while updating isOffline live', () async {
+      final env = _FakeConnectivityEnv(true);
+      final container = ProviderContainer(
+        overrides: [connectivityEnvProvider.overrideWithValue(env)],
+      );
+      addTearDown(() {
+        container.dispose();
+        env.dispose();
+      });
+
+      container.listen(readingsStoreProvider, (_, _) {});
+      final first = container.read(readingsStoreProvider);
+      expect(first.isOffline?.call(), isFalse);
+
+      env.setOnline(false);
+      await Future<void>.delayed(Duration.zero);
+      final second = container.read(readingsStoreProvider);
+      expect(identical(first, second), isTrue);
+      expect(second.isOffline?.call(), isTrue);
+
+      env.setOnline(true);
+      await Future<void>.delayed(Duration.zero);
+      expect(second.isOffline?.call(), isFalse);
+    });
+
+    test('shouldRunForegroundReadingsPrefetch matches web and iOS only', () {
+      const cases = [
+        (isWeb: true, platform: TargetPlatform.android, expected: true),
+        (isWeb: true, platform: TargetPlatform.iOS, expected: true),
+        (isWeb: false, platform: TargetPlatform.iOS, expected: true),
+        (isWeb: false, platform: TargetPlatform.android, expected: false),
+        (isWeb: false, platform: TargetPlatform.linux, expected: false),
+        (isWeb: false, platform: TargetPlatform.macOS, expected: false),
+        (isWeb: false, platform: TargetPlatform.windows, expected: false),
+      ];
+      for (final c in cases) {
+        expect(
+          shouldRunForegroundReadingsPrefetch(isWeb: c.isWeb, platform: c.platform),
+          c.expected,
+          reason: 'isWeb=${c.isWeb}, platform=${c.platform}',
+        );
+      }
+    });
+  });
+}
+
+ProviderContainer _makePrefetchContainer({
+  required _FakeConnectivityEnv env,
+  required ReadingsStore store,
+  required Future<void> Function() idleGate,
+}) {
+  final fixedToday = CairoTime.at(2026, 12, 10, 10 * 60);
+  final container = ProviderContainer(
+    overrides: [
+      connectivityEnvProvider.overrideWithValue(env),
+      repositoryProvider.overrideWithValue(_LiveSeedRepository(_MinimalSeedData())),
+      readingsStoreProvider.overrideWithValue(store),
+      readingsPrefetchPlatformSupportedProvider.overrideWithValue(true),
+      readingsPrefetchIdleGateProvider.overrideWithValue(idleGate),
+      cairoDateProvider.overrideWithValue(CairoTime.startOfDay(fixedToday)),
+    ],
+  );
+  addTearDown(() {
+    container.dispose();
+    env.dispose();
+  });
+  return container;
+}
+
+void _registerIdlePrefetchWindowTest() {
+  test('readingsIdlePrefetchProvider waits for idle gate, fetches 3 Cairo days, prunes < yesterday, and throttles',
+      () async {
+    SharedPreferences.setMockInitialValues({
+      '${ReadingsStore.prefix}2026-12-08': jsonEncode(_sampleReadingJson('2026-12-08')),
+      '${ReadingsStore.prefix}2026-12-09': jsonEncode(_sampleReadingJson('2026-12-09')),
+    });
+    final idleGate = Completer<void>();
+    final requestedDates = <String>[];
+    final store = _makeStore(
+      client: MockClient((req) async {
+        final date = req.url.pathSegments.last.replaceAll('.json', '');
+        requestedDates.add(date);
+        return http.Response.bytes(utf8.encode(jsonEncode(_sampleReadingJson(date))), 200);
+      }),
+    );
+    final container = _makePrefetchContainer(
+      env: _FakeConnectivityEnv(true),
+      store: store,
+      idleGate: () => idleGate.future,
+    );
+
+    final future = container.read(readingsIdlePrefetchProvider.future);
+    await Future<void>.delayed(Duration.zero);
+    expect(requestedDates, isEmpty);
+
+    idleGate.complete();
+    expect(await future, isTrue);
+    expect(requestedDates, ['2026-12-10', '2026-12-11', '2026-12-12']);
+    expect(await store.listCachedDates(), ['2026-12-09', '2026-12-10', '2026-12-11', '2026-12-12']);
+
+    // Same Cairo day: throttled with zero additional HTTP calls.
+    final fixedToday = CairoTime.at(2026, 12, 10, 10 * 60);
+    expect(await store.prefetchForegroundWindow(todayCairo: fixedToday), isFalse);
+    expect(requestedDates, hasLength(3));
+
+    // Next Cairo day: runs again and prunes 2026-12-09.
+    final nextDay = CairoTime.at(2026, 12, 11, 8 * 60);
+    expect(await store.prefetchForegroundWindow(todayCairo: nextDay), isTrue);
+    expect(requestedDates.last, '2026-12-13');
+    expect(await store.listCachedDates(), ['2026-12-10', '2026-12-11', '2026-12-12', '2026-12-13']);
+  });
+}
+
+void _registerIdlePrefetchRecoveryTests() {
+  group('readingsIdlePrefetchProvider offline recovery and failure safety', () {
+    test('skips when offline and runs when connectivity recovers', () async {
+      final requestedDates = <String>[];
+      final env = _FakeConnectivityEnv(false);
+      final store = _makeStore(
+        isOffline: () => !env.isOnline,
+        client: MockClient((req) async {
+          final date = req.url.pathSegments.last.replaceAll('.json', '');
+          requestedDates.add(date);
+          return http.Response.bytes(utf8.encode(jsonEncode(_sampleReadingJson(date))), 200);
+        }),
+      );
+      final container = _makePrefetchContainer(
+        env: env,
+        store: store,
+        idleGate: () async {},
+      );
+
+      container.listen(readingsIdlePrefetchProvider, (_, _) {});
+      expect(await container.read(readingsIdlePrefetchProvider.future), isFalse);
+      expect(requestedDates, isEmpty);
+
+      env.setOnline(true);
+      await Future<void>.delayed(Duration.zero);
+      expect(await container.read(readingsIdlePrefetchProvider.future), isTrue);
+      expect(requestedDates, ['2026-12-10', '2026-12-11', '2026-12-12']);
+    });
+
+    test('does not stamp throttle key or prune when network fails mid-prefetch', () async {
+      SharedPreferences.setMockInitialValues({
+        '${ReadingsStore.prefix}2026-12-08': jsonEncode(_sampleReadingJson('2026-12-08')),
+      });
+      final store = _makeStore(
+        client: MockClient((_) async => http.Response('error', 500)),
+      );
+      final fixedToday = CairoTime.at(2026, 12, 10, 10 * 60);
+
+      expect(await store.prefetchForegroundWindow(todayCairo: fixedToday), isFalse);
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getString(ReadingsStore.lastForegroundPrefetchKey), isNull);
+      expect(await store.listCachedDates(), ['2026-12-08']);
+    });
+  });
+}
+
+Widget _wrapReadingsHost({
+  required ReadingsStore sharedStore,
+  required Widget child,
+  Locale locale = const Locale('ar'),
+  DateTime? fixedNow,
+}) {
+  final now = fixedNow ?? CairoTime.at(2026, 12, 10, 12 * 60).toUtc();
+  return ProviderScope(
+    overrides: [
+      readingsStoreProvider.overrideWithValue(sharedStore),
+      nowProvider.overrideWith((_) => Stream.value(now)),
+      dailyVersesProvider.overrideWith((_) async => const []),
+      localeProvider.overrideWith(_FixedLocaleNotifier.new),
+    ],
+    child: MaterialApp(
+      locale: locale,
+      supportedLocales: const [Locale('ar'), Locale('en')],
+      localizationsDelegates: GlobalMaterialLocalizations.delegates,
+      home: Directionality(
+        textDirection: locale.languageCode == 'ar' ? TextDirection.rtl : TextDirection.ltr,
+        child: Scaffold(body: child),
+      ),
+    ),
+  );
+}
+
+class _FixedLocaleNotifier extends LocaleNotifier {
+  @override
+  Locale build() => const Locale('ar');
+}
+
+void _registerReadingsPageCacheRetentionTest() {
+  testWidgets('ReadingsPage reuses shared readingsStoreProvider _memoryCache across unmount and remount',
+      (tester) async {
+    var httpCalls = 0;
+    final sharedStore = _makeStore(
+      client: MockClient((req) async {
+        httpCalls++;
+        final date = req.url.pathSegments.last.replaceAll('.json', '');
+        return http.Response.bytes(utf8.encode(jsonEncode(_sampleReadingJson(date))), 200);
+      }),
+    );
+    addTearDown(sharedStore.close);
+
+    await tester.pumpWidget(
+      _wrapReadingsHost(sharedStore: sharedStore, child: const ReadingsPage(dateIso: '2026-12-10')),
+    );
+    await tester.pumpAndSettle();
+    expect(httpCalls, 1);
+    expect(find.byKey(const Key('commemoration_item')), findsOneWidget);
+
+    // Navigate away (unmount ReadingsPage) and wipe SharedPreferences so only _memoryCache can serve.
+    await tester.pumpWidget(_wrapReadingsHost(sharedStore: sharedStore, child: const SizedBox()));
+    await tester.pumpAndSettle();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.clear();
+
+    // Navigate back to ReadingsPage -> served from shared _memoryCache with zero HTTP calls.
+    await tester.pumpWidget(
+      _wrapReadingsHost(sharedStore: sharedStore, child: const ReadingsPage(dateIso: '2026-12-10')),
+    );
+    await tester.pumpAndSettle();
+    expect(httpCalls, 1);
+    expect(find.byKey(const Key('commemoration_item')), findsOneWidget);
+  });
+}
+
+void _registerReadingsPageErrorActionTests() {
+  group('ReadingsPage error recovery actions', () {
+    testWidgets('shows Retry and Go to today on offline network error for non-today date and recovers to today',
+        (tester) async {
+      const todayIso = '2026-12-10';
+      SharedPreferences.setMockInitialValues({
+        '${ReadingsStore.prefix}$todayIso': jsonEncode(_sampleReadingJson(todayIso)),
+      });
+      final sharedStore = _makeStore(
+        isOffline: () => true,
+        client: MockClient((_) async => throw StateError('must not call HTTP while offline')),
+      );
+      addTearDown(sharedStore.close);
+
+      await tester.pumpWidget(
+        _wrapReadingsHost(sharedStore: sharedStore, child: const ReadingsPage(dateIso: '2026-12-25')),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byIcon(Icons.wifi_off_rounded), findsOneWidget);
+      expect(find.byKey(const Key('readingsRetryButton')), findsOneWidget);
+      expect(find.byKey(const Key('readingsGoToTodayButton')), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('readingsGoToTodayButton')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('commemoration_item')), findsOneWidget);
+    });
+
+    testWidgets('hides Go to today on network error when already on today', (tester) async {
+      final sharedStore = _makeStore(
+        isOffline: () => true,
+        client: MockClient((_) async => http.Response('error', 500)),
+      );
+      addTearDown(sharedStore.close);
+
+      await tester.pumpWidget(
+        _wrapReadingsHost(sharedStore: sharedStore, child: const ReadingsPage(dateIso: '2026-12-10')),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('readingsRetryButton')), findsOneWidget);
+      expect(find.byKey(const Key('readingsGoToTodayButton')), findsNothing);
+    });
+  });
+}
+
+void _registerReadingsPageErrorLayoutTest() {
+  testWidgets('ReadingsPage dual error buttons render without overflow at 320/400/1400 px with 2.0x text scale',
+      (tester) async {
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    tester.view.devicePixelRatio = 1.0;
+    tester.platformDispatcher.textScaleFactorTestValue = 2.0;
+
+    final sharedStore = _makeStore(
+      isOffline: () => true,
+      client: MockClient((_) async => http.Response('error', 500)),
+    );
+    addTearDown(sharedStore.close);
+
+    for (final width in [320.0, 400.0, 1400.0]) {
+      for (final locale in const [Locale('ar'), Locale('en')]) {
+        tester.view.physicalSize = Size(width, 800);
+        await tester.pumpWidget(
+          _wrapReadingsHost(
+            sharedStore: sharedStore,
+            locale: locale,
+            child: const ReadingsPage(dateIso: '2026-12-25'),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull, reason: 'width=$width locale=$locale');
+      }
+    }
+  });
+}
