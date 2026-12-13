@@ -236,7 +236,7 @@ function _buildSeasonAlert({ season, daysRemaining, startDateIso, seasonsSpec, r
 
 function _evaluateSeasonDoc(ctx, season) {
   const data = season.data || {};
-  if (isSoftDeleted(data) || data.active === false) return null;
+  if (isSoftDeleted(data) || data.active !== true) return null;
 
   const startDateIso = toCairoIsoDate(_readTimestampString(data.startsAt));
   if (!startDateIso) return null;

@@ -469,6 +469,91 @@ function collectSeasonalCandidatesForDay(index, activeSeasons, dayCtx) {
   return candidates;
 }
 
+function compareCodeUnits(a, b) {
+  if (a < b) return -1;
+  return a > b ? 1 : 0;
+}
+
+function compareLatestStartMs(aStart, bStart) {
+  if (aStart !== null && bStart !== null) return bStart - aStart;
+  if (aStart === null && bStart === null) return 0;
+  return aStart !== null ? -1 : 1;
+}
+
+function seasonWindowMeta(season) {
+  const start = parseMsOrNull(season.data?.startsAt);
+  const end = parseMsOrNull(season.data?.endsAt);
+  const bounded = start !== null && end !== null;
+  return {
+    start,
+    bounded,
+    duration: bounded ? end - start : Infinity,
+    key: seasonKeyOf(season),
+    id: season.id || '',
+  };
+}
+
+function compareReplacingSeasonMeta(a, b) {
+  if (a.bounded !== b.bounded) return a.bounded ? -1 : 1;
+  if (a.bounded && a.duration !== b.duration) return a.duration - b.duration;
+  const startCmp = compareLatestStartMs(a.start, b.start);
+  if (startCmp !== 0) return startCmp;
+  const keyCmp = compareCodeUnits(a.key, b.key);
+  return keyCmp !== 0 ? keyCmp : compareCodeUnits(a.id, b.id);
+}
+
+/**
+ * Deterministic precedence comparator for overlapping replacing seasons:
+ * 1. bounded [startsAt, endsAt) before unbounded,
+ * 2. shorter duration first (both bounded),
+ * 3. latest startsAt next,
+ * 4. lexicographic key then id.
+ */
+function compareReplacingSeasons(a, b) {
+  return compareReplacingSeasonMeta(seasonWindowMeta(a), seasonWindowMeta(b));
+}
+
+function winningReplacingSeasonAt(replacingSeasons, instantMs) {
+  let best = null;
+  for (const s of replacingSeasons) {
+    if (!isSeasonActiveAtMs(s.data, instantMs)) continue;
+    if (best === null || compareReplacingSeasons(s, best) < 0) best = s;
+  }
+  return best;
+}
+
+function addCandidateReplacingSeasons(cand, dayCtx, replacing) {
+  for (const s of cand.matchingSeasons) {
+    if (doesSeasonReplaceOnDay(s.data, dayCtx.isoDateStr, dayCtx.weekday)) {
+      replacing.add(s);
+    }
+  }
+}
+
+function collectReplacingSeasonsForDay(activeSeasonsOnDay, candidates, dayCtx) {
+  const replacing = collectReplacingSeasons(activeSeasonsOnDay, dayCtx.isoDateStr, dayCtx.weekday);
+  for (const cand of candidates) {
+    addCandidateReplacingSeasons(cand, dayCtx, replacing);
+  }
+  return replacing;
+}
+
+function collectRealReplacingSeasonsForDay(candidates, dayCtx) {
+  const realReplacing = new Set();
+  for (const cand of candidates) {
+    if (cand.lit?.sample !== true) addCandidateReplacingSeasons(cand, dayCtx, realReplacing);
+  }
+  return realReplacing;
+}
+
+function filterCandidatesBySeasonPrecedence(candidates, realReplacing) {
+  if (candidates.length === 0 || realReplacing.size === 0) return candidates;
+  return candidates.filter((cand) => {
+    const winner = winningReplacingSeasonAt(realReplacing, cand.startMs);
+    return winner === null || cand.matchingSeasons.includes(winner);
+  });
+}
+
 function collectOvernightCarryover(index, dayCtx) {
   const prev = new Date(Date.UTC(dayCtx.year, dayCtx.month - 1, dayCtx.day - 1));
   const pYear = prev.getUTCFullYear();
@@ -481,16 +566,48 @@ function collectOvernightCarryover(index, dayCtx) {
     isoDateStr: formatIsoDate(pYear, pMonth, pDay),
     weekday: prev.getUTCDay() || 7,
   };
-  let prevCandidates = index.dayCandidatesCache.get(prevCtx.isoDateStr);
-  if (!prevCandidates) {
+  let rawPrevCandidates = index.dayCandidatesCache.get(prevCtx.isoDateStr);
+  if (!rawPrevCandidates) {
     const prevActive = index.visibleSeasons.filter((s) => isSeasonActiveOnDayCached(index, s.data, prevCtx));
-    prevCandidates = collectSeasonalCandidatesForDay(index, prevActive, prevCtx);
+    rawPrevCandidates = collectSeasonalCandidatesForDay(index, prevActive, prevCtx);
   }
-  if (prevCandidates.length === 0) return [];
+  if (rawPrevCandidates.length === 0) return [];
+  const prevRealReplacing = collectRealReplacingSeasonsForDay(rawPrevCandidates, prevCtx);
+  const prevCandidates = filterCandidatesBySeasonPrecedence(rawPrevCandidates, prevRealReplacing);
   const { dayStartMs } = getCachedDayBounds(index.dayBoundsCache, dayCtx.year, dayCtx.month, dayCtx.day);
   return prevCandidates.filter(
     (c) => !hasOverlappingRealSeasonService(c, prevCandidates) && c.endMs > dayStartMs,
   );
+}
+
+function isEligibleRegularReplacesDayMass(od, targetData) {
+  if (!od || !isDocVisible(od) || od.seasonKey) return false;
+  if ((od.type || 'mass') !== 'mass' || od.replacesDay !== true) return false;
+  return !(od.sample === true && targetData.sample !== true);
+}
+
+function matchesEntryOnDay(entry, od, dayCtx) {
+  const oDateIso = entry.dateIso !== undefined ? entry.dateIso : toCairoIsoDate(od.date);
+  if (oDateIso) return oDateIso === dayCtx.isoDateStr;
+  return od.weekday === dayCtx.weekday && isWithinValidity(od, dayCtx.isoDateStr);
+}
+
+function matchesRegularReplacesDayOnDay(entry, data, dayCtx) {
+  const od = entry?.data;
+  if (!isEligibleRegularReplacesDayMass(od, data)) return false;
+  if (!matchesEntryOnDay(entry, od, dayCtx)) return false;
+  return computeServiceWindowUtc(od, dayCtx.year, dayCtx.month, dayCtx.day) !== null;
+}
+
+/**
+ * Mirrors Dart `_isSupersededByRegularReplacesDay`: suppresses a regular mass
+ * without `replacesDay: true` when another visible regular mass on the same
+ * Cairo day has `replacesDay: true`, a valid start time, and passes the
+ * real-over-sample guard.
+ */
+export function isSupersededByRegularReplacesDay(data, regularLiturgies, dayCtx) {
+  if (!data || (data.type || 'mass') !== 'mass' || data.replacesDay === true) return false;
+  return regularLiturgies.some((entry) => matchesRegularReplacesDayOnDay(entry, data, dayCtx));
 }
 
 function isSupersededByAdditiveCandidate(cand, data, litType, win) {
@@ -502,7 +619,7 @@ function isSupersededByAdditiveCandidate(cand, data, litType, win) {
 }
 
 function isRegularLiturgySuperseded(data, win, ctx) {
-  const { replacingSeasons, additiveSeasonalCandidates, overnightCarryover } = ctx;
+  const { replacingSeasons, additiveSeasonalCandidates, overnightCarryover, regularLiturgies, dayCtx } = ctx;
   const { serviceStartMs, serviceEndMs } = win;
   if (Array.from(replacingSeasons).some((s) => isSeasonActiveAtMs(s.data, serviceStartMs))) return true;
   if (
@@ -513,15 +630,16 @@ function isRegularLiturgySuperseded(data, win, ctx) {
     return true;
   }
   const litType = data.type || 'mass';
-  return additiveSeasonalCandidates.some((cand) => isSupersededByAdditiveCandidate(cand, data, litType, win));
+  if (additiveSeasonalCandidates.some((cand) => isSupersededByAdditiveCandidate(cand, data, litType, win))) {
+    return true;
+  }
+  return Boolean(regularLiturgies && dayCtx && isSupersededByRegularReplacesDay(data, regularLiturgies, dayCtx));
 }
 
-function applySeasonalCandidateWindows(cand, isoDateStr, replacingSeasons, additiveSeasonalCandidates) {
-  const hidden = cand.hidden;
+function applySeasonalCandidateWindows(cand, dayCtx, additiveSeasonalCandidates) {
+  if (cand.hidden) return;
   for (const s of cand.matchingSeasons) {
-    if (doesSeasonReplaceOnDay(s.data, isoDateStr)) {
-      replacingSeasons.add(s);
-    } else if (!hidden) {
+    if (!doesSeasonReplaceOnDay(s.data, dayCtx.isoDateStr, dayCtx.weekday)) {
       additiveSeasonalCandidates.push({
         season: s,
         lit: cand.lit,
@@ -559,21 +677,29 @@ export function planOccurrencesForCairoDay({ liturgies, seasons, year, month, da
   const dayCtx = { year, month, day, isoDateStr, weekday };
   const index = _index || createPlannerIndex(liturgies, seasons, nowMs);
   const activeSeasonsOnDay = index.visibleSeasons.filter((s) => isSeasonActiveOnDayCached(index, s.data, dayCtx));
-  const replacingSeasons = collectReplacingSeasons(activeSeasonsOnDay, isoDateStr, weekday);
-  const candidates = collectSeasonalCandidatesForDay(index, activeSeasonsOnDay, dayCtx);
+  const rawCandidates = collectSeasonalCandidatesForDay(index, activeSeasonsOnDay, dayCtx);
+  const replacingSeasons = collectReplacingSeasonsForDay(activeSeasonsOnDay, rawCandidates, dayCtx);
+  const realReplacingSeasons = collectRealReplacingSeasonsForDay(rawCandidates, dayCtx);
+  const candidates = filterCandidatesBySeasonPrecedence(rawCandidates, realReplacingSeasons);
   const overnightCarryover = collectOvernightCarryover(index, dayCtx);
   const additiveSeasonalCandidates = [];
   const occurrences = [];
 
   for (const cand of candidates) {
     cand.hidden = hasOverlappingRealSeasonService(cand, candidates);
-    applySeasonalCandidateWindows(cand, isoDateStr, replacingSeasons, additiveSeasonalCandidates);
+    applySeasonalCandidateWindows(cand, dayCtx, additiveSeasonalCandidates);
     if (!cand.hidden && cand.win.serviceStartMs >= nowMs - 60000) {
       occurrences.push({ id: cand.id, data: cand.lit, ...cand.win, isSeasonal: true, isRecurring: false });
     }
   }
 
-  const supCtx = { replacingSeasons, additiveSeasonalCandidates, overnightCarryover };
+  const supCtx = {
+    replacingSeasons,
+    additiveSeasonalCandidates,
+    overnightCarryover,
+    regularLiturgies: index.regularLiturgies,
+    dayCtx,
+  };
   for (const entry of index.regularLiturgies) {
     const occ = buildRegularOccurrenceIfActive(entry, dayCtx, supCtx, nowMs);
     if (occ) occurrences.push(occ);
