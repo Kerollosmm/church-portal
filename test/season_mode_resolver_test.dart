@@ -22,7 +22,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:timezone/timezone.dart' as tz;
 
-tz.TZDateTime _cairo(int y, int m, int d, [int h = 0, int min = 0]) => CairoTime.at(y, m, d, h * 60 + min);
+tz.TZDateTime _cairo(int y, int m, int d, [int minutes = 0]) => CairoTime.at(y, m, d, minutes);
 
 class _Repo extends SeedRepository {
   _Repo(super.seed, this._lits, this._seasons);
@@ -44,8 +44,8 @@ void main() {
     key: 'holy_week',
     nameAr: 'أسبوع الآلام',
     nameEn: 'Holy Week',
-    startsAt: _cairo(2027, 4, 25, 0, 0),
-    endsAt: _cairo(2027, 5, 2, 0, 0), // half-open midnight -> inclusive 1 May
+    startsAt: _cairo(2027, 4, 25),
+    endsAt: _cairo(2027, 5, 2), // half-open midnight -> inclusive 1 May
     active: true,
     replacesRegular: true,
   );
@@ -54,8 +54,8 @@ void main() {
     key: 'great_lent',
     nameAr: 'الصوم الكبير',
     nameEn: 'Great Lent',
-    startsAt: _cairo(2027, 2, 16, 0, 0),
-    endsAt: _cairo(2027, 4, 19, 0, 0), // half-open midnight -> inclusive 18 Apr
+    startsAt: _cairo(2027, 2, 16),
+    endsAt: _cairo(2027, 4, 19), // half-open midnight -> inclusive 18 Apr
     active: true,
     replacesRegular: false,
     replaceWeekdays: const [1, 2, 3, 4, 5],
@@ -65,8 +65,8 @@ void main() {
     key: 'revival_moses',
     nameAr: 'نهضة الأنبا موسى',
     nameEn: 'St Moses Revival',
-    startsAt: _cairo(2027, 6, 22, 18, 0),
-    endsAt: _cairo(2027, 7, 1, 23, 59),
+    startsAt: _cairo(2027, 6, 22, 18 * 60),
+    endsAt: _cairo(2027, 7, 1, 23 * 60 + 59),
     active: true,
     replacesRegular: false,
   );
@@ -102,32 +102,56 @@ void main() {
       expect(classifyActiveSeasonsMode([revival, greatLent, holyWeek]), SeasonMode.fullPause);
     });
 
-    test('produces distinct AR & EN card labels and banner texts for each mode', () {
+    test('produces distinct AR card labels for each season mode', () {
       final fullAr = seasonModeCardLabel([holyWeek], arabic: true);
       final shiftAr = seasonModeCardLabel([greatLent], arabic: true);
       final addAr = seasonModeCardLabel([revival], arabic: true);
       expect({fullAr, shiftAr, addAr}.length, 3);
-      expect(fullAr, contains('تتوقف القداسات المعتادة'));
-      expect(shiftAr, contains('الاثنين إلى الجمعة'));
-      expect(addAr, contains('بجانب القداسات المعتادة'));
+      expect(
+        [fullAr, shiftAr, addAr],
+        [
+          contains('تتوقف القداسات المعتادة'),
+          contains('الاثنين إلى الجمعة'),
+          contains('بجانب القداسات المعتادة'),
+        ],
+      );
+    });
 
+    test('produces distinct EN card labels for each season mode', () {
       final fullEn = seasonModeCardLabel([holyWeek], arabic: false);
       final shiftEn = seasonModeCardLabel([greatLent], arabic: false);
       final addEn = seasonModeCardLabel([revival], arabic: false);
       expect({fullEn, shiftEn, addEn}.length, 3);
-      expect(fullEn, contains('Regular masses paused'));
-      expect(shiftEn, contains('Monday to Friday'));
-      expect(addEn, contains('Alongside regular masses'));
+      expect(
+        [fullEn, shiftEn, addEn],
+        [
+          contains('Regular masses paused'),
+          contains('Monday to Friday'),
+          contains('Alongside regular masses'),
+        ],
+      );
+    });
 
+    test('produces AR & EN weekday-shift banner texts with date range and remaining days', () {
       final bannerAr = seasonModeBannerText([greatLent], arabic: true);
-      expect(bannerAr, contains('١٦ فبراير – ١٨ أبريل'));
-      expect(bannerAr, contains('الاثنين إلى الجمعة'));
-      expect(bannerAr, contains('السبت والأحد'));
+      expect(
+        bannerAr,
+        allOf(
+          contains('١٦ فبراير – ١٨ أبريل'),
+          contains('الاثنين إلى الجمعة'),
+          contains('السبت والأحد'),
+        ),
+      );
 
       final bannerEn = seasonModeBannerText([greatLent], arabic: false);
-      expect(bannerEn, contains('16 Feb – 18 Apr'));
-      expect(bannerEn, contains('Monday to Friday'));
-      expect(bannerEn, contains('Saturday and Sunday'));
+      expect(
+        bannerEn,
+        allOf(
+          contains('16 Feb – 18 Apr'),
+          contains('Monday to Friday'),
+          contains('Saturday and Sunday'),
+        ),
+      );
     });
   });
 
@@ -139,7 +163,7 @@ void main() {
       expect(seasonInclusiveEndDate(openEnded), isNull);
     });
 
-    test('computes season-bounded recurUntil for undated seasonal liturgies only', () {
+    test('inherits parent season inclusive end date for undated seasonal liturgies', () {
       const lentMass = Liturgy(
         id: 'lent-mon',
         type: 'mass',
@@ -150,6 +174,14 @@ void main() {
         end: '15:00',
         seasonKey: 'great_lent',
       );
+      expect(
+        liturgyRecurUntil(lentMass, seasons: [greatLent], now: _cairo(2027, 3, 1, 10 * 60)),
+        DateTime(2027, 4, 18),
+      );
+      expect(liturgyRecurUntil(lentMass, season: greatLent), DateTime(2027, 4, 18));
+    });
+
+    test('returns null for dated seasonal liturgies and preserves validUntil for regular masses', () {
       final datedSeasonal = Liturgy(
         id: 'lent-dated',
         type: 'mass',
@@ -171,11 +203,9 @@ void main() {
         end: '10:00',
         validUntil: regValidUntil,
       );
-
-      expect(liturgyRecurUntil(lentMass, seasons: [greatLent], now: _cairo(2027, 3, 1, 10)), DateTime(2027, 4, 18));
-      expect(liturgyRecurUntil(lentMass, season: greatLent), DateTime(2027, 4, 18));
-      expect(liturgyRecurUntil(datedSeasonal, seasons: [greatLent], now: _cairo(2027, 3, 1, 10)), isNull);
-      expect(liturgyRecurUntil(regMass, seasons: [greatLent], now: _cairo(2027, 3, 1, 10)), regValidUntil);
+      final now = _cairo(2027, 3, 1, 10 * 60);
+      expect(liturgyRecurUntil(datedSeasonal, seasons: [greatLent], now: now), isNull);
+      expect(liturgyRecurUntil(regMass, seasons: [greatLent], now: now), regValidUntil);
     });
   });
 
@@ -194,8 +224,8 @@ void main() {
       key: 'rev_today',
       nameAr: 'نهضة اليوم',
       nameEn: 'Today Revival',
-      startsAt: _cairo(2027, 1, 6, 18, 0),
-      endsAt: _cairo(2027, 1, 8, 0, 0),
+      startsAt: _cairo(2027, 1, 6, 18 * 60),
+      endsAt: _cairo(2027, 1, 8),
       active: true,
       replacesRegular: false,
       announceUpcoming: false,
@@ -205,8 +235,8 @@ void main() {
       key: 'rev_tmrw',
       nameAr: 'صوم الغد',
       nameEn: 'Tomorrow Fast',
-      startsAt: _cairo(2027, 1, 7, 0, 0),
-      endsAt: _cairo(2027, 1, 9, 0, 0),
+      startsAt: _cairo(2027, 1, 7),
+      endsAt: _cairo(2027, 1, 9),
       active: true,
       replacesRegular: true,
       announceUpcoming: false,
@@ -216,8 +246,8 @@ void main() {
       key: 'rev_far',
       nameAr: 'موسم بعيد',
       nameEn: 'Distant Season',
-      startsAt: _cairo(2027, 1, 9, 0, 0), // 3 days ahead
-      endsAt: _cairo(2027, 1, 12, 0, 0),
+      startsAt: _cairo(2027, 1, 9), // 3 days ahead
+      endsAt: _cairo(2027, 1, 12),
       active: true,
       replacesRegular: true,
       announceUpcoming: false,
@@ -255,7 +285,7 @@ void main() {
     );
 
     test('computeNextMass & resolveDayScheduleSnapshot include today/tomorrow unannounced seasons and hide distant ones', () {
-      final wedMorning = _cairo(2027, 1, 6, 10, 0);
+      final wedMorning = _cairo(2027, 1, 6, 10 * 60);
       final resToday = computeNextMass(liturgies: [regWed, todayEve], seasons: [unannouncedToday], now: wedMorning);
       expect(resToday.next?.liturgy.id, 'rev-today-eve');
 
@@ -281,7 +311,7 @@ void main() {
     });
 
     test('programmeServiceAt surfaces same-day unannounced revival and hides tomorrow/distant ones', () {
-      final wedMorning = _cairo(2027, 1, 6, 10, 0);
+      final wedMorning = _cairo(2027, 1, 6, 10 * 60);
       expect(programmeServiceAt(wedMorning, [todayEve], [unannouncedToday])?.liturgy.id, 'rev-today-eve');
       final tmrwProg = Liturgy(
         id: 'tmrw-prog',
@@ -315,7 +345,7 @@ void main() {
     testWidgets('NextMassCard never flashes superseded regular mass during cold load of replacing season', (tester) async {
       final seasonsCtl = StreamController<List<Season>>.broadcast();
       addTearDown(seasonsCtl.close);
-      final now = _cairo(2027, 4, 26, 6, 0); // Monday in Holy Week
+      final now = _cairo(2027, 4, 26, 6 * 60); // Monday in Holy Week
       const regMon = Liturgy(
         id: 'reg-mon',
         type: 'mass',
@@ -362,7 +392,7 @@ void main() {
 
     testWidgets('MassSchedulePage shows weekday-shift banner, weekly toggle, bounded calendar button, and special services across 320/390/1400 px',
         (tester) async {
-      final now = _cairo(2027, 3, 1, 10, 0); // Monday in Great Lent
+      final now = _cairo(2027, 3, 1, 10 * 60); // Monday in Great Lent
       const lentMass = Liturgy(
         id: 'lent-1',
         type: 'mass',
@@ -431,33 +461,38 @@ void main() {
       );
     });
 
-    testWidgets('Active replacing season with zero liturgies shows named pending notice instead of generic EmptyState',
-        (tester) async {
-      final now = _cairo(2027, 4, 26, 10, 0);
+    Future<void> pumpEmptyHolyWeek(WidgetTester tester) async {
       tester.view.physicalSize = const Size(390, 2000);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
-
       await tester.pumpWidget(wrap(
         const MassSchedulePage(),
         [
           repositoryProvider.overrideWithValue(_Repo(seed, const [], [holyWeek])),
-          nowProvider.overrideWithValue(AsyncData(now)),
+          nowProvider.overrideWithValue(AsyncData(_cairo(2027, 4, 26, 10 * 60))),
         ],
       ));
       await tester.pumpAndSettle();
+    }
 
+    testWidgets('Active full-pause season with zero liturgies shows banner without weekly link', (tester) async {
+      await pumpEmptyHolyWeek(tester);
       expect(find.byKey(const Key('seasonModeBanner')), findsOneWidget);
       expect(find.byKey(const Key('seasonModeWeeklyLink')), findsNothing); // full pause has no regular masses
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('Active replacing season with zero liturgies shows named pending notice instead of generic EmptyState',
+        (tester) async {
+      await pumpEmptyHolyWeek(tester);
       expect(find.byKey(const Key('seasonPendingNotice')), findsOneWidget);
       expect(find.text('أسبوع الآلام'), findsWidgets);
       expect(find.text('لا توجد بيانات حاليًا'), findsNothing);
-      expect(tester.takeException(), isNull);
     });
 
     testWidgets('TopEventCard passes parent season end date as recurUntil for undated seasonal programme service',
         (tester) async {
-      final now = _cairo(2027, 6, 23, 12, 0); // Wednesday during revival
+      final now = _cairo(2027, 6, 23, 12 * 60); // Wednesday during revival
       const revivalNight = Liturgy(
         id: 'rev-wed',
         type: 'other',
