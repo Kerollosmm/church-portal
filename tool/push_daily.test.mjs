@@ -1487,3 +1487,45 @@ describe('ADR-162: absent pushTypes defaults to seasons enabled', () => {
     assert.equal(res.alerts[0].seasonId, 'nativity');
   });
 });
+
+describe('ADR-174: require explicit active === true in runDailySeasons', () => {
+  test('skips seasons whose active field is missing or non-boolean while emitting active: true seasons', async () => {
+    const mockFetch = async () =>
+      new Response(
+        JSON.stringify({
+          documents: [
+            {
+              name: 'projects/p/databases/(default)/documents/seasons/missing-active',
+              fields: {
+                nameAr: { stringValue: 'موسم بدون تفعيل' },
+                startsAt: { timestampValue: '2027-01-06T16:00:00Z' },
+              },
+            },
+            {
+              name: 'projects/p/databases/(default)/documents/seasons/active-true',
+              fields: {
+                nameAr: { stringValue: 'عيد الميلاد' },
+                nameEn: { stringValue: 'Nativity' },
+                startsAt: { timestampValue: '2027-01-06T16:00:00Z' },
+                active: { booleanValue: true },
+              },
+            },
+          ],
+        }),
+        { status: 200 },
+      );
+
+    const res = await runDailySeasons(
+      'p',
+      'tok',
+      { push: true },
+      {},
+      [],
+      mockFetch,
+      new Date('2027-01-06T08:00:00Z'),
+    );
+
+    assert.equal(res.alerts.length, 1);
+    assert.equal(res.alerts[0].seasonId, 'active-true');
+  });
+});

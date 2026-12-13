@@ -1190,7 +1190,7 @@ describe('PR #11: item detail pages', () => {
   test('liturgies, seasons and alerts take no detail fields', async () => {
     const ed = db(EDITOR);
     const docs = {
-      liturgies: { nameAr: 'قداس', start: '07:00' },
+      liturgies: { nameAr: 'قداس', start: '07:00', weekday: 7 },
       seasons: { key: 'pascha', nameAr: 'القيامة' },
       alerts: { titleAr: 'تنويه' },
     };
@@ -2943,8 +2943,8 @@ describe('ADR-047: English text for the fixed verse and the season verses', () =
 describe('ADR-051: season keys, replaceDates, exceptional seasons', () => {
   const NEW = ['apostles', 'nayrouz', 'kiahk', 'great_lent'];
   const features = () => doc(db(EDITOR), 'settings', 'features');
-  const start = Timestamp.fromDate(new Date('Mon 2027-06-21 12:00 AM EEST (UTC+03:00)'));
-  const end = Timestamp.fromDate(new Date('Sun 2027-07-11 11:59 PM EEST (UTC+03:00)'));
+  const start = Timestamp.fromDate(new Date('2027-06-21T00:00:00+03:00'));
+  const end = Timestamp.fromDate(new Date('2027-07-11T23:59:00+03:00'));
   const preset = (k) => ({
     seasonId: 'ap', seasonKey: k, appliedAt: start, startsAt: start, endsAt: end,
     options: ['weddingOff', 'live'], previous: { seasonActive: false, weddingBookingOff: false, liveUrl: '', liveEndsAt: null },
@@ -2954,7 +2954,7 @@ describe('ADR-051: season keys, replaceDates, exceptional seasons', () => {
     const ed = db(EDITOR);
     for (const k of [...NEW, 'fast']) {
       await assertSucceeds(setDoc(doc(ed, 'seasons', k), { key: k, nameAr: 'موسم', active: true }), k);
-      await assertSucceeds(setDoc(doc(ed, 'liturgies', `l-${k}`), { type: 'mass', nameAr: 'قداس', start: '07:00', seasonKey: k }), `${k} liturgy`);
+      await assertSucceeds(setDoc(doc(ed, 'liturgies', `l-${k}`), { type: 'mass', nameAr: 'قداس', start: '07:00', weekday: 7, seasonKey: k }), `${k} liturgy`);
       await assertSucceeds(setDoc(doc(db(OWNER), 'settings', 'features'), { seasonVerses: [[k, 'آية', ''].join('\u001f')] }), `${k} verse`);
       await assertSucceeds(setDoc(features(), { seasonPreset: preset(k) }, { merge: true }), `${k} preset`);
     }
@@ -4407,7 +4407,7 @@ describe('Phase 10 PR-0: jonah_fast & replaceWeekdays', () => {
       key: 'jonah_fast', nameAr: 'صوم يونان', active: true, replacesRegular: false, replaceWeekdays: [1, 2, 3],
     }));
     await assertSucceeds(setDoc(doc(ed, 'liturgies', 'l-jonah'), {
-      type: 'mass', nameAr: 'قداس صوم يونان', start: '09:00', seasonKey: 'jonah_fast',
+      type: 'mass', nameAr: 'قداس صوم يونان', start: '09:00', weekday: 1, seasonKey: 'jonah_fast',
     }));
     await assertSucceeds(setDoc(doc(ed, 'settings', 'features'), {
       seasonPreset: {
@@ -4632,6 +4632,93 @@ describe('ADR-166: readings/{date} public single-doc get, no list, no client wri
       await assertFails(updateDoc(doc(client, 'readings', '2026-11-12'), { titleAr: 'x' }));
       await assertFails(deleteDoc(doc(client, 'readings', '2026-11-12')));
     }
+  });
+});
+
+describe('ADR-174: validLiturgy, validSeason, and validSeasonPreset write hardening & expression budget', () => {
+  const tStart = Timestamp.fromDate(new Date('2027-04-25T00:00:00Z'));
+  const tEnd = Timestamp.fromDate(new Date('2027-05-01T18:00:00Z'));
+
+  test('validLiturgy rejects empty start, start == end, missing weekday/date, and both weekday+date; allows midnight-crossing and legacy metadata edits', async () => {
+    const ed = db(EDITOR);
+    // Valid weekday mass & midnight-crossing vigil.
+    await assertSucceeds(setDoc(doc(ed, 'liturgies', 'ok-mass'), { nameAr: 'قداس', start: '07:00', end: '09:00', weekday: 7 }));
+    await assertSucceeds(setDoc(doc(ed, 'liturgies', 'ok-vigil'), { nameAr: 'تسبحة', start: '23:00', end: '01:00', date: tStart }));
+
+    // Reject empty start, equal start/end, missing day, and both weekday + date.
+    await assertFails(setDoc(doc(ed, 'liturgies', 'bad-empty-start'), { nameAr: 'قداس', start: '', weekday: 7 }));
+    await assertFails(setDoc(doc(ed, 'liturgies', 'bad-same-end'), { nameAr: 'قداس', start: '07:00', end: '07:00', weekday: 7 }));
+    await assertFails(setDoc(doc(ed, 'liturgies', 'bad-no-day'), { nameAr: 'قداس', start: '07:00' }));
+    await assertFails(setDoc(doc(ed, 'liturgies', 'bad-both-days'), { nameAr: 'قداس', start: '07:00', weekday: 7, date: tStart }));
+
+    // Legacy doc with both weekday and date: unrelated metadata edit succeeds, day edit fails unless clearing one.
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'liturgies', 'legacy-both'), {
+        nameAr: 'قداس قديم', start: '07:00', end: '09:00', weekday: 7, date: tStart, visible: true,
+      });
+    });
+    await assertSucceeds(updateDoc(doc(ed, 'liturgies', 'legacy-both'), { visible: false }));
+    await assertFails(updateDoc(doc(ed, 'liturgies', 'legacy-both'), { weekday: 6 }));
+    await assertSucceeds(updateDoc(doc(ed, 'liturgies', 'legacy-both'), { date: null }));
+  });
+
+  test('validSeason and validSeasonPreset reject inverted or equal startsAt/endsAt timestamps', async () => {
+    const ed = db(EDITOR);
+    await assertSucceeds(setDoc(doc(ed, 'seasons', 'ok-s'), { key: 'holy_week', nameAr: 'أسبوع الآلام', startsAt: tStart, endsAt: tEnd }));
+    await assertSucceeds(setDoc(doc(ed, 'seasons', 'open-s'), { key: 'holy_week', nameAr: 'مفتوح', startsAt: tStart, endsAt: null }));
+    await assertFails(setDoc(doc(ed, 'seasons', 'eq-s'), { key: 'holy_week', nameAr: 'مساوي', startsAt: tStart, endsAt: tStart }));
+    await assertFails(setDoc(doc(ed, 'seasons', 'inv-s'), { key: 'holy_week', nameAr: 'معكوس', startsAt: tEnd, endsAt: tStart }));
+
+    const basePreset = {
+      seasonId: 'hw', seasonKey: 'holy_week', appliedAt: tStart,
+      options: ['theme'], previous: { theme: 'goldenHour' },
+    };
+    await assertSucceeds(setDoc(doc(ed, 'settings', 'features'), {
+      seasonPreset: { ...basePreset, startsAt: tStart, endsAt: tEnd },
+    }, { merge: true }));
+    await assertFails(setDoc(doc(ed, 'settings', 'features'), {
+      seasonPreset: { ...basePreset, startsAt: tStart, endsAt: tStart },
+    }, { merge: true }));
+    await assertFails(setDoc(doc(ed, 'settings', 'features'), {
+      seasonPreset: { ...basePreset, startsAt: tEnd, endsAt: tStart },
+    }, { merge: true }));
+  });
+
+  test('worst-case full-document liturgy create stays under 1,000 expressions', async () => {
+    const ed = db(EDITOR);
+    await assertSucceeds(setDoc(doc(ed, 'liturgies', 'worst-case-liturgy'), {
+      type: 'mass',
+      nameAr: 'ق'.repeat(300),
+      nameEn: 'm'.repeat(300),
+      weekday: 5,
+      date: null,
+      start: '07:00',
+      end: '09:30',
+      placeAr: 'ك'.repeat(300),
+      placeEn: 'p'.repeat(300),
+      audienceAr: 'ش'.repeat(300),
+      audienceEn: 'a'.repeat(300),
+      seasonKey: 'holy_week',
+      replacesDay: true,
+      validFrom: tStart,
+      validUntil: tEnd,
+      speakerAr: 'م'.repeat(200),
+      speakerEn: 's'.repeat(200),
+      topicAr: 'و'.repeat(300),
+      topicEn: 't'.repeat(300),
+      choirAr: 'ك'.repeat(200),
+      choirEn: 'c'.repeat(200),
+      venue: 'main',
+      audience: 'general',
+      attachmentUrl: 'https://drive.google.com/' + 'x'.repeat(470),
+      attachmentLabelAr: 'ك'.repeat(80),
+      attachmentLabelEn: 'b'.repeat(80),
+      visible: true,
+      sample: false,
+      order: 10,
+      updatedAt: serverTimestamp(),
+      updatedBy: `${EDITOR}@x.test`,
+    }));
   });
 });
 
