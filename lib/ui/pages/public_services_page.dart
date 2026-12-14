@@ -103,7 +103,7 @@ class _FacilityCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final name = context.pick(f.nameAr, f.nameEn);
-    final detail = cardDetailPath(DetailKind.facility, f.id, f.details, hasContent: facilityHasDetailContent(f));
+    final detail = cardDetailPath(DetailKind.facility, f.id, f.details, hasContent: itemHasDetailOnlyContent(f));
     final desc = context.pick(f.descAr, f.descEn);
     final actions = _cardActions(context, name);
     return Card(

@@ -149,7 +149,7 @@ class _ActivityCard extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final schedule = context.pick(a.scheduleAr, a.scheduleEn);
     final title = context.pick(a.titleAr, a.titleEn);
-    final detail = cardDetailPath(DetailKind.activity, a.id, a.details);
+    final detail = cardDetailPath(DetailKind.activity, a.id, a.details, hasContent: itemHasDetailOnlyContent(a));
     final showLink = a.link.isNotEmpty && itemSocialsShown(a.details, ref.watch(featuresProvider));
     final showPhone = a.contactPhone.isNotEmpty && a.details.showContacts;
     final desc = context.pick(a.descAr, a.descEn);

@@ -174,7 +174,7 @@ class PriestCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final name = context.isAr ? p.name : (p.nameEn.isNotEmpty ? p.nameEn : p.name);
-    final detail = cardDetailPath(DetailKind.priest, p.id, p.details);
+    final detail = cardDetailPath(DetailKind.priest, p.id, p.details, hasContent: itemHasDetailOnlyContent(p));
     return Card(
       clipBehavior: Clip.antiAlias,
       color: p.departed ? context.pal.surfaceAlt : context.pal.surface,
@@ -240,7 +240,7 @@ class SaintCard extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final name = context.pick(s.nameAr, s.nameEn);
-    final detail = cardDetailPath(DetailKind.saint, s.id, s.details);
+    final detail = cardDetailPath(DetailKind.saint, s.id, s.details, hasContent: itemHasDetailOnlyContent(s));
     final feast = context.pick(s.feastCopticAr, s.feastCopticEn);
     final gregorian = context.pick(s.feastGregorianAr, s.feastGregorian);
     final bio = context.pick(s.bioAr, s.bioEn);

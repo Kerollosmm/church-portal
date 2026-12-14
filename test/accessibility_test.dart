@@ -742,7 +742,9 @@ void main() {
     testWidgets('DetailsLink exposes matching route linkUrl on /church-education', (tester) async {
       final handle = tester.ensureSemantics();
       try {
-        final (router, _) = await _pumpApp(tester, size: const Size(1200, 3000));
+        final raw = _raw();
+        ((raw['meetings'] as Map)['angels'] as Map)['detailsAr'] = 'تفاصيل إضافية عن مدارس الأحد';
+        final (router, _) = await _pumpApp(tester, seed: SeedData(raw), size: const Size(1200, 3000));
         router.go('/church-education');
         await tester.pumpAndSettle();
         expectAllSemanticLinksHaveUrl(tester, route: '/church-education');
