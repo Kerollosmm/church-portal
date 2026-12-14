@@ -17,9 +17,10 @@
 - `web/index.html`: وسوم Open Graph و Twitter، `<link rel="canonical">` يبدأ بـ `/`، وسكربت JSON-LD من نوع
   **`Church`** (حقائق مؤكدة فقط، مصادرها في `docs/CONTENT_SOURCES.md`).
 - بعد تشغيل Flutter: `setDocumentRouteMeta` (`lib/core/document_lang.dart`) يحدّث عنوان التبويب `<title>` لكل صفحة
-  بالعربية والإنجليزية (اسم الصفحة أولًا ثم اسم الكنيسة، وفق WCAG 2.2 SC 2.4.2 — `ADR-189`) ويحدّث الـ canonical لكل صفحة (مع
-  `?lang=en` للإنجليزية)، ويحذفه ويضيف `<meta name="robots" content="noindex">` على `/admin` و404 والأقسام الموقوفة
-  والعناصر غير المتاحة. صفحات التفاصيل المتاحة لها عنوان خاص بها وcanonical خاص بها.
+  بالعربية والإنجليزية (اسم الصفحة أولًا ثم اسم الكنيسة، وفق WCAG 2.2 SC 2.4.2 — `ADR-189`) ويحدّث الـ canonical ووسوم
+  `description` و`og:*` و`twitter:*` لكل صفحة عند التنقل (مع `?lang=en` للإنجليزية — `ADR-188`)، ويحذف الـ canonical
+  ويضيف `<meta name="robots" content="noindex">` على `/admin` و404 والأقسام الموقوفة والعناصر غير المتاحة. صفحات
+  التفاصيل المتاحة لها عنوان خاص بها وcanonical وبيانات معاينة خاصة بها.
 - `web/robots.txt`: `Disallow: /admin` ورابط خريطة الموقع.
 - **خريطة الموقع `sitemap.xml` تُولَّد عند كل نشر من Firestore (PR #30، ADR-038)**: لأن خطة Spark بلا Cloud
   Functions، تقوم خطوة في `deploy.yml` (مهمة `build`) بعد بناء الويب بقراءة البيانات العامة **قراءة فقط**

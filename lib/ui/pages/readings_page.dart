@@ -668,11 +668,15 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     registerStrings(readingsPageStrings);
     final pal = context.pal;
     final isAr = context.isAr;
-    final topic = _dateValid ? '${context.tr('readings')} (${formatDate(_currentDate, arabic: isAr)})' : context.tr('readings');
+    final topic = _dateValid
+        ? '${context.tr('readings')} (${formatDate(_currentDate, arabic: isAr)})'
+        : context.tr('readings');
+    final coptic = CopticDate.fromGregorian(_currentDate).format(arabic: isAr);
     setDocumentRouteMeta(
       path: '/readings/$_currentIso',
       indexable: _dateValid,
       title: context.documentTitle(topic),
+      description: _dateValid ? 'القراءات الكنسية اليومية (القطمارس) — $coptic — $_currentIso' : null,
     );
     final textScale = ref.watch(readingTextScaleProvider);
     final versesAsync = ref.watch(dailyVersesProvider);
@@ -689,7 +693,6 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     final verse = seasonsLoading
         ? null
         : resolveSeasonalVerse(features.dailyVerse, verses, noon, day: _currentDate, seasonSet: seasonSet);
-    final coptic = CopticDate.fromGregorian(_currentDate).format(arabic: isAr);
 
     final osScale = MediaQuery.textScalerOf(context).scale(16) / 16;
     final effectiveBodyScale = (osScale * textScale).clamp(0.85, 2.5);

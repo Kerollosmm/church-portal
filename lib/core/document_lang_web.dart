@@ -7,11 +7,23 @@ void setDocumentLanguage(String languageCode) {
   if (root != null && root.getAttribute('lang') != languageCode) root.setAttribute('lang', languageCode);
 }
 
-/// Creates, updates or removes `<title>`, `<link rel="canonical">`, and
-/// `<meta name="robots" content="noindex">` in `<head>` to match [spec].
+void _upsertMeta(web.HTMLHeadElement head, String attrName, String attrValue, String content) {
+  final existing = head.querySelector('meta[$attrName="$attrValue"]');
+  if (existing != null) {
+    if (existing.getAttribute('content') != content) existing.setAttribute('content', content);
+    return;
+  }
+  head.appendChild(web.document.createElement('meta')
+    ..setAttribute(attrName, attrValue)
+    ..setAttribute('content', content));
+}
+
+/// Creates, updates or removes `<title>`, `<link rel="canonical">`,
+/// `<meta name="robots" content="noindex">`, description, `og:*`, and
+/// `twitter:*` tags in `<head>` to match [spec].
 void applyDocumentHead(DocumentHeadSpec spec) {
   final title = spec.title;
-  if (title != null && title.isNotEmpty && web.document.title != title) {
+  if (title.isNotEmpty && web.document.title != title) {
     web.document.title = title;
   }
   final head = web.document.head;
@@ -27,14 +39,15 @@ void applyDocumentHead(DocumentHeadSpec spec) {
   }
   final robots = head.querySelector('meta[name="robots"]');
   if (spec.noIndex) {
-    if (robots == null) {
-      head.appendChild(web.document.createElement('meta')
-        ..setAttribute('name', 'robots')
-        ..setAttribute('content', 'noindex'));
-    } else if (robots.getAttribute('content') != 'noindex') {
-      robots.setAttribute('content', 'noindex');
-    }
+    _upsertMeta(head, 'name', 'robots', 'noindex');
   } else {
     robots?.remove();
   }
+  _upsertMeta(head, 'name', 'description', spec.description);
+  _upsertMeta(head, 'property', 'og:title', spec.title);
+  _upsertMeta(head, 'property', 'og:description', spec.description);
+  _upsertMeta(head, 'property', 'og:url', spec.ogUrl);
+  _upsertMeta(head, 'property', 'og:image', spec.ogImage);
+  _upsertMeta(head, 'name', 'twitter:title', spec.title);
+  _upsertMeta(head, 'name', 'twitter:image', spec.ogImage);
 }

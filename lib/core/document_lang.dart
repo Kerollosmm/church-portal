@@ -75,27 +75,162 @@ String? _dynamicRouteFallbackKey(String normalizedPath) {
   return null;
 }
 
+/// Default site-wide `<head>` metadata matching `web/index.html` and
+/// `tool/gen_og_shells.mjs`.
+const kDefaultDocumentTitle = 'كنيسة القديسين مكسيموس ودوماديوس والقوي الأنبا موسى الأسود';
+const kDefaultDocumentDescription =
+    'مواعيد القداسات والاجتماعات وطرق التواصل — العصافرة قبلي، الإسكندرية';
+const kDefaultOgImageUrl = '$kCanonicalOrigin/og-image.jpg';
+
+const _approvedOgImageHosts = <String>{
+  'maximos-domadios-church.web.app',
+  'firebasestorage.googleapis.com',
+  'storage.googleapis.com',
+  'i.ytimg.com',
+};
+
+const _staticRouteHeadMeta = <String, (String, String)>{
+  '/about': (
+    'عن الكنيسة والآباء والشفعاء',
+    'تاريخ الكنيسة، شفعاء الكنيسة، الآباء الكهنة، ومحطات قصتنا في العصافرة قبلي.',
+  ),
+  '/mass-schedule': (
+    'مواعيد القداسات والعشيات',
+    'مواعيد القداسات الإلهية الأسبوعية وصلوات العشية والتسبحة والمواسم الكنسية.',
+  ),
+  '/church-education': (
+    'التربية الكنسية والاجتماعات',
+    'اجتماعات مدارس الأحد والشباب والأسرة ومواعيدها وأماكنها بالكنيسة.',
+  ),
+  '/church-activities': (
+    'الأنشطة والكورالات',
+    'الكورالات، الكشافة، والأنشطة الكنسية والخدمية في كنيسة القديسين.',
+  ),
+  '/public-services': (
+    'الخدمات العامة',
+    'الخدمات المجتمعية والعامة المقدمة من الكنيسة: الحضانة، القاعات، المكتبة، والخدمات الطبية.',
+  ),
+  '/contact': (
+    'التواصل والخريطة',
+    'أرقام التليفون، العنوان بشارع 45 العصافرة قبلي، الخريطة، ونموذج التواصل.',
+  ),
+  '/readings': (
+    'القطمارس وآية اليوم',
+    'القراءات الكنسية اليومية (القطمارس) وآية اليوم من الكنيسة.',
+  ),
+  '/notifications': (
+    'الإشعارات والتذكيرات',
+    'اشترك في إشعارات الكنيسة وتذكيرات القداسات والاجتماعات والمواسم الكنسية.',
+  ),
+  '/ask': (
+    'اسأل الكنيسة',
+    'اسأل عن مواعيد القداسات والاجتماعات والخدمات الكنسية ومعلومات الكنيسة.',
+  ),
+  '/search': (
+    'بحث في موقع الكنيسة',
+    'ابحث في مواعيد القداسات والاجتماعات والأنشطة والخدمات ومحتوى الكنيسة.',
+  ),
+};
+
+String _cleanMetaText(String? raw, {int maxLength = 220}) {
+  final collapsed = (raw ?? '').replaceAll(RegExp(r'\s+'), ' ').trim();
+  if (collapsed.isEmpty || collapsed.length <= maxLength) return collapsed;
+  return '${collapsed.substring(0, maxLength - 1).trimRight()}…';
+}
+
+/// Returns [rawUrl] when it uses HTTPS on an approved host (or a safe relative
+/// `/...` portal path), otherwise [kDefaultOgImageUrl].
+String sanitizeOgImageUrl(String? rawUrl) {
+  final trimmed = (rawUrl ?? '').trim();
+  if (trimmed.isEmpty) return kDefaultOgImageUrl;
+  final candidate = trimmed.startsWith('/') && !trimmed.startsWith('//')
+      ? '$kCanonicalOrigin$trimmed'
+      : trimmed;
+  final uri = Uri.tryParse(candidate);
+  if (uri == null || uri.scheme != 'https' || uri.userInfo.isNotEmpty) {
+    return kDefaultOgImageUrl;
+  }
+  return _approvedOgImageHosts.contains(uri.host.toLowerCase())
+      ? uri.toString()
+      : kDefaultOgImageUrl;
+}
+
+String _formatDefaultDocumentTitle(String routeTitle) {
+  final cleaned = _cleanMetaText(routeTitle, maxLength: 120);
+  if (cleaned.isEmpty) return kDefaultDocumentTitle;
+  if (cleaned.contains(kDefaultDocumentTitle)) return cleaned;
+  return _cleanMetaText('$cleaned — $kDefaultDocumentTitle', maxLength: 120);
+}
+
+(String, String) _defaultMetaForPath(String normalizedPath) {
+  final exact = _staticRouteHeadMeta[normalizedPath];
+  if (exact != null) return (_formatDefaultDocumentTitle(exact.$1), exact.$2);
+  if (normalizedPath.startsWith('/readings/')) {
+    final datePart = normalizedPath.substring('/readings/'.length);
+    return (
+      _formatDefaultDocumentTitle('قراءات اليوم $datePart'),
+      'القراءات الكنسية اليومية (القطمارس) — $datePart',
+    );
+  }
+  return (kDefaultDocumentTitle, kDefaultDocumentDescription);
+}
+
 /// What the document `<head>` should say about the current route: a
 /// `<link rel="canonical">` URL (null = no link), whether
-/// `<meta name="robots" content="noindex">` is present, and an optional
-/// resolved `<title>`. Never pairs `noindex` with a canonical URL: Google
-/// warns against pairing `noindex` with a canonical pointing elsewhere.
+/// `<meta name="robots" content="noindex">` is present, and the route's
+/// resolved `<title>`, description, Open Graph, and Twitter Card metadata.
+/// Never combines `noindex` with a canonical link: Google warns against
+/// pairing `noindex` with a canonical pointing elsewhere.
 class DocumentHeadSpec {
   final String? canonicalUrl;
   final bool noIndex;
-  final String? title;
-  const DocumentHeadSpec({required this.canonicalUrl, required this.noIndex, this.title});
+  final String title;
+  final String description;
+  final String ogUrl;
+  final String ogImage;
+
+  const DocumentHeadSpec({
+    required this.canonicalUrl,
+    required this.noIndex,
+    this.title = kDefaultDocumentTitle,
+    this.description = kDefaultDocumentDescription,
+    this.ogUrl = '$kCanonicalOrigin/',
+    this.ogImage = kDefaultOgImageUrl,
+  });
 
   @override
-  String toString() => 'DocumentHeadSpec(canonicalUrl: $canonicalUrl, noIndex: $noIndex, title: $title)';
+  String toString() =>
+      'DocumentHeadSpec(canonicalUrl: $canonicalUrl, noIndex: $noIndex, '
+      'title: $title, ogUrl: $ogUrl)';
 }
 
 /// Head spec for [path]: indexable routes get their canonical URL and no
 /// `noindex`; non-indexable ones (`/admin`, 404, a switched-off section) get
-/// `noindex` and no canonical link.
-DocumentHeadSpec routeHeadSpec({required String path, required bool indexable, String? title}) => indexable
-    ? DocumentHeadSpec(canonicalUrl: canonicalUrlForPath(path), noIndex: false, title: title)
-    : DocumentHeadSpec(canonicalUrl: null, noIndex: true, title: title);
+/// `noindex` and no canonical link. All routes get synced `<title>`,
+/// description, `og:*`, and `twitter:*` metadata.
+DocumentHeadSpec routeHeadSpec({
+  required String path,
+  required bool indexable,
+  String? title,
+  String? description,
+  String? imageUrl,
+}) {
+  final normalized = _normalizeRoutePath(path);
+  final url = canonicalUrlForPath(path);
+  final defaults = _defaultMetaForPath(normalized);
+  final cleanedTitle = _cleanMetaText(title, maxLength: 120);
+  final resolvedTitle = cleanedTitle.isNotEmpty ? cleanedTitle : defaults.$1;
+  final cleanedDesc = _cleanMetaText(description);
+  final resolvedDesc = cleanedDesc.isNotEmpty ? cleanedDesc : defaults.$2;
+  return DocumentHeadSpec(
+    canonicalUrl: indexable ? url : null,
+    noIndex: !indexable,
+    title: resolvedTitle,
+    description: resolvedDesc,
+    ogUrl: url,
+    ogImage: sanitizeOgImageUrl(imageUrl),
+  );
+}
 
 /// Records each [DocumentHeadSpec] applied (widget tests run off the web,
 /// where the platform implementation is a no-op).
@@ -134,14 +269,26 @@ void resetDocumentHeadState() {
   _activeTitleLanguageCode = null;
 }
 
-/// Syncs `<title>`, `<link rel="canonical">`, and
-/// `<meta name="robots" content="noindex">` with the current route on web;
+/// Syncs `<title>`, `<link rel="canonical">`, `<meta name="robots">`,
+/// description, `og:*`, and `twitter:*` tags with the current route on web;
 /// no-op on other platforms.
-void setDocumentRouteMeta({required String path, required bool indexable, String? title}) {
-  final spec = routeHeadSpec(path: path, indexable: indexable, title: title);
+void setDocumentRouteMeta({
+  required String path,
+  required bool indexable,
+  String? title,
+  String? description,
+  String? imageUrl,
+}) {
+  final spec = routeHeadSpec(
+    path: path,
+    indexable: indexable,
+    title: title,
+    description: description,
+    imageUrl: imageUrl,
+  );
   _activeHeadSpec = spec;
   _activeHeadPath = _normalizeRoutePath(path);
-  _activeTitleLanguageCode = (title != null && title.isNotEmpty) ? _activeLanguageCode : null;
+  _activeTitleLanguageCode = (title != null && title.trim().isNotEmpty) ? _activeLanguageCode : null;
   debugOnRouteMeta?.call(spec);
   impl.applyDocumentHead(spec);
 }

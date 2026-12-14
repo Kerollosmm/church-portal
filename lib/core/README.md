@@ -15,12 +15,13 @@ The `lib/core` package delivers foundational platform abstractions, cross-platfo
   - [`setDocumentLanguage(String languageCode)`](document_lang.dart#L7): Updates `<html lang="...">` on web DOM.
   - [`kCanonicalOrigin`](document_lang.dart#L10): Production canonical origin (`'https://maximos-domadios-church.web.app'`).
   - [`canonicalUrlForPath(String path)`](document_lang.dart#L15): Canonicalizes application route paths by removing query strings, fragments, and trailing slashes.
-  - [`DocumentHeadSpec`](document_lang.dart#L70): Immutable model encapsulating canonical link URL, robots `noindex` flag, and optional localized `<title>`.
-  - [`formatDocumentTitle({String? topic, required String siteName})`](document_lang.dart#L31): Formats `<topic> - <siteName>` page titles (WCAG 2.2 SC 2.4.2).
-  - [`routeTitleKeyForPath(String path)`](document_lang.dart#L41): Maps static routes and dynamic prefixes to `l10n.dart` keys.
-  - [`routeHeadSpec({required String path, required bool indexable, String? title})`](document_lang.dart#L82): Constructs a `DocumentHeadSpec` enforcing indexability rules.
-  - [`setDocumentRouteMeta({required String path, required bool indexable, String? title})`](document_lang.dart#L121): Syncs `<title>`, `<link rel="canonical">`, and `<meta name="robots">` on web.
-  - [`debugOnRouteMeta`](document_lang.dart#L89): Test hook for inspecting document head changes in non-web unit tests.
+  - [`DocumentHeadSpec`](document_lang.dart): Immutable model encapsulating canonical link URL, robots `noindex` flag, and route `title`, `description`, `ogUrl`, and `ogImage` metadata.
+  - [`formatDocumentTitle({String? topic, required String siteName})`](document_lang.dart): Formats `<topic> - <siteName>` page titles (WCAG 2.2 SC 2.4.2).
+  - [`routeTitleKeyForPath(String path)`](document_lang.dart): Maps static routes and dynamic prefixes to `l10n.dart` keys.
+  - [`sanitizeOgImageUrl(String? rawUrl)`](document_lang.dart): Enforces HTTPS allowlist for preview images, falling back to `kDefaultOgImageUrl`.
+  - [`routeHeadSpec(...)`](document_lang.dart): Constructs a `DocumentHeadSpec` enforcing indexability rules and resolving route metadata.
+  - [`setDocumentRouteMeta(...)`](document_lang.dart): Syncs `<title>`, `<link rel="canonical">`, `<meta name="robots">`, `description`, `og:*`, and `twitter:*` on web.
+  - [`debugOnRouteMeta`](document_lang.dart): Test hook for inspecting document head changes in non-web unit tests.
   - [`DocumentTitleX`](document_title.dart): `BuildContext` extension (`documentTitle`, `routeDocumentTitle`) pairing localized route topics with `appShort`.
 
 - **Client Environment & Storage (`install_env.dart`)**:

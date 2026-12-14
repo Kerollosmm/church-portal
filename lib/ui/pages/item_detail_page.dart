@@ -85,24 +85,39 @@ class ItemDetailPage extends ConsumerWidget {
           hasContent: item != null && detailItemHasContent(item),
           priestDeparted: item is Priest ? item.departed : null,
         );
-        final pageTitle = switch (state) {
-          DetailState.available => context.documentTitle(
-              _titleOf(context, item!).isNotEmpty ? _titleOf(context, item) : context.tr('details'),
-            ),
-          DetailState.sectionOff => context.documentTitle(context.tr('sectionUnavailable')),
-          DetailState.unavailable => context.documentTitle(context.tr('itemUnavailable')),
-        };
-        setDocumentRouteMeta(path: path, indexable: state == DetailState.available, title: pageTitle);
+        if (state == DetailState.available) {
+          final entry = _Entry.of(context, ref, item!);
+          final topic = entry.title.isNotEmpty ? entry.title : context.tr('details');
+          final desc = entry.summary.isNotEmpty
+              ? entry.summary
+              : (entry.subtitle.isNotEmpty ? entry.subtitle : entry.title);
+          setDocumentRouteMeta(
+            path: path,
+            indexable: true,
+            title: context.documentTitle(topic),
+            description: desc,
+            imageUrl: entry.cover?.url,
+          );
+          return _DetailView(
+            entry: entry,
+            parent: parent,
+            kind: kind,
+            id: id,
+            related: _relatedTo(item, list, features),
+          );
+        }
+        final fallbackTitle = state == DetailState.sectionOff
+            ? context.tr('sectionUnavailable')
+            : context.tr('itemUnavailable');
+        setDocumentRouteMeta(
+          path: path,
+          indexable: false,
+          title: context.documentTitle(fallbackTitle),
+        );
         return switch (state) {
           DetailState.sectionOff => const SectionUnavailable(),
           DetailState.unavailable => _Unavailable(parent: parent),
-          DetailState.available => _DetailView(
-              entry: _Entry.of(context, ref, item!),
-              parent: parent,
-              kind: kind,
-              id: id,
-              related: _relatedTo(item, list, features),
-            ),
+          DetailState.available => const SizedBox.shrink(),
         };
       },
     );

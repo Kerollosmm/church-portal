@@ -60,8 +60,14 @@ class CustomPageView extends ConsumerWidget {
             final features = ref.watch(featuresProvider);
             final categories = ref.watch(categoriesProvider).value;
             final title = context.pick(p.titleAr, p.titleEn);
-            setDocumentRouteMeta(path: path, indexable: true, title: context.documentTitle(title));
             final subtitle = context.pick(p.subtitleAr.trim(), p.subtitleEn.trim());
+            setDocumentRouteMeta(
+              path: path,
+              indexable: true,
+              title: context.documentTitle(title),
+              description: subtitle.isNotEmpty ? subtitle : title,
+              imageUrl: p.image?.url,
+            );
             final shareUrl = shareableUrlForPath(path, english: !context.isAr);
             final hero = p.image;
             final visibleBlocks = [

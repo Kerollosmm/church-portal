@@ -193,7 +193,7 @@ void main() {
       for (final c in cases) {
         final spec = await _visit(tester, h, c.$1);
         expect((spec.title, spec.canonicalUrl, spec.noIndex), (c.$2, c.$3, c.$4), reason: c.$1);
-        seen.add(spec.title!);
+        seen.add(spec.title);
       }
       expect(seen.length, cases.length);
     });

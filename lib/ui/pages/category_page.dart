@@ -73,8 +73,13 @@ class CategoryPage extends ConsumerWidget {
         }
         final c = cat;
         final title = context.pick(c.nameAr, c.nameEn);
-        setDocumentRouteMeta(path: path, indexable: true, title: context.documentTitle(title));
         final intro = context.pick(c.introAr.trim(), c.introEn.trim());
+        setDocumentRouteMeta(
+          path: path,
+          indexable: true,
+          title: context.documentTitle(title),
+          description: intro.isNotEmpty ? intro : title,
+        );
         final shareUrl = shareableUrlForPath(path, english: !context.isAr);
         return PageBody(
           key: Key('category-${c.slug}'),
