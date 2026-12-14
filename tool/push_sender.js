@@ -968,6 +968,12 @@ export async function runPushSender(env, options = {}) {
     await sentryInProgress;
     await sentryCheckIn(run.sentryUrl, 'ok', run.fetchImpl);
     return { status: 'success', summary: resultsSummary };
+  } catch (err) {
+    await sentryInProgress;
+    try {
+      await sentryCheckIn(run.sentryUrl, 'error', run.fetchImpl);
+    } catch (_) {}
+    throw err;
   } finally {
     await sentryInProgress;
   }

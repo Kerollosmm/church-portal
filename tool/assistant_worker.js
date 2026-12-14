@@ -20,7 +20,11 @@ import {
   verifyActiveAdmin,
 } from './assistant_grounding.js';
 import { isAllowedOrigin } from './push_queue_http.js';
-import { buildSentryStoreRequest, scrubSentryText } from './worker_sentry.js';
+import {
+  _resetWorkerSentryCooldownsForTesting,
+  reportWorkerSentryEvent,
+  scrubSentryText,
+} from './worker_sentry.js';
 
 export const DEFAULT_GEMINI_MODEL = 'gemini-3.1-flash-lite';
 export const GEMINI_FETCH_TIMEOUT_MS = 15000;
@@ -66,18 +70,16 @@ const JWKS_MIN_TTL_SEC = 300;
 const JWKS_MAX_TTL_SEC = 86400;
 const JWKS_DEFAULT_TTL_SEC = 3600;
 const JWKS_REFRESH_COOLDOWN_MS = 60 * 1000;
-const KV_WARN_COOLDOWN_MS = 60 * 1000;
 
 let _jwksCache = null; // { rawByKid: Map<string, object>, cryptoByKid: Map<string, CryptoKey>, expiresAtMs: number, fetchedAtMs: number, etag: string | null, fingerprint: string }
 let _groundingCache = null; // { text: string, expiresAtMs: number, builtAtMs: number, liturgicalDate: string | null }
 let _quotaFallback = null; // { day: string, bucket: { n: number, d: object, i: object, m: object } }
-let _lastKvWarnAtMs = -Infinity;
 
 export function _resetAssistantWorkerCachesForTesting() {
   _jwksCache = null;
   _groundingCache = null;
   _quotaFallback = null;
-  _lastKvWarnAtMs = -Infinity;
+  _resetWorkerSentryCooldownsForTesting();
 }
 
 /**
@@ -125,11 +127,26 @@ async function sha12(text) {
     .join('');
 }
 
-function json(status, body) {
+function json(status, body, extraHeaders = {}) {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
+    headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...extraHeaders },
   });
+}
+
+function scheduleAssistantSentry(env, ctx, opts = {}, meta = {}) {
+  if (!env || !env.SENTRY_DSN) return;
+  const { section, code, err, level = 'error', nowMs } = meta;
+  const detail = err ? `${code}: ${err.message || err}` : code;
+  void scheduleKvWrite(
+    ctx,
+    reportWorkerSentryEvent(env, detail, section, {
+      level,
+      key: `${section}:${code}`,
+      nowMs: typeof nowMs === 'number' ? nowMs : Date.now(),
+      fetchImpl: opts.fetchImpl || fetch,
+    }),
+  );
 }
 
 function base64UrlToBytes(segment) {
@@ -283,14 +300,15 @@ async function readJwksFromKv(env, nowMs, prefetchedKvPromise = null) {
   }
 }
 
-async function fetchJwksFromNetwork(opts, cachedEtag = null) {
+async function fetchJwksFromNetwork(env, opts, { cachedEtag = null, ctx = null, nowMs = Date.now() } = {}) {
   const fetchImpl = opts.fetchImpl || fetch;
   const url = opts.jwksUrl || FIREBASE_JWKS_URL;
   const init = cachedEtag ? { method: 'GET', headers: { 'If-None-Match': cachedEtag } } : { method: 'GET' };
   let res;
   try {
     res = await fetchWithTimeout(fetchImpl, url, init);
-  } catch (_) {
+  } catch (err) {
+    scheduleAssistantSentry(env, ctx, opts, { section: 'assistant_jwks', code: 'jwks_fetch_failed', err, nowMs });
     return null;
   }
   const ttlSec = parseCacheControlMaxAge(res?.headers?.get?.('cache-control'));
@@ -298,16 +316,33 @@ async function fetchJwksFromNetwork(opts, cachedEtag = null) {
   if (res?.status === 304) {
     return { notModified: true, ttlSec, etag };
   }
-  if (!res?.ok) return null;
+  if (!res?.ok) {
+    scheduleAssistantSentry(env, ctx, opts, {
+      section: 'assistant_jwks',
+      code: 'jwks_http_error',
+      err: `HTTP ${res?.status ?? 'unknown'}`,
+      nowMs,
+    });
+    return null;
+  }
 
   let jwks;
   try {
     jwks = await res.json();
-  } catch (_) {
+  } catch (err) {
+    scheduleAssistantSentry(env, ctx, opts, { section: 'assistant_jwks', code: 'jwks_malformed_json', err, nowMs });
     return null;
   }
   const rawByKid = indexJwksByKid(jwks);
-  if (rawByKid.size === 0) return null;
+  if (rawByKid.size === 0) {
+    scheduleAssistantSentry(env, ctx, opts, {
+      section: 'assistant_jwks',
+      code: 'jwks_empty_keys',
+      err: 'JWKS response contained no RSA keys',
+      nowMs,
+    });
+    return null;
+  }
 
   return {
     notModified: false,
@@ -413,7 +448,11 @@ async function loadFirebaseJwks(env, opts, { nowMs, forceRefresh = false, ctx = 
   const { hit, previousCache } = await resolveJwksBeforeNetwork(env, { nowMs, forceRefresh, jwksKvPromise });
   if (hit) return hit;
 
-  const fetched = await fetchJwksFromNetwork(opts, previousCache?.etag || null);
+  const fetched = await fetchJwksFromNetwork(env, opts, {
+    cachedEtag: previousCache?.etag || null,
+    ctx,
+    nowMs,
+  });
   if (!fetched) return null;
 
   const expiresAtMs = nowMs + fetched.ttlSec * 1000;
@@ -603,11 +642,11 @@ async function readGroundingFromKv(env, nowMs, prefetchedKvPromise = null) {
         ? await env.PUSH_KV.get(GROUNDING_KV_KEY)
         : null;
     const entry = parseGroundingKvPayload(stored, nowMs);
-    if (!entry) return null;
+    if (!entry) return { entry: null, error: null };
     _groundingCache = entry;
-    return entry;
-  } catch (_) {
-    return null;
+    return { entry, error: null };
+  } catch (error) {
+    return { entry: null, error };
   }
 }
 
@@ -620,16 +659,23 @@ function withLiveCairoTimestamp(snapshotText, now) {
   return `${formatCairoTimestampLine(now)}\n\n${snapshotText}`;
 }
 
-async function resolveServerSystemInstruction(env, { now, nowMs, groundingKvPromise = null }) {
+async function resolveServerSystemInstruction(env, { now, nowMs, groundingKvPromise = null, ctx = null, opts = {} }) {
   const staticText = getStaticGroundingText(env);
   if (staticText) return staticText;
   if (_groundingCache && nowMs < _groundingCache.expiresAtMs) {
     return withLiveCairoTimestamp(_groundingCache.text, now);
   }
 
-  const cached = await readGroundingFromKv(env, nowMs, groundingKvPromise);
-  if (cached) return withLiveCairoTimestamp(cached.text, now);
+  const { entry, error } = await readGroundingFromKv(env, nowMs, groundingKvPromise);
+  if (entry) return withLiveCairoTimestamp(entry.text, now);
 
+  scheduleAssistantSentry(env, ctx, opts, {
+    section: 'assistant_grounding',
+    code: error ? 'grounding_kv_read_failed' : 'grounding_kv_missing',
+    err: error || 'Falling back to static SERVER_SYSTEM_INSTRUCTION',
+    level: 'warning',
+    nowMs,
+  });
   // Fail-open fallback: zero Firestore calls on POST /assistant hot path.
   return SERVER_SYSTEM_INSTRUCTION;
 }
@@ -665,37 +711,55 @@ function pruneMinuteMap(minuteMap, minute) {
   return next;
 }
 
-function quotaExceededError(bucket, uid, ipKey, minute) {
+function getMinuteCount(bucket, ipKey, minute) {
   const minuteBucket = bucket.m[ipKey];
-  const minuteCount =
-    isPlainObject(minuteBucket) && minuteBucket.t === minute && typeof minuteBucket.n === 'number'
-      ? minuteBucket.n
-      : 0;
+  return isPlainObject(minuteBucket) && minuteBucket.t === minute && typeof minuteBucket.n === 'number'
+    ? minuteBucket.n
+    : 0;
+}
+
+function quotaExceededError(bucket, uid, ipKey, minute) {
+  const minuteCount = getMinuteCount(bucket, ipKey, minute);
   const checks = [
     [bucket.n >= ASSISTANT_LIMITS.globalPerDay, 'global_cap'],
     [(bucket.d[uid] || 0) >= ASSISTANT_LIMITS.devicePerDay, 'device_cap'],
-    [(bucket.i[ipKey] || 0) >= ASSISTANT_LIMITS.ipPerDay, 'ip_cap'],
-    [minuteCount >= ASSISTANT_LIMITS.ipPerMinute, 'ip_cap'],
+    [(bucket.i[ipKey] || 0) >= ASSISTANT_LIMITS.ipPerDay, 'ip_cap_day'],
+    [minuteCount >= ASSISTANT_LIMITS.ipPerMinute, 'ip_cap_minute'],
   ];
   return checks.find(([hit]) => hit)?.[1] ?? null;
 }
 
-async function reportAssistantKvWarning(env, opts, code, err, nowMs) {
-  if (nowMs - _lastKvWarnAtMs < KV_WARN_COOLDOWN_MS) return;
-  _lastKvWarnAtMs = nowMs;
-  const safeDetail = scrubSentryText(err?.message || err);
-  console.warn(`[assistant_worker] ${code}: ${safeDetail}`);
-  const req = buildSentryStoreRequest(env?.SENTRY_DSN, `${code}: ${safeDetail}`, 'assistant_quota', 'warning');
-  if (!req) return;
-  try {
-    await fetchWithTimeout(opts?.fetchImpl || fetch, req.url, {
-      method: req.method,
-      headers: req.headers,
-      body: req.body,
-    });
-  } catch (_) {
-    // Never fail /assistant on telemetry delivery error.
+function computeQuotaHeaders(bucket, { uid, ipKey, minute, cap = null }) {
+  const minuteCount = getMinuteCount(bucket, ipKey, minute);
+  const candidates = [
+    { cap: 'global_cap', scope: 'global', limit: ASSISTANT_LIMITS.globalPerDay, used: bucket.n },
+    { cap: 'device_cap', scope: 'device', limit: ASSISTANT_LIMITS.devicePerDay, used: bucket.d[uid] || 0 },
+    { cap: 'ip_cap_day', scope: 'ip_day', limit: ASSISTANT_LIMITS.ipPerDay, used: bucket.i[ipKey] || 0 },
+    { cap: 'ip_cap_minute', scope: 'ip_minute', limit: ASSISTANT_LIMITS.ipPerMinute, used: minuteCount },
+  ].map((c) => ({ ...c, remaining: Math.max(0, c.limit - c.used) }));
+
+  let chosen = cap ? candidates.find((c) => c.cap === cap) : null;
+  if (!chosen) {
+    chosen = candidates.reduce((best, cur) => (cur.remaining < best.remaining ? cur : best), candidates[0]);
   }
+  const headers = {
+    'x-assistant-quota-remaining': String(chosen.remaining),
+    'x-assistant-quota-limit': String(chosen.limit),
+    'x-assistant-quota-scope': chosen.scope,
+  };
+  if (cap === 'ip_cap_minute') headers['retry-after'] = '60';
+  return headers;
+}
+
+async function reportAssistantKvWarning(env, opts, { code, err, nowMs }) {
+  const safeDetail = scrubSentryText(err?.message || err);
+  await reportWorkerSentryEvent(env, `${code}: ${safeDetail}`, 'assistant_quota', {
+    level: 'warning',
+    key: 'assistant_quota:kv_warn',
+    logPrefix: `[assistant_worker] ${code}`,
+    nowMs,
+    fetchImpl: opts?.fetchImpl || fetch,
+  });
 }
 
 function getFallbackBucket(day) {
@@ -705,61 +769,86 @@ function getFallbackBucket(day) {
   return bucket;
 }
 
-function mergeQuotaBuckets(kvBucket, memBucket, uid, ipKey, minute) {
+function mergeMinuteEntry(kvMin, memMin, minute) {
+  if (!isPlainObject(memMin) || memMin.t !== minute || typeof memMin.n !== 'number') return kvMin;
+  const kvCount = isPlainObject(kvMin) && kvMin.t === minute && typeof kvMin.n === 'number' ? kvMin.n : 0;
+  return memMin.n > kvCount ? { t: minute, n: memMin.n } : kvMin;
+}
+
+function mergeQuotaBuckets(kvBucket, memBucket, { uid, ipKey, minute }) {
   const merged = {
     n: Math.max(kvBucket.n, memBucket.n),
     d: { ...kvBucket.d },
     i: { ...kvBucket.i },
     m: { ...kvBucket.m },
   };
-  const memUid = memBucket.d[uid] || 0;
-  if (memUid > (merged.d[uid] || 0)) merged.d[uid] = memUid;
-  const memIp = memBucket.i[ipKey] || 0;
-  if (memIp > (merged.i[ipKey] || 0)) merged.i[ipKey] = memIp;
-  const memMin = memBucket.m[ipKey];
-  if (isPlainObject(memMin) && memMin.t === minute && typeof memMin.n === 'number') {
-    const kvMin = merged.m[ipKey];
-    const kvMinCount =
-      isPlainObject(kvMin) && kvMin.t === minute && typeof kvMin.n === 'number' ? kvMin.n : 0;
-    if (memMin.n > kvMinCount) merged.m[ipKey] = { t: minute, n: memMin.n };
-  }
+  merged.d[uid] = Math.max(merged.d[uid] || 0, memBucket.d[uid] || 0);
+  merged.i[ipKey] = Math.max(merged.i[ipKey] || 0, memBucket.i[ipKey] || 0);
+  const nextMin = mergeMinuteEntry(merged.m[ipKey], memBucket.m[ipKey], minute);
+  if (nextMin !== undefined) merged.m[ipKey] = nextMin;
   return merged;
 }
 
-async function writeQuotaToKv(env, opts, key, bucket, day, nowMs) {
+async function writeQuotaToKv(env, opts, { key, bucket, day, nowMs }) {
   try {
     if (!env?.PUSH_KV?.put) throw new Error('PUSH_KV.put unavailable');
     await env.PUSH_KV.put(key, JSON.stringify(bucket), { expirationTtl: 60 * 60 * 48 });
   } catch (err) {
     _quotaFallback = { day, bucket };
-    await reportAssistantKvWarning(env, opts, 'quota_kv_put_failed', err, nowMs);
+    await reportAssistantKvWarning(env, opts, { code: 'quota_kv_put_failed', err, nowMs });
   }
 }
 
-async function consumeAssistantQuota(
+async function resolveQuotaBucket(env, quotaRes, { day, uid, ipKey, minute, ctx, opts, nowMs }) {
+  if (!quotaRes.ok) {
+    await scheduleKvWrite(
+      ctx,
+      reportAssistantKvWarning(env, opts, { code: 'quota_kv_get_failed', err: quotaRes.error, nowMs }),
+    );
+    return { bucket: getFallbackBucket(day), kvReadFailed: true };
+  }
+  const rawBucket = readBucket(quotaRes.value);
+  const bucket =
+    _quotaFallback && _quotaFallback.day === day
+      ? mergeQuotaBuckets(rawBucket, _quotaFallback.bucket, { uid, ipKey, minute })
+      : rawBucket;
+  return { bucket, kvReadFailed: false };
+}
+
+async function checkAssistantQuota(
   env,
   uid,
   { day, minute, quotaKvPromise, ipKeyPromise, ctx = null, opts = {}, nowMs = Date.now() },
 ) {
   const key = `asst:${day}`;
   const [quotaRes, ipKey] = await Promise.all([quotaKvPromise, ipKeyPromise]);
-  let kvReadFailed = false;
-  let bucket;
-  if (!quotaRes.ok) {
-    kvReadFailed = true;
-    bucket = getFallbackBucket(day);
-    await scheduleKvWrite(ctx, reportAssistantKvWarning(env, opts, 'quota_kv_get_failed', quotaRes.error, nowMs));
-  } else {
-    bucket = readBucket(quotaRes.value);
-    if (_quotaFallback && _quotaFallback.day === day) {
-      bucket = mergeQuotaBuckets(bucket, _quotaFallback.bucket, uid, ipKey, minute);
-    }
-  }
+  const { bucket, kvReadFailed } = await resolveQuotaBucket(env, quotaRes, {
+    day,
+    uid,
+    ipKey,
+    minute,
+    ctx,
+    opts,
+    nowMs,
+  });
   const cap = quotaExceededError(bucket, uid, ipKey, minute);
-  if (cap) return json(429, { error: cap });
-  // KV remains eventually consistent under concurrent bursts (Durable Objects
-  // require Workers Paid). Pruning prior minutes bounds bucket.m to active IPs
-  // in the current minute (at most globalPerDay).
+  if (!cap) return { state: { key, bucket, day, minute, ipKey, kvReadFailed } };
+
+  const headers = computeQuotaHeaders(bucket, { uid, ipKey, minute, cap });
+  if (cap === 'global_cap') {
+    scheduleAssistantSentry(env, ctx, opts, {
+      section: 'assistant_quota',
+      code: 'global_cap',
+      err: 'Global daily assistant cap reached',
+      level: 'warning',
+      nowMs,
+    });
+  }
+  return { limited: json(429, { error: cap }, headers) };
+}
+
+async function recordAssistantQuota(env, uid, state, { ctx = null, opts = {}, nowMs = Date.now() }) {
+  const { key, bucket, day, minute, ipKey, kvReadFailed } = state;
   const nextMinuteMap = pruneMinuteMap(bucket.m, minute);
   const prevMin = nextMinuteMap[ipKey]?.n || 0;
   bucket.n += 1;
@@ -767,12 +856,32 @@ async function consumeAssistantQuota(
   bucket.i[ipKey] = (bucket.i[ipKey] || 0) + 1;
   nextMinuteMap[ipKey] = { t: minute, n: prevMin + 1 };
   bucket.m = nextMinuteMap;
+  const headers = computeQuotaHeaders(bucket, { uid, ipKey, minute });
   if (kvReadFailed) {
     _quotaFallback = { day, bucket };
-    return null;
+  } else {
+    await scheduleKvWrite(ctx, writeQuotaToKv(env, opts, { key, bucket, day, nowMs }));
   }
-  await scheduleKvWrite(ctx, writeQuotaToKv(env, opts, key, bucket, day, nowMs));
-  return null;
+  return headers;
+}
+
+function classifyGeminiHttpFailure(status, snippet) {
+  const lower = String(snippet || '').toLowerCase();
+  if (lower.includes('billing') || lower.includes('payment') || lower.includes('api_key_invalid')) {
+    return { status: 502, error: 'upstream_billing' };
+  }
+  if (status === 429 || lower.includes('resource_exhausted') || lower.includes('quota')) {
+    return { status: 429, error: 'upstream_rate_limit' };
+  }
+  return { status: 502, error: 'upstream_unavailable' };
+}
+
+const SAFETY_FINISH_REASONS = new Set(['SAFETY', 'PROHIBITED_CONTENT', 'BLOCKLIST']);
+
+function isGeminiSafetyBlocked(data) {
+  const blockReason = data?.promptFeedback?.blockReason;
+  if (typeof blockReason === 'string' && blockReason.trim()) return true;
+  return SAFETY_FINISH_REASONS.has(data?.candidates?.[0]?.finishReason);
 }
 
 function buildGeminiPayload({ instruction, history, prompt }) {
@@ -808,15 +917,25 @@ async function callGemini(fetchImpl, apiKey, payload) {
       },
       GEMINI_FETCH_TIMEOUT_MS,
     );
-  } catch (_) {
-    return json(502, { error: 'model' });
+  } catch (err) {
+    return { ok: false, status: 502, error: 'upstream_unavailable', detail: err };
   }
-  if (!gemini.ok) return json(gemini.status === 429 ? 429 : 502, { error: 'model' });
+  if (!gemini.ok) {
+    const snippet = await gemini.text().catch(() => '');
+    const classified = classifyGeminiHttpFailure(gemini.status, snippet);
+    return { ok: false, ...classified, detail: `Gemini HTTP ${gemini.status}` };
+  }
   try {
-    const text = extractGeminiText(await gemini.json());
-    return text ? json(200, { text }) : json(502, { error: 'empty' });
-  } catch (_) {
-    return json(502, { error: 'model' });
+    const data = await gemini.json();
+    if (isGeminiSafetyBlocked(data)) {
+      return { ok: false, status: 422, error: 'safety_blocked', detail: 'safety_blocked' };
+    }
+    const text = extractGeminiText(data);
+    return text
+      ? { ok: true, text }
+      : { ok: false, status: 502, error: 'empty_reply', detail: 'Gemini returned empty text' };
+  } catch (err) {
+    return { ok: false, status: 502, error: 'upstream_unavailable', detail: err };
   }
 }
 
@@ -912,9 +1031,17 @@ export async function handleAssistantRequest(request, env, ctxOrOpts = {}, maybe
 
   const parsed = await resolveParsedBody(wave.rawBodyPromise, env);
   if (parsed.error) return parsed.error;
-  if (!hasAssistantEnv(env)) return json(503, { error: 'unconfigured' });
+  if (!hasAssistantEnv(env)) {
+    scheduleAssistantSentry(env, ctx, opts, {
+      section: 'assistant',
+      code: 'unconfigured',
+      err: 'GEMINI_API_KEY or PUSH_KV missing',
+      nowMs: precheck.nowMs,
+    });
+    return json(503, { error: 'unconfigured' });
+  }
 
-  const limited = await consumeAssistantQuota(env, uid, {
+  const quota = await checkAssistantQuota(env, uid, {
     day: wave.day,
     minute: wave.minute,
     quotaKvPromise: wave.quotaKvPromise,
@@ -923,17 +1050,36 @@ export async function handleAssistantRequest(request, env, ctxOrOpts = {}, maybe
     opts,
     nowMs: precheck.nowMs,
   });
-  if (limited) return limited;
+  if (quota.limited) return quota.limited;
 
   const instruction = await resolveServerSystemInstruction(env, {
     now,
     nowMs: precheck.nowMs,
     groundingKvPromise: wave.groundingKvPromise,
+    ctx,
+    opts,
   });
-  return callGemini(opts.fetchImpl || fetch, env.GEMINI_API_KEY, {
+  const geminiRes = await callGemini(opts.fetchImpl || fetch, env.GEMINI_API_KEY, {
     ...parsed.body,
     instruction,
   });
+  if (!geminiRes.ok) {
+    if (geminiRes.error !== 'safety_blocked') {
+      scheduleAssistantSentry(env, ctx, opts, {
+        section: 'assistant',
+        code: geminiRes.error,
+        err: geminiRes.detail,
+        nowMs: precheck.nowMs,
+      });
+    }
+    return json(geminiRes.status, { error: geminiRes.error });
+  }
+  const quotaHeaders = await recordAssistantQuota(env, uid, quota.state, {
+    ctx,
+    opts,
+    nowMs: precheck.nowMs,
+  });
+  return json(200, { text: geminiRes.text }, quotaHeaders);
 }
 
 function refreshCorsHeaders(origin) {
@@ -980,8 +1126,8 @@ function validateRefreshSync(request, env, now, corsOrigin) {
 async function checkRefreshCooldown(env, nowMs) {
   let builtAtMs = _groundingCache?.builtAtMs || 0;
   if (builtAtMs === 0) {
-    const cached = await readGroundingFromKv(env, nowMs);
-    builtAtMs = cached?.builtAtMs || 0;
+    const { entry } = await readGroundingFromKv(env, nowMs);
+    builtAtMs = entry?.builtAtMs || 0;
   }
   const elapsed = nowMs - builtAtMs;
   if (builtAtMs > 0 && elapsed >= 0 && elapsed < GROUNDING_REFRESH_COOLDOWN_MS) {
@@ -990,7 +1136,7 @@ async function checkRefreshCooldown(env, nowMs) {
   return 0;
 }
 
-async function executeGroundingRefresh(env, { now, fetchImpl, ctx, corsOrigin }) {
+async function executeGroundingRefresh(env, { now, fetchImpl, ctx, corsOrigin, opts }) {
   try {
     const result = await refreshAssistantGrounding(env, { now, fetchImpl, ctx });
     _groundingCache = {
@@ -1004,7 +1150,13 @@ async function executeGroundingRefresh(env, { now, fetchImpl, ctx, corsOrigin })
       { ok: true, builtAtMs: result.builtAtMs, liturgicalDate: result.liturgicalDate, chars: result.chars },
       corsOrigin,
     );
-  } catch (_) {
+  } catch (err) {
+    scheduleAssistantSentry(env, ctx, opts, {
+      section: 'assistant_refresh',
+      code: 'refresh_failed',
+      err,
+      nowMs: now.getTime(),
+    });
     return refreshJson(502, { error: 'refresh_failed' }, corsOrigin);
   }
 }
@@ -1013,6 +1165,12 @@ async function authorizeAdminRefresh(env, precheck, { now, opts, ctx, corsOrigin
   const uid = await verifyJwtSignature(precheck.jwt, env, opts, { nowMs: precheck.nowMs, ctx });
   if (typeof uid !== 'string') return refreshJson(401, { error: 'unauthorized' }, corsOrigin);
   if (!env?.FIREBASE_SERVICE_ACCOUNT || !env?.PUSH_KV) {
+    scheduleAssistantSentry(env, ctx, opts, {
+      section: 'assistant_refresh',
+      code: 'unconfigured',
+      err: 'FIREBASE_SERVICE_ACCOUNT or PUSH_KV missing',
+      nowMs: precheck.nowMs,
+    });
     return refreshJson(503, { error: 'unconfigured' }, corsOrigin);
   }
   const isAdmin = await verifyActiveAdmin(env, uid, { now, fetchImpl: opts.fetchImpl, ctx });
@@ -1036,5 +1194,5 @@ export async function handleAssistantRefreshRequest(request, env, ctxOrOpts = {}
 
   const authError = await authorizeAdminRefresh(env, precheck, { now, opts, ctx, corsOrigin });
   if (authError) return authError;
-  return executeGroundingRefresh(env, { now, fetchImpl: opts.fetchImpl, ctx, corsOrigin });
+  return executeGroundingRefresh(env, { now, fetchImpl: opts.fetchImpl, ctx, corsOrigin, opts });
 }

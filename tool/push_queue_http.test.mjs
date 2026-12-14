@@ -351,4 +351,36 @@ describe('push_queue_http IID validation and throttling', () => {
     assert.equal(res.status, 400);
     assert.equal((await res.json()).error, 'invalid_token_format');
   });
+
+  test('PR-15.1: reports 503 unconfigured and auth_unavailable to Sentry via ctx.waitUntil with cooldown', async () => {
+    const { _resetWorkerSentryCooldownsForTesting } = await import('./worker_sentry.js');
+    _resetWorkerSentryCooldownsForTesting();
+    const sentryCalls = [];
+    const pending = [];
+    const fetchImpl = async (url, init) => {
+      if (String(url).includes('sentry.io')) {
+        sentryCalls.push(JSON.parse(init.body));
+        return new Response('{}', { status: 200 });
+      }
+      return new Response('{}', { status: 200 });
+    };
+    const makeReq = () =>
+      makeRequest({
+        token: VALID_TOKEN,
+        want: ['web_announcements_ar'],
+        rem: '',
+        drop: '',
+      });
+    const env = { SENTRY_DSN: 'https://pub@o1.ingest.sentry.io/99', WORKER_RELEASE: 'pq@1' };
+    const ctx = { waitUntil: (p) => pending.push(p) };
+    const now = new Date('2026-12-14T10:00:00Z');
+
+    // First unconfigured reports; second within 60s is throttled by cooldown.
+    assert.equal((await handlePushQueueRequest(makeReq(), env, ctx, { fetchImpl, now })).status, 503);
+    assert.equal((await handlePushQueueRequest(makeReq(), env, ctx, { fetchImpl, now })).status, 503);
+    await Promise.all(pending);
+    assert.equal(sentryCalls.length, 1);
+    assert.equal(sentryCalls[0].tags.section, 'push_queue_http');
+    assert.equal(sentryCalls[0].release, 'pq@1');
+  });
 });

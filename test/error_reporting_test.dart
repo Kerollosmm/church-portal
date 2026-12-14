@@ -436,11 +436,12 @@ void main() {
       expect(reported.single.toString(), contains('500'));
     });
 
-    test('assistant: quota / rate-limit / safety rejections are not reported', () async {
+    test('assistant: expected per-visitor rejections are not reported, while billing/global_cap/429 outages ARE reported', () async {
       for (final e in [
-        Exception('429 Too Many Requests: quota exceeded'),
-        Exception('RESOURCE_EXHAUSTED'),
+        Exception('assistant worker 429 device_cap'),
+        Exception('assistant worker 429 ip_cap_minute'),
         Exception('Response blocked due to SAFETY'),
+        Exception('assistant worker 422 safety_blocked'),
       ]) {
         final reported = <AssistantFailure>[];
         final c = AssistantConversation(_Model(e),
@@ -448,7 +449,23 @@ void main() {
         await c.ask('When is the liturgy?',
             settings: AssistantSettings.defaults, instruction: 'I', historyKey: 'k', now: DateTime(2026, 11, 3, 12));
         expect(reported, isEmpty, reason: '$e');
-        expect(isUserFacingAssistantError(e), isTrue);
+        expect(isUserFacingAssistantError(e), isTrue, reason: '$e');
+      }
+      for (final e in [
+        Exception('429 Too Many Requests: quota exceeded'),
+        Exception('RESOURCE_EXHAUSTED'),
+        Exception('assistant worker 429 global_cap'),
+        Exception('assistant worker 502 upstream_billing'),
+        Exception('Gemini billing account disabled'),
+      ]) {
+        final reported = <AssistantFailure>[];
+        final c = AssistantConversation(_Model(e),
+            defaultModel: 'd', retryDelay: Duration.zero, onError: (f, _) => reported.add(f));
+        await c.ask(_question,
+            settings: AssistantSettings.defaults, instruction: 'I', historyKey: 'k', now: DateTime(2026, 11, 3, 12));
+        expect(isUserFacingAssistantError(e), isFalse, reason: '$e');
+        expect(reported, hasLength(1), reason: '$e');
+        expect(reported.single.toString(), isNot(contains('Marina')));
       }
     });
 

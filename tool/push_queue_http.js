@@ -13,6 +13,7 @@ import {
   getUtcDayInt,
   isPermanentIidError,
 } from './push_queue.js';
+import { reportWorkerSentryEvent } from './worker_sentry.js';
 
 export const DEFAULT_FIREBASE_PROJECT_ID = 'asafra-church-portal';
 
@@ -357,23 +358,40 @@ function generateQueueId(nowMs) {
   return `q${nowMs}_${toHex(randBytes)}`;
 }
 
-async function loadKvBucket(env, kvKey) {
+function reportPushQueueError(env, ctx, opts = {}, { code, err, level = 'error' } = {}) {
+  if (!env || !env.SENTRY_DSN) return;
+  const nowMs = opts.now ? opts.now.getTime() : Date.now();
+  const detail = err ? `${code}: ${err.message || err}` : code;
+  scheduleKvWrite(
+    ctx,
+    reportWorkerSentryEvent(env, detail, 'push_queue_http', {
+      level,
+      key: `push_queue_http:${code}`,
+      nowMs,
+      fetchImpl: opts.fetchImpl || fetch,
+    }),
+  );
+}
+
+async function loadKvBucket(env, kvKey, ctx, opts) {
   const kv = env ? env.PUSH_KV : null;
   if (!kv || typeof kv.get !== 'function') return emptyBucket();
   try {
     return readKvBucket(await kv.get(kvKey));
-  } catch (_) {
+  } catch (err) {
+    reportPushQueueError(env, ctx, opts, { code: 'kv_get_failed', err, level: 'warning' });
     return emptyBucket();
   }
 }
 
-async function persistKvQuota(env, kvKey, bucket) {
+async function persistKvQuota(env, kvKey, bucket, ctx, opts) {
   const kv = env ? env.PUSH_KV : null;
   if (!kv || typeof kv.put !== 'function') return;
   try {
     await kv.put(kvKey, JSON.stringify(bucket), { expirationTtl: KV_TTL_SECONDS });
   } catch (err) {
     console.warn('[push_queue_http] PUSH_KV.put failed:', err ? err.message : err);
+    reportPushQueueError(env, ctx, opts, { code: 'kv_put_failed', err, level: 'warning' });
   }
 }
 
@@ -427,12 +445,12 @@ async function buildQuotaScope(request, payload, opts) {
   return { nowMs, day, minute, kvKey: `pushq:${day}`, ipKey, tokenKey };
 }
 
-async function evaluateQuota(env, scope) {
+async function evaluateQuota(env, scope, ctx, opts) {
   const mem = getMemQuota(scope.day);
   const memCap = checkMemAttemptLimits(mem, scope.ipKey, scope.minute);
   if (memCap) return { cap: memCap };
 
-  const kvBucket = await loadKvBucket(env, scope.kvKey);
+  const kvBucket = await loadKvBucket(env, scope.kvKey, ctx, opts);
   const merged = mergeBuckets(kvBucket, mem, scope);
   const cap = checkQuotaCaps(merged, scope);
   if (cap) return { cap };
@@ -448,7 +466,8 @@ async function mintAccessToken(params) {
       return await opts.mintToken(sa, fetchImpl, nowMs);
     }
     return await getCachedAccessToken(sa, env, fetchImpl, nowMs, ctx);
-  } catch (_) {
+  } catch (err) {
+    reportPushQueueError(env, ctx, opts, { code: 'auth_unavailable', err });
     return null;
   }
 }
@@ -468,12 +487,13 @@ function buildQueueDocument(payload, nowMs) {
 }
 
 async function enqueueDocument(params) {
-  const { projectId, accessToken, payload, nowMs, fetchImpl } = params;
+  const { projectId, accessToken, payload, nowMs, fetchImpl, env, ctx, opts } = params;
   const qid = generateQueueId(nowMs);
   try {
     await setDocRest(projectId, accessToken, `push_queue/${qid}`, buildQueueDocument(payload, nowMs), fetchImpl);
     return qid;
-  } catch (_) {
+  } catch (err) {
+    reportPushQueueError(env, ctx, opts, { code: 'enqueue_failed', err });
     return null;
   }
 }
@@ -508,7 +528,7 @@ function iidErrorResponse(iidCheck, origin) {
 async function processValidatedPushQueue(params) {
   const { request, env, ctx, opts, origin, payload, sa } = params;
   const scope = await buildQuotaScope(request, payload, opts);
-  const quota = await evaluateQuota(env, scope);
+  const quota = await evaluateQuota(env, scope, ctx, opts);
   if (quota.cap) return jsonResponse(429, { error: quota.cap }, origin);
 
   const fetchImpl = opts.fetchImpl || fetch;
@@ -516,14 +536,19 @@ async function processValidatedPushQueue(params) {
   if (!accessToken) return jsonResponse(503, { error: 'auth_unavailable' }, origin);
 
   const iidCheck = await verifyTokenWithIid(payload, accessToken, fetchImpl);
-  if (!iidCheck.ok) return iidErrorResponse(iidCheck, origin);
+  if (!iidCheck.ok) {
+    if (!iidCheck.permanent) {
+      reportPushQueueError(env, ctx, opts, { code: 'iid_unavailable', err: iidCheck.reason });
+    }
+    return iidErrorResponse(iidCheck, origin);
+  }
 
   const projectId = resolveProjectId(env, sa);
-  const qid = await enqueueDocument({ projectId, accessToken, payload, nowMs: scope.nowMs, fetchImpl });
+  const qid = await enqueueDocument({ projectId, accessToken, payload, nowMs: scope.nowMs, fetchImpl, env, ctx, opts });
   if (!qid) return jsonResponse(503, { error: 'enqueue_failed' }, origin);
 
   commitQuotaCounters(quota.merged, quota.mem, scope);
-  await scheduleKvWrite(ctx, persistKvQuota(env, scope.kvKey, quota.merged));
+  await scheduleKvWrite(ctx, persistKvQuota(env, scope.kvKey, quota.merged, ctx, opts));
   return jsonResponse(200, { ok: true, id: qid }, origin);
 }
 
@@ -542,7 +567,10 @@ export async function handlePushQueueRequest(request, env, ctxOrOpts = {}, maybe
   if (bodyResult.response) return bodyResult.response;
 
   const sa = resolveServiceAccount(env, opts);
-  if (!sa) return jsonResponse(503, { error: 'unconfigured' }, origin);
+  if (!sa) {
+    reportPushQueueError(env, ctx, opts, { code: 'unconfigured', err: 'FIREBASE_SERVICE_ACCOUNT missing' });
+    return jsonResponse(503, { error: 'unconfigured' }, origin);
+  }
 
   return processValidatedPushQueue({
     request,
