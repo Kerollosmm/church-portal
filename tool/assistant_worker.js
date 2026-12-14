@@ -138,7 +138,7 @@ function scheduleAssistantSentry(env, ctx, opts = {}, meta = {}) {
   if (!env || !env.SENTRY_DSN) return;
   const { section, code, err, level = 'error', nowMs } = meta;
   const detail = err ? `${code}: ${err.message || err}` : code;
-  scheduleKvWrite(
+  void scheduleKvWrite(
     ctx,
     reportWorkerSentryEvent(env, detail, section, {
       level,
@@ -740,7 +740,7 @@ function computeQuotaHeaders(bucket, { uid, ipKey, minute, cap = null }) {
 
   let chosen = cap ? candidates.find((c) => c.cap === cap) : null;
   if (!chosen) {
-    chosen = candidates.reduce((best, cur) => (cur.remaining < best.remaining ? cur : best));
+    chosen = candidates.reduce((best, cur) => (cur.remaining < best.remaining ? cur : best), candidates[0]);
   }
   const headers = {
     'x-assistant-quota-remaining': String(chosen.remaining),
@@ -799,6 +799,22 @@ async function writeQuotaToKv(env, opts, { key, bucket, day, nowMs }) {
   }
 }
 
+async function resolveQuotaBucket(env, quotaRes, { day, uid, ipKey, minute, ctx, opts, nowMs }) {
+  if (!quotaRes.ok) {
+    await scheduleKvWrite(
+      ctx,
+      reportAssistantKvWarning(env, opts, { code: 'quota_kv_get_failed', err: quotaRes.error, nowMs }),
+    );
+    return { bucket: getFallbackBucket(day), kvReadFailed: true };
+  }
+  const rawBucket = readBucket(quotaRes.value);
+  const bucket =
+    _quotaFallback && _quotaFallback.day === day
+      ? mergeQuotaBuckets(rawBucket, _quotaFallback.bucket, { uid, ipKey, minute })
+      : rawBucket;
+  return { bucket, kvReadFailed: false };
+}
+
 async function checkAssistantQuota(
   env,
   uid,
@@ -806,33 +822,29 @@ async function checkAssistantQuota(
 ) {
   const key = `asst:${day}`;
   const [quotaRes, ipKey] = await Promise.all([quotaKvPromise, ipKeyPromise]);
-  let kvReadFailed = false;
-  let bucket;
-  if (!quotaRes.ok) {
-    kvReadFailed = true;
-    bucket = getFallbackBucket(day);
-    await scheduleKvWrite(ctx, reportAssistantKvWarning(env, opts, { code: 'quota_kv_get_failed', err: quotaRes.error, nowMs }));
-  } else {
-    bucket = readBucket(quotaRes.value);
-    if (_quotaFallback && _quotaFallback.day === day) {
-      bucket = mergeQuotaBuckets(bucket, _quotaFallback.bucket, { uid, ipKey, minute });
-    }
-  }
+  const { bucket, kvReadFailed } = await resolveQuotaBucket(env, quotaRes, {
+    day,
+    uid,
+    ipKey,
+    minute,
+    ctx,
+    opts,
+    nowMs,
+  });
   const cap = quotaExceededError(bucket, uid, ipKey, minute);
-  if (cap) {
-    const headers = computeQuotaHeaders(bucket, { uid, ipKey, minute, cap });
-    if (cap === 'global_cap') {
-      scheduleAssistantSentry(env, ctx, opts, {
-        section: 'assistant_quota',
-        code: 'global_cap',
-        err: 'Global daily assistant cap reached',
-        level: 'warning',
-        nowMs,
-      });
-    }
-    return { limited: json(429, { error: cap }, headers) };
+  if (!cap) return { state: { key, bucket, day, minute, ipKey, kvReadFailed } };
+
+  const headers = computeQuotaHeaders(bucket, { uid, ipKey, minute, cap });
+  if (cap === 'global_cap') {
+    scheduleAssistantSentry(env, ctx, opts, {
+      section: 'assistant_quota',
+      code: 'global_cap',
+      err: 'Global daily assistant cap reached',
+      level: 'warning',
+      nowMs,
+    });
   }
-  return { state: { key, bucket, day, minute, ipKey, kvReadFailed } };
+  return { limited: json(429, { error: cap }, headers) };
 }
 
 async function recordAssistantQuota(env, uid, state, { ctx = null, opts = {}, nowMs = Date.now() }) {
@@ -847,9 +859,9 @@ async function recordAssistantQuota(env, uid, state, { ctx = null, opts = {}, no
   const headers = computeQuotaHeaders(bucket, { uid, ipKey, minute });
   if (kvReadFailed) {
     _quotaFallback = { day, bucket };
-    return headers;
+  } else {
+    await scheduleKvWrite(ctx, writeQuotaToKv(env, opts, { key, bucket, day, nowMs }));
   }
-  await scheduleKvWrite(ctx, writeQuotaToKv(env, opts, { key, bucket, day, nowMs }));
   return headers;
 }
 
