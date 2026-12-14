@@ -467,6 +467,59 @@ void main() {
       // Route change away from /readings resets focus mode to false
       expect(container.read(readerFocusModeProvider), isFalse);
     });
+
+    testWidgets('AppShell + ReadingsPage keeps pinned jump bar below top system inset in focus mode',
+        (tester) async {
+      tester.view.physicalSize = const Size(400, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final env = FakeInstallEnv();
+      final container = ProviderContainer(
+        overrides: [
+          installEnvProvider.overrideWithValue(env),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            locale: const Locale('ar'),
+            supportedLocales: const [Locale('ar'), Locale('en')],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            theme: buildTheme(const Locale('ar')),
+            builder: (context, child) {
+              final mq = MediaQuery.of(context);
+              return MediaQuery(
+                data: mq.copyWith(padding: mq.padding.copyWith(top: 24.0)),
+                child: child!,
+              );
+            },
+            home: const AppShell(
+              location: '/readings/2026-11-08',
+              isWeb: false,
+              child: ReadingsPage(dateIso: '2026-11-08'),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Scroll down far enough to collapse the AppBar into focus mode and pin the jump bar.
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, -300));
+      await tester.pumpAndSettle();
+
+      expect(container.read(readerFocusModeProvider), isTrue);
+      final jumpBar = find.byKey(const Key('readingsJumpBar'));
+      expect(jumpBar, findsOneWidget);
+      expect(tester.getTopLeft(jumpBar).dy, greaterThanOrEqualTo(24.0));
+
+      final firstChip = find.byKey(const ValueKey('jumpChip_section_vespers'));
+      expect(firstChip, findsOneWidget);
+      expect(tester.getTopLeft(firstChip).dy, greaterThanOrEqualTo(24.0));
+    });
   });
 
   group('RepaintBoundary isolation', () {
