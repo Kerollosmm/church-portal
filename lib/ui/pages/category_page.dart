@@ -58,13 +58,19 @@ class CategoryPage extends ConsumerWidget {
             break;
           }
         }
-        setDocumentRouteMeta(path: path, indexable: cat != null);
         if (cat == null) {
+          setDocumentRouteMeta(path: path, indexable: false);
           return const ContentUnavailable(key: Key('categoryUnavailable'));
         }
         final c = cat;
         final title = context.pick(c.nameAr, c.nameEn);
         final intro = context.pick(c.introAr.trim(), c.introEn.trim());
+        setDocumentRouteMeta(
+          path: path,
+          indexable: true,
+          title: title,
+          description: intro.isNotEmpty ? intro : title,
+        );
         final shareUrl = shareableUrlForPath(path, english: !context.isAr);
         return PageBody(
           key: Key('category-${c.slug}'),

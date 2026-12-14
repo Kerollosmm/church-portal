@@ -388,14 +388,13 @@ canonical URL (`setDocumentRouteMeta(path: detailPathFor(kind, id), …)`, calle
 Detail URLs are in the deployed `sitemap.xml` since PR #30 (ADR-038): generated at deploy from Firestore with the same rule (`detailItemOpens` + `routeEnabled`, `lib/domain/sitemap.dart`).
 "More in this section" (PR #14) is picked from the same already-loaded list (`pickRelated`), so it costs no read either.
 
-**Per-route `<head>` sync** (PR #10, amends ADR-019): `lib/core/document_lang.dart` holds the pure
+**Per-route `<head>` sync** (PR #10, amends ADR-019; extended in ADR-188): `lib/core/document_lang.dart` holds the pure
 `kCanonicalOrigin`, `canonicalUrlForPath(path)` (`''`/`/` → origin + `/`, else origin + path without trailing `/`,
-query or fragment), `DocumentHeadSpec {canonicalUrl, noIndex}`, `routeHeadSpec(path:, indexable:)` (indexable →
-canonical, no `noindex`; otherwise `noindex` and no canonical, never both) and `setDocumentRouteMeta(path:,
-indexable:)`, which applies the spec through the conditional import (`document_lang_web.dart` creates/updates/removes
-`<link rel="canonical">` and `<meta name="robots" content="noindex">`; the stub is a no-op) and reports it to the
+query or fragment), `sanitizeOgImageUrl(rawUrl)`, `DocumentHeadSpec {canonicalUrl, noIndex, title, description, ogUrl, ogImage}`, `routeHeadSpec(path:, indexable:, title:, description:, imageUrl:)` (indexable →
+canonical, no `noindex`; otherwise `noindex` and no canonical, never both) and `setDocumentRouteMeta(...)`, which applies the spec through the conditional import (`document_lang_web.dart` creates/updates/removes
+`<link rel="canonical">`, `<meta name="robots" content="noindex">`, `meta[name="description"]`, `og:*`, and `twitter:*`; the stub is a no-op) and reports it to the
 `@visibleForTesting debugOnRouteMeta` hook. Callers: `FeatureGate` (indexable while features load, then
-`indexable: enabled`), `ItemDetailPage` (`indexable` only when the item's page is available), `AssistantGate` (`/ask`, `indexable: visible` once settings resolve), the `/admin` builder and
+`indexable: enabled`), `ItemDetailPage` (`indexable` only when the item's page is available, passing item title/description/cover), `CategoryPage`, `CustomPageView`, `ReadingsPage`, `AssistantGate` (`/ask`, `indexable: visible` once settings resolve), the `/admin` builder and
 `errorBuilder` (`indexable: false`). `?lang=` sync (`_syncLangQuery`, `resolveLangSync`'s `lang=ar` branch) keeps
 the URL `#fragment`.
 
