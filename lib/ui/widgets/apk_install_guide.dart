@@ -360,7 +360,7 @@ class _ApkInstallGuideSheetState extends State<_ApkInstallGuideSheet> {
                         onPressed: widget.onDownloadOlder,
                         child: Text(
                           widget.olderApkSizeMb != null && widget.olderApkSizeMb! > 0
-                              ? '${context.tr('installOlderPhone')} (${widget.olderApkSizeMb!.toStringAsFixed(1)} MB)'
+                              ? '${context.tr('installOlderPhone')} (${context.tr('sizeMb', {'mb': widget.olderApkSizeMb!.toStringAsFixed(1)})})'
                               : context.tr('installOlderPhone'),
                           style: TextStyle(fontSize: 13, color: pal.goldText),
                         ),

@@ -271,8 +271,12 @@ class _InstallBannerState extends ConsumerState<InstallBanner> {
     InstallAction action,
     InstallEnv env,
   ) {
-    final versionStr = settings.apkVersion.isNotEmpty ? 'v${settings.apkVersion}' : '';
-    final sizeStr = settings.apkSizeMb > 0 ? '${settings.apkSizeMb.toStringAsFixed(1)} MB' : '';
+    final versionStr = settings.apkVersion.isNotEmpty
+        ? context.tr('versionLabel', {'v': settings.apkVersion})
+        : '';
+    final sizeStr = settings.apkSizeMb > 0
+        ? context.tr('sizeMb', {'mb': settings.apkSizeMb.toStringAsFixed(1)})
+        : '';
     final detailsCaption = versionStr.isNotEmpty && sizeStr.isNotEmpty
         ? '$versionStr • $sizeStr'
         : (versionStr.isNotEmpty ? versionStr : sizeStr);

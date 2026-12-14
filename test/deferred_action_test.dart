@@ -123,7 +123,7 @@ void main() {
 
   group('RemindMeButton deferred loading, error & retry (AR & EN)', () {
     for (final (locale, expectedErr, expectedRetry) in [
-      (const Locale('ar'), 'تعذّر تحميل البيانات', 'إعادة المحاولة'),
+      (const Locale('ar'), 'تعذّر تحميل المحتوى الآن', 'إعادة المحاولة'),
       (const Locale('en'), 'Could not load data', 'Retry'),
     ]) {
       testWidgets('shows inline spinner, blocks duplicate taps, and retries on network failure (${locale.languageCode})',
@@ -512,7 +512,7 @@ void main() {
 
   group('AddToCalendarButton deferred loading, error & retry (AR & EN)', () {
     for (final (locale, expectedErr, expectedRetry) in [
-      (const Locale('ar'), 'تعذّر تحميل البيانات', 'إعادة المحاولة'),
+      (const Locale('ar'), 'تعذّر تحميل المحتوى الآن', 'إعادة المحاولة'),
       (const Locale('en'), 'Could not load data', 'Retry'),
     ]) {
       testWidgets('shows spinner, blocks duplicate taps, and retries calendar export (${locale.languageCode})',
@@ -582,7 +582,7 @@ void main() {
 
   group('InstallBanner deferred loading, error & retry (AR & EN)', () {
     for (final (locale, expectedErr, expectedRetry, expectedSheetTitle) in [
-      (const Locale('ar'), 'تعذّر تحميل البيانات', 'إعادة المحاولة', 'إضافة الموقع للشاشة الرئيسية'),
+      (const Locale('ar'), 'تعذّر تحميل المحتوى الآن', 'إعادة المحاولة', 'إضافة الموقع للشاشة الرئيسية'),
       (const Locale('en'), 'Could not load data', 'Retry', 'Add site to Home Screen'),
     ]) {
       testWidgets('shows spinner, blocks duplicate taps, and retries install sheet (${locale.languageCode})',
@@ -713,7 +713,7 @@ void main() {
       expect(find.byKey(const Key('drawerInstallApp')), findsNothing);
       expect(capturedTags?['section'], 'deferred_chunk');
       expect(capturedTags?['source'], 'apk_install_guide');
-      expect(find.text('تعذّر تحميل البيانات'), findsOneWidget);
+      expect(find.text('تعذّر تحميل المحتوى الآن'), findsOneWidget);
       expect(find.text('إعادة المحاولة'), findsOneWidget);
 
       // Tapping Retry on hostContext opens the install sheet.
