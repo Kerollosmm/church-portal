@@ -130,13 +130,9 @@ class PlatformAppUpdater {
   /// Checks whether an in-app update should be offered.
   Future<UpdateDecision?> checkForUpdate({
     required int currentBuild,
-    required int installApkBuild,
+    int? installApkBuild,
     String? manifestUrl,
   }) async {
-    if (installApkBuild <= currentBuild) {
-      return UpdateDecision.none;
-    }
-
     final targetUrl = manifestUrl ?? defaultManifestUrl;
     UpdateManifest? manifest;
 

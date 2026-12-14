@@ -239,13 +239,13 @@ The native Android app is packaged as lightweight, split release APKs for maximu
   - Idempotent: Skips duplicate API fetches and writes when data is already fresh in KV unless force-synced.
 
 ### In-App Update Verification & Installation Flow
-1. When `installApkBuild` (admin) is greater than the app's build, the app fetches `/app/android/version.json` (bounded by `PlatformAppUpdater.manifestTimeout = 8 s` connection and response timeout).
-2. When `manifest.build > currentBuild`, a persistent update banner prompts the user.
+1. On Android, the app fetches `/app/android/version.json` directly as the single source of truth (bounded by `PlatformAppUpdater.manifestTimeout = 8 s` connection and response timeout with silent fallback when offline), without gating on `settings/features.installApkBuild` (ADR-192).
+2. When `manifest.build > currentBuild` and `currentBuild >= manifest.minSupportedBuild`, a dismissible update banner prompts the user.
 3. Resumable downloading leverages HTTP `Range` headers (`8 s` connection/headers timeout via `manifestTimeout` and `30 s` per-chunk idle timeout via `downloadIdleTimeout`) to survive flaky or stalled network connections.
 4. The downloaded APK's SHA-256 checksum is validated against the manifest.
 5. The package signature is verified against the installed app's signing certificate using `PackageManager` before invoking the installer.
 6. The app requests `REQUEST_INSTALL_PACKAGES` permission if not already granted, and launches the Android Package Installer session via secure `FileProvider` (`${applicationId}.updates`).
-7. Forced updates are enforced if `currentBuild < minSupportedBuild`.
+7. When `currentBuild < minSupportedBuild`, `UpdateBanner` automatically opens the non-dismissible `UpdateSheet` (`isDismissible: false`, `enableDrag: false`, `PopScope(canPop: false)`) on launch — independently of `focusMode` — with deduplication so rebuilds never stack duplicate modal routes.
 
 ### Mobile Performance, Native Cream Splash & Single Back Arrow (ADR-062)
 - **Native Launch Splash (`INV-SPLASH-01`):** Window launch background set to `#FBF3E4` (`@color/splash_cream`) across all Android versions (including Android 12+ Splash API via `values-v31` `windowSplashScreenBackground` and dark mode `values-night`), eliminating white or black flashes on cold start.

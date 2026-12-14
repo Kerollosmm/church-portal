@@ -13,11 +13,13 @@ import '../../state/providers.dart';
 class UpdateBanner extends ConsumerStatefulWidget {
   final UpdateDecision? decision;
   final bool autoStartDownload;
+  final bool hideBanner;
 
   const UpdateBanner({
     super.key,
     this.decision,
     this.autoStartDownload = true,
+    this.hideBanner = false,
   });
 
   /// Displays the modal bottom sheet for in-app update installation.
@@ -60,6 +62,9 @@ class _UpdateBannerState extends ConsumerState<UpdateBanner> {
   /// The build the user dismissed in this session; a newer announced build shows again.
   int? _dismissedBuild;
 
+  /// The forced target build for which [UpdateSheet] is currently scheduled or open.
+  int? _activeForcedSheetBuild;
+
   @override
   Widget build(BuildContext context) {
     if (kIsWeb && widget.decision == null) {
@@ -68,6 +73,14 @@ class _UpdateBannerState extends ConsumerState<UpdateBanner> {
 
     final decision = widget.decision ?? ref.watch(updateDecisionProvider).value;
     if (decision == null || !decision.hasUpdate) {
+      return const SizedBox.shrink();
+    }
+
+    if (decision.isForced) {
+      _scheduleForcedSheet(decision);
+    }
+
+    if (widget.hideBanner) {
       return const SizedBox.shrink();
     }
 
@@ -122,7 +135,7 @@ class _UpdateBannerState extends ConsumerState<UpdateBanner> {
               children: [
                 FilledButton.tonal(
                   key: const Key('updateNowButton'),
-                  onPressed: () => _openUpdateSheet(context, decision),
+                  onPressed: () => _handleUpdateNowPressed(context, decision),
                   style: FilledButton.styleFrom(
                     backgroundColor: pal.primary,
                     foregroundColor: readableOn(pal.onPrimary, [pal.primary]),
@@ -202,8 +215,40 @@ class _UpdateBannerState extends ConsumerState<UpdateBanner> {
     );
   }
 
-  void _openUpdateSheet(BuildContext context, UpdateDecision decision) {
-    showUpdateSheet(
+  void _scheduleForcedSheet(UpdateDecision decision) {
+    if (_activeForcedSheetBuild == decision.targetBuild) return;
+    _activeForcedSheetBuild = decision.targetBuild;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) {
+        if (_activeForcedSheetBuild == decision.targetBuild) {
+          _activeForcedSheetBuild = null;
+        }
+        return;
+      }
+      _openUpdateSheet(context, decision).whenComplete(() {
+        if (_activeForcedSheetBuild == decision.targetBuild) {
+          _activeForcedSheetBuild = null;
+        }
+      });
+    });
+  }
+
+  void _handleUpdateNowPressed(BuildContext context, UpdateDecision decision) {
+    if (decision.isForced) {
+      if (_activeForcedSheetBuild == decision.targetBuild) return;
+      _activeForcedSheetBuild = decision.targetBuild;
+      _openUpdateSheet(context, decision).whenComplete(() {
+        if (_activeForcedSheetBuild == decision.targetBuild) {
+          _activeForcedSheetBuild = null;
+        }
+      });
+      return;
+    }
+    _openUpdateSheet(context, decision);
+  }
+
+  Future<void> _openUpdateSheet(BuildContext context, UpdateDecision decision) {
+    return showUpdateSheet(
       context,
       decision,
       autoStartDownload: widget.autoStartDownload,

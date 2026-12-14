@@ -31,7 +31,7 @@ class PlatformAppUpdater {
 
   Future<UpdateDecision?> checkForUpdate({
     required int currentBuild,
-    required int installApkBuild,
+    int? installApkBuild,
     String? manifestUrl,
   }) async =>
       null;
