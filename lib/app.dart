@@ -5,7 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'core/content_ready.dart';
 import 'core/date_localizations.dart';
 import 'core/document_lang.dart';
-import 'core/l10n.dart';
+import 'core/document_title.dart';
 import 'core/motion_env.dart';
 import 'core/theme.dart';
 import 'data/error_reporting.dart';

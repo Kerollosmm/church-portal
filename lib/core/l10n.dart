@@ -1,7 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../domain/rules.dart' show toArabicDigits;
-import 'document_lang.dart' show formatDocumentTitle, routeTitleKeyForPath;
 
 /// Minimal in-app localisation: Arabic (default, RTL) and English.
 const Map<String, List<String>> _strings = {
@@ -569,14 +568,5 @@ extension L10nX on BuildContext {
   String pick(String ar, String en) {
     if (isAr) return ar.isNotEmpty ? ar : en;
     return en.isNotEmpty ? en : ar;
-  }
-
-  /// Formats a localized browser `<title>` for [topic] paired with `appShort`.
-  String documentTitle([String? topic]) => formatDocumentTitle(topic: topic, siteName: tr('appShort'));
-
-  /// Localized default browser `<title>` for [path] using static route labels.
-  String routeDocumentTitle(String path) {
-    final key = routeTitleKeyForPath(path);
-    return documentTitle(key == null ? null : tr(key));
   }
 }

@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'config/app_config.dart';
 import 'core/document_lang.dart';
+import 'core/document_title.dart';
 import 'core/l10n.dart';
 import 'core/theme.dart';
 import 'data/error_reporting.dart';

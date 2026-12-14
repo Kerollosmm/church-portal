@@ -21,6 +21,7 @@ The `lib/core` package delivers foundational platform abstractions, cross-platfo
   - [`routeHeadSpec({required String path, required bool indexable, String? title})`](document_lang.dart#L82): Constructs a `DocumentHeadSpec` enforcing indexability rules.
   - [`setDocumentRouteMeta({required String path, required bool indexable, String? title})`](document_lang.dart#L121): Syncs `<title>`, `<link rel="canonical">`, and `<meta name="robots">` on web.
   - [`debugOnRouteMeta`](document_lang.dart#L89): Test hook for inspecting document head changes in non-web unit tests.
+  - [`DocumentTitleX`](document_title.dart): `BuildContext` extension (`documentTitle`, `routeDocumentTitle`) pairing localized route topics with `appShort`.
 
 - **Client Environment & Storage (`install_env.dart`)**:
   - [`initInstallStore()`](install_env.dart#L7): Preloads native SharedPreferences prior to initial widget build.
