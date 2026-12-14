@@ -962,6 +962,7 @@ class DetailsLink extends StatelessWidget {
         container: true,
         button: true,
         link: true,
+        linkUrl: Uri.tryParse(path),
         label: actionSemanticLabel(label, title),
         onTap: open,
         excludeSemantics: true,

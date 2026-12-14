@@ -736,6 +736,7 @@ class _AppShellState extends ConsumerState<AppShell> {
                   ignoring: focusMode,
                   child: Semantics(
                     link: true,
+                    linkUrl: Uri.parse('/'),
                     label: '${context.tr('logoLabel')} — ${context.tr('home')}',
                     excludeSemantics: true,
                     onTap: _goHome,

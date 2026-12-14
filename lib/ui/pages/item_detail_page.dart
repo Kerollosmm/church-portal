@@ -787,13 +787,15 @@ class _RelatedLink extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final primary = context.pal.primary;
-    void open() => context.go(detailPathFor(kind, id));
+    final route = detailPathFor(kind, id);
+    void open() => context.go(route);
     return Card(
       margin: const EdgeInsets.only(bottom: 8),
       child: Semantics(
         container: true,
         button: true,
         link: true,
+        linkUrl: Uri.parse(route),
         label: actionSemanticLabel(context.tr('details'), title),
         onTap: open,
         excludeSemantics: true,
