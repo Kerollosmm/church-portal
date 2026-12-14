@@ -3,6 +3,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/document_lang.dart';
+import '../../core/document_title.dart';
 import '../../core/l10n.dart';
 import '../../core/launch.dart';
 import '../../core/theme.dart';
@@ -62,7 +63,11 @@ class ItemDetailPage extends ConsumerWidget {
       ]),
       error: (_, _) {
         // Nothing to show: never let an error page be indexed under the item's URL.
-        setDocumentRouteMeta(path: path, indexable: false);
+        setDocumentRouteMeta(
+          path: path,
+          indexable: false,
+          title: context.documentTitle(context.tr('itemUnavailable')),
+        );
         return PageBody(children: [ErrorState(onRetry: () => ref.invalidate(provider))]);
       },
       data: (list) {
@@ -82,13 +87,14 @@ class ItemDetailPage extends ConsumerWidget {
         );
         if (state == DetailState.available) {
           final entry = _Entry.of(context, ref, item!);
+          final topic = entry.title.isNotEmpty ? entry.title : context.tr('details');
           final desc = entry.summary.isNotEmpty
               ? entry.summary
               : (entry.subtitle.isNotEmpty ? entry.subtitle : entry.title);
           setDocumentRouteMeta(
             path: path,
             indexable: true,
-            title: entry.title,
+            title: context.documentTitle(topic),
             description: desc,
             imageUrl: entry.cover?.url,
           );
@@ -100,7 +106,14 @@ class ItemDetailPage extends ConsumerWidget {
             related: _relatedTo(item, list, features),
           );
         }
-        setDocumentRouteMeta(path: path, indexable: false);
+        final fallbackTitle = state == DetailState.sectionOff
+            ? context.tr('sectionUnavailable')
+            : context.tr('itemUnavailable');
+        setDocumentRouteMeta(
+          path: path,
+          indexable: false,
+          title: context.documentTitle(fallbackTitle),
+        );
         return switch (state) {
           DetailState.sectionOff => const SectionUnavailable(),
           DetailState.unavailable => _Unavailable(parent: parent),
@@ -200,7 +213,7 @@ class _Entry {
   /// page offers directions to the church.
   final bool onSite;
 
-  /// Activities (like their card): a mobile contact phone is also WhatsApp.
+  /// Activities and facilities (like their cards): a mobile contact phone is also WhatsApp.
   final bool whatsappFromPhone;
 
   /// Halls facility: offers a direct "Book hall" action when contactForm is on.
@@ -298,6 +311,7 @@ class _Entry {
           facts: [_Fact(Icons.schedule_rounded, context.tr('factHours'), context.pick(f.hoursAr, f.hoursEn))],
           summary: context.pick(f.descAr, f.descEn),
           onSite: true,
+          whatsappFromPhone: true,
           isHall: f.type == 'halls',
         );
       case Priest p:

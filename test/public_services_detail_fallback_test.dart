@@ -35,6 +35,8 @@ SeedData _servicesSeed() {
       'nameEn': 'Halls',
       'descAr': 'قاعات متاحة للحجز الكنسي',
       'descEn': 'Halls available for parish booking',
+      'detailsAr': 'تفاصيل حجز القاعات وشروط الاستخدام.',
+      'detailsEn': 'Hall booking details and usage guidelines.',
       'visible': true,
       'order': 2,
     },
