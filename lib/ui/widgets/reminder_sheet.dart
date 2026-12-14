@@ -877,7 +877,7 @@ class MyRemindersSection extends ConsumerWidget {
               key: Key(r.id),
               direction: DismissDirection.endToStart,
               background: Container(
-                alignment: Alignment.centerRight,
+                alignment: AlignmentDirectional.centerEnd,
                 padding: const EdgeInsets.symmetric(horizontal: 20),
                 decoration: BoxDecoration(
                   color: pal.alert,

@@ -671,8 +671,8 @@ class _DetailView extends ConsumerWidget {
         ActionChipButton(
           key: const Key('detailCall'),
           icon: Icons.call,
-          label: '${context.tr('call')} $phone',
-          semanticLabel: actionSemanticLabel('${context.tr('call')} $phone', e.title),
+          label: '${context.tr('call')} ${ltrIsolate(phone)}',
+          semanticLabel: actionSemanticLabel('${context.tr('call')} ${ltrIsolate(phone)}', e.title),
           color: context.pal.bar,
           onTap: () => callPhone(phone),
         ),

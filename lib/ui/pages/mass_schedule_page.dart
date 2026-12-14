@@ -230,6 +230,7 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
                   whatsappShareUri(
                     title: context.tr('massSchedule'),
                     path: '/mass-schedule',
+                    english: !context.isAr,
                   ).toString(),
                 ),
               ),

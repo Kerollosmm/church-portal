@@ -540,12 +540,14 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
 
   void _shareReading(Verse? verse) {
     final isAr = context.isAr;
+    final english = !isAr;
     if (_selectedTab == 1 && verse != null) {
-      final disp = verse.display(english: !isAr);
+      final disp = verse.display(english: english);
       final text = formatVerseShareText(
         verse: disp.text,
         ref: disp.ref,
         path: '/readings/$_currentIso?tab=verse',
+        english: english,
       );
       shareOrCopy(
         context,
@@ -559,7 +561,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     }
 
     final tab = _selectedTab == 1 ? 'verse' : 'katameros';
-    final url = canonicalShareUrl(path: '/readings/$_currentIso?tab=$tab');
+    final url = canonicalShareUrl(path: '/readings/$_currentIso?tab=$tab', english: english);
     final loadedForCurrent = !_isLoading && _readings != null && _readings!.date == _currentIso;
     final feast = loadedForCurrent ? _readings!.title(isAr).trim() : '';
     final fallbackTitle = _selectedTab == 1
@@ -579,18 +581,21 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
 
   void _shareReadingWhatsapp(Verse? verse) {
     final isAr = context.isAr;
+    final english = !isAr;
     if (_selectedTab == 1 && verse != null) {
-      final disp = verse.display(english: !isAr);
+      final disp = verse.display(english: english);
       final text = formatVerseShareText(
         verse: disp.text,
         ref: disp.ref,
         path: '/readings/$_currentIso?tab=verse',
+        english: english,
       );
       openUrl(
         whatsappShareUri(
           title: '',
           text: text,
           path: '/readings/$_currentIso?tab=verse',
+          english: english,
         ).toString(),
       );
       return;
@@ -607,6 +612,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
       whatsappShareUri(
         title: title,
         path: '/readings/$_currentIso?tab=$tab',
+        english: english,
       ).toString(),
     );
   }
@@ -1366,6 +1372,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
       text: item.text(isAr),
       conclusion: item.conclusion(isAr),
       path: '/readings/$_currentIso?tab=katameros',
+      english: !isAr,
     );
     return ReadingPassageCard(
       item: item,
