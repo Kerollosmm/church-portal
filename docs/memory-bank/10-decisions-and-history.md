@@ -3338,6 +3338,15 @@ supersede them.
   5. **Live `permission-denied` retry status (`lib/ui/pages/contact_page.dart`, `lib/core/l10n.dart`):** Added `_ContactStatusTone.retrying` and `contactRetryingIn` with a 1-second periodic countdown in `_waitForThrottleRetry()` so `contactStatusBanner` appears immediately when a `permission-denied` wait begins and updates on retry completion, while preserving honeypot, `ContactRateLimiter`, offline queue, and `ADR-034` error privacy.
 - **Consequences:** Mobile visitors reach GPS directions, Google Maps, or clipboard copy immediately in the Address card; offline sessions show a clean map fallback without occluded iframes; desktop map panning no longer relocks on cursor movement; and throttled form retries give immediate localized countdown feedback. Covered by `test/preview_qa_fixes_test.dart`, `test/contact_offline_queue_test.dart`, and `test/accessibility_test.dart`.
 
+## ADR-183 — Phase 13 PR-13.4c: Stage-Group and Today Filter Chips on EducationPage (`stitch/education-stage-today-filters-jm0-c9f2b0b5-cddd-46e8-aec6-889dde9a4640`)
+
+- **Context:** `EducationPage` (`lib/ui/pages/education_page.dart`) was previously a stateless `ConsumerWidget` rendering all active meetings across all three audience groups in one unfiltered `Column`. On mobile viewports, visitors had to scroll past every Sunday school card to reach youth, graduate, or special meetings, or to find meetings held today in Cairo time — unlike `ActivitiesPage` (`lib/ui/pages/activities_page.dart`), which already placed `ChoiceChip` category filters directly below `PageIntro`.
+- **Decision:**
+  1. **Pure-Dart education filter helper (`lib/domain/education_filter.dart`):** Extracted `stageOrder`, `stageLabels`, `educationStageGroups`, `EducationFilterKeys`, `EducationSection`, `EducationFilterResult`, `meetingGroupOf`, `isMeetingCurrent`, `sortEducationMeetings`, and `filterEducationMeetings`. Active meetings are sorted by `stageOrder` (unknown stages last), `order`, then `start`, and partitioned by stage group. Available filter options include each non-empty stage group (`sundaySchool`, `youthGraduates`, `specialMeetings`) plus `today` when any active meeting matches Cairo `todayWeekday`. When fewer than two filter options exist, `showFilterBar` is `false`; if a live update removes all meetings for the selected filter, `activeFilter` falls back to `all`. Custom stages outside `stageOrder` stay under `otherStages` when `all` or `today` is active.
+  2. **Stateful `ChoiceChip` filter bar (`lib/ui/pages/education_page.dart`):** Re-exported `stageOrder`, `stageLabels`, and `meetingGroupOf` from `education_page.dart` so `item_detail_page.dart` and existing imports stay unchanged. Converted `EducationPage` to a `ConsumerStatefulWidget` rendering a `Wrap` of `ChoiceChip` filters (`educationFilter-all`, `educationFilter-<key>`) directly below `PageIntro` when `showFilterBar` is true, matching `ActivitiesPage` styling and reusing existing `allCategories` and `today` strings from `lib/core/l10n.dart` (zero new l10n keys, zero extra Firestore reads).
+  3. **Documentation & tests:** Updated `documentation/features/meetings.md` and `docs/memory-bank/06-features.md`, and added unit tests in `test/domain/education_filter_test.dart` and widget tests in `test/education_filter_widgets_test.dart` (chip taps, live fallback, hidden bar when `< 2` options, custom stages, Arabic RTL & English LTR, 320/400/1400 px viewports).
+- **Consequences:** Visitors on `/church-education` can jump directly to Sunday school, youth & graduates, special meetings, or today's Cairo-time meetings in one tap with zero extra reads, zero schema/rules/seed changes, and negligible bundle impact. Covered by `test/domain/education_filter_test.dart` and `test/education_filter_widgets_test.dart`.
+
 ## ADR-184 — Phase 13 PR-13.4c: Address Card Action Guards, Localized Copy Failure Fallback, and Edge-Case Coverage (`stitch/contact-address-directions-copy-jm1-bdf8fae1-b921-4073-8a84-b8db6410dd9a`)
 
 - **Context:** After `ADR-182` added inline `Directions (GPS)` (`addressDirectionsBtn`), `Open in Google Maps` (`addressOpenMapsBtn`), and `Copy address` (`addressCopyBtn`) actions to `_InfoColumn`'s Address `Card` in `lib/ui/pages/contact_page.dart`, the navigation buttons still rendered when `mapsQuery`, coordinates, and `addressAr` were all empty, whitespace-only addresses were not trimmed before guarding `Copy address`, and clipboard errors showed the raw address without a localized prefix.
@@ -3345,11 +3354,3 @@ supersede them.
   1. **Localized copy-failure fallback (`lib/core/l10n.dart`):** Added `addressCopyFailed` (`تعذّر نسخ العنوان: {a}` / `Could not copy the address: {a}`) next to `linkCopyFailed` for `copyTextWithFeedback`'s selectable SnackBar fallback.
   2. **Destination & empty-row guards (`lib/ui/pages/contact_page.dart`):** Added `_hasDestination` (matching `_hasDestination` in `lib/ui/pages/item_detail_page.dart`: `mapsQuery`, `lat` & `lng`, or `addressAr` non-empty) to guard `addressDirectionsBtn` and `addressOpenMapsBtn`, trimmed `context.pick(s.addressAr, s.addressEn)` before guarding `addressCopyBtn`, and omitted the `12 px` spacer and `Wrap` completely when neither destination nor address exists.
 - **Consequences:** Empty or partial church settings never render broken map buttons or trailing spacers, clipboard failures present a clear localized selectable fallback SnackBar, and `320 px` / `200%` text-scale wrapping is verified in AR RTL and EN LTR. Covered by `test/contact_address_actions_test.dart`.
-
-
-
-
-
-
-
-

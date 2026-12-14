@@ -250,9 +250,17 @@ the same day with overlapping times in different venues (`parallelServices`) get
 - **Hero v2:** 9 s seamless loops (1280×720 / 432×768) and matching first-frame posters (ADR-042).
 
 ### `/church-education` — `education_page.dart` `EducationPage`
-- Meetings sorted by `stageOrder` (angels → elderly), then `order`, then start; grouped into
-  **مدارس الأحد** (angels, primary, preparatory, secondary), **الشباب والجامعة والخريجون** (youth, university,
-  graduates), **اجتماعات خاصة** (family, men, women, elderly), plus "Other stages" for unknown stage keys.
+- Pure-Dart filtering & sorting (`lib/domain/education_filter.dart`, ADR-183; `stageOrder`, `stageLabels`, and
+  `meetingGroupOf` re-exported from `education_page.dart`): active meetings (`isMeetingCurrent`) sorted by `stageOrder`
+  (angels → elderly), then `order`, then start, and partitioned into **مدارس الأحد** (angels, primary, preparatory,
+  secondary), **الشباب والجامعة والخريجون** (youth, university, graduates), **اجتماعات خاصة** (family, men, women,
+  elderly), plus "Other stages" for unknown stage keys (shown under `all` and `today`).
+- **Stage-group & today filter chips (ADR-183):** when 2+ filter options exist (non-empty stage groups plus `today`
+  when any active meeting matches Cairo `todayWeekday`), a `Wrap` of `ChoiceChip` buttons (`educationFilter-all`,
+  `educationFilter-sundaySchool`, `educationFilter-youthGraduates`, `educationFilter-specialMeetings`,
+  `educationFilter-today`) renders directly below `PageIntro`, matching `ActivitiesPage` styling and reusing
+  `allCategories` / `today` from `lib/core/l10n.dart`; falls back to `all` if a live update removes all meetings for
+  the active filter.
 - Timeline item: a `Wrap` of stage pill (`stageLabels`), «اليوم / Today» pill when `m.weekday` is today's Cairo
   weekday (FR-E-03) (wraps at 320 px instead of overflowing, BUG-11); name, weekday (goldText),
   both-digit time, hall, notes, Facebook/WhatsApp buttons (screen-reader label names the meeting), and `RemindMeButton` (recurring weekly from `weekday` + `start`).
