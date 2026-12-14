@@ -43,8 +43,8 @@ class CustomPageView extends ConsumerWidget {
                 break;
               }
             }
-            setDocumentRouteMeta(path: path, indexable: page != null);
             if (page == null) {
+              setDocumentRouteMeta(path: path, indexable: false);
               return const ContentUnavailable(key: Key('pageUnavailable'));
             }
             final p = page;
@@ -52,6 +52,13 @@ class CustomPageView extends ConsumerWidget {
             final categories = ref.watch(categoriesProvider).value;
             final title = context.pick(p.titleAr, p.titleEn);
             final subtitle = context.pick(p.subtitleAr.trim(), p.subtitleEn.trim());
+            setDocumentRouteMeta(
+              path: path,
+              indexable: true,
+              title: title,
+              description: subtitle.isNotEmpty ? subtitle : title,
+              imageUrl: p.image?.url,
+            );
             final shareUrl = shareableUrlForPath(path, english: !context.isAr);
             final hero = p.image;
             final visibleBlocks = [
