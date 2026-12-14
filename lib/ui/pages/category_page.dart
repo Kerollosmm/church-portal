@@ -3,6 +3,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/document_lang.dart';
+import '../../core/document_title.dart';
 import '../../core/l10n.dart';
 import '../../core/launch.dart';
 import '../../core/theme.dart';
@@ -46,7 +47,11 @@ class CategoryPage extends ConsumerWidget {
       skipLoadingOnReload: true,
       loading: () => const PageBody(children: [SizedBox(height: 24), SkeletonList(count: 3)]),
       error: (_, _) {
-        setDocumentRouteMeta(path: path, indexable: false);
+        setDocumentRouteMeta(
+          path: path,
+          indexable: false,
+          title: context.documentTitle(context.tr('itemUnavailable')),
+        );
         return PageBody(children: [ErrorState(onRetry: () => ref.invalidate(rawCategoriesProvider))]);
       },
       data: (allCats) {
@@ -59,7 +64,11 @@ class CategoryPage extends ConsumerWidget {
           }
         }
         if (cat == null) {
-          setDocumentRouteMeta(path: path, indexable: false);
+          setDocumentRouteMeta(
+            path: path,
+            indexable: false,
+            title: context.documentTitle(context.tr('itemUnavailable')),
+          );
           return const ContentUnavailable(key: Key('categoryUnavailable'));
         }
         final c = cat;
@@ -68,7 +77,7 @@ class CategoryPage extends ConsumerWidget {
         setDocumentRouteMeta(
           path: path,
           indexable: true,
-          title: title,
+          title: context.documentTitle(title),
           description: intro.isNotEmpty ? intro : title,
         );
         final shareUrl = shareableUrlForPath(path, english: !context.isAr);

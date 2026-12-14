@@ -5,7 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'core/content_ready.dart';
 import 'core/date_localizations.dart';
 import 'core/document_lang.dart';
-import 'core/l10n.dart';
+import 'core/document_title.dart';
 import 'core/motion_env.dart';
 import 'core/theme.dart';
 import 'data/error_reporting.dart';
@@ -35,11 +35,16 @@ class ChurchPortalApp extends ConsumerWidget {
     // `select` keeps the 30 s clock from rebuilding the theme for nothing.
     final active = ref.watch(activeThemeProvider.select((t) => (t.key, t.palette)));
     setDocumentLanguage(locale.languageCode);
+    WidgetsBinding.instance.addPostFrameCallback((_) => reapplyActiveDocumentHead());
     // The HTML loading screen waits for the first real content (ADR-038):
     // tell it once that content has been painted (on the first painted frame).
     if (ref.watch(contentReadyProvider)) _signalContentPainted();
     return MaterialApp.router(
-      onGenerateTitle: (context) => context.tr('appName'),
+      onGenerateTitle: (context) {
+        final path = router.routerDelegate.currentConfiguration.uri.path;
+        return activeDocumentTitleForLanguage(locale.languageCode, path: path) ??
+            context.routeDocumentTitle(path);
+      },
       debugShowCheckedModeBanner: false,
       locale: locale,
       supportedLocales: const [Locale('ar'), Locale('en')],
