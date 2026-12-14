@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/document_lang.dart';
+import '../../core/document_title.dart';
 import '../../core/l10n.dart';
 import '../../core/theme.dart';
 import '../../domain/custom_content.dart';
@@ -30,7 +31,11 @@ class CustomPageView extends ConsumerWidget {
           skipLoadingOnReload: true,
           loading: () => const PageBody(children: [SizedBox(height: 24), SkeletonList(count: 3)]),
           error: (_, _) {
-            setDocumentRouteMeta(path: path, indexable: false);
+            setDocumentRouteMeta(
+              path: path,
+              indexable: false,
+              title: context.documentTitle(context.tr('itemUnavailable')),
+            );
             return PageBody(children: [ErrorState(onRetry: () => ref.invalidate(rawPagesProvider))]);
           },
           data: (allPages) {
@@ -44,7 +49,11 @@ class CustomPageView extends ConsumerWidget {
               }
             }
             if (page == null) {
-              setDocumentRouteMeta(path: path, indexable: false);
+              setDocumentRouteMeta(
+                path: path,
+                indexable: false,
+                title: context.documentTitle(context.tr('itemUnavailable')),
+              );
               return const ContentUnavailable(key: Key('pageUnavailable'));
             }
             final p = page;
@@ -55,7 +64,7 @@ class CustomPageView extends ConsumerWidget {
             setDocumentRouteMeta(
               path: path,
               indexable: true,
-              title: title,
+              title: context.documentTitle(title),
               description: subtitle.isNotEmpty ? subtitle : title,
               imageUrl: p.image?.url,
             );

@@ -18,10 +18,14 @@ void _upsertMeta(web.HTMLHeadElement head, String attrName, String attrValue, St
     ..setAttribute('content', content));
 }
 
-/// Creates, updates or removes `<link rel="canonical">`,
+/// Creates, updates or removes `<title>`, `<link rel="canonical">`,
 /// `<meta name="robots" content="noindex">`, description, `og:*`, and
 /// `twitter:*` tags in `<head>` to match [spec].
 void applyDocumentHead(DocumentHeadSpec spec) {
+  final title = spec.title;
+  if (title.isNotEmpty && web.document.title != title) {
+    web.document.title = title;
+  }
   final head = web.document.head;
   if (head == null) return;
   final canonical = head.querySelector('link[rel="canonical"]');
