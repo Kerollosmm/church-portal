@@ -186,7 +186,7 @@ class _Entry {
   /// page offers directions to the church.
   final bool onSite;
 
-  /// Activities (like their card): a mobile contact phone is also WhatsApp.
+  /// Activities and facilities (like their cards): a mobile contact phone is also WhatsApp.
   final bool whatsappFromPhone;
 
   /// Halls facility: offers a direct "Book hall" action when contactForm is on.
@@ -284,6 +284,7 @@ class _Entry {
           facts: [_Fact(Icons.schedule_rounded, context.tr('factHours'), context.pick(f.hoursAr, f.hoursEn))],
           summary: context.pick(f.descAr, f.descEn),
           onSite: true,
+          whatsappFromPhone: true,
           isHall: f.type == 'halls',
         );
       case Priest p:

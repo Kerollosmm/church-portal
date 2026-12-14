@@ -246,6 +246,47 @@ bool facilityHasDetailContent(Facility f) {
       d.contactNoteEn.trim().isNotEmpty;
 }
 
+bool _hasCommonDetailOnlyFields(ItemDetails d) =>
+    d.detailsAr.trim().isNotEmpty ||
+    d.detailsEn.trim().isNotEmpty ||
+    d.extraFields.isNotEmpty ||
+    d.gallery.isNotEmpty ||
+    d.contactNoteAr.trim().isNotEmpty ||
+    d.contactNoteEn.trim().isNotEmpty ||
+    d.youtubeUrl.trim().isNotEmpty ||
+    d.instagramUrl.trim().isNotEmpty;
+
+/// Whether [o] has detail-only content not already shown on its directory list
+/// card (ADR-190). Used to gate card-level `DetailsLink` and `DetailTapArea`
+/// across all six directory collections (`meetings`, `activities`, `facilities`,
+/// `priests`, `saints`, `milestones`) while keeping direct detail URLs and
+/// truncated home-page saint teasers working.
+bool itemHasDetailOnlyContent(Object o) {
+  final d = detailItemDetails(o);
+  if (_hasCommonDetailOnlyFields(d)) return true;
+  return switch (o) {
+    Meeting _ =>
+      d.contactPhone.trim().isNotEmpty ||
+      d.whatsapp.trim().isNotEmpty ||
+      d.externalUrl.trim().isNotEmpty,
+    Activity _ =>
+      d.whatsapp.trim().isNotEmpty ||
+      d.whatsappUrl.trim().isNotEmpty ||
+      d.facebookUrl.trim().isNotEmpty,
+    Facility _ =>
+      d.whatsappUrl.trim().isNotEmpty ||
+      d.facebookUrl.trim().isNotEmpty ||
+      d.externalUrl.trim().isNotEmpty,
+    Priest _ || Saint _ || Milestone _ =>
+      d.contactPhone.trim().isNotEmpty ||
+      d.whatsapp.trim().isNotEmpty ||
+      d.whatsappUrl.trim().isNotEmpty ||
+      d.facebookUrl.trim().isNotEmpty ||
+      d.externalUrl.trim().isNotEmpty,
+    _ => false,
+  };
+}
+
 /// Whether [o] has enough real content to render its own detail page.
 bool detailItemHasContent(Object o) => switch (o) {
       Facility f => facilityHasDetailContent(f),

@@ -564,7 +564,13 @@ class _PatronsTeaserContent extends ConsumerWidget {
 
     Widget saintPanel(Saint saint) {
       final name = context.pick(saint.nameAr, saint.nameEn);
-      final path = cardDetailPath(DetailKind.saint, saint.id, saint.details);
+      final hasBio = saint.bioAr.trim().isNotEmpty || saint.bioEn.trim().isNotEmpty;
+      final path = cardDetailPath(
+        DetailKind.saint,
+        saint.id,
+        saint.details,
+        hasContent: hasBio || itemHasDetailOnlyContent(saint),
+      );
       final hasAdminImage = f.showImages && saint.image != null;
       final painting = hasAdminImage ? null : ArtAssets.paintingForSaint(saint.id);
       return WarmPanel(
