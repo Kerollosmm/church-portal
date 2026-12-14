@@ -1136,13 +1136,22 @@ Future<void> _initSentryWithTransport(
 
 void _registerWebIdleSentryTests() {
   test('web boot waits for ContentReady.signal and afterIdle before loading backend', _testWebWaitsForIdle);
+  test('web early-boot thrown, FlutterError, and PlatformDispatcher errors buffer and flush after idle',
+      _testWebEarlyThrownErrorsFlushAfterIdle);
   test('web boot skips loading backend when gate turns off before ContentReady.signal', _testWebSkipsWhenGateOff);
   testWidgets('non-web boot keeps post-frame deferral without waiting for ContentReady.signal', _testNonWebDeferral);
   test('web backend disables WebSdkIntegration and uses NoOpTransport while non-web keeps native defaults',
       _testWebHttpTransportOptions);
 }
 
-Future<void> _testWebWaitsForIdle() async {
+typedef _WebIdleHarness = ({
+  _RecordingTransport transport,
+  int Function() loadCalls,
+  void Function() flushIdle,
+  bool Function() hasIdleCallback,
+});
+
+_WebIdleHarness _setupWebIdleHarness() {
   ErrorReporting.gate.reset();
   ContentReady.resetForTest();
   _tearDownWebIdleSentry();
@@ -1151,31 +1160,76 @@ Future<void> _testWebWaitsForIdle() async {
   ContentReady.debugIsWebOverride = true;
   ContentReady.debugAfterIdleOverride = (cb) => runIdle = cb;
 
-  var loadCalls = 0;
+  var loads = 0;
   final transport = _RecordingTransport();
   ErrorReporting.debugLoadBackend = () async {
-    loadCalls++;
+    loads++;
     return createSentryBackend();
   };
   SentryErrorReporting.debugInitSentry = (cfg) => _initSentryWithTransport(cfg, transport);
+  return (
+    transport: transport,
+    loadCalls: () => loads,
+    flushIdle: () => runIdle!(),
+    hasIdleCallback: () => runIdle != null,
+  );
+}
 
+Future<void> _testWebWaitsForIdle() async {
+  final h = _setupWebIdleHarness();
   await ErrorReporting.run(
     () => ErrorReporting.capture(StateError('pre-idle mina@example.com'), StackTrace.current, section: 'startup'),
     dsn: _testDsn,
   );
   await Future<void>.delayed(Duration.zero);
-  expect(loadCalls, 0);
+  expect(h.loadCalls(), 0);
 
   ContentReady.signal();
   await Future<void>.delayed(Duration.zero);
-  expect((loadCalls, runIdle != null), (0, true));
+  expect((h.loadCalls(), h.hasIdleCallback()), (0, true));
 
   ErrorReporting.gate.update(true);
-  runIdle!();
+  h.flushIdle();
   await ErrorReporting.debugInitFuture;
   await ErrorReporting.debugLastFlushFuture;
-  expect((loadCalls, ErrorReporting.active), (1, true));
-  expect(transport.sent.single, contains('pre-idle [email]'));
+  expect((h.loadCalls(), ErrorReporting.active), (1, true));
+  expect(h.transport.sent.single, contains('pre-idle [email]'));
+}
+
+Future<void> _testWebEarlyThrownErrorsFlushAfterIdle() async {
+  final origFlutterOnError = FlutterError.onError;
+  final origPlatformOnError = PlatformDispatcher.instance.onError;
+  FlutterError.onError = (_) {};
+  PlatformDispatcher.instance.onError = (_, _) => true;
+  addTearDown(() {
+    FlutterError.onError = origFlutterOnError;
+    PlatformDispatcher.instance.onError = origPlatformOnError;
+  });
+  final h = _setupWebIdleHarness();
+
+  await expectLater(
+    () => ErrorReporting.run(() => throw StateError('early web throw mina@example.com'), dsn: _testDsn),
+    throwsStateError,
+  );
+  FlutterError.onError!(FlutterErrorDetails(
+    exception: StateError('early web flutter 01234567890'),
+    stack: StackTrace.current,
+  ));
+  PlatformDispatcher.instance.onError!(StateError('early web platform'), StackTrace.current);
+  await Future<void>.delayed(Duration.zero);
+  expect((h.loadCalls(), h.transport.sent.isEmpty), (0, true));
+
+  ErrorReporting.gate.update(true);
+  ContentReady.signal();
+  h.flushIdle();
+  await ErrorReporting.debugInitFuture;
+  await ErrorReporting.debugLastFlushFuture;
+  expect((h.loadCalls(), ErrorReporting.active), (1, true));
+  expect(h.transport.sent, [
+    allOf(contains('early web throw [email]'), contains('"section":"startup"')),
+    allOf(contains('early web flutter [number]'), contains('"section":"flutter_error"')),
+    allOf(contains('early web platform'), contains('"section":"platform_error"')),
+  ]);
 }
 
 Future<void> _testWebSkipsWhenGateOff() async {
