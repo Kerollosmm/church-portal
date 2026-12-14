@@ -17,7 +17,7 @@ import '../../domain/custom_content.dart';
 import '../../domain/features.dart';
 import '../../domain/item_detail.dart';
 import '../../domain/reminders.dart';
-import '../../router.dart' show consumePendingNotificationRoute;
+import '../../router.dart' show consumePendingNotificationRoute, isWebProvider;
 import '../../state/notify_bootstrap.dart';
 import '../../state/providers.dart';
 import 'custom_section_widgets.dart' show categoryIcon;
@@ -125,6 +125,9 @@ bool? debugBackIsWeb;
 /// The page the visitor was on before the current one (this session only).
 String? _previousInAppLocation;
 
+/// Bounded in-memory Back history stack for Android (`!kIsWeb`, ADR-191).
+final InAppBackHistory _androidBackHistory = InAppBackHistory();
+
 bool _isSearchLocation(String? loc) => loc != null && (Uri.tryParse(loc)?.path ?? loc) == '/search';
 
 /// Returns the originating `/search?q=...` location when the visitor navigated
@@ -195,17 +198,22 @@ String parentRouteOf(
 }
 
 /// l10n key naming the page [parentRoute] (for "Back to …").
-String _parentLabelKey(String parentRoute) => switch (Uri.tryParse(parentRoute)?.path ?? parentRoute) {
-      '/mass-schedule' => 'massSchedule',
-      '/church-education' => 'education',
-      '/church-activities' => 'activities',
-      '/public-services' => 'publicServices',
-      '/about' => 'about',
-      '/contact' => 'contact',
-      '/notifications' => 'notifications',
-      '/search' => 'search',
-      _ => 'home',
-    };
+String _parentLabelKey(String parentRoute) {
+  final path = Uri.tryParse(parentRoute)?.path ?? parentRoute;
+  if (path == '/readings' || path.startsWith('/readings/')) return 'readings';
+  return switch (path) {
+    '/mass-schedule' => 'massSchedule',
+    '/church-education' => 'education',
+    '/church-activities' => 'activities',
+    '/public-services' => 'publicServices',
+    '/about' => 'about',
+    '/contact' => 'contact',
+    '/notifications' => 'notifications',
+    '/search' => 'search',
+    '/ask' => 'ask',
+    _ => 'home',
+  };
+}
 
 /// "Back to …" for a detail page's parent ("Back to home" for Home).
 String backToLabel(
@@ -271,10 +279,27 @@ class _AppShellState extends ConsumerState<AppShell> {
 
   String get location => widget.location;
 
+  bool get _useAndroidHistory => !kIsWeb && !(widget.isWeb ?? debugBackIsWeb ?? ref.read(isWebProvider));
+
+  String _resolveShellBackTarget(String defaultParent) {
+    if (_useAndroidHistory && _androidBackHistory.isNotEmpty) {
+      return _androidBackHistory.peek!;
+    }
+    return resolveBackTarget(defaultParent, currentPath: location);
+  }
+
+  void _navigateAndroidBack(BuildContext context, String defaultParent) {
+    final popped = _androidBackHistory.pop();
+    final target = popped ?? resolveBackTarget(defaultParent, currentPath: location);
+    if (popped == null) _androidBackHistory.markBackNavigation();
+    context.go(target);
+  }
+
   @override
   void initState() {
     super.initState();
     _previousInAppLocation = null;
+    if (!kIsWeb) _androidBackHistory.clear();
     _unlistenInstall = ref.read(installEnvProvider).listenInstallChanges(() {
       if (mounted) setState(() {});
     });
@@ -422,10 +447,21 @@ class _AppShellState extends ConsumerState<AppShell> {
   @override
   void didUpdateWidget(covariant AppShell oldWidget) {
     super.didUpdateWidget(oldWidget);
+    final oldFull = oldWidget.fullLocation ?? oldWidget.location;
+    final newFull = widget.fullLocation ?? widget.location;
+    if (oldFull != newFull) {
+      if (_useAndroidHistory) {
+        _androidBackHistory.recordTransition(from: oldFull, to: newFull);
+      }
+      final oldPath = Uri.tryParse(oldFull)?.path ?? oldFull;
+      final newPath = Uri.tryParse(newFull)?.path ?? newFull;
+      if (oldPath != newPath) {
+        _previousInAppLocation = oldFull;
+      }
+    }
     if (oldWidget.location != widget.location) {
-      _previousInAppLocation = oldWidget.fullLocation ?? oldWidget.location;
       final clearFocus = !widget.location.startsWith('/readings');
-      final fromPush = (widget.fullLocation ?? widget.location).contains('from_push=1');
+      final fromPush = newFull.contains('from_push=1');
       if (clearFocus || fromPush) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (!mounted) return;
@@ -469,11 +505,10 @@ class _AppShellState extends ConsumerState<AppShell> {
         ? ref.watch(customScheduleNowProvider)
         : null;
     // Item detail pages and section-placed custom pages go back to the section that lists them, not Home.
+    // On Android (!kIsWeb), step through the bounded in-app history stack before falling back to static parent.
     // When arriving from `/search?q=...`, preserve the visitor's active search.
-    final parent = resolveBackTarget(
-      parentRouteOf(location, features, customPages, customCats, customNow),
-      currentPath: location,
-    );
+    final defaultParent = parentRouteOf(location, features, customPages, customCats, customNow);
+    final parent = _resolveShellBackTarget(defaultParent);
     final toParent = parent != '/' || parseDetailPath(location) != null;
     // Ultra-narrow phones (< 360 px), very large text, or a subpage below
     // 400 px (the Back arrow takes another 48 dp): the highlighted Mass
@@ -534,7 +569,13 @@ class _AppShellState extends ConsumerState<AppShell> {
               tooltip: toParent ? backToLabel(context, parent, customCats) : context.tr('backHome'),
               // Mirrored automatically in RTL (matchTextDirection).
               icon: const Icon(Icons.arrow_back_rounded),
-              onPressed: () => goBackTo(context, parent, isWeb: widget.isWeb),
+              onPressed: () {
+                if (_useAndroidHistory) {
+                  _navigateAndroidBack(context, defaultParent);
+                } else {
+                  goBackTo(context, parent, isWeb: widget.isWeb);
+                }
+              },
             )
           : null,
       title: InkWell(
@@ -783,11 +824,12 @@ class _AppShellState extends ConsumerState<AppShell> {
               : const <CustomCategory>[];
           final customNow =
               onCustomPage && f.enabled(Sections.customPages) ? ref.read(customScheduleNowProvider) : null;
-          final backTarget = resolveBackTarget(
-            parentRouteOf(location, f, pages, cats, customNow),
-            currentPath: location,
-          );
-          context.go(backTarget);
+          final defaultParent = parentRouteOf(location, f, pages, cats, customNow);
+          if (_useAndroidHistory) {
+            _navigateAndroidBack(context, defaultParent);
+          } else {
+            context.go(resolveBackTarget(defaultParent, currentPath: location));
+          }
           return;
         }
         final now = DateTime.now();

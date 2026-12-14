@@ -99,5 +99,35 @@ describe('Firebase Hosting emulator Content-Security-Policy headers', () => {
       Array.isArray(appHosting?.ignore) && appHosting.ignore.includes('**/*.map'),
       'hosting[0].ignore must include "**/*.map"',
     );
+    assert.ok(
+      !appHosting.ignore.includes('**/.*'),
+      'hosting[0].ignore must not blindly exclude **/.* so .well-known/assetlinks.json deploys',
+    );
+  });
+
+  test('/.well-known/assetlinks.json returns HTTP 200 application/json with Android App Links statement', async () => {
+    const res = await fetchPath('/.well-known/assetlinks.json');
+    assert.equal(res.statusCode, 200, `Expected HTTP 200, got ${res.statusCode}`);
+    assert.match(
+      String(res.headers['content-type'] || ''),
+      /application\/json/i,
+      'Expected Content-Type: application/json',
+    );
+    assert.doesNotMatch(res.body, /<html/i, 'assetlinks.json must not be rewritten to index.html');
+    const parsed = JSON.parse(res.body);
+    assert.ok(Array.isArray(parsed) && parsed.length > 0, 'Expected non-empty JSON array');
+    assert.equal(parsed[0]?.target?.package_name, 'com.asafrachurch.church_portal');
+    assert.ok(
+      Array.isArray(parsed[0]?.relation) &&
+        parsed[0].relation.includes('delegate_permission/common.handle_all_urls'),
+      'Expected delegate_permission/common.handle_all_urls relation',
+    );
+    assert.ok(
+      Array.isArray(parsed[0]?.target?.sha256_cert_fingerprints) &&
+        parsed[0].target.sha256_cert_fingerprints.includes(
+          '8E:51:05:11:68:24:6D:44:A6:6D:11:46:2D:32:68:24:30:2A:90:15:76:16:13:D9:93:EE:7D:D2:D0:B9:75:54',
+        ),
+      'Expected release signing certificate SHA-256 fingerprint',
+    );
   });
 });
