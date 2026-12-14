@@ -65,55 +65,72 @@ void main() {
     });
 
     test('Great Lent and Holy Week cover -55..-1 before Easter', () {
-      expect(copticFastOn(DateTime(2027, 3, 7)), isNull);
-      expect(copticFastOn(DateTime(2027, 3, 8))?.en, 'Great Lent and Holy Week');
-      expect(copticFastOn(DateTime(2027, 4, 24))?.en, 'Great Lent and Holy Week');
-      expect(copticFastOn(DateTime(2027, 4, 25))?.en, 'Great Lent and Holy Week');
-      expect(copticFastOn(DateTime(2027, 5, 1))?.en, 'Great Lent and Holy Week');
-      expect(copticFastOn(DateTime(2027, 5, 2)), isNull);
+      const lent = 'Great Lent and Holy Week';
+      final actual = [
+        DateTime(2027, 3, 7),
+        DateTime(2027, 3, 8),
+        DateTime(2027, 4, 24),
+        DateTime(2027, 4, 25),
+        DateTime(2027, 5, 1),
+        DateTime(2027, 5, 2),
+      ].map((d) => copticFastOn(d)?.en).toList();
+      expect(actual, [null, lent, lent, lent, lent, null]);
     });
 
     test("Apostles' Fast covers +50..Abib 4 and does not leak into autumn", () {
       // 2027 Easter = May 2 -> Pentecost (+49) = Jun 20, Apostles' Fast starts Jun 21, ends Jul 11 (Abib 4).
-      expect(copticFastOn(DateTime(2027, 6, 20)), isNull);
-      expect(copticFastOn(DateTime(2027, 6, 21))?.en, "Apostles' Fast");
-      expect(copticFastOn(DateTime(2027, 7, 11))?.en, "Apostles' Fast");
-      expect(copticFastOn(DateTime(2027, 7, 12)), isNull); // Feast of the Apostles (Abib 5)
-      // Autumn non-Wed/Fri day after Nayrouz must not match Apostles' Fast.
-      expect(copticFastOn(DateTime(2027, 9, 16)), isNull);
+      // Also checks Feast of the Apostles (Abib 5 = Jul 12) and an autumn non-Wed/Fri day after Nayrouz.
+      final actual = [
+        DateTime(2027, 6, 20),
+        DateTime(2027, 6, 21),
+        DateTime(2027, 7, 11),
+        DateTime(2027, 7, 12),
+        DateTime(2027, 9, 16),
+      ].map((d) => copticFastOn(d)?.en).toList();
+      expect(actual, [null, "Apostles' Fast", "Apostles' Fast", null, null]);
     });
 
     test('Virgin Mary Fast covers Mesra 1..15 (Aug 7..21)', () {
       // 2026-08-06 is Thursday (non-fast day before Mesra 1).
-      expect(copticFastOn(DateTime(2026, 8, 6)), isNull);
-      expect(copticFastOn(DateTime(2026, 8, 7))?.en, 'Fast of the Virgin Mary');
-      expect(copticFastOn(DateTime(2026, 8, 21))?.en, 'Fast of the Virgin Mary');
-      expect(copticFastOn(DateTime(2026, 8, 22)), isNull);
+      final actual = [
+        DateTime(2026, 8, 6),
+        DateTime(2026, 8, 7),
+        DateTime(2026, 8, 21),
+        DateTime(2026, 8, 22),
+      ].map((d) => copticFastOn(d)?.en).toList();
+      expect(actual, [null, 'Fast of the Virgin Mary', 'Fast of the Virgin Mary', null]);
     });
 
     test('Nativity Fast covers Hatour 16..Jan 6 (non-leap and leap-eve)', () {
-      expect(copticFastOn(DateTime(2026, 11, 24)), isNull);
-      expect(copticFastOn(DateTime(2026, 11, 25))?.en, 'Nativity Fast');
-      expect(copticFastOn(DateTime(2027, 1, 6))?.en, 'Nativity Fast');
-      expect(copticFastOn(DateTime(2027, 1, 7)), isNull);
+      final actual = [
+        DateTime(2026, 11, 24),
+        DateTime(2026, 11, 25),
+        DateTime(2027, 1, 6),
+        DateTime(2027, 1, 7),
+      ].map((d) => copticFastOn(d)?.en).toList();
+      expect(actual, [null, 'Nativity Fast', 'Nativity Fast', null]);
     });
   });
 
   group('copticFastOn — weekly Wednesday/Friday fasts & exclusions', () {
     test('normal Wednesday and Friday return weekly fast; Thursday returns null', () {
-      expect(copticFastOn(DateTime(2026, 10, 7))?.en, 'Wednesday/Friday weekly fast');
-      expect(copticFastOn(DateTime(2026, 10, 8)), isNull);
-      expect(copticFastOn(DateTime(2026, 10, 9))?.en, 'Wednesday/Friday weekly fast');
+      final actual = [
+        DateTime(2026, 10, 7),
+        DateTime(2026, 10, 8),
+        DateTime(2026, 10, 9),
+      ].map((d) => copticFastOn(d)?.en).toList();
+      expect(actual, ['Wednesday/Friday weekly fast', null, 'Wednesday/Friday weekly fast']);
     });
 
     test('excludes Wednesday/Friday during Holy Fifty Days, Nativity, and Theophany', () {
-      // Holy Fifty Days (2027 Easter May 2): May 5 is Wed, May 7 is Fri.
-      expect(copticFastOn(DateTime(2027, 5, 5)), isNull);
-      expect(copticFastOn(DateTime(2027, 5, 7)), isNull);
-      // Nativity Jan 7, 2026 is Wednesday.
-      expect(copticFastOn(DateTime(2026, 1, 7)), isNull);
-      // Theophany Jan 19, 2022 is Wednesday (11 Toba 1738).
-      expect(copticFastOn(DateTime(2022, 1, 19)), isNull);
+      // Holy Fifty Days (2027 Easter May 2: May 5 Wed, May 7 Fri), Nativity (Jan 7, 2026 Wed), Theophany (Jan 19, 2022 Wed).
+      final excluded = [
+        DateTime(2027, 5, 5),
+        DateTime(2027, 5, 7),
+        DateTime(2026, 1, 7),
+        DateTime(2022, 1, 19),
+      ].map(copticFastOn).toList();
+      expect(excluded, everyElement(isNull));
     });
   });
 
@@ -187,11 +204,16 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
-      expect(model.calls, hasLength(1));
-      expect(model.calls.first.instruction, contains('Commemoration of the Saints'));
-      expect(model.calls.first.instruction, contains('Active fast: Great Lent and Holy Week'));
-      expect(model.calls.first.prompt, startsWith('[Current Cairo time: 2027-03-15 12:00 (Monday)]'));
-      expect(model.calls.first.history, 0);
+      final first = model.calls.single;
+      expect(
+        (
+          first.instruction.contains('Commemoration of the Saints'),
+          first.instruction.contains('Active fast: Great Lent and Holy Week'),
+          first.prompt.startsWith('[Current Cairo time: 2027-03-15 12:00 (Monday)]'),
+          first.history,
+        ),
+        (true, true, true, 0),
+      );
 
       // Same grounding -> conversation history carries forward.
       await tester.enterText(find.byKey(const Key('askInput')), 'Follow up?');

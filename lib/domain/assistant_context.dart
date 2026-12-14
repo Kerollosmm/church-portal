@@ -256,14 +256,17 @@ void _appendContactsAndAlerts(StringBuffer b, AssistantPromptData d) {
   if (f.enabled(Sections.alerts)) {
     _appendAlerts(b, d);
   }
-  final banner = resolveHomeBannerNotice(f);
-  if (banner != null) {
-    for (final line in banner.promptLines()) {
-      b.writeln(line);
-    }
-  }
+  _appendHomeBanner(b, f);
   _liveStream(b, f, d.now);
   _dayEvents(b, f, d.now);
+}
+
+void _appendHomeBanner(StringBuffer b, FeatureSettings f) {
+  final banner = resolveHomeBannerNotice(f);
+  if (banner == null) return;
+  for (final line in banner.promptLines()) {
+    b.writeln(line);
+  }
 }
 
 void _appendSocialContacts(StringBuffer b, ChurchSettings settings) {

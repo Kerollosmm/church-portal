@@ -56,8 +56,31 @@ const ABOUT_SUB_SECTIONS = {
   milestones: ['milestones'],
 };
 
-const str = (v) => (typeof v === 'string' ? v.trim() : '');
-const two = (n) => String(n).padStart(2, '0');
+const ABOUT_BASE_SECTIONS = ['history', 'saints', 'priests', 'departedPriests'];
+
+function str(v) {
+  return typeof v === 'string' ? v.trim() : '';
+}
+
+function two(n) {
+  return String(n).padStart(2, '0');
+}
+
+function isObj(v) {
+  return v !== null && typeof v === 'object';
+}
+
+function asObj(v) {
+  return isObj(v) ? v : {};
+}
+
+function boolOr(v, fallback) {
+  return typeof v === 'boolean' ? v : fallback;
+}
+
+function strOr(v, fallback) {
+  return typeof v === 'string' ? v : fallback;
+}
 
 export function parseMsOrNull(val) {
   if (!val) return null;
@@ -65,18 +88,21 @@ export function parseMsOrNull(val) {
   return Number.isFinite(ms) ? ms : null;
 }
 
+function getPreset(features) {
+  const p = asObj(features).seasonPreset;
+  return isObj(p) ? p : null;
+}
+
 function isStagedPreset(preset) {
-  return preset != null && typeof preset === 'object' && preset.staged != null && typeof preset.staged === 'object';
+  return isObj(preset) && isObj(preset.staged);
 }
 
 function hasPresetOption(preset, opt) {
-  return Array.isArray(preset?.options) && preset.options.includes(opt);
+  return Array.isArray(preset.options) && preset.options.includes(opt);
 }
 
 function presetStartMs(preset) {
-  const explicit = parseMsOrNull(preset?.startsAt);
-  if (explicit !== null) return explicit;
-  return parseMsOrNull(preset?.appliedAt);
+  return parseMsOrNull(preset.startsAt) ?? parseMsOrNull(preset.appliedAt);
 }
 
 /**
@@ -84,49 +110,47 @@ function presetStartMs(preset) {
  * `'beforeStart' | 'running' | 'expired'`.
  */
 export function presetPhaseAt(preset, nowMs) {
-  const fromMs = presetStartMs(preset);
+  const p = asObj(preset);
+  const fromMs = presetStartMs(p);
   if (fromMs !== null && nowMs < fromMs) return 'beforeStart';
-  const endMs = parseMsOrNull(preset?.endsAt);
+  const endMs = parseMsOrNull(p.endsAt);
   if (endMs !== null && nowMs >= endMs) return 'expired';
   return 'running';
 }
 
+function applyStagedLive(out, preset) {
+  const staged = asObj(preset.staged);
+  const url = str(staged.liveUrl);
+  if (!hasPresetOption(preset, 'live') || !url) return;
+  out.liveUrl = url;
+  if (staged.liveEndsAt != null) out.liveEndsAt = staged.liveEndsAt;
+}
+
 function applyStagedOverlay(features, preset, nowMs) {
   if (presetPhaseAt(preset, nowMs) !== 'running') return features;
-  const sections = features.sections && typeof features.sections === 'object'
-    ? { ...features.sections }
-    : {};
+  const sections = { ...asObj(features.sections) };
   if (hasPresetOption(preset, 'hideMeetings')) sections.meetings = false;
   const out = { ...features, sections };
   if (hasPresetOption(preset, 'heroMotionOff')) out.heroMotion = false;
   if (hasPresetOption(preset, 'weddingOff')) out.weddingBookingOff = true;
-  const stagedUrl = str(preset.staged?.liveUrl);
-  if (hasPresetOption(preset, 'live') && stagedUrl) {
-    out.liveUrl = stagedUrl;
-    if (preset.staged?.liveEndsAt != null) out.liveEndsAt = preset.staged.liveEndsAt;
-  }
+  applyStagedLive(out, preset);
   return out;
 }
 
+function applyLegacyLive(out, preset, prev) {
+  if (!hasPresetOption(preset, 'live')) return;
+  out.liveUrl = strOr(prev.liveUrl, '');
+  out.liveEndsAt = prev.liveEndsAt ?? null;
+}
+
 function applyLegacyRestore(features, preset) {
-  const prev = preset.previous && typeof preset.previous === 'object' ? preset.previous : {};
-  const sections = features.sections && typeof features.sections === 'object'
-    ? { ...features.sections }
-    : {};
-  if (hasPresetOption(preset, 'hideMeetings')) {
-    sections.meetings = typeof prev.meetings === 'boolean' ? prev.meetings : true;
-  }
+  const prev = asObj(preset.previous);
+  const sections = { ...asObj(features.sections) };
+  if (hasPresetOption(preset, 'hideMeetings')) sections.meetings = boolOr(prev.meetings, true);
   const out = { ...features, sections };
-  if (hasPresetOption(preset, 'heroMotionOff')) {
-    out.heroMotion = typeof prev.heroMotion === 'boolean' ? prev.heroMotion : true;
-  }
-  if (hasPresetOption(preset, 'weddingOff')) {
-    out.weddingBookingOff = typeof prev.weddingBookingOff === 'boolean' ? prev.weddingBookingOff : false;
-  }
-  if (hasPresetOption(preset, 'live')) {
-    out.liveUrl = typeof prev.liveUrl === 'string' ? prev.liveUrl : '';
-    out.liveEndsAt = prev.liveEndsAt ?? null;
-  }
+  if (hasPresetOption(preset, 'heroMotionOff')) out.heroMotion = boolOr(prev.heroMotion, true);
+  if (hasPresetOption(preset, 'weddingOff')) out.weddingBookingOff = boolOr(prev.weddingBookingOff, false);
+  applyLegacyLive(out, preset, prev);
   return out;
 }
 
@@ -134,26 +158,22 @@ function applyLegacyRestore(features, preset) {
  * Mirrors `FeatureSettings.effectiveAt(instant)` in `lib/domain/features.dart`.
  */
 export function effectiveFeaturesAt(features, nowMs) {
-  if (!features || typeof features !== 'object') return {};
-  const preset = features.seasonPreset;
-  if (!preset || typeof preset !== 'object') return features;
+  if (!isObj(features)) return {};
+  const preset = getPreset(features);
+  if (!preset) return features;
   if (isStagedPreset(preset)) return applyStagedOverlay(features, preset, nowMs);
-  if (presetPhaseAt(preset, nowMs) !== 'expired') return features;
-  return applyLegacyRestore(features, preset);
+  return presetPhaseAt(preset, nowMs) === 'expired' ? applyLegacyRestore(features, preset) : features;
 }
 
 /**
  * Whether meetings are shown at `instantMs` (delegating to `effectiveFeaturesAt`).
  */
 export function effectiveMeetingsAt(features, instantMs) {
-  const eff = effectiveFeaturesAt(features, instantMs);
-  return eff?.sections?.meetings !== false;
+  return isSectionOn(effectiveFeaturesAt(features, instantMs), 'meetings');
 }
 
 function isSectionOn(features, key) {
-  const sections = features?.sections;
-  if (!sections || typeof sections !== 'object') return true;
-  return sections[key] !== false;
+  return asObj(asObj(features).sections)[key] !== false;
 }
 
 function normalizePath(path) {
@@ -161,13 +181,25 @@ function normalizePath(path) {
   return p.length > 1 && p.endsWith('/') ? p.slice(0, -1) : p;
 }
 
+function subRouteSections(parts) {
+  if (parts[1] === 'about') return ABOUT_SUB_SECTIONS[parts[2]] ?? ROUTE_SECTIONS['/about'];
+  return ROUTE_SECTIONS[`/${parts[1]}`] ?? null;
+}
+
 function sectionsForPath(path) {
   const p = normalizePath(path);
   if (ROUTE_SECTIONS[p]) return ROUTE_SECTIONS[p];
   const parts = p.split('/');
-  if (parts.length < 3 || parts[0] !== '') return null;
-  if (parts[1] === 'about' && ABOUT_SUB_SECTIONS[parts[2]]) return ABOUT_SUB_SECTIONS[parts[2]];
-  return ROUTE_SECTIONS[`/${parts[1]}`] || null;
+  return parts.length >= 3 && parts[0] === '' ? subRouteSections(parts) : null;
+}
+
+function isNotificationsPath(p) {
+  return p === '/notifications' || p.startsWith('/notifications/');
+}
+
+function isAboutRouteEnabled(features) {
+  if (ABOUT_BASE_SECTIONS.some((s) => isSectionOn(features, s))) return true;
+  return isSectionOn(features, 'milestones') && asObj(features).aboutMilestones !== false;
 }
 
 /**
@@ -175,28 +207,16 @@ function sectionsForPath(path) {
  */
 export function isInternalRouteEnabled(features, path) {
   const p = normalizePath(path);
-  if (p === '/notifications' || p.startsWith('/notifications/')) {
-    return features?.pushSettings?.enabled === true;
-  }
-  if (p === '/about') {
-    const showMilestones = isSectionOn(features, 'milestones') && features?.aboutMilestones !== false;
-    return (
-      isSectionOn(features, 'history') ||
-      isSectionOn(features, 'saints') ||
-      isSectionOn(features, 'priests') ||
-      isSectionOn(features, 'departedPriests') ||
-      showMilestones
-    );
-  }
+  if (isNotificationsPath(p)) return asObj(asObj(features).pushSettings).enabled === true;
+  if (p === '/about') return isAboutRouteEnabled(features);
   const sections = sectionsForPath(p);
   return sections == null ? true : sections.some((s) => isSectionOn(features, s));
 }
 
 function bi(ar, en, fallback = '') {
-  const a = str(ar);
-  const e = str(en);
-  if (e && a) return `${e} (${a})`;
-  return e || a || fallback;
+  const parts = [str(en), str(ar)].filter(Boolean);
+  if (parts.length === 2) return `${parts[0]} (${parts[1]})`;
+  return parts[0] ?? fallback;
 }
 
 function clip(text, max) {
@@ -204,11 +224,14 @@ function clip(text, max) {
   return s.length <= max ? s : `${s.slice(0, max).trimEnd()}…`;
 }
 
+function isDayBoundary(cp, isStart) {
+  return isStart ? cp.hour === 0 && cp.minute === 0 : cp.hour === 23 && cp.minute === 59;
+}
+
 function formatBoundMs(ms, isStart) {
   const cp = getCairoParts(new Date(ms));
   const ymd = `${cp.year}-${two(cp.month)}-${two(cp.day)}`;
-  const isDay = isStart ? cp.hour === 0 && cp.minute === 0 : cp.hour === 23 && cp.minute === 59;
-  return isDay ? ymd : `${ymd} ${two(cp.hour)}:${two(cp.minute)}`;
+  return isDayBoundary(cp, isStart) ? ymd : `${ymd} ${two(cp.hour)}:${two(cp.minute)}`;
 }
 
 function formatWindow(startMs, endMs) {
@@ -222,41 +245,60 @@ function formatResume(endMs) {
   return endMs === null ? '' : ` (resumes ${formatBoundMs(endMs, false)})`;
 }
 
+function seasonMatchesKey(season, key) {
+  const s = asObj(season);
+  return (asObj(s.data).key || s.id) === key;
+}
+
 function findSeasonForPreset(seasons, preset) {
   const list = Array.isArray(seasons) ? seasons : [];
-  const byId = list.find((s) => s?.id === preset.seasonId);
+  const byId = list.find((s) => asObj(s).id === preset.seasonId);
   if (byId) return byId;
   const key = str(preset.seasonKey);
-  return key ? list.find((s) => (s?.data?.key || s?.id) === key) || null : null;
+  return key ? list.find((s) => seasonMatchesKey(s, key)) ?? null : null;
+}
+
+function isNoticeablePreset(preset, phase, staged) {
+  if (phase === 'expired') return false;
+  if (phase === 'beforeStart' && !staged) return false;
+  return hasPresetOption(preset, 'hideMeetings') || hasPresetOption(preset, 'weddingOff');
 }
 
 /**
  * Resolves a structured `SeasonPresetNotice` object, or `null` when none applies.
  */
 export function resolveSeasonPresetNotice(features, seasons, nowMs) {
-  const p = features?.seasonPreset;
-  if (!p || typeof p !== 'object') return null;
+  const p = getPreset(features);
+  if (!p) return null;
   const phase = presetPhaseAt(p, nowMs);
-  if (phase === 'expired') return null;
-  const hideMeetings = hasPresetOption(p, 'hideMeetings');
-  const weddingOff = hasPresetOption(p, 'weddingOff');
-  if (!hideMeetings && !weddingOff) return null;
   const staged = isStagedPreset(p);
-  if (phase === 'beforeStart' && !staged) return null;
-  const matched = findSeasonForPreset(seasons, p);
-  const seasonNameAr = str(matched?.data?.nameAr);
-  const seasonNameEn = str(matched?.data?.nameEn);
+  if (!isNoticeablePreset(p, phase, staged)) return null;
+  const data = asObj(asObj(findSeasonForPreset(seasons, p)).data);
+  const seasonKey = str(p.seasonKey);
   return {
     seasonId: str(p.seasonId),
-    seasonKey: str(p.seasonKey),
-    displayName: bi(seasonNameAr, seasonNameEn, str(p.seasonKey)),
+    seasonKey,
+    displayName: bi(data.nameAr, data.nameEn, seasonKey),
     phase,
     isStaged: staged,
-    hideMeetings,
-    weddingOff,
+    hideMeetings: hasPresetOption(p, 'hideMeetings'),
+    weddingOff: hasPresetOption(p, 'weddingOff'),
     startsAtMs: parseMsOrNull(p.startsAt),
     endsAtMs: parseMsOrNull(p.endsAt),
   };
+}
+
+function upcomingPresetLine(n) {
+  const affected = [
+    n.hideMeetings ? 'Sunday school & meetings will be paused' : '',
+    n.weddingOff ? 'wedding (فرح) hall bookings will be paused' : '',
+  ].filter(Boolean).join(' and ');
+  const window = formatWindow(n.startsAtMs, n.endsAtMs);
+  const resume = formatResume(n.endsAtMs);
+  return (
+    `Upcoming seasonal schedule change (${n.displayName}${window}): ${affected}${resume}. ` +
+    'Until then, current schedules remain active.'
+  );
 }
 
 /**
@@ -266,18 +308,7 @@ export function resolveSeasonPresetNotice(features, seasons, nowMs) {
 export function buildSeasonPresetNoticeLines(features, seasons, nowMs) {
   const n = resolveSeasonPresetNotice(features, seasons, nowMs);
   if (!n) return [];
-  if (n.phase === 'beforeStart') {
-    const affected = [
-      n.hideMeetings ? 'Sunday school & meetings will be paused' : '',
-      n.weddingOff ? 'wedding (فرح) hall bookings will be paused' : '',
-    ].filter(Boolean).join(' and ');
-    const window = formatWindow(n.startsAtMs, n.endsAtMs);
-    const resume = formatResume(n.endsAtMs);
-    return [
-      `Upcoming seasonal schedule change (${n.displayName}${window}): ${affected}${resume}. ` +
-      'Until then, current schedules remain active.',
-    ];
-  }
+  if (n.phase === 'beforeStart') return [upcomingPresetLine(n)];
   const resume = formatResume(n.endsAtMs);
   return [
     ...(n.hideMeetings ? [`Sunday school & meetings are currently paused for ${n.displayName}${resume}.`] : []),
@@ -304,20 +335,25 @@ function allowedBannerLink(features, rawLink) {
   return link;
 }
 
+function isBannerHidden(f) {
+  const hidden = Array.isArray(f.homeHidden) ? f.homeHidden : [];
+  return hidden.includes('banner') || f.bannerEnabled !== true;
+}
+
 /**
  * Resolves the Home announcement banner notice (mirroring `resolveHomeBannerNotice`).
  */
 export function resolveHomeBannerNotice(features) {
-  const hidden = Array.isArray(features?.homeHidden) ? features.homeHidden : [];
-  if (hidden.includes('banner') || features?.bannerEnabled !== true) return null;
-  const textAr = clip(features.bannerAr, BANNER_TEXT_CLIP);
-  const textEn = clip(features.bannerEn, BANNER_TEXT_CLIP);
+  const f = asObj(features);
+  if (isBannerHidden(f)) return null;
+  const textAr = clip(f.bannerAr, BANNER_TEXT_CLIP);
+  const textEn = clip(f.bannerEn, BANNER_TEXT_CLIP);
   if (!textAr && !textEn) return null;
   return {
     textAr,
     textEn,
     displayText: bi(textAr, textEn),
-    link: allowedBannerLink(features, features.bannerLink),
+    link: allowedBannerLink(f, f.bannerLink),
   };
 }
 
@@ -337,13 +373,11 @@ export function buildHomeBannerLines(features) {
  * (respecting Cloudflare KV's 60-second minimum TTL).
  */
 export function clampGroundingTtlSec(features, nowMs, defaultTtlSec = 86400) {
-  const preset = features?.seasonPreset;
-  if (!preset || typeof preset !== 'object') return defaultTtlSec;
+  const preset = getPreset(features);
+  if (!preset) return defaultTtlSec;
   const candidates = [parseMsOrNull(preset.startsAt), parseMsOrNull(preset.endsAt)]
     .filter((ms) => ms !== null && ms > nowMs);
   if (candidates.length === 0) return defaultTtlSec;
-  const nextBoundaryMs = Math.min(...candidates);
-  const diffSec = Math.ceil((nextBoundaryMs - nowMs) / 1000);
-  if (diffSec >= defaultTtlSec) return defaultTtlSec;
-  return Math.max(MIN_KV_TTL_SEC, diffSec);
+  const diffSec = Math.ceil((Math.min(...candidates) - nowMs) / 1000);
+  return diffSec >= defaultTtlSec ? defaultTtlSec : Math.max(MIN_KV_TTL_SEC, diffSec);
 }

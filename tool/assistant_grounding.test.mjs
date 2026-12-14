@@ -405,7 +405,31 @@ test('Worker grounding matches shared schedule parity fixtures (ADR-197)', async
   assertIncludesAll(progOut.text, prog.expectedSubstrings, 'seasonProgramMetadata');
 });
 
-test('Worker notices and effectiveFeaturesAt match shared contract fixtures (ADR-197)', async () => {
+function assertPresetNotice(text, tc) {
+  if (tc.expectNoticeEmpty) {
+    assert.ok(!text.includes('Upcoming seasonal schedule change'), `${tc.name}: no upcoming notice`);
+    assert.ok(!text.includes('currently paused for Holy Week'), `${tc.name}: no running notice`);
+    return;
+  }
+  assertIncludesAll(text, tc.expectNoticeContains, tc.name);
+}
+
+function assertBannerCase(text, bc) {
+  if (!bc.expectVisible) {
+    assert.ok(!text.includes('## Home announcement banner'), `${bc.name}: hidden banner omitted`);
+    return;
+  }
+  assert.ok(text.includes('## Home announcement banner'), `${bc.name}: banner header`);
+  if (bc.expectLink) {
+    assert.ok(text.includes(bc.expectLink), `${bc.name}: expected link`);
+    return;
+  }
+  if (bc.features.bannerLink) {
+    assert.ok(!text.includes(bc.features.bannerLink), `${bc.name}: disabled link suppressed`);
+  }
+}
+
+test('Worker season-preset notices and effectiveFeaturesAt match shared contract fixtures (ADR-197)', async () => {
   const seasons = NOTICES_CONTRACT.seasons.map(toDoc);
   for (const tc of NOTICES_CONTRACT.stagedPresetCases) {
     const now = new Date(tc.nowUtc);
@@ -418,29 +442,17 @@ test('Worker notices and effectiveFeaturesAt match shared contract fixtures (ADR
       makeSeedInput({ features: tc.features, seasons, liturgies: [] }),
       now,
     );
-    if (tc.expectNoticeEmpty) {
-      assert.ok(!out.text.includes('Upcoming seasonal schedule change'), `${tc.name}: no upcoming notice`);
-      assert.ok(!out.text.includes('currently paused for Holy Week'), `${tc.name}: no running notice`);
-    } else {
-      assertIncludesAll(out.text, tc.expectNoticeContains, tc.name);
-    }
+    assertPresetNotice(out.text, tc);
   }
+});
 
+test('Worker home-banner notices match shared contract fixtures (ADR-197)', async () => {
   for (const bc of NOTICES_CONTRACT.bannerCases) {
     const out = await buildWorkerGrounding(
       makeSeedInput({ features: bc.features, seasons: [], liturgies: [] }),
       new Date('2027-04-20T10:00:00Z'),
     );
-    if (bc.expectVisible) {
-      assert.ok(out.text.includes('## Home announcement banner'), `${bc.name}: banner header`);
-      if (bc.expectLink) {
-        assert.ok(out.text.includes(bc.expectLink), `${bc.name}: expected link`);
-      } else if (bc.features.bannerLink) {
-        assert.ok(!out.text.includes(bc.features.bannerLink), `${bc.name}: disabled link suppressed`);
-      }
-    } else {
-      assert.ok(!out.text.includes('## Home announcement banner'), `${bc.name}: hidden banner omitted`);
-    }
+    assertBannerCase(out.text, bc);
   }
 });
 

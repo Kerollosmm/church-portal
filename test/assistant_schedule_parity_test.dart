@@ -30,7 +30,6 @@ String _buildPrompt({
   List<Liturgy> liturgies = const [],
   List<Season> seasons = const [],
   FeatureSettings features = FeatureSettings.defaults,
-  ContactSettings contact = ContactSettings.defaults,
 }) =>
     buildAssistantInstruction(AssistantPromptData(
       settings: _church,
@@ -41,7 +40,7 @@ String _buildPrompt({
       facilities: const [],
       now: now,
       features: features,
-      contact: contact,
+      contact: ContactSettings.defaults,
     ));
 
 void main() {
