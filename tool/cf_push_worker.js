@@ -5,7 +5,6 @@
 // 3. Reminder Planner Cron: 3 2,8,14,20 * * * (runs push_reminders.js)
 // 4. Daily Maintenance Cron: 0 15,16 * * * (runs readings_syncer.js + 30-day trash purge across EET/EEST)
 
-import { fetchWithTimeout } from './firestore_rest.js';
 import { runPushSender } from './push_sender.js';
 import { runPushQueueDrain } from './push_queue.js';
 import { runPushReminderPlanner } from './push_reminders.js';
@@ -13,23 +12,30 @@ import { purgeExpiredTrash } from './push_daily.js';
 import { syncDailyReadingsAndSynaxarium } from './readings_syncer.js';
 import { handleAssistantRefreshRequest, handleAssistantRequest } from './assistant_worker.js';
 import { refreshAssistantGrounding } from './assistant_grounding.js';
-import { handlePushQueueRequest } from './push_queue_http.js';
-import { buildSentryStoreRequest } from './worker_sentry.js';
+import { handlePushQueueRequest, isAllowedOrigin } from './push_queue_http.js';
+import { buildSentryStoreRequest, reportWorkerSentryEvent } from './worker_sentry.js';
 
 export { buildSentryStoreRequest };
 
 async function reportWorkerError(env, err, section) {
-  console.error(`${section} scheduled execution error:`, err);
-  const req = buildSentryStoreRequest(env?.SENTRY_DSN, err, section);
-  if (req) {
-    try {
-      await fetchWithTimeout(fetch, req.url, {
-        method: req.method,
-        headers: req.headers,
-        body: req.body,
-      });
-    } catch (_) {}
+  console.error(`${section} execution error:`, err);
+  await reportWorkerSentryEvent(env, err, section, { cooldownMs: 0 });
+}
+
+function sectionForPath(path) {
+  if (path === '/push-queue') return 'push_queue_http';
+  if (path === '/assistant/refresh') return 'assistant_refresh';
+  return 'assistant';
+}
+
+function internalErrorResponse(request, env, path) {
+  const headers = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' };
+  if (path === '/push-queue' || path === '/assistant/refresh') {
+    headers.vary = 'Origin';
+    const origin = request.headers.get('origin') || '';
+    if (isAllowedOrigin(origin, env)) headers['access-control-allow-origin'] = origin;
   }
+  return new Response(JSON.stringify({ error: 'internal_error' }), { status: 500, headers });
 }
 
 async function runGroundingRefreshSafe(env) {
@@ -60,14 +66,25 @@ async function runDailyMaintenance(env) {
 
 export default {
   async fetch(request, env, ctx) {
-    const path = new URL(request.url).pathname.replace(/\/$/, '') || '/';
-    if (path === '/push-queue') {
-      return handlePushQueueRequest(request, env, ctx);
+    let path = '/';
+    try {
+      path = new URL(request.url).pathname.replace(/\/$/, '') || '/';
+      if (path === '/push-queue') {
+        return await handlePushQueueRequest(request, env, ctx);
+      }
+      if (path === '/assistant/refresh') {
+        return await handleAssistantRefreshRequest(request, env, ctx);
+      }
+      return await handleAssistantRequest(request, env, ctx);
+    } catch (err) {
+      const report = reportWorkerError(env, err, sectionForPath(path));
+      if (typeof ctx?.waitUntil === 'function') {
+        ctx.waitUntil(report);
+      } else {
+        await report;
+      }
+      return internalErrorResponse(request, env, path);
     }
-    if (path === '/assistant/refresh') {
-      return handleAssistantRefreshRequest(request, env, ctx);
-    }
-    return handleAssistantRequest(request, env, ctx);
   },
 
   async scheduled(event, env, ctx) {

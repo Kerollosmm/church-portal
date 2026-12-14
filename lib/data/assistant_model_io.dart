@@ -8,12 +8,24 @@ import 'package:flutter/foundation.dart';
 import '../config/app_config.dart';
 import '../domain/assistant_conversation.dart';
 
-/// Typed exception carrying HTTP status and sanitized Worker error code so
-/// non-200 classification never loses status on large error bodies (#123).
-class AssistantWorkerException implements Exception {
+/// Typed exception carrying HTTP status, sanitized Worker error code, and
+/// optional non-PII quota snapshot so non-200 classification never loses
+/// status or server quota state on large error bodies (#123, ADR-196).
+class AssistantWorkerException implements AssistantStructuredError {
+  @override
   final int statusCode;
+  @override
   final String code;
-  const AssistantWorkerException(this.statusCode, [this.code = '']);
+  @override
+  final ServerQuotaSnapshot? quota;
+  final int? retryAfterSeconds;
+
+  const AssistantWorkerException(
+    this.statusCode, [
+    this.code = '',
+    this.quota,
+    this.retryAfterSeconds,
+  ]);
 
   @override
   String toString() => 'assistant worker $statusCode${code.isEmpty ? '' : ' $code'}';
@@ -27,6 +39,14 @@ Future<String?> _defaultFirebaseIdTokenProvider({bool forceRefresh = false}) asy
   return user?.getIdToken(forceRefresh);
 }
 
+/// Parses lightweight non-PII quota headers from a Worker HTTP response.
+ServerQuotaSnapshot? parseWorkerQuotaHeaders(HttpHeaders headers) => ServerQuotaSnapshot.tryParseHeaders(
+      remaining: headers.value('x-assistant-quota-remaining'),
+      limit: headers.value('x-assistant-quota-limit'),
+      scope: headers.value('x-assistant-quota-scope'),
+      retryAfter: headers.value('retry-after'),
+    );
+
 /// Android (and other non-web) assistant. The sideloaded release APK cannot
 /// get a Play Integrity token, so the question goes to the Cloudflare Worker
 /// (`POST /assistant`) authenticated with a Firebase Auth ID token
@@ -34,14 +54,18 @@ Future<String?> _defaultFirebaseIdTokenProvider({bool forceRefresh = false}) asy
 /// Gemini model allowlist, server-side church system prompt, and per-uid
 /// rate limits. The page still runs [AssistantConversation], so the
 /// per-device Cairo-day limit and per-minute limit are checked first.
-class WorkerAssistantModel implements AssistantModel {
+class WorkerAssistantModel implements AssistantModel, AssistantQuotaAware {
   final AssistantTokenProvider _tokenProvider;
   final String? endpointUrl;
+  ServerQuotaSnapshot? _lastServerQuota;
 
-  const WorkerAssistantModel({
+  WorkerAssistantModel({
     AssistantTokenProvider? tokenProvider,
     this.endpointUrl,
   }) : _tokenProvider = tokenProvider ?? _defaultFirebaseIdTokenProvider;
+
+  @override
+  ServerQuotaSnapshot? get lastServerQuota => _lastServerQuota;
 
   @override
   Future<void> warmUp() async {
@@ -96,6 +120,8 @@ class WorkerAssistantModel implements AssistantModel {
         req.headers.set('authorization', 'Bearer $idToken');
         req.add(payloadBytes);
         final res = await req.close().timeout(remaining());
+        final quota = parseWorkerQuotaHeaders(res.headers);
+        if (quota != null) _lastServerQuota = quota;
         if (res.statusCode == 401 && attempt == 0) {
           await readWorkerErrorSnippet(res, timeout: remaining());
           continue;
@@ -103,8 +129,9 @@ class WorkerAssistantModel implements AssistantModel {
         if (res.statusCode != 200) {
           final snippet = await readWorkerErrorSnippet(res, timeout: remaining());
           final code = _workerErrorCode(snippet);
+          final retryAfter = int.tryParse((res.headers.value('retry-after') ?? '').trim());
           debugPrint('Assistant worker HTTP ${res.statusCode}${code.isEmpty ? '' : ' $code'}');
-          throw AssistantWorkerException(res.statusCode, code);
+          throw AssistantWorkerException(res.statusCode, code, quota, retryAfter);
         }
         final body = await readBoundedWorkerResponse(res, timeout: remaining());
         final decoded = jsonDecode(body);
@@ -118,7 +145,7 @@ class WorkerAssistantModel implements AssistantModel {
   }
 }
 
-AssistantModel createAssistantModel() => const WorkerAssistantModel();
+AssistantModel createAssistantModel() => WorkerAssistantModel();
 
 /// Best-effort bounded read of an error response body; falls back to '' on
 /// timeout or stream error so the HTTP status code is never masked.

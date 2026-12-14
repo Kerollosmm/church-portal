@@ -1,0 +1,469 @@
+// Session-scoped Riverpod state for `/ask` (ADR-196).
+// Kept inside the deferred `/ask` library boundary (imported only by
+// `assistant_page.dart` and tests) so `firebase_ai` and `assistant_context`
+// never enter `main.dart.js`.
+
+import 'dart:math' as math;
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../config/app_config.dart';
+import '../../core/l10n.dart';
+import '../../data/assistant_backend.dart';
+import '../../data/assistant_usage_store.dart';
+import '../../data/error_reporting.dart';
+import '../../domain/assistant_context.dart';
+import '../../domain/assistant_conversation.dart';
+import '../../domain/assistant_quota.dart';
+import '../../domain/assistant_settings.dart';
+import '../../domain/cairo_time.dart';
+import '../../domain/contact_categories.dart';
+import '../../domain/custom_content.dart';
+import '../../domain/error_privacy.dart';
+import '../../domain/features.dart';
+import '../../domain/models.dart' show Season;
+import '../../domain/schedule.dart' show isSeasonActiveAt;
+import '../../domain/time_format.dart';
+import '../../domain/today.dart' show SynaxariumData;
+import '../../state/providers.dart';
+
+/// The model behind the assistant. Web: Firebase AI Logic. Android: the
+/// Cloudflare Worker. Overridden in tests with a fake. Declared here, in the
+/// deferred /ask chunk, so `firebase_ai` stays out of the main bundle.
+final assistantModelProvider = Provider<AssistantModel>((ref) => createAssistantModel());
+
+/// This device's daily question counter (ADR-031): shared_preferences
+/// (localStorage on web). Overridden in tests with a [MemoryUsageStore].
+final assistantUsageStoreProvider = FutureProvider<AssistantUsageStore>((ref) => PrefsUsageStore.load());
+
+class AssistantMessage {
+  final bool user;
+  final String text;
+  final LocalizedMessage? localizedText;
+  final bool error;
+  final String? retryQuestion;
+  final AssistantFailureKind? failureKind;
+  final AssistantOutcome? outcome;
+  final bool retrying;
+
+  const AssistantMessage(
+    this.user,
+    this.text, {
+    this.localizedText,
+    this.error = false,
+    this.retryQuestion,
+    this.failureKind,
+    this.outcome,
+    this.retrying = false,
+  });
+
+  String resolveText(BuildContext context) => localizedText?.resolve(context) ?? text;
+
+  bool get showContactActions =>
+      failureKind != null ||
+      outcome == AssistantOutcome.serverRateLimitedDay ||
+      outcome == AssistantOutcome.serverBusyOrQuota ||
+      outcome == AssistantOutcome.safetyBlocked;
+}
+
+class AssistantSessionState {
+  final List<AssistantMessage> messages;
+  final bool busy;
+  final ServerQuotaSnapshot? serverQuota;
+  final AssistantOutcome? serverLimitOutcome;
+  final int usageVersion;
+
+  const AssistantSessionState({
+    this.messages = const [],
+    this.busy = false,
+    this.serverQuota,
+    this.serverLimitOutcome,
+    this.usageVersion = 0,
+  });
+
+  bool get hasInPlaceRetry => messages.any((m) => m.retrying);
+
+  AssistantSessionState copyWith({
+    List<AssistantMessage>? messages,
+    bool? busy,
+    ServerQuotaSnapshot? serverQuota,
+    AssistantOutcome? serverLimitOutcome,
+    bool clearServerLimit = false,
+    int? usageVersion,
+  }) =>
+      AssistantSessionState(
+        messages: messages ?? this.messages,
+        busy: busy ?? this.busy,
+        serverQuota: serverQuota ?? this.serverQuota,
+        serverLimitOutcome: clearServerLimit ? null : (serverLimitOutcome ?? this.serverLimitOutcome),
+        usageVersion: usageVersion ?? this.usageVersion,
+      );
+}
+
+/// Reconciles local device remaining quota with server quota headers so
+/// `askQuotaCaption` never shows a higher count than the binding server cap.
+int? computeEffectiveRemaining({
+  required int? localRemaining,
+  required ServerQuotaSnapshot? serverQuota,
+  AssistantOutcome? serverLimitOutcome,
+}) {
+  if (localRemaining == null) return null;
+  if (serverLimitOutcome == AssistantOutcome.serverRateLimitedDay ||
+      serverLimitOutcome == AssistantOutcome.serverBusyOrQuota) {
+    return 0;
+  }
+  if (serverQuota == null || serverQuota.scope == ServerQuotaScope.ipMinute) {
+    return localRemaining;
+  }
+  return math.min(localRemaining, serverQuota.remaining);
+}
+
+final assistantSessionProvider =
+    NotifierProvider<AssistantSessionNotifier, AssistantSessionState>(AssistantSessionNotifier.new);
+
+class AssistantSessionNotifier extends Notifier<AssistantSessionState> {
+  late final AssistantConversation conversation;
+  bool _inBackground = false;
+  bool _backgroundedDuringAsk = false;
+  bool _warmedUp = false;
+
+  @override
+  AssistantSessionState build() {
+    conversation = AssistantConversation(
+      ref.read(assistantModelProvider),
+      defaultModel: AppConfig.geminiModel,
+      isBackgrounded: () => _inBackground,
+      onError: (failure, st) {
+        if (failure.isTimeout && (_inBackground || _backgroundedDuringAsk)) return;
+        ErrorReporting.capture(failure, st, section: 'assistant');
+      },
+    );
+    _attachUsageStore();
+    return const AssistantSessionState();
+  }
+
+  void _attachUsageStore() {
+    ref.read(assistantUsageStoreProvider.future).then(
+      (u) {
+        conversation.limiter.usage ??= u;
+        state = state.copyWith(usageVersion: state.usageVersion + 1);
+      },
+      onError: (Object _) {
+        conversation.limiter.usage ??= MemoryUsageStore();
+        state = state.copyWith(usageVersion: state.usageVersion + 1);
+      },
+    );
+  }
+
+  void warmUpIfNeeded() {
+    if (_warmedUp) return;
+    _warmedUp = true;
+    if (ref.read(firebaseStatusProvider).appCheckActive) {
+      ref.read(assistantModelProvider).warmUp();
+    }
+  }
+
+  void setBackgrounded(bool bg) {
+    _inBackground = bg;
+    if (bg && state.busy) _backgroundedDuringAsk = true;
+  }
+
+  /// Clears visible transcript and replayed multi-turn history without resetting
+  /// daily quota or rolling 1-minute rate-limit timestamps.
+  void resetConversation() {
+    if (state.busy) return;
+    conversation.clearHistory();
+    state = state.copyWith(messages: const []);
+  }
+
+  bool _isOnline() =>
+      ref.read(connectivityProvider).value ?? ref.read(connectivityEnvProvider).isOnline;
+
+  AssistantSettings get _settings {
+    final s = ref.read(assistantSettingsProvider).value ?? AssistantSettings.defaults;
+    final now = ref.read(nowProvider).value ?? DateTime.now();
+    return s.withSeasonLimit([
+      for (final season in ref.read(seasonsProvider).value ?? const <Season>[])
+        if (isSeasonActiveAt(season, now)) season.key,
+    ]);
+  }
+
+  static ContactSettings _withoutWeddingIf(bool off, ContactSettings c) => off ? c.withoutWedding() : c;
+
+  ({ContactSettings contact, List<CustomCategory> categories, List<CategoryEntry> entries, List<CustomPage> pages})
+      _customInputs(FeatureSettings f) => (
+            contact: f.enabled(Sections.contactForm)
+                ? _withoutWeddingIf(f.weddingBookingOff, ref.read(contactSettingsProvider).value ?? ContactSettings.defaults)
+                : ContactSettings.defaults,
+            categories: f.enabled(Sections.customSections) ? (ref.read(categoriesProvider).value ?? const []) : const [],
+            entries: f.enabled(Sections.customSections) ? (ref.read(entriesProvider).value ?? const []) : const [],
+            pages: f.enabled(Sections.customPages) ? (ref.read(customPagesProvider).value ?? const []) : const [],
+          );
+
+  Future<void> _awaitContent() async {
+    final deadline = DateTime.now().add(const Duration(seconds: 10));
+    final done = <String>{};
+    try {
+      await Future.wait<Object?>([
+        ref.read(settingsProvider.future),
+        ref.read(featuresStreamProvider.future),
+        ref.read(assistantSettingsProvider.future),
+        ref.read(liturgiesProvider.future),
+        ref.read(seasonsProvider.future),
+        ref.read(meetingsProvider.future),
+        ref.read(activitiesProvider.future),
+        ref.read(facilitiesProvider.future),
+        ref.read(alertsProvider.future),
+        ref.read(priestsProvider.future),
+        ref.read(saintsProvider.future),
+      ]).timeout(deadline.difference(DateTime.now()));
+      while (true) {
+        final f = ref.read(featuresProvider);
+        final pending = {
+          if (f.enabled(Sections.milestones)) Sections.milestones,
+          if (f.enabled(Sections.contactForm)) Sections.contactForm,
+          if (f.enabled(Sections.customSections)) Sections.customSections,
+          if (f.enabled(Sections.customPages)) Sections.customPages,
+        }.difference(done);
+        if (pending.isEmpty) break;
+        final left = deadline.difference(DateTime.now());
+        if (left <= Duration.zero) break;
+        await Future.wait<Object?>([
+          if (pending.contains(Sections.milestones)) ref.read(milestonesProvider.future),
+          if (pending.contains(Sections.contactForm)) ref.read(contactSettingsProvider.future),
+          if (pending.contains(Sections.customSections)) ref.read(rawCategoriesProvider.future),
+          if (pending.contains(Sections.customSections)) ref.read(entriesProvider.future),
+          if (pending.contains(Sections.customPages)) ref.read(rawPagesProvider.future),
+        ]).timeout(left);
+        done.addAll(pending);
+      }
+    } catch (e) {
+      debugPrint('Assistant: content not fully loaded: $e');
+    }
+  }
+
+  String _buildInstruction() {
+    final f = ref.read(featuresProvider);
+    final c = _customInputs(f);
+    return buildAssistantInstruction(AssistantPromptData(
+      settings: ref.read(settingsProvider).requireValue,
+      liturgies: ref.read(liturgiesProvider).value ?? const [],
+      seasons: ref.read(seasonsProvider).value ?? const [],
+      meetings: ref.read(meetingsProvider).value ?? const [],
+      activities: ref.read(activitiesProvider).value ?? const [],
+      facilities: ref.read(facilitiesProvider).value ?? const [],
+      now: ref.read(nowProvider).value ?? CairoTime.now(),
+      features: f,
+      alerts: ref.read(alertsProvider).value ?? const [],
+      priests: ref.read(priestsProvider).value ?? const [],
+      saints: ref.read(saintsProvider).value ?? const [],
+      milestones: ref.read(milestonesProvider).value ?? const [],
+      assistant: _settings,
+      categories: c.categories,
+      entries: c.entries,
+      pages: c.pages,
+      contact: c.contact,
+      synaxarium: ref.exists(synaxariumProvider)
+          ? (ref.read(synaxariumProvider).value ?? SynaxariumData.empty)
+          : SynaxariumData.empty,
+    ));
+  }
+
+  String _historyKey() {
+    final f = ref.read(featuresProvider);
+    final sections = [for (final s in Sections.all) if (f.enabled(s)) s].join(',');
+    final details = assistantDetailSignature(
+      features: f,
+      meetings: ref.read(meetingsProvider).value ?? const [],
+      activities: ref.read(activitiesProvider).value ?? const [],
+      facilities: ref.read(facilitiesProvider).value ?? const [],
+      priests: ref.read(priestsProvider).value ?? const [],
+      saints: ref.read(saintsProvider).value ?? const [],
+      milestones: ref.read(milestonesProvider).value ?? const [],
+    );
+    final c = _customInputs(f);
+    final custom = assistantCustomSignature(
+      features: f,
+      contact: c.contact,
+      categories: c.categories,
+      entries: c.entries,
+      pages: c.pages,
+      now: ref.read(nowProvider).value ?? DateTime.now(),
+    );
+    final topics = _settings.topicsFor(f.enabled).join('\n');
+    final programme = assistantProgrammeSignature(
+        features: f,
+        now: ref.read(nowProvider).value ?? DateTime.now(),
+        liturgies: ref.read(liturgiesProvider).value ?? const []);
+    return '$sections\u0000$details\u0000$custom\u0000$topics\u0000$programme';
+  }
+
+  static String _cairoStamp() {
+    final n = CairoTime.now();
+    String two(int v) => v.toString().padLeft(2, '0');
+    return '${n.year}-${two(n.month)}-${two(n.day)} ${two(n.hour)}:${two(n.minute)} (${weekdayNamesEn[n.weekday]})';
+  }
+
+  Future<void> _ensurePrecheckReady() async {
+    if (!ref.read(seasonsProvider).hasValue) {
+      try {
+        await ref.read(seasonsProvider.future).timeout(const Duration(seconds: 5));
+      } catch (_) {}
+    }
+    if (conversation.limiter.usage == null) {
+      try {
+        conversation.limiter.usage ??= await ref.read(assistantUsageStoreProvider.future);
+      } catch (_) {
+        conversation.limiter.usage ??= MemoryUsageStore();
+      }
+    }
+  }
+
+  static String _failureKey(AssistantFailureKind kind) => switch (kind) {
+        AssistantFailureKind.offline => 'askErrorOffline',
+        AssistantFailureKind.overloaded => 'askErrorOverloaded',
+        AssistantFailureKind.timeout => 'askErrorTimeout',
+        AssistantFailureKind.throttled => 'askErrorThrottled',
+        AssistantFailureKind.unconfigured => 'askErrorUnconfigured',
+        AssistantFailureKind.generic => 'askErrorGeneric',
+      };
+
+  static AssistantMessage _failureMsg(AssistantFailureKind kind, String question) => AssistantMessage(
+        false,
+        '',
+        localizedText: LocalizedMessage(_failureKey(kind)),
+        error: true,
+        retryQuestion: kind.retryable ? question : null,
+        failureKind: kind,
+      );
+
+  static LocalizedMessage _blockedMessage(AssistantOutcome o, AssistantSettings s) => switch (o) {
+        AssistantOutcome.rateLimitedMinute => const LocalizedMessage('askSlowDown'),
+        AssistantOutcome.rateLimitedDay => LocalizedMessage('askDayLimit', numericArgs: {'n': s.perDay}),
+        AssistantOutcome.serverRateLimitedMinute => const LocalizedMessage('askServerMinuteLimit'),
+        AssistantOutcome.serverRateLimitedDay => const LocalizedMessage('askServerDayLimit'),
+        AssistantOutcome.serverBusyOrQuota => const LocalizedMessage('askServerBusyOrQuota'),
+        AssistantOutcome.safetyBlocked => const LocalizedMessage('askSafetyBlocked'),
+        AssistantOutcome.invalid => LocalizedMessage('askTooLong', numericArgs: {'n': s.maxChars}),
+        _ => const LocalizedMessage('askError'),
+      };
+
+  static String _sourceSearchText(String question, AssistantSettings s) {
+    final ar = looksArabic(question);
+    final domains = s.effectiveSourceDomains;
+    final searchLabel = ar ? 'ابحث في ${domains.join('، ')}' : 'Search ${domains.join(', ')}';
+    final contactLabel = ar ? 'صفحة تواصل معنا' : 'Contact page';
+    return '${s.faithReply(ar)}\n'
+        '- [$searchLabel](${sourceSearchUrl(domains, question)})\n'
+        '- [$contactLabel](/contact)';
+  }
+
+  static AssistantMessage _replyToMsg(AssistantReply r, String q, AssistantSettings s) => switch (r.outcome) {
+        AssistantOutcome.answer || AssistantOutcome.refused => AssistantMessage(false, r.text, outcome: r.outcome),
+        AssistantOutcome.sourceSearch => AssistantMessage(false, _sourceSearchText(q, s), outcome: r.outcome),
+        AssistantOutcome.error => _failureMsg(r.failureKind ?? AssistantFailureKind.generic, q),
+        final o => AssistantMessage(false, '', localizedText: _blockedMessage(o, s), error: true, outcome: o),
+      };
+
+  void _applyOutcomeMessage(AssistantMessage msg, {int? replaceIndex, AssistantOutcome? replyOutcome}) {
+    final next = List<AssistantMessage>.of(state.messages);
+    if (replaceIndex != null && replaceIndex >= 0 && replaceIndex < next.length) {
+      next[replaceIndex] = msg;
+    } else {
+      next.add(msg);
+    }
+    final isServerLimit = replyOutcome == AssistantOutcome.serverRateLimitedDay ||
+        replyOutcome == AssistantOutcome.serverBusyOrQuota;
+    state = state.copyWith(
+      messages: next,
+      serverQuota: conversation.lastServerQuota,
+      serverLimitOutcome: isServerLimit ? replyOutcome : null,
+      clearServerLimit: replyOutcome == AssistantOutcome.answer ||
+          replyOutcome == AssistantOutcome.refused ||
+          replyOutcome == AssistantOutcome.sourceSearch,
+      usageVersion: state.usageVersion + 1,
+    );
+  }
+
+  /// Sends [rawQuestion]. When [replaceIndex] is set (tapping Retry on a failed
+  /// bubble), replaces that bubble in-place without adding a duplicate user
+  /// message bubble. Calls [onAccepted] only once precheck passes.
+  Future<bool> send(String rawQuestion, {int? replaceIndex, VoidCallback? onAccepted}) async {
+    final q = rawQuestion.trim();
+    if (q.isEmpty || state.busy) return false;
+    final isRetry = replaceIndex != null && replaceIndex >= 0 && replaceIndex < state.messages.length;
+    if (!_isOnline()) {
+      final next = List<AssistantMessage>.of(state.messages);
+      if (isRetry) {
+        next[replaceIndex] = _failureMsg(AssistantFailureKind.offline, q);
+      } else {
+        onAccepted?.call();
+        next
+          ..add(AssistantMessage(true, q))
+          ..add(_failureMsg(AssistantFailureKind.offline, q));
+      }
+      state = state.copyWith(messages: next);
+      return !isRetry;
+    }
+
+    _backgroundedDuringAsk = _inBackground;
+    if (isRetry) {
+      final next = List<AssistantMessage>.of(state.messages);
+      next[replaceIndex] = const AssistantMessage(false, '', retrying: true);
+      state = state.copyWith(messages: next, busy: true);
+    } else {
+      state = state.copyWith(busy: true);
+    }
+
+    var shouldClearInput = false;
+    try {
+      await _ensurePrecheckReady();
+      final s = _settings;
+      final now = ref.read(nowProvider).value ?? DateTime.now();
+      final blocked = conversation.precheck(q, s, now);
+      if (blocked != null) {
+        _applyOutcomeMessage(
+          AssistantMessage(false, '', localizedText: _blockedMessage(blocked, s), error: true, outcome: blocked),
+          replaceIndex: isRetry ? replaceIndex : null,
+          replyOutcome: blocked,
+        );
+        return false;
+      }
+      if (!isRetry) {
+        shouldClearInput = true;
+        onAccepted?.call();
+        state = state.copyWith(messages: [...state.messages, AssistantMessage(true, q)]);
+      }
+      await _awaitContent();
+      final askNow = ref.read(nowProvider).value ?? DateTime.now();
+      final r = await conversation.ask(
+        q,
+        settings: _settings,
+        instruction: _buildInstruction(),
+        historyKey: _historyKey(),
+        now: askNow,
+        stamp: '[Current Cairo time: ${_cairoStamp()}]',
+      );
+      _applyOutcomeMessage(
+        _replyToMsg(r, q, s),
+        replaceIndex: isRetry ? replaceIndex : null,
+        replyOutcome: r.outcome,
+      );
+    } catch (e, st) {
+      debugPrint('Assistant error: ${e.runtimeType}');
+      final bgTimeout = isTimeoutAssistantError(e) && (_inBackground || _backgroundedDuringAsk);
+      if (!isUserFacingAssistantError(e) && !bgTimeout) {
+        ErrorReporting.capture(AssistantFailure.from(e, [q]), st, section: 'assistant');
+      }
+      final typed = classifyServerOutcome(e);
+      final msg = typed != null
+          ? AssistantMessage(false, '', localizedText: _blockedMessage(typed, _settings), error: true, outcome: typed)
+          : _failureMsg(classifyAssistantFailure(e), q);
+      _applyOutcomeMessage(msg, replaceIndex: isRetry ? replaceIndex : null, replyOutcome: typed);
+    } finally {
+      state = state.copyWith(busy: false, usageVersion: state.usageVersion + 1);
+    }
+    return shouldClearInput;
+  }
+}

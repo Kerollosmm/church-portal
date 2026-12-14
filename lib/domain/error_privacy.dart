@@ -94,13 +94,9 @@ String redact(String text, Iterable<String> secrets) {
 }
 
 const _expectedAssistantErrors = [
-  '429',
-  'quota',
-  'resource_exhausted',
-  'resource exhausted',
-  'rate limit',
-  'too many requests',
-  'billing',
+  'device_cap',
+  'ip_cap_minute',
+  'safety_blocked',
   'safety',
   // Model safety / prompt blocks only (not "blocked by the client" network errors).
   'blockreason',
@@ -116,9 +112,10 @@ bool _matchesExpectedAssistantError(Object e) {
   return _expectedAssistantErrors.any(t.contains);
 }
 
-/// Assistant failures the visitor already sees as a friendly message and
-/// that say nothing about a bug: quota / rate limits, billing, safety blocks.
-/// Not reported (they would only be noise).
+/// Assistant failures caused by expected per-visitor limits (`device_cap`,
+/// `ip_cap_minute`) or model safety blocks. Outages such as `billing`,
+/// `global_cap`, and upstream `429` / `resource_exhausted` are NOT suppressed
+/// so maintainers detect production incidents immediately (ADR-034, ADR-196).
 bool isUserFacingAssistantError(Object e) => e is! TimeoutException && _matchesExpectedAssistantError(e);
 
 /// Keys of form / free-text data that are never sent, wherever they appear

@@ -314,3 +314,54 @@ describe('cf_push_worker scheduled grounding refresh', () => {
     }
   });
 });
+
+describe('PR-15.1: worker Sentry metadata, FCM redaction, cooldown, and fetch 500 fallback', () => {
+  test('buildSentryStoreRequest includes environment/release and scrubs 100+ char FCM tokens', () => {
+    const fcm = `fcmPrefix:${'A1b2C3d4E5'.repeat(12)}`;
+    const req = buildSentryStoreRequest(
+      'https://pub@o456.ingest.us.sentry.io/789',
+      new Error(`push failed for ${fcm}`),
+      'push_queue_http',
+      { level: 'error', environment: 'staging', release: 'cf-ver-99' },
+    );
+    const body = JSON.parse(req.body);
+    assert.equal(body.environment, 'staging');
+    assert.equal(body.release, 'cf-ver-99');
+    assert.equal(body.message.includes(fcm), false);
+    assert.ok(body.message.includes('[REDACTED_TOKEN]'));
+  });
+
+  test('fetch() catches unhandled exceptions, reports to Sentry via ctx.waitUntil, and returns 500 JSON with CORS', async () => {
+    const origFetch = globalThis.fetch;
+    const origErr = console.error;
+    const sentryCalls = [];
+    const pending = [];
+    console.error = () => {};
+    globalThis.fetch = async (url, init) => {
+      sentryCalls.push({ url, body: JSON.parse(init.body) });
+      return new Response('{}', { status: 200 });
+    };
+    try {
+      const badReq = {
+        url: 'https://worker.example/push-queue',
+        get method() { throw new Error('unexpected stream crash'); },
+        headers: { get: (k) => (k === 'origin' ? 'https://maximos-domadios-church.web.app' : null) },
+      };
+      const res = await worker.fetch(
+        badReq,
+        { SENTRY_DSN: 'https://pub@o456.ingest.us.sentry.io/789', CF_VERSION_METADATA: { id: 'ver-500' } },
+        { waitUntil: (p) => pending.push(p) },
+      );
+      await Promise.all(pending);
+      assert.equal(res.status, 500);
+      assert.equal(res.headers.get('access-control-allow-origin'), 'https://maximos-domadios-church.web.app');
+      assert.equal(JSON.parse(await res.text()).error, 'internal_error');
+      assert.equal(sentryCalls.length, 1);
+      assert.equal(sentryCalls[0].body.tags.section, 'push_queue_http');
+      assert.equal(sentryCalls[0].body.release, 'ver-500');
+    } finally {
+      globalThis.fetch = origFetch;
+      console.error = origErr;
+    }
+  });
+});

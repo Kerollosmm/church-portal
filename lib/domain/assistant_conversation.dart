@@ -25,6 +25,70 @@ class AssistantTurn {
   const AssistantTurn(this.user, this.text);
 }
 
+/// Binding quota scope reported by the Cloudflare Worker (`X-Assistant-Quota-Scope`).
+enum ServerQuotaScope {
+  device,
+  ipDay,
+  ipMinute,
+  global;
+
+  static ServerQuotaScope? tryParse(String? raw) => switch (raw?.trim().toLowerCase()) {
+        'device' => device,
+        'ip_day' => ipDay,
+        'ip_minute' => ipMinute,
+        'global' => global,
+        _ => null,
+      };
+}
+
+/// Lightweight, non-PII quota snapshot parsed from Worker response headers.
+class ServerQuotaSnapshot {
+  final int remaining;
+  final int limit;
+  final ServerQuotaScope scope;
+  final int? retryAfterSeconds;
+
+  const ServerQuotaSnapshot({
+    required this.remaining,
+    required this.limit,
+    required this.scope,
+    this.retryAfterSeconds,
+  });
+
+  static ServerQuotaSnapshot? tryParseHeaders({
+    String? remaining,
+    String? limit,
+    String? scope,
+    String? retryAfter,
+  }) {
+    final rem = int.tryParse((remaining ?? '').trim());
+    final lim = int.tryParse((limit ?? '').trim());
+    final parsedScope = ServerQuotaScope.tryParse(scope);
+    if (rem == null || lim == null || rem < 0 || lim <= 0 || parsedScope == null) return null;
+    final retry = int.tryParse((retryAfter ?? '').trim());
+    return ServerQuotaSnapshot(
+      remaining: rem,
+      limit: lim,
+      scope: parsedScope,
+      retryAfterSeconds: retry != null && retry > 0 ? retry : null,
+    );
+  }
+}
+
+/// Pure-Dart contract implemented by `AssistantWorkerException` so domain
+/// classification reads structured codes and quota headers without `dart:io`.
+abstract class AssistantStructuredError implements Exception {
+  int get statusCode;
+  String get code;
+  ServerQuotaSnapshot? get quota;
+}
+
+/// Optional interface implemented by backends (such as [WorkerAssistantModel])
+/// that expose non-PII server quota headers alongside replies.
+abstract class AssistantQuotaAware {
+  ServerQuotaSnapshot? get lastServerQuota;
+}
+
 /// The generative model behind the assistant. The app uses Firebase AI
 /// Logic (`lib/data/assistant_model.dart`); tests use a fake.
 abstract class AssistantModel {
@@ -62,6 +126,18 @@ enum AssistantOutcome {
 
   /// This device used up today's questions (Cairo day); nothing was sent.
   rateLimitedDay,
+
+  /// Server shared-network per-minute cap reached (`ip_cap_minute`).
+  serverRateLimitedMinute,
+
+  /// Server shared-network daily cap reached (`ip_cap_day` / `ip_cap`).
+  serverRateLimitedDay,
+
+  /// Server global daily cap or upstream billing/quota outage.
+  serverBusyOrQuota,
+
+  /// Model safety filter blocked the prompt or response.
+  safetyBlocked,
 
   /// The model flagged a faith / church question the data does not answer
   /// ([sourceSearchToken]): the app shows the faith reply + search links.
@@ -215,6 +291,11 @@ const _nonRetryableTokens = [
   'global_cap',
   'device_cap',
   'ip_cap',
+  'ip_cap_day',
+  'ip_cap_minute',
+  'upstream_billing',
+  'upstream_rate_limit',
+  'safety_blocked',
   '429',
   'quota',
   'resource_exhausted',
@@ -228,6 +309,40 @@ const _nonRetryableTokens = [
   'blocked',
   'billing',
 ];
+
+const _safetyOutcomeTokens = [
+  'safety_blocked',
+  'safety',
+  'blockreason',
+  'block_reason',
+  'blocked due to',
+  'prompt was blocked',
+  'response was blocked',
+  'candidate was blocked',
+];
+
+/// Maps structured Worker codes (and web Firebase AI Logic quota/billing/safety
+/// rejections) to a typed non-retryable [AssistantOutcome]. Returns `null` for
+/// transport/generic errors handled via [classifyAssistantFailure].
+AssistantOutcome? classifyServerOutcome(Object error) {
+  if (error is AssistantStructuredError) {
+    return switch (error.code) {
+      'ip_cap_minute' => AssistantOutcome.serverRateLimitedMinute,
+      'ip_cap_day' || 'ip_cap' => AssistantOutcome.serverRateLimitedDay,
+      'device_cap' => AssistantOutcome.rateLimitedDay,
+      'global_cap' || 'upstream_billing' || 'upstream_rate_limit' => AssistantOutcome.serverBusyOrQuota,
+      'safety_blocked' => AssistantOutcome.safetyBlocked,
+      _ => null,
+    };
+  }
+  final t = error.toString().toLowerCase();
+  if (t.contains('ip_cap_minute')) return AssistantOutcome.serverRateLimitedMinute;
+  if (t.contains('ip_cap_day') || t.contains('ip_cap')) return AssistantOutcome.serverRateLimitedDay;
+  if (t.contains('device_cap')) return AssistantOutcome.rateLimitedDay;
+  if (t.contains('global_cap') || t.contains('billing')) return AssistantOutcome.serverBusyOrQuota;
+  if (_safetyOutcomeTokens.any(t.contains)) return AssistantOutcome.safetyBlocked;
+  return null;
+}
 
 /// Classifies an assistant failure into a typed [AssistantFailureKind].
 /// Checks [isTimeoutAssistantError] first so timeout durations whose microsecond
@@ -407,11 +522,24 @@ class AssistantConversation {
   final AssistantRateLimiter limiter = AssistantRateLimiter();
   String? _historyKey;
   int _inFlight = 0;
+  ServerQuotaSnapshot? _lastServerQuota;
 
   /// Models that failed as unavailable this session (not retried).
   final Set<String> _badModels = {};
 
   List<AssistantTurn> get history => List.unmodifiable(_history);
+
+  ServerQuotaSnapshot? get _backendQuota =>
+      backend is AssistantQuotaAware ? (backend as AssistantQuotaAware).lastServerQuota : null;
+
+  /// Latest non-PII server quota snapshot observed from the backend (null on web).
+  ServerQuotaSnapshot? get lastServerQuota => _lastServerQuota ?? _backendQuota;
+
+  /// Clears replayed multi-turn history without resetting daily or per-minute limits.
+  void clearHistory() {
+    _history.clear();
+    _historyKey = null;
+  }
 
   /// Checks [question] without sending it.
   AssistantOutcome? precheck(String question, AssistantSettings s, DateTime now) {
@@ -447,21 +575,25 @@ class AssistantConversation {
     ));
     final dayBefore = limiter.currentDay;
     _inFlight++;
-    final ({String text, AssistantFailureKind? failureKind}) result;
+    final ({String text, AssistantOutcome? outcome, AssistantFailureKind? failureKind}) result;
     try {
       result = await _runWithRetry(settings, payload, [q, prompt]);
     } finally {
       _inFlight--;
     }
+    if (result.outcome != null) {
+      return AssistantReply(result.outcome!);
+    }
     if (result.text.isEmpty) {
       return AssistantReply.error(result.failureKind ?? AssistantFailureKind.generic);
     }
+    _lastServerQuota = _backendQuota ?? _lastServerQuota;
     // Count only usable responses; guard newer days written while in flight without blocking clock corrections.
     limiter.record(now, preserveNewer: limiter.currentDay != dayBefore);
     return _buildSuccessfulReply(result.text, prompt, settings, arabic);
   }
 
-  Future<({String text, AssistantFailureKind? failureKind})> _runWithRetry(
+  Future<({String text, AssistantOutcome? outcome, AssistantFailureKind? failureKind})> _runWithRetry(
     AssistantSettings settings,
     AssistantRequest payload,
     List<String> secrets,
@@ -486,13 +618,18 @@ class AssistantConversation {
         text = (await _generate(settings, payload))?.trim() ?? '';
         lastError = null;
       } catch (e, st) {
+        if (e is AssistantStructuredError && e.quota != null) {
+          _lastServerQuota = e.quota;
+        }
         wasBackgrounded = wasBackgrounded || (isBackgrounded?.call() ?? false);
         if (isTimeoutAssistantError(e) && wasBackgrounded) {
-          return (text: '', failureKind: AssistantFailureKind.timeout);
+          return (text: '', outcome: null, failureKind: AssistantFailureKind.timeout);
         }
         if (!isRetryableAssistantError(e)) {
           _report(e, st, secrets, wasBackgrounded: wasBackgrounded);
-          return (text: '', failureKind: classifyAssistantFailure(e));
+          final typed = classifyServerOutcome(e);
+          if (typed != null) return (text: '', outcome: typed, failureKind: null);
+          return (text: '', outcome: null, failureKind: classifyAssistantFailure(e));
         }
         lastError = (e, st);
         text = '';
@@ -500,9 +637,9 @@ class AssistantConversation {
     }
     if (text.isEmpty && lastError != null) {
       _report(lastError.$1, lastError.$2, secrets, wasBackgrounded: wasBackgrounded);
-      return (text: '', failureKind: classifyAssistantFailure(lastError.$1));
+      return (text: '', outcome: null, failureKind: classifyAssistantFailure(lastError.$1));
     }
-    return (text: text, failureKind: text.isEmpty ? AssistantFailureKind.generic : null);
+    return (text: text, outcome: null, failureKind: text.isEmpty ? AssistantFailureKind.generic : null);
   }
 
   AssistantReply _buildSuccessfulReply(
