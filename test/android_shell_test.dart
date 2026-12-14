@@ -389,6 +389,25 @@ void main() {
       expect(find.text('HomeScreen'), findsOneWidget);
     });
 
+    testWidgets('readings AppBar back arrow goes directly to Home instead of stepping back', (tester) async {
+      tester.view.physicalSize = const Size(400, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(buildHistoryApp(initialLocation: '/mass-schedule'));
+      await tester.pumpAndSettle();
+
+      historyRouter.go('/readings/2026-04-12?tab=katameros');
+      await tester.pumpAndSettle();
+      historyRouter.go('/readings/2026-04-13?tab=katameros');
+      await tester.pumpAndSettle();
+      expect(find.text('Reading:2026-04-13:katameros'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('backHome')));
+      await tester.pumpAndSettle();
+      expect(find.text('HomeScreen'), findsOneWidget);
+    });
+
     testWidgets('cross-page and related item hops step back through stack without loops', (tester) async {
       tester.view.physicalSize = const Size(400, 800);
       tester.view.devicePixelRatio = 1;
