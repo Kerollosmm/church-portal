@@ -299,6 +299,98 @@ void main() {
       expect(decision, isNotNull);
       expect(decision!.hasUpdate, isFalse);
     });
+
+    test('checkForUpdate returns forced update from version.json even when installApkBuild is stale (0 or 7)',
+        () async {
+      SharedPreferences.setMockInitialValues({});
+
+      final manifestData = {
+        'schema': 1,
+        'version': '1.0.7',
+        'build': 8,
+        'minSupportedBuild': 8,
+        'publishedAt': '2026-12-04T10:00:00Z',
+        'notesAr': 'تحديث إلزامي',
+        'notesEn': 'Required update',
+        'certSha256': 'AA:BB',
+        'apks': {
+          'arm64-v8a': {
+            'url': 'https://example.com/app-arm64.apk',
+            'sha256': 'abc',
+            'size': 12345,
+          },
+        },
+      };
+
+      testServer.listen((HttpRequest request) {
+        request.response.statusCode = HttpStatus.ok;
+        request.response.headers.contentType = ContentType.json;
+        request.response.write(jsonEncode(manifestData));
+        request.response.close();
+      });
+
+      final updater = AppUpdater(
+        cacheDirectory: tempDir,
+        defaultManifestUrl: 'http://${testServer.address.host}:${testServer.port}/version.json',
+      );
+
+      for (final staleBuild in [null, 0, 7]) {
+        final decision = await updater.checkForUpdate(
+          currentBuild: 7,
+          installApkBuild: staleBuild,
+        );
+        expect(decision, isNotNull);
+        expect(decision!.hasUpdate, isTrue);
+        expect(decision.isForced, isTrue);
+        expect(decision.targetBuild, 8);
+      }
+    });
+
+    test('updateDecisionProvider resolves forced update from manifest without gating on installApkBuild', () async {
+      SharedPreferences.setMockInitialValues({});
+      final manifestData = {
+        'schema': 1,
+        'version': '1.0.7',
+        'build': 8,
+        'minSupportedBuild': 8,
+        'publishedAt': '2026-12-04T10:00:00Z',
+        'notesAr': 'تحديث إلزامي',
+        'notesEn': 'Required update',
+        'certSha256': 'AA:BB',
+        'apks': {
+          'arm64-v8a': {
+            'url': 'https://example.com/app-arm64.apk',
+            'sha256': 'abc',
+            'size': 12345,
+          },
+        },
+      };
+
+      testServer.listen((HttpRequest request) {
+        request.response.statusCode = HttpStatus.ok;
+        request.response.headers.contentType = ContentType.json;
+        request.response.write(jsonEncode(manifestData));
+        request.response.close();
+      });
+
+      final updater = _SupportedAppUpdater(
+        cacheDirectory: tempDir,
+        defaultManifestUrl: 'http://${testServer.address.host}:${testServer.port}/version.json',
+      );
+      final container = ProviderContainer(
+        overrides: [
+          appUpdaterProvider.overrideWithValue(updater),
+          currentAppBuildProvider.overrideWith((ref) async => 7),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final decision = await container.read(updateDecisionProvider.future);
+      expect(decision, isNotNull);
+      expect(decision!.hasUpdate, isTrue);
+      expect(decision.isForced, isTrue);
+      expect(decision.targetBuild, 8);
+    });
   });
 
   group('UpdateBanner widget tests', () {
@@ -325,7 +417,7 @@ void main() {
       );
     }
 
-    testWidgets('renders banner with version and action buttons when update available', (tester) async {
+    testWidgets('optional update shows dismissible banner and does not auto-open UpdateSheet', (tester) async {
       const decision = UpdateDecision(
         hasUpdate: true,
         forced: false,
@@ -340,6 +432,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byKey(const Key('appUpdateBanner')), findsOneWidget);
+      expect(find.byType(UpdateSheet), findsNothing);
       expect(find.textContaining('2.1.0'), findsOneWidget);
       expect(find.text('تحديث الآن'), findsOneWidget);
       expect(find.byKey(const Key('dismissUpdateButton')), findsOneWidget);
@@ -414,7 +507,7 @@ void main() {
       expect(find.byKey(const Key('startDownloadButton')), findsOneWidget);
     });
 
-    testWidgets('forced update opens modal sheet with non-dismissible barrier', (tester) async {
+    testWidgets('forced update auto-opens modal sheet with non-dismissible barrier without tap', (tester) async {
       const forcedDecision = UpdateDecision(
         hasUpdate: true,
         forced: true,
@@ -426,14 +519,88 @@ void main() {
       await tester.pumpWidget(buildBannerWrapper(decision: forcedDecision));
       await tester.pumpAndSettle();
 
-      await tester.tap(find.byKey(const Key('updateNowButton')));
-      await tester.pumpAndSettle();
-
       expect(find.byType(UpdateSheet), findsOneWidget);
       final modalBarrierFinder = find.byType(ModalBarrier);
       expect(modalBarrierFinder, findsWidgets);
       final barrier = tester.widget<ModalBarrier>(modalBarrierFinder.last);
       expect(barrier.dismissible, isFalse);
+    });
+
+    testWidgets('repeated rebuilds while forced UpdateSheet is open do not stack duplicate sheets', (tester) async {
+      const forcedDecision = UpdateDecision(
+        hasUpdate: true,
+        forced: true,
+        targetVersion: '2.1.0',
+        targetBuild: 210,
+        asset: ApkAsset(url: 'https://example.com/test.apk', sha256: 'abc', size: 1000),
+      );
+
+      late StateSetter triggerRebuild;
+      var tick = 0;
+
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            locale: const Locale('ar'),
+            theme: buildTheme(const Locale('ar')),
+            supportedLocales: const [Locale('ar'), Locale('en')],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            home: StatefulBuilder(
+              builder: (context, setState) {
+                triggerRebuild = setState;
+                return Scaffold(
+                  body: Column(
+                    children: [
+                      const UpdateBanner(decision: forcedDecision, autoStartDownload: false),
+                      Text('tick-$tick'),
+                    ],
+                  ),
+                );
+              },
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(UpdateSheet), findsOneWidget);
+
+      for (var i = 1; i <= 3; i++) {
+        triggerRebuild(() => tick = i);
+        await tester.pumpAndSettle();
+      }
+      expect(find.byType(UpdateSheet), findsOneWidget);
+    });
+
+    testWidgets('hideBanner hides banner strip but still auto-opens forced UpdateSheet', (tester) async {
+      const forcedDecision = UpdateDecision(
+        hasUpdate: true,
+        forced: true,
+        targetVersion: '2.1.0',
+        targetBuild: 210,
+        asset: ApkAsset(url: 'https://example.com/test.apk', sha256: 'abc', size: 1000),
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            locale: const Locale('ar'),
+            theme: buildTheme(const Locale('ar')),
+            supportedLocales: const [Locale('ar'), Locale('en')],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            home: const Scaffold(
+              body: UpdateBanner(
+                decision: forcedDecision,
+                autoStartDownload: false,
+                hideBanner: true,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('appUpdateBanner')), findsNothing);
+      expect(find.byType(UpdateSheet), findsOneWidget);
     });
 
     testWidgets('standalone UpdateSheet registers localized strings cleanly', (tester) async {
@@ -478,9 +645,6 @@ void main() {
       );
 
       await tester.pumpWidget(buildBannerWrapper(decision: forcedDecision));
-      await tester.pumpAndSettle();
-
-      await tester.tap(find.byKey(const Key('updateNowButton')));
       await tester.pumpAndSettle();
       expect(find.byType(UpdateSheet), findsOneWidget);
 
@@ -557,6 +721,13 @@ void main() {
 }
 
 class _RealHttpOverrides extends HttpOverrides {}
+
+class _SupportedAppUpdater extends AppUpdater {
+  _SupportedAppUpdater({super.cacheDirectory, super.defaultManifestUrl});
+
+  @override
+  bool get isSupported => true;
+}
 
 class _FakeResumeAppUpdater extends AppUpdater {
   bool canInstall = false;

@@ -35,7 +35,7 @@ void main() {
   });
 
   group('UpdateDecision logic', () {
-    test('returns none when installApkBuild <= currentBuild', () {
+    test('returns none when manifest build <= currentBuild', () {
       final decision = decideUpdate(
         currentBuild: 3,
         installApkBuild: 3,
@@ -44,10 +44,9 @@ void main() {
       expect(decision.hasUpdate, isFalse);
     });
 
-    test('returns update when installApkBuild > currentBuild and manifest matches', () {
+    test('returns update when manifest build > currentBuild even without installApkBuild', () {
       final decision = decideUpdate(
         currentBuild: 1,
-        installApkBuild: 3,
         manifest: sampleManifest,
         abi: 'arm64-v8a',
       );
@@ -59,13 +58,15 @@ void main() {
       expect(decision.asset!.url, contains('church-portal-arm64.apk'));
     });
 
-    test('returns none when manifest build does not equal installApkBuild', () {
+    test('evaluates manifest directly even when installApkBuild drifts from manifest build', () {
       final decision = decideUpdate(
         currentBuild: 1,
-        installApkBuild: 4, // admin saved 4, manifest is still build 3
+        installApkBuild: 4, // admin value drifted from manifest build 3
         manifest: sampleManifest,
       );
-      expect(decision.hasUpdate, isFalse);
+      expect(decision.hasUpdate, isTrue);
+      expect(decision.forced, isFalse);
+      expect(decision.targetBuild, 3);
     });
 
     test('respects user dismissal when not forced', () {
@@ -146,14 +147,19 @@ void main() {
         expect(decision, same(UpdateDecision.none));
       });
 
-      test('returns UpdateDecision.none when installApkBuild < 8 even if minSupportedBuild == 8', () {
-        final decision = decideUpdate(
-          currentBuild: 7,
-          installApkBuild: 7,
-          manifest: release107Manifest,
-        );
-        expect(decision.hasUpdate, isFalse);
-        expect(decision, same(UpdateDecision.none));
+      test('forces update when installApkBuild is stale (0 or 7) and minSupportedBuild == 8', () {
+        for (final staleInstallApkBuild in [null, 0, 7]) {
+          final decision = decideUpdate(
+            currentBuild: 7,
+            installApkBuild: staleInstallApkBuild,
+            manifest: release107Manifest,
+            dismissedBuild: 8,
+          );
+          expect(decision.hasUpdate, isTrue, reason: 'installApkBuild=$staleInstallApkBuild');
+          expect(decision.isForced, isTrue, reason: 'installApkBuild=$staleInstallApkBuild');
+          expect(decision.targetBuild, 8, reason: 'installApkBuild=$staleInstallApkBuild');
+          expect(decision.targetVersion, '1.0.7', reason: 'installApkBuild=$staleInstallApkBuild');
+        }
       });
     });
   });

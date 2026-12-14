@@ -169,21 +169,18 @@ String shippedApkAbi(String raw) {
 }
 
 /// Evaluates whether an update banner should be shown to the user.
+///
+/// `/app/android/version.json` ([manifest]) is the single source of truth for
+/// Android updates (ADR-192); [installApkBuild] is retained as an optional
+/// parameter for call-site compatibility and does not gate the decision.
 UpdateDecision decideUpdate({
   required int currentBuild,
-  required int installApkBuild,
+  int? installApkBuild,
   UpdateManifest? manifest,
   int? dismissedBuild,
   String abi = 'arm64-v8a',
 }) {
-  // If the admin haven't bumped the build above our current build, nothing to do.
-  if (installApkBuild <= currentBuild) {
-    return UpdateDecision.none;
-  }
-
-  // If manifest is missing or its build does not match the admin-announced build,
-  // the release files are not live yet.
-  if (manifest == null || manifest.build != installApkBuild) {
+  if (manifest == null || manifest.build <= currentBuild) {
     return UpdateDecision.none;
   }
 

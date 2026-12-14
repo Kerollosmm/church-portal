@@ -7,7 +7,13 @@ import '../../domain/app_update.dart';
 class UpdateBanner extends StatelessWidget {
   final UpdateDecision? decision;
   final bool autoStartDownload;
-  const UpdateBanner({super.key, this.decision, this.autoStartDownload = true});
+  final bool hideBanner;
+  const UpdateBanner({
+    super.key,
+    this.decision,
+    this.autoStartDownload = true,
+    this.hideBanner = false,
+  });
 
   static Future<void> showUpdateSheet(
     BuildContext context,

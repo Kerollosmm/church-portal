@@ -875,16 +875,9 @@ final updateDecisionProvider = FutureProvider<UpdateDecision?>((ref) async {
   final updater = ref.watch(appUpdaterProvider);
   if (!updater.isSupported) return null;
 
-  final installSettings = ref.watch(installSettingsProvider);
-  final installApkBuild = installSettings.apkBuild;
   final currentBuild = await ref.watch(currentAppBuildProvider.future);
 
-  if (installApkBuild <= currentBuild) return null;
-
-  return updater.checkForUpdate(
-    currentBuild: currentBuild,
-    installApkBuild: installApkBuild,
-  );
+  return updater.checkForUpdate(currentBuild: currentBuild);
 });
 
 

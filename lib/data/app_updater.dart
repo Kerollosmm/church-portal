@@ -54,7 +54,7 @@ class AppUpdater {
   /// Checks whether an in-app update should be offered.
   Future<UpdateDecision?> checkForUpdate({
     required int currentBuild,
-    required int installApkBuild,
+    int? installApkBuild,
     String? manifestUrl,
   }) =>
       _impl.checkForUpdate(
