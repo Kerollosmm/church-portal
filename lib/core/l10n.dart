@@ -307,6 +307,7 @@ const Map<String, List<String>> _strings = {
   'shareWhatsapp': ['مشاركة على واتساب', 'Share on WhatsApp'],
   'linkCopied': ['تم نسخ الرابط', 'Link copied'],
   'linkCopyFailed': ['تعذّر نسخ الرابط: {u}', 'Could not copy the link: {u}'],
+  'addressCopyFailed': ['تعذّر نسخ العنوان: {a}', 'Could not copy the address: {a}'],
   'shareCancelledHint': ['لم تكتمل المشاركة', 'Share did not complete'],
   'relatedItems': ['من نفس القسم', 'More in this section'],
   'whatsappGroup': ['مجموعة واتساب', 'WhatsApp group'],

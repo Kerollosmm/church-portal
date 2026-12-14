@@ -101,10 +101,21 @@ class _InfoColumn extends StatelessWidget {
   bool get _hasSocials =>
       [s.whatsappChannel, s.whatsapp, s.facebook, s.youtube, s.instagram].any((u) => u.isNotEmpty);
 
-  Widget _buildAddressActions(BuildContext context, String address) => Wrap(
-        spacing: 8,
-        runSpacing: 8,
-        children: [
+  bool get _hasDestination {
+    if (s.mapsQuery.trim().isNotEmpty) return true;
+    if (s.lat != null && s.lng != null) return true;
+    return s.addressAr.trim().isNotEmpty;
+  }
+
+  Widget? _buildAddressActions(BuildContext context, String address) {
+    final hasDirections = _hasDestination;
+    final hasAddress = address.isNotEmpty;
+    if (!hasDirections && !hasAddress) return null;
+    return Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      children: [
+        if (hasDirections) ...[
           FilledButton.icon(
             key: const Key('addressDirectionsBtn'),
             onPressed: () => openUrl(mapsDirectionsUrl(s)),
@@ -117,29 +128,32 @@ class _InfoColumn extends StatelessWidget {
             icon: const Icon(Icons.location_on_outlined),
             label: Text(context.tr('openInMaps')),
           ),
-          if (address.isNotEmpty)
-            OutlinedButton.icon(
-              key: const Key('addressCopyBtn'),
-              style: OutlinedButton.styleFrom(
-                backgroundColor: context.pal.surfaceAlt,
-                foregroundColor: context.pal.ink,
-                side: BorderSide(color: context.pal.hairline),
-              ),
-              onPressed: () => copyTextWithFeedback(
-                context,
-                text: address,
-                copiedMessage: context.tr('copied'),
-                copyFailedMessage: address,
-              ),
-              icon: const Icon(Icons.copy_rounded, size: 18),
-              label: Text(context.tr('copyAddress')),
-            ),
         ],
-      );
+        if (hasAddress)
+          OutlinedButton.icon(
+            key: const Key('addressCopyBtn'),
+            style: OutlinedButton.styleFrom(
+              backgroundColor: context.pal.surfaceAlt,
+              foregroundColor: context.pal.ink,
+              side: BorderSide(color: context.pal.hairline),
+            ),
+            onPressed: () => copyTextWithFeedback(
+              context,
+              text: address,
+              copiedMessage: context.tr('copied'),
+              copyFailedMessage: context.tr('addressCopyFailed', {'a': address}),
+            ),
+            icon: const Icon(Icons.copy_rounded, size: 18),
+            label: Text(context.tr('copyAddress')),
+          ),
+      ],
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
-    final address = context.pick(s.addressAr, s.addressEn);
+    final address = context.pick(s.addressAr, s.addressEn).trim();
+    final addressActions = _buildAddressActions(context, address);
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       if (showInfo && s.phones.isNotEmpty) ...[
       Card(
@@ -211,8 +225,10 @@ class _InfoColumn extends StatelessWidget {
             Text(context.tr('transport'), style: const TextStyle(fontWeight: FontWeight.w800)),
             const SizedBox(height: 4),
             IconLine(Icons.directions_bus_outlined, context.pick(s.transportAr, s.transportEn)),
-            const SizedBox(height: 12),
-            _buildAddressActions(context, address),
+            if (addressActions != null) ...[
+              const SizedBox(height: 12),
+              addressActions,
+            ],
           ]),
         ),
       ),
