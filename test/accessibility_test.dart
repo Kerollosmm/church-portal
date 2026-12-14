@@ -708,6 +708,85 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.descendant(of: find.byType(SkeletonBox), matching: find.byType(AnimatedBuilder)), findsNothing);
     });
+
+    void expectAllSemanticLinksHaveUrl(WidgetTester tester, {required String route}) {
+      final linkSemantics = find.byWidgetPredicate((w) => w is Semantics && w.properties.link == true);
+      expect(linkSemantics, findsWidgets, reason: 'Expected at least one semantic link on $route');
+      for (final element in linkSemantics.evaluate()) {
+        final widget = element.widget as Semantics;
+        final uri = widget.properties.linkUrl;
+        expect(uri, isNotNull, reason: 'Semantics(link: true) on $route must set linkUrl');
+        expect(uri!.path, isNotEmpty, reason: 'Semantics(link: true) linkUrl on $route must have a non-empty path');
+        final node = tester.getSemantics(find.byWidget(widget));
+        expect(node.linkUrl, uri, reason: 'Rendered SemanticsNode on $route should expose linkUrl=$uri');
+      }
+    }
+
+    testWidgets('AppShell logo link exposes linkUrl "/" in semantics tree', (tester) async {
+      final handle = tester.ensureSemantics();
+      try {
+        await _pumpApp(tester, size: const Size(1200, 1600));
+        expectAllSemanticLinksHaveUrl(tester, route: '/');
+        final sealLink = find.ancestor(
+          of: find.byKey(const Key('sealTabHome')),
+          matching: find.byWidgetPredicate((w) => w is Semantics && w.properties.link == true),
+        );
+        expect(sealLink, findsOneWidget);
+        expect(tester.widget<Semantics>(sealLink).properties.linkUrl, Uri.parse('/'));
+        expect(tester.getSemantics(sealLink).linkUrl, Uri.parse('/'));
+      } finally {
+        handle.dispose();
+      }
+    });
+
+    testWidgets('DetailsLink exposes matching route linkUrl on /church-education', (tester) async {
+      final handle = tester.ensureSemantics();
+      try {
+        final (router, _) = await _pumpApp(tester, size: const Size(1200, 3000));
+        router.go('/church-education');
+        await tester.pumpAndSettle();
+        expectAllSemanticLinksHaveUrl(tester, route: '/church-education');
+        final detailsLinks = find.byType(DetailsLink);
+        expect(detailsLinks, findsWidgets);
+        for (final element in detailsLinks.evaluate()) {
+          final detailsLink = element.widget as DetailsLink;
+          final sem = find.descendant(
+            of: find.byWidget(detailsLink),
+            matching: find.byWidgetPredicate((w) => w is Semantics && w.properties.link == true),
+          );
+          expect(sem, findsOneWidget);
+          expect(tester.widget<Semantics>(sem).properties.linkUrl, Uri.parse(detailsLink.path));
+          expect(tester.getSemantics(sem).linkUrl, Uri.parse(detailsLink.path));
+        }
+      } finally {
+        handle.dispose();
+      }
+    });
+
+    testWidgets('_RelatedLink exposes matching route linkUrl on item detail page', (tester) async {
+      final handle = tester.ensureSemantics();
+      try {
+        final (router, _) = await _pumpApp(tester, size: const Size(1200, 3000));
+        router.go('/church-education/angels');
+        await tester.pumpAndSettle();
+        expectAllSemanticLinksHaveUrl(tester, route: '/church-education/angels');
+        final relatedInkWell = find.byKey(const ValueKey('relatedLink-primary'));
+        expect(relatedInkWell, findsOneWidget);
+        final relatedSem = find.ancestor(
+          of: relatedInkWell,
+          matching: find.byWidgetPredicate((w) => w is Semantics && w.properties.link == true),
+        );
+        expect(relatedSem, findsOneWidget);
+        expect(tester.widget<Semantics>(relatedSem).properties.linkUrl, Uri.parse('/church-education/primary'));
+        expect(tester.getSemantics(relatedSem).linkUrl, Uri.parse('/church-education/primary'));
+        await tester.ensureVisible(relatedInkWell);
+        await tester.tap(relatedInkWell);
+        await tester.pumpAndSettle();
+        expect(_location(router), anyOf('/church-education/primary', '/church-education/primary?lang=en'));
+      } finally {
+        handle.dispose();
+      }
+    });
   });
 
   group('content fixes', () {
