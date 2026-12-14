@@ -1031,7 +1031,7 @@ void main() {
       expect(model.calls.single.instruction, contains('use only simple Markdown'));
     });
 
-    testWidgets('the daily device limit shows a friendly message with the contact link and sends nothing more',
+    testWidgets('the daily device limit disables the composer, shows the contact banner, and sends nothing more',
         (tester) async {
       final usage = MemoryUsageStore();
       final model = await pump(tester, settings: AssistantSettings.fromMap({'perDay': 1}), reply: 'At 7 AM.', usage: usage);
@@ -1040,23 +1040,19 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('At 7 AM.'), findsOneWidget);
       expect(usage.read().count, 1);
-      await tester.enterText(find.byKey(const Key('askInput')), 'And vespers?');
-      await tester.tap(find.byTooltip('Send'));
-      await tester.pumpAndSettle();
-      expect(find.textContaining("today's limit of 1 questions"), findsOneWidget);
-      expect(find.textContaining('It resets at midnight'), findsOneWidget);
-      final link = _spansIn(tester).firstWhere((s) => s.text == 'contact page');
-      expect(link.recognizer, isNotNull);
+      expect(find.byKey(const Key('askQuotaExhaustedBanner')), findsOneWidget);
+      expect(find.textContaining('Daily limit reached (1)'), findsOneWidget);
+      expect(find.byKey(const Key('askQuotaContactButton')), findsOneWidget);
+      expect(tester.widget<TextField>(find.byKey(const Key('askInput'))).enabled, isFalse);
       expect(model.calls, hasLength(1));
     });
 
     testWidgets('a used-up device stays blocked after reopening the page', (tester) async {
       final usage = MemoryUsageStore(usage: DailyUsage(cairoDayKey(DateTime.now()), 3));
       final model = await pump(tester, reply: 'At 7 AM.', usage: usage);
-      await tester.enterText(find.byKey(const Key('askInput')), 'When is mass?');
-      await tester.tap(find.byTooltip('Send'));
-      await tester.pumpAndSettle();
-      expect(find.textContaining("today's limit of 3 questions"), findsOneWidget);
+      expect(find.byKey(const Key('askQuotaExhaustedBanner')), findsOneWidget);
+      expect(find.textContaining('Daily limit reached (3)'), findsOneWidget);
+      expect(tester.widget<TextField>(find.byKey(const Key('askInput'))).enabled, isFalse);
       expect(model.calls, isEmpty);
     });
 
@@ -1088,16 +1084,14 @@ void main() {
       expect(find.byType(ActionChip), findsOneWidget);
     });
 
-    // ADR-051 (issue 6): Arabic-Indic digits in the Arabic limit message.
+    // ADR-051 (issue 6): Arabic-Indic digits in the Arabic limit banner.
     testWidgets('the Arabic daily-limit message uses Arabic-Indic digits', (tester) async {
       final usage = MemoryUsageStore(usage: DailyUsage(cairoDayKey(DateTime.now()), 6));
       final model = await pump(tester,
           settings: AssistantSettings.fromMap({'perDay': 6}), reply: 'x', usage: usage, locale: 'ar');
-      await tester.enterText(find.byKey(const Key('askInput')), 'متى القداس؟');
-      await tester.tap(find.byTooltip('إرسال'));
-      await tester.pumpAndSettle();
-      expect(find.textContaining('وصلت إلى حد الأسئلة اليومي (٦)'), findsOneWidget);
+      expect(find.textContaining('انتهى الحد اليومي (٦)'), findsOneWidget);
       expect(find.textContaining('(6)'), findsNothing);
+      expect(tester.widget<TextField>(find.byKey(const Key('askInput'))).enabled, isFalse);
       expect(model.calls, isEmpty);
     });
 
@@ -1275,17 +1269,26 @@ void main() {
     });
 
     testWidgets('blocked precheck keeps _input intact and omits the user bubble', (tester) async {
-      final usage = MemoryUsageStore(usage: DailyUsage(cairoDayKey(DateTime.now()), 3));
-      final model = await pump(tester, reply: 'At 7 AM.', usage: usage);
+      final model = await pump(
+        tester,
+        reply: 'At 7 AM.',
+        settings: AssistantSettings.fromMap({'perDay': 3, 'perMinute': 1}),
+      );
+
+      // Consume the 1/min slot while daily quota remains > 0 so composer stays enabled.
+      await tester.enterText(find.byKey(const Key('askInput')), 'First question');
+      await tester.tap(find.byTooltip('Send'));
+      await tester.pumpAndSettle();
+      expect(model.calls, hasLength(1));
 
       await tester.enterText(find.byKey(const Key('askInput')), 'My unsent question');
       await tester.tap(find.byTooltip('Send'));
       await tester.pumpAndSettle();
 
-      expect(model.calls, isEmpty);
+      expect(model.calls, hasLength(1));
       expect(tester.widget<TextField>(find.byKey(const Key('askInput'))).controller?.text, 'My unsent question');
       expect(find.widgetWithText(SelectableText, 'My unsent question'), findsNothing);
-      expect(find.textContaining("today's limit of 3 questions"), findsOneWidget);
+      expect(find.textContaining('wait'), findsOneWidget);
     });
 
     testWidgets('busy state shows visible localized progress text with spinner inside liveRegion in EN and AR',

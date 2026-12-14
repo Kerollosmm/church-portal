@@ -429,9 +429,11 @@ test('enforces ipPerMinute per IP when two IPs alternate requests in the same mi
       assert.equal(resB.status, 200, `IP B request ${i + 1} should succeed`);
     } else {
       assert.equal(resA.status, 429, `IP A request ${i + 1} should be rate limited`);
-      assert.equal(JSON.parse(await resA.text()).error, 'ip_cap');
+      assert.equal(JSON.parse(await resA.text()).error, 'ip_cap_minute');
+      assert.equal(resA.headers.get('retry-after'), '60');
+      assert.equal(resA.headers.get('x-assistant-quota-scope'), 'ip_minute');
       assert.equal(resB.status, 429, `IP B request ${i + 1} should be rate limited`);
-      assert.equal(JSON.parse(await resB.text()).error, 'ip_cap');
+      assert.equal(JSON.parse(await resB.text()).error, 'ip_cap_minute');
     }
   }
 
@@ -1133,6 +1135,7 @@ test('degrades gracefully without HTTP 500 when PUSH_KV.put throws 429 quota err
 
   const kvData = new Map([
     ['asst:jwks', JSON.stringify({ jwks: kp.jwks, expiresAtMs: NOW.getTime() + 3600_000, fetchedAtMs: NOW.getTime() })],
+    ['asst:grounding', JSON.stringify({ text: 'Grounded', expiresAtMs: NOW.getTime() + 3600_000, builtAtMs: NOW.getTime() })],
   ]);
   const quotaExceededKv = {
     async get(k) {
@@ -1184,7 +1187,7 @@ test('degrades gracefully without HTTP 500 when PUSH_KV.put throws 429 quota err
     }
     const cappedRes = await call(env, okBody, { token, ip: clientIp, fetchImpl });
     assert.equal(cappedRes.status, 429, 'degraded in-memory limiter must still enforce ipPerMinute');
-    assert.equal(JSON.parse(await cappedRes.text()).error, 'ip_cap');
+    assert.equal(JSON.parse(await cappedRes.text()).error, 'ip_cap_minute');
   } finally {
     console.warn = origWarn;
   }
@@ -1264,7 +1267,7 @@ test('callGemini passes AbortSignal and returns 502 model error on abort', async
     { token, fetchImpl },
   );
   assert.equal(res.status, 502);
-  assert.equal(JSON.parse(await res.text()).error, 'model');
+  assert.equal(JSON.parse(await res.text()).error, 'upstream_unavailable');
   assert.equal(stats.geminiCalls, 1);
   assert.ok(geminiSignal instanceof AbortSignal, 'Gemini fetch must receive an AbortSignal');
 });
@@ -1364,6 +1367,83 @@ test('POST /assistant/refresh rejects unauthenticated (401) and non-admin/inacti
   const afterCooldown = new Date(NOW.getTime() + 65_000);
   const okAgain = await handleAssistantRefreshRequest(makeReq(ownerTok), env, { now: afterCooldown, fetchImpl });
   assert.equal(okAgain.status, 200);
+});
+
+test('PR-15.1: post-success KV accounting performs zero PUSH_KV.put on failed Gemini calls and emits structured codes', async () => {
+  const kp = await keyPairPromise;
+  const token = await signFirebaseJwt(kp, { payload: { sub: 'uid-post-kv' } });
+  const cases = [
+    { name: 'billing', res: () => new Response('{"error":"billing account disabled"}', { status: 403 }), status: 502, code: 'upstream_billing' },
+    { name: 'rate_limit', res: () => new Response('{"error":"RESOURCE_EXHAUSTED"}', { status: 429 }), status: 429, code: 'upstream_rate_limit' },
+    { name: 'unavailable', res: () => new Response('overloaded', { status: 503 }), status: 502, code: 'upstream_unavailable' },
+    { name: 'safety', res: () => new Response(JSON.stringify({ promptFeedback: { blockReason: 'SAFETY' } }), { status: 200 }), status: 422, code: 'safety_blocked' },
+    { name: 'empty', res: () => new Response(JSON.stringify({ candidates: [{ content: { parts: [] } }] }), { status: 200 }), status: 502, code: 'empty_reply' },
+  ];
+
+  for (const c of cases) {
+    _resetAssistantWorkerCachesForTesting();
+    const store = kv();
+    await store.put('asst:jwks', JSON.stringify({ jwks: kp.jwks, expiresAtMs: NOW.getTime() + 3600_000, fetchedAtMs: NOW.getTime() }));
+    await store.put('asst:grounding', JSON.stringify({ text: 'Grounded', expiresAtMs: NOW.getTime() + 3600_000, builtAtMs: NOW.getTime() }));
+    const putsBefore = store.puts;
+    const sentryEvents = [];
+    const { fetchImpl: baseFetch } = makeFetch(kp.jwks, () => c.res());
+    const fetchImpl = async (url, init) => {
+      if (String(url).includes('sentry.io')) {
+        sentryEvents.push(JSON.parse(init.body));
+        return new Response('{}', { status: 200 });
+      }
+      return baseFetch(url, init);
+    };
+    const env = {
+      GEMINI_API_KEY: 'secret',
+      PUSH_KV: store,
+      SENTRY_DSN: 'https://pub@o1.ingest.sentry.io/99',
+      WORKER_RELEASE: 'worker@1.0.0',
+    };
+    const res = await call(env, okBody, { token, fetchImpl });
+    assert.equal(res.status, c.status, c.name);
+    assert.equal(JSON.parse(await res.text()).error, c.code, c.name);
+    assert.equal(store.puts - putsBefore, 0, `${c.name} must perform zero PUSH_KV.put calls`);
+    assert.equal(sentryEvents.length, c.code === 'safety_blocked' ? 0 : 1, `${c.name} Sentry count`);
+    if (sentryEvents.length > 0) {
+      assert.equal(sentryEvents[0].release, 'worker@1.0.0');
+      assert.equal(sentryEvents[0].environment, 'production');
+    }
+  }
+});
+
+test('PR-15.1: 200 and 429 responses attach X-Assistant-Quota-* headers and report unconfigured/JWKS/grounding fallback to Sentry', async () => {
+  _resetAssistantWorkerCachesForTesting();
+  const kp = await keyPairPromise;
+  const token = await signFirebaseJwt(kp, { payload: { sub: 'uid-headers' } });
+  const store = kv();
+  const sentryEvents = [];
+  const { fetchImpl: baseFetch } = makeFetch(kp.jwks);
+  const fetchImpl = async (url, init) => {
+    if (String(url).includes('sentry.io')) {
+      sentryEvents.push(JSON.parse(init.body));
+      return new Response('{}', { status: 200 });
+    }
+    return baseFetch(url, init);
+  };
+  const env = {
+    GEMINI_API_KEY: 'secret',
+    PUSH_KV: store,
+    SENTRY_DSN: 'https://pub@o1.ingest.sentry.io/99',
+    CF_VERSION_METADATA: { id: 'cf-ver-42' },
+  };
+  const ok = await call(env, okBody, { token, fetchImpl });
+  assert.equal(ok.status, 200);
+  assert.equal(ok.headers.get('x-assistant-quota-remaining'), String(ASSISTANT_LIMITS.ipPerMinute - 1));
+  assert.equal(ok.headers.get('x-assistant-quota-limit'), String(ASSISTANT_LIMITS.ipPerMinute));
+  assert.equal(ok.headers.get('x-assistant-quota-scope'), 'ip_minute');
+  assert.ok(sentryEvents.some((e) => e.tags.section === 'assistant_grounding' && e.level === 'warning' && e.release === 'cf-ver-42'));
+
+  // 503 unconfigured reports to Sentry
+  const unconf = await call({ SENTRY_DSN: env.SENTRY_DSN }, okBody, { token, fetchImpl });
+  assert.equal(unconf.status, 503);
+  assert.ok(sentryEvents.some((e) => e.tags.section === 'assistant' && e.message.includes('unconfigured')));
 });
 
 

@@ -2269,6 +2269,35 @@ describe('PR-P1: bounded FCM concurrency and strict <= 35 Worker subrequest budg
     }
   });
 
+  test('PR-15.1: emits Sentry Crons error check-in after in_progress settles when runPushSender throws', async () => {
+    const events = [];
+    const fetchImpl = async (url) => {
+      if (url.includes('status=in_progress')) {
+        events.push('in_progress_start');
+        await new Promise((r) => setTimeout(r, 30));
+        events.push('in_progress_end');
+        return new Response('{}', { status: 200 });
+      }
+      if (url.includes('status=error')) {
+        events.push('error_checkin');
+        return new Response('{}', { status: 200 });
+      }
+      throw new Error('Firestore batchGet exploded');
+    };
+    await assert.rejects(
+      () =>
+        runPushSender(
+          {
+            FIREBASE_SERVICE_ACCOUNT: JSON.stringify(P1_SA),
+            SENTRY_CRONS_URL: 'https://sentry.example/api/cron/check-in',
+          },
+          { fetchImpl, now: new Date('2027-01-06T08:00:00.000Z'), mintToken: async () => 'tok-err' },
+        ),
+      /Firestore batchGet exploded/,
+    );
+    assert.deepEqual(events, ['in_progress_start', 'in_progress_end', 'error_checkin']);
+  });
+
   function _makeBurstBatchDocs(schedule) {
     return [
       {

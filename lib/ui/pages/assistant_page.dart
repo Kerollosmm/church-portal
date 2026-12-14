@@ -2,30 +2,31 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../config/app_config.dart';
 import '../../core/l10n.dart';
+import '../../core/launch.dart';
 import '../../core/theme.dart';
-import '../../data/assistant_backend.dart';
-import '../../data/assistant_usage_store.dart';
-import '../../data/error_reporting.dart';
-import '../../domain/assistant_context.dart';
 import '../../domain/assistant_conversation.dart';
 import '../../domain/assistant_quota.dart';
 import '../../domain/assistant_settings.dart';
-import '../../domain/contact_categories.dart';
-import '../../domain/custom_content.dart';
-import '../../domain/cairo_time.dart';
-import '../../domain/error_privacy.dart';
 import '../../domain/features.dart';
-import '../../domain/models.dart' show Season;
+import '../../domain/models.dart' show ChurchSettings, Season;
 import '../../domain/schedule.dart' show isSeasonActiveAt;
 import '../../domain/simple_markdown.dart' show arabicScriptRe, formatAssistantReply;
-import '../../domain/time_format.dart';
-import '../../domain/today.dart' show SynaxariumData;
 import '../../state/providers.dart';
 import '../widgets/assistant_gate.dart';
 import '../widgets/common.dart';
 import '../widgets/safe_markdown.dart';
+import 'assistant_session.dart';
+
+export 'assistant_session.dart'
+    show
+        AssistantMessage,
+        AssistantSessionNotifier,
+        AssistantSessionState,
+        assistantModelProvider,
+        assistantSessionProvider,
+        assistantUsageStoreProvider,
+        computeEffectiveRemaining;
 
 const Map<String, List<String>> _assistantStrings = {
   'askHint': ['اكتب سؤالك… مثل: متى قداس الجمعة؟', 'Type your question… e.g. When is the Friday liturgy?'],
@@ -39,6 +40,22 @@ const Map<String, List<String>> _assistantStrings = {
     'وصلت إلى حد الأسئلة اليومي ({n}) على هذا الجهاز. يتجدد بعد منتصف الليل. وللاستفسار يسعدنا تواصلك عبر [صفحة تواصل معنا](/contact).',
     "You've reached today's limit of {n} questions on this device. It resets at midnight. Meanwhile, we're happy to help via the [contact page](/contact).",
   ],
+  'askServerMinuteLimit': [
+    'أُرسلت أسئلة كثيرة من هذه الشبكة خلال دقيقة. انتظر دقيقة ثم حاول مرة أخرى.',
+    'Many questions were sent from this network in the last minute. Please wait a minute and try again.',
+  ],
+  'askServerDayLimit': [
+    'وصلت هذه الشبكة المشتركة إلى الحد اليومي للأسئلة. يمكنك التواصل مباشرة مع الكنيسة.',
+    "This shared network reached today's question limit. You can reach the church directly.",
+  ],
+  'askServerBusyOrQuota': [
+    'المساعد غير متاح مؤقتًا الآن. يمكنك التواصل مباشرة مع الكنيسة.',
+    'The assistant is temporarily unavailable right now. You can reach the church directly.',
+  ],
+  'askSafetyBlocked': [
+    'تعذّرت الإجابة على هذا السؤال بصيغته الحالية. يمكنك إعادة صياغته أو التواصل مع الكنيسة.',
+    'Unable to answer this question as phrased. Please rephrase it or contact the church.',
+  ],
   'askTooLong': ['السؤال طويل جدًا (الحد الأقصى {n} حرفًا).', 'The question is too long (at most {n} characters).'],
   'askQuotaLeft': [
     'متبقي {left} من {limit} أسئلة اليوم · يتجدد منتصف الليل',
@@ -48,40 +65,31 @@ const Map<String, List<String>> _assistantStrings = {
     'انتهى الحد اليومي ({limit}) · يتجدد عند منتصف ليل القاهرة',
     'Daily limit reached ({limit}) · Resets at Cairo midnight',
   ],
+  'askQuotaServerShared': [
+    'متبقي {left} من {limit} اليوم (حد الشبكة المشتركة) · يتجدد منتصف الليل',
+    '{left} of {limit} left today (shared network) · Resets at Cairo midnight',
+  ],
+  'askQuotaServerGlobal': [
+    'متبقي {left} من {limit} اليوم (الحد العام) · يتجدد منتصف الليل',
+    '{left} of {limit} left today (service cap) · Resets at Cairo midnight',
+  ],
+  'askQuotaServerLimited': [
+    'انتهى حد الشبكة المشتركة اليوم · يتجدد عند منتصف ليل القاهرة',
+    'Shared network daily limit reached · Resets at Cairo midnight',
+  ],
+  'askQuotaServerUnavailable': [
+    'المساعد غير متاح مؤقتًا · تواصل مع الكنيسة مباشرة',
+    'Assistant temporarily unavailable · Contact the church directly',
+  ],
+  'askNewConversation': ['محادثة جديدة', 'New conversation'],
+  'askCallChurch': ['اتصال', 'Call'],
 };
-
-class _Msg {
-  final bool user;
-  final String text;
-  final LocalizedMessage? localizedText;
-  final bool error;
-  final String? retryQuestion;
-  final AssistantFailureKind? failureKind;
-  const _Msg(
-    this.user,
-    this.text, {
-    this.localizedText,
-    this.error = false,
-    this.retryQuestion,
-    this.failureKind,
-  });
-
-  String resolveText(BuildContext context) => localizedText?.resolve(context) ?? text;
-}
-
-/// The model behind the assistant. Web: Firebase AI Logic. Android: the
-/// Cloudflare Worker. Overridden in tests with a fake. Declared here, in the
-/// deferred /ask chunk, so `firebase_ai` stays out of the main bundle.
-final assistantModelProvider = Provider<AssistantModel>((ref) => createAssistantModel());
-
-/// This device's daily question counter (ADR-031): shared_preferences
-/// (localStorage on web). Overridden in tests with a [MemoryUsageStore].
-final assistantUsageStoreProvider = FutureProvider<AssistantUsageStore>((ref) => PrefsUsageStore.load());
 
 /// "Ask the church" assistant — Gemini via Firebase AI Logic (ADR-014,
 /// ADR-029), grounded on the live portal content through the system
-/// instruction, limited to church topics (out-of-scope questions get the
-/// admin's refusal message) and rate-limited per visit.
+/// instruction, limited to church topics, rate-limited per visit, and
+/// persisted across in-app route navigation via [assistantSessionProvider]
+/// (ADR-196).
 class AssistantPage extends ConsumerStatefulWidget {
   const AssistantPage({super.key});
 
@@ -92,46 +100,25 @@ class AssistantPage extends ConsumerStatefulWidget {
 class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindingObserver {
   final _input = TextEditingController();
   final _scroll = ScrollController();
-  final List<_Msg> _messages = [];
-  bool _busy = false;
   bool _inBackground = false;
-  bool _backgroundedDuringAsk = false;
   bool _scrollOnResume = false;
-  late final AssistantConversation _conversation = AssistantConversation(
-    ref.read(assistantModelProvider),
-    defaultModel: AppConfig.geminiModel,
-    isBackgrounded: () => _inBackground,
-    onError: (failure, st) {
-      if (failure.isTimeout && (_inBackground || _backgroundedDuringAsk)) return;
-      ErrorReporting.capture(failure, st, section: 'assistant');
-    },
-  );
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    ref.read(assistantUsageStoreProvider.future).then(
-      (u) => _conversation.limiter.usage ??= u,
-      onError: (Object _) {
-        _conversation.limiter.usage ??= MemoryUsageStore();
-        if (mounted) setState(() {});
-      },
-    );
-    // Mint the App Check token while the visitor reads the welcome, so the
-    // first question does not race it (the model also retries once).
-    if (ref.read(firebaseStatusProvider).appCheckActive) {
-      ref.read(assistantModelProvider).warmUp();
-    }
+    ref.read(assistantSessionProvider.notifier).warmUpIfNeeded();
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    final notifier = ref.read(assistantSessionProvider.notifier);
     if (state == AppLifecycleState.hidden || state == AppLifecycleState.paused) {
       _inBackground = true;
-      if (_busy) _backgroundedDuringAsk = true;
+      notifier.setBackgrounded(true);
     } else if (state == AppLifecycleState.resumed) {
       _inBackground = false;
+      notifier.setBackgrounded(false);
       if (_scrollOnResume) {
         _scrollOnResume = false;
         _scrollDown();
@@ -140,12 +127,7 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
   }
 
   /// Keeps every provider the instruction is built from subscribed while the
-  /// page is open. Riverpod 3 pauses a provider nobody listens to, so a
-  /// stream the page only `read` (liturgies, meetings, priests…) never
-  /// delivered on a direct visit to /ask: `_awaitContent` timed out and the
-  /// first prompt had empty sections ("no mass schedule data"). Watching them
-  /// also starts loading them as soon as the page opens. Contact types and
-  /// custom sections / pages only while their section is on.
+  /// page is open (Riverpod 3 pauses unlistened streams).
   void _watchGrounding() {
     final f = ref.watch(featuresProvider);
     ref
@@ -177,280 +159,28 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
     super.dispose();
   }
 
-  /// Waits (briefly) for every content stream the instruction is built from,
-  /// so the first question is not answered from a partial context. Sections
-  /// switched on while waiting are picked up: the section flags are re-read
-  /// after each round until they stop changing (within the 10 s budget).
-  Future<void> _awaitContent() async {
-    final deadline = DateTime.now().add(const Duration(seconds: 10));
-    final done = <String>{};
-    try {
-      await Future.wait<Object?>([
-        ref.read(settingsProvider.future),
-        ref.read(featuresStreamProvider.future),
-        ref.read(assistantSettingsProvider.future),
-        ref.read(liturgiesProvider.future),
-        ref.read(seasonsProvider.future),
-        ref.read(meetingsProvider.future),
-        ref.read(activitiesProvider.future),
-        ref.read(facilitiesProvider.future),
-        ref.read(alertsProvider.future),
-        ref.read(priestsProvider.future),
-        ref.read(saintsProvider.future),
-      ]).timeout(deadline.difference(DateTime.now()));
-      while (true) {
-        final f = ref.read(featuresProvider);
-        // Grounded only while their section is on.
-        final pending = {
-          if (f.enabled(Sections.milestones)) Sections.milestones,
-          if (f.enabled(Sections.contactForm)) Sections.contactForm,
-          if (f.enabled(Sections.customSections)) Sections.customSections,
-          if (f.enabled(Sections.customPages)) Sections.customPages,
-        }.difference(done);
-        if (pending.isEmpty) break;
-        final left = deadline.difference(DateTime.now());
-        if (left <= Duration.zero) break;
-        await Future.wait<Object?>([
-          if (pending.contains(Sections.milestones)) ref.read(milestonesProvider.future),
-          if (pending.contains(Sections.contactForm)) ref.read(contactSettingsProvider.future),
-          if (pending.contains(Sections.customSections)) ref.read(rawCategoriesProvider.future),
-          if (pending.contains(Sections.customSections)) ref.read(entriesProvider.future),
-          if (pending.contains(Sections.customPages)) ref.read(rawPagesProvider.future),
-        ]).timeout(left);
-        done.addAll(pending);
-      }
-    } catch (e) {
-      debugPrint('Assistant: content not fully loaded: $e');
-    }
-  }
-
-  /// The admin settings, with the daily limit of an active exceptional
-  /// season (ADR-042: 6 instead of 3 by default) when one is on.
-  AssistantSettings get _settings {
-    final s = ref.read(assistantSettingsProvider).value ?? AssistantSettings.defaults;
-    // The app's clock (real time in production; pinned in tests and the
-    // simulations, ADR-045) like every other page.
-    final now = ref.read(nowProvider).value ?? DateTime.now();
-    return s.withSeasonLimit([
-      for (final season in ref.read(seasonsProvider).value ?? const <Season>[])
-        if (isSeasonActiveAt(season, now)) season.key,
-    ]);
-  }
-
-  /// Contact types / custom sections / custom pages, read only while their
-  /// section is on (a switched-off section's provider is never subscribed).
-  ({ContactSettings contact, List<CustomCategory> categories, List<CategoryEntry> entries, List<CustomPage> pages})
-      _customInputs(FeatureSettings f) => (
-            contact: f.enabled(Sections.contactForm)
-                ? _withoutWeddingIf(f.weddingBookingOff, ref.read(contactSettingsProvider).value ?? ContactSettings.defaults)
-                : ContactSettings.defaults,
-            categories: f.enabled(Sections.customSections) ? (ref.read(categoriesProvider).value ?? const []) : const [],
-            entries: f.enabled(Sections.customSections) ? (ref.read(entriesProvider).value ?? const []) : const [],
-            pages: f.enabled(Sections.customPages) ? (ref.read(customPagesProvider).value ?? const []) : const [],
-          );
-
-  static ContactSettings _withoutWeddingIf(bool off, ContactSettings c) => off ? c.withoutWedding() : c;
-
-  String _buildInstruction() {
-    final f = ref.read(featuresProvider);
-    final c = _customInputs(f);
-    return buildAssistantInstruction(AssistantPromptData(
-      settings: ref.read(settingsProvider).requireValue,
-      liturgies: ref.read(liturgiesProvider).value ?? const [],
-      seasons: ref.read(seasonsProvider).value ?? const [],
-      meetings: ref.read(meetingsProvider).value ?? const [],
-      activities: ref.read(activitiesProvider).value ?? const [],
-      facilities: ref.read(facilitiesProvider).value ?? const [],
-      now: ref.read(nowProvider).value ?? CairoTime.now(),
-      features: f,
-      alerts: ref.read(alertsProvider).value ?? const [],
-      priests: ref.read(priestsProvider).value ?? const [],
-      saints: ref.read(saintsProvider).value ?? const [],
-      milestones: ref.read(milestonesProvider).value ?? const [],
-      assistant: _settings,
-      categories: c.categories,
-      entries: c.entries,
-      pages: c.pages,
-      contact: c.contact,
-      // The Katameros day only when the home page already loaded it (no new
-      // read; ADR-051): else the computed feast list.
-      synaxarium: ref.exists(synaxariumProvider)
-          ? (ref.read(synaxariumProvider).value ?? SynaxariumData.empty)
-          : SynaxariumData.empty,
-    ));
-  }
-
-  /// Enabled sections + detail grounding + contact types / custom sections /
-  /// pages grounding: when any of them changes, earlier turns (possibly
-  /// quoting content an admin withdrew) are not replayed.
-  String _historyKey() {
-    final f = ref.read(featuresProvider);
-    final sections = [for (final s in Sections.all) if (f.enabled(s)) s].join(',');
-    final details = assistantDetailSignature(
-      features: f,
-      meetings: ref.read(meetingsProvider).value ?? const [],
-      activities: ref.read(activitiesProvider).value ?? const [],
-      facilities: ref.read(facilitiesProvider).value ?? const [],
-      priests: ref.read(priestsProvider).value ?? const [],
-      saints: ref.read(saintsProvider).value ?? const [],
-      milestones: ref.read(milestonesProvider).value ?? const [],
-    );
-    final c = _customInputs(f);
-    final custom = assistantCustomSignature(
-      features: f,
-      contact: c.contact,
-      categories: c.categories,
-      entries: c.entries,
-      pages: c.pages,
-      now: ref.read(nowProvider).value ?? DateTime.now(),
-    );
-    // The allowed topics too: answers about a topic an admin removed are not
-    // replayed.
-    final topics = _settings.topicsFor(f.enabled).join('\n');
-    // Live link, church events and service programmes (ADR-045).
-    final programme = assistantProgrammeSignature(
-        features: f,
-        now: ref.read(nowProvider).value ?? DateTime.now(),
-        liturgies: ref.read(liturgiesProvider).value ?? const []);
-    return '$sections\u0000$details\u0000$custom\u0000$topics\u0000$programme';
-  }
-
-  static String _cairoStamp() {
-    final n = CairoTime.now();
-    String two(int v) => v.toString().padLeft(2, '0');
-    return '${n.year}-${two(n.month)}-${two(n.day)} ${two(n.hour)}:${two(n.minute)} (${weekdayNamesEn[n.weekday]})';
-  }
-
-  bool _isOnline() =>
-      ref.read(connectivityProvider).value ?? ref.read(connectivityEnvProvider).isOnline;
-
-  static String _failureKey(AssistantFailureKind kind) => switch (kind) {
-        AssistantFailureKind.offline => 'askErrorOffline',
-        AssistantFailureKind.overloaded => 'askErrorOverloaded',
-        AssistantFailureKind.timeout => 'askErrorTimeout',
-        AssistantFailureKind.throttled => 'askErrorThrottled',
-        AssistantFailureKind.unconfigured => 'askErrorUnconfigured',
-        AssistantFailureKind.generic => 'askErrorGeneric',
-      };
-
-  _Msg _failureMsg(AssistantFailureKind kind, String question) => _Msg(
-        false,
-        '',
-        localizedText: LocalizedMessage(_failureKey(kind)),
-        error: true,
-        retryQuestion: kind.retryable ? question : null,
-        failureKind: kind,
-      );
-
-  Future<bool> _ensurePrecheckReady() async {
-    // The season decides the daily limit (ADR-042): wait briefly for the
-    // seasons so an exceptional season's higher limit is not missed.
-    if (!ref.read(seasonsProvider).hasValue) {
-      try {
-        await ref.read(seasonsProvider.future).timeout(const Duration(seconds: 5));
-      } catch (_) {}
-      if (!mounted) return false;
-    }
-    if (_conversation.limiter.usage == null) {
-      try {
-        _conversation.limiter.usage ??= await ref.read(assistantUsageStoreProvider.future);
-      } catch (_) {
-        _conversation.limiter.usage ??= MemoryUsageStore();
-      }
-      if (!mounted) return false;
-    }
-    return true;
-  }
-
-  _Msg _replyToMsg(AssistantReply r, String q, AssistantSettings s) => switch (r.outcome) {
-        AssistantOutcome.answer || AssistantOutcome.refused => _Msg(false, r.text),
-        AssistantOutcome.sourceSearch => _Msg(false, _sourceSearchText(q, s)),
-        AssistantOutcome.error => _failureMsg(r.failureKind ?? AssistantFailureKind.generic, q),
-        final o => _Msg(false, '', localizedText: _blockedMessage(o, s), error: true),
-      };
-
   Future<void> _send([String? preset]) async {
-    final q = (preset ?? _input.text).trim();
-    if (q.isEmpty || _busy) return;
-    if (!_isOnline()) {
-      setState(() {
-        _messages.add(_Msg(true, q));
-        if (preset == null) _input.clear();
-        _messages.add(_failureMsg(AssistantFailureKind.offline, q));
-      });
-      _scrollDown();
-      return;
-    }
-    _backgroundedDuringAsk = _inBackground;
-    setState(() => _busy = true);
+    final raw = (preset ?? _input.text).trim();
+    if (raw.isEmpty) return;
     _scrollDown();
-    try {
-      if (!await _ensurePrecheckReady()) return;
-      final s = _settings;
-      final now = ref.read(nowProvider).value ?? DateTime.now();
-      final blocked = _conversation.precheck(q, s, now);
-      if (blocked != null) {
-        setState(() => _messages.add(_Msg(false, '', localizedText: _blockedMessage(blocked, s), error: true)));
-        return;
-      }
-      setState(() {
-        _messages.add(_Msg(true, q));
-        if (preset == null) _input.clear();
-      });
-      _scrollDown();
-      await _awaitContent();
-      if (!mounted) return;
-      final askNow = ref.read(nowProvider).value ?? DateTime.now();
-      final r = await _conversation.ask(
-        q,
-        settings: _settings,
-        instruction: _buildInstruction(),
-        historyKey: _historyKey(),
-        now: askNow,
-        stamp: '[Current Cairo time: ${_cairoStamp()}]',
-      );
-      if (!mounted) return;
-      setState(() => _messages.add(_replyToMsg(r, q, s)));
-    } catch (e, st) {
-      debugPrint('Assistant error: ${e.runtimeType}');
-      final bgTimeout = isTimeoutAssistantError(e) && (_inBackground || _backgroundedDuringAsk);
-      if (!isUserFacingAssistantError(e) && !bgTimeout) {
-        ErrorReporting.capture(AssistantFailure.from(e, [q]), st, section: 'assistant');
-      }
-      if (!mounted) return;
-      setState(() => _messages.add(_failureMsg(classifyAssistantFailure(e), q)));
-    } finally {
-      if (mounted) {
-        setState(() => _busy = false);
-        _scrollDown();
-      }
-    }
+    await ref.read(assistantSessionProvider.notifier).send(
+          raw,
+          onAccepted: preset == null
+              ? () {
+                  if (mounted) _input.clear();
+                }
+              : null,
+        );
+    if (mounted) _scrollDown();
   }
 
-  LocalizedMessage _blockedMessage(AssistantOutcome o, AssistantSettings s) => switch (o) {
-        AssistantOutcome.rateLimitedMinute => const LocalizedMessage('askSlowDown'),
-        // Arabic-Indic digits in the Arabic text (ADR-051, issue 6).
-        AssistantOutcome.rateLimitedDay => LocalizedMessage('askDayLimit', numericArgs: {'n': s.perDay}),
-        AssistantOutcome.invalid => LocalizedMessage('askTooLong', numericArgs: {'n': s.maxChars}),
-        _ => const LocalizedMessage('askError'),
-      };
-
-  /// Faith / church question not in the data (ADR-031): the admin's faith
-  /// reply, a search restricted to the source domains, and the contact page.
-  String _sourceSearchText(String question, AssistantSettings s) {
-    final ar = looksArabic(question);
-    final domains = s.effectiveSourceDomains;
-    final searchLabel = ar ? 'ابحث في ${domains.join('، ')}' : 'Search ${domains.join(', ')}';
-    final contactLabel = ar ? 'صفحة تواصل معنا' : 'Contact page';
-    return '${s.faithReply(ar)}\n'
-        '- [$searchLabel](${sourceSearchUrl(domains, question)})\n'
-        '- [$contactLabel](/contact)';
+  Future<void> _retryAt(int index, String question) async {
+    await ref.read(assistantSessionProvider.notifier).send(question, replaceIndex: index);
+    if (mounted) _scrollDown();
   }
 
   void _scrollDown() {
-    if (_inBackground) {
-      _scrollOnResume = true;
-    }
+    if (_inBackground) _scrollOnResume = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!_scroll.hasClients) return;
       final target = _scroll.position.maxScrollExtent;
@@ -459,6 +189,42 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
       } else {
         _scroll.animateTo(target, duration: const Duration(milliseconds: 250), curve: Curves.easeOut);
       }
+    });
+  }
+
+  String _quotaCaptionText(
+    BuildContext context, {
+    required int effectiveRemaining,
+    required int effectiveLimit,
+    required int localRemaining,
+    required AssistantSessionState session,
+  }) {
+    if (session.serverLimitOutcome == AssistantOutcome.serverBusyOrQuota) {
+      return context.tr('askQuotaServerUnavailable');
+    }
+    if (session.serverLimitOutcome == AssistantOutcome.serverRateLimitedDay) {
+      return context.tr('askQuotaServerLimited');
+    }
+    if (effectiveRemaining <= 0) {
+      return context.tr('askQuotaReset', {'limit': localDigits(context, '$effectiveLimit')});
+    }
+    final sq = session.serverQuota;
+    final serverTighter = sq != null && sq.scope != ServerQuotaScope.ipMinute && sq.remaining < localRemaining;
+    if (serverTighter && sq.scope == ServerQuotaScope.ipDay) {
+      return context.tr('askQuotaServerShared', {
+        'left': localDigits(context, '${sq.remaining}'),
+        'limit': localDigits(context, '${sq.limit}'),
+      });
+    }
+    if (serverTighter && sq.scope == ServerQuotaScope.global) {
+      return context.tr('askQuotaServerGlobal', {
+        'left': localDigits(context, '${sq.remaining}'),
+        'limit': localDigits(context, '${sq.limit}'),
+      });
+    }
+    return context.tr('askQuotaLeft', {
+      'left': localDigits(context, '$effectiveRemaining'),
+      'limit': localDigits(context, '$effectiveLimit'),
     });
   }
 
@@ -483,37 +249,66 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
       ]);
     }
     if (!visible) return const AssistantUnavailablePage();
+
+    final session = ref.watch(assistantSessionProvider);
+    final notifier = ref.read(assistantSessionProvider.notifier);
+    final church = settings.value;
     final cfg = ref.watch(assistantSettingsProvider).value ?? AssistantSettings.defaults;
     final seasons = ref.watch(seasonsProvider).value ?? const <Season>[];
     final now = ref.watch(nowProvider).value ?? DateTime.now();
-    final usageStore = ref.watch(assistantUsageStoreProvider).value ?? _conversation.limiter.usage;
+    final usageStore = ref.watch(assistantUsageStoreProvider).value ?? notifier.conversation.limiter.usage;
     final effectiveLimit = cfg.withSeasonLimit([
       for (final season in seasons)
         if (isSeasonActiveAt(season, now)) season.key,
     ]).perDay;
-    final remaining = usageStore?.read().remaining(cairoDayKey(now), effectiveLimit);
-    // No chips unless the admin turned "Show suggested questions" on; no
-    // built-in fallbacks.
-    // ADR-051 (issue 7): no chip and no built-in welcome topic for a
-    // section switched off in settings/features.sections.
+    final localRemaining = usageStore?.read().remaining(cairoDayKey(now), effectiveLimit);
+    final effectiveRemaining = computeEffectiveRemaining(
+      localRemaining: localRemaining,
+      serverQuota: session.serverQuota,
+      serverLimitOutcome: session.serverLimitOutcome,
+    );
+    final quotaExhausted = effectiveRemaining != null && effectiveRemaining <= 0;
     final features = ref.watch(featuresProvider);
     final suggestions = cfg.visibleSuggestions(context.isAr, features.enabled);
     final welcome = cfg.welcome(context.isAr);
+
     return Column(children: [
       CustomizablePageHeader(
-          pageKey: CustomizablePages.ask,
-          title: context.tr('askTitle'),
-          subtitle: context.tr('askDisclaimer'),
-          icon: Icons.auto_awesome_rounded),
+        pageKey: CustomizablePages.ask,
+        title: context.tr('askTitle'),
+        subtitle: context.tr('askDisclaimer'),
+        icon: Icons.auto_awesome_rounded,
+      ),
       Expanded(
         child: Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 800),
             child: ListView(controller: _scroll, padding: const EdgeInsets.all(16), children: [
               const PageIntro(pageKey: CustomizablePages.ask),
-              _bubble(_Msg(false,
-                  welcome.isNotEmpty ? welcome : askIntroText(arabic: context.isAr, enabled: features.enabled))),
-              if (_messages.isEmpty && suggestions.isNotEmpty)
+              if (session.messages.isNotEmpty && !session.busy)
+                Align(
+                  alignment: AlignmentDirectional.centerEnd,
+                  child: Padding(
+                    padding: const EdgeInsets.only(bottom: 4),
+                    child: TextButton.icon(
+                      key: const Key('askNewConversationButton'),
+                      onPressed: notifier.resetConversation,
+                      icon: const Icon(Icons.add_comment_outlined, size: 18),
+                      label: Text(context.tr('askNewConversation')),
+                    ),
+                  ),
+                ),
+              _bubble(
+                AssistantMessage(
+                  false,
+                  welcome.isNotEmpty ? welcome : askIntroText(arabic: context.isAr, enabled: features.enabled),
+                ),
+                index: -1,
+                session: session,
+                church: church,
+                features: features,
+              ),
+              if (session.messages.isEmpty && suggestions.isNotEmpty)
                 Padding(
                   padding: const EdgeInsets.only(top: 8),
                   child: Wrap(spacing: 8, runSpacing: 8, children: [
@@ -521,78 +316,155 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
                       ActionChip(
                         label: Text(s),
                         avatar: Icon(Icons.lightbulb_outline, size: 18, color: context.pal.goldText),
-                        onPressed: _busy ? null : () => _send(s),
+                        onPressed: session.busy || quotaExhausted ? null : () => _send(s),
                       ),
                   ]),
                 ),
-              for (final m in _messages) _bubble(m),
-              if (_busy) _statusBubble(context),
+              for (var i = 0; i < session.messages.length; i++)
+                session.messages[i].retrying
+                    ? _statusBubble(context)
+                    : _bubble(
+                        session.messages[i],
+                        index: i,
+                        session: session,
+                        church: church,
+                        features: features,
+                      ),
+              if (session.busy && !session.hasInPlaceRetry) _statusBubble(context),
             ]),
           ),
         ),
       ),
-      SafeArea(
-        top: false,
-        child: Container(
-          decoration: BoxDecoration(
-            color: context.pal.surface,
-            border: Border(top: BorderSide(color: context.pal.ornament.withValues(alpha: 0.4))),
-          ),
-          padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 800),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (remaining != null)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 6),
-                      child: Text(
-                        remaining > 0
-                            ? context.tr('askQuotaLeft', {
-                                'left': localDigits(context, '$remaining'),
-                                'limit': localDigits(context, '$effectiveLimit'),
-                              })
-                            : context.tr('askQuotaReset', {
-                                'limit': localDigits(context, '$effectiveLimit'),
-                              }),
-                        key: const Key('askQuotaCaption'),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        textAlign: TextAlign.center,
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(color: context.pal.muted),
-                      ),
+      _composer(
+        context,
+        cfg: cfg,
+        session: session,
+        features: features,
+        effectiveLimit: effectiveLimit,
+        localRemaining: localRemaining,
+        effectiveRemaining: effectiveRemaining,
+        quotaExhausted: quotaExhausted,
+      ),
+    ]);
+  }
+
+  Widget _composer(
+    BuildContext context, {
+    required AssistantSettings cfg,
+    required AssistantSessionState session,
+    required FeatureSettings features,
+    required int effectiveLimit,
+    required int? localRemaining,
+    required int? effectiveRemaining,
+    required bool quotaExhausted,
+  }) {
+    final disabled = session.busy || quotaExhausted;
+    final showQuotaBanner = effectiveRemaining != null && localRemaining != null;
+    final caption = showQuotaBanner
+        ? _quotaCaptionText(
+            context,
+            effectiveRemaining: effectiveRemaining,
+            effectiveLimit: effectiveLimit,
+            localRemaining: localRemaining,
+            session: session,
+          )
+        : null;
+
+    return SafeArea(
+      top: false,
+      child: Container(
+        decoration: BoxDecoration(
+          color: context.pal.surface,
+          border: Border(top: BorderSide(color: context.pal.ornament.withValues(alpha: 0.4))),
+        ),
+        padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 800),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (caption != null)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: quotaExhausted
+                        ? _limitReachedBanner(context, caption, features)
+                        : Text(
+                            caption,
+                            key: const Key('askQuotaCaption'),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            textAlign: TextAlign.center,
+                            style: Theme.of(context).textTheme.bodySmall?.copyWith(color: context.pal.muted),
+                          ),
+                  ),
+                Row(children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _input,
+                      key: const Key('askInput'),
+                      enabled: !disabled,
+                      maxLength: cfg.maxChars,
+                      minLines: 1,
+                      maxLines: 4,
+                      textInputAction: TextInputAction.send,
+                      onSubmitted: disabled ? null : (_) => _send(),
+                      decoration: InputDecoration(hintText: context.tr('askHint'), counterText: ''),
                     ),
-                  Row(children: [
-                    Expanded(
-                      child: TextField(
-                        controller: _input,
-                        key: const Key('askInput'),
-                        enabled: !_busy,
-                        maxLength: cfg.maxChars,
-                        minLines: 1,
-                        maxLines: 4,
-                        textInputAction: TextInputAction.send,
-                        onSubmitted: _busy ? null : (_) => _send(),
-                        decoration: InputDecoration(hintText: context.tr('askHint'), counterText: ''),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    IconButton.filled(
-                      tooltip: context.tr('send'),
-                      onPressed: _busy ? null : _send,
-                      icon: const Icon(Icons.send_rounded),
-                    ),
-                  ]),
-                ],
-              ),
+                  ),
+                  const SizedBox(width: 8),
+                  IconButton.filled(
+                    key: const Key('askSendButton'),
+                    tooltip: context.tr('send'),
+                    onPressed: disabled ? null : _send,
+                    icon: const Icon(Icons.send_rounded),
+                  ),
+                ]),
+              ],
             ),
           ),
         ),
       ),
-    ]);
+    );
   }
+
+  Widget _limitReachedBanner(BuildContext context, String caption, FeatureSettings features) => Container(
+        key: const Key('askQuotaExhaustedBanner'),
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        decoration: BoxDecoration(
+          color: context.pal.alertGround,
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: context.pal.ornament.withValues(alpha: 0.45)),
+        ),
+        child: Wrap(
+          alignment: WrapAlignment.center,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 10,
+          runSpacing: 4,
+          children: [
+            Text(
+              caption,
+              key: const Key('askQuotaCaption'),
+              textAlign: TextAlign.center,
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(color: context.pal.ink),
+            ),
+            if (features.routeEnabled('/contact'))
+              OutlinedButton.icon(
+                key: const Key('askQuotaContactButton'),
+                style: OutlinedButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  foregroundColor: context.pal.bar,
+                  side: BorderSide(color: context.pal.ornament.withValues(alpha: 0.65)),
+                  textStyle: const TextStyle(fontFamily: AppFonts.body, fontSize: 13, fontWeight: FontWeight.w600),
+                ),
+                onPressed: () => context.go('/contact'),
+                icon: const Icon(Icons.mail_outline_rounded, size: 16),
+                label: Text(context.tr('contact')),
+              ),
+          ],
+        ),
+      );
 
   Widget _statusBubble(BuildContext context) {
     final statusText = context.tr('sending');
@@ -610,7 +482,7 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
           decoration: BoxDecoration(
             color: context.pal.surface,
-            borderRadius: BorderRadius.circular(4),
+            borderRadius: BorderRadius.circular(8),
             border: Border.all(color: context.pal.ornament.withValues(alpha: 0.4)),
           ),
           child: Row(
@@ -634,8 +506,15 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
     );
   }
 
-  Widget _bubble(_Msg m) {
+  Widget _bubble(
+    AssistantMessage m, {
+    required int index,
+    required AssistantSessionState session,
+    required ChurchSettings? church,
+    required FeatureSettings features,
+  }) {
     final displayText = m.resolveText(context);
+    final actions = m.user ? const <Widget>[] : _failureActions(m, index: index, session: session, church: church, features: features);
     return Align(
       alignment: m.user ? AlignmentDirectional.centerEnd : AlignmentDirectional.centerStart,
       child: Container(
@@ -648,23 +527,25 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
               : m.error
                   ? context.pal.alertGround
                   : context.pal.surface,
-          borderRadius: BorderRadius.circular(4),
-          border: m.user ? null : Border.all(color: context.pal.ornament.withValues(alpha: 0.4)),
+          borderRadius: BorderRadius.circular(10),
+          border: m.user ? null : Border.all(color: context.pal.ornament.withValues(alpha: 0.45)),
         ),
         child: m.user
             ? SelectableText(displayText, style: TextStyle(color: context.pal.onBar, height: 1.6))
-            // Replies and notices are Markdown: render the safe subset (ADR-030).
             : Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   SafeMarkdown(
-                      formatAssistantReply(
-                          displayText, arabic: arabicScriptRe.hasMatch(displayText) || (context.isAr && m.error)),
-                      style: TextStyle(color: m.error ? context.pal.ink : context.pal.ink, height: 1.6)),
-                  if (_failureActions(m) case final actions when actions.isNotEmpty) ...[
-                    const SizedBox(height: 8),
-                    Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: actions),
+                    formatAssistantReply(
+                      displayText,
+                      arabic: arabicScriptRe.hasMatch(displayText) || (context.isAr && m.error),
+                    ),
+                    style: TextStyle(color: context.pal.ink, height: 1.6),
+                  ),
+                  if (actions.isNotEmpty) ...[
+                    const SizedBox(height: 10),
+                    Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: actions),
                   ],
                 ],
               ),
@@ -672,22 +553,62 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
     );
   }
 
-  List<Widget> _failureActions(_Msg m) {
-    final showContact = m.failureKind != null && ref.watch(featuresProvider).routeEnabled('/contact');
+  List<Widget> _failureActions(
+    AssistantMessage m, {
+    required int index,
+    required AssistantSessionState session,
+    required ChurchSettings? church,
+    required FeatureSettings features,
+  }) {
+    if (!m.showContactActions && m.retryQuestion == null) return const [];
+    final quietStyle = OutlinedButton.styleFrom(
+      foregroundColor: context.pal.bar,
+      side: BorderSide(color: context.pal.ornament.withValues(alpha: 0.65)),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      visualDensity: VisualDensity.compact,
+      textStyle: const TextStyle(fontFamily: AppFonts.body, fontSize: 13, fontWeight: FontWeight.w500),
+    );
+    final phone = church != null && church.phones.isNotEmpty ? church.phones.first.number.trim() : '';
+    final whatsapp = church?.whatsapp.trim() ?? '';
+
     return [
       if (m.retryQuestion != null)
-        TextButton.icon(
+        FilledButton.icon(
           key: const Key('askRetryButton'),
-          onPressed: _busy ? null : () => _send(m.retryQuestion),
-          icon: const Icon(Icons.refresh_rounded, size: 18),
+          style: FilledButton.styleFrom(
+            backgroundColor: context.pal.bar,
+            foregroundColor: context.pal.onBar,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            visualDensity: VisualDensity.compact,
+            textStyle: const TextStyle(fontFamily: AppFonts.body, fontSize: 13, fontWeight: FontWeight.w600),
+          ),
+          onPressed: session.busy ? null : () => _retryAt(index, m.retryQuestion!),
+          icon: const Icon(Icons.refresh_rounded, size: 17),
           label: Text(context.tr('retry')),
         ),
-      if (showContact)
-        ActionChip(
+      if (m.showContactActions && features.routeEnabled('/contact'))
+        OutlinedButton.icon(
           key: const Key('askFailureContactChip'),
-          avatar: const Icon(Icons.mail_outline_rounded, size: 18),
-          label: Text(context.tr('contact')),
+          style: quietStyle,
           onPressed: () => context.go('/contact'),
+          icon: const Icon(Icons.mail_outline_rounded, size: 16),
+          label: Text(context.tr('contact')),
+        ),
+      if (m.showContactActions && phone.isNotEmpty)
+        OutlinedButton.icon(
+          key: const Key('askFailureCallButton'),
+          style: quietStyle,
+          onPressed: () => callPhone(phone),
+          icon: const Icon(Icons.phone_outlined, size: 16),
+          label: Text(context.tr('askCallChurch')),
+        ),
+      if (m.showContactActions && whatsapp.isNotEmpty)
+        OutlinedButton.icon(
+          key: const Key('askFailureWhatsAppButton'),
+          style: quietStyle,
+          onPressed: () => openWhatsApp(whatsapp),
+          icon: const Icon(Icons.chat_rounded, size: 16),
+          label: Text(context.tr('whatsapp')),
         ),
     ];
   }

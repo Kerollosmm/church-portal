@@ -590,14 +590,11 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      await tester.enterText(find.byKey(const Key('askInput')), 'سؤال');
-      await tester.tap(find.byTooltip('إرسال'));
-      await tester.pumpAndSettle();
-      expect(find.textContaining('وصلت إلى حد الأسئلة اليومي'), findsOneWidget);
+      expect(find.textContaining('انتهى الحد اليومي'), findsOneWidget);
 
       locale.value = const Locale('en');
       await tester.pumpAndSettle();
-      expect(find.textContaining("You've reached today's limit"), findsOneWidget);
+      expect(find.textContaining('Daily limit reached'), findsOneWidget);
     });
 
     testWidgets('UpdateSheet error banner re-renders immediately on locale toggle', (tester) async {
