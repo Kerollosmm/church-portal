@@ -5,7 +5,8 @@
       "public": "build/web",
       "ignore": [
         "firebase.json",
-        "**/.*",
+        "**/.!(well-known)",
+        "**/.!(well-known)/**",
         "**/node_modules/**",
         "**/*.test.mjs",
         "**/README.md",
@@ -199,6 +200,19 @@
         {
           "source": "/data/readings/**",
           "headers": [
+            {
+              "key": "Cache-Control",
+              "value": "public, max-age=3600"
+            }
+          ]
+        },
+        {
+          "source": "/.well-known/assetlinks.json",
+          "headers": [
+            {
+              "key": "Content-Type",
+              "value": "application/json"
+            },
             {
               "key": "Cache-Control",
               "value": "public, max-age=3600"

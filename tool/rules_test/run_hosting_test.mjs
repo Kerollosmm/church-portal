@@ -7,6 +7,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '../..');
 const BUILD_WEB_DIR = path.join(REPO_ROOT, 'build', 'web');
 const SRC_INDEX = path.join(REPO_ROOT, 'web', 'index.html');
+const SRC_ASSETLINKS = path.join(REPO_ROOT, 'web', '.well-known', 'assetlinks.json');
 
 const createdBuildWeb = !fs.existsSync(BUILD_WEB_DIR);
 const createdFiles = [];
@@ -36,6 +37,7 @@ function ensureCopiedFixture(relPath, srcPath) {
 }
 
 ensureCopiedFixture('index.html', SRC_INDEX);
+ensureCopiedFixture('.well-known/assetlinks.json', SRC_ASSETLINKS);
 ensureFixture('assets/assets/video/hero_clouds.mp4', Buffer.from([0x00, 0x00, 0x00, 0x18]));
 ensureFixture('assets/assets/verses/daily_verses.json', '[]');
 ensureFixture('assets/assets/seed/seed.json', '{}');
