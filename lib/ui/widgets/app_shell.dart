@@ -508,8 +508,8 @@ class _AppShellState extends ConsumerState<AppShell> {
     // On Android (!kIsWeb), step through the bounded in-app history stack before falling back to static parent.
     // When arriving from `/search?q=...`, preserve the visitor's active search.
     final defaultParent = parentRouteOf(location, features, customPages, customCats, customNow);
-    final parent = _resolveShellBackTarget(defaultParent);
-    final toParent = parent != '/' || parseDetailPath(location) != null;
+    final parent = isReadingRoute ? '/' : _resolveShellBackTarget(defaultParent);
+    final toParent = !isReadingRoute && (parent != '/' || parseDetailPath(location) != null);
     // Ultra-narrow phones (< 360 px), very large text, or a subpage below
     // 400 px (the Back arrow takes another 48 dp): the highlighted Mass
     // button moves to the drawer (it is already listed there) so the church
@@ -570,7 +570,13 @@ class _AppShellState extends ConsumerState<AppShell> {
               // Mirrored automatically in RTL (matchTextDirection).
               icon: const Icon(Icons.arrow_back_rounded),
               onPressed: () {
-                if (_useAndroidHistory) {
+                if (isReadingRoute) {
+                  if (_useAndroidHistory) {
+                    context.go('/');
+                  } else {
+                    goBackTo(context, '/', isWeb: widget.isWeb);
+                  }
+                } else if (_useAndroidHistory) {
                   _navigateAndroidBack(context, defaultParent);
                 } else {
                   goBackTo(context, parent, isWeb: widget.isWeb);
