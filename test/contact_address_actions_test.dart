@@ -14,8 +14,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
-const _directionsKey = Key('contactAddressDirections');
-const _copyKey = Key('contactAddressCopy');
+const _directionsKey = Key('addressDirectionsBtn');
+const _openMapsKey = Key('addressOpenMapsBtn');
+const _copyKey = Key('addressCopyBtn');
 const _urlChannel = MethodChannel('plugins.flutter.io/url_launcher');
 
 class _StubContactRepo extends SeedRepository {
@@ -143,7 +144,7 @@ void main() {
       await tester.tap(find.byKey(_copyKey));
       await tester.pumpAndSettle();
       expect(copied, [settings.addressAr]);
-      expect(find.text('تم نسخ العنوان'), findsOneWidget);
+      expect(find.text('تم النسخ'), findsOneWidget);
     });
 
     testWidgets('English LTR shows English labels and copies English address', (tester) async {
@@ -160,7 +161,7 @@ void main() {
       await tester.tap(find.byKey(_copyKey));
       await tester.pumpAndSettle();
       expect(copied, [settings.addressEn]);
-      expect(find.text('Address copied'), findsOneWidget);
+      expect(find.text('Copied'), findsOneWidget);
     });
 
     testWidgets('clipboard error shows selectable fallback SnackBar with address', (tester) async {
@@ -177,15 +178,16 @@ void main() {
       expect(find.text('تعذّر نسخ العنوان: ${settings.addressAr}'), findsOneWidget);
     });
 
-    testWidgets('empty settings hides both Directions and Copy address chips', (tester) async {
+    testWidgets('empty settings hides Directions, Maps, and Copy address actions', (tester) async {
       const empty = ChurchSettings(nameAr: 'كنيسة', nameEn: 'Church', addressAr: '', addressEn: '');
       await _pumpContact(tester, settings: empty);
 
       expect(find.byKey(_directionsKey), findsNothing);
+      expect(find.byKey(_openMapsKey), findsNothing);
       expect(find.byKey(_copyKey), findsNothing);
     });
 
-    testWidgets('coordinates-only settings shows Directions and hides Copy address', (tester) async {
+    testWidgets('coordinates-only settings shows Directions and Maps, hides Copy address', (tester) async {
       const coordsOnly = ChurchSettings(
         nameAr: 'كنيسة',
         nameEn: 'Church',
@@ -199,6 +201,7 @@ void main() {
       await _pumpContact(tester, settings: coordsOnly);
 
       expect(find.byKey(_directionsKey), findsOneWidget);
+      expect(find.byKey(_openMapsKey), findsOneWidget);
       expect(find.byKey(_copyKey), findsNothing);
 
       await tester.ensureVisible(find.byKey(_directionsKey));

@@ -98,6 +98,9 @@ class _InfoColumn extends StatelessWidget {
   final bool showInfo, showSocial;
   const _InfoColumn({required this.s, this.showInfo = true, this.showSocial = true});
 
+  bool get _hasSocials =>
+      [s.whatsappChannel, s.whatsapp, s.facebook, s.youtube, s.instagram].any((u) => u.isNotEmpty);
+
   bool get _hasDestination {
     if (s.mapsQuery.trim().isNotEmpty) return true;
     if (s.lat != null && s.lng != null) return true;
@@ -108,29 +111,43 @@ class _InfoColumn extends StatelessWidget {
     final hasDirections = _hasDestination;
     final hasAddress = address.isNotEmpty;
     if (!hasDirections && !hasAddress) return null;
-    return Wrap(spacing: 8, runSpacing: 8, children: [
-      if (hasDirections)
-        ActionChipButton(
-          key: const Key('contactAddressDirections'),
-          icon: Icons.directions_rounded,
-          label: context.tr('directions'),
-          color: context.pal.goldText,
-          onTap: () => openUrl(mapsDirectionsUrl(s)),
-        ),
-      if (hasAddress)
-        ActionChipButton(
-          key: const Key('contactAddressCopy'),
-          icon: Icons.copy_rounded,
-          label: context.tr('copyAddress'),
-          color: context.pal.muted,
-          onTap: () => copyTextWithFeedback(
-            context,
-            text: address,
-            copiedMessage: context.tr('addressCopied'),
-            copyFailedMessage: context.tr('addressCopyFailed', {'a': address}),
+    return Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      children: [
+        if (hasDirections) ...[
+          FilledButton.icon(
+            key: const Key('addressDirectionsBtn'),
+            onPressed: () => openUrl(mapsDirectionsUrl(s)),
+            icon: const Icon(Icons.directions),
+            label: Text(context.tr('directions')),
           ),
-        ),
-    ]);
+          OutlinedButton.icon(
+            key: const Key('addressOpenMapsBtn'),
+            onPressed: () => openUrl(mapsSearchUrl(s)),
+            icon: const Icon(Icons.location_on_outlined),
+            label: Text(context.tr('openInMaps')),
+          ),
+        ],
+        if (hasAddress)
+          OutlinedButton.icon(
+            key: const Key('addressCopyBtn'),
+            style: OutlinedButton.styleFrom(
+              backgroundColor: context.pal.surfaceAlt,
+              foregroundColor: context.pal.ink,
+              side: BorderSide(color: context.pal.hairline),
+            ),
+            onPressed: () => copyTextWithFeedback(
+              context,
+              text: address,
+              copiedMessage: context.tr('copied'),
+              copyFailedMessage: context.tr('addressCopyFailed', {'a': address}),
+            ),
+            icon: const Icon(Icons.copy_rounded, size: 18),
+            label: Text(context.tr('copyAddress')),
+          ),
+      ],
+    );
   }
 
   @override
@@ -138,7 +155,7 @@ class _InfoColumn extends StatelessWidget {
     final address = context.pick(s.addressAr, s.addressEn).trim();
     final addressActions = _buildAddressActions(context, address);
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      if (showInfo) ...[
+      if (showInfo && s.phones.isNotEmpty) ...[
       Card(
         child: Padding(
           padding: const EdgeInsets.all(16),
@@ -152,7 +169,7 @@ class _InfoColumn extends StatelessWidget {
       ),
       const SizedBox(height: 12),
       ],
-      if (showSocial) ...[
+      if (showSocial && _hasSocials) ...[
       Card(
         child: Padding(
           padding: const EdgeInsets.all(16),
@@ -202,7 +219,7 @@ class _InfoColumn extends StatelessWidget {
             Text(context.tr('address'),
                 style: TextStyle(fontWeight: FontWeight.w800, fontSize: 17, color: context.pal.primary)),
             const SizedBox(height: 6),
-            IconLine(Icons.location_on_outlined, context.pick(s.addressAr, s.addressEn),
+            IconLine(Icons.location_on_outlined, address,
                 style: const TextStyle(fontWeight: FontWeight.w700, height: 1.5)),
             const SizedBox(height: 10),
             Text(context.tr('transport'), style: const TextStyle(fontWeight: FontWeight.w800)),
@@ -412,13 +429,30 @@ class _ContactFormState extends ConsumerState<ContactForm> {
     super.dispose();
   }
 
+  void _setRetryStatus(int seconds) {
+    if (!mounted) return;
+    setState(() {
+      _status = context.tr('contactRetryingIn', {'t': localDigits(context, '$seconds')});
+      _statusTone = _ContactStatusTone.retrying;
+    });
+  }
+
   Future<bool> _waitForThrottleRetry() async {
     if (!mounted) return false;
+    var remaining = _throttleRetryDelay.inSeconds;
+    _setRetryStatus(remaining);
+    _scrollToStatusBanner();
     final completer = Completer<void>();
     _retryDelayCompleter = completer;
-    _retryTimer = Timer(_throttleRetryDelay, () {
-      _retryTimer = null;
-      if (!completer.isCompleted) completer.complete();
+    _retryTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      remaining--;
+      if (!mounted || remaining <= 0) {
+        timer.cancel();
+        _retryTimer = null;
+        if (!completer.isCompleted) completer.complete();
+        return;
+      }
+      _setRetryStatus(remaining);
     });
     await completer.future;
     if (identical(_retryDelayCompleter, completer)) {
@@ -636,7 +670,6 @@ class _ContactFormState extends ConsumerState<ContactForm> {
     final msgs = (
       sent: _confirmationMessage(submittedSummary, cfg, rawCfg),
       queuedOffline: context.tr('contactQueuedOffline'),
-      retrying: context.tr('retryingAutomatically'),
       timeoutRetry: context.tr('sendTimeoutRetry'),
       unavailable: context.tr('contactUnavailable'),
       failed: context.tr('sendFailed'),
@@ -686,18 +719,11 @@ class _ContactFormState extends ConsumerState<ContactForm> {
         if (permDenied && !retriedPermissionDenied) {
           retriedPermissionDenied = true;
           // Wait out a possible global 10 s meta/contact_rate collision while
-          // keeping "Sending…", a calm automatic-retry notice, and the draft
+          // keeping "Sending…", a live countdown retry notice, and the draft
           // intact, then retry once (which mints a fresh document ID inside
           // submitContact). If the retry still fails, report a clear error
           // without calling it "busy" since validation rejections also throw
           // permission-denied.
-          if (mounted) {
-            setState(() {
-              _status = msgs.retrying;
-              _statusTone = _ContactStatusTone.retrying;
-            });
-            _scrollToStatusBanner();
-          }
           final stillMounted = await _waitForThrottleRetry();
           if (!stillMounted) return;
           continue;
@@ -1306,7 +1332,7 @@ class _ContactFormState extends ConsumerState<ContactForm> {
                         switch (visibleTone) {
                           _ContactStatusTone.success => Icons.check_circle,
                           _ContactStatusTone.queued => Icons.schedule_send_rounded,
-                          _ContactStatusTone.retrying => Icons.sync_rounded,
+                          _ContactStatusTone.retrying => Icons.schedule_rounded,
                           _ContactStatusTone.error => Icons.error_outline,
                         },
                         color: switch (visibleTone) {

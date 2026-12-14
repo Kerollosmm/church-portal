@@ -860,25 +860,25 @@ void main() {
       await tester.pump();
 
       // Attempt 1 failed with permission-denied -> waiting 11 s with draft preserved,
-      // «جارٍ الإرسال…» on the button, and calm automatic-retry notice (no "busy" wording).
+      // «جارٍ الإرسال…» on the button, and immediate live countdown notice (no "busy" wording).
       expect(repo.submitCount, 1);
       expect(find.text('جارٍ الإرسال…'), findsOneWidget);
       expect(find.text(msgText), findsOneWidget);
       final retryBanner = find.byKey(const Key('contactStatusBanner'));
       expect(retryBanner, findsOneWidget);
-      expect(find.text('جارٍ إعادة المحاولة تلقائيًا…'), findsOneWidget);
+      expect(find.descendant(of: retryBanner, matching: find.textContaining('١١')), findsOneWidget);
       final retryBannerText =
           tester.widget<Text>(find.descendant(of: retryBanner, matching: find.byType(Text))).data!;
       expect(retryBannerText.toLowerCase(), isNot(contains('busy')));
       expect(retryBannerText, isNot(contains('مشغول')));
       expect(tester.widget<FilledButton>(find.byKey(const Key('contactSendButton'))).onPressed, isNull);
 
-      // At 10 s it must still be waiting (no second attempt yet).
+      // At 10 s it must still be waiting (no second attempt yet), countdown at ١.
       await tester.pump(const Duration(seconds: 10));
       expect(repo.submitCount, 1);
       expect(find.text('جارٍ الإرسال…'), findsOneWidget);
-      expect(find.text('جارٍ إعادة المحاولة تلقائيًا…'), findsOneWidget);
       expect(find.text(msgText), findsOneWidget);
+      expect(find.descendant(of: retryBanner, matching: find.textContaining('١')), findsOneWidget);
 
       // At 11 s the single retry fires and succeeds.
       await tester.pump(const Duration(seconds: 1));
@@ -933,6 +933,12 @@ void main() {
         await tester.tap(find.byKey(const Key('contactSendButton')));
         await tester.pump();
         expect(repo.submitCount, 1);
+        final waitBanner = find.byKey(const Key('contactStatusBanner'));
+        expect(waitBanner, findsOneWidget);
+        expect(
+          find.descendant(of: waitBanner, matching: find.textContaining(locale.languageCode == 'ar' ? '١١' : '11')),
+          findsOneWidget,
+        );
 
         await tester.pump(const Duration(seconds: 11));
         await tester.pumpAndSettle();
@@ -1860,7 +1866,7 @@ void main() {
       expect(find.text('Draft for a follow-up message'), findsOneWidget);
     });
 
-    testWidgets('English 11s permission-denied retry shows Retrying automatically… without busy wording', (tester) async {
+    testWidgets('English 11s permission-denied retry shows live countdown banner without busy wording', (tester) async {
       final seed = _loadSeed();
       final repo = _QueuedContactRepo(seed)
         ..queueNext = false
@@ -1877,7 +1883,11 @@ void main() {
       await tester.pump();
 
       expect(repo.submitCount, 1);
-      expect(find.text('Retrying automatically…'), findsOneWidget);
+      final retryBanner = find.byKey(const Key('contactStatusBanner'));
+      expect(retryBanner, findsOneWidget);
+      final retryText = tester.widget<Text>(find.descendant(of: retryBanner, matching: find.byType(Text))).data!;
+      expect(retryText, contains('Retrying send in 11s'));
+      expect(retryText.toLowerCase(), isNot(contains('busy')));
       expect(find.text('Sending…'), findsOneWidget);
 
       await tester.pump(const Duration(seconds: 11));
