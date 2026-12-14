@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' show PointerDeviceKind;
 
+import 'package:church_portal/core/launch.dart';
 import 'package:church_portal/core/push_env.dart';
 import 'package:church_portal/core/theme.dart';
 import 'package:church_portal/data/admin_repository.dart';
@@ -20,6 +21,7 @@ import 'package:church_portal/state/providers.dart';
 import 'package:church_portal/ui/admin/notifications_admin.dart';
 import 'package:church_portal/ui/pages/contact_page.dart';
 import 'package:church_portal/ui/widgets/map_embed.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
@@ -332,7 +334,7 @@ void main() {
       expect(find.byKey(const Key('mapLockScrollBtn')), findsNothing);
     });
 
-    testWidgets('MapInteractionGuard automatically relocks when mouse exits', (tester) async {
+    testWidgets('MapInteractionGuard stays unlocked on pointer exit and relocks on tap outside', (tester) async {
       final activeEvents = <bool>[];
 
       await tester.pumpWidget(
@@ -342,15 +344,20 @@ void main() {
           localizationsDelegates: GlobalMaterialLocalizations.delegates,
           theme: buildTheme(const Locale('ar')),
           home: Scaffold(
-            body: Center(
-              child: SizedBox(
-                width: 400,
-                height: 300,
-                child: MapInteractionGuard(
-                  onActiveChanged: activeEvents.add,
-                  child: const ColoredBox(color: Colors.blue),
+            body: Column(
+              children: [
+                const SizedBox(width: 200, height: 60, child: ColoredBox(key: Key('outsideTapArea'), color: Colors.transparent)),
+                Center(
+                  child: SizedBox(
+                    width: 400,
+                    height: 300,
+                    child: MapInteractionGuard(
+                      onActiveChanged: activeEvents.add,
+                      child: const ColoredBox(color: Colors.blue),
+                    ),
+                  ),
                 ),
-              ),
+              ],
             ),
           ),
         ),
@@ -362,18 +369,23 @@ void main() {
       await tester.pumpAndSettle();
       expect(activeEvents.last, isTrue);
 
-      // Move mouse inside then exit
+      // Move mouse inside then exit: must stay unlocked for desktop iframe hover
       final gesture = await tester.createGesture(kind: PointerDeviceKind.mouse);
       await gesture.addPointer(location: tester.getCenter(find.byKey(const Key('mapLockScrollBtn'))));
       await tester.pump();
-
-      // Move mouse outside the 400x300 container
       await gesture.moveTo(const Offset(5, 5));
       await tester.pump();
       await gesture.removePointer();
       await tester.pumpAndSettle();
 
-      expect(activeEvents.last, isFalse);
+      expect(activeEvents, [true]);
+      expect(find.byKey(const Key('mapLockScrollBtn')), findsOneWidget);
+      expect(find.byKey(const Key('mapInteractShield')), findsNothing);
+
+      // Tapping outside TapRegion relocks the map
+      await tester.tap(find.byKey(const Key('outsideTapArea')));
+      await tester.pumpAndSettle();
+      expect(activeEvents, [true, false]);
       expect(find.byKey(const Key('mapInteractShield')), findsOneWidget);
     });
 
@@ -434,16 +446,19 @@ void main() {
       );
 
       await tester.pumpWidget(
-        MaterialApp(
-          locale: const Locale('ar'),
-          supportedLocales: const [Locale('ar'), Locale('en')],
-          localizationsDelegates: GlobalMaterialLocalizations.delegates,
-          theme: buildTheme(const Locale('ar')),
-          home: Scaffold(
-            body: ChurchMap(
-              settings: settings,
-              mapView: (context, embedUrl, fallback) => MapInteractionGuard(
-                child: fallback,
+        ProviderScope(
+          overrides: [connectivityProvider.overrideWith((_) => Stream.value(true))],
+          child: MaterialApp(
+            locale: const Locale('ar'),
+            supportedLocales: const [Locale('ar'), Locale('en')],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            theme: buildTheme(const Locale('ar')),
+            home: Scaffold(
+              body: ChurchMap(
+                settings: settings,
+                mapView: (context, embedUrl, fallback) => MapInteractionGuard(
+                  child: fallback,
+                ),
               ),
             ),
           ),
@@ -456,6 +471,43 @@ void main() {
       await tester.tap(find.byKey(const Key('mapInteractShield')));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('mapLockScrollBtn')), findsOneWidget);
+    });
+
+    testWidgets('ChurchMap renders fallback directly without mapView or shield when offline', (tester) async {
+      const settings = ChurchSettings(
+        nameAr: 'كنيسة القديسين',
+        nameEn: 'St. Maximus Church',
+        addressAr: 'شارع 45 العصافرة بحري',
+        addressEn: '45 St. Asafra',
+      );
+      var mapViewCalls = 0;
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [connectivityProvider.overrideWithValue(const AsyncData(false))],
+          child: MaterialApp(
+            locale: const Locale('ar'),
+            supportedLocales: const [Locale('ar'), Locale('en')],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            theme: buildTheme(const Locale('ar')),
+            home: Scaffold(
+              body: ChurchMap(
+                settings: settings,
+                mapView: (context, embedUrl, fallback) {
+                  mapViewCalls++;
+                  return MapInteractionGuard(child: fallback);
+                },
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(mapViewCalls, 0);
+      expect(find.byKey(const Key('mapInteractShield')), findsNothing);
+      expect(find.byIcon(Icons.map_rounded), findsOneWidget);
+      expect(find.text('شارع 45 العصافرة بحري'), findsOneWidget);
     });
   });
 
@@ -708,6 +760,102 @@ void main() {
       expect(find.descendant(of: find.byKey(const Key('contactCategory')), matching: find.text('شكوى')), findsOneWidget);
       final preservedState = tester.state<FormFieldState<String>>(find.byKey(const Key('contactCategory')));
       expect(preservedState.value, 'c3');
+    });
+  });
+
+  group('ADR-182: ContactPage inline address actions & empty card suppression', () {
+    testWidgets('Address card shows Directions, Google Maps, and Copy actions above ContactForm in AR RTL & EN LTR',
+        (tester) async {
+      const urlChannel = MethodChannel('plugins.flutter.io/url_launcher');
+      final launchedUrls = <String>[];
+      final copiedTexts = <String>[];
+      final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(urlChannel, (call) async {
+        if (call.method == 'launch' && call.arguments is Map) {
+          launchedUrls.add((call.arguments as Map)['url'] as String);
+          return true;
+        }
+        return call.method == 'canLaunch' ? true : null;
+      });
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData' && call.arguments is Map) {
+          copiedTexts.add((call.arguments as Map)['text'] as String);
+        }
+        return null;
+      });
+      addTearDown(() {
+        messenger.setMockMethodCallHandler(urlChannel, null);
+        messenger.setMockMethodCallHandler(SystemChannels.platform, null);
+      });
+
+      for (final lang in ['ar', 'en']) {
+        launchedUrls.clear();
+        copiedTexts.clear();
+        final seed = _loadSeed();
+        final (router, _) = await _pumpTestApp(
+          tester,
+          seed: seed,
+          size: const Size(390, 844),
+          locale: Locale(lang),
+        );
+        router.go('/contact');
+        await tester.pumpAndSettle();
+
+        final dirBtn = find.byKey(const Key('addressDirectionsBtn'));
+        final mapsBtn = find.byKey(const Key('addressOpenMapsBtn'));
+        final copyBtn = find.byKey(const Key('addressCopyBtn'));
+        await tester.ensureVisible(dirBtn);
+        await tester.pumpAndSettle();
+
+        expect(tester.getTopLeft(dirBtn).dy, lessThan(tester.getTopLeft(find.byType(ContactForm)).dy));
+        expect(find.descendant(of: dirBtn, matching: find.text(lang == 'ar' ? 'الاتجاهات (GPS)' : 'Directions (GPS)')),
+            findsOneWidget);
+        expect(
+            find.descendant(of: mapsBtn, matching: find.text(lang == 'ar' ? 'افتح في خرائط جوجل' : 'Open in Google Maps')),
+            findsOneWidget);
+        expect(find.descendant(of: copyBtn, matching: find.text(lang == 'ar' ? 'نسخ العنوان' : 'Copy address')),
+            findsOneWidget);
+
+        await tester.tap(dirBtn);
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(mapsBtn);
+        await tester.tap(mapsBtn);
+        await tester.pumpAndSettle();
+        expect(launchedUrls, [mapsDirectionsUrl(seed.settings), mapsSearchUrl(seed.settings)]);
+
+        await tester.ensureVisible(copyBtn);
+        await tester.tap(copyBtn);
+        await tester.pumpAndSettle();
+        final expectedAddr = lang == 'ar' ? seed.settings.addressAr : seed.settings.addressEn;
+        expect(copiedTexts, [expectedAddr]);
+        expect(find.text(lang == 'ar' ? 'تم النسخ' : 'Copied'), findsOneWidget);
+      }
+    });
+
+    testWidgets('omits Phone numbers and Follow us cards when phones and social URLs are empty', (tester) async {
+      final raw = jsonDecode(File('assets/seed/seed.json').readAsStringSync()) as Map<String, dynamic>;
+      final church = Map<String, dynamic>.from(raw['settings']['church'] as Map)
+        ..['phones'] = <dynamic>[]
+        ..['whatsappChannel'] = ''
+        ..['whatsapp'] = ''
+        ..['facebook'] = ''
+        ..['youtube'] = ''
+        ..['instagram'] = '';
+      raw['settings']['church'] = church;
+
+      final (router, _) = await _pumpTestApp(
+        tester,
+        seed: SeedData(raw),
+        size: const Size(390, 844),
+        locale: const Locale('ar'),
+      );
+      router.go('/contact');
+      await tester.pumpAndSettle();
+
+      expect(find.text('أرقام التليفون'), findsNothing);
+      expect(find.text('تابعنا'), findsNothing);
+      expect(find.text('العنوان'), findsOneWidget);
+      expect(find.byKey(const Key('addressDirectionsBtn')), findsOneWidget);
     });
   });
 }

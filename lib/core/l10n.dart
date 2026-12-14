@@ -79,6 +79,7 @@ const Map<String, List<String>> _strings = {
   'seasonActive': ['جدول موسمي مُفعّل: {s}', 'Seasonal schedule in effect: {s}'],
   'openInMaps': ['افتح في خرائط جوجل', 'Open in Google Maps'],
   'directions': ['الاتجاهات (GPS)', 'Directions (GPS)'],
+  'copyAddress': ['نسخ العنوان', 'Copy address'],
   'location': ['موقع الكنيسة', 'Church location'],
   'mapTapToInteract': ['اضغط للتفاعل مع الخريطة', 'Click to interact with map'],
   'mapLockScroll': ['قفل الخريطة للتمرير', 'Lock map for scrolling'],
@@ -145,6 +146,10 @@ const Map<String, List<String>> _strings = {
   'message': ['رسالتك', 'Your message'],
   'send': ['إرسال', 'Send'],
   'sending': ['جارٍ الإرسال…', 'Sending…'],
+  'contactRetryingIn': [
+    'جاري إعادة محاولة الإرسال خلال {t} ثانية… رسالتك محفوظة في النموذج.',
+    'Retrying send in {t}s… your message is still in the form.',
+  ],
   'sent': ['تم إرسال رسالتك. شكرًا لك، سنتواصل معك قريبًا.', 'Message sent. Thank you — we will get back to you soon.'],
   'sentAnonymous': [
     'تم إرسال رسالتك دون ذكر الاسم. شكرًا لك؛ لن نتمكن من الرد عليك لعدم حفظ بيانات تواصل.',

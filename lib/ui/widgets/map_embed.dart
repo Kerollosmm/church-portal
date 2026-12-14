@@ -1,9 +1,11 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/l10n.dart';
 import '../../core/launch.dart';
 import '../../core/theme.dart';
 import '../../domain/models.dart';
+import '../../state/providers.dart';
 import 'map_embed_stub.dart' if (dart.library.js_interop) 'map_embed_web.dart' as platform;
 
 /// Builds the map view for an embed URL (iframe on web, [fallback] elsewhere).
@@ -11,7 +13,7 @@ typedef MapViewBuilder = Widget Function(BuildContext context, String embedUrl, 
 
 /// Embedded Google Map (iframe on web, static card elsewhere) with
 /// "Open in Google Maps" and GPS directions buttons.
-class ChurchMap extends StatelessWidget {
+class ChurchMap extends ConsumerWidget {
   final ChurchSettings settings;
   final double height;
 
@@ -20,13 +22,17 @@ class ChurchMap extends StatelessWidget {
   const ChurchMap({super.key, required this.settings, this.height = 300, this.mapView = platform.buildMapView});
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final isOnline = ref.watch(connectivityProvider).value ?? ref.watch(connectivityEnvProvider).isOnline;
+    final fallback = _fallback(context);
     return Card(
       clipBehavior: Clip.antiAlias,
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         SizedBox(
           height: height,
-          child: mapView(context, mapsEmbedUrl(settings, lang: context.isAr ? 'ar' : 'en'), _fallback(context)),
+          child: isOnline
+              ? mapView(context, mapsEmbedUrl(settings, lang: context.isAr ? 'ar' : 'en'), fallback)
+              : fallback,
         ),
         Padding(
           padding: const EdgeInsets.all(12),
@@ -125,15 +131,11 @@ class _MapInteractionGuardState extends State<MapInteractionGuard> {
       onTapOutside: (_) {
         if (_active) _setActive(false);
       },
-      child: MouseRegion(
-        onExit: (_) {
-          if (_active) _setActive(false);
-        },
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            IgnorePointer(ignoring: !_active, child: widget.child),
-            if (!_active)
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          IgnorePointer(ignoring: !_active, child: widget.child),
+          if (!_active)
             Positioned.fill(
               child: MouseRegion(
                 cursor: SystemMouseCursors.click,
@@ -146,38 +148,38 @@ class _MapInteractionGuardState extends State<MapInteractionGuard> {
                     behavior: HitTestBehavior.opaque,
                     onTap: () => _setActive(true),
                     child: Container(
-                    color: context.pal.shadow(0.08),
-                    alignment: Alignment.center,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                      decoration: BoxDecoration(
-                        color: context.pal.bar,
-                        borderRadius: BorderRadius.circular(999),
-                        boxShadow: [
-                          BoxShadow(color: context.pal.shadow(0.4), blurRadius: 10, offset: const Offset(0, 3)),
-                        ],
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(Icons.touch_app_rounded, color: context.pal.onBar, size: 20),
-                          const SizedBox(width: 8),
-                          Text(
-                            context.tr('mapTapToInteract'),
-                            style: TextStyle(
-                              color: context.pal.onBar,
-                              fontWeight: FontWeight.w700,
-                              fontSize: 14,
+                      color: context.pal.shadow(0.08),
+                      alignment: Alignment.center,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                        decoration: BoxDecoration(
+                          color: context.pal.bar,
+                          borderRadius: BorderRadius.circular(999),
+                          boxShadow: [
+                            BoxShadow(color: context.pal.shadow(0.4), blurRadius: 10, offset: const Offset(0, 3)),
+                          ],
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.touch_app_rounded, color: context.pal.onBar, size: 20),
+                            const SizedBox(width: 8),
+                            Text(
+                              context.tr('mapTapToInteract'),
+                              style: TextStyle(
+                                color: context.pal.onBar,
+                                fontWeight: FontWeight.w700,
+                                fontSize: 14,
+                              ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
                     ),
                   ),
                 ),
               ),
             ),
-          ),
           if (_active)
             PositionedDirectional(
               top: 12,
@@ -199,7 +201,6 @@ class _MapInteractionGuardState extends State<MapInteractionGuard> {
               ),
             ),
         ],
-      ),
       ),
     );
   }
