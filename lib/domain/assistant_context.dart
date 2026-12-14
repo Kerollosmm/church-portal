@@ -1,5 +1,6 @@
 import 'package:timezone/timezone.dart' as tz;
 
+import 'assistant_notices.dart';
 import 'assistant_settings.dart';
 import 'cairo_time.dart';
 import 'coptic_calendar.dart' show DayStartModes;
@@ -9,6 +10,7 @@ import 'features.dart';
 import 'models.dart';
 import 'rules.dart';
 import 'schedule.dart';
+import 'schedule_snapshot.dart';
 import 'time_format.dart';
 import 'today.dart' show SynaxariumData;
 
@@ -131,6 +133,12 @@ void _appendOffSectionsAndActiveSeasons(StringBuffer b, AssistantPromptData d) {
     b.writeln('Switched off on this website right now: ${off.join('; ')}. Do not offer, list or describe these; '
         'if asked, say briefly that they are not shown on the website at the moment and ${_pointToContact(d)}.');
   }
+  final presetNotice = resolveSeasonPresetNotice(f, d.seasons, d.now);
+  if (presetNotice != null) {
+    for (final line in presetNotice.promptLines()) {
+      b.writeln(line);
+    }
+  }
   _appendSeasonSummary(b, d);
 }
 
@@ -195,7 +203,11 @@ void _appendGroundingRules(StringBuffer b, AssistantPromptData d, tz.TZDateTime 
       '(${weekdayNamesEn[cairoNow.weekday]}). Each question starts with the exact current Cairo time.',
     )
     // ADR-051 (issue 4): the Coptic date and the feast of the liturgical day.
-    ..writeln(churchCalendarLine(f, d.now, synaxarium: d.synaxarium, lat: d.settings.lat, lng: d.settings.lng));
+    ..writeln(churchCalendarLine(f, d.now, synaxarium: d.synaxarium, lat: d.settings.lat, lng: d.settings.lng))
+    ..writeln(
+      'For questions about daily Bible readings (Katameros), Synaxarium, or the verse of the day, '
+      'direct visitors to /readings (or /readings/YYYY-MM-DD for a specific date) without replying $sourceSearchToken.',
+    );
   if (f.enabled(Sections.schedule)) {
     b.writeln(
       'For questions about current or upcoming church seasons or service times, answer ONLY from the '
@@ -243,6 +255,12 @@ void _appendContactsAndAlerts(StringBuffer b, AssistantPromptData d) {
   // (ADR-030, Codex): no second, contradicting instruction here.
   if (f.enabled(Sections.alerts)) {
     _appendAlerts(b, d);
+  }
+  final banner = resolveHomeBannerNotice(f);
+  if (banner != null) {
+    for (final line in banner.promptLines()) {
+      b.writeln(line);
+    }
   }
   _liveStream(b, f, d.now);
   _dayEvents(b, f, d.now);
@@ -321,8 +339,14 @@ void _appendSchedules(StringBuffer b, AssistantPromptData d, tz.TZDateTime cairo
 
   final announced = announcedSeasonsAt(d.seasons, d.now);
   final scheduleIndex = ScheduleIndex(liturgies: d.liturgies, seasons: d.seasons);
-  _appendSeasonalSchedules(b, d, cairoNow, announced, scheduleIndex);
-  _appendUpcomingDaysSchedule(b, d, cairoNow, announced, scheduleIndex);
+  final daySchedules = resolveAssistantDaySchedules(
+    ScheduleSource(liturgies: d.liturgies, seasons: d.seasons, opts: f.programOptions),
+    now: d.now,
+    days: 8,
+    index: scheduleIndex,
+  );
+  _appendSeasonalSchedules(b, d, cairoNow, announced, scheduleIndex, daySchedules.first.supersededRegular.toSet());
+  _appendUpcomingDaysSchedule(b, d, cairoNow, daySchedules);
 }
 
 void _appendSeasonalSchedules(
@@ -331,17 +355,17 @@ void _appendSeasonalSchedules(
   tz.TZDateTime cairoNow,
   List<Season> announced,
   ScheduleIndex scheduleIndex,
+  Set<Liturgy> offToday,
 ) {
   // A season that ended before today is not listed (ADR-054).
   final listed = seasonalSchedule(d.seasons, d.liturgies, now: d.now, index: scheduleIndex);
-  // A full-override season with exact dates replaces the regular schedule
-  // in its window even with no service listed (ADR-053), so it is named
-  // too, or the weekly list would read as held there (CodeRabbit on PR #47).
+  // A full-override or weekday-shifted season with exact dates replaces the
+  // regular schedule in its window even with no service listed (ADR-053).
   final seasonal = <Season, List<Liturgy>>{
     ...listed,
     for (final s in d.seasons)
       if (isSeasonAnnounced(s, d.now) &&
-          (s.replacesRegular || s.replaceWeekdays.isNotEmpty) &&
+          classifySeasonMode(s) != SeasonMode.additive &&
           s.startsAt != null &&
           s.endsAt != null &&
           !s.endsAt!.isBefore(d.now) &&
@@ -356,13 +380,6 @@ void _appendSeasonalSchedules(
     ..writeln('## Holy seasons')
     ..writeln(_seasonRulesLine(ordered));
   final today = CairoTime.startOfDay(cairoNow);
-  final offToday = regularSupersededOn(
-    liturgies: d.liturgies,
-    seasons: announced,
-    day: today,
-    now: d.now,
-    index: scheduleIndex,
-  ).toSet();
   for (final e in ordered) {
     _appendSingleSeason(b, d, e, today, offToday, announced, scheduleIndex);
   }
@@ -378,19 +395,14 @@ void _appendSingleSeason(
   ScheduleIndex scheduleIndex,
 ) {
   final s = entry.key;
-  // The label says what the schedule really does today (ADR-050,
-  // issue 8): not "regular masses continue" on a day this season
-  // hides some of them.
-  // Read against the combined schedule (all seasons), so a sample of
-  // this season that another season's real service hides does not
-  // make the label claim regular masses are off (CodeRabbit on PR #45).
-  final hidesToday = !s.replacesRegular &&
+  final mode = classifySeasonMode(s);
+  final hidesToday = mode != SeasonMode.fullPause &&
       offToday.isNotEmpty &&
       isSeasonActiveOnDay(s, today) &&
       (s.replacesOn(today) ||
           regularSupersededOn(liturgies: d.liturgies, seasons: [s], day: today, now: d.now, index: scheduleIndex)
               .any(offToday.contains));
-  final label = _seasonScheduleLabel(s, hidesToday);
+  final label = _seasonScheduleLabel(s, mode, hidesToday);
   final startBound = s.startsAt != null ? _compactSeasonBound(s.startsAt!, isStart: true) : '';
   final endBound = s.endsAt != null ? _compactSeasonBound(s.endsAt!, isStart: false) : '';
   b.writeln(
@@ -398,8 +410,13 @@ void _appendSingleSeason(
     ' $label'
     '${isSeasonActiveAt(s, d.now) ? ' [ACTIVE NOW]' : ''}',
   );
+  _appendSeasonProgram(b, s, d.features.programOptions);
   if (entry.value.isEmpty) {
-    b.writeln('- No season services are listed yet: regular services are NOT held between these dates.');
+    b.writeln(
+      mode == SeasonMode.fullPause
+          ? '- No season services are listed yet: regular services are NOT held between these dates.'
+          : '- No season services are listed yet (see the weekday replacement rules below).',
+    );
   }
   for (final l in entry.value) {
     final when = l.date != null ? _ymd(l.date!) : (l.weekday != null ? weekdayNamesEn[l.weekday!] : 'every day');
@@ -410,12 +427,23 @@ void _appendSingleSeason(
         .join('; ');
     b.writeln(
       '- ${_unconfirmedTag(l.sample, d.assistant)}$when: ${_liturgyLine(l, d.features.programOptions)}'
-      "${l.replacesDay && !s.replacesRegular ? " [REPLACES the day's regular masses]" : ''}"
+      "${l.replacesDay && mode != SeasonMode.fullPause ? " [REPLACES the day's regular masses]" : ''}"
       '${except.isEmpty ? '' : ' ($except)'}',
     );
   }
-  // ADR-051: the feast night(s) of an additive season.
-  if (!s.replacesRegular && s.replaceDates.isNotEmpty) {
+  _appendSeasonOverrideRules(b, s, mode);
+}
+
+void _appendSeasonProgram(StringBuffer b, Season s, ProgramOptions opts) {
+  if (s.program.isEmpty) return;
+  final meta = _formatProgramDetails(s.program, opts);
+  if (meta.isNotEmpty) b.writeln('- Programme: $meta');
+}
+
+void _appendSeasonOverrideRules(StringBuffer b, Season s, SeasonMode mode) {
+  if (mode == SeasonMode.fullPause) return;
+  // ADR-051: the feast night(s) of an additive/weekday-shifted season.
+  if (s.replaceDates.isNotEmpty) {
     final winStart = s.startsAt != null ? _compactSeasonBound(s.startsAt!, isStart: true) : 'start';
     final winEnd = s.endsAt != null ? _compactSeasonBound(s.endsAt!, isStart: false) : 'end';
     b.writeln('- On ${s.replaceDates.join(', ')} this season REPLACES the regular services that start inside '
@@ -424,7 +452,7 @@ void _appendSingleSeason(
   }
   // ADR-140: a weekday-shifted fast (Great Lent Mon–Fri, Jonah Mon–Wed)
   // replaces the regular services on those ISO weekdays only.
-  if (!s.replacesRegular && s.replaceWeekdays.isNotEmpty) {
+  if (s.replaceWeekdays.isNotEmpty) {
     final bounded = s.startsAt != null && s.endsAt != null;
     final winStart = s.startsAt != null ? _compactSeasonBound(s.startsAt!, isStart: true) : 'start';
     final winEnd = s.endsAt != null ? _compactSeasonBound(s.endsAt!, isStart: false) : 'end';
@@ -439,13 +467,13 @@ void _appendSingleSeason(
 
 String _seasonRulesLine(List<MapEntry<Season, List<Liturgy>>> ordered) {
   final hasBoundedReplace = ordered.any(
-    (e) => e.key.replacesRegular && e.key.startsAt != null && e.key.endsAt != null,
+    (e) => classifySeasonMode(e.key) == SeasonMode.fullPause && e.key.startsAt != null && e.key.endsAt != null,
   );
   final hasUnboundedReplace = ordered.any(
-    (e) => e.key.replacesRegular && (e.key.startsAt == null || e.key.endsAt == null),
+    (e) => classifySeasonMode(e.key) == SeasonMode.fullPause && (e.key.startsAt == null || e.key.endsAt == null),
   );
-  final hasAdditive = ordered.any((e) => !e.key.replacesRegular);
-  final hasShifted = ordered.any((e) => !e.key.replacesRegular && e.key.replaceWeekdays.isNotEmpty);
+  final hasAdditive = ordered.any((e) => classifySeasonMode(e.key) != SeasonMode.fullPause);
+  final hasShifted = ordered.any((e) => classifySeasonMode(e.key) == SeasonMode.weekdayShift && e.key.replaceWeekdays.isNotEmpty);
   return <String>[
     if (hasBoundedReplace)
       'A season marked [REPLACES regular schedule] replaces every regular service between its start and end, '
@@ -465,8 +493,8 @@ String _seasonRulesLine(List<MapEntry<Season, List<Liturgy>>> ordered) {
   ].join(' ');
 }
 
-String _seasonScheduleLabel(Season s, bool hidesToday) {
-  if (s.replacesRegular) {
+String _seasonScheduleLabel(Season s, SeasonMode mode, bool hidesToday) {
+  if (mode == SeasonMode.fullPause) {
     return s.startsAt != null && s.endsAt != null
         ? '[REPLACES regular schedule]'
         : '[REPLACES regular schedule on its service days]';
@@ -484,7 +512,7 @@ void _appendCommunitySections(StringBuffer b, AssistantPromptData d, tz.TZDateTi
   _appendPriests(b, d);
   _appendSaints(b, d);
   _appendMilestones(b, d);
-  _contactForm(b, d.features, d.contact);
+  _contactForm(b, d.features, d.contact, presetNotice: resolveSeasonPresetNotice(d.features, d.seasons, d.now));
   _customContent(
     b,
     d.features,
@@ -646,7 +674,12 @@ String assistantCustomSignature({
 
 /// Contact form types (ADR-028): hall bookings, complaints, suggestions…
 /// sent from the /contact page, while the contact form section is on.
-void _contactForm(StringBuffer b, FeatureSettings f, ContactSettings contact) {
+void _contactForm(
+  StringBuffer b,
+  FeatureSettings f,
+  ContactSettings contact, {
+  SeasonPresetNotice? presetNotice,
+}) {
   if (!f.enabled(Sections.contactForm)) return;
   final cats = contact.visible;
   // Paused weddings are announced even when no booking choice is left
@@ -681,9 +714,11 @@ void _contactForm(StringBuffer b, FeatureSettings f, ContactSettings contact) {
         for (final s in c.subtypes)
           if (s.key != ContactSettings.weddingSubtype) _bi(s.labelAr, s.labelEn),
     ].where((x) => x.isNotEmpty).toSet().toList();
+    final pauseText = presetNotice?.runningWeddingContactNote() ??
+        'Wedding (فرح) hall bookings are NOT accepted during the current church season (no weddings in this '
+            'season); say so clearly if asked.';
     b.writeln(
-      '- Wedding (فرح) hall bookings are NOT accepted during the current church season (no weddings in this '
-      'season); say so clearly if asked.'
+      '- $pauseText'
       '${others.isNotEmpty ? ' Other hall bookings stay open via /contact: ${others.join(', ')}.' : ' For anything else, $_contactHint.'}',
     );
   }
@@ -711,12 +746,18 @@ String assistantProgrammeSignature({
   required FeatureSettings features,
   required DateTime now,
   List<Liturgy> liturgies = const [],
+  List<Season> seasons = const [],
 }) {
   final b = StringBuffer();
   _liveStream(b, features, now);
   _dayEvents(b, features, now);
   for (final l in liturgies) {
     if (!l.program.isEmpty) b.writeln('${l.id} ${_liturgyLine(l, features.programOptions)}');
+  }
+  for (final s in announcedSeasonsAt(seasons, now)) {
+    if (!s.program.isEmpty) {
+      b.writeln('season:${s.id} ${_formatProgramDetails(s.program, features.programOptions)}');
+    }
   }
   return b.toString();
 }
@@ -950,14 +991,19 @@ String churchCalendarLine(FeatureSettings f, DateTime now,
   for (final c in copticFeastsOn(day.date)) {
     add(_bi(c.ar, c.en));
   }
+  final activeFast = copticFastOn(day.date);
   final commemorations = [
     if (k != null)
       for (var i = 0; i < 2 && (i < k.ar.length || i < k.en.length); i++)
         _bi(i < k.ar.length ? k.ar[i] : '', i < k.en.length ? k.en[i] : ''),
   ];
+  final feastClause = feasts.isEmpty ? '' : 'Feast of the day: ${feasts.join('; ')}.';
+  final fastClause = activeFast == null ? '' : 'Active fast: ${_bi(activeFast.ar, activeFast.en)}.';
+  final statusClause = [feastClause, fastClause].where((x) => x.isNotEmpty).join(' ');
+  final summary = statusClause.isEmpty ? 'No major feast or fast on this day.' : statusClause;
   return 'Church calendar (the Coptic liturgical day starts the evening before, $start Cairo time): '
       'now ${day.label(arabic: false)} (${day.label(arabic: true)}). '
-      '${feasts.isEmpty ? 'No major feast or fast begins on this day.' : 'Feast of the day: ${feasts.join('; ')}.'}'
+      '$summary'
       '${commemorations.isEmpty ? '' : ' Commemorations (Synaxarium, Katameros): ${commemorations.join('; ')}.'}';
 }
 
@@ -987,6 +1033,32 @@ const _offerableSections = [
 /// home card and /mass-schedule read, so the assistant can never list a
 /// service the card hides (or the reverse; ADR-050, issues 1–3 and 8). The
 /// regular services a season supersedes are named as not held.
+String _formatProgramMetadata(ProgramInfo p) {
+  final speaker = _bi(p.speakerAr.trim(), p.speakerEn.trim());
+  final topic = _bi(p.topicAr.trim(), p.topicEn.trim());
+  final choir = _bi(p.choirAr.trim(), p.choirEn.trim());
+  final pdfLabel = _bi(p.attachmentLabelAr.trim(), p.attachmentLabelEn.trim());
+  return [
+    if (speaker.isNotEmpty) 'speaker: $speaker',
+    if (topic.isNotEmpty) 'topic: $topic',
+    if (choir.isNotEmpty) 'choir: $choir',
+    if (p.hasAttachment) '${pdfLabel.isNotEmpty ? pdfLabel : 'programme PDF'}: ${p.attachmentUrl}',
+  ].join('; ');
+}
+
+String _formatProgramDetails(ProgramInfo p, ProgramOptions opts) {
+  final v = opts.venue(p.venue);
+  final venue = v == null ? '' : _bi(v.labelAr, v.labelEn);
+  final a = opts.audience(p.audience);
+  final audience = a == null ? '' : _bi(a.labelAr, a.labelEn);
+  final meta = _formatProgramMetadata(p);
+  return [
+    if (venue.isNotEmpty) 'venue: $venue',
+    if (audience.isNotEmpty) 'audience: $audience',
+    if (meta.isNotEmpty) meta,
+  ].join('; ');
+}
+
 String _liturgyLine(Liturgy l, [ProgramOptions opts = ProgramOptions.defaults]) {
   final place = _bi(l.placeAr, l.placeEn);
   final v = opts.venue(l.program.venue);
@@ -999,11 +1071,7 @@ String _liturgyLine(Liturgy l, [ProgramOptions opts = ProgramOptions.defaults]) 
       .where((x) => x.isNotEmpty)
       .join(', ');
   // Programme (ADR-041; ADR-045, revival sim B3): "who speaks tonight?".
-  final p = l.program;
-  final speaker = _bi(p.speakerAr.trim(), p.speakerEn.trim());
-  final topic = _bi(p.topicAr.trim(), p.topicEn.trim());
-  final choir = _bi(p.choirAr.trim(), p.choirEn.trim());
-  final pdfLabel = _bi(p.attachmentLabelAr.trim(), p.attachmentLabelEn.trim());
+  final meta = _formatProgramMetadata(l.program);
   // An end at or before the start runs past midnight (Easter night 22:30 –
   // 03:30): say so, or the model reads 03:30 AM as before the start and the
   // service as over at 00:30 (ADR-049 item 2).
@@ -1011,10 +1079,7 @@ String _liturgyLine(Liturgy l, [ProgramOptions opts = ProgramOptions.defaults]) 
   final overnight = s != null && e != null && e <= s ? ' (ends the next morning, after midnight)' : '';
   return '${_bi(l.nameAr, l.nameEn)} [${l.type}] ${formatRangeLatin(l.start, l.end)}$overnight'
       '${_at(where)}${audience.isNotEmpty ? ' - $audience' : ''}'
-      '${speaker.isNotEmpty ? '; speaker: $speaker' : ''}'
-      '${topic.isNotEmpty ? '; topic: $topic' : ''}'
-      '${choir.isNotEmpty ? '; choir: $choir' : ''}'
-      '${p.hasAttachment ? '; ${pdfLabel.isNotEmpty ? pdfLabel : 'programme PDF'}: ${p.attachmentUrl}' : ''}';
+      '${meta.isNotEmpty ? '; $meta' : ''}';
 }
 
 String _priestLine(Priest p) =>

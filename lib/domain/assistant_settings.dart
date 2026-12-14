@@ -242,9 +242,41 @@ class AssistantSettings {
           if (topicSections(t).every((group) => group.any(enabled))) t,
       ];
 
-  String refusal(bool arabic) => arabic
-      ? (refusalAr.isNotEmpty ? refusalAr : defaultRefusalAr)
-      : (refusalEn.isNotEmpty ? refusalEn : defaultRefusalEn);
+  String refusal(bool arabic, {bool Function(String section)? enabled}) {
+    final custom = arabic ? refusalAr : refusalEn;
+    if (custom.isNotEmpty) return custom;
+    if (enabled == null) return arabic ? defaultRefusalAr : defaultRefusalEn;
+    return _filteredDefaultRefusal(arabic: arabic, enabled: enabled);
+  }
+
+  static String _filteredDefaultRefusal({
+    required bool arabic,
+    required bool Function(String section) enabled,
+  }) {
+    final parts = <(String, String)>[
+      if (enabled('schedule')) ('مواعيد القداسات', 'mass times'),
+      if (enabled('meetings')) ('الاجتماعات', 'meeting times'),
+      if (enabled('activities')) ('الأنشطة', 'activities'),
+      if (enabled('priests') || enabled('departedPriests')) ('الآباء الكهنة', 'priests'),
+      if (enabled('saints')) ('القديسين', 'saints'),
+      if (enabled('contactInfo') || enabled('contactForm')) ('التواصل والعنوان', 'contact and location'),
+      if (enabled('contactForm')) ('الحجوزات', 'bookings'),
+      if (enabled('customSections') || enabled('customPages')) ('التبرعات', 'donations'),
+    ];
+    if (parts.isEmpty) {
+      return arabic
+          ? 'عذرًا، أنا مساعد الكنيسة وأجيب فقط عن أسئلة الكنيسة والإيمان القبطي الأرثوذكسي. كيف أساعدك؟'
+          : "Sorry, I'm the church's assistant and can only help with questions about this church and the Coptic Orthodox faith. How can I help?";
+    }
+    if (arabic) {
+      final list = parts.map((p) => p.$1).join(' و');
+      return 'عذرًا، أنا مساعد الكنيسة وأجيب فقط عن أسئلة الكنيسة وخدماتها: $list. كيف أساعدك في شيء من ذلك؟';
+    }
+    final en = [for (final p in parts) p.$2];
+    final list = en.length == 1 ? en.first : '${en.sublist(0, en.length - 1).join(', ')} and ${en.last}';
+    return "Sorry, I'm the church's assistant and can only help with questions about this church and its services: "
+        '$list. How can I help with one of those?';
+  }
 
   /// The faith-question reply in each language (admin text or default).
   String faithReply(bool arabic) => arabic
@@ -329,6 +361,7 @@ class AssistantSettings {
       'Do not ask for or collect personal data.';
 
   static const defaultTopics = 'Liturgy / mass, vespers and praise times, and holy seasons\n'
+      'Daily Bible readings (Katameros) and Synaxarium (page /readings)\n'
       'Sunday school and meetings\n'
       'Activities and choirs\n'
       'Public services\n'

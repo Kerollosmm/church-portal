@@ -177,6 +177,54 @@ class DayScheduleSnapshot {
   });
 }
 
+/// Lightweight per-day schedule snapshot for the assistant prompt (ADR-197):
+/// resolves [ongoingFromPreviousDay], [occurrences], and [supersededRegular]
+/// from raw seasons without computing unused NextMassPresentation or parallel halls.
+class AssistantDaySchedule {
+  final tz.TZDateTime dayStart;
+  final List<LiturgyOccurrence> ongoingFromPreviousDay;
+  final List<LiturgyOccurrence> occurrences;
+  final List<Liturgy> supersededRegular;
+
+  const AssistantDaySchedule({
+    required this.dayStart,
+    required this.ongoingFromPreviousDay,
+    required this.occurrences,
+    required this.supersededRegular,
+  });
+}
+
+/// Resolves [days] consecutive Cairo days starting at `CairoTime.startOfDay(now)`
+/// using the same [_SnapshotDayCache] and raw-season carryover semantics as
+/// [resolveDayScheduleSnapshot].
+List<AssistantDaySchedule> resolveAssistantDaySchedules(
+  ScheduleSource source, {
+  required DateTime now,
+  int days = 8,
+  ScheduleIndex? index,
+}) {
+  final idx = index ?? ScheduleIndex(liturgies: source.liturgies, seasons: source.seasons);
+  final cairoNow = CairoTime.fromInstant(now);
+  final today = CairoTime.startOfDay(cairoNow);
+  final cache = _SnapshotDayCache(index: idx, source: source, simInstant: now);
+  final out = <AssistantDaySchedule>[];
+  for (var k = 0; k < days; k++) {
+    final dayStart = CairoTime.at(today.year, today.month, today.day + k);
+    final prevDay = CairoTime.at(today.year, today.month, today.day + k - 1);
+    final prevOcc = cache.getCarryover(prevDay, k - 1);
+    final cutoff = k == 0 && cairoNow.isAfter(dayStart) ? cairoNow : dayStart;
+    final ongoing = _ongoingFromPreviousDay(prevOcc, dayStart, cutoff);
+    final occurrences = cache.getStandard(dayStart, k);
+    out.add(AssistantDaySchedule(
+      dayStart: dayStart,
+      ongoingFromPreviousDay: ongoing,
+      occurrences: occurrences,
+      supersededRegular: cache.supersededRegular(dayStart, occurrences),
+    ));
+  }
+  return out;
+}
+
 /// Resolves one Cairo day into the visitor's exact view at [simInstant]:
 /// running-now carryover, the day's occurrences, superseded regular services,
 /// parallel halls, announcement badges and the next-mass card (ADR-142).
@@ -460,7 +508,7 @@ List<LiturgyOccurrence> _ongoingFromPreviousDay(
 ) =>
     [
       for (final o in around)
-        if (o.start.isBefore(dayStart) && o.end.isAfter(simInstant)) o,
+        if (o.start.isBefore(dayStart) && o.end.isAfter(dayStart) && o.end.isAfter(simInstant)) o,
     ];
 
 typedef _SweepOccurrence = ({

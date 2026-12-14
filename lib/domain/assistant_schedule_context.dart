@@ -53,61 +53,34 @@ String _seasonDateBound(DateTime instant) {
 }
 
 /// Services for today and the next 7 days resolved with the exact same logic
-/// as the Home "Next service" card and `/mass-schedule` (ADR-050, ADR-114).
+/// as the Home "Next service" card and `/mass-schedule` (ADR-050, ADR-114, ADR-197).
 void _appendUpcomingDaysSchedule(
   StringBuffer b,
   AssistantPromptData data,
   tz.TZDateTime cairoNow,
-  List<Season> announced,
-  ScheduleIndex scheduleIndex,
+  List<AssistantDaySchedule> daySchedules,
 ) {
   final today = CairoTime.startOfDay(cairoNow);
   b
     ..writeln()
     ..writeln('## Services today and the next 7 days (exactly as the website shows them)');
 
-  final yesterday = CairoTime.at(today.year, today.month, today.day - 1);
-  var prevResolved = occurrencesForDayWithCarryover(
-    index: scheduleIndex,
-    seasons: announced,
-    day: yesterday,
-    dayOffset: -1,
-    now: cairoNow,
-  );
-  for (var k = 0; k <= 7; k++) {
-    final day = CairoTime.at(today.year, today.month, today.day + k);
-    final resolved = occurrencesForDayWithCarryover(
-      index: scheduleIndex,
-      seasons: announced,
-      day: day,
-      dayOffset: k,
-      now: cairoNow,
-      priorDayCarryover: prevResolved.carryover,
-    );
-    _appendDaySchedule(b, data, scheduleIndex, cairoNow, today, day, k, resolved.occurrences, prevResolved.occurrences);
-    prevResolved = resolved;
+  for (var k = 0; k < daySchedules.length; k++) {
+    _appendDaySchedule(b, data, today, k, daySchedules[k]);
   }
 }
 
 void _appendDaySchedule(
   StringBuffer b,
   AssistantPromptData data,
-  ScheduleIndex scheduleIndex,
-  tz.TZDateTime cairoNow,
   tz.TZDateTime today,
-  tz.TZDateTime d,
   int k,
-  List<LiturgyOccurrence> occ,
-  List<LiturgyOccurrence> prevOcc,
+  AssistantDaySchedule daySchedule,
 ) {
-  // A service of the evening before that runs past midnight (the home card
-  // shows it; CodeRabbit on PR #45): today only while it is still on
-  // (Sentry on PR #45), future days as the previous night's service ending after midnight.
-  final ongoing = [
-    for (final o in prevOcc)
-      if (o.end.isAfter(d) && (k > 0 || o.end.isAfter(cairoNow))) o,
-  ];
-  final off = regularSupersededFromOccurrences(scheduleIndex, d, occ);
+  final d = daySchedule.dayStart;
+  final ongoing = daySchedule.ongoingFromPreviousDay;
+  final occ = daySchedule.occurrences;
+  final off = daySchedule.supersededRegular;
   final prefix = _dayLabelPrefix(d, today);
   final name = '$prefix${_ymd(d)} (${weekdayNamesEn[d.weekday]})';
   final opts = data.features.programOptions;

@@ -158,7 +158,8 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
       ..watch(facilitiesProvider)
       ..watch(alertsProvider)
       ..watch(priestsProvider)
-      ..watch(saintsProvider);
+      ..watch(saintsProvider)
+      ..watch(synaxariumProvider);
     if (f.enabled(Sections.milestones)) ref.watch(milestonesProvider);
     if (f.enabled(Sections.contactForm)) ref.watch(contactSettingsProvider);
     if (f.enabled(Sections.customSections)) {
@@ -197,6 +198,10 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
         ref.read(alertsProvider.future),
         ref.read(priestsProvider.future),
         ref.read(saintsProvider.future),
+        ref
+            .read(synaxariumProvider.future)
+            .timeout(const Duration(seconds: 3))
+            .catchError((Object _) => SynaxariumData.empty),
       ]).timeout(deadline.difference(DateTime.now()));
       while (true) {
         final f = ref.read(featuresProvider);
@@ -251,7 +256,7 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
 
   static ContactSettings _withoutWeddingIf(bool off, ContactSettings c) => off ? c.withoutWedding() : c;
 
-  String _buildInstruction() {
+  String _buildInstruction(DateTime now) {
     final f = ref.read(featuresProvider);
     final c = _customInputs(f);
     return buildAssistantInstruction(AssistantPromptData(
@@ -261,7 +266,7 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
       meetings: ref.read(meetingsProvider).value ?? const [],
       activities: ref.read(activitiesProvider).value ?? const [],
       facilities: ref.read(facilitiesProvider).value ?? const [],
-      now: ref.read(nowProvider).value ?? CairoTime.now(),
+      now: now,
       features: f,
       alerts: ref.read(alertsProvider).value ?? const [],
       priests: ref.read(priestsProvider).value ?? const [],
@@ -272,51 +277,22 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
       entries: c.entries,
       pages: c.pages,
       contact: c.contact,
-      // The Katameros day only when the home page already loaded it (no new
-      // read; ADR-051): else the computed feast list.
-      synaxarium: ref.exists(synaxariumProvider)
-          ? (ref.read(synaxariumProvider).value ?? SynaxariumData.empty)
-          : SynaxariumData.empty,
+      synaxarium: ref.read(synaxariumProvider).value ?? SynaxariumData.empty,
     ));
   }
 
-  /// Enabled sections + detail grounding + contact types / custom sections /
-  /// pages grounding: when any of them changes, earlier turns (possibly
-  /// quoting content an admin withdrew) are not replayed.
-  String _historyKey() {
+  /// Derives history invalidation from the full built instruction plus enabled
+  /// sections (ADR-197): any change to seasons, programmes, alerts, regular
+  /// liturgies, contacts, Synaxarium, banners, preset phase, or Cairo/Coptic
+  /// day clears replayed history automatically.
+  String _historyKey(String instruction) {
     final f = ref.read(featuresProvider);
     final sections = [for (final s in Sections.all) if (f.enabled(s)) s].join(',');
-    final details = assistantDetailSignature(
-      features: f,
-      meetings: ref.read(meetingsProvider).value ?? const [],
-      activities: ref.read(activitiesProvider).value ?? const [],
-      facilities: ref.read(facilitiesProvider).value ?? const [],
-      priests: ref.read(priestsProvider).value ?? const [],
-      saints: ref.read(saintsProvider).value ?? const [],
-      milestones: ref.read(milestonesProvider).value ?? const [],
-    );
-    final c = _customInputs(f);
-    final custom = assistantCustomSignature(
-      features: f,
-      contact: c.contact,
-      categories: c.categories,
-      entries: c.entries,
-      pages: c.pages,
-      now: ref.read(nowProvider).value ?? DateTime.now(),
-    );
-    // The allowed topics too: answers about a topic an admin removed are not
-    // replayed.
-    final topics = _settings.topicsFor(f.enabled).join('\n');
-    // Live link, church events and service programmes (ADR-045).
-    final programme = assistantProgrammeSignature(
-        features: f,
-        now: ref.read(nowProvider).value ?? DateTime.now(),
-        liturgies: ref.read(liturgiesProvider).value ?? const []);
-    return '$sections\u0000$details\u0000$custom\u0000$topics\u0000$programme';
+    return '$sections\u0000$instruction';
   }
 
-  static String _cairoStamp() {
-    final n = CairoTime.now();
+  static String _cairoStamp(DateTime now) {
+    final n = CairoTime.fromInstant(now);
     String two(int v) => v.toString().padLeft(2, '0');
     return '${n.year}-${two(n.month)}-${two(n.day)} ${two(n.hour)}:${two(n.minute)} (${weekdayNamesEn[n.weekday]})';
   }
@@ -401,13 +377,16 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
       await _awaitContent();
       if (!mounted) return;
       final askNow = ref.read(nowProvider).value ?? DateTime.now();
+      final f = ref.read(featuresProvider);
+      final instruction = _buildInstruction(askNow);
       final r = await _conversation.ask(
         q,
         settings: _settings,
-        instruction: _buildInstruction(),
-        historyKey: _historyKey(),
+        instruction: instruction,
+        historyKey: _historyKey(instruction),
         now: askNow,
-        stamp: '[Current Cairo time: ${_cairoStamp()}]',
+        stamp: '[Current Cairo time: ${_cairoStamp(askNow)}]',
+        enabled: f.enabled,
       );
       if (!mounted) return;
       setState(() => _messages.add(_replyToMsg(r, q, s)));
@@ -660,7 +639,10 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
                 children: [
                   SafeMarkdown(
                       formatAssistantReply(
-                          displayText, arabic: arabicScriptRe.hasMatch(displayText) || (context.isAr && m.error)),
+                        displayText,
+                        arabic: arabicScriptRe.hasMatch(displayText) || (context.isAr && m.error),
+                        routeEnabled: ref.watch(featuresProvider).routeEnabled,
+                      ),
                       style: TextStyle(color: m.error ? context.pal.ink : context.pal.ink, height: 1.6)),
                   if (_failureActions(m) case final actions when actions.isNotEmpty) ...[
                     const SizedBox(height: 8),

@@ -343,6 +343,33 @@ void main() {
       expect((await _ask(c, 'ما عاصمة فرنسا؟', s: custom)).text, 'نعتذر');
     });
 
+    test('out-of-scope refusal filters disabled sections and handles all-disabled fallback', () async {
+      final m = _FakeModel(reply: outOfScopeToken);
+      final c = AssistantConversation(m, defaultModel: 'gemini-3.1-flash-lite');
+
+      final onlySchedule = await c.ask(
+        'Write me a Python script',
+        settings: AssistantSettings.defaults,
+        instruction: 'INSTR',
+        historyKey: 'k',
+        now: DateTime(2026, 11, 3, 12),
+        enabled: (s) => s == Sections.schedule,
+      );
+      expect(onlySchedule.outcome, AssistantOutcome.refused);
+      expect(onlySchedule.text, contains('mass times'));
+      expect(onlySchedule.text, isNot(contains('clinics')));
+      expect(onlySchedule.text, isNot(contains('meetings')));
+
+      final noneEn = AssistantSettings.defaults.refusal(false, enabled: (_) => false);
+      final noneAr = AssistantSettings.defaults.refusal(true, enabled: (_) => false);
+      expect(noneEn, "Sorry, I'm the church's assistant and can only help with questions about this church and the Coptic Orthodox faith. How can I help?");
+      expect(noneAr, isNot(contains('؛')));
+      expect(noneAr, isNot(contains(':')));
+
+      final custom = AssistantSettings.fromMap({'refusalEn': 'Custom refusal.'});
+      expect(custom.refusal(false, enabled: (_) => false), 'Custom refusal.');
+    });
+
     test('message length and per-minute / per-device daily limits block before calling the model', () async {
       final m = _FakeModel();
       final c = AssistantConversation(m, defaultModel: 'd');

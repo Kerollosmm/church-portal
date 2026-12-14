@@ -246,15 +246,40 @@ bool startsRtl(String s) {
 /// Matches any Arabic script character (used to detect Arabic replies regardless of leading Latin/digits).
 final arabicScriptRe = RegExp(r'[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]');
 final _mdLinkRe = RegExp(r'\[([^\[\]]+)\]\(([^()\r\n]+)\)');
-final _bareContactRe = RegExp(r'(?<![A-Za-z0-9_/(])/contact(?![A-Za-z0-9_/-])');
+final _bareRouteRe = RegExp(
+  r'(?<![A-Za-z0-9_/.:(])(/(?:mass-schedule|readings(?:/\d{4}-\d{2}-\d{2})?|church-education|church-activities|public-services|about|contact|(?:section|page)/[A-Za-z0-9_-]+))(?![A-Za-z0-9_/-])',
+);
 final _amRe = RegExp(r'(\d{1,2}(?::\d{2})?)\s*AM\b', caseSensitive: false);
 final _pmRe = RegExp(r'(\d{1,2}(?::\d{2})?)\s*PM\b', caseSensitive: false);
 
-/// Normalizes assistant replies for consistent display: converts bare `/contact`
-/// paths into clickable Markdown links outside existing Markdown links, and in
-/// Arabic converts `AM`/`PM` to `ص`/`م` outside link targets.
-String formatAssistantReply(String text, {required bool arabic}) {
-  final contactLabel = arabic ? 'صفحة تواصل معنا' : 'Contact page';
+const _routeLabels = <String, (String, String)>{
+  '/mass-schedule': ('جدول القداسات والمواسم', 'Mass schedule'),
+  '/readings': ('القراءات اليومية', 'Daily readings'),
+  '/church-education': ('مدارس الأحد والاجتماعات', 'Sunday school & meetings'),
+  '/church-activities': ('أنشطة الكنيسة', 'Church activities'),
+  '/public-services': ('الخدمات العامة', 'Public services'),
+  '/about': ('عن الكنيسة', 'About the church'),
+  '/contact': ('صفحة تواصل معنا', 'Contact page'),
+};
+
+String _routeLabel(String path, {required bool arabic}) {
+  final exact = _routeLabels[path];
+  if (exact != null) return arabic ? exact.$1 : exact.$2;
+  if (path.startsWith('/readings/')) return arabic ? 'القراءات اليومية' : 'Daily readings';
+  if (path.startsWith('/section/')) return arabic ? 'صفحة القسم' : 'Section page';
+  if (path.startsWith('/page/')) return arabic ? 'صفحة الكنيسة' : 'Church page';
+  return path;
+}
+
+/// Normalizes assistant replies for consistent display: converts bare verified
+/// internal portal routes into clickable Markdown links outside existing
+/// Markdown links and external URLs (respecting [routeEnabled] when provided),
+/// and in Arabic converts `AM`/`PM` to `ص`/`م` outside link targets.
+String formatAssistantReply(
+  String text, {
+  required bool arabic,
+  bool Function(String path)? routeEnabled,
+}) {
   String localize(String s) =>
       s.replaceAllMapped(_amRe, (m) => '${m[1]} ص').replaceAllMapped(_pmRe, (m) => '${m[1]} م');
   return text.splitMapJoin(
@@ -264,7 +289,11 @@ String formatAssistantReply(String text, {required bool arabic}) {
       return '[$label](${m[2]!})';
     },
     onNonMatch: (chunk) {
-      final expanded = chunk.replaceAll(_bareContactRe, '[$contactLabel](/contact)');
+      final expanded = chunk.replaceAllMapped(_bareRouteRe, (m) {
+        final path = m[1]!;
+        if (routeEnabled != null && !routeEnabled(path)) return path;
+        return '[${_routeLabel(path, arabic: arabic)}]($path)';
+      });
       return arabic ? localize(expanded) : expanded;
     },
   );

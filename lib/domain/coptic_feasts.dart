@@ -29,6 +29,28 @@ class CopticFeast {
   String toString() => 'CopticFeast($en)';
 }
 
+/// An ongoing Coptic Orthodox fast active on a calendar day.
+class CopticFast {
+  final String ar, en;
+  const CopticFast(this.ar, this.en);
+
+  @override
+  bool operator ==(Object other) => other is CopticFast && other.ar == ar && other.en == en;
+
+  @override
+  int get hashCode => Object.hash(ar, en);
+
+  @override
+  String toString() => 'CopticFast($en)';
+}
+
+const _greatLentFast = CopticFast('الصوم الكبير وأسبوع الآلام', 'Great Lent and Holy Week');
+const _jonahFast = CopticFast('صوم يونان (نينوى)', 'Fast of Nineveh (Jonah)');
+const _apostlesFast = CopticFast('صوم الرسل', 'Apostles\' Fast');
+const _nativityFast = CopticFast('صوم الميلاد المجيد', 'Nativity Fast');
+const _virginMaryFast = CopticFast('صوم السيدة العذراء', 'Fast of the Virgin Mary');
+const _weeklyFast = CopticFast('صوم الأربعاء والجمعة', 'Wednesday/Friday weekly fast');
+
 /// Fixed feasts by Coptic (month, day).
 const Map<(int, int), CopticFeast> _fixed = {
   (1, 1): CopticFeast('عيد النيروز (رأس السنة القبطية)', 'Feast of El-Nayrouz (Coptic New Year)', FeastRank.major),
@@ -100,4 +122,31 @@ List<CopticFeast> copticFeastsOn(DateTime date) {
   if (_feastCache.length >= 64) _feastCache.clear();
   _feastCache[key] = result;
   return result;
+}
+
+bool _isApostlesFast(int easterOffset, CopticDate c) =>
+    easterOffset >= 50 && (c.month == 9 || c.month == 10 || (c.month == 11 && c.day <= 4));
+
+bool _isNativityFast(DateTime d, CopticDate c) =>
+    (c.month == 3 && c.day >= 16) || (c.month == 4 && (d.month == 12 || (d.month == 1 && d.day <= 6)));
+
+bool _isWeeklyFastExcluded(DateTime d, CopticDate c, int easterOffset) =>
+    (easterOffset >= 0 && easterOffset <= 49) ||
+    (d.month == 1 && d.day == 7) ||
+    (c.month == 5 && c.day == 11);
+
+/// Ongoing Coptic Orthodox fast active on the Gregorian calendar date [date]
+/// (y/m/d only), or `null` when no multi-day or weekly fast applies.
+CopticFast? copticFastOn(DateTime date) {
+  final d = DateTime.utc(date.year, date.month, date.day);
+  final c = CopticDate.fromGregorian(d);
+  final easterOffset = d.difference(orthodoxEaster(d.year)).inDays;
+  if (easterOffset >= -55 && easterOffset <= -1) return _greatLentFast;
+  if (easterOffset >= -69 && easterOffset <= -67) return _jonahFast;
+  if (_isApostlesFast(easterOffset, c)) return _apostlesFast;
+  if (_isNativityFast(d, c)) return _nativityFast;
+  if (c.month == 12 && c.day >= 1 && c.day <= 15) return _virginMaryFast;
+  final isWedOrFri = d.weekday == DateTime.wednesday || d.weekday == DateTime.friday;
+  if (isWedOrFri && !_isWeeklyFastExcluded(d, c, easterOffset)) return _weeklyFast;
+  return null;
 }

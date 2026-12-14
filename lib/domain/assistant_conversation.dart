@@ -431,6 +431,7 @@ class AssistantConversation {
     required String historyKey,
     required DateTime now,
     String stamp = '',
+    bool Function(String section)? enabled,
   }) async {
     final q = question.trim();
     final blocked = precheck(q, settings, now);
@@ -458,7 +459,7 @@ class AssistantConversation {
     }
     // Count only usable responses; guard newer days written while in flight without blocking clock corrections.
     limiter.record(now, preserveNewer: limiter.currentDay != dayBefore);
-    return _buildSuccessfulReply(result.text, prompt, settings, arabic);
+    return _buildSuccessfulReply(result.text, prompt, settings, arabic, enabled: enabled);
   }
 
   Future<({String text, AssistantFailureKind? failureKind})> _runWithRetry(
@@ -509,15 +510,16 @@ class AssistantConversation {
     String text,
     String prompt,
     AssistantSettings settings,
-    bool arabic,
-  ) {
+    bool arabic, {
+    bool Function(String section)? enabled,
+  }) {
     if (text.contains(sourceSearchToken)) {
       // Not replayed either; the page builds the reply (search + contact).
       return const AssistantReply(AssistantOutcome.sourceSearch);
     }
     if (isOutOfScopeReply(text)) {
       // Refusals are not replayed: they add nothing for later questions.
-      return AssistantReply(AssistantOutcome.refused, settings.refusal(arabic));
+      return AssistantReply(AssistantOutcome.refused, settings.refusal(arabic, enabled: enabled));
     }
     _history
       ..add(AssistantTurn(true, prompt))

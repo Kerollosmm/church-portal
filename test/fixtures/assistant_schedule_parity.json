@@ -1,0 +1,155 @@
+{
+  "midnightOvernightVigil": {
+    "nowUtc": "2027-01-06T22:30:00Z",
+    "season": {
+      "id": "nativity-eve",
+      "key": "nativity",
+      "nameAr": "عيد الميلاد المجيد",
+      "nameEn": "Nativity Feast",
+      "active": true,
+      "startsAt": "2027-01-05T22:00:00Z",
+      "endsAt": "2027-01-06T22:00:00Z",
+      "replacesRegular": false
+    },
+    "vigilLiturgy": {
+      "id": "vigil-1",
+      "seasonKey": "nativity",
+      "nameAr": "قداس عيد الميلاد",
+      "nameEn": "Nativity Vigil Liturgy",
+      "type": "mass",
+      "date": "2027-01-06",
+      "start": "22:30",
+      "end": "03:30"
+    },
+    "earlyRegularLiturgy": {
+      "id": "reg-thu-early",
+      "nameAr": "قداس الفجر",
+      "nameEn": "Early Morning Mass",
+      "type": "mass",
+      "weekday": 4,
+      "start": "03:00",
+      "end": "05:00"
+    },
+    "expectedOngoingSubstring": "ONGOING from the evening before, until 03:30 AM",
+    "expectedNotHeldSubstring": "NOT held (the season replaces them): Early Morning Mass (قداس الفجر)"
+  },
+  "futureAnnouncedAndUnannounced": {
+    "nowUtc": "2027-03-01T10:00:00Z",
+    "unannouncedSeason": {
+      "id": "secret-future",
+      "key": "revival_moses",
+      "nameAr": "نهضة مخفية",
+      "nameEn": "Hidden Revival",
+      "active": true,
+      "announceUpcoming": true,
+      "announceFrom": "2027-03-05T00:00:00Z",
+      "startsAt": "2027-03-03T00:00:00Z",
+      "endsAt": "2027-03-05T00:00:00Z",
+      "replacesRegular": false
+    },
+    "unannouncedLiturgy": {
+      "id": "secret-lit",
+      "seasonKey": "revival_moses",
+      "nameAr": "صلاة مخفية",
+      "nameEn": "Hidden Prayer",
+      "type": "vespers",
+      "date": "2027-03-03",
+      "start": "19:00",
+      "end": "21:00"
+    },
+    "announcedVigilSeason": {
+      "id": "announced-vigil",
+      "key": "pascha",
+      "nameAr": "ليلة العيد",
+      "nameEn": "Feast Night",
+      "active": true,
+      "announceUpcoming": true,
+      "startsAt": "2027-03-03T00:00:00Z",
+      "endsAt": "2027-03-04T21:59:00Z",
+      "replacesRegular": false
+    },
+    "announcedVigilLiturgy": {
+      "id": "announced-vigil-lit",
+      "seasonKey": "pascha",
+      "nameAr": "تسبحة العيد",
+      "nameEn": "Feast Night Praise",
+      "type": "praise",
+      "date": "2027-03-03",
+      "start": "22:00",
+      "end": "02:30"
+    },
+    "expectedContinuesSubstring": "CONTINUES from the evening before, until 02:30 AM"
+  },
+  "sevenWeekdayFullPause": {
+    "nowUtc": "2027-04-01T10:00:00Z",
+    "season": {
+      "id": "all-week-replace",
+      "key": "holy_week",
+      "nameAr": "أسبوع البصخة",
+      "nameEn": "Holy Week",
+      "active": true,
+      "startsAt": "2027-04-01T00:00:00Z",
+      "endsAt": "2027-04-08T00:00:00Z",
+      "replacesRegular": false,
+      "replaceWeekdays": [1, 2, 3, 4, 5, 6, 7]
+    },
+    "expectedMode": "fullPause",
+    "expectedHeaderSubstring": "[REPLACES regular schedule]"
+  },
+  "emptyBoundedWeekdayShift": {
+    "nowUtc": "2027-02-15T10:00:00Z",
+    "season": {
+      "id": "empty-lent",
+      "key": "great_lent",
+      "nameAr": "الصوم الكبير",
+      "nameEn": "Great Lent",
+      "active": true,
+      "startsAt": "2027-02-15T00:00:00Z",
+      "endsAt": "2027-04-01T00:00:00Z",
+      "replacesRegular": false,
+      "replaceWeekdays": [1, 2, 3, 4, 5]
+    },
+    "expectedMode": "weekdayShift",
+    "forbiddenSubstring": "regular services are NOT held between these dates"
+  },
+  "seasonProgramMetadata": {
+    "nowUtc": "2027-01-20T10:00:00Z",
+    "season": {
+      "id": "revival-max",
+      "key": "revival_maximus",
+      "nameAr": "نهضة القديسين",
+      "nameEn": "Patron Saints Revival",
+      "active": true,
+      "startsAt": "2027-01-19T00:00:00Z",
+      "endsAt": "2027-01-26T00:00:00Z",
+      "replacesRegular": false,
+      "venue": "main",
+      "audience": "general",
+      "speakerAr": "القمص بيشوي",
+      "speakerEn": "Fr. Bishoy",
+      "topicAr": "حياة الصلاة",
+      "topicEn": "Life of Prayer",
+      "choirAr": "كورال القديسين",
+      "choirEn": "Saints Choir",
+      "attachmentLabelAr": "برنامج النهضة",
+      "attachmentLabelEn": "Revival Programme PDF",
+      "attachmentUrl": "https://example.org/revival-2027.pdf"
+    },
+    "liturgy": {
+      "id": "rev-vesp",
+      "seasonKey": "revival_maximus",
+      "nameAr": "عشية النهضة",
+      "nameEn": "Revival Vespers",
+      "type": "vespers",
+      "date": "2027-01-20",
+      "start": "18:30",
+      "end": "20:30"
+    },
+    "expectedSubstrings": [
+      "speaker: Fr. Bishoy (القمص بيشوي)",
+      "topic: Life of Prayer (حياة الصلاة)",
+      "choir: Saints Choir (كورال القديسين)",
+      "Revival Programme PDF (برنامج النهضة): https://example.org/revival-2027.pdf"
+    ]
+  }
+}

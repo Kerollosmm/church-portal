@@ -17,6 +17,7 @@ import {
   parseReminderSources,
   renderReminderTemplate,
 } from './push_config.js';
+import { effectiveMeetingsAt as _effectiveMeetingsAt } from './season_preset_eval.js';
 
 /**
  * Normalizes a raw event key to its canonical topic key.
@@ -240,12 +241,16 @@ function _isFutureSeasonAnnounced(seasonData, nowMs) {
   return afMs === null || nowMs >= afMs;
 }
 
-function _hasEndedBeforeToday(seasonData, nowMs) {
+function _hasEndedBeforeDay(seasonData, dayRef) {
   const eMs = parseMsOrNull(seasonData.endsAt);
   if (eMs === null) return false;
+  const dayStartMs = cairoToUtc(dayRef.year, dayRef.month, dayRef.day, 0, 0).getTime();
+  return eMs <= dayStartMs;
+}
+
+function _hasEndedBeforeToday(seasonData, nowMs) {
   const cp = getCairoParts(new Date(nowMs));
-  const todayStartMs = cairoToUtc(cp.year, cp.month, cp.day, 0, 0).getTime();
-  return eMs <= todayStartMs;
+  return _hasEndedBeforeDay(seasonData, cp);
 }
 
 /**
@@ -257,6 +262,21 @@ export function isSeasonAnnounced(seasonData, nowMs) {
   const sMs = parseMsOrNull(seasonData.startsAt);
   if (sMs !== null && nowMs < sMs) return _isFutureSeasonAnnounced(seasonData, nowMs);
   return !_hasEndedBeforeToday(seasonData, nowMs);
+}
+
+/**
+ * Seasons eligible for `prevDay` overnight carryover when viewed at `nowMs` (ADR-197):
+ * mirrors `carryoverSeasonsForPriorDay` in `lib/domain/season_schedule.dart`.
+ */
+export function carryoverSeasonsForPriorDay(seasons, prevDay, nowMs) {
+  if (!Number.isFinite(nowMs)) return seasons;
+  return seasons.filter((s) => {
+    const d = s?.data;
+    if (!d || d.active !== true || !isDocVisible(d)) return false;
+    if (isSeasonAnnounced(d, nowMs)) return true;
+    const sMs = parseMsOrNull(d.startsAt);
+    return (sMs === null || nowMs >= sMs) && !_hasEndedBeforeDay(d, prevDay);
+  });
 }
 
 function _announcedSeasonsAt(seasons, nowMs) {
@@ -382,12 +402,15 @@ function createPlannerIndex(liturgies, seasons, nowMs) {
     list.push(entry);
   }
   return {
+    rawSeasons: seasons,
+    announceNowMs: nowMs,
     visibleSeasons: _announcedSeasonsAt(seasons, nowMs),
     regularLiturgies,
     seasonalByKey,
     dayBoundsCache: new Map(),
     realServicesCache: new Map(),
     dayCandidatesCache: new Map(),
+    carryoverCandidatesCache: new Map(),
   };
 }
 
@@ -454,8 +477,8 @@ function buildSeasonalCandidate(entry, index, activeSeasons, dayCtx) {
   };
 }
 
-function collectSeasonalCandidatesForDay(index, activeSeasons, dayCtx) {
-  const cached = index.dayCandidatesCache.get(dayCtx.isoDateStr);
+function collectSeasonalCandidatesWithSeasons(index, activeSeasons, dayCtx, cache) {
+  const cached = cache.get(dayCtx.isoDateStr);
   if (cached) return cached;
   const candidates = [];
   const seenKeys = new Set(activeSeasons.map(seasonKeyOf));
@@ -465,8 +488,12 @@ function collectSeasonalCandidatesForDay(index, activeSeasons, dayCtx) {
       if (built) candidates.push(built);
     }
   }
-  index.dayCandidatesCache.set(dayCtx.isoDateStr, candidates);
+  cache.set(dayCtx.isoDateStr, candidates);
   return candidates;
+}
+
+function collectSeasonalCandidatesForDay(index, activeSeasons, dayCtx) {
+  return collectSeasonalCandidatesWithSeasons(index, activeSeasons, dayCtx, index.dayCandidatesCache);
 }
 
 function compareCodeUnits(a, b) {
@@ -566,10 +593,11 @@ function collectOvernightCarryover(index, dayCtx) {
     isoDateStr: formatIsoDate(pYear, pMonth, pDay),
     weekday: prev.getUTCDay() || 7,
   };
-  let rawPrevCandidates = index.dayCandidatesCache.get(prevCtx.isoDateStr);
+  let rawPrevCandidates = index.carryoverCandidatesCache.get(prevCtx.isoDateStr);
   if (!rawPrevCandidates) {
-    const prevActive = index.visibleSeasons.filter((s) => isSeasonActiveOnDayCached(index, s.data, prevCtx));
-    rawPrevCandidates = collectSeasonalCandidatesForDay(index, prevActive, prevCtx);
+    const carryoverSeasons = carryoverSeasonsForPriorDay(index.rawSeasons, prevCtx, index.announceNowMs);
+    const prevActive = carryoverSeasons.filter((s) => isSeasonActiveOnDayCached(index, s.data, prevCtx));
+    rawPrevCandidates = collectSeasonalCandidatesWithSeasons(index, prevActive, prevCtx, index.carryoverCandidatesCache);
   }
   if (rawPrevCandidates.length === 0) return [];
   const prevRealReplacing = collectRealReplacingSeasonsForDay(rawPrevCandidates, prevCtx);
@@ -668,14 +696,11 @@ function collectReplacingSeasons(activeSeasonsOnDay, isoDateStr, weekday) {
   );
 }
 
-/**
- * Plans seasonal and regular liturgy occurrences for one Cairo calendar day.
- */
-export function planOccurrencesForCairoDay({ liturgies, seasons, year, month, day, nowMs = -Infinity, _index }) {
+function resolveDayPlanInternal({ liturgies, seasons, year, month, day, announceNowMs, minStartMs, _index }) {
   const isoDateStr = formatIsoDate(year, month, day);
   const weekday = isoWeekdayOf(isoDateStr);
   const dayCtx = { year, month, day, isoDateStr, weekday };
-  const index = _index || createPlannerIndex(liturgies, seasons, nowMs);
+  const index = _index || createPlannerIndex(liturgies, seasons, announceNowMs);
   const activeSeasonsOnDay = index.visibleSeasons.filter((s) => isSeasonActiveOnDayCached(index, s.data, dayCtx));
   const rawCandidates = collectSeasonalCandidatesForDay(index, activeSeasonsOnDay, dayCtx);
   const replacingSeasons = collectReplacingSeasonsForDay(activeSeasonsOnDay, rawCandidates, dayCtx);
@@ -688,7 +713,7 @@ export function planOccurrencesForCairoDay({ liturgies, seasons, year, month, da
   for (const cand of candidates) {
     cand.hidden = hasOverlappingRealSeasonService(cand, candidates);
     applySeasonalCandidateWindows(cand, dayCtx, additiveSeasonalCandidates);
-    if (!cand.hidden && cand.win.serviceStartMs >= nowMs - 60000) {
+    if (!cand.hidden && cand.win.serviceStartMs >= minStartMs) {
       occurrences.push({ id: cand.id, data: cand.lit, ...cand.win, isSeasonal: true, isRecurring: false });
     }
   }
@@ -700,13 +725,82 @@ export function planOccurrencesForCairoDay({ liturgies, seasons, year, month, da
     regularLiturgies: index.regularLiturgies,
     dayCtx,
   };
+  const supersededRegular = [];
   for (const entry of index.regularLiturgies) {
-    const occ = buildRegularOccurrenceIfActive(entry, dayCtx, supCtx, nowMs);
-    if (occ) occurrences.push(occ);
+    const occ = buildRegularOccurrenceIfActive(entry, dayCtx, supCtx, minStartMs);
+    if (occ) {
+      occurrences.push(occ);
+    } else if (isRegularSupersededBySeasonOnDay(entry, dayCtx, supCtx)) {
+      supersededRegular.push({ id: entry.id, data: entry.data });
+    }
   }
 
   occurrences.sort((a, b) => a.serviceStartMs - b.serviceStartMs);
-  return occurrences;
+  return { occurrences, overnightCarryover, supersededRegular, dayCtx, index };
+}
+
+function isRegularSupersededBySeasonOnDay(entry, dayCtx, supCtx) {
+  const { data, dateIso: litDateIso } = entry;
+  if (litDateIso) return false;
+  if (data.weekday !== dayCtx.weekday || !isWithinValidity(data, dayCtx.isoDateStr)) return false;
+  const win = computeServiceWindowUtc(data, dayCtx.year, dayCtx.month, dayCtx.day);
+  if (!win) return false;
+  return isRegularLiturgySuperseded(data, win, { ...supCtx, regularLiturgies: null });
+}
+
+/**
+ * Plans seasonal and regular liturgy occurrences for one Cairo calendar day.
+ */
+export function planOccurrencesForCairoDay({ liturgies, seasons, year, month, day, nowMs = -Infinity, _index }) {
+  const minStartMs = Number.isFinite(nowMs) ? nowMs - 60000 : -Infinity;
+  return resolveDayPlanInternal({
+    liturgies,
+    seasons,
+    year,
+    month,
+    day,
+    announceNowMs: nowMs,
+    minStartMs,
+    _index,
+  }).occurrences;
+}
+
+/**
+ * Structured day-schedule snapshot mirroring Dart `resolveAssistantDaySchedules`
+ * (ADR-197): resolves `occurrences`, `ongoingFromPreviousDay`, and
+ * `supersededRegular` from raw `seasons` and `nowMs`.
+ */
+export function planDayScheduleSnapshot({
+  liturgies,
+  seasons,
+  year,
+  month,
+  day,
+  nowMs = Date.now(),
+  offset = 0,
+  _index,
+}) {
+  const plan = resolveDayPlanInternal({
+    liturgies,
+    seasons,
+    year,
+    month,
+    day,
+    announceNowMs: nowMs,
+    minStartMs: -Infinity,
+    _index,
+  });
+  const { dayStartMs } = getCachedDayBounds(plan.index.dayBoundsCache, year, month, day);
+  const cutoffMs = offset === 0 && Number.isFinite(nowMs) ? Math.max(dayStartMs, nowMs) : dayStartMs;
+  const ongoingFromPreviousDay = plan.overnightCarryover
+    .filter((c) => c.endMs > cutoffMs)
+    .map((c) => ({ id: c.id, data: c.lit, ...c.win, isSeasonal: true, isRecurring: false }));
+  return {
+    occurrences: plan.occurrences,
+    ongoingFromPreviousDay,
+    supersededRegular: plan.supersededRegular,
+    _index: plan.index,
+  };
 }
 
 const REMINDER_LEADS = [0, 5, 10, 15, 30, 60, 120, 180, 1440];
@@ -791,49 +885,12 @@ function appendLiturgyReminders(reminderPlan, dayOccurrences, dayCtx) {
   }
 }
 
-function presetHidesMeetings(preset) {
-  if (!preset || typeof preset !== 'object') return false;
-  return Array.isArray(preset.options) && preset.options.includes('hideMeetings');
-}
-
-function presetWindowStartMs(preset) {
-  const explicitStart = parseMsOrNull(preset.startsAt);
-  if (explicitStart !== null) return explicitStart;
-  const isStaged = preset.staged !== null && typeof preset.staged === 'object';
-  return isStaged ? null : parseMsOrNull(preset.appliedAt);
-}
-
-function isMeetingsHiddenByPreset(preset, instantMs) {
-  if (!presetHidesMeetings(preset)) return false;
-  const startMs = presetWindowStartMs(preset);
-  if (startMs !== null && instantMs < startMs) return false;
-  const endMs = parseMsOrNull(preset.endsAt);
-  return endMs === null || instantMs < endMs;
-}
-
-function isLegacyExpiredHideMeetings(preset, instantMs) {
-  if (!presetHidesMeetings(preset)) return false;
-  if (preset.staged !== null && typeof preset.staged === 'object') return false;
-  const endMs = parseMsOrNull(preset.endsAt);
-  return endMs !== null && instantMs >= endMs;
-}
-
 /**
- * Whether meetings are shown at [instantMs] (ADR-141): the stored
- * `sections.meetings` switch, overlaid by a `hideMeetings` season preset
- * inside its half-open window — staged `[startsAt, endsAt)`, legacy from
- * `appliedAt` (falling back to `previous.meetings` after legacy expiry).
- * Read-only: the Worker never writes `settings/features`.
+ * Whether meetings are shown at [instantMs] (ADR-141 / ADR-197): delegates to
+ * `tool/season_preset_eval.js`.
  */
 export function effectiveMeetingsAt(features, instantMs) {
-  const preset = features && features.seasonPreset;
-  if (isLegacyExpiredHideMeetings(preset, instantMs)) {
-    const prev = preset.previous;
-    return !(prev && prev.meetings === false);
-  }
-  const sections = features && features.sections;
-  if (sections && sections.meetings === false) return false;
-  return !isMeetingsHiddenByPreset(preset, instantMs);
+  return _effectiveMeetingsAt(features, instantMs);
 }
 
 function formatMeetingReminder(mtgId, data, serviceStart, startStr, dayCtx) {

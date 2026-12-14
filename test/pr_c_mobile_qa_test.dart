@@ -202,6 +202,25 @@ void main() {
 
       const en = 'Liturgy is at 06:30 AM. See /contact.';
       expect(formatAssistantReply(en, arabic: false), 'Liturgy is at 06:30 AM. See [Contact page](/contact).');
+
+      // Expanded bare internal route linking + routeEnabled gating (ADR-197).
+      expect(
+        formatAssistantReply('Check /mass-schedule and /readings/2027-03-15 today.', arabic: false),
+        'Check [Mass schedule](/mass-schedule) and [Daily readings](/readings/2027-03-15) today.',
+      );
+      expect(
+        formatAssistantReply('راجع /readings و /section/youth و /page/donate الآن.', arabic: true),
+        'راجع [القراءات اليومية](/readings) و [صفحة القسم](/section/youth) و [صفحة الكنيسة](/page/donate) الآن.',
+      );
+      // Disabled route stays unlinked; existing Markdown links and external URLs are untouched.
+      expect(
+        formatAssistantReply(
+          'Visit /church-activities or [Schedule](/mass-schedule) or https://example.org/readings.',
+          arabic: false,
+          routeEnabled: (r) => r != '/church-activities',
+        ),
+        'Visit /church-activities or [Schedule](/mass-schedule) or https://example.org/readings.',
+      );
     });
   });
 
