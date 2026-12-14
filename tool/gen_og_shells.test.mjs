@@ -7,8 +7,11 @@ import test from 'node:test';
 import {
   escapeHtml,
   generateOgShells,
+  isAllowedOgImageUrl,
   pickOgImage,
+  readImageDimensions,
   rewriteHeadMeta,
+  verifyOgShellHtml,
 } from './gen_og_shells.mjs';
 
 const SAMPLE_INDEX_HTML = `<!DOCTYPE html>
@@ -46,18 +49,32 @@ test('escapeHtml escapes &, <, >, quotes, and collapses newlines', () => {
   );
 });
 
-test('pickOgImage keeps valid https URLs and falls back for inline media or unsafe schemes', () => {
+test('pickOgImage enforces HTTPS host allowlist and falls back for unapproved, inline, or unsafe URLs', () => {
   const origin = 'https://maximos-domadios-church.web.app';
   const fallback = `${origin}/og-image.jpg`;
 
   assert.equal(
-    pickOgImage({ url: 'https://cdn.example.org/pic.jpg' }, origin),
-    'https://cdn.example.org/pic.jpg'
+    pickOgImage({ url: `${origin}/art/saint-moses-black.webp` }, origin),
+    `${origin}/art/saint-moses-black.webp`
   );
+  assert.equal(
+    pickOgImage({ url: '/media/milestones/pope-visit-9703.webp' }, origin),
+    `${origin}/media/milestones/pope-visit-9703.webp`
+  );
+  assert.equal(
+    pickOgImage({ url: 'https://firebasestorage.googleapis.com/v0/b/app/o/pic.jpg' }, origin),
+    'https://firebasestorage.googleapis.com/v0/b/app/o/pic.jpg'
+  );
+  assert.equal(pickOgImage({ url: 'https://st-takla.org/Gallery/moses.jpg' }, origin), fallback);
+  assert.equal(pickOgImage({ url: 'https://media.elwatannews.com/pope.jpg' }, origin), fallback);
+  assert.equal(pickOgImage({ url: 'https://cdn.example.org/pic.jpg' }, origin), fallback);
+  assert.equal(pickOgImage({ url: '//evil.example/pic.jpg' }, origin), fallback);
   assert.equal(pickOgImage({ mode: 'inline', mediaId: 'media_1' }, origin), fallback);
-  assert.equal(pickOgImage({ url: 'http://insecure.example/a.jpg' }, origin), fallback);
+  assert.equal(pickOgImage({ url: 'http://maximos-domadios-church.web.app/a.jpg' }, origin), fallback);
   assert.equal(pickOgImage({ url: 'javascript:alert(1)' }, origin), fallback);
   assert.equal(pickOgImage(null, origin), fallback);
+  assert.equal(isAllowedOgImageUrl(`${origin}/og-image.jpg`, origin), true);
+  assert.equal(isAllowedOgImageUrl('https://st-takla.org/a.jpg', origin), false);
 });
 
 test('rewriteHeadMeta updates head tags and preserves <base href="/"> and flutter_bootstrap.js', () => {
@@ -95,20 +112,22 @@ test('rewriteHeadMeta updates head tags and preserves <base href="/"> and flutte
   assert.match(html, /<meta property="og:image:height" content="630">/);
   assert.doesNotMatch(html, /<script>alert/);
 
-  const customImageHtml = rewriteHeadMeta(SAMPLE_INDEX_HTML, {
+  const measuredImageHtml = rewriteHeadMeta(SAMPLE_INDEX_HTML, {
     title: 'أبونا <مينا>',
     description: 'سيرة أبونا',
     url: 'https://maximos-domadios-church.web.app/about/priests/fr-mina',
-    image: 'https://cdn.example.org/fr-mina.jpg',
+    image: 'https://maximos-domadios-church.web.app/art/saint-moses-black.webp',
+    imageWidth: 800,
+    imageHeight: 600,
   });
   assert.match(
-    customImageHtml,
-    /<meta property="og:image" content="https:\/\/cdn\.example\.org\/fr-mina\.jpg">/
+    measuredImageHtml,
+    /<meta property="og:image" content="https:\/\/maximos-domadios-church\.web\.app\/art\/saint-moses-black\.webp">/
   );
-  assert.doesNotMatch(customImageHtml, /og:image:width/);
-  assert.doesNotMatch(customImageHtml, /og:image:height/);
+  assert.match(measuredImageHtml, /<meta property="og:image:width" content="800">/);
+  assert.match(measuredImageHtml, /<meta property="og:image:height" content="600">/);
   assert.match(
-    customImageHtml,
+    measuredImageHtml,
     /<meta property="og:image:alt" content="أبونا &lt;مينا&gt;">/
   );
 });
@@ -188,7 +207,16 @@ test('generateOgShells emits expected route shells, escapes Firestore text, and 
             data: { name: 'Traversal', status: 'serving', visible: true },
           },
         ],
-        saints: [{ id: 'st-moses', data: { nameAr: 'الأنبا موسى الأسود', visible: true, image: { url: 'https://cdn.example.org/moses.jpg' } } }],
+        saints: [
+          {
+            id: 'st-moses',
+            data: {
+              nameAr: 'الأنبا موسى الأسود',
+              visible: true,
+              image: { url: 'https://st-takla.org/moses.jpg' },
+            },
+          },
+        ],
         milestones: [],
         categories: [
           { id: 'cat-1', data: { slug: 'youth-trips', nameAr: 'رحلات الشباب', introAr: 'رحلات الصيف', visible: true } },
@@ -225,7 +253,7 @@ test('generateOgShells emits expected route shells, escapes Firestore text, and 
               titleAr: 'التبرعات',
               subtitleAr: 'طرق المساهمة في مبنى الكنيسة',
               visible: true,
-              image: { url: 'https://cdn.example.org/donate.jpg' },
+              image: { url: 'https://firebasestorage.googleapis.com/v0/b/asafra/o/donate.jpg' },
             },
           },
         ],
@@ -264,7 +292,25 @@ test('generateOgShells emits expected route shells, escapes Firestore text, and 
     assert.match(priestHtml, /flutter_bootstrap\.js/);
 
     const pageHtml = fs.readFileSync(path.join(buildDir, 'page', 'donations.html'), 'utf8');
-    assert.match(pageHtml, /<meta property="og:image" content="https:\/\/cdn\.example\.org\/donate\.jpg">/);
+    assert.match(
+      pageHtml,
+      /<meta property="og:image" content="https:\/\/firebasestorage\.googleapis\.com\/v0\/b\/asafra\/o\/donate\.jpg">/
+    );
+
+    const saintHtml = fs.readFileSync(path.join(buildDir, 'about', 'saints', 'st-moses.html'), 'utf8');
+    assert.match(
+      saintHtml,
+      /<meta property="og:image" content="https:\/\/maximos-domadios-church\.web\.app\/og-image\.jpg">/
+    );
+    assert.match(saintHtml, /<meta property="og:image:width" content="1200">/);
+    assert.match(saintHtml, /<meta property="og:image:height" content="630">/);
+
+    assert.ok(fs.existsSync(path.join(buildDir, 'notifications.html')));
+    assert.ok(fs.existsSync(path.join(buildDir, 'ask.html')));
+    assert.ok(fs.existsSync(path.join(buildDir, 'search.html')));
+
+    // 30-day rolling window anchored at exportedAt (2026-12-02) generates 2026-12-01..2027-01-01
+    assert.ok(fs.existsSync(path.join(buildDir, 'readings', '2027-01-01.html')));
 
     const guideHtml = fs.readFileSync(path.join(buildDir, 'page', 'guide.html'), 'utf8');
     assert.match(guideHtml, /دليل أول/);
@@ -339,7 +385,80 @@ test('replaceTagByAttr ignores HTML comments and every real-template shell has o
       assert.equal(ogUrlTags.length, 1, `Expected 1 og:url tag in ${entry.file}`);
       assert.equal(canonicalTags[0][3], ogUrlTags[0][3], `Canonical href mismatch in ${entry.file}`);
     }
+    assert.ok(fs.existsSync(path.join(buildDir, 'notifications.html')));
+    assert.ok(fs.existsSync(path.join(buildDir, 'ask.html')));
+    assert.ok(fs.existsSync(path.join(buildDir, 'search.html')));
+    const readingsFiles = fs.readdirSync(path.join(buildDir, 'readings')).filter((f) => f.endsWith('.html'));
+    assert.ok(readingsFiles.length >= 30, `Expected >= 30 readings shells, got ${readingsFiles.length}`);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
+});
+
+test('local Hosting images include measured width and height and honor feature gates for /notifications and /ask', () => {
+  const ogDims = readImageDimensions(path.resolve('web/og-image.jpg'));
+  assert.deepEqual(ogDims, { width: 1200, height: 630 });
+
+  const saintDims = readImageDimensions(path.resolve('web/art/saint-moses-black.webp'));
+  assert.ok(saintDims && saintDims.width > 0 && saintDims.height > 0);
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'og-shells-local-img-'));
+  try {
+    const buildDir = path.join(tmp, 'web');
+    fs.mkdirSync(path.join(buildDir, 'art'), { recursive: true });
+    fs.copyFileSync(path.resolve('web/index.html'), path.join(buildDir, 'index.html'));
+    fs.copyFileSync(
+      path.resolve('web/art/saint-moses-black.webp'),
+      path.join(buildDir, 'art', 'saint-moses-black.webp')
+    );
+
+    const exportPath = path.join(tmp, 'export.json');
+    fs.writeFileSync(
+      exportPath,
+      JSON.stringify({
+        exportedAt: '2026-12-02T12:00:00.000Z',
+        features: { pushSettings: { enabled: false }, sections: { assistant: false, saints: true } },
+        saints: [
+          {
+            id: 'moses-black',
+            data: {
+              nameAr: 'الأنبا موسى الأسود',
+              visible: true,
+              image: { url: 'https://maximos-domadios-church.web.app/art/saint-moses-black.webp' },
+            },
+          },
+        ],
+      }),
+      'utf8'
+    );
+
+    generateOgShells({ buildDir, exportPath, readingsDays: 0, verify: true });
+
+    assert.equal(fs.existsSync(path.join(buildDir, 'notifications.html')), false);
+    assert.equal(fs.existsSync(path.join(buildDir, 'ask.html')), false);
+    assert.ok(fs.existsSync(path.join(buildDir, 'search.html')));
+
+    const mosesHtml = fs.readFileSync(path.join(buildDir, 'about', 'saints', 'moses-black.html'), 'utf8');
+    assert.match(mosesHtml, new RegExp(`<meta property="og:image:width" content="${saintDims.width}">`));
+    assert.match(mosesHtml, new RegExp(`<meta property="og:image:height" content="${saintDims.height}">`));
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('verifyOgShellHtml rejects unapproved og:image hosts and missing og:image dimensions', () => {
+  const badHostHtml = SAMPLE_INDEX_HTML.replace(
+    'https://maximos-domadios-church.web.app/og-image.jpg',
+    'https://st-takla.org/broken.jpg'
+  );
+  assert.throws(
+    () => verifyOgShellHtml(badHostHtml, 'https://maximos-domadios-church.web.app/'),
+    /unapproved og:image/i
+  );
+
+  const missingDimsHtml = SAMPLE_INDEX_HTML.replace(/<meta property="og:image:width"[^>]*>\n/, '');
+  assert.throws(
+    () => verifyOgShellHtml(missingDimsHtml, 'https://maximos-domadios-church.web.app/'),
+    /og:image dimensions/i
+  );
 });

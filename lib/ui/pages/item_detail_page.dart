@@ -80,17 +80,31 @@ class ItemDetailPage extends ConsumerWidget {
           hasContent: item != null && detailItemHasContent(item),
           priestDeparted: item is Priest ? item.departed : null,
         );
-        setDocumentRouteMeta(path: path, indexable: state == DetailState.available);
+        if (state == DetailState.available) {
+          final entry = _Entry.of(context, ref, item!);
+          final desc = entry.summary.isNotEmpty
+              ? entry.summary
+              : (entry.subtitle.isNotEmpty ? entry.subtitle : entry.title);
+          setDocumentRouteMeta(
+            path: path,
+            indexable: true,
+            title: entry.title,
+            description: desc,
+            imageUrl: entry.cover?.url,
+          );
+          return _DetailView(
+            entry: entry,
+            parent: parent,
+            kind: kind,
+            id: id,
+            related: _relatedTo(item, list, features),
+          );
+        }
+        setDocumentRouteMeta(path: path, indexable: false);
         return switch (state) {
           DetailState.sectionOff => const SectionUnavailable(),
           DetailState.unavailable => _Unavailable(parent: parent),
-          DetailState.available => _DetailView(
-              entry: _Entry.of(context, ref, item!),
-              parent: parent,
-              kind: kind,
-              id: id,
-              related: _relatedTo(item, list, features),
-            ),
+          DetailState.available => const SizedBox.shrink(),
         };
       },
     );
