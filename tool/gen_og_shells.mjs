@@ -26,6 +26,17 @@ export const DEFAULT_DESCRIPTION =
 const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const MAX_DESC_LEN = 220;
+const POSITIVE_INT_RE = /^[1-9]\d*$/;
+export const DEFAULT_READINGS_DAYS = 30;
+export const DEFAULT_OG_IMAGE_WIDTH = 1200;
+export const DEFAULT_OG_IMAGE_HEIGHT = 630;
+
+export const APPROVED_IMAGE_HOSTS = new Set([
+  'maximos-domadios-church.web.app',
+  'firebasestorage.googleapis.com',
+  'storage.googleapis.com',
+  'i.ytimg.com',
+]);
 
 const ROUTE_SECTIONS = {
   '/mass-schedule': ['schedule'],
@@ -34,6 +45,22 @@ const ROUTE_SECTIONS = {
   '/public-services': ['services'],
   '/about': ['history', 'saints', 'priests', 'departedPriests', 'milestones'],
   '/contact': ['contactInfo', 'socials', 'contactForm'],
+  '/ask': ['assistant'],
+  '/search': [
+    'schedule',
+    'meetings',
+    'activities',
+    'services',
+    'priests',
+    'departedPriests',
+    'saints',
+    'milestones',
+    'alerts',
+    'contactInfo',
+    'history',
+    'customSections',
+    'customPages',
+  ],
   '/section': ['customSections'],
   '/page': ['customPages'],
 };
@@ -74,6 +101,21 @@ const STATIC_ROUTE_META = [
     title: 'القطمارس وآية اليوم',
     description: 'القراءات الكنسية اليومية (القطمارس) وآية اليوم من الكنيسة.',
   },
+  {
+    path: '/notifications',
+    title: 'الإشعارات والتذكيرات',
+    description: 'اشترك في إشعارات الكنيسة وتذكيرات القداسات والاجتماعات والمواسم الكنسية.',
+  },
+  {
+    path: '/ask',
+    title: 'اسأل الكنيسة',
+    description: 'اسأل عن مواعيد القداسات والاجتماعات والخدمات الكنسية ومعلومات الكنيسة.',
+  },
+  {
+    path: '/search',
+    title: 'بحث في موقع الكنيسة',
+    description: 'ابحث في مواعيد القداسات والاجتماعات والأنشطة والخدمات ومحتوى الكنيسة.',
+  },
 ];
 
 export function escapeHtml(value) {
@@ -94,23 +136,177 @@ export function cleanText(value, maxLength = MAX_DESC_LEN) {
   return `${s.slice(0, maxLength - 1).trimEnd()}…`;
 }
 
+function originHostname(origin = DEFAULT_ORIGIN) {
+  try {
+    return new URL(origin).hostname.toLowerCase();
+  } catch {
+    return new URL(DEFAULT_ORIGIN).hostname.toLowerCase();
+  }
+}
+
+function isSafeHttpsUrl(parsed) {
+  return parsed.protocol === 'https:' && !parsed.username && !parsed.password;
+}
+
+export function isAllowedOgImageUrl(rawUrl, origin = DEFAULT_ORIGIN, allowedHosts = APPROVED_IMAGE_HOSTS) {
+  if (typeof rawUrl !== 'string' || !rawUrl.trim()) return false;
+  try {
+    const parsed = new URL(rawUrl.trim());
+    if (!isSafeHttpsUrl(parsed)) return false;
+    const host = parsed.hostname.toLowerCase();
+    return host === originHostname(origin) || allowedHosts.has(host);
+  } catch {
+    return false;
+  }
+}
+
+function rawImageUrl(image) {
+  if (typeof image === 'string') return image.trim();
+  if (image && typeof image === 'object' && typeof image.url === 'string') return image.url.trim();
+  return '';
+}
+
 export function pickOgImage(image, origin = DEFAULT_ORIGIN, fallbackUrl) {
   const base = origin.replace(/\/+$/, '');
   const fallback = fallbackUrl || `${base}/og-image.jpg`;
-  const raw =
-    typeof image === 'string'
-      ? image
-      : image && typeof image === 'object'
-        ? image.url
-        : '';
-  if (typeof raw !== 'string' || !raw.trim()) return fallback;
+  const trimmed = rawImageUrl(image);
+  if (!trimmed) return fallback;
   try {
-    const parsed = new URL(raw.trim());
-    if (parsed.protocol === 'https:') return parsed.toString();
+    const isRel = trimmed.startsWith('/') && !trimmed.startsWith('//');
+    const candidate = isRel ? new URL(trimmed, `${base}/`) : new URL(trimmed);
+    return isAllowedOgImageUrl(candidate.toString(), base) ? candidate.toString() : fallback;
   } catch {
     return fallback;
   }
-  return fallback;
+}
+
+function readPngDimensions(buf) {
+  if (buf.length < 24 || buf.readUInt32BE(0) !== 0x89504e47) return null;
+  const width = buf.readUInt32BE(16);
+  const height = buf.readUInt32BE(20);
+  return width > 0 && height > 0 ? { width, height } : null;
+}
+
+function readWebpChunkDimensions(buf, chunk) {
+  if (chunk === 'VP8X') {
+    return { width: 1 + buf.readUIntLE(24, 3), height: 1 + buf.readUIntLE(27, 3) };
+  }
+  if (chunk === 'VP8 ') {
+    const hasStartCode = buf[23] === 0x9d && buf[24] === 0x01 && buf[25] === 0x2a;
+    return hasStartCode
+      ? { width: buf.readUInt16LE(26) & 0x3fff, height: buf.readUInt16LE(28) & 0x3fff }
+      : null;
+  }
+  if (chunk === 'VP8L' && buf[20] === 0x2f) {
+    const bits = buf.readUInt32LE(21);
+    return { width: (bits & 0x3fff) + 1, height: ((bits >> 14) & 0x3fff) + 1 };
+  }
+  return null;
+}
+
+function readWebpDimensions(buf) {
+  const isWebp =
+    buf.length >= 30 &&
+    buf.toString('ascii', 0, 4) === 'RIFF' &&
+    buf.toString('ascii', 8, 12) === 'WEBP';
+  return isWebp ? readWebpChunkDimensions(buf, buf.toString('ascii', 12, 16)) : null;
+}
+
+const JPEG_SOF_MARKERS = new Set([
+  0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf,
+]);
+
+function nextJpegMarker(buf, start) {
+  if (buf[start] !== 0xff) return null;
+  let offset = start;
+  while (offset < buf.length && buf[offset] === 0xff) offset += 1;
+  if (offset >= buf.length) return null;
+  return { marker: buf[offset], bodyOffset: offset + 1 };
+}
+
+function readJpegDimensions(buf) {
+  if (buf.length < 4 || buf[0] !== 0xff || buf[1] !== 0xd8) return null;
+  let offset = 2;
+  while (offset + 9 <= buf.length) {
+    const next = nextJpegMarker(buf, offset);
+    if (!next || next.marker === 0xd9 || next.marker === 0xda) return null;
+    const segLen = buf.readUInt16BE(next.bodyOffset);
+    if (segLen < 2 || next.bodyOffset + segLen > buf.length) return null;
+    if (JPEG_SOF_MARKERS.has(next.marker)) {
+      const height = buf.readUInt16BE(next.bodyOffset + 3);
+      const width = buf.readUInt16BE(next.bodyOffset + 5);
+      return width > 0 && height > 0 ? { width, height } : null;
+    }
+    offset = next.bodyOffset + segLen;
+  }
+  return null;
+}
+
+export function readImageDimensions(filePath) {
+  if (!filePath || !fs.existsSync(filePath)) return null;
+  try {
+    const buf = fs.readFileSync(filePath);
+    return readPngDimensions(buf) || readWebpDimensions(buf) || readJpegDimensions(buf);
+  } catch {
+    return null;
+  }
+}
+
+function resolveLocalAssetPath(imageUrl, buildDir, origin) {
+  if (!buildDir || !imageUrl) return null;
+  try {
+    const parsed = new URL(imageUrl);
+    if (parsed.hostname.toLowerCase() !== originHostname(origin)) return null;
+    const rel = decodeURIComponent(parsed.pathname).replace(/^\/+/, '');
+    if (!rel || rel.split('/').some((seg) => !isSafePathSegment(seg))) return null;
+    const root = path.resolve(buildDir);
+    const full = path.resolve(root, rel);
+    return full.startsWith(root + path.sep) ? full : null;
+  } catch {
+    return null;
+  }
+}
+
+function isDefaultOgImage(imageUrl) {
+  return Boolean(imageUrl) && /\/og-image\.jpg(?:[?#].*)?$/i.test(imageUrl.trim());
+}
+
+function resolveSpecImage(specImage, { buildDir, origin, fallbackImg }) {
+  const safeImage = pickOgImage(specImage, origin, fallbackImg);
+  if (isDefaultOgImage(safeImage)) {
+    const localDefault = resolveLocalAssetPath(safeImage, buildDir, origin);
+    const dims = readImageDimensions(localDefault);
+    return {
+      image: safeImage,
+      imageWidth: dims?.width ?? DEFAULT_OG_IMAGE_WIDTH,
+      imageHeight: dims?.height ?? DEFAULT_OG_IMAGE_HEIGHT,
+      requireImageDimensions: true,
+    };
+  }
+  const localPath = resolveLocalAssetPath(safeImage, buildDir, origin);
+  if (localPath) {
+    const dims = readImageDimensions(localPath);
+    if (dims) {
+      return {
+        image: safeImage,
+        imageWidth: dims.width,
+        imageHeight: dims.height,
+        requireImageDimensions: true,
+      };
+    }
+    return {
+      image: fallbackImg,
+      imageWidth: DEFAULT_OG_IMAGE_WIDTH,
+      imageHeight: DEFAULT_OG_IMAGE_HEIGHT,
+      requireImageDimensions: true,
+    };
+  }
+  return {
+    image: safeImage,
+    imageWidth: null,
+    imageHeight: null,
+    requireImageDimensions: false,
+  };
 }
 
 function isSafePathSegment(seg) {
@@ -169,6 +365,9 @@ function sectionEnabled(features, sectionKey) {
 }
 
 function routeEnabled(features, routePath) {
+  if (routePath === '/notifications' || routePath.startsWith('/notifications/')) {
+    return features?.pushSettings?.enabled !== false;
+  }
   if (routePath === '/about') {
     const showAboutMilestones =
       sectionEnabled(features, 'milestones') && features?.aboutMilestones !== false;
@@ -342,7 +541,10 @@ function removeTagByAttr(html, tagName, attrName, attrVal) {
   return html.replace(re, (full, comment) => (comment ? comment : ''));
 }
 
-export function rewriteHeadMeta(templateHtml, { title, description, url, image }) {
+export function rewriteHeadMeta(
+  templateHtml,
+  { title, description, url, image, imageWidth = null, imageHeight = null }
+) {
   const safeTitle = escapeHtml(cleanText(title || DEFAULT_SITE_NAME, 120));
   const safeDesc = escapeHtml(cleanText(description || DEFAULT_DESCRIPTION, MAX_DESC_LEN));
   const safeUrl = escapeHtml(url);
@@ -390,10 +592,32 @@ export function rewriteHeadMeta(templateHtml, { title, description, url, image }
     'og:image',
     `<meta property="og:image" content="${safeImage}">`
   );
-  const isCustomImage = Boolean(image) && !/\/og-image\.jpg(?:[?#].*)?$/i.test(image.trim());
-  if (isCustomImage) {
+  const hasMeasuredDims =
+    Number.isInteger(imageWidth) &&
+    imageWidth > 0 &&
+    Number.isInteger(imageHeight) &&
+    imageHeight > 0;
+  const isCustomImage = Boolean(image) && !isDefaultOgImage(image);
+  if (hasMeasuredDims) {
+    out = replaceTagByAttr(
+      out,
+      'meta',
+      'property',
+      'og:image:width',
+      `<meta property="og:image:width" content="${imageWidth}">`
+    );
+    out = replaceTagByAttr(
+      out,
+      'meta',
+      'property',
+      'og:image:height',
+      `<meta property="og:image:height" content="${imageHeight}">`
+    );
+  } else if (isCustomImage) {
     out = removeTagByAttr(out, 'meta', 'property', 'og:image:width');
     out = removeTagByAttr(out, 'meta', 'property', 'og:image:height');
+  }
+  if (isCustomImage) {
     out = replaceTagByAttr(
       out,
       'meta',
@@ -426,7 +650,85 @@ export function rewriteHeadMeta(templateHtml, { title, description, url, image }
   return out;
 }
 
-function buildRouteSpecs({ exportData, seedData, readingsDir, origin }) {
+function cairoAnchorDate(nowMs) {
+  const dateStr = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Africa/Cairo',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date(nowMs));
+  return new Date(`${dateStr}T00:00:00Z`);
+}
+
+function copticDateOf(date) {
+  const y = date.getUTCFullYear();
+  const m = date.getUTCMonth() + 1;
+  const d = date.getUTCDate();
+  const a = Math.floor((14 - m) / 12);
+  const yy = y + 4800 - a;
+  const mm = m + 12 * a - 3;
+  const jdn =
+    d +
+    Math.floor((153 * mm + 2) / 5) +
+    365 * yy +
+    Math.floor(yy / 4) -
+    Math.floor(yy / 100) +
+    Math.floor(yy / 400) -
+    32045;
+  const EPOCH = 1825030;
+  const year = Math.floor((4 * (jdn - EPOCH) + 1463) / 1461);
+  const start = EPOCH - 1 + 365 * (year - 1) + Math.floor(year / 4) + 1;
+  const month = Math.floor((jdn - start) / 30) + 1;
+  const day = jdn - start - 30 * (month - 1) + 1;
+  return `${day}/${month}/${year}`;
+}
+
+function addReadingFileSpec(readingsDir, entry, add) {
+  if (!entry.isFile() || !entry.name.endsWith('.json')) return;
+  const dateIso = entry.name.slice(0, -5);
+  if (!ISO_DATE_RE.test(dateIso)) return;
+  try {
+    const parsed = JSON.parse(fs.readFileSync(path.join(readingsDir, entry.name), 'utf8'));
+    const feast = str(parsed.titleAr) || str(parsed.titleEn);
+    const coptic = str(parsed.copticDateAr) || str(parsed.coptic);
+    const titleParts = ['قراءات اليوم', coptic || dateIso, feast ? `(${feast})` : ''].filter(Boolean);
+    const descParts = ['القراءات الكنسية اليومية (القطمارس)', feast, coptic, dateIso].filter(Boolean);
+    add(`/readings/${dateIso}`, titleParts.join(' '), descParts.join(' — '), null);
+  } catch {
+    // Ignore unreadable/corrupt readings files so deploy never breaks.
+  }
+}
+
+function addReadingsSpecs({ readingsDir, readingsDays, nowMs, add }) {
+  if (readingsDir && fs.existsSync(readingsDir)) {
+    for (const entry of fs.readdirSync(readingsDir, { withFileTypes: true })) {
+      addReadingFileSpec(readingsDir, entry, add);
+    }
+  }
+  if (!Number.isInteger(readingsDays) || readingsDays <= 0) return;
+
+  const anchor = cairoAnchorDate(nowMs);
+  for (let offset = -1; offset <= readingsDays; offset += 1) {
+    const d = new Date(anchor);
+    d.setUTCDate(anchor.getUTCDate() + offset);
+    const dateIso = d.toISOString().slice(0, 10);
+    const coptic = copticDateOf(d);
+    add(
+      `/readings/${dateIso}`,
+      `قراءات اليوم ${coptic}`,
+      `القراءات الكنسية اليومية (القطمارس) — ${coptic} — ${dateIso}`,
+      null
+    );
+  }
+}
+
+function buildRouteSpecs({
+  exportData,
+  seedData,
+  readingsDir,
+  readingsDays = DEFAULT_READINGS_DAYS,
+  origin,
+}) {
   const base = origin.replace(/\/+$/, '');
   const features = exportData?.features ?? seedData?.settings?.features ?? {};
   const church = seedData?.settings?.church ?? {};
@@ -574,37 +876,30 @@ function buildRouteSpecs({ exportData, seedData, readingsDir, origin }) {
     }
   }
 
-  if (readingsDir && fs.existsSync(readingsDir)) {
-    for (const entry of fs.readdirSync(readingsDir, { withFileTypes: true })) {
-      if (!entry.isFile() || !entry.name.endsWith('.json')) continue;
-      const dateIso = entry.name.slice(0, -5);
-      if (!ISO_DATE_RE.test(dateIso)) continue;
-      try {
-        const parsed = JSON.parse(
-          fs.readFileSync(path.join(readingsDir, entry.name), 'utf8')
-        );
-        const feast = str(parsed.titleAr) || str(parsed.titleEn);
-        const coptic = str(parsed.copticDateAr) || str(parsed.coptic);
-        const titleParts = ['قراءات اليوم', coptic || dateIso, feast ? `(${feast})` : ''].filter(
-          Boolean
-        );
-        const descParts = [
-          'القراءات الكنسية اليومية (القطمارس)',
-          feast,
-          coptic,
-          dateIso,
-        ].filter(Boolean);
-        add(`/readings/${dateIso}`, titleParts.join(' '), descParts.join(' — '), null);
-      } catch {
-        // Ignore unreadable/corrupt readings files so deploy never breaks.
-      }
-    }
-  }
+  addReadingsSpecs({ readingsDir, readingsDays, nowMs, add });
 
   return Array.from(specs.values());
 }
 
-export function verifyOgShellHtml(html, expectedUrl) {
+function extractMetaContent(htmlWithoutComments, attrName, attrVal) {
+  const attrRe = attrVal.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const re = new RegExp(
+    `<meta\\b[^>]*\\b${attrName}=(["'])${attrRe}\\1[^>]*\\bcontent=(["'])([^"']*)\\2[^>]*>`,
+    'i'
+  );
+  const match = htmlWithoutComments.match(re);
+  return match ? match[3] : '';
+}
+
+export function verifyOgShellHtml(
+  html,
+  expectedUrl,
+  {
+    origin = DEFAULT_ORIGIN,
+    allowedHosts = APPROVED_IMAGE_HOSTS,
+    requireImageDimensions = true,
+  } = {}
+) {
   const escapedUrl = escapeHtml(expectedUrl);
   const ogUrl = `<meta property="og:url" content="${escapedUrl}">`;
   const canonical = `<link rel="canonical" href="${escapedUrl}">`;
@@ -619,6 +914,17 @@ export function verifyOgShellHtml(html, expectedUrl) {
   if (!withoutComments.includes('flutter_bootstrap.js')) {
     throw new Error(`Missing flutter_bootstrap.js in shell: ${expectedUrl}`);
   }
+  const ogImage = extractMetaContent(withoutComments, 'property', 'og:image');
+  if (!isAllowedOgImageUrl(ogImage, origin, allowedHosts)) {
+    throw new Error(`Missing or unapproved og:image in shell (${ogImage}): ${expectedUrl}`);
+  }
+  if (requireImageDimensions) {
+    const width = extractMetaContent(withoutComments, 'property', 'og:image:width');
+    const height = extractMetaContent(withoutComments, 'property', 'og:image:height');
+    if (!POSITIVE_INT_RE.test(width) || !POSITIVE_INT_RE.test(height)) {
+      throw new Error(`Missing or invalid og:image dimensions in shell: ${expectedUrl}`);
+    }
+  }
 }
 
 export function generateOgShells({
@@ -626,6 +932,7 @@ export function generateOgShells({
   exportPath = '',
   seedPath = '',
   readingsDir = '',
+  readingsDays = DEFAULT_READINGS_DAYS,
   origin = DEFAULT_ORIGIN,
   verify = false,
 } = {}) {
@@ -644,15 +951,20 @@ export function generateOgShells({
     seedData = JSON.parse(fs.readFileSync(seedPath, 'utf8'));
   }
 
+  const base = origin.replace(/\/+$/, '');
+  const fallbackImg = `${base}/og-image.jpg`;
+  const features = exportData?.features ?? seedData?.settings?.features ?? {};
   const specs = buildRouteSpecs({
     exportData,
     seedData,
     readingsDir: readingsDir || path.join(buildDir, 'data', 'readings'),
-    origin,
+    readingsDays,
+    origin: base,
   });
 
   const resolvedRoot = path.resolve(buildDir);
   const written = [];
+  const writtenRoutes = new Set();
 
   for (const spec of specs) {
     const rel = spec.routePath.replace(/^\/+/, '');
@@ -661,15 +973,38 @@ export function generateOgShells({
     if (!outFile.startsWith(resolvedRoot + path.sep)) continue;
 
     fs.mkdirSync(path.dirname(outFile), { recursive: true });
-    const html = rewriteHeadMeta(templateHtml, spec);
+    const imgMeta = resolveSpecImage(spec.image, { buildDir, origin: base, fallbackImg });
+    const html = rewriteHeadMeta(templateHtml, {
+      ...spec,
+      image: imgMeta.image,
+      imageWidth: imgMeta.imageWidth,
+      imageHeight: imgMeta.imageHeight,
+    });
     if (verify) {
-      verifyOgShellHtml(html, spec.url);
+      verifyOgShellHtml(html, spec.url, {
+        origin: base,
+        requireImageDimensions: imgMeta.requireImageDimensions,
+      });
     }
     fs.writeFileSync(outFile, html, 'utf8');
+    writtenRoutes.add(spec.routePath);
     written.push({ file: outFile, routePath: spec.routePath, url: spec.url });
   }
 
+  if (verify) {
+    for (const st of STATIC_ROUTE_META) {
+      if (routeEnabled(features, st.path) && !writtenRoutes.has(st.path)) {
+        throw new Error(`Missing required static OG shell for enabled route: ${st.path}`);
+      }
+    }
+  }
+
   return written;
+}
+
+function parseReadingsDays(raw) {
+  const n = Number.parseInt(raw, 10);
+  return Number.isFinite(n) && n >= 0 ? n : DEFAULT_READINGS_DAYS;
 }
 
 function parseArgs(argv) {
@@ -678,6 +1013,7 @@ function parseArgs(argv) {
     exportPath: '',
     seedPath: 'assets/seed/seed.json',
     readingsDir: '',
+    readingsDays: DEFAULT_READINGS_DAYS,
     origin: DEFAULT_ORIGIN,
     verify: false,
   };
@@ -687,6 +1023,8 @@ function parseArgs(argv) {
     else if (a === '--export' && argv[i + 1]) opts.exportPath = argv[++i];
     else if (a === '--seed' && argv[i + 1]) opts.seedPath = argv[++i];
     else if (a === '--readings-dir' && argv[i + 1]) opts.readingsDir = argv[++i];
+    else if (a === '--readings-days' && argv[i + 1]) opts.readingsDays = parseReadingsDays(argv[++i]);
+    else if (a.startsWith('--readings-days=')) opts.readingsDays = parseReadingsDays(a.slice(16));
     else if (a === '--origin' && argv[i + 1]) opts.origin = argv[++i];
     else if (a === '--verify') opts.verify = true;
   }

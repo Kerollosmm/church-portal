@@ -665,9 +665,15 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
   @override
   Widget build(BuildContext context) {
     registerStrings(readingsPageStrings);
-    setDocumentRouteMeta(path: '/readings/$_currentIso', indexable: _dateValid);
-    final pal = context.pal;
     final isAr = context.isAr;
+    final coptic = CopticDate.fromGregorian(_currentDate).format(arabic: isAr);
+    setDocumentRouteMeta(
+      path: '/readings/$_currentIso',
+      indexable: _dateValid,
+      title: _dateValid ? 'قراءات اليوم $coptic' : null,
+      description: _dateValid ? 'القراءات الكنسية اليومية (القطمارس) — $coptic — $_currentIso' : null,
+    );
+    final pal = context.pal;
     final textScale = ref.watch(readingTextScaleProvider);
     final versesAsync = ref.watch(dailyVersesProvider);
     final verses = versesAsync.value ?? const [];
@@ -683,7 +689,6 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     final verse = seasonsLoading
         ? null
         : resolveSeasonalVerse(features.dailyVerse, verses, noon, day: _currentDate, seasonSet: seasonSet);
-    final coptic = CopticDate.fromGregorian(_currentDate).format(arabic: isAr);
 
     final osScale = MediaQuery.textScalerOf(context).scale(16) / 16;
     final effectiveBodyScale = (osScale * textScale).clamp(0.85, 2.5);
