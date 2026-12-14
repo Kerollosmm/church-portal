@@ -409,7 +409,7 @@ void main() {
 
       expect(find.byType(UpdateSheet), findsOneWidget);
       expect(find.text('تحديث التطبيق'), findsOneWidget);
-      expect(find.text('v2.1.0'), findsOneWidget);
+      expect(find.text('إصدار 2.1.0'), findsOneWidget);
       expect(find.text('ملاحظات الإصدار التجريبية'), findsOneWidget);
       expect(find.byKey(const Key('startDownloadButton')), findsOneWidget);
     });

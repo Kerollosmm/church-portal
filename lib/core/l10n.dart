@@ -106,8 +106,8 @@ const Map<String, List<String>> _strings = {
   ],
   'specialServices': ['صلوات ومناسبات كنسية قادمة', 'Upcoming special liturgical services'],
   'place': ['المكان', 'Place'],
-  'noItems': ['لا توجد بيانات حاليًا', 'Nothing here yet'],
-  'loadError': ['تعذّر تحميل البيانات', 'Could not load data'],
+  'noItems': ['لا يوجد محتوى هنا حاليًا', 'Nothing here yet'],
+  'loadError': ['تعذّر تحميل المحتوى الآن', 'Could not load data'],
   'retry': ['إعادة المحاولة', 'Retry'],
   'loadingPage': ['جارٍ تحميل الصفحة…', 'Loading page…'],
   'history': ['تاريخ الكنيسة', 'History'],
@@ -177,7 +177,7 @@ const Map<String, List<String>> _strings = {
     'Saved — it will be sent when internet returns. Keep the app open.'
   ],
   'contactQueuedFailed': [
-    'تعذّر إرسال الرسالة المحفوظة عند عودة الاتصال. يمكنك مراجعتها وإعادة الإرسال.',
+    'مقدرناش نبعت رسالتك المحفوظة لما النت رجع — راجعها وجرّب تبعتها تاني',
     'Could not send your queued message when internet returned. You can review and resend it.'
   ],
   'contactUnverifiedPrevious': [
@@ -407,6 +407,7 @@ const Map<String, List<String>> _strings = {
   'contactCategory': ['نوع الرسالة', 'Message type'],
   'bookingType': ['نوع المناسبة', 'Occasion'],
   'preferredDate': ['التاريخ المفضل', 'Preferred date'],
+  'preferredDateHint': ['اختر التاريخ', 'YYYY-MM-DD'],
   'pickDate': ['اختر التاريخ', 'Pick a date'],
   'preferredTime': ['الوقت المفضل', 'Preferred time'],
   'pickTime': ['اختر الوقت', 'Pick a time'],
@@ -456,6 +457,8 @@ const Map<String, List<String>> _strings = {
   'installAppTitle': ['تطبيق الكنيسة على هاتفك', 'Church app on your phone'],
   'installAppBody': ['تابع القداسات والصلوات والمواسم وتلقّ التنبيهات بسهولة من هاتفك.', 'Follow liturgies, prayers and seasons with easy updates on your phone.'],
   'installDownloadApk': ['تحميل التطبيق', 'Download app'],
+  'versionLabel': ['إصدار {v}', 'v{v}'],
+  'sizeMb': ['{mb} م.ب', '{mb} MB'],
   'installPwa': ['ثبّت التطبيق', 'Install app'],
   'installOlderPhone': ['هاتف قديم؟', 'Older phone?'],
   'installLater': ['لاحقًا', 'Later'],

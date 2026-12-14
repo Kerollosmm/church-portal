@@ -378,4 +378,87 @@ void main() {
       }
     }
   });
+
+  testWidgets('InstallBanner localizes version and MB caption (AR & EN) and handles empty/zero edge cases',
+      (tester) async {
+    tester.view.physicalSize = const Size(320, 800);
+    tester.view.devicePixelRatio = 1.0;
+    tester.platformDispatcher.textScaleFactorTestValue = 1.6;
+    addTearDown(() {
+      tester.view.reset();
+      tester.platformDispatcher.clearTextScaleFactorTestValue();
+    });
+
+    for (final (locale, version, sizeMb, expected) in const [
+      (Locale('ar'), '1.1.0', 18.4, 'إصدار 1.1.0 • 18.4 م.ب'),
+      (Locale('en'), '1.1.0', 18.4, 'v1.1.0 • 18.4 MB'),
+      (Locale('ar'), '', 18.4, '18.4 م.ب'),
+      (Locale('ar'), '1.1.0', 0.0, 'إصدار 1.1.0'),
+      (Locale('ar'), '', 0.0, null),
+    ]) {
+      final env = FakeInstallEnv();
+      final settings = InstallSettings(
+        enabled: true,
+        titleAr: 'تطبيق الكنيسة',
+        titleEn: 'Church App',
+        bodyAr: 'ثبّت التطبيق',
+        bodyEn: 'Install app',
+        androidUrl: 'https://example.com/app.apk',
+        apkVersion: version,
+        apkSizeMb: sizeMb,
+      );
+      await tester.pumpWidget(buildTestable(
+        child: const InstallBanner(currentPath: '/', delay: Duration.zero, isWeb: true),
+        installEnv: env,
+        installSettings: settings,
+        locale: locale,
+      ));
+      await tester.pumpAndSettle();
+
+      if (expected != null) {
+        expect(find.text(expected), findsOneWidget);
+      } else {
+        expect(find.textContaining('•'), findsNothing);
+        expect(find.textContaining('م.ب'), findsNothing);
+      }
+      expect(tester.takeException(), isNull);
+    }
+  });
+
+  testWidgets('showApkInstallGuide localizes older-phone MB label in AR and EN and omits zero size', (tester) async {
+    for (final (locale, olderSize, expected) in const [
+      (Locale('ar'), 16.2, 'هاتف قديم؟ (16.2 م.ب)'),
+      (Locale('en'), 16.2, 'Older phone? (16.2 MB)'),
+      (Locale('ar'), 0.0, 'هاتف قديم؟'),
+    ]) {
+      await tester.pumpWidget(
+        MaterialApp(
+          key: ValueKey('guide-$locale-$olderSize'),
+          locale: locale,
+          supportedLocales: const [Locale('ar'), Locale('en')],
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          theme: buildTheme(locale),
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => ElevatedButton(
+                onPressed: () => showApkInstallGuide(
+                  context,
+                  apkSizeMb: 18.4,
+                  olderApkSizeMb: olderSize,
+                  onDownloadOlder: () {},
+                ),
+                child: const Text('Open Guide'),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('Open Guide'));
+      await tester.pumpAndSettle();
+
+      expect(find.text(expected), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    }
+  });
 }

@@ -1,7 +1,14 @@
+import 'dart:async';
 import 'dart:io';
 
-import 'package:flutter_test/flutter_test.dart';
+import 'package:church_portal/core/theme.dart';
+import 'package:church_portal/data/app_updater.dart';
 import 'package:church_portal/domain/app_update.dart';
+import 'package:church_portal/state/providers.dart';
+import 'package:church_portal/ui/widgets/update_banner.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 
 void main() {
   final sampleManifest = UpdateManifest.fromJson({
@@ -169,4 +176,79 @@ void main() {
     final build = RegExp(r'^version:\s*[0-9.]+\+(\d+)', multiLine: true).firstMatch(pubspec);
     expect(int.parse(build!.group(1)!), greaterThan(3), reason: 'build must rise past the published 1.0.2+3');
   });
+
+  group('UpdateSheet localized version and MB labels (AR & EN)', () {
+    testWidgets('shows localized version and MB download progress without overflow at narrow/scaled viewports',
+        (tester) async {
+      tester.view.physicalSize = const Size(320, 720);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      const decision = UpdateDecision(
+        hasUpdate: true,
+        forced: false,
+        targetVersion: '2.1.0',
+        targetBuild: 210,
+        notesAr: 'تحسينات جديدة',
+        notesEn: 'New improvements',
+        asset: ApkAsset(url: 'https://example.com/app.apk', sha256: 'abc', size: 19293798),
+      );
+
+      for (final (locale, scale, expectedVer, expectedProgress) in const [
+        (Locale('ar'), 1.6, 'إصدار 2.1.0', '9.2 م.ب / 18.4 م.ب (50%)'),
+        (Locale('ar'), 1.3, 'إصدار 2.1.0', '9.2 م.ب / 18.4 م.ب (50%)'),
+        (Locale('en'), 1.0, 'v2.1.0', '9.2 MB / 18.4 MB (50%)'),
+      ]) {
+        final ctrl = StreamController<UpdateDownloadProgress>.broadcast();
+        addTearDown(ctrl.close);
+        final updater = _ProgressStubUpdater(ctrl.stream);
+
+        await tester.pumpWidget(
+          ProviderScope(
+            key: ValueKey('sheet-$locale-$scale'),
+            overrides: [appUpdaterProvider.overrideWithValue(updater)],
+            child: MaterialApp(
+              locale: locale,
+              theme: buildTheme(locale),
+              supportedLocales: const [Locale('ar'), Locale('en')],
+              localizationsDelegates: GlobalMaterialLocalizations.delegates,
+              home: MediaQuery(
+                data: MediaQueryData(size: const Size(320, 720), textScaler: TextScaler.linear(scale)),
+                child: const Scaffold(
+                  body: SingleChildScrollView(
+                    child: UpdateSheet(decision: decision, autoStart: true),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        ctrl.add(const UpdateDownloadProgress(
+          downloadedBytes: 9646899,
+          totalBytes: 19293798,
+          percent: 0.5,
+        ));
+        await tester.pump();
+        await tester.pump();
+
+        expect(find.text(expectedVer), findsOneWidget);
+        expect(find.text(expectedProgress), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      }
+    });
+  });
+}
+
+class _ProgressStubUpdater extends AppUpdater {
+  final Stream<UpdateDownloadProgress> _stream;
+  _ProgressStubUpdater(this._stream);
+
+  @override
+  Stream<UpdateDownloadProgress> downloadUpdate(
+    ApkAsset asset, {
+    required int build,
+    void Function()? onCancel,
+  }) =>
+      _stream;
 }
