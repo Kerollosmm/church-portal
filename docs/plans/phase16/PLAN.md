@@ -1,126 +1,70 @@
-# المرحلة السادسة عشرة — منشئ المحتوى المخصص وWCAG 2.2 واللمسات البصرية (Phase 16 — Custom Content Builder & Portal-Wide WCAG 2.2)
+# Phase 16 — Performance, Bundle Headroom & Offline/Cache Reliability
 
-> **Baseline:** After Phase 15 (ADR assigned when Phase 15 merges). Latest on `main` today: `ADR-142`.
-> **Status:** **Proposed (Plan-Only — Execute after Phase 15).**
-> **Source:** Stitch Loops `Pku-KbhE_B4`, `G8gbndgHyYU`, `nPSs9mgMSdM`, `su8Orm7sTUY`.
-
----
-
-## 0. قرارات المالك والضوابط (Owner Decisions & Constraints)
-
-| Item | Decision | Why / Constraint |
-|---|---|---|
-| Execution Lanes | **All 5 PRs → Lane A** (Stitch Loop `CREATE_ASSETS` + Review) | Zero `firestore.rules` or Worker changes; pure Dart/UI/tests |
-| Home Layout (`90657417`) | **Pick R2** (read-only layout anchors in `FeaturesEditor`) | Avoids `HomeBlocks` Firestore rules bloat |
-| Touch Targets (`0ae502ac`) | **Pick R2** (theme 48dp minimums + `390x844` mobile regression tests) | Locks 48dp floor across all 11 routes & admin drawer |
-| Protected Areas | In `e10ff6c8`, fix `DonationInfoCard` layout/RTL ONLY — do NOT seed `/donations` | Protected Area «التبرعات» |
+> **Baseline:** After Phase 15 (`b23059a0` + Phase 15)
+> **Status:** Planned (2026-12-14 Replan)
+> **Scope:** 4 Bundles (`P16-1`..`P16-4`, ALL Lane A). Runs BEFORE Phase 17/18 UI work to reclaim `~35 KB` gzip headroom on `main.dart.js` and cut thousands of daily Firestore reads.
 
 ---
 
-## 1. تسلسل الطلبات (PR Stack & Order)
+## Hard Constraints
 
-```mermaid
-flowchart LR
-  P15["Phase 15 Merged"] --> PR1["PR-16.1 (Lane A)\nCustom Pages: Categories, Direction, Reorder, Undo & Preview"]
-  PR1 --> PR2["PR-16.2 (Lane A + UI)\nCustom Pages: showImages, Dead Links, 320px RTL & Conflict Notices"]
-  PR2 --> PR3["PR-16.3 (Lane A + UI)\nWCAG 2.2: Skip Link, Landmarks, Live Regions, Focus & Motion"]
-  PR3 --> PR4a["PR-16.4a (Lane A + UI)\nWCAG 2.2: controlBorder >= 3:1, Switches, Chips & Ripples"]
-  PR4a --> PR4b["PR-16.4b (Lane A + UI)\n48dp Touch Targets, >= 12dp Micro Text & RTL Parity"]
-```
-
-| PR | Lane | Branch | ADR | Stitch Insights | Canvas Links |
-|---|---|---|---|---|---|
-| `PR-16.1` | Lane A | `fix/custom-pages-editor-and-preview` | `at merge` | `168a03dd-c5c9-4a72-905d-4ca25d9afbd1`, `1d348a32-e014-4ca2-95bd-aa90737bbb79`, `26b1e15c-78b6-42cd-a2f5-1d4d7cbd3996`, `8942ec3b-5b28-450f-b514-22deb5c39cf4`, `f980746e-e5bd-4b33-863a-6787586dbe43`, `65fc7233-bf23-4330-8160-6b791a5a5782` | — |
-| `PR-16.2` | Lane A + UI | `feat/custom-pages-links-rtl-and-conflicts` | `at merge` | `2b0ef45b-15c4-49ca-84b6-ecc6c3f00a28`, `b7916515-f4bf-4cdf-9839-67f136f2ea3c`, `e10ff6c8-cd9d-4300-82a2-eccb66c85cfa`, `b74df386-182b-41bf-b81f-318b50c6681e`, `90657417-7d73-4efe-a288-4b38f42c1a46` (**R2**) | [Features R1](https://stitch.google.com/projects/16031215898632888437?node-id=3fecaa5b313144c89bdcdca77588ae84) |
-| `PR-16.3` | Lane A + UI | `feat/wcag-landmarks-focus-and-motion` | at merge | `1fa5ac19-e4e9-416c-b9a4-026c1c69cff3`, `50b13eff-ad6a-4e56-96df-c598d8992572`, `61b578ed-f2aa-48e3-81cf-b95676197bac`, `d86b30c0-effe-43ee-a24e-a6063f4f6e77`, `e1e8b84c-0536-4bfc-aecb-aa9b1a2df524`, `fd78823a-c770-4641-bf4e-ca1e91645ad0` (**R2**), `b1090da4-c64b-4fec-8914-f43221e6794b` | [Skip/Landmarks R1](https://stitch.google.com/projects/6444629017457432936?node-id=58aa6e64ff2c4b8ea1613ec763083a13) |
-| `PR-16.4a` | Lane A + UI | `feat/wcag-control-border-and-states` | at merge | `988185a3-9b73-460a-914d-69419d5bf437`, `edf704da-2ab6-4d39-be1c-a1e24ba96c1e`, `8c3f53db-f00d-49a7-8404-51b8d3dd6045`, `eddf2a3e-94ad-466d-bfc3-f7d51a9eae6a` (**R2**), `02e49742-5ba0-4a40-93c5-1e2dc0a43324` | [Border R1](https://stitch.google.com/projects/6925235844968389901?node-id=8327baa7c3424446b810814116c9a13a) |
-| `PR-16.4b` | Lane A + UI | `feat/wcag-48dp-targets-and-12dp-text` | `at merge` | `0ae502ac-4a5f-478c-b063-6cdf91336d27` (**R2**), `596e2213-7d28-4cb8-8f52-05b4e163182b`, `c15ba995-494c-4471-a562-00a896832707`, `26e1e2dc-5c74-459c-829e-036642b2d6f1`, `e6337ff6-6f34-4abf-b7e8-a7b2dcbd44ea` | [48dp R2](https://stitch.google.com/projects/10216189821433936256?node-id=1f4d2f067abc46cd9c8de0dc2c32315a) · [Badge/Zoom R1](https://stitch.google.com/projects/10619565945356515551?node-id=3e1be71dc56f42ff9eaae86c3f92ddab) |
+- **Merge & CI Policy:** Squash merge only, exact head SHA, green CI (`flutter analyze`, `flutter test`, `tool/rules_test`, `gen_seed.py`, `check_web_bundle.mjs`), no bot approvals. Owner OK required for `firestore.rules`, Cloudflare Worker, backfills, major UI, and protected content («قداس الخميس», «التبرعات», «مبنى الكنيسة الجديد»).
+- **Owner-Only Commands:** `firebase deploy`, `npx wrangler deploy`, `seed_firestore.js --force`. Never run by agents or CI.
+- **Bundle & Quality Budgets:** `main.dart.js` gzip -9 `<= 1,162,000 B` (baseline `b23059a0`: `1,129,288 B`, headroom `+32,712 B`); `0` deferred leaks; CodeScene `code_health_review` & `pre_commit_code_health_safeguard` green; SonarCloud duplication `<= 3%`.
+- **PR Size:** `~400` non-test lines max per PR (owner allows exceeding for redesign screens in Phases 19–21; explicitly stated per bundle).
+- **Platform Quotas:** Cloudflare Workers Free `50` subrequests/invocation; KV `1,000` writes/day; Firebase Spark `50,000` reads/day; `firestore.rules` `1,000`-expression budget (ADR-099). Every PR states its net per-day Firestore read-cost impact.
+- **Privacy (ADR-034):** Never send assistant questions, form text, user IDs, emails, IPs, or query strings to Sentry; `settings/features.errorReporting` kill-switch must remain intact.
+- **Redesign Gate (Phases 19–21):** Mobile-first (NOT 1280px desktop canvases), deferred-loaded, 1 screen per PR, screenshots at `320 / 400 / 1400 px` in both `RTL` (Arabic) and `LTR` (English), held for owner visual approval.
+- **Lane Purity:** Lane A = safe for Stitch/agents (NEVER contains a Lane B file — split if mixed). Lane B = owner-gated (`firestore.rules`, Worker `tool/*.js` / `wrangler.toml`, backfills, protected content, signing/`applicationId`, secrets, `APK_HOST`, release/deploy workflows).
 
 ---
 
-<a id="stitch-start"></a>
+## Bundles
 
-## Stitch Start (Lane A)
+### `P16-1` — Web Bundle Split, Lazy Web Push Boot & Unused Font Removal
+- **Insight IDs:** `db0bccbd`, `3b3f315f`, `08fd8a55`
+- **Topic / Goal:** Remove eager imports of `synaxarium_source`, `readings_providers`, and `site_search` from `lib/state/providers.dart` / `lib/app.dart` and add them to `DEFAULT_FORBIDDEN_MAIN_SOURCES` in `tool/check_web_bundle.mjs`; defer `AppShell._initWebPush()` until `ContentReady.whenIdle`; remove unused `cupertino_icons` dependency & font asset.
+- **Files Touched:** `lib/state/providers.dart`, `lib/app.dart`, `lib/ui/widgets/app_shell.dart`, `pubspec.yaml`, `tool/check_web_bundle.mjs`, `tool/fingerprint_icon_fonts.py`, plus tests
+- **Estimated Non-Test Lines:** ~220L
+- **Lane:** A
+- **Dependencies:** None
+- **Test Plan:** `flutter analyze`, `flutter test`, `flutter build web --release --source-maps && node tool/check_web_bundle.mjs build/web` confirming `~-35 KB` gzip reduction and `0` deferred leaks.
+- **Firestore Read-Cost Impact:** `0 net reads/day`.
+- **Bundle-Size Impact:** **`~-35 KB` gzip on `main.dart.js`** (increases headroom from `+32.7 KB` to `~+67.7 KB`).
+- **Rollback Plan:** `git revert <merge-sha>`.
 
-Workspace: `fe2eaa38-1637-4843-928d-1f3019465e99`. أعداد الـ loops من خريطة insight→loop في 11 ديسمبر 2026. `--insight` يقبل معرّفات مفصولة بفاصلة. أمر `generate solutions` هو البدء. أوامر `edit loop` تُشغَّل بعد فتح PR الحزمة فقط. ثم [ابدأ Stitch ثم راجع](../stitch-roadmap/STITCH-LOOP-EXECUTION-GUIDE.md#start-then-review).
+### `P16-2` — Public Firestore Read Reduction & Schedule Memoization
+- **Insight IDs:** `1b76a1fb`, `8ffdebff`, `1c648fa5`, `08105aef`
+- **Topic / Goal:** Stop `customScheduleNowProvider` from opening live `entries` / `rawPages` listeners across non-custom routes; skip `_watchGrounding` 11–16 Firestore streams on Android `/ask` where Worker builds grounding server-side; share memoized `ScheduleIndex` across `LiturgyCard`, `NextMassCard`, and `topEventProvider`; lazy-mount `Footer` and pass `cacheWidth` when precaching `HeroStage` still artwork.
+- **Files Touched:** `lib/state/providers.dart`, `lib/ui/pages/custom_page.dart`, `lib/ui/pages/assistant_page.dart`, `lib/data/assistant_model_io.dart`, `lib/domain/schedule_snapshot.dart`, `lib/ui/widgets/cards.dart`, `lib/ui/widgets/common.dart`, `lib/ui/widgets/golden.dart`, plus tests
+- **Estimated Non-Test Lines:** ~280L
+- **Lane:** A
+- **Dependencies:** `P16-1`
+- **Test Plan:** Unit & widget tests verifying Android `/ask` opens `0` grounding streams, non-custom routes do not subscribe to `entries`, `ScheduleIndex` is reused across 30s ticks, and `HeroStage` precaches with `cacheWidth`.
+- **Firestore Read-Cost Impact:** **Major net reduction** (`-11 to -16` collection listeners per Android `/ask` open + eliminates redundant `entries` listeners across pages; saves `~3,000–10,000 reads/day`).
+- **Bundle-Size Impact:** `~-1 KB` gzip on `main.dart.js`.
+- **Rollback Plan:** `git revert <merge-sha>`.
 
-### `PR-16.1`
+### `P16-3` — Media Cache Timeouts, Synaxarium Offline Pruning, Sentry Type Hygiene & Reveal Persistence
+- **Insight IDs:** `fa57f51b`, `d87b44f9`, `0d05b430`, `7096fd05`, `2ca5e4cd`
+- **Topic / Goal:** Add timeouts to `_loadMediaCacheFirst` and evict null cache entries; add offline check, `ErrorReporting.capture`, and expired-day pruning to `SynaxariumSource`; replace `runtimeType.toString()` with stable non-minified error type tags for Sentry; persist `Reveal` / section state across lazy `PageBody` scroll unmounts.
+- **Files Touched:** `lib/data/media_repository.dart`, `lib/data/synaxarium_source.dart`, `lib/data/readings_store.dart`, `lib/state/providers.dart`, `lib/domain/assistant_conversation.dart`, `lib/ui/pages/contact_page.dart`, `lib/data/error_reporting_sentry.dart`, `lib/ui/pages/home_page.dart`, `lib/ui/widgets/common.dart`, `lib/ui/widgets/golden.dart`, plus tests
+- **Estimated Non-Test Lines:** ~340L
+- **Lane:** A
+- **Dependencies:** `P16-1`
+- **Test Plan:** Unit tests for media timeout & null eviction, Synaxarium offline short-circuit & pruning, stable error tag strings in `ErrorReporting`, and `Reveal` state preservation on scroll.
+- **Firestore Read-Cost Impact:** Net reduction (prevents repeated stalled media/Synaxarium fetches).
+- **Bundle-Size Impact:** `~+1.0 KB` gzip on `main.dart.js`.
+- **Rollback Plan:** `git revert <merge-sha>`.
 
-- **Workspace:** `fe2eaa38-1637-4843-928d-1f3019465e99`
-- **Loops:** `Pku-KbhE_B4` (6) — all six insights are on this loop.
-- **Insights:** `168a03dd-c5c9-4a72-905d-4ca25d9afbd1`, `1d348a32-e014-4ca2-95bd-aa90737bbb79`, `26b1e15c-78b6-42cd-a2f5-1d4d7cbd3996`, `8942ec3b-5b28-450f-b514-22deb5c39cf4`, `f980746e-e5bd-4b33-863a-6787586dbe43`, `65fc7233-bf23-4330-8160-6b791a5a5782`
-
-```bash
-stitch generate solutions --insight 168a03dd-c5c9-4a72-905d-4ca25d9afbd1,1d348a32-e014-4ca2-95bd-aa90737bbb79,26b1e15c-78b6-42cd-a2f5-1d4d7cbd3996,8942ec3b-5b28-450f-b514-22deb5c39cf4,f980746e-e5bd-4b33-863a-6787586dbe43,65fc7233-bf23-4330-8160-6b791a5a5782 -w fe2eaa38-1637-4843-928d-1f3019465e99
-```
-
-```bash
-stitch edit loop Pku-KbhE_B4 -w fe2eaa38-1637-4843-928d-1f3019465e99 --json '{"autonomyLevel":"CREATE_SUGGESTIONS"}'
-```
-
-### `PR-16.2`
-
-- **Workspace:** `fe2eaa38-1637-4843-928d-1f3019465e99`
-- **Loops:** `Pku-KbhE_B4` (5) — all five insights are on this loop.
-- **Insights:** `2b0ef45b-15c4-49ca-84b6-ecc6c3f00a28`, `b7916515-f4bf-4cdf-9839-67f136f2ea3c`, `e10ff6c8-cd9d-4300-82a2-eccb66c85cfa`, `b74df386-182b-41bf-b81f-318b50c6681e`, `90657417-7d73-4efe-a288-4b38f42c1a46`
-
-```bash
-stitch generate solutions --insight 2b0ef45b-15c4-49ca-84b6-ecc6c3f00a28,b7916515-f4bf-4cdf-9839-67f136f2ea3c,e10ff6c8-cd9d-4300-82a2-eccb66c85cfa,b74df386-182b-41bf-b81f-318b50c6681e,90657417-7d73-4efe-a288-4b38f42c1a46 -w fe2eaa38-1637-4843-928d-1f3019465e99
-```
-
-```bash
-stitch edit loop Pku-KbhE_B4 -w fe2eaa38-1637-4843-928d-1f3019465e99 --json '{"autonomyLevel":"CREATE_SUGGESTIONS"}'
-```
-
-### `PR-16.3`
-
-- **Workspace:** `fe2eaa38-1637-4843-928d-1f3019465e99`
-- **Loops:** `G8gbndgHyYU` (6), `nPSs9mgMSdM` (1)
-- **Insights:** `1fa5ac19-e4e9-416c-b9a4-026c1c69cff3`, `50b13eff-ad6a-4e56-96df-c598d8992572`, `61b578ed-f2aa-48e3-81cf-b95676197bac`, `d86b30c0-effe-43ee-a24e-a6063f4f6e77`, `e1e8b84c-0536-4bfc-aecb-aa9b1a2df524`, `fd78823a-c770-4641-bf4e-ca1e91645ad0` (these six are `G8gbndgHyYU`), `b1090da4-c64b-4fec-8914-f43221e6794b` (`nPSs9mgMSdM`)
-
-```bash
-stitch generate solutions --insight 1fa5ac19-e4e9-416c-b9a4-026c1c69cff3,50b13eff-ad6a-4e56-96df-c598d8992572,61b578ed-f2aa-48e3-81cf-b95676197bac,d86b30c0-effe-43ee-a24e-a6063f4f6e77,e1e8b84c-0536-4bfc-aecb-aa9b1a2df524,fd78823a-c770-4641-bf4e-ca1e91645ad0,b1090da4-c64b-4fec-8914-f43221e6794b -w fe2eaa38-1637-4843-928d-1f3019465e99
-```
-
-```bash
-stitch edit loop G8gbndgHyYU -w fe2eaa38-1637-4843-928d-1f3019465e99 --json '{"autonomyLevel":"CREATE_SUGGESTIONS"}'
-stitch edit loop nPSs9mgMSdM -w fe2eaa38-1637-4843-928d-1f3019465e99 --json '{"autonomyLevel":"CREATE_SUGGESTIONS"}'
-```
-
-### `PR-16.4a`
-
-- **Workspace:** `fe2eaa38-1637-4843-928d-1f3019465e99`
-- **Loops:** `G8gbndgHyYU` (2), `nPSs9mgMSdM` (3)
-- **Insights:** `988185a3-9b73-460a-914d-69419d5bf437`, `edf704da-2ab6-4d39-be1c-a1e24ba96c1e`, `8c3f53db-f00d-49a7-8404-51b8d3dd6045`, `eddf2a3e-94ad-466d-bfc3-f7d51a9eae6a`, `02e49742-5ba0-4a40-93c5-1e2dc0a43324` (`nPSs9mgMSdM`)
-
-```bash
-stitch generate solutions --insight 988185a3-9b73-460a-914d-69419d5bf437,edf704da-2ab6-4d39-be1c-a1e24ba96c1e,8c3f53db-f00d-49a7-8404-51b8d3dd6045,eddf2a3e-94ad-466d-bfc3-f7d51a9eae6a,02e49742-5ba0-4a40-93c5-1e2dc0a43324 -w fe2eaa38-1637-4843-928d-1f3019465e99
-```
-
-```bash
-stitch edit loop G8gbndgHyYU -w fe2eaa38-1637-4843-928d-1f3019465e99 --json '{"autonomyLevel":"CREATE_SUGGESTIONS"}'
-stitch edit loop nPSs9mgMSdM -w fe2eaa38-1637-4843-928d-1f3019465e99 --json '{"autonomyLevel":"CREATE_SUGGESTIONS"}'
-```
-
-### `PR-16.4b`
-
-- **Workspace:** `fe2eaa38-1637-4843-928d-1f3019465e99`
-- **Loops:** `nPSs9mgMSdM` (3), `su8Orm7sTUY` (1), `G8gbndgHyYU` (1)
-- **Insights:** `0ae502ac-4a5f-478c-b063-6cdf91336d27`, `596e2213-7d28-4cb8-8f52-05b4e163182b`, `c15ba995-494c-4471-a562-00a896832707`, `26e1e2dc-5c74-459c-829e-036642b2d6f1`, `e6337ff6-6f34-4abf-b7e8-a7b2dcbd44ea`
-
-```bash
-stitch generate solutions --insight 0ae502ac-4a5f-478c-b063-6cdf91336d27,596e2213-7d28-4cb8-8f52-05b4e163182b,c15ba995-494c-4471-a562-00a896832707,26e1e2dc-5c74-459c-829e-036642b2d6f1,e6337ff6-6f34-4abf-b7e8-a7b2dcbd44ea -w fe2eaa38-1637-4843-928d-1f3019465e99
-```
-
-```bash
-stitch edit loop nPSs9mgMSdM -w fe2eaa38-1637-4843-928d-1f3019465e99 --json '{"autonomyLevel":"CREATE_SUGGESTIONS"}'
-stitch edit loop su8Orm7sTUY -w fe2eaa38-1637-4843-928d-1f3019465e99 --json '{"autonomyLevel":"CREATE_SUGGESTIONS"}'
-stitch edit loop G8gbndgHyYU -w fe2eaa38-1637-4843-928d-1f3019465e99 --json '{"autonomyLevel":"CREATE_SUGGESTIONS"}'
-```
-
----
-
-## 2. الثوابت والضوابط العالمية (Global Gates)
-
-- **Screenshot Gate:** `PR-16.2`, `16.3`, `16.4a`, `16.4b` require `320 px` (at `200%` text scale), `400 px`, `1400 px` RTL/LTR screenshots before merge.
-- **Bundle & CodeScene:** `<= 1,162,000 B` gzip `-9`, `0` deferred leaks, `<= ~400` non-test lines/PR, CodeScene `pre_commit_code_health_safeguard` green.
+### `P16-4` — Admin Read/Write Performance, Media Scan Dedup, Alarm Diffing & APK Cache Cleanup
+- **Insight IDs:** `6477748d`, `318a5ec1`, `fbc0f552`, `41c576c3`
+- **Topic / Goal:** Keep `OverviewScreen` listeners alive across tab switches, cache link-picker collections, and batch `DocEditor` save transactions; deduplicate `_scanCommittedMediaRefs` in `MediaSweepCard` / `PendingDelete`; diff `NotifyPlanner.replan` against `_currentPlan` instead of cancelling/rescheduling all 80 OS alarms; clean up stale APK files and report signature errors in `app_updater_io.dart`.
+- **Files Touched:** `lib/data/admin_repository.dart`, `lib/ui/admin/admin_screens.dart`, `lib/ui/admin/doc_editor.dart`, `lib/data/media_repository.dart`, `lib/ui/admin/media_sweep_card.dart`, `lib/ui/admin/pending_delete.dart`, `lib/data/local_notifications_io.dart`, `lib/state/notify_providers.dart`, `lib/data/app_updater_io.dart`, `lib/ui/widgets/update_banner_io.dart`, plus tests
+- **Estimated Non-Test Lines:** ~395L
+- **Lane:** A
+- **Dependencies:** `P15-6`
+- **Test Plan:** Unit & widget tests for `NotifyPlanner` diffing, `MediaSweepCard` single-pass ref scan, `AdminRepository` batched save, and `app_updater_io` APK cleanup.
+- **Firestore Read-Cost Impact:** **Net reduction** (stops 12-listener re-open on admin tab switch & repeated 11-collection media scans; saves `~2,000–5,000 reads/day`).
+- **Bundle-Size Impact:** `0 B` main (deferred `/admin` & Android-only IO).
+- **Rollback Plan:** `git revert <merge-sha>`.

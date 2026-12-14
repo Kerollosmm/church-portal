@@ -1,19 +1,21 @@
-# حالة التنفيذ (Phase 15 Status Tracker)
+# Phase 15 — Status Tracker
 
-> **Baseline:** After Phase 14 (ADR at that merge). Latest on `main`: `ADR-142`.
-> **Status:** **Proposed (Plan-Only).**
+> **Baseline:** `origin/main` @ `b23059a0` (`ADR-195`)
+> **Status:** Planned (2026-12-14 Replan)
 
-## 1. بوابات المالك (Owner Gates)
-- [ ] **Gate 1 (`PR-15.1`, `15.3`):** Owner runs `npx wrangler deploy` after Worker changes merge.
-- [ ] **Gate 2 (`PR-15.4a`):** Owner OK + `@coderabbitai full review` + `deploy-rules` green before `PR-15.4b`.
-- [ ] **Gate 3 (`PR-15.1`, `15.4b`):** Owner reviews `320 px` / `400 px` / `1400 px` RTL/LTR screenshots.
+## Owner Gates
+- [ ] **Gate 1 (`P15-1`):** Verify failing security tests exist BEFORE fix commits; approve Worker security changes.
+- [ ] **Gate 2 (`P15-2`..`P15-5`):** Approve Worker cron budget, grounding, and `admin_inbox_*` admin JWT verification.
+- [ ] **Gate 3 (Post `P15-5` Merge):** Owner runs `npx wrangler deploy` **ONCE** for all Phase 15 Worker changes.
 
-## 2. حزم التنفيذ (Execution Table)
+## Execution Table
 
-| Packet | Lane | Branch / PR | Status | ADR | CodeScene | Gzip | Notes |
-|---|---|---|---|---|---|---|---|
-| `PR-15.1` | Lane B | `feat/assistant-recovery-quota-and-persist` | Planned | at merge | `>= baseline` | `<= 1,162,000 B` | `dd5467f3` R1 (+ `719b0610`), `6a1929c5` |
-| `PR-15.2` | Lane A | `feat/assistant-liturgical-and-schedule-parity` | Planned | `at merge` | `>= baseline` | `<= 1,162,000 B` | `794254dc`, `5041573c`, `a5cba28a`, `d19d81ef` |
-| `PR-15.3` | Lane B | `feat/assistant-worker-grounding-and-kv` | Planned | at merge | `>= baseline` | `0 B` Dart delta | `924444e9`, `f6191b7a` KV, `aa91636b` |
-| `PR-15.4a` | Lane B Rules | `chore/assistant-settings-editor-rules` | Planned | — | Rules/tests | `0 B` | `4f3d931e` key-level rules |
-| `PR-15.4b` | Lane A + UI | `feat/assistant-admin-progressive-disclosure` | Planned | `at merge` | `>= baseline` | `<= 1,162,000 B` | `4f3d931e` R2 |
+| Bundle | Lane | Est. Lines | Insight IDs | Status | PR / SHA | Gzip / Notes |
+|---|---|---:|---|---|---|---|
+| `P15-1` | Lane B | ~340L | `c83aa226`, `c9861f66`, `6688f6ac`, `f7264e9b`, `09e2fdf7`, `ce5f9a0c` | Planned | — | Worker security (failing test first) |
+| `P15-2` | Lane B | ~395L | `70af8d66`, `54aa5d0b`, `8bbe1333`, `baa28683`, `5bf03607`, `aa91636b`, `894b5a33` | Planned | — | 42-subrequest cron ledger + TTL purge |
+| `P15-3` | Lane B | ~320L | `ee15d021`, `626176d8`, `70e7d394` *(Worker)* | Planned | — | Readings lookahead + shared parser |
+| `P15-4a` | Lane B | ~380L | `cbbfdbd2`, `737e2b80`, `0e29a13d`, `5f764c84`, `137e3906` *(W)*, `a5cba28a` *(W)*, `794254dc` *(W)* | Planned | — | Grounding pagination & parity |
+| `P15-4b` | Lane B | ~340L | `9d3fc068`, `df89814a` *(W)*, `6a1929c5` *(W)*, `94e294be` *(W)* | Planned | — | Season reminders & Gemini status/quota |
+| `P15-5` | Lane B | ~180L | `0c6bbc15` *(P1)* | Planned | — | Admin inbox alerts (`npx wrangler deploy` after) |
+| `P15-6` | Lane A | ~365L | `e0fb6a16` *(P1)*, `5106610a` *(P1)*, `bd9a68f8` *(P1)*, `b4515d72` | Planned | — | Stuck banner, inbox query, write timeouts |
