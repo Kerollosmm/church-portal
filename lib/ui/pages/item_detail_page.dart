@@ -62,7 +62,11 @@ class ItemDetailPage extends ConsumerWidget {
       ]),
       error: (_, _) {
         // Nothing to show: never let an error page be indexed under the item's URL.
-        setDocumentRouteMeta(path: path, indexable: false);
+        setDocumentRouteMeta(
+          path: path,
+          indexable: false,
+          title: context.documentTitle(context.tr('itemUnavailable')),
+        );
         return PageBody(children: [ErrorState(onRetry: () => ref.invalidate(provider))]);
       },
       data: (list) {
@@ -80,7 +84,14 @@ class ItemDetailPage extends ConsumerWidget {
           hasContent: item != null && detailItemHasContent(item),
           priestDeparted: item is Priest ? item.departed : null,
         );
-        setDocumentRouteMeta(path: path, indexable: state == DetailState.available);
+        final pageTitle = switch (state) {
+          DetailState.available => context.documentTitle(
+              _titleOf(context, item!).isNotEmpty ? _titleOf(context, item) : context.tr('details'),
+            ),
+          DetailState.sectionOff => context.documentTitle(context.tr('sectionUnavailable')),
+          DetailState.unavailable => context.documentTitle(context.tr('itemUnavailable')),
+        };
+        setDocumentRouteMeta(path: path, indexable: state == DetailState.available, title: pageTitle);
         return switch (state) {
           DetailState.sectionOff => const SectionUnavailable(),
           DetailState.unavailable => _Unavailable(parent: parent),

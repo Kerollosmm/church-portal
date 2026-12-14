@@ -15,10 +15,12 @@ The `lib/core` package delivers foundational platform abstractions, cross-platfo
   - [`setDocumentLanguage(String languageCode)`](document_lang.dart#L7): Updates `<html lang="...">` on web DOM.
   - [`kCanonicalOrigin`](document_lang.dart#L10): Production canonical origin (`'https://maximos-domadios-church.web.app'`).
   - [`canonicalUrlForPath(String path)`](document_lang.dart#L15): Canonicalizes application route paths by removing query strings, fragments, and trailing slashes.
-  - [`DocumentHeadSpec`](document_lang.dart#L30): Immutable model encapsulating canonical link URL and robots `noindex` flag.
-  - [`routeHeadSpec({required String path, required bool indexable})`](document_lang.dart#L42): Constructs a `DocumentHeadSpec` enforcing indexability rules.
-  - [`setDocumentRouteMeta({required String path, required bool indexable})`](document_lang.dart#L53): Syncs `<link rel="canonical">` and `<meta name="robots">` on web.
-  - [`debugOnRouteMeta`](document_lang.dart#L49): Test hook for inspecting document head changes in non-web unit tests.
+  - [`DocumentHeadSpec`](document_lang.dart#L70): Immutable model encapsulating canonical link URL, robots `noindex` flag, and optional localized `<title>`.
+  - [`formatDocumentTitle({String? topic, required String siteName})`](document_lang.dart#L31): Formats `<topic> - <siteName>` page titles (WCAG 2.2 SC 2.4.2).
+  - [`routeTitleKeyForPath(String path)`](document_lang.dart#L41): Maps static routes and dynamic prefixes to `l10n.dart` keys.
+  - [`routeHeadSpec({required String path, required bool indexable, String? title})`](document_lang.dart#L82): Constructs a `DocumentHeadSpec` enforcing indexability rules.
+  - [`setDocumentRouteMeta({required String path, required bool indexable, String? title})`](document_lang.dart#L121): Syncs `<title>`, `<link rel="canonical">`, and `<meta name="robots">` on web.
+  - [`debugOnRouteMeta`](document_lang.dart#L89): Test hook for inspecting document head changes in non-web unit tests.
 
 - **Client Environment & Storage (`install_env.dart`)**:
   - [`initInstallStore()`](install_env.dart#L7): Preloads native SharedPreferences prior to initial widget build.

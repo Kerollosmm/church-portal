@@ -462,6 +462,7 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
     setDocumentRouteMeta(
       path: '/notifications',
       indexable: false,
+      title: context.documentTitle(context.tr('notifications')),
     );
 
     final web = widget.isWeb ?? kIsWeb;

@@ -19,7 +19,7 @@ class FeatureGate extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     if (!ref.watch(featuresReadyProvider)) {
       // Initial render: the route's canonical URL until the switches arrive.
-      setDocumentRouteMeta(path: path, indexable: true);
+      setDocumentRouteMeta(path: path, indexable: true, title: context.routeDocumentTitle(path));
       return const PageBody(children: [
         SizedBox(height: 60),
         Center(child: BootSafeSpinner(spinnerKey: Key('featuresLoading'))),
@@ -27,7 +27,11 @@ class FeatureGate extends ConsumerWidget {
     }
     final enabled = ref.watch(featuresProvider.select((f) => f.routeEnabled(path)));
     // A switched-off section is not indexable (noindex, no canonical link).
-    setDocumentRouteMeta(path: path, indexable: enabled);
+    setDocumentRouteMeta(
+      path: path,
+      indexable: enabled,
+      title: enabled ? context.routeDocumentTitle(path) : context.documentTitle(context.tr('sectionUnavailable')),
+    );
     return enabled ? child : const SectionUnavailable();
   }
 }

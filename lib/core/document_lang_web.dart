@@ -7,9 +7,13 @@ void setDocumentLanguage(String languageCode) {
   if (root != null && root.getAttribute('lang') != languageCode) root.setAttribute('lang', languageCode);
 }
 
-/// Creates, updates or removes `<link rel="canonical">` and
+/// Creates, updates or removes `<title>`, `<link rel="canonical">`, and
 /// `<meta name="robots" content="noindex">` in `<head>` to match [spec].
 void applyDocumentHead(DocumentHeadSpec spec) {
+  final title = spec.title;
+  if (title != null && title.isNotEmpty && web.document.title != title) {
+    web.document.title = title;
+  }
   final head = web.document.head;
   if (head == null) return;
   final canonical = head.querySelector('link[rel="canonical"]');

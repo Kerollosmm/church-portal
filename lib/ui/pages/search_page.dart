@@ -391,7 +391,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   @override
   Widget build(BuildContext context) {
     registerStrings(searchPageStrings);
-    setDocumentRouteMeta(path: '/search', indexable: false);
+    setDocumentRouteMeta(path: '/search', indexable: false, title: context.documentTitle(context.tr('search')));
     final q = _query.trim();
     final hasQuery = q.isNotEmpty;
 

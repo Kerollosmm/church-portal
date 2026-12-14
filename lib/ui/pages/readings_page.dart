@@ -665,9 +665,14 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
   @override
   Widget build(BuildContext context) {
     registerStrings(readingsPageStrings);
-    setDocumentRouteMeta(path: '/readings/$_currentIso', indexable: _dateValid);
     final pal = context.pal;
     final isAr = context.isAr;
+    final topic = _dateValid ? '${context.tr('readings')} (${formatDate(_currentDate, arabic: isAr)})' : context.tr('readings');
+    setDocumentRouteMeta(
+      path: '/readings/$_currentIso',
+      indexable: _dateValid,
+      title: context.documentTitle(topic),
+    );
     final textScale = ref.watch(readingTextScaleProvider);
     final versesAsync = ref.watch(dailyVersesProvider);
     final verses = versesAsync.value ?? const [];

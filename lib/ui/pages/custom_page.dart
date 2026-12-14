@@ -30,7 +30,11 @@ class CustomPageView extends ConsumerWidget {
           skipLoadingOnReload: true,
           loading: () => const PageBody(children: [SizedBox(height: 24), SkeletonList(count: 3)]),
           error: (_, _) {
-            setDocumentRouteMeta(path: path, indexable: false);
+            setDocumentRouteMeta(
+              path: path,
+              indexable: false,
+              title: context.documentTitle(context.tr('itemUnavailable')),
+            );
             return PageBody(children: [ErrorState(onRetry: () => ref.invalidate(rawPagesProvider))]);
           },
           data: (allPages) {
@@ -43,14 +47,19 @@ class CustomPageView extends ConsumerWidget {
                 break;
               }
             }
-            setDocumentRouteMeta(path: path, indexable: page != null);
             if (page == null) {
+              setDocumentRouteMeta(
+                path: path,
+                indexable: false,
+                title: context.documentTitle(context.tr('itemUnavailable')),
+              );
               return const ContentUnavailable(key: Key('pageUnavailable'));
             }
             final p = page;
             final features = ref.watch(featuresProvider);
             final categories = ref.watch(categoriesProvider).value;
             final title = context.pick(p.titleAr, p.titleEn);
+            setDocumentRouteMeta(path: path, indexable: true, title: context.documentTitle(title));
             final subtitle = context.pick(p.subtitleAr.trim(), p.subtitleEn.trim());
             final shareUrl = shareableUrlForPath(path, english: !context.isAr);
             final hero = p.image;

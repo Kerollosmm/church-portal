@@ -46,7 +46,11 @@ class CategoryPage extends ConsumerWidget {
       skipLoadingOnReload: true,
       loading: () => const PageBody(children: [SizedBox(height: 24), SkeletonList(count: 3)]),
       error: (_, _) {
-        setDocumentRouteMeta(path: path, indexable: false);
+        setDocumentRouteMeta(
+          path: path,
+          indexable: false,
+          title: context.documentTitle(context.tr('itemUnavailable')),
+        );
         return PageBody(children: [ErrorState(onRetry: () => ref.invalidate(rawCategoriesProvider))]);
       },
       data: (allCats) {
@@ -58,12 +62,17 @@ class CategoryPage extends ConsumerWidget {
             break;
           }
         }
-        setDocumentRouteMeta(path: path, indexable: cat != null);
         if (cat == null) {
+          setDocumentRouteMeta(
+            path: path,
+            indexable: false,
+            title: context.documentTitle(context.tr('itemUnavailable')),
+          );
           return const ContentUnavailable(key: Key('categoryUnavailable'));
         }
         final c = cat;
         final title = context.pick(c.nameAr, c.nameEn);
+        setDocumentRouteMeta(path: path, indexable: true, title: context.documentTitle(title));
         final intro = context.pick(c.introAr.trim(), c.introEn.trim());
         final shareUrl = shareableUrlForPath(path, english: !context.isAr);
         return PageBody(

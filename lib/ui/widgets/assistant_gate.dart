@@ -22,7 +22,7 @@ class AssistantGate extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final settings = ref.watch(settingsProvider);
     if (settings.hasError && !settings.hasValue) {
-      setDocumentRouteMeta(path: '/ask', indexable: false);
+      setDocumentRouteMeta(path: '/ask', indexable: false, title: context.documentTitle(context.tr('ask')));
       return PageBody(
         header: CustomizablePageHeader(
             pageKey: CustomizablePages.ask, title: context.tr('askTitle'), icon: Icons.auto_awesome_rounded),
@@ -37,7 +37,11 @@ class AssistantGate extends ConsumerWidget {
       ]);
     }
     final visible = ref.watch(assistantVisibleProvider);
-    setDocumentRouteMeta(path: '/ask', indexable: visible);
+    setDocumentRouteMeta(
+      path: '/ask',
+      indexable: visible,
+      title: context.documentTitle(context.tr(visible ? 'ask' : 'sectionUnavailable')),
+    );
     if (!visible) return const AssistantUnavailablePage();
     return builder(context);
   }
