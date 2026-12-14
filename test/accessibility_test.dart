@@ -777,16 +777,18 @@ void main() {
       expect(mapsEmbedUrl(s), contains('hl=ar'));
       for (final lang in ['ar', 'en']) {
         String? url;
-        await tester.pumpWidget(MaterialApp(
-          locale: Locale(lang),
-          supportedLocales: const [Locale('ar'), Locale('en')],
-          localizationsDelegates: GlobalMaterialLocalizations.delegates,
-          home: Scaffold(
-            body: SingleChildScrollView(
-              child: ChurchMap(settings: s, mapView: (context, embedUrl, fallback) {
-                url = embedUrl;
-                return fallback;
-              }),
+        await tester.pumpWidget(ProviderScope(
+          child: MaterialApp(
+            locale: Locale(lang),
+            supportedLocales: const [Locale('ar'), Locale('en')],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            home: Scaffold(
+              body: SingleChildScrollView(
+                child: ChurchMap(settings: s, mapView: (context, embedUrl, fallback) {
+                  url = embedUrl;
+                  return fallback;
+                }),
+              ),
             ),
           ),
         ));
