@@ -4,14 +4,22 @@
 const String kCanonicalOrigin = 'https://maximos-domadios-church.web.app';
 
 /// Resolves [origin] + [path] into a canonical share URL with normalized
-/// leading/trailing slashes and zero added tracking parameters.
+/// leading/trailing slashes and zero added tracking parameters. When
+/// [english] is true, merges `lang=en` into the query parameters while
+/// preserving existing parameters such as `tab`. Arabic remains canonical and
+/// parameter-free.
 String canonicalShareUrl({
   required String path,
   String origin = kCanonicalOrigin,
+  bool english = false,
 }) {
   final base = origin.endsWith('/') ? origin.substring(0, origin.length - 1) : origin;
   final cleanPath = path.isEmpty ? '/' : (path.startsWith('/') ? path : '/$path');
-  return '$base$cleanPath';
+  final raw = '$base$cleanPath';
+  if (!english) return raw;
+  final uri = Uri.parse(raw);
+  final qp = Map<String, String>.from(uri.queryParameters)..['lang'] = 'en';
+  return uri.replace(queryParameters: qp).toString();
 }
 
 /// Builds a WhatsApp share URI (`https://wa.me/?text=...`) containing either
@@ -21,12 +29,13 @@ Uri whatsappShareUri({
   required String path,
   String? text,
   String origin = kCanonicalOrigin,
+  bool english = false,
 }) {
   final custom = text?.trim() ?? '';
   if (custom.isNotEmpty) {
     return Uri.https('wa.me', '/', {'text': custom});
   }
-  final canonical = canonicalShareUrl(path: path, origin: origin);
+  final canonical = canonicalShareUrl(path: path, origin: origin, english: english);
   final trimmed = title.trim();
   final payload = trimmed.isEmpty ? canonical : '$trimmed\n$canonical';
   return Uri.https('wa.me', '/', {'text': payload});
@@ -44,10 +53,11 @@ String _resolveShareUrl({
   String? url,
   String path = '/readings',
   String origin = kCanonicalOrigin,
+  bool english = false,
 }) {
   final explicit = url?.trim() ?? '';
   if (explicit.isNotEmpty) return explicit;
-  return canonicalShareUrl(path: path, origin: origin);
+  return canonicalShareUrl(path: path, origin: origin, english: english);
 }
 
 /// Formats Verse of the Day share payload (#110): `«{verse}»\n{ref}\n{url}`
@@ -58,10 +68,11 @@ String formatVerseShareText({
   String? url,
   String path = '/readings',
   String origin = kCanonicalOrigin,
+  bool english = false,
 }) {
   final cleanVerse = _stripOuterGuillemets(verse);
   final cleanRef = ref.trim();
-  final targetUrl = _resolveShareUrl(url: url, path: path, origin: origin);
+  final targetUrl = _resolveShareUrl(url: url, path: path, origin: origin, english: english);
   return [
     if (cleanVerse.isNotEmpty) '«$cleanVerse»',
     if (cleanRef.isNotEmpty) cleanRef,
@@ -81,9 +92,10 @@ String formatPassageShareText({
   String? url,
   String path = '/readings',
   String origin = kCanonicalOrigin,
+  bool english = false,
 }) {
   final header = [title.trim(), ref.trim()].where((s) => s.isNotEmpty).join(' — ');
-  final targetUrl = _resolveShareUrl(url: url, path: path, origin: origin);
+  final targetUrl = _resolveShareUrl(url: url, path: path, origin: origin, english: english);
   return [
     if (header.isNotEmpty) header,
     if (intro.trim().isNotEmpty) intro.trim(),

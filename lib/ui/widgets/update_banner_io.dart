@@ -238,7 +238,7 @@ class UpdateSheet extends ConsumerStatefulWidget {
 class _UpdateSheetState extends ConsumerState<UpdateSheet> with WidgetsBindingObserver {
   _UpdateStatus _status = _UpdateStatus.idle;
   UpdateDownloadProgress? _progress;
-  String? _errorMessage;
+  LocalizedMessage? _errorMessage;
   String? _downloadedFilePath;
   StreamSubscription<UpdateDownloadProgress>? _downloadSub;
   bool _checkingPermissionOnResume = false;
@@ -297,7 +297,7 @@ class _UpdateSheetState extends ConsumerState<UpdateSheet> with WidgetsBindingOb
     if (asset == null) {
       setState(() {
         _status = _UpdateStatus.error;
-        _errorMessage = context.tr('updateFailed');
+        _errorMessage = const LocalizedMessage('updateFailed');
       });
       return;
     }
@@ -324,9 +324,9 @@ class _UpdateSheetState extends ConsumerState<UpdateSheet> with WidgetsBindingOb
         setState(() {
           _status = _UpdateStatus.error;
           if (err is UpdateIntegrityException) {
-            _errorMessage = context.tr('updateIntegrityError');
+            _errorMessage = const LocalizedMessage('updateIntegrityError');
           } else {
-            _errorMessage = context.tr('updateFailed');
+            _errorMessage = const LocalizedMessage('updateFailed');
           }
         });
       },
@@ -376,13 +376,13 @@ class _UpdateSheetState extends ConsumerState<UpdateSheet> with WidgetsBindingOb
       if (!mounted) return;
       setState(() {
         _status = _UpdateStatus.error;
-        _errorMessage = context.tr('updateSignatureError');
+        _errorMessage = const LocalizedMessage('updateSignatureError');
       });
     } catch (_) {
       if (!mounted) return;
       setState(() {
         _status = _UpdateStatus.error;
-        _errorMessage = context.tr('updateFailed');
+        _errorMessage = const LocalizedMessage('updateFailed');
       });
     }
   }
@@ -728,7 +728,7 @@ class _UpdateSheetState extends ConsumerState<UpdateSheet> with WidgetsBindingOb
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      _errorMessage ?? context.tr('updateFailed'),
+                      (_errorMessage ?? const LocalizedMessage('updateFailed')).resolve(context),
                       style: TextStyle(color: pal.alert, fontWeight: FontWeight.w600, fontSize: 13),
                     ),
                   ),

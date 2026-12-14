@@ -53,10 +53,20 @@ const Map<String, List<String>> _assistantStrings = {
 class _Msg {
   final bool user;
   final String text;
+  final LocalizedMessage? localizedText;
   final bool error;
   final String? retryQuestion;
   final AssistantFailureKind? failureKind;
-  const _Msg(this.user, this.text, {this.error = false, this.retryQuestion, this.failureKind});
+  const _Msg(
+    this.user,
+    this.text, {
+    this.localizedText,
+    this.error = false,
+    this.retryQuestion,
+    this.failureKind,
+  });
+
+  String resolveText(BuildContext context) => localizedText?.resolve(context) ?? text;
 }
 
 /// The model behind the assistant. Web: Firebase AI Logic. Android: the
@@ -325,7 +335,8 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
 
   _Msg _failureMsg(AssistantFailureKind kind, String question) => _Msg(
         false,
-        context.tr(_failureKey(kind)),
+        '',
+        localizedText: LocalizedMessage(_failureKey(kind)),
         error: true,
         retryQuestion: kind.retryable ? question : null,
         failureKind: kind,
@@ -355,7 +366,7 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
         AssistantOutcome.answer || AssistantOutcome.refused => _Msg(false, r.text),
         AssistantOutcome.sourceSearch => _Msg(false, _sourceSearchText(q, s)),
         AssistantOutcome.error => _failureMsg(r.failureKind ?? AssistantFailureKind.generic, q),
-        final o => _Msg(false, _blockedText(o, s), error: true),
+        final o => _Msg(false, '', localizedText: _blockedMessage(o, s), error: true),
       };
 
   Future<void> _send([String? preset]) async {
@@ -379,7 +390,7 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
       final now = ref.read(nowProvider).value ?? DateTime.now();
       final blocked = _conversation.precheck(q, s, now);
       if (blocked != null) {
-        setState(() => _messages.add(_Msg(false, _blockedText(blocked, s), error: true)));
+        setState(() => _messages.add(_Msg(false, '', localizedText: _blockedMessage(blocked, s), error: true)));
         return;
       }
       setState(() {
@@ -416,12 +427,12 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
     }
   }
 
-  String _blockedText(AssistantOutcome o, AssistantSettings s) => switch (o) {
-        AssistantOutcome.rateLimitedMinute => context.tr('askSlowDown'),
+  LocalizedMessage _blockedMessage(AssistantOutcome o, AssistantSettings s) => switch (o) {
+        AssistantOutcome.rateLimitedMinute => const LocalizedMessage('askSlowDown'),
         // Arabic-Indic digits in the Arabic text (ADR-051, issue 6).
-        AssistantOutcome.rateLimitedDay => context.tr('askDayLimit', {'n': localDigits(context, '${s.perDay}')}),
-        AssistantOutcome.invalid => context.tr('askTooLong', {'n': localDigits(context, '${s.maxChars}')}),
-        _ => context.tr('askError'),
+        AssistantOutcome.rateLimitedDay => LocalizedMessage('askDayLimit', numericArgs: {'n': s.perDay}),
+        AssistantOutcome.invalid => LocalizedMessage('askTooLong', numericArgs: {'n': s.maxChars}),
+        _ => const LocalizedMessage('askError'),
       };
 
   /// Faith / church question not in the data (ADR-031): the admin's faith
@@ -624,6 +635,7 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
   }
 
   Widget _bubble(_Msg m) {
+    final displayText = m.resolveText(context);
     return Align(
       alignment: m.user ? AlignmentDirectional.centerEnd : AlignmentDirectional.centerStart,
       child: Container(
@@ -640,7 +652,7 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
           border: m.user ? null : Border.all(color: context.pal.ornament.withValues(alpha: 0.4)),
         ),
         child: m.user
-            ? SelectableText(m.text, style: TextStyle(color: context.pal.onBar, height: 1.6))
+            ? SelectableText(displayText, style: TextStyle(color: context.pal.onBar, height: 1.6))
             // Replies and notices are Markdown: render the safe subset (ADR-030).
             : Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -648,7 +660,7 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
                 children: [
                   SafeMarkdown(
                       formatAssistantReply(
-                          m.text, arabic: arabicScriptRe.hasMatch(m.text) || (context.isAr && m.error)),
+                          displayText, arabic: arabicScriptRe.hasMatch(displayText) || (context.isAr && m.error)),
                       style: TextStyle(color: m.error ? context.pal.ink : context.pal.ink, height: 1.6)),
                   if (_failureActions(m) case final actions when actions.isNotEmpty) ...[
                     const SizedBox(height: 8),
