@@ -9,6 +9,8 @@ import 'package:church_portal/ui/widgets/update_banner.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:package_info_plus/package_info_plus.dart';
+import 'package:church_portal/core/app_build_info_io.dart' as app_build_io;
 
 void main() {
   final sampleManifest = UpdateManifest.fromJson({
@@ -170,6 +172,55 @@ void main() {
     expect(shippedApkAbi('armeabi-v7a'), 'armeabi-v7a');
     expect(shippedApkAbi('armeabi'), 'armeabi-v7a');
     expect(shippedApkAbi('x86_64'), 'arm64-v8a');
+  });
+
+  group('Split-ABI build normalization', () {
+    test('normalizeInstalledAppBuild strips ABI thousands digit', () {
+      expect(normalizeInstalledAppBuild(2009), 9); // arm64 1.0.8+9
+      expect(normalizeInstalledAppBuild(1009), 9); // arm32 1.0.8+9
+      expect(normalizeInstalledAppBuild(9), 9); // plain pubspec build
+    });
+
+    test('readCurrentAppBuild returns normalized pubspec build from PackageInfo', () async {
+      for (final (raw, expected) in const [('2009', 9), ('1009', 9), ('9', 9)]) {
+        PackageInfo.setMockInitialValues(
+          appName: 'Church Portal',
+          packageName: 'com.asafrachurch.church_portal',
+          version: '1.0.8',
+          buildNumber: raw,
+          buildSignature: '',
+        );
+        expect(await app_build_io.readCurrentAppBuild(), expected, reason: 'raw=$raw');
+      }
+    });
+
+    test('decideUpdate compares normalized split-ABI build 2009 against manifest build 10', () {
+      final optionalManifest = UpdateManifest.fromJson({
+        ...sampleManifest.toJson(),
+        'version': '1.0.9',
+        'build': 10,
+        'minSupportedBuild': 8,
+      });
+      final optionalDecision = decideUpdate(
+        currentBuild: normalizeInstalledAppBuild(2009),
+        manifest: optionalManifest,
+      );
+      expect(optionalDecision.hasUpdate, isTrue);
+      expect(optionalDecision.forced, isFalse);
+      expect(optionalDecision.targetBuild, 10);
+
+      final forcedManifest = UpdateManifest.fromJson({
+        ...optionalManifest.toJson(),
+        'minSupportedBuild': 10,
+      });
+      final forcedDecision = decideUpdate(
+        currentBuild: normalizeInstalledAppBuild(2009),
+        manifest: forcedManifest,
+      );
+      expect(forcedDecision.hasUpdate, isTrue);
+      expect(forcedDecision.forced, isTrue);
+      expect(forcedDecision.targetBuild, 10);
+    });
   });
 
   test('applicationId is stable and a release keystore cannot fall back to debug', () {

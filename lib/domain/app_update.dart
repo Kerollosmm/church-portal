@@ -152,6 +152,16 @@ class UpdateSignatureException implements Exception {
   String toString() => 'UpdateSignatureException: $message';
 }
 
+/// Normalizes an installed Android `versionCode` to the underlying
+/// `pubspec.yaml` build number.
+///
+/// `flutter build apk --split-per-abi` sets `versionCode` to
+/// `abiDigit * 1000 + pubspecBuild` (arm64 → 2xxx, arm32 → 1xxx). Values
+/// `>= 1000` are reduced modulo 1000 so callers compare against the pubspec
+/// build number published in `/app/android/version.json`.
+int normalizeInstalledAppBuild(int buildNumber) =>
+    buildNumber >= 1000 ? buildNumber % 1000 : buildNumber;
+
 /// Manifest key for the APK this device should download.
 ///
 /// `flutter build apk --split-per-abi` sets versionCode to
