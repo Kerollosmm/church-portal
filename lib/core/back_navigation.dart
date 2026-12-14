@@ -48,3 +48,63 @@ void browserHistoryBack() {
   if (hook != null) return hook();
   impl.browserHistoryBack();
 }
+
+/// Bounded in-memory Back history stack for non-web (Android) navigation
+/// (ADR-191). Records prior full locations on path changes while ignoring
+/// same-path query updates (such as same-date reading tab switches), avoiding
+/// consecutive duplicates, suppressing pushes during Back pops, and clearing
+/// whenever the user lands on Home (`/`).
+class InAppBackHistory {
+  static const int maxEntries = 25;
+
+  final List<String> _entries = <String>[];
+  bool _expectingBack = false;
+
+  bool get isEmpty => _entries.isEmpty;
+  bool get isNotEmpty => _entries.isNotEmpty;
+  int get length => _entries.length;
+  String? get peek => _entries.isEmpty ? null : _entries.last;
+
+  /// Records a route transition from [from] to [to].
+  void recordTransition({required String from, required String to}) {
+    final toPath = _normalizedPath(to);
+    if (toPath == '/') {
+      clear();
+      return;
+    }
+    final fromPath = _normalizedPath(from);
+    if (fromPath == toPath) return;
+    if (_expectingBack) {
+      _expectingBack = false;
+      return;
+    }
+    if (_entries.isNotEmpty && (_entries.last == from || _normalizedPath(_entries.last) == fromPath)) {
+      _entries[_entries.length - 1] = from;
+      return;
+    }
+    if (_entries.length >= maxEntries) {
+      _entries.removeAt(0);
+    }
+    _entries.add(from);
+  }
+
+  /// Marks that the next route transition is a Back navigation so the leaving
+  /// page is not pushed onto the stack.
+  void markBackNavigation() {
+    _expectingBack = true;
+  }
+
+  /// Pops and returns the most recent location, marking the transition as a
+  /// Back navigation. Returns null if the stack is empty.
+  String? pop() {
+    if (_entries.isEmpty) return null;
+    _expectingBack = true;
+    return _entries.removeLast();
+  }
+
+  /// Clears all recorded history and resets pending Back state.
+  void clear() {
+    _entries.clear();
+    _expectingBack = false;
+  }
+}

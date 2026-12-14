@@ -33,6 +33,23 @@ NoTransitionPage<void> _page(GoRouterState s, Widget child) =>
 String _redirectWithQuery(String target, GoRouterState s) =>
     s.uri.hasQuery ? '$target?${s.uri.query}' : target;
 
+/// Normalizes incoming Android App Link URIs (which may include scheme/host
+/// or a trailing slash) into an in-app relative path + query string while
+/// preserving query parameters (`lang`, `tab`, `highlight`, `q`, etc.).
+/// Returns null when [uri] is already normalized.
+Uri? normalizeAppLinkUri(Uri uri) {
+  final rawPath = uri.path;
+  final stripped = rawPath.isEmpty
+      ? '/'
+      : (rawPath.length > 1 && rawPath.endsWith('/') ? rawPath.substring(0, rawPath.length - 1) : rawPath);
+  if (!uri.hasScheme && !uri.hasAuthority && stripped == rawPath) return null;
+  return Uri(
+    path: stripped,
+    query: uri.hasQuery ? uri.query : null,
+    fragment: uri.hasFragment ? uri.fragment : null,
+  );
+}
+
 /// Rewrites `?lang=` to match the selected language (`lang=en` for English,
 /// no parameter for Arabic, the default). Null when the URL already matches.
 String? _syncLangQuery(Uri uri, bool english) {
@@ -201,18 +218,20 @@ GoRouter buildAppRouter(Ref ref, {bool? isWeb, String initialLocation = '/'}) {
     initialLocation: initialLocation,
     refreshListenable: localeChanges,
     redirect: (context, state) {
+      final normalized = normalizeAppLinkUri(state.uri);
+      final effectiveUri = normalized ?? state.uri;
       final notifier = ref.read(localeProvider.notifier);
       final english = ref.read(localeProvider).languageCode == 'en';
-      final isAdminRoute = state.uri.path == AppConfig.adminPath;
+      final isAdminRoute = effectiveUri.path == AppConfig.adminPath;
       final englishEnabled = isAdminRoute || ref.read(featuresProvider).englishEnabled;
       final toggled = notifier.consumeUserChange();
       // The page an error report is tagged with (path only, ADR-034).
-      ErrorReporting.route = state.uri.path;
+      ErrorReporting.route = effectiveUri.path;
       final r = resolveLangSync(
-        state.uri,
+        effectiveUri,
         english: english,
         englishEnabled: englishEnabled,
-        userToggled: toggled || state.uri == lastSyncedUri,
+        userToggled: toggled || effectiveUri == lastSyncedUri,
         fromPlatform: platformNav.consume(),
       );
       if (r.english != null) {
@@ -220,14 +239,16 @@ GoRouter buildAppRouter(Ref ref, {bool? isWeb, String initialLocation = '/'}) {
         // Not during the router's build: change the language right after.
         scheduleMicrotask(() => notifier.syncFromUrl(target));
       }
-      if (r.redirect == null) lastSyncedUri = state.uri;
-      return r.redirect;
+      if (r.redirect != null) return r.redirect;
+      lastSyncedUri = effectiveUri;
+      return normalized?.toString();
     },
     routes: [
       ShellRoute(
         builder: (context, state, child) => AppShell(
           location: state.uri.path,
           fullLocation: state.uri.toString(),
+          isWeb: web ? null : false,
           child: child,
         ),
         routes: [

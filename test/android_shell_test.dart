@@ -9,6 +9,7 @@ import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/custom_content.dart';
 import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/domain/models.dart';
+import 'package:church_portal/router.dart';
 import 'package:church_portal/state/providers.dart';
 import 'package:church_portal/ui/pages/assistant_page.dart';
 import 'package:church_portal/ui/widgets/app_shell.dart';
@@ -307,6 +308,187 @@ void main() {
 
       expect(find.byType(Drawer), findsNothing);
       expect(find.text('AboutScreen'), findsOneWidget);
+    });
+  });
+
+  group('AppShell bounded Android back history stack (ADR-191)', () {
+    late GoRouter historyRouter;
+
+    Widget buildHistoryApp({required String initialLocation}) {
+      historyRouter = GoRouter(
+        initialLocation: initialLocation,
+        routes: [
+          ShellRoute(
+            builder: (context, state, child) => AppShell(
+              location: state.uri.path,
+              fullLocation: state.uri.toString(),
+              isWeb: false,
+              child: child,
+            ),
+            routes: [
+              GoRoute(path: '/', builder: (_, _) => const Text('HomeScreen')),
+              GoRoute(path: '/mass-schedule', builder: (_, _) => const Text('MassScheduleScreen')),
+              GoRoute(path: '/about', builder: (_, _) => const Text('AboutScreen')),
+              GoRoute(
+                path: '/about/priests/:id',
+                builder: (_, s) => Text('Priest:${s.pathParameters['id']}'),
+              ),
+              GoRoute(
+                path: '/readings/:date',
+                builder: (_, s) => Text('Reading:${s.pathParameters['date']}:${s.uri.queryParameters['tab'] ?? ''}'),
+              ),
+              GoRoute(
+                path: '/search',
+                builder: (_, s) => Text('Search:${s.uri.queryParameters['q'] ?? ''}'),
+              ),
+            ],
+          ),
+        ],
+      );
+
+      return ProviderScope(
+        overrides: [
+          repositoryProvider.overrideWithValue(SeedRepository(SeedData(const {}))),
+          featuresProvider.overrideWithValue(FeatureSettings.defaults),
+          featuresReadyProvider.overrideWithValue(true),
+          nowProvider.overrideWith((ref) => Stream.value(cairo(2026, 11, 7, 10))),
+        ],
+        child: MaterialApp.router(
+          routerConfig: historyRouter,
+          locale: const Locale('ar'),
+          theme: buildTheme(const Locale('ar')),
+          supportedLocales: const [Locale('ar'), Locale('en')],
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
+        ),
+      );
+    }
+
+    testWidgets('readings date hops step back while same-date tab switches stay in place', (tester) async {
+      await tester.pumpWidget(buildHistoryApp(initialLocation: '/readings/2026-04-12?tab=katameros'));
+      await tester.pumpAndSettle();
+      expect(find.text('Reading:2026-04-12:katameros'), findsOneWidget);
+
+      // Same-date tab switch replaces in place without adding a Back step.
+      historyRouter.replace('/readings/2026-04-12?tab=verse');
+      await tester.pumpAndSettle();
+      expect(find.text('Reading:2026-04-12:verse'), findsOneWidget);
+
+      // Date switch pushes the prior reading date (with its updated tab).
+      historyRouter.go('/readings/2026-04-13?tab=verse');
+      await tester.pumpAndSettle();
+      expect(find.text('Reading:2026-04-13:verse'), findsOneWidget);
+
+      // Hardware Back returns to 2026-04-12?tab=verse directly.
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('Reading:2026-04-12:verse'), findsOneWidget);
+
+      // Next Back falls back to / (no extra step for katameros).
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('HomeScreen'), findsOneWidget);
+    });
+
+    testWidgets('cross-page and related item hops step back through stack without loops', (tester) async {
+      tester.view.physicalSize = const Size(400, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(buildHistoryApp(initialLocation: '/mass-schedule'));
+      await tester.pumpAndSettle();
+
+      historyRouter.go('/about/priests/p1');
+      await tester.pumpAndSettle();
+      expect(find.text('Priest:p1'), findsOneWidget);
+
+      historyRouter.go('/about/priests/p2');
+      await tester.pumpAndSettle();
+      expect(find.text('Priest:p2'), findsOneWidget);
+
+      // Hardware Back -> /about/priests/p1
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('Priest:p1'), findsOneWidget);
+
+      // Phone AppBar Back -> /mass-schedule
+      await tester.tap(find.byKey(const Key('backParent')));
+      await tester.pumpAndSettle();
+      expect(find.text('MassScheduleScreen'), findsOneWidget);
+
+      // Hardware Back on empty stack -> / (no loop back to priest detail)
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('HomeScreen'), findsOneWidget);
+    });
+
+    testWidgets('search -> detail -> Back preserves /search?q=... query (PR #316)', (tester) async {
+      await tester.pumpWidget(buildHistoryApp(initialLocation: '/search?q=mass'));
+      await tester.pumpAndSettle();
+
+      historyRouter.go('/about/priests/p1');
+      await tester.pumpAndSettle();
+      expect(find.text('Priest:p1'), findsOneWidget);
+
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('Search:mass'), findsOneWidget);
+      expect(historyRouter.routerDelegate.currentConfiguration.uri.toString(), '/search?q=mass');
+    });
+
+    testWidgets('cold launch to /about/priests/<id> falls back to /about via parentRouteOf', (tester) async {
+      await tester.pumpWidget(buildHistoryApp(initialLocation: '/about/priests/p1'));
+      await tester.pumpAndSettle();
+      expect(find.text('Priest:p1'), findsOneWidget);
+
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('AboutScreen'), findsOneWidget);
+
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('HomeScreen'), findsOneWidget);
+    });
+
+    testWidgets('router normalizes full App Link URIs and blocks /admin and /app/android/ on non-web', (tester) async {
+      final container = ProviderContainer(overrides: [
+        repositoryProvider.overrideWithValue(SeedRepository(SeedData(const {}))),
+        featuresProvider.overrideWithValue(FeatureSettings.defaults),
+        featuresReadyProvider.overrideWithValue(true),
+        isWebProvider.overrideWithValue(false),
+        nowProvider.overrideWith((ref) => Stream.value(cairo(2026, 11, 7, 10))),
+      ]);
+      addTearDown(container.dispose);
+
+      final router = container.read(routerProvider);
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp.router(
+            routerConfig: router,
+            locale: const Locale('ar'),
+            theme: buildTheme(const Locale('ar')),
+            supportedLocales: const [Locale('ar'), Locale('en')],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      router.go('https://maximos-domadios-church.web.app/search?q=mass&lang=en');
+      await tester.pumpAndSettle();
+      expect(router.routerDelegate.currentConfiguration.uri.path, '/search');
+      expect(router.routerDelegate.currentConfiguration.uri.queryParameters['q'], 'mass');
+      expect(router.routerDelegate.currentConfiguration.uri.queryParameters['lang'], 'en');
+
+      router.go('https://maximos-domadios-church.web.app/admin');
+      await tester.pumpAndSettle();
+      expect(router.routerDelegate.currentConfiguration.uri.path, '/admin');
+      expect(find.byType(AppShell), findsOneWidget);
+
+      router.go('https://maximos-domadios-church.web.app/app/android/church-portal-arm64.apk');
+      await tester.pumpAndSettle();
+      expect(router.routerDelegate.currentConfiguration.uri.path, '/app/android/church-portal-arm64.apk');
+      expect(find.byType(AppShell), findsOneWidget);
     });
   });
 

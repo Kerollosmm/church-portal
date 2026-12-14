@@ -29,9 +29,39 @@
               android:name="io.flutter.embedding.android.NormalTheme"
               android:resource="@style/NormalTheme"
               />
+            <meta-data
+              android:name="flutter_deeplinking_enabled"
+              android:value="true"
+              />
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+            <!-- Verified Android App Links for public parish routes (ADR-191).
+                 Excludes /admin and /app/android/ APK download paths. -->
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="https" android:host="maximos-domadios-church.web.app"/>
+                <data android:path=""/>
+                <data android:path="/"/>
+                <data android:pathPrefix="/about"/>
+                <data android:pathPrefix="/mass-schedule"/>
+                <data android:pathPrefix="/church-education"/>
+                <data android:pathPrefix="/church-activities"/>
+                <data android:pathPrefix="/activities"/>
+                <data android:pathPrefix="/priests"/>
+                <data android:pathPrefix="/public-services"/>
+                <data android:pathPrefix="/contact"/>
+                <data android:pathPrefix="/search"/>
+                <data android:pathPrefix="/notifications"/>
+                <data android:pathPrefix="/notices"/>
+                <data android:pathPrefix="/donations"/>
+                <data android:pathPrefix="/section"/>
+                <data android:pathPrefix="/page"/>
+                <data android:pathPrefix="/readings"/>
+                <data android:pathPrefix="/ask"/>
             </intent-filter>
         </activity>
 
