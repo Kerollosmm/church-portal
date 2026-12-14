@@ -4,12 +4,13 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/l10n.dart';
 import '../../core/launch.dart';
 import '../../core/theme.dart';
-import '../../domain/features.dart';
 import '../../domain/cairo_time.dart';
+import '../../domain/education_filter.dart';
+import '../../domain/features.dart';
 import '../../domain/item_detail.dart';
 import '../../domain/models.dart';
 import '../../domain/reminders.dart';
-import '../../domain/schedule.dart' show ValidityWindow, isWithinValidityDates, nextValidWeeklyStart;
+import '../../domain/schedule.dart' show ValidityWindow, nextValidWeeklyStart;
 import '../../domain/time_format.dart';
 import '../../state/providers.dart';
 import '../widgets/cards.dart';
@@ -17,52 +18,84 @@ import '../widgets/common.dart';
 import '../widgets/highlight_target.dart';
 import '../widgets/remind_me.dart';
 
-const stageOrder = [
-  'angels', 'primary', 'preparatory', 'secondary', //
-  'youth', 'university', 'graduates', //
-  'family', 'men', 'women', 'elderly',
-];
+export '../../domain/education_filter.dart' show meetingGroupOf, stageLabels, stageOrder;
 
-const stageLabels = <String, List<String>>{
-  'angels': ['الملائكة (حضانة وروضة)', 'Angels (kindergarten)'],
-  'primary': ['ابتدائي', 'Primary'],
-  'preparatory': ['إعدادي', 'Preparatory'],
-  'secondary': ['ثانوي', 'Secondary'],
-  'youth': ['الشباب', 'Youth'],
-  'university': ['الجامعيون', 'University'],
-  'graduates': ['الخريجون', 'Graduates'],
-  'family': ['الأسرة', 'Family'],
-  'men': ['الرجال', 'Men'],
-  'women': ['السيدات', 'Women'],
-  'elderly': ['كبار السن', 'Elderly'],
-};
+IconData _groupIcon(String key) => switch (key) {
+      'sundaySchool' => Icons.child_care_rounded,
+      'youthGraduates' => Icons.school_rounded,
+      'specialMeetings' => Icons.diversity_3_rounded,
+      _ => Icons.event_note,
+    };
 
-const _groups = <(List<String>, String, String, IconData)>[
-  (['angels', 'primary', 'preparatory', 'secondary'], 'مدارس الأحد', 'Sunday school', Icons.child_care_rounded),
-  (['youth', 'university', 'graduates'], 'الشباب والجامعة والخريجون', 'Youth, university & graduates', Icons.school_rounded),
-  (['family', 'men', 'women', 'elderly'], 'اجتماعات خاصة', 'Special meetings', Icons.diversity_3_rounded),
-];
+String _filterLabel(BuildContext context, String key) {
+  if (key == EducationFilterKeys.today) return context.tr('today');
+  for (final group in educationStageGroups) {
+    if (group.key == key) return context.pick(group.labelAr, group.labelEn);
+  }
+  return context.tr('otherStages');
+}
 
-/// Index of the stage group (Sunday school / youth / special meetings) a
-/// meeting [stage] belongs to, or -1 for other stages. Detail pages use it
-/// to suggest related meetings from the same group first.
-int meetingGroupOf(String stage) => _groups.indexWhere((g) => g.$1.contains(stage));
-
-class EducationPage extends ConsumerWidget {
+class EducationPage extends ConsumerStatefulWidget {
   final String? highlightId;
   const EducationPage({super.key, this.highlightId});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<EducationPage> createState() => _EducationPageState();
+}
+
+class _EducationPageState extends ConsumerState<EducationPage> {
+  String _filter = EducationFilterKeys.all;
+
+  Widget _buildFilterChip(BuildContext context, String key, String label, String activeFilter) {
+    final isSelected = activeFilter == key;
+    return ChoiceChip(
+      key: Key('educationFilter-$key'),
+      label: Text(label),
+      selected: isSelected,
+      showCheckmark: false,
+      labelStyle: TextStyle(
+        color: isSelected ? context.pal.onBar : context.pal.primary,
+        fontWeight: FontWeight.w700,
+      ),
+      onSelected: (_) => setState(() => _filter = key),
+    );
+  }
+
+  Widget _buildFilterBar(BuildContext context, EducationFilterResult result) => Padding(
+        padding: const EdgeInsets.only(top: Space.s),
+        child: Wrap(spacing: 8, runSpacing: 8, children: [
+          _buildFilterChip(context, EducationFilterKeys.all, context.tr('allCategories'), result.activeFilter),
+          for (final key in result.availableFilters)
+            _buildFilterChip(context, key, _filterLabel(context, key), result.activeFilter),
+        ]),
+      );
+
+  List<Widget> _buildSectionWidgets(BuildContext context, EducationSection section, int todayWeekday) {
+    final title = section.isOther ? context.tr('otherStages') : context.pick(section.labelAr, section.labelEn);
+    return [
+      SectionTitle(title, key: Key('educationHeader-${section.key}'), icon: _groupIcon(section.key)),
+      for (var i = 0; i < section.meetings.length; i++)
+        HighlightTarget(
+          highlighted: widget.highlightId != null && widget.highlightId == section.meetings[i].id,
+          child: _TimelineItem(
+            meeting: section.meetings[i],
+            isLast: i == section.meetings.length - 1,
+            todayWeekday: todayWeekday,
+          ),
+        ),
+    ];
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final cairoDate = ref.watch(cairoDateProvider);
     final cairoNow = CairoTime.fromInstant(cairoDate);
     final meetings = ref.watch(meetingsProvider).value;
     // FR-E-03: meetings held today (Cairo calendar) get a "Today" badge.
     final todayWeekday = cairoNow.weekday;
-    bool isCurrent(Meeting m) =>
-        m.weekday == null || isWithinValidityDates(m.validFrom, m.validUntil, cairoNow);
+    bool isCurrent(Meeting m) => isMeetingCurrent(m, cairoNow);
     return PageBody(
-      eager: (highlightId ?? '').isNotEmpty,
+      eager: (widget.highlightId ?? '').isNotEmpty,
       header: CustomizablePageHeader(
         pageKey: CustomizablePages.education,
         title: context.tr('education'),
@@ -78,36 +111,15 @@ class EducationPage extends ConsumerWidget {
           isEmpty: (d) => !d.any(isCurrent),
           loading: const SkeletonList(count: 6),
           builder: (context, meetings) {
-            final sorted = [for (final m in meetings) if (isCurrent(m)) m]..sort((a, b) {
-                final ia = stageOrder.indexOf(a.stage), ib = stageOrder.indexOf(b.stage);
-                if (ia != ib) return ia.compareTo(ib);
-                final o = a.order.compareTo(b.order);
-                return o != 0 ? o : a.start.compareTo(b.start);
-              });
-            final children = <Widget>[
-            ];
-            for (final g in _groups) {
-              final items = sorted.where((m) => g.$1.contains(m.stage)).toList();
-              if (items.isEmpty) continue;
-              children.add(SectionTitle(context.pick(g.$2, g.$3), icon: g.$4));
-              for (var i = 0; i < items.length; i++) {
-                children.add(HighlightTarget(
-                  highlighted: highlightId != null && highlightId == items[i].id,
-                  child: _TimelineItem(meeting: items[i], isLast: i == items.length - 1, todayWeekday: todayWeekday),
-                ));
-              }
-            }
-            final other = sorted.where((m) => !stageOrder.contains(m.stage)).toList();
-            if (other.isNotEmpty) {
-              children.add(SectionTitle(context.tr('otherStages'), icon: Icons.event_note));
-              for (var i = 0; i < other.length; i++) {
-                children.add(HighlightTarget(
-                  highlighted: highlightId != null && highlightId == other[i].id,
-                  child: _TimelineItem(meeting: other[i], isLast: i == other.length - 1, todayWeekday: todayWeekday),
-                ));
-              }
-            }
-            return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children);
+            final result = filterEducationMeetings(
+              meetings.where(isCurrent),
+              todayWeekday: todayWeekday,
+              selectedFilter: _filter,
+            );
+            return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              if (result.showFilterBar) _buildFilterBar(context, result),
+              for (final section in result.sections) ..._buildSectionWidgets(context, section, todayWeekday),
+            ]);
           },
         ),
       ],
