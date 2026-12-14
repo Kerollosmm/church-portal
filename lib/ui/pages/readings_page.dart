@@ -7,6 +7,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/document_lang.dart';
+import '../../core/document_title.dart';
 import '../../core/l10n.dart';
 import '../../core/launch.dart';
 import '../../core/theme.dart';
@@ -665,15 +666,18 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
   @override
   Widget build(BuildContext context) {
     registerStrings(readingsPageStrings);
+    final pal = context.pal;
     final isAr = context.isAr;
+    final topic = _dateValid
+        ? '${context.tr('readings')} (${formatDate(_currentDate, arabic: isAr)})'
+        : context.tr('readings');
     final coptic = CopticDate.fromGregorian(_currentDate).format(arabic: isAr);
     setDocumentRouteMeta(
       path: '/readings/$_currentIso',
       indexable: _dateValid,
-      title: _dateValid ? 'قراءات اليوم $coptic' : null,
+      title: context.documentTitle(topic),
       description: _dateValid ? 'القراءات الكنسية اليومية (القطمارس) — $coptic — $_currentIso' : null,
     );
-    final pal = context.pal;
     final textScale = ref.watch(readingTextScaleProvider);
     final versesAsync = ref.watch(dailyVersesProvider);
     final verses = versesAsync.value ?? const [];

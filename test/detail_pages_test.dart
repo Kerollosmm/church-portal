@@ -18,6 +18,7 @@ import 'package:church_portal/domain/models.dart';
 import 'package:church_portal/router.dart';
 import 'package:church_portal/state/providers.dart';
 import 'package:church_portal/ui/widgets/app_shell.dart';
+import 'package:church_portal/ui/widgets/cards.dart';
 import 'package:church_portal/ui/widgets/common.dart';
 import 'package:church_portal/ui/widgets/ics_download.dart' show debugOnIcsDownload;
 import 'package:church_portal/ui/widgets/remind_me.dart';
@@ -793,16 +794,107 @@ void main() {
       expect(find.text('Register after the liturgy'), findsOneWidget);
     });
 
-    testWidgets('a seeded meeting with no detail fields at all still gets a card link and a page', (tester) async {
-      final (router, _) = await _pump(tester, size: const Size(1400, 6000), initial: '/church-education');
-      final link = find.byKey(const ValueKey('detailsLink-youth'));
-      expect(link, findsOneWidget);
-      await tester.ensureVisible(link);
-      await tester.tap(link);
+    testWidgets('bundled seed items with no detail-only fields omit DetailsLink on all 4 directory pages, while card photos enlarge',
+        (tester) async {
+      final raw = jsonDecode(File('assets/seed/seed.json').readAsStringSync()) as Map<String, dynamic>;
+      // Attach an inline photo to one unenriched item per directory page to verify enlargeOnTap: true.
+      for (final (col, id) in [
+        ('meetings', 'youth'),
+        ('activities', 'deacons-choir'),
+        ('facilities', 'anba-abraam'),
+        ('priests', 'bemwa'),
+        ('saints', 'moses-black'),
+        ('milestones', 'since-1980'),
+      ]) {
+        ((raw[col] as Map)[id] as Map)['image'] = {'source': 'inline', 'mediaId': 'img-$id', 'alt': id};
+      }
+      final (router, _) = await _pump(tester, size: const Size(1400, 6000), seed: SeedData(raw));
+
+      for (final route in ['/about', '/church-education', '/church-activities', '/public-services']) {
+        router.go(route);
+        await tester.pumpAndSettle();
+        expect(find.byType(DetailsLink), findsNothing, reason: 'no hollow DetailsLink on $route');
+        expect(find.byKey(const Key('itemImageTap')), findsWidgets, reason: 'card photos enlarge on $route');
+      }
+
+      // Direct URL to an item remains reachable and home-page saint teasers still route to /about/saints/<id>.
+      router.go('/');
       await tester.pumpAndSettle();
-      expect(_path(router), '/church-education/youth');
+      final patronLink = find.byKey(const ValueKey('detailsLink-moses-black'));
+      expect(patronLink, findsOneWidget);
+      await tester.ensureVisible(patronLink);
+      await tester.tap(patronLink);
+      await tester.pumpAndSettle();
+      expect(_path(router), '/about/saints/moses-black');
       expect(find.byKey(const Key('itemDetailPage')), findsOneWidget);
-      expect(find.byKey(const Key('detailFacts')), findsOneWidget);
+    });
+
+    testWidgets('meeting cards on /church-education show AddToCalendarButton inline beside RemindMeButton at 390px without overflow',
+        (tester) async {
+      final seed = _seed(features: const {
+        'push': true,
+        'pushTypes': ['reminders'],
+        'reminderSources': 'lit,mtg,day',
+      });
+      for (final locale in const [Locale('ar'), Locale('en')]) {
+        await _pump(
+          tester,
+          size: const Size(390, 2400),
+          locale: locale,
+          seed: seed,
+          initial: '/church-education',
+        );
+        expect(tester.takeException(), isNull, reason: 'no overflow at 390px ($locale)');
+        final calBtn = find.byKey(const ValueKey('meetingCalendar-angels'));
+        expect(calBtn, findsOneWidget, reason: 'calendar button on angels ($locale)');
+        expect(find.byType(RemindMeButton), findsWidgets, reason: 'remind-me button on meetings ($locale)');
+        expect(find.byKey(const ValueKey('detailsLink-angels')), findsNothing, reason: 'no hollow DetailsLink ($locale)');
+      }
+
+      // Even when push reminders are off, weekly meetings still expose AddToCalendarButton inline.
+      await _pump(
+        tester,
+        size: const Size(390, 2400),
+        locale: const Locale('ar'),
+        seed: _seed(features: const {'push': false}),
+        initial: '/church-education',
+      );
+      expect(tester.takeException(), isNull);
+      expect(find.byType(RemindMeButton), findsNothing);
+      expect(find.byKey(const ValueKey('meetingCalendar-angels')), findsOneWidget);
+    });
+
+    testWidgets('facility detail page auto-derives WhatsApp from Egyptian mobile phone, omits it for landlines',
+        (tester) async {
+      final (router, _) = await _pump(
+        tester,
+        seed: _seed(patch: (raw) {
+          (raw['facilities'] as Map)['mobile-fac'] = {
+            'type': 'service',
+            'nameAr': 'خدمة موبايل',
+            'nameEn': 'Mobile service',
+            'phone': '01223344556',
+            'detailsAr': 'تفاصيل إضافية',
+            'detailsEn': 'Extra details',
+          };
+          (raw['facilities'] as Map)['landline-fac'] = {
+            'type': 'service',
+            'nameAr': 'خدمة أرضي',
+            'nameEn': 'Landline service',
+            'phone': '035368888',
+            'detailsAr': 'تفاصيل إضافية',
+            'detailsEn': 'Extra details',
+          };
+        }),
+        initial: '/public-services/mobile-fac',
+      );
+      expect(find.byKey(const Key('detailCall')), findsOneWidget);
+      expect(find.byKey(const Key('detailWhatsapp')), findsOneWidget);
+
+      router.go('/public-services/landline-fac');
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('detailCall')), findsOneWidget);
+      expect(find.byKey(const Key('detailWhatsapp')), findsNothing);
     });
 
     testWidgets('an explicit detailsEnabled:false still hides the link and the page', (tester) async {

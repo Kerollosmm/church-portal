@@ -6,8 +6,10 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'config/app_config.dart';
-import 'core/theme.dart';
 import 'core/document_lang.dart';
+import 'core/document_title.dart';
+import 'core/l10n.dart';
+import 'core/theme.dart';
 import 'data/error_reporting.dart';
 import 'domain/cairo_time.dart';
 import 'domain/item_detail.dart';
@@ -181,7 +183,7 @@ const bool _adminCompiledIn = kIsWeb || !bool.fromEnvironment('dart.vm.product')
 GoRoute _adminRoute() => GoRoute(
       path: AppConfig.adminPath,
       builder: (c, s) {
-        setDocumentRouteMeta(path: s.uri.path, indexable: false);
+        setDocumentRouteMeta(path: s.uri.path, indexable: false, title: c.documentTitle(c.tr('admin')));
         // The dashboard keeps the Golden hour palette whatever occasion
         // theme the public site is in (its widgets use fixed light tokens).
         return Theme(
@@ -192,7 +194,7 @@ GoRoute _adminRoute() => GoRoute(
     );
 
 Widget _notFound(BuildContext context, GoRouterState state) {
-  setDocumentRouteMeta(path: state.uri.path, indexable: false);
+  setDocumentRouteMeta(path: state.uri.path, indexable: false, title: context.documentTitle(context.tr('notFound')));
   return AppShell(
     location: state.uri.path,
     child: const NotFoundPage(),

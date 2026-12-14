@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/document_lang.dart';
+import '../../core/document_title.dart';
 import '../../core/l10n.dart';
 import '../../core/theme.dart';
 import '../../domain/features.dart';
@@ -391,7 +392,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   @override
   Widget build(BuildContext context) {
     registerStrings(searchPageStrings);
-    setDocumentRouteMeta(path: '/search', indexable: false);
+    setDocumentRouteMeta(path: '/search', indexable: false, title: context.documentTitle(context.tr('search')));
     final q = _query.trim();
     final hasQuery = q.isNotEmpty;
 

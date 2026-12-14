@@ -26,7 +26,7 @@ class MilestoneCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final title = context.pick(m.titleAr, m.titleEn);
-    final detail = cardDetailPath(DetailKind.milestone, m.id, m.details);
+    final detail = cardDetailPath(DetailKind.milestone, m.id, m.details, hasContent: itemHasDetailOnlyContent(m));
     final desc = context.pick(m.descAr, m.descEn);
     return Card(
       clipBehavior: Clip.antiAlias,

@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/document_lang.dart';
 import '../../core/l10n.dart';
 import '../../core/launch.dart';
 import '../../core/theme.dart';
@@ -140,23 +141,28 @@ class _TimelineItem extends ConsumerWidget {
     final m = meeting;
     final label = stageLabels[m.stage];
     final name = context.pick(m.nameAr, m.nameEn);
-    final detail = cardDetailPath(DetailKind.meeting, m.id, m.details);
+    final detail = cardDetailPath(DetailKind.meeting, m.id, m.details, hasContent: itemHasDetailOnlyContent(m));
+    final features = ref.watch(featuresProvider);
     // The meeting's own Facebook / WhatsApp links are "socials" (ADR-020).
-    final socials = itemSocialsShown(m.details, ref.watch(featuresProvider));
+    final socials = itemSocialsShown(m.details, features);
+    final startMin = parseHm(m.start);
+    final hasWeeklySchedule = m.weekday != null && m.weekday! >= 1 && m.weekday! <= 7 && startMin != null;
     final remindsEnabled = ref.watch(pushSettingsProvider.select((p) => p.remindsFor(EventKey.meeting(m.id))));
-    final nextStart = !remindsEnabled
+    final nextStart = !hasWeeklySchedule
         ? null
         : ref.watch(nowProvider.select((n) {
             final now = n.value ?? DateTime.now();
             final next = nextValidWeeklyStart(
-              m.weekday == null ? const [] : [m.weekday!],
-              parseHm(m.start),
+              [m.weekday!],
+              startMin,
               now,
               window: ValidityWindow(validFrom: m.validFrom, validUntil: m.validUntil),
             );
             return next != null && !next.isBefore(now) ? next : null;
           }));
-    final showRemind = nextStart != null;
+    final showRemind = remindsEnabled && nextStart != null;
+    final showCalendar = nextStart != null;
+    final settings = showCalendar && features.enabled(Sections.contactInfo) ? ref.watch(settingsProvider).value : null;
     return IntrinsicHeight(
       child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         ExcludeSemantics(
@@ -233,16 +239,39 @@ class _TimelineItem extends ConsumerWidget {
                             onTap: () => openUrl(m.whatsappUrl)),
                     ]),
                   ],
-                  if (showRemind)
+                  if (showRemind || showCalendar)
                     Padding(
                       padding: const EdgeInsets.only(top: 8),
-                      child: RemindMeButton(
-                        eventKey: EventKey.meeting(m.id),
-                        title: {'ar': m.nameAr, 'en': m.nameEn},
-                        startsAt: nextStart,
-                        endsAt: calendarEndsAt(nextStart, startMinutes: parseHm(m.start)!, endMinutes: parseHm(m.end)),
-                        recurring: true,
-                        recurUntil: m.weekday != null ? m.validUntil : null,
+                      child: Wrap(
+                        spacing: 8,
+                        runSpacing: 6,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          if (showRemind)
+                            RemindMeButton(
+                              eventKey: EventKey.meeting(m.id),
+                              title: {'ar': m.nameAr, 'en': m.nameEn},
+                              startsAt: nextStart,
+                              endsAt: calendarEndsAt(nextStart, startMinutes: startMin!, endMinutes: parseHm(m.end)),
+                              recurring: true,
+                              recurUntil: m.validUntil,
+                            ),
+                          if (showCalendar)
+                            AddToCalendarButton(
+                              key: ValueKey('meetingCalendar-${m.id}'),
+                              uid: 'meeting-${m.id}@maximos-domadios',
+                              title: name,
+                              startsAt: nextStart,
+                              endsAt: calendarEndsAt(nextStart, startMinutes: startMin!, endMinutes: parseHm(m.end)),
+                              recurringWeekly: true,
+                              recurUntil: m.validUntil,
+                              description: detail != null
+                                  ? absoluteDetailUrl(kCanonicalOrigin, DetailKind.meeting, m.id, english: !context.isAr)
+                                  : shareableUrlForPath('/church-education', english: !context.isAr),
+                              location: calendarLocation(context, settings, place: context.pick(m.hallAr, m.hallEn)),
+                              filename: safeIcsFilename('meeting_${m.id}', fallback: 'meeting'),
+                            ),
+                        ],
                       ),
                     ),
                   if (detail != null) DetailsLink(path: detail, title: name, id: m.id),

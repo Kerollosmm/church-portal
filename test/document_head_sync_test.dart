@@ -5,6 +5,7 @@ import 'package:church_portal/core/document_lang.dart';
 import 'package:church_portal/data/content_repository.dart';
 import 'package:church_portal/data/seed_data.dart';
 import 'package:church_portal/domain/cairo_time.dart';
+import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/router.dart';
 import 'package:church_portal/state/providers.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -22,6 +23,7 @@ Future<ProviderContainer> _pumpPortal(WidgetTester tester) async {
     repositoryProvider.overrideWithValue(SeedRepository(_loadSeed())),
     nowProvider.overrideWith((_) => Stream.value(CairoTime.at(2026, 11, 1, 12 * 60).toUtc())),
     assistantVisibleProvider.overrideWithValue(true),
+    featuresProvider.overrideWithValue(const FeatureSettings(pushSettings: PushSettings(enabled: true))),
   ]);
   addTearDown(container.dispose);
   final router = container.read(routerProvider);

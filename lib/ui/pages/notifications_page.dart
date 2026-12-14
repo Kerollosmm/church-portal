@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/document_lang.dart';
+import '../../core/document_title.dart';
 import '../../core/l10n.dart';
 import '../../core/push_env.dart';
 import '../../core/theme.dart';
@@ -462,6 +463,7 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
     setDocumentRouteMeta(
       path: '/notifications',
       indexable: false,
+      title: context.documentTitle(context.tr('notifications')),
     );
 
     final web = widget.isWeb ?? kIsWeb;

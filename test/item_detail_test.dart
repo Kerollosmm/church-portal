@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/domain/item_detail.dart';
 import 'package:church_portal/domain/models.dart';
@@ -108,6 +111,143 @@ void main() {
         isNull,
       );
       expect(detailItemOpens(hidden, _allOn()), isFalse);
+    });
+  });
+
+  group('ADR-190: itemHasDetailOnlyContent across all 6 directory collections', () {
+    test('all 44 bundled seed.json directory items have no detail-only content', () {
+      final raw = jsonDecode(File('assets/seed/seed.json').readAsStringSync()) as Map<String, dynamic>;
+      final items = <Object>[
+        for (final e in (raw['meetings'] as Map<String, dynamic>).entries)
+          Meeting.fromMap(e.key, Map<String, dynamic>.from(e.value as Map)),
+        for (final e in (raw['activities'] as Map<String, dynamic>).entries)
+          Activity.fromMap(e.key, Map<String, dynamic>.from(e.value as Map)),
+        for (final e in (raw['facilities'] as Map<String, dynamic>).entries)
+          Facility.fromMap(e.key, Map<String, dynamic>.from(e.value as Map)),
+        for (final e in (raw['priests'] as Map<String, dynamic>).entries)
+          Priest.fromMap(e.key, Map<String, dynamic>.from(e.value as Map)),
+        for (final e in (raw['saints'] as Map<String, dynamic>).entries)
+          Saint.fromMap(e.key, Map<String, dynamic>.from(e.value as Map)),
+        for (final e in (raw['milestones'] as Map<String, dynamic>).entries)
+          Milestone.fromMap(e.key, Map<String, dynamic>.from(e.value as Map)),
+      ];
+      expect(items, hasLength(44));
+      for (final item in items) {
+        expect(itemHasDetailOnlyContent(item), isFalse, reason: '${item.runtimeType}/${detailItemId(item)}');
+      }
+    });
+
+    test('card-visible fields alone do not enable detail links, while detail-only fields do', () {
+      final commonDetailOnly = <String, Map<String, dynamic>>{
+        'detailsAr': {'detailsAr': 'تفاصيل إضافية'},
+        'detailsEn': {'detailsEn': 'Extra details'},
+        'extraFields': {
+          'extraFields': [
+            {'titleAr': 'المسؤول', 'valueAr': 'أ. مينا'},
+          ],
+        },
+        'gallery': {
+          'gallery': [
+            {'url': 'https://example.org/g1.webp', 'source': 'url'},
+          ],
+        },
+        'contactNoteAr': {'contactNoteAr': 'التسجيل بعد القداس'},
+        'contactNoteEn': {'contactNoteEn': 'Register after liturgy'},
+        'youtubeUrl': {'youtubeUrl': 'https://youtube.com/@church'},
+        'instagramUrl': {'instagramUrl': 'https://instagram.com/church'},
+      };
+
+      // Card-only baseline for each collection (fields already shown on list cards).
+      final baselines = <String, Object Function(Map<String, dynamic>)>{
+        'meeting': (extra) => Meeting.fromMap('m1', {
+              'stage': 'youth',
+              'nameAr': 'اجتماع',
+              'weekday': 5,
+              'start': '19:00',
+              'facebookUrl': 'https://facebook.com/m',
+              'whatsappUrl': 'https://chat.whatsapp.com/m',
+              ...extra,
+            }),
+        'activity': (extra) => Activity.fromMap('a1', {
+              'category': 'choir',
+              'titleAr': 'نشاط',
+              'descAr': 'وصف',
+              'contactPhone': '01200000001',
+              'link': 'https://facebook.com/a',
+              ...extra,
+            }),
+        'facility': (extra) => Facility.fromMap('f1', {
+              'type': 'service',
+              'nameAr': 'خدمة',
+              'descAr': 'وصف',
+              'hoursAr': 'يوميًا',
+              'phone': '01200000001',
+              'whatsapp': '01200000002',
+              'image': {'url': 'https://example.org/f.webp', 'source': 'url'},
+              ...extra,
+            }),
+        'priest': (extra) => Priest.fromMap('p1', {
+              'name': 'أبونا',
+              'bioAr': 'نبذة',
+              'ordinationDate': '2010-01-01',
+              ...extra,
+            }),
+        'saint': (extra) => Saint.fromMap('s1', {
+              'nameAr': 'القديس',
+              'bioAr': 'سيرة طويلة',
+              'feastCopticAr': '١ توت',
+              ...extra,
+            }),
+        'milestone': (extra) => Milestone.fromMap('ms1', {
+              'titleAr': 'محطة',
+              'descAr': 'وصف المحطة',
+              'year': 1980,
+              ...extra,
+            }),
+      };
+
+      for (final entry in baselines.entries) {
+        expect(itemHasDetailOnlyContent(entry.value(const {})), isFalse, reason: '${entry.key} baseline');
+        for (final field in commonDetailOnly.entries) {
+          expect(itemHasDetailOnlyContent(entry.value(field.value)), isTrue,
+              reason: '${entry.key} with ${field.key}');
+        }
+      }
+
+      // Collection-specific non-card contact/link fields:
+      expect(itemHasDetailOnlyContent(baselines['meeting']!({'contactPhone': '01200000001'})), isTrue);
+      expect(itemHasDetailOnlyContent(baselines['meeting']!({'whatsapp': '01200000001'})), isTrue);
+      expect(itemHasDetailOnlyContent(baselines['meeting']!({'externalUrl': 'https://example.org'})), isTrue);
+
+      expect(itemHasDetailOnlyContent(baselines['activity']!({'whatsapp': '01200000002'})), isTrue);
+      expect(itemHasDetailOnlyContent(baselines['activity']!({'whatsappUrl': 'https://chat.whatsapp.com/a'})), isTrue);
+      expect(itemHasDetailOnlyContent(baselines['activity']!({'facebookUrl': 'https://facebook.com/a2'})), isTrue);
+
+      expect(itemHasDetailOnlyContent(baselines['facility']!({'whatsappUrl': 'https://chat.whatsapp.com/f'})), isTrue);
+      expect(itemHasDetailOnlyContent(baselines['facility']!({'facebookUrl': 'https://facebook.com/f'})), isTrue);
+      expect(itemHasDetailOnlyContent(baselines['facility']!({'externalUrl': 'https://example.org/f'})), isTrue);
+
+      for (final key in ['priest', 'saint', 'milestone']) {
+        expect(itemHasDetailOnlyContent(baselines[key]!({'contactPhone': '01200000001'})), isTrue, reason: key);
+        expect(itemHasDetailOnlyContent(baselines[key]!({'whatsapp': '01200000001'})), isTrue, reason: key);
+        expect(itemHasDetailOnlyContent(baselines[key]!({'whatsappUrl': 'https://chat.whatsapp.com/x'})), isTrue, reason: key);
+        expect(itemHasDetailOnlyContent(baselines[key]!({'facebookUrl': 'https://facebook.com/x'})), isTrue, reason: key);
+        expect(itemHasDetailOnlyContent(baselines[key]!({'externalUrl': 'https://example.org/x'})), isTrue, reason: key);
+      }
+
+      // Explicit detailsEnabled: false still hides the card detail path even with detail-only content.
+      final disabledMeeting = baselines['meeting']!({'detailsAr': 'تفاصيل', 'detailsEnabled': false}) as Meeting;
+      expect(itemHasDetailOnlyContent(disabledMeeting), isTrue);
+      expect(
+        cardDetailPath(
+          DetailKind.meeting,
+          disabledMeeting.id,
+          disabledMeeting.details,
+          hasContent: itemHasDetailOnlyContent(disabledMeeting),
+        ),
+        isNull,
+      );
+      expect(itemHasDetailOnlyContent('not-an-item'), isFalse);
     });
   });
 }
