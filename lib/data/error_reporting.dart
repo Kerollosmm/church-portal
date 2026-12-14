@@ -5,7 +5,7 @@
 // - Off while the admin switch `settings/features.errorReporting` is off:
 //   [ErrorReportingGate] answers every event and the SDK is closed.
 // - No visitor identity, form text or URL query strings (scrubbed in
-//   `error_reporting_sentry.dart`, deferred on web past the first frame).
+//   `error_reporting_sentry.dart`, deferred on web until `ContentReady.whenIdle`).
 
 import 'dart:async';
 import 'dart:ui' as ui show ErrorCallback, PlatformDispatcher;
@@ -14,6 +14,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 
 import '../config/app_config.dart';
+import '../core/content_ready.dart';
 import '../domain/error_privacy.dart';
 import 'error_reporting_backend.dart';
 import 'error_reporting_loader.dart';
@@ -254,7 +255,11 @@ class ErrorReporting {
     _previousPlatformOnError = null;
   }
 
-  static Future<void> _defaultWaitAfterFirstFrame() async {
+  static Future<void> _defaultWaitBeforeInit() async {
+    if (ContentReady.isWeb) {
+      await ContentReady.whenIdle;
+      return;
+    }
     final binding = WidgetsFlutterBinding.ensureInitialized();
     final completer = Completer<void>();
     final fallback = Timer(const Duration(seconds: 2), () {
@@ -291,7 +296,7 @@ class ErrorReporting {
   static Future<void> _initAfterBoot(ErrorReportingConfig config) async {
     ErrorReportingBackend? backend;
     try {
-      await (debugWaitBeforeInit ?? _defaultWaitAfterFirstFrame)();
+      await (debugWaitBeforeInit ?? _defaultWaitBeforeInit)();
       if (!gate.enabled) {
         _abortEarlyInit();
         return;
@@ -391,8 +396,8 @@ class ErrorReporting {
   /// initialization. When a DSN is configured, installs temporary early-boot
   /// error handlers (`FlutterError.onError`, `PlatformDispatcher.onError`, and
   /// `runZonedGuarded` on web), defers backend loading and `SentryFlutter.init`
-  /// past the first frame (+500 ms), and flushes buffered pre-init captures
-  /// once active.
+  /// until [ContentReady.whenIdle] on web (or first frame + 500 ms off-web),
+  /// and flushes buffered pre-init captures once active.
   static Future<void> run(FutureOr<void> Function() appRunner, {String? dsn, String? environment, String? release}) async {
     _registerGateListener();
     final useDsn = dsn ?? AppConfig.sentryDsn;
