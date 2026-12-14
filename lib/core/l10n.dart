@@ -492,6 +492,46 @@ void registerStrings(Map<String, List<String>> table) {
   if (_registeredChunks.add(table)) _chunkStrings.addAll(table);
 }
 
+/// Wraps inline LTR technical tokens (such as phone numbers, codes, or paths)
+/// in Unicode Left-to-Right Isolate (`\u2066`…`\u2069`) marks so leading `+`
+/// signs and digit groups never reorder inside Arabic RTL text (ADR-185).
+String ltrIsolate(String value) {
+  final trimmed = value.trim();
+  if (trimmed.isEmpty) return '';
+  if (trimmed.startsWith('\u2066') && trimmed.endsWith('\u2069')) return trimmed;
+  return '\u2066$trimmed\u2069';
+}
+
+/// Immutable deferred-translation message resolved at build time via
+/// [BuildContext.tr] so locale toggles immediately re-render visible status
+/// banners and chat notices without leaking deferred-chunk tables into
+/// `main.dart.js` (ADR-185).
+@immutable
+class LocalizedMessage {
+  final String key;
+  final Map<String, String> args;
+  final Map<String, Object> numericArgs;
+
+  const LocalizedMessage(
+    this.key, {
+    this.args = const {},
+    this.numericArgs = const {},
+  });
+
+  /// Resolves [key] in [context]'s active locale, localizing digits in
+  /// [numericArgs] to Arabic-Indic digits when [BuildContext.isAr] is true.
+  String resolve(BuildContext context) {
+    if (args.isEmpty && numericArgs.isEmpty) return context.tr(key);
+    final merged = <String, String>{...args};
+    final ar = context.isAr;
+    numericArgs.forEach((k, v) {
+      final raw = '$v';
+      merged[k] = ar ? toArabicDigits(raw) : raw;
+    });
+    return context.tr(key, merged);
+  }
+}
+
 extension L10nX on BuildContext {
   bool get isAr => Localizations.localeOf(this).languageCode == 'ar';
 

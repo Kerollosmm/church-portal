@@ -287,7 +287,8 @@ class _ContactFormState extends ConsumerState<ContactForm> {
   String _bookingType = '';
   bool _sending = false;
   bool _consented = false;
-  String? _status;
+  LocalizedMessage? _status;
+  ContactSubmissionSummary? _statusSummary;
   _ContactStatusTone _statusTone = _ContactStatusTone.error;
   ContactDraft? _queuedDraftBaseline;
   int _formRevision = 0;
@@ -432,7 +433,8 @@ class _ContactFormState extends ConsumerState<ContactForm> {
   void _setRetryStatus(int seconds) {
     if (!mounted) return;
     setState(() {
-      _status = context.tr('contactRetryingIn', {'t': localDigits(context, '$seconds')});
+      _status = LocalizedMessage('contactRetryingIn', numericArgs: {'t': seconds});
+      _statusSummary = null;
       _statusTone = _ContactStatusTone.retrying;
     });
   }
@@ -638,6 +640,7 @@ class _ContactFormState extends ConsumerState<ContactForm> {
     setState(() {
       _errors = v.errors;
       _status = null;
+      _statusSummary = null;
     });
     if (!v.isValid) {
       _scrollToFirstError(v.errors);
@@ -645,14 +648,15 @@ class _ContactFormState extends ConsumerState<ContactForm> {
     }
     // Bots fill hidden fields: pretend success, send nothing.
     if (_honeypot.text.isNotEmpty) {
-      _done(context.tr('sent'), _ContactStatusTone.success);
+      _done(const LocalizedMessage('sent'), _ContactStatusTone.success);
       return;
     }
     final now = DateTime.now();
     final wait = _rateLimiter.waitTime(now);
     if (wait > Duration.zero) {
       setState(() {
-        _status = context.tr('rateLimited', {'t': localDigits(context, '${wait.inSeconds + 1}')});
+        _status = LocalizedMessage('rateLimited', numericArgs: {'t': wait.inSeconds + 1});
+        _statusSummary = null;
         _statusTone = _ContactStatusTone.error;
       });
       _scrollToStatusBanner();
@@ -666,13 +670,6 @@ class _ContactFormState extends ConsumerState<ContactForm> {
       slot: cat?.slot ?? _slot,
       bookingType: isBooking ? effectiveBookingType : '',
       preferredDate: isBooking ? _date.text.trim() : '',
-    );
-    final msgs = (
-      sent: _confirmationMessage(submittedSummary, cfg, rawCfg),
-      queuedOffline: context.tr('contactQueuedOffline'),
-      timeoutRetry: context.tr('sendTimeoutRetry'),
-      unavailable: context.tr('contactUnavailable'),
-      failed: context.tr('sendFailed'),
     );
     ref.read(contactQueueProvider.notifier).clearNotice();
     final draft = _collectDraft(bookingType: effectiveBookingType);
@@ -697,9 +694,14 @@ class _ContactFormState extends ConsumerState<ContactForm> {
         if (result.isQueuedOffline) {
           _queuedDraftBaseline = draft;
           _queuedRevision = submittedRevision;
-          _done(msgs.queuedOffline, _ContactStatusTone.queued);
+          _done(const LocalizedMessage('contactQueuedOffline'), _ContactStatusTone.queued);
         } else {
-          _done(msgs.sent, _ContactStatusTone.success, clearForm: _formRevision == submittedRevision);
+          _done(
+            const LocalizedMessage('sent'),
+            _ContactStatusTone.success,
+            summary: submittedSummary,
+            clearForm: _formRevision == submittedRevision,
+          );
         }
         return;
       } on TimeoutException {
@@ -709,10 +711,10 @@ class _ContactFormState extends ConsumerState<ContactForm> {
         // visitor's text in the form so it is not lost, point them to the
         // church office, and throttle an immediate resend.
         _rateLimiter.recordSubmission(DateTime.now());
-        _done(msgs.timeoutRetry, _ContactStatusTone.error);
+        _done(const LocalizedMessage('sendTimeoutRetry'), _ContactStatusTone.error);
         return;
       } on ContactUnavailableException {
-        _done(msgs.unavailable, _ContactStatusTone.error);
+        _done(const LocalizedMessage('contactUnavailable'), _ContactStatusTone.error);
         return;
       } catch (e, st) {
         final permDenied = _isPermissionDeniedError(e);
@@ -736,17 +738,23 @@ class _ContactFormState extends ConsumerState<ContactForm> {
           section: 'contact',
           source: permDenied ? 'permission-denied' : null,
         );
-        _done(msgs.failed, _ContactStatusTone.error);
+        _done(const LocalizedMessage('sendFailed'), _ContactStatusTone.error);
         return;
       }
     }
   }
 
-  void _done(String msg, _ContactStatusTone tone, {bool clearForm = true}) {
+  void _done(
+    LocalizedMessage msg,
+    _ContactStatusTone tone, {
+    ContactSubmissionSummary? summary,
+    bool clearForm = true,
+  }) {
     if (!mounted) return;
     setState(() {
       _sending = false;
       _status = msg;
+      _statusSummary = summary;
       _statusTone = tone;
       if (tone == _ContactStatusTone.success && clearForm) {
         _clearFormFields();
@@ -953,11 +961,10 @@ class _ContactFormState extends ConsumerState<ContactForm> {
     ref.listen<ContactQueueState>(contactQueueProvider, (prev, next) {
       if (!mounted) return;
       if (prev?.phase == ContactQueuePhase.pending && next.phase == ContactQueuePhase.sent) {
-        final rawCfg = ref.read(contactSettingsProvider).value ?? ContactSettings.defaults;
-        final cfg = _contactSettings(rawCfg, ref.read(featuresProvider).weddingBookingOff);
         setState(() {
           _sending = false;
-          _status = _confirmationMessage(next.summary, cfg, rawCfg);
+          _status = const LocalizedMessage('sent');
+          _statusSummary = next.summary;
           _statusTone = _ContactStatusTone.success;
           if (_queuedRevision == null || _formRevision == _queuedRevision) {
             _clearFormFields();
@@ -975,31 +982,34 @@ class _ContactFormState extends ConsumerState<ContactForm> {
           }
           _queuedDraftBaseline = null;
           _queuedRevision = null;
-          _status = context.tr('contactQueuedFailed');
+          _status = const LocalizedMessage('contactQueuedFailed');
+          _statusSummary = null;
           _statusTone = _ContactStatusTone.error;
         });
         _scrollToStatusBanner();
       }
     });
 
+    final contactErr = _err(ContactField.contact);
+    final rawCfg = ref.watch(contactSettingsProvider).value ?? ContactSettings.defaults;
+    final cfg = _contactSettings(rawCfg, ref.watch(featuresProvider.select((f) => f.weddingBookingOff)));
     final queue = ref.watch(contactQueueProvider);
     final hasPendingWrites = queue.hasPendingWrites;
     final String? visibleStatus;
     final _ContactStatusTone visibleTone;
     if (hasPendingWrites) {
-      visibleStatus = context.tr('contactQueuedOffline');
+      visibleStatus = const LocalizedMessage('contactQueuedOffline').resolve(context);
       visibleTone = _ContactStatusTone.queued;
-    } else if (_status == null && queue.phase == ContactQueuePhase.failed) {
-      visibleStatus = context.tr('contactQueuedFailed');
+    } else if (_status == null && _statusSummary == null && queue.phase == ContactQueuePhase.failed) {
+      visibleStatus = const LocalizedMessage('contactQueuedFailed').resolve(context);
       visibleTone = _ContactStatusTone.error;
+    } else if (_statusSummary != null) {
+      visibleStatus = _confirmationMessage(_statusSummary, cfg, rawCfg);
+      visibleTone = _statusTone;
     } else {
-      visibleStatus = _status;
+      visibleStatus = _status?.resolve(context);
       visibleTone = _statusTone;
     }
-
-    final contactErr = _err(ContactField.contact);
-    final cfg = _contactSettings(ref.watch(contactSettingsProvider).value,
-        ref.watch(featuresProvider.select((f) => f.weddingBookingOff)));
     final cats = cfg.visible;
     final cat = _category(cfg);
     final anonymous = _anonymous && (cat?.allowsAnonymous ?? false);
