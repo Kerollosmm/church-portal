@@ -1,12 +1,14 @@
-// Deferred Sentry SDK backend (ADR-034): holds all `package:sentry_flutter`
-// types, PII scrubbing, transport buffering, and SDK lifecycle calls so web
-// builds load Sentry in a lazy `.part.js` chunk after the first frame.
+// Deferred Sentry SDK backend (ADR-034, ADR-195): holds all
+// `package:sentry_flutter` types, PII scrubbing, transport buffering, and SDK
+// lifecycle calls so web builds load Sentry in a lazy `.part.js` chunk on
+// `ContentReady.whenIdle` and send events via Dart `HttpTransport`.
 
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:sentry_flutter/sentry_flutter.dart';
 
+import '../core/content_ready.dart';
 import '../domain/error_privacy.dart';
 import 'error_reporting.dart';
 import 'error_reporting_backend.dart';
@@ -237,7 +239,8 @@ class SentryErrorReportingBackend implements ErrorReportingBackend {
     bool? wrapPreInitTransport,
   }) {
     final initFn = SentryErrorReporting.debugInitSentry ?? (opts) => SentryFlutter.init(opts);
-    final shouldWrap = wrapPreInitTransport ?? kIsWeb;
+    final isWeb = ContentReady.isWeb;
+    final shouldWrap = wrapPreInitTransport ?? false;
     return initFn((o) {
       SentryErrorReporting.configure(
         o,
@@ -245,10 +248,17 @@ class SentryErrorReportingBackend implements ErrorReportingBackend {
         environment: config.environment,
         release: config.release,
       );
+      if (isWeb) {
+        // Skip WebSdkIntegration's unconditional bundle.tracing.min.js download
+        // (tracing is disabled above) and reset transport to Sentry's default
+        // NoOpTransport so SentryClient installs Dart's HttpTransport over fetch.
+        o.autoInitializeNativeSdk = false;
+        o.enableScopeSync = false;
+        o.transport = SentryOptions().transport;
+      }
       o.beforeSend = (event, _) => SentryErrorReporting._beforeSendWith(event, isAllowed);
       if (shouldWrap) {
-        // Buffer envelopes sent after FlutterErrorIntegration takes over on web
-        // while WebSdkIntegration is still downloading the JS SDK (client == null).
+        // Buffer envelopes while an async native/JS SDK transport initializes.
         _pendingTransport ??= _PendingEnvelopeTransport(o.transport);
         o.transport = _pendingTransport!;
       }

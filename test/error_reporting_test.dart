@@ -4,6 +4,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:ui' show PlatformDispatcher;
 
+import 'package:church_portal/core/content_ready.dart';
 import 'package:church_portal/data/admin_repository.dart';
 import 'package:church_portal/data/content_repository.dart';
 import 'package:church_portal/data/error_reporting.dart';
@@ -1103,6 +1104,209 @@ void main() {
       expect(await ErrorReporting.sendTestEvent(), isFalse);
     });
   });
+
+  group('web ContentReady.whenIdle deferral and Dart HttpTransport (ADR-195)', _registerWebIdleSentryTests);
+}
+
+const _testDsn = 'https://public@o1.ingest.de.sentry.io/1';
+
+void _tearDownWebIdleSentry() {
+  addTearDown(() async {
+    ErrorReporting.debugWaitBeforeInit = null;
+    SentryErrorReporting.debugInitSentry = null;
+    ErrorReporting.resetForTesting();
+    ErrorReporting.gate.reset();
+    ContentReady.resetForTest();
+    await Sentry.close();
+  });
+}
+
+Future<void> _initSentryWithTransport(
+  FutureOr<void> Function(SentryFlutterOptions) configureOptions,
+  Transport transport,
+) async {
+  final opts = SentryFlutterOptions();
+  configureOptions(opts);
+  await Sentry.init((o) {
+    o.dsn = opts.dsn;
+    o.beforeSend = opts.beforeSend;
+    o.transport = transport;
+  });
+}
+
+void _registerWebIdleSentryTests() {
+  test('web boot waits for ContentReady.signal and afterIdle before loading backend', _testWebWaitsForIdle);
+  test('web early-boot thrown, FlutterError, and PlatformDispatcher errors buffer and flush after idle',
+      _testWebEarlyThrownErrorsFlushAfterIdle);
+  test('web boot skips loading backend when gate turns off before ContentReady.signal', _testWebSkipsWhenGateOff);
+  testWidgets('non-web boot keeps post-frame deferral without waiting for ContentReady.signal', _testNonWebDeferral);
+  test('web backend disables WebSdkIntegration and uses NoOpTransport while non-web keeps native defaults',
+      _testWebHttpTransportOptions);
+}
+
+typedef _WebIdleHarness = ({
+  _RecordingTransport transport,
+  int Function() loadCalls,
+  void Function() flushIdle,
+  bool Function() hasIdleCallback,
+});
+
+_WebIdleHarness _setupWebIdleHarness() {
+  ErrorReporting.gate.reset();
+  ContentReady.resetForTest();
+  _tearDownWebIdleSentry();
+
+  void Function()? runIdle;
+  ContentReady.debugIsWebOverride = true;
+  ContentReady.debugAfterIdleOverride = (cb) => runIdle = cb;
+
+  var loads = 0;
+  final transport = _RecordingTransport();
+  ErrorReporting.debugLoadBackend = () async {
+    loads++;
+    return createSentryBackend();
+  };
+  SentryErrorReporting.debugInitSentry = (cfg) => _initSentryWithTransport(cfg, transport);
+  return (
+    transport: transport,
+    loadCalls: () => loads,
+    flushIdle: () => runIdle!(),
+    hasIdleCallback: () => runIdle != null,
+  );
+}
+
+Future<void> _testWebWaitsForIdle() async {
+  final h = _setupWebIdleHarness();
+  await ErrorReporting.run(
+    () => ErrorReporting.capture(StateError('pre-idle mina@example.com'), StackTrace.current, section: 'startup'),
+    dsn: _testDsn,
+  );
+  await Future<void>.delayed(Duration.zero);
+  expect(h.loadCalls(), 0);
+
+  ContentReady.signal();
+  await Future<void>.delayed(Duration.zero);
+  expect((h.loadCalls(), h.hasIdleCallback()), (0, true));
+
+  ErrorReporting.gate.update(true);
+  h.flushIdle();
+  await ErrorReporting.debugInitFuture;
+  await ErrorReporting.debugLastFlushFuture;
+  expect((h.loadCalls(), ErrorReporting.active), (1, true));
+  expect(h.transport.sent.single, contains('pre-idle [email]'));
+}
+
+Future<void> _testWebEarlyThrownErrorsFlushAfterIdle() async {
+  final origFlutterOnError = FlutterError.onError;
+  final origPlatformOnError = PlatformDispatcher.instance.onError;
+  FlutterError.onError = (_) {};
+  PlatformDispatcher.instance.onError = (_, _) => true;
+  addTearDown(() {
+    FlutterError.onError = origFlutterOnError;
+    PlatformDispatcher.instance.onError = origPlatformOnError;
+  });
+  final h = _setupWebIdleHarness();
+
+  await expectLater(
+    () => ErrorReporting.run(() => throw StateError('early web throw mina@example.com'), dsn: _testDsn),
+    throwsStateError,
+  );
+  FlutterError.onError!(FlutterErrorDetails(
+    exception: StateError('early web flutter 01234567890'),
+    stack: StackTrace.current,
+  ));
+  PlatformDispatcher.instance.onError!(StateError('early web platform'), StackTrace.current);
+  await Future<void>.delayed(Duration.zero);
+  expect((h.loadCalls(), h.transport.sent.isEmpty), (0, true));
+
+  ErrorReporting.gate.update(true);
+  ContentReady.signal();
+  h.flushIdle();
+  await ErrorReporting.debugInitFuture;
+  await ErrorReporting.debugLastFlushFuture;
+  expect((h.loadCalls(), ErrorReporting.active), (1, true));
+  expect(h.transport.sent, [
+    allOf(contains('early web throw [email]'), contains('"section":"startup"')),
+    allOf(contains('early web flutter [number]'), contains('"section":"flutter_error"')),
+    allOf(contains('early web platform'), contains('"section":"platform_error"')),
+  ]);
+}
+
+Future<void> _testWebSkipsWhenGateOff() async {
+  ErrorReporting.gate.reset();
+  ContentReady.resetForTest();
+  _tearDownWebIdleSentry();
+
+  ContentReady.debugIsWebOverride = true;
+  ContentReady.debugAfterIdleOverride = (cb) => cb();
+  var loadCalls = 0;
+  ErrorReporting.debugLoadBackend = () async {
+    loadCalls++;
+    return createSentryBackend();
+  };
+
+  await ErrorReporting.run(() {}, dsn: _testDsn);
+  ErrorReporting.gate.update(false);
+  ContentReady.signal();
+  await ErrorReporting.debugInitFuture;
+  expect((loadCalls, ErrorReporting.active), (0, false));
+}
+
+Future<void> _testNonWebDeferral(WidgetTester tester) async {
+  ErrorReporting.gate.reset();
+  ContentReady.resetForTest();
+  _tearDownWebIdleSentry();
+
+  ContentReady.debugIsWebOverride = false;
+  var loadCalls = 0;
+  ErrorReporting.debugLoadBackend = () async {
+    loadCalls++;
+    return createSentryBackend();
+  };
+  SentryErrorReporting.debugInitSentry = (_) async {};
+
+  await ErrorReporting.run(() {}, dsn: _testDsn);
+  await tester.pumpWidget(const SizedBox.shrink());
+  await tester.pump(const Duration(milliseconds: 500));
+  await ErrorReporting.debugInitFuture;
+  expect((ContentReady.signalled, loadCalls, ErrorReporting.active), (false, 1, true));
+}
+
+Future<SentryFlutterOptions> _captureConfiguredOptions({
+  required bool isWeb,
+  required Transport initialTransport,
+}) async {
+  ErrorReporting.gate.reset();
+  ContentReady.resetForTest();
+  ContentReady.debugIsWebOverride = isWeb;
+  ErrorReporting.debugWaitBeforeInit = () async {};
+  late SentryFlutterOptions captured;
+  SentryErrorReporting.debugInitSentry = (configureOptions) async {
+    captured = SentryFlutterOptions()..transport = initialTransport;
+    configureOptions(captured);
+  };
+  ErrorReporting.gate.update(true);
+  await ErrorReporting.run(() {}, dsn: _testDsn);
+  await ErrorReporting.debugInitFuture;
+  ErrorReporting.resetForTesting();
+  return captured;
+}
+
+Future<void> _testWebHttpTransportOptions() async {
+  _tearDownWebIdleSentry();
+  final defaultNoOpType = SentryOptions().transport.runtimeType;
+  final webOpts = await _captureConfiguredOptions(isWeb: true, initialTransport: _RecordingTransport());
+  expect(
+    (webOpts.autoInitializeNativeSdk, webOpts.enableScopeSync, webOpts.transport.runtimeType),
+    (false, false, defaultNoOpType),
+  );
+
+  final nativeTransport = _RecordingTransport();
+  final nativeOpts = await _captureConfiguredOptions(isWeb: false, initialTransport: nativeTransport);
+  expect(
+    (nativeOpts.autoInitializeNativeSdk, nativeOpts.enableScopeSync, identical(nativeOpts.transport, nativeTransport)),
+    (true, true, true),
+  );
 }
 
 class _FakeSentryRepo extends AdminBackend {
