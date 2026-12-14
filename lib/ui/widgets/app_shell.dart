@@ -679,18 +679,21 @@ class _AppShellState extends ConsumerState<AppShell> {
     final scaffold = Scaffold(
       key: _scaffoldKey,
       onEndDrawerChanged: (open) => setState(() => _drawerOpen = open),
-      appBar: PreferredSize(
-        preferredSize: Size.fromHeight(focusMode ? 0.0 : (topBarH + (wide ? 76.0 : 64.0))),
-        child: AnimatedSize(
-          duration: const Duration(milliseconds: 250),
-          curve: Curves.easeInOut,
-          child: AnimatedSlide(
-            offset: focusMode ? const Offset(0, -1.0) : Offset.zero,
-            duration: const Duration(milliseconds: 250),
-            curve: Curves.easeInOut,
-            child: focusMode
-                ? const SizedBox.shrink()
-                : Column(
+      // Omit the Scaffold appBar during focus mode so Scaffold does not strip
+      // MediaQuery.padding.top from the body (which ReadingsPage's SafeArea needs
+      // to keep its pinned jump bar below the system status bar on mobile).
+      appBar: focusMode
+          ? null
+          : PreferredSize(
+              preferredSize: Size.fromHeight(topBarH + (wide ? 76.0 : 64.0)),
+              child: AnimatedSize(
+                duration: const Duration(milliseconds: 250),
+                curve: Curves.easeInOut,
+                child: AnimatedSlide(
+                  offset: Offset.zero,
+                  duration: const Duration(milliseconds: 250),
+                  curve: Curves.easeInOut,
+                  child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       if (showTopBar) ...[
@@ -717,9 +720,9 @@ class _AppShellState extends ConsumerState<AppShell> {
                         mainAppBar,
                     ],
                   ),
-          ),
-        ),
-      ),
+                ),
+              ),
+            ),
       endDrawer: wide
           ? null
           : _AppDrawer(
