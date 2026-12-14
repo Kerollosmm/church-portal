@@ -321,7 +321,8 @@ export function buildSeasonPresetNoticeLines(features, seasons, nowMs) {
  */
 export function runningWeddingContactNote(features, seasons, nowMs) {
   const n = resolveSeasonPresetNotice(features, seasons, nowMs);
-  if (!n || n.phase !== 'running' || !n.weddingOff) return null;
+  if (!n || !n.weddingOff) return null;
+  if (n.phase !== 'running') return null;
   const until = formatResume(n.endsAtMs);
   const season = n.displayName ? ` during ${n.displayName}` : ' during the current church season';
   return `Wedding (فرح) hall bookings are paused${season}${until}; say so clearly if asked.`;
