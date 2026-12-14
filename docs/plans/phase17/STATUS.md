@@ -1,19 +1,17 @@
-# حالة التنفيذ (Phase 17 Status Tracker)
+# Phase 17 — Status Tracker
 
-> **Baseline:** After Phase 16 (ADR at that merge). Latest on `main`: `ADR-142`.
-> **Status:** **Proposed (Plan-Only).** `PR-17.3` Dropped.
+> **Baseline:** After Phase 16
+> **Status:** Planned (2026-12-14 Replan)
 
-## 1. بوابات المالك (Owner Gates)
-- [ ] **Gate 1 (`PR-17.1`):** موافقة المالك + `@coderabbitai full review` + `npx wrangler deploy` اليدوي قبل تشديد القواعد. ميزانية subrequest/KV.
-- [ ] **`PR-17.3`:** مُسقَط. لا سر Cloudflare في GitHub.
+## Owner Gates
+- None (all 5 bundles are Lane A; standard CI + CodeScene + `check_web_bundle.mjs` + 320/400/1400 px RTL/LTR test gates apply).
 
-## 2. حزم التنفيذ (Execution Table)
+## Execution Table
 
-| Packet | Lane | Branch / PR | Status | ADR | CodeScene | Gzip | Notes |
-|---|---|---|---|---|---|---|---|
-| `PR-17.1` | Lane B | `security/web-push-worker-proxy-and-rules` | Planned | `at merge` | `>= baseline` | `<= 1,162,000 B` | `a2112301` |
-| `PR-17.2` | Lane B | `chore/ci-security-pinning-and-gates` | Planned | `at merge` | — | — | `40c34b79`, `8a3bc0f9`, `9d05d318`, `dc1f63e2`, `218d64d5`, `2291a209`, `4cff806e` |
-| `PR-17.3` | — | — | **Dropped** | — | — | — | قرار المالك: wrangler يدوي. `3dddafb8` يُغلق |
-| `PR-17.4` | Lane B | `refactor/remove-dead-code-and-shims` | Planned | at merge | Improves | Shrinks | `pubspec.yaml`; `08fd8a55` |
-| `PR-17.5a` | Lane A | `refactor/admin-dedup-mixins-and-sync` | Planned | `at merge` | Improves | `<= 1,162,000 B` | `3d746f5c`, `71bc1d3b`, `d011e566`, `92028615` |
-| `PR-17.5b` | Lane A | `refactor/readings-and-doc-editor-helpers` | Planned | `at merge` | Improves | `<= 1,162,000 B` | `157cc533`, `909bab26` |
+| Bundle | Lane | Est. Lines | Insight IDs | Status | PR / SHA | Gzip / Notes |
+|---|---|---:|---|---|---|---|
+| `P17-1` | Lane A | ~395L | `edf704da` *(P1)*, `988185a3` *(P1)*, `1fa5ac19` *(P1)*, `0900b2c9`, `50b13eff`, `b948f163` | Planned | — | `~+1.2 KB` gzip; WCAG contrast & landmarks |
+| `P17-2` | Lane A | ~395L | `e1e8b84c` *(P1)*, `61b578ed`, `fd78823a`, `d86b30c0`, `c15ba995` | Planned | — | `~+1.8 KB` gzip; live regions & reduced motion |
+| `P17-3` | Lane A | ~395L | `6b27bf0b` *(P1)*, `0ae502ac`, `e6337ff6`, `1c52bcbc`, `1415a27e`, `02e49742` | Planned | — | `~+1.0 KB` gzip; 48dp & 200% text scale |
+| `P17-4` | Lane A | ~385L | `552073e2` *(P1)*, `5bd373e7`, `a37396f5`, `e4819b67`, `b4b7e7b4`, `32542bf9`, `74e50117`, `97298abb` | Planned | — | `~+0.3 KB` gzip; BiDi & RTL mirroring |
+| `P17-5` | Lane A | ~395L | `02949d24`, `c14ea1e6`, `8c3f53db`, `b1090da4`, `eddf2a3e`, `84fb1813` | Planned | — | `~+1.1 KB` gzip; visual polish & image fallback |
