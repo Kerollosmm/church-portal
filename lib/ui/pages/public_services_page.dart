@@ -84,8 +84,8 @@ class _FacilityCard extends StatelessWidget {
       if (phone.isNotEmpty)
         ActionChipButton(
           icon: Icons.call,
-          label: '${context.tr('call')} $phone',
-          semanticLabel: actionSemanticLabel('${context.tr('call')} $phone', name),
+          label: '${context.tr('call')} ${ltrIsolate(phone)}',
+          semanticLabel: actionSemanticLabel('${context.tr('call')} ${ltrIsolate(phone)}', name),
           color: context.pal.bar,
           onTap: () => callPhone(phone),
         ),

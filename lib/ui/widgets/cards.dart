@@ -513,6 +513,7 @@ class NextMassCard extends ConsumerWidget {
                   title:
                       '${context.tr(n.liturgy.type == 'mass' ? 'nextMass' : 'nextPrayer')} — ${context.pick(n.liturgy.nameAr, n.liturgy.nameEn)}',
                   path: '/mass-schedule',
+                  english: !context.isAr,
                 ).toString(),
               ),
             ),
