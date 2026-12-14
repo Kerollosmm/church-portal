@@ -516,7 +516,7 @@ void main() {
       expect(jumpBar, findsOneWidget);
       expect(tester.getTopLeft(jumpBar).dy, greaterThanOrEqualTo(24.0));
 
-      final firstChip = find.byKey(const ValueKey('jumpChip_vespers'));
+      final firstChip = find.byKey(const ValueKey('jumpChip_section_vespers'));
       expect(firstChip, findsOneWidget);
       expect(tester.getTopLeft(firstChip).dy, greaterThanOrEqualTo(24.0));
     });
