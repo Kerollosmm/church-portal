@@ -498,7 +498,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byKey(const Key('contactQueuedError')), findsOneWidget);
-      expect(find.text('تعذّر إرسال الرسالة المحفوظة عند عودة الاتصال. يمكنك مراجعتها وإعادة الإرسال.'), findsOneWidget);
+      expect(find.text('مقدرناش نبعت رسالتك المحفوظة لما النت رجع — راجعها وجرّب تبعتها تاني'), findsOneWidget);
       expect(find.text('مينا عاطف'), findsOneWidget);
       expect(find.text('01012345678'), findsOneWidget);
       expect(find.text('mina@example.com'), findsOneWidget);

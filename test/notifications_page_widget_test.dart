@@ -1079,7 +1079,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('تم إيقاف جميع الإشعارات'), findsNothing);
-    expect(find.text('تعذّر حفظ إيقاف الإشعارات على الخادم؛ ستتم إعادة المحاولة تلقائيًا.'), findsOneWidget);
+    expect(find.text('لم نتمكن من حفظ إيقاف الإشعارات الآن؛ سنعيد المحاولة تلقائيًا.'), findsOneWidget);
   });
 
   testWidgets('primary permission button registers token and syncs opted-in topics', (tester) async {
@@ -1183,7 +1183,7 @@ void main() {
     await tester.tap(find.text('تنويهات وأخبار'));
     await tester.pumpAndSettle();
 
-    expect(find.text('تعذّر مزامنة الإشعارات مع الخادم؛ ستتم إعادة المحاولة تلقائيًا.'), findsOneWidget);
+    expect(find.text('لم نتمكن من حفظ اختيارات الإشعارات الآن؛ سنعيد المحاولة تلقائيًا.'), findsOneWidget);
   });
 
   testWidgets('iOS < 16.4 inside in-app browser resolves to iosTooOld instead of inAppBrowser', (tester) async {

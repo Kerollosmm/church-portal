@@ -450,7 +450,7 @@ class _UpdateSheetState extends ConsumerState<UpdateSheet> with WidgetsBindingOb
                                 ),
                               ),
                               Text(
-                                'v${widget.decision.targetVersion}',
+                                context.tr('versionLabel', {'v': widget.decision.targetVersion}),
                                 style: TextStyle(
                                   color: pal.muted,
                                   fontWeight: FontWeight.w600,
@@ -555,8 +555,10 @@ class _UpdateSheetState extends ConsumerState<UpdateSheet> with WidgetsBindingOb
               builder: (context, constraints) {
                 final textScale = MediaQuery.textScalerOf(context).scale(16) / 16;
                 final isNarrow = constraints.maxWidth < 280 || textScale >= 1.5;
+                final downloadedLabel = context.tr('sizeMb', {'mb': currentMb.toStringAsFixed(1)});
+                final totalLabel = context.tr('sizeMb', {'mb': totalMb.toStringAsFixed(1)});
                 final textWidget = Text(
-                  '${currentMb.toStringAsFixed(1)} MB / ${totalMb.toStringAsFixed(1)} MB ($pct%)',
+                  '$downloadedLabel / $totalLabel ($pct%)',
                   style: TextStyle(color: pal.muted, fontSize: 12.5),
                 );
                 final cancelBtn = TextButton(
@@ -580,7 +582,7 @@ class _UpdateSheetState extends ConsumerState<UpdateSheet> with WidgetsBindingOb
                 return Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    textWidget,
+                    Flexible(child: textWidget),
                     cancelBtn,
                   ],
                 );

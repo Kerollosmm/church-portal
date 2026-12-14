@@ -470,7 +470,7 @@ void main() {
       await pumpEmptyHolyWeek(tester);
       expect(find.byKey(const Key('seasonPendingNotice')), findsOneWidget);
       expect(find.text('أسبوع الآلام'), findsWidgets);
-      expect(find.text('لا توجد بيانات حاليًا'), findsNothing);
+      expect(find.text('لا يوجد محتوى هنا حاليًا'), findsNothing);
     });
 
     testWidgets('TopEventCard passes parent season end date as recurUntil for undated seasonal programme service',

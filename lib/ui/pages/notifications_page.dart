@@ -104,11 +104,11 @@ const Map<String, List<String>> notificationsPageStrings = {
   'notificationsUnsubscribeAll': ['إيقاف كل الإشعارات', 'Turn off all notifications'],
   'notificationsUnsubscribeConfirm': ['تم إيقاف جميع الإشعارات', 'All notifications turned off'],
   'notificationsUnsubscribeFailed': [
-    'تعذّر حفظ إيقاف الإشعارات على الخادم؛ ستتم إعادة المحاولة تلقائيًا.',
+    'لم نتمكن من حفظ إيقاف الإشعارات الآن؛ سنعيد المحاولة تلقائيًا.',
     'Could not save opt-out on server; it will retry automatically.',
   ],
   'notificationsSyncFailed': [
-    'تعذّر مزامنة الإشعارات مع الخادم؛ ستتم إعادة المحاولة تلقائيًا.',
+    'لم نتمكن من حفظ اختيارات الإشعارات الآن؛ سنعيد المحاولة تلقائيًا.',
     'Could not sync notifications with server; it will retry automatically.',
   ],
   'notificationsUnsupported': ['هذا المتصفح لا يدعم تلقي الإشعارات.', 'This browser does not support push notifications.'],

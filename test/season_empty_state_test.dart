@@ -104,7 +104,7 @@ void main() {
       expect(find.byKey(const Key('noCurrentSeasons')), findsOneWidget);
       expect(find.text('لا توجد مواسم حالية'), findsOneWidget);
       expect(find.text('الموسم القادم: صوم الميلاد — يبدأ ٢٥ نوفمبر'), findsOneWidget);
-      expect(find.text('لا توجد بيانات حاليًا'), findsNothing);
+      expect(find.text('لا يوجد محتوى هنا حاليًا'), findsNothing);
       expect(tester.takeException(), isNull);
     });
 

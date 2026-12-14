@@ -28,7 +28,7 @@ SeedData _seed() {
   return SeedData(raw);
 }
 
-Future<_RecordingContactRepo> _pumpForm(WidgetTester tester) async {
+Future<_RecordingContactRepo> _pumpForm(WidgetTester tester, {Locale locale = const Locale('ar')}) async {
   final repo = _RecordingContactRepo(_seed());
   tester.view.physicalSize = const Size(400, 1200);
   tester.view.devicePixelRatio = 1;
@@ -40,11 +40,11 @@ Future<_RecordingContactRepo> _pumpForm(WidgetTester tester) async {
         repositoryProvider.overrideWithValue(repo),
         nowProvider.overrideWith((ref) => Stream.value(CairoTime.at(2026, 11, 1, 12 * 60).toUtc())),
       ],
-      child: const MaterialApp(
-        locale: Locale('ar'),
-        supportedLocales: [Locale('ar'), Locale('en')],
+      child: MaterialApp(
+        locale: locale,
+        supportedLocales: const [Locale('ar'), Locale('en')],
         localizationsDelegates: GlobalMaterialLocalizations.delegates,
-        home: Scaffold(
+        home: const Scaffold(
           body: SingleChildScrollView(
             child: Padding(
               padding: EdgeInsets.all(16),
@@ -130,6 +130,45 @@ void main() {
 
       final honeypotField = tester.widget<TextField>(find.byType(TextField, skipOffstage: false).at(4));
       expect(honeypotField.controller?.text, isEmpty);
+    });
+  });
+
+  group('ContactForm preferredDate hint and direction (AR & EN)', () {
+    testWidgets('shows localized Arabic hint in RTL when empty and switches to LTR when a date is picked',
+        (tester) async {
+      await _pumpForm(tester, locale: const Locale('ar'));
+
+      await tester.tap(find.byKey(const Key('contactCategory')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('حجز قاعة').last);
+      await tester.pumpAndSettle();
+
+      final dateFieldBefore = tester.widget<TextField>(find.byKey(const Key('preferredDate')));
+      expect(dateFieldBefore.decoration?.hintText, 'اختر التاريخ');
+      expect(dateFieldBefore.textDirection, isNull);
+
+      await tester.tap(find.byKey(const Key('preferredDate')));
+      await tester.pumpAndSettle();
+      final okLabel = MaterialLocalizations.of(tester.element(find.byType(DatePickerDialog))).okButtonLabel;
+      await tester.tap(find.text(okLabel));
+      await tester.pumpAndSettle();
+
+      final dateFieldAfter = tester.widget<TextField>(find.byKey(const Key('preferredDate')));
+      expect(dateFieldAfter.controller?.text, matches(RegExp(r'^\d{4}-\d{2}-\d{2}$')));
+      expect(dateFieldAfter.textDirection, TextDirection.ltr);
+    });
+
+    testWidgets('keeps YYYY-MM-DD hint in English', (tester) async {
+      await _pumpForm(tester, locale: const Locale('en'));
+
+      await tester.tap(find.byKey(const Key('contactCategory')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Hall booking').last);
+      await tester.pumpAndSettle();
+
+      final dateField = tester.widget<TextField>(find.byKey(const Key('preferredDate')));
+      expect(dateField.decoration?.hintText, 'YYYY-MM-DD');
+      expect(dateField.textDirection, isNull);
     });
   });
 }

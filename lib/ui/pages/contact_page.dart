@@ -878,10 +878,10 @@ class _ContactFormState extends ConsumerState<ContactForm> {
         controller: _date,
         readOnly: true,
         onTap: _pickDate,
-        textDirection: TextDirection.ltr,
+        textDirection: _date.text.isNotEmpty ? TextDirection.ltr : null,
         decoration: InputDecoration(
           labelText: '${context.tr('preferredDate')} *',
-          hintText: 'YYYY-MM-DD',
+          hintText: context.tr('preferredDateHint'),
           errorText: _err(ContactField.date),
           suffixIcon: IconButton(
             tooltip: context.tr('pickDate'),
