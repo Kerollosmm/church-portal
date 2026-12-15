@@ -363,6 +363,7 @@ void _registerDraftAndLayoutTests() {
       await tester.pump();
 
       await tester.ensureVisible(find.byKey(const Key('contactSendButton')));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('contactSendButton')));
       await tester.pumpAndSettle();
       expect(repo.sent.single['deceasedName'], 'جرجس حنا');
