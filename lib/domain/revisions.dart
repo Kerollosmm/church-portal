@@ -20,7 +20,20 @@ const maxRevisionPayloadBytes = 800 * 1024;
 const _ignoredMetaKeys = {'id', 'updatedAt', 'updatedBy', 'createdAt', 'deletedAt'};
 
 /// Single-document paths whose revisions are restricted to owners.
-const ownerOnlyRevisionPaths = {'settings/contact', 'settings/assistant'};
+const ownerOnlyRevisionPaths = {'settings/contact'};
+
+/// Keys on `settings/assistant` whose revisions require owner role (ADR-198).
+/// Mirrors `ownerOnlyAssistantKeys()` in `firestore.rules`.
+const ownerOnlyAssistantRevisionKeys = {
+  'model',
+  'sourceDomains',
+  'maxChars',
+  'perMinute',
+  'perDay',
+  'perDaySeason',
+  'exceptionalSeasons',
+  'perSession',
+};
 
 /// Keys on `settings/features` whose revisions require owner role.
 /// Combines plan-specified keys and Firestore `validFeatures` owner-only keys.
@@ -261,6 +274,7 @@ AdminRevision? buildRevisionPayload(
   final affected = {...previous.keys, ...removedKeys};
   final isOwnerOnly = ownerOnlyRevisionPaths.contains(docPath) ||
       (docPath == 'settings/features' && affected.any(ownerOnlyFeaturesRevisionKeys.contains)) ||
+      (docPath == 'settings/assistant' && affected.any(ownerOnlyAssistantRevisionKeys.contains)) ||
       (ownerOnlyKeys.isNotEmpty && affected.any(ownerOnlyKeys.contains));
 
   final rev = AdminRevision(

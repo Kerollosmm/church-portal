@@ -139,6 +139,7 @@ class _AssistantSwitchesState extends State<AssistantSwitches> {
                           : _update('settings', 'features', {'sections.${Sections.assistant}': v})
                       : null,
                 ),
+                const Divider(height: 1, indent: 16, endIndent: 16),
                 AdminStateSwitch(
                   key: const Key('assistantEnabledSwitch'),
                   title: Text(context.tr('assistantEnabledSwitch')),

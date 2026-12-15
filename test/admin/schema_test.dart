@@ -174,6 +174,10 @@ void main() {
         FieldGroup.contacts,
         FieldGroup.hero,
         FieldGroup.history,
+        FieldGroup.assistantWelcome,
+        FieldGroup.assistantFaqs,
+        FieldGroup.assistantStyle,
+        FieldGroup.assistantTechnical,
       ]);
       expect(imageCollections,
           ['alerts', 'seasons', 'meetings', 'activities', 'facilities', 'priests', 'milestones', 'saints',
