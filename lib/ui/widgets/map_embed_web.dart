@@ -3,6 +3,7 @@ import 'dart:ui_web' as ui_web;
 import 'package:material_ui/material_ui.dart';
 import 'package:web/web.dart' as web;
 
+import '../../core/l10n.dart';
 import 'map_embed.dart';
 
 /// One registered view type per distinct embed URL (collision-free: the
@@ -18,6 +19,7 @@ final Map<String, web.HTMLIFrameElement> _iframes = {};
 /// pointer-events are disabled and an interact shield covers the map. Tapping
 /// enables pointer-events and reveals a lock button to relock.
 Widget buildMapView(BuildContext context, String embedUrl, Widget fallback) {
+  final mapTitle = context.pick('خريطة موقع الكنيسة', 'Church location map');
   var isNew = false;
   final viewType = _viewTypes.putIfAbsent(embedUrl, () {
     isNew = true;
@@ -27,7 +29,7 @@ Widget buildMapView(BuildContext context, String embedUrl, Widget fallback) {
     ui_web.platformViewRegistry.registerViewFactory(viewType, (int id) {
       final iframe = web.HTMLIFrameElement()
         ..src = embedUrl
-        ..title = 'Google Map'
+        ..title = mapTitle
         ..referrerPolicy = 'no-referrer-when-downgrade'
         ..loading = 'lazy'
         ..allowFullscreen = true;
@@ -46,6 +48,8 @@ Widget buildMapView(BuildContext context, String embedUrl, Widget fallback) {
       _iframes[viewType] = iframe;
       return iframe;
     });
+  } else {
+    _iframes[viewType]?.title = mapTitle;
   }
   return MapInteractionGuard(
     resetToken: embedUrl,

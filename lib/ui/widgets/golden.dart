@@ -7,6 +7,7 @@ import '../../core/content_ready.dart';
 import '../../core/motion_env.dart';
 import '../../core/theme.dart';
 import '../../data/error_reporting.dart';
+import 'a11y.dart';
 import 'coptic_cross.dart';
 import 'hero_ambient.dart' deferred as hero_dom;
 import 'hero_ambient_spec.dart';
@@ -664,6 +665,7 @@ class _HeroStageState extends State<HeroStage>
     with SingleTickerProviderStateMixin, ViewportVisibility<HeroStage>, WidgetsBindingObserver {
   // One slow master clock (60 s); every layer derives its phase from it.
   late final AnimationController _clock = AnimationController(vsync: this, duration: HeroAmbientSpec.clock);
+  bool _canAnimate = false;
   bool _ambient = false;
   bool _videoOn = false;
   bool _phoneLike = false;
@@ -679,6 +681,14 @@ class _HeroStageState extends State<HeroStage>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    userMotionPaused.addListener(_onUserPauseChanged);
+  }
+
+  void _onUserPauseChanged() {
+    if (!mounted) return;
+    _ambient = _canAnimate && !userMotionPaused.value;
+    _sync();
+    setState(() {});
   }
 
   @override
@@ -697,7 +707,8 @@ class _HeroStageState extends State<HeroStage>
     // heroAmbientLoopAllowed; a wide test surface (and a tablet) keeps the
     // still rays. The video gate is separate and stays off on every phone OS.
     _phoneLike = MediaQuery.sizeOf(context).width < 600;
-    _ambient = widget.motion && !mobileMotionSuppressed(context);
+    _canAnimate = widget.motion && !mobileMotionSuppressed(context);
+    _ambient = _canAnimate && !userMotionPaused.value;
     _videoOn = widget.video != null && heroVideoAllowed(context, adminOn: widget.motion);
     // Decode the still at display cacheWidth before it is needed (no pop-in,
     // no duplicate full-resolution decode — ADR-202).
@@ -803,6 +814,7 @@ class _HeroStageState extends State<HeroStage>
 
   @override
   void dispose() {
+    userMotionPaused.removeListener(_onUserPauseChanged);
     WidgetsBinding.instance.removeObserver(this);
     _clock.dispose();
     super.dispose();
@@ -836,7 +848,9 @@ class _HeroStageState extends State<HeroStage>
     final kenBurns = _ambient && !_videoOn && _bootReady;
     final art = context.pal;
     final tintColors = widget.tint ? art.heroTint : null;
-    return ExcludeSemantics(
+    final paused = userMotionPaused.value;
+    final playing = visibleInViewport && _foreground && !paused;
+    final stage = ExcludeSemantics(
       child: ClipRect(
         child: Stack(fit: StackFit.expand, children: [
           RepaintBoundary(
@@ -860,7 +874,7 @@ class _HeroStageState extends State<HeroStage>
               key: ValueKey(widget.video),
               asset: widget.video!,
               alignment: widget.alignment,
-              play: visibleInViewport && _foreground,
+              play: playing,
               cssFilter: art.artCssFilter,
             ),
           if (_domAmbient && _domReady)
@@ -868,7 +882,7 @@ class _HeroStageState extends State<HeroStage>
               key: ValueKey('ambient-${widget.rays > 0}'),
               haze: true,
               rays: widget.rays,
-              play: visibleInViewport && _foreground,
+              play: playing,
               cssFilter: art.artCssFilter,
               clouds: ArtAssets.clouds,
             ),
@@ -906,6 +920,18 @@ class _HeroStageState extends State<HeroStage>
             ),
         ]),
       ),
+    );
+    if (!_canAnimate) return stage;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        stage,
+        PositionedDirectional(
+          bottom: 12,
+          end: 12,
+          child: HeroMotionToggle(paused: paused, onToggle: toggleUserMotionPaused),
+        ),
+      ],
     );
   }
 }

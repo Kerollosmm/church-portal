@@ -30,6 +30,7 @@ export 'assistant_session.dart'
         computeEffectiveRemaining;
 
 const Map<String, List<String>> _assistantStrings = {
+  'askInputLabel': ['سؤالك', 'Your question'],
   'askHint': ['اكتب سؤالك… مثل: متى قداس الجمعة؟', 'Type your question… e.g. When is the Friday liturgy?'],
   'askDisclaimer': ['إجابات آلية قد تحتوي أخطاء — تأكد بالاتصال بالكنيسة.', 'Automated answers may contain mistakes — confirm by calling the church.'],
   'askError': ['تعذّر الحصول على إجابة الآن. حاول مرة أخرى.', 'Could not get an answer right now. Please try again.'],
@@ -407,16 +408,19 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
                 if (caption != null)
                   Padding(
                     padding: const EdgeInsets.only(bottom: 6),
-                    child: quotaExhausted
-                        ? _limitReachedBanner(context, caption, features)
-                        : Text(
-                            caption,
-                            key: const Key('askQuotaCaption'),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            textAlign: TextAlign.center,
-                            style: Theme.of(context).textTheme.bodySmall?.copyWith(color: context.pal.muted),
-                          ),
+                    child: Semantics(
+                      liveRegion: true,
+                      child: quotaExhausted
+                          ? _limitReachedBanner(context, caption, features)
+                          : Text(
+                              caption,
+                              key: const Key('askQuotaCaption'),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              textAlign: TextAlign.center,
+                              style: Theme.of(context).textTheme.bodySmall?.copyWith(color: context.pal.muted),
+                            ),
+                    ),
                   ),
                 Row(children: [
                   Expanded(
@@ -429,7 +433,11 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
                       maxLines: 4,
                       textInputAction: TextInputAction.send,
                       onSubmitted: disabled ? null : (_) => _send(),
-                      decoration: InputDecoration(hintText: context.tr('askHint'), counterText: ''),
+                      decoration: InputDecoration(
+                        labelText: context.tr('askInputLabel'),
+                        hintText: context.tr('askHint'),
+                        counterText: '',
+                      ),
                     ),
                   ),
                   const SizedBox(width: 8),
@@ -535,9 +543,7 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
   }) {
     final displayText = m.resolveText(context);
     final actions = m.user ? const <Widget>[] : _failureActions(m, index: index, session: session, church: church, features: features);
-    return Align(
-      alignment: m.user ? AlignmentDirectional.centerEnd : AlignmentDirectional.centerStart,
-      child: Container(
+    final bubble = Container(
         constraints: const BoxConstraints(maxWidth: 620),
         margin: const EdgeInsets.symmetric(vertical: 5),
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
@@ -570,7 +576,11 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
                   ],
                 ],
               ),
-      ),
+      );
+    final liveReply = !m.user && index >= 0;
+    return Align(
+      alignment: m.user ? AlignmentDirectional.centerEnd : AlignmentDirectional.centerStart,
+      child: liveReply ? Semantics(liveRegion: true, container: true, child: bubble) : bubble,
     );
   }
 

@@ -13,6 +13,7 @@ import '../../domain/models.dart';
 import '../../domain/reminders.dart' show isoDate;
 import '../../domain/season_verses.dart';
 import '../../state/providers.dart';
+import '../widgets/a11y.dart';
 import '../widgets/cards.dart';
 import '../widgets/common.dart';
 import '../widgets/item_image.dart';
@@ -921,21 +922,31 @@ class HeroVerse extends ConsumerWidget {
             container: true,
             label: context.tr('dailyVerse'),
             child: Column(children: [
-              HaloText(shown.rtl ? '«${shown.text}»' : '“${shown.text}”',
-                  key: const Key('dailyVerseText'),
-                  ground: ground,
-                  textAlign: TextAlign.center,
-                  textDirection: shown.rtl ? TextDirection.rtl : TextDirection.ltr,
-                  style: AppFonts.script(
-                      size: shown.rtl ? (narrow ? 20 : 24) : (narrow ? 18 : 22),
-                      color: context.pal.ink,
-                      height: shown.rtl ? 1.8 : 1.5)),
-              if (reference.isNotEmpty)
-                HaloText(reference,
-                    key: const Key('dailyVerseRef'),
+              Semantics(
+                attributedLabel: !context.isAr && shown.rtl
+                    ? localizedAttributedString('«${shown.text}»', locale: const Locale('ar'))
+                    : null,
+                child: HaloText(shown.rtl ? '«${shown.text}»' : '“${shown.text}”',
+                    key: const Key('dailyVerseText'),
                     ground: ground,
-                    textDirection: shown.rtl || reference != verse.refEn.trim() ? TextDirection.rtl : TextDirection.ltr,
-                    style: TextStyle(color: context.pal.goldText, fontSize: 13, fontWeight: FontWeight.w700)),
+                    textAlign: TextAlign.center,
+                    textDirection: shown.rtl ? TextDirection.rtl : TextDirection.ltr,
+                    style: AppFonts.script(
+                        size: shown.rtl ? (narrow ? 20 : 24) : (narrow ? 18 : 22),
+                        color: context.pal.ink,
+                        height: shown.rtl ? 1.8 : 1.5)),
+              ),
+              if (reference.isNotEmpty)
+                Semantics(
+                  attributedLabel: !context.isAr && (shown.rtl || reference != verse.refEn.trim())
+                      ? localizedAttributedString(reference, locale: const Locale('ar'))
+                      : null,
+                  child: HaloText(reference,
+                      key: const Key('dailyVerseRef'),
+                      ground: ground,
+                      textDirection: shown.rtl || reference != verse.refEn.trim() ? TextDirection.rtl : TextDirection.ltr,
+                      style: TextStyle(color: context.pal.goldText, fontSize: 13, fontWeight: FontWeight.w700)),
+                ),
             ]),
           ),
         ),
