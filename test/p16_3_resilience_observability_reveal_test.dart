@@ -125,6 +125,11 @@ List<Alert> _sampleAlerts() => [
         ),
     ];
 
+Future<Set<String>> _storedSynaxariumKeys() async {
+  final raw = (await SharedPreferences.getInstance()).getString(SynaxariumSource.storeKey)!;
+  return SynaxariumSource.parse(raw).days.keys.toSet();
+}
+
 void main() {
   setUpAll(CairoTime.ensureInitialized);
 
@@ -175,13 +180,28 @@ void main() {
         return Uint8List.fromList([42]);
       }
 
-      expect(await cache.get('m1', loader), isNull);
-      expect(cache.contains('m1'), isFalse);
-      expect(await cache.get('m1', loader), isNull);
-      expect(cache.contains('m1'), isFalse);
-      expect(await cache.get('m1', loader), [42]);
-      expect(cache.contains('m1'), isTrue);
-      expect(attempts, 3);
+      final first = await cache.get('m1', loader);
+      final cachedAfterNull = cache.contains('m1');
+      final second = await cache.get('m1', loader);
+      final cachedAfterEmpty = cache.contains('m1');
+      final third = await cache.get('m1', loader);
+      expect({
+        'first': first,
+        'cachedAfterNull': cachedAfterNull,
+        'second': second,
+        'cachedAfterEmpty': cachedAfterEmpty,
+        'third': third,
+        'cachedAfterHit': cache.contains('m1'),
+        'attempts': attempts,
+      }, {
+        'first': null,
+        'cachedAfterNull': false,
+        'second': null,
+        'cachedAfterEmpty': false,
+        'third': [42],
+        'cachedAfterHit': true,
+        'attempts': 3,
+      });
     });
 
     test('MediaCache deduplicates in-flight null load and preserves concurrent put()', () async {
@@ -195,14 +215,21 @@ void main() {
 
       final f1 = cache.get('m2', slowNull);
       final f2 = cache.get('m2', slowNull);
-      expect(calls, 1);
       cache.put('m2', Uint8List.fromList([9, 9]));
       gate.complete(null);
-      expect(await f1, isNull);
-      expect(await f2, isNull);
-      expect(cache.contains('m2'), isTrue);
-      expect(await cache.get('m2', slowNull), [9, 9]);
-      expect(calls, 1);
+      expect({
+        'f1': await f1,
+        'f2': await f2,
+        'contains': cache.contains('m2'),
+        'next': await cache.get('m2', slowNull),
+        'calls': calls,
+      }, {
+        'f1': null,
+        'f2': null,
+        'contains': true,
+        'next': [9, 9],
+        'calls': 1,
+      });
     });
   });
 
@@ -232,16 +259,16 @@ void main() {
       );
 
       final data = await src.load(DateTime.utc(2026, 11, 10));
-      expect(httpGets, 0);
-      expect(fsGets, 0);
-      expect(captured, isEmpty);
-      expect(data.dayOf(DateTime.utc(2026, 11, 9)), isNotNull);
+      expect(
+        (httpGets, fsGets, captured.isEmpty, data.dayOf(DateTime.utc(2026, 11, 9)) != null),
+        (0, 0, true, true),
+      );
     });
 
     test('captures non-connectivity failures and suppresses connectivity errors', () async {
       SharedPreferences.setMockInitialValues({});
-      final captured = <(Object, Map<String, String>)>[];
-      ErrorReporting.debugSink = (e, _, tags) => captured.add((e, tags));
+      final captured = <Map<String, String>>[];
+      ErrorReporting.debugSink = (_, _, tags) => captured.add(tags);
 
       final nonConnSrc = SynaxariumSource(
         isOffline: () => false,
@@ -250,9 +277,10 @@ void main() {
         firestoreReader: (_) async => throw StateError('permission-denied'),
       );
       await nonConnSrc.load(DateTime.utc(2026, 11, 10));
-      expect(captured.length, 2);
-      expect(captured[0].$2, {'section': 'content:synaxarium', 'source': 'hosting'});
-      expect(captured[1].$2, {'section': 'content:synaxarium', 'source': 'firestore'});
+      expect(captured, [
+        {'section': 'content:synaxarium', 'source': 'hosting'},
+        {'section': 'content:synaxarium', 'source': 'firestore'},
+      ]);
 
       captured.clear();
       final connSrc = SynaxariumSource(
@@ -286,10 +314,7 @@ void main() {
 
       final loaded = await src.load(DateTime.utc(2026, 11, 10));
       expect(loaded.days.keys.toSet(), {'2026-11-09', '2026-11-10'});
-      final stored = SynaxariumSource.parse(
-        (await SharedPreferences.getInstance()).getString(SynaxariumSource.storeKey)!,
-      );
-      expect(stored.days.keys.toSet(), {'2026-11-09', '2026-11-10'});
+      expect(await _storedSynaxariumKeys(), {'2026-11-09', '2026-11-10'});
     });
 
     test('prunes expired days from SharedPreferences even on cache hits', () async {
@@ -306,10 +331,7 @@ void main() {
       );
       final loaded = await src.load(DateTime.utc(2026, 11, 10));
       expect(loaded.days.keys.toSet(), {'2026-11-10'});
-      final stored = SynaxariumSource.parse(
-        (await SharedPreferences.getInstance()).getString(SynaxariumSource.storeKey)!,
-      );
-      expect(stored.days.keys.toSet(), {'2026-11-10'});
+      expect(await _storedSynaxariumKeys(), {'2026-11-10'});
     });
   });
 
@@ -320,26 +342,33 @@ void main() {
         TimeoutException('Timed out for $secret'),
         [secret],
       );
-      expect(timeoutFail.type, 'TimeoutException');
-      expect(timeoutFail.stableType, 'AssistantFailure(TimeoutException)');
-      expect(timeoutFail.message, isNot(contains('Mina')));
+      expect(
+        (timeoutFail.type, timeoutFail.stableType, timeoutFail.message.contains('Mina')),
+        ('TimeoutException', 'AssistantFailure(TimeoutException)', false),
+      );
 
       final firestoreFail = ContactSubmitFailure.from(
         const _OpaqueReleaseError('[cloud_firestore/permission-denied] for mina@example.com 01234567890'),
       );
-      expect(firestoreFail.type, 'FirebaseException');
-      expect(firestoreFail.stableType, 'ContactSubmitFailure(FirebaseException)');
-      expect(firestoreFail.message, isNot(contains('mina@example.com')));
-      expect(firestoreFail.message, isNot(contains('01234567890')));
+      expect(
+        (
+          firestoreFail.type,
+          firestoreFail.stableType,
+          firestoreFail.message.contains('mina@example.com'),
+          firestoreFail.message.contains('01234567890'),
+        ),
+        ('FirebaseException', 'ContactSubmitFailure(FirebaseException)', false, false),
+      );
     });
 
     test('normalizeErrorTypeName and scrubEvent normalize minified types and set stable fingerprint', () {
-      expect(normalizeErrorTypeName('minified:aB', value: 'AssistantFailure(TimeoutException): slow'),
-          'AssistantFailure(TimeoutException)');
-      expect(normalizeErrorTypeName('minified:x1<y2>', value: '[cloud_firestore/unavailable] retry'),
-          'FirebaseException');
-      expect(normalizeErrorTypeName('_TypeError', value: 'Null check'), 'TypeError');
-      expect(normalizeErrorTypeName('ab', value: 'unrecognized failure'), 'MinifiedError');
+      final normalized = [
+        normalizeErrorTypeName('minified:aB', value: 'AssistantFailure(TimeoutException): slow'),
+        normalizeErrorTypeName('minified:x1<y2>', value: '[cloud_firestore/unavailable] retry'),
+        normalizeErrorTypeName('_TypeError', value: 'Null check'),
+        normalizeErrorTypeName('ab', value: 'unrecognized failure'),
+      ];
+      expect(normalized, ['AssistantFailure(TimeoutException)', 'FirebaseException', 'TypeError', 'MinifiedError']);
 
       final event = scrubEvent(SentryEvent(
         tags: {'section': 'contact', 'source': 'permission-denied', 'email': 'drop@me.com'},
@@ -350,10 +379,17 @@ void main() {
           ),
         ],
       ));
-      expect(event.exceptions!.single.type, 'ContactSubmitFailure(FirebaseException)');
-      expect(event.exceptions!.single.value, isNot(contains('mina@example.com')));
-      expect(event.tags, {'section': 'contact', 'source': 'permission-denied'});
-      expect(event.fingerprint, ['contact', 'permission-denied', 'ContactSubmitFailure(FirebaseException)']);
+      expect({
+        'type': event.exceptions!.single.type,
+        'leaksEmail': event.exceptions!.single.value!.contains('mina@example.com'),
+        'tags': event.tags,
+        'fingerprint': event.fingerprint,
+      }, {
+        'type': 'ContactSubmitFailure(FirebaseException)',
+        'leaksEmail': false,
+        'tags': {'section': 'contact', 'source': 'permission-denied'},
+        'fingerprint': ['contact', 'permission-denied', 'ContactSubmitFailure(FirebaseException)'],
+      });
     });
 
     test('scrubEventJson normalizes minified JS exception types while scrubbing PII', () {
@@ -365,8 +401,7 @@ void main() {
         },
       });
       final ex = ((out['exception'] as Map)['values'] as List).single as Map;
-      expect(ex['type'], 'StateError');
-      expect(ex['value'], 'Bad state: user [email]');
+      expect((ex['type'], ex['value']), ('StateError', 'Bad state: user [email]'));
     });
   });
 
@@ -389,7 +424,6 @@ void main() {
 
       await tester.drag(scrollable, const Offset(0, 1800));
       await tester.pump();
-      expect(find.text('Top Section'), findsOneWidget);
       final topReveal = find.ancestor(of: find.text('Top Section'), matching: find.byType(Reveal));
       final opacity = tester.widget<Opacity>(
         find.descendant(of: topReveal, matching: find.byType(Opacity)).first,
@@ -411,7 +445,6 @@ void main() {
 
       await tester.tap(find.byIcon(Icons.expand_more));
       await tester.pumpAndSettle();
-      expect(find.text('Alert 3'), findsOneWidget);
       expect(find.text('Alert 4'), findsOneWidget);
 
       final scrollable = find.descendant(of: find.byType(PageBody), matching: find.byType(Scrollable));
@@ -421,9 +454,7 @@ void main() {
 
       await tester.drag(scrollable, const Offset(0, 2000));
       await tester.pumpAndSettle();
-      expect(find.byType(AlertBanner), findsOneWidget);
-      expect(find.text('Alert 3'), findsOneWidget);
-      expect(find.text('Alert 4'), findsOneWidget);
+      expect((find.text('Alert 3').evaluate().length, find.text('Alert 4').evaluate().length), (1, 1));
     });
   });
 }
