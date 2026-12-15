@@ -3,9 +3,15 @@ import 'dart:io';
 
 import 'package:church_portal/core/theme.dart';
 import 'package:church_portal/data/app_updater.dart';
+import 'package:church_portal/data/content_repository.dart';
+import 'package:church_portal/data/seed_data.dart';
 import 'package:church_portal/domain/app_update.dart';
+import 'package:church_portal/domain/cairo_time.dart';
+import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/state/providers.dart';
+import 'package:church_portal/ui/widgets/app_shell.dart';
 import 'package:church_portal/ui/widgets/update_banner.dart';
+import 'package:church_portal/ui/widgets/update_banner_io.dart' as update_banner_io;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -71,14 +77,24 @@ void main() {
       expect(decision.targetBuild, 3);
     });
 
-    test('respects user dismissal when not forced', () {
+    test('ignores dismissedBuild so optional updates remain visible until installed build >= manifest build', () {
       final decision = decideUpdate(
         currentBuild: 1,
         installApkBuild: 3,
         manifest: sampleManifest,
         dismissedBuild: 3,
       );
-      expect(decision.hasUpdate, isFalse);
+      expect(decision.hasUpdate, isTrue);
+      expect(decision.forced, isFalse);
+      expect(decision.targetBuild, 3);
+
+      final upToDate = decideUpdate(
+        currentBuild: 3,
+        installApkBuild: 3,
+        manifest: sampleManifest,
+        dismissedBuild: 3,
+      );
+      expect(upToDate.hasUpdate, isFalse);
     });
 
     test('ignores dismissal when currentBuild < minSupportedBuild (forced)', () {
@@ -295,6 +311,224 @@ void main() {
       }
     });
   });
+
+  group('parseUpdateReleaseNotes (ADR-200)', () {
+    test('strips "# ملاحظات الإصدار (Release Notes)" and cleans bullets and inline markdown', () {
+      const raw = '''
+# ملاحظات الإصدار (Release Notes)
+
+- تحسين **عرض شريط التحديث**
+* إصلاح `الخطوط` في القراءة
+• استقرار أفضل
+''';
+      final lines = update_banner_io.parseUpdateReleaseNotes(raw);
+      expect(lines.length, 3);
+      expect(lines.every((l) => l.kind == update_banner_io.UpdateNoteKind.bullet), isTrue);
+      expect(lines.map((l) => l.text).toList(), [
+        'تحسين عرض شريط التحديث',
+        'إصلاح الخطوط في القراءة',
+        'استقرار أفضل',
+      ]);
+    });
+
+    test('strips redundant headings and removes leading # from custom subheadings', () {
+      const raw = '''
+## Release Notes
+### تحسينات الأداء
+- تسريع التحميل
+''';
+      final lines = update_banner_io.parseUpdateReleaseNotes(raw);
+      expect(lines.length, 2);
+      expect(lines[0].kind, update_banner_io.UpdateNoteKind.heading);
+      expect(lines[0].text, 'تحسينات الأداء');
+      expect(lines[1].kind, update_banner_io.UpdateNoteKind.bullet);
+      expect(lines[1].text, 'تسريع التحميل');
+    });
+
+    test('returns empty list when notes contain only a redundant heading', () {
+      expect(update_banner_io.parseUpdateReleaseNotes('# ملاحظات الإصدار (Release Notes)'), isEmpty);
+      expect(update_banner_io.parseUpdateReleaseNotes('## Release Notes:'), isEmpty);
+      expect(update_banner_io.parseUpdateReleaseNotes('   '), isEmpty);
+    });
+
+    test('preserves plain-text notes verbatim', () {
+      final lines = update_banner_io.parseUpdateReleaseNotes('ملاحظات الإصدار التجريبية');
+      expect(lines.length, 1);
+      expect(lines.first.kind, update_banner_io.UpdateNoteKind.paragraph);
+      expect(lines.first.text, 'ملاحظات الإصدار التجريبية');
+    });
+  });
+
+  group('UpdateBanner SealTab clearance & RTL/LTR layout (ADR-200)', () {
+    setUpAll(CairoTime.ensureInitialized);
+
+    testWidgets('banner text never overlaps SealTab across 320, 400, and 1400 px in RTL and LTR', (tester) async {
+      const decision = UpdateDecision(
+        hasUpdate: true,
+        forced: false,
+        targetVersion: '1.1.0',
+        targetBuild: 11,
+        notesAr: '# ملاحظات الإصدار (Release Notes)\n- تحسينات جديدة',
+        notesEn: '# Release Notes\n- New improvements',
+        asset: ApkAsset(url: 'https://example.com/app.apk', sha256: 'abc', size: 18500000),
+      );
+
+      for (final width in const [320.0, 400.0, 1400.0]) {
+        for (final locale in const [Locale('ar'), Locale('en')]) {
+          tester.view.physicalSize = Size(width, 800);
+          tester.view.devicePixelRatio = 1.0;
+
+          await tester.pumpWidget(
+            ProviderScope(
+              key: ValueKey('shell-banner-$width-$locale'),
+              overrides: [
+                repositoryProvider.overrideWithValue(SeedRepository(SeedData(const {}))),
+                featuresProvider.overrideWithValue(FeatureSettings.defaults),
+                featuresReadyProvider.overrideWithValue(true),
+                nowProvider.overrideWith((ref) => Stream.value(CairoTime.at(2026, 11, 7, 10 * 60))),
+                updateDecisionProvider.overrideWith((ref) async => decision),
+              ],
+              child: MaterialApp(
+                locale: locale,
+                theme: buildTheme(locale),
+                supportedLocales: const [Locale('ar'), Locale('en')],
+                localizationsDelegates: GlobalMaterialLocalizations.delegates,
+                home: const AppShell(
+                  location: '/',
+                  isWeb: false,
+                  child: SizedBox.expand(),
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          final sealFinder = find.byKey(const Key('sealTab'));
+          final textFinder = find.byKey(const Key('updateBannerText'));
+          expect(sealFinder, findsOneWidget, reason: 'w=$width locale=$locale');
+          expect(textFinder, findsOneWidget, reason: 'w=$width locale=$locale');
+          expect(find.byKey(const Key('dismissUpdateButton')), findsNothing, reason: 'w=$width locale=$locale');
+
+          final sealRect = tester.getRect(sealFinder);
+          final textRect = tester.getRect(textFinder);
+          expect(
+            sealRect.overlaps(textRect),
+            isFalse,
+            reason: 'SealTab $sealRect must not overlap UpdateBanner text $textRect at $width px ($locale)',
+          );
+          expect(tester.takeException(), isNull, reason: 'w=$width locale=$locale');
+        }
+      }
+      tester.view.reset();
+    });
+  });
+
+  group('UpdateSheet polished notes, download & installing states (ADR-200)', () {
+    testWidgets('strips markdown release-notes heading and renders clean bullets', (tester) async {
+      const decision = UpdateDecision(
+        hasUpdate: true,
+        forced: false,
+        targetVersion: '1.1.0',
+        targetBuild: 11,
+        notesAr: '# ملاحظات الإصدار (Release Notes)\n\n- إصلاح شريط التحديث\n- تحسين شاشة التحميل',
+        notesEn: '# Release Notes\n\n- Fix update banner\n- Polish download screen',
+        asset: ApkAsset(url: 'https://example.com/app.apk', sha256: 'abc', size: 18500000),
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            locale: const Locale('ar'),
+            theme: buildTheme(const Locale('ar')),
+            supportedLocales: const [Locale('ar'), Locale('en')],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            home: const Scaffold(
+              body: SingleChildScrollView(
+                child: UpdateSheet(decision: decision, autoStart: false),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('updateReleaseNotesCard')), findsOneWidget);
+      expect(find.textContaining('#'), findsNothing);
+      expect(find.textContaining('ملاحظات الإصدار'), findsNothing);
+      expect(find.text('إصلاح شريط التحديث'), findsOneWidget);
+      expect(find.text('تحسين شاشة التحميل'), findsOneWidget);
+    });
+
+    testWidgets('renders polished downloading badge and installing card in AR and EN', (tester) async {
+      const decision = UpdateDecision(
+        hasUpdate: true,
+        forced: false,
+        targetVersion: '1.1.0',
+        targetBuild: 11,
+        notesAr: '# ملاحظات الإصدار (Release Notes)\n- تحسينات جديدة',
+        notesEn: '# Release Notes\n- New improvements',
+        asset: ApkAsset(url: 'https://example.com/app.apk', sha256: 'abc', size: 20 * 1024 * 1024),
+      );
+
+      for (final (locale, expectedInstalling, expectedHint) in const [
+        (Locale('ar'), 'جارٍ فتح مُثبّت التحديث...', 'اتبع تعليمات النظام لإكمال التثبيت.'),
+        (Locale('en'), 'Opening update installer...', 'Follow the system prompt to finish installing.'),
+      ]) {
+        final ctrl = StreamController<UpdateDownloadProgress>.broadcast();
+        addTearDown(ctrl.close);
+        final installCompleter = Completer<void>();
+        final updater = _ProgressAndInstallStubUpdater(ctrl.stream, installCompleter.future);
+
+        await tester.pumpWidget(
+          ProviderScope(
+            key: ValueKey('polished-states-$locale'),
+            overrides: [appUpdaterProvider.overrideWithValue(updater)],
+            child: MaterialApp(
+              locale: locale,
+              theme: buildTheme(locale),
+              supportedLocales: const [Locale('ar'), Locale('en')],
+              localizationsDelegates: GlobalMaterialLocalizations.delegates,
+              home: const Scaffold(
+                body: SingleChildScrollView(
+                  child: UpdateSheet(decision: decision, autoStart: true),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        ctrl.add(const UpdateDownloadProgress(
+          downloadedBytes: 10 * 1024 * 1024,
+          totalBytes: 20 * 1024 * 1024,
+          percent: 0.5,
+        ));
+        await tester.pump();
+        await tester.pump();
+
+        expect(find.byKey(const Key('updateDownloadingCard')), findsOneWidget);
+        expect(find.byKey(const Key('updateDownloadPercentBadge')), findsOneWidget);
+        expect(find.text('50%'), findsOneWidget);
+        expect(find.byKey(const Key('cancelDownloadButton')), findsOneWidget);
+
+        // Complete download to enter installing state.
+        ctrl.add(const UpdateDownloadProgress(
+          downloadedBytes: 20 * 1024 * 1024,
+          totalBytes: 20 * 1024 * 1024,
+          percent: 1.0,
+          isDone: true,
+          filePath: '/tmp/app.apk',
+        ));
+        await tester.pump();
+        await tester.pump();
+
+        expect(find.byKey(const Key('updateInstallingCard')), findsOneWidget);
+        expect(find.text(expectedInstalling), findsOneWidget);
+        expect(find.text(expectedHint), findsOneWidget);
+        expect(tester.takeException(), isNull);
+        installCompleter.complete();
+      }
+    });
+  });
 }
 
 class _ProgressStubUpdater extends AppUpdater {
@@ -308,4 +542,16 @@ class _ProgressStubUpdater extends AppUpdater {
     void Function()? onCancel,
   }) =>
       _stream;
+}
+
+class _ProgressAndInstallStubUpdater extends _ProgressStubUpdater {
+  final Future<void> _installFuture;
+  _ProgressAndInstallStubUpdater(super.stream, this._installFuture);
+
+  @override
+  Future<bool> canRequestPackageInstalls() async => true;
+
+  @override
+  Future<void> installDownloadedUpdate(String filePath, {String? expectedCertSha256}) =>
+      _installFuture;
 }

@@ -181,8 +181,9 @@ String shippedApkAbi(String raw) {
 /// Evaluates whether an update banner should be shown to the user.
 ///
 /// `/app/android/version.json` ([manifest]) is the single source of truth for
-/// Android updates (ADR-192); [installApkBuild] is retained as an optional
-/// parameter for call-site compatibility and does not gate the decision.
+/// Android updates (ADR-192); [installApkBuild] and [dismissedBuild] are
+/// retained as optional parameters for call-site compatibility and do not
+/// suppress an available update (ADR-200).
 UpdateDecision decideUpdate({
   required int currentBuild,
   int? installApkBuild,
@@ -195,11 +196,6 @@ UpdateDecision decideUpdate({
   }
 
   final isForced = currentBuild < manifest.minSupportedBuild;
-
-  // If dismissed for this build and not forced, respect user dismissal.
-  if (!isForced && dismissedBuild != null && dismissedBuild == manifest.build) {
-    return UpdateDecision.none;
-  }
 
   // Pick the split this device can install over the one it already has.
   final key = shippedApkAbi(abi);

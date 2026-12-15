@@ -8,11 +8,15 @@ class UpdateBanner extends StatelessWidget {
   final UpdateDecision? decision;
   final bool autoStartDownload;
   final bool hideBanner;
+  final double startInset;
+  final double topInset;
   const UpdateBanner({
     super.key,
     this.decision,
     this.autoStartDownload = true,
     this.hideBanner = false,
+    this.startInset = 0.0,
+    this.topInset = 0.0,
   });
 
   static Future<void> showUpdateSheet(

@@ -744,7 +744,16 @@ class _AppShellState extends ConsumerState<AppShell> {
         // Today layer (ADR-040): while the church is streaming,
         // the live banner sits above every page.
         Column(children: [
-          if (!kIsWeb) UpdateBanner(hideBanner: focusMode),
+          if (!kIsWeb)
+            UpdateBanner(
+              hideBanner: focusMode,
+              startInset: (!wide && (tabStart + tabW + 10.0) > width * 0.28)
+                  ? 0.0
+                  : tabStart + tabW + (wide ? 14.0 : 10.0),
+              topInset: (!wide && (tabStart + tabW + 10.0) > width * 0.28)
+                  ? (tabH - 64.0).clamp(0.0, double.infinity)
+                  : 0.0,
+            ),
           AnimatedSize(
             duration: const Duration(milliseconds: 250),
             curve: Curves.easeInOut,
