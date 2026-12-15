@@ -78,14 +78,9 @@ Future<void> showReminderSheet(
   bool? isWeb,
 }) {
   registerStrings(reminderSheetStrings);
-  final pal = context.pal;
   return showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
-    backgroundColor: pal.surface,
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-    ),
     builder: (ctx) => _ReminderConfigSheet(
       eventKey: eventKey,
       occurrence: occurrence,
@@ -935,7 +930,7 @@ class MyRemindersSection extends ConsumerWidget {
                                   padding: const EdgeInsets.only(top: 4),
                                   child: Text(
                                     context.tr('remindOccurrenceEvery'),
-                                    style: TextStyle(fontSize: 11, color: pal.goldText, fontWeight: FontWeight.bold),
+                                    style: TextStyle(fontSize: 12, color: pal.goldText, fontWeight: FontWeight.bold),
                                   ),
                                 ),
                             ],

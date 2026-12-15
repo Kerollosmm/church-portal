@@ -1881,9 +1881,9 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
               Row(children: [
                 Expanded(
                   child: Text(en ? 'Sts Maximus & Domadius Church' : 'كنيسة القديسين مكسيموس ودوماديوس',
-                      maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11.5, color: context.pal.muted)),
+                      maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: context.pal.muted)),
                 ),
-                Text(en ? 'now' : 'الآن', style: TextStyle(fontSize: 11, color: context.pal.muted)),
+                Text(en ? 'now' : 'الآن', style: TextStyle(fontSize: 12, color: context.pal.muted)),
               ]),
               const SizedBox(height: 3),
               Text(title.isEmpty ? context.tr('nm_previewTitle') : title,
@@ -2139,7 +2139,7 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(color: context.pal.surfaceAlt.withValues(alpha: 0.5), borderRadius: BorderRadius.circular(10)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text(context.tr('nm_sampleLabel'), style: TextStyle(fontSize: 11.5, color: context.pal.muted)),
+        Text(context.tr('nm_sampleLabel'), style: TextStyle(fontSize: 12, color: context.pal.muted)),
         const SizedBox(height: 2),
         Text(title, style: const TextStyle(fontWeight: FontWeight.bold)),
         Text(body, style: TextStyle(color: context.pal.muted, fontSize: 13)),
@@ -2290,7 +2290,7 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
           ]),
         ),
         const SizedBox(width: 8),
-        _PhasePill(label: label, color: color, icon: icon, iconSize: 13, fontSize: 11.5, gap: 3),
+        _PhasePill(label: label, color: color, icon: icon, iconSize: 13, fontSize: 12, gap: 3),
       ]),
     );
   }

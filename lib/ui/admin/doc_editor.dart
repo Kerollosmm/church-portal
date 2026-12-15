@@ -2925,7 +2925,7 @@ class DocEditorState extends State<DocEditor> {
         Padding(
           padding: const EdgeInsets.only(top: 4),
           child: Text(context.tr('imageUploadUnavailable'),
-              style: TextStyle(color: context.pal.muted, fontSize: 11)),
+              style: TextStyle(color: context.pal.muted, fontSize: 12)),
         ),
     ]);
     return InputDecorator(
@@ -2951,7 +2951,7 @@ class DocEditorState extends State<DocEditor> {
             key: const Key('imageAltInput'),
             controller: _text[f.key],
             maxLength: MediaLimits.maxAltLength,
-            decoration: InputDecoration(labelText: context.tr('imageAlt'), counterText: ''),
+            decoration: InputDecoration(labelText: context.tr('imageAlt')),
           ),
         ],
       ]),
@@ -3191,7 +3191,7 @@ class DocEditorState extends State<DocEditor> {
           Padding(
             padding: const EdgeInsets.only(top: 4),
             child: Text(context.tr('imageUploadUnavailable'),
-                style: TextStyle(color: context.pal.muted, fontSize: 11)),
+                style: TextStyle(color: context.pal.muted, fontSize: 12)),
           ),
       ]),
     );
@@ -3222,7 +3222,7 @@ class DocEditorState extends State<DocEditor> {
         key: ValueKey('galleryAlt-$i'),
         controller: g.alt,
         maxLength: MediaLimits.maxAltLength,
-        decoration: InputDecoration(labelText: context.tr('imageAlt'), counterText: ''),
+        decoration: InputDecoration(labelText: context.tr('imageAlt')),
       ),
       const SizedBox(height: 4),
       Wrap(spacing: 4, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
@@ -3462,7 +3462,6 @@ class DocEditorState extends State<DocEditor> {
       maxLength: qDef.effectiveMaxLength,
       decoration: InputDecoration(
         labelText: _label(qDef),
-        counterText: '',
         isDense: true,
       ),
       validator: (v) => _validate(qDef, v),
@@ -3474,7 +3473,6 @@ class DocEditorState extends State<DocEditor> {
       maxLength: aDef.effectiveMaxLength,
       decoration: InputDecoration(
         labelText: _label(aDef),
-        counterText: '',
         isDense: true,
       ),
       validator: (v) => _validate(aDef, v),

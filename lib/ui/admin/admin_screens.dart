@@ -2310,7 +2310,7 @@ class _AdminsScreenState extends State<AdminsScreen> {
         ),
         // The role menu, status switch, expiry picker and remove button wrap cleanly (phones / large text).
         subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          SelectableText('${context.tr('adminAccountId')}: ${a.id}', style: const TextStyle(fontSize: 11)),
+          SelectableText('${context.tr('adminAccountId')}: ${a.id}', style: const TextStyle(fontSize: 12)),
           const SizedBox(height: 6),
           Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
             // Long role labels ellipsize instead of overflowing at 320 px / 200%.

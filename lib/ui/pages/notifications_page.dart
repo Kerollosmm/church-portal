@@ -323,7 +323,6 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(context.tr('notificationsSyncFailed')),
-          behavior: SnackBarBehavior.floating,
         ),
       );
     }
@@ -413,7 +412,6 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
             ScaffoldMessenger.of(context).showSnackBar(
               SnackBar(
                 content: Text(context.tr('notificationsRegisterFailed')),
-                behavior: SnackBarBehavior.floating,
               ),
             );
           }
@@ -550,7 +548,7 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
               ),
             ),
 
-          const SizedBox(height: 20),
+          const SizedBox(height: 16),
 
           // Per-type toggles section
           Text(
@@ -732,7 +730,6 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
                       ScaffoldMessenger.of(context).showSnackBar(
                         SnackBar(
                           content: Text(context.tr('notificationsLinkCopied')),
-                          behavior: SnackBarBehavior.floating,
                         ),
                       );
                     }
@@ -773,9 +770,11 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
                 children: [
                   Icon(Icons.apple, color: pal.goldText, size: 22),
                   const SizedBox(width: 8),
-                  Text(
-                    context.tr('notificationsIosNeedsInstallTitle'),
-                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: pal.ink),
+                  Expanded(
+                    child: Text(
+                      context.tr('notificationsIosNeedsInstallTitle'),
+                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: pal.ink),
+                    ),
                   ),
                 ],
               ),
@@ -977,7 +976,6 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
                             ScaffoldMessenger.of(context).showSnackBar(
                               SnackBar(
                                 content: Text(context.tr('notificationsAllowedNow')),
-                                behavior: SnackBarBehavior.floating,
                               ),
                             );
                           }
@@ -985,7 +983,6 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
                           ScaffoldMessenger.of(context).showSnackBar(
                             SnackBar(
                               content: Text(context.tr('notificationsPermissionDisabled')),
-                              behavior: SnackBarBehavior.floating,
                             ),
                           );
                         }
@@ -1018,7 +1015,7 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
 
       case PushPermissionState.granted:
         return Container(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
           decoration: BoxDecoration(
             color: pal.success.withValues(alpha: 0.1),
             borderRadius: BorderRadius.circular(14),
@@ -1043,7 +1040,6 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
               );
               final testBtn = OutlinedButton.icon(
                 style: OutlinedButton.styleFrom(
-                  visualDensity: VisualDensity.compact,
                   foregroundColor: pal.primary,
                 ),
                 icon: const Icon(Icons.notifications_none, size: 16),
@@ -1194,7 +1190,6 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
                 ScaffoldMessenger.of(context).showSnackBar(
                   SnackBar(
                     content: Text(context.tr('notificationsPermissionDisabled')),
-                    behavior: SnackBarBehavior.floating,
                   ),
                 );
               }
@@ -1211,7 +1206,6 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
                 ScaffoldMessenger.of(context).showSnackBar(
                   SnackBar(
                     content: Text(context.tr('notificationsPermissionDisabled')),
-                    behavior: SnackBarBehavior.floating,
                   ),
                 );
               }
@@ -1277,7 +1271,6 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
         ..showSnackBar(
           SnackBar(
             content: Text(context.tr('quietHoursSameTimeError')),
-            behavior: SnackBarBehavior.floating,
           ),
         );
       return;

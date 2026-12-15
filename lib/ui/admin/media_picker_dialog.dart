@@ -335,7 +335,7 @@ class _MediaPickerTile extends StatelessWidget {
                       sizeText,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: context.pal.ink),
+                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: context.pal.ink),
                     ),
                     if (item.createdAt != null) ...[
                       const SizedBox(height: 2),
@@ -343,7 +343,7 @@ class _MediaPickerTile extends StatelessWidget {
                         fmtDate(item.createdAt!),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 11, color: context.pal.muted),
+                        style: TextStyle(fontSize: 12, color: context.pal.muted),
                       ),
                     ],
                     const SizedBox(height: 4),
@@ -358,7 +358,7 @@ class _MediaPickerTile extends StatelessWidget {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          fontSize: 10.5,
+                          fontSize: 12,
                           fontWeight: FontWeight.w600,
                           color: atRefLimit ? context.pal.alert : context.pal.primary,
                         ),

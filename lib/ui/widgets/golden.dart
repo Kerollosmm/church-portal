@@ -298,14 +298,16 @@ class PosterHeading extends StatelessWidget {
       crossAxisAlignment: cross,
       mainAxisSize: MainAxisSize.min,
       children: [
-        if (accent != null && accent!.isNotEmpty)
+        if (accent != null && accent!.isNotEmpty) ...[
           ExcludeSemantics(
             child: Text(
               accent!,
               textAlign: align,
-              style: AppFonts.script(size: size * 0.74, height: 1.1, color: context.pal.script).copyWith(shadows: shadows),
+              style: AppFonts.script(size: size * 0.74, height: 1.35, color: context.pal.script).copyWith(shadows: shadows),
             ),
           ),
+          const SizedBox(height: 4),
+        ],
         Semantics(
           header: true,
           child: Text(

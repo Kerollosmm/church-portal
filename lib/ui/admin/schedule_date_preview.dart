@@ -534,7 +534,7 @@ class _SeasonsSection extends StatelessWidget {
         ),
         child: Text(
           context.tr('previewUnannouncedSeason'),
-          style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: context.pal.goldText),
+          style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: context.pal.goldText),
         ),
       );
 }
@@ -714,7 +714,7 @@ Widget _startedYesterday(BuildContext context) => Container(
       ),
       child: Text(
         context.tr('previewStartedYesterday'),
-        style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: context.pal.primary),
+        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: context.pal.primary),
       ),
     );
 

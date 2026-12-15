@@ -350,7 +350,6 @@ class _NotificationHealthPageState extends ConsumerState<NotificationHealthPage>
         if (ok == false && actionKey != null)
           TextButton(
             onPressed: () => _triggerOemAction(actionKey),
-            style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
             child: Text(isAr ? 'إصلاح' : 'Fix'),
           ),
       ],
@@ -430,11 +429,11 @@ class _NotificationHealthPageState extends ConsumerState<NotificationHealthPage>
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         CircleAvatar(
-          radius: 11,
+          radius: 12,
           backgroundColor: pal.primary,
           child: Text(
             '$stepNumber',
-            style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: pal.onPrimary),
+            style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: pal.onPrimary),
           ),
         ),
         const SizedBox(width: 10),
@@ -455,8 +454,7 @@ class _NotificationHealthPageState extends ConsumerState<NotificationHealthPage>
                 const SizedBox(height: 6),
                 OutlinedButton(
                   style: OutlinedButton.styleFrom(
-                    visualDensity: VisualDensity.compact,
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                   ),
                   onPressed: () => _triggerOemAction(step.actionKey!),
                   child: Text(isAr ? 'افتح الإعدادات' : 'Open Settings', style: const TextStyle(fontSize: 12)),

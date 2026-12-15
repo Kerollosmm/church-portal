@@ -1290,6 +1290,7 @@ class SoftDeleteUndo {
     }
     final undoController = messenger.showSnackBar(
       SnackBar(
+        behavior: SnackBarBehavior.fixed,
         duration: _pending.window,
         persist: true,
         content: _UndoBarContent(

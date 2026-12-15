@@ -123,7 +123,8 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
       notifier.setBackgrounded(false);
       if (_scrollOnResume) {
         _scrollOnResume = false;
-        _scrollDown();
+        if (_scroll.hasClients) _scroll.jumpTo(_scroll.position.maxScrollExtent);
+        _scrollDown(jump: true);
       }
     }
   }
@@ -202,12 +203,13 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
     if (mounted) _scrollDown();
   }
 
-  void _scrollDown() {
+  void _scrollDown({bool jump = false}) {
     if (_inBackground) _scrollOnResume = true;
+    final instant = jump || _inBackground;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!_scroll.hasClients) return;
       final target = _scroll.position.maxScrollExtent;
-      if (_inBackground) {
+      if (instant) {
         _scroll.jumpTo(target);
       } else {
         _scroll.animateTo(target, duration: const Duration(milliseconds: 250), curve: Curves.easeOut);
@@ -293,18 +295,22 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
     final suggestions = cfg.visibleSuggestions(context.isAr, features.enabled);
     final welcome = cfg.welcome(context.isAr);
 
+    final header = CustomizablePageHeader(
+      pageKey: CustomizablePages.ask,
+      title: context.tr('askTitle'),
+      subtitle: context.tr('askDisclaimer'),
+      icon: Icons.auto_awesome_rounded,
+    );
+    final scrollHeader = MediaQuery.textScalerOf(context).scale(16) / 16 >= 1.4;
+
     return Column(children: [
-      CustomizablePageHeader(
-        pageKey: CustomizablePages.ask,
-        title: context.tr('askTitle'),
-        subtitle: context.tr('askDisclaimer'),
-        icon: Icons.auto_awesome_rounded,
-      ),
+      if (!scrollHeader) header,
       Expanded(
         child: Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 800),
             child: ListView(controller: _scroll, padding: const EdgeInsets.all(16), children: [
+              if (scrollHeader) ...[header, const SizedBox(height: 12)],
               const PageIntro(pageKey: CustomizablePages.ask),
               if (session.messages.isNotEmpty && !session.busy)
                 Align(
@@ -398,7 +404,7 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
           color: context.pal.surface,
           border: Border(top: BorderSide(color: context.pal.ornament.withValues(alpha: 0.4))),
         ),
-        padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+        padding: const EdgeInsets.fromLTRB(12, 6, 12, 6),
         child: Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 800),
@@ -436,7 +442,7 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
                       decoration: InputDecoration(
                         labelText: context.tr('askInputLabel'),
                         hintText: context.tr('askHint'),
-                        counterText: '',
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                       ),
                     ),
                   ),
@@ -481,7 +487,6 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
               OutlinedButton.icon(
                 key: const Key('askQuotaContactButton'),
                 style: OutlinedButton.styleFrom(
-                  visualDensity: VisualDensity.compact,
                   foregroundColor: context.pal.bar,
                   side: BorderSide(color: context.pal.ornament.withValues(alpha: 0.65)),
                   textStyle: const TextStyle(fontFamily: AppFonts.body, fontSize: 13, fontWeight: FontWeight.w600),
@@ -596,7 +601,6 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
       foregroundColor: context.pal.bar,
       side: BorderSide(color: context.pal.ornament.withValues(alpha: 0.65)),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-      visualDensity: VisualDensity.compact,
       textStyle: const TextStyle(fontFamily: AppFonts.body, fontSize: 13, fontWeight: FontWeight.w500),
     );
     final phone = church != null && church.phones.isNotEmpty ? church.phones.first.number.trim() : '';
@@ -610,7 +614,6 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
             backgroundColor: context.pal.bar,
             foregroundColor: context.pal.onBar,
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-            visualDensity: VisualDensity.compact,
             textStyle: const TextStyle(fontFamily: AppFonts.body, fontSize: 13, fontWeight: FontWeight.w600),
           ),
           onPressed: session.busy ? null : () => _retryAt(index, m.retryQuestion!),
