@@ -280,7 +280,7 @@ void main() {
       final f = AssistantFailure.from(Exception('Bad request for prompt "$_question"'), [_question]);
       expect(f.toString(), isNot(contains('Marina')));
       expect(f.toString(), contains('[redacted]'));
-      expect(f.type, '_Exception');
+      expect(f.type, 'Exception');
     });
   });
 

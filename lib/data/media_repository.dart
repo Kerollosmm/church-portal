@@ -9,6 +9,7 @@
 // Switching to Cloud Storage after a Blaze upgrade: see ADR-017 in
 // docs/memory-bank/10-decisions-and-history.md.
 
+import 'dart:async' show TimeoutException;
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -108,18 +109,27 @@ class FirestoreMediaRepository implements MediaRepository {
   /// Email (or uid) of the signed-in admin, stored as `createdBy`.
   final String Function() actor;
   final Uint8List? Function(Map<String, dynamic>?) decodeDoc;
+  final Duration cacheTimeout;
+  final Duration serverTimeout;
   final Map<String, DocumentSnapshot<Map<String, dynamic>>> _pageCursors = {};
   FirestoreMediaRepository(
     this.db,
     this.actor, {
     this.decodeDoc = decodeMediaDoc,
+    this.cacheTimeout = mediaCacheReadTimeout,
+    this.serverTimeout = mediaServerReadTimeout,
   });
 
   @override
   String get source => MediaSource.inline;
 
   @override
-  Future<Uint8List?> load(String mediaId) => _loadMediaCacheFirst(db, mediaId);
+  Future<Uint8List?> load(String mediaId) => _loadMediaCacheFirst(
+        db,
+        mediaId,
+        cacheTimeout: cacheTimeout,
+        serverTimeout: serverTimeout,
+      );
 
   @override
   Future<MediaImage> upload(EncodedImage img, {String alt = '', String? initialRef}) async {
@@ -571,20 +581,36 @@ MediaListItem _mediaListItemFromDoc(String id, Map<String, dynamic> data, Uint8L
   );
 }
 
+/// Bounded timeout for the local Firestore `Source.cache` probe before falling
+/// back to the network/default read (ADR-203).
+const Duration mediaCacheReadTimeout = Duration(seconds: 3);
+
+/// Bounded timeout for the fallback Firestore `media/{mediaId}` read (ADR-203).
+const Duration mediaServerReadTimeout = Duration(seconds: 10);
+
 /// Reads inline `media/{mediaId}` from local Firestore cache first, falling
-/// back to the default source only when missing or invalid so offline/lie-fi
-/// boots render cached photos immediately.
-Future<Uint8List?> _loadMediaCacheFirst(FirebaseFirestore db, String mediaId) async {
+/// back to the default source only when missing, invalid, or timed out so
+/// offline/lie-fi boots render cached photos immediately and never hang.
+Future<Uint8List?> _loadMediaCacheFirst(
+  FirebaseFirestore db,
+  String mediaId, {
+  Duration cacheTimeout = mediaCacheReadTimeout,
+  Duration serverTimeout = mediaServerReadTimeout,
+}) async {
   final ref = db.doc('media/$mediaId');
   try {
-    final cached = await ref.get(const GetOptions(source: Source.cache));
+    final cached = await ref.get(const GetOptions(source: Source.cache)).timeout(cacheTimeout);
     final bytes = decodeMediaDoc(cached.data());
     if (bytes != null && bytes.isNotEmpty) return bytes;
   } catch (_) {
-    // Cache miss or unavailable throws in persistence mode; fall back to default.
+    // Cache miss, timeout, or unavailable throws in persistence mode; fall back to default.
   }
-  final d = await ref.get();
-  return decodeMediaDoc(d.data());
+  try {
+    final d = await ref.get().timeout(serverTimeout);
+    return decodeMediaDoc(d.data());
+  } on TimeoutException {
+    return null;
+  }
 }
 
 /// Bytes of a `media/{id}` document, or null when it is not a valid image.
@@ -604,13 +630,24 @@ Uint8List? decodeMediaDoc(Map<String, dynamic>? data) {
 /// writing media documents with an empty `createdBy`.
 class ReadOnlyMediaRepository implements MediaRepository {
   final FirebaseFirestore db;
-  const ReadOnlyMediaRepository(this.db);
+  final Duration cacheTimeout;
+  final Duration serverTimeout;
+  const ReadOnlyMediaRepository(
+    this.db, {
+    this.cacheTimeout = mediaCacheReadTimeout,
+    this.serverTimeout = mediaServerReadTimeout,
+  });
 
   @override
   String get source => MediaSource.inline;
 
   @override
-  Future<Uint8List?> load(String mediaId) => _loadMediaCacheFirst(db, mediaId);
+  Future<Uint8List?> load(String mediaId) => _loadMediaCacheFirst(
+        db,
+        mediaId,
+        cacheTimeout: cacheTimeout,
+        serverTimeout: serverTimeout,
+      );
 
   @override
   Future<MediaImage> upload(EncodedImage img, {String alt = '', String? initialRef}) =>
@@ -704,16 +741,32 @@ class MediaCache {
   /// Shared app-wide instance.
   static final instance = MediaCache();
 
+  void _evictIfSame(String mediaId, Future<Uint8List?> target) {
+    if (identical(_entries[mediaId], target)) {
+      _entries.remove(mediaId);
+    }
+  }
+
   Future<Uint8List?> get(String mediaId, Future<Uint8List?> Function(String) loader) {
     final hit = _entries.remove(mediaId);
     if (hit != null) {
       _entries[mediaId] = hit; // most recently used last
       return hit;
     }
-    final f = loader(mediaId).catchError((Object _) {
-      _entries.remove(mediaId); // retry on the next request
-      return null;
-    });
+    late final Future<Uint8List?> f;
+    f = loader(mediaId).then<Uint8List?>(
+      (bytes) {
+        if (bytes == null || bytes.isEmpty) {
+          _evictIfSame(mediaId, f); // allow retry after null/empty resolution
+          return null;
+        }
+        return bytes;
+      },
+      onError: (Object _) {
+        _evictIfSame(mediaId, f); // retry on the next request
+        return null;
+      },
+    );
     _entries[mediaId] = f;
     while (_entries.length > capacity) {
       _entries.remove(_entries.keys.first);

@@ -691,7 +691,12 @@ final synaxariumProvider = FutureProvider<SynaxariumData>((ref) async {
     return SynaxariumData.empty;
   }
   if (!ref.mounted) return SynaxariumData.empty;
-  return synaxarium_source.SynaxariumSource().load(date);
+  return synaxarium_source.SynaxariumSource(
+    isOffline: () {
+      final online = ref.read(connectivityProvider).value ?? ref.read(connectivityEnvProvider).isOnline;
+      return !online;
+    },
+  ).load(date);
 });
 
 /// The home page's top event (church event > today's programme service >
@@ -1308,7 +1313,7 @@ class ContactQueueNotifier extends Notifier<ContactQueueState> {
     } catch (e, st) {
       await _markerStore.clear();
       ErrorReporting.capture(
-        ContactSubmitFailure(e.runtimeType.toString(), scrubText('$e')),
+        ContactSubmitFailure.from(e),
         st,
         section: 'contact',
         source: '$e'.contains('permission-denied') ? 'permission-denied' : null,

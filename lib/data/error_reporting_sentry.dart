@@ -45,7 +45,22 @@ void _scrubExceptions(List<SentryException>? exceptions) {
   for (final ex in exceptions ?? const <SentryException>[]) {
     final value = ex.value;
     if (value != null) ex.value = scrubText(value);
+    ex.type = normalizeErrorTypeName(ex.type, value: ex.value);
   }
+}
+
+List<String>? _buildStableFingerprint(SentryEvent event) {
+  final exceptions = event.exceptions;
+  if (exceptions == null || exceptions.isEmpty) return null;
+  final primaryType = exceptions.first.type;
+  if (primaryType == null || primaryType.isEmpty) return null;
+  final section = event.tags?['section'];
+  final source = event.tags?['source'];
+  return [
+    if (section != null && section.isNotEmpty) section,
+    if (source != null && source.isNotEmpty) source,
+    primaryType,
+  ];
 }
 
 void _scrubCustomContexts(Contexts contexts) {
@@ -64,6 +79,11 @@ SentryEvent scrubEvent(SentryEvent event) {
   event.tags = _scrubTags(event.tags);
   event.message = _scrubMessage(event.message);
   _scrubExceptions(event.exceptions);
+  final existingFingerprint = event.fingerprint;
+  if (existingFingerprint == null || existingFingerprint.isEmpty) {
+    final stableFp = _buildStableFingerprint(event);
+    if (stableFp != null) event.fingerprint = stableFp;
+  }
   if (event.transaction != null) event.transaction = stripQuery(event.transaction!);
   if (event.culprit != null) event.culprit = scrubText(event.culprit!);
   final crumbs = event.breadcrumbs;
@@ -283,10 +303,18 @@ class SentryErrorReportingBackend implements ErrorReportingBackend {
 
   @override
   Future<void> sendCapture(ErrorReportingCapture item) {
+    final stableType = stableErrorType(item.error);
+    final section = item.tags['section'];
+    final source = item.tags['source'];
     void applyTags(Scope scope) {
       for (final e in item.tags.entries) {
         scope.setTag(e.key, e.value);
       }
+      scope.fingerprint = [
+        if (section != null && section.isNotEmpty) section,
+        if (source != null && source.isNotEmpty) source,
+        stableType,
+      ];
     }
 
     final mech = item.mechanism;

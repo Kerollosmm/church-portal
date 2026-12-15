@@ -112,9 +112,10 @@ class HomePage extends ConsumerWidget {
 /// either [homeDeferredIdleGateProvider] resolves or the slot approaches the
 /// viewport ([ViewportVisibility]). Renders [placeholder] until activated.
 class _DeferredHomeSection extends ConsumerStatefulWidget {
+  final Object storageKey;
   final Widget placeholder;
   final WidgetBuilder builder;
-  const _DeferredHomeSection({required this.placeholder, required this.builder});
+  const _DeferredHomeSection({required this.storageKey, required this.placeholder, required this.builder});
 
   @override
   ConsumerState<_DeferredHomeSection> createState() => _DeferredHomeSectionState();
@@ -124,6 +125,7 @@ class _DeferredHomeSectionState extends ConsumerState<_DeferredHomeSection>
     with ViewportVisibility<_DeferredHomeSection> {
   bool _active = false;
   bool _scheduled = false;
+  bool _restored = false;
   ScrollPosition? _scrollPosition;
   bool _userScrolled = false;
 
@@ -139,6 +141,12 @@ class _DeferredHomeSectionState extends ConsumerState<_DeferredHomeSection>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    if (!_restored) {
+      _restored = true;
+      if (PageStorage.maybeOf(context)?.readState(context, identifier: ('deferredHome', widget.storageKey)) == true) {
+        _active = true;
+      }
+    }
     final position = Scrollable.maybeOf(context)?.position;
     if (position != null && position.hasPixels && position.pixels != 0) {
       _userScrolled = true;
@@ -167,6 +175,7 @@ class _DeferredHomeSectionState extends ConsumerState<_DeferredHomeSection>
 
   void _activate() {
     if (_active || !mounted) return;
+    PageStorage.maybeOf(context)?.writeState(context, true, identifier: ('deferredHome', widget.storageKey));
     setState(() => _active = true);
   }
 
@@ -190,6 +199,7 @@ class _MilestonesBlock extends StatelessWidget {
         children: [
           SectionTitle(context.tr('ourStory'), accent: context.tr('accentStory')),
           _DeferredHomeSection(
+            storageKey: 'milestones',
             placeholder: const SkeletonList(count: 4, itemHeight: 120),
             builder: (_) => AsyncSection<List<Milestone>>(
               provider: milestonesProvider,
@@ -235,6 +245,7 @@ class _DirectoryBlock extends ConsumerWidget {
       return _section(context, staticCards);
     }
     return _DeferredHomeSection(
+      storageKey: 'directory',
       placeholder: _section(context, staticCards),
       builder: (_) => _DirectoryWithCustom(features: features, builtIn: builtIn, askCard: askCard),
     );
@@ -292,6 +303,7 @@ class _FeaturedPages extends ConsumerWidget {
     final f = ref.watch(featuresProvider);
     if (!f.enabled(Sections.customPages)) return const SizedBox.shrink();
     return const _DeferredHomeSection(
+      storageKey: 'featuredPages',
       placeholder: SizedBox(height: 1),
       builder: _buildContent,
     );
@@ -539,6 +551,7 @@ class _PatronsTeaser extends ConsumerWidget {
     final f = ref.watch(featuresProvider);
     if (!f.enabled(Sections.saints) || !f.routeEnabled('/about')) return const SizedBox.shrink();
     return const _DeferredHomeSection(
+      storageKey: 'patrons',
       placeholder: _skeleton,
       builder: _buildContent,
     );

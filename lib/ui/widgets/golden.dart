@@ -483,11 +483,14 @@ mixin ViewportVisibility<T extends StatefulWidget> on State<T> {
 
 /// Fade-and-rise reveal the first time a section scrolls into view. Always
 /// builds its child (finders, semantics and focus are unaffected); under
-/// reduced motion / tests it shows the child as is.
+/// reduced motion / tests it shows the child as is. Persists its revealed
+/// state in [PageStorage] (keyed by [storageKey], [key], or [child.key]) so
+/// lazy scroll unmounts never replay the fade-in (ADR-203).
 class Reveal extends StatefulWidget {
   final Widget child;
   final Duration delay;
-  const Reveal({super.key, required this.child, this.delay = Duration.zero});
+  final Object? storageKey;
+  const Reveal({super.key, required this.child, this.delay = Duration.zero, this.storageKey});
 
   @override
   State<Reveal> createState() => _RevealState();
@@ -496,6 +499,34 @@ class Reveal extends StatefulWidget {
 class _RevealState extends State<Reveal> with SingleTickerProviderStateMixin, ViewportVisibility<Reveal> {
   late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 700));
   bool _static = true;
+  bool _revealed = false;
+
+  Object? get _storageId => widget.storageKey ?? widget.key ?? widget.child.key;
+
+  void _restoreRevealedState() {
+    if (_revealed) return;
+    final id = _storageId;
+    if (id == null) return;
+    final stored = PageStorage.maybeOf(context)?.readState(context, identifier: ('reveal', id));
+    if (stored == true) {
+      _revealed = true;
+      _c.value = 1;
+    }
+  }
+
+  void _markRevealed() {
+    _revealed = true;
+    final id = _storageId;
+    if (id != null) {
+      PageStorage.maybeOf(context)?.writeState(context, true, identifier: ('reveal', id));
+    }
+  }
+
+  void _startReveal() {
+    if (!mounted || _revealed) return;
+    _markRevealed();
+    _c.forward();
+  }
 
   @override
   void didChangeDependencies() {
@@ -503,7 +534,12 @@ class _RevealState extends State<Reveal> with SingleTickerProviderStateMixin, Vi
     final platform = Theme.of(context).platform;
     _static = reducedMotionRequested(MediaQuery.of(context)) ||
         !heroAmbientLoopAllowed(platform: platform, width: width);
-    if (_static) _c.value = 1;
+    if (_static) {
+      _revealed = true;
+      _c.value = 1;
+    } else {
+      _restoreRevealedState();
+    }
     super.didChangeDependencies();
   }
 
@@ -512,14 +548,11 @@ class _RevealState extends State<Reveal> with SingleTickerProviderStateMixin, Vi
 
   @override
   void onViewportVisibility(bool visible) {
-    if (visible && !_static && _c.value == 0) {
-      if (widget.delay == Duration.zero) {
-        if (mounted) _c.forward();
-      } else {
-        Future.delayed(widget.delay, () {
-          if (mounted) _c.forward();
-        });
-      }
+    if (!visible || _static || _revealed || _c.value > 0) return;
+    if (widget.delay == Duration.zero) {
+      _startReveal();
+    } else {
+      Future.delayed(widget.delay, _startReveal);
     }
   }
 

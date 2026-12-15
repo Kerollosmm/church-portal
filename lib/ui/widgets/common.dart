@@ -38,8 +38,9 @@ class _PageSectionScope extends InheritedWidget {
 
 /// Scrollable page body: centred, width-capped content + footer. Each
 /// section fades and rises in the first time it scrolls into view (static
-/// under reduced motion).
-class PageBody extends StatelessWidget {
+/// under reduced motion) and persists revealed / section state across lazy
+/// scroll unmounts via [PageStorage] (ADR-203).
+class PageBody extends StatefulWidget {
   final List<Widget> children;
   final Widget? header;
   final double? cacheExtent;
@@ -47,49 +48,65 @@ class PageBody extends StatelessWidget {
   const PageBody({super.key, required this.children, this.header, this.cacheExtent, this.eager = false});
 
   @override
+  State<PageBody> createState() => _PageBodyState();
+}
+
+class _PageBodyState extends State<PageBody> {
+  final PageStorageBucket _fallbackBucket = PageStorageBucket();
+
+  static Object _revealStorageKey(Widget child, int index) => child.key ?? ValueKey<int>(index);
+
+  Widget _buildBodySliver(String? sid, double maxInnerWidth) {
+    final children = widget.children;
+    if (widget.eager) {
+      return SliverToBoxAdapter(
+        child: Center(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: maxInnerWidth),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (var i = 0; i < children.length; i++)
+                  Reveal(storageKey: _revealStorageKey(children[i], i), child: children[i]),
+                if (sid != null) BuiltInSectionPages(sectionId: sid),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+    final itemCount = children.length + (sid != null ? 1 : 0);
+    return SliverList.builder(
+      itemCount: itemCount,
+      itemBuilder: (context, index) {
+        final Widget item = index < children.length
+            ? Reveal(storageKey: _revealStorageKey(children[index], index), child: children[index])
+            : BuiltInSectionPages(sectionId: sid!);
+        return Center(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: maxInnerWidth),
+            child: SizedBox(width: double.infinity, child: item),
+          ),
+        );
+      },
+    );
+  }
+
+  @override
   Widget build(BuildContext context) {
     final pad = MediaQuery.sizeOf(context).width < 600 ? 16.0 : 24.0;
-    final h = header;
+    final h = widget.header;
     final sid = h is CustomizablePageHeader ? BuiltInSections.idForPageKey(h.pageKey) : null;
-    final itemCount = children.length + (sid != null ? 1 : 0);
     final maxInnerWidth = kMaxContentWidth - pad * 2;
-    final Widget bodySliver = eager
-        ? SliverToBoxAdapter(
-            child: Center(
-              child: ConstrainedBox(
-                constraints: BoxConstraints(maxWidth: maxInnerWidth),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    for (final c in children) Reveal(child: c),
-                    if (sid != null) BuiltInSectionPages(sectionId: sid),
-                  ],
-                ),
-              ),
-            ),
-          )
-        : SliverList.builder(
-            itemCount: itemCount,
-            itemBuilder: (context, index) {
-              final Widget item =
-                  index < children.length ? Reveal(child: children[index]) : BuiltInSectionPages(sectionId: sid!);
-              return Center(
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(maxWidth: maxInnerWidth),
-                  child: SizedBox(width: double.infinity, child: item),
-                ),
-              );
-            },
-          );
     final scrollView = CustomScrollView(
-      scrollCacheExtent: cacheExtent != null ? ScrollCacheExtent.pixels(cacheExtent!) : null,
+      scrollCacheExtent: widget.cacheExtent != null ? ScrollCacheExtent.pixels(widget.cacheExtent!) : null,
       slivers: [
-        if (header != null) SliverToBoxAdapter(child: header),
+        if (h != null) SliverToBoxAdapter(child: h),
         SliverPadding(
           padding: EdgeInsets.fromLTRB(pad, 20, pad, 32),
-          sliver: bodySliver,
+          sliver: _buildBodySliver(sid, maxInnerWidth),
         ),
-        if (eager)
+        if (widget.eager)
           const SliverFillRemaining(
             hasScrollBody: false,
             child: Align(alignment: Alignment.bottomCenter, child: Footer()),
@@ -101,7 +118,9 @@ class PageBody extends StatelessWidget {
           ),
       ],
     );
-    return sid != null ? _PageSectionScope(sectionId: sid, child: scrollView) : scrollView;
+    final scoped = sid != null ? _PageSectionScope(sectionId: sid, child: scrollView) : scrollView;
+    if (PageStorage.maybeOf(context) != null) return scoped;
+    return PageStorage(bucket: _fallbackBucket, child: scoped);
   }
 }
 
