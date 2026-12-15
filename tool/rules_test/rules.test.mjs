@@ -4809,6 +4809,176 @@ describe('ADR-174: validLiturgy, validSeason, and validSeasonPreset write harden
   });
 });
 
+describe('ADR-198: key-level editor access on settings/assistant', () => {
+  const stamp = (uid) => ({ updatedAt: serverTimestamp(), updatedBy: `${uid}@x.test` });
+  const editorTextFields = {
+    instructions: 'أجب بلطف واختصار.',
+    topics: 'مواعيد القداسات\nالاجتماعات',
+    refusalAr: 'نعتذر، هذا السؤال خارج نطاق الكنيسة.',
+    refusalEn: 'Sorry, this question is outside church scope.',
+    welcomeAr: 'أهلاً بك في مساعد الكنيسة.',
+    welcomeEn: 'Welcome to the church assistant.',
+    suggestionsAr: 'ما مواعيد القداسات؟',
+    suggestionsEn: 'What are the mass times?',
+    showSuggestions: true,
+    faithReplyAr: 'يمكنك مراجعة المصادر الكنسية.',
+    faithReplyEn: 'Please check church sources.',
+    mentionUnconfirmed: false,
+  };
+  const ownerFields = {
+    model: 'gemini-3.1-flash-lite',
+    sourceDomains: 'st-takla.org',
+    maxChars: 500,
+    perMinute: 4,
+    perDay: 3,
+    perDaySeason: 6,
+    exceptionalSeasons: ['holy_week', 'pascha'],
+    perSession: 20,
+  };
+  const assistantRev = (uid, overrides = {}) => ({
+    collection: 'settings',
+    docId: 'assistant',
+    docPath: 'settings/assistant',
+    previous: { welcomeAr: 'ترحيب قديم' },
+    removedKeys: [],
+    ownerOnly: false,
+    savedAt: serverTimestamp(),
+    savedBy: `${uid}@x.test`,
+    ...overrides,
+  });
+
+  test('editor can create and update text/prompt/suggestion keys while owner-only keys stay untouched', async () => {
+    const edRef = doc(db(EDITOR), 'settings', 'assistant');
+    const ownRef = doc(db(OWNER), 'settings', 'assistant');
+
+    await assertSucceeds(setDoc(edRef, { ...editorTextFields, ...stamp(EDITOR) }));
+    const created = await assertSucceeds(getDoc(edRef));
+    assert.equal(created.data().welcomeAr, editorTextFields.welcomeAr);
+    assert.equal(created.data().showSuggestions, true);
+
+    await assertSucceeds(setDoc(ownRef, { ...ownerFields, ...editorTextFields, ...stamp(OWNER) }));
+    await assertSucceeds(updateDoc(edRef, { welcomeAr: 'ترحيب محدّث', mentionUnconfirmed: true, ...stamp(EDITOR) }));
+    await assertSucceeds(setDoc(edRef, { instructions: 'تعليمات جديدة', ...stamp(EDITOR) }, { merge: true }));
+    await assertSucceeds(setDoc(edRef, {
+      ...ownerFields, ...editorTextFields, welcomeEn: 'Updated welcome', ...stamp(EDITOR),
+    }));
+
+    const after = await assertSucceeds(getDoc(edRef));
+    assert.equal(after.data().welcomeEn, 'Updated welcome');
+    assert.equal(after.data().model, ownerFields.model);
+    assert.equal(after.data().perDay, ownerFields.perDay);
+  });
+
+  test('editor cannot create, modify, add, or delete any owner-only assistant key', async () => {
+    const edRef = doc(db(EDITOR), 'settings', 'assistant');
+    const ownRef = doc(db(OWNER), 'settings', 'assistant');
+    const ownerCreateCases = [
+      { model: 'gemini-3.1-flash-lite' }, { model: '' },
+      { sourceDomains: 'st-takla.org' }, { sourceDomains: '' },
+      { maxChars: 500 }, { maxChars: null },
+      { perMinute: 4 }, { perDay: 3 }, { perDaySeason: 6 },
+      { exceptionalSeasons: ['holy_week'] }, { exceptionalSeasons: [] },
+      { perSession: 20 },
+    ];
+    for (const payload of ownerCreateCases) {
+      await assertFails(setDoc(edRef, { ...payload, ...stamp(EDITOR) }), JSON.stringify(payload));
+    }
+
+    await assertSucceeds(setDoc(edRef, { welcomeAr: 'أهلاً', ...stamp(EDITOR) }));
+    await assertFails(updateDoc(edRef, { perDay: 5, ...stamp(EDITOR) }));
+
+    await assertSucceeds(setDoc(ownRef, { ...ownerFields, ...editorTextFields, ...stamp(OWNER) }));
+    const ownerUpdateCases = [
+      { model: 'gemini-3.5-flash-lite' }, { sourceDomains: 'example.org' },
+      { maxChars: 600 }, { perMinute: 5 }, { perDay: 4 }, { perDaySeason: 8 },
+      { exceptionalSeasons: ['nativity'] }, { perSession: 30 },
+      { welcomeAr: 'تعديل', model: '' }, { model: deleteField() },
+    ];
+    for (const payload of ownerUpdateCases) {
+      await assertFails(updateDoc(edRef, { ...payload, ...stamp(EDITOR) }), JSON.stringify(payload));
+    }
+    await assertFails(setDoc(edRef, { ...editorTextFields, ...stamp(EDITOR) }));
+  });
+
+  test('editor writes still validate fields/keys; inactive/expired admins and deletes stay denied', async () => {
+    const edRef = doc(db(EDITOR), 'settings', 'assistant');
+    const badPayloads = [
+      { quota: 10 }, { allowedDomains: 'st-takla.org' },
+      { instructions: 'x'.repeat(4001) }, { showSuggestions: 'yes' },
+      { mentionUnconfirmed: 1 }, { welcomeAr: 'أهلاً', updatedBy: 'spoof@x.test' },
+    ];
+    for (const bad of badPayloads) {
+      await assertFails(setDoc(edRef, bad), JSON.stringify(bad).slice(0, 60));
+    }
+
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const f = ctx.firestore();
+      await setDoc(doc(f, 'admins', 'inactive-ed'), { email: 'inactive-ed@x.test', role: 'editor', active: false });
+      await setDoc(doc(f, 'admins', 'expired-ed'), {
+        email: 'expired-ed@x.test', role: 'editor', expiresAt: Timestamp.fromMillis(Date.now() - 60_000),
+      });
+    });
+    await assertFails(setDoc(doc(db('inactive-ed'), 'settings', 'assistant'), { welcomeAr: 'لا' }));
+    await assertFails(setDoc(doc(db('expired-ed'), 'settings', 'assistant'), { welcomeAr: 'لا' }));
+    await assertFails(setDoc(doc(db(STRANGER), 'settings', 'assistant'), { welcomeAr: 'لا' }));
+    await assertFails(setDoc(doc(db(null), 'settings', 'assistant'), { welcomeAr: 'لا' }));
+    await assertSucceeds(setDoc(edRef, { welcomeAr: 'نعم', ...stamp(EDITOR) }));
+    await assertFails(deleteDoc(edRef));
+    await assertFails(deleteDoc(doc(db(OWNER), 'settings', 'assistant')));
+  });
+
+  test('owner worst-case full-document assistant write stays under 1,000 expressions', async () => {
+    const ownRef = doc(db(OWNER), 'settings', 'assistant');
+    const allSeasons = [
+      'holy_week', 'pascha', 'nativity', 'epiphany', 'marian', 'fast', 'revival_maximus',
+      'revival_moses', 'summer', 'apostles', 'nayrouz', 'kiahk', 'great_lent', 'jonah_fast',
+    ];
+    await assertSucceeds(setDoc(ownRef, {
+      model: 'gemini-3.1-flash-lite',
+      instructions: 'ت'.repeat(4000),
+      topics: 'م'.repeat(2000),
+      refusalAr: 'ع'.repeat(500), refusalEn: 'r'.repeat(500),
+      welcomeAr: 'أ'.repeat(500), welcomeEn: 'w'.repeat(500),
+      suggestionsAr: 'س'.repeat(300), suggestionsEn: 's'.repeat(300),
+      showSuggestions: true,
+      faithReplyAr: 'د'.repeat(300), faithReplyEn: 'f'.repeat(300),
+      sourceDomains: 'st-takla.org, copticchurch.net',
+      mentionUnconfirmed: true,
+      maxChars: 1000, perMinute: 20, perDay: 100, perDaySeason: 100,
+      exceptionalSeasons: allSeasons,
+      perSession: 200,
+      ...stamp(OWNER),
+    }));
+    const snap = await assertSucceeds(getDoc(ownRef));
+    assert.equal(snap.data().exceptionalSeasons.length, 14);
+    assert.equal(snap.data().maxChars, 1000);
+  });
+
+  test('admin_revisions/settings__assistant allows editor-key revisions and blocks owner-key revisions', async () => {
+    const edRevRef = doc(db(EDITOR), 'admin_revisions', 'settings__assistant');
+    const ownRevRef = doc(db(OWNER), 'admin_revisions', 'settings__assistant');
+
+    await assertSucceeds(setDoc(edRevRef, assistantRev(EDITOR)));
+    await assertSucceeds(updateDoc(edRevRef, { pendingPreRevert: { welcomeAr: 'ترحيب حالي' } }));
+    await assertSucceeds(deleteDoc(edRevRef));
+
+    const blocked = [
+      assistantRev(EDITOR, { previous: { model: 'gemini-3.1-flash-lite' } }),
+      assistantRev(EDITOR, { previous: { welcomeAr: 'أ' }, removedKeys: ['sourceDomains'] }),
+      assistantRev(EDITOR, { previous: { welcomeAr: 'أ' }, pendingPreRevert: { exceptionalSeasons: [] } }),
+    ];
+    for (const payload of blocked) {
+      await assertFails(setDoc(edRevRef, payload), JSON.stringify(payload.previous));
+    }
+
+    await assertSucceeds(setDoc(ownRevRef, assistantRev(OWNER, { previous: { perDay: 3 }, ownerOnly: true })));
+    await assertFails(setDoc(edRevRef, assistantRev(EDITOR)));
+    await assertFails(deleteDoc(edRevRef));
+    await assertSucceeds(deleteDoc(ownRevRef));
+  });
+});
+
+
 
 
 
