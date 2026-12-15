@@ -4,7 +4,6 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform, kIsWeb, visibleForTesting;
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:flutter_riverpod/misc.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -25,8 +24,8 @@ import '../data/error_reporting.dart';
 import '../data/firebase_bootstrap.dart';
 import '../data/media_repository.dart';
 import '../data/reminder_store.dart';
-import '../data/synaxarium_source.dart';
-import 'readings_providers.dart' show readingsStoreProvider;
+import '../data/synaxarium_source.dart' deferred as synaxarium_source;
+import 'readings_providers.dart' deferred as readings_providers;
 import '../domain/assistant_settings.dart';
 import '../domain/cairo_time.dart';
 import '../domain/contact_categories.dart';
@@ -39,7 +38,6 @@ import '../domain/models.dart';
 import '../domain/reminders.dart';
 import '../domain/rules.dart' show alertsScheduleStateKey, visibleAlerts;
 import '../domain/schedule.dart' show NextMassResult, activeSeasonsAt, computeNextMass, seasonsScheduleStateKey;
-import '../domain/site_search.dart' show SearchIndex, SiteSearchInput;
 import '../domain/today.dart';
 
 /// Connectivity environment provider (overridable in tests).
@@ -445,7 +443,7 @@ final seasonsScheduleNowProvider = Provider<DateTime>((ref) {
 });
 
 /// Boundary-aware clock for scheduled alerts, matching [customScheduleNowProvider].
-final _alertsScheduleNowProvider = Provider<DateTime>((ref) {
+final alertsScheduleNowProvider = Provider<DateTime>((ref) {
   final alerts = ref.watch(alertsProvider).value ?? const <Alert>[];
   ref.watch(nowProvider.select((n) => (
         hasValue: n.hasValue,
@@ -462,7 +460,7 @@ final visibleAlertsProvider = Provider<List<Alert>>((ref) {
   final alerts = ref.watch(alertsProvider).value;
   if (alerts == null || alerts.isEmpty) return const <Alert>[];
   final hasScheduled = alerts.any((a) => a.active && (a.startsAt != null || a.endsAt != null));
-  final now = hasScheduled ? ref.watch(_alertsScheduleNowProvider) : DateTime.now();
+  final now = hasScheduled ? ref.watch(alertsScheduleNowProvider) : DateTime.now();
   return visibleAlerts(alerts, now);
 });
 
@@ -476,50 +474,6 @@ final nextMassProvider = Provider<NextMassResult>((ref) {
   final seasons = ref.watch(seasonsProvider).value ?? const <Season>[];
   final now = ref.watch(nowProvider).value ?? DateTime.now();
   return computeNextMass(liturgies: liturgies, seasons: seasons, now: now);
-});
-
-List<T> _watchListIf<T>(Ref ref, bool enabled, ProviderListenable<AsyncValue<List<T>>> provider) =>
-    enabled ? (ref.watch(provider).value ?? const []) : const [];
-
-/// Memoized pre-normalized search index across all enabled public collections.
-///
-/// Rebuilds only when an enabled collection, feature toggle, Cairo date,
-/// season boundary, alert boundary, or custom content schedule boundary
-/// changes — never on idle 30-second ticks or per keystroke, and never
-/// subscribing to providers for disabled sections.
-final siteSearchIndexProvider = Provider<SearchIndex>((ref) {
-  final features = ref.watch(featuresProvider);
-  final scheduleOn = features.enabled(Sections.schedule);
-  final priestsOn = features.enabled(Sections.priests) || features.enabled(Sections.departedPriests);
-  final alertsOn = features.enabled(Sections.alerts);
-  final customSectionsOn = features.enabled(Sections.customSections);
-  final customPagesOn = features.enabled(Sections.customPages);
-
-  ref.watch(cairoDateProvider);
-  if (scheduleOn) ref.watch(seasonsScheduleNowProvider);
-  if (alertsOn) ref.watch(_alertsScheduleNowProvider);
-  if (customSectionsOn || customPagesOn) ref.watch(customScheduleNowProvider);
-  final now = ref.read(nowProvider).value ?? DateTime.now();
-
-  return SearchIndex(SiteSearchInput(
-    features: features,
-    now: now,
-    liturgies: _watchListIf(ref, scheduleOn, liturgiesProvider),
-    seasons: _watchListIf(ref, scheduleOn, seasonsProvider),
-    meetings: _watchListIf(ref, features.enabled(Sections.meetings), meetingsProvider),
-    activities: _watchListIf(ref, features.enabled(Sections.activities), activitiesProvider),
-    facilities: _watchListIf(ref, features.enabled(Sections.services), facilitiesProvider),
-    priests: _watchListIf(ref, priestsOn, priestsProvider),
-    saints: _watchListIf(ref, features.enabled(Sections.saints), saintsProvider),
-    milestones: _watchListIf(ref, features.enabled(Sections.milestones), milestonesProvider),
-    alerts: _watchListIf(ref, alertsOn, alertsProvider),
-    settings: (features.enabled(Sections.contactInfo) || features.enabled(Sections.history))
-        ? ref.watch(settingsProvider).value
-        : null,
-    categories: _watchListIf(ref, customSectionsOn, categoriesProvider),
-    entries: _watchListIf(ref, customSectionsOn, entriesProvider),
-    pages: _watchListIf(ref, customPagesOn, customPagesProvider),
-  ));
 });
 
 /// Pure platform-availability rule for `/ask`: web requires App Check, while
@@ -662,9 +616,6 @@ final liturgicalDayProvider = Provider<LiturgicalDay>((ref) {
   return ref.watch(todaySettingsProvider).liturgicalDay(now, lat: s?.lat, lng: s?.lng);
 });
 
-/// Reads /data/today.json (overridden in tests).
-final synaxariumSourceProvider = Provider<SynaxariumSource>((ref) => SynaxariumSource());
-
 /// True on platforms without Android WorkManager background readings prefetch
 /// (web and iOS, ADR-168).
 @visibleForTesting
@@ -686,7 +637,7 @@ final readingsPrefetchIdleGateProvider = Provider<Future<void> Function()>(
 );
 
 /// Bounded once-per-Cairo-day 3-day foreground readings prefetch on web and
-/// iOS after [ContentReady.whenIdle] when online (ADR-168).
+/// iOS after [ContentReady.whenIdle] when online (ADR-168, ADR-201).
 final readingsIdlePrefetchProvider = FutureProvider<bool>((ref) async {
   if (!ref.watch(readingsPrefetchPlatformSupportedProvider)) return false;
   if (!ref.watch(repositoryProvider).isLive) return false;
@@ -695,7 +646,13 @@ final readingsIdlePrefetchProvider = FutureProvider<bool>((ref) async {
   final today = ref.watch(cairoDateProvider);
   await ref.read(readingsPrefetchIdleGateProvider)();
   if (!ref.mounted) return false;
-  return ref.read(readingsStoreProvider).prefetchForegroundWindow(todayCairo: today);
+  try {
+    await readings_providers.loadLibrary();
+  } catch (_) {
+    return false;
+  }
+  if (!ref.mounted) return false;
+  return ref.read(readings_providers.readingsStoreProvider).prefetchForegroundWindow(todayCairo: today);
 });
 
 /// The Katameros commemoration (/data/today.json), loaded after the page is
@@ -704,7 +661,14 @@ final synaxariumProvider = FutureProvider<SynaxariumData>((ref) async {
   if (!ref.watch(repositoryProvider).isLive) return SynaxariumData.empty;
   final date = ref.watch(liturgicalDayProvider.select((d) => d.date));
   await ContentReady.whenIdle;
-  return ref.read(synaxariumSourceProvider).load(date);
+  if (!ref.mounted) return SynaxariumData.empty;
+  try {
+    await synaxarium_source.loadLibrary();
+  } catch (_) {
+    return SynaxariumData.empty;
+  }
+  if (!ref.mounted) return SynaxariumData.empty;
+  return synaxarium_source.SynaxariumSource().load(date);
 });
 
 /// The home page's top event (church event > today's programme service >

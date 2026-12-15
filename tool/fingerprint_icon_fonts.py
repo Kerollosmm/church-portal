@@ -2,7 +2,7 @@
 """Gives the tree-shaken icon fonts of a Flutter web build a content-hashed
 file name (PR #23).
 
-`flutter build web` subsets MaterialIcons-Regular.otf / CupertinoIcons.ttf to
+`flutter build web` subsets MaterialIcons-Regular.otf to
 the icons the code uses and writes them under the SAME file name every build.
 Hosting serves fonts with a 7-day cache (firebase.json), so a browser that
 cached an older subset kept it after a deploy that started using new icons:
@@ -24,7 +24,7 @@ import os
 import re
 import sys
 
-ICON_FONTS = ('fonts/MaterialIcons-Regular.otf', 'packages/cupertino_icons/assets/CupertinoIcons.ttf')
+ICON_FONTS = ('fonts/MaterialIcons-Regular.otf',)
 _HASHED = re.compile(r'\.[0-9a-f]{12}\.(otf|ttf)$')
 
 

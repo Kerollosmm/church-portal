@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:church_portal/core/content_ready.dart';
 import 'package:church_portal/core/install_env.dart';
 import 'package:church_portal/core/push_env.dart';
 import 'package:church_portal/core/theme.dart';
@@ -155,7 +156,11 @@ void main() {
 
   setUp(() {
     SharedPreferences.setMockInitialValues({});
+    ContentReady.resetForTest();
+    ContentReady.signal();
   });
+
+  tearDown(ContentReady.resetForTest);
 
   const pushSettings = PushSettings(
     enabled: true,

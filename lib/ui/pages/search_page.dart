@@ -34,6 +34,51 @@ SearchSourcePhase _searchSourcePhaseOf(AsyncValue<Object?> value) {
   return SearchSourcePhase.loading;
 }
 
+List<T> _watchListIf<T>(Ref ref, bool enabled, ProviderListenable<AsyncValue<List<T>>> provider) =>
+    enabled ? (ref.watch(provider).value ?? const []) : const [];
+
+/// Memoized pre-normalized search index across all enabled public collections.
+///
+/// Lives in the deferred `/search` chunk (ADR-201) so `domain/site_search.dart`
+/// stays out of `main.dart.js`. Rebuilds only when an enabled collection,
+/// feature toggle, Cairo date, season boundary, alert boundary, or custom
+/// content schedule boundary changes — never on idle 30-second ticks or per
+/// keystroke, and never subscribing to providers for disabled sections.
+final siteSearchIndexProvider = Provider<SearchIndex>((ref) {
+  final features = ref.watch(featuresProvider);
+  final scheduleOn = features.enabled(Sections.schedule);
+  final priestsOn = features.enabled(Sections.priests) || features.enabled(Sections.departedPriests);
+  final alertsOn = features.enabled(Sections.alerts);
+  final customSectionsOn = features.enabled(Sections.customSections);
+  final customPagesOn = features.enabled(Sections.customPages);
+
+  ref.watch(cairoDateProvider);
+  if (scheduleOn) ref.watch(seasonsScheduleNowProvider);
+  if (alertsOn) ref.watch(alertsScheduleNowProvider);
+  if (customSectionsOn || customPagesOn) ref.watch(customScheduleNowProvider);
+  final now = ref.read(nowProvider).value ?? DateTime.now();
+
+  return SearchIndex(SiteSearchInput(
+    features: features,
+    now: now,
+    liturgies: _watchListIf(ref, scheduleOn, liturgiesProvider),
+    seasons: _watchListIf(ref, scheduleOn, seasonsProvider),
+    meetings: _watchListIf(ref, features.enabled(Sections.meetings), meetingsProvider),
+    activities: _watchListIf(ref, features.enabled(Sections.activities), activitiesProvider),
+    facilities: _watchListIf(ref, features.enabled(Sections.services), facilitiesProvider),
+    priests: _watchListIf(ref, priestsOn, priestsProvider),
+    saints: _watchListIf(ref, features.enabled(Sections.saints), saintsProvider),
+    milestones: _watchListIf(ref, features.enabled(Sections.milestones), milestonesProvider),
+    alerts: _watchListIf(ref, alertsOn, alertsProvider),
+    settings: (features.enabled(Sections.contactInfo) || features.enabled(Sections.history))
+        ? ref.watch(settingsProvider).value
+        : null,
+    categories: _watchListIf(ref, customSectionsOn, categoriesProvider),
+    entries: _watchListIf(ref, customSectionsOn, entriesProvider),
+    pages: _watchListIf(ref, customPagesOn, customPagesProvider),
+  ));
+});
+
 /// Watches [siteSearchIndexProvider] for the memoized index and only
 /// subscribes to collection streams for enabled sections when computing
 /// [SearchSourceStates] for progressive loading UI.
