@@ -733,7 +733,7 @@ class _ContactFormState extends ConsumerState<ContactForm> {
         // The error only (never the form's text, ADR-034). A permission-denied
         // write can stem from a consecutive rate collision or rules validation.
         ErrorReporting.capture(
-          ContactSubmitFailure(e.runtimeType.toString(), scrubText('$e')),
+          ContactSubmitFailure.from(e),
           st,
           section: 'contact',
           source: permDenied ? 'permission-denied' : null,

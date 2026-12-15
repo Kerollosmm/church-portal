@@ -467,7 +467,7 @@ AssistantRequest trimAssistantPayload(
 
 /// An assistant failure as it may be reported (ADR-034): the error's type
 /// and its message with the visitor's question removed ([redact]).
-class AssistantFailure implements Exception {
+class AssistantFailure implements Exception, StableErrorType {
   final String type;
   final String message;
   final bool isTimeout;
@@ -475,10 +475,13 @@ class AssistantFailure implements Exception {
 
   /// [error] with every [secrets] (question, prompt) redacted.
   factory AssistantFailure.from(Object error, Iterable<String> secrets) => AssistantFailure(
-        error.runtimeType.toString(),
+        stableErrorType(error),
         redact(error.toString(), secrets),
         isTimeout: isTimeoutAssistantError(error),
       );
+
+  @override
+  String get stableType => 'AssistantFailure($type)';
 
   @override
   String toString() => 'AssistantFailure($type): $message';

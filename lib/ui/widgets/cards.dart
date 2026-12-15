@@ -567,7 +567,24 @@ class AlertBanner extends ConsumerStatefulWidget {
 
 class _AlertBannerState extends ConsumerState<AlertBanner> {
   static const _collapsedCount = 2;
+  static const _expandedStorageId = ValueKey<String>('alertBannerExpanded');
   bool _expanded = false;
+  bool _restored = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_restored) {
+      _restored = true;
+      _expanded = PageStorage.maybeOf(context)?.readState(context, identifier: _expandedStorageId) == true;
+    }
+  }
+
+  void _toggleExpanded() {
+    final next = !_expanded;
+    PageStorage.maybeOf(context)?.writeState(context, next, identifier: _expandedStorageId);
+    setState(() => _expanded = next);
+  }
 
   static bool _isInternal(String link) => link.startsWith('/') && !link.startsWith('//');
 
@@ -652,7 +669,7 @@ class _AlertBannerState extends ConsumerState<AlertBanner> {
         Align(
           alignment: AlignmentDirectional.centerEnd,
           child: TextButton.icon(
-            onPressed: () => setState(() => _expanded = !_expanded),
+            onPressed: _toggleExpanded,
             icon: Icon(_expanded ? Icons.expand_less : Icons.expand_more),
             label: Text(_expanded
                 ? context.tr('showFewerAlerts')

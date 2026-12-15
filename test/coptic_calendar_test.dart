@@ -204,7 +204,7 @@ void main() {
       final src = SynaxariumSource(
         client: MockClient((r) async {
           httpGets++;
-          return http.Response.bytes(utf8.encode(file('2026-11-02')), 200);
+          return http.Response.bytes(utf8.encode(file('2026-11-18')), 200);
         }),
         prefs: SharedPreferences.getInstance,
         firestoreReader: (dateIso) async {
@@ -228,8 +228,8 @@ void main() {
       expect(day.feastEn, 'Feast of Archangel Michael');
       expect(day.ar, ['تذكار رئيس الملائكة ميخائيل']);
       expect(day.en, ['Commemoration of Archangel Michael']);
-      // Merged with Hosting's existing day and cached locally: second load hits cache with 0 network/Firestore reads.
-      expect(loaded.dayOf(DateTime.utc(2026, 11, 2)), isNotNull);
+      // Merged with Hosting's non-expired day and cached locally: second load hits cache with 0 network/Firestore reads.
+      expect(loaded.dayOf(DateTime.utc(2026, 11, 18)), isNotNull);
       final cached = await src.load(DateTime.utc(2026, 11, 19));
       expect(cached.dayOf(DateTime.utc(2026, 11, 19))!.feastEn, 'Feast of Archangel Michael');
       expect(httpGets, 1);

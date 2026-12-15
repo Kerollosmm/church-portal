@@ -165,12 +165,116 @@ String resolveSentryEnvironment({required String define, required bool release})
   return release ? 'production' : 'debug';
 }
 
+/// Implemented by domain failures that carry a stable, non-minified error
+/// type name for Sentry grouping (ADR-034, ADR-203).
+abstract interface class StableErrorType {
+  String get stableType;
+}
+
+const List<(String, String)> _errorTextTypeRules = [
+  ('[firebase_auth/', 'FirebaseAuthException'),
+  ('[cloud_firestore/', 'FirebaseException'),
+  ('[firebase_ai/', 'FirebaseAiException'),
+  ('[firebase_', 'FirebaseException'),
+  ('firebaseauthexception', 'FirebaseAuthException'),
+  ('firebaseexception', 'FirebaseException'),
+  ('clientexception', 'ClientException'),
+  ('socketexception', 'SocketException'),
+  ('httpexception', 'HttpException'),
+  ('platformexception', 'PlatformException'),
+  ('assistant worker', 'AssistantServerException'),
+  ('timeoutexception', 'TimeoutException'),
+  ('formatexception', 'FormatException'),
+  ('bad state:', 'StateError'),
+  ('invalid argument', 'ArgumentError'),
+  ('rangeerror', 'RangeError'),
+  ('unsupported operation:', 'UnsupportedError'),
+];
+
+const Map<String, String> _privateTypeAliases = {
+  '_Exception': 'Exception',
+  '_TypeError': 'TypeError',
+  '_CastError': 'TypeError',
+  '_AssertionError': 'AssertionError',
+  '_ClientSocketException': 'SocketException',
+  '_SocketException': 'SocketException',
+};
+
+final RegExp _wrapperFailureRe = RegExp(r'^(AssistantFailure|ContactSubmitFailure)\(([A-Za-z0-9_]+)\):');
+final RegExp _obfuscatedTypeRe = RegExp(r'^(?:minified:.+|[a-zA-Z0-9_]{1,2}(?:\.[a-zA-Z0-9_]{1,2})*)$');
+
+String? _inferErrorTypeFromText(String text) {
+  final lower = text.toLowerCase();
+  for (final (marker, name) in _errorTextTypeRules) {
+    if (lower.contains(marker)) return name;
+  }
+  return null;
+}
+
+String? _coreExceptionType(Object error) => switch (error) {
+      TimeoutException() => 'TimeoutException',
+      FormatException() => 'FormatException',
+      _ => null,
+    };
+
+String? _coreErrorType(Object error) => switch (error) {
+      StateError() => 'StateError',
+      RangeError() => 'RangeError',
+      ArgumentError() => 'ArgumentError',
+      UnsupportedError() => 'UnsupportedError',
+      ConcurrentModificationError() => 'ConcurrentModificationError',
+      TypeError() => 'TypeError',
+      AssertionError() => 'AssertionError',
+      _ => null,
+    };
+
+/// Returns a stable, non-minified error type name for Sentry reporting
+/// without calling `runtimeType.toString()` (ADR-203).
+String stableErrorType(Object error) {
+  if (error is StableErrorType) return error.stableType;
+  final core = _coreExceptionType(error) ?? _coreErrorType(error);
+  if (core != null) return core;
+  final inferred = _inferErrorTypeFromText(error.toString());
+  if (inferred != null) return inferred;
+  if (error is Exception) return 'Exception';
+  return error is Error ? 'Error' : 'UnknownError';
+}
+
+String? _extractWrapperFailureType(String? value) {
+  if (value == null || value.isEmpty) return null;
+  final m = _wrapperFailureRe.firstMatch(value);
+  return m == null ? null : '${m.group(1)}(${m.group(2)})';
+}
+
+/// Normalizes a Sentry exception type so minified / obfuscated release names
+/// (`minified:aB`, `_Exception`, `ab`) map to stable, non-minified types
+/// without leaking PII (ADR-034, ADR-203).
+String normalizeErrorTypeName(String? rawType, {String? value}) {
+  final wrapped = _extractWrapperFailureType(value);
+  if (wrapped != null) return wrapped;
+  final trimmed = (rawType ?? '').trim();
+  final base = trimmed.contains('<') ? trimmed.substring(0, trimmed.indexOf('<')) : trimmed;
+  final alias = _privateTypeAliases[base];
+  if (alias != null) return alias;
+  if (base.isEmpty || _obfuscatedTypeRe.hasMatch(base)) {
+    return (value != null ? _inferErrorTypeFromText(value) : null) ?? 'MinifiedError';
+  }
+  return base;
+}
+
 /// A contact-form submit failure as it may be reported: the error's type and
 /// its scrubbed message — never the form's fields.
-class ContactSubmitFailure implements Exception {
+class ContactSubmitFailure implements Exception, StableErrorType {
   final String type;
   final String message;
   const ContactSubmitFailure(this.type, this.message);
+
+  /// Creates a scrubbed [ContactSubmitFailure] with a stable non-minified type.
+  factory ContactSubmitFailure.from(Object error) =>
+      ContactSubmitFailure(stableErrorType(error), scrubText('$error'));
+
+  @override
+  String get stableType => 'ContactSubmitFailure($type)';
 
   @override
   String toString() => 'ContactSubmitFailure($type): $message';
@@ -247,11 +351,7 @@ Map<String, dynamic> scrubEventJson(Map<String, dynamic> event) {
       ...ex.map((k, v) => MapEntry('$k', v)),
       'values': [
         for (final v in ex['values'] as List)
-          if (v is Map)
-            <String, dynamic>{
-              ...v.map((k, x) => MapEntry('$k', x)),
-              if (v['value'] is String) 'value': scrubText(v['value'] as String),
-            },
+          if (v is Map) _scrubExceptionJsonItem(v),
       ],
     };
   }
@@ -282,4 +382,17 @@ Map<String, dynamic> scrubEventJson(Map<String, dynamic> event) {
     };
   }
   return e;
+}
+
+Map<String, dynamic> _scrubExceptionJsonItem(Map<dynamic, dynamic> raw) {
+  final out = <String, dynamic>{
+    for (final entry in raw.entries) '${entry.key}': entry.value,
+  };
+  final scrubbedValue = out['value'] is String ? scrubText(out['value'] as String) : null;
+  if (scrubbedValue != null) out['value'] = scrubbedValue;
+  final rawType = out['type'] is String ? out['type'] as String : null;
+  if (rawType != null || scrubbedValue != null) {
+    out['type'] = normalizeErrorTypeName(rawType, value: scrubbedValue);
+  }
+  return out;
 }

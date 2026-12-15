@@ -479,7 +479,7 @@ class AssistantSessionNotifier extends Notifier<AssistantSessionState> {
         replyOutcome: r.outcome,
       );
     } catch (e, st) {
-      debugPrint('Assistant error: ${e.runtimeType}');
+      debugPrint('Assistant error: ${stableErrorType(e)}');
       final bgTimeout = isTimeoutAssistantError(e) && (_inBackground || _backgroundedDuringAsk);
       if (!isUserFacingAssistantError(e) && !bgTimeout) {
         ErrorReporting.capture(AssistantFailure.from(e, [q]), st, section: 'assistant');
