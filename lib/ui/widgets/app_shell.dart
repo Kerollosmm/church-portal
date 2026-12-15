@@ -276,6 +276,7 @@ class _AppShellState extends ConsumerState<AppShell> {
   dynamic _webPushRepo;
   final DeferredActionHandle _deferredHandle = DeferredActionHandle();
   final ContentReadyWaiter _contactQueueWaiter = ContentReadyWaiter();
+  final ContentReadyWaiter _webPushWaiter = ContentReadyWaiter();
 
   String get location => widget.location;
 
@@ -322,7 +323,13 @@ class _AppShellState extends ConsumerState<AppShell> {
       }
     });
     if (widget.isWeb ?? kIsWeb) {
-      _initWebPush();
+      // Defer web push subscriptions and token refresh until real content is
+      // painted and the browser is idle so boot does not contend with LCP (ADR-201).
+      _webPushWaiter.waitOnce(
+        ContentReady.whenIdle,
+        isMounted: () => mounted,
+        onReady: _initWebPush,
+      );
     }
   }
 
@@ -386,50 +393,51 @@ class _AppShellState extends ConsumerState<AppShell> {
       _syncWebPushState(prefs: next);
     });
 
-    WidgetsBinding.instance.addPostFrameCallback((_) async {
+    unawaited(_refreshWebPushOnBoot());
+  }
+
+  Future<void> _refreshWebPushOnBoot() async {
+    try {
+      if (!mounted) return;
+      final pushEnv = ref.read(pushEnvProvider);
+      final prefs = ref.read(pushPrefsProvider);
+      final hasPending = hasPendingWebPushSync(pushEnv);
+      if (prefs.types.isEmpty && !hasPending) return;
+      final loaded = await loadDeferredLibraryWithStaleReload(
+        loadLibrary: web_push.loadLibrary,
+        section: 'deferred_chunk',
+        source: 'web_push_repository',
+        handle: _deferredHandle,
+      );
+      if (!loaded || !mounted) return;
       try {
-        if (!mounted) return;
-        final prefs = ref.read(pushPrefsProvider);
-        final hasPending = hasPendingWebPushSync(pushEnv);
-        if (prefs.types.isNotEmpty || hasPending) {
-          final loaded = await loadDeferredLibraryWithStaleReload(
-            loadLibrary: web_push.loadLibrary,
-            section: 'deferred_chunk',
-            source: 'web_push_repository',
-            handle: _deferredHandle,
+        final repo = web_push.WebPushRepository.sharedFor(pushEnv);
+        _webPushRepo = repo;
+        if (repo.syncedToken == null) return;
+        final freshPrefs = ref.read(pushPrefsProvider);
+        unawaited(pushEnv.syncQuietHours(
+          enabled: freshPrefs.quietHoursEnabled,
+          start: freshPrefs.quiet.from,
+          end: freshPrefs.quiet.to,
+          remindersRespectQuietHours: freshPrefs.remindersRespectQuietHours,
+        ));
+        if (hasPending && (pushEnv.permission == 'granted' || freshPrefs.types.isEmpty)) {
+          await repo.resumePendingSync(
+            prefs: freshPrefs,
+            reminders: ref.read(userRemindersProvider),
           );
-          if (!loaded || !mounted) return;
-          try {
-            final repo = web_push.WebPushRepository.sharedFor(pushEnv);
-            _webPushRepo = repo;
-            if (repo.syncedToken != null) {
-              final freshPrefs = ref.read(pushPrefsProvider);
-              unawaited(pushEnv.syncQuietHours(
-                enabled: freshPrefs.quietHoursEnabled,
-                start: freshPrefs.quiet.from,
-                end: freshPrefs.quiet.to,
-                remindersRespectQuietHours: freshPrefs.remindersRespectQuietHours,
-              ));
-              if (hasPending && (pushEnv.permission == 'granted' || freshPrefs.types.isEmpty)) {
-                await repo.resumePendingSync(
-                  prefs: freshPrefs,
-                  reminders: ref.read(userRemindersProvider),
-                );
-              }
-              if (!mounted) return;
-              final pushSettings = ref.read(pushSettingsProvider);
-              if (pushSettings.webReady) {
-                await repo.maybeRefreshTokenOnPushSurface(vapidKey: pushSettings.vapidKey);
-              }
-            }
-          } catch (e, st) {
-            ErrorReporting.capture(e, st, section: 'notifications', source: 'web_push_refresh');
-          }
+        }
+        if (!mounted) return;
+        final pushSettings = ref.read(pushSettingsProvider);
+        if (pushSettings.webReady) {
+          await repo.maybeRefreshTokenOnPushSurface(vapidKey: pushSettings.vapidKey);
         }
       } catch (e, st) {
-        ErrorReporting.capture(e, st, section: 'notifications', source: 'app_shell_post_frame');
+        ErrorReporting.capture(e, st, section: 'notifications', source: 'web_push_refresh');
       }
-    });
+    } catch (e, st) {
+      ErrorReporting.capture(e, st, section: 'notifications', source: 'app_shell_post_frame');
+    }
   }
 
   @override

@@ -633,9 +633,7 @@ void main() {
       final dir = Directory.systemTemp.createTempSync('fp');
       addTearDown(() => dir.deleteSync(recursive: true));
       Directory('${dir.path}/assets/fonts').createSync(recursive: true);
-      Directory('${dir.path}/assets/packages/cupertino_icons/assets').createSync(recursive: true);
       File('${dir.path}/assets/fonts/MaterialIcons-Regular.otf').writeAsStringSync('icons-v1');
-      File('${dir.path}/assets/packages/cupertino_icons/assets/CupertinoIcons.ttf').writeAsStringSync('cup');
       File('${dir.path}/assets/fonts/Plex.ttf').writeAsStringSync('plex');
       File('${dir.path}/assets/FontManifest.json').writeAsStringSync(jsonEncode([
         {
@@ -650,12 +648,6 @@ void main() {
             {'asset': 'fonts/Plex.ttf'}
           ]
         },
-        {
-          'family': 'packages/cupertino_icons/CupertinoIcons',
-          'fonts': [
-            {'asset': 'packages/cupertino_icons/assets/CupertinoIcons.ttf'}
-          ]
-        },
       ]));
       List<String> assets() => [
             for (final f in jsonDecode(File('${dir.path}/assets/FontManifest.json').readAsStringSync()) as List)
@@ -666,7 +658,6 @@ void main() {
       final first = assets();
       expect(first[0], matches(RegExp(r'^fonts/MaterialIcons-Regular\.[0-9a-f]{12}\.otf$')));
       expect(first[1], 'fonts/Plex.ttf', reason: 'bundled text fonts keep their names');
-      expect(first[2], matches(RegExp(r'^packages/cupertino_icons/assets/CupertinoIcons\.[0-9a-f]{12}\.ttf$')));
       for (final a in first) {
         expect(File('${dir.path}/assets/$a').existsSync(), isTrue, reason: a);
       }

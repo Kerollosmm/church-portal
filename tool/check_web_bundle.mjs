@@ -60,6 +60,9 @@ export const DEFAULT_FORBIDDEN_MAIN_SOURCES = [
   'package_info_plus',
   'sentry_flutter',
   'sentry-',
+  'data/synaxarium_source.dart',
+  'state/readings_providers.dart',
+  'domain/site_search.dart',
 ];
 
 const ALLOWED_WEB_PLUGIN_REGISTRANTS = {

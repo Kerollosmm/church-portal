@@ -33,7 +33,6 @@ const _allowedAppFontFamilies = {
 
 const _iconFontFamilies = {
   'MaterialIcons',
-  'CupertinoIcons',
 };
 
 void _collectSpanFontFamilies(

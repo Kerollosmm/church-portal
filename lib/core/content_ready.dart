@@ -57,6 +57,7 @@ class ContentReady {
   /// Completes after [signal] once the browser is idle (immediately after
   /// [signal] off the web).
   static Future<void> get whenIdle {
+    if (_idle.isCompleted) return Future<void>.value();
     if (!_signalled) _armCap();
     return _idle.future;
   }
