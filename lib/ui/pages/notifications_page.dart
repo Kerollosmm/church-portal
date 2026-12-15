@@ -1236,7 +1236,8 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
         desc,
         style: TextStyle(fontSize: 12.5, color: pal.muted, height: 1.4),
       ),
-      activeThumbColor: pal.primary,
+      activeThumbColor: pal.switchOnThumb,
+      activeTrackColor: pal.switchOnTrack,
     );
   }
 
@@ -1354,7 +1355,8 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
                     isWeb ? context.tr('quietHoursSubtitleWeb') : context.tr('quietHoursSubtitleApp'),
                     style: TextStyle(fontSize: 12.5, color: pal.muted, height: 1.4),
                   ),
-                  activeThumbColor: pal.primary,
+                  activeThumbColor: pal.switchOnThumb,
+                  activeTrackColor: pal.switchOnTrack,
                 ),
                 if (prefs.quietHoursEnabled) ...[
                   Divider(height: 1, color: pal.hairline),
@@ -1415,7 +1417,8 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
                         color: enabled ? pal.ink : pal.muted,
                       ),
                     ),
-                    activeThumbColor: pal.primary,
+                    activeThumbColor: pal.switchOnThumb,
+                    activeTrackColor: pal.switchOnTrack,
                   ),
                 ],
               ],

@@ -12,7 +12,7 @@ import '../../domain/reminders.dart';
 import '../../domain/season_mode.dart';
 import '../../domain/today.dart';
 import '../../state/providers.dart';
-import 'cards.dart' show calendarEndsAt;
+import 'cards.dart' show actionSemanticLabel, calendarEndsAt;
 import 'common.dart';
 import 'golden.dart' show mobileMotionSuppressed;
 import 'program_details.dart';
@@ -125,38 +125,39 @@ class _LiveBadge extends StatelessWidget {
     final red = context.pal.live, onRed = context.pal.onLive;
     void open() => openUrl(settings.liveUrl);
     return Semantics(
+      container: true,
       button: true,
       label: '$label — ${context.tr('watchLive')}',
-      onTap: open,
-      excludeSemantics: true,
       child: Material(
         color: Colors.transparent,
         child: InkWell(
           key: const Key('topBarLiveBadge'),
           onTap: open,
           borderRadius: BorderRadius.circular(999),
-          child: Container(
-            constraints: const BoxConstraints(maxWidth: 150),
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-            decoration: BoxDecoration(
-              color: red,
-              borderRadius: BorderRadius.circular(999),
-              border: Border.all(color: onRed.withValues(alpha: 0.4), width: 0.8),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const _PulseDot(size: 7),
-                const SizedBox(width: 5),
-                Flexible(
-                  child: Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(color: onRed, fontWeight: FontWeight.w700, fontSize: 11.5),
+          child: ExcludeSemantics(
+            child: Container(
+              constraints: const BoxConstraints(maxWidth: 150),
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+              decoration: BoxDecoration(
+                color: red,
+                borderRadius: BorderRadius.circular(999),
+                border: Border.all(color: onRed.withValues(alpha: 0.4), width: 0.8),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const _PulseDot(size: 7),
+                  const SizedBox(width: 5),
+                  Flexible(
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: onRed, fontWeight: FontWeight.w700, fontSize: 11.5),
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),
@@ -182,38 +183,38 @@ class LiveStreamBanner extends ConsumerWidget {
     final red = context.pal.live, onRed = context.pal.onLive;
     void open() => openUrl(t.liveUrl);
     return Semantics(
+      container: true,
       button: true,
       label: '$label — ${context.tr('watchLive')}',
-      // The InkWell below is excluded from the semantics tree: expose its tap.
-      onTap: open,
-      excludeSemantics: true,
       child: Material(
         key: const Key('liveStreamBanner'),
         color: red,
         child: InkWell(
           onTap: open,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-              const _PulseDot(),
-              const SizedBox(width: 10),
-              Flexible(
-                child: Text(label,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(color: onRed, fontWeight: FontWeight.w800, fontSize: 14.5)),
-              ),
-              const SizedBox(width: 10),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                decoration: BoxDecoration(color: onRed, borderRadius: BorderRadius.circular(999)),
-                child: Row(mainAxisSize: MainAxisSize.min, children: [
-                  Icon(Icons.play_arrow_rounded, size: 18, color: red),
-                  Text(context.tr('watchLive'),
-                      style: TextStyle(color: red, fontWeight: FontWeight.w800, fontSize: 13)),
-                ]),
-              ),
-            ]),
+          child: ExcludeSemantics(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                const _PulseDot(),
+                const SizedBox(width: 10),
+                Flexible(
+                  child: Text(label,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: onRed, fontWeight: FontWeight.w800, fontSize: 14.5)),
+                ),
+                const SizedBox(width: 10),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  decoration: BoxDecoration(color: onRed, borderRadius: BorderRadius.circular(999)),
+                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                    Icon(Icons.play_arrow_rounded, size: 18, color: red),
+                    Text(context.tr('watchLive'),
+                        style: TextStyle(color: red, fontWeight: FontWeight.w800, fontSize: 13)),
+                  ]),
+                ),
+              ]),
+            ),
           ),
         ),
       ),
@@ -335,11 +336,15 @@ class TopEventCard extends ConsumerWidget {
         ));
       }
       if (link.isNotEmpty) {
+        final learnMore = context.tr('learnMore');
         children.add(Align(
           alignment: AlignmentDirectional.centerStart,
           child: TextButton(
             onPressed: () => internal ? context.go(link) : openUrl(link),
-            child: Text(context.tr('learnMore')),
+            child: Semantics(
+              label: actionSemanticLabel(learnMore, title),
+              child: ExcludeSemantics(child: Text(learnMore)),
+            ),
           ),
         ));
       }

@@ -237,6 +237,11 @@ class ThemePalette {
   /// Decorative hairline (borders): never text.
   int get hairline => mixColor(background, goldText, 0.35);
 
+  /// Interactive control border (inputs, chips, outlined buttons): guaranteed
+  /// ≥ 3:1 WCAG 1.4.11 non-text contrast against panel and scene grounds.
+  int get controlBorder =>
+      ensureContrast(mixColor(muted, background, 0.25), [...panelGrounds, ...sceneGrounds], kNonTextContrast);
+
   /// Grounds of text on a translucent panel / card (over any art: black and
   /// white are the extremes) and on the opaque surfaces.
   List<int> get panelGrounds => [

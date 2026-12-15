@@ -23,6 +23,7 @@ import 'custom_section_widgets.dart' show BuiltInSectionPages;
 import 'coptic_cross.dart';
 import 'deferred_action.dart';
 import 'golden.dart';
+import 'landmarks.dart';
 
 /// Max width of page content (cards grid, text); wider screens centre it.
 const double kMaxContentWidth = 1200;
@@ -101,10 +102,16 @@ class _PageBodyState extends State<PageBody> {
     final scrollView = CustomScrollView(
       scrollCacheExtent: widget.cacheExtent != null ? ScrollCacheExtent.pixels(widget.cacheExtent!) : null,
       slivers: [
-        if (h != null) SliverToBoxAdapter(child: h),
-        SliverPadding(
-          padding: EdgeInsets.fromLTRB(pad, 20, pad, 32),
-          sliver: _buildBodySliver(sid, maxInnerWidth),
+        SliverMainLandmark(
+          sliver: SliverMainAxisGroup(
+            slivers: [
+              if (h != null) SliverToBoxAdapter(child: h),
+              SliverPadding(
+                padding: EdgeInsets.fromLTRB(pad, 20, pad, 32),
+                sliver: _buildBodySliver(sid, maxInnerWidth),
+              ),
+            ],
+          ),
         ),
         if (widget.eager)
           const SliverFillRemaining(
@@ -1219,7 +1226,8 @@ class _FooterState extends ConsumerState<Footer> {
         ),
     ];
 
-    return Stack(
+    return FooterLandmark(
+      child: Stack(
       key: const Key('footerStage'),
       children: [
         // The church in the mist behind the footer (decorative, positioned:
@@ -1360,6 +1368,7 @@ class _FooterState extends ConsumerState<Footer> {
           ),
         ),
       ],
+    ),
     );
   }
 }

@@ -20,12 +20,14 @@ import '../../domain/reminders.dart';
 import '../../router.dart' show consumePendingNotificationRoute, isWebProvider;
 import '../../state/notify_bootstrap.dart';
 import '../../state/providers.dart';
+import 'accessible_nav.dart';
 import 'custom_section_widgets.dart' show categoryIcon;
 import 'common.dart' show launchInstallEntry;
 import 'coptic_cross.dart';
 import 'deferred_action.dart';
 import 'golden.dart';
 import 'install_banner.dart';
+import 'landmarks.dart';
 import 'offline_banner.dart';
 import 'today_widgets.dart';
 import 'update_banner.dart';
@@ -284,6 +286,9 @@ class AppShell extends ConsumerStatefulWidget {
 
 class _AppShellState extends ConsumerState<AppShell> {
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
+  final FocusScopeNode _shellFocusScope = FocusScopeNode(debugLabel: 'appShellScope');
+  final FocusNode _shellStartFocusNode = FocusNode(debugLabel: 'appShellStart', skipTraversal: true);
+  final FocusNode _mainFocusNode = FocusNode(debugLabel: 'mainContent');
   bool _drawerOpen = false;
   DateTime? _lastBackPressTime;
   StreamSubscription<String>? _deepLinksSub;
@@ -332,6 +337,10 @@ class _AppShellState extends ConsumerState<AppShell> {
     );
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
+      final pf = FocusManager.instance.primaryFocus;
+      if (pf == null || pf is FocusScopeNode) {
+        _shellStartFocusNode.requestFocus();
+      }
       final pending = consumePendingNotificationRoute();
       if (pending != null && context.mounted) {
         context.go(pending);
@@ -460,6 +469,9 @@ class _AppShellState extends ConsumerState<AppShell> {
 
   @override
   void dispose() {
+    _shellStartFocusNode.dispose();
+    _shellFocusScope.dispose();
+    _mainFocusNode.dispose();
     _deferredHandle.dispose();
     _unlistenInstall?.call();
     _deepLinksSub?.cancel();
@@ -652,18 +664,20 @@ class _AppShellState extends ConsumerState<AppShell> {
           // never overflow the bar.
           ConstrainedBox(
             constraints: BoxConstraints(maxWidth: maxNavWidth),
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(mainAxisSize: MainAxisSize.min, children: [
-                _navText(context, 'home', '/'),
-                if (features.routeEnabled('/about')) _navText(context, 'about', '/about'),
-                _ServicesMenu(location: location),
-                if (features.routeEnabled('/readings')) _navText(context, 'readings', '/readings'),
-                _CustomNavPages(location: location),
-                if (showAsk) _navText(context, 'ask', '/ask'),
-                if (features.routeEnabled('/notifications')) _navText(context, 'notifications', '/notifications'),
-                if (features.routeEnabled('/contact')) _navText(context, 'contact', '/contact'),
-              ]),
+            child: NavigationLandmark(
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  _navText(context, 'home', '/'),
+                  if (features.routeEnabled('/about')) _navText(context, 'about', '/about'),
+                  _ServicesMenu(location: location),
+                  if (features.routeEnabled('/readings')) _navText(context, 'readings', '/readings'),
+                  _CustomNavPages(location: location),
+                  if (showAsk) _navText(context, 'ask', '/ask'),
+                  if (features.routeEnabled('/notifications')) _navText(context, 'notifications', '/notifications'),
+                  if (features.routeEnabled('/contact')) _navText(context, 'contact', '/contact'),
+                ]),
+              ),
             ),
           ),
           const SizedBox(width: 8),
@@ -684,7 +698,7 @@ class _AppShellState extends ConsumerState<AppShell> {
             tooltip: context.tr('language'),
             onPressed: () => ref.read(localeProvider.notifier).toggle(),
             style: IconButton.styleFrom(
-                backgroundColor: context.pal.surface, side: BorderSide(color: context.pal.hairline, width: 1.5)),
+                backgroundColor: context.pal.surface, side: BorderSide(color: context.pal.controlBorder, width: 1.5)),
             icon: Text(context.isAr ? 'EN' : 'ع',
                 style: TextStyle(fontWeight: FontWeight.w700, color: context.pal.goldText, fontSize: 15)),
           ),
@@ -802,53 +816,78 @@ class _AppShellState extends ConsumerState<AppShell> {
                     ),
             ),
           ),
-          Expanded(child: widget.child),
+          Expanded(
+            child: MainLandmarkScope(
+              focusNode: _mainFocusNode,
+              child: Focus(
+                focusNode: _mainFocusNode,
+                canRequestFocus: true,
+                skipTraversal: true,
+                child: widget.child,
+              ),
+            ),
+          ),
         ]),
       ]),
     );
-    final content = Stack(children: [
-      scaffold,
-      if (!_drawerOpen)
-        PositionedDirectional(
-          start: tabStart,
-          top: MediaQuery.paddingOf(context).top + topBarH,
-          child: RepaintBoundary(
-            child: AnimatedSlide(
-              offset: focusMode ? const Offset(0, -1.2) : Offset.zero,
-              duration: const Duration(milliseconds: 250),
-              curve: Curves.easeInOut,
-              child: AnimatedOpacity(
-                opacity: focusMode ? 0.0 : 1.0,
-                duration: const Duration(milliseconds: 250),
-                curve: Curves.easeInOut,
-                child: IgnorePointer(
-                  ignoring: focusMode,
-                  child: Semantics(
-                    link: true,
-                    linkUrl: Uri.parse('/'),
-                    label: '${context.tr('logoLabel')} — ${context.tr('home')}',
-                    excludeSemantics: true,
-                    onTap: _goHome,
-                    child: GestureDetector(
-                      key: const Key('sealTabHome'),
-                      onTap: _goHome,
-                      child: MouseRegion(cursor: SystemMouseCursors.click, child: SealTab(width: tabW, height: tabH)),
+    final content = FocusScope(
+      node: _shellFocusScope,
+      child: Focus(
+        focusNode: _shellStartFocusNode,
+        canRequestFocus: true,
+        skipTraversal: true,
+        child: FocusTraversalGroup(
+          policy: OrderedTraversalPolicy(),
+          child: Stack(children: [
+        FocusTraversalOrder(order: const NumericFocusOrder(2), child: scaffold),
+        if (!_drawerOpen)
+          PositionedDirectional(
+            start: tabStart,
+            top: MediaQuery.paddingOf(context).top + topBarH,
+            child: FocusTraversalOrder(
+              order: const NumericFocusOrder(1),
+              child: RepaintBoundary(
+                child: AnimatedSlide(
+                  offset: focusMode ? const Offset(0, -1.2) : Offset.zero,
+                  duration: const Duration(milliseconds: 250),
+                  curve: Curves.easeInOut,
+                  child: AnimatedOpacity(
+                    opacity: focusMode ? 0.0 : 1.0,
+                    duration: const Duration(milliseconds: 250),
+                    curve: Curves.easeInOut,
+                    child: IgnorePointer(
+                      ignoring: focusMode,
+                      child: SealTabHomeLink(width: tabW, height: tabH, onTap: _goHome),
                     ),
                   ),
                 ),
               ),
             ),
           ),
+        if (!_drawerOpen && !focusMode)
+          PositionedDirectional(
+            start: 8,
+            top: MediaQuery.paddingOf(context).top + 8,
+            child: FocusTraversalOrder(
+              order: const NumericFocusOrder(0),
+              child: SkipToMainLink(currentPath: location, onSkip: () => _mainFocusNode.requestFocus()),
+            ),
+          ),
+        PositionedDirectional(
+          start: 0,
+          end: 0,
+          bottom: 0,
+          // Hidden (not disposed: keeps its delay / dismiss state) while the
+          // drawer is open.
+          child: FocusTraversalOrder(
+            order: const NumericFocusOrder(3),
+            child: Offstage(offstage: _drawerOpen || focusMode, child: InstallBanner(currentPath: location)),
+          ),
         ),
-      PositionedDirectional(
-        start: 0,
-        end: 0,
-        bottom: 0,
-        // Hidden (not disposed: keeps its delay / dismiss state) while the
-        // drawer is open.
-        child: Offstage(offstage: _drawerOpen || focusMode, child: InstallBanner(currentPath: location)),
+      ]),
+        ),
       ),
-    ]);
+    );
 
     if (kIsWeb) return content;
 
@@ -900,7 +939,7 @@ class _AppShellState extends ConsumerState<AppShell> {
   Widget _navText(BuildContext context, String key, String path) {
     final selected = _isNavSelected(widget.location, path);
     final primary = context.pal.primary;
-    return _NavLabel(
+    return AccessibleNavLabel(
       label: context.tr(key),
       selected: selected,
       color: selected ? primary : context.pal.ink,
@@ -926,45 +965,13 @@ class _CustomNavPages extends ConsumerWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         for (final p in pages)
-          _NavLabel(
+          AccessibleNavLabel(
             label: p.label(context),
             selected: _isNavSelected(location, p.path),
             color: _isNavSelected(location, p.path) ? primary : context.pal.ink,
             onTap: () => context.go(p.path),
           ),
       ],
-    );
-  }
-}
-
-/// Desktop nav entry: ink label; the current page sits on a soft primary pill.
-class _NavLabel extends StatelessWidget {
-  final String label;
-  final bool selected;
-  final Color color;
-  final VoidCallback? onTap;
-  final bool caret;
-  const _NavLabel({required this.label, required this.selected, required this.color, this.onTap, this.caret = false});
-
-  @override
-  Widget build(BuildContext context) {
-    final text = Row(mainAxisSize: MainAxisSize.min, children: [
-      Text(label, style: TextStyle(fontWeight: FontWeight.w700, color: color, fontSize: 14.5)),
-      if (caret) Icon(Icons.expand_more_rounded, size: 18, color: context.pal.goldText),
-    ]);
-    final decorated = Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-      decoration: BoxDecoration(
-        color: selected ? context.pal.primary.withValues(alpha: 0.10) : null,
-        borderRadius: BorderRadius.circular(999),
-      ),
-      child: text,
-    );
-    if (onTap == null) return Padding(padding: const EdgeInsets.symmetric(horizontal: 4), child: decorated);
-    return TextButton(
-      onPressed: onTap,
-      style: TextButton.styleFrom(foregroundColor: color, padding: const EdgeInsets.symmetric(horizontal: 2)),
-      child: decorated,
     );
   }
 }
@@ -990,10 +997,10 @@ class _ServicesMenu extends ConsumerWidget {
     if (items.isEmpty) return const SizedBox.shrink();
     final selected = items.any((i) => location == i.path || location.startsWith('${i.path}/'));
     final primary = context.pal.primary;
-    return PopupMenuButton<String>(
-      tooltip: context.tr('churchServices'),
+    return AccessibleServicesMenu(
+      label: context.tr('churchServices'),
+      selected: selected,
       onSelected: (p) => context.go(p),
-      position: PopupMenuPosition.under,
       itemBuilder: (_) => [
         for (final i in items)
           PopupMenuItem(
@@ -1006,15 +1013,6 @@ class _ServicesMenu extends ConsumerWidget {
             ]),
           ),
       ],
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 8),
-        child: _NavLabel(
-          label: context.tr('churchServices'),
-          selected: selected,
-          color: selected ? primary : context.pal.ink,
-          caret: true,
-        ),
-      ),
     );
   }
 }
@@ -1134,7 +1132,8 @@ class _AppDrawer extends ConsumerWidget {
         ]);
 
     return Drawer(
-      child: Stack(children: [
+      child: NavigationLandmark(
+        child: Stack(children: [
         const Positioned.fill(child: WarmBackdrop()),
         // Ink from ListTile.selectedTileColor and ripples paints onto the
         // nearest ancestor Material; place a transparent Material above
@@ -1285,6 +1284,7 @@ class _AppDrawer extends ConsumerWidget {
         ),
         ),
       ]),
+      ),
     );
   }
 }

@@ -7,6 +7,7 @@ import '../../data/reminder_store.dart';
 import '../../domain/push.dart';
 import '../../domain/reminders.dart';
 import '../../state/providers.dart';
+import 'cards.dart' show actionSemanticLabel;
 import 'deferred_action.dart';
 // The sheet and «تذكيراتي» ship in their own web chunk, fetched on the first
 // tap (ADR-057 size budget).
@@ -140,49 +141,65 @@ class _RemindMeButtonState extends ConsumerState<RemindMeButton> {
       );
     }
 
-    return Semantics(
-      button: true,
-      label: context.tr('remindMeSemantic', {'title': titleText}),
-      child: isSet
-          ? OutlinedButton.icon(
-              icon: _loading
-                  ? DeferredActionSpinner(color: deliveryActive ? pal.goldText : pal.muted)
-                  : Icon(
-                      deliveryActive ? Icons.notifications_active : Icons.notifications_off_outlined,
-                      size: 18,
-                      color: deliveryActive ? pal.goldText : pal.muted,
-                    ),
-              label: Text(
-                deliveryActive
-                    ? context.tr('remindMeSet', {'lead': leadLabel(activeReminder.lead, context.isAr ? 'ar' : 'en')})
-                    : context.tr('remindMePaused'),
-                style: TextStyle(
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.bold,
+    final visibleLabel = isSet
+        ? (deliveryActive
+            ? context.tr('remindMeSet', {'lead': leadLabel(activeReminder.lead, context.isAr ? 'ar' : 'en')})
+            : context.tr('remindMePaused'))
+        : context.tr('remindMe');
+    final semanticName = actionSemanticLabel(visibleLabel, titleText);
+
+    if (isSet) {
+      return OutlinedButton.icon(
+        icon: ExcludeSemantics(
+          child: _loading
+              ? DeferredActionSpinner(color: deliveryActive ? pal.goldText : pal.muted)
+              : Icon(
+                  deliveryActive ? Icons.notifications_active : Icons.notifications_off_outlined,
+                  size: 18,
                   color: deliveryActive ? pal.goldText : pal.muted,
                 ),
+        ),
+        label: Semantics(
+          label: semanticName,
+          child: ExcludeSemantics(
+            child: Text(
+              visibleLabel,
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.bold,
+                color: deliveryActive ? pal.goldText : pal.muted,
               ),
-              style: OutlinedButton.styleFrom(
-                minimumSize: const Size(48, 48),
-                side: BorderSide(color: deliveryActive ? pal.goldText : pal.muted.withValues(alpha: 0.6)),
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              ),
-              onPressed: handleTap,
-            )
-          : TextButton.icon(
-              icon: _loading
-                  ? DeferredActionSpinner(color: pal.primary)
-                  : Icon(Icons.notifications_none_outlined, size: 18, color: pal.primary),
-              label: Text(
-                context.tr('remindMe'),
-                style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
-              ),
-              style: TextButton.styleFrom(
-                minimumSize: const Size(48, 48),
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              ),
-              onPressed: handleTap,
             ),
+          ),
+        ),
+        style: OutlinedButton.styleFrom(
+          minimumSize: const Size(48, 48),
+          side: BorderSide(color: deliveryActive ? pal.goldText : pal.controlBorder),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        ),
+        onPressed: handleTap,
+      );
+    }
+    return TextButton.icon(
+      icon: ExcludeSemantics(
+        child: _loading
+            ? DeferredActionSpinner(color: pal.primary)
+            : Icon(Icons.notifications_none_outlined, size: 18, color: pal.primary),
+      ),
+      label: Semantics(
+        label: semanticName,
+        child: ExcludeSemantics(
+          child: Text(
+            visibleLabel,
+            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+          ),
+        ),
+      ),
+      style: TextButton.styleFrom(
+        minimumSize: const Size(48, 48),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      ),
+      onPressed: handleTap,
     );
   }
 

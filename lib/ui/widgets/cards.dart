@@ -590,13 +590,19 @@ class _AlertBannerState extends ConsumerState<AlertBanner> {
 
   // In-app routes start with a single '/'; '//host/...' is an external
   // protocol-relative link.
-  Widget _learnMore(BuildContext context, String link) => TextButton(
-        onPressed: () => _isInternal(link) ? context.go(link) : openUrl(link),
-        // The notice box stays light on every theme: a light (dark-theme)
-        // primary would vanish on it.
-        style: context.pal.dark ? TextButton.styleFrom(foregroundColor: context.pal.alert) : null,
-        child: Text(context.tr('learnMore')),
-      );
+  Widget _learnMore(BuildContext context, String link, String title) {
+    final label = context.tr('learnMore');
+    return TextButton(
+      onPressed: () => _isInternal(link) ? context.go(link) : openUrl(link),
+      // The notice box stays light on every theme: a light (dark-theme)
+      // primary would vanish on it.
+      style: context.pal.dark ? TextButton.styleFrom(foregroundColor: context.pal.alert) : null,
+      child: Semantics(
+        label: actionSemanticLabel(label, title),
+        child: ExcludeSemantics(child: Text(label)),
+      ),
+    );
+  }
 
   /// A link to a switched-off section would only open "not available"
   /// (golden rule #6): hide the button, like the announcement banner does.
@@ -657,10 +663,14 @@ class _AlertBannerState extends ConsumerState<AlertBanner> {
                 // Phones / large text: the button goes under the text so the
                 // row never overflows.
                 if (compact && _linkShown(a.link, features))
-                  Align(alignment: AlignmentDirectional.centerEnd, child: _learnMore(context, a.link!.trim())),
+                  Align(
+                    alignment: AlignmentDirectional.centerEnd,
+                    child: _learnMore(context, a.link!.trim(), context.pick(a.titleAr, a.titleEn)),
+                  ),
               ]),
             ),
-            if (!compact && _linkShown(a.link, features)) _learnMore(context, a.link!.trim()),
+            if (!compact && _linkShown(a.link, features))
+              _learnMore(context, a.link!.trim(), context.pick(a.titleAr, a.titleEn)),
           ]),
         ),
           ]),
@@ -784,7 +794,9 @@ class ActionChipButton extends StatelessWidget {
     final fg = color.computeLuminance() > 0.25
         ? context.pal.onPrimary
         : Colors.white; // palette-exempt: white on darkened brand / band fills (≥ 4.5:1 by construction)
-    final button = FilledButton.icon(
+    final s = semanticLabel;
+    final hasCustomLabel = s != null && s.isNotEmpty;
+    return FilledButton.icon(
       style: FilledButton.styleFrom(
         backgroundColor: color,
         // Brand fills are dark (white text); a light fill (Holy Week's
@@ -794,19 +806,10 @@ class ActionChipButton extends StatelessWidget {
         textStyle: const TextStyle(fontFamily: AppFonts.body, fontWeight: FontWeight.w700, fontSize: 13),
       ),
       onPressed: loading ? () {} : onTap,
-      icon: loading ? DeferredActionSpinner(color: fg) : Icon(icon, size: 18),
-      label: Text(label),
-    );
-    final s = semanticLabel;
-    if (s == null || s.isEmpty) return button;
-    return Semantics(
-      container: true,
-      label: s,
-      button: true,
-      enabled: onTap != null && !loading,
-      onTap: loading ? null : onTap,
-      excludeSemantics: true,
-      child: button,
+      icon: ExcludeSemantics(child: loading ? DeferredActionSpinner(color: fg) : Icon(icon, size: 18)),
+      label: hasCustomLabel
+          ? Semantics(label: s, child: ExcludeSemantics(child: Text(label)))
+          : Text(label),
     );
   }
 }
@@ -1002,24 +1005,39 @@ class DetailsLink extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final label = context.tr('details');
+    final primary = context.pal.primary;
     void open() => context.go(path);
     return Align(
       key: const Key('detailsLink'),
       alignment: AlignmentDirectional.centerEnd,
       child: Semantics(
         container: true,
-        button: true,
         link: true,
         linkUrl: Uri.tryParse(path),
         label: actionSemanticLabel(label, title),
-        onTap: open,
-        excludeSemantics: true,
-        child: TextButton.icon(
-          key: ValueKey('detailsLink-$id'),
-          onPressed: open,
-          iconAlignment: IconAlignment.end,
-          icon: const Icon(Icons.arrow_forward_rounded, size: 18),
-          label: Text(label, style: const TextStyle(fontWeight: FontWeight.w800)),
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            key: ValueKey('detailsLink-$id'),
+            onTap: open,
+            borderRadius: BorderRadius.circular(999),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                child: ExcludeSemantics(
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(label, style: TextStyle(fontWeight: FontWeight.w800, color: primary)),
+                      const SizedBox(width: 6),
+                      Icon(Icons.arrow_forward_rounded, size: 18, color: primary),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
         ),
       ),
     );
