@@ -37,6 +37,38 @@ String _cleanInlineMarkdown(String text) => text.replaceAllMapped(
       (m) => m.group(1) ?? m.group(2) ?? m.group(3) ?? '',
     ).trim();
 
+UpdateNoteLine? _noteLineOrNull(
+  UpdateNoteKind kind,
+  String raw, {
+  bool skipRedundant = false,
+}) {
+  final cleaned = _cleanInlineMarkdown(raw);
+  if (cleaned.isEmpty) return null;
+  if (skipRedundant && _redundantNotesTitleRe.hasMatch(cleaned)) return null;
+  return UpdateNoteLine(kind, cleaned);
+}
+
+UpdateNoteLine? _parseReleaseNoteLine(String rawLine) {
+  final trimmed = rawLine.trim();
+  if (trimmed.isEmpty || _redundantNotesTitleRe.hasMatch(trimmed)) return null;
+
+  final headingMatch = _markdownHeadingRe.firstMatch(trimmed);
+  if (headingMatch != null) {
+    return _noteLineOrNull(
+      UpdateNoteKind.heading,
+      headingMatch.group(1) ?? '',
+      skipRedundant: true,
+    );
+  }
+
+  final bulletMatch = _markdownBulletRe.firstMatch(trimmed);
+  if (bulletMatch != null) {
+    return _noteLineOrNull(UpdateNoteKind.bullet, bulletMatch.group(1) ?? '');
+  }
+
+  return _noteLineOrNull(UpdateNoteKind.paragraph, trimmed);
+}
+
 /// Strips redundant release-notes markdown headings (such as
 /// `# ملاحظات الإصدار (Release Notes)`) and leading markdown heading/bullet
 /// markers so [UpdateSheet] renders release notes cleanly in Arabic and English.
@@ -44,37 +76,11 @@ String _cleanInlineMarkdown(String text) => text.replaceAllMapped(
 List<UpdateNoteLine> parseUpdateReleaseNotes(String raw) {
   final normalized = raw.replaceAll('\r\n', '\n').trim();
   if (normalized.isEmpty) return const [];
-
-  final result = <UpdateNoteLine>[];
-  for (final rawLine in normalized.split('\n')) {
-    final trimmed = rawLine.trim();
-    if (trimmed.isEmpty) continue;
-
-    final headingMatch = _markdownHeadingRe.firstMatch(trimmed);
-    if (headingMatch != null) {
-      final cleaned = _cleanInlineMarkdown(headingMatch.group(1) ?? '');
-      if (cleaned.isEmpty || _redundantNotesTitleRe.hasMatch(cleaned)) continue;
-      result.add(UpdateNoteLine(UpdateNoteKind.heading, cleaned));
-      continue;
-    }
-
-    if (_redundantNotesTitleRe.hasMatch(trimmed)) continue;
-
-    final bulletMatch = _markdownBulletRe.firstMatch(trimmed);
-    if (bulletMatch != null) {
-      final cleaned = _cleanInlineMarkdown(bulletMatch.group(1) ?? '');
-      if (cleaned.isNotEmpty) {
-        result.add(UpdateNoteLine(UpdateNoteKind.bullet, cleaned));
-      }
-      continue;
-    }
-
-    final cleaned = _cleanInlineMarkdown(trimmed);
-    if (cleaned.isNotEmpty) {
-      result.add(UpdateNoteLine(UpdateNoteKind.paragraph, cleaned));
-    }
-  }
-  return result;
+  return normalized
+      .split('\n')
+      .map(_parseReleaseNoteLine)
+      .whereType<UpdateNoteLine>()
+      .toList();
 }
 
 /// In-app update notification banner shown at top of the app (ADR-058 / PR B §3.3).
