@@ -36,35 +36,31 @@ const _church = ChurchSettings(
   phones: [PhoneEntry(labelAr: 'المكتب', labelEn: 'Office', number: '035368888')],
 );
 
+Widget _wrapMaterialApp(Widget child, Locale locale) {
+  return MaterialApp(
+    locale: locale,
+    theme: buildTheme(locale),
+    supportedLocales: const [Locale('ar'), Locale('en')],
+    localizationsDelegates: GlobalMaterialLocalizations.delegates,
+    home: Scaffold(body: child),
+  );
+}
+
 Widget _wrapApp(
   Widget child, {
-  Key? scopeKey,
   Locale locale = const Locale('ar'),
-  bool disableAnimations = false,
-  bool online = false,
   FeatureSettings features = FeatureSettings.defaults,
   List<dynamic> overrides = const [],
 }) {
   return ProviderScope(
-    key: scopeKey,
     overrides: [
-      connectivityProvider.overrideWithValue(AsyncData(online)),
+      connectivityProvider.overrideWithValue(const AsyncData(false)),
       featuresProvider.overrideWithValue(features),
       featuresReadyProvider.overrideWithValue(true),
       repositoryProvider.overrideWithValue(SeedRepository(SeedData(const {}))),
       ...overrides.cast(),
     ],
-    child: MaterialApp(
-      locale: locale,
-      theme: buildTheme(locale),
-      supportedLocales: const [Locale('ar'), Locale('en')],
-      localizationsDelegates: GlobalMaterialLocalizations.delegates,
-      builder: (context, home) => MediaQuery(
-        data: MediaQuery.of(context).copyWith(disableAnimations: disableAnimations),
-        child: home!,
-      ),
-      home: Scaffold(body: child),
-    ),
+    child: _wrapMaterialApp(child, locale),
   );
 }
 
@@ -103,8 +99,16 @@ void main() {
 
       try {
         await tester.pumpWidget(_wrapApp(
-          const SizedBox(width: 800, height: 400, child: HeroStage(image: ArtAssets.heroWide)),
-          disableAnimations: true,
+          Builder(
+            builder: (context) => MediaQuery(
+              data: MediaQuery.of(context).copyWith(disableAnimations: true),
+              child: const SizedBox(
+                width: 800,
+                height: 400,
+                child: HeroStage(image: ArtAssets.heroWide),
+              ),
+            ),
+          ),
         ));
         await tester.pump();
         expect(find.byKey(const Key('heroMotionToggle')), findsNothing);
@@ -210,24 +214,28 @@ void main() {
       final f = FeatureSettings.fromMap({
         for (final s in Sections.all) s: s == Sections.meetings,
       });
-      await tester.pumpWidget(_wrapApp(
-        const SearchPage(initialQuery: 'test'),
-        scopeKey: const ValueKey('loading'),
-        features: f,
-        overrides: [
-          meetingsProvider.overrideWith((_) => const Stream<List<Meeting>>.empty()),
-        ],
+      await tester.pumpWidget(KeyedSubtree(
+        key: const ValueKey('loading'),
+        child: _wrapApp(
+          const SearchPage(initialQuery: 'test'),
+          features: f,
+          overrides: [
+            meetingsProvider.overrideWith((_) => const Stream<List<Meeting>>.empty()),
+          ],
+        ),
       ));
       await tester.pump();
       expect(_hasLiveRegion(tester, find.byKey(const Key('site-search-loading'))), isTrue);
 
-      await tester.pumpWidget(_wrapApp(
-        const SearchPage(initialQuery: 'test'),
-        scopeKey: const ValueKey('error'),
-        features: f,
-        overrides: [
-          meetingsProvider.overrideWith((_) => Stream<List<Meeting>>.error(Exception('fail'))),
-        ],
+      await tester.pumpWidget(KeyedSubtree(
+        key: const ValueKey('error'),
+        child: _wrapApp(
+          const SearchPage(initialQuery: 'test'),
+          features: f,
+          overrides: [
+            meetingsProvider.overrideWith((_) => Stream<List<Meeting>>.error(Exception('fail'))),
+          ],
+        ),
       ));
       await tester.pumpAndSettle();
       expect(_hasLiveRegion(tester, find.byKey(const Key('site-search-error'))), isTrue);
@@ -237,16 +245,19 @@ void main() {
   group('AssistantPage live regions & persistent label', () {
     testWidgets('exposes persistent labelText and liveRegion on replies and quota', (tester) async {
       final fakeModel = _FakeAssistantModel(['القداس الساعة ٧ صباحًا']);
-      await tester.pumpWidget(_wrapApp(
-        const AssistantPage(),
-        online: true,
+      await tester.pumpWidget(ProviderScope(
         overrides: [
+          connectivityProvider.overrideWithValue(const AsyncData(true)),
+          featuresProvider.overrideWithValue(FeatureSettings.defaults),
+          featuresReadyProvider.overrideWithValue(true),
+          repositoryProvider.overrideWithValue(SeedRepository(SeedData(const {}))),
           assistantVisibleProvider.overrideWithValue(true),
           assistantClientGroundingProvider.overrideWithValue(false),
           assistantModelProvider.overrideWithValue(fakeModel),
           assistantUsageStoreProvider.overrideWithValue(AsyncData(MemoryUsageStore())),
           settingsProvider.overrideWith((_) => Stream.value(_church)),
         ],
+        child: _wrapMaterialApp(const AssistantPage(), const Locale('ar')),
       ));
       await tester.pumpAndSettle();
 
