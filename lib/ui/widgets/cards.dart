@@ -1029,7 +1029,9 @@ class DetailsLink extends StatelessWidget {
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Text(label, style: TextStyle(fontWeight: FontWeight.w800, color: primary)),
+                      Flexible(
+                        child: Text(label, style: TextStyle(fontWeight: FontWeight.w800, color: primary)),
+                      ),
                       const SizedBox(width: 6),
                       Icon(Icons.arrow_forward_rounded, size: 18, color: primary),
                     ],
