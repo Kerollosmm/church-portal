@@ -209,7 +209,8 @@ void main() {
       expect(prefs.getInt(AppUpdater.dismissedKey), 42);
     });
 
-    test('checkForUpdate respects dismissed build number and returns none', () async {
+    test('checkForUpdate ignores persisted dismissed build and only clears when installed build >= manifest build',
+        () async {
       SharedPreferences.setMockInitialValues({
         AppUpdater.dismissedKey: 50,
       });
@@ -244,13 +245,20 @@ void main() {
         defaultManifestUrl: 'http://${testServer.address.host}:${testServer.port}/version.json',
       );
 
-      final decision = await updater.checkForUpdate(
+      final pending = await updater.checkForUpdate(
         currentBuild: 10,
         installApkBuild: 50,
       );
+      expect(pending, isNotNull);
+      expect(pending!.hasUpdate, isTrue);
+      expect(pending.isForced, isFalse);
 
-      expect(decision, isNotNull);
-      expect(decision!.hasUpdate, isFalse);
+      final updated = await updater.checkForUpdate(
+        currentBuild: 50,
+        installApkBuild: 50,
+      );
+      expect(updated, isNotNull);
+      expect(updated!.hasUpdate, isFalse);
     });
 
     test('checkForUpdate sets 8 s connectionTimeout and returns UpdateDecision.none when server stalls', () async {
@@ -417,7 +425,8 @@ void main() {
       );
     }
 
-    testWidgets('optional update shows dismissible banner and does not auto-open UpdateSheet', (tester) async {
+    testWidgets('optional update shows non-dismissible banner without close button and does not auto-open UpdateSheet',
+        (tester) async {
       const decision = UpdateDecision(
         hasUpdate: true,
         forced: false,
@@ -435,7 +444,7 @@ void main() {
       expect(find.byType(UpdateSheet), findsNothing);
       expect(find.textContaining('2.1.0'), findsOneWidget);
       expect(find.text('تحديث الآن'), findsOneWidget);
-      expect(find.byKey(const Key('dismissUpdateButton')), findsOneWidget);
+      expect(find.byKey(const Key('dismissUpdateButton')), findsNothing);
     });
 
     testWidgets('forced update hides dismiss button', (tester) async {
@@ -454,10 +463,7 @@ void main() {
       expect(find.byKey(const Key('dismissUpdateButton')), findsNothing);
     });
 
-    testWidgets('tapping dismiss hides banner and persists dismissal', (tester) async {
-      SharedPreferences.setMockInitialValues({});
-      final updater = AppUpdater(cacheDirectory: tempDir);
-
+    testWidgets('optional UpdateSheet closes back to the persistent banner', (tester) async {
       const decision = UpdateDecision(
         hasUpdate: true,
         forced: false,
@@ -466,21 +472,81 @@ void main() {
         asset: ApkAsset(url: 'https://example.com/test.apk', sha256: 'abc', size: 1000),
       );
 
-      await tester.pumpWidget(buildBannerWrapper(
-        decision: decision,
-        customUpdater: updater,
+      await tester.pumpWidget(buildBannerWrapper(decision: decision));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('updateNowButton')));
+      await tester.pumpAndSettle();
+      expect(find.byType(UpdateSheet), findsOneWidget);
+
+      await tester.tap(find.descendant(
+        of: find.byType(UpdateSheet),
+        matching: find.byIcon(Icons.close_rounded),
       ));
       await tester.pumpAndSettle();
 
+      expect(find.byType(UpdateSheet), findsNothing);
       expect(find.byKey(const Key('appUpdateBanner')), findsOneWidget);
+      expect(find.byKey(const Key('dismissUpdateButton')), findsNothing);
+    });
 
-      await tester.tap(find.byKey(const Key('dismissUpdateButton')));
+    testWidgets('banner stays visible on start and resume while newer build exists and disappears once updated',
+        (tester) async {
+      var installedBuild = 10;
+      var checkCalls = 0;
+      const manifest = UpdateManifest(
+        schema: 1,
+        version: '1.1.0',
+        build: 11,
+        minSupportedBuild: 8,
+        publishedAt: '2026-12-14T10:00:00Z',
+        notesAr: 'تحسينات جديدة',
+        notesEn: 'New improvements',
+        certSha256: '',
+        apks: {
+          'arm64-v8a': ApkAsset(url: 'https://example.com/app.apk', sha256: 'abc', size: 1000),
+        },
+      );
+      final updater = _LifecycleCheckUpdater(
+        onCheck: (currentBuild) {
+          checkCalls++;
+          return decideUpdate(currentBuild: installedBuild, manifest: manifest, dismissedBuild: 11);
+        },
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            appUpdaterProvider.overrideWithValue(updater),
+            currentAppBuildProvider.overrideWith((ref) async => installedBuild),
+          ],
+          child: MaterialApp(
+            locale: const Locale('ar'),
+            theme: buildTheme(const Locale('ar')),
+            supportedLocales: const [Locale('ar'), Locale('en')],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            home: const Scaffold(body: UpdateBanner(autoStartDownload: false)),
+          ),
+        ),
+      );
       await tester.pumpAndSettle();
 
-      expect(find.byKey(const Key('appUpdateBanner')), findsNothing);
+      expect(checkCalls, 1);
+      expect(find.byKey(const Key('appUpdateBanner')), findsOneWidget);
+      expect(find.byKey(const Key('dismissUpdateButton')), findsNothing);
 
-      final prefs = await SharedPreferences.getInstance();
-      expect(prefs.getInt(AppUpdater.dismissedKey), 210);
+      // Resuming while still on build 10 re-checks and keeps the banner visible.
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      expect(checkCalls, 2);
+      expect(find.byKey(const Key('appUpdateBanner')), findsOneWidget);
+
+      // Once installed build >= manifest build, resuming hides the banner.
+      installedBuild = 11;
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      expect(checkCalls, 3);
+      expect(find.byKey(const Key('appUpdateBanner')), findsNothing);
     });
 
     testWidgets('tapping update now button opens modal sheet with release notes', (tester) async {
@@ -727,6 +793,22 @@ class _SupportedAppUpdater extends AppUpdater {
 
   @override
   bool get isSupported => true;
+}
+
+class _LifecycleCheckUpdater extends AppUpdater {
+  final UpdateDecision Function(int currentBuild) onCheck;
+  _LifecycleCheckUpdater({required this.onCheck});
+
+  @override
+  bool get isSupported => true;
+
+  @override
+  Future<UpdateDecision?> checkForUpdate({
+    required int currentBuild,
+    int? installApkBuild,
+    String? manifestUrl,
+  }) async =>
+      onCheck(currentBuild);
 }
 
 class _FakeResumeAppUpdater extends AppUpdater {

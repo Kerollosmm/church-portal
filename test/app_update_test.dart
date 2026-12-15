@@ -77,14 +77,24 @@ void main() {
       expect(decision.targetBuild, 3);
     });
 
-    test('respects user dismissal when not forced', () {
+    test('ignores dismissedBuild so optional updates remain visible until installed build >= manifest build', () {
       final decision = decideUpdate(
         currentBuild: 1,
         installApkBuild: 3,
         manifest: sampleManifest,
         dismissedBuild: 3,
       );
-      expect(decision.hasUpdate, isFalse);
+      expect(decision.hasUpdate, isTrue);
+      expect(decision.forced, isFalse);
+      expect(decision.targetBuild, 3);
+
+      final upToDate = decideUpdate(
+        currentBuild: 3,
+        installApkBuild: 3,
+        manifest: sampleManifest,
+        dismissedBuild: 3,
+      );
+      expect(upToDate.hasUpdate, isFalse);
     });
 
     test('ignores dismissal when currentBuild < minSupportedBuild (forced)', () {
@@ -397,6 +407,7 @@ void main() {
           final textFinder = find.byKey(const Key('updateBannerText'));
           expect(sealFinder, findsOneWidget, reason: 'w=$width locale=$locale');
           expect(textFinder, findsOneWidget, reason: 'w=$width locale=$locale');
+          expect(find.byKey(const Key('dismissUpdateButton')), findsNothing, reason: 'w=$width locale=$locale');
 
           final sealRect = tester.getRect(sealFinder);
           final textRect = tester.getRect(textFinder);

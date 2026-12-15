@@ -114,7 +114,6 @@ class UpdateBanner extends ConsumerStatefulWidget {
 const Map<String, List<String>> _updateStrings = {
   'updateAvailable': ['يتوفر تحديث جديد للتطبيق (إصدار {version})', 'A new app update is available (v{version})'],
   'updateNow': ['تحديث الآن', 'Update now'],
-  'updateDismiss': ['إغلاق', 'Dismiss'],
   'updateSheetTitle': ['تحديث التطبيق', 'App update'],
   'updateWhatsNew': ['ما الجديد في هذا الإصدار:', "What's new in this release:"],
   'updateDownloading': ['جارٍ تحميل التحديث...', 'Downloading update...'],
@@ -132,15 +131,26 @@ const Map<String, List<String>> _updateStrings = {
   'updateRetry': ['إعادة المحاولة', 'Retry'],
 };
 
-class _UpdateBannerState extends ConsumerState<UpdateBanner> {
+class _UpdateBannerState extends ConsumerState<UpdateBanner> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
     registerStrings(_updateStrings);
+    WidgetsBinding.instance.addObserver(this);
   }
 
-  /// The build the user dismissed in this session; a newer announced build shows again.
-  int? _dismissedBuild;
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && !kIsWeb && widget.decision == null) {
+      ref.invalidate(updateDecisionProvider);
+    }
+  }
 
   /// The forced target build for which [UpdateSheet] is currently scheduled or open.
   int? _activeForcedSheetBuild;
@@ -161,10 +171,6 @@ class _UpdateBannerState extends ConsumerState<UpdateBanner> {
     }
 
     if (widget.hideBanner) {
-      return const SizedBox.shrink();
-    }
-
-    if (_dismissedBuild != null && _dismissedBuild == decision.targetBuild && !decision.isForced) {
       return const SizedBox.shrink();
     }
 
@@ -221,37 +227,21 @@ class _UpdateBannerState extends ConsumerState<UpdateBanner> {
               ],
             );
 
-            final actions = Wrap(
-              spacing: 6,
-              runSpacing: 4,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                FilledButton.tonal(
-                  key: const Key('updateNowButton'),
-                  onPressed: () => _handleUpdateNowPressed(context, decision),
-                  style: FilledButton.styleFrom(
-                    backgroundColor: pal.primary,
-                    foregroundColor: readableOn(pal.onPrimary, [pal.primary]),
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                    minimumSize: const Size(0, 36),
-                    visualDensity: VisualDensity.compact,
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
-                  ),
-                  child: Text(
-                    context.tr('updateNow'),
-                    style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold),
-                  ),
-                ),
-                if (!decision.isForced)
-                  IconButton(
-                    key: const Key('dismissUpdateButton'),
-                    icon: const Icon(Icons.close_rounded, size: 18),
-                    color: pal.noticeInk,
-                    tooltip: context.tr('updateDismiss'),
-                    visualDensity: VisualDensity.compact,
-                    onPressed: () => _dismiss(decision),
-                  ),
-              ],
+            final updateButton = FilledButton.tonal(
+              key: const Key('updateNowButton'),
+              onPressed: () => _handleUpdateNowPressed(context, decision),
+              style: FilledButton.styleFrom(
+                backgroundColor: pal.primary,
+                foregroundColor: readableOn(pal.onPrimary, [pal.primary]),
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                minimumSize: const Size(0, 36),
+                visualDensity: VisualDensity.compact,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
+              ),
+              child: Text(
+                context.tr('updateNow'),
+                style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold),
+              ),
             );
 
             if (isNarrow) {
@@ -263,7 +253,7 @@ class _UpdateBannerState extends ConsumerState<UpdateBanner> {
                   const SizedBox(height: 8),
                   Align(
                     alignment: AlignmentDirectional.centerEnd,
-                    child: actions,
+                    child: updateButton,
                   ),
                 ],
               );
@@ -273,20 +263,13 @@ class _UpdateBannerState extends ConsumerState<UpdateBanner> {
               children: [
                 Expanded(child: contentText),
                 const SizedBox(width: 12),
-                actions,
+                updateButton,
               ],
             );
           },
         ),
       ),
     );
-  }
-
-  void _dismiss(UpdateDecision decision) async {
-    setState(() => _dismissedBuild = decision.targetBuild);
-    final updater = ref.read(appUpdaterProvider);
-    await updater.dismissUpdate(decision.targetBuild);
-    ref.invalidate(updateDecisionProvider);
   }
 
   /// Displays the modal bottom sheet for in-app update installation.
