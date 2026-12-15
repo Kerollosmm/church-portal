@@ -694,15 +694,24 @@ service cloud.firestore {
               'venues', 'audiences', 'seasonVerses', 'installAndroidUrl', 'installAndroidUrl32'];
     }
 
+    function ownerOnlyAssistantKeys() {
+      return ['model', 'sourceDomains', 'maxChars', 'perMinute', 'perDay', 'perDaySeason',
+              'exceptionalSeasons', 'perSession'];
+    }
+
+    function revisionTouchesKeys(d, keys) {
+      return (d.get('previous', {}) is map && d.get('previous', {}).keys().hasAny(keys))
+        || (d.get('removedKeys', []) is list && d.get('removedKeys', []).hasAny(keys))
+        || (d.get('pendingPreRevert', {}) is map && d.get('pendingPreRevert', {}).keys().hasAny(keys));
+    }
+
     function revisionNeedsOwner(d) {
+      let path = d.get('docPath', '');
       return d.get('ownerOnly', false) == true
-        || d.get('docPath', '') in ['settings/contact', 'settings/assistant']
+        || path == 'settings/contact'
         || d.get('collection', '') == 'admins'
-        || (d.get('docPath', '') == 'settings/features'
-            && ((d.get('previous', {}) is map && d.get('previous', {}).keys().hasAny(ownerOnlyFeaturesKeys()))
-                || (d.get('removedKeys', []) is list && d.get('removedKeys', []).hasAny(ownerOnlyFeaturesKeys()))
-                || (d.get('pendingPreRevert', {}) is map
-                    && d.get('pendingPreRevert', {}).keys().hasAny(ownerOnlyFeaturesKeys()))));
+        || (path == 'settings/features' && revisionTouchesKeys(d, ownerOnlyFeaturesKeys()))
+        || (path == 'settings/assistant' && revisionTouchesKeys(d, ownerOnlyAssistantKeys()));
     }
 
     function validAdminRevision(revId, d) {
@@ -748,7 +757,7 @@ service cloud.firestore {
     }
     match /settings/assistant {
       allow read: if true;
-      allow create, update: if isOwner() && validAssistant(request.resource.data);
+      allow create, update: if isAdmin() && validAssistant(request.resource.data);
       allow delete: if false;
     }
     match /settings/notifications {
@@ -785,16 +794,20 @@ service cloud.firestore {
         && stampOk(d);
     }
 
-    // settings/assistant (ADR-029): the "Ask the church" assistant's model,
-    // persona, topics, refusal / welcome texts, suggestions and client-side
+    // settings/assistant (ADR-029, ADR-198): the "Ask the church" assistant's
+    // model, persona, topics, refusal / welcome texts, suggestions and client-side
     // limits (= AssistantLimits in lib/domain/assistant_settings.dart).
     // Blank text / null number = the code default. The model is '' or a
     // Gemini id (gemini-…, lower-case letters, digits, dots, hyphens).
+    // Active editors may update copy / prompt / suggestion keys; model,
+    // sourceDomains, numeric limits, and exceptionalSeasons stay owner-only.
     function validAssistant(d) {
-      return keysAllowed(['model', 'instructions', 'topics', 'refusalAr', 'refusalEn', 'welcomeAr', 'welcomeEn',
-                          'suggestionsAr', 'suggestionsEn', 'showSuggestions', 'faithReplyAr', 'faithReplyEn',
-                          'sourceDomains', 'mentionUnconfirmed', 'maxChars', 'perMinute', 'perDay', 'perDaySeason',
-                          'exceptionalSeasons', 'perSession', 'updatedAt', 'updatedBy'])
+      let changed = changedKeys(d);
+      return changed.hasOnly(['model', 'instructions', 'topics', 'refusalAr', 'refusalEn', 'welcomeAr', 'welcomeEn',
+                              'suggestionsAr', 'suggestionsEn', 'showSuggestions', 'faithReplyAr', 'faithReplyEn',
+                              'sourceDomains', 'mentionUnconfirmed', 'maxChars', 'perMinute', 'perDay', 'perDaySeason',
+                              'exceptionalSeasons', 'perSession', 'updatedAt', 'updatedBy'])
+        && (!changed.hasAny(ownerOnlyAssistantKeys()) || hasOwnerRole())
         && str(d, 'model', 60) && d.get('model', '').matches('(gemini-[a-z0-9][a-z0-9.-]{0,52})?')
         && str(d, 'instructions', 4000) && str(d, 'topics', 2000)
         && str(d, 'refusalAr', 500) && str(d, 'refusalEn', 500)
