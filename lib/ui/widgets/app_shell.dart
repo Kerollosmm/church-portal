@@ -76,7 +76,7 @@ List<NavItem> _customNavCategories(WidgetRef ref) {
 List<NavItem> _customNavPages(WidgetRef ref) {
   final f = ref.watch(featuresProvider);
   if (!f.enabled(Sections.customPages)) return const [];
-  final customNow = ref.watch(customScheduleNowProvider);
+  final customNow = ref.watch(customPagesScheduleNowProvider);
   final pages = ref.watch(customPagesProvider).value ?? const <CustomPage>[];
   return [
     for (final p in pages)
@@ -157,6 +157,24 @@ void goBackTo(BuildContext context, String parent, {bool? isWeb}) {
 bool shellIsWide(BuildContext context) {
   final textScale = MediaQuery.textScalerOf(context).scale(16) / 16;
   return MediaQuery.sizeOf(context).width / textScale.clamp(1.0, 3.0) >= 1024;
+}
+
+/// Whether `/page/<slug>` in [location] needs `categoriesProvider` to resolve
+/// a custom-section parent route (ADR-202).
+bool _pageNeedsCustomCategories(String location, Iterable<CustomPage> pages, FeatureSettings features) {
+  if (!features.enabled(Sections.customSections) || !features.enabled(Sections.customPages)) return false;
+  final path = Uri.tryParse(location)?.path ?? location;
+  final norm = path.endsWith('/') && path.length > 1 ? path.substring(0, path.length - 1) : path;
+  if (!norm.startsWith('/page/')) return false;
+  final slug = norm.substring('/page/'.length);
+  if (slug.isEmpty || slug.contains('/')) return false;
+  for (final p in pages) {
+    if (p.slug != slug) continue;
+    return p.effectivePlacement == PagePlacements.section &&
+        p.categoryId.isNotEmpty &&
+        BuiltInSections.pathFor(p.categoryId) == null;
+  }
+  return false;
 }
 
 /// Where the phone Back arrow goes from [location]: an item detail page
@@ -506,17 +524,21 @@ class _AppShellState extends ConsumerState<AppShell> {
     final customPages = onCustomPage && features.enabled(Sections.customPages)
         ? (ref.watch(customPagesProvider).value ?? const <CustomPage>[])
         : const <CustomPage>[];
-    final customCats = onCustomPage && features.enabled(Sections.customSections)
+    final customNow = onCustomPage && features.enabled(Sections.customPages)
+        ? ref.watch(customPagesScheduleNowProvider)
+        : null;
+    final needsPageCats = onCustomPage && _pageNeedsCustomCategories(location, customPages, features);
+    final customCats = needsPageCats
         ? (ref.watch(categoriesProvider).value ?? const <CustomCategory>[])
         : const <CustomCategory>[];
-    final customNow = onCustomPage && features.enabled(Sections.customPages)
-        ? ref.watch(customScheduleNowProvider)
-        : null;
     // Item detail pages and section-placed custom pages go back to the section that lists them, not Home.
     // On Android (!kIsWeb), step through the bounded in-app history stack before falling back to static parent.
     // When arriving from `/search?q=...`, preserve the visitor's active search.
     final defaultParent = parentRouteOf(location, features, customPages, customCats, customNow);
     final parent = isReadingRoute ? '/' : _resolveShellBackTarget(defaultParent);
+    final backCats = !needsPageCats && parent.startsWith('/section/') && features.enabled(Sections.customSections)
+        ? (ref.watch(categoriesProvider).value ?? const <CustomCategory>[])
+        : customCats;
     final toParent = !isReadingRoute && (parent != '/' || parseDetailPath(location) != null);
     // Ultra-narrow phones (< 360 px), very large text, or a subpage below
     // 400 px (the Back arrow takes another 48 dp): the highlighted Mass
@@ -574,7 +596,7 @@ class _AppShellState extends ConsumerState<AppShell> {
       leading: showBack
           ? IconButton(
               key: Key(toParent ? 'backParent' : 'backHome'),
-              tooltip: toParent ? backToLabel(context, parent, customCats) : context.tr('backHome'),
+              tooltip: toParent ? backToLabel(context, parent, backCats) : context.tr('backHome'),
               // Mirrored automatically in RTL (matchTextDirection).
               icon: const Icon(Icons.arrow_back_rounded),
               onPressed: () {
@@ -845,11 +867,11 @@ class _AppShellState extends ConsumerState<AppShell> {
           final pages = onCustomPage && f.enabled(Sections.customPages)
               ? (ref.read(customPagesProvider).value ?? const <CustomPage>[])
               : const <CustomPage>[];
-          final cats = onCustomPage && f.enabled(Sections.customSections)
+          final cats = onCustomPage && _pageNeedsCustomCategories(location, pages, f)
               ? (ref.read(categoriesProvider).value ?? const <CustomCategory>[])
               : const <CustomCategory>[];
           final customNow =
-              onCustomPage && f.enabled(Sections.customPages) ? ref.read(customScheduleNowProvider) : null;
+              onCustomPage && f.enabled(Sections.customPages) ? ref.read(customPagesScheduleNowProvider) : null;
           final defaultParent = parentRouteOf(location, f, pages, cats, customNow);
           if (_useAndroidHistory) {
             _navigateAndroidBack(context, defaultParent);

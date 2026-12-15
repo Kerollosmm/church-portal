@@ -38,6 +38,7 @@ import '../domain/models.dart';
 import '../domain/reminders.dart';
 import '../domain/rules.dart' show alertsScheduleStateKey, visibleAlerts;
 import '../domain/schedule.dart' show NextMassResult, activeSeasonsAt, computeNextMass, seasonsScheduleStateKey;
+import '../domain/schedule_index.dart';
 import '../domain/today.dart';
 
 /// Connectivity environment provider (overridable in tests).
@@ -304,26 +305,37 @@ final entriesProvider = StreamProvider<List<CategoryEntry>>((ref) => ref.watch(r
 /// slugs).
 final rawPagesProvider = StreamProvider<List<CustomPage>>((ref) => ref.watch(repositoryProvider).pages());
 
-/// Boundary-aware clock for custom pages and category entries (#164):
-/// evaluates `nowProvider.select(...)` against the active schedule boundaries of
-/// loaded pages/entries so downstream UI (`AppShell`, `HomePage`) never
-/// rebuilds on 30 s ticks unless `now` crosses an actual `startsAt` or `endsAt`.
-final customScheduleNowProvider = Provider<DateTime>((ref) {
-  final f = ref.watch(featuresProvider);
-  final pages = f.enabled(Sections.customPages)
-      ? (ref.watch(rawPagesProvider).value ?? const <CustomPage>[])
-      : const <CustomPage>[];
-  final entries = f.enabled(Sections.customSections)
-      ? (ref.watch(entriesProvider).value ?? const <CategoryEntry>[])
-      : const <CategoryEntry>[];
+/// Boundary-aware clock for custom pages only (ADR-202): watches
+/// [rawPagesProvider] without opening an [entriesProvider] subscription on
+/// built-in or `/page/<slug>` routes.
+final customPagesScheduleNowProvider = Provider<DateTime>((ref) {
+  final enabled = ref.watch(featuresProvider.select((f) => f.enabled(Sections.customPages)));
+  final pages = enabled ? (ref.watch(rawPagesProvider).value ?? const <CustomPage>[]) : const <CustomPage>[];
   ref.watch(nowProvider.select((n) => (
         hasValue: n.hasValue,
-        key: customScheduleStateKey(
-          pages: pages,
-          entries: entries,
-          now: n.value ?? DateTime.now(),
-        ),
+        key: customScheduleStateKey(pages: pages, now: n.value ?? DateTime.now()),
       )));
+  return ref.read(nowProvider).value ?? DateTime.now();
+});
+
+/// Boundary-aware clock for custom category entries only (ADR-202): watches
+/// [entriesProvider] without opening a [rawPagesProvider] subscription.
+final customEntriesScheduleNowProvider = Provider<DateTime>((ref) {
+  final enabled = ref.watch(featuresProvider.select((f) => f.enabled(Sections.customSections)));
+  final entries = enabled ? (ref.watch(entriesProvider).value ?? const <CategoryEntry>[]) : const <CategoryEntry>[];
+  ref.watch(nowProvider.select((n) => (
+        hasValue: n.hasValue,
+        key: customScheduleStateKey(entries: entries, now: n.value ?? DateTime.now()),
+      )));
+  return ref.read(nowProvider).value ?? DateTime.now();
+});
+
+/// Combined boundary-aware clock for views that watch both custom pages and
+/// category entries (#164, ADR-202).
+final customScheduleNowProvider = Provider<DateTime>((ref) {
+  final f = ref.watch(featuresProvider);
+  if (f.enabled(Sections.customPages)) ref.watch(customPagesScheduleNowProvider);
+  if (f.enabled(Sections.customSections)) ref.watch(customEntriesScheduleNowProvider);
   return ref.read(nowProvider).value ?? DateTime.now();
 });
 
@@ -333,7 +345,7 @@ final customPagesProvider = Provider<AsyncValue<List<CustomPage>>>((ref) {
   if (!raw.hasValue) return _mapPublic(raw, publicPages);
   final pages = raw.requireValue;
   final hasScheduled = pages.any((p) => p.startsAt != null || p.endsAt != null);
-  final now = hasScheduled ? ref.watch(customScheduleNowProvider) : null;
+  final now = hasScheduled ? ref.watch(customPagesScheduleNowProvider) : null;
   return AsyncData<List<CustomPage>>(publicPages(pages, now: now));
 });
 
@@ -464,6 +476,16 @@ final visibleAlertsProvider = Provider<List<Alert>>((ref) {
   return visibleAlerts(alerts, now);
 });
 
+/// Memoized [ScheduleIndex] built once per loaded `(liturgies, seasons)`
+/// snapshot and shared across [nextMassProvider], [topEventProvider],
+/// `NextMassCard`, and `MassSchedulePage` so 30 s clock ticks reuse the index
+/// instead of rescanning (ADR-202).
+final scheduleIndexProvider = Provider<ScheduleIndex>((ref) {
+  final liturgies = ref.watch(liturgiesProvider).value ?? const <Liturgy>[];
+  final seasons = ref.watch(seasonsProvider).value ?? const <Season>[];
+  return ScheduleIndex(liturgies: liturgies, seasons: seasons);
+});
+
 /// Shared next-mass computation over the loaded liturgies and seasons.
 ///
 /// Consumers that only need a derived boolean (such as `MassSchedulePage`'s
@@ -472,8 +494,9 @@ final visibleAlertsProvider = Provider<List<Alert>>((ref) {
 final nextMassProvider = Provider<NextMassResult>((ref) {
   final liturgies = ref.watch(liturgiesProvider).value ?? const <Liturgy>[];
   final seasons = ref.watch(seasonsProvider).value ?? const <Season>[];
+  final index = ref.watch(scheduleIndexProvider);
   final now = ref.watch(nowProvider).value ?? DateTime.now();
-  return computeNextMass(liturgies: liturgies, seasons: seasons, now: now);
+  return computeNextMass(liturgies: liturgies, seasons: seasons, now: now, index: index);
 });
 
 /// Pure platform-availability rule for `/ask`: web requires App Check, while
@@ -689,6 +712,7 @@ final topEventProvider = Provider<TopEvent?>((ref) {
     events: f.dayEvents,
     liturgies: services ? (ref.watch(liturgiesProvider).value ?? const []) : const [],
     seasons: services ? (ref.watch(seasonsProvider).value ?? const []) : const [],
+    index: services ? ref.watch(scheduleIndexProvider) : null,
     synaxarium: ref.watch(synaxariumProvider).value ?? SynaxariumData.empty,
     lat: s?.lat,
     lng: s?.lng,

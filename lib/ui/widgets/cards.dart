@@ -85,7 +85,7 @@ DateTime? nextLiturgyOccurrence(Liturgy l, DateTime now, {bool skipToday = false
 }
 
 /// Card for one liturgy on the schedule page.
-class LiturgyCard extends ConsumerWidget {
+class LiturgyCard extends ConsumerStatefulWidget {
   final Liturgy liturgy;
   final bool showWeekday;
   final bool showDate;
@@ -121,25 +121,54 @@ class LiturgyCard extends ConsumerWidget {
   /// formatted («٢٣ يونيو»); '' = none.
   final String notHeldOn;
 
-  IconData get _icon => switch (liturgy.type) {
+  @override
+  ConsumerState<LiturgyCard> createState() => _LiturgyCardState();
+}
+
+class _LiturgyCardState extends ConsumerState<LiturgyCard> {
+  Liturgy? _cachedLiturgy;
+  bool? _cachedNotHeldToday;
+  bool Function(DateTime)? _cachedHeldOn;
+  DateTime? _cachedCairoDate;
+  DateTime? _cachedOcc;
+  bool _hasCachedOcc = false;
+
+  IconData get _icon => switch (widget.liturgy.type) {
         'vespers' => Icons.nightlight_round,
         'praise' => Icons.music_note_rounded,
         'other' => Icons.menu_book_rounded,
         _ => Icons.church_rounded,
       };
 
+  DateTime? _resolveOccurrence(Liturgy l, DateTime instant, DateTime cairoDate) {
+    final sameInputs = _hasCachedOcc &&
+        identical(_cachedLiturgy, l) &&
+        _cachedNotHeldToday == widget.notHeldToday &&
+        identical(_cachedHeldOn, widget.heldOn) &&
+        _cachedCairoDate == cairoDate;
+    final occStillValid = l.date != null || _cachedOcc == null || !instant.isAfter(_cachedOcc!);
+    if (sameInputs && occStillValid) return _cachedOcc;
+    _cachedLiturgy = l;
+    _cachedNotHeldToday = widget.notHeldToday;
+    _cachedHeldOn = widget.heldOn;
+    _cachedCairoDate = cairoDate;
+    _cachedOcc = nextLiturgyOccurrence(l, instant, skipToday: widget.notHeldToday, heldOn: widget.heldOn);
+    _hasCachedOcc = true;
+    return _cachedOcc;
+  }
+
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final l = liturgy;
+  Widget build(BuildContext context) {
+    final l = widget.liturgy;
     final cairoDate = ref.watch(cairoDateProvider);
     final nextState = ref.watch(nowProvider.select((n) {
       final instant = n.value ?? DateTime.now();
-      final occ = nextLiturgyOccurrence(l, instant, skipToday: notHeldToday, heldOn: heldOn);
+      final occ = _resolveOccurrence(l, instant, cairoDate);
       return (occ: occ, past: occ == null || occ.isBefore(instant));
     }));
-    final dayText = showDate && l.date != null
+    final dayText = widget.showDate && l.date != null
         ? formatDate(CairoTime.calendarDate(l.date!), arabic: context.isAr)
-        : (showWeekday || showDate) ? weekdayLabel(context, l.weekday) : '';
+        : (widget.showWeekday || widget.showDate) ? weekdayLabel(context, l.weekday) : '';
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(14),
@@ -161,17 +190,17 @@ class LiturgyCard extends ConsumerWidget {
               if (dayText.isNotEmpty)
                 Text(dayText,
                     style: TextStyle(color: context.pal.goldText, fontWeight: FontWeight.w800, fontSize: 12)),
-              if (notHeldToday)
+              if (widget.notHeldToday)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 4),
                   child: Pill(context.tr('notHeldToday'),
                       key: const Key('notHeldToday'), icon: Icons.event_busy, color: context.pal.muted),
                 ),
-              if (notHeldOn.isNotEmpty)
+              if (widget.notHeldOn.isNotEmpty)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 4),
                   // Every date stays readable (no line limit; CodeRabbit on PR #48).
-                  child: Pill(context.tr('notHeldOn', {'d': notHeldOn}),
+                  child: Pill(context.tr('notHeldOn', {'d': widget.notHeldOn}),
                       key: const Key('notHeldOn'), icon: Icons.event_busy, color: context.pal.muted, maxLines: null),
                 ),
               if (l.seasonKey == null &&
@@ -196,7 +225,7 @@ class LiturgyCard extends ConsumerWidget {
               const SizedBox(height: 6),
               IconLine(Icons.place_outlined, context.pick(l.placeAr, l.placeEn)),
               IconLine(Icons.people_outline, context.pick(l.audienceAr, l.audienceEn)),
-              ProgramDetails(l.program, parallelText: parallelText),
+              ProgramDetails(l.program, parallelText: widget.parallelText),
               if (nextState.occ case final next?) ...[
                 Builder(builder: (context) {
                   final showRemind =
@@ -211,7 +240,7 @@ class LiturgyCard extends ConsumerWidget {
                       ? ref.watch(settingsProvider).value
                       : null;
                   final isWeekly = l.date == null;
-                  final effectiveRecurUntil = recurUntil ??
+                  final effectiveRecurUntil = widget.recurUntil ??
                       (l.seasonKey != null && isWeekly
                           ? liturgyRecurUntil(
                               l,
@@ -302,10 +331,12 @@ class NextMassCard extends ConsumerWidget {
       final s = ref.watch(settingsProvider).value;
       final opts = ref.watch(featuresProvider.select((f) => f.programOptions));
       final loadedSeasons = seasons.value ?? const <Season>[];
+      final scheduleIndex = ref.watch(scheduleIndexProvider);
       // The exact same resolver as the admin schedule preview (ADR-142).
       final presentation = resolveNextMassPresentation(
         ScheduleSource(liturgies: lits.value ?? const [], seasons: loadedSeasons, opts: opts),
         now: now,
+        index: scheduleIndex,
       );
       final r = presentation.result;
       result = r;

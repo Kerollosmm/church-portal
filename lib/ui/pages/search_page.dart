@@ -55,7 +55,8 @@ final siteSearchIndexProvider = Provider<SearchIndex>((ref) {
   ref.watch(cairoDateProvider);
   if (scheduleOn) ref.watch(seasonsScheduleNowProvider);
   if (alertsOn) ref.watch(alertsScheduleNowProvider);
-  if (customSectionsOn || customPagesOn) ref.watch(customScheduleNowProvider);
+  if (customPagesOn) ref.watch(customPagesScheduleNowProvider);
+  if (customSectionsOn) ref.watch(customEntriesScheduleNowProvider);
   final now = ref.read(nowProvider).value ?? DateTime.now();
 
   return SearchIndex(SiteSearchInput(

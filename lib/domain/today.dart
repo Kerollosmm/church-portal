@@ -783,6 +783,7 @@ TopEvent? resolveTopEvent({
   SynaxariumData synaxarium = SynaxariumData.empty,
   Iterable<Liturgy> liturgies = const [],
   Iterable<Season> seasons = const [],
+  ScheduleIndex? index,
   double? lat,
   double? lng,
 }) {
@@ -792,7 +793,7 @@ TopEvent? resolveTopEvent({
   if (church != null) return church;
 
   final service = settings.topEventServices
-      ? _toServiceTopEvent(programmeServiceAt(now, liturgies, seasons), settings, lat: lat, lng: lng)
+      ? _toServiceTopEvent(programmeServiceAt(now, liturgies, seasons, index: index), settings, lat: lat, lng: lng)
       : null;
   if (service != null) return service;
 
@@ -826,13 +827,19 @@ bool _isActiveProgrammeOccurrence(
 /// and templates already applied) plus yesterday's still running past
 /// midnight, the first one of an ACTIVE season that has a speaker or a topic
 /// and has not ended at [now]. null when none.
-LiturgyOccurrence? programmeServiceAt(DateTime now, Iterable<Liturgy> liturgies, Iterable<Season> seasons) {
+LiturgyOccurrence? programmeServiceAt(
+  DateTime now,
+  Iterable<Liturgy> liturgies,
+  Iterable<Season> seasons, {
+  ScheduleIndex? index,
+}) {
   if (liturgies.isEmpty || seasons.isEmpty) return null;
   final c = CairoTime.fromInstant(now);
   final yesterday = CairoTime.at(c.year, c.month, c.day - 1);
   final yesterdaySeasons = carryoverSeasonsForPriorDay(seasons, yesterday, now: now);
   final todaySeasons = visibleSeasonsWithImminent(seasons, now: now, imminentDays: 0);
   if (yesterdaySeasons.isEmpty && todaySeasons.isEmpty) return null;
+  final idx = index ?? ScheduleIndex(liturgies: liturgies, seasons: seasons);
   final seasonsByKey = <String, List<Season>>{};
   for (final s in {...yesterdaySeasons, ...todaySeasons}) {
     (seasonsByKey[s.key] ??= []).add(s);
@@ -845,7 +852,8 @@ LiturgyOccurrence? programmeServiceAt(DateTime now, Iterable<Liturgy> liturgies,
           seasons: offset < 0 ? yesterdaySeasons : todaySeasons,
           day: CairoTime.at(c.year, c.month, c.day + offset),
           dayOffset: offset,
-          includeUnannounced: true))
+          includeUnannounced: true,
+          index: idx))
         if (_isActiveProgrammeOccurrence(o, now, seasonsByKey)) o,
   ]..sort((a, b) => a.start.compareTo(b.start));
   return candidates.isEmpty ? null : candidates.first;
