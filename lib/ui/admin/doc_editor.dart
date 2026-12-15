@@ -11,6 +11,8 @@ import '../../data/error_reporting.dart';
 import '../../data/image_processing.dart';
 import '../../data/media_repository.dart';
 import '../../domain/admin_whatsapp.dart';
+import '../../domain/assistant_settings.dart'
+    show AssistantFaq, AssistantLimits, assistantTonePresets, formatAssistantInstructions, parseAssistantInstructions;
 import '../../domain/cairo_time.dart';
 import '../../domain/custom_content.dart'
     show BlockTypes, CustomPage, ListStyles, PageBlock, PagePlacements, listBlockMaxItems;
@@ -367,8 +369,29 @@ class DocEditorState extends State<DocEditor> {
     return hasSeason || hasDate;
   }
 
+  bool get _hasAssistantFaqs =>
+      widget.fields.any((f) => f.key == 'faqs') && widget.fields.any((f) => f.key == 'instructions');
+
+  Map<String, dynamic> _prepareEditorData(Map<String, dynamic> raw) {
+    final data = {...raw};
+    if (widget.fields.any((f) => f.key == 'placement') &&
+        (data['placement'] == null || '${data['placement']}'.isEmpty) &&
+        data['showInNav'] == true) {
+      data['placement'] = PagePlacements.nav;
+    }
+    if (_hasAssistantFaqs) {
+      final parsed = parseAssistantInstructions('${data['instructions'] ?? ''}');
+      data['instructions'] = parsed.persona;
+      data['faqs'] = [
+        for (final faq in parsed.faqs) {'q': faq.question, 'a': faq.answer},
+      ];
+    }
+    return data;
+  }
+
   bool _isShown(FieldDef f, Map<String, Object?> values) =>
       !f.hidden &&
+      (!f.ownerOnly || widget.isOwner) &&
       (widget.englishEnabled || f.lang != 'en') &&
       (f.showWhen == null || f.showWhen!.value.contains(values[f.showWhen!.key])) &&
       !_isRegularLiturgyValidityHidden(f, values);
@@ -381,13 +404,9 @@ class DocEditorState extends State<DocEditor> {
     super.initState();
     _initializing = true;
     try {
-      final data = {...?widget.data};
-      if (isNew) data.addAll(widget.newDefaults);
-      if (widget.fields.any((f) => f.key == 'placement') &&
-          (data['placement'] == null || '${data['placement']}'.isEmpty) &&
-          data['showInNav'] == true) {
-        data['placement'] = PagePlacements.nav;
-      }
+      final base = {...?widget.data};
+      if (isNew) base.addAll(widget.newDefaults);
+      final data = _prepareEditorData(base);
       for (final f in widget.fields) {
         _init(f, data[f.key]);
       }
@@ -523,12 +542,7 @@ class DocEditorState extends State<DocEditor> {
     _remoteStale = false;
     _initializing = true;
     try {
-      final data = {...source};
-      if (widget.fields.any((f) => f.key == 'placement') &&
-          (data['placement'] == null || '${data['placement']}'.isEmpty) &&
-          data['showInNav'] == true) {
-        data['placement'] = PagePlacements.nav;
-      }
+      final data = _prepareEditorData(source);
       for (final f in widget.fields) {
         _init(f, data[f.key]);
       }
@@ -768,6 +782,12 @@ class DocEditorState extends State<DocEditor> {
   Map<String, dynamic> collect() {
     final out = <String, dynamic>{};
     for (final f in widget.fields) {
+      if (f.ownerOnly && !widget.isOwner) {
+        if (_hasInitialValues && _initialValues.containsKey(f.key)) {
+          out[f.key] = _initialValues[f.key];
+        }
+        continue;
+      }
       if (_isRegularLiturgyValidityHidden(f, _values)) {
         out[f.key] = null;
         continue;
@@ -823,6 +843,22 @@ class DocEditorState extends State<DocEditor> {
     }
     if (out.containsKey('placement')) {
       out['showInNav'] = out['placement'] == PagePlacements.nav;
+    }
+    if (_hasAssistantFaqs) {
+      final rawFaqs = out.remove('faqs');
+      final faqs = [
+        if (rawFaqs is List)
+          for (final row in rawFaqs)
+            if (row is Map)
+              AssistantFaq(
+                question: '${row['q'] ?? ''}',
+                answer: '${row['a'] ?? ''}',
+              ),
+      ];
+      out['instructions'] = formatAssistantInstructions(
+        persona: '${out['instructions'] ?? ''}',
+        faqs: faqs,
+      );
     }
     return out;
   }
@@ -1366,6 +1402,12 @@ class DocEditorState extends State<DocEditor> {
     }
     var data = collect();
     final messenger = ScaffoldMessenger.maybeOf(context);
+    if (_hasAssistantFaqs && '${data['instructions'] ?? ''}'.length > AssistantLimits.instructionsMax) {
+      final msg = context.tr('assistantInstructionsTooLong', {'m': '${AssistantLimits.instructionsMax}'});
+      messenger?.showSnackBar(SnackBar(content: Text(msg)));
+      setState(() => _saveError = msg);
+      return false;
+    }
     final docErr = validateDocument(
       widget.def,
       data,
@@ -1397,6 +1439,12 @@ class DocEditorState extends State<DocEditor> {
         (willPop() && (widget.popMessenger?.mounted ?? false)) ? widget.popMessenger : messenger;
     // Existing docs: write only what changed (merge), never stale values.
     var payload = _persisted ? changedFields(_initialValues, data) : data;
+    if (!widget.isOwner) {
+      final ownerKeys = {for (final f in widget.fields) if (f.ownerOnly) f.key};
+      if (ownerKeys.isNotEmpty) {
+        payload = {for (final e in payload.entries) if (!ownerKeys.contains(e.key)) e.key: e.value};
+      }
+    }
     // A new document does not write an unset image style (ADR-023): missing
     // already means "section default", and rules that predate the field
     // keep accepting the save.
@@ -2896,6 +2944,10 @@ class DocEditorState extends State<DocEditor> {
     FieldGroup.contacts: 'groupContacts',
     FieldGroup.hero: 'groupHero',
     FieldGroup.history: 'groupHistory',
+    FieldGroup.assistantWelcome: 'groupAssistantWelcome',
+    FieldGroup.assistantFaqs: 'groupAssistantFaqs',
+    FieldGroup.assistantStyle: 'groupAssistantStyle',
+    FieldGroup.assistantTechnical: 'groupAssistantTechnical',
   };
   static const _groupIcons = {
     FieldGroup.program: Icons.campaign_outlined,
@@ -2905,29 +2957,83 @@ class DocEditorState extends State<DocEditor> {
     FieldGroup.contacts: Icons.contact_phone_outlined,
     FieldGroup.hero: Icons.auto_stories_outlined,
     FieldGroup.history: Icons.history_edu_outlined,
+    FieldGroup.assistantWelcome: Icons.waving_hand_outlined,
+    FieldGroup.assistantFaqs: Icons.quiz_outlined,
+    FieldGroup.assistantStyle: Icons.tune_outlined,
+    FieldGroup.assistantTechnical: Icons.lock_outline,
   };
 
   /// A collapsible card for one detail-page group. Collapsed fields stay
   /// mounted (maintainState) so the form still validates and collects them.
   Widget _groupCard(FieldGroup g) {
     final fields = [for (final f in widget.fields) if (f.group == g && _isShown(f, _values)) f];
+    final isTechnical = g == FieldGroup.assistantTechnical;
+    final expandedByDefault = g == FieldGroup.assistantWelcome || g == FieldGroup.assistantFaqs;
     return Card(
       key: ValueKey('groupCard-${g.name}'),
+      color: isTechnical ? context.pal.surfaceAlt : null,
       margin: const EdgeInsets.only(bottom: 12),
       clipBehavior: Clip.antiAlias,
       child: ExpansionTile(
         key: ValueKey('group-${g.name}'),
         controller: _groupCtl[g],
+        initiallyExpanded: expandedByDefault,
         maintainState: true,
-        leading: Icon(_groupIcons[g], color: context.pal.primary),
-        title: Text(context.tr(_groupTitles[g]!),
-            style: TextStyle(fontWeight: FontWeight.w800, color: context.pal.primary)),
-        subtitle: _pills(g, fields),
+        leading: Icon(_groupIcons[g], color: isTechnical ? context.pal.muted : context.pal.primary),
+        title: Text(
+          context.tr(_groupTitles[g]!),
+          style: TextStyle(
+            fontWeight: FontWeight.w800,
+            color: isTechnical ? context.pal.muted : context.pal.primary,
+          ),
+        ),
+        subtitle: isTechnical ? null : _pills(g, fields),
         childrenPadding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
         expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          if (g == FieldGroup.assistantStyle && _text.containsKey('instructions')) _tonePresetPicker(context),
           for (final f in fields) Padding(padding: const EdgeInsets.only(bottom: 12), child: _field(f)),
         ],
+      ),
+    );
+  }
+
+  Widget _tonePresetPicker(BuildContext context) {
+    final ctrl = _text['instructions']!;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: ListenableBuilder(
+        listenable: ctrl,
+        builder: (context, _) {
+          final current = ctrl.text.trim();
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                context.tr('assistantTonePresetLabel'),
+                style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: context.pal.muted),
+              ),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  for (final preset in assistantTonePresets)
+                    ChoiceChip(
+                      key: ValueKey('tone-preset-${preset.id}'),
+                      label: Text(context.pick(preset.labelAr, preset.labelEn)),
+                      selected: current == preset.instructions,
+                      onSelected: (selected) {
+                        ctrl.text = selected ? preset.instructions : '';
+                        _dirty = _computeDirty;
+                        setState(() {});
+                      },
+                    ),
+                ],
+              ),
+            ],
+          );
+        },
       ),
     );
   }
@@ -2943,6 +3049,9 @@ class DocEditorState extends State<DocEditor> {
               context.tr(_values['detailsEnabled'] == true ? 'pillEnabled' : 'pillDisabled'),
             if (rows.isNotEmpty) context.tr('pillFields', {'n': '${rows.length}'}),
           ];
+        case FieldGroup.assistantFaqs:
+          final count = _rows['faqs']?.length ?? 0;
+          return [context.tr(count > 0 ? 'pillFaqs' : 'pillEmpty', {'n': '$count'})];
         case FieldGroup.media:
           final photos = [for (final f in fields) if (f.type == FieldType.imageList) ..._gallery[f.key]!].length;
           final cover = widget.fields.any(
@@ -2957,6 +3066,9 @@ class DocEditorState extends State<DocEditor> {
         case FieldGroup.contacts:
         case FieldGroup.hero:
         case FieldGroup.history:
+        case FieldGroup.assistantWelcome:
+        case FieldGroup.assistantStyle:
+        case FieldGroup.assistantTechnical:
         case FieldGroup.basic:
           final n = [
             for (final f in fields)
@@ -2983,7 +3095,9 @@ class DocEditorState extends State<DocEditor> {
       FieldGroup.location ||
       FieldGroup.contacts ||
       FieldGroup.hero ||
-      FieldGroup.history =>
+      FieldGroup.history ||
+      FieldGroup.assistantWelcome ||
+      FieldGroup.assistantStyle =>
         ListenableBuilder(listenable: Listenable.merge(controllers), builder: (_, _) => wrap()),
       _ => wrap(),
     };
@@ -3246,7 +3360,132 @@ class DocEditorState extends State<DocEditor> {
     });
   }
 
+  Widget _faqListEditor(FieldDef f) {
+    final rows = _rows[f.key]!;
+    final qDef = f.subFields.first;
+    final aDef = f.subFields[1];
+    final hint = context.pick(f.hintAr, f.hintEn);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (hint.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Text(hint, style: TextStyle(fontSize: 12.5, color: context.pal.muted)),
+          ),
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final wide = constraints.maxWidth >= 560;
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (var i = 0; i < rows.length; i++)
+                  Padding(
+                    key: ObjectKey(rows[i]),
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: _faqRow(rows, i, qDef, aDef, wide: wide),
+                  ),
+              ],
+            );
+          },
+        ),
+        if (rows.length < f.maxRows)
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: OutlinedButton.icon(
+              key: const Key('faq-add-row'),
+              icon: const Icon(Icons.add, size: 18),
+              label: Text(context.tr('assistantAddFaqRow')),
+              onPressed: () => setState(() {
+                rows.add(_Row.from(f.subFields, const {}, _markDirty));
+                _dirty = _computeDirty;
+              }),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _faqRow(
+    List<_Row> rows,
+    int i,
+    FieldDef qDef,
+    FieldDef aDef, {
+    required bool wide,
+  }) {
+    final row = rows[i];
+    final qField = TextFormField(
+      key: Key('faq-q-$i'),
+      controller: row.text['q'],
+      focusNode: row.focusFor('q'),
+      maxLength: qDef.effectiveMaxLength,
+      decoration: InputDecoration(
+        labelText: _label(qDef),
+        counterText: '',
+        isDense: true,
+      ),
+      validator: (v) => _validate(qDef, v),
+    );
+    final aField = TextFormField(
+      key: Key('faq-a-$i'),
+      controller: row.text['a'],
+      focusNode: row.focusFor('a'),
+      maxLength: aDef.effectiveMaxLength,
+      decoration: InputDecoration(
+        labelText: _label(aDef),
+        counterText: '',
+        isDense: true,
+      ),
+      validator: (v) => _validate(aDef, v),
+    );
+    final removeBtn = IconButton(
+      key: Key('faq-remove-$i'),
+      tooltip: context.tr('assistantRemoveFaqRow'),
+      icon: Icon(Icons.delete_outline, color: context.pal.muted, size: 20),
+      onPressed: () => setState(() {
+        rows.removeAt(i).dispose();
+        _dirty = _computeDirty;
+        _syncErrorSummaryAfterChange();
+      }),
+    );
+    if (wide) {
+      return Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(flex: 2, child: KeyedSubtree(key: row.keyFor('q'), child: qField)),
+          const SizedBox(width: 8),
+          Expanded(flex: 4, child: KeyedSubtree(key: row.keyFor('a'), child: aField)),
+          const SizedBox(width: 4),
+          removeBtn,
+        ],
+      );
+    }
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: context.pal.background,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: context.pal.muted.withValues(alpha: 0.25)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(child: KeyedSubtree(key: row.keyFor('q'), child: qField)),
+              removeBtn,
+            ],
+          ),
+          const SizedBox(height: 8),
+          KeyedSubtree(key: row.keyFor('a'), child: aField),
+        ],
+      ),
+    );
+  }
+
   Widget _objectList(FieldDef f) {
+    if (f.key == 'faqs') return _faqListEditor(f);
     final rows = _rows[f.key]!;
     return InputDecorator(
       decoration: InputDecoration(labelText: _label(f)),

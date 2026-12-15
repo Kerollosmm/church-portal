@@ -119,6 +119,24 @@ void main() {
       );
       expect(assistantRev!.ownerOnly, isTrue);
 
+      final assistantEditorRev = buildRevisionPayload(
+        'settings',
+        'assistant',
+        {'welcomeAr': 'أهلًا'},
+        {'welcomeAr': 'سلام ونعمة'},
+      );
+      expect(assistantEditorRev!.ownerOnly, isFalse);
+
+      for (final key in ownerOnlyAssistantRevisionKeys) {
+        final rev = buildRevisionPayload(
+          'settings',
+          'assistant',
+          {key: 'old'},
+          {key: 'new'},
+        );
+        expect(rev!.ownerOnly, isTrue, reason: 'settings/assistant.$key must be ownerOnly');
+      }
+
       final featuresNonOwner = buildRevisionPayload(
         'settings',
         'features',

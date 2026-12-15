@@ -47,22 +47,23 @@ flowchart TD
 | Sections & home page (`settings/features`), Today & live stream | ✔ | ✔ |
 | Church info (`settings/church`) | ✔ | ✔ |
 | Contact messages: read, mark handled/new, delete | ✔ | ✔ |
-| Owner-only settings: **Admins**, **Contact form types** (`settings/contact`), **AI assistant** (`settings/assistant`), **Season settings** (`venues`, `audiences`, `seasonVerses` in `settings/features`), **English version switch** (`englishEnabled` in `settings/features`), and **Advanced** (Sentry switch/test, App Check status, VAPID key/queues, APK install settings) | ✘ («ownerOnly» + blocked in `firestore.rules`) | ✔ |
+| AI assistant copy, suggestions, inline FAQs, style & topics (`settings/assistant`, ADR-198/199) | ✔ (technical card hidden) | ✔ |
+| Owner-only settings: **Admins**, **Contact form types** (`settings/contact`), **AI assistant technical fields** (`model`, `sourceDomains`, quotas & `exceptionalSeasons` in `settings/assistant`), **Season settings** (`venues`, `audiences`, `seasonVerses` in `settings/features`), **English version switch** (`englishEnabled` in `settings/features`), and **Advanced** (Sentry switch/test, App Check status, VAPID key/queues, APK install settings) | ✘ («ownerOnly» + blocked in `firestore.rules`) | ✔ |
 | Change or remove **themselves** | ✘ | ✘ (UI + rules) → an owner always remains |
 
 The same matrix is enforced server-side by `firestore.rules` (`isAdmin()` vs `isOwner()`, P2-18R, P2-27b).
 
 ## Navigation (`adminDestinations(role)`, PR 3E / P2-18)
 
-Grouped under `AdminGroup` headers (`nav-group-<name>`): **7 editor groups** (`19` entries) plus an **8th owner-only group** (`ownerSettings`, `5` entries, `24` unique entries total):
+Grouped under `AdminGroup` headers (`nav-group-<name>`): **7 editor groups** (`20` entries) plus an **8th owner-only group** (`ownerSettings`, `4` entries, `24` unique entries total):
 1. **Home (`home`)**: `overview` («الرئيسية»)
 2. **Schedule (`schedule`)**: `liturgies`, `meetings`, `today`, `seasons` (merged `SeasonsHubScreen` with tabs «قائمة المواسم» / «تجهيز الموسم»; deep links to `'seasonPreset'` open tab 1)
 3. **Announcements (`announcements`)**: `alerts`, `banner` («شريط الإعلان العلوي», `BannerScreen`), `app` (`AppAndNotificationsScreen` — announcements & notification types; technical VAPID/queues/APK moved to owner `advanced`)
 4. **Church (`church`)**: `priests` (unified serving + departed priests with «الكل / يخدم / متنيح» filter, P2-20), `saints`, `milestones`, `church`
 5. **Services & activities (`services`)**: `facilities`, `activities`
 6. **Pages (`pages`)**: `features` («الأقسام والرئيسية», `FeaturesScreen`), `appearance` («المظهر والثيمات», `AppearanceScreen`), `pages` («الصفحات المخصصة», with «صفحة تبرعات جاهزة» template since PR 3D), `categories` («الأقسام المخصصة» — unified sections & nested items since PR 3D)
-7. **Messages (`messages`)**: `messages` (shows unread inbox count badge `nav-messages-badge` when > 0)
-8. **Settings (owner only, `ownerSettings`)**: `admins`, `contactCats`, `assistant`, `seasonSettings`, `advanced` (`AdvancedOwnerScreen` with tabs `System & queues` and `App install & APK`).
+7. **Messages (`messages`)**: `messages` (shows unread inbox count badge `nav-messages-badge` when > 0), `assistant` («المساعد الذكي», `AssistantAdminScreen`, ADR-199)
+8. **Settings (owner only, `ownerSettings`)**: `admins`, `contactCats`, `seasonSettings`, `advanced` (`AdvancedOwnerScreen` with tabs `System & queues` and `App install & APK`).
 
 Deep links to `'entries'` redirect to `'categories'`, `'departedPriests'` redirect to `'priests'`, and `'seasonPreset'` routes to `SeasonsHubScreen(initialTab: 1)`.
 Every entry has its own icon (`adminIcon`), and every screen displays an `AdminScreenHeader` (`Key('screen-title')` + `Key('screen-help')`, P2-19) wrapping cleanly at 320 px / 200% text. The nav is a `Material` (not a coloured `Container`, which hid the tiles'

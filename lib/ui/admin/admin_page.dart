@@ -707,13 +707,13 @@ List<AdminDest> adminDestinations(String role) => [
       AdminDest('categories', adminIcon('categories'), 'الأقسام المخصصة', 'Custom sections', group: AdminGroup.pages),
       // Messages
       const AdminDest('messages', Icons.mail_outline, 'رسائل الزوار', 'Contact messages', group: AdminGroup.messages),
+      const AdminDest('assistant', Icons.smart_toy_outlined, 'المساعد الذكي', 'AI assistant',
+          group: AdminGroup.messages),
       // Owner settings
       if (role == AdminRoles.owner) ...[
         const AdminDest('admins', Icons.admin_panel_settings_outlined, 'المشرفون', 'Admins',
             group: AdminGroup.ownerSettings),
         const AdminDest('contactCats', Icons.forum_outlined, 'أنواع رسائل التواصل', 'Contact form types',
-            group: AdminGroup.ownerSettings),
-        const AdminDest('assistant', Icons.smart_toy_outlined, 'المساعد الذكي', 'AI assistant',
             group: AdminGroup.ownerSettings),
         const AdminDest('seasonSettings', Icons.celebration_outlined, 'إعدادات المواسم', 'Season settings',
             group: AdminGroup.ownerSettings),
@@ -863,7 +863,7 @@ class _AdminDashboardState extends State<AdminDashboard> {
       case 'church':
         return ChurchInfoScreen(key: const ValueKey('church'), repo: repo, isOwner: _isOwner);
       case 'assistant':
-        return _isOwner ? AssistantAdminScreen(repo: repo, isOwner: _isOwner) : _ownerOnly();
+        return AssistantAdminScreen(repo: repo, isOwner: _isOwner);
       case 'messages':
         return MessagesScreen(repo: repo);
       case 'contactCats':

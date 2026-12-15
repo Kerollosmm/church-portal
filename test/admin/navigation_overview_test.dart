@@ -24,14 +24,14 @@ void main() {
   setUpAll(CairoTime.ensureInitialized);
 
   group('PR 3E: P2-18 grouped navigation, badge, season hub & owner guards', () {
-    testWidgets('shows 7 editor groups (19 entries) for editor and all 8 groups (24 entries) for owner', (tester) async {
+    testWidgets('shows 7 editor groups (20 entries) for editor and all 8 groups (24 entries) for owner', (tester) async {
       tester.view.physicalSize = const Size(1280, 2600);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
 
       final editorDests = adminDestinations(AdminRoles.editor);
       final ownerDests = adminDestinations(AdminRoles.owner);
-      expect(editorDests, hasLength(19));
+      expect(editorDests, hasLength(20));
       expect(ownerDests, hasLength(24));
       expect(ownerDests.map((d) => d.icon).toSet(), hasLength(24));
       expect(editorDests.any((d) => d.group == AdminGroup.ownerSettings), isFalse);
@@ -161,8 +161,8 @@ void main() {
       expect(find.byKey(const ValueKey('seasons-tab-preset')), findsOneWidget);
       expect(find.byType(SeasonPresetScreen), findsOneWidget);
 
-      // Owner-only destinations reject non-owner editors.
-      for (final ownerScreen in ['admins', 'contactCats', 'assistant', 'seasonSettings', 'advanced']) {
+      // Owner-only destinations reject non-owner editors (assistant is now editor-accessible per ADR-199).
+      for (final ownerScreen in ['admins', 'contactCats', 'seasonSettings', 'advanced']) {
         await tester.pumpWidget(ProviderScope(
           child: adminTestApp(
             AdminDashboard(

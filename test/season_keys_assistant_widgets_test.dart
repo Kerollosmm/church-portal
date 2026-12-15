@@ -148,6 +148,9 @@ void main() {
         onSave: (d) async => saved = d,
       )));
       await tester.pumpAndSettle();
+      await tester.ensureVisible(find.byKey(const ValueKey('group-assistantTechnical')));
+      await tester.tap(find.byKey(const ValueKey('group-assistantTechnical')));
+      await tester.pumpAndSettle();
       FilterChip chip(String k) => tester.widget<FilterChip>(find.byKey(ValueKey('choice-exceptionalSeasons-$k')));
       for (final k in exceptionalSeasonKeys) {
         expect(chip(k).selected, isTrue, reason: k);

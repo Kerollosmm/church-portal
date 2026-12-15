@@ -312,6 +312,18 @@ const Map<String, List<String>> adminStrings = {
   'groupLocation': ['الموقع والخريطة', 'Location & map'],
   'groupHero': ['الواجهة والآية', 'Hero & verse'],
   'groupHistory': ['التاريخ والمذابح', 'History & altars'],
+  'groupAssistantWelcome': ['الترحيب والأسئلة المقترحة', 'Welcome & suggested questions'],
+  'groupAssistantFaqs': ['الأسئلة الشائعة', 'Frequently asked questions'],
+  'groupAssistantStyle': ['أسلوب الرد والموضوعات', 'Response style & topics'],
+  'groupAssistantTechnical': ['إعدادات تقنية للمالك فقط', 'Technical settings (owners only)'],
+  'assistantAddFaqRow': ['إضافة صف سؤال', 'Add question row'],
+  'assistantRemoveFaqRow': ['حذف السؤال', 'Remove question'],
+  'assistantTonePresetLabel': ['نبرة الرد السريعة', 'Quick response style'],
+  'assistantInstructionsTooLong': [
+    'مجموع تعليمات أسلوب الرد والأسئلة الشائعة أطول من الحد المسموح ({m} حرف).',
+    'Combined response style instructions and FAQs exceed the {m}-character limit.',
+  ],
+  'pillFaqs': ['{n} أسئلة', '{n} Q&As'],
   'confirmDeleteContactType': [
     'هل تريد حذف نوع الرسالة «{name}»؟ الرسائل القديمة ستظهر تحت «أخرى / نوع محذوف» ولن تُحذف.',
     'Remove message type "{name}"? Existing messages move to "Other / deleted type" and are not deleted.',

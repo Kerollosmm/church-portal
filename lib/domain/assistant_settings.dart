@@ -20,6 +20,9 @@ class AssistantLimits {
   static const faithReplyMax = 300; // reply for faith questions not in the data, per language
   static const sourceDomainsMax = 300;
   static const maxSuggestions = 3;
+  static const maxFaqs = 15;
+  static const faqQuestionMax = 160;
+  static const faqAnswerMax = 300;
 
   /// Message length bounds (characters).
   static const maxCharsMin = 50, maxCharsMax = 1000, maxCharsDefault = 500;
@@ -108,6 +111,143 @@ final modelNameRe = RegExp(r'^gemini-[a-z0-9][a-z0-9.\-]{0,52}$');
 final _retiredModelRe = RegExp(r'^gemini-(1|2)(\.|-)');
 
 bool isUsableModelName(String m) => modelNameRe.hasMatch(m) && !_retiredModelRe.hasMatch(m);
+
+/// Compact Q&A row stored inline inside `settings/assistant.instructions`
+/// (ADR-199) so editors can manage common questions without changing Firestore
+/// rules or Worker schemas.
+class AssistantFaq {
+  final String question;
+  final String answer;
+  const AssistantFaq({required this.question, required this.answer});
+
+  @override
+  bool operator ==(Object other) =>
+      other is AssistantFaq && other.question == question && other.answer == answer;
+
+  @override
+  int get hashCode => Object.hash(question, answer);
+}
+
+/// Plain-language tone presets for the admin assistant form (ADR-199).
+/// Tapping a preset populates the persona text inside `instructions` so no
+/// extra Firestore key is required.
+class AssistantTonePreset {
+  final String id;
+  final String labelAr;
+  final String labelEn;
+  final String instructions;
+  const AssistantTonePreset({
+    required this.id,
+    required this.labelAr,
+    required this.labelEn,
+    required this.instructions,
+  });
+}
+
+const assistantTonePresets = <AssistantTonePreset>[
+  AssistantTonePreset(
+    id: 'warm_brief',
+    labelAr: 'ودود ومختصر',
+    labelEn: 'Warm & brief',
+    instructions: AssistantSettings.defaultInstructions,
+  ),
+  AssistantTonePreset(
+    id: 'formal_structured',
+    labelAr: 'رسمي ومنظم',
+    labelEn: 'Formal & structured',
+    instructions: 'You are the official information desk of the church. Reply politely, clearly, and concisely in '
+        'structured bullet points (at most about 6 lines), giving times like 06:30 AM. '
+        'Do not give medical, legal or spiritual-direction advice beyond pointing to the right meeting or priest. '
+        'Do not ask for or collect personal data.',
+  ),
+  AssistantTonePreset(
+    id: 'pastoral_welcoming',
+    labelAr: 'رعوي ومرحّب',
+    labelEn: 'Pastoral & welcoming',
+    instructions: 'You are a warm, welcoming servant at the church information desk. Greet visitors kindly and give '
+        'clear, helpful answers (at most about 6 lines) using bullet points for lists and times like 06:30 AM. '
+        'For personal spiritual guidance, gently refer them to a priest or the right meeting. '
+        'Do not ask for or collect personal data.',
+  ),
+];
+
+const _faqSectionHeading = '## الأسئلة الشائعة';
+final _faqSectionRe = RegExp(r'(?:^|\r?\n)## الأسئلة الشائعة[ \t]*(?:\r?\n|$)');
+
+/// Splits `settings/assistant.instructions` into its custom persona text and
+/// structured inline FAQ rows (ADR-199). Legacy documents without the FAQ
+/// heading return `(persona: raw.trim(), faqs: const [])`.
+({String persona, List<AssistantFaq> faqs}) parseAssistantInstructions(String raw) {
+  final trimmed = raw.trim();
+  if (trimmed.isEmpty) return (persona: '', faqs: const []);
+  final match = _faqSectionRe.firstMatch(trimmed);
+  if (match == null) return (persona: trimmed, faqs: const []);
+
+  final persona = trimmed.substring(0, match.start).trim();
+  final body = trimmed.substring(match.end);
+  final faqs = <AssistantFaq>[];
+  String? currentQ;
+  final answerLines = <String>[];
+
+  void flush() {
+    if (currentQ == null) return;
+    final q = currentQ!.trim();
+    final a = answerLines.join(' ').trim();
+    if (q.isNotEmpty || a.isNotEmpty) {
+      faqs.add(AssistantFaq(question: q, answer: a));
+    }
+    currentQ = null;
+    answerLines.clear();
+  }
+
+  for (final rawLine in body.split(RegExp(r'\r?\n'))) {
+    final line = rawLine.trim();
+    if (line.isEmpty) continue;
+    if (line.startsWith('- س:') || line.startsWith('س:')) {
+      flush();
+      if (faqs.length >= AssistantLimits.maxFaqs) break;
+      currentQ = line.replaceFirst(RegExp(r'^-?\s*س:\s*'), '');
+    } else if (line.startsWith('ج:')) {
+      if (currentQ != null) {
+        answerLines.add(line.replaceFirst(RegExp(r'^ج:\s*'), ''));
+      }
+    } else if (currentQ != null) {
+      answerLines.add(line);
+    }
+  }
+  flush();
+  return (persona: persona, faqs: faqs.take(AssistantLimits.maxFaqs).toList());
+}
+
+String _singleLine(String s) => s.replaceAll(RegExp(r'\s*\r?\n\s*'), ' ').trim();
+
+/// Packs persona text and inline FAQ rows into a single `instructions` string
+/// compatible with `ADR-198` rules and both client/Worker prompts (ADR-199).
+String formatAssistantInstructions({
+  required String persona,
+  required List<AssistantFaq> faqs,
+}) {
+  final cleanPersona = persona.trim();
+  final cleanFaqs = [
+    for (final f in faqs.take(AssistantLimits.maxFaqs))
+      if (_singleLine(f.question).isNotEmpty || _singleLine(f.answer).isNotEmpty)
+        AssistantFaq(question: _singleLine(f.question), answer: _singleLine(f.answer)),
+  ];
+  if (cleanFaqs.isEmpty) return cleanPersona;
+  final buf = StringBuffer();
+  if (cleanPersona.isNotEmpty) {
+    buf
+      ..writeln(cleanPersona)
+      ..writeln();
+  }
+  buf.writeln(_faqSectionHeading);
+  for (final f in cleanFaqs) {
+    buf
+      ..writeln('- س: ${f.question}')
+      ..writeln('  ج: ${f.answer}');
+  }
+  return buf.toString().trimRight();
+}
 
 /// The reply the model gives for an out-of-scope question; the app swaps it
 /// for the admin's refusal message in the visitor's language.
@@ -224,7 +364,17 @@ class AssistantSettings {
   /// Gemini id, else [defaultModel].
   String effectiveModel(String defaultModel) => isUsableModelName(model) ? model : defaultModel;
 
-  String get effectiveInstructions => instructions.isNotEmpty ? instructions : defaultInstructions;
+  /// Parsed inline FAQ rows stored inside [instructions] (ADR-199).
+  List<AssistantFaq> get faqs => parseAssistantInstructions(instructions).faqs;
+
+  String get effectiveInstructions {
+    if (instructions.isEmpty) return defaultInstructions;
+    final parsed = parseAssistantInstructions(instructions);
+    if (parsed.persona.isEmpty && parsed.faqs.isNotEmpty) {
+      return '$defaultInstructions\n\n$instructions';
+    }
+    return instructions;
+  }
 
   /// Allowed topics (non-empty lines, bullets stripped).
   List<String> get effectiveTopics {
