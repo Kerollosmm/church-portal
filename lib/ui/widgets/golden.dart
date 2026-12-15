@@ -126,6 +126,12 @@ int? heroCacheWidth(BuildContext context, String asset) {
   return px;
 }
 
+/// Image provider for [HeroStage]'s still artwork, wrapped in [ResizeImage]
+/// with [heroCacheWidth] so `precacheImage` and `Image.asset` hit the same
+/// `ImageCache` entry without decoding a full-resolution duplicate (ADR-202).
+ImageProvider heroStillImageProvider(BuildContext context, String asset) =>
+    ResizeImage.resizeIfNeeded(heroCacheWidth(context, asset), null, AssetImage(asset));
+
 /// Whether the hero video may load and play: ambient motion is on, the visitor
 /// did not ask to save data, and [heroVideoPlatformAllowed] is true.
 bool heroVideoAllowed(BuildContext context, {required bool adminOn}) {
@@ -660,8 +666,9 @@ class _HeroStageState extends State<HeroStage>
     _phoneLike = MediaQuery.sizeOf(context).width < 600;
     _ambient = widget.motion && !mobileMotionSuppressed(context);
     _videoOn = widget.video != null && heroVideoAllowed(context, adminOn: widget.motion);
-    // Decode the still before it is needed (no pop-in, no flash on swaps).
-    precacheImage(AssetImage(_still), context).ignore();
+    // Decode the still at display cacheWidth before it is needed (no pop-in,
+    // no duplicate full-resolution decode — ADR-202).
+    precacheImage(heroStillImageProvider(context, _still), context).ignore();
     _sync();
     _scheduleDesktopLayers();
   }

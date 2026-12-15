@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show ProviderListenable;
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -9,8 +10,7 @@ import '../../domain/assistant_conversation.dart';
 import '../../domain/assistant_quota.dart';
 import '../../domain/assistant_settings.dart';
 import '../../domain/features.dart';
-import '../../domain/models.dart' show ChurchSettings, Season;
-import '../../domain/schedule.dart' show isSeasonActiveAt;
+import '../../domain/models.dart' show ChurchSettings;
 import '../../domain/simple_markdown.dart' show arabicScriptRe, formatAssistantReply;
 import '../../state/providers.dart';
 import '../widgets/assistant_gate.dart';
@@ -23,6 +23,7 @@ export 'assistant_session.dart'
         AssistantMessage,
         AssistantSessionNotifier,
         AssistantSessionState,
+        assistantClientGroundingProvider,
         assistantModelProvider,
         assistantSessionProvider,
         assistantUsageStoreProvider,
@@ -126,30 +127,50 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
     }
   }
 
-  /// Keeps every provider the instruction is built from subscribed while the
-  /// page is open (Riverpod 3 pauses unlistened streams).
+  /// Keeps every enabled provider the client-built instruction reads subscribed
+  /// while the page is open (Riverpod 3 pauses unlistened streams). Skipped on
+  /// server-grounded backends such as Android's Cloudflare Worker (ADR-202).
   void _watchGrounding() {
     final f = ref.watch(featuresProvider);
     ref
       ..watch(connectivityProvider)
-      ..watch(featuresStreamProvider)
-      ..watch(liturgiesProvider)
-      ..watch(seasonsProvider)
-      ..watch(meetingsProvider)
-      ..watch(activitiesProvider)
-      ..watch(facilitiesProvider)
-      ..watch(alertsProvider)
-      ..watch(priestsProvider)
-      ..watch(saintsProvider)
-      ..watch(synaxariumProvider);
-    if (f.enabled(Sections.milestones)) ref.watch(milestonesProvider);
-    if (f.enabled(Sections.contactForm)) ref.watch(contactSettingsProvider);
-    if (f.enabled(Sections.customSections)) {
-      ref
-        ..watch(categoriesProvider)
-        ..watch(entriesProvider);
+      ..watch(featuresStreamProvider);
+    _watchEnabledGroundingStreams(f);
+  }
+
+  void _watchIf(bool enabled, ProviderListenable<Object?> provider) {
+    if (enabled) ref.watch(provider);
+  }
+
+  void _watchEnabledGroundingStreams(FeatureSettings f) {
+    final scheduleOn = f.enabled(Sections.schedule);
+    final priestsOn = f.enabled(Sections.priests) || f.enabled(Sections.departedPriests);
+    final customSectionsOn = f.enabled(Sections.customSections);
+    _watchIf(scheduleOn, liturgiesProvider);
+    _watchIf(scheduleOn, seasonsProvider);
+    _watchIf(f.enabled(Sections.meetings), meetingsProvider);
+    _watchIf(f.enabled(Sections.activities), activitiesProvider);
+    _watchIf(f.enabled(Sections.services), facilitiesProvider);
+    _watchIf(f.enabled(Sections.alerts), alertsProvider);
+    _watchIf(priestsOn, priestsProvider);
+    _watchIf(f.enabled(Sections.saints), saintsProvider);
+    _watchIf(f.today.commemoration, synaxariumProvider);
+    _watchIf(f.enabled(Sections.milestones), milestonesProvider);
+    _watchIf(f.enabled(Sections.contactForm), contactSettingsProvider);
+    _watchIf(customSectionsOn, categoriesProvider);
+    _watchIf(customSectionsOn, entriesProvider);
+    _watchIf(f.enabled(Sections.customPages), customPagesProvider);
+  }
+
+  List<String> _watchActiveSeasonKeys({required bool clientGrounding, required FeatureSettings features}) {
+    if (clientGrounding) {
+      final raw = ref.watch(activeSeasonKeysProvider);
+      return raw.isEmpty ? const <String>[] : raw.split(',');
     }
-    if (f.enabled(Sections.customPages)) ref.watch(customPagesProvider);
+    final preset = features.seasonPreset;
+    if (preset == null || preset.seasonKey.isEmpty) return const <String>[];
+    final active = ref.watch(nowProvider.select((n) => preset.seasonRunningAt(n.value ?? DateTime.now())));
+    return active ? [preset.seasonKey] : const <String>[];
   }
 
   @override
@@ -233,8 +254,9 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
   Widget build(BuildContext context) {
     registerStrings(_assistantStrings);
     final visible = ref.watch(assistantVisibleProvider);
+    final clientGrounding = ref.watch(assistantClientGroundingProvider);
     final settings = ref.watch(settingsProvider);
-    if (visible) _watchGrounding();
+    if (visible && clientGrounding && ref.watch(featuresReadyProvider)) _watchGrounding();
     if (settings.hasError && !settings.hasValue) {
       return PageBody(
         header: CustomizablePageHeader(
@@ -255,21 +277,18 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
     final notifier = ref.read(assistantSessionProvider.notifier);
     final church = settings.value;
     final cfg = ref.watch(assistantSettingsProvider).value ?? AssistantSettings.defaults;
-    final seasons = ref.watch(seasonsProvider).value ?? const <Season>[];
-    final now = ref.watch(nowProvider).value ?? DateTime.now();
+    final features = ref.watch(featuresProvider);
+    final today = ref.watch(cairoDateProvider);
+    final activeSeasonKeys = _watchActiveSeasonKeys(clientGrounding: clientGrounding, features: features);
     final usageStore = ref.watch(assistantUsageStoreProvider).value ?? notifier.conversation.limiter.usage;
-    final effectiveLimit = cfg.withSeasonLimit([
-      for (final season in seasons)
-        if (isSeasonActiveAt(season, now)) season.key,
-    ]).perDay;
-    final localRemaining = usageStore?.read().remaining(cairoDayKey(now), effectiveLimit);
+    final effectiveLimit = cfg.withSeasonLimit(activeSeasonKeys).perDay;
+    final localRemaining = usageStore?.read().remaining(cairoDayKey(today), effectiveLimit);
     final effectiveRemaining = computeEffectiveRemaining(
       localRemaining: localRemaining,
       serverQuota: session.serverQuota,
       serverLimitOutcome: session.serverLimitOutcome,
     );
     final quotaExhausted = effectiveRemaining != null && effectiveRemaining <= 0;
-    final features = ref.watch(featuresProvider);
     final suggestions = cfg.visibleSuggestions(context.isAr, features.enabled);
     final welcome = cfg.welcome(context.isAr);
 

@@ -89,10 +89,16 @@ class PageBody extends StatelessWidget {
           padding: EdgeInsets.fromLTRB(pad, 20, pad, 32),
           sliver: bodySliver,
         ),
-        const SliverFillRemaining(
-          hasScrollBody: false,
-          child: Align(alignment: Alignment.bottomCenter, child: Footer()),
-        ),
+        if (eager)
+          const SliverFillRemaining(
+            hasScrollBody: false,
+            child: Align(alignment: Alignment.bottomCenter, child: Footer()),
+          )
+        else
+          SliverList.builder(
+            itemCount: 1,
+            itemBuilder: (_, _) => const Footer(),
+          ),
       ],
     );
     return sid != null ? _PageSectionScope(sectionId: sid, child: scrollView) : scrollView;
@@ -585,7 +591,8 @@ class NotFoundPage extends StatelessWidget {
   // Check !hasError alongside isLoading: Riverpod 3 keeps isLoading true
   // during automatic retry backoff on AsyncError.
   if (pages == null) return (waiting: pagesAsync.isLoading && !pagesAsync.hasError, hasPages: false);
-  final now = ref.watch(customScheduleNowProvider);
+  final hasScheduled = pages.any((p) => p.startsAt != null || p.endsAt != null);
+  final now = hasScheduled ? ref.watch(customPagesScheduleNowProvider) : null;
   return (waiting: false, hasPages: BuiltInSections.isNonEmpty(sid, pages, now: now));
 }
 

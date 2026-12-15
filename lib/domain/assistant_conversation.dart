@@ -89,6 +89,11 @@ abstract class AssistantQuotaAware {
   ServerQuotaSnapshot? get lastServerQuota;
 }
 
+/// Optional marker implemented by backends (such as [WorkerAssistantModel])
+/// whose church grounding is built server-side, so the client skips opening
+/// live grounding Firestore streams and building client instructions (ADR-202).
+abstract class AssistantServerGrounded {}
+
 /// The generative model behind the assistant. The app uses Firebase AI
 /// Logic (`lib/data/assistant_model.dart`); tests use a fake.
 abstract class AssistantModel {

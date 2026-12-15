@@ -54,7 +54,7 @@ ServerQuotaSnapshot? parseWorkerQuotaHeaders(HttpHeaders headers) => ServerQuota
 /// Gemini model allowlist, server-side church system prompt, and per-uid
 /// rate limits. The page still runs [AssistantConversation], so the
 /// per-device Cairo-day limit and per-minute limit are checked first.
-class WorkerAssistantModel implements AssistantModel, AssistantQuotaAware {
+class WorkerAssistantModel implements AssistantModel, AssistantQuotaAware, AssistantServerGrounded {
   final AssistantTokenProvider _tokenProvider;
   final String? endpointUrl;
   ServerQuotaSnapshot? _lastServerQuota;

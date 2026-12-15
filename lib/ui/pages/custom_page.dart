@@ -7,6 +7,7 @@ import '../../core/document_title.dart';
 import '../../core/l10n.dart';
 import '../../core/theme.dart';
 import '../../domain/custom_content.dart';
+import '../../domain/features.dart' show Sections;
 import '../../domain/media.dart';
 import '../../domain/rules.dart' show toArabicDigits;
 import '../../state/providers.dart';
@@ -15,6 +16,18 @@ import '../widgets/common.dart';
 import '../widgets/golden.dart';
 import '../widgets/styled_image.dart';
 import 'category_page.dart' show ContentUnavailable, openLink;
+
+bool _blockTargetsCustomSection(PageBlock block) {
+  if (block.type != BlockTypes.button && block.type != BlockTypes.link) return false;
+  final raw = block.url.trim();
+  if (!isInternalAppLink(raw)) return false;
+  final path = Uri.tryParse(raw)?.path ?? raw;
+  return path == '/section' || path.startsWith('/section/');
+}
+
+/// Whether [page] contains any internal link/button pointing to `/section/...`,
+/// which is the only case where [isPageBlockVisible] consults `categories`.
+bool pageLinksToCustomSection(CustomPage page) => page.blocks.any(_blockTargetsCustomSection);
 
 /// `/page/<slug>`: an admin-built page (ADR-027): optional hero image, then
 /// heading / paragraph / image / button / link / donation-info blocks.
@@ -39,7 +52,8 @@ class CustomPageView extends ConsumerWidget {
             return PageBody(children: [ErrorState(onRetry: () => ref.invalidate(rawPagesProvider))]);
           },
           data: (allPages) {
-            final now = ref.watch(customScheduleNowProvider);
+            final hasScheduled = allPages.any((p) => p.startsAt != null || p.endsAt != null);
+            final now = hasScheduled ? ref.watch(customPagesScheduleNowProvider) : null;
             final pages = publicPages(allPages, now: now);
             CustomPage? page;
             for (final p in pages) {
@@ -58,7 +72,9 @@ class CustomPageView extends ConsumerWidget {
             }
             final p = page;
             final features = ref.watch(featuresProvider);
-            final categories = ref.watch(categoriesProvider).value;
+            final categories = features.enabled(Sections.customSections) && pageLinksToCustomSection(p)
+                ? ref.watch(categoriesProvider).value
+                : null;
             final title = context.pick(p.titleAr, p.titleEn);
             final subtitle = context.pick(p.subtitleAr.trim(), p.subtitleEn.trim());
             setDocumentRouteMeta(

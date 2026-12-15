@@ -50,7 +50,8 @@ class BuiltInSectionPages extends ConsumerWidget {
     }
     final pages = pagesAsync.value;
     if (pages == null) return const SizedBox.shrink();
-    final now = ref.watch(customScheduleNowProvider);
+    final hasScheduled = pages.any((p) => p.startsAt != null || p.endsAt != null);
+    final now = hasScheduled ? ref.watch(customPagesScheduleNowProvider) : null;
     final list = sectionPages(sectionId, pages, now: now);
     if (list.isEmpty) return const SizedBox.shrink();
     return Reveal(

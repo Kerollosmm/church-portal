@@ -6,6 +6,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show ProviderListenable;
 import 'package:material_ui/material_ui.dart';
 
 import '../../config/app_config.dart';
@@ -32,6 +33,13 @@ import '../../state/providers.dart';
 /// Cloudflare Worker. Overridden in tests with a fake. Declared here, in the
 /// deferred /ask chunk, so `firebase_ai` stays out of the main bundle.
 final assistantModelProvider = Provider<AssistantModel>((ref) => createAssistantModel());
+
+/// Whether `/ask` builds church grounding client-side from live Firestore
+/// streams (web / Firebase AI Logic). False for server-grounded backends such
+/// as Android's [WorkerAssistantModel] (ADR-202).
+final assistantClientGroundingProvider = Provider<bool>(
+  (ref) => ref.watch(assistantModelProvider) is! AssistantServerGrounded,
+);
 
 /// This device's daily question counter (ADR-031): shared_preferences
 /// (localStorage on web). Overridden in tests with a [MemoryUsageStore].
@@ -180,13 +188,24 @@ class AssistantSessionNotifier extends Notifier<AssistantSessionState> {
   bool _isOnline() =>
       ref.read(connectivityProvider).value ?? ref.read(connectivityEnvProvider).isOnline;
 
+  List<String> _activeSeasonKeys(DateTime now) {
+    if (ref.read(assistantClientGroundingProvider)) {
+      return [
+        for (final season in ref.read(seasonsProvider).value ?? const <Season>[])
+          if (isSeasonActiveAt(season, now)) season.key,
+      ];
+    }
+    final preset = ref.read(featuresStreamProvider).value?.seasonPreset;
+    if (preset != null && preset.seasonKey.isNotEmpty && preset.seasonRunningAt(now)) {
+      return [preset.seasonKey];
+    }
+    return const [];
+  }
+
   AssistantSettings get _settings {
     final s = ref.read(assistantSettingsProvider).value ?? AssistantSettings.defaults;
     final now = ref.read(nowProvider).value ?? DateTime.now();
-    return s.withSeasonLimit([
-      for (final season in ref.read(seasonsProvider).value ?? const <Season>[])
-        if (isSeasonActiveAt(season, now)) season.key,
-    ]);
+    return s.withSeasonLimit(_activeSeasonKeys(now));
   }
 
   static ContactSettings _withoutWeddingIf(bool off, ContactSettings c) => off ? c.withoutWedding() : c;
@@ -201,6 +220,39 @@ class AssistantSessionNotifier extends Notifier<AssistantSessionState> {
             pages: f.enabled(Sections.customPages) ? (ref.read(customPagesProvider).value ?? const []) : const [],
           );
 
+  List<Future<Object?>> _enabledSectionFutures(FeatureSettings f, Set<String> done, Set<String> pending) {
+    final futures = <Future<Object?>>[];
+    void addIf(String key, bool on, Future<Object?> Function() load) {
+      if (!on || done.contains(key)) return;
+      pending.add(key);
+      futures.add(load());
+    }
+
+    addIf(Sections.schedule, f.enabled(Sections.schedule), () => ref.read(liturgiesProvider.future));
+    addIf('seasons', f.enabled(Sections.schedule), () => ref.read(seasonsProvider.future));
+    addIf(Sections.meetings, f.enabled(Sections.meetings), () => ref.read(meetingsProvider.future));
+    addIf(Sections.activities, f.enabled(Sections.activities), () => ref.read(activitiesProvider.future));
+    addIf(Sections.services, f.enabled(Sections.services), () => ref.read(facilitiesProvider.future));
+    addIf(Sections.alerts, f.enabled(Sections.alerts), () => ref.read(alertsProvider.future));
+    final priestsOn = f.enabled(Sections.priests) || f.enabled(Sections.departedPriests);
+    addIf(Sections.priests, priestsOn, () => ref.read(priestsProvider.future));
+    addIf(Sections.saints, f.enabled(Sections.saints), () => ref.read(saintsProvider.future));
+    addIf(Sections.milestones, f.enabled(Sections.milestones), () => ref.read(milestonesProvider.future));
+    addIf(Sections.contactForm, f.enabled(Sections.contactForm), () => ref.read(contactSettingsProvider.future));
+    addIf(Sections.customSections, f.enabled(Sections.customSections), () => ref.read(rawCategoriesProvider.future));
+    addIf('entries', f.enabled(Sections.customSections), () => ref.read(entriesProvider.future));
+    addIf(Sections.customPages, f.enabled(Sections.customPages), () => ref.read(rawPagesProvider.future));
+    addIf(
+      'synaxarium',
+      f.today.commemoration,
+      () => ref
+          .read(synaxariumProvider.future)
+          .timeout(const Duration(seconds: 3))
+          .catchError((Object _) => SynaxariumData.empty),
+    );
+    return futures;
+  }
+
   Future<void> _awaitContent() async {
     final deadline = DateTime.now().add(const Duration(seconds: 10));
     final done = <String>{};
@@ -209,37 +261,14 @@ class AssistantSessionNotifier extends Notifier<AssistantSessionState> {
         ref.read(settingsProvider.future),
         ref.read(featuresStreamProvider.future),
         ref.read(assistantSettingsProvider.future),
-        ref.read(liturgiesProvider.future),
-        ref.read(seasonsProvider.future),
-        ref.read(meetingsProvider.future),
-        ref.read(activitiesProvider.future),
-        ref.read(facilitiesProvider.future),
-        ref.read(alertsProvider.future),
-        ref.read(priestsProvider.future),
-        ref.read(saintsProvider.future),
-        ref
-            .read(synaxariumProvider.future)
-            .timeout(const Duration(seconds: 3))
-            .catchError((Object _) => SynaxariumData.empty),
       ]).timeout(deadline.difference(DateTime.now()));
       while (true) {
-        final f = ref.read(featuresProvider);
-        final pending = {
-          if (f.enabled(Sections.milestones)) Sections.milestones,
-          if (f.enabled(Sections.contactForm)) Sections.contactForm,
-          if (f.enabled(Sections.customSections)) Sections.customSections,
-          if (f.enabled(Sections.customPages)) Sections.customPages,
-        }.difference(done);
-        if (pending.isEmpty) break;
+        final pending = <String>{};
+        final futures = _enabledSectionFutures(ref.read(featuresProvider), done, pending);
+        if (futures.isEmpty) break;
         final left = deadline.difference(DateTime.now());
         if (left <= Duration.zero) break;
-        await Future.wait<Object?>([
-          if (pending.contains(Sections.milestones)) ref.read(milestonesProvider.future),
-          if (pending.contains(Sections.contactForm)) ref.read(contactSettingsProvider.future),
-          if (pending.contains(Sections.customSections)) ref.read(rawCategoriesProvider.future),
-          if (pending.contains(Sections.customSections)) ref.read(entriesProvider.future),
-          if (pending.contains(Sections.customPages)) ref.read(rawPagesProvider.future),
-        ]).timeout(left);
+        await Future.wait<Object?>(futures).timeout(left);
         done.addAll(pending);
       }
     } catch (e) {
@@ -247,28 +276,33 @@ class AssistantSessionNotifier extends Notifier<AssistantSessionState> {
     }
   }
 
+  List<T> _readListIf<T>(bool on, ProviderListenable<AsyncValue<List<T>>> provider) =>
+      on ? (ref.read(provider).value ?? const []) : const [];
+
   String _buildInstruction(DateTime now) {
     final f = ref.read(featuresProvider);
     final c = _customInputs(f);
+    final scheduleOn = f.enabled(Sections.schedule);
+    final priestsOn = f.enabled(Sections.priests) || f.enabled(Sections.departedPriests);
     return buildAssistantInstruction(AssistantPromptData(
       settings: ref.read(settingsProvider).requireValue,
-      liturgies: ref.read(liturgiesProvider).value ?? const [],
-      seasons: ref.read(seasonsProvider).value ?? const [],
-      meetings: ref.read(meetingsProvider).value ?? const [],
-      activities: ref.read(activitiesProvider).value ?? const [],
-      facilities: ref.read(facilitiesProvider).value ?? const [],
+      liturgies: _readListIf(scheduleOn, liturgiesProvider),
+      seasons: _readListIf(scheduleOn, seasonsProvider),
+      meetings: _readListIf(f.enabled(Sections.meetings), meetingsProvider),
+      activities: _readListIf(f.enabled(Sections.activities), activitiesProvider),
+      facilities: _readListIf(f.enabled(Sections.services), facilitiesProvider),
       now: now,
       features: f,
-      alerts: ref.read(alertsProvider).value ?? const [],
-      priests: ref.read(priestsProvider).value ?? const [],
-      saints: ref.read(saintsProvider).value ?? const [],
-      milestones: ref.read(milestonesProvider).value ?? const [],
+      alerts: _readListIf(f.enabled(Sections.alerts), alertsProvider),
+      priests: _readListIf(priestsOn, priestsProvider),
+      saints: _readListIf(f.enabled(Sections.saints), saintsProvider),
+      milestones: _readListIf(f.enabled(Sections.milestones), milestonesProvider),
       assistant: _settings,
       categories: c.categories,
       entries: c.entries,
       pages: c.pages,
       contact: c.contact,
-      synaxarium: ref.read(synaxariumProvider).value ?? SynaxariumData.empty,
+      synaxarium: f.today.commemoration ? (ref.read(synaxariumProvider).value ?? SynaxariumData.empty) : SynaxariumData.empty,
     ));
   }
 
@@ -282,6 +316,12 @@ class AssistantSessionNotifier extends Notifier<AssistantSessionState> {
     return '$sections\u0000$instruction';
   }
 
+  String _serverGroundedHistoryKey(FeatureSettings f, DateTime now) {
+    final sections = [for (final s in Sections.all) if (f.enabled(s)) s].join(',');
+    final seasonKey = _activeSeasonKeys(now).join(',');
+    return '$sections\u0000${cairoDayKey(now)}\u0000$seasonKey';
+  }
+
   static String _cairoStamp(DateTime now) {
     final n = CairoTime.fromInstant(now);
     String two(int v) => v.toString().padLeft(2, '0');
@@ -289,7 +329,7 @@ class AssistantSessionNotifier extends Notifier<AssistantSessionState> {
   }
 
   Future<void> _ensurePrecheckReady() async {
-    if (!ref.read(seasonsProvider).hasValue) {
+    if (ref.read(assistantClientGroundingProvider) && !ref.read(seasonsProvider).hasValue) {
       try {
         await ref.read(seasonsProvider.future).timeout(const Duration(seconds: 5));
       } catch (_) {}
@@ -418,15 +458,17 @@ class AssistantSessionNotifier extends Notifier<AssistantSessionState> {
         onAccepted?.call();
         state = state.copyWith(messages: [...state.messages, AssistantMessage(true, q)]);
       }
-      await _awaitContent();
+      final clientGrounding = ref.read(assistantClientGroundingProvider);
+      if (clientGrounding) await _awaitContent();
       final askNow = ref.read(nowProvider).value ?? DateTime.now();
       final f = ref.read(featuresProvider);
-      final instruction = _buildInstruction(askNow);
+      final instruction = clientGrounding ? _buildInstruction(askNow) : '';
+      final historyKey = clientGrounding ? _historyKey(instruction) : _serverGroundedHistoryKey(f, askNow);
       final r = await conversation.ask(
         q,
         settings: _settings,
         instruction: instruction,
-        historyKey: _historyKey(instruction),
+        historyKey: historyKey,
         now: askNow,
         stamp: '[Current Cairo time: ${_cairoStamp(askNow)}]',
         enabled: f.enabled,

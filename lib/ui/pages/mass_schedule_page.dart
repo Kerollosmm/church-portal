@@ -147,21 +147,6 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
         child: card,
       );
 
-  List<Liturgy>? _indexedLits;
-  List<Season>? _indexedSeasons;
-  ScheduleIndex? _scheduleIndex;
-
-  ScheduleIndex _indexFor(List<Liturgy> lits, List<Season> seasons) {
-    final cached = _scheduleIndex;
-    if (cached != null && identical(_indexedLits, lits) && identical(_indexedSeasons, seasons)) {
-      return cached;
-    }
-    final next = ScheduleIndex(liturgies: lits, seasons: seasons);
-    _indexedLits = lits;
-    _indexedSeasons = seasons;
-    _scheduleIndex = next;
-    return next;
-  }
   String _tabLabel(ScheduleTab t) => switch (t) {
         ScheduleTab.all => context.tr('allCategories'),
         ScheduleTab.friday => context.tr('friday'),
@@ -187,7 +172,7 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
     final loadedSeasons = seasons.value;
     final allLits = loadedLits ?? const <Liturgy>[];
     final allSeasons = loadedSeasons ?? const <Season>[];
-    final scheduleIndex = _indexFor(allLits, allSeasons);
+    final scheduleIndex = ref.watch(scheduleIndexProvider);
     final primaryEmpty = loadedLits != null && loadedSeasons != null && loadedLits.isEmpty && loadedSeasons.isEmpty;
     final linked = linkedBuiltInState(ref, BuiltInSections.schedule);
     final waitingForPages = primaryEmpty && linked.waiting;
