@@ -383,7 +383,6 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
             ChoiceChip(
               label: Text(_tabLabel(t)),
               selected: _tab == t,
-              showCheckmark: false,
               labelStyle: TextStyle(
                   color: _tab == t ? context.pal.onBar : context.pal.primary, fontWeight: FontWeight.w700),
               onSelected: (_) => setState(() => _tab = t),
@@ -689,7 +688,6 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
             key: Key('audience-$key'),
             label: Text(label),
             selected: selected == key,
-            showCheckmark: false,
             labelStyle: TextStyle(
                 color: selected == key ? context.pal.onBar : context.pal.primary,
                 fontWeight: FontWeight.w700),

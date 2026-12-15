@@ -160,6 +160,14 @@ class OccasionColors extends ThemeExtension<OccasionColors> {
   Color get goldText => Color(palette.goldText);
   Color get script => Color(palette.script);
   Color get hairline => Color(palette.hairline);
+  Color get controlBorder => Color(palette.controlBorder);
+  Color get selectedChipBorder => Color(
+        ensureContrast(
+          accents.barEdge ?? palette.primary,
+          [...palette.panelGrounds, ...palette.sceneGrounds],
+          kNonTextContrast,
+        ),
+      );
   bool get dark => palette.dark;
 
   /// The theme's scene accents (ADR-043): every decorative surface reads
@@ -465,7 +473,7 @@ ThemeData buildTheme(Locale locale,
       style: OutlinedButton.styleFrom(
         foregroundColor: primaryColor,
         backgroundColor: oc.surface.withValues(alpha: 0.9),
-        side: BorderSide(color: primaryColor.withValues(alpha: 0.55), width: 1.5),
+        side: BorderSide(color: oc.controlBorder, width: 1.5),
         minimumSize: const Size(48, 48),
         padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
         textStyle: buttonText,
@@ -480,25 +488,32 @@ ThemeData buildTheme(Locale locale,
       ),
     ),
     iconButtonTheme: IconButtonThemeData(style: IconButton.styleFrom(shape: const CircleBorder())),
+    switchTheme: SwitchThemeData(
+      thumbColor: WidgetStateProperty.resolveWith(
+          (states) => states.contains(WidgetState.selected) ? oc.switchOnThumb : oc.switchOffThumb),
+      trackColor: WidgetStateProperty.resolveWith(
+          (states) => states.contains(WidgetState.selected) ? oc.switchOnTrack : oc.switchOffTrack),
+      trackOutlineColor: WidgetStateProperty.resolveWith(
+          (states) => states.contains(WidgetState.selected) ? Colors.transparent : oc.switchOffThumb),
+    ),
     chipTheme: base.chipTheme.copyWith(
       selectedColor: oc.bar,
       backgroundColor: oc.surface.withValues(alpha: 0.92),
       labelStyle: TextStyle(fontFamily: AppFonts.body, fontWeight: FontWeight.w700, color: oc.ink),
       checkmarkColor: oc.onBar,
       secondaryLabelStyle: TextStyle(fontFamily: AppFonts.body, fontWeight: FontWeight.w700, color: oc.onBar),
-      // Selected chips also get a stronger edge (Holy Week's crimson, else
-      // the ornament): on dark scenes the band colour alone is close to the
-      // unselected surface (Sentry review on PR #37).
+      // Selected chips get a high-contrast edge (≥ 3:1); unselected chips use
+      // controlBorder (≥ 3:1) rather than decorative hairline (ADR-205).
       side: WidgetStateBorderSide.resolveWith((states) => states.contains(WidgetState.selected)
-          ? BorderSide(color: oc.barEdge ?? oc.ornament, width: 1.6)
-          : BorderSide(color: oc.hairline)),
+          ? BorderSide(color: oc.selectedChipBorder, width: 1.6)
+          : BorderSide(color: oc.controlBorder)),
       shape: stadium,
     ),
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
       fillColor: oc.surface,
-      border: const OutlineInputBorder(borderRadius: small),
-      enabledBorder: OutlineInputBorder(borderRadius: small, borderSide: BorderSide(color: oc.hairline)),
+      border: OutlineInputBorder(borderRadius: small, borderSide: BorderSide(color: oc.controlBorder)),
+      enabledBorder: OutlineInputBorder(borderRadius: small, borderSide: BorderSide(color: oc.controlBorder)),
       focusedBorder: OutlineInputBorder(borderRadius: small, borderSide: BorderSide(color: primaryColor, width: 1.6)),
     ),
     dividerTheme: DividerThemeData(color: oc.hairline),
@@ -509,7 +524,7 @@ ThemeData buildTheme(Locale locale,
     popupMenuTheme: PopupMenuThemeData(
       color: oc.surface,
       surfaceTintColor: Colors.transparent,
-      shape: RoundedRectangleBorder(borderRadius: small, side: BorderSide(color: oc.hairline)),
+      shape: RoundedRectangleBorder(borderRadius: small, side: BorderSide(color: oc.controlBorder)),
     ),
     listTileTheme: const ListTileThemeData(shape: stadium),
   );

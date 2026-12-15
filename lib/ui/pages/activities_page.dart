@@ -101,7 +101,6 @@ class _ActivitiesPageState extends ConsumerState<ActivitiesPage> {
                       key: const Key('activityCat-all'),
                       label: Text(context.tr('allCategories')),
                       selected: selected.isEmpty,
-                      showCheckmark: false,
                       labelStyle: TextStyle(
                         color: selected.isEmpty ? context.pal.onBar : context.pal.primary,
                         fontWeight: FontWeight.w700,
@@ -113,7 +112,6 @@ class _ActivitiesPageState extends ConsumerState<ActivitiesPage> {
                         key: Key('activityCat-$cat'),
                         label: Text(_categoryLabel(context, cat)),
                         selected: selected == cat,
-                        showCheckmark: false,
                         labelStyle: TextStyle(
                           color: selected == cat ? context.pal.onBar : context.pal.primary,
                           fontWeight: FontWeight.w700,

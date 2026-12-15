@@ -53,7 +53,6 @@ class _EducationPageState extends ConsumerState<EducationPage> {
       key: Key('educationFilter-$key'),
       label: Text(label),
       selected: isSelected,
-      showCheckmark: false,
       labelStyle: TextStyle(
         color: isSelected ? context.pal.onBar : context.pal.primary,
         fontWeight: FontWeight.w700,

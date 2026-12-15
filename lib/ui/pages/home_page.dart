@@ -389,7 +389,10 @@ class _AnnouncementBanner extends StatelessWidget {
         if (link.isNotEmpty)
           TextButton(
             onPressed: () => link.startsWith('/') && !link.startsWith('//') ? context.go(link) : openUrl(link),
-            child: Text(context.tr('learnMore')),
+            child: Semantics(
+              label: actionSemanticLabel(context.tr('learnMore'), text),
+              child: ExcludeSemantics(child: Text(context.tr('learnMore'))),
+            ),
           ),
       ]),
     );
