@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:church_portal/core/content_ready.dart';
-import 'package:church_portal/core/install_env.dart';
 import 'package:church_portal/core/push_env.dart';
 import 'package:church_portal/core/theme.dart';
 import 'package:church_portal/data/content_repository.dart';
@@ -14,11 +13,11 @@ import 'package:church_portal/ui/widgets/app_shell.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 class _TrackingPushEnv extends PlatformPushEnv {
   int deepLinksReads = 0;
   final List<({bool enabled, String start, String end})> syncQuietCalls = [];
-  final Map<String, String> storage = {};
 
   @override
   bool get isSupported => true;
@@ -36,43 +35,10 @@ class _TrackingPushEnv extends PlatformPushEnv {
   }
 
   @override
-  String? readStorage(String key) => storage[key];
-  @override
-  void writeStorage(String key, String value) => storage[key] = value;
-  @override
   Stream<String> get deepLinks {
     deepLinksReads++;
     return const Stream.empty();
   }
-}
-
-class _StubInstallEnv implements InstallEnv {
-  final Map<String, Map<String, dynamic>> _store = {};
-
-  @override
-  String get userAgent => 'TestAgent';
-  @override
-  String get platform => 'Linux x86_64';
-  @override
-  int get maxTouchPoints => 0;
-  @override
-  bool get isStandalone => false;
-  @override
-  bool get hasDeferredPrompt => false;
-  @override
-  bool get installedEventReceived => false;
-  @override
-  void Function() listenInstallChanges(void Function() onChange) => () {};
-  @override
-  void clearInstalledSessionFlag() {}
-  @override
-  Future<bool> promptInstall() async => false;
-  @override
-  Map<String, dynamic>? readJson(String key) => _store[key];
-  @override
-  void writeJson(String key, Map<String, dynamic> data) => _store[key] = Map<String, dynamic>.from(data);
-  @override
-  void remove(String key) => _store.remove(key);
 }
 
 class _EmptyRemindersNotifier extends UserRemindersNotifier {
@@ -105,7 +71,6 @@ ProviderContainer _makeContainer(_TrackingPushEnv pushEnv) {
       featuresReadyProvider.overrideWithValue(true),
       nowProvider.overrideWith((_) => Stream.value(CairoTime.at(2026, 11, 7, 10 * 60))),
       pushEnvProvider.overrideWithValue(pushEnv),
-      installEnvProvider.overrideWithValue(_StubInstallEnv()),
       userRemindersProvider.overrideWith(_EmptyRemindersNotifier.new),
     ],
   );
@@ -113,6 +78,7 @@ ProviderContainer _makeContainer(_TrackingPushEnv pushEnv) {
 
 void main() {
   setUpAll(CairoTime.ensureInitialized);
+  setUp(() => SharedPreferences.setMockInitialValues({}));
 
   group('AppShell lazy Web Push boot (ADR-201)', () {
     testWidgets('defers _initWebPush until ContentReady.whenIdle resolves', (tester) async {
