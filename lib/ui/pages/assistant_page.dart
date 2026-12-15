@@ -140,7 +140,8 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
       ..watch(facilitiesProvider)
       ..watch(alertsProvider)
       ..watch(priestsProvider)
-      ..watch(saintsProvider);
+      ..watch(saintsProvider)
+      ..watch(synaxariumProvider);
     if (f.enabled(Sections.milestones)) ref.watch(milestonesProvider);
     if (f.enabled(Sections.contactForm)) ref.watch(contactSettingsProvider);
     if (f.enabled(Sections.customSections)) {
@@ -540,6 +541,7 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
                     formatAssistantReply(
                       displayText,
                       arabic: arabicScriptRe.hasMatch(displayText) || (context.isAr && m.error),
+                      routeEnabled: features.routeEnabled,
                     ),
                     style: TextStyle(color: context.pal.ink, height: 1.6),
                   ),

@@ -1,0 +1,179 @@
+{
+  "seasons": [
+    {
+      "id": "holy-week-2027",
+      "key": "holy_week",
+      "nameAr": "أسبوع الآلام",
+      "nameEn": "Holy Week",
+      "active": true,
+      "startsAt": "2027-04-25T22:00:00Z",
+      "endsAt": "2027-05-02T22:00:00Z",
+      "replacesRegular": true
+    }
+  ],
+  "stagedPresetCases": [
+    {
+      "name": "beforeStart keeps baseline features and announces upcoming pause",
+      "nowUtc": "2027-04-20T10:00:00Z",
+      "features": {
+        "sections": { "meetings": true, "contactForm": true },
+        "weddingBookingOff": false,
+        "liveEnabled": true,
+        "liveUrl": "https://live.example.org/regular",
+        "seasonPreset": {
+          "seasonId": "holy-week-2027",
+          "seasonKey": "holy_week",
+          "appliedAt": "2027-04-18T10:00:00Z",
+          "startsAt": "2027-04-25T22:00:00Z",
+          "endsAt": "2027-05-02T22:00:00Z",
+          "options": ["hideMeetings", "weddingOff", "live"],
+          "previous": { "seasonActive": false },
+          "staged": {
+            "liveUrl": "https://live.example.org/holy-week",
+            "liveEndsAt": "2027-04-26T21:00:00Z"
+          }
+        }
+      },
+      "expectMeetingsEnabled": true,
+      "expectWeddingBookingOff": false,
+      "expectLiveUrl": "https://live.example.org/regular",
+      "expectNoticeContains": [
+        "Upcoming seasonal schedule change (Holy Week (أسبوع الآلام)",
+        "Sunday school & meetings will be paused and wedding (فرح) hall bookings will be paused"
+      ]
+    },
+    {
+      "name": "running overlays hideMeetings, weddingOff, stagedLiveUrl and explains pause",
+      "nowUtc": "2027-04-26T10:00:00Z",
+      "features": {
+        "sections": { "meetings": true, "contactForm": true },
+        "weddingBookingOff": false,
+        "liveEnabled": true,
+        "liveUrl": "https://live.example.org/regular",
+        "seasonPreset": {
+          "seasonId": "holy-week-2027",
+          "seasonKey": "holy_week",
+          "appliedAt": "2027-04-18T10:00:00Z",
+          "startsAt": "2027-04-25T22:00:00Z",
+          "endsAt": "2027-05-02T22:00:00Z",
+          "options": ["hideMeetings", "weddingOff", "live"],
+          "previous": { "seasonActive": false },
+          "staged": {
+            "liveUrl": "https://live.example.org/holy-week",
+            "liveEndsAt": "2027-04-26T21:00:00Z"
+          }
+        }
+      },
+      "expectMeetingsEnabled": false,
+      "expectWeddingBookingOff": true,
+      "expectLiveUrl": "https://live.example.org/holy-week",
+      "expectNoticeContains": [
+        "Sunday school & meetings are currently paused for Holy Week (أسبوع الآلام)",
+        "Wedding (فرح) hall bookings are currently paused for Holy Week (أسبوع الآلام)"
+      ]
+    },
+    {
+      "name": "expired staged preset leaves baseline untouched and emits no notice",
+      "nowUtc": "2027-05-03T10:00:00Z",
+      "features": {
+        "sections": { "meetings": true, "contactForm": true },
+        "weddingBookingOff": false,
+        "liveEnabled": true,
+        "liveUrl": "https://live.example.org/regular",
+        "seasonPreset": {
+          "seasonId": "holy-week-2027",
+          "seasonKey": "holy_week",
+          "appliedAt": "2027-04-18T10:00:00Z",
+          "startsAt": "2027-04-25T22:00:00Z",
+          "endsAt": "2027-05-02T22:00:00Z",
+          "options": ["hideMeetings", "weddingOff", "live"],
+          "previous": { "seasonActive": false },
+          "staged": {
+            "liveUrl": "https://live.example.org/holy-week",
+            "liveEndsAt": "2027-04-26T21:00:00Z"
+          }
+        }
+      },
+      "expectMeetingsEnabled": true,
+      "expectWeddingBookingOff": false,
+      "expectLiveUrl": "https://live.example.org/regular",
+      "expectNoticeEmpty": true
+    },
+    {
+      "name": "expired legacy preset restores previous switches and emits no notice",
+      "nowUtc": "2027-05-03T10:00:00Z",
+      "features": {
+        "sections": { "meetings": false, "contactForm": true },
+        "weddingBookingOff": true,
+        "liveEnabled": true,
+        "liveUrl": "https://live.example.org/holy-week",
+        "seasonPreset": {
+          "seasonId": "holy-week-2027",
+          "seasonKey": "holy_week",
+          "appliedAt": "2027-04-18T10:00:00Z",
+          "startsAt": "2027-04-25T22:00:00Z",
+          "endsAt": "2027-05-02T22:00:00Z",
+          "options": ["hideMeetings", "weddingOff", "live"],
+          "previous": {
+            "seasonActive": false,
+            "meetings": true,
+            "weddingBookingOff": false,
+            "liveUrl": "https://live.example.org/regular"
+          }
+        }
+      },
+      "expectMeetingsEnabled": true,
+      "expectWeddingBookingOff": false,
+      "expectLiveUrl": "https://live.example.org/regular",
+      "expectNoticeEmpty": true
+    }
+  ],
+  "bannerCases": [
+    {
+      "name": "enabled banner with enabled internal link renders text and link",
+      "features": {
+        "bannerEnabled": true,
+        "bannerAr": "موعد الاجتماع الخاص",
+        "bannerEn": "Special gathering notice",
+        "bannerLink": "/mass-schedule",
+        "sections": { "schedule": true }
+      },
+      "expectVisible": true,
+      "expectLink": "/mass-schedule"
+    },
+    {
+      "name": "enabled banner suppresses disabled internal link",
+      "features": {
+        "bannerEnabled": true,
+        "bannerAr": "إعلان الأنشطة",
+        "bannerEn": "Activities announcement",
+        "bannerLink": "/church-activities",
+        "sections": { "activities": false }
+      },
+      "expectVisible": true,
+      "expectLink": ""
+    },
+    {
+      "name": "enabled banner preserves external https link",
+      "features": {
+        "bannerEnabled": true,
+        "bannerAr": "رابط خارجي",
+        "bannerEn": "External notice",
+        "bannerLink": "https://example.org/notice"
+      },
+      "expectVisible": true,
+      "expectLink": "https://example.org/notice"
+    },
+    {
+      "name": "hidden banner in homeHidden emits nothing",
+      "features": {
+        "bannerEnabled": true,
+        "bannerAr": "مخفي",
+        "bannerEn": "Hidden",
+        "homeHidden": ["banner"]
+      },
+      "expectVisible": false,
+      "expectLink": ""
+    }
+  ]
+}

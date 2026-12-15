@@ -6,15 +6,23 @@ import {
   GROUNDING_KV_KEY,
   GROUNDING_TTL_SEC,
   buildWorkerGrounding,
+  classifySeasonMode,
   fetchAllGroundingSources,
   formatCairoTimestampLine,
   isAdminDocActive,
   refreshAssistantGrounding,
 } from './assistant_grounding.js';
+import { clampGroundingTtlSec, effectiveFeaturesAt } from './season_preset_eval.js';
 import { formatGroundingSummary } from './assistant_worker.js';
 import { _resetL1TokenCacheForTesting, toFirestoreFields } from './firestore_rest.js';
 
 const SEED = JSON.parse(fs.readFileSync(new URL('../assets/seed/seed.json', import.meta.url), 'utf8'));
+const SCHEDULE_PARITY = JSON.parse(
+  fs.readFileSync(new URL('../test/fixtures/assistant_schedule_parity.json', import.meta.url), 'utf8'),
+);
+const NOTICES_CONTRACT = JSON.parse(
+  fs.readFileSync(new URL('../test/fixtures/assistant_notices_contract.json', import.meta.url), 'utf8'),
+);
 
 function docsFromMap(map) {
   return Object.entries(map || {}).map(([id, data]) => ({ id, data }));
@@ -341,4 +349,124 @@ test('isAdminDocActive enforces active flag and expiresAt timestamp', () => {
   for (const [doc, expected] of cases) {
     assert.equal(isAdminDocActive(doc, nowMs), expected);
   }
+});
+
+function toDoc(item) {
+  const { id, ...data } = item;
+  return { id, data };
+}
+
+test('Worker grounding matches shared schedule parity fixtures (ADR-197)', async () => {
+  const v = SCHEDULE_PARITY.midnightOvernightVigil;
+  const vigilOut = await buildWorkerGrounding(
+    makeSeedInput({
+      seasons: [toDoc(v.season)],
+      liturgies: [toDoc(v.vigilLiturgy), toDoc(v.earlyRegularLiturgy)],
+    }),
+    new Date(v.nowUtc),
+  );
+  assert.ok(vigilOut.text.includes(v.expectedOngoingSubstring), 'expected ONGOING vigil line');
+  assert.ok(vigilOut.text.includes(v.expectedNotHeldSubstring), 'expected NOT held early regular mass');
+
+  const f = SCHEDULE_PARITY.futureAnnouncedAndUnannounced;
+  const futureOut = await buildWorkerGrounding(
+    makeSeedInput({
+      seasons: [toDoc(f.unannouncedSeason), toDoc(f.announcedVigilSeason)],
+      liturgies: [toDoc(f.unannouncedLiturgy), toDoc(f.announcedVigilLiturgy)],
+    }),
+    new Date(f.nowUtc),
+  );
+  assert.ok(!futureOut.text.includes('Hidden Revival'), 'unannounced season must be hidden');
+  assert.ok(!futureOut.text.includes('Hidden Prayer'), 'unannounced liturgy must be hidden');
+  assert.ok(futureOut.text.includes(f.expectedContinuesSubstring), 'expected CONTINUES overnight line');
+
+  const seven = SCHEDULE_PARITY.sevenWeekdayFullPause;
+  assert.equal(classifySeasonMode(seven.season), seven.expectedMode);
+  const sevenOut = await buildWorkerGrounding(
+    makeSeedInput({ seasons: [toDoc(seven.season)], liturgies: [] }),
+    new Date(seven.nowUtc),
+  );
+  assert.ok(sevenOut.text.includes(seven.expectedHeaderSubstring));
+
+  const emptyShift = SCHEDULE_PARITY.emptyBoundedWeekdayShift;
+  assert.equal(classifySeasonMode(emptyShift.season), emptyShift.expectedMode);
+  const shiftOut = await buildWorkerGrounding(
+    makeSeedInput({ seasons: [toDoc(emptyShift.season)], liturgies: [] }),
+    new Date(emptyShift.nowUtc),
+  );
+  assert.ok(!shiftOut.text.includes(emptyShift.forbiddenSubstring));
+  assert.ok(shiftOut.text.includes('No season services are listed yet (see the weekday replacement rules below).'));
+
+  const prog = SCHEDULE_PARITY.seasonProgramMetadata;
+  const progOut = await buildWorkerGrounding(
+    makeSeedInput({ seasons: [toDoc(prog.season)], liturgies: [toDoc(prog.liturgy)] }),
+    new Date(prog.nowUtc),
+  );
+  assertIncludesAll(progOut.text, prog.expectedSubstrings, 'seasonProgramMetadata');
+});
+
+function assertPresetNotice(text, tc) {
+  if (tc.expectNoticeEmpty) {
+    assert.ok(!text.includes('Upcoming seasonal schedule change'), `${tc.name}: no upcoming notice`);
+    assert.ok(!text.includes('currently paused for Holy Week'), `${tc.name}: no running notice`);
+    return;
+  }
+  assertIncludesAll(text, tc.expectNoticeContains, tc.name);
+}
+
+function assertBannerCase(text, bc) {
+  if (!bc.expectVisible) {
+    assert.ok(!text.includes('## Home announcement banner'), `${bc.name}: hidden banner omitted`);
+    return;
+  }
+  assert.ok(text.includes('## Home announcement banner'), `${bc.name}: banner header`);
+  if (bc.expectLink) {
+    assert.ok(text.includes(bc.expectLink), `${bc.name}: expected link`);
+    return;
+  }
+  if (bc.features.bannerLink) {
+    assert.ok(!text.includes(bc.features.bannerLink), `${bc.name}: disabled link suppressed`);
+  }
+}
+
+test('Worker season-preset notices and effectiveFeaturesAt match shared contract fixtures (ADR-197)', async () => {
+  const seasons = NOTICES_CONTRACT.seasons.map(toDoc);
+  for (const tc of NOTICES_CONTRACT.stagedPresetCases) {
+    const now = new Date(tc.nowUtc);
+    const eff = effectiveFeaturesAt(tc.features, now.getTime());
+    assert.equal(eff.sections.meetings, tc.expectMeetingsEnabled, `${tc.name}: meetings`);
+    assert.equal(Boolean(eff.weddingBookingOff), tc.expectWeddingBookingOff, `${tc.name}: weddingBookingOff`);
+    assert.equal(eff.liveUrl, tc.expectLiveUrl, `${tc.name}: liveUrl`);
+
+    const out = await buildWorkerGrounding(
+      makeSeedInput({ features: tc.features, seasons, liturgies: [] }),
+      now,
+    );
+    assertPresetNotice(out.text, tc);
+  }
+});
+
+test('Worker home-banner notices match shared contract fixtures (ADR-197)', async () => {
+  for (const bc of NOTICES_CONTRACT.bannerCases) {
+    const out = await buildWorkerGrounding(
+      makeSeedInput({ features: bc.features, seasons: [], liturgies: [] }),
+      new Date('2027-04-20T10:00:00Z'),
+    );
+    assertBannerCase(out.text, bc);
+  }
+});
+
+test('clampGroundingTtlSec clamps KV expiration to preset startsAt/endsAt with 60s floor', () => {
+  const features = {
+    seasonPreset: {
+      startsAt: '2027-04-25T22:00:00Z',
+      endsAt: '2027-05-02T22:00:00Z',
+    },
+  };
+  // 400s before startsAt -> clamped to 400s (< default 1200s).
+  assert.equal(clampGroundingTtlSec(features, Date.parse('2027-04-25T21:53:20Z'), 1200), 400);
+  // 20s before endsAt -> floored to 60s (Cloudflare KV minimum).
+  assert.equal(clampGroundingTtlSec(features, Date.parse('2027-05-02T21:59:40Z'), 1200), 60);
+  // Far from boundaries -> default TTL unchanged.
+  assert.equal(clampGroundingTtlSec(features, Date.parse('2027-04-20T10:00:00Z'), 1200), 1200);
 });

@@ -217,6 +217,10 @@ class AssistantSessionNotifier extends Notifier<AssistantSessionState> {
         ref.read(alertsProvider.future),
         ref.read(priestsProvider.future),
         ref.read(saintsProvider.future),
+        ref
+            .read(synaxariumProvider.future)
+            .timeout(const Duration(seconds: 3))
+            .catchError((Object _) => SynaxariumData.empty),
       ]).timeout(deadline.difference(DateTime.now()));
       while (true) {
         final f = ref.read(featuresProvider);
@@ -243,7 +247,7 @@ class AssistantSessionNotifier extends Notifier<AssistantSessionState> {
     }
   }
 
-  String _buildInstruction() {
+  String _buildInstruction(DateTime now) {
     final f = ref.read(featuresProvider);
     final c = _customInputs(f);
     return buildAssistantInstruction(AssistantPromptData(
@@ -253,7 +257,7 @@ class AssistantSessionNotifier extends Notifier<AssistantSessionState> {
       meetings: ref.read(meetingsProvider).value ?? const [],
       activities: ref.read(activitiesProvider).value ?? const [],
       facilities: ref.read(facilitiesProvider).value ?? const [],
-      now: ref.read(nowProvider).value ?? CairoTime.now(),
+      now: now,
       features: f,
       alerts: ref.read(alertsProvider).value ?? const [],
       priests: ref.read(priestsProvider).value ?? const [],
@@ -264,43 +268,22 @@ class AssistantSessionNotifier extends Notifier<AssistantSessionState> {
       entries: c.entries,
       pages: c.pages,
       contact: c.contact,
-      synaxarium: ref.exists(synaxariumProvider)
-          ? (ref.read(synaxariumProvider).value ?? SynaxariumData.empty)
-          : SynaxariumData.empty,
+      synaxarium: ref.read(synaxariumProvider).value ?? SynaxariumData.empty,
     ));
   }
 
-  String _historyKey() {
+  /// Derives history invalidation from the full built instruction plus enabled
+  /// sections (ADR-197): any change to seasons, programmes, alerts, regular
+  /// liturgies, contacts, Synaxarium, banners, preset phase, or Cairo/Coptic
+  /// day clears replayed history automatically.
+  String _historyKey(String instruction) {
     final f = ref.read(featuresProvider);
     final sections = [for (final s in Sections.all) if (f.enabled(s)) s].join(',');
-    final details = assistantDetailSignature(
-      features: f,
-      meetings: ref.read(meetingsProvider).value ?? const [],
-      activities: ref.read(activitiesProvider).value ?? const [],
-      facilities: ref.read(facilitiesProvider).value ?? const [],
-      priests: ref.read(priestsProvider).value ?? const [],
-      saints: ref.read(saintsProvider).value ?? const [],
-      milestones: ref.read(milestonesProvider).value ?? const [],
-    );
-    final c = _customInputs(f);
-    final custom = assistantCustomSignature(
-      features: f,
-      contact: c.contact,
-      categories: c.categories,
-      entries: c.entries,
-      pages: c.pages,
-      now: ref.read(nowProvider).value ?? DateTime.now(),
-    );
-    final topics = _settings.topicsFor(f.enabled).join('\n');
-    final programme = assistantProgrammeSignature(
-        features: f,
-        now: ref.read(nowProvider).value ?? DateTime.now(),
-        liturgies: ref.read(liturgiesProvider).value ?? const []);
-    return '$sections\u0000$details\u0000$custom\u0000$topics\u0000$programme';
+    return '$sections\u0000$instruction';
   }
 
-  static String _cairoStamp() {
-    final n = CairoTime.now();
+  static String _cairoStamp(DateTime now) {
+    final n = CairoTime.fromInstant(now);
     String two(int v) => v.toString().padLeft(2, '0');
     return '${n.year}-${two(n.month)}-${two(n.day)} ${two(n.hour)}:${two(n.minute)} (${weekdayNamesEn[n.weekday]})';
   }
@@ -437,13 +420,16 @@ class AssistantSessionNotifier extends Notifier<AssistantSessionState> {
       }
       await _awaitContent();
       final askNow = ref.read(nowProvider).value ?? DateTime.now();
+      final f = ref.read(featuresProvider);
+      final instruction = _buildInstruction(askNow);
       final r = await conversation.ask(
         q,
         settings: _settings,
-        instruction: _buildInstruction(),
-        historyKey: _historyKey(),
+        instruction: instruction,
+        historyKey: _historyKey(instruction),
         now: askNow,
-        stamp: '[Current Cairo time: ${_cairoStamp()}]',
+        stamp: '[Current Cairo time: ${_cairoStamp(askNow)}]',
+        enabled: f.enabled,
       );
       _applyOutcomeMessage(
         _replyToMsg(r, q, s),

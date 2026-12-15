@@ -190,9 +190,12 @@ void main() {
       final after = churchCalendarLine(f, cairo(2027, 4, 29, 18));
       expect(after, contains('Eve of Good Friday 22 Baramouda 1743 AM'));
       expect(after, contains('Good Friday (الجمعة العظيمة)'));
-      final plain = churchCalendarLine(f, cairo(2026, 11, 4, 10));
-      expect(plain, contains('Wednesday 25 Baba 1743 AM'));
-      expect(plain, contains('No major feast or fast begins on this day.'));
+      final wednesday = churchCalendarLine(f, cairo(2026, 11, 4, 10));
+      expect(wednesday, contains('Wednesday 25 Baba 1743 AM'));
+      expect(wednesday, contains('Active fast: Wednesday/Friday weekly fast (صوم الأربعاء والجمعة).'));
+      final plain = churchCalendarLine(f, cairo(2026, 11, 5, 10));
+      expect(plain, contains('Thursday 26 Baba 1743 AM'));
+      expect(plain, contains('No major feast or fast on this day.'));
     });
 
     test('the loaded Katameros day adds its feast and commemorations; sunset mode is named', () {
