@@ -84,7 +84,10 @@ class _HeroAmbientLayerState extends State<HeroAmbientLayer> {
         '.hk-rays.hk-ready{opacity:1}'
         '.hk-ray{position:absolute;inset:0;width:100%;height:100%;mix-blend-mode:plus-lighter;opacity:0;'
         'animation:hk-ray ${HeroAmbientSpec.shimmerCycle.inMilliseconds}ms linear infinite}'
-        '.hk-paused .hk-haze,.hk-paused .hk-ray{animation-play-state:paused}';
+        '.hk-paused .hk-haze,.hk-paused .hk-ray{animation-play-state:paused}'
+        '@media (prefers-reduced-motion: reduce){'
+        '.hk-haze,.hk-ray{animation:none!important;transition:none!important}'
+        '.hk-rays{transition:none!important}}';
   }
 
   void _created(Object o) {

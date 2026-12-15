@@ -102,6 +102,7 @@ class MapInteractionGuard extends StatefulWidget {
 
 class _MapInteractionGuardState extends State<MapInteractionGuard> {
   late bool _active;
+  bool _shieldFocused = false;
 
   @override
   void initState() {
@@ -137,42 +138,61 @@ class _MapInteractionGuardState extends State<MapInteractionGuard> {
           IgnorePointer(ignoring: !_active, child: widget.child),
           if (!_active)
             Positioned.fill(
-              child: MouseRegion(
-                cursor: SystemMouseCursors.click,
-                child: FocusableActionDetector(
-                  actions: <Type, Action<Intent>>{
-                    ActivateIntent: CallbackAction<ActivateIntent>(onInvoke: (_) => _setActive(true)),
-                  },
-                  child: GestureDetector(
-                    key: const Key('mapInteractShield'),
-                    behavior: HitTestBehavior.opaque,
-                    onTap: () => _setActive(true),
-                    child: Container(
-                      color: context.pal.shadow(0.08),
-                      alignment: Alignment.center,
+              child: Semantics(
+                key: const Key('mapInteractShield'),
+                container: true,
+                button: true,
+                label: context.tr('mapTapToInteract'),
+                onTap: () => _setActive(true),
+                child: MouseRegion(
+                  cursor: SystemMouseCursors.click,
+                  child: FocusableActionDetector(
+                    onFocusChange: (focused) {
+                      if (mounted && _shieldFocused != focused) {
+                        setState(() => _shieldFocused = focused);
+                      }
+                    },
+                    actions: <Type, Action<Intent>>{
+                      ActivateIntent: CallbackAction<ActivateIntent>(onInvoke: (_) => _setActive(true)),
+                    },
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => _setActive(true),
                       child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
                         decoration: BoxDecoration(
-                          color: context.pal.bar,
-                          borderRadius: BorderRadius.circular(999),
-                          boxShadow: [
-                            BoxShadow(color: context.pal.shadow(0.4), blurRadius: 10, offset: const Offset(0, 3)),
-                          ],
+                          color: context.pal.shadow(0.08),
+                          border: _shieldFocused ? Border.all(color: context.pal.primary, width: 3) : null,
                         ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(Icons.touch_app_rounded, color: context.pal.onBar, size: 20),
-                            const SizedBox(width: 8),
-                            Text(
-                              context.tr('mapTapToInteract'),
-                              style: TextStyle(
-                                color: context.pal.onBar,
-                                fontWeight: FontWeight.w700,
-                                fontSize: 14,
-                              ),
+                        alignment: Alignment.center,
+                        child: ExcludeSemantics(
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                            decoration: BoxDecoration(
+                              color: context.pal.bar,
+                              borderRadius: BorderRadius.circular(999),
+                              border: _shieldFocused ? Border.all(color: context.pal.onBar, width: 2.5) : null,
+                              boxShadow: [
+                                BoxShadow(color: context.pal.shadow(0.4), blurRadius: 10, offset: const Offset(0, 3)),
+                              ],
                             ),
-                          ],
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.touch_app_rounded, color: context.pal.onBar, size: 20),
+                                const SizedBox(width: 8),
+                                Flexible(
+                                  child: Text(
+                                    context.tr('mapTapToInteract'),
+                                    style: TextStyle(
+                                      color: context.pal.onBar,
+                                      fontWeight: FontWeight.w700,
+                                      fontSize: 14,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
                         ),
                       ),
                     ),

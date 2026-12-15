@@ -124,6 +124,7 @@ const Map<String, List<String>> searchPageStrings = {
     'Type a word to search liturgies, meetings, services, or pages.',
   ],
   'searchNoResults': ['لا توجد نتائج مطابقة.', 'No matching results.'],
+  'searchSearching': ['جارٍ البحث…', 'Searching…'],
   'searchLoadingMore': ['جارٍ تحميل باقي أقسام الكنيسة…', 'Loading more church sections…'],
   'searchPartialError': ['تعذّر تحميل بعض أقسام الكنيسة حاليًا.', 'Some church sections could not load right now.'],
   'searchKindLiturgy': ['القداسات والصلوات', 'Liturgies & services'],
@@ -474,6 +475,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
           textInputAction: TextInputAction.search,
           autocorrect: false,
           decoration: InputDecoration(
+            labelText: context.tr('search'),
             hintText: context.tr('searchHint'),
             prefixIcon: const Icon(Icons.search_rounded),
             suffixIcon: _controller.text.isNotEmpty
@@ -495,10 +497,13 @@ class _SearchPageState extends ConsumerState<SearchPage> {
         if (viewState.kind == SearchViewKind.results)
           Padding(
             padding: const EdgeInsets.only(top: 10),
-            child: Text(
-              _totalCountLabel(context, totalHits),
-              key: const Key('site-search-total-count'),
-              style: TextStyle(color: context.pal.muted, fontSize: 13, fontWeight: FontWeight.w600),
+            child: Semantics(
+              liveRegion: true,
+              child: Text(
+                _totalCountLabel(context, totalHits),
+                key: const Key('site-search-total-count'),
+                style: TextStyle(color: context.pal.muted, fontSize: 13, fontWeight: FontWeight.w600),
+              ),
             ),
           ),
         const SizedBox(height: 16),
@@ -507,15 +512,25 @@ class _SearchPageState extends ConsumerState<SearchPage> {
               context.tr('searchEmptyHint'),
               style: TextStyle(color: context.pal.muted, height: 1.6),
             ),
-          SearchViewKind.loading => const SkeletonList(key: Key('site-search-loading')),
-          SearchViewKind.error => ErrorState(
-              key: const Key('site-search-error'),
-              onRetry: () => _retryFailedSources(features!, sources!),
+          SearchViewKind.loading => Semantics(
+              liveRegion: true,
+              label: context.tr('searchSearching'),
+              child: const SkeletonList(key: Key('site-search-loading')),
             ),
-          SearchViewKind.empty => Text(
-              context.tr('searchNoResults'),
-              key: const Key('site-search-empty'),
-              style: TextStyle(color: context.pal.muted, height: 1.6),
+          SearchViewKind.error => Semantics(
+              liveRegion: true,
+              child: ErrorState(
+                key: const Key('site-search-error'),
+                onRetry: () => _retryFailedSources(features!, sources!),
+              ),
+            ),
+          SearchViewKind.empty => Semantics(
+              liveRegion: true,
+              child: Text(
+                context.tr('searchNoResults'),
+                key: const Key('site-search-empty'),
+                style: TextStyle(color: context.pal.muted, height: 1.6),
+              ),
             ),
           SearchViewKind.results => _buildResults(context, groups, viewState, features!, sources!),
         },

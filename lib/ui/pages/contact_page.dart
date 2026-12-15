@@ -264,6 +264,11 @@ class _ContactFormState extends ConsumerState<ContactForm> {
   final _phoneFocus = FocusNode();
   final _emailFocus = FocusNode();
   final _messageFocus = FocusNode();
+  final _subtypeFocus = FocusNode();
+  final _dateFocus = FocusNode();
+  final _timeFocus = FocusNode();
+  final _deceasedNameFocus = FocusNode();
+  final _consentFocus = FocusNode();
   final _honeypotFocus = FocusNode(skipTraversal: true, canRequestFocus: false);
   final _date = TextEditingController();
   final _time = TextEditingController();
@@ -424,7 +429,18 @@ class _ContactFormState extends ConsumerState<ContactForm> {
     for (final c in [_name, _phone, _email, _message, _honeypot, _date, _time, _deceasedName]) {
       c.dispose();
     }
-    for (final f in [_nameFocus, _phoneFocus, _emailFocus, _messageFocus, _honeypotFocus]) {
+    for (final f in [
+      _nameFocus,
+      _phoneFocus,
+      _emailFocus,
+      _messageFocus,
+      _subtypeFocus,
+      _dateFocus,
+      _timeFocus,
+      _deceasedNameFocus,
+      _consentFocus,
+      _honeypotFocus,
+    ]) {
       f.dispose();
     }
     super.dispose();
@@ -522,7 +538,7 @@ class _ContactFormState extends ConsumerState<ContactForm> {
     _setFieldError(field, error);
   }
 
-  void _scrollToFirstError(Map<ContactField, ContactError> errors) {
+  ContactField? _firstErrorField(Map<ContactField, ContactError> errors) {
     const order = [
       ContactField.subtype,
       ContactField.date,
@@ -535,27 +551,45 @@ class _ContactFormState extends ConsumerState<ContactForm> {
       ContactField.message,
       ContactField.consent,
     ];
-    GlobalKey? targetKey;
     for (final field in order) {
-      if (errors.containsKey(field)) {
-        targetKey = switch (field) {
-          ContactField.subtype => _subtypeKey,
-          ContactField.date => _dateKey,
-          ContactField.time => _timeKey,
-          ContactField.deceasedName => _deceasedNameKey,
-          ContactField.name => _nameKey,
-          ContactField.phone || ContactField.contact => _phoneKey,
-          ContactField.email => _emailKey,
-          ContactField.message => _messageKey,
-          ContactField.consent => _consentKey,
-        };
-        break;
-      }
+      if (errors.containsKey(field)) return field;
     }
-    if (targetKey == null) return;
+    return null;
+  }
+
+  GlobalKey _keyForField(ContactField field) => switch (field) {
+        ContactField.subtype => _subtypeKey,
+        ContactField.date => _dateKey,
+        ContactField.time => _timeKey,
+        ContactField.deceasedName => _deceasedNameKey,
+        ContactField.name => _nameKey,
+        ContactField.phone || ContactField.contact => _phoneKey,
+        ContactField.email => _emailKey,
+        ContactField.message => _messageKey,
+        ContactField.consent => _consentKey,
+      };
+
+  FocusNode _focusForField(ContactField field) => switch (field) {
+        ContactField.subtype => _subtypeFocus,
+        ContactField.date => _dateFocus,
+        ContactField.time => _timeFocus,
+        ContactField.deceasedName => _deceasedNameFocus,
+        ContactField.name => _nameFocus,
+        ContactField.phone || ContactField.contact => _phoneFocus,
+        ContactField.email => _emailFocus,
+        ContactField.message => _messageFocus,
+        ContactField.consent => _consentFocus,
+      };
+
+  void _scrollToFirstError(Map<ContactField, ContactError> errors) {
+    final first = _firstErrorField(errors);
+    if (first == null) return;
+    final targetKey = _keyForField(first);
+    final focusNode = _focusForField(first);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      final targetCtx = targetKey!.currentContext;
+      focusNode.requestFocus();
+      final targetCtx = targetKey.currentContext;
       if (targetCtx == null) return;
       final duration = MediaQuery.disableAnimationsOf(context)
           ? Duration.zero
@@ -884,6 +918,7 @@ class _ContactFormState extends ConsumerState<ContactForm> {
       child: TextField(
         key: const Key('preferredDate'),
         controller: _date,
+        focusNode: _dateFocus,
         readOnly: true,
         onTap: _pickDate,
         textDirection: _date.text.isNotEmpty ? TextDirection.ltr : null,
@@ -904,6 +939,7 @@ class _ContactFormState extends ConsumerState<ContactForm> {
       child: TextField(
         key: const Key('preferredTime'),
         controller: _time,
+        focusNode: _timeFocus,
         readOnly: true,
         onTap: _pickTime,
         textDirection: TextDirection.ltr,
@@ -944,6 +980,7 @@ class _ContactFormState extends ConsumerState<ContactForm> {
         child: TextField(
           key: const Key('deceasedName'),
           controller: _deceasedName,
+          focusNode: _deceasedNameFocus,
           maxLength: contactNameMax,
           textInputAction: TextInputAction.next,
           onChanged: (_) => _clearFieldErrors(const [ContactField.deceasedName]),
@@ -1117,34 +1154,44 @@ class _ContactFormState extends ConsumerState<ContactForm> {
                 ),
             ],
             if (booking && cat!.subtypes.isNotEmpty) ...[
-              Column(
-                key: _subtypeKey,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text('${context.tr('bookingType')} *', style: const TextStyle(fontWeight: FontWeight.w700)),
-                  const SizedBox(height: 6),
-                  Wrap(spacing: 8, runSpacing: 6, children: [
-                    for (final s in cat.subtypes)
-                      ChoiceChip(
-                        key: ValueKey('subtype-${s.key}'),
-                        label: Text(context.pick(s.labelAr, s.labelEn)),
-                        selected: effectiveSub == s.key,
-                        onSelected: (_) => setState(() {
-                          _formRevision++;
-                          _bookingType = s.key;
-                          final next = Map.of(_errors)..remove(ContactField.subtype);
-                          if (s.key != condolenceBookingType) next.remove(ContactField.deceasedName);
-                          _errors = next;
-                        }),
-                      ),
-                  ]),
-                  if (_err(ContactField.subtype) != null)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 4),
-                      child: Text(_err(ContactField.subtype)!,
-                          style: TextStyle(color: context.pal.alert, fontSize: 12.5)),
-                    ),
-                ],
+              Focus(
+                focusNode: _subtypeFocus,
+                child: Semantics(
+                  container: true,
+                  hint: _err(ContactField.subtype),
+                  child: Column(
+                    key: _subtypeKey,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text('${context.tr('bookingType')} *', style: const TextStyle(fontWeight: FontWeight.w700)),
+                      const SizedBox(height: 6),
+                      Wrap(spacing: 8, runSpacing: 6, children: [
+                        for (final s in cat.subtypes)
+                          ChoiceChip(
+                            key: ValueKey('subtype-${s.key}'),
+                            label: Text(context.pick(s.labelAr, s.labelEn)),
+                            selected: effectiveSub == s.key,
+                            onSelected: (_) => setState(() {
+                              _formRevision++;
+                              _bookingType = s.key;
+                              final next = Map.of(_errors)..remove(ContactField.subtype);
+                              if (s.key != condolenceBookingType) next.remove(ContactField.deceasedName);
+                              _errors = next;
+                            }),
+                          ),
+                      ]),
+                      if (_err(ContactField.subtype) != null)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 4),
+                          child: Semantics(
+                            liveRegion: true,
+                            child: Text(_err(ContactField.subtype)!,
+                                style: TextStyle(color: context.pal.alert, fontSize: 12.5)),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
               ),
               const SizedBox(height: 10),
             ],
@@ -1176,51 +1223,60 @@ class _ContactFormState extends ConsumerState<ContactForm> {
             const SizedBox(height: 8),
             KeyedSubtree(
               key: _phoneKey,
-              child: TextField(
-                controller: _phone,
-                focusNode: _phoneFocus,
-                keyboardType: TextInputType.phone,
-                autofillHints: const [AutofillHints.telephoneNumber],
-                textInputAction: TextInputAction.next,
-                textDirection: TextDirection.ltr,
-                onChanged: (_) => _clearFieldErrors(const [ContactField.phone, ContactField.contact]),
-                decoration: InputDecoration(
-                  labelText: booking ? '${context.tr('phone')} *' : context.tr('phone'),
-                  hintText: '01XXXXXXXXX',
-                  helperText: context.tr('phoneHelper'),
-                  helperMaxLines: 2,
-                  errorText: _err(ContactField.phone),
-                  errorMaxLines: 2,
-                  prefixIcon: const Icon(Icons.phone_iphone),
+              child: Semantics(
+                hint: contactErr,
+                child: TextField(
+                  controller: _phone,
+                  focusNode: _phoneFocus,
+                  keyboardType: TextInputType.phone,
+                  autofillHints: const [AutofillHints.telephoneNumber],
+                  textInputAction: TextInputAction.next,
+                  textDirection: TextDirection.ltr,
+                  onChanged: (_) => _clearFieldErrors(const [ContactField.phone, ContactField.contact]),
+                  decoration: InputDecoration(
+                    labelText: booking ? '${context.tr('phone')} *' : context.tr('phone'),
+                    hintText: '01XXXXXXXXX',
+                    helperText: context.tr('phoneHelper'),
+                    helperMaxLines: 2,
+                    errorText: _err(ContactField.phone),
+                    errorMaxLines: 2,
+                    prefixIcon: const Icon(Icons.phone_iphone),
+                  ),
                 ),
               ),
             ),
             const SizedBox(height: 12),
             KeyedSubtree(
               key: _emailKey,
-              child: TextField(
-                controller: _email,
-                focusNode: _emailFocus,
-                keyboardType: TextInputType.emailAddress,
-                autofillHints: const [AutofillHints.email],
-                textInputAction: TextInputAction.next,
-                textDirection: TextDirection.ltr,
-                onChanged: (_) => _clearFieldErrors(const [ContactField.email, ContactField.contact]),
-                decoration: InputDecoration(
-                  labelText: context.tr(booking ? 'emailOptional' : 'email'),
-                  errorText: _err(ContactField.email),
-                  errorMaxLines: 2,
-                  prefixIcon: const Icon(Icons.alternate_email),
+              child: Semantics(
+                hint: contactErr,
+                child: TextField(
+                  controller: _email,
+                  focusNode: _emailFocus,
+                  keyboardType: TextInputType.emailAddress,
+                  autofillHints: const [AutofillHints.email],
+                  textInputAction: TextInputAction.next,
+                  textDirection: TextDirection.ltr,
+                  onChanged: (_) => _clearFieldErrors(const [ContactField.email, ContactField.contact]),
+                  decoration: InputDecoration(
+                    labelText: context.tr(booking ? 'emailOptional' : 'email'),
+                    errorText: _err(ContactField.email),
+                    errorMaxLines: 2,
+                    prefixIcon: const Icon(Icons.alternate_email),
+                  ),
                 ),
               ),
             ),
             if (contactErr != null)
               Padding(
                 padding: const EdgeInsets.only(top: 6),
-                child: Text(
-                  contactErr,
-                  key: const Key('contactMethodError'),
-                  style: TextStyle(color: context.pal.alert, fontSize: 12.5),
+                child: Semantics(
+                  liveRegion: true,
+                  child: Text(
+                    contactErr,
+                    key: const Key('contactMethodError'),
+                    style: TextStyle(color: context.pal.alert, fontSize: 12.5),
+                  ),
                 ),
               )
             else if (!booking)
@@ -1260,6 +1316,7 @@ class _ContactFormState extends ConsumerState<ContactForm> {
             KeyedSubtree(
               key: _consentKey,
               child: CheckboxListTile(
+                focusNode: _consentFocus,
                 value: _consented,
                 onChanged: (v) => setState(() {
                   _formRevision++;

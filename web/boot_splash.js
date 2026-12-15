@@ -40,7 +40,7 @@ function splashFailed() {
   var t = document.getElementById('splash-text');
   if (!t) return;
   t.className = 'splash-error';
-  t.innerHTML = 'تعذّر تحميل الموقع. <a href="" class="splash-reload" style="color:#6E1C1C;font-weight:700;text-decoration:underline;">أعد المحاولة</a>' +
+  t.innerHTML = '<span lang="ar" dir="rtl">تعذّر تحميل الموقع. <a href="" class="splash-reload" style="color:#6E1C1C;font-weight:700;text-decoration:underline;">أعد المحاولة</a></span>' +
     '<br><span lang="en" dir="ltr" style="display:inline-block;margin-top:6px;opacity:0.85;">Could not load the site. <a href="" class="splash-reload" style="color:#6E1C1C;font-weight:700;text-decoration:underline;">Reload</a></span>';
   attachReloadListeners(t);
 }

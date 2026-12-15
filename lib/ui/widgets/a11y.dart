@@ -1,0 +1,112 @@
+import 'package:flutter/semantics.dart' show AttributedString, LocaleStringAttribute;
+import 'package:material_ui/material_ui.dart';
+
+import '../../core/l10n.dart';
+import '../../core/theme.dart';
+
+/// User-controlled pause state for ambient/looping animations ([HeroStage],
+/// `_PulseDot`, WCAG 2.2.2 Pause, Stop, Hide — ADR-206).
+final ValueNotifier<bool> userMotionPaused = ValueNotifier<bool>(false);
+
+/// Toggles [userMotionPaused] between paused and playing.
+void toggleUserMotionPaused() => userMotionPaused.value = !userMotionPaused.value;
+
+/// Returns the opposite app locale (`en` when currently Arabic, `ar` when English).
+Locale oppositeLocale(BuildContext context) =>
+    context.isAr ? const Locale('en') : const Locale('ar');
+
+/// Builds an [AttributedString] tagged with [LocaleStringAttribute] across its
+/// full range so assistive technologies switch pronunciation (WCAG 3.1.2).
+AttributedString localizedAttributedString(String text, {required Locale locale}) =>
+    AttributedString(
+      text,
+      attributes: text.isEmpty
+          ? const []
+          : [LocaleStringAttribute(range: TextRange(start: 0, end: text.length), locale: locale)],
+    );
+
+/// Resolves a bilingual content field together with its actual [Locale] and
+/// whether it fell back to the opposite language.
+({String text, Locale locale, bool isFallback}) pickWithLocale(
+  BuildContext context,
+  String ar,
+  String en,
+) {
+  if (context.isAr) {
+    if (ar.isNotEmpty) return (text: ar, locale: const Locale('ar'), isFallback: false);
+    return (text: en, locale: const Locale('en'), isFallback: en.isNotEmpty);
+  }
+  if (en.isNotEmpty) return (text: en, locale: const Locale('en'), isFallback: false);
+  return (text: ar, locale: const Locale('ar'), isFallback: ar.isNotEmpty);
+}
+
+/// Renders [text] with an explicit semantic [LocaleStringAttribute] when its
+/// [locale] differs from the active app locale (WCAG 3.1.2 Language of Parts).
+class LocaleTaggedText extends StatelessWidget {
+  final String text;
+  final Locale locale;
+  final TextStyle? style;
+  final TextAlign? textAlign;
+  final int? maxLines;
+  final TextOverflow? overflow;
+
+  const LocaleTaggedText(
+    this.text, {
+    super.key,
+    required this.locale,
+    this.style,
+    this.textAlign,
+    this.maxLines,
+    this.overflow,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final activeLang = Localizations.localeOf(context).languageCode;
+    final widget = Text(
+      text,
+      style: style,
+      textAlign: textAlign,
+      maxLines: maxLines,
+      overflow: overflow,
+    );
+    if (text.isEmpty || locale.languageCode == activeLang) return widget;
+    return Semantics(
+      attributedLabel: localizedAttributedString(text, locale: locale),
+      child: ExcludeSemantics(child: widget),
+    );
+  }
+}
+
+/// High-contrast 48x48dp pause/play control for ambient hero and live-dot
+/// animations (WCAG 2.2.2 Pause, Stop, Hide — ADR-206).
+class HeroMotionToggle extends StatelessWidget {
+  final bool paused;
+  final VoidCallback onToggle;
+
+  const HeroMotionToggle({
+    super.key,
+    required this.paused,
+    required this.onToggle,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final pal = context.pal;
+    final label = paused
+        ? context.pick('تشغيل الحركة', 'Play animation')
+        : context.pick('إيقاف الحركة', 'Pause animation');
+    return IconButton(
+      key: const Key('heroMotionToggle'),
+      tooltip: label,
+      onPressed: onToggle,
+      style: IconButton.styleFrom(
+        minimumSize: const Size(48, 48),
+        backgroundColor: pal.bar.withValues(alpha: 0.85),
+        foregroundColor: pal.onBar,
+        side: BorderSide(color: pal.onBar.withValues(alpha: 0.45), width: 1.5),
+      ),
+      icon: Icon(paused ? Icons.play_arrow_rounded : Icons.pause_rounded, size: 22),
+    );
+  }
+}

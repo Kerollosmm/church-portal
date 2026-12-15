@@ -315,37 +315,138 @@ class ItemImage extends ConsumerWidget {
   }
 }
 
-/// Full-size view of an image (pinch / scroll to zoom).
+/// Full-size view of an image (pinch / scroll or single-pointer buttons to zoom).
 Future<void> showImageViewer(BuildContext context, MediaImage image, {MediaLoader? loader, String label = ''}) =>
     showDialog<void>(
       context: context,
       barrierColor: Colors.black87, // palette-exempt: photo viewer backdrop (neutral on every theme)
-      builder: (ctx) => Dialog(
-        backgroundColor: Colors.transparent,
-        insetPadding: const EdgeInsets.all(16),
-        child: Stack(children: [
-          InteractiveViewer(
-            maxScale: 4,
-            child: Center(
-              child: MediaImageView(
-                image: image,
-                loader: loader,
-                fit: BoxFit.contain,
-                semanticLabel: label,
-                placeholder: const SizedBox(
-                    width: 120, height: 120, child: Icon(Icons.image_outlined, size: 64, color: Colors.white54)), // palette-exempt: on the black viewer backdrop
+      builder: (_) => _ImageViewerDialog(image: image, loader: loader, label: label),
+    );
+
+class _ImageViewerDialog extends StatefulWidget {
+  final MediaImage image;
+  final MediaLoader? loader;
+  final String label;
+  const _ImageViewerDialog({required this.image, this.loader, required this.label});
+
+  @override
+  State<_ImageViewerDialog> createState() => _ImageViewerDialogState();
+}
+
+class _ImageViewerDialogState extends State<_ImageViewerDialog> {
+  static const double _minScale = 1.0;
+  static const double _maxScale = 4.0;
+  static const double _step = 0.5;
+
+  final TransformationController _controller = TransformationController();
+  double _scale = _minScale;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller.addListener(_onTransformChanged);
+  }
+
+  void _onTransformChanged() {
+    final next = _controller.value.getMaxScaleOnAxis().clamp(_minScale, _maxScale);
+    if ((next - _scale).abs() > 0.01 && mounted) {
+      setState(() => _scale = next);
+    }
+  }
+
+  void _setScale(double target) {
+    final clamped = target.clamp(_minScale, _maxScale);
+    _controller.value = Matrix4.diagonal3Values(clamped, clamped, 1);
+    if (mounted) setState(() => _scale = clamped);
+  }
+
+  @override
+  void dispose() {
+    _controller.removeListener(_onTransformChanged);
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final canZoomOut = _scale > _minScale + 0.01;
+    final canZoomIn = _scale < _maxScale - 0.01;
+    final buttonStyle = IconButton.styleFrom(minimumSize: const Size(48, 48));
+    return Dialog(
+      backgroundColor: Colors.transparent,
+      insetPadding: const EdgeInsets.all(16),
+      child: Stack(children: [
+        InteractiveViewer(
+          transformationController: _controller,
+          minScale: _minScale,
+          maxScale: _maxScale,
+          child: Center(
+            child: MediaImageView(
+              image: widget.image,
+              loader: widget.loader,
+              fit: BoxFit.contain,
+              semanticLabel: widget.label,
+              placeholder: const SizedBox(
+                  width: 120, height: 120, child: Icon(Icons.image_outlined, size: 64, color: Colors.white54)), // palette-exempt: on the black viewer backdrop
+            ),
+          ),
+        ),
+        PositionedDirectional(
+          top: 0,
+          end: 0,
+          child: IconButton.filled(
+            key: const Key('imageViewerClose'),
+            style: buttonStyle,
+            tooltip: context.tr('close'),
+            onPressed: () => Navigator.pop(context),
+            icon: const Icon(Icons.close),
+          ),
+        ),
+        Positioned(
+          left: 0,
+          right: 0,
+          bottom: 8,
+          child: Center(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: Colors.black54, // palette-exempt: photo viewer toolbar on dark backdrop
+                borderRadius: BorderRadius.circular(999),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    IconButton.filledTonal(
+                      key: const Key('imageViewerZoomOut'),
+                      style: buttonStyle,
+                      tooltip: context.pick('تصغير الصورة', 'Zoom out'),
+                      onPressed: canZoomOut ? () => _setScale(_scale - _step) : null,
+                      icon: const Icon(Icons.zoom_out_rounded),
+                    ),
+                    const SizedBox(width: 4),
+                    IconButton.filledTonal(
+                      key: const Key('imageViewerZoomReset'),
+                      style: buttonStyle,
+                      tooltip: context.pick('إعادة ضبط التكبير', 'Reset zoom'),
+                      onPressed: canZoomOut ? () => _setScale(_minScale) : null,
+                      icon: const Icon(Icons.restart_alt_rounded),
+                    ),
+                    const SizedBox(width: 4),
+                    IconButton.filledTonal(
+                      key: const Key('imageViewerZoomIn'),
+                      style: buttonStyle,
+                      tooltip: context.pick('تكبير الصورة', 'Zoom in'),
+                      onPressed: canZoomIn ? () => _setScale(_scale + _step) : null,
+                      icon: const Icon(Icons.zoom_in_rounded),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
-          PositionedDirectional(
-            top: 0,
-            end: 0,
-            child: IconButton.filled(
-              tooltip: ctx.tr('close'),
-              onPressed: () => Navigator.pop(ctx),
-              icon: const Icon(Icons.close),
-            ),
-          ),
-        ]),
-      ),
+        ),
+      ]),
     );
+  }
+}

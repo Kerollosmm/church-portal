@@ -12,6 +12,7 @@ import '../../domain/reminders.dart';
 import '../../domain/season_mode.dart';
 import '../../domain/today.dart';
 import '../../state/providers.dart';
+import 'a11y.dart' show userMotionPaused;
 import 'cards.dart' show actionSemanticLabel, calendarEndsAt;
 import 'common.dart';
 import 'golden.dart' show mobileMotionSuppressed;
@@ -136,8 +137,8 @@ class _LiveBadge extends StatelessWidget {
           borderRadius: BorderRadius.circular(999),
           child: ExcludeSemantics(
             child: Container(
-              constraints: const BoxConstraints(maxWidth: 150),
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+              constraints: const BoxConstraints(minWidth: 48, minHeight: 24, maxWidth: 150),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
               decoration: BoxDecoration(
                 color: red,
                 borderRadius: BorderRadius.circular(999),
@@ -145,6 +146,7 @@ class _LiveBadge extends StatelessWidget {
               ),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
+                mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                   const _PulseDot(size: 7),
                   const SizedBox(width: 5),
@@ -153,7 +155,7 @@ class _LiveBadge extends StatelessWidget {
                       label,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(color: onRed, fontWeight: FontWeight.w700, fontSize: 11.5),
+                      style: TextStyle(color: onRed, fontWeight: FontWeight.w700, fontSize: 12),
                     ),
                   ),
                 ],
@@ -237,7 +239,8 @@ class _PulseDotState extends State<_PulseDot> with SingleTickerProviderStateMixi
   final _waiter = ContentReadyWaiter();
 
   void _sync() {
-    final suppressed = mobileMotionSuppressed(context);
+    if (!mounted) return;
+    final suppressed = userMotionPaused.value || mobileMotionSuppressed(context);
     final waitForIdle = ContentReady.isWeb && !ContentReady.idle;
     if (suppressed || waitForIdle) {
       if (_c.isAnimating) _c.stop();
@@ -251,6 +254,12 @@ class _PulseDotState extends State<_PulseDot> with SingleTickerProviderStateMixi
   }
 
   @override
+  void initState() {
+    super.initState();
+    userMotionPaused.addListener(_sync);
+  }
+
+  @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     _sync();
@@ -258,6 +267,7 @@ class _PulseDotState extends State<_PulseDot> with SingleTickerProviderStateMixi
 
   @override
   void dispose() {
+    userMotionPaused.removeListener(_sync);
     _c.dispose();
     super.dispose();
   }

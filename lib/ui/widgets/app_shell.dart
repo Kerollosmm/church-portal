@@ -20,6 +20,7 @@ import '../../domain/reminders.dart';
 import '../../router.dart' show consumePendingNotificationRoute, isWebProvider;
 import '../../state/notify_bootstrap.dart';
 import '../../state/providers.dart';
+import 'a11y.dart';
 import 'accessible_nav.dart';
 import 'custom_section_widgets.dart' show categoryIcon;
 import 'common.dart' show launchInstallEntry;
@@ -699,8 +700,13 @@ class _AppShellState extends ConsumerState<AppShell> {
             onPressed: () => ref.read(localeProvider.notifier).toggle(),
             style: IconButton.styleFrom(
                 backgroundColor: context.pal.surface, side: BorderSide(color: context.pal.controlBorder, width: 1.5)),
-            icon: Text(context.isAr ? 'EN' : 'ع',
-                style: TextStyle(fontWeight: FontWeight.w700, color: context.pal.goldText, fontSize: 15)),
+            icon: Semantics(
+              attributedLabel: localizedAttributedString(context.tr('language'), locale: oppositeLocale(context)),
+              child: ExcludeSemantics(
+                child: Text(context.isAr ? 'EN' : 'ع',
+                    style: TextStyle(fontWeight: FontWeight.w700, color: context.pal.goldText, fontSize: 15)),
+              ),
+            ),
           ),
           const SizedBox(width: 6),
         ],
@@ -1259,17 +1265,23 @@ class _AppDrawer extends ConsumerWidget {
                   key: const Key('drawerLanguageToggle'),
                   minTileHeight: 48,
                   leading: Icon(Icons.language_rounded, color: primary, size: 22),
-                  title: Text(context.tr('language'), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
-                  trailing: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: context.pal.surface,
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: context.pal.hairline, width: 1.5),
-                    ),
-                    child: Text(
-                      context.isAr ? 'EN' : 'ع',
-                      style: TextStyle(fontWeight: FontWeight.w700, color: context.pal.goldText, fontSize: 13),
+                  title: LocaleTaggedText(
+                    context.tr('language'),
+                    locale: oppositeLocale(context),
+                    style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
+                  ),
+                  trailing: ExcludeSemantics(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: context.pal.surface,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: context.pal.hairline, width: 1.5),
+                      ),
+                      child: Text(
+                        context.isAr ? 'EN' : 'ع',
+                        style: TextStyle(fontWeight: FontWeight.w700, color: context.pal.goldText, fontSize: 13),
+                      ),
                     ),
                   ),
                   onTap: () {
