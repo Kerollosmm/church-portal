@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -9,17 +9,89 @@ import '../../core/theme.dart';
 import '../../domain/app_update.dart';
 import '../../state/providers.dart';
 
+/// Visual kind for a cleaned release-notes line in [UpdateSheet].
+enum UpdateNoteKind { heading, bullet, paragraph }
+
+/// A single cleaned line of release notes ready for UI rendering.
+class UpdateNoteLine {
+  final UpdateNoteKind kind;
+  final String text;
+  const UpdateNoteLine(this.kind, this.text);
+}
+
+final _markdownHeadingRe = RegExp(r'^\s*#{1,6}\s*(.+?)\s*#*\s*$');
+final _markdownBulletRe = RegExp(r'^\s*[-*•+]\s+(.+)$');
+final _inlineMarkdownRe = RegExp(r'\*\*(.+?)\*\*|__(.+?)__|`([^`]+)`');
+final _redundantNotesTitleRe = RegExp(
+  r'^(?:'
+  r'ملاحظات الإصدار(?:\s*\(\s*release\s+notes\s*\))?'
+  r'|release\s+notes(?:\s*\(\s*ملاحظات الإصدار\s*\))?'
+  r"|what'?s\s+new(?:\s+in\s+this\s+release)?"
+  r'|ما الجديد(?:\s+في\s+هذا\s+الإصدار)?'
+  r')[\s:：-]*$',
+  caseSensitive: false,
+);
+
+String _cleanInlineMarkdown(String text) => text.replaceAllMapped(
+      _inlineMarkdownRe,
+      (m) => m.group(1) ?? m.group(2) ?? m.group(3) ?? '',
+    ).trim();
+
+/// Strips redundant release-notes markdown headings (such as
+/// `# ملاحظات الإصدار (Release Notes)`) and leading markdown heading/bullet
+/// markers so [UpdateSheet] renders release notes cleanly in Arabic and English.
+@visibleForTesting
+List<UpdateNoteLine> parseUpdateReleaseNotes(String raw) {
+  final normalized = raw.replaceAll('\r\n', '\n').trim();
+  if (normalized.isEmpty) return const [];
+
+  final result = <UpdateNoteLine>[];
+  for (final rawLine in normalized.split('\n')) {
+    final trimmed = rawLine.trim();
+    if (trimmed.isEmpty) continue;
+
+    final headingMatch = _markdownHeadingRe.firstMatch(trimmed);
+    if (headingMatch != null) {
+      final cleaned = _cleanInlineMarkdown(headingMatch.group(1) ?? '');
+      if (cleaned.isEmpty || _redundantNotesTitleRe.hasMatch(cleaned)) continue;
+      result.add(UpdateNoteLine(UpdateNoteKind.heading, cleaned));
+      continue;
+    }
+
+    if (_redundantNotesTitleRe.hasMatch(trimmed)) continue;
+
+    final bulletMatch = _markdownBulletRe.firstMatch(trimmed);
+    if (bulletMatch != null) {
+      final cleaned = _cleanInlineMarkdown(bulletMatch.group(1) ?? '');
+      if (cleaned.isNotEmpty) {
+        result.add(UpdateNoteLine(UpdateNoteKind.bullet, cleaned));
+      }
+      continue;
+    }
+
+    final cleaned = _cleanInlineMarkdown(trimmed);
+    if (cleaned.isNotEmpty) {
+      result.add(UpdateNoteLine(UpdateNoteKind.paragraph, cleaned));
+    }
+  }
+  return result;
+}
+
 /// In-app update notification banner shown at top of the app (ADR-058 / PR B §3.3).
 class UpdateBanner extends ConsumerStatefulWidget {
   final UpdateDecision? decision;
   final bool autoStartDownload;
   final bool hideBanner;
+  final double startInset;
+  final double topInset;
 
   const UpdateBanner({
     super.key,
     this.decision,
     this.autoStartDownload = true,
     this.hideBanner = false,
+    this.startInset = 0.0,
+    this.topInset = 0.0,
   });
 
   /// Displays the modal bottom sheet for in-app update installation.
@@ -42,6 +114,8 @@ const Map<String, List<String>> _updateStrings = {
   'updateDownloading': ['جارٍ تحميل التحديث...', 'Downloading update...'],
   'updateCancel': ['إلغاء', 'Cancel'],
   'updateInstall': ['تثبيت الآن', 'Install now'],
+  'updateInstalling': ['جارٍ فتح مُثبّت التحديث...', 'Opening update installer...'],
+  'updateInstallingHint': ['اتبع تعليمات النظام لإكمال التثبيت.', 'Follow the system prompt to finish installing.'],
   'updateReadyToInstall': ['اكتمل التحميل وجاهز للتثبيت', 'Download complete, ready to install'],
   'updatePermissionRequired': ['يلزم السماح بتثبيت التطبيقات من هذا المصدر', 'Permission required to install apps from this source'],
   'updatePermissionGuide': ['اضغط هنا لفتح الإعدادات والسماح بتثبيت التحديث، ثم عد إلى التطبيق.', 'Tap here to open Settings and allow installing the update, then return to the app.'],
@@ -89,6 +163,8 @@ class _UpdateBannerState extends ConsumerState<UpdateBanner> {
     }
 
     final pal = context.pal;
+    final startPadding = widget.startInset > 0 ? widget.startInset : 14.0;
+    final topPadding = 10.0 + widget.topInset;
 
     return Semantics(
       container: true,
@@ -102,26 +178,37 @@ class _UpdateBannerState extends ConsumerState<UpdateBanner> {
             bottom: BorderSide(color: pal.noticeEdge, width: 1.0),
           ),
         ),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        padding: EdgeInsetsDirectional.fromSTEB(startPadding, topPadding, 14, 10),
         child: LayoutBuilder(
           builder: (context, constraints) {
             final textScale = MediaQuery.textScalerOf(context).scale(16) / 16;
-            final isNarrow = constraints.maxWidth < 360 || textScale >= 1.6;
+            final isNarrow = constraints.maxWidth < 420 || textScale >= 1.4;
 
             final contentText = Row(
               mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.center,
               children: [
-                Icon(Icons.system_update_rounded, size: 20, color: pal.noticeInk),
-                const SizedBox(width: 8),
+                Container(
+                  width: 30,
+                  height: 30,
+                  decoration: BoxDecoration(
+                    color: pal.noticeInk.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Icon(Icons.system_update_rounded, size: 18, color: pal.noticeInk),
+                ),
+                const SizedBox(width: 10),
                 Expanded(
                   child: Text(
                     context.tr('updateAvailable', {'version': decision.targetVersion}),
+                    key: const Key('updateBannerText'),
                     style: TextStyle(
                       color: pal.noticeInk,
                       fontWeight: FontWeight.w700,
                       fontSize: 13.5,
+                      height: 1.3,
                     ),
-                    maxLines: 2,
+                    maxLines: isNarrow ? 3 : 2,
                     overflow: TextOverflow.ellipsis,
                   ),
                 ),
@@ -139,7 +226,8 @@ class _UpdateBannerState extends ConsumerState<UpdateBanner> {
                   style: FilledButton.styleFrom(
                     backgroundColor: pal.primary,
                     foregroundColor: readableOn(pal.onPrimary, [pal.primary]),
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                    minimumSize: const Size(0, 36),
                     visualDensity: VisualDensity.compact,
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
                   ),
@@ -166,7 +254,7 @@ class _UpdateBannerState extends ConsumerState<UpdateBanner> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   contentText,
-                  const SizedBox(height: 6),
+                  const SizedBox(height: 8),
                   Align(
                     alignment: AlignmentDirectional.centerEnd,
                     child: actions,
@@ -178,7 +266,7 @@ class _UpdateBannerState extends ConsumerState<UpdateBanner> {
             return Row(
               children: [
                 Expanded(child: contentText),
-                const SizedBox(width: 8),
+                const SizedBox(width: 12),
                 actions,
               ],
             );
@@ -440,7 +528,8 @@ class _UpdateSheetState extends ConsumerState<UpdateSheet> with WidgetsBindingOb
   @override
   Widget build(BuildContext context) {
     final pal = context.pal;
-    final notes = context.pick(widget.decision.notesAr, widget.decision.notesEn);
+    final rawNotes = context.pick(widget.decision.notesAr, widget.decision.notesEn);
+    final noteLines = parseUpdateReleaseNotes(rawNotes);
     final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
     final maxSheetHeight = MediaQuery.sizeOf(context).height * 0.90;
 
@@ -480,8 +569,16 @@ class _UpdateSheetState extends ConsumerState<UpdateSheet> with WidgetsBindingOb
                     // Header row
                     Row(
                       children: [
-                        Icon(Icons.system_update_rounded, color: pal.primary, size: 26),
-                        const SizedBox(width: 10),
+                        Container(
+                          width: 42,
+                          height: 42,
+                          decoration: BoxDecoration(
+                            color: pal.primary.withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Icon(Icons.system_update_rounded, color: pal.primary, size: 24),
+                        ),
+                        const SizedBox(width: 12),
                         Expanded(
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
@@ -518,7 +615,7 @@ class _UpdateSheetState extends ConsumerState<UpdateSheet> with WidgetsBindingOb
                     const SizedBox(height: 14),
 
                     // Release notes section
-                    if (notes.isNotEmpty) ...[
+                    if (noteLines.isNotEmpty) ...[
                       Text(
                         context.tr('updateWhatsNew'),
                         style: TextStyle(
@@ -527,18 +624,8 @@ class _UpdateSheetState extends ConsumerState<UpdateSheet> with WidgetsBindingOb
                           fontSize: 14,
                         ),
                       ),
-                      const SizedBox(height: 6),
-                      Container(
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(
-                          color: pal.notice.withValues(alpha: 0.3),
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: Text(
-                          notes,
-                          style: TextStyle(color: pal.ink, fontSize: 13, height: 1.4),
-                        ),
-                      ),
+                      const SizedBox(height: 8),
+                      _buildReleaseNotesCard(pal, noteLines),
                       const SizedBox(height: 16),
                     ],
 
@@ -551,6 +638,69 @@ class _UpdateSheetState extends ConsumerState<UpdateSheet> with WidgetsBindingOb
           ),
         ),
       ),
+    );
+  }
+
+  Widget _buildReleaseNotesCard(OccasionColors pal, List<UpdateNoteLine> lines) {
+    return Container(
+      key: const Key('updateReleaseNotesCard'),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: pal.surfaceAlt,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: pal.hairline, width: 1.0),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (var i = 0; i < lines.length; i++) ...[
+            if (i > 0) SizedBox(height: lines[i].kind == UpdateNoteKind.heading ? 10 : 6),
+            _buildNoteLine(pal, lines[i]),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildNoteLine(OccasionColors pal, UpdateNoteLine line) {
+    if (line.kind == UpdateNoteKind.heading) {
+      return Text(
+        line.text,
+        style: TextStyle(color: pal.ink, fontWeight: FontWeight.w700, fontSize: 13.5, height: 1.35),
+      );
+    }
+    if (line.kind == UpdateNoteKind.bullet) {
+      return Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(top: 7),
+            child: Container(
+              width: 5,
+              height: 5,
+              decoration: BoxDecoration(color: pal.primary, shape: BoxShape.circle),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(line.text, style: TextStyle(color: pal.ink, fontSize: 13, height: 1.45)),
+          ),
+        ],
+      );
+    }
+    return Text(line.text, style: TextStyle(color: pal.ink, fontSize: 13, height: 1.45));
+  }
+
+  Widget _buildStatusCard(OccasionColors pal, {required Widget child, Key? key}) {
+    return Container(
+      key: key,
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: pal.surfaceAlt,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: pal.hairline, width: 1.0),
+      ),
+      child: child,
     );
   }
 
@@ -567,6 +717,7 @@ class _UpdateSheetState extends ConsumerState<UpdateSheet> with WidgetsBindingOb
               style: FilledButton.styleFrom(
                 backgroundColor: pal.primary,
                 foregroundColor: readableOn(pal.onPrimary, [pal.primary]),
+                minimumSize: const Size(double.infinity, 48),
                 padding: const EdgeInsets.symmetric(vertical: 12),
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
               ),
@@ -575,66 +726,7 @@ class _UpdateSheetState extends ConsumerState<UpdateSheet> with WidgetsBindingOb
         );
 
       case _UpdateStatus.downloading:
-        final currentMb = (_progress?.downloadedBytes ?? 0) / (1024 * 1024);
-        final totalMb = (_progress?.totalBytes ?? widget.decision.asset?.size ?? 1) / (1024 * 1024);
-        final pct = ((_progress?.percent ?? 0.0) * 100).clamp(0, 100).toStringAsFixed(0);
-
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              context.tr('updateDownloading'),
-              style: TextStyle(color: pal.ink, fontWeight: FontWeight.bold, fontSize: 13.5),
-            ),
-            const SizedBox(height: 8),
-            LinearProgressIndicator(
-              key: const Key('updateDownloadProgress'),
-              value: _progress?.percent,
-              backgroundColor: pal.hairline,
-              color: pal.primary,
-              minHeight: 8,
-              borderRadius: BorderRadius.circular(4),
-            ),
-            const SizedBox(height: 8),
-            LayoutBuilder(
-              builder: (context, constraints) {
-                final textScale = MediaQuery.textScalerOf(context).scale(16) / 16;
-                final isNarrow = constraints.maxWidth < 280 || textScale >= 1.5;
-                final downloadedLabel = context.tr('sizeMb', {'mb': currentMb.toStringAsFixed(1)});
-                final totalLabel = context.tr('sizeMb', {'mb': totalMb.toStringAsFixed(1)});
-                final textWidget = Text(
-                  '$downloadedLabel / $totalLabel ($pct%)',
-                  style: TextStyle(color: pal.muted, fontSize: 12.5),
-                );
-                final cancelBtn = TextButton(
-                  key: const Key('cancelDownloadButton'),
-                  onPressed: _cancelDownload,
-                  style: TextButton.styleFrom(foregroundColor: pal.alert),
-                  child: Text(context.tr('updateCancel')),
-                );
-                if (isNarrow) {
-                  return Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      textWidget,
-                      Align(
-                        alignment: AlignmentDirectional.centerEnd,
-                        child: cancelBtn,
-                      ),
-                    ],
-                  );
-                }
-                return Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Flexible(child: textWidget),
-                    cancelBtn,
-                  ],
-                );
-              },
-            ),
-          ],
-        );
+        return _buildDownloadingState(context, pal as OccasionColors);
 
       case _UpdateStatus.permissionNeeded:
         return Container(
@@ -713,50 +805,10 @@ class _UpdateSheetState extends ConsumerState<UpdateSheet> with WidgetsBindingOb
         );
 
       case _UpdateStatus.installing:
-        return Padding(
-          padding: const EdgeInsets.symmetric(vertical: 12),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              SizedBox(
-                width: 20,
-                height: 20,
-                child: CircularProgressIndicator(strokeWidth: 2, color: pal.primary),
-              ),
-              const SizedBox(width: 12),
-              Text(
-                context.tr('updateInstall'),
-                style: TextStyle(color: pal.ink, fontWeight: FontWeight.bold),
-              ),
-            ],
-          ),
-        );
+        return _buildInstallingState(context, pal as OccasionColors);
 
       case _UpdateStatus.readyToInstall:
-        return Column(
-          children: [
-            Text(
-              context.tr('updateReadyToInstall'),
-              style: TextStyle(color: pal.success, fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: 10),
-            FilledButton.icon(
-              key: const Key('readyInstallButton'),
-              onPressed: () {
-                if (_downloadedFilePath != null) {
-                  _install(_downloadedFilePath!);
-                }
-              },
-              icon: const Icon(Icons.install_mobile_rounded),
-              label: Text(context.tr('updateInstall')),
-              style: FilledButton.styleFrom(
-                backgroundColor: pal.primary,
-                foregroundColor: readableOn(pal.onPrimary, [pal.primary]),
-                padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 24),
-              ),
-            ),
-          ],
-        );
+        return _buildReadyToInstallState(context, pal as OccasionColors);
 
       case _UpdateStatus.error:
         return Container(
@@ -794,5 +846,207 @@ class _UpdateSheetState extends ConsumerState<UpdateSheet> with WidgetsBindingOb
           ),
         );
     }
+  }
+
+  Widget _buildDownloadingState(BuildContext context, OccasionColors pal) {
+    final currentMb = (_progress?.downloadedBytes ?? 0) / (1024 * 1024);
+    final totalMb = (_progress?.totalBytes ?? widget.decision.asset?.size ?? 1) / (1024 * 1024);
+    final pct = ((_progress?.percent ?? 0.0) * 100).clamp(0, 100).toStringAsFixed(0);
+    final onPrimary = readableOn(pal.onPrimary, [pal.primary]);
+
+    return _buildStatusCard(
+      pal,
+      key: const Key('updateDownloadingCard'),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 34,
+                height: 34,
+                decoration: BoxDecoration(
+                  color: pal.primary.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Icon(Icons.downloading_rounded, color: pal.primary, size: 20),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  context.tr('updateDownloading'),
+                  style: TextStyle(color: pal.ink, fontWeight: FontWeight.bold, fontSize: 13.5),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Container(
+                key: const Key('updateDownloadPercentBadge'),
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(
+                  color: pal.primary,
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Text(
+                  '$pct%',
+                  style: TextStyle(
+                    color: onPrimary,
+                    fontWeight: FontWeight.bold,
+                    fontSize: 12,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          LinearProgressIndicator(
+            key: const Key('updateDownloadProgress'),
+            value: _progress?.percent,
+            backgroundColor: pal.hairline.withValues(alpha: 0.7),
+            color: pal.primary,
+            minHeight: 10,
+            borderRadius: BorderRadius.circular(999),
+          ),
+          const SizedBox(height: 10),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final textScale = MediaQuery.textScalerOf(context).scale(16) / 16;
+              final isNarrow = constraints.maxWidth < 280 || textScale >= 1.5;
+              final downloadedLabel = context.tr('sizeMb', {'mb': currentMb.toStringAsFixed(1)});
+              final totalLabel = context.tr('sizeMb', {'mb': totalMb.toStringAsFixed(1)});
+              final textWidget = Text(
+                '$downloadedLabel / $totalLabel ($pct%)',
+                style: TextStyle(
+                  color: pal.muted,
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w500,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              );
+              final cancelBtn = TextButton.icon(
+                key: const Key('cancelDownloadButton'),
+                onPressed: _cancelDownload,
+                icon: const Icon(Icons.close_rounded, size: 16),
+                label: Text(context.tr('updateCancel')),
+                style: TextButton.styleFrom(
+                  foregroundColor: pal.alert,
+                  visualDensity: VisualDensity.compact,
+                ),
+              );
+              if (isNarrow) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    textWidget,
+                    Align(alignment: AlignmentDirectional.centerEnd, child: cancelBtn),
+                  ],
+                );
+              }
+              return Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [Flexible(child: textWidget), cancelBtn],
+              );
+            },
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildInstallingState(BuildContext context, OccasionColors pal) {
+    return _buildStatusCard(
+      pal,
+      key: const Key('updateInstallingCard'),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 40,
+                height: 40,
+                padding: const EdgeInsets.all(9),
+                decoration: BoxDecoration(
+                  color: pal.primary.withValues(alpha: 0.12),
+                  shape: BoxShape.circle,
+                ),
+                child: CircularProgressIndicator(strokeWidth: 2.5, color: pal.primary),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      context.tr('updateInstalling'),
+                      style: TextStyle(color: pal.ink, fontWeight: FontWeight.bold, fontSize: 14),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      context.tr('updateInstallingHint'),
+                      style: TextStyle(color: pal.muted, fontSize: 12.5, height: 1.35),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          LinearProgressIndicator(
+            backgroundColor: pal.hairline.withValues(alpha: 0.7),
+            color: pal.primary,
+            minHeight: 4,
+            borderRadius: BorderRadius.circular(999),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildReadyToInstallState(BuildContext context, OccasionColors pal) {
+    return _buildStatusCard(
+      pal,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 34,
+                height: 34,
+                decoration: BoxDecoration(
+                  color: pal.success.withValues(alpha: 0.12),
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(Icons.check_circle_rounded, color: pal.success, size: 20),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  context.tr('updateReadyToInstall'),
+                  style: TextStyle(color: pal.success, fontWeight: FontWeight.bold, fontSize: 13.5),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          FilledButton.icon(
+            key: const Key('readyInstallButton'),
+            onPressed: () {
+              if (_downloadedFilePath != null) _install(_downloadedFilePath!);
+            },
+            icon: const Icon(Icons.install_mobile_rounded),
+            label: Text(context.tr('updateInstall')),
+            style: FilledButton.styleFrom(
+              backgroundColor: pal.primary,
+              foregroundColor: readableOn(pal.onPrimary, [pal.primary]),
+              minimumSize: const Size(double.infinity, 48),
+              padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 20),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 }
