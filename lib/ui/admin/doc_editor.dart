@@ -480,6 +480,33 @@ class DocEditorState extends State<DocEditor> {
     }
   }
 
+  AdminRevision? _buildCandidateRevision(
+    Map<String, dynamic> baseline,
+    Map<String, dynamic> data,
+    Map<String, dynamic>? storedBeforeSave,
+  ) {
+    final repo = widget.repo;
+    final revTarget = _revisionTarget;
+    if (repo == null || revTarget == null) return null;
+    try {
+      final revisionBaseline = {
+        ...baseline,
+        for (final k in data.keys)
+          if (!baseline.containsKey(k) && storedBeforeSave?.containsKey(k) == true) k: storedBeforeSave![k],
+      };
+      return buildRevisionPayload(
+        revTarget.collection,
+        revTarget.docId,
+        revisionBaseline,
+        data,
+        savedBy: repo.actor,
+      );
+    } catch (_) {
+      // Best effort: revision tracking never blocks saving the document.
+      return null;
+    }
+  }
+
   void _onRemoteDoc(AdminDoc? latest) {
     if (!mounted || isNew) return;
     if (latest == null) {
@@ -1627,22 +1654,9 @@ class DocEditorState extends State<DocEditor> {
       var skipFreshCheck = false;
       var revSavedInBatch = false;
       AdminRevision? activeRevAfterSave = priorRev;
-      final revTarget = _revisionTarget;
-      AdminRevision? candidateRev;
-      if (wasPersisted && widget.repo != null && revTarget != null) {
-        final revisionBaseline = {
-          ...baseline,
-          for (final k in data.keys)
-            if (!baseline.containsKey(k) && storedBeforeSave?.containsKey(k) == true) k: storedBeforeSave![k],
-        };
-        candidateRev = buildRevisionPayload(
-          revTarget.collection,
-          revTarget.docId,
-          revisionBaseline,
-          data,
-          savedBy: widget.repo!.actor,
-        );
-      }
+      final candidateRev = wasPersisted
+          ? _buildCandidateRevision(baseline, data, storedBeforeSave)
+          : null;
       // Accepted 1-snapshot-per-doc residual (#160): non-owners cannot
       // overwrite an existing ownerOnly revision so the owner's rollback stays intact.
       final canWriteRev = candidateRev != null && (widget.isOwner || priorRev?.ownerOnly != true);

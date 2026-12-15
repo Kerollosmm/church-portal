@@ -230,10 +230,14 @@ abstract class AdminBackend {
     }
     AdminRevision? savedRev;
     if (revision != null) {
-      savedRev = await saveRevision(
-        revision,
-        expectedDocUpdatedAt: skipFresh ? null : curUpdatedAt,
-      );
+      try {
+        savedRev = await saveRevision(
+          revision,
+          expectedDocUpdatedAt: skipFresh ? null : curUpdatedAt,
+        );
+      } catch (_) {
+        // Best effort: revision tracking never fails a successful save.
+      }
     }
     return (updatedAt: skipFresh ? null : curUpdatedAt, savedRevision: savedRev);
   }
