@@ -219,9 +219,9 @@ Future<void> releaseOrphanedDocMedia(
   await media.releaseDocMediaRefs(orphaned, docPath).catchError((Object _) => <String>{});
 }
 
-/// Best-effort cleanup of a permanently deleted document's `admin_revisions`
-/// snapshot (#160) and ref-safe release of its inline media (#165).
-Future<void> _cleanupDeletedDocExtras(
+/// Deletes a document's `admin_revisions` snapshot (#160) and returns the
+/// inline media IDs (`docData` + deleted revision) that should be released.
+Future<Set<String>> _deleteDocRevisionAndCollectMedia(
   AdminBackend repo,
   String collection,
   String id,
@@ -240,21 +240,39 @@ Future<void> _cleanupDeletedDocExtras(
       await repo.deleteRevision(collection, id);
     } catch (_) {}
   }
-  if (removeMedia && repo.media != null) {
-    final docPath = '$collection/$id';
-    final allIds = <String>{
-      if (docData != null) ...extractDocMediaIds(docData),
-      ...extractRevisionMediaIds(rev),
-    };
-    if (allIds.isNotEmpty) {
-      await repo.media!.releaseDocMediaRefs(allIds, docPath).catchError((Object _) => <String>{});
-    }
+  if (!removeMedia || repo.media == null) return const {};
+  return <String>{
+    if (docData != null) ...extractDocMediaIds(docData),
+    ...extractRevisionMediaIds(rev),
+  };
+}
+
+/// Best-effort cleanup of a permanently deleted document's `admin_revisions`
+/// snapshot (#160) and ref-safe release of its inline media (#165).
+Future<void> _cleanupDeletedDocExtras(
+  AdminBackend repo,
+  String collection,
+  String id,
+  Map<String, dynamic>? docData, {
+  required bool removeMedia,
+}) async {
+  final allIds = await _deleteDocRevisionAndCollectMedia(
+    repo,
+    collection,
+    id,
+    docData,
+    removeMedia: removeMedia,
+  );
+  if (allIds.isNotEmpty && repo.media != null) {
+    await repo.media!.releaseDocMediaRefs(allIds, '$collection/$id').catchError((Object _) => <String>{});
   }
 }
 
 /// Purges soft-deleted documents whose grace window has expired.
 ///
-/// Runs lazily on admin open or collection snapshot updates.
+/// Runs lazily on admin open or collection snapshot updates. Batches inline
+/// media ref releases across all purged documents into one committed-refs scan
+/// (ADR-204).
 Future<void> purgeExpiredSoftDeletes(
   AdminBackend repo,
   CollectionDef def,
@@ -266,18 +284,35 @@ Future<void> purgeExpiredSoftDeletes(
   bool removeMedia = true,
 }) async {
   final now = (clock?.call() ?? DateTime.now()).toUtc();
+  final mediaByDocPath = <String, Set<String>>{};
   for (final d in List<AdminDoc>.from(docs)) {
     if (shouldSkip?.call(d) ?? (isLocalPending?.call(d.id) == true)) continue;
     if (!isExpiredSoftDelete(d.data, now)) continue;
     if (purging != null && !purging.add(d.id)) continue;
     try {
       await repo.delete(def.name, d.id);
-      await _cleanupDeletedDocExtras(repo, def.name, d.id, d.data, removeMedia: removeMedia);
+      final ids = await _deleteDocRevisionAndCollectMedia(
+        repo,
+        def.name,
+        d.id,
+        d.data,
+        removeMedia: removeMedia,
+      );
+      if (ids.isNotEmpty) mediaByDocPath['${def.name}/${d.id}'] = ids;
     } catch (e, st) {
       ErrorReporting.capture(e, st, section: 'admin.purge');
     } finally {
       purging?.remove(d.id);
     }
+  }
+  final media = repo.media;
+  if (mediaByDocPath.isEmpty || media == null) return;
+  if (media is FirestoreMediaRepository) {
+    await media.releaseMultiDocMediaRefs(mediaByDocPath).catchError((Object _) => <String>{});
+    return;
+  }
+  for (final entry in mediaByDocPath.entries) {
+    await media.releaseDocMediaRefs(entry.value, entry.key).catchError((Object _) => <String>{});
   }
 }
 

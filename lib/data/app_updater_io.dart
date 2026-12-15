@@ -10,6 +10,7 @@ import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../domain/app_update.dart';
+import 'error_reporting.dart';
 
 export '../domain/app_update.dart'
     show UpdateDownloadProgress, UpdateIntegrityException, UpdateSignatureException;
@@ -90,8 +91,14 @@ class PlatformAppUpdater {
         'expectedCertSha256': ?expectedCertSha256,
       });
       return match ?? false;
-    } catch (_) {
+    } catch (e, st) {
       // Fail closed (PR B §3.3): no proven certificate match → never launch the installer.
+      ErrorReporting.capture(
+        e,
+        st,
+        section: 'app_update',
+        source: 'verify_apk_signature',
+      );
       return false;
     }
   }
@@ -182,6 +189,34 @@ class PlatformAppUpdater {
     );
   }
 
+  /// Removes stale `.apk` and `.apk.part` files from the updates cache directory,
+  /// preserving files for [keepBuild] when provided (ADR-204).
+  Future<void> cleanupStaleUpdates({int? keepBuild}) async {
+    final updatesDir = await getUpdatesDirectory();
+    _cleanupStaleFiles(updatesDir, keepBuild: keepBuild);
+  }
+
+  static void _cleanupStaleFiles(Directory updatesDir, {int? keepBuild}) {
+    if (!updatesDir.existsSync()) return;
+    final keepApk = keepBuild == null ? null : 'church-portal-$keepBuild.apk';
+    final keepPart = keepBuild == null ? null : 'church-portal-$keepBuild.apk.part';
+    final List<FileSystemEntity> entries;
+    try {
+      entries = updatesDir.listSync(followLinks: false);
+    } catch (_) {
+      return;
+    }
+    for (final entity in entries) {
+      if (entity is! File) continue;
+      final name = entity.uri.pathSegments.isEmpty ? '' : entity.uri.pathSegments.last;
+      if (!name.endsWith('.apk') && !name.endsWith('.apk.part')) continue;
+      if (name == keepApk || name == keepPart) continue;
+      try {
+        entity.deleteSync();
+      } catch (_) {}
+    }
+  }
+
   /// Streams progress while downloading an APK update with HTTP Range resumption.
   Stream<UpdateDownloadProgress> downloadUpdate(
     ApkAsset asset, {
@@ -189,6 +224,7 @@ class PlatformAppUpdater {
     void Function()? onCancel,
   }) async* {
     final updatesDir = await getUpdatesDirectory();
+    _cleanupStaleFiles(updatesDir, keepBuild: build);
     final partFile = File('${updatesDir.path}/church-portal-$build.apk.part');
     final finalFile = File('${updatesDir.path}/church-portal-$build.apk');
 
@@ -335,7 +371,14 @@ class PlatformAppUpdater {
   Future<void> installDownloadedUpdate(String filePath, {String? expectedCertSha256}) async {
     final validSignature = await verifyApkSignature(filePath, expectedCertSha256: expectedCertSha256);
     if (!validSignature) {
-      throw const UpdateSignatureException('APK signature does not match installed application');
+      const error = UpdateSignatureException('APK signature does not match installed application');
+      ErrorReporting.capture(
+        error,
+        StackTrace.current,
+        section: 'app_update',
+        source: 'signature_verification',
+      );
+      throw error;
     }
 
     final canInstall = await canRequestPackageInstalls();

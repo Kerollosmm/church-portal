@@ -91,6 +91,14 @@ class DocEditor extends StatefulWidget {
   /// is true, [save] calls this instead of [onSave].
   final Future<DateTime?> Function(Map<String, dynamic> data, DateTime? expectedUpdatedAt)? onSaveFresh;
 
+  /// Optional batched guarded save for existing documents that commits all
+  /// payload chunks and the optional revision snapshot together (ADR-204).
+  final Future<SaveFreshResult> Function(
+    List<Map<String, dynamic>> chunks,
+    DateTime? expectedUpdatedAt,
+    AdminRevision? revision,
+  )? onSaveFreshBatch;
+
   /// Optional payload transform applied to the collected data (with the
   /// currently shown stored data) before the save diff, confirmation, writes
   /// and revision capture, so side-effect keys travel with the save itself.
@@ -177,6 +185,7 @@ class DocEditor extends StatefulWidget {
     required this.onSave,
     this.onSaveWithId,
     this.onSaveFresh,
+    this.onSaveFreshBatch,
     this.transformSaveData,
     this.watchDoc,
     this.data,
@@ -1616,8 +1625,49 @@ class DocEditorState extends State<DocEditor> {
       }
 
       var skipFreshCheck = false;
+      var revSavedInBatch = false;
+      AdminRevision? activeRevAfterSave = priorRev;
+      final revTarget = _revisionTarget;
+      AdminRevision? candidateRev;
+      if (wasPersisted && widget.repo != null && revTarget != null) {
+        final revisionBaseline = {
+          ...baseline,
+          for (final k in data.keys)
+            if (!baseline.containsKey(k) && storedBeforeSave?.containsKey(k) == true) k: storedBeforeSave![k],
+        };
+        candidateRev = buildRevisionPayload(
+          revTarget.collection,
+          revTarget.docId,
+          revisionBaseline,
+          data,
+          savedBy: widget.repo!.actor,
+        );
+      }
+      // Accepted 1-snapshot-per-doc residual (#160): non-owners cannot
+      // overwrite an existing ownerOnly revision so the owner's rollback stays intact.
+      final canWriteRev = candidateRev != null && (widget.isOwner || priorRev?.ownerOnly != true);
+
       if (moveServices) {
         await widget.onSaveWithMovedServices!(payload, oldSeasonKey, newSeasonKey, affectedServiceIds);
+        _persisted = true;
+        _initialValues = {..._initialValues, ...payload};
+        await attachCommittedChunkRefs();
+      } else if (_persisted && widget.onSaveFreshBatch != null) {
+        final res = await widget.onSaveFreshBatch!(
+          splitSavePayload(payload),
+          _loadedUpdatedAt,
+          canWriteRev ? candidateRev : null,
+        );
+        if (res.updatedAt != null) {
+          _loadedUpdatedAt = res.updatedAt;
+        } else {
+          skipFreshCheck = true;
+        }
+        if (res.savedRevision != null) {
+          _revision = res.savedRevision;
+          activeRevAfterSave = res.savedRevision;
+        }
+        revSavedInBatch = true;
         _persisted = true;
         _initialValues = {..._initialValues, ...payload};
         await attachCommittedChunkRefs();
@@ -1662,42 +1712,19 @@ class DocEditorState extends State<DocEditor> {
       }
       // Record the previous snapshot in `admin_revisions/{col}__{docId}` (#160),
       // best effort so revision tracking never fails a successful save.
-      AdminRevision? activeRevAfterSave = priorRev;
-      final revTarget = _revisionTarget;
-      if (wasPersisted && widget.repo != null && revTarget != null) {
-        // A transform may add keys that are not form fields (e.g.
-        // `seasonPreset`): take their previous values from the stored doc
-        // shown before this save so Revert restores them instead of
-        // deleting them as newly added keys.
-        final revisionBaseline = {
-          ...baseline,
-          for (final k in data.keys)
-            if (!baseline.containsKey(k) && storedBeforeSave?.containsKey(k) == true) k: storedBeforeSave![k],
-        };
-        final candidateRev = buildRevisionPayload(
-          revTarget.collection,
-          revTarget.docId,
-          revisionBaseline,
-          data,
-          savedBy: widget.repo!.actor,
-        );
-        // Accepted 1-snapshot-per-doc residual (#160): non-owners cannot
-        // overwrite an existing ownerOnly revision so the owner's rollback stays intact.
-        final canWriteRev = candidateRev != null && (widget.isOwner || priorRev?.ownerOnly != true);
-        if (canWriteRev) {
-          try {
-            final savedRev = await widget.repo!.saveRevision(
-              candidateRev,
-              expectedDocUpdatedAt: (moveServices || skipFreshCheck) ? null : _loadedUpdatedAt,
-            );
-            if (savedRev != null) {
-              _revision = savedRev;
-              activeRevAfterSave = savedRev;
-            }
-          } catch (e, st) {
-            if (e is! StaleDocumentException) {
-              ErrorReporting.capture(e, st, section: 'admin.revisions');
-            }
+      if (!revSavedInBatch && canWriteRev && widget.repo != null) {
+        try {
+          final savedRev = await widget.repo!.saveRevision(
+            candidateRev,
+            expectedDocUpdatedAt: (moveServices || skipFreshCheck) ? null : _loadedUpdatedAt,
+          );
+          if (savedRev != null) {
+            _revision = savedRev;
+            activeRevAfterSave = savedRev;
+          }
+        } catch (e, st) {
+          if (e is! StaleDocumentException) {
+            ErrorReporting.capture(e, st, section: 'admin.revisions');
           }
         }
       }

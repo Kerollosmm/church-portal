@@ -195,6 +195,67 @@ class LocalNotifierImpl implements LocalNotifier {
     return true;
   }
 
+  Future<void> _scheduleOne(PlannedNotification n, {required bool useEnglish}) async {
+    final tzDate = tz.TZDateTime.from(n.scheduledAt, CairoTime.location);
+    final scheduleMode = n.exact
+        ? AndroidScheduleMode.exactAllowWhileIdle
+        // Daily types (and the reminder fallback) must still fire in Doze, within ~10 min
+        // (PR B §3.2 «Exactness»); plain `inexact` waits for the next maintenance window.
+        : AndroidScheduleMode.inexactAllowWhileIdle;
+    final channel = _channelFor(n.channelId);
+
+    final title = useEnglish && n.titleEn.trim().isNotEmpty ? n.titleEn : n.titleAr;
+    final body = useEnglish && n.bodyEn.trim().isNotEmpty ? n.bodyEn : n.bodyAr;
+
+    final androidDetails = AndroidNotificationDetails(
+      channel.id,
+      channel.name,
+      channelDescription: channel.description,
+      importance: channel.importance,
+      priority: channel.importance == Importance.high ? Priority.high : Priority.defaultPriority,
+      color: notificationColor,
+      icon: notificationSmallIcon,
+      playSound: n.silent ? false : channel.playSound,
+      enableVibration: n.silent ? false : channel.enableVibration,
+      silent: n.silent,
+    );
+
+    final darwinDetails = DarwinNotificationDetails(
+      presentAlert: true,
+      presentBanner: true,
+      presentList: true,
+      presentBadge: false,
+      presentSound: !n.silent,
+    );
+
+    final details = NotificationDetails(
+      android: androidDetails,
+      iOS: darwinDetails,
+      macOS: darwinDetails,
+    );
+
+    Future<void> schedule(AndroidScheduleMode mode) => _plugin.zonedSchedule(
+          id: n.id,
+          title: title,
+          body: body,
+          scheduledDate: tzDate,
+          notificationDetails: details,
+          androidScheduleMode: mode,
+          payload: n.payload ?? '',
+        );
+    try {
+      await schedule(scheduleMode);
+    } catch (_) {
+      // Exact-alarm access can be revoked between the planner's check and this call
+      // (`exact_alarms_not_permitted`): the reminder still rings, approximately.
+      if (n.exact) {
+        try {
+          await schedule(AndroidScheduleMode.inexactAllowWhileIdle);
+        } catch (_) {}
+      }
+    }
+  }
+
   @override
   Future<void> schedulePlan(List<PlannedNotification> plan, {String? lang}) async {
     try {
@@ -219,64 +280,25 @@ class LocalNotifierImpl implements LocalNotifier {
     );
 
     for (final n in effectivePlan) {
-      final tzDate = tz.TZDateTime.from(n.scheduledAt, CairoTime.location);
-      final scheduleMode = n.exact
-          ? AndroidScheduleMode.exactAllowWhileIdle
-          // Daily types (and the reminder fallback) must still fire in Doze, within ~10 min
-          // (PR B §3.2 «Exactness»); plain `inexact` waits for the next maintenance window.
-          : AndroidScheduleMode.inexactAllowWhileIdle;
-      final channel = _channelFor(n.channelId);
+      await _scheduleOne(n, useEnglish: useEnglish);
+    }
+  }
 
-      final title = useEnglish && n.titleEn.trim().isNotEmpty ? n.titleEn : n.titleAr;
-      final body = useEnglish && n.bodyEn.trim().isNotEmpty ? n.bodyEn : n.bodyAr;
-
-      final androidDetails = AndroidNotificationDetails(
-        channel.id,
-        channel.name,
-        channelDescription: channel.description,
-        importance: channel.importance,
-        priority: channel.importance == Importance.high ? Priority.high : Priority.defaultPriority,
-        color: notificationColor,
-        icon: notificationSmallIcon,
-        playSound: n.silent ? false : channel.playSound,
-        enableVibration: n.silent ? false : channel.enableVibration,
-        silent: n.silent,
-      );
-
-      final darwinDetails = DarwinNotificationDetails(
-        presentAlert: true,
-        presentBanner: true,
-        presentList: true,
-        presentBadge: false,
-        presentSound: !n.silent,
-      );
-
-      final details = NotificationDetails(
-        android: androidDetails,
-        iOS: darwinDetails,
-        macOS: darwinDetails,
-      );
-
-      Future<void> schedule(AndroidScheduleMode mode) => _plugin.zonedSchedule(
-            id: n.id,
-            title: title,
-            body: body,
-            scheduledDate: tzDate,
-            notificationDetails: details,
-            androidScheduleMode: mode,
-            payload: n.payload ?? '',
-          );
+  @override
+  Future<void> applyPlanDiff(NotificationPlanDiff diff, {String? lang}) async {
+    if (diff.isEmpty || defaultTargetPlatform == TargetPlatform.linux) {
+      return;
+    }
+    for (final id in diff.toCancel) {
       try {
-        await schedule(scheduleMode);
-      } catch (_) {
-        // Exact-alarm access can be revoked between the planner's check and this call
-        // (`exact_alarms_not_permitted`): the reminder still rings, approximately.
-        if (n.exact) {
-          try {
-            await schedule(AndroidScheduleMode.inexactAllowWhileIdle);
-          } catch (_) {}
-        }
-      }
+        await _plugin.cancel(id: id);
+      } catch (_) {}
+    }
+    final now = DateTime.now();
+    final useEnglish = lang == 'en';
+    for (final n in diff.toSchedule) {
+      if (!n.scheduledAt.isAfter(now)) continue;
+      await _scheduleOne(n, useEnglish: useEnglish);
     }
   }
 

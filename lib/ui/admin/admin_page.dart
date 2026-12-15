@@ -753,7 +753,9 @@ String _normalizeAdminDest(String id) => switch (id) {
 
 class _AdminDashboardState extends State<AdminDashboard> {
   final UnsavedGuardRegistry _unsaved = UnsavedGuardRegistry();
+  final GlobalKey _overviewKey = GlobalKey();
   late String _current = _normalizeAdminDest(widget.initial);
+  bool _overviewMounted = false;
   late MessagesFeed _messagesFeed = MessagesFeed(widget.repo);
 
   @override
@@ -817,11 +819,11 @@ class _AdminDashboardState extends State<AdminDashboard> {
 
   Widget _ownerOnly() => Center(child: Text(context.tr('ownerOnly')));
 
-  Widget _screen() {
+  Widget? _nonOverviewScreen() {
     final repo = widget.repo;
     switch (_current) {
       case 'overview':
-        return OverviewScreen(repo: repo, role: widget.role, onOpen: _open);
+        return null;
       case 'features':
         return FeaturesScreen(repo: repo, isOwner: _isOwner);
       case 'banner':
@@ -882,8 +884,35 @@ class _AdminDashboardState extends State<AdminDashboard> {
             : _ownerOnly();
     }
     final def = collectionById(_normalizeAdminDest(_current));
-    if (def == null) return OverviewScreen(repo: repo, role: widget.role, onOpen: _open);
+    if (def == null) return null;
     return CollectionListScreen(key: ValueKey(def.id), repo: repo, def: def, isOwner: _isOwner);
+  }
+
+  /// Keeps [OverviewScreen] mounted offstage once visited so switching tabs
+  /// never tears down and re-reads all 12 collection listeners (ADR-204).
+  Widget _screen() {
+    final active = _nonOverviewScreen();
+    final isOverview = active == null;
+    if (isOverview) _overviewMounted = true;
+    if (!_overviewMounted) return active!;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        Offstage(
+          offstage: !isOverview,
+          child: TickerMode(
+            enabled: isOverview,
+            child: OverviewScreen(
+              key: _overviewKey,
+              repo: widget.repo,
+              role: widget.role,
+              onOpen: _open,
+            ),
+          ),
+        ),
+        if (!isOverview) active,
+      ],
+    );
   }
 
   Widget _nav(BuildContext context, {required bool inDrawer}) {

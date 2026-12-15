@@ -71,6 +71,10 @@ class AppUpdater {
   }) =>
       _impl.downloadUpdate(asset, build: build, onCancel: onCancel);
 
+  /// Removes stale `.apk` and `.apk.part` files from the updates cache directory.
+  Future<void> cleanupStaleUpdates({int? keepBuild}) =>
+      _impl.cleanupStaleUpdates(keepBuild: keepBuild);
+
   /// Verifies signature, checks install permissions, and triggers APK installation.
   Future<void> installDownloadedUpdate(String filePath, {String? expectedCertSha256}) =>
       _impl.installDownloadedUpdate(filePath, expectedCertSha256: expectedCertSha256);

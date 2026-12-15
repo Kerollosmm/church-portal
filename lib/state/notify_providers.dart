@@ -359,6 +359,8 @@ class NotifyPlanner {
   Timer? _debounceTimer;
   AppLifecycleListener? _lifecycleListener;
   List<PlannedNotification> _currentPlan = const [];
+  String? _currentLang;
+  bool _hasScheduledOnce = false;
   bool _isPlanning = false;
   bool _needsAnotherReplan = false;
   bool _disposed = false;
@@ -523,6 +525,8 @@ class NotifyPlanner {
       if (!kIsWeb && defaultTargetPlatform == TargetPlatform.linux) {
         await sp.remove(notifyPlanStorageKey);
         _currentPlan = const [];
+        _currentLang = null;
+        _hasScheduledOnce = false;
         return const [];
       }
 
@@ -566,10 +570,24 @@ class NotifyPlanner {
           ? capPlanForPlatform(rawPlan, now: effectiveNow, maxPending: iosPendingNotificationCap)
           : rawPlan;
 
-      await notifier.schedulePlan(plan, lang: pushPrefs.lang);
-
-      final planJson = jsonEncode(plan.map((n) => n.toJson()).toList());
-      await sp.setString(notifyPlanStorageKey, planJson);
+      if (!_hasScheduledOnce) {
+        await notifier.schedulePlan(plan, lang: pushPrefs.lang);
+        _hasScheduledOnce = true;
+        final planJson = jsonEncode(plan.map((n) => n.toJson()).toList());
+        await sp.setString(notifyPlanStorageKey, planJson);
+      } else {
+        final diff = diffNotificationPlans(
+          _currentPlan,
+          plan,
+          previousLang: _currentLang,
+          nextLang: pushPrefs.lang,
+        );
+        if (!diff.isEmpty) {
+          await notifier.applyPlanDiff(diff, lang: pushPrefs.lang);
+          final planJson = jsonEncode(plan.map((n) => n.toJson()).toList());
+          await sp.setString(notifyPlanStorageKey, planJson);
+        }
+      }
 
       await savePlannerSnapshot(
         prefs: sp,
@@ -585,6 +603,7 @@ class NotifyPlanner {
       );
 
       _currentPlan = plan;
+      _currentLang = pushPrefs.lang;
       return plan;
     } finally {
       _isPlanning = false;

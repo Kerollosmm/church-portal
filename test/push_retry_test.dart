@@ -54,6 +54,8 @@ class _FakeLocalNotifier implements LocalNotifier {
   @override
   Future<void> schedulePlan(List<PlannedNotification> plan, {String? lang}) async {}
   @override
+  Future<void> applyPlanDiff(NotificationPlanDiff diff, {String? lang}) async {}
+  @override
   Future<void> cancel(int id) async {}
   @override
   Future<void> cancelAll() async {}

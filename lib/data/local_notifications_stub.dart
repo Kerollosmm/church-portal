@@ -29,6 +29,9 @@ class LocalNotifierStub implements LocalNotifier {
   Future<void> schedulePlan(List<PlannedNotification> plan, {String? lang}) async {}
 
   @override
+  Future<void> applyPlanDiff(NotificationPlanDiff diff, {String? lang}) async {}
+
+  @override
   Future<void> cancel(int id) async {}
 
   @override
