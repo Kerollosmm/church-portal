@@ -53,6 +53,18 @@ class FakeLocalNotifier implements LocalNotifier {
   }
 
   @override
+  Future<void> applyPlanDiff(NotificationPlanDiff diff, {String? lang}) async {
+    for (final id in diff.toCancel) {
+      cancelledIds.add(id);
+      scheduledPlan.removeWhere((n) => n.id == id);
+    }
+    for (final n in diff.toSchedule) {
+      scheduledPlan.removeWhere((e) => e.id == n.id);
+      scheduledPlan.add(n);
+    }
+  }
+
+  @override
   Future<void> cancel(int id) async {
     cancelledIds.add(id);
     scheduledPlan.removeWhere((n) => n.id == id);

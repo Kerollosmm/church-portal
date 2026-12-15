@@ -131,6 +131,43 @@ class PlannedNotification {
       'PlannedNotification(id: $id, key: $key, type: ${type.name}, at: $scheduledAt, exact: $exact)';
 }
 
+/// Incremental diff between a previously scheduled notification plan and a new plan.
+class NotificationPlanDiff {
+  final List<int> toCancel;
+  final List<PlannedNotification> toSchedule;
+
+  const NotificationPlanDiff({
+    required this.toCancel,
+    required this.toSchedule,
+  });
+
+  bool get isEmpty => toCancel.isEmpty && toSchedule.isEmpty;
+}
+
+/// Computes the minimal set of notification IDs to cancel and notifications to
+/// schedule when transitioning from [previous] (with [previousLang]) to [next]
+/// (with [nextLang]) (ADR-204).
+NotificationPlanDiff diffNotificationPlans(
+  List<PlannedNotification> previous,
+  List<PlannedNotification> next, {
+  String? previousLang,
+  String? nextLang,
+}) {
+  final prevById = {for (final n in previous) n.id: n};
+  final nextIds = {for (final n in next) n.id};
+  final langChanged = previousLang != nextLang;
+
+  final toCancel = <int>[
+    for (final id in prevById.keys)
+      if (!nextIds.contains(id)) id,
+  ];
+  final toSchedule = <PlannedNotification>[
+    for (final n in next)
+      if (langChanged || prevById[n.id] != n) n,
+  ];
+  return NotificationPlanDiff(toCancel: toCancel, toSchedule: toSchedule);
+}
+
 /// Deterministic 31-bit positive integer hash of [key] in [0, 2147483647].
 int notificationIdFor(String key) {
   var hash = 0x811c9dc5;

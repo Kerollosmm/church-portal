@@ -245,6 +245,11 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
   final TextEditingController _draftBodyAr = TextEditingController();
   final TextEditingController _draftBodyEn = TextEditingController();
 
+  static const Duration _linkCollectionsCacheTtl = Duration(minutes: 5);
+  List<List<AdminDoc>>? _cachedLinkCollections;
+  DateTime? _linkCollectionsCachedAt;
+  Future<List<List<AdminDoc>>>? _linkCollectionsInFlight;
+
   String _initialDraftTitleAr = '';
   String _initialDraftTitleEn = '';
   String _initialDraftBodyAr = '';
@@ -312,6 +317,9 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
       _showErrors = false;
       _leadsNote = null;
       _englishTemplatesRevealed.clear();
+      _cachedLinkCollections = null;
+      _linkCollectionsCachedAt = null;
+      _linkCollectionsInFlight = null;
     }
   }
 
@@ -859,23 +867,55 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
   // Link / event picker
   // ---------------------------------------------------------------------------
 
-  Future<List<AdminDoc>> _read(String collection) async {
+  Future<List<AdminDoc>?> _readCollectionForPicker(String collection) async {
     try {
-      return await widget.repo.watch(collection).first.timeout(const Duration(seconds: 10));
+      return await widget.repo.getCollectionOnce(collection).timeout(const Duration(seconds: 10));
     } catch (_) {
-      return const [];
+      return null;
     }
   }
 
-  /// One-off reads when the picker opens (no listener stays open).
+  bool get _hasFreshLinkCache {
+    final cachedAt = _linkCollectionsCachedAt;
+    if (_cachedLinkCollections == null || cachedAt == null) return false;
+    return DateTime.now().difference(cachedAt) < _linkCollectionsCacheTtl;
+  }
+
+  Future<List<List<AdminDoc>>> _loadLinkCollections() async {
+    if (_hasFreshLinkCache) return _cachedLinkCollections!;
+    final inFlight = _linkCollectionsInFlight;
+    if (inFlight != null) return inFlight;
+
+    final repo = widget.repo;
+    final future = () async {
+      final raw = await Future.wait([
+        _readCollectionForPicker('pages'),
+        _readCollectionForPicker('categories'),
+        _readCollectionForPicker('liturgies'),
+        _readCollectionForPicker('meetings'),
+        _readCollectionForPicker('seasons'),
+      ]);
+      final allOk = raw.every((list) => list != null);
+      final resolved = [for (final list in raw) list ?? const <AdminDoc>[]];
+      if (allOk && identical(widget.repo, repo)) {
+        _cachedLinkCollections = resolved;
+        _linkCollectionsCachedAt = DateTime.now();
+      }
+      return resolved;
+    }();
+    _linkCollectionsInFlight = future;
+    try {
+      return await future;
+    } finally {
+      if (identical(_linkCollectionsInFlight, future)) {
+        _linkCollectionsInFlight = null;
+      }
+    }
+  }
+
+  /// Cached one-off reads when the picker opens (no listener stays open; ADR-204).
   Future<List<_LinkChoice>> _loadLinkChoices() async {
-    final results = await Future.wait([
-      _read('pages'),
-      _read('categories'),
-      _read('liturgies'),
-      _read('meetings'),
-      _read('seasons'),
-    ]);
+    final results = await _loadLinkCollections();
     String s(AdminDoc d, String k) => '${d.data[k] ?? ''}'.trim();
     final out = <_LinkChoice>[
       for (final t in builtInLinkTargets) _LinkChoice(t.path, t.labelAr, t.labelEn, 'pages'),

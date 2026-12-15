@@ -5,7 +5,6 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/l10n.dart';
 import '../../core/theme.dart';
 import '../../data/admin_repository.dart';
-import '../../data/error_reporting.dart';
 import '../../domain/daily_verse.dart';
 import '../../domain/features.dart';
 import '../../domain/revisions.dart';
@@ -102,32 +101,26 @@ class _FeaturesScreenState extends State<FeaturesScreen> {
 
   Future<void> _saveHeroImageUrl(String heroImageUrl) async {
     final preChurch = _churchDoc;
-    final expected = await widget.repo.saveDocFresh(
-      'settings/church',
-      {'heroImageUrl': heroImageUrl},
-      expectedUpdatedAt: preChurch?.updatedAt,
-      allowCreate: preChurch == null,
-    );
+    AdminRevision? nextRev;
     if (preChurch != null) {
       final beforeMap = Map<String, dynamic>.from(preChurch.data);
       final afterMap = {...beforeMap, 'heroImageUrl': heroImageUrl};
-      final nextRev = buildRevisionPayload(
+      nextRev = buildRevisionPayload(
         'settings',
         'church',
         beforeMap,
         afterMap,
         savedBy: widget.repo.actor,
       );
-      if (nextRev != null) {
-        try {
-          await widget.repo.saveRevision(nextRev, expectedDocUpdatedAt: expected);
-        } catch (e, st) {
-          if (e is! StaleDocumentException) {
-            ErrorReporting.capture(e, st, section: 'admin.revisions');
-          }
-        }
-      }
     }
+    final res = await widget.repo.saveFreshWithRevision(
+      'settings/church',
+      [{'heroImageUrl': heroImageUrl}],
+      expectedUpdatedAt: preChurch?.updatedAt,
+      allowCreate: preChurch == null,
+      revision: nextRev,
+    );
+    final expected = res.updatedAt;
     if (mounted && _churchDoc?.updatedAt == preChurch?.updatedAt) {
       final nextChurch = AdminDoc(
         preChurch?.id ?? 'church',

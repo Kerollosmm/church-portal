@@ -77,6 +77,10 @@ abstract class LocalNotifier {
   /// Schedules planned local notifications in Cairo wall-clock time.
   Future<void> schedulePlan(List<PlannedNotification> plan, {String? lang});
 
+  /// Applies an incremental [diff] (cancelling removed IDs and scheduling only
+  /// added/changed notifications) without cancelling unchanged OS alarms.
+  Future<void> applyPlanDiff(NotificationPlanDiff diff, {String? lang});
+
   /// Cancels a specific scheduled notification by [id].
   Future<void> cancel(int id);
 

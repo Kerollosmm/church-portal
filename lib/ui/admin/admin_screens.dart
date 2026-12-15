@@ -1068,6 +1068,13 @@ class _ChurchInfoScreenState extends State<ChurchInfoScreen> {
                 expectedUpdatedAt: expectedUpdatedAt,
                 allowCreate: doc == null,
               ),
+              onSaveFreshBatch: (chunks, expectedUpdatedAt, revision) => widget.repo.saveFreshWithRevision(
+                widget.doc.path,
+                chunks,
+                expectedUpdatedAt: expectedUpdatedAt,
+                allowCreate: doc == null,
+                revision: revision,
+              ),
             ),
           ),
         ]);

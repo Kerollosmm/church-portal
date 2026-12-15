@@ -2599,6 +2599,14 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
             ? null
             : (data, expectedUpdatedAt) =>
                 repo.saveFresh(editDef.name, d.id, data, expectedUpdatedAt: expectedUpdatedAt),
+        onSaveFreshBatch: d == null
+            ? null
+            : (chunks, expectedUpdatedAt, revision) => repo.saveFreshWithRevision(
+                  '${editDef.name}/${d.id}',
+                  chunks,
+                  expectedUpdatedAt: expectedUpdatedAt,
+                  revision: revision,
+                ),
         watchDoc: d == null ? null : () => repo.watchDoc('${editDef.name}/${d.id}'),
         media: repo.media,
         dynamicChoices: dynamicChoices,

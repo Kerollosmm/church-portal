@@ -2,7 +2,6 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/l10n.dart';
 import '../../data/admin_repository.dart';
-import '../../data/error_reporting.dart';
 import '../../domain/features.dart';
 import '../../domain/revisions.dart';
 import 'admin_stream_error.dart';
@@ -206,14 +205,7 @@ class _FeaturesDocShellState<S extends State<StatefulWidget>> extends State<Feat
     final writes = featuresSaveWrites(f, preDoc?.data, allowedKeys: widget.allowedKeys);
     var expected = preDoc?.updatedAt;
     if (writes.isNotEmpty) {
-      for (final w in writes) {
-        expected = await widget.repo.saveDocFresh(
-          'settings/features',
-          w,
-          expectedUpdatedAt: expected,
-          allowCreate: preDoc == null,
-        );
-      }
+      AdminRevision? candidateRev;
       if (preDoc != null) {
         final beforeMap = FeatureSettings.fromMap(preDoc.data).toMap();
         final afterMap = Map<String, dynamic>.from(beforeMap);
@@ -231,20 +223,19 @@ class _FeaturesDocShellState<S extends State<StatefulWidget>> extends State<Feat
         // replace an existing ownerOnly revision on settings/features so the
         // owner's ability to revert owner-only keys is preserved.
         if (nextRev != null && (widget.isOwner || _revision?.ownerOnly != true)) {
-          try {
-            final savedRev = await widget.repo.saveRevision(
-              nextRev,
-              expectedDocUpdatedAt: expected,
-            );
-            if (mounted && savedRev != null) {
-              setState(() => _revision = savedRev);
-            }
-          } catch (e, st) {
-            if (e is! StaleDocumentException) {
-              ErrorReporting.capture(e, st, section: 'admin.revisions');
-            }
-          }
+          candidateRev = nextRev;
         }
+      }
+      final res = await widget.repo.saveFreshWithRevision(
+        'settings/features',
+        writes,
+        expectedUpdatedAt: expected,
+        allowCreate: preDoc == null,
+        revision: candidateRev,
+      );
+      expected = res.updatedAt;
+      if (mounted && res.savedRevision != null) {
+        setState(() => _revision = res.savedRevision);
       }
       if (mounted && _shown?.updatedAt == preDoc?.updatedAt) {
         setState(() {
