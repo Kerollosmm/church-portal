@@ -173,6 +173,42 @@ const assistantTonePresets = <AssistantTonePreset>[
 
 const _faqSectionHeading = '## الأسئلة الشائعة';
 final _faqSectionRe = RegExp(r'(?:^|\r?\n)## الأسئلة الشائعة[ \t]*(?:\r?\n|$)');
+final _faqLineBreakRe = RegExp(r'\r?\n');
+final _faqQuestionPrefixRe = RegExp(r'^-?\s*س:\s*');
+final _faqAnswerPrefixRe = RegExp(r'^ج:\s*');
+
+bool _isFaqQuestionLine(String line) => line.startsWith('- س:') || line.startsWith('س:');
+
+String _stripFaqAnswerPrefix(String line) =>
+    line.startsWith('ج:') ? line.replaceFirst(_faqAnswerPrefixRe, '') : line;
+
+class _FaqParser {
+  final List<AssistantFaq> faqs = [];
+  String? _currentQ;
+  final List<String> _answerLines = [];
+
+  void consumeLine(String rawLine) {
+    final line = rawLine.trim();
+    if (line.isEmpty) return;
+    if (_isFaqQuestionLine(line)) {
+      flush();
+      _currentQ = line.replaceFirst(_faqQuestionPrefixRe, '');
+      return;
+    }
+    if (_currentQ == null) return;
+    _answerLines.add(_stripFaqAnswerPrefix(line));
+  }
+
+  void flush() {
+    final q = _currentQ?.trim();
+    if (q == null) return;
+    final a = _answerLines.join(' ').trim();
+    _currentQ = null;
+    _answerLines.clear();
+    if (q.isEmpty && a.isEmpty) return;
+    faqs.add(AssistantFaq(question: q, answer: a));
+  }
+}
 
 /// Splits `settings/assistant.instructions` into its custom persona text and
 /// structured inline FAQ rows (ADR-199). Legacy documents without the FAQ
@@ -184,39 +220,12 @@ final _faqSectionRe = RegExp(r'(?:^|\r?\n)## الأسئلة الشائعة[ \t]*
   if (match == null) return (persona: trimmed, faqs: const []);
 
   final persona = trimmed.substring(0, match.start).trim();
-  final body = trimmed.substring(match.end);
-  final faqs = <AssistantFaq>[];
-  String? currentQ;
-  final answerLines = <String>[];
-
-  void flush() {
-    if (currentQ == null) return;
-    final q = currentQ!.trim();
-    final a = answerLines.join(' ').trim();
-    if (q.isNotEmpty || a.isNotEmpty) {
-      faqs.add(AssistantFaq(question: q, answer: a));
-    }
-    currentQ = null;
-    answerLines.clear();
+  final parser = _FaqParser();
+  for (final rawLine in trimmed.substring(match.end).split(_faqLineBreakRe)) {
+    parser.consumeLine(rawLine);
   }
-
-  for (final rawLine in body.split(RegExp(r'\r?\n'))) {
-    final line = rawLine.trim();
-    if (line.isEmpty) continue;
-    if (line.startsWith('- س:') || line.startsWith('س:')) {
-      flush();
-      if (faqs.length >= AssistantLimits.maxFaqs) break;
-      currentQ = line.replaceFirst(RegExp(r'^-?\s*س:\s*'), '');
-    } else if (line.startsWith('ج:')) {
-      if (currentQ != null) {
-        answerLines.add(line.replaceFirst(RegExp(r'^ج:\s*'), ''));
-      }
-    } else if (currentQ != null) {
-      answerLines.add(line);
-    }
-  }
-  flush();
-  return (persona: persona, faqs: faqs.take(AssistantLimits.maxFaqs).toList());
+  parser.flush();
+  return (persona: persona, faqs: parser.faqs.take(AssistantLimits.maxFaqs).toList());
 }
 
 String _singleLine(String s) => s.replaceAll(RegExp(r'\s*\r?\n\s*'), ' ').trim();

@@ -55,6 +55,23 @@ void main() {
       expect(settings.effectiveInstructions, startsWith(AssistantSettings.defaultInstructions));
       expect(settings.effectiveInstructions, contains('مواعيد القداس'));
     });
+
+    test('handles bare س: lines, continuation lines, and ignores stray ج: lines before first question', () {
+      const raw = 'Persona\n\n## الأسئلة الشائعة\n'
+          'ج: ignored before any question\n'
+          'س: سؤال أول\n'
+          'ج: سطر أول\n'
+          'سطر تكميلي\n'
+          '- س:   \n'
+          '- س: سؤال ثاني\n'
+          '  ج: إجابة ثانية\n';
+      final parsed = parseAssistantInstructions(raw);
+      expect(parsed.persona, 'Persona');
+      expect(parsed.faqs, const [
+        AssistantFaq(question: 'سؤال أول', answer: 'سطر أول سطر تكميلي'),
+        AssistantFaq(question: 'سؤال ثاني', answer: 'إجابة ثانية'),
+      ]);
+    });
   });
 
   group('ADR-199 AssistantAdminScreen progressive disclosure & role isolation', () {
