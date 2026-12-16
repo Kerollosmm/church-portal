@@ -526,6 +526,14 @@ class LocalizedMessage {
   }
 }
 
+enum _DayCountForm { inDays, dayCount }
+
+const Map<_DayCountForm, List<String>> _dayCountKeys = {
+  // [en, two, few, many, zeroOrHundred]
+  _DayCountForm.inDays: ['inDays', 'inTwoDays', 'inDays', 'inManyDays', 'inZeroOrHundredDays'],
+  _DayCountForm.dayCount: ['dayCountMany', 'dayCountTwo', 'dayCountFew', 'dayCountMany', 'dayCountZeroOrHundred'],
+};
+
 extension L10nX on BuildContext {
   bool get isAr => Localizations.localeOf(this).languageCode == 'ar';
 
@@ -537,21 +545,13 @@ extension L10nX on BuildContext {
     return s;
   }
 
-  String _arabicCount(
-    int n, {
-    required String enKey,
-    required String twoKey,
-    required String fewKey,
-    required String manyKey,
-    required String zeroOrHundredKey,
-  }) {
-    if (!isAr) return tr(enKey, {'n': '$n'});
-    if (n == 2) return tr(twoKey);
+  String _formatDayCount(int n, _DayCountForm form) {
+    final keys = _dayCountKeys[form]!;
+    if (!isAr) return tr(keys[0], {'n': '$n'});
+    if (n == 2) return tr(keys[1]);
     final mod100 = n % 100;
-    final key = mod100 >= 3 && mod100 <= 10
-        ? fewKey
-        : (mod100 >= 11 ? manyKey : zeroOrHundredKey);
-    return tr(key, {'n': toArabicDigits('$n')});
+    final idx = mod100 >= 3 && mod100 <= 10 ? 2 : (mod100 >= 11 ? 3 : 4);
+    return tr(keys[idx], {'n': toArabicDigits('$n')});
   }
 
   /// «بعد ٣ أيام» for a day [n] days ahead, with the Arabic count rules
@@ -561,28 +561,14 @@ extension L10nX on BuildContext {
   String inDays(int n) {
     if (n == 0) return tr('today');
     if (n == 1) return tr('tomorrow');
-    return _arabicCount(
-      n,
-      enKey: 'inDays',
-      twoKey: 'inTwoDays',
-      fewKey: 'inDays',
-      manyKey: 'inManyDays',
-      zeroOrHundredKey: 'inZeroOrHundredDays',
-    );
+    return _formatDayCount(n, _DayCountForm.inDays);
   }
 
   /// «٠ يوم» / «يوم واحد» / «يومين» / «٥ أيام» / «١٢ يومًا» / «١٠٠ يوم»
   /// (Arabic count rules, ADR-054, ADR-208); "5 days".
   String dayCount(int n) {
     if (n == 1) return tr('dayCountOne');
-    return _arabicCount(
-      n,
-      enKey: 'dayCountMany',
-      twoKey: 'dayCountTwo',
-      fewKey: 'dayCountFew',
-      manyKey: 'dayCountMany',
-      zeroOrHundredKey: 'dayCountZeroOrHundred',
-    );
+    return _formatDayCount(n, _DayCountForm.dayCount);
   }
 
   /// Translated UI string, or null when [key] has no entry.
