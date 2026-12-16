@@ -617,7 +617,7 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> with
       every: _every,
       title: widget.title,
       startsAt: widget.startsAt,
-      createdAt: DateTime.now().toUtc(),
+      createdAt: _readLiveNow().toUtc(),
     );
     return ref.read(userRemindersProvider.notifier).put(reminder, replacing: widget.existing);
   }
@@ -755,8 +755,7 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> with
   bool _isLeadValid(PushSettings pushSettings) {
     final lead = _selectedLead;
     if (lead == null || !pushSettings.reminderLeads.contains(lead)) return false;
-    final now = ref.read(nowProvider).value ?? DateTime.now();
-    return !_leadPast(lead, now);
+    return !_leadPast(lead, _readLiveNow());
   }
 
   bool _saveLocallyBeforeSync(
@@ -845,6 +844,15 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> with
     return res == 'granted';
   }
 
+  DateTime _readLiveNow() {
+    if (mounted) return ref.read(nowProvider).value ?? DateTime.now();
+    try {
+      return _container?.read(nowProvider).value ?? DateTime.now();
+    } catch (_) {
+      return DateTime.now();
+    }
+  }
+
   PushPrefs _readLivePrefs({required PushPrefs fallback}) {
     if (mounted) return ref.read(pushPrefsProvider);
     try {
@@ -889,7 +897,7 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> with
     PushEnv pushEnv,
     PushSettings pushSettings,
   ) async {
-    final repo = web_push.WebPushRepository.sharedFor(pushEnv);
+    final repo = web_push.WebPushRepository.sharedFor(pushEnv, now: _readLiveNow);
     if (repo.syncedToken != null) return true;
     if (pushSettings.vapidKey.trim().isEmpty) return false;
     final token = await repo.enable(vapidKey: pushSettings.vapidKey);
@@ -908,7 +916,7 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> with
       handle: _deferredHandle,
     );
     if (!loaded || !mounted) return _ReminderWebSyncOutcome.enableFailed;
-    final repo = web_push.WebPushRepository.sharedFor(pushEnv);
+    final repo = web_push.WebPushRepository.sharedFor(pushEnv, now: _readLiveNow);
     if (!repo.canWriteInEnvironment) return _ReminderWebSyncOutcome.ok;
     final hadTokenBefore = repo.syncedToken != null;
 

@@ -367,7 +367,7 @@ void main() {
       }
     });
 
-    testWidgets('launchInstallEntry on desktop with declined prompt falls back to desktop steps', (tester) async {
+    testWidgets('launchInstallEntry on desktop when prompt cannot open falls back to desktop steps', (tester) async {
       final env = _TestInstallEnv(
         userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/122.0.0.0 Safari/537.36',
         platform: 'Win32',

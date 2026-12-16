@@ -612,6 +612,64 @@ void main() {
       expect(writes.single['rem'], contains('web_rem_lit-sun_20270107_60_en'));
     });
 
+    testWidgets('reminder sheet and WebPushRepository share nowProvider clock on commit and topic sync',
+        (tester) async {
+      final env = _FakePushEnv(permission: 'default', token: 'tok_clock_1');
+      addTearDown(env.dispose);
+      final writes = <Map<String, dynamic>>[];
+      WebPushRepository.debugBatchWriter = (_, queueData, _, {bool isSetCount1 = false}) async {
+        writes.add(Map<String, dynamic>.from(queueData));
+      };
+      final pastNow = CairoTime.at(2025, 1, 6, 8 * 60).toUtc();
+      final pastStart = CairoTime.at(2025, 1, 7, 9 * 60).toUtc();
+
+      await tester.pumpWidget(_buildRouterApp(
+        pushEnv: env,
+        installEnv: _MemInstallEnv(),
+        locale: const Locale('en'),
+        now: pastNow,
+        home: Scaffold(
+          body: Builder(
+            builder: (ctx) => FilledButton(
+              onPressed: () => showReminderSheet(
+                ctx,
+                eventKey: 'lit-sun',
+                occurrence: '2025-01-07',
+                title: const {'ar': 'قداس الأحد', 'en': 'Sunday Liturgy'},
+                startsAt: pastStart,
+                isWeb: true,
+              ),
+              child: const Text('OPEN_SHEET'),
+            ),
+          ),
+        ),
+      ));
+      await tester.pumpAndSettle();
+      final container = ProviderScope.containerOf(tester.element(find.text('OPEN_SHEET')));
+      final nowSub = container.listen(nowProvider, (_, _) {});
+      addTearDown(nowSub.close);
+      await tester.pump();
+      container.read(pushPrefsProvider.notifier).clearAll();
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('OPEN_SHEET'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.byKey(const Key('remindEnableAndSaveBtn')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('remindEnableAndSaveBtn')));
+      await tester.pumpAndSettle();
+
+      expect(
+        {
+          'createdAt': container.read(userRemindersProvider).single.createdAt.toIso8601String(),
+          'rem': writes.single['rem'],
+        },
+        {
+          'createdAt': pastNow.toIso8601String(),
+          'rem': 'web_rem_lit-sun_20250107_60_en',
+        },
+      );
+    });
+
     testWidgets('web opt-in still saves reminder locally and shows remindEnableFailed when enable returns null',
         (tester) async {
       final env = _FakePushEnv(permission: 'default', token: null);
