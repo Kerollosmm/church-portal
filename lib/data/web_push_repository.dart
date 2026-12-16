@@ -128,6 +128,7 @@ class WebPushRepository {
   // Stored preferences for sync calculation
   PushPrefs? _lastPrefs;
   List<Reminder> _lastReminders = const [];
+  int _prefsVersion = 0;
 
   WebPushRepository({
     PushEnv? pushEnv,
@@ -254,6 +255,7 @@ class WebPushRepository {
   }) async {
     _lastPrefs = prefs;
     _lastReminders = List.from(reminders);
+    _prefsVersion++;
 
     if (_syncedToken == null) {
       return prefs.types.isEmpty;
@@ -361,18 +363,39 @@ class WebPushRepository {
     });
   }
 
+  void _recordFlushSuccess({
+    required String token,
+    required String? prevToken,
+    required int prefsVersion,
+    required WebTopicPlan plan,
+  }) {
+    if (_syncedToken != token) return;
+    _syncedWant = plan.want;
+    _syncedRem = plan.rem.split(',').where((s) => s.isNotEmpty).toList();
+    if (_pendingPrevToken == prevToken) {
+      _pendingPrevToken = null;
+    }
+    _pendingSync = _pendingPrevToken != null || _prefsVersion != prefsVersion;
+    _lastSyncedAt = DateTime.now().toUtc().toIso8601String();
+    _saveState();
+  }
+
   Future<bool> _executeFlush() async {
-    if (_syncedToken == null || _lastPrefs == null) {
+    final token = _syncedToken;
+    final prefs = _lastPrefs;
+    if (token == null || prefs == null) {
       return false;
     }
 
+    final prevToken = _pendingPrevToken;
+    final prefsVersion = _prefsVersion;
     final plan = computeWebTopicSync(
-      prefs: _lastPrefs!,
+      prefs: prefs,
       currentReminders: _lastReminders,
       previousRemTopics: _syncedRem.toSet(),
       now: DateTime.now().toUtc(),
-      previousSyncedToken: _pendingPrevToken,
-      currentToken: _syncedToken!,
+      previousSyncedToken: prevToken,
+      currentToken: token,
     );
 
     if (_isAlreadySynced(plan)) {
@@ -380,7 +403,7 @@ class WebPushRepository {
     }
 
     final success = await _executeRetryWrite(
-      token: _syncedToken!,
+      token: token,
       prevToken: plan.prevToken,
       want: plan.want,
       rem: plan.rem,
@@ -388,18 +411,50 @@ class WebPushRepository {
     );
 
     if (success) {
-      _syncedWant = plan.want;
-      _syncedRem = plan.rem.split(',').where((s) => s.isNotEmpty).toList();
-      _pendingPrevToken = null;
-      _pendingSync = false;
-      _lastSyncedAt = DateTime.now().toUtc().toIso8601String();
-      _saveState();
+      _recordFlushSuccess(
+        token: token,
+        prevToken: prevToken,
+        prefsVersion: prefsVersion,
+        plan: plan,
+      );
       return true;
-    } else {
-      _pendingSync = true;
-      _saveState();
-      return false;
     }
+    _pendingSync = true;
+    _saveState();
+    return false;
+  }
+
+  void _applyRefreshFallbackPrefs(
+    PushPrefs? prefs,
+    List<Reminder>? reminders,
+    int prefsVersionBefore,
+  ) {
+    if (_prefsVersion != prefsVersionBefore) return;
+    if (prefs != null && _shouldAcceptFallbackPrefs(prefs)) {
+      _lastPrefs = prefs;
+    }
+    if (reminders != null) {
+      _lastReminders = List.from(reminders);
+    }
+  }
+
+  bool _shouldAcceptFallbackPrefs(PushPrefs prefs) {
+    final existing = _lastPrefs;
+    if (existing == null) return true;
+    return !prefs.updatedAt.isBefore(existing.updatedAt);
+  }
+
+  String? _rotatedPrevFor(String currentToken) {
+    final prev = _pendingPrevToken;
+    if (prev == null || prev.isEmpty) return null;
+    return prev == currentToken ? null : prev;
+  }
+
+  bool _isTokenRefreshDue(DateTime now) {
+    final raw = _lastTokenRefreshCheck;
+    if (raw == null) return true;
+    final last = DateTime.tryParse(raw);
+    return last == null || now.difference(last) >= const Duration(days: 7);
   }
 
   /// Checks token refresh on push surface (at most once every 7 days).
@@ -412,16 +467,12 @@ class WebPushRepository {
     if (_syncedToken == null || permission != 'granted') return;
 
     final now = DateTime.now().toUtc();
-    if (_lastTokenRefreshCheck != null) {
-      final last = DateTime.tryParse(_lastTokenRefreshCheck!);
-      if (last != null && now.difference(last) < const Duration(days: 7)) {
-        return;
-      }
-    }
+    if (!_isTokenRefreshDue(now)) return;
 
     _lastTokenRefreshCheck = now.toIso8601String();
     _saveState();
 
+    final prefsVersionBefore = _prefsVersion;
     final cfg = firebaseConfig ?? defaultWebFirebaseConfig();
     final freshToken = await pushEnv.getWebToken(
       vapidKey: vapidKey,
@@ -429,23 +480,18 @@ class WebPushRepository {
     );
 
     if (freshToken == null || freshToken.isEmpty) return;
-    if (freshToken == _syncedToken) return;
-
     final oldToken = _syncedToken;
-    final hasOld = oldToken != null && oldToken.isNotEmpty;
-    if (_pendingPrevToken == null && hasOld) {
+    if (oldToken == null || freshToken == oldToken) return;
+
+    if (_pendingPrevToken == null && oldToken.isNotEmpty) {
       _pendingPrevToken = oldToken;
     }
     _syncedToken = freshToken;
     _pendingSync = true;
     _saveState();
 
-    final effectivePrefs = prefs ?? _lastPrefs;
-    if (effectivePrefs == null) return;
-    _lastPrefs = effectivePrefs;
-    if (reminders != null) {
-      _lastReminders = List.from(reminders);
-    }
+    _applyRefreshFallbackPrefs(prefs, reminders, prefsVersionBefore);
+    if (_lastPrefs == null) return;
     await flushPendingSync();
   }
 
@@ -465,7 +511,7 @@ class WebPushRepository {
     if (oldToken != null) {
       await _executeRetryWrite(
         token: oldToken,
-        prevToken: null,
+        prevToken: _rotatedPrevFor(oldToken),
         want: const [],
         rem: '',
         drop: heldRem.join(','),

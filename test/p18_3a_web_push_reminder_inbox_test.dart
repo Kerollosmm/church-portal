@@ -57,6 +57,8 @@ class _MemInstallEnv implements InstallEnv {
 class _FakePushEnv implements PushEnv {
   String _perm;
   String? token;
+  Future<String?> Function()? onEnableAndGetToken;
+  Future<String?> Function()? onGetWebToken;
   final List<WebInboxItem> items;
   final Map<String, String> storage = {};
   final List<Map<String, Object?>> quietCalls = [];
@@ -65,6 +67,8 @@ class _FakePushEnv implements PushEnv {
   _FakePushEnv({
     String permission = 'granted',
     this.token = 'tok_initial_123',
+    this.onEnableAndGetToken,
+    this.onGetWebToken,
     List<WebInboxItem>? items,
   })  : _perm = permission,
         items = List<WebInboxItem>.from(items ?? const []);
@@ -90,13 +94,13 @@ class _FakePushEnv implements PushEnv {
     required String vapidKey,
     required Map<String, dynamic> firebaseConfig,
   }) async =>
-      token;
+      onEnableAndGetToken != null ? onEnableAndGetToken!() : token;
   @override
   Future<String?> getWebToken({
     required String vapidKey,
     required Map<String, dynamic> firebaseConfig,
   }) async =>
-      token;
+      onGetWebToken != null ? onGetWebToken!() : token;
   @override
   Future<bool> deleteWebToken({required Map<String, dynamic> firebaseConfig}) async => true;
   @override
@@ -192,6 +196,48 @@ Widget _buildRouterApp({
       routerConfig: router,
     ),
   );
+}
+
+Future<ProviderContainer> _pumpReminderSheetOpener(
+  WidgetTester tester, {
+  required _FakePushEnv env,
+}) async {
+  final installEnv = _MemInstallEnv();
+  final now = CairoTime.at(2027, 1, 6, 8 * 60).toUtc();
+  final startsAt = CairoTime.at(2027, 1, 7, 9 * 60).toUtc();
+
+  await tester.pumpWidget(_buildRouterApp(
+    pushEnv: env,
+    installEnv: installEnv,
+    locale: const Locale('en'),
+    now: now,
+    home: Scaffold(
+      body: Builder(
+        builder: (ctx) => FilledButton(
+          onPressed: () => showReminderSheet(
+            ctx,
+            eventKey: 'lit-sun',
+            occurrence: '2027-01-07',
+            title: const {'ar': 'قداس الأحد', 'en': 'Sunday Liturgy'},
+            startsAt: startsAt,
+            isWeb: true,
+          ),
+          child: const Text('OPEN_SHEET'),
+        ),
+      ),
+    ),
+  ));
+  await tester.pumpAndSettle();
+
+  final container = ProviderScope.containerOf(tester.element(find.text('OPEN_SHEET')));
+  container.read(pushPrefsProvider.notifier).clearAll();
+  await tester.pumpAndSettle();
+
+  await tester.tap(find.text('OPEN_SHEET'));
+  await tester.pumpAndSettle();
+  await tester.ensureVisible(find.byKey(const Key('remindEnableAndSaveBtn')));
+  await tester.pumpAndSettle();
+  return container;
 }
 
 void main() {
@@ -414,6 +460,135 @@ void main() {
       expect(writes.single['prevToken'], 'tok_old');
       expect(repo2.pendingPrevToken, isNull);
     });
+
+    test('earlier flush completion for token A does not clear rotation recorded for token B', () async {
+      final env = _FakePushEnv(token: 'tok_A');
+      addTearDown(env.dispose);
+      final firstWriteGate = Completer<void>();
+      final writes = <Map<String, dynamic>>[];
+
+      final repo = WebPushRepository(
+        pushEnv: env,
+        batchWriter: (_, queueData, _, {bool isSetCount1 = false}) async {
+          writes.add(Map<String, dynamic>.from(queueData));
+          if (writes.length == 1) {
+            await firstWriteGate.future;
+          }
+        },
+      );
+      addTearDown(repo.dispose);
+
+      await repo.enable(vapidKey: 'vapid');
+      final prefs = PushPrefs(
+        types: const {NotifyType.announcements},
+        lang: 'en',
+        updatedAt: DateTime.utc(2026, 11, 10),
+      );
+      final flushAFuture = repo.syncPreferences(prefs: prefs, reminders: const [], immediate: true);
+      await Future<void>.delayed(Duration.zero);
+
+      env.token = 'tok_B';
+      final refreshFuture = repo.maybeRefreshTokenOnPushSurface(
+        vapidKey: 'vapid',
+        prefs: prefs,
+        reminders: const [],
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(repo.syncedToken, 'tok_B');
+      expect(repo.pendingPrevToken, 'tok_A');
+
+      firstWriteGate.complete();
+      await flushAFuture;
+      await refreshFuture;
+
+      expect(writes, hasLength(2));
+      expect(writes[0]['token'], 'tok_A');
+      expect(writes[1]['token'], 'tok_B');
+      expect(writes[1]['prevToken'], 'tok_A');
+      expect(repo.pendingPrevToken, isNull);
+    });
+
+    test('maybeRefreshTokenOnPushSurface preserves newer opt-out recorded while getWebToken waits', () async {
+      final tokenGate = Completer<String?>();
+      final env = _FakePushEnv(
+        token: 'tok_A',
+        onGetWebToken: () => tokenGate.future,
+      );
+      addTearDown(env.dispose);
+      final writes = <Map<String, dynamic>>[];
+
+      final repo = WebPushRepository(
+        pushEnv: env,
+        batchWriter: (_, queueData, _, {bool isSetCount1 = false}) async {
+          writes.add(Map<String, dynamic>.from(queueData));
+        },
+      );
+      addTearDown(repo.dispose);
+
+      await repo.enable(vapidKey: 'vapid');
+      final optedIn = PushPrefs(
+        types: const {NotifyType.announcements},
+        lang: 'en',
+        updatedAt: DateTime.utc(2026, 11, 10, 10),
+      );
+      final refreshFuture = repo.maybeRefreshTokenOnPushSurface(
+        vapidKey: 'vapid',
+        prefs: optedIn,
+        reminders: const [],
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      final optedOut = PushPrefs(
+        types: const {},
+        lang: 'en',
+        updatedAt: DateTime.utc(2026, 11, 10, 10),
+      );
+      await repo.syncPreferences(prefs: optedOut, reminders: const [], immediate: true);
+      writes.clear();
+
+      tokenGate.complete('tok_B');
+      await refreshFuture;
+
+      expect(writes, hasLength(1));
+      expect(writes.single['token'], 'tok_B');
+      expect(writes.single['prevToken'], 'tok_A');
+      expect(writes.single['want'], isEmpty);
+    });
+
+    test('unsubscribeAll forwards pendingPrevToken after failed rotation so old token is also unsubscribed', () async {
+      final env = _FakePushEnv(token: 'tok_A');
+      addTearDown(env.dispose);
+      var failWrites = true;
+      final writes = <Map<String, dynamic>>[];
+
+      final repo = WebPushRepository(
+        pushEnv: env,
+        batchWriter: (_, queueData, _, {bool isSetCount1 = false}) async {
+          if (failWrites) throw UnsupportedError('simulated failure');
+          writes.add(Map<String, dynamic>.from(queueData));
+        },
+      );
+      addTearDown(repo.dispose);
+
+      await repo.enable(vapidKey: 'vapid');
+      env.token = 'tok_B';
+      await repo.maybeRefreshTokenOnPushSurface(
+        vapidKey: 'vapid',
+        prefs: PushPrefs(types: const {NotifyType.announcements}, updatedAt: DateTime.utc(2026, 11, 10)),
+        reminders: const [],
+      );
+      expect(repo.syncedToken, 'tok_B');
+      expect(repo.pendingPrevToken, 'tok_A');
+
+      failWrites = false;
+      await repo.unsubscribeAll();
+
+      expect(writes, hasLength(1));
+      expect(writes.single['token'], 'tok_B');
+      expect(writes.single['prevToken'], 'tok_A');
+      expect(writes.single['want'], isEmpty);
+      expect(repo.pendingPrevToken, isNull);
+    });
   });
 
   group('P18-3a Reminder opt-in sync & non-blocking save (7e6ed826 & 81cf9ff8)', () {
@@ -421,46 +596,12 @@ void main() {
         (tester) async {
       final env = _FakePushEnv(permission: 'default', token: 'tok_rem_1');
       addTearDown(env.dispose);
-      final installEnv = _MemInstallEnv();
       final writes = <Map<String, dynamic>>[];
       WebPushRepository.debugBatchWriter = (_, queueData, _, {bool isSetCount1 = false}) async {
         writes.add(Map<String, dynamic>.from(queueData));
       };
 
-      final now = CairoTime.at(2027, 1, 6, 8 * 60).toUtc();
-      final startsAt = CairoTime.at(2027, 1, 7, 9 * 60).toUtc();
-
-      await tester.pumpWidget(_buildRouterApp(
-        pushEnv: env,
-        installEnv: installEnv,
-        locale: const Locale('en'),
-        now: now,
-        home: Scaffold(
-          body: Builder(
-            builder: (ctx) => FilledButton(
-              onPressed: () => showReminderSheet(
-                ctx,
-                eventKey: 'lit-sun',
-                occurrence: '2027-01-07',
-                title: const {'ar': 'قداس الأحد', 'en': 'Sunday Liturgy'},
-                startsAt: startsAt,
-                isWeb: true,
-              ),
-              child: const Text('OPEN_SHEET'),
-            ),
-          ),
-        ),
-      ));
-      await tester.pumpAndSettle();
-
-      final container = ProviderScope.containerOf(tester.element(find.text('OPEN_SHEET')));
-      container.read(pushPrefsProvider.notifier).clearAll();
-      await tester.pumpAndSettle();
-
-      await tester.tap(find.text('OPEN_SHEET'));
-      await tester.pumpAndSettle();
-      await tester.ensureVisible(find.byKey(const Key('remindEnableAndSaveBtn')));
-      await tester.pumpAndSettle();
+      final container = await _pumpReminderSheetOpener(tester, env: env);
       await tester.tap(find.byKey(const Key('remindEnableAndSaveBtn')));
       await tester.pumpAndSettle();
 
@@ -471,53 +612,65 @@ void main() {
       expect(writes.single['rem'], contains('web_rem_lit-sun_20270107_60_en'));
     });
 
-    testWidgets('web opt-in still saves reminder locally and shows remindSyncFailed when sync fails',
+    testWidgets('web opt-in still saves reminder locally and shows remindEnableFailed when enable returns null',
         (tester) async {
       final env = _FakePushEnv(permission: 'default', token: null);
       addTearDown(env.dispose);
-      final installEnv = _MemInstallEnv();
       WebPushRepository.debugBatchWriter = (_, _, _, {bool isSetCount1 = false}) async {};
 
-      final now = CairoTime.at(2027, 1, 6, 8 * 60).toUtc();
-      final startsAt = CairoTime.at(2027, 1, 7, 9 * 60).toUtc();
-
-      await tester.pumpWidget(_buildRouterApp(
-        pushEnv: env,
-        installEnv: installEnv,
-        locale: const Locale('en'),
-        now: now,
-        home: Scaffold(
-          body: Builder(
-            builder: (ctx) => FilledButton(
-              onPressed: () => showReminderSheet(
-                ctx,
-                eventKey: 'lit-sun',
-                occurrence: '2027-01-07',
-                title: const {'ar': 'قداس الأحد', 'en': 'Sunday Liturgy'},
-                startsAt: startsAt,
-                isWeb: true,
-              ),
-              child: const Text('OPEN_SHEET'),
-            ),
-          ),
-        ),
-      ));
+      final container = await _pumpReminderSheetOpener(tester, env: env);
+      await tester.tap(find.byKey(const Key('remindEnableAndSaveBtn')));
       await tester.pumpAndSettle();
 
-      final container = ProviderScope.containerOf(tester.element(find.text('OPEN_SHEET')));
-      container.read(pushPrefsProvider.notifier).clearAll();
-      await tester.pumpAndSettle();
+      expect(container.read(userRemindersProvider), hasLength(1));
+      expect(find.text(reminderSheetStrings['remindEnableFailed']![1]), findsOneWidget);
+      expect(find.text(reminderSheetStrings['remindSyncFailed']![1]), findsNothing);
+      expect(find.text(reminderSheetStrings['remindStorageError']![1]), findsNothing);
+    });
 
-      await tester.tap(find.text('OPEN_SHEET'));
-      await tester.pumpAndSettle();
-      await tester.ensureVisible(find.byKey(const Key('remindEnableAndSaveBtn')));
-      await tester.pumpAndSettle();
+    testWidgets('web opt-in shows remindSyncFailed when token exists but topic sync fails', (tester) async {
+      final env = _FakePushEnv(permission: 'default', token: 'tok_rem_fail');
+      addTearDown(env.dispose);
+      WebPushRepository.debugBatchWriter = (_, _, _, {bool isSetCount1 = false}) async {
+        throw UnsupportedError('simulated worker failure');
+      };
+
+      final container = await _pumpReminderSheetOpener(tester, env: env);
       await tester.tap(find.byKey(const Key('remindEnableAndSaveBtn')));
       await tester.pumpAndSettle();
 
       expect(container.read(userRemindersProvider), hasLength(1));
       expect(find.text(reminderSheetStrings['remindSyncFailed']![1]), findsOneWidget);
-      expect(find.text(reminderSheetStrings['remindStorageError']![1]), findsNothing);
+      expect(find.text(reminderSheetStrings['remindEnableFailed']![1]), findsNothing);
+    });
+
+    testWidgets('web opt-in reconciles opt-out preferences changed while repo.enable awaits token',
+        (tester) async {
+      final enableGate = Completer<String?>();
+      final env = _FakePushEnv(
+        permission: 'default',
+        token: null,
+        onEnableAndGetToken: () => enableGate.future,
+      );
+      addTearDown(env.dispose);
+      final writes = <Map<String, dynamic>>[];
+      WebPushRepository.debugBatchWriter = (_, queueData, _, {bool isSetCount1 = false}) async {
+        writes.add(Map<String, dynamic>.from(queueData));
+      };
+
+      final container = await _pumpReminderSheetOpener(tester, env: env);
+      await tester.tap(find.byKey(const Key('remindEnableAndSaveBtn')));
+      await tester.pump();
+
+      // User disables notifications while repo.enable is still awaiting token creation.
+      container.read(pushPrefsProvider.notifier).clearAll();
+      enableGate.complete('tok_reconciled');
+      await tester.pumpAndSettle();
+
+      expect(writes, hasLength(1));
+      expect(writes.single['want'], isEmpty);
+      expect(writes.single['rem'], isEmpty);
+      expect(env.quietCalls, isEmpty);
     });
   });
 
