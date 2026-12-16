@@ -804,11 +804,18 @@ service cloud.firestore {
         && stampOk(d);
     }
 
-    // settings/assistant (ADR-029, ADR-198): the "Ask the church" assistant's
-    // model, persona, topics, refusal / welcome texts, suggestions and client-side
-    // limits (= AssistantLimits in lib/domain/assistant_settings.dart).
-    // Blank text / null number = the code default. The model is '' or a
-    // Gemini id (gemini-…, lower-case letters, digits, dots, hyphens).
+    // Up to 3 non-empty suggestion lines (ADR-216, matches AssistantLimits.maxSuggestions).
+    function validSuggestions(s) {
+      return s.matches('^[ \\t\\r\\n]*([^ \\t\\r\\n][^\\r\\n]*(\\r?\\n[ \\t\\r\\n]*[^ \\t\\r\\n][^\\r\\n]*){0,2}[ \\t\\r\\n]*)?$');
+    }
+
+    // settings/assistant (ADR-029, ADR-198, ADR-216): the "Ask the church"
+    // assistant's model, persona, topics, refusal / welcome texts, suggestions
+    // and client-side limits (= AssistantLimits in lib/domain/assistant_settings.dart).
+    // Blank text / null number = the code default. The model is '' or a non-retired
+    // Gemini id (gemini-…, excluding 1.x / 2.x). Strict checks on model,
+    // sourceDomains, perDay/perDaySeason, and suggestion line counts are gated
+    // on changedKeys so editors updating copy on a legacy doc are not blocked.
     // Active editors may update copy / prompt / suggestion keys; model,
     // sourceDomains, numeric limits, and exceptionalSeasons stay owner-only.
     function validAssistant(d) {
@@ -819,14 +826,22 @@ service cloud.firestore {
                               'exceptionalSeasons', 'perSession', 'updatedAt', 'updatedBy'])
         && (!changed.hasAny(ownerOnlyAssistantKeys()) || hasOwnerRole())
         && str(d, 'model', 60) && d.get('model', '').matches('(gemini-[a-z0-9][a-z0-9.-]{0,52})?')
+        && (!('model' in changed) || !d.get('model', '').matches('gemini-[12][.-].*'))
         && str(d, 'instructions', 4000) && str(d, 'topics', 2000)
         && str(d, 'refusalAr', 500) && str(d, 'refusalEn', 500)
         && str(d, 'welcomeAr', 500) && str(d, 'welcomeEn', 500)
         && str(d, 'suggestionsAr', 300) && str(d, 'suggestionsEn', 300)
+        && (!('suggestionsAr' in changed) || validSuggestions(d.get('suggestionsAr', '')))
+        && (!('suggestionsEn' in changed) || validSuggestions(d.get('suggestionsEn', '')))
         && str(d, 'faithReplyAr', 300) && str(d, 'faithReplyEn', 300) && optBool(d, 'mentionUnconfirmed')
         && optBool(d, 'showSuggestions')
         && str(d, 'sourceDomains', 300) && d.get('sourceDomains', '').matches('[a-z0-9., -]*')
+        && (!('sourceDomains' in changed)
+            || d.get('sourceDomains', '').matches('(| *[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+(( *, *| +)[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+)* *)'))
         && optInt(d, 'perDay', 1, 100) && optInt(d, 'perDaySeason', 1, 100)
+        && (!changed.hasAny(['perDay', 'perDaySeason'])
+            || d.get('perDaySeason', null) == null
+            || d.perDaySeason > (d.get('perDay', null) == null ? 3 : d.perDay))
         // ADR-051: the season keys that raise the daily limit (missing = the code defaults).
         && (d.get('exceptionalSeasons', null) == null
             || (d.exceptionalSeasons is list && d.exceptionalSeasons.size() <= 14
