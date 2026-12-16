@@ -18,7 +18,7 @@ import '../../domain/today.dart';
 import '../../state/providers.dart';
 import 'a11y.dart' show userMotionPaused;
 import 'cards.dart'
-    show AddToCalendarButton, actionSemanticLabel, calendarEndsAt, calendarLocation, compactShareButton, liturgyCalendarButton, safeIcsFilename, shareCardText;
+    show CalendarExportData, EventCardLongPress, actionSemanticLabel, calendarEndsAt, calendarLocation, compactShareButton, liturgyCalendarData, safeIcsFilename, shareCardText, showEventCardMenu;
 import 'common.dart';
 import 'golden.dart' show mobileMotionSuppressed;
 import 'program_details.dart';
@@ -381,6 +381,7 @@ class TopEventCard extends ConsumerWidget {
         compactShareButton(context, key: const Key('topEventShareButton'), title: title, onTap: shareTopEvent),
       ]),
     ];
+    CalendarExportData? calendarData;
     if (ev != null) {
       final speaker = context.pick(ev.speakerAr, ev.speakerEn).trim();
       final topic = context.pick(ev.topicAr, ev.topicEn).trim();
@@ -428,6 +429,11 @@ class TopEventCard extends ConsumerWidget {
         final day = ref.watch(nowProvider.select((n) => ev.reminderDay(n.value ?? DateTime.now())));
         final startsAt = CairoTime.at(day.year, day.month, day.day, m);
         final endsAt = calendarEndsAt(startsAt, startMinutes: m, endMinutes: parseHm(ev.end));
+        calendarData = CalendarExportData(
+          uid: 'event-${ev.id}-${isoDate(day)}@maximos-domadios', title: title, startsAt: startsAt, endsAt: endsAt,
+          description: shareableUrlForPath(link.isNotEmpty && internal ? link : '/', english: !context.isAr),
+          location: calendarLocation(context, contactSettings), filename: safeIcsFilename('event_${ev.id}', fallback: 'event'),
+        );
         children.add(actionWrap([
           RemindMeButton(
             eventKey: EventKey.dayEvent(ev.id),
@@ -437,16 +443,6 @@ class TopEventCard extends ConsumerWidget {
             startsAt: startsAt,
             endsAt: parseHm(ev.end) == null ? null : endsAt,
             recurring: false,
-          ),
-          AddToCalendarButton(
-            key: const Key('topEventCalendarButton'),
-            uid: 'event-${ev.id}-${isoDate(day)}@maximos-domadios',
-            title: title,
-            startsAt: startsAt,
-            endsAt: endsAt,
-            description: shareableUrlForPath(link.isNotEmpty && internal ? link : '/', english: !context.isAr),
-            location: calendarLocation(context, contactSettings),
-            filename: safeIcsFilename('event_${ev.id}', fallback: 'event'),
           ),
         ]));
       }
@@ -458,6 +454,10 @@ class TopEventCard extends ConsumerWidget {
       final servicePath = o.liturgy.seasonKey != null
           ? '/mass-schedule?season=1&highlight=${Uri.encodeQueryComponent(o.liturgy.id)}'
           : '/mass-schedule?highlight=${Uri.encodeQueryComponent(o.liturgy.id)}';
+      calendarData = liturgyCalendarData(
+        context, l: o.liturgy, startsAt: o.start, endsAt: o.end, recurUntil: recurUntil,
+        settings: contactSettings, place: servicePlace(context, features.programOptions, o.liturgy), descriptionPath: servicePath,
+      );
       children.add(Padding(padding: const EdgeInsets.only(top: 6), child: TimeRangeText(o.liturgy.start, o.liturgy.end)));
       children.add(KeyedSubtree(key: const Key('topEventProgramme'), child: ProgramDetails(o.liturgy.program)));
       children.add(actionWrap([
@@ -471,17 +471,6 @@ class TopEventCard extends ConsumerWidget {
           endsAt: o.end,
           recurring: isWeekly,
           recurUntil: recurUntil,
-        ),
-        liturgyCalendarButton(
-          context,
-          key: const Key('topEventCalendarButton'),
-          l: o.liturgy,
-          startsAt: o.start,
-          endsAt: o.end,
-          recurUntil: recurUntil,
-          settings: contactSettings,
-          place: servicePlace(context, features.programOptions, o.liturgy),
-          descriptionPath: servicePath,
         ),
       ]));
     } else {
@@ -505,7 +494,7 @@ class TopEventCard extends ConsumerWidget {
         ], spacing: 12));
       }
     }
-    return Container(
+    final card = Container(
       key: const Key('topEventCard'),
       margin: const EdgeInsets.only(bottom: 12),
       padding: const EdgeInsets.fromLTRB(18, 14, 18, 14),
@@ -528,6 +517,10 @@ class TopEventCard extends ConsumerWidget {
         const SizedBox(width: 12),
         Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: children)),
       ]),
+    );
+    return EventCardLongPress(
+      onLongPress: () => showEventCardMenu(context, title: title, calendar: calendarData, onShare: shareTopEvent),
+      child: card,
     );
   }
 }

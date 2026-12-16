@@ -259,18 +259,31 @@ void main() {
     });
   });
 
-  group('P18-8b 1e29cfb7: AddToCalendarButton on NextMassCard and TopEventCard', () {
-    testWidgets('NextMassCard renders AddToCalendarButton', (tester) async {
+  group('P18-8b 1e29cfb7 (owner override): Long-press card menu replaces visible AddToCalendarButton', () {
+    testWidgets('NextMassCard hides visible AddToCalendarButton and opens >=48dp long-press menu', (tester) async {
       final router = _simpleRouter('/', {'/': (_) => const NextMassCard()});
       await tester.pumpWidget(_routedApp(router: router, overrides: const []));
       await tester.pumpAndSettle();
 
-      final btn = tester.widget<AddToCalendarButton>(find.byKey(const Key('nextMassCalendarButton')));
-      expect(btn.title, _wedMass.nameAr);
-      expect(btn.recurringWeekly, isTrue);
+      final hasVisibleBtn = find.byType(AddToCalendarButton).evaluate().isNotEmpty;
+      await tester.longPress(find.byType(NextMassCard));
+      await tester.pumpAndSettle();
+      final calTile = find.byKey(const Key('cardMenuAddToCalendar'));
+      final shareTile = find.byKey(const Key('cardMenuShare'));
+      expect(
+        {
+          'visibleBtn': hasVisibleBtn,
+          'calMenu': find.text('إضافة للتقويم').evaluate().length,
+          'shareMenu': shareTile.evaluate().length,
+          'calMin48': tester.getSize(calTile).height >= 48,
+          'shareMin48': tester.getSize(shareTile).height >= 48,
+        },
+        {'visibleBtn': false, 'calMenu': 1, 'shareMenu': 1, 'calMin48': true, 'shareMin48': true},
+      );
     });
 
-    testWidgets('TopEventCard renders AddToCalendarButton on both DayEvent and service branches', (tester) async {
+    testWidgets('TopEventCard hides visible AddToCalendarButton and opens long-press menu on DayEvent and service branches',
+        (tester) async {
       final dayEvent = DayEvent(
         id: 'ev-1',
         titleAr: 'نهضة الصوم',
@@ -290,7 +303,11 @@ void main() {
         ],
       ));
       await tester.pumpAndSettle();
-      expect(find.byKey(const Key('topEventCalendarButton')), findsOneWidget);
+      final evVisibleBtn = find.byType(AddToCalendarButton).evaluate().isNotEmpty;
+      await tester.longPress(find.byKey(const Key('topEventCard')));
+      await tester.pumpAndSettle();
+      final evHasMenu = find.byKey(const Key('cardMenuAddToCalendar')).evaluate().length == 1 &&
+          find.byKey(const Key('cardMenuShare')).evaluate().length == 1;
 
       final occ = LiturgyOccurrence(
         _wedMass,
@@ -308,7 +325,16 @@ void main() {
         ],
       ));
       await tester.pumpAndSettle();
-      expect(find.byKey(const Key('topEventCalendarButton')), findsOneWidget);
+      final svcVisibleBtn = find.byType(AddToCalendarButton).evaluate().isNotEmpty;
+      await tester.longPress(find.byKey(const Key('topEventCard')));
+      await tester.pumpAndSettle();
+      final svcHasMenu = find.byKey(const Key('cardMenuAddToCalendar')).evaluate().length == 1 &&
+          find.byKey(const Key('cardMenuShare')).evaluate().length == 1;
+
+      expect(
+        {'evBtn': evVisibleBtn, 'evMenu': evHasMenu, 'svcBtn': svcVisibleBtn, 'svcMenu': svcHasMenu},
+        {'evBtn': false, 'evMenu': true, 'svcBtn': false, 'svcMenu': true},
+      );
     });
   });
 
@@ -356,7 +382,7 @@ void main() {
       expect(validIcs.contains('RRULE:FREQ=WEEKLY;BYDAY=WE;UNTIL=20260712T205959Z'), isTrue);
     });
 
-    testWidgets('LiturgyCard hides Calendar button when last-day seasonal occurrence has passed', (tester) async {
+    testWidgets('LiturgyCard omits Calendar item in long-press menu when last-day seasonal occurrence has passed', (tester) async {
       final lastDayPassed = CairoTime.at(2026, 7, 11, 12 * 60);
       final router = _simpleRouter('/mass-schedule', {
         '/mass-schedule': (_) => LiturgyCard(liturgy: _seasonalWed, season: _apostlesSeason),
@@ -367,7 +393,16 @@ void main() {
         overrides: const [],
       ));
       await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('liturgyCalendar-ap-wed')), findsNothing);
+      await tester.longPress(find.byType(LiturgyCard));
+      await tester.pumpAndSettle();
+      expect(
+        {
+          'visibleBtn': find.byType(AddToCalendarButton).evaluate().isNotEmpty,
+          'calItem': find.byKey(const Key('cardMenuAddToCalendar')).evaluate().isNotEmpty,
+          'shareItem': find.byKey(const Key('cardMenuShare')).evaluate().isNotEmpty,
+        },
+        {'visibleBtn': false, 'calItem': false, 'shareItem': true},
+      );
     });
   });
 
