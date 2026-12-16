@@ -317,6 +317,21 @@ abstract class AdminBackend {
 
   /// Merges a few fields (visibility switch, message status).
   Future<void> update(String collection, String id, Map<String, dynamic> data);
+
+  /// Transactionally updates an existing document at [collection]/[id] only if
+  /// its stored `updatedAt` still matches [expectedUpdatedAt]. Throws
+  /// [StaleDocumentException] when another admin modified or deleted it.
+  ///
+  /// The default delegates to [update] so in-memory test backends keep
+  /// recording collection updates; [AdminRepository] uses [saveDocsFresh].
+  Future<void> updateFresh(
+    String collection,
+    String id,
+    Map<String, dynamic> data, {
+    required DateTime? expectedUpdatedAt,
+  }) =>
+      update(collection, id, data);
+
   Future<void> delete(String collection, String id);
 
   /// Atomically applies document updates and deletions in one WriteBatch.
@@ -868,6 +883,26 @@ class AdminRepository implements AdminBackend {
   @override
   Future<void> update(String collection, String id, Map<String, dynamic> data) =>
       db.collection(collection).doc(id).update(_stamp(data));
+
+  @override
+  Future<void> updateFresh(
+    String collection,
+    String id,
+    Map<String, dynamic> data, {
+    required DateTime? expectedUpdatedAt,
+  }) {
+    final path = '$collection/$id';
+    return saveDocsFresh([path], (current) {
+      if (isStaleDoc(
+        current[path],
+        expectedExists: true,
+        expectedUpdatedAt: expectedUpdatedAt,
+      )) {
+        throw StaleDocumentException(path);
+      }
+      return {path: data};
+    });
+  }
 
   @override
   Future<void> delete(String collection, String id) => db.collection(collection).doc(id).delete();

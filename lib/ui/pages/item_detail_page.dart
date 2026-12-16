@@ -8,6 +8,7 @@ import '../../core/l10n.dart';
 import '../../core/launch.dart';
 import '../../core/theme.dart';
 import '../../domain/cairo_time.dart';
+import '../../domain/contact_categories.dart';
 import '../../domain/features.dart';
 import '../../domain/image_style.dart';
 import '../../domain/item_detail.dart';
@@ -27,7 +28,7 @@ import '../widgets/program_details.dart';
 import '../widgets/remind_me.dart';
 import 'activities_page.dart' show activityIcon;
 import 'education_page.dart' show meetingGroupOf, stageLabels;
-import 'public_services_page.dart' show facilityIcon, hallBookingRoute;
+import 'public_services_page.dart' show facilityIcon;
 
 /// Public detail page of one item (`/church-education/<id>`, `/about/priests/<id>`…,
 /// ADR-020). Resolves the item from the collection stream the list page
@@ -644,17 +645,23 @@ class _DetailView extends ConsumerWidget {
   }) {
     final features = ref.watch(featuresProvider);
     final settings = features.enabled(Sections.contactInfo) ? ref.watch(settingsProvider).value : null;
+    final hallRoute = e.isHall && features.enabled(Sections.contactForm)
+        ? resolveHallBookingRoute(
+            ref.watch(contactSettingsProvider).value ?? ContactSettings.defaults,
+            weddingBookingOff: features.weddingBookingOff,
+          )
+        : null;
     final english = !context.isAr;
     final url = absoluteDetailUrl(kCanonicalOrigin, kind, id, english: english);
     return [
-      if (e.isHall && features.enabled(Sections.contactForm))
+      if (hallRoute != null)
         ActionChipButton(
           key: const Key('detailBookHall'),
           icon: Icons.event_available_rounded,
           label: context.tr('bookHall'),
           semanticLabel: actionSemanticLabel(context.tr('bookHall'), e.title),
           color: context.pal.primary,
-          onTap: () => context.go(hallBookingRoute),
+          onTap: () => context.go(hallRoute),
         ),
       if (nextStart != null && startMin != null)
         AddToCalendarButton(

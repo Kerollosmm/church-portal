@@ -28,6 +28,7 @@ class _QueuedContactRepo extends SeedRepository {
   bool verifyResult = false;
   int submitCount = 0;
   int verifyCalls = 0;
+  String? lastVerifiedMsgId;
   final List<Object> scriptedFailures = [];
 
   _QueuedContactRepo(super.seed);
@@ -48,8 +49,12 @@ class _QueuedContactRepo extends SeedRepository {
   }
 
   @override
-  Future<bool> verifyPendingContactWrites({Duration timeout = const Duration(seconds: 5)}) async {
+  Future<bool> verifyPendingContactWrites({
+    String? msgId,
+    Duration timeout = const Duration(seconds: 5),
+  }) async {
     verifyCalls++;
+    lastVerifiedMsgId = msgId;
     return verifyResult;
   }
 }
@@ -87,9 +92,9 @@ class _FakeSnapshotMetadata implements SnapshotMetadata {
   @override
   final bool hasPendingWrites;
   @override
-  final bool isFromCache = true;
+  final bool isFromCache;
 
-  const _FakeSnapshotMetadata({required this.hasPendingWrites});
+  const _FakeSnapshotMetadata({required this.hasPendingWrites, this.isFromCache = true});
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -116,6 +121,9 @@ class _FakeDocSnapshot implements DocumentSnapshot<Map<String, dynamic>> {
 class _FakeDocCacheState {
   bool existsInCache = false;
   bool pendingInCache = false;
+  bool existsOnServer = false;
+  bool pendingOnServer = false;
+  Object? serverError;
 }
 
 // ignore: subtype_of_sealed_class
@@ -130,6 +138,17 @@ class _FakeDocRef implements DocumentReference<Map<String, dynamic>> {
 
   @override
   Future<DocumentSnapshot<Map<String, dynamic>>> get([GetOptions? options]) async {
+    if (options?.source == Source.server) {
+      if (cacheState.serverError != null) throw cacheState.serverError!;
+      return _FakeDocSnapshot(
+        exists: cacheState.existsOnServer,
+        metadata: _FakeSnapshotMetadata(
+          hasPendingWrites: cacheState.pendingOnServer,
+          isFromCache: false,
+        ),
+        data: cacheState.existsOnServer ? {'message': 'hi'} : null,
+      );
+    }
     return _FakeDocSnapshot(
       exists: cacheState.existsInCache,
       metadata: _FakeSnapshotMetadata(hasPendingWrites: cacheState.pendingInCache),
@@ -325,7 +344,8 @@ void main() {
       expect(result!.isQueuedOffline, isFalse);
     });
 
-    test('verifyPendingContactWrites returns false offline or on timeout, and true when online & flushed', () async {
+    test('verifyPendingContactWrites requires msgId and server doc existence (false offline/timeout/missing/denied)',
+        () async {
       final seed = _loadSeed();
       final msgDoc = _FakeDocRef('m1', 'contact_messages/m1');
       final rateDoc = _FakeDocRef('contact_rate', 'meta/contact_rate');
@@ -338,14 +358,33 @@ void main() {
       var offline = true;
       final repo = FirestoreRepository(db, seed, isOffline: () => offline);
 
-      expect(await repo.verifyPendingContactWrites(timeout: const Duration(milliseconds: 20)), isFalse);
+      expect(await repo.verifyPendingContactWrites(msgId: 'm1', timeout: const Duration(milliseconds: 20)), isFalse);
 
       offline = false;
-      db.waitForPendingCompleter = Completer<void>(); // hangs
+      // Missing or empty msgId cannot be verified on server.
       expect(await repo.verifyPendingContactWrites(timeout: const Duration(milliseconds: 20)), isFalse);
+      expect(await repo.verifyPendingContactWrites(msgId: '   ', timeout: const Duration(milliseconds: 20)), isFalse);
+
+      db.waitForPendingCompleter = Completer<void>(); // hangs
+      expect(await repo.verifyPendingContactWrites(msgId: 'm1', timeout: const Duration(milliseconds: 20)), isFalse);
 
       db.waitForPendingCompleter = Completer<void>()..complete();
-      expect(await repo.verifyPendingContactWrites(timeout: const Duration(milliseconds: 50)), isTrue);
+      // Server does not have the doc (e.g. rules silently dropped queued write).
+      msgDoc.cacheState.existsOnServer = false;
+      expect(await repo.verifyPendingContactWrites(msgId: 'm1', timeout: const Duration(milliseconds: 50)), isFalse);
+
+      // Server read rejected with permission-denied -> cannot prove delivery, returns false.
+      msgDoc.cacheState.serverError = FirebaseException(
+        plugin: 'cloud_firestore',
+        code: 'permission-denied',
+        message: 'Missing or insufficient permissions',
+      );
+      expect(await repo.verifyPendingContactWrites(msgId: 'm1', timeout: const Duration(milliseconds: 50)), isFalse);
+
+      // Server confirms doc exists with no pending writes -> true.
+      msgDoc.cacheState.serverError = null;
+      msgDoc.cacheState.existsOnServer = true;
+      expect(await repo.verifyPendingContactWrites(msgId: 'm1', timeout: const Duration(milliseconds: 50)), isTrue);
     });
   });
 
@@ -767,6 +806,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(repo.verifyCalls, 1);
+      expect(repo.lastVerifiedMsgId, 'prev-msg-2');
       expect(find.byKey(const Key('contactUnverifiedNotice')), findsNothing);
       final sp = await SharedPreferences.getInstance();
       expect(sp.getString(contactPendingMarkerKey), isNull);

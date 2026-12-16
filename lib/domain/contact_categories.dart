@@ -325,6 +325,40 @@ bool messageIsOpen(Map<String, dynamic> m) {
 String? bulkHandledStatusForMessage(Map<String, dynamic> m, {ContactSettings? settings, ContactCategory? category}) =>
     isBookingMessage(m, settings: settings, category: category) ? null : MessageStatus.handled;
 
+/// Resolves the `/contact` deep link for hall bookings from [settings],
+/// respecting [weddingBookingOff] (ADR-042). Returns `null` when no visible
+/// booking category is available.
+String? resolveHallBookingRoute(
+  ContactSettings settings, {
+  bool weddingBookingOff = false,
+}) {
+  final effective = weddingBookingOff ? settings.withoutWedding() : settings;
+  final bookingCats = [for (final c in effective.visible) if (c.isBooking) c];
+  if (bookingCats.isEmpty) return null;
+  var target = bookingCats.first;
+  for (final c in bookingCats) {
+    if (c.subtype('condolence') != null) {
+      target = c;
+      break;
+    }
+  }
+  final String? subtype;
+  if (target.subtype('condolence') != null) {
+    subtype = 'condolence';
+  } else if (target.subtypes.length == 1) {
+    subtype = target.subtypes.single.key;
+  } else {
+    subtype = null;
+  }
+  return Uri(
+    path: '/contact',
+    queryParameters: {
+      'category': target.slot,
+      'subtype': ?subtype,
+    },
+  ).toString();
+}
+
 /// A fresh subtype key for a row the admin adds (unique within [taken]).
 String newSubtypeKey(Iterable<String> taken) {
   final t = taken.toSet();

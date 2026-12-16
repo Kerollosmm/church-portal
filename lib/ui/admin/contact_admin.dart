@@ -100,6 +100,10 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
   Future<void> _save() async {
     if (_saving || !_form.currentState!.validate()) return;
     final messenger = ScaffoldMessenger.of(context);
+    if (_cats == null || !_cats!.any((c) => c.on)) {
+      messenger.showSnackBar(SnackBar(content: Text(context.tr('catAtLeastOneVisible'))));
+      return;
+    }
     final saved = context.tr('saved');
     final failed = context.tr('saveFailed', {'e': '{e}'});
     final isAr = context.isAr;
@@ -160,7 +164,8 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
     );
     if (!ok || !mounted || _cats == null) return;
     final idx = _cats!.indexWhere((item) => item.slot == slot);
-    if (idx < 0 || _cats!.length <= 1) return;
+    final visibleAfter = _cats!.where((item) => item.slot != slot && item.on).length;
+    if (idx < 0 || _cats!.length <= 1 || visibleAfter < 1) return;
     setState(() {
       _retired.add(_cats!.removeAt(idx).slot);
       _dirty = true;
@@ -309,6 +314,9 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
 
   Widget _card(BuildContext context, int i, ContactCategory c) {
     final cats = _cats!;
+    final visibleCount = cats.where((item) => item.on).length;
+    final isLastVisible = c.on && visibleCount <= 1;
+    final canRemove = cats.length > 1 && !isLastVisible;
     String? req(String? v, int max) {
       final t = (v ?? '').trim();
       if (t.isEmpty) return context.tr('required');
@@ -357,12 +365,14 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
                         subtypes: v == ContactKinds.booking ? cats[i].subtypes : const [])),
           ),
           AdminStateSwitch(
+            key: ValueKey('catOn-${c.slot}'),
             contentPadding: EdgeInsets.zero,
             title: Text(context.tr('catShownOnForm')),
+            subtitle: isLastVisible ? Text(context.tr('catAtLeastOneVisible')) : null,
             value: c.on,
             onLabel: context.tr('switch_visible'),
             offLabel: context.tr('switch_hidden'),
-            onChanged: (v) => _edit(i, cats[i].copyWith(on: v)),
+            onChanged: isLastVisible ? null : (v) => _edit(i, cats[i].copyWith(on: v)),
           ),
           if (ContactKinds.anonymousCapable.contains(c.kind))
             AdminStateSwitch(
@@ -457,9 +467,12 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
             ]),
             TextButton.icon(
               key: ValueKey('removeCat-${c.slot}'),
-              onPressed: cats.length <= 1 ? null : () => _confirmRemoveCategory(i),
-              icon: Icon(Icons.delete_outline, color: context.pal.alert),
-              label: Text(context.tr('remove'), style: TextStyle(color: context.pal.alert)),
+              onPressed: canRemove ? () => _confirmRemoveCategory(i) : null,
+              icon: Icon(Icons.delete_outline, color: canRemove ? context.pal.alert : Theme.of(context).disabledColor),
+              label: Text(
+                context.tr('remove'),
+                style: TextStyle(color: canRemove ? context.pal.alert : Theme.of(context).disabledColor),
+              ),
             ),
           ]),
         ]),

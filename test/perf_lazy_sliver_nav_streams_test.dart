@@ -145,7 +145,11 @@ class _TrackingRepository implements ContentRepository {
   Future<ContactSubmitResult> submitContact(Map<String, dynamic> payload, {required String lang}) async =>
       ContactSubmitResult.sent;
   @override
-  Future<bool> verifyPendingContactWrites({Duration timeout = const Duration(seconds: 5)}) async => true;
+  Future<bool> verifyPendingContactWrites({
+    String? msgId,
+    Duration timeout = const Duration(seconds: 5),
+  }) async =>
+      true;
 }
 
 class _BuildCounter extends StatelessWidget {

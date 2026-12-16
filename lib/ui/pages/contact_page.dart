@@ -1043,6 +1043,9 @@ class _ContactFormState extends ConsumerState<ContactForm> {
     } else if (_status == null && _statusSummary == null && queue.phase == ContactQueuePhase.failed) {
       visibleStatus = const LocalizedMessage('contactQueuedFailed').resolve(context);
       visibleTone = _ContactStatusTone.error;
+    } else if (_status == null && _statusSummary == null && _errors.isEmpty && queue.phase == ContactQueuePhase.sent) {
+      visibleStatus = _confirmationMessage(queue.summary, cfg, rawCfg);
+      visibleTone = _ContactStatusTone.success;
     } else if (_statusSummary != null) {
       visibleStatus = _confirmationMessage(_statusSummary, cfg, rawCfg);
       visibleTone = _statusTone;
