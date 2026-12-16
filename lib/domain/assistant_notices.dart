@@ -1,4 +1,5 @@
 import 'cairo_time.dart';
+import 'custom_content.dart' show CustomCategory, CustomPage, resolvePublicLink;
 import 'features.dart';
 import 'models.dart';
 import 'season_preset.dart';
@@ -142,14 +143,27 @@ SeasonPresetNotice? resolveSeasonPresetNotice(
 }
 
 /// Resolves the assistant [HomeBannerNotice] from [features], honoring
-/// [FeatureSettings.showHomeBlock] and gating internal links via [FeatureSettings.routeEnabled].
-HomeBannerNotice? resolveHomeBannerNotice(FeatureSettings features) {
+/// [FeatureSettings.showHomeBlock] and gating internal links via [resolvePublicLink].
+HomeBannerNotice? resolveHomeBannerNotice(
+  FeatureSettings features, {
+  Iterable<CustomPage>? pages,
+  Iterable<CustomCategory>? categories,
+  Set<String>? pageSlugs,
+  Set<String>? categorySlugs,
+}) {
   if (!features.showHomeBlock(HomeBlocks.banner)) return null;
   final ar = _clip(features.bannerAr.trim(), _bannerTextClip);
   final en = _clip(features.bannerEn.trim(), _bannerTextClip);
   if (ar.isEmpty && en.isEmpty) return null;
-  final rawLink = features.bannerLink.trim();
-  final link = _allowedBannerLink(features, rawLink);
+  final link = resolvePublicLink(
+        features.bannerLink,
+        features: features,
+        pages: pages,
+        categories: categories,
+        pageSlugs: pageSlugs,
+        categorySlugs: categorySlugs,
+      ) ??
+      '';
   return HomeBannerNotice(textAr: ar, textEn: en, link: link);
 }
 
@@ -161,13 +175,6 @@ Season? _findSeason(List<Season> seasons, SeasonPreset p) {
     if (p.seasonKey.isNotEmpty && s.key == p.seasonKey) return s;
   }
   return null;
-}
-
-String _allowedBannerLink(FeatureSettings features, String rawLink) {
-  if (rawLink.isEmpty) return '';
-  final isInternal = rawLink.startsWith('/') && !rawLink.startsWith('//');
-  if (isInternal) return features.routeEnabled(rawLink) ? rawLink : '';
-  return rawLink;
 }
 
 String _bi(String ar, String en, {String fallback = ''}) {

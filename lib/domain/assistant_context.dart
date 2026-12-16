@@ -59,16 +59,33 @@ class AssistantPromptData {
   final SynaxariumData synaxarium;
 }
 
+typedef _PublicSlugs = ({Set<String> pages, Set<String> categories});
+
+_PublicSlugs _publicSlugs(List<CustomPage> pages, List<CustomCategory> categories, DateTime? now) => (
+      pages: {for (final p in publicPages(pages, now: now)) p.slug},
+      categories: {for (final c in publicCategories(categories)) c.slug},
+    );
+
+String _allowedLink(String raw, FeatureSettings f, _PublicSlugs? slugs) =>
+    resolvePublicLink(
+      raw,
+      features: f,
+      pageSlugs: slugs?.pages,
+      categorySlugs: slugs?.categories,
+    ) ??
+    '';
+
 /// Builds the grounding system instruction for the "Ask the church"
 /// assistant from the current portal content.
 String buildAssistantInstruction(AssistantPromptData data) {
   final cairoNow = CairoTime.fromInstant(data.now);
+  final slugs = _publicSlugs(data.pages, data.categories, data.now);
   final b = StringBuffer();
   _appendScopeAndTopics(b, data);
   _appendGroundingRules(b, data, cairoNow);
-  _appendContactsAndAlerts(b, data);
+  _appendContactsAndAlerts(b, data, slugs);
   _appendSchedules(b, data, cairoNow);
-  _appendCommunitySections(b, data, cairoNow);
+  _appendCommunitySections(b, data, cairoNow, slugs);
   return b.toString();
 }
 
@@ -233,7 +250,7 @@ void _appendGroundingRules(StringBuffer b, AssistantPromptData d, tz.TZDateTime 
     );
 }
 
-void _appendContactsAndAlerts(StringBuffer b, AssistantPromptData d) {
+void _appendContactsAndAlerts(StringBuffer b, AssistantPromptData d, _PublicSlugs slugs) {
   final f = d.features;
   final settings = d.settings;
   b
@@ -254,15 +271,19 @@ void _appendContactsAndAlerts(StringBuffer b, AssistantPromptData d) {
   // The [UNCONFIRMED] handling is the single conditional rule in Grounding
   // (ADR-030, Codex): no second, contradicting instruction here.
   if (f.enabled(Sections.alerts)) {
-    _appendAlerts(b, d);
+    _appendAlerts(b, d, slugs);
   }
-  _appendHomeBanner(b, f);
+  _appendHomeBanner(b, f, slugs);
   _liveStream(b, f, d.now);
-  _dayEvents(b, f, d.now);
+  _dayEvents(b, f, d.now, slugs: slugs);
 }
 
-void _appendHomeBanner(StringBuffer b, FeatureSettings f) {
-  final banner = resolveHomeBannerNotice(f);
+void _appendHomeBanner(StringBuffer b, FeatureSettings f, _PublicSlugs slugs) {
+  final banner = resolveHomeBannerNotice(
+    f,
+    pageSlugs: slugs.pages,
+    categorySlugs: slugs.categories,
+  );
   if (banner == null) return;
   for (final line in banner.promptLines()) {
     b.writeln(line);
@@ -277,7 +298,7 @@ void _appendSocialContacts(StringBuffer b, ChurchSettings settings) {
   if (settings.instagram.isNotEmpty) b.writeln('Instagram: ${settings.instagram}');
 }
 
-void _appendAlerts(StringBuffer b, AssistantPromptData d) {
+void _appendAlerts(StringBuffer b, AssistantPromptData d, _PublicSlugs slugs) {
   final current = visibleAlerts(d.alerts, d.now);
   if (current.isEmpty) return;
   b
@@ -285,9 +306,10 @@ void _appendAlerts(StringBuffer b, AssistantPromptData d) {
     ..writeln('## Current announcements');
   for (final a in current) {
     final body = _bi(a.bodyAr, a.bodyEn);
+    final link = _allowedLink(a.link ?? '', d.features, slugs);
     b.writeln(
       '- ${_bi(a.titleAr, a.titleEn)}${body.isNotEmpty ? ': $body' : ''}'
-      '${(a.link ?? '').isNotEmpty ? ' Link: ${a.link}' : ''}',
+      '${link.isNotEmpty ? ' Link: $link' : ''}',
     );
   }
 }
@@ -507,7 +529,7 @@ String _seasonScheduleLabel(Season s, SeasonMode mode, bool hidesToday) {
       : '[ADDITIVE — regular services continue]';
 }
 
-void _appendCommunitySections(StringBuffer b, AssistantPromptData d, tz.TZDateTime cairoNow) {
+void _appendCommunitySections(StringBuffer b, AssistantPromptData d, tz.TZDateTime cairoNow, _PublicSlugs slugs) {
   _appendMeetings(b, d, cairoNow);
   _appendActivities(b, d);
   _appendFacilities(b, d);
@@ -524,6 +546,7 @@ void _appendCommunitySections(StringBuffer b, AssistantPromptData d, tz.TZDateTi
     d.pages,
     d.now,
     mentionUnconfirmed: d.assistant.mentionUnconfirmed,
+    slugs: slugs,
   );
 }
 
@@ -768,7 +791,7 @@ String assistantProgrammeSignature({
 /// Church events of the day (`settings/features.dayEvents`, ADR-040), today
 /// and the next 7 days, while the home «حدث اليوم» card is on (ADR-045,
 /// revival sim B3: speaker, topic and links of tonight's event).
-void _dayEvents(StringBuffer b, FeatureSettings f, DateTime now) {
+void _dayEvents(StringBuffer b, FeatureSettings f, DateTime now, {_PublicSlugs? slugs}) {
   if (!f.today.topEvent) return;
   final c = CairoTime.fromInstant(now);
   final today = DateTime.utc(c.year, c.month, c.day);
@@ -788,8 +811,7 @@ void _dayEvents(StringBuffer b, FeatureSettings f, DateTime now) {
     final speaker = _bi(e.speakerAr.trim(), e.speakerEn.trim());
     final topic = _bi(e.topicAr.trim(), e.topicEn.trim());
     final note = _bi(_clip(e.noteAr.trim(), 300), _clip(e.noteEn.trim(), 300));
-    final internal = e.link.startsWith('/') && !e.link.startsWith('//');
-    final link = internal && !f.routeEnabled(e.link) ? '' : e.link;
+    final link = _allowedLink(e.link, f, slugs);
     final pdfLabel = _bi(e.attachmentLabelAr.trim(), e.attachmentLabelEn.trim());
     b.writeln(
       '- $when: ${_bi(e.titleAr.trim(), e.titleEn.trim())}'
@@ -813,74 +835,172 @@ void _customContent(
   List<CustomPage> pages,
   DateTime? now, {
   bool mentionUnconfirmed = true,
+  _PublicSlugs? slugs,
 }) {
+  final resolvedSlugs = slugs ?? _publicSlugs(pages, categories, now);
   if (f.enabled(Sections.customSections)) {
+    final ctx = (f: f, slugs: resolvedSlugs, mentionUnconfirmed: mentionUnconfirmed);
     for (final c in publicCategories(categories).take(_maxCustomCategories)) {
-      final items = entriesOf(c.id, entries, now: now);
-      final intro = _bi(_clip(c.introAr, 300), _clip(c.introEn, 300));
-      b
-        ..writeln()
-        ..writeln('## ${_bi(c.nameAr, c.nameEn)} (page ${categoryPath(c.slug)})');
-      if (intro.isNotEmpty) b.writeln(intro);
-      for (final e in items.take(_maxCustomItems)) {
-        final desc = _bi(_clip(e.descAr, 300), _clip(e.descEn, 300));
-        final label = _bi(e.externalLabelAr, e.externalLabelEn);
-        b.writeln(
-          '- ${e.sample && mentionUnconfirmed ? '[UNCONFIRMED] ' : ''}${_bi(e.titleAr, e.titleEn)}${desc.isNotEmpty ? ': $desc' : ''}'
-          '${e.contactPhone.isNotEmpty ? '; phone ${e.contactPhone}' : ''}'
-          '${e.externalUrl.isNotEmpty ? '; ${label.isNotEmpty ? label : 'link'}: ${e.externalUrl}' : ''}',
-        );
-      }
+      _appendCustomCategory(b, c, entriesOf(c.id, entries, now: now), ctx);
     }
   }
   if (f.enabled(Sections.customPages)) {
     for (final p in publicPages(pages, now: now).take(_maxCustomPages)) {
-      final sub = _bi(p.subtitleAr, p.subtitleEn);
-      b
-        ..writeln()
-        ..writeln('## ${_bi(p.titleAr, p.titleEn)} (page ${customPagePath(p.slug)})');
-      if (sub.isNotEmpty) b.writeln(sub);
-      var budget = _pageTextBudget;
-      for (final x in p.blocks) {
-        if (x.isEmpty || x.type == BlockTypes.image) continue;
-        final String line;
-        if (x.type == BlockTypes.list) {
-          final items = [
-            for (final it in x.listItems)
-              _bi(_clip(it.ar, listItemMax), _clip(it.en, listItemMax)),
-          ].where((s) => s.isNotEmpty).toList();
-          if (items.isEmpty) continue;
-          line = '- ${items.join('; ')}';
-        } else if (x.type == BlockTypes.details) {
-          final d = x.details;
-          final summary = _bi(_clip(d.summaryAr, detailsSummaryMax), _clip(d.summaryEn, detailsSummaryMax));
-          final body = _bi(_clip(d.bodyAr, 400), _clip(d.bodyEn, 400));
-          if (summary.isEmpty && body.isEmpty) continue;
-          line = summary.isNotEmpty && body.isNotEmpty
-              ? '- $summary: $body'
-              : '- ${summary.isNotEmpty ? summary : body}';
-        } else {
-          final text = _bi(_clip(x.textAr.trim(), 400), _clip(x.textEn.trim(), 400));
-          line = switch (x.type) {
-            BlockTypes.donation => '- Donations:'
-                '${x.account.trim().isNotEmpty ? ' account ${x.account.trim()};' : ''}'
-                '${x.instapay.trim().isNotEmpty ? ' InstaPay ${x.instapay.trim()};' : ''}'
-                '${x.wallet.trim().isNotEmpty ? ' mobile wallet ${x.wallet.trim()};' : ''}'
-                '${text.isNotEmpty ? ' $text' : ''}',
-            BlockTypes.button || BlockTypes.link => '- ${text.isNotEmpty ? text : 'Link'}: ${x.url}',
-            BlockTypes.heading => '### $text',
-            _ => text,
-          };
-        }
-        if (line.trim().isEmpty) continue;
-        // Skip a block that does not fit; later short ones (donation, links)
-        // may still fit the budget.
-        if (budget - line.length < 0) continue;
-        budget -= line.length;
-        b.writeln(line);
-      }
+      _appendCustomPage(b, p, f, resolvedSlugs);
     }
   }
+}
+
+void _appendCustomCategory(
+  StringBuffer b,
+  CustomCategory c,
+  List<CategoryEntry> items,
+  ({FeatureSettings f, _PublicSlugs slugs, bool mentionUnconfirmed}) ctx,
+) {
+  final intro = _bi(_clip(c.introAr, 300), _clip(c.introEn, 300));
+  b
+    ..writeln()
+    ..writeln('## ${_bi(c.nameAr, c.nameEn)} (page ${categoryPath(c.slug)})');
+  if (intro.isNotEmpty) b.writeln(intro);
+  for (final e in items.take(_maxCustomItems)) {
+    final desc = _bi(_clip(e.descAr, 300), _clip(e.descEn, 300));
+    final label = _bi(e.externalLabelAr, e.externalLabelEn);
+    final link = _allowedLink(e.externalUrl, ctx.f, ctx.slugs);
+    b.writeln(
+      '- ${e.sample && ctx.mentionUnconfirmed ? '[UNCONFIRMED] ' : ''}${_bi(e.titleAr, e.titleEn)}${desc.isNotEmpty ? ': $desc' : ''}'
+      '${e.contactPhone.isNotEmpty ? '; phone ${e.contactPhone}' : ''}'
+      '${link.isNotEmpty ? '; ${label.isNotEmpty ? label : 'link'}: $link' : ''}',
+    );
+  }
+}
+
+bool _isCompactStructuredBlock(PageBlock x) => switch (x.type) {
+      BlockTypes.donation || BlockTypes.button || BlockTypes.link => true,
+      _ => false,
+    };
+
+String? _formatCompactBlock(PageBlock x, FeatureSettings f, _PublicSlugs slugs) {
+  final text = _bi(_clip(x.textAr.trim(), 400), _clip(x.textEn.trim(), 400));
+  if (x.type == BlockTypes.donation) {
+    return '- Donations:'
+        '${x.account.trim().isNotEmpty ? ' account ${x.account.trim()};' : ''}'
+        '${x.instapay.trim().isNotEmpty ? ' InstaPay ${x.instapay.trim()};' : ''}'
+        '${x.wallet.trim().isNotEmpty ? ' mobile wallet ${x.wallet.trim()};' : ''}'
+        '${text.isNotEmpty ? ' $text' : ''}';
+  }
+  if (!isPageBlockVisible(x, features: f, pageSlugs: slugs.pages, categorySlugs: slugs.categories)) {
+    return null;
+  }
+  final url = _allowedLink(x.url, f, slugs);
+  if (url.isEmpty) return null;
+  return '- ${text.isNotEmpty ? text : 'Link'}: $url';
+}
+
+({Map<int, String> lines, int chars}) _reserveCompactBlocks(
+  List<PageBlock> blocks,
+  FeatureSettings f,
+  _PublicSlugs slugs,
+) {
+  final reserved = <int, String>{};
+  var reservedChars = 0;
+  for (var i = 0; i < blocks.length; i++) {
+    final x = blocks[i];
+    if (x.isEmpty || !_isCompactStructuredBlock(x)) continue;
+    final line = _formatCompactBlock(x, f, slugs);
+    if (line == null || line.trim().isEmpty) continue;
+    if (reservedChars + line.length > _pageTextBudget) continue;
+    reserved[i] = line;
+    reservedChars += line.length;
+  }
+  return (lines: reserved, chars: reservedChars);
+}
+
+void _appendCustomPage(StringBuffer b, CustomPage p, FeatureSettings f, _PublicSlugs slugs) {
+  final sub = _bi(p.subtitleAr, p.subtitleEn);
+  b
+    ..writeln()
+    ..writeln('## ${_bi(p.titleAr, p.titleEn)} (page ${customPagePath(p.slug)})');
+  if (sub.isNotEmpty) b.writeln(sub);
+
+  final reserved = _reserveCompactBlocks(p.blocks, f, slugs);
+  var narrativeBudget = _pageTextBudget - reserved.chars;
+  for (var i = 0; i < p.blocks.length; i++) {
+    final compact = reserved.lines[i];
+    if (compact != null) {
+      b.writeln(compact);
+      continue;
+    }
+    final x = p.blocks[i];
+    if (x.isEmpty || x.type == BlockTypes.image) continue;
+    if (_isCompactStructuredBlock(x) || narrativeBudget <= 0) continue;
+    final line = _fitNarrativeBlock(x, narrativeBudget);
+    if (line == null || line.trim().isEmpty) continue;
+    narrativeBudget -= line.length;
+    b.writeln(line);
+  }
+}
+
+String? _fitNarrativeBlock(PageBlock x, int budget) => switch (x.type) {
+      BlockTypes.list => _fitListBlock(x, budget),
+      BlockTypes.details => _fitDetailsBlock(x, budget),
+      _ => _fitTextBlock(x, budget),
+    };
+
+String? _fitListBlock(PageBlock x, int budget) {
+  final items = [
+    for (final it in x.listItems) _bi(_clip(it.ar, listItemMax), _clip(it.en, listItemMax)),
+  ].where((s) => s.isNotEmpty).toList();
+  if (items.isEmpty) return null;
+  final full = '- ${items.join('; ')}';
+  if (full.length <= budget) return full;
+  final buf = StringBuffer('- ');
+  var added = 0;
+  for (final item in items) {
+    final sep = added == 0 ? '' : '; ';
+    if (buf.length + sep.length + item.length + 1 > budget) break;
+    buf
+      ..write(sep)
+      ..write(item);
+    added++;
+  }
+  if (added > 0) return '$buf…';
+  final avail = budget - 2;
+  return avail >= _minClipChars ? '- ${_clipFit(items.first, avail)}' : null;
+}
+
+String? _fitDetailsBlock(PageBlock x, int budget) {
+  final d = x.details;
+  final summary = _bi(_clip(d.summaryAr, detailsSummaryMax), _clip(d.summaryEn, detailsSummaryMax));
+  final body = _bi(_clip(d.bodyAr, 400), _clip(d.bodyEn, 400));
+  if (summary.isEmpty && body.isEmpty) return null;
+  final full = summary.isNotEmpty && body.isNotEmpty ? '- $summary: $body' : '- ${summary.isNotEmpty ? summary : body}';
+  if (full.length <= budget) return full;
+  if (summary.isNotEmpty && body.isNotEmpty) {
+    final prefix = '- $summary: ';
+    final remaining = budget - prefix.length;
+    if (remaining >= _minClipChars) return '$prefix${_clipFit(body, remaining)}';
+    final summaryOnly = '- $summary';
+    return summaryOnly.length <= budget ? summaryOnly : null;
+  }
+  final single = summary.isNotEmpty ? summary : body;
+  final avail = budget - 2;
+  return avail >= _minClipChars ? '- ${_clipFit(single, avail)}' : null;
+}
+
+String? _fitTextBlock(PageBlock x, int budget) {
+  final text = _bi(_clip(x.textAr.trim(), 400), _clip(x.textEn.trim(), 400));
+  if (text.isEmpty) return null;
+  final prefix = x.type == BlockTypes.heading ? '### ' : '';
+  final full = '$prefix$text';
+  if (full.length <= budget) return full;
+  final avail = budget - prefix.length;
+  return avail >= _minClipChars ? '$prefix${_clipFit(text, avail)}' : null;
+}
+
+String _clipFit(String s, int maxLen) {
+  if (s.length <= maxLen) return s;
+  if (maxLen <= 1) return '';
+  return '${s.substring(0, maxLen - 1).trimRight()}…';
 }
 
 // One admin section / page cannot flood the instruction.
@@ -888,6 +1008,7 @@ const _maxCustomItems = 30;
 const _maxCustomCategories = 20;
 const _maxCustomPages = 20;
 const _pageTextBudget = 2500;
+const _minClipChars = 20;
 
 /// What the instruction grounds from the items' detail pages and their
 /// contact / link toggles. The assistant page clears its replayed chat history
