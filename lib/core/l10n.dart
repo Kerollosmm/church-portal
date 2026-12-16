@@ -311,6 +311,7 @@ const Map<String, List<String>> _strings = {
   'keyFacts': ['المعلومات الأساسية', 'Key information'],
   'addToCalendar': ['أضف إلى التقويم', 'Add to calendar'],
   'addToCalendarUntil': ['أضف للتقويم (حتى {d})', 'Add to calendar (until {d})'],
+  'share': ['مشاركة', 'Share'],
   'shareLink': ['مشاركة الرابط', 'Share link'],
   'shareWhatsapp': ['مشاركة على واتساب', 'Share on WhatsApp'],
   'linkCopied': ['تم نسخ الرابط', 'Link copied'],

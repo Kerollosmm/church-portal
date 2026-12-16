@@ -37,8 +37,9 @@ IconData activityIcon(String c) => switch (c) {
     };
 
 class ActivitiesPage extends ConsumerStatefulWidget {
+  final String? initialCategory;
   final String? highlightId;
-  const ActivitiesPage({super.key, this.highlightId});
+  const ActivitiesPage({super.key, this.initialCategory, this.highlightId});
 
   @override
   ConsumerState<ActivitiesPage> createState() => _ActivitiesPageState();
@@ -46,6 +47,26 @@ class ActivitiesPage extends ConsumerStatefulWidget {
 
 class _ActivitiesPageState extends ConsumerState<ActivitiesPage> {
   String _category = '';
+
+  @override
+  void initState() {
+    super.initState();
+    _category = widget.initialCategory?.trim() ?? '';
+  }
+
+  @override
+  void didUpdateWidget(covariant ActivitiesPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.initialCategory != widget.initialCategory) {
+      _category = widget.initialCategory?.trim() ?? '';
+    }
+  }
+
+  void _selectCategory(String cat) {
+    if (_category == cat) return;
+    setState(() => _category = cat);
+    replaceRouteQueryParams(context, {'category': cat.isEmpty ? null : cat, 'highlight': null});
+  }
 
   static String _normalizeCategory(String c) => _categoryOrder.contains(c) ? c : 'other';
 
@@ -105,7 +126,7 @@ class _ActivitiesPageState extends ConsumerState<ActivitiesPage> {
                         color: selected.isEmpty ? context.pal.onBar : context.pal.primary,
                         fontWeight: FontWeight.w700,
                       ),
-                      onSelected: (_) => setState(() => _category = ''),
+                      onSelected: (_) => _selectCategory(''),
                     ),
                     for (final cat in categories)
                       ChoiceChip(
@@ -116,7 +137,7 @@ class _ActivitiesPageState extends ConsumerState<ActivitiesPage> {
                           color: selected == cat ? context.pal.onBar : context.pal.primary,
                           fontWeight: FontWeight.w700,
                         ),
-                        onSelected: (_) => setState(() => _category = cat),
+                        onSelected: (_) => _selectCategory(cat),
                       ),
                   ]),
                 ),

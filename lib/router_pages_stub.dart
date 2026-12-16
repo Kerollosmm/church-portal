@@ -39,10 +39,10 @@ Widget massSchedulePage({String? initialDay, String? initialSeason, String? high
       'mass_schedule_page',
       (_) => MassSchedulePage(initialDay: initialDay, initialSeason: initialSeason, highlightId: highlightId),
     );
-Widget educationPage({String? highlightId}) =>
-    _syncDeferred('education_page', (_) => EducationPage(highlightId: highlightId));
-Widget activitiesPage({String? highlightId}) =>
-    _syncDeferred('activities_page', (_) => ActivitiesPage(highlightId: highlightId));
+Widget educationPage({String? initialFilter, String? highlightId}) =>
+    _syncDeferred('education_page', (_) => EducationPage(initialFilter: initialFilter, highlightId: highlightId));
+Widget activitiesPage({String? initialCategory, String? highlightId}) =>
+    _syncDeferred('activities_page', (_) => ActivitiesPage(initialCategory: initialCategory, highlightId: highlightId));
 Widget publicServicesPage({String? highlightId}) =>
     _syncDeferred('public_services_page', (_) => PublicServicesPage(highlightId: highlightId));
 Widget contactPage({String? highlightId, String? initialCategory, String? initialSubtype}) => _syncDeferred(

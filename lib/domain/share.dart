@@ -106,6 +106,53 @@ String formatPassageShareText({
   ].join('\n\n');
 }
 
+String _pathWithHighlight(String path, String? highlightId) {
+  final id = highlightId?.trim() ?? '';
+  if (id.isEmpty) return path;
+  final uri = Uri.parse(path.isEmpty ? '/' : (path.startsWith('/') ? path : '/$path'));
+  return Uri(path: uri.path, queryParameters: {...uri.queryParameters, 'highlight': id}).toString();
+}
+
+String _formatCardShareLines(String title, String a, String b, String location, String targetUrl) {
+  final when = [a.trim(), b.trim()].where((s) => s.isNotEmpty).join(' • ');
+  return [title.trim(), when, location.trim(), targetUrl].where((s) => s.isNotEmpty).join('\n');
+}
+
+/// Formats a schedule/liturgy card share payload with title, day/time, optional
+/// location, and canonical URL (`?highlight=<id>` when given).
+String formatScheduleShareText({
+  required String title,
+  String day = '',
+  String time = '',
+  String location = '',
+  String? url,
+  String path = '/mass-schedule',
+  String? highlightId,
+  String origin = kCanonicalOrigin,
+  bool english = false,
+}) =>
+    _formatCardShareLines(
+      title,
+      day,
+      time,
+      location,
+      _resolveShareUrl(url: url, path: _pathWithHighlight(path, highlightId), origin: origin, english: english),
+    );
+
+/// Formats a church event / feast card share payload with title, date/time,
+/// optional location, and canonical URL without tracking parameters.
+String formatEventShareText({
+  required String title,
+  String date = '',
+  String time = '',
+  String location = '',
+  String? url,
+  String path = '/',
+  String origin = kCanonicalOrigin,
+  bool english = false,
+}) =>
+    _formatCardShareLines(title, date, time, location, _resolveShareUrl(url: url, path: path, origin: origin, english: english));
+
 /// Builds a Web Share API (`navigator.share`) map without duplicating [url]
 /// inside [text] (browsers like Chrome for Android concatenate `text` + `url`).
 Map<String, String> webSharePayload({

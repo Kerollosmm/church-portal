@@ -133,11 +133,22 @@ final InAppBackHistory _androidBackHistory = InAppBackHistory();
 
 bool _isSearchLocation(String? loc) => loc != null && (Uri.tryParse(loc)?.path ?? loc) == '/search';
 
-/// Returns the originating `/search?q=...` location when the visitor navigated
-/// here from site search; otherwise returns [defaultParent].
+bool _isFilteredParentMatch(String? prev, String defaultParent) {
+  if (prev == null) return false;
+  final prevUri = Uri.tryParse(prev);
+  final parentUri = Uri.tryParse(defaultParent);
+  if (prevUri == null || parentUri == null || !prevUri.hasQuery) return false;
+  return prevUri.path == parentUri.path;
+}
+
+/// Returns the originating `/search?q=...` location or filtered parent
+/// directory URL when the visitor navigated here from it; otherwise [defaultParent].
 String resolveBackTarget(String defaultParent, {String? currentPath}) {
   if (currentPath == '/' || currentPath == '/search') return defaultParent;
-  return _isSearchLocation(_previousInAppLocation) ? _previousInAppLocation! : defaultParent;
+  if (_isSearchLocation(_previousInAppLocation) || _isFilteredParentMatch(_previousInAppLocation, defaultParent)) {
+    return _previousInAppLocation!;
+  }
+  return defaultParent;
 }
 
 /// The in-app Back arrows. Every in-app link is a `context.go`, so a plain

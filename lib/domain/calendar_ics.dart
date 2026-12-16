@@ -66,10 +66,12 @@ String _formatCairoWall(DateTime d) {
   return '${c.year}${_two(c.month)}${_two(c.day)}T${_two(c.hour)}${_two(c.minute)}${_two(c.second)}';
 }
 
-String _weeklyRrule(int weekday, {DateTime? recurUntil}) {
+String? _effectiveWeeklyRrule(DateTime startsAt, int weekday, {DateTime? recurUntil}) {
   final base = 'RRULE:FREQ=WEEKLY;BYDAY=${_rruleDays[weekday - 1]}';
   if (recurUntil == null) return base;
-  return '$base;UNTIL=${_formatUtc(CairoTime.endOfCalendarDayUtc(recurUntil))}';
+  final untilUtc = CairoTime.endOfCalendarDayUtc(recurUntil);
+  if (startsAt.toUtc().isAfter(untilUtc)) return null;
+  return '$base;UNTIL=${_formatUtc(untilUtc)}';
 }
 
 /// Builds an RFC 5545 compliant `.ics` calendar string for an event reminder.
@@ -109,11 +111,13 @@ String buildReminderIcs({
     'DTSTAMP:$stamp',
   ];
 
-  if (recurringWeekly) {
-    final cairoStart = CairoTime.fromInstant(startsAt);
+  final rrule = recurringWeekly
+      ? _effectiveWeeklyRrule(startsAt, CairoTime.fromInstant(startsAt).weekday, recurUntil: recurUntil)
+      : null;
+  if (rrule != null) {
     rawLines.add('DTSTART;TZID=Africa/Cairo:${_formatCairoWall(startsAt)}');
     rawLines.add('DTEND;TZID=Africa/Cairo:${_formatCairoWall(effectiveEndsAt)}');
-    rawLines.add(_weeklyRrule(cairoStart.weekday, recurUntil: recurUntil));
+    rawLines.add(rrule);
   } else {
     rawLines.add('DTSTART:${_formatUtc(startsAt)}');
     rawLines.add('DTEND:${_formatUtc(effectiveEndsAt)}');
@@ -165,12 +169,13 @@ String singleCalendarUrl({
   final endStamp =
       '${endCairo.year}${_two(endCairo.month)}${_two(endCairo.day)}T${endCairo.hour.toString().padLeft(2, '0')}${_two(endCairo.minute)}00';
 
+  final rrule = recurringWeekly ? _effectiveWeeklyRrule(startsAt, startCairo.weekday, recurUntil: recurUntil) : null;
   return Uri.https('calendar.google.com', '/calendar/render', {
     'action': 'TEMPLATE',
     'text': title,
     'dates': '$startStamp/$endStamp',
     'ctz': 'Africa/Cairo',
-    if (recurringWeekly) 'recur': _weeklyRrule(startCairo.weekday, recurUntil: recurUntil),
+    'recur': ?rrule,
     if (details.isNotEmpty) 'details': details,
     if (location.isNotEmpty) 'location': location,
   }).toString();

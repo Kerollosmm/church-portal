@@ -37,8 +37,9 @@ String _filterLabel(BuildContext context, String key) {
 }
 
 class EducationPage extends ConsumerStatefulWidget {
+  final String? initialFilter;
   final String? highlightId;
-  const EducationPage({super.key, this.highlightId});
+  const EducationPage({super.key, this.initialFilter, this.highlightId});
 
   @override
   ConsumerState<EducationPage> createState() => _EducationPageState();
@@ -46,6 +47,34 @@ class EducationPage extends ConsumerStatefulWidget {
 
 class _EducationPageState extends ConsumerState<EducationPage> {
   String _filter = EducationFilterKeys.all;
+
+  static String _parseFilter(String? raw) {
+    final trimmed = raw?.trim() ?? '';
+    return trimmed.isEmpty ? EducationFilterKeys.all : trimmed;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _filter = _parseFilter(widget.initialFilter);
+  }
+
+  @override
+  void didUpdateWidget(covariant EducationPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.initialFilter != widget.initialFilter) {
+      _filter = _parseFilter(widget.initialFilter);
+    }
+  }
+
+  void _selectFilter(String key) {
+    if (_filter == key) return;
+    setState(() => _filter = key);
+    replaceRouteQueryParams(context, {
+      'filter': key == EducationFilterKeys.all ? null : key,
+      'highlight': null,
+    });
+  }
 
   Widget _buildFilterChip(BuildContext context, String key, String label, String activeFilter) {
     final isSelected = activeFilter == key;
@@ -57,7 +86,7 @@ class _EducationPageState extends ConsumerState<EducationPage> {
         color: isSelected ? context.pal.onBar : context.pal.primary,
         fontWeight: FontWeight.w700,
       ),
-      onSelected: (_) => setState(() => _filter = key),
+      onSelected: (_) => _selectFilter(key),
     );
   }
 

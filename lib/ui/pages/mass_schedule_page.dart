@@ -87,6 +87,16 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
     });
   }
 
+  void _syncScheduleUrl({required bool seasonal, required ScheduleTab tab}) {
+    final seasons = ref.read(seasonsProvider).value ?? const <Season>[];
+    final now = ref.read(nowProvider).value ?? DateTime.now();
+    final seasonParam = seasonal
+        ? '1'
+        : (tab == ScheduleTab.all && _hasActiveReplacingSeason(seasons, now) ? '0' : null);
+    final dayParam = seasonal || tab == ScheduleTab.all ? null : scheduleTabQuerySlug(tab);
+    replaceRouteQueryParams(context, {'season': seasonParam, 'day': dayParam, 'highlight': null});
+  }
+
   void _selectMode(bool seasonal) {
     if (_seasons == seasonal && _seasonDefaultApplied) return;
     setState(() {
@@ -97,6 +107,13 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
       // The visitor chose: never override it with the season default.
       _seasonDefaultApplied = true;
     });
+    _syncScheduleUrl(seasonal: seasonal, tab: _tab);
+  }
+
+  void _selectTab(ScheduleTab t) {
+    if (_tab == t) return;
+    setState(() => _tab = t);
+    _syncScheduleUrl(seasonal: _seasons, tab: t);
   }
 
   Widget _scheduleModeToggle(BuildContext context) {
@@ -390,7 +407,7 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
               selected: _tab == t,
               labelStyle: TextStyle(
                   color: _tab == t ? context.pal.onBar : context.pal.primary, fontWeight: FontWeight.w700),
-              onSelected: (_) => setState(() => _tab = t),
+              onSelected: (_) => _selectTab(t),
             ),
         ],
       ),
@@ -430,11 +447,7 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
     ];
   }
 
-  void _switchToWeekly() => setState(() {
-        _seasons = false;
-        _audience = '';
-        _seasonDefaultApplied = true;
-      });
+  void _switchToWeekly() => _selectMode(false);
 
   List<Widget> _seasonal(
     BuildContext context,
@@ -753,6 +766,7 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
             LiturgyCard(
               liturgy: l,
               showDate: true,
+              season: season,
               parallelText: parallelSummary(context, opts, parallel[l.id] ?? const []),
               recurUntil: liturgyRecurUntil(l, season: season, seasons: seasons, now: now),
               notHeldOn: season == null

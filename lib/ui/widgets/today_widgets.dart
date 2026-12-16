@@ -3,17 +3,22 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/content_ready.dart';
+import '../../core/document_lang.dart';
 import '../../core/l10n.dart';
 import '../../core/launch.dart';
 import '../../core/theme.dart';
 import '../../domain/cairo_time.dart';
+import '../../domain/features.dart' show Sections;
 import '../../domain/models.dart' show parseHm;
 import '../../domain/reminders.dart';
 import '../../domain/season_mode.dart';
+import '../../domain/share.dart';
+import '../../domain/time_format.dart';
 import '../../domain/today.dart';
 import '../../state/providers.dart';
 import 'a11y.dart' show userMotionPaused;
-import 'cards.dart' show actionSemanticLabel, calendarEndsAt;
+import 'cards.dart'
+    show AddToCalendarButton, actionSemanticLabel, calendarEndsAt, calendarLocation, compactShareButton, liturgyCalendarButton, safeIcsFilename, shareCardText;
 import 'common.dart';
 import 'golden.dart' show mobileMotionSuppressed;
 import 'program_details.dart';
@@ -57,6 +62,7 @@ class TopUtilityBar extends ConsumerWidget {
 
     final day = ref.watch(liturgicalDayProvider);
     final label = day.label(arabic: context.isAr);
+    final readingsEnabled = ref.watch(featuresProvider.select((f) => f.routeEnabled('/readings')));
     final pal = context.pal;
 
     return MediaQuery.withClampedTextScaling(
@@ -77,24 +83,35 @@ class TopUtilityBar extends ConsumerWidget {
               child: showDate
                   ? Semantics(
                       container: true,
-                      label: '${context.tr('copticDate')}: $label',
+                      button: readingsEnabled,
+                      link: readingsEnabled,
+                      label: readingsEnabled
+                          ? '${context.tr('copticDate')}: $label — ${context.tr('readReadings')}'
+                          : '${context.tr('copticDate')}: $label',
                       excludeSemantics: true,
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Icon(Icons.event_note_rounded, size: 14, color: pal.onBarAccent),
-                          const SizedBox(width: 6),
-                          Flexible(
-                            child: Text(
-                              label,
-                              key: const Key('copticDateLabel'),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              textAlign: TextAlign.center,
-                              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: pal.onBar),
-                            ),
+                      child: Material(
+                        type: MaterialType.transparency,
+                        child: InkWell(
+                          key: readingsEnabled ? const Key('copticDateLink') : null,
+                          onTap: readingsEnabled ? () => context.go('/readings/${isoDate(day.date)}') : null,
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(Icons.event_note_rounded, size: 14, color: pal.onBarAccent),
+                              const SizedBox(width: 6),
+                              Flexible(
+                                child: Text(
+                                  label,
+                                  key: const Key('copticDateLabel'),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: pal.onBar),
+                                ),
+                              ),
+                            ],
                           ),
-                        ],
+                        ),
                       ),
                     )
                   : const SizedBox.shrink(),
@@ -314,18 +331,55 @@ class TopEventCard extends ConsumerWidget {
       TopEventKind.feast => context.tr('todayFeast'),
       TopEventKind.commemoration => context.tr('todayCommemoration'),
     };
+    final features = ref.watch(featuresProvider);
+    final readingsEnabled = features.routeEnabled('/readings');
+    final readingsIso = isoDate(ref.watch(liturgicalDayProvider.select((d) => d.date)));
+    final contactSettings = features.enabled(Sections.contactInfo) ? ref.watch(settingsProvider).value : null;
     final ev = e.event;
     final lines = context.isAr || e.linesEn.isEmpty ? e.linesAr : e.linesEn;
     final rawLink = ev?.link ?? '';
     final internal = rawLink.startsWith('/') && !rawLink.startsWith('//');
     // An in-app link to a section the admin switched off is not offered.
-    final link = internal && !ref.watch(featuresProvider).routeEnabled(rawLink) ? '' : rawLink;
+    final link = internal && !features.routeEnabled(rawLink) ? '' : rawLink;
+    void shareTopEvent() {
+      String rng(String s, String end) => context.isAr ? formatRangeArabic(s, end) : formatRangeLatin(s, end);
+      final svc = e.service;
+      final text = svc != null
+          ? formatScheduleShareText(
+              title: title,
+              day: weekdayLabel(context, svc.start.weekday),
+              time: rng(svc.liturgy.start, svc.liturgy.end),
+              location: servicePlace(context, features.programOptions, svc.liturgy),
+              path: svc.liturgy.seasonKey != null ? '/mass-schedule?season=1' : '/mass-schedule',
+              highlightId: svc.liturgy.id,
+              english: !context.isAr,
+            )
+          : formatEventShareText(
+              title: title,
+              date: formatDate(ref.read(liturgicalDayProvider).date, arabic: context.isAr),
+              time: ev != null ? rng(ev.start, ev.end) : '',
+              location: calendarLocation(context, contactSettings),
+              path: ev != null && link.isNotEmpty && internal ? link : (ev == null && readingsEnabled ? '/readings/$readingsIso' : '/'),
+              english: !context.isAr,
+            );
+      shareCardText(context, title: title, text: text);
+    }
+
+    Widget actionWrap(List<Widget> actions, {double spacing = 8}) => Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: Wrap(spacing: spacing, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: actions),
+        );
     final children = <Widget>[
-      Text(kicker, style: TextStyle(color: context.pal.goldText, fontWeight: FontWeight.w800, fontSize: 13)),
-      const SizedBox(height: 4),
-      Text(title,
-          key: const Key('topEventTitle'),
-          style: displayStyle(context, size: 22, color: primary, height: 1.4)),
+      Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(kicker, style: TextStyle(color: context.pal.goldText, fontWeight: FontWeight.w800, fontSize: 13)),
+            const SizedBox(height: 4),
+            Text(title, key: const Key('topEventTitle'), style: displayStyle(context, size: 22, color: primary, height: 1.4)),
+          ]),
+        ),
+        compactShareButton(context, key: const Key('topEventShareButton'), title: title, onTap: shareTopEvent),
+      ]),
     ];
     if (ev != null) {
       final speaker = context.pick(ev.speakerAr, ev.speakerEn).trim();
@@ -373,43 +427,63 @@ class TopEventCard extends ConsumerWidget {
         // yesterday (then already past: no button), today, or tomorrow.
         final day = ref.watch(nowProvider.select((n) => ev.reminderDay(n.value ?? DateTime.now())));
         final startsAt = CairoTime.at(day.year, day.month, day.day, m);
-        children.add(Padding(
-          padding: const EdgeInsets.only(top: 8),
-          child: RemindMeButton(
+        final endsAt = calendarEndsAt(startsAt, startMinutes: m, endMinutes: parseHm(ev.end));
+        children.add(actionWrap([
+          RemindMeButton(
             eventKey: EventKey.dayEvent(ev.id),
             // A multi-day event: one reminder per day.
             occurrence: isoDate(day),
             title: {'ar': ev.titleAr.isNotEmpty ? ev.titleAr : e.titleAr, 'en': ev.titleEn.isNotEmpty ? ev.titleEn : e.titleEn},
             startsAt: startsAt,
-            endsAt: parseHm(ev.end) == null ? null : calendarEndsAt(startsAt, startMinutes: m, endMinutes: parseHm(ev.end)),
+            endsAt: parseHm(ev.end) == null ? null : endsAt,
             recurring: false,
           ),
-        ));
+          AddToCalendarButton(
+            key: const Key('topEventCalendarButton'),
+            uid: 'event-${ev.id}-${isoDate(day)}@maximos-domadios',
+            title: title,
+            startsAt: startsAt,
+            endsAt: endsAt,
+            description: shareableUrlForPath(link.isNotEmpty && internal ? link : '/', english: !context.isAr),
+            location: calendarLocation(context, contactSettings),
+            filename: safeIcsFilename('event_${ev.id}', fallback: 'event'),
+          ),
+        ]));
       }
     } else if (e.service case final o?) {
       // Today's / tonight's programme service (ADR-045): its time, then the
       // programme (speaker, topic, choir, venue, audience, PDF button).
-      children.add(Padding(
-          padding: const EdgeInsets.only(top: 6), child: TimeRangeText(o.liturgy.start, o.liturgy.end)));
+      final isWeekly = o.liturgy.date == null;
+      final recurUntil = liturgyRecurUntil(o.liturgy, seasons: ref.watch(seasonsProvider).value ?? const [], now: o.start);
+      final servicePath = o.liturgy.seasonKey != null
+          ? '/mass-schedule?season=1&highlight=${Uri.encodeQueryComponent(o.liturgy.id)}'
+          : '/mass-schedule?highlight=${Uri.encodeQueryComponent(o.liturgy.id)}';
+      children.add(Padding(padding: const EdgeInsets.only(top: 6), child: TimeRangeText(o.liturgy.start, o.liturgy.end)));
       children.add(KeyedSubtree(key: const Key('topEventProgramme'), child: ProgramDetails(o.liturgy.program)));
-      children.add(Padding(
-        padding: const EdgeInsets.only(top: 8),
-        child: RemindMeButton(
+      children.add(actionWrap([
+        RemindMeButton(
           eventKey: EventKey.liturgy(o.liturgy.id),
           // Same identity as the next-service card: dated services by
           // their date, weekly ones without (one reminder for the service).
-          occurrence: o.liturgy.date != null ? isoDate(CairoTime.calendarDate(o.liturgy.date!)) : null,
+          occurrence: isWeekly ? null : isoDate(CairoTime.calendarDate(o.liturgy.date!)),
           title: {'ar': o.liturgy.nameAr, 'en': o.liturgy.nameEn},
           startsAt: o.start,
           endsAt: o.end,
-          recurring: o.liturgy.date == null,
-          recurUntil: liturgyRecurUntil(
-            o.liturgy,
-            seasons: ref.watch(seasonsProvider).value ?? const [],
-            now: o.start,
-          ),
+          recurring: isWeekly,
+          recurUntil: recurUntil,
         ),
-      ));
+        liturgyCalendarButton(
+          context,
+          key: const Key('topEventCalendarButton'),
+          l: o.liturgy,
+          startsAt: o.start,
+          endsAt: o.end,
+          recurUntil: recurUntil,
+          settings: contactSettings,
+          place: servicePlace(context, features.programOptions, o.liturgy),
+          descriptionPath: servicePath,
+        ),
+      ]));
     } else {
       for (final l in lines.where((l) => l.trim().isNotEmpty && l.trim() != title)) {
         children.add(Padding(
@@ -417,25 +491,18 @@ class TopEventCard extends ConsumerWidget {
           child: Text('• $l', style: TextStyle(color: context.pal.ink, height: 1.5)),
         ));
       }
-      if (e.fromKatameros) {
-        final readingsIso = isoDate(ref.watch(liturgicalDayProvider.select((d) => d.date)));
-        children.add(Padding(
-          padding: const EdgeInsets.only(top: 8),
-          child: Wrap(
-            spacing: 12,
-            runSpacing: 6,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              OutlinedButton.icon(
-                key: const Key('readKatamerosButton'),
-                onPressed: () => context.go('/readings/$readingsIso'),
-                icon: const Icon(Icons.menu_book_rounded, size: 16),
-                label: Text(context.tr('readReadings')),
-              ),
-              Text(context.tr('katamerosCredit'), style: TextStyle(fontSize: 12, color: context.pal.muted)),
-            ],
-          ),
-        ));
+      if (readingsEnabled || e.fromKatameros) {
+        children.add(actionWrap([
+          if (readingsEnabled)
+            OutlinedButton.icon(
+              key: const Key('readKatamerosButton'),
+              onPressed: () => context.go('/readings/$readingsIso'),
+              icon: const Icon(Icons.menu_book_rounded, size: 16),
+              label: Text(context.tr('readReadings')),
+            ),
+          if (e.fromKatameros)
+            Text(context.tr('katamerosCredit'), style: TextStyle(fontSize: 12, color: context.pal.muted)),
+        ], spacing: 12));
       }
     }
     return Container(

@@ -13,6 +13,7 @@ import '../../domain/item_detail.dart';
 import '../../domain/models.dart';
 import '../../domain/reminders.dart' show isoDate;
 import '../../domain/season_verses.dart';
+import '../../domain/share.dart';
 import '../../state/providers.dart';
 import '../widgets/a11y.dart';
 import '../widgets/cards.dart';
@@ -968,6 +969,9 @@ class HeroVerse extends ConsumerWidget {
     final shown = verse.display(english: !context.isAr);
     final reference = shown.ref;
     final ground = context.pal.background;
+    final readingsEnabled = features.routeEnabled('/readings');
+    final readingsPath = '/readings/${isoDate(liturgicalDate)}?tab=verse';
+
     final verseContent = ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 640),
       child: TextScrim(
@@ -1010,6 +1014,29 @@ class HeroVerse extends ConsumerWidget {
                   );
                 }(),
               ],
+              const SizedBox(height: 4),
+              Wrap(alignment: WrapAlignment.center, crossAxisAlignment: WrapCrossAlignment.center, spacing: 4, children: [
+                if (readingsEnabled)
+                  TextButton.icon(
+                    key: const Key('heroVerseReadingsLink'),
+                    onPressed: () => context.go(readingsPath),
+                    style: TextButton.styleFrom(minimumSize: const Size(48, 48), foregroundColor: context.pal.primary),
+                    icon: const Icon(Icons.menu_book_rounded, size: 16),
+                    label: Text(context.tr('readReadings')),
+                  ),
+                compactShareButton(
+                  context,
+                  key: const Key('heroVerseShareButton'),
+                  title: context.tr('dailyVerse'),
+                  color: context.pal.primary,
+                  size: 18,
+                  onTap: () => shareCardText(
+                    context,
+                    title: context.tr('dailyVerse'),
+                    text: formatVerseShareText(verse: shown.text, ref: reference, path: readingsEnabled ? readingsPath : '/', english: !context.isAr),
+                  ),
+                ),
+              ]),
             ]),
           ),
         ),

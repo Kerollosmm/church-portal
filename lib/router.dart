@@ -278,11 +278,23 @@ GoRouter buildAppRouter(Ref ref, {bool? isWeb, String initialLocation = '/'}) {
           ),
           GoRoute(
             path: '/church-education',
-            pageBuilder: (c, s) => _page(s, pages.educationPage(highlightId: s.uri.queryParameters['highlight'])),
+            pageBuilder: (c, s) => _page(
+              s,
+              pages.educationPage(
+                initialFilter: s.uri.queryParameters['filter'],
+                highlightId: s.uri.queryParameters['highlight'],
+              ),
+            ),
           ),
           GoRoute(
             path: '/church-activities',
-            pageBuilder: (c, s) => _page(s, pages.activitiesPage(highlightId: s.uri.queryParameters['highlight'])),
+            pageBuilder: (c, s) => _page(
+              s,
+              pages.activitiesPage(
+                initialCategory: s.uri.queryParameters['category'],
+                highlightId: s.uri.queryParameters['highlight'],
+              ),
+            ),
           ),
           GoRoute(path: '/activities', redirect: (_, s) => _redirectWithQuery('/church-activities', s)),
           GoRoute(path: '/priests', redirect: (_, s) => _redirectWithQuery('/about', s)),

@@ -27,13 +27,38 @@ import 'styled_image.dart';
 export 'program_details.dart' show ProgramDetails, parallelSummary, parallelThenLine;
 export 'styled_image.dart';
 
+DateTime? _nextSeasonalWeeklyStart(Liturgy l, DateTime now, Season? season, {required bool skipToday}) {
+  final weekday = l.weekday ?? 7;
+  final cNow = CairoTime.fromInstant(now);
+  final sStart = season?.startsAt;
+  final sEnd = season?.endsAt;
+  final effectiveNow = (sStart != null && sStart.isAfter(now)) ? sStart : now;
+  final base = CairoTime.fromInstant(effectiveNow);
+  final daysAhead = (weekday - base.weekday + 7) % 7;
+  var t = CairoTime.at(base.year, base.month, base.day + daysAhead, l.startMinutes ?? 0);
+  final isToday = t.year == cNow.year && t.month == cNow.month && t.day == cNow.day;
+  if (t.isBefore(effectiveNow) || (skipToday && isToday)) {
+    t = CairoTime.at(base.year, base.month, base.day + daysAhead + 7, l.startMinutes ?? 0);
+  }
+  if (sEnd != null && !t.isBefore(sEnd)) return null;
+  return t;
+}
+
 /// The occurrence a liturgy card's «ذكّرني» is for, or null when there is
 /// none to remind of. [skipToday]: today's service is replaced by a season
 /// service (the card's «لا يقام اليوم»): a dated service then has no
 /// occurrence, a weekly one points at a later week. [heldOn] (the schedule
 /// page's season-aware check, by Cairo start of day) skips weeks a season
 /// replaces too; none held in the next 12 weeks = null.
-DateTime? nextLiturgyOccurrence(Liturgy l, DateTime now, {bool skipToday = false, bool Function(DateTime day)? heldOn}) {
+/// When [season] is given for an undated seasonal liturgy, occurrences are
+/// bounded to `[season.startsAt, season.endsAt)`.
+DateTime? nextLiturgyOccurrence(
+  Liturgy l,
+  DateTime now, {
+  bool skipToday = false,
+  bool Function(DateTime day)? heldOn,
+  Season? season,
+}) {
   if (l.date != null) {
     if (skipToday) return null;
     final c = CairoTime.calendarDate(l.date!);
@@ -49,40 +74,79 @@ DateTime? nextLiturgyOccurrence(Liturgy l, DateTime now, {bool skipToday = false
           now,
           window: ValidityWindow(validFrom: l.validFrom, validUntil: l.validUntil),
         )
-      : (() {
-          var daysAhead = (weekday - cNow.weekday + 7) % 7;
-          var t = CairoTime.at(cNow.year, cNow.month, cNow.day + daysAhead, l.startMinutes ?? 0);
-          if (t.isBefore(cNow) || (skipToday && daysAhead == 0)) {
-            daysAhead += 7;
-            t = CairoTime.at(cNow.year, cNow.month, cNow.day + daysAhead, l.startMinutes ?? 0);
-          }
-          return t;
-        })();
+      : _nextSeasonalWeeklyStart(l, now, season, skipToday: skipToday);
   if (target == null) return null;
-  if (skipToday) {
+  if (skipToday && isRegular) {
     final tCal = CairoTime.calendarDate(target);
     if (tCal.year == cNow.year && tCal.month == cNow.month && tCal.day == cNow.day) {
       final nextDay = CairoTime.at(tCal.year, tCal.month, tCal.day + 1);
-      target = isRegular
-          ? nextValidWeeklyStart(
-              [weekday],
-              l.startMinutes ?? 0,
-              nextDay,
-              window: ValidityWindow(validFrom: l.validFrom, validUntil: l.validUntil),
-            )
-          : CairoTime.at(tCal.year, tCal.month, tCal.day + 7, l.startMinutes ?? 0);
+      target = nextValidWeeklyStart(
+        [weekday],
+        l.startMinutes ?? 0,
+        nextDay,
+        window: ValidityWindow(validFrom: l.validFrom, validUntil: l.validUntil),
+      );
       if (target == null) return null;
     }
   }
   if (heldOn == null) return target;
   for (var w = 0; w < 12; w++) {
     if (isRegular && !isWithinValidityDates(l.validFrom, l.validUntil, target!)) return null;
+    if (!isRegular && season?.endsAt != null && !target!.isBefore(season!.endsAt!)) return null;
     if (heldOn(CairoTime.startOfDay(CairoTime.fromInstant(target!)))) return target;
     final tCal = CairoTime.calendarDate(target);
     target = CairoTime.at(tCal.year, tCal.month, tCal.day + 7, l.startMinutes ?? 0);
   }
   return null;
 }
+
+String _liturgyTimeText(BuildContext context, String start, String end) =>
+    context.isAr ? formatRangeArabic(start, end) : formatRangeLatin(start, end);
+
+String _liturgySharePath(Liturgy l) => l.seasonKey != null ? '/mass-schedule?season=1' : '/mass-schedule';
+
+Widget compactShareButton(BuildContext context,
+        {required Key key, required String title, required VoidCallback onTap, Color? color, double size = 20}) =>
+    IconButton(
+      key: key,
+      tooltip: actionSemanticLabel(context.tr('share'), title),
+      constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+      onPressed: onTap,
+      icon: Icon(Icons.share_rounded, size: size, color: color ?? context.pal.muted),
+    );
+
+void shareCardText(BuildContext context, {required String title, required String text}) => shareOrCopy(
+      context,
+      title: title,
+      shareText: text,
+      copyText: text,
+      copiedMessage: context.tr('copied'),
+      copyFailedMessage: context.tr('linkCopyFailed', {'u': text}),
+    );
+
+Widget liturgyCalendarButton(BuildContext context,
+        {required Key key,
+        required Liturgy l,
+        required DateTime startsAt,
+        required DateTime endsAt,
+        required DateTime? recurUntil,
+        required ChurchSettings? settings,
+        required String place,
+        String? descriptionPath}) =>
+    AddToCalendarButton(
+      key: key,
+      uid: l.date == null
+          ? 'liturgy-${l.id}@maximos-domadios'
+          : 'liturgy-${l.id}-${isoDate(CairoTime.calendarDate(l.date!))}@maximos-domadios',
+      title: context.pick(l.nameAr, l.nameEn),
+      startsAt: startsAt,
+      endsAt: endsAt,
+      recurringWeekly: l.date == null,
+      recurUntil: recurUntil,
+      description: shareableUrlForPath(descriptionPath ?? '/mass-schedule', english: !context.isAr),
+      location: calendarLocation(context, settings, place: place),
+      filename: safeIcsFilename('liturgy_${l.id}', fallback: 'liturgy'),
+    );
 
 /// Card for one liturgy on the schedule page.
 class LiturgyCard extends ConsumerStatefulWidget {
@@ -106,6 +170,9 @@ class LiturgyCard extends ConsumerStatefulWidget {
   /// Optional explicit recurrence upper bound (e.g. parent season end date).
   final DateTime? recurUntil;
 
+  /// Optional parent [Season] bounding undated seasonal occurrences to `[startsAt, endsAt)`.
+  final Season? season;
+
   const LiturgyCard(
       {super.key,
       required this.liturgy,
@@ -115,7 +182,8 @@ class LiturgyCard extends ConsumerStatefulWidget {
       this.notHeldToday = false,
       this.heldOn,
       this.notHeldOn = '',
-      this.recurUntil});
+      this.recurUntil,
+      this.season});
 
   /// The days a listed season sample is not held (ADR-054), already
   /// formatted («٢٣ يونيو»); '' = none.
@@ -129,6 +197,7 @@ class _LiturgyCardState extends ConsumerState<LiturgyCard> {
   Liturgy? _cachedLiturgy;
   bool? _cachedNotHeldToday;
   bool Function(DateTime)? _cachedHeldOn;
+  Season? _cachedSeason;
   DateTime? _cachedCairoDate;
   DateTime? _cachedOcc;
   bool _hasCachedOcc = false;
@@ -140,19 +209,21 @@ class _LiturgyCardState extends ConsumerState<LiturgyCard> {
         _ => Icons.church_rounded,
       };
 
-  DateTime? _resolveOccurrence(Liturgy l, DateTime instant, DateTime cairoDate) {
+  DateTime? _resolveOccurrence(Liturgy l, DateTime instant, DateTime cairoDate, Season? season) {
     final sameInputs = _hasCachedOcc &&
         identical(_cachedLiturgy, l) &&
         _cachedNotHeldToday == widget.notHeldToday &&
         identical(_cachedHeldOn, widget.heldOn) &&
+        identical(_cachedSeason, season) &&
         _cachedCairoDate == cairoDate;
     final occStillValid = l.date != null || _cachedOcc == null || !instant.isAfter(_cachedOcc!);
     if (sameInputs && occStillValid) return _cachedOcc;
     _cachedLiturgy = l;
     _cachedNotHeldToday = widget.notHeldToday;
     _cachedHeldOn = widget.heldOn;
+    _cachedSeason = season;
     _cachedCairoDate = cairoDate;
-    _cachedOcc = nextLiturgyOccurrence(l, instant, skipToday: widget.notHeldToday, heldOn: widget.heldOn);
+    _cachedOcc = nextLiturgyOccurrence(l, instant, skipToday: widget.notHeldToday, heldOn: widget.heldOn, season: season);
     _hasCachedOcc = true;
     return _cachedOcc;
   }
@@ -161,9 +232,13 @@ class _LiturgyCardState extends ConsumerState<LiturgyCard> {
   Widget build(BuildContext context) {
     final l = widget.liturgy;
     final cairoDate = ref.watch(cairoDateProvider);
+    final effectiveSeason = widget.season ??
+        (l.seasonKey != null && l.date == null
+            ? resolveLiturgySeason(l, seasons: ref.watch(seasonsProvider).value ?? const [], now: cairoDate)
+            : null);
     final nextState = ref.watch(nowProvider.select((n) {
       final instant = n.value ?? DateTime.now();
-      final occ = _resolveOccurrence(l, instant, cairoDate);
+      final occ = _resolveOccurrence(l, instant, cairoDate, effectiveSeason);
       return (occ: occ, past: occ == null || occ.isBefore(instant));
     }));
     final dayText = widget.showDate && l.date != null
@@ -226,35 +301,32 @@ class _LiturgyCardState extends ConsumerState<LiturgyCard> {
               IconLine(Icons.place_outlined, context.pick(l.placeAr, l.placeEn)),
               IconLine(Icons.people_outline, context.pick(l.audienceAr, l.audienceEn)),
               ProgramDetails(l.program, parallelText: widget.parallelText),
-              if (nextState.occ case final next?) ...[
-                Builder(builder: (context) {
-                  final showRemind =
-                      ref.watch(pushSettingsProvider.select((p) => p.remindsFor(EventKey.liturgy(l.id)))) &&
-                          !nextState.past;
-                  final hasCalendar = l.startMinutes != null &&
-                      (l.date != null || (l.weekday != null && l.weekday! >= 1 && l.weekday! <= 7));
-                  if (!showRemind && !hasCalendar) return const SizedBox.shrink();
-                  final title = context.pick(l.nameAr, l.nameEn);
-                  final opts = ref.watch(featuresProvider.select((f) => f.programOptions));
-                  final settings = ref.watch(featuresProvider.select((f) => f.enabled(Sections.contactInfo)))
-                      ? ref.watch(settingsProvider).value
-                      : null;
-                  final isWeekly = l.date == null;
-                  final effectiveRecurUntil = widget.recurUntil ??
-                      (l.seasonKey != null && isWeekly
-                          ? liturgyRecurUntil(
-                              l,
-                              seasons: ref.watch(seasonsProvider).value ?? const [],
-                              now: next,
-                            )
-                          : l.calendarRecurUntil);
-                  return Padding(
-                    padding: const EdgeInsets.only(top: 8),
-                    child: Wrap(
-                      spacing: showRemind ? 8 : 0,
-                      runSpacing: 6,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
+              Builder(builder: (context) {
+                final next = nextState.occ;
+                final showRemind = next != null &&
+                    ref.watch(pushSettingsProvider.select((p) => p.remindsFor(EventKey.liturgy(l.id)))) &&
+                    !nextState.past;
+                final hasCalendar = next != null &&
+                    l.startMinutes != null &&
+                    (l.date != null || (l.weekday != null && l.weekday! >= 1 && l.weekday! <= 7));
+                if (!showRemind && !hasCalendar) return const SizedBox.shrink();
+                final opts = ref.watch(featuresProvider.select((f) => f.programOptions));
+                final settings = hasCalendar && ref.watch(featuresProvider.select((f) => f.enabled(Sections.contactInfo)))
+                    ? ref.watch(settingsProvider).value
+                    : null;
+                final isWeekly = l.date == null;
+                final effectiveRecurUntil = widget.recurUntil ??
+                    (l.seasonKey != null && isWeekly
+                        ? liturgyRecurUntil(l, season: effectiveSeason, seasons: ref.watch(seasonsProvider).value ?? const [], now: next)
+                        : l.calendarRecurUntil);
+                return Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      if (showRemind)
                         RemindMeButton(
                           eventKey: EventKey.liturgy(l.id),
                           occurrence: l.date != null ? isoDate(CairoTime.calendarDate(l.date!)) : null,
@@ -266,27 +338,44 @@ class _LiturgyCardState extends ConsumerState<LiturgyCard> {
                           recurring: isWeekly,
                           recurUntil: effectiveRecurUntil,
                         ),
-                        if (hasCalendar)
-                          AddToCalendarButton(
-                            key: ValueKey('liturgyCalendar-${l.id}'),
-                            uid: isWeekly
-                                ? 'liturgy-${l.id}@maximos-domadios'
-                                : 'liturgy-${l.id}-${isoDate(CairoTime.calendarDate(l.date!))}@maximos-domadios',
-                            title: title,
-                            startsAt: next,
-                            endsAt: calendarEndsAt(next, startMinutes: l.startMinutes!, endMinutes: l.endMinutes),
-                            recurringWeekly: isWeekly,
-                            recurUntil: effectiveRecurUntil,
-                            description: shareableUrlForPath('/mass-schedule', english: !context.isAr),
-                            location: calendarLocation(context, settings, place: servicePlace(context, opts, l)),
-                            filename: safeIcsFilename('liturgy_${l.id}', fallback: 'liturgy'),
-                          ),
-                      ],
-                    ),
-                  );
-                }),
-              ],
+                      if (hasCalendar)
+                        liturgyCalendarButton(
+                          context,
+                          key: ValueKey('liturgyCalendar-${l.id}'),
+                          l: l,
+                          startsAt: next,
+                          endsAt: calendarEndsAt(next, startMinutes: l.startMinutes!, endMinutes: l.endMinutes),
+                          recurUntil: effectiveRecurUntil,
+                          settings: settings,
+                          place: servicePlace(context, opts, l),
+                        ),
+                    ],
+                  ),
+                );
+              }),
             ]),
+          ),
+          compactShareButton(
+            context,
+            key: ValueKey('liturgyShare-${l.id}'),
+            title: context.pick(l.nameAr, l.nameEn),
+            onTap: () {
+              final title = context.pick(l.nameAr, l.nameEn);
+              final shareDay = l.date != null ? formatDate(CairoTime.calendarDate(l.date!), arabic: context.isAr) : weekdayLabel(context, l.weekday);
+              shareCardText(
+                context,
+                title: title,
+                text: formatScheduleShareText(
+                  title: title,
+                  day: shareDay,
+                  time: _liturgyTimeText(context, l.start, l.end),
+                  location: servicePlace(context, ref.read(featuresProvider).programOptions, l),
+                  path: _liturgySharePath(l),
+                  highlightId: l.id,
+                  english: !context.isAr,
+                ),
+              );
+            },
           ),
         ]),
       ),
@@ -349,8 +438,9 @@ class NextMassCard extends ConsumerWidget {
           parallelThenLine(context, opts, o.liturgy, _hm(context, o.start)),
       ];
       final nowParallelText = parallelSummary(context, opts, presentation.nowParallel);
+      final contactSettings = ref.watch(featuresProvider.select((f) => f.enabled(Sections.contactInfo))) ? s : null;
       body = _content(context, r, now, ref.watch(todaySettingsProvider), s?.lat, s?.lng, parallelText, opts,
-          nowParallelText, parallelThen, loadedSeasons);
+          nowParallelText, parallelThen, loadedSeasons, contactSettings);
     }
 
     final pal = context.pal;
@@ -420,7 +510,8 @@ class NextMassCard extends ConsumerWidget {
       ProgramOptions opts = ProgramOptions.defaults,
       String nowParallelText = '',
       List<String> parallelThen = const [],
-      List<Season> allSeasons = const []]) {
+      List<Season> allSeasons = const [],
+      ChurchSettings? contactSettings]) {
     if (r.isEmpty) return EmptyState(message: context.tr('noUpcoming'), icon: Icons.event_busy);
     final children = <Widget>[];
     if (r.activeSeasons.isNotEmpty) {
@@ -526,6 +617,12 @@ class NextMassCard extends ConsumerWidget {
         ),
       ));
       children.add(ProgramDetails(n.liturgy.program, parallelText: parallelText, parallelThen: parallelThen));
+      final isWeekly = n.liturgy.date == null;
+      final recurUntil = liturgyRecurUntil(n.liturgy, seasons: allSeasons, now: n.start);
+      final liturgyTitle = context.pick(n.liturgy.nameAr, n.liturgy.nameEn);
+      final placeText = servicePlace(context, opts, n.liturgy);
+      final shareTitle = '${context.tr(n.liturgy.type == 'mass' ? 'nextMass' : 'nextPrayer')} — $liturgyTitle';
+      final sharePath = _liturgySharePath(n.liturgy);
       children.add(Padding(
         padding: const EdgeInsets.only(top: 8),
         child: Wrap(
@@ -535,12 +632,23 @@ class NextMassCard extends ConsumerWidget {
           children: [
             RemindMeButton(
               eventKey: EventKey.liturgy(n.liturgy.id),
-              occurrence: n.liturgy.date != null ? isoDate(CairoTime.calendarDate(n.liturgy.date!)) : null,
+              occurrence: isWeekly ? null : isoDate(CairoTime.calendarDate(n.liturgy.date!)),
               title: {'ar': n.liturgy.nameAr, 'en': n.liturgy.nameEn},
               startsAt: n.start,
               endsAt: n.end,
-              recurring: n.liturgy.date == null,
-              recurUntil: liturgyRecurUntil(n.liturgy, seasons: allSeasons, now: n.start),
+              recurring: isWeekly,
+              recurUntil: recurUntil,
+            ),
+            liturgyCalendarButton(
+              context,
+              key: const Key('nextMassCalendarButton'),
+              l: n.liturgy,
+              startsAt: n.start,
+              endsAt: n.end,
+              recurUntil: recurUntil,
+              settings: contactSettings,
+              place: placeText,
+              descriptionPath: '$sharePath${sharePath.contains('?') ? '&' : '?'}highlight=${Uri.encodeQueryComponent(n.liturgy.id)}',
             ),
             ActionChipButton(
               key: const Key('nextMassWhatsappShare'),
@@ -549,9 +657,17 @@ class NextMassCard extends ConsumerWidget {
               color: whatsappGreen,
               onTap: () => openUrl(
                 whatsappShareUri(
-                  title:
-                      '${context.tr(n.liturgy.type == 'mass' ? 'nextMass' : 'nextPrayer')} — ${context.pick(n.liturgy.nameAr, n.liturgy.nameEn)}',
-                  path: '/mass-schedule',
+                  title: shareTitle,
+                  text: formatScheduleShareText(
+                    title: shareTitle,
+                    day: '$dayLabel • ${weekdayLabel(context, n.start.weekday)}',
+                    time: _liturgyTimeText(context, n.liturgy.start, n.liturgy.end),
+                    location: placeText,
+                    path: sharePath,
+                    highlightId: n.liturgy.id,
+                    english: !context.isAr,
+                  ),
+                  path: sharePath,
                   english: !context.isAr,
                 ).toString(),
               ),
