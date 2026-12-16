@@ -1,6 +1,50 @@
 import 'coptic_calendar.dart';
+import 'rules.dart' show toArabicDigits;
 
 export 'bidi.dart' show formatBidiScriptureRef;
+
+enum ReadingSpacing { paragraph, line }
+
+class ReadingVerse {
+  final String? number;
+  final String text;
+  const ReadingVerse({this.number, required this.text});
+  factory ReadingVerse.fromJson(Map<String, dynamic> json) {
+    final n = _cleanApiText(json['number']?.toString());
+    return ReadingVerse(number: n.isEmpty ? null : n, text: _cleanApiText(json['text']));
+  }
+  Map<String, dynamic> toJson() => {if (number != null && number!.isNotEmpty) 'number': number, 'text': text};
+}
+
+final RegExp _inlineVerseRe = RegExp(r'(?:^|\s)(?:\(([0-9٠-٩]{1,3})\)|\[([0-9٠-٩]{1,3})\])\s*');
+
+String formatVerseNumber(String number, {required bool arabic}) {
+  final latin = number.trim().replaceAllMapped(RegExp(r'[٠-٩]'), (m) => '${m.group(0)!.codeUnitAt(0) - 0x0660}');
+  return arabic ? toArabicDigits(latin) : latin;
+}
+
+ReadingVerse? _verseAt(String raw, List<RegExpMatch> matches, int i) {
+  final m = matches[i];
+  final body = raw.substring(m.end, i + 1 < matches.length ? matches[i + 1].start : raw.length).trim();
+  if (body.isEmpty) return null;
+  final numStr = (m.group(1) ?? m.group(2) ?? '').trim();
+  return ReadingVerse(number: numStr.isEmpty ? null : numStr, text: body);
+}
+
+List<ReadingVerse> _parseInlineVerses(String raw, List<RegExpMatch> matches) {
+  final lead = raw.substring(0, matches.first.start).trim();
+  return [if (lead.isNotEmpty) ReadingVerse(text: lead), ...Iterable<int>.generate(matches.length).map((i) => _verseAt(raw, matches, i)).nonNulls];
+}
+
+List<ReadingVerse> parseReadingVerses(ReadingItem item, {required bool isAr}) {
+  if (item.verses.isNotEmpty && (isAr || item.textEn.isEmpty)) return item.verses;
+  final raw = item.text(isAr).trim();
+  if (raw.isEmpty) return const [];
+  final matches = _inlineVerseRe.allMatches(raw).toList();
+  final inline = matches.length >= 2 ? _parseInlineVerses(raw, matches) : const <ReadingVerse>[];
+  if (inline.isNotEmpty) return List.unmodifiable(inline);
+  return List.unmodifiable(raw.split(RegExp(r'\n+')).map((l) => l.trim()).where((l) => l.isNotEmpty).map((t) => ReadingVerse(text: t)));
+}
 
 /// English Bible book names (1..66) matching `tool/fetch_readings.js`
 /// ("refs-only" policy: Arabic Van Dyck text + English references).
@@ -250,6 +294,7 @@ class DayReadings {
           final refArParts = <String>[];
           final refEnParts = <String>[];
           final verseTexts = <String>[];
+          final structuredVerses = <ReadingVerse>[];
 
           for (final rawPassage in passages) {
             final p = _asStringMap(rawPassage);
@@ -268,7 +313,10 @@ class DayReadings {
             for (final rawVerse in verses) {
               final v = _asStringMap(rawVerse);
               final vt = _cleanApiText(v['text']);
-              if (vt.isNotEmpty) verseTexts.add(vt);
+              if (vt.isEmpty) continue;
+              verseTexts.add(vt);
+              final vn = _cleanApiText(v['number']?.toString());
+              structuredVerses.add(ReadingVerse(number: vn.isEmpty ? null : vn, text: vt));
             }
           }
 
@@ -289,6 +337,7 @@ class DayReadings {
             textEn: '',
             conclusionAr: _cleanApiText(r['conclusion']),
             conclusionEn: '',
+            verses: List.unmodifiable(structuredVerses),
           ));
         }
       }
@@ -398,6 +447,7 @@ class ReadingItem {
   final String textEn;
   final String conclusionAr;
   final String conclusionEn;
+  final List<ReadingVerse> verses;
 
   const ReadingItem({
     required this.kind,
@@ -411,6 +461,7 @@ class ReadingItem {
     required this.textEn,
     required this.conclusionAr,
     required this.conclusionEn,
+    this.verses = const [],
   });
 
   String title(bool isAr) {
@@ -447,6 +498,10 @@ class ReadingItem {
   bool isConclusionRtl(bool isAr) => isAr || (conclusionEn.isEmpty && conclusionAr.isNotEmpty);
 
   factory ReadingItem.fromJson(Map<String, dynamic> json) {
+    final rawVerses = json['verses'];
+    final parsedVerses = rawVerses is List
+        ? rawVerses.map((rv) => ReadingVerse.fromJson(_asStringMap(rv))).where((v) => v.text.isNotEmpty).toList()
+        : const <ReadingVerse>[];
     return ReadingItem(
       kind: json['kind'] as String? ?? 'other',
       titleAr: json['titleAr'] as String? ?? '',
@@ -459,6 +514,7 @@ class ReadingItem {
       textEn: json['textEn'] as String? ?? '',
       conclusionAr: json['conclusionAr'] as String? ?? '',
       conclusionEn: json['conclusionEn'] as String? ?? '',
+      verses: List.unmodifiable(parsedVerses),
     );
   }
 
@@ -474,6 +530,7 @@ class ReadingItem {
         'textEn': textEn,
         'conclusionAr': conclusionAr,
         'conclusionEn': conclusionEn,
+        if (verses.isNotEmpty) 'verses': verses.map((v) => v.toJson()).toList(),
       };
 }
 
@@ -485,6 +542,7 @@ class ReadingsOutlineEntry {
 
   /// Owning section key (`vespers`, `matins`, `liturgy`, `other`).
   final String sectionKey;
+  final String? sectionId;
 
   /// Index within [ReadingsSection.readings], or `null` when targeting the
   /// section header itself.
@@ -499,12 +557,14 @@ class ReadingsOutlineEntry {
   const ReadingsOutlineEntry({
     required this.id,
     required this.sectionKey,
+    this.sectionId,
     this.readingIndex,
     this.kind,
     required this.labelAr,
     required this.labelEn,
   });
 
+  String get sectionAnchorId => sectionId ?? id;
   bool get isSectionHeader => readingIndex == null;
 
   String label(bool isAr) {
@@ -550,6 +610,7 @@ void _appendLiturgySubReadings(
   List<ReadingsOutlineEntry> entries,
 ) {
   final seenKinds = <String>{};
+  final secAnchorId = readingsSectionAnchorId(section.key, sectionOrdinal);
   for (var i = 0; i < section.readings.length; i++) {
     final reading = section.readings[i];
     final labels = _keySubReadingLabels[reading.kind];
@@ -557,6 +618,7 @@ void _appendLiturgySubReadings(
     entries.add(ReadingsOutlineEntry(
       id: readingsItemAnchorId(section.key, sectionOrdinal, i),
       sectionKey: section.key,
+      sectionId: secAnchorId,
       readingIndex: i,
       kind: reading.kind,
       labelAr: labels.$1,

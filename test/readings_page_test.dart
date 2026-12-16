@@ -929,15 +929,16 @@ void main() {
       expect(find.byKey(const Key('readingsHeaderTodayButton')), findsNothing);
       expect(find.byKey(const Key('pickReadingsDateButton')), findsOneWidget);
 
-      // Open Material showDatePicker and pick day 15 (2026-11-15).
+      // Open Coptic/Gregorian date picker, switch to Gregorian tab, and pick day 15 (2026-11-15).
       await tester.tap(find.byKey(const Key('pickReadingsDateButton')));
       await tester.pumpAndSettle();
-      expect(find.byType(DatePickerDialog), findsOneWidget);
+      expect(find.byKey(const Key('readingsDatePickerDialog')), findsOneWidget);
 
-      final loc = MaterialLocalizations.of(tester.element(find.byType(DatePickerDialog)));
-      await tester.tap(find.text(loc.formatDecimal(15)));
+      await tester.tap(find.byKey(const Key('datePickerGregorianTab')));
       await tester.pumpAndSettle();
-      await tester.tap(find.text(loc.okButtonLabel));
+      await tester.tap(find.byKey(const ValueKey('gregorianDay_15')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('datePickerConfirmButton')));
       await tester.pumpAndSettle();
 
       expect(find.textContaining('2026-11-15'), findsNothing);
