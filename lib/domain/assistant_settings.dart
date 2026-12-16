@@ -112,6 +112,11 @@ final _retiredModelRe = RegExp(r'^gemini-(1|2)(\.|-)');
 
 bool isUsableModelName(String m) => modelNameRe.hasMatch(m) && !_retiredModelRe.hasMatch(m);
 
+/// Counts non-empty lines in multiline text (matching `AssistantSettings.suggestions`
+/// and `firestore.rules` `validSuggestions`).
+int countNonEmptyLines(String raw) =>
+    raw.split(RegExp(r'\r?\n')).where((l) => l.trim().isNotEmpty).length;
+
 /// Compact Q&A row stored inline inside `settings/assistant.instructions`
 /// (ADR-199) so editors can manage common questions without changing Firestore
 /// rules or Worker schemas.

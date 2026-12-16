@@ -175,6 +175,14 @@ class FieldDef {
   /// by settings/features.englishEnabled; P2-27b).
   final String lang;
 
+  /// When true, an English (`lang: 'en'`) field stays visible, editable, and
+  /// collected even while `settings/features.englishEnabled` is false (ADR-217:
+  /// `/ask` English fallback replies `refusalEn` and `faithReplyEn`).
+  final bool showWhenEnglishOff;
+
+  /// Maximum non-empty lines for multiline fields (0 = unlimited; ADR-217).
+  final int maxLines;
+
   /// [FieldType.objectList]: whether only one row is expanded at a time
   /// while other rows show a compact summary (ADR-027 custom page blocks).
   final bool collapsibleRows;
@@ -221,6 +229,8 @@ class FieldDef {
       this.advanced = false,
       this.ownerOnly = false,
       this.lang = '',
+      this.showWhenEnglishOff = false,
+      this.maxLines = 0,
       this.collapsibleRows = false,
       this.storageKey,
       this.ltr = false});
@@ -1148,10 +1158,15 @@ const assistantSettingsDoc = DocDef(
         hintEn: 'Off by default. When on, only the questions written below are shown.'),
     FieldDef('suggestionsAr', 'الأسئلة المقترحة (عربي، سطر لكل سؤال، حتى ٣)',
         'Suggested questions (Arabic, one per line, up to 3)', FieldType.multiline,
-        maxLength: AssistantLimits.suggestionsMax, group: FieldGroup.assistantWelcome),
+        maxLength: AssistantLimits.suggestionsMax,
+        maxLines: AssistantLimits.maxSuggestions,
+        group: FieldGroup.assistantWelcome),
     FieldDef('suggestionsEn', 'الأسئلة المقترحة (إنجليزي، سطر لكل سؤال، حتى ٣)',
         'Suggested questions (English, one per line, up to 3)', FieldType.multiline,
-        maxLength: AssistantLimits.suggestionsMax, lang: 'en', group: FieldGroup.assistantWelcome),
+        maxLength: AssistantLimits.suggestionsMax,
+        maxLines: AssistantLimits.maxSuggestions,
+        lang: 'en',
+        group: FieldGroup.assistantWelcome),
     // Card 2 (expanded): الأسئلة الشائعة (stored inline inside `instructions`)
     FieldDef('faqs', 'الأسئلة الشائعة', 'Frequently asked questions', FieldType.objectList,
         maxRows: AssistantLimits.maxFaqs,
@@ -1177,7 +1192,12 @@ const assistantSettingsDoc = DocDef(
     FieldDef('refusalAr', 'رسالة الاعتذار عن الأسئلة الأخرى (عربي)', 'Refusal message (Arabic)', FieldType.multiline,
         maxLength: AssistantLimits.textMax, group: FieldGroup.assistantStyle),
     FieldDef('refusalEn', 'رسالة الاعتذار عن الأسئلة الأخرى (إنجليزي)', 'Refusal message (English)', FieldType.multiline,
-        maxLength: AssistantLimits.textMax, lang: 'en', group: FieldGroup.assistantStyle),
+        maxLength: AssistantLimits.textMax,
+        lang: 'en',
+        showWhenEnglishOff: true,
+        group: FieldGroup.assistantStyle,
+        hintAr: 'تظهر تلقائيًا عند طرح سؤال بالإنجليزية حتى مع إيقاف النسخة الإنجليزية للموقع. اتركه فارغًا للنص الافتراضي.',
+        hintEn: 'Shown automatically when a visitor asks in English, even while the site-wide English toggle is off. Blank = default.'),
     FieldDef('faithReplyAr', 'رد الأسئلة الدينية غير الموجودة في البيانات (عربي)',
         'Reply for faith questions not in the data (Arabic)', FieldType.multiline,
         maxLength: AssistantLimits.faithReplyMax,
@@ -1188,9 +1208,10 @@ const assistantSettingsDoc = DocDef(
         'Reply for faith questions not in the data (English)', FieldType.multiline,
         maxLength: AssistantLimits.faithReplyMax,
         lang: 'en',
+        showWhenEnglishOff: true,
         group: FieldGroup.assistantStyle,
-        hintAr: 'اتركه فارغًا للنص الافتراضي (إنجليزي).',
-        hintEn: 'Shown before the search and contact links. Blank = default: ${AssistantSettings.defaultFaithReplyEn}'),
+        hintAr: 'يظهر تلقائيًا عند طرح سؤال ديني بالإنجليزية حتى مع إيقاف النسخة الإنجليزية للموقع. اتركه فارغًا للنص الافتراضي.',
+        hintEn: 'Shown automatically for English faith questions, even while the site-wide English toggle is off. Blank = default: ${AssistantSettings.defaultFaithReplyEn}'),
     FieldDef('mentionUnconfirmed', 'ذكر علامة «غير مؤكد»', 'Mention "unconfirmed" note', FieldType.boolean,
         newBool: false,
         group: FieldGroup.assistantStyle,
@@ -1207,7 +1228,6 @@ const assistantSettingsDoc = DocDef(
         hintEn: 'A Gemini model id supported by Firebase AI Logic, e.g. gemini-3.1-flash-lite (the default, free tier). If it is rejected, the default is used automatically.'),
     FieldDef('sourceDomains', 'مصادر الأسئلة الدينية (نطاقات)', 'Sources for faith questions (domains)', FieldType.text,
         maxLength: AssistantLimits.sourceDomainsMax,
-        pattern: r'[a-z0-9.\-]+([ ,]+[a-z0-9.\-]+)*',
         group: FieldGroup.assistantTechnical,
         ownerOnly: true,
         ltr: true,

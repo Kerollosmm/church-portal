@@ -1,5 +1,6 @@
 // Document-level cross-field validation and season overlap checks for admin saves.
 import '../../../data/admin_repository.dart' show AdminDoc;
+import '../../../domain/assistant_settings.dart' show AssistantLimits;
 import '../../../domain/cairo_time.dart';
 import '../../../domain/models.dart' show Season, isSoftDeleted, parseDate;
 import 'admin_block_validators.dart';
@@ -14,6 +15,7 @@ String? validateDocument(
   List<AdminDoc> existingDocs = const [],
   String? docId,
   List<Season> seasons = const [],
+  bool checkOwnerQuotas = true,
 }) {
   final anyOfErr = _validateRequiredAnyOf(def, data);
   if (anyOfErr != null) return anyOfErr;
@@ -31,11 +33,21 @@ String? validateDocument(
   if (seasonErr != null) return seasonErr;
   final leadErr = _validateReminderDefaultLead(data);
   if (leadErr != null) return leadErr;
+  final quotaErr = _validateAssistantQuotas(data, checkOwnerQuotas: checkOwnerQuotas);
+  if (quotaErr != null) return quotaErr;
   final blockErr = validatePageBlocks(data['blocks']);
   if (blockErr != null) return blockErr;
   // A cover image with a bad link blocks the save (old docs may carry one);
   // it is never dropped silently.
   return invalidImageUrl(data['image']) != null ? 'invalidCoverImage' : null;
+}
+
+String? _validateAssistantQuotas(Map<String, dynamic> data, {required bool checkOwnerQuotas}) {
+  if (!checkOwnerQuotas) return null;
+  final season = data['perDaySeason'];
+  if (season is! int) return null;
+  final daily = data['perDay'] is int ? data['perDay'] as int : AssistantLimits.perDayDefault;
+  return season <= daily ? 'assistantSeasonQuotaMustExceedDaily' : null;
 }
 
 String? _validateLiturgyDocument(CollectionDef? def, Map<String, dynamic> data, List<Season> seasons) {

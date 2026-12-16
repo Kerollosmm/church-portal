@@ -12,7 +12,13 @@ import '../../data/image_processing.dart';
 import '../../data/media_repository.dart';
 import '../../domain/admin_whatsapp.dart';
 import '../../domain/assistant_settings.dart'
-    show AssistantFaq, AssistantLimits, assistantTonePresets, formatAssistantInstructions, parseAssistantInstructions;
+    show
+        AssistantFaq,
+        AssistantLimits,
+        assistantTonePresets,
+        countNonEmptyLines,
+        formatAssistantInstructions,
+        parseAssistantInstructions;
 import '../../domain/cairo_time.dart';
 import '../../domain/custom_content.dart'
     show BlockTypes, CustomPage, ListStyles, PageBlock, PagePlacements, listBlockMaxItems;
@@ -401,7 +407,7 @@ class DocEditorState extends State<DocEditor> {
   bool _isShown(FieldDef f, Map<String, Object?> values) =>
       !f.hidden &&
       (!f.ownerOnly || widget.isOwner) &&
-      (widget.englishEnabled || f.lang != 'en') &&
+      (widget.englishEnabled || f.lang != 'en' || f.showWhenEnglishOff) &&
       (f.showWhen == null || f.showWhen!.value.contains(values[f.showWhen!.key])) &&
       !_isRegularLiturgyValidityHidden(f, values);
 
@@ -809,9 +815,28 @@ class DocEditorState extends State<DocEditor> {
     super.dispose();
   }
 
+  String? _assistantQuotaError(FieldDef f, String? raw) {
+    if (f.key != 'perDaySeason' || !widget.isOwner) return null;
+    final season = parseFieldValue(f, raw ?? '');
+    if (season is! int) return null;
+    final perDayRaw = (_text['perDay']?.text ?? '').trim();
+    final daily = perDayRaw.isEmpty ? AssistantLimits.perDayDefault : int.tryParse(normalizeDigits(perDayRaw));
+    if (daily == null || season > daily) return null;
+    return context.tr('assistantSeasonQuotaMustExceedDaily');
+  }
+
+  void _revalidateAssistantQuota() {
+    if ((_text['perDaySeason']?.text ?? '').trim().isNotEmpty) {
+      _formKey.currentState?.validate();
+    }
+  }
+
   String? _validate(FieldDef f, String? raw) {
     final err = validateFieldValue(f, raw);
-    return err == null ? null : context.tr(err);
+    if (err != null) {
+      return err == 'tooManyLines' ? context.tr(err, {'m': '${f.maxLines}'}) : context.tr(err);
+    }
+    return _assistantQuotaError(f, raw);
   }
 
   /// Collected document (visible for tests).
@@ -836,7 +861,7 @@ class DocEditorState extends State<DocEditor> {
         }
         continue;
       }
-      if (_hasInitialValues && !widget.englishEnabled && f.lang == 'en') {
+      if (_hasInitialValues && !widget.englishEnabled && f.lang == 'en' && !f.showWhenEnglishOff) {
         out[f.key] = _initialValues[f.key];
         continue;
       }
@@ -1096,7 +1121,7 @@ class DocEditorState extends State<DocEditor> {
       }
       final c = _text[f.key];
       if (c != null && f.type != FieldType.image) {
-        final fieldErr = validateFieldValue(f, c.text);
+        final fieldErr = validateFieldValue(f, c.text) ?? _assistantQuotaError(f, c.text);
         final slugTaken = fieldErr == null && f.slug && widget.takenSlugs.contains(c.text.trim());
         if (fieldErr != null || slugTaken) {
           out.add(_FieldErrorEntry(
@@ -1450,6 +1475,7 @@ class DocEditorState extends State<DocEditor> {
       existingDocs: widget.existingDocs,
       docId: widget.docId,
       seasons: widget.seasons,
+      checkOwnerQuotas: widget.isOwner,
     );
     if (docErr != null) {
       final msg = context.tr(docErr);
@@ -1886,6 +1912,7 @@ class DocEditorState extends State<DocEditor> {
       existingDocs: widget.existingDocs,
       docId: widget.docId,
       seasons: widget.seasons,
+      checkOwnerQuotas: widget.isOwner,
     );
     if (docErr != null) {
       final msg = context.tr(docErr);
@@ -2194,11 +2221,17 @@ class DocEditorState extends State<DocEditor> {
   }
 
   Widget _textField(FieldDef f, TextEditingController c, {String? Function()? rowError, FocusNode? focusNode}) {
-    if (f.type == FieldType.time || f.type == FieldType.dateTime) {
-      // Rebuilds with the value so the 12-hour reading follows each pick.
+    if (f.type == FieldType.time || f.type == FieldType.dateTime || f.maxLines > 0) {
+      // Rebuilds with the value so the 12-hour reading or live line counter follows edits.
       return ValueListenableBuilder<TextEditingValue>(
         valueListenable: c,
-        builder: (context, v, _) => _textFieldBody(f, c, rowError, _pickedReading(f, v.text), focusNode),
+        builder: (context, v, _) => _textFieldBody(
+          f,
+          c,
+          rowError,
+          f.maxLines > 0 ? null : _pickedReading(f, v.text),
+          focusNode,
+        ),
       );
     }
     return _textFieldBody(f, c, rowError, null, focusNode);
@@ -2216,12 +2249,15 @@ class DocEditorState extends State<DocEditor> {
     final fieldHint = context.pick(f.hintAr, f.hintEn);
     final looseHint = f.type == FieldType.looseDate && fieldHint.isEmpty ? context.tr('looseDateHint') : '';
     final hint = [reading ?? '', fieldHint, looseHint].where((s) => s.isNotEmpty).join('\n');
+    final lineCount = f.maxLines > 0 ? countNonEmptyLines(c.text) : null;
+    final overLines = lineCount != null && lineCount > f.maxLines;
     return TextFormField(
       key: ValueKey('field-${f.key}'),
       controller: c,
       focusNode: focusNode,
       readOnly: false,
       onTap: null,
+      onChanged: f.key == 'perDay' && _text.containsKey('perDaySeason') ? (_) => _revalidateAssistantQuota() : null,
       minLines: f.type == FieldType.multiline ? 3 : 1,
       maxLines: f.type == FieldType.multiline ? 12 : 1,
       textDirection: ltr ? TextDirection.ltr : null,
@@ -2242,7 +2278,17 @@ class DocEditorState extends State<DocEditor> {
         labelText: _label(f),
         helperText: hint.isEmpty ? null : hint,
         helperMaxLines: reading == null ? 3 : 4,
+        errorMaxLines: 3,
         helperStyle: hint.isEmpty ? null : TextStyle(fontSize: 13.5, color: context.pal.muted, height: 1.4),
+        counterText: lineCount == null ? null : '$lineCount/${f.maxLines}',
+        counterStyle: lineCount == null
+            ? null
+            : TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w700,
+                color: overLines ? context.pal.alert : context.pal.muted,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
         suffixIcon: _pickerSuffix(f, c) ?? (f.linkPicker && widget.linkTargets.isNotEmpty
             ? IconButton(
                 key: ValueKey('linkPick-${f.key}'),

@@ -1,6 +1,8 @@
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/l10n.dart';
+import '../../core/theme.dart';
 import '../../data/admin_repository.dart';
 import '../../domain/features.dart';
 import 'admin_schema.dart';
@@ -10,13 +12,21 @@ import 'admin_strings.dart';
 import 'admin_validators.dart';
 import 'state_switch.dart';
 
-/// /admin → AI assistant (ADR-029): the on / off switches (the existing
-/// "Ask the church" section switch and Church info's "Enable the AI
-/// assistant") on top of the settings/assistant form.
+/// /admin → AI assistant (ADR-029, ADR-217): 3-gate live readiness strip
+/// (`sections.assistant`, `church.assistantEnabled`, `appCheckActive`) and a
+/// direct `/ask` verification link on top of the `settings/assistant` form.
 class AssistantAdminScreen extends StatelessWidget {
   final AdminBackend repo;
   final bool isOwner;
-  const AssistantAdminScreen({super.key, required this.repo, this.isOwner = true});
+  final bool appCheckActive;
+  final VoidCallback? onOpenAsk;
+  const AssistantAdminScreen({
+    super.key,
+    required this.repo,
+    this.isOwner = true,
+    this.appCheckActive = true,
+    this.onOpenAsk,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -25,16 +35,28 @@ class AssistantAdminScreen extends StatelessWidget {
       repo: repo,
       doc: assistantSettingsDoc,
       isOwner: isOwner,
-      header: AssistantSwitches(repo: repo),
+      header: AssistantSwitches(
+        repo: repo,
+        appCheckActive: appCheckActive,
+        onOpenAsk: onOpenAsk,
+      ),
     );
   }
 }
 
-/// The two switches the public assistant needs (both on), written as
-/// single-field merges so nothing else in those documents changes.
+/// The three gates the public assistant needs (all active), with the two
+/// admin-controlled toggles written as single-field merges and live App Check
+/// protection shown alongside a direct `/ask` verification link.
 class AssistantSwitches extends StatefulWidget {
   final AdminBackend repo;
-  const AssistantSwitches({super.key, required this.repo});
+  final bool appCheckActive;
+  final VoidCallback? onOpenAsk;
+  const AssistantSwitches({
+    super.key,
+    required this.repo,
+    this.appCheckActive = true,
+    this.onOpenAsk,
+  });
 
   @override
   State<AssistantSwitches> createState() => _AssistantSwitchesState();
@@ -87,6 +109,14 @@ class _AssistantSwitchesState extends State<AssistantSwitches> {
     });
   }
 
+  void _openAsk(BuildContext context) {
+    if (widget.onOpenAsk != null) {
+      widget.onOpenAsk!();
+      return;
+    }
+    GoRouter.maybeOf(context)?.go('/ask');
+  }
+
   @override
   Widget build(BuildContext context) {
     registerAdminStrings();
@@ -116,11 +146,18 @@ class _AssistantSwitchesState extends State<AssistantSwitches> {
           // A missing key = on (FeatureSettings.enabled).
           final sectionOn = rawSections is! Map || rawSections[Sections.assistant] != false;
           final ready = church.hasData && features.hasData && !_saving;
+          final allLive = sectionOn && enabled && widget.appCheckActive;
           return Card(
             margin: const EdgeInsets.fromLTRB(12, 12, 12, 0),
             child: Padding(
               padding: const EdgeInsets.symmetric(vertical: 4),
               child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                _AssistantReadinessHeader(
+                  allLive: allLive,
+                  appCheckActive: widget.appCheckActive,
+                  onOpenAsk: () => _openAsk(context),
+                ),
+                const Divider(height: 1, indent: 16, endIndent: 16),
                 AdminStateSwitch(
                   key: const Key('assistantSectionSwitch'),
                   title: Text(context.tr('assistantSectionSwitch')),
@@ -151,10 +188,136 @@ class _AssistantSwitchesState extends State<AssistantSwitches> {
                       ? null
                       : (v) => _save('settings/church', {'assistantEnabled': v}),
                 ),
+                const Divider(height: 1, indent: 16, endIndent: 16),
+                _AppCheckGateRow(active: widget.appCheckActive),
               ]),
             ),
           );
         },
+      ),
+    );
+  }
+}
+
+class _AssistantReadinessHeader extends StatelessWidget {
+  final bool allLive;
+  final bool appCheckActive;
+  final VoidCallback onOpenAsk;
+  const _AssistantReadinessHeader({
+    required this.allLive,
+    required this.appCheckActive,
+    required this.onOpenAsk,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final pal = context.pal;
+    final statusKey = allLive
+        ? 'assistantReadinessLive'
+        : (appCheckActive ? 'assistantReadinessHidden' : 'assistantReadinessHiddenAppCheck');
+    final statusColor = allLive ? pal.success : pal.alert;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+      child: Wrap(
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 12,
+        runSpacing: 10,
+        children: [
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                context.tr('assistantReadinessTitle'),
+                style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                context.tr(statusKey),
+                key: const Key('assistantReadinessStatus'),
+                style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: statusColor),
+              ),
+            ],
+          ),
+          OutlinedButton.icon(
+            key: const Key('assistantOpenAskButton'),
+            style: OutlinedButton.styleFrom(
+              minimumSize: const Size(48, 48),
+              foregroundColor: pal.primary,
+              side: BorderSide(color: pal.primary.withValues(alpha: 0.45)),
+            ),
+            onPressed: onOpenAsk,
+            icon: const Icon(Icons.open_in_new_rounded, size: 18),
+            label: Text(context.tr('assistantOpenAskButton')),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _AppCheckGateRow extends StatelessWidget {
+  final bool active;
+  const _AppCheckGateRow({required this.active});
+
+  @override
+  Widget build(BuildContext context) {
+    final pal = context.pal;
+    final color = active ? pal.success : pal.alert;
+    final badge = Container(
+      key: const Key('assistantAppCheckBadge'),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: color.withValues(alpha: 0.35)),
+      ),
+      child: Text(
+        context.tr(active ? 'assistantAppCheckOn' : 'assistantAppCheckOff'),
+        style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: color),
+      ),
+    );
+    return Padding(
+      key: const Key('assistantAppCheckGate'),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(top: 2),
+            child: Icon(
+              active ? Icons.verified_user_outlined : Icons.gpp_maybe_outlined,
+              color: color,
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Wrap(
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 8,
+                  runSpacing: 4,
+                  children: [
+                    Text(
+                      context.tr('assistantAppCheckGate'),
+                      style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
+                    ),
+                    badge,
+                  ],
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  context.tr(active ? 'assistantAppCheckActiveHint' : 'assistantAppCheckInactiveHint'),
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(color: pal.muted),
+                ),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }
