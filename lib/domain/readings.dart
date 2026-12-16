@@ -32,25 +32,31 @@ String formatVerseNumber(String number, {required bool arabic}) {
   return arabic ? toArabicDigits(latin) : latin;
 }
 
+ReadingVerse? _verseAt(String raw, List<RegExpMatch> matches, int i) {
+  final m = matches[i];
+  final end = i + 1 < matches.length ? matches[i + 1].start : raw.length;
+  final body = raw.substring(m.end, end).trim();
+  if (body.isEmpty) return null;
+  final numStr = (m.group(1) ?? m.group(2) ?? '').trim();
+  return ReadingVerse(number: numStr.isEmpty ? null : numStr, text: body);
+}
+
+List<ReadingVerse> _parseInlineVerses(String raw, List<RegExpMatch> matches) {
+  final lead = raw.substring(0, matches.first.start).trim();
+  final numbered = Iterable<int>.generate(matches.length).map((i) => _verseAt(raw, matches, i)).nonNulls;
+  return [if (lead.isNotEmpty) ReadingVerse(text: lead), ...numbered];
+}
+
 /// Parses structured or inline-numbered verses from [item], falling back to unnumbered paragraphs.
 List<ReadingVerse> parseReadingVerses(ReadingItem item, {required bool isAr}) {
   if (item.verses.isNotEmpty && (isAr || item.textEn.isEmpty)) return item.verses;
   final raw = item.text(isAr).trim();
   if (raw.isEmpty) return const [];
   final matches = _inlineVerseRe.allMatches(raw).toList();
-  if (matches.length >= 2) {
-    final out = <ReadingVerse>[];
-    final lead = raw.substring(0, matches.first.start).trim();
-    if (lead.isNotEmpty) out.add(ReadingVerse(text: lead));
-    for (var i = 0; i < matches.length; i++) {
-      final m = matches[i];
-      final numStr = (m.group(1) ?? m.group(2) ?? '').trim();
-      final body = raw.substring(m.end, i + 1 < matches.length ? matches[i + 1].start : raw.length).trim();
-      if (body.isNotEmpty) out.add(ReadingVerse(number: numStr.isEmpty ? null : numStr, text: body));
-    }
-    if (out.isNotEmpty) return List.unmodifiable(out);
-  }
-  return List.unmodifiable([for (final l in raw.split(RegExp(r'\n+'))) if (l.trim().isNotEmpty) ReadingVerse(text: l.trim())]);
+  final inline = matches.length >= 2 ? _parseInlineVerses(raw, matches) : const <ReadingVerse>[];
+  if (inline.isNotEmpty) return List.unmodifiable(inline);
+  final paragraphs = raw.split(RegExp(r'\n+')).map((l) => l.trim()).where((l) => l.isNotEmpty);
+  return List.unmodifiable(paragraphs.map((text) => ReadingVerse(text: text)));
 }
 
 /// English Bible book names (1..66) matching `tool/fetch_readings.js`

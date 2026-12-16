@@ -96,8 +96,6 @@ Map<String, dynamic> _numberedFixture({String date = '2026-11-08', int repeatPar
 
 Widget _buildPage({
   Locale locale = const Locale('ar'),
-  String dateIso = '2026-11-08',
-  String? initialTab,
   DateTime? fixedNow,
   ProviderContainer? container,
 }) {
@@ -106,7 +104,7 @@ Widget _buildPage({
     supportedLocales: const [Locale('ar'), Locale('en')],
     localizationsDelegates: appLocalizationsDelegates,
     theme: buildTheme(locale),
-    home: Scaffold(body: ReadingsPage(dateIso: dateIso, initialTab: initialTab)),
+    home: const Scaffold(body: ReadingsPage(dateIso: '2026-11-08')),
   );
   if (container != null) {
     return UncontrolledProviderScope(container: container, child: app);

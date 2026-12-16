@@ -9,15 +9,17 @@ import '../../domain/time_format.dart' show formatDate, fullMonthNamesEn, monthN
 Future<DateTime?> showReadingsDatePicker(
   BuildContext context, {
   required DateTime initialDate,
-  required DateTime firstDate,
-  required DateTime lastDate,
+  required DateTimeRange range,
   required OccasionColors pal,
-  required bool isAr,
 }) =>
     showDialog<DateTime>(
       context: context,
       builder: (_) => ReadingsDatePickerDialog(
-        initialDate: initialDate, firstDate: firstDate, lastDate: lastDate, pal: pal, isAr: isAr,
+        initialDate: initialDate,
+        firstDate: range.start,
+        lastDate: range.end,
+        pal: pal,
+        isAr: Localizations.localeOf(context).languageCode == 'ar',
       ),
     );
 

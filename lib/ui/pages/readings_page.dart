@@ -554,10 +554,8 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     final picked = await date_picker.showReadingsDatePicker(
       context,
       initialDate: initialDate,
-      firstDate: firstDate,
-      lastDate: lastDate,
+      range: DateTimeRange(start: firstDate, end: lastDate),
       pal: pal,
-      isAr: context.isAr,
     );
     if (picked == null || !mounted) return;
     final target = DateTime.utc(picked.year, picked.month, picked.day);
