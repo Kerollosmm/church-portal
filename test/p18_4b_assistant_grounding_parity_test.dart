@@ -18,13 +18,22 @@ const _church = ChurchSettings(
 
 final _now = DateTime.utc(2026, 11, 3, 10);
 
+class _CustomFixture {
+  const _CustomFixture({
+    this.pages = const [],
+    this.categories = const [],
+    this.entries = const [],
+  });
+
+  final List<CustomPage> pages;
+  final List<CustomCategory> categories;
+  final List<CategoryEntry> entries;
+}
+
 String _buildPrompt({
   FeatureSettings features = FeatureSettings.defaults,
   List<Alert> alerts = const [],
-  List<CustomCategory> categories = const [],
-  List<CategoryEntry> entries = const [],
-  List<CustomPage> pages = const [],
-  DateTime? now,
+  _CustomFixture custom = const _CustomFixture(),
 }) =>
     buildAssistantInstruction(AssistantPromptData(
       settings: _church,
@@ -33,12 +42,12 @@ String _buildPrompt({
       meetings: const [],
       activities: const [],
       facilities: const [],
-      now: now ?? _now,
+      now: _now,
       features: features,
       alerts: alerts,
-      categories: categories,
-      entries: entries,
-      pages: pages,
+      categories: custom.categories,
+      entries: custom.entries,
+      pages: custom.pages,
     ));
 
 List<String> _pageBlockLines(String prompt, String slug) {
@@ -119,8 +128,10 @@ void main() {
       final prompt = _buildPrompt(
         features: features,
         alerts: alerts,
-        pages: [publicPage, donationsPage, hiddenPage, futurePage],
-        categories: [publicCat, hiddenCat],
+        custom: _CustomFixture(
+          pages: [publicPage, donationsPage, hiddenPage, futurePage],
+          categories: [publicCat, hiddenCat],
+        ),
       );
       _expectAllTrue({
         'keepsDisabledTitle': prompt.contains('Disabled alias (تنبيه ١): Body 1 (نص ١)'),
@@ -149,8 +160,10 @@ void main() {
       });
       final prompt = _buildPrompt(
         features: features,
-        pages: [donationsPage, hiddenPage],
-        categories: [publicCat],
+        custom: _CustomFixture(
+          pages: [donationsPage, hiddenPage],
+          categories: [publicCat],
+        ),
       );
       _expectAllTrue({
         'keepsEventTitle': prompt.contains('Event Alias Off (حدث ١)'),
@@ -206,9 +219,11 @@ void main() {
       ];
       final prompt = _buildPrompt(
         features: features,
-        categories: [publicCat, hiddenCat],
-        entries: entries,
-        pages: [publicPage, hiddenPage],
+        custom: _CustomFixture(
+          categories: [publicCat, hiddenCat],
+          entries: entries,
+          pages: [publicPage, hiddenPage],
+        ),
       );
       _expectAllTrue({
         'keepsTextAndPhone': prompt.contains('- Disabled target (بند ١); phone 01011111111\n'),
@@ -243,8 +258,10 @@ void main() {
       );
       final prompt = _buildPrompt(
         features: features,
-        pages: [hub, publicPage, hiddenPage, futurePage],
-        categories: [publicCat, hiddenCat],
+        custom: _CustomFixture(
+          pages: [hub, publicPage, hiddenPage, futurePage],
+          categories: [publicCat, hiddenCat],
+        ),
       );
       _expectAllTrue({
         'omitsOffSection': !prompt.contains('Off section'),
@@ -272,8 +289,8 @@ void main() {
         'bannerEn': 'Notice',
         'bannerLink': '/donations',
       });
-      final promptHidden = _buildPrompt(features: hiddenBanner, pages: [hiddenPage]);
-      final promptAlias = _buildPrompt(features: aliasBanner, pages: [donationsPage]);
+      final promptHidden = _buildPrompt(features: hiddenBanner, custom: _CustomFixture(pages: [hiddenPage]));
+      final promptAlias = _buildPrompt(features: aliasBanner, custom: _CustomFixture(pages: [donationsPage]));
       final direct = resolveHomeBannerNotice(aliasBanner, pageSlugs: const {'donations'});
       _expectAllTrue({
         'hiddenBannerTextKept': promptHidden.contains('## Home announcement banner'),
@@ -299,7 +316,7 @@ void main() {
         titleEn: 'Big List',
         blocks: [longList],
       );
-      final prompt = _buildPrompt(pages: [page]);
+      final prompt = _buildPrompt(custom: _CustomFixture(pages: [page]));
       final lines = _pageBlockLines(prompt, 'big-list');
       _expectAllTrue({
         'nonEmpty': lines.length == 1,
@@ -326,7 +343,7 @@ void main() {
           ),
         ],
       );
-      final prompt = _buildPrompt(pages: [page]);
+      final prompt = _buildPrompt(custom: _CustomFixture(pages: [page]));
       final lines = _pageBlockLines(prompt, 'big-details');
       final detailLine = lines.last;
       _expectAllTrue({
@@ -360,7 +377,7 @@ void main() {
           const PageBlock(type: BlockTypes.button, textEn: 'Contact Office', url: '/contact'),
         ],
       );
-      final prompt = _buildPrompt(pages: [page]);
+      final prompt = _buildPrompt(custom: _CustomFixture(pages: [page]));
       final lines = _pageBlockLines(prompt, 'mixed-page');
       final joined = lines.join('\n');
       final donIdx = joined.indexOf('mobile wallet 01099999999');
