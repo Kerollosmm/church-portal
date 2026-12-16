@@ -397,7 +397,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byKey(const Key('contactQueuedStatus')), findsOneWidget);
-      expect(find.text('محفوظة وهتتبعت أول ما النت يرجع — خلي التطبيق مفتوح'), findsOneWidget);
+      expect(find.text('تم حفظ رسالتك وستُرسَل تلقائيًا عند عودة الاتصال بالإنترنت — يُرجى إبقاء التطبيق مفتوحًا.'), findsOneWidget);
 
       // Marker is saved with msgId + timestamp ONLY — never message text, name, phone, or email (ADR-034).
       final sp = await SharedPreferences.getInstance();
@@ -498,7 +498,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byKey(const Key('contactQueuedError')), findsOneWidget);
-      expect(find.text('مقدرناش نبعت رسالتك المحفوظة لما النت رجع — راجعها وجرّب تبعتها تاني'), findsOneWidget);
+      expect(find.text('تعذّر إرسال رسالتك المحفوظة عند عودة الاتصال — يُرجى مراجعتها والمحاولة مرة أخرى.'), findsOneWidget);
       expect(find.text('مينا عاطف'), findsOneWidget);
       expect(find.text('01012345678'), findsOneWidget);
       expect(find.text('mina@example.com'), findsOneWidget);
@@ -721,7 +721,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byKey(const Key('contactUnverifiedNotice')), findsOneWidget);
-      expect(find.text('رسالتك السابقة ممكن متكونش اتبعتت — اتصل بالكنيسة للتأكيد'), findsOneWidget);
+      expect(find.text('قد لا تكون رسالتك السابقة قد أُرسلت — يُرجى الاتصال بالكنيسة للتأكد.'), findsOneWidget);
 
       await tester.tap(find.byKey(const Key('dismissUnverifiedContactButton')));
       await tester.pumpAndSettle();
@@ -2213,9 +2213,9 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
       await tester.pumpAndSettle();
 
-      // Must show everyday-Arabic pending-delivery feedback, NOT red timeoutRetry error.
+      // Must show MSA pending-delivery feedback, NOT red timeoutRetry error.
       expect(find.byKey(const Key('contactQueuedStatus')), findsOneWidget);
-      expect(find.text('محفوظة وهتتبعت أول ما النت يرجع — خلي التطبيق مفتوح'), findsOneWidget);
+      expect(find.text('تم حفظ رسالتك وستُرسَل تلقائيًا عند عودة الاتصال بالإنترنت — يُرجى إبقاء التطبيق مفتوحًا.'), findsOneWidget);
       expect(find.textContaining('لم نتمكن من تأكيد وصول رسالتك'), findsNothing);
       expect(tester.widget<FilledButton>(find.byKey(const Key('contactSendButton'))).onPressed, isNull);
 

@@ -508,7 +508,9 @@ Future<void> _verifyAdminsViewport(
   expect(tester.takeException(), isNull, reason: 'AdminsScreen width=$width locale=$locale');
 
   final isAr = locale.languageCode == 'ar';
-  final expectedLabel = isAr ? 'معرّف الحساب: k9x2m8p4' : 'Account ID: k9x2m8p4';
+  final expectedLabel = isAr
+      ? 'معرّف الحساب: ${ltrIsolate('k9x2m8p4')}'
+      : 'Account ID: ${ltrIsolate('k9x2m8p4')}';
   expect(find.widgetWithText(SelectableText, expectedLabel), findsOneWidget);
   expect(find.textContaining('UID:'), findsNothing);
 }

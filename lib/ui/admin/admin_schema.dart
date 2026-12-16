@@ -183,6 +183,10 @@ class FieldDef {
   /// sub-fields share one slot in [encodedRows] (e.g. `imageUrl` -> `url`).
   final String? storageKey;
 
+  /// Whether this text/multiline field holds LTR technical or Latin input
+  /// (e.g. bank account, InstaPay, wallet, version, key, model, domains).
+  final bool ltr;
+
   String get effectiveStorageKey => storageKey ?? key;
 
   const FieldDef(this.key, this.labelAr, this.labelEn, this.type,
@@ -218,7 +222,8 @@ class FieldDef {
       this.ownerOnly = false,
       this.lang = '',
       this.collapsibleRows = false,
-      this.storageKey});
+      this.storageKey,
+      this.ltr = false});
 
   int get effectiveMaxLength => maxLength > 0
       ? maxLength
@@ -956,11 +961,11 @@ const adminCollections = <CollectionDef>[
               hintAr: 'رابط مباشر للصورة يبدأ بـ https:// (مثل رابط صورة من موقع خارجي).',
               hintEn: 'Direct picture link starting with https:// (external image URL).'),
           FieldDef('account', 'رقم الحساب البنكي (والبنك)', 'Bank account (and bank)', FieldType.text,
-              maxLength: blockAccountMax, showWhen: MapEntry('type', [BlockTypes.donation])),
+              maxLength: blockAccountMax, showWhen: MapEntry('type', [BlockTypes.donation]), ltr: true),
           FieldDef('instapay', 'عنوان/رقم إنستاباي', 'InstaPay address / number', FieldType.text,
-              maxLength: blockInstapayMax, showWhen: MapEntry('type', [BlockTypes.donation])),
+              maxLength: blockInstapayMax, showWhen: MapEntry('type', [BlockTypes.donation]), ltr: true),
           FieldDef('wallet', 'رقم المحفظة', 'Wallet number', FieldType.text,
-              maxLength: blockWalletMax, showWhen: MapEntry('type', [BlockTypes.donation])),
+              maxLength: blockWalletMax, showWhen: MapEntry('type', [BlockTypes.donation]), ltr: true),
         ]),
     FieldDef('placement', 'مكانها فين', 'Placement', FieldType.choice,
         options: PagePlacements.all,
@@ -1090,6 +1095,7 @@ const churchInfoDoc = DocDef(
     FieldDef('mapsQuery', 'بحث الخريطة (مثل 31.26,30.01)', 'Map query (e.g. 31.26,30.01)', FieldType.text,
         maxLength: 200,
         group: FieldGroup.location,
+        ltr: true,
         hintAr: 'اختياري: اكتب الإحداثيات أو اسم الشارع لو لم تعثر الخريطة على العنوان تلقائيًا، مثل: 31.26,30.01',
         hintEn: 'Optional: search text or coordinates if the map cannot locate the address automatically, e.g. 31.26,30.01'),
     FieldDef('mapsUrl', 'رابط خرائط جوجل', 'Google Maps link', FieldType.url, group: FieldGroup.location),
@@ -1196,6 +1202,7 @@ const assistantSettingsDoc = DocDef(
         pattern: r'gemini-[a-z0-9][a-z0-9.\-]{0,52}',
         group: FieldGroup.assistantTechnical,
         ownerOnly: true,
+        ltr: true,
         hintAr: 'اسم نموذج Gemini مدعوم في Firebase AI Logic، مثل gemini-3.1-flash-lite (الافتراضي، مجاني). إذا رُفض الاسم يُستخدم الافتراضي تلقائيًا.',
         hintEn: 'A Gemini model id supported by Firebase AI Logic, e.g. gemini-3.1-flash-lite (the default, free tier). If it is rejected, the default is used automatically.'),
     FieldDef('sourceDomains', 'مصادر الأسئلة الدينية (نطاقات)', 'Sources for faith questions (domains)', FieldType.text,
@@ -1203,6 +1210,7 @@ const assistantSettingsDoc = DocDef(
         pattern: r'[a-z0-9.\-]+([ ,]+[a-z0-9.\-]+)*',
         group: FieldGroup.assistantTechnical,
         ownerOnly: true,
+        ltr: true,
         hintAr: 'الأسئلة الدينية غير الموجودة في بيانات الموقع لا يُجاب عنها من معرفة عامة؛ يظهر رابط بحث في هذه المواقع فقط وصفحة التواصل. افصل بفاصلة. الافتراضي: st-takla.org',
         hintEn: 'Faith questions not in the site data are never answered from general knowledge; visitors get a search of these sites only plus the contact page. Comma separated. Default: st-takla.org'),
     FieldDef('maxChars', 'أقصى طول للسؤال (حروف)', 'Max question length (characters)', FieldType.integer,
@@ -1324,7 +1332,8 @@ const todaySettingsDoc = DocDef(
         FieldDef('id', 'المعرف (داخلي)', 'ID (internal)', FieldType.text,
             hidden: true,
             maxLength: 10,
-            pattern: r'^[a-z0-9]{8,10}$'),
+            pattern: r'^[a-z0-9]{8,10}$',
+            ltr: true),
       ]),
   FieldDef('liveEnabled', 'شريط البث المباشر', 'Live-stream banner', FieldType.boolean,
       newBool: false,
@@ -1359,6 +1368,7 @@ const _optionRowFields = [
       required: true,
       maxLength: 30,
       pattern: r'[a-z0-9_-]{1,30}',
+      ltr: true,
       hintAr: 'لا تغيّره بعد استخدامه: القداسات والاجتماعات تحفظ المفتاح.',
       hintEn: 'Do not change it once used: services and meetings store the key.'),
   FieldDef('labelAr', 'الاسم (عربي)', 'Name (Arabic)', FieldType.text, required: true, maxLength: 80),
@@ -1471,6 +1481,7 @@ const _installFields = <FieldDef>[
   FieldDef('installApkVersion', 'رقم إصدار APK المعروض', 'Displayed APK version', FieldType.text,
       maxLength: 20,
       pattern: r'[0-9]+([.][0-9]+){0,3}',
+      ltr: true,
       hintAr: 'مثل 1.1.0 (يظهر على زر التحميل).',
       hintEn: 'E.g. 1.1.0 (shown on the download button).'),
   FieldDef('installApkBuild', 'رقم بناء APK الداخلي', 'Internal APK build number', FieldType.integer,

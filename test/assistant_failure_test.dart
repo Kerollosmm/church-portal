@@ -292,7 +292,7 @@ void _registerOfflineWidgetTests() {
       await _submitQuestion(tester, 'متى قداس الجمعة؟');
 
       expect(
-        (model.calls, find.textContaining('مفيش اتصال بالإنترنت').evaluate().length, find.byKey(const Key('askRetryButton')).evaluate().length),
+        (model.calls, find.textContaining('لا يوجد اتصال بالإنترنت حاليًا').evaluate().length, find.byKey(const Key('askRetryButton')).evaluate().length),
         (0, 1, 1),
       );
       expect(find.byKey(const Key('askFailureContactChip')), findsOneWidget);
@@ -311,11 +311,11 @@ void _registerFailureRenderingTests() {
     testWidgets('renders tailored everyday-Arabic message, /contact chip, and retry rules for each failure kind',
         (tester) async {
       final cases = <(Object, String, bool)>[
-        (Exception('Gemini Developer API is overloaded'), 'المساعد مشغول شوية دلوقتي', true),
-        (TimeoutException('45 s'), 'الرد اتأخر شوية', true),
-        (Exception('[app-check/throttled] AppCheck: Requests throttled due to previous 403 error.'), 'الخدمة مش متاحة مؤقتًا', false),
-        (StateError('ASSISTANT_WORKER_URL is not set'), 'المساعد مش مفعّل في النسخة دي', false),
-        (Exception('unexpected boom'), 'حصلت مشكلة ومقدرناش نرد دلوقتي', true),
+        (Exception('Gemini Developer API is overloaded'), 'المساعد مشغول حاليًا بسبب كثرة الطلبات', true),
+        (TimeoutException('45 s'), 'استغرق الرد وقتًا أطول من المعتاد', true),
+        (Exception('[app-check/throttled] AppCheck: Requests throttled due to previous 403 error.'), 'الخدمة غير متاحة مؤقتًا', false),
+        (StateError('ASSISTANT_WORKER_URL is not set'), 'المساعد غير مُفعَّل في هذا الإصدار', false),
+        (Exception('unexpected boom'), 'حدث خطأ وتعذّر الرد حاليًا', true),
       ];
       for (final (err, expectedAr, expectRetry) in cases) {
         await _pumpAssistantPage(tester, _StubModel(error: err));

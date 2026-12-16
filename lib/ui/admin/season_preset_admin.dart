@@ -789,6 +789,7 @@ class _SeasonPresetScreenState extends State<SeasonPresetScreen> with AutomaticK
                   TextField(
                       key: const Key('presetPdfLabelEn'),
                       controller: _pdfLabelEn,
+                      textDirection: TextDirection.ltr,
                       maxLength: 80,
                       decoration: InputDecoration(labelText: context.tr('presetPdfLabelEn'))),
               ],

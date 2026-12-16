@@ -2,6 +2,7 @@
 // Zero Flutter or Firebase imports so matching/normalization are unit-tested
 // directly and shared with the admin list search without duplicating logic.
 
+import 'bidi.dart';
 import 'cairo_time.dart';
 import 'custom_content.dart';
 import 'features.dart';
@@ -27,7 +28,12 @@ bool _isSearchWhitespace(int c) {
 }
 
 bool _isDiacriticOrTatweel(int c) =>
-    c == 0x0640 || (c >= 0x064B && c <= 0x065F) || c == 0x0670;
+    c == 0x0640 ||
+    (c >= 0x064B && c <= 0x065F) ||
+    c == 0x0670 ||
+    c == 0x200E ||
+    c == 0x200F ||
+    (c >= 0x2066 && c <= 0x2069);
 
 int _unifyArabicLetter(int c) => switch (c) {
       0x0622 || 0x0623 || 0x0625 || 0x0671 => 0x0627, // آ أ إ ٱ -> ا
@@ -755,7 +761,7 @@ List<_IndexedSearchEntry> _indexFacilities(SiteSearchInput input) {
       ],
       [
         if (fac.phone.trim().isNotEmpty)
-          _DeepField(labelAr: 'الهاتف', labelEn: 'phone', textAr: fac.phone, textEn: fac.phone),
+          _DeepField(labelAr: 'الهاتف', labelEn: 'phone', textAr: ltrIsolate(fac.phone), textEn: fac.phone),
         if (fac.descAr.trim().isNotEmpty || fac.descEn.trim().isNotEmpty)
           _DeepField(labelAr: 'الوصف', labelEn: 'description', textAr: fac.descAr, textEn: fac.descEn),
         ..._detailsDeepFields(fac.details, enabled: hasDetails),
@@ -913,7 +919,7 @@ _IndexedSearchEntry? _indexChurchContact(ChurchSettings s, FeatureSettings f) {
       id: 'church-contact',
       titleAr: 'عنوان الكنيسة والهاتف',
       titleEn: 'Church address & phone',
-      subtitleAr: _joinParts([s.addressAr, ...phoneNumbers]),
+      subtitleAr: _joinParts([s.addressAr, for (final p in phoneNumbers) ltrIsolate(p)]),
       subtitleEn: _joinParts([s.addressEn, ...phoneNumbers]),
       route: f.routeEnabled('/contact') ? _highlightRoute('/contact', 'contact') : '/',
     ),
@@ -923,7 +929,7 @@ _IndexedSearchEntry? _indexChurchContact(ChurchSettings s, FeatureSettings f) {
         _DeepField(
           labelAr: 'بيانات التواصل',
           labelEn: 'contact details',
-          textAr: _joinParts([for (final p in s.phones) '${p.labelAr} ${p.number}'.trim()]),
+          textAr: _joinParts([for (final p in s.phones) '${p.labelAr} ${ltrIsolate(p.number)}'.trim()]),
           textEn: _joinParts([for (final p in s.phones) '${p.labelEn} ${p.number}'.trim()]),
         ),
       if (hasTransport)
@@ -1022,7 +1028,7 @@ List<_IndexedSearchEntry> _indexCategoryEntries(CustomCategory category, CustomC
             if (e.descAr.trim().isNotEmpty || e.descEn.trim().isNotEmpty)
               _DeepField(labelAr: 'الوصف', labelEn: 'description', textAr: e.descAr, textEn: e.descEn),
             if (e.contactPhone.trim().isNotEmpty)
-              _DeepField(labelAr: 'الهاتف', labelEn: 'phone', textAr: e.contactPhone, textEn: e.contactPhone),
+              _DeepField(labelAr: 'الهاتف', labelEn: 'phone', textAr: ltrIsolate(e.contactPhone), textEn: e.contactPhone),
           ],
         ),
     ];
@@ -1070,15 +1076,15 @@ List<_IndexedSearchEntry> _indexCustomSections(CustomContentIndex customIndex) {
     }
     if (b.account.isNotEmpty) {
       texts.add(b.account);
-      deepFields.add(_DeepField(labelAr: 'بيانات الحساب', labelEn: 'account', textAr: b.account, textEn: b.account));
+      deepFields.add(_DeepField(labelAr: 'بيانات الحساب', labelEn: 'account', textAr: ltrIsolate(b.account), textEn: b.account));
     }
     if (b.instapay.isNotEmpty) {
       texts.add(b.instapay);
-      deepFields.add(_DeepField(labelAr: 'إنستاباي', labelEn: 'InstaPay', textAr: b.instapay, textEn: b.instapay));
+      deepFields.add(_DeepField(labelAr: 'إنستاباي', labelEn: 'InstaPay', textAr: ltrIsolate(b.instapay), textEn: b.instapay));
     }
     if (b.wallet.isNotEmpty) {
       texts.add(b.wallet);
-      deepFields.add(_DeepField(labelAr: 'المحفظة', labelEn: 'wallet', textAr: b.wallet, textEn: b.wallet));
+      deepFields.add(_DeepField(labelAr: 'المحفظة', labelEn: 'wallet', textAr: ltrIsolate(b.wallet), textEn: b.wallet));
     }
   }
   return (texts: texts, deepFields: deepFields);

@@ -41,9 +41,9 @@ Uri whatsappShareUri({
   return Uri.https('wa.me', '/', {'text': payload});
 }
 
-String _stripOuterGuillemets(String text) {
+String _stripOuterQuotes(String text) {
   var s = text.trim();
-  if (s.startsWith('«') && s.endsWith('»') && s.length >= 2) {
+  if (((s.startsWith('«') && s.endsWith('»')) || (s.startsWith('"') && s.endsWith('"'))) && s.length >= 2) {
     s = s.substring(1, s.length - 1).trim();
   }
   return s;
@@ -60,8 +60,9 @@ String _resolveShareUrl({
   return canonicalShareUrl(path: path, origin: origin, english: english);
 }
 
-/// Formats Verse of the Day share payload (#110): `«{verse}»\n{ref}\n{url}`
-/// without tracking parameters (omitting `{ref}` when empty).
+/// Formats Verse of the Day share payload (#110, ADR-208): `«{verse}»\n{ref}\n{url}`
+/// in Arabic or `"{verse}"\n{ref}\n{url}` in English, without tracking
+/// parameters (omitting `{ref}` when empty).
 String formatVerseShareText({
   required String verse,
   String ref = '',
@@ -70,11 +71,11 @@ String formatVerseShareText({
   String origin = kCanonicalOrigin,
   bool english = false,
 }) {
-  final cleanVerse = _stripOuterGuillemets(verse);
+  final cleanVerse = _stripOuterQuotes(verse);
   final cleanRef = ref.trim();
   final targetUrl = _resolveShareUrl(url: url, path: path, origin: origin, english: english);
   return [
-    if (cleanVerse.isNotEmpty) '«$cleanVerse»',
+    if (cleanVerse.isNotEmpty) (english ? '"$cleanVerse"' : '«$cleanVerse»'),
     if (cleanRef.isNotEmpty) cleanRef,
     if (targetUrl.isNotEmpty) targetUrl,
   ].join('\n');

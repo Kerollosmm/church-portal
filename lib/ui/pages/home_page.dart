@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/l10n.dart';
 import '../../core/launch.dart';
 import '../../core/theme.dart';
+import '../../domain/bidi.dart';
 import '../../domain/custom_content.dart';
 import '../../domain/daily_verse.dart';
 import '../../domain/features.dart';
@@ -936,17 +937,22 @@ class HeroVerse extends ConsumerWidget {
                         color: context.pal.ink,
                         height: shown.rtl ? 1.8 : 1.5)),
               ),
-              if (reference.isNotEmpty)
-                Semantics(
-                  attributedLabel: !context.isAr && (shown.rtl || reference != verse.refEn.trim())
-                      ? localizedAttributedString(reference, locale: const Locale('ar'))
-                      : null,
-                  child: HaloText(reference,
-                      key: const Key('dailyVerseRef'),
-                      ground: ground,
-                      textDirection: shown.rtl || reference != verse.refEn.trim() ? TextDirection.rtl : TextDirection.ltr,
-                      style: TextStyle(color: context.pal.goldText, fontSize: 13, fontWeight: FontWeight.w700)),
-                ),
+              if (reference.isNotEmpty) ...[
+                () {
+                  final refRtl = shown.rtl || reference != verse.refEn.trim();
+                  final displayRef = formatBidiScriptureRef(reference, isRtl: refRtl);
+                  return Semantics(
+                    attributedLabel: !context.isAr && refRtl
+                        ? localizedAttributedString(reference, locale: const Locale('ar'))
+                        : null,
+                    child: HaloText(displayRef,
+                        key: const Key('dailyVerseRef'),
+                        ground: ground,
+                        textDirection: refRtl ? TextDirection.rtl : TextDirection.ltr,
+                        style: TextStyle(color: context.pal.goldText, fontSize: 13, fontWeight: FontWeight.w700)),
+                  );
+                }(),
+              ],
             ]),
           ),
         ),

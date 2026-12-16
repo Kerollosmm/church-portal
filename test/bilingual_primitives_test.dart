@@ -545,7 +545,7 @@ void main() {
       await tester.enterText(find.byKey(const Key('askInput')), 'مواعيد القداسات؟');
       await tester.tap(find.byTooltip('إرسال'));
       await tester.pumpAndSettle();
-      expect(find.textContaining('مفيش اتصال بالإنترنت'), findsOneWidget);
+      expect(find.textContaining('لا يوجد اتصال بالإنترنت حاليًا'), findsOneWidget);
 
       locale.value = const Locale('en');
       await tester.pumpAndSettle();

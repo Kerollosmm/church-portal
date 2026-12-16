@@ -1867,7 +1867,7 @@ class DocEditorState extends State<DocEditor> {
     final metaLine = (rev.savedBy.isNotEmpty || rev.savedAt != null)
         ? context.tr('revertSavedMeta', {
             'u': rev.savedBy.isNotEmpty ? rev.savedBy : '—',
-            't': rev.savedAt != null ? fmtDateTime(rev.savedAt!) : '—',
+            't': rev.savedAt != null ? ltrIsolate(fmtDateTime(rev.savedAt!)) : '—',
           })
         : null;
     final confirmed = await confirmSaveDiff(
@@ -2206,10 +2206,13 @@ class DocEditorState extends State<DocEditor> {
 
   Widget _textFieldBody(
       FieldDef f, TextEditingController c, String? Function()? rowError, String? reading, FocusNode? focusNode) {
-    final ltr = switch (f.type) {
-      FieldType.text || FieldType.multiline => false,
-      _ => true,
-    };
+    final ltr = f.ltr ||
+        f.lang == 'en' ||
+        f.slug ||
+        switch (f.type) {
+          FieldType.text || FieldType.multiline => false,
+          _ => true,
+        };
     final fieldHint = context.pick(f.hintAr, f.hintEn);
     final looseHint = f.type == FieldType.looseDate && fieldHint.isEmpty ? context.tr('looseDateHint') : '';
     final hint = [reading ?? '', fieldHint, looseHint].where((s) => s.isNotEmpty).join('\n');

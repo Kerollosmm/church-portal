@@ -489,7 +489,7 @@ void main() {
       final diffList = find.byKey(const ValueKey('save-diff-list'));
       expect(diffList, findsOneWidget);
       expect(find.byKey(const ValueKey('revert-meta-line')), findsOneWidget);
-      expect(find.descendant(of: diffList, matching: find.text('القداس المعدل → القداس الأول')), findsOneWidget);
+      expect(find.descendant(of: diffList, matching: find.text('القداس المعدل ← القداس الأول')), findsOneWidget);
 
       // Cancel does not revert
       await tester.tap(find.byKey(const ValueKey('confirm-cancel')));
@@ -511,7 +511,7 @@ void main() {
       await tester.ensureVisible(find.byKey(const Key('editor-revert-last-save')));
       await tester.tap(find.byKey(const Key('editor-revert-last-save')));
       await tester.pumpAndSettle();
-      expect(find.text('القداس الأول → القداس المعدل'), findsOneWidget);
+      expect(find.text('القداس الأول ← القداس المعدل'), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('confirm-ok')));
       await tester.pumpAndSettle();
       expect(repo.docs['liturgies/sun-1']!['nameAr'], 'القداس المعدل');
@@ -740,7 +740,7 @@ void main() {
       expect(revertBtn, findsOneWidget);
       await tester.tap(revertBtn);
       await tester.pumpAndSettle();
-      expect(find.text('كحلي → الساعة الذهبية (الافتراضي)'), findsOneWidget);
+      expect(find.text('كحلي ← الساعة الذهبية (الافتراضي)'), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('confirm-ok')));
       await tester.pumpAndSettle();
 
@@ -797,7 +797,7 @@ void main() {
       await tester.ensureVisible(revertBtn);
       await tester.tap(revertBtn);
       await tester.pumpAndSettle();
-      expect(find.text('كنيسة جديدة → كنيسة قديمة'), findsOneWidget);
+      expect(find.text('كنيسة جديدة ← كنيسة قديمة'), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('confirm-ok')));
       await tester.pumpAndSettle();
 

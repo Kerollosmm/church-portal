@@ -1,0 +1,37 @@
+// Pure-Dart Unicode BiDi isolation helpers shared across domain, public UI,
+// and admin UI without pulling deferred modules into main.dart.js (ADR-208).
+
+final RegExp _trailingScriptureRange = RegExp(r'([0-9٠-٩۰-۹][0-9٠-٩۰-۹\s:,\-–—./]*)$');
+
+/// Wraps inline LTR technical tokens (such as phone numbers, URLs, timestamps,
+/// emails, bank accounts, or paths) in Unicode Left-to-Right Isolate
+/// (`\u2066`…`\u2069`) marks so leading `+` signs, colons, hyphens, and digit
+/// groups never reorder inside Arabic RTL text (ADR-185, ADR-208).
+String ltrIsolate(String value) {
+  final trimmed = value.trim();
+  if (trimmed.isEmpty) return '';
+  if (trimmed.startsWith('\u2066') && trimmed.endsWith('\u2069')) return trimmed;
+  return '\u2066$trimmed\u2069';
+}
+
+String _formatBidiScriptureSegment(String segment) {
+  final m = _trailingScriptureRange.firstMatch(segment);
+  if (m == null) return segment;
+  final prefix = segment.substring(0, m.start);
+  final range = m.group(1)!;
+  return '$prefix\u2066$range\u2069';
+}
+
+/// Isolates the trailing chapter/verse range LTR (`\u2066...\u2069`) in RTL text
+/// for each `;`-separated passage segment so `متى 10:24-33`,
+/// `1 كورنثوس 12: 1-11`, and multi-passage refs keep book names RTL and
+/// numeric ranges LTR.
+String formatBidiScriptureRef(String ref, {required bool isRtl}) {
+  if (!isRtl || ref.isEmpty) return ref;
+  if (!ref.contains(';')) return _formatBidiScriptureSegment(ref);
+  return ref
+      .split(';')
+      .map((segment) => _formatBidiScriptureSegment(segment.trim()))
+      .where((segment) => segment.isNotEmpty)
+      .join('; ');
+}

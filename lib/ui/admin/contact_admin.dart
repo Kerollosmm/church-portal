@@ -333,6 +333,7 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
             TextFormField(
               key: ValueKey('catLabelEn-${c.slot}-$_gen'),
               initialValue: c.labelEn,
+              textDirection: TextDirection.ltr,
               decoration: InputDecoration(labelText: context.tr('labelEn')),
               validator: (v) => opt(v, contactLabelMax),
               onChanged: (v) => _edit(i, cats[i].copyWith(labelEn: v.trim())),
@@ -397,6 +398,7 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
                     child: TextFormField(
                       key: ValueKey('subEn-${c.slot}-${c.subtypes[j].key}-$_gen'),
                       initialValue: c.subtypes[j].labelEn,
+                      textDirection: TextDirection.ltr,
                       decoration: InputDecoration(labelText: context.tr('labelEn')),
                       validator: (v) => opt(v, subtypeLabelMax),
                       onChanged: (v) {

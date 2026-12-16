@@ -115,7 +115,9 @@ Future<bool> confirmSaveDiff(
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      row.changedOnly ? changedLabel : '${row.oldValue} → ${row.newValue}',
+                      row.changedOnly
+                          ? changedLabel
+                          : '${row.oldValue} ${context.isAr ? '←' : '→'} ${row.newValue}',
                       style: TextStyle(fontSize: 12.5, color: context.pal.muted),
                     ),
                   ],

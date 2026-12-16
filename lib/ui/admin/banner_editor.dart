@@ -233,7 +233,7 @@ class BannerEditorState extends State<BannerEditor> implements FeaturesDomainEdi
                     Padding(
                       padding: const EdgeInsets.only(bottom: 10),
                       child: Text(
-                        context.tr('updatedBy', {'t': fmtDateTime(widget.updatedAt!), 'u': widget.updatedBy}),
+                        context.tr('updatedBy', {'t': ltrIsolate(fmtDateTime(widget.updatedAt!)), 'u': ltrIsolate(widget.updatedBy)}),
                         style: TextStyle(color: context.pal.muted, fontSize: 12),
                       ),
                     ),
@@ -307,6 +307,7 @@ class BannerEditorState extends State<BannerEditor> implements FeaturesDomainEdi
                                 key: const ValueKey('features-bannerEn'),
                                 controller: _bannerEn,
                                 onChanged: _onTextChanged,
+                                textDirection: TextDirection.ltr,
                                 autovalidateMode: AutovalidateMode.onUserInteraction,
                                 validator: (v) => (v ?? '').trim().length > 500 ? context.tr('tooLong') : null,
                                 decoration: InputDecoration(labelText: context.tr('bannerEn')),

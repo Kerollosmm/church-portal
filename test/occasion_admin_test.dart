@@ -2,6 +2,7 @@
 // save writes, and that colour edits are stored auto-corrected for contrast.
 // The hero video library (ADR-026) was removed (ADR-036): no admin card, and
 // a library already stored in settings/features is ignored and never written.
+import 'package:church_portal/domain/bidi.dart';
 import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/domain/occasion_theme.dart';
@@ -102,7 +103,7 @@ void main() {
       expect(last!.occasions.auto, isTrue);
       // 26 Apr 2027 is in Holy Week (Coptic Easter 2 May 2027).
       expect(find.textContaining('In force today: Holy Week'), findsOneWidget);
-      expect(find.textContaining('2027-04-25 → 2027-05-01'), findsOneWidget);
+      expect(find.textContaining('${ltrIsolate('2027-04-25')} → ${ltrIsolate('2027-05-01')}'), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('occasions-addRange')));
       await tester.pump();
       expect(last!.occasions.schedule.single,

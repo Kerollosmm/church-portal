@@ -336,7 +336,7 @@ Future<void> _verifyBlurValidationAndHelperTexts(WidgetTester tester) async {
   await tester.enterText(fields.at(0), 'أ');
   await tester.tap(fields.at(1));
   await tester.pump();
-  expect(find.text('الاسم قصير جدًا (على الأقل ٢ حرف)'), findsOneWidget);
+  expect(find.text('الاسم قصير جدًا (على الأقل حرفان)'), findsOneWidget);
   expect(find.text('اكتب رسالتك'), findsNothing);
   expect(find.byKey(const Key('contactMethodError')), findsNothing);
 

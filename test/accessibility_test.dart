@@ -11,6 +11,7 @@ import 'package:church_portal/data/content_repository.dart';
 import 'package:church_portal/data/media_repository.dart';
 import 'package:church_portal/data/seed_data.dart';
 import 'package:church_portal/domain/assistant_conversation.dart';
+import 'package:church_portal/domain/bidi.dart';
 import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/custom_content.dart';
 import 'package:church_portal/domain/features.dart';
@@ -1285,12 +1286,12 @@ void main() {
       final g = _ListBackend([AdminDoc('g1', {'email': 'new-admin@x.test', 'role': 'editor'})]);
       await tester.pumpWidget(_adminApp(AdminsScreen(repo: e, selfUid: 'u')));
       await tester.pumpAndSettle();
-      expect(find.text('old-admin@x.test'), findsOneWidget);
+      expect(find.text(ltrIsolate('old-admin@x.test')), findsOneWidget);
       await tester.pumpWidget(_adminApp(AdminsScreen(repo: g, selfUid: 'u')));
       await tester.pumpAndSettle();
       expect(g.watched, contains('admins'));
-      expect(find.text('new-admin@x.test'), findsOneWidget);
-      expect(find.text('old-admin@x.test'), findsNothing);
+      expect(find.text(ltrIsolate('new-admin@x.test')), findsOneWidget);
+      expect(find.text(ltrIsolate('old-admin@x.test')), findsNothing);
     });
   });
 
@@ -1386,9 +1387,9 @@ void main() {
       final e = _ListBackend([AdminDoc('e1', {'email': 'old-admin@x.test', 'role': 'editor'})]);
       await tester.pumpWidget(_adminApp(AdminsScreen(repo: e, selfUid: 'u')));
       await tester.pumpAndSettle();
-      expect(find.text('old-admin@x.test'), findsOneWidget);
+      expect(find.text(ltrIsolate('old-admin@x.test')), findsOneWidget);
       await tester.pumpWidget(_adminApp(AdminsScreen(repo: _PendingBackend(), selfUid: 'u')));
-      expect(find.text('old-admin@x.test'), findsNothing);
+      expect(find.text(ltrIsolate('old-admin@x.test')), findsNothing);
     });
 
     testWidgets('messages and admins at 320 px x 200% text reflow without overflow', (tester) async {

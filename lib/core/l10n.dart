@@ -2,6 +2,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../domain/rules.dart' show toArabicDigits;
 
+export '../domain/bidi.dart' show ltrIsolate;
+
 /// Minimal in-app localisation: Arabic (default, RTL) and English.
 const Map<String, List<String>> _strings = {
   'appName': ['كنيسة القديسين مكسيموس ودوماديوس والقوي الأنبا موسى الأسود',
@@ -66,11 +68,13 @@ const Map<String, List<String>> _strings = {
   'inDays': ['بعد {n} أيام', 'In {n} days'],
   'inTwoDays': ['بعد يومين', 'In 2 days'],
   'inManyDays': ['بعد {n} يومًا', 'In {n} days'],
+  'inZeroOrHundredDays': ['بعد {n} يوم', 'In {n} days'],
   'notHeldOn': ['لا يُقام {d}', 'Not held {d}'],
   'dayCountOne': ['يوم واحد', '1 day'],
   'dayCountTwo': ['يومين', '2 days'],
   'dayCountFew': ['{n} أيام', '{n} days'],
   'dayCountMany': ['{n} يومًا', '{n} days'],
+  'dayCountZeroOrHundred': ['{n} يوم', '{n} days'],
   'startsIn': ['يبدأ بعد {t}', 'Starts in {t}'],
   'hoursShort': ['س', 'h'],
   'minutesShort': ['د', 'min'],
@@ -147,7 +151,7 @@ const Map<String, List<String>> _strings = {
   'send': ['إرسال', 'Send'],
   'sending': ['جارٍ الإرسال…', 'Sending…'],
   'contactRetryingIn': [
-    'جاري إعادة محاولة الإرسال خلال {t} ثانية… رسالتك محفوظة في النموذج.',
+    'جارٍ إعادة محاولة الإرسال خلال {t} ثانية… رسالتك محفوظة في النموذج.',
     'Retrying send in {t}s… your message is still in the form.',
   ],
   'sent': ['تم إرسال رسالتك. شكرًا لك، سنتواصل معك قريبًا.', 'Message sent. Thank you — we will get back to you soon.'],
@@ -173,15 +177,15 @@ const Map<String, List<String>> _strings = {
     'Could not send your message (your draft is still in the form). Review your details and try again, or call us.',
   ],
   'contactQueuedOffline': [
-    'محفوظة وهتتبعت أول ما النت يرجع — خلي التطبيق مفتوح',
+    'تم حفظ رسالتك وستُرسَل تلقائيًا عند عودة الاتصال بالإنترنت — يُرجى إبقاء التطبيق مفتوحًا.',
     'Saved — it will be sent when internet returns. Keep the app open.'
   ],
   'contactQueuedFailed': [
-    'مقدرناش نبعت رسالتك المحفوظة لما النت رجع — راجعها وجرّب تبعتها تاني',
+    'تعذّر إرسال رسالتك المحفوظة عند عودة الاتصال — يُرجى مراجعتها والمحاولة مرة أخرى.',
     'Could not send your queued message when internet returned. You can review and resend it.'
   ],
   'contactUnverifiedPrevious': [
-    'رسالتك السابقة ممكن متكونش اتبعتت — اتصل بالكنيسة للتأكيد',
+    'قد لا تكون رسالتك السابقة قد أُرسلت — يُرجى الاتصال بالكنيسة للتأكد.',
     'Your previous message may not have been sent — please call the church to confirm'
   ],
   'offlineBanner': [
@@ -191,7 +195,7 @@ const Map<String, List<String>> _strings = {
   'contactUnavailable': ['النموذج غير متاح حاليًا — برجاء الاتصال بنا هاتفيًا.', 'The form is unavailable right now — please call us.'],
   'rateLimited': ['برجاء الانتظار {t} ثانية قبل إرسال رسالة أخرى.', 'Please wait {t} seconds before sending another message.'],
   'errNameEmpty': ['اكتب اسمك', 'Please enter your name'],
-  'errNameTooShort': ['الاسم قصير جدًا (على الأقل ٢ حرف)', 'Name is too short (at least 2 characters)'],
+  'errNameTooShort': ['الاسم قصير جدًا (على الأقل حرفان)', 'Name is too short (at least 2 characters)'],
   'errNameTooLong': ['الاسم طويل جدًا (بحد أقصى ٨٠ حرفًا)', 'Name is too long (maximum 80 characters)'],
   'errPhone': ['رقم مصري غير صحيح (مثال: ٠١٠١٢٣٤٥٦٧٨)', 'Invalid Egyptian number (e.g. 01012345678)'],
   'errEmail': ['بريد إلكتروني غير صحيح', 'Invalid email address'],
@@ -216,27 +220,27 @@ const Map<String, List<String>> _strings = {
   'askTitle': ['اسأل الكنيسة', 'Ask the church'],
   'askUnavailable': ['المساعد غير متاح حاليًا.', 'The assistant is not available right now.'],
   'askErrorOffline': [
-    'مفيش اتصال بالإنترنت دلوقتي. راجع الاتصال وحاول تاني، أو تواصل معنا.',
+    'لا يوجد اتصال بالإنترنت حاليًا. يُرجى التحقق من الاتصال والمحاولة مرة أخرى، أو التواصل معنا.',
     'You appear to be offline right now. Check your connection and try again, or contact us.',
   ],
   'askErrorOverloaded': [
-    'المساعد مشغول شوية دلوقتي بسبب ضغط الطلبات. استنى لحظة وحاول تاني، أو تواصل معنا.',
+    'المساعد مشغول حاليًا بسبب كثرة الطلبات. يُرجى الانتظار قليلًا والمحاولة مرة أخرى، أو التواصل معنا.',
     'The assistant is busy right now due to high demand. Please wait a moment and try again, or contact us.',
   ],
   'askErrorTimeout': [
-    'الرد اتأخر شوية بسبب بطء الاتصال. حاول مرة تانية، أو تواصل معنا مباشرة.',
+    'استغرق الرد وقتًا أطول من المعتاد بسبب بطء الاتصال. يُرجى المحاولة مرة أخرى، أو التواصل معنا مباشرة.',
     'The reply took too long on a slow connection. Please try again, or contact us directly.',
   ],
   'askErrorThrottled': [
-    'الخدمة مش متاحة مؤقتًا على الجهاز ده. تقدر تتواصل مع الكنيسة مباشرة من صفحة التواصل.',
+    'الخدمة غير متاحة مؤقتًا على هذا الجهاز. يمكنك التواصل مع الكنيسة مباشرة عبر صفحة التواصل.',
     'The assistant is temporarily unavailable on this device. You can reach the church directly via the contact page.',
   ],
   'askErrorUnconfigured': [
-    'المساعد مش مفعّل في النسخة دي من التطبيق. تقدر تتواصل مع الكنيسة مباشرة من صفحة التواصل.',
+    'المساعد غير مُفعَّل في هذا الإصدار من التطبيق. يمكنك التواصل مع الكنيسة مباشرة عبر صفحة التواصل.',
     'The assistant is not configured in this build. You can reach the church directly via the contact page.',
   ],
   'askErrorGeneric': [
-    'حصلت مشكلة ومقدرناش نرد دلوقتي. حاول مرة تانية، أو تواصل معنا.',
+    'حدث خطأ وتعذّر الرد حاليًا. يُرجى المحاولة مرة أخرى، أو التواصل معنا.',
     'Something went wrong and we could not answer right now. Please try again, or contact us.',
   ],
   'admin': ['لوحة التحكم', 'Admin'],
@@ -271,7 +275,7 @@ const Map<String, List<String>> _strings = {
   'unconfirmed': ['غير مؤكد', 'Unconfirmed'],
   'close': ['إغلاق', 'Close'],
   'enlargeImage': ['تكبير الصورة', 'Enlarge image'],
-  'imageTooLarge': ['الصورة كبيرة جدًا حتى بعد الضغط (الحد 700 ك.ب)', 'Image too large even after compression (limit 700 KB)'],
+  'imageTooLarge': ['الصورة كبيرة جدًا حتى بعد الضغط (الحد ٧٠٠ ك.ب)', 'Image too large even after compression (limit 700 KB)'],
   'imageEmpty': ['ملف فارغ', 'Empty file'],
   'ok': ['موافق', 'OK'],
   'heroTitleAr': ['العنوان الرئيسي (عربي)', 'Hero title (Arabic)'],
@@ -361,7 +365,7 @@ const Map<String, List<String>> _strings = {
   'opt_summer': ['الصيف', 'Summer'],
   'opt_epiphany': ['عيد الغطاس المجيد', 'Feast of the Epiphany'],
   'opt_marian': ['مواسم السيدة العذراء (صومها وأعيادها)', 'Marian seasons (the Virgin\'s fast and feasts)'],
-  'opt_fast': ['الأصوام (عام: صوم الميلاد، صوم يونان…)', 'Fasts (general: the Nativity fast, Nineveh…)'],
+  'opt_fast': ['الأصوام (عام: صوم الميلاد، صوم الرسل…)', 'Fasts (general: the Nativity fast, Apostles\'…)'],
   'opt_great_lent': ['الصوم الكبير المقدس', 'Great Lent'],
   'opt_jonah_fast': ['صوم يونان', "Jonah's Fast"],
   'opt_apostles': ['صوم الآباء الرسل', 'The Apostles\' fast'],
@@ -429,7 +433,7 @@ const Map<String, List<String>> _strings = {
   'errDate': ['اختر تاريخًا صحيحًا من اليوم فصاعدًا', 'Choose a valid date from today on'],
   'errTime': ['اختر الوقت المفضل', 'Choose a preferred time'],
   'errTimePast': ['اختر وقتًا لاحقًا للوقت الحالي', 'Choose a time later than now'],
-  'errDeceasedName': ['اسم المنتقل من 2 إلى 80 حرفًا', 'Deceased name must be 2–80 characters'],
+  'errDeceasedName': ['اسم المنتقل من ٢ إلى ٨٠ حرفًا', 'Deceased name must be 2–80 characters'],
   'labelAr': ['الاسم (عربي)', 'Name (Arabic)'],
   'labelEn': ['الاسم (إنجليزي)', 'Name (English)'],
   'opt_general': ['استفسار عام', 'General inquiry'],
@@ -492,16 +496,6 @@ void registerStrings(Map<String, List<String>> table) {
   if (_registeredChunks.add(table)) _chunkStrings.addAll(table);
 }
 
-/// Wraps inline LTR technical tokens (such as phone numbers, codes, or paths)
-/// in Unicode Left-to-Right Isolate (`\u2066`…`\u2069`) marks so leading `+`
-/// signs and digit groups never reorder inside Arabic RTL text (ADR-185).
-String ltrIsolate(String value) {
-  final trimmed = value.trim();
-  if (trimmed.isEmpty) return '';
-  if (trimmed.startsWith('\u2066') && trimmed.endsWith('\u2069')) return trimmed;
-  return '\u2066$trimmed\u2069';
-}
-
 /// Immutable deferred-translation message resolved at build time via
 /// [BuildContext.tr] so locale toggles immediately re-render visible status
 /// banners and chat notices without leaking deferred-chunk tables into
@@ -532,6 +526,14 @@ class LocalizedMessage {
   }
 }
 
+enum _DayCountForm { inDays, dayCount }
+
+const Map<_DayCountForm, List<String>> _dayCountKeys = {
+  // [en, two, few, many, zeroOrHundred]
+  _DayCountForm.inDays: ['inDays', 'inTwoDays', 'inDays', 'inManyDays', 'inZeroOrHundredDays'],
+  _DayCountForm.dayCount: ['dayCountMany', 'dayCountTwo', 'dayCountFew', 'dayCountMany', 'dayCountZeroOrHundred'],
+};
+
 extension L10nX on BuildContext {
   bool get isAr => Localizations.localeOf(this).languageCode == 'ar';
 
@@ -543,22 +545,31 @@ extension L10nX on BuildContext {
     return s;
   }
 
-  /// «بعد ٣ أيام» for a day [n] days ahead, with the Arabic count rules
-  /// (ADR-054): 1 «غدًا», 2 «بعد يومين», 3–10 «بعد ٣ أيام», 11+ «بعد ١١
-  /// يومًا», Arabic-Indic digits. English: "Tomorrow" / "In {n} days".
-  String inDays(int n) {
-    if (n == 1) return tr('tomorrow');
-    if (!isAr) return tr('inDays', {'n': '$n'});
-    if (n == 2) return tr('inTwoDays');
-    return tr(n >= 3 && n <= 10 ? 'inDays' : 'inManyDays', {'n': toArabicDigits('$n')});
+  String _formatDayCount(int n, _DayCountForm form) {
+    final keys = _dayCountKeys[form]!;
+    if (!isAr) return tr(keys[0], {'n': '$n'});
+    if (n == 2) return tr(keys[1]);
+    final mod100 = n % 100;
+    final idx = mod100 >= 3 && mod100 <= 10 ? 2 : (mod100 >= 11 ? 3 : 4);
+    return tr(keys[idx], {'n': toArabicDigits('$n')});
   }
 
-  /// «٥ أيام» / «يومين» / «١٢ يومًا» (Arabic count rules, ADR-054); "5 days".
-  String dayCount(int n) => switch (n) {
-        1 => tr('dayCountOne'),
-        2 => tr('dayCountTwo'),
-        _ => tr(n >= 3 && n <= 10 ? 'dayCountFew' : 'dayCountMany', {'n': isAr ? toArabicDigits('$n') : '$n'}),
-      };
+  /// «بعد ٣ أيام» for a day [n] days ahead, with the Arabic count rules
+  /// (ADR-054, ADR-208): 0 «اليوم», 1 «غدًا», 2 «بعد يومين», 3–10 «بعد ٣ أيام»,
+  /// 11–99 «بعد ١١ يومًا», 100/101/102 «بعد ١٠٠ يوم», Arabic-Indic digits.
+  /// English: "Today" / "Tomorrow" / "In {n} days".
+  String inDays(int n) {
+    if (n == 0) return tr('today');
+    if (n == 1) return tr('tomorrow');
+    return _formatDayCount(n, _DayCountForm.inDays);
+  }
+
+  /// «٠ يوم» / «يوم واحد» / «يومين» / «٥ أيام» / «١٢ يومًا» / «١٠٠ يوم»
+  /// (Arabic count rules, ADR-054, ADR-208); "5 days".
+  String dayCount(int n) {
+    if (n == 1) return tr('dayCountOne');
+    return _formatDayCount(n, _DayCountForm.dayCount);
+  }
 
   /// Translated UI string, or null when [key] has no entry.
   String? trOrNull(String key) => (_strings.containsKey(key) || _chunkStrings.containsKey(key)) ? tr(key) : null;

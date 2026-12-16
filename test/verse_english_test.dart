@@ -8,6 +8,7 @@ import 'dart:io';
 import 'package:church_portal/core/theme.dart';
 import 'package:church_portal/data/content_repository.dart';
 import 'package:church_portal/data/seed_data.dart';
+import 'package:church_portal/domain/bidi.dart';
 import 'package:church_portal/domain/daily_verse.dart';
 import 'package:church_portal/domain/season_verses.dart';
 import 'package:church_portal/router.dart';
@@ -180,7 +181,7 @@ void main() {
       await _pumpHome(tester, locale: const Locale('ar'), now: DateTime.utc(2026, 1, 1, 23, 30));
       final v = _verses[1];
       expect(find.text('«${v.textAr}»'), findsOneWidget);
-      expect(find.text(v.refAr), findsOneWidget);
+      expect(find.text(formatBidiScriptureRef(v.refAr, isRtl: true)), findsOneWidget);
       expect(find.text('“${v.textEn}”'), findsNothing);
     });
 
@@ -199,7 +200,7 @@ void main() {
           now: DateTime.utc(2026, 5, 5, 9),
           dailyVerse: {'mode': 'fixed', 'textAr': 'الرب راعيّ', 'refAr': 'مزمور ٢٣: ١'});
       expect(find.text('«الرب راعيّ»'), findsOneWidget);
-      expect(find.text('مزمور ٢٣: ١'), findsOneWidget);
+      expect(find.text(formatBidiScriptureRef('مزمور ٢٣: ١', isRtl: true)), findsOneWidget);
     });
   });
 }

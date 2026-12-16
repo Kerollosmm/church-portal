@@ -626,6 +626,7 @@ class FeaturesEditorState extends State<FeaturesEditor> implements FeaturesDomai
   Widget _text(String key, String label,
           {int maxLength = 300,
           bool url = false,
+          bool ltr = false,
           bool allowPath = true,
           TextEditingController? controller,
           Key? fieldKey,
@@ -640,7 +641,7 @@ class FeaturesEditorState extends State<FeaturesEditor> implements FeaturesDomai
           minLines: lines,
           maxLines: lines == 1 ? 1 : 8,
           onChanged: _onFieldChanged,
-          textDirection: url ? TextDirection.ltr : null,
+          textDirection: (url || ltr || key.endsWith('En')) ? TextDirection.ltr : null,
           autovalidateMode: AutovalidateMode.onUserInteraction,
           validator: (v) {
             final s = (v ?? '').trim();
@@ -763,7 +764,7 @@ class FeaturesEditorState extends State<FeaturesEditor> implements FeaturesDomai
                   Padding(
                     padding: const EdgeInsets.only(bottom: 10),
                     child: Text(
-                      context.tr('updatedBy', {'t': fmtDateTime(widget.updatedAt!), 'u': widget.updatedBy}),
+                      context.tr('updatedBy', {'t': ltrIsolate(fmtDateTime(widget.updatedAt!)), 'u': ltrIsolate(widget.updatedBy)}),
                       style: TextStyle(color: context.pal.muted, fontSize: 12),
                     ),
                   ),

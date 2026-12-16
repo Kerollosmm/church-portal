@@ -107,7 +107,7 @@ void main() {
     });
 
     test('liturgical splash screen: church seal, name, progress track, fades out', () {
-      expect(html, contains('<h1>كنيسة القديسين مكسيموس ودوماديوس والقوي الأنبا موسى الأسود</h1>'));
+      expect(html, contains('<h1 id="splash-title">كنيسة القديسين مكسيموس ودوماديوس والقوي الأنبا موسى الأسود</h1>'));
       // The seal is the app's own 27 KB seal (shared cache with ChurchSeal),
       // decorative next to the h1 (alt="").
       expect(RegExp(r'<img class="seal" src="assets/assets/branding/seal\.png" alt=""').hasMatch(html), isTrue);

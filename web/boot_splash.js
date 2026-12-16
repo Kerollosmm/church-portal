@@ -1,4 +1,36 @@
 var appStarted = false;
+function resolveSplashLang() {
+  try {
+    var q = typeof location !== 'undefined' && location && location.search
+      ? new URLSearchParams(location.search).getAll('lang').pop()
+      : null;
+    if (q === 'en' || q === 'ar') return q;
+    var saved = null;
+    try { saved = typeof localStorage !== 'undefined' && localStorage ? localStorage.getItem('church_portal_lang') : null; } catch (e) {}
+    if (saved === 'en' || saved === 'ar') return saved;
+  } catch (e) {}
+  return typeof document !== 'undefined' && document && document.documentElement && document.documentElement.lang === 'en'
+    ? 'en'
+    : 'ar';
+}
+function applySplashLocale() {
+  if (typeof document === 'undefined' || !document || !document.getElementById) return;
+  if (resolveSplashLang() !== 'en') return;
+  var s = document.getElementById('splash');
+  if (!s) return;
+  if (s.setAttribute) {
+    s.setAttribute('dir', 'ltr');
+    s.setAttribute('lang', 'en');
+  } else {
+    s.dir = 'ltr';
+    s.lang = 'en';
+  }
+  var h = document.getElementById('splash-title') || (s.querySelector ? s.querySelector('h1') : null);
+  if (h) h.textContent = 'St. Maximus & Domadius and St. Moses the Black Church';
+  var t = document.getElementById('splash-text');
+  if (t) t.textContent = 'Loading…';
+}
+applySplashLocale();
 // Hide the loading screen once (fade, then remove).
 function splashDone() {
   var s = document.getElementById('splash'); if (!s || s.classList.contains('gone')) return;

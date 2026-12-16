@@ -56,7 +56,7 @@ class AdminFreshnessStamp extends StatelessWidget {
     if (freshness == AdminFreshness.undated || updatedAt == null) {
       return context.tr(sectionLevel ? 'sectionUndated' : 'undatedStamp');
     }
-    final formatted = fmtDateTime(updatedAt!);
+    final formatted = ltrIsolate(fmtDateTime(updatedAt!));
     if (sectionLevel) {
       return context.tr('sectionLastUpdated', {'t': formatted});
     }
