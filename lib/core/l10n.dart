@@ -537,6 +537,23 @@ extension L10nX on BuildContext {
     return s;
   }
 
+  String _arabicCount(
+    int n, {
+    required String enKey,
+    required String twoKey,
+    required String fewKey,
+    required String manyKey,
+    required String zeroOrHundredKey,
+  }) {
+    if (!isAr) return tr(enKey, {'n': '$n'});
+    if (n == 2) return tr(twoKey);
+    final mod100 = n % 100;
+    final key = mod100 >= 3 && mod100 <= 10
+        ? fewKey
+        : (mod100 >= 11 ? manyKey : zeroOrHundredKey);
+    return tr(key, {'n': toArabicDigits('$n')});
+  }
+
   /// «بعد ٣ أيام» for a day [n] days ahead, with the Arabic count rules
   /// (ADR-054, ADR-208): 0 «اليوم», 1 «غدًا», 2 «بعد يومين», 3–10 «بعد ٣ أيام»,
   /// 11–99 «بعد ١١ يومًا», 100/101/102 «بعد ١٠٠ يوم», Arabic-Indic digits.
@@ -544,26 +561,28 @@ extension L10nX on BuildContext {
   String inDays(int n) {
     if (n == 0) return tr('today');
     if (n == 1) return tr('tomorrow');
-    if (!isAr) return tr('inDays', {'n': '$n'});
-    if (n == 2) return tr('inTwoDays');
-    final mod100 = n % 100;
-    final key = mod100 >= 3 && mod100 <= 10
-        ? 'inDays'
-        : (mod100 >= 11 ? 'inManyDays' : 'inZeroOrHundredDays');
-    return tr(key, {'n': toArabicDigits('$n')});
+    return _arabicCount(
+      n,
+      enKey: 'inDays',
+      twoKey: 'inTwoDays',
+      fewKey: 'inDays',
+      manyKey: 'inManyDays',
+      zeroOrHundredKey: 'inZeroOrHundredDays',
+    );
   }
 
   /// «٠ يوم» / «يوم واحد» / «يومين» / «٥ أيام» / «١٢ يومًا» / «١٠٠ يوم»
   /// (Arabic count rules, ADR-054, ADR-208); "5 days".
   String dayCount(int n) {
     if (n == 1) return tr('dayCountOne');
-    if (!isAr) return tr('dayCountMany', {'n': '$n'});
-    if (n == 2) return tr('dayCountTwo');
-    final mod100 = n % 100;
-    final key = mod100 >= 3 && mod100 <= 10
-        ? 'dayCountFew'
-        : (mod100 >= 11 ? 'dayCountMany' : 'dayCountZeroOrHundred');
-    return tr(key, {'n': toArabicDigits('$n')});
+    return _arabicCount(
+      n,
+      enKey: 'dayCountMany',
+      twoKey: 'dayCountTwo',
+      fewKey: 'dayCountFew',
+      manyKey: 'dayCountMany',
+      zeroOrHundredKey: 'dayCountZeroOrHundred',
+    );
   }
 
   /// Translated UI string, or null when [key] has no entry.
