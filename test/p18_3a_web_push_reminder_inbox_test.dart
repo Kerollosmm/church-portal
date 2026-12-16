@@ -850,7 +850,7 @@ void main() {
       final env = _SlowPermPushEnv(permCompleter);
       addTearDown(env.dispose);
 
-      await _pumpReminderSheetOpener(tester, env: env);
+      final container = await _pumpReminderSheetOpener(tester, env: env);
       await tester.tap(find.byKey(const Key('remindEnableAndSaveBtn')));
       await tester.pump();
 
@@ -862,12 +862,46 @@ void main() {
         expect(r.onChanged, isNull);
       }
 
-      // Dismiss sheet before permission resolves -> must not throw when completer resolves
+      // Dismiss sheet before permission resolves -> must not throw, save, or show failure snackbar
       Navigator.of(tester.element(find.byKey(const Key('remindEnableAndSaveBtn')))).pop();
       await tester.pumpAndSettle();
       permCompleter.complete('granted');
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
+      expect(container.read(userRemindersProvider), isEmpty);
+      expect(find.byType(SnackBar), findsNothing);
+    });
+
+    testWidgets('reminder sheet dismissed during deferred library load completes sync without enableFailed snackbar',
+        (tester) async {
+      final loadGate = Completer<void>();
+      debugDeferredActionLoader = (_, load) async {
+        await loadGate.future;
+        await load();
+      };
+      addTearDown(() => debugDeferredActionLoader = null);
+
+      final env = _FakePushEnv(permission: 'granted', token: 'tok_after_dismiss');
+      addTearDown(env.dispose);
+      final writes = <Map<String, dynamic>>[];
+      WebPushRepository.debugBatchWriter = (_, queueData, _, {bool isSetCount1 = false}) async {
+        writes.add(Map<String, dynamic>.from(queueData));
+      };
+
+      final container = await _pumpReminderSheetOpener(tester, env: env);
+      await tester.tap(find.byKey(const Key('remindEnableAndSaveBtn')));
+      await tester.pump();
+
+      // Dismiss sheet while loadDeferredLibraryWithStaleReload is in flight.
+      Navigator.of(tester.element(find.byType(BottomSheet))).pop();
+      await tester.pumpAndSettle();
+      loadGate.complete();
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(container.read(userRemindersProvider), isNotEmpty);
+      expect(writes, hasLength(1));
+      expect(find.byType(SnackBar), findsNothing);
     });
 
     testWidgets('reminder sheet validates selected lead against current pushSettingsProvider after permission prompt',

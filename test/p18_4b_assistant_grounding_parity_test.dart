@@ -50,17 +50,20 @@ String _buildPrompt({
       pages: custom.pages,
     ));
 
-List<String> _pageBlockLines(String prompt, String slug) {
+String _pageBlockBody(String prompt, String slug) {
   final marker = '(page /page/$slug)\n';
   final start = prompt.indexOf(marker);
-  if (start == -1) return const [];
+  if (start == -1) return '';
   final rest = prompt.substring(start + marker.length);
   final nextSection = rest.indexOf('\n## ');
   final body = nextSection == -1 ? rest : rest.substring(0, nextSection);
-  return [for (final line in body.split('\n')) if (line.isNotEmpty) line];
+  return body.endsWith('\n') ? body.substring(0, body.length - 1) : body;
 }
 
-int _totalLineChars(List<String> lines) => lines.fold<int>(0, (sum, l) => sum + l.length);
+List<String> _pageBlockLines(String prompt, String slug) =>
+    [for (final line in _pageBlockBody(prompt, slug).split('\n')) if (line.isNotEmpty) line];
+
+int _totalLineChars(List<String> lines) => lines.join('\n').length;
 
 void _expectAllTrue(Map<String, bool> checks) => expect(checks, {for (final k in checks.keys) k: true});
 

@@ -1441,4 +1441,62 @@ function _makeCheckpointFetch(state) {
     assert.ok(removedTokens && removedTokens.has(newTok), 'current token must unsubscribe dropped topic');
     assert.ok(removedTokens && removedTokens.has(oldTok), 'prevToken must also unsubscribe dropped topic');
   });
+
+  test('prevToken cleanup stays pending when replacement token is NOT_REGISTERED and prevToken hits transient error', async () => {
+    const newTok = 'tok-new-dead-prev-live-' + 'n'.repeat(100);
+    const oldTok = 'tok-old-still-subscribed-' + 'o'.repeat(100);
+    const droppedTopic = 'web_rem_lit-sun_60_ar';
+    const queueDocs = new Map([
+      ['q-dead-new-live-old', {
+        id: 'q-dead-new-live-old',
+        data: {
+          token: newTok,
+          prevToken: oldTok,
+          want: [],
+          rem: '',
+          drop: droppedTopic,
+          createdAt: '2026-12-09T11:50:00Z',
+        },
+      }],
+    ]);
+
+    let run = 1;
+    const run2Tokens = new Set();
+    const fetchImpl = _makeFairQueueFetch({
+      queueDocs,
+      existingTopics: { [droppedTopic]: true },
+      onIidOp: ({ op, topic, tokens }) => {
+        if (run === 2) {
+          for (const t of tokens) run2Tokens.add(t);
+          return null;
+        }
+        return new Response(
+          JSON.stringify({
+            results: tokens.map((t) => {
+              if (t === newTok) return { error: 'NOT_REGISTERED' };
+              if (t === oldTok && op === 'batchRemove' && topic === droppedTopic) {
+                return { error: 'INTERNAL' };
+              }
+              return {};
+            }),
+          }),
+          { status: 200 },
+        );
+      },
+    });
+
+    await _runDrainWithSa(fetchImpl, '2026-12-09T12:00:00Z');
+    assert.equal(queueDocs.size, 1, 'queue doc must remain checkpointed while prevToken cleanup is pending');
+    const cp = queueDocs.get('q-dead-new-live-old').data;
+    assert.equal(cp.fixedSynced, true, 'dead replacement token fixed ops should be marked synced');
+    assert.equal(cp.drop, '', 'dead replacement token drop topics should be cleared');
+    assert.equal(cp.prevToken, oldTok, 'prevToken must be preserved for retry');
+    assert.equal(cp.prevCleanup, droppedTopic, 'only unfinished prevToken topic should remain');
+
+    run = 2;
+    await _runDrainWithSa(fetchImpl, '2026-12-09T12:15:00Z');
+    assert.equal(queueDocs.size, 0, 'queue doc should be deleted once prevToken cleanup succeeds');
+    assert.ok(run2Tokens.has(oldTok), 'Run 2 must retry prevToken cleanup');
+    assert.ok(!run2Tokens.has(newTok), 'Run 2 must not re-send dead replacement token to IID');
+  });
 });
