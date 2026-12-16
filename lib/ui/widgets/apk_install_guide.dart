@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/l10n.dart';
 import '../../core/theme.dart';
+import '../../domain/app_install.dart' show InstallOs;
 import '../../domain/rules.dart' show toArabicDigits;
 
 /// Strings only this deferred chunk uses (registered before it builds).
@@ -18,6 +19,22 @@ const Map<String, List<String>> installGuideStrings = {
   'androidInstallStep1': ['اضغط زر القائمة ⋮ أعلى المتصفح', 'Tap the ⋮ menu at the top of the browser'],
   'androidInstallStep2': ['اختر «تثبيت التطبيق» أو «إضافة إلى الشاشة الرئيسية»', 'Choose "Install app" or "Add to Home screen"'],
   'androidInstallNote': ['قد يختلف اسم الخيار قليلًا حسب المتصفح.', 'The option name may differ slightly between browsers.'],
+  'desktopInstallTitle': ['تثبيت التطبيق على الكمبيوتر', 'Install app on desktop'],
+  'desktopInstallStep1': ['ابحث عن أيقونة التثبيت في شريط العنوان أعلى المتصفح (Chrome أو Edge)', 'Look for the Install icon in the browser address bar (Chrome or Edge)'],
+  'desktopInstallStep2': ['أو افتح قائمة المتصفح واختر «تثبيت التطبيق» أو «إضافة إلى Dock» (في Safari على Mac)', 'Or open the browser menu and choose "Install app" or "Add to Dock" (Safari on Mac)'],
+  'desktopInstallStep3': ['اضغط «تثبيت» ليظهر تطبيق الكنيسة في نافذة مستقلة على جهازك', 'Click "Install" to launch the church portal in its own desktop window'],
+  'desktopInstallOpenIcon': ['افتح الكنيسة من الاختصار الجديد على جهازك', 'Open the church app from the new shortcut on your device'],
+  'desktopInstallNote': ['إذا لم يظهر خيار التثبيت، افتح الموقع في Chrome أو Edge أو Safari.', 'If the install option does not appear, open the site in Chrome, Edge, or Safari.'],
+  'inAppIosInstallTitle': ['افتح الموقع في Safari أولًا', 'Open in Safari first'],
+  'inAppIosInstallStep1': ['اضغط زر القائمة (⋯ أو ⋮) أو زر المشاركة في المتصفح الداخلي', 'Tap the menu button (⋯ or ⋮) or Share button in this in-app browser'],
+  'inAppIosInstallStep2': ['اختر «الفتح في Safari» أو «الفتح في المتصفح»', 'Choose "Open in Safari" or "Open in Browser"'],
+  'inAppIosInstallStep3': ['في Safari اضغط زر المشاركة ← «إضافة إلى الشاشة الرئيسية» ← «إضافة»', 'In Safari, tap Share → "Add to Home Screen" → "Add"'],
+  'inAppIosInstallNote': ['المتصفحات الداخلية (مثل فيسبوك وواتساب وإنستجرام) لا تدعم الإضافة للشاشة الرئيسية مباشرة.', 'In-app browsers (such as Facebook, WhatsApp, and Instagram) do not support direct Add to Home Screen.'],
+  'inAppAndroidInstallTitle': ['افتح الموقع في المتصفح أولًا', 'Open in your browser first'],
+  'inAppAndroidInstallStep1': ['اضغط زر القائمة (⋮ أو ⋯) أعلى المتصفح الداخلي', 'Tap the menu button (⋮ or ⋯) at the top of this in-app browser'],
+  'inAppAndroidInstallStep2': ['اختر «الفتح في Chrome» أو «الفتح في المتصفح الخارجي»', 'Choose "Open in Chrome" or "Open in external browser"'],
+  'inAppAndroidInstallStep3': ['بعد الفتح في المتصفح، يمكنك تحميل تطبيق الكنيسة أو تثبيته على الشاشة الرئيسية', 'Once opened in your browser, you can download the church app or install it to your home screen'],
+  'inAppAndroidInstallNote': ['المتصفحات الداخلية (مثل فيسبوك وواتساب وإنستجرام) قد تمنع التنزيل أو التثبيت المباشر.', 'In-app browsers (such as Facebook, WhatsApp, and Instagram) may block direct downloads or installation.'],
   'iosInstallDone': ['تم', 'Done'],
   'apkGuideTitle': ['دليل تثبيت تطبيق الكنيسة (APK)', 'Church app install guide (APK)'],
   'apkGuideStep': ['الخطوة {current} من {total}', 'Step {current} of {total}'],
@@ -455,11 +472,56 @@ Future<void> showAndroidInstallSteps(BuildContext context) => _showInstallSteps(
       noteKey: 'androidInstallNote',
     );
 
+/// Desktop browsers without a native install prompt (Chrome, Edge, Safari on Mac).
+Future<void> showDesktopInstallSteps(BuildContext context) => _showInstallSteps(
+      context,
+      titleKey: 'desktopInstallTitle',
+      steps: const [
+        (Icons.install_desktop_rounded, 'desktopInstallStep1'),
+        (Icons.more_vert, 'desktopInstallStep2'),
+        (Icons.open_in_new_rounded, 'desktopInstallStep3'),
+      ],
+      noteKey: 'desktopInstallNote',
+      openIconKey: 'desktopInstallOpenIcon',
+    );
+
+/// In-app browsers (Facebook, Instagram, WhatsApp, Telegram, WebViews) where
+/// direct PWA install / APK downloads are restricted: guide the visitor to open
+/// the site in Safari (iOS) or Chrome / external browser (Android) first.
+Future<void> showInAppBrowserInstallSteps(
+  BuildContext context, {
+  required InstallOs os,
+}) {
+  if (os == InstallOs.ios) {
+    return _showInstallSteps(
+      context,
+      titleKey: 'inAppIosInstallTitle',
+      steps: const [
+        (Icons.more_horiz, 'inAppIosInstallStep1'),
+        (Icons.open_in_browser_rounded, 'inAppIosInstallStep2'),
+        (Icons.ios_share, 'inAppIosInstallStep3'),
+      ],
+      noteKey: 'inAppIosInstallNote',
+    );
+  }
+  return _showInstallSteps(
+    context,
+    titleKey: 'inAppAndroidInstallTitle',
+    steps: const [
+      (Icons.more_vert, 'inAppAndroidInstallStep1'),
+      (Icons.open_in_browser_rounded, 'inAppAndroidInstallStep2'),
+      (Icons.download_rounded, 'inAppAndroidInstallStep3'),
+    ],
+    noteKey: 'inAppAndroidInstallNote',
+  );
+}
+
 Future<void> _showInstallSteps(
   BuildContext context, {
   required String titleKey,
   required List<(IconData, String)> steps,
   required String noteKey,
+  String openIconKey = 'iosInstallOpenIcon',
 }) {
   registerStrings(installGuideStrings);
   final pal = context.pal;
@@ -521,7 +583,7 @@ Future<void> _showInstallSteps(
                         const SizedBox(width: 10),
                         Expanded(
                           child: Text(
-                            ctx.tr('iosInstallOpenIcon'),
+                            ctx.tr(openIconKey),
                             style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: pal.ink),
                           ),
                         ),

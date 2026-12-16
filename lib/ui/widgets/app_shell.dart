@@ -924,7 +924,13 @@ class _AppShellState extends ConsumerState<AppShell> {
           // drawer is open.
           child: FocusTraversalOrder(
             order: const NumericFocusOrder(3),
-            child: Offstage(offstage: _drawerOpen || focusMode, child: InstallBanner(currentPath: location)),
+            child: Offstage(
+              offstage: _drawerOpen || focusMode,
+              child: InstallBanner(
+                currentPath: location,
+                hidden: _drawerOpen || focusMode,
+              ),
+            ),
           ),
         ),
       ]),

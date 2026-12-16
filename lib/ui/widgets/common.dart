@@ -884,10 +884,11 @@ Future<void> launchInstallEntry(
     platform: env.platform,
     maxTouchPoints: env.maxTouchPoints,
   );
-  final action = resolveInstallAction(
+  final action = resolveInstallEntryAction(
     os: osInfo.os,
     androidUrl: settings.androidUrl,
     hasPrompt: env.hasDeferredPrompt,
+    inAppBrowser: osInfo.inAppBrowser,
   );
   switch (action) {
     case InstallAction.apk:
@@ -909,7 +910,9 @@ Future<void> launchInstallEntry(
       if (!shown && context.mounted) {
         await _loadInstallGuide(
           context,
-          (c) => guide.showAndroidInstallSteps(c),
+          (c) => (osInfo.os == InstallOs.desktop || osInfo.os == InstallOs.other)
+              ? guide.showDesktopInstallSteps(c)
+              : guide.showAndroidInstallSteps(c),
           onLoadingChanged: onLoadingChanged,
           handle: handle,
         );
@@ -928,19 +931,21 @@ Future<void> launchInstallEntry(
         onLoadingChanged: onLoadingChanged,
         handle: handle,
       );
+    case InstallAction.inAppBrowserSteps:
+      await _loadInstallGuide(
+        context,
+        (c) => guide.showInAppBrowserInstallSteps(c, os: osInfo.os),
+        onLoadingChanged: onLoadingChanged,
+        handle: handle,
+      );
+    case InstallAction.desktopSteps:
     case InstallAction.none:
-      if (env.hasDeferredPrompt) {
-        final shown = await env.promptInstall();
-        if (shown) return;
-      }
-      if (context.mounted) {
-        await _loadInstallGuide(
-          context,
-          (c) => guide.showAndroidInstallSteps(c),
-          onLoadingChanged: onLoadingChanged,
-          handle: handle,
-        );
-      }
+      await _loadInstallGuide(
+        context,
+        (c) => guide.showDesktopInstallSteps(c),
+        onLoadingChanged: onLoadingChanged,
+        handle: handle,
+      );
   }
 }
 

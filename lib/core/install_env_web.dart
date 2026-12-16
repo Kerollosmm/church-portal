@@ -128,3 +128,19 @@ void Function() listenInstallChanges(void Function() onChange) {
 
 /// Nothing to preload here.
 Future<void> initInstallStore() async {}
+
+/// Exposes the visible [InstallBanner] height to CSS (`--install-banner-height`)
+/// so `#pwa-update-toast` never collides with the install banner (ADR-213).
+void setInstallBannerBottomInset(double heightPx) {
+  try {
+    final el = web.document.documentElement;
+    if (el == null) return;
+    final style = (el as web.HTMLElement).style;
+    final px = heightPx.round();
+    if (px > 0) {
+      style.setProperty('--install-banner-height', '${px}px');
+    } else {
+      style.removeProperty('--install-banner-height');
+    }
+  } catch (_) {}
+}
