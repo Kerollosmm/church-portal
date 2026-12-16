@@ -5020,6 +5020,8 @@ describe('P18-2 (ADR-211): booking subtype retirement & public internal link val
       retiredSubtypes: sixtyFourRetired,
       ...stamp(OWNER),
     }));
+    const worstSnap = await assertSucceeds(getDoc(ref));
+    assert.equal(worstSnap.data().retiredSubtypes.length, 64);
 
     // Reset to a smaller retired list in admin-disabled setup to test monotonic growth.
     await env.withSecurityRulesDisabled(async (ctx) => {
@@ -5035,6 +5037,8 @@ describe('P18-2 (ADR-211): booking subtype retirement & public internal link val
       retiredSubtypes: ['type1', 'wedding', 'type2'],
       ...stamp(OWNER),
     }));
+    const grownSnap = await assertSucceeds(getDoc(ref));
+    assert.deepEqual(grownSnap.data().retiredSubtypes, ['type1', 'wedding', 'type2']);
 
     // Shrinking or omitting previously retired keys fails.
     await assertFails(setDoc(ref, { categories: { c1: twelveCats.c1 }, retiredSubtypes: ['type1'] }));
@@ -5132,6 +5136,8 @@ describe('P18-2 (ADR-211): booking subtype retirement & public internal link val
       blocks: twentyBlocks,
       ...stamp(EDITOR),
     }));
+    const pageSnap = await assertSucceeds(getDoc(pageRef));
+    assert.equal(pageSnap.data().blocks.length, 20);
   });
 });
 
