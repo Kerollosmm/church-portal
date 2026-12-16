@@ -114,6 +114,7 @@ class _PagePreviewScreenState extends State<PagePreviewScreen> {
           b,
     ];
     final hiddenBlockCount = nonEmptyBlocks.length - visibleBlocks.length;
+    final showImages = widget.features.showImages;
 
     return ScaffoldMessenger(
       key: _messengerKey,
@@ -184,6 +185,13 @@ class _PagePreviewScreenState extends State<PagePreviewScreen> {
                     bg: context.pal.surface,
                     fg: context.pal.muted,
                   ),
+                if (!showImages)
+                  _PreviewStatusPill(
+                    key: const Key('preview-images-off-badge'),
+                    label: context.tr('previewImagesOffBadge'),
+                    bg: context.pal.surface,
+                    fg: context.pal.goldText,
+                  ),
                 if (hiddenBlockCount > 0)
                   _PreviewStatusPill(
                     key: const Key('preview-hidden-blocks-badge'),
@@ -207,8 +215,9 @@ class _PagePreviewScreenState extends State<PagePreviewScreen> {
                     final rawTitle = previewCtx.pick(p.titleAr.trim(), p.titleEn.trim());
                     final title = rawTitle.isEmpty ? previewCtx.tr('previewUntitled') : rawTitle;
                     final subtitle = previewCtx.pick(p.subtitleAr.trim(), p.subtitleEn.trim());
-                    final hero = p.image;
-                    final hasHero = widget.pendingHeroBytes != null || hero != null;
+                    final pendingHero = showImages ? widget.pendingHeroBytes : null;
+                    final hero = showImages ? p.image : null;
+                    final hasHero = pendingHero != null || hero != null;
 
                     final w = MediaQuery.sizeOf(previewCtx).width;
                     final wide = w >= 900;
@@ -279,11 +288,11 @@ class _PagePreviewScreenState extends State<PagePreviewScreen> {
                                     child: Column(
                                       crossAxisAlignment: CrossAxisAlignment.stretch,
                                       children: [
-                                        if (widget.pendingHeroBytes != null)
+                                        if (pendingHero != null)
                                           Padding(
                                             padding: const EdgeInsets.only(bottom: 16),
                                             child: _PendingHeroCover(
-                                              bytes: widget.pendingHeroBytes!,
+                                              bytes: pendingHero,
                                               semanticLabel:
                                                   widget.pendingHeroAlt.isEmpty ? title : widget.pendingHeroAlt,
                                             ),

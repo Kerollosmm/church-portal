@@ -1156,6 +1156,26 @@ const Map<String, List<String>> adminStrings = {
     'انتهت جلسة تسجيل الدخول — أعد تسجيل الدخول',
     'Sign-in session expired — please sign in again',
   ],
+  // P18-6b: preview images-off pill, banner conflicts, disabled-route badge & Home Layout R2 anchors
+  'previewImagesOffBadge': ['الصور متوقفة في الإعدادات', 'Images turned off in settings'],
+  'pageRouteDisabled': ['مقفول', 'Disabled'],
+  'homeBannerDisabledNotice': ['شريط الإعلان مقفول حاليًا في صفحة «شريط الإعلان».', 'Announcement banner is currently turned off in "Announcement banner".'],
+  'homeBannerEmptyNotice': ['شريط الإعلان فارغ ولن يظهر للزوار حتى تكتب نصه.', 'Announcement banner has no text and will stay hidden until you add copy.'],
+  'bannerHiddenInHomeNotice': ['شريط الإعلان مخفي في ترتيب الصفحة الرئيسية ولن يظهر للزوار.', 'Announcement banner is hidden in Home Layout and will not appear to visitors.'],
+  'bannerEmptyTextNotice': ['الشريط مفعّل لكن بدون نص، لذا لن يظهر للزوار.', 'Banner is enabled but has no text, so it will not appear to visitors.'],
+  'bannerLinkDisabledRoute': ['الرابط الداخلي يشير إلى صفحة مقفولة حاليًا في الأقسام.', 'This internal link points to a page that is currently disabled in Sections.'],
+  'openBannerEditor': ['فتح شريط الإعلان', 'Open banner'],
+  'openHomeLayout': ['فتح ترتيب الصفحة الرئيسية', 'Open home layout'],
+  'homeAnchorTopEvent': ['أهم حدث اليوم', 'Today’s top event'],
+  'homeAnchorTopEventHint': ['يظهر ثابتًا أعلى الصفحة الرئيسية تلقائيًا.', 'Pinned automatically at the top of the home page.'],
+  'homeAnchorTopEventOff': ['متوقف حاليًا في «اليوم والبث المباشر»', 'Currently off in "Today & live stream"'],
+  'homeAnchorOpenToday': ['فتح اليوم والبث', 'Open Today'],
+  'homeAnchorDiscoveryNote': ['عناصر تلقائية تظهر قبل أول قسم اكتشاف ظاهر (قصتنا، دليل الخدمات، أو الخريطة):', 'Automatic items shown before the first visible discovery block (Our story, Service directory, or Church map):'],
+  'homeAnchorFeaturedPages': ['الصفحات المميزة', 'Featured custom pages'],
+  'homeAnchorFeaturedPagesOff': ['قسم الصفحات المخصصة مقفول حاليًا', 'Custom pages section is currently off'],
+  'homeAnchorOpenPages': ['فتح الصفحات', 'Open pages'],
+  'homeAnchorPatrons': ['شفعاء الكنيسة', 'Patron saints'],
+  'homeAnchorPatronsOff': ['قسم شفعاء الكنيسة مقفول حاليًا', 'Patron saints section is currently off'],
 };
 
 

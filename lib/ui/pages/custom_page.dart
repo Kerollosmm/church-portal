@@ -75,15 +75,15 @@ class CustomPageView extends ConsumerWidget {
                 : null;
             final title = context.pick(p.titleAr, p.titleEn);
             final subtitle = context.pick(p.subtitleAr.trim(), p.subtitleEn.trim());
+            final hero = features.showImages ? p.image : null;
             setDocumentRouteMeta(
               path: path,
               indexable: true,
               title: context.documentTitle(title),
               description: subtitle.isNotEmpty ? subtitle : title,
-              imageUrl: p.image?.url,
+              imageUrl: hero?.url,
             );
             final shareUrl = shareableUrlForPath(path, english: !context.isAr);
-            final hero = p.image;
             final visibleBlocks = [
               for (final b in p.blocks)
                 if (!b.isEmpty &&
@@ -117,14 +117,17 @@ class CustomPageView extends ConsumerWidget {
                             child: ShareLinkButton(key: const Key('pageShare'), url: shareUrl, title: title),
                           ),
                         ),
-                        for (var i = 0; i < visibleBlocks.length; i++)
-                          Padding(
-                            padding: EdgeInsets.only(
-                              top: (visibleBlocks[i].type == BlockTypes.heading && (i > 0 || hero != null)) ? 12 : 0,
-                              bottom: 16,
+                        if (visibleBlocks.isEmpty)
+                          EmptyState(key: const Key('pageEmptyContent'), message: context.tr('pageEmptyContent'))
+                        else
+                          for (var i = 0; i < visibleBlocks.length; i++)
+                            Padding(
+                              padding: EdgeInsets.only(
+                                top: (visibleBlocks[i].type == BlockTypes.heading && (i > 0 || hero != null)) ? 12 : 0,
+                                bottom: 16,
+                              ),
+                              child: PageBlockView(block: visibleBlocks[i]),
                             ),
-                            child: PageBlockView(block: visibleBlocks[i]),
-                          ),
                       ],
                     ),
                   ),
@@ -181,16 +184,15 @@ class PageBlockView extends StatelessWidget {
           ),
         );
       case BlockTypes.link:
-        final isUrlFallback = text.isEmpty;
+        final isInternal = isInternalAppLink(b.url);
         return Align(
           alignment: AlignmentDirectional.centerStart,
           child: TextButton.icon(
             style: TextButton.styleFrom(foregroundColor: primary),
             onPressed: tapLink,
-            icon: const Icon(Icons.open_in_new_rounded, size: 18),
+            icon: Icon(isInternal ? Icons.arrow_forward_rounded : Icons.open_in_new_rounded, size: 18),
             label: Text(
-              isUrlFallback ? ltrIsolate(b.url) : text,
-              textDirection: isUrlFallback ? TextDirection.ltr : null,
+              text.isEmpty ? context.tr('learnMore') : text,
               style: const TextStyle(decoration: TextDecoration.underline, fontWeight: FontWeight.w700),
             ),
           ),
