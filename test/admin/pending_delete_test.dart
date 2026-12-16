@@ -1252,9 +1252,9 @@ void main() {
       expect(isSoftDeleted(restoredCat.data), isFalse);
       expect(restoredCat.data['slug'], 'trips-2');
       expect(restoredCat.data['visible'], isTrue);
-      // Pre-hidden entry in c-del stays hidden (not blindly published).
+      // Hidden non-deleted entry in c-del is restored to visible (P18-6a / 8942ec3b).
       final hiddenEntry = repo.collections['entries']!.firstWhere((d) => d.id == 'e-hidden');
-      expect(hiddenEntry.data['visible'], isFalse);
+      expect(hiddenEntry.data['visible'], isTrue);
     });
 
     test('SoftDeleteUndo restoreFromTrash and permanentDeleteFromTrash rethrow without unhandled zone errors',

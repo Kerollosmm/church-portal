@@ -1,4 +1,5 @@
 import 'dart:typed_data';
+import 'dart:ui' show ImageFilter;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -6,7 +7,10 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/l10n.dart';
 import '../../core/theme.dart';
 import '../../data/media_repository.dart';
+import '../../domain/cairo_time.dart';
 import '../../domain/custom_content.dart';
+import '../../domain/features.dart' show FeatureSettings;
+import '../../domain/rules.dart' show toArabicDigits;
 import '../../state/providers.dart';
 import '../pages/custom_page.dart' show PageBlockView;
 import '../widgets/common.dart' show kMaxContentWidth;
@@ -25,6 +29,10 @@ class PagePreviewScreen extends StatefulWidget {
   final String pendingHeroAlt;
   final MediaRepository? media;
   final bool englishEnabled;
+  final FeatureSettings features;
+  final Set<String>? pageSlugs;
+  final Set<String>? categorySlugs;
+  final DateTime Function()? now;
 
   const PagePreviewScreen({
     super.key,
@@ -33,6 +41,10 @@ class PagePreviewScreen extends StatefulWidget {
     this.pendingHeroAlt = '',
     this.media,
     this.englishEnabled = true,
+    this.features = const FeatureSettings(),
+    this.pageSlugs,
+    this.categorySlugs,
+    this.now,
   });
 
   @override
@@ -87,6 +99,21 @@ class _PagePreviewScreenState extends State<PagePreviewScreen> {
     registerAdminStrings();
     final p = widget.page;
     final previewDir = _previewLocale.languageCode == 'ar' ? TextDirection.rtl : TextDirection.ltr;
+    final nowUtc = (widget.now?.call() ?? CairoTime.now()).toUtc();
+    final isExpired = p.endsAt != null && !nowUtc.isBefore(p.endsAt!.toUtc());
+    final isScheduled = !isExpired && p.startsAt != null && nowUtc.isBefore(p.startsAt!.toUtc());
+    final nonEmptyBlocks = [for (final b in p.blocks) if (!b.isEmpty) b];
+    final visibleBlocks = [
+      for (final b in nonEmptyBlocks)
+        if (isPageBlockVisible(
+          b,
+          features: widget.features,
+          pageSlugs: widget.pageSlugs,
+          categorySlugs: widget.categorySlugs,
+        ))
+          b,
+    ];
+    final hiddenBlockCount = nonEmptyBlocks.length - visibleBlocks.length;
 
     return ScaffoldMessenger(
       key: _messengerKey,
@@ -137,22 +164,34 @@ class _PagePreviewScreenState extends State<PagePreviewScreen> {
                   ],
                 ),
                 if (!p.visible)
-                  Container(
+                  _PreviewStatusPill(
                     key: const Key('preview-hidden-badge'),
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: context.pal.alertGround,
-                      borderRadius: BorderRadius.circular(999),
-                      border: Border.all(color: context.pal.alert.withValues(alpha: 0.45)),
-                    ),
-                    child: Text(
-                      context.tr('previewHiddenBadge'),
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                        color: context.pal.alert,
-                      ),
-                    ),
+                    label: context.tr('previewHiddenBadge'),
+                    bg: context.pal.alertGround,
+                    fg: context.pal.alert,
+                  ),
+                if (isScheduled)
+                  _PreviewStatusPill(
+                    key: const Key('preview-scheduled-badge'),
+                    label: context.tr('previewScheduledBadge'),
+                    bg: context.pal.surface,
+                    fg: context.pal.goldText,
+                  ),
+                if (isExpired)
+                  _PreviewStatusPill(
+                    key: const Key('preview-expired-badge'),
+                    label: context.tr('previewExpiredBadge'),
+                    bg: context.pal.surface,
+                    fg: context.pal.muted,
+                  ),
+                if (hiddenBlockCount > 0)
+                  _PreviewStatusPill(
+                    key: const Key('preview-hidden-blocks-badge'),
+                    label: context.tr('previewHiddenBlocksBadge', {
+                      'n': context.isAr ? toArabicDigits('$hiddenBlockCount') : '$hiddenBlockCount',
+                    }),
+                    bg: context.pal.surface,
+                    fg: context.pal.goldText,
                   ),
               ],
             ),
@@ -170,7 +209,6 @@ class _PagePreviewScreenState extends State<PagePreviewScreen> {
                     final subtitle = previewCtx.pick(p.subtitleAr.trim(), p.subtitleEn.trim());
                     final hero = p.image;
                     final hasHero = widget.pendingHeroBytes != null || hero != null;
-                    final visibleBlocks = [for (final b in p.blocks) if (!b.isEmpty) b];
 
                     final w = MediaQuery.sizeOf(previewCtx).width;
                     final wide = w >= 900;
@@ -244,18 +282,10 @@ class _PagePreviewScreenState extends State<PagePreviewScreen> {
                                         if (widget.pendingHeroBytes != null)
                                           Padding(
                                             padding: const EdgeInsets.only(bottom: 16),
-                                            child: ConstrainedBox(
-                                              constraints: const BoxConstraints(maxHeight: 420),
-                                              child: AspectRatio(
-                                                aspectRatio: 16 / 7,
-                                                child: Image.memory(
-                                                  widget.pendingHeroBytes!,
-                                                  key: const Key('pagePreviewPendingHero'),
-                                                  fit: BoxFit.contain,
-                                                  semanticLabel:
-                                                      widget.pendingHeroAlt.isEmpty ? title : widget.pendingHeroAlt,
-                                                ),
-                                              ),
+                                            child: _PendingHeroCover(
+                                              bytes: widget.pendingHeroBytes!,
+                                              semanticLabel:
+                                                  widget.pendingHeroAlt.isEmpty ? title : widget.pendingHeroAlt,
                                             ),
                                           )
                                         else if (hero != null)
@@ -323,6 +353,78 @@ class _PagePreviewScreenState extends State<PagePreviewScreen> {
           ),
         ],
       ),
+      ),
+    );
+  }
+}
+
+class _PreviewStatusPill extends StatelessWidget {
+  final String label;
+  final Color bg;
+  final Color fg;
+
+  const _PreviewStatusPill({super.key, required this.label, required this.bg, required this.fg});
+
+  @override
+  Widget build(BuildContext context) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+        decoration: BoxDecoration(
+          color: bg,
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(color: fg.withValues(alpha: 0.45)),
+        ),
+        child: Text(label, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: fg)),
+      );
+}
+
+class _PendingHeroCover extends StatelessWidget {
+  final Uint8List bytes;
+  final String semanticLabel;
+
+  const _PendingHeroCover({required this.bytes, required this.semanticLabel});
+
+  static const _sepia = <double>[
+    0.55, 0.35, 0.15, 0, 12, //
+    0.45, 0.40, 0.15, 0, 6, //
+    0.30, 0.30, 0.20, 0, -4, //
+    0, 0, 0, 1, 0,
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final pal = context.pal;
+    final backdropFilter = pal.dark ? kSombreArtFilter : const ColorFilter.matrix(_sepia);
+    return ClipRRect(
+      key: const Key('pagePreviewPendingHeroFrame'),
+      borderRadius: BorderRadius.circular(14),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxHeight: 420),
+        child: AspectRatio(
+          aspectRatio: 16 / 7,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              ExcludeSemantics(
+                child: ImageFiltered(
+                  imageFilter: ImageFilter.blur(sigmaX: 18, sigmaY: 18, tileMode: TileMode.clamp),
+                  child: ColorFiltered(
+                    colorFilter: backdropFilter,
+                    child: Image.memory(bytes, fit: BoxFit.cover, cacheWidth: 96),
+                  ),
+                ),
+              ),
+              DecoratedBox(
+                decoration: BoxDecoration(color: pal.background.withValues(alpha: pal.dark ? 0.35 : 0.2)),
+              ),
+              Image.memory(
+                bytes,
+                key: const Key('pagePreviewPendingHero'),
+                fit: BoxFit.contain,
+                semanticLabel: semanticLabel,
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

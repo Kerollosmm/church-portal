@@ -316,6 +316,13 @@ Future<void> purgeExpiredSoftDeletes(
   }
 }
 
+typedef _UndoEntry = ({
+  AdminBackend repo,
+  String collection,
+  String title,
+  Map<(String, String), Map<String, dynamic>>? rollback,
+});
+
 /// Coordinates 10s batch soft-delete Undo bars, serialized per-ID write guards,
 /// batched "Undo all" SnackBar presentation, deferred non-undo SnackBars,
 /// trash restore / permanent delete, and 30-day lazy purge across admin list
@@ -327,7 +334,7 @@ class SoftDeleteUndo {
   final ValueChanged<bool>? onBarChanged;
   final bool removeMedia;
 
-  final Map<String, ({AdminBackend repo, String collection, String title})> _entries = {};
+  final Map<String, _UndoEntry> _entries = {};
   final Map<String, DateTime> _pendingDeletedAt = {};
   final Map<String, DateTime> _undoneCutoffs = {};
   final Map<String, Future<bool>> _inFlightWrites = {};
@@ -598,7 +605,7 @@ class SoftDeleteUndo {
 
     // Register before awaiting Firestore so rapid consecutive deletes and immediate
     // "Undo all" taps always operate on the full batch atomically.
-    _entries[id] = (repo: repo, collection: collection, title: title);
+    _entries[id] = (repo: repo, collection: collection, title: title, rollback: null);
     _scheduleSoftDelete(
       repo: repo,
       collection: collection,
@@ -697,6 +704,9 @@ class SoftDeleteUndo {
     required String failedMsg,
     required String undoLabel,
     required String undoAllLabel,
+    Map<(String, String), Map<String, dynamic>> extraUpdates = const {},
+    Map<String, Map<(String, String), Map<String, dynamic>>> rollbackById = const {},
+    Map<String, dynamic> Function(String id, DateTime deleteNow)? docPatch,
   }) async {
     final batchItems = [
       for (final item in items)
@@ -729,7 +739,7 @@ class SoftDeleteUndo {
       gens[id] = gen;
       _restoringIds.remove(id);
       _pendingDeletedAt[id] = deleteNow;
-      _entries[id] = (repo: repo, collection: collection, title: item.title);
+      _entries[id] = (repo: repo, collection: collection, title: item.title, rollback: rollbackById[id]);
       _scheduleSoftDelete(
         repo: repo,
         collection: collection,
@@ -773,7 +783,9 @@ class SoftDeleteUndo {
         await batchWriteChunked(
           repo,
           updates: {
-            for (final id in batchIds) (collection, id): {'deletedAt': deleteNow},
+            ...extraUpdates,
+            for (final id in batchIds)
+              (collection, id): docPatch != null ? docPatch(id, deleteNow) : {'deletedAt': deleteNow},
           },
           existingOnly: true,
         );
@@ -843,7 +855,7 @@ class SoftDeleteUndo {
   }
 
   void _renewPriorPending(
-    List<({String id, ({AdminBackend repo, String collection, String title}) info})> priorPending,
+    List<({String id, _UndoEntry info})> priorPending,
     Map<String, Object> priorTokens,
     DateTime deleteNow,
     ScaffoldMessengerState? messenger, {
@@ -1100,7 +1112,14 @@ class SoftDeleteUndo {
     _dismissController(messenger, prevCtrl, wasMounted);
 
     final ids = _pending.pendingIds.toList();
-    final undone = <({String id, AdminBackend repo, String collection, Future<bool>? inFlight, int undoGen})>[];
+    final undone = <({
+      String id,
+      AdminBackend repo,
+      String collection,
+      Map<(String, String), Map<String, dynamic>>? rollback,
+      Future<bool>? inFlight,
+      int undoGen,
+    })>[];
     for (final pid in ids) {
       if (_pending.undo(pid)) {
         final undoGen = (_gen[pid] ?? 0) + 1;
@@ -1113,6 +1132,7 @@ class SoftDeleteUndo {
           id: pid,
           repo: entry?.repo ?? fallbackRepo,
           collection: entry?.collection ?? fallbackCollection,
+          rollback: entry?.rollback,
           inFlight: _inFlightWrites[pid],
           undoGen: undoGen,
         ));
@@ -1142,7 +1162,12 @@ class SoftDeleteUndo {
           return false;
         }
         try {
-          await item.repo.update(item.collection, item.id, {'deletedAt': null});
+          final rb = item.rollback;
+          if (rb != null && rb.isNotEmpty) {
+            await batchWriteChunked(item.repo, updates: rb, existingOnly: true);
+          } else {
+            await item.repo.update(item.collection, item.id, {'deletedAt': null});
+          }
           return false;
         } catch (e) {
           if (isMounted()) {
@@ -1162,7 +1187,13 @@ class SoftDeleteUndo {
     }
 
     // Batch-restore multiple undone items per repo using chunked WriteBatch.
-    final toRestore = <({String id, AdminBackend repo, String collection, int undoGen})>[];
+    final toRestore = <({
+      String id,
+      AdminBackend repo,
+      String collection,
+      Map<(String, String), Map<String, dynamic>>? rollback,
+      int undoGen,
+    })>[];
     final readyChecks = <Future<void>>[];
     for (final item in undone) {
       readyChecks.add(() async {
@@ -1178,7 +1209,13 @@ class SoftDeleteUndo {
           if (_gen[item.id] == item.undoGen) _restoringIds.remove(item.id);
           return;
         }
-        toRestore.add((id: item.id, repo: item.repo, collection: item.collection, undoGen: item.undoGen));
+        toRestore.add((
+          id: item.id,
+          repo: item.repo,
+          collection: item.collection,
+          rollback: item.rollback,
+          undoGen: item.undoGen,
+        ));
       }());
     }
     await Future.wait(readyChecks);
@@ -1187,7 +1224,13 @@ class SoftDeleteUndo {
       return;
     }
 
-    final byRepo = <AdminBackend, List<({String id, AdminBackend repo, String collection, int undoGen})>>{};
+    final byRepo = <AdminBackend, List<({
+      String id,
+      AdminBackend repo,
+      String collection,
+      Map<(String, String), Map<String, dynamic>>? rollback,
+      int undoGen,
+    })>>{};
     for (final item in toRestore) {
       (byRepo[item.repo] ??= []).add(item);
     }
@@ -1197,11 +1240,18 @@ class SoftDeleteUndo {
       final group = entry.value;
       final future = () async {
         try {
+          final updates = <(String, String), Map<String, dynamic>>{};
+          for (final item in group) {
+            final rb = item.rollback;
+            if (rb != null && rb.isNotEmpty) {
+              updates.addAll(rb);
+            } else {
+              updates[(item.collection, item.id)] = {'deletedAt': null};
+            }
+          }
           await batchWriteChunked(
             repo,
-            updates: {
-              for (final item in group) (item.collection, item.id): {'deletedAt': null},
-            },
+            updates: updates,
             existingOnly: true,
           );
           return false;

@@ -2267,8 +2267,8 @@ void main() {
       // Now row 1 is expanded, still only 1 DropdownButtonFormField mounted
       expect(find.byType(DropdownButtonFormField<String>), findsOneWidget);
 
-      // Tap Add row (+)
-      await tester.tap(find.widgetWithText(OutlinedButton, 'Add row'));
+      // Tap Add block (+)
+      await tester.tap(find.widgetWithText(OutlinedButton, 'Add block (3/20)'));
       await tester.pumpAndSettle();
 
       // New row (row 3) is automatically expanded
@@ -3843,8 +3843,8 @@ void main() {
         expect(find.byKey(const Key('editor-preview-top')), findsOneWidget);
 
         await tester.enterText(find.byKey(const ValueKey('field-titleAr')), 'عنوان تجريبي غير محفوظ');
-        await tester.ensureVisible(find.widgetWithText(OutlinedButton, 'إضافة صف'));
-        await tester.tap(find.widgetWithText(OutlinedButton, 'إضافة صف'));
+        await tester.ensureVisible(find.widgetWithText(OutlinedButton, 'إضافة فقرة (٠/٢٠)'));
+        await tester.tap(find.widgetWithText(OutlinedButton, 'إضافة فقرة (٠/٢٠)'));
         await tester.pumpAndSettle();
 
         final typeDropdown = find.ancestor(
@@ -4790,8 +4790,8 @@ void main() {
         expect(state.dirty, isFalse);
 
         // Add a new block and switch its type to `list`.
-        await tester.ensureVisible(find.text('إضافة صف'));
-        await tester.tap(find.text('إضافة صف'));
+        await tester.ensureVisible(find.text('إضافة فقرة (٠/٢٠)'));
+        await tester.tap(find.text('إضافة فقرة (٠/٢٠)'));
         await tester.pumpAndSettle();
         expect(state.dirty, isTrue);
 
@@ -4852,9 +4852,9 @@ void main() {
         expect(find.byType(ListBlockEditor), findsNothing);
 
         // Re-create a 2-item numbered list block and save.
-        await tester.ensureVisible(find.text('إضافة صف'));
+        await tester.ensureVisible(find.text('إضافة فقرة (٠/٢٠)'));
         await tester.pumpAndSettle();
-        await tester.tap(find.text('إضافة صف'));
+        await tester.tap(find.text('إضافة فقرة (٠/٢٠)'));
         await tester.pumpAndSettle();
         await tester.ensureVisible(find.byType(DropdownButtonFormField<String>).first);
         await tester.pumpAndSettle();
@@ -5489,7 +5489,7 @@ void main() {
         ));
         await tester.pumpAndSettle();
 
-        final addBtn = find.text(adminStrings['addRow']![1]);
+        final addBtn = find.text('Add block (0/20)');
         await tester.ensureVisible(addBtn);
         await tester.tap(addBtn);
         await tester.pumpAndSettle();
@@ -5591,7 +5591,7 @@ void main() {
         expect(
           find.descendant(
             of: summaryBanner,
-            matching: find.text('بلوك 2 (تفاصيل) — العنوان الظاهر (عربي)'),
+            matching: find.text('فقرة 2 (تفاصيل) — العنوان الظاهر (عربي)'),
           ),
           findsOneWidget,
         );
