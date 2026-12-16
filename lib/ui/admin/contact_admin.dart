@@ -41,6 +41,10 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
   /// Ids removed in this editor: a category added afterwards never reuses
   /// one (its old messages keep their own label / "Other" box).
   final Set<String> _retired = {};
+
+  /// Retired booking subtype keys (persisted in settings/contact.retiredSubtypes).
+  Set<String> _retiredSubtypes = {};
+  Set<String> _savedRetiredSubtypes = {};
   bool _dirty = false;
   bool _saving = false;
   final _form = GlobalKey<FormState>();
@@ -84,6 +88,8 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
       _loaded = false;
       _cats = null;
       _savedCats = null;
+      _retiredSubtypes.clear();
+      _savedRetiredSubtypes.clear();
       _dirty = false;
     }
   }
@@ -97,6 +103,68 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
   List<ContactCategory> _renumbered() =>
       [for (var i = 0; i < _cats!.length; i++) _cats![i].copyWith(order: (i + 1) * 10)];
 
+  bool _canRetireSubtypes(Iterable<ContactSubtype> subs) {
+    final projected = {
+      ..._retiredSubtypes,
+      for (final s in subs)
+        if (s.key.isNotEmpty) s.key,
+    };
+    return projected.length <= contactMaxRetiredSubtypes;
+  }
+
+  void _showRetiredLimitSnack() {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(context.tr('retiredSubtypesLimitReached', {'max': '$contactMaxRetiredSubtypes'})),
+      ),
+    );
+  }
+
+  void _retireSubtypes(Iterable<ContactSubtype> subs) {
+    for (final s in subs) {
+      if (s.key.isNotEmpty) _retiredSubtypes.add(s.key);
+    }
+  }
+
+  void _onKindChanged(int i, String? v) {
+    final cats = _cats!;
+    if (v == null || v == cats[i].kind) return;
+    if (v != ContactKinds.booking) {
+      if (!_canRetireSubtypes(cats[i].subtypes)) {
+        _showRetiredLimitSnack();
+        setState(() => _gen++);
+        return;
+      }
+      _retireSubtypes(cats[i].subtypes);
+    }
+    _edit(
+      i,
+      cats[i].copyWith(
+        kind: v,
+        anonymous: ContactKinds.anonymousCapable.contains(v) && cats[i].anonymous,
+        subtypes: v == ContactKinds.booking ? cats[i].subtypes : const [],
+      ),
+    );
+  }
+
+  void _removeSubtype(int i, int j) {
+    final cats = _cats!;
+    final target = cats[i].subtypes[j];
+    if (!_canRetireSubtypes([target])) {
+      _showRetiredLimitSnack();
+      return;
+    }
+    _retireSubtypes([target]);
+    _edit(i, cats[i].copyWith(subtypes: [...cats[i].subtypes]..removeAt(j)));
+  }
+
+  Iterable<String> _allActiveSubtypeKeys() => [
+        for (final cat in _cats!)
+          for (final s in cat.subtypes) s.key,
+      ];
+
+  static bool _sameSet(Set<String> a, Set<String> b) => a.length == b.length && a.containsAll(b);
+
   Future<void> _save() async {
     if (_saving || !_form.currentState!.validate()) return;
     final messenger = ScaffoldMessenger.of(context);
@@ -104,12 +172,16 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
       messenger.showSnackBar(SnackBar(content: Text(context.tr('catAtLeastOneVisible'))));
       return;
     }
+    if (_retiredSubtypes.length > contactMaxRetiredSubtypes) {
+      _showRetiredLimitSnack();
+      return;
+    }
     final saved = context.tr('saved');
     final failed = context.tr('saveFailed', {'e': '{e}'});
     final isAr = context.isAr;
     setState(() => _saving = true);
     try {
-      final payload = ContactSettings(_renumbered()).toMap();
+      final payload = ContactSettings(_renumbered(), retiredSubtypes: _retiredSubtypes).toMap();
       await widget.repo.saveDocsFresh(['settings/contact'], (current) {
         if (isStaleDoc(
           current['settings/contact'],
@@ -124,6 +196,7 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
       if (mounted) {
         setState(() {
           _savedCats = _cats != null ? [..._cats!] : null;
+          _savedRetiredSubtypes = {..._retiredSubtypes};
           _dirty = false;
         });
       }
@@ -140,6 +213,7 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
         _cats = [..._savedCats!];
       }
       _retired.clear();
+      _retiredSubtypes = {..._savedRetiredSubtypes};
       _gen++;
       _dirty = false;
     });
@@ -153,6 +227,10 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
 
   Future<void> _confirmRemoveCategory(int i) async {
     final c = _cats![i];
+    if (!_canRetireSubtypes(c.subtypes)) {
+      _showRetiredLimitSnack();
+      return;
+    }
     final slot = c.slot;
     final raw = context.pick(c.labelAr.trim(), c.labelEn.trim()).trim();
     final name = raw.isEmpty ? context.tr('unnamedContactType') : raw;
@@ -166,8 +244,14 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
     final idx = _cats!.indexWhere((item) => item.slot == slot);
     final visibleAfter = _cats!.where((item) => item.slot != slot && item.on).length;
     if (idx < 0 || _cats!.length <= 1 || visibleAfter < 1) return;
+    if (!_canRetireSubtypes(_cats![idx].subtypes)) {
+      _showRetiredLimitSnack();
+      return;
+    }
     setState(() {
-      _retired.add(_cats!.removeAt(idx).slot);
+      final removed = _cats!.removeAt(idx);
+      _retired.add(removed.slot);
+      _retireSubtypes(removed.subtypes);
       _dirty = true;
     });
   }
@@ -180,6 +264,8 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
       _cats = null;
       _savedCats = null;
       _retired.clear();
+      _retiredSubtypes.clear();
+      _savedRetiredSubtypes.clear();
       _dirty = false;
     });
   }
@@ -222,21 +308,28 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
                 (latest?.updatedAt == null &&
                     _shown?.updatedAt == null &&
                     !sameValue(latest?.data, _shown?.data));
-            final editorMap =
-                _cats == null ? const <String, dynamic>{} : ContactSettings(_renumbered()).toMap();
+            final editorMap = _cats == null
+                ? const <String, dynamic>{}
+                : ContactSettings(_renumbered(), retiredSubtypes: _retiredSubtypes).toMap();
             final echo = _loaded &&
                 _cats != null &&
                 isEchoOfEditor(_shown?.data ?? const {}, latest?.data, editorMap);
             // First load (or a remote change while nothing is edited here, or own-save echo).
             if (changed && (!_dirty && !_saving || echo)) {
-              final next = ContactSettings.fromMap(latest?.data).categories;
-              if (!echo && (_cats == null || !_same(_cats!, next))) {
+              final parsed = ContactSettings.fromMap(latest?.data);
+              final next = parsed.categories;
+              final nextRetired = parsed.retiredSubtypes;
+              if (!echo && (_cats == null || !_same(_cats!, next) || !_sameSet(_retiredSubtypes, nextRetired))) {
                 _cats = [...next];
                 _savedCats = [...next];
+                _retiredSubtypes = {...nextRetired};
+                _savedRetiredSubtypes = {...nextRetired};
                 _gen++;
               } else if (_cats == null) {
                 _cats = [...next];
                 _savedCats = [...next];
+                _retiredSubtypes = {...nextRetired};
+                _savedRetiredSubtypes = {...nextRetired};
               }
               _shown = latest;
               _loaded = true;
@@ -250,10 +343,12 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
                     TextButton(
                       onPressed: () => setState(() {
                         _shown = latest;
-                        final next = ContactSettings.fromMap(latest?.data).categories;
-                        _cats = [...next];
-                        _savedCats = [...next];
+                        final parsed = ContactSettings.fromMap(latest?.data);
+                        _cats = [...parsed.categories];
+                        _savedCats = [...parsed.categories];
                         _retired.clear();
+                        _retiredSubtypes = {...parsed.retiredSubtypes};
+                        _savedRetiredSubtypes = {...parsed.retiredSubtypes};
                         _gen++;
                         _dirty = false;
                       }),
@@ -348,21 +443,14 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
             ),
           const SizedBox(height: 8),
           DropdownButtonFormField<String>(
-            key: ValueKey('catKind-${c.slot}'),
+            key: ValueKey('catKind-${c.slot}-$_gen'),
             isExpanded: true,
             initialValue: c.kind,
             decoration: InputDecoration(labelText: context.tr('kindLabel')),
             items: [
               for (final k in ContactKinds.all) DropdownMenuItem(value: k, child: Text(choiceLabel(context, k))),
             ],
-            onChanged: (v) => v == null
-                ? null
-                : _edit(
-                    i,
-                    cats[i].copyWith(
-                        kind: v,
-                        anonymous: ContactKinds.anonymousCapable.contains(v) && cats[i].anonymous,
-                        subtypes: v == ContactKinds.booking ? cats[i].subtypes : const [])),
+            onChanged: (v) => _onKindChanged(i, v),
           ),
           AdminStateSwitch(
             key: ValueKey('catOn-${c.slot}'),
@@ -422,7 +510,7 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
                 IconButton(
                   tooltip: context.tr('remove'),
                   icon: Icon(Icons.close, color: context.pal.alert),
-                  onPressed: () => _edit(i, cats[i].copyWith(subtypes: [...cats[i].subtypes]..removeAt(j))),
+                  onPressed: () => _removeSubtype(i, j),
                 ),
               ]),
             Align(
@@ -435,7 +523,7 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
                         i,
                         cats[i].copyWith(subtypes: [
                           ...cats[i].subtypes,
-                          ContactSubtype(newSubtypeKey(cats[i].subtypes.map((s) => s.key)), '', ''),
+                          ContactSubtype(newSubtypeKey(_allActiveSubtypeKeys(), retired: _retiredSubtypes), '', ''),
                         ])),
                 icon: const Icon(Icons.add),
                 label: Text(context.tr('addSubtype')),

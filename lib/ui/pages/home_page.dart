@@ -364,22 +364,37 @@ const _directory = [
 ];
 
 /// Admin-written announcement (settings/features banner fields).
-class _AnnouncementBanner extends StatelessWidget {
+class _AnnouncementBanner extends ConsumerWidget {
   final FeatureSettings features;
   const _AnnouncementBanner({required this.features});
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final text = context.pick(features.bannerAr, features.bannerEn);
-    var link = features.bannerLink.trim();
-    final internal = link.startsWith('/') && !link.startsWith('//');
-    // A link to a switched-off section would only open "not available".
-    if (internal && !features.routeEnabled(Uri.tryParse(link)?.path ?? link)) link = '';
+    final rawLink = features.bannerLink.trim();
+    final canonicalPath = isInternalAppLink(rawLink) ? canonicalRoute(rawLink) : null;
+    final pages = canonicalPath != null &&
+            canonicalPath.startsWith('/page/') &&
+            features.enabled(Sections.customPages)
+        ? ref.watch(customPagesProvider).value
+        : null;
+    final categories = canonicalPath != null &&
+            canonicalPath.startsWith('/section/') &&
+            features.enabled(Sections.customSections)
+        ? ref.watch(categoriesProvider).value
+        : null;
+    final link = resolvePublicLink(
+          rawLink,
+          features: features,
+          pages: pages,
+          categories: categories,
+        ) ??
+        '';
     final primary = context.pal.primary;
     final action = link.isEmpty
         ? null
         : TextButton(
-            onPressed: () => link.startsWith('/') && !link.startsWith('//') ? context.go(link) : openUrl(link),
+            onPressed: () => isInternalAppLink(link) ? context.go(link) : openUrl(link),
             child: Semantics(
               label: actionSemanticLabel(context.tr('learnMore'), text),
               child: ExcludeSemantics(child: Text(context.tr('learnMore'))),

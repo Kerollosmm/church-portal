@@ -707,6 +707,10 @@ const Map<String, List<String>> adminStrings = {
   'catAllowAnon': ['السماح بالإرسال دون اسم', 'Allow anonymous sending'],
   'subtypesLabel': ['أنواع المناسبات (للحجز)', 'Occasions (for bookings)'],
   'addSubtype': ['إضافة نوع', 'Add an occasion'],
+  'retiredSubtypesLimitReached': [
+    'وصلت للحد الأقصى لأنواع المناسبات المحذوفة ({max}). لا يمكن حذف المزيد.',
+    'Reached the maximum of {max} retired occasion types. Cannot remove more.',
+  ],
   'invalidSlug': ['حروف إنجليزية صغيرة وأرقام وشرطات فقط (مثل new-building)', 'Lower-case latin letters, digits and hyphens only (e.g. new-building)'],
   'duplicateKey': ['هذا المفتاح مكرر في صف سابق', 'This key is already used in an earlier row'],
   'slugTaken': ['هذا الرابط مستخدم بالفعل', 'This address is already used'],

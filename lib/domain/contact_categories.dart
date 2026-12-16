@@ -68,6 +68,7 @@ String newContactCategoryId(Iterable<String> taken, {Random? random}) {
   }
 }
 const contactMaxSubtypes = 8;
+const contactMaxRetiredSubtypes = 64;
 const contactLabelMax = 80, subtypeLabelMax = 60, adminNotesMax = 2000;
 const _fieldSep = '\u001f', _subSep = '\u001e';
 
@@ -208,7 +209,11 @@ class ContactCategory {
 class ContactSettings {
   /// All configured slots (hidden ones included), sorted by order then slot.
   final List<ContactCategory> categories;
-  const ContactSettings(this.categories);
+
+  /// Retired booking subtype keys that must never be recycled (ADR-211).
+  final Set<String> retiredSubtypes;
+
+  const ContactSettings(this.categories, {this.retiredSubtypes = const {}});
 
   /// Code defaults (used while `settings/contact` does not exist). Mirrored
   /// by defaultContactCats() in firestore.rules.
@@ -235,7 +240,14 @@ class ContactSettings {
       for (final e in raw.entries)
         if (e.key is String) ?ContactCategory.fromStored(e.key as String, e.value),
     ];
-    return ContactSettings(sortCategories(list));
+    final rawRetired = m['retiredSubtypes'];
+    final retired = rawRetired is List
+        ? <String>{
+            for (final k in rawRetired)
+              if (k is String && _subKeyRe.hasMatch(k)) k,
+          }
+        : const <String>{};
+    return ContactSettings(sortCategories(list), retiredSubtypes: retired);
   }
 
   /// The booking subtype the season preset can hide (ADR-042).
@@ -246,13 +258,16 @@ class ContactSettings {
   /// fasts and Holy Week). Other subtypes (condolences…) stay; a booking
   /// category left with no choice at all is hidden, so an unspecified hall
   /// booking can't be sent instead (Codex review on PR #33).
-  ContactSettings withoutWedding() => ContactSettings([
-        for (final c in categories)
-          if (!c.isBooking)
-            c
-          else if (_withoutWedding(c) case final rest when c.subtypes.isEmpty || rest.isNotEmpty)
-            c.copyWith(subtypes: rest),
-      ]);
+  ContactSettings withoutWedding() => ContactSettings(
+        [
+          for (final c in categories)
+            if (!c.isBooking)
+              c
+            else if (_withoutWedding(c) case final rest when c.subtypes.isEmpty || rest.isNotEmpty)
+              c.copyWith(subtypes: rest),
+        ],
+        retiredSubtypes: retiredSubtypes,
+      );
 
   static List<ContactSubtype> _withoutWedding(ContactCategory c) =>
       [for (final s in c.subtypes) if (s.key != weddingSubtype) s];
@@ -279,6 +294,7 @@ class ContactSettings {
 
   Map<String, dynamic> toMap() => {
         'categories': {for (final c in categories) c.slot: c.encode()},
+        if (retiredSubtypes.isNotEmpty) 'retiredSubtypes': (retiredSubtypes.toList()..sort()),
       };
 }
 
@@ -359,9 +375,10 @@ String? resolveHallBookingRoute(
   ).toString();
 }
 
-/// A fresh subtype key for a row the admin adds (unique within [taken]).
-String newSubtypeKey(Iterable<String> taken) {
-  final t = taken.toSet();
+/// A fresh subtype key for a row the admin adds (unique within [taken] and
+/// never one of [retired]).
+String newSubtypeKey(Iterable<String> taken, {Iterable<String> retired = const []}) {
+  final t = {...taken, ...retired};
   for (var i = 1;; i++) {
     final k = 'type$i';
     if (!t.contains(k)) return k;
