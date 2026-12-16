@@ -80,8 +80,9 @@ class AccessibleNavLabel extends StatelessWidget {
       Text(label, style: TextStyle(fontWeight: FontWeight.w700, color: color, fontSize: 14.5)),
       if (caret) ExcludeSemantics(child: Icon(Icons.expand_more_rounded, size: 18, color: pal.goldText)),
     ]);
+    final borderWidth = focused ? 2.0 : (selected ? 1.5 : 0.0);
     final decorated = Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      padding: EdgeInsets.symmetric(horizontal: 8 - borderWidth, vertical: 6 - borderWidth),
       decoration: BoxDecoration(
         color: selected ? pal.primary.withValues(alpha: pal.dark ? 0.22 : 0.14) : null,
         borderRadius: BorderRadius.circular(999),
