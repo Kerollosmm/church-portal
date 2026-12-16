@@ -1,7 +1,26 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/theme.dart';
+import '../../domain/occasion_theme.dart' show ThemePalette;
 import '../../domain/readings.dart';
+
+/// High-contrast warm dark palette for local `/readings` dark mode (ADR-220).
+/// Every text/control pair satisfies WCAG AA (>= 4.5:1 text, >= 3:1 controls) with zero violet hues.
+const OccasionColors kDarkReadingColors = OccasionColors(
+  ThemePalette(
+    primary: 0xFFE8C47C,
+    onPrimary: 0xFF1A140C,
+    onPrimaryAccent: 0xFF5A1616,
+    background: 0xFF141210,
+    surface: 0xFF1E1B18,
+    surfaceAlt: 0xFF2A2520,
+    ink: 0xFFF2ECE4,
+    muted: 0xFFC4B9AC,
+    goldText: 0xFFE2BE72,
+    script: 0xFFF09080,
+  ),
+  key: 'darkReading',
+);
 
 /// Pinned horizontal jump bar for Katameros liturgical sections and key sub-readings.
 class ReadingsSectionJumpBarDelegate extends SliverPersistentHeaderDelegate {
@@ -292,6 +311,7 @@ class ReadingPassageCard extends StatelessWidget {
   final String formattedRef;
   final OccasionColors pal;
   final bool isAr;
+  final ReadingSpacing spacing;
   final Key copyKey;
   final String copyLabel;
   final VoidCallback onCopy;
@@ -302,6 +322,7 @@ class ReadingPassageCard extends StatelessWidget {
     required this.formattedRef,
     required this.pal,
     required this.isAr,
+    this.spacing = ReadingSpacing.paragraph,
     required this.copyKey,
     required this.copyLabel,
     required this.onCopy,
@@ -383,6 +404,51 @@ class ReadingPassageCard extends StatelessWidget {
     );
   }
 
+  Widget _buildVerseSpanText(ReadingVerse v, TextDirection dir, TextStyle bodyStyle, TextStyle numStyle) {
+    final n = v.number;
+    if (n == null || n.isEmpty) return Text(v.text, textDirection: dir, style: bodyStyle);
+    return Text.rich(
+      TextSpan(style: bodyStyle, children: [
+        TextSpan(text: '${formatVerseNumber(n, arabic: isAr)} ', style: numStyle),
+        TextSpan(text: v.text),
+      ]),
+      textDirection: dir,
+    );
+  }
+
+  Widget _buildPassageBody(String rawText) {
+    final dir = item.isTextRtl(isAr) ? TextDirection.rtl : TextDirection.ltr;
+    final verses = parseReadingVerses(item, isAr: isAr);
+    final hasNumbers = verses.any((v) => v.number != null && v.number!.isNotEmpty);
+    final isLine = spacing == ReadingSpacing.line;
+    final bodyStyle = TextStyle(fontSize: 14.5, height: isLine ? 1.85 : 1.6, color: pal.ink);
+    final numStyle = TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: pal.goldText);
+
+    if (!hasNumbers && verses.length <= 1) {
+      return Text(rawText, textDirection: dir, style: bodyStyle.copyWith(height: isLine ? 2.0 : 1.6));
+    }
+    if (isLine) {
+      return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        for (var i = 0; i < verses.length; i++)
+          Padding(
+            padding: EdgeInsets.only(bottom: i + 1 < verses.length ? 10 : 0),
+            child: _buildVerseSpanText(verses[i], dir, bodyStyle, numStyle),
+          ),
+      ]);
+    }
+    return Text.rich(
+      TextSpan(style: bodyStyle, children: [
+        for (var i = 0; i < verses.length; i++) ...[
+          if (i > 0) const TextSpan(text: ' '),
+          if (verses[i].number != null && verses[i].number!.isNotEmpty)
+            TextSpan(text: '${formatVerseNumber(verses[i].number!, arabic: isAr)} ', style: numStyle),
+          TextSpan(text: verses[i].text),
+        ],
+      ]),
+      textDirection: dir,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final ref = item.reference(isAr);
@@ -411,15 +477,7 @@ class ReadingPassageCard extends StatelessWidget {
                 if (text.isNotEmpty)
                   Padding(
                     padding: const EdgeInsets.only(top: 8),
-                    child: Text(
-                      text,
-                      textDirection: item.isTextRtl(isAr) ? TextDirection.rtl : TextDirection.ltr,
-                      style: TextStyle(
-                        fontSize: 14.5,
-                        height: 1.6,
-                        color: pal.ink,
-                      ),
-                    ),
+                    child: _buildPassageBody(text),
                   ),
                 if (conclusion.isNotEmpty) _buildItalicNote(conclusion, isRtl: item.isConclusionRtl(isAr)),
               ],
