@@ -405,8 +405,49 @@ const Map<String, List<String>> adminStrings = {
   ],
   'assistantEnabledSwitch': ['تفعيل المساعد الذكي', 'Enable the AI assistant'],
   'assistantEnabledSwitchHint': [
-    'التشغيل الكلي للمساعد. يظهر للزوار عند تشغيل المفتاحين معًا.',
-    'Master switch for the assistant. Visitors see it when both switches are on.'
+    'التشغيل الكلي للمساعد. يظهر للزوار عند تفعيل البوابات الثلاث معًا.',
+    'Master switch for the assistant. Visitors see it when all three gates are active.'
+  ],
+  'assistantReadinessTitle': ['جاهزية صفحة «اسأل الكنيسة»', '"Ask the church" readiness'],
+  'assistantReadinessLive': [
+    'ظاهر للزوار الآن — البوابات الثلاث مفعّلة',
+    'Visible to visitors now — all three gates are active',
+  ],
+  'assistantReadinessHidden': [
+    'غير ظاهر للزوار حاليًا — يلزم تفعيل البوابات الثلاث',
+    'Hidden from visitors right now — all three gates must be active',
+  ],
+  'assistantReadinessHiddenAppCheck': [
+    'غير ظاهر للزوار حاليًا — حماية الطلبات غير مفعّلة',
+    'Hidden from visitors right now — request protection is inactive',
+  ],
+  'assistantOpenAskButton': ['فتح صفحة «اسأل الكنيسة»', 'Open "Ask the church"'],
+  'assistantAppCheckGate': ['حماية الطلبات', 'Request protection'],
+  'assistantAppCheckActiveHint': [
+    'مفعّلة — الطلبات محمية وتسمح بظهور «اسأل الكنيسة» للزوار.',
+    'Active — requests are protected and "Ask the church" can appear to visitors.',
+  ],
+  'assistantAppCheckInactiveHint': [
+    'غير مفعّلة — يبقى «اسأل الكنيسة» مخفيًا عن الزوار حتى تتفعّل.',
+    'Inactive — "Ask the church" stays hidden from visitors until it is active.',
+  ],
+  'assistantAppCheckOn': ['مفعّلة', 'Active'],
+  'assistantAppCheckOff': ['غير مفعّلة', 'Inactive'],
+  'retiredAssistantModel': [
+    'هذا النموذج متوقف؛ اتركه فارغًا لاستخدام النموذج الافتراضي gemini-3.1-flash-lite',
+    'This model is retired; leave blank to use the supported default gemini-3.1-flash-lite',
+  ],
+  'invalidSourceDomains': [
+    'أدخل أسماء نطاقات كاملة بحروف إنجليزية صغيرة مفصولة بفاصلة مثل st-takla.org',
+    'Enter valid lowercase domain names separated by commas, e.g. st-takla.org',
+  ],
+  'tooManyLines': [
+    'الحد الأقصى {m} أسئلة (سطر لكل سؤال)؛ احذف الأسطر الزائدة قبل الحفظ',
+    'Maximum {m} suggested questions (one per line); remove extra lines before saving',
+  ],
+  'assistantSeasonQuotaMustExceedDaily': [
+    'يجب أن يكون حد المواسم الاستثنائية أعلى من الحد اليومي العادي (أو اتركه فارغًا للافتراضي)',
+    'Seasonal daily limit must be greater than the ordinary daily limit (or leave blank for default)',
   ],
   'signIn': ['تسجيل الدخول', 'Sign in'],
   'signOut': ['تسجيل الخروج', 'Sign out'],

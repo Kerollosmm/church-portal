@@ -82,6 +82,31 @@ String newDeviceId([Random? random]) {
   return List.generate(16, (_) => r.nextInt(256).toRadixString(16).padLeft(2, '0')).join();
 }
 
+final _sourceDomainsAllowedCharsRe = RegExp(r'^[a-z0-9., -]+$');
+final _domainLabelRe = RegExp(r'^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$');
+
+bool _isValidDomainHost(String host) {
+  if (host.length > 100 || !host.contains('.')) return false;
+  return host.split('.').every(_domainLabelRe.hasMatch);
+}
+
+/// Validates admin `sourceDomains` input strictly in sync with `firestore.rules`
+/// `validAssistant`: empty string, or comma/space-separated lowercase dotted
+/// hostnames (rejects dotless tokens, leading/trailing hyphens, empty comma
+/// segments, consecutive dots, uppercase, schemes, and paths).
+bool isValidSourceDomains(String raw) {
+  final trimmed = raw.trim();
+  if (trimmed.isEmpty) return true;
+  if (!_sourceDomainsAllowedCharsRe.hasMatch(trimmed)) return false;
+  if (trimmed.startsWith(',') || trimmed.endsWith(',')) return false;
+  for (final segment in trimmed.split(',')) {
+    final part = segment.trim();
+    if (part.isEmpty) return false;
+    if (!part.split(RegExp(r' +')).every(_isValidDomainHost)) return false;
+  }
+  return true;
+}
+
 /// Parses the admin's source domains ("st-takla.org, example.org" or one per
 /// line): lower-case host names only, scheme / `www.` / paths stripped,
 /// invalid entries dropped; empty → [fallback].

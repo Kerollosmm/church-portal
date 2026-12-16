@@ -1,4 +1,6 @@
 // Field-level schema validation, parsing, row checks, and cover-image URL checks.
+import '../../../domain/assistant_quota.dart' show isValidSourceDomains;
+import '../../../domain/assistant_settings.dart' show countNonEmptyLines, isUsableModelName;
 import '../../../domain/cairo_time.dart';
 import '../../../domain/custom_content.dart' show isValidSlug;
 import '../../../domain/media.dart' show MediaSource, isValidImageUrl;
@@ -7,7 +9,8 @@ import '../admin_schema.dart';
 import 'admin_input_parsers.dart';
 
 /// Error key for l10n (`required`, `invalid`, `invalidUrl`, `invalidPhone`,
-/// `invalidTime`, `invalidDate`, `invalidSlug`, `outOfRange`, `tooLong`) or
+/// `invalidTime`, `invalidDate`, `invalidSlug`, `outOfRange`, `tooLong`,
+/// `tooManyLines`, `retiredAssistantModel`, `invalidSourceDomains`) or
 /// null when valid.
 String? validateFieldValue(FieldDef f, String? raw) {
   final v = (raw ?? '').trim();
@@ -17,7 +20,16 @@ String? validateFieldValue(FieldDef f, String? raw) {
   if (stored.length > f.effectiveMaxLength) return 'tooLong';
   if (f.slug && !isValidSlug(v)) return 'invalidSlug';
   if (f.pattern.isNotEmpty && !RegExp('^(?:${f.pattern})\$').hasMatch(v)) return 'invalid';
+  final assistantErr = _validateAssistantField(f, v);
+  if (assistantErr != null) return assistantErr;
   return _validateTypedField(f, v);
+}
+
+String? _validateAssistantField(FieldDef f, String v) {
+  if (f.key == 'model' && !isUsableModelName(v)) return 'retiredAssistantModel';
+  if (f.key == 'sourceDomains' && !isValidSourceDomains(v)) return 'invalidSourceDomains';
+  if (f.maxLines > 0 && countNonEmptyLines(v) > f.maxLines) return 'tooManyLines';
+  return null;
 }
 
 String? _validateTypedField(FieldDef f, String v) => switch (f.type) {

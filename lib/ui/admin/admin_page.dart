@@ -868,7 +868,13 @@ class _AdminDashboardState extends State<AdminDashboard> {
       case 'church':
         return ChurchInfoScreen(key: const ValueKey('church'), repo: repo, isOwner: _isOwner);
       case 'assistant':
-        return AssistantAdminScreen(repo: repo, isOwner: _isOwner);
+        return Consumer(
+          builder: (context, ref, _) => AssistantAdminScreen(
+            repo: repo,
+            isOwner: _isOwner,
+            appCheckActive: ref.watch(firebaseStatusProvider).appCheckActive,
+          ),
+        );
       case 'messages':
         return MessagesScreen(repo: repo);
       case 'contactCats':
