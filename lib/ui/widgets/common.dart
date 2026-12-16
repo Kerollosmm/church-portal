@@ -46,7 +46,15 @@ class PageBody extends StatefulWidget {
   final Widget? header;
   final double? cacheExtent;
   final bool eager;
-  const PageBody({super.key, required this.children, this.header, this.cacheExtent, this.eager = false});
+  final ScrollViewKeyboardDismissBehavior keyboardDismissBehavior;
+  const PageBody({
+    super.key,
+    required this.children,
+    this.header,
+    this.cacheExtent,
+    this.eager = false,
+    this.keyboardDismissBehavior = ScrollViewKeyboardDismissBehavior.onDrag,
+  });
 
   @override
   State<PageBody> createState() => _PageBodyState();
@@ -100,6 +108,7 @@ class _PageBodyState extends State<PageBody> {
     final sid = h is CustomizablePageHeader ? BuiltInSections.idForPageKey(h.pageKey) : null;
     final maxInnerWidth = kMaxContentWidth - pad * 2;
     final scrollView = CustomScrollView(
+      keyboardDismissBehavior: widget.keyboardDismissBehavior,
       scrollCacheExtent: widget.cacheExtent != null ? ScrollCacheExtent.pixels(widget.cacheExtent!) : null,
       slivers: [
         SliverMainLandmark(
@@ -597,19 +606,91 @@ class ErrorState extends StatelessWidget {
   );
 }
 
-/// "Page not found" (404) with a Back-home button.
-class NotFoundPage extends StatelessWidget {
+/// "Page not found" (404) with themed icon, explanation, search link, and
+/// feature-gated shortcuts to enabled sections.
+class NotFoundPage extends ConsumerWidget {
   const NotFoundPage({super.key});
 
+  static const _shortcuts = <(String path, String labelKey, IconData icon)>[
+    ('/mass-schedule', 'massSchedule', Icons.access_time_filled_rounded),
+    ('/readings', 'readings', Icons.menu_book_rounded),
+    ('/church-education', 'education', Icons.school_rounded),
+    ('/contact', 'contact', Icons.call_rounded),
+  ];
+
   @override
-  Widget build(BuildContext context) => PageBody(children: [
-        const SizedBox(height: 40),
-        const Icon(Icons.explore_off_rounded, size: 64),
-        const SizedBox(height: 12),
-        Text(context.tr('notFound'), textAlign: TextAlign.center, style: Theme.of(context).textTheme.titleLarge),
-        const SizedBox(height: 12),
-        Center(child: FilledButton(onPressed: () => context.go('/'), child: Text(context.tr('backHome')))),
-      ]);
+  Widget build(BuildContext context, WidgetRef ref) {
+    final features = ref.watch(featuresProvider);
+    final pal = context.pal;
+    final shortcuts = [for (final s in _shortcuts) if (features.routeEnabled(s.$1)) s];
+    return PageBody(children: [
+      const SizedBox(height: 36),
+      Icon(Icons.explore_off_rounded, size: 64, color: pal.primary),
+      const SizedBox(height: 12),
+      Text(
+        context.tr('notFound'),
+        textAlign: TextAlign.center,
+        style: Theme.of(context).textTheme.titleLarge?.copyWith(color: pal.primary, fontWeight: FontWeight.w700),
+      ),
+      const SizedBox(height: 8),
+      Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 460),
+          child: Text(
+            context.tr('notFoundDesc'),
+            key: const Key('notFoundDesc'),
+            textAlign: TextAlign.center,
+            style: TextStyle(color: pal.muted, height: 1.5),
+          ),
+        ),
+      ),
+      const SizedBox(height: 20),
+      Wrap(
+        spacing: 12,
+        runSpacing: 12,
+        alignment: WrapAlignment.center,
+        children: [
+          FilledButton.icon(
+            key: const Key('notFoundHomeButton'),
+            style: FilledButton.styleFrom(minimumSize: const Size(48, 48)),
+            onPressed: () => context.go('/'),
+            icon: const Icon(Icons.home_rounded),
+            label: Text(context.tr('backHome')),
+          ),
+          if (features.routeEnabled('/search'))
+            OutlinedButton.icon(
+              key: const Key('notFoundSearchButton'),
+              style: OutlinedButton.styleFrom(minimumSize: const Size(48, 48)),
+              onPressed: () => context.go('/search'),
+              icon: const Icon(Icons.search_rounded),
+              label: Text(context.tr('search')),
+            ),
+        ],
+      ),
+      if (shortcuts.isNotEmpty) ...[
+        const SizedBox(height: 20),
+        Wrap(
+          key: const Key('notFoundShortcuts'),
+          spacing: 8,
+          runSpacing: 8,
+          alignment: WrapAlignment.center,
+          children: [
+            for (final (path, labelKey, icon) in shortcuts)
+              OutlinedButton.icon(
+                key: ValueKey('notFoundShortcut-$labelKey'),
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size(48, 48),
+                  foregroundColor: pal.primary,
+                ),
+                icon: Icon(icon, size: 18),
+                label: Text(context.tr(labelKey)),
+                onPressed: () => context.go(path),
+              ),
+          ],
+        ),
+      ],
+    ]);
+  }
 }
 
 /// Loading / non-empty state of custom pages linked to built-in section [sid].

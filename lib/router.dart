@@ -193,10 +193,14 @@ GoRoute _adminRoute() => GoRoute(
       },
     );
 
-Widget _notFound(BuildContext context, GoRouterState state) {
+Widget _notFound(BuildContext context, GoRouterState state, {required bool web, String? priorLocation}) {
   setDocumentRouteMeta(path: state.uri.path, indexable: false, title: context.documentTitle(context.tr('notFound')));
   return AppShell(
     location: state.uri.path,
+    fullLocation: state.uri.toString(),
+    isWeb: web ? null : false,
+    preserveBackHistory: priorLocation != null,
+    priorLocation: priorLocation,
     child: const NotFoundPage(),
   );
 }
@@ -213,6 +217,7 @@ GoRouter buildAppRouter(Ref ref, {bool? isWeb, String initialLocation = '/'}) {
   WidgetsBinding.instance.addObserver(platformNav);
   ref.onDispose(() => WidgetsBinding.instance.removeObserver(platformNav));
   Uri? lastSyncedUri;
+  String? lastShellLocation;
   return GoRouter(
     navigatorKey: rootNavigatorKey,
     initialLocation: initialLocation,
@@ -245,12 +250,15 @@ GoRouter buildAppRouter(Ref ref, {bool? isWeb, String initialLocation = '/'}) {
     },
     routes: [
       ShellRoute(
-        builder: (context, state, child) => AppShell(
-          location: state.uri.path,
-          fullLocation: state.uri.toString(),
-          isWeb: web ? null : false,
-          child: child,
-        ),
+        builder: (context, state, child) {
+          lastShellLocation = state.uri.toString();
+          return AppShell(
+            location: state.uri.path,
+            fullLocation: state.uri.toString(),
+            isWeb: web ? null : false,
+            child: child,
+          );
+        },
         routes: [
           GoRoute(path: '/', pageBuilder: (c, s) => _page(s, const HomePage())),
           GoRoute(
@@ -378,7 +386,7 @@ GoRouter buildAppRouter(Ref ref, {bool? isWeb, String initialLocation = '/'}) {
       ),
       if (web && _adminCompiledIn) _adminRoute(),
     ],
-    errorBuilder: _notFound,
+    errorBuilder: (c, s) => _notFound(c, s, web: web, priorLocation: lastShellLocation),
   );
 }
 

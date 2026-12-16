@@ -275,7 +275,17 @@ class AppShell extends ConsumerStatefulWidget {
   final String location;
   final String? fullLocation;
   final bool? isWeb;
-  const AppShell({super.key, required this.child, required this.location, this.fullLocation, this.isWeb});
+  final bool preserveBackHistory;
+  final String? priorLocation;
+  const AppShell({
+    super.key,
+    required this.child,
+    required this.location,
+    this.fullLocation,
+    this.isWeb,
+    this.preserveBackHistory = false,
+    this.priorLocation,
+  });
 
   /// Preloads the deferred web-push library outside `FakeAsync` test zones.
   @visibleForTesting
@@ -321,11 +331,25 @@ class _AppShellState extends ConsumerState<AppShell> {
     context.go(target);
   }
 
+  void _syncBackHistoryOnInit() {
+    if (!widget.preserveBackHistory) {
+      _previousInAppLocation = null;
+      if (!kIsWeb) _androidBackHistory.clear();
+      return;
+    }
+    final prior = widget.priorLocation;
+    final current = widget.fullLocation ?? widget.location;
+    if (prior == null || prior == current) return;
+    if (_useAndroidHistory) _androidBackHistory.recordTransition(from: prior, to: current);
+    final priorPath = Uri.tryParse(prior)?.path ?? prior;
+    final currentPath = Uri.tryParse(current)?.path ?? current;
+    if (priorPath != currentPath) _previousInAppLocation = prior;
+  }
+
   @override
   void initState() {
     super.initState();
-    _previousInAppLocation = null;
-    if (!kIsWeb) _androidBackHistory.clear();
+    _syncBackHistoryOnInit();
     _unlistenInstall = ref.read(installEnvProvider).listenInstallChanges(() {
       if (mounted) setState(() {});
     });

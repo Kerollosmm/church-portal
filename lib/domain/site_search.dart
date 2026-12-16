@@ -10,7 +10,14 @@ import 'item_detail.dart';
 import 'models.dart';
 import 'rules.dart';
 import 'schedule.dart'
-    show isSeasonAnnounced, isWithinValidityDates, scheduleTabForWeekday, scheduleTabQuerySlug;
+    show
+        announcedSeasonsAt,
+        formatSeasonDateRange,
+        isSeasonAnnounced,
+        isWithinValidityDates,
+        scheduleTabForWeekday,
+        scheduleTabQuerySlug,
+        seasonalSchedule;
 import 'time_format.dart';
 
 bool _isSearchWhitespace(int c) {
@@ -415,16 +422,63 @@ final _collapseWhitespace = RegExp(r'\s+');
 
 String _highlightRoute(String path, String id) => '$path?highlight=${Uri.encodeQueryComponent(id)}';
 
+const _liturgyTypeLabels = <String, String>{
+  'mass': 'قداس قداس إلهي قداسات divine liturgy mass',
+  'vespers': 'عشية صلاة عشية vespers',
+  'praise': 'تسبحة تسبحة نصف الليل midnight praise',
+  'other': 'صلاة أخرى other',
+};
+
+const _meetingStageLabels = <String, String>{
+  'angels': 'ملائكة الملائكة حضانة وروضة angels kindergarten',
+  'primary': 'ابتدائي primary',
+  'preparatory': 'إعدادي preparatory',
+  'secondary': 'ثانوي secondary',
+  'youth': 'شباب الشباب youth',
+  'university': 'جامعة جامعيون الجامعيون university',
+  'graduates': 'خريجين الخريجون graduates',
+  'family': 'أسرة أسر الأسرة family',
+  'men': 'رجال الرجال men',
+  'women': 'سيدات السيدات women',
+  'elderly': 'كبار السن elderly',
+  'general': 'عام general',
+};
+
+const _activityCategoryLabels = <String, String>{
+  'service': 'خدمة service',
+  'choir': 'كورال choir',
+  'hymns': 'ألحان hymns',
+  'youth': 'شباب youth',
+  'servants': 'إعداد خدام servants',
+  'media': 'إعلام media',
+  'drama': 'مسرح drama',
+  'scouts': 'كشافة scouts',
+  'deacons': 'شمامسة deacons',
+  'bible': 'الكتاب المقدس bible study',
+  'summer': 'الصيف صيفي summer',
+  'sports': 'رياضة sports',
+  'exhibitions': 'معارض exhibitions',
+  'other': 'أخرى other',
+};
+
+const _facilityTypeLabels = <String, String>{
+  'service': 'خدمة خدمات service',
+  'nursery': 'حضانة nursery',
+  'employment': 'توظيف employment',
+  'halls': 'قاعات قاعة halls',
+  'other': 'أخرى other',
+};
+
 String _liturgyRoute(Liturgy l) {
   final highlight = Uri.encodeQueryComponent(l.id);
   final String path;
   if (l.seasonKey != null && l.seasonKey!.isNotEmpty) {
     path = '/mass-schedule?season=1';
   } else if (l.date != null) {
-    path = '/mass-schedule';
+    path = '/mass-schedule?season=0';
   } else {
     final tab = scheduleTabForWeekday(l.weekday);
-    path = tab == null ? '/mass-schedule' : '/mass-schedule?day=${scheduleTabQuerySlug(tab)}';
+    path = tab == null ? '/mass-schedule?season=0' : '/mass-schedule?day=${scheduleTabQuerySlug(tab)}';
   }
   final sep = path.contains('?') ? '&' : '?';
   return '$path${sep}highlight=$highlight';
@@ -442,16 +496,65 @@ int _compareLiturgyChronologically(Liturgy a, Liturgy b) {
   return timeCmp != 0 ? timeCmp : a.order.compareTo(b.order);
 }
 
+void _appendNormalizedChar(StringBuffer buf, List<int> starts, int out, int origIdx) {
+  if (!_mayNeedUnicodeLower(out)) {
+    buf.writeCharCode(out);
+    starts.add(origIdx);
+    return;
+  }
+  final lowered = String.fromCharCode(out).toLowerCase();
+  buf.write(lowered);
+  for (var k = 0; k < lowered.length; k++) {
+    starts.add(origIdx);
+  }
+}
+
+({String norm, List<int> origStarts}) _normalizeWithIndexMap(String clean) {
+  final buf = StringBuffer();
+  final starts = <int>[];
+  var pendingSpace = false;
+  var spaceStart = 0;
+  var hasWritten = false;
+  for (var i = 0; i < clean.length; i++) {
+    final c = clean.codeUnitAt(i);
+    if (_isSearchWhitespace(c)) {
+      if (!pendingSpace && hasWritten) {
+        pendingSpace = true;
+        spaceStart = i;
+      }
+      continue;
+    }
+    if (_isDiacriticOrTatweel(c)) continue;
+    if (pendingSpace) {
+      buf.writeCharCode(0x20);
+      starts.add(spaceStart);
+      pendingSpace = false;
+    }
+    _appendNormalizedChar(buf, starts, _normalizeSearchChar(c), i);
+    hasWritten = true;
+  }
+  return (norm: buf.toString(), origStarts: starts);
+}
+
+int _normalizedMatchStart(String clean, List<String> tokens) {
+  final mapped = _normalizeWithIndexMap(clean);
+  for (final t in tokens) {
+    final normIdx = mapped.norm.indexOf(t);
+    if (normIdx >= 0 && normIdx < mapped.origStarts.length) {
+      return mapped.origStarts[normIdx];
+    }
+  }
+  return -1;
+}
+
 String _excerptFor(String raw, List<String> tokens) {
   final clean = raw.replaceAll(_collapseWhitespace, ' ').trim();
   if (clean.isEmpty || clean.length <= 56) return clean;
-  final lower = clean.toLowerCase();
-  var idx = -1;
-  for (final t in tokens) {
-    idx = lower.indexOf(t);
-    if (idx >= 0) break;
+  final idx = _normalizedMatchStart(clean, tokens);
+  var start = idx > 16 ? idx - 12 : 0;
+  while (start > 0 && _isDiacriticOrTatweel(clean.codeUnitAt(start))) {
+    start--;
   }
-  final start = idx > 16 ? idx - 12 : 0;
   final end = (start + 56).clamp(0, clean.length);
   final prefix = start > 0 ? '…' : '';
   final suffix = end < clean.length ? '…' : '';
@@ -581,14 +684,9 @@ _IndexedSearchEntry _indexEntry(
       ],
     );
 
-Set<String> _activeSeasonKeys(List<Season> seasons, DateTime? nowInstant) {
-  final keys = <String>{};
-  for (final s in seasons) {
-    if (s.key.isEmpty) continue;
-    final announced = nowInstant != null ? isSeasonAnnounced(s, nowInstant) : (s.active && s.announceUpcoming);
-    if (announced) keys.add(s.key);
-  }
-  return keys;
+List<Season> _announcedSeasons(List<Season> seasons, DateTime? nowInstant) {
+  if (nowInstant != null) return announcedSeasonsAt(seasons, nowInstant);
+  return [for (final s in seasons) if (s.active && s.announceUpcoming) s];
 }
 
 bool _isBeforeToday(DateTime? date, DateTime? todayStart) {
@@ -597,32 +695,58 @@ bool _isBeforeToday(DateTime? date, DateTime? todayStart) {
   return CairoTime.at(cal.year, cal.month, cal.day).isBefore(todayStart);
 }
 
-bool _isLiturgyVisible(
-  Liturgy l,
-  Set<String> activeSeasonKeys,
-  DateTime? todayStart,
-  DateTime? cairoNow,
-) {
-  if (!l.visible) return false;
-  final isSeasonal = l.seasonKey != null && l.seasonKey!.isNotEmpty;
-  if (isSeasonal && !activeSeasonKeys.contains(l.seasonKey)) return false;
+bool _isRegularLiturgyVisible(Liturgy l, DateTime? todayStart, DateTime? cairoNow) {
+  if (!l.visible || (l.seasonKey != null && l.seasonKey!.isNotEmpty)) return false;
   if (_isBeforeToday(l.date, todayStart)) return false;
-  if (!isSeasonal && l.date == null && cairoNow != null) {
+  if (l.date == null && cairoNow != null) {
     return isWithinValidityDates(l.validFrom, l.validUntil, cairoNow);
   }
   return true;
 }
 
+List<Liturgy> _visibleLiturgies(
+  SiteSearchInput input,
+  List<Season> announcedSeasons,
+  DateTime? todayStart,
+  DateTime? cairoNow,
+) {
+  final visibleAll = [for (final l in input.liturgies) if (l.visible) l];
+  final regular = [for (final l in visibleAll) if (_isRegularLiturgyVisible(l, todayStart, cairoNow)) l];
+  final seasonalMap = seasonalSchedule(announcedSeasons, visibleAll, context: input.seasons, now: input.now);
+  final seenIds = <String>{for (final l in regular) l.id};
+  final combined = <Liturgy>[...regular];
+  for (final list in seasonalMap.values) {
+    for (final l in list) {
+      if (!_isBeforeToday(l.date, todayStart) && seenIds.add(l.id)) combined.add(l);
+    }
+  }
+  return combined..sort(_compareLiturgyChronologically);
+}
+
+_IndexedSearchEntry _indexSeasonEntry(Season s) => _indexEntry(
+      SearchResult(
+        kind: SearchResultKind.liturgy,
+        id: 'season-${s.id}',
+        titleAr: s.nameAr,
+        titleEn: s.nameEn,
+        subtitleAr: formatSeasonDateRange(s, arabic: true),
+        subtitleEn: formatSeasonDateRange(s, arabic: false),
+        route: '/mass-schedule?season=1',
+      ),
+      [s.key, _programText(s.program)],
+      _programDeepFields(s.program),
+    );
+
 List<_IndexedSearchEntry> _indexLiturgies(SiteSearchInput input) {
   if (!input.features.enabled(Sections.schedule)) return const [];
-  final activeSeasonKeys = _activeSeasonKeys(input.seasons, input.now);
+  final announced = _announcedSeasons(input.seasons, input.now);
   final cairoNow = input.now == null ? null : CairoTime.fromInstant(input.now!);
   final todayStart = cairoNow == null ? null : CairoTime.startOfDay(cairoNow);
-  final visible = [
-    for (final l in input.liturgies)
-      if (_isLiturgyVisible(l, activeSeasonKeys, todayStart, cairoNow)) l,
-  ]..sort(_compareLiturgyChronologically);
-  final items = <_IndexedSearchEntry>[];
+  final visible = _visibleLiturgies(input, announced, todayStart, cairoNow);
+  final items = <_IndexedSearchEntry>[
+    for (final s in announced)
+      if (s.nameAr.trim().isNotEmpty || s.nameEn.trim().isNotEmpty) _indexSeasonEntry(s),
+  ];
   for (final l in visible) {
     final dayAr = l.date != null
         ? formatDate(CairoTime.calendarDate(l.date!), arabic: true)
@@ -642,6 +766,7 @@ List<_IndexedSearchEntry> _indexLiturgies(SiteSearchInput input) {
       ),
       [
         l.type,
+        _liturgyTypeLabels[l.type] ?? '',
         l.placeAr,
         l.placeEn,
         l.audienceAr,
@@ -682,6 +807,7 @@ List<_IndexedSearchEntry> _indexMeetings(SiteSearchInput input) {
       ),
       [
         m.stage,
+        _meetingStageLabels[m.stage] ?? '',
         m.hallAr,
         m.hallEn,
         m.notes,
@@ -720,6 +846,7 @@ List<_IndexedSearchEntry> _indexActivities(SiteSearchInput input) {
             a.descEn,
             a.ageRange,
             a.category,
+            _activityCategoryLabels[a.category] ?? '',
             ..._detailsSearchParts(a.details, enabled: a.details.detailsEnabled),
           ],
           [
@@ -756,6 +883,7 @@ List<_IndexedSearchEntry> _indexFacilities(SiteSearchInput input) {
         fac.hoursAr,
         fac.hoursEn,
         fac.type,
+        _facilityTypeLabels[fac.type] ?? '',
         fac.phone,
         ..._detailsSearchParts(fac.details, enabled: hasDetails),
       ],

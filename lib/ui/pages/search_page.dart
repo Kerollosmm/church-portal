@@ -139,6 +139,15 @@ const Map<String, List<String>> searchPageStrings = {
   'searchKindSection': ['الأقسام', 'Sections'],
   'searchKindPage': ['الصفحات', 'Pages'],
   'searchClear': ['مسح', 'Clear'],
+  'searchFilterAll': ['الكل', 'All'],
+  'searchSuggestionsTitle': ['اقتراحات سريعة', 'Quick searches'],
+  'searchEmptyAction': ['جرّب بحثًا آخر أو اختر من الاقتراحات:', 'Try another word or pick a quick search:'],
+  'searchSuggestMass': ['قداس', 'Mass'],
+  'searchSuggestMeeting': ['اجتماع', 'Meeting'],
+  'searchSuggestChoir': ['كورال', 'Choir'],
+  'searchSuggestNursery': ['حضانة', 'Nursery'],
+  'searchSuggestPriest': ['القس', 'Priest'],
+  'searchSuggestAddress': ['عنوان', 'Address'],
   'searchCountOne': ['نتيجة واحدة مطابقة', '1 matching result'],
   'searchCountTwo': ['نتيجتان مطابقتان', '2 matching results'],
   'searchCountFew': ['{n} نتائج مطابقة', '{n} matching results'],
@@ -183,6 +192,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   Timer? _debounce;
   late String _query;
   late bool _hasInput;
+  SearchResultKind? _selectedKind;
 
   @override
   void initState() {
@@ -196,11 +206,12 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   @override
   void didUpdateWidget(covariant SearchPage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.initialQuery != widget.initialQuery && widget.initialQuery != _controller.text) {
+    if (oldWidget.initialQuery != widget.initialQuery && widget.initialQuery != _controller.text.trim()) {
       _debounce?.cancel();
       _controller.text = widget.initialQuery;
       _query = widget.initialQuery;
       _hasInput = widget.initialQuery.isNotEmpty;
+      _selectedKind = null;
     }
   }
 
@@ -214,7 +225,10 @@ class _SearchPageState extends ConsumerState<SearchPage> {
 
   void _commit(String value, {required bool updateRoute}) {
     if (!mounted) return;
-    setState(() => _query = value);
+    setState(() {
+      if (_query.trim() != value.trim()) _selectedKind = null;
+      _query = value;
+    });
     if (!updateRoute) return;
     final current = GoRouter.of(context).routeInformationProvider.value.uri;
     final qp = Map<String, String>.from(current.queryParameters);
@@ -245,8 +259,20 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     _debounce?.cancel();
     _controller.clear();
     _hasInput = false;
+    _selectedKind = null;
     _focus.requestFocus();
     _commit('', updateRoute: true);
+  }
+
+  void _applySuggestion(String term) {
+    _debounce?.cancel();
+    _controller.value = TextEditingValue(
+      text: term,
+      selection: TextSelection.collapsed(offset: term.length),
+    );
+    _hasInput = term.isNotEmpty;
+    _selectedKind = null;
+    _commit(term, updateRoute: true);
   }
 
   void _retryFailedSources(FeatureSettings features, SearchSourceStates sources) {
@@ -436,6 +462,100 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     );
   }
 
+  List<(String id, String key)> _enabledSuggestions(FeatureSettings features) => [
+        if (features.enabled(Sections.schedule)) ('mass', 'searchSuggestMass'),
+        if (features.enabled(Sections.meetings)) ('meeting', 'searchSuggestMeeting'),
+        if (features.enabled(Sections.activities)) ('choir', 'searchSuggestChoir'),
+        if (features.enabled(Sections.services)) ('nursery', 'searchSuggestNursery'),
+        if (features.enabled(Sections.priests) || features.enabled(Sections.departedPriests))
+          ('priest', 'searchSuggestPriest'),
+        if (features.enabled(Sections.contactInfo)) ('address', 'searchSuggestAddress'),
+      ];
+
+  Widget _buildQuickSuggestions(BuildContext context, FeatureSettings features, {String? promptKey}) {
+    final items = _enabledSuggestions(features);
+    if (items.isEmpty) return const SizedBox.shrink();
+    return Column(
+      key: const Key('site-search-suggestions'),
+      children: [
+        if (promptKey != null) ...[
+          Text(
+            context.tr(promptKey),
+            textAlign: TextAlign.center,
+            style: TextStyle(color: context.pal.muted, fontSize: 13, fontWeight: FontWeight.w600),
+          ),
+          const SizedBox(height: 8),
+        ],
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          alignment: WrapAlignment.center,
+          children: [
+            for (final (id, key) in items)
+              ActionChip(
+                key: ValueKey('search-suggestion-$id'),
+                materialTapTargetSize: MaterialTapTargetSize.padded,
+                label: Text(
+                  context.tr(key),
+                  style: TextStyle(color: context.pal.primary, fontWeight: FontWeight.w600),
+                ),
+                onPressed: () => _applySuggestion(context.tr(key)),
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _buildGroupFilterBar(
+    BuildContext context,
+    List<SearchResultGroup> groups,
+    int totalHits,
+    SearchResultKind? effectiveKind,
+  ) {
+    if (groups.length < 2) return const SizedBox.shrink();
+    Widget chip({
+      required Key key,
+      required String label,
+      required bool selected,
+      required VoidCallback onTap,
+    }) =>
+        ChoiceChip(
+          key: key,
+          materialTapTargetSize: MaterialTapTargetSize.padded,
+          selected: selected,
+          label: Text(label),
+          labelStyle: TextStyle(
+            color: selected ? context.pal.onBar : context.pal.primary,
+            fontWeight: FontWeight.w700,
+          ),
+          onSelected: (_) => onTap(),
+        );
+    return Padding(
+      padding: const EdgeInsets.only(top: 10),
+      child: Wrap(
+        key: const Key('site-search-group-filters'),
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          chip(
+            key: const Key('search-filter-all'),
+            label: '${context.tr('searchFilterAll')} (${localDigits(context, '$totalHits')})',
+            selected: effectiveKind == null,
+            onTap: () => setState(() => _selectedKind = null),
+          ),
+          for (final g in groups)
+            chip(
+              key: ValueKey('search-filter-${g.kind.name}'),
+              label: '${searchKindLabel(context, g.kind)} (${localDigits(context, '${g.items.length}')})',
+              selected: effectiveKind == g.kind,
+              onTap: () => setState(() => _selectedKind = g.kind),
+            ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     registerStrings(searchPageStrings);
@@ -445,9 +565,10 @@ class _SearchPageState extends ConsumerState<SearchPage> {
 
     final List<SearchResultGroup> groups;
     final SearchViewState viewState;
-    FeatureSettings? features;
+    final FeatureSettings features;
     SearchSourceStates? sources;
     if (!hasQuery) {
+      features = ref.watch(featuresProvider);
       groups = const <SearchResultGroup>[];
       viewState = const SearchViewState(kind: SearchViewKind.idle);
     } else {
@@ -463,6 +584,11 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       );
     }
     final totalHits = groups.fold<int>(0, (sum, g) => sum + g.items.length);
+    final effectiveKind =
+        groups.length >= 2 && _selectedKind != null && groups.any((g) => g.kind == _selectedKind) ? _selectedKind : null;
+    final visibleGroups =
+        effectiveKind == null ? groups : [for (final g in groups) if (g.kind == effectiveKind) g];
+    final visibleHits = visibleGroups.fold<int>(0, (sum, g) => sum + g.items.length);
 
     return PageBody(
       header: PageHeader(title: context.tr('search'), icon: Icons.search_rounded),
@@ -471,7 +597,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
           key: const Key('site-search-field'),
           controller: _controller,
           focusNode: _focus,
-          autofocus: true,
+          autofocus: widget.initialQuery.trim().isEmpty,
           textInputAction: TextInputAction.search,
           autocorrect: false,
           decoration: InputDecoration(
@@ -494,23 +620,26 @@ class _SearchPageState extends ConsumerState<SearchPage> {
             _commit(v, updateRoute: true);
           },
         ),
-        if (viewState.kind == SearchViewKind.results)
+        if (viewState.kind == SearchViewKind.results) ...[
           Padding(
             padding: const EdgeInsets.only(top: 10),
             child: Semantics(
               liveRegion: true,
               child: Text(
-                _totalCountLabel(context, totalHits),
+                _totalCountLabel(context, visibleHits),
                 key: const Key('site-search-total-count'),
                 style: TextStyle(color: context.pal.muted, fontSize: 13, fontWeight: FontWeight.w600),
               ),
             ),
           ),
+          _buildGroupFilterBar(context, groups, totalHits, effectiveKind),
+        ],
         const SizedBox(height: 16),
         switch (viewState.kind) {
           SearchViewKind.idle => EmptyState(
               icon: Icons.search_rounded,
               message: context.tr('searchEmptyHint'),
+              action: _buildQuickSuggestions(context, features, promptKey: 'searchSuggestionsTitle'),
             ),
           SearchViewKind.loading => Semantics(
               liveRegion: true,
@@ -521,7 +650,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
               liveRegion: true,
               child: ErrorState(
                 key: const Key('site-search-error'),
-                onRetry: () => _retryFailedSources(features!, sources!),
+                onRetry: () => _retryFailedSources(features, sources!),
               ),
             ),
           SearchViewKind.empty => Semantics(
@@ -530,9 +659,10 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                 key: const Key('site-search-empty'),
                 icon: Icons.search_off_rounded,
                 message: context.tr('searchNoResults'),
+                action: _buildQuickSuggestions(context, features, promptKey: 'searchEmptyAction'),
               ),
             ),
-          SearchViewKind.results => _buildResults(context, groups, viewState, features!, sources!),
+          SearchViewKind.results => _buildResults(context, visibleGroups, viewState, features, sources!),
         },
       ],
     );
