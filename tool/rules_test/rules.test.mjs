@@ -4933,16 +4933,18 @@ describe('ADR-198: key-level editor access on settings/assistant', () => {
       'holy_week', 'pascha', 'nativity', 'epiphany', 'marian', 'fast', 'revival_maximus',
       'revival_moses', 'summer', 'apostles', 'nayrouz', 'kiahk', 'great_lent', 'jonah_fast',
     ];
+    const threeLinesAr = `${'س'.repeat(98)}\n${'س'.repeat(98)}\n${'س'.repeat(98)}`;
+    const threeLinesEn = `${'q'.repeat(98)}\n${'q'.repeat(98)}\n${'q'.repeat(98)}`;
     await assertSucceeds(setDoc(ownRef, {
       model: 'gemini-3.1-flash-lite',
       instructions: 'ت'.repeat(4000),
       topics: 'م'.repeat(2000),
       refusalAr: 'ع'.repeat(500), refusalEn: 'r'.repeat(500),
       welcomeAr: 'أ'.repeat(500), welcomeEn: 'w'.repeat(500),
-      suggestionsAr: 'س'.repeat(300), suggestionsEn: 's'.repeat(300),
+      suggestionsAr: threeLinesAr, suggestionsEn: threeLinesEn,
       showSuggestions: true,
       faithReplyAr: 'د'.repeat(300), faithReplyEn: 'f'.repeat(300),
-      sourceDomains: 'st-takla.org, copticchurch.net',
+      sourceDomains: 'st-takla.org, copticchurch.net, sub.example.org',
       mentionUnconfirmed: true,
       maxChars: 1000, perMinute: 20, perDay: 99, perDaySeason: 100,
       exceptionalSeasons: allSeasons,
@@ -4952,6 +4954,8 @@ describe('ADR-198: key-level editor access on settings/assistant', () => {
     const snap = await assertSucceeds(getDoc(ownRef));
     assert.equal(snap.data().exceptionalSeasons.length, 14);
     assert.equal(snap.data().maxChars, 1000);
+    assert.equal(snap.data().perDay, 99);
+    assert.equal(snap.data().perDaySeason, 100);
   });
 
   test('admin_revisions/settings__assistant allows editor-key revisions and blocks owner-key revisions', async () => {
@@ -5193,6 +5197,8 @@ describe('P18-5a (ADR-216): strict settings/assistant validation', () => {
 
     // Updating an existing valid doc to a retired model is also rejected.
     await assertFails(updateDoc(ownRef, { model: 'gemini-2.0-flash', ...stamp(OWNER) }));
+    const snap = await assertSucceeds(getDoc(ownRef));
+    assert.equal(snap.data().model, 'gemini-10-flash');
   });
 
   test('rejects dotless or malformed sourceDomains and allows valid dotted hostnames', async () => {
@@ -5213,6 +5219,8 @@ describe('P18-5a (ADR-216): strict settings/assistant validation', () => {
     for (const sourceDomains of valid) {
       await assertSucceeds(setDoc(ownRef, { sourceDomains, ...stamp(OWNER) }), sourceDomains);
     }
+    const snap = await assertSucceeds(getDoc(ownRef));
+    assert.equal(snap.data().sourceDomains, 'sub.example.org');
   });
 
   test('rejects perDaySeason <= perDay (including default perDay = 3) and allows valid pairs', async () => {
@@ -5245,6 +5253,9 @@ describe('P18-5a (ADR-216): strict settings/assistant validation', () => {
     await assertFails(updateDoc(ownRef, { perDay: 10, ...stamp(OWNER) }));
     await assertSucceeds(updateDoc(ownRef, { perDay: 5, ...stamp(OWNER) }));
     await assertSucceeds(updateDoc(ownRef, { perDay: 10, perDaySeason: null, ...stamp(OWNER) }));
+    const snap = await assertSucceeds(getDoc(ownRef));
+    assert.equal(snap.data().perDay, 10);
+    assert.equal(snap.data().perDaySeason, null);
   });
 
   test('rejects more than 3 non-empty suggestion lines in suggestionsAr and suggestionsEn', async () => {
@@ -5270,6 +5281,9 @@ describe('P18-5a (ADR-216): strict settings/assistant validation', () => {
       await assertFails(setDoc(edRef, { suggestionsAr: s, ...stamp(EDITOR) }), `ar:${JSON.stringify(s)}`);
       await assertFails(setDoc(edRef, { suggestionsEn: s, ...stamp(EDITOR) }), `en:${JSON.stringify(s)}`);
     }
+    const snap = await assertSucceeds(getDoc(edRef));
+    assert.equal(snap.data().suggestionsAr, validSuggestions.at(-1));
+    assert.equal(snap.data().suggestionsEn, validSuggestions.at(-1));
   });
 
   test('preserves legacy-doc compatibility for editors while blocking invalid writes by owners', async () => {
@@ -5298,36 +5312,6 @@ describe('P18-5a (ADR-216): strict settings/assistant validation', () => {
     await assertFails(updateDoc(ownRef, { sourceDomains: 'badtoken', ...stamp(OWNER) }));
     await assertFails(updateDoc(ownRef, { perDay: 10, perDaySeason: 8, ...stamp(OWNER) }));
     await assertFails(updateDoc(edRef, { suggestionsAr: 'س1\nس2\nس3\nس4\nس5', ...stamp(EDITOR) }));
-  });
-
-  test('worst-case full-document settings/assistant write with 3-line suggestions stays under 1,000 expressions', async () => {
-    const ownRef = doc(db(OWNER), 'settings', 'assistant');
-    const allSeasons = [
-      'holy_week', 'pascha', 'nativity', 'epiphany', 'marian', 'fast', 'revival_maximus',
-      'revival_moses', 'summer', 'apostles', 'nayrouz', 'kiahk', 'great_lent', 'jonah_fast',
-    ];
-    const threeLinesAr = `${'س'.repeat(98)}\n${'س'.repeat(98)}\n${'س'.repeat(98)}`;
-    const threeLinesEn = `${'q'.repeat(98)}\n${'q'.repeat(98)}\n${'q'.repeat(98)}`;
-    await assertSucceeds(setDoc(ownRef, {
-      model: 'gemini-3.1-flash-lite',
-      instructions: 'ت'.repeat(4000),
-      topics: 'م'.repeat(2000),
-      refusalAr: 'ع'.repeat(500), refusalEn: 'r'.repeat(500),
-      welcomeAr: 'أ'.repeat(500), welcomeEn: 'w'.repeat(500),
-      suggestionsAr: threeLinesAr, suggestionsEn: threeLinesEn,
-      showSuggestions: true,
-      faithReplyAr: 'د'.repeat(300), faithReplyEn: 'f'.repeat(300),
-      sourceDomains: 'st-takla.org, copticchurch.net, sub.example.org',
-      mentionUnconfirmed: true,
-      maxChars: 1000, perMinute: 20, perDay: 99, perDaySeason: 100,
-      exceptionalSeasons: allSeasons,
-      perSession: 200,
-      ...stamp(OWNER),
-    }));
-    const snap = await assertSucceeds(getDoc(ownRef));
-    assert.equal(snap.data().perDay, 99);
-    assert.equal(snap.data().perDaySeason, 100);
-    assert.equal(snap.data().exceptionalSeasons.length, 14);
   });
 });
 
