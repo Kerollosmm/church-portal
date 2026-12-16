@@ -309,14 +309,15 @@ class SectionTitle extends StatelessWidget {
   final IconData? icon;
   final Widget? trailing;
   final String? accent;
-  const SectionTitle(this.text, {super.key, this.icon, this.trailing, this.accent});
+  final bool compact;
+  const SectionTitle(this.text, {super.key, this.icon, this.trailing, this.accent, this.compact = false});
 
   @override
   Widget build(BuildContext context) {
     final wide = MediaQuery.sizeOf(context).width >= 900;
     final primary = context.pal.primary;
     return Padding(
-      padding: EdgeInsets.only(top: wide ? 44 : 30, bottom: 16),
+      padding: EdgeInsets.only(top: compact ? 14 : (wide ? 44 : 30), bottom: compact ? 8 : 16),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -333,14 +334,14 @@ class SectionTitle extends StatelessWidget {
             child: Text(
               text,
               textAlign: TextAlign.center,
-              style: displayStyle(context, size: wide ? 38 : 28, color: primary, height: 1.3),
+              style: displayStyle(context, size: compact ? 20 : (wide ? 38 : 28), color: primary, height: 1.3),
             ),
           ),
-          const SizedBox(height: 6),
+          SizedBox(height: compact ? 4 : 6),
           ExcludeSemantics(
             child: Container(
-              width: 170,
-              height: 8,
+              width: compact ? 110 : 170,
+              height: compact ? 4 : 8,
               decoration: BoxDecoration(
                 borderRadius: const BorderRadius.all(Radius.circular(99)),
                 gradient: LinearGradient(colors: [
@@ -704,13 +705,10 @@ class Pill extends StatelessWidget {
     // (a status green is lightened on a dark theme).
     final pal = context.pal;
     final color = this.color ?? pal.success;
-    final fg = readableOn(color, [
-      Color.alphaBlend(color.withValues(alpha: 0.12), pal.surface),
-      Color.alphaBlend(color.withValues(alpha: 0.12), pal.background),
-    ]);
+    final fg = pal.pillForeground(color);
     return Container(
     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
-    decoration: BoxDecoration(color: color.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(99)),
+    decoration: pal.pillDecoration(color),
     child: Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -1199,7 +1197,7 @@ class _FooterState extends ConsumerState<Footer> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: buttons,
                         )
-                      : Wrap(key: const Key('footerQuickLinks'), spacing: 4, children: buttons);
+                      : Wrap(key: const Key('footerQuickLinks'), spacing: 4, runSpacing: 4, children: buttons);
                 },
               ),
             ],
@@ -1322,13 +1320,28 @@ class _FooterState extends ConsumerState<Footer> {
                         Row(
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: [
-                            ...sigButtons,
-                            if (sigButtons.isNotEmpty) const SizedBox(width: 8),
+                            for (var i = 0; i < sigButtons.length; i++) ...[
+                              if (i > 0) const SizedBox(width: 8),
+                              sigButtons[i],
+                            ],
+                            if (sigButtons.isNotEmpty) const SizedBox(width: 10),
                             Flexible(child: signature),
                           ],
                         )
                       else ...[
-                        if (sigButtons.isNotEmpty) Row(mainAxisAlignment: MainAxisAlignment.center, children: sigButtons),
+                        if (sigButtons.isNotEmpty) ...[
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              for (var i = 0; i < sigButtons.length; i++) ...[
+                                if (i > 0) const SizedBox(width: 8),
+                                sigButtons[i],
+                              ],
+                            ],
+                          ),
+                          const SizedBox(height: 6),
+                        ],
                         MergeSemantics(
                           child: Column(
                             mainAxisSize: MainAxisSize.min,

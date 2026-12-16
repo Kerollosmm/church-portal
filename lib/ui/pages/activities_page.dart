@@ -171,7 +171,7 @@ class _ActivityCard extends ConsumerWidget {
               enlargeOnTap: detail == null,
               placeholder: Container(
                 padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(color: context.pal.surfaceAlt, borderRadius: BorderRadius.circular(4)),
+                decoration: BoxDecoration(color: context.pal.surfaceAlt, borderRadius: BorderRadius.circular(kIconTileRadius)),
                 child: Icon(activityIcon(a.category), color: context.pal.primary),
               ),
             ),

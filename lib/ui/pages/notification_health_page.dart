@@ -145,18 +145,12 @@ class _NotificationHealthPageState extends ConsumerState<NotificationHealthPage>
       header: PageHeader(
         title: context.tr('notifHealthTitle'),
         subtitle: context.tr('notifHealthSubtitle'),
+        icon: Icons.battery_saver_rounded,
       ),
       children: web
           ? [_buildWebOnlyNotice(pal, isAr)]
           : (_isLoading
-              ? [
-                  Center(
-                    child: Padding(
-                      padding: const EdgeInsets.all(40),
-                      child: CircularProgressIndicator(color: pal.primary),
-                    ),
-                  ),
-                ]
+              ? const [SkeletonList(count: 3, itemHeight: 110)]
               : [
                   _buildDiagnosticsCard(pal, isAr),
                   const SizedBox(height: 20),
@@ -362,11 +356,10 @@ class _NotificationHealthPageState extends ConsumerState<NotificationHealthPage>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text(
+        SectionTitle(
           isAr ? 'خطوات ضبط الهاتف حسب نوعه' : 'Brand-Specific Setup Instructions',
-          style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: pal.primary),
+          icon: Icons.phone_android_rounded,
         ),
-        const SizedBox(height: 10),
 
         // Detected brand card
         Container(
@@ -402,11 +395,10 @@ class _NotificationHealthPageState extends ConsumerState<NotificationHealthPage>
         const SizedBox(height: 16),
 
         // Other brands accordion
-        Text(
+        SectionTitle(
           isAr ? 'أنواع هواتف أخرى' : 'Other Device Brands',
-          style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: pal.muted),
+          icon: Icons.devices_other_rounded,
         ),
-        const SizedBox(height: 8),
 
         for (final brand in OemBrand.values)
           if (brand != _detectedBrand && brand != OemBrand.other)

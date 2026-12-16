@@ -1594,7 +1594,11 @@ void main() {
 
         expect(find.byType(CustomizablePageHeader), findsOneWidget, reason: label);
         expect(find.text('Ask the church'), findsOneWidget, reason: label);
-        expect(find.byType(CircularProgressIndicator), findsOneWidget, reason: label);
+        expect(
+          find.byType(label == 'page' ? SkeletonList : CircularProgressIndicator),
+          findsOneWidget,
+          reason: label,
+        );
       }
     });
   });

@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/l10n.dart';
+import '../../core/theme.dart';
 import '../../data/media_repository.dart';
 import '../../data/url_image_cache.dart';
 import '../../domain/media.dart';
@@ -16,6 +17,9 @@ import '../../state/providers.dart';
 typedef MediaLoader = Future<Uint8List?> Function(String mediaId);
 typedef UrlMediaLoader = Future<Uint8List?> Function(String url);
 typedef UrlMediaEvictor = Future<void> Function(String url);
+
+/// Top-center portrait crop alignment so uploaded portraits never slice heads.
+const Alignment kPortraitAlignment = Alignment(0, -0.6);
 
 /// Renders a [MediaImage]: network (or native LRU disk cache via [UrlImageCache]
 /// off-web) for url/storage images, lazily fetched + cached bytes for inline
@@ -45,6 +49,16 @@ class MediaImageView extends StatefulWidget {
   /// square slots, preventing landscape or portrait upscaling.
   final int? coverCacheSize;
 
+  /// Alignment within the frame (e.g. [kPortraitAlignment] for portraits).
+  final AlignmentGeometry alignment;
+
+  /// Notifies the parent when the image enters or recovers from a load error.
+  final ValueChanged<bool>? onErrorChanged;
+
+  /// When true, failed images render an inline retry control instead of a
+  /// silent placeholder.
+  final bool showRetryOnError;
+
   const MediaImageView({
     super.key,
     required this.image,
@@ -59,6 +73,9 @@ class MediaImageView extends StatefulWidget {
     this.cacheWidth,
     this.cacheHeight,
     this.coverCacheSize,
+    this.alignment = Alignment.center,
+    this.onErrorChanged,
+    this.showRetryOnError = false,
   });
 
   @override
@@ -68,6 +85,8 @@ class MediaImageView extends StatefulWidget {
 class _MediaImageViewState extends State<MediaImageView> {
   Future<Uint8List?>? _bytes;
   String? _failedRemoteUrl;
+  int _retryNonce = 0;
+  bool? _lastNotifiedError;
 
   @override
   void initState() {
@@ -87,6 +106,15 @@ class _MediaImageViewState extends State<MediaImageView> {
     }
   }
 
+  void _notifyError(bool failed) {
+    final cb = widget.onErrorChanged;
+    if (cb == null || _lastNotifiedError == failed) return;
+    _lastNotifiedError = failed;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) cb(failed);
+    });
+  }
+
   void _resolve() {
     _failedRemoteUrl = null;
     if (widget.image.isRemote) {
@@ -98,8 +126,74 @@ class _MediaImageViewState extends State<MediaImageView> {
     _bytes = (id == null || loader == null) ? null : (widget.cache ?? MediaCache.instance).get(id, loader);
   }
 
+  void _retry() {
+    if (widget.image.isRemote) {
+      if (kIsWeb) {
+        final provider = _sizedProvider(
+          NetworkImage(widget.image.url, webHtmlElementStrategy: WebHtmlElementStrategy.fallback),
+        );
+        PaintingBinding.instance.imageCache.evict(provider);
+      } else {
+        unawaited((widget.urlEvictor ?? UrlImageCache.instance.evict)(widget.image.url));
+      }
+    }
+    _notifyError(false);
+    setState(() {
+      _retryNonce++;
+      _resolve();
+    });
+  }
+
+  Widget _buildErrorWidget(BuildContext context) {
+    if (!widget.showRetryOnError) return ExcludeSemantics(child: widget.placeholder);
+    final pal = context.pal;
+    final retryLabel = context.tr('retry');
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final compact = constraints.maxWidth < 110 || constraints.maxHeight < 96;
+        final tiny = constraints.maxWidth < 48 || constraints.maxHeight < 48;
+        return Stack(
+          key: const Key('imageLoadError'),
+          fit: StackFit.passthrough,
+          alignment: Alignment.center,
+          children: [
+            ExcludeSemantics(child: widget.placeholder),
+            ColoredBox(
+              color: pal.surfaceAlt.withValues(alpha: compact ? 0.72 : 0.88),
+              child: Center(
+                child: compact
+                    ? IconButton(
+                        key: const Key('imageRetryButton'),
+                        tooltip: retryLabel,
+                        onPressed: _retry,
+                        padding: tiny ? EdgeInsets.zero : const EdgeInsets.all(8),
+                        constraints: tiny ? const BoxConstraints(minWidth: 32, minHeight: 32) : null,
+                        icon: Icon(Icons.refresh_rounded, color: pal.primary, size: tiny ? 18 : 22),
+                      )
+                    : Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.broken_image_outlined, size: 28, color: pal.muted),
+                          const SizedBox(height: 4),
+                          TextButton.icon(
+                            key: const Key('imageRetryButton'),
+                            onPressed: _retry,
+                            icon: const Icon(Icons.refresh_rounded, size: 18),
+                            label: Text(retryLabel),
+                          ),
+                        ],
+                      ),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
   Widget _frame(BuildContext context, Widget child, int? frame, bool wasSync) {
     final label = widget.semanticLabel.isEmpty ? null : widget.semanticLabel;
+    if (frame != null || wasSync) _notifyError(false);
     if (wasSync) return _withImageSemantics(label, child);
     return Stack(fit: StackFit.passthrough, children: [
       if (frame == null) Positioned.fill(child: ExcludeSemantics(child: widget.placeholder)),
@@ -116,7 +210,8 @@ class _MediaImageViewState extends State<MediaImageView> {
     if (widget.image.isRemote && !kIsWeb) {
       unawaited((widget.urlEvictor ?? UrlImageCache.instance.evict)(widget.image.url));
     }
-    return ExcludeSemantics(child: widget.placeholder);
+    _notifyError(true);
+    return _buildErrorWidget(context);
   }
 
   ImageProvider<Object> _sizedProvider(ImageProvider<Object> base) {
@@ -139,27 +234,34 @@ class _MediaImageViewState extends State<MediaImageView> {
   @override
   Widget build(BuildContext context) {
     if (widget.image.isRemote && kIsWeb) {
-      return Image(
-        image: _sizedProvider(
-          // Hosts without CORS headers still display on the web (<img> fallback).
-          NetworkImage(widget.image.url, webHtmlElementStrategy: WebHtmlElementStrategy.fallback),
+      return KeyedSubtree(
+        key: ValueKey('remote-${widget.image.url}-$_retryNonce'),
+        child: Image(
+          image: _sizedProvider(
+            // Hosts without CORS headers still display on the web (<img> fallback).
+            NetworkImage(widget.image.url, webHtmlElementStrategy: WebHtmlElementStrategy.fallback),
+          ),
+          key: widget.keyed ? const Key('itemImage') : null,
+          fit: widget.fit,
+          alignment: widget.alignment,
+          excludeFromSemantics: true,
+          frameBuilder: _frame,
+          errorBuilder: _error,
         ),
-        key: widget.keyed ? const Key('itemImage') : null,
-        fit: widget.fit,
-        excludeFromSemantics: true,
-        frameBuilder: _frame,
-        errorBuilder: _error,
       );
     }
     final future = _bytes;
     if (future == null) return ExcludeSemantics(child: widget.placeholder);
     return FutureBuilder<Uint8List?>(
+      key: ValueKey('bytes-$_retryNonce'),
       future: future,
       builder: (context, snap) {
         final data = snap.data;
         if (data == null || data.isEmpty) {
-          if (widget.image.isRemote && snap.connectionState == ConnectionState.done) {
-            _failedRemoteUrl = widget.image.url;
+          if (snap.connectionState == ConnectionState.done) {
+            if (widget.image.isRemote) _failedRemoteUrl = widget.image.url;
+            _notifyError(true);
+            return _buildErrorWidget(context);
           }
           return ExcludeSemantics(child: widget.placeholder);
         }
@@ -168,6 +270,7 @@ class _MediaImageViewState extends State<MediaImageView> {
           image: _sizedProvider(MemoryImage(data)),
           key: widget.keyed ? const Key('itemImage') : null,
           fit: widget.fit,
+          alignment: widget.alignment,
           gaplessPlayback: true,
           excludeFromSemantics: true,
           frameBuilder: _frame,
@@ -253,6 +356,70 @@ class CoverResizeImage extends ImageProvider<Object> {
   int get hashCode => Object.hash(imageProvider, minSide);
 }
 
+/// Wraps an image widget with tap-to-enlarge lightbox behavior, disabling the
+/// lightbox whenever the underlying image reports a load error so broken
+/// images never open a dead-end black viewer.
+class EnlargeableImage extends StatefulWidget {
+  final MediaImage image;
+  final MediaLoader? loader;
+  final String label;
+  final bool enlargeOnTap;
+  final bool circle;
+  final double radius;
+  final Widget Function(BuildContext context, ValueChanged<bool> onErrorChanged) builder;
+
+  const EnlargeableImage({
+    super.key,
+    required this.image,
+    required this.label,
+    required this.enlargeOnTap,
+    required this.builder,
+    this.loader,
+    this.circle = false,
+    this.radius = 0,
+  });
+
+  @override
+  State<EnlargeableImage> createState() => _EnlargeableImageState();
+}
+
+class _EnlargeableImageState extends State<EnlargeableImage> {
+  bool _failed = false;
+
+  @override
+  void didUpdateWidget(covariant EnlargeableImage old) {
+    super.didUpdateWidget(old);
+    if (old.image != widget.image || old.loader != widget.loader) {
+      _failed = false;
+    }
+  }
+
+  void _onErrorChanged(bool failed) {
+    if (mounted && _failed != failed) setState(() => _failed = failed);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final child = widget.builder(context, _onErrorChanged);
+    if (!widget.enlargeOnTap || _failed) return child;
+    return Semantics(
+      button: true,
+      hint: context.tr('enlargeImage'),
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          key: const Key('itemImageTap'),
+          customBorder: widget.circle
+              ? const CircleBorder()
+              : RoundedRectangleBorder(borderRadius: BorderRadius.circular(widget.radius)),
+          onTap: () => showImageViewer(context, widget.image, loader: widget.loader, label: widget.label),
+          child: child,
+        ),
+      ),
+    );
+  }
+}
+
 /// Avatar / thumbnail for a content card. With no image (or images switched
 /// off in /admin → Sections → Images) it is exactly [placeholder], so cards
 /// keep their current look.
@@ -269,6 +436,9 @@ class ItemImage extends ConsumerWidget {
   /// Tap opens a larger view.
   final bool enlargeOnTap;
 
+  /// Alignment within the frame (use [kPortraitAlignment] for portraits).
+  final AlignmentGeometry alignment;
+
   const ItemImage({
     super.key,
     required this.image,
@@ -278,6 +448,7 @@ class ItemImage extends ConsumerWidget {
     this.radius = 12,
     this.label = '',
     this.enlargeOnTap = true,
+    this.alignment = Alignment.center,
   });
 
   @override
@@ -288,29 +459,31 @@ class ItemImage extends ConsumerWidget {
     final loader = ref.watch(mediaRepositoryProvider)?.load;
     final alt = imageAltFor(img.alt, label, english: !context.isAr);
     final coverCache = (size * MediaQuery.devicePixelRatioOf(context)).round().clamp(1, 720);
-    final framed = SizedBox.square(
-      dimension: size,
-      child: MediaImageView(
-        image: img,
-        loader: loader,
-        semanticLabel: alt,
-        coverCacheSize: coverCache,
-        placeholder: Center(child: placeholder),
-      ),
-    );
-    final clipped = circle
-        ? ClipOval(child: framed)
-        : ClipRRect(borderRadius: BorderRadius.circular(radius), child: framed);
-    if (!enlargeOnTap) return clipped;
-    return Semantics(
-      button: true,
-      hint: context.tr('enlargeImage'),
-      child: InkWell(
-        key: const Key('itemImageTap'),
-        customBorder: circle ? const CircleBorder() : RoundedRectangleBorder(borderRadius: BorderRadius.circular(radius)),
-        onTap: () => showImageViewer(context, img, loader: loader, label: alt),
-        child: clipped,
-      ),
+    return EnlargeableImage(
+      image: img,
+      loader: loader,
+      label: alt,
+      enlargeOnTap: enlargeOnTap,
+      circle: circle,
+      radius: radius,
+      builder: (context, onErrorChanged) {
+        final framed = SizedBox.square(
+          dimension: size,
+          child: MediaImageView(
+            image: img,
+            loader: loader,
+            semanticLabel: alt,
+            coverCacheSize: coverCache,
+            alignment: alignment,
+            showRetryOnError: true,
+            onErrorChanged: onErrorChanged,
+            placeholder: Center(child: placeholder),
+          ),
+        );
+        return circle
+            ? ClipOval(child: framed)
+            : ClipRRect(borderRadius: BorderRadius.circular(radius), child: framed);
+      },
     );
   }
 }
@@ -386,6 +559,7 @@ class _ImageViewerDialogState extends State<_ImageViewerDialog> {
               loader: widget.loader,
               fit: BoxFit.contain,
               semanticLabel: widget.label,
+              showRetryOnError: true,
               placeholder: const SizedBox(
                   width: 120, height: 120, child: Icon(Icons.image_outlined, size: 64, color: Colors.white54)), // palette-exempt: on the black viewer backdrop
             ),

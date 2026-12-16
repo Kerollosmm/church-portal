@@ -466,10 +466,11 @@ class _DetailView extends ConsumerWidget {
           image: cover,
           size: size,
           circle: true,
+          alignment: kPortraitAlignment,
           label: e.title,
           placeholder: painting == null
               ? const HaloCrossFill()
-              : ExcludeSemantics(child: Image.asset(painting, fit: BoxFit.cover, alignment: const Alignment(0, -0.6))),
+              : ExcludeSemantics(child: Image.asset(painting, fit: BoxFit.cover, alignment: kPortraitAlignment)),
         ),
       ),
     );
@@ -535,7 +536,13 @@ class _DetailView extends ConsumerWidget {
             child: Center(
               child: ConstrainedBox(
                 constraints: BoxConstraints(maxWidth: e.imageStyle == ImageStyles.banner ? double.infinity : 640),
-                child: DetailCover(key: const Key('detailCover'), style: e.imageStyle, image: cover, label: e.title),
+                child: DetailCover(
+                  key: const Key('detailCover'),
+                  style: e.imageStyle,
+                  image: cover,
+                  label: e.title,
+                  portrait: kind == DetailKind.saint || kind == DetailKind.priest,
+                ),
               ),
             ),
           ),
@@ -586,7 +593,7 @@ class _DetailView extends ConsumerWidget {
                 placeholder: Container(
                   width: 104,
                   height: 104,
-                  decoration: BoxDecoration(color: context.pal.surfaceAlt, borderRadius: BorderRadius.circular(4)),
+                  decoration: BoxDecoration(color: context.pal.surfaceAlt, borderRadius: BorderRadius.circular(kIconTileRadius)),
                   child: Icon(Icons.image_outlined, color: primary),
                 ),
               ),
@@ -602,7 +609,7 @@ class _DetailView extends ConsumerWidget {
               padding: const EdgeInsets.all(14),
               decoration: BoxDecoration(
                 color: context.pal.background,
-                borderRadius: BorderRadius.circular(4),
+                borderRadius: BorderRadius.circular(kBannerRadius),
                 border: Border.all(color: context.pal.ornament.withValues(alpha: 0.5)),
               ),
               child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -757,7 +764,7 @@ class _FieldCard extends StatelessWidget {
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
         color: context.pal.background,
-        borderRadius: BorderRadius.circular(4),
+        borderRadius: BorderRadius.circular(kBannerRadius),
         border: Border.all(color: context.pal.ornament.withValues(alpha: 0.45)),
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -826,7 +833,7 @@ class _RelatedLink extends StatelessWidget {
         label: actionSemanticLabel(context.tr('details'), title),
         child: InkWell(
           key: ValueKey('relatedLink-$id'),
-          borderRadius: BorderRadius.circular(4),
+          borderRadius: BorderRadius.circular(kPanelRadius),
           onTap: open,
           child: ConstrainedBox(
             constraints: const BoxConstraints(minHeight: 48),

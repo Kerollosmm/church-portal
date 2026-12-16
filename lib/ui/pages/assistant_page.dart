@@ -268,11 +268,11 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
       );
     }
     if (!settings.hasValue && settings.isLoading) {
-      return Column(children: [
-        CustomizablePageHeader(
+      return PageBody(
+        header: CustomizablePageHeader(
             pageKey: CustomizablePages.ask, title: context.tr('askTitle'), icon: Icons.auto_awesome_rounded),
-        const Expanded(child: Center(child: CircularProgressIndicator())),
-      ]);
+        children: const [SkeletonList(count: 3, itemHeight: 96)],
+      );
     }
     if (!visible) return const AssistantUnavailablePage();
 

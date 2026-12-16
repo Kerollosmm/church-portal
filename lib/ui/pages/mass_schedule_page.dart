@@ -105,7 +105,8 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
       width: double.infinity,
       child: SegmentedButton<bool>(
         key: const Key('scheduleModeToggle'),
-        showSelectedIcon: false,
+        showSelectedIcon: true,
+        selectedIcon: const Icon(Icons.check_rounded, size: 18),
         style: ButtonStyle(
           backgroundColor: WidgetStateProperty.resolveWith(
             (states) => states.contains(WidgetState.selected) ? pal.bar : pal.surface,
@@ -113,7 +114,11 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
           foregroundColor: WidgetStateProperty.resolveWith(
             (states) => states.contains(WidgetState.selected) ? pal.onBar : pal.primary,
           ),
-          side: WidgetStatePropertyAll(BorderSide(color: pal.ornamentLine)),
+          side: WidgetStateProperty.resolveWith(
+            (states) => states.contains(WidgetState.selected)
+                ? BorderSide(color: pal.selectedChipBorder, width: 1.6)
+                : BorderSide(color: pal.controlBorder),
+          ),
           textStyle: const WidgetStatePropertyAll(TextStyle(fontFamily: AppFonts.body, fontWeight: FontWeight.w800)),
           padding: const WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 12, vertical: 12)),
           minimumSize: const WidgetStatePropertyAll(Size(0, 48)),
@@ -682,27 +687,26 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
   List<Widget> _audienceFilter(BuildContext context, Set<String> keys, String selected) {
     final opts = ref.watch(featuresProvider.select((f) => f.programOptions));
     if (keys.length < 2) return const [];
-    Widget chip(String key, String label) => Padding(
-          padding: const EdgeInsetsDirectional.only(end: 8),
-          child: ChoiceChip(
-            key: Key('audience-$key'),
-            label: Text(label),
-            selected: selected == key,
-            labelStyle: TextStyle(
-                color: selected == key ? context.pal.onBar : context.pal.primary,
-                fontWeight: FontWeight.w700),
-            onSelected: (_) => setState(() => _audience = key),
-          ),
+    Widget chip(String key, String label) => ChoiceChip(
+          key: Key('audience-$key'),
+          label: Text(label),
+          selected: selected == key,
+          labelStyle: TextStyle(
+              color: selected == key ? context.pal.onBar : context.pal.primary,
+              fontWeight: FontWeight.w700),
+          onSelected: (_) => setState(() => _audience = key),
         );
     return [
       const SizedBox(height: Space.m),
-      SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: Row(children: [
+      Wrap(
+        key: const Key('seasonalAudienceChips'),
+        spacing: 8,
+        runSpacing: 8,
+        children: [
           chip('', context.tr('allAudiences')),
           for (final o in ProgramOptions.withUsed(opts.audiences, keys, opts.audience))
             if (keys.contains(o.key)) chip(o.key, context.pick(o.labelAr, o.labelEn)),
-        ]),
+        ],
       ),
     ];
   }

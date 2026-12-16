@@ -508,9 +508,9 @@ class _SearchPageState extends ConsumerState<SearchPage> {
           ),
         const SizedBox(height: 16),
         switch (viewState.kind) {
-          SearchViewKind.idle => Text(
-              context.tr('searchEmptyHint'),
-              style: TextStyle(color: context.pal.muted, height: 1.6),
+          SearchViewKind.idle => EmptyState(
+              icon: Icons.search_rounded,
+              message: context.tr('searchEmptyHint'),
             ),
           SearchViewKind.loading => Semantics(
               liveRegion: true,
@@ -526,10 +526,10 @@ class _SearchPageState extends ConsumerState<SearchPage> {
             ),
           SearchViewKind.empty => Semantics(
               liveRegion: true,
-              child: Text(
-                context.tr('searchNoResults'),
+              child: EmptyState(
                 key: const Key('site-search-empty'),
-                style: TextStyle(color: context.pal.muted, height: 1.6),
+                icon: Icons.search_off_rounded,
+                message: context.tr('searchNoResults'),
               ),
             ),
           SearchViewKind.results => _buildResults(context, groups, viewState, features!, sources!),

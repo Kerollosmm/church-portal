@@ -125,7 +125,7 @@ class _FacilityCard extends StatelessWidget {
                   enlargeOnTap: detail == null,
                   placeholder: Container(
                     padding: const EdgeInsets.all(10),
-                    decoration: BoxDecoration(color: context.pal.surfaceAlt, borderRadius: BorderRadius.circular(4)),
+                    decoration: BoxDecoration(color: context.pal.surfaceAlt, borderRadius: BorderRadius.circular(kIconTileRadius)),
                     child: Icon(facilityIcon(f.type), color: context.pal.primary),
                   ),
                 ),

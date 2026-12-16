@@ -195,7 +195,7 @@ class PriestCard extends StatelessWidget {
             enlargeOnTap: detail == null,
             placeholder: CircleAvatar(
               radius: 34,
-              backgroundColor: context.pal.surfaceAlt,
+              backgroundColor: p.departed ? context.pal.surface : context.pal.surfaceAlt,
               child: Icon(Icons.person, size: 36, color: context.pal.primary),
             ),
           ),

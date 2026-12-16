@@ -2994,15 +2994,12 @@ class _Tag extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final fg = context.pal.pillForeground(color);
+    final pal = context.pal;
+    final fg = pal.pillForeground(color);
     return Container(
       margin: margin,
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.14),
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: color.withValues(alpha: 0.6)),
-      ),
+      decoration: pal.pillDecoration(color, radius: 8, bordered: true),
       child: Text(text, style: TextStyle(fontSize: 12, color: fg, fontWeight: FontWeight.w700)),
     );
   }

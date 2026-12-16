@@ -94,7 +94,7 @@ class CustomPageCard extends StatelessWidget {
                       ExcludeSemantics(
                         child: Container(
                           padding: const EdgeInsets.all(10),
-                          decoration: BoxDecoration(color: context.pal.surfaceAlt, borderRadius: BorderRadius.circular(4)),
+                          decoration: BoxDecoration(color: context.pal.surfaceAlt, borderRadius: BorderRadius.circular(kIconTileRadius)),
                           child: Icon(Icons.article_rounded, color: context.pal.primary),
                         ),
                       ),
