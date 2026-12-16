@@ -5,12 +5,28 @@ import 'package:church_portal/ui/admin/admin_schema.dart';
 import 'package:church_portal/ui/admin/admin_validators.dart';
 import 'package:church_portal/ui/admin/assistant_admin.dart';
 import 'package:church_portal/ui/admin/doc_editor.dart';
+import 'package:church_portal/ui/admin/unsaved_guard.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'admin_test_helpers.dart';
 
 FieldDef _assistantField(String key) => assistantSettingsDoc.fields.firstWhere((f) => f.key == key);
+
+GoRouter _buildAssistantRouter(TestAdminBackend repo, UnsavedGuardRegistry registry) => GoRouter(
+      initialLocation: '/admin',
+      routes: [
+        GoRoute(
+          path: '/admin',
+          builder: (_, _) => UnsavedGuardScope(
+            registry: registry,
+            child: Scaffold(body: AssistantAdminScreen(repo: repo, isOwner: true, appCheckActive: true)),
+          ),
+        ),
+        GoRoute(path: '/ask', builder: (_, _) => const Scaffold(body: Text('ASK_ROUTE'))),
+      ],
+    );
 
 void main() {
   setUpAll(CairoTime.ensureInitialized);
@@ -174,16 +190,22 @@ void main() {
       await tester.tap(find.byKey(const Key('editor-save')));
       await tester.pumpAndSettle();
 
+      final modelError = tester.state<FormFieldState<String>>(find.byKey(const ValueKey('field-model'))).errorText;
+      final domainsError =
+          tester.state<FormFieldState<String>>(find.byKey(const ValueKey('field-sourceDomains'))).errorText;
+      final quotaError =
+          tester.state<FormFieldState<String>>(find.byKey(const ValueKey('field-perDaySeason'))).errorText;
+
       expect({
         'saved': saved,
         'counter4of3': find.text('4/3').evaluate().isNotEmpty,
-        'retiredModelErr': find.textContaining('gemini-3.1-flash-lite').evaluate().isNotEmpty,
-        'domainsErr': find.textContaining('أسماء نطاقات كاملة').evaluate().isNotEmpty,
-        'quotaErr': find.textContaining('حد المواسم الاستثنائية').evaluate().isNotEmpty,
+        'retiredModelErr': modelError,
+        'domainsErr': domainsError?.contains('أسماء نطاقات كاملة') ?? false,
+        'quotaErr': quotaError?.contains('حد المواسم الاستثنائية') ?? false,
       }, {
         'saved': null,
         'counter4of3': true,
-        'retiredModelErr': true,
+        'retiredModelErr': 'هذا النموذج متوقف؛ اتركه فارغًا لاستخدام النموذج الافتراضي gemini-3.1-flash-lite',
         'domainsErr': true,
         'quotaErr': true,
       });
@@ -307,6 +329,61 @@ void main() {
       }, {
         'status': 'Visible to visitors now — all three gates are active',
         'badge': true,
+      });
+    });
+
+    testWidgets('Open "Ask the church" prompts before discarding unsaved edits and keeps draft on cancel',
+        (tester) async {
+      tester.view.physicalSize = const Size(1280, 1400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final repo = TestAdminBackend(initialDocs: {
+        'settings/church': {'assistantEnabled': true},
+        'settings/features': {'englishEnabled': false, 'sections': {'assistant': true}},
+        'settings/assistant': {'welcomeAr': 'ترحيب قديم'},
+      });
+      final registry = UnsavedGuardRegistry();
+      final router = _buildAssistantRouter(repo, registry);
+      addTearDown(registry.dispose);
+      addTearDown(router.dispose);
+
+      await tester.pumpWidget(MaterialApp.router(
+        locale: const Locale('ar'),
+        supportedLocales: const [Locale('ar'), Locale('en')],
+        localizationsDelegates: GlobalMaterialLocalizations.delegates,
+        routerConfig: router,
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byKey(const ValueKey('field-welcomeAr')), 'مسودة لم تُحفظ');
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('assistantOpenAskButton')));
+      await tester.pumpAndSettle();
+
+      final promptShown = find.byKey(const ValueKey('discard-keep')).evaluate().isNotEmpty;
+      await tester.tap(find.byKey(const ValueKey('discard-keep')));
+      await tester.pumpAndSettle();
+
+      final draftKept =
+          tester.widget<TextFormField>(find.byKey(const ValueKey('field-welcomeAr'))).controller?.text;
+      final stayedOnAdmin = find.text('ASK_ROUTE').evaluate().isEmpty;
+
+      await tester.tap(find.byKey(const Key('assistantOpenAskButton')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('discard-confirm')));
+      await tester.pumpAndSettle();
+
+      expect({
+        'promptShown': promptShown,
+        'draftKept': draftKept,
+        'stayedOnAdmin': stayedOnAdmin,
+        'navigatedAfterDiscard': find.text('ASK_ROUTE').evaluate().isNotEmpty,
+      }, {
+        'promptShown': true,
+        'draftKept': 'مسودة لم تُحفظ',
+        'stayedOnAdmin': true,
+        'navigatedAfterDiscard': true,
       });
     });
 

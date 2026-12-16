@@ -11,6 +11,7 @@ import 'admin_stream_error.dart';
 import 'admin_strings.dart';
 import 'admin_validators.dart';
 import 'state_switch.dart';
+import 'unsaved_guard.dart';
 
 /// /admin → AI assistant (ADR-029, ADR-217): 3-gate live readiness strip
 /// (`sections.assistant`, `church.assistantEnabled`, `appCheckActive`) and a
@@ -109,7 +110,12 @@ class _AssistantSwitchesState extends State<AssistantSwitches> {
     });
   }
 
-  void _openAsk(BuildContext context) {
+  Future<void> _openAsk(BuildContext context) async {
+    final unsaved = UnsavedGuardScope.registryOf(context);
+    if (unsaved?.isDirty == true) {
+      final discard = await confirmDiscardChanges(context);
+      if (!discard || !context.mounted) return;
+    }
     if (widget.onOpenAsk != null) {
       widget.onOpenAsk!();
       return;
