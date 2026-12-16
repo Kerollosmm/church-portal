@@ -118,6 +118,7 @@ class WebPushRepository {
   bool _disposed = false;
 
   String? _syncedToken;
+  String? _pendingPrevToken;
   List<String> _syncedWant = const [];
   List<String> _syncedRem = const [];
   bool _pendingSync = false;
@@ -148,11 +149,13 @@ class WebPushRepository {
   int get pendingRetryAttempts => _retryAttempts;
 
   /// Whether this repository has a configured Worker endpoint or test batch writer.
-  bool get canWriteInEnvironment => kIsWeb || _batchWriter != null || _workerUrl.isNotEmpty;
+  bool get canWriteInEnvironment => _batchWriter != null || _workerUrl.isNotEmpty;
 
   bool get isSupported => pushEnv.isSupported;
   String get permission => pushEnv.permission;
   String? get syncedToken => _syncedToken;
+  @visibleForTesting
+  String? get pendingPrevToken => _pendingPrevToken;
   List<String> get syncedWant => List.unmodifiable(_syncedWant);
   List<String> get syncedRem => List.unmodifiable(_syncedRem);
   bool get hasPendingSync => _pendingSync;
@@ -166,6 +169,7 @@ class WebPushRepository {
       if (raw != null && raw.isNotEmpty) {
         final map = jsonDecode(raw) as Map<String, dynamic>;
         _syncedToken = map['syncedToken'] as String?;
+        _pendingPrevToken = map['pendingPrevToken'] as String?;
         _syncedWant = (map['syncedWant'] as List?)?.cast<String>() ?? const [];
         _syncedRem = (map['syncedRem'] as List?)?.cast<String>() ?? const [];
         _pendingSync = map['pendingSync'] as bool? ?? false;
@@ -179,6 +183,7 @@ class WebPushRepository {
     try {
       final map = {
         'syncedToken': _syncedToken,
+        'pendingPrevToken': _pendingPrevToken,
         'syncedWant': _syncedWant,
         'syncedRem': _syncedRem,
         'pendingSync': _pendingSync,
@@ -231,6 +236,16 @@ class WebPushRepository {
     return null;
   }
 
+  bool _isAlreadySynced(WebTopicPlan plan) {
+    if (_pendingSync || _pendingPrevToken != null) return false;
+    final remList = plan.rem.split(',').where((s) => s.isNotEmpty).toList();
+    final wantEqual = plan.want.length == _syncedWant.length &&
+        plan.want.toSet().containsAll(_syncedWant);
+    if (!wantEqual) return false;
+    return remList.length == _syncedRem.length &&
+        remList.toSet().containsAll(_syncedRem);
+  }
+
   /// Update preferences and schedule debounced sync.
   Future<bool> syncPreferences({
     required PushPrefs prefs,
@@ -249,17 +264,11 @@ class WebPushRepository {
       currentReminders: reminders,
       previousRemTopics: _syncedRem.toSet(),
       now: DateTime.now().toUtc(),
-      previousSyncedToken: null,
+      previousSyncedToken: _pendingPrevToken,
       currentToken: _syncedToken!,
     );
 
-    final remList = plan.rem.split(',').where((s) => s.isNotEmpty).toList();
-    // If already in sync and not pending, skip
-    final wantEqual = plan.want.length == _syncedWant.length &&
-        plan.want.toSet().containsAll(_syncedWant);
-    final remEqual = remList.length == _syncedRem.length &&
-        remList.toSet().containsAll(_syncedRem);
-    if (wantEqual && remEqual && !_pendingSync) {
+    if (_isAlreadySynced(plan)) {
       return true;
     }
 
@@ -362,22 +371,17 @@ class WebPushRepository {
       currentReminders: _lastReminders,
       previousRemTopics: _syncedRem.toSet(),
       now: DateTime.now().toUtc(),
-      previousSyncedToken: null,
+      previousSyncedToken: _pendingPrevToken,
       currentToken: _syncedToken!,
     );
 
-    final remList = plan.rem.split(',').where((s) => s.isNotEmpty).toList();
-    final wantEqual = plan.want.length == _syncedWant.length &&
-        plan.want.toSet().containsAll(_syncedWant);
-    final remEqual = remList.length == _syncedRem.length &&
-        remList.toSet().containsAll(_syncedRem);
-    if (wantEqual && remEqual && !_pendingSync) {
+    if (_isAlreadySynced(plan)) {
       return true;
     }
 
     final success = await _executeRetryWrite(
       token: _syncedToken!,
-      prevToken: null,
+      prevToken: plan.prevToken,
       want: plan.want,
       rem: plan.rem,
       drop: plan.drop,
@@ -386,6 +390,7 @@ class WebPushRepository {
     if (success) {
       _syncedWant = plan.want;
       _syncedRem = plan.rem.split(',').where((s) => s.isNotEmpty).toList();
+      _pendingPrevToken = null;
       _pendingSync = false;
       _lastSyncedAt = DateTime.now().toUtc().toIso8601String();
       _saveState();
@@ -401,6 +406,8 @@ class WebPushRepository {
   Future<void> maybeRefreshTokenOnPushSurface({
     required String vapidKey,
     Map<String, dynamic>? firebaseConfig,
+    PushPrefs? prefs,
+    List<Reminder>? reminders,
   }) async {
     if (_syncedToken == null || permission != 'granted') return;
 
@@ -421,39 +428,25 @@ class WebPushRepository {
       firebaseConfig: cfg,
     );
 
-    if (freshToken != null && freshToken.isNotEmpty && freshToken != _syncedToken) {
-      final oldToken = _syncedToken;
-      _syncedToken = freshToken;
-      _pendingSync = true;
-      _saveState();
+    if (freshToken == null || freshToken.isEmpty) return;
+    if (freshToken == _syncedToken) return;
 
-      if (_lastPrefs != null) {
-        final plan = computeWebTopicSync(
-          prefs: _lastPrefs!,
-          currentReminders: _lastReminders,
-          previousRemTopics: _syncedRem.toSet(),
-          now: DateTime.now().toUtc(),
-          previousSyncedToken: oldToken,
-          currentToken: freshToken,
-        );
-
-        final success = await _executeRetryWrite(
-          token: freshToken,
-          prevToken: oldToken,
-          want: plan.want,
-          rem: plan.rem,
-          drop: plan.drop,
-        );
-
-        if (success) {
-          _syncedWant = plan.want;
-          _syncedRem = plan.rem.split(',').where((s) => s.isNotEmpty).toList();
-          _pendingSync = false;
-          _lastSyncedAt = DateTime.now().toUtc().toIso8601String();
-          _saveState();
-        }
-      }
+    final oldToken = _syncedToken;
+    final hasOld = oldToken != null && oldToken.isNotEmpty;
+    if (_pendingPrevToken == null && hasOld) {
+      _pendingPrevToken = oldToken;
     }
+    _syncedToken = freshToken;
+    _pendingSync = true;
+    _saveState();
+
+    final effectivePrefs = prefs ?? _lastPrefs;
+    if (effectivePrefs == null) return;
+    _lastPrefs = effectivePrefs;
+    if (reminders != null) {
+      _lastReminders = List.from(reminders);
+    }
+    await flushPendingSync();
   }
 
   /// Unsubscribe all topics, delete web token and clear local state.
@@ -483,6 +476,7 @@ class WebPushRepository {
     }
 
     _syncedToken = null;
+    _pendingPrevToken = null;
     _syncedWant = const [];
     _syncedRem = const [];
     _pendingSync = false;

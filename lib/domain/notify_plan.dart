@@ -614,6 +614,9 @@ List<PlannedNotification> planNotifications({
                 placeEn = matching.first.meeting.hallEn;
               }
             }
+            if (!features.effectiveAt(effectiveStart).enabled(Sections.meetings)) {
+              replaced = true;
+            }
           }
 
           if (!replaced) {
@@ -667,6 +670,9 @@ List<PlannedNotification> planNotifications({
               placeAr = matching.first.meeting.hallAr;
               placeEn = matching.first.meeting.hallEn;
             }
+          }
+          if (!features.effectiveAt(startsAt).enabled(Sections.meetings)) {
+            replaced = true;
           }
         } else if (reminder.eventKey.startsWith('day-')) {
           final matching = dayEvents.where((e) =>

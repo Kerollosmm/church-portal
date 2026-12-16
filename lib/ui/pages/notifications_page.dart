@@ -12,6 +12,7 @@ import '../../core/push_env.dart';
 import '../../core/theme.dart';
 import '../../data/error_reporting.dart';
 import '../../data/web_push_repository.dart' deferred as web_push;
+import '../../domain/cairo_time.dart';
 import '../../domain/features.dart';
 import '../../domain/models.dart' show parseHm;
 import '../../domain/reminders.dart';
@@ -369,6 +370,13 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
     });
   }
 
+  void _showSyncFailedSnackBar() {
+    if (!mounted || !context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(context.tr('notificationsSyncFailed'))),
+    );
+  }
+
   Future<bool> _syncWebPushSerialized(
     WidgetRef ref,
     PushEnv pushEnv,
@@ -385,7 +393,10 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
       source: 'web_push_sync',
       handle: _deferredHandle,
     );
-    if (!loaded) return false;
+    if (!loaded) {
+      _showSyncFailedSnackBar();
+      return false;
+    }
     try {
       final repo = _repoFor(pushEnv);
       if (!repo.canWriteInEnvironment) return true;
@@ -1584,33 +1595,77 @@ class _WebPushInboxSectionState extends State<_WebPushInboxSection> {
             ),
           )
         else
-          for (final item in _items)
-            Container(
-              margin: const EdgeInsets.only(bottom: 8),
+          for (final item in _items) _WebPushInboxCard(item: item),
+      ],
+    );
+  }
+}
+
+class _WebPushInboxCard extends StatelessWidget {
+  final WebInboxItem item;
+
+  const _WebPushInboxCard({required this.item});
+
+  @override
+  Widget build(BuildContext context) {
+    final pal = context.pal;
+    final target = safeNotificationLink(item.link);
+    final cairoAt = CairoTime.fromInstant(item.receivedAt);
+    final dateStr = formatDate(cairoAt, arabic: context.isAr);
+    final hm = '${cairoAt.hour.toString().padLeft(2, '0')}:${cairoAt.minute.toString().padLeft(2, '0')}';
+    final timeStr = context.isAr ? formatTimeArabic(hm) : formatTimeLatin(hm);
+    final cardKey = item.nid.isNotEmpty ? Key('webPushInboxItem-${item.nid}') : null;
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Material(
+        key: cardKey,
+        color: pal.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+          side: BorderSide(color: pal.hairline),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: () => GoRouter.maybeOf(context)?.go(target),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 48),
+            child: Padding(
               padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: pal.surface,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: pal.hairline),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
-                  Text(
-                    item.title,
-                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: pal.ink),
-                  ),
-                  if (item.body.isNotEmpty) ...[
-                    const SizedBox(height: 4),
-                    Text(
-                      item.body,
-                      style: TextStyle(fontSize: 13, color: pal.muted),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          item.title,
+                          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: pal.ink),
+                        ),
+                        if (item.body.isNotEmpty) ...[
+                          const SizedBox(height: 4),
+                          Text(
+                            item.body,
+                            style: TextStyle(fontSize: 13, color: pal.muted),
+                          ),
+                        ],
+                        const SizedBox(height: 6),
+                        Text(
+                          '$dateStr • $timeStr',
+                          style: TextStyle(fontSize: 12, color: pal.muted),
+                        ),
+                      ],
                     ),
-                  ],
+                  ),
+                  const SizedBox(width: 8),
+                  Icon(Icons.chevron_right, size: 20, color: pal.muted),
                 ],
               ),
             ),
-      ],
+          ),
+        ),
+      ),
     );
   }
 }
