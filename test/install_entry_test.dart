@@ -333,7 +333,7 @@ void main() {
       await tester.tap(find.byKey(const Key('footerInstallApp')));
       await tester.pumpAndSettle();
       expect(launched, isEmpty);
-      expect(find.text('تثبيت التطبيق من المتصفح'), findsOneWidget);
+      expect(find.text('تثبيت التطبيق على الكمبيوتر'), findsOneWidget);
     });
 
     testWidgets('Android guide offers 32-bit androidUrl32 download option when configured', (tester) async {

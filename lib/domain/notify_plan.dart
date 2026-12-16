@@ -309,6 +309,10 @@ PlannedNotification? _buildReminderNotification({
 /// Only local-owned Android types are scheduled (`verse_daily`, `katameros_daily`,
 /// `feasts`, `reminders`). Remote-owned FCM types (`announcements`, `seasons`)
 /// are never emitted.
+///
+/// [features] should be the raw `FeatureSettings` (before `effectiveAt(now)`)
+/// so each meeting occurrence evaluates `features.effectiveAt(occurrenceStart)`
+/// against the untouched baseline section flags.
 List<PlannedNotification> planNotifications({
   required DateTime now,
   required PushPrefs prefs,

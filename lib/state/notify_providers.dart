@@ -556,7 +556,8 @@ class NotifyPlanner {
       final cNow = CairoTime.fromInstant(effectiveNow);
 
       final pushPrefs = ref.read(pushPrefsProvider);
-      final features = ref.read(featuresProvider);
+      final FeatureSettings features =
+          ref.read(featuresStreamProvider).value ?? ref.read(featuresProvider);
       final reminders = ref.read(userRemindersProvider);
       final verseConfig = ref.read(dailyVerseConfigProvider);
       final verses = ref.read(dailyVersesProvider).value ?? const [];

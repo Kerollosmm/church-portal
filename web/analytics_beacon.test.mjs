@@ -117,7 +117,7 @@ describe('web/index.html Cloudflare Web Analytics guard', () => {
     const cfJs = readCfAnalyticsJs();
     const splashJs = readBootSplashJs();
     assert.ok(html.includes('<meta name="cf-web-analytics-token" content="__CF_WEB_ANALYTICS_TOKEN__">'));
-    assert.ok(html.includes('<script id="cf-web-analytics" src="cf_analytics.js" defer></script>'));
+    assert.ok(html.includes('<script id="cf-web-analytics" src="cf_analytics.js" defer data-optional="1"></script>'));
     assert.ok(cfJs.includes('data-optional'));
     assert.ok(splashJs.includes('data-optional'));
   });

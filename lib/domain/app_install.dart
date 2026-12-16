@@ -125,6 +125,12 @@ enum InstallAction {
   /// Show iOS 3-step bottom sheet (Share -> Add to Home Screen).
   iosSteps,
 
+  /// Show desktop browser install steps (address bar / browser menu).
+  desktopSteps,
+
+  /// Show in-app browser steps (open in Safari / Chrome first).
+  inAppBrowserSteps,
+
   /// No banner action.
   none,
 }
@@ -134,7 +140,11 @@ InstallAction resolveInstallAction({
   required InstallOs os,
   String androidUrl = '',
   bool hasPrompt = false,
+  bool inAppBrowser = false,
 }) {
+  if (inAppBrowser && (os == InstallOs.android || os == InstallOs.ios)) {
+    return InstallAction.inAppBrowserSteps;
+  }
   if (os == InstallOs.android) {
     if (androidUrl.trim().isNotEmpty) {
       return InstallAction.apk;
@@ -148,6 +158,26 @@ InstallAction resolveInstallAction({
     return InstallAction.iosSteps;
   }
   return InstallAction.none;
+}
+
+/// Determines the install action for the permanent Footer / drawer «حمّل التطبيق»
+/// entry, where desktop and other browsers receive desktop install steps instead
+/// of Android-specific instructions (ADR-213).
+InstallAction resolveInstallEntryAction({
+  required InstallOs os,
+  String androidUrl = '',
+  bool hasPrompt = false,
+  bool inAppBrowser = false,
+}) {
+  if (os == InstallOs.desktop || os == InstallOs.other) {
+    return hasPrompt ? InstallAction.pwaPrompt : InstallAction.desktopSteps;
+  }
+  return resolveInstallAction(
+    os: os,
+    androidUrl: androidUrl,
+    hasPrompt: hasPrompt,
+    inAppBrowser: inAppBrowser,
+  );
 }
 
 /// Admin settings for the app install banner (settings/features).
@@ -282,6 +312,7 @@ const _suppressedInstallBannerPrefixes = <String>[
   '/admin',
   '/ask',
   '/contact',
+  '/notifications',
   '/search',
 ];
 

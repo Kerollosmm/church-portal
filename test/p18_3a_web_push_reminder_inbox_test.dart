@@ -742,4 +742,258 @@ void main() {
       expect(find.text(notificationsPageStrings['notificationsSyncFailed']![1]), findsOneWidget);
     });
   });
+
+  group('CodeRabbit follow-up fixes (PR #396)', () {
+    test('unsubscribeAll retains pending cleanup state and returns false when write fails', () async {
+      var deleted = false;
+      final env = _FakePushEnv(token: 'tok_keep_1');
+      addTearDown(env.dispose);
+      final failEnv = _DeleteTrackingPushEnv(env, onDelete: () => deleted = true);
+
+      var failWrites = false;
+      final repo = WebPushRepository(
+        pushEnv: failEnv,
+        batchWriter: (_, _, _, {bool isSetCount1 = false}) async {
+          if (failWrites) throw UnsupportedError('simulated write failure');
+        },
+      );
+      addTearDown(repo.dispose);
+
+      await repo.enable(vapidKey: 'vapid');
+      final now = DateTime.now().toUtc();
+      await repo.syncPreferences(
+        prefs: PushPrefs(types: const {NotifyType.reminders}, updatedAt: now),
+        reminders: [
+          Reminder(
+            eventKey: 'lit-sun',
+            lead: 60,
+            every: true,
+            title: const {'ar': 'قداس', 'en': 'Liturgy'},
+            startsAt: now.add(const Duration(days: 2)),
+            createdAt: now,
+          ),
+        ],
+        immediate: true,
+      );
+      expect(repo.syncedRem, isNotEmpty);
+
+      failWrites = true;
+      final ok = await repo.unsubscribeAll();
+      expect(ok, isFalse);
+      expect(deleted, isFalse);
+      expect(repo.syncedToken, 'tok_keep_1');
+      expect(repo.syncedRem, isNotEmpty);
+      expect(repo.hasPendingSync, isTrue);
+    });
+
+    testWidgets('reminder sheet locks selection while saving and handles unmount before permission resolves',
+        (tester) async {
+      final permCompleter = Completer<String>();
+      final env = _SlowPermPushEnv(permCompleter);
+      addTearDown(env.dispose);
+
+      await _pumpReminderSheetOpener(tester, env: env);
+      await tester.tap(find.byKey(const Key('remindEnableAndSaveBtn')));
+      await tester.pump();
+
+      // Lead RadioListTiles must be locked while _enabling is true
+      final radios = tester.widgetList<RadioListTile<int>>(find.byType(RadioListTile<int>));
+      expect(radios, isNotEmpty);
+      for (final r in radios) {
+        // ignore: deprecated_member_use
+        expect(r.onChanged, isNull);
+      }
+
+      // Dismiss sheet before permission resolves -> must not throw when completer resolves
+      Navigator.of(tester.element(find.byKey(const Key('remindEnableAndSaveBtn')))).pop();
+      await tester.pumpAndSettle();
+      permCompleter.complete('granted');
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('reminder sheet validates selected lead against current pushSettingsProvider after permission prompt',
+        (tester) async {
+      final permCompleter = Completer<String>();
+      final env = _SlowPermPushEnv(permCompleter);
+      addTearDown(env.dispose);
+      final installEnv = _MemInstallEnv();
+      final now = CairoTime.at(2027, 1, 6, 8 * 60).toUtc();
+      final startsAt = CairoTime.at(2027, 1, 7, 9 * 60).toUtc();
+      final featuresCtrl = StreamController<FeatureSettings>();
+      addTearDown(featuresCtrl.close);
+
+      final initialFeatures = FeatureSettings.fromMap({
+        'push': true,
+        'pushVapidKey': 'test_vapid_key_01234567890123456789012345678901234567890123456789012345678901234567890123456789',
+        'pushTypes': ['reminders'],
+        'reminderLeads': [15, 60, 1440],
+        'reminderDefaultLead': 60,
+      });
+
+      final router = GoRouter(
+        initialLocation: '/notifications',
+        routes: [
+          GoRoute(
+            path: '/notifications',
+            builder: (_, _) => Scaffold(
+              body: Builder(
+                builder: (ctx) => FilledButton(
+                  onPressed: () => showReminderSheet(
+                    ctx,
+                    eventKey: 'lit-sun',
+                    occurrence: '2027-01-07',
+                    title: const {'ar': 'قداس', 'en': 'Liturgy'},
+                    startsAt: startsAt,
+                    isWeb: true,
+                  ),
+                  child: const Text('OPEN_SHEET'),
+                ),
+              ),
+            ),
+          ),
+        ],
+      );
+
+      await tester.pumpWidget(ProviderScope(
+        overrides: [
+          repositoryProvider.overrideWithValue(SeedRepository(SeedData(const {}))),
+          pushEnvProvider.overrideWithValue(env),
+          installEnvProvider.overrideWithValue(installEnv),
+          featuresStreamProvider.overrideWith((_) => featuresCtrl.stream),
+          nowProvider.overrideWith((_) => Stream.value(now)),
+          connectivityProvider.overrideWith((_) => Stream.value(true)),
+        ],
+        child: MaterialApp.router(
+          locale: const Locale('en'),
+          supportedLocales: const [Locale('ar'), Locale('en')],
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          theme: buildTheme(const Locale('en')),
+          routerConfig: router,
+        ),
+      ));
+      featuresCtrl.add(initialFeatures);
+      await tester.pumpAndSettle();
+
+      final container = ProviderScope.containerOf(tester.element(find.text('OPEN_SHEET')));
+      container.read(pushPrefsProvider.notifier).clearAll();
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('OPEN_SHEET'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.byKey(const Key('remindEnableAndSaveBtn')));
+      await tester.pumpAndSettle();
+
+      // Default selected lead is 60; start enable+save
+      await tester.tap(find.byKey(const Key('remindEnableAndSaveBtn')));
+      await tester.pump();
+
+      // Admin removes lead 60 while permission prompt is open
+      featuresCtrl.add(FeatureSettings.fromMap({
+        'push': true,
+        'pushVapidKey': 'test_vapid_key_01234567890123456789012345678901234567890123456789012345678901234567890123456789',
+        'pushTypes': ['reminders'],
+        'reminderLeads': [15, 1440],
+        'reminderDefaultLead': 15,
+      }));
+      await tester.pump();
+
+      permCompleter.complete('granted');
+      await tester.pumpAndSettle();
+
+      // Lead 60 is no longer offered -> must NOT save a reminder with stale lead 60
+      expect(container.read(userRemindersProvider), isEmpty);
+    });
+
+    test('raw FeatureSettings evaluates future meeting occurrences outside active staged hideMeetings preset', () {
+      // Simulate planning WHILE the staged hideMeetings preset is currently active at `now`
+      final nowDuringPreset = CairoTime.at(2026, 4, 8, 8 * 60).toUtc(); // Wed 8 Apr (inside Holy Week)
+      final presetStart = CairoTime.at(2026, 4, 5, 0).toUtc(); // Sun 5 Apr
+      final presetEnd = CairoTime.at(2026, 4, 12, 23 * 60 + 59).toUtc(); // Sun 12 Apr
+
+      final rawFeatures = FeatureSettings.fromMap({
+        'push': true,
+        'pushTypes': ['reminders'],
+        'seasonPreset': {
+          'seasonId': 'hw-2026',
+          'seasonKey': 'holy_week',
+          'startsAt': presetStart.toIso8601String(),
+          'endsAt': presetEnd.toIso8601String(),
+          'options': [PresetOption.hideMeetings],
+          'previous': {PresetPrev.meetings: true},
+          'staged': const <String, dynamic>{},
+        },
+      });
+
+      // Confirm evaluated-at-now features has meetings=false, while raw still has meetings=true
+      expect(rawFeatures.effectiveAt(nowDuringPreset).enabled(Sections.meetings), isFalse);
+      expect(rawFeatures.enabled(Sections.meetings), isTrue);
+
+      final meeting = Meeting(
+        id: 'youth',
+        stage: 'youth',
+        nameAr: 'اجتماع الشباب',
+        nameEn: 'Youth Meeting',
+        weekday: DateTime.friday,
+        start: '19:00',
+        end: '20:30',
+        hallAr: 'القاعة',
+        hallEn: 'Hall',
+        notes: '',
+        sample: false,
+      );
+      final occurrences = computeMeetingOccurrences([meeting], CairoTime.fromInstant(nowDuringPreset));
+      final friApr10 = CairoTime.at(2026, 4, 10, 19 * 60).toUtc();
+      final recurring = Reminder(
+        eventKey: 'meeting-youth',
+        lead: 30,
+        every: true,
+        title: const {'ar': 'اجتماع الشباب', 'en': 'Youth Meeting'},
+        startsAt: friApr10,
+        createdAt: nowDuringPreset,
+      );
+
+      final plan = planNotifications(
+        now: nowDuringPreset,
+        prefs: PushPrefs(types: const {NotifyType.reminders}, updatedAt: nowDuringPreset),
+        features: rawFeatures,
+        reminders: [recurring],
+        verseConfig: DailyVerseConfig.defaults,
+        verses: const [],
+        liturgies: const [],
+        meetings: occurrences,
+        dayEvents: const [],
+        cachedReadings: const {},
+        computedFeasts: const [],
+      );
+
+      final scheduledDates = plan.map((n) => isoDate(CairoTime.fromInstant(n.scheduledAt))).toList();
+      expect(scheduledDates, isNot(contains('2026-04-10')));
+      expect(scheduledDates, contains('2026-04-17'));
+    });
+  });
+}
+
+class _DeleteTrackingPushEnv extends _FakePushEnv {
+  final _FakePushEnv _inner;
+  final void Function() onDelete;
+  _DeleteTrackingPushEnv(this._inner, {required this.onDelete}) : super(token: _inner.token);
+
+  @override
+  Future<bool> deleteWebToken({required Map<String, dynamic> firebaseConfig}) async {
+    onDelete();
+    return _inner.deleteWebToken(firebaseConfig: firebaseConfig);
+  }
+}
+
+class _SlowPermPushEnv extends _FakePushEnv {
+  final Completer<String> _completer;
+  _SlowPermPushEnv(this._completer) : super(permission: 'default', token: 'tok_slow');
+
+  @override
+  Future<String> requestPermission() async {
+    final res = await _completer.future;
+    _perm = res;
+    return res;
+  }
 }

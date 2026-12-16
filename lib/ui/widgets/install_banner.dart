@@ -25,12 +25,17 @@ class InstallBanner extends ConsumerStatefulWidget {
   final String currentPath;
   final Duration delay;
   final bool? isWeb;
+  final bool hidden;
+  @visibleForTesting
+  final ValueChanged<double>? onBottomInsetChanged;
 
   const InstallBanner({
     super.key,
     required this.currentPath,
     this.delay = const Duration(seconds: 4),
     this.isWeb,
+    this.hidden = false,
+    this.onBottomInsetChanged,
   });
 
   @override
@@ -39,11 +44,36 @@ class InstallBanner extends ConsumerStatefulWidget {
 
 class _InstallBannerState extends ConsumerState<InstallBanner> {
   final _actionHandle = DeferredActionHandle();
+  final GlobalKey _cardKey = GlobalKey();
   Timer? _timer;
   bool _readyToDisplay = false;
   bool _dismissedThisSession = false;
   String? _loadingTarget;
   void Function()? _unlistenInstall;
+  int _lastReportedInsetPx = 0;
+
+  void _reportBannerInset(double heightPx) {
+    final px = heightPx <= 0 ? 0 : heightPx.round();
+    if (px == _lastReportedInsetPx) return;
+    _lastReportedInsetPx = px;
+    final callback = widget.onBottomInsetChanged ?? setInstallBannerBottomInset;
+    callback(px.toDouble());
+  }
+
+  void _scheduleInsetMeasurement({required bool visible}) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (!visible) {
+        _reportBannerInset(0);
+        return;
+      }
+      final box = _cardKey.currentContext?.findRenderObject() as RenderBox?;
+      if (box != null && box.hasSize) {
+        // Include the Container's vertical padding (12 top + 12 bottom).
+        _reportBannerInset(box.size.height + 24.0);
+      }
+    });
+  }
 
   @override
   void initState() {
@@ -80,6 +110,7 @@ class _InstallBannerState extends ConsumerState<InstallBanner> {
 
   @override
   void dispose() {
+    _reportBannerInset(0);
     _actionHandle.dispose();
     _timer?.cancel();
     _unlistenInstall?.call();
@@ -113,11 +144,20 @@ class _InstallBannerState extends ConsumerState<InstallBanner> {
 
   @override
   Widget build(BuildContext context) {
-    if (_dismissedThisSession) return const SizedBox.shrink();
-    if (MediaQuery.sizeOf(context).height < kLandscapeShortHeight) return const SizedBox.shrink();
+    if (widget.hidden || _dismissedThisSession) {
+      _scheduleInsetMeasurement(visible: false);
+      return const SizedBox.shrink();
+    }
+    if (MediaQuery.sizeOf(context).height < kLandscapeShortHeight) {
+      _scheduleInsetMeasurement(visible: false);
+      return const SizedBox.shrink();
+    }
 
     final isContentReady = ref.watch(contentReadyProvider);
-    if (!isContentReady || !_readyToDisplay) return const SizedBox.shrink();
+    if (!isContentReady || !_readyToDisplay) {
+      _scheduleInsetMeasurement(visible: false);
+      return const SizedBox.shrink();
+    }
 
     final env = ref.watch(installEnvProvider);
     final settings = ref.watch(installSettingsProvider);
@@ -146,17 +186,23 @@ class _InstallBannerState extends ConsumerState<InstallBanner> {
       keyboardOpen: keyboardOpen,
     );
 
-    if (!shouldShow) return const SizedBox.shrink();
+    if (!shouldShow) {
+      _scheduleInsetMeasurement(visible: false);
+      return const SizedBox.shrink();
+    }
 
     final pal = context.pal;
     final action = resolveInstallAction(
       os: osInfo.os,
       androidUrl: settings.androidUrl,
       hasPrompt: env.hasDeferredPrompt,
+      inAppBrowser: osInfo.inAppBrowser,
     );
 
     final title = context.pick(settings.titleAr, settings.titleEn);
     final body = context.pick(settings.bodyAr, settings.bodyEn);
+
+    _scheduleInsetMeasurement(visible: true);
 
     return Semantics(
       liveRegion: true,
@@ -167,6 +213,7 @@ class _InstallBannerState extends ConsumerState<InstallBanner> {
           alignment: Alignment.bottomCenter,
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
           child: ConstrainedBox(
+            key: _cardKey,
             constraints: const BoxConstraints(maxWidth: 560),
             child: Material(
               color: pal.card,
@@ -235,7 +282,7 @@ class _InstallBannerState extends ConsumerState<InstallBanner> {
                     const SizedBox(height: 14),
 
                     // Actions row
-                    _buildActions(context, pal, settings, action, env),
+                    _buildActions(context, pal, settings, action, osInfo.os, env),
                   ],
                 ),
               ),
@@ -269,6 +316,7 @@ class _InstallBannerState extends ConsumerState<InstallBanner> {
     dynamic pal,
     InstallSettings settings,
     InstallAction action,
+    InstallOs os,
     InstallEnv env,
   ) {
     final versionStr = settings.apkVersion.isNotEmpty
@@ -375,6 +423,24 @@ class _InstallBannerState extends ConsumerState<InstallBanner> {
         );
         break;
 
+      case InstallAction.inAppBrowserSteps:
+        primaryButton = FilledButton.icon(
+          style: FilledButton.styleFrom(
+            minimumSize: const Size(48, 48),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+          ),
+          icon: loadingPrimary
+              ? DeferredActionSpinner(color: context.pal.onBar)
+              : const Icon(Icons.open_in_browser_rounded, size: 18),
+          label: Text(context.tr('installOpenMethod')),
+          onPressed: () {
+            if (isLoading) return;
+            _guide(context, (c) => guide.showInAppBrowserInstallSteps(c, os: os));
+          },
+        );
+        break;
+
+      case InstallAction.desktopSteps:
       case InstallAction.none:
         return const SizedBox.shrink();
     }

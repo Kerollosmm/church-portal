@@ -40,6 +40,9 @@ function createFakeElement(tagName) {
     hasAttribute(name) {
       return attrs.has(name);
     },
+    removeAttribute(name) {
+      attrs.delete(name);
+    },
     appendChild(child) {
       child.parentNode = el;
       el.children.push(child);
@@ -142,7 +145,8 @@ function createSandbox(options = {}) {
   };
 
   let swUpdateCalls = 0;
-  const registration = options.registration === null
+  let getRegistrationCalls = 0;
+  let currentRegistration = options.registration === null
     ? null
     : {
         scope: options.swScope ?? 'https://maximos-domadios-church.web.app/',
@@ -164,7 +168,8 @@ function createSandbox(options = {}) {
     : {
         controller: options.hasController === false ? null : { state: 'activated' },
         getRegistration() {
-          return Promise.resolve(registration);
+          getRegistrationCalls += 1;
+          return Promise.resolve(currentRegistration);
         },
         addEventListener(type, fn) {
           if (!swListeners.has(type)) swListeners.set(type, []);
@@ -191,10 +196,19 @@ function createSandbox(options = {}) {
   const localStorage = createMemoryStorage(options.localStorage);
   const consoleErrors = [];
 
+  let online = options.onLine ?? true;
+  const navigatorObj = {
+    ...(serviceWorker ? { serviceWorker } : {}),
+    get onLine() {
+      return online;
+    },
+  };
+
   const context = {
     window,
     document,
-    navigator: serviceWorker ? { serviceWorker } : {},
+    navigator: navigatorObj,
+    AbortController: options.AbortController ?? globalThis.AbortController,
     location: {
       reload() {
         reloadCalls += 1;
@@ -241,7 +255,12 @@ function createSandbox(options = {}) {
     document,
     htmlEl,
     window,
-    registration,
+    get registration() {
+      return currentRegistration;
+    },
+    setRegistration(reg) {
+      currentRegistration = reg;
+    },
     serviceWorker,
     sessionStorage,
     localStorage,
@@ -255,6 +274,15 @@ function createSandbox(options = {}) {
     get swUpdateCalls() {
       return swUpdateCalls;
     },
+    get getRegistrationCalls() {
+      return getRegistrationCalls;
+    },
+    setOnline(value) {
+      online = value;
+      if (value) {
+        for (const fn of windowListeners.get('online') ?? []) fn();
+      }
+    },
     advanceTime(ms) {
       currentTime += ms;
     },
@@ -266,7 +294,7 @@ function createSandbox(options = {}) {
       for (const fn of windowListeners.get(type) ?? []) fn();
     },
     fireUpdateFound(installingWorker) {
-      registration.installing = installingWorker;
+      currentRegistration.installing = installingWorker;
       for (const fn of regListeners.get('updatefound') ?? []) fn();
     },
     fireControllerChange() {
@@ -579,5 +607,267 @@ describe('web/pwa_update.js external update detector and toast', () => {
     assert.ok(toast);
     toast.querySelectorByClass('pwa-update-toast__action').click();
     assert.equal(sim.reloadCalls, 1);
+  });
+
+  test('P18-3b: dismissing a commit toast suppresses a subsequent waiting SW for the same deploy, and vice versa', async () => {
+    // 1. Commit toast dismissed first -> waiting SW does not re-pop toast
+    let commit = 'sha-100';
+    const sim1 = createSandbox({
+      appContentReady: true,
+      fetch: async () => ({ ok: true, async json() { return { commit }; } }),
+    });
+    await flushMicrotasks();
+
+    commit = 'sha-200';
+    sim1.advanceTime(65_000);
+    sim1.setVisibility('visible');
+    await flushMicrotasks();
+    assert.ok(sim1.getToast());
+    assert.equal(sim1.htmlEl.getAttribute('data-pwa-toast-visible'), '1');
+
+    sim1.getToast().querySelectorByClass('pwa-update-toast__close').click();
+    assert.equal(sim1.getToast(), null);
+    assert.equal(sim1.htmlEl.getAttribute('data-pwa-toast-visible'), null);
+    assert.equal(sim1.sessionStorage.getItem('church_portal_dismissed_update'), 'sha-200');
+
+    const stateListeners = [];
+    const installing = {
+      state: 'installing',
+      scriptURL: 'https://maximos-domadios-church.web.app/flutter_service_worker.js?v=200',
+      addEventListener(type, fn) {
+        if (type === 'statechange') stateListeners.push(fn);
+      },
+      postMessage() {},
+    };
+    sim1.fireUpdateFound(installing);
+    installing.state = 'installed';
+    for (const fn of stateListeners) fn();
+    assert.equal(sim1.getToast(), null, 'waiting SW for same dismissed deploy must not re-open toast');
+    assert.equal(
+      sim1.sessionStorage.getItem('church_portal_dismissed_sw'),
+      'https://maximos-domadios-church.web.app/flutter_service_worker.js?v=200',
+    );
+
+    // 2. SW toast dismissed first -> matching /version.json commit does not re-pop, newer commit does
+    let commit2 = 'sha-100';
+    const sim2 = createSandbox({
+      appContentReady: true,
+      initialWaiting: {
+        scriptURL: 'https://maximos-domadios-church.web.app/flutter_service_worker.js?v=200',
+        postMessage() {},
+      },
+      fetch: async () => ({ ok: true, async json() { return { commit: commit2 }; } }),
+    });
+    await flushMicrotasks();
+    assert.ok(sim2.getToast());
+    sim2.getToast().querySelectorByClass('pwa-update-toast__close').click();
+    assert.equal(sim2.getToast(), null);
+
+    commit2 = 'sha-200';
+    sim2.advanceTime(65_000);
+    sim2.setVisibility('visible');
+    await flushMicrotasks();
+    assert.equal(sim2.getToast(), null, 'same deploy commit after SW dismissal must stay suppressed');
+
+    commit2 = 'sha-300';
+    sim2.advanceTime(65_000);
+    sim2.setVisibility('visible');
+    await flushMicrotasks();
+    assert.ok(sim2.getToast(), 'newer deploy commit must re-prompt');
+  });
+
+  test('P18-3b: offline startup skips fetch/reload, captures baseline on online recovery, and detects later deploy', async () => {
+    let commit = 'sha-offline-1';
+    const sim = createSandbox({
+      appContentReady: true,
+      onLine: false,
+      fetch: async () => ({ ok: true, async json() { return { commit }; } }),
+    });
+    await flushMicrotasks();
+    assert.equal(sim.fetchCalls.length, 0, 'offline start must not poll /version.json');
+    assert.equal(sim.getToast(), null);
+
+    // Visibility and poll while offline do nothing
+    sim.advanceTime(65_000);
+    sim.setVisibility('visible');
+    sim.runIntervals();
+    await flushMicrotasks();
+    assert.equal(sim.fetchCalls.length, 0);
+
+    // Coming online captures baseline without showing a spurious toast
+    sim.setOnline(true);
+    await flushMicrotasks();
+    assert.equal(sim.fetchCalls.length, 1);
+    assert.equal(sim.getToast(), null);
+
+    // Later deploy shows toast
+    commit = 'sha-offline-2';
+    sim.advanceTime(65_000);
+    sim.setVisibility('visible');
+    await flushMicrotasks();
+    const toast = sim.getToast();
+    assert.ok(toast);
+
+    // Tapping update while offline must NOT reload
+    sim.setOnline(false);
+    toast.querySelectorByClass('pwa-update-toast__action').click();
+    assert.equal(sim.reloadCalls, 0, 'must not reload while offline');
+
+    // Back online -> tapping update reloads
+    sim.setOnline(true);
+    toast.querySelectorByClass('pwa-update-toast__action').click();
+    assert.equal(sim.reloadCalls, 1);
+  });
+
+  test('P18-3b: AbortController times out hanging /version.json fetch so inFlight recovers', async () => {
+    let callCount = 0;
+    const sim = createSandbox({
+      appContentReady: true,
+      fetch: (_url, init) => {
+        callCount += 1;
+        if (callCount === 1) {
+          return new Promise((_resolve, reject) => {
+            init.signal.addEventListener('abort', () => reject(new Error('Aborted')));
+          });
+        }
+        return Promise.resolve({ ok: true, async json() { return { commit: 'sha-after-timeout' }; } });
+      },
+    });
+
+    assert.equal(sim.fetchCalls.length, 1);
+    assert.ok(sim.fetchCalls[0].init.signal, 'fetch must pass AbortController signal');
+
+    // Trigger timeout -> aborts first fetch and clears inFlight
+    sim.runPendingTimeouts();
+    await flushMicrotasks();
+
+    // Next check succeeds because inFlight was reset
+    sim.advanceTime(65_000);
+    sim.setVisibility('visible');
+    await flushMicrotasks();
+    assert.equal(sim.fetchCalls.length, 2);
+  });
+
+  test('P18-3b: refreshes getRegistration() periodically when initial registration was null', async () => {
+    const sim = createSandbox({
+      appContentReady: true,
+      registration: null,
+    });
+    await flushMicrotasks();
+    assert.equal(sim.getRegistrationCalls, 1);
+    assert.equal(sim.getToast(), null);
+
+    // Registration appears later with a waiting worker
+    sim.setRegistration({
+      scope: 'https://maximos-domadios-church.web.app/',
+      waiting: {
+        scriptURL: 'https://maximos-domadios-church.web.app/flutter_service_worker.js?v=late',
+        postMessage() {},
+      },
+      update() {
+        return Promise.resolve();
+      },
+      addEventListener() {},
+    });
+
+    sim.runIntervals();
+    await flushMicrotasks();
+    assert.equal(sim.getRegistrationCalls, 2);
+    assert.ok(sim.getToast(), 'periodic getRegistration refresh must discover late waiting SW');
+  });
+
+  test('P18-3b: web/index.html coordinates #pwa-update-toast bottom offset via --install-banner-height', () => {
+    const html = readIndexHtml();
+    assert.ok(
+      html.includes('var(--install-banner-height, 0px)'),
+      '#pwa-update-toast must offset bottom by --install-banner-height',
+    );
+  });
+
+  test('P18-3b: recovers disabled update action button when connectivity drops mid-reload and returns', async () => {
+    const waiting = {
+      scriptURL: 'https://maximos-domadios-church.web.app/flutter_service_worker.js?v=9',
+      postMessage() {},
+    };
+    const sim = createSandbox({
+      appContentReady: true,
+      initialWaiting: waiting,
+    });
+    await flushMicrotasks();
+
+    const btn = sim.getToast().querySelectorByClass('pwa-update-toast__action');
+    btn.click();
+    assert.equal(btn.disabled, true, 'button disables while waiting for reload');
+
+    // Connection drops before controllerchange or fallback timer fires
+    sim.setOnline(false);
+    sim.runPendingTimeouts();
+    assert.equal(sim.reloadCalls, 0, 'must not reload while offline');
+    assert.equal(btn.disabled, false, 'button must re-enable after offline bailout');
+
+    // Connectivity returns -> user can tap Update again and reload succeeds
+    sim.setOnline(true);
+    btn.click();
+    sim.runPendingTimeouts();
+    assert.equal(sim.reloadCalls, 1, 'update action must recover when connectivity returns');
+  });
+
+  test('P18-3b: does not dismiss unrelated later deployments across sources or new SW instances', async () => {
+    // 1. Commit dismissed -> unrelated waiting SW arriving after correlation window still prompts
+    let commit = 'sha-100';
+    const sim1 = createSandbox({
+      appContentReady: true,
+      fetch: async () => ({ ok: true, async json() { return { commit }; } }),
+    });
+    await flushMicrotasks();
+    commit = 'sha-200';
+    sim1.advanceTime(65_000);
+    sim1.setVisibility('visible');
+    await flushMicrotasks();
+    sim1.getToast().querySelectorByClass('pwa-update-toast__close').click();
+    assert.equal(sim1.getToast(), null);
+
+    // 5 minutes later (outside 2-min correlation window), a new deploy SW installs
+    sim1.advanceTime(5 * 60 * 1000);
+    const stateListeners = [];
+    const laterWorker = {
+      state: 'installing',
+      scriptURL: 'https://maximos-domadios-church.web.app/flutter_service_worker.js',
+      addEventListener(type, fn) {
+        if (type === 'statechange') stateListeners.push(fn);
+      },
+      postMessage() {},
+    };
+    sim1.fireUpdateFound(laterWorker);
+    laterWorker.state = 'installed';
+    for (const fn of stateListeners) fn();
+    assert.ok(sim1.getToast(), 'later waiting SW outside correlation window must not be silently dismissed');
+
+    // 2. Dismissing a waiting SW does NOT suppress a genuinely new SW instance with the same scriptURL
+    sim1.getToast().querySelectorByClass('pwa-update-toast__close').click();
+    assert.equal(sim1.getToast(), null);
+
+    const nextListeners = [];
+    const newerWorker = {
+      state: 'installing',
+      scriptURL: 'https://maximos-domadios-church.web.app/flutter_service_worker.js',
+      addEventListener(type, fn) {
+        if (type === 'statechange') nextListeners.push(fn);
+      },
+      postMessage() {},
+    };
+    sim1.fireUpdateFound(newerWorker);
+    newerWorker.state = 'installed';
+    for (const fn of nextListeners) fn();
+    assert.ok(sim1.getToast(), 'new SW instance with same scriptURL must prompt');
+
+    // 3. Dismissing a waiting SW does NOT suppress a commit arriving after the correlation window
+    sim1.getToast().querySelectorByClass('pwa-update-toast__close').click();
+    assert.equal(sim1.getToast(), null);
+    commit = 'sha-400';
+    sim1.advanceTime(5 * 60 * 1000);
+    sim1.setVisibility('visible');
+    await flushMicrotasks();
+    assert.ok(sim1.getToast(), 'later commit outside correlation window must prompt');
   });
 });

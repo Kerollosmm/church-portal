@@ -4,12 +4,16 @@
 (function () {
   var VERSION_URL = '/version.json';
   var STORAGE_DISMISSED_KEY = 'church_portal_dismissed_update';
+  var STORAGE_DISMISSED_SW_KEY = 'church_portal_dismissed_sw';
   var STORAGE_LANG_KEY = 'church_portal_lang';
   var FCM_SCOPE_SEGMENT = '/firebase-cloud-messaging-push-scope';
   var TOAST_ID = 'pwa-update-toast';
+  var TOAST_VISIBLE_ATTR = 'data-pwa-toast-visible';
   var VISIBILITY_THROTTLE_MS = 60 * 1000;
   var POLL_INTERVAL_MS = 15 * 60 * 1000;
+  var FETCH_TIMEOUT_MS = 8000;
   var RELOAD_FALLBACK_MS = 1200;
+  var CROSS_SOURCE_DISMISS_WINDOW_MS = 2 * 60 * 1000;
   var SVG_NS = 'http://www.w3.org/2000/svg';
 
   var COPY = {
@@ -33,8 +37,13 @@
   var inFlight = false;
   var swRegistration = null;
   var waitingWorker = null;
-  var currentReleaseId = null;
-  var memoryDismissedId = null;
+  var pendingCommitId = null;
+  var pendingSwId = null;
+  var memoryDismissedCommit = null;
+  var memoryDismissedSw = null;
+  var dismissedWorker = null;
+  var dismissPendingCommitUntil = 0;
+  var dismissPendingSwUntil = 0;
   var userRequestedReload = false;
   var reloading = false;
   var reloadFallbackTimer = null;
@@ -97,25 +106,58 @@
     return readLocal(STORAGE_LANG_KEY) === 'en' ? 'en' : 'ar';
   }
 
-  function isDismissed(releaseId) {
-    if (!releaseId) return false;
-    var stored = readSession(STORAGE_DISMISSED_KEY);
-    return stored === releaseId || memoryDismissedId === releaseId;
+  function isOnline() {
+    return typeof navigator === 'undefined' || navigator.onLine !== false;
   }
 
-  function markDismissed(releaseId) {
-    if (!releaseId) return;
-    memoryDismissedId = releaseId;
-    writeSession(STORAGE_DISMISSED_KEY, releaseId);
+  function isDismissedCommit(commitId) {
+    if (!commitId) return false;
+    var stored = readSession(STORAGE_DISMISSED_KEY);
+    return stored === commitId || memoryDismissedCommit === commitId;
+  }
+
+  function markDismissedCommit(commitId) {
+    if (!commitId) return;
+    memoryDismissedCommit = commitId;
+    writeSession(STORAGE_DISMISSED_KEY, commitId);
+  }
+
+  function isDismissedSw(swId) {
+    if (!swId) return false;
+    var stored = readSession(STORAGE_DISMISSED_SW_KEY);
+    return stored === swId || memoryDismissedSw === swId;
+  }
+
+  function markDismissedSw(swId) {
+    if (!swId) return;
+    memoryDismissedSw = swId;
+    writeSession(STORAGE_DISMISSED_SW_KEY, swId);
+  }
+
+  function setToastVisibleFlag(visible) {
+    var el = document.documentElement;
+    if (!el) return;
+    invokeSafely(function () {
+      if (visible) {
+        if (typeof el.setAttribute === 'function') el.setAttribute(TOAST_VISIBLE_ATTR, '1');
+      } else if (typeof el.removeAttribute === 'function') {
+        el.removeAttribute(TOAST_VISIBLE_ATTR);
+      }
+    });
   }
 
   function reloadOnce() {
     if (reloading) return;
-    reloading = true;
     if (reloadFallbackTimer !== null) {
       clearTimeout(reloadFallbackTimer);
       reloadFallbackTimer = null;
     }
+    if (!isOnline()) {
+      userRequestedReload = false;
+      if (actionBtnEl) actionBtnEl.disabled = false;
+      return;
+    }
+    reloading = true;
     invokeSafely(function () {
       location.reload();
     });
@@ -163,6 +205,7 @@
     messageEl = null;
     actionBtnEl = null;
     dismissBtnEl = null;
+    setToastVisibleFlag(false);
   }
 
   function getWaitingWorker() {
@@ -176,7 +219,7 @@
   }
 
   function handleUpdateTap() {
-    if (reloading) return;
+    if (reloading || !isOnline()) return;
     userRequestedReload = true;
     if (actionBtnEl) actionBtnEl.disabled = true;
 
@@ -192,7 +235,20 @@
   }
 
   function handleDismissTap() {
-    markDismissed(currentReleaseId);
+    var ts = now();
+    if (pendingCommitId) markDismissedCommit(pendingCommitId);
+    if (pendingSwId) {
+      markDismissedSw(pendingSwId);
+      dismissedWorker = getWaitingWorker();
+    }
+    if (pendingCommitId && !pendingSwId) {
+      dismissPendingSwUntil = ts + CROSS_SOURCE_DISMISS_WINDOW_MS;
+    }
+    if (pendingSwId && !pendingCommitId) {
+      dismissPendingCommitUntil = ts + CROSS_SOURCE_DISMISS_WINDOW_MS;
+    }
+    pendingCommitId = null;
+    pendingSwId = null;
     hideToast();
   }
 
@@ -265,10 +321,7 @@
     return aside;
   }
 
-  function showToast(releaseId) {
-    if (!releaseId || isDismissed(releaseId)) return;
-    currentReleaseId = releaseId;
-
+  function showToast() {
     if (toastEl) {
       applyToastCopy();
       return;
@@ -281,6 +334,7 @@
     var aside = buildToastElements();
     applyToastCopy();
     root.appendChild(aside);
+    setToastVisibleFlag(true);
     startLangObserver();
   }
 
@@ -298,11 +352,44 @@
   }
 
   function fetchVersionCommit() {
-    if (typeof fetch !== 'function') return Promise.resolve(null);
-    return fetch(VERSION_URL, { cache: 'no-store' })
+    if (typeof fetch !== 'function' || !isOnline()) return Promise.resolve(null);
+    var controller = typeof AbortController === 'function' ? new AbortController() : null;
+    var timeoutId = null;
+    var init = { cache: 'no-store' };
+    if (controller) {
+      init.signal = controller.signal;
+      if (typeof setTimeout === 'function') {
+        timeoutId = setTimeout(function () {
+          invokeSafely(function () {
+            controller.abort();
+          });
+        }, FETCH_TIMEOUT_MS);
+      }
+    }
+    function clearFetchTimer() {
+      if (timeoutId !== null && typeof clearTimeout === 'function') {
+        clearTimeout(timeoutId);
+        timeoutId = null;
+      }
+    }
+    return fetch(VERSION_URL, init)
       .then(parseVersionResponse)
       .then(extractCommitSha)
-      .catch(returnNull);
+      .catch(returnNull)
+      .then(function (commit) {
+        clearFetchTimer();
+        return commit;
+      });
+  }
+
+  function consumeCrossSourceCommitDismissal(commit) {
+    if (dismissPendingCommitUntil <= 0) return false;
+    var withinWindow = now() <= dismissPendingCommitUntil;
+    var sameWaiting = dismissedWorker !== null && getWaitingWorker() === dismissedWorker;
+    dismissPendingCommitUntil = 0;
+    if (!withinWindow || !sameWaiting) return false;
+    markDismissedCommit(commit);
+    return true;
   }
 
   function handleFetchedCommit(commit, isBaseline) {
@@ -311,13 +398,15 @@
       baselineCommit = commit;
       return;
     }
-    if (!isBaseline && commit !== baselineCommit) {
-      showToast(commit);
-    }
+    if (isBaseline || commit === baselineCommit || isDismissedCommit(commit)) return;
+    if (consumeCrossSourceCommitDismissal(commit)) return;
+    dismissPendingSwUntil = 0;
+    pendingCommitId = commit;
+    showToast();
   }
 
   function checkVersion(isBaseline) {
-    if (inFlight) return Promise.resolve();
+    if (inFlight || !isOnline()) return Promise.resolve();
     inFlight = true;
     lastCheckAt = now();
     return fetchVersionCommit()
@@ -335,11 +424,28 @@
       Boolean(navigator.serviceWorker && navigator.serviceWorker.controller);
   }
 
+  function consumeCrossSourceSwDismissal(swId, worker) {
+    if (dismissPendingSwUntil <= 0) return false;
+    var withinWindow = now() <= dismissPendingSwUntil;
+    dismissPendingSwUntil = 0;
+    if (!withinWindow) return false;
+    markDismissedSw(swId);
+    dismissedWorker = worker;
+    return true;
+  }
+
   function announceWaitingWorker(worker) {
     if (!worker || !hasActiveController()) return;
     waitingWorker = worker;
     var scriptUrl = typeof worker.scriptURL === 'string' ? worker.scriptURL.trim() : '';
-    showToast(scriptUrl || 'sw-waiting');
+    var swId = scriptUrl || 'sw-waiting';
+    var isSameDismissedWorker = dismissedWorker === null || worker === dismissedWorker;
+    if (isSameDismissedWorker && isDismissedSw(swId)) return;
+    if (consumeCrossSourceSwDismissal(swId, worker)) return;
+    dismissPendingCommitUntil = 0;
+    dismissedWorker = null;
+    pendingSwId = swId;
+    showToast();
   }
 
   function isFcmRegistration(reg) {
@@ -361,12 +467,13 @@
 
   function watchRegistration(reg) {
     if (!reg || isFcmRegistration(reg)) return;
+    var isNewReg = swRegistration !== reg;
     swRegistration = reg;
 
     if (reg.waiting) {
       announceWaitingWorker(reg.waiting);
     }
-    if (typeof reg.addEventListener === 'function') {
+    if (isNewReg && typeof reg.addEventListener === 'function') {
       reg.addEventListener('updatefound', onRegistrationUpdateFound);
     }
   }
@@ -393,11 +500,23 @@
   }
 
   function triggerSwUpdate() {
-    if (!swRegistration || typeof swRegistration.update !== 'function') return;
+    if (!isOnline() || !swRegistration || typeof swRegistration.update !== 'function') return;
     var result = invokeSafely(function () {
       return swRegistration.update();
     });
     Promise.resolve(result).catch(noop);
+  }
+
+  function refreshRegistration() {
+    if (!isOnline() || typeof navigator === 'undefined' || !navigator.serviceWorker) return;
+    if (!swRegistration) {
+      queryRegistration(navigator.serviceWorker);
+      return;
+    }
+    if (swRegistration.waiting) {
+      announceWaitingWorker(swRegistration.waiting);
+    }
+    triggerSwUpdate();
   }
 
   function isDocumentVisible() {
@@ -405,15 +524,30 @@
   }
 
   function onVisibilityChange() {
-    if (!isDocumentVisible()) return;
+    if (!isDocumentVisible() || !isOnline()) return;
     if (now() - lastCheckAt < VISIBILITY_THROTTLE_MS) return;
-    void checkVersion(false);
-    triggerSwUpdate();
+    void checkVersion(baselineCommit === null);
+    refreshRegistration();
   }
 
   function onPollTick() {
-    if (!isDocumentVisible()) return;
-    void checkVersion(false);
+    if (!isDocumentVisible() || !isOnline()) return;
+    void checkVersion(baselineCommit === null);
+    refreshRegistration();
+  }
+
+  function onOnline() {
+    if (!isOnline()) return;
+    if (!reloading && reloadFallbackTimer === null && actionBtnEl && actionBtnEl.disabled) {
+      userRequestedReload = false;
+      actionBtnEl.disabled = false;
+    }
+    if (baselineCommit === null) {
+      void checkVersion(true);
+    } else if (isDocumentVisible() && now() - lastCheckAt >= VISIBILITY_THROTTLE_MS) {
+      void checkVersion(false);
+    }
+    refreshRegistration();
   }
 
   function start() {
@@ -425,6 +559,9 @@
 
     if (typeof document.addEventListener === 'function') {
       document.addEventListener('visibilitychange', onVisibilityChange);
+    }
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('online', onOnline);
     }
     if (typeof setInterval === 'function') {
       setInterval(onPollTick, POLL_INTERVAL_MS);

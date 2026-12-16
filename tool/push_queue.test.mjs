@@ -1399,4 +1399,43 @@ function _makeCheckpointFetch(state) {
     assert.deepEqual(currentOps, [{ op: 'batchAdd', topic: 'web_announcements_ar' }]);
     assert.equal(queueDocs.size, 0, 'doc should complete and be deleted on Run 2');
   });
+
+  test('prevToken cleanup includes dropped reminder topics (e.g. unsubscribeAll after rotation)', async () => {
+    const newTok = 'tok-new-drop-clean-' + 'n'.repeat(100);
+    const oldTok = 'tok-old-drop-clean-' + 'o'.repeat(100);
+    const droppedTopic = 'web_rem_lit-sun_60_ar';
+    const queueDocs = new Map([
+      ['q-drop-prev', {
+        id: 'q-drop-prev',
+        data: {
+          token: newTok,
+          prevToken: oldTok,
+          want: [],
+          rem: '',
+          drop: droppedTopic,
+          createdAt: '2026-12-09T11:50:00Z',
+        },
+      }],
+    ]);
+
+    const removedByTopic = new Map();
+    const fetchImpl = _makeFairQueueFetch({
+      queueDocs,
+      existingTopics: { [droppedTopic]: true },
+      onIidOp: ({ op, topic, tokens }) => {
+        if (op === 'batchRemove') {
+          const set = removedByTopic.get(topic) || new Set();
+          for (const t of tokens) set.add(t);
+          removedByTopic.set(topic, set);
+        }
+        return null;
+      },
+    });
+
+    await _runDrainWithSa(fetchImpl, '2026-12-09T12:00:00Z');
+    assert.equal(queueDocs.size, 0, 'queue doc should complete cleanly');
+    const removedTokens = removedByTopic.get(droppedTopic);
+    assert.ok(removedTokens && removedTokens.has(newTok), 'current token must unsubscribe dropped topic');
+    assert.ok(removedTokens && removedTokens.has(oldTok), 'prevToken must also unsubscribe dropped topic');
+  });
 });

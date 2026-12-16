@@ -15,3 +15,5 @@ void Function() listenInstallChanges(void Function() onChange) => () {};
 
 /// Nothing to preload here.
 Future<void> initInstallStore() async {}
+
+void setInstallBannerBottomInset(double heightPx) {}

@@ -6,6 +6,11 @@ import 'install_env_stub.dart'
 /// synchronous; a no-op on the web (`localStorage` is synchronous already).
 Future<void> initInstallStore() => impl.initInstallStore();
 
+/// Coordinates bottom-overlay spacing on web by exposing the visible
+/// [InstallBanner] height to CSS (`--install-banner-height`) so `#pwa-update-toast`
+/// floats cleanly above it without colliding (ADR-213). No-op on non-web targets.
+void setInstallBannerBottomInset(double heightPx) => impl.setInstallBannerBottomInset(heightPx);
+
 /// Storage key in localStorage for install banner dismiss date.
 const installStorageKey = 'church_portal_install';
 

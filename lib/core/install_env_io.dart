@@ -66,3 +66,5 @@ void removeStorageKey(String key) {
 }
 
 void Function() listenInstallChanges(void Function() onChange) => () {};
+
+void setInstallBannerBottomInset(double heightPx) {}

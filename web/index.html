@@ -201,7 +201,7 @@
     }
     #pwa-update-toast {
       position: fixed;
-      bottom: calc(20px + env(safe-area-inset-bottom, 0px));
+      bottom: calc(20px + var(--install-banner-height, 0px) + env(safe-area-inset-bottom, 0px));
       left: 50%;
       transform: translateX(-50%);
       width: calc(100% - 32px);
@@ -219,6 +219,7 @@
       justify-content: space-between;
       gap: 10px;
       font-family: "IBM Plex Sans Arabic", system-ui, -apple-system, "Segoe UI", Tahoma, sans-serif;
+      transition: bottom 0.2s ease;
       animation: pwa-toast-in 0.24s cubic-bezier(0.22, 1, 0.36, 1);
     }
     .pwa-update-toast__message {
@@ -298,7 +299,7 @@
       #splash { transition: none; }
       #splash .seal { animation: none; }
       #splash .progress-bar { animation: none; width: 100%; transform: none; background: #C9963F; }
-      #pwa-update-toast { animation: none; }
+      #pwa-update-toast { animation: none; transition: none; }
       .pwa-update-toast__action, .pwa-update-toast__close { transition: none; }
     }
   </style>
@@ -324,7 +325,7 @@
        and the initial route is not /admin. Because Firebase Hosting is not proxied through
        Cloudflare, SPA transitions into /admin after entering on a public route cannot be blocked
        by proxy Rules and should be filtered in the Cloudflare dashboard when viewing reports. -->
-  <script id="cf-web-analytics" src="cf_analytics.js" defer></script>
+  <script id="cf-web-analytics" src="cf_analytics.js" defer data-optional="1"></script>
   <script src="pwa_update.js" defer data-optional="1"></script>
 </body>
 </html>
