@@ -645,7 +645,8 @@ describe('web/pwa_update.js external update detector and toast', () => {
     assert.equal(sim1.getToast(), null, 'waiting SW for same dismissed deploy must not re-open toast');
     assert.equal(
       sim1.sessionStorage.getItem('church_portal_dismissed_sw'),
-      'https://maximos-domadios-church.web.app/flutter_service_worker.js?v=200',
+      null,
+      'must not persist scriptURL as a worker version in sessionStorage',
     );
 
     // 2. SW toast dismissed first -> matching /version.json commit does not re-pop, newer commit does
@@ -869,5 +870,83 @@ describe('web/pwa_update.js external update detector and toast', () => {
     sim1.setVisibility('visible');
     await flushMicrotasks();
     assert.ok(sim1.getToast(), 'later commit outside correlation window must prompt');
+  });
+
+  test('P18-3b: retries a failed version check immediately after reconnect', async () => {
+    let shouldFail = false;
+    let commit = 'sha-100';
+    const sim = createSandbox({
+      appContentReady: true,
+      fetch: async () => {
+        if (shouldFail) return { ok: false, status: 503, async json() { return {}; } };
+        return { ok: true, async json() { return { commit }; } };
+      },
+    });
+    await flushMicrotasks();
+    assert.equal(sim.fetchCalls.length, 1);
+
+    // Failed check while tab becomes visible
+    shouldFail = true;
+    sim.advanceTime(65_000);
+    sim.setVisibility('visible');
+    await flushMicrotasks();
+    assert.equal(sim.fetchCalls.length, 2);
+    assert.equal(sim.getToast(), null);
+
+    // Reconnect within < 60s throttle window must still retry the failed check
+    shouldFail = false;
+    commit = 'sha-200';
+    sim.advanceTime(10_000);
+    sim.setOnline(true);
+    await flushMicrotasks();
+    assert.equal(sim.fetchCalls.length, 3);
+    assert.ok(sim.getToast(), 'failed version check must retry on online recovery');
+  });
+
+  test('P18-3b: does not suppress waiting SW when release changed or dismiss new commit from earlier worker', async () => {
+    // 1. Dismiss commit sha-200, then sha-300 is observed -> waiting SW must not be suppressed
+    let commit = 'sha-100';
+    const sim1 = createSandbox({
+      appContentReady: true,
+      fetch: async () => ({ ok: true, async json() { return { commit }; } }),
+    });
+    await flushMicrotasks();
+    commit = 'sha-200';
+    sim1.advanceTime(65_000);
+    sim1.setVisibility('visible');
+    await flushMicrotasks();
+    sim1.getToast().querySelectorByClass('pwa-update-toast__close').click();
+
+    commit = 'sha-300';
+    sim1.advanceTime(65_000);
+    sim1.setVisibility('visible');
+    await flushMicrotasks();
+    assert.ok(sim1.getToast());
+
+    // 2. Dismiss earlier waiting worker -> baseline check confirms sha-100 -> new commit within window must NOT be dismissed
+    let commit2 = 'sha-100';
+    const sim2 = createSandbox({
+      appContentReady: true,
+      initialWaiting: {
+        scriptURL: 'https://maximos-domadios-church.web.app/flutter_service_worker.js',
+        postMessage() {},
+      },
+      fetch: async () => ({ ok: true, async json() { return { commit: commit2 }; } }),
+    });
+    await flushMicrotasks();
+    sim2.getToast().querySelectorByClass('pwa-update-toast__close').click();
+    assert.equal(sim2.getToast(), null);
+
+    // Non-baseline poll still reports sha-100 -> clears earlier-worker cross-source dismissal
+    sim2.advanceTime(65_000);
+    sim2.setVisibility('visible');
+    await flushMicrotasks();
+    assert.equal(sim2.getToast(), null);
+
+    // Brand new commit arrives within original 2-min window -> must prompt
+    commit2 = 'sha-200';
+    sim2.runIntervals();
+    await flushMicrotasks();
+    assert.ok(sim2.getToast(), 'new commit must not be dismissed based on earlier worker');
   });
 });

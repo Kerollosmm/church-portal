@@ -85,12 +85,13 @@ class WebPushRepository {
 
   /// Returns a shared repository coordinated for [env] so [AppShell] and
   /// [NotificationsPage] serialize flushes and localStorage writes safely.
-  static WebPushRepository sharedFor(PushEnv env) {
+  static WebPushRepository sharedFor(PushEnv env, {DateTime Function()? now}) {
     final existing = _sharedInstance;
     if (existing != null && !existing._disposed && identical(_sharedEnv, env)) {
+      if (now != null) existing._now = now;
       return existing;
     }
-    final created = WebPushRepository(pushEnv: env);
+    final created = WebPushRepository(pushEnv: env, now: now);
     _sharedInstance = created;
     _sharedEnv = env;
     return created;
@@ -110,6 +111,7 @@ class WebPushRepository {
   final bool enableRetryTimer;
   final Duration retryBaseDelay;
   final Duration httpRetryDelay;
+  DateTime Function() _now;
 
   Timer? _debounceTimer;
   Timer? _retryTimer;
@@ -137,12 +139,14 @@ class WebPushRepository {
     this._fetchServerDate,
     this._httpClient,
     String? workerUrl,
+    DateTime Function()? now,
     this.enableRetryTimer = kIsWeb,
     this.retryBaseDelay = const Duration(seconds: 15),
     this.httpRetryDelay = const Duration(milliseconds: 500),
   })  : pushEnv = pushEnv ?? const PlatformPushEnv(),
         _batchWriter = batchWriter ?? debugBatchWriter,
-        _workerUrl = (workerUrl ?? AppConfig.resolvedPushQueueWorkerUrl).trim() {
+        _workerUrl = (workerUrl ?? AppConfig.resolvedPushQueueWorkerUrl).trim(),
+        _now = now ?? DateTime.now {
     _loadState();
   }
 
@@ -265,7 +269,7 @@ class WebPushRepository {
       prefs: prefs,
       currentReminders: reminders,
       previousRemTopics: _syncedRem.toSet(),
-      now: DateTime.now().toUtc(),
+      now: _now().toUtc(),
       previousSyncedToken: _pendingPrevToken,
       currentToken: _syncedToken!,
     );
@@ -376,7 +380,7 @@ class WebPushRepository {
       _pendingPrevToken = null;
     }
     _pendingSync = _pendingPrevToken != null || _prefsVersion != prefsVersion;
-    _lastSyncedAt = DateTime.now().toUtc().toIso8601String();
+    _lastSyncedAt = _now().toUtc().toIso8601String();
     _saveState();
   }
 
@@ -393,7 +397,7 @@ class WebPushRepository {
       prefs: prefs,
       currentReminders: _lastReminders,
       previousRemTopics: _syncedRem.toSet(),
-      now: DateTime.now().toUtc(),
+      now: _now().toUtc(),
       previousSyncedToken: prevToken,
       currentToken: token,
     );
@@ -466,7 +470,7 @@ class WebPushRepository {
   }) async {
     if (_syncedToken == null || permission != 'granted') return;
 
-    final now = DateTime.now().toUtc();
+    final now = _now().toUtc();
     if (!_isTokenRefreshDue(now)) return;
 
     _lastTokenRefreshCheck = now.toIso8601String();
@@ -551,7 +555,7 @@ class WebPushRepository {
       final parsed = parseHttpDate(dateHdr);
       if (parsed != null) return parsed;
     } catch (_) {}
-    return DateTime.now().toUtc();
+    return _now().toUtc();
   }
 
   /// Executes the subscription sync write.
@@ -579,7 +583,7 @@ class WebPushRepository {
       return _postToWorkerWithRetry(payload);
     }
 
-    final qid = 'q${DateTime.now().millisecondsSinceEpoch}${math.Random().nextInt(999999).toString().padLeft(6, '0')}';
+    final qid = 'q${_now().millisecondsSinceEpoch}${math.Random().nextInt(999999).toString().padLeft(6, '0')}';
 
     final queueData = <String, dynamic>{
       ...payload,
@@ -587,7 +591,7 @@ class WebPushRepository {
     };
 
     // Attempt 1: Normal path with local UTC day and increment(1)
-    final localUtc = DateTime.now().toUtc();
+    final localUtc = _now().toUtc();
     final localDayInt = localUtc.year * 10000 + localUtc.month * 100 + localUtc.day;
 
     try {

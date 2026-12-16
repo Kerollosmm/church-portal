@@ -4,7 +4,6 @@
 (function () {
   var VERSION_URL = '/version.json';
   var STORAGE_DISMISSED_KEY = 'church_portal_dismissed_update';
-  var STORAGE_DISMISSED_SW_KEY = 'church_portal_dismissed_sw';
   var STORAGE_LANG_KEY = 'church_portal_lang';
   var FCM_SCOPE_SEGMENT = '/firebase-cloud-messaging-push-scope';
   var TOAST_ID = 'pwa-update-toast';
@@ -33,17 +32,19 @@
 
   var started = false;
   var baselineCommit = null;
+  var lastFetchedCommit = null;
   var lastCheckAt = 0;
+  var lastCheckFailed = false;
   var inFlight = false;
   var swRegistration = null;
   var waitingWorker = null;
   var pendingCommitId = null;
-  var pendingSwId = null;
+  var pendingSw = false;
   var memoryDismissedCommit = null;
-  var memoryDismissedSw = null;
   var dismissedWorker = null;
   var dismissPendingCommitUntil = 0;
   var dismissPendingSwUntil = 0;
+  var dismissPendingSwCommit = null;
   var userRequestedReload = false;
   var reloading = false;
   var reloadFallbackTimer = null;
@@ -120,18 +121,6 @@
     if (!commitId) return;
     memoryDismissedCommit = commitId;
     writeSession(STORAGE_DISMISSED_KEY, commitId);
-  }
-
-  function isDismissedSw(swId) {
-    if (!swId) return false;
-    var stored = readSession(STORAGE_DISMISSED_SW_KEY);
-    return stored === swId || memoryDismissedSw === swId;
-  }
-
-  function markDismissedSw(swId) {
-    if (!swId) return;
-    memoryDismissedSw = swId;
-    writeSession(STORAGE_DISMISSED_SW_KEY, swId);
   }
 
   function setToastVisibleFlag(visible) {
@@ -237,18 +226,16 @@
   function handleDismissTap() {
     var ts = now();
     if (pendingCommitId) markDismissedCommit(pendingCommitId);
-    if (pendingSwId) {
-      markDismissedSw(pendingSwId);
-      dismissedWorker = getWaitingWorker();
-    }
-    if (pendingCommitId && !pendingSwId) {
+    if (pendingSw) dismissedWorker = getWaitingWorker();
+    if (pendingCommitId && !pendingSw) {
+      dismissPendingSwCommit = pendingCommitId;
       dismissPendingSwUntil = ts + CROSS_SOURCE_DISMISS_WINDOW_MS;
     }
-    if (pendingSwId && !pendingCommitId) {
+    if (pendingSw && !pendingCommitId) {
       dismissPendingCommitUntil = ts + CROSS_SOURCE_DISMISS_WINDOW_MS;
     }
     pendingCommitId = null;
-    pendingSwId = null;
+    pendingSw = false;
     hideToast();
   }
 
@@ -382,6 +369,11 @@
       });
   }
 
+  function clearPendingSwDismissal() {
+    dismissPendingSwUntil = 0;
+    dismissPendingSwCommit = null;
+  }
+
   function consumeCrossSourceCommitDismissal(commit) {
     if (dismissPendingCommitUntil <= 0) return false;
     var withinWindow = now() <= dismissPendingCommitUntil;
@@ -394,13 +386,18 @@
 
   function handleFetchedCommit(commit, isBaseline) {
     if (!commit) return;
+    lastFetchedCommit = commit;
     if (baselineCommit === null) {
       baselineCommit = commit;
       return;
     }
-    if (isBaseline || commit === baselineCommit || isDismissedCommit(commit)) return;
+    if (isBaseline) return;
+    if (commit === baselineCommit || isDismissedCommit(commit)) {
+      dismissPendingCommitUntil = 0;
+      return;
+    }
     if (consumeCrossSourceCommitDismissal(commit)) return;
-    dismissPendingSwUntil = 0;
+    clearPendingSwDismissal();
     pendingCommitId = commit;
     showToast();
   }
@@ -411,9 +408,12 @@
     lastCheckAt = now();
     return fetchVersionCommit()
       .then(function (commit) {
+        lastCheckFailed = !commit;
         handleFetchedCommit(commit, isBaseline);
       })
-      .catch(noop)
+      .catch(function () {
+        lastCheckFailed = true;
+      })
       .then(function () {
         inFlight = false;
       });
@@ -424,12 +424,14 @@
       Boolean(navigator.serviceWorker && navigator.serviceWorker.controller);
   }
 
-  function consumeCrossSourceSwDismissal(swId, worker) {
+  function consumeCrossSourceSwDismissal(worker) {
     if (dismissPendingSwUntil <= 0) return false;
     var withinWindow = now() <= dismissPendingSwUntil;
-    dismissPendingSwUntil = 0;
-    if (!withinWindow) return false;
-    markDismissedSw(swId);
+    var matchesRelease = !pendingCommitId &&
+      dismissPendingSwCommit !== null &&
+      lastFetchedCommit === dismissPendingSwCommit;
+    clearPendingSwDismissal();
+    if (!withinWindow || !matchesRelease) return false;
     dismissedWorker = worker;
     return true;
   }
@@ -437,14 +439,11 @@
   function announceWaitingWorker(worker) {
     if (!worker || !hasActiveController()) return;
     waitingWorker = worker;
-    var scriptUrl = typeof worker.scriptURL === 'string' ? worker.scriptURL.trim() : '';
-    var swId = scriptUrl || 'sw-waiting';
-    var isSameDismissedWorker = dismissedWorker === null || worker === dismissedWorker;
-    if (isSameDismissedWorker && isDismissedSw(swId)) return;
-    if (consumeCrossSourceSwDismissal(swId, worker)) return;
+    if (dismissedWorker !== null && worker === dismissedWorker) return;
+    if (consumeCrossSourceSwDismissal(worker)) return;
     dismissPendingCommitUntil = 0;
     dismissedWorker = null;
-    pendingSwId = swId;
+    pendingSw = true;
     showToast();
   }
 
@@ -536,6 +535,11 @@
     refreshRegistration();
   }
 
+  function shouldRecheckOnOnline() {
+    if (!isDocumentVisible()) return false;
+    return lastCheckFailed || now() - lastCheckAt >= VISIBILITY_THROTTLE_MS;
+  }
+
   function onOnline() {
     if (!isOnline()) return;
     if (!reloading && reloadFallbackTimer === null && actionBtnEl && actionBtnEl.disabled) {
@@ -544,7 +548,7 @@
     }
     if (baselineCommit === null) {
       void checkVersion(true);
-    } else if (isDocumentVisible() && now() - lastCheckAt >= VISIBILITY_THROTTLE_MS) {
+    } else if (shouldRecheckOnOnline()) {
       void checkVersion(false);
     }
     refreshRegistration();

@@ -1213,7 +1213,10 @@ function _makeCheckpointFetch(state) {
     }
   }
 
-  function _makeFairQueueFetch({ queueDocs, activeEventKeys = null, onIidOp }) {
+  function _makeFairQueueFetch({ queueDocs, activeEventKeys = null, existingTopics = null, onIidOp }) {
+    const topicsEntry = existingTopics
+      ? { found: { name: 'projects/p/databases/(default)/documents/meta/push_topics', fields: toFirestoreFields({ topics: existingTopics }) } }
+      : { missing: 'projects/p/databases/(default)/documents/meta/push_topics' };
     const planEntry = activeEventKeys
       ? { found: { name: 'projects/p/databases/(default)/documents/meta/push_plan', fields: toFirestoreFields({ activeEventKeys }) } }
       : { missing: 'projects/p/databases/(default)/documents/meta/push_plan' };
@@ -1229,7 +1232,7 @@ function _makeCheckpointFetch(state) {
       }
       if (url.includes(':batchGet')) {
         return new Response(JSON.stringify([
-          { missing: 'projects/p/databases/(default)/documents/meta/push_topics' },
+          topicsEntry,
           planEntry,
         ]), { status: 200 });
       }
