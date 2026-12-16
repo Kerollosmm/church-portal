@@ -100,7 +100,9 @@ class WorkerAssistantModel implements AssistantModel, AssistantQuotaAware, Assis
       return left.isNegative ? Duration.zero : left;
     }
 
+    final trimmedModel = model.trim();
     final payloadBytes = utf8.encode(jsonEncode({
+      if (trimmedModel.isNotEmpty) 'model': trimmedModel,
       'history': [
         for (final t in history) {'user': t.user, 'text': t.text},
       ],
