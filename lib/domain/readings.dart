@@ -3,39 +3,29 @@ import 'rules.dart' show toArabicDigits;
 
 export 'bidi.dart' show formatBidiScriptureRef;
 
-/// Vertical spacing mode for Katameros passage body text.
 enum ReadingSpacing { paragraph, line }
 
-/// A single scripture verse with an optional verse number.
 class ReadingVerse {
   final String? number;
   final String text;
   const ReadingVerse({this.number, required this.text});
-
   factory ReadingVerse.fromJson(Map<String, dynamic> json) {
     final n = _cleanApiText(json['number']?.toString());
     return ReadingVerse(number: n.isEmpty ? null : n, text: _cleanApiText(json['text']));
   }
-
   Map<String, dynamic> toJson() => {if (number != null && number!.isNotEmpty) 'number': number, 'text': text};
 }
 
 final RegExp _inlineVerseRe = RegExp(r'(?:^|\s)(?:\(([0-9٠-٩]{1,3})\)|\[([0-9٠-٩]{1,3})\])\s*');
 
-/// Formats a verse number in Arabic-Indic digits when [arabic] is true, else Latin digits.
 String formatVerseNumber(String number, {required bool arabic}) {
-  const ar = '٠١٢٣٤٥٦٧٨٩';
-  final latin = number.trim().split('').map((c) {
-    final i = ar.indexOf(c);
-    return i >= 0 ? '$i' : c;
-  }).join();
+  final latin = number.trim().replaceAllMapped(RegExp(r'[٠-٩]'), (m) => '${m.group(0)!.codeUnitAt(0) - 0x0660}');
   return arabic ? toArabicDigits(latin) : latin;
 }
 
 ReadingVerse? _verseAt(String raw, List<RegExpMatch> matches, int i) {
   final m = matches[i];
-  final end = i + 1 < matches.length ? matches[i + 1].start : raw.length;
-  final body = raw.substring(m.end, end).trim();
+  final body = raw.substring(m.end, i + 1 < matches.length ? matches[i + 1].start : raw.length).trim();
   if (body.isEmpty) return null;
   final numStr = (m.group(1) ?? m.group(2) ?? '').trim();
   return ReadingVerse(number: numStr.isEmpty ? null : numStr, text: body);
@@ -43,11 +33,9 @@ ReadingVerse? _verseAt(String raw, List<RegExpMatch> matches, int i) {
 
 List<ReadingVerse> _parseInlineVerses(String raw, List<RegExpMatch> matches) {
   final lead = raw.substring(0, matches.first.start).trim();
-  final numbered = Iterable<int>.generate(matches.length).map((i) => _verseAt(raw, matches, i)).nonNulls;
-  return [if (lead.isNotEmpty) ReadingVerse(text: lead), ...numbered];
+  return [if (lead.isNotEmpty) ReadingVerse(text: lead), ...Iterable<int>.generate(matches.length).map((i) => _verseAt(raw, matches, i)).nonNulls];
 }
 
-/// Parses structured or inline-numbered verses from [item], falling back to unnumbered paragraphs.
 List<ReadingVerse> parseReadingVerses(ReadingItem item, {required bool isAr}) {
   if (item.verses.isNotEmpty && (isAr || item.textEn.isEmpty)) return item.verses;
   final raw = item.text(isAr).trim();
@@ -55,8 +43,7 @@ List<ReadingVerse> parseReadingVerses(ReadingItem item, {required bool isAr}) {
   final matches = _inlineVerseRe.allMatches(raw).toList();
   final inline = matches.length >= 2 ? _parseInlineVerses(raw, matches) : const <ReadingVerse>[];
   if (inline.isNotEmpty) return List.unmodifiable(inline);
-  final paragraphs = raw.split(RegExp(r'\n+')).map((l) => l.trim()).where((l) => l.isNotEmpty);
-  return List.unmodifiable(paragraphs.map((text) => ReadingVerse(text: text)));
+  return List.unmodifiable(raw.split(RegExp(r'\n+')).map((l) => l.trim()).where((l) => l.isNotEmpty).map((t) => ReadingVerse(text: t)));
 }
 
 /// English Bible book names (1..66) matching `tool/fetch_readings.js`
@@ -512,13 +499,9 @@ class ReadingItem {
 
   factory ReadingItem.fromJson(Map<String, dynamic> json) {
     final rawVerses = json['verses'];
-    final parsedVerses = <ReadingVerse>[];
-    if (rawVerses is List) {
-      for (final rv in rawVerses) {
-        final v = ReadingVerse.fromJson(_asStringMap(rv));
-        if (v.text.isNotEmpty) parsedVerses.add(v);
-      }
-    }
+    final parsedVerses = rawVerses is List
+        ? rawVerses.map((rv) => ReadingVerse.fromJson(_asStringMap(rv))).where((v) => v.text.isNotEmpty).toList()
+        : const <ReadingVerse>[];
     return ReadingItem(
       kind: json['kind'] as String? ?? 'other',
       titleAr: json['titleAr'] as String? ?? '',
@@ -559,8 +542,6 @@ class ReadingsOutlineEntry {
 
   /// Owning section key (`vespers`, `matins`, `liturgy`, `other`).
   final String sectionKey;
-
-  /// Owning section anchor ID (e.g. `section_liturgy`, `section_liturgy_1`).
   final String? sectionId;
 
   /// Index within [ReadingsSection.readings], or `null` when targeting the
@@ -584,7 +565,6 @@ class ReadingsOutlineEntry {
   });
 
   String get sectionAnchorId => sectionId ?? id;
-
   bool get isSectionHeader => readingIndex == null;
 
   String label(bool isAr) {

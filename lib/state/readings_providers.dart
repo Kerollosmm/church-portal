@@ -22,20 +22,17 @@ final readingsStoreProvider = Provider<ReadingsStore>((ref) {
   return store;
 });
 
-/// Local dark reading mode state for `/readings` (ADR-220; does not rewrite global theme).
+/// Local dark reading mode & verse spacing state for `/readings` (ADR-220).
 class ReadingDarkModeNotifier extends Notifier<bool> {
-  @override
-  bool build() => false;
+  @override bool build() => false;
   void toggle() => state = !state;
   void setDark(bool value) => state = value;
 }
 
 final readingDarkModeProvider = NotifierProvider<ReadingDarkModeNotifier, bool>(ReadingDarkModeNotifier.new);
 
-/// Local verse/line spacing preference for Katameros passages (ADR-220).
 class ReadingSpacingNotifier extends Notifier<ReadingSpacing> {
-  @override
-  ReadingSpacing build() => ReadingSpacing.paragraph;
+  @override ReadingSpacing build() => ReadingSpacing.paragraph;
   void toggle() => state = state == ReadingSpacing.paragraph ? ReadingSpacing.line : ReadingSpacing.paragraph;
   void setSpacing(ReadingSpacing value) => state = value;
 }
