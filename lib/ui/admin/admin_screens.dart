@@ -2107,9 +2107,18 @@ class _MessagesScreenState extends State<MessagesScreen> {
   }
 
   Future<void> _editNotes(BuildContext context, AdminDoc d, String current) async {
-    final text = await showDialog<String>(context: context, builder: (_) => _NotesDialog(initial: current));
-    if (text == null || text == current || !context.mounted) return;
-    await _update(context, d, {'adminNotes': text});
+    await showDialog<void>(
+      context: context,
+      builder: (_) => _NotesDialog(
+        initial: current,
+        onSave: (text) => widget.repo.updateFresh(
+          'contact_messages',
+          d.id,
+          {'adminNotes': text},
+          expectedUpdatedAt: d.updatedAt,
+        ),
+      ),
+    );
   }
 
   Future<void> _update(BuildContext context, AdminDoc d, Map<String, dynamic> data) async {
@@ -2157,10 +2166,12 @@ class _MessagesScreenState extends State<MessagesScreen> {
 }
 
 /// Internal notes editor (owns its controller, so it outlives the closing
-/// animation).
+/// animation). Keeps the dialog open while saving so a freshness-check or
+/// network failure never discards the admin's entered notes.
 class _NotesDialog extends StatefulWidget {
   final String initial;
-  const _NotesDialog({required this.initial});
+  final Future<void> Function(String text) onSave;
+  const _NotesDialog({required this.initial, required this.onSave});
 
   @override
   State<_NotesDialog> createState() => _NotesDialogState();
@@ -2168,6 +2179,8 @@ class _NotesDialog extends StatefulWidget {
 
 class _NotesDialogState extends State<_NotesDialog> {
   late final _ctl = TextEditingController(text: widget.initial);
+  bool _saving = false;
+  String? _error;
 
   @override
   void dispose() {
@@ -2175,20 +2188,76 @@ class _NotesDialogState extends State<_NotesDialog> {
     super.dispose();
   }
 
+  Future<void> _save() async {
+    if (_saving) return;
+    final text = _ctl.text.trim();
+    if (text == widget.initial) {
+      Navigator.pop(context);
+      return;
+    }
+    final isAr = context.isAr;
+    final failed = context.tr('saveFailed', {'e': '{e}'});
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      await widget.onSave(text);
+      if (mounted) Navigator.pop(context);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _saving = false;
+        _error = failed.replaceAll('{e}', formatAdminError(e, isAr: isAr));
+      });
+    }
+  }
+
   @override
-  Widget build(BuildContext context) => AlertDialog(
-        title: Text(context.tr('adminNotes')),
-        content: TextField(
-          key: const Key('adminNotesField'),
-          controller: _ctl,
-          minLines: 3,
-          maxLines: 8,
-          maxLength: adminNotesMax,
+  Widget build(BuildContext context) => PopScope(
+        canPop: !_saving,
+        child: AlertDialog(
+          title: Text(context.tr('adminNotes')),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                TextField(
+                  key: const Key('adminNotesField'),
+                  controller: _ctl,
+                  enabled: !_saving,
+                  minLines: 3,
+                  maxLines: 8,
+                  maxLength: adminNotesMax,
+                ),
+                if (_error != null) ...[
+                  const SizedBox(height: 8),
+                  Semantics(
+                    liveRegion: true,
+                    child: Text(
+                      _error!,
+                      key: const Key('adminNotesError'),
+                      style: TextStyle(color: context.pal.alert, fontSize: 13),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: _saving ? null : () => Navigator.pop(context),
+              child: Text(context.tr('cancel')),
+            ),
+            FilledButton(
+              onPressed: _saving ? null : _save,
+              child: _saving
+                  ? const SizedBox.square(dimension: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                  : Text(context.tr('save')),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context), child: Text(context.tr('cancel'))),
-          FilledButton(onPressed: () => Navigator.pop(context, _ctl.text.trim()), child: Text(context.tr('save'))),
-        ],
       );
 }
 

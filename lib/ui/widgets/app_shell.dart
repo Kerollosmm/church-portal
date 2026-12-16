@@ -343,12 +343,13 @@ class _AppShellState extends ConsumerState<AppShell> {
             if (prev?.phase == ContactQueuePhase.pending &&
                 next.phase == ContactQueuePhase.sent &&
                 location != '/contact') {
+              final msgKey = next.summary?.anonymous == true ? 'sentAnonymous' : 'sent';
               ScaffoldMessenger.maybeOf(context)
                 ?..hideCurrentSnackBar()
                 ..showSnackBar(
                   SnackBar(
                     key: const Key('contactSentSnackBar'),
-                    content: Text(context.tr('sent')),
+                    content: Text(context.tr(msgKey)),
                   ),
                 );
             }

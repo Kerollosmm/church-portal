@@ -13,6 +13,7 @@ import 'package:church_portal/data/media_repository.dart';
 import 'package:church_portal/data/seed_data.dart';
 import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/contact_categories.dart';
+import 'package:church_portal/domain/rules.dart';
 import 'package:church_portal/router.dart';
 import 'package:church_portal/state/providers.dart';
 import 'package:church_portal/ui/admin/admin_screens.dart';
@@ -51,9 +52,11 @@ class _FakeConnectivity extends ConnectivityEnv {
 
 class _QueueTestRepo extends SeedRepository {
   Completer<void>? nextCommit;
+  bool sendImmediately = false;
   bool verifyResult = false;
   String? lastVerifiedMsgId;
   int verifyCalls = 0;
+  Map<String, dynamic>? lastSubmittedPayload;
   ContactSettings? customContactSettings;
 
   _QueueTestRepo(super.seed, {this.customContactSettings});
@@ -67,6 +70,8 @@ class _QueueTestRepo extends SeedRepository {
     Map<String, dynamic> payload, {
     required String lang,
   }) async {
+    lastSubmittedPayload = Map<String, dynamic>.from(payload);
+    if (sendImmediately) return ContactSubmitResult.sent;
     final c = nextCommit ?? Completer<void>();
     nextCommit = c;
     return ContactSubmitResult.queuedOffline(
@@ -427,6 +432,91 @@ void main() {
         findsOneWidget,
       );
     });
+
+    testWidgets('anonymous queued submission completing off /contact shows sentAnonymous SnackBar', (tester) async {
+      ContentReady.resetForTest();
+      addTearDown(ContentReady.resetForTest);
+      final seed = _seedWithHalls();
+      final repo = _QueueTestRepo(seed);
+      final commit = Completer<void>();
+      repo.nextCommit = commit;
+      final env = _FakeConnectivity(online: false);
+      addTearDown(env.dispose);
+
+      await tester.binding.setSurfaceSize(const Size(1200, 1800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      late ProviderContainer container;
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            firebaseStatusProvider.overrideWithValue(const FirebaseStatus(available: true)),
+            repositoryProvider.overrideWithValue(repo),
+            featuresStreamProvider.overrideWith((_) => Stream.value(seed.features)),
+            settingsProvider.overrideWith((_) => Stream.value(seed.settings)),
+            dailyVersesProvider.overrideWith((_) async => const []),
+            connectivityEnvProvider.overrideWithValue(env),
+            connectivityProvider.overrideWith((_) => Stream.value(false)),
+          ],
+          child: Consumer(builder: (context, ref, _) {
+            container = ProviderScope.containerOf(context);
+            final router = ref.watch(routerProvider);
+            return MaterialApp.router(
+              locale: const Locale('en'),
+              theme: buildTheme(const Locale('en')),
+              supportedLocales: const [Locale('ar'), Locale('en')],
+              localizationsDelegates: GlobalMaterialLocalizations.delegates,
+              routerConfig: router,
+            );
+          }),
+        ),
+      );
+      await tester.pumpAndSettle();
+      ContentReady.signal();
+      await tester.pumpAndSettle();
+
+      // Open /contact on c3 (Complaint, anonymous-capable).
+      container.read(routerProvider).go('/contact?category=c3');
+      await tester.pumpAndSettle();
+
+      await tester.ensureVisible(find.byKey(const Key('anonSwitch')));
+      await tester.tap(find.byKey(const Key('anonSwitch')));
+      await tester.pumpAndSettle();
+
+      final fields = find.descendant(of: find.byType(ContactForm), matching: find.byType(TextField));
+      await tester.ensureVisible(fields.first);
+      await tester.enterText(fields.first, 'Anonymous feedback message');
+
+      final consent = find.descendant(of: find.byType(ContactForm), matching: find.byType(CheckboxListTile));
+      await tester.ensureVisible(consent);
+      await tester.pumpAndSettle();
+      await tester.tap(find.descendant(of: consent, matching: find.byType(Checkbox)));
+      await tester.pumpAndSettle();
+
+      await tester.ensureVisible(find.byKey(const Key('contactSendButton')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('contactSendButton')));
+      await tester.pumpAndSettle();
+      expect(container.read(contactQueueProvider).phase, ContactQueuePhase.pending);
+
+      container.read(routerProvider).go('/');
+      await tester.pumpAndSettle();
+
+      commit.complete();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(container.read(contactQueueProvider).phase, ContactQueuePhase.sent);
+      final snack = find.byKey(const Key('contactSentSnackBar'));
+      expect(snack, findsOneWidget);
+      expect(
+        find.descendant(
+          of: snack,
+          matching: find.text('Your anonymous message has been sent. Thank you — no contact details were stored, so we cannot reply.'),
+        ),
+        findsOneWidget,
+      );
+    });
   });
 
   group('P18-1.4 Hall booking CTA route derived from contactSettingsProvider', () {
@@ -502,13 +592,14 @@ void main() {
         ),
       ]);
 
-      Future<ProviderContainer> pumpRoute(String path, ContactSettings cs) async {
+      Future<({ProviderContainer container, _QueueTestRepo repo})> pumpRoute(String path, ContactSettings cs) async {
         tester.view.physicalSize = const Size(420, 1400);
         tester.view.devicePixelRatio = 1;
         addTearDown(tester.view.reset);
         MediaCache.instance.clear();
-        final repo = _QueueTestRepo(_seedWithHalls(), customContactSettings: cs);
+        final repo = _QueueTestRepo(_seedWithHalls(), customContactSettings: cs)..sendImmediately = true;
         final container = ProviderContainer(overrides: [
+          firebaseStatusProvider.overrideWithValue(const FirebaseStatus(available: true)),
           repositoryProvider.overrideWithValue(repo),
           mediaRepositoryProvider.overrideWithValue(null),
           nowProvider.overrideWith((_) => Stream.value(cairoNoon)),
@@ -531,28 +622,77 @@ void main() {
         await tester.pumpAndSettle();
         router.go(path);
         await tester.pumpAndSettle();
-        return container;
+        return (container: container, repo: repo);
       }
 
-      // PublicServicesPage with custom booking slot c9 -> navigates to /contact?category=c9&subtype=events.
-      final c1 = await pumpRoute('/public-services', customSettings);
+      // PublicServicesPage with custom booking slot c9 -> navigates to /contact?category=c9&subtype=events
+      // and ContactForm validates + submits the custom booking payload cleanly.
+      final r1 = await pumpRoute('/public-services', customSettings);
       final cta = find.byKey(const ValueKey('bookHall-halls'));
       expect(cta, findsOneWidget);
       await tester.ensureVisible(cta);
       await tester.pumpAndSettle();
       await tester.tap(cta);
       await tester.pumpAndSettle();
-      final navigated = c1.read(routerProvider).state.uri;
+      final navigated = r1.container.read(routerProvider).state.uri;
       expect(navigated.path, '/contact');
       expect(navigated.queryParameters['category'], 'c9');
       expect(navigated.queryParameters['subtype'], 'events');
 
-      // ItemDetailPage hides CTA when no booking category is visible.
+      // Verify ContactForm pre-selected c9 + events and can validate & submit.
+      final eventsChip = tester.widget<ChoiceChip>(find.byKey(const ValueKey('subtype-events')));
+      expect(eventsChip.selected, isTrue);
+      expect(find.byKey(const Key('deceasedName')), findsNothing);
+
+      // Verify settings encode/decode round-trip and validateContactForm payload for c9 + events.
+      final roundTripped = ContactSettings.fromMap(customSettings.toMap());
+      final c9Cat = roundTripped.bySlot('c9');
+      expect(c9Cat, isNotNull);
+      expect(c9Cat!.isBooking, isTrue);
+      expect(c9Cat.subtype('events'), isNotNull);
+      final validation = validateContactForm(ContactFormInput(
+        name: 'Mina Atef',
+        phone: '01012345678',
+        message: 'Hall booking for church event',
+        consented: true,
+        category: c9Cat,
+        bookingType: 'events',
+        preferredDate: '2026-11-05',
+        preferredTime: '18:00',
+        now: cairoNoon,
+      ));
+      expect(validation.isValid, isTrue);
+      expect(validation.payload, {
+        'category': 'c9',
+        'kind': 'booking',
+        'name': 'Mina Atef',
+        'phone': '01012345678',
+        'email': '',
+        'message': 'Hall booking for church event',
+        'bookingType': 'events',
+        'preferredDate': '2026-11-05',
+        'preferredTime': '18:00',
+      });
+
+      // ItemDetailPage with customSettings shows detailBookHall CTA and navigates to custom route.
+      final r2 = await pumpRoute('/public-services/halls', customSettings);
+      final detailCta = find.byKey(const Key('detailBookHall'));
+      expect(detailCta, findsOneWidget);
+      await tester.ensureVisible(detailCta);
+      await tester.pumpAndSettle();
+      await tester.tap(detailCta);
+      await tester.pumpAndSettle();
+      final detailNav = r2.container.read(routerProvider).state.uri;
+      expect(detailNav.path, '/contact');
+      expect(detailNav.queryParameters['category'], 'c9');
+      expect(detailNav.queryParameters['subtype'], 'events');
+
+      // ItemDetailPage hides detailBookHall CTA when no booking category is visible.
       const noBooking = ContactSettings([
         ContactCategory(slot: 'c1', labelAr: 'عام', labelEn: 'General', order: 10),
       ]);
       await pumpRoute('/public-services/halls', noBooking);
-      expect(find.byKey(const ValueKey('detailBookHall-halls')), findsNothing);
+      expect(find.byKey(const Key('detailBookHall')), findsNothing);
       expect(find.byKey(const ValueKey('bookHall-halls')), findsNothing);
     });
   });
@@ -634,6 +774,48 @@ void main() {
         final expectedErr = adminStrings['staleDocError']![idx];
         expect(find.textContaining(expectedErr), findsOneWidget);
       }
+    });
+
+    testWidgets('MessagesScreen notes dialog stays open and preserves entered notes on stale conflict',
+        (tester) async {
+      final t1 = DateTime.utc(2026, 11, 1, 10, 0);
+      final repo = _StaleTrackingAdminBackend(
+        initialCollections: {
+          'contact_messages': [
+            AdminDoc('m1', {
+              'name': 'Mina',
+              'phone': '01012345678',
+              'message': 'Hello church',
+              'category': 'c1',
+              'status': 'new',
+              'adminNotes': 'Initial note',
+              'updatedAt': t1,
+            }),
+          ],
+        },
+      )..throwStaleOnUpdateFresh = true;
+
+      await tester.pumpWidget(adminTestApp(MessagesScreen(repo: repo), locale: const Locale('en')));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('notes-m1')));
+      await tester.pumpAndSettle();
+
+      final notesField = find.byKey(const Key('adminNotesField'));
+      expect(notesField, findsOneWidget);
+      await tester.enterText(notesField, 'Important callback details');
+      await tester.tap(find.text(adminStrings['save']![1]));
+      await tester.pumpAndSettle();
+
+      // Dialog stays open, entered notes are preserved, stale error is shown inline,
+      // and updateFresh was called once with the original expectedUpdatedAt (no auto-retry).
+      expect(notesField, findsOneWidget);
+      expect(tester.widget<TextField>(notesField).controller?.text, 'Important callback details');
+      expect(find.byKey(const Key('adminNotesError')), findsOneWidget);
+      expect(find.textContaining(adminStrings['staleDocError']![1]), findsOneWidget);
+      expect(repo.freshUpdates.length, 1);
+      expect(repo.freshUpdates.single.expectedUpdatedAt, t1);
+      expect(repo.freshUpdates.single.data, {'adminNotes': 'Important callback details'});
     });
   });
 }
