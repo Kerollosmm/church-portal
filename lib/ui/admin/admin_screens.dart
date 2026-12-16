@@ -749,7 +749,7 @@ class _OverviewScreenState extends State<OverviewScreen> {
                   dense: true,
                   leading: Icon(adminIcon(_iconFor(e.$1)), color: context.pal.primary),
                   title: Text(_titleOf(e.$2), overflow: TextOverflow.ellipsis),
-                  subtitle: Text(context.tr('updatedBy', {'t': fmtDateTime(e.$2.updatedAt!), 'u': e.$2.updatedBy})),
+                  subtitle: Text(context.tr('updatedBy', {'t': ltrIsolate(fmtDateTime(e.$2.updatedAt!)), 'u': ltrIsolate(e.$2.updatedBy)})),
                 ),
             ]),
           ),
@@ -2304,13 +2304,12 @@ class _AdminsScreenState extends State<AdminsScreen> {
           color: inactive ? context.pal.muted : context.pal.primary,
         ),
         title: Text(
-          '${a.data['email'] ?? ''}${self ? ' (${context.tr('you')})' : ''}',
-          textDirection: TextDirection.ltr,
+          '${ltrIsolate('${a.data['email'] ?? ''}')}${self ? ' (${context.tr('you')})' : ''}',
           style: inactive ? TextStyle(color: context.pal.muted) : null,
         ),
         // The role menu, status switch, expiry picker and remove button wrap cleanly (phones / large text).
         subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          SelectableText('${context.tr('adminAccountId')}: ${a.id}', style: const TextStyle(fontSize: 12)),
+          SelectableText('${context.tr('adminAccountId')}: ${ltrIsolate(a.id)}', style: const TextStyle(fontSize: 12)),
           const SizedBox(height: 6),
           Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
             // Long role labels ellipsize instead of overflowing at 320 px / 200%.

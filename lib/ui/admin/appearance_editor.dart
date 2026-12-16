@@ -241,7 +241,7 @@ class AppearanceEditorState extends State<AppearanceEditor> implements FeaturesD
                     Padding(
                       padding: const EdgeInsets.only(bottom: 10),
                       child: Text(
-                        context.tr('updatedBy', {'t': fmtDateTime(widget.updatedAt!), 'u': widget.updatedBy}),
+                        context.tr('updatedBy', {'t': ltrIsolate(fmtDateTime(widget.updatedAt!)), 'u': ltrIsolate(widget.updatedBy)}),
                         style: TextStyle(color: context.pal.muted, fontSize: 12),
                       ),
                     ),

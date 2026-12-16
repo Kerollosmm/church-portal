@@ -33,6 +33,9 @@ void resetContactRateLimiterForTest({
 }) =>
     _rateLimiter = ContactRateLimiter(minInterval: minInterval, maxPerWindow: maxPerWindow);
 
+/// Mirrors `Icons.schedule_send_rounded` in RTL layouts (ADR-208).
+const IconData _kScheduleSendRtlIcon = IconData(0xf012c, fontFamily: 'MaterialIcons', matchTextDirection: true);
+
 class ContactPage extends ConsumerWidget {
   final String? highlightId;
   final String? initialCategory;
@@ -1366,7 +1369,7 @@ class _ContactFormState extends ConsumerState<ContactForm> {
                   ? SizedBox.square(
                       dimension: 18,
                       child: CircularProgressIndicator(strokeWidth: 2, color: context.pal.disabledSpinnerFor()))
-                  : Icon(hasPendingWrites ? Icons.schedule_send_rounded : Icons.send_rounded),
+                  : Icon(hasPendingWrites ? _kScheduleSendRtlIcon : Icons.send_rounded),
               label: Text(context.tr(_sending ? 'sending' : 'send')),
             ),
             if (visibleStatus != null)
@@ -1398,7 +1401,7 @@ class _ContactFormState extends ConsumerState<ContactForm> {
                       Icon(
                         switch (visibleTone) {
                           _ContactStatusTone.success => Icons.check_circle,
-                          _ContactStatusTone.queued => Icons.schedule_send_rounded,
+                          _ContactStatusTone.queued => _kScheduleSendRtlIcon,
                           _ContactStatusTone.retrying => Icons.schedule_rounded,
                           _ContactStatusTone.error => Icons.error_outline,
                         },

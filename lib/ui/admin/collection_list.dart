@@ -402,7 +402,9 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     final date = d.data['date'];
     if (date is DateTime) parts.add(formatDate(CairoTime.calendarDate(date), arabic: context.isAr));
     if (d.data['start'] != null && d.data['start'].toString().isNotEmpty) {
-      parts.add(formatRangeLatin(d.data['start'].toString(), (d.data['end'] ?? '').toString()));
+      final start = d.data['start'].toString();
+      final end = (d.data['end'] ?? '').toString();
+      parts.add(context.isAr ? formatRangeArabic(start, end) : formatRangeLatin(start, end));
     }
     for (final k in ['seasonKey', 'stage', 'category', 'type', 'specialtyEn']) {
       final v = d.data[k];
@@ -411,7 +413,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     if (d.data['active'] == false) parts.add('⛔ ${context.tr('inactive')}');
     for (final k in ['startsAt', 'endsAt']) {
       final v = d.data[k];
-      if (v is DateTime) parts.add(fmtDateTime(v));
+      if (v is DateTime) parts.add(ltrIsolate(fmtDateTime(v)));
     }
     return parts.join(' • ');
   }
@@ -1604,7 +1606,11 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
         tileKey: ValueKey('entry-${e.id}'),
         dense: true,
         contentPadding: const EdgeInsetsDirectional.only(start: 20, end: 4),
-        leading: Icon(Icons.subdirectory_arrow_left_rounded, size: 18, color: context.pal.muted),
+        leading: Icon(
+          const IconData(0xf01e9, fontFamily: 'MaterialIcons', matchTextDirection: true),
+          size: 18,
+          color: context.pal.muted,
+        ),
         title: Wrap(
           crossAxisAlignment: WrapCrossAlignment.center,
           spacing: 6,
@@ -2712,7 +2718,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
               children: [
                 if (deletedAt != null)
                   Text(
-                    context.tr('trashDeletedOn', {'d': fmtDateTime(deletedAt)}),
+                    context.tr('trashDeletedOn', {'d': ltrIsolate(fmtDateTime(deletedAt))}),
                     style: TextStyle(fontSize: 12, color: context.pal.muted),
                   ),
                 if (sub.isNotEmpty) Text(sub),

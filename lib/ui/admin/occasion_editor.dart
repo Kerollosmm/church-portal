@@ -133,7 +133,8 @@ class _OccasionThemeEditorState extends State<OccasionThemeEditor> {
     final today = _today;
     final now = f.themeOn(today, activeSeasonKeys: widget.activeSeasonKeys);
     final easter = o.easterRanges(today.year);
-    String span(ThemeRange r) => '${r.start} → ${r.end}';
+    final arrow = context.isAr ? '←' : '→';
+    String span(ThemeRange r) => '${ltrIsolate(r.start)} $arrow ${ltrIsolate(r.end)}';
     final rawEdit = ThemePalette.withOverrides(ThemePresets.palettes[_editing]!, o.custom[_editing] ?? const {});
     final fixed = rawEdit.normalized();
     final adjusted = [for (final k in ThemePalette.keys) if (fixed[k] != rawEdit[k]) k];
@@ -205,8 +206,7 @@ class _OccasionThemeEditorState extends State<OccasionThemeEditor> {
           key: const ValueKey('occasions-easter'),
           contentPadding: const EdgeInsetsDirectional.only(start: 4),
           title: Text(context.tr('themeEaster')),
-          subtitle: Text(context.tr('themeEasterDates', {'h': span(easter[0]), 'r': span(easter[1])}),
-              textDirection: TextDirection.ltr),
+          subtitle: Text(context.tr('themeEasterDates', {'h': span(easter[0]), 'r': span(easter[1])})),
           value: o.easter,
           onLabel: context.tr('switch_enabled'),
           offLabel: context.tr('switch_disabled'),
@@ -285,7 +285,7 @@ class _OccasionThemeEditorState extends State<OccasionThemeEditor> {
                   : context.tr('themeAdjusted', {
                       'k': adjusted
                           .map((k) => '${context.pick(ThemePalette.keyLabels[k]![0], ThemePalette.keyLabels[k]![1])} '
-                              '${colorToHex(rawEdit[k])}→${colorToHex(fixed[k])}')
+                              '${ltrIsolate(colorToHex(rawEdit[k]))}$arrow${ltrIsolate(colorToHex(fixed[k]))}')
                           .join('، '),
                     }),
               style: TextStyle(color: context.pal.ink, fontSize: 13),
@@ -374,7 +374,7 @@ class _OccasionThemeEditorState extends State<OccasionThemeEditor> {
               final end = parseDate(r.end)!.isBefore(parseDate(d)!) ? d : r.end;
               _setRange(i, ThemeRange(theme: r.theme, start: d, end: end));
             },
-            child: Text('${context.tr('themeFrom')} ${r.start}', textDirection: TextDirection.ltr),
+            child: Text('${context.tr('themeFrom')} ${ltrIsolate(r.start)}'),
           ),
           OutlinedButton(
             key: ValueKey('occasions-range-$i-end'),
@@ -382,7 +382,7 @@ class _OccasionThemeEditorState extends State<OccasionThemeEditor> {
               final d = await _pickDate(r.end, notBefore: r.start);
               if (d != null) _setRange(i, ThemeRange(theme: r.theme, start: r.start, end: d));
             },
-            child: Text('${context.tr('themeTo')} ${r.end}', textDirection: TextDirection.ltr),
+            child: Text('${context.tr('themeTo')} ${ltrIsolate(r.end)}'),
           ),
           IconButton(
             key: ValueKey('occasions-range-$i-remove'),

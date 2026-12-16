@@ -136,7 +136,7 @@ class _MediaPickerDialogState extends State<MediaPickerDialog> {
           mainAxisSize: MainAxisSize.min,
           children: [
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 8, 8),
+              padding: const EdgeInsetsDirectional.fromSTEB(16, 12, 8, 8),
               child: Row(
                 children: [
                   Icon(Icons.photo_library_outlined, color: context.pal.primary),

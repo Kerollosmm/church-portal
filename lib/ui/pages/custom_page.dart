@@ -182,14 +182,18 @@ class PageBlockView extends StatelessWidget {
           ),
         );
       case BlockTypes.link:
+        final isUrlFallback = text.isEmpty;
         return Align(
           alignment: AlignmentDirectional.centerStart,
           child: TextButton.icon(
             style: TextButton.styleFrom(foregroundColor: primary),
             onPressed: tapLink,
             icon: const Icon(Icons.open_in_new_rounded, size: 18),
-            label: Text(text.isEmpty ? b.url : text,
-                style: const TextStyle(decoration: TextDecoration.underline, fontWeight: FontWeight.w700)),
+            label: Text(
+              isUrlFallback ? ltrIsolate(b.url) : text,
+              textDirection: isUrlFallback ? TextDirection.ltr : null,
+              style: const TextStyle(decoration: TextDecoration.underline, fontWeight: FontWeight.w700),
+            ),
           ),
         );
       case BlockTypes.donation:

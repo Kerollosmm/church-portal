@@ -2,6 +2,7 @@
 // Pure Dart: no Flutter / web imports, so it is fully unit-tested.
 
 import 'cairo_time.dart';
+import 'rules.dart' show toArabicDigits;
 
 /// `yyyy-MM-dd` of a calendar date: the reminder occurrence id.
 String isoDate(DateTime d) =>
@@ -245,33 +246,25 @@ ReconciledReminders reconcileReminders(
   );
 }
 
+String _arabicCountBefore(int n, String one, String two, String few, String many) {
+  if (n == 1) return 'قبل $one';
+  if (n == 2) return 'قبل $two';
+  final mod100 = n % 100;
+  final digits = toArabicDigits('$n');
+  if (mod100 >= 3 && mod100 <= 10) return 'قبل $digits $few';
+  return 'قبل $digits $many';
+}
+
 /// Returns a localized display label for reminder lead times (minutes before event).
 String leadLabel(int lead, String lang) {
   final isEn = lang.trim().toLowerCase() == 'en';
-  switch (lead) {
-    case 0:
-      return isEn ? 'At event time' : 'في الموعد';
-    case 5:
-      return isEn ? '5 minutes before' : 'قبل ٥ دقائق';
-    case 10:
-      return isEn ? '10 minutes before' : 'قبل ١٠ دقائق';
-    case 15:
-      return isEn ? '15 minutes before' : 'قبل ١٥ دقيقة';
-    case 30:
-      return isEn ? '30 minutes before' : 'قبل ٣٠ دقيقة';
-    case 60:
-      return isEn ? '1 hour before' : 'قبل ساعة';
-    case 120:
-      return isEn ? '2 hours before' : 'قبل ساعتين';
-    case 180:
-      return isEn ? '3 hours before' : 'قبل ٣ ساعات';
-    case 1440:
-      return isEn ? '1 day before' : 'قبل يوم';
-    default:
-      if (lead >= 60 && lead % 60 == 0) {
-        final hours = lead ~/ 60;
-        return isEn ? '$hours hours before' : 'قبل $hours ساعات';
-      }
-      return isEn ? '$lead minutes before' : 'قبل $lead دقيقة';
+  if (lead == 0) return isEn ? 'At event time' : 'في الموعد';
+  if (lead == 1440) return isEn ? '1 day before' : 'قبل يوم';
+  if (lead >= 60 && lead % 60 == 0) {
+    final hours = lead ~/ 60;
+    if (isEn) return hours == 1 ? '1 hour before' : '$hours hours before';
+    return _arabicCountBefore(hours, 'ساعة', 'ساعتين', 'ساعات', 'ساعة');
   }
+  if (isEn) return lead == 1 ? '1 minute before' : '$lead minutes before';
+  return _arabicCountBefore(lead, 'دقيقة', 'دقيقتين', 'دقائق', 'دقيقة');
 }

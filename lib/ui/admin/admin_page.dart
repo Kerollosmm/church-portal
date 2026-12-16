@@ -68,6 +68,9 @@ final adminRepositoryProvider = Provider.autoDispose<AdminRepository?>((ref) {
 
 /// Hidden /admin area: email/password sign-in, role check (admins/{uid}),
 /// then the dashboard.
+/// Mirrors `Icons.logout` in RTL layouts (ADR-208).
+const IconData _kLogoutRtlIcon = IconData(0xe3b3, fontFamily: 'MaterialIcons', matchTextDirection: true);
+
 class AdminPage extends ConsumerStatefulWidget {
   const AdminPage({super.key});
 
@@ -988,7 +991,7 @@ class _AdminDashboardState extends State<AdminDashboard> {
             const Divider(),
             ListTile(
               minTileHeight: 48,
-              leading: Icon(Icons.logout, color: context.pal.alert),
+              leading: Icon(_kLogoutRtlIcon, color: context.pal.alert),
               title: Text(context.tr('signOut')),
               onTap: () => _handleSignOut(inDrawer),
             ),

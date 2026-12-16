@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:church_portal/core/theme.dart';
 import 'package:church_portal/data/content_repository.dart';
 import 'package:church_portal/data/seed_data.dart';
+import 'package:church_portal/domain/bidi.dart';
 import 'package:church_portal/domain/daily_verse.dart';
 import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/router.dart';
@@ -182,7 +183,7 @@ void main() {
       expect(find.descendant(of: find.byKey(const Key('homeHero')), matching: find.byKey(const Key('heroVerse'))),
           findsOneWidget);
       expect(find.text('«${_verses[1].textAr}»'), findsOneWidget);
-      expect(find.text(_verses[1].refAr), findsOneWidget); // Arabic UI: the Arabic reference
+      expect(find.text(formatBidiScriptureRef(_verses[1].refAr, isRtl: true)), findsOneWidget); // Arabic UI: BiDi-isolated Arabic reference
       // Shown once: the separate card under the hero is gone.
       expect(find.byKey(const Key('dailyVerseCard')), findsNothing);
       expect(find.byKey(const Key('dailyVerseText')), findsOneWidget);
@@ -193,7 +194,7 @@ void main() {
           now: DateTime.utc(2026, 5, 5, 9),
           dailyVerse: {'mode': 'fixed', 'textAr': 'نص الآية الثابتة', 'refAr': 'مزمور ٢٣: ١'});
       expect(find.text('«نص الآية الثابتة»'), findsOneWidget);
-      expect(find.text('مزمور ٢٣: ١'), findsOneWidget);
+      expect(find.text(formatBidiScriptureRef('مزمور ٢٣: ١', isRtl: true)), findsOneWidget);
     });
 
     testWidgets('admin: daily mode saves the hidden fixed-verse fields cleared', (tester) async {

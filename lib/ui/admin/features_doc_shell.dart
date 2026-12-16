@@ -121,7 +121,7 @@ class _FeaturesDocShellState<S extends State<StatefulWidget>> extends State<Feat
     final metaLine = (rev.savedBy.isNotEmpty || rev.savedAt != null)
         ? context.tr('revertSavedMeta', {
             'u': rev.savedBy.isNotEmpty ? rev.savedBy : '—',
-            't': rev.savedAt != null ? fmtDateTime(rev.savedAt!) : '—',
+            't': rev.savedAt != null ? ltrIsolate(fmtDateTime(rev.savedAt!)) : '—',
           })
         : null;
     final dirty = _editor?.dirty ?? false;
