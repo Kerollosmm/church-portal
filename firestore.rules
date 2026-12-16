@@ -1408,24 +1408,6 @@ service cloud.firestore {
         && getAfter(/databases/$(database)/documents/meta/contact_rate).data.get('lastMsgId', '') == id;
     }
 
-    // Privacy-preserving delivery receipt written in the same atomic batch as
-    // contact_messages/{id} + meta/contact_rate so an offline visitor can
-    // verify delivery after an app restart without opening public reads on
-    // contact_messages (no PII, no collection listing, high-entropy doc id).
-    match /contact_receipts/{id} {
-      allow get: if id.size() >= 10 && id.size() <= 64 && id.matches('^[A-Za-z0-9]+$');
-      allow list: if false;
-      allow create: if id.size() >= 10 && id.size() <= 64 && id.matches('^[A-Za-z0-9]+$')
-        && request.resource.data.keys().hasOnly(['createdAt'])
-        && request.resource.data.createdAt == request.time
-        && !exists(/databases/$(database)/documents/contact_messages/$(id))
-        && existsAfter(/databases/$(database)/documents/contact_messages/$(id))
-        && getAfter(/databases/$(database)/documents/meta/contact_rate).data.lastAt == request.time
-        && getAfter(/databases/$(database)/documents/meta/contact_rate).data.get('lastMsgId', '') == id;
-      allow update: if false;
-      allow delete: if isAdmin();
-    }
-
     function validContactMessageUpdate(d) {
       let changed = d.diff(resource.data).affectedKeys();
       return changed.hasOnly(['status', 'adminNotes', 'deletedAt', 'updatedAt', 'updatedBy'])

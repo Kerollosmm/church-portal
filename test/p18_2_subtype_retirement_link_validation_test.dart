@@ -215,6 +215,11 @@ void main() {
       await tester.tap(removeSubB);
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('sub-c2-sub_b')), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('unsaved-bar-save')));
+      await tester.pumpAndSettle();
+      final saved = ContactSettings.fromMap(repo.docs['settings/contact']);
+      expect(saved.retiredSubtypes, {...sixtyThreeRetired, 'sub_a'});
     });
   });
 

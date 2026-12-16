@@ -95,12 +95,8 @@ class _StaleTrackingAdminBackend extends TestAdminBackend {
   final List<({String collection, String id, DateTime? expectedUpdatedAt, Map<String, dynamic> data})> freshUpdates =
       [];
   bool throwStaleOnUpdateFresh = false;
-  AdminDoc? fetchedDocOverride;
 
   _StaleTrackingAdminBackend({super.initialCollections});
-
-  @override
-  Future<AdminDoc?> fetchDoc(String path) async => fetchedDocOverride;
 
   @override
   Future<void> updateFresh(
@@ -820,32 +816,6 @@ void main() {
       expect(repo.freshUpdates.length, 1);
       expect(repo.freshUpdates.single.expectedUpdatedAt, t1);
       expect(repo.freshUpdates.single.data, {'adminNotes': 'Important callback details'});
-
-      // Reload fetches the latest server doc, displays the other admin's notes
-      // without overwriting the draft, and updates expectedUpdatedAt so retry succeeds.
-      final t2 = DateTime.utc(2026, 11, 1, 11, 0);
-      repo.fetchedDocOverride = AdminDoc('m1', {
-        'adminNotes': 'Other admin called',
-        'updatedAt': t2,
-      });
-      repo.throwStaleOnUpdateFresh = false;
-
-      final reloadBtn = find.byKey(const Key('adminNotesReload'));
-      expect(reloadBtn, findsOneWidget);
-      await tester.tap(reloadBtn);
-      await tester.pumpAndSettle();
-
-      expect(find.byKey(const Key('adminNotesServerPreview')), findsOneWidget);
-      expect(find.text('Other admin called'), findsOneWidget);
-      expect(tester.widget<TextField>(notesField).controller?.text, 'Important callback details');
-
-      await tester.tap(find.text(adminStrings['save']![1]));
-      await tester.pumpAndSettle();
-
-      expect(find.byKey(const Key('adminNotesField')), findsNothing);
-      expect(repo.freshUpdates.length, 2);
-      expect(repo.freshUpdates.last.expectedUpdatedAt, t2);
-      expect(repo.freshUpdates.last.data, {'adminNotes': 'Important callback details'});
     });
   });
 }

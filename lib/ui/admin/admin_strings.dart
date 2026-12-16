@@ -676,8 +676,6 @@ const Map<String, List<String>> adminStrings = {
   'inboxAnonymous': ['صندوق المجهول', 'Anonymous box'],
   'anonymousSender': ['مُرسِل مجهول', 'Anonymous sender'],
   'adminNotes': ['ملاحظات داخلية', 'Internal notes'],
-  'latestSavedNotes': ['آخر ملاحظات محفوظة:', 'Latest saved notes:'],
-  'latestSavedNotesEmpty': ['(لا توجد ملاحظات محفوظة)', '(no saved notes)'],
   'editNotes': ['ملاحظات', 'Notes'],
   'bookingStatus': ['حالة الحجز', 'Booking status'],
   'status_new': ['جديد', 'New'],

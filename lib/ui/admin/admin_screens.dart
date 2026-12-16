@@ -2111,14 +2111,12 @@ class _MessagesScreenState extends State<MessagesScreen> {
       context: context,
       builder: (_) => _NotesDialog(
         initial: current,
-        initialUpdatedAt: d.updatedAt,
-        onSave: (text, expectedUpdatedAt) => widget.repo.updateFresh(
+        onSave: (text) => widget.repo.updateFresh(
           'contact_messages',
           d.id,
           {'adminNotes': text},
-          expectedUpdatedAt: expectedUpdatedAt,
+          expectedUpdatedAt: d.updatedAt,
         ),
-        onReload: () => widget.repo.fetchDoc('contact_messages/${d.id}'),
       ),
     );
   }
@@ -2169,20 +2167,11 @@ class _MessagesScreenState extends State<MessagesScreen> {
 
 /// Internal notes editor (owns its controller, so it outlives the closing
 /// animation). Keeps the dialog open while saving so a freshness-check or
-/// network failure never discards the admin's entered notes, and lets the
-/// admin reload the latest server version with a fresh timestamp without
-/// auto-overwriting.
+/// network failure never discards the admin's entered notes.
 class _NotesDialog extends StatefulWidget {
   final String initial;
-  final DateTime? initialUpdatedAt;
-  final Future<void> Function(String text, DateTime? expectedUpdatedAt) onSave;
-  final Future<AdminDoc?> Function() onReload;
-  const _NotesDialog({
-    required this.initial,
-    required this.initialUpdatedAt,
-    required this.onSave,
-    required this.onReload,
-  });
+  final Future<void> Function(String text) onSave;
+  const _NotesDialog({required this.initial, required this.onSave});
 
   @override
   State<_NotesDialog> createState() => _NotesDialogState();
@@ -2190,12 +2179,7 @@ class _NotesDialog extends StatefulWidget {
 
 class _NotesDialogState extends State<_NotesDialog> {
   late final _ctl = TextEditingController(text: widget.initial);
-  late String _serverNotes = widget.initial;
-  late DateTime? _expectedUpdatedAt = widget.initialUpdatedAt;
   bool _saving = false;
-  bool _reloading = false;
-  bool _staleConflict = false;
-  bool _showServerNotes = false;
   String? _error;
 
   @override
@@ -2205,9 +2189,9 @@ class _NotesDialogState extends State<_NotesDialog> {
   }
 
   Future<void> _save() async {
-    if (_saving || _reloading || _staleConflict) return;
+    if (_saving) return;
     final text = _ctl.text.trim();
-    if (text == _serverNotes && !_showServerNotes) {
+    if (text == widget.initial) {
       Navigator.pop(context);
       return;
     }
@@ -2218,15 +2202,8 @@ class _NotesDialogState extends State<_NotesDialog> {
       _error = null;
     });
     try {
-      await widget.onSave(text, _expectedUpdatedAt);
+      await widget.onSave(text);
       if (mounted) Navigator.pop(context);
-    } on StaleDocumentException catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _saving = false;
-        _staleConflict = true;
-        _error = failed.replaceAll('{e}', formatAdminError(e, isAr: isAr));
-      });
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -2234,129 +2211,54 @@ class _NotesDialogState extends State<_NotesDialog> {
         _error = failed.replaceAll('{e}', formatAdminError(e, isAr: isAr));
       });
     }
-  }
-
-  Future<void> _reloadLatest() async {
-    if (_saving || _reloading) return;
-    final isAr = context.isAr;
-    final failed = context.tr('saveFailed', {'e': '{e}'});
-    final staleMsg = context.tr('staleDocError');
-    setState(() {
-      _reloading = true;
-      _error = null;
-    });
-    try {
-      final latest = await widget.onReload();
-      if (!mounted) return;
-      if (latest == null) {
-        setState(() {
-          _reloading = false;
-          _staleConflict = true;
-          _error = staleMsg;
-        });
-        return;
-      }
-      setState(() {
-        _expectedUpdatedAt = latest.updatedAt;
-        _serverNotes = '${latest.data['adminNotes'] ?? ''}'.trim();
-        _showServerNotes = true;
-        _staleConflict = false;
-        _reloading = false;
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _reloading = false;
-        _error = failed.replaceAll('{e}', formatAdminError(e, isAr: isAr));
-      });
-    }
-  }
-
-  Widget _serverNotesBox(BuildContext context) {
-    final preview = _serverNotes.isEmpty ? context.tr('latestSavedNotesEmpty') : _serverNotes;
-    return Container(
-      key: const Key('adminNotesServerPreview'),
-      padding: const EdgeInsets.all(10),
-      decoration: BoxDecoration(
-        color: context.pal.surface,
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: Theme.of(context).dividerColor),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(
-            context.tr('latestSavedNotes'),
-            style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12, color: context.pal.muted),
-          ),
-          const SizedBox(height: 4),
-          SelectableText(preview, style: const TextStyle(fontSize: 13)),
-        ],
-      ),
-    );
   }
 
   @override
-  Widget build(BuildContext context) {
-    final busy = _saving || _reloading;
-    return PopScope(
-      canPop: !busy,
-      child: AlertDialog(
-        title: Text(context.tr('adminNotes')),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              if (_showServerNotes) ...[
-                _serverNotesBox(context),
-                const SizedBox(height: 10),
-              ],
-              TextField(
-                key: const Key('adminNotesField'),
-                controller: _ctl,
-                enabled: !busy,
-                minLines: 3,
-                maxLines: 8,
-                maxLength: adminNotesMax,
-              ),
-              if (_error != null) ...[
-                const SizedBox(height: 8),
-                Semantics(
-                  liveRegion: true,
-                  child: Text(
-                    _error!,
-                    key: const Key('adminNotesError'),
-                    style: TextStyle(color: context.pal.alert, fontSize: 13),
-                  ),
+  Widget build(BuildContext context) => PopScope(
+        canPop: !_saving,
+        child: AlertDialog(
+          title: Text(context.tr('adminNotes')),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                TextField(
+                  key: const Key('adminNotesField'),
+                  controller: _ctl,
+                  enabled: !_saving,
+                  minLines: 3,
+                  maxLines: 8,
+                  maxLength: adminNotesMax,
                 ),
+                if (_error != null) ...[
+                  const SizedBox(height: 8),
+                  Semantics(
+                    liveRegion: true,
+                    child: Text(
+                      _error!,
+                      key: const Key('adminNotesError'),
+                      style: TextStyle(color: context.pal.alert, fontSize: 13),
+                    ),
+                  ),
+                ],
               ],
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: busy ? null : () => Navigator.pop(context),
-            child: Text(context.tr('cancel')),
-          ),
-          if (_staleConflict)
-            OutlinedButton(
-              key: const Key('adminNotesReload'),
-              onPressed: busy ? null : _reloadLatest,
-              child: _reloading
-                  ? const SizedBox.square(dimension: 16, child: CircularProgressIndicator(strokeWidth: 2))
-                  : Text(context.tr('reload')),
             ),
-          FilledButton(
-            onPressed: (busy || _staleConflict) ? null : _save,
-            child: _saving
-                ? const SizedBox.square(dimension: 16, child: CircularProgressIndicator(strokeWidth: 2))
-                : Text(context.tr('save')),
           ),
-        ],
-      ),
-    );
-  }
+          actions: [
+            TextButton(
+              onPressed: _saving ? null : () => Navigator.pop(context),
+              child: Text(context.tr('cancel')),
+            ),
+            FilledButton(
+              onPressed: _saving ? null : _save,
+              child: _saving
+                  ? const SizedBox.square(dimension: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                  : Text(context.tr('save')),
+            ),
+          ],
+        ),
+      );
 }
 
 class _InfoChip extends StatelessWidget {

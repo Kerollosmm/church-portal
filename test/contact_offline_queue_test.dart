@@ -196,26 +196,23 @@ class _FakeWriteBatch implements WriteBatch {
 
 class _FakeContactFirestore implements FirebaseFirestore {
   final _FakeDocRef msgDoc;
-  final _FakeDocRef receiptDoc;
   final _FakeDocRef rateDoc;
   final _FakeWriteBatch activeBatch;
   Completer<void> waitForPendingCompleter = Completer<void>()..complete();
 
   _FakeContactFirestore({
     required this.msgDoc,
-    _FakeDocRef? receiptDoc,
     required this.rateDoc,
     required this.activeBatch,
-  }) : receiptDoc = receiptDoc ?? _FakeDocRef(msgDoc.id, 'contact_receipts/${msgDoc.id}');
+  });
 
   @override
   WriteBatch batch() => activeBatch;
 
   @override
   CollectionReference<Map<String, dynamic>> collection(String collectionPath) {
-    if (collectionPath == 'contact_messages') return _FakeCollectionRef(msgDoc);
-    if (collectionPath == 'contact_receipts') return _FakeCollectionRef(receiptDoc);
-    throw StateError('Unexpected collection: $collectionPath');
+    assert(collectionPath == 'contact_messages');
+    return _FakeCollectionRef(msgDoc);
   }
 
   @override
@@ -287,15 +284,10 @@ void main() {
       expect(result.isQueuedOffline, isTrue);
       expect(result.msgId, 'msgOffline123456');
       expect(result.pendingCommit, isNotNull);
-      expect(batch.writes.map((w) => w.path), [
-        'contact_messages/msgOffline123456',
-        'meta/contact_rate',
-        'contact_receipts/msgOffline123456',
-      ]);
+      expect(batch.writes.map((w) => w.path), ['contact_messages/msgOffline123456', 'meta/contact_rate']);
       expect(batch.writes.first.data.containsKey('deletedAt'), isTrue);
       expect(batch.writes.first.data['deletedAt'], isNull);
-      expect(batch.writes[1].data['lastMsgId'], 'msgOffline123456');
-      expect(batch.writes.last.data.keys.toSet(), {'createdAt'});
+      expect(batch.writes.last.data['lastMsgId'], 'msgOffline123456');
 
       var settled = false;
       unawaited(result.pendingCommit!.then((_) => settled = true));
@@ -352,20 +344,13 @@ void main() {
       expect(result!.isQueuedOffline, isFalse);
     });
 
-    test('verifyPendingContactWrites verifies privacy-preserving contact_receipts doc on server (never reads contact_messages)',
+    test('verifyPendingContactWrites requires msgId and server doc existence (false offline/timeout/missing/denied)',
         () async {
       final seed = _loadSeed();
-      final msgDoc = _FakeDocRef('m1', 'contact_messages/m1')
-        ..cacheState.serverError = FirebaseException(
-          plugin: 'cloud_firestore',
-          code: 'permission-denied',
-          message: 'contact_messages is admin-only',
-        );
-      final receiptDoc = _FakeDocRef('m1', 'contact_receipts/m1');
+      final msgDoc = _FakeDocRef('m1', 'contact_messages/m1');
       final rateDoc = _FakeDocRef('contact_rate', 'meta/contact_rate');
       final db = _FakeContactFirestore(
         msgDoc: msgDoc,
-        receiptDoc: receiptDoc,
         rateDoc: rateDoc,
         activeBatch: _FakeWriteBatch(Completer<void>()),
       );
@@ -384,21 +369,21 @@ void main() {
       expect(await repo.verifyPendingContactWrites(msgId: 'm1', timeout: const Duration(milliseconds: 20)), isFalse);
 
       db.waitForPendingCompleter = Completer<void>()..complete();
-      // Server does not have the receipt doc (e.g. rules silently dropped queued write).
-      receiptDoc.cacheState.existsOnServer = false;
+      // Server does not have the doc (e.g. rules silently dropped queued write).
+      msgDoc.cacheState.existsOnServer = false;
       expect(await repo.verifyPendingContactWrites(msgId: 'm1', timeout: const Duration(milliseconds: 50)), isFalse);
 
       // Server read rejected with permission-denied -> cannot prove delivery, returns false.
-      receiptDoc.cacheState.serverError = FirebaseException(
+      msgDoc.cacheState.serverError = FirebaseException(
         plugin: 'cloud_firestore',
         code: 'permission-denied',
         message: 'Missing or insufficient permissions',
       );
       expect(await repo.verifyPendingContactWrites(msgId: 'm1', timeout: const Duration(milliseconds: 50)), isFalse);
 
-      // Server confirms receipt doc exists with no pending writes -> true (even though contact_messages is admin-only).
-      receiptDoc.cacheState.serverError = null;
-      receiptDoc.cacheState.existsOnServer = true;
+      // Server confirms doc exists with no pending writes -> true.
+      msgDoc.cacheState.serverError = null;
+      msgDoc.cacheState.existsOnServer = true;
       expect(await repo.verifyPendingContactWrites(msgId: 'm1', timeout: const Duration(milliseconds: 50)), isTrue);
     });
   });
@@ -860,20 +845,18 @@ void main() {
             lang: 'ar'),
         throwsA(isA<FirebaseException>().having((e) => e.code, 'code', 'permission-denied')),
       );
-      recordedLastMsgIds.add(batches[0].writes[1].data['lastMsgId'] as String);
+      recordedLastMsgIds.add(batches[0].writes.last.data['lastMsgId'] as String);
 
       final second = await repo.submitContact(
         {'name': 'Mina', 'phone': '01012345678', 'email': '', 'message': 'Hello church'},
         lang: 'ar',
       );
-      recordedLastMsgIds.add(batches[1].writes[1].data['lastMsgId'] as String);
+      recordedLastMsgIds.add(batches[1].writes.last.data['lastMsgId'] as String);
 
       expect(second.isSent, isTrue);
       expect(recordedLastMsgIds, ['freshIdFirst001', 'freshIdRetry002']);
       expect(batches[0].writes.first.path, 'contact_messages/freshIdFirst001');
-      expect(batches[0].writes.last.path, 'contact_receipts/freshIdFirst001');
       expect(batches[1].writes.first.path, 'contact_messages/freshIdRetry002');
-      expect(batches[1].writes.last.path, 'contact_receipts/freshIdRetry002');
     });
 
     testWidgets('waits 11s keeping Sending… & draft, then retries once and clears form on success', (tester) async {
@@ -2342,11 +2325,11 @@ Future<void> _flushAsyncSteps() async {
 
 // ignore: subtype_of_sealed_class
 class _SeqCollectionRef implements CollectionReference<Map<String, dynamic>> {
-  final _FakeDocRef Function(String? path) nextDoc;
+  final _FakeDocRef Function() nextDoc;
   _SeqCollectionRef(this.nextDoc);
 
   @override
-  DocumentReference<Map<String, dynamic>> doc([String? path]) => nextDoc(path);
+  DocumentReference<Map<String, dynamic>> doc([String? path]) => nextDoc();
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -2368,11 +2351,8 @@ class _SeqContactFirestore implements FirebaseFirestore {
 
   @override
   CollectionReference<Map<String, dynamic>> collection(String collectionPath) {
-    if (collectionPath == 'contact_messages') return _SeqCollectionRef((_) => nextMsgDoc());
-    if (collectionPath == 'contact_receipts') {
-      return _SeqCollectionRef((id) => _FakeDocRef(id ?? 'r', 'contact_receipts/${id ?? 'r'}'));
-    }
-    throw StateError('Unexpected collection: $collectionPath');
+    assert(collectionPath == 'contact_messages');
+    return _SeqCollectionRef(nextMsgDoc);
   }
 
   @override

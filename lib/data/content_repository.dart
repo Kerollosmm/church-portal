@@ -1232,12 +1232,6 @@ class FirestoreRepository implements ContentRepository {
       'lastAt': FieldValue.serverTimestamp(),
       'lastMsgId': msgRef.id,
     });
-    // Privacy-preserving delivery receipt (no PII) so a public visitor can
-    // verify server delivery after an offline restart while contact_messages
-    // remains strictly admin-read-only.
-    batch.set(db.collection('contact_receipts').doc(msgRef.id), {
-      'createdAt': FieldValue.serverTimestamp(),
-    });
     final commitFuture = batch.commit();
     if (isOffline?.call() ?? false) {
       final result = await _checkQueuedOrSent(commitFuture, msgRef);
@@ -1292,7 +1286,7 @@ class FirestoreRepository implements ContentRepository {
       await db.waitForPendingWrites().timeout(timeout);
       if (isOffline?.call() ?? false) return false;
       final snap = await db
-          .collection('contact_receipts')
+          .collection('contact_messages')
           .doc(id)
           .get(const GetOptions(source: Source.server))
           .timeout(timeout);
