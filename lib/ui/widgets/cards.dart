@@ -450,15 +450,23 @@ class NextMassCard extends ConsumerWidget {
           borderRadius: BorderRadius.circular(14),
         ),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Row(children: [
-            Pill(context.tr('happeningNow'), icon: Icons.circle, color: context.pal.success),
-            const SizedBox(width: 8),
-            Expanded(
-              // Free-text place, else the venue; no dash when neither (ADR-043).
-              child: Text(serviceWithPlace(context, opts, o.liturgy),
-                  key: const Key('happeningNowLine'), style: const TextStyle(fontWeight: FontWeight.w700)),
-            ),
-          ]),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final pill = Pill(context.tr('happeningNow'), icon: Icons.circle, color: context.pal.success);
+              final line = Text(
+                serviceWithPlace(context, opts, o.liturgy),
+                key: const Key('happeningNowLine'),
+                style: const TextStyle(fontWeight: FontWeight.w700),
+              );
+              if (constraints.maxWidth < 340) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [pill, const SizedBox(height: 6), line],
+                );
+              }
+              return Row(children: [pill, const SizedBox(width: 8), Expanded(child: line)]);
+            },
+          ),
           // When it ends («حتى ٠٣:٣٠ ص»), in the app's 12-hour ص/م format
           // (ADR-050, issue 15); a service without an end time runs its
           // default 120 minutes, as the card counts it.
@@ -979,12 +987,15 @@ class DetailTapArea extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = path;
     if (p == null) return child;
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
+    final primary = context.pal.primary;
+    return Material(
+      type: MaterialType.transparency,
+      child: InkWell(
         excludeFromSemantics: true,
         onTap: () => context.go(p),
+        splashColor: primary.withValues(alpha: 0.12),
+        highlightColor: primary.withValues(alpha: 0.06),
+        hoverColor: primary.withValues(alpha: 0.04),
         child: child,
       ),
     );

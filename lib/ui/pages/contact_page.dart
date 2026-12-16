@@ -1075,7 +1075,7 @@ class _ContactFormState extends ConsumerState<ContactForm> {
                   decoration: BoxDecoration(
                     color: context.pal.notice,
                     border: Border.all(color: context.pal.noticeEdge),
-                    borderRadius: BorderRadius.circular(4),
+                    borderRadius: BorderRadius.circular(kBannerRadius),
                   ),
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -1392,10 +1392,13 @@ class _ContactFormState extends ConsumerState<ContactForm> {
                         _ContactStatusTone.queued || _ContactStatusTone.retrying => context.pal.notice,
                         _ContactStatusTone.error => context.pal.alert.withValues(alpha: 0.1),
                       },
-                      border: visibleTone == _ContactStatusTone.queued || visibleTone == _ContactStatusTone.retrying
-                          ? Border.all(color: context.pal.noticeEdge)
-                          : null,
-                      borderRadius: BorderRadius.circular(4),
+                      border: switch (visibleTone) {
+                        _ContactStatusTone.queued || _ContactStatusTone.retrying =>
+                          Border.all(color: context.pal.noticeEdge),
+                        _ContactStatusTone.error => Border.all(color: context.pal.errorBorder),
+                        _ContactStatusTone.success => null,
+                      },
+                      borderRadius: BorderRadius.circular(kBannerRadius),
                     ),
                     child: Row(children: [
                       Icon(

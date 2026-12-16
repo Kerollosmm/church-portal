@@ -2513,10 +2513,11 @@ class _PhasePill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final fg = context.pal.pillForeground(color);
+    final pal = context.pal;
+    final fg = pal.pillForeground(color);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-      decoration: BoxDecoration(color: color.withValues(alpha: 0.14), borderRadius: BorderRadius.circular(20)),
+      decoration: pal.pillDecoration(color, radius: 20),
       child: Row(mainAxisSize: MainAxisSize.min, children: [
         Icon(icon, size: iconSize, color: fg),
         SizedBox(width: gap),

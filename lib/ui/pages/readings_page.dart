@@ -22,7 +22,7 @@ import '../../domain/time_format.dart';
 import '../../state/providers.dart';
 import '../../state/readings_providers.dart';
 import '../widgets/cards.dart' show EdgeAccent, whatsappGreen;
-import '../widgets/common.dart' show BootSafeSpinner, SkeletonList;
+import '../widgets/common.dart' show BootSafeSpinner, EmptyState, SkeletonList;
 import 'readings_widgets.dart';
 
 export '../../domain/readings.dart' show formatBidiScriptureRef;
@@ -888,8 +888,9 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
               decoration: BoxDecoration(
-                color: selected ? pal.primary : Colors.transparent,
+                color: selected ? pal.bar : Colors.transparent,
                 borderRadius: BorderRadius.circular(999),
+                border: selected ? Border.all(color: pal.selectedChipBorder, width: 1.5) : null,
               ),
               alignment: Alignment.center,
               child: Text(
@@ -898,7 +899,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
                 style: TextStyle(
                   fontSize: 13.5,
                   fontWeight: FontWeight.bold,
-                  color: selected ? pal.onPrimary : pal.ink,
+                  color: selected ? pal.onBar : pal.ink,
                   height: 1.25,
                 ),
               ),
@@ -913,12 +914,10 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     return Semantics(
       role: SemanticsRole.tabBar,
       container: true,
-      child: Container(
-        decoration: BoxDecoration(
-          color: pal.surface,
-          borderRadius: BorderRadius.circular(999),
-          border: Border.all(color: pal.hairline),
-        ),
+      child: Material(
+        color: pal.surface,
+        shape: StadiumBorder(side: BorderSide(color: pal.controlBorder)),
+        clipBehavior: Clip.antiAlias,
         child: Row(
           children: [
             _buildTabButton(
@@ -1075,13 +1074,13 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
   Widget _buildErrorActions(bool isNotAvailable, String todayIso) {
     final isOtherDay = _currentIso != todayIso;
     if (isNotAvailable && isOtherDay) {
-      return ElevatedButton(
+      return FilledButton(
         key: const Key('readingsGoToTodayButton'),
         onPressed: _goToToday,
         child: _buttonLabel(Icons.today_rounded, context.tr('readingsGoToToday')),
       );
     }
-    final retryButton = ElevatedButton(
+    final retryButton = FilledButton(
       key: const Key('readingsRetryButton'),
       onPressed: () => _loadReadings(forceFetch: true),
       child: _buttonLabel(Icons.refresh_rounded, context.tr('readingsRetry')),
@@ -1410,35 +1409,18 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
           child: Center(
             child: Padding(
               padding: const EdgeInsets.all(24.0),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(Icons.event_busy_rounded, size: 48, color: pal.muted),
-                  const SizedBox(height: 12),
-                  Semantics(
-                    liveRegion: true,
-                    child: Text(
-                      context.tr('readingsInvalidDate'),
-                      key: const Key('readingsInvalidDateNotice'),
-                      textAlign: TextAlign.center,
-                      style: TextStyle(fontSize: 14, color: pal.ink, height: 1.5),
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  ElevatedButton(
+              child: Semantics(
+                liveRegion: true,
+                child: EmptyState(
+                  key: const Key('readingsInvalidDateNotice'),
+                  icon: Icons.event_busy_rounded,
+                  message: context.tr('readingsInvalidDate'),
+                  action: FilledButton(
                     key: const Key('readingsGoToTodayButton'),
                     onPressed: _goToToday,
-                    child: Wrap(
-                      alignment: WrapAlignment.center,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      spacing: 8,
-                      children: [
-                        const Icon(Icons.today_rounded),
-                        Text(context.tr('readingsGoToToday')),
-                      ],
-                    ),
+                    child: _buttonLabel(Icons.today_rounded, context.tr('readingsGoToToday')),
                   ),
-                ],
+                ),
               ),
             ),
           ),

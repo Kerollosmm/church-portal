@@ -81,11 +81,13 @@ class AccessibleNavLabel extends StatelessWidget {
       if (caret) ExcludeSemantics(child: Icon(Icons.expand_more_rounded, size: 18, color: pal.goldText)),
     ]);
     final decorated = Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
       decoration: BoxDecoration(
-        color: selected ? pal.primary.withValues(alpha: 0.10) : null,
+        color: selected ? pal.primary.withValues(alpha: pal.dark ? 0.22 : 0.14) : null,
         borderRadius: BorderRadius.circular(999),
-        border: focused ? Border.all(color: pal.primary, width: 2) : null,
+        border: focused
+            ? Border.all(color: pal.primary, width: 2)
+            : (selected ? Border.all(color: pal.selectedChipBorder, width: 1.5) : null),
       ),
       child: text,
     );

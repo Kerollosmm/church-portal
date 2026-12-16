@@ -376,27 +376,51 @@ class _AnnouncementBanner extends StatelessWidget {
     // A link to a switched-off section would only open "not available".
     if (internal && !features.routeEnabled(Uri.tryParse(link)?.path ?? link)) link = '';
     final primary = context.pal.primary;
-    return Container(
-      margin: const EdgeInsets.only(bottom: 12),
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-      decoration: BoxDecoration(
-        color: context.pal.ornament.withValues(alpha: 0.16),
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: context.pal.ornament.withValues(alpha: 0.6)),
-      ),
-      child: Row(children: [
-        ExcludeSemantics(child: Icon(Icons.campaign_outlined, color: primary)),
-        const SizedBox(width: 10),
-        Expanded(child: Text(text, style: const TextStyle(fontWeight: FontWeight.w700, height: 1.6))),
-        if (link.isNotEmpty)
-          TextButton(
+    final action = link.isEmpty
+        ? null
+        : TextButton(
             onPressed: () => link.startsWith('/') && !link.startsWith('//') ? context.go(link) : openUrl(link),
             child: Semantics(
               label: actionSemanticLabel(context.tr('learnMore'), text),
               child: ExcludeSemantics(child: Text(context.tr('learnMore'))),
             ),
-          ),
-      ]),
+          );
+    final headerRow = Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        ExcludeSemantics(child: Padding(padding: const EdgeInsets.only(top: 2), child: Icon(Icons.campaign_outlined, color: primary))),
+        const SizedBox(width: 10),
+        Expanded(child: Text(text, style: const TextStyle(fontWeight: FontWeight.w700, height: 1.6))),
+      ],
+    );
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      decoration: BoxDecoration(
+        color: context.pal.ornament.withValues(alpha: 0.16),
+        borderRadius: BorderRadius.circular(kBannerRadius),
+        border: Border.all(color: context.pal.ornament.withValues(alpha: 0.6)),
+      ),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final stack = action != null &&
+              (constraints.maxWidth < 420 || MediaQuery.textScalerOf(context).scale(16) / 16 >= 1.4);
+          if (stack) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                headerRow,
+                const SizedBox(height: 4),
+                Align(alignment: AlignmentDirectional.centerEnd, child: action),
+              ],
+            );
+          }
+          return Row(children: [
+            Expanded(child: headerRow),
+            if (action != null) ...[const SizedBox(width: 8), action],
+          ]);
+        },
+      ),
     );
   }
 }
@@ -591,6 +615,55 @@ class _PatronsTeaserContent extends ConsumerWidget {
       );
       final hasAdminImage = f.showImages && saint.image != null;
       final painting = hasAdminImage ? null : ArtAssets.paintingForSaint(saint.id);
+      final compact = w < 440;
+      final portrait = HaloPortrait(
+        size: halo,
+        child: ItemImage(
+          image: hasAdminImage ? saint.image : null,
+          size: halo,
+          circle: true,
+          enlargeOnTap: false,
+          alignment: kPortraitAlignment,
+          label: name,
+          // No uploaded icon: the painted patron (decorative) or a cross.
+          placeholder: painting == null
+              ? const HaloCrossFill()
+              : Image.asset(
+                  painting,
+                  fit: BoxFit.cover,
+                  alignment: kPortraitAlignment,
+                  excludeFromSemantics: true,
+                  // Width only: both axes would decode the 720×894 portrait
+                  // into a square and squash the face before the crop.
+                  cacheWidth: (halo * MediaQuery.devicePixelRatioOf(context)).round().clamp(1, 720),
+                ),
+        ),
+      );
+      final details = Column(
+        crossAxisAlignment: compact ? CrossAxisAlignment.stretch : CrossAxisAlignment.start,
+        children: [
+          MergeSemantics(
+            child: Column(
+              crossAxisAlignment: compact ? CrossAxisAlignment.center : CrossAxisAlignment.start,
+              children: [
+                Text(
+                  name,
+                  textAlign: compact ? TextAlign.center : TextAlign.start,
+                  style: displayStyle(context, size: narrow ? 20 : 24, color: context.pal.primary),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  context.pick(saint.bioAr, saint.bioEn),
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(color: context.pal.ink, fontSize: 14, height: 1.7),
+                ),
+              ],
+            ),
+          ),
+          if (path != null) DetailsLink(path: path, title: name, id: saint.id),
+        ],
+      );
       return WarmPanel(
         key: ValueKey('homePatron-${saint.id}'),
         padding: EdgeInsets.zero,
@@ -598,46 +671,15 @@ class _PatronsTeaserContent extends ConsumerWidget {
           path: path,
           child: Padding(
             padding: const EdgeInsets.all(16),
-            child: Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
-              HaloPortrait(
-                size: halo,
-                child: ItemImage(
-                  image: hasAdminImage ? saint.image : null,
-                  size: halo,
-                  circle: true,
-                  enlargeOnTap: false,
-                  label: name,
-                  // No uploaded icon: the painted patron (decorative) or a cross.
-                  placeholder: painting == null
-                      ? const HaloCrossFill()
-                      : Image.asset(
-                          painting,
-                          fit: BoxFit.cover,
-                          alignment: const Alignment(0, -0.6),
-                          excludeFromSemantics: true,
-                          // Width only: both axes would decode the 720×894 portrait
-                          // into a square and squash the face before the crop.
-                          cacheWidth: (halo * MediaQuery.devicePixelRatioOf(context)).round().clamp(1, 720),
-                        ),
-                ),
-              ),
-              const SizedBox(width: 16),
-              Expanded(
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  MergeSemantics(
-                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      Text(name, style: displayStyle(context, size: narrow ? 20 : 24, color: context.pal.primary)),
-                      const SizedBox(height: 2),
-                      Text(context.pick(saint.bioAr, saint.bioEn),
-                          maxLines: 3,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(color: context.pal.ink, fontSize: 14, height: 1.7)),
-                    ]),
+            child: compact
+                ? Column(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [portrait, const SizedBox(height: 12), details],
+                  )
+                : Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [portrait, const SizedBox(width: 16), Expanded(child: details)],
                   ),
-                  if (path != null) DetailsLink(path: path, title: name, id: saint.id),
-                ]),
-              ),
-            ]),
           ),
         ),
       );

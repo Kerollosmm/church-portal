@@ -204,7 +204,7 @@ class EntryCard extends ConsumerWidget {
                 label: title,
                 placeholder: Container(
                   padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(color: context.pal.surfaceAlt, borderRadius: BorderRadius.circular(4)),
+                  decoration: BoxDecoration(color: context.pal.surfaceAlt, borderRadius: BorderRadius.circular(kIconTileRadius)),
                   child: Icon(categoryIcon(category.icon), color: primary),
                 ),
               ),

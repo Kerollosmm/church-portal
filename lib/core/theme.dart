@@ -110,6 +110,12 @@ class AppFonts {
 /// Panel / card radius (soft rounded, like the posters' boxes).
 const double kPanelRadius = 20;
 
+/// Standard corner radius for notice, alert, and status banners.
+const double kBannerRadius = 14;
+
+/// Standard corner radius for square icon tiles and compact thumbnails.
+const double kIconTileRadius = 12;
+
 /// Viewport height threshold below which compact landscape mode applies (ADR-061).
 /// Suppresses top utility bar and install banner to preserve vertical reading space.
 const double kLandscapeShortHeight = 420.0;
@@ -259,6 +265,18 @@ class OccasionColors extends ThemeExtension<OccasionColors> {
         for (final g in [surface, surfaceAlt, background])
           Color.alphaBlend(tint.withValues(alpha: alpha), g),
       ]);
+
+  /// Shared status-pill container decoration used across public and admin UI.
+  BoxDecoration pillDecoration(Color tint, {double alpha = 0.14, double radius = 99, bool bordered = false}) =>
+      BoxDecoration(
+        color: tint.withValues(alpha: alpha),
+        borderRadius: BorderRadius.circular(radius),
+        border: bordered ? Border.all(color: tint.withValues(alpha: 0.6)) : null,
+      );
+
+  /// Unified error border colour and stroke for invalid inputs and error banners.
+  Color get errorBorder => alert;
+  BorderSide get errorBorderSide => BorderSide(color: errorBorder, width: 1.5);
 
   /// Translucent panel over imagery ([ThemePalette.panelAlpha]).
   Color get panel => surface.withValues(alpha: ThemePalette.panelAlpha);
@@ -461,6 +479,18 @@ ThemeData buildTheme(Locale locale,
       style: FilledButton.styleFrom(
         // The title-band colours: the primary on light scenes, charcoal with
         // ash-white text on Holy Week (ADR-043).
+        backgroundColor: oc.bar,
+        foregroundColor: oc.onBar,
+        minimumSize: const Size(48, 48),
+        padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 12),
+        textStyle: buttonText,
+        elevation: 2,
+        shadowColor: oc.shadow(0.6),
+        shape: oc.barEdge == null ? stadium : StadiumBorder(side: BorderSide(color: oc.barEdge!)),
+      ),
+    ),
+    elevatedButtonTheme: ElevatedButtonThemeData(
+      style: ElevatedButton.styleFrom(
         backgroundColor: oc.bar,
         foregroundColor: oc.onBar,
         minimumSize: const Size(48, 48),

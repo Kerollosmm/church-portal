@@ -548,22 +548,20 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
               ),
             ),
 
-          const SizedBox(height: 16),
-
           // Per-type toggles section
-          Text(
+          SectionTitle(
             context.tr('visitorPushTypesTitle'),
-            style: AppFonts.heading(size: 18, color: pal.primaryDeep),
+            icon: Icons.tune_rounded,
+            compact: true,
           ),
           if (!canConfigurePush) ...[
-            const SizedBox(height: 6),
             Text(
               context.tr('notificationsLockedHint'),
               key: const Key('notificationsLockedHint'),
               style: TextStyle(fontSize: 12.5, color: pal.muted),
             ),
+            const SizedBox(height: 8),
           ],
-          const SizedBox(height: 10),
 
           Material(
             color: pal.surface,
@@ -652,7 +650,7 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
             ),
           ],
 
-          const SizedBox(height: 28),
+          const SizedBox(height: 14),
 
           // Quiet hours section
           _buildQuietHoursSection(
