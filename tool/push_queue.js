@@ -627,10 +627,40 @@ function _bumpRetriesOrEvict(docs, retryCounts, docsToDelete) {
   return failed;
 }
 
-function _resolveTokenGroupOutcome(tok, docs, meta, iidState, docsToDelete, docsToCheckpoint, retryCounts) {
-  if (iidState.permanentFailed.has(tok)) {
+function _checkpointPrevOnlyDocs(docs, meta, iidState) {
+  const prevRemaining = _remainingPrevCleanup(meta, iidState);
+  const checkpoint = {
+    id: docs[docs.length - 1].id,
+    rem: '',
+    drop: '',
+    fixedSynced: true,
+    fixedDone: '',
+  };
+  _attachPrevCheckpoint(checkpoint, meta, prevRemaining);
+  return { checkpoint, staleDocIds: docs.slice(0, -1).map((d) => d.id) };
+}
+
+function _resolvePermanentFailedGroup(tok, docs, meta, iidState, docsToDelete, docsToCheckpoint, retryCounts) {
+  if (!_hasPrevPending(meta, iidState)) {
     _markDocsGone(docs, docsToDelete, retryCounts);
     return { processed: 0, failed: docs.length };
+  }
+  const cp = _checkpointPrevOnlyDocs(docs, meta, iidState);
+  const staleDocs = cp.staleDocIds.map((id) => ({ id }));
+  if ((iidState.succeededOps.get(tok) || 0) > 0) {
+    docsToCheckpoint.push(cp.checkpoint);
+    _markDocsGone(staleDocs, docsToDelete, retryCounts);
+    return { processed: 0, failed: 0 };
+  }
+  const evicted = _bumpRetriesOrEvict([docs[docs.length - 1]], retryCounts, docsToDelete);
+  _markDocsGone(staleDocs, docsToDelete, retryCounts);
+  if (evicted === 0) docsToCheckpoint.push(cp.checkpoint);
+  return { processed: 0, failed: evicted };
+}
+
+function _resolveTokenGroupOutcome(tok, docs, meta, iidState, docsToDelete, docsToCheckpoint, retryCounts) {
+  if (iidState.permanentFailed.has(tok)) {
+    return _resolvePermanentFailedGroup(tok, docs, meta, iidState, docsToDelete, docsToCheckpoint, retryCounts);
   }
   const pending = iidState.failedTransient.has(tok) || _hasPrevPending(meta, iidState);
   if (!pending) {

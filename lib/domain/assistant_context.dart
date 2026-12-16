@@ -908,9 +908,11 @@ String? _formatCompactBlock(PageBlock x, FeatureSettings f, _PublicSlugs slugs) 
     if (x.isEmpty || !_isCompactStructuredBlock(x)) continue;
     final line = _formatCompactBlock(x, f, slugs);
     if (line == null || line.trim().isEmpty) continue;
-    if (reservedChars + line.length > _pageTextBudget) continue;
+    // Reserve 1 char for the '\n' separator emitted between block lines.
+    final cost = line.length + 1;
+    if (reservedChars + cost > _pageTextBudget) continue;
     reserved[i] = line;
-    reservedChars += line.length;
+    reservedChars += cost;
   }
   return (lines: reserved, chars: reservedChars);
 }
@@ -924,6 +926,7 @@ void _appendCustomPage(StringBuffer b, CustomPage p, FeatureSettings f, _PublicS
 
   final reserved = _reserveCompactBlocks(p.blocks, f, slugs);
   var narrativeBudget = _pageTextBudget - reserved.chars;
+  var emittedNarrative = 0;
   for (var i = 0; i < p.blocks.length; i++) {
     final compact = reserved.lines[i];
     if (compact != null) {
@@ -932,10 +935,12 @@ void _appendCustomPage(StringBuffer b, CustomPage p, FeatureSettings f, _PublicS
     }
     final x = p.blocks[i];
     if (x.isEmpty || x.type == BlockTypes.image) continue;
-    if (_isCompactStructuredBlock(x) || narrativeBudget <= 0) continue;
-    final line = _fitNarrativeBlock(x, narrativeBudget);
+    final sep = emittedNarrative > 0 ? 1 : 0;
+    if (_isCompactStructuredBlock(x) || narrativeBudget - sep <= 0) continue;
+    final line = _fitNarrativeBlock(x, narrativeBudget - sep);
     if (line == null || line.trim().isEmpty) continue;
-    narrativeBudget -= line.length;
+    narrativeBudget -= line.length + sep;
+    emittedNarrative++;
     b.writeln(line);
   }
 }

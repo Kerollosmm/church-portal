@@ -904,26 +904,42 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> with
     return token != null && repo.syncedToken != null;
   }
 
+  void _setLiveLang(String lang) {
+    if (mounted) {
+      ref.read(pushPrefsProvider.notifier).setLang(lang);
+      return;
+    }
+    try {
+      _container?.read(pushPrefsProvider.notifier).setLang(lang);
+    } catch (_) {}
+  }
+
   Future<_ReminderWebSyncOutcome> _syncWebPushOnEnable(
     PushEnv pushEnv,
     PushSettings pushSettings, {
     required String lang,
   }) async {
+    final initialPrefs = ref.read(pushPrefsProvider);
+    final initialReminders = ref.read(userRemindersProvider);
     final loaded = await loadDeferredLibraryWithStaleReload(
       loadLibrary: web_push.loadLibrary,
       section: 'notifications',
       source: 'reminder_sheet_enable',
       handle: _deferredHandle,
     );
-    if (!loaded || !mounted) return _ReminderWebSyncOutcome.enableFailed;
+    if (!loaded) {
+      return _deferredHandle.isDisposed
+          ? _ReminderWebSyncOutcome.dismissed
+          : _ReminderWebSyncOutcome.enableFailed;
+    }
     final repo = web_push.WebPushRepository.sharedFor(pushEnv, now: _readLiveNow);
     if (!repo.canWriteInEnvironment) return _ReminderWebSyncOutcome.ok;
     final hadTokenBefore = repo.syncedToken != null;
 
-    var prefs = ref.read(pushPrefsProvider);
-    final fallbackReminders = ref.read(userRemindersProvider);
+    var prefs = _readLivePrefs(fallback: initialPrefs);
+    final fallbackReminders = _readLiveReminders(fallback: initialReminders);
     if (prefs.lang != lang) {
-      ref.read(pushPrefsProvider.notifier).setLang(lang);
+      _setLiveLang(lang);
       prefs = prefs.copyWith(lang: lang);
     }
 
@@ -951,7 +967,7 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> with
   }
 }
 
-enum _ReminderWebSyncOutcome { ok, syncPendingRetry, enableFailed }
+enum _ReminderWebSyncOutcome { ok, syncPendingRetry, enableFailed, dismissed }
 
 /// The «تذكيراتي» list widget embedded into /notifications (ADR-057).
 class MyRemindersSection extends ConsumerWidget {

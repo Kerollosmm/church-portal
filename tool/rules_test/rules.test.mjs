@@ -3197,7 +3197,7 @@ describe('P2-18R: owner-only writes for settings (contact, assistant, venues, au
 
     await assertSucceeds(setDoc(doc(own, 'settings', 'contact'), { categories: validCategories, ...stamp() }));
     await assertSucceeds(setDoc(doc(own, 'settings', 'assistant'), {
-      model: 'gemini-3.1-flash-lite', maxChars: 1000, perMinute: 20, perDay: 100, perDaySeason: 100, perSession: 200,
+      model: 'gemini-3.1-flash-lite', maxChars: 1000, perMinute: 20, perDay: 99, perDaySeason: 100, perSession: 200,
       ...stamp(),
     }));
 
@@ -4933,18 +4933,20 @@ describe('ADR-198: key-level editor access on settings/assistant', () => {
       'holy_week', 'pascha', 'nativity', 'epiphany', 'marian', 'fast', 'revival_maximus',
       'revival_moses', 'summer', 'apostles', 'nayrouz', 'kiahk', 'great_lent', 'jonah_fast',
     ];
+    const threeLinesAr = `${'س'.repeat(98)}\n${'س'.repeat(98)}\n${'س'.repeat(98)}`;
+    const threeLinesEn = `${'q'.repeat(98)}\n${'q'.repeat(98)}\n${'q'.repeat(98)}`;
     await assertSucceeds(setDoc(ownRef, {
       model: 'gemini-3.1-flash-lite',
       instructions: 'ت'.repeat(4000),
       topics: 'م'.repeat(2000),
       refusalAr: 'ع'.repeat(500), refusalEn: 'r'.repeat(500),
       welcomeAr: 'أ'.repeat(500), welcomeEn: 'w'.repeat(500),
-      suggestionsAr: 'س'.repeat(300), suggestionsEn: 's'.repeat(300),
+      suggestionsAr: threeLinesAr, suggestionsEn: threeLinesEn,
       showSuggestions: true,
       faithReplyAr: 'د'.repeat(300), faithReplyEn: 'f'.repeat(300),
-      sourceDomains: 'st-takla.org, copticchurch.net',
+      sourceDomains: 'st-takla.org, copticchurch.net, sub.example.org',
       mentionUnconfirmed: true,
-      maxChars: 1000, perMinute: 20, perDay: 100, perDaySeason: 100,
+      maxChars: 1000, perMinute: 20, perDay: 99, perDaySeason: 100,
       exceptionalSeasons: allSeasons,
       perSession: 200,
       ...stamp(OWNER),
@@ -4952,6 +4954,8 @@ describe('ADR-198: key-level editor access on settings/assistant', () => {
     const snap = await assertSucceeds(getDoc(ownRef));
     assert.equal(snap.data().exceptionalSeasons.length, 14);
     assert.equal(snap.data().maxChars, 1000);
+    assert.equal(snap.data().perDay, 99);
+    assert.equal(snap.data().perDaySeason, 100);
   });
 
   test('admin_revisions/settings__assistant allows editor-key revisions and blocks owner-key revisions', async () => {
@@ -5170,6 +5174,144 @@ describe('P18-2 (ADR-211): booking subtype retirement & public internal link val
     const fixedSnap = await assertSucceeds(getDoc(legacyRef));
     assert.equal(fixedSnap.data().link, '/mass-schedule');
     await assertFails(updateDoc(legacyRef, { link: '/unknown', ...stamp(EDITOR) }));
+  });
+});
+
+describe('P18-5a (ADR-216): strict settings/assistant validation', () => {
+  const stamp = (uid) => ({ updatedAt: serverTimestamp(), updatedBy: `${uid}@x.test` });
+
+  test('rejects retired Gemini 1.x / 2.x models and allows empty or non-retired models', async () => {
+    const ownRef = doc(db(OWNER), 'settings', 'assistant');
+    const retired = [
+      'gemini-1.5-flash', 'gemini-1.5-pro', 'gemini-2.0-flash',
+      'gemini-2.5-flash', 'gemini-1-pro', 'gemini-2-flash',
+    ];
+    for (const model of retired) {
+      await assertFails(setDoc(ownRef, { model, ...stamp(OWNER) }), model);
+    }
+
+    const allowed = ['', 'gemini-3.1-flash-lite', 'gemini-3.5-flash-lite', 'gemini-10-flash'];
+    for (const model of allowed) {
+      await assertSucceeds(setDoc(ownRef, { model, ...stamp(OWNER) }), model);
+    }
+
+    // Updating an existing valid doc to a retired model is also rejected.
+    await assertFails(updateDoc(ownRef, { model: 'gemini-2.0-flash', ...stamp(OWNER) }));
+    const snap = await assertSucceeds(getDoc(ownRef));
+    assert.equal(snap.data().model, 'gemini-10-flash');
+  });
+
+  test('rejects dotless or malformed sourceDomains and allows valid dotted hostnames', async () => {
+    const ownRef = doc(db(OWNER), 'settings', 'assistant');
+    const invalid = [
+      'sttakla', 'st-takla.org, foo', '-bad.org', 'bad-.org', 'a..b.org',
+      ',', '.', 'St-Takla.org', 'st-takla.org/path', 'st-takla.org,', ',st-takla.org',
+      'st-takla.org,,example.org',
+    ];
+    for (const sourceDomains of invalid) {
+      await assertFails(setDoc(ownRef, { sourceDomains, ...stamp(OWNER) }), sourceDomains);
+    }
+
+    const valid = [
+      '', 'st-takla.org', 'st-takla.org, copticchurch.net',
+      'st-takla.org,copticchurch.net', 'st-takla.org copticchurch.net', 'sub.example.org',
+    ];
+    for (const sourceDomains of valid) {
+      await assertSucceeds(setDoc(ownRef, { sourceDomains, ...stamp(OWNER) }), sourceDomains);
+    }
+    const snap = await assertSucceeds(getDoc(ownRef));
+    assert.equal(snap.data().sourceDomains, 'sub.example.org');
+  });
+
+  test('rejects perDaySeason <= perDay (including default perDay = 3) and allows valid pairs', async () => {
+    const ownRef = doc(db(OWNER), 'settings', 'assistant');
+    const invalidPairs = [
+      { perDay: 5, perDaySeason: 5 },
+      { perDay: 10, perDaySeason: 6 },
+      { perDay: 100, perDaySeason: 100 },
+      { perDay: null, perDaySeason: 3 },
+      { perDaySeason: 3 },
+    ];
+    for (const pair of invalidPairs) {
+      await assertFails(setDoc(ownRef, { ...pair, ...stamp(OWNER) }), JSON.stringify(pair));
+    }
+
+    const validPairs = [
+      { perDay: 3, perDaySeason: 6 },
+      { perDay: 99, perDaySeason: 100 },
+      { perDay: 10, perDaySeason: null },
+      { perDay: null, perDaySeason: 4 },
+      { perDaySeason: 4 },
+    ];
+    for (const pair of validPairs) {
+      await assertSucceeds(setDoc(ownRef, { ...pair, ...stamp(OWNER) }), JSON.stringify(pair));
+    }
+
+    // Raising perDay to >= existing perDaySeason is rejected on update.
+    await assertSucceeds(setDoc(ownRef, { perDay: 3, perDaySeason: 6, ...stamp(OWNER) }));
+    await assertFails(updateDoc(ownRef, { perDay: 6, ...stamp(OWNER) }));
+    await assertFails(updateDoc(ownRef, { perDay: 10, ...stamp(OWNER) }));
+    await assertSucceeds(updateDoc(ownRef, { perDay: 5, ...stamp(OWNER) }));
+    await assertSucceeds(updateDoc(ownRef, { perDay: 10, perDaySeason: null, ...stamp(OWNER) }));
+    const snap = await assertSucceeds(getDoc(ownRef));
+    assert.equal(snap.data().perDay, 10);
+    assert.equal(snap.data().perDaySeason, null);
+  });
+
+  test('rejects more than 3 non-empty suggestion lines in suggestionsAr and suggestionsEn', async () => {
+    const edRef = doc(db(EDITOR), 'settings', 'assistant');
+    const validSuggestions = [
+      '',
+      '   \n  \r\n\t ',
+      'ما مواعيد القداسات؟',
+      'سؤال ١\nسؤال ٢',
+      'سؤال ١\nسؤال ٢\nسؤال ٣',
+      '\n  سؤال ١  \n\n  سؤال ٢ \r\n\r\n سؤال ٣ \n\n',
+    ];
+    for (const s of validSuggestions) {
+      await assertSucceeds(setDoc(edRef, { suggestionsAr: s, suggestionsEn: s, ...stamp(EDITOR) }), JSON.stringify(s));
+    }
+
+    const invalidSuggestions = [
+      'سؤال ١\nسؤال ٢\nسؤال ٣\nسؤال ٤',
+      'Q1\n\nQ2\n\nQ3\n\nQ4',
+      '  \nQ1\r\nQ2\r\nQ3\r\nQ4\n',
+    ];
+    for (const s of invalidSuggestions) {
+      await assertFails(setDoc(edRef, { suggestionsAr: s, ...stamp(EDITOR) }), `ar:${JSON.stringify(s)}`);
+      await assertFails(setDoc(edRef, { suggestionsEn: s, ...stamp(EDITOR) }), `en:${JSON.stringify(s)}`);
+    }
+    const snap = await assertSucceeds(getDoc(edRef));
+    assert.equal(snap.data().suggestionsAr, validSuggestions.at(-1));
+    assert.equal(snap.data().suggestionsEn, validSuggestions.at(-1));
+  });
+
+  test('preserves legacy-doc compatibility for editors while blocking invalid writes by owners', async () => {
+    const edRef = doc(db(EDITOR), 'settings', 'assistant');
+    const ownRef = doc(db(OWNER), 'settings', 'assistant');
+
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'settings', 'assistant'), {
+        model: 'gemini-2.0-flash',
+        sourceDomains: 'sttakla',
+        perDay: 10,
+        perDaySeason: 6,
+        suggestionsAr: 'س1\nس2\nس3\nس4',
+        welcomeAr: 'ترحيب قديم',
+      });
+    });
+
+    // Editor updating copy key on legacy doc succeeds without touching invalid legacy keys.
+    await assertSucceeds(updateDoc(edRef, { welcomeAr: 'ترحيب جديد', ...stamp(EDITOR) }));
+    const after = await assertSucceeds(getDoc(edRef));
+    assert.equal(after.data().welcomeAr, 'ترحيب جديد');
+    assert.equal(after.data().model, 'gemini-2.0-flash');
+
+    // Owner attempting to write invalid values is still rejected.
+    await assertFails(updateDoc(ownRef, { model: 'gemini-2.5-flash', ...stamp(OWNER) }));
+    await assertFails(updateDoc(ownRef, { sourceDomains: 'badtoken', ...stamp(OWNER) }));
+    await assertFails(updateDoc(ownRef, { perDay: 10, perDaySeason: 8, ...stamp(OWNER) }));
+    await assertFails(updateDoc(edRef, { suggestionsAr: 'س1\nس2\nس3\nس4\nس5', ...stamp(EDITOR) }));
   });
 });
 
