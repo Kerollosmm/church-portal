@@ -124,6 +124,53 @@ class CustomizablePages {
     ask: ['اسأل الكنيسة', 'Ask the church'],
     notifications: ['الإشعارات', 'Notifications'],
   };
+
+  /// Public route controlled by each customizable page header.
+  static const routes = <String, String>{
+    about: '/about',
+    schedule: '/mass-schedule',
+    education: '/church-education',
+    activities: '/church-activities',
+    services: '/public-services',
+    contact: '/contact',
+    ask: '/ask',
+    notifications: '/notifications',
+  };
+}
+
+/// Visibility conflict states between `bannerEnabled`, banner text, and
+/// `homeHidden` (`HomeBlocks.banner`).
+enum BannerConflict {
+  /// Shown in Home Layout, but `bannerEnabled` is off in Banner Editor.
+  disabledInBannerScreen,
+
+  /// Enabled, but both Arabic and English banner texts are empty.
+  emptyText,
+
+  /// Enabled, but `HomeBlocks.banner` is hidden in Home Layout.
+  hiddenInHomeLayout,
+}
+
+/// Returns the banner visibility conflict for the Home Layout card, or `null`.
+BannerConflict? homeLayoutBannerConflict(FeatureSettings f) {
+  if (f.homeHidden.contains(HomeBlocks.banner)) return null;
+  if (!f.bannerEnabled) return BannerConflict.disabledInBannerScreen;
+  if (f.bannerAr.trim().isEmpty && f.bannerEn.trim().isEmpty) return BannerConflict.emptyText;
+  return null;
+}
+
+/// Returns the banner visibility conflict for the Banner Editor screen, or `null`.
+BannerConflict? bannerEditorConflict(
+  FeatureSettings f, {
+  String? bannerAr,
+  String? bannerEn,
+}) {
+  if (!f.bannerEnabled) return null;
+  if (f.homeHidden.contains(HomeBlocks.banner)) return BannerConflict.hiddenInHomeLayout;
+  final ar = (bannerAr ?? f.bannerAr).trim();
+  final en = (bannerEn ?? f.bannerEn).trim();
+  if (ar.isEmpty && en.isEmpty) return BannerConflict.emptyText;
+  return null;
 }
 
 bool? _bool(Object? v) => v is bool ? v : null;

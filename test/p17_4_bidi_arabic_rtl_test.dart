@@ -110,7 +110,7 @@ void main() {
       expect(walletHits.first.items.first.matchSnippetAr, contains('\u206601099887766\u2069'));
     });
 
-    testWidgets('custom page link block URL fallback uses TextDirection.ltr', (tester) async {
+    testWidgets('custom page link block empty label falls back to localized learnMore', (tester) async {
       await tester.pumpWidget(
         _wrapLocale(
           const Locale('ar'),
@@ -119,9 +119,8 @@ void main() {
           ),
         ),
       );
-      final text = tester.widget<Text>(find.textContaining('https://example.org/path'));
-      expect(text.textDirection, TextDirection.ltr);
-      expect(text.data, '\u2066https://example.org/path\u2069');
+      expect(find.text('اعرف المزيد'), findsOneWidget);
+      expect(find.textContaining('https://example.org/path'), findsNothing);
     });
   });
 

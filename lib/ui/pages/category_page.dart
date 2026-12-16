@@ -236,7 +236,9 @@ class EntryCard extends ConsumerWidget {
                       onTap: () => openWhatsApp(e.contactPhone)),
                 if (e.externalUrl.isNotEmpty)
                   ActionChipButton(
-                      icon: Icons.open_in_new_rounded,
+                      icon: isInternalAppLink(e.externalUrl)
+                          ? Icons.arrow_forward_rounded
+                          : Icons.open_in_new_rounded,
                       label: linkLabel.isEmpty ? context.tr('learnMore') : linkLabel,
                       semanticLabel: actionSemanticLabel(linkLabel.isEmpty ? context.tr('learnMore') : linkLabel, title),
                       color: context.pal.bar,

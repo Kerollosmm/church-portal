@@ -402,6 +402,7 @@ const Map<String, List<String>> _strings = {
   'heroSeasonTint': ['لون الموسم على صورة الواجهة', 'Season colour on the hero picture'],
   'featuredPagesTitle': ['صفحات مميزة', 'Featured pages'],
   'categoryEmpty': ['لا توجد عناصر في هذا القسم بعد', 'Nothing in this section yet'],
+  'pageEmptyContent': ['لا يوجد محتوى في هذه الصفحة بعد', 'No content on this page yet'],
   'donationTitle': ['بيانات التبرع', 'Donation details'],
   'donationAccount': ['الحساب البنكي', 'Bank account'],
   'donationInstapay': ['إنستاباي', 'InstaPay'],
@@ -575,9 +576,16 @@ extension L10nX on BuildContext {
   String? trOrNull(String key) => (_strings.containsKey(key) || _chunkStrings.containsKey(key)) ? tr(key) : null;
 
   /// Picks the Arabic or English variant of a bilingual content field,
-  /// falling back to whichever is non-empty.
-  String pick(String ar, String en) {
-    if (isAr) return ar.isNotEmpty ? ar : en;
-    return en.isNotEmpty ? en : ar;
-  }
+  /// trimming whitespace and falling back to whichever is non-empty.
+  String pick(String ar, String en) => pickBilingual(ar, en, isAr: isAr);
+}
+
+/// Picks the Arabic or English variant of a bilingual content field, trimming
+/// whitespace before checking emptiness and falling back to whichever variant
+/// is non-empty.
+String pickBilingual(String ar, String en, {required bool isAr}) {
+  final a = ar.trim();
+  final e = en.trim();
+  if (isAr) return a.isNotEmpty ? a : e;
+  return e.isNotEmpty ? e : a;
 }

@@ -828,9 +828,9 @@ class _AdminDashboardState extends State<AdminDashboard> {
       case 'overview':
         return null;
       case 'features':
-        return FeaturesScreen(repo: repo, isOwner: _isOwner);
+        return FeaturesScreen(repo: repo, isOwner: _isOwner, onOpen: _open);
       case 'banner':
-        return BannerScreen(repo: repo, isOwner: _isOwner);
+        return BannerScreen(repo: repo, isOwner: _isOwner, onOpen: _open);
       case 'appearance':
         return Consumer(
           builder: (context, ref, _) => AppearanceScreen(

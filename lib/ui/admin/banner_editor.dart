@@ -3,7 +3,9 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/l10n.dart';
 import '../../core/theme.dart';
 import '../../data/admin_repository.dart';
+import '../../domain/custom_content.dart';
 import '../../domain/features.dart';
+import '../../domain/models.dart' show isSoftDeleted;
 import '../../domain/revisions.dart';
 import 'admin_strings.dart';
 import 'admin_validators.dart';
@@ -16,22 +18,75 @@ import 'unsaved_bar.dart';
 import 'unsaved_guard.dart';
 
 /// Top announcement banner screen (`settings/features` banner keys only).
-class BannerScreen extends StatelessWidget {
+class BannerScreen extends StatefulWidget {
   final AdminBackend repo;
   final bool isOwner;
+  final void Function(String sectionId)? onOpen;
 
   const BannerScreen({
     super.key,
     required this.repo,
     this.isOwner = true,
+    this.onOpen,
   });
+
+  @override
+  State<BannerScreen> createState() => _BannerScreenState();
+}
+
+class _BannerScreenState extends State<BannerScreen> {
+  List<LinkTarget> _targets = builtInLinkTargets;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadTargets();
+  }
+
+  @override
+  void didUpdateWidget(covariant BannerScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.repo != oldWidget.repo) _loadTargets();
+  }
+
+  Future<void> _loadTargets() async {
+    try {
+      final results = await Future.wait([
+        widget.repo.watch('pages').first.catchError((_) => const <AdminDoc>[]),
+        widget.repo.watch('categories').first.catchError((_) => const <AdminDoc>[]),
+      ]);
+      if (!mounted) return;
+      final next = linkTargets(
+        pages: _activeTargets(results[0], 'titleAr', 'titleEn'),
+        categories: _activeTargets(results[1], 'nameAr', 'nameEn'),
+      );
+      setState(() => _targets = next);
+    } catch (_) {
+      // Best-effort: keep built-in link targets if pages/categories fail.
+    }
+  }
+
+  Iterable<({String slug, String titleAr, String titleEn})> _activeTargets(
+    List<AdminDoc> docs,
+    String arKey,
+    String enKey,
+  ) =>
+      [
+        for (final d in docs)
+          if (!isSoftDeleted(d.data) && d.data['visible'] != false)
+            (
+              slug: '${d.data['slug'] ?? ''}',
+              titleAr: '${d.data[arKey] ?? ''}',
+              titleEn: '${d.data[enKey] ?? ''}',
+            ),
+      ];
 
   @override
   Widget build(BuildContext context) {
     return FeaturesDocShell<BannerEditorState>(
-      repo: repo,
+      repo: widget.repo,
       allowedKeys: bannerFeatureRevisionKeys,
-      isOwner: isOwner,
+      isOwner: widget.isOwner,
       builder: (
         context, {
         required editorKey,
@@ -54,6 +109,8 @@ class BannerScreen extends StatelessWidget {
         reverting: reverting,
         onRevert: onRevert,
         onSave: onSave,
+        onOpen: widget.onOpen,
+        targets: _targets,
       ),
     );
   }
@@ -69,6 +126,8 @@ class BannerEditor extends StatefulWidget {
   final bool canRevert;
   final bool reverting;
   final VoidCallback? onRevert;
+  final void Function(String sectionId)? onOpen;
+  final List<LinkTarget>? targets;
 
   const BannerEditor({
     super.key,
@@ -80,6 +139,8 @@ class BannerEditor extends StatefulWidget {
     this.canRevert = false,
     this.reverting = false,
     this.onRevert,
+    this.onOpen,
+    this.targets,
   });
 
   @override
@@ -132,10 +193,32 @@ class BannerEditorState extends State<BannerEditor> implements FeaturesDomainEdi
       });
 
   void _onTextChanged(String _) {
-    final nextDirty = _computeDirty(_f);
-    if (nextDirty != _dirty) {
-      setState(() => _dirty = nextDirty);
-    }
+    setState(() => _dirty = _computeDirty(_f));
+  }
+
+  List<LinkTarget> get _linkTargets => widget.targets ?? builtInLinkTargets;
+
+  Future<void> _pickLink() async {
+    final picked = await showDialog<String>(
+      context: context,
+      builder: (ctx) => SimpleDialog(
+        title: Text(context.tr('linkPickTitle')),
+        children: [
+          for (final t in _linkTargets)
+            SimpleDialogOption(
+              key: ValueKey('linkTarget-${t.path}'),
+              onPressed: () => Navigator.pop(ctx, t.path),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(context.pick(t.labelAr, t.labelEn), style: const TextStyle(fontWeight: FontWeight.w700)),
+                Text(t.path, textDirection: TextDirection.ltr, style: TextStyle(fontSize: 12, color: context.pal.muted)),
+              ]),
+            ),
+        ],
+      ),
+    );
+    if (picked == null || !mounted) return;
+    _bannerLink.text = picked;
+    _onTextChanged(picked);
   }
 
   Future<void> _save() async {
@@ -289,6 +372,7 @@ class BannerEditorState extends State<BannerEditor> implements FeaturesDomainEdi
                             offLabel: context.tr('switch_hidden'),
                             onChanged: (v) => _set(_f.copyWith(bannerEnabled: v)),
                           ),
+                          ?_bannerConflictNotice(context),
                           Padding(
                             padding: const EdgeInsets.only(bottom: 10),
                             child: TextFormField(
@@ -330,9 +414,18 @@ class BannerEditorState extends State<BannerEditor> implements FeaturesDomainEdi
                               decoration: InputDecoration(
                                 labelText: context.tr('bannerLink'),
                                 hintText: '/mass-schedule  /  https://…',
+                                suffixIcon: _linkTargets.isEmpty
+                                    ? null
+                                    : IconButton(
+                                        key: const ValueKey('linkPick-bannerLink'),
+                                        tooltip: context.tr('linkPick'),
+                                        icon: const Icon(Icons.link_rounded),
+                                        onPressed: _pickLink,
+                                      ),
                               ),
                             ),
                           ),
+                          ?_disabledLinkNotice(context),
                         ],
                       ),
                     ),
@@ -345,4 +438,44 @@ class BannerEditorState extends State<BannerEditor> implements FeaturesDomainEdi
       ),
     );
   }
+
+  Widget? _bannerConflictNotice(BuildContext context) {
+    final conflict = bannerEditorConflict(_f, bannerAr: _bannerAr.text, bannerEn: _bannerEn.text);
+    if (conflict == null) return null;
+    final isHidden = conflict == BannerConflict.hiddenInHomeLayout;
+    return _inlineNotice(
+      context,
+      key: const ValueKey('banner-visibility-conflict'),
+      message: context.tr(isHidden ? 'bannerHiddenInHomeNotice' : 'bannerEmptyTextNotice'),
+      action: (isHidden && widget.onOpen != null)
+          ? TextButton(
+              key: const ValueKey('banner-open-features-btn'),
+              onPressed: () => widget.onOpen!.call('features'),
+              child: Text(context.tr('openHomeLayout')),
+            )
+          : null,
+    );
+  }
+
+  Widget? _disabledLinkNotice(BuildContext context) {
+    final canon = canonicalRoute(_bannerLink.text);
+    if (canon == null || _f.routeEnabled(canon)) return null;
+    return _inlineNotice(context, key: const ValueKey('banner-link-disabled-route'), message: context.tr('bannerLinkDisabledRoute'));
+  }
+
+  Widget _inlineNotice(BuildContext context, {required Key key, required String message, Widget? action}) => Container(
+        key: key,
+        margin: const EdgeInsets.only(bottom: 10),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        decoration: BoxDecoration(
+          color: context.pal.alertGround,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: context.pal.alert.withValues(alpha: 0.35)),
+        ),
+        child: Wrap(crossAxisAlignment: WrapCrossAlignment.center, spacing: 8, runSpacing: 4, children: [
+          Icon(Icons.info_outline_rounded, size: 18, color: context.pal.alert),
+          Text(message, style: TextStyle(color: context.pal.alert, fontSize: 13, fontWeight: FontWeight.w600)),
+          ?action,
+        ]),
+      );
 }

@@ -233,6 +233,7 @@ bool isPageBlockVisible(
   Set<String>? pageSlugs,
   Set<String>? categorySlugs,
 }) {
+  if (block.type == BlockTypes.image) return features.showImages;
   if (block.type != BlockTypes.button && block.type != BlockTypes.link) return true;
   return resolvePublicLink(
         block.url,

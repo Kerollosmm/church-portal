@@ -29,11 +29,15 @@ class FeaturesScreen extends StatefulWidget {
   /// Owner-only controls such as toggling the English version (P2-27b).
   final bool isOwner;
 
+  /// Optional admin navigation callback (e.g., to open `'banner'`, `'today'`, `'pages'`).
+  final void Function(String sectionId)? onOpen;
+
   const FeaturesScreen({
     super.key,
     required this.repo,
     this.activeSeasonKeys = const [],
     this.isOwner = true,
+    this.onOpen,
   });
 
   @override
@@ -181,6 +185,7 @@ class _FeaturesScreenState extends State<FeaturesScreen> {
           onSave: onSave,
           onSaveHeroImage: _saveHeroImageUrl,
           onClean: _reconcileChurchDoc,
+          onOpen: widget.onOpen,
         );
       },
     );
@@ -281,6 +286,7 @@ class FeaturesEditor extends StatefulWidget {
   final bool canRevert;
   final bool reverting;
   final VoidCallback? onRevert;
+  final void Function(String sectionId)? onOpen;
 
   const FeaturesEditor({
     super.key,
@@ -297,6 +303,7 @@ class FeaturesEditor extends StatefulWidget {
     this.canRevert = false,
     this.reverting = false,
     this.onRevert,
+    this.onOpen,
   });
 
   /// Kept for backward compatibility; themes now live in `AppearanceScreen`.
@@ -793,13 +800,16 @@ class FeaturesEditorState extends State<FeaturesEditor> implements FeaturesDomai
                   Wrap(spacing: 8, children: [
                     TextButton(
                       onPressed: () => _set(f.copyWith(
-                        sections: {for (final s in Sections.all) s: s == Sections.assistant ? f.enabled(s) : true},
+                        sections: {
+                          for (final s in Sections.all)
+                            s: (s == Sections.assistant || s == Sections.dailyVerse) ? f.enabled(s) : true,
+                        },
                       )),
                       child: Text(context.tr('enableAll')),
                     ),
                   ]),
                   for (final s in Sections.all)
-                    if (s != Sections.assistant) ...[
+                    if (s != Sections.assistant && s != Sections.dailyVerse) ...[
                       AdminStateSwitch(
                         key: ValueKey('section-$s'),
                         contentPadding: const EdgeInsetsDirectional.only(start: 4),
@@ -836,6 +846,19 @@ class FeaturesEditorState extends State<FeaturesEditor> implements FeaturesDomai
                     ),
                 ], hint: context.tr('sectionsHint')),
                 _card(context.tr('homeLayout'), Icons.dashboard_customize_outlined, [
+                  _homeAnchorTile(
+                    context,
+                    _HomeAnchorSpec(
+                      key: const ValueKey('home-anchor-topEvent'),
+                      icon: Icons.push_pin_outlined,
+                      title: context.tr('homeAnchorTopEvent'),
+                      subtitle: context.tr(f.today.topEvent ? 'homeAnchorTopEventHint' : 'homeAnchorTopEventOff'),
+                      muted: !f.today.topEvent,
+                      actionLabel: context.tr('homeAnchorOpenToday'),
+                      targetSection: 'today',
+                    ),
+                  ),
+                  Divider(height: 16, color: context.pal.hairline),
                   ReorderableListView(
                     shrinkWrap: true,
                     physics: const NeverScrollableScrollPhysics(),
@@ -845,6 +868,8 @@ class FeaturesEditorState extends State<FeaturesEditor> implements FeaturesDomai
                       for (var i = 0; i < order.length; i++) _homeBlockTile(context, order[i], i, order.length),
                     ],
                   ),
+                  Divider(height: 16, color: context.pal.hairline),
+                  _homeDiscoveryAnchors(context),
                 ], hint: context.tr('homeLayoutHint')),
                 _card(context.tr('heroCardTitle'), Icons.title_rounded, [
                   _text('heroTitleAr', context.tr('heroTitleAr'), maxLength: 200),
@@ -960,23 +985,7 @@ class FeaturesEditorState extends State<FeaturesEditor> implements FeaturesDomai
           childrenPadding: const EdgeInsetsDirectional.only(start: 4, end: 4, bottom: 8),
           expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
           title: Text(context.pick(labels[0], labels[1]), style: const TextStyle(fontWeight: FontWeight.w700)),
-          subtitle: customized
-              ? Align(
-                  alignment: AlignmentDirectional.centerStart,
-                  child: Container(
-                    key: ValueKey('pageCustomized-$p'),
-                    margin: const EdgeInsets.only(top: 4),
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                    decoration: BoxDecoration(
-                      color: context.pal.surfaceAlt,
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(color: context.pal.primary.withValues(alpha: 0.35)),
-                    ),
-                    child: Text(context.tr('pageCustomized'),
-                        style: TextStyle(fontSize: 12, color: context.pal.primary, fontWeight: FontWeight.w700)),
-                  ),
-                )
-              : null,
+          subtitle: _pageSubtitle(context, p, customized),
           children: [
             for (final e in ctrls.entries)
               if (f.englishEnabled || !e.key.endsWith('En'))
@@ -1040,9 +1049,7 @@ class FeaturesEditorState extends State<FeaturesEditor> implements FeaturesDomai
         onPressed: i == count - 1 ? null : () => _moveBlock(f.homeOrder, i, i + 1),
       ),
     ];
-    final offNote = sectionOff
-        ? Text(context.tr('blockSectionOff'), style: TextStyle(color: context.pal.alert, fontSize: 12))
-        : null;
+    final offNote = _homeBlockNotice(context, b, sectionOff);
     final toggle = AdminStateSwitch(
       value: shown,
       onLabel: context.tr('switch_visible'),
@@ -1074,4 +1081,119 @@ class FeaturesEditorState extends State<FeaturesEditor> implements FeaturesDomai
       trailing: narrow ? null : Row(mainAxisSize: MainAxisSize.min, children: [...moveButtons, toggle]),
     );
   }
+
+  Widget? _pageSubtitle(BuildContext context, String p, bool customized) {
+    final route = CustomizablePages.routes[p];
+    final disabled = route != null && !f.routeEnabled(route);
+    if (!customized && !disabled) return null;
+    return Padding(
+      padding: const EdgeInsets.only(top: 4),
+      child: Wrap(spacing: 6, runSpacing: 4, children: [
+        if (customized)
+          _statusBadge(ValueKey('pageCustomized-$p'), context.tr('pageCustomized'), context.pal.surfaceAlt, context.pal.primary),
+        if (disabled)
+          _statusBadge(ValueKey('pageDisabled-$p'), context.tr('pageRouteDisabled'), context.pal.alertGround, context.pal.alert),
+      ]),
+    );
+  }
+
+  Widget _statusBadge(Key key, String label, Color bg, Color fg) => Container(
+        key: key,
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+        decoration: BoxDecoration(
+          color: bg,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: fg.withValues(alpha: 0.35)),
+        ),
+        child: Text(label, style: TextStyle(fontSize: 12, color: fg, fontWeight: FontWeight.w700)),
+      );
+
+  Widget? _homeBlockNotice(BuildContext context, String b, bool sectionOff) {
+    if (sectionOff) return Text(context.tr('blockSectionOff'), style: TextStyle(color: context.pal.alert, fontSize: 12));
+    if (b != HomeBlocks.banner) return null;
+    final conflict = homeLayoutBannerConflict(f);
+    if (conflict == null) return null;
+    final msgKey = conflict == BannerConflict.disabledInBannerScreen ? 'homeBannerDisabledNotice' : 'homeBannerEmptyNotice';
+    return Padding(
+      key: const ValueKey('home-banner-conflict'),
+      padding: const EdgeInsets.only(top: 4),
+      child: Wrap(crossAxisAlignment: WrapCrossAlignment.center, spacing: 4, runSpacing: 2, children: [
+        Text(context.tr(msgKey), style: TextStyle(color: context.pal.alert, fontSize: 12)),
+        if (widget.onOpen != null)
+          TextButton(
+            key: const ValueKey('home-banner-open-btn'),
+            onPressed: () => widget.onOpen!.call('banner'),
+            child: Text(context.tr('openBannerEditor')),
+          ),
+      ]),
+    );
+  }
+
+  Widget _homeDiscoveryAnchors(BuildContext context) {
+    final pagesOn = f.enabled(Sections.customPages);
+    final saintsOn = f.enabled(Sections.saints);
+    return Column(
+      key: const ValueKey('home-anchors-discovery'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(bottom: 6),
+          child: Text(context.tr('homeAnchorDiscoveryNote'), style: TextStyle(color: context.pal.muted, fontSize: 12.5, height: 1.5)),
+        ),
+        _homeAnchorTile(
+          context,
+          _HomeAnchorSpec(
+            key: const ValueKey('home-anchor-featuredPages'),
+            icon: Icons.auto_awesome_outlined,
+            title: context.tr('homeAnchorFeaturedPages'),
+            subtitle: pagesOn ? null : context.tr('homeAnchorFeaturedPagesOff'),
+            muted: !pagesOn,
+            actionLabel: context.tr('homeAnchorOpenPages'),
+            targetSection: 'pages',
+          ),
+        ),
+        _homeAnchorTile(
+          context,
+          _HomeAnchorSpec(
+            key: const ValueKey('home-anchor-patrons'),
+            icon: Icons.church_outlined,
+            title: context.tr('homeAnchorPatrons'),
+            subtitle: saintsOn ? null : context.tr('homeAnchorPatronsOff'),
+            muted: !saintsOn,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _homeAnchorTile(BuildContext context, _HomeAnchorSpec spec) {
+    final action = (spec.targetSection != null && spec.actionLabel != null && widget.onOpen != null)
+        ? TextButton(
+            key: ValueKey('home-anchor-open-${spec.targetSection}'),
+            onPressed: () => widget.onOpen!.call(spec.targetSection!),
+            child: Text(spec.actionLabel!),
+          )
+        : null;
+    final narrow = MediaQuery.sizeOf(context).width < 600;
+    final sub = spec.subtitle == null
+        ? null
+        : Text(spec.subtitle!, style: TextStyle(color: spec.muted ? context.pal.alert : context.pal.muted, fontSize: 12));
+    return ListTile(
+      key: spec.key,
+      contentPadding: const EdgeInsetsDirectional.only(start: 4),
+      leading: Icon(spec.icon, color: spec.muted ? context.pal.muted : context.pal.primary),
+      title: Text(spec.title, style: TextStyle(color: spec.muted ? context.pal.muted : context.pal.ink, fontWeight: FontWeight.w600)),
+      subtitle: (narrow && action != null) ? Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [?sub, action]) : sub,
+      trailing: narrow ? null : action,
+    );
+  }
+}
+
+class _HomeAnchorSpec {
+  final Key key;
+  final IconData icon;
+  final String title;
+  final String? subtitle, actionLabel, targetSection;
+  final bool muted;
+  const _HomeAnchorSpec({required this.key, required this.icon, required this.title, this.subtitle, this.muted = false, this.actionLabel, this.targetSection});
 }
