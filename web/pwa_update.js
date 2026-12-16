@@ -382,27 +382,27 @@
       });
   }
 
+  function consumeCrossSourceCommitDismissal(commit) {
+    if (dismissPendingCommitUntil <= 0) return false;
+    var withinWindow = now() <= dismissPendingCommitUntil;
+    var sameWaiting = dismissedWorker !== null && getWaitingWorker() === dismissedWorker;
+    dismissPendingCommitUntil = 0;
+    if (!withinWindow || !sameWaiting) return false;
+    markDismissedCommit(commit);
+    return true;
+  }
+
   function handleFetchedCommit(commit, isBaseline) {
     if (!commit) return;
     if (baselineCommit === null) {
       baselineCommit = commit;
       return;
     }
-    if (!isBaseline && commit !== baselineCommit) {
-      if (isDismissedCommit(commit)) return;
-      if (dismissPendingCommitUntil > 0) {
-        var withinWindow = now() <= dismissPendingCommitUntil;
-        var sameWaiting = dismissedWorker !== null && getWaitingWorker() === dismissedWorker;
-        dismissPendingCommitUntil = 0;
-        if (withinWindow && sameWaiting) {
-          markDismissedCommit(commit);
-          return;
-        }
-      }
-      dismissPendingSwUntil = 0;
-      pendingCommitId = commit;
-      showToast();
-    }
+    if (isBaseline || commit === baselineCommit || isDismissedCommit(commit)) return;
+    if (consumeCrossSourceCommitDismissal(commit)) return;
+    dismissPendingSwUntil = 0;
+    pendingCommitId = commit;
+    showToast();
   }
 
   function checkVersion(isBaseline) {
@@ -424,6 +424,16 @@
       Boolean(navigator.serviceWorker && navigator.serviceWorker.controller);
   }
 
+  function consumeCrossSourceSwDismissal(swId, worker) {
+    if (dismissPendingSwUntil <= 0) return false;
+    var withinWindow = now() <= dismissPendingSwUntil;
+    dismissPendingSwUntil = 0;
+    if (!withinWindow) return false;
+    markDismissedSw(swId);
+    dismissedWorker = worker;
+    return true;
+  }
+
   function announceWaitingWorker(worker) {
     if (!worker || !hasActiveController()) return;
     waitingWorker = worker;
@@ -431,15 +441,7 @@
     var swId = scriptUrl || 'sw-waiting';
     var isSameDismissedWorker = dismissedWorker === null || worker === dismissedWorker;
     if (isSameDismissedWorker && isDismissedSw(swId)) return;
-    if (dismissPendingSwUntil > 0) {
-      var withinWindow = now() <= dismissPendingSwUntil;
-      dismissPendingSwUntil = 0;
-      if (withinWindow) {
-        markDismissedSw(swId);
-        dismissedWorker = worker;
-        return;
-      }
-    }
+    if (consumeCrossSourceSwDismissal(swId, worker)) return;
     dismissPendingCommitUntil = 0;
     dismissedWorker = null;
     pendingSwId = swId;
