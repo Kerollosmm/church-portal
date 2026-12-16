@@ -242,6 +242,11 @@ class ThemePalette {
   int get controlBorder =>
       ensureContrast(mixColor(muted, background, 0.25), [...panelGrounds, ...sceneGrounds], kNonTextContrast);
 
+  /// Disabled input border / label colour: muted towards surface while keeping
+  /// ≥ 3:1 non-text contrast across all seasonal themes (including Holy Week).
+  int get disabledControl =>
+      ensureContrast(mixColor(muted, surface, 0.30), [...panelGrounds, ...sceneGrounds], kNonTextContrast);
+
   /// Grounds of text on a translucent panel / card (over any art: black and
   /// white are the extremes) and on the opaque surfaces.
   List<int> get panelGrounds => [

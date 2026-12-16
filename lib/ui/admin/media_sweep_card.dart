@@ -506,7 +506,7 @@ class _MediaSweepCardState extends State<MediaSweepCard> {
                                       _formatSize(item.bytes, isAr: isAr),
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(fontSize: 11, color: context.pal.ink, fontWeight: FontWeight.w600),
+                                      style: TextStyle(fontSize: 12, color: context.pal.ink, fontWeight: FontWeight.w600),
                                     ),
                                   ),
                                 ],

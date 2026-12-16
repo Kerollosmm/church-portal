@@ -1330,7 +1330,7 @@ class _ContactFormState extends ConsumerState<ContactForm> {
                 title: Text(context.tr(anonymous ? 'consentLabelAnon' : 'consentLabel')),
                 subtitle: _err(ContactField.consent) == null
                     ? null
-                    : Text(_err(ContactField.consent)!, style: TextStyle(color: context.pal.alert)),
+                    : Text(_err(ContactField.consent)!, style: TextStyle(color: context.pal.alert, fontSize: 12.5)),
               ),
             ),
             if (_errors.isNotEmpty) ...[
@@ -1351,7 +1351,7 @@ class _ContactFormState extends ConsumerState<ContactForm> {
                     Expanded(
                       child: Text(
                         context.tr('errFormSummary'),
-                        style: TextStyle(color: context.pal.alert, fontWeight: FontWeight.w600, fontSize: 13),
+                        style: TextStyle(color: context.pal.alert, fontWeight: FontWeight.w600, fontSize: 12.5),
                       ),
                     ),
                   ]),

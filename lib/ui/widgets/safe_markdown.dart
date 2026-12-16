@@ -78,9 +78,12 @@ class _SafeMarkdownState extends State<SafeMarkdown> {
         children.add(Padding(
           padding: EdgeInsetsDirectional.only(top: gap, start: 4.0 + b.indent * 16),
           child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            SizedBox(
-              width: b.kind == MdBlockKind.bullet ? 16 : 24,
-              child: Text(b.kind == MdBlockKind.bullet ? '•' : b.marker, style: widget.style),
+            ConstrainedBox(
+              constraints: BoxConstraints(minWidth: b.kind == MdBlockKind.bullet ? 16 : 24),
+              child: Padding(
+                padding: const EdgeInsetsDirectional.only(end: 6),
+                child: Text(b.kind == MdBlockKind.bullet ? '•' : b.marker, style: widget.style),
+              ),
             ),
             Expanded(child: text),
           ]),

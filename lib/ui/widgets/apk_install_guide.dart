@@ -54,10 +54,6 @@ Future<void> showApkInstallGuide(
   return showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
-    backgroundColor: context.pal.surface,
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-    ),
     builder: (ctx) => _ApkInstallGuideSheet(
       apkSizeMb: apkSizeMb,
       olderApkSizeMb: olderApkSizeMb,
@@ -470,10 +466,6 @@ Future<void> _showInstallSteps(
   return showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
-    backgroundColor: pal.surface,
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-    ),
     builder: (ctx) {
       final bottomInset = MediaQuery.viewInsetsOf(ctx).bottom;
       final maxSheetHeight = MediaQuery.sizeOf(ctx).height * 0.88;

@@ -102,7 +102,7 @@ class AppFonts {
         fontWeight: FontWeight.w700,
         fontSize: size,
         color: color ?? AppColors.script,
-        height: height ?? 1.25,
+        height: height ?? 1.35,
       );
 
 }
@@ -161,6 +161,7 @@ class OccasionColors extends ThemeExtension<OccasionColors> {
   Color get script => Color(palette.script);
   Color get hairline => Color(palette.hairline);
   Color get controlBorder => Color(palette.controlBorder);
+  Color get disabledControl => Color(palette.disabledControl);
   Color get selectedChipBorder => Color(
         ensureContrast(
           accents.barEdge ?? palette.primary,
@@ -436,6 +437,7 @@ ThemeData buildTheme(Locale locale,
   final text = zeroSpacing ? _zeroLetterSpacing(rawText) : rawText;
   const buttonText = TextStyle(fontFamily: AppFonts.body, fontWeight: FontWeight.w700, fontSize: 15);
   return base.copyWith(
+    disabledColor: oc.disabledControl,
     textTheme: text,
     primaryTextTheme: zeroSpacing ? _zeroLetterSpacing(base.primaryTextTheme) : null,
     appBarTheme: AppBarTheme(
@@ -483,11 +485,19 @@ ThemeData buildTheme(Locale locale,
     textButtonTheme: TextButtonThemeData(
       style: TextButton.styleFrom(
         foregroundColor: primaryColor,
+        minimumSize: const Size(48, 48),
+        tapTargetSize: MaterialTapTargetSize.padded,
         textStyle: const TextStyle(fontFamily: AppFonts.body, fontWeight: FontWeight.w700),
         shape: stadium,
       ),
     ),
-    iconButtonTheme: IconButtonThemeData(style: IconButton.styleFrom(shape: const CircleBorder())),
+    iconButtonTheme: IconButtonThemeData(
+      style: IconButton.styleFrom(
+        minimumSize: const Size(48, 48),
+        tapTargetSize: MaterialTapTargetSize.padded,
+        shape: const CircleBorder(),
+      ),
+    ),
     switchTheme: SwitchThemeData(
       thumbColor: WidgetStateProperty.resolveWith(
           (states) => states.contains(WidgetState.selected) ? oc.switchOnThumb : oc.switchOffThumb),
@@ -509,13 +519,12 @@ ThemeData buildTheme(Locale locale,
           : BorderSide(color: oc.controlBorder)),
       shape: stadium,
     ),
-    inputDecorationTheme: InputDecorationTheme(
-      filled: true,
-      fillColor: oc.surface,
-      border: OutlineInputBorder(borderRadius: small, borderSide: BorderSide(color: oc.controlBorder)),
-      enabledBorder: OutlineInputBorder(borderRadius: small, borderSide: BorderSide(color: oc.controlBorder)),
-      focusedBorder: OutlineInputBorder(borderRadius: small, borderSide: BorderSide(color: primaryColor, width: 1.6)),
-    ),
+    inputDecorationTheme: _buildInputTheme(oc, primaryColor),
+    snackBarTheme: _buildSnackBarTheme(oc, scheme),
+    dialogTheme: _buildDialogTheme(oc),
+    bottomSheetTheme: _buildBottomSheetTheme(oc),
+    datePickerTheme: _buildDatePickerTheme(oc),
+    timePickerTheme: _buildTimePickerTheme(oc),
     dividerTheme: DividerThemeData(color: oc.hairline),
     drawerTheme: DrawerThemeData(
       backgroundColor: oc.background,
@@ -529,3 +538,84 @@ ThemeData buildTheme(Locale locale,
     listTileTheme: const ListTileThemeData(shape: stadium),
   );
 }
+
+const _kSmallRadius = BorderRadius.all(Radius.circular(12));
+const _kPanelBorderRadius = BorderRadius.all(Radius.circular(kPanelRadius));
+
+InputDecorationTheme _buildInputTheme(OccasionColors oc, Color primaryColor) => InputDecorationTheme(
+      filled: true,
+      fillColor: oc.surface,
+      errorMaxLines: 2,
+      helperMaxLines: 2,
+      errorStyle: TextStyle(fontFamily: AppFonts.body, color: oc.alert, fontSize: 12.5),
+      helperStyle: TextStyle(fontFamily: AppFonts.body, color: oc.muted, fontSize: 12.5),
+      border: OutlineInputBorder(borderRadius: _kSmallRadius, borderSide: BorderSide(color: oc.controlBorder)),
+      enabledBorder: OutlineInputBorder(borderRadius: _kSmallRadius, borderSide: BorderSide(color: oc.controlBorder)),
+      disabledBorder:
+          OutlineInputBorder(borderRadius: _kSmallRadius, borderSide: BorderSide(color: oc.disabledControl)),
+      focusedBorder:
+          OutlineInputBorder(borderRadius: _kSmallRadius, borderSide: BorderSide(color: primaryColor, width: 1.6)),
+      errorBorder: OutlineInputBorder(borderRadius: _kSmallRadius, borderSide: BorderSide(color: oc.alert)),
+      focusedErrorBorder:
+          OutlineInputBorder(borderRadius: _kSmallRadius, borderSide: BorderSide(color: oc.alert, width: 1.6)),
+    );
+
+SnackBarThemeData _buildSnackBarTheme(OccasionColors oc, ColorScheme scheme) => SnackBarThemeData(
+      behavior: SnackBarBehavior.floating,
+      backgroundColor: scheme.inverseSurface,
+      contentTextStyle: TextStyle(
+        fontFamily: AppFonts.body,
+        color: scheme.onInverseSurface,
+        fontSize: 14,
+        height: 1.45,
+      ),
+      actionTextColor: readableOn(oc.onPrimaryAccent, [scheme.inverseSurface]),
+      shape: RoundedRectangleBorder(
+        borderRadius: _kSmallRadius,
+        side: BorderSide(color: oc.controlBorder.withValues(alpha: 0.45)),
+      ),
+      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+    );
+
+DialogThemeData _buildDialogTheme(OccasionColors oc) => DialogThemeData(
+      backgroundColor: oc.surface,
+      surfaceTintColor: Colors.transparent,
+      shape: RoundedRectangleBorder(borderRadius: _kPanelBorderRadius, side: BorderSide(color: oc.controlBorder)),
+      titleTextStyle: TextStyle(fontFamily: AppFonts.body, fontSize: 19, fontWeight: FontWeight.w700, color: oc.ink),
+      contentTextStyle: TextStyle(fontFamily: AppFonts.body, fontSize: 14.5, color: oc.ink, height: 1.6),
+    );
+
+BottomSheetThemeData _buildBottomSheetTheme(OccasionColors oc) => BottomSheetThemeData(
+      backgroundColor: oc.surface,
+      modalBackgroundColor: oc.surface,
+      surfaceTintColor: Colors.transparent,
+      dragHandleColor: oc.controlBorder,
+      dragHandleSize: const Size(40, 4),
+      constraints: const BoxConstraints(maxWidth: 560),
+      shape: RoundedRectangleBorder(
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+        side: BorderSide(color: oc.controlBorder),
+      ),
+    );
+
+DatePickerThemeData _buildDatePickerTheme(OccasionColors oc) => DatePickerThemeData(
+      backgroundColor: oc.surface,
+      surfaceTintColor: Colors.transparent,
+      headerBackgroundColor: oc.bar,
+      headerForegroundColor: oc.onBar,
+      dividerColor: oc.controlBorder,
+      shape: RoundedRectangleBorder(borderRadius: _kPanelBorderRadius, side: BorderSide(color: oc.controlBorder)),
+    );
+
+TimePickerThemeData _buildTimePickerTheme(OccasionColors oc) => TimePickerThemeData(
+      backgroundColor: oc.surface,
+      dialBackgroundColor: oc.surfaceAlt,
+      dialHandColor: oc.bar,
+      dialTextColor: WidgetStateColor.resolveWith((s) => s.contains(WidgetState.selected) ? oc.onBar : oc.ink),
+      hourMinuteColor: oc.surfaceAlt,
+      hourMinuteTextColor: oc.ink,
+      dayPeriodColor: WidgetStateColor.resolveWith((s) => s.contains(WidgetState.selected) ? oc.bar : oc.surfaceAlt),
+      dayPeriodTextColor: WidgetStateColor.resolveWith((s) => s.contains(WidgetState.selected) ? oc.onBar : oc.ink),
+      dayPeriodBorderSide: BorderSide(color: oc.controlBorder),
+      shape: RoundedRectangleBorder(borderRadius: _kPanelBorderRadius, side: BorderSide(color: oc.controlBorder)),
+    );

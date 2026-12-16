@@ -108,7 +108,6 @@ void _showDeferredRetrySnackBar({
   final messenger = ScaffoldMessenger.maybeOf(context);
   if (messenger == null) return;
 
-  final scheme = Theme.of(context).colorScheme;
   final message = context.tr('loadError');
   final retryLabel = context.tr('retry');
 
@@ -116,16 +115,9 @@ void _showDeferredRetrySnackBar({
     ..hideCurrentSnackBar()
     ..showSnackBar(
       SnackBar(
-        behavior: SnackBarBehavior.floating,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-        backgroundColor: scheme.inverseSurface,
-        content: Text(
-          message,
-          style: TextStyle(color: scheme.onInverseSurface),
-        ),
+        content: Text(message),
         action: SnackBarAction(
           label: retryLabel,
-          textColor: scheme.inversePrimary,
           onPressed: () {
             unawaited(
               _handleDeferredRetry(

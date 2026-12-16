@@ -600,9 +600,10 @@ class _AppShellState extends ConsumerState<AppShell> {
         ? (width - titleSpacingVal - minTitleSlot - otherActionsWidth).clamp(200.0, width * 0.6)
         : 0.0;
 
+    final mainBarH = (wide ? 76.0 : 64.0) * textScale.clamp(1.0, 1.45);
     final mainAppBar = AppBar(
       primary: !showTopBar,
-      toolbarHeight: wide ? 76 : 64,
+      toolbarHeight: mainBarH,
       titleSpacing: titleSpacingVal,
       leadingWidth: showBack ? 48 : null,
       shape: Border(bottom: BorderSide(color: context.pal.ornament.withValues(alpha: 0.35))),
@@ -628,35 +629,43 @@ class _AppShellState extends ConsumerState<AppShell> {
             )
           : null,
       title: InkWell(
+        key: const Key('appBarHomeLink'),
         onTap: () => context.go('/'),
-        child: LayoutBuilder(builder: (context, c) {
-          // The seal hangs in the tab at the start corner: the title keeps
-          // its room. Wide bars with many entries (or very large text)
-          // leave little width: the name then disappears, never overflows.
-          if (c.maxWidth < tabSpace + 36) return SizedBox(width: c.maxWidth.clamp(0, tabSpace));
-          return Row(mainAxisSize: MainAxisSize.min, children: [
-            SizedBox(width: tabSpace),
-            // The full name is long: on wide screens show it under the short
-            // name; on phones show only the short name (max two lines).
-            Flexible(
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-                Text(context.tr('appShort'),
-                    key: const Key('appBarShortTitle'),
-                    maxLines: wide ? 1 : 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: displayStyle(context,
-                        size: wide ? (width < 1150 ? 19 : 23) : (ultraNarrow ? 15 : 17),
-                        color: primary,
-                        height: ultraNarrow ? 1.15 : 1.25)),
-                if (wide)
-                  Text(fullName,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 11.5, color: context.pal.muted, fontWeight: FontWeight.w400)),
-              ]),
-            ),
-          ]);
-        }),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+          child: Align(
+            alignment: AlignmentDirectional.centerStart,
+            widthFactor: 1,
+            child: LayoutBuilder(builder: (context, c) {
+              // The seal hangs in the tab at the start corner: the title keeps
+              // its room. Wide bars with many entries (or very large text)
+              // leave little width: the name then disappears, never overflows.
+              if (c.maxWidth < tabSpace + 36) return SizedBox(width: c.maxWidth.clamp(0, tabSpace));
+              return Row(mainAxisSize: MainAxisSize.min, children: [
+                SizedBox(width: tabSpace),
+                // The full name is long: on wide screens show it under the short
+                // name; on phones show only the short name (max two lines).
+                Flexible(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                    Text(context.tr('appShort'),
+                        key: const Key('appBarShortTitle'),
+                        maxLines: wide ? 1 : 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: displayStyle(context,
+                            size: wide ? (width < 1150 ? 19 : 23) : (ultraNarrow ? 15 : 17),
+                            color: primary,
+                            height: ultraNarrow ? 1.15 : 1.25)),
+                    if (wide)
+                      Text(fullName,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 12, color: context.pal.muted, fontWeight: FontWeight.w400)),
+                  ]),
+                ),
+              ]);
+            }),
+          ),
+        ),
       ),
       actions: [
         if (wide) ...[
@@ -741,7 +750,7 @@ class _AppShellState extends ConsumerState<AppShell> {
       appBar: focusMode
           ? null
           : PreferredSize(
-              preferredSize: Size.fromHeight(topBarH + (wide ? 76.0 : 64.0)),
+              preferredSize: Size.fromHeight(topBarH + mainBarH),
               child: AnimatedSize(
                 duration: const Duration(milliseconds: 250),
                 curve: Curves.easeInOut,
@@ -1237,9 +1246,11 @@ class _AppDrawer extends ConsumerWidget {
                       child: CircularProgressIndicator(strokeWidth: 2, color: context.pal.muted),
                     ),
                     const SizedBox(width: 8),
-                    Text(
-                      context.tr('loadingPage'),
-                      style: TextStyle(color: context.pal.muted, fontSize: 12.5),
+                    Flexible(
+                      child: Text(
+                        context.tr('loadingPage'),
+                        style: TextStyle(color: context.pal.muted, fontSize: 12.5),
+                      ),
                     ),
                   ],
                 ),

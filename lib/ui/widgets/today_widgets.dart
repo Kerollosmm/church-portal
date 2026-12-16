@@ -196,26 +196,35 @@ class LiveStreamBanner extends ConsumerWidget {
           child: ExcludeSemantics(
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-                const _PulseDot(),
-                const SizedBox(width: 10),
-                Flexible(
-                  child: Text(label,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(color: onRed, fontWeight: FontWeight.w800, fontSize: 14.5)),
-                ),
-                const SizedBox(width: 10),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                  decoration: BoxDecoration(color: onRed, borderRadius: BorderRadius.circular(999)),
-                  child: Row(mainAxisSize: MainAxisSize.min, children: [
-                    Icon(Icons.play_arrow_rounded, size: 18, color: red),
-                    Text(context.tr('watchLive'),
-                        style: TextStyle(color: red, fontWeight: FontWeight.w800, fontSize: 13)),
+              child: Wrap(
+                alignment: WrapAlignment.center,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 10,
+                runSpacing: 6,
+                children: [
+                  Row(mainAxisSize: MainAxisSize.min, children: [
+                    const _PulseDot(),
+                    const SizedBox(width: 10),
+                    Flexible(
+                      child: Text(label,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(color: onRed, fontWeight: FontWeight.w800, fontSize: 14.5)),
+                    ),
                   ]),
-                ),
-              ]),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    decoration: BoxDecoration(color: onRed, borderRadius: BorderRadius.circular(999)),
+                    child: Row(mainAxisSize: MainAxisSize.min, children: [
+                      Icon(Icons.play_arrow_rounded, size: 18, color: red),
+                      Flexible(
+                        child: Text(context.tr('watchLive'),
+                            style: TextStyle(color: red, fontWeight: FontWeight.w800, fontSize: 13)),
+                      ),
+                    ]),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
@@ -423,7 +432,7 @@ class TopEventCard extends ConsumerWidget {
                 icon: const Icon(Icons.menu_book_rounded, size: 16),
                 label: Text(context.tr('readReadings')),
               ),
-              Text(context.tr('katamerosCredit'), style: TextStyle(fontSize: 11.5, color: context.pal.muted)),
+              Text(context.tr('katamerosCredit'), style: TextStyle(fontSize: 12, color: context.pal.muted)),
             ],
           ),
         ));

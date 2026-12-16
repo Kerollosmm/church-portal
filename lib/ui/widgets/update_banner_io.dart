@@ -234,8 +234,7 @@ class _UpdateBannerState extends ConsumerState<UpdateBanner> with WidgetsBinding
                 backgroundColor: pal.primary,
                 foregroundColor: readableOn(pal.onPrimary, [pal.primary]),
                 padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                minimumSize: const Size(0, 36),
-                visualDensity: VisualDensity.compact,
+                minimumSize: const Size(48, 48),
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
               ),
               child: Text(
@@ -919,7 +918,6 @@ class _UpdateSheetState extends ConsumerState<UpdateSheet> with WidgetsBindingOb
                 label: Text(context.tr('updateCancel')),
                 style: TextButton.styleFrom(
                   foregroundColor: pal.alert,
-                  visualDensity: VisualDensity.compact,
                 ),
               );
               if (isNarrow) {

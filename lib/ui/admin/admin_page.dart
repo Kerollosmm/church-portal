@@ -969,7 +969,7 @@ class _AdminDashboardState extends State<AdminDashboard> {
                 for (final d in dests.where((d) => d.group == g))
                   ListTile(
                     key: ValueKey('nav-${d.id}'),
-                    dense: true,
+                    minTileHeight: 48,
                     leading: Icon(d.icon),
                     title: Text(context.pick(d.labelAr, d.labelEn), style: const TextStyle(fontWeight: FontWeight.w600)),
                     trailing: d.id == 'messages' ? _messagesBadge(context) : null,
@@ -987,7 +987,7 @@ class _AdminDashboardState extends State<AdminDashboard> {
               ],
             const Divider(),
             ListTile(
-              dense: true,
+              minTileHeight: 48,
               leading: Icon(Icons.logout, color: context.pal.alert),
               title: Text(context.tr('signOut')),
               onTap: () => _handleSignOut(inDrawer),
@@ -1015,7 +1015,7 @@ class _AdminDashboardState extends State<AdminDashboard> {
               _messagesFeed.unreadBadgeLabel,
               style: TextStyle(
                 color: context.pal.onAlert,
-                fontSize: 11.5,
+                fontSize: 12,
                 fontWeight: FontWeight.w800,
               ),
             ),

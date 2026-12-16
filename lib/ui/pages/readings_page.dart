@@ -795,7 +795,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
               context.tr('tomorrowReadings'),
               textAlign: TextAlign.center,
               style: TextStyle(
-                fontSize: 11,
+                fontSize: 12,
                 fontWeight: FontWeight.w700,
                 color: pal.onPrimary,
               ),

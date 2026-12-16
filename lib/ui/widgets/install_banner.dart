@@ -313,7 +313,7 @@ class _InstallBannerState extends ConsumerState<InstallBanner> {
                     if (detailsCaption.isNotEmpty)
                       Text(
                         detailsCaption,
-                        style: const TextStyle(fontSize: 11, fontWeight: FontWeight.normal),
+                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.normal),
                       ),
                   ],
                 ),

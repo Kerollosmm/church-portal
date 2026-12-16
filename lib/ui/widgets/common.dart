@@ -320,10 +320,14 @@ class SectionTitle extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (accent != null)
+          if (accent != null) ...[
             ExcludeSemantics(
-              child: Text(accent!, textAlign: TextAlign.center, style: AppFonts.script(size: wide ? 30 : 24, height: 1.1, color: context.pal.script)),
+              child: Text(accent!,
+                  textAlign: TextAlign.center,
+                  style: AppFonts.script(size: wide ? 30 : 24, height: 1.35, color: context.pal.script)),
             ),
+            const SizedBox(height: 4),
+          ],
           Semantics(
             header: true,
             child: Text(
@@ -1107,9 +1111,9 @@ class _FooterState extends ConsumerState<Footer> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     for (final p in phones)
-                      // Fixed 48 dp rows: exact intrinsic height inside SliverFillRemaining.
-                      SizedBox(
-                        height: 48,
+                      // Minimum 48 dp rows that grow cleanly at 200% text scale.
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(minHeight: 48),
                         child: TextButton.icon(
                           key: Key('footerPhone-${p.number.trim()}'),
                           onPressed: () => callPhone(p.number),
@@ -1148,8 +1152,8 @@ class _FooterState extends ConsumerState<Footer> {
                 builder: (context) {
                   final buttons = [
                     for (final l in links)
-                      SizedBox(
-                        height: 48,
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(minHeight: 48),
                         child: TextButton(
                           onPressed: () => context.go(l.$2),
                           style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 4)),
@@ -1160,8 +1164,8 @@ class _FooterState extends ConsumerState<Footer> {
                         ),
                       ),
                     if (showInstall)
-                      SizedBox(
-                        height: 48,
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(minHeight: 48),
                         child: TextButton.icon(
                           key: const Key('footerInstallApp'),
                           onPressed: () {
