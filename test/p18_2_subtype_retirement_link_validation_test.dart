@@ -8,6 +8,7 @@ import 'package:church_portal/domain/contact_categories.dart';
 import 'package:church_portal/domain/custom_content.dart';
 import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/state/providers.dart';
+import 'package:church_portal/ui/admin/admin_strings.dart' show adminStrings;
 import 'package:church_portal/ui/admin/contact_admin.dart';
 import 'package:church_portal/ui/pages/custom_page.dart';
 import 'package:church_portal/ui/pages/home_page.dart';
@@ -137,8 +138,11 @@ void main() {
 
       await tester.tap(find.byKey(const ValueKey('unsaved-bar-cancel')));
       await tester.pumpAndSettle();
-      await tester.tap(find.byType(FilledButton).last);
+      await tester.tap(find.byKey(const ValueKey('discard-confirm')));
       await tester.pumpAndSettle();
+
+      // Discarding restores the removed type2 row.
+      expect(find.byKey(const ValueKey('sub-c2-type2')), findsOneWidget);
 
       // Adding a subtype after discard must still skip persisted type1 and active type2 -> type3.
       final addSubBtn = find.byKey(const ValueKey('addSub-c2'));
@@ -146,6 +150,71 @@ void main() {
       await tester.tap(addSubBtn);
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('sub-c2-type3')), findsOneWidget);
+    });
+
+    testWidgets('blocks destructive edits that would exceed 64 retiredSubtypes without truncation', (tester) async {
+      tester.view.physicalSize = const Size(800, 1400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      final sixtyThreeRetired = {for (var i = 1; i <= 63; i++) 'old_$i'};
+      final initial = ContactSettings(
+        const [
+          ContactCategory(
+            slot: 'c1',
+            labelAr: 'استفسار عام',
+            kind: ContactKinds.general,
+            order: 10,
+          ),
+          ContactCategory(
+            slot: 'c2',
+            labelAr: 'حجز قاعة',
+            kind: ContactKinds.booking,
+            order: 20,
+            subtypes: [
+              ContactSubtype('sub_a', 'خطوبة', ''),
+              ContactSubtype('sub_b', 'أكليل', ''),
+            ],
+          ),
+        ],
+        retiredSubtypes: sixtyThreeRetired,
+      );
+      final repo = TestAdminBackend(initialDocs: {'settings/contact': initial.toMap()});
+      await tester.pumpWidget(_wrapApp(ContactCategoriesScreen(repo: repo)));
+      await tester.pumpAndSettle();
+
+      // Removing booking category c2 would retire 2 new subtypes (63 + 2 = 65 > 64):
+      // blocked before confirmation dialog, c2 stays intact, localized SnackBar shown.
+      final removeCatBtn = find.byKey(const ValueKey('removeCat-c2'));
+      await tester.ensureVisible(removeCatBtn);
+      await tester.tap(removeCatBtn);
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('contactCat-c2')), findsOneWidget);
+      expect(find.byKey(const ValueKey('sub-c2-sub_a')), findsOneWidget);
+      expect(find.byKey(const ValueKey('sub-c2-sub_b')), findsOneWidget);
+      expect(
+        find.text(adminStrings['retiredSubtypesLimitReached']![0].replaceAll('{max}', '64')),
+        findsOneWidget,
+      );
+
+      // Removing 1 subtype (63 + 1 = 64) succeeds, then removing the 2nd (64 + 1 = 65) is blocked.
+      final removeSubA = find.descendant(
+        of: find.byKey(const ValueKey('sub-c2-sub_a')),
+        matching: find.byType(IconButton),
+      );
+      await tester.ensureVisible(removeSubA);
+      await tester.tap(removeSubA);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('sub-c2-sub_a')), findsNothing);
+
+      final removeSubB = find.descendant(
+        of: find.byKey(const ValueKey('sub-c2-sub_b')),
+        matching: find.byType(IconButton),
+      );
+      await tester.ensureVisible(removeSubB);
+      await tester.tap(removeSubB);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('sub-c2-sub_b')), findsOneWidget);
     });
   });
 

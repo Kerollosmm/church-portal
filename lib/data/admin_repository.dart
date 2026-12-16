@@ -156,6 +156,9 @@ abstract class AdminBackend {
 
   Stream<AdminDoc?> watchDoc(String path);
 
+  /// Fetches the latest snapshot of [path] (server-fresh on [AdminRepository]).
+  Future<AdminDoc?> fetchDoc(String path) => watchDoc(path).first;
+
   /// Creates (id == null) or merges a document; stamps updatedAt/updatedBy.
   /// Returns the document id.
   Future<String> save(String collection, String? id, Map<String, dynamic> data);
@@ -505,6 +508,12 @@ class AdminRepository implements AdminBackend {
   @override
   Stream<AdminDoc?> watchDoc(String path) =>
       db.doc(path).snapshots().map((d) => d.exists ? AdminDoc(d.id, normalizeDoc(d.data())) : null);
+
+  @override
+  Future<AdminDoc?> fetchDoc(String path) async {
+    final snap = await db.doc(path).get(const GetOptions(source: Source.server));
+    return snap.exists ? AdminDoc(snap.id, normalizeDoc(snap.data())) : null;
+  }
 
   Map<String, dynamic> _stamp(Map<String, dynamic> data, {bool stampUpdatedAt = true}) => {
         ...data.map((k, v) => MapEntry(k, _toFirestore(v))),

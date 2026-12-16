@@ -103,10 +103,59 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
   List<ContactCategory> _renumbered() =>
       [for (var i = 0; i < _cats!.length; i++) _cats![i].copyWith(order: (i + 1) * 10)];
 
+  bool _canRetireSubtypes(Iterable<ContactSubtype> subs) {
+    final projected = {
+      ..._retiredSubtypes,
+      for (final s in subs)
+        if (s.key.isNotEmpty) s.key,
+    };
+    return projected.length <= contactMaxRetiredSubtypes;
+  }
+
+  void _showRetiredLimitSnack() {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(context.tr('retiredSubtypesLimitReached', {'max': '$contactMaxRetiredSubtypes'})),
+      ),
+    );
+  }
+
   void _retireSubtypes(Iterable<ContactSubtype> subs) {
     for (final s in subs) {
       if (s.key.isNotEmpty) _retiredSubtypes.add(s.key);
     }
+  }
+
+  void _onKindChanged(int i, String? v) {
+    final cats = _cats!;
+    if (v == null || v == cats[i].kind) return;
+    if (v != ContactKinds.booking) {
+      if (!_canRetireSubtypes(cats[i].subtypes)) {
+        _showRetiredLimitSnack();
+        setState(() => _gen++);
+        return;
+      }
+      _retireSubtypes(cats[i].subtypes);
+    }
+    _edit(
+      i,
+      cats[i].copyWith(
+        kind: v,
+        anonymous: ContactKinds.anonymousCapable.contains(v) && cats[i].anonymous,
+        subtypes: v == ContactKinds.booking ? cats[i].subtypes : const [],
+      ),
+    );
+  }
+
+  void _removeSubtype(int i, int j) {
+    final cats = _cats!;
+    final target = cats[i].subtypes[j];
+    if (!_canRetireSubtypes([target])) {
+      _showRetiredLimitSnack();
+      return;
+    }
+    _retireSubtypes([target]);
+    _edit(i, cats[i].copyWith(subtypes: [...cats[i].subtypes]..removeAt(j)));
   }
 
   Iterable<String> _allActiveSubtypeKeys() => [
@@ -121,6 +170,10 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
     final messenger = ScaffoldMessenger.of(context);
     if (_cats == null || !_cats!.any((c) => c.on)) {
       messenger.showSnackBar(SnackBar(content: Text(context.tr('catAtLeastOneVisible'))));
+      return;
+    }
+    if (_retiredSubtypes.length > contactMaxRetiredSubtypes) {
+      _showRetiredLimitSnack();
       return;
     }
     final saved = context.tr('saved');
@@ -174,6 +227,10 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
 
   Future<void> _confirmRemoveCategory(int i) async {
     final c = _cats![i];
+    if (!_canRetireSubtypes(c.subtypes)) {
+      _showRetiredLimitSnack();
+      return;
+    }
     final slot = c.slot;
     final raw = context.pick(c.labelAr.trim(), c.labelEn.trim()).trim();
     final name = raw.isEmpty ? context.tr('unnamedContactType') : raw;
@@ -187,6 +244,10 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
     final idx = _cats!.indexWhere((item) => item.slot == slot);
     final visibleAfter = _cats!.where((item) => item.slot != slot && item.on).length;
     if (idx < 0 || _cats!.length <= 1 || visibleAfter < 1) return;
+    if (!_canRetireSubtypes(_cats![idx].subtypes)) {
+      _showRetiredLimitSnack();
+      return;
+    }
     setState(() {
       final removed = _cats!.removeAt(idx);
       _retired.add(removed.slot);
@@ -382,25 +443,14 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
             ),
           const SizedBox(height: 8),
           DropdownButtonFormField<String>(
-            key: ValueKey('catKind-${c.slot}'),
+            key: ValueKey('catKind-${c.slot}-$_gen'),
             isExpanded: true,
             initialValue: c.kind,
             decoration: InputDecoration(labelText: context.tr('kindLabel')),
             items: [
               for (final k in ContactKinds.all) DropdownMenuItem(value: k, child: Text(choiceLabel(context, k))),
             ],
-            onChanged: (v) {
-              if (v == null) return;
-              if (v != ContactKinds.booking) _retireSubtypes(cats[i].subtypes);
-              _edit(
-                i,
-                cats[i].copyWith(
-                  kind: v,
-                  anonymous: ContactKinds.anonymousCapable.contains(v) && cats[i].anonymous,
-                  subtypes: v == ContactKinds.booking ? cats[i].subtypes : const [],
-                ),
-              );
-            },
+            onChanged: (v) => _onKindChanged(i, v),
           ),
           AdminStateSwitch(
             key: ValueKey('catOn-${c.slot}'),
@@ -460,10 +510,7 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
                 IconButton(
                   tooltip: context.tr('remove'),
                   icon: Icon(Icons.close, color: context.pal.alert),
-                  onPressed: () {
-                    _retireSubtypes([cats[i].subtypes[j]]);
-                    _edit(i, cats[i].copyWith(subtypes: [...cats[i].subtypes]..removeAt(j)));
-                  },
+                  onPressed: () => _removeSubtype(i, j),
                 ),
               ]),
             Align(

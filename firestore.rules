@@ -422,12 +422,14 @@ service cloud.firestore {
     }
 
     function validAlert(d) {
+      let changed = changedKeys(d);
       return keysAllowed(['titleAr', 'titleEn', 'bodyAr', 'bodyEn', 'active', 'startsAt', 'endsAt', 'priority', 'link',
                           'image', 'imageStyle'].concat(meta()))
         && reqString(d, 'titleAr', 300) && optString(d, 'titleEn', 300)
         && optString(d, 'bodyAr', 2000) && optString(d, 'bodyEn', 2000)
         && optBool(d, 'active') && optTimestamp(d, 'startsAt') && optTimestamp(d, 'endsAt')
-        && optInt(d, 'priority', 0, 1000) && optPublicUrlOrPath(d, 'link', 500);
+        && optInt(d, 'priority', 0, 1000)
+        && (!('link' in changed) || optPublicUrlOrPath(d, 'link', 500));
     }
 
     // Church-season keys (ADR-051 added apostles, nayrouz, kiahk, great_lent;
@@ -1404,6 +1406,24 @@ service cloud.firestore {
       allow create: if validContactMessage(request.resource.data)
         && getAfter(/databases/$(database)/documents/meta/contact_rate).data.lastAt == request.time
         && getAfter(/databases/$(database)/documents/meta/contact_rate).data.get('lastMsgId', '') == id;
+    }
+
+    // Privacy-preserving delivery receipt written in the same atomic batch as
+    // contact_messages/{id} + meta/contact_rate so an offline visitor can
+    // verify delivery after an app restart without opening public reads on
+    // contact_messages (no PII, no collection listing, high-entropy doc id).
+    match /contact_receipts/{id} {
+      allow get: if id.size() >= 10 && id.size() <= 64 && id.matches('^[A-Za-z0-9]+$');
+      allow list: if false;
+      allow create: if id.size() >= 10 && id.size() <= 64 && id.matches('^[A-Za-z0-9]+$')
+        && request.resource.data.keys().hasOnly(['createdAt'])
+        && request.resource.data.createdAt == request.time
+        && !exists(/databases/$(database)/documents/contact_messages/$(id))
+        && existsAfter(/databases/$(database)/documents/contact_messages/$(id))
+        && getAfter(/databases/$(database)/documents/meta/contact_rate).data.lastAt == request.time
+        && getAfter(/databases/$(database)/documents/meta/contact_rate).data.get('lastMsgId', '') == id;
+      allow update: if false;
+      allow delete: if isAdmin();
     }
 
     function validContactMessageUpdate(d) {

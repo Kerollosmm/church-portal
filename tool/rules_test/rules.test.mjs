@@ -5139,6 +5139,74 @@ describe('P18-2 (ADR-211): booking subtype retirement & public internal link val
     const pageSnap = await assertSucceeds(getDoc(pageRef));
     assert.equal(pageSnap.data().blocks.length, 20);
   });
+
+  test('validAlert allows unrelated updates when legacy link is unchanged, but rejects changing link to invalid path', async () => {
+    const ed = db(EDITOR);
+    const legacyRef = doc(ed, 'alerts', 'p18-2-legacy-link');
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'alerts', 'p18-2-legacy-link'), {
+        titleAr: 'تنويه قديم',
+        active: true,
+        link: '/unknown',
+      });
+    });
+
+    // Hiding or editing title without changing legacy link succeeds.
+    await assertSucceeds(updateDoc(legacyRef, { active: false, ...stamp(EDITOR) }));
+    const updatedSnap = await assertSucceeds(getDoc(legacyRef));
+    assert.equal(updatedSnap.data().active, false);
+    assert.equal(updatedSnap.data().link, '/unknown');
+
+    // Changing link to another invalid path fails.
+    await assertFails(updateDoc(legacyRef, { link: '/clinics', ...stamp(EDITOR) }));
+
+    // Updating link to a valid canonical path succeeds.
+    await assertSucceeds(updateDoc(legacyRef, { link: '/mass-schedule', ...stamp(EDITOR) }));
+    const fixedSnap = await assertSucceeds(getDoc(legacyRef));
+    assert.equal(fixedSnap.data().link, '/mass-schedule');
+  });
+
+  test('contact_receipts allows privacy-preserving single-doc delivery verification without public contact_messages reads', async () => {
+    const pub = db(null);
+    const ed = db(EDITOR);
+    const msgId = 'ReceiptMsg1234567890';
+    const msgRef = doc(pub, 'contact_messages', msgId);
+    const rateRef = doc(pub, 'meta', 'contact_rate');
+    const receiptRef = doc(pub, 'contact_receipts', msgId);
+
+    // Atomic public submission with contact_receipts/{id} succeeds.
+    const batch = writeBatch(pub);
+    batch.set(msgRef, {
+      name: 'Mina',
+      phone: '01012345678',
+      email: '',
+      message: 'Hello church',
+      lang: 'ar',
+      status: 'new',
+      deletedAt: null,
+      createdAt: serverTimestamp(),
+    });
+    batch.set(rateRef, { lastAt: serverTimestamp(), lastMsgId: msgId });
+    batch.set(receiptRef, { createdAt: serverTimestamp() });
+    await assertSucceeds(batch.commit());
+
+    // Public visitor can get the exact receipt doc (only createdAt, zero PII).
+    const receiptSnap = await assertSucceeds(getDoc(receiptRef));
+    assert.equal(receiptSnap.exists(), true);
+    assert.deepEqual(Object.keys(receiptSnap.data()), ['createdAt']);
+
+    // Public visitor cannot list contact_receipts or read contact_messages.
+    await assertFails(getDocs(collection(pub, 'contact_receipts')));
+    await assertFails(getDoc(msgRef));
+
+    // Standalone receipt create, extra fields, public update, and public delete are rejected.
+    await assertFails(setDoc(doc(pub, 'contact_receipts', 'StandaloneId12345678'), { createdAt: serverTimestamp() }));
+    await assertFails(updateDoc(receiptRef, { createdAt: serverTimestamp() }));
+    await assertFails(deleteDoc(receiptRef));
+
+    // Admin can delete a receipt.
+    await assertSucceeds(deleteDoc(doc(ed, 'contact_receipts', msgId)));
+  });
 });
 
 
