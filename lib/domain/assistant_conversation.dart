@@ -222,11 +222,16 @@ class AssistantRateLimiter {
   }
 }
 
+const _modelUnavailableCodes = {'model_not_found', 'bad_model'};
+
 /// Whether [e] says that [model] does not exist / is not available (then
 /// the default model is tried once instead). The error must name the model
 /// (or "model") AND say it is missing / unsupported, so an unrelated 404 does
 /// not switch models.
 bool isModelUnavailableError(Object e, String model) {
+  if (e is AssistantStructuredError && _modelUnavailableCodes.contains(e.code)) {
+    return true;
+  }
   final t = e.toString().toLowerCase();
   final aboutModel = t.contains(model.toLowerCase()) || t.contains('model');
   final unavailable = t.contains('not found') ||
@@ -245,9 +250,16 @@ bool isAppCheckError(Object e) {
   return t.contains('app check') || t.contains('appcheck') || t.contains('app-check');
 }
 
+bool _isStructuredTimeoutError(Object e) {
+  if (e is! AssistantStructuredError) return false;
+  return e.statusCode == 504 || e.code == 'timeout';
+}
+
 /// Whether [e] represents a request timeout (#125).
 bool isTimeoutAssistantError(Object e) =>
-    e is TimeoutException || e.toString().toLowerCase().contains('timeoutexception');
+    e is TimeoutException ||
+    _isStructuredTimeoutError(e) ||
+    e.toString().toLowerCase().contains('timeoutexception');
 
 /// Whether [e] looks like a transient upstream 5xx / capacity spike (#124).
 bool isTransientServerError(Object e) {
@@ -290,6 +302,7 @@ const _nonRetryableTokens = [
   'assistant worker 401',
   'unauthorized',
   'bad_model',
+  'model_not_found',
   'bad_request',
   'bad_device',
   'bad_json',

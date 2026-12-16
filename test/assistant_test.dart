@@ -625,7 +625,7 @@ void main() {
       );
     });
 
-    test('WorkerAssistantModel sends Bearer token without untrusted model/instruction overrides and refreshes once on 401',
+    test('WorkerAssistantModel sends Bearer token with model, omits untrusted instruction, and refreshes once on 401',
         () async {
       final prevOverrides = HttpOverrides.current;
       HttpOverrides.global = null;
@@ -677,7 +677,7 @@ void main() {
       expect(capturedHeaders[1].value('authorization'), 'Bearer fresh-token');
       expect(capturedHeaders[1].value('x-church-app'), isNull);
       expect(capturedHeaders[1].value('x-church-device'), isNull);
-      expect(capturedBodies[1].containsKey('model'), isFalse);
+      expect(capturedBodies[1]['model'], 'gemini-2.5-pro');
       expect(capturedBodies[1].containsKey('instruction'), isFalse);
       expect(capturedBodies[1]['prompt'], 'متى القداس؟');
       expect(capturedBodies[1]['history'], [

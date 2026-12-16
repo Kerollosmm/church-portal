@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:church_portal/data/assistant_model_io.dart';
 import 'package:church_portal/data/content_repository.dart';
 import 'package:church_portal/data/firebase_bootstrap.dart';
 import 'package:church_portal/data/seed_data.dart';
@@ -43,6 +44,31 @@ class _StubModel implements AssistantModel {
     final e = error;
     if (e != null) throw e;
     return reply;
+  }
+}
+
+class _ModelFallbackStub implements AssistantModel {
+  _ModelFallbackStub(this.errorByModel);
+  final Map<String, Object> errorByModel;
+  final List<String> requestedModels = [];
+
+  @override
+  Future<void> warmUp() async {}
+
+  @override
+  Future<void> refreshToken() async {}
+
+  @override
+  Future<String?> generate({
+    required String model,
+    required String instruction,
+    required List<AssistantTurn> history,
+    required String prompt,
+  }) async {
+    requestedModels.add(model);
+    final err = errorByModel[model];
+    if (err != null) throw err;
+    return 'Fallback reply.';
   }
 }
 
@@ -122,6 +148,7 @@ void main() {
   setUpAll(CairoTime.ensureInitialized);
   _registerClassificationTests();
   _registerRetryTests();
+  _registerWorkerStructuredErrorTests();
   _registerAndroidGatingTests();
   _registerOfflineWidgetTests();
   _registerFailureRenderingTests();
@@ -231,6 +258,96 @@ void _registerRetryTests() {
       expect(
         (reply.outcome, reply.failureKind, model.calls, delays.length, delays.firstOrNull),
         (AssistantOutcome.error, AssistantFailureKind.overloaded, 2, 1, const Duration(milliseconds: 100)),
+      );
+    });
+  });
+}
+
+void _registerWorkerStructuredErrorTests() {
+  group('Worker structured error fallback, retry, and timeout handling (ADR-214)', () {
+    test('404 model_not_found and 400 bad_model fall back once to defaultModel and cache failed model', () async {
+      for (final err in const [
+        AssistantWorkerException(404, 'model_not_found'),
+        AssistantWorkerException(400, 'bad_model'),
+      ]) {
+        final stub = _ModelFallbackStub({'gemini-retired': err});
+        final conv = AssistantConversation(stub, defaultModel: 'gemini-default', retryDelay: Duration.zero);
+        final settings = AssistantSettings.fromMap({'model': 'gemini-retired'});
+        final first = await conv.ask(
+          'When is mass?',
+          settings: settings,
+          instruction: '',
+          historyKey: 'k',
+          now: DateTime(2026, 12, 16, 10, 0),
+        );
+        final second = await conv.ask(
+          'Any evening prayers?',
+          settings: settings,
+          instruction: '',
+          historyKey: 'k',
+          now: DateTime(2026, 12, 16, 10, 2),
+        );
+        expect(
+          (isModelUnavailableError(err, 'gemini-retired'), first.outcome, second.outcome),
+          (true, AssistantOutcome.answer, AssistantOutcome.answer),
+          reason: '$err',
+        );
+        expect(stub.requestedModels, ['gemini-retired', 'gemini-default', 'gemini-default'], reason: '$err');
+      }
+    });
+
+    test('400 invalid_argument, 403 forbidden, and terminal 404 model_not_found trigger zero retries', () async {
+      const terminalErrors = [
+        AssistantWorkerException(400, 'invalid_argument'),
+        AssistantWorkerException(403, 'forbidden'),
+        AssistantWorkerException(404, 'model_not_found'),
+      ];
+      for (final err in terminalErrors) {
+        final model = _StubModel(error: err);
+        final conv = AssistantConversation(model, defaultModel: 'gemini-default', retryDelay: Duration.zero);
+        final reply = await conv.ask(
+          'When is mass?',
+          settings: AssistantSettings.defaults,
+          instruction: '',
+          historyKey: 'k',
+          now: DateTime(2026, 12, 16, 10, 0),
+        );
+        expect(
+          (isRetryableAssistantError(err), reply.outcome, model.calls),
+          (false, AssistantOutcome.error, 1),
+          reason: '$err',
+        );
+      }
+    });
+
+    test('504 timeout classifies as timeout, sets AssistantFailure.isTimeout, and suppresses when backgrounded', () async {
+      const err = AssistantWorkerException(504, 'timeout');
+      final reported = <AssistantFailure>[];
+      final model = _StubModel(error: err);
+      final conv = AssistantConversation(
+        model,
+        defaultModel: 'gemini-default',
+        retryDelay: Duration.zero,
+        isBackgrounded: () => true,
+        onError: (failure, _) => reported.add(failure),
+      );
+      final reply = await conv.ask(
+        'When is mass?',
+        settings: AssistantSettings.defaults,
+        instruction: '',
+        historyKey: 'k',
+        now: DateTime(2026, 12, 16, 10, 0),
+      );
+      expect(
+        (
+          isTimeoutAssistantError(err),
+          classifyAssistantFailure(err),
+          AssistantFailure.from(err, const []).isTimeout,
+          reply.failureKind,
+          model.calls,
+          reported.length,
+        ),
+        (true, AssistantFailureKind.timeout, true, AssistantFailureKind.timeout, 1, 0),
       );
     });
   });

@@ -222,6 +222,77 @@ void main() {
         createHttpClient: (ctx) => _AllowLocalHttpOverrides().createHttpClient(ctx),
       );
     });
+
+    test('POST body includes model, history, and prompt while omitting instruction and parses error codes', () async {
+      await HttpOverrides.runZoned(
+        () async {
+          final seenBodies = <Map<String, dynamic>>[];
+          var nextStatus = 200;
+          var nextBody = <String, dynamic>{'text': 'Reply'};
+          final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+          addTearDown(server.close);
+          server.listen((req) async {
+            final raw = await utf8.decoder.bind(req).join();
+            seenBodies.add(jsonDecode(raw) as Map<String, dynamic>);
+            req.response
+              ..statusCode = nextStatus
+              ..headers.set('content-type', 'application/json')
+              ..headers.set('x-assistant-quota-remaining', '4')
+              ..headers.set('x-assistant-quota-limit', '10')
+              ..headers.set('x-assistant-quota-scope', 'device')
+              ..write(jsonEncode(nextBody));
+            await req.response.close();
+          });
+
+          final model = WorkerAssistantModel(
+            endpointUrl: 'http://${server.address.address}:${server.port}/assistant',
+            tokenProvider: ({forceRefresh = false}) async => 'tok',
+          );
+
+          final reply = await model.generate(
+            model: ' gemini-2.5-flash ',
+            instruction: 'SECRET_SERVER_GROUNDING',
+            history: const [AssistantTurn(true, 'Hi'), AssistantTurn(false, 'Hello')],
+            prompt: 'When is mass?',
+          );
+          expect(
+            (
+              reply,
+              seenBodies.single['model'],
+              seenBodies.single['prompt'],
+              seenBodies.single.containsKey('instruction'),
+              (seenBodies.single['history'] as List).length,
+            ),
+            ('Reply', 'gemini-2.5-flash', 'When is mass?', false, 2),
+          );
+
+          nextStatus = 404;
+          nextBody = {'error': 'model_not_found'};
+          AssistantWorkerException? notFoundErr;
+          try {
+            await model.generate(
+              model: '   ',
+              instruction: 'IGNORED',
+              history: const [],
+              prompt: 'Ping',
+            );
+          } on AssistantWorkerException catch (e) {
+            notFoundErr = e;
+          }
+          expect(
+            (
+              seenBodies.last.containsKey('model'),
+              notFoundErr?.statusCode,
+              notFoundErr?.code,
+              notFoundErr?.quota?.remaining,
+              model.lastServerQuota?.limit,
+            ),
+            (false, 404, 'model_not_found', 4, 10),
+          );
+        },
+        createHttpClient: (ctx) => _AllowLocalHttpOverrides().createHttpClient(ctx),
+      );
+    });
   });
 
   group('AssistantPage recovery cards, quota sync, and session persistence', () {
