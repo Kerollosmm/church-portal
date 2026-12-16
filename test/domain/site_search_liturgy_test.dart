@@ -204,8 +204,8 @@ void _testLiturgyDeepLinkRoutes() {
     'fri': '/mass-schedule?day=friday&highlight=fri',
     'sat': '/mass-schedule?day=saturday&highlight=sat',
     'sun': '/mass-schedule?day=sunday&highlight=sun',
-    'no-day': '/mass-schedule?highlight=no-day',
-    'dated-feast': '/mass-schedule?highlight=dated-feast',
+    'no-day': '/mass-schedule?season=0&highlight=no-day',
+    'dated-feast': '/mass-schedule?season=0&highlight=dated-feast',
     'seasonal-fri': '/mass-schedule?season=1&highlight=seasonal-fri',
   });
 }
