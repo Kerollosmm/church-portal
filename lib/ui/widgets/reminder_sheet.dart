@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -44,6 +45,14 @@ const Map<String, List<String>> reminderSheetStrings = {
   'myRemindersMaxReached': ['وصلت للحد الأقصى للتذكيرات (٣٠ تذكيرًا). ألغِ بعض التذكيرات لإضافة غيرها.', 'Maximum limit of 30 reminders reached. Remove some reminders to add more.'],
   'myRemindersClearExpired': ['مسح التذكيرات المنتهية', 'Clear expired reminders'],
   'remindStorageError': ['تعذّر حفظ التذكير على هذا الجهاز — قد يكون التخزين ممتلئًا أو مقفولًا في وضع التصفح الخاص.', 'Could not save the reminder on this device — storage may be full or blocked in private browsing.'],
+  'remindSyncFailed': [
+    'تم حفظ التذكير على هذا الجهاز، لكن تعذّر مزامنة إشعارات المتصفح الآن؛ سنعيد المحاولة تلقائيًا.',
+    'Reminder saved on this device, but browser notification sync failed; it will retry automatically.',
+  ],
+  'remindEnableFailed': [
+    'تم حفظ التذكير على هذا الجهاز، لكن تعذّر تفعيل إشعارات المتصفح الآن؛ جرّب التفعيل من إعدادات الإشعارات.',
+    'Reminder saved on this device, but browser notifications could not be enabled right now; try again from Notification settings.',
+  ],
   'remindNoLeadLeft': ['فاتت كل مواعيد التنبيه لهذه المرة.', 'All reminder times for this occurrence have passed.'],
   'remindPausedNoticeDefault': [
     'الإشعارات غير مفعّلة على هذا الجهاز — لن يصلك التنبيه حتى تسمح بها.',
@@ -63,6 +72,10 @@ const Map<String, List<String>> reminderSheetStrings = {
   'remindDeletedMsg': ['تم حذف التذكير', 'Reminder removed'],
   'remindUndoAction': ['تراجع', 'Undo'],
 };
+
+/// Preloads the deferred web-push library outside `FakeAsync` test zones.
+@visibleForTesting
+Future<void> preloadReminderSheetWebPushForTest() => web_push.loadLibrary();
 
 /// Displays the bottom sheet allowing the visitor to configure and save a reminder.
 Future<void> showReminderSheet(
@@ -201,6 +214,7 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> with
   bool _storageError = false;
   bool _enabling = false;
   final _deferredHandle = DeferredActionHandle();
+  ProviderContainer? _container;
 
   @override
   void dispose() {
@@ -590,7 +604,7 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> with
     );
   }
 
-  void _saveReminder(BuildContext context) {
+  ReminderPutResult _putReminder() {
     // «كل مرة» covers every occurrence: stored without one.
     final reminder = Reminder(
       eventKey: widget.eventKey,
@@ -601,7 +615,11 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> with
       startsAt: widget.startsAt,
       createdAt: DateTime.now().toUtc(),
     );
-    final result = ref.read(userRemindersProvider.notifier).put(reminder, replacing: widget.existing);
+    return ref.read(userRemindersProvider.notifier).put(reminder, replacing: widget.existing);
+  }
+
+  void _saveReminder(BuildContext context) {
+    final result = _putReminder();
     switch (result) {
       case ReminderPutResult.ok:
         Navigator.of(context).pop();
@@ -727,76 +745,197 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> with
     );
   }
 
+  bool _isLeadValid(PushSettings pushSettings) {
+    final lead = _selectedLead;
+    if (lead == null || !pushSettings.reminderLeads.contains(lead)) return false;
+    final now = ref.read(nowProvider).value ?? DateTime.now();
+    return !_leadPast(lead, now);
+  }
+
+  bool _saveLocallyBeforeSync(
+    BuildContext context, {
+    required ScaffoldMessengerState? messenger,
+    required String maxReachedMsg,
+  }) {
+    final putResult = _putReminder();
+    if (putResult == ReminderPutResult.ok) return true;
+    setState(() {
+      _enabling = false;
+      if (putResult == ReminderPutResult.storageError) _storageError = true;
+    });
+    if (putResult == ReminderPutResult.full) {
+      Navigator.of(context).pop();
+      messenger?.showSnackBar(SnackBar(content: Text(maxReachedMsg)));
+    }
+    return false;
+  }
+
   Future<void> _enableAndSave(
     BuildContext context, {
     required bool web,
     required PushEnv pushEnv,
     required PushSettings pushSettings,
   }) async {
+    final lang = context.isAr ? 'ar' : 'en';
+    _container = ProviderScope.containerOf(context, listen: false);
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final syncFailedMsg = context.tr('remindSyncFailed');
+    final enableFailedMsg = context.tr('remindEnableFailed');
+    final maxReachedMsg = context.tr('myRemindersMaxReached');
     setState(() => _enabling = true);
-    var syncOk = true;
+
     try {
-      if (ref.read(pushPermissionProvider) != 'granted') {
-        final res = await pushEnv.requestPermission();
-        ref.invalidate(pushPermissionProvider);
-        if (!mounted || !context.mounted) return;
-        if (res != 'granted') {
-          setState(() => _enabling = false);
-          return;
-        }
+      final granted = await _ensurePermissionGranted(pushEnv);
+      if (!mounted || !context.mounted) return;
+      if (!granted) {
+        setState(() => _enabling = false);
+        return;
       }
+
       if (!ref.read(pushPrefsProvider).types.contains(NotifyType.reminders)) {
         ref.read(pushPrefsProvider.notifier).toggleType(NotifyType.reminders);
       }
-      if (web) {
-        syncOk = await _syncWebPushOnEnable(pushEnv, pushSettings);
-      } else {
-        ref.read(notifyPlannerProvider).scheduleReplan();
+
+      if (!_isLeadValid(pushSettings)) {
+        setState(() => _enabling = false);
+        return;
+      }
+
+      final saved = _saveLocallyBeforeSync(
+        context,
+        messenger: messenger,
+        maxReachedMsg: maxReachedMsg,
+      );
+      if (!saved) return;
+
+      final outcome = await _syncAfterReminderSaved(
+        web: web,
+        pushEnv: pushEnv,
+        pushSettings: pushSettings,
+        lang: lang,
+      );
+      if (mounted && context.mounted) {
+        setState(() => _enabling = false);
+        Navigator.of(context).pop();
+      }
+      if (outcome == _ReminderWebSyncOutcome.syncPendingRetry) {
+        messenger?.showSnackBar(SnackBar(content: Text(syncFailedMsg)));
+      } else if (outcome == _ReminderWebSyncOutcome.enableFailed) {
+        messenger?.showSnackBar(SnackBar(content: Text(enableFailedMsg)));
       }
     } catch (e, st) {
       ErrorReporting.capture(e, st, section: 'notifications', source: 'reminder_sheet_enable');
-      syncOk = false;
+      if (mounted) setState(() => _enabling = false);
+      messenger?.showSnackBar(SnackBar(content: Text(enableFailedMsg)));
     }
-    if (!mounted || !context.mounted) return;
-    setState(() => _enabling = false);
-    if (!syncOk) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(context.tr('remindStorageError'))),
-      );
-      return;
-    }
-    final now = ref.read(nowProvider).value ?? DateTime.now();
-    final lead = _selectedLead;
-    if (lead == null || !pushSettings.reminderLeads.contains(lead) || _leadPast(lead, now)) {
-      return;
-    }
-    _saveReminder(context);
   }
 
-  Future<bool> _syncWebPushOnEnable(PushEnv pushEnv, PushSettings pushSettings) async {
+  Future<bool> _ensurePermissionGranted(PushEnv pushEnv) async {
+    if (ref.read(pushPermissionProvider) == 'granted') return true;
+    final res = await pushEnv.requestPermission();
+    ref.invalidate(pushPermissionProvider);
+    return res == 'granted';
+  }
+
+  PushPrefs _readLivePrefs({required PushPrefs fallback}) {
+    if (mounted) return ref.read(pushPrefsProvider);
+    try {
+      return _container?.read(pushPrefsProvider) ?? fallback;
+    } catch (_) {
+      return fallback;
+    }
+  }
+
+  List<Reminder> _readLiveReminders({required List<Reminder> fallback}) {
+    if (mounted) return ref.read(userRemindersProvider);
+    try {
+      return _container?.read(userRemindersProvider) ?? fallback;
+    } catch (_) {
+      return fallback;
+    }
+  }
+
+  Future<_ReminderWebSyncOutcome> _syncAfterReminderSaved({
+    required bool web,
+    required PushEnv pushEnv,
+    required PushSettings pushSettings,
+    required String lang,
+  }) async {
+    if (!web) {
+      ref.read(notifyPlannerProvider).scheduleReplan();
+      return _ReminderWebSyncOutcome.ok;
+    }
+    try {
+      return await _syncWebPushOnEnable(
+        pushEnv,
+        pushSettings,
+        lang: lang,
+      );
+    } catch (e, st) {
+      ErrorReporting.capture(e, st, section: 'notifications', source: 'reminder_sheet_enable');
+      return _ReminderWebSyncOutcome.enableFailed;
+    }
+  }
+
+  Future<bool> _ensureWebToken(
+    PushEnv pushEnv,
+    PushSettings pushSettings,
+  ) async {
+    final repo = web_push.WebPushRepository.sharedFor(pushEnv);
+    if (repo.syncedToken != null) return true;
+    if (pushSettings.vapidKey.trim().isEmpty) return false;
+    final token = await repo.enable(vapidKey: pushSettings.vapidKey);
+    return token != null && repo.syncedToken != null;
+  }
+
+  Future<_ReminderWebSyncOutcome> _syncWebPushOnEnable(
+    PushEnv pushEnv,
+    PushSettings pushSettings, {
+    required String lang,
+  }) async {
     final loaded = await loadDeferredLibraryWithStaleReload(
       loadLibrary: web_push.loadLibrary,
       section: 'notifications',
       source: 'reminder_sheet_enable',
       handle: _deferredHandle,
     );
-    if (!loaded || !mounted) return false;
+    if (!loaded || !mounted) return _ReminderWebSyncOutcome.enableFailed;
     final repo = web_push.WebPushRepository.sharedFor(pushEnv);
-    if (!repo.canWriteInEnvironment) return true;
-    if (repo.syncedToken == null) {
-      if (pushSettings.vapidKey.trim().isEmpty) return false;
-      final token = await repo.enable(vapidKey: pushSettings.vapidKey);
-      if (token == null) return false;
+    if (!repo.canWriteInEnvironment) return _ReminderWebSyncOutcome.ok;
+    final hadTokenBefore = repo.syncedToken != null;
+
+    var prefs = ref.read(pushPrefsProvider);
+    final fallbackReminders = ref.read(userRemindersProvider);
+    if (prefs.lang != lang) {
+      ref.read(pushPrefsProvider.notifier).setLang(lang);
+      prefs = prefs.copyWith(lang: lang);
     }
-    if (repo.syncedToken != null && mounted) {
-      await repo.syncPreferences(
-        prefs: ref.read(pushPrefsProvider),
-        reminders: ref.read(userRemindersProvider),
-      );
+
+    if (!await _ensureWebToken(pushEnv, pushSettings)) {
+      return _ReminderWebSyncOutcome.enableFailed;
     }
-    return repo.syncedToken != null;
+
+    final livePrefs = _readLivePrefs(fallback: prefs);
+    if (!hadTokenBefore && livePrefs.types.isNotEmpty) {
+      unawaited(pushEnv.syncQuietHours(
+        enabled: livePrefs.quietHoursEnabled,
+        start: livePrefs.quiet.from,
+        end: livePrefs.quiet.to,
+        remindersRespectQuietHours: livePrefs.remindersRespectQuietHours,
+      ));
+    }
+
+    final liveReminders = _readLiveReminders(fallback: fallbackReminders);
+    final synced = await repo.syncPreferences(
+      prefs: livePrefs,
+      reminders: liveReminders,
+      immediate: true,
+    );
+    return synced ? _ReminderWebSyncOutcome.ok : _ReminderWebSyncOutcome.syncPendingRetry;
   }
 }
+
+enum _ReminderWebSyncOutcome { ok, syncPendingRetry, enableFailed }
 
 /// The «تذكيراتي» list widget embedded into /notifications (ADR-057).
 class MyRemindersSection extends ConsumerWidget {

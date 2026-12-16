@@ -74,27 +74,53 @@ JSObject _jsObjFromMap(Map<String, dynamic> map) {
   return jsonGlobal.callMethod('parse'.toJS, jsonStr.toJS) as JSObject;
 }
 
+const _pushClientSrc = '/push_client.js';
+const _pushClientSelector = 'script[src="$_pushClientSrc"]';
+
+void _removePushClientScript() {
+  try {
+    web.document.querySelector(_pushClientSelector)?.remove();
+  } catch (_) {}
+}
+
+void _ensurePushClientScript(void Function() onError) {
+  final doc = web.document;
+  if (doc.querySelector(_pushClientSelector) != null) return;
+  final script = doc.createElement('script') as web.HTMLScriptElement;
+  script.src = _pushClientSrc;
+  script.type = 'module';
+  script.addEventListener(
+    'error',
+    ((web.Event _) {
+      script.remove();
+      onError();
+    }).toJS,
+  );
+  doc.head?.appendChild(script);
+}
+
 Future<JSObject?> _ensureChurchPush() async {
   try {
     final existing = globalContext['churchPush'] as JSObject?;
     if (existing != null) return existing;
 
-    final doc = web.document;
-    final existingScript = doc.querySelector('script[src="/push_client.js"]');
-    if (existingScript == null) {
-      final script = doc.createElement('script') as web.HTMLScriptElement;
-      script.src = '/push_client.js';
-      script.type = 'module';
-      doc.head?.appendChild(script);
-    }
+    var failed = false;
+    _ensurePushClientScript(() => failed = true);
 
     for (var i = 0; i < 50; i++) {
       final cp = globalContext['churchPush'] as JSObject?;
       if (cp != null) return cp;
+      if (failed) return null;
       await Future<void>.delayed(const Duration(milliseconds: 50));
     }
-  } catch (_) {}
-  return globalContext['churchPush'] as JSObject?;
+
+    final cp = globalContext['churchPush'] as JSObject?;
+    if (cp == null) _removePushClientScript();
+    return cp;
+  } catch (_) {
+    _removePushClientScript();
+    return null;
+  }
 }
 
 Future<String?> enableAndGetToken({

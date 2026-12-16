@@ -23,6 +23,7 @@ import '../domain/notify_plan.dart';
 import '../domain/readings.dart';
 import '../domain/reminders.dart';
 import '../domain/schedule.dart';
+import '../domain/season_preset.dart';
 import '../domain/season_verses.dart';
 import '../domain/today.dart';
 import 'providers.dart';
@@ -224,11 +225,11 @@ class PlannerSnapshot {
   }
 }
 
-/// `FeatureSettings.toMap()` is the admin-editor map and omits the push keys, `dayEvents` and
-/// `seasonVerses`;
-/// the background worker needs both, or it would plan types the admin withdrew and lose the
-/// times of day-event reminders. Written in the Firestore shape so `FeatureSettings.fromMap`
-/// reads them back unchanged.
+/// `FeatureSettings.toMap()` is the admin-editor map and omits the push keys, `dayEvents`,
+/// `notifyTypes`, `seasonPreset` and `seasonVerses`;
+/// the background worker needs them, or it would plan types the admin withdrew, drop custom
+/// templates/times, ignore `hideMeetings` season presets, and lose the times of day-event
+/// reminders. Written in the Firestore shape so `FeatureSettings.fromMap` reads them back unchanged.
 Map<String, dynamic> snapshotFeaturesMap(FeatureSettings f) => {
       ...f.toMap(),
       'push': f.pushSettings.enabled,
@@ -236,11 +237,31 @@ Map<String, dynamic> snapshotFeaturesMap(FeatureSettings f) => {
       'reminderLeads': f.pushSettings.reminderLeads,
       'reminderDefaultLead': f.pushSettings.defaultLead,
       'reminderSources': f.pushSettings.reminderSources.toList()..sort(),
+      'notifyTypes': f.notifyTypes,
+      if (f.seasonPreset != null) 'seasonPreset': _seasonPresetForSnapshot(f.seasonPreset!),
       'dayEvents': _dayEventsForSnapshot(f.dayEvents),
       'seasonVerses': [
         for (final e in f.seasonVerses.bySeason.entries)
           for (final v in e.value) [e.key, v.textAr, v.refAr, v.textEn, v.refEn].join(SeasonVerses.sep),
       ],
+    };
+
+Map<String, dynamic> _seasonPresetForSnapshot(SeasonPreset p) => {
+      'seasonId': p.seasonId,
+      'seasonKey': p.seasonKey,
+      if (p.appliedAt != null) 'appliedAt': p.appliedAt!.toUtc().toIso8601String(),
+      if (p.startsAt != null) 'startsAt': p.startsAt!.toUtc().toIso8601String(),
+      if (p.endsAt != null) 'endsAt': p.endsAt!.toUtc().toIso8601String(),
+      'options': p.options,
+      'previous': {
+        for (final e in p.previous.entries)
+          e.key: e.value is DateTime ? (e.value as DateTime).toUtc().toIso8601String() : e.value,
+      },
+      if (p.isStaged)
+        'staged': {
+          if (p.stagedLiveUrl.isNotEmpty) 'liveUrl': p.stagedLiveUrl,
+          if (p.stagedLiveEndsAt != null) 'liveEndsAt': p.stagedLiveEndsAt!.toUtc().toIso8601String(),
+        },
     };
 
 /// Day events keep their stored id and fields.

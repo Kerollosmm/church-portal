@@ -480,7 +480,11 @@ class _AppShellState extends ConsumerState<AppShell> {
         if (!mounted) return;
         final pushSettings = ref.read(pushSettingsProvider);
         if (pushSettings.webReady) {
-          await repo.maybeRefreshTokenOnPushSurface(vapidKey: pushSettings.vapidKey);
+          await repo.maybeRefreshTokenOnPushSurface(
+            vapidKey: pushSettings.vapidKey,
+            prefs: freshPrefs,
+            reminders: ref.read(userRemindersProvider),
+          );
         }
       } catch (e, st) {
         ErrorReporting.capture(e, st, section: 'notifications', source: 'web_push_refresh');
