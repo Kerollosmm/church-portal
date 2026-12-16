@@ -1,7 +1,9 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:church_portal/core/l10n.dart';
 import 'package:church_portal/core/theme.dart';
+import 'package:church_portal/data/admin_repository.dart';
 import 'package:church_portal/data/content_repository.dart';
 import 'package:church_portal/data/seed_data.dart';
 import 'package:church_portal/domain/custom_content.dart';
@@ -9,6 +11,7 @@ import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/domain/media.dart';
 import 'package:church_portal/domain/today.dart';
 import 'package:church_portal/state/providers.dart';
+import 'package:church_portal/ui/admin/admin_page.dart';
 import 'package:church_portal/ui/admin/banner_editor.dart';
 import 'package:church_portal/ui/admin/features_editor.dart';
 import 'package:church_portal/ui/admin/page_preview.dart';
@@ -18,6 +21,8 @@ import 'package:church_portal/ui/widgets/styled_image.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+
+import 'admin/admin_test_helpers.dart';
 
 Widget _app(
   Widget child, {
@@ -364,5 +369,98 @@ void main() {
         expect(tester.takeException(), isNull);
       });
     }
+
+    testWidgets('BannerScreen rejects stale link target loads from a previous repository', (tester) async {
+      _setSize(tester, const Size(900, 1200));
+      final pagesA = StreamController<List<AdminDoc>>();
+      addTearDown(pagesA.close);
+      final repoA = SilentOverviewBackend(
+        initialDocs: const {
+          'settings/features': {'bannerEnabled': true, 'bannerAr': 'إعلان أ'},
+        },
+        onWatchCollection: (c) => c == 'pages' ? pagesA.stream : Stream.value(const []),
+      );
+      final repoB = TestAdminBackend(
+        initialDocs: const {
+          'settings/features': {'bannerEnabled': true, 'bannerAr': 'إعلان ب'},
+        },
+        initialCollections: {
+          'pages': [
+            AdminDoc('b1', {'slug': 'repo-b-page', 'titleAr': 'صفحة ب', 'titleEn': 'Repo B Page', 'visible': true}),
+          ],
+        },
+      );
+
+      await tester.pumpWidget(_app(BannerScreen(repo: repoA), locale: const Locale('en')));
+      await tester.pump();
+      await tester.pumpWidget(_app(BannerScreen(repo: repoB), locale: const Locale('en')));
+      await tester.pumpAndSettle();
+
+      pagesA.add([
+        AdminDoc('a1', {'slug': 'stale-a-page', 'titleAr': 'صفحة أ', 'titleEn': 'Stale A Page', 'visible': true}),
+      ]);
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('linkPick-bannerLink')));
+      await tester.pumpAndSettle();
+      expect(
+        {
+          'repoB': find.byKey(const ValueKey('linkTarget-/page/repo-b-page')).evaluate().length,
+          'staleA': find.byKey(const ValueKey('linkTarget-/page/stale-a-page')).evaluate().length,
+        },
+        {'repoB': 1, 'staleA': 0},
+      );
+    });
+
+    testWidgets('AdminDashboard onOpen confirms discard before replacing dirty FeaturesScreen and BannerScreen',
+        (tester) async {
+      _setSize(tester, const Size(1200, 1400));
+      final repo = TestAdminBackend(
+        initialDocs: const {
+          'settings/features': {
+            'bannerEnabled': false,
+            'bannerAr': 'إعلان',
+            'homeHidden': ['banner'],
+          },
+        },
+      );
+      await tester.pumpWidget(
+        ProviderScope(
+          child: _app(
+            AdminDashboard(
+              repo: repo,
+              uid: 'u1',
+              email: 'admin@church.org',
+              role: 'owner',
+              onSignOut: () {},
+              initial: 'features',
+            ),
+            locale: const Locale('en'),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('section-schedule')));
+      await tester.pumpAndSettle();
+      final openToday = find.byKey(const ValueKey('home-anchor-open-today'));
+      final scroll = find.descendant(of: find.byType(FeaturesEditor), matching: find.byType(Scrollable)).first;
+      await tester.scrollUntilVisible(openToday, 200, scrollable: scroll);
+      await tester.ensureVisible(openToday);
+      await tester.pumpAndSettle();
+      await tester.tap(openToday);
+      await tester.pumpAndSettle();
+      final dialogShown = find.byKey(const ValueKey('discard-keep')).evaluate().length;
+      await tester.tap(find.byKey(const ValueKey('discard-keep')));
+      await tester.pumpAndSettle();
+
+      expect(
+        {
+          'dialogShown': dialogShown,
+          'stillOnFeatures': find.byType(FeaturesEditor).evaluate().length,
+        },
+        {'dialogShown': 1, 'stillOnFeatures': 1},
+      );
+    });
   });
 }

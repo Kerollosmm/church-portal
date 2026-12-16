@@ -36,6 +36,7 @@ class BannerScreen extends StatefulWidget {
 
 class _BannerScreenState extends State<BannerScreen> {
   List<LinkTarget> _targets = builtInLinkTargets;
+  int _targetLoadGen = 0;
 
   @override
   void initState() {
@@ -46,16 +47,21 @@ class _BannerScreenState extends State<BannerScreen> {
   @override
   void didUpdateWidget(covariant BannerScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.repo != oldWidget.repo) _loadTargets();
+    if (widget.repo != oldWidget.repo) {
+      _targets = builtInLinkTargets;
+      _loadTargets();
+    }
   }
 
   Future<void> _loadTargets() async {
+    final repo = widget.repo;
+    final gen = ++_targetLoadGen;
     try {
       final results = await Future.wait([
-        widget.repo.watch('pages').first.catchError((_) => const <AdminDoc>[]),
-        widget.repo.watch('categories').first.catchError((_) => const <AdminDoc>[]),
+        repo.watch('pages').first.catchError((_) => const <AdminDoc>[]),
+        repo.watch('categories').first.catchError((_) => const <AdminDoc>[]),
       ]);
-      if (!mounted) return;
+      if (!mounted || gen != _targetLoadGen || widget.repo != repo) return;
       final next = linkTargets(
         pages: _activeTargets(results[0], 'titleAr', 'titleEn'),
         categories: _activeTargets(results[1], 'nameAr', 'nameEn'),
