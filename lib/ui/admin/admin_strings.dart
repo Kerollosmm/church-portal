@@ -700,6 +700,10 @@ const Map<String, List<String>> adminStrings = {
   'addContactCat': ['إضافة نوع رسالة', 'Add a message type'],
   'kindLabel': ['السلوك', 'Behaviour'],
   'catShownOnForm': ['ظاهر في النموذج', 'Shown on the form'],
+  'catAtLeastOneVisible': [
+    'يجب أن يبقى نوع واحد على الأقل ظاهرًا في النموذج',
+    'At least one type must stay visible on the form',
+  ],
   'catAllowAnon': ['السماح بالإرسال دون اسم', 'Allow anonymous sending'],
   'subtypesLabel': ['أنواع المناسبات (للحجز)', 'Occasions (for bookings)'],
   'addSubtype': ['إضافة نوع', 'Add an occasion'],

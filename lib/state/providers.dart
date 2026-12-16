@@ -1150,22 +1150,37 @@ class PendingContactMarkerStore {
     } catch (_) {}
   }
 
-  Future<bool> has() async {
+  Future<String?> _readRaw() async {
     if (_useWebFastPath) {
       try {
         final raw = _readWebRaw(contactPendingMarkerKey);
-        if (raw == null || raw.isEmpty) return false;
+        if (raw == null || raw.isEmpty) return null;
       } catch (_) {
-        return false;
+        return null;
       }
     }
     try {
       final sp = await _prefs();
       final raw = sp.getString(contactPendingMarkerKey);
-      return raw != null && raw.isNotEmpty;
+      return (raw != null && raw.isNotEmpty) ? raw : null;
     } catch (_) {
-      return false;
+      return null;
     }
+  }
+
+  Future<bool> has() async => await _readRaw() != null;
+
+  Future<String?> readMsgId() async {
+    final raw = await _readRaw();
+    if (raw == null) return null;
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is Map) {
+        final id = decoded['msgId'];
+        if (id is String && id.trim().isNotEmpty) return id.trim();
+      }
+    } catch (_) {}
+    return null;
   }
 }
 
@@ -1221,8 +1236,10 @@ class ContactQueueNotifier extends Notifier<ContactQueueState> {
   Future<void> _runMarkerVerification(int gen) async {
     final hasMarker = await _markerStore.has();
     if (_isStale(gen) || !hasMarker) return;
+    final msgId = await _markerStore.readMsgId();
+    if (_isStale(gen)) return;
     _markUnverifiedIfIdle();
-    if (!await _verifyServerFlush(gen)) return;
+    if (!await _verifyServerFlush(gen, msgId: msgId)) return;
     await _markerStore.clear();
     if (_isStale(gen)) return;
     if (state.phase == ContactQueuePhase.idle) {
@@ -1236,9 +1253,9 @@ class ContactQueueNotifier extends Notifier<ContactQueueState> {
     }
   }
 
-  Future<bool> _verifyServerFlush(int gen) async {
+  Future<bool> _verifyServerFlush(int gen, {String? msgId}) async {
     if (!await _isOnlineSafe() || _isStale(gen)) return false;
-    final verified = await ref.read(repositoryProvider).verifyPendingContactWrites();
+    final verified = await ref.read(repositoryProvider).verifyPendingContactWrites(msgId: msgId);
     if (_isStale(gen) || !verified) return false;
     if (!await _isOnlineSafe() || _isStale(gen)) return false;
     return true;

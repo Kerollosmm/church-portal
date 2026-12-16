@@ -2117,7 +2117,12 @@ class _MessagesScreenState extends State<MessagesScreen> {
     final failed = context.tr('saveFailed', {'e': '{e}'});
     final isAr = context.isAr;
     try {
-      await widget.repo.update('contact_messages', d.id, data);
+      await widget.repo.updateFresh(
+        'contact_messages',
+        d.id,
+        data,
+        expectedUpdatedAt: d.updatedAt,
+      );
     } catch (e) {
       _undo.showSnack(
         messenger,

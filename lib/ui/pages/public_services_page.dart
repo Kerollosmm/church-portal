@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/l10n.dart';
 import '../../core/launch.dart';
 import '../../core/theme.dart';
+import '../../domain/contact_categories.dart';
 import '../../domain/features.dart';
 import '../../domain/item_detail.dart';
 import '../../domain/models.dart';
@@ -13,9 +14,6 @@ import '../../state/providers.dart';
 import '../widgets/cards.dart';
 import '../widgets/common.dart';
 import '../widgets/highlight_target.dart';
-
-/// Deep link for condolence hall bookings on the public contact form (ADR-178).
-const hallBookingRoute = '/contact?category=c2&subtype=condolence';
 
 IconData facilityIcon(String t) => switch (t) {
       'nursery' => Icons.child_friendly_rounded,
@@ -32,6 +30,7 @@ class PublicServicesPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final contactFormOn = ref.watch(featuresProvider.select((f) => f.enabled(Sections.contactForm)));
+    final weddingBookingOff = ref.watch(featuresProvider.select((f) => f.weddingBookingOff));
     return PageBody(
       eager: (highlightId ?? '').isNotEmpty,
       header: CustomizablePageHeader(
@@ -46,13 +45,22 @@ class PublicServicesPage extends ConsumerWidget {
           retry: facilitiesProvider,
           header: SectionTitle(context.tr('facilities'), icon: Icons.domain_rounded),
           isEmpty: (d) => d.isEmpty,
-          builder: (context, items) => ResponsiveGrid(children: [
-            for (final f in items)
-              HighlightTarget(
-                highlighted: highlightId != null && highlightId == f.id,
-                child: _FacilityCard(f, canBookHall: contactFormOn && f.type == 'halls'),
-              ),
-          ]),
+          builder: (context, items) {
+            final hasHalls = contactFormOn && items.any((f) => f.type == 'halls');
+            final hallRoute = hasHalls
+                ? resolveHallBookingRoute(
+                    ref.watch(contactSettingsProvider).value ?? ContactSettings.defaults,
+                    weddingBookingOff: weddingBookingOff,
+                  )
+                : null;
+            return ResponsiveGrid(children: [
+              for (final f in items)
+                HighlightTarget(
+                  highlighted: highlightId != null && highlightId == f.id,
+                  child: _FacilityCard(f, hallBookingRoute: f.type == 'halls' ? hallRoute : null),
+                ),
+            ]);
+          },
         ),
       ],
     );
@@ -61,8 +69,8 @@ class PublicServicesPage extends ConsumerWidget {
 
 class _FacilityCard extends StatelessWidget {
   final Facility f;
-  final bool canBookHall;
-  const _FacilityCard(this.f, {this.canBookHall = false});
+  final String? hallBookingRoute;
+  const _FacilityCard(this.f, {this.hallBookingRoute});
 
   List<Widget> _cardActions(BuildContext context, String name) {
     final phone = f.details.showContacts ? f.phone.trim() : '';
@@ -72,14 +80,14 @@ class _FacilityCard extends StatelessWidget {
             ? f.details.whatsapp.trim()
             : (isEgyptianMobile(phone) ? phone : ''));
     return [
-      if (canBookHall)
+      if (hallBookingRoute != null)
         ActionChipButton(
           key: ValueKey('bookHall-${f.id}'),
           icon: Icons.event_available_rounded,
           label: context.tr('bookHall'),
           semanticLabel: actionSemanticLabel(context.tr('bookHall'), name),
           color: context.pal.primary,
-          onTap: () => context.go(hallBookingRoute),
+          onTap: () => context.go(hallBookingRoute!),
         ),
       if (phone.isNotEmpty)
         ActionChipButton(

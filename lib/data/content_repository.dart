@@ -80,8 +80,12 @@ abstract class ContentRepository {
   Future<ContactSubmitResult> submitContact(Map<String, dynamic> payload, {required String lang});
 
   /// Best-effort check after restart whether previously queued offline writes
-  /// have been flushed to Firestore (returns true only when verified).
-  Future<bool> verifyPendingContactWrites({Duration timeout = const Duration(seconds: 5)});
+  /// have been flushed to Firestore and exist on the server (returns true only
+  /// when the server confirms the document exists).
+  Future<bool> verifyPendingContactWrites({
+    String? msgId,
+    Duration timeout = const Duration(seconds: 5),
+  });
 }
 
 /// Offline / unconfigured implementation backed by assets/seed/seed.json.
@@ -135,7 +139,11 @@ class SeedRepository implements ContentRepository {
       throw ContactUnavailableException();
 
   @override
-  Future<bool> verifyPendingContactWrites({Duration timeout = const Duration(seconds: 5)}) async => false;
+  Future<bool> verifyPendingContactWrites({
+    String? msgId,
+    Duration timeout = const Duration(seconds: 5),
+  }) async =>
+      false;
 }
 
 /// Converts Firestore-specific values to plain Dart (Timestamp -> UTC DateTime).
@@ -1267,11 +1275,23 @@ class FirestoreRepository implements ContentRepository {
   }
 
   @override
-  Future<bool> verifyPendingContactWrites({Duration timeout = const Duration(seconds: 5)}) async {
+  Future<bool> verifyPendingContactWrites({
+    String? msgId,
+    Duration timeout = const Duration(seconds: 5),
+  }) async {
     if (isOffline?.call() ?? false) return false;
+    final id = msgId?.trim() ?? '';
+    if (id.isEmpty) return false;
     try {
       await db.waitForPendingWrites().timeout(timeout);
-      return !(isOffline?.call() ?? false);
+      if (isOffline?.call() ?? false) return false;
+      final snap = await db
+          .collection('contact_messages')
+          .doc(id)
+          .get(const GetOptions(source: Source.server))
+          .timeout(timeout);
+      if (isOffline?.call() ?? false) return false;
+      return snap.exists && !snap.metadata.isFromCache && !snap.metadata.hasPendingWrites;
     } catch (_) {
       return false;
     }

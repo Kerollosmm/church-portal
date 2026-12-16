@@ -296,6 +296,7 @@ class _AppShellState extends ConsumerState<AppShell> {
   ProviderSubscription<List<Reminder>>? _remindersSub;
   ProviderSubscription<Locale>? _localeSub;
   ProviderSubscription<PushPrefs>? _pushPrefsSub;
+  ProviderSubscription<ContactQueueState>? _contactQueueSub;
   void Function()? _unlistenInstall;
   dynamic _webPushRepo;
   final DeferredActionHandle _deferredHandle = DeferredActionHandle();
@@ -334,7 +335,27 @@ class _AppShellState extends ConsumerState<AppShell> {
     _contactQueueWaiter.waitOnce(
       ContentReady.whenIdle,
       isMounted: () => mounted,
-      onReady: () => ref.read(contactQueueProvider),
+      onReady: () {
+        _contactQueueSub ??= ref.listenManual<ContactQueueState>(
+          contactQueueProvider,
+          (prev, next) {
+            if (!mounted) return;
+            if (prev?.phase == ContactQueuePhase.pending &&
+                next.phase == ContactQueuePhase.sent &&
+                location != '/contact') {
+              ScaffoldMessenger.maybeOf(context)
+                ?..hideCurrentSnackBar()
+                ..showSnackBar(
+                  SnackBar(
+                    key: const Key('contactSentSnackBar'),
+                    content: Text(context.tr('sent')),
+                  ),
+                );
+            }
+          },
+          fireImmediately: true,
+        );
+      },
     );
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -479,6 +500,8 @@ class _AppShellState extends ConsumerState<AppShell> {
     _remindersSub?.close();
     _localeSub?.close();
     _pushPrefsSub?.close();
+    _contactQueueSub?.close();
+    _contactQueueSub = null;
     _webPushRepo?.dispose();
     super.dispose();
   }
