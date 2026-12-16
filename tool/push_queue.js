@@ -539,13 +539,13 @@ function _collectDocTopicUnions(docs, planCtx, existingTopics = {}) {
   return { remTopics, dropTopics, prevTokens, prevCleanupByPrev };
 }
 
-function _planPrevTokenCleanup(tok, prevTokens, remTopics, prevCleanupByPrev, removeMap) {
+function _planPrevTokenCleanup(tok, prevTokens, remTopics, dropTopics, prevCleanupByPrev, removeMap) {
   const prevTokenOwner = new Map();
   for (const pt of prevTokens) {
     prevTokenOwner.set(pt, tok);
     let cleanup = prevCleanupByPrev.get(pt);
     if (!cleanup || cleanup.size === 0) {
-      cleanup = new Set([...FIXED_TOPICS, ...remTopics]);
+      cleanup = new Set([...FIXED_TOPICS, ...remTopics, ...dropTopics]);
       prevCleanupByPrev.set(pt, cleanup);
     }
     for (const t of cleanup) _addTopicToken(removeMap, t, pt);
@@ -587,7 +587,7 @@ function _planTokenGroupOps(tok, docs, planCtx, existingTopics, addMap, removeMa
   for (const t of unions.remTopics) _addTopicToken(addMap, t, tok);
   for (const t of unions.dropTopics) _addTopicToken(removeMap, t, tok);
   const prevTokenOwner = _planPrevTokenCleanup(
-    tok, unions.prevTokens, unions.remTopics, unions.prevCleanupByPrev, removeMap,
+    tok, unions.prevTokens, unions.remTopics, unions.dropTopics, unions.prevCleanupByPrev, removeMap,
   );
   return {
     docs,

@@ -388,7 +388,7 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> with
                           ),
                           activeColor: pal.primary,
                           // ignore: deprecated_member_use
-                          onChanged: _leadPast(lead, now) ? null : (v) => setState(() => _selectedLead = v),
+                          onChanged: (_enabling || _leadPast(lead, now)) ? null : (v) => setState(() => _selectedLead = v),
                         ),
                     ],
                   ),
@@ -407,17 +407,21 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> with
                               ChoiceChip(
                                 label: Center(child: Text(context.tr('remindOccurrenceSingle'))),
                                 selected: !_every,
-                                onSelected: (sel) {
-                                  if (sel) _setEvery(false);
-                                },
+                                onSelected: _enabling
+                                    ? null
+                                    : (sel) {
+                                        if (sel) _setEvery(false);
+                                      },
                               ),
                               const SizedBox(height: 6),
                               ChoiceChip(
                                 label: Center(child: Text(context.tr('remindOccurrenceEvery'))),
                                 selected: _every,
-                                onSelected: (sel) {
-                                  if (sel) _setEvery(true);
-                                },
+                                onSelected: _enabling
+                                    ? null
+                                    : (sel) {
+                                        if (sel) _setEvery(true);
+                                      },
                               ),
                             ],
                           );
@@ -434,7 +438,7 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> with
                             ),
                           ],
                           selected: {_every},
-                          onSelectionChanged: (val) => _setEvery(val.first),
+                          onSelectionChanged: _enabling ? null : (val) => _setEvery(val.first),
                         );
                       },
                     ),
@@ -619,6 +623,7 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> with
   }
 
   void _saveReminder(BuildContext context) {
+    if (!_isLeadValid(ref.read(pushSettingsProvider))) return;
     final result = _putReminder();
     switch (result) {
       case ReminderPutResult.ok:
@@ -691,10 +696,12 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> with
         foregroundColor: pal.alert,
         side: BorderSide(color: pal.alert),
       ),
-      onPressed: () {
-        ref.read(userRemindersProvider.notifier).remove(widget.eventKey, occurrence: existing.occurrence);
-        Navigator.of(context).pop();
-      },
+      onPressed: _enabling
+          ? null
+          : () {
+              ref.read(userRemindersProvider.notifier).remove(widget.eventKey, occurrence: existing.occurrence);
+              Navigator.of(context).pop();
+            },
       child: Text(context.tr('remindCancelButton')),
     );
   }
@@ -796,7 +803,8 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> with
         ref.read(pushPrefsProvider.notifier).toggleType(NotifyType.reminders);
       }
 
-      if (!_isLeadValid(pushSettings)) {
+      final currentPushSettings = ref.read(pushSettingsProvider);
+      if (!_isLeadValid(currentPushSettings)) {
         setState(() => _enabling = false);
         return;
       }
@@ -811,7 +819,7 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> with
       final outcome = await _syncAfterReminderSaved(
         web: web,
         pushEnv: pushEnv,
-        pushSettings: pushSettings,
+        pushSettings: currentPushSettings,
         lang: lang,
       );
       if (mounted && context.mounted) {
@@ -833,7 +841,7 @@ class _ReminderConfigSheetState extends ConsumerState<_ReminderConfigSheet> with
   Future<bool> _ensurePermissionGranted(PushEnv pushEnv) async {
     if (ref.read(pushPermissionProvider) == 'granted') return true;
     final res = await pushEnv.requestPermission();
-    ref.invalidate(pushPermissionProvider);
+    if (mounted) ref.invalidate(pushPermissionProvider);
     return res == 'granted';
   }
 

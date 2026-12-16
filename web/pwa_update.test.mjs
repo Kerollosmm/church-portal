@@ -783,4 +783,91 @@ describe('web/pwa_update.js external update detector and toast', () => {
       '#pwa-update-toast must offset bottom by --install-banner-height',
     );
   });
+
+  test('P18-3b: recovers disabled update action button when connectivity drops mid-reload and returns', async () => {
+    const waiting = {
+      scriptURL: 'https://maximos-domadios-church.web.app/flutter_service_worker.js?v=9',
+      postMessage() {},
+    };
+    const sim = createSandbox({
+      appContentReady: true,
+      initialWaiting: waiting,
+    });
+    await flushMicrotasks();
+
+    const btn = sim.getToast().querySelectorByClass('pwa-update-toast__action');
+    btn.click();
+    assert.equal(btn.disabled, true, 'button disables while waiting for reload');
+
+    // Connection drops before controllerchange or fallback timer fires
+    sim.setOnline(false);
+    sim.runPendingTimeouts();
+    assert.equal(sim.reloadCalls, 0, 'must not reload while offline');
+    assert.equal(btn.disabled, false, 'button must re-enable after offline bailout');
+
+    // Connectivity returns -> user can tap Update again and reload succeeds
+    sim.setOnline(true);
+    btn.click();
+    sim.runPendingTimeouts();
+    assert.equal(sim.reloadCalls, 1, 'update action must recover when connectivity returns');
+  });
+
+  test('P18-3b: does not dismiss unrelated later deployments across sources or new SW instances', async () => {
+    // 1. Commit dismissed -> unrelated waiting SW arriving after correlation window still prompts
+    let commit = 'sha-100';
+    const sim1 = createSandbox({
+      appContentReady: true,
+      fetch: async () => ({ ok: true, async json() { return { commit }; } }),
+    });
+    await flushMicrotasks();
+    commit = 'sha-200';
+    sim1.advanceTime(65_000);
+    sim1.setVisibility('visible');
+    await flushMicrotasks();
+    sim1.getToast().querySelectorByClass('pwa-update-toast__close').click();
+    assert.equal(sim1.getToast(), null);
+
+    // 5 minutes later (outside 2-min correlation window), a new deploy SW installs
+    sim1.advanceTime(5 * 60 * 1000);
+    const stateListeners = [];
+    const laterWorker = {
+      state: 'installing',
+      scriptURL: 'https://maximos-domadios-church.web.app/flutter_service_worker.js',
+      addEventListener(type, fn) {
+        if (type === 'statechange') stateListeners.push(fn);
+      },
+      postMessage() {},
+    };
+    sim1.fireUpdateFound(laterWorker);
+    laterWorker.state = 'installed';
+    for (const fn of stateListeners) fn();
+    assert.ok(sim1.getToast(), 'later waiting SW outside correlation window must not be silently dismissed');
+
+    // 2. Dismissing a waiting SW does NOT suppress a genuinely new SW instance with the same scriptURL
+    sim1.getToast().querySelectorByClass('pwa-update-toast__close').click();
+    assert.equal(sim1.getToast(), null);
+
+    const nextListeners = [];
+    const newerWorker = {
+      state: 'installing',
+      scriptURL: 'https://maximos-domadios-church.web.app/flutter_service_worker.js',
+      addEventListener(type, fn) {
+        if (type === 'statechange') nextListeners.push(fn);
+      },
+      postMessage() {},
+    };
+    sim1.fireUpdateFound(newerWorker);
+    newerWorker.state = 'installed';
+    for (const fn of nextListeners) fn();
+    assert.ok(sim1.getToast(), 'new SW instance with same scriptURL must prompt');
+
+    // 3. Dismissing a waiting SW does NOT suppress a commit arriving after the correlation window
+    sim1.getToast().querySelectorByClass('pwa-update-toast__close').click();
+    assert.equal(sim1.getToast(), null);
+    commit = 'sha-400';
+    sim1.advanceTime(5 * 60 * 1000);
+    sim1.setVisibility('visible');
+    await flushMicrotasks();
+    assert.ok(sim1.getToast(), 'later commit outside correlation window must prompt');
+  });
 });

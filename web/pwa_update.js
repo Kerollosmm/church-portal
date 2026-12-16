@@ -13,6 +13,7 @@
   var POLL_INTERVAL_MS = 15 * 60 * 1000;
   var FETCH_TIMEOUT_MS = 8000;
   var RELOAD_FALLBACK_MS = 1200;
+  var CROSS_SOURCE_DISMISS_WINDOW_MS = 2 * 60 * 1000;
   var SVG_NS = 'http://www.w3.org/2000/svg';
 
   var COPY = {
@@ -40,8 +41,9 @@
   var pendingSwId = null;
   var memoryDismissedCommit = null;
   var memoryDismissedSw = null;
-  var dismissPendingCommitOnce = false;
-  var dismissPendingSwOnce = false;
+  var dismissedWorker = null;
+  var dismissPendingCommitUntil = 0;
+  var dismissPendingSwUntil = 0;
   var userRequestedReload = false;
   var reloading = false;
   var reloadFallbackTimer = null;
@@ -145,12 +147,17 @@
   }
 
   function reloadOnce() {
-    if (reloading || !isOnline()) return;
-    reloading = true;
+    if (reloading) return;
     if (reloadFallbackTimer !== null) {
       clearTimeout(reloadFallbackTimer);
       reloadFallbackTimer = null;
     }
+    if (!isOnline()) {
+      userRequestedReload = false;
+      if (actionBtnEl) actionBtnEl.disabled = false;
+      return;
+    }
+    reloading = true;
     invokeSafely(function () {
       location.reload();
     });
@@ -228,10 +235,18 @@
   }
 
   function handleDismissTap() {
+    var ts = now();
     if (pendingCommitId) markDismissedCommit(pendingCommitId);
-    if (pendingSwId) markDismissedSw(pendingSwId);
-    if (pendingCommitId && !pendingSwId) dismissPendingSwOnce = true;
-    if (pendingSwId && !pendingCommitId) dismissPendingCommitOnce = true;
+    if (pendingSwId) {
+      markDismissedSw(pendingSwId);
+      dismissedWorker = getWaitingWorker();
+    }
+    if (pendingCommitId && !pendingSwId) {
+      dismissPendingSwUntil = ts + CROSS_SOURCE_DISMISS_WINDOW_MS;
+    }
+    if (pendingSwId && !pendingCommitId) {
+      dismissPendingCommitUntil = ts + CROSS_SOURCE_DISMISS_WINDOW_MS;
+    }
     pendingCommitId = null;
     pendingSwId = null;
     hideToast();
@@ -375,12 +390,16 @@
     }
     if (!isBaseline && commit !== baselineCommit) {
       if (isDismissedCommit(commit)) return;
-      if (dismissPendingCommitOnce) {
-        dismissPendingCommitOnce = false;
-        markDismissedCommit(commit);
-        return;
+      if (dismissPendingCommitUntil > 0) {
+        var withinWindow = now() <= dismissPendingCommitUntil;
+        var sameWaiting = dismissedWorker !== null && getWaitingWorker() === dismissedWorker;
+        dismissPendingCommitUntil = 0;
+        if (withinWindow && sameWaiting) {
+          markDismissedCommit(commit);
+          return;
+        }
       }
-      dismissPendingSwOnce = false;
+      dismissPendingSwUntil = 0;
       pendingCommitId = commit;
       showToast();
     }
@@ -410,13 +429,19 @@
     waitingWorker = worker;
     var scriptUrl = typeof worker.scriptURL === 'string' ? worker.scriptURL.trim() : '';
     var swId = scriptUrl || 'sw-waiting';
-    if (isDismissedSw(swId)) return;
-    if (dismissPendingSwOnce) {
-      dismissPendingSwOnce = false;
-      markDismissedSw(swId);
-      return;
+    var isSameDismissedWorker = dismissedWorker === null || worker === dismissedWorker;
+    if (isSameDismissedWorker && isDismissedSw(swId)) return;
+    if (dismissPendingSwUntil > 0) {
+      var withinWindow = now() <= dismissPendingSwUntil;
+      dismissPendingSwUntil = 0;
+      if (withinWindow) {
+        markDismissedSw(swId);
+        dismissedWorker = worker;
+        return;
+      }
     }
-    dismissPendingCommitOnce = false;
+    dismissPendingCommitUntil = 0;
+    dismissedWorker = null;
     pendingSwId = swId;
     showToast();
   }
@@ -511,6 +536,10 @@
 
   function onOnline() {
     if (!isOnline()) return;
+    if (!reloading && reloadFallbackTimer === null && actionBtnEl && actionBtnEl.disabled) {
+      userRequestedReload = false;
+      actionBtnEl.disabled = false;
+    }
     if (baselineCommit === null) {
       void checkVersion(true);
     } else if (isDocumentVisible() && now() - lastCheckAt >= VISIBILITY_THROTTLE_MS) {

@@ -509,13 +509,18 @@ class WebPushRepository {
     final heldRem = List<String>.from(_syncedRem);
 
     if (oldToken != null) {
-      await _executeRetryWrite(
+      final ok = await _executeRetryWrite(
         token: oldToken,
         prevToken: _rotatedPrevFor(oldToken),
         want: const [],
         rem: '',
         drop: heldRem.join(','),
       );
+      if (!ok) {
+        _pendingSync = true;
+        _saveState();
+        return false;
+      }
 
       final cfg = firebaseConfig ?? defaultWebFirebaseConfig();
       await pushEnv.deleteWebToken(firebaseConfig: cfg);
