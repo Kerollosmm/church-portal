@@ -565,6 +565,7 @@ class DocEditorState extends State<DocEditor> {
 
   void _reloadFromData(Map<String, dynamic> source, {bool refreshRevision = false}) {
     _resetEpoch++;
+    _flushPendingUndoDispose(hideSnack: true);
     for (final c in _text.values) {
       c.dispose();
     }
@@ -990,10 +991,14 @@ class DocEditorState extends State<DocEditor> {
     return null;
   }
 
-  void _flushPendingUndoDispose() {
+  void _flushPendingUndoDispose({bool hideSnack = false}) {
     final cb = _pendingUndoDispose;
+    if (cb == null) return;
     _pendingUndoDispose = null;
-    cb?.call();
+    cb();
+    if (hideSnack && mounted) {
+      ScaffoldMessenger.maybeOf(context)?.hideCurrentSnackBar();
+    }
   }
 
   void _showRemovalUndoSnack({
@@ -2102,7 +2107,7 @@ class DocEditorState extends State<DocEditor> {
       return;
     }
     _resetEpoch++;
-    _flushPendingUndoDispose();
+    _flushPendingUndoDispose(hideSnack: true);
     for (final c in _text.values) {
       c.dispose();
     }
@@ -3515,7 +3520,7 @@ class DocEditorState extends State<DocEditor> {
         message: context.tr('blockRemovedUndo'),
         onUndo: () => setState(() {
           final current = _rows[f.key];
-          if (current == null) return;
+          if (current == null || current.length >= f.maxRows) return;
           final idx = restoreIdx.clamp(0, current.length);
           current.insert(idx, removed);
           if (f.collapsibleRows) _expandedRow[f.key] = idx;
@@ -3895,6 +3900,7 @@ class DocEditorState extends State<DocEditor> {
                           onChanged: _markDirty,
                           onAddItem: () {
                             if (rows[i].listItems.length >= listBlockMaxItems) return;
+                            _flushPendingUndoDispose(hideSnack: true);
                             final draft = ListItemDraft.from();
                             setState(() {
                               rows[i].listItems.add(draft);
@@ -3923,7 +3929,12 @@ class DocEditorState extends State<DocEditor> {
                             _showRemovalUndoSnack(
                               message: context.tr('listItemRemovedUndo'),
                               onUndo: () => setState(() {
-                                if (!rows.contains(row)) return;
+                                final currentRows = _rows[f.key];
+                                if (currentRows == null ||
+                                    !currentRows.contains(row) ||
+                                    row.listItems.length >= listBlockMaxItems) {
+                                  return;
+                                }
                                 final idx = itemIdx.clamp(0, row.listItems.length);
                                 row.listItems.insert(idx, removed);
                                 _dirty = _computeDirty;
@@ -4008,13 +4019,16 @@ class DocEditorState extends State<DocEditor> {
           child: OutlinedButton.icon(
             onPressed: rows.length >= f.maxRows
                 ? null
-                : () => setState(() {
+                : () {
+                    if (f.key == 'blocks') _flushPendingUndoDispose(hideSnack: true);
+                    setState(() {
                       rows.add(_Row.from(f.subFields, const {}, _markDirty, isNew: true));
                       if (f.collapsibleRows) {
                         _expandedRow[f.key] = rows.length - 1;
                       }
                       _dirty = _computeDirty;
-                    }),
+                    });
+                  },
             icon: const Icon(Icons.add),
             label: Text(
               f.key == 'blocks'

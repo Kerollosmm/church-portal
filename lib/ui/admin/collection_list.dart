@@ -167,6 +167,17 @@ DateTime? nearestAdminScheduleBoundaryUtc(
   return boundary.nearest;
 }
 
+bool _entryHiddenByCategoryDelete(AdminDoc cat, AdminDoc entry, Set<String>? recordedIds) {
+  if (isSoftDeleted(entry.data) || entry.data['categoryId'] != cat.id || entry.data['visible'] != false) {
+    return false;
+  }
+  if (recordedIds != null) return recordedIds.contains(entry.id);
+  final catUpdatedAt = cat.updatedAt;
+  final entryUpdatedAt = entry.updatedAt;
+  if (catUpdatedAt == null || entryUpdatedAt == null) return false;
+  return entryUpdatedAt.difference(catUpdatedAt).abs() <= const Duration(seconds: 5);
+}
+
 class CollectionListScreen extends StatefulWidget {
   final AdminBackend repo;
   final CollectionDef def;
@@ -238,6 +249,10 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
   /// for `takenSlugs` and link targets without spawning a redundant read).
   List<AdminDoc>? _lastPages;
 
+  /// Entries hidden by a custom-category deletion in this session, so
+  /// restoring the category from Trash only re-shows entries deletion hid.
+  final Map<String, Set<String>> _hiddenEntriesByCategory = {};
+
   @override
   void initState() {
     super.initState();
@@ -288,7 +303,10 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
       _pagesStream =
           widget.def.name == 'categories' ? _trackStream('pages', widget.repo.watch('pages')) : null;
     }
-    if (old.repo != widget.repo) _bindFeatures();
+    if (old.repo != widget.repo) {
+      _hiddenEntriesByCategory.clear();
+      _bindFeatures();
+    }
     if (old.def.id != widget.def.id || old.def.name != widget.def.name) {
       _filter = ListFilter.all;
       _priestFilter = PriestStatusFilter.all;
@@ -2174,6 +2192,8 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     for (final c in targets) {
       final hiddenEntries = entryIdsToHide(c.id, entryData);
       final unlinkedPages = pageIdsToUnlink(c.id, pageData);
+      final wasVisible = c.data['visible'] != false;
+      _hiddenEntriesByCategory[c.id] = hiddenEntries.toSet();
       for (final id in hiddenEntries) {
         extraUpdates[('entries', id)] = {'visible': false};
       }
@@ -2181,7 +2201,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
         extraUpdates[('pages', id)] = {'placement': PagePlacements.link, 'categoryId': ''};
       }
       rollbackById[c.id] = {
-        (def.name, c.id): {'deletedAt': null, 'visible': true},
+        (def.name, c.id): {'deletedAt': null, 'visible': wasVisible},
         for (final id in hiddenEntries) ('entries', id): {'visible': true},
         for (final id in unlinkedPages) ('pages', id): {'placement': PagePlacements.section, 'categoryId': c.id},
       };
@@ -2946,24 +2966,13 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     }
 
     try {
-      await _undo.restoreFromTrash(
-        repo: repo,
-        collection: activeDef.name,
-        id: d.id,
-        newSlug: newSlug,
-        restoreVisible: activeDef.name == 'categories',
-        messenger: messenger,
-        undoFailedMsg: undoFailedMsg,
-        undoLabel: undoLabel,
-        undoAllLabel: undoAllLabel,
-      );
-      if (!mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return;
       var restoredEntries = 0;
       if (activeDef.name == 'categories') {
-        final entries = await _read('entries');
+        final entries = await repo.watch('entries').first.timeout(const Duration(seconds: 15));
+        final recorded = _hiddenEntriesByCategory[d.id];
         final toShow = [
           for (final e in entries)
-            if (!isSoftDeleted(e.data) && e.data['categoryId'] == d.id && e.data['visible'] == false) e.id,
+            if (_entryHiddenByCategoryDelete(d, e, recorded)) e.id,
         ];
         if (toShow.isNotEmpty) {
           await batchWriteChunked(
@@ -2975,6 +2984,19 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
         }
         if (!mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return;
       }
+      await _undo.restoreFromTrash(
+        repo: repo,
+        collection: activeDef.name,
+        id: d.id,
+        newSlug: newSlug,
+        restoreVisible: activeDef.name == 'categories',
+        messenger: messenger,
+        undoFailedMsg: undoFailedMsg,
+        undoLabel: undoLabel,
+        undoAllLabel: undoAllLabel,
+      );
+      if (activeDef.name == 'categories') _hiddenEntriesByCategory.remove(d.id);
+      if (!mounted || epoch != _screenEpoch || !identical(widget.repo, repo)) return;
       final msg = restoredEntries > 0
           ? context.tr('catRestoredWithItems', {
               'n': isAr ? toArabicDigits('$restoredEntries') : '$restoredEntries',

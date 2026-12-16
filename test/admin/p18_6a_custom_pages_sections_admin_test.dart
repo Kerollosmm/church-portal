@@ -10,6 +10,7 @@ import 'package:church_portal/ui/admin/admin_validators.dart';
 import 'package:church_portal/ui/admin/collection_list.dart';
 import 'package:church_portal/ui/admin/doc_editor.dart';
 import 'package:church_portal/ui/admin/page_preview.dart';
+import 'package:church_portal/ui/admin/pending_delete.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -501,4 +502,268 @@ void main() {
       });
     });
   });
+
+  group('P18-6a review hardening — cascade rollback, selective restore, undo capacity & paragraph save', () {
+    testWidgets('multi-chunk (>400) category delete rolls back committed chunk when later chunk fails', (tester) async {
+      final repo = _FailOnSecondBatchBackend(initialCollections: {
+        'categories': [AdminDoc('c1', {'nameAr': 'قسم كبير', 'slug': 'big', 'visible': true})],
+        'entries': [
+          for (var i = 0; i < 405; i++)
+            AdminDoc('e$i', {'titleAr': 'عنصر $i', 'categoryId': 'c1', 'visible': true}),
+        ],
+      });
+      final messengerKey = GlobalKey<ScaffoldMessengerState>();
+      final undo = SoftDeleteUndo(isMounted: () => true, onChanged: () {});
+      addTearDown(undo.dispose);
+
+      await tester.pumpWidget(adminTestApp(
+        ScaffoldMessenger(key: messengerKey, child: const Scaffold(body: SizedBox.shrink())),
+        locale: const Locale('en'),
+      ));
+      await tester.pumpAndSettle();
+
+      final extraUpdates = {for (var i = 0; i < 405; i++) ('entries', 'e$i'): {'visible': false}};
+      final rollback = {
+        ('categories', 'c1'): {'deletedAt': null, 'visible': true},
+        for (var i = 0; i < 405; i++) ('entries', 'e$i'): {'visible': true},
+      };
+      await undo.deleteBatch(
+        repo: repo,
+        collection: 'categories',
+        items: const [(doc: AdminDoc('c1', {'nameAr': 'قسم كبير', 'visible': true}), title: 'قسم كبير')],
+        messenger: messengerKey.currentState!,
+        failedMsg: 'Failed: {e}',
+        undoLabel: 'Undo',
+        undoAllLabel: 'Undo all',
+        extraUpdates: extraUpdates,
+        rollbackById: {'c1': rollback},
+        docPatch: (_, now) => {'deletedAt': now, 'visible': false},
+      );
+      await tester.pumpAndSettle();
+
+      final allEntriesVisible = repo.collections['entries']!.every((e) => e.data['visible'] == true);
+      final catActive = !isSoftDeleted(repo.collections['categories']!.first.data);
+      expect({'allEntriesVisible': allEntriesVisible, 'catActive': catActive, 'pending': undo.hasPending},
+          {'allEntriesVisible': true, 'catActive': true, 'pending': false});
+    });
+
+    testWidgets('hidden category Undo keeps visible:false and trash restore keeps pre-hidden entries hidden',
+        (tester) async {
+      tester.view.physicalSize = const Size(1200, 1600);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final repo = TestAdminBackend(initialCollections: {
+        'categories': [AdminDoc('c-hid', {'nameAr': 'قسم مخفي', 'slug': 'hid', 'visible': false, 'order': 0})],
+        'entries': [
+          AdminDoc('e-vis', {'titleAr': 'عنصر ظاهر', 'categoryId': 'c-hid', 'visible': true, 'order': 0}),
+          AdminDoc('e-pre', {'titleAr': 'عنصر مخفي مسبقًا', 'categoryId': 'c-hid', 'visible': false, 'order': 1}),
+        ],
+        'pages': [],
+      });
+
+      await tester.pumpWidget(adminTestApp(
+        CollectionListScreen(def: _col('categories'), repo: repo),
+        locale: const Locale('en'),
+      ));
+      await tester.pumpAndSettle();
+
+      // 1) Delete hidden category and tap Undo -> category stays visible:false.
+      await tester.tap(find.byKey(const ValueKey('delete-c-hid')));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.descendant(of: find.byKey(const Key('deleteCategoryDialog')), matching: find.byType(FilledButton)),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Undo'));
+      await tester.pumpAndSettle();
+      final catAfterUndo = repo.collections['categories']!.first.data['visible'];
+
+      // 2) Delete again, let Undo expire, restore from Trash -> only e-vis restored, e-pre stays hidden.
+      await tester.tap(find.byKey(const ValueKey('delete-c-hid')));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.descendant(of: find.byKey(const Key('deleteCategoryDialog')), matching: find.byType(FilledButton)),
+      );
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 12));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('filter-deleted')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('restore-categories-c-hid')));
+      await tester.pumpAndSettle();
+
+      final entries = repo.collections['entries']!;
+      expect({
+        'catAfterUndoVisible': catAfterUndo,
+        'eVisRestored': entries.firstWhere((e) => e.id == 'e-vis').data['visible'],
+        'ePreStillHidden': entries.firstWhere((e) => e.id == 'e-pre').data['visible'],
+      }, {
+        'catAfterUndoVisible': false,
+        'eVisRestored': true,
+        'ePreStillHidden': false,
+      });
+    });
+
+    testWidgets('category trash restore stays retryable when entry recovery fails', (tester) async {
+      tester.view.physicalSize = const Size(1200, 1600);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final deletedAt = DateTime.now().toUtc().subtract(const Duration(days: 1));
+      final repo = TestAdminBackend(initialCollections: {
+        'categories': [
+          AdminDoc('c1', {
+            'nameAr': 'قسم',
+            'slug': 'sec',
+            'visible': false,
+            'deletedAt': deletedAt,
+            'updatedAt': deletedAt,
+          }),
+        ],
+        'entries': [
+          AdminDoc('e1', {'titleAr': 'عنصر', 'categoryId': 'c1', 'visible': false, 'updatedAt': deletedAt}),
+        ],
+        'pages': const [],
+      });
+
+      await tester.pumpWidget(adminTestApp(
+        CollectionListScreen(def: _col('categories'), repo: repo),
+        locale: const Locale('en'),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('filter-deleted')));
+      await tester.pumpAndSettle();
+
+      repo.failUpdate = true;
+      await tester.tap(find.byKey(const ValueKey('restore-categories-c1')));
+      await tester.pumpAndSettle();
+      final stillInTrash = isSoftDeleted(repo.collections['categories']!.first.data) &&
+          find.byKey(const ValueKey('restore-categories-c1')).evaluate().isNotEmpty;
+
+      repo.failUpdate = false;
+      await tester.tap(find.byKey(const ValueKey('restore-categories-c1')));
+      await tester.pumpAndSettle();
+
+      expect({
+        'stillInTrashAfterFailure': stillInTrash,
+        'catRestoredOnRetry': !isSoftDeleted(repo.collections['categories']!.first.data),
+        'entryRestoredOnRetry': repo.collections['entries']!.first.data['visible'] == true,
+      }, {
+        'stillInTrashAfterFailure': true,
+        'catRestoredOnRetry': true,
+        'entryRestoredOnRetry': true,
+      });
+    });
+
+    testWidgets('DocEditor saves complete paragraph and image blocks without requiring blocks.url', (tester) async {
+      tester.view.physicalSize = const Size(1200, 1600);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      Map<String, dynamic>? saved;
+      final pagesDef = _col('pages');
+      await tester.pumpWidget(adminTestApp(
+        DocEditor(
+          title: 'Edit page',
+          fields: pagesDef.fields,
+          def: pagesDef,
+          docExists: false,
+          popOnSave: false,
+          data: {
+            'slug': 'valid-para-img',
+            'titleAr': 'صفحة صالحة',
+            'blocks': [
+              const PageBlock(type: BlockTypes.paragraph, textAr: 'فقرة نصية كاملة').toMap(),
+              const PageBlock(type: BlockTypes.image, url: 'https://example.org/pic.jpg', textAr: 'صورة').toMap(),
+            ],
+          },
+          onSave: (d) async => saved = d,
+        ),
+        locale: const Locale('ar'),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byKey(const ValueKey('field-titleAr')), 'صفحة صالحة محدثة');
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.byKey(const Key('editor-save')));
+      await tester.tap(find.byKey(const Key('editor-save')));
+      await tester.pumpAndSettle();
+
+      expect({
+        'savedNonNull': saved != null,
+        'docValid': saved != null && validateDocument(pagesDef, saved!) == null,
+      }, {
+        'savedNonNull': true,
+        'docValid': true,
+      });
+    });
+
+    testWidgets('adding a replacement block at 20-block capacity expires pending Undo and caps count at 20',
+        (tester) async {
+      tester.view.physicalSize = const Size(1200, 2000);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final pagesDef = _col('pages');
+      await tester.pumpWidget(adminTestApp(
+        DocEditor(
+          title: 'Edit page',
+          fields: pagesDef.fields,
+          def: pagesDef,
+          popOnSave: false,
+          data: {
+            'slug': 'cap-blocks',
+            'titleAr': 'صفحة ممتلئة',
+            'blocks': [
+              for (var i = 0; i < pageMaxBlocks; i++)
+                PageBlock(type: BlockTypes.paragraph, textAr: 'فقرة $i').toMap(),
+            ],
+          },
+          onSave: (_) async {},
+        ),
+        locale: const Locale('en'),
+      ));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.textContaining('فقرة 0').first);
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Remove').first);
+      await tester.tap(find.text('Remove').first);
+      await tester.pumpAndSettle();
+      final undoShown = find.text('Undo').evaluate().isNotEmpty;
+
+      final addBtn = find.text('Add block (19/20)');
+      await tester.ensureVisible(addBtn);
+      await tester.tap(addBtn);
+      await tester.pumpAndSettle();
+
+      expect({
+        'undoShownBeforeAdd': undoShown,
+        'undoDismissedAfterAdd': find.text('Undo').evaluate().isEmpty,
+        'cappedAt20': find.text('Add block (20/20)').evaluate().isNotEmpty,
+      }, {
+        'undoShownBeforeAdd': true,
+        'undoDismissedAfterAdd': true,
+        'cappedAt20': true,
+      });
+    });
+  });
+}
+
+class _FailOnSecondBatchBackend extends TestAdminBackend {
+  _FailOnSecondBatchBackend({super.initialCollections});
+  int _batchCalls = 0;
+
+  @override
+  Future<void> batchWrite({
+    Map<(String, String), Map<String, dynamic>> updates = const {},
+    List<(String, String)> deletes = const [],
+    bool existingOnly = false,
+  }) async {
+    if (++_batchCalls == 2) throw StateError('chunk 2 failed');
+    return super.batchWrite(updates: updates, deletes: deletes, existingOnly: existingOnly);
+  }
 }
