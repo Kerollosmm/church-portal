@@ -94,11 +94,19 @@ service cloud.firestore {
         || (d[k] is string && d[k].size() <= max
             && d[k].matches('^$|^[Hh][Tt][Tt][Pp][Ss]?://[^/ ]+[.][^/ ]+([/?#][^ ]*)?$'));
     }
-    // As optHttpUrl, or an in-app path such as /mass-schedule.
+    // As optHttpUrl, or an in-app path such as /app/older.apk (used by install URLs).
     function optUrlOrPath(d, k, max) {
       return !(k in d) || d[k] == null
         || (d[k] is string && d[k].size() <= max
             && d[k].matches('^$|^/([^/ ][^ ]*)?$|^[Hh][Tt][Tt][Pp][Ss]?://[^/ ]+[.][^/ ]+([/?#][^ ]*)?$'));
+    }
+    // As optHttpUrl, or a recognized public internal route (canonical routes,
+    // legacy aliases, detail sub-routes, /readings/YYYY-MM-DD, /page/<slug>,
+    // /section/<slug>). Rejects removed/admin/unknown paths like /clinics or /admin (ADR-211).
+    function optPublicUrlOrPath(d, k, max) {
+      return !(k in d) || d[k] == null
+        || (d[k] is string && d[k].size() <= max
+            && d[k].matches('^$|^/(((about|mass-schedule|church-education|church-activities|public-services|contact|search|notifications|readings|ask|activities|priests|notices|donations)|notifications/battery|readings/[0-9]{4}-[0-9]{2}-[0-9]{2}|(church-education|church-activities|public-services)/[^/?# ]+|about/(priests|saints|milestones)/[^/?# ]+|(page|section)/[a-z0-9]+(-[a-z0-9]+)*)/?)?([?#][^ ]*)?$|^[Hh][Tt][Tt][Pp][Ss]?://[^/ ]+[.][^/ ]+([/?#][^ ]*)?$'));
     }
 
     // updatedAt / updatedBy (shown in the dashboard) are either untouched or
@@ -382,7 +390,7 @@ service cloud.firestore {
           ? (b < 'l'
               ? b.matches('details\\x1f[^\\s\\x1f\\x1e][^\\x1f\\x1e]{0,199}\\x1e[^\\s\\x1f\\x1e]([^\\x1f\\x1e]{500}){0,6}[^\\x1f\\x1e]{0,499}\\x1f(|[^\\x1f\\x1e]{0,200}\\x1e([^\\x1f\\x1e]{500}){0,6}[^\\x1f\\x1e]{0,500})\\x1f\\x1f\\x1f\\x1f')
               : b.matches('list\\x1f[^\\s\\x1f\\x1e][^\\x1f\\x1e]{0,199}(\\x1e[^\\s\\x1f\\x1e][^\\x1f\\x1e]{0,199}){0,19}\\x1f(|[^\\x1f\\x1e]{0,200}(\\x1e[^\\x1f\\x1e]{0,200}){0,19})\\x1f\\x1f(|bullet|numbered)\\x1f\\x1f'))
-          : b.matches('(image\\x1f(([^\\x1f]{1000}){0,3}[^\\x1f]{0,1000})\\x1f(([^\\x1f]{1000}){0,3}[^\\x1f]{0,1000})\\x1fhttps://[^/ \\x1f]+[.][^/ \\x1f]+([/?#][^ \\x1f]*)?|(heading|paragraph|button|link|donation)\\x1f(([^\\x1f]{1000}){0,3}[^\\x1f]{0,1000})\\x1f(([^\\x1f]{1000}){0,3}[^\\x1f]{0,1000})\\x1f(|/([^/ \\x1f][^ \\x1f]*)?|[Hh][Tt][Tt][Pp][Ss]?://[^/ \\x1f]+[.][^/ \\x1f]+([/?#][^ \\x1f]*)?))\\x1f[^\\x1f]{0,120}\\x1f[^\\x1f]{0,80}\\x1f[^\\x1f]{0,30}')
+          : b.matches('(image\\x1f(([^\\x1f]{1000}){0,3}[^\\x1f]{0,1000})\\x1f(([^\\x1f]{1000}){0,3}[^\\x1f]{0,1000})\\x1fhttps://[^/ \\x1f]+[.][^/ \\x1f]+([/?#][^ \\x1f]*)?|(heading|paragraph|button|link|donation)\\x1f(([^\\x1f]{1000}){0,3}[^\\x1f]{0,1000})\\x1f(([^\\x1f]{1000}){0,3}[^\\x1f]{0,1000})\\x1f(|/(((about|mass-schedule|church-education|church-activities|public-services|contact|search|notifications|readings|ask|activities|priests|notices|donations)|notifications/battery|readings/[0-9]{4}-[0-9]{2}-[0-9]{2}|(church-education|church-activities|public-services)/[^/?# \\x1f]+|about/(priests|saints|milestones)/[^/?# \\x1f]+|(page|section)/[a-z0-9]+(-[a-z0-9]+)*)/?)?([?#][^ \\x1f]*)?|[Hh][Tt][Tt][Pp][Ss]?://[^/ \\x1f]+[.][^/ \\x1f]+([/?#][^ \\x1f]*)?))\\x1f[^\\x1f]{0,120}\\x1f[^\\x1f]{0,80}\\x1f[^\\x1f]{0,30}')
       );
     }
 
@@ -419,7 +427,7 @@ service cloud.firestore {
         && reqString(d, 'titleAr', 300) && optString(d, 'titleEn', 300)
         && optString(d, 'bodyAr', 2000) && optString(d, 'bodyEn', 2000)
         && optBool(d, 'active') && optTimestamp(d, 'startsAt') && optTimestamp(d, 'endsAt')
-        && optInt(d, 'priority', 0, 1000) && optUrlOrPath(d, 'link', 500);
+        && optInt(d, 'priority', 0, 1000) && optPublicUrlOrPath(d, 'link', 500);
     }
 
     // Church-season keys (ADR-051 added apostles, nayrouz, kiahk, great_lent;
@@ -986,7 +994,7 @@ service cloud.firestore {
                     + d.get('heroSubtitleAr', '') + '\u001f' + d.get('heroSubtitleEn', '') + '\u001f'
                     + d.get('bannerAr', '') + '\u001f' + d.get('bannerEn', ''))
                    .matches('[^\\x1f]{0,200}\\x1f[^\\x1f]{0,200}\\x1f[^\\x1f]{0,300}\\x1f[^\\x1f]{0,300}\\x1f[^\\x1f]{0,500}\\x1f[^\\x1f]{0,500}')))
-        && (!('bannerLink' in changed) || optUrlOrPath(d, 'bannerLink', 500))
+        && (!('bannerLink' in changed) || optPublicUrlOrPath(d, 'bannerLink', 500))
         && (!('theme' in changed)
             || (d.get('theme', 'goldenHour') is string
                 && d.get('theme', 'goldenHour').matches('^(goldenHour|holyWeek|resurrection|nativity|epiphany|fasting|marian|navy|green|brown|purple|burgundy)$')))
@@ -1469,16 +1477,29 @@ service cloud.firestore {
         : defaultContactCats().get(id, null);
     }
 
-    // settings/contact: categories {<id>: one string each}; 1…12 entries.
+    // settings/contact: categories {<id>: one string each}; 1…12 entries,
+    // plus optional monotonic grow-only retiredSubtypes (<= 64 keys, ADR-211).
     // Keys are read by position (rules have no loops); only entries a write
     // adds or changes are validated (an unchanged one was checked when it
     // was written).
     function validContactSettings(d) {
       let old = resource == null ? {} : resource.data.get('categories', {});
-      return keysAllowed(['categories', 'updatedAt', 'updatedBy'])
+      return keysAllowed(['categories', 'retiredSubtypes', 'updatedAt', 'updatedBy'])
         && d.categories is map && d.categories.size() >= 1 && d.categories.size() <= 12
         && validContactCats(d.categories, d.categories.keys(), old is map ? old : {})
+        && validRetiredSubtypes(d)
         && stampOk(d);
+    }
+
+    function validRetiredSubtypes(d) {
+      let r = d.get('retiredSubtypes', []);
+      let oldR = resource == null ? [] : resource.data.get('retiredSubtypes', []);
+      return r is list && r.size() <= 64
+        && r.toSet().size() == r.size()
+        && (!(oldR is list) || r.hasAll(oldR))
+        && (r.size() == 0
+            || (r.join('\u001f').split('\u001f').size() == r.size()
+                && r.join('\u001f').matches('[a-z0-9_-]{1,30}(\\x1f[a-z0-9_-]{1,30}){0,63}')));
     }
 
     function validContactCats(c, k, old) {

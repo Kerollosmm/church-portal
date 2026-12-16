@@ -238,7 +238,7 @@ describe('feature toggles', () => {
     homeOrder: ['map', 'banner', 'alerts', 'nextMass', 'quickContacts', 'milestones', 'directory'],
     homeHidden: ['milestones'],
     heroTitleAr: 'أهلًا', heroTitleEn: '', heroSubtitleAr: '', heroSubtitleEn: '',
-    bannerEnabled: true, bannerAr: 'إعلان', bannerEn: 'Notice', bannerLink: '/clinics', theme: 'navy',
+    bannerEnabled: true, bannerAr: 'إعلان', bannerEn: 'Notice', bannerLink: '/mass-schedule', theme: 'navy',
   };
 
   test('admins save valid settings', async () => {
@@ -638,7 +638,7 @@ describe('P1-12: admin active / expiresAt access control', () => {
       bannerEnabled: true,
       bannerAr: 'إعلان',
       bannerEn: 'Notice',
-      bannerLink: '/clinics',
+      bannerLink: '/mass-schedule',
       heroMotion: true,
       heroSeasonTint: true,
       heroShowAddress: false,
@@ -4975,6 +4975,163 @@ describe('ADR-198: key-level editor access on settings/assistant', () => {
     await assertFails(setDoc(edRevRef, assistantRev(EDITOR)));
     await assertFails(deleteDoc(edRevRef));
     await assertSucceeds(deleteDoc(ownRevRef));
+  });
+});
+
+describe('P18-2 (ADR-211): booking subtype retirement & public internal link validation', () => {
+  const encCat = (c) => [
+    c.kind,
+    c.on ? '1' : '0',
+    c.anon ? '1' : '0',
+    String(c.order),
+    c.labelAr,
+    c.labelEn,
+    (c.subtypes || []).join('\u001e'),
+  ].join('\u001f');
+
+  const encBlock = (b = {}) => [
+    b.type ?? 'button',
+    b.textAr ?? 'اقرأ المزيد',
+    b.textEn ?? 'Learn more',
+    b.url ?? '/mass-schedule',
+    b.account ?? '',
+    b.instapay ?? '',
+    b.wallet ?? '',
+  ].join('\u001f');
+
+  const stamp = (uid) => ({ updatedAt: serverTimestamp(), updatedBy: `${uid}@x.test` });
+
+  test('settings/contact: worst-case 12 categories + 64 retiredSubtypes fits 1,000-expr budget and enforces grow-only rules', async () => {
+    const ref = doc(db(OWNER), 'settings', 'contact');
+    const twelveCats = Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`c${i + 1}`, encCat({
+      labelAr: 'ن'.repeat(80),
+      labelEn: 'e'.repeat(80),
+      kind: 'booking',
+      on: true,
+      anon: false,
+      order: (i + 1) * 10,
+      subtypes: Array.from({ length: 8 }, (_, j) => `type${j + 1}|${'ع'.repeat(60)}|${'e'.repeat(60)}`),
+    })]));
+    const sixtyFourRetired = Array.from({ length: 64 }, (_, i) => `retired_${i + 1}`);
+
+    // Initial worst-case create with 12 full categories + 64 retiredSubtypes.
+    await assertSucceeds(setDoc(ref, {
+      categories: twelveCats,
+      retiredSubtypes: sixtyFourRetired,
+      ...stamp(OWNER),
+    }));
+
+    // Reset to a smaller retired list in admin-disabled setup to test monotonic growth.
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'settings', 'contact'), {
+        categories: { c1: twelveCats.c1 },
+        retiredSubtypes: ['type1', 'wedding'],
+      });
+    });
+
+    // Growing retiredSubtypes succeeds.
+    await assertSucceeds(setDoc(ref, {
+      categories: { c1: twelveCats.c1 },
+      retiredSubtypes: ['type1', 'wedding', 'type2'],
+      ...stamp(OWNER),
+    }));
+
+    // Shrinking or omitting previously retired keys fails.
+    await assertFails(setDoc(ref, { categories: { c1: twelveCats.c1 }, retiredSubtypes: ['type1'] }));
+    await assertFails(setDoc(ref, { categories: { c1: twelveCats.c1 } }));
+
+    // Invalid shapes, duplicates, bad keys, >64 entries, and non-list values fail.
+    for (const badRetired of [
+      null,
+      'type1',
+      { type1: true },
+      ['type1', 'wedding', 'type2', 'type2'],
+      ['type1', 'wedding', 'type2', 'BadKey'],
+      ['type1', 'wedding', 'type2', ''],
+      ['type1', 'wedding', 'type2', 'a'.repeat(31)],
+      ['type1', 'wedding', 'type2', 'bad\u001fkey'],
+      ['type1', 'wedding', 'type2', ...Array.from({ length: 62 }, (_, i) => `k${i}`)],
+    ]) {
+      await assertFails(
+        setDoc(ref, { categories: { c1: twelveCats.c1 }, retiredSubtypes: badRetired }),
+        `bad retiredSubtypes: ${JSON.stringify(badRetired)?.slice(0, 60)}`,
+      );
+    }
+  });
+
+  test('bannerLink, alert.link, and pages.blocks accept recognized public routes and reject dead/admin/unknown paths', async () => {
+    const ed = db(EDITOR);
+    const featRef = doc(ed, 'settings', 'features');
+    const alertRef = doc(ed, 'alerts', 'p18-2-link');
+    const pageRef = doc(ed, 'pages', 'p18-2-links');
+
+    const validLinks = [
+      '',
+      '/',
+      '/mass-schedule',
+      '/mass-schedule/?day=1#top',
+      '/activities',
+      '/priests',
+      '/notices',
+      '/donations',
+      '/readings/2026-12-15',
+      '/church-education/m1',
+      '/about/priests/p1',
+      '/page/donations',
+      '/section/youth-trips/',
+      'https://example.org/post?a=1',
+    ];
+    for (const link of validLinks) {
+      await assertSucceeds(setDoc(featRef, { bannerLink: link, ...stamp(EDITOR) }, { merge: true }), `banner ${link}`);
+      await assertSucceeds(setDoc(alertRef, { titleAr: 'تنويه', link, ...stamp(EDITOR) }), `alert ${link}`);
+      await assertSucceeds(setDoc(pageRef, {
+        slug: 'p18-2-links',
+        titleAr: 'صفحة روابط',
+        blocks: [encBlock({ type: 'button', url: link })],
+        ...stamp(EDITOR),
+      }), `block ${link}`);
+    }
+
+    const rejectedLinks = [
+      '/clinics',
+      '/clinics/c1',
+      '/admin',
+      '/admin/settings',
+      '/unknown-route',
+      '/page',
+      '/page/',
+      '/page/Bad_Slug',
+      '/page/a/b',
+      '/section',
+      '/section/',
+      '/section/a/b',
+      '/readings/not-a-date',
+      '//evil.example',
+      'javascript:alert(1)',
+    ];
+    for (const link of rejectedLinks) {
+      await assertFails(setDoc(featRef, { bannerLink: link }, { merge: true }), `reject banner ${link}`);
+      await assertFails(setDoc(alertRef, { titleAr: 'تنويه', link }), `reject alert ${link}`);
+      await assertFails(setDoc(pageRef, {
+        slug: 'p18-2-links',
+        titleAr: 'صفحة روابط',
+        blocks: [encBlock({ type: 'link', url: link })],
+      }), `reject block ${link}`);
+    }
+
+    // Worst-case 20-block page with tightened public internal link regex still fits 1,000-expr budget.
+    const twentyBlocks = Array.from({ length: 20 }, (_, i) => encBlock({
+      type: i % 2 === 0 ? 'button' : 'link',
+      textAr: 'ن'.repeat(4000),
+      textEn: 'e'.repeat(4000),
+      url: i % 2 === 0 ? '/page/donations?lang=en' : '/church-education/m1',
+    }));
+    await assertSucceeds(setDoc(pageRef, {
+      slug: 'p18-2-links',
+      titleAr: 'صفحة روابط',
+      blocks: twentyBlocks,
+      ...stamp(EDITOR),
+    }));
   });
 });
 

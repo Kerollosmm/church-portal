@@ -79,6 +79,32 @@ bool isInternalAppLink(String url) {
   return l.startsWith('/') && !l.startsWith('//');
 }
 
+const _knownExactRoutes = <String>{
+  '/',
+  '/about',
+  '/mass-schedule',
+  '/church-education',
+  '/church-activities',
+  '/public-services',
+  '/contact',
+  '/search',
+  '/notifications',
+  '/notifications/battery',
+  '/readings',
+  '/ask',
+};
+
+const _detailRoutePrefixes = <String>[
+  '/church-education/',
+  '/church-activities/',
+  '/public-services/',
+  '/about/priests/',
+  '/about/saints/',
+  '/about/milestones/',
+];
+
+final _readingsDateRe = RegExp(r'^/readings/\d{4}-\d{2}-\d{2}$');
+
 String _canonicalInternalPath(String path) => switch (path) {
       '/activities' => '/church-activities',
       '/priests' => '/about',
@@ -87,11 +113,118 @@ String _canonicalInternalPath(String path) => switch (path) {
       _ => path,
     };
 
+String _stripTrailingSlashes(String path) {
+  var out = path;
+  while (out.length > 1 && out.endsWith('/')) {
+    out = out.substring(0, out.length - 1);
+  }
+  return out;
+}
+
+bool _isKnownDetailRoute(String path) {
+  for (final prefix in _detailRoutePrefixes) {
+    if (!path.startsWith(prefix)) continue;
+    final id = path.substring(prefix.length);
+    return id.isNotEmpty && !id.contains('/');
+  }
+  return false;
+}
+
+bool _isValidCustomTargetPath(String path) {
+  if (path.startsWith('/page/')) {
+    final slug = path.substring('/page/'.length);
+    return !slug.contains('/') && isValidSlug(slug);
+  }
+  if (path.startsWith('/section/')) {
+    final slug = path.substring('/section/'.length);
+    return !slug.contains('/') && isValidSlug(slug);
+  }
+  return false;
+}
+
+bool _isKnownPublicRoute(String path) =>
+    _knownExactRoutes.contains(path) ||
+    _isValidCustomTargetPath(path) ||
+    _readingsDateRe.hasMatch(path) ||
+    _isKnownDetailRoute(path);
+
+/// Canonicalizes an internal in-app path (stripping trailing slashes, mapping
+/// legacy aliases `/activities`, `/priests`, `/notices`, `/donations`, and
+/// rejecting unknown, admin, or malformed routes).
+///
+/// Returns `null` when [raw] is not a recognized public internal route. When
+/// [preserveQuery] is true, any `?query` and `#fragment` from [raw] are kept.
+String? canonicalRoute(String raw, {bool preserveQuery = false}) {
+  final trimmed = raw.trim();
+  if (!isInternalAppLink(trimmed) || trimmed.contains(' ') || trimmed.contains('\\')) return null;
+  final uri = Uri.tryParse(trimmed);
+  if (uri == null || uri.hasScheme || uri.hasAuthority) return null;
+  final path = _stripTrailingSlashes(uri.path);
+  if (path.isEmpty || path.contains('//') || path.contains('..')) return null;
+  final canonical = _canonicalInternalPath(path);
+  if (!_isKnownPublicRoute(canonical)) return null;
+  if (!preserveQuery) return canonical;
+  final q = uri.hasQuery ? '?${uri.query}' : '';
+  final f = uri.hasFragment ? '#${uri.fragment}' : '';
+  return '$canonical$q$f';
+}
+
+bool _customTargetExists(
+  String path, {
+  Iterable<CustomPage>? pages,
+  Iterable<CustomCategory>? categories,
+  Set<String>? pageSlugs,
+  Set<String>? categorySlugs,
+}) {
+  if (path.startsWith('/page/')) {
+    final slug = path.substring('/page/'.length);
+    if (pageSlugs != null) return pageSlugs.contains(slug);
+    return pages == null || pages.any((p) => p.slug == slug);
+  }
+  if (path.startsWith('/section/')) {
+    final slug = path.substring('/section/'.length);
+    if (categorySlugs != null) return categorySlugs.contains(slug);
+    return categories == null || categories.any((c) => c.slug == slug);
+  }
+  return true;
+}
+
+/// Validates and canonicalizes a public link ([raw]) against [features] and
+/// optional loaded public [pages] / [categories] (or O(1) [pageSlugs] /
+/// [categorySlugs]). Returns `null` when [raw] is empty, an unknown or
+/// disabled internal route, or targets a hidden/missing custom page or section.
+/// External links are returned trimmed unchanged.
+String? resolvePublicLink(
+  String raw, {
+  required FeatureSettings features,
+  Iterable<CustomPage>? pages,
+  Iterable<CustomCategory>? categories,
+  Set<String>? pageSlugs,
+  Set<String>? categorySlugs,
+}) {
+  final trimmed = raw.trim();
+  if (trimmed.isEmpty) return null;
+  if (!isInternalAppLink(trimmed)) return trimmed;
+
+  final path = canonicalRoute(trimmed);
+  if (path == null || !features.routeEnabled(path)) return null;
+  final exists = _customTargetExists(
+    path,
+    pages: pages,
+    categories: categories,
+    pageSlugs: pageSlugs,
+    categorySlugs: categorySlugs,
+  );
+  if (!exists) return null;
+  return canonicalRoute(trimmed, preserveQuery: true);
+}
+
 /// Whether [block] should be rendered on a public custom page given [features]
 /// and the loaded public [pages] / [categories] (or prebuilt [pageSlugs] /
 /// [categorySlugs] sets for O(1) lookup). Internal button and link targets
-/// whose route is disabled or whose target `/page/<slug>` or `/section/<slug>`
-/// does not exist (or is hidden) are hidden; external links are unchanged.
+/// whose route is unknown, disabled, or whose target `/page/<slug>` or
+/// `/section/<slug>` does not exist (or is hidden) are hidden; external links
+/// are unchanged.
 bool isPageBlockVisible(
   PageBlock block, {
   required FeatureSettings features,
@@ -101,33 +234,15 @@ bool isPageBlockVisible(
   Set<String>? categorySlugs,
 }) {
   if (block.type != BlockTypes.button && block.type != BlockTypes.link) return true;
-  final raw = block.url.trim();
-  if (raw.isEmpty) return false;
-  if (!isInternalAppLink(raw)) return true;
-
-  final parsed = Uri.tryParse(raw)?.path ?? raw;
-  final norm = parsed.length > 1 && parsed.endsWith('/') ? parsed.substring(0, parsed.length - 1) : parsed;
-  final target = _canonicalInternalPath(norm);
-  if (!features.routeEnabled(target)) return false;
-
-  if (target == '/page' || target.startsWith('/page/')) {
-    final slug = target.length > '/page/'.length ? target.substring('/page/'.length) : '';
-    if (slug.isEmpty || slug.contains('/')) return false;
-    if (pageSlugs != null) {
-      if (!pageSlugs.contains(slug)) return false;
-    } else if (pages != null && !pages.any((p) => p.slug == slug)) {
-      return false;
-    }
-  } else if (target == '/section' || target.startsWith('/section/')) {
-    final slug = target.length > '/section/'.length ? target.substring('/section/'.length) : '';
-    if (slug.isEmpty || slug.contains('/')) return false;
-    if (categorySlugs != null) {
-      if (!categorySlugs.contains(slug)) return false;
-    } else if (categories != null && !categories.any((c) => c.slug == slug)) {
-      return false;
-    }
-  }
-  return true;
+  return resolvePublicLink(
+        block.url,
+        features: features,
+        pages: pages,
+        categories: categories,
+        pageSlugs: pageSlugs,
+        categorySlugs: categorySlugs,
+      ) !=
+      null;
 }
 
 /// Icons an admin can pick for a category (mapped to Material icons in the UI).

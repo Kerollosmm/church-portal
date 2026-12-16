@@ -19,10 +19,8 @@ import 'category_page.dart' show ContentUnavailable, openLink;
 
 bool _blockTargetsCustomSection(PageBlock block) {
   if (block.type != BlockTypes.button && block.type != BlockTypes.link) return false;
-  final raw = block.url.trim();
-  if (!isInternalAppLink(raw)) return false;
-  final path = Uri.tryParse(raw)?.path ?? raw;
-  return path == '/section' || path.startsWith('/section/');
+  final path = canonicalRoute(block.url);
+  return path != null && path.startsWith('/section/');
 }
 
 /// Whether [page] contains any internal link/button pointing to `/section/...`,
@@ -153,7 +151,8 @@ class PageBlockView extends StatelessWidget {
     final b = block;
     final text = context.pick(b.textAr.trim(), b.textEn.trim());
     final primary = context.pal.primary;
-    void tapLink() => (onLinkTap ?? (u) => openLink(context, u))(b.url);
+    final targetUrl = isInternalAppLink(b.url) ? (canonicalRoute(b.url, preserveQuery: true) ?? b.url.trim()) : b.url.trim();
+    void tapLink() => (onLinkTap ?? (u) => openLink(context, u))(targetUrl);
     switch (b.type) {
       case BlockTypes.heading:
         return Semantics(
