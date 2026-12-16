@@ -183,6 +183,10 @@ class DocEditor extends StatefulWidget {
   /// Feature toggles used to gate WhatsApp share links.
   final FeatureSettings features;
 
+  /// Optional public page & category slugs for [PagePreviewScreen] link parity.
+  final Set<String>? previewPageSlugs;
+  final Set<String>? previewCategorySlugs;
+
   const DocEditor({
     super.key,
     required this.title,
@@ -218,6 +222,8 @@ class DocEditor extends StatefulWidget {
     this.docExists = true,
     this.isOwner = true,
     this.features = const FeatureSettings(),
+    this.previewPageSlugs,
+    this.previewCategorySlugs,
   });
 
   @override
@@ -252,6 +258,7 @@ class DocEditorState extends State<DocEditor> {
 
   /// Image field currently being resized/compressed.
   String? _processing;
+  VoidCallback? _pendingUndoDispose;
 
   /// Values as loaded: only fields that differ from these are saved.
   late Map<String, dynamic> _initialValues;
@@ -558,6 +565,7 @@ class DocEditorState extends State<DocEditor> {
 
   void _reloadFromData(Map<String, dynamic> source, {bool refreshRevision = false}) {
     _resetEpoch++;
+    _flushPendingUndoDispose(hideSnack: true);
     for (final c in _text.values) {
       c.dispose();
     }
@@ -787,6 +795,7 @@ class DocEditorState extends State<DocEditor> {
 
   @override
   void dispose() {
+    _flushPendingUndoDispose();
     _remoteSub?.cancel();
     _featuresSub?.cancel();
     _errorFocusTimer?.cancel();
@@ -971,6 +980,69 @@ class DocEditorState extends State<DocEditor> {
     );
   }
 
+  String? _blockSubFieldError(FieldDef f, FieldDef sf, _Row row) {
+    if (f.key != 'blocks') return null;
+    final type = row.values['type'] as String? ?? '';
+    final rowMap = {for (final e in row.text.entries) e.key: e.value.text};
+    if (sf.key == 'textAr' && type == BlockTypes.heading) return validateHeadingBlock(rowMap, type);
+    if (sf.key == 'textAr' && type == BlockTypes.paragraph) return validateParagraphBlock(rowMap, type);
+    if (sf.key == 'imageUrl' && type == BlockTypes.image) return validateImageBlockUrl(row.text['imageUrl']?.text);
+    if (sf.key == 'account' && type == BlockTypes.donation) return validateDonationBlock(rowMap, type);
+    return null;
+  }
+
+  void _flushPendingUndoDispose({bool hideSnack = false}) {
+    final cb = _pendingUndoDispose;
+    if (cb == null) return;
+    _pendingUndoDispose = null;
+    cb();
+    if (hideSnack && mounted) {
+      ScaffoldMessenger.maybeOf(context)?.hideCurrentSnackBar();
+    }
+  }
+
+  void _showRemovalUndoSnack({
+    required String message,
+    required VoidCallback onUndo,
+    required VoidCallback onDispose,
+  }) {
+    _flushPendingUndoDispose();
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    if (messenger == null) {
+      onDispose();
+      return;
+    }
+    var restored = false;
+    var disposed = false;
+    void disposeOnce() {
+      if (disposed) return;
+      disposed = true;
+      if (identical(_pendingUndoDispose, disposeOnce)) _pendingUndoDispose = null;
+      if (!restored) onDispose();
+    }
+
+    _pendingUndoDispose = disposeOnce;
+    messenger.hideCurrentSnackBar();
+    final ctrl = messenger.showSnackBar(
+      SnackBar(
+        behavior: SnackBarBehavior.floating,
+        margin: EdgeInsets.fromLTRB(16, 0, 16, _dirty ? 80 : 16),
+        content: Text(message),
+        duration: const Duration(seconds: 6),
+        action: SnackBarAction(
+          label: context.tr('undo'),
+          onPressed: () {
+            if (disposed || !mounted) return;
+            restored = true;
+            if (identical(_pendingUndoDispose, disposeOnce)) _pendingUndoDispose = null;
+            onUndo();
+          },
+        ),
+      ),
+    );
+    unawaited(ctrl.closed.then((_) => disposeOnce()));
+  }
+
   /// Collects all invalid currently-shown fields in form order (including those
   /// inside collapsed advanced/group cards so they appear in the error summary).
   List<_FieldErrorEntry> _collectErrors() {
@@ -1006,15 +1078,8 @@ class DocEditorState extends State<DocEditor> {
               final orderBad = f.rowNotBefore?.key == sf.key && validateRowOrder(f, rowMap) != null;
               final uniqueBad = f.rowUniqueKey == sf.key &&
                   validateRowUnique(f, [for (final x in rows) x.text[sf.key]?.text ?? ''], i) != null;
-              final headingBad = f.key == 'blocks' &&
-                  sf.key == 'textAr' &&
-                  r.values['type'] == BlockTypes.heading &&
-                  (rc?.text ?? '').trim().isEmpty;
-              final imageUrlBad = f.key == 'blocks' &&
-                  sf.key == 'imageUrl' &&
-                  r.values['type'] == BlockTypes.image &&
-                  validateImageBlockUrl(rc?.text) != null;
-              bad = fieldBad || anyOfBad || orderBad || uniqueBad || headingBad || imageUrlBad;
+              final blockBad = _blockSubFieldError(f, sf, r) != null;
+              bad = fieldBad || anyOfBad || orderBad || uniqueBad || blockBad;
             }
             if (bad) {
               out.add(_FieldErrorEntry(
@@ -2042,6 +2107,7 @@ class DocEditorState extends State<DocEditor> {
       return;
     }
     _resetEpoch++;
+    _flushPendingUndoDispose(hideSnack: true);
     for (final c in _text.values) {
       c.dispose();
     }
@@ -3431,12 +3497,12 @@ class DocEditorState extends State<DocEditor> {
       }
     }
     if (!mounted) return;
+    final removed = rows[index];
     setState(() {
-      final removed = rows.removeAt(index);
+      rows.removeAt(index);
       if (_pendingErrorFocus != null && removed.ownsFocusNode(_pendingErrorFocus!.focusNode)) {
         _clearPendingErrorFocus();
       }
-      removed.dispose();
       if (f.collapsibleRows) {
         final expanded = _expandedRow[f.key];
         if (expanded == index) {
@@ -3448,6 +3514,24 @@ class DocEditorState extends State<DocEditor> {
       _dirty = _computeDirty;
       _syncErrorSummaryAfterChange();
     });
+    if (f.key == 'blocks') {
+      final restoreIdx = index;
+      _showRemovalUndoSnack(
+        message: context.tr('blockRemovedUndo'),
+        onUndo: () => setState(() {
+          final current = _rows[f.key];
+          if (current == null || current.length >= f.maxRows) return;
+          final idx = restoreIdx.clamp(0, current.length);
+          current.insert(idx, removed);
+          if (f.collapsibleRows) _expandedRow[f.key] = idx;
+          _dirty = _computeDirty;
+          _syncErrorSummaryAfterChange();
+        }),
+        onDispose: removed.dispose,
+      );
+    } else {
+      removed.dispose();
+    }
   }
 
   Widget _faqListEditor(FieldDef f) {
@@ -3789,24 +3873,12 @@ class DocEditorState extends State<DocEditor> {
                                                   f, [for (final r in rows) r.text[sf.key]?.text ?? ''], i);
                                               return err == null ? null : context.tr(err);
                                             }
-                                          : f.key == 'blocks' &&
-                                                  sf.key == 'textAr' &&
-                                                  rows[i].values['type'] == BlockTypes.heading
+                                          : f.key == 'blocks'
                                               ? () {
-                                                  final err = validateHeadingBlock({
-                                                    for (final e in rows[i].text.entries) e.key: e.value.text,
-                                                  }, rows[i].values['type'] as String? ?? '');
+                                                  final err = _blockSubFieldError(f, sf, rows[i]);
                                                   return err == null ? null : context.tr(err);
                                                 }
-                                              : f.key == 'blocks' &&
-                                                      sf.key == 'imageUrl' &&
-                                                      rows[i].values['type'] == BlockTypes.image
-                                                  ? () {
-                                                      final err = validateImageBlockUrl(
-                                                          rows[i].text['imageUrl']?.text);
-                                                      return err == null ? null : context.tr(err);
-                                                    }
-                                                  : null),
+                                              : null),
                         },
                       ),
                     ),
@@ -3828,6 +3900,7 @@ class DocEditorState extends State<DocEditor> {
                           onChanged: _markDirty,
                           onAddItem: () {
                             if (rows[i].listItems.length >= listBlockMaxItems) return;
+                            _flushPendingUndoDispose(hideSnack: true);
                             final draft = ListItemDraft.from();
                             setState(() {
                               rows[i].listItems.add(draft);
@@ -3840,17 +3913,36 @@ class DocEditorState extends State<DocEditor> {
                               }
                             });
                           },
-                          onRemoveItem: (itemIdx) => setState(() {
-                            final removed = rows[i].listItems.removeAt(itemIdx);
-                            if (_pendingErrorFocus != null &&
-                                (identical(removed.arFocus, _pendingErrorFocus!.focusNode) ||
-                                    identical(removed.enFocus, _pendingErrorFocus!.focusNode))) {
-                              _clearPendingErrorFocus();
-                            }
-                            removed.dispose();
-                            _dirty = _computeDirty;
-                            _syncErrorSummaryAfterChange();
-                          }),
+                          onRemoveItem: (itemIdx) {
+                            final row = rows[i];
+                            final removed = row.listItems[itemIdx];
+                            setState(() {
+                              row.listItems.removeAt(itemIdx);
+                              if (_pendingErrorFocus != null &&
+                                  (identical(removed.arFocus, _pendingErrorFocus!.focusNode) ||
+                                      identical(removed.enFocus, _pendingErrorFocus!.focusNode))) {
+                                _clearPendingErrorFocus();
+                              }
+                              _dirty = _computeDirty;
+                              _syncErrorSummaryAfterChange();
+                            });
+                            _showRemovalUndoSnack(
+                              message: context.tr('listItemRemovedUndo'),
+                              onUndo: () => setState(() {
+                                final currentRows = _rows[f.key];
+                                if (currentRows == null ||
+                                    !currentRows.contains(row) ||
+                                    row.listItems.length >= listBlockMaxItems) {
+                                  return;
+                                }
+                                final idx = itemIdx.clamp(0, row.listItems.length);
+                                row.listItems.insert(idx, removed);
+                                _dirty = _computeDirty;
+                                _syncErrorSummaryAfterChange();
+                              }),
+                              onDispose: removed.dispose,
+                            );
+                          },
                           onMoveItem: (from, to) => setState(() {
                             final moved = rows[i].listItems.removeAt(from);
                             rows[i].listItems.insert(to, moved);
@@ -3927,15 +4019,25 @@ class DocEditorState extends State<DocEditor> {
           child: OutlinedButton.icon(
             onPressed: rows.length >= f.maxRows
                 ? null
-                : () => setState(() {
+                : () {
+                    if (f.key == 'blocks') _flushPendingUndoDispose(hideSnack: true);
+                    setState(() {
                       rows.add(_Row.from(f.subFields, const {}, _markDirty, isNew: true));
                       if (f.collapsibleRows) {
                         _expandedRow[f.key] = rows.length - 1;
                       }
                       _dirty = _computeDirty;
-                    }),
+                    });
+                  },
             icon: const Icon(Icons.add),
-            label: Text(context.tr('addRow')),
+            label: Text(
+              f.key == 'blocks'
+                  ? context.tr('addBlockCount', {
+                      'n': context.isAr ? toArabicDigits('${rows.length}') : '${rows.length}',
+                      'max': context.isAr ? toArabicDigits('${f.maxRows}') : '${f.maxRows}',
+                    })
+                  : context.tr('addRow'),
+            ),
           ),
         ),
       ]),
@@ -4004,6 +4106,9 @@ class DocEditorState extends State<DocEditor> {
         pendingHeroAlt: pendingAlt,
         media: widget.media,
         englishEnabled: widget.englishEnabled,
+        features: _liveFeatures,
+        pageSlugs: widget.previewPageSlugs,
+        categorySlugs: widget.previewCategorySlugs,
       ),
     );
   }

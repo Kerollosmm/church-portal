@@ -350,6 +350,21 @@ const Map<String, List<String>> adminStrings = {
   'previewPage': ['معاينة', 'Preview'],
   'previewUnsavedBanner': ['معاينة، مش محفوظة', 'Preview — not saved'],
   'previewHiddenBadge': ['مخفية عن الزوار', 'Hidden from visitors'],
+  'previewScheduledBadge': ['مجدولة للنشر لاحقًا', 'Scheduled for later'],
+  'previewExpiredBadge': ['انتهت فترة عرضها', 'Schedule expired'],
+  'previewHiddenBlocksBadge': [
+    'تم إخفاء {n} فقرة (رابط غير متاح أو قسم معطّل)',
+    '{n} block(s) hidden (unavailable link or disabled section)',
+  ],
+  'addBlockCount': ['إضافة فقرة ({n}/{max})', 'Add block ({n}/{max})'],
+  'blockRemovedUndo': ['تم حذف الفقرة', 'Block removed'],
+  'listItemRemovedUndo': ['تم حذف العنصر', 'Item removed'],
+  'catRestoredWithItems': ['تمت استعادة القسم وإظهار {n} عنصر', 'Restored section and showed {n} item(s)'],
+  'blockParagraphRequired': ['اكتب نص الفقرة (عربي أو إنجليزي).', 'Enter paragraph text (Arabic or English).'],
+  'blockDonationRequired': [
+    'أدخل وسيلة تبرع واحدة على الأقل أو ملاحظات.',
+    'Enter at least one donation method or notes.',
+  ],
   'previewUntitled': ['صفحة بدون عنوان', 'Untitled page'],
   'previewEmptyContent': ['مفيش فقرات في الصفحة دي لسه', 'No content blocks in this page yet'],
   'previewLinkDisabled': ['الرابط في المعاينة معطّل: {url}', 'Link is disabled in preview: {url}'],
@@ -385,7 +400,7 @@ const Map<String, List<String>> adminStrings = {
   'blockDetailsSummaryTooLong': ['العنوان الظاهر طويل عن الحد المسموح (٢٠٠ حرف).', 'Summary exceeds 200 characters.'],
   'blockDetailsBodyRequired': ['التفاصيل (عربي) مطلوبة.', 'Arabic details are required.'],
   'blockDetailsBodyTooLong': ['التفاصيل طويلة عن الحد المسموح (٣٥٠٠ حرف).', 'Details exceed 3,500 characters.'],
-  'detailsErrorSummaryLabel': ['بلوك {n} (تفاصيل) — {field}', 'Block {n} (Details) — {field}'],
+  'detailsErrorSummaryLabel': ['فقرة {n} (تفاصيل) — {field}', 'Block {n} (Details) — {field}'],
   // Admin-only strings moved from core/l10n.dart (ADR-077 / Golden Rule 12):
   'endDateBeforeStart': ['تاريخ النهاية قبل تاريخ البداية', 'The end date is before the start date'],
   'presetReplaceLongWarn': [

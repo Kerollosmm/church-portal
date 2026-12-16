@@ -959,6 +959,7 @@ const adminCollections = <CollectionDef>[
               showWhen: MapEntry('type', [BlockTypes.heading, BlockTypes.paragraph, BlockTypes.image, BlockTypes.button,
                 BlockTypes.link, BlockTypes.donation])),
           FieldDef('url', 'الرابط', 'Link', FieldType.url,
+              required: true,
               allowPath: true,
               linkPicker: true,
               showWhen: MapEntry('type', [BlockTypes.button, BlockTypes.link]),

@@ -9,10 +9,18 @@ import '../../../domain/custom_content.dart'
         listBlockMaxItems,
         listItemMax;
 import '../../../domain/media.dart' show isValidImageUrl;
+import 'admin_input_parsers.dart' show isValidUrl;
 
 /// Validates a [BlockTypes.image] block URL: must be a valid HTTPS image URL.
 String? validateImageBlockUrl(String? raw) =>
     isValidImageUrl(raw ?? '') ? null : 'blockImageUrl';
+
+/// Validates a [BlockTypes.button] / [BlockTypes.link] URL: required + valid URL or in-app path.
+String? validateLinkBlockUrl(String? raw) {
+  final v = (raw ?? '').trim();
+  if (v.isEmpty) return 'required';
+  return isValidUrl(v, allowPath: true) ? null : 'invalidUrl';
+}
 
 /// Validates a heading block in custom pages: Arabic heading text is required.
 String? validateHeadingBlock(Map<String, String> row, String blockType) {
@@ -20,6 +28,22 @@ String? validateHeadingBlock(Map<String, String> row, String blockType) {
     return 'required';
   }
   return null;
+}
+
+/// Validates a paragraph block: at least one of Arabic or English text must be non-empty.
+String? validateParagraphBlock(Map<String, String> row, String blockType) {
+  if (blockType != BlockTypes.paragraph) return null;
+  final ar = (row['textAr'] ?? '').trim();
+  final en = (row['textEn'] ?? '').trim();
+  return (ar.isEmpty && en.isEmpty) ? 'blockParagraphRequired' : null;
+}
+
+/// Validates a donation block: at least one payment method or note must be non-empty.
+String? validateDonationBlock(Map<String, String> row, String blockType) {
+  if (blockType != BlockTypes.donation) return null;
+  final hasAny = ['account', 'instapay', 'wallet', 'textAr', 'textEn']
+      .any((k) => (row[k] ?? '').trim().isNotEmpty);
+  return hasAny ? null : 'blockDonationRequired';
 }
 
 /// One validation issue inside a [BlockTypes.list] block.
@@ -133,7 +157,11 @@ String? validatePageBlocks(Object? rawBlocks) {
 
 String? _validatePageBlock(PageBlock b) => switch (b.type) {
       BlockTypes.heading => b.textAr.trim().isEmpty ? 'blockHeadingRequired' : null,
+      BlockTypes.paragraph =>
+        (b.textAr.trim().isEmpty && b.textEn.trim().isEmpty) ? 'blockParagraphRequired' : null,
+      BlockTypes.button || BlockTypes.link => validateLinkBlockUrl(b.url),
       BlockTypes.image => isValidImageUrl(b.url) ? null : 'blockImageUrl',
+      BlockTypes.donation => b.isEmpty ? 'blockDonationRequired' : null,
       BlockTypes.list => _validateListPageBlock(b),
       BlockTypes.details => _validateDetailsPageBlock(b),
       _ => null,
