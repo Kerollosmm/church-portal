@@ -381,16 +381,17 @@ service cloud.firestore {
     // wallet joined by U+001F (lib/domain/custom_content.dart PageBlock.encode;
     // one regex per block keeps 20 blocks within the 1,000-expression budget).
     // type: heading / paragraph / image / button / link / donation / list / details;
-    // existing 6 types: texts <= 4000; url '' / an in-app path / an http(s) URL
-    // (image needs https); donation account <= 120, InstaPay <= 80, wallet <= 30.
-    // Display only: nothing is processed.
+    // existing 6 types: texts <= 4000 (donation may pack notes\x1ewarning);
+    // url '' / an in-app path / an http(s) URL (image needs https);
+    // donation account <= 240 (may pack account\x1ebank\x1eiban), InstaPay <= 80,
+    // wallet <= 30. Display only: nothing is processed.
     function validPageBlock(b) {
       return b is string && (
         b.matches('(list|details)\\x1f[\\s\\S]*')
           ? (b < 'l'
               ? b.matches('details\\x1f[^\\s\\x1f\\x1e][^\\x1f\\x1e]{0,199}\\x1e[^\\s\\x1f\\x1e]([^\\x1f\\x1e]{500}){0,6}[^\\x1f\\x1e]{0,499}\\x1f(|[^\\x1f\\x1e]{0,200}\\x1e([^\\x1f\\x1e]{500}){0,6}[^\\x1f\\x1e]{0,500})\\x1f\\x1f\\x1f\\x1f')
               : b.matches('list\\x1f[^\\s\\x1f\\x1e][^\\x1f\\x1e]{0,199}(\\x1e[^\\s\\x1f\\x1e][^\\x1f\\x1e]{0,199}){0,19}\\x1f(|[^\\x1f\\x1e]{0,200}(\\x1e[^\\x1f\\x1e]{0,200}){0,19})\\x1f\\x1f(|bullet|numbered)\\x1f\\x1f'))
-          : b.matches('(image\\x1f(([^\\x1f]{1000}){0,3}[^\\x1f]{0,1000})\\x1f(([^\\x1f]{1000}){0,3}[^\\x1f]{0,1000})\\x1fhttps://[^/ \\x1f]+[.][^/ \\x1f]+([/?#][^ \\x1f]*)?|(heading|paragraph|button|link|donation)\\x1f(([^\\x1f]{1000}){0,3}[^\\x1f]{0,1000})\\x1f(([^\\x1f]{1000}){0,3}[^\\x1f]{0,1000})\\x1f(|/(((about|mass-schedule|church-education|church-activities|public-services|contact|search|notifications|readings|ask|activities|priests|notices|donations)|notifications/battery|readings/[0-9]{4}-[0-9]{2}-[0-9]{2}|(church-education|church-activities|public-services)/[^/?# \\x1f]+|about/(priests|saints|milestones)/[^/?# \\x1f]+|(page|section)/[a-z0-9]+(-[a-z0-9]+)*)/?)?([?#][^ \\x1f]*)?|[Hh][Tt][Tt][Pp][Ss]?://[^/ \\x1f]+[.][^/ \\x1f]+([/?#][^ \\x1f]*)?))\\x1f[^\\x1f]{0,120}\\x1f[^\\x1f]{0,80}\\x1f[^\\x1f]{0,30}')
+          : b.matches('(image\\x1f(([^\\x1f]{1000}){0,3}[^\\x1f]{0,1000})\\x1f(([^\\x1f]{1000}){0,3}[^\\x1f]{0,1000})\\x1fhttps://[^/ \\x1f]+[.][^/ \\x1f]+([/?#][^ \\x1f]*)?|(heading|paragraph|button|link|donation)\\x1f(([^\\x1f]{1000}){0,3}[^\\x1f]{0,1000})\\x1f(([^\\x1f]{1000}){0,3}[^\\x1f]{0,1000})\\x1f(|/(((about|mass-schedule|church-education|church-activities|public-services|contact|search|notifications|readings|ask|activities|priests|notices|donations)|notifications/battery|readings/[0-9]{4}-[0-9]{2}-[0-9]{2}|(church-education|church-activities|public-services)/[^/?# \\x1f]+|about/(priests|saints|milestones)/[^/?# \\x1f]+|(page|section)/[a-z0-9]+(-[a-z0-9]+)*)/?)?([?#][^ \\x1f]*)?|[Hh][Tt][Tt][Pp][Ss]?://[^/ \\x1f]+[.][^/ \\x1f]+([/?#][^ \\x1f]*)?))\\x1f[^\\x1f]{0,240}\\x1f[^\\x1f]{0,80}\\x1f[^\\x1f]{0,30}')
       );
     }
 

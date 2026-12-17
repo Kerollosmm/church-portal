@@ -38,11 +38,11 @@ String? validateParagraphBlock(Map<String, String> row, String blockType) {
   return (ar.isEmpty && en.isEmpty) ? 'blockParagraphRequired' : null;
 }
 
-/// Validates a donation block: at least one payment method or note must be non-empty.
+/// Validates a donation block: at least one payment method, warning, or note must be non-empty.
 String? validateDonationBlock(Map<String, String> row, String blockType) {
   if (blockType != BlockTypes.donation) return null;
-  final hasAny = ['account', 'instapay', 'wallet', 'textAr', 'textEn']
-      .any((k) => (row[k] ?? '').trim().isNotEmpty);
+  const keys = ['bank', 'account', 'iban', 'instapay', 'wallet', 'textAr', 'textEn', 'warningAr', 'warningEn'];
+  final hasAny = keys.any((k) => (row[k] ?? '').trim().isNotEmpty);
   return hasAny ? null : 'blockDonationRequired';
 }
 

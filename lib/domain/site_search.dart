@@ -1202,7 +1202,21 @@ List<_IndexedSearchEntry> _indexCustomSections(CustomContentIndex customIndex) {
     if (ar.trim().isNotEmpty || en.trim().isNotEmpty) {
       deepFields.add(_DeepField(labelAr: 'محتوى الصفحة', labelEn: 'page content', textAr: ar, textEn: en));
     }
-    if (b.account.isNotEmpty) {
+    if (b.isDonation) {
+      final d = b.donation;
+      final accountParts = [d.bank, d.account, d.iban].where((v) => v.isNotEmpty).join(' — ');
+      if (accountParts.isNotEmpty) {
+        texts.add(accountParts);
+        deepFields.add(
+          _DeepField(
+            labelAr: 'بيانات الحساب',
+            labelEn: 'account',
+            textAr: d.bank.isEmpty ? ltrIsolate(accountParts) : accountParts,
+            textEn: accountParts,
+          ),
+        );
+      }
+    } else if (b.account.isNotEmpty) {
       texts.add(b.account);
       deepFields.add(_DeepField(labelAr: 'بيانات الحساب', labelEn: 'account', textAr: ltrIsolate(b.account), textEn: b.account));
     }

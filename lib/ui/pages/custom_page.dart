@@ -1,3 +1,5 @@
+import 'dart:async' show Timer;
+
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -374,37 +376,76 @@ class _ListBlockView extends StatelessWidget {
   }
 }
 
+typedef _DonationFieldSpec = ({
+  String id,
+  String labelKey,
+  IconData icon,
+  String value,
+  bool isLtr,
+});
+
 /// Donation details (display only: no payment is processed on the site).
-class DonationInfoCard extends StatelessWidget {
+class DonationInfoCard extends StatefulWidget {
   final PageBlock block;
   const DonationInfoCard({super.key, required this.block});
 
   @override
+  State<DonationInfoCard> createState() => _DonationInfoCardState();
+}
+
+class _DonationInfoCardState extends State<DonationInfoCard> {
+  String? _copiedFieldId;
+  Timer? _copiedTimer;
+
+  @override
+  void dispose() {
+    _copiedTimer?.cancel();
+    super.dispose();
+  }
+
+  void _copyField(_DonationFieldSpec spec) {
+    Clipboard.setData(ClipboardData(text: spec.value));
+    _copiedTimer?.cancel();
+    setState(() => _copiedFieldId = spec.id);
+    _copiedTimer = Timer(const Duration(seconds: 2), () {
+      if (mounted) setState(() => _copiedFieldId = null);
+    });
+    ScaffoldMessenger.maybeOf(context)
+      ?..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(context.tr('copied'))));
+  }
+
+  List<_DonationFieldSpec> _buildFields(PageDonationData d) => [
+        if (d.bank.isNotEmpty)
+          (id: 'bank', labelKey: 'donationBank', icon: Icons.account_balance_rounded, value: d.bank, isLtr: false),
+        if (d.account.isNotEmpty)
+          (
+            id: 'account',
+            labelKey: 'donationAccount',
+            icon: Icons.credit_card_rounded,
+            value: d.account,
+            isLtr: true,
+          ),
+        if (d.iban.isNotEmpty)
+          (id: 'iban', labelKey: 'donationIban', icon: Icons.public_rounded, value: d.iban, isLtr: true),
+        if (d.instapay.isNotEmpty)
+          (id: 'instapay', labelKey: 'donationInstapay', icon: Icons.bolt_rounded, value: d.instapay, isLtr: true),
+        if (d.wallet.isNotEmpty)
+          (
+            id: 'wallet',
+            labelKey: 'donationVodafoneCash',
+            icon: Icons.account_balance_wallet_rounded,
+            value: d.wallet,
+            isLtr: true,
+          ),
+      ];
+
+  @override
   Widget build(BuildContext context) {
-    final notes = context.pick(block.textAr.trim(), block.textEn.trim());
-    Widget row(String labelKey, IconData icon, String value) => Padding(
-          padding: const EdgeInsets.only(bottom: 8),
-          child: Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
-            Icon(icon, color: context.pal.goldText, size: 22),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(context.tr(labelKey), style: TextStyle(color: context.pal.muted, fontSize: 13)),
-                SelectableText(value,
-                    textDirection: TextDirection.ltr,
-                    style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16, color: context.pal.ink)),
-              ]),
-            ),
-            IconButton(
-              tooltip: context.tr('copy'),
-              icon: Icon(Icons.copy_rounded, color: context.pal.primary),
-              onPressed: () {
-                Clipboard.setData(ClipboardData(text: value));
-                ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(context.tr('copied'))));
-              },
-            ),
-          ]),
-        );
+    final d = widget.block.donation;
+    final notes = context.pick(d.notesAr, d.notesEn);
+    final warning = context.pick(d.warningAr, d.warningEn);
+    final fields = _buildFields(d);
     return WarmPanel(
       key: const Key('donationBlock'),
       padding: const EdgeInsets.all(18),
@@ -413,18 +454,143 @@ class DonationInfoCard extends StatelessWidget {
           Icon(Icons.volunteer_activism_rounded, color: context.pal.primary),
           const SizedBox(width: 8),
           Expanded(
-            child: Text(context.tr('donationTitle'),
-                style: TextStyle(fontWeight: FontWeight.w800, fontSize: 17, color: context.pal.ink)),
+            child: Text(
+              context.tr('donationTitle'),
+              style: TextStyle(fontWeight: FontWeight.w800, fontSize: 17, color: context.pal.ink),
+            ),
           ),
         ]),
-        const SizedBox(height: 12),
-        if (block.account.trim().isNotEmpty) row('donationAccount', Icons.account_balance_rounded, block.account.trim()),
-        if (block.instapay.trim().isNotEmpty) row('donationInstapay', Icons.bolt_rounded, block.instapay.trim()),
-        if (block.wallet.trim().isNotEmpty) row('donationWallet', Icons.account_balance_wallet_rounded, block.wallet.trim()),
-        if (notes.isNotEmpty) Text(notes, style: TextStyle(height: 1.7, color: context.pal.ink)),
+        if (warning.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          _DonationWarningBanner(text: warning),
+        ],
+        if (fields.isNotEmpty) const SizedBox(height: 12),
+        for (final spec in fields)
+          _DonationFieldRow(
+            spec: spec,
+            copied: _copiedFieldId == spec.id,
+            onCopy: () => _copyField(spec),
+          ),
+        if (notes.isNotEmpty) ...[
+          const SizedBox(height: 4),
+          Text(notes, style: TextStyle(height: 1.7, color: context.pal.ink)),
+        ],
         const SizedBox(height: 8),
         Text(context.tr('donationDisplayOnly'), style: TextStyle(fontSize: 12.5, color: context.pal.muted)),
       ]),
+    );
+  }
+}
+
+class _DonationWarningBanner extends StatelessWidget {
+  final String text;
+  const _DonationWarningBanner({required this.text});
+
+  @override
+  Widget build(BuildContext context) {
+    final pal = context.pal;
+    return Semantics(
+      container: true,
+      child: Container(
+        key: const Key('donationWarningBanner'),
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: pal.primary.withValues(alpha: 0.08),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: pal.primary.withValues(alpha: 0.3)),
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(Icons.warning_amber_rounded, color: pal.primary, size: 22),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    context.tr('donationWarningTitle'),
+                    style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5, color: pal.primary),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(text, style: TextStyle(fontSize: 14, height: 1.55, color: pal.ink)),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _DonationFieldRow extends StatelessWidget {
+  final _DonationFieldSpec spec;
+  final bool copied;
+  final VoidCallback onCopy;
+
+  const _DonationFieldRow({required this.spec, required this.copied, required this.onCopy});
+
+  @override
+  Widget build(BuildContext context) {
+    final pal = context.pal;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: DecoratedBox(
+        key: Key('donationField-${spec.id}'),
+        decoration: BoxDecoration(
+          color: pal.surface,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: copied ? pal.primary.withValues(alpha: 0.45) : pal.hairline),
+        ),
+        child: Padding(
+          padding: const EdgeInsetsDirectional.fromSTEB(12, 10, 4, 10),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Icon(spec.icon, color: pal.goldText, size: 22),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Text(context.tr(spec.labelKey), style: TextStyle(color: pal.muted, fontSize: 13)),
+                        if (copied)
+                          Semantics(
+                            liveRegion: true,
+                            child: Text(
+                              context.tr('copied'),
+                              key: Key('donationCopied-${spec.id}'),
+                              style: TextStyle(color: pal.primary, fontSize: 12.5, fontWeight: FontWeight.w700),
+                            ),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 2),
+                    SelectableText(
+                      spec.value,
+                      textDirection: spec.isLtr ? TextDirection.ltr : null,
+                      style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15.5, color: pal.ink),
+                    ),
+                  ],
+                ),
+              ),
+              IconButton(
+                key: Key('donationCopy-${spec.id}'),
+                tooltip: copied ? context.tr('copied') : context.tr('copy'),
+                constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+                icon: Icon(copied ? Icons.check_rounded : Icons.copy_rounded, color: pal.primary),
+                onPressed: onCopy,
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }
