@@ -307,6 +307,62 @@ void main() {
       );
     });
 
+    String encodeDonationText(
+      ({String notesAr, String notesEn, String warningAr, String warningEn}) d,
+    ) =>
+        PageBlock.donation((
+          bank: '',
+          account: '',
+          iban: '',
+          instapay: '',
+          wallet: '',
+          notesAr: d.notesAr,
+          notesEn: d.notesEn,
+          warningAr: d.warningAr,
+          warningEn: d.warningEn,
+        )).encode();
+
+    test('donation validators enforce packed 4000-char notes+warning cap while keeping 4000-char notes valid alone', () {
+      final notes4000Ar = 'ن' * blockTextMax;
+      final notes4000En = 'n' * blockTextMax;
+      final notes3499 = 'ن' * (blockTextMax - blockWarningMax - 1);
+      final warning500 = 'ت' * blockWarningMax;
+      expect(
+        {
+          'accountSumFits': blockAccountMax + blockBankMax + blockIbanMax + 2 == blockAccountPackedMax,
+          'row4000AloneAr': validateDonationBlock({'textAr': notes4000Ar}, BlockTypes.donation),
+          'row4000AloneEn': validateDonationBlock({'textEn': notes4000En}, BlockTypes.donation),
+          'rowExact4000Packed': validateDonationBlock({'textAr': notes3499, 'warningAr': warning500}, BlockTypes.donation),
+          'rowOver4000Ar': validateDonationBlock({'textAr': notes4000Ar, 'warningAr': 'ت'}, BlockTypes.donation),
+          'rowOver4000En': validateDonationBlock({'textEn': notes4000En, 'warningEn': 'w'}, BlockTypes.donation),
+          'encodedOkAlone': validatePageBlocks([
+            encodeDonationText((notesAr: notes4000Ar, notesEn: notes4000En, warningAr: '', warningEn: '')),
+          ]),
+          'encodedOkCombined': validatePageBlocks([
+            encodeDonationText((notesAr: notes3499, notesEn: '', warningAr: warning500, warningEn: '')),
+          ]),
+          'encodedTooLongAr': validatePageBlocks([
+            encodeDonationText((notesAr: notes4000Ar, notesEn: '', warningAr: 'ت', warningEn: '')),
+          ]),
+          'encodedTooLongEn': validatePageBlocks([
+            encodeDonationText((notesAr: '', notesEn: notes4000En, warningAr: '', warningEn: 'w')),
+          ]),
+        },
+        {
+          'accountSumFits': true,
+          'row4000AloneAr': null,
+          'row4000AloneEn': null,
+          'rowExact4000Packed': null,
+          'rowOver4000Ar': 'blockDonationNotesWarningTooLong',
+          'rowOver4000En': 'blockDonationNotesWarningTooLong',
+          'encodedOkAlone': null,
+          'encodedOkCombined': null,
+          'encodedTooLongAr': 'blockDonationNotesWarningTooLong',
+          'encodedTooLongEn': 'blockDonationNotesWarningTooLong',
+        },
+      );
+    });
+
     test('tool/gen_seed.py contains zero donation blocks or payment numbers (strict owner rule)', () {
       final seedScript = File('tool/gen_seed.py').readAsStringSync();
       expect(

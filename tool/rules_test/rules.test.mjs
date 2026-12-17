@@ -1914,11 +1914,20 @@ describe('ADR-027: custom categories, their items and custom pages', () => {
         textEn: 'Notes\u001eOfficial warning',
       })],
     }));
+    await assertSucceeds(updateDoc(doc(ed, 'pages', 'p18-10-worst'), {
+      blocks: [block({
+        type: 'donation',
+        textAr: 'ن'.repeat(4000),
+        textEn: 'n'.repeat(4000),
+      })],
+    }));
     for (const bad of [
       { blocks: [block({ type: 'donation', account: `${'A'.repeat(121)}\u001e${'B'.repeat(80)}\u001e${'I'.repeat(38)}` })] },
       { blocks: [block({ type: 'donation', instapay: 'p'.repeat(81) })] },
       { blocks: [block({ type: 'donation', wallet: 'W'.repeat(31) })] },
       { blocks: [block({ type: 'donation', textAr: `${'ن'.repeat(3500)}\u001e${'ت'.repeat(500)}` })] },
+      { blocks: [block({ type: 'donation', textAr: `${'ن'.repeat(4000)}\u001eت` })] },
+      { blocks: [block({ type: 'donation', textEn: `${'n'.repeat(4000)}\u001ew` })] },
     ]) {
       await assertFails(setDoc(doc(ed, 'pages', 'p18-10-bad'), page(bad)));
     }

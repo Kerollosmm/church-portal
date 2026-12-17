@@ -365,6 +365,10 @@ const Map<String, List<String>> adminStrings = {
     'أدخل وسيلة تبرع واحدة على الأقل أو ملاحظات.',
     'Enter at least one donation method or notes.',
   ],
+  'blockDonationNotesWarningTooLong': [
+    'مجموع الملاحظات والتنبيه يتجاوز الحد المسموح (٤٠٠٠ حرف).',
+    'Combined notes and notice exceed 4,000 characters.',
+  ],
   'previewUntitled': ['صفحة بدون عنوان', 'Untitled page'],
   'previewEmptyContent': ['مفيش فقرات في الصفحة دي لسه', 'No content blocks in this page yet'],
   'previewLinkDisabled': ['الرابط في المعاينة معطّل: {url}', 'Link is disabled in preview: {url}'],
