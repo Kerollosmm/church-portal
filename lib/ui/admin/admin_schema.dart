@@ -3,6 +3,7 @@ library;
 
 import '../../domain/assistant_settings.dart';
 import '../../domain/custom_content.dart';
+import '../../domain/donations.dart';
 import '../../domain/image_style.dart';
 import '../../domain/media.dart' show mediaContentCollections;
 import '../../domain/program.dart';
@@ -1287,7 +1288,68 @@ const assistantSettingsDoc = DocDef(
   helpEn: 'Manage "Ask the church" settings, welcome messages, and common Q&As for visitors.',
 );
 
+/// Owner-only categorized donations schema (outside [adminCollections] so
+/// regular editors never see or watch it).
+const CollectionDef donationsCollectionDef = CollectionDef(
+  'donations',
+  'التبرعات',
+  'Donations',
+  [
+    FieldDef('titleAr', 'اسم جهة التبرع (عربي)', 'Category title (Arabic)', FieldType.text,
+        required: true, maxLength: donationTitleMax),
+    FieldDef('descAr', 'الوصف (عربي، اختياري)', 'Description (Arabic, optional)', FieldType.multiline,
+        maxLength: donationDescMax),
+    _imageField,
+    FieldDef(
+      'methods',
+      'وسائل التحويل',
+      'Transfer methods',
+      FieldType.objectList,
+      maxRows: donationMaxMethods,
+      encodedRows: true,
+      collapsibleRows: true,
+      subFields: [
+        FieldDef('type', 'نوع الوسيلة', 'Method type', FieldType.choice,
+            options: DonationMethodTypes.all, defaultOption: DonationMethodTypes.bank),
+        FieldDef('labelAr', 'الاسم (عربي، اختياري)', 'Label (Arabic, optional)', FieldType.text,
+            maxLength: donationMethodLabelMax),
+        FieldDef('labelEn', 'الاسم (إنجليزي، اختياري)', 'Label (English, optional)', FieldType.text,
+            maxLength: donationMethodLabelMax, lang: 'en'),
+        FieldDef('value', 'رقم الحساب / المحفظة / إنستاباي', 'Account / wallet / InstaPay handle', FieldType.text,
+            required: true, maxLength: donationMethodValueMax, ltr: true),
+        FieldDef('iban', 'IBAN (اختياري)', 'IBAN (optional)', FieldType.text,
+            maxLength: donationMethodIbanMax, ltr: true),
+        FieldDef('notesAr', 'ملاحظات (عربي، اختياري)', 'Notes (Arabic, optional)', FieldType.text,
+            maxLength: donationMethodNotesMax),
+        FieldDef('notesEn', 'ملاحظات (إنجليزي، اختياري)', 'Notes (English, optional)', FieldType.text,
+            maxLength: donationMethodNotesMax, lang: 'en'),
+      ],
+    ),
+    FieldDef('warningAr', 'تنبيه للتحقق (عربي، اختياري)', 'Verification notice (Arabic, optional)',
+        FieldType.multiline,
+        maxLength: donationWarningMax),
+    _visibleField,
+    FieldDef('titleEn', 'اسم جهة التبرع (إنجليزي)', 'Category title (English)', FieldType.text,
+        maxLength: donationTitleMax, lang: 'en'),
+    FieldDef('descEn', 'الوصف (إنجليزي، اختياري)', 'Description (English, optional)', FieldType.multiline,
+        maxLength: donationDescMax, lang: 'en'),
+    FieldDef('warningEn', 'تنبيه للتحقق (إنجليزي، اختياري)', 'Verification notice (English, optional)',
+        FieldType.multiline,
+        maxLength: donationWarningMax, lang: 'en'),
+    _orderField,
+  ],
+  ['titleAr', 'titleEn'],
+  orderable: true,
+  icon: 'donations',
+  publicPath: '/donations',
+  helpAr: 'إدارة أبواب التبرع الرسمية ووسائل التحويل (للمالك فقط).',
+  helpEn: 'Manage official donation categories and transfer methods (owner only).',
+  noteAr: 'للمالك فقط — مخفي عن المحررين',
+  noteEn: 'Owner only — hidden from editors',
+);
+
 CollectionDef? collectionById(String id) {
+  if (id == donationsCollectionDef.id) return donationsCollectionDef;
   for (final c in adminCollections) {
     if (c.id == id) return c;
   }

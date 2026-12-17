@@ -692,6 +692,7 @@ enum AdminSection {
   admins('admins'),
   contactCats('contactCats'),
   seasonSettings('seasonSettings'),
+  donations('donations'),
   advanced('advanced');
 
   const AdminSection(this.id);
@@ -774,6 +775,8 @@ List<AdminDest> adminDestinations(String role) => [
           group: AdminGroup.messages),
       // Owner settings
       if (role == AdminRoles.owner) ...[
+        const AdminDest(AdminSection.donations, Icons.card_giftcard_outlined, 'التبرعات', 'Donations',
+            group: AdminGroup.ownerSettings),
         const AdminDest(AdminSection.admins, Icons.admin_panel_settings_outlined, 'المشرفون', 'Admins',
             group: AdminGroup.ownerSettings),
         const AdminDest(AdminSection.contactCats, Icons.forum_outlined, 'أنواع رسائل التواصل', 'Contact form types',
@@ -963,6 +966,11 @@ class _AdminDashboardState extends State<AdminDashboard> {
                 ),
               )
             : _ownerOnly();
+      case AdminSection.donations:
+        if (!_isOwner) return _ownerOnly();
+        final def = collectionById(_current.id);
+        if (def == null) return null;
+        return CollectionListScreen(key: ValueKey(def.id), repo: repo, def: def, isOwner: _isOwner);
       case AdminSection.liturgies:
       case AdminSection.meetings:
       case AdminSection.alerts:

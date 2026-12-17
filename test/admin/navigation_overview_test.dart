@@ -25,7 +25,7 @@ void main() {
   setUpAll(CairoTime.ensureInitialized);
 
   group('PR 3E: P2-18 grouped navigation, badge, season hub & owner guards', () {
-    testWidgets('shows 7 editor groups (20 entries) for editor and all 8 groups (24 entries) for owner', (tester) async {
+    testWidgets('shows 7 editor groups (20 entries) for editor and all 8 groups (25 entries) for owner', (tester) async {
       tester.view.physicalSize = const Size(1280, 2600);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
@@ -33,8 +33,8 @@ void main() {
       final editorDests = adminDestinations(AdminRoles.editor);
       final ownerDests = adminDestinations(AdminRoles.owner);
       expect(editorDests, hasLength(20));
-      expect(ownerDests, hasLength(24));
-      expect(ownerDests.map((d) => d.icon).toSet(), hasLength(24));
+      expect(ownerDests, hasLength(25));
+      expect(ownerDests.map((d) => d.icon).toSet(), hasLength(25));
       expect(editorDests.any((d) => d.group == AdminGroup.ownerSettings), isFalse);
 
       final repo = TestAdminBackend();
@@ -643,7 +643,6 @@ void main() {
         ('task-inbox', 'messages'),
         ('task-service', 'facilities'),
         ('task-priest', 'priests'),
-        ('task-donations', 'pages'),
       ];
       for (final (btnKey, target) in quickTargets) {
         final finder = find.byKey(ValueKey(btnKey));
@@ -652,6 +651,7 @@ void main() {
         await tester.pump();
         expect(opened.last, target, reason: btnKey);
       }
+      expect(find.byKey(const ValueKey('task-donations')), findsNothing);
     });
 
     testWidgets('shows attention-all-clear when nothing needs attention', (tester) async {

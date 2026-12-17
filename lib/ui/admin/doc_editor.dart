@@ -498,6 +498,7 @@ class DocEditorState extends State<DocEditor> {
     Map<String, dynamic> data,
     Map<String, dynamic>? storedBeforeSave,
   ) {
+    if (widget.def?.name == 'donations') return null;
     final repo = widget.repo;
     final revTarget = _revisionTarget;
     if (repo == null || revTarget == null) return null;
@@ -3831,7 +3832,8 @@ class DocEditorState extends State<DocEditor> {
                               decoration: InputDecoration(labelText: _label(sf)),
                               items: [
                                 for (final o in sf.options)
-                                  DropdownMenuItem(value: o, child: Text(choiceLabel(context, o))),
+                                  if (widget.isOwner || widget.def?.name != 'pages' || sf.key != 'type' || o != BlockTypes.donation)
+                                    DropdownMenuItem(value: o, child: Text(choiceLabel(context, o))),
                               ],
                               onChanged: (v) => setState(() {
                                 rows[i].values[sf.key] = v;
