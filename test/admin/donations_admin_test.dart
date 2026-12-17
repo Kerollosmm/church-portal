@@ -95,7 +95,9 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(await repo.getCollectionOnce(adminRevisionsCollection), isEmpty);
-      expect((await repo.getCollectionOnce('donations')).length, 2);
+      final saved = repo.savedDocs.where((d) => d.collection == 'donations').toList();
+      expect(saved.length, 1);
+      expect(saved.single.data['titleAr'], 'تبرعات عامة للكنيسة');
     });
 
     testWidgets('editor hides nav-donations, hides task-donations, never watches donations, and sees ownerOnly on direct link',
