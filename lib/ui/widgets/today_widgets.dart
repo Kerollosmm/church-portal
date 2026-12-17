@@ -456,13 +456,9 @@ class TopEventCard extends ConsumerWidget {
           ? '/mass-schedule?season=1&highlight=${Uri.encodeQueryComponent(o.liturgy.id)}'
           : '/mass-schedule?highlight=${Uri.encodeQueryComponent(o.liturgy.id)}';
       calendarData = liturgyCalendarData(
-        context,
-        o.liturgy,
+        context, o.liturgy,
         schedule: (startsAt: o.start, endsAt: o.end, recurUntil: recurUntil),
-        target: (
-          location: calendarLocation(context, contactSettings, place: servicePlace(context, features.programOptions, o.liturgy)),
-          path: servicePath,
-        ),
+        target: (location: calendarLocation(context, contactSettings, place: servicePlace(context, features.programOptions, o.liturgy)), path: servicePath),
       );
       children.add(Padding(padding: const EdgeInsets.only(top: 6), child: TimeRangeText(o.liturgy.start, o.liturgy.end)));
       children.add(KeyedSubtree(key: const Key('topEventProgramme'), child: ProgramDetails(o.liturgy.program)));

@@ -139,12 +139,8 @@ class CompactShareButton extends StatelessWidget {
 }
 
 void shareCardText(BuildContext context, {required String title, required String text}) => shareOrCopy(
-      context,
-      title: title,
-      shareText: text,
-      copyText: text,
-      copiedMessage: context.tr('copied'),
-      copyFailedMessage: context.tr('linkCopyFailed', {'u': text}),
+      context, title: title, shareText: text, copyText: text,
+      copiedMessage: context.tr('copied'), copyFailedMessage: context.tr('linkCopyFailed', {'u': text}),
     );
 
 class CalendarExportData {
@@ -158,12 +154,9 @@ class CalendarExportData {
   });
 }
 
-CalendarExportData liturgyCalendarData(
-  BuildContext context,
-  Liturgy l, {
-  required ({DateTime startsAt, DateTime endsAt, DateTime? recurUntil}) schedule,
-  required ({String location, String? path}) target,
-}) =>
+CalendarExportData liturgyCalendarData(BuildContext context, Liturgy l,
+        {required ({DateTime startsAt, DateTime endsAt, DateTime? recurUntil}) schedule,
+        required ({String location, String? path}) target}) =>
     CalendarExportData(
       uid: l.date == null ? 'liturgy-${l.id}@maximos-domadios' : 'liturgy-${l.id}-${isoDate(CairoTime.calendarDate(l.date!))}@maximos-domadios',
       title: context.pick(l.nameAr, l.nameEn), startsAt: schedule.startsAt, endsAt: schedule.endsAt, recurringWeekly: l.date == null,
@@ -185,22 +178,17 @@ void showEventCardMenu(BuildContext context, {required String title, CalendarExp
       child: Column(mainAxisSize: MainAxisSize.min, children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(20, 0, 20, 6),
-          child: Align(
-            alignment: AlignmentDirectional.centerStart,
-            child: Text(title, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontWeight: FontWeight.w800, color: context.pal.primary)),
-          ),
+          child: Align(alignment: AlignmentDirectional.centerStart, child: Text(title, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontWeight: FontWeight.w800, color: context.pal.primary))),
         ),
         if (calendar != null)
           ListTile(
-            key: const Key('cardMenuAddToCalendar'), minTileHeight: 52,
-            leading: Icon(Icons.event_available_rounded, color: context.pal.primary),
+            key: const Key('cardMenuAddToCalendar'), minTileHeight: 52, leading: Icon(Icons.event_available_rounded, color: context.pal.primary),
             title: Text(context.tr('addToCalendarMenu')), subtitle: calSub == null ? null : Text(calSub),
             onTap: () { Navigator.of(sheetCtx).pop(); _exportCalendarData(context, calendar); },
           ),
         ListTile(
-          key: const Key('cardMenuShare'), minTileHeight: 52,
-          leading: Icon(Icons.share_rounded, color: context.pal.primary), title: Text(context.tr('share')),
-          onTap: () { Navigator.of(sheetCtx).pop(); onShare(); },
+          key: const Key('cardMenuShare'), minTileHeight: 52, leading: Icon(Icons.share_rounded, color: context.pal.primary),
+          title: Text(context.tr('share')), onTap: () { Navigator.of(sheetCtx).pop(); onShare(); },
         ),
         const SizedBox(height: 8),
       ]),
@@ -339,13 +327,8 @@ class _LiturgyCardState extends ConsumerState<LiturgyCard> {
       final f = ref.read(featuresProvider);
       final settings = f.enabled(Sections.contactInfo) ? ref.read(settingsProvider).value : null;
       final cal = !hasCalendar ? null : liturgyCalendarData(
-        context,
-        l,
-        schedule: (
-          startsAt: next,
-          endsAt: calendarEndsAt(next, startMinutes: l.startMinutes!, endMinutes: l.endMinutes),
-          recurUntil: effectiveRecurUntil,
-        ),
+        context, l,
+        schedule: (startsAt: next, endsAt: calendarEndsAt(next, startMinutes: l.startMinutes!, endMinutes: l.endMinutes), recurUntil: effectiveRecurUntil),
         target: (location: calendarLocation(context, settings, place: servicePlace(context, f.programOptions, l)), path: null),
       );
       showEventCardMenu(context, title: title, calendar: cal, onShare: shareLiturgy);
@@ -684,13 +667,9 @@ class NextMassCard extends ConsumerWidget {
         path: sharePath, highlightId: n.liturgy.id, english: !context.isAr,
       );
       final calendarData = liturgyCalendarData(
-        context,
-        n.liturgy,
+        context, n.liturgy,
         schedule: (startsAt: n.start, endsAt: n.end, recurUntil: recurUntil),
-        target: (
-          location: calendarLocation(context, contactSettings, place: placeText),
-          path: '$sharePath${sharePath.contains('?') ? '&' : '?'}highlight=${Uri.encodeQueryComponent(n.liturgy.id)}',
-        ),
+        target: (location: calendarLocation(context, contactSettings, place: placeText), path: '$sharePath${sharePath.contains('?') ? '&' : '?'}highlight=${Uri.encodeQueryComponent(n.liturgy.id)}'),
       );
       children.add(Padding(
         padding: const EdgeInsets.only(top: 8),

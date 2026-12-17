@@ -121,37 +121,20 @@ String _formatCardShareLines(String title, String a, String b, String location, 
 /// Formats a schedule/liturgy card share payload with title, day/time, optional
 /// location, and canonical URL (`?highlight=<id>` when given).
 String formatScheduleShareText({
-  required String title,
-  String day = '',
-  String time = '',
-  String location = '',
-  String? url,
-  String path = '/mass-schedule',
-  String? highlightId,
-  String origin = kCanonicalOrigin,
-  bool english = false,
-}) =>
-    _formatCardShareLines(
-      title,
-      day,
-      time,
-      location,
+  required String title, String day = '', String time = '', String location = '',
+  String? url, String path = '/mass-schedule', String? highlightId,
+  String origin = kCanonicalOrigin, bool english = false,
+}) => _formatCardShareLines(
+      title, day, time, location,
       _resolveShareUrl(url: url, path: _pathWithHighlight(path, highlightId), origin: origin, english: english),
     );
 
 /// Formats a church event / feast card share payload with title, date/time,
 /// optional location, and canonical URL without tracking parameters.
 String formatEventShareText({
-  required String title,
-  String date = '',
-  String time = '',
-  String location = '',
-  String? url,
-  String path = '/',
-  String origin = kCanonicalOrigin,
-  bool english = false,
-}) =>
-    _formatCardShareLines(title, date, time, location, _resolveShareUrl(url: url, path: path, origin: origin, english: english));
+  required String title, String date = '', String time = '', String location = '',
+  String? url, String path = '/', String origin = kCanonicalOrigin, bool english = false,
+}) => _formatCardShareLines(title, date, time, location, _resolveShareUrl(url: url, path: path, origin: origin, english: english));
 
 /// Builds a Web Share API (`navigator.share`) map without duplicating [url]
 /// inside [text] (browsers like Chrome for Android concatenate `text` + `url`).
