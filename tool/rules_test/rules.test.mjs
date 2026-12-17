@@ -1897,6 +1897,9 @@ describe('ADR-027: custom categories, their items and custom pages', () => {
       instapay: 'p'.repeat(80),
       wallet: 'W'.repeat(30),
     }));
+    assert.equal(packedAccount.length, 240);
+    assert.equal(packedTextAr.length, 4000);
+    assert.equal(twentyDonations.length, 20);
     await assertSucceeds(setDoc(doc(ed, 'pages', 'p18-10-worst'), page({
       slug: 'p18-10-donations-worst',
       blocks: twentyDonations,
