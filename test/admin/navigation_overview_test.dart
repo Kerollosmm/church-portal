@@ -1076,7 +1076,16 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(AlertDialog), findsNothing);
       expect(find.byType(ChurchInfoScreen), findsOneWidget);
-      expect(tester.widget<ListTile>(find.byKey(const ValueKey('nav-church'))).selected, isTrue);
+      final navChurch = find.byKey(const ValueKey('nav-church'));
+      await tester.scrollUntilVisible(
+        navChurch,
+        100,
+        scrollable: find.descendant(
+          of: find.byKey(const PageStorageKey<String>('admin-sidebar-scroll')),
+          matching: find.byType(Scrollable),
+        ),
+      );
+      expect(tester.widget<ListTile>(navChurch).selected, isTrue);
     });
   });
 }
