@@ -14,6 +14,42 @@ const OccasionColors kDarkReadingColors = OccasionColors(
   key: 'darkReading',
 );
 
+/// Clean themed tooltip styling for `/readings` (ADR-226; avoids Material's default grey bar).
+TooltipThemeData buildReadingsTooltipTheme(OccasionColors pal) {
+  final bg = pal.dark ? pal.surfaceAlt : pal.ink;
+  final fg = pal.dark ? pal.ink : pal.background;
+  return TooltipThemeData(
+    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+    margin: const EdgeInsets.symmetric(horizontal: 12),
+    textStyle: TextStyle(fontFamily: AppFonts.body, fontSize: 12.5, fontWeight: FontWeight.w600, color: fg),
+    decoration: BoxDecoration(
+      color: bg,
+      borderRadius: BorderRadius.circular(10),
+      border: Border.all(color: pal.dark ? pal.controlBorder : pal.ink),
+    ),
+  );
+}
+
+/// Local [ThemeData] for `/readings` and [ReadingsDatePickerDialog] (ADR-226).
+///
+/// Wraps local dark reading mode in a full dark [ThemeData] with >= 3:1 focus
+/// highlights and dark [OccasionColors] so [EmptyState], [BootSafeSpinner],
+/// buttons, and focus rings pass WCAG 2.2 AA contrast.
+ThemeData buildReadingsTheme(BuildContext context, OccasionColors pal, {required bool isLocalDark}) {
+  final tooltip = buildReadingsTooltipTheme(pal);
+  if (!isLocalDark) {
+    return Theme.of(context).copyWith(tooltipTheme: tooltip);
+  }
+  final locale = Localizations.maybeLocaleOf(context) ?? const Locale('ar');
+  final darkTheme = buildTheme(locale, palette: pal.palette, key: pal.key);
+  return darkTheme.copyWith(
+    focusColor: pal.primary.withValues(alpha: 0.45),
+    hoverColor: pal.primary.withValues(alpha: 0.14),
+    highlightColor: pal.primary.withValues(alpha: 0.22),
+    tooltipTheme: tooltip,
+  );
+}
+
 /// Pinned horizontal jump bar for Katameros liturgical sections and key sub-readings.
 class ReadingsSectionJumpBarDelegate extends SliverPersistentHeaderDelegate {
   final List<ReadingsOutlineEntry> entries;
@@ -123,15 +159,16 @@ class _ReadingsJumpBarStripState extends State<_ReadingsJumpBarStrip> {
   final ScrollController _chipScrollController = ScrollController();
   final GlobalKey _viewportKey = GlobalKey();
   final Map<String, GlobalKey> _chipKeys = {};
+  bool _showStartFade = false;
   bool _showEndFade = false;
 
   @override
   void initState() {
     super.initState();
-    _chipScrollController.addListener(_updateEndFade);
+    _chipScrollController.addListener(_updateFades);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      _updateEndFade();
+      _updateFades();
       _scrollActiveChipIntoView(animate: false);
     });
   }
@@ -148,7 +185,7 @@ class _ReadingsJumpBarStripState extends State<_ReadingsJumpBarStrip> {
     }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      _updateEndFade();
+      _updateFades();
       if (activeChanged) {
         _scrollActiveChipIntoView(animate: true);
       }
@@ -157,19 +194,23 @@ class _ReadingsJumpBarStripState extends State<_ReadingsJumpBarStrip> {
 
   @override
   void dispose() {
-    _chipScrollController.removeListener(_updateEndFade);
+    _chipScrollController.removeListener(_updateFades);
     _chipScrollController.dispose();
     super.dispose();
   }
 
   GlobalKey _keyForChip(String id) => _chipKeys.putIfAbsent(id, GlobalKey.new);
 
-  void _updateEndFade() {
+  void _updateFades() {
     if (!mounted || !_chipScrollController.hasClients) return;
     final pos = _chipScrollController.position;
+    final canScrollStart = pos.maxScrollExtent > 2.0 && pos.pixels > 2.0;
     final canScrollEnd = pos.maxScrollExtent > 2.0 && pos.pixels < pos.maxScrollExtent - 2.0;
-    if (canScrollEnd != _showEndFade) {
-      setState(() => _showEndFade = canScrollEnd);
+    if (canScrollStart != _showStartFade || canScrollEnd != _showEndFade) {
+      setState(() {
+        _showStartFade = canScrollStart;
+        _showEndFade = canScrollEnd;
+      });
     }
   }
 
@@ -212,7 +253,10 @@ class _ReadingsJumpBarStripState extends State<_ReadingsJumpBarStrip> {
           child: Material(
             color: selected ? pal.primary : pal.surface,
             shape: StadiumBorder(
-              side: BorderSide(color: selected ? pal.primary : pal.hairline),
+              side: BorderSide(
+                color: selected ? pal.selectedChipBorder : pal.controlBorder,
+                width: selected ? 1.5 : 1.0,
+              ),
             ),
             clipBehavior: Clip.antiAlias,
             child: InkWell(
@@ -244,6 +288,34 @@ class _ReadingsJumpBarStripState extends State<_ReadingsJumpBarStrip> {
     );
   }
 
+  Widget _buildEdgeFade({required bool isEnd, required OccasionColors pal}) {
+    final begin = isEnd ? AlignmentDirectional.centerEnd : AlignmentDirectional.centerStart;
+    final end = isEnd ? AlignmentDirectional.centerStart : AlignmentDirectional.centerEnd;
+    return PositionedDirectional(
+      start: isEnd ? null : 0,
+      end: isEnd ? 0 : null,
+      top: 0,
+      bottom: 0,
+      width: 40,
+      child: IgnorePointer(
+        child: DecoratedBox(
+          key: Key(isEnd ? 'readingsJumpBarEndFade' : 'readingsJumpBarStartFade'),
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: begin,
+              end: end,
+              colors: [
+                pal.background,
+                pal.background.withValues(alpha: 0.75),
+                pal.background.withValues(alpha: 0.0),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final pal = widget.pal;
@@ -252,13 +324,14 @@ class _ReadingsJumpBarStripState extends State<_ReadingsJumpBarStrip> {
       children: [
         NotificationListener<ScrollMetricsNotification>(
           onNotification: (_) {
-            _updateEndFade();
+            _updateFades();
             return false;
           },
           child: SingleChildScrollView(
             key: const Key('readingsJumpBarScroll'),
             controller: _chipScrollController,
             scrollDirection: Axis.horizontal,
+            padding: const EdgeInsetsDirectional.only(end: 12),
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -270,28 +343,8 @@ class _ReadingsJumpBarStripState extends State<_ReadingsJumpBarStrip> {
             ),
           ),
         ),
-        if (_showEndFade)
-          PositionedDirectional(
-            end: 0,
-            top: 0,
-            bottom: 0,
-            width: 32,
-            child: IgnorePointer(
-              child: DecoratedBox(
-                key: const Key('readingsJumpBarEndFade'),
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: AlignmentDirectional.centerEnd,
-                    end: AlignmentDirectional.centerStart,
-                    colors: [
-                      pal.background,
-                      pal.background.withValues(alpha: 0.0),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ),
+        if (_showStartFade) _buildEdgeFade(isEnd: false, pal: pal),
+        if (_showEndFade) _buildEdgeFade(isEnd: true, pal: pal),
       ],
     );
   }
@@ -340,11 +393,10 @@ class ReadingPassageCard extends StatelessWidget {
         ),
         if (formattedRef.isNotEmpty)
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
             decoration: BoxDecoration(
-              color: pal.surface,
+              color: pal.surfaceAlt,
               borderRadius: BorderRadius.circular(999),
-              border: Border.all(color: pal.hairline),
             ),
             child: Text(
               formattedRef,
@@ -406,16 +458,16 @@ class ReadingPassageCard extends StatelessWidget {
     final dir = item.isTextRtl(isAr) ? TextDirection.rtl : TextDirection.ltr;
     final verses = parseReadingVerses(item, isAr: isAr);
     final isLine = spacing == ReadingSpacing.line;
-    final bodyStyle = TextStyle(fontSize: 14.5, height: isLine ? 1.85 : 1.6, color: pal.ink);
-    final numStyle = TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: pal.goldText);
+    final bodyStyle = TextStyle(fontSize: 15.5, height: isLine ? 2.05 : 1.85, color: pal.ink);
+    final numStyle = TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: pal.goldText);
     if (!verses.any((v) => v.number != null && v.number!.isNotEmpty) && verses.length <= 1) {
-      return Text(rawText, textDirection: dir, style: bodyStyle.copyWith(height: isLine ? 2.0 : 1.6));
+      return Text(rawText, textDirection: dir, style: bodyStyle.copyWith(height: isLine ? 2.1 : 1.85));
     }
     if (isLine) {
       return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         for (var i = 0; i < verses.length; i++)
           Padding(
-            padding: EdgeInsets.only(bottom: i + 1 < verses.length ? 10 : 0),
+            padding: EdgeInsets.only(bottom: i + 1 < verses.length ? 12 : 0),
             child: Text.rich(TextSpan(style: bodyStyle, children: [_verseSpan(verses[i], numStyle)]), textDirection: dir),
           ),
       ]);
@@ -433,11 +485,11 @@ class ReadingPassageCard extends StatelessWidget {
         intro.isNotEmpty || text.isNotEmpty || conclusion.isNotEmpty || ref.isNotEmpty;
 
     return Container(
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       decoration: BoxDecoration(
-        color: pal.panel,
-        borderRadius: BorderRadius.circular(kPanelRadius),
-        border: Border.all(color: pal.hairline),
+        color: pal.surface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: pal.controlBorder),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
