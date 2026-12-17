@@ -72,6 +72,12 @@ const mediaContentCollections = <String>[
   'saints',
   'entries',
   'pages',
+];
+
+/// Owner-only content collections that may also carry inline `image` refs.
+/// Scanned best-effort by `FirestoreMediaRepository` (skips on editor
+/// `permission-denied`).
+const ownerMediaContentCollections = <String>[
   'donations',
 ];
 

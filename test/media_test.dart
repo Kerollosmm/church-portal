@@ -1621,8 +1621,8 @@ void main() {
 
       expect(result.deleted, orphanIds.toSet());
       expect(result.skippedReferenced, {'m-used-in-doc'});
-      // 1 scan of 10 mediaContentCollections + admin_revisions = 11 collection scans (never 220).
-      expect(db.collectionGetCount, 11);
+      // 1 scan of 10 mediaContentCollections + 1 ownerMediaContentCollections + admin_revisions = 12 collection scans (never 220).
+      expect(db.collectionGetCount, 12);
       // 1 atomic transaction (1 tx.get) per unreferenced orphan = 20 (never 40).
       expect(db.transactionCount, 20);
       expect(db.txGetCount, 20);
@@ -1677,8 +1677,8 @@ void main() {
         'saints/s1',
       );
 
-      // At most 1 scan of the 11 collections for all 5 empty-ref candidates.
-      expect(db.collectionGetCount, 11);
+      // At most 1 scan of the 12 collections for all 5 empty-ref candidates.
+      expect(db.collectionGetCount, 12);
       expect(deleted, {'g1', 'g2', 'g3'});
       expect(db.store.containsKey('media/g1'), isFalse);
       expect(db.store.containsKey('media/g2'), isFalse);

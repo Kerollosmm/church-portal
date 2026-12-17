@@ -5,7 +5,8 @@ import 'package:church_portal/data/admin_repository.dart' show withPresenceKeys;
 import 'package:church_portal/data/content_repository.dart' show SeedRepository, publicCollectionLimits;
 import 'package:church_portal/data/seed_data.dart' show SeedData;
 import 'package:church_portal/domain/donations.dart';
-import 'package:church_portal/domain/media.dart' show MediaImage, MediaSource, mediaContentCollections;
+import 'package:church_portal/domain/media.dart'
+    show MediaImage, MediaSource, mediaContentCollections, ownerMediaContentCollections;
 import 'package:church_portal/state/providers.dart' show donationsProvider, repositoryProvider;
 import 'package:church_portal/ui/admin/admin_schema.dart' show CollectionDef;
 import 'package:church_portal/ui/admin/validators/admin_doc_validator.dart' show validateDocument;
@@ -202,8 +203,9 @@ void main() {
       expect(decoded.containsKey('donations'), isFalse);
     });
 
-    test('mediaContentCollections contains donations and withPresenceKeys stamps visible + deletedAt', () {
-      expect(mediaContentCollections, contains('donations'));
+    test('ownerMediaContentCollections contains donations and withPresenceKeys stamps visible + deletedAt', () {
+      expect(ownerMediaContentCollections, contains('donations'));
+      expect(mediaContentCollections, isNot(contains('donations')));
       final stamped = withPresenceKeys('donations', {'titleAr': 'تبرعات'});
       expect(stamped['visible'], isTrue);
       expect(stamped['deletedAt'], isNull);

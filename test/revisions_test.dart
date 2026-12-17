@@ -165,6 +165,14 @@ void main() {
         );
         expect(r!.ownerOnly, isTrue, reason: '$key must mark revision ownerOnly');
       }
+
+      final donRev = buildRevisionPayload(
+        'donations',
+        'd1',
+        {'titleAr': 'قديم'},
+        {'titleAr': 'جديد'},
+      );
+      expect(donRev!.ownerOnly, isTrue);
     });
 
     test('skips gracefully (returns null) when serialized payload exceeds 800 KB or 80 keys', () {

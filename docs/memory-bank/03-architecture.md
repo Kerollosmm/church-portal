@@ -291,6 +291,7 @@ flowchart LR
 | `rawCategoriesProvider`, `rawPagesProvider` | `StreamProvider<List<…>>` | `categories` / `pages` streams used by `CategoryPage` / `CustomPageView` (missing, hidden, or unscheduled slugs render `ContentUnavailable`; `NotFoundPage` is reserved for unknown routes) |
 | `categoriesProvider`, `customPagesProvider` | `StreamProvider<List<…>>` | PR #18: `categories` / `pages` through `publicCategories` / `publicPages` (visible, valid slug, unique, by `order`); empty when the collections do not exist |
 | `entriesProvider` | `StreamProvider<List<CategoryEntry>>` | every entry; pages filter with `entriesOf` |
+| `donationsProvider` | `StreamProvider<List<DonationCategory>>` | ADR-228: `donations` through `publicDonationCategories` (visible, non-blank `titleAr`, by `order`); empty in seed mode |
 | `contactSettingsProvider` | `StreamProvider<ContactSettings>` | `settings/contact`, code defaults when missing (and in seed mode) |
 | `assistantSettingsProvider` | `StreamProvider<AssistantSettings>` | `settings/assistant`, code defaults when missing (and in seed mode) — PR #19 |
 | `assistantModelProvider` | `Provider<AssistantModel>` (in `ui/pages/assistant_page.dart`, deferred chunk) | `FirebaseAssistantModel`; overridden with a fake in tests — PR #19 |

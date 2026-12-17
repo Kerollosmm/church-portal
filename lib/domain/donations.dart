@@ -168,7 +168,12 @@ class DonationCategory implements Hideable {
       image: MediaImage.fromMap(m['image']),
       methods: List<DonationMethod>.unmodifiable(parsedMethods),
       visible: m['visible'] != false,
-      order: (m['order'] as num?)?.toInt() ?? 0,
+      order: switch (m['order']) {
+        final int v => v,
+        final num v => v.toInt(),
+        final String v => int.tryParse(v.trim()) ?? 0,
+        _ => 0,
+      },
     );
   }
 }

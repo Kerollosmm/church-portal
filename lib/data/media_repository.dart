@@ -151,9 +151,10 @@ class FirestoreMediaRepository implements MediaRepository {
     return MediaImage(source: MediaSource.inline, mediaId: ref.id, alt: alt, w: img.w, h: img.h);
   }
 
-  /// Scans all 10 [mediaContentCollections] and `admin_revisions` once and
-  /// returns deduplicated committed references keyed by `mediaId`. Concurrent
-  /// callers share the same in-flight scan (ADR-204).
+  /// Scans all 10 [mediaContentCollections], best-effort
+  /// [ownerMediaContentCollections], and `admin_revisions` once and returns
+  /// deduplicated committed references keyed by `mediaId`. Concurrent callers
+  /// share the same in-flight scan (ADR-204).
   Future<Map<String, List<String>>> _scanCommittedMediaRefs() async {
     final inFlight = _inFlightRefsScan;
     if (inFlight != null) return inFlight;
@@ -163,6 +164,24 @@ class FirestoreMediaRepository implements MediaRepository {
       return await scan;
     } finally {
       if (identical(_inFlightRefsScan, scan)) _inFlightRefsScan = null;
+    }
+  }
+
+  Future<QuerySnapshot<Map<String, dynamic>>?> _getOwnerCollectionOrNull(String col) async {
+    try {
+      return await db.collection(col).get();
+    } on FirebaseException catch (e) {
+      if (e.code == 'permission-denied') return null;
+      rethrow;
+    }
+  }
+
+  Future<QuerySnapshot<Map<String, dynamic>>> _getReadableRevisions() async {
+    try {
+      return await db.collection('admin_revisions').get();
+    } on FirebaseException catch (e) {
+      if (e.code != 'permission-denied') rethrow;
+      return db.collection('admin_revisions').where('collection', isNotEqualTo: 'donations').get();
     }
   }
 
@@ -179,13 +198,16 @@ class FirestoreMediaRepository implements MediaRepository {
     final colSnapsFuture = Future.wait([
       for (final col in mediaContentCollections) db.collection(col).get(),
     ]);
-    final revSnapFuture = db.collection('admin_revisions').get();
+    final ownerSnapsFuture = Future.wait([
+      for (final col in ownerMediaContentCollections) _getOwnerCollectionOrNull(col),
+    ]);
+    final revSnapFuture = _getReadableRevisions();
     final colSnaps = await colSnapsFuture;
+    final ownerSnaps = await ownerSnapsFuture;
     final revSnap = await revSnapFuture;
 
-    for (var i = 0; i < mediaContentCollections.length; i++) {
-      final col = mediaContentCollections[i];
-      for (final d in colSnaps[i].docs) {
+    void recordDocs(String col, QuerySnapshot<Map<String, dynamic>> snap) {
+      for (final d in snap.docs) {
         final mediaIds = extractDocMediaIds(d.data());
         if (mediaIds.isEmpty) continue;
         final ref = canonicalMediaRef(col, d.id);
@@ -193,6 +215,14 @@ class FirestoreMediaRepository implements MediaRepository {
           record(mid, ref);
         }
       }
+    }
+
+    for (var i = 0; i < mediaContentCollections.length; i++) {
+      recordDocs(mediaContentCollections[i], colSnaps[i]);
+    }
+    for (var i = 0; i < ownerMediaContentCollections.length; i++) {
+      final snap = ownerSnaps[i];
+      if (snap != null) recordDocs(ownerMediaContentCollections[i], snap);
     }
     for (final r in revSnap.docs) {
       final data = r.data();

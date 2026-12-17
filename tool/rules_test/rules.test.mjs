@@ -4062,7 +4062,8 @@ describe('admin_revisions (#160)', () => {
     const ref = doc(ed, 'admin_revisions', 'liturgies__sun-1');
     await assertSucceeds(setDoc(ref, revPayload(EDITOR)));
     await assertSucceeds(getDoc(ref));
-    await assertSucceeds(getDocs(collection(ed, 'admin_revisions')));
+    await assertFails(getDocs(collection(ed, 'admin_revisions')));
+    await assertSucceeds(getDocs(query(collection(ed, 'admin_revisions'), where('collection', '!=', 'donations'))));
     await assertSucceeds(setDoc(ref, revPayload(EDITOR, { previous: { start: '08:00' }, removedKeys: [] })));
     await assertSucceeds(deleteDoc(ref));
   });
@@ -5429,7 +5430,22 @@ describe('donations/{id} (owner-only management, public published reads)', () =>
       await assertFails(deleteDoc(doc(actor, 'donations', 'pub')));
     }
 
-    // Regular editor cannot write or delete admin_revisions for donations
+    // Regular editor cannot read, list unfiltered, write, or delete admin_revisions for donations
+    await assertSucceeds(
+      setDoc(doc(own, 'admin_revisions', 'donations__pub'), {
+        collection: 'donations',
+        docId: 'pub',
+        docPath: 'donations/pub',
+        previous: { titleAr: 'سري' },
+        removedKeys: [],
+        ownerOnly: true,
+        savedAt: serverTimestamp(),
+        savedBy: `${OWNER}@x.test`,
+      }),
+    );
+    await assertFails(getDoc(doc(ed, 'admin_revisions', 'donations__pub')));
+    await assertFails(getDocs(collection(ed, 'admin_revisions')));
+    await assertFails(deleteDoc(doc(ed, 'admin_revisions', 'donations__pub')));
     await assertFails(
       setDoc(doc(ed, 'admin_revisions', 'donations__pub'), {
         collection: 'donations',
@@ -5440,6 +5456,25 @@ describe('donations/{id} (owner-only management, public published reads)', () =>
         savedBy: `${EDITOR}@x.test`,
       }),
     );
+
+    // Existing pages doc with slug == 'donations' cannot be modified, renamed, or deleted by editor
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'pages', 'donations'), {
+        slug: 'donations',
+        titleAr: 'التبرعات',
+        visible: true,
+        order: 1,
+        deletedAt: null,
+        updatedAt: serverTimestamp(),
+        updatedBy: `${OWNER}@x.test`,
+      });
+    });
+    await assertFails(updateDoc(doc(ed, 'pages', 'donations'), { visible: false }));
+    await assertFails(updateDoc(doc(ed, 'pages', 'donations'), { blocks: [] }));
+    await assertFails(updateDoc(doc(ed, 'pages', 'donations'), { slug: 'moved' }));
+    await assertFails(deleteDoc(doc(ed, 'pages', 'donations')));
+    await assertSucceeds(updateDoc(doc(own, 'pages', 'donations'), { visible: false }));
+    await assertSucceeds(deleteDoc(doc(own, 'pages', 'donations')));
 
     // Stopped or expired owner cannot read hidden docs or write donations
     await setAdmin(OWNER, { email: `${OWNER}@x.test`, role: 'owner', active: false });
