@@ -511,11 +511,16 @@ void main() {
       final gregRect = tester.getRect(find.byKey(const Key('readingsDateHeaderText')));
       final copticRect = tester.getRect(find.byKey(const Key('readingsCopticDateText')));
 
+      final katamerosRect = tester.getRect(find.byKey(const Key('katamerosTabButton')));
+      final verseRect = tester.getRect(find.byKey(const Key('verseTabButton')));
+
       expect({
         'hasArabicStepLabels': minusLabel.evaluate().isNotEmpty && plusLabel.evaluate().isNotEmpty,
         'hasTabularFigures': resetText.style?.fontFeatures?.contains(const FontFeature.tabularFigures()) ?? false,
-        'fixedResetWidth': resetRect.width == 48.0,
+        'fixedResetWidth': resetRect.width == 36.0,
         'controlsSingleRow': (controlsTop - moreTop).abs() < 4.0,
+        'tabsAndControlsSameRow': (katamerosRect.center.dy - resetRect.center.dy).abs() < 8.0 &&
+            (verseRect.center.dy - resetRect.center.dy).abs() < 8.0,
         'noDanglingDot': find.text('·').evaluate().isEmpty,
         'twoLineNarrowDate': copticRect.top >= gregRect.bottom - 1.0,
         'dateCentered': (dateRect.center.dx - 160.0).abs() <= 2.0,
@@ -524,10 +529,64 @@ void main() {
         'hasTabularFigures': true,
         'fixedResetWidth': true,
         'controlsSingleRow': true,
+        'tabsAndControlsSameRow': true,
         'noDanglingDot': true,
         'twoLineNarrowDate': true,
         'dateCentered': true,
       });
+    });
+
+    testWidgets('tabs and controls stay on a single row at 320/360/400px RTL in light/dark and 100%/145%', (tester) async {
+      addTearDown(tester.view.reset);
+      for (final width in [320.0, 360.0, 400.0]) {
+        for (final dark in [false, true]) {
+          for (final scale in [1.0, 1.45]) {
+            tester.view.physicalSize = Size(width, 640);
+            tester.view.devicePixelRatio = 1.0;
+
+            final env = _MemInstallEnv();
+            env.writeJson(readingFontScaleStorageKey, {'scale': scale});
+            final container = ProviderContainer(overrides: [
+              installEnvProvider.overrideWithValue(env),
+              nowProvider.overrideWithValue(AsyncData(CairoTime.at(2026, 11, 8, 9 * 60).toUtc())),
+              dailyVersesProvider.overrideWithValue(const AsyncData([])),
+            ]);
+            addTearDown(container.dispose);
+            container.read(readingDarkModeProvider.notifier).setDark(dark);
+
+            SharedPreferences.setMockInitialValues({
+              'church_portal_readings_2026-11-08': jsonEncode(_sampleReadings(repeat: 1)),
+            });
+            await tester.pumpWidget(_wrapReadings(locale: const Locale('ar'), container: container));
+            await tester.pumpAndSettle();
+
+            final katameros = tester.getRect(find.byKey(const Key('katamerosTabButton')));
+            final verse = tester.getRect(find.byKey(const Key('verseTabButton')));
+            final fontMinus = tester.getRect(find.byKey(const Key('fontSizeMinus')));
+            final fontPlus = tester.getRect(find.byKey(const Key('fontSizePlus')));
+            final darkToggle = tester.getRect(find.byKey(const Key('readingDarkModeToggle')));
+            final moreBtn = tester.getRect(find.byKey(const Key('readingsMoreMenuButton')));
+
+            final rowY = moreBtn.center.dy;
+            final label = 'w=$width dark=$dark scale=$scale';
+            expect((katameros.center.dy - rowY).abs(), lessThan(8.0), reason: 'katameros same row ($label)');
+            expect((verse.center.dy - rowY).abs(), lessThan(8.0), reason: 'verse same row ($label)');
+            expect((fontMinus.center.dy - rowY).abs(), lessThan(8.0), reason: 'fontMinus same row ($label)');
+            expect((fontPlus.center.dy - rowY).abs(), lessThan(8.0), reason: 'fontPlus same row ($label)');
+            expect((darkToggle.center.dy - rowY).abs(), lessThan(8.0), reason: 'darkToggle same row ($label)');
+
+            for (final rect in [katameros, verse, fontMinus, fontPlus, darkToggle, moreBtn]) {
+              expect(rect.left, greaterThanOrEqualTo(0.0), reason: 'left >= 0 ($label)');
+              expect(rect.right, lessThanOrEqualTo(width), reason: 'right <= $width ($label)');
+              expect(rect.height, greaterThanOrEqualTo(48.0), reason: 'height >= 48 ($label)');
+            }
+            for (final btn in [fontMinus, fontPlus, darkToggle, moreBtn]) {
+              expect(btn.width, greaterThanOrEqualTo(48.0), reason: 'interactive width >= 48 ($label)');
+            }
+            expect(tester.takeException(), isNull, reason: 'no overflow ($label)');
+          }
+        }
+      }
     });
 
     testWidgets('Today pill respects 18:00 liturgical rollover — hidden on tomorrow Vespers, shown on ended civil day', (tester) async {
