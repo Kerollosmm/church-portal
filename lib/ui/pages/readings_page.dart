@@ -87,6 +87,7 @@ const Map<String, List<String>> readingsPageStrings = {
   'readingsParagraphShort': ['فقرة', 'Paragraph'],
   'readingsDarkShort': ['ليلي', 'Dark'],
   'readingsLightShort': ['نهاري', 'Light'],
+  'readingsPassageActionsHint': ['اضغط مطولاً للمشاركة أو النسخ', 'Long-press to share or copy'],
 };
 
 enum _ReadingsErrorKind { notAvailable, networkError }
@@ -1562,7 +1563,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
               reading,
               pal,
               isAr,
-              copyKey: ValueKey('copyPassage_${sectionKey}_$readingIndex'),
+              cardKey: ValueKey('readingPassage_${sectionKey}_$readingIndex'),
             ),
           ),
         _AttributionItem() => Padding(
@@ -1581,11 +1582,14 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     ReadingItem item,
     OccasionColors pal,
     bool isAr, {
-    required Key copyKey,
+    required Key cardKey,
   }) {
     final refStr = item.reference(isAr);
+    final formattedRef = refStr.isNotEmpty ? formatBidiScriptureRef(refStr, isRtl: item.isReferenceRtl(isAr)) : '';
+    final title = item.title(isAr);
+    final menuTitle = formattedRef.isNotEmpty ? '$title — $formattedRef' : title;
     final copyPayload = formatPassageShareText(
-      title: item.title(isAr),
+      title: title,
       ref: refStr,
       intro: item.intro(isAr),
       text: item.text(isAr),
@@ -1594,18 +1598,37 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
       english: !isAr,
     );
     return ReadingPassageCard(
+      key: cardKey,
       item: item,
-      formattedRef: refStr.isNotEmpty ? formatBidiScriptureRef(refStr, isRtl: item.isReferenceRtl(isAr)) : '',
+      formattedRef: formattedRef,
       pal: pal,
       isAr: isAr,
       spacing: ref.read(readingSpacingProvider),
-      copyKey: copyKey,
-      copyLabel: context.tr('copy'),
-      onCopy: () => copyTextWithFeedback(
+      actionsHint: context.tr('readingsPassageActionsHint'),
+      onOpenMenu: () => showReadingPassageMenu(
         context,
-        text: copyPayload,
-        copiedMessage: context.tr('copied'),
-        copyFailedMessage: context.tr('passageCopyFailed'),
+        pal: pal,
+        labels: (
+          title: menuTitle,
+          share: context.tr('readingsShare'),
+          copy: context.tr('copy'),
+        ),
+        actions: (
+          onShare: () => shareOrCopy(
+            context,
+            title: menuTitle,
+            shareText: copyPayload,
+            copyText: copyPayload,
+            copiedMessage: context.tr('copied'),
+            copyFailedMessage: context.tr('passageCopyFailed'),
+          ),
+          onCopy: () => copyTextWithFeedback(
+            context,
+            text: copyPayload,
+            copiedMessage: context.tr('copied'),
+            copyFailedMessage: context.tr('passageCopyFailed'),
+          ),
+        ),
       ),
     );
   }

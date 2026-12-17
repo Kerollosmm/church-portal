@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:church_portal/core/date_localizations.dart';
 import 'package:church_portal/core/install_env.dart';
+import 'package:church_portal/core/launch.dart';
 import 'package:church_portal/core/theme.dart';
 import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/coptic_calendar.dart';
@@ -12,6 +13,8 @@ import 'package:church_portal/state/providers.dart';
 import 'package:church_portal/state/readings_providers.dart';
 import 'package:church_portal/ui/pages/readings_page.dart';
 import 'package:church_portal/ui/pages/readings_widgets.dart';
+import 'package:flutter/semantics.dart' show SemanticsAction;
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -351,6 +354,101 @@ void main() {
         'scrolledStartFade': true,
         'darkActive': true,
       });
+    });
+  });
+
+  group('Passage long-press actions menu (Share & Copy, keyboard + semantics)', () {
+    testWidgets('hides per-block copy buttons and opens themed >=48dp menu on long-press', (tester) async {
+      final shared = <({String title, String text, String? url})>[];
+      debugNativeShare = ({required String title, required String text, String? url}) async {
+        shared.add((title: title, text: text, url: url));
+        return ShareOutcome.shared;
+      };
+      addTearDown(() => debugNativeShare = null);
+
+      SharedPreferences.setMockInitialValues({'church_portal_readings_2026-11-08': jsonEncode(_sampleReadings(repeat: 1))});
+      await tester.pumpWidget(_wrapReadings(locale: const Locale('ar')));
+      await tester.pumpAndSettle();
+
+      final hasInlineCopyBtn = find.descendant(of: find.byType(ReadingPassageCard), matching: find.text('نسخ')).evaluate().isNotEmpty;
+      await tester.tap(find.byKey(const Key('readingDarkModeToggle')));
+      await tester.pumpAndSettle();
+
+      final card = find.byKey(const ValueKey('readingPassage_vespers_0'));
+      await tester.ensureVisible(card);
+      await tester.longPress(card);
+      await tester.pumpAndSettle();
+
+      final shareTile = find.byKey(const Key('passageMenuShare'));
+      final copyTile = find.byKey(const Key('passageMenuCopy'));
+      final menuDark = Theme.of(tester.element(shareTile)).brightness == Brightness.dark;
+      final heightsOk = tester.getSize(shareTile).height >= 48 && tester.getSize(copyTile).height >= 48;
+
+      await tester.tap(shareTile);
+      await tester.pumpAndSettle();
+
+      expect({
+        'hasInlineCopyBtn': hasInlineCopyBtn,
+        'menuDark': menuDark,
+        'heightsOk': heightsOk,
+        'sharedCount': shared.length,
+        'sharedHasUrl': shared.isNotEmpty && shared.single.text.contains('/readings/2026-11-08?tab=katameros'),
+      }, {
+        'hasInlineCopyBtn': false,
+        'menuDark': true,
+        'heightsOk': true,
+        'sharedCount': 1,
+        'sharedHasUrl': true,
+      });
+    });
+
+    testWidgets('opens passage menu via keyboard shortcuts and semantics long-press action', (tester) async {
+      final handle = tester.ensureSemantics();
+      try {
+        SharedPreferences.setMockInitialValues({'church_portal_readings_2026-11-08': jsonEncode(_sampleReadings(repeat: 1))});
+        await tester.pumpWidget(_wrapReadings(locale: const Locale('ar')));
+        await tester.pumpAndSettle();
+
+        final card = find.byKey(const ValueKey('readingPassage_vespers_0'));
+        await tester.ensureVisible(card);
+        final innerEl = tester.element(find.descendant(of: card, matching: find.byType(SelectionArea)).first);
+        Focus.of(innerEl).requestFocus();
+        await tester.pump();
+
+        await tester.sendKeyEvent(LogicalKeyboardKey.contextMenu);
+        await tester.pumpAndSettle();
+        final openedByContextKey = find.byKey(const Key('readingPassageMenu')).evaluate().isNotEmpty;
+        Navigator.of(tester.element(find.byKey(const Key('readingPassageMenu')))).pop();
+        await tester.pumpAndSettle();
+
+        Focus.of(innerEl).requestFocus();
+        await tester.pump();
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+        final openedByEnter = find.byKey(const Key('readingPassageMenu')).evaluate().isNotEmpty;
+        Navigator.of(tester.element(find.byKey(const Key('readingPassageMenu')))).pop();
+        await tester.pumpAndSettle();
+
+        final semNode = tester.getSemantics(card);
+        final hasSemLongPress = semNode.getSemanticsData().hasAction(SemanticsAction.longPress);
+        tester.semantics.longPress(find.semantics.byAction(SemanticsAction.longPress).first);
+        await tester.pumpAndSettle();
+        final openedBySemantics = find.byKey(const Key('readingPassageMenu')).evaluate().isNotEmpty;
+
+        expect({
+          'openedByContextKey': openedByContextKey,
+          'openedByEnter': openedByEnter,
+          'hasSemLongPress': hasSemLongPress,
+          'openedBySemantics': openedBySemantics,
+        }, {
+          'openedByContextKey': true,
+          'openedByEnter': true,
+          'hasSemLongPress': true,
+          'openedBySemantics': true,
+        });
+      } finally {
+        handle.dispose();
+      }
     });
   });
 }

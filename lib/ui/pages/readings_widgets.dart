@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart' show HardwareKeyboard, KeyDownEvent, LogicalKeyboardKey;
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/theme.dart';
@@ -442,16 +443,111 @@ class _ReadingsJumpBarStripState extends State<_ReadingsJumpBarStrip> {
   }
 }
 
-/// Card displaying a single Katameros reading passage with optional copy action.
+bool _isPassageMenuShortcut(LogicalKeyboardKey key) {
+  if (key == LogicalKeyboardKey.contextMenu) return true;
+  return key == LogicalKeyboardKey.f10 && HardwareKeyboard.instance.isShiftPressed;
+}
+
+bool _isPassageActivateKey(LogicalKeyboardKey key) =>
+    key == LogicalKeyboardKey.enter ||
+    key == LogicalKeyboardKey.numpadEnter ||
+    key == LogicalKeyboardKey.space;
+
+KeyEventResult _handlePassageMenuKey(FocusNode node, KeyEvent event, VoidCallback onMenu) {
+  if (event is! KeyDownEvent) return KeyEventResult.ignored;
+  final key = event.logicalKey;
+  if (_isPassageMenuShortcut(key)) {
+    onMenu();
+    return KeyEventResult.handled;
+  }
+  if (node.hasPrimaryFocus && _isPassageActivateKey(key)) {
+    onMenu();
+    return KeyEventResult.handled;
+  }
+  return KeyEventResult.ignored;
+}
+
+/// Opens a themed compact bottom sheet with Share and Copy actions for a reading passage (ADR-226).
+void showReadingPassageMenu(
+  BuildContext context, {
+  required OccasionColors pal,
+  required ({String title, String share, String copy}) labels,
+  required ({VoidCallback onShare, VoidCallback onCopy}) actions,
+}) {
+  showModalBottomSheet<void>(
+    context: context,
+    showDragHandle: true,
+    backgroundColor: pal.surface,
+    builder: (sheetCtx) => Theme(
+      data: buildReadingsTheme(sheetCtx, pal, isLocalDark: pal.dark),
+      child: _ReadingPassageMenuSheet(
+        pal: pal,
+        labels: labels,
+        actions: actions,
+      ),
+    ),
+  );
+}
+
+class _ReadingPassageMenuSheet extends StatelessWidget {
+  final OccasionColors pal;
+  final ({String title, String share, String copy}) labels;
+  final ({VoidCallback onShare, VoidCallback onCopy}) actions;
+
+  const _ReadingPassageMenuSheet({
+    required this.pal,
+    required this.labels,
+    required this.actions,
+  });
+
+  Widget _tile(BuildContext ctx, Key key, IconData icon, String label, VoidCallback onTap) => ListTile(
+        key: key,
+        minTileHeight: 52,
+        leading: Icon(icon, color: pal.primary),
+        title: Text(label, style: TextStyle(color: pal.ink, fontWeight: FontWeight.w600)),
+        onTap: () {
+          Navigator.of(ctx).pop();
+          onTap();
+        },
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    return SafeArea(
+      child: Column(
+        key: const Key('readingPassageMenu'),
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 6),
+            child: Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: Text(
+                labels.title,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontWeight: FontWeight.w800, color: pal.primary),
+              ),
+            ),
+          ),
+          _tile(context, const Key('passageMenuShare'), Icons.share_rounded, labels.share, actions.onShare),
+          _tile(context, const Key('passageMenuCopy'), Icons.copy_rounded, labels.copy, actions.onCopy),
+          const SizedBox(height: 8),
+        ],
+      ),
+    );
+  }
+}
+
+/// Card displaying a single Katameros reading passage with an accessible long-press actions menu.
 class ReadingPassageCard extends StatelessWidget {
   final ReadingItem item;
   final String formattedRef;
   final OccasionColors pal;
   final bool isAr;
   final ReadingSpacing spacing;
-  final Key copyKey;
-  final String copyLabel;
-  final VoidCallback onCopy;
+  final String actionsHint;
+  final VoidCallback? onOpenMenu;
 
   const ReadingPassageCard({
     super.key,
@@ -460,9 +556,8 @@ class ReadingPassageCard extends StatelessWidget {
     required this.pal,
     required this.isAr,
     this.spacing = ReadingSpacing.paragraph,
-    required this.copyKey,
-    required this.copyLabel,
-    required this.onCopy,
+    this.actionsHint = '',
+    this.onOpenMenu,
   });
 
   Widget _buildHeader() {
@@ -520,26 +615,6 @@ class ReadingPassageCard extends StatelessWidget {
     );
   }
 
-  Widget _buildCopyButton() {
-    return Padding(
-      padding: const EdgeInsets.only(top: 8),
-      child: Align(
-        alignment: AlignmentDirectional.centerEnd,
-        child: TextButton.icon(
-          key: copyKey,
-          style: TextButton.styleFrom(
-            foregroundColor: pal.primary,
-            minimumSize: const Size(48, 48),
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-          ),
-          icon: const Icon(Icons.copy_rounded, size: 16),
-          label: Text(copyLabel),
-          onPressed: onCopy,
-        ),
-      ),
-    );
-  }
-
   TextSpan _verseSpan(ReadingVerse v, TextStyle numStyle, {bool sep = false}) => TextSpan(children: [
         if (sep) const TextSpan(text: ' '),
         if (v.number != null && v.number!.isNotEmpty) TextSpan(text: '${formatVerseNumber(v.number!, arabic: isAr)} ', style: numStyle),
@@ -567,42 +642,68 @@ class ReadingPassageCard extends StatelessWidget {
     return Text.rich(TextSpan(style: bodyStyle, children: [for (var i = 0; i < verses.length; i++) _verseSpan(verses[i], numStyle, sep: i > 0)]), textDirection: dir);
   }
 
+  Widget _buildCardSurface(Widget content, {bool focused = false}) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      decoration: BoxDecoration(
+        color: pal.surface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: focused ? pal.primary : pal.controlBorder,
+          width: focused ? 2.0 : 1.0,
+        ),
+      ),
+      child: content,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final ref = item.reference(isAr);
     final intro = item.intro(isAr);
     final text = item.text(isAr);
     final conclusion = item.conclusion(isAr);
-    final hasCopyableBody =
-        intro.isNotEmpty || text.isNotEmpty || conclusion.isNotEmpty || ref.isNotEmpty;
+    final hasBody = intro.isNotEmpty || text.isNotEmpty || conclusion.isNotEmpty || ref.isNotEmpty;
+    final cb = hasBody ? onOpenMenu : null;
 
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-      decoration: BoxDecoration(
-        color: pal.surface,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: pal.controlBorder),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          SelectionArea(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                _buildHeader(),
-                if (intro.isNotEmpty) _buildItalicNote(intro, isRtl: item.isIntroRtl(isAr)),
-                if (text.isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 8),
-                    child: _buildPassageBody(text),
-                  ),
-                if (conclusion.isNotEmpty) _buildItalicNote(conclusion, isRtl: item.isConclusionRtl(isAr)),
-              ],
-            ),
+    final body = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _buildHeader(),
+        if (intro.isNotEmpty) _buildItalicNote(intro, isRtl: item.isIntroRtl(isAr)),
+        if (text.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: _buildPassageBody(text),
           ),
-          if (hasCopyableBody) _buildCopyButton(),
-        ],
+        if (conclusion.isNotEmpty) _buildItalicNote(conclusion, isRtl: item.isConclusionRtl(isAr)),
+      ],
+    );
+
+    if (cb == null) {
+      return _buildCardSurface(SelectionArea(child: body));
+    }
+
+    return Semantics(
+      container: true,
+      onLongPress: cb,
+      onLongPressHint: actionsHint.isEmpty ? null : actionsHint,
+      child: Focus(
+        onKeyEvent: (node, event) => _handlePassageMenuKey(node, event, cb),
+        child: Builder(
+          builder: (focusCtx) {
+            final focused = Focus.of(focusCtx).hasPrimaryFocus;
+            return SelectionArea(
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                excludeFromSemantics: true,
+                onLongPress: cb,
+                onSecondaryTap: cb,
+                child: _buildCardSurface(body, focused: focused),
+              ),
+            );
+          },
+        ),
       ),
     );
   }

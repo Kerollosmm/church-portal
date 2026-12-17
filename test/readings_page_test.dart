@@ -1147,13 +1147,15 @@ void main() {
           await tester.pumpAndSettle();
 
           expect(find.byType(SelectionArea), findsWidgets);
-          final copyBtn = find.byKey(const Key('copyPassage_liturgy_0'));
-          expect(copyBtn, findsOneWidget);
-          await Scrollable.ensureVisible(tester.element(copyBtn), alignment: 0.5);
+          expect(find.byKey(const Key('copyPassage_liturgy_0')), findsNothing);
+          final passageCard = find.byKey(const Key('readingPassage_liturgy_0'));
+          expect(passageCard, findsOneWidget);
+          await Scrollable.ensureVisible(tester.element(passageCard), alignment: 0.5);
           await tester.pumpAndSettle();
-          await tester.tap(copyBtn);
-          await tester.pump();
-          await tester.pump(const Duration(milliseconds: 100));
+          await tester.longPress(passageCard);
+          await tester.pumpAndSettle();
+          await tester.tap(find.byKey(const Key('passageMenuCopy')));
+          await tester.pumpAndSettle();
 
           expect(copied, hasLength(1));
           expect(copied.single, contains('https://maximos-domadios-church.web.app/readings/2026-11-22?tab=katameros'));
@@ -1220,12 +1222,13 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      final copyBtn = find.byKey(const Key('copyPassage_liturgy_0'));
-      await Scrollable.ensureVisible(tester.element(copyBtn), alignment: 0.5);
+      final passageCard = find.byKey(const Key('readingPassage_liturgy_0'));
+      await Scrollable.ensureVisible(tester.element(passageCard), alignment: 0.5);
       await tester.pumpAndSettle();
-      await tester.tap(copyBtn);
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 100));
+      await tester.longPress(passageCard);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('passageMenuCopy')));
+      await tester.pumpAndSettle();
 
       expect(find.text('تعذّر النسخ تلقائيًا. يمكنك تحديد النص ونسخه يدويًا.'), findsOneWidget);
       expect(find.textContaining('رابط'), findsNothing);
