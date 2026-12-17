@@ -2,10 +2,14 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:church_portal/data/admin_repository.dart' show withPresenceKeys;
+import 'package:church_portal/data/content_repository.dart' show SeedRepository, publicCollectionLimits;
+import 'package:church_portal/data/seed_data.dart' show SeedData;
 import 'package:church_portal/domain/donations.dart';
 import 'package:church_portal/domain/media.dart' show MediaImage, MediaSource, mediaContentCollections;
+import 'package:church_portal/state/providers.dart' show donationsProvider, repositoryProvider;
 import 'package:church_portal/ui/admin/admin_schema.dart' show CollectionDef;
 import 'package:church_portal/ui/admin/validators/admin_doc_validator.dart' show validateDocument;
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -214,4 +218,37 @@ void main() {
       );
     });
   });
+
+  group('Repository & donationsProvider', () {
+    test('SeedRepository.donations() emits empty list and publicCollectionLimits[donations] == 50', () async {
+      final repo = SeedRepository(SeedData(const {}));
+      expect(await repo.donations().first, isEmpty);
+      expect(publicCollectionLimits['donations'], 50);
+    });
+
+    test('donationsProvider filters hidden categories and sorts by order', () async {
+      final container = ProviderContainer(
+        overrides: [
+          repositoryProvider.overrideWithValue(_FakeDonationsRepo([
+            DonationCategory.fromMap('b', {'titleAr': 'ثاني', 'order': 2, 'visible': true}),
+            DonationCategory.fromMap('hid', {'titleAr': 'مخفي', 'order': 0, 'visible': false}),
+            DonationCategory.fromMap('a', {'titleAr': 'أول', 'order': 1, 'visible': true}),
+          ])),
+        ],
+      );
+      addTearDown(container.dispose);
+      final sub = container.listen(donationsProvider, (_, _) {});
+      addTearDown(sub.close);
+      final list = await container.read(donationsProvider.future);
+      expect(list.map((e) => e.id).toList(), ['a', 'b']);
+    });
+  });
+}
+
+class _FakeDonationsRepo extends SeedRepository {
+  final List<DonationCategory> _items;
+  _FakeDonationsRepo(this._items) : super(SeedData(const {}));
+
+  @override
+  Stream<List<DonationCategory>> donations() => Stream.value(_items);
 }

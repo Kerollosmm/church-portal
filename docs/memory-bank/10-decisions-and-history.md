@@ -3914,6 +3914,16 @@ supersede them.
   3. **`AdminDashboard` hardening (`lib/ui/admin/admin_page.dart`):** Replaced raw string section IDs with `enum AdminSection` (25 canonical sections, `sidebarSection`, and `AdminSection.parse` handling legacy `'entries'`/`'departedPriests'` aliases), added persistent `_sidebarScrollController` + `PageStorageKey` + `primary: false` on the sidebar `ListView`, called `installWebSemanticsScrollGuard()` in `initState()`, serialized `confirmDiscardChanges` across `_navigateTo`, `_handleSignOut`, `_handleOpenSite`, and `PopScope` via `_navEpoch` and `_confirmingDiscard`, and wrapped offstage `OverviewScreen` in `ExcludeFocus(excluding: !isOverview)`.
 - **Consequences:** Pure client-side fix (no Firestore rules, seed, or schema changes). Covered by `test/semantics_scroll_guard_test.dart` and `test/admin/navigation_overview_test.dart` (RTL/LTR scrolled sidebar navigation, delete-undo `SnackBar` overlap/dismissal, `AdminSection.parse`, and async dirty-discard guard).
 
+## ADR-228 — Categorized Donations Schema, Repository Stream & Owner-Only Security Rules (Packet 1)
+
+- **Context:** Donations were previously modeled as flat `donation` blocks inside custom `pages` documents, editable by regular editors and lacking category-level organization or strict owner isolation.
+- **Decision:**
+  1. **Dedicated collection & pure-Dart model (`lib/domain/donations.dart`):** Added `DonationMethodTypes`, `DonationMethod` (7-slot `U+001F`-packed strings, `<= 4000` chars, max 12 methods per category), `DonationCategory` (`Hideable`), `publicDonationCategories`, `validateDonationMethods`, and `donationCategoryTemplates()` (3 empty starter templates with zero seeded numbers). Wired `'donations'` into `mediaContentCollections` (`lib/domain/media.dart`), `ownerOnlyRevisionCollections` (`lib/domain/revisions.dart`), `publicVisibleCollections` (`lib/data/admin_repository.dart`), and `validateDocument` (`lib/ui/admin/validators/admin_doc_validator.dart`).
+  2. **Owner-only Firestore rules (`firestore.rules`):** Locked `donations/{docId}` writes, unfiltered reads, and hidden/soft-deleted reads to `isOwner()`; public/editor reads are restricted to `visible == true && deletedAt == null`. Added unrolled 12-item `validDonationMethods` validation. Restricted `pages` `slug == 'donations'` and `donation` blocks (`validOwnerPageBlock`) to `hasOwnerRole()` while keeping 20-block `pages` writes under the 1,000-expression cap. Locked `admin_revisions` for `donations` via `revisionNeedsOwner`.
+  3. **Repository & provider (`lib/data/content_repository.dart`, `lib/state/providers.dart`):** Added `ContentRepository.donations()`, `SeedRepository.donations()` (empty), `FirestoreRepository.donations()` (`_custom('donations', DonationCategory.fromMap)` with `publicCollectionLimits['donations'] = 50`), and `donationsProvider`.
+- **Consequences:** Zero seeded donation entries in `assets/seed/seed.json`. Covered by `test/donations_domain_test.dart` and `tool/rules_test/rules.test.mjs` (232/232 emulator tests passing). UI and admin editor follow in Packet 2.
+
+
 
 
 

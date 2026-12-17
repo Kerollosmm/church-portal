@@ -504,3 +504,11 @@ Not Firestore: written by `.github/workflows/synaxarium.yml` (twice a day) and e
 
 `firestore.indexes.json` is empty: the app reads whole (small) collections with `snapshots()` and filters/sorts in
 Dart, so no composite indexes are needed. Adding a server-side `where`+`orderBy` query will require one.
+
+## Categorized Donations (`donations/{id}`, ADR-228)
+
+Dedicated top-level collection (outside `contentCollections()` and `adminCollections`, zero seeded entries in `seed.json`).
+- **Keys (allow-listed in `firestore.rules`):** `titleAr` (`1..200`, required), `titleEn` (`0..200`), `descAr` (`0..1000`), `descEn` (`0..1000`), `warningAr` (`0..500`), `warningEn` (`0..500`), `image` (optional `MediaImage` map), `methods` (`0..12` `U+001F`-packed strings), `visible`, `order`, `deletedAt`, `updatedAt`, `updatedBy`.
+- **Method wire format (`methods[i]`, `<= 4000` chars):** `type\u001flabelAr\u001flabelEn\u001fvalue\u001fiban\u001fnotesAr\u001fnotesEn` (`type`: `bank | instapay | vodafone_cash | wallet | other`; `labelAr`/`labelEn` `0..120`; `value` `1..160` non-blank start; `iban` `0..40`; `notesAr`/`notesEn` `0..500`).
+- **Media & Revisions:** `'donations'` is in `mediaContentCollections` (`lib/domain/media.dart`), `publicVisibleCollections` (`lib/data/admin_repository.dart`), and `ownerOnlyRevisionCollections` (`lib/domain/revisions.dart`).
+

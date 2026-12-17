@@ -496,3 +496,10 @@ Sentry UI, not in the repo:
 `firebase.json` has no `emulators` block; the rules tests start the Firestore emulator via
 `firebase emulators:exec --only firestore --project demo-church-portal --config ../../firebase.json` (needs Java 11+;
 CI uses Temurin 21). The devcontainer forwards 4000 (Emulator UI), 8085, 9099.
+
+## Categorized Donations Rules (`donations/{docId}`, ADR-228)
+
+- `donations/{docId}` sits **outside** `contentCollections()`: public and regular-editor reads are restricted to `resource.data.visible == true && resource.data.deletedAt == null`; unfiltered list queries, hidden/deleted reads, and all `create`/`update`/`delete` operations require `isOwner()`.
+- `validDonationCategory(d)` enforces exact key allow-list, `common(d, changed)`, single joined-string header regex, and unrolled 12-item `validDonationMethods(d)` (1 regex per method, `<= 4000` chars, `< 12%` of the 1,000-expression cap).
+- Defense-in-depth on `pages/{docId}`: `slug == 'donations'` and `donation` blocks (`validOwnerPageBlock`) require `hasOwnerRole()`. `revisionNeedsOwner(d)` also locks `admin_revisions` for `collection == 'donations'` to owners.
+
