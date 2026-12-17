@@ -449,6 +449,20 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
 
   void _switchToWeekly() => _selectMode(false);
 
+  List<MapEntry<Season, List<Liturgy>>> _listedSeasonalEntries(
+    List<Season> seasons,
+    Map<Season, List<Liturgy>> grouped,
+    DateTime now,
+  ) {
+    final active = [for (final e in grouped.entries) if (isSeasonActiveAt(e.key, now)) e];
+    final upcoming = [
+      for (final e in grouped.entries) if (!isSeasonActiveAt(e.key, now)) e,
+      for (final s in announcedSeasonsAt(seasons, now))
+        if (!grouped.containsKey(s) && !isSeasonActiveAt(s, now)) MapEntry(s, const <Liturgy>[]),
+    ]..sort((a, b) => (a.key.startsAt ?? DateTime(9999)).compareTo(b.key.startsAt ?? DateTime(9999)));
+    return [...active, ...upcoming];
+  }
+
   List<Widget> _seasonal(
     BuildContext context,
     List<Season> seasons,
@@ -460,6 +474,7 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
     final grouped = seasonalSchedule(seasons, all, now: now, index: scheduleIndex);
     final activeNow = activeSeasonsAt(seasons, now);
     final activeEmpty = [for (final s in activeNow) if (!grouped.containsKey(s)) s];
+    final entries = _listedSeasonalEntries(seasons, grouped, now);
     final special = upcomingSpecialLiturgies(all, now);
     final opts = ref.watch(featuresProvider.select((f) => f.programOptions));
     final allSeasonal = grouped.values.expand((l) => l).toList();
@@ -470,7 +485,7 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
     final keys = _audienceKeys(opts, allSeasonal);
     final audience = keys.length >= 2 && keys.contains(_audience) ? _audience : '';
     final showImages = ref.watch(featuresProvider.select((f) => f.showImages));
-    final hasAnyContent = grouped.isNotEmpty || activeEmpty.isNotEmpty || special.isNotEmpty;
+    final hasAnyContent = entries.isNotEmpty || activeEmpty.isNotEmpty || special.isNotEmpty;
     if (activeNow.isEmpty && !hasAnyContent) {
       return [_noCurrentSeasons(context, seasons, now)];
     }
@@ -491,10 +506,6 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
     out.addAll(_audienceFilter(context, keys, audience));
 
     // Seasons in effect now come first, then the others in date order.
-    final entries = [
-      ...grouped.entries.where((e) => isSeasonActiveAt(e.key, now)),
-      ...grouped.entries.where((e) => !isSeasonActiveAt(e.key, now)),
-    ];
     for (final e in entries) {
       final s = e.key;
       final active = isSeasonActiveAt(s, now);
@@ -530,8 +541,10 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
       if (!s.program.isEmpty) {
         out.add(Padding(padding: const EdgeInsets.only(bottom: Space.m), child: ProgramDetails(s.program)));
       }
-      out.addAll(_seasonCards(context, e.value, parallel,
-          audience: audience, season: s, all: all, seasons: seasons, now: now, scheduleIndex: scheduleIndex));
+      if (e.value.isNotEmpty) {
+        out.addAll(_seasonCards(context, e.value, parallel,
+            audience: audience, season: s, all: all, seasons: seasons, now: now, scheduleIndex: scheduleIndex));
+      }
     }
 
     if (special.isNotEmpty) {
@@ -621,6 +634,10 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
             if (range.isNotEmpty) ...[
               const SizedBox(height: 6),
               IconLine(Icons.date_range_rounded, range),
+            ],
+            if (!s.program.isEmpty) ...[
+              const SizedBox(height: 6),
+              ProgramDetails(s.program),
             ],
             const SizedBox(height: 8),
             Text(context.tr('seasonPendingBody'), style: TextStyle(color: pal.ink, height: 1.55)),

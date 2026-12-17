@@ -360,7 +360,7 @@ void main() {
       await tester.pump();
       expect(
         Uri.parse(launched.last).queryParameters['text'],
-        contains('$kCanonicalOrigin/mass-schedule?highlight=m1&lang=en'),
+        contains('$kCanonicalOrigin/mass-schedule?season=0&highlight=m1&lang=en'),
       );
 
       // MassSchedulePage fallback share in English
