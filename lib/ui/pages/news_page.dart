@@ -35,8 +35,11 @@ enum NewsItemStatus { active, upcoming, past }
 
 /// Classifies an announcement at [now] as active, upcoming, or past/expired.
 NewsItemStatus classifyAlertStatus(Alert a, DateTime now) {
-  if (!a.active || (a.endsAt != null && now.isAfter(a.endsAt!))) return NewsItemStatus.past;
-  if (a.startsAt != null && now.isBefore(a.startsAt!)) return NewsItemStatus.upcoming;
+  if (!a.active) return NewsItemStatus.past;
+  final endsAt = a.endsAt;
+  if (endsAt != null && now.isAfter(endsAt)) return NewsItemStatus.past;
+  final startsAt = a.startsAt;
+  if (startsAt != null && now.isBefore(startsAt)) return NewsItemStatus.upcoming;
   return NewsItemStatus.active;
 }
 
