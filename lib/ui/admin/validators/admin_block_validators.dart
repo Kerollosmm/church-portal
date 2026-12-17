@@ -4,6 +4,8 @@ import '../../../domain/custom_content.dart'
         BlockTypes,
         ListStyles,
         PageBlock,
+        blockAccountPackedMax,
+        blockTextMax,
         detailsBodyMax,
         detailsSummaryMax,
         listBlockMaxItems,
@@ -38,12 +40,24 @@ String? validateParagraphBlock(Map<String, String> row, String blockType) {
   return (ar.isEmpty && en.isEmpty) ? 'blockParagraphRequired' : null;
 }
 
-/// Validates a donation block: at least one payment method or note must be non-empty.
+int _packedDonationTextLen(String notes, String warning) {
+  final n = _cleanBlockText(notes);
+  final w = _cleanBlockText(warning);
+  return w.isEmpty ? n.length : n.length + 1 + w.length;
+}
+
+bool _donationTextExceedsCap(String notes, String warning) =>
+    _packedDonationTextLen(notes, warning) > blockTextMax;
+
+/// Validates a donation block: at least one payment method, warning, or note
+/// must be non-empty, and packed notes+warning must fit [blockTextMax].
 String? validateDonationBlock(Map<String, String> row, String blockType) {
   if (blockType != BlockTypes.donation) return null;
-  final hasAny = ['account', 'instapay', 'wallet', 'textAr', 'textEn']
-      .any((k) => (row[k] ?? '').trim().isNotEmpty);
-  return hasAny ? null : 'blockDonationRequired';
+  const keys = ['bank', 'account', 'iban', 'instapay', 'wallet', 'textAr', 'textEn', 'warningAr', 'warningEn'];
+  if (!keys.any((k) => (row[k] ?? '').trim().isNotEmpty)) return 'blockDonationRequired';
+  final arTooLong = _donationTextExceedsCap(row['textAr'] ?? '', row['warningAr'] ?? '');
+  final enTooLong = _donationTextExceedsCap(row['textEn'] ?? '', row['warningEn'] ?? '');
+  return (arTooLong || enTooLong) ? 'blockDonationNotesWarningTooLong' : null;
 }
 
 /// One validation issue inside a [BlockTypes.list] block.
@@ -161,13 +175,22 @@ String? _validatePageBlock(PageBlock b) => switch (b.type) {
         (b.textAr.trim().isEmpty && b.textEn.trim().isEmpty) ? 'blockParagraphRequired' : null,
       BlockTypes.button || BlockTypes.link => validateLinkBlockUrl(b.url),
       BlockTypes.image => isValidImageUrl(b.url) ? null : 'blockImageUrl',
-      BlockTypes.donation => b.isEmpty ? 'blockDonationRequired' : null,
+      BlockTypes.donation => _validateDonationPageBlock(b),
       BlockTypes.list => _validateListPageBlock(b),
       BlockTypes.details => _validateDetailsPageBlock(b),
       _ => null,
     };
 
 bool _hasAnyNonEmpty(List<String> values) => values.any((v) => v.isNotEmpty);
+
+String? _validateDonationPageBlock(PageBlock b) {
+  if (b.isEmpty) return 'blockDonationRequired';
+  if (b.account.length > blockAccountPackedMax) return 'invalid';
+  if (b.textAr.length > blockTextMax || b.textEn.length > blockTextMax) {
+    return 'blockDonationNotesWarningTooLong';
+  }
+  return null;
+}
 
 bool _isInvalidOptionalDetailsEn(PageBlock b) =>
     b.textEn.isNotEmpty && b.textEn.split(PageBlock.listSeparator).length != 2;

@@ -880,14 +880,20 @@ bool _isCompactStructuredBlock(PageBlock x) => switch (x.type) {
     };
 
 String? _formatCompactBlock(PageBlock x, FeatureSettings f, _PublicSlugs slugs) {
-  final text = _bi(_clip(x.textAr.trim(), 400), _clip(x.textEn.trim(), 400));
   if (x.type == BlockTypes.donation) {
+    final d = x.donation;
+    final notes = _bi(_clip(d.notesAr, 400), _clip(d.notesEn, 400));
+    final warning = _bi(_clip(d.warningAr, 200), _clip(d.warningEn, 200));
     return '- Donations:'
-        '${x.account.trim().isNotEmpty ? ' account ${x.account.trim()};' : ''}'
-        '${x.instapay.trim().isNotEmpty ? ' InstaPay ${x.instapay.trim()};' : ''}'
-        '${x.wallet.trim().isNotEmpty ? ' mobile wallet ${x.wallet.trim()};' : ''}'
-        '${text.isNotEmpty ? ' $text' : ''}';
+        '${d.bank.isNotEmpty ? ' bank ${d.bank};' : ''}'
+        '${d.account.isNotEmpty ? ' account ${d.account};' : ''}'
+        '${d.iban.isNotEmpty ? ' IBAN ${d.iban};' : ''}'
+        '${d.instapay.isNotEmpty ? ' InstaPay ${d.instapay};' : ''}'
+        '${d.wallet.isNotEmpty ? ' mobile wallet ${d.wallet};' : ''}'
+        '${notes.isNotEmpty ? ' $notes' : ''}'
+        '${warning.isNotEmpty ? ' ($warning)' : ''}';
   }
+  final text = _bi(_clip(x.textAr.trim(), 400), _clip(x.textEn.trim(), 400));
   if (!isPageBlockVisible(x, features: f, pageSlugs: slugs.pages, categorySlugs: slugs.categories)) {
     return null;
   }

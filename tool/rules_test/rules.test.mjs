@@ -1884,6 +1884,55 @@ describe('ADR-027: custom categories, their items and custom pages', () => {
     await assertFails(updateDoc(doc(ed, 'pages', 'big'), { blocks: [block({ type: 'nope' })] }));
   });
 
+  test('P18-10: 20 worst-case U+001E-packed structured donation blocks stay under 1,000-expression budget', async () => {
+    const ed = db(EDITOR);
+    const packedAccount = `${'A'.repeat(120)}\u001e${'B'.repeat(80)}\u001e${'I'.repeat(38)}`;
+    const packedTextAr = `${'ن'.repeat(3499)}\u001e${'ت'.repeat(500)}`;
+    const packedTextEn = `${'n'.repeat(3499)}\u001e${'w'.repeat(500)}`;
+    const twentyDonations = Array.from({ length: 20 }, () => block({
+      type: 'donation',
+      textAr: packedTextAr,
+      textEn: packedTextEn,
+      account: packedAccount,
+      instapay: 'p'.repeat(80),
+      wallet: 'W'.repeat(30),
+    }));
+    assert.equal(packedAccount.length, 240);
+    assert.equal(packedTextAr.length, 4000);
+    assert.equal(twentyDonations.length, 20);
+    await assertSucceeds(setDoc(doc(ed, 'pages', 'p18-10-worst'), page({
+      slug: 'p18-10-donations-worst',
+      blocks: twentyDonations,
+    })));
+    await assertSucceeds(updateDoc(doc(ed, 'pages', 'p18-10-worst'), {
+      blocks: [block({
+        type: 'donation',
+        account: 'ACCOUNT-PLACEHOLDER\u001eSample Bank\u001eXX00-PLACEHOLDER',
+        instapay: 'example@instapay.test',
+        wallet: 'WALLET-PLACEHOLDER',
+        textAr: 'ملاحظات\u001eتنبيه رسمي',
+        textEn: 'Notes\u001eOfficial warning',
+      })],
+    }));
+    await assertSucceeds(updateDoc(doc(ed, 'pages', 'p18-10-worst'), {
+      blocks: [block({
+        type: 'donation',
+        textAr: 'ن'.repeat(4000),
+        textEn: 'n'.repeat(4000),
+      })],
+    }));
+    for (const bad of [
+      { blocks: [block({ type: 'donation', account: `${'A'.repeat(121)}\u001e${'B'.repeat(80)}\u001e${'I'.repeat(38)}` })] },
+      { blocks: [block({ type: 'donation', instapay: 'p'.repeat(81) })] },
+      { blocks: [block({ type: 'donation', wallet: 'W'.repeat(31) })] },
+      { blocks: [block({ type: 'donation', textAr: `${'ن'.repeat(3500)}\u001e${'ت'.repeat(500)}` })] },
+      { blocks: [block({ type: 'donation', textAr: `${'ن'.repeat(4000)}\u001eت` })] },
+      { blocks: [block({ type: 'donation', textEn: `${'n'.repeat(4000)}\u001ew` })] },
+    ]) {
+      await assertFails(setDoc(doc(ed, 'pages', 'p18-10-bad'), page(bad)));
+    }
+  });
+
   test('#164: entries and pages allow optional Timestamp startsAt/endsAt and stay under 1,000 expressions with 20 complex blocks', async () => {
     const ed = db(EDITOR);
     const start = Timestamp.fromDate(new Date('2026-12-01T08:00:00Z'));

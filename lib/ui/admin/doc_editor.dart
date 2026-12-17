@@ -21,7 +21,7 @@ import '../../domain/assistant_settings.dart'
         parseAssistantInstructions;
 import '../../domain/cairo_time.dart';
 import '../../domain/custom_content.dart'
-    show BlockTypes, CustomPage, ListStyles, PageBlock, PagePlacements, listBlockMaxItems;
+    show BlockTypes, CustomPage, ListStyles, PageBlock, PageDonationData, PagePlacements, listBlockMaxItems;
 import '../../domain/features.dart' show FeatureSettings;
 import '../../domain/item_detail.dart' show facilityHasDetailContent;
 import '../../domain/media.dart';
@@ -4493,8 +4493,41 @@ class _Row {
         bodyEn: parsed?.bodyEn ?? '',
       );
     }
+    if (blockType == BlockTypes.donation) {
+      r._applyDonationData(PageBlock.fromMap(data)?.donation);
+    }
     r.initial.addAll(r.collect());
     return r;
+  }
+
+  void _applyDonationData(PageDonationData? d) {
+    if (d == null) return;
+    text['bank']?.text = d.bank;
+    text['account']?.text = d.account;
+    text['iban']?.text = d.iban;
+    text['textAr']?.text = d.notesAr;
+    text['textEn']?.text = d.notesEn;
+    text['warningAr']?.text = d.warningAr;
+    text['warningEn']?.text = d.warningEn;
+  }
+
+  Map<String, dynamic> _collectDonation(bool englishEnabled) {
+    final initBlock = englishEnabled ? null : PageBlock.fromMap(initial);
+    final initNotesEn = initBlock?.isDonation == true
+        ? initBlock!.donation.notesEn
+        : (initial['textEn']?.toString() ?? '');
+    final initWarningEn = initBlock?.isDonation == true ? initBlock!.donation.warningEn : '';
+    return PageBlock.donation((
+      bank: text['bank']?.text ?? '',
+      account: text['account']?.text ?? '',
+      iban: text['iban']?.text ?? '',
+      instapay: text['instapay']?.text ?? '',
+      wallet: text['wallet']?.text ?? '',
+      notesAr: text['textAr']?.text ?? '',
+      notesEn: englishEnabled ? (text['textEn']?.text ?? '') : initNotesEn,
+      warningAr: text['warningAr']?.text ?? '',
+      warningEn: englishEnabled ? (text['warningEn']?.text ?? '') : initWarningEn,
+    )).toMap();
   }
 
   Map<String, dynamic> collect({bool englishEnabled = true}) {
@@ -4517,6 +4550,9 @@ class _Row {
         summaryEn: englishEnabled ? d.summaryEnCtrl.text : d.initialSummaryEn,
         bodyEn: englishEnabled ? d.bodyEnCtrl.text : d.initialBodyEn,
       ).toMap();
+    }
+    if (blockType == BlockTypes.donation) {
+      return _collectDonation(englishEnabled);
     }
     final out = <String, dynamic>{};
     for (final f in fields) {
@@ -4808,16 +4844,19 @@ String? blockSnippetSummary({
       }
     }
   } else if (type == BlockTypes.donation) {
-    if (textAr.trim().isNotEmpty) {
-      raw = textAr;
-    } else if (textEn.trim().isNotEmpty) {
-      raw = textEn;
-    } else if (account.trim().isNotEmpty) {
-      raw = account;
-    } else if (instapay.trim().isNotEmpty) {
-      raw = instapay;
-    } else if (wallet.trim().isNotEmpty) {
-      raw = wallet;
+    final d = PageBlock(
+      type: BlockTypes.donation,
+      textAr: textAr,
+      textEn: textEn,
+      account: account,
+      instapay: instapay,
+      wallet: wallet,
+    ).donation;
+    for (final v in [d.notesAr, d.notesEn, d.bank, d.account, d.iban, d.instapay, d.wallet, d.warningAr, d.warningEn]) {
+      if (v.isNotEmpty) {
+        raw = v;
+        break;
+      }
     }
   } else {
     for (final v in [textAr, textEn, account, instapay, wallet, url]) {

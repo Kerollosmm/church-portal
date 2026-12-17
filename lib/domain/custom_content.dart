@@ -434,6 +434,8 @@ class BlockTypes {
 const pageMaxBlocks = 20;
 const blockTextMax = 4000;
 const blockAccountMax = 120, blockInstapayMax = 80, blockWalletMax = 30;
+const blockBankMax = 80, blockIbanMax = 38, blockAccountPackedMax = 240;
+const blockWarningMax = 500;
 const listBlockMaxItems = 20;
 const listItemMax = 200;
 const detailsSummaryMax = 200;
@@ -452,6 +454,24 @@ typedef PageListItem = ({String ar, String en});
 
 /// Bilingual summary and body of a [BlockTypes.details] block.
 typedef PageDetailsData = ({String summaryAr, String summaryEn, String bodyAr, String bodyEn});
+
+/// Structured fields of a [BlockTypes.donation] block (ADR-225).
+///
+/// Extra fields (`bank`, `iban`, `warningAr`, `warningEn`) are packed into
+/// existing `PageBlock` slots using U+001E ([PageBlock.listSeparator]) so
+/// `firestore.rules` `validPageBlock` stays a single regex (0 extra rules
+/// expressions). Legacy unpacked donation blocks decode cleanly as fallback.
+typedef PageDonationData = ({
+  String bank,
+  String account,
+  String iban,
+  String instapay,
+  String wallet,
+  String notesAr,
+  String notesEn,
+  String warningAr,
+  String warningEn,
+});
 
 /// One block of a custom page. Unused fields are ''.
 class PageBlock {
@@ -510,6 +530,48 @@ class PageBlock {
       type: BlockTypes.details,
       textAr: (sAr.isEmpty && bAr.isEmpty) ? '' : '$sAr$listSeparator$bAr',
       textEn: (sEn.isEmpty && bEn.isEmpty) ? '' : '$sEn$listSeparator$bEn',
+    );
+  }
+
+  static String _cleanPacked(String raw) =>
+      raw.replaceAll(separator, '').replaceAll(listSeparator, '').trim();
+
+  static String _packOptionalTail(String head, String tail) =>
+      tail.isEmpty ? head : '$head$listSeparator$tail';
+
+  static (String, String) _unpackPair(String raw) {
+    if (raw.isEmpty) return ('', '');
+    final idx = raw.indexOf(listSeparator);
+    if (idx == -1) return (raw.replaceAll(separator, '').trim(), '');
+    final first = raw.substring(0, idx).replaceAll(separator, '').trim();
+    final second = raw.substring(idx + 1).replaceAll(listSeparator, '').replaceAll(separator, '').trim();
+    return (first, second);
+  }
+
+  /// Builds a structured [BlockTypes.donation] block from [data] (ADR-225).
+  ///
+  /// When `bank`, `iban`, `warningAr`, and `warningEn` are all empty, the
+  /// encoded form omits U+001E and stays byte-identical to legacy donation
+  /// blocks.
+  factory PageBlock.donation(PageDonationData data) {
+    final bank = _cleanPacked(data.bank);
+    final acc = _cleanPacked(data.account);
+    final iban = _cleanPacked(data.iban);
+    final instapay = _cleanPacked(data.instapay);
+    final wallet = _cleanPacked(data.wallet);
+    final notesAr = _cleanPacked(data.notesAr);
+    final notesEn = _cleanPacked(data.notesEn);
+    final warningAr = _cleanPacked(data.warningAr);
+    final warningEn = _cleanPacked(data.warningEn);
+    final packedAccount =
+        (bank.isEmpty && iban.isEmpty) ? acc : '$acc$listSeparator$bank$listSeparator$iban';
+    return PageBlock(
+      type: BlockTypes.donation,
+      textAr: _packOptionalTail(notesAr, warningAr),
+      textEn: _packOptionalTail(notesEn, warningEn),
+      account: packedAccount,
+      instapay: instapay,
+      wallet: wallet,
     );
   }
 
@@ -607,15 +669,61 @@ class PageBlock {
     return null;
   }
 
+  /// Decoded structured fields for a [BlockTypes.donation] block (ADR-225).
+  ///
+  /// Legacy unpacked blocks (without U+001E) decode cleanly with `bank`,
+  /// `iban`, `warningAr`, and `warningEn` empty.
+  PageDonationData get donation {
+    if (type != BlockTypes.donation) {
+      return (
+        bank: '',
+        account: '',
+        iban: '',
+        instapay: '',
+        wallet: '',
+        notesAr: '',
+        notesEn: '',
+        warningAr: '',
+        warningEn: '',
+      );
+    }
+    final accParts = account.split(listSeparator);
+    final acc = accParts.isNotEmpty ? accParts[0].replaceAll(separator, '').trim() : '';
+    final bank = accParts.length > 1 ? accParts[1].replaceAll(separator, '').trim() : '';
+    final iban = accParts.length > 2 ? accParts[2].replaceAll(separator, '').trim() : '';
+    final (notesAr, warningAr) = _unpackPair(textAr);
+    final (notesEn, warningEn) = _unpackPair(textEn);
+    return (
+      bank: bank,
+      account: acc,
+      iban: iban,
+      instapay: instapay.trim(),
+      wallet: wallet.trim(),
+      notesAr: notesAr,
+      notesEn: notesEn,
+      warningAr: warningAr,
+      warningEn: warningEn,
+    );
+  }
+
+  bool get _isDonationEmpty {
+    final d = donation;
+    return d.bank.isEmpty &&
+        d.account.isEmpty &&
+        d.iban.isEmpty &&
+        d.instapay.isEmpty &&
+        d.wallet.isEmpty &&
+        d.notesAr.isEmpty &&
+        d.notesEn.isEmpty &&
+        d.warningAr.isEmpty &&
+        d.warningEn.isEmpty;
+  }
+
   /// Nothing to show (e.g. a button without a link, an empty paragraph).
   bool get isEmpty => switch (type) {
         BlockTypes.image => url.isEmpty,
         BlockTypes.button || BlockTypes.link => url.isEmpty,
-        BlockTypes.donation => account.trim().isEmpty &&
-            instapay.trim().isEmpty &&
-            wallet.trim().isEmpty &&
-            textAr.trim().isEmpty &&
-            textEn.trim().isEmpty,
+        BlockTypes.donation => _isDonationEmpty,
         BlockTypes.list => listItems.isEmpty,
         BlockTypes.details => resolveDetails(isAr: true) == null,
         _ => textAr.trim().isEmpty && textEn.trim().isEmpty,
