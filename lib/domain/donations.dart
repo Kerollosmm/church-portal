@@ -177,6 +177,27 @@ class DonationCategory implements Hideable {
 List<DonationCategory> publicDonationCategories(Iterable<DonationCategory> all) =>
     publicItems(all.where((c) => c.isUsable));
 
+bool _hasOversizedMethodFields(DonationMethod m) =>
+    m.labelAr.length > donationMethodLabelMax ||
+    m.labelEn.length > donationMethodLabelMax ||
+    m.value.length > donationMethodValueMax ||
+    m.iban.length > donationMethodIbanMax ||
+    m.notesAr.length > donationMethodNotesMax ||
+    m.notesEn.length > donationMethodNotesMax;
+
+String? _validateSingleDonationMethod(Object? item) {
+  if (item is String && item.length > donationMethodEncodedMax) {
+    return 'donationMethodTooLong';
+  }
+  final method = DonationMethod.fromStored(item);
+  if (method == null) return 'donationMethodInvalid';
+  if (_hasOversizedMethodFields(method)) return 'donationMethodFieldTooLong';
+  if (method.encode().length > donationMethodEncodedMax) {
+    return 'donationMethodTooLong';
+  }
+  return null;
+}
+
 /// Validates raw `methods` field from Firestore or the admin form.
 /// Returns an error key or `null` if valid.
 String? validateDonationMethods(Object? rawMethods) {
@@ -184,22 +205,8 @@ String? validateDonationMethods(Object? rawMethods) {
   if (rawMethods is! List) return 'invalid';
   if (rawMethods.length > donationMaxMethods) return 'donationMethodsTooMany';
   for (final item in rawMethods) {
-    if (item is String && item.length > donationMethodEncodedMax) {
-      return 'donationMethodTooLong';
-    }
-    final method = DonationMethod.fromStored(item);
-    if (method == null) return 'donationMethodInvalid';
-    if (method.labelAr.length > donationMethodLabelMax ||
-        method.labelEn.length > donationMethodLabelMax ||
-        method.value.length > donationMethodValueMax ||
-        method.iban.length > donationMethodIbanMax ||
-        method.notesAr.length > donationMethodNotesMax ||
-        method.notesEn.length > donationMethodNotesMax) {
-      return 'donationMethodFieldTooLong';
-    }
-    if (method.encode().length > donationMethodEncodedMax) {
-      return 'donationMethodTooLong';
-    }
+    final err = _validateSingleDonationMethod(item);
+    if (err != null) return err;
   }
   return null;
 }
