@@ -27,6 +27,7 @@ export const DEFAULT_DEFERRED_MODULES = [
   'data/app_check_providers.dart',
   'ui/pages/contact_page.dart',
   'ui/pages/custom_page.dart',
+  'ui/pages/donations_page.dart',
   'ui/pages/education_page.dart',
   'ui/pages/item_detail_page.dart',
   'ui/pages/mass_schedule_page.dart',

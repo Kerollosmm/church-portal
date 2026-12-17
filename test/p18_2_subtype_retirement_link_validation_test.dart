@@ -231,11 +231,12 @@ void main() {
       expect(canonicalRoute('/activities/?day=1#top', preserveQuery: true), '/church-activities?day=1#top');
       expect(canonicalRoute('/priests'), '/about');
       expect(canonicalRoute('/notices'), '/notifications');
-      expect(canonicalRoute('/donations?lang=en', preserveQuery: true), '/page/donations?lang=en');
+      expect(canonicalRoute('/donations?lang=en', preserveQuery: true), '/donations?lang=en');
       expect(canonicalRoute('/readings/2026-12-15'), '/readings/2026-12-15');
       expect(canonicalRoute('/church-education/m1/'), '/church-education/m1');
       expect(canonicalRoute('/about/priests/p1'), '/about/priests/p1');
-      expect(canonicalRoute('/page/donations'), '/page/donations');
+      expect(canonicalRoute('/donations'), '/donations');
+      expect(canonicalRoute('/page/youth-guide'), '/page/youth-guide');
       expect(canonicalRoute('/section/youth-trips/'), '/section/youth-trips');
 
       for (final bad in const [
@@ -266,15 +267,15 @@ void main() {
       const fActivitiesOff = FeatureSettings(sections: {Sections.activities: false});
       const fPushOff = FeatureSettings(pushSettings: PushSettings(enabled: false));
       const fPagesOff = FeatureSettings(sections: {Sections.customPages: false});
-      const pages = [CustomPage(id: 'p1', slug: 'donations', titleAr: 'التبرعات')];
+      const pages = [CustomPage(id: 'p1', slug: 'youth-guide', titleAr: 'دليل الشباب')];
       const cats = [CustomCategory(id: 'c1', slug: 'youth', nameAr: 'الشباب')];
 
       expect(resolvePublicLink('/activities', features: fActivitiesOff), isNull);
       expect(resolvePublicLink('/notices', features: fPushOff), isNull);
-      expect(resolvePublicLink('/donations', features: fPagesOff, pages: pages), isNull);
-      expect(resolvePublicLink('/donations', features: FeatureSettings.defaults, pages: const []), isNull);
-      expect(resolvePublicLink('/donations?lang=en', features: FeatureSettings.defaults, pages: pages),
-          '/page/donations?lang=en');
+      expect(resolvePublicLink('/page/youth-guide', features: fPagesOff, pages: pages), isNull);
+      expect(resolvePublicLink('/page/youth-guide', features: FeatureSettings.defaults, pages: const []), isNull);
+      expect(resolvePublicLink('/donations?lang=en', features: FeatureSettings.defaults, pages: const []),
+          '/donations?lang=en');
       expect(resolvePublicLink('/clinics', features: FeatureSettings.defaults), isNull);
       expect(resolvePublicLink('/admin', features: FeatureSettings.defaults), isNull);
       expect(resolvePublicLink('/section/youth/', features: FeatureSettings.defaults, categories: cats),
@@ -381,7 +382,7 @@ void main() {
       expect(bannerCta, findsNothing);
     });
 
-    testWidgets('HomePage banner canonicalizes /donations to /page/donations when page exists and hides when missing',
+    testWidgets('HomePage banner resolves /page/youth-guide when page exists and hides when missing',
         (tester) async {
       final bannerFinder = find.byKey(const ValueKey('home-banner'));
       final bannerCta = find.descendant(of: bannerFinder, matching: find.text('اعرف المزيد'));
@@ -391,23 +392,23 @@ void main() {
         tester,
         features: const FeatureSettings(
           bannerEnabled: true,
-          bannerAr: 'دعم الكنيسة',
-          bannerLink: '/donations',
+          bannerAr: 'دليل الشباب',
+          bannerLink: '/page/youth-guide',
         ),
         pages: const [],
       );
-      expect(find.text('دعم الكنيسة'), findsOneWidget);
+      expect(find.text('دليل الشباب'), findsOneWidget);
       expect(bannerCta, findsNothing);
 
-      // Existing public page -> CTA shown and navigates to canonical /page/donations.
+      // Existing public page -> CTA shown and navigates to /page/youth-guide.
       await pumpHomeBanner(
         tester,
         features: const FeatureSettings(
           bannerEnabled: true,
-          bannerAr: 'دعم الكنيسة',
-          bannerLink: '/donations',
+          bannerAr: 'دليل الشباب',
+          bannerLink: '/page/youth-guide',
         ),
-        pages: const [CustomPage(id: 'p1', slug: 'donations', titleAr: 'التبرعات')],
+        pages: const [CustomPage(id: 'p1', slug: 'youth-guide', titleAr: 'دليل الشباب')],
       );
       expect(bannerCta, findsOneWidget);
       await tester.ensureVisible(bannerCta);

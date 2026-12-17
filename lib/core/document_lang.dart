@@ -56,6 +56,7 @@ String? routeTitleKeyForPath(String path) {
     '/church-education' => 'education',
     '/church-activities' => 'activities',
     '/public-services' => 'publicServices',
+    '/donations' => 'donations',
     '/contact' => 'contact',
     '/search' => 'search',
     '/notifications' || '/notifications/battery' => 'notifications',
@@ -117,6 +118,10 @@ const _staticRouteHeadMeta = <String, (String, String)>{
   '/public-services': (
     'الخدمات العامة',
     'الخدمات المجتمعية والعامة المقدمة من الكنيسة: الحضانة، القاعات، المكتبة، والخدمات الطبية.',
+  ),
+  '/donations': (
+    'التبرعات والعشور',
+    'طرق ووسائل التبرع الرسمية لكنيسة القديسين مكسيموس ودوماديوس والقوي الأنبا موسى الأسود.',
   ),
   '/contact': (
     'التواصل والخريطة',

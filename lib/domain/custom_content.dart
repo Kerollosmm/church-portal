@@ -86,6 +86,7 @@ const _knownExactRoutes = <String>{
   '/church-education',
   '/church-activities',
   '/public-services',
+  '/donations',
   '/contact',
   '/search',
   '/notifications',
@@ -109,7 +110,7 @@ String _canonicalInternalPath(String path) => switch (path) {
       '/activities' => '/church-activities',
       '/priests' => '/about',
       '/notices' => '/notifications',
-      '/donations' => '/page/donations',
+      '/page/donations' => '/donations',
       _ => path,
     };
 

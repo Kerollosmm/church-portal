@@ -9,6 +9,7 @@ import 'ui/pages/assistant_page.dart';
 import 'ui/pages/category_page.dart';
 import 'ui/pages/contact_page.dart';
 import 'ui/pages/custom_page.dart';
+import 'ui/pages/donations_page.dart';
 import 'ui/pages/education_page.dart';
 import 'ui/pages/item_detail_page.dart';
 import 'ui/pages/mass_schedule_page.dart';
@@ -62,6 +63,8 @@ Widget categoryPage({required String slug, String? highlightId}) =>
     _syncDeferred('category_page', (_) => CategoryPage(slug: slug, highlightId: highlightId));
 Widget customPage({required String slug}) =>
     _syncDeferred('custom_page', (_) => CustomPageView(slug: slug));
+Widget donationsPage({String? initialCategoryId}) =>
+    _syncDeferred('donations_page', (_) => DonationsPage(initialCategoryId: initialCategoryId));
 Widget notificationHealthPage() =>
     _syncDeferred('notification_health_page', (_) => const NotificationHealthPage());
 Widget readingsPage({required String dateIso, String? initialTab}) =>

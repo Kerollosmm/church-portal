@@ -16,6 +16,7 @@ const Map<String, List<String>> _strings = {
   'education': ['التربية الكنسية', 'Church education'],
   'activities': ['الأنشطة', 'Activities'],
   'publicServices': ['الخدمات العامة', 'Public services'],
+  'donations': ['التبرعات', 'Donations'],
   'contact': ['تواصل معنا', 'Contact us'],
   'ask': ['اسأل الكنيسة', 'Ask the church'],
   'news': ['الأخبار والإعلانات', 'Parish news'],
