@@ -659,10 +659,10 @@ class _AppShellState extends ConsumerState<AppShell> {
     // Dynamic nav max width so that AppBar.title is guaranteed enough width
     // for tabSpace + readable title slot across 1024px–1400px, avoiding clipping or starvation.
     final otherActionsWidth = 54.0 /* search */ +
-        (showBarLang ? 54.0 : 0.0) + (showMass ? (wide ? 166.0 : 54.0) : 0.0) + (wide ? 32.0 : 10.0);
-    final minTitleSlot = tabSpace + 200.0;
+        (showBarLang ? 54.0 : 0.0) + (showMass ? (context.isAr ? 250.0 : 166.0) : 0.0) + 32.0;
+    final minTitleSlot = tabSpace + (width >= 1300 ? 100.0 : 200.0);
     final maxNavWidth = wide
-        ? (width - titleSpacingVal - minTitleSlot - otherActionsWidth).clamp(200.0, width * 0.6)
+        ? (width - titleSpacingVal - minTitleSlot - otherActionsWidth).clamp(200.0, width * 0.64)
         : 0.0;
 
     final mainBarH = (wide ? 76.0 : 64.0) * textScale.clamp(1.0, 1.45);

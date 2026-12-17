@@ -1036,17 +1036,23 @@ class FirestoreRepository implements ContentRepository {
   /// looks like "this does not exist" (ADR-223).
   Stream<List<T>> _custom<T>(String name, T Function(String, Map<String, dynamic>) f) {
     final col = _publicQuery(name);
-    var hasForwardedNonEmpty = false;
-    final raw = col.snapshots(includeMetadataChanges: true).where((snap) {
-      final skip = hasForwardedNonEmpty && snap.docChanges.isEmpty && !snap.metadata.isFromCache;
-      if (!skip && snap.docs.any((d) => !isSoftDeleted(d.data()))) {
-        hasForwardedNonEmpty = true;
-      }
-      return !skip;
-    }).map((snap) => (
-          value: _docs(snap, f),
-          isFromCache: snap.metadata.isFromCache,
-        ));
+    List<T>? cachedDocs;
+    var settled = false, fromServer = false;
+    final source = col.snapshots(includeMetadataChanges: true).where((snap) => !settled || snap.docChanges.isNotEmpty).map((snap) {
+      final docs = (snap.docChanges.isEmpty && cachedDocs != null) ? cachedDocs! : _docs(snap, f);
+      cachedDocs = docs;
+      if (!snap.metadata.isFromCache) fromServer = true;
+      return (value: docs, provisional: snap.metadata.isFromCache, changed: snap.docChanges.isNotEmpty);
+    });
+    final raw = settleFirst<List<T>>(
+      source: source,
+      patience: customPatience,
+      isOffline: isOffline,
+      isNonEmpty: (list) => list.isNotEmpty,
+    ).map((list) {
+      if (fromServer || list.isNotEmpty) settled = true;
+      return (value: list, isFromCache: !fromServer);
+    });
     return guardTimeSensitive<T>(
       raw: raw,
       gate: _gate,
