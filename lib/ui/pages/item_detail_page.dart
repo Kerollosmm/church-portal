@@ -583,22 +583,37 @@ class _DetailView extends ConsumerWidget {
         ],
         if (gallery.isNotEmpty) ...[
           SectionTitle(context.tr('photos'), icon: Icons.photo_library_outlined),
-          Wrap(spacing: 10, runSpacing: 10, children: [
-            for (var i = 0; i < gallery.length; i++)
-              ItemImage(
-                key: ValueKey('galleryThumb-$i'),
-                image: gallery[i],
-                size: 104,
-                circle: false,
-                label: context.tr('photoOf', {'n': localDigits(context, '${i + 1}'), 's': e.title}),
-                placeholder: Container(
-                  width: 104,
-                  height: 104,
-                  decoration: BoxDecoration(color: context.pal.surfaceAlt, borderRadius: BorderRadius.circular(kIconTileRadius)),
-                  child: Icon(Icons.image_outlined, color: primary),
+          Builder(builder: (context) {
+            final labels = [
+              for (var i = 0; i < gallery.length; i++)
+                context.tr('photoOf', {'n': localDigits(context, '${i + 1}'), 's': e.title}),
+            ];
+            return Wrap(spacing: 10, runSpacing: 10, children: [
+              for (var i = 0; i < gallery.length; i++)
+                ItemImage(
+                  key: ValueKey('galleryThumb-$i'),
+                  image: gallery[i],
+                  size: 104,
+                  circle: false,
+                  label: labels[i],
+                  onTap: () => showImageViewer(
+                    context,
+                    gallery[i],
+                    loader: ref.read(mediaRepositoryProvider)?.load,
+                    label: labels[i],
+                    gallery: gallery,
+                    galleryLabels: labels,
+                    initialIndex: i,
+                  ),
+                  placeholder: Container(
+                    width: 104,
+                    height: 104,
+                    decoration: BoxDecoration(color: context.pal.surfaceAlt, borderRadius: BorderRadius.circular(kIconTileRadius)),
+                    child: Icon(Icons.image_outlined, color: primary),
+                  ),
                 ),
-              ),
-          ]),
+            ]);
+          }),
         ],
         if (contacts.isNotEmpty || note.isNotEmpty) ...[
           SectionTitle(context.tr('contactRegister'), icon: Icons.call_rounded),

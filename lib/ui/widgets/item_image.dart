@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart' show SynchronousFuture, kIsWeb;
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -12,6 +13,7 @@ import '../../core/theme.dart';
 import '../../data/media_repository.dart';
 import '../../data/url_image_cache.dart';
 import '../../domain/media.dart';
+import '../../domain/rules.dart' show toArabicDigits;
 import '../../state/providers.dart';
 
 typedef MediaLoader = Future<Uint8List?> Function(String mediaId);
@@ -366,6 +368,7 @@ class EnlargeableImage extends StatefulWidget {
   final bool enlargeOnTap;
   final bool circle;
   final double radius;
+  final VoidCallback? onTap;
   final Widget Function(BuildContext context, ValueChanged<bool> onErrorChanged) builder;
 
   const EnlargeableImage({
@@ -377,6 +380,7 @@ class EnlargeableImage extends StatefulWidget {
     this.loader,
     this.circle = false,
     this.radius = 0,
+    this.onTap,
   });
 
   @override
@@ -412,7 +416,8 @@ class _EnlargeableImageState extends State<EnlargeableImage> {
           customBorder: widget.circle
               ? const CircleBorder()
               : RoundedRectangleBorder(borderRadius: BorderRadius.circular(widget.radius)),
-          onTap: () => showImageViewer(context, widget.image, loader: widget.loader, label: widget.label),
+          onTap: widget.onTap ??
+              () => showImageViewer(context, widget.image, loader: widget.loader, label: widget.label),
           child: child,
         ),
       ),
@@ -436,6 +441,9 @@ class ItemImage extends ConsumerWidget {
   /// Tap opens a larger view.
   final bool enlargeOnTap;
 
+  /// Optional custom tap handler (e.g. opening a multi-photo gallery viewer).
+  final VoidCallback? onTap;
+
   /// Alignment within the frame (use [kPortraitAlignment] for portraits).
   final AlignmentGeometry alignment;
 
@@ -448,6 +456,7 @@ class ItemImage extends ConsumerWidget {
     this.radius = 12,
     this.label = '',
     this.enlargeOnTap = true,
+    this.onTap,
     this.alignment = Alignment.center,
   });
 
@@ -464,6 +473,7 @@ class ItemImage extends ConsumerWidget {
       loader: loader,
       label: alt,
       enlargeOnTap: enlargeOnTap,
+      onTap: onTap,
       circle: circle,
       radius: radius,
       builder: (context, onErrorChanged) {
@@ -488,19 +498,39 @@ class ItemImage extends ConsumerWidget {
   }
 }
 
-/// Full-size view of an image (pinch / scroll or single-pointer buttons to zoom).
-Future<void> showImageViewer(BuildContext context, MediaImage image, {MediaLoader? loader, String label = ''}) =>
+/// Full-size view of one image or a swipeable [gallery] (pinch / scroll or
+/// single-pointer buttons to zoom, plus next/previous controls & counter).
+Future<void> showImageViewer(
+  BuildContext context,
+  MediaImage image, {
+  MediaLoader? loader,
+  String label = '',
+  List<MediaImage>? gallery,
+  List<String>? galleryLabels,
+  int initialIndex = 0,
+}) =>
     showDialog<void>(
       context: context,
       barrierColor: Colors.black87, // palette-exempt: photo viewer backdrop (neutral on every theme)
-      builder: (_) => _ImageViewerDialog(image: image, loader: loader, label: label),
+      builder: (_) => _ImageViewerDialog(
+        images: (gallery != null && gallery.isNotEmpty) ? gallery : [image],
+        labels: (gallery != null && gallery.isNotEmpty && galleryLabels != null) ? galleryLabels : [label],
+        initialIndex: initialIndex,
+        loader: loader,
+      ),
     );
 
 class _ImageViewerDialog extends StatefulWidget {
-  final MediaImage image;
+  final List<MediaImage> images;
+  final List<String> labels;
+  final int initialIndex;
   final MediaLoader? loader;
-  final String label;
-  const _ImageViewerDialog({required this.image, this.loader, required this.label});
+  const _ImageViewerDialog({
+    required this.images,
+    required this.labels,
+    required this.initialIndex,
+    this.loader,
+  });
 
   @override
   State<_ImageViewerDialog> createState() => _ImageViewerDialogState();
@@ -512,11 +542,17 @@ class _ImageViewerDialogState extends State<_ImageViewerDialog> {
   static const double _step = 0.5;
 
   final TransformationController _controller = TransformationController();
+  late final PageController _pageController;
+  late int _index;
   double _scale = _minScale;
+
+  bool get _hasGallery => widget.images.length > 1;
 
   @override
   void initState() {
     super.initState();
+    _index = widget.initialIndex.clamp(0, widget.images.length - 1);
+    _pageController = PageController(initialPage: _index);
     _controller.addListener(_onTransformChanged);
   }
 
@@ -533,94 +569,157 @@ class _ImageViewerDialogState extends State<_ImageViewerDialog> {
     if (mounted) setState(() => _scale = clamped);
   }
 
+  void _goToPage(int target) {
+    final clamped = target.clamp(0, widget.images.length - 1);
+    if (clamped == _index) return;
+    _setScale(_minScale);
+    _pageController.animateToPage(
+      clamped,
+      duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : const Duration(milliseconds: 220),
+      curve: Curves.easeOutCubic,
+    );
+  }
+
+  void _onPageChanged(int next) {
+    if (_scale > _minScale + 0.01) _setScale(_minScale);
+    if (mounted && _index != next) setState(() => _index = next);
+  }
+
+  String _labelAt(int i) => i < widget.labels.length ? widget.labels[i] : '';
+
   @override
   void dispose() {
     _controller.removeListener(_onTransformChanged);
     _controller.dispose();
+    _pageController.dispose();
     super.dispose();
+  }
+
+  Widget _buildImageSlide(int i) => InteractiveViewer(
+        transformationController: i == _index ? _controller : null,
+        minScale: _minScale,
+        maxScale: _maxScale,
+        child: Center(
+          child: MediaImageView(
+            image: widget.images[i],
+            loader: widget.loader,
+            fit: BoxFit.contain,
+            semanticLabel: _labelAt(i),
+            showRetryOnError: true,
+            placeholder: const SizedBox(
+              width: 120,
+              height: 120,
+              child: Icon(Icons.image_outlined, size: 64, color: Colors.white54), // palette-exempt: dark viewer backdrop
+            ),
+          ),
+        ),
+      );
+
+  Widget _toolBtn(String key, String tip, IconData icon, VoidCallback? onPressed) => IconButton.filledTonal(
+        key: Key(key),
+        style: IconButton.styleFrom(minimumSize: const Size(48, 48)),
+        tooltip: tip,
+        onPressed: onPressed,
+        icon: Icon(icon),
+      );
+
+  Widget _buildToolbar(BuildContext context) {
+    final canZoomOut = _scale > _minScale + 0.01;
+    final canZoomIn = _scale < _maxScale - 0.01;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: Colors.black54, // palette-exempt: photo viewer toolbar on dark backdrop
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          if (_hasGallery) ...[
+            _toolBtn('imageViewerPrev', context.pick('الصورة السابقة', 'Previous photo'),
+                Icons.navigate_before_rounded, _index > 0 ? () => _goToPage(_index - 1) : null),
+            const SizedBox(width: 2),
+          ],
+          _toolBtn('imageViewerZoomOut', context.pick('تصغير الصورة', 'Zoom out'),
+              Icons.zoom_out_rounded, canZoomOut ? () => _setScale(_scale - _step) : null),
+          const SizedBox(width: 2),
+          _toolBtn('imageViewerZoomReset', context.pick('إعادة ضبط التكبير', 'Reset zoom'),
+              Icons.restart_alt_rounded, canZoomOut ? () => _setScale(_minScale) : null),
+          const SizedBox(width: 2),
+          _toolBtn('imageViewerZoomIn', context.pick('تكبير الصورة', 'Zoom in'),
+              Icons.zoom_in_rounded, canZoomIn ? () => _setScale(_scale + _step) : null),
+          if (_hasGallery) ...[
+            const SizedBox(width: 2),
+            _toolBtn('imageViewerNext', context.pick('الصورة التالية', 'Next photo'),
+                Icons.navigate_next_rounded, _index < widget.images.length - 1 ? () => _goToPage(_index + 1) : null),
+          ],
+        ]),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    final canZoomOut = _scale > _minScale + 0.01;
-    final canZoomIn = _scale < _maxScale - 0.01;
-    final buttonStyle = IconButton.styleFrom(minimumSize: const Size(48, 48));
-    return Dialog(
-      backgroundColor: Colors.transparent,
-      insetPadding: const EdgeInsets.all(16),
-      child: Stack(children: [
-        InteractiveViewer(
-          transformationController: _controller,
-          minScale: _minScale,
-          maxScale: _maxScale,
-          child: Center(
-            child: MediaImageView(
-              image: widget.image,
-              loader: widget.loader,
-              fit: BoxFit.contain,
-              semanticLabel: widget.label,
-              showRetryOnError: true,
-              placeholder: const SizedBox(
-                  width: 120, height: 120, child: Icon(Icons.image_outlined, size: 64, color: Colors.white54)), // palette-exempt: on the black viewer backdrop
-            ),
-          ),
-        ),
-        PositionedDirectional(
-          top: 0,
-          end: 0,
-          child: IconButton.filled(
-            key: const Key('imageViewerClose'),
-            style: buttonStyle,
-            tooltip: context.tr('close'),
-            onPressed: () => Navigator.pop(context),
-            icon: const Icon(Icons.close),
-          ),
-        ),
-        Positioned(
-          left: 0,
-          right: 0,
-          bottom: 8,
-          child: Center(
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                color: Colors.black54, // palette-exempt: photo viewer toolbar on dark backdrop
-                borderRadius: BorderRadius.circular(999),
-              ),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    IconButton.filledTonal(
-                      key: const Key('imageViewerZoomOut'),
-                      style: buttonStyle,
-                      tooltip: context.pick('تصغير الصورة', 'Zoom out'),
-                      onPressed: canZoomOut ? () => _setScale(_scale - _step) : null,
-                      icon: const Icon(Icons.zoom_out_rounded),
+    final isRtl = Directionality.of(context) == TextDirection.rtl;
+    final zoomed = _scale > _minScale + 0.01;
+    final content = _hasGallery
+        ? PageView.builder(
+            key: const Key('imageViewerPageView'),
+            controller: _pageController,
+            physics: zoomed ? const NeverScrollableScrollPhysics() : null,
+            itemCount: widget.images.length,
+            onPageChanged: _onPageChanged,
+            itemBuilder: (_, i) => _buildImageSlide(i),
+          )
+        : _buildImageSlide(0);
+    final rawCounter = '${_index + 1} / ${widget.images.length}';
+    final counterText = context.isAr ? toArabicDigits(rawCounter) : rawCounter;
+    return CallbackShortcuts(
+      bindings: _hasGallery
+          ? {
+              const SingleActivator(LogicalKeyboardKey.arrowLeft): () => _goToPage(_index + (isRtl ? 1 : -1)),
+              const SingleActivator(LogicalKeyboardKey.arrowRight): () => _goToPage(_index + (isRtl ? -1 : 1)),
+            }
+          : const {},
+      child: Focus(
+        autofocus: true,
+        child: Dialog(
+          backgroundColor: Colors.transparent,
+          insetPadding: const EdgeInsets.all(16),
+          child: Stack(children: [
+            content,
+            if (_hasGallery)
+              PositionedDirectional(
+                top: 8, start: 8,
+                child: Semantics(
+                  liveRegion: true,
+                  child: DecoratedBox(
+                    key: const Key('imageViewerCounter'),
+                    decoration: BoxDecoration(
+                      color: Colors.black54, // palette-exempt: photo viewer counter pill on dark backdrop
+                      borderRadius: BorderRadius.circular(999),
                     ),
-                    const SizedBox(width: 4),
-                    IconButton.filledTonal(
-                      key: const Key('imageViewerZoomReset'),
-                      style: buttonStyle,
-                      tooltip: context.pick('إعادة ضبط التكبير', 'Reset zoom'),
-                      onPressed: canZoomOut ? () => _setScale(_minScale) : null,
-                      icon: const Icon(Icons.restart_alt_rounded),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                      child: Text(counterText,
+                          style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 13)),
                     ),
-                    const SizedBox(width: 4),
-                    IconButton.filledTonal(
-                      key: const Key('imageViewerZoomIn'),
-                      style: buttonStyle,
-                      tooltip: context.pick('تكبير الصورة', 'Zoom in'),
-                      onPressed: canZoomIn ? () => _setScale(_scale + _step) : null,
-                      icon: const Icon(Icons.zoom_in_rounded),
-                    ),
-                  ],
+                  ),
                 ),
               ),
+            PositionedDirectional(
+              top: 0, end: 0,
+              child: IconButton.filled(
+                key: const Key('imageViewerClose'),
+                style: IconButton.styleFrom(minimumSize: const Size(48, 48)),
+                tooltip: context.tr('close'),
+                onPressed: () => Navigator.pop(context),
+                icon: const Icon(Icons.close),
+              ),
             ),
-          ),
+            Positioned(left: 0, right: 0, bottom: 8, child: Center(child: _buildToolbar(context))),
+          ]),
         ),
-      ]),
+      ),
     );
   }
 }

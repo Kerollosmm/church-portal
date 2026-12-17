@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/motion_env.dart';
@@ -8,7 +9,9 @@ import '../../core/theme.dart';
 /// Wraps a destination card or section targeted by `?highlight=<id>`.
 ///
 /// When [highlighted] is true, scrolls itself into view and applies a brief
-/// warm accent ring/tint that fades away automatically.
+/// warm accent ring/tint that fades away automatically. Re-scrolls when
+/// late-loading upper sections expand the scrollable extent during the active
+/// window unless the user scrolls manually.
 class HighlightTarget extends StatefulWidget {
   final bool highlighted;
   final Widget child;
@@ -26,13 +29,23 @@ class HighlightTarget extends StatefulWidget {
 }
 
 class _HighlightTargetState extends State<HighlightTarget> {
-  bool _active = false;
+  static const int _maxRescrolls = 6, _maxTicks = 15; // 15 * 200ms = 3s active window
+  bool _active = false, _userScrolled = false, _scrollScheduled = false;
+  int _rescrollCount = 0, _ticks = 0;
+  double? _lastMaxExtent;
+  ScrollPosition? _scrollPosition;
   Timer? _timer;
 
   @override
   void initState() {
     super.initState();
     if (widget.highlighted) _trigger();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _attachScrollPosition();
   }
 
   @override
@@ -45,13 +58,44 @@ class _HighlightTargetState extends State<HighlightTarget> {
     }
   }
 
+  void _attachScrollPosition() {
+    final next = Scrollable.maybeOf(context)?.position;
+    if (next == _scrollPosition) return;
+    _scrollPosition?.removeListener(_onScrollPositionChanged);
+    _scrollPosition = next;
+    _lastMaxExtent = next != null && next.hasContentDimensions ? next.maxScrollExtent : null;
+    _scrollPosition?.addListener(_onScrollPositionChanged);
+  }
+
+  void _onScrollPositionChanged() {
+    if (_active && _scrollPosition?.userScrollDirection != ScrollDirection.idle) _userScrolled = true;
+  }
+
+  void _onTick(Timer timer) {
+    if (!mounted) { timer.cancel(); return; }
+    if (++_ticks >= _maxTicks) { timer.cancel(); setState(() => _active = false); return; }
+    _attachScrollPosition();
+    final pos = _scrollPosition;
+    if (_userScrolled || pos == null || !pos.hasContentDimensions) return;
+    if (pos.userScrollDirection != ScrollDirection.idle) { _userScrolled = true; return; }
+    final current = pos.maxScrollExtent, prev = _lastMaxExtent;
+    _lastMaxExtent = current;
+    if (prev != null && (current - prev).abs() > 24 && _rescrollCount < _maxRescrolls) {
+      _rescrollCount++;
+      _scheduleEnsureVisible();
+    }
+  }
+
   bool _skipAnimation(BuildContext context) => MotionEnv.isTest || MediaQuery.disableAnimationsOf(context);
 
-  void _trigger() {
-    _timer?.cancel();
-    _active = true;
+  void _scheduleEnsureVisible() {
+    if (_scrollScheduled) return;
+    _scrollScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
+      _scrollScheduled = false;
+      if (!mounted || !_active || _userScrolled) return;
+      _attachScrollPosition();
+      if (_scrollPosition?.hasContentDimensions ?? false) _lastMaxExtent = _scrollPosition!.maxScrollExtent;
       Scrollable.ensureVisible(
         context,
         duration: _skipAnimation(context) ? Duration.zero : const Duration(milliseconds: 350),
@@ -59,9 +103,13 @@ class _HighlightTargetState extends State<HighlightTarget> {
         alignment: 0.2,
       );
     });
-    _timer = Timer(const Duration(seconds: 3), () {
-      if (mounted) setState(() => _active = false);
-    });
+  }
+
+  void _trigger() {
+    _timer?.cancel();
+    _active = true; _userScrolled = false; _rescrollCount = 0; _ticks = 0;
+    _scheduleEnsureVisible();
+    _timer = Timer.periodic(const Duration(milliseconds: 200), _onTick);
   }
 
   void _clear() {
@@ -72,6 +120,7 @@ class _HighlightTargetState extends State<HighlightTarget> {
 
   @override
   void dispose() {
+    _scrollPosition?.removeListener(_onScrollPositionChanged);
     _timer?.cancel();
     super.dispose();
   }

@@ -377,13 +377,25 @@ test('replaceTagByAttr ignores HTML comments and every real-template shell has o
     });
     assert.ok(written.length >= 40);
 
+    const noIndexFiles = new Set([
+      path.join(buildDir, 'search.html'),
+      path.join(buildDir, 'notifications.html'),
+    ]);
     for (const entry of written) {
       const shell = fs.readFileSync(entry.file, 'utf8').replace(/<!--[\s\S]*?-->/g, '');
       const canonicalTags = [...shell.matchAll(/<link\b[^>]*\brel=(["'])canonical\1[^>]*\bhref=(["'])([^"']+)\2[^>]*>/gi)];
       const ogUrlTags = [...shell.matchAll(/<meta\b[^>]*\bproperty=(["'])og:url\1[^>]*\bcontent=(["'])([^"']+)\2[^>]*>/gi)];
-      assert.equal(canonicalTags.length, 1, `Expected 1 canonical tag in ${entry.file}`);
+      const robotsTags = [...shell.matchAll(/<meta\b[^>]*\bname=(["'])robots\1[^>]*\bcontent=(["'])([^"']+)\2[^>]*>/gi)];
       assert.equal(ogUrlTags.length, 1, `Expected 1 og:url tag in ${entry.file}`);
-      assert.equal(canonicalTags[0][3], ogUrlTags[0][3], `Canonical href mismatch in ${entry.file}`);
+      if (noIndexFiles.has(entry.file)) {
+        assert.equal(canonicalTags.length, 0, `Expected 0 canonical tags in noIndex shell ${entry.file}`);
+        assert.equal(robotsTags.length, 1, `Expected 1 robots tag in noIndex shell ${entry.file}`);
+        assert.equal(robotsTags[0][3], 'noindex');
+      } else {
+        assert.equal(canonicalTags.length, 1, `Expected 1 canonical tag in ${entry.file}`);
+        assert.equal(canonicalTags[0][3], ogUrlTags[0][3], `Canonical href mismatch in ${entry.file}`);
+        assert.equal(robotsTags.length, 0, `Unexpected robots tag in indexable shell ${entry.file}`);
+      }
     }
     assert.ok(fs.existsSync(path.join(buildDir, 'notifications.html')));
     assert.ok(fs.existsSync(path.join(buildDir, 'ask.html')));
@@ -460,5 +472,23 @@ test('verifyOgShellHtml rejects unapproved og:image hosts and missing og:image d
   assert.throws(
     () => verifyOgShellHtml(missingDimsHtml, 'https://maximos-domadios-church.web.app/'),
     /og:image dimensions/i
+  );
+});
+
+test('noIndex shells emit robots noindex, omit canonical, and pass verification', () => {
+  const html = rewriteHeadMeta(SAMPLE_INDEX_HTML, {
+    title: 'البحث — كنيسة القديسين',
+    description: 'ابحث في محتوى الكنيسة.',
+    url: 'https://maximos-domadios-church.web.app/search',
+    image: 'https://maximos-domadios-church.web.app/og-image.jpg',
+    noIndex: true,
+  });
+  assert.doesNotMatch(html, /rel="canonical"/i);
+  assert.match(html, /<meta name="robots" content="noindex">/i);
+  verifyOgShellHtml(html, 'https://maximos-domadios-church.web.app/search', { noIndex: true });
+
+  assert.throws(
+    () => verifyOgShellHtml(SAMPLE_INDEX_HTML, 'https://maximos-domadios-church.web.app/', { noIndex: true }),
+    /canonical|noindex/i
   );
 });
