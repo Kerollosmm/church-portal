@@ -1066,8 +1066,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(AlertDialog), findsOneWidget);
 
-      // Re-entering via another nav tap while dialog is open must not spawn a second dialog.
-      await tester.tap(find.byKey(const ValueKey('nav-liturgies')), warnIfMissed: false);
+      // Re-entering via another nav tap callback while dialog is open must not spawn a second dialog.
+      tester.widget<ListTile>(find.byKey(const ValueKey('nav-liturgies'))).onTap!();
       await tester.pump();
       expect(find.byType(AlertDialog), findsOneWidget);
 
