@@ -41,6 +41,37 @@ class ContactSubmitResult {
   bool get isQueuedOffline => status == ContactSubmitStatus.queuedOffline;
 }
 
+/// Default page size for the `/news` archive cursor pagination (ADR-224).
+const int newsArchivePageSize = 20;
+
+/// One page of `/news` archive announcements sorted newest-first.
+class NewsArchivePage {
+  final List<Alert> items;
+  final Object? lastDoc;
+  final bool hasMore;
+  const NewsArchivePage({required this.items, this.lastDoc, this.hasMore = false});
+}
+
+int _compareNewsAlerts(Alert a, Alert b) {
+  final da = a.updatedAt ?? a.startsAt ?? a.endsAt ?? DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
+  final db = b.updatedAt ?? b.startsAt ?? b.endsAt ?? DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
+  final byDate = db.compareTo(da);
+  if (byDate != 0) return byDate;
+  final byOrder = a.order.compareTo(b.order);
+  return byOrder != 0 ? byOrder : a.id.compareTo(b.id);
+}
+
+NewsArchivePage _paginateSeedAlerts(Iterable<Alert> alerts, {required int limit, Object? startAfter}) {
+  final pageSize = limit < 1 ? 1 : limit;
+  final sorted = alerts.where((a) => a.visible).toList()..sort(_compareNewsAlerts);
+  final offset = startAfter is int && startAfter > 0 ? startAfter : 0;
+  if (offset >= sorted.length) return const NewsArchivePage(items: []);
+  final end = offset + pageSize < sorted.length ? offset + pageSize : sorted.length;
+  final slice = sorted.sublist(offset, end);
+  final hasMore = end < sorted.length;
+  return NewsArchivePage(items: slice, lastDoc: hasMore ? end : null, hasMore: hasMore);
+}
+
 /// Read access to the public content + the one public write (contact form).
 abstract class ContentRepository {
   /// True when content comes from Firestore (false = bundled seed data).
@@ -55,6 +86,9 @@ abstract class ContentRepository {
   /// Section toggles + home layout (`settings/features`; defaults = all on).
   Stream<FeatureSettings> features();
   Stream<List<Alert>> alerts();
+
+  /// One newest-first page of public announcements for `/news` (ADR-224).
+  Future<NewsArchivePage> newsArchivePage({int limit = newsArchivePageSize, Object? startAfter});
   Stream<List<Season>> seasons();
   Stream<List<Liturgy>> liturgies();
   Stream<List<Meeting>> meetings();
@@ -107,6 +141,9 @@ class SeedRepository implements ContentRepository {
   Stream<FeatureSettings> features() => _once(seed.features);
   @override
   Stream<List<Alert>> alerts() => _once(seed.alerts);
+  @override
+  Future<NewsArchivePage> newsArchivePage({int limit = newsArchivePageSize, Object? startAfter}) async =>
+      _paginateSeedAlerts(seed.alerts, limit: limit, startAfter: startAfter);
   @override
   Stream<List<Season>> seasons() => _once(seed.seasons);
   @override
@@ -1157,6 +1194,54 @@ class FirestoreRepository implements ContentRepository {
       );
   @override
   Stream<List<Alert>> alerts() => _col('alerts', Alert.fromMap);
+
+  @override
+  Future<NewsArchivePage> newsArchivePage({int limit = newsArchivePageSize, Object? startAfter}) async {
+    final pageSize = limit < 1 ? 1 : limit;
+    if (startAfter is int) {
+      return _paginateSeedAlerts((await _ensureSeed()).alerts, limit: pageSize, startAfter: startAfter);
+    }
+    if (startAfter == null) {
+      if (!_gate.isSeeded && _servingSeed.value) {
+        return _paginateSeedAlerts((await _ensureSeed()).alerts, limit: pageSize);
+      }
+      bool seeded;
+      try {
+        seeded = await _gate.check().timeout(streamWatchdogTimeout);
+      } catch (_) {
+        seeded = false;
+      }
+      if (!seeded) {
+        return _paginateSeedAlerts((await _ensureSeed()).alerts, limit: pageSize);
+      }
+    }
+    Query<Map<String, dynamic>> q = db
+        .collection('alerts')
+        .where('visible', isEqualTo: true)
+        .where('deletedAt', isNull: true)
+        .orderBy('updatedAt', descending: true);
+    if (startAfter is DocumentSnapshot<Object?>) {
+      q = q.startAfterDocument(startAfter);
+    }
+    try {
+      final snap = await q.limit(pageSize).get().timeout(streamWatchdogTimeout);
+      final items = _docs(snap, Alert.fromMap);
+      final hasMore = snap.docs.length >= pageSize;
+      return NewsArchivePage(
+        items: items,
+        lastDoc: hasMore && snap.docs.isNotEmpty ? snap.docs.last : null,
+        hasMore: hasMore,
+      );
+    } on FirebaseException catch (e) {
+      if (e.code == 'failed-precondition' && startAfter == null) {
+        final fallbackSnap =
+            await publicContentQuery(db.collection('alerts'), 'alerts', limit: pageSize).get().timeout(streamWatchdogTimeout);
+        final items = _docs(fallbackSnap, Alert.fromMap, sort: _compareNewsAlerts);
+        return NewsArchivePage(items: items, hasMore: false);
+      }
+      rethrow;
+    }
+  }
   @override
   Stream<List<Season>> seasons() => _col('seasons', Season.fromMap);
   @override

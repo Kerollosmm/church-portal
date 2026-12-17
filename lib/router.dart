@@ -332,6 +332,10 @@ GoRouter buildAppRouter(Ref ref, {bool? isWeb, String initialLocation = '/'}) {
             // Own web chunk (ADR-057 size budget): fetched only on a visit.
             pageBuilder: (c, s) => _page(s, pages.notificationsPage()),
           ),
+          GoRoute(
+            path: '/news',
+            pageBuilder: (c, s) => _page(s, pages.newsPage()),
+          ),
           GoRoute(path: '/notices', redirect: (_, s) => _redirectWithQuery('/notifications', s)),
           GoRoute(path: '/donations', redirect: (_, s) => _redirectWithQuery('/page/donations', s)),
           // Admin-defined categories and custom pages (ADR-027). Not behind a

@@ -706,6 +706,7 @@ const routeSections = <String, List<String>>{
   '/about': [Sections.history, Sections.saints, Sections.priests, Sections.departedPriests, Sections.milestones],
   '/contact': [Sections.contactInfo, Sections.socials, Sections.contactForm],
   '/ask': [Sections.assistant],
+  '/news': [Sections.alerts],
   '/search': [
     Sections.schedule,
     Sections.meetings,

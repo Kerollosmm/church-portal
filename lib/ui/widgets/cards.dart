@@ -832,16 +832,30 @@ class _AlertBannerState extends ConsumerState<AlertBanner> {
         ),
           ]),
         ),
-      if (hidden > 0)
-        Align(
-          alignment: AlignmentDirectional.centerEnd,
-          child: TextButton.icon(
-            onPressed: _toggleExpanded,
-            icon: Icon(_expanded ? Icons.expand_less : Icons.expand_more),
-            label: Text(_expanded
-                ? context.tr('showFewerAlerts')
-                : context.tr('showAllAlerts', {'n': localDigits(context, '${visible.length}')})),
-          ),
+      if (hidden > 0 || features.routeEnabled('/news'))
+        Wrap(
+          alignment: WrapAlignment.end,
+          spacing: 8,
+          runSpacing: 4,
+          children: [
+            if (hidden > 0)
+              TextButton.icon(
+                style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+                onPressed: _toggleExpanded,
+                icon: Icon(_expanded ? Icons.expand_less : Icons.expand_more),
+                label: Text(_expanded
+                    ? context.tr('showFewerAlerts')
+                    : context.tr('showAllAlerts', {'n': localDigits(context, '${visible.length}')})),
+              ),
+            if (features.routeEnabled('/news'))
+              TextButton.icon(
+                key: const Key('alertBannerNewsLink'),
+                style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+                onPressed: () => context.go('/news'),
+                icon: const Icon(Icons.campaign_rounded, size: 18),
+                label: Text(context.tr('viewNewsArchive')),
+              ),
+          ],
         ),
     ]);
   }

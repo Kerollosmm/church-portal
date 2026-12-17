@@ -11,6 +11,7 @@ import 'ui/pages/custom_page.dart' deferred as custom_page;
 import 'ui/pages/education_page.dart' deferred as education_page;
 import 'ui/pages/item_detail_page.dart' deferred as item_detail_page;
 import 'ui/pages/mass_schedule_page.dart' deferred as mass_schedule_page;
+import 'ui/pages/news_page.dart' deferred as news_page;
 import 'ui/pages/notification_health_page.dart' deferred as health_page;
 import 'ui/pages/notifications_page.dart' deferred as notifications_page;
 import 'ui/pages/public_services_page.dart' deferred as public_services_page;
@@ -77,6 +78,7 @@ Widget searchPage({required String initialQuery}) =>
     _webDeferred('search_page', search_page.loadLibrary, (_) => search_page.SearchPage(initialQuery: initialQuery));
 Widget notificationsPage() =>
     _webDeferred('notifications_page', notifications_page.loadLibrary, (_) => notifications_page.NotificationsPage());
+Widget newsPage() => _webDeferred('news_page', news_page.loadLibrary, (_) => news_page.NewsPage());
 Widget categoryPage({required String slug, String? highlightId}) => _webDeferred(
       'category_page',
       category_page.loadLibrary,

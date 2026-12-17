@@ -12,6 +12,7 @@ import 'ui/pages/custom_page.dart';
 import 'ui/pages/education_page.dart';
 import 'ui/pages/item_detail_page.dart';
 import 'ui/pages/mass_schedule_page.dart';
+import 'ui/pages/news_page.dart';
 import 'ui/pages/notification_health_page.dart';
 import 'ui/pages/notifications_page.dart';
 import 'ui/pages/public_services_page.dart';
@@ -56,6 +57,7 @@ Widget contactPage({String? highlightId, String? initialCategory, String? initia
 Widget searchPage({required String initialQuery}) =>
     _syncDeferred('search_page', (_) => SearchPage(initialQuery: initialQuery));
 Widget notificationsPage() => _syncDeferred('notifications_page', (_) => const NotificationsPage());
+Widget newsPage() => _syncDeferred('news_page', (_) => const NewsPage());
 Widget categoryPage({required String slug, String? highlightId}) =>
     _syncDeferred('category_page', (_) => CategoryPage(slug: slug, highlightId: highlightId));
 Widget customPage({required String slug}) =>

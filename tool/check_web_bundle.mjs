@@ -30,6 +30,7 @@ export const DEFAULT_DEFERRED_MODULES = [
   'ui/pages/education_page.dart',
   'ui/pages/item_detail_page.dart',
   'ui/pages/mass_schedule_page.dart',
+  'ui/pages/news_page.dart',
   'ui/pages/notifications_page.dart',
   'ui/pages/public_services_page.dart',
   'ui/pages/readings_page.dart',
