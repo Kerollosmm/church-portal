@@ -1859,6 +1859,7 @@ describe('ADR-027: custom categories, their items and custom pages', () => {
     }));
     // Header and blocks in one create (the admin saves blocks on their own write).
     await assertSucceeds(setDoc(doc(ed, 'pages', 'big'), page({ blocks: full })));
+    await assertSucceeds(updateDoc(doc(ed, 'pages', 'big'), { blocks: [...full] }));
     await assertFails(updateDoc(doc(ed, 'pages', 'big'), { blocks: [block({ type: 'donation', account: 'CIB 100', instapay: 'church@instapay', wallet: '01012345678' })] }));
     await assertSucceeds(updateDoc(doc(own, 'pages', 'big'), { blocks: [block({ type: 'donation', account: 'CIB 100', instapay: 'church@instapay', wallet: '01012345678' })] }));
     await assertFails(setDoc(doc(ed, 'pages', 'donations-slug'), page({ slug: 'donations' })));
@@ -5483,7 +5484,7 @@ describe('donations/{id} (owner-only management, public published reads)', () =>
       await setDoc(doc(ctx.firestore(), 'pages', 'custom-support'), {
         slug: 'custom-support',
         titleAr: 'دعم',
-        blocks: ['donation\u001fعنوان\u001f\u001f\u001f12345\u001f\u001f'],
+        blocks: ['paragraph\u001fسطر ١\nسطر ٢\u001f\u001f\u001f\u001f\u001f', 'donation\u001fعنوان\u001f\u001f\u001f12345\u001f\u001f'],
         visible: true,
         order: 2,
         deletedAt: null,
@@ -5492,11 +5493,39 @@ describe('donations/{id} (owner-only management, public published reads)', () =>
       });
     });
     await assertSucceeds(updateDoc(doc(ed, 'pages', 'custom-support'), { titleAr: 'دعم محدث' }));
+    await assertFails(updateDoc(doc(ed, 'pages', 'custom-support'), { deletedAt: Timestamp.now() }));
+    await assertFails(updateDoc(doc(ed, 'pages', 'custom-support'), { visible: false }));
+    await assertFails(updateDoc(doc(ed, 'pages', 'custom-support'), { slug: 'moved' }));
     await assertFails(updateDoc(doc(ed, 'pages', 'custom-support'), { blocks: [] }));
     await assertFails(updateDoc(doc(ed, 'pages', 'custom-support'), { blocks: null }));
     await assertFails(deleteDoc(doc(ed, 'pages', 'custom-support')));
     await assertSucceeds(updateDoc(doc(own, 'pages', 'custom-support'), { blocks: [] }));
     await assertSucceeds(deleteDoc(doc(own, 'pages', 'custom-support')));
+
+    // Editor can list filtered admin_revisions excluding donations, but cannot write pages__donations revision
+    await assertSucceeds(
+      setDoc(doc(ed, 'admin_revisions', 'alerts__a1'), {
+        collection: 'alerts',
+        docId: 'a1',
+        docPath: 'alerts/a1',
+        previous: { titleAr: 'قديم' },
+        savedAt: serverTimestamp(),
+        savedBy: `${EDITOR}@x.test`,
+      }),
+    );
+    await assertSucceeds(
+      getDocs(query(collection(ed, 'admin_revisions'), where('collection', '!=', 'donations'))),
+    );
+    await assertFails(
+      setDoc(doc(ed, 'admin_revisions', 'pages__donations'), {
+        collection: 'pages',
+        docId: 'donations',
+        docPath: 'pages/donations',
+        previous: { titleAr: 'التبرعات' },
+        savedAt: serverTimestamp(),
+        savedBy: `${EDITOR}@x.test`,
+      }),
+    );
 
     // Stopped or expired owner cannot read hidden docs or write donations
     await setAdmin(OWNER, { email: `${OWNER}@x.test`, role: 'owner', active: false });
@@ -5533,6 +5562,20 @@ describe('donations/{id} (owner-only management, public published reads)', () =>
 
     await assertSucceeds(setDoc(doc(own, 'donations', 'worst'), worstCase));
     await assertSucceeds(updateDoc(doc(own, 'donations', 'worst'), { visible: false }));
+    await assertSucceeds(
+      setDoc(
+        doc(own, 'donations', 'null-opts'),
+        donation({
+          titleEn: null,
+          descAr: null,
+          descEn: null,
+          warningAr: null,
+          warningEn: null,
+        }),
+      ),
+    );
+    await assertFails(setDoc(doc(own, 'donations', 'bad-num'), donation({ descAr: 123 })));
+    await assertSucceeds(deleteDoc(doc(own, 'donations', 'null-opts')));
     await assertSucceeds(getDoc(doc(own, 'donations', 'worst')));
     await assertSucceeds(getDocs(collection(own, 'donations')));
     await assertSucceeds(deleteDoc(doc(own, 'donations', 'worst')));
@@ -5555,6 +5598,37 @@ describe('donations/{id} (owner-only management, public published reads)', () =>
     ]) {
       await assertFails(setDoc(doc(own, 'donations', 'bad'), donation(bad)), JSON.stringify(bad).slice(0, 80));
     }
+  });
+
+  test('media/{mediaId}: donation-referenced media is owner-only for create, update, and delete', async () => {
+    const ed = db(EDITOR);
+    const own = db(OWNER);
+    const baseMedia = (actor, refs) => ({
+      dataBase64: 'AAAA',
+      contentType: 'image/png',
+      w: 10,
+      h: 10,
+      bytes: 3,
+      createdAt: serverTimestamp(),
+      createdBy: `${actor}@x.test`,
+      refs,
+    });
+
+    // Editor can manage normal media, but cannot create/update/delete media referencing donations/*
+    await assertSucceeds(setDoc(doc(ed, 'media', 'm-normal'), baseMedia(EDITOR, ['saints/s1'])));
+    await assertFails(setDoc(doc(ed, 'media', 'm-don-ed'), baseMedia(EDITOR, ['donations/pub'])));
+    await assertFails(updateDoc(doc(ed, 'media', 'm-normal'), { refs: ['saints/s1', 'donations/pub'] }));
+    await assertSucceeds(deleteDoc(doc(ed, 'media', 'm-normal')));
+
+    // Owner creates donation-referenced media; editor cannot tamper with bytes/refs or delete it
+    await assertSucceeds(setDoc(doc(own, 'media', 'm-don'), baseMedia(OWNER, ['donations/pub'])));
+    await assertFails(updateDoc(doc(ed, 'media', 'm-don'), { dataBase64: 'BBBB' }));
+    await assertFails(updateDoc(doc(ed, 'media', 'm-don'), { refs: [] }));
+    await assertFails(deleteDoc(doc(ed, 'media', 'm-don')));
+
+    // Owner can update refs and delete donation-referenced media
+    await assertSucceeds(updateDoc(doc(own, 'media', 'm-don'), { refs: ['donations/pub', 'saints/s1'] }));
+    await assertSucceeds(deleteDoc(doc(own, 'media', 'm-don')));
   });
 });
 

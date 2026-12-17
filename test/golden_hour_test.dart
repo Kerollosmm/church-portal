@@ -219,7 +219,7 @@ void main() {
     await tester.tap(find.byTooltip('Church services'));
     await tester.pumpAndSettle();
     final menu = find.byType(PopupMenuItem<String>);
-    expect(menu, findsNWidgets(3));
+    expect(menu, findsNWidgets(4));
     expect(find.descendant(of: menu, matching: find.text('Activities')), findsNothing);
     await tester.tap(find.descendant(of: menu, matching: find.text('Church education')));
     await tester.pumpAndSettle();

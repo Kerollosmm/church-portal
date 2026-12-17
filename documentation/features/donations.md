@@ -22,7 +22,7 @@
 - **المسار والتحميل المؤجل (`lib/ui/pages/donations_page.dart`):** محمّل مؤجلًا على الويب عبر `router_pages_web.dart` مع جدول النصوص المعزول `donationsPageStrings`، ومربوط في `lib/router.dart` (`/donations` و`/page/donations`) و`AppShell` و`Footer` و`tool/check_web_bundle.mjs` و`tool/gen_og_shells.mjs`.
 - **قاعدة البيانات (`donations/{id}`) وقواعد الأمان (`firestore.rules`, `ADR-228`):**
   - القراءة العامة وقراءة المحررين مقتصرة على المستندات المنشورة غير المحذوفة (`visible == true && deletedAt == null`).
-  - الكتابة والقراءة غير المفلترة وقراءة المستندات المخفية أو المحذوفة وسجل التعديلات (`admin_revisions` لـ `donations`) والصفحات ذات `slug == 'donations'` أو فقرات `donation` مقصورة جميعًا على `isOwner()` / `hasOwnerRole()`.
+  - الكتابة والقراءة غير المفلترة وقراءة المستندات المخفية أو المحذوفة وسجل التعديلات (`admin_revisions` لـ `donations` أو `pages/donations`) والصور المرتبطة بالتبرعات (`media` ذات مرجع `donations/*`) والصفحات ذات `slug == 'donations'` أو تعديل `blocks`/`deletedAt`/`visible`/`slug` أو حذف أي صفحة تحتوي على فقرة `donation` مقصورة جميعًا على `isOwner()` / `hasOwnerRole()`.
   - ملف البذور `assets/seed/seed.json` لا يحتوي على أي بيانات أو أرقام تبرعات.
 
 ## الحدود والمشاكل المعروفة

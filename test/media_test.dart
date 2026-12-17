@@ -1792,18 +1792,18 @@ void main() {
 
       final batch = await repo.deleteUnreferencedBatch(['m-legacy-don', 'm-empty-refs']);
       expect(
-        (
-          deleted: batch.deleted,
-          skipped: batch.skippedReferenced,
-          legacyKept: db.store.containsKey('media/m-legacy-don'),
-          emptyDeleted: !db.store.containsKey('media/m-empty-refs'),
-        ),
-        (
-          deleted: {'m-empty-refs'},
-          skipped: {'m-legacy-don'},
-          legacyKept: true,
-          emptyDeleted: true,
-        ),
+        {
+          'deleted': batch.deleted,
+          'skipped': batch.skippedReferenced,
+          'legacyKept': db.store.containsKey('media/m-legacy-don'),
+          'emptyDeleted': !db.store.containsKey('media/m-empty-refs'),
+        },
+        {
+          'deleted': {'m-empty-refs'},
+          'skipped': {'m-legacy-don'},
+          'legacyKept': true,
+          'emptyDeleted': true,
+        },
       );
     });
   });

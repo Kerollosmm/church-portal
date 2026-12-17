@@ -278,7 +278,7 @@ SystemUiOverlayStyle statusBarStyleOn(Color band) =>
 
 /// Paths grouped under «خدمات الكنيسة / Church services» (desktop menu and
 /// drawer group); the rest sit under «الكنيسة / The church».
-const serviceNavPaths = ['/mass-schedule', '/church-education', '/church-activities', '/public-services'];
+const serviceNavPaths = ['/mass-schedule', '/church-education', '/church-activities', '/public-services', '/donations'];
 
 /// Common chrome for all public pages ("Golden hour"): a translucent cream
 /// app bar with the church name, the maroon seal tab hanging from its start
@@ -664,7 +664,7 @@ class _AppShellState extends ConsumerState<AppShell> {
         (showBarLang ? 54.0 : 0.0) + (showMass ? (context.isAr ? 250.0 : 174.0) : 0.0) + 32.0;
     final minTitleSlot = tabSpace + (width >= 1300 ? 100.0 : 200.0);
     final maxNavWidth = wide
-        ? (width - titleSpacingVal - minTitleSlot - otherActionsWidth).clamp(200.0, width * 0.72)
+        ? (width - titleSpacingVal - minTitleSlot - otherActionsWidth).clamp(200.0, width * 0.64)
         : 0.0;
 
     final mainBarH = (wide ? 76.0 : 64.0) * textScale.clamp(1.0, 1.45);
@@ -748,7 +748,6 @@ class _AppShellState extends ConsumerState<AppShell> {
                   if (features.routeEnabled('/about')) _navText(context, 'about', '/about'),
                   _ServicesMenu(location: location),
                   if (features.routeEnabled('/readings')) _navText(context, 'readings', '/readings'),
-                  if (features.routeEnabled('/donations')) _navText(context, 'donations', '/donations'),
                   _CustomNavPages(location: location),
                   if (showAsk) _navText(context, 'ask', '/ask'),
                   if (features.routeEnabled('/notifications')) _navText(context, 'notifications', '/notifications'),

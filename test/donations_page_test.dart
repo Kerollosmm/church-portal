@@ -185,6 +185,7 @@ void _registerDetailAndCopyTests() {
 
     final valBtn = find.byKey(const ValueKey('donationCopy-0-value'));
     await tester.ensureVisible(valBtn);
+    await tester.pump();
     await tester.tap(valBtn);
     await tester.pump();
     expect(copiedText, '1010001000012345');
@@ -192,6 +193,7 @@ void _registerDetailAndCopyTests() {
 
     final ibanBtn = find.byKey(const ValueKey('donationCopy-0-iban'));
     await tester.ensureVisible(ibanBtn);
+    await tester.pump();
     await tester.tap(ibanBtn);
     await tester.pump();
     expect(copiedText, 'EG380019000500000000263180002');
@@ -203,6 +205,7 @@ void _registerDetailAndCopyTests() {
 
     final backBtn = find.byKey(const ValueKey('donationsBack'));
     await tester.ensureVisible(backBtn);
+    await tester.pump();
     await tester.tap(backBtn);
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('donationCat-general')), findsOneWidget);

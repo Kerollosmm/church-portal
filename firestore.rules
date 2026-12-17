@@ -298,6 +298,15 @@ service cloud.firestore {
       return common(d, changed) && validPage(d, changed);
     }
 
+    function validPageUpdate(d) {
+      let changed = changedKeys(d);
+      return (resource.data.get('slug', '') != 'donations' || hasOwnerRole())
+        && (!changed.hasAny(['blocks', 'deletedAt', 'visible', 'slug'])
+            || hasOwnerRole()
+            || !pageHasDonationBlock(resource.data))
+        && common(d, changed) && validPage(d, changed);
+    }
+
     // ------------- admin-defined categories, items & pages (ADR-027) -------------
     // URL slug: lower-case latin letters / digits joined by single hyphens.
     function slugOk(d) {
@@ -700,39 +709,16 @@ service cloud.firestore {
       allow delete: if col in contentCollections() && col != 'seasons' && isAdmin();
     }
 
-    function isDonationBlockStr(s) {
-      return s is string && s >= 'donation\u001f' && s < 'donation ';
-    }
-
     function pageHasDonationBlock(d) {
       let b = d.get('blocks', null);
-      let n = b is list ? b.size() : 0;
-      return n > 0 && (
-        isDonationBlockStr(b[0]) || (n > 1 && isDonationBlockStr(b[1])) ||
-        (n > 2 && isDonationBlockStr(b[2])) || (n > 3 && isDonationBlockStr(b[3])) ||
-        (n > 4 && isDonationBlockStr(b[4])) || (n > 5 && (
-          isDonationBlockStr(b[5]) || (n > 6 && isDonationBlockStr(b[6])) ||
-          (n > 7 && isDonationBlockStr(b[7])) || (n > 8 && isDonationBlockStr(b[8])) ||
-          (n > 9 && isDonationBlockStr(b[9])) || (n > 10 && (
-            isDonationBlockStr(b[10]) || (n > 11 && isDonationBlockStr(b[11])) ||
-            (n > 12 && isDonationBlockStr(b[12])) || (n > 13 && isDonationBlockStr(b[13])) ||
-            (n > 14 && isDonationBlockStr(b[14])) || (n > 15 && (
-              isDonationBlockStr(b[15]) || (n > 16 && isDonationBlockStr(b[16])) ||
-              (n > 17 && isDonationBlockStr(b[17])) || (n > 18 && isDonationBlockStr(b[18])) ||
-              (n > 19 && isDonationBlockStr(b[19]))
-            ))
-          ))
-        ))
-      );
+      return b is list && b.size() > 0
+        && b.join('\u001d').matches('(|[\\s\\S]*\\x1d)donation\\x1f[\\s\\S]*');
     }
 
     match /pages/{docId} {
       allow read: if isAdmin() || (resource.data.visible == true && resource.data.deletedAt == null);
       allow create: if isAdmin() && validPageDoc(request.resource.data);
-      allow update: if isAdmin()
-        && (resource.data.get('slug', '') != 'donations' || hasOwnerRole())
-        && (!('blocks' in changedKeys(request.resource.data)) || hasOwnerRole() || !pageHasDonationBlock(resource.data))
-        && validPageDoc(request.resource.data);
+      allow update: if isAdmin() && validPageUpdate(request.resource.data);
       allow delete: if isAdmin()
         && (resource.data.get('slug', '') != 'donations' || hasOwnerRole())
         && (hasOwnerRole() || !pageHasDonationBlock(resource.data));
@@ -740,9 +726,11 @@ service cloud.firestore {
 
     // ------------- categorized donations (owner-only admin) --------------
     function validDonationHeaderFields(d) {
-      let o = d.titleAr + '\u001f' + d.get('titleEn', '')
-        + '\u001f' + d.get('descAr', '') + '\u001f' + d.get('descEn', '')
-        + '\u001f' + d.get('warningAr', '') + '\u001f' + d.get('warningEn', '');
+      let o = d.titleAr + '\u001f' + (d.get('titleEn', null) == null ? '' : d.titleEn)
+        + '\u001f' + (d.get('descAr', null) == null ? '' : d.descAr)
+        + '\u001f' + (d.get('descEn', null) == null ? '' : d.descEn)
+        + '\u001f' + (d.get('warningAr', null) == null ? '' : d.warningAr)
+        + '\u001f' + (d.get('warningEn', null) == null ? '' : d.warningEn);
       return d.titleAr is string
         && o.matches('[^\\x1f]*[^\\s\\x1f][^\\x1f]*\\x1f[\\s\\S]*')
         && o.matches('[^\\x1f]{1,200}\\x1f[^\\x1f]{0,200}\\x1f[^\\x1f]{0,1000}\\x1f[^\\x1f]{0,1000}\\x1f[^\\x1f]{0,500}\\x1f[^\\x1f]{0,500}');
@@ -807,6 +795,7 @@ service cloud.firestore {
       let path = d.get('docPath', '');
       return d.get('ownerOnly', false) == true
         || path == 'settings/contact'
+        || path == 'pages/donations'
         || d.get('collection', '') == 'admins'
         || d.get('collection', '') == 'donations'
         || (path == 'settings/features' && revisionTouchesKeys(d, ownerOnlyFeaturesKeys()))
@@ -1429,11 +1418,23 @@ service cloud.firestore {
     // Inline images (base64) referenced by a content doc's image.mediaId.
     // Lists never read these; a card fetches its own image lazily by id, so
     // the public may get one document but never list (scrape) the collection.
+    function mediaHasDonationRef(d) {
+      let r = d.get('refs', null);
+      return r is list && r.size() > 0
+        && r.join('\u001f').matches('(^|.*\\x1f)donations/[^\\x1f/]+(\\x1f.*|$)');
+    }
+
     match /media/{mediaId} {
       allow get: if true;
       allow list: if isAdmin();
-      allow create, update: if isAdmin() && validMedia(request.resource.data);
-      allow delete: if isAdmin();
+      allow create: if isAdmin()
+        && validMedia(request.resource.data)
+        && (hasOwnerRole() || !mediaHasDonationRef(request.resource.data));
+      allow update: if isAdmin()
+        && validMedia(request.resource.data)
+        && (hasOwnerRole() || (!mediaHasDonationRef(resource.data) && !mediaHasDonationRef(request.resource.data)));
+      allow delete: if isAdmin()
+        && (hasOwnerRole() || !mediaHasDonationRef(resource.data));
     }
 
     function validMediaRefs(r) {
