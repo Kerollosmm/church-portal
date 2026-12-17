@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -18,6 +19,7 @@ import 'package:material_ui/material_ui.dart';
 void main() {
   _registerDomainSearchTests();
   _registerSearchFilterAndSyncTests();
+  _registerSearchFilterResetTests();
   _registerSearchSuggestionAndDeepLinkTests();
   _registerNotFoundAndBackNavTests();
 }
@@ -204,6 +206,41 @@ void _registerSearchFilterAndSyncTests() {
   });
 }
 
+void _registerSearchFilterResetTests() {
+  group('P18-8a SearchPage filter persistence', () {
+    testWidgets('clears stored filter when its group disappears so returning results stay unfiltered', (tester) async {
+      final meetingsCtrl = StreamController<List<Meeting>>.broadcast();
+      addTearDown(meetingsCtrl.close);
+      final container = _buildContainer(meetingsStream: meetingsCtrl.stream);
+      await _pumpRouter(tester, container, const Locale('ar'), '/search?q=الشباب');
+      meetingsCtrl.add(const [_youthMeeting]);
+      await _pumpFrames(tester, count: 6);
+
+      await tester.tap(find.byKey(const ValueKey('search-filter-meeting')));
+      await tester.pump();
+      final filteredLiturgy = find.byKey(const ValueKey('search-group-liturgy')).evaluate().length;
+
+      meetingsCtrl.add(const []);
+      await _pumpFrames(tester, count: 6);
+      final afterRemovalLiturgy = find.byKey(const ValueKey('search-group-liturgy')).evaluate().length;
+
+      meetingsCtrl.add(const [_youthMeeting]);
+      await _pumpFrames(tester, count: 6);
+      expect({
+        'filteredLiturgy': filteredLiturgy,
+        'afterRemovalLiturgy': afterRemovalLiturgy,
+        'afterReturnLiturgy': find.byKey(const ValueKey('search-group-liturgy')).evaluate().length,
+        'afterReturnMeeting': find.byKey(const ValueKey('search-group-meeting')).evaluate().length,
+      }, {
+        'filteredLiturgy': 0,
+        'afterRemovalLiturgy': 1,
+        'afterReturnLiturgy': 1,
+        'afterReturnMeeting': 1,
+      });
+    });
+  });
+}
+
 void _registerSearchSuggestionAndDeepLinkTests() {
   group('P18-8a SearchPage suggestions & season=0 deep link', () {
     testWidgets('043bc3b6: idle quick-search chips respect FeatureSettings and trigger search on tap', (tester) async {
@@ -297,6 +334,24 @@ void _registerNotFoundAndBackNavTests() {
       final uri = harness.router.routerDelegate.currentConfiguration.uri;
       expect({'path': uri.path, 'q': uri.queryParameters['q']}, {'path': '/search', 'q': 'الشباب'});
     });
+
+    testWidgets('017f87d5: tracks consecutive 404 routes and preserves prior shell history after returning from 404',
+        (tester) async {
+      final container = _buildContainer(isWeb: false);
+      final harness = await _pumpRouter(tester, container, const Locale('ar'), '/about');
+      for (final route in ['/contact', '/search?q=الشباب', '/missing-a', '/missing-b']) {
+        harness.router.go(route);
+        await _pumpFrames(tester, count: 16);
+      }
+
+      final backTrail = <String>[];
+      for (var i = 0; i < 4; i++) {
+        await tester.tap(find.byKey(const Key('backParent')));
+        await _pumpFrames(tester, count: 16);
+        backTrail.add(Uri.decodeFull(harness.router.routerDelegate.currentConfiguration.uri.toString()));
+      }
+      expect(backTrail, ['/missing-a', '/search?q=الشباب', '/contact', '/about']);
+    });
   });
 }
 
@@ -319,8 +374,9 @@ ProviderContainer _buildContainer({
   Locale locale = const Locale('ar'),
   FeatureSettings features = FeatureSettings.defaults,
   bool isWeb = true,
+  Stream<List<Meeting>>? meetingsStream,
 }) {
-  final repo = _P18SearchRepo(SeedData(_loadSeedRaw()), features);
+  final repo = _P18SearchRepo(SeedData(_loadSeedRaw()), features, meetingsStream: meetingsStream);
   return ProviderContainer(overrides: [
     repositoryProvider.overrideWithValue(repo),
     localeProvider.overrideWith(() => _FixedLocale(locale)),
@@ -371,9 +427,20 @@ class _FixedLocale extends LocaleNotifier {
   Locale build() => locale;
 }
 
+const _youthMeeting = Meeting(
+  id: 'm-youth',
+  stage: 'youth',
+  nameAr: 'اجتماع الشباب',
+  nameEn: 'Youth Meeting',
+  weekday: 5,
+  start: '19:00',
+  end: '21:00',
+);
+
 class _P18SearchRepo extends SeedRepository {
   final FeatureSettings _features;
-  _P18SearchRepo(super.seed, this._features);
+  final Stream<List<Meeting>>? meetingsStream;
+  _P18SearchRepo(super.seed, this._features, {this.meetingsStream});
 
   @override
   Stream<FeatureSettings> features() => Stream.value(_features);
@@ -415,15 +482,5 @@ class _P18SearchRepo extends SeedRepository {
       ]);
 
   @override
-  Stream<List<Meeting>> meetings() => Stream.value(const [
-        Meeting(
-          id: 'm-youth',
-          stage: 'youth',
-          nameAr: 'اجتماع الشباب',
-          nameEn: 'Youth Meeting',
-          weekday: 5,
-          start: '19:00',
-          end: '21:00',
-        ),
-      ]);
+  Stream<List<Meeting>> meetings() => meetingsStream ?? Stream.value(const [_youthMeeting]);
 }
