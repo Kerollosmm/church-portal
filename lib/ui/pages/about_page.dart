@@ -37,20 +37,24 @@ class _AboutPageState extends ConsumerState<AboutPage> {
     );
   }
 
-  Widget _buildJumpChips(BuildContext context, FeatureSettings f, {required bool showServing, required bool showDeparted}) {
+  List<(String, String, IconData, GlobalKey)> _jumpEntries(BuildContext context, FeatureSettings f) {
     final s = f.enabled(Sections.history) ? ref.watch(settingsProvider).value : null;
     final hasHistory = s != null &&
         (context.pick(s.bishopAr, s.bishopEn).trim().isNotEmpty || context.pick(s.historyAr, s.historyEn).trim().isNotEmpty || s.altars.isNotEmpty);
     final hasMilestones = f.showAboutMilestones && (ref.watch(milestonesProvider).value?.isNotEmpty ?? false);
     final hasSaints = f.enabled(Sections.saints) && (ref.watch(saintsProvider).value?.isNotEmpty ?? false);
+    final showServing = f.enabled(Sections.priests), showDeparted = f.enabled(Sections.departedPriests);
     final priests = (showServing || showDeparted) ? (ref.watch(priestsProvider).value ?? const <Priest>[]) : const <Priest>[];
     final hasPriests = (showServing && priests.any((p) => !p.departed)) || (showDeparted && priests.any((p) => p.departed));
-    final jumps = <(String, String, IconData, GlobalKey)>[
-      if (hasHistory) ('history', context.pick('التاريخ', 'History'), Icons.history_edu_rounded, _historyKey),
-      if (hasMilestones) ('milestones', context.pick('المحطات', 'Milestones'), Icons.timeline_rounded, _milestonesKey),
-      if (hasSaints) ('saints', context.pick('الشفعاء', 'Saints'), Icons.auto_awesome_rounded, _saintsKey),
-      if (hasPriests) ('priests', context.pick('الكهنة', 'Priests'), Icons.person_rounded, _priestsKey),
+    return <(String, String, IconData, GlobalKey)>[
+      if (hasHistory) ('history', context.tr('aboutJumpHistory'), Icons.history_edu_rounded, _historyKey),
+      if (hasMilestones) ('milestones', context.tr('aboutJumpMilestones'), Icons.timeline_rounded, _milestonesKey),
+      if (hasSaints) ('saints', context.tr('aboutJumpSaints'), Icons.auto_awesome_rounded, _saintsKey),
+      if (hasPriests) ('priests', context.tr('aboutJumpPriests'), Icons.person_rounded, _priestsKey),
     ];
+  }
+
+  Widget _buildJumpChips(List<(String, String, IconData, GlobalKey)> jumps) {
     if (jumps.length < 2) return const SizedBox.shrink();
     final style = OutlinedButton.styleFrom(minimumSize: const Size(48, 48));
     return Padding(
@@ -74,14 +78,15 @@ class _AboutPageState extends ConsumerState<AboutPage> {
     final linked = linkedBuiltInState(ref, BuiltInSections.about);
     final waitingForPages = linked.waiting;
     final hasLinkedPages = linked.hasPages;
+    final jumps = _jumpEntries(context, f);
     return PageBody(
-      eager: (highlightId ?? '').isNotEmpty,
+      eager: (highlightId ?? '').isNotEmpty || jumps.length >= 2,
       header: CustomizablePageHeader(
           pageKey: CustomizablePages.about,
           title: context.tr('about'), subtitle: context.tr('dir_about'), icon: Icons.church_rounded),
       children: [
         const PageIntro(pageKey: CustomizablePages.about),
-        _buildJumpChips(context, f, showServing: showServing, showDeparted: showDeparted),
+        _buildJumpChips(jumps),
         if (f.enabled(Sections.history))
           AsyncSection<ChurchSettings>(
             key: _historyKey,
