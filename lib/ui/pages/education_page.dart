@@ -12,6 +12,7 @@ import '../../domain/item_detail.dart';
 import '../../domain/models.dart';
 import '../../domain/reminders.dart';
 import '../../domain/schedule.dart' show ValidityWindow, nextValidWeeklyStart;
+import '../../domain/share.dart';
 import '../../domain/time_format.dart';
 import '../../state/providers.dart';
 import '../widgets/cards.dart';
@@ -37,8 +38,9 @@ String _filterLabel(BuildContext context, String key) {
 }
 
 class EducationPage extends ConsumerStatefulWidget {
+  final String? initialFilter;
   final String? highlightId;
-  const EducationPage({super.key, this.highlightId});
+  const EducationPage({super.key, this.initialFilter, this.highlightId});
 
   @override
   ConsumerState<EducationPage> createState() => _EducationPageState();
@@ -46,6 +48,34 @@ class EducationPage extends ConsumerStatefulWidget {
 
 class _EducationPageState extends ConsumerState<EducationPage> {
   String _filter = EducationFilterKeys.all;
+
+  static String _parseFilter(String? raw) {
+    final trimmed = raw?.trim() ?? '';
+    return trimmed.isEmpty ? EducationFilterKeys.all : trimmed;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _filter = _parseFilter(widget.initialFilter);
+  }
+
+  @override
+  void didUpdateWidget(covariant EducationPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.initialFilter != widget.initialFilter) {
+      _filter = _parseFilter(widget.initialFilter);
+    }
+  }
+
+  void _selectFilter(String key) {
+    if (_filter == key) return;
+    setState(() => _filter = key);
+    replaceRouteQueryParams(context, {
+      'filter': key == EducationFilterKeys.all ? null : key,
+      'highlight': null,
+    });
+  }
 
   Widget _buildFilterChip(BuildContext context, String key, String label, String activeFilter) {
     final isSelected = activeFilter == key;
@@ -57,7 +87,7 @@ class _EducationPageState extends ConsumerState<EducationPage> {
         color: isSelected ? context.pal.onBar : context.pal.primary,
         fontWeight: FontWeight.w700,
       ),
-      onSelected: (_) => setState(() => _filter = key),
+      onSelected: (_) => _selectFilter(key),
     );
   }
 
@@ -162,6 +192,19 @@ class _TimelineItem extends ConsumerWidget {
     final showRemind = remindsEnabled && nextStart != null;
     final showCalendar = nextStart != null;
     final settings = showCalendar && features.enabled(Sections.contactInfo) ? ref.watch(settingsProvider).value : null;
+    final calendarData = !showCalendar ? null : CalendarExportData(
+      uid: 'meeting-${m.id}@maximos-domadios', title: name, startsAt: nextStart,
+      endsAt: calendarEndsAt(nextStart, startMinutes: startMin!, endMinutes: parseHm(m.end)), recurringWeekly: true, recurUntil: m.validUntil,
+      description: detail != null ? absoluteDetailUrl(kCanonicalOrigin, DetailKind.meeting, m.id, english: !context.isAr) : shareableUrlForPath('/church-education', english: !context.isAr),
+      location: calendarLocation(context, settings, place: context.pick(m.hallAr, m.hallEn)), filename: safeIcsFilename('meeting_${m.id}', fallback: 'meeting'),
+    );
+    void shareMeeting() => shareCardText(
+      context, title: name,
+      text: formatScheduleShareText(
+        title: name, day: weekdayLabel(context, m.weekday), time: context.isAr ? formatRangeArabic(m.start, m.end) : formatRangeLatin(m.start, m.end),
+        location: context.pick(m.hallAr, m.hallEn), path: detail ?? '/church-education', highlightId: detail == null ? m.id : null, english: !context.isAr,
+      ),
+    );
     return IntrinsicHeight(
       child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         ExcludeSemantics(
@@ -190,6 +233,7 @@ class _TimelineItem extends ConsumerWidget {
               clipBehavior: Clip.antiAlias,
               child: DetailTapArea(
                 path: detail,
+                onLongPress: () => showEventCardMenu(context, title: name, calendar: calendarData, onShare: shareMeeting),
                 child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                   CardCover(
                       collection: 'meetings', itemStyle: m.imageStyle, image: m.image, label: name, enlargeOnTap: detail == null),
@@ -238,39 +282,16 @@ class _TimelineItem extends ConsumerWidget {
                             onTap: () => openUrl(m.whatsappUrl)),
                     ]),
                   ],
-                  if (showRemind || showCalendar)
+                  if (showRemind)
                     Padding(
                       padding: const EdgeInsets.only(top: 8),
-                      child: Wrap(
-                        spacing: 8,
-                        runSpacing: 6,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          if (showRemind)
-                            RemindMeButton(
-                              eventKey: EventKey.meeting(m.id),
-                              title: {'ar': m.nameAr, 'en': m.nameEn},
-                              startsAt: nextStart,
-                              endsAt: calendarEndsAt(nextStart, startMinutes: startMin!, endMinutes: parseHm(m.end)),
-                              recurring: true,
-                              recurUntil: m.validUntil,
-                            ),
-                          if (showCalendar)
-                            AddToCalendarButton(
-                              key: ValueKey('meetingCalendar-${m.id}'),
-                              uid: 'meeting-${m.id}@maximos-domadios',
-                              title: name,
-                              startsAt: nextStart,
-                              endsAt: calendarEndsAt(nextStart, startMinutes: startMin!, endMinutes: parseHm(m.end)),
-                              recurringWeekly: true,
-                              recurUntil: m.validUntil,
-                              description: detail != null
-                                  ? absoluteDetailUrl(kCanonicalOrigin, DetailKind.meeting, m.id, english: !context.isAr)
-                                  : shareableUrlForPath('/church-education', english: !context.isAr),
-                              location: calendarLocation(context, settings, place: context.pick(m.hallAr, m.hallEn)),
-                              filename: safeIcsFilename('meeting_${m.id}', fallback: 'meeting'),
-                            ),
-                        ],
+                      child: RemindMeButton(
+                        eventKey: EventKey.meeting(m.id),
+                        title: {'ar': m.nameAr, 'en': m.nameEn},
+                        startsAt: nextStart,
+                        endsAt: calendarEndsAt(nextStart, startMinutes: startMin!, endMinutes: parseHm(m.end)),
+                        recurring: true,
+                        recurUntil: m.validUntil,
                       ),
                     ),
                   if (detail != null) DetailsLink(path: detail, title: name, id: m.id),

@@ -28,6 +28,27 @@ import 'landmarks.dart';
 /// Max width of page content (cards grid, text); wider screens centre it.
 const double kMaxContentWidth = 1200;
 
+/// Updates query parameters on the current route via `Router.neglect` +
+/// `GoRouter.replace` without pushing a new browser history entry.
+/// Null or empty values remove the key; existing params (e.g. `lang`) are kept.
+void replaceRouteQueryParams(BuildContext context, Map<String, String?> updates) {
+  final router = GoRouter.maybeOf(context);
+  if (router == null) return;
+  final current = router.routerDelegate.currentConfiguration.uri;
+  final qp = Map<String, String>.from(current.queryParameters);
+  for (final MapEntry(:key, :value) in updates.entries) {
+    final trimmed = value?.trim() ?? '';
+    if (trimmed.isEmpty) {
+      qp.remove(key);
+    } else {
+      qp[key] = trimmed;
+    }
+  }
+  final target = Uri(path: current.path, queryParameters: qp.isEmpty ? null : qp);
+  if (current.path == target.path && current.query == target.query) return;
+  Router.neglect(context, () => router.replace(target.toString()));
+}
+
 class _PageSectionScope extends InheritedWidget {
   final String sectionId;
   const _PageSectionScope({required this.sectionId, required super.child});

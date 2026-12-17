@@ -49,15 +49,15 @@ Widget massSchedulePage({String? initialDay, String? initialSeason, String? high
         highlightId: highlightId,
       ),
     );
-Widget educationPage({String? highlightId}) => _webDeferred(
+Widget educationPage({String? initialFilter, String? highlightId}) => _webDeferred(
       'education_page',
       education_page.loadLibrary,
-      (_) => education_page.EducationPage(highlightId: highlightId),
+      (_) => education_page.EducationPage(initialFilter: initialFilter, highlightId: highlightId),
     );
-Widget activitiesPage({String? highlightId}) => _webDeferred(
+Widget activitiesPage({String? initialCategory, String? highlightId}) => _webDeferred(
       'activities_page',
       activities_page.loadLibrary,
-      (_) => activities_page.ActivitiesPage(highlightId: highlightId),
+      (_) => activities_page.ActivitiesPage(initialCategory: initialCategory, highlightId: highlightId),
     );
 Widget publicServicesPage({String? highlightId}) => _webDeferred(
       'public_services_page',

@@ -13,6 +13,7 @@ import '../../domain/item_detail.dart';
 import '../../domain/models.dart';
 import '../../domain/reminders.dart' show isoDate;
 import '../../domain/season_verses.dart';
+import '../../domain/share.dart';
 import '../../state/providers.dart';
 import '../widgets/a11y.dart';
 import '../widgets/cards.dart';
@@ -926,7 +927,8 @@ class HaloText extends StatelessWidget {
 class HeroVerse extends ConsumerWidget {
   const HeroVerse({super.key});
 
-  static const _loadingSlot = SizedBox(key: Key('heroVerseLoading'), height: 88);
+  static Widget _loadingSlot(BuildContext context) =>
+      SizedBox(key: const Key('heroVerseLoading'), height: MediaQuery.sizeOf(context).width < 600 ? 148 : 124);
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -945,7 +947,7 @@ class HeroVerse extends ConsumerWidget {
     // flashes before the season's (CodeRabbit review on PR #33), while keeping
     // the 88 px loading slot so CTAs do not jump when seasons settle (PR 6G).
     if (seasons != null && !seasons.hasValue && !seasons.hasError) {
-      return _loadingSlot;
+      return _loadingSlot(context);
     }
     final seasonList = seasons?.value ?? const <Season>[];
     final seasonSet = seasons == null
@@ -958,7 +960,7 @@ class HeroVerse extends ConsumerWidget {
       // Hold an unobtrusive slot while bundled verses parse after PR 6G un-gated
       // the splash screen on dailyVersesProvider, avoiding a CTA button jump.
       if (!versesState.hasValue && !versesState.hasError) {
-        return _loadingSlot;
+        return _loadingSlot(context);
       }
       return const SizedBox.shrink();
     }
@@ -968,6 +970,9 @@ class HeroVerse extends ConsumerWidget {
     final shown = verse.display(english: !context.isAr);
     final reference = shown.ref;
     final ground = context.pal.background;
+    final readingsEnabled = features.routeEnabled('/readings');
+    final readingsPath = '/readings/${isoDate(liturgicalDate)}?tab=verse';
+
     final verseContent = ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 640),
       child: TextScrim(
@@ -1010,6 +1015,29 @@ class HeroVerse extends ConsumerWidget {
                   );
                 }(),
               ],
+              const SizedBox(height: 4),
+              Row(mainAxisAlignment: MainAxisAlignment.center, mainAxisSize: MainAxisSize.min, children: [
+                if (readingsEnabled)
+                  Flexible(
+                    child: TextButton.icon(
+                      key: const Key('heroVerseReadingsLink'),
+                      onPressed: () => context.go(readingsPath),
+                      style: TextButton.styleFrom(minimumSize: const Size(48, 48), foregroundColor: context.pal.primary),
+                      icon: const Icon(Icons.menu_book_rounded, size: 16),
+                      label: Text(context.tr('readReadings'), maxLines: 1, overflow: TextOverflow.ellipsis),
+                    ),
+                  ),
+                CompactShareButton(
+                  key: const Key('heroVerseShareButton'),
+                  title: context.tr('dailyVerse'),
+                  color: context.pal.primary,
+                  onTap: () => shareCardText(
+                    context,
+                    title: context.tr('dailyVerse'),
+                    text: formatVerseShareText(verse: shown.text, ref: reference, path: readingsEnabled ? readingsPath : '/', english: !context.isAr),
+                  ),
+                ),
+              ]),
             ]),
           ),
         ),

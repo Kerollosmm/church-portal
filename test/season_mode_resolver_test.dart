@@ -418,14 +418,21 @@ void main() {
         expect(find.byKey(const Key('seasonModeBanner')), findsOneWidget);
         expect(find.byKey(const Key('seasonModeWeeklyLink')), findsOneWidget);
 
-        final calBtnFinder = find.byKey(const ValueKey('liturgyCalendar-lent-1'));
-        await tester.scrollUntilVisible(calBtnFinder, 300, scrollable: find.byType(Scrollable).first);
-        final calBtn = tester.widget<AddToCalendarButton>(calBtnFinder);
-        expect(calBtn.recurUntil, DateTime(2027, 4, 18));
+        final lentCard = find.ancestor(
+          of: find.text(locale.languageCode == 'ar' ? lentMass.nameAr : lentMass.nameEn),
+          matching: find.byType(LiturgyCard),
+        );
+        await tester.scrollUntilVisible(lentCard, 300, scrollable: find.byType(Scrollable).first);
+        expect(find.byType(AddToCalendarButton), findsNothing);
+        await tester.longPress(lentCard);
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('cardMenuAddToCalendar')), findsOneWidget);
         expect(
           find.text(locale.languageCode == 'ar' ? 'أضف للتقويم (حتى ١٨ أبريل)' : 'Add to calendar (until 18 Apr)'),
           findsOneWidget,
         );
+        await tester.tapAt(const Offset(10, 10));
+        await tester.pumpAndSettle();
 
         final specialFinder = find.text(locale.languageCode == 'ar' ? 'قداس عيد البشارة' : 'Annunciation Feast Mass');
         await tester.scrollUntilVisible(specialFinder, 300, scrollable: find.byType(Scrollable).first);

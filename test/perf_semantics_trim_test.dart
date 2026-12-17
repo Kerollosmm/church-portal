@@ -391,18 +391,18 @@ void main() {
         isNot(tester.getSemantics(nextRemindOrShare.first).id),
       );
 
-      // LiturgyCard: Remind me & Add to calendar stay distinct tapable nodes; title readable.
+      // LiturgyCard: Remind me & Share stay distinct tapable nodes; title readable.
       final litRemind = find.descendant(
         of: find.byType(LiturgyCard),
         matching: find.text(isAr ? 'ذكّرني' : 'Remind me'),
       );
-      final litCalendar = find.descendant(
+      final litShare = find.descendant(
         of: find.byType(LiturgyCard),
-        matching: find.byKey(ValueKey('liturgyCalendar-${liturgy.id}')),
+        matching: find.byKey(ValueKey('liturgyShare-${liturgy.id}')),
       );
       expect(litRemind, findsOneWidget);
-      expect(litCalendar, findsOneWidget);
-      expect(tester.getSemantics(litRemind).id, isNot(tester.getSemantics(litCalendar).id));
+      expect(litShare, findsOneWidget);
+      expect(tester.getSemantics(litRemind).id, isNot(tester.getSemantics(litShare).id));
 
       // ChurchMap: address readable; Open in Google Maps & Directions stay distinct tapable buttons.
       final mapOpenBtn = find.descendant(

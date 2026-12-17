@@ -622,34 +622,33 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
-      final regBtn = find.byKey(const ValueKey('liturgyCalendar-reg-cal'));
-      final seaBtn = find.byKey(const ValueKey('liturgyCalendar-sea-cal'));
-      expect(regBtn, findsOneWidget);
-      expect(seaBtn, findsOneWidget);
+      final regCard = find.ancestor(of: find.text('Regular Mass'), matching: find.byType(LiturgyCard));
+      final seaCard = find.ancestor(of: find.text('Seasonal Mass'), matching: find.byType(LiturgyCard));
+      expect(find.byType(AddToCalendarButton), findsNothing);
+
+      Future<void> exportFromCard(Finder card) async {
+        await tester.ensureVisible(card);
+        await tester.longPress(card);
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('cardMenuAddToCalendar')));
+        await tester.pumpAndSettle();
+      }
 
       // Web .ics exports
       debugCalendarIsWeb = true;
-      await tester.ensureVisible(regBtn);
-      await tester.tap(regBtn);
-      await tester.pumpAndSettle();
+      await exportFromCard(regCard);
       expect(downloaded.last.content, contains('RRULE:FREQ=WEEKLY;BYDAY=FR;UNTIL=20261127T215959Z\r\n'));
 
-      await tester.ensureVisible(seaBtn);
-      await tester.tap(seaBtn);
-      await tester.pumpAndSettle();
+      await exportFromCard(seaCard);
       expect(downloaded.last.content, contains('RRULE:FREQ=WEEKLY;BYDAY=FR\r\n'));
       expect(downloaded.last.content, isNot(contains('UNTIL=')));
 
       // Native Google Calendar exports
       debugCalendarIsWeb = false;
-      await tester.ensureVisible(regBtn);
-      await tester.tap(regBtn);
-      await tester.pumpAndSettle();
+      await exportFromCard(regCard);
       expect(Uri.parse(launched.last).queryParameters['recur'], 'RRULE:FREQ=WEEKLY;BYDAY=FR;UNTIL=20261127T215959Z');
 
-      await tester.ensureVisible(seaBtn);
-      await tester.tap(seaBtn);
-      await tester.pumpAndSettle();
+      await exportFromCard(seaCard);
       expect(Uri.parse(launched.last).queryParameters['recur'], 'RRULE:FREQ=WEEKLY;BYDAY=FR');
 
       // RemindMeButton carries recurUntil only for regular liturgy

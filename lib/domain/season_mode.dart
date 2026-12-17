@@ -76,6 +76,17 @@ DateTime? liturgyRecurUntil(
   return parent == null ? null : seasonInclusiveEndDate(parent);
 }
 
+/// Resolves the active/upcoming parent [Season] for an undated seasonal [liturgy].
+Season? resolveLiturgySeason(
+  Liturgy liturgy, {
+  Iterable<Season> seasons = const [],
+  Season? season,
+  DateTime? now,
+}) {
+  if (liturgy.seasonKey == null) return null;
+  return _matchOrResolveSeason(liturgy, seasons, season: season, now: now);
+}
+
 Season? _matchOrResolveSeason(
   Liturgy liturgy,
   Iterable<Season> seasons, {

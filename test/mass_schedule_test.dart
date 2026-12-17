@@ -228,26 +228,29 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
 
-    final weeklyBtn = find.byKey(const ValueKey('liturgyCalendar-weekly-mass'));
-    final datedBtn = find.byKey(const ValueKey('liturgyCalendar-dated-feast'));
-    expect(weeklyBtn, findsOneWidget);
-    expect(datedBtn, findsOneWidget);
+    final weeklyCard = find.ancestor(of: find.text('Weekly Mass'), matching: find.byType(LiturgyCard));
+    final datedCard = find.ancestor(of: find.text('Special Feast Mass'), matching: find.byType(LiturgyCard));
+    expect(weeklyCard, findsOneWidget);
+    expect(datedCard, findsOneWidget);
+
+    Future<void> exportFromCard(Finder card) async {
+      await tester.ensureVisible(card);
+      await tester.pumpAndSettle();
+      await tester.longPress(card);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('cardMenuAddToCalendar')));
+      await tester.pumpAndSettle();
+    }
 
     // Web: weekly emits RRULE + TZID=Africa/Cairo; dated emits single UTC event without RRULE.
     debugCalendarIsWeb = true;
-    await tester.ensureVisible(weeklyBtn);
-    await tester.pumpAndSettle();
-    await tester.tap(weeklyBtn);
-    await tester.pumpAndSettle();
+    await exportFromCard(weeklyCard);
     expect(downloaded, hasLength(1));
     expect(downloaded.last.filename, 'liturgy_weekly-mass.ics');
     expect(downloaded.last.content, contains('RRULE:FREQ=WEEKLY;BYDAY='));
     expect(downloaded.last.content, contains('DTSTART;TZID=Africa/Cairo:'));
 
-    await tester.ensureVisible(datedBtn);
-    await tester.pumpAndSettle();
-    await tester.tap(datedBtn);
-    await tester.pumpAndSettle();
+    await exportFromCard(datedCard);
     expect(downloaded, hasLength(2));
     expect(downloaded.last.filename, 'liturgy_dated-feast.ics');
     expect(downloaded.last.content, isNot(contains('RRULE:')));
@@ -256,17 +259,11 @@ void main() {
 
     // Native Android: weekly includes recur; dated omits recur.
     debugCalendarIsWeb = false;
-    await tester.ensureVisible(weeklyBtn);
-    await tester.pumpAndSettle();
-    await tester.tap(weeklyBtn);
-    await tester.pumpAndSettle();
+    await exportFromCard(weeklyCard);
     expect(launched, hasLength(1));
     expect(Uri.parse(launched.last).queryParameters['recur'], startsWith('RRULE:FREQ=WEEKLY;BYDAY='));
 
-    await tester.ensureVisible(datedBtn);
-    await tester.pumpAndSettle();
-    await tester.tap(datedBtn);
-    await tester.pumpAndSettle();
+    await exportFromCard(datedCard);
     expect(launched, hasLength(2));
     expect(Uri.parse(launched.last).queryParameters['recur'], isNull);
     expect(Uri.parse(launched.last).queryParameters['ctz'], 'Africa/Cairo');

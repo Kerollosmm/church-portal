@@ -829,7 +829,7 @@ void main() {
       expect(find.byKey(const Key('itemDetailPage')), findsOneWidget);
     });
 
-    testWidgets('meeting cards on /church-education show AddToCalendarButton inline beside RemindMeButton at 390px without overflow',
+    testWidgets('meeting cards on /church-education hide visible AddToCalendarButton and open long-press menu at 390px without overflow',
         (tester) async {
       final seed = _seed(features: const {
         'push': true,
@@ -845,13 +845,18 @@ void main() {
           initial: '/church-education',
         );
         expect(tester.takeException(), isNull, reason: 'no overflow at 390px ($locale)');
-        final calBtn = find.byKey(const ValueKey('meetingCalendar-angels'));
-        expect(calBtn, findsOneWidget, reason: 'calendar button on angels ($locale)');
+        expect(find.byType(AddToCalendarButton), findsNothing, reason: 'no visible calendar button ($locale)');
         expect(find.byType(RemindMeButton), findsWidgets, reason: 'remind-me button on meetings ($locale)');
         expect(find.byKey(const ValueKey('detailsLink-angels')), findsNothing, reason: 'no hollow DetailsLink ($locale)');
+        await tester.longPress(find.byType(Card).first);
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('cardMenuAddToCalendar')), findsOneWidget);
+        expect(find.byKey(const Key('cardMenuShare')), findsOneWidget);
+        Navigator.of(tester.element(find.byKey(const Key('cardMenuShare')))).pop();
+        await tester.pumpAndSettle();
       }
 
-      // Even when push reminders are off, weekly meetings still expose AddToCalendarButton inline.
+      // Even when push reminders are off, weekly meetings still expose calendar & share via long-press menu.
       await _pump(
         tester,
         size: const Size(390, 2400),
@@ -861,7 +866,10 @@ void main() {
       );
       expect(tester.takeException(), isNull);
       expect(find.byType(RemindMeButton), findsNothing);
-      expect(find.byKey(const ValueKey('meetingCalendar-angels')), findsOneWidget);
+      expect(find.byType(AddToCalendarButton), findsNothing);
+      await tester.longPress(find.byType(Card).first);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('cardMenuAddToCalendar')), findsOneWidget);
     });
 
     testWidgets('facility detail page auto-derives WhatsApp from Egyptian mobile phone, omits it for landlines',
