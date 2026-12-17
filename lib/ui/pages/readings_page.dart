@@ -1183,9 +1183,9 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
         onPressed: () => _shareReading(verse),
       ),
     ];
-    return SingleChildScrollView(
-      key: const Key('readingsControlsScroll'),
-      scrollDirection: Axis.horizontal,
+    return ReadingsFadeScrollStrip(
+      keyPrefix: 'readingsControls',
+      pal: pal,
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [

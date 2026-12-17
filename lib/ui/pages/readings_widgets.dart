@@ -50,6 +50,120 @@ ThemeData buildReadingsTheme(BuildContext context, OccasionColors pal, {required
   );
 }
 
+Widget _buildHorizontalEdgeFade({
+  required bool isEnd,
+  required OccasionColors pal,
+  required Key key,
+}) {
+  final begin = isEnd ? AlignmentDirectional.centerEnd : AlignmentDirectional.centerStart;
+  final end = isEnd ? AlignmentDirectional.centerStart : AlignmentDirectional.centerEnd;
+  return PositionedDirectional(
+    start: isEnd ? null : 0,
+    end: isEnd ? 0 : null,
+    top: 0,
+    bottom: 0,
+    width: 40,
+    child: IgnorePointer(
+      child: DecoratedBox(
+        key: key,
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: begin,
+            end: end,
+            colors: [
+              pal.background,
+              pal.background.withValues(alpha: 0.75),
+              pal.background.withValues(alpha: 0.0),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+/// Horizontal scrollable strip with bidirectional edge fades matching [_ReadingsJumpBarStrip].
+class ReadingsFadeScrollStrip extends StatefulWidget {
+  final String keyPrefix;
+  final OccasionColors pal;
+  final Widget child;
+
+  const ReadingsFadeScrollStrip({
+    super.key,
+    required this.keyPrefix,
+    required this.pal,
+    required this.child,
+  });
+
+  @override
+  State<ReadingsFadeScrollStrip> createState() => _ReadingsFadeScrollStripState();
+}
+
+class _ReadingsFadeScrollStripState extends State<ReadingsFadeScrollStrip> {
+  final ScrollController _controller = ScrollController();
+  bool _showStartFade = false;
+  bool _showEndFade = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller.addListener(_updateFades);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _updateFades());
+  }
+
+  @override
+  void didUpdateWidget(ReadingsFadeScrollStrip oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _updateFades());
+  }
+
+  @override
+  void dispose() {
+    _controller.removeListener(_updateFades);
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _updateFades() {
+    if (!mounted || !_controller.hasClients) return;
+    final pos = _controller.position;
+    final canScrollStart = pos.maxScrollExtent > 2.0 && pos.pixels > 2.0;
+    final canScrollEnd = pos.maxScrollExtent > 2.0 && pos.pixels < pos.maxScrollExtent - 2.0;
+    if (canScrollStart != _showStartFade || canScrollEnd != _showEndFade) {
+      setState(() {
+        _showStartFade = canScrollStart;
+        _showEndFade = canScrollEnd;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final pal = widget.pal;
+    return Stack(
+      children: [
+        NotificationListener<ScrollMetricsNotification>(
+          onNotification: (_) {
+            _updateFades();
+            return false;
+          },
+          child: SingleChildScrollView(
+            key: Key('${widget.keyPrefix}Scroll'),
+            controller: _controller,
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsetsDirectional.only(end: 12),
+            child: widget.child,
+          ),
+        ),
+        if (_showStartFade)
+          _buildHorizontalEdgeFade(isEnd: false, pal: pal, key: Key('${widget.keyPrefix}StartFade')),
+        if (_showEndFade)
+          _buildHorizontalEdgeFade(isEnd: true, pal: pal, key: Key('${widget.keyPrefix}EndFade')),
+      ],
+    );
+  }
+}
+
 /// Pinned horizontal jump bar for Katameros liturgical sections and key sub-readings.
 class ReadingsSectionJumpBarDelegate extends SliverPersistentHeaderDelegate {
   final List<ReadingsOutlineEntry> entries;
@@ -288,33 +402,11 @@ class _ReadingsJumpBarStripState extends State<_ReadingsJumpBarStrip> {
     );
   }
 
-  Widget _buildEdgeFade({required bool isEnd, required OccasionColors pal}) {
-    final begin = isEnd ? AlignmentDirectional.centerEnd : AlignmentDirectional.centerStart;
-    final end = isEnd ? AlignmentDirectional.centerStart : AlignmentDirectional.centerEnd;
-    return PositionedDirectional(
-      start: isEnd ? null : 0,
-      end: isEnd ? 0 : null,
-      top: 0,
-      bottom: 0,
-      width: 40,
-      child: IgnorePointer(
-        child: DecoratedBox(
-          key: Key(isEnd ? 'readingsJumpBarEndFade' : 'readingsJumpBarStartFade'),
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: begin,
-              end: end,
-              colors: [
-                pal.background,
-                pal.background.withValues(alpha: 0.75),
-                pal.background.withValues(alpha: 0.0),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
+  Widget _buildEdgeFade({required bool isEnd, required OccasionColors pal}) => _buildHorizontalEdgeFade(
+        isEnd: isEnd,
+        pal: pal,
+        key: Key(isEnd ? 'readingsJumpBarEndFade' : 'readingsJumpBarStartFade'),
+      );
 
   @override
   Widget build(BuildContext context) {

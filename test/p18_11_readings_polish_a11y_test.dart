@@ -317,5 +317,40 @@ void main() {
       expect(find.byKey(const Key('readingsCopticDateText')), findsOneWidget);
       expect(CopticDate.fromGregorian(DateTime.utc(2026, 11, 8)).day, 29);
     });
+
+    testWidgets('control bar shows RTL edge fade at 320px and scrolls to reach dark toggle', (tester) async {
+      tester.view.physicalSize = const Size(320, 640);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      SharedPreferences.setMockInitialValues({'church_portal_readings_2026-11-08': jsonEncode(_sampleReadings(repeat: 1))});
+      await tester.pumpWidget(_wrapReadings(locale: const Locale('ar')));
+      await tester.pumpAndSettle();
+
+      final initialEndFade = find.byKey(const Key('readingsControlsEndFade')).evaluate().isNotEmpty;
+      final initialStartFade = find.byKey(const Key('readingsControlsStartFade')).evaluate().isNotEmpty;
+
+      await tester.drag(find.byKey(const Key('readingsControlsScroll')), const Offset(220, 0));
+      await tester.pumpAndSettle();
+      final scrolledStartFade = find.byKey(const Key('readingsControlsStartFade')).evaluate().isNotEmpty;
+
+      await tester.ensureVisible(find.byKey(const Key('readingDarkModeToggle')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('readingDarkModeToggle')));
+      await tester.pumpAndSettle();
+      final darkActive = Theme.of(tester.element(find.byKey(const Key('readingsDateHeaderText')))).brightness == Brightness.dark;
+
+      expect({
+        'initialEndFade': initialEndFade,
+        'initialStartFade': initialStartFade,
+        'scrolledStartFade': scrolledStartFade,
+        'darkActive': darkActive,
+      }, {
+        'initialEndFade': true,
+        'initialStartFade': false,
+        'scrolledStartFade': true,
+        'darkActive': true,
+      });
+    });
   });
 }
