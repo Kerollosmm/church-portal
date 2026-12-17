@@ -1103,6 +1103,7 @@ class _FooterState extends ConsumerState<Footer> {
       ('readings', '/readings'),
       ('news', '/news'),
       ('education', '/church-education'),
+      ('donations', '/donations'),
       ('contact', '/contact'),
       if (features.pushSettings.enabled) ('notifications', '/notifications'),
       // Only offer routes whose section switches are enabled.

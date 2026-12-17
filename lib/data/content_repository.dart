@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import '../domain/assistant_settings.dart';
 import '../domain/contact_categories.dart';
 import '../domain/custom_content.dart';
+import '../domain/donations.dart';
 import '../domain/features.dart';
 import '../domain/models.dart';
 import 'error_reporting.dart';
@@ -120,6 +121,10 @@ abstract class ContentRepository {
   Stream<List<CategoryEntry>> entries();
   Stream<List<CustomPage>> pages();
 
+  /// Categorized donations (`donations/{id}`): empty in seed, public reads
+  /// published categories only.
+  Stream<List<DonationCategory>> donations();
+
   /// Contact-form categories (`settings/contact`; missing = code defaults, ADR-028).
   Stream<ContactSettings> contactSettings();
 
@@ -182,6 +187,8 @@ class SeedRepository implements ContentRepository {
   Stream<List<CategoryEntry>> entries() => _once(const []);
   @override
   Stream<List<CustomPage>> pages() => _once(const []);
+  @override
+  Stream<List<DonationCategory>> donations() => _once(const []);
   @override
   Stream<ContactSettings> contactSettings() => _once(ContactSettings.defaults);
   @override
@@ -888,6 +895,7 @@ const Map<String, int> publicCollectionLimits = {
   'categories': 50,
   'entries': 300,
   'pages': 100,
+  'donations': 50,
 };
 
 /// Fallback upper bound when [publicContentQuery] is called for a collection
@@ -1271,6 +1279,8 @@ class FirestoreRepository implements ContentRepository {
   Stream<List<CategoryEntry>> entries() => _custom('entries', CategoryEntry.fromMap);
   @override
   Stream<List<CustomPage>> pages() => _custom('pages', CustomPage.fromMap);
+  @override
+  Stream<List<DonationCategory>> donations() => _custom('donations', DonationCategory.fromMap);
   @override
   Stream<ContactSettings> contactSettings() => _guard(
         'contact',

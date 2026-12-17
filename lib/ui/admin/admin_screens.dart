@@ -685,13 +685,14 @@ class _OverviewScreenState extends State<OverviewScreen> {
               label: context.tr('task_priest'),
               onTap: () => onOpen('priests'),
             ),
-            _taskButton(
-              context,
-              key: const ValueKey('task-donations'),
-              icon: Icons.article_outlined,
-              label: context.tr('task_donations'),
-              onTap: () => onOpen('pages'),
-            ),
+            if (widget.role == AdminRoles.owner)
+              _taskButton(
+                context,
+                key: const ValueKey('task-donations'),
+                icon: Icons.card_giftcard_outlined,
+                label: context.tr('task_donations'),
+                onTap: () => onOpen('donations'),
+              ),
           ],
         ),
         const SizedBox(height: 20),
@@ -839,6 +840,7 @@ IconData adminIcon(String name) => switch (name) {
       'categories' => Icons.category_outlined,
       'entries' => Icons.view_list_outlined,
       'pages' => Icons.article_outlined,
+      'donations' => Icons.card_giftcard_outlined,
       'contactCats' => Icons.forum_outlined,
       _ => Icons.list_alt,
     };

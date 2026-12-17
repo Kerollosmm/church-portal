@@ -327,6 +327,7 @@ class DocEditorState extends State<DocEditor> {
   ({String collection, String docId})? get _revisionTarget {
     final id = _effectiveDocId;
     if (widget.def != null && id != null) {
+      if (widget.def!.name == 'donations') return null;
       return (collection: widget.def!.name, docId: id);
     }
     if (widget.revisionPath != null) {
@@ -498,6 +499,7 @@ class DocEditorState extends State<DocEditor> {
     Map<String, dynamic> data,
     Map<String, dynamic>? storedBeforeSave,
   ) {
+    if (widget.def?.name == 'donations') return null;
     final repo = widget.repo;
     final revTarget = _revisionTarget;
     if (repo == null || revTarget == null) return null;
@@ -3383,6 +3385,16 @@ class DocEditorState extends State<DocEditor> {
     );
   }
 
+  String? _methodSnippet(_Row row) {
+    final labelAr = row.text['labelAr']?.text ?? (row.values['labelAr']?.toString() ?? '');
+    final labelEn = row.text['labelEn']?.text ?? (row.values['labelEn']?.toString() ?? '');
+    final val = row.text['value']?.text ?? (row.values['value']?.toString() ?? '');
+    final label = context.pick(labelAr.trim(), labelEn.trim());
+    if (label.isNotEmpty && val.trim().isNotEmpty) return '$label · ${val.trim()}';
+    if (label.isNotEmpty) return label;
+    return val.trim();
+  }
+
   String? _blockSnippet(_Row row) {
     final type = _blockTypeOf(row);
     if (type == BlockTypes.list) {
@@ -3691,7 +3703,12 @@ class DocEditorState extends State<DocEditor> {
                                 borderRadius: BorderRadius.circular(10),
                               ),
                               child: Text(
-                                choiceLabel(context, _blockTypeOf(rows[i])),
+                                choiceLabel(
+                                  context,
+                                  f.key == 'methods'
+                                      ? (rows[i].values['type']?.toString() ?? '')
+                                      : _blockTypeOf(rows[i]),
+                                ),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(fontSize: 12, color: context.pal.primary, fontWeight: FontWeight.w600),
@@ -3701,7 +3718,7 @@ class DocEditorState extends State<DocEditor> {
                           const SizedBox(width: 10),
                           Expanded(
                             child: Builder(builder: (context) {
-                              final snippet = _blockSnippet(rows[i]);
+                              final snippet = f.key == 'methods' ? _methodSnippet(rows[i]) : _blockSnippet(rows[i]);
                               if (snippet == null) return const SizedBox.shrink();
                               final isEmpty = snippet.isEmpty;
                               return Text(
@@ -3824,34 +3841,52 @@ class DocEditorState extends State<DocEditor> {
                                 _dirty = _computeDirty;
                               }),
                             ),
-                          FieldType.choice => DropdownButtonFormField<String>(
-                              focusNode: rows[i].focusFor(sf.key),
-                              isExpanded: true,
-                              initialValue: rows[i].values[sf.key] as String?,
-                              decoration: InputDecoration(labelText: _label(sf)),
-                              items: [
-                                for (final o in sf.options)
-                                  DropdownMenuItem(value: o, child: Text(choiceLabel(context, o))),
-                              ],
-                              onChanged: (v) => setState(() {
-                                rows[i].values[sf.key] = v;
-                                if (f.key == 'blocks' &&
-                                    sf.key == 'type' &&
-                                    v == BlockTypes.list &&
-                                    rows[i].listItems.isEmpty) {
-                                  rows[i].listStyle = ListStyles.bullet;
-                                  rows[i].listItems.add(ListItemDraft.from());
-                                }
-                                if (f.key == 'blocks' &&
-                                    sf.key == 'type' &&
-                                    v == BlockTypes.details) {
-                                  rows[i].detailsDraft ??= DetailsDraft.from();
-                                }
-                                _dirty = _computeDirty;
-                                _syncErrorSummaryAfterChange();
-                              }),
-                            ),
-                          _ => _textField(sf, rows[i].text[sf.key]!,
+                          FieldType.choice => Builder(builder: (context) {
+                              final currentChoice = rows[i].values[sf.key] as String?;
+                              final lockEditorDonation = !widget.isOwner &&
+                                  widget.def?.name == 'pages' &&
+                                  sf.key == 'type' &&
+                                  currentChoice == BlockTypes.donation;
+                              return DropdownButtonFormField<String>(
+                                focusNode: rows[i].focusFor(sf.key),
+                                isExpanded: true,
+                                initialValue: currentChoice,
+                                decoration: InputDecoration(labelText: _label(sf)),
+                                items: [
+                                  for (final o in sf.options)
+                                    if (widget.isOwner ||
+                                        widget.def?.name != 'pages' ||
+                                        sf.key != 'type' ||
+                                        o != BlockTypes.donation ||
+                                        currentChoice == BlockTypes.donation)
+                                      DropdownMenuItem(value: o, child: Text(choiceLabel(context, o))),
+                                ],
+                                onChanged: lockEditorDonation
+                                    ? null
+                                    : (v) => setState(() {
+                                          rows[i].values[sf.key] = v;
+                                          if (f.key == 'blocks' &&
+                                              sf.key == 'type' &&
+                                              v == BlockTypes.list &&
+                                              rows[i].listItems.isEmpty) {
+                                            rows[i].listStyle = ListStyles.bullet;
+                                            rows[i].listItems.add(ListItemDraft.from());
+                                          }
+                                          if (f.key == 'blocks' &&
+                                              sf.key == 'type' &&
+                                              v == BlockTypes.details) {
+                                            rows[i].detailsDraft ??= DetailsDraft.from();
+                                          }
+                                          _dirty = _computeDirty;
+                                          _syncErrorSummaryAfterChange();
+                                        }),
+                              );
+                            }),
+                          _ => IgnorePointer(
+                              ignoring: !widget.isOwner &&
+                                  widget.def?.name == 'pages' &&
+                                  rows[i].values['type'] == BlockTypes.donation,
+                              child: _textField(sf, rows[i].text[sf.key]!,
                               focusNode: rows[i].focusFor(sf.key),
                               rowError: f.rowRequireAnyOf.isNotEmpty && f.rowRequireAnyOf.first == sf.key
                                   ? () {
@@ -3879,6 +3914,7 @@ class DocEditorState extends State<DocEditor> {
                                                   return err == null ? null : context.tr(err);
                                                 }
                                               : null),
+                            ),
                         },
                       ),
                     ),
@@ -4005,11 +4041,14 @@ class DocEditorState extends State<DocEditor> {
                       icon: const Icon(Icons.arrow_downward),
                     ),
                     ]),
-                    TextButton.icon(
-                      onPressed: () => _removeObjectRow(f, i),
-                      icon: Icon(Icons.delete_outline, color: context.pal.alert),
-                      label: Text(context.tr('remove'), style: TextStyle(color: context.pal.alert)),
-                    ),
+                    if (widget.isOwner ||
+                        widget.def?.name != 'pages' ||
+                        rows[i].values['type'] != BlockTypes.donation)
+                      TextButton.icon(
+                        onPressed: () => _removeObjectRow(f, i),
+                        icon: Icon(Icons.delete_outline, color: context.pal.alert),
+                        label: Text(context.tr('remove'), style: TextStyle(color: context.pal.alert)),
+                      ),
                   ]),
                 ]),
               ),

@@ -1849,19 +1849,23 @@ describe('ADR-027: custom categories, their items and custom pages', () => {
 
   test('pages: 20 blocks of every type fit in one write; header and blocks are validated', async () => {
     const ed = db(EDITOR);
-    const types = ['heading', 'paragraph', 'image', 'button', 'link', 'donation'];
+    const own = db(OWNER);
+    const types = ['heading', 'paragraph', 'image', 'button', 'link'];
     const full = Array.from({ length: 20 }, (_, i) => block({
-      type: types[i % 6],
+      type: types[i % 5],
       textAr: 'ن'.repeat(4000),
       textEn: 'e'.repeat(4000),
-      url: types[i % 6] === 'image' ? 'https://example.org/' + 'p'.repeat(470) : (i % 2 ? '/page/x' : 'https://example.org/give'),
-      account: 'a'.repeat(120), instapay: 'i'.repeat(80), wallet: '0'.repeat(30),
+      url: types[i % 5] === 'image' ? 'https://example.org/' + 'p'.repeat(470) : (i % 2 ? '/page/x' : 'https://example.org/give'),
     }));
     // Header and blocks in one create (the admin saves blocks on their own write).
     await assertSucceeds(setDoc(doc(ed, 'pages', 'big'), page({ blocks: full })));
-    await assertSucceeds(updateDoc(doc(ed, 'pages', 'big'), { blocks: [block({ type: 'donation', account: 'CIB 100', instapay: 'church@instapay', wallet: '01012345678' })] }));
+    await assertSucceeds(updateDoc(doc(ed, 'pages', 'big'), { blocks: [...full] }));
+    await assertFails(updateDoc(doc(ed, 'pages', 'big'), { blocks: [block({ type: 'donation', account: 'CIB 100', instapay: 'church@instapay', wallet: '01012345678' })] }));
+    await assertSucceeds(updateDoc(doc(own, 'pages', 'big'), { blocks: [block({ type: 'donation', account: 'CIB 100', instapay: 'church@instapay', wallet: '01012345678' })] }));
+    await assertFails(setDoc(doc(ed, 'pages', 'donations-slug'), page({ slug: 'donations' })));
     await assertSucceeds(updateDoc(doc(ed, 'pages', 'big'), { showInNav: true }));
-    await assertSucceeds(updateDoc(doc(ed, 'pages', 'big'), { blocks: [] }));
+    await assertFails(updateDoc(doc(ed, 'pages', 'big'), { blocks: [] }));
+    await assertSucceeds(updateDoc(doc(own, 'pages', 'big'), { blocks: [] }));
     for (const bad of [
       { slug: 'Bad Slug' }, { titleAr: '' }, { titleAr: 'x'.repeat(201) }, { subtitleAr: 'x'.repeat(301) }, { showInNav: 1 },
       { blocks: Array.from({ length: 21 }, () => block()) },
@@ -1884,8 +1888,9 @@ describe('ADR-027: custom categories, their items and custom pages', () => {
     await assertFails(updateDoc(doc(ed, 'pages', 'big'), { blocks: [block({ type: 'nope' })] }));
   });
 
-  test('P18-10: 20 worst-case U+001E-packed structured donation blocks stay under 1,000-expression budget', async () => {
+  test('P18-10: 20 worst-case U+001E-packed structured donation blocks stay under 1,000-expression budget (owner only)', async () => {
     const ed = db(EDITOR);
+    const own = db(OWNER);
     const packedAccount = `${'A'.repeat(120)}\u001e${'B'.repeat(80)}\u001e${'I'.repeat(38)}`;
     const packedTextAr = `${'ن'.repeat(3499)}\u001e${'ت'.repeat(500)}`;
     const packedTextEn = `${'n'.repeat(3499)}\u001e${'w'.repeat(500)}`;
@@ -1900,11 +1905,15 @@ describe('ADR-027: custom categories, their items and custom pages', () => {
     assert.equal(packedAccount.length, 240);
     assert.equal(packedTextAr.length, 4000);
     assert.equal(twentyDonations.length, 20);
-    await assertSucceeds(setDoc(doc(ed, 'pages', 'p18-10-worst'), page({
+    await assertFails(setDoc(doc(ed, 'pages', 'p18-10-worst'), page({
       slug: 'p18-10-donations-worst',
       blocks: twentyDonations,
     })));
-    await assertSucceeds(updateDoc(doc(ed, 'pages', 'p18-10-worst'), {
+    await assertSucceeds(setDoc(doc(own, 'pages', 'p18-10-worst'), page({
+      slug: 'p18-10-donations-worst',
+      blocks: twentyDonations,
+    })));
+    await assertSucceeds(updateDoc(doc(own, 'pages', 'p18-10-worst'), {
       blocks: [block({
         type: 'donation',
         account: 'ACCOUNT-PLACEHOLDER\u001eSample Bank\u001eXX00-PLACEHOLDER',
@@ -1914,7 +1923,7 @@ describe('ADR-027: custom categories, their items and custom pages', () => {
         textEn: 'Notes\u001eOfficial warning',
       })],
     }));
-    await assertSucceeds(updateDoc(doc(ed, 'pages', 'p18-10-worst'), {
+    await assertSucceeds(updateDoc(doc(own, 'pages', 'p18-10-worst'), {
       blocks: [block({
         type: 'donation',
         textAr: 'ن'.repeat(4000),
@@ -1929,7 +1938,7 @@ describe('ADR-027: custom categories, their items and custom pages', () => {
       { blocks: [block({ type: 'donation', textAr: `${'ن'.repeat(4000)}\u001eت` })] },
       { blocks: [block({ type: 'donation', textEn: `${'n'.repeat(4000)}\u001ew` })] },
     ]) {
-      await assertFails(setDoc(doc(ed, 'pages', 'p18-10-bad'), page(bad)));
+      await assertFails(setDoc(doc(own, 'pages', 'p18-10-bad'), page(bad)));
     }
   });
 
@@ -1949,13 +1958,12 @@ describe('ADR-027: custom categories, their items and custom pages', () => {
 
     // Pages: valid timestamps + null + worst-case 20 mixed legacy blocks with startsAt/endsAt in one write,
     // plus splitSavePayload 2-chunk create/update with 20 full AR+EN details blocks + startsAt/endsAt.
-    const types = ['heading', 'paragraph', 'image', 'button', 'link', 'donation'];
+    const types = ['heading', 'paragraph', 'image', 'button', 'link'];
     const twentyLegacy = Array.from({ length: 20 }, (_, i) => block({
-      type: types[i % 6],
+      type: types[i % 5],
       textAr: 'ن'.repeat(4000),
       textEn: 'e'.repeat(4000),
-      url: types[i % 6] === 'image' ? 'https://example.org/' + 'p'.repeat(470) : (i % 2 ? '/page/x' : 'https://example.org/give'),
-      account: 'a'.repeat(120), instapay: 'i'.repeat(80), wallet: '0'.repeat(30),
+      url: types[i % 5] === 'image' ? 'https://example.org/' + 'p'.repeat(470) : (i % 2 ? '/page/x' : 'https://example.org/give'),
     }));
     await assertSucceeds(setDoc(doc(ed, 'pages', 'p-worst-legacy-sched'), page({
       slug: 'worst-legacy-sched',
@@ -2017,13 +2025,12 @@ describe('ADR-027: custom categories, their items and custom pages', () => {
     }));
 
     // Worst-case 20-blocks create and update with placement, categoryId, featured, and stamps
-    const types = ['heading', 'paragraph', 'image', 'button', 'link', 'donation'];
+    const types = ['heading', 'paragraph', 'image', 'button', 'link'];
     const full = Array.from({ length: 20 }, (_, i) => block({
-      type: types[i % 6],
+      type: types[i % 5],
       textAr: 'ن'.repeat(4000),
       textEn: 'e'.repeat(4000),
-      url: types[i % 6] === 'image' ? 'https://example.org/' + 'p'.repeat(470) : (i % 2 ? '/page/x' : 'https://example.org/give'),
-      account: 'a'.repeat(120), instapay: 'i'.repeat(80), wallet: '0'.repeat(30),
+      url: types[i % 5] === 'image' ? 'https://example.org/' + 'p'.repeat(470) : (i % 2 ? '/page/x' : 'https://example.org/give'),
     }));
     await assertSucceeds(setDoc(doc(ed, 'pages', 'p-big-sec'), page({
       slug: 'big-sec', placement: 'section', categoryId: 'cat-1', featured: true, blocks: full, ...stamp(),
@@ -2300,15 +2307,12 @@ describe('ADR-027: custom categories, their items and custom pages', () => {
     }));
 
     // Verify 20 legacy blocks still pass under the 1,000-expression budget with the extra details branch
-    const legacyTypes = ['heading', 'paragraph', 'image', 'button', 'link', 'donation'];
+    const legacyTypes = ['heading', 'paragraph', 'image', 'button', 'link'];
     const twentyLegacyBlocks = Array.from({ length: 20 }, (_, i) => block({
-      type: legacyTypes[i % 6],
+      type: legacyTypes[i % 5],
       textAr: 'ن'.repeat(4000),
       textEn: 'e'.repeat(4000),
-      url: legacyTypes[i % 6] === 'image' ? 'https://example.org/' + 'p'.repeat(470) : 'https://example.org/give',
-      account: 'a'.repeat(120),
-      instapay: 'i'.repeat(80),
-      wallet: '0'.repeat(30),
+      url: legacyTypes[i % 5] === 'image' ? 'https://example.org/' + 'p'.repeat(470) : 'https://example.org/give',
     }));
     await assertSucceeds(setDoc(doc(ed, 'pages', 'p-legacy-after-details'), page({
       slug: 'legacy-after-details',
@@ -4060,7 +4064,8 @@ describe('admin_revisions (#160)', () => {
     const ref = doc(ed, 'admin_revisions', 'liturgies__sun-1');
     await assertSucceeds(setDoc(ref, revPayload(EDITOR)));
     await assertSucceeds(getDoc(ref));
-    await assertSucceeds(getDocs(collection(ed, 'admin_revisions')));
+    await assertFails(getDocs(collection(ed, 'admin_revisions')));
+    await assertSucceeds(getDocs(query(collection(ed, 'admin_revisions'), where('collection', '!=', 'donations'))));
     await assertSucceeds(setDoc(ref, revPayload(EDITOR, { previous: { start: '08:00' }, removedKeys: [] })));
     await assertSucceeds(deleteDoc(ref));
   });
@@ -5363,6 +5368,270 @@ describe('P18-5a (ADR-216): strict settings/assistant validation', () => {
     await assertFails(updateDoc(edRef, { suggestionsAr: 'س1\nس2\nس3\nس4\nس5', ...stamp(EDITOR) }));
   });
 });
+
+describe('donations/{id} (owner-only management, public published reads)', () => {
+  const pastTs = () => Timestamp.fromMillis(Date.now() - 86_400_000);
+  const setAdmin = (uid, data) => env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), 'admins', uid), data);
+  });
+
+  const method = ({
+    type = 'bank',
+    labelAr = 'حساب الكنيسة',
+    labelEn = 'Church Account',
+    value = 'ACC-PLACEHOLDER',
+    iban = 'EG00000000000000000000000000',
+    notesAr = 'ملاحظة',
+    notesEn = 'Note',
+  } = {}) => [type, labelAr, labelEn, value, iban, notesAr, notesEn].join('\u001f');
+
+  const donation = (overrides = {}) => ({
+    titleAr: 'تبرعات عامة للكنيسة',
+    titleEn: 'General Church Donations',
+    descAr: 'وصف الفئة',
+    descEn: 'Category description',
+    warningAr: 'تحذير رسمي',
+    warningEn: 'Official warning',
+    methods: [method()],
+    visible: true,
+    order: 1,
+    deletedAt: null,
+    updatedAt: serverTimestamp(),
+    updatedBy: `${OWNER}@x.test`,
+    ...overrides,
+  });
+
+  test('public and editor can read only published donations; hidden, deleted, unfiltered list, and all writes by non-owner fail', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const f = ctx.firestore();
+      await setDoc(doc(f, 'donations', 'pub'), donation({ titleAr: 'عام' }));
+      await setDoc(doc(f, 'donations', 'hid'), donation({ titleAr: 'مخفي', visible: false }));
+      await setDoc(doc(f, 'donations', 'del'), donation({ titleAr: 'محذوف', deletedAt: Timestamp.now() }));
+    });
+
+    const anon = db(null);
+    const nonAdmin = db('someone-else');
+    const ed = db(EDITOR);
+    const own = db(OWNER);
+
+    // Published reads succeed for public, non-admin, editor, owner
+    for (const reader of [anon, nonAdmin, ed, own]) {
+      await assertSucceeds(getDoc(doc(reader, 'donations', 'pub')));
+      await assertSucceeds(
+        getDocs(query(collection(reader, 'donations'), where('visible', '==', true), where('deletedAt', '==', null))),
+      );
+    }
+
+    // Hidden, deleted, unfiltered reads, and all writes fail for public, non-admin, and regular editor
+    for (const actor of [anon, nonAdmin, ed]) {
+      await assertFails(getDoc(doc(actor, 'donations', 'hid')));
+      await assertFails(getDoc(doc(actor, 'donations', 'del')));
+      await assertFails(getDocs(collection(actor, 'donations')));
+      await assertFails(setDoc(doc(actor, 'donations', 'new-cat'), donation({ updatedBy: 'x@x.test' })));
+      await assertFails(updateDoc(doc(actor, 'donations', 'pub'), { titleAr: 'تعديل' }));
+      await assertFails(deleteDoc(doc(actor, 'donations', 'pub')));
+    }
+
+    // Regular editor cannot read, list unfiltered, write, or delete admin_revisions for donations
+    await assertSucceeds(
+      setDoc(doc(own, 'admin_revisions', 'donations__pub'), {
+        collection: 'donations',
+        docId: 'pub',
+        docPath: 'donations/pub',
+        previous: { titleAr: 'سري' },
+        removedKeys: [],
+        ownerOnly: true,
+        savedAt: serverTimestamp(),
+        savedBy: `${OWNER}@x.test`,
+      }),
+    );
+    await assertFails(getDoc(doc(ed, 'admin_revisions', 'donations__pub')));
+    await assertFails(getDocs(collection(ed, 'admin_revisions')));
+    await assertFails(deleteDoc(doc(ed, 'admin_revisions', 'donations__pub')));
+    await assertFails(
+      setDoc(doc(ed, 'admin_revisions', 'donations__pub'), {
+        collection: 'donations',
+        docId: 'pub',
+        docPath: 'donations/pub',
+        previous: { titleAr: 'قديم' },
+        savedAt: serverTimestamp(),
+        savedBy: `${EDITOR}@x.test`,
+      }),
+    );
+
+    // Existing pages doc with slug == 'donations' cannot be modified, renamed, or deleted by editor
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'pages', 'donations'), {
+        slug: 'donations',
+        titleAr: 'التبرعات',
+        visible: true,
+        order: 1,
+        deletedAt: null,
+        updatedAt: serverTimestamp(),
+        updatedBy: `${OWNER}@x.test`,
+      });
+    });
+    await assertFails(updateDoc(doc(ed, 'pages', 'donations'), { visible: false }));
+    await assertFails(updateDoc(doc(ed, 'pages', 'donations'), { blocks: [] }));
+    await assertFails(updateDoc(doc(ed, 'pages', 'donations'), { slug: 'moved' }));
+    await assertFails(deleteDoc(doc(ed, 'pages', 'donations')));
+    await assertSucceeds(updateDoc(doc(own, 'pages', 'donations'), { visible: false }));
+    await assertSucceeds(deleteDoc(doc(own, 'pages', 'donations')));
+
+    // Non-reserved page containing a donation block protects blocks and delete from editors,
+    // while still allowing editors to update non-block fields (e.g. titleAr).
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'pages', 'custom-support'), {
+        slug: 'custom-support',
+        titleAr: 'دعم',
+        blocks: ['paragraph\u001fسطر ١\nسطر ٢\u001f\u001f\u001f\u001f\u001f', 'donation\u001fعنوان\u001f\u001f\u001f12345\u001f\u001f'],
+        visible: true,
+        order: 2,
+        deletedAt: null,
+        updatedAt: serverTimestamp(),
+        updatedBy: `${OWNER}@x.test`,
+      });
+    });
+    await assertSucceeds(updateDoc(doc(ed, 'pages', 'custom-support'), { titleAr: 'دعم محدث' }));
+    await assertFails(updateDoc(doc(ed, 'pages', 'custom-support'), { deletedAt: Timestamp.now() }));
+    await assertFails(updateDoc(doc(ed, 'pages', 'custom-support'), { visible: false }));
+    await assertFails(updateDoc(doc(ed, 'pages', 'custom-support'), { slug: 'moved' }));
+    await assertFails(updateDoc(doc(ed, 'pages', 'custom-support'), { blocks: [] }));
+    await assertFails(updateDoc(doc(ed, 'pages', 'custom-support'), { blocks: null }));
+    await assertFails(deleteDoc(doc(ed, 'pages', 'custom-support')));
+    await assertSucceeds(updateDoc(doc(own, 'pages', 'custom-support'), { blocks: [] }));
+    await assertSucceeds(deleteDoc(doc(own, 'pages', 'custom-support')));
+
+    // Editor can list filtered admin_revisions excluding donations, but cannot write pages__donations revision
+    await assertSucceeds(
+      setDoc(doc(ed, 'admin_revisions', 'alerts__a1'), {
+        collection: 'alerts',
+        docId: 'a1',
+        docPath: 'alerts/a1',
+        previous: { titleAr: 'قديم' },
+        savedAt: serverTimestamp(),
+        savedBy: `${EDITOR}@x.test`,
+      }),
+    );
+    await assertSucceeds(
+      getDocs(query(collection(ed, 'admin_revisions'), where('collection', '!=', 'donations'))),
+    );
+    await assertFails(
+      setDoc(doc(ed, 'admin_revisions', 'pages__donations'), {
+        collection: 'pages',
+        docId: 'donations',
+        docPath: 'pages/donations',
+        previous: { titleAr: 'التبرعات' },
+        savedAt: serverTimestamp(),
+        savedBy: `${EDITOR}@x.test`,
+      }),
+    );
+
+    // Stopped or expired owner cannot read hidden docs or write donations
+    await setAdmin(OWNER, { email: `${OWNER}@x.test`, role: 'owner', active: false });
+    await assertFails(getDoc(doc(own, 'donations', 'hid')));
+    await assertFails(setDoc(doc(own, 'donations', 'stopped'), donation()));
+
+    await setAdmin(OWNER, { email: `${OWNER}@x.test`, role: 'owner', active: true, expiresAt: pastTs() });
+    await assertFails(getDoc(doc(own, 'donations', 'hid')));
+    await assertFails(updateDoc(doc(own, 'donations', 'pub'), { titleAr: 'منتهي' }));
+  });
+
+  test('owner can list all, read hidden/deleted, and write worst-case 12-method doc under 1,000 expressions; invalid payloads fail', async () => {
+    const own = db(OWNER);
+
+    const maxMethod = method({
+      type: 'bank',
+      labelAr: 'أ'.repeat(120),
+      labelEn: 'a'.repeat(120),
+      value: '1'.repeat(160),
+      iban: 'E'.repeat(40),
+      notesAr: 'ن'.repeat(500),
+      notesEn: 'n'.repeat(500),
+    });
+    const worstCase = donation({
+      titleAr: 'ع'.repeat(200),
+      titleEn: 'T'.repeat(200),
+      descAr: 'و'.repeat(1000),
+      descEn: 'D'.repeat(1000),
+      warningAr: 'ت'.repeat(500),
+      warningEn: 'W'.repeat(500),
+      image: { source: 'inline', mediaId: 'don-img-1', alt: 'صورة', w: 800, h: 600 },
+      methods: Array.from({ length: 12 }, () => maxMethod),
+    });
+
+    await assertSucceeds(setDoc(doc(own, 'donations', 'worst'), worstCase));
+    await assertSucceeds(updateDoc(doc(own, 'donations', 'worst'), { visible: false }));
+    await assertSucceeds(
+      setDoc(
+        doc(own, 'donations', 'null-opts'),
+        donation({
+          titleEn: null,
+          descAr: null,
+          descEn: null,
+          warningAr: null,
+          warningEn: null,
+        }),
+      ),
+    );
+    await assertFails(setDoc(doc(own, 'donations', 'bad-num'), donation({ descAr: 123 })));
+    await assertSucceeds(deleteDoc(doc(own, 'donations', 'null-opts')));
+    await assertSucceeds(getDoc(doc(own, 'donations', 'worst')));
+    await assertSucceeds(getDocs(collection(own, 'donations')));
+    await assertSucceeds(deleteDoc(doc(own, 'donations', 'worst')));
+
+    // Invalid payloads rejected
+    for (const bad of [
+      { titleAr: '' },
+      { titleAr: '   ' },
+      { titleAr: 'أ'.repeat(201) },
+      { descAr: 'و'.repeat(1001) },
+      { warningEn: 'W'.repeat(501) },
+      { methods: Array.from({ length: 13 }, () => method()) },
+      { methods: [method({ type: 'crypto' })] },
+      { methods: [method({ value: '   ' })] },
+      { methods: [method({ value: '1'.repeat(161) })] },
+      { methods: [method({ iban: 'E'.repeat(41) })] },
+      { methods: ['x'.repeat(4001)] },
+      { image: { source: 'url', url: 'http://insecure.example/a.jpg' } },
+      { unknownKey: 'nope' },
+    ]) {
+      await assertFails(setDoc(doc(own, 'donations', 'bad'), donation(bad)), JSON.stringify(bad).slice(0, 80));
+    }
+  });
+
+  test('media/{mediaId}: donation-referenced media is owner-only for create, update, and delete', async () => {
+    const ed = db(EDITOR);
+    const own = db(OWNER);
+    const baseMedia = (actor, refs) => ({
+      dataBase64: 'AAAA',
+      contentType: 'image/png',
+      w: 10,
+      h: 10,
+      bytes: 3,
+      createdAt: serverTimestamp(),
+      createdBy: `${actor}@x.test`,
+      refs,
+    });
+
+    // Editor can manage normal media, but cannot create/update/delete media referencing donations/*
+    await assertSucceeds(setDoc(doc(ed, 'media', 'm-normal'), baseMedia(EDITOR, ['saints/s1'])));
+    await assertFails(setDoc(doc(ed, 'media', 'm-don-ed'), baseMedia(EDITOR, ['donations/pub'])));
+    await assertFails(updateDoc(doc(ed, 'media', 'm-normal'), { refs: ['saints/s1', 'donations/pub'] }));
+    await assertSucceeds(deleteDoc(doc(ed, 'media', 'm-normal')));
+
+    // Owner creates donation-referenced media; editor cannot tamper with bytes/refs or delete it
+    await assertSucceeds(setDoc(doc(own, 'media', 'm-don'), baseMedia(OWNER, ['donations/pub'])));
+    await assertFails(updateDoc(doc(ed, 'media', 'm-don'), { dataBase64: 'BBBB' }));
+    await assertFails(updateDoc(doc(ed, 'media', 'm-don'), { refs: [] }));
+    await assertFails(deleteDoc(doc(ed, 'media', 'm-don')));
+
+    // Owner can update refs and delete donation-referenced media
+    await assertSucceeds(updateDoc(doc(own, 'media', 'm-don'), { refs: ['donations/pub', 'saints/s1'] }));
+    await assertSucceeds(deleteDoc(doc(own, 'media', 'm-don')));
+  });
+});
+
 
 
 

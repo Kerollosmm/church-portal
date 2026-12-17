@@ -6,6 +6,7 @@ import 'package:church_portal/data/content_repository.dart';
 import 'package:church_portal/domain/assistant_settings.dart';
 import 'package:church_portal/domain/contact_categories.dart';
 import 'package:church_portal/domain/custom_content.dart';
+import 'package:church_portal/domain/donations.dart';
 import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/domain/models.dart';
 import 'package:church_portal/state/providers.dart';
@@ -140,6 +141,8 @@ class _TrackingRepository implements ContentRepository {
   Stream<List<CategoryEntry>> entries() => _track('entries', () => currentEntries, _entries.stream);
   @override
   Stream<List<CustomPage>> pages() => _track('pages', () => currentPages, _pages.stream);
+  @override
+  Stream<List<DonationCategory>> donations() => Stream.value(const []);
   @override
   Stream<ContactSettings> contactSettings() => Stream.value(ContactSettings.defaults);
   @override

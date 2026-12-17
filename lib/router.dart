@@ -353,7 +353,14 @@ GoRouter buildAppRouter(Ref ref, {bool? isWeb, String initialLocation = '/'}) {
             pageBuilder: (c, s) => _page(s, pages.newsPage()),
           ),
           GoRoute(path: '/notices', redirect: (_, s) => _redirectWithQuery('/notifications', s)),
-          GoRoute(path: '/donations', redirect: (_, s) => _redirectWithQuery('/page/donations', s)),
+          GoRoute(
+            path: '/donations',
+            pageBuilder: (c, s) => _page(
+              s,
+              pages.donationsPage(initialCategoryId: s.uri.queryParameters['cat']),
+            ),
+          ),
+          GoRoute(path: '/page/donations', redirect: (_, s) => _redirectWithQuery('/donations', s)),
           // Admin-defined categories and custom pages (ADR-027). Not behind a
           // section switch: each has its own `visible` flag.
           GoRoute(

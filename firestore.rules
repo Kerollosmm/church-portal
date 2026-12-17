@@ -298,6 +298,15 @@ service cloud.firestore {
       return common(d, changed) && validPage(d, changed);
     }
 
+    function validPageUpdate(d) {
+      let changed = changedKeys(d);
+      return (resource.data.get('slug', '') != 'donations' || hasOwnerRole())
+        && (!changed.hasAny(['blocks', 'deletedAt', 'visible', 'slug'])
+            || hasOwnerRole()
+            || !pageHasDonationBlock(resource.data))
+        && common(d, changed) && validPage(d, changed);
+    }
+
     // ------------- admin-defined categories, items & pages (ADR-027) -------------
     // URL slug: lower-case latin letters / digits joined by single hyphens.
     function slugOk(d) {
@@ -349,6 +358,7 @@ service cloud.firestore {
     function validPageHeaderFields(d) {
       let o = d.titleAr + '\u001f' + d.get('titleEn', '') + '\u001f' + d.get('subtitleAr', '') + '\u001f' + d.get('subtitleEn', '');
       return slugOk(d) && d.get('showInNav', false) is bool
+        && (d.slug != 'donations' || hasOwnerRole())
         && o.matches('[^\\x1f]*[^\\s\\x1f][^\\x1f]*\\x1f[\\s\\S]*')
         && o.matches('[^\\x1f]{1,200}\\x1f[^\\x1f]{0,200}\\x1f[^\\x1f]{0,300}\\x1f[^\\x1f]{0,300}');
     }
@@ -359,9 +369,10 @@ service cloud.firestore {
                               'visible', 'sample', 'order', 'deletedAt', 'updatedAt', 'updatedBy'])
         && ((resource != null && !changed.hasAny(['slug', 'titleAr', 'titleEn', 'subtitleAr', 'subtitleEn', 'showInNav']))
             || validPageHeaderFields(d))
-        && (!('featured' in changed) || d.get('featured', false) is bool)
-        && (!('startsAt' in changed) || d.get('startsAt', null) == null || d.startsAt is timestamp)
-        && (!('endsAt' in changed) || d.get('endsAt', null) == null || d.endsAt is timestamp)
+        && (!changed.hasAny(['featured', 'startsAt', 'endsAt']) || (
+             (!('featured' in changed) || d.get('featured', false) is bool)
+             && (!('startsAt' in changed) || d.get('startsAt', null) == null || d.startsAt is timestamp)
+             && (!('endsAt' in changed) || d.get('endsAt', null) == null || d.endsAt is timestamp)))
         && ((!('placement' in changed) && !('categoryId' in changed)) || validPagePlacement(d))
         && (!('blocks' in changed) || validBlocks(d));
     }
@@ -369,7 +380,7 @@ service cloud.firestore {
     // Up to 20 blocks (unrolled: rules have no loops).
     function validBlocks(d) {
       let b = d.get('blocks', null);
-      return b == null || (b is list && b.size() <= 20 && blockItems(b, b.size()));
+      return b == null || (b is list && b.size() <= 20 && (hasOwnerRole() ? ownerBlockItems(b, b.size()) : blockItems(b, b.size())));
     }
     function blockItems(b, n) {
       return (n <= 0 || (validPageBlock(b[0]) && (n <= 1 || (validPageBlock(b[1]) && (n <= 2 || (validPageBlock(b[2]) && (n <= 3 || (validPageBlock(b[3]) && (n <= 4 || validPageBlock(b[4]))))))))))
@@ -377,15 +388,30 @@ service cloud.firestore {
         && (n <= 10 || (validPageBlock(b[10]) && (n <= 11 || (validPageBlock(b[11]) && (n <= 12 || (validPageBlock(b[12]) && (n <= 13 || (validPageBlock(b[13]) && (n <= 14 || validPageBlock(b[14]))))))))))
         && (n <= 15 || (validPageBlock(b[15]) && (n <= 16 || (validPageBlock(b[16]) && (n <= 17 || (validPageBlock(b[17]) && (n <= 18 || (validPageBlock(b[18]) && (n <= 19 || validPageBlock(b[19]))))))))));
     }
+    function ownerBlockItems(b, n) {
+      return (n <= 0 || (validOwnerPageBlock(b[0]) && (n <= 1 || (validOwnerPageBlock(b[1]) && (n <= 2 || (validOwnerPageBlock(b[2]) && (n <= 3 || (validOwnerPageBlock(b[3]) && (n <= 4 || validOwnerPageBlock(b[4]))))))))))
+        && (n <= 5 || (validOwnerPageBlock(b[5]) && (n <= 6 || (validOwnerPageBlock(b[6]) && (n <= 7 || (validOwnerPageBlock(b[7]) && (n <= 8 || (validOwnerPageBlock(b[8]) && (n <= 9 || validOwnerPageBlock(b[9]))))))))))
+        && (n <= 10 || (validOwnerPageBlock(b[10]) && (n <= 11 || (validOwnerPageBlock(b[11]) && (n <= 12 || (validOwnerPageBlock(b[12]) && (n <= 13 || (validOwnerPageBlock(b[13]) && (n <= 14 || validOwnerPageBlock(b[14]))))))))))
+        && (n <= 15 || (validOwnerPageBlock(b[15]) && (n <= 16 || (validOwnerPageBlock(b[16]) && (n <= 17 || (validOwnerPageBlock(b[17]) && (n <= 18 || (validOwnerPageBlock(b[18]) && (n <= 19 || validOwnerPageBlock(b[19]))))))))));
+    }
     // A block is ONE string: type, textAr, textEn, url, account, instapay,
     // wallet joined by U+001F (lib/domain/custom_content.dart PageBlock.encode;
     // one regex per block keeps 20 blocks within the 1,000-expression budget).
-    // type: heading / paragraph / image / button / link / donation / list / details;
+    // type: heading / paragraph / image / button / link / donation (owner-only) / list / details;
     // existing 6 types: texts <= 4000 (donation may pack notes\x1ewarning);
     // url '' / an in-app path / an http(s) URL (image needs https);
     // donation account <= 240 (may pack account\x1ebank\x1eiban), InstaPay <= 80,
     // wallet <= 30. Display only: nothing is processed.
     function validPageBlock(b) {
+      return b is string && (
+        b.matches('(list|details)\\x1f[\\s\\S]*')
+          ? (b < 'l'
+              ? b.matches('details\\x1f[^\\s\\x1f\\x1e][^\\x1f\\x1e]{0,199}\\x1e[^\\s\\x1f\\x1e]([^\\x1f\\x1e]{500}){0,6}[^\\x1f\\x1e]{0,499}\\x1f(|[^\\x1f\\x1e]{0,200}\\x1e([^\\x1f\\x1e]{500}){0,6}[^\\x1f\\x1e]{0,500})\\x1f\\x1f\\x1f\\x1f')
+              : b.matches('list\\x1f[^\\s\\x1f\\x1e][^\\x1f\\x1e]{0,199}(\\x1e[^\\s\\x1f\\x1e][^\\x1f\\x1e]{0,199}){0,19}\\x1f(|[^\\x1f\\x1e]{0,200}(\\x1e[^\\x1f\\x1e]{0,200}){0,19})\\x1f\\x1f(|bullet|numbered)\\x1f\\x1f'))
+          : b.matches('(image\\x1f(([^\\x1f]{1000}){0,3}[^\\x1f]{0,1000})\\x1f(([^\\x1f]{1000}){0,3}[^\\x1f]{0,1000})\\x1fhttps://[^/ \\x1f]+[.][^/ \\x1f]+([/?#][^ \\x1f]*)?|(heading|paragraph|button|link)\\x1f(([^\\x1f]{1000}){0,3}[^\\x1f]{0,1000})\\x1f(([^\\x1f]{1000}){0,3}[^\\x1f]{0,1000})\\x1f(|/(((about|mass-schedule|church-education|church-activities|public-services|contact|search|notifications|readings|ask|activities|priests|notices|donations)|notifications/battery|readings/[0-9]{4}-[0-9]{2}-[0-9]{2}|(church-education|church-activities|public-services)/[^/?# \\x1f]+|about/(priests|saints|milestones)/[^/?# \\x1f]+|(page|section)/[a-z0-9]+(-[a-z0-9]+)*)/?)?([?#][^ \\x1f]*)?|[Hh][Tt][Tt][Pp][Ss]?://[^/ \\x1f]+[.][^/ \\x1f]+([/?#][^ \\x1f]*)?))\\x1f[^\\x1f]{0,240}\\x1f[^\\x1f]{0,80}\\x1f[^\\x1f]{0,30}')
+      );
+    }
+    function validOwnerPageBlock(b) {
       return b is string && (
         b.matches('(list|details)\\x1f[\\s\\S]*')
           ? (b < 'l'
@@ -683,10 +709,58 @@ service cloud.firestore {
       allow delete: if col in contentCollections() && col != 'seasons' && isAdmin();
     }
 
+    function pageHasDonationBlock(d) {
+      let b = d.get('blocks', null);
+      return b is list && b.size() > 0
+        && b.join('\u001d').matches('(|[\\s\\S]*\\x1d)donation\\x1f[\\s\\S]*');
+    }
+
     match /pages/{docId} {
       allow read: if isAdmin() || (resource.data.visible == true && resource.data.deletedAt == null);
-      allow create, update: if isAdmin() && validPageDoc(request.resource.data);
-      allow delete: if isAdmin();
+      allow create: if isAdmin() && validPageDoc(request.resource.data);
+      allow update: if isAdmin() && validPageUpdate(request.resource.data);
+      allow delete: if isAdmin()
+        && (resource.data.get('slug', '') != 'donations' || hasOwnerRole())
+        && (hasOwnerRole() || !pageHasDonationBlock(resource.data));
+    }
+
+    // ------------- categorized donations (owner-only admin) --------------
+    function validDonationHeaderFields(d) {
+      let o = d.titleAr + '\u001f' + (d.get('titleEn', null) == null ? '' : d.titleEn)
+        + '\u001f' + (d.get('descAr', null) == null ? '' : d.descAr)
+        + '\u001f' + (d.get('descEn', null) == null ? '' : d.descEn)
+        + '\u001f' + (d.get('warningAr', null) == null ? '' : d.warningAr)
+        + '\u001f' + (d.get('warningEn', null) == null ? '' : d.warningEn);
+      return d.titleAr is string
+        && o.matches('[^\\x1f]*[^\\s\\x1f][^\\x1f]*\\x1f[\\s\\S]*')
+        && o.matches('[^\\x1f]{1,200}\\x1f[^\\x1f]{0,200}\\x1f[^\\x1f]{0,1000}\\x1f[^\\x1f]{0,1000}\\x1f[^\\x1f]{0,500}\\x1f[^\\x1f]{0,500}');
+    }
+    function validDonationMethod(s) {
+      return s is string && s.size() <= 4000
+        && s.matches('(bank|instapay|vodafone_cash|wallet|other)\\x1f[^\\x1f]{0,120}\\x1f[^\\x1f]{0,120}\\x1f[^\\s\\x1f][^\\x1f]{0,159}\\x1f[^\\x1f]{0,40}\\x1f[^\\x1f]{0,500}\\x1f[^\\x1f]{0,500}');
+    }
+    function donationMethodItems(m, n) {
+      return (n <= 0 || (validDonationMethod(m[0]) && (n <= 1 || (validDonationMethod(m[1]) && (n <= 2 || (validDonationMethod(m[2]) && (n <= 3 || (validDonationMethod(m[3]) && (n <= 4 || (validDonationMethod(m[4]) && (n <= 5 || validDonationMethod(m[5]))))))))))))
+        && (n <= 6 || (validDonationMethod(m[6]) && (n <= 7 || (validDonationMethod(m[7]) && (n <= 8 || (validDonationMethod(m[8]) && (n <= 9 || (validDonationMethod(m[9]) && (n <= 10 || (validDonationMethod(m[10]) && (n <= 11 || validDonationMethod(m[11]))))))))))));
+    }
+    function validDonationMethods(d) {
+      let m = d.get('methods', null);
+      return m == null || (m is list && m.size() <= 12 && donationMethodItems(m, m.size()));
+    }
+    function validDonationCategory(d) {
+      let changed = changedKeys(d);
+      return changed.hasOnly(['titleAr', 'titleEn', 'descAr', 'descEn', 'warningAr', 'warningEn',
+                              'image', 'methods', 'visible', 'order', 'deletedAt', 'updatedAt', 'updatedBy'])
+        && common(d, changed)
+        && ((resource != null && !changed.hasAny(['titleAr', 'titleEn', 'descAr', 'descEn', 'warningAr', 'warningEn']))
+            || validDonationHeaderFields(d))
+        && (!('methods' in changed) || validDonationMethods(d));
+    }
+
+    match /donations/{docId} {
+      allow read: if isOwner() || (resource.data.visible == true && resource.data.deletedAt == null);
+      allow create, update: if isOwner() && validDonationCategory(request.resource.data);
+      allow delete: if isOwner();
     }
 
     // ---------------------- admin revisions (#160) -----------------------
@@ -695,7 +769,8 @@ service cloud.firestore {
     // public); owner authorization is derived from `ownerOnly`, target path,
     // and protected `settings/features` keys (not `ownerOnly` flag alone).
     match /admin_revisions/{revId} {
-      allow read: if isAdmin();
+      allow get: if isAdmin() && (resource.data.get('collection', '') != 'donations' || hasOwnerRole());
+      allow list: if isAdmin() && (hasOwnerRole() || resource.data.collection != 'donations');
       allow create, update: if isAdmin() && validAdminRevision(revId, request.resource.data);
       allow delete: if isAdmin() && (!revisionNeedsOwner(resource.data) || hasOwnerRole());
     }
@@ -720,7 +795,9 @@ service cloud.firestore {
       let path = d.get('docPath', '');
       return d.get('ownerOnly', false) == true
         || path == 'settings/contact'
+        || path == 'pages/donations'
         || d.get('collection', '') == 'admins'
+        || d.get('collection', '') == 'donations'
         || (path == 'settings/features' && revisionTouchesKeys(d, ownerOnlyFeaturesKeys()))
         || (path == 'settings/assistant' && revisionTouchesKeys(d, ownerOnlyAssistantKeys()));
     }
@@ -1341,11 +1418,23 @@ service cloud.firestore {
     // Inline images (base64) referenced by a content doc's image.mediaId.
     // Lists never read these; a card fetches its own image lazily by id, so
     // the public may get one document but never list (scrape) the collection.
+    function mediaHasDonationRef(d) {
+      let r = d.get('refs', null);
+      return r is list && r.size() > 0
+        && r.join('\u001f').matches('(^|.*\\x1f)donations/[^\\x1f/]+(\\x1f.*|$)');
+    }
+
     match /media/{mediaId} {
       allow get: if true;
       allow list: if isAdmin();
-      allow create, update: if isAdmin() && validMedia(request.resource.data);
-      allow delete: if isAdmin();
+      allow create: if isAdmin()
+        && validMedia(request.resource.data)
+        && (hasOwnerRole() || !mediaHasDonationRef(request.resource.data));
+      allow update: if isAdmin()
+        && validMedia(request.resource.data)
+        && (hasOwnerRole() || (!mediaHasDonationRef(resource.data) && !mediaHasDonationRef(request.resource.data)));
+      allow delete: if isAdmin()
+        && (hasOwnerRole() || !mediaHasDonationRef(resource.data));
     }
 
     function validMediaRefs(r) {

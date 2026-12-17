@@ -41,7 +41,7 @@ bool isStaleDoc(
 /// (#143, ADR-094). `seasons` filters on `active` instead.
 const publicVisibleCollections = {
   'alerts', 'liturgies', 'meetings', 'activities', 'facilities', //
-  'priests', 'milestones', 'saints', 'categories', 'entries', 'pages',
+  'priests', 'milestones', 'saints', 'categories', 'entries', 'pages', 'donations',
 };
 
 /// [data] for a NEW document of [collection] with the keys the public

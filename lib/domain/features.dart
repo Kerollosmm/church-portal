@@ -703,6 +703,7 @@ const routeSections = <String, List<String>>{
   '/church-education': [Sections.meetings],
   '/church-activities': [Sections.activities],
   '/public-services': [Sections.services],
+  '/donations': [Sections.customPages],
   '/about': [Sections.history, Sections.saints, Sections.priests, Sections.departedPriests, Sections.milestones],
   '/contact': [Sections.contactInfo, Sections.socials, Sections.contactForm],
   '/ask': [Sections.assistant],

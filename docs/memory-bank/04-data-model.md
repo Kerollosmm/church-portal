@@ -468,7 +468,7 @@ Admin-only collection storing **at most one previous changed-fields snapshot per
 - `collection` (string, `^[A-Za-z0-9_-]{1,40}$`), `docId` (string, 1–128, no `/`), `docPath` (`'${collection}/${docId}'`).
 - `previous` (map, ≤ 80 keys): pre-save values of fields modified or removed during the save (only changed keys; skipped gracefully if serialized payload > 800 KB or > 80 keys).
 - `removedKeys` (optional list of strings, ≤ 80): keys added during the save (absent beforehand) so reverting removes them with `FieldValue.delete()` (`RevisionDeleteField`).
-- `ownerOnly` (optional bool): `true` for `settings/contact`, `settings/assistant`, or `settings/features` changes touching `ownerOnlyFeaturesRevisionKeys` (`englishEnabled`, `errorReporting`, `assistantEnabled`, `push`, `pushVapidKey`, `venues`, `audiences`, `seasonVerses`, `installAndroidUrl`, `installAndroidUrl32`). `firestore.rules` also derives owner requirement directly from `docPath`, `collection == 'admins'`, and those keys in `previous`/`removedKeys`/`pendingPreRevert`.
+- `ownerOnly` (optional bool): `true` for `settings/contact`, `settings/assistant`, `donations/*`, or `settings/features` changes touching `ownerOnlyFeaturesRevisionKeys` (`englishEnabled`, `errorReporting`, `assistantEnabled`, `push`, `pushVapidKey`, `venues`, `audiences`, `seasonVerses`, `installAndroidUrl`, `installAndroidUrl32`). `firestore.rules` also derives owner requirement directly from `docPath`, `collection == 'admins'`, `collection == 'donations'`, and those keys in `previous`/`removedKeys`/`pendingPreRevert`.
 - `pendingPreRevert` (optional map, ≤ 160 keys): latched once atomically inside chunk 0's transaction during a multi-chunk revert (without changing `savedAt`/`savedBy`) to hold the pre-attempt-1 values of `affectedKeys`, reused on retry after partial failure and cleared when the final chunk swaps the revision.
 - `savedAt` (`serverTimestamp()` == `request.time`), `savedBy` (`request.auth.token.get('email', request.auth.uid)`). Not seeded; deleted best-effort when the target doc is permanently deleted from Trash (`#146`).
 
@@ -504,3 +504,11 @@ Not Firestore: written by `.github/workflows/synaxarium.yml` (twice a day) and e
 
 `firestore.indexes.json` is empty: the app reads whole (small) collections with `snapshots()` and filters/sorts in
 Dart, so no composite indexes are needed. Adding a server-side `where`+`orderBy` query will require one.
+
+## Categorized Donations (`donations/{id}`, ADR-228)
+
+Dedicated top-level collection (outside `contentCollections()` and `adminCollections`, zero seeded entries in `seed.json`).
+- **Keys (allow-listed in `firestore.rules`):** `titleAr` (`1..200`, required), `titleEn` (`0..200`), `descAr` (`0..1000`), `descEn` (`0..1000`), `warningAr` (`0..500`), `warningEn` (`0..500`), `image` (optional `MediaImage` map), `methods` (`0..12` `U+001F`-packed strings), `visible`, `order`, `deletedAt`, `updatedAt`, `updatedBy`.
+- **Method wire format (`methods[i]`, `<= 4000` chars):** `type\u001flabelAr\u001flabelEn\u001fvalue\u001fiban\u001fnotesAr\u001fnotesEn` (`type`: `bank | instapay | vodafone_cash | wallet | other`; `labelAr`/`labelEn` `0..120`; `value` `1..160` non-blank start; `iban` `0..40`; `notesAr`/`notesEn` `0..500`).
+- **Media & Revisions:** `'donations'` is in `mediaContentCollections` (`lib/domain/media.dart`), `publicVisibleCollections` (`lib/data/admin_repository.dart`), and `ownerOnlyRevisionCollections` (`lib/domain/revisions.dart`).
+

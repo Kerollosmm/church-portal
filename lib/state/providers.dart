@@ -28,6 +28,7 @@ import '../data/synaxarium_source.dart' deferred as synaxarium_source;
 import 'readings_providers.dart' deferred as readings_providers;
 import '../domain/assistant_settings.dart';
 import '../domain/cairo_time.dart';
+import '../domain/donations.dart';
 import '../domain/contact_categories.dart';
 import '../domain/coptic_calendar.dart';
 import '../domain/custom_content.dart';
@@ -348,6 +349,11 @@ final customPagesProvider = Provider<AsyncValue<List<CustomPage>>>((ref) {
   final now = hasScheduled ? ref.watch(customPagesScheduleNowProvider) : null;
   return AsyncData<List<CustomPage>>(publicPages(pages, now: now));
 });
+
+/// Published donation categories (`donations/{id}`), sorted by `order`.
+final donationsProvider = StreamProvider<List<DonationCategory>>(
+  (ref) => ref.watch(repositoryProvider).donations().map(publicDonationCategories),
+);
 
 /// Contact-form categories (ADR-028); code defaults until / unless stored.
 final contactSettingsProvider =

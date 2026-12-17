@@ -114,6 +114,7 @@ const navItems = [
   NavItem('education', '/church-education', Icons.school_rounded),
   NavItem('activities', '/church-activities', Icons.groups_rounded),
   NavItem('publicServices', '/public-services', Icons.volunteer_activism_rounded),
+  NavItem('donations', '/donations', Icons.card_giftcard_rounded),
   NavItem('about', '/about', Icons.church_rounded),
   NavItem('contact', '/contact', Icons.call_rounded),
 ];
@@ -240,6 +241,7 @@ String _parentLabelKey(String parentRoute) {
     '/church-education' => 'education',
     '/church-activities' => 'activities',
     '/public-services' => 'publicServices',
+    '/donations' => 'donations',
     '/about' => 'about',
     '/contact' => 'contact',
     '/notifications' => 'notifications',
@@ -276,7 +278,7 @@ SystemUiOverlayStyle statusBarStyleOn(Color band) =>
 
 /// Paths grouped under «خدمات الكنيسة / Church services» (desktop menu and
 /// drawer group); the rest sit under «الكنيسة / The church».
-const serviceNavPaths = ['/mass-schedule', '/church-education', '/church-activities', '/public-services'];
+const serviceNavPaths = ['/mass-schedule', '/church-education', '/church-activities', '/public-services', '/donations'];
 
 /// Common chrome for all public pages ("Golden hour"): a translucent cream
 /// app bar with the church name, the maroon seal tab hanging from its start

@@ -8,6 +8,7 @@ import 'ui/pages/assistant_page.dart' deferred as assistant_page;
 import 'ui/pages/category_page.dart' deferred as category_page;
 import 'ui/pages/contact_page.dart' deferred as contact_page;
 import 'ui/pages/custom_page.dart' deferred as custom_page;
+import 'ui/pages/donations_page.dart' deferred as donations_page;
 import 'ui/pages/education_page.dart' deferred as education_page;
 import 'ui/pages/item_detail_page.dart' deferred as item_detail_page;
 import 'ui/pages/mass_schedule_page.dart' deferred as mass_schedule_page;
@@ -86,6 +87,11 @@ Widget categoryPage({required String slug, String? highlightId}) => _webDeferred
     );
 Widget customPage({required String slug}) =>
     _webDeferred('custom_page', custom_page.loadLibrary, (_) => custom_page.CustomPageView(slug: slug));
+Widget donationsPage({String? initialCategoryId}) => _webDeferred(
+      'donations_page',
+      donations_page.loadLibrary,
+      (_) => donations_page.DonationsPage(initialCategoryId: initialCategoryId),
+    );
 Widget notificationHealthPage() =>
     _webDeferred('notification_health_page', health_page.loadLibrary, (_) => health_page.NotificationHealthPage());
 Widget readingsPage({required String dateIso, String? initialTab}) => _webDeferred(

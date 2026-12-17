@@ -409,7 +409,7 @@ void main() {
   // 2. Media scan deduplication (MediaRepository + PendingDelete)
   // -------------------------------------------------------------------------
   group('P16-4 Media scan deduplication', () {
-    test('concurrent _scanCommittedMediaRefs callers share one 11-collection scan', () async {
+    test('concurrent _scanCommittedMediaRefs callers share one media-collection scan', () async {
       final db = _InMemoryFirestore();
       db.docs['media/m1'] = {'refs': ['saints/s1']};
       db.docs['media/m2'] = {'refs': ['saints/s2']};
@@ -426,10 +426,10 @@ void main() {
 
       expect(results[0], {'m1'});
       expect(results[1], {'m2'});
-      expect(db.collectionGetCount, mediaContentCollections.length + 1);
+      expect(db.collectionGetCount, mediaContentCollections.length + ownerMediaContentCollections.length + 1);
     });
 
-    test('purgeExpiredSoftDeletes shares a single 11-collection scan across multiple purged docs', () async {
+    test('purgeExpiredSoftDeletes shares a single media-collection scan across multiple purged docs', () async {
       final db = _InMemoryFirestore();
       final now = DateTime.utc(2026, 12, 15, 12, 0);
       final expiredAt = now.subtract(const Duration(days: 40));
@@ -452,7 +452,7 @@ void main() {
 
       await purgeExpiredSoftDeletes(repo, saintsDef, docs, clock: () => now);
 
-      expect(db.collectionGetCount, mediaContentCollections.length + 1);
+      expect(db.collectionGetCount, mediaContentCollections.length + ownerMediaContentCollections.length + 1);
       expect(db.docs.containsKey('media/m-a'), isFalse);
       expect(db.docs.containsKey('media/m-b'), isFalse);
       expect(db.docs.containsKey('media/m-keep'), isTrue);

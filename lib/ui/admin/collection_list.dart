@@ -16,6 +16,7 @@ import '../../domain/item_detail.dart';
 import '../../domain/time_format.dart';
 import '../../domain/cairo_time.dart';
 import '../../domain/custom_content.dart';
+import '../../domain/donations.dart';
 import '../../domain/features.dart';
 import '../../domain/models.dart';
 import '../../domain/rules.dart' show toArabicDigits;
@@ -457,6 +458,8 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
                 onPressed: () {
                   if (def.name == 'pages') {
                     _openNewPageChooser(context);
+                  } else if (def.name == 'donations') {
+                    _openNewDonationChooser(context);
                   } else {
                     final extra = def.name == 'priests' && _priestFilter != PriestStatusFilter.all
                         ? <String, Object?>{'status': _priestFilter.name}
@@ -2505,15 +2508,16 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
                 onTap: () => Navigator.pop(ctx, 'blank'),
               ),
             ),
-            Card(
-              child: ListTile(
-                key: const Key('addPage-donation'),
-                leading: Icon(Icons.volunteer_activism_outlined, color: context.pal.primary),
-                title: Text(context.tr('donationPageOption'), style: const TextStyle(fontWeight: FontWeight.w700)),
-                subtitle: Text(context.tr('donationPageHint')),
-                onTap: () => Navigator.pop(ctx, 'donation'),
+            if (widget.isOwner)
+              Card(
+                child: ListTile(
+                  key: const Key('addPage-donation'),
+                  leading: Icon(Icons.volunteer_activism_outlined, color: context.pal.primary),
+                  title: Text(context.tr('donationPageOption'), style: const TextStyle(fontWeight: FontWeight.w700)),
+                  subtitle: Text(context.tr('donationPageHint')),
+                  onTap: () => Navigator.pop(ctx, 'donation'),
+                ),
               ),
-            ),
           ],
         ),
         actions: [
@@ -2526,6 +2530,60 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
       context,
       null,
       extraDefaults: choice == 'donation' ? donationPageTemplate() : const {},
+    );
+  }
+
+  Future<void> _openNewDonationChooser(BuildContext context) async {
+    final templates = donationCategoryTemplates();
+    final choice = await showDialog<int>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        key: const Key('addDonationDialog'),
+        title: Text(context.tr('addDonationTitle')),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Card(
+                margin: const EdgeInsets.only(bottom: 8),
+                child: ListTile(
+                  key: const Key('addDonation-blank'),
+                  leading: Icon(Icons.card_giftcard_outlined, color: context.pal.primary),
+                  title: Text(context.tr('blankDonationOption'), style: const TextStyle(fontWeight: FontWeight.w700)),
+                  subtitle: Text(context.tr('blankDonationHint')),
+                  onTap: () => Navigator.pop(ctx, -1),
+                ),
+              ),
+              for (var i = 0; i < templates.length; i++)
+                Card(
+                  margin: const EdgeInsets.only(bottom: 8),
+                  child: ListTile(
+                    key: Key('addDonation-tmpl-$i'),
+                    leading: Icon(Icons.volunteer_activism_outlined, color: context.pal.primary),
+                    title: Text(
+                      context.pick(
+                        '${templates[i]['titleAr'] ?? ''}',
+                        '${templates[i]['titleEn'] ?? ''}',
+                      ),
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                    subtitle: Text(context.tr('donationTemplateHint')),
+                    onTap: () => Navigator.pop(ctx, i),
+                  ),
+                ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(context.tr('cancel'))),
+        ],
+      ),
+    );
+    if (choice == null || !context.mounted) return;
+    await _openEditor(
+      context,
+      null,
+      extraDefaults: choice >= 0 && choice < templates.length ? templates[choice] : const {},
     );
   }
 

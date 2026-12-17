@@ -16,7 +16,7 @@ void main() {
   group('sitemap (ADR-038)', () {
     test('fixed pages follow their section switches like FeatureGate', () {
       final paths = sitemapPaths(SitemapContent(features: _features({Sections.meetings: false})));
-      expect(paths, ['/', '/about', '/mass-schedule', '/church-activities', '/public-services', '/contact']);
+      expect(paths, ['/', '/about', '/mass-schedule', '/church-activities', '/public-services', '/donations', '/contact']);
       expect(sitemapPaths(SitemapContent(features: _features())), contains('/church-education'));
     });
 

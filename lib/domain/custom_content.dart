@@ -86,6 +86,7 @@ const _knownExactRoutes = <String>{
   '/church-education',
   '/church-activities',
   '/public-services',
+  '/donations',
   '/contact',
   '/search',
   '/notifications',
@@ -109,7 +110,7 @@ String _canonicalInternalPath(String path) => switch (path) {
       '/activities' => '/church-activities',
       '/priests' => '/about',
       '/notices' => '/notifications',
-      '/donations' => '/page/donations',
+      '/page/donations' => '/donations',
       _ => path,
     };
 
@@ -1065,6 +1066,7 @@ const builtInLinkTargets = [
   LinkTarget('/church-education', 'التربية الكنسية والاجتماعات', 'Sunday school & meetings'),
   LinkTarget('/church-activities', 'الأنشطة والكورالات', 'Activities & choirs'),
   LinkTarget('/public-services', 'الخدمات العامة', 'Public services'),
+  LinkTarget('/donations', 'التبرعات والعشور', 'Donations & tithes'),
   LinkTarget('/about', 'عن الكنيسة', 'About the church'),
   LinkTarget('/contact', 'تواصل معنا', 'Contact us'),
 ];

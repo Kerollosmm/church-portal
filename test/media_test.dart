@@ -147,27 +147,23 @@ class _InMemoryMediaQuery implements Query<Map<String, dynamic>> {
         startAfterId: documentSnapshot.id,
       );
 
-  @override
-  Future<QuerySnapshot<Map<String, dynamic>>> get([GetOptions? options]) async {
-    db.collectionGetCount++;
-    db.scannedCollections.add(path);
+  List<_InMemoryMediaQueryDocSnap> _matchingDocs() {
     final prefix = '$path/';
-    final docs = <_InMemoryMediaQueryDocSnap>[
+    return [
       for (final e in db.store.entries)
         if (e.key.startsWith(prefix) && !e.key.substring(prefix.length).contains('/'))
           _InMemoryMediaQueryDocSnap(e.key.substring(prefix.length), e.value),
     ];
-    if (orderByField != null) {
-      Comparable<Object>? toComparable(Object? v) {
-        if (v is Timestamp) return v.toDate();
-        if (v is Comparable<Object>) return v;
-        return null;
-      }
+  }
 
+  List<_InMemoryMediaQueryDocSnap> _sortAndSlice(List<_InMemoryMediaQueryDocSnap> docs) {
+    if (orderByField != null) {
+      Comparable<Object>? toComparable(Object? v) =>
+          v is Timestamp ? v.toDate() : (v is Comparable<Object> ? v : null);
       docs.sort((a, b) {
         final av = toComparable(a.data()[orderByField]);
         final bv = toComparable(b.data()[orderByField]);
-        int cmp;
+        final int cmp;
         if (av == null && bv == null) {
           cmp = a.id.compareTo(b.id);
         } else if (av == null) {
@@ -188,7 +184,17 @@ class _InMemoryMediaQuery implements Query<Map<String, dynamic>> {
     if (limitCount != null && sliced.length > limitCount!) {
       sliced = sliced.sublist(0, limitCount!);
     }
-    return _InMemoryMediaQuerySnap(sliced);
+    return sliced;
+  }
+
+  @override
+  Future<QuerySnapshot<Map<String, dynamic>>> get([GetOptions? options]) async {
+    db.collectionGetCount++;
+    db.scannedCollections.add(path);
+    if (db.deniedCollections.contains(path)) {
+      throw FirebaseException(plugin: 'cloud_firestore', code: 'permission-denied');
+    }
+    return _InMemoryMediaQuerySnap(_sortAndSlice(_matchingDocs()));
   }
 
   @override
@@ -245,6 +251,7 @@ class _InMemoryMediaFirestore implements FirebaseFirestore {
   int transactionCount = 0;
   int txGetCount = 0;
   final List<String> scannedCollections = [];
+  final Set<String> deniedCollections = {};
   Future<void> Function()? onBeforeScanOrRelease;
 
   void resetCounts() {
@@ -1621,8 +1628,8 @@ void main() {
 
       expect(result.deleted, orphanIds.toSet());
       expect(result.skippedReferenced, {'m-used-in-doc'});
-      // 1 scan of 10 mediaContentCollections + admin_revisions = 11 collection scans (never 220).
-      expect(db.collectionGetCount, 11);
+      // 1 scan of 10 mediaContentCollections + 1 ownerMediaContentCollections + admin_revisions = 12 collection scans (never 220).
+      expect(db.collectionGetCount, 12);
       // 1 atomic transaction (1 tx.get) per unreferenced orphan = 20 (never 40).
       expect(db.transactionCount, 20);
       expect(db.txGetCount, 20);
@@ -1677,8 +1684,8 @@ void main() {
         'saints/s1',
       );
 
-      // At most 1 scan of the 11 collections for all 5 empty-ref candidates.
-      expect(db.collectionGetCount, 11);
+      // At most 1 scan of the 12 collections for all 5 empty-ref candidates.
+      expect(db.collectionGetCount, 12);
       expect(deleted, {'g1', 'g2', 'g3'});
       expect(db.store.containsKey('media/g1'), isFalse);
       expect(db.store.containsKey('media/g2'), isFalse);
@@ -1762,6 +1769,42 @@ void main() {
       expect(eagerPage.items.first.previewBytes, _tinyPng);
       expect(MediaCache.instance.contains('m-new'), isTrue);
       expect(MediaCache.instance.contains('m-legacy'), isTrue);
+    });
+
+    test('delete and deleteUnreferencedBatch refuse deleting legacy ref-less media on incomplete owner scan',
+        () async {
+      MediaCache.instance.clear();
+      final db = _InMemoryMediaFirestore();
+      db.deniedCollections.add('donations');
+      db.store['media/m-legacy-don'] = {'data': 'x', 'mime': 'image/png', 'w': 10, 'h': 10, 'bytes': 1};
+      db.store['media/m-empty-refs'] = {
+        'data': 'x',
+        'mime': 'image/png',
+        'w': 10,
+        'h': 10,
+        'bytes': 1,
+        'refs': <String>[],
+      };
+
+      final repo = FirestoreMediaRepository(db, () => 'editor@test');
+      await expectLater(repo.delete('m-legacy-don'), throwsA(isA<MediaReferencedException>()));
+      expect(db.store.containsKey('media/m-legacy-don'), isTrue);
+
+      final batch = await repo.deleteUnreferencedBatch(['m-legacy-don', 'm-empty-refs']);
+      expect(
+        {
+          'deleted': batch.deleted,
+          'skipped': batch.skippedReferenced,
+          'legacyKept': db.store.containsKey('media/m-legacy-don'),
+          'emptyDeleted': !db.store.containsKey('media/m-empty-refs'),
+        },
+        {
+          'deleted': {'m-empty-refs'},
+          'skipped': {'m-legacy-don'},
+          'legacyKept': true,
+          'emptyDeleted': true,
+        },
+      );
     });
   });
 }
