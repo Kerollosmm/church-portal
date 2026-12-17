@@ -701,7 +701,7 @@ class _ImageViewerDialogState extends State<_ImageViewerDialog> {
                     child: Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                       child: Text(counterText,
-                          style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 13)),
+                          style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 13)), // palette-exempt: photo viewer counter text on dark backdrop
                     ),
                   ),
                 ),
