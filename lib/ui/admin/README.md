@@ -9,8 +9,9 @@ The `admin` package implements the authenticated back-office management console 
   - `AdminCheckGate`: Verifies `admins/{uid}` server access, streams live status/expiry changes, and locks paused or expired accounts immediately.
   - `AdminLoginForm`: Email/password login form with «افتكرني (جهاز شخصي)» personal-device toggle and password reset.
   - `LanguageToggle`: Bilingual toggle button switching the admin workspace between Arabic (RTL) and English (LTR).
-  - `AdminDest`: Value object representing an administrative navigation destination (tab label, icon, and screen builder).
-  - `AdminDashboard`: Responsive administration dashboard scaffold managing navigation rail, drawer, `AdminSessionGuard`, and tab content switching.
+  - `AdminSection`: Typed enum of all 25 admin sections (`overview`, collections, settings, `seasonPreset`) with `sidebarSection` and `AdminSection.parse` (mapping legacy `'entries'` and `'departedPriests'` aliases).
+  - `AdminDest`: Value object representing an administrative navigation destination (`AdminSection`, icon, labels, group).
+  - `AdminDashboard`: Responsive administration dashboard scaffold managing persistent sidebar `ScrollController` + `PageStorageKey`, `AdminSessionGuard`, `_navEpoch`/`_confirmingDiscard` async discard guards, offstage `ExcludeFocus`, and tab content switching.
 - `admin_access.dart`:
   - `AdminAccountStatus`, `AdminAccess`, `evaluateAdminAccess`, and deferred repository/doc extensions (`AdminDocStatusExt`, `AdminBackendStatusExt`, `AdminRepositoryAccessExt`) kept out of `main.dart.js`.
 - `admin_strings.dart`:

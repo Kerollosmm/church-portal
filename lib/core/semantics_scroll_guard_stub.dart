@@ -1,0 +1,3 @@
+void installWebSemanticsScrollGuard() {}
+
+void disposeWebSemanticsScrollGuard() {}

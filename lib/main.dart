@@ -14,6 +14,7 @@ import 'core/content_ready.dart';
 import 'core/install_env.dart';
 import 'core/locale_storage.dart';
 import 'core/push_env.dart';
+import 'core/semantics_scroll_guard.dart';
 import 'data/content_repository.dart';
 import 'data/error_reporting.dart';
 import 'data/firebase_bootstrap.dart';
@@ -34,8 +35,11 @@ SemanticsHandle? _webSemanticsHandle;
 /// navigation reach main content without waiting for an activation gesture.
 /// Returns `null` on non-web platforms.
 @visibleForTesting
-SemanticsHandle? ensureWebSemantics({bool isWeb = kIsWeb}) =>
-    isWeb ? SemanticsBinding.instance.ensureSemantics() : null;
+SemanticsHandle? ensureWebSemantics({bool isWeb = kIsWeb}) {
+  if (!isWeb) return null;
+  installWebSemanticsScrollGuard();
+  return SemanticsBinding.instance.ensureSemantics();
+}
 
 /// Schedules web semantics activation once real content is visible and the
 /// browser is idle ([ContentReady.whenIdle]), avoiding pre-ready DOM semantics
@@ -54,6 +58,7 @@ Future<void> scheduleWebSemantics({bool isWeb = kIsWeb}) {
 void resetWebSemanticsForTest() {
   _webSemanticsHandle?.dispose();
   _webSemanticsHandle = null;
+  disposeWebSemanticsScrollGuard();
 }
 
 /// Sentry error tracking (ADR-034) wraps the whole start-up when a DSN is

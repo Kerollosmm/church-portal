@@ -65,6 +65,10 @@ The `lib/core` package delivers foundational platform abstractions, cross-platfo
   - [`PushEnv`](push_env.dart#L8): Abstraction over browser push notifications.
   - [`PlatformPushEnv`](push_env.dart#L17): Concrete environment checking `Notification`, `serviceWorker`, and `PushManager` support.
 
+- **Web Semantics Scroll Guard (`semantics_scroll_guard.dart`, `semantics_scroll_guard_stub.dart`, `semantics_scroll_guard_web.dart`)**:
+  - [`SemanticsScrollTracker`](semantics_scroll_guard.dart#L8): Tracks per-element `flt-semantics` scroll offsets (`top`, `left`) and detects DOM re-insertion resets to `0` (`flutter/flutter#197428`) without overriding genuine user scrolls back to `0`.
+  - [`installWebSemanticsScrollGuard()`](semantics_scroll_guard.dart#L48) / [`disposeWebSemanticsScrollGuard()`](semantics_scroll_guard.dart#L52): Idempotent web `MutationObserver` + capture-phase scroll listener on `flt-semantics-host` (no-op on non-web).
+
 - **Design System & Theme Engine (`theme.dart`)**:
   - [`AppColors`](theme.dart#L16): "Golden Hour" design tokens (`burgundy`, `cream`, `gold`, `goldLight`, `parchment`, `ink`, `muted`, `night`, etc.).
   - [`AppFonts`](theme.dart#L79): Font families (`IBM Plex Sans Arabic`, `Lalezar`, `Aref Ruqaa`).
