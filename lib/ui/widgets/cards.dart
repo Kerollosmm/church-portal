@@ -27,21 +27,39 @@ import 'styled_image.dart';
 export 'program_details.dart' show ProgramDetails, parallelSummary, parallelThenLine;
 export 'styled_image.dart';
 
-DateTime? _nextSeasonalWeeklyStart(Liturgy l, DateTime now, Season? season, {required bool skipToday}) {
-  final weekday = l.weekday ?? 7;
-  final cNow = CairoTime.fromInstant(now);
+bool _sameCairoDay(DateTime a, DateTime b) {
+  if (a.year != b.year) return false;
+  if (a.month != b.month) return false;
+  return a.day == b.day;
+}
+
+DateTime _seasonSearchStart(DateTime now, Season? season) {
   final sStart = season?.startsAt;
+  if (sStart != null && sStart.isAfter(now)) return sStart;
+  return now;
+}
+
+bool _isPastSeasonEnd(DateTime t, Season? season) {
   final sEnd = season?.endsAt;
-  final effectiveNow = (sStart != null && sStart.isAfter(now)) ? sStart : now;
+  return sEnd != null && !t.isBefore(sEnd);
+}
+
+bool _shouldAdvanceSeasonalWeek(DateTime candidate, DateTime effectiveNow, DateTime now, {required bool skipToday}) {
+  if (candidate.isBefore(effectiveNow)) return true;
+  if (!skipToday) return false;
+  return _sameCairoDay(candidate, CairoTime.fromInstant(now));
+}
+
+DateTime? _nextSeasonalWeeklyStart(Liturgy l, DateTime now, Season? season, {required bool skipToday}) {
+  final effectiveNow = _seasonSearchStart(now, season);
   final base = CairoTime.fromInstant(effectiveNow);
-  final daysAhead = (weekday - base.weekday + 7) % 7;
-  var t = CairoTime.at(base.year, base.month, base.day + daysAhead, l.startMinutes ?? 0);
-  final isToday = t.year == cNow.year && t.month == cNow.month && t.day == cNow.day;
-  if (t.isBefore(effectiveNow) || (skipToday && isToday)) {
-    t = CairoTime.at(base.year, base.month, base.day + daysAhead + 7, l.startMinutes ?? 0);
+  final daysAhead = ((l.weekday ?? 7) - base.weekday + 7) % 7;
+  final minutes = l.startMinutes ?? 0;
+  var t = CairoTime.at(base.year, base.month, base.day + daysAhead, minutes);
+  if (_shouldAdvanceSeasonalWeek(t, effectiveNow, now, skipToday: skipToday)) {
+    t = CairoTime.at(base.year, base.month, base.day + daysAhead + 7, minutes);
   }
-  if (sEnd != null && !t.isBefore(sEnd)) return null;
-  return t;
+  return _isPastSeasonEnd(t, season) ? null : t;
 }
 
 /// The occurrence a liturgy card's «ذكّرني» is for, or null when there is
@@ -92,7 +110,7 @@ DateTime? nextLiturgyOccurrence(
   if (heldOn == null) return target;
   for (var w = 0; w < 12; w++) {
     if (isRegular && !isWithinValidityDates(l.validFrom, l.validUntil, target!)) return null;
-    if (!isRegular && season?.endsAt != null && !target!.isBefore(season!.endsAt!)) return null;
+    if (!isRegular && _isPastSeasonEnd(target!, season)) return null;
     if (heldOn(CairoTime.startOfDay(CairoTime.fromInstant(target!)))) return target;
     final tCal = CairoTime.calendarDate(target);
     target = CairoTime.at(tCal.year, tCal.month, tCal.day + 7, l.startMinutes ?? 0);
@@ -105,15 +123,20 @@ String _liturgyTimeText(BuildContext context, String start, String end) =>
 
 String _liturgySharePath(Liturgy l) => l.seasonKey != null ? '/mass-schedule?season=1' : '/mass-schedule';
 
-Widget compactShareButton(BuildContext context,
-        {required Key key, required String title, required VoidCallback onTap, Color? color, double size = 20}) =>
-    IconButton(
-      key: key,
-      tooltip: actionSemanticLabel(context.tr('share'), title),
-      constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-      onPressed: onTap,
-      icon: Icon(Icons.share_rounded, size: size, color: color ?? context.pal.muted),
-    );
+class CompactShareButton extends StatelessWidget {
+  final String title;
+  final VoidCallback onTap;
+  final Color? color;
+  const CompactShareButton({super.key, required this.title, required this.onTap, this.color});
+
+  @override
+  Widget build(BuildContext context) => IconButton(
+        tooltip: actionSemanticLabel(context.tr('share'), title),
+        constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+        onPressed: onTap,
+        icon: Icon(Icons.share_rounded, size: 20, color: color ?? context.pal.muted),
+      );
+}
 
 void shareCardText(BuildContext context, {required String title, required String text}) => shareOrCopy(
       context,
@@ -135,14 +158,17 @@ class CalendarExportData {
   });
 }
 
-CalendarExportData liturgyCalendarData(BuildContext context,
-        {required Liturgy l, required DateTime startsAt, required DateTime endsAt, required DateTime? recurUntil,
-        required ChurchSettings? settings, required String place, String? descriptionPath}) =>
+CalendarExportData liturgyCalendarData(
+  BuildContext context,
+  Liturgy l, {
+  required ({DateTime startsAt, DateTime endsAt, DateTime? recurUntil}) schedule,
+  required ({String location, String? path}) target,
+}) =>
     CalendarExportData(
       uid: l.date == null ? 'liturgy-${l.id}@maximos-domadios' : 'liturgy-${l.id}-${isoDate(CairoTime.calendarDate(l.date!))}@maximos-domadios',
-      title: context.pick(l.nameAr, l.nameEn), startsAt: startsAt, endsAt: endsAt, recurringWeekly: l.date == null,
-      recurUntil: recurUntil, description: shareableUrlForPath(descriptionPath ?? '/mass-schedule', english: !context.isAr),
-      location: calendarLocation(context, settings, place: place), filename: safeIcsFilename('liturgy_${l.id}', fallback: 'liturgy'),
+      title: context.pick(l.nameAr, l.nameEn), startsAt: schedule.startsAt, endsAt: schedule.endsAt, recurringWeekly: l.date == null,
+      recurUntil: schedule.recurUntil, description: shareableUrlForPath(target.path ?? '/mass-schedule', english: !context.isAr),
+      location: target.location, filename: safeIcsFilename('liturgy_${l.id}', fallback: 'liturgy'),
     );
 
 void _exportCalendarData(BuildContext context, CalendarExportData c) => exportCalendarEventDeferred(
@@ -311,10 +337,16 @@ class _LiturgyCardState extends ConsumerState<LiturgyCard> {
         );
     void openCardMenu() {
       final f = ref.read(featuresProvider);
+      final settings = f.enabled(Sections.contactInfo) ? ref.read(settingsProvider).value : null;
       final cal = !hasCalendar ? null : liturgyCalendarData(
-        context, l: l, startsAt: next, endsAt: calendarEndsAt(next, startMinutes: l.startMinutes!, endMinutes: l.endMinutes),
-        recurUntil: effectiveRecurUntil, settings: f.enabled(Sections.contactInfo) ? ref.read(settingsProvider).value : null,
-        place: servicePlace(context, f.programOptions, l),
+        context,
+        l,
+        schedule: (
+          startsAt: next,
+          endsAt: calendarEndsAt(next, startMinutes: l.startMinutes!, endMinutes: l.endMinutes),
+          recurUntil: effectiveRecurUntil,
+        ),
+        target: (location: calendarLocation(context, settings, place: servicePlace(context, f.programOptions, l)), path: null),
       );
       showEventCardMenu(context, title: title, calendar: cal, onShare: shareLiturgy);
     }
@@ -376,29 +408,29 @@ class _LiturgyCardState extends ConsumerState<LiturgyCard> {
               IconLine(Icons.place_outlined, context.pick(l.placeAr, l.placeEn)),
               IconLine(Icons.people_outline, context.pick(l.audienceAr, l.audienceEn)),
               ProgramDetails(l.program, parallelText: widget.parallelText),
-              Builder(builder: (context) {
-                final showRemind = next != null &&
-                    ref.watch(pushSettingsProvider.select((p) => p.remindsFor(EventKey.liturgy(l.id)))) &&
-                    !nextState.past;
-                if (!showRemind) return const SizedBox.shrink();
-                return Padding(
-                  padding: const EdgeInsets.only(top: 8),
-                  child: RemindMeButton(
-                    eventKey: EventKey.liturgy(l.id),
-                    occurrence: l.date != null ? isoDate(CairoTime.calendarDate(l.date!)) : null,
-                    title: {'ar': l.nameAr, 'en': l.nameEn},
-                    startsAt: next,
-                    endsAt: l.startMinutes == null
-                        ? null
-                        : calendarEndsAt(next, startMinutes: l.startMinutes!, endMinutes: l.endMinutes),
-                    recurring: isWeekly,
-                    recurUntil: effectiveRecurUntil,
-                  ),
-                );
-              }),
+              if (next != null)
+                Builder(builder: (context) {
+                  final showRemind =
+                      ref.watch(pushSettingsProvider.select((p) => p.remindsFor(EventKey.liturgy(l.id)))) &&
+                          !nextState.past;
+                  return Padding(
+                    padding: EdgeInsets.only(top: showRemind ? 8 : 0),
+                    child: RemindMeButton(
+                      eventKey: EventKey.liturgy(l.id),
+                      occurrence: l.date != null ? isoDate(CairoTime.calendarDate(l.date!)) : null,
+                      title: {'ar': l.nameAr, 'en': l.nameEn},
+                      startsAt: next,
+                      endsAt: l.startMinutes == null
+                          ? null
+                          : calendarEndsAt(next, startMinutes: l.startMinutes!, endMinutes: l.endMinutes),
+                      recurring: isWeekly,
+                      recurUntil: effectiveRecurUntil,
+                    ),
+                  );
+                }),
             ]),
           ),
-          compactShareButton(context, key: ValueKey('liturgyShare-${l.id}'), title: title, onTap: shareLiturgy),
+          CompactShareButton(key: ValueKey('liturgyShare-${l.id}'), title: title, onTap: shareLiturgy),
         ]),
       ),
     );
@@ -652,8 +684,13 @@ class NextMassCard extends ConsumerWidget {
         path: sharePath, highlightId: n.liturgy.id, english: !context.isAr,
       );
       final calendarData = liturgyCalendarData(
-        context, l: n.liturgy, startsAt: n.start, endsAt: n.end, recurUntil: recurUntil, settings: contactSettings, place: placeText,
-        descriptionPath: '$sharePath${sharePath.contains('?') ? '&' : '?'}highlight=${Uri.encodeQueryComponent(n.liturgy.id)}',
+        context,
+        n.liturgy,
+        schedule: (startsAt: n.start, endsAt: n.end, recurUntil: recurUntil),
+        target: (
+          location: calendarLocation(context, contactSettings, place: placeText),
+          path: '$sharePath${sharePath.contains('?') ? '&' : '?'}highlight=${Uri.encodeQueryComponent(n.liturgy.id)}',
+        ),
       );
       children.add(Padding(
         padding: const EdgeInsets.only(top: 8),

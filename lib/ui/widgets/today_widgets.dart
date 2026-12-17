@@ -18,7 +18,7 @@ import '../../domain/today.dart';
 import '../../state/providers.dart';
 import 'a11y.dart' show userMotionPaused;
 import 'cards.dart'
-    show CalendarExportData, EventCardLongPress, actionSemanticLabel, calendarEndsAt, calendarLocation, compactShareButton, liturgyCalendarData, safeIcsFilename, shareCardText, showEventCardMenu;
+    show CalendarExportData, CompactShareButton, EventCardLongPress, actionSemanticLabel, calendarEndsAt, calendarLocation, liturgyCalendarData, safeIcsFilename, shareCardText, showEventCardMenu;
 import 'common.dart';
 import 'golden.dart' show mobileMotionSuppressed;
 import 'program_details.dart';
@@ -85,6 +85,7 @@ class TopUtilityBar extends ConsumerWidget {
                       container: true,
                       button: readingsEnabled,
                       link: readingsEnabled,
+                      linkUrl: readingsEnabled ? Uri.parse('/readings/${isoDate(day.date)}') : null,
                       label: readingsEnabled
                           ? '${context.tr('copticDate')}: $label — ${context.tr('readReadings')}'
                           : '${context.tr('copticDate')}: $label',
@@ -378,7 +379,7 @@ class TopEventCard extends ConsumerWidget {
             Text(title, key: const Key('topEventTitle'), style: displayStyle(context, size: 22, color: primary, height: 1.4)),
           ]),
         ),
-        compactShareButton(context, key: const Key('topEventShareButton'), title: title, onTap: shareTopEvent),
+        CompactShareButton(key: const Key('topEventShareButton'), title: title, onTap: shareTopEvent),
       ]),
     ];
     CalendarExportData? calendarData;
@@ -455,8 +456,13 @@ class TopEventCard extends ConsumerWidget {
           ? '/mass-schedule?season=1&highlight=${Uri.encodeQueryComponent(o.liturgy.id)}'
           : '/mass-schedule?highlight=${Uri.encodeQueryComponent(o.liturgy.id)}';
       calendarData = liturgyCalendarData(
-        context, l: o.liturgy, startsAt: o.start, endsAt: o.end, recurUntil: recurUntil,
-        settings: contactSettings, place: servicePlace(context, features.programOptions, o.liturgy), descriptionPath: servicePath,
+        context,
+        o.liturgy,
+        schedule: (startsAt: o.start, endsAt: o.end, recurUntil: recurUntil),
+        target: (
+          location: calendarLocation(context, contactSettings, place: servicePlace(context, features.programOptions, o.liturgy)),
+          path: servicePath,
+        ),
       );
       children.add(Padding(padding: const EdgeInsets.only(top: 6), child: TimeRangeText(o.liturgy.start, o.liturgy.end)));
       children.add(KeyedSubtree(key: const Key('topEventProgramme'), child: ProgramDetails(o.liturgy.program)));

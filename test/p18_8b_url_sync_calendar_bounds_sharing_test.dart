@@ -115,18 +115,17 @@ class _ReadingsDisabledFeatures extends FeatureSettings {
 
 Widget _routedApp({
   required GoRouter router,
-  required List<Override> overrides,
+  List<Override> overrides = const [],
   Locale locale = const Locale('ar'),
-  DateTime? now,
-  FeatureSettings features = FeatureSettings.defaults,
+  ({DateTime? now, FeatureSettings features}) env = (now: null, features: FeatureSettings.defaults),
 }) =>
     ProviderScope(
       key: UniqueKey(),
       overrides: [
         repositoryProvider.overrideWithValue(SeedRepository(SeedData(const {}))),
         settingsProvider.overrideWithValue(const AsyncData(_church)),
-        featuresStreamProvider.overrideWithValue(AsyncData(features)),
-        nowProvider.overrideWithValue(AsyncData(now ?? _now)),
+        featuresStreamProvider.overrideWithValue(AsyncData(env.features)),
+        nowProvider.overrideWithValue(AsyncData(env.now ?? _now)),
         liturgiesProvider.overrideWithValue(const AsyncData([_wedMass, _seasonalWed])),
         seasonsProvider.overrideWithValue(AsyncData([_apostlesSeason])),
         activitiesProvider.overrideWithValue(const AsyncData([_activityYouth, _activityChoir])),
@@ -389,8 +388,7 @@ void main() {
       });
       await tester.pumpWidget(_routedApp(
         router: router,
-        now: lastDayPassed,
-        overrides: const [],
+        env: (now: lastDayPassed, features: FeatureSettings.defaults),
       ));
       await tester.pumpAndSettle();
       await tester.longPress(find.byType(LiturgyCard));
@@ -502,7 +500,7 @@ void main() {
       });
       await tester.pumpWidget(_routedApp(
         router: routerDisabled,
-        features: const _ReadingsDisabledFeatures(),
+        env: (now: null, features: const _ReadingsDisabledFeatures()),
         overrides: [
           topEventProvider.overrideWithValue(
             const TopEvent(kind: TopEventKind.feast, titleAr: 'عيد الرسل', titleEn: 'Apostles Feast'),

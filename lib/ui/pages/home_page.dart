@@ -927,7 +927,8 @@ class HaloText extends StatelessWidget {
 class HeroVerse extends ConsumerWidget {
   const HeroVerse({super.key});
 
-  static const _loadingSlot = SizedBox(key: Key('heroVerseLoading'), height: 88);
+  static Widget _loadingSlot(BuildContext context) =>
+      SizedBox(key: const Key('heroVerseLoading'), height: MediaQuery.sizeOf(context).width < 600 ? 148 : 124);
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -946,7 +947,7 @@ class HeroVerse extends ConsumerWidget {
     // flashes before the season's (CodeRabbit review on PR #33), while keeping
     // the 88 px loading slot so CTAs do not jump when seasons settle (PR 6G).
     if (seasons != null && !seasons.hasValue && !seasons.hasError) {
-      return _loadingSlot;
+      return _loadingSlot(context);
     }
     final seasonList = seasons?.value ?? const <Season>[];
     final seasonSet = seasons == null
@@ -959,7 +960,7 @@ class HeroVerse extends ConsumerWidget {
       // Hold an unobtrusive slot while bundled verses parse after PR 6G un-gated
       // the splash screen on dailyVersesProvider, avoiding a CTA button jump.
       if (!versesState.hasValue && !versesState.hasError) {
-        return _loadingSlot;
+        return _loadingSlot(context);
       }
       return const SizedBox.shrink();
     }
@@ -1015,21 +1016,21 @@ class HeroVerse extends ConsumerWidget {
                 }(),
               ],
               const SizedBox(height: 4),
-              Wrap(alignment: WrapAlignment.center, crossAxisAlignment: WrapCrossAlignment.center, spacing: 4, children: [
+              Row(mainAxisAlignment: MainAxisAlignment.center, mainAxisSize: MainAxisSize.min, children: [
                 if (readingsEnabled)
-                  TextButton.icon(
-                    key: const Key('heroVerseReadingsLink'),
-                    onPressed: () => context.go(readingsPath),
-                    style: TextButton.styleFrom(minimumSize: const Size(48, 48), foregroundColor: context.pal.primary),
-                    icon: const Icon(Icons.menu_book_rounded, size: 16),
-                    label: Text(context.tr('readReadings')),
+                  Flexible(
+                    child: TextButton.icon(
+                      key: const Key('heroVerseReadingsLink'),
+                      onPressed: () => context.go(readingsPath),
+                      style: TextButton.styleFrom(minimumSize: const Size(48, 48), foregroundColor: context.pal.primary),
+                      icon: const Icon(Icons.menu_book_rounded, size: 16),
+                      label: Text(context.tr('readReadings'), maxLines: 1, overflow: TextOverflow.ellipsis),
+                    ),
                   ),
-                compactShareButton(
-                  context,
+                CompactShareButton(
                   key: const Key('heroVerseShareButton'),
                   title: context.tr('dailyVerse'),
                   color: context.pal.primary,
-                  size: 18,
                   onTap: () => shareCardText(
                     context,
                     title: context.tr('dailyVerse'),

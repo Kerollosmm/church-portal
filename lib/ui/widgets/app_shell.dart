@@ -135,10 +135,11 @@ bool _isSearchLocation(String? loc) => loc != null && (Uri.tryParse(loc)?.path ?
 
 bool _isFilteredParentMatch(String? prev, String defaultParent) {
   if (prev == null) return false;
+  if (defaultParent == '/') return false;
   final prevUri = Uri.tryParse(prev);
-  final parentUri = Uri.tryParse(defaultParent);
-  if (prevUri == null || parentUri == null || !prevUri.hasQuery) return false;
-  return prevUri.path == parentUri.path;
+  if (prevUri == null) return false;
+  if (!prevUri.hasQuery) return false;
+  return Uri.tryParse(defaultParent)?.path == prevUri.path;
 }
 
 /// Returns the originating `/search?q=...` location or filtered parent
