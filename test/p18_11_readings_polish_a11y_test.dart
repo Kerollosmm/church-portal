@@ -536,54 +536,89 @@ void main() {
       });
     });
 
+    Future<void> verifyHeaderRowCase(
+      WidgetTester tester, {
+      required double width,
+      required bool dark,
+      required double scale,
+    }) async {
+      tester.view.physicalSize = Size(width, 640);
+      tester.view.devicePixelRatio = 1.0;
+
+      final env = _MemInstallEnv();
+      env.writeJson(readingFontScaleStorageKey, {'scale': scale});
+      final container = ProviderContainer(overrides: [
+        installEnvProvider.overrideWithValue(env),
+        nowProvider.overrideWithValue(AsyncData(CairoTime.at(2026, 11, 8, 9 * 60).toUtc())),
+        dailyVersesProvider.overrideWithValue(const AsyncData([])),
+      ]);
+      addTearDown(container.dispose);
+      container.read(readingDarkModeProvider.notifier).setDark(dark);
+
+      SharedPreferences.setMockInitialValues({
+        'church_portal_readings_2026-11-08': jsonEncode(_sampleReadings(repeat: 1)),
+      });
+      await tester.pumpWidget(
+        KeyedSubtree(
+          key: UniqueKey(),
+          child: _wrapReadings(locale: const Locale('ar'), container: container),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final label = 'w=$width dark=$dark scale=$scale';
+      final resetRect = tester.getRect(find.byKey(const Key('fontSizeReset')));
+      expect(resetRect.width, width < 394 ? 36.0 : 48.0, reason: 'reset width ($label)');
+      expect(resetRect.height, greaterThanOrEqualTo(48.0), reason: 'reset height >= 48 ($label)');
+
+      final darkMovedToMenu = width < 356;
+      if (darkMovedToMenu) {
+        expect(find.byKey(const Key('readingDarkModeToggle')), findsNothing, reason: 'dark toggle moved to menu ($label)');
+      }
+
+      final barKeys = <Key>[
+        const Key('katamerosTabButton'),
+        const Key('verseTabButton'),
+        const Key('fontSizeMinus'),
+        const Key('fontSizePlus'),
+        if (!darkMovedToMenu) const Key('readingDarkModeToggle'),
+        const Key('readingsMoreMenuButton'),
+      ];
+      final rects = {for (final k in barKeys) k: tester.getRect(find.byKey(k))};
+      final rowY = rects[const Key('readingsMoreMenuButton')]!.center.dy;
+
+      for (final entry in rects.entries) {
+        final r = entry.value;
+        expect((r.center.dy - rowY).abs(), lessThan(8.0), reason: '${entry.key} same row ($label)');
+        expect(r.left, greaterThanOrEqualTo(0.0), reason: '${entry.key} left >= 0 ($label)');
+        expect(r.right, lessThanOrEqualTo(width), reason: '${entry.key} right <= $width ($label)');
+        expect(r.width, greaterThanOrEqualTo(48.0), reason: '${entry.key} width >= 48 ($label)');
+        expect(r.height, greaterThanOrEqualTo(48.0), reason: '${entry.key} height >= 48 ($label)');
+      }
+
+      if (darkMovedToMenu) {
+        await tester.tap(find.byKey(const Key('readingsMoreMenuButton')));
+        await tester.pumpAndSettle();
+        final menuDarkFinder = find.descendant(
+          of: find.byKey(const Key('readingsMoreMenu')),
+          matching: find.byKey(const Key('readingDarkModeToggle')),
+        );
+        expect(menuDarkFinder, findsOneWidget, reason: 'dark toggle inside menu ($label)');
+        expect(tester.getRect(menuDarkFinder).height, greaterThanOrEqualTo(48.0), reason: 'menu dark toggle height >= 48 ($label)');
+        await tester.tap(menuDarkFinder);
+        await tester.pumpAndSettle();
+        expect(container.read(readingDarkModeProvider), !dark, reason: 'menu dark toggle flips mode ($label)');
+      }
+
+      expect(tester.takeException(), isNull, reason: 'no overflow ($label)');
+    }
+
     testWidgets('tabs and controls stay on a single row at 320/360/400px RTL in light/dark and 100%/145%', (tester) async {
       addTearDown(tester.view.reset);
       for (final width in [320.0, 360.0, 400.0]) {
         for (final dark in [false, true]) {
           for (final scale in [1.0, 1.45]) {
-            tester.view.physicalSize = Size(width, 640);
-            tester.view.devicePixelRatio = 1.0;
-
-            final env = _MemInstallEnv();
-            env.writeJson(readingFontScaleStorageKey, {'scale': scale});
-            final container = ProviderContainer(overrides: [
-              installEnvProvider.overrideWithValue(env),
-              nowProvider.overrideWithValue(AsyncData(CairoTime.at(2026, 11, 8, 9 * 60).toUtc())),
-              dailyVersesProvider.overrideWithValue(const AsyncData([])),
-            ]);
-            addTearDown(container.dispose);
-            container.read(readingDarkModeProvider.notifier).setDark(dark);
-
-            SharedPreferences.setMockInitialValues({
-              'church_portal_readings_2026-11-08': jsonEncode(_sampleReadings(repeat: 1)),
-            });
-            await tester.pumpWidget(_wrapReadings(locale: const Locale('ar'), container: container));
-            await tester.pumpAndSettle();
-
-            final katameros = tester.getRect(find.byKey(const Key('katamerosTabButton')));
-            final verse = tester.getRect(find.byKey(const Key('verseTabButton')));
-            final fontMinus = tester.getRect(find.byKey(const Key('fontSizeMinus')));
-            final fontPlus = tester.getRect(find.byKey(const Key('fontSizePlus')));
-            final darkToggle = tester.getRect(find.byKey(const Key('readingDarkModeToggle')));
-            final moreBtn = tester.getRect(find.byKey(const Key('readingsMoreMenuButton')));
-
-            final rowY = moreBtn.center.dy;
-            final label = 'w=$width dark=$dark scale=$scale';
-            expect((katameros.center.dy - rowY).abs(), lessThan(8.0), reason: 'katameros same row ($label)');
-            expect((verse.center.dy - rowY).abs(), lessThan(8.0), reason: 'verse same row ($label)');
-            expect((fontMinus.center.dy - rowY).abs(), lessThan(8.0), reason: 'fontMinus same row ($label)');
-            expect((fontPlus.center.dy - rowY).abs(), lessThan(8.0), reason: 'fontPlus same row ($label)');
-            expect((darkToggle.center.dy - rowY).abs(), lessThan(8.0), reason: 'darkToggle same row ($label)');
-
-            for (final rect in [katameros, verse, fontMinus, fontPlus, darkToggle, moreBtn]) {
-              expect(rect.left, greaterThanOrEqualTo(0.0), reason: 'left >= 0 ($label)');
-              expect(rect.right, lessThanOrEqualTo(width), reason: 'right <= $width ($label)');
-              expect(rect.height, greaterThanOrEqualTo(48.0), reason: 'height >= 48 ($label)');
-            }
-            for (final btn in [fontMinus, fontPlus, darkToggle, moreBtn]) {
-              expect(btn.width, greaterThanOrEqualTo(48.0), reason: 'interactive width >= 48 ($label)');
-            }
-            expect(tester.takeException(), isNull, reason: 'no overflow ($label)');
+            await verifyHeaderRowCase(tester, width: width, dark: dark, scale: scale);
           }
         }
       }
