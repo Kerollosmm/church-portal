@@ -19,6 +19,7 @@ const Map<String, List<String>> _strings = {
   'contact': ['تواصل معنا', 'Contact us'],
   'ask': ['اسأل الكنيسة', 'Ask the church'],
   'news': ['الأخبار والإعلانات', 'Parish news'],
+  'newsShort': ['الأخبار', 'News'],
   'viewNewsArchive': ['أرشيف الأخبار والإعلانات', 'News archive'],
   'services': ['الخدمات', 'Services'],
   'language': ['English', 'العربية'],

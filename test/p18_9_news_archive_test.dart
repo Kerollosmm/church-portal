@@ -14,6 +14,7 @@ import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/domain/models.dart';
 import 'package:church_portal/state/providers.dart';
 import 'package:church_portal/ui/pages/news_page.dart';
+import 'package:church_portal/ui/widgets/app_shell.dart';
 import 'package:church_portal/ui/widgets/cards.dart';
 import 'package:church_portal/ui/widgets/feature_gate.dart';
 
@@ -49,17 +50,17 @@ class _QueryLog {
   String? orderByField;
   bool? orderByDesc;
   int? limitValue;
-  DocumentSnapshot<Object?>? startAfterDoc;
+  int getCount = 0;
 }
 
 // ignore: subtype_of_sealed_class
 class _FakeQuery implements Query<Map<String, dynamic>> {
   final List<_FakeDocSnap> _allDocs;
   final _QueryLog _log;
+  final Object? _error;
   final int? _limit;
-  final DocumentSnapshot<Object?>? _startAfter;
 
-  _FakeQuery(this._allDocs, this._log, [this._limit, this._startAfter]);
+  _FakeQuery(this._allDocs, this._log, [this._error, this._limit]);
 
   @override
   Query<Map<String, dynamic>> where(Object field,
@@ -86,27 +87,17 @@ class _FakeQuery implements Query<Map<String, dynamic>> {
   }
 
   @override
-  Query<Map<String, dynamic>> startAfterDocument(DocumentSnapshot<Object?> doc) {
-    _log.startAfterDoc = doc;
-    return _FakeQuery(_allDocs, _log, _limit, doc);
-  }
-
-  @override
   Query<Map<String, dynamic>> limit(int limit) {
     _log.limitValue = limit;
-    return _FakeQuery(_allDocs, _log, limit, _startAfter);
+    return _FakeQuery(_allDocs, _log, _error, limit);
   }
 
   @override
   Future<QuerySnapshot<Map<String, dynamic>>> get([GetOptions? options]) async {
-    var start = 0;
-    if (_startAfter != null) {
-      final idx = _allDocs.indexWhere((d) => d.id == _startAfter.id);
-      start = idx >= 0 ? idx + 1 : _allDocs.length;
-    }
-    final remaining = start >= _allDocs.length ? <_FakeDocSnap>[] : _allDocs.sublist(start);
-    final end = _limit != null && _limit < remaining.length ? _limit : remaining.length;
-    return _FakeQuerySnap(remaining.sublist(0, end));
+    _log.getCount++;
+    if (_error != null) throw _error;
+    final end = _limit != null && _limit < _allDocs.length ? _limit : _allDocs.length;
+    return _FakeQuerySnap(_allDocs.sublist(0, end));
   }
 
   @override
@@ -115,7 +106,7 @@ class _FakeQuery implements Query<Map<String, dynamic>> {
 
 // ignore: subtype_of_sealed_class
 class _FakeCollectionRef extends _FakeQuery implements CollectionReference<Map<String, dynamic>> {
-  _FakeCollectionRef(super.allDocs, super.log);
+  _FakeCollectionRef(super.allDocs, super.log, [super.error]);
 }
 
 // ignore: subtype_of_sealed_class
@@ -142,11 +133,12 @@ class _FakeMarkerSnap implements DocumentSnapshot<Map<String, dynamic>> {
 // ignore: subtype_of_sealed_class
 class _FakeFirestore implements FirebaseFirestore {
   final List<_FakeDocSnap> docs;
+  final Object? queryError;
   final _QueryLog log = _QueryLog();
-  _FakeFirestore(this.docs);
+  _FakeFirestore(this.docs, {this.queryError});
 
   @override
-  CollectionReference<Map<String, dynamic>> collection(String path) => _FakeCollectionRef(docs, log);
+  CollectionReference<Map<String, dynamic>> collection(String path) => _FakeCollectionRef(docs, log, queryError);
 
   @override
   DocumentReference<Map<String, dynamic>> doc(String path) => _FakeDocRef(true);
@@ -265,52 +257,79 @@ void main() {
   });
 
   group('P18-9 cursor pagination repository', () {
-    test('FirestoreRepository.newsArchivePage uses limit(20) and startAfterDocument(lastDoc)', () async {
+    test('FirestoreRepository.newsArchivePage includes docs without updatedAt and paginates all newest-first', () async {
       final docs = [
-        for (var i = 1; i <= 25; i++)
-          _FakeDocSnap('n$i', {
+        for (var i = 1; i <= 23; i++)
+          _FakeDocSnap('a${i.toString().padLeft(2, '0')}', {
             'titleAr': 'خبر $i',
             'titleEn': 'News $i',
             'active': true,
             'visible': true,
             'deletedAt': null,
-            'updatedAt': DateTime.utc(2026, 12, 26 - i),
+            'updatedAt': DateTime.utc(2026, 11, i),
           }),
+        _FakeDocSnap('z-seeded-no-updated-at', {
+          'titleAr': 'خبر مبدئي',
+          'titleEn': 'Seeded notice',
+          'active': true,
+          'visible': true,
+          'deletedAt': null,
+          'startsAt': DateTime.utc(2026, 12, 20),
+        }),
+        _FakeDocSnap('z-newest-edited', {
+          'titleAr': 'أحدث خبر',
+          'titleEn': 'Newest edited',
+          'active': true,
+          'visible': true,
+          'deletedAt': null,
+          'updatedAt': DateTime.utc(2026, 12, 25),
+        }),
       ];
       final db = _FakeFirestore(docs);
       final repo = FirestoreRepository(db, SeedData(const {}));
 
       final page1 = await repo.newsArchivePage();
-      final page1Snapshot = {
-        'count': page1.items.length,
-        'hasMore': page1.hasMore,
-        'firstId': page1.items.first.id,
-        'lastId': page1.items.last.id,
-        'limit': db.log.limitValue,
-        'orderBy': '${db.log.orderByField}:${db.log.orderByDesc}',
-        'wheres': List<String>.from(db.log.whereFields),
-      };
       final page2 = await repo.newsArchivePage(startAfter: page1.lastDoc);
-      expect(page1Snapshot, {
-        'count': 20,
-        'hasMore': true,
-        'firstId': 'n1',
-        'lastId': 'n20',
-        'limit': 20,
-        'orderBy': 'updatedAt:true',
+      expect({
+        'p1Count': page1.items.length,
+        'p1HasMore': page1.hasMore,
+        'topTwo': [page1.items[0].id, page1.items[1].id],
+        'orderBy': db.log.orderByField,
+        'limit': db.log.limitValue,
+        'wheres': List<String>.from(db.log.whereFields),
+      }, {
+        'p1Count': 20,
+        'p1HasMore': true,
+        'topTwo': ['z-newest-edited', 'z-seeded-no-updated-at'],
+        'orderBy': null,
+        'limit': null,
         'wheres': ['visible:true', 'deletedAt:null'],
       });
       expect({
-        'count': page2.items.length,
-        'hasMore': page2.hasMore,
-        'firstId': page2.items.first.id,
-        'startAfterId': db.log.startAfterDoc?.id,
+        'p2Count': page2.items.length,
+        'p2HasMore': page2.hasMore,
+        'p2FirstId': page2.items.first.id,
+        'p2LastId': page2.items.last.id,
+        'getCount': db.log.getCount,
       }, {
-        'count': 5,
-        'hasMore': false,
-        'firstId': 'n21',
-        'startAfterId': 'n20',
+        'p2Count': 5,
+        'p2HasMore': false,
+        'p2FirstId': 'a05',
+        'p2LastId': 'a01',
+        'getCount': 1,
       });
+    });
+
+    test('FirestoreRepository.newsArchivePage rethrows query failures instead of truncating', () async {
+      final db = _FakeFirestore(
+        const [],
+        queryError: FirebaseException(plugin: 'cloud_firestore', code: 'failed-precondition'),
+      );
+      final repo = FirestoreRepository(db, SeedData(const {}));
+      await expectLater(
+        repo.newsArchivePage(),
+        throwsA(isA<FirebaseException>().having((e) => e.code, 'code', 'failed-precondition')),
+      );
     });
 
     test('SeedRepository.newsArchivePage paginates visible alerts newest-first', () async {
@@ -442,6 +461,38 @@ void main() {
         'newsPageHidden': true,
         'bannerLinkHidden': true,
       });
+    });
+
+    testWidgets('desktop AppBar shows News link only when Sections.alerts is enabled', (tester) async {
+      tester.view.physicalSize = const Size(1400, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final onRepo = _PagedNewsRepo(onFetch: (_, _) async => const NewsArchivePage(items: []));
+      await tester.pumpWidget(_wrapPage(
+        repo: onRepo,
+        now: now,
+        locale: const Locale('en'),
+        child: const AppShell(location: '/', child: SizedBox.shrink()),
+      ));
+      await tester.pumpAndSettle();
+      final shownWhenOn = find.descendant(of: find.byType(AppBar), matching: find.text('News')).evaluate().length;
+
+      final alertsOff = FeatureSettings(sections: {for (final s in Sections.all) s: s != Sections.alerts});
+      final offRepo = _PagedNewsRepo(testFeatures: alertsOff, onFetch: (_, _) async => const NewsArchivePage(items: []));
+      await tester.pumpWidget(KeyedSubtree(
+        key: UniqueKey(),
+        child: _wrapPage(
+          repo: offRepo,
+          now: now,
+          locale: const Locale('en'),
+          child: const AppShell(location: '/', child: SizedBox.shrink()),
+        ),
+      ));
+      await tester.pumpAndSettle();
+      final shownWhenOff = find.descendant(of: find.byType(AppBar), matching: find.text('News')).evaluate().length;
+
+      expect({'on': shownWhenOn, 'off': shownWhenOff}, {'on': 1, 'off': 0});
     });
 
     for (final width in [320.0, 400.0, 1400.0]) {
