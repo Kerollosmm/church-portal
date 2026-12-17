@@ -994,45 +994,43 @@ class FirestoreRepository implements ContentRepository {
   }
 
   /// Admin-defined collections (categories, entries, pages; ADR-027): there
-  /// is no bundled copy, so a cache-only or fallback empty list must not be
-  /// shown as "this does not exist" (PR #23). The live query reports cache
-  /// readings as provisional ([settleFirst]) and the seeding fallback waits
-  /// [customFallbackDelay] ([guardSeeded] `fallbackDelay`).
-  Stream<List<T>> _custom<T>(String name, T Function(String, Map<String, dynamic>) f) => _guard(
-        name,
-        () {
-          final col = _publicQuery(name);
-          List<T>? cachedDocs;
-          var settled = false;
-          final source = col.snapshots(includeMetadataChanges: true).where((snap) {
-            // Drop pure cache->server metadata sync transitions once settled.
-            if (settled && snap.docChanges.isEmpty) return false;
-            return true;
-          }).map((snap) {
-            final docs = (snap.docChanges.isEmpty && cachedDocs != null) ? cachedDocs! : _docs(snap, f);
-            cachedDocs = docs;
-            return (
-              value: docs,
-              provisional: snap.metadata.isFromCache,
-              changed: snap.docChanges.isNotEmpty,
-            );
-          });
-          return settleFirst<List<T>>(
-            source: source,
-            patience: customPatience,
-            isOffline: isOffline,
-            isNonEmpty: (list) => list.isNotEmpty,
-            onTimeout: () async =>
-                _docs(await col.get(const GetOptions(source: Source.cache)).timeout(customCacheRead), f),
-          ).map((list) {
-            settled = true;
-            return list;
-          });
-        },
-        fallback: <T>[],
-        confirms: (list) => list.isNotEmpty,
-        fallbackDelay: customFallbackDelay,
-      );
+  /// is no bundled copy, so a cold offline start, slow timeout, or stream
+  /// error must emit an error (showing Retry) rather than an empty list that
+  /// looks like "this does not exist" (ADR-223).
+  Stream<List<T>> _custom<T>(String name, T Function(String, Map<String, dynamic>) f) {
+    final col = _publicQuery(name);
+    List<T>? cachedDocs;
+    var settled = false, fromServer = false;
+    final source = col.snapshots(includeMetadataChanges: true).where((snap) => !settled || snap.docChanges.isNotEmpty).map((snap) {
+      final docs = (snap.docChanges.isEmpty && cachedDocs != null) ? cachedDocs! : _docs(snap, f);
+      cachedDocs = docs;
+      if (!snap.metadata.isFromCache) fromServer = true;
+      return (value: docs, provisional: snap.metadata.isFromCache, changed: snap.docChanges.isNotEmpty);
+    });
+    final raw = settleFirst<List<T>>(
+      source: source,
+      patience: customPatience,
+      isOffline: isOffline,
+      isNonEmpty: (list) => list.isNotEmpty,
+    ).map((list) {
+      if (fromServer || list.isNotEmpty) settled = true;
+      return (value: list, isFromCache: !fromServer);
+    });
+    return guardTimeSensitive<T>(
+      raw: raw,
+      gate: _gate,
+      timeout: customPatience,
+      readCache: () async {
+        final snap = await col.get(const GetOptions(source: Source.cache)).timeout(customCacheRead);
+        final list = _docs(snap, f);
+        return list.isEmpty ? null : list;
+      },
+      unseededFallback: const [],
+      onSeed: (onSeed) => _markFallback(name, onSeed),
+      onMissError: () => TimeoutException('Firestore stream $name timed out', customPatience),
+      onStreamError: (e, st) => ErrorReporting.capture(e, st, section: 'content:$name'),
+    );
+  }
 
   Stream<List<T>> _col<T>(
     String name,

@@ -73,7 +73,7 @@ class HomePage extends ConsumerWidget {
         i++;
         continue;
       }
-      children.add(KeyedSubtree(key: ValueKey('home-$b'), child: _block(context, ref, b, settings.value, features)));
+      children.add(KeyedSubtree(key: ValueKey('home-$b'), child: _block(context, ref, b, settings, features)));
     }
 
     if (!featuredPlaced) {
@@ -87,7 +87,7 @@ class HomePage extends ConsumerWidget {
     );
   }
 
-  Widget _block(BuildContext context, WidgetRef ref, String b, ChurchSettings? s, FeatureSettings f) {
+  Widget _block(BuildContext context, WidgetRef ref, String b, AsyncValue<ChurchSettings> settings, FeatureSettings f) {
     switch (b) {
       case HomeBlocks.banner:
         return _AnnouncementBanner(features: f);
@@ -102,9 +102,18 @@ class HomePage extends ConsumerWidget {
       case HomeBlocks.directory:
         return _DirectoryBlock(features: f);
       case HomeBlocks.map:
+        final s = settings.value;
         return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           SectionTitle(context.tr('location'), accent: context.tr('accentLocation')),
-          if (s != null) ChurchMap(settings: s) else const SkeletonBox(height: 360, radius: 16),
+          if (s != null)
+            ChurchMap(settings: s)
+          else if (settings.hasError)
+            ErrorState(
+              key: const Key('homeMapError'),
+              onRetry: () => ref.invalidate(settingsProvider),
+            )
+          else
+            const SkeletonBox(height: 360, radius: 16),
         ]);
     }
     return const SizedBox.shrink();

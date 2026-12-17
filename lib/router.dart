@@ -313,7 +313,14 @@ GoRouter buildAppRouter(Ref ref, {bool? isWeb, String initialLocation = '/'}) {
             ),
           ),
           GoRoute(path: '/activities', redirect: (_, s) => _redirectWithQuery('/church-activities', s)),
-          GoRoute(path: '/priests', redirect: (_, s) => _redirectWithQuery('/about', s)),
+          GoRoute(
+            path: '/priests',
+            redirect: (_, s) {
+              final qp = Map<String, String>.from(s.uri.queryParameters);
+              qp.putIfAbsent('highlight', () => 'priests');
+              return Uri(path: '/about', queryParameters: qp).toString();
+            },
+          ),
           GoRoute(
             path: '/public-services',
             pageBuilder: (c, s) => _page(s, pages.publicServicesPage(highlightId: s.uri.queryParameters['highlight'])),

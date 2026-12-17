@@ -658,10 +658,10 @@ class _AppShellState extends ConsumerState<AppShell> {
     // Dynamic nav max width so that AppBar.title is guaranteed enough width
     // for tabSpace + readable title slot across 1024px–1400px, avoiding clipping or starvation.
     final otherActionsWidth = 54.0 /* search */ +
-        (showBarLang ? 54.0 : 0.0) + (showMass ? (wide ? 166.0 : 54.0) : 0.0) + (wide ? 32.0 : 10.0);
-    final minTitleSlot = tabSpace + 200.0;
+        (showBarLang ? 54.0 : 0.0) + (showMass ? (context.isAr ? 250.0 : 166.0) : 0.0) + 32.0;
+    final minTitleSlot = tabSpace + (width >= 1300 ? 100.0 : 200.0);
     final maxNavWidth = wide
-        ? (width - titleSpacingVal - minTitleSlot - otherActionsWidth).clamp(200.0, width * 0.6)
+        ? (width - titleSpacingVal - minTitleSlot - otherActionsWidth).clamp(200.0, width * 0.64)
         : 0.0;
 
     final mainBarH = (wide ? 76.0 : 64.0) * textScale.clamp(1.0, 1.45);
@@ -739,9 +739,8 @@ class _AppShellState extends ConsumerState<AppShell> {
           ConstrainedBox(
             constraints: BoxConstraints(maxWidth: maxNavWidth),
             child: NavigationLandmark(
-              child: SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(mainAxisSize: MainAxisSize.min, children: [
+              child: _DesktopNavBar(
+                children: [
                   _navText(context, 'home', '/'),
                   if (features.routeEnabled('/about')) _navText(context, 'about', '/about'),
                   _ServicesMenu(location: location),
@@ -750,22 +749,14 @@ class _AppShellState extends ConsumerState<AppShell> {
                   if (showAsk) _navText(context, 'ask', '/ask'),
                   if (features.routeEnabled('/notifications')) _navText(context, 'notifications', '/notifications'),
                   if (features.routeEnabled('/contact')) _navText(context, 'contact', '/contact'),
-                ]),
+                ],
               ),
             ),
           ),
           const SizedBox(width: 8),
         ],
         if (features.routeEnabled('/search'))
-          IconButton(
-            key: const Key('appBarSearch'),
-            tooltip: context.tr('search'),
-            style: IconButton.styleFrom(minimumSize: const Size(48, 48)),
-            icon: Icon(Icons.search_rounded, color: primary),
-            onPressed: () {
-              if (!location.startsWith('/search')) context.go('/search');
-            },
-          ),
+          _buildSearchAction(context, primary),
         if (showBarLang) ...[
           IconButton(
             key: const Key('appBarLanguageToggle'),
@@ -852,16 +843,14 @@ class _AppShellState extends ConsumerState<AppShell> {
                 ),
               ),
             ),
-      endDrawer: wide
-          ? null
-          : _AppDrawer(
-              location: location,
-              showAsk: showAsk,
-              showLang: ready && features.englishEnabled,
-              loadCustomNav: shouldSubscribeCustomNav(wide: wide, drawerOpen: _drawerOpen, location: location),
-              hostContext: context,
-              isWeb: widget.isWeb ?? kIsWeb,
-            ),
+      endDrawer: _AppDrawer(
+        location: location,
+        showAsk: showAsk,
+        showLang: ready && features.englishEnabled,
+        loadCustomNav: shouldSubscribeCustomNav(wide: wide, drawerOpen: _drawerOpen, location: location),
+        hostContext: context,
+        isWeb: widget.isWeb ?? kIsWeb,
+      ),
       body: Stack(children: [
         const Positioned.fill(child: WarmBackdrop()),
         // Today layer (ADR-040): while the church is streaming,
@@ -1021,6 +1010,23 @@ class _AppShellState extends ConsumerState<AppShell> {
     );
   }
 
+  Widget _buildSearchAction(BuildContext context, Color primary) {
+    final selected = _isNavSelected(location, '/search');
+    final pal = context.pal;
+    return IconButton(
+      key: const Key('appBarSearch'),
+      isSelected: selected,
+      tooltip: context.tr('search'),
+      style: IconButton.styleFrom(
+        minimumSize: const Size(48, 48),
+        backgroundColor: selected ? primary.withValues(alpha: pal.dark ? 0.22 : 0.14) : null,
+        side: selected ? BorderSide(color: pal.selectedChipBorder, width: 1.5) : null,
+      ),
+      icon: Icon(Icons.search_rounded, color: primary),
+      onPressed: () { if (!location.startsWith('/search')) context.go('/search'); },
+    );
+  }
+
   Widget _navText(BuildContext context, String key, String path) {
     final selected = _isNavSelected(widget.location, path);
     final primary = context.pal.primary;
@@ -1086,18 +1092,124 @@ class _ServicesMenu extends ConsumerWidget {
       label: context.tr('churchServices'),
       selected: selected,
       onSelected: (p) => context.go(p),
-      itemBuilder: (_) => [
-        for (final i in items)
-          PopupMenuItem(
-            value: i.path,
-            height: 48,
-            child: Row(children: [
-              Icon(i.icon, color: primary, size: 20),
-              const SizedBox(width: 12),
-              Flexible(child: Text(i.label(context), style: const TextStyle(fontWeight: FontWeight.w700))),
-            ]),
+      itemBuilder: (_) => [for (final i in items) _buildItem(context, i, primary, _isNavSelected(location, i.path))],
+    );
+  }
+
+  PopupMenuItem<String> _buildItem(BuildContext context, NavItem item, Color primary, bool selected) {
+    final pal = context.pal;
+    return PopupMenuItem<String>(
+      value: item.path,
+      height: 48,
+      child: Semantics(
+        selected: selected,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+          decoration: selected
+              ? BoxDecoration(
+                  color: primary.withValues(alpha: pal.dark ? 0.22 : 0.12),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: pal.selectedChipBorder),
+                )
+              : null,
+          child: Row(children: [
+            Icon(item.icon, color: primary, size: 20),
+            const SizedBox(width: 12),
+            Flexible(
+              child: Text(item.label(context),
+                  style: TextStyle(fontWeight: FontWeight.w700, color: selected ? primary : pal.ink)),
+            ),
+            if (selected) ...[
+              const SizedBox(width: 8),
+              Icon(Icons.check_rounded, key: Key('servicesMenuSelected-${item.key}'), color: primary, size: 18),
+            ],
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
+/// Horizontal desktop nav with scroll arrows and a drawer button on overflow.
+class _DesktopNavBar extends StatefulWidget {
+  final List<Widget> children;
+  const _DesktopNavBar({required this.children});
+
+  @override
+  State<_DesktopNavBar> createState() => _DesktopNavBarState();
+}
+
+class _DesktopNavBarState extends State<_DesktopNavBar> {
+  final ScrollController _controller = ScrollController();
+  bool _overflowing = false, _canScrollStart = false, _canScrollEnd = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller.addListener(_syncScrollState);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _syncScrollState());
+  }
+
+  @override
+  void didUpdateWidget(covariant _DesktopNavBar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _syncScrollState());
+  }
+
+  void _syncScrollState() {
+    if (!mounted || !_controller.hasClients) return;
+    final pos = _controller.position;
+    final over = pos.maxScrollExtent > 1.0, start = pos.pixels > 1.0, end = pos.pixels < pos.maxScrollExtent - 1.0;
+    if (over != _overflowing || start != _canScrollStart || end != _canScrollEnd) {
+      setState(() { _overflowing = over; _canScrollStart = start; _canScrollEnd = end; });
+    }
+  }
+
+  void _scrollBy(double delta) {
+    if (!_controller.hasClients) return;
+    final target = (_controller.offset + delta).clamp(0.0, _controller.position.maxScrollExtent);
+    _controller.animateTo(target, duration: const Duration(milliseconds: 220), curve: Curves.easeOutCubic);
+  }
+
+  @override
+  void dispose() {
+    _controller..removeListener(_syncScrollState)..dispose();
+    super.dispose();
+  }
+
+  Widget _navBtn(String key, String tip, IconData icon, Color color, VoidCallback onPressed) => IconButton(
+        key: Key(key),
+        tooltip: tip,
+        style: IconButton.styleFrom(minimumSize: const Size(48, 48)),
+        icon: Icon(icon, color: color),
+        onPressed: onPressed,
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final primary = context.pal.primary;
+    return NotificationListener<ScrollMetricsNotification>(
+      onNotification: (_) { _syncScrollState(); return false; },
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        if (_canScrollStart)
+          _navBtn('desktopNavScrollStart', context.pick('روابط سابقة', 'Previous links'),
+              Icons.navigate_before_rounded, primary, () => _scrollBy(-180)),
+        Flexible(
+          child: SingleChildScrollView(
+            controller: _controller,
+            scrollDirection: Axis.horizontal,
+            child: Row(mainAxisSize: MainAxisSize.min, children: widget.children),
           ),
-      ],
+        ),
+        if (_canScrollEnd)
+          _navBtn('desktopNavScrollEnd', context.pick('المزيد من الروابط', 'More links'),
+              Icons.navigate_next_rounded, primary, () => _scrollBy(180)),
+        if (_overflowing)
+          Builder(
+            builder: (ctx) => _navBtn('desktopNavMenuButton', context.tr('menu'),
+                Icons.menu_rounded, primary, () => Scaffold.of(ctx).openEndDrawer()),
+          ),
+      ]),
     );
   }
 }

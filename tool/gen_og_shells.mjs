@@ -105,6 +105,7 @@ const STATIC_ROUTE_META = [
     path: '/notifications',
     title: 'الإشعارات والتذكيرات',
     description: 'اشترك في إشعارات الكنيسة وتذكيرات القداسات والاجتماعات والمواسم الكنسية.',
+    noIndex: true,
   },
   {
     path: '/ask',
@@ -115,6 +116,7 @@ const STATIC_ROUTE_META = [
     path: '/search',
     title: 'بحث في موقع الكنيسة',
     description: 'ابحث في مواعيد القداسات والاجتماعات والأنشطة والخدمات ومحتوى الكنيسة.',
+    noIndex: true,
   },
 ];
 
@@ -541,9 +543,30 @@ function removeTagByAttr(html, tagName, attrName, attrVal) {
   return html.replace(re, (full, comment) => (comment ? comment : ''));
 }
 
+function applyRobotsAndCanonical(html, safeUrl, noIndex) {
+  if (noIndex) {
+    const withoutCanonical = removeTagByAttr(html, 'link', 'rel', 'canonical');
+    return replaceTagByAttr(
+      withoutCanonical,
+      'meta',
+      'name',
+      'robots',
+      '<meta name="robots" content="noindex">'
+    );
+  }
+  const withoutRobots = removeTagByAttr(html, 'meta', 'name', 'robots');
+  return replaceTagByAttr(
+    withoutRobots,
+    'link',
+    'rel',
+    'canonical',
+    `<link rel="canonical" href="${safeUrl}">`
+  );
+}
+
 export function rewriteHeadMeta(
   templateHtml,
-  { title, description, url, image, imageWidth = null, imageHeight = null }
+  { title, description, url, image, imageWidth = null, imageHeight = null, noIndex = false }
 ) {
   const safeTitle = escapeHtml(cleanText(title || DEFAULT_SITE_NAME, 120));
   const safeDesc = escapeHtml(cleanText(description || DEFAULT_DESCRIPTION, MAX_DESC_LEN));
@@ -640,13 +663,7 @@ export function rewriteHeadMeta(
     'twitter:image',
     `<meta name="twitter:image" content="${safeImage}">`
   );
-  out = replaceTagByAttr(
-    out,
-    'link',
-    'rel',
-    'canonical',
-    `<link rel="canonical" href="${safeUrl}">`
-  );
+  out = applyRobotsAndCanonical(out, safeUrl, noIndex);
   return out;
 }
 
@@ -737,7 +754,7 @@ function buildRouteSpecs({
   const nowMs = parseDateMs(exportData?.exportedAt) ?? Date.now();
 
   const specs = new Map();
-  const add = (routePath, title, description, image) => {
+  const add = (routePath, title, description, image, noIndex = false) => {
     if (!routePath || routePath === '/' || specs.has(routePath)) return;
     specs.set(routePath, {
       routePath,
@@ -745,12 +762,13 @@ function buildRouteSpecs({
       title: `${title} — ${siteName}`,
       description: description || DEFAULT_DESCRIPTION,
       image: pickOgImage(image, base, fallbackImg),
+      noIndex: Boolean(noIndex),
     });
   };
 
   for (const st of STATIC_ROUTE_META) {
     if (routeEnabled(features, st.path)) {
-      add(st.path, st.title, st.description, null);
+      add(st.path, st.title, st.description, null, Boolean(st.noIndex));
     }
   }
 
@@ -891,6 +909,23 @@ function extractMetaContent(htmlWithoutComments, attrName, attrVal) {
   return match ? match[3] : '';
 }
 
+function verifyRobotsAndCanonical(withoutComments, expectedUrl, noIndex) {
+  const escapedUrl = escapeHtml(expectedUrl);
+  const canonicalTags = [...withoutComments.matchAll(/<link\b[^>]*\brel=(["'])canonical\1[^>]*>/gi)];
+  const robots = extractMetaContent(withoutComments, 'name', 'robots');
+  if (noIndex) {
+    if (canonicalTags.length !== 0) {
+      throw new Error(`Unexpected canonical link in noindex shell: ${expectedUrl}`);
+    }
+    if (robots !== 'noindex') throw new Error(`Missing noindex robots meta in shell: ${expectedUrl}`);
+    return;
+  }
+  if (canonicalTags.length !== 1 || canonicalTags[0][0] !== `<link rel="canonical" href="${escapedUrl}">`) {
+    throw new Error(`Missing or mismatched canonical link in shell: ${expectedUrl}`);
+  }
+  if (robots === 'noindex') throw new Error(`Unexpected noindex robots meta in indexable shell: ${expectedUrl}`);
+}
+
 export function verifyOgShellHtml(
   html,
   expectedUrl,
@@ -898,19 +933,16 @@ export function verifyOgShellHtml(
     origin = DEFAULT_ORIGIN,
     allowedHosts = APPROVED_IMAGE_HOSTS,
     requireImageDimensions = true,
+    noIndex = false,
   } = {}
 ) {
   const escapedUrl = escapeHtml(expectedUrl);
   const ogUrl = `<meta property="og:url" content="${escapedUrl}">`;
-  const canonical = `<link rel="canonical" href="${escapedUrl}">`;
   const withoutComments = html.replace(/<!--[\s\S]*?-->/g, '');
   if (!withoutComments.includes(ogUrl)) {
     throw new Error(`Missing expected og:url in shell: ${expectedUrl}`);
   }
-  const canonicalTags = [...withoutComments.matchAll(/<link\b[^>]*\brel=(["'])canonical\1[^>]*>/gi)];
-  if (canonicalTags.length !== 1 || canonicalTags[0][0] !== canonical) {
-    throw new Error(`Missing or mismatched canonical link in shell: ${expectedUrl}`);
-  }
+  verifyRobotsAndCanonical(withoutComments, expectedUrl, noIndex);
   if (!withoutComments.includes('flutter_bootstrap.js')) {
     throw new Error(`Missing flutter_bootstrap.js in shell: ${expectedUrl}`);
   }
@@ -984,6 +1016,7 @@ export function generateOgShells({
       verifyOgShellHtml(html, spec.url, {
         origin: base,
         requireImageDimensions: imgMeta.requireImageDimensions,
+        noIndex: Boolean(spec.noIndex),
       });
     }
     fs.writeFileSync(outFile, html, 'utf8');

@@ -81,6 +81,9 @@ const kDefaultDocumentTitle = 'كنيسة القديسين مكسيموس ودو
 const kDefaultDocumentDescription =
     'مواعيد القداسات والاجتماعات وطرق التواصل — العصافرة قبلي، الإسكندرية';
 const kDefaultOgImageUrl = '$kCanonicalOrigin/og-image.jpg';
+const kDefaultOgImageWidth = 1200;
+const kDefaultOgImageHeight = 630;
+const kDefaultOgImageAlt = 'ختم كنيسة القديسين مكسيموس ودوماديوس والقوي الأنبا موسى الأسود';
 
 const _approvedOgImageHosts = <String>{
   'maximos-domadios-church.web.app',
@@ -188,6 +191,9 @@ class DocumentHeadSpec {
   final String description;
   final String ogUrl;
   final String ogImage;
+  final int? ogImageWidth;
+  final int? ogImageHeight;
+  final String ogImageAlt;
 
   const DocumentHeadSpec({
     required this.canonicalUrl,
@@ -196,6 +202,9 @@ class DocumentHeadSpec {
     this.description = kDefaultDocumentDescription,
     this.ogUrl = '$kCanonicalOrigin/',
     this.ogImage = kDefaultOgImageUrl,
+    this.ogImageWidth = kDefaultOgImageWidth,
+    this.ogImageHeight = kDefaultOgImageHeight,
+    this.ogImageAlt = kDefaultOgImageAlt,
   });
 
   @override
@@ -222,13 +231,18 @@ DocumentHeadSpec routeHeadSpec({
   final resolvedTitle = cleanedTitle.isNotEmpty ? cleanedTitle : defaults.$1;
   final cleanedDesc = _cleanMetaText(description);
   final resolvedDesc = cleanedDesc.isNotEmpty ? cleanedDesc : defaults.$2;
+  final resolvedImage = sanitizeOgImageUrl(imageUrl);
+  final isDefaultImage = resolvedImage == kDefaultOgImageUrl;
   return DocumentHeadSpec(
     canonicalUrl: indexable ? url : null,
     noIndex: !indexable,
     title: resolvedTitle,
     description: resolvedDesc,
     ogUrl: url,
-    ogImage: sanitizeOgImageUrl(imageUrl),
+    ogImage: resolvedImage,
+    ogImageWidth: isDefaultImage ? kDefaultOgImageWidth : null,
+    ogImageHeight: isDefaultImage ? kDefaultOgImageHeight : null,
+    ogImageAlt: isDefaultImage ? kDefaultOgImageAlt : resolvedTitle,
   );
 }
 
