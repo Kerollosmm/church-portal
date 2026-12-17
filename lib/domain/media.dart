@@ -72,6 +72,7 @@ const mediaContentCollections = <String>[
   'saints',
   'entries',
   'pages',
+  'donations',
 ];
 
 /// Canonical reference string stored in `media/{id}.refs` (`<collection>/<docId>`).

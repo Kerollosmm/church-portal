@@ -22,6 +22,9 @@ const _ignoredMetaKeys = {'id', 'updatedAt', 'updatedBy', 'createdAt', 'deletedA
 /// Single-document paths whose revisions are restricted to owners.
 const ownerOnlyRevisionPaths = {'settings/contact'};
 
+/// Collections whose revisions are restricted to owners.
+const ownerOnlyRevisionCollections = {'admins', 'donations'};
+
 /// Keys on `settings/assistant` whose revisions require owner role (ADR-198).
 /// Mirrors `ownerOnlyAssistantKeys()` in `firestore.rules`.
 const ownerOnlyAssistantRevisionKeys = {
@@ -273,6 +276,7 @@ AdminRevision? buildRevisionPayload(
   final docPath = '$collection/$docId';
   final affected = {...previous.keys, ...removedKeys};
   final isOwnerOnly = ownerOnlyRevisionPaths.contains(docPath) ||
+      ownerOnlyRevisionCollections.contains(collection) ||
       (docPath == 'settings/features' && affected.any(ownerOnlyFeaturesRevisionKeys.contains)) ||
       (docPath == 'settings/assistant' && affected.any(ownerOnlyAssistantRevisionKeys.contains)) ||
       (ownerOnlyKeys.isNotEmpty && affected.any(ownerOnlyKeys.contains));

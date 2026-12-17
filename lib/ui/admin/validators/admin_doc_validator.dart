@@ -2,6 +2,7 @@
 import '../../../data/admin_repository.dart' show AdminDoc;
 import '../../../domain/assistant_settings.dart' show AssistantLimits;
 import '../../../domain/cairo_time.dart';
+import '../../../domain/donations.dart' show validateDonationMethods;
 import '../../../domain/models.dart' show Season, isSoftDeleted, parseDate;
 import 'admin_block_validators.dart';
 import 'admin_field_validators.dart';
@@ -37,6 +38,10 @@ String? validateDocument(
   if (quotaErr != null) return quotaErr;
   final blockErr = validatePageBlocks(data['blocks']);
   if (blockErr != null) return blockErr;
+  if (def?.name == 'donations') {
+    final methodErr = validateDonationMethods(data['methods']);
+    if (methodErr != null) return methodErr;
+  }
   // A cover image with a bad link blocks the save (old docs may carry one);
   // it is never dropped silently.
   return invalidImageUrl(data['image']) != null ? 'invalidCoverImage' : null;
