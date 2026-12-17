@@ -63,6 +63,8 @@ class TopUtilityBar extends ConsumerWidget {
     final day = ref.watch(liturgicalDayProvider);
     final label = day.label(arabic: context.isAr);
     final readingsEnabled = ref.watch(featuresProvider.select((f) => f.routeEnabled('/readings')));
+    final readingsPath = '/readings/${isoDate(day.date)}';
+    final VoidCallback? openReadings = readingsEnabled ? () => context.go(readingsPath) : null;
     final pal = context.pal;
 
     return MediaQuery.withClampedTextScaling(
@@ -85,7 +87,8 @@ class TopUtilityBar extends ConsumerWidget {
                       container: true,
                       button: readingsEnabled,
                       link: readingsEnabled,
-                      linkUrl: readingsEnabled ? Uri.parse('/readings/${isoDate(day.date)}') : null,
+                      linkUrl: readingsEnabled ? Uri.parse(readingsPath) : null,
+                      onTap: openReadings,
                       label: readingsEnabled
                           ? '${context.tr('copticDate')}: $label — ${context.tr('readReadings')}'
                           : '${context.tr('copticDate')}: $label',
@@ -94,7 +97,7 @@ class TopUtilityBar extends ConsumerWidget {
                         type: MaterialType.transparency,
                         child: InkWell(
                           key: readingsEnabled ? const Key('copticDateLink') : null,
-                          onTap: readingsEnabled ? () => context.go('/readings/${isoDate(day.date)}') : null,
+                          onTap: openReadings,
                           child: Row(
                             mainAxisAlignment: MainAxisAlignment.center,
                             children: [
@@ -351,13 +354,16 @@ class TopEventCard extends ConsumerWidget {
               day: weekdayLabel(context, svc.start.weekday),
               time: rng(svc.liturgy.start, svc.liturgy.end),
               location: servicePlace(context, features.programOptions, svc.liturgy),
-              path: svc.liturgy.seasonKey != null ? '/mass-schedule?season=1' : '/mass-schedule',
+              path: svc.liturgy.seasonKey != null ? '/mass-schedule?season=1' : '/mass-schedule?season=0',
               highlightId: svc.liturgy.id,
               english: !context.isAr,
             )
           : formatEventShareText(
               title: title,
-              date: formatDate(ref.read(liturgicalDayProvider).date, arabic: context.isAr),
+              date: formatDate(
+                ev != null ? ev.reminderDay(ref.read(nowProvider).value ?? DateTime.now()) : ref.read(liturgicalDayProvider).date,
+                arabic: context.isAr,
+              ),
               time: ev != null ? rng(ev.start, ev.end) : '',
               location: calendarLocation(context, contactSettings),
               path: ev != null && link.isNotEmpty && internal ? link : (ev == null && readingsEnabled ? '/readings/$readingsIso' : '/'),
@@ -454,7 +460,7 @@ class TopEventCard extends ConsumerWidget {
       final recurUntil = liturgyRecurUntil(o.liturgy, seasons: ref.watch(seasonsProvider).value ?? const [], now: o.start);
       final servicePath = o.liturgy.seasonKey != null
           ? '/mass-schedule?season=1&highlight=${Uri.encodeQueryComponent(o.liturgy.id)}'
-          : '/mass-schedule?highlight=${Uri.encodeQueryComponent(o.liturgy.id)}';
+          : '/mass-schedule?season=0&highlight=${Uri.encodeQueryComponent(o.liturgy.id)}';
       calendarData = liturgyCalendarData(
         context, o.liturgy,
         schedule: (startsAt: o.start, endsAt: o.end, recurUntil: recurUntil),

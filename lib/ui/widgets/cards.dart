@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart' show HardwareKeyboard, KeyDownEvent, LogicalKeyboardKey;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
@@ -121,7 +122,9 @@ DateTime? nextLiturgyOccurrence(
 String _liturgyTimeText(BuildContext context, String start, String end) =>
     context.isAr ? formatRangeArabic(start, end) : formatRangeLatin(start, end);
 
-String _liturgySharePath(Liturgy l) => l.seasonKey != null ? '/mass-schedule?season=1' : '/mass-schedule';
+String _liturgySharePath(Liturgy l) => l.seasonKey != null ? '/mass-schedule?season=1' : '/mass-schedule?season=0';
+
+String _liturgyTargetPath(Liturgy l) => '${_liturgySharePath(l)}&highlight=${Uri.encodeQueryComponent(l.id)}';
 
 class CompactShareButton extends StatelessWidget {
   final String title;
@@ -196,6 +199,33 @@ void showEventCardMenu(BuildContext context, {required String title, CalendarExp
   );
 }
 
+bool _isMenuShortcut(LogicalKeyboardKey key) {
+  if (key == LogicalKeyboardKey.contextMenu) return true;
+  return key == LogicalKeyboardKey.f10 && HardwareKeyboard.instance.isShiftPressed;
+}
+
+bool _isActivateKey(LogicalKeyboardKey key) =>
+    key == LogicalKeyboardKey.enter || key == LogicalKeyboardKey.numpadEnter || key == LogicalKeyboardKey.space;
+
+KeyEventResult _handleCardMenuKey(
+  FocusNode node,
+  KeyEvent event,
+  VoidCallback onMenu, {
+  required bool activateOnPrimaryFocus,
+}) {
+  if (event is! KeyDownEvent) return KeyEventResult.ignored;
+  final key = event.logicalKey;
+  if (_isMenuShortcut(key)) {
+    onMenu();
+    return KeyEventResult.handled;
+  }
+  if (activateOnPrimaryFocus && node.hasPrimaryFocus && _isActivateKey(key)) {
+    onMenu();
+    return KeyEventResult.handled;
+  }
+  return KeyEventResult.ignored;
+}
+
 class EventCardLongPress extends StatelessWidget {
   final VoidCallback? onLongPress;
   final Widget child;
@@ -204,9 +234,19 @@ class EventCardLongPress extends StatelessWidget {
   Widget build(BuildContext context) {
     final cb = onLongPress;
     if (cb == null) return child;
-    return Semantics(
-      onLongPress: cb, onLongPressHint: context.tr('cardActionsHint'),
-      child: GestureDetector(behavior: HitTestBehavior.opaque, excludeFromSemantics: true, onLongPress: cb, child: child),
+    return Focus(
+      onKeyEvent: (node, event) => _handleCardMenuKey(node, event, cb, activateOnPrimaryFocus: true),
+      child: Semantics(
+        onLongPress: cb,
+        onLongPressHint: context.tr('cardActionsHint'),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          excludeFromSemantics: true,
+          onLongPress: cb,
+          onSecondaryTap: cb,
+          child: child,
+        ),
+      ),
     );
   }
 }
@@ -329,7 +369,7 @@ class _LiturgyCardState extends ConsumerState<LiturgyCard> {
       final cal = !hasCalendar ? null : liturgyCalendarData(
         context, l,
         schedule: (startsAt: next, endsAt: calendarEndsAt(next, startMinutes: l.startMinutes!, endMinutes: l.endMinutes), recurUntil: effectiveRecurUntil),
-        target: (location: calendarLocation(context, settings, place: servicePlace(context, f.programOptions, l)), path: null),
+        target: (location: calendarLocation(context, settings, place: servicePlace(context, f.programOptions, l)), path: _liturgyTargetPath(l)),
       );
       showEventCardMenu(context, title: title, calendar: cal, onShare: shareLiturgy);
     }
@@ -669,7 +709,7 @@ class NextMassCard extends ConsumerWidget {
       final calendarData = liturgyCalendarData(
         context, n.liturgy,
         schedule: (startsAt: n.start, endsAt: n.end, recurUntil: recurUntil),
-        target: (location: calendarLocation(context, contactSettings, place: placeText), path: '$sharePath${sharePath.contains('?') ? '&' : '?'}highlight=${Uri.encodeQueryComponent(n.liturgy.id)}'),
+        target: (location: calendarLocation(context, contactSettings, place: placeText), path: _liturgyTargetPath(n.liturgy)),
       );
       children.add(Padding(
         padding: const EdgeInsets.only(top: 8),
@@ -1157,8 +1197,10 @@ class DetailTapArea extends StatelessWidget {
       type: MaterialType.transparency,
       child: InkWell(
         excludeFromSemantics: true,
+        canRequestFocus: p != null,
         onTap: p == null ? null : () => context.go(p),
         onLongPress: lp,
+        onSecondaryTap: lp,
         splashColor: primary.withValues(alpha: 0.12),
         highlightColor: primary.withValues(alpha: 0.06),
         hoverColor: primary.withValues(alpha: 0.04),
@@ -1166,7 +1208,11 @@ class DetailTapArea extends StatelessWidget {
       ),
     );
     if (lp == null) return ink;
-    return Semantics(onLongPress: lp, onLongPressHint: context.tr('cardActionsHint'), child: ink);
+    return Focus(
+      canRequestFocus: p == null,
+      onKeyEvent: (node, event) => _handleCardMenuKey(node, event, lp, activateOnPrimaryFocus: p == null),
+      child: Semantics(onLongPress: lp, onLongPressHint: context.tr('cardActionsHint'), child: ink),
+    );
   }
 }
 

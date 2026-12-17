@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:ui' show Tristate;
 
 import 'package:church_portal/core/document_lang.dart';
+import 'package:church_portal/core/l10n.dart';
 import 'package:church_portal/core/theme.dart';
 import 'package:church_portal/data/content_repository.dart';
 import 'package:church_portal/data/seed_data.dart';
@@ -17,13 +18,16 @@ import 'package:church_portal/router.dart';
 import 'package:church_portal/state/providers.dart';
 import 'package:church_portal/ui/pages/about_page.dart';
 import 'package:church_portal/ui/pages/custom_page.dart';
+import 'package:church_portal/ui/pages/education_page.dart';
 import 'package:church_portal/ui/pages/home_page.dart';
 import 'package:church_portal/ui/pages/item_detail_page.dart';
 import 'package:church_portal/ui/widgets/accessible_nav.dart' show AccessibleServicesMenu;
 import 'package:church_portal/ui/widgets/app_shell.dart';
+import 'package:church_portal/ui/widgets/cards.dart';
 import 'package:church_portal/ui/widgets/common.dart';
 import 'package:church_portal/ui/widgets/highlight_target.dart';
 import 'package:church_portal/ui/widgets/item_image.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
@@ -464,6 +468,90 @@ void main() {
         'customH': null,
         'customAlt': customSpec.title,
       });
+    });
+  });
+
+  group('P18-8c CodeRabbit review follow-up fixes', () {
+    testWidgets('About jump button scrolls to distant Priests section even without highlight', (tester) async {
+      await tester.binding.setSurfaceSize(const Size(400, 600));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final longHistory = List.filled(80, 'Long parish history paragraph.').join('\n\n');
+      await tester.pumpWidget(ProviderScope(
+        overrides: [
+          repositoryProvider.overrideWithValue(SeedRepository(_loadSeed())),
+          featuresProvider.overrideWithValue(FeatureSettings.defaults),
+          settingsProvider.overrideWith((_) => Stream.value(
+            ChurchSettings(nameAr: 'كنيسة', nameEn: 'Church', addressAr: 'ع', addressEn: 'A', historyEn: longHistory),
+          )),
+          milestonesProvider.overrideWith((_) => Stream.value(const <Milestone>[])),
+          saintsProvider.overrideWith((_) => Stream.value(const <Saint>[])),
+          priestsProvider.overrideWith((_) => Stream.value(const [Priest(id: 'p1', name: 'أبونا بطرس', nameEn: 'Fr. Peter')])),
+        ],
+        child: MaterialApp(
+          locale: const Locale('en'),
+          theme: buildTheme(const Locale('en')),
+          home: const MediaQuery(
+            data: MediaQueryData(size: Size(400, 600), disableAnimations: true),
+            child: Scaffold(body: AboutPage()),
+          ),
+        ),
+      ));
+      await tester.pumpAndSettle();
+      final scrollBefore = tester.state<ScrollableState>(find.byType(Scrollable).first).position.pixels;
+      await tester.tap(find.byKey(const Key('aboutJump-priests')));
+      await tester.pumpAndSettle();
+      final scrollAfter = tester.state<ScrollableState>(find.byType(Scrollable).first).position.pixels;
+      final ctx = tester.element(find.byType(AboutPage));
+      expect({
+        'scrolledDown': scrollAfter > scrollBefore + 100,
+        'priestVisible': find.text('Fr. Peter').evaluate().isNotEmpty,
+        'l10nKeys': [ctx.tr('aboutJumpHistory'), ctx.tr('aboutJumpMilestones'), ctx.tr('aboutJumpSaints'), ctx.tr('aboutJumpPriests')],
+      }, {
+        'scrolledDown': true,
+        'priestVisible': true,
+        'l10nKeys': ['History', 'Milestones', 'Saints', 'Priests'],
+      });
+    });
+
+    testWidgets('EducationPage weekly meeting without detail opens calendar menu via keyboard Enter', (tester) async {
+      const meeting = Meeting(id: 'm1', stage: 'youth', nameAr: 'اجتماع الشباب', nameEn: 'Youth meeting', weekday: 4, start: '19:00');
+      await tester.pumpWidget(ProviderScope(
+        overrides: [
+          repositoryProvider.overrideWithValue(SeedRepository(_loadSeed())),
+          featuresProvider.overrideWithValue(FeatureSettings.defaults),
+          pushSettingsProvider.overrideWithValue(PushSettings.defaults),
+          meetingsProvider.overrideWith((_) => Stream.value(const [meeting])),
+          nowProvider.overrideWith((_) => Stream.value(CairoTime.at(2026, 6, 3, 6 * 60))),
+        ],
+        child: MaterialApp(locale: const Locale('en'), theme: buildTheme(const Locale('en')), home: const Scaffold(body: EducationPage())),
+      ));
+      await tester.pumpAndSettle();
+      final cardFocus = Focus.of(tester.element(find.descendant(of: find.byType(DetailTapArea), matching: find.byType(Material)).first));
+      cardFocus.requestFocus();
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('cardMenuAddToCalendar')), findsOneWidget);
+    });
+
+    testWidgets('LiturgyCard opens calendar menu via keyboard Space without visible calendar button', (tester) async {
+      const liturgy = Liturgy(id: 'l1', nameAr: 'قداس', nameEn: 'Wednesday Liturgy', weekday: 3, start: '07:00', end: '09:00', type: 'mass');
+      await tester.pumpWidget(ProviderScope(
+        overrides: [
+          repositoryProvider.overrideWithValue(SeedRepository(_loadSeed())),
+          featuresProvider.overrideWithValue(FeatureSettings.defaults),
+          pushSettingsProvider.overrideWithValue(PushSettings.defaults),
+          nowProvider.overrideWith((_) => Stream.value(CairoTime.at(2026, 6, 3, 6 * 60))),
+        ],
+        child: MaterialApp(locale: const Locale('en'), theme: buildTheme(const Locale('en')), home: const Scaffold(body: LiturgyCard(liturgy: liturgy))),
+      ));
+      await tester.pumpAndSettle();
+      final cardFocus = Focus.of(tester.element(find.text('Wednesday Liturgy')));
+      cardFocus.requestFocus();
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.space);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('cardMenuAddToCalendar')), findsOneWidget);
     });
   });
 }

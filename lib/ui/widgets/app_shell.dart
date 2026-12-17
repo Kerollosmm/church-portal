@@ -659,7 +659,7 @@ class _AppShellState extends ConsumerState<AppShell> {
     // Dynamic nav max width so that AppBar.title is guaranteed enough width
     // for tabSpace + readable title slot across 1024px–1400px, avoiding clipping or starvation.
     final otherActionsWidth = 54.0 /* search */ +
-        (showBarLang ? 54.0 : 0.0) + (showMass ? (context.isAr ? 250.0 : 166.0) : 0.0) + 32.0;
+        (showBarLang ? 54.0 : 0.0) + (showMass ? (context.isAr ? 250.0 : 174.0) : 0.0) + 32.0;
     final minTitleSlot = tabSpace + (width >= 1300 ? 100.0 : 200.0);
     final maxNavWidth = wide
         ? (width - titleSpacingVal - minTitleSlot - otherActionsWidth).clamp(200.0, width * 0.64)
@@ -749,6 +749,7 @@ class _AppShellState extends ConsumerState<AppShell> {
                   _CustomNavPages(location: location),
                   if (showAsk) _navText(context, 'ask', '/ask'),
                   if (features.routeEnabled('/notifications')) _navText(context, 'notifications', '/notifications'),
+                  if (features.routeEnabled('/news')) _navText(context, 'newsShort', '/news'),
                   if (features.routeEnabled('/contact')) _navText(context, 'contact', '/contact'),
                 ],
               ),
