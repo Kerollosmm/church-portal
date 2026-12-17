@@ -193,10 +193,27 @@ GoRoute _adminRoute() => GoRoute(
       },
     );
 
-Widget _notFound(BuildContext context, GoRouterState state) {
+class _RouteLocationTracker {
+  String? _current;
+  String? _prior;
+
+  String? record(String location) {
+    if (_current != location) {
+      _prior = _current;
+      _current = location;
+    }
+    return _prior;
+  }
+}
+
+Widget _notFound(BuildContext context, GoRouterState state, {required bool web, String? priorLocation}) {
   setDocumentRouteMeta(path: state.uri.path, indexable: false, title: context.documentTitle(context.tr('notFound')));
   return AppShell(
     location: state.uri.path,
+    fullLocation: state.uri.toString(),
+    isWeb: web ? null : false,
+    preserveBackHistory: priorLocation != null,
+    priorLocation: priorLocation,
     child: const NotFoundPage(),
   );
 }
@@ -213,6 +230,7 @@ GoRouter buildAppRouter(Ref ref, {bool? isWeb, String initialLocation = '/'}) {
   WidgetsBinding.instance.addObserver(platformNav);
   ref.onDispose(() => WidgetsBinding.instance.removeObserver(platformNav));
   Uri? lastSyncedUri;
+  final locationTracker = _RouteLocationTracker();
   return GoRouter(
     navigatorKey: rootNavigatorKey,
     initialLocation: initialLocation,
@@ -245,12 +263,18 @@ GoRouter buildAppRouter(Ref ref, {bool? isWeb, String initialLocation = '/'}) {
     },
     routes: [
       ShellRoute(
-        builder: (context, state, child) => AppShell(
-          location: state.uri.path,
-          fullLocation: state.uri.toString(),
-          isWeb: web ? null : false,
-          child: child,
-        ),
+        builder: (context, state, child) {
+          final fullLocation = state.uri.toString();
+          final priorLocation = locationTracker.record(fullLocation);
+          return AppShell(
+            location: state.uri.path,
+            fullLocation: fullLocation,
+            isWeb: web ? null : false,
+            preserveBackHistory: priorLocation != null,
+            priorLocation: priorLocation,
+            child: child,
+          );
+        },
         routes: [
           GoRoute(path: '/', pageBuilder: (c, s) => _page(s, const HomePage())),
           GoRoute(
@@ -378,7 +402,12 @@ GoRouter buildAppRouter(Ref ref, {bool? isWeb, String initialLocation = '/'}) {
       ),
       if (web && _adminCompiledIn) _adminRoute(),
     ],
-    errorBuilder: _notFound,
+    errorBuilder: (c, s) => _notFound(
+      c,
+      s,
+      web: web,
+      priorLocation: locationTracker.record(s.uri.toString()),
+    ),
   );
 }
 

@@ -246,6 +246,10 @@ const Map<String, List<String>> _strings = {
   'admin': ['لوحة التحكم', 'Admin'],
   'password': ['كلمة المرور', 'Password'],
   'notFound': ['الصفحة غير موجودة', 'Page not found'],
+  'notFoundDesc': [
+    'قد يكون الرابط قديمًا أو تم نقله. يمكنك العودة للرئيسية أو البحث في الموقع.',
+    'This link may be outdated or moved. You can return home or search the site.',
+  ],
   'backHome': ['العودة للرئيسية', 'Back to home'],
   'exitAppConfirm': ['اضغط مرة أخرى للخروج من التطبيق', 'Press back again to exit the app'],
   'rights': ['جميع الحقوق محفوظة', 'All rights reserved'],
