@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/l10n.dart';
+import '../../core/semantics_scroll_guard.dart';
 import '../../core/theme.dart';
 import '../../data/admin_repository.dart';
 import '../../data/auth_loader.dart';
@@ -664,14 +665,64 @@ enum AdminGroup {
   ownerSettings,
 }
 
+/// Canonical admin dashboard sections, including deep-link-only sections
+/// like [seasonPreset].
+enum AdminSection {
+  overview('overview'),
+  liturgies('liturgies'),
+  meetings('meetings'),
+  today('today'),
+  seasons('seasons'),
+  seasonPreset('seasonPreset'),
+  alerts('alerts'),
+  banner('banner'),
+  app('app'),
+  priests('priests'),
+  saints('saints'),
+  milestones('milestones'),
+  church('church'),
+  facilities('facilities'),
+  activities('activities'),
+  features('features'),
+  appearance('appearance'),
+  pages('pages'),
+  categories('categories'),
+  messages('messages'),
+  assistant('assistant'),
+  admins('admins'),
+  contactCats('contactCats'),
+  seasonSettings('seasonSettings'),
+  advanced('advanced');
+
+  const AdminSection(this.id);
+  final String id;
+
+  AdminSection get sidebarSection => this == seasonPreset ? seasons : this;
+
+  static AdminSection parse(String raw) {
+    switch (raw) {
+      case 'entries':
+        return AdminSection.categories;
+      case 'departedPriests':
+        return AdminSection.priests;
+      default:
+        for (final s in AdminSection.values) {
+          if (s.id == raw) return s;
+        }
+        return AdminSection.overview;
+    }
+  }
+}
+
 /// One admin destination (sidebar / drawer entry).
 class AdminDest {
-  final String id;
+  final AdminSection section;
   final IconData icon;
   final String labelAr, labelEn;
   final AdminGroup group;
+  String get id => section.id;
   const AdminDest(
-    this.id,
+    this.section,
     this.icon,
     this.labelAr,
     this.labelEn, {
@@ -681,46 +732,56 @@ class AdminDest {
 
 /// Destinations shown to [role] across 7 editor groups + owner settings (P2-18).
 List<AdminDest> adminDestinations(String role) => [
-      const AdminDest('overview', Icons.dashboard_outlined, 'الرئيسية', 'Overview', group: AdminGroup.home),
+      const AdminDest(AdminSection.overview, Icons.dashboard_outlined, 'الرئيسية', 'Overview', group: AdminGroup.home),
       // Schedule
-      AdminDest('liturgies', adminIcon('liturgies'), 'القداسات والصلوات', 'Liturgies', group: AdminGroup.schedule),
-      AdminDest('meetings', adminIcon('meetings'), 'الاجتماعات', 'Meetings', group: AdminGroup.schedule),
-      const AdminDest('today', Icons.today_outlined, 'اليوم والبث', 'Today & live stream', group: AdminGroup.schedule),
-      AdminDest('seasons', adminIcon('seasons'), 'المواسم', 'Seasons', group: AdminGroup.schedule),
+      AdminDest(AdminSection.liturgies, adminIcon('liturgies'), 'القداسات والصلوات', 'Liturgies',
+          group: AdminGroup.schedule),
+      AdminDest(AdminSection.meetings, adminIcon('meetings'), 'الاجتماعات', 'Meetings', group: AdminGroup.schedule),
+      const AdminDest(AdminSection.today, Icons.today_outlined, 'اليوم والبث', 'Today & live stream',
+          group: AdminGroup.schedule),
+      AdminDest(AdminSection.seasons, adminIcon('seasons'), 'المواسم', 'Seasons', group: AdminGroup.schedule),
       // Announcements
-      AdminDest('alerts', adminIcon('alerts'), 'التنويهات', 'Notices', group: AdminGroup.announcements),
-      const AdminDest('banner', Icons.announcement_outlined, 'شريط الإعلان العلوي', 'Top banner',
+      AdminDest(AdminSection.alerts, adminIcon('alerts'), 'التنويهات', 'Notices', group: AdminGroup.announcements),
+      const AdminDest(AdminSection.banner, Icons.announcement_outlined, 'شريط الإعلان العلوي', 'Top banner',
           group: AdminGroup.announcements),
-      const AdminDest('app', Icons.notifications_active_outlined, 'الإعلانات والإشعارات', 'Announcements & notifications',
+      const AdminDest(
+          AdminSection.app, Icons.notifications_active_outlined, 'الإعلانات والإشعارات', 'Announcements & notifications',
           group: AdminGroup.announcements),
       // Church
-      AdminDest('priests', adminIcon('priests'), 'الآباء الكهنة', 'Priests', group: AdminGroup.church),
-      AdminDest('saints', adminIcon('saints'), 'شفعاء الكنيسة', 'Patron saints', group: AdminGroup.church),
-      AdminDest('milestones', adminIcon('milestones'), 'محطات تاريخية', 'Milestones', group: AdminGroup.church),
-      const AdminDest('church', Icons.church_outlined, 'بيانات الكنيسة', 'Church info', group: AdminGroup.church),
+      AdminDest(AdminSection.priests, adminIcon('priests'), 'الآباء الكهنة', 'Priests', group: AdminGroup.church),
+      AdminDest(AdminSection.saints, adminIcon('saints'), 'شفعاء الكنيسة', 'Patron saints', group: AdminGroup.church),
+      AdminDest(AdminSection.milestones, adminIcon('milestones'), 'محطات تاريخية', 'Milestones',
+          group: AdminGroup.church),
+      const AdminDest(AdminSection.church, Icons.church_outlined, 'بيانات الكنيسة', 'Church info',
+          group: AdminGroup.church),
       // Services & activities
-      AdminDest('facilities', adminIcon('services'), 'الخدمات العامة', 'Public services', group: AdminGroup.services),
-      AdminDest('activities', adminIcon('activities'), 'الأنشطة والكورالات', 'Activities', group: AdminGroup.services),
+      AdminDest(AdminSection.facilities, adminIcon('services'), 'الخدمات العامة', 'Public services',
+          group: AdminGroup.services),
+      AdminDest(AdminSection.activities, adminIcon('activities'), 'الأنشطة والكورالات', 'Activities',
+          group: AdminGroup.services),
       // Pages
-      const AdminDest('features', Icons.toggle_on_outlined, 'الأقسام والرئيسية', 'Sections & home',
+      const AdminDest(AdminSection.features, Icons.toggle_on_outlined, 'الأقسام والرئيسية', 'Sections & home',
           group: AdminGroup.pages),
-      const AdminDest('appearance', Icons.palette_outlined, 'المظهر والثيمات', 'Appearance & themes',
+      const AdminDest(AdminSection.appearance, Icons.palette_outlined, 'المظهر والثيمات', 'Appearance & themes',
           group: AdminGroup.pages),
-      AdminDest('pages', adminIcon('pages'), 'الصفحات المخصصة', 'Custom pages', group: AdminGroup.pages),
-      AdminDest('categories', adminIcon('categories'), 'الأقسام المخصصة', 'Custom sections', group: AdminGroup.pages),
+      AdminDest(AdminSection.pages, adminIcon('pages'), 'الصفحات المخصصة', 'Custom pages', group: AdminGroup.pages),
+      AdminDest(AdminSection.categories, adminIcon('categories'), 'الأقسام المخصصة', 'Custom sections',
+          group: AdminGroup.pages),
       // Messages
-      const AdminDest('messages', Icons.mail_outline, 'رسائل الزوار', 'Contact messages', group: AdminGroup.messages),
-      const AdminDest('assistant', Icons.smart_toy_outlined, 'المساعد الذكي', 'AI assistant',
+      const AdminDest(AdminSection.messages, Icons.mail_outline, 'رسائل الزوار', 'Contact messages',
+          group: AdminGroup.messages),
+      const AdminDest(AdminSection.assistant, Icons.smart_toy_outlined, 'المساعد الذكي', 'AI assistant',
           group: AdminGroup.messages),
       // Owner settings
       if (role == AdminRoles.owner) ...[
-        const AdminDest('admins', Icons.admin_panel_settings_outlined, 'المشرفون', 'Admins',
+        const AdminDest(AdminSection.admins, Icons.admin_panel_settings_outlined, 'المشرفون', 'Admins',
             group: AdminGroup.ownerSettings),
-        const AdminDest('contactCats', Icons.forum_outlined, 'أنواع رسائل التواصل', 'Contact form types',
+        const AdminDest(AdminSection.contactCats, Icons.forum_outlined, 'أنواع رسائل التواصل', 'Contact form types',
             group: AdminGroup.ownerSettings),
-        const AdminDest('seasonSettings', Icons.celebration_outlined, 'إعدادات المواسم', 'Season settings',
+        const AdminDest(AdminSection.seasonSettings, Icons.celebration_outlined, 'إعدادات المواسم', 'Season settings',
             group: AdminGroup.ownerSettings),
-        const AdminDest('advanced', Icons.tune_outlined, 'متقدم', 'Advanced', group: AdminGroup.ownerSettings),
+        const AdminDest(AdminSection.advanced, Icons.tune_outlined, 'متقدم', 'Advanced',
+            group: AdminGroup.ownerSettings),
       ],
     ];
 
@@ -748,18 +809,21 @@ class AdminDashboard extends StatefulWidget {
   State<AdminDashboard> createState() => _AdminDashboardState();
 }
 
-String _normalizeAdminDest(String id) => switch (id) {
-      'entries' => 'categories',
-      'departedPriests' => 'priests',
-      _ => id,
-    };
-
 class _AdminDashboardState extends State<AdminDashboard> {
   final UnsavedGuardRegistry _unsaved = UnsavedGuardRegistry();
   final GlobalKey _overviewKey = GlobalKey();
-  late String _current = _normalizeAdminDest(widget.initial);
+  final ScrollController _sidebarScrollController = ScrollController();
+  late AdminSection _current = AdminSection.parse(widget.initial);
   bool _overviewMounted = false;
+  int _navEpoch = 0;
+  bool _confirmingDiscard = false;
   late MessagesFeed _messagesFeed = MessagesFeed(widget.repo);
+
+  @override
+  void initState() {
+    super.initState();
+    installWebSemanticsScrollGuard();
+  }
 
   @override
   void didUpdateWidget(covariant AdminDashboard oldWidget) {
@@ -776,33 +840,43 @@ class _AdminDashboardState extends State<AdminDashboard> {
 
   @override
   void dispose() {
+    _sidebarScrollController.dispose();
     _messagesFeed.dispose();
     _unsaved.dispose();
     super.dispose();
   }
 
-  Future<void> _open(String id) async {
-    final target = _normalizeAdminDest(id);
-    if (target == _current) return;
-    if (_unsaved.isDirty) {
-      final discard = await confirmDiscardChanges(context);
-      if (!discard || !mounted) return;
+  Future<bool> _confirmDiscardIfNeeded() async {
+    if (!_unsaved.isDirty) {
+      _navEpoch++;
+      return true;
     }
+    if (_confirmingDiscard) return false;
+    final epoch = ++_navEpoch;
+    _confirmingDiscard = true;
+    try {
+      final discard = await confirmDiscardChanges(context);
+      return discard && mounted && epoch == _navEpoch;
+    } finally {
+      _confirmingDiscard = false;
+    }
+  }
+
+  Future<void> _navigateTo(AdminSection target, {required bool inDrawer}) async {
+    if (_confirmingDiscard) return;
+    if (target == _current) {
+      if (inDrawer && mounted) Navigator.of(context).pop();
+      return;
+    }
+    if (!await _confirmDiscardIfNeeded()) return;
+    if (inDrawer && mounted) Navigator.of(context).pop();
     if (mounted) setState(() => _current = target);
   }
 
-  Future<void> _handleNavTap(String id, bool inDrawer) async {
-    if (id == _current) {
-      if (inDrawer) Navigator.of(context).pop();
-      return;
-    }
-    if (_unsaved.isDirty) {
-      final discard = await confirmDiscardChanges(context);
-      if (!discard || !mounted) return;
-    }
-    if (inDrawer && mounted) Navigator.of(context).pop();
-    if (mounted) setState(() => _current = id);
-  }
+  Future<void> _open(String id) => _navigateTo(AdminSection.parse(id), inDrawer: false);
+
+  Future<void> _handleNavTap(AdminSection section, bool inDrawer) =>
+      _navigateTo(section, inDrawer: inDrawer);
 
   void _handleSessionSignOut() {
     popRoutesAboveAdmin(context);
@@ -810,10 +884,8 @@ class _AdminDashboardState extends State<AdminDashboard> {
   }
 
   Future<void> _handleSignOut(bool inDrawer) async {
-    if (_unsaved.isDirty) {
-      final discard = await confirmDiscardChanges(context);
-      if (!discard || !mounted) return;
-    }
+    if (_confirmingDiscard) return;
+    if (!await _confirmDiscardIfNeeded()) return;
     if (inDrawer && mounted) Navigator.of(context).pop();
     _handleSessionSignOut();
   }
@@ -825,13 +897,13 @@ class _AdminDashboardState extends State<AdminDashboard> {
   Widget? _nonOverviewScreen() {
     final repo = widget.repo;
     switch (_current) {
-      case 'overview':
+      case AdminSection.overview:
         return null;
-      case 'features':
+      case AdminSection.features:
         return FeaturesScreen(repo: repo, isOwner: _isOwner, onOpen: _open);
-      case 'banner':
+      case AdminSection.banner:
         return BannerScreen(repo: repo, isOwner: _isOwner, onOpen: _open);
-      case 'appearance':
+      case AdminSection.appearance:
         return Consumer(
           builder: (context, ref, _) => AppearanceScreen(
             repo: repo,
@@ -845,9 +917,9 @@ class _AdminDashboardState extends State<AdminDashboard> {
       // Keyed per section: 'today' and 'seasonSettings' edit the same
       // document (settings/features) with different fields, so a reused
       // screen would keep the other section's form state.
-      case 'today':
+      case AdminSection.today:
         return ChurchInfoScreen(key: const ValueKey('today'), repo: repo, doc: todaySettingsDoc, isOwner: _isOwner);
-      case 'seasonSettings':
+      case AdminSection.seasonSettings:
         return _isOwner
             ? AdminLiturgiesScope(
                 loadLiturgies: () => repo.watch('liturgies').first,
@@ -859,15 +931,15 @@ class _AdminDashboardState extends State<AdminDashboard> {
                 ),
               )
             : _ownerOnly();
-      case 'seasons':
+      case AdminSection.seasons:
         return SeasonsHubScreen(key: const ValueKey('seasons'), repo: repo, initialTab: 0);
-      case 'seasonPreset':
+      case AdminSection.seasonPreset:
         return SeasonsHubScreen(key: const ValueKey('seasons-preset'), repo: repo, initialTab: 1);
-      case 'app':
+      case AdminSection.app:
         return AppAndNotificationsScreen(key: const ValueKey('app'), repo: repo, role: widget.role);
-      case 'church':
+      case AdminSection.church:
         return ChurchInfoScreen(key: const ValueKey('church'), repo: repo, isOwner: _isOwner);
-      case 'assistant':
+      case AdminSection.assistant:
         return Consumer(
           builder: (context, ref, _) => AssistantAdminScreen(
             repo: repo,
@@ -875,13 +947,13 @@ class _AdminDashboardState extends State<AdminDashboard> {
             appCheckActive: ref.watch(firebaseStatusProvider).appCheckActive,
           ),
         );
-      case 'messages':
+      case AdminSection.messages:
         return MessagesScreen(repo: repo);
-      case 'contactCats':
+      case AdminSection.contactCats:
         return _isOwner ? ContactCategoriesScreen(repo: repo) : _ownerOnly();
-      case 'admins':
+      case AdminSection.admins:
         return _isOwner ? AdminsScreen(repo: repo, selfUid: widget.uid) : _ownerOnly();
-      case 'advanced':
+      case AdminSection.advanced:
         return _isOwner
             ? Consumer(
                 builder: (context, ref, _) => AdvancedOwnerScreen(
@@ -891,10 +963,20 @@ class _AdminDashboardState extends State<AdminDashboard> {
                 ),
               )
             : _ownerOnly();
+      case AdminSection.liturgies:
+      case AdminSection.meetings:
+      case AdminSection.alerts:
+      case AdminSection.priests:
+      case AdminSection.saints:
+      case AdminSection.milestones:
+      case AdminSection.facilities:
+      case AdminSection.activities:
+      case AdminSection.pages:
+      case AdminSection.categories:
+        final def = collectionById(_current.id);
+        if (def == null) return null;
+        return CollectionListScreen(key: ValueKey(def.id), repo: repo, def: def, isOwner: _isOwner);
     }
-    final def = collectionById(_normalizeAdminDest(_current));
-    if (def == null) return null;
-    return CollectionListScreen(key: ValueKey(def.id), repo: repo, def: def, isOwner: _isOwner);
   }
 
   /// Keeps [OverviewScreen] mounted offstage once visited so switching tabs
@@ -909,13 +991,16 @@ class _AdminDashboardState extends State<AdminDashboard> {
       children: [
         Offstage(
           offstage: !isOverview,
-          child: TickerMode(
-            enabled: isOverview,
-            child: OverviewScreen(
-              key: _overviewKey,
-              repo: widget.repo,
-              role: widget.role,
-              onOpen: _open,
+          child: ExcludeFocus(
+            excluding: !isOverview,
+            child: TickerMode(
+              enabled: isOverview,
+              child: OverviewScreen(
+                key: _overviewKey,
+                repo: widget.repo,
+                role: widget.role,
+                onOpen: _open,
+              ),
             ),
           ),
         ),
@@ -933,9 +1018,13 @@ class _AdminDashboardState extends State<AdminDashboard> {
       color: context.pal.surfaceAlt,
       child: SafeArea(
         child: ListView(
+          key: PageStorageKey<String>(inDrawer ? 'admin-drawer-scroll' : 'admin-sidebar-scroll'),
+          controller: inDrawer ? null : _sidebarScrollController,
+          primary: false,
           padding: const EdgeInsets.symmetric(vertical: 8),
           children: [
             Padding(
+              key: const ValueKey('nav-header'),
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
               child: Row(
                 children: [
@@ -960,7 +1049,7 @@ class _AdminDashboardState extends State<AdminDashboard> {
                 ],
               ),
             ),
-            const Divider(),
+            const Divider(key: ValueKey('nav-divider-top')),
             for (final g in AdminGroup.values)
               if (dests.any((d) => d.group == g)) ...[
                 Padding(
@@ -981,8 +1070,8 @@ class _AdminDashboardState extends State<AdminDashboard> {
                     minTileHeight: 48,
                     leading: Icon(d.icon),
                     title: Text(context.pick(d.labelAr, d.labelEn), style: const TextStyle(fontWeight: FontWeight.w600)),
-                    trailing: d.id == 'messages' ? _messagesBadge(context) : null,
-                    selected: _current == d.id || (d.id == 'seasons' && _current == 'seasonPreset'),
+                    trailing: d.section == AdminSection.messages ? _messagesBadge(context) : null,
+                    selected: _current.sidebarSection == d.section,
                     // Same colours for every entry: burgundy icons, ink labels;
                     // the selected one gets a gold highlight and a burgundy
                     // label (icon and text alike).
@@ -991,11 +1080,12 @@ class _AdminDashboardState extends State<AdminDashboard> {
                     selectedColor: context.pal.primary,
                     selectedTileColor: context.pal.ornament.withValues(alpha: 0.22),
                     shape: const RoundedRectangleBorder(borderRadius: BorderRadius.all(Radius.circular(10))),
-                    onTap: () => _handleNavTap(d.id, inDrawer),
+                    onTap: () => _handleNavTap(d.section, inDrawer),
                   ),
               ],
-            const Divider(),
+            const Divider(key: ValueKey('nav-divider-bottom')),
             ListTile(
+              key: const ValueKey('nav-signOut'),
               minTileHeight: 48,
               leading: Icon(_kLogoutRtlIcon, color: context.pal.alert),
               title: Text(context.tr('signOut')),
@@ -1033,10 +1123,8 @@ class _AdminDashboardState extends State<AdminDashboard> {
       );
 
   Future<void> _handleOpenSite() async {
-    if (_unsaved.isDirty) {
-      final discard = await confirmDiscardChanges(context);
-      if (!discard || !mounted) return;
-    }
+    if (_confirmingDiscard) return;
+    if (!await _confirmDiscardIfNeeded()) return;
     if (mounted) context.go('/');
   }
 
@@ -1044,9 +1132,9 @@ class _AdminDashboardState extends State<AdminDashboard> {
   Widget build(BuildContext context) {
     registerAdminStrings();
     final wide = MediaQuery.sizeOf(context).width >= 1000;
-    final resolvedId = _current == 'seasonPreset' ? 'seasons' : _current;
+    final resolvedSection = _current.sidebarSection;
     final dest = adminDestinations(widget.role)
-        .firstWhere((d) => d.id == resolvedId, orElse: () => adminDestinations(widget.role).first);
+        .firstWhere((d) => d.section == resolvedSection, orElse: () => adminDestinations(widget.role).first);
     return MessagesFeedScope(
       feed: _messagesFeed,
       child: UnsavedGuardScope(
@@ -1061,8 +1149,8 @@ class _AdminDashboardState extends State<AdminDashboard> {
             builder: (context, child) => PopScope(
               canPop: !_unsaved.isDirty,
               onPopInvokedWithResult: (didPop, result) async {
-                if (didPop) return;
-                final discard = await confirmDiscardChanges(context);
+                if (didPop || _confirmingDiscard) return;
+                final discard = await _confirmDiscardIfNeeded();
                 if (discard && context.mounted) {
                   final nav = Navigator.of(context);
                   if (nav.canPop()) nav.pop(result);

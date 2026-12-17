@@ -14,6 +14,7 @@ import 'package:church_portal/ui/admin/contact_admin.dart';
 import 'package:church_portal/ui/admin/features_editor.dart';
 import 'package:church_portal/ui/admin/notifications_admin.dart';
 import 'package:church_portal/ui/admin/season_preset_admin.dart';
+import 'package:church_portal/ui/admin/unsaved_guard.dart';
 import 'package:church_portal/ui/admin/web_push_health.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -873,6 +874,218 @@ void main() {
       await tester.pump();
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(const Duration(seconds: 15));
+    });
+  });
+
+  group('AdminSection & scrolled sidebar navigation hardening', () {
+    test('AdminSection.parse resolves canonical IDs, legacy aliases, seasonPreset, and unknown fallback', () {
+      for (final s in AdminSection.values) {
+        expect(AdminSection.parse(s.id), s, reason: s.id);
+      }
+      expect(AdminSection.parse('entries'), AdminSection.categories);
+      expect(AdminSection.parse('departedPriests'), AdminSection.priests);
+      expect(AdminSection.parse('seasonPreset').sidebarSection, AdminSection.seasons);
+      expect(AdminSection.parse('unknown-section'), AdminSection.overview);
+      expect(AdminSection.parse(''), AdminSection.overview);
+    });
+
+    for (final locale in const [Locale('ar'), Locale('en')]) {
+      testWidgets('scrolled desktop sidebar (${locale.languageCode}) navigates reliably and preserves scroll offset',
+          (tester) async {
+        tester.view.physicalSize = const Size(1280, 700);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        final repo = TestAdminBackend();
+        await tester.pumpWidget(ProviderScope(
+          child: adminTestApp(
+            AdminDashboard(
+              repo: repo,
+              uid: 'u-owner',
+              email: 'owner@church.org',
+              role: AdminRoles.owner,
+              onSignOut: () {},
+            ),
+            locale: locale,
+          ),
+        ));
+        await tester.pumpAndSettle();
+
+        final sidebarScroll = find.byKey(const PageStorageKey<String>('admin-sidebar-scroll'));
+        expect(sidebarScroll, findsOneWidget);
+        final scrollable = tester.widget<Scrollable>(
+          find.descendant(of: sidebarScroll, matching: find.byType(Scrollable)),
+        );
+        final controller = scrollable.controller!;
+        expect(controller.offset, 0);
+
+        // Scroll sidebar down to lower destinations.
+        controller.jumpTo(450);
+        await tester.pumpAndSettle();
+        final savedOffset = controller.offset;
+        expect(savedOffset, greaterThan(300));
+
+        final checks = <(AdminSection, Type, String)>[
+          (AdminSection.priests, CollectionListScreen, 'priests'),
+          (AdminSection.saints, CollectionListScreen, 'saints'),
+          (AdminSection.milestones, CollectionListScreen, 'milestones'),
+          (AdminSection.church, ChurchInfoScreen, 'church'),
+          (AdminSection.facilities, CollectionListScreen, 'facilities'),
+          (AdminSection.activities, CollectionListScreen, 'activities'),
+          (AdminSection.features, FeaturesScreen, 'features'),
+          (AdminSection.appearance, AppearanceScreen, 'appearance'),
+          (AdminSection.categories, CollectionListScreen, 'categories'),
+        ];
+
+        final dests = adminDestinations(AdminRoles.owner);
+        for (final (section, screenType, label) in checks) {
+          final tileFinder = find.byKey(ValueKey('nav-${section.id}'));
+          await tester.ensureVisible(tileFinder);
+          await tester.pump();
+          await tester.tap(tileFinder);
+          await tester.pumpAndSettle();
+
+          final dest = dests.firstWhere((d) => d.section == section);
+          final expectedTitle = locale.languageCode == 'ar' ? dest.labelAr : dest.labelEn;
+          expect(
+            find.descendant(of: find.byType(AppBar), matching: find.textContaining(expectedTitle)),
+            findsOneWidget,
+            reason: 'AppBar title for $label',
+          );
+          expect(tester.widget<ListTile>(tileFinder).selected, isTrue, reason: 'selected tile $label');
+          expect(find.byType(screenType), findsOneWidget, reason: 'active screen $label');
+          expect(controller.offset, greaterThan(200), reason: 'sidebar stayed scrolled for $label');
+        }
+      });
+    }
+
+    testWidgets('scrolled sidebar navigates cleanly while delete-undo SnackBar is visible and after dismissal',
+        (tester) async {
+      tester.view.physicalSize = const Size(1280, 700);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final repo = TestAdminBackend(initialCollections: {
+        'priests': [
+          AdminDoc('p1', {'nameAr': 'أبونا فلان', 'nameEn': 'Fr. Test', 'order': 1}),
+        ],
+      });
+      await tester.pumpWidget(ProviderScope(
+        child: adminTestApp(
+          AdminDashboard(
+            repo: repo,
+            uid: 'u-owner',
+            email: 'owner@church.org',
+            role: AdminRoles.owner,
+            onSignOut: () {},
+          ),
+          locale: const Locale('en'),
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      final sidebarScroll = find.byKey(const PageStorageKey<String>('admin-sidebar-scroll'));
+      final controller = tester
+          .widget<Scrollable>(find.descendant(of: sidebarScroll, matching: find.byType(Scrollable)))
+          .controller!;
+      controller.jumpTo(400);
+      await tester.pumpAndSettle();
+
+      // Open priests and delete an item to show the undo SnackBar.
+      await tester.ensureVisible(find.byKey(const ValueKey('nav-priests')));
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('nav-priests')));
+      await tester.pumpAndSettle();
+
+      await confirmDeleteTap(tester, find.byIcon(Icons.delete_outline).first);
+      await tester.pump();
+      expect(find.byType(SnackBar), findsOneWidget);
+
+      // Navigate while SnackBar is visible.
+      for (final (section, screenType) in const [
+        (AdminSection.church, ChurchInfoScreen),
+        (AdminSection.appearance, AppearanceScreen),
+      ]) {
+        final tileFinder = find.byKey(ValueKey('nav-${section.id}'));
+        await tester.ensureVisible(tileFinder);
+        await tester.pump();
+        await tester.tap(tileFinder);
+        await tester.pumpAndSettle();
+
+        expect(tester.widget<ListTile>(tileFinder).selected, isTrue);
+        expect(find.byType(screenType), findsOneWidget);
+        expect(controller.offset, greaterThan(200));
+      }
+
+      // Dismiss SnackBar and navigate again.
+      ScaffoldMessenger.of(tester.element(find.byType(Scaffold).first)).hideCurrentSnackBar();
+      await tester.pumpAndSettle();
+      expect(find.byType(SnackBar), findsNothing);
+
+      final catTile = find.byKey(const ValueKey('nav-categories'));
+      await tester.ensureVisible(catTile);
+      await tester.pump();
+      await tester.tap(catTile);
+      await tester.pumpAndSettle();
+      expect(tester.widget<ListTile>(catTile).selected, isTrue);
+      expect(find.byType(CollectionListScreen), findsOneWidget);
+      expect(controller.offset, greaterThan(200));
+    });
+
+    testWidgets('dirty discard guard prevents overlapping dialogs and preserves current section on cancel',
+        (tester) async {
+      tester.view.physicalSize = const Size(1280, 700);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final repo = TestAdminBackend();
+      await tester.pumpWidget(ProviderScope(
+        child: adminTestApp(
+          AdminDashboard(
+            repo: repo,
+            uid: 'u-owner',
+            email: 'owner@church.org',
+            role: AdminRoles.owner,
+            initial: 'church',
+            onSignOut: () {},
+          ),
+          locale: const Locale('en'),
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      // Mark form dirty via UnsavedGuardScope.
+      final churchFinder = find.byType(ChurchInfoScreen);
+      expect(churchFinder, findsOneWidget);
+      final guard = UnsavedGuardScope.of(tester.element(churchFinder));
+      guard.register('church');
+      await tester.pump();
+
+      // Tap another destination to trigger discard dialog.
+      await tester.tap(find.byKey(const ValueKey('nav-overview')));
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsOneWidget);
+
+      // Re-entering via another nav tap callback while dialog is open must not spawn a second dialog.
+      tester.widget<ListTile>(find.byKey(const ValueKey('nav-liturgies'))).onTap!();
+      await tester.pump();
+      expect(find.byType(AlertDialog), findsOneWidget);
+
+      // Cancelling keeps current section ('church') intact.
+      await tester.tap(find.byKey(const ValueKey('discard-keep')));
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.byType(ChurchInfoScreen), findsOneWidget);
+      final navChurch = find.byKey(const ValueKey('nav-church'));
+      await tester.scrollUntilVisible(
+        navChurch,
+        100,
+        scrollable: find.descendant(
+          of: find.byKey(const PageStorageKey<String>('admin-sidebar-scroll')),
+          matching: find.byType(Scrollable),
+        ),
+      );
+      expect(tester.widget<ListTile>(navChurch).selected, isTrue);
     });
   });
 }
