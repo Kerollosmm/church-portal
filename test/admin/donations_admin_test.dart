@@ -88,7 +88,7 @@ void main() {
       await tester.tap(find.byKey(const Key('addDonation-tmpl-0')));
       await tester.pumpAndSettle();
 
-      await tester.tap(find.byIcon(Icons.save_outlined).first);
+      await tester.tap(find.byKey(const Key('editor-save')));
       await tester.pumpAndSettle();
 
       expect(await repo.getCollectionOnce(adminRevisionsCollection), isEmpty);

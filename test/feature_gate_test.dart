@@ -221,6 +221,8 @@ void main() {
     final router = await _pump(tester, _seedWith(const {}, extra: {'push': true}), size: const Size(1400, 2400));
     final navBtn = find.descendant(of: find.byType(AppBar), matching: find.text('Notifications'));
     expect(navBtn, findsOneWidget);
+    await tester.ensureVisible(navBtn);
+    await tester.pumpAndSettle();
     await tester.tap(navBtn);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));

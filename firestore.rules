@@ -700,11 +700,42 @@ service cloud.firestore {
       allow delete: if col in contentCollections() && col != 'seasons' && isAdmin();
     }
 
+    function isDonationBlockStr(s) {
+      return s is string && s >= 'donation\u001f' && s < 'donation ';
+    }
+
+    function pageHasDonationBlock(d) {
+      let b = d.get('blocks', null);
+      let n = b is list ? b.size() : 0;
+      return n > 0 && (
+        isDonationBlockStr(b[0]) || (n > 1 && isDonationBlockStr(b[1])) ||
+        (n > 2 && isDonationBlockStr(b[2])) || (n > 3 && isDonationBlockStr(b[3])) ||
+        (n > 4 && isDonationBlockStr(b[4])) || (n > 5 && (
+          isDonationBlockStr(b[5]) || (n > 6 && isDonationBlockStr(b[6])) ||
+          (n > 7 && isDonationBlockStr(b[7])) || (n > 8 && isDonationBlockStr(b[8])) ||
+          (n > 9 && isDonationBlockStr(b[9])) || (n > 10 && (
+            isDonationBlockStr(b[10]) || (n > 11 && isDonationBlockStr(b[11])) ||
+            (n > 12 && isDonationBlockStr(b[12])) || (n > 13 && isDonationBlockStr(b[13])) ||
+            (n > 14 && isDonationBlockStr(b[14])) || (n > 15 && (
+              isDonationBlockStr(b[15]) || (n > 16 && isDonationBlockStr(b[16])) ||
+              (n > 17 && isDonationBlockStr(b[17])) || (n > 18 && isDonationBlockStr(b[18])) ||
+              (n > 19 && isDonationBlockStr(b[19]))
+            ))
+          ))
+        ))
+      );
+    }
+
     match /pages/{docId} {
       allow read: if isAdmin() || (resource.data.visible == true && resource.data.deletedAt == null);
       allow create: if isAdmin() && validPageDoc(request.resource.data);
-      allow update: if isAdmin() && (resource.data.get('slug', '') != 'donations' || hasOwnerRole()) && validPageDoc(request.resource.data);
-      allow delete: if isAdmin() && (resource.data.get('slug', '') != 'donations' || hasOwnerRole());
+      allow update: if isAdmin()
+        && (resource.data.get('slug', '') != 'donations' || hasOwnerRole())
+        && (!('blocks' in changedKeys(request.resource.data)) || hasOwnerRole() || !pageHasDonationBlock(resource.data))
+        && validPageDoc(request.resource.data);
+      allow delete: if isAdmin()
+        && (resource.data.get('slug', '') != 'donations' || hasOwnerRole())
+        && (hasOwnerRole() || !pageHasDonationBlock(resource.data));
     }
 
     // ------------- categorized donations (owner-only admin) --------------

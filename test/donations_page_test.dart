@@ -86,10 +86,12 @@ Widget _harness(
   ({String? initialCategoryId, double textScale}) opts = const (initialCategoryId: null, textScale: 1.0),
 }) {
   return ProviderScope(
+    key: UniqueKey(),
     overrides: [
       repositoryProvider.overrideWithValue(SeedRepository(SeedData(const {}))),
       donationsProvider.overrideWith((_) => stream),
       featuresProvider.overrideWithValue(features),
+      featuresReadyProvider.overrideWithValue(true),
     ],
     child: MaterialApp(
       locale: locale,
@@ -181,12 +183,16 @@ void _registerDetailAndCopyTests() {
     expect(find.byKey(const ValueKey('donationMethod-0')), findsOneWidget);
     expect(find.byKey(const ValueKey('donationMethod-1')), findsOneWidget);
 
-    await tester.tap(find.byKey(const ValueKey('donationCopy-0-value')));
+    final valBtn = find.byKey(const ValueKey('donationCopy-0-value'));
+    await tester.ensureVisible(valBtn);
+    await tester.tap(valBtn);
     await tester.pump();
     expect(copiedText, '1010001000012345');
     expect(find.byKey(const ValueKey('donationCopied-0-value')), findsOneWidget);
 
-    await tester.tap(find.byKey(const ValueKey('donationCopy-0-iban')));
+    final ibanBtn = find.byKey(const ValueKey('donationCopy-0-iban'));
+    await tester.ensureVisible(ibanBtn);
+    await tester.tap(ibanBtn);
     await tester.pump();
     expect(copiedText, 'EG380019000500000000263180002');
     expect(find.byKey(const ValueKey('donationCopied-0-iban')), findsOneWidget);
@@ -195,7 +201,9 @@ void _registerDetailAndCopyTests() {
     expect(find.byKey(const ValueKey('donationCopied-0-value')), findsNothing);
     expect(find.byKey(const ValueKey('donationCopied-0-iban')), findsNothing);
 
-    await tester.tap(find.byKey(const ValueKey('donationsBack')));
+    final backBtn = find.byKey(const ValueKey('donationsBack'));
+    await tester.ensureVisible(backBtn);
+    await tester.tap(backBtn);
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('donationCat-general')), findsOneWidget);
   });
@@ -250,6 +258,7 @@ void _registerLayoutAndRoutingTests() {
           repositoryProvider.overrideWithValue(SeedRepository(SeedData(const {}))),
           donationsProvider.overrideWith((_) => Stream.value(const [])),
           featuresProvider.overrideWithValue(FeatureSettings.defaults),
+          featuresReadyProvider.overrideWithValue(true),
         ],
         child: Consumer(
           builder: (context, ref, _) => MaterialApp.router(

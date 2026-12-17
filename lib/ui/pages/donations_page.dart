@@ -12,6 +12,7 @@ import '../../domain/rules.dart' show toArabicDigits;
 import '../../state/providers.dart';
 import '../widgets/cards.dart';
 import '../widgets/common.dart';
+import '../widgets/feature_gate.dart';
 import '../widgets/golden.dart';
 
 const Map<String, List<String>> donationsPageStrings = {
@@ -54,6 +55,7 @@ class DonationsPage extends ConsumerStatefulWidget {
 class _DonationsPageState extends ConsumerState<DonationsPage> {
   String? _selectedId;
   String? _copiedKey;
+  int _copySeq = 0;
   Timer? _copiedTimer;
 
   @override
@@ -88,12 +90,16 @@ class _DonationsPageState extends ConsumerState<DonationsPage> {
   }
 
   Future<void> _copyField(String key, String text) async {
+    final seq = ++_copySeq;
+    final categoryId = _selectedId;
     await Clipboard.setData(ClipboardData(text: text));
-    if (!mounted) return;
+    if (!mounted || seq != _copySeq || categoryId != _selectedId) return;
     _copiedTimer?.cancel();
     setState(() => _copiedKey = key);
     _copiedTimer = Timer(const Duration(seconds: 2), () {
-      if (mounted) setState(() => _copiedKey = null);
+      if (mounted && seq == _copySeq && categoryId == _selectedId) {
+        setState(() => _copiedKey = null);
+      }
     });
   }
 
@@ -101,7 +107,9 @@ class _DonationsPageState extends ConsumerState<DonationsPage> {
   Widget build(BuildContext context) {
     final asyncCats = ref.watch(donationsProvider);
     final showImages = ref.watch(featuresProvider.select((f) => f.showImages));
-    return PageBody(
+    return FeatureGate(
+      path: '/donations',
+      child: PageBody(
       header: PageHeader(
         title: context.tr('donationsTitle'),
         subtitle: context.tr('donationsSubtitle'),
@@ -153,6 +161,7 @@ class _DonationsPageState extends ConsumerState<DonationsPage> {
           ),
         ),
       ],
+    ),
     );
   }
 }

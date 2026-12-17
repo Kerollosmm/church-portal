@@ -5,6 +5,7 @@ import 'package:church_portal/data/admin_repository.dart' show withPresenceKeys;
 import 'package:church_portal/data/content_repository.dart' show SeedRepository, publicCollectionLimits;
 import 'package:church_portal/data/seed_data.dart' show SeedData;
 import 'package:church_portal/domain/donations.dart';
+import 'package:church_portal/domain/features.dart' show FeatureSettings, Sections;
 import 'package:church_portal/domain/media.dart'
     show MediaSource, mediaContentCollections, ownerMediaContentCollections;
 import 'package:church_portal/state/providers.dart' show donationsProvider, repositoryProvider;
@@ -280,6 +281,17 @@ void main() {
       addTearDown(sub.close);
       final list = await container.read(donationsProvider.future);
       expect(list.map((e) => e.id).toList(), ['a', 'b']);
+    });
+
+    test('/donations routeEnabled follows Sections.customPages', () {
+      expect(
+        const FeatureSettings(sections: {Sections.customPages: true}).routeEnabled('/donations'),
+        isTrue,
+      );
+      expect(
+        const FeatureSettings(sections: {Sections.customPages: false}).routeEnabled('/donations'),
+        isFalse,
+      );
     });
   });
 }

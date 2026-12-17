@@ -1863,7 +1863,8 @@ describe('ADR-027: custom categories, their items and custom pages', () => {
     await assertSucceeds(updateDoc(doc(own, 'pages', 'big'), { blocks: [block({ type: 'donation', account: 'CIB 100', instapay: 'church@instapay', wallet: '01012345678' })] }));
     await assertFails(setDoc(doc(ed, 'pages', 'donations-slug'), page({ slug: 'donations' })));
     await assertSucceeds(updateDoc(doc(ed, 'pages', 'big'), { showInNav: true }));
-    await assertSucceeds(updateDoc(doc(ed, 'pages', 'big'), { blocks: [] }));
+    await assertFails(updateDoc(doc(ed, 'pages', 'big'), { blocks: [] }));
+    await assertSucceeds(updateDoc(doc(own, 'pages', 'big'), { blocks: [] }));
     for (const bad of [
       { slug: 'Bad Slug' }, { titleAr: '' }, { titleAr: 'x'.repeat(201) }, { subtitleAr: 'x'.repeat(301) }, { showInNav: 1 },
       { blocks: Array.from({ length: 21 }, () => block()) },
@@ -5475,6 +5476,27 @@ describe('donations/{id} (owner-only management, public published reads)', () =>
     await assertFails(deleteDoc(doc(ed, 'pages', 'donations')));
     await assertSucceeds(updateDoc(doc(own, 'pages', 'donations'), { visible: false }));
     await assertSucceeds(deleteDoc(doc(own, 'pages', 'donations')));
+
+    // Non-reserved page containing a donation block protects blocks and delete from editors,
+    // while still allowing editors to update non-block fields (e.g. titleAr).
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'pages', 'custom-support'), {
+        slug: 'custom-support',
+        titleAr: 'دعم',
+        blocks: ['donation\u001fعنوان\u001f\u001f\u001f12345\u001f\u001f'],
+        visible: true,
+        order: 2,
+        deletedAt: null,
+        updatedAt: serverTimestamp(),
+        updatedBy: `${OWNER}@x.test`,
+      });
+    });
+    await assertSucceeds(updateDoc(doc(ed, 'pages', 'custom-support'), { titleAr: 'دعم محدث' }));
+    await assertFails(updateDoc(doc(ed, 'pages', 'custom-support'), { blocks: [] }));
+    await assertFails(updateDoc(doc(ed, 'pages', 'custom-support'), { blocks: null }));
+    await assertFails(deleteDoc(doc(ed, 'pages', 'custom-support')));
+    await assertSucceeds(updateDoc(doc(own, 'pages', 'custom-support'), { blocks: [] }));
+    await assertSucceeds(deleteDoc(doc(own, 'pages', 'custom-support')));
 
     // Stopped or expired owner cannot read hidden docs or write donations
     await setAdmin(OWNER, { email: `${OWNER}@x.test`, role: 'owner', active: false });

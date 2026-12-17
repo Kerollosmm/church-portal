@@ -57,7 +57,7 @@
 | محطات تاريخية («قصتنا») | [features/milestones.md](features/milestones.md) |
 | الأنشطة والكورالات | [features/activities.md](features/activities.md) |
 | الخدمات العامة | [features/public-services.md](features/public-services.md) |
-| التبرعات والعشور `/donations` (للمالك فقط) | [features/donations.md](features/donations.md) |
+| التبرعات والعشور `/donations` (الإدارة للمالك فقط) | [features/donations.md](features/donations.md) |
 | التنويهات وشريط الإعلان | [features/alerts-and-banner.md](features/alerts-and-banner.md) |
 | صفحات التفاصيل لكل عنصر | [features/item-detail-pages.md](features/item-detail-pages.md) |
 | الأقسام المخصصة `/section/<slug>` | [features/custom-sections.md](features/custom-sections.md) |

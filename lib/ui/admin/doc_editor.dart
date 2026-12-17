@@ -3882,7 +3882,11 @@ class DocEditorState extends State<DocEditor> {
                                         }),
                               );
                             }),
-                          _ => _textField(sf, rows[i].text[sf.key]!,
+                          _ => IgnorePointer(
+                              ignoring: !widget.isOwner &&
+                                  widget.def?.name == 'pages' &&
+                                  rows[i].values['type'] == BlockTypes.donation,
+                              child: _textField(sf, rows[i].text[sf.key]!,
                               focusNode: rows[i].focusFor(sf.key),
                               rowError: f.rowRequireAnyOf.isNotEmpty && f.rowRequireAnyOf.first == sf.key
                                   ? () {
@@ -3910,6 +3914,7 @@ class DocEditorState extends State<DocEditor> {
                                                   return err == null ? null : context.tr(err);
                                                 }
                                               : null),
+                            ),
                         },
                       ),
                     ),
@@ -4036,11 +4041,14 @@ class DocEditorState extends State<DocEditor> {
                       icon: const Icon(Icons.arrow_downward),
                     ),
                     ]),
-                    TextButton.icon(
-                      onPressed: () => _removeObjectRow(f, i),
-                      icon: Icon(Icons.delete_outline, color: context.pal.alert),
-                      label: Text(context.tr('remove'), style: TextStyle(color: context.pal.alert)),
-                    ),
+                    if (widget.isOwner ||
+                        widget.def?.name != 'pages' ||
+                        rows[i].values['type'] != BlockTypes.donation)
+                      TextButton.icon(
+                        onPressed: () => _removeObjectRow(f, i),
+                        icon: Icon(Icons.delete_outline, color: context.pal.alert),
+                        label: Text(context.tr('remove'), style: TextStyle(color: context.pal.alert)),
+                      ),
                   ]),
                 ]),
               ),
