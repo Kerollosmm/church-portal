@@ -19,6 +19,13 @@ import '../../domain/readings.dart';
   return (label: isAr ? fast.ar : fast.en, isFasting: true);
 }
 
+/// Distinct, WCAG AA (>= 4.5:1) color for reading introductions and conclusions,
+/// darkened in light themes and lightened in dark themes while staying quieter than body text.
+Color readingsNoteColor(OccasionColors pal) {
+  final base = pal.dark ? pal.script : pal.goldText;
+  return Color.lerp(base, pal.ink, 0.30)!;
+}
+
 /// High-contrast warm dark palette for local `/readings` dark mode (ADR-220; WCAG AA, zero violet).
 const OccasionColors kDarkReadingColors = OccasionColors(
   ThemePalette(
@@ -572,7 +579,6 @@ class ReadingPassageCard extends StatelessWidget {
   }
 
   Widget _buildItalicNote(String note, {required bool isRtl}) {
-    final noteColor = pal.dark ? pal.script : pal.goldText;
     return Padding(
       padding: const EdgeInsets.only(top: 6),
       child: Text(
@@ -580,8 +586,9 @@ class ReadingPassageCard extends StatelessWidget {
         textDirection: isRtl ? TextDirection.rtl : TextDirection.ltr,
         style: TextStyle(
           fontSize: 13.5,
+          fontWeight: FontWeight.w500,
           fontStyle: FontStyle.italic,
-          color: noteColor,
+          color: readingsNoteColor(pal),
           height: 1.55,
         ),
       ),

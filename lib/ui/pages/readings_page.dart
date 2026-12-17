@@ -66,6 +66,8 @@ const Map<String, List<String>> readingsPageStrings = {
   'readingsShare': ['مشاركة', 'Share'],
   'readingsSmallerText': ['تصغير الخط', 'Smaller text'],
   'readingsLargerText': ['تكبير الخط', 'Larger text'],
+  'readingsFontMinus': ['أ-', 'A-'],
+  'readingsFontPlus': ['أ+', 'A+'],
   'readingsResetText': ['إعادة ضبط حجم الخط', 'Reset text size'],
   'readingsLoading': ['جارٍ تحميل القراءات', 'Loading readings'],
   'readingsCommemoration': ['مناسبة اليوم', "Today's Commemoration"],
@@ -873,7 +875,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
         textScaler: MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 2.0),
       ),
       child: Container(
-        padding: const EdgeInsets.fromLTRB(12, 14, 12, 2),
+        padding: const EdgeInsets.fromLTRB(12, 16, 12, 2),
         decoration: BoxDecoration(
           color: pal.background,
           border: Border(bottom: BorderSide(color: pal.hairline.withValues(alpha: 0.55))),
@@ -883,8 +885,12 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              _buildDayNavBar(pal, isAr, coptic, isTomorrow: isTomorrow),
-              _buildMinimalControlsBar(pal, isAr, textScale, todayIso, verse: verse),
+              _buildDayNavBar(
+                pal,
+                isAr,
+                (coptic: coptic, isTomorrow: isTomorrow, isNotToday: _currentIso != todayIso),
+              ),
+              _buildMinimalControlsBar(pal, isAr, textScale, verse: verse),
             ],
           ),
         ),
@@ -892,23 +898,40 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     );
   }
 
-  Widget _buildStatusLineContent(OccasionColors pal, bool isAr, String coptic, {required bool isTomorrow}) {
-    final gregorianLabel = '${weekdayName(_currentDate.weekday, arabic: isAr)} ${formatDate(_currentDate, arabic: isAr)}';
+  Widget _buildFastingBadge(OccasionColors pal, bool isAr) {
     final fast = formatReadingsFastStatus(
       _currentDate,
       isAr: isAr,
       nonFastingLabel: context.tr('readingsNonFasting'),
       weeklyFastLabel: context.tr('readingsWeeklyFast'),
     );
-    final dotStyle = TextStyle(fontSize: 12, color: pal.muted);
-    return Wrap(
-      alignment: WrapAlignment.center,
-      crossAxisAlignment: WrapCrossAlignment.center,
-      spacing: 6,
-      runSpacing: 2,
-      children: [
-        if (isTomorrow)
-          Container(
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 1.5),
+      decoration: BoxDecoration(
+        color: pal.surfaceAlt,
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Text(
+        fast.label,
+        key: const Key('readingsFastingStatus'),
+        style: TextStyle(
+          fontSize: 12,
+          fontWeight: fast.isFasting ? FontWeight.w700 : FontWeight.w600,
+          color: fast.isFasting ? pal.primary : pal.muted,
+          height: 1.2,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildStatusLineContent(
+    OccasionColors pal,
+    bool isAr,
+    ({String coptic, bool isTomorrow, bool narrow}) status,
+  ) {
+    final gregorianLabel = '${weekdayName(_currentDate.weekday, arabic: isAr)} ${formatDate(_currentDate, arabic: isAr)}';
+    final tomorrowBadge = status.isTomorrow
+        ? Container(
             key: const Key('tomorrowReadingsBadge'),
             padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 1),
             decoration: BoxDecoration(color: pal.primary, borderRadius: BorderRadius.circular(999)),
@@ -916,36 +939,97 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
               context.tr('tomorrowReadings'),
               style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: pal.onPrimary),
             ),
+          )
+        : null;
+    final fastBadge = _buildFastingBadge(pal, isAr);
+    final gregorianText = Semantics(
+      header: true,
+      child: Text(
+        gregorianLabel,
+        key: const Key('readingsDateHeaderText'),
+        textAlign: TextAlign.center,
+        style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: pal.ink, height: 1.25),
+      ),
+    );
+    final copticText = Text(
+      status.coptic,
+      key: const Key('readingsCopticDateText'),
+      textAlign: TextAlign.center,
+      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: pal.goldText, height: 1.25),
+    );
+    final calIcon = Icon(Icons.calendar_today_rounded, size: 13.5, color: pal.muted);
+    if (status.narrow) {
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          Wrap(
+            alignment: WrapAlignment.center,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 6,
+            runSpacing: 2,
+            children: [?tomorrowBadge, fastBadge, gregorianText, calIcon],
           ),
-        Text(
-          fast.label,
-          key: const Key('readingsFastingStatus'),
-          style: TextStyle(
-            fontSize: 12,
-            fontWeight: fast.isFasting ? FontWeight.w700 : FontWeight.w600,
-            color: fast.isFasting ? pal.primary : pal.muted,
-          ),
-        ),
-        Text('·', style: dotStyle),
-        Semantics(
-          header: true,
-          child: Text(
-            gregorianLabel,
-            key: const Key('readingsDateHeaderText'),
-            style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: pal.ink, height: 1.25),
-          ),
-        ),
-        Text('·', style: dotStyle),
-        Text(
-          coptic,
-          key: const Key('readingsCopticDateText'),
-          style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: pal.goldText, height: 1.25),
-        ),
-      ],
+          const SizedBox(height: 2),
+          copticText,
+        ],
+      );
+    }
+    return Wrap(
+      alignment: WrapAlignment.center,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: 10,
+      runSpacing: 2,
+      children: [?tomorrowBadge, fastBadge, gregorianText, copticText, calIcon],
     );
   }
 
-  Widget _buildDayNavBar(OccasionColors pal, bool isAr, String coptic, {bool isTomorrow = false}) {
+  Widget _buildTodayPill(OccasionColors pal) {
+    return Semantics(
+      button: true,
+      child: InkWell(
+        key: const Key('readingsHeaderTodayButton'),
+        borderRadius: BorderRadius.circular(999),
+        onTap: _goToToday,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+          child: Center(
+            widthFactor: 1.0,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 4),
+              decoration: BoxDecoration(
+                color: pal.surface,
+                borderRadius: BorderRadius.circular(999),
+                border: Border.all(color: pal.controlBorder),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.today_rounded, size: 14, color: pal.primary),
+                  const SizedBox(width: 5),
+                  Text(
+                    context.tr('readingsToday'),
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: pal.primary,
+                      height: 1.2,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildDayNavBar(
+    OccasionColors pal,
+    bool isAr,
+    ({String coptic, bool isTomorrow, bool isNotToday}) status,
+  ) {
     final isRtl = Directionality.of(context) == TextDirection.rtl;
     final scaleFactor = MediaQuery.textScalerOf(context).scale(16) / 16;
     final iconStyle = IconButton.styleFrom(
@@ -964,13 +1048,6 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
       tooltip: context.tr('readingsPrevDay'),
       onPressed: () => _shiftDay(-1),
     );
-    final pickButton = IconButton(
-      key: const Key('pickReadingsDateButton'),
-      style: iconStyle,
-      icon: const Icon(Icons.calendar_today_rounded, size: 16),
-      tooltip: context.tr('readingsPickDate'),
-      onPressed: _pickDate,
-    );
     final nextButton = IconButton(
       key: const Key('nextDayButton'),
       style: iconStyle,
@@ -982,42 +1059,46 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
       tooltip: context.tr('readingsNextDay'),
       onPressed: () => _shiftDay(1),
     );
-    final dateTap = InkWell(
-      key: const Key('readingsDateHeaderTap'),
-      borderRadius: BorderRadius.circular(8),
-      onTap: _pickDate,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: 48),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-          child: Center(child: _buildStatusLineContent(pal, isAr, coptic, isTomorrow: isTomorrow)),
-        ),
-      ),
-    );
     return LayoutBuilder(
       builder: (context, constraints) {
-        if (scaleFactor > 1.5 && constraints.maxWidth < 400) {
-          return Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  prevButton,
-                  Row(mainAxisSize: MainAxisSize.min, children: [pickButton, nextButton]),
-                ],
+        final narrow = constraints.maxWidth < 460 || scaleFactor > 1.3;
+        final dateTap = Tooltip(
+          message: context.tr('readingsPickDate'),
+          child: InkWell(
+            key: const Key('pickReadingsDateButton'),
+            borderRadius: BorderRadius.circular(8),
+            onTap: _pickDate,
+            child: KeyedSubtree(
+              key: const Key('readingsDateHeaderTap'),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 3),
+                  child: Center(
+                    child: _buildStatusLineContent(
+                      pal,
+                      isAr,
+                      (coptic: status.coptic, isTomorrow: status.isTomorrow, narrow: narrow),
+                    ),
+                  ),
+                ),
               ),
-              Padding(padding: const EdgeInsets.fromLTRB(4, 0, 4, 2), child: dateTap),
-            ],
-          );
-        }
-        return Row(
-          children: [
-            prevButton,
-            Expanded(child: dateTap),
-            pickButton,
-            nextButton,
-          ],
+            ),
+          ),
+        );
+        final navRow = (scaleFactor > 1.5 && constraints.maxWidth < 400)
+            ? Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [prevButton, nextButton]),
+                  Padding(padding: const EdgeInsets.fromLTRB(4, 0, 4, 2), child: dateTap),
+                ],
+              )
+            : Row(children: [prevButton, Expanded(child: dateTap), nextButton]);
+        if (!status.isNotToday) return navRow;
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [navRow, _buildTodayPill(pal)],
         );
       },
     );
@@ -1068,8 +1149,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     );
   }
 
-  void _openMoreMenu(OccasionColors pal, String todayIso, {Verse? verse}) {
-    final isNotToday = _currentIso != todayIso;
+  void _openMoreMenu(OccasionColors pal, {Verse? verse}) {
     final isLineSpacing = ref.read(readingSpacingProvider) == ReadingSpacing.line;
     final collapsibleIds = _selectedTab == 0 ? _collapsibleSectionIds(_readings) : const <String>[];
     final allCollapsed = collapsibleIds.isNotEmpty && collapsibleIds.every(_collapsedSections.contains);
@@ -1078,13 +1158,6 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
       pal: pal,
       sheetKey: const Key('readingsMoreMenu'),
       actions: [
-        if (isNotToday)
-          ReadingsMenuAction(
-            key: const Key('readingsHeaderTodayButton'),
-            icon: Icons.today_rounded,
-            label: context.tr('readingsToday'),
-            onTap: _goToToday,
-          ),
         if (_selectedTab == 0)
           ReadingsMenuAction(
             key: const Key('readingSpacingToggle'),
@@ -1119,8 +1192,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
   Widget _buildMinimalControlsBar(
     OccasionColors pal,
     bool isAr,
-    double textScale,
-    String todayIso, {
+    double textScale, {
     Verse? verse,
   }) {
     final darkMode = ref.read(readingDarkModeProvider);
@@ -1177,7 +1249,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
             tapTargetSize: MaterialTapTargetSize.padded,
           ),
           icon: const Icon(Icons.more_horiz_rounded, size: 20),
-          onPressed: () => _openMoreMenu(pal, todayIso, verse: verse),
+          onPressed: () => _openMoreMenu(pal, verse: verse),
         ),
       ],
     );
@@ -1190,6 +1262,39 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     );
   }
 
+  Widget _buildFontSizeStepButton(
+    OccasionColors pal, {
+    required ({Key key, String label, String tooltip}) meta,
+    required VoidCallback? onPressed,
+  }) {
+    final enabled = onPressed != null;
+    return IconButton(
+      key: meta.key,
+      tooltip: meta.tooltip,
+      padding: EdgeInsets.zero,
+      constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+      style: IconButton.styleFrom(
+        foregroundColor: pal.muted,
+        disabledForegroundColor: pal.muted.withValues(alpha: 0.4),
+        tapTargetSize: MaterialTapTargetSize.padded,
+        minimumSize: const Size(48, 48),
+      ),
+      icon: Text(
+        meta.label,
+        maxLines: 1,
+        softWrap: false,
+        textScaler: MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.35),
+        style: TextStyle(
+          fontSize: 13.5,
+          fontWeight: FontWeight.w700,
+          color: enabled ? pal.muted : pal.muted.withValues(alpha: 0.4),
+          height: 1.1,
+        ),
+      ),
+      onPressed: onPressed,
+    );
+  }
+
   Widget _buildFontSizeControl(OccasionColors pal, bool isAr, double textScale) {
     final scalePercent = (textScale * 100).round();
     final canReset = textScale != 1.0;
@@ -1197,15 +1302,12 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
       key: const Key('fontSizeControl'),
       mainAxisSize: MainAxisSize.min,
       children: [
-        IconButton(
-          key: const Key('fontSizeMinus'),
-          tooltip: context.tr('readingsSmallerText'),
-          icon: const Icon(Icons.remove_rounded, size: 17),
-          constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-          style: IconButton.styleFrom(
-            foregroundColor: pal.muted,
-            tapTargetSize: MaterialTapTargetSize.padded,
-            minimumSize: const Size(48, 48),
+        _buildFontSizeStepButton(
+          pal,
+          meta: (
+            key: const Key('fontSizeMinus'),
+            label: context.tr('readingsFontMinus'),
+            tooltip: context.tr('readingsSmallerText'),
           ),
           onPressed: textScale > 0.85
               ? () => ref.read(readingTextScaleProvider.notifier).decrease()
@@ -1222,35 +1324,32 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
             onTap: canReset
                 ? () => ref.read(readingTextScaleProvider.notifier).reset()
                 : null,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
-                child: Center(
-                  widthFactor: 1.0,
-                  child: Text(
-                    '$scalePercent%',
-                    textScaler: MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.5),
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                      color: canReset ? pal.primary : pal.muted,
-                    ),
+            child: SizedBox(
+              width: 48,
+              height: 48,
+              child: Center(
+                child: Text(
+                  '$scalePercent%',
+                  maxLines: 1,
+                  softWrap: false,
+                  textScaler: MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.35),
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                    color: canReset ? pal.primary : pal.muted,
                   ),
                 ),
               ),
             ),
           ),
         ),
-        IconButton(
-          key: const Key('fontSizePlus'),
-          tooltip: context.tr('readingsLargerText'),
-          icon: const Icon(Icons.add_rounded, size: 17),
-          constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-          style: IconButton.styleFrom(
-            foregroundColor: pal.muted,
-            tapTargetSize: MaterialTapTargetSize.padded,
-            minimumSize: const Size(48, 48),
+        _buildFontSizeStepButton(
+          pal,
+          meta: (
+            key: const Key('fontSizePlus'),
+            label: context.tr('readingsFontPlus'),
+            tooltip: context.tr('readingsLargerText'),
           ),
           onPressed: textScale < 2.0
               ? () => ref.read(readingTextScaleProvider.notifier).increase()

@@ -292,8 +292,6 @@ void main() {
       final introColor = introWidget.style!.color!;
       final bodyColor = bodyWidget.style?.color ?? bodyWidget.textSpan?.style?.color ?? kDarkReadingColors.ink;
 
-      await tester.tap(find.byKey(const Key('readingsMoreMenuButton')));
-      await tester.pumpAndSettle();
       final todayTextFinder = find.descendant(of: find.byKey(const Key('readingsHeaderTodayButton')), matching: find.byType(Text));
       final todayLabel = tester.widget<Text>(todayTextFinder);
       final todayColor = todayLabel.style?.color ?? DefaultTextStyle.of(tester.element(todayTextFinder)).style.color!;
@@ -303,13 +301,13 @@ void main() {
         'borderlessPassage': passageBorder.top == BorderSide.none && passageBorder.left == BorderSide.none,
         'distinctIntroColor': introColor != bodyColor && introColor != kDarkReadingColors.primary,
         'chipBorderContrastOk': contrastRatio(chipBorder, kDarkReadingColors.surface.toARGB32()) >= 3.0,
-        'menuContrastOk': contrastRatio(todayColor.toARGB32(), kDarkReadingColors.surface.toARGB32()) >= 4.5,
+        'todayPillContrastOk': contrastRatio(todayColor.toARGB32(), kDarkReadingColors.surface.toARGB32()) >= 4.5,
       }, {
         'hasFastingStatus': true,
         'borderlessPassage': true,
         'distinctIntroColor': true,
         'chipBorderContrastOk': true,
-        'menuContrastOk': true,
+        'todayPillContrastOk': true,
       });
     });
 
@@ -461,6 +459,114 @@ void main() {
       } finally {
         handle.dispose();
       }
+    });
+  });
+
+  group('Pre-merge polish — Intro contrast, أ- 100% أ+, centered 320px date & liturgical Today pill', () {
+    test('readingsNoteColor meets WCAG AA >= 4.5:1 and stays quieter than body text in light & dark', () {
+      final lightPal = buildTheme(const Locale('ar')).extension<OccasionColors>()!;
+      final lightNote = readingsNoteColor(lightPal).toARGB32();
+      final lightBg = lightPal.background.toARGB32();
+      final lightCr = contrastRatio(lightNote, lightBg);
+      final lightBodyCr = contrastRatio(lightPal.ink.toARGB32(), lightBg);
+
+      final darkNote = readingsNoteColor(kDarkReadingColors).toARGB32();
+      final darkBg = kDarkReadingColors.background.toARGB32();
+      final darkCr = contrastRatio(darkNote, darkBg);
+      final darkBodyCr = contrastRatio(kDarkReadingColors.ink.toARGB32(), darkBg);
+
+      expect({
+        'lightAA': lightCr >= 4.5,
+        'lightQuieterThanBody': lightCr < lightBodyCr,
+        'lightDarkerThanGold': lightCr > contrastRatio(lightPal.goldText.toARGB32(), lightBg),
+        'darkAA': darkCr >= 4.5,
+        'darkQuieterThanBody': darkCr < darkBodyCr,
+        'darkLighterThanScript': darkCr > contrastRatio(kDarkReadingColors.script.toARGB32(), darkBg),
+      }, {
+        'lightAA': true,
+        'lightQuieterThanBody': true,
+        'lightDarkerThanGold': true,
+        'darkAA': true,
+        'darkQuieterThanBody': true,
+        'darkLighterThanScript': true,
+      });
+    });
+
+    testWidgets('320px RTL shows أ- 100% أ+ with tabular figures, centered two-line date without ·, and no crowding', (tester) async {
+      tester.view.physicalSize = const Size(320, 640);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      SharedPreferences.setMockInitialValues({'church_portal_readings_2026-11-08': jsonEncode(_sampleReadings(repeat: 1))});
+      await tester.pumpWidget(_wrapReadings(locale: const Locale('ar')));
+      await tester.pumpAndSettle();
+
+      final minusLabel = find.descendant(of: find.byKey(const Key('fontSizeMinus')), matching: find.text('أ-'));
+      final plusLabel = find.descendant(of: find.byKey(const Key('fontSizePlus')), matching: find.text('أ+'));
+      final resetText = tester.widget<Text>(find.descendant(of: find.byKey(const Key('fontSizeReset')), matching: find.text('100%')));
+      final resetRect = tester.getRect(find.byKey(const Key('fontSizeReset')));
+      final controlsTop = tester.getRect(find.byKey(const Key('fontSizeControl'))).top;
+      final moreTop = tester.getRect(find.byKey(const Key('readingsMoreMenuButton'))).top;
+      final dateRect = tester.getRect(find.byKey(const Key('pickReadingsDateButton')));
+      final gregRect = tester.getRect(find.byKey(const Key('readingsDateHeaderText')));
+      final copticRect = tester.getRect(find.byKey(const Key('readingsCopticDateText')));
+
+      expect({
+        'hasArabicStepLabels': minusLabel.evaluate().isNotEmpty && plusLabel.evaluate().isNotEmpty,
+        'hasTabularFigures': resetText.style?.fontFeatures?.contains(const FontFeature.tabularFigures()) ?? false,
+        'fixedResetWidth': resetRect.width == 48.0,
+        'controlsSingleRow': (controlsTop - moreTop).abs() < 4.0,
+        'noDanglingDot': find.text('·').evaluate().isEmpty,
+        'twoLineNarrowDate': copticRect.top >= gregRect.bottom - 1.0,
+        'dateCentered': (dateRect.center.dx - 160.0).abs() <= 2.0,
+      }, {
+        'hasArabicStepLabels': true,
+        'hasTabularFigures': true,
+        'fixedResetWidth': true,
+        'controlsSingleRow': true,
+        'noDanglingDot': true,
+        'twoLineNarrowDate': true,
+        'dateCentered': true,
+      });
+    });
+
+    testWidgets('Today pill respects 18:00 liturgical rollover — hidden on tomorrow Vespers, shown on ended civil day', (tester) async {
+      SharedPreferences.setMockInitialValues({
+        'church_portal_readings_2026-11-08': jsonEncode(_sampleReadings(date: '2026-11-08', repeat: 1)),
+        'church_portal_readings_2026-11-09': jsonEncode(_sampleReadings(date: '2026-11-09', repeat: 1)),
+      });
+      final afterVespers = CairoTime.at(2026, 11, 8, 18 * 60 + 30).toUtc();
+
+      final c1 = ProviderContainer(overrides: [
+        installEnvProvider.overrideWithValue(_MemInstallEnv()),
+        nowProvider.overrideWithValue(AsyncData(afterVespers)),
+        dailyVersesProvider.overrideWithValue(const AsyncData([])),
+      ]);
+      addTearDown(c1.dispose);
+      await tester.pumpWidget(_wrapReadings(locale: const Locale('ar'), dateIso: '2026-11-09', container: c1));
+      await tester.pumpAndSettle();
+      final hiddenOnVespersTomorrow = find.byKey(const Key('readingsHeaderTodayButton')).evaluate().isEmpty;
+
+      final c2 = ProviderContainer(overrides: [
+        installEnvProvider.overrideWithValue(_MemInstallEnv()),
+        nowProvider.overrideWithValue(AsyncData(afterVespers)),
+        dailyVersesProvider.overrideWithValue(const AsyncData([])),
+      ]);
+      addTearDown(c2.dispose);
+      await tester.pumpWidget(KeyedSubtree(
+        key: UniqueKey(),
+        child: _wrapReadings(locale: const Locale('ar'), dateIso: '2026-11-08', container: c2),
+      ));
+      await tester.pumpAndSettle();
+      final shownOnEndedCivilDay = find.byKey(const Key('readingsHeaderTodayButton')).evaluate().isNotEmpty;
+
+      expect({
+        'hiddenOnVespersTomorrow': hiddenOnVespersTomorrow,
+        'shownOnEndedCivilDay': shownOnEndedCivilDay,
+      }, {
+        'hiddenOnVespersTomorrow': true,
+        'shownOnEndedCivilDay': true,
+      });
     });
   });
 }

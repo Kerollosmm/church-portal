@@ -945,25 +945,19 @@ void main() {
       expect(find.textContaining(formatDate(DateTime.utc(2026, 11, 15), arabic: true)), findsOneWidget);
       expect(find.text('قراءات يوم 15'), findsOneWidget);
 
-      // Header Today («اليوم») action is now available inside the «⋯» menu.
-      await tester.tap(find.byKey(const Key('readingsMoreMenuButton')));
-      await tester.pumpAndSettle();
+      // Header Today («اليوم») pill is shown directly near the date when off-today.
       final todayBtn = find.byKey(const Key('readingsHeaderTodayButton'));
       expect(todayBtn, findsOneWidget);
       expect(find.descendant(of: todayBtn, matching: find.text('اليوم')), findsOneWidget);
 
-      // Tap Today -> returns to 2026-11-08 and removes Today action from menu.
+      // Tap Today -> returns to 2026-11-08 and hides the Today pill.
       await tester.tap(todayBtn);
       await tester.pumpAndSettle();
 
       expect(find.textContaining('2026-11-08'), findsNothing);
       expect(find.textContaining(formatDate(DateTime.utc(2026, 11, 8), arabic: true)), findsOneWidget);
       expect(find.text('قراءات اليوم 8'), findsOneWidget);
-      await tester.tap(find.byKey(const Key('readingsMoreMenuButton')));
-      await tester.pumpAndSettle();
       expect(find.byKey(const Key('readingsHeaderTodayButton')), findsNothing);
-      Navigator.of(tester.element(find.byKey(const Key('readingsMoreMenu')))).pop();
-      await tester.pumpAndSettle();
     });
 
     testWidgets('Today button shows English label on off-today date (incl. Verse tab) and wraps without overflow at 320/400/1400 px x 2.0x scale',
@@ -994,8 +988,6 @@ void main() {
           ));
           await tester.pumpAndSettle();
 
-          await tester.tap(find.byKey(const Key('readingsMoreMenuButton')));
-          await tester.pumpAndSettle();
           final todayBtn = find.byKey(const Key('readingsHeaderTodayButton'));
           expect(todayBtn, findsOneWidget);
           expect(
@@ -1305,6 +1297,7 @@ void main() {
 
       await tester.tap(find.byKey(const Key('nextDayButton')));
       await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
 
       await tester.tap(find.byKey(const Key('readingsMoreMenuButton')));
       await tester.pump();
@@ -1903,13 +1896,9 @@ void main() {
       ));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('tomorrowReadingsBadge')), findsNothing);
-      await tester.tap(find.byKey(const Key('readingsMoreMenuButton')));
-      await tester.pumpAndSettle();
       expect(find.byKey(const Key('readingsHeaderTodayButton')), findsNothing);
-      Navigator.of(tester.element(find.byKey(const Key('readingsMoreMenu')))).pop();
-      await tester.pumpAndSettle();
 
-      // Next liturgical day (2026-11-06): tomorrow badge and Today action shown.
+      // Next liturgical day (2026-11-06): tomorrow badge and Today pill shown.
       await tester.pumpWidget(_buildRolloverReadingsHarness(
         store: store,
         dateIso: '2026-11-06',
@@ -1917,13 +1906,9 @@ void main() {
       ));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('tomorrowReadingsBadge')), findsOneWidget);
-      await tester.tap(find.byKey(const Key('readingsMoreMenuButton')));
-      await tester.pumpAndSettle();
       expect(find.byKey(const Key('readingsHeaderTodayButton')), findsOneWidget);
-      Navigator.of(tester.element(find.byKey(const Key('readingsMoreMenu')))).pop();
-      await tester.pumpAndSettle();
 
-      // Ended civil day (2026-11-04): no tomorrow badge, Today action jumps to 2026-11-05.
+      // Ended civil day (2026-11-04): no tomorrow badge, Today pill jumps to 2026-11-05.
       await tester.pumpWidget(_buildRolloverReadingsHarness(
         store: store,
         dateIso: '2026-11-04',
@@ -1931,19 +1916,13 @@ void main() {
       ));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('tomorrowReadingsBadge')), findsNothing);
-      await tester.tap(find.byKey(const Key('readingsMoreMenuButton')));
-      await tester.pumpAndSettle();
       expect(find.byKey(const Key('readingsHeaderTodayButton')), findsOneWidget);
 
       await tester.tap(find.byKey(const Key('readingsHeaderTodayButton')));
       await tester.pumpAndSettle();
       expect(find.text('Readings 2026-11-05'), findsOneWidget);
       expect(find.byKey(const Key('tomorrowReadingsBadge')), findsNothing);
-      await tester.tap(find.byKey(const Key('readingsMoreMenuButton')));
-      await tester.pumpAndSettle();
       expect(find.byKey(const Key('readingsHeaderTodayButton')), findsNothing);
-      Navigator.of(tester.element(find.byKey(const Key('readingsMoreMenu')))).pop();
-      await tester.pumpAndSettle();
     });
 
     testWidgets('crossing 18:00 rollover while ReadingsPage stays open updates badge and Today button',
@@ -1962,20 +1941,12 @@ void main() {
       ));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('tomorrowReadingsBadge')), findsOneWidget);
-      await tester.tap(find.byKey(const Key('readingsMoreMenuButton')));
-      await tester.pumpAndSettle();
       expect(find.byKey(const Key('readingsHeaderTodayButton')), findsOneWidget);
-      Navigator.of(tester.element(find.byKey(const Key('readingsMoreMenu')))).pop();
-      await tester.pumpAndSettle();
 
       nowController.add(CairoTime.at(2026, 11, 4, 18 * 60 + 1).toUtc());
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('tomorrowReadingsBadge')), findsNothing);
-      await tester.tap(find.byKey(const Key('readingsMoreMenuButton')));
-      await tester.pumpAndSettle();
       expect(find.byKey(const Key('readingsHeaderTodayButton')), findsNothing);
-      Navigator.of(tester.element(find.byKey(const Key('readingsMoreMenu')))).pop();
-      await tester.pumpAndSettle();
     });
   });
 
@@ -2616,6 +2587,7 @@ void main() {
           Key('prevDayButton'),
           Key('pickReadingsDateButton'),
           Key('nextDayButton'),
+          Key('readingsHeaderTodayButton'),
           Key('katamerosTabButton'),
           Key('verseTabButton'),
           Key('fontSizeMinus'),
@@ -2644,7 +2616,6 @@ void main() {
         await tester.tap(find.byKey(const Key('readingsMoreMenuButton')));
         await tester.pumpAndSettle();
         for (final menuKey in const [
-          Key('readingsHeaderTodayButton'),
           Key('readingSpacingToggle'),
           Key('readingsCollapseAllButton'),
           Key('shareReadingButton'),
