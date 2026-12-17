@@ -470,26 +470,28 @@ class _ReadingsActionSheet extends StatelessWidget {
   Widget build(BuildContext context) {
     final heading = title;
     return SafeArea(
-      child: Column(
-        key: sheetKey,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (heading != null && heading.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 0, 20, 6),
-              child: Align(
-                alignment: AlignmentDirectional.centerStart,
-                child: Text(
-                  heading,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontWeight: FontWeight.w800, color: pal.primary),
+      child: SingleChildScrollView(
+        child: Column(
+          key: sheetKey,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (heading != null && heading.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 6),
+                child: Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: Text(
+                    heading,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontWeight: FontWeight.w800, color: pal.primary),
+                  ),
                 ),
               ),
-            ),
-          for (final a in actions) _tile(context, a),
-          const SizedBox(height: 8),
-        ],
+            for (final a in actions) _tile(context, a),
+            const SizedBox(height: 8),
+          ],
+        ),
       ),
     );
   }

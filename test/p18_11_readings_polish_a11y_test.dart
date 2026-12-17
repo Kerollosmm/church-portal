@@ -568,5 +568,34 @@ void main() {
         'shownOnEndedCivilDay': true,
       });
     });
+
+    testWidgets('readingsMoreMenu scrolls without overflow on short landscape phone viewport', (tester) async {
+      tester.view.physicalSize = const Size(640, 360);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      SharedPreferences.setMockInitialValues({'church_portal_readings_2026-11-08': jsonEncode(_sampleReadings(repeat: 2))});
+      await tester.pumpWidget(_wrapReadings(locale: const Locale('ar')));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('readingsMoreMenuButton')));
+      await tester.pumpAndSettle();
+
+      final sheet = find.byKey(const Key('readingsMoreMenu'));
+      final scroller = find.ancestor(of: sheet, matching: find.byType(SingleChildScrollView));
+      await tester.ensureVisible(find.byKey(const Key('readingsWhatsappShare')));
+      await tester.pumpAndSettle();
+
+      expect({
+        'noOverflow': tester.takeException() == null,
+        'hasScroller': scroller.evaluate().isNotEmpty,
+        'whatsappVisible': find.byKey(const Key('readingsWhatsappShare')).evaluate().isNotEmpty,
+      }, {
+        'noOverflow': true,
+        'hasScroller': true,
+        'whatsappVisible': true,
+      });
+    });
   });
 }
