@@ -719,3 +719,10 @@ Accepts Arabic-Indic/Persian digits, spaces, parentheses, dots, hyphens/en-dashe
   - Cloudflare Worker Cron 1 sends due reminders targeting web reminder topics (using FCM boolean topic condition `'<recurring>' in topics || '<once>' in topics` when both recurring and single-occurrence subscribers exist).
 - **IndexedDB Web Inbox:** Plain service worker stores incoming notifications in IndexedDB (max 30 items) with a visible notification guarantee. Visitors can view past notifications on `/notifications` and clear inbox history.
 
+### Categorized Donations (`/donations`, ADR-228 / ADR-229)
+- **Deferred public route (`lib/ui/pages/donations_page.dart`):** Loaded via deferred chunk (`router_pages_web.dart`, listed in `tool/check_web_bundle.mjs` `DEFAULT_DEFERRED_MODULES`) with isolated `donationsPageStrings` registered in `initState()`. `/page/donations` redirects to `/donations` preserving query params (e.g. `?lang=en`).
+- **Display-only category & detail views:**
+  - Categories view renders `publicDonationCategories` in a responsive 1-col (`< 720 px`) / 2-col (`>= 720 px`, `maxWidth: 960`) `WarmPanel` grid using `context.pal` tokens (zero hardcoded hexes), optional `FittedCover` gated on `image != null && showImages`, Arabic-Indic method counts (`toArabicDigits`), and an empty state (`Key('donationsEmpty')`) with zero seeded/fallback numbers.
+  - Detail view (`/donations?cat=<id>`, unknown/hidden `?cat=` falls back to categories view) shows `Key('donationsBack')`, `ShareLinkButton`, optional `Key('donationWarningBanner')`, stacked `Key('donationMethod-<i>')` cards with LTR `SelectableText` + `>= 48x48` copy buttons for `value` and optional `iban` (`Semantics(liveRegion: true)` feedback auto-resetting after 2 s), and a bottom display-only disclaimer (zero amount selectors, progress bars, or checkout controls).
+- **Navigation & SEO:** Wired in `AppShell` (`navItems`), `Footer` (`common.dart`), `document_lang.dart` (`routeTitleKeyForPath` and `_staticRouteHeadMeta`), and `tool/gen_og_shells.mjs` (`STATIC_ROUTE_META`).
+

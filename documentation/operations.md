@@ -279,4 +279,5 @@ npx firebase-tools emulators:exec --only firestore --project demo-church-portal 
 - حد من جهة الخادم للمساعد.
 - مراجعين مطلوبين لبيئة `production` في GitHub.
 - القائمة الكاملة: [`docs/memory-bank/11-open-tasks.md`](../docs/memory-bank/11-open-tasks.md).
+- بعد دمج تغييرات التبرعات المصنّفة (`ADR-228` / `ADR-229`)، ينشر المالك قواعد Firestore (`firebase deploy --only firestore:rules`) ثم يضيف جهات التبرع وأرقام التحويل من `/admin` ← **إعدادات المالك ← التبرعات** (البذور لا تحتوي على أي أرقام تبرعات).
 

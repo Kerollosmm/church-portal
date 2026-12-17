@@ -3923,6 +3923,14 @@ supersede them.
   3. **Repository & provider (`lib/data/content_repository.dart`, `lib/state/providers.dart`):** Added `ContentRepository.donations()`, `SeedRepository.donations()` (empty), `FirestoreRepository.donations()` (`_custom('donations', DonationCategory.fromMap)` with `publicCollectionLimits['donations'] = 50`), and `donationsProvider`.
 - **Consequences:** Zero seeded donation entries in `assets/seed/seed.json`. Covered by `test/donations_domain_test.dart`, `test/revisions_test.dart`, `test/media_test.dart`, and `tool/rules_test/rules.test.mjs` (all emulator tests passing). UI and admin editor follow in Packet 2.
 
+## ADR-229 — Categorized Donations Public Page, Routing & Owner-Only Admin Editor (Packet 2)
+
+- **Context:** Completing the categorized donations rollout (`ADR-228`) by replacing the legacy `/donations` → `/page/donations` custom-page flow with a dedicated deferred public page and an owner-only `/admin` editor isolated from regular editors.
+- **Decision:**
+  1. **Deferred public `/donations` page & redirect (`lib/ui/pages/donations_page.dart`, `lib/router.dart`, `lib/router_pages_web.dart`, `lib/router_pages_stub.dart`, `lib/domain/custom_content.dart`):** Implemented `DonationsPage` with `donationsPageStrings` registered in `initState()`, responsive 1/2-column `WarmPanel` cards using `context.pal` tokens, optional `FittedCover`, display-only detail view (`/donations?cat=<id>`) with `Key('donationWarningBanner')`, `SelectableText` + `>= 48x48` copy buttons with `Semantics(liveRegion: true)` feedback auto-resetting after 2 s, and `/page/donations` → `/donations` redirect preserving query parameters. Wired into `AppShell` (`navItems`), `Footer` (`common.dart`), `document_lang.dart`, `tool/check_web_bundle.mjs`, and `tool/gen_og_shells.mjs`.
+  2. **Owner-only `/admin` editor (`lib/ui/admin/admin_schema.dart`, `admin_page.dart`, `admin_screens.dart`, `collection_list.dart`, `doc_editor.dart`, `admin_strings.dart`):** Added `donationsCollectionDef` (outside `adminCollections`), `AdminSection.donations` under `AdminGroup.ownerSettings` (25 owner destinations, 20 editor destinations), owner-gated `task-donations` → `'donations'`, 3 empty starter templates on `+ Add`, `admin_revisions` skip for `donations`, and editor isolation hiding `addPage-donation` and `BlockTypes.donation` in `pages`.
+- **Consequences:** Zero seeded donation numbers; covered by `test/donations_page_test.dart`, `test/p18_2_subtype_retirement_link_validation_test.dart`, `test/admin/donations_admin_test.dart`, `test/admin/navigation_overview_test.dart`, and `tool/gen_og_shells.test.mjs`.
+
 
 
 
