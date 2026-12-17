@@ -116,6 +116,9 @@ class _TrackingRepository implements ContentRepository {
   @override
   Stream<List<Alert>> alerts() => _track('alerts', () => const [], _alerts.stream);
   @override
+  Future<NewsArchivePage> newsArchivePage({int limit = newsArchivePageSize, Object? startAfter}) async =>
+      const NewsArchivePage(items: []);
+  @override
   Stream<List<Season>> seasons() => _track('seasons', () => const [], _seasons.stream);
   @override
   Stream<List<Liturgy>> liturgies() => _track('liturgies', () => const [], _liturgies.stream);

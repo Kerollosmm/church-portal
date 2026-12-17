@@ -253,11 +253,14 @@ void main() {
           final pushEnv = _RecordingPushEnv();
           final installEnv = _MemoryInstallEnv();
 
-          await tester.pumpWidget(buildHarness(
-            pushEnv: pushEnv,
-            installEnv: installEnv,
-            locale: locale,
-            isWeb: true,
+          await tester.pumpWidget(KeyedSubtree(
+            key: ValueKey('quiet-hours-$width-${locale.languageCode}'),
+            child: buildHarness(
+              pushEnv: pushEnv,
+              installEnv: installEnv,
+              locale: locale,
+              isWeb: true,
+            ),
           ));
           await tester.pumpAndSettle();
 

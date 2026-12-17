@@ -393,6 +393,7 @@ class Alert implements Hideable {
 
   /// How [image] is displayed on the card (ImageStyles); '' = section default.
   final String imageStyle;
+  final DateTime? updatedAt;
   const Alert({
     this.visible = true,
     this.order = 0,
@@ -408,6 +409,7 @@ class Alert implements Hideable {
     this.link,
     this.image,
     this.imageStyle = '',
+    this.updatedAt,
   });
   factory Alert.fromMap(String id, Map<String, dynamic> m) => Alert(
         visible: m['visible'] is bool ? m['visible'] as bool : true,
@@ -424,6 +426,7 @@ class Alert implements Hideable {
         link: _ns(m['link']),
         image: MediaImage.fromMap(m['image']),
         imageStyle: _s(m['imageStyle']),
+        updatedAt: parseDate(m['updatedAt']),
       );
 }
 

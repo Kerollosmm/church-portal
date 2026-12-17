@@ -41,6 +41,53 @@ class ContactSubmitResult {
   bool get isQueuedOffline => status == ContactSubmitStatus.queuedOffline;
 }
 
+/// Default page size for the `/news` archive cursor pagination (ADR-224).
+const int newsArchivePageSize = 20;
+
+/// One page of `/news` archive announcements sorted newest-first.
+class NewsArchivePage {
+  final List<Alert> items;
+  final Object? lastDoc;
+  final bool hasMore;
+  const NewsArchivePage({required this.items, this.lastDoc, this.hasMore = false});
+}
+
+int _compareNewsAlerts(Alert a, Alert b) {
+  final da = a.updatedAt ?? a.startsAt ?? a.endsAt ?? DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
+  final db = b.updatedAt ?? b.startsAt ?? b.endsAt ?? DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
+  final byDate = db.compareTo(da);
+  if (byDate != 0) return byDate;
+  final byOrder = a.order.compareTo(b.order);
+  return byOrder != 0 ? byOrder : a.id.compareTo(b.id);
+}
+
+class _NewsArchiveCursor {
+  final List<Alert> items;
+  final int offset;
+  const _NewsArchiveCursor(this.items, this.offset);
+}
+
+NewsArchivePage _sliceNewsArchive(List<Alert> sorted, {required int limit, int offset = 0}) {
+  final pageSize = limit < 1 ? 1 : limit;
+  final start = offset > 0 ? offset : 0;
+  if (start >= sorted.length) return const NewsArchivePage(items: []);
+  final end = start + pageSize < sorted.length ? start + pageSize : sorted.length;
+  final hasMore = end < sorted.length;
+  return NewsArchivePage(
+    items: sorted.sublist(start, end),
+    lastDoc: hasMore ? _NewsArchiveCursor(sorted, end) : null,
+    hasMore: hasMore,
+  );
+}
+
+NewsArchivePage _paginateSeedAlerts(Iterable<Alert> alerts, {required int limit, Object? startAfter}) {
+  if (startAfter is _NewsArchiveCursor) {
+    return _sliceNewsArchive(startAfter.items, limit: limit, offset: startAfter.offset);
+  }
+  final sorted = alerts.where((a) => a.visible).toList()..sort(_compareNewsAlerts);
+  return _sliceNewsArchive(sorted, limit: limit, offset: startAfter is int ? startAfter : 0);
+}
+
 /// Read access to the public content + the one public write (contact form).
 abstract class ContentRepository {
   /// True when content comes from Firestore (false = bundled seed data).
@@ -55,6 +102,9 @@ abstract class ContentRepository {
   /// Section toggles + home layout (`settings/features`; defaults = all on).
   Stream<FeatureSettings> features();
   Stream<List<Alert>> alerts();
+
+  /// One newest-first page of public announcements for `/news` (ADR-224).
+  Future<NewsArchivePage> newsArchivePage({int limit = newsArchivePageSize, Object? startAfter});
   Stream<List<Season>> seasons();
   Stream<List<Liturgy>> liturgies();
   Stream<List<Meeting>> meetings();
@@ -107,6 +157,9 @@ class SeedRepository implements ContentRepository {
   Stream<FeatureSettings> features() => _once(seed.features);
   @override
   Stream<List<Alert>> alerts() => _once(seed.alerts);
+  @override
+  Future<NewsArchivePage> newsArchivePage({int limit = newsArchivePageSize, Object? startAfter}) async =>
+      _paginateSeedAlerts(seed.alerts, limit: limit, startAfter: startAfter);
   @override
   Stream<List<Season>> seasons() => _once(seed.seasons);
   @override
@@ -1163,6 +1216,39 @@ class FirestoreRepository implements ContentRepository {
       );
   @override
   Stream<List<Alert>> alerts() => _col('alerts', Alert.fromMap);
+
+  Future<bool> _isSeededForArchive() async {
+    if (!_gate.isSeeded && _servingSeed.value) return false;
+    try {
+      return await _gate.check().timeout(streamWatchdogTimeout);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  @override
+  Future<NewsArchivePage> newsArchivePage({int limit = newsArchivePageSize, Object? startAfter}) async {
+    final pageSize = limit < 1 ? 1 : limit;
+    if (startAfter is _NewsArchiveCursor) {
+      return _sliceNewsArchive(startAfter.items, limit: pageSize, offset: startAfter.offset);
+    }
+    if (startAfter is int) {
+      return _paginateSeedAlerts((await _ensureSeed()).alerts, limit: pageSize, startAfter: startAfter);
+    }
+    if (!await _isSeededForArchive()) {
+      return _paginateSeedAlerts((await _ensureSeed()).alerts, limit: pageSize);
+    }
+    // Equality-only public query (no orderBy('updatedAt')): requires zero
+    // composite indexes, includes seeded alerts that omit updatedAt
+    // (preserving tool/seed_firestore.js admin-edit provenance), and sorts
+    // the full public archive newest-first before slicing so pagination never
+    // drops newer items or silently truncates on error.
+    final snap = await publicContentQuery(db.collection('alerts'), 'alerts', limit: 0)
+        .get()
+        .timeout(streamWatchdogTimeout);
+    final items = _docs(snap, Alert.fromMap, sort: _compareNewsAlerts);
+    return _sliceNewsArchive(items, limit: pageSize);
+  }
   @override
   Stream<List<Season>> seasons() => _col('seasons', Season.fromMap);
   @override

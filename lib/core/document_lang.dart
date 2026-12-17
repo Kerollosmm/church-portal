@@ -60,6 +60,7 @@ String? routeTitleKeyForPath(String path) {
     '/search' => 'search',
     '/notifications' || '/notifications/battery' => 'notifications',
     '/ask' => 'ask',
+    '/news' => 'news',
     '/admin' => 'admin',
     '/readings' => 'readings',
     _ => _dynamicRouteFallbackKey(p),
@@ -96,6 +97,10 @@ const _staticRouteHeadMeta = <String, (String, String)>{
   '/about': (
     'عن الكنيسة والآباء والشفعاء',
     'تاريخ الكنيسة، شفعاء الكنيسة، الآباء الكهنة، ومحطات قصتنا في العصافرة قبلي.',
+  ),
+  '/news': (
+    'أخبار وإعلانات الكنيسة',
+    'أرشيف أخبار وإعلانات وتنويهات الكنيسة الحالية والسابقة مرتبة من الأحدث.',
   ),
   '/mass-schedule': (
     'مواعيد القداسات والعشيات',
