@@ -144,7 +144,7 @@ void main() {
         'omitsFuturePage': !prompt.contains('/page/future-page'),
         'omitsHiddenCat': !prompt.contains('/section/hidden-cat'),
         'omitsMissing': !prompt.contains('/page/missing'),
-        'canonicalDonations': prompt.contains('Valid alias (تنبيه ٧): Body 7 (نص ٧) Link: /page/donations'),
+        'canonicalDonations': prompt.contains('Valid alias (تنبيه ٧): Body 7 (نص ٧) Link: /donations'),
         'keepsHttps': prompt.contains('Link: https://example.org/info'),
         'keepsTel': prompt.contains('Link: tel:01000000000'),
       });
@@ -173,7 +173,7 @@ void main() {
         'omitsDisabledAlias': !prompt.contains('/activities') && !prompt.contains('/church-activities'),
         'omitsHiddenPage': !prompt.contains('/page/hidden-page'),
         'omitsUnknown': !prompt.contains('/unknown-route'),
-        'canonicalDonations': prompt.contains('Event Canonical (حدث ٤); more: /page/donations'),
+        'canonicalDonations': prompt.contains('Event Canonical (حدث ٤); more: /donations'),
         'keepsExternal': prompt.contains('Event External (حدث ٥); more: https://example.org/event'),
       });
     });
@@ -298,8 +298,8 @@ void main() {
       _expectAllTrue({
         'hiddenBannerTextKept': promptHidden.contains('## Home announcement banner'),
         'hiddenBannerLinkOmitted': !promptHidden.contains('/page/hidden-page'),
-        'aliasBannerCanonical': promptAlias.contains('Link: /page/donations'),
-        'directHelperMatches': direct?.link == '/page/donations',
+        'aliasBannerCanonical': promptAlias.contains('Link: /donations'),
+        'directHelperMatches': direct?.link == '/donations',
       });
     });
   });

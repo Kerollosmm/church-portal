@@ -664,7 +664,7 @@ class _AppShellState extends ConsumerState<AppShell> {
         (showBarLang ? 54.0 : 0.0) + (showMass ? (context.isAr ? 250.0 : 174.0) : 0.0) + 32.0;
     final minTitleSlot = tabSpace + (width >= 1300 ? 100.0 : 200.0);
     final maxNavWidth = wide
-        ? (width - titleSpacingVal - minTitleSlot - otherActionsWidth).clamp(200.0, width * 0.64)
+        ? (width - titleSpacingVal - minTitleSlot - otherActionsWidth).clamp(200.0, width * 0.72)
         : 0.0;
 
     final mainBarH = (wide ? 76.0 : 64.0) * textScale.clamp(1.0, 1.45);

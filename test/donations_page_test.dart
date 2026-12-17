@@ -1,6 +1,8 @@
 import 'dart:async';
 
 import 'package:church_portal/core/theme.dart';
+import 'package:church_portal/data/content_repository.dart' show SeedRepository;
+import 'package:church_portal/data/seed_data.dart' show SeedData;
 import 'package:church_portal/domain/donations.dart';
 import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/domain/media.dart';
@@ -77,15 +79,15 @@ List<DonationCategory> _sampleCategories({MediaImage? image}) => [
       ),
     ];
 
-Widget _harness({
-  required Stream<List<DonationCategory>> stream,
+Widget _harness(
+  Stream<List<DonationCategory>> stream, {
   Locale locale = const Locale('ar'),
   FeatureSettings features = FeatureSettings.defaults,
-  String? initialCategoryId,
-  double textScale = 1.0,
+  ({String? initialCategoryId, double textScale}) opts = const (initialCategoryId: null, textScale: 1.0),
 }) {
   return ProviderScope(
     overrides: [
+      repositoryProvider.overrideWithValue(SeedRepository(SeedData(const {}))),
       donationsProvider.overrideWith((_) => stream),
       featuresProvider.overrideWithValue(features),
     ],
@@ -95,167 +97,180 @@ Widget _harness({
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
       theme: buildTheme(locale),
       builder: (context, child) => MediaQuery(
-        data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(textScale)),
+        data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(opts.textScale)),
         child: Scaffold(body: child),
       ),
-      home: DonationsPage(initialCategoryId: initialCategoryId),
+      home: DonationsPage(initialCategoryId: opts.initialCategoryId),
     ),
   );
 }
 
-void main() {
-  group('DonationsPage', () {
-    testWidgets('renders published categories in order and hides hidden ones', (tester) async {
-      await tester.pumpWidget(_harness(stream: Stream.value(_sampleCategories())));
-      await tester.pumpAndSettle();
+void _registerListAndStateTests() {
+  testWidgets('renders published categories in order and hides hidden ones', (tester) async {
+    await tester.pumpWidget(_harness(Stream.value(_sampleCategories())));
+    await tester.pumpAndSettle();
 
-      expect(find.byKey(const ValueKey('donationCat-general')), findsOneWidget);
-      expect(find.byKey(const ValueKey('donationCat-building')), findsOneWidget);
-      expect(find.byKey(const ValueKey('donationCat-hidden-cat')), findsNothing);
+    expect(find.byKey(const ValueKey('donationCat-general')), findsOneWidget);
+    expect(find.byKey(const ValueKey('donationCat-building')), findsOneWidget);
+    expect(find.byKey(const ValueKey('donationCat-hidden-cat')), findsNothing);
 
-      final generalTop = tester.getTopLeft(find.byKey(const ValueKey('donationCat-general'))).dy;
-      final buildingTop = tester.getTopLeft(find.byKey(const ValueKey('donationCat-building'))).dy;
-      expect(generalTop, lessThanOrEqualTo(buildingTop));
-    });
+    final generalTop = tester.getTopLeft(find.byKey(const ValueKey('donationCat-general'))).dy;
+    final buildingTop = tester.getTopLeft(find.byKey(const ValueKey('donationCat-building'))).dy;
+    expect(generalTop, lessThanOrEqualTo(buildingTop));
+  });
 
-    testWidgets('empty state renders donationsEmpty with zero sample numbers and error renders ErrorState',
-        (tester) async {
-      await tester.pumpWidget(_harness(stream: Stream.value(const [])));
-      await tester.pumpAndSettle();
+  testWidgets('empty state renders donationsEmpty with zero sample numbers and error renders ErrorState',
+      (tester) async {
+    await tester.pumpWidget(_harness(Stream.value(const [])));
+    await tester.pumpAndSettle();
 
-      expect(find.byKey(const ValueKey('donationsEmpty')), findsOneWidget);
-      expect(find.textContaining('010'), findsNothing);
-      expect(find.textContaining('EG38'), findsNothing);
+    expect(find.byKey(const ValueKey('donationsEmpty')), findsOneWidget);
+    expect(find.textContaining('010'), findsNothing);
+    expect(find.textContaining('EG38'), findsNothing);
 
-      final ctrl = StreamController<List<DonationCategory>>();
-      addTearDown(ctrl.close);
-      await tester.pumpWidget(_harness(stream: ctrl.stream));
-      ctrl.addError(Exception('offline'));
-      await tester.pumpAndSettle();
+    final ctrl = StreamController<List<DonationCategory>>();
+    addTearDown(ctrl.close);
+    await tester.pumpWidget(_harness(ctrl.stream));
+    ctrl.addError(Exception('offline'));
+    await tester.pumpAndSettle();
 
-      expect(find.byType(ErrorState), findsOneWidget);
-    });
+    expect(find.byType(ErrorState), findsOneWidget);
+  });
 
-    testWidgets('detail view shows warning, methods, copies value + iban with liveRegion, and auto-resets after 2s',
-        (tester) async {
-      String? copiedText;
-      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-        SystemChannels.platform,
-        (call) async {
-          if (call.method == 'Clipboard.setData') {
-            copiedText = (call.arguments as Map)['text'] as String?;
-          }
-          return null;
-        },
-      );
-      addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
+  testWidgets('renders FittedCover only when image != null and showImages == true', (tester) async {
+    const img = MediaImage(source: MediaSource.url, url: 'https://example.org/a.jpg', w: 400, h: 300);
 
-      await tester.pumpWidget(_harness(stream: Stream.value(_sampleCategories())));
-      await tester.pumpAndSettle();
+    await tester.pumpWidget(_harness(
+      Stream.value(_sampleCategories(image: img)),
+      features: const FeatureSettings(sections: {Sections.media: true}),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.byType(FittedCover), findsOneWidget);
 
-      await tester.tap(find.byKey(const ValueKey('donationCat-building')));
-      await tester.pumpAndSettle();
+    await tester.pumpWidget(_harness(
+      Stream.value(_sampleCategories(image: img)),
+      features: const FeatureSettings(sections: {Sections.media: false}),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.byType(FittedCover), findsNothing);
+  });
+}
 
-      expect(find.byKey(const ValueKey('donationWarningBanner')), findsOneWidget);
-      expect(find.byKey(const ValueKey('donationMethod-0')), findsOneWidget);
-      expect(find.byKey(const ValueKey('donationMethod-1')), findsOneWidget);
-
-      await tester.tap(find.byKey(const ValueKey('donationCopy-0-value')));
-      await tester.pump();
-      expect(copiedText, '1010001000012345');
-      expect(find.byKey(const ValueKey('donationCopied-0-value')), findsOneWidget);
-
-      await tester.tap(find.byKey(const ValueKey('donationCopy-0-iban')));
-      await tester.pump();
-      expect(copiedText, 'EG380019000500000000263180002');
-      expect(find.byKey(const ValueKey('donationCopied-0-iban')), findsOneWidget);
-
-      await tester.pump(const Duration(seconds: 3));
-      expect(find.byKey(const ValueKey('donationCopied-0-value')), findsNothing);
-      expect(find.byKey(const ValueKey('donationCopied-0-iban')), findsNothing);
-
-      await tester.tap(find.byKey(const ValueKey('donationsBack')));
-      await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('donationCat-general')), findsOneWidget);
-    });
-
-    testWidgets('unknown or hidden ?cat= falls back to categories view', (tester) async {
-      await tester.pumpWidget(
-        _harness(stream: Stream.value(_sampleCategories()), initialCategoryId: 'hidden-cat'),
-      );
-      await tester.pumpAndSettle();
-
-      expect(find.byKey(const ValueKey('donationCat-general')), findsOneWidget);
-      expect(find.byKey(const ValueKey('donationsBack')), findsNothing);
-    });
-
-    testWidgets('renders FittedCover only when image != null and showImages == true', (tester) async {
-      const img = MediaImage(source: MediaSource.url, url: 'https://example.org/a.jpg', w: 400, h: 300);
-
-      await tester.pumpWidget(_harness(
-        stream: Stream.value(_sampleCategories(image: img)),
-        features: const FeatureSettings(sections: {Sections.media: true}),
-      ));
-      await tester.pumpAndSettle();
-      expect(find.byType(FittedCover), findsOneWidget);
-
-      await tester.pumpWidget(_harness(
-        stream: Stream.value(_sampleCategories(image: img)),
-        features: const FeatureSettings(sections: {Sections.media: false}),
-      ));
-      await tester.pumpAndSettle();
-      expect(find.byType(FittedCover), findsNothing);
-    });
-
-    testWidgets('zero overflow and >=48dp targets across 320, 400, 1400 px in AR RTL and EN LTR at 1.5x scale',
-        (tester) async {
-      for (final width in [320.0, 400.0, 1400.0]) {
-        for (final locale in [const Locale('ar'), const Locale('en')]) {
-          tester.view.physicalSize = Size(width, 900);
-          tester.view.devicePixelRatio = 1.0;
-          addTearDown(tester.view.reset);
-
-          await tester.pumpWidget(
-            _harness(
-              stream: Stream.value(_sampleCategories()),
-              locale: locale,
-              initialCategoryId: 'building',
-              textScale: 1.5,
-            ),
-          );
-          await tester.pumpAndSettle();
-          expect(tester.takeException(), isNull, reason: 'overflow at $width / $locale');
-
-          final backSize = tester.getSize(find.byKey(const ValueKey('donationsBack')));
-          expect(backSize.height, greaterThanOrEqualTo(48));
-          final copySize = tester.getSize(find.byKey(const ValueKey('donationCopy-0-value')));
-          expect(copySize.height, greaterThanOrEqualTo(48));
-          expect(copySize.width, greaterThanOrEqualTo(48));
+void _registerDetailAndCopyTests() {
+  testWidgets('detail view shows warning, methods, copies value + iban with liveRegion, and auto-resets after 2s',
+      (tester) async {
+    String? copiedText;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        if (call.method == 'Clipboard.setData') {
+          copiedText = (call.arguments as Map)['text'] as String?;
         }
-      }
-    });
+        return null;
+      },
+    );
+    addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
 
-    testWidgets('/page/donations?lang=en redirects to /donations?lang=en in GoRouter', (tester) async {
-      final testRouterProvider = Provider((ref) => buildAppRouter(ref, initialLocation: '/page/donations?lang=en'));
-      await tester.pumpWidget(
-        ProviderScope(
-          overrides: [
-            donationsProvider.overrideWith((_) => Stream.value(const [])),
-            featuresProvider.overrideWithValue(FeatureSettings.defaults),
-          ],
-          child: Consumer(
-            builder: (context, ref, _) => MaterialApp.router(
-              locale: const Locale('en'),
-              supportedLocales: const [Locale('ar'), Locale('en')],
-              localizationsDelegates: GlobalMaterialLocalizations.delegates,
-              theme: buildTheme(const Locale('en')),
-              routerConfig: ref.watch(testRouterProvider),
-            ),
+    await tester.pumpWidget(_harness(Stream.value(_sampleCategories())));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('donationCat-building')));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('donationWarningBanner')), findsOneWidget);
+    expect(find.byKey(const ValueKey('donationMethod-0')), findsOneWidget);
+    expect(find.byKey(const ValueKey('donationMethod-1')), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('donationCopy-0-value')));
+    await tester.pump();
+    expect(copiedText, '1010001000012345');
+    expect(find.byKey(const ValueKey('donationCopied-0-value')), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('donationCopy-0-iban')));
+    await tester.pump();
+    expect(copiedText, 'EG380019000500000000263180002');
+    expect(find.byKey(const ValueKey('donationCopied-0-iban')), findsOneWidget);
+
+    await tester.pump(const Duration(seconds: 3));
+    expect(find.byKey(const ValueKey('donationCopied-0-value')), findsNothing);
+    expect(find.byKey(const ValueKey('donationCopied-0-iban')), findsNothing);
+
+    await tester.tap(find.byKey(const ValueKey('donationsBack')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('donationCat-general')), findsOneWidget);
+  });
+
+  testWidgets('unknown or hidden ?cat= falls back to categories view', (tester) async {
+    await tester.pumpWidget(
+      _harness(
+        Stream.value(_sampleCategories()),
+        opts: const (initialCategoryId: 'hidden-cat', textScale: 1.0),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('donationCat-general')), findsOneWidget);
+    expect(find.byKey(const ValueKey('donationsBack')), findsNothing);
+  });
+}
+
+void _registerLayoutAndRoutingTests() {
+  testWidgets('zero overflow and >=48dp targets across 320, 400, 1400 px in AR RTL and EN LTR at 1.5x scale',
+      (tester) async {
+    for (final width in [320.0, 400.0, 1400.0]) {
+      for (final locale in [const Locale('ar'), const Locale('en')]) {
+        tester.view.physicalSize = Size(width, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        await tester.pumpWidget(
+          _harness(
+            Stream.value(_sampleCategories()),
+            locale: locale,
+            opts: const (initialCategoryId: 'building', textScale: 1.5),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull, reason: 'overflow at $width / $locale');
+
+        final backSize = tester.getSize(find.byKey(const ValueKey('donationsBack')));
+        expect(backSize.height, greaterThanOrEqualTo(48));
+        final copySize = tester.getSize(find.byKey(const ValueKey('donationCopy-0-value')));
+        expect(copySize.height, greaterThanOrEqualTo(48));
+        expect(copySize.width, greaterThanOrEqualTo(48));
+      }
+    }
+  });
+
+  testWidgets('/page/donations?lang=en redirects to /donations?lang=en in GoRouter', (tester) async {
+    final testRouterProvider = Provider((ref) => buildAppRouter(ref, initialLocation: '/page/donations?lang=en'));
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          repositoryProvider.overrideWithValue(SeedRepository(SeedData(const {}))),
+          donationsProvider.overrideWith((_) => Stream.value(const [])),
+          featuresProvider.overrideWithValue(FeatureSettings.defaults),
+        ],
+        child: Consumer(
+          builder: (context, ref, _) => MaterialApp.router(
+            locale: const Locale('en'),
+            supportedLocales: const [Locale('ar'), Locale('en')],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            theme: buildTheme(const Locale('en')),
+            routerConfig: ref.watch(testRouterProvider),
           ),
         ),
-      );
-      await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('donationsEmpty')), findsOneWidget);
-    });
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('donationsEmpty')), findsOneWidget);
+  });
+}
+
+void main() {
+  group('DonationsPage', () {
+    _registerListAndStateTests();
+    _registerDetailAndCopyTests();
+    _registerLayoutAndRoutingTests();
   });
 }

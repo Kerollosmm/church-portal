@@ -6,7 +6,7 @@ import 'package:church_portal/data/content_repository.dart' show SeedRepository,
 import 'package:church_portal/data/seed_data.dart' show SeedData;
 import 'package:church_portal/domain/donations.dart';
 import 'package:church_portal/domain/media.dart'
-    show MediaImage, MediaSource, mediaContentCollections, ownerMediaContentCollections;
+    show MediaSource, mediaContentCollections, ownerMediaContentCollections;
 import 'package:church_portal/state/providers.dart' show donationsProvider, repositoryProvider;
 import 'package:church_portal/ui/admin/admin_schema.dart' show CollectionDef;
 import 'package:church_portal/ui/admin/validators/admin_doc_validator.dart' show validateDocument;
@@ -30,13 +30,28 @@ void main() {
         expect(encoded.length, lessThanOrEqualTo(donationMethodEncodedMax));
         final decoded = DonationMethod.fromStored(encoded);
         expect(decoded, isNotNull);
-        expect(decoded!.type, type);
-        expect(decoded.labelAr, 'تسمية $type');
-        expect(decoded.labelEn, 'Label $type');
-        expect(decoded.value, 'VAL-$type-123');
-        expect(decoded.iban, method.iban);
-        expect(decoded.notesAr, 'ملاحظة بالعربي');
-        expect(decoded.notesEn, 'English note');
+        expect(
+          (
+            encodedOk: encoded.length <= donationMethodEncodedMax,
+            type: decoded!.type,
+            labelAr: decoded.labelAr,
+            labelEn: decoded.labelEn,
+            value: decoded.value,
+            iban: decoded.iban,
+            notesAr: decoded.notesAr,
+            notesEn: decoded.notesEn,
+          ),
+          (
+            encodedOk: true,
+            type: type,
+            labelAr: 'تسمية $type',
+            labelEn: 'Label $type',
+            value: 'VAL-$type-123',
+            iban: method.iban,
+            notesAr: 'ملاحظة بالعربي',
+            notesEn: 'English note',
+          ),
+        );
       }
     });
 
@@ -53,21 +68,36 @@ void main() {
       final encoded = method.encode();
       final decoded = DonationMethod.fromStored(encoded);
       expect(decoded, isNotNull);
-      expect(decoded!.labelAr, 'إنستاباي');
-      expect(decoded.labelEn, 'InstaPay');
-      expect(decoded.value, 'church@instapay');
-      expect(decoded.iban, 'EG123');
-      expect(decoded.notesAr, 'نصمهم');
-      expect(decoded.notesEn, 'note1');
+      expect(
+        (
+          labelAr: decoded!.labelAr,
+          labelEn: decoded.labelEn,
+          value: decoded.value,
+          iban: decoded.iban,
+          notesAr: decoded.notesAr,
+          notesEn: decoded.notesEn,
+        ),
+        (
+          labelAr: 'إنستاباي',
+          labelEn: 'InstaPay',
+          value: 'church@instapay',
+          iban: 'EG123',
+          notesAr: 'نصمهم',
+          notesEn: 'note1',
+        ),
+      );
     });
 
     test('rejects unknown type or blank value in fromStored and fromMap', () {
-      expect(DonationMethod.fromStored('crypto\u001f\u001f\u001f0x123\u001f\u001f\u001f'), isNull);
-      expect(DonationMethod.fromStored('bank\u001f\u001f\u001f   \u001f\u001f\u001f'), isNull);
-      expect(DonationMethod.fromStored('bank\u001fonly-two-parts'), isNull);
-      expect(DonationMethod.fromStored(123), isNull);
-      expect(DonationMethod.fromMap({'type': 'unknown', 'value': '123'}), isNull);
-      expect(DonationMethod.fromMap({'type': 'bank', 'value': '  '}), isNull);
+      final invalidCases = [
+        DonationMethod.fromStored('crypto\u001f\u001f\u001f0x123\u001f\u001f\u001f'),
+        DonationMethod.fromStored('bank\u001f\u001f\u001f   \u001f\u001f\u001f'),
+        DonationMethod.fromStored('bank\u001fonly-two-parts'),
+        DonationMethod.fromStored(123),
+        DonationMethod.fromMap({'type': 'unknown', 'value': '123'}),
+        DonationMethod.fromMap({'type': 'bank', 'value': '  '}),
+      ];
+      expect(invalidCases.every((m) => m == null), isTrue);
     });
   });
 
@@ -93,20 +123,38 @@ void main() {
         'visible': true,
         'order': 3,
       });
-      expect(cat.id, 'cat-1');
-      expect(cat.titleAr, 'بناء الكنيسة');
-      expect(cat.titleEn, 'Church Building');
-      expect(cat.descAr, 'وصف بالعربي');
-      expect(cat.descEn, 'English desc');
-      expect(cat.warningAr, 'تحذير مهم');
-      expect(cat.warningEn, 'Important warning');
-      expect(cat.image, isA<MediaImage>());
-      expect(cat.image!.source, MediaSource.url);
-      expect(cat.methods, hasLength(1));
-      expect(cat.methods.first.value, '123456');
-      expect(cat.visible, isTrue);
-      expect(cat.order, 3);
-      expect(cat.isUsable, isTrue);
+      expect(
+        (
+          id: cat.id,
+          titleAr: cat.titleAr,
+          titleEn: cat.titleEn,
+          descAr: cat.descAr,
+          descEn: cat.descEn,
+          warningAr: cat.warningAr,
+          warningEn: cat.warningEn,
+          imageSource: cat.image?.source,
+          methodCount: cat.methods.length,
+          firstValue: cat.methods.first.value,
+          visible: cat.visible,
+          order: cat.order,
+          isUsable: cat.isUsable,
+        ),
+        (
+          id: 'cat-1',
+          titleAr: 'بناء الكنيسة',
+          titleEn: 'Church Building',
+          descAr: 'وصف بالعربي',
+          descEn: 'English desc',
+          warningAr: 'تحذير مهم',
+          warningEn: 'Important warning',
+          imageSource: MediaSource.url,
+          methodCount: 1,
+          firstValue: '123456',
+          visible: true,
+          order: 3,
+          isUsable: true,
+        ),
+      );
     });
 
     test('publicDonationCategories drops hidden and blank-titleAr and sorts stably by order', () {
@@ -139,46 +187,35 @@ void main() {
 
     test('rejects >12 methods, >4000 chars, unknown type, blank value, and over-limit fields', () {
       final valid = const DonationMethod(type: DonationMethodTypes.wallet, value: '01000000000').encode();
-      expect(validateDonationMethods(List.filled(13, valid)), isNotNull);
-      expect(validateDonationMethods(['a' * (donationMethodEncodedMax + 1)]), isNotNull);
-      expect(validateDonationMethods(['crypto\u001f\u001f\u001f123\u001f\u001f\u001f']), isNotNull);
-      expect(validateDonationMethods(['bank\u001f\u001f\u001f   \u001f\u001f\u001f']), isNotNull);
-      expect(
-        validateDonationMethods([
-          DonationMethod(type: DonationMethodTypes.bank, value: '1' * (donationMethodValueMax + 1)).encode(),
-        ]),
-        isNotNull,
-      );
-      expect(
-        validateDonationMethods([
+      final invalidPayloads = <List<dynamic>>[
+        List.filled(13, valid),
+        ['a' * (donationMethodEncodedMax + 1)],
+        ['crypto\u001f\u001f\u001f123\u001f\u001f\u001f'],
+        ['bank\u001f\u001f\u001f   \u001f\u001f\u001f'],
+        [DonationMethod(type: DonationMethodTypes.bank, value: '1' * (donationMethodValueMax + 1)).encode()],
+        [
           DonationMethod(
             type: DonationMethodTypes.bank,
             value: '123',
             iban: 'E' * (donationMethodIbanMax + 1),
           ).encode(),
-        ]),
-        isNotNull,
-      );
-      expect(
-        validateDonationMethods([
+        ],
+        [
           DonationMethod(
             type: DonationMethodTypes.bank,
             labelAr: 'أ' * (donationMethodLabelMax + 1),
             value: '123',
           ).encode(),
-        ]),
-        isNotNull,
-      );
-      expect(
-        validateDonationMethods([
+        ],
+        [
           DonationMethod(
             type: DonationMethodTypes.bank,
             value: '123',
             notesAr: 'ن' * (donationMethodNotesMax + 1),
           ).encode(),
-        ]),
-        isNotNull,
-      );
+        ],
+      ];
+      expect(invalidPayloads.every((p) => validateDonationMethods(p) != null), isTrue);
     });
   });
 

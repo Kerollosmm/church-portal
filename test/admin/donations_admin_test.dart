@@ -69,6 +69,11 @@ void main() {
       );
       await tester.pumpAndSettle();
 
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('nav-donations')),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
       expect(find.byKey(const ValueKey('nav-donations')), findsOneWidget);
       expect(find.text('تبرعات عامة للكنيسة'), findsOneWidget);
 
@@ -163,7 +168,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('addPage-blank')), findsOneWidget);
       expect(find.byKey(const Key('addPage-donation')), findsNothing);
-      await tester.tap(find.text('إلغاء'));
+      await tester.tap(find.text('Cancel'));
       await tester.pumpAndSettle();
 
       // Opening an existing page with a donation block as editor does not crash DropdownButtonFormField
