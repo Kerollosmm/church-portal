@@ -1,5 +1,4 @@
 import 'package:church_portal/data/admin_repository.dart';
-import 'package:church_portal/domain/custom_content.dart';
 import 'package:church_portal/domain/donations.dart';
 import 'package:church_portal/domain/revisions.dart';
 import 'package:church_portal/ui/admin/admin_page.dart';
@@ -167,11 +166,36 @@ void main() {
       await tester.tap(find.text('إلغاء'));
       await tester.pumpAndSettle();
 
+      // Opening an existing page with a donation block as editor does not crash DropdownButtonFormField
       await tester.pumpWidget(
         ProviderScope(
           child: adminTestApp(
             DocEditor(
               title: 'Edit Page',
+              fields: pagesDef.fields,
+              def: pagesDef,
+              docId: 'p-don',
+              data: const {
+                'slug': 'custom-support',
+                'titleAr': 'دعم',
+                'blocks': ['donation\u001fعنوان\u001f\u001f\u001f12345\u001f\u001f'],
+              },
+              isOwner: false,
+              englishEnabled: true,
+              onSave: (_) async {},
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+
+      // Adding a new paragraph block as editor does not offer BlockTypes.donation ('بيانات تبرع')
+      await tester.pumpWidget(
+        ProviderScope(
+          child: adminTestApp(
+            DocEditor(
+              title: 'New Page',
               fields: pagesDef.fields,
               def: pagesDef,
               isOwner: false,
@@ -183,11 +207,9 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      final blocksField = pagesDef.fields.firstWhere((f) => f.key == 'blocks');
-      final typeSub = blocksField.subFields.firstWhere((s) => s.key == 'type');
-      expect(typeSub.options, contains(BlockTypes.donation));
-      // Editor cannot add a donation block in DocEditor
-      expect(find.text('تبرع'), findsNothing);
+      await tester.tap(find.byType(DropdownButtonFormField<String>).first);
+      await tester.pumpAndSettle();
+      expect(find.text('بيانات تبرع'), findsNothing);
     });
   });
 }

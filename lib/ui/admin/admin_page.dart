@@ -895,7 +895,7 @@ class _AdminDashboardState extends State<AdminDashboard> {
 
   bool get _isOwner => widget.role == AdminRoles.owner;
 
-  Widget _ownerOnly() => Center(child: Text(context.tr('ownerOnly')));
+  Widget _ownerOnly() => Center(key: const ValueKey('ownerOnly'), child: Text(context.tr('ownerOnly')));
 
   Widget? _nonOverviewScreen() {
     final repo = widget.repo;

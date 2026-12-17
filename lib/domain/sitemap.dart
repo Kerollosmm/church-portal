@@ -21,6 +21,7 @@ const sitemapStaticPaths = [
   '/church-education',
   '/church-activities',
   '/public-services',
+  '/donations',
   '/contact',
 ];
 

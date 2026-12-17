@@ -1066,6 +1066,7 @@ const builtInLinkTargets = [
   LinkTarget('/church-education', 'التربية الكنسية والاجتماعات', 'Sunday school & meetings'),
   LinkTarget('/church-activities', 'الأنشطة والكورالات', 'Activities & choirs'),
   LinkTarget('/public-services', 'الخدمات العامة', 'Public services'),
+  LinkTarget('/donations', 'التبرعات والعشور', 'Donations & tithes'),
   LinkTarget('/about', 'عن الكنيسة', 'About the church'),
   LinkTarget('/contact', 'تواصل معنا', 'Contact us'),
 ];

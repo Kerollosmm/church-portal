@@ -840,6 +840,7 @@ IconData adminIcon(String name) => switch (name) {
       'categories' => Icons.category_outlined,
       'entries' => Icons.view_list_outlined,
       'pages' => Icons.article_outlined,
+      'donations' => Icons.card_giftcard_outlined,
       'contactCats' => Icons.forum_outlined,
       _ => Icons.list_alt,
     };

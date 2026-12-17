@@ -2540,37 +2540,39 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
       builder: (ctx) => AlertDialog(
         key: const Key('addDonationDialog'),
         title: Text(context.tr('addDonationTitle')),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Card(
-              margin: const EdgeInsets.only(bottom: 8),
-              child: ListTile(
-                key: const Key('addDonation-blank'),
-                leading: Icon(Icons.card_giftcard_outlined, color: context.pal.primary),
-                title: Text(context.tr('blankDonationOption'), style: const TextStyle(fontWeight: FontWeight.w700)),
-                subtitle: Text(context.tr('blankDonationHint')),
-                onTap: () => Navigator.pop(ctx, -1),
-              ),
-            ),
-            for (var i = 0; i < templates.length; i++)
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
               Card(
                 margin: const EdgeInsets.only(bottom: 8),
                 child: ListTile(
-                  key: Key('addDonation-tmpl-$i'),
-                  leading: Icon(Icons.volunteer_activism_outlined, color: context.pal.primary),
-                  title: Text(
-                    context.pick(
-                      '${templates[i]['titleAr'] ?? ''}',
-                      '${templates[i]['titleEn'] ?? ''}',
-                    ),
-                    style: const TextStyle(fontWeight: FontWeight.w700),
-                  ),
-                  subtitle: Text(context.tr('donationTemplateHint')),
-                  onTap: () => Navigator.pop(ctx, i),
+                  key: const Key('addDonation-blank'),
+                  leading: Icon(Icons.card_giftcard_outlined, color: context.pal.primary),
+                  title: Text(context.tr('blankDonationOption'), style: const TextStyle(fontWeight: FontWeight.w700)),
+                  subtitle: Text(context.tr('blankDonationHint')),
+                  onTap: () => Navigator.pop(ctx, -1),
                 ),
               ),
-          ],
+              for (var i = 0; i < templates.length; i++)
+                Card(
+                  margin: const EdgeInsets.only(bottom: 8),
+                  child: ListTile(
+                    key: Key('addDonation-tmpl-$i'),
+                    leading: Icon(Icons.volunteer_activism_outlined, color: context.pal.primary),
+                    title: Text(
+                      context.pick(
+                        '${templates[i]['titleAr'] ?? ''}',
+                        '${templates[i]['titleEn'] ?? ''}',
+                      ),
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                    subtitle: Text(context.tr('donationTemplateHint')),
+                    onTap: () => Navigator.pop(ctx, i),
+                  ),
+                ),
+            ],
+          ),
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx), child: Text(context.tr('cancel'))),

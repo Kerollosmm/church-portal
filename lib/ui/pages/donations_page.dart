@@ -2,9 +2,9 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/document_lang.dart' show shareableUrlForPath;
 import '../../core/l10n.dart';
 import '../../core/theme.dart';
 import '../../domain/donations.dart';
@@ -68,6 +68,8 @@ class _DonationsPageState extends ConsumerState<DonationsPage> {
     super.didUpdateWidget(oldWidget);
     if (widget.initialCategoryId != oldWidget.initialCategoryId) {
       _selectedId = widget.initialCategoryId;
+      _copiedKey = null;
+      _copiedTimer?.cancel();
     }
   }
 
@@ -133,9 +135,7 @@ class _DonationsPageState extends ConsumerState<DonationsPage> {
                     copiedKey: _copiedKey,
                     onBack: () {
                       _selectCategory(null);
-                      if (GoRouter.maybeOf(context) != null) {
-                        context.go('/donations');
-                      }
+                      replaceRouteQueryParams(context, const {'cat': null});
                     },
                     onCopy: _copyField,
                   );
@@ -145,9 +145,7 @@ class _DonationsPageState extends ConsumerState<DonationsPage> {
                   showImages: showImages,
                   onSelect: (c) {
                     _selectCategory(c.id);
-                    if (GoRouter.maybeOf(context) != null) {
-                      context.go('/donations?cat=${Uri.encodeQueryComponent(c.id)}');
-                    }
+                    replaceRouteQueryParams(context, {'cat': c.id});
                   },
                 );
               },
@@ -390,7 +388,10 @@ class _DonationDetailView extends StatelessWidget {
               label: Text(context.tr('donationsBack')),
             ),
             ShareLinkButton(
-              url: '/donations?cat=${Uri.encodeQueryComponent(category.id)}',
+              url: shareableUrlForPath(
+                '/donations?cat=${Uri.encodeQueryComponent(category.id)}',
+                english: !context.isAr,
+              ),
               title: title,
             ),
           ],
@@ -620,15 +621,11 @@ class _CopyableRow extends StatelessWidget {
               constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
               alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: pal.success.withValues(alpha: 0.14),
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: pal.success),
-              ),
+              decoration: pal.pillDecoration(pal.success, radius: 10, bordered: true),
               child: Text(
                 context.tr('donationsCopied'),
                 style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                      color: pal.success,
+                      color: pal.pillForeground(pal.success),
                       fontWeight: FontWeight.w700,
                     ),
               ),

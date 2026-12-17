@@ -748,6 +748,7 @@ class _AppShellState extends ConsumerState<AppShell> {
                   if (features.routeEnabled('/about')) _navText(context, 'about', '/about'),
                   _ServicesMenu(location: location),
                   if (features.routeEnabled('/readings')) _navText(context, 'readings', '/readings'),
+                  if (features.routeEnabled('/donations')) _navText(context, 'donations', '/donations'),
                   _CustomNavPages(location: location),
                   if (showAsk) _navText(context, 'ask', '/ask'),
                   if (features.routeEnabled('/notifications')) _navText(context, 'notifications', '/notifications'),
