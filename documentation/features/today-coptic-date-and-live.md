@@ -88,7 +88,7 @@
   أو كتابتان إذا تغيّرت أحداث الكنيسة مع إعدادات أخرى (الأحداث تُحفظ في كتابة ثانية منذ PR #35، لأن ٢٠ حدثًا مع إعداد آخر
   في كتابة واحدة يتجاوزان حد ١٠٠٠ تعبير في قواعد الأمان).
 - الملفات: `lib/domain/today.dart`, `lib/data/synaxarium_source.dart`, `lib/ui/widgets/today_widgets.dart`
-  (`TopUtilityBar` ومعه الاسم البديل للتوافق `CopticDateStrip`, `_LiveBadge`, `LiveStreamBanner`, `TopEventCard` مع زر `readKatamerosButton` المرتبط بـ `liturgicalDayProvider`)، وصفحة القراءات المؤجَّلة `lib/ui/pages/readings_page.dart` (`tomorrowReadingsBadge`, `readingsDateHeaderText` عبر `weekdayName` و`formatDate` و`CopticDate.format`)،
+  (`TopUtilityBar` ومعه الاسم البديل للتوافق `CopticDateStrip`, `_LiveBadge`, `LiveStreamBanner`, `TopEventCard` مع زر `readKatamerosButton` المرتبط بـ `liturgicalDayProvider`)، وصفحة القراءات المؤجَّلة `lib/ui/pages/readings_page.dart` (`tomorrowReadingsBadge`, `readingsFastingStatus`, `readingsDateHeaderText`, `readingsCopticDateText` في سطر حالة علوي نحيف، مع شريط تحكم مصغّر وقائمة «⋯» للخيارات الثانوية وإخفاء تلقائي عند التمرير، وسطح قراءة هادئ بدون بطاقات متداخلة، وحفظ تفضيلات الوضع الليلي وتباعد الآيات عبر `installEnvProvider`، وثيم ليلي محلي كامل في `buildReadingsTheme` — `ADR-226`)،
   وفي `lib/ui/widgets/app_shell.dart` يوضع الشريط ضمن `PreferredSize` أعلى `AppBar` وينزل ختم الكنيسة المعلق بقدر ارتفاع الشريط.
   المزوّدات في `lib/state/providers.dart` (`todaySettingsProvider`, `liturgicalDayProvider`, `synaxariumProvider`, `topEventProvider`).
   الاختبارات: `test/today_widgets_test.dart` (ارتفاع 32 بكسل ونموه مع الخط، ألوان الثيم في الساعة الذهبية وأسبوع الآلام،

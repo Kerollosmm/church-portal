@@ -259,24 +259,30 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // 1. Katameros native share
+      // 1. Katameros native share (via «⋯» menu)
+      await tester.tap(find.byKey(const Key('readingsMoreMenuButton')));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('shareReadingButton')));
-      await tester.pump();
+      await tester.pumpAndSettle();
       expect(nativeCalls.last.url, '$kCanonicalOrigin/readings/2026-11-08?tab=katameros&lang=en');
 
-      // 2. Katameros WhatsApp share
+      // 2. Katameros WhatsApp share (via «⋯» menu)
+      await tester.tap(find.byKey(const Key('readingsMoreMenuButton')));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('readingsWhatsappShare')));
-      await tester.pump();
+      await tester.pumpAndSettle();
       expect(
         Uri.parse(launched.last).queryParameters['text'],
         contains('$kCanonicalOrigin/readings/2026-11-08?tab=katameros&lang=en'),
       );
 
-      // 3. Passage copy action
-      final copyBtn = find.byKey(const ValueKey('copyPassage_gospel_0'));
-      await tester.ensureVisible(copyBtn);
-      await tester.tap(copyBtn);
-      await tester.pump();
+      // 3. Passage copy action via long-press menu
+      final passageCard = find.byKey(const ValueKey('readingPassage_gospel_0'));
+      await tester.ensureVisible(passageCard);
+      await tester.longPress(passageCard);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('passageMenuCopy')));
+      await tester.pumpAndSettle();
       expect(copied.last, contains('$kCanonicalOrigin/readings/2026-11-08?tab=katameros&lang=en'));
 
       // 4. Verse tab in English: both native share and WhatsApp share include tab=verse&lang=en
@@ -307,12 +313,16 @@ void main() {
       );
       await tester.pumpAndSettle();
 
+      await tester.tap(find.byKey(const Key('readingsMoreMenuButton')));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('shareReadingButton')));
-      await tester.pump();
+      await tester.pumpAndSettle();
       expect(nativeCalls.last.text, contains('$kCanonicalOrigin/readings/2026-11-08?tab=verse&lang=en'));
 
+      await tester.tap(find.byKey(const Key('readingsMoreMenuButton')));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('readingsWhatsappShare')));
-      await tester.pump();
+      await tester.pumpAndSettle();
       expect(
         Uri.parse(launched.last).queryParameters['text'],
         contains('$kCanonicalOrigin/readings/2026-11-08?tab=verse&lang=en'),

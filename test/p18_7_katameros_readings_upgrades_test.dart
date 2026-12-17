@@ -283,6 +283,8 @@ void main() {
       expect(find.byKey(const ValueKey('reading_vespers_0')), findsNothing);
       expect(find.byKey(const ValueKey('sectionCount_section_vespers')), findsOneWidget);
 
+      await tester.tap(find.byKey(const Key('readingsMoreMenuButton')));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('readingsCollapseAllButton')));
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('reading_liturgy_0')), findsNothing);
@@ -302,6 +304,8 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.textContaining('١١', findRichText: true), findsWidgets);
+      await tester.tap(find.byKey(const Key('readingsMoreMenuButton')));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('readingSpacingToggle')));
       await tester.pumpAndSettle();
       expect(find.textContaining('١٢', findRichText: true), findsWidgets);

@@ -414,11 +414,12 @@ void main() {
       );
       await tester.pumpAndSettle();
 
+      await tester.tap(find.byKey(const Key('readingsMoreMenuButton')));
+      await tester.pumpAndSettle();
       final btn = find.byKey(const Key('readingsWhatsappShare'));
       expect(btn, findsOneWidget);
-      await tester.ensureVisible(btn);
       await tester.tap(btn);
-      await tester.pump();
+      await tester.pumpAndSettle();
 
       expect(launched, hasLength(1));
       final launchedUri = Uri.parse(launched.single);
@@ -463,17 +464,15 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Header icon button must use a high-contrast dark-green fill + white icon (safe on Holy Week #0C0B0A).
-      final headerBtn = tester.widget<IconButton>(find.byKey(const Key('readingsWhatsappShare')));
-      expect(headerBtn.style?.backgroundColor?.resolve({}), whatsappGreen);
-      expect(headerBtn.style?.foregroundColor?.resolve({}), Colors.white);
-
+      expect(find.byKey(const Key('verseWhatsappShare')), findsNothing);
+      await tester.tap(find.byKey(const Key('readingsMoreMenuButton')));
+      await tester.pumpAndSettle();
       final verseBtn = find.byKey(const Key('readingsWhatsappShare'));
       expect(verseBtn, findsOneWidget);
-      expect(find.byKey(const Key('verseWhatsappShare')), findsNothing);
-      await tester.ensureVisible(verseBtn);
+      final waIcon = tester.widget<Icon>(find.descendant(of: verseBtn, matching: find.byType(Icon)));
+      expect(waIcon.color, whatsappGreen);
       await tester.tap(verseBtn);
-      await tester.pump();
+      await tester.pumpAndSettle();
 
       expect(launched, hasLength(1));
       final launchedUri = Uri.parse(launched.single);
@@ -536,8 +535,10 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byKey(const Key('shareVerseButton')), findsNothing);
+      await tester.tap(find.byKey(const Key('readingsMoreMenuButton')));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('shareReadingButton')));
-      await tester.pump();
+      await tester.pumpAndSettle();
 
       expect(nativeCalls, hasLength(1));
       expect(
@@ -550,6 +551,8 @@ void main() {
       // User cancels native share -> does not overwrite clipboard automatically,
       // and offers an explicit Copy action in the SnackBar.
       debugNativeShare = ({required String title, required String text, String? url}) async => ShareOutcome.cancelled;
+      await tester.tap(find.byKey(const Key('readingsMoreMenuButton')));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('shareReadingButton')));
       await tester.pumpAndSettle();
       expect(copied, isEmpty);
@@ -564,8 +567,10 @@ void main() {
 
       // Native share unavailable -> falls back cleanly to clipboard copy.
       debugNativeShare = ({required String title, required String text, String? url}) async => null;
+      await tester.tap(find.byKey(const Key('readingsMoreMenuButton')));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('shareReadingButton')));
-      await tester.pump();
+      await tester.pumpAndSettle();
       expect(
         copied.single,
         '«كُنْ أَمِينًا إِلَى الْمَوْتِ»\nرؤ ٢: ١٠\n$kCanonicalOrigin/readings/2026-11-08?tab=verse',

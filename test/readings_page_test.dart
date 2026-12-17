@@ -945,12 +945,12 @@ void main() {
       expect(find.textContaining(formatDate(DateTime.utc(2026, 11, 15), arabic: true)), findsOneWidget);
       expect(find.text('قراءات يوم 15'), findsOneWidget);
 
-      // Header Today («اليوم») button is now visible.
+      // Header Today («اليوم») pill is shown directly near the date when off-today.
       final todayBtn = find.byKey(const Key('readingsHeaderTodayButton'));
       expect(todayBtn, findsOneWidget);
       expect(find.descendant(of: todayBtn, matching: find.text('اليوم')), findsOneWidget);
 
-      // Tap Today -> returns to 2026-11-08 and hides Today button again.
+      // Tap Today -> returns to 2026-11-08 and hides the Today pill.
       await tester.tap(todayBtn);
       await tester.pumpAndSettle();
 
@@ -1147,13 +1147,15 @@ void main() {
           await tester.pumpAndSettle();
 
           expect(find.byType(SelectionArea), findsWidgets);
-          final copyBtn = find.byKey(const Key('copyPassage_liturgy_0'));
-          expect(copyBtn, findsOneWidget);
-          await Scrollable.ensureVisible(tester.element(copyBtn), alignment: 0.5);
+          expect(find.byKey(const Key('copyPassage_liturgy_0')), findsNothing);
+          final passageCard = find.byKey(const Key('readingPassage_liturgy_0'));
+          expect(passageCard, findsOneWidget);
+          await Scrollable.ensureVisible(tester.element(passageCard), alignment: 0.5);
           await tester.pumpAndSettle();
-          await tester.tap(copyBtn);
-          await tester.pump();
-          await tester.pump(const Duration(milliseconds: 100));
+          await tester.longPress(passageCard);
+          await tester.pumpAndSettle();
+          await tester.tap(find.byKey(const Key('passageMenuCopy')));
+          await tester.pumpAndSettle();
 
           expect(copied, hasLength(1));
           expect(copied.single, contains('https://maximos-domadios-church.web.app/readings/2026-11-22?tab=katameros'));
@@ -1220,12 +1222,13 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      final copyBtn = find.byKey(const Key('copyPassage_liturgy_0'));
-      await Scrollable.ensureVisible(tester.element(copyBtn), alignment: 0.5);
+      final passageCard = find.byKey(const Key('readingPassage_liturgy_0'));
+      await Scrollable.ensureVisible(tester.element(passageCard), alignment: 0.5);
       await tester.pumpAndSettle();
-      await tester.tap(copyBtn);
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 100));
+      await tester.longPress(passageCard);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('passageMenuCopy')));
+      await tester.pumpAndSettle();
 
       expect(find.text('تعذّر النسخ تلقائيًا. يمكنك تحديد النص ونسخه يدويًا.'), findsOneWidget);
       expect(find.textContaining('رابط'), findsNothing);
@@ -1294,7 +1297,11 @@ void main() {
 
       await tester.tap(find.byKey(const Key('nextDayButton')));
       await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
 
+      await tester.tap(find.byKey(const Key('readingsMoreMenuButton')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
       await tester.tap(find.byKey(const Key('shareReadingButton')));
       await tester.pump();
 
@@ -1588,12 +1595,16 @@ void main() {
 
       expect(tester.takeException(), isNull);
 
-      // Header tab bar & date bar live inside the 800px centered column.
+      // Header tabs & minimal controls live inside the 800px centered column.
       final katamerosTabRect = tester.getRect(find.byKey(const Key('katamerosTabButton')));
       final verseTabRect = tester.getRect(find.byKey(const Key('verseTabButton')));
-      final tabTotalWidth = katamerosTabRect.width + verseTabRect.width;
-      expect(tabTotalWidth, lessThanOrEqualTo(kReadingsMaxWidth));
-      expect(tabTotalWidth, greaterThan(700));
+      final moreBtnRect = tester.getRect(find.byKey(const Key('readingsMoreMenuButton')));
+      final minLeft = (1400 - kReadingsMaxWidth) / 2 - 2;
+      final maxRight = 1400 - (1400 - kReadingsMaxWidth) / 2 + 2;
+      for (final rect in [katamerosTabRect, verseTabRect, moreBtnRect]) {
+        expect(rect.left, greaterThanOrEqualTo(minLeft));
+        expect(rect.right, lessThanOrEqualTo(maxRight));
+      }
 
       // Jump bar renders and its chips are inside the centered 800px column.
       expect(find.byKey(const Key('readingsJumpBar')), findsOneWidget);
@@ -1877,7 +1888,7 @@ void main() {
       final store = _makeRolloverReadingsStore();
       addTearDown(store.close);
 
-      // Active liturgical day (2026-11-05): neither tomorrow badge nor Today button shown.
+      // Active liturgical day (2026-11-05): neither tomorrow badge nor Today action shown.
       await tester.pumpWidget(_buildRolloverReadingsHarness(
         store: store,
         dateIso: '2026-11-05',
@@ -1887,7 +1898,7 @@ void main() {
       expect(find.byKey(const Key('tomorrowReadingsBadge')), findsNothing);
       expect(find.byKey(const Key('readingsHeaderTodayButton')), findsNothing);
 
-      // Next liturgical day (2026-11-06): tomorrow badge and Today button shown.
+      // Next liturgical day (2026-11-06): tomorrow badge and Today pill shown.
       await tester.pumpWidget(_buildRolloverReadingsHarness(
         store: store,
         dateIso: '2026-11-06',
@@ -1897,7 +1908,7 @@ void main() {
       expect(find.byKey(const Key('tomorrowReadingsBadge')), findsOneWidget);
       expect(find.byKey(const Key('readingsHeaderTodayButton')), findsOneWidget);
 
-      // Ended civil day (2026-11-04): no tomorrow badge, Today button jumps to 2026-11-05.
+      // Ended civil day (2026-11-04): no tomorrow badge, Today pill jumps to 2026-11-05.
       await tester.pumpWidget(_buildRolloverReadingsHarness(
         store: store,
         dateIso: '2026-11-04',
@@ -1910,8 +1921,8 @@ void main() {
       await tester.tap(find.byKey(const Key('readingsHeaderTodayButton')));
       await tester.pumpAndSettle();
       expect(find.text('Readings 2026-11-05'), findsOneWidget);
-      expect(find.byKey(const Key('readingsHeaderTodayButton')), findsNothing);
       expect(find.byKey(const Key('tomorrowReadingsBadge')), findsNothing);
+      expect(find.byKey(const Key('readingsHeaderTodayButton')), findsNothing);
     });
 
     testWidgets('crossing 18:00 rollover while ReadingsPage stays open updates badge and Today button',
@@ -2576,14 +2587,14 @@ void main() {
           Key('prevDayButton'),
           Key('pickReadingsDateButton'),
           Key('nextDayButton'),
+          Key('readingsHeaderTodayButton'),
           Key('katamerosTabButton'),
           Key('verseTabButton'),
           Key('fontSizeMinus'),
           Key('fontSizeReset'),
           Key('fontSizePlus'),
-          Key('readingsHeaderTodayButton'),
-          Key('readingsWhatsappShare'),
-          Key('shareReadingButton'),
+          Key('readingDarkModeToggle'),
+          Key('readingsMoreMenuButton'),
         ]) {
           final size = tester.getSize(find.byKey(key));
           expect(size.width, greaterThanOrEqualTo(48.0), reason: '$key width=${size.width}');
@@ -2600,6 +2611,19 @@ void main() {
         }
 
         await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
+
+        // Verify all actions inside the «⋯» menu also meet 48dp touch target height.
+        await tester.tap(find.byKey(const Key('readingsMoreMenuButton')));
+        await tester.pumpAndSettle();
+        for (final menuKey in const [
+          Key('readingSpacingToggle'),
+          Key('readingsCollapseAllButton'),
+          Key('shareReadingButton'),
+          Key('readingsWhatsappShare'),
+        ]) {
+          final size = tester.getSize(find.byKey(menuKey));
+          expect(size.height, greaterThanOrEqualTo(48.0), reason: '$menuKey height=${size.height}');
+        }
       } finally {
         sem.dispose();
       }

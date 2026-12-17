@@ -66,6 +66,8 @@ const Map<String, List<String>> readingsPageStrings = {
   'readingsShare': ['مشاركة', 'Share'],
   'readingsSmallerText': ['تصغير الخط', 'Smaller text'],
   'readingsLargerText': ['تكبير الخط', 'Larger text'],
+  'readingsFontMinus': ['أ-', 'A-'],
+  'readingsFontPlus': ['أ+', 'A+'],
   'readingsResetText': ['إعادة ضبط حجم الخط', 'Reset text size'],
   'readingsLoading': ['جارٍ تحميل القراءات', 'Loading readings'],
   'readingsCommemoration': ['مناسبة اليوم', "Today's Commemoration"],
@@ -81,6 +83,10 @@ const Map<String, List<String>> readingsPageStrings = {
   'readingsParagraphSpacing': ['عرض الآيات كفقرة متصلة', 'Paragraph verse spacing'],
   'readingsCollapseAll': ['طي الكل', 'Collapse all'],
   'readingsExpandAll': ['توسيع الكل', 'Expand all'],
+  'readingsMoreOptions': ['المزيد', 'More options'],
+  'readingsNonFasting': ['فطر', 'Non-fasting'],
+  'readingsWeeklyFast': ['يوم صوم', 'Fast day'],
+  'readingsPassageActionsHint': ['اضغط مطولاً للمشاركة أو النسخ', 'Long-press to share or copy'],
 };
 
 enum _ReadingsErrorKind { notAvailable, networkError }
@@ -663,9 +669,55 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     return ids;
   }
 
-  void _toggleSection(String id) => setState(() { if (!_collapsedSections.remove(id)) _collapsedSections.add(id); });
-  void _toggleAllSections(List<String> ids) =>
-      setState(() => ids.every(_collapsedSections.contains) ? _collapsedSections.clear() : _collapsedSections.addAll(ids));
+  void _resyncActiveForCollapsedSection(String sectionId) {
+    final active = _currentOutline.where((e) => e.id == _activeOutlineId).firstOrNull;
+    if (active != null && active.sectionAnchorId == sectionId) {
+      _activeOutlineId = sectionId;
+    }
+  }
+
+  void _postCollapseCleanup() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final nonScrollable = !_scrollController.hasClients ||
+          _scrollController.position.maxScrollExtent <= 24.0 ||
+          _scrollController.position.pixels <= 24.0;
+      if (nonScrollable) {
+        _scrollAccumulator = 0.0;
+        ref.read(readerFocusModeProvider.notifier).setFocus(false);
+      }
+      _syncActiveOutlineFromScroll();
+    });
+  }
+
+  void _toggleSection(String id) {
+    var collapsed = false;
+    setState(() {
+      if (!_collapsedSections.remove(id)) {
+        _collapsedSections.add(id);
+        collapsed = true;
+      }
+      if (collapsed) _resyncActiveForCollapsedSection(id);
+    });
+    if (collapsed) _postCollapseCleanup();
+  }
+
+  void _toggleAllSections(List<String> ids) {
+    final collapsingAll = !ids.every(_collapsedSections.contains);
+    setState(() {
+      if (collapsingAll) {
+        _collapsedSections.addAll(ids);
+        if (_currentOutline.isNotEmpty) _activeOutlineId = _currentOutline.first.id;
+      } else {
+        _collapsedSections.clear();
+      }
+    });
+    if (collapsingAll) {
+      _scrollAccumulator = 0.0;
+      ref.read(readerFocusModeProvider.notifier).setFocus(false);
+    }
+    _postCollapseCleanup();
+  }
 
   List<_KatamerosItem> _buildKatamerosItems(DayReadings readings, bool isAr) {
     final items = <_KatamerosItem>[];
@@ -708,6 +760,12 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
 
     items.add(const _AttributionItem());
     return items;
+  }
+
+  void _restoreControlsOnTap() {
+    if (!ref.read(readerFocusModeProvider)) return;
+    _scrollAccumulator = 0.0;
+    ref.read(readerFocusModeProvider.notifier).setFocus(false);
   }
 
   Widget _centeredColumn(Widget child) => Center(
@@ -760,16 +818,45 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
 
     final versesLoading =
         !hasFixedVerse && (seasonsLoading || (seasonSet.isEmpty && !versesAsync.hasValue && !versesAsync.hasError));
-    return Material(
-      color: isLocalDark ? pal.background : Colors.transparent,
-      child: IconTheme.merge(data: IconThemeData(color: pal.ink), child: SafeArea(
-        bottom: false,
-        child: _selectedTab == 0
-            ? _buildKatamerosTab(verse, pal, isAr, textScale, coptic, effectiveBodyScale, todayIso,
-                isTomorrow: isTomorrow)
-            : _buildVerseTab(verse, pal, isAr, textScale, coptic, effectiveBodyScale, todayIso,
-                isTomorrow: isTomorrow, versesLoading: versesLoading),
-      )),
+    final focusMode = ref.watch(readerFocusModeProvider);
+    final readingsTheme = buildReadingsTheme(context, pal, isLocalDark: isLocalDark);
+    final chrome = _buildHeader(
+      context,
+      pal,
+      isAr,
+      textScale,
+      coptic,
+      todayIso,
+      isTomorrow: isTomorrow,
+      verse: verse,
+    );
+    return Theme(
+      data: readingsTheme,
+      child: Material(
+        color: isLocalDark ? pal.background : Colors.transparent,
+        child: IconTheme.merge(
+          data: IconThemeData(color: pal.ink),
+          child: SafeArea(
+            bottom: false,
+            child: Column(
+              children: [
+                AnimatedCrossFade(
+                  key: const Key('readingsChromeAnimator'),
+                  duration: const Duration(milliseconds: 200),
+                  crossFadeState: focusMode ? CrossFadeState.showSecond : CrossFadeState.showFirst,
+                  firstChild: chrome,
+                  secondChild: const SizedBox(width: double.infinity, height: 0),
+                ),
+                Expanded(
+                  child: _selectedTab == 0
+                      ? _buildKatamerosTab(pal, isAr, effectiveBodyScale, todayIso)
+                      : _buildVerseTab(verse, pal, isAr, effectiveBodyScale, versesLoading: versesLoading),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 
@@ -788,18 +875,22 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
         textScaler: MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 2.0),
       ),
       child: Container(
-        padding: const EdgeInsets.fromLTRB(16, 20, 16, 4),
-        color: pal.background,
+        padding: const EdgeInsets.fromLTRB(12, 16, 12, 2),
+        decoration: BoxDecoration(
+          color: pal.background,
+          border: Border(bottom: BorderSide(color: pal.hairline.withValues(alpha: 0.55))),
+        ),
         child: _centeredColumn(
           Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              _buildDayNavBar(pal, isAr, coptic, isTomorrow: isTomorrow),
-              const SizedBox(height: 4),
-              _buildTabSelector(pal, isAr),
-              const SizedBox(height: 4),
-              _buildControlsRow(pal, isAr, textScale, todayIso, verse: verse),
+              _buildDayNavBar(
+                pal,
+                isAr,
+                (coptic: coptic, isTomorrow: isTomorrow, isNotToday: _currentIso != todayIso),
+              ),
+              _buildMinimalControlsBar(pal, isAr, textScale, verse: verse),
             ],
           ),
         ),
@@ -807,355 +898,464 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     );
   }
 
-  Widget _buildDayNavBar(OccasionColors pal, bool isAr, String coptic, {bool isTomorrow = false}) {
+  Widget _buildFastingBadge(OccasionColors pal, bool isAr) {
+    final fast = formatReadingsFastStatus(
+      _currentDate,
+      isAr: isAr,
+      nonFastingLabel: context.tr('readingsNonFasting'),
+      weeklyFastLabel: context.tr('readingsWeeklyFast'),
+    );
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 1.5),
+      decoration: BoxDecoration(
+        color: pal.surfaceAlt,
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Text(
+        fast.label,
+        key: const Key('readingsFastingStatus'),
+        style: TextStyle(
+          fontSize: 12,
+          fontWeight: fast.isFasting ? FontWeight.w700 : FontWeight.w600,
+          color: fast.isFasting ? pal.primary : pal.muted,
+          height: 1.2,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildStatusLineContent(
+    OccasionColors pal,
+    bool isAr,
+    ({String coptic, bool isTomorrow, bool narrow}) status,
+  ) {
+    final gregorianLabel = '${weekdayName(_currentDate.weekday, arabic: isAr)} ${formatDate(_currentDate, arabic: isAr)}';
+    final tomorrowBadge = status.isTomorrow
+        ? Container(
+            key: const Key('tomorrowReadingsBadge'),
+            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 1),
+            decoration: BoxDecoration(color: pal.primary, borderRadius: BorderRadius.circular(999)),
+            child: Text(
+              context.tr('tomorrowReadings'),
+              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: pal.onPrimary),
+            ),
+          )
+        : null;
+    final fastBadge = _buildFastingBadge(pal, isAr);
+    final gregorianText = Semantics(
+      header: true,
+      child: Text(
+        gregorianLabel,
+        key: const Key('readingsDateHeaderText'),
+        textAlign: TextAlign.center,
+        style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: pal.ink, height: 1.25),
+      ),
+    );
+    final copticText = Text(
+      status.coptic,
+      key: const Key('readingsCopticDateText'),
+      textAlign: TextAlign.center,
+      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: pal.goldText, height: 1.25),
+    );
+    final calIcon = Icon(Icons.calendar_today_rounded, size: 13.5, color: pal.muted);
+    if (status.narrow) {
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          Wrap(
+            alignment: WrapAlignment.center,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 6,
+            runSpacing: 2,
+            children: [?tomorrowBadge, fastBadge, gregorianText, calIcon],
+          ),
+          const SizedBox(height: 2),
+          copticText,
+        ],
+      );
+    }
+    return Wrap(
+      alignment: WrapAlignment.center,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: 10,
+      runSpacing: 2,
+      children: [?tomorrowBadge, fastBadge, gregorianText, copticText, calIcon],
+    );
+  }
+
+  Widget _buildTodayPill(OccasionColors pal) {
+    return Semantics(
+      button: true,
+      child: InkWell(
+        key: const Key('readingsHeaderTodayButton'),
+        borderRadius: BorderRadius.circular(999),
+        onTap: _goToToday,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+          child: Center(
+            widthFactor: 1.0,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 4),
+              decoration: BoxDecoration(
+                color: pal.surface,
+                borderRadius: BorderRadius.circular(999),
+                border: Border.all(color: pal.controlBorder),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.today_rounded, size: 14, color: pal.primary),
+                  const SizedBox(width: 5),
+                  Text(
+                    context.tr('readingsToday'),
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: pal.primary,
+                      height: 1.2,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildDayNavBar(
+    OccasionColors pal,
+    bool isAr,
+    ({String coptic, bool isTomorrow, bool isNotToday}) status,
+  ) {
     final isRtl = Directionality.of(context) == TextDirection.rtl;
-    final headerDateLabel =
-        '${weekdayName(_currentDate.weekday, arabic: isAr)} ${formatDate(_currentDate, arabic: isAr)} • $coptic';
     final scaleFactor = MediaQuery.textScalerOf(context).scale(16) / 16;
+    final iconStyle = IconButton.styleFrom(
+      foregroundColor: pal.muted,
+      minimumSize: const Size(48, 48),
+      tapTargetSize: MaterialTapTargetSize.padded,
+    );
     final prevButton = IconButton(
       key: const Key('prevDayButton'),
+      style: iconStyle,
       icon: Icon(
         isRtl ? Icons.arrow_forward_rounded : Icons.arrow_back_rounded,
+        size: 18,
         textDirection: TextDirection.ltr,
       ),
       tooltip: context.tr('readingsPrevDay'),
       onPressed: () => _shiftDay(-1),
     );
-    final pickButton = IconButton(
-      key: const Key('pickReadingsDateButton'),
-      icon: const Icon(Icons.calendar_today_rounded, size: 18),
-      tooltip: context.tr('readingsPickDate'),
-      onPressed: _pickDate,
-    );
     final nextButton = IconButton(
       key: const Key('nextDayButton'),
+      style: iconStyle,
       icon: Icon(
         isRtl ? Icons.arrow_back_rounded : Icons.arrow_forward_rounded,
+        size: 18,
         textDirection: TextDirection.ltr,
       ),
       tooltip: context.tr('readingsNextDay'),
       onPressed: () => _shiftDay(1),
     );
-    final dateColumn = Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        if (isTomorrow)
-          Container(
-            key: const Key('tomorrowReadingsBadge'),
-            margin: const EdgeInsets.only(bottom: 3),
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-            decoration: BoxDecoration(
-              color: pal.primary,
-              borderRadius: BorderRadius.circular(999),
-            ),
-            child: Text(
-              context.tr('tomorrowReadings'),
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w700,
-                color: pal.onPrimary,
-              ),
-            ),
-          ),
-        Semantics(
-          header: true,
-          child: Text(
-            headerDateLabel,
-            key: const Key('readingsDateHeaderText'),
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.w700,
-              color: pal.ink,
-              height: 1.3,
-            ),
-            softWrap: true,
-          ),
-        ),
-      ],
-    );
-    final dateTap = InkWell(
-      key: const Key('readingsDateHeaderTap'), borderRadius: BorderRadius.circular(10), onTap: _pickDate,
-      child: ConstrainedBox(constraints: const BoxConstraints(minHeight: 48), child: Center(child: dateColumn)),
-    );
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-      decoration: BoxDecoration(
-        color: pal.surface,
-        borderRadius: BorderRadius.circular(kPanelRadius),
-        border: Border.all(color: pal.hairline),
-      ),
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          if (scaleFactor > 1.5 && constraints.maxWidth < 400) {
-            return Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    prevButton,
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [pickButton, nextButton],
-                    ),
-                  ],
-                ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(8, 0, 8, 4),
-                  child: dateTap,
-                ),
-              ],
-            );
-          }
-          return Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              prevButton,
-              Expanded(
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 4),
-                  child: dateTap,
-                ),
-              ),
-              pickButton,
-              nextButton,
-            ],
-          );
-        },
-      ),
-    );
-  }
-
-  Widget _buildTabButton({
-    required Key key,
-    required String label,
-    required bool selected,
-    required OccasionColors pal,
-    required VoidCallback onTap,
-  }) {
-    return Expanded(
-      child: Semantics(
-        role: SemanticsRole.tab,
-        button: true,
-        selected: selected,
-        child: InkWell(
-          key: key,
-          borderRadius: BorderRadius.circular(999),
-          onTap: onTap,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 48),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
-              decoration: BoxDecoration(
-                color: selected ? pal.bar : Colors.transparent,
-                borderRadius: BorderRadius.circular(999),
-                border: selected ? Border.all(color: pal.selectedChipBorder, width: 1.5) : null,
-              ),
-              alignment: Alignment.center,
-              child: Text(
-                label,
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: 13.5,
-                  fontWeight: FontWeight.bold,
-                  color: selected ? pal.onBar : pal.ink,
-                  height: 1.25,
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildTabSelector(OccasionColors pal, bool isAr) {
-    return Semantics(
-      role: SemanticsRole.tabBar,
-      container: true,
-      child: Material(
-        color: pal.surface,
-        shape: StadiumBorder(side: BorderSide(color: pal.controlBorder)),
-        clipBehavior: Clip.antiAlias,
-        child: Row(
-          children: [
-            _buildTabButton(
-              key: const Key('katamerosTabButton'),
-              label: context.tr('readingsTabKatameros'),
-              selected: _selectedTab == 0,
-              pal: pal,
-              onTap: () => _selectTab(0),
-            ),
-            _buildTabButton(
-              key: const Key('verseTabButton'),
-              label: context.tr('readingsTabVerse'),
-              selected: _selectedTab == 1,
-              pal: pal,
-              onTap: () => _selectTab(1),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildControlsRow(
-    OccasionColors pal,
-    bool isAr,
-    double textScale,
-    String todayIso, {
-    Verse? verse,
-  }) {
-    final isNotToday = _currentIso != todayIso;
-    final darkMode = ref.read(readingDarkModeProvider);
-    final isLineSpacing = ref.read(readingSpacingProvider) == ReadingSpacing.line;
-    final collapsibleIds = _selectedTab == 0 ? _collapsibleSectionIds(_readings) : const <String>[];
-    final allCollapsed = collapsibleIds.isNotEmpty && collapsibleIds.every(_collapsedSections.contains);
-    return SizedBox(
-      width: double.infinity,
-      child: Wrap(
-        alignment: WrapAlignment.spaceBetween,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        spacing: 2,
-        runSpacing: 2,
-        children: [
-          _buildFontSizeControl(pal, isAr, textScale),
-          if (collapsibleIds.length >= 2)
-            IconButton(
-              key: const Key('readingsCollapseAllButton'), tooltip: context.tr(allCollapsed ? 'readingsExpandAll' : 'readingsCollapseAll'),
-              style: IconButton.styleFrom(minimumSize: const Size(48, 48)),
-              icon: Icon(allCollapsed ? Icons.unfold_more_rounded : Icons.unfold_less_rounded, color: pal.ink),
-              onPressed: () => _toggleAllSections(collapsibleIds),
-            ),
-          if (_selectedTab == 0)
-            IconButton(
-              key: const Key('readingSpacingToggle'), tooltip: context.tr(isLineSpacing ? 'readingsParagraphSpacing' : 'readingsLineSpacing'),
-              style: IconButton.styleFrom(minimumSize: const Size(48, 48)),
-              icon: Icon(isLineSpacing ? Icons.view_agenda_rounded : Icons.format_line_spacing_rounded, color: isLineSpacing ? pal.primary : pal.ink),
-              onPressed: () => ref.read(readingSpacingProvider.notifier).toggle(),
-            ),
-          IconButton(
-            key: const Key('readingDarkModeToggle'), tooltip: context.tr(darkMode ? 'readingsLightMode' : 'readingsDarkMode'),
-            style: IconButton.styleFrom(minimumSize: const Size(48, 48)),
-            icon: Icon(darkMode ? Icons.light_mode_rounded : Icons.dark_mode_rounded, color: darkMode ? pal.primary : pal.ink),
-            onPressed: () => ref.read(readingDarkModeProvider.notifier).toggle(),
-          ),
-          if (isNotToday)
-            OutlinedButton.icon(
-              key: const Key('readingsHeaderTodayButton'),
-              style: OutlinedButton.styleFrom(
-                foregroundColor: pal.primary,
-                side: BorderSide(color: pal.controlBorder),
-                tapTargetSize: MaterialTapTargetSize.padded,
-                minimumSize: const Size(48, 48),
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-              ),
-              icon: const Icon(Icons.today_rounded, size: 16),
-              label: Text(context.tr('readingsToday')),
-              onPressed: _goToToday,
-            ),
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              IconButton.filled(
-                key: const Key('readingsWhatsappShare'),
-                tooltip: context.tr('shareWhatsapp'),
-                style: IconButton.styleFrom(
-                  backgroundColor: whatsappGreen,
-                  foregroundColor: Colors.white, // palette-exempt: white on darkened WhatsApp brand green
-                  minimumSize: const Size(48, 48),
-                ),
-                icon: const Icon(Icons.chat_rounded, size: 20),
-                onPressed: () => _shareReadingWhatsapp(verse),
-              ),
-              const SizedBox(width: 4),
-              IconButton(
-                key: const Key('shareReadingButton'),
-                tooltip: context.tr('readingsShare'),
-                icon: Icon(Icons.share_rounded, color: pal.primary),
-                onPressed: () => _shareReading(verse),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildFontSizeControl(OccasionColors pal, bool isAr, double textScale) {
-    final scalePercent = (textScale * 100).round();
-    final canReset = textScale != 1.0;
-    return Container(
-      key: const Key('fontSizeControl'),
-      decoration: BoxDecoration(
-        color: pal.surface,
-        borderRadius: BorderRadius.circular(999),
-        border: Border.all(color: pal.hairline),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          IconButton(
-            key: const Key('fontSizeMinus'),
-            tooltip: context.tr('readingsSmallerText'),
-            icon: const Icon(Icons.remove_rounded, size: 18),
-            constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-            style: IconButton.styleFrom(
-              tapTargetSize: MaterialTapTargetSize.padded,
-              minimumSize: const Size(48, 48),
-            ),
-            onPressed: textScale > 0.85
-                ? () => ref.read(readingTextScaleProvider.notifier).decrease()
-                : null,
-          ),
-          Semantics(
-            button: true,
-            enabled: canReset,
-            label: '${context.tr('readingsResetText')} $scalePercent%',
-            excludeSemantics: true,
-            child: InkWell(
-              key: const Key('fontSizeReset'),
-              borderRadius: BorderRadius.circular(4),
-              onTap: canReset
-                  ? () => ref.read(readingTextScaleProvider.notifier).reset()
-                  : null,
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final narrow = constraints.maxWidth < 460 || scaleFactor > 1.3;
+        final dateTap = Tooltip(
+          message: context.tr('readingsPickDate'),
+          child: InkWell(
+            key: const Key('pickReadingsDateButton'),
+            borderRadius: BorderRadius.circular(8),
+            onTap: _pickDate,
+            child: KeyedSubtree(
+              key: const Key('readingsDateHeaderTap'),
               child: ConstrainedBox(
                 constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
                 child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 3),
                   child: Center(
-                    widthFactor: 1.0,
-                    child: Text(
-                      '$scalePercent%',
-                      textScaler: MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.5),
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.bold,
-                        color: canReset ? pal.primary : pal.ink,
-                      ),
+                    child: _buildStatusLineContent(
+                      pal,
+                      isAr,
+                      (coptic: status.coptic, isTomorrow: status.isTomorrow, narrow: narrow),
                     ),
                   ),
                 ),
               ),
             ),
           ),
-          IconButton(
-            key: const Key('fontSizePlus'),
-            tooltip: context.tr('readingsLargerText'),
-            icon: const Icon(Icons.add_rounded, size: 18),
-            constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-            style: IconButton.styleFrom(
-              tapTargetSize: MaterialTapTargetSize.padded,
-              minimumSize: const Size(48, 48),
+        );
+        final navRow = (scaleFactor > 1.5 && constraints.maxWidth < 400)
+            ? Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [prevButton, nextButton]),
+                  Padding(padding: const EdgeInsets.fromLTRB(4, 0, 4, 2), child: dateTap),
+                ],
+              )
+            : Row(children: [prevButton, Expanded(child: dateTap), nextButton]);
+        if (!status.isNotToday) return navRow;
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [navRow, _buildTodayPill(pal)],
+        );
+      },
+    );
+  }
+
+  Widget _buildQuietTab({
+    required Key key,
+    required String label,
+    required bool selected,
+    required OccasionColors pal,
+    required VoidCallback onTap,
+  }) {
+    return Semantics(
+      role: SemanticsRole.tab,
+      button: true,
+      selected: selected,
+      child: InkWell(
+        key: key,
+        borderRadius: BorderRadius.circular(8),
+        onTap: onTap,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            decoration: BoxDecoration(
+              border: Border(
+                bottom: BorderSide(
+                  color: selected ? pal.primary : Colors.transparent,
+                  width: 2,
+                ),
+              ),
             ),
-            onPressed: textScale < 2.0
-                ? () => ref.read(readingTextScaleProvider.notifier).increase()
-                : null,
+            child: Center(
+              widthFactor: 1.0,
+              child: Text(
+                label,
+                style: TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                  color: selected ? pal.primary : pal.muted,
+                  height: 1.2,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _openMoreMenu(OccasionColors pal, {Verse? verse}) {
+    final isLineSpacing = ref.read(readingSpacingProvider) == ReadingSpacing.line;
+    final collapsibleIds = _selectedTab == 0 ? _collapsibleSectionIds(_readings) : const <String>[];
+    final allCollapsed = collapsibleIds.isNotEmpty && collapsibleIds.every(_collapsedSections.contains);
+    showReadingsActionSheet(
+      context,
+      pal: pal,
+      sheetKey: const Key('readingsMoreMenu'),
+      actions: [
+        if (_selectedTab == 0)
+          ReadingsMenuAction(
+            key: const Key('readingSpacingToggle'),
+            icon: isLineSpacing ? Icons.notes_rounded : Icons.view_agenda_outlined,
+            label: context.tr(isLineSpacing ? 'readingsParagraphSpacing' : 'readingsLineSpacing'),
+            onTap: () => ref.read(readingSpacingProvider.notifier).toggle(),
+          ),
+        if (collapsibleIds.length >= 2)
+          ReadingsMenuAction(
+            key: const Key('readingsCollapseAllButton'),
+            icon: allCollapsed ? Icons.unfold_more_rounded : Icons.unfold_less_rounded,
+            label: context.tr(allCollapsed ? 'readingsExpandAll' : 'readingsCollapseAll'),
+            onTap: () => _toggleAllSections(collapsibleIds),
+          ),
+        ReadingsMenuAction(
+          key: const Key('shareReadingButton'),
+          icon: Icons.share_rounded,
+          label: context.tr('readingsShare'),
+          onTap: () => _shareReading(verse),
+        ),
+        ReadingsMenuAction(
+          key: const Key('readingsWhatsappShare'),
+          icon: Icons.chat_rounded,
+          iconColor: whatsappGreen,
+          label: context.tr('shareWhatsapp'),
+          onTap: () => _shareReadingWhatsapp(verse),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildMinimalControlsBar(
+    OccasionColors pal,
+    bool isAr,
+    double textScale, {
+    Verse? verse,
+  }) {
+    final darkMode = ref.read(readingDarkModeProvider);
+    final showDarkToggle = !context.pal.dark;
+    final tabs = Semantics(
+      role: SemanticsRole.tabBar,
+      container: true,
+      child: Wrap(
+        spacing: 2,
+        runSpacing: 0,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          _buildQuietTab(
+            key: const Key('katamerosTabButton'),
+            label: context.tr('readingsTabKatameros'),
+            selected: _selectedTab == 0,
+            pal: pal,
+            onTap: () => _selectTab(0),
+          ),
+          _buildQuietTab(
+            key: const Key('verseTabButton'),
+            label: context.tr('readingsTabVerse'),
+            selected: _selectedTab == 1,
+            pal: pal,
+            onTap: () => _selectTab(1),
           ),
         ],
       ),
+    );
+    final controls = Wrap(
+      spacing: 0,
+      runSpacing: 0,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        _buildFontSizeControl(pal, isAr, textScale),
+        if (showDarkToggle)
+          IconButton(
+            key: const Key('readingDarkModeToggle'),
+            tooltip: context.tr(darkMode ? 'readingsLightMode' : 'readingsDarkMode'),
+            style: IconButton.styleFrom(
+              foregroundColor: darkMode ? pal.primary : pal.muted,
+              minimumSize: const Size(48, 48),
+              tapTargetSize: MaterialTapTargetSize.padded,
+            ),
+            icon: Icon(darkMode ? Icons.light_mode_rounded : Icons.dark_mode_rounded, size: 20),
+            onPressed: () => ref.read(readingDarkModeProvider.notifier).toggle(),
+          ),
+        IconButton(
+          key: const Key('readingsMoreMenuButton'),
+          tooltip: context.tr('readingsMoreOptions'),
+          style: IconButton.styleFrom(
+            foregroundColor: pal.muted,
+            minimumSize: const Size(48, 48),
+            tapTargetSize: MaterialTapTargetSize.padded,
+          ),
+          icon: const Icon(Icons.more_horiz_rounded, size: 20),
+          onPressed: () => _openMoreMenu(pal, verse: verse),
+        ),
+      ],
+    );
+    return Wrap(
+      alignment: WrapAlignment.spaceBetween,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: 4,
+      runSpacing: 0,
+      children: [tabs, controls],
+    );
+  }
+
+  Widget _buildFontSizeStepButton(
+    OccasionColors pal, {
+    required ({Key key, String label, String tooltip}) meta,
+    required VoidCallback? onPressed,
+  }) {
+    final enabled = onPressed != null;
+    return IconButton(
+      key: meta.key,
+      tooltip: meta.tooltip,
+      padding: EdgeInsets.zero,
+      constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+      style: IconButton.styleFrom(
+        foregroundColor: pal.muted,
+        disabledForegroundColor: pal.muted.withValues(alpha: 0.4),
+        tapTargetSize: MaterialTapTargetSize.padded,
+        minimumSize: const Size(48, 48),
+      ),
+      icon: Text(
+        meta.label,
+        maxLines: 1,
+        softWrap: false,
+        textScaler: MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.35),
+        style: TextStyle(
+          fontSize: 13.5,
+          fontWeight: FontWeight.w700,
+          color: enabled ? pal.muted : pal.muted.withValues(alpha: 0.4),
+          height: 1.1,
+        ),
+      ),
+      onPressed: onPressed,
+    );
+  }
+
+  Widget _buildFontSizeControl(OccasionColors pal, bool isAr, double textScale) {
+    final scalePercent = (textScale * 100).round();
+    final canReset = textScale != 1.0;
+    return Row(
+      key: const Key('fontSizeControl'),
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _buildFontSizeStepButton(
+          pal,
+          meta: (
+            key: const Key('fontSizeMinus'),
+            label: context.tr('readingsFontMinus'),
+            tooltip: context.tr('readingsSmallerText'),
+          ),
+          onPressed: textScale > 0.85
+              ? () => ref.read(readingTextScaleProvider.notifier).decrease()
+              : null,
+        ),
+        Semantics(
+          button: true,
+          enabled: canReset,
+          label: '${context.tr('readingsResetText')} $scalePercent%',
+          excludeSemantics: true,
+          child: InkWell(
+            key: const Key('fontSizeReset'),
+            borderRadius: BorderRadius.circular(4),
+            onTap: canReset
+                ? () => ref.read(readingTextScaleProvider.notifier).reset()
+                : null,
+            child: SizedBox(
+              width: 48,
+              height: 48,
+              child: Center(
+                child: Text(
+                  '$scalePercent%',
+                  maxLines: 1,
+                  softWrap: false,
+                  textScaler: MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.35),
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                    color: canReset ? pal.primary : pal.muted,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+        _buildFontSizeStepButton(
+          pal,
+          meta: (
+            key: const Key('fontSizePlus'),
+            label: context.tr('readingsFontPlus'),
+            tooltip: context.tr('readingsLargerText'),
+          ),
+          onPressed: textScale < 2.0
+              ? () => ref.read(readingTextScaleProvider.notifier).increase()
+              : null,
+        ),
+      ],
     );
   }
 
@@ -1196,51 +1396,14 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
         children: [Icon(icon), Text(label)],
       );
 
-  Widget _buildCollapsibleHeaderSliver(
-    OccasionColors pal,
-    bool isAr,
-    double textScale,
-    String coptic,
-    String todayIso, {
-    bool isTomorrow = false,
-    Verse? verse,
-  }) {
-    return SliverFloatingHeader(
-      child: _buildHeader(
-        context,
-        pal,
-        isAr,
-        textScale,
-        coptic,
-        todayIso,
-        isTomorrow: isTomorrow,
-        verse: verse,
-      ),
-    );
-  }
-
   Widget _buildKatamerosTab(
-    Verse? verse,
     OccasionColors pal,
     bool isAr,
-    double textScale,
-    String coptic,
     double effectiveBodyScale,
-    String todayIso, {
-    bool isTomorrow = false,
-  }) {
-    final sliverHeader = _buildCollapsibleHeaderSliver(
-      pal,
-      isAr,
-      textScale,
-      coptic,
-      todayIso,
-      isTomorrow: isTomorrow,
-      verse: verse,
-    );
-
+    String todayIso,
+  ) {
     if (!_dateValid) {
-      return _buildInvalidDateView(pal, sliverHeader);
+      return _buildInvalidDateView();
     }
 
     if (_isLoading) {
@@ -1248,7 +1411,6 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
         controller: _scrollController,
         scrollCacheExtent: ScrollCacheExtent.pixels(500),
         slivers: [
-          sliverHeader,
           SliverPadding(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
             sliver: SliverToBoxAdapter(
@@ -1271,7 +1433,6 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
         controller: _scrollController,
         scrollCacheExtent: ScrollCacheExtent.pixels(500),
         slivers: [
-          sliverHeader,
           SliverFillRemaining(
             hasScrollBody: false,
             child: Center(
@@ -1311,7 +1472,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     final activeOutlineId =
         outline.isEmpty ? '' : (outlineIds.contains(_activeOutlineId) ? _activeOutlineId! : outline.first.id);
     final headerScale = MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 2.0).scale(16) / 16;
-    final jumpBarExtent = (56.0 + (headerScale - 1.0) * 16.0).ceilToDouble().clamp(56.0, 72.0);
+    final jumpBarExtent = (54.0 + (headerScale - 1.0) * 16.0).ceilToDouble().clamp(54.0, 70.0);
     _currentOutline = outline;
     _currentJumpBarExtent = jumpBarExtent;
 
@@ -1322,7 +1483,6 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
         controller: _scrollController,
         scrollCacheExtent: ScrollCacheExtent.pixels(500),
         slivers: [
-          sliverHeader,
           if (outline.length >= 2)
             SliverPersistentHeader(
               pinned: true,
@@ -1339,7 +1499,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
               ),
             ),
           SliverPadding(
-            padding: EdgeInsets.fromLTRB(16, outline.length >= 2 ? 4 : 8, 16, 24),
+            padding: EdgeInsets.fromLTRB(16, outline.length >= 2 ? 4 : 8, 16, 28),
             sliver: SliverList.builder(
               itemCount: items.length,
               itemBuilder: (context, index) {
@@ -1371,30 +1531,59 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     final canToggle = id != null && item.readingCount > 0;
     final inner = EdgeAccent(
       color: pal.primary,
-      child: ConstrainedBox(constraints: const BoxConstraints(minHeight: 48), child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-        child: Row(children: [
-          Expanded(child: Semantics(header: true, child: Text(item.section.title(isAr),
-              style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: pal.primary)))),
-          if (canToggle && item.isCollapsed)
-            Container(
-              key: ValueKey('sectionCount_$id'), margin: const EdgeInsetsDirectional.only(end: 6),
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-              decoration: BoxDecoration(color: pal.panel, borderRadius: BorderRadius.circular(999), border: Border.all(color: pal.hairline)),
-              child: Text(formatVerseNumber('${item.readingCount}', arabic: isAr),
-                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: pal.primary)),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 48),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          child: Row(children: [
+            Expanded(
+              child: Semantics(
+                header: true,
+                child: Text(
+                  item.section.title(isAr),
+                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: pal.primary),
+                ),
+              ),
             ),
-          if (canToggle) Icon(item.isCollapsed ? Icons.expand_more_rounded : Icons.expand_less_rounded, color: pal.primary),
-        ]),
-      )),
+            if (canToggle && item.isCollapsed)
+              Container(
+                key: ValueKey('sectionCount_$id'),
+                margin: const EdgeInsetsDirectional.only(end: 6),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                decoration: BoxDecoration(color: pal.surfaceAlt, borderRadius: BorderRadius.circular(999)),
+                child: Text(
+                  formatVerseNumber('${item.readingCount}', arabic: isAr),
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: pal.primary),
+                ),
+              ),
+            if (canToggle)
+              Icon(
+                item.isCollapsed ? Icons.expand_more_rounded : Icons.expand_less_rounded,
+                color: pal.primary,
+              ),
+          ]),
+        ),
+      ),
     );
-    return Padding(padding: const EdgeInsets.only(top: 4, bottom: 6), child: ClipRRect(
-      borderRadius: BorderRadius.circular(8),
-      child: Material(color: pal.surface, child: canToggle
-          ? Semantics(button: true, expanded: !item.isCollapsed,
-              child: InkWell(key: ValueKey('sectionToggle_$id'), onTap: () => _toggleSection(id), child: inner))
-          : inner),
-    ));
+    return Padding(
+      padding: const EdgeInsets.only(top: 12, bottom: 2),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(6),
+        child: DecoratedBox(
+          decoration: BoxDecoration(border: Border(bottom: BorderSide(color: pal.primary.withValues(alpha: 0.25)))),
+          child: Material(
+            color: Colors.transparent,
+            child: canToggle
+                ? Semantics(
+                    button: true,
+                    expanded: !item.isCollapsed,
+                    child: InkWell(key: ValueKey('sectionToggle_$id'), onTap: () => _toggleSection(id), child: inner),
+                  )
+                : inner,
+          ),
+        ),
+      ),
+    );
   }
 
   Widget _buildKatamerosItemWidget(_KatamerosItem item, OccasionColors pal, bool isAr) {
@@ -1402,54 +1591,41 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
       key: item.key,
       child: switch (item) {
         _CommemorationItem(:final title) => Padding(
-            padding: const EdgeInsets.only(bottom: 10),
-            child: Container(
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(
-                color: pal.panel,
-                borderRadius: BorderRadius.circular(kPanelRadius),
-                border: Border.all(color: pal.ornamentLine),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    context.tr('readingsCommemoration'),
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w800,
-                      color: pal.goldText,
+            padding: const EdgeInsets.only(top: 6, bottom: 6),
+            child: DecoratedBox(
+              decoration: BoxDecoration(border: Border(bottom: BorderSide(color: pal.hairline.withValues(alpha: 0.5)))),
+              child: Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: Wrap(
+                  spacing: 6,
+                  runSpacing: 2,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text(
+                      '${context.tr('readingsCommemoration')}:',
+                      style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: pal.goldText),
                     ),
-                  ),
-                  const SizedBox(height: 4),
-                  Semantics(
-                    header: true,
-                    child: Text(
-                      title,
-                      style: TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.bold,
-                        color: pal.primary,
-                        height: 1.4,
+                    Semantics(
+                      header: true,
+                      child: Text(
+                        title,
+                        style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: pal.primary, height: 1.45),
                       ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           ),
         _SectionHeaderItem() => _buildSectionHeader(item, pal, isAr),
-        _ReadingCardItem(:final sectionKey, :final readingIndex, :final reading) => Padding(
-            padding: const EdgeInsets.only(bottom: 10),
-            child: _buildReadingCard(
-              reading,
-              pal,
-              isAr,
-              copyKey: ValueKey('copyPassage_${sectionKey}_$readingIndex'),
-            ),
+        _ReadingCardItem(:final sectionKey, :final readingIndex, :final reading) => _buildReadingCard(
+            reading,
+            pal,
+            isAr,
+            cardKey: ValueKey('readingPassage_${sectionKey}_$readingIndex'),
           ),
         _AttributionItem() => Padding(
-            padding: const EdgeInsets.symmetric(vertical: 12),
+            padding: const EdgeInsets.symmetric(vertical: 16),
             child: Text(
               context.tr('katamerosCredit'),
               textAlign: TextAlign.center,
@@ -1464,11 +1640,14 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     ReadingItem item,
     OccasionColors pal,
     bool isAr, {
-    required Key copyKey,
+    required Key cardKey,
   }) {
     final refStr = item.reference(isAr);
+    final formattedRef = refStr.isNotEmpty ? formatBidiScriptureRef(refStr, isRtl: item.isReferenceRtl(isAr)) : '';
+    final title = item.title(isAr);
+    final menuTitle = formattedRef.isNotEmpty ? '$title — $formattedRef' : title;
     final copyPayload = formatPassageShareText(
-      title: item.title(isAr),
+      title: title,
       ref: refStr,
       intro: item.intro(isAr),
       text: item.text(isAr),
@@ -1477,28 +1656,47 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
       english: !isAr,
     );
     return ReadingPassageCard(
+      key: cardKey,
       item: item,
-      formattedRef: refStr.isNotEmpty ? formatBidiScriptureRef(refStr, isRtl: item.isReferenceRtl(isAr)) : '',
+      formattedRef: formattedRef,
       pal: pal,
       isAr: isAr,
       spacing: ref.read(readingSpacingProvider),
-      copyKey: copyKey,
-      copyLabel: context.tr('copy'),
-      onCopy: () => copyTextWithFeedback(
+      actionsHint: context.tr('readingsPassageActionsHint'),
+      onTapSurface: _restoreControlsOnTap,
+      onOpenMenu: () => showReadingPassageMenu(
         context,
-        text: copyPayload,
-        copiedMessage: context.tr('copied'),
-        copyFailedMessage: context.tr('passageCopyFailed'),
+        pal: pal,
+        labels: (
+          title: menuTitle,
+          share: context.tr('readingsShare'),
+          copy: context.tr('copy'),
+        ),
+        actions: (
+          onShare: () => shareOrCopy(
+            context,
+            title: menuTitle,
+            shareText: copyPayload,
+            copyText: copyPayload,
+            copiedMessage: context.tr('copied'),
+            copyFailedMessage: context.tr('passageCopyFailed'),
+          ),
+          onCopy: () => copyTextWithFeedback(
+            context,
+            text: copyPayload,
+            copiedMessage: context.tr('copied'),
+            copyFailedMessage: context.tr('passageCopyFailed'),
+          ),
+        ),
       ),
     );
   }
 
-  Widget _buildInvalidDateView(OccasionColors pal, Widget sliverHeader) {
+  Widget _buildInvalidDateView() {
     return CustomScrollView(
       controller: _scrollController,
       scrollCacheExtent: ScrollCacheExtent.pixels(500),
       slivers: [
-        sliverHeader,
         SliverFillRemaining(
           hasScrollBody: false,
           child: Center(
@@ -1528,31 +1726,17 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     Verse? verse,
     OccasionColors pal,
     bool isAr,
-    double textScale,
-    String coptic,
-    double effectiveBodyScale,
-    String todayIso, {
-    bool isTomorrow = false,
+    double effectiveBodyScale, {
     bool versesLoading = false,
   }) {
-    final sliverHeader = _buildCollapsibleHeaderSliver(
-      pal,
-      isAr,
-      textScale,
-      coptic,
-      todayIso,
-      isTomorrow: isTomorrow,
-      verse: verse,
-    );
     if (!_dateValid) {
-      return _buildInvalidDateView(pal, sliverHeader);
+      return _buildInvalidDateView();
     }
     if (verse == null || versesLoading) {
       return CustomScrollView(
         controller: _scrollController,
         scrollCacheExtent: ScrollCacheExtent.pixels(500),
         slivers: [
-          sliverHeader,
           SliverFillRemaining(
             hasScrollBody: false,
             child: MediaQuery(
@@ -1584,7 +1768,6 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
       controller: _scrollController,
       scrollCacheExtent: ScrollCacheExtent.pixels(500),
       slivers: [
-        sliverHeader,
         SliverPadding(
           padding: const EdgeInsets.all(20),
           sliver: SliverToBoxAdapter(
@@ -1597,13 +1780,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
                   constraints: const BoxConstraints(maxWidth: 600),
                   child: Container(
                     key: const Key('dailyVerseCard'),
-                    padding: const EdgeInsets.all(24),
-                    decoration: BoxDecoration(
-                      color: pal.panel,
-                      borderRadius: BorderRadius.circular(kPanelRadius),
-                      border: Border.all(color: pal.ornamentLine),
-                      boxShadow: pal.panelShadow,
-                    ),
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 24),
                     child: SelectionArea(
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
@@ -1616,28 +1793,20 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
                             textAlign: TextAlign.center,
                             textDirection: verseDir,
                             style: TextStyle(
-                              fontSize: 18.5,
-                              height: 1.7,
+                              fontSize: 19,
+                              height: 1.9,
                               fontWeight: FontWeight.bold,
                               color: pal.primary,
                             ),
                           ),
-                          const SizedBox(height: 16),
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-                            decoration: BoxDecoration(
-                              color: pal.surface,
-                              borderRadius: BorderRadius.circular(999),
-                              border: Border.all(color: pal.hairline),
-                            ),
-                            child: Text(
-                              formatBidiScriptureRef(disp.ref, isRtl: disp.rtl),
-                              textDirection: verseDir,
-                              style: TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w600,
-                                color: pal.ink,
-                              ),
+                          const SizedBox(height: 14),
+                          Text(
+                            formatBidiScriptureRef(disp.ref, isRtl: disp.rtl),
+                            textDirection: verseDir,
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w600,
+                              color: pal.goldText,
                             ),
                           ),
                         ],
