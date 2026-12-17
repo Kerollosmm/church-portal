@@ -193,6 +193,19 @@ GoRoute _adminRoute() => GoRoute(
       },
     );
 
+class _RouteLocationTracker {
+  String? _current;
+  String? _prior;
+
+  String? record(String location) {
+    if (_current != location) {
+      _prior = _current;
+      _current = location;
+    }
+    return _prior;
+  }
+}
+
 Widget _notFound(BuildContext context, GoRouterState state, {required bool web, String? priorLocation}) {
   setDocumentRouteMeta(path: state.uri.path, indexable: false, title: context.documentTitle(context.tr('notFound')));
   return AppShell(
@@ -217,7 +230,7 @@ GoRouter buildAppRouter(Ref ref, {bool? isWeb, String initialLocation = '/'}) {
   WidgetsBinding.instance.addObserver(platformNav);
   ref.onDispose(() => WidgetsBinding.instance.removeObserver(platformNav));
   Uri? lastSyncedUri;
-  String? lastShellLocation;
+  final locationTracker = _RouteLocationTracker();
   return GoRouter(
     navigatorKey: rootNavigatorKey,
     initialLocation: initialLocation,
@@ -251,11 +264,14 @@ GoRouter buildAppRouter(Ref ref, {bool? isWeb, String initialLocation = '/'}) {
     routes: [
       ShellRoute(
         builder: (context, state, child) {
-          lastShellLocation = state.uri.toString();
+          final fullLocation = state.uri.toString();
+          final priorLocation = locationTracker.record(fullLocation);
           return AppShell(
             location: state.uri.path,
-            fullLocation: state.uri.toString(),
+            fullLocation: fullLocation,
             isWeb: web ? null : false,
+            preserveBackHistory: priorLocation != null,
+            priorLocation: priorLocation,
             child: child,
           );
         },
@@ -405,7 +421,12 @@ GoRouter buildAppRouter(Ref ref, {bool? isWeb, String initialLocation = '/'}) {
       ),
       if (web && _adminCompiledIn) _adminRoute(),
     ],
-    errorBuilder: (c, s) => _notFound(c, s, web: web, priorLocation: lastShellLocation),
+    errorBuilder: (c, s) => _notFound(
+      c,
+      s,
+      web: web,
+      priorLocation: locationTracker.record(s.uri.toString()),
+    ),
   );
 }
 

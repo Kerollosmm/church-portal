@@ -18,6 +18,7 @@ import 'package:church_portal/ui/pages/mass_schedule_page.dart';
 import 'package:church_portal/ui/widgets/app_shell.dart';
 import 'package:church_portal/ui/widgets/cards.dart';
 import 'package:church_portal/ui/widgets/today_widgets.dart';
+import 'package:flutter/semantics.dart' show SemanticsAction;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
@@ -512,6 +513,162 @@ void main() {
       expect(find.byKey(const Key('copticDateLink')), findsNothing);
       expect(find.byKey(const Key('heroVerseReadingsLink')), findsNothing);
       expect(find.byKey(const Key('readKatamerosButton')), findsNothing);
+    });
+  });
+
+  group('P18-8b CodeRabbit follow-up fixes', () {
+    testWidgets('MassSchedulePage renders all announced upcoming empty seasons and their programmes', (tester) async {
+      tester.view.physicalSize = const Size(1280, 1800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      final firstEmpty = Season(
+        id: 'empty-1',
+        key: 'empty_1',
+        nameAr: 'موسم أول',
+        nameEn: 'First Season',
+        startsAt: CairoTime.at(2026, 7, 1),
+        endsAt: CairoTime.at(2026, 7, 5),
+      );
+      final secondEmpty = Season(
+        id: 'empty-2',
+        key: 'empty_2',
+        nameAr: 'موسم ثاني',
+        nameEn: 'Second Season',
+        startsAt: CairoTime.at(2026, 8, 1),
+        endsAt: CairoTime.at(2026, 8, 5),
+        program: const ProgramInfo(topicAr: 'موضوع الموسم الثاني', topicEn: 'Second Season Topic'),
+      );
+      final router = _simpleRouter('/mass-schedule?season=1', {
+        '/mass-schedule': (state) => MassSchedulePage(initialSeason: state.uri.queryParameters['season']),
+      });
+      await tester.pumpWidget(ProviderScope(
+        key: UniqueKey(),
+        overrides: [
+          repositoryProvider.overrideWithValue(SeedRepository(SeedData(const {}))),
+          settingsProvider.overrideWithValue(const AsyncData(_church)),
+          featuresStreamProvider.overrideWithValue(const AsyncData(FeatureSettings.defaults)),
+          nowProvider.overrideWithValue(AsyncData(_now)),
+          liturgiesProvider.overrideWithValue(const AsyncData([])),
+          seasonsProvider.overrideWithValue(AsyncData([firstEmpty, secondEmpty])),
+          customPagesProvider.overrideWithValue(const AsyncData(<CustomPage>[])),
+        ],
+        child: MaterialApp.router(
+          locale: const Locale('en'),
+          supportedLocales: const [Locale('ar'), Locale('en')],
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          theme: buildTheme(const Locale('en')),
+          routerConfig: router,
+        ),
+      ));
+      await tester.pumpAndSettle();
+      expect(
+        {
+          'first': find.text('First Season').evaluate().isNotEmpty,
+          'second': find.text('Second Season').evaluate().isNotEmpty,
+          'topic': find.textContaining('Second Season Topic').evaluate().isNotEmpty,
+          'notice': find.byKey(const Key('noCurrentSeasons')).evaluate().length,
+        },
+        {'first': true, 'second': true, 'topic': true, 'notice': 1},
+      );
+    });
+
+    testWidgets('LiturgyCard shares season=0 for regular and season=1 for seasonal liturgies', (tester) async {
+      final router = _simpleRouter('/mass-schedule', {
+        '/mass-schedule': (_) => ListView(children: [
+              const LiturgyCard(liturgy: _wedMass),
+              LiturgyCard(liturgy: _seasonalWed, season: _apostlesSeason),
+            ]),
+      });
+      await tester.pumpWidget(_routedApp(router: router, locale: const Locale('en')));
+      await tester.pumpAndSettle();
+
+      final regularCopied = await _captureClipboardCopy(tester, find.byKey(const ValueKey('liturgyShare-wed-mass')));
+      final seasonalCopied = await _captureClipboardCopy(tester, find.byKey(const ValueKey('liturgyShare-ap-wed')));
+      expect(
+        {
+          'regular': regularCopied.contains('/mass-schedule?season=0&highlight=wed-mass&lang=en'),
+          'seasonal': seasonalCopied.contains('/mass-schedule?season=1&highlight=ap-wed&lang=en'),
+        },
+        {'regular': true, 'seasonal': true},
+      );
+    });
+
+    testWidgets('TopUtilityBar exposes semantic tap action only when /readings is enabled', (tester) async {
+      final semHandle = tester.ensureSemantics();
+      try {
+        final router = _simpleRouter('/', {
+          '/': (_) => const TopUtilityBar(location: '/'),
+          '/readings/:date': (state) => Text('SEM_READINGS:${state.pathParameters['date']}'),
+        });
+        await tester.pumpWidget(_routedApp(router: router));
+        await tester.pumpAndSettle();
+
+        final enabledNode = tester.getSemantics(find.byKey(const Key('copticDateLink')));
+        expect(enabledNode.getSemanticsData().hasAction(SemanticsAction.tap), isTrue);
+        tester.semantics.tap(find.semantics.byAction(SemanticsAction.tap));
+        await tester.pumpAndSettle();
+        expect(find.text('SEM_READINGS:2026-06-03'), findsOneWidget);
+
+        final disabledRouter = _simpleRouter('/', {'/': (_) => const TopUtilityBar(location: '/')});
+        await tester.pumpWidget(_routedApp(
+          router: disabledRouter,
+          env: (now: null, features: const _ReadingsDisabledFeatures()),
+        ));
+        await tester.pumpAndSettle();
+        final disabledNode = tester.getSemantics(find.byKey(const Key('copticDateLabel')));
+        expect(disabledNode.getSemanticsData().hasAction(SemanticsAction.tap), isFalse);
+      } finally {
+        semHandle.dispose();
+      }
+    });
+
+    testWidgets('TopEventCard shares DayEvent occurrence date instead of next liturgical day after 18:00', (tester) async {
+      final eveningNow = CairoTime.at(2026, 6, 3, 19 * 60); // 19:00 Cairo -> liturgical day is June 4
+      final dayEvent = DayEvent(
+        id: 'ev-eve',
+        titleAr: 'نهضة مسائية',
+        titleEn: 'Evening Revival',
+        date: CairoTime.at(2026, 6, 3),
+        endDate: CairoTime.at(2026, 6, 3),
+        start: '18:00',
+        end: '20:00',
+      );
+      final router1 = _simpleRouter('/', {'/': (_) => const TopEventCard()});
+      await tester.pumpWidget(_routedApp(
+        router: router1,
+        locale: const Locale('en'),
+        env: (now: eveningNow, features: FeatureSettings.defaults),
+        overrides: [
+          topEventProvider.overrideWithValue(
+            TopEvent(kind: TopEventKind.church, titleAr: dayEvent.titleAr, titleEn: dayEvent.titleEn, event: dayEvent),
+          ),
+        ],
+      ));
+      await tester.pumpAndSettle();
+      final eventShared = await _captureClipboardCopy(tester, find.byKey(const Key('topEventShareButton')));
+
+      final router2 = _simpleRouter('/', {'/': (_) => const TopEventCard()});
+      await tester.pumpWidget(_routedApp(
+        router: router2,
+        locale: const Locale('en'),
+        env: (now: eveningNow, features: FeatureSettings.defaults),
+        overrides: [
+          topEventProvider.overrideWithValue(
+            const TopEvent(kind: TopEventKind.feast, titleAr: 'عيد', titleEn: 'Feast Day'),
+          ),
+        ],
+      ));
+      await tester.pumpAndSettle();
+      final feastShared = await _captureClipboardCopy(tester, find.byKey(const Key('topEventShareButton')));
+
+      expect(
+        {
+          'eventUsesJune3': eventShared.contains('3 Jun 2026'),
+          'eventNotJune4': !eventShared.contains('4 Jun 2026'),
+          'feastUsesJune4': feastShared.contains('4 Jun 2026'),
+        },
+        {'eventUsesJune3': true, 'eventNotJune4': true, 'feastUsesJune4': true},
+      );
     });
   });
 }

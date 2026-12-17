@@ -584,8 +584,10 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       );
     }
     final totalHits = groups.fold<int>(0, (sum, g) => sum + g.items.length);
-    final effectiveKind =
-        groups.length >= 2 && _selectedKind != null && groups.any((g) => g.kind == _selectedKind) ? _selectedKind : null;
+    if (_selectedKind != null && !groups.any((g) => g.kind == _selectedKind)) {
+      _selectedKind = null;
+    }
+    final effectiveKind = groups.length >= 2 ? _selectedKind : null;
     final visibleGroups =
         effectiveKind == null ? groups : [for (final g in groups) if (g.kind == effectiveKind) g];
     final visibleHits = visibleGroups.fold<int>(0, (sum, g) => sum + g.items.length);

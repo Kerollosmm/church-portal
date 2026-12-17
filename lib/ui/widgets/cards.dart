@@ -122,7 +122,9 @@ DateTime? nextLiturgyOccurrence(
 String _liturgyTimeText(BuildContext context, String start, String end) =>
     context.isAr ? formatRangeArabic(start, end) : formatRangeLatin(start, end);
 
-String _liturgySharePath(Liturgy l) => l.seasonKey != null ? '/mass-schedule?season=1' : '/mass-schedule';
+String _liturgySharePath(Liturgy l) => l.seasonKey != null ? '/mass-schedule?season=1' : '/mass-schedule?season=0';
+
+String _liturgyTargetPath(Liturgy l) => '${_liturgySharePath(l)}&highlight=${Uri.encodeQueryComponent(l.id)}';
 
 class CompactShareButton extends StatelessWidget {
   final String title;
@@ -367,7 +369,7 @@ class _LiturgyCardState extends ConsumerState<LiturgyCard> {
       final cal = !hasCalendar ? null : liturgyCalendarData(
         context, l,
         schedule: (startsAt: next, endsAt: calendarEndsAt(next, startMinutes: l.startMinutes!, endMinutes: l.endMinutes), recurUntil: effectiveRecurUntil),
-        target: (location: calendarLocation(context, settings, place: servicePlace(context, f.programOptions, l)), path: null),
+        target: (location: calendarLocation(context, settings, place: servicePlace(context, f.programOptions, l)), path: _liturgyTargetPath(l)),
       );
       showEventCardMenu(context, title: title, calendar: cal, onShare: shareLiturgy);
     }
@@ -707,7 +709,7 @@ class NextMassCard extends ConsumerWidget {
       final calendarData = liturgyCalendarData(
         context, n.liturgy,
         schedule: (startsAt: n.start, endsAt: n.end, recurUntil: recurUntil),
-        target: (location: calendarLocation(context, contactSettings, place: placeText), path: '$sharePath${sharePath.contains('?') ? '&' : '?'}highlight=${Uri.encodeQueryComponent(n.liturgy.id)}'),
+        target: (location: calendarLocation(context, contactSettings, place: placeText), path: _liturgyTargetPath(n.liturgy)),
       );
       children.add(Padding(
         padding: const EdgeInsets.only(top: 8),
