@@ -197,11 +197,13 @@ void main() {
     await tester.pumpWidget(_buildReadingsApp(locale: const Locale('ar'), initialTab: 'verse'));
     await tester.pumpAndSettle();
 
-    expect(find.byIcon(Icons.chat_rounded), findsOneWidget);
-    expect(find.byIcon(Icons.share_rounded), findsOneWidget);
     expect(find.byKey(const Key('dailyVerseCard')), findsOneWidget);
     expect(find.byKey(const Key('shareVerseButton')), findsNothing);
     expect(find.byKey(const Key('verseWhatsappShare')), findsNothing);
+    await tester.tap(find.byKey(const Key('readingsMoreMenuButton')));
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.chat_rounded), findsOneWidget);
+    expect(find.byIcon(Icons.share_rounded), findsOneWidget);
   });
 
   testWidgets('jump bar chips are >= 44dp tall, show end-edge fade on overflow, and clear jumped headings',

@@ -2,8 +2,22 @@ import 'package:flutter/services.dart' show HardwareKeyboard, KeyDownEvent, Logi
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/theme.dart';
+import '../../domain/coptic_feasts.dart' show copticFastOn;
 import '../../domain/occasion_theme.dart' show ThemePalette;
 import '../../domain/readings.dart';
+
+/// Concise fasting status for the slim `/readings` top status line (ADR-226).
+({String label, bool isFasting}) formatReadingsFastStatus(
+  DateTime date, {
+  required bool isAr,
+  required String nonFastingLabel,
+  required String weeklyFastLabel,
+}) {
+  final fast = copticFastOn(date);
+  if (fast == null) return (label: nonFastingLabel, isFasting: false);
+  if (fast.en.contains('weekly')) return (label: weeklyFastLabel, isFasting: true);
+  return (label: isAr ? fast.ar : fast.en, isFasting: true);
+}
 
 /// High-contrast warm dark palette for local `/readings` dark mode (ADR-220; WCAG AA, zero violet).
 const OccasionColors kDarkReadingColors = OccasionColors(
@@ -63,7 +77,7 @@ Widget _buildHorizontalEdgeFade({
     end: isEnd ? 0 : null,
     top: 0,
     bottom: 0,
-    width: 40,
+    width: 36,
     child: IgnorePointer(
       child: DecoratedBox(
         key: key,
@@ -81,88 +95,6 @@ Widget _buildHorizontalEdgeFade({
       ),
     ),
   );
-}
-
-/// Horizontal scrollable strip with bidirectional edge fades matching [_ReadingsJumpBarStrip].
-class ReadingsFadeScrollStrip extends StatefulWidget {
-  final String keyPrefix;
-  final OccasionColors pal;
-  final Widget child;
-
-  const ReadingsFadeScrollStrip({
-    super.key,
-    required this.keyPrefix,
-    required this.pal,
-    required this.child,
-  });
-
-  @override
-  State<ReadingsFadeScrollStrip> createState() => _ReadingsFadeScrollStripState();
-}
-
-class _ReadingsFadeScrollStripState extends State<ReadingsFadeScrollStrip> {
-  final ScrollController _controller = ScrollController();
-  bool _showStartFade = false;
-  bool _showEndFade = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _controller.addListener(_updateFades);
-    WidgetsBinding.instance.addPostFrameCallback((_) => _updateFades());
-  }
-
-  @override
-  void didUpdateWidget(ReadingsFadeScrollStrip oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    WidgetsBinding.instance.addPostFrameCallback((_) => _updateFades());
-  }
-
-  @override
-  void dispose() {
-    _controller.removeListener(_updateFades);
-    _controller.dispose();
-    super.dispose();
-  }
-
-  void _updateFades() {
-    if (!mounted || !_controller.hasClients) return;
-    final pos = _controller.position;
-    final canScrollStart = pos.maxScrollExtent > 2.0 && pos.pixels > 2.0;
-    final canScrollEnd = pos.maxScrollExtent > 2.0 && pos.pixels < pos.maxScrollExtent - 2.0;
-    if (canScrollStart != _showStartFade || canScrollEnd != _showEndFade) {
-      setState(() {
-        _showStartFade = canScrollStart;
-        _showEndFade = canScrollEnd;
-      });
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final pal = widget.pal;
-    return Stack(
-      children: [
-        NotificationListener<ScrollMetricsNotification>(
-          onNotification: (_) {
-            _updateFades();
-            return false;
-          },
-          child: SingleChildScrollView(
-            key: Key('${widget.keyPrefix}Scroll'),
-            controller: _controller,
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsetsDirectional.only(end: 12),
-            child: widget.child,
-          ),
-        ),
-        if (_showStartFade)
-          _buildHorizontalEdgeFade(isEnd: false, pal: pal, key: Key('${widget.keyPrefix}StartFade')),
-        if (_showEndFade)
-          _buildHorizontalEdgeFade(isEnd: true, pal: pal, key: Key('${widget.keyPrefix}EndFade')),
-      ],
-    );
-  }
 }
 
 /// Pinned horizontal jump bar for Katameros liturgical sections and key sub-readings.
@@ -217,7 +149,7 @@ class ReadingsSectionJumpBarDelegate extends SliverPersistentHeaderDelegate {
                 ),
               ),
             ),
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 3),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
             child: Center(
               child: ConstrainedBox(
                 constraints: BoxConstraints(maxWidth: maxWidth),
@@ -380,7 +312,7 @@ class _ReadingsJumpBarStripState extends State<_ReadingsJumpBarStrip> {
               child: ConstrainedBox(
                 constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
                 child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 5),
+                  padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 3),
                   child: Center(
                     widthFactor: 1.0,
                     child: Text(
@@ -388,7 +320,7 @@ class _ReadingsJumpBarStripState extends State<_ReadingsJumpBarStrip> {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        fontSize: 13,
+                        fontSize: 12.5,
                         fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
                         color: selected ? pal.onPrimary : pal.ink,
                       ),
@@ -467,12 +399,30 @@ KeyEventResult _handlePassageMenuKey(FocusNode node, KeyEvent event, VoidCallbac
   return KeyEventResult.ignored;
 }
 
-/// Opens a themed compact bottom sheet with Share and Copy actions for a reading passage (ADR-226).
-void showReadingPassageMenu(
+/// Single menu item rendered in `/readings` bottom sheets (`«⋯»` menu and passage menu).
+class ReadingsMenuAction {
+  final Key key;
+  final IconData icon;
+  final String label;
+  final Color? iconColor;
+  final VoidCallback onTap;
+
+  const ReadingsMenuAction({
+    required this.key,
+    required this.icon,
+    required this.label,
+    this.iconColor,
+    required this.onTap,
+  });
+}
+
+/// Opens a themed, accessible bottom sheet for `/readings` actions (ADR-226).
+void showReadingsActionSheet(
   BuildContext context, {
   required OccasionColors pal,
-  required ({String title, String share, String copy}) labels,
-  required ({VoidCallback onShare, VoidCallback onCopy}) actions,
+  required Key sheetKey,
+  String? title,
+  required List<ReadingsMenuAction> actions,
 }) {
   showModalBottomSheet<void>(
     context: context,
@@ -480,58 +430,57 @@ void showReadingPassageMenu(
     backgroundColor: pal.surface,
     builder: (sheetCtx) => Theme(
       data: buildReadingsTheme(sheetCtx, pal, isLocalDark: pal.dark),
-      child: _ReadingPassageMenuSheet(
-        pal: pal,
-        labels: labels,
-        actions: actions,
-      ),
+      child: _ReadingsActionSheet(pal: pal, sheetKey: sheetKey, title: title, actions: actions),
     ),
   );
 }
 
-class _ReadingPassageMenuSheet extends StatelessWidget {
+class _ReadingsActionSheet extends StatelessWidget {
   final OccasionColors pal;
-  final ({String title, String share, String copy}) labels;
-  final ({VoidCallback onShare, VoidCallback onCopy}) actions;
+  final Key sheetKey;
+  final String? title;
+  final List<ReadingsMenuAction> actions;
 
-  const _ReadingPassageMenuSheet({
+  const _ReadingsActionSheet({
     required this.pal,
-    required this.labels,
+    required this.sheetKey,
+    this.title,
     required this.actions,
   });
 
-  Widget _tile(BuildContext ctx, Key key, IconData icon, String label, VoidCallback onTap) => ListTile(
-        key: key,
+  Widget _tile(BuildContext ctx, ReadingsMenuAction a) => ListTile(
+        key: a.key,
         minTileHeight: 52,
-        leading: Icon(icon, color: pal.primary),
-        title: Text(label, style: TextStyle(color: pal.ink, fontWeight: FontWeight.w600)),
+        leading: Icon(a.icon, color: a.iconColor ?? pal.primary),
+        title: Text(a.label, style: TextStyle(color: pal.ink, fontWeight: FontWeight.w600)),
         onTap: () {
           Navigator.of(ctx).pop();
-          onTap();
+          a.onTap();
         },
       );
 
   @override
   Widget build(BuildContext context) {
+    final heading = title;
     return SafeArea(
       child: Column(
-        key: const Key('readingPassageMenu'),
+        key: sheetKey,
         mainAxisSize: MainAxisSize.min,
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 6),
-            child: Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: Text(
-                labels.title,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontWeight: FontWeight.w800, color: pal.primary),
+          if (heading != null && heading.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 6),
+              child: Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: Text(
+                  heading,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontWeight: FontWeight.w800, color: pal.primary),
+                ),
               ),
             ),
-          ),
-          _tile(context, const Key('passageMenuShare'), Icons.share_rounded, labels.share, actions.onShare),
-          _tile(context, const Key('passageMenuCopy'), Icons.copy_rounded, labels.copy, actions.onCopy),
+          for (final a in actions) _tile(context, a),
           const SizedBox(height: 8),
         ],
       ),
@@ -539,7 +488,35 @@ class _ReadingPassageMenuSheet extends StatelessWidget {
   }
 }
 
-/// Card displaying a single Katameros reading passage with an accessible long-press actions menu.
+/// Opens a themed compact bottom sheet with Share and Copy actions for a reading passage (ADR-226).
+void showReadingPassageMenu(
+  BuildContext context, {
+  required OccasionColors pal,
+  required ({String title, String share, String copy}) labels,
+  required ({VoidCallback onShare, VoidCallback onCopy}) actions,
+}) =>
+    showReadingsActionSheet(
+      context,
+      pal: pal,
+      sheetKey: const Key('readingPassageMenu'),
+      title: labels.title,
+      actions: [
+        ReadingsMenuAction(
+          key: const Key('passageMenuShare'),
+          icon: Icons.share_rounded,
+          label: labels.share,
+          onTap: actions.onShare,
+        ),
+        ReadingsMenuAction(
+          key: const Key('passageMenuCopy'),
+          icon: Icons.copy_rounded,
+          label: labels.copy,
+          onTap: actions.onCopy,
+        ),
+      ],
+    );
+
+/// Borderless editorial reading passage with accessible long-press actions menu (ADR-226).
 class ReadingPassageCard extends StatelessWidget {
   final ReadingItem item;
   final String formattedRef;
@@ -548,6 +525,7 @@ class ReadingPassageCard extends StatelessWidget {
   final ReadingSpacing spacing;
   final String actionsHint;
   final VoidCallback? onOpenMenu;
+  final VoidCallback? onTapSurface;
 
   const ReadingPassageCard({
     super.key,
@@ -558,12 +536,13 @@ class ReadingPassageCard extends StatelessWidget {
     this.spacing = ReadingSpacing.paragraph,
     this.actionsHint = '',
     this.onOpenMenu,
+    this.onTapSurface,
   });
 
   Widget _buildHeader() {
     return Wrap(
-      spacing: 8,
-      runSpacing: 6,
+      spacing: 10,
+      runSpacing: 4,
       alignment: WrapAlignment.spaceBetween,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
@@ -572,27 +551,20 @@ class ReadingPassageCard extends StatelessWidget {
           child: Text(
             item.title(isAr),
             style: TextStyle(
-              fontSize: 14.5,
-              fontWeight: FontWeight.bold,
+              fontSize: 15.5,
+              fontWeight: FontWeight.w700,
               color: pal.primary,
             ),
           ),
         ),
         if (formattedRef.isNotEmpty)
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
-            decoration: BoxDecoration(
-              color: pal.surfaceAlt,
-              borderRadius: BorderRadius.circular(999),
-            ),
-            child: Text(
-              formattedRef,
-              textDirection: item.isReferenceRtl(isAr) ? TextDirection.rtl : TextDirection.ltr,
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
-                color: pal.ink,
-              ),
+          Text(
+            formattedRef,
+            textDirection: item.isReferenceRtl(isAr) ? TextDirection.rtl : TextDirection.ltr,
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+              color: pal.goldText,
             ),
           ),
       ],
@@ -600,16 +572,17 @@ class ReadingPassageCard extends StatelessWidget {
   }
 
   Widget _buildItalicNote(String note, {required bool isRtl}) {
+    final noteColor = pal.dark ? pal.script : pal.goldText;
     return Padding(
-      padding: const EdgeInsets.only(top: 8),
+      padding: const EdgeInsets.only(top: 6),
       child: Text(
         note,
         textDirection: isRtl ? TextDirection.rtl : TextDirection.ltr,
         style: TextStyle(
-          fontSize: 13,
+          fontSize: 13.5,
           fontStyle: FontStyle.italic,
-          color: pal.muted,
-          height: 1.4,
+          color: noteColor,
+          height: 1.55,
         ),
       ),
     );
@@ -625,10 +598,10 @@ class ReadingPassageCard extends StatelessWidget {
     final dir = item.isTextRtl(isAr) ? TextDirection.rtl : TextDirection.ltr;
     final verses = parseReadingVerses(item, isAr: isAr);
     final isLine = spacing == ReadingSpacing.line;
-    final bodyStyle = TextStyle(fontSize: 15.5, height: isLine ? 2.05 : 1.85, color: pal.ink);
+    final bodyStyle = TextStyle(fontSize: 16.5, height: isLine ? 2.1 : 1.9, color: pal.ink);
     final numStyle = TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: pal.goldText);
     if (!verses.any((v) => v.number != null && v.number!.isNotEmpty) && verses.length <= 1) {
-      return Text(rawText, textDirection: dir, style: bodyStyle.copyWith(height: isLine ? 2.1 : 1.85));
+      return Text(rawText, textDirection: dir, style: bodyStyle.copyWith(height: isLine ? 2.15 : 1.9));
     }
     if (isLine) {
       return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -642,17 +615,18 @@ class ReadingPassageCard extends StatelessWidget {
     return Text.rich(TextSpan(style: bodyStyle, children: [for (var i = 0; i < verses.length; i++) _verseSpan(verses[i], numStyle, sep: i > 0)]), textDirection: dir);
   }
 
-  Widget _buildCardSurface(Widget content, {bool focused = false}) {
+  Widget _buildReadingSurface(Widget content, {bool focused = false}) {
+    final decoration = focused
+        ? BoxDecoration(
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: pal.primary, width: 2.0),
+          )
+        : BoxDecoration(
+            border: Border(bottom: BorderSide(color: pal.hairline.withValues(alpha: 0.6))),
+          );
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-      decoration: BoxDecoration(
-        color: pal.surface,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(
-          color: focused ? pal.primary : pal.controlBorder,
-          width: focused ? 2.0 : 1.0,
-        ),
-      ),
+      padding: EdgeInsets.fromLTRB(focused ? 8 : 0, 12, focused ? 8 : 0, 16),
+      decoration: decoration,
       child: content,
     );
   }
@@ -673,7 +647,7 @@ class ReadingPassageCard extends StatelessWidget {
         if (intro.isNotEmpty) _buildItalicNote(intro, isRtl: item.isIntroRtl(isAr)),
         if (text.isNotEmpty)
           Padding(
-            padding: const EdgeInsets.only(top: 8),
+            padding: const EdgeInsets.only(top: 10),
             child: _buildPassageBody(text),
           ),
         if (conclusion.isNotEmpty) _buildItalicNote(conclusion, isRtl: item.isConclusionRtl(isAr)),
@@ -681,7 +655,7 @@ class ReadingPassageCard extends StatelessWidget {
     );
 
     if (cb == null) {
-      return _buildCardSurface(SelectionArea(child: body));
+      return _buildReadingSurface(SelectionArea(child: body));
     }
 
     return Semantics(
@@ -697,9 +671,10 @@ class ReadingPassageCard extends StatelessWidget {
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
                 excludeFromSemantics: true,
+                onTap: onTapSurface,
                 onLongPress: cb,
                 onSecondaryTap: cb,
-                child: _buildCardSurface(body, focused: focused),
+                child: _buildReadingSurface(body, focused: focused),
               ),
             );
           },

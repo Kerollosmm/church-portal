@@ -57,6 +57,7 @@ Map<String, dynamic> _sampleReadings({String date = '2026-11-08', int repeat = 4
         'titleEn': en,
         'refAr': 'يوحنا 10:11-12',
         'refEn': 'John 10:11-12',
+        'introAr': 'فصل من بشارة معلمنا يوحنا البشير بركته على جميعنا آمين.',
         'textAr': body,
         'textEn': '',
         'verses': [
@@ -177,8 +178,8 @@ void main() {
     });
   });
 
-  group('Insight 2 — Collapse exits focus mode, resyncs jump bar, and controls stay single-row', () {
-    testWidgets('Collapse All exits readerFocusModeProvider and keeps controls on a single row at 390px', (tester) async {
+  group('Insight 2 — Collapse exits focus mode, resyncs jump bar, and controls stay minimal', () {
+    testWidgets('Collapse All in overflow menu exits focus mode and minimal controls stay single-row at 390px', (tester) async {
       tester.view.physicalSize = const Size(390, 844);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.reset);
@@ -195,14 +196,16 @@ void main() {
       await tester.pumpAndSettle();
 
       final fontTop = tester.getRect(find.byKey(const Key('fontSizeControl'))).top;
-      final collapseTop = tester.getRect(find.byKey(const Key('readingsCollapseAllButton'))).top;
+      final moreTop = tester.getRect(find.byKey(const Key('readingsMoreMenuButton'))).top;
+      await tester.tap(find.byKey(const Key('readingsMoreMenuButton')));
+      await tester.pumpAndSettle();
       container.read(readerFocusModeProvider.notifier).setFocus(true);
       await tester.pump();
       await tester.tap(find.byKey(const Key('readingsCollapseAllButton')));
       await tester.pumpAndSettle();
 
       expect({
-        'sameRow': (fontTop - collapseTop).abs() < 4.0,
+        'sameRow': (fontTop - moreTop).abs() < 4.0,
         'focusExited': container.read(readerFocusModeProvider) == false,
       }, {
         'sameRow': true,
@@ -266,8 +269,8 @@ void main() {
     });
   });
 
-  group('Insights 4, 5, 6 & Owner Notes — Contrast, labeled controls, two-line date, and cards', () {
-    testWidgets('Today button, jump chips, passage cards, and two-line date header pass contrast & layout', (tester) async {
+  group('Insights 4, 5, 6 & Calm Reading Surface — Status line, borderless passages, overflow menu & focus-hide', () {
+    testWidgets('slim status line, borderless passages, distinct intro color, jump chips, and dark overflow menu pass contrast', (tester) async {
       SharedPreferences.setMockInitialValues({'church_portal_readings_2026-11-08': jsonEncode(_sampleReadings(repeat: 1))});
       await tester.pumpWidget(_wrapReadings(locale: const Locale('ar')));
       await tester.pumpAndSettle();
@@ -275,32 +278,38 @@ void main() {
       await tester.tap(find.byKey(const Key('readingDarkModeToggle')));
       await tester.pumpAndSettle();
 
-      final todayBtn = tester.widget<OutlinedButton>(find.byKey(const Key('readingsHeaderTodayButton')));
-      final todayBg = todayBtn.style!.backgroundColor!.resolve({})!.toARGB32();
-      final todayFg = todayBtn.style!.foregroundColor!.resolve({})!.toARGB32();
       final chipMat = tester.widget<Material>(
         find.ancestor(of: find.byKey(const ValueKey('jumpChip_section_matins')), matching: find.byType(Material)).first,
       );
       final chipBorder = (chipMat.shape! as StadiumBorder).side.color.toARGB32();
-      final cardBox = tester.widget<Container>(
+      final passageContainer = tester.widget<Container>(
         find.descendant(of: find.byType(ReadingPassageCard).first, matching: find.byType(Container)).first,
       );
-      final cardBorder = ((cardBox.decoration! as BoxDecoration).border! as Border).top.color.toARGB32();
-      final copticRect = tester.getRect(find.byKey(const Key('readingsCopticDateText')));
-      final gregRect = tester.getRect(find.byKey(const Key('readingsDateHeaderText')));
+      final passageBorder = (passageContainer.decoration! as BoxDecoration).border! as Border;
+      final introWidget = tester.widget<Text>(find.textContaining('فصل من بشارة').first);
+      final bodyWidget = tester.widget<Text>(find.textContaining('أَنَا هُوَ الرَّاعِي').first);
+
+      final introColor = introWidget.style!.color!;
+      final bodyColor = bodyWidget.style?.color ?? bodyWidget.textSpan?.style?.color ?? kDarkReadingColors.ink;
+
+      await tester.tap(find.byKey(const Key('readingsMoreMenuButton')));
+      await tester.pumpAndSettle();
+      final todayTextFinder = find.descendant(of: find.byKey(const Key('readingsHeaderTodayButton')), matching: find.byType(Text));
+      final todayLabel = tester.widget<Text>(todayTextFinder);
+      final todayColor = todayLabel.style?.color ?? DefaultTextStyle.of(tester.element(todayTextFinder)).style.color!;
 
       expect({
-        'todayTextContrastOk': contrastRatio(todayFg, todayBg) >= 4.5,
+        'hasFastingStatus': find.byKey(const Key('readingsFastingStatus')).evaluate().isNotEmpty,
+        'borderlessPassage': passageBorder.top == BorderSide.none && passageBorder.left == BorderSide.none,
+        'distinctIntroColor': introColor != bodyColor && introColor != kDarkReadingColors.primary,
         'chipBorderContrastOk': contrastRatio(chipBorder, kDarkReadingColors.surface.toARGB32()) >= 3.0,
-        'cardBorderContrastOk': contrastRatio(cardBorder, kDarkReadingColors.surface.toARGB32()) >= 3.0,
-        'twoLineDateHierarchy': copticRect.top >= gregRect.bottom,
-        'labeledControls': find.text('طي الكل').evaluate().isNotEmpty && find.text('نهاري').evaluate().isNotEmpty,
+        'menuContrastOk': contrastRatio(todayColor.toARGB32(), kDarkReadingColors.surface.toARGB32()) >= 4.5,
       }, {
-        'todayTextContrastOk': true,
+        'hasFastingStatus': true,
+        'borderlessPassage': true,
+        'distinctIntroColor': true,
         'chipBorderContrastOk': true,
-        'cardBorderContrastOk': true,
-        'twoLineDateHierarchy': true,
-        'labeledControls': true,
+        'menuContrastOk': true,
       });
     });
 
@@ -321,38 +330,41 @@ void main() {
       expect(CopticDate.fromGregorian(DateTime.utc(2026, 11, 8)).day, 29);
     });
 
-    testWidgets('control bar shows RTL edge fade at 320px and scrolls to reach dark toggle', (tester) async {
-      tester.view.physicalSize = const Size(320, 640);
+    testWidgets('controls hide on scroll down and return on tapping a passage', (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.reset);
 
-      SharedPreferences.setMockInitialValues({'church_portal_readings_2026-11-08': jsonEncode(_sampleReadings(repeat: 1))});
-      await tester.pumpWidget(_wrapReadings(locale: const Locale('ar')));
+      SharedPreferences.setMockInitialValues({'church_portal_readings_2026-11-08': jsonEncode(_sampleReadings(repeat: 6))});
+      final container = ProviderContainer(overrides: [
+        installEnvProvider.overrideWithValue(_MemInstallEnv()),
+        nowProvider.overrideWithValue(AsyncData(CairoTime.at(2026, 11, 9, 12 * 60).toUtc())),
+        dailyVersesProvider.overrideWithValue(const AsyncData([])),
+      ]);
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(_wrapReadings(locale: const Locale('ar'), container: container));
       await tester.pumpAndSettle();
 
-      final initialEndFade = find.byKey(const Key('readingsControlsEndFade')).evaluate().isNotEmpty;
-      final initialStartFade = find.byKey(const Key('readingsControlsStartFade')).evaluate().isNotEmpty;
+      final initialState = tester.widget<AnimatedCrossFade>(find.byKey(const Key('readingsChromeAnimator'))).crossFadeState;
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, -320));
+      await tester.pumpAndSettle();
+      final hiddenState = tester.widget<AnimatedCrossFade>(find.byKey(const Key('readingsChromeAnimator'))).crossFadeState;
+      final hiddenFocus = container.read(readerFocusModeProvider);
 
-      await tester.drag(find.byKey(const Key('readingsControlsScroll')), const Offset(220, 0));
+      await tester.tap(find.byType(ReadingPassageCard).first);
       await tester.pumpAndSettle();
-      final scrolledStartFade = find.byKey(const Key('readingsControlsStartFade')).evaluate().isNotEmpty;
-
-      await tester.ensureVisible(find.byKey(const Key('readingDarkModeToggle')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('readingDarkModeToggle')));
-      await tester.pumpAndSettle();
-      final darkActive = Theme.of(tester.element(find.byKey(const Key('readingsDateHeaderText')))).brightness == Brightness.dark;
+      final restoredState = tester.widget<AnimatedCrossFade>(find.byKey(const Key('readingsChromeAnimator'))).crossFadeState;
+      final restoredFocus = container.read(readerFocusModeProvider);
 
       expect({
-        'initialEndFade': initialEndFade,
-        'initialStartFade': initialStartFade,
-        'scrolledStartFade': scrolledStartFade,
-        'darkActive': darkActive,
+        'initialShown': initialState == CrossFadeState.showFirst,
+        'hiddenOnScroll': hiddenFocus && hiddenState == CrossFadeState.showSecond,
+        'restoredOnTap': !restoredFocus && restoredState == CrossFadeState.showFirst,
       }, {
-        'initialEndFade': true,
-        'initialStartFade': false,
-        'scrolledStartFade': true,
-        'darkActive': true,
+        'initialShown': true,
+        'hiddenOnScroll': true,
+        'restoredOnTap': true,
       });
     });
   });
