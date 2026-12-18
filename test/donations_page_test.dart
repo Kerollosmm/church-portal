@@ -17,16 +17,33 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 List<DonationCategory> _sampleCategories({MediaImage? image}) => [
-      DonationCategory(
+      const DonationCategory(
         id: 'building',
         titleAr: 'بناء الكنيسة',
         titleEn: 'Church Building',
         descAr: 'دعم أعمال البناء والتجهيز',
         descEn: 'Support church construction',
+        order: 2,
+        visible: true,
+        methods: [
+          DonationMethod(
+            type: DonationMethodTypes.vodafoneCash,
+            labelAr: 'فودافون كاش',
+            labelEn: 'Vodafone Cash',
+            value: '01000000000',
+          ),
+        ],
+      ),
+      DonationCategory(
+        id: 'general',
+        titleAr: 'التبرعات والعشور',
+        titleEn: 'Donations & Tithes',
+        descAr: 'وسائل التحويل الرسمية للكنيسة',
+        descEn: 'Official church transfer methods',
         warningAr: 'يرجى التأكد من اسم الحساب قبل التحويل.',
         warningEn: 'Please verify the account name before transferring.',
         image: image,
-        order: 2,
+        order: 1,
         visible: true,
         methods: const [
           DonationMethod(
@@ -43,23 +60,6 @@ List<DonationCategory> _sampleCategories({MediaImage? image}) => [
             labelAr: 'إنستاباي',
             labelEn: 'InstaPay',
             value: 'church@instapay',
-          ),
-        ],
-      ),
-      const DonationCategory(
-        id: 'general',
-        titleAr: 'تبرعات عامة للكنيسة',
-        titleEn: 'General Church Donations',
-        descAr: 'احتياجات الكنيسة والخدمة',
-        descEn: 'General parish needs',
-        order: 1,
-        visible: true,
-        methods: [
-          DonationMethod(
-            type: DonationMethodTypes.vodafoneCash,
-            labelAr: 'فودافون كاش',
-            labelEn: 'Vodafone Cash',
-            value: '01000000000',
           ),
         ],
       ),
@@ -108,17 +108,35 @@ Widget _harness(
 }
 
 void _registerListAndStateTests() {
-  testWidgets('renders published categories in order and hides hidden ones', (tester) async {
+  testWidgets('multi-document case always renders first usable published doc by order with no category cards, selector, or back button',
+      (tester) async {
     await tester.pumpWidget(_harness(Stream.value(_sampleCategories())));
     await tester.pumpAndSettle();
 
-    expect(find.byKey(const ValueKey('donationCat-general')), findsOneWidget);
-    expect(find.byKey(const ValueKey('donationCat-building')), findsOneWidget);
-    expect(find.byKey(const ValueKey('donationCat-hidden-cat')), findsNothing);
-
-    final generalTop = tester.getTopLeft(find.byKey(const ValueKey('donationCat-general'))).dy;
-    final buildingTop = tester.getTopLeft(find.byKey(const ValueKey('donationCat-building'))).dy;
-    expect(generalTop, lessThanOrEqualTo(buildingTop));
+    expect(
+      (
+        primaryValue: find.text('1010001000012345').evaluate().length,
+        primaryInstapay: find.text('church@instapay').evaluate().length,
+        secondDocValue: find.text('01000000000').evaluate().length,
+        hiddenDocValue: find.text('hidden-val').evaluate().length,
+        catCardGeneral: find.byKey(const ValueKey('donationCat-general')).evaluate().length,
+        catCardBuilding: find.byKey(const ValueKey('donationCat-building')).evaluate().length,
+        selector: find.byKey(const ValueKey('donationCategorySelector')).evaluate().length,
+        tabGeneral: find.byKey(const ValueKey('donationTab-general')).evaluate().length,
+        backBtn: find.byKey(const ValueKey('donationsBack')).evaluate().length,
+      ),
+      (
+        primaryValue: 1,
+        primaryInstapay: 1,
+        secondDocValue: 0,
+        hiddenDocValue: 0,
+        catCardGeneral: 0,
+        catCardBuilding: 0,
+        selector: 0,
+        tabGeneral: 0,
+        backBtn: 0,
+      ),
+    );
   });
 
   testWidgets('empty state renders donationsEmpty with zero sample numbers and error renders ErrorState',
@@ -159,7 +177,7 @@ void _registerListAndStateTests() {
 }
 
 void _registerDetailAndCopyTests() {
-  testWidgets('detail view shows warning, methods, copies value + iban with liveRegion, and auto-resets after 2s',
+  testWidgets('unified view shows warning, methods, copies value + iban with liveRegion, and auto-resets after 2s',
       (tester) async {
     String? copiedText;
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
@@ -176,12 +194,10 @@ void _registerDetailAndCopyTests() {
     await tester.pumpWidget(_harness(Stream.value(_sampleCategories())));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byKey(const ValueKey('donationCat-building')));
-    await tester.pumpAndSettle();
-
     expect(find.byKey(const ValueKey('donationWarningBanner')), findsOneWidget);
     expect(find.byKey(const ValueKey('donationMethod-0')), findsOneWidget);
     expect(find.byKey(const ValueKey('donationMethod-1')), findsOneWidget);
+    expect(find.byKey(const ValueKey('donationsBack')), findsNothing);
 
     final valBtn = find.byKey(const ValueKey('donationCopy-0-value'));
     await tester.ensureVisible(valBtn);
@@ -202,31 +218,40 @@ void _registerDetailAndCopyTests() {
     await tester.pump(const Duration(seconds: 3));
     expect(find.byKey(const ValueKey('donationCopied-0-value')), findsNothing);
     expect(find.byKey(const ValueKey('donationCopied-0-iban')), findsNothing);
-
-    final backBtn = find.byKey(const ValueKey('donationsBack'));
-    await tester.ensureVisible(backBtn);
-    await tester.pump();
-    await tester.tap(backBtn);
-    await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('donationCat-general')), findsOneWidget);
   });
 
-  testWidgets('unknown or hidden ?cat= falls back to categories view', (tester) async {
-    await tester.pumpWidget(
-      _harness(
-        Stream.value(_sampleCategories()),
-        opts: const (initialCategoryId: 'hidden-cat', textScale: 1.0),
-      ),
-    );
-    await tester.pumpAndSettle();
+  testWidgets('ignores ?cat= for choosing between documents and still renders first usable published doc',
+      (tester) async {
+    for (final catParam in ['building', 'hidden-cat', 'unknown']) {
+      await tester.pumpWidget(
+        _harness(
+          Stream.value(_sampleCategories()),
+          opts: (initialCategoryId: catParam, textScale: 1.0),
+        ),
+      );
+      await tester.pumpAndSettle();
 
-    expect(find.byKey(const ValueKey('donationCat-general')), findsOneWidget);
-    expect(find.byKey(const ValueKey('donationsBack')), findsNothing);
+      expect(
+        (
+          primaryValue: find.text('1010001000012345').evaluate().length,
+          secondDocValue: find.text('01000000000').evaluate().length,
+          selector: find.byKey(const ValueKey('donationCategorySelector')).evaluate().length,
+          backBtn: find.byKey(const ValueKey('donationsBack')).evaluate().length,
+        ),
+        (
+          primaryValue: 1,
+          secondDocValue: 0,
+          selector: 0,
+          backBtn: 0,
+        ),
+        reason: 'for ?cat=$catParam',
+      );
+    }
   });
 }
 
 void _registerLayoutAndRoutingTests() {
-  testWidgets('zero overflow and >=48dp targets across 320, 400, 1400 px in AR RTL and EN LTR at 1.5x scale',
+  testWidgets('zero overflow and >=48dp targets across 320, 400, 1400 px in AR RTL and EN LTR at 1.5x scale (multi-doc)',
       (tester) async {
     for (final width in [320.0, 400.0, 1400.0]) {
       for (final locale in [const Locale('ar'), const Locale('en')]) {
@@ -243,9 +268,9 @@ void _registerLayoutAndRoutingTests() {
         );
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull, reason: 'overflow at $width / $locale');
+        expect(find.byKey(const ValueKey('donationsBack')), findsNothing);
+        expect(find.byKey(const ValueKey('donationCategorySelector')), findsNothing);
 
-        final backSize = tester.getSize(find.byKey(const ValueKey('donationsBack')));
-        expect(backSize.height, greaterThanOrEqualTo(48));
         final copySize = tester.getSize(find.byKey(const ValueKey('donationCopy-0-value')));
         expect(copySize.height, greaterThanOrEqualTo(48));
         expect(copySize.width, greaterThanOrEqualTo(48));
@@ -352,35 +377,6 @@ void _registerUnifiedAndPluralizationTests() {
       found[entry.key] = find.text(entry.value).evaluate().isNotEmpty;
     }
     expect(found, {for (final k in expectedAr.keys) k: true});
-  });
-
-  testWidgets('RTL category card chevron uses matchTextDirection icon without double-mirroring and inline selector switches docs',
-      (tester) async {
-    await tester.pumpWidget(_harness(Stream.value(_sampleCategories())));
-    await tester.pumpAndSettle();
-
-    expect(
-      (
-        rightChevrons: find.byIcon(Icons.chevron_right_rounded).evaluate().length,
-        leftChevrons: find.byIcon(Icons.chevron_left_rounded).evaluate().length,
-      ),
-      (rightChevrons: 2, leftChevrons: 0),
-    );
-
-    await tester.tap(find.byKey(const ValueKey('donationCat-building')));
-    await tester.pumpAndSettle();
-
-    expect(find.byKey(const ValueKey('donationCategorySelector')), findsOneWidget);
-    await tester.tap(find.byKey(const ValueKey('donationTab-general')));
-    await tester.pumpAndSettle();
-
-    expect(
-      (
-        vodafoneValue: find.text('01000000000').evaluate().length,
-        buildingValue: find.text('1010001000012345').evaluate().length,
-      ),
-      (vodafoneValue: 1, buildingValue: 0),
-    );
   });
 }
 

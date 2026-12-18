@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:church_portal/data/admin_repository.dart';
 import 'package:church_portal/domain/donations.dart';
 import 'package:church_portal/domain/revisions.dart';
@@ -34,24 +36,14 @@ void main() {
       ]);
     });
 
-    testWidgets('owner sees nav-donations, 1 unified starter template on + Add, and saves with 0 admin_revisions writes',
+    testWidgets('owner creates the single donations doc via + Add, saves with 0 admin_revisions, and + Add hides once a doc exists',
         (tester) async {
       tester.view.physicalSize = const Size(1280, 900);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
 
-      final repo = TestAdminBackend(
-        initialCollections: {
-          'donations': [
-            AdminDoc('d1', {
-              'titleAr': 'التبرعات والعشور',
-              'visible': true,
-              'order': 1,
-              'methods': ['bank\u001fبنك مصر\u001f\u001f12345\u001f\u001f\u001f'],
-            }),
-          ],
-        },
-      );
+      final repo = _LiveDonationsBackend(initialCollections: {'donations': []});
+      addTearDown(repo.close);
 
       await tester.pumpWidget(
         ProviderScope(
@@ -77,9 +69,9 @@ void main() {
       expect(
         (
           nav: find.byKey(const ValueKey('nav-donations')).evaluate().length,
-          existingTitle: find.text('التبرعات والعشور').evaluate().length,
+          addFab: find.byType(FloatingActionButton).evaluate().length,
         ),
-        (nav: 1, existingTitle: 1),
+        (nav: 1, addFab: 1),
       );
 
       await tester.tap(find.byIcon(Icons.add).first);
@@ -110,9 +102,52 @@ void main() {
           revisionsEmpty: (await repo.getCollectionOnce(adminRevisionsCollection)).isEmpty,
           savedCount: saved.length,
           savedTitle: saved.single.data['titleAr'],
+          addFabAfterSave: find.byType(FloatingActionButton).evaluate().length,
         ),
-        (revisionsEmpty: true, savedCount: 1, savedTitle: 'التبرعات والعشور'),
+        (revisionsEmpty: true, savedCount: 1, savedTitle: 'التبرعات والعشور', addFabAfterSave: 0),
       );
+    });
+
+    testWidgets('admin hides + Add when a donations document already exists (published or hidden)',
+        (tester) async {
+      for (final isVisible in [true, false]) {
+        final repo = TestAdminBackend(
+          initialCollections: {
+            'donations': [
+              AdminDoc('d1', {
+                'titleAr': 'التبرعات والعشور',
+                'visible': isVisible,
+                'order': 1,
+                'methods': ['bank\u001fبنك مصر\u001f\u001f12345\u001f\u001f\u001f'],
+              }),
+            ],
+          },
+        );
+
+        await tester.pumpWidget(
+          ProviderScope(
+            key: UniqueKey(),
+            child: adminTestApp(
+              CollectionListScreen(
+                repo: repo,
+                def: donationsCollectionDef,
+                isOwner: true,
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(
+          (
+            existingTitle: find.text('التبرعات والعشور').evaluate().length,
+            addFab: find.byType(FloatingActionButton).evaluate().length,
+            addIcon: find.byIcon(Icons.add).evaluate().length,
+          ),
+          (existingTitle: 1, addFab: 0, addIcon: 0),
+          reason: 'visible=$isVisible',
+        );
+      }
     });
 
     testWidgets('editor hides nav-donations, hides task-donations, never watches donations, and sees ownerOnly on direct link',
@@ -237,4 +272,33 @@ void main() {
       expect(find.text('بيانات تبرع'), findsNothing);
     });
   });
+}
+
+class _LiveDonationsBackend extends TestAdminBackend {
+  final _ctrl = StreamController<List<AdminDoc>>.broadcast();
+
+  _LiveDonationsBackend({super.initialCollections});
+
+  @override
+  Stream<List<AdminDoc>> watch(String collection) {
+    if (collection != 'donations') return super.watch(collection);
+    return () async* {
+      yield List<AdminDoc>.from(collections['donations'] ?? const []);
+      yield* _ctrl.stream;
+    }();
+  }
+
+  @override
+  Future<String> save(String collection, String? id, Map<String, dynamic> data) async {
+    final savedId = await super.save(collection, id, data);
+    if (collection == 'donations') {
+      final list = collections.putIfAbsent('donations', () => []);
+      list.removeWhere((d) => d.id == savedId);
+      list.add(AdminDoc(savedId, Map<String, dynamic>.from(data)));
+      if (!_ctrl.isClosed) _ctrl.add(List<AdminDoc>.from(list));
+    }
+    return savedId;
+  }
+
+  Future<void> close() => _ctrl.close();
 }
