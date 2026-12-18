@@ -421,6 +421,112 @@ void _registerLayoutAndRoutingTests() {
   });
 }
 
+void _registerAccessibilityAndResponsiveTests() {
+  testWidgets('loading state shows localized label with liveRegion semantics in AR and EN', (tester) async {
+    final handle = tester.ensureSemantics();
+    try {
+      const cases = [
+        (locale: Locale('ar'), expected: 'جارٍ تحميل وسائل التبرع...'),
+        (locale: Locale('en'), expected: 'Loading giving methods...'),
+      ];
+      for (final c in cases) {
+        final ctrl = StreamController<List<DonationCategory>>();
+        addTearDown(ctrl.close);
+        await tester.pumpWidget(_harness(ctrl.stream, locale: c.locale));
+        await tester.pump();
+
+        final loadingFinder = find.byKey(const ValueKey('donationsLoading'));
+        expect(loadingFinder, findsOneWidget);
+        expect(find.text(c.expected), findsOneWidget);
+        expect(find.byType(SkeletonList), findsOneWidget);
+
+        final data = tester.getSemantics(loadingFinder).getSemanticsData();
+        expect(data.flagsCollection.isLiveRegion, isTrue);
+        expect(data.label, c.expected);
+      }
+    } finally {
+      handle.dispose();
+    }
+  });
+
+  testWidgets('_CopyableRow aligns LTR-isolated SelectableText right in AR RTL and left in EN LTR', (tester) async {
+    const cases = [
+      (locale: Locale('ar'), align: TextAlign.right),
+      (locale: Locale('en'), align: TextAlign.left),
+    ];
+    for (final c in cases) {
+      await tester.pumpWidget(
+        _harness(
+          Stream.value(_sampleCategories()),
+          locale: c.locale,
+          opts: const (initialCategoryId: 'building', textScale: 1.0),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final ibanFinder = find.byWidgetPredicate(
+        (w) => w is SelectableText && w.data == 'EG380019000500000000263180002',
+      );
+      expect(ibanFinder, findsOneWidget);
+      expect(tester.widget<SelectableText>(ibanFinder).textAlign, c.align);
+      final dir = tester.widget<Directionality>(
+        find.ancestor(of: ibanFinder, matching: find.byType(Directionality)).first,
+      );
+      expect(dir.textDirection, TextDirection.ltr);
+    }
+  });
+
+  testWidgets('stacks Copy button below long values at 320px with 2.0x text scale without overflow', (tester) async {
+    final longCategory = [
+      const DonationCategory(
+        id: 'building',
+        titleAr: 'بناء الكنيسة',
+        titleEn: 'Church Building',
+        order: 1,
+        visible: true,
+        methods: [
+          DonationMethod(
+            type: DonationMethodTypes.bank,
+            labelAr: 'بنك مصر',
+            labelEn: 'Banque Misr',
+            value: 'https://ipn.eg/S/church-building-fund/instapay/1234567890',
+            iban: 'EG380019000500000000263180002',
+          ),
+        ],
+      ),
+    ];
+
+    for (final locale in [const Locale('ar'), const Locale('en')]) {
+      tester.view.physicalSize = const Size(320, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(
+        _harness(
+          Stream.value(longCategory),
+          locale: locale,
+          opts: const (initialCategoryId: 'building', textScale: 2.0),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull, reason: 'overflow at 320px 2.0x / $locale');
+
+      final copyBtn = find.byKey(const ValueKey('donationCopy-0-iban'));
+      await tester.scrollUntilVisible(copyBtn, 200);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull, reason: 'overflow after scroll at 320px 2.0x / $locale');
+
+      final ibanFinder = find.byWidgetPredicate(
+        (w) => w is SelectableText && w.data == 'EG380019000500000000263180002',
+      );
+      expect(tester.getTopLeft(copyBtn).dy, greaterThanOrEqualTo(tester.getBottomLeft(ibanFinder).dy));
+      final btnSize = tester.getSize(copyBtn);
+      expect(btnSize.height, greaterThanOrEqualTo(48));
+      expect(btnSize.width, greaterThanOrEqualTo(48));
+    }
+  });
+}
+
 void _registerUnifiedAndPluralizationTests() {
   DonationCategory singleDocWithMethods(int count) => DonationCategory(
         id: 'unified',
@@ -602,6 +708,7 @@ void main() {
     _registerDetailAndCopyTests();
     _registerShareAndLinkTests();
     _registerLayoutAndRoutingTests();
+    _registerAccessibilityAndResponsiveTests();
     _registerUnifiedAndPluralizationTests();
     _registerAutoDisplayedCopyResetTests();
   });

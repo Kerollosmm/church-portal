@@ -27,6 +27,10 @@ const Map<String, List<String>> donationsPageStrings = {
     'لا توجد جهات تبرع متاحة حالياً',
     'No donation categories are available right now',
   ],
+  'donationsLoading': [
+    'جارٍ تحميل وسائل التبرع...',
+    'Loading giving methods...',
+  ],
   'donationsMethodsCountZero': ['لا توجد وسائل تحويل', 'No transfer methods'],
   'donationsMethodsCountOne': ['وسيلة تحويل واحدة', '1 transfer method'],
   'donationsMethodsCountTwo': ['وسيلتا تحويل', '2 transfer methods'],
@@ -124,7 +128,7 @@ class _DonationsPageState extends ConsumerState<DonationsPage> {
               child: asyncCats.when(
                 loading: () {
                   _syncDisplayedCategory(null);
-                  return const SkeletonList(count: 3);
+                  return const _DonationsLoadingState();
                 },
                 error: (_, _) {
                   _syncDisplayedCategory(null);
@@ -479,6 +483,38 @@ class _MethodCard extends StatelessWidget {
 
 typedef _OpenLinkAction = ({Key key, String semanticLabel, VoidCallback onOpen});
 
+class _DonationsLoadingState extends StatelessWidget {
+  const _DonationsLoadingState();
+
+  @override
+  Widget build(BuildContext context) {
+    final pal = context.pal;
+    final label = context.tr('donationsLoading');
+    return Semantics(
+      key: const ValueKey('donationsLoading'),
+      container: true,
+      liveRegion: true,
+      label: label,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          ExcludeSemantics(
+            child: Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: Text(
+                label,
+                style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: pal.muted),
+                textAlign: TextAlign.center,
+              ),
+            ),
+          ),
+          const SkeletonList(count: 3),
+        ],
+      ),
+    );
+  }
+}
+
 class _CopyableRow extends StatelessWidget {
   final Key copyButtonKey;
   final Key copiedBadgeKey;
@@ -496,17 +532,21 @@ class _CopyableRow extends StatelessWidget {
     this.openLink,
   });
 
-  Widget _buildValueText(BuildContext context) => Directionality(
-        textDirection: TextDirection.ltr,
-        child: SelectableText(
-          value,
-          style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-                fontWeight: FontWeight.w700,
-                fontFeatures: const [FontFeature.tabularFigures()],
-                color: context.pal.ink,
-              ),
-        ),
-      );
+  Widget _buildValueText(BuildContext context) {
+    final isRtl = Directionality.of(context) == TextDirection.rtl;
+    return Directionality(
+      textDirection: TextDirection.ltr,
+      child: SelectableText(
+        value,
+        textAlign: isRtl ? TextAlign.right : TextAlign.left,
+        style: Theme.of(context).textTheme.bodyLarge?.copyWith(
+              fontWeight: FontWeight.w700,
+              fontFeatures: const [FontFeature.tabularFigures()],
+              color: context.pal.ink,
+            ),
+      ),
+    );
+  }
 
   Widget _buildCopyControl(BuildContext context) {
     final pal = context.pal;
@@ -559,13 +599,14 @@ class _CopyableRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final link = openLink;
+    final valueWidget = _buildValueText(context);
     final copyControl = _buildCopyControl(context);
+    final link = openLink;
     if (link != null) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          _buildValueText(context),
+          valueWidget,
           const SizedBox(height: 8),
           Wrap(
             spacing: 8,
@@ -578,12 +619,28 @@ class _CopyableRow extends StatelessWidget {
         ],
       );
     }
-    return Row(
-      children: [
-        Expanded(child: _buildValueText(context)),
-        const SizedBox(width: 8),
-        copyControl,
-      ],
+    final scale = MediaQuery.textScalerOf(context).scale(1.0);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final effectiveWidth = constraints.maxWidth / (scale > 1.0 ? scale : 1.0);
+        if (effectiveWidth < 200) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              valueWidget,
+              const SizedBox(height: 8),
+              Align(alignment: AlignmentDirectional.centerStart, child: copyControl),
+            ],
+          );
+        }
+        return Row(
+          children: [
+            Expanded(child: valueWidget),
+            const SizedBox(width: 8),
+            copyControl,
+          ],
+        );
+      },
     );
   }
 }
