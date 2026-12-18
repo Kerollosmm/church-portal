@@ -676,9 +676,12 @@ class _AppShellState extends ConsumerState<AppShell> {
     final hasMoreMenu = compactDesktopNav && (showAsk || showNotifications);
     final otherActionsWidth = 54.0 /* search */ +
         (showBarLang ? 54.0 : 0.0) + (showMass ? (context.isAr ? 220.0 : 174.0) : 0.0) + 32.0;
-    final minTitleSlot = tabSpace + (width >= 1280 ? 300.0 : 240.0);
+    final minTitleSlot = tabSpace +
+        (context.isAr || compactDesktopNav
+            ? 240.0
+            : (width >= 1300 ? 100.0 : 200.0));
     final maxNavWidth = wide
-        ? (width - titleSpacingVal - minTitleSlot - otherActionsWidth).clamp(200.0, width * 0.62)
+        ? (width - titleSpacingVal - minTitleSlot - otherActionsWidth).clamp(200.0, width * 0.64)
         : 0.0;
 
     final mainBarH = (wide ? 76.0 : 64.0) * textScale.clamp(1.0, 1.45);

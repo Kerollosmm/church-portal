@@ -19,8 +19,9 @@ import '../widgets/feature_gate.dart';
 import '../widgets/golden.dart';
 import '../widgets/item_image.dart';
 
-const _kInstapayTint = Color(0xFF6D28D9);
-const _kVodafoneTint = Color(0xFFC81E1E);
+// Third-party payment brand colours, not theme colours (palette-exempt).
+const _kInstapayTint = Color(0xFF6D28D9); // palette-exempt: InstaPay brand
+const _kVodafoneTint = Color(0xFFC81E1E); // palette-exempt: Vodafone Cash brand
 
 const Map<String, List<String>> donationsPageStrings = {
   'donationsTitle': ['التبرعات والعشور', 'Donations & Tithes'],
