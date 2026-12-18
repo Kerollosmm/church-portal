@@ -175,7 +175,6 @@ class PageHeader extends ConsumerWidget {
   /// Kept for API compatibility (section icons are not shown in the header).
   final IconData? icon;
   final Widget? portrait;
-  final Widget? titleAction;
   final String backdrop;
   final DateTime? lastUpdated;
   const PageHeader({
@@ -185,7 +184,6 @@ class PageHeader extends ConsumerWidget {
     this.icon,
     this.accent,
     this.portrait,
-    this.titleAction,
     this.backdrop = ArtAssets.heroWide,
     this.lastUpdated,
   });
@@ -225,18 +223,7 @@ class PageHeader extends ConsumerWidget {
                     TextScrim(
                       child: Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 10),
-                        child: titleAction == null
-                            ? PosterHeading(title, accent: accent, size: wide ? 54 : (phone ? 34 : 44), glow: true)
-                            : Wrap(
-                                alignment: WrapAlignment.center,
-                                crossAxisAlignment: WrapCrossAlignment.center,
-                                spacing: 14,
-                                runSpacing: 10,
-                                children: [
-                                  PosterHeading(title, accent: accent, size: wide ? 54 : (phone ? 34 : 44), glow: true),
-                                  titleAction!,
-                                ],
-                              ),
+                        child: PosterHeading(title, accent: accent, size: wide ? 54 : (phone ? 34 : 44), glow: true),
                       ),
                     ),
                     if (sub.isNotEmpty) ...[

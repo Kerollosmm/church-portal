@@ -48,6 +48,7 @@ const Map<String, List<String>> donationsPageStrings = {
   'donationsShare': ['مشاركة التفاصيل', 'Share details'],
   'donationsShareCopied': ['تم نسخ تفاصيل التحويل', 'Transfer details copied'],
   'donationsShareCopyFailed': ['تعذّر نسخ تفاصيل التحويل', 'Could not copy transfer details'],
+  'donationsAccountNumberLabel': ['رقم الحساب', 'Account number'],
   'donationsIbanLabel': ['IBAN', 'IBAN'],
   'donationsDisplayOnly': [
     'هذه الصفحة للعرض فقط — يتم التبرع مباشرة عبر الوسائل الرسمية المذكورة دون معالجة أي مدفوعات على الموقع.',
@@ -119,9 +120,6 @@ class _DonationsPageState extends ConsumerState<DonationsPage> {
   Widget build(BuildContext context) {
     final asyncCats = ref.watch(donationsProvider);
     final showImages = ref.watch(featuresProvider.select((f) => f.showImages));
-    final loadedCats = asyncCats.value;
-    final visibleCats = loadedCats == null ? const <DonationCategory>[] : publicDonationCategories(loadedCats);
-    final primary = visibleCats.isNotEmpty ? visibleCats.first : null;
 
     return FeatureGate(
       path: '/donations',
@@ -130,7 +128,6 @@ class _DonationsPageState extends ConsumerState<DonationsPage> {
           title: context.tr('donationsTitle'),
           subtitle: context.tr('donationsUnifiedSubtitle'),
           icon: Icons.card_giftcard_rounded,
-          titleAction: primary == null ? null : _DonationShareButton(category: primary),
         ),
         children: [
           Center(
@@ -373,13 +370,18 @@ class _DonationDetailHeaderCard extends StatelessWidget {
             style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: pal.muted),
           ),
         ],
-        const SizedBox(height: 10),
-        Align(
-          alignment: AlignmentDirectional.centerStart,
-          child: _MethodCountBadge(
-            key: const ValueKey('donationDetailMethodCount'),
-            count: category.methods.length,
-          ),
+        const SizedBox(height: 12),
+        Wrap(
+          spacing: 10,
+          runSpacing: 10,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            _MethodCountBadge(
+              key: const ValueKey('donationDetailMethodCount'),
+              count: category.methods.length,
+            ),
+            _DonationShareButton(category: category),
+          ],
         ),
       ],
     );
@@ -597,6 +599,16 @@ class _MethodCard extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 10),
+          if (method.type == DonationMethodTypes.bank) ...[
+            Text(
+              context.tr('donationsAccountNumberLabel'),
+              style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                    color: pal.muted,
+                    fontWeight: FontWeight.w700,
+                  ),
+            ),
+            const SizedBox(height: 6),
+          ],
           _CopyableRow(
             rowKey: ValueKey('donationTransferRow-$index-value'),
             copyButtonKey: ValueKey('donationCopy-$index-value'),

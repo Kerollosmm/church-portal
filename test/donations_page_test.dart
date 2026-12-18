@@ -835,7 +835,7 @@ void _registerPolishAndLayoutTests() {
     }
   });
 
-  testWidgets('wide 1366x768 RTL lays campaign card horizontally (image on right ~38%), shows method 0 above fold, caps content <=720px, puts share in hero, and renders pill TitleRibbon + IBAN divider',
+  testWidgets('wide 1366x768 RTL lays campaign card horizontally (image on right ~38%, share on left), shows method 0 above fold, caps content <=720px, renders pill TitleRibbon, bank account label, and IBAN divider',
       (tester) async {
     tester.view.physicalSize = const Size(1366, 768);
     tester.view.devicePixelRatio = 1.0;
@@ -853,8 +853,17 @@ void _registerPolishAndLayoutTests() {
       of: find.byKey(const ValueKey('donationCampaignCard')),
       matching: find.byKey(const ValueKey('donationsShare')),
     );
+    final bankAccountLabel = find.descendant(
+      of: find.byKey(const ValueKey('donationMethod-0')),
+      matching: find.text('رقم الحساب'),
+    );
+    final nonBankAccountLabel = find.descendant(
+      of: find.byKey(const ValueKey('donationMethod-1')),
+      matching: find.text('رقم الحساب'),
+    );
     final cardRect = tester.getRect(find.byKey(const ValueKey('donationCampaignCard')));
     final imageRect = tester.getRect(find.byKey(const ValueKey('donationCampaignImage')));
+    final shareRect = tester.getRect(shareInCard);
     final method0Rect = tester.getRect(find.byKey(const ValueKey('donationMethod-0')));
     final ribbonContainer = tester.widget<Container>(
       find.descendant(of: find.byType(TitleRibbon), matching: find.byType(Container)).first,
@@ -865,6 +874,9 @@ void _registerPolishAndLayoutTests() {
       (
         shareInHeader: shareInHeader.evaluate().length,
         shareInCard: shareInCard.evaluate().length,
+        shareOnLeftInRtl: shareRect.center.dx < cardRect.center.dx,
+        hasBankAccountLabel: bankAccountLabel.evaluate().length,
+        hasNonBankAccountLabel: nonBankAccountLabel.evaluate().length,
         hasHorizontalRow: find.byKey(const ValueKey('donationCampaignHorizontalRow')).evaluate().length,
         hasIbanDivider: find.byKey(const ValueKey('donationIbanDivider-0')).evaluate().length,
         contentCapped: cardRect.width <= 720.1,
@@ -876,8 +888,11 @@ void _registerPolishAndLayoutTests() {
             ribbonDeco.borderRadius == const BorderRadius.all(Radius.circular(999)),
       ),
       (
-        shareInHeader: 1,
-        shareInCard: 0,
+        shareInHeader: 0,
+        shareInCard: 1,
+        shareOnLeftInRtl: true,
+        hasBankAccountLabel: 1,
+        hasNonBankAccountLabel: 0,
         hasHorizontalRow: 1,
         hasIbanDivider: 1,
         contentCapped: true,
