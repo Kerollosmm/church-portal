@@ -903,6 +903,81 @@ void _registerPolishAndLayoutTests() {
       ),
     );
   });
+
+  testWidgets('InstaPay and Vodafone Cash badges render official logos with semantic labels and keep brand tints',
+      (tester) async {
+    const cats = [
+      DonationCategory(
+        id: 'logos',
+        titleAr: 'التبرعات والعشور',
+        titleEn: 'Donations & Tithes',
+        order: 0,
+        visible: true,
+        methods: [
+          DonationMethod(type: DonationMethodTypes.instapay, value: 'church@instapay'),
+          DonationMethod(type: DonationMethodTypes.vodafoneCash, value: '01001234567'),
+          DonationMethod(type: DonationMethodTypes.bank, value: '1234567890123456'),
+          DonationMethod(type: DonationMethodTypes.wallet, value: '01098765432'),
+        ],
+      ),
+    ];
+
+    Image logoImage(String asset) => tester.widget<Image>(find.byWidgetPredicate((w) {
+          final provider = w is Image ? w.image : null;
+          return provider is AssetImage && provider.assetName == asset;
+        }));
+
+    Future<void> expectLogos({
+      required String instapayLabel,
+      required String vodafoneLabel,
+      required bool rtl,
+    }) async {
+      final instapay = logoImage('assets/images/payments/instapay.png');
+      final vodafone = logoImage('assets/images/payments/vodafone_cash.png');
+      expect(instapay.width, inInclusiveRange(28, 32));
+      expect(instapay.height, instapay.width);
+      expect(vodafone.width, inInclusiveRange(28, 32));
+      expect(vodafone.height, vodafone.width);
+      expect(instapay.fit, BoxFit.contain);
+      expect(vodafone.fit, BoxFit.contain);
+      expect(instapay.semanticLabel, instapayLabel);
+      expect(vodafone.semanticLabel, vodafoneLabel);
+
+      final instapayBadge = find.byKey(const ValueKey('donationMethodBadge-0'));
+      final vodafoneBadge = find.byKey(const ValueKey('donationMethodBadge-1'));
+      final instapayLogo = find.byKey(const ValueKey('donationMethodLogo-instapay'));
+      final vodafoneLogo = find.byKey(const ValueKey('donationMethodLogo-vodafone_cash'));
+      final instapayText = find.descendant(of: instapayBadge, matching: find.text(instapayLabel));
+      final vodafoneText = find.descendant(of: vodafoneBadge, matching: find.text(vodafoneLabel));
+      // First child: right of the label in RTL, left of the label in LTR.
+      expect(tester.getCenter(instapayLogo).dx > tester.getCenter(instapayText).dx, rtl);
+      expect(tester.getCenter(vodafoneLogo).dx > tester.getCenter(vodafoneText).dx, rtl);
+
+      final instapayDeco = tester.widget<Container>(instapayBadge).decoration! as BoxDecoration;
+      final vodafoneDeco = tester.widget<Container>(vodafoneBadge).decoration! as BoxDecoration;
+      expect(instapayDeco.color, const Color(0xFF6D28D9).withValues(alpha: 0.11));
+      expect((instapayDeco.border! as Border).top.color, const Color(0xFF6D28D9).withValues(alpha: 0.25));
+      expect(vodafoneDeco.color, const Color(0xFFC81E1E).withValues(alpha: 0.11));
+      expect((vodafoneDeco.border! as Border).top.color, const Color(0xFFC81E1E).withValues(alpha: 0.25));
+
+      expect(find.byIcon(Icons.bolt_rounded), findsNothing);
+      expect(find.byIcon(Icons.phone_android_rounded), findsNothing);
+      final bankBadge = find.byKey(const ValueKey('donationMethodBadge-2'));
+      final walletBadge = find.byKey(const ValueKey('donationMethodBadge-3'));
+      expect(find.descendant(of: bankBadge, matching: find.byIcon(Icons.account_balance_rounded)), findsOneWidget);
+      expect(find.descendant(of: walletBadge, matching: find.byIcon(Icons.account_balance_wallet_rounded)), findsOneWidget);
+      expect(find.descendant(of: bankBadge, matching: find.byType(Image)), findsNothing);
+      expect(find.descendant(of: walletBadge, matching: find.byType(Image)), findsNothing);
+    }
+
+    await tester.pumpWidget(_harness(Stream.value(cats)));
+    await tester.pumpAndSettle();
+    await expectLogos(instapayLabel: 'إنستاباي', vodafoneLabel: 'فودافون كاش', rtl: true);
+
+    await tester.pumpWidget(_harness(Stream.value(cats), locale: const Locale('en')));
+    await tester.pumpAndSettle();
+    await expectLogos(instapayLabel: 'InstaPay', vodafoneLabel: 'Vodafone Cash', rtl: false);
+  });
 }
 
 void main() {

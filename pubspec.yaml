@@ -89,6 +89,7 @@ flutter:
     - assets/branding/seal.png
     - assets/art/
     - assets/video/
+    - assets/images/payments/
     - assets/fonts/IBMPlexSansArabic-OFL.txt
     - assets/fonts/Lalezar-OFL.txt
     - assets/fonts/ArefRuqaa-OFL.txt
