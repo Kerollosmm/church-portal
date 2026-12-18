@@ -407,12 +407,16 @@ class ResponsiveGrid extends StatelessWidget {
   final double minItemWidth;
   final double spacing;
   final int maxColumns;
+  final WrapAlignment alignment;
+  final bool equalRowHeights;
   const ResponsiveGrid({
     super.key,
     required this.children,
     this.minItemWidth = 260,
     this.spacing = Space.grid,
     this.maxColumns = 3,
+    this.alignment = WrapAlignment.start,
+    this.equalRowHeights = false,
   });
 
   @override
@@ -424,6 +428,58 @@ class ResponsiveGrid extends StatelessWidget {
           cols--;
         }
         final w = ((c.maxWidth - spacing * (cols - 1)) / cols).floorToDouble();
+        if (equalRowHeights && children.isNotEmpty) {
+          if (cols <= 1) {
+            return SizedBox(
+              width: c.maxWidth.isFinite ? c.maxWidth : null,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (var i = 0; i < children.length; i++) ...[
+                    if (i > 0) SizedBox(height: spacing),
+                    children[i],
+                  ],
+                ],
+              ),
+            );
+          }
+          final rows = <Widget>[];
+          for (var i = 0; i < children.length; i += cols) {
+            final end = (i + cols) > children.length ? children.length : i + cols;
+            final slice = children.sublist(i, end);
+            if (rows.isNotEmpty) rows.add(SizedBox(height: spacing));
+            if (slice.length < cols && alignment == WrapAlignment.center) {
+              rows.add(IntrinsicHeight(
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (var j = 0; j < slice.length; j++) ...[
+                      if (j > 0) SizedBox(width: spacing),
+                      SizedBox(width: w, child: slice[j]),
+                    ],
+                  ],
+                ),
+              ));
+            } else {
+              rows.add(IntrinsicHeight(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (var j = 0; j < cols; j++) ...[
+                      if (j > 0) SizedBox(width: spacing),
+                      Expanded(child: j < slice.length ? slice[j] : const SizedBox.shrink()),
+                    ],
+                  ],
+                ),
+              ));
+            }
+          }
+          return SizedBox(
+            width: c.maxWidth.isFinite ? c.maxWidth : null,
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: rows),
+          );
+        }
         // Full width even under loose constraints, so runs start at the
         // reading edge (right in Arabic) instead of shrink-wrapping left.
         return SizedBox(
@@ -431,7 +487,7 @@ class ResponsiveGrid extends StatelessWidget {
           child: Wrap(
             spacing: spacing,
             runSpacing: spacing,
-            alignment: WrapAlignment.start,
+            alignment: alignment,
             crossAxisAlignment: WrapCrossAlignment.start,
             children: [for (final ch in children) SizedBox(width: w, child: ch)],
           ),
@@ -645,9 +701,31 @@ class NotFoundPage extends ConsumerWidget {
     final pal = context.pal;
     final shortcuts = [for (final s in _shortcuts) if (features.routeEnabled(s.$1)) s];
     return PageBody(children: [
-      const SizedBox(height: 36),
-      Icon(Icons.explore_off_rounded, size: 64, color: pal.primary),
-      const SizedBox(height: 12),
+      const SizedBox(height: 24),
+      Center(
+        child: Stack(
+          alignment: Alignment.center,
+          children: [
+            ExcludeSemantics(
+              child: Directionality(
+                textDirection: TextDirection.ltr,
+                child: Text(
+                  '404',
+                  key: const Key('notFoundWatermark'),
+                  style: displayStyle(
+                    context,
+                    size: 128,
+                    color: pal.primary.withValues(alpha: 0.08),
+                    height: 1.0,
+                  ).copyWith(fontWeight: FontWeight.w900),
+                ),
+              ),
+            ),
+            Icon(Icons.explore_off_rounded, size: 76, color: pal.primary),
+          ],
+        ),
+      ),
+      const SizedBox(height: 8),
       Text(
         context.tr('notFound'),
         textAlign: TextAlign.center,

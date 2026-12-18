@@ -612,22 +612,18 @@ class NextMassCard extends ConsumerWidget {
           borderRadius: BorderRadius.circular(14),
         ),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          LayoutBuilder(
-            builder: (context, constraints) {
-              final pill = Pill(context.tr('happeningNow'), icon: Icons.circle, color: context.pal.success);
-              final line = Text(
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Pill(context.tr('happeningNow'), icon: Icons.circle, color: context.pal.success),
+              Text(
                 serviceWithPlace(context, opts, o.liturgy),
                 key: const Key('happeningNowLine'),
                 style: const TextStyle(fontWeight: FontWeight.w700),
-              );
-              if (constraints.maxWidth < 340) {
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [pill, const SizedBox(height: 6), line],
-                );
-              }
-              return Row(children: [pill, const SizedBox(width: 8), Expanded(child: line)]);
-            },
+              ),
+            ],
           ),
           // When it ends («حتى ٠٣:٣٠ ص»), in the app's 12-hour ص/م format
           // (ADR-050, issue 15); a service without an end time runs its

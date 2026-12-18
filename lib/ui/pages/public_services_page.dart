@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/l10n.dart';
 import '../../core/launch.dart';
 import '../../core/theme.dart';
+import '../../domain/bidi.dart';
 import '../../domain/contact_categories.dart';
 import '../../domain/features.dart';
 import '../../domain/item_detail.dart';
@@ -23,6 +24,22 @@ IconData facilityIcon(String t) => switch (t) {
       'service' => Icons.volunteer_activism_rounded,
       _ => Icons.domain_rounded,
     };
+
+String _facilityFallbackDesc(BuildContext context, Facility f) => switch (f.type) {
+      'nursery' => context.pick('خدمة الحضانة ورعاية الأطفال بالكنيسة.', 'Church nursery and child care.'),
+      'employment' => context.pick('مكتب التوظيف والمساعدة في إيجاد فرص العمل.', 'Employment office connecting job seekers with opportunities.'),
+      'halls' => context.pick('قاعات الكنيسة للمناسبات والاجتماعات.', 'Church halls for events and gatherings.'),
+      'service' => context.pick('خدمات كنسية ومجتمعية لأبناء الكنيسة.', 'Church and community services.'),
+      _ => context.pick('مرفق وخدمة متاحة بالكنيسة.', 'Facility and service available at the church.'),
+    };
+
+bool _isCompactFacility(BuildContext context, Facility f, {required bool hasHallRoute}) {
+  final desc = context.pick(f.descAr, f.descEn).trim();
+  final hours = context.pick(f.hoursAr, f.hoursEn).trim();
+  final phone = f.details.showContacts ? f.phone.trim() : '';
+  final wa = f.details.showContacts ? f.details.whatsapp.trim() : '';
+  return desc.isEmpty && hours.isEmpty && phone.isEmpty && wa.isEmpty && f.image == null && !hasHallRoute;
+}
 
 class PublicServicesPage extends ConsumerWidget {
   final String? highlightId;
@@ -54,16 +71,81 @@ class PublicServicesPage extends ConsumerWidget {
                     weddingBookingOff: weddingBookingOff,
                   )
                 : null;
-            return ResponsiveGrid(children: [
-              for (final f in items)
-                HighlightTarget(
-                  highlighted: highlightId != null && highlightId == f.id,
-                  child: _FacilityCard(f, hallBookingRoute: f.type == 'halls' ? hallRoute : null),
-                ),
-            ]);
+            final fullCards = <Facility>[];
+            final compactItems = <Facility>[];
+            for (final f in items) {
+              final route = f.type == 'halls' ? hallRoute : null;
+              if (_isCompactFacility(context, f, hasHallRoute: route != null)) {
+                compactItems.add(f);
+              } else {
+                fullCards.add(f);
+              }
+            }
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (fullCards.isNotEmpty)
+                  ResponsiveGrid(
+                    equalRowHeights: true,
+                    children: [
+                      for (final f in fullCards)
+                        HighlightTarget(
+                          highlighted: highlightId != null && highlightId == f.id,
+                          child: _FacilityCard(f, hallBookingRoute: f.type == 'halls' ? hallRoute : null),
+                        ),
+                    ],
+                  ),
+                if (compactItems.isNotEmpty) ...[
+                  if (fullCards.isNotEmpty) const SizedBox(height: Space.l),
+                  SectionTitle(
+                    context.tr('otherFacilities'),
+                    key: const Key('otherFacilitiesHeading'),
+                    icon: Icons.apps_rounded,
+                  ),
+                  Wrap(
+                    key: const Key('otherFacilitiesPills'),
+                    spacing: 10,
+                    runSpacing: 10,
+                    children: [
+                      for (final f in compactItems)
+                        HighlightTarget(
+                          highlighted: highlightId != null && highlightId == f.id,
+                          child: _CompactFacilityPill(f),
+                        ),
+                    ],
+                  ),
+                ],
+              ],
+            );
           },
         ),
       ],
+    );
+  }
+}
+
+class _CompactFacilityPill extends StatelessWidget {
+  final Facility f;
+  const _CompactFacilityPill(this.f);
+
+  @override
+  Widget build(BuildContext context) {
+    final name = context.pick(f.nameAr, f.nameEn);
+    final detail = cardDetailPath(DetailKind.facility, f.id, f.details, hasContent: itemHasDetailOnlyContent(f));
+    final pal = context.pal;
+    return OutlinedButton.icon(
+      key: ValueKey('compactFacility-${f.id}'),
+      style: OutlinedButton.styleFrom(
+        minimumSize: const Size(48, 48),
+        backgroundColor: pal.surface,
+        foregroundColor: pal.ink,
+        side: BorderSide(color: pal.ornamentLine),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
+      ),
+      onPressed: detail != null ? () => context.go(detail) : null,
+      icon: Icon(facilityIcon(f.type), size: 18, color: pal.primary),
+      label: Text(name, style: const TextStyle(fontWeight: FontWeight.w700)),
     );
   }
 }
@@ -113,7 +195,12 @@ class _FacilityCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final name = context.pick(f.nameAr, f.nameEn);
     final detail = cardDetailPath(DetailKind.facility, f.id, f.details, hasContent: itemHasDetailOnlyContent(f));
-    final desc = context.pick(f.descAr, f.descEn);
+    final rawDesc = context.pick(f.descAr, f.descEn).trim();
+    final desc = isolatePhoneNumbersInText(
+      rawDesc.isNotEmpty ? rawDesc : _facilityFallbackDesc(context, f),
+      isRtl: context.isAr,
+    );
+    final hours = isolatePhoneNumbersInText(context.pick(f.hoursAr, f.hoursEn), isRtl: context.isAr);
     final actions = _cardActions(context, name);
     return Card(
       clipBehavior: Clip.antiAlias,
@@ -146,8 +233,8 @@ class _FacilityCard extends StatelessWidget {
                 const SizedBox(height: Space.s),
                 Text(desc, style: const TextStyle(height: 1.7)),
               ],
-              if (context.pick(f.hoursAr, f.hoursEn).isNotEmpty) const SizedBox(height: Space.xs),
-              IconLine(Icons.schedule_rounded, context.pick(f.hoursAr, f.hoursEn)),
+              if (hours.isNotEmpty) const SizedBox(height: Space.xs),
+              IconLine(Icons.schedule_rounded, hours),
               if (actions.isNotEmpty)
                 Padding(
                   padding: const EdgeInsets.only(top: 8),

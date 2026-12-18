@@ -32,7 +32,7 @@ export '../../domain/readings.dart' show formatBidiScriptureRef;
 Future<void> preloadReadingsDatePickerForTest() => date_picker.loadLibrary();
 
 /// Max reading column width on desktop/tablet screens (comfortable reading measure).
-const double kReadingsMaxWidth = 800;
+const double kReadingsMaxWidth = 768;
 
 /// Deferred-chunk strings for [ReadingsPage] (keeps `main.dart.js` unchanged).
 const Map<String, List<String>> readingsPageStrings = {
@@ -1533,12 +1533,15 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
               ),
             ),
           SliverPadding(
-            padding: EdgeInsets.fromLTRB(16, outline.length >= 2 ? 4 : 8, 16, 28),
+            padding: EdgeInsets.fromLTRB(16, outline.length >= 2 ? 8 : 12, 16, 28),
             sliver: SliverList.builder(
               itemCount: items.length,
               itemBuilder: (context, index) {
                 final item = items[index];
                 final anchorId = item.anchorId;
+                final isFirst = index == 0;
+                final isLast = index == items.length - 1;
+                final side = BorderSide(color: pal.ornamentLine);
                 Widget child = MediaQuery(
                   data: MediaQuery.of(context).copyWith(
                     textScaler: TextScaler.linear(effectiveBodyScale),
@@ -1551,7 +1554,39 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
                     child: child,
                   );
                 }
-                return _centeredColumn(child);
+                return Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: kReadingsMaxWidth + 40),
+                    child: SizedBox(
+                      width: double.infinity,
+                      child: DecoratedBox(
+                        key: isFirst ? const Key('readingsColumnCard') : null,
+                        decoration: BoxDecoration(
+                          color: pal.surface,
+                          borderRadius: BorderRadius.vertical(
+                            top: isFirst ? const Radius.circular(kPanelRadius) : Radius.zero,
+                            bottom: isLast ? const Radius.circular(kPanelRadius) : Radius.zero,
+                          ),
+                          border: Border(
+                            left: side,
+                            right: side,
+                            top: isFirst ? side : BorderSide.none,
+                            bottom: isLast ? side : BorderSide.none,
+                          ),
+                        ),
+                        child: Padding(
+                          padding: EdgeInsets.fromLTRB(
+                            20,
+                            isFirst ? 16 : 0,
+                            20,
+                            isLast ? 20 : 0,
+                          ),
+                          child: child,
+                        ),
+                      ),
+                    ),
+                  ),
+                );
               },
             ),
           ),

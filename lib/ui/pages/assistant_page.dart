@@ -294,7 +294,10 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
       serverLimitOutcome: session.serverLimitOutcome,
     );
     final quotaExhausted = effectiveRemaining != null && effectiveRemaining <= 0;
-    final suggestions = cfg.visibleSuggestions(context.isAr, features.enabled);
+    final configuredSuggestions = cfg.visibleSuggestions(context.isAr, features.enabled);
+    final suggestions = configuredSuggestions.isNotEmpty
+        ? configuredSuggestions
+        : _defaultSuggestions(arabic: context.isAr, enabled: features.enabled);
     final welcome = cfg.welcome(context.isAr);
 
     final header = CustomizablePageHeader(
@@ -648,4 +651,23 @@ class _AssistantPageState extends ConsumerState<AssistantPage> with WidgetsBindi
         ),
     ];
   }
+}
+
+/// Built-in bilingual starter questions shown under the welcome message on
+/// `/ask` when no custom suggestions are configured in admin settings.
+/// Filtered by enabled sections so visitors never see disabled topics.
+List<String> _defaultSuggestions({
+  required bool arabic,
+  required bool Function(String section) enabled,
+}) {
+  const candidates = <(String section, String ar, String en)>[
+    (Sections.schedule, 'مواعيد قداسات بكرة إيه؟', "What are tomorrow's liturgy times?"),
+    (Sections.contactInfo, 'عنوان الكنيسة والمواصلات', 'Church address & directions'),
+    (Sections.meetings, 'مواعيد مدارس الأحد', 'Sunday school schedule'),
+    (Sections.contactInfo, 'أرقام تليفونات الكنيسة', 'Church phone numbers'),
+  ];
+  return [
+    for (final (section, ar, en) in candidates)
+      if (enabled(section)) (arabic ? ar : en),
+  ];
 }

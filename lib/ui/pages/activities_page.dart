@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/l10n.dart';
 import '../../core/launch.dart';
 import '../../core/theme.dart';
+import '../../domain/bidi.dart';
 import '../../domain/features.dart';
 import '../../domain/item_detail.dart';
 import '../../domain/models.dart';
@@ -144,13 +145,22 @@ class _ActivitiesPageState extends ConsumerState<ActivitiesPage> {
               for (final cat in visibleCategories) ...[
                 SectionTitle(_categoryLabel(context, cat),
                     key: Key('activityHeader-$cat'), icon: activityIcon(cat)),
-                ResponsiveGrid(children: [
-                  for (final a in grouped[cat]!)
-                    HighlightTarget(
+                if (grouped[cat]!.length == 1)
+                  LayoutBuilder(builder: (context, c) {
+                    final a = grouped[cat]!.first;
+                    return HighlightTarget(
                       highlighted: widget.highlightId != null && widget.highlightId == a.id,
-                      child: _ActivityCard(a),
-                    ),
-                ]),
+                      child: _ActivityCard(a, wide: c.maxWidth >= 640),
+                    );
+                  })
+                else
+                  ResponsiveGrid(children: [
+                    for (final a in grouped[cat]!)
+                      HighlightTarget(
+                        highlighted: widget.highlightId != null && widget.highlightId == a.id,
+                        child: _ActivityCard(a),
+                      ),
+                  ]),
               ],
             ]);
           },
@@ -162,7 +172,8 @@ class _ActivitiesPageState extends ConsumerState<ActivitiesPage> {
 
 class _ActivityCard extends ConsumerWidget {
   final Activity a;
-  const _ActivityCard(this.a);
+  final bool wide;
+  const _ActivityCard(this.a, {this.wide = false});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -171,7 +182,106 @@ class _ActivityCard extends ConsumerWidget {
     final detail = cardDetailPath(DetailKind.activity, a.id, a.details, hasContent: itemHasDetailOnlyContent(a));
     final showLink = a.link.isNotEmpty && itemSocialsShown(a.details, ref.watch(featuresProvider));
     final showPhone = a.contactPhone.isNotEmpty && a.details.showContacts;
-    final desc = context.pick(a.descAr, a.descEn);
+    final desc = isolatePhoneNumbersInText(context.pick(a.descAr, a.descEn), isRtl: context.isAr);
+    final showImages = ref.watch(featuresProvider.select((f) => f.showImages));
+    final linkLabel = _linkLabel(context, a.link);
+    final iconPlaceholder = Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(color: context.pal.surfaceAlt, borderRadius: BorderRadius.circular(kIconTileRadius)),
+      child: Icon(activityIcon(a.category), color: context.pal.primary),
+    );
+    final actions = Wrap(spacing: 8, runSpacing: 8, children: [
+      if (showLink)
+        ActionChipButton(
+          icon: _linkIcon(a.link),
+          label: linkLabel,
+          semanticLabel: actionSemanticLabel(linkLabel, title),
+          color: _linkColor(context, a.link),
+          onTap: () => openUrl(a.link),
+        ),
+      if (showPhone) ...[
+        ActionChipButton(
+          icon: Icons.call,
+          label: context.tr('call'),
+          semanticLabel: actionSemanticLabel(context.tr('call'), title),
+          color: context.pal.bar,
+          onTap: () => callPhone(a.contactPhone),
+        ),
+        if (isEgyptianMobile(a.contactPhone))
+          ActionChipButton(
+            icon: Icons.chat_rounded,
+            label: context.tr('whatsapp'),
+            semanticLabel: actionSemanticLabel(context.tr('whatsapp'), title),
+            color: whatsappGreen,
+            onTap: () => openWhatsApp(a.contactPhone),
+          ),
+      ],
+    ]);
+    if (wide) {
+      final hasImage = a.image != null && showImages;
+      return Card(
+        key: ValueKey('activityWideCard-${a.id}'),
+        clipBehavior: Clip.antiAlias,
+        child: DetailTapArea(
+          path: detail,
+          child: Padding(
+            padding: const EdgeInsets.all(Space.card),
+            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              if (hasImage) ...[
+                SizedBox(
+                  width: 220,
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(kIconTileRadius),
+                    child: FittedCover(
+                      image: a.image!,
+                      label: title,
+                      aspectRatio: 16 / 10,
+                      maxHeight: 160,
+                      enlargeOnTap: detail == null,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: Space.l),
+              ] else ...[
+                Container(
+                  width: 64,
+                  height: 64,
+                  decoration: BoxDecoration(
+                    color: context.pal.surfaceAlt,
+                    borderRadius: BorderRadius.circular(kIconTileRadius),
+                  ),
+                  child: Icon(activityIcon(a.category), color: context.pal.primary, size: 30),
+                ),
+                const SizedBox(width: Space.m),
+              ],
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(title, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 17, height: 1.4)),
+                  if (desc.isNotEmpty) ...[
+                    const SizedBox(height: Space.xs),
+                    Text(desc, style: const TextStyle(height: 1.7)),
+                  ],
+                  if (schedule.isNotEmpty || a.ageRange.isNotEmpty) ...[
+                    const SizedBox(height: Space.s),
+                    Wrap(spacing: 16, runSpacing: 4, children: [
+                      if (schedule.isNotEmpty)
+                        IconLine(Icons.schedule_rounded, '${context.tr('schedule')}: $schedule'),
+                      if (a.ageRange.isNotEmpty)
+                        IconLine(Icons.cake_outlined, '${context.tr('ages')}: ${localDigits(context, a.ageRange)}'),
+                    ]),
+                  ],
+                  if (showLink || showPhone) ...[
+                    const SizedBox(height: 10),
+                    actions,
+                  ],
+                  if (detail != null) DetailsLink(path: detail, title: title, id: a.id),
+                ]),
+              ),
+            ]),
+          ),
+        ),
+      );
+    }
     return Card(
       clipBehavior: Clip.antiAlias,
       child: DetailTapArea(
@@ -190,11 +300,7 @@ class _ActivityCard extends ConsumerWidget {
               size: 56,
               label: title,
               enlargeOnTap: detail == null,
-              placeholder: Container(
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(color: context.pal.surfaceAlt, borderRadius: BorderRadius.circular(kIconTileRadius)),
-                child: Icon(activityIcon(a.category), color: context.pal.primary),
-              ),
+              placeholder: iconPlaceholder,
             ),
             Expanded(
               child: Text(title,
@@ -208,32 +314,9 @@ class _ActivityCard extends ConsumerWidget {
           if (schedule.isNotEmpty || a.ageRange.isNotEmpty) const SizedBox(height: Space.s),
           IconLine(Icons.schedule_rounded, schedule.isEmpty ? '' : '${context.tr('schedule')}: $schedule'),
           IconLine(Icons.cake_outlined, a.ageRange.isEmpty ? '' : '${context.tr('ages')}: ${localDigits(context, a.ageRange)}'),
-          if (showLink) ...[
+          if (showLink || showPhone) ...[
             const SizedBox(height: 8),
-            ActionChipButton(
-                icon: _linkIcon(a.link),
-                label: context.tr('openPage'),
-                semanticLabel: actionSemanticLabel(context.tr('openPage'), title),
-                color: _linkColor(context, a.link),
-                onTap: () => openUrl(a.link)),
-          ],
-          if (showPhone) ...[
-            const SizedBox(height: 8),
-            Wrap(spacing: 8, runSpacing: 8, children: [
-              ActionChipButton(
-                  icon: Icons.call,
-                  label: context.tr('call'),
-                  semanticLabel: actionSemanticLabel(context.tr('call'), title),
-                  color: context.pal.bar,
-                  onTap: () => callPhone(a.contactPhone)),
-              if (isEgyptianMobile(a.contactPhone))
-                ActionChipButton(
-                    icon: Icons.chat_rounded,
-                    label: context.tr('whatsapp'),
-                    semanticLabel: actionSemanticLabel(context.tr('whatsapp'), title),
-                    color: whatsappGreen,
-                    onTap: () => openWhatsApp(a.contactPhone)),
-            ]),
+            actions,
           ],
           if (detail != null) DetailsLink(path: detail, title: title, id: a.id),
         ]),
@@ -244,14 +327,37 @@ class _ActivityCard extends ConsumerWidget {
   }
 }
 
-IconData _linkIcon(String url) => url.contains('youtube.com')
-    ? Icons.smart_display_rounded
-    : url.contains('facebook.com')
-        ? Icons.facebook
-        : Icons.open_in_new_rounded;
+bool _isFacebookUrl(String url) {
+  final lower = url.toLowerCase();
+  return lower.contains('facebook.com') || lower.contains('fb.com') || lower.contains('fb.me');
+}
 
-Color _linkColor(BuildContext context, String url) => url.contains('youtube.com')
+bool _isYouTubeUrl(String url) {
+  final lower = url.toLowerCase();
+  return lower.contains('youtube.com') || lower.contains('youtu.be');
+}
+
+bool _isInstagramUrl(String url) => url.toLowerCase().contains('instagram.com');
+
+String _linkLabel(BuildContext context, String url) {
+  if (_isFacebookUrl(url)) return context.tr('facebookPage');
+  if (_isYouTubeUrl(url)) return context.tr('youtubeChannel');
+  if (_isInstagramUrl(url)) return context.tr('instagram');
+  return context.tr('openPage');
+}
+
+IconData _linkIcon(String url) => _isYouTubeUrl(url)
+    ? Icons.smart_display_rounded
+    : _isFacebookUrl(url)
+        ? Icons.facebook
+        : _isInstagramUrl(url)
+            ? Icons.photo_camera_rounded
+            : Icons.open_in_new_rounded;
+
+Color _linkColor(BuildContext context, String url) => _isYouTubeUrl(url)
     ? youtubeRed
-    : url.contains('facebook.com')
+    : _isFacebookUrl(url)
         ? facebookBlue
-        : context.pal.bar;
+        : _isInstagramUrl(url)
+            ? instagramPink
+            : context.pal.bar;

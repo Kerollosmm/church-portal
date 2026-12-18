@@ -35,3 +35,23 @@ String formatBidiScriptureRef(String ref, {required bool isRtl}) {
       .where((segment) => segment.isNotEmpty)
       .join('; ');
 }
+
+/// Matches either an already-isolated LRI/PDI span (left untouched) or a
+/// phone number (7+ digits, optionally starting with `+` and separated by
+/// spaces or hyphens, in ASCII or Arabic-Indic digits).
+final RegExp _embeddedPhoneRe = RegExp(
+  r'(\u2066[^\u2069]*\u2069)|(?<!\d)(\+?[0-9٠-٩۰-۹](?:[\s\-]?[0-9٠-٩۰-۹]){6,14})(?!\d)',
+);
+
+/// Wraps phone numbers embedded inside RTL prose in Unicode Left-to-Right
+/// Isolate (`\u2066`…`\u2069`) marks so numbers such as `035368888`,
+/// `012 3456 7890`, or `+20 3 536 8888` render left-to-right inside Arabic
+/// notices and descriptions without flipping digit groups or `+` signs.
+String isolatePhoneNumbersInText(String text, {required bool isRtl}) {
+  if (!isRtl || text.isEmpty) return text;
+  return text.replaceAllMapped(_embeddedPhoneRe, (m) {
+    final alreadyIsolated = m.group(1);
+    if (alreadyIsolated != null) return alreadyIsolated;
+    return '\u2066${m.group(2)!}\u2069';
+  });
+}

@@ -35,6 +35,8 @@ class CardCover extends ConsumerWidget {
   final MediaImage? image;
   final String label;
   final bool enlargeOnTap;
+  final double? aspectRatio;
+  final double? maxHeight;
   const CardCover({
     super.key,
     required this.collection,
@@ -42,6 +44,8 @@ class CardCover extends ConsumerWidget {
     required this.image,
     required this.label,
     this.enlargeOnTap = true,
+    this.aspectRatio,
+    this.maxHeight,
   });
 
   @override
@@ -54,8 +58,8 @@ class CardCover extends ConsumerWidget {
         key: const Key('cardBanner'),
         image: img,
         label: label,
-        aspectRatio: 16 / 7,
-        maxHeight: 240,
+        aspectRatio: aspectRatio ?? 16 / 7,
+        maxHeight: maxHeight ?? 240,
         radius: 0,
         enlargeOnTap: enlargeOnTap,
       );
@@ -67,8 +71,8 @@ class CardCover extends ConsumerWidget {
         key: const Key('cardCover'),
         image: img,
         label: label,
-        aspectRatio: portrait ? 4 / 5 : 4 / 3,
-        maxHeight: portrait ? 360 : 280,
+        aspectRatio: aspectRatio ?? (portrait ? 4 / 5 : 4 / 3),
+        maxHeight: maxHeight ?? (portrait ? 360 : 280),
         radius: 14,
         enlargeOnTap: enlargeOnTap,
         alignment: portrait ? kPortraitAlignment : Alignment.center,

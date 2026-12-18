@@ -7,6 +7,7 @@ import '../../core/document_title.dart';
 import '../../core/l10n.dart';
 import '../../core/launch.dart';
 import '../../core/theme.dart';
+import '../../domain/bidi.dart';
 import '../../domain/cairo_time.dart';
 import '../../domain/contact_categories.dart';
 import '../../domain/features.dart';
@@ -221,6 +222,9 @@ class _Entry {
   /// Halls facility: offers a direct "Book hall" action when contactForm is on.
   final bool isHall;
 
+  /// Fallback external URL (e.g. Activity.link) when details.externalUrl is empty.
+  final String fallbackExternalUrl;
+
   const _Entry({
     required this.title,
     required this.icon,
@@ -240,6 +244,7 @@ class _Entry {
     this.onSite = false,
     this.whatsappFromPhone = false,
     this.isHall = false,
+    this.fallbackExternalUrl = '',
   });
 
   static String _validityText(BuildContext context, DateTime? validFrom, DateTime? validUntil) {
@@ -293,6 +298,7 @@ class _Entry {
           title: context.pick(a.titleAr, a.titleEn),
           icon: activityIcon(a.category),
           details: a.details,
+          fallbackExternalUrl: a.link,
           cover: a.image,
           imageStyle: features.imageStyleFor('activities', a.imageStyle),
           facts: [
@@ -487,10 +493,13 @@ class _DetailView extends ConsumerWidget {
     final showImages = f.showImages && d.showDetailImages;
     final cover = showImages ? e.cover : null;
     final gallery = showImages ? d.gallery : const <MediaImage>[];
-    final longText = context.pick(d.detailsAr, d.detailsEn).trim();
+    final longText = isolatePhoneNumbersInText(context.pick(d.detailsAr, d.detailsEn).trim(), isRtl: context.isAr);
+    final summaryText = isolatePhoneNumbersInText(e.summary.trim(), isRtl: context.isAr);
     final facts = e.facts.where((x) => !x.isEmpty).toList();
     final contacts = d.showContacts ? _contactButtons(context, ref, e) : const <Widget>[];
-    final note = d.showContacts ? context.pick(d.contactNoteAr, d.contactNoteEn).trim() : '';
+    final note = d.showContacts
+        ? isolatePhoneNumbersInText(context.pick(d.contactNoteAr, d.contactNoteEn).trim(), isRtl: context.isAr)
+        : '';
     final links = itemSocialsShown(d, f) ? _linkButtons(context, e) : const <Widget>[];
     final now = ref.watch(nowProvider).value ?? DateTime.now();
     final startMin = parseHm(e.start);
@@ -516,6 +525,8 @@ class _DetailView extends ConsumerWidget {
         ),
     ];
     final actions = _quickActions(context, ref, e, nextStart: nextStart, startMin: startMin);
+    final isPriest = kind == DetailKind.priest;
+    final inlineFactActions = !isPriest && facts.length == 1 && actions.isNotEmpty;
 
     return PageBody(
       key: const Key('itemDetailPage'),
@@ -523,64 +534,98 @@ class _DetailView extends ConsumerWidget {
       children: [
         // Phones get the shell's Back arrow (INV-NAV-02); desktop keeps this link.
         if (shellIsWide(context)) ...[_BackLink(parent: parent), const SizedBox(height: 4)],
-        if (pills.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 10),
-            child: Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
-              ...pills,
-            ]),
-          ),
-        // Saints show their icon in the header's halo instead (unless an
-        // admin chose the banner style for them).
-        if (cover != null && (kind != DetailKind.saint || e.imageStyle == ImageStyles.banner))
-          Padding(
-            padding: const EdgeInsets.only(bottom: Space.m),
-            child: Center(
-              child: ConstrainedBox(
-                constraints: BoxConstraints(maxWidth: e.imageStyle == ImageStyles.banner ? double.infinity : 640),
-                child: DetailCover(
-                  key: const Key('detailCover'),
-                  style: e.imageStyle,
-                  image: cover,
-                  label: e.title,
-                  portrait: kind == DetailKind.saint || kind == DetailKind.priest,
+        if (isPriest)
+          _PriestHeaderCard(
+            title: e.title,
+            cover: cover,
+            pills: pills,
+            facts: facts,
+          )
+        else ...[
+          if (pills.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                ...pills,
+              ]),
+            ),
+          // Saints show their icon in the header's halo instead (unless an
+          // admin chose the banner style for them).
+          if (cover != null && (kind != DetailKind.saint || e.imageStyle == ImageStyles.banner))
+            Padding(
+              padding: const EdgeInsets.only(bottom: Space.m),
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(maxWidth: e.imageStyle == ImageStyles.banner ? double.infinity : 640),
+                  child: DetailCover(
+                    key: const Key('detailCover'),
+                    style: e.imageStyle,
+                    image: cover,
+                    label: e.title,
+                    portrait: kind == DetailKind.saint,
+                  ),
                 ),
               ),
             ),
-          ),
-        if (facts.isNotEmpty)
-          Semantics(
-            container: true,
-            label: context.tr('keyFacts'),
-            child: Card(
-              key: const Key('detailFacts'),
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
-                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                  for (final x in facts) _FactRow(fact: x),
-                ]),
+          if (facts.isNotEmpty)
+            Semantics(
+              container: true,
+              label: context.tr('keyFacts'),
+              child: Card(
+                key: const Key('detailFacts'),
+                child: Padding(
+                  padding: inlineFactActions
+                      ? const EdgeInsets.symmetric(horizontal: 16, vertical: 12)
+                      : const EdgeInsets.fromLTRB(16, 14, 16, 6),
+                  child: inlineFactActions
+                      ? Wrap(
+                          spacing: 16,
+                          runSpacing: 10,
+                          alignment: WrapAlignment.spaceBetween,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            _FactRow(fact: facts.first),
+                            Wrap(key: const Key('detailActions'), spacing: 8, runSpacing: 8, children: actions),
+                          ],
+                        )
+                      : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                          for (final x in facts) _FactRow(fact: x),
+                        ]),
+                ),
               ),
             ),
-          ),
-        if (actions.isNotEmpty)
+        ],
+        if (actions.isNotEmpty && !inlineFactActions)
           Padding(
             padding: const EdgeInsets.only(top: 12),
             child: Wrap(key: const Key('detailActions'), spacing: 8, runSpacing: 8, children: actions),
           ),
-        if (e.summary.trim().isNotEmpty)
+        if (summaryText.isNotEmpty || longText.isNotEmpty)
           Padding(
             padding: const EdgeInsets.only(top: 12),
-            child: Text(e.summary, style: const TextStyle(height: 1.8, fontSize: 15)),
-          ),
-        if (longText.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(top: 12),
-            child: SelectableText(longText,
-                key: const Key('detailText'), style: TextStyle(height: 1.8, fontSize: 15, color: context.pal.ink)),
+            child: Card(
+              key: const Key('detailDescriptionCard'),
+              child: Padding(
+                padding: const EdgeInsets.all(Space.card),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  if (summaryText.isNotEmpty)
+                    Text(summaryText, style: const TextStyle(height: 1.8, fontSize: 15)),
+                  if (summaryText.isNotEmpty && longText.isNotEmpty) const SizedBox(height: Space.m),
+                  if (longText.isNotEmpty)
+                    SelectableText(longText,
+                        key: const Key('detailText'),
+                        style: TextStyle(height: 1.8, fontSize: 15, color: context.pal.ink)),
+                ]),
+              ),
+            ),
           ),
         if (d.extraFields.isNotEmpty) ...[
           SectionTitle(context.tr('moreInfo'), icon: Icons.list_alt_rounded),
-          ResponsiveGrid(minItemWidth: 260, children: [for (final c in d.extraFields) _FieldCard(field: c)]),
+          ResponsiveGrid(
+            minItemWidth: 260,
+            maxColumns: d.extraFields.length == 2 ? 2 : 3,
+            children: [for (final c in d.extraFields) _FieldCard(field: c)],
+          ),
         ],
         if (gallery.isNotEmpty) ...[
           SectionTitle(context.tr('photos'), icon: Icons.photo_library_outlined),
@@ -589,6 +634,23 @@ class _DetailView extends ConsumerWidget {
               for (var i = 0; i < gallery.length; i++)
                 context.tr('photoOf', {'n': localDigits(context, '${i + 1}'), 's': e.title}),
             ];
+            if (gallery.length == 1) {
+              return ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 480),
+                child: KeyedSubtree(
+                  key: const ValueKey('galleryThumb-0'),
+                  child: FittedCover(
+                    key: const Key('singleGalleryPhoto'),
+                    image: gallery.first,
+                    label: labels.first,
+                    aspectRatio: 16 / 10,
+                    maxHeight: 280,
+                    radius: 14,
+                    enlargeOnTap: true,
+                  ),
+                ),
+              );
+            }
             return Wrap(spacing: 10, runSpacing: 10, children: [
               for (var i = 0; i < gallery.length; i++)
                 ItemImage(
@@ -756,8 +818,35 @@ class _DetailView extends ConsumerWidget {
           color: color,
           onTap: () => openUrl(url),
         );
-    final external = d.externalUrl.trim();
+    final external = d.externalUrl.trim().isNotEmpty ? d.externalUrl.trim() : e.fallbackExternalUrl.trim();
     final externalLabel = context.pick(d.externalLabelAr.trim(), d.externalLabelEn.trim());
+    final lowerExt = external.toLowerCase();
+    final isExtFb = lowerExt.contains('facebook.com') || lowerExt.contains('fb.com') || lowerExt.contains('fb.me');
+    final isExtYt = lowerExt.contains('youtube.com') || lowerExt.contains('youtu.be');
+    final isExtIg = lowerExt.contains('instagram.com');
+    final extIcon = isExtFb
+        ? Icons.facebook
+        : isExtYt
+            ? Icons.smart_display_rounded
+            : isExtIg
+                ? Icons.photo_camera_rounded
+                : Icons.open_in_new_rounded;
+    final extColor = isExtFb
+        ? facebookBlue
+        : isExtYt
+            ? youtubeRed
+            : isExtIg
+                ? instagramPink
+                : context.pal.primary;
+    final extText = externalLabel.isNotEmpty
+        ? externalLabel
+        : isExtFb
+            ? context.tr('facebookPage')
+            : isExtYt
+                ? context.tr('youtubeChannel')
+                : isExtIg
+                    ? context.tr('instagram')
+                    : context.tr('openPage');
     return [
       if (d.whatsappUrl.trim().isNotEmpty)
         link('detailWhatsappGroup', Icons.groups_rounded, context.tr('whatsappGroup'), whatsappGreen, d.whatsappUrl.trim()),
@@ -767,10 +856,95 @@ class _DetailView extends ConsumerWidget {
         link('detailYoutube', Icons.smart_display_rounded, context.tr('youtubeLink'), youtubeRed, d.youtubeUrl.trim()),
       if (d.instagramUrl.trim().isNotEmpty)
         link('detailInstagram', Icons.photo_camera_rounded, context.tr('instagram'), instagramPink, d.instagramUrl.trim()),
-      if (external.isNotEmpty)
-        link('detailExternal', Icons.open_in_new_rounded, externalLabel.isEmpty ? context.tr('openPage') : externalLabel,
-            context.pal.primary, external),
+      if (external.isNotEmpty) link('detailExternal', extIcon, extText, extColor, external),
     ];
+  }
+}
+
+/// Cohesive priest profile header grouping portrait photo, name, rank pills,
+/// and ordination/service dates into one balanced card.
+class _PriestHeaderCard extends StatelessWidget {
+  final String title;
+  final MediaImage? cover;
+  final List<Widget> pills;
+  final List<_Fact> facts;
+  const _PriestHeaderCard({
+    required this.title,
+    required this.cover,
+    required this.pills,
+    required this.facts,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final pal = context.pal;
+    final portrait = ItemImage(
+      key: cover != null ? const Key('detailCover') : const Key('priestPortraitFallback'),
+      image: cover,
+      size: 120,
+      circle: true,
+      alignment: kPortraitAlignment,
+      label: title,
+      placeholder: CircleAvatar(
+        radius: 60,
+        backgroundColor: pal.surfaceAlt,
+        child: Icon(Icons.person_rounded, size: 52, color: pal.primary),
+      ),
+    );
+    final info = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          title,
+          style: displayStyle(context, size: 22, color: pal.primary, height: 1.35),
+        ),
+        if (pills.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: pills),
+        ],
+        if (facts.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          Semantics(
+            container: true,
+            label: context.tr('keyFacts'),
+            child: Column(
+              key: const Key('detailFacts'),
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [for (final x in facts) _FactRow(fact: x)],
+            ),
+          ),
+        ],
+      ],
+    );
+
+    return Card(
+      key: const Key('priestHeroCard'),
+      child: Padding(
+        padding: const EdgeInsets.all(Space.card),
+        child: LayoutBuilder(
+          builder: (context, c) {
+            if (c.maxWidth < 520) {
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  portrait,
+                  const SizedBox(height: Space.m),
+                  SizedBox(width: double.infinity, child: info),
+                ],
+              );
+            }
+            return Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                portrait,
+                const SizedBox(width: Space.l),
+                Expanded(child: info),
+              ],
+            );
+          },
+        ),
+      ),
+    );
   }
 }
 
@@ -782,7 +956,7 @@ class _FieldCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final title = context.pick(field.titleAr, field.titleEn).trim();
-    final value = context.pick(field.valueAr, field.valueEn).trim();
+    final value = isolatePhoneNumbersInText(context.pick(field.valueAr, field.valueEn).trim(), isRtl: context.isAr);
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
