@@ -4,11 +4,12 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../core/document_lang.dart' show shareableUrlForPath;
 import '../../core/l10n.dart';
+import '../../core/launch.dart' show openUrl, shareOrCopy;
 import '../../core/theme.dart';
 import '../../domain/donations.dart';
 import '../../domain/rules.dart' show toArabicDigits;
+import '../../domain/share.dart' show canonicalShareUrl;
 import '../../state/providers.dart';
 import '../widgets/cards.dart';
 import '../widgets/common.dart';
@@ -32,6 +33,10 @@ const Map<String, List<String>> donationsPageStrings = {
   'donationsBack': ['كل جهات التبرع', 'All categories'],
   'donationsCopy': ['نسخ', 'Copy'],
   'donationsCopied': ['✓ تم النسخ', '✓ Copied'],
+  'donationsOpenLink': ['فتح الرابط', 'Open link'],
+  'donationsShare': ['مشاركة التفاصيل', 'Share details'],
+  'donationsShareCopied': ['تم نسخ تفاصيل التحويل', 'Transfer details copied'],
+  'donationsShareCopyFailed': ['تعذّر نسخ تفاصيل التحويل', 'Could not copy transfer details'],
   'donationsIbanLabel': ['IBAN', 'IBAN'],
   'donationsDisplayOnly': [
     'هذه الصفحة للعرض فقط — يتم التبرع مباشرة عبر الوسائل الرسمية المذكورة دون معالجة أي مدفوعات على الموقع.',
@@ -396,12 +401,37 @@ class _DonationDetailView extends StatelessWidget {
               icon: const Icon(Icons.arrow_back_rounded),
               label: Text(context.tr('donationsBack')),
             ),
-            ShareLinkButton(
-              url: shareableUrlForPath(
-                '/donations?cat=${Uri.encodeQueryComponent(category.id)}',
-                english: !context.isAr,
+            Semantics(
+              button: true,
+              label: actionSemanticLabel(context.tr('donationsShare'), title),
+              excludeSemantics: true,
+              child: OutlinedButton.icon(
+                key: const ValueKey('donationsShare'),
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size(48, 48),
+                ),
+                onPressed: () {
+                  final shareUrl = canonicalShareUrl(
+                    path: '/donations?cat=${Uri.encodeQueryComponent(category.id)}',
+                    english: !context.isAr,
+                  );
+                  final summary = formatDonationShareSummary(
+                    category,
+                    english: !context.isAr,
+                    pageUrl: shareUrl,
+                  );
+                  shareOrCopy(
+                    context,
+                    title: title,
+                    shareText: summary,
+                    copyText: summary,
+                    copiedMessage: context.tr('donationsShareCopied'),
+                    copyFailedMessage: context.tr('donationsShareCopyFailed'),
+                  );
+                },
+                icon: const Icon(Icons.share_rounded),
+                label: Text(context.tr('donationsShare')),
               ),
-              title: title,
             ),
           ],
         ),
@@ -559,6 +589,13 @@ class _MethodCard extends StatelessWidget {
             value: method.value,
             copied: valueCopied,
             onCopy: () => onCopy(valueKey, method.value),
+            openLink: isHttpsPaymentUrl(method.value)
+                ? (
+                    key: ValueKey('donationOpen-$index-value'),
+                    semanticLabel: actionSemanticLabel(context.tr('donationsOpenLink'), displayLabel),
+                    onOpen: () => openUrl(method.value.trim()),
+                  )
+                : null,
           ),
           if (method.iban.isNotEmpty) ...[
             const SizedBox(height: 8),
@@ -588,12 +625,15 @@ class _MethodCard extends StatelessWidget {
   }
 }
 
+typedef _OpenLinkAction = ({Key key, String semanticLabel, VoidCallback onOpen});
+
 class _CopyableRow extends StatelessWidget {
   final Key copyButtonKey;
   final Key copiedBadgeKey;
   final String value;
   final bool copied;
   final VoidCallback onCopy;
+  final _OpenLinkAction? openLink;
 
   const _CopyableRow({
     required this.copyButtonKey,
@@ -601,56 +641,96 @@ class _CopyableRow extends StatelessWidget {
     required this.value,
     required this.copied,
     required this.onCopy,
+    this.openLink,
   });
+
+  Widget _buildValueText(BuildContext context) => Directionality(
+        textDirection: TextDirection.ltr,
+        child: SelectableText(
+          value,
+          style: Theme.of(context).textTheme.bodyLarge?.copyWith(
+                fontWeight: FontWeight.w700,
+                fontFeatures: const [FontFeature.tabularFigures()],
+                color: context.pal.ink,
+              ),
+        ),
+      );
+
+  Widget _buildCopyControl(BuildContext context) {
+    final pal = context.pal;
+    if (copied) {
+      return Semantics(
+        liveRegion: true,
+        child: Container(
+          key: copiedBadgeKey,
+          constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          alignment: Alignment.center,
+          decoration: pal.pillDecoration(pal.success, radius: 10, bordered: true),
+          child: Text(
+            context.tr('donationsCopied'),
+            style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                  color: pal.pillForeground(pal.success),
+                  fontWeight: FontWeight.w700,
+                ),
+          ),
+        ),
+      );
+    }
+    return OutlinedButton.icon(
+      key: copyButtonKey,
+      style: OutlinedButton.styleFrom(
+        minimumSize: const Size(48, 48),
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+      ),
+      onPressed: onCopy,
+      icon: const Icon(Icons.copy_rounded, size: 18),
+      label: Text(context.tr('donationsCopy')),
+    );
+  }
+
+  Widget _buildOpenButton(BuildContext context, _OpenLinkAction action) => Semantics(
+        button: true,
+        label: action.semanticLabel,
+        excludeSemantics: true,
+        child: OutlinedButton.icon(
+          key: action.key,
+          style: OutlinedButton.styleFrom(
+            minimumSize: const Size(48, 48),
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+          ),
+          onPressed: action.onOpen,
+          icon: const Icon(Icons.open_in_new_rounded, size: 18),
+          label: Text(context.tr('donationsOpenLink')),
+        ),
+      );
 
   @override
   Widget build(BuildContext context) {
-    final pal = context.pal;
+    final link = openLink;
+    final copyControl = _buildCopyControl(context);
+    if (link != null) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _buildValueText(context),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              copyControl,
+              _buildOpenButton(context, link),
+            ],
+          ),
+        ],
+      );
+    }
     return Row(
       children: [
-        Expanded(
-          child: Directionality(
-            textDirection: TextDirection.ltr,
-            child: SelectableText(
-              value,
-              style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-                    fontWeight: FontWeight.w700,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                    color: pal.ink,
-                  ),
-            ),
-          ),
-        ),
+        Expanded(child: _buildValueText(context)),
         const SizedBox(width: 8),
-        if (copied)
-          Semantics(
-            liveRegion: true,
-            child: Container(
-              key: copiedBadgeKey,
-              constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-              alignment: Alignment.center,
-              decoration: pal.pillDecoration(pal.success, radius: 10, bordered: true),
-              child: Text(
-                context.tr('donationsCopied'),
-                style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                      color: pal.pillForeground(pal.success),
-                      fontWeight: FontWeight.w700,
-                    ),
-              ),
-            ),
-          )
-        else
-          OutlinedButton.icon(
-            key: copyButtonKey,
-            style: OutlinedButton.styleFrom(
-              minimumSize: const Size(48, 48),
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-            ),
-            onPressed: onCopy,
-            icon: const Icon(Icons.copy_rounded, size: 18),
-            label: Text(context.tr('donationsCopy')),
-          ),
+        copyControl,
       ],
     );
   }

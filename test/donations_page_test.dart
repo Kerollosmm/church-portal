@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:church_portal/core/launch.dart' show ShareOutcome, debugNativeShare;
 import 'package:church_portal/core/theme.dart';
 import 'package:church_portal/data/content_repository.dart' show SeedRepository;
 import 'package:church_portal/data/seed_data.dart' show SeedData;
@@ -42,7 +43,13 @@ List<DonationCategory> _sampleCategories({MediaImage? image}) => [
             type: DonationMethodTypes.instapay,
             labelAr: 'إنستاباي',
             labelEn: 'InstaPay',
-            value: 'church@instapay',
+            value: 'https://ipn.eg/S/church/instapay/abc',
+          ),
+          DonationMethod(
+            type: DonationMethodTypes.other,
+            labelAr: 'رابط غير آمن',
+            labelEn: 'Insecure link',
+            value: 'http://example.org/pay',
           ),
         ],
       ),
@@ -225,6 +232,107 @@ void _registerDetailAndCopyTests() {
   });
 }
 
+void _registerShareAndLinkTests() {
+  testWidgets('Share button shares/copies formatted transfer summary and shows confirmation SnackBar',
+      (tester) async {
+    ({String title, String text, String? url})? sharedPayload;
+    debugNativeShare = ({required String title, required String text, String? url}) async {
+      sharedPayload = (title: title, text: text, url: url);
+      return ShareOutcome.shared;
+    };
+    addTearDown(() => debugNativeShare = null);
+
+    await tester.pumpWidget(
+      _harness(
+        Stream.value(_sampleCategories()),
+        opts: const (initialCategoryId: 'building', textScale: 1.0),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('donationsShare')));
+    await tester.pumpAndSettle();
+
+    expect(sharedPayload, isNotNull);
+    expect(
+      (
+        title: sharedPayload!.title,
+        hasAccount: sharedPayload!.text.contains('\u20661010001000012345\u2069'),
+        hasIban: sharedPayload!.text.contains('IBAN: \u2066EG380019000500000000263180002\u2069'),
+        hasLink: sharedPayload!.text.contains('\u2066https://ipn.eg/S/church/instapay/abc\u2069'),
+        hasUrl: sharedPayload!.text.contains('/donations?cat=building'),
+      ),
+      (
+        title: 'بناء الكنيسة',
+        hasAccount: true,
+        hasIban: true,
+        hasLink: true,
+        hasUrl: true,
+      ),
+    );
+
+    String? copiedText;
+    debugNativeShare = ({required String title, required String text, String? url}) async => null;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        if (call.method == 'Clipboard.setData') {
+          copiedText = (call.arguments as Map)['text'] as String?;
+        }
+        return null;
+      },
+    );
+    addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
+
+    await tester.tap(find.byKey(const ValueKey('donationsShare')));
+    await tester.pumpAndSettle();
+
+    expect(copiedText, sharedPayload!.text);
+    expect(find.text('تم نسخ تفاصيل التحويل'), findsOneWidget);
+  });
+
+  testWidgets('https:// method value renders clickable Open link button while plain account & http:// do not',
+      (tester) async {
+    const launcherChannel = MethodChannel('plugins.flutter.io/url_launcher');
+    final launchedUrls = <String>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(launcherChannel, (call) async {
+      if (call.method == 'launch' && call.arguments is Map) {
+        launchedUrls.add((call.arguments as Map)['url'] as String);
+        return true;
+      }
+      if (call.method == 'canLaunch') return true;
+      return null;
+    });
+    addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(launcherChannel, null));
+
+    await tester.pumpWidget(
+      _harness(
+        Stream.value(_sampleCategories()),
+        locale: const Locale('en'),
+        opts: const (initialCategoryId: 'building', textScale: 1.0),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(
+      (
+        plainAccountOpen: find.byKey(const ValueKey('donationOpen-0-value')).evaluate().length,
+        httpsLinkOpen: find.byKey(const ValueKey('donationOpen-1-value')).evaluate().length,
+        httpLinkOpen: find.byKey(const ValueKey('donationOpen-2-value')).evaluate().length,
+      ),
+      (plainAccountOpen: 0, httpsLinkOpen: 1, httpLinkOpen: 0),
+    );
+
+    final openBtn = find.byKey(const ValueKey('donationOpen-1-value'));
+    await tester.ensureVisible(openBtn);
+    await tester.pump();
+    await tester.tap(openBtn);
+    await tester.pump();
+
+    expect(launchedUrls, ['https://ipn.eg/S/church/instapay/abc']);
+  });
+}
+
 void _registerLayoutAndRoutingTests() {
   testWidgets('zero overflow and >=48dp targets across 320, 400, 1400 px in AR RTL and EN LTR at 1.5x scale',
       (tester) async {
@@ -245,10 +353,18 @@ void _registerLayoutAndRoutingTests() {
         expect(tester.takeException(), isNull, reason: 'overflow at $width / $locale');
 
         final backSize = tester.getSize(find.byKey(const ValueKey('donationsBack')));
-        expect(backSize.height, greaterThanOrEqualTo(48));
+        final shareSize = tester.getSize(find.byKey(const ValueKey('donationsShare')));
         final copySize = tester.getSize(find.byKey(const ValueKey('donationCopy-0-value')));
-        expect(copySize.height, greaterThanOrEqualTo(48));
-        expect(copySize.width, greaterThanOrEqualTo(48));
+        final openSize = tester.getSize(find.byKey(const ValueKey('donationOpen-1-value')));
+        expect(
+          (
+            backH: backSize.height >= 48,
+            shareH: shareSize.height >= 48,
+            copyOk: copySize.height >= 48 && copySize.width >= 48,
+            openOk: openSize.height >= 48 && openSize.width >= 48,
+          ),
+          (backH: true, shareH: true, copyOk: true, openOk: true),
+        );
       }
     }
   });
@@ -283,6 +399,7 @@ void main() {
   group('DonationsPage', () {
     _registerListAndStateTests();
     _registerDetailAndCopyTests();
+    _registerShareAndLinkTests();
     _registerLayoutAndRoutingTests();
   });
 }
