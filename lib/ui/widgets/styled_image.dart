@@ -66,6 +66,7 @@ class CardCover extends ConsumerWidget {
       );
     }
     final portrait = _portrait(collection);
+    final useCover = _usesPortraitAlignment(collection);
     return Padding(
       padding: const EdgeInsetsDirectional.fromSTEB(Space.m, Space.m, Space.m, 0),
       child: FittedCover(
@@ -77,6 +78,7 @@ class CardCover extends ConsumerWidget {
         radius: 14,
         enlargeOnTap: enlargeOnTap,
         alignment: align,
+        fit: useCover ? BoxFit.cover : BoxFit.contain,
       ),
     );
   }
@@ -170,9 +172,11 @@ class HaloAvatar extends ConsumerWidget {
   }
 }
 
-/// Clean framed cover image rendered with [BoxFit.cover] and [alignment]
-/// (e.g. [kPortraitAlignment] for portraits so faces/heads are never clipped)
-/// without blurred side-fill. The frame keeps [aspectRatio] up to [maxHeight].
+/// Clean framed cover image without blurred side-fill. Defaults to
+/// [BoxFit.contain] so posters, banners, and custom-page images stay wholly
+/// visible; portrait covers (saints, priests, meetings) opt into [BoxFit.cover]
+/// with [kPortraitAlignment] so faces/heads are never clipped. The frame keeps
+/// [aspectRatio] up to [maxHeight].
 class FittedCover extends ConsumerWidget {
   final MediaImage image;
   final String label;
@@ -181,6 +185,7 @@ class FittedCover extends ConsumerWidget {
   final double radius;
   final bool enlargeOnTap;
   final AlignmentGeometry alignment;
+  final BoxFit fit;
   const FittedCover({
     super.key,
     required this.image,
@@ -190,6 +195,7 @@ class FittedCover extends ConsumerWidget {
     this.radius = 14,
     this.enlargeOnTap = true,
     this.alignment = Alignment.center,
+    this.fit = BoxFit.contain,
   });
 
   @override
@@ -214,20 +220,23 @@ class FittedCover extends ConsumerWidget {
           constraints: BoxConstraints(maxHeight: maxHeight),
           child: AspectRatio(
             aspectRatio: aspectRatio,
-            child: MediaImageView(
-              image: image,
-              loader: loader,
-              fit: BoxFit.cover,
-              alignment: alignment,
-              semanticLabel: alt,
-              cacheWidth: coverCacheW,
-              showRetryOnError: true,
-              onErrorChanged: onErrorChanged,
-              placeholder: Container(
-                key: const Key('coverLoadingPlaceholder'),
-                color: pal.surfaceAlt,
-                alignment: Alignment.center,
-                child: Icon(Icons.image_outlined, size: 32, color: pal.muted.withValues(alpha: 0.75)),
+            child: ColoredBox(
+              color: pal.surfaceAlt,
+              child: MediaImageView(
+                image: image,
+                loader: loader,
+                fit: fit,
+                alignment: alignment,
+                semanticLabel: alt,
+                cacheWidth: coverCacheW,
+                showRetryOnError: true,
+                onErrorChanged: onErrorChanged,
+                placeholder: Container(
+                  key: const Key('coverLoadingPlaceholder'),
+                  color: pal.surfaceAlt,
+                  alignment: Alignment.center,
+                  child: Icon(Icons.image_outlined, size: 32, color: pal.muted.withValues(alpha: 0.75)),
+                ),
               ),
             ),
           ),
@@ -265,6 +274,7 @@ class DetailCover extends StatelessWidget {
           maxHeight: portrait ? 480 : 420,
           radius: kPanelRadius,
           alignment: align,
+          fit: portrait ? BoxFit.cover : BoxFit.contain,
         ),
     };
   }

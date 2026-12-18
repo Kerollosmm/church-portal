@@ -548,13 +548,8 @@ class _DetailView extends ConsumerWidget {
               ),
             ),
           ),
-        if (facts.isNotEmpty)
-          _DetailFactsCard(facts: facts, actions: actions)
-        else if (actions.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(top: 12),
-            child: Wrap(key: const Key('detailActions'), spacing: 8, runSpacing: 8, children: actions),
-          ),
+        if (facts.isNotEmpty || actions.isNotEmpty)
+          _DetailFactsCard(facts: facts, actions: actions),
         if (e.summary.trim().isNotEmpty || longText.isNotEmpty)
           _DetailBioCard(summary: e.summary.trim(), longText: longText),
         if (d.extraFields.isNotEmpty) ...[
@@ -793,8 +788,13 @@ class _DetailFactsCard extends StatelessWidget {
   final List<Widget> actions;
   const _DetailFactsCard({required this.facts, required this.actions});
 
-  @override
-  Widget build(BuildContext context) {
+  Widget _buildContent(BoxConstraints constraints) {
+    if (facts.isEmpty) {
+      return Align(
+        alignment: AlignmentDirectional.centerStart,
+        child: Wrap(key: const Key('detailActions'), spacing: 8, runSpacing: 8, children: actions),
+      );
+    }
     final factsCol = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -802,55 +802,49 @@ class _DetailFactsCard extends StatelessWidget {
           _FactRow(fact: facts[i], isLast: i == facts.length - 1),
       ],
     );
-    return Semantics(
-      container: true,
-      label: context.tr('keyFacts'),
-      child: Card(
-        key: const Key('detailFacts'),
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              if (actions.isEmpty) return factsCol;
-              if (constraints.maxWidth >= 560) {
-                return Row(
-                  key: const Key('detailFactsWideRow'),
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(child: factsCol),
-                    const SizedBox(width: 16),
-                    ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 320),
-                      child: Wrap(
-                        key: const Key('detailActions'),
-                        alignment: WrapAlignment.end,
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: actions,
-                      ),
-                    ),
-                  ],
-                );
-              }
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  factsCol,
-                  const SizedBox(height: 12),
-                  Wrap(
-                    key: const Key('detailActions'),
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: actions,
-                  ),
-                ],
-              );
-            },
+    if (actions.isEmpty) return factsCol;
+    if (constraints.maxWidth >= 560) {
+      return Row(
+        key: const Key('detailFactsWideRow'),
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(child: factsCol),
+          const SizedBox(width: 16),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 320),
+            child: Wrap(
+              key: const Key('detailActions'),
+              alignment: WrapAlignment.end,
+              spacing: 8,
+              runSpacing: 8,
+              children: actions,
+            ),
           ),
-        ),
-      ),
+        ],
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        factsCol,
+        const SizedBox(height: 12),
+        Wrap(key: const Key('detailActions'), spacing: 8, runSpacing: 8, children: actions),
+      ],
     );
   }
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+        container: true,
+        label: context.tr('keyFacts'),
+        child: Card(
+          key: const Key('detailFacts'),
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: LayoutBuilder(builder: (context, constraints) => _buildContent(constraints)),
+          ),
+        ),
+      );
 }
 
 /// Soft white card (~85% opacity in light mode, legible dark surface in dark

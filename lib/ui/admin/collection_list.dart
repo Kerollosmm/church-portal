@@ -656,9 +656,9 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
                         for (final e in filteredTrashedEntries) (targetDef: entriesDef, doc: e),
                       ]..sort((a, b) => _compareTrashedDocs(a.doc, b.doc));
                       final bottomPad = _listBottomPadding(context);
-                      return AdminMaxWidth(
+                      return AdminCenteredScrollView(
                         maxWidth: _pageMaxWidth,
-                        child: CustomScrollView(slivers: [
+                        slivers: [
                           _headerSliver(context),
                         SliverToBoxAdapter(
                           child: _toolbar(
@@ -696,7 +696,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
                               ),
                             ),
                           ),
-                      ]),
+                        ],
                       );
                     }
                     final unsoftEntries = rawEntries.where(_isVisibleDoc).toList();
@@ -826,9 +826,9 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
                           children: [
                             if (_selectionMode) _selectionBar(context, shownCats),
                             Expanded(
-                              child: AdminMaxWidth(
+                              child: AdminCenteredScrollView(
                                 maxWidth: _pageMaxWidth,
-                                child: CustomScrollView(slivers: [
+                                slivers: [
                                   _headerSliver(context),
                                 SliverToBoxAdapter(
                                   child: _toolbar(
@@ -860,7 +860,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
                                     emptyCatIds: emptyCatIds,
                                   ),
                                 ),
-                              ]),
+                                ],
                               ),
                             ),
                           ],
@@ -897,9 +897,9 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
                 children: [
                   if (_selectionMode) _selectionBar(context, docs),
                   Expanded(
-                    child: AdminMaxWidth(
+                    child: AdminCenteredScrollView(
                       maxWidth: _pageMaxWidth,
-                      child: CustomScrollView(slivers: [
+                      slivers: [
                         _headerSliver(context),
                       SliverToBoxAdapter(
                         child: _toolbar(
@@ -947,7 +947,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
                         )
                       else
                         _buildResponsiveDocsSliver(docs, bottomPad),
-                    ]),
+                      ],
                     ),
                   ),
                 ],

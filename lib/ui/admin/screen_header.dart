@@ -9,8 +9,46 @@ const double kAdminMaxWidth = 800;
 /// Wider centered max-width for admin list pages that display a 2–3 column desktop grid.
 const double kAdminGridMaxWidth = 1160;
 
-/// Centers an admin screen's content at [maxWidth] so wide desktop viewports
-/// do not leave an awkward empty gap between leading text and trailing actions.
+/// Computes equal horizontal padding so content inside a full-width scroll
+/// view is centered at [maxWidth] while keeping pointer/wheel scrolling and
+/// the scrollbar at the full viewport edges.
+double adminHorizontalInset(double viewportWidth, {double maxWidth = kAdminMaxWidth}) =>
+    viewportWidth > maxWidth ? (viewportWidth - maxWidth) / 2 : 0;
+
+/// Full-width [CustomScrollView] that centers each sliver at [maxWidth] via
+/// horizontal [SliverPadding], so scrolling over the side margins works and the
+/// scrollbar stays at the window edge.
+class AdminCenteredScrollView extends StatelessWidget {
+  final List<Widget> slivers;
+  final double maxWidth;
+  const AdminCenteredScrollView({
+    super.key,
+    required this.slivers,
+    this.maxWidth = kAdminMaxWidth,
+  });
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+        builder: (context, constraints) {
+          final inset = adminHorizontalInset(constraints.maxWidth, maxWidth: maxWidth);
+          final padded = inset > 0
+              ? [
+                  for (final s in slivers)
+                    SliverPadding(
+                      padding: EdgeInsets.symmetric(horizontal: inset),
+                      sliver: s,
+                    ),
+                ]
+              : slivers;
+          return CustomScrollView(slivers: padded);
+        },
+      );
+}
+
+/// Centers a non-scroll admin box widget at [maxWidth] so wide desktop
+/// viewports do not leave an awkward empty gap between leading text and
+/// trailing actions. For scroll views, use [AdminCenteredScrollView] or
+/// [adminHorizontalInset] so the scroll area spans the full viewport width.
 class AdminMaxWidth extends StatelessWidget {
   final Widget child;
   final double maxWidth;

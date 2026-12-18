@@ -378,33 +378,36 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
     final full = cats.length >= contactMaxCategories;
     return Form(
       key: _form,
-      child: AdminMaxWidth(
-        child: ListView(padding: const EdgeInsets.fromLTRB(12, 12, 12, 96), children: [
-        AdminScreenHeader(
-          title: context.tr('contactCatsTitle'),
-          help: context.tr('help_contactCats'),
-          padding: const EdgeInsets.only(bottom: 8),
-        ),
-        Text(context.tr('contactCatsHint'), style: TextStyle(color: context.pal.muted, height: 1.6)),
-        const SizedBox(height: 12),
-        for (var i = 0; i < cats.length; i++) _card(context, i, cats[i]),
-        Align(
-          alignment: AlignmentDirectional.centerStart,
-          child: OutlinedButton.icon(
-            key: const Key('addContactCat'),
-            onPressed: full
-                ? null
-                : () => setState(() {
-                      // A fresh stable id, never one removed in this editor.
-                      final id = ContactSettings(cats).newId(retired: _retired)!;
-                      cats.add(ContactCategory(slot: id, labelAr: '', order: (cats.length + 1) * 10));
-                      _dirty = true;
-                    }),
-            icon: const Icon(Icons.add),
-            label: Text(context.tr('addContactCat')),
-          ),
-        ),
-      ]),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final hPad = 12 + adminHorizontalInset(constraints.maxWidth);
+          return ListView(padding: EdgeInsets.fromLTRB(hPad, 12, hPad, 96), children: [
+            AdminScreenHeader(
+              title: context.tr('contactCatsTitle'),
+              help: context.tr('help_contactCats'),
+              padding: const EdgeInsets.only(bottom: 8),
+            ),
+            Text(context.tr('contactCatsHint'), style: TextStyle(color: context.pal.muted, height: 1.6)),
+            const SizedBox(height: 12),
+            for (var i = 0; i < cats.length; i++) _card(context, i, cats[i]),
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: OutlinedButton.icon(
+                key: const Key('addContactCat'),
+                onPressed: full
+                    ? null
+                    : () => setState(() {
+                          // A fresh stable id, never one removed in this editor.
+                          final id = ContactSettings(cats).newId(retired: _retired)!;
+                          cats.add(ContactCategory(slot: id, labelAr: '', order: (cats.length + 1) * 10));
+                          _dirty = true;
+                        }),
+                icon: const Icon(Icons.add),
+                label: Text(context.tr('addContactCat')),
+              ),
+            ),
+          ]);
+        },
       ),
     );
   }

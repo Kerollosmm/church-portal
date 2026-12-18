@@ -2350,29 +2350,32 @@ class _AdminsScreenState extends State<AdminsScreen> {
           }
           if (!snap.hasData) return const Center(child: CircularProgressIndicator());
           final admins = [...snap.data!]..sort((a, b) => '${a.data['email']}'.compareTo('${b.data['email']}'));
-          return AdminMaxWidth(
-            child: ListView(padding: const EdgeInsets.fromLTRB(12, 12, 12, 32), children: [
-              AdminScreenHeader(
-                title: context.tr('adminsTitle'),
-                help: context.tr('help_admins'),
-                padding: const EdgeInsets.fromLTRB(4, 4, 4, 10),
-                trailing: FilledButton.icon(
-                  key: const Key('admin-add-admin'),
-                  onPressed: () => _addDialog(context),
-                  icon: const Icon(Icons.person_add_alt),
-                  label: Text(context.tr('addAdmin')),
+          return LayoutBuilder(
+            builder: (context, constraints) {
+              final hPad = 12 + adminHorizontalInset(constraints.maxWidth);
+              return ListView(padding: EdgeInsets.fromLTRB(hPad, 12, hPad, 32), children: [
+                AdminScreenHeader(
+                  title: context.tr('adminsTitle'),
+                  help: context.tr('help_admins'),
+                  padding: const EdgeInsets.fromLTRB(4, 4, 4, 10),
+                  trailing: FilledButton.icon(
+                    key: const Key('admin-add-admin'),
+                    onPressed: () => _addDialog(context),
+                    icon: const Icon(Icons.person_add_alt),
+                    label: Text(context.tr('addAdmin')),
+                  ),
                 ),
-              ),
-              Card(
-                color: context.pal.surfaceAlt,
-                child: Padding(
-                  padding: const EdgeInsets.all(14),
-                  child: Text(context.tr('adminsHelp'), style: const TextStyle(height: 1.6)),
+                Card(
+                  color: context.pal.surfaceAlt,
+                  child: Padding(
+                    padding: const EdgeInsets.all(14),
+                    child: Text(context.tr('adminsHelp'), style: const TextStyle(height: 1.6)),
+                  ),
                 ),
-              ),
-              const SizedBox(height: 8),
-              for (final a in admins) _tile(context, a),
-            ]),
+                const SizedBox(height: 8),
+                for (final a in admins) _tile(context, a),
+              ]);
+            },
           );
         },
       ),

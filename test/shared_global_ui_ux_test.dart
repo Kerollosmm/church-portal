@@ -5,7 +5,9 @@ import 'package:church_portal/data/content_repository.dart';
 import 'package:church_portal/data/media_repository.dart';
 import 'package:church_portal/data/seed_data.dart';
 import 'package:church_portal/domain/cairo_time.dart';
+import 'package:church_portal/domain/custom_content.dart';
 import 'package:church_portal/domain/features.dart';
+import 'package:church_portal/domain/image_style.dart';
 import 'package:church_portal/domain/item_detail.dart';
 import 'package:church_portal/domain/media.dart';
 import 'package:church_portal/domain/models.dart';
@@ -16,12 +18,14 @@ import 'package:church_portal/ui/admin/admin_screens.dart';
 import 'package:church_portal/ui/admin/collection_list.dart';
 import 'package:church_portal/ui/admin/contact_admin.dart';
 import 'package:church_portal/ui/admin/screen_header.dart';
+import 'package:church_portal/ui/pages/custom_page.dart';
 import 'package:church_portal/ui/pages/education_page.dart';
 import 'package:church_portal/ui/pages/item_detail_page.dart';
 import 'package:church_portal/ui/pages/notifications_page.dart';
 import 'package:church_portal/ui/widgets/cards.dart';
 import 'package:church_portal/ui/widgets/common.dart';
 import 'package:church_portal/ui/widgets/item_image.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -113,17 +117,18 @@ void main() {
       expect(find.byType(FloatingActionButton), findsNothing);
       final addBtn = find.byKey(const ValueKey('admin-add-activities'));
       expect(addBtn, findsOneWidget);
-      final maxWidthRect = tester.getRect(find.byType(CustomScrollView).first);
-      expect(maxWidthRect.width, lessThanOrEqualTo(kAdminMaxWidth + 1));
-      expect(maxWidthRect.left, greaterThan(100));
+      final scrollRect = tester.getRect(find.byType(CustomScrollView).first);
+      expect(scrollRect.width, closeTo(1366, 1));
+      final headerRect = tester.getRect(find.byType(AdminScreenHeader).first);
+      expect(headerRect.width, lessThanOrEqualTo(kAdminMaxWidth + 1));
+      expect(headerRect.left, greaterThan(100));
 
       // In RTL, title is on the right and + Add button is on the left (end).
-      final headerRect = tester.getRect(find.byType(AdminScreenHeader).first);
       final addRect = tester.getRect(addBtn);
       expect(addRect.left, lessThan(headerRect.center.dx));
     });
 
-    testWidgets('AdminsScreen & ContactCategoriesScreen use centered max-width and header add button', (tester) async {
+    testWidgets('AdminsScreen & ContactCategoriesScreen use full-width scroll with centered content', (tester) async {
       _setViewport(tester, 1366, 900);
       final repo = TestAdminBackend(initialCollections: {
         'admins': const [
@@ -139,9 +144,10 @@ void main() {
 
       expect(find.byType(FloatingActionButton), findsNothing);
       expect(find.byKey(const ValueKey('admin-add-admin')), findsOneWidget);
-      final adminsListRect = tester.getRect(find.byType(ListView).first);
-      expect(adminsListRect.width, lessThanOrEqualTo(kAdminMaxWidth + 1));
-      expect(adminsListRect.left, greaterThan(100));
+      expect(tester.getRect(find.byType(ListView).first).width, closeTo(1366, 1));
+      final adminsHeaderRect = tester.getRect(find.byType(AdminScreenHeader).first);
+      expect(adminsHeaderRect.width, lessThanOrEqualTo(kAdminMaxWidth + 1));
+      expect(adminsHeaderRect.left, greaterThan(100));
 
       await tester.pumpWidget(adminTestApp(
         ContactCategoriesScreen(repo: repo),
@@ -149,9 +155,65 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
-      final contactListRect = tester.getRect(find.byType(ListView).first);
-      expect(contactListRect.width, lessThanOrEqualTo(kAdminMaxWidth + 1));
-      expect(contactListRect.left, greaterThan(100));
+      expect(tester.getRect(find.byType(ListView).first).width, closeTo(1366, 1));
+      final contactHeaderRect = tester.getRect(find.byType(AdminScreenHeader).first);
+      expect(contactHeaderRect.width, lessThanOrEqualTo(kAdminMaxWidth + 1));
+      expect(contactHeaderRect.left, greaterThan(100));
+    });
+
+    testWidgets('Desktop 1366px admin lists scroll when gesture starts over side margin outside 800px column',
+        (tester) async {
+      _setViewport(tester, 1366, 900);
+      final repo = TestAdminBackend(initialCollections: {
+        'activities': [
+          for (var i = 1; i <= 25; i++)
+            AdminDoc('a$i', {'titleAr': 'نشاط $i', 'visible': true, 'order': i}),
+        ],
+        'admins': [
+          for (var i = 1; i <= 20; i++)
+            AdminDoc('u$i', {'email': 'admin$i@church.org', 'role': 'editor', 'active': true}),
+        ],
+      });
+
+      // 1. CollectionListScreen (CustomScrollView): side margin x=40 is well outside centered [283, 1083].
+      await tester.pumpWidget(adminTestApp(
+        CollectionListScreen(repo: repo, def: collectionById('activities')!),
+        locale: const Locale('ar'),
+      ));
+      await tester.pumpAndSettle();
+
+      final headerRect = tester.getRect(find.byType(AdminScreenHeader).first);
+      expect(headerRect.left, greaterThan(200));
+      final collectionScroll = tester.state<ScrollableState>(
+        find.descendant(of: find.byType(CustomScrollView), matching: find.byType(Scrollable)).first,
+      );
+      expect(collectionScroll.position.pixels, 0);
+      await tester.dragFrom(const Offset(40, 450), const Offset(0, -300));
+      await tester.pumpAndSettle();
+      expect(collectionScroll.position.pixels, greaterThan(0));
+
+      // Also verify mouse-wheel PointerScrollEvent over the right side margin (x=1320).
+      final afterDrag = collectionScroll.position.pixels;
+      final pointer = TestPointer(1, PointerDeviceKind.mouse);
+      await tester.sendEventToBinding(pointer.hover(const Offset(1320, 450)));
+      await tester.sendEventToBinding(pointer.scroll(const Offset(0, 120)));
+      await tester.pumpAndSettle();
+      expect(collectionScroll.position.pixels, greaterThan(afterDrag));
+
+      // 2. AdminsScreen (ListView): side margin x=40 also scrolls.
+      await tester.pumpWidget(adminTestApp(
+        AdminsScreen(repo: repo, selfUid: 'u1'),
+        locale: const Locale('ar'),
+      ));
+      await tester.pumpAndSettle();
+
+      final adminsScroll = tester.state<ScrollableState>(
+        find.descendant(of: find.byType(ListView), matching: find.byType(Scrollable)).first,
+      );
+      expect(adminsScroll.position.pixels, 0);
+      await tester.dragFrom(const Offset(40, 450), const Offset(0, -300));
+      await tester.pumpAndSettle();
+      expect(adminsScroll.position.pixels, greaterThan(0));
     });
 
     testWidgets('AdminScreenHeader + Add button renders cleanly on 390px mobile without overflow', (tester) async {
@@ -264,6 +326,64 @@ void main() {
       final bioCard = find.byKey(const Key('detailBioCard'));
       expect(bioCard, findsOneWidget);
       expect(find.descendant(of: bioCard, matching: find.text('سيرة القديس بالتفصيل الكامل.')), findsOneWidget);
+    });
+
+    testWidgets('Custom-page image block and non-portrait covers keep BoxFit.contain without blur', (tester) async {
+      _setViewport(tester, 1366, 900);
+      await tester.pumpWidget(_publicApp(
+        const Column(
+          children: [
+            PageBlockView(
+              block: PageBlock(
+                type: BlockTypes.image,
+                url: 'https://example.org/poster.jpg',
+                textAr: 'ملصق المؤتمر',
+              ),
+            ),
+            CardCover(
+              collection: 'activities',
+              itemStyle: ImageStyles.card,
+              image: MediaImage(source: MediaSource.inline, mediaId: 'img-act'),
+              label: 'نشاط',
+            ),
+          ],
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(ImageFiltered), findsNothing);
+      final mediaViews = tester.widgetList<MediaImageView>(find.byType(MediaImageView)).toList();
+      expect(mediaViews, hasLength(2));
+      expect(mediaViews[0].fit, BoxFit.contain);
+      expect(mediaViews[1].fit, BoxFit.contain);
+    });
+
+    testWidgets('ItemDetailPage renders actions inside _DetailFactsCard even when facts are empty', (tester) async {
+      _setViewport(tester, 1366, 900);
+      const activity = Activity(
+        id: 'act-no-facts',
+        category: 'scouts',
+        titleAr: 'خدمة بدون مواعيد',
+        titleEn: 'Service without facts',
+        descAr: 'وصف الخدمة فقط بدون حقائق.',
+      );
+
+      await tester.pumpWidget(_publicApp(
+        const ItemDetailPage(kind: DetailKind.activity, id: 'act-no-facts'),
+        extraOverrides: [
+          activitiesProvider.overrideWithValue(const AsyncData([activity])),
+          featuresProvider.overrideWithValue(FeatureSettings.defaults),
+        ],
+      ));
+      await tester.pumpAndSettle();
+
+      final factsCard = find.byKey(const Key('detailFacts'));
+      final actionsWrap = find.byKey(const Key('detailActions'));
+      final shareBtn = find.byKey(const Key('detailShare'));
+      expect(factsCard, findsOneWidget);
+      expect(find.descendant(of: factsCard, matching: actionsWrap), findsOneWidget);
+      expect(find.descendant(of: factsCard, matching: shareBtn), findsOneWidget);
+      expect(shareBtn, findsOneWidget);
     });
   });
 

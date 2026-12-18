@@ -804,6 +804,7 @@ void main() {
 
         expect(find.byType(FloatingActionButton), findsNothing);
         final addBtnFinder = find.byKey(const ValueKey('admin-add-liturgies'));
+        expect(addBtnFinder, findsOneWidget, reason: 'width=${size.width}');
         final restingAddRect = tester.getRect(addBtnFinder);
 
         // Delete 2 items -> header add button stays at top, never overlapping bottom Undo SnackBar.
@@ -812,15 +813,22 @@ void main() {
         await confirmDeleteTap(tester, find.byKey(const ValueKey('delete-l2')));
         await tester.pumpAndSettle();
 
+        // confirmDeleteTap calls ensureVisible, which can scroll the header off-screen at 342px;
+        // scroll back to top so the header add button is visible alongside the active Undo SnackBar.
+        final scrollable = tester.state<ScrollableState>(
+          find.descendant(of: find.byType(CustomScrollView), matching: find.byType(Scrollable)).first,
+        );
+        scrollable.position.jumpTo(0);
+        await tester.pumpAndSettle();
+
         final snackRect = tester.getRect(find.byType(SnackBar));
         final actionRect = tester.getRect(find.byType(SnackBarAction));
-        if (addBtnFinder.evaluate().isNotEmpty) {
-          final addRect = tester.getRect(addBtnFinder);
-          expect(addRect.overlaps(snackRect), isFalse, reason: 'width=${size.width}');
-          expect(addRect.overlaps(actionRect), isFalse, reason: 'width=${size.width}');
-          expect(snackRect.top - addRect.bottom, greaterThanOrEqualTo(48.0),
-              reason: 'Header add button must stay >=48px away from Undo SnackBar at width=${size.width}');
-        }
+        expect(addBtnFinder, findsOneWidget, reason: 'width=${size.width}');
+        final addRect = tester.getRect(addBtnFinder);
+        expect(addRect.overlaps(snackRect), isFalse, reason: 'width=${size.width}');
+        expect(addRect.overlaps(actionRect), isFalse, reason: 'width=${size.width}');
+        expect(snackRect.top - addRect.bottom, greaterThanOrEqualTo(48.0),
+            reason: 'Header add button must stay >=48px away from Undo SnackBar at width=${size.width}');
 
         // Record exact Undo button tap spot, tap Undo, then tap that same spot twice right after close.
         final undoSpot = actionRect.center;
@@ -835,15 +843,11 @@ void main() {
         await tester.pump();
         expect(find.byType(DocEditor), findsNothing,
             reason: 'Stray follow-up taps at vacated Undo spot must not open DocEditor (width=${size.width})');
-        if (addBtnFinder.evaluate().isNotEmpty) {
-          expect(tester.getRect(addBtnFinder).overlaps(actionRect), isFalse);
-          expect((tester.getRect(addBtnFinder).bottom - restingAddRect.bottom).abs(), lessThanOrEqualTo(1.0));
-        }
+        expect(addBtnFinder, findsOneWidget, reason: 'width=${size.width}');
+        expect(tester.getRect(addBtnFinder).overlaps(actionRect), isFalse);
+        expect((tester.getRect(addBtnFinder).bottom - restingAddRect.bottom).abs(), lessThanOrEqualTo(1.0));
 
         // Scroll to the bottom -> last card's Delete button is visible and clear.
-        final scrollable = tester.state<ScrollableState>(
-          find.descendant(of: find.byType(CustomScrollView), matching: find.byType(Scrollable)).first,
-        );
         scrollable.position.jumpTo(scrollable.position.maxScrollExtent);
         await tester.pumpAndSettle();
         final lastDeleteBtn = find.byKey(const ValueKey('delete-l8'));
