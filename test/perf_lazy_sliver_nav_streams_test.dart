@@ -3,10 +3,7 @@ import 'dart:async';
 import 'package:church_portal/core/content_ready.dart';
 import 'package:church_portal/core/theme.dart';
 import 'package:church_portal/data/content_repository.dart';
-import 'package:church_portal/domain/assistant_settings.dart';
-import 'package:church_portal/domain/contact_categories.dart';
 import 'package:church_portal/domain/custom_content.dart';
-import 'package:church_portal/domain/donations.dart';
 import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/domain/models.dart';
 import 'package:church_portal/state/providers.dart';
@@ -142,11 +139,19 @@ class _TrackingRepository implements ContentRepository {
   @override
   Stream<List<CustomPage>> pages() => _track('pages', () => currentPages, _pages.stream);
   @override
-  Stream<List<DonationCategory>> donations() => Stream.value(const []);
+  Stream<List<T>> watchCustomCollection<T>(
+    String collection,
+    T Function(String id, Map<String, dynamic> data) fromMap,
+  ) =>
+      Stream.value(const []);
   @override
-  Stream<ContactSettings> contactSettings() => Stream.value(ContactSettings.defaults);
-  @override
-  Stream<AssistantSettings> assistantSettings() => Stream.value(AssistantSettings.defaults);
+  Stream<T> watchGuardedDoc<T>(
+    String key,
+    String docPath,
+    T Function(Map<String, dynamic> data) fromMap, {
+    required T fallback,
+  }) =>
+      Stream.value(fallback);
   @override
   Future<ContactSubmitResult> submitContact(Map<String, dynamic> payload, {required String lang}) async =>
       ContactSubmitResult.sent;

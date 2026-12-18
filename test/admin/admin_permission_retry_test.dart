@@ -227,7 +227,7 @@ void main() {
   setUpAll(CairoTime.ensureInitialized);
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
-  group('isAdminAuthError and adminAccess token refresh', () {
+  group('isAdminAuthError and token refresh', () {
     test('classifies permission-denied and unauthenticated as auth errors only', () {
       final results = {
         'denied': isAdminAuthError(FirebaseException(plugin: 'cloud_firestore', code: 'permission-denied')),
@@ -277,23 +277,59 @@ void main() {
         expect(access?.role, AdminRoles.owner);
       });
     });
+
+    test('accessChanges force-refreshes ID token on permission-denied retry and forceRefreshToken', () {
+      fakeAsync((async) {
+        final db = _RetryFakeFirestore();
+        final user = _RetryFakeUser();
+        final auth = _RetryFakeAuth(user: user, events: db.events);
+        final repo = AdminRepository(db, auth);
+        var opens = 0;
+        db.onDocSnapshots = (_) {
+          opens++;
+          if (opens == 1) {
+            return Stream<DocumentSnapshot<Map<String, dynamic>>>.error(
+              FirebaseException(plugin: 'cloud_firestore', code: 'permission-denied'),
+            );
+          }
+          return Stream.value(_RetryFakeDocSnapshot('u-admin', const {'role': 'owner', 'active': true}));
+        };
+
+        final emitted = <AdminAccess>[];
+        final sub1 = repo.accessChanges('u-admin').listen(emitted.add);
+        async.elapse(const Duration(milliseconds: 500));
+        expect(user.tokenRefreshCalls, [false, true]);
+        expect(emitted.single.isAllowed, isTrue);
+        sub1.cancel();
+
+        user.tokenRefreshCalls.clear();
+        emitted.clear();
+        final sub2 = repo.accessChanges('u-admin', forceRefreshToken: true).listen(emitted.add);
+        async.flushMicrotasks();
+        expect(user.tokenRefreshCalls, [true]);
+        expect(emitted.single.role, AdminRoles.owner);
+        sub2.cancel();
+      });
+    });
   });
 
   group('AdminCheckGate Retry and stale-access recovery', () {
     testWidgets('Retry creates a fresh single-subscription accessChanges stream and recovers', (tester) async {
       final repo = TestAdminBackend();
       var streamOpens = 0;
-      var retryLoads = 0;
+      var retryStreamOpens = 0;
       final secondCtrl = StreamController<AdminAccess>();
       addTearDown(secondCtrl.close);
 
-      Stream<AdminAccess> openStream() {
+      Stream<AdminAccess> openInitialStream() {
         streamOpens++;
-        if (streamOpens == 1) {
-          return Stream<AdminAccess>.error(
-            FirebaseException(plugin: 'cloud_firestore', code: 'permission-denied'),
-          );
-        }
+        return Stream<AdminAccess>.error(
+          FirebaseException(plugin: 'cloud_firestore', code: 'permission-denied'),
+        );
+      }
+
+      Stream<AdminAccess> openRetryStream() {
+        retryStreamOpens++;
         return secondCtrl.stream;
       }
 
@@ -304,12 +340,8 @@ void main() {
               repo: repo,
               uid: 'u-retry',
               email: 'admin@church.org',
-              loadAccess: () async => const AdminAccess(role: 'owner', status: AdminAccountStatus.active),
-              retryLoadAccess: () async {
-                retryLoads++;
-                return const AdminAccess(role: 'owner', status: AdminAccountStatus.active);
-              },
-              watchAccessChanges: openStream,
+              watchAccess: openInitialStream,
+              retryWatchAccess: openRetryStream,
               rememberMe: true,
               onSignOut: () {},
             ),
@@ -323,10 +355,12 @@ void main() {
       expect(find.byType(AdminDashboard), findsNothing);
 
       await tester.tap(find.text('Retry'));
+      await tester.pump();
+      secondCtrl.add(const AdminAccess(role: 'owner', status: AdminAccountStatus.active));
       await tester.pumpAndSettle();
 
-      expect(streamOpens, 2);
-      expect(retryLoads, 1);
+      expect(streamOpens, 1);
+      expect(retryStreamOpens, 1);
       expect(find.byType(AdminDashboard), findsOneWidget);
     });
 
@@ -345,8 +379,7 @@ void main() {
               repo: repo,
               uid: 'u-drop',
               email: 'admin@church.org',
-              loadAccess: () async => const AdminAccess(role: 'editor', status: AdminAccountStatus.active),
-              watchAccessChanges: () => (++opens == 1 ? ctrl1 : ctrl2).stream,
+              watchAccess: () => (++opens == 1 ? ctrl1 : ctrl2).stream,
               rememberMe: true,
               onSignOut: () {},
             ),
@@ -354,7 +387,7 @@ void main() {
           ),
         ),
       );
-      await tester.pumpAndSettle();
+      await tester.pump();
 
       ctrl1.add(const AdminAccess(role: 'editor', status: AdminAccountStatus.active));
       await tester.pumpAndSettle();
@@ -372,6 +405,8 @@ void main() {
       expect(find.textContaining('Could not verify permissions'), findsOneWidget);
 
       await tester.tap(find.text('Retry'));
+      await tester.pump();
+      ctrl2.add(const AdminAccess(role: 'editor', status: AdminAccountStatus.active));
       await tester.pumpAndSettle();
       expect(opens, 2);
       expect(find.byType(AdminDashboard), findsOneWidget);
@@ -379,11 +414,18 @@ void main() {
   });
 
   group('AdminPage end-to-end Retry and sign-out listener teardown', () {
-    testWidgets('AdminPage Retry refreshes token and re-subscribes to admins/{uid} cleanly', (tester) async {
+    testWidgets('AdminPage Retry refreshes token and re-subscribes to admins/{uid} cleanly with 0 .get() calls',
+        (tester) async {
       final db = _RetryFakeFirestore();
       final user = _RetryFakeUser();
       final auth = _RetryFakeAuth(user: user, events: db.events);
       addTearDown(auth.dispose);
+
+      var getCalls = 0;
+      db.onGet = (_) async {
+        getCalls++;
+        return _RetryFakeDocSnapshot('u-admin', const {'role': 'owner', 'active': true});
+      };
 
       var adminSnapOpens = 0;
       db.onDocSnapshots = (path) {
@@ -391,7 +433,7 @@ void main() {
           return Stream.value(_RetryFakeDocSnapshot(path.split('/').last, const <String, dynamic>{}));
         }
         adminSnapOpens++;
-        if (adminSnapOpens == 1) {
+        if (adminSnapOpens <= 3) {
           return Stream<DocumentSnapshot<Map<String, dynamic>>>.error(
             FirebaseException(plugin: 'cloud_firestore', code: 'permission-denied'),
           );
@@ -400,16 +442,22 @@ void main() {
       };
 
       await _pumpAdminPage(tester, AdminRepository(db, auth));
+      // Exhaust accessChanges internal 2x retry backoff (400ms + 800ms).
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump(const Duration(milliseconds: 900));
       await tester.pumpAndSettle();
 
+      expect(getCalls, 0);
+      expect(adminSnapOpens, 3);
       expect(find.textContaining('Could not verify permissions'), findsOneWidget);
-      expect(user.tokenRefreshCalls, [false]);
+      expect(user.tokenRefreshCalls, [false, true, true]);
 
       await tester.tap(find.text('Retry'));
       await tester.pumpAndSettle();
 
-      expect(adminSnapOpens, 2);
-      expect(user.tokenRefreshCalls, [false, true]);
+      expect(getCalls, 0);
+      expect(adminSnapOpens, 4);
+      expect(user.tokenRefreshCalls, [false, true, true, true]);
       expect(find.byType(AdminDashboard), findsOneWidget);
     });
 

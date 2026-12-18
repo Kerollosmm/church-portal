@@ -1782,7 +1782,13 @@ class _Repo extends SeedRepository {
   _Repo(super.seed, this.assistant);
   final AssistantSettings assistant;
   @override
-  Stream<AssistantSettings> assistantSettings() => Stream.value(assistant);
+  Stream<T> watchGuardedDoc<T>(
+    String key,
+    String docPath,
+    T Function(Map<String, dynamic> data) fromMap, {
+    required T fallback,
+  }) =>
+      key == 'assistant' ? Stream.value(assistant as T) : super.watchGuardedDoc(key, docPath, fromMap, fallback: fallback);
 }
 
 class _PendingSeasonsRepo extends _Repo {

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
@@ -127,13 +129,128 @@ extension AdminRepositoryAccessExt on AdminRepository {
     }
   }
 
-  /// Live access stream of [uid]. Cache-only "missing" snapshots are skipped so
-  /// a cold cache never flashes "not admin".
-  Stream<AdminAccess> accessChanges(String uid) => db
-      .doc('admins/$uid')
-      .snapshots()
-      .where((d) => d.exists || !d.metadata.isFromCache)
-      .map((d) => d.exists
+  /// Live authoritative access stream of [uid]. Awaits the auth ID token first,
+  /// retries transient initial errors 2x with short backoff (force-refreshing
+  /// the ID token after `permission-denied`/`unauthenticated` or when
+  /// [forceRefreshToken] is true), and skips cached snapshots until the first
+  /// server-confirmed snapshot arrives so a cold or stale cache never grants
+  /// access or flashes "not admin".
+  Stream<AdminAccess> accessChanges(String uid, {bool forceRefreshToken = false}) =>
+      _AdminAccessWatcher(
+        this,
+        uid,
+        forceRefreshToken: forceRefreshToken,
+      ).stream;
+}
+
+class _AdminAccessWatcher {
+  static const _retryDelays = [Duration(milliseconds: 400), Duration(milliseconds: 800)];
+  static const _timeout = Duration(seconds: 15);
+
+  final AdminRepository _repo;
+  final String _uid;
+  late final StreamController<AdminAccess> _controller;
+  StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? _sub;
+  Timer? _retryTimer;
+  Timer? _initialTimeout;
+  bool _cancelled = false;
+  bool _tokenReady = false;
+  bool _refreshToken;
+  bool _hasServerSnapshot = false;
+  int _attempt = 0;
+
+  _AdminAccessWatcher(this._repo, this._uid, {required bool forceRefreshToken})
+      : _refreshToken = forceRefreshToken {
+    _controller = StreamController<AdminAccess>(
+      onListen: _start,
+      onCancel: () {
+        _cancelled = true;
+        _cleanup();
+      },
+    );
+  }
+
+  Stream<AdminAccess> get stream => _controller.stream;
+
+  bool get _closed => _cancelled || _controller.isClosed;
+
+  void _cleanup() {
+    _sub?.cancel();
+    _sub = null;
+    _retryTimer?.cancel();
+    _retryTimer = null;
+    _initialTimeout?.cancel();
+    _initialTimeout = null;
+  }
+
+  void _handleInitialError(Object err, StackTrace st) {
+    if (_closed) return;
+    _cleanup();
+    if (isAdminAuthError(err)) {
+      _tokenReady = false;
+      _refreshToken = true;
+    }
+    if (_attempt < _retryDelays.length) {
+      final delay = _retryDelays[_attempt++];
+      _retryTimer = Timer(delay, () {
+        if (!_closed) _start();
+      });
+    } else {
+      _controller.addError(err, st);
+    }
+  }
+
+  Future<void> _start() async {
+    if (_closed) return;
+    try {
+      if (!_tokenReady) {
+        await _repo.auth.currentUser?.getIdToken(_refreshToken).timeout(_timeout);
+        if (_closed) return;
+        _tokenReady = true;
+      }
+    } catch (err, st) {
+      _handleInitialError(err, st);
+      return;
+    }
+
+    _initialTimeout = Timer(_timeout, () {
+      if (!_hasServerSnapshot && !_closed) {
+        _handleInitialError(
+          TimeoutException('Timed out waiting for server access snapshot'),
+          StackTrace.current,
+        );
+      }
+    });
+
+    _sub = _repo.db.doc('admins/$_uid').snapshots(includeMetadataChanges: true).listen(
+      _onSnapshot,
+      onError: _onError,
+    );
+  }
+
+  void _onSnapshot(DocumentSnapshot<Map<String, dynamic>> d) {
+    if (_closed) return;
+    if (!_hasServerSnapshot) {
+      if (d.metadata.isFromCache) return;
+      _hasServerSnapshot = true;
+      _initialTimeout?.cancel();
+      _initialTimeout = null;
+    } else if (!d.exists && d.metadata.isFromCache) {
+      return;
+    }
+    _controller.add(
+      d.exists
           ? evaluateAdminAccess(normalizeDoc(d.data()), DateTime.now().toUtc())
-          : const AdminAccess(status: AdminAccountStatus.none));
+          : const AdminAccess(status: AdminAccountStatus.none),
+    );
+  }
+
+  void _onError(Object err, StackTrace st) {
+    if (_closed) return;
+    if (!_hasServerSnapshot) {
+      _handleInitialError(err, st);
+    } else {
+      _controller.addError(err, st);
+    }
+  }
 }

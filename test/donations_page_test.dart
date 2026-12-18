@@ -7,6 +7,7 @@ import 'package:church_portal/domain/donations.dart';
 import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/domain/media.dart';
 import 'package:church_portal/router.dart';
+import 'package:church_portal/state/donations_providers.dart';
 import 'package:church_portal/state/providers.dart';
 import 'package:church_portal/ui/pages/donations_page.dart';
 import 'package:church_portal/ui/widgets/common.dart';
