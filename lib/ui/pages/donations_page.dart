@@ -23,6 +23,12 @@ import '../widgets/item_image.dart';
 const _kInstapayTint = Color(0xFF6D28D9); // palette-exempt: InstaPay brand
 const _kVodafoneTint = Color(0xFFC81E1E); // palette-exempt: Vodafone Cash brand
 
+const _kInstapayLogo = 'assets/images/payments/instapay.png';
+const _kVodafoneCashLogo = 'assets/images/payments/vodafone_cash.png';
+
+/// Logical size of a payment logo inside its badge (about 28–32).
+const _kPaymentLogoExtent = 30.0;
+
 const Map<String, List<String>> donationsPageStrings = {
   'donationsTitle': ['التبرعات والعشور', 'Donations & Tithes'],
   'donationsUnifiedSubtitle': [
@@ -477,10 +483,14 @@ class _MethodTypeBadge extends StatelessWidget {
 
   static IconData _iconForType(String type) => switch (type) {
         DonationMethodTypes.bank => Icons.account_balance_rounded,
-        DonationMethodTypes.instapay => Icons.bolt_rounded,
-        DonationMethodTypes.vodafoneCash => Icons.phone_android_rounded,
         DonationMethodTypes.wallet => Icons.account_balance_wallet_rounded,
         _ => Icons.payments_rounded,
+      };
+
+  static String? _logoAssetForType(String type) => switch (type) {
+        DonationMethodTypes.instapay => _kInstapayLogo,
+        DonationMethodTypes.vodafoneCash => _kVodafoneCashLogo,
+        _ => null,
       };
 
   static Color _tintForType(OccasionColors pal, String type) => switch (type) {
@@ -495,6 +505,11 @@ class _MethodTypeBadge extends StatelessWidget {
     final tint = _tintForType(pal, type);
     final bgAlpha = pal.dark ? 0.22 : 0.11;
     final fg = pal.pillForeground(tint, alpha: bgAlpha);
+    final logo = _logoAssetForType(type);
+    final labelStyle = Theme.of(context).textTheme.labelMedium?.copyWith(
+          color: fg,
+          fontWeight: FontWeight.w700,
+        );
     return Container(
       key: ValueKey('donationMethodBadge-$index'),
       padding: const EdgeInsetsDirectional.fromSTEB(6, 4, 10, 4),
@@ -506,27 +521,34 @@ class _MethodTypeBadge extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Container(
-            width: 24,
-            height: 24,
-            decoration: BoxDecoration(
-              color: tint.withValues(alpha: pal.dark ? 0.30 : 0.16),
-              shape: BoxShape.circle,
+          if (logo != null)
+            Image.asset(
+              logo,
+              key: ValueKey('donationMethodLogo-$type'),
+              width: _kPaymentLogoExtent,
+              height: _kPaymentLogoExtent,
+              fit: BoxFit.contain,
+              filterQuality: FilterQuality.medium,
+              semanticLabel: label,
+            )
+          else
+            Container(
+              width: 24,
+              height: 24,
+              decoration: BoxDecoration(
+                color: tint.withValues(alpha: pal.dark ? 0.30 : 0.16),
+                shape: BoxShape.circle,
+              ),
+              alignment: Alignment.center,
+              child: ExcludeSemantics(
+                child: Icon(_iconForType(type), color: fg, size: 15),
+              ),
             ),
-            alignment: Alignment.center,
-            child: ExcludeSemantics(
-              child: Icon(_iconForType(type), color: fg, size: 15),
-            ),
-          ),
           const SizedBox(width: 6),
           Flexible(
-            child: Text(
-              label,
-              style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                    color: fg,
-                    fontWeight: FontWeight.w700,
-                  ),
-            ),
+            child: logo == null
+                ? Text(label, style: labelStyle)
+                : ExcludeSemantics(child: Text(label, style: labelStyle)),
           ),
         ],
       ),
