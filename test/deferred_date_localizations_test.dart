@@ -1,6 +1,4 @@
 import 'package:church_portal/core/date_localizations.dart';
-import 'package:church_portal/core/install_env.dart';
-import 'package:church_portal/core/push_env.dart';
 import 'package:church_portal/core/theme.dart';
 import 'package:church_portal/data/content_repository.dart';
 import 'package:church_portal/data/firebase_bootstrap.dart';
@@ -22,6 +20,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'notifications_page_widget_test.dart' show FakeTestInstallEnv, FakeTestPushEnv;
+
 final _fixedNow = DateTime.utc(2026, 11, 10, 10);
 late SeedData _seedData;
 
@@ -32,46 +32,30 @@ class _FixedLocale extends LocaleNotifier {
   Locale build() => value;
 }
 
-class _StubPushEnv implements PushEnv {
-  final Map<String, String> _storage = <String, String>{};
-  @override bool get isSupported => true;
-  @override String get permission => 'granted';
-  @override Future<List<WebInboxItem>> readInbox() async => const [];
-  @override Future<bool> clearInbox() async => true;
-  @override Future<String> requestPermission() async => 'granted';
-  @override Future<String> refreshPermission() async => 'granted';
-  @override Future<bool> openSystemSettings() async => true;
-  @override Future<bool> showLocalNotification(String title, String body, {String? icon, String? link}) async => true;
-  @override Future<String?> enableAndGetToken({required String vapidKey, required Map<String, dynamic> firebaseConfig}) async => 'stub-token';
-  @override Future<String?> getWebToken({required String vapidKey, required Map<String, dynamic> firebaseConfig}) async => 'stub-token';
-  @override Future<bool> deleteWebToken({required Map<String, dynamic> firebaseConfig}) async => true;
-  @override Future<bool> showSwTestNotification({String? title, String? body, String? link}) async => true;
-  @override Future<bool> syncQuietHours({required bool enabled, required String start, required String end, bool remindersRespectQuietHours = false}) async => true;
-  @override String? readStorage(String key) => _storage[key];
-  @override void writeStorage(String key, String value) => _storage[key] = value;
-  @override Stream<String> get deepLinks => const Stream.empty();
-  @override Stream<WebInboxItem> get inboxEvents => const Stream.empty();
-}
-
-class _StubInstallEnv implements InstallEnv {
-  final Map<String, dynamic> _storage = <String, dynamic>{};
-  @override String get userAgent => 'Mozilla/5.0 (Linux; Android 14) Chrome/120.0.0.0 Mobile Safari/537.36';
-  @override String get platform => 'Linux armv8l';
-  @override int get maxTouchPoints => 5;
-  @override bool get isStandalone => false;
-  @override bool get hasDeferredPrompt => false;
-  @override bool get installedEventReceived => false;
-  @override void Function() listenInstallChanges(void Function() onChange) => () {};
-  @override void clearInstalledSessionFlag() {}
-  @override Future<bool> promptInstall() async => false;
-  @override Map<String, dynamic>? readJson(String key) => _storage[key] as Map<String, dynamic>?;
-  @override void writeJson(String key, Map<String, dynamic> data) => _storage[key] = data;
-  @override void remove(String key) => _storage.remove(key);
-}
-
 class _StubRemindersNotifier extends UserRemindersNotifier {
   @override
   List<Reminder> build() => const [];
+}
+
+void _installDeviceDiagnosticsMock() {
+  const deviceChannel = MethodChannel('church_portal/device');
+  TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+      .setMockMethodCallHandler(deviceChannel, (call) async {
+    if (call.method == 'getDiagnostics') {
+      return <String, dynamic>{
+        'manufacturer': 'Xiaomi',
+        'brand': 'Redmi',
+        'isIgnoringBatteryOptimizations': true,
+        'canScheduleExactAlarms': true,
+        'notificationsAllowed': true,
+      };
+    }
+    return null;
+  });
+  addTearDown(
+    () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(deviceChannel, null),
+  );
 }
 
 String? _findTapHint(WidgetTester tester, Finder scope) => tester
@@ -235,22 +219,18 @@ Future<void> _verifyContactPickers(WidgetTester tester, Locale locale) async {
   );
   await tester.pumpAndSettle();
 
-  expect(find.byType(DeferredDateLocalizationsScope), findsOneWidget);
+  final hasScope = find.byType(DeferredDateLocalizationsScope).evaluate().length == 1;
 
   final dateField = find.byKey(const Key('preferredDate'));
   await tester.ensureVisible(dateField);
   await tester.tap(dateField);
   await tester.pumpAndSettle();
-  expect(find.byType(DatePickerDialog), findsOneWidget);
+  final hasDateDialog = find.byType(DatePickerDialog).evaluate().length == 1;
 
-  final dialogCtx = tester.element(find.byType(DatePickerDialog));
-  final dialogLoc = MaterialLocalizations.of(dialogCtx);
-  expect(
-    locale.languageCode == 'ar'
-        ? dialogLoc is MaterialLocalizationAr
-        : dialogLoc is MaterialLocalizationEn,
-    isTrue,
-  );
+  final dialogLoc = MaterialLocalizations.of(tester.element(find.byType(DatePickerDialog)));
+  final hasExpectedIntl = locale.languageCode == 'ar'
+      ? dialogLoc is MaterialLocalizationAr
+      : dialogLoc is MaterialLocalizationEn;
   await tester.tap(find.text(dialogLoc.cancelButtonLabel));
   await tester.pumpAndSettle();
 
@@ -258,37 +238,24 @@ Future<void> _verifyContactPickers(WidgetTester tester, Locale locale) async {
   await tester.ensureVisible(timeField);
   await tester.tap(timeField);
   await tester.pumpAndSettle();
-  expect(find.byType(TimePickerDialog), findsOneWidget);
+  final hasTimeDialog = find.byType(TimePickerDialog).evaluate().length == 1;
   await tester.tap(find.text(dialogLoc.cancelButtonLabel));
   await tester.pumpAndSettle();
+
+  expect(<String, bool>{
+    'hasScope': hasScope,
+    'hasDateDialog': hasDateDialog,
+    'hasExpectedIntl': hasExpectedIntl,
+    'hasTimeDialog': hasTimeDialog,
+  }, <String, bool>{
+    'hasScope': true,
+    'hasDateDialog': true,
+    'hasExpectedIntl': true,
+    'hasTimeDialog': true,
+  });
 }
 
-Future<void> _verifyAdminPickers(WidgetTester tester, Locale locale) async {
-  await tester.pumpWidget(
-    ProviderScope(
-      key: UniqueKey(),
-      overrides: [
-        firebaseStatusProvider.overrideWithValue(
-          const FirebaseStatus(available: false),
-        ),
-        localeProvider.overrideWith(() => _FixedLocale(locale)),
-      ],
-      child: _wrapApp(locale: locale, home: const AdminPage()),
-    ),
-  );
-  await tester.pumpAndSettle();
-
-  expect(find.byType(DeferredDateLocalizationsScope), findsOneWidget);
-  final adminCtx = tester.element(find.byType(Scaffold));
-  final adminLoc = MaterialLocalizations.of(adminCtx);
-  expect(
-    locale.languageCode == 'ar'
-        ? adminLoc is MaterialLocalizationAr
-        : adminLoc is MaterialLocalizationEn,
-    isTrue,
-  );
-
-  // Verify pushAdminRoute bridges DeferredDateLocalizationsScope onto pushed editors.
+void _pushAdminPickerProbe(BuildContext adminCtx) {
   pushAdminRoute<void>(
     adminCtx,
     builder: (routeCtx) => Scaffold(
@@ -314,24 +281,63 @@ Future<void> _verifyAdminPickers(WidgetTester tester, Locale locale) async {
       ),
     ),
   );
+}
+
+Future<void> _verifyAdminPickers(WidgetTester tester, Locale locale) async {
+  await tester.pumpWidget(
+    ProviderScope(
+      key: UniqueKey(),
+      overrides: [
+        firebaseStatusProvider.overrideWithValue(
+          const FirebaseStatus(available: false),
+        ),
+        localeProvider.overrideWith(() => _FixedLocale(locale)),
+      ],
+      child: _wrapApp(locale: locale, home: const AdminPage()),
+    ),
+  );
+  await tester.pumpAndSettle();
+
+  final hasScope = find.byType(DeferredDateLocalizationsScope).evaluate().length == 1;
+  final adminCtx = tester.element(find.byType(Scaffold));
+  final adminLoc = MaterialLocalizations.of(adminCtx);
+  final hasExpectedIntl = locale.languageCode == 'ar'
+      ? adminLoc is MaterialLocalizationAr
+      : adminLoc is MaterialLocalizationEn;
+
+  _pushAdminPickerProbe(adminCtx);
   await tester.pumpAndSettle();
 
   await tester.tap(find.text('admin-date'));
   await tester.pumpAndSettle();
-  expect(find.byType(DatePickerDialog), findsOneWidget);
+  final hasDateDialog = find.byType(DatePickerDialog).evaluate().length == 1;
   await tester.tap(find.text(adminLoc.cancelButtonLabel));
   await tester.pumpAndSettle();
 
   await tester.tap(find.text('admin-time'));
   await tester.pumpAndSettle();
-  expect(find.byType(TimePickerDialog), findsOneWidget);
-  expect(
-    find.descendant(
-      of: find.byType(TimePickerDialog),
-      matching: find.text(locale.languageCode == 'ar' ? 'ص' : 'AM'),
-    ),
-    findsWidgets,
-  );
+  final hasTimeDialog = find.byType(TimePickerDialog).evaluate().length == 1;
+  final hasPeriod = find
+      .descendant(
+        of: find.byType(TimePickerDialog),
+        matching: find.text(locale.languageCode == 'ar' ? 'ص' : 'AM'),
+      )
+      .evaluate()
+      .isNotEmpty;
+
+  expect(<String, bool>{
+    'hasScope': hasScope,
+    'hasExpectedIntl': hasExpectedIntl,
+    'hasDateDialog': hasDateDialog,
+    'hasTimeDialog': hasTimeDialog,
+    'hasPeriod': hasPeriod,
+  }, <String, bool>{
+    'hasScope': true,
+    'hasExpectedIntl': true,
+    'hasDateDialog': true,
+    'hasTimeDialog': true,
+    'hasPeriod': true,
+  });
 }
 
 void main() {
@@ -447,8 +453,8 @@ void main() {
             nowProvider.overrideWith((_) => Stream.value(_fixedNow)),
             featuresStreamProvider.overrideWith((_) => Stream.value(FeatureSettings.defaults)),
             pushSettingsProvider.overrideWithValue(const PushSettings(enabled: true, offered: [NotifyType.announcements])),
-            pushEnvProvider.overrideWithValue(_StubPushEnv()),
-            installEnvProvider.overrideWithValue(_StubInstallEnv()),
+            pushEnvProvider.overrideWithValue(FakeTestPushEnv(permission: 'granted')),
+            installEnvProvider.overrideWithValue(FakeTestInstallEnv()),
             connectivityProvider.overrideWith((_) => Stream.value(true)),
             userRemindersProvider.overrideWith(_StubRemindersNotifier.new),
             localeProvider.overrideWith(() => _FixedLocale(const Locale('ar'))),
@@ -487,25 +493,7 @@ void main() {
     });
 
     testWidgets('NotificationHealthPage ExpansionTile semantics are Arabic in Locale(ar)', (tester) async {
-      const deviceChannel = MethodChannel('church_portal/device');
-      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-          .setMockMethodCallHandler(deviceChannel, (call) async {
-        if (call.method == 'getDiagnostics') {
-          return <String, dynamic>{
-            'manufacturer': 'Xiaomi',
-            'brand': 'Redmi',
-            'isIgnoringBatteryOptimizations': true,
-            'canScheduleExactAlarms': true,
-            'notificationsAllowed': true,
-          };
-        }
-        return null;
-      });
-      addTearDown(
-        () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-            .setMockMethodCallHandler(deviceChannel, null),
-      );
-
+      _installDeviceDiagnosticsMock();
       final handle = tester.ensureSemantics();
       try {
         tester.view.physicalSize = const Size(1000, 3200);
