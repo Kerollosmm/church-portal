@@ -806,6 +806,41 @@ void _registerPolishAndLayoutTests() {
       expect(find.byKey(const ValueKey('donationMethodBadge-0')), findsOneWidget);
       expect(find.byKey(const ValueKey('donationMethodBadge-1')), findsOneWidget);
 
+      final vodaLogoFinder = find.byKey(const ValueKey('donationMethodLogo-0'));
+      final instaLogoFinder = find.byKey(const ValueKey('donationMethodLogo-1'));
+      final vodaLogo = tester.widget<Image>(vodaLogoFinder);
+      final instaLogo = tester.widget<Image>(instaLogoFinder);
+      final vodaLogoRect = tester.getRect(vodaLogoFinder);
+      final vodaLabelRect = tester.getRect(find.text('فودافون كاش'));
+      final instaLogoRect = tester.getRect(instaLogoFinder);
+      final instaLabelRect = tester.getRect(find.text('إنستاباي'));
+      expect(
+        (
+          vodaAsset: (vodaLogo.image as AssetImage).assetName,
+          vodaFilter: vodaLogo.filterQuality,
+          vodaLabel: vodaLogo.semanticLabel,
+          vodaSizeOk: vodaLogo.width == 30 && vodaLogo.height == 30,
+          vodaLogoFirstInRtl: vodaLogoRect.center.dx > vodaLabelRect.center.dx,
+          instaAsset: (instaLogo.image as AssetImage).assetName,
+          instaFilter: instaLogo.filterQuality,
+          instaLabel: instaLogo.semanticLabel,
+          instaSizeOk: instaLogo.width == 30 && instaLogo.height == 30,
+          instaLogoFirstInRtl: instaLogoRect.center.dx > instaLabelRect.center.dx,
+        ),
+        (
+          vodaAsset: 'assets/images/payments/vodafone_cash.png',
+          vodaFilter: FilterQuality.medium,
+          vodaLabel: 'Vodafone Cash',
+          vodaSizeOk: true,
+          vodaLogoFirstInRtl: true,
+          instaAsset: 'assets/images/payments/instapay.png',
+          instaFilter: FilterQuality.medium,
+          instaLabel: 'InstaPay',
+          instaSizeOk: true,
+          instaLogoFirstInRtl: true,
+        ),
+      );
+
       final copyBtn = find.byKey(const ValueKey('donationCopy-0-value'));
       final beforeSem = tester.getSemantics(copyBtn).getSemanticsData();
       expect(beforeSem.hasAction(SemanticsAction.tap), isTrue);

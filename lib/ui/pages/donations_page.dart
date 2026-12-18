@@ -489,24 +489,36 @@ class _MethodTypeBadge extends StatelessWidget {
         _ => pal.primary,
       };
 
+  static ({String asset, String semanticLabel})? _brandLogoForType(String type) => switch (type) {
+        DonationMethodTypes.instapay => (
+          asset: 'assets/images/payments/instapay.png',
+          semanticLabel: 'InstaPay',
+        ),
+        DonationMethodTypes.vodafoneCash => (
+          asset: 'assets/images/payments/vodafone_cash.png',
+          semanticLabel: 'Vodafone Cash',
+        ),
+        _ => null,
+      };
+
   @override
   Widget build(BuildContext context) {
     final pal = context.pal;
     final tint = _tintForType(pal, type);
     final bgAlpha = pal.dark ? 0.22 : 0.11;
     final fg = pal.pillForeground(tint, alpha: bgAlpha);
-    return Container(
-      key: ValueKey('donationMethodBadge-$index'),
-      padding: const EdgeInsetsDirectional.fromSTEB(6, 4, 10, 4),
-      decoration: BoxDecoration(
-        color: tint.withValues(alpha: bgAlpha),
-        borderRadius: BorderRadius.circular(999),
-        border: Border.all(color: tint.withValues(alpha: pal.dark ? 0.45 : 0.25)),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
+    final brandLogo = _brandLogoForType(type);
+    final leading = brandLogo != null
+        ? Image.asset(
+            brandLogo.asset,
+            key: ValueKey('donationMethodLogo-$index'),
+            width: 30,
+            height: 30,
+            fit: BoxFit.contain,
+            filterQuality: FilterQuality.medium,
+            semanticLabel: brandLogo.semanticLabel,
+          )
+        : Container(
             width: 24,
             height: 24,
             decoration: BoxDecoration(
@@ -517,8 +529,21 @@ class _MethodTypeBadge extends StatelessWidget {
             child: ExcludeSemantics(
               child: Icon(_iconForType(type), color: fg, size: 15),
             ),
-          ),
-          const SizedBox(width: 6),
+          );
+
+    return Container(
+      key: ValueKey('donationMethodBadge-$index'),
+      padding: EdgeInsetsDirectional.fromSTEB(brandLogo != null ? 8 : 6, 4, 12, 4),
+      decoration: BoxDecoration(
+        color: tint.withValues(alpha: bgAlpha),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: tint.withValues(alpha: pal.dark ? 0.45 : 0.25)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          leading,
+          SizedBox(width: brandLogo != null ? 8 : 6),
           Flexible(
             child: Text(
               label,

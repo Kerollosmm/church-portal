@@ -87,6 +87,7 @@ flutter:
     - assets/seed/seed.json
     - assets/verses/daily_verses.json
     - assets/branding/seal.png
+    - assets/images/payments/
     - assets/art/
     - assets/video/
     - assets/fonts/IBMPlexSansArabic-OFL.txt
