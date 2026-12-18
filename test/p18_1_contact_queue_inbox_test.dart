@@ -62,8 +62,15 @@ class _QueueTestRepo extends SeedRepository {
   _QueueTestRepo(super.seed, {this.customContactSettings});
 
   @override
-  Stream<ContactSettings> contactSettings() =>
-      Stream.value(customContactSettings ?? ContactSettings.defaults);
+  Stream<T> watchGuardedDoc<T>(
+    String key,
+    String docPath,
+    T Function(Map<String, dynamic> data) fromMap, {
+    required T fallback,
+  }) =>
+      key == 'contact'
+          ? Stream.value((customContactSettings ?? ContactSettings.defaults) as T)
+          : super.watchGuardedDoc(key, docPath, fromMap, fallback: fallback);
 
   @override
   Future<ContactSubmitResult> submitContact(

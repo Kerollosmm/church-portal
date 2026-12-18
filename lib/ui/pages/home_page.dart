@@ -566,8 +566,7 @@ class _Hero extends ConsumerWidget {
             alignment: Alignment.bottomCenter,
             motion: f.heroMotion,
             tint: f.heroSeasonTint,
-            // Phones get the portrait centre crop (the church stays centred).
-            video: narrow ? ArtAssets.heroVideoTall : ArtAssets.heroVideo,
+            video: ArtAssets.heroVideo,
             poster: narrow ? ArtAssets.heroPosterTall : ArtAssets.heroPoster,
           ),
         ),

@@ -12,6 +12,8 @@ import '../../domain/assistant_settings.dart';
 import '../../domain/features.dart';
 import '../../domain/models.dart' show ChurchSettings;
 import '../../domain/simple_markdown.dart' show arabicScriptRe, formatAssistantReply;
+import '../../state/assistant_providers.dart';
+import '../../state/contact_providers.dart';
 import '../../state/providers.dart';
 import '../widgets/assistant_gate.dart';
 import '../widgets/common.dart';

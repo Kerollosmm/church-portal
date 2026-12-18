@@ -85,8 +85,7 @@ class _AdminPageState extends ConsumerState<AdminPage> {
   AdminRepository? _repo;
   Stream<User?>? _authStream;
   String? _accessUid;
-  Stream<AdminAccess>? _accessStream;
-  Future<AdminAccess> Function()? _loadAccess;
+  Stream<AdminAccess> Function()? _watchAccess;
   VoidCallback? _onSignOut;
   bool _hadAuthenticatedUser = false;
   bool _popScheduled = false;
@@ -111,22 +110,19 @@ class _AdminPageState extends ConsumerState<AdminPage> {
     _repo = repo;
     _authStream = repo?.authChanges();
     _accessUid = null;
-    _accessStream = null;
-    _loadAccess = null;
+    _watchAccess = null;
     _onSignOut = repo == null ? null : () => _handleSignOut(repo);
   }
 
   void _syncUser(AdminRepository repo, String uid) {
-    if (_accessUid == uid && _accessStream != null && _loadAccess != null) return;
+    if (_accessUid == uid && _watchAccess != null) return;
     _accessUid = uid;
-    _loadAccess = () => repo.adminAccess(uid);
-    _accessStream = repo.accessChanges(uid);
+    _watchAccess = () => repo.accessChanges(uid);
   }
 
   void _clearUser() {
     _accessUid = null;
-    _accessStream = null;
-    _loadAccess = null;
+    _watchAccess = null;
   }
 
   Future<void> _loadRememberMe() async {
@@ -207,8 +203,7 @@ class _AdminPageState extends ConsumerState<AdminPage> {
           repo: repo,
           uid: user.uid,
           email: user.email ?? '',
-          loadAccess: _loadAccess!,
-          accessChanges: _accessStream!,
+          watchAccess: _watchAccess!,
           rememberMe: _rememberMe,
           onSignOut: _onSignOut!,
         );
@@ -263,8 +258,9 @@ class AdminCheckGate extends StatefulWidget {
   final AdminBackend repo;
   final String uid;
   final String email;
-  final Future<AdminAccess> Function() loadAccess;
-  final Stream<AdminAccess> accessChanges;
+  final Future<AdminAccess> Function()? loadAccess;
+  final Stream<AdminAccess>? accessChanges;
+  final Stream<AdminAccess> Function()? watchAccess;
   final bool rememberMe;
   final VoidCallback onSignOut;
   const AdminCheckGate({
@@ -272,11 +268,15 @@ class AdminCheckGate extends StatefulWidget {
     required this.repo,
     required this.uid,
     required this.email,
-    required this.loadAccess,
-    required this.accessChanges,
+    this.loadAccess,
+    this.accessChanges,
+    this.watchAccess,
     required this.rememberMe,
     required this.onSignOut,
-  });
+  }) : assert(
+          accessChanges != null || watchAccess != null,
+          'Either accessChanges or watchAccess must be provided',
+        );
 
   @override
   State<AdminCheckGate> createState() => _AdminCheckGateState();
@@ -284,7 +284,9 @@ class AdminCheckGate extends StatefulWidget {
 
 class _AdminCheckGateState extends State<AdminCheckGate> {
   static const _maxTimerDelay = Duration(days: 24);
-  late Future<AdminAccess> _future = widget.loadAccess();
+  late Future<AdminAccess>? _future = widget.loadAccess?.call();
+  late Stream<AdminAccess>? _stream =
+      widget.loadAccess == null ? (widget.watchAccess?.call() ?? widget.accessChanges) : null;
   Timer? _expiryTimer;
   DateTime? _scheduledExpiry;
   DateTime? _expiredForTarget;
@@ -308,8 +310,10 @@ class _AdminCheckGateState extends State<AdminCheckGate> {
     if (oldWidget.uid != widget.uid ||
         oldWidget.loadAccess != widget.loadAccess ||
         oldWidget.accessChanges != widget.accessChanges ||
+        oldWidget.watchAccess != widget.watchAccess ||
         oldWidget.repo != widget.repo) {
-      _future = widget.loadAccess();
+      _future = widget.loadAccess?.call();
+      _stream = widget.loadAccess == null ? (widget.watchAccess?.call() ?? widget.accessChanges) : null;
       _scheduledExpiry = null;
       _expiredForTarget = null;
       _lastLiveAccess = null;
@@ -380,7 +384,11 @@ class _AdminCheckGateState extends State<AdminCheckGate> {
                   FilledButton(
                     onPressed: () => setState(() {
                       _lastLiveAccess = null;
-                      _future = widget.loadAccess();
+                      if (widget.loadAccess != null) {
+                        _future = widget.loadAccess!();
+                      } else {
+                        _stream = widget.watchAccess?.call() ?? widget.accessChanges;
+                      }
                     }),
                     child: Text(context.tr('retry')),
                   ),
@@ -392,9 +400,46 @@ class _AdminCheckGateState extends State<AdminCheckGate> {
         ),
       );
 
+  Widget _buildLiveStream(BuildContext context, {required Stream<AdminAccess> stream, AdminAccess? initialData}) {
+    return StreamBuilder<AdminAccess>(
+      key: ObjectKey(stream),
+      stream: stream,
+      initialData: initialData,
+      builder: (context, live) {
+        if (!live.hasError &&
+            (live.connectionState == ConnectionState.active || live.connectionState == ConnectionState.done) &&
+            live.hasData) {
+          _lastLiveAccess = live.data;
+        }
+        if (live.hasError) {
+          final retained = _lastLiveAccess;
+          if (retained == null) {
+            if (_wasAllowed) {
+              _wasAllowed = false;
+              _schedulePopAboveAdmin();
+            }
+            return _errorScreen(context);
+          }
+          return _forAccess(context, retained);
+        }
+        if (initialData == null && !live.hasData) {
+          if (live.connectionState == ConnectionState.waiting) {
+            return const _AdminFrame(child: Center(child: CircularProgressIndicator()));
+          }
+          return _errorScreen(context);
+        }
+        final current = live.data ?? _lastLiveAccess ?? initialData ?? const AdminAccess(status: AdminAccountStatus.none);
+        return _forAccess(context, current);
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     registerAdminStrings();
+    if (_future == null) {
+      return _buildLiveStream(context, stream: _stream!);
+    }
     return FutureBuilder<AdminAccess>(
       future: _future,
       builder: (context, adm) {
@@ -406,30 +451,7 @@ class _AdminCheckGateState extends State<AdminCheckGate> {
         }
         // Live access after the authoritative server check: a demoted, stopped,
         // expired, or removed admin loses access at once.
-        return StreamBuilder<AdminAccess>(
-          stream: widget.accessChanges,
-          initialData: adm.data,
-          builder: (context, live) {
-            if (!live.hasError &&
-                (live.connectionState == ConnectionState.active || live.connectionState == ConnectionState.done) &&
-                live.hasData) {
-              _lastLiveAccess = live.data;
-            }
-            if (live.hasError) {
-              final retained = _lastLiveAccess;
-              if (retained == null) {
-                if (_wasAllowed) {
-                  _wasAllowed = false;
-                  _schedulePopAboveAdmin();
-                }
-                return _errorScreen(context);
-              }
-              return _forAccess(context, retained);
-            }
-            final current = live.data ?? _lastLiveAccess ?? adm.data ?? const AdminAccess(status: AdminAccountStatus.none);
-            return _forAccess(context, current);
-          },
-        );
+        return _buildLiveStream(context, stream: widget.accessChanges ?? widget.watchAccess!(), initialData: adm.data);
       },
     );
   }

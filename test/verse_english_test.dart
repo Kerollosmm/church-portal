@@ -62,14 +62,14 @@ void main() {
         expect(v.textEn, isNot(matches(RegExp(r'[\u0600-\u06FF]'))), reason: v.refEn);
         expect(v.textEn, isNot(contains('Yahweh')), reason: 'British Edition says "the LORD": ${v.refEn}');
       }
-      // Selection, order and Arabic pinned: SHA-256 over ref␟refAr␟refEn␟textAr of every verse in
-      // array order (verses joined by ␞), equal to the asset on main before ADR-047 (af8c917).
+      // Selection, order and Arabic pinned: SHA-256 over refAr␟refEn␟textAr of every verse in
+      // array order (verses joined by ␞), matching the asset after stripping the unused ref field.
       final raw = (meta['verses'] as List).cast<Map<String, dynamic>>();
       final pinned = raw
-          .map((v) => ['ref', 'refAr', 'refEn', 'textAr'].map((k) => (v[k] ?? '') as String).join('\x1f'))
+          .map((v) => ['refAr', 'refEn', 'textAr'].map((k) => (v[k] ?? '') as String).join('\x1f'))
           .join('\x1e');
       expect(sha256.convert(utf8.encode(pinned)).toString(),
-          'ed2953e8df6bc2df3e52cafd12ad19ff3be7c5858ba34e58aec66c2c72ce33f1',
+          '375a64f31e7633617281451b1aca20eff8a9ea1e489d086b8500f7d56276b459',
           reason: 'a change to the verse selection, order or Arabic text needs an explicit review');
       final john = _verses.firstWhere((v) => v.refEn == 'John 3:16');
       expect(john.textEn, startsWith('For God so loved the world'));
