@@ -76,6 +76,7 @@ class MessagesFeed extends ChangeNotifier {
   StackTrace? _openErrorStackTrace;
   bool _loadingMore = false;
   bool _loadingMoreOpen = false;
+  bool _latestSubscribed = false;
   bool _disposed = false;
 
   MessagesFeed(
@@ -85,11 +86,11 @@ class MessagesFeed extends ChangeNotifier {
   })  : _limit = initialLimit,
         _openLimit = initialOpenLimit {
     _subscribeOpen();
-    _subscribeLatest();
   }
 
   int get limit => _limit;
   int get openLimit => _openLimit;
+  bool get isLatestSubscribed => _latestSubscribed;
   List<AdminDoc>? get docs => _docs;
   List<AdminDoc>? get openDocs => _openDocs;
   Object? get error => _openError ?? _error;
@@ -156,8 +157,22 @@ class MessagesFeed extends ChangeNotifier {
     );
   }
 
+  /// Idempotently attaches the bounded `watchLatest` listener when the
+  /// Messages inbox is opened so logins that never visit Messages avoid
+  /// reading up to 50 recent messages.
+  void ensureLatestSubscribed() {
+    if (_disposed || _latestSubscribed) return;
+    _latestSubscribed = true;
+    _subscribeLatest();
+  }
+
   void loadMore() {
-    if (_disposed || _loadingMore || !canLoadMore) return;
+    if (_disposed || _loadingMore) return;
+    if (!_latestSubscribed) {
+      ensureLatestSubscribed();
+      return;
+    }
+    if (!canLoadMore) return;
     _limit += pageSize;
     _loadingMore = true;
     _error = null;
@@ -188,7 +203,7 @@ class MessagesFeed extends ChangeNotifier {
     _loadingMoreOpen = false;
     notifyListeners();
     _subscribeOpen();
-    _subscribeLatest();
+    if (_latestSubscribed) _subscribeLatest();
   }
 
   @override
@@ -346,7 +361,7 @@ class _OverviewScreenState extends State<OverviewScreen> {
   void _subscribeCollections() {
     for (final n in _watchedCollections) {
       _startStreamTimer(n);
-      _subs.add(widget.repo.watch(n).listen(
+      _subs.add(widget.repo.watchActive(n).listen(
             (d) => setState(() {
               _docs[n] = d;
               _failed.remove(n);
@@ -1187,6 +1202,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
     } else if (shared == null && _ownedFeed == null) {
       _ownedFeed = MessagesFeed(widget.repo);
     }
+    (_sharedFeed ?? _ownedFeed)?.ensureLatestSubscribed();
   }
 
   @override
@@ -1215,7 +1231,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
           : null;
       if (_sharedFeed == null) {
         _ownedFeed?.dispose();
-        _ownedFeed = MessagesFeed(widget.repo);
+        _ownedFeed = MessagesFeed(widget.repo)..ensureLatestSubscribed();
       }
     }
   }
