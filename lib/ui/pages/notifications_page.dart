@@ -480,6 +480,7 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
     final pushEnv = ref.watch(pushEnvProvider);
     if (!pushSettings.enabled) {
       return PageBody(
+        maxContentWidth: 720,
         children: [
           EmptyState(
             icon: Icons.notifications_off_outlined,
@@ -520,6 +521,7 @@ class _NotificationsPageState extends ConsumerState<NotificationsPage> with Widg
         permState == PushPermissionState.granted || permState == PushPermissionState.defaultState;
 
     return PageBody(
+      maxContentWidth: 720,
       header: CustomizablePageHeader(
           pageKey: CustomizablePages.notifications,
           title: context.tr('notifications'),

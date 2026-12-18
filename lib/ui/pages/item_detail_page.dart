@@ -543,41 +543,15 @@ class _DetailView extends ConsumerWidget {
                   style: e.imageStyle,
                   image: cover,
                   label: e.title,
-                  portrait: kind == DetailKind.saint || kind == DetailKind.priest,
+                  portrait: kind == DetailKind.saint || kind == DetailKind.priest || kind == DetailKind.meeting,
                 ),
               ),
             ),
           ),
-        if (facts.isNotEmpty)
-          Semantics(
-            container: true,
-            label: context.tr('keyFacts'),
-            child: Card(
-              key: const Key('detailFacts'),
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
-                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                  for (final x in facts) _FactRow(fact: x),
-                ]),
-              ),
-            ),
-          ),
-        if (actions.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(top: 12),
-            child: Wrap(key: const Key('detailActions'), spacing: 8, runSpacing: 8, children: actions),
-          ),
-        if (e.summary.trim().isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(top: 12),
-            child: Text(e.summary, style: const TextStyle(height: 1.8, fontSize: 15)),
-          ),
-        if (longText.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(top: 12),
-            child: SelectableText(longText,
-                key: const Key('detailText'), style: TextStyle(height: 1.8, fontSize: 15, color: context.pal.ink)),
-          ),
+        if (facts.isNotEmpty || actions.isNotEmpty)
+          _DetailFactsCard(facts: facts, actions: actions),
+        if (e.summary.trim().isNotEmpty || longText.isNotEmpty)
+          _DetailBioCard(summary: e.summary.trim(), longText: longText),
         if (d.extraFields.isNotEmpty) ...[
           SectionTitle(context.tr('moreInfo'), icon: Icons.list_alt_rounded),
           ResponsiveGrid(minItemWidth: 260, children: [for (final c in d.extraFields) _FieldCard(field: c)]),
@@ -806,16 +780,122 @@ class _FieldCard extends StatelessWidget {
 bool _hasDestination(ChurchSettings s) =>
     s.mapsQuery.trim().isNotEmpty || (s.lat != null && s.lng != null) || s.addressAr.trim().isNotEmpty;
 
+/// Top key-information card with inline quick actions (including "Share link")
+/// placed on the end (left in RTL) side on wide screens and neatly below on
+/// narrow mobile screens.
+class _DetailFactsCard extends StatelessWidget {
+  final List<_Fact> facts;
+  final List<Widget> actions;
+  const _DetailFactsCard({required this.facts, required this.actions});
+
+  Widget _buildContent(BoxConstraints constraints) {
+    if (facts.isEmpty) {
+      return Align(
+        alignment: AlignmentDirectional.centerStart,
+        child: Wrap(key: const Key('detailActions'), spacing: 8, runSpacing: 8, children: actions),
+      );
+    }
+    final factsCol = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (var i = 0; i < facts.length; i++)
+          _FactRow(fact: facts[i], isLast: i == facts.length - 1),
+      ],
+    );
+    if (actions.isEmpty) return factsCol;
+    if (constraints.maxWidth >= 560) {
+      return Row(
+        key: const Key('detailFactsWideRow'),
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(child: factsCol),
+          const SizedBox(width: 16),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 320),
+            child: Wrap(
+              key: const Key('detailActions'),
+              alignment: WrapAlignment.end,
+              spacing: 8,
+              runSpacing: 8,
+              children: actions,
+            ),
+          ),
+        ],
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        factsCol,
+        const SizedBox(height: 12),
+        Wrap(key: const Key('detailActions'), spacing: 8, runSpacing: 8, children: actions),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+        container: true,
+        label: context.tr('keyFacts'),
+        child: Card(
+          key: const Key('detailFacts'),
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: LayoutBuilder(builder: (context, constraints) => _buildContent(constraints)),
+          ),
+        ),
+      );
+}
+
+/// Soft white card (~85% opacity in light mode, legible dark surface in dark
+/// mode) wrapping the description and biography text on detail pages.
+class _DetailBioCard extends StatelessWidget {
+  final String summary;
+  final String longText;
+  const _DetailBioCard({required this.summary, required this.longText});
+
+  @override
+  Widget build(BuildContext context) {
+    final pal = context.pal;
+    final bg = pal.surface.withValues(alpha: pal.dark ? 0.92 : 0.85);
+    return Container(
+      key: const Key('detailBioCard'),
+      margin: const EdgeInsets.only(top: 12),
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(kPanelRadius),
+        border: Border.all(color: pal.hairline),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (summary.isNotEmpty)
+            Text(summary, style: TextStyle(height: 1.8, fontSize: 15, color: pal.ink)),
+          if (summary.isNotEmpty && longText.isNotEmpty) const SizedBox(height: 12),
+          if (longText.isNotEmpty)
+            SelectableText(
+              longText,
+              key: const Key('detailText'),
+              style: TextStyle(height: 1.8, fontSize: 15, color: pal.ink),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
 /// One labelled "Key information" row: icon, small label, value below.
 class _FactRow extends StatelessWidget {
   final _Fact fact;
-  const _FactRow({required this.fact});
+  final bool isLast;
+  const _FactRow({required this.fact, this.isLast = false});
 
   @override
   Widget build(BuildContext context) {
     final primary = context.pal.primary;
     return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
+      padding: EdgeInsets.only(bottom: isLast ? 0 : 10),
       child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Padding(
           padding: const EdgeInsets.only(top: 2),

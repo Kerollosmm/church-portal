@@ -529,7 +529,7 @@ Future<void> _testAdminsScreenLocalized(WidgetTester tester) async {
     adminTestApp(AdminsScreen(repo: repo, selfUid: 'ownerUid123'), locale: const Locale('ar')),
   );
   await tester.pumpAndSettle();
-  await tester.tap(find.byType(FloatingActionButton));
+  await tester.tap(find.byKey(const ValueKey('admin-add-admin')));
   await tester.pumpAndSettle();
 
   expect(find.text('معرّف الحساب *'), findsOneWidget);

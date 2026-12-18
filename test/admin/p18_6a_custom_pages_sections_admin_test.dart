@@ -261,7 +261,7 @@ void main() {
       await tester.pumpAndSettle();
 
       // Open new page editor -> blank page.
-      await tester.tap(find.byType(FloatingActionButton));
+      await tester.tap(find.byKey(const ValueKey('admin-add-pages')));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('addPage-blank')));
       await tester.pumpAndSettle();

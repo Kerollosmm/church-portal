@@ -916,7 +916,7 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
-      await tester.tap(find.byType(FloatingActionButton));
+      await tester.tap(find.byKey(const ValueKey('admin-add-alerts')));
       await tester.pumpAndSettle();
       await tester.enterText(find.byKey(const ValueKey('field-titleAr')), 'تنويه جديد');
       await tester.enterText(find.byKey(const ValueKey('field-bodyAr')), 'نص التنويه الجديد');

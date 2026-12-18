@@ -69,9 +69,9 @@ void main() {
       expect(
         (
           nav: find.byKey(const ValueKey('nav-donations')).evaluate().length,
-          addFab: find.byType(FloatingActionButton).evaluate().length,
+          addBtn: find.byKey(const ValueKey('admin-add-donations')).evaluate().length,
         ),
-        (nav: 1, addFab: 1),
+        (nav: 1, addBtn: 1),
       );
 
       await tester.tap(find.byIcon(Icons.add).first);
@@ -102,9 +102,9 @@ void main() {
           revisionsEmpty: (await repo.getCollectionOnce(adminRevisionsCollection)).isEmpty,
           savedCount: saved.length,
           savedTitle: saved.single.data['titleAr'],
-          addFabAfterSave: find.byType(FloatingActionButton).evaluate().length,
+          addBtnAfterSave: find.byKey(const ValueKey('admin-add-donations')).evaluate().length,
         ),
-        (revisionsEmpty: true, savedCount: 1, savedTitle: 'التبرعات والعشور', addFabAfterSave: 0),
+        (revisionsEmpty: true, savedCount: 1, savedTitle: 'التبرعات والعشور', addBtnAfterSave: 0),
       );
     });
 
@@ -141,10 +141,10 @@ void main() {
         expect(
           (
             existingTitle: find.text('التبرعات والعشور').evaluate().length,
-            addFab: find.byType(FloatingActionButton).evaluate().length,
+            addBtn: find.byKey(const ValueKey('admin-add-donations')).evaluate().length,
             addIcon: find.byIcon(Icons.add).evaluate().length,
           ),
-          (existingTitle: 1, addFab: 0, addIcon: 0),
+          (existingTitle: 1, addBtn: 0, addIcon: 0),
           reason: 'visible=$isVisible',
         );
       }
