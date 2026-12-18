@@ -17,6 +17,7 @@ import '../../domain/reminders.dart';
 import '../../domain/rules.dart';
 import '../../domain/schedule.dart' show ValidityWindow, isWithinValidityDates, nextValidWeeklyStart;
 import '../../domain/time_format.dart';
+import '../../state/contact_providers.dart';
 import '../../state/providers.dart';
 import '../widgets/app_shell.dart';
 import '../widgets/cards.dart';

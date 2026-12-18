@@ -16,9 +16,11 @@ import '../../domain/features.dart';
 import '../../domain/models.dart';
 import '../../domain/rules.dart';
 import '../../domain/time_format.dart';
+import '../../state/contact_providers.dart';
 import '../../state/providers.dart';
 import '../widgets/cards.dart';
 import '../widgets/common.dart';
+import '../widgets/deferred_date_localizations.dart';
 import '../widgets/highlight_target.dart';
 import '../widgets/map_embed.dart';
 import 'home_page.dart' show PhoneRow;
@@ -49,7 +51,8 @@ class ContactPage extends ConsumerWidget {
     final showInfo = f.enabled(Sections.contactInfo);
     final showSocial = f.enabled(Sections.socials);
     final showForm = f.enabled(Sections.contactForm);
-    return PageBody(
+    return DeferredDateLocalizationsScope(
+      child: PageBody(
       eager: (highlightId ?? '').isNotEmpty,
       header: CustomizablePageHeader(
           pageKey: CustomizablePages.contact,
@@ -92,6 +95,7 @@ class ContactPage extends ConsumerWidget {
           },
         ),
       ],
+    ),
     );
   }
 }
