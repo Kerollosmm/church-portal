@@ -1,46 +1,32 @@
-// material_ui uses cupertino_ui's CupertinoLocalizations; importing it directly
-// keeps our 2-locale delegate matched to MaterialApp without pulling all locales.
-// ignore: depend_on_referenced_packages
-import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoLocalizations, DefaultCupertinoLocalizations;
 import 'package:flutter/foundation.dart';
-import 'package:intl/intl.dart' as intl;
 import 'package:material_ui/material_ui.dart';
 
 import '../domain/date_input.dart';
-import 'app_date_symbols.dart';
+import 'date_localizations_cupertino_io.dart'
+    if (dart.library.js_interop) 'date_localizations_cupertino_web.dart';
 
-/// Application localization delegates scoped to Arabic (`ar`) and English
-/// (`en`) only so Dart2JS tree-shakes ~78 unused Material/Widgets/Cupertino/intl
-/// locales out of `main.dart.js`.
+/// Eager application localization delegates scoped to Arabic (`ar`) and
+/// English (`en`) without importing `package:intl` or `package:cupertino_ui`
+/// into web `main.dart.js`.
 ///
-/// Includes flexible Arabic date parsing (Latin `0-9`, Arabic-Indic `٠-٩`,
-/// Persian `۰-۹`, `d/M/y`, `y/M/d`, `/` and `-`) while leaving English `M/d/y`
-/// untouched.
-const List<LocalizationsDelegate<dynamic>> appLocalizationsDelegates = <LocalizationsDelegate<dynamic>>[
-  ArabicFlexibleDateLocalizationsDelegate(),
-  AppWidgetsLocalizationsDelegate(),
-  AppCupertinoLocalizationsDelegate(),
-];
+/// Full `intl` date formatting for `showDatePicker` is activated inside
+/// deferred routes (`/contact`, `/admin`) via `DeferredDateLocalizationsScope`.
+const List<LocalizationsDelegate<dynamic>> appLocalizationsDelegates =
+    <LocalizationsDelegate<dynamic>>[
+      AppMaterialLocalizationsDelegate(),
+      AppWidgetsLocalizationsDelegate(),
+      ...cupertinoLocalizationsDelegates,
+    ];
 
 bool _isSupportedAppLocale(Locale locale) =>
     locale.languageCode == 'ar' || locale.languageCode == 'en';
 
-String? _resolveIntlLocale(
-  String canonicalLocale,
-  String languageCode,
-  bool Function(String) exists,
-) {
-  if (exists(canonicalLocale)) return canonicalLocale;
-  if (exists(languageCode)) return languageCode;
-  return null;
-}
-
-/// Provides [MaterialLocalizations] strictly for `ar` (with flexible
-/// Arabic/Latin date parsing in `showDatePicker`) and `en`.
-class ArabicFlexibleDateLocalizationsDelegate extends LocalizationsDelegate<MaterialLocalizations> {
-  const ArabicFlexibleDateLocalizationsDelegate();
-
-  static final Map<Locale, Future<MaterialLocalizations>> _cache = <Locale, Future<MaterialLocalizations>>{};
+/// Provides zero-`intl` [MaterialLocalizations] for `ar` and `en` on the root
+/// `MaterialApp`, covering eager Material tooltips, navigation labels,
+/// clipboard actions, `showTimePicker`, and flexible Arabic date parsing.
+class AppMaterialLocalizationsDelegate
+    extends LocalizationsDelegate<MaterialLocalizations> {
+  const AppMaterialLocalizationsDelegate();
 
   @override
   bool isSupported(Locale locale) => _isSupportedAppLocale(locale);
@@ -48,73 +34,194 @@ class ArabicFlexibleDateLocalizationsDelegate extends LocalizationsDelegate<Mate
   @override
   Future<MaterialLocalizations> load(Locale locale) {
     assert(isSupported(locale));
-    return _cache.putIfAbsent(locale, () {
-      ensureAppDateIntlDataLoaded();
-      final canonical = intl.Intl.canonicalizedLocale(locale.toString());
-      final dateLocale = _resolveIntlLocale(canonical, locale.languageCode, intl.DateFormat.localeExists);
-      final numLocale = _resolveIntlLocale(canonical, locale.languageCode, intl.NumberFormat.localeExists);
-
-      final fullYearFormat = intl.DateFormat.y(dateLocale);
-      final compactDateFormat = intl.DateFormat.yMd(dateLocale);
-      final shortDateFormat = intl.DateFormat.yMMMd(dateLocale);
-      final mediumDateFormat = intl.DateFormat.MMMEd(dateLocale);
-      final longDateFormat = intl.DateFormat.yMMMMEEEEd(dateLocale);
-      final yearMonthFormat = intl.DateFormat.yMMMM(dateLocale);
-      final shortMonthDayFormat = intl.DateFormat.MMMd(dateLocale);
-      final decimalFormat = intl.NumberFormat.decimalPattern(numLocale);
-      final twoDigitZeroPaddedFormat = intl.NumberFormat('00', numLocale);
-
-      final MaterialLocalizations loc = locale.languageCode == 'ar'
-          ? _ArabicFlexibleMaterialLocalizations(
-              fullYearFormat: fullYearFormat,
-              compactDateFormat: compactDateFormat,
-              shortDateFormat: shortDateFormat,
-              mediumDateFormat: mediumDateFormat,
-              longDateFormat: longDateFormat,
-              yearMonthFormat: yearMonthFormat,
-              shortMonthDayFormat: shortMonthDayFormat,
-              decimalFormat: decimalFormat,
-              twoDigitZeroPaddedFormat: twoDigitZeroPaddedFormat,
-            )
-          : MaterialLocalizationEn(
-              fullYearFormat: fullYearFormat,
-              compactDateFormat: compactDateFormat,
-              shortDateFormat: shortDateFormat,
-              mediumDateFormat: mediumDateFormat,
-              longDateFormat: longDateFormat,
-              yearMonthFormat: yearMonthFormat,
-              shortMonthDayFormat: shortMonthDayFormat,
-              decimalFormat: decimalFormat,
-              twoDigitZeroPaddedFormat: twoDigitZeroPaddedFormat,
-            );
-      return SynchronousFuture<MaterialLocalizations>(loc);
-    });
+    return SynchronousFuture<MaterialLocalizations>(
+      locale.languageCode == 'ar'
+          ? const ArabicMaterialLocalizations()
+          : const DefaultMaterialLocalizations(),
+    );
   }
 
   @override
-  bool shouldReload(covariant ArabicFlexibleDateLocalizationsDelegate old) => false;
+  bool shouldReload(covariant AppMaterialLocalizationsDelegate old) => false;
 }
 
-class _ArabicFlexibleMaterialLocalizations extends MaterialLocalizationAr {
-  const _ArabicFlexibleMaterialLocalizations({
-    required super.fullYearFormat,
-    required super.compactDateFormat,
-    required super.shortDateFormat,
-    required super.mediumDateFormat,
-    required super.longDateFormat,
-    required super.yearMonthFormat,
-    required super.shortMonthDayFormat,
-    required super.decimalFormat,
-    required super.twoDigitZeroPaddedFormat,
-  });
+/// Lightweight pure-Dart Arabic (`ar`) [MaterialLocalizations] extending
+/// [DefaultMaterialLocalizations] with zero `package:intl` dependency.
+class ArabicMaterialLocalizations extends DefaultMaterialLocalizations {
+  const ArabicMaterialLocalizations();
+
+  static const List<String> _arWeekdays = <String>[
+    'الاثنين',
+    'الثلاثاء',
+    'الأربعاء',
+    'الخميس',
+    'الجمعة',
+    'السبت',
+    'الأحد',
+  ];
+
+  static const List<String> _arMonths = <String>[
+    'يناير',
+    'فبراير',
+    'مارس',
+    'أبريل',
+    'مايو',
+    'يونيو',
+    'يوليو',
+    'أغسطس',
+    'سبتمبر',
+    'أكتوبر',
+    'نوفمبر',
+    'ديسمبر',
+  ];
 
   @override
-  DateTime? parseCompactDate(String? inputString) => parseArabicFlexibleDate(inputString);
+  ScriptCategory get scriptCategory => ScriptCategory.tall;
+
+  @override
+  String get backButtonTooltip => 'رجوع';
+
+  @override
+  String get closeButtonTooltip => 'إغلاق';
+
+  @override
+  String get closeButtonLabel => 'الإغلاق';
+
+  @override
+  String get openAppDrawerTooltip => 'فتح قائمة التنقل';
+
+  @override
+  String get drawerLabel => 'قائمة تنقل';
+
+  @override
+  String get showMenuTooltip => 'عرض القائمة';
+
+  @override
+  String get popupMenuLabel => 'قائمة منبثقة';
+
+  @override
+  String get menuBarMenuLabel => 'قائمة شريط القوائم';
+
+  @override
+  String get menuDismissLabel => 'إغلاق القائمة';
+
+  @override
+  String get moreButtonTooltip => 'المزيد';
+
+  @override
+  String get searchFieldLabel => 'بحث';
+
+  @override
+  String get clearButtonTooltip => 'محو النص';
+
+  @override
+  String get deleteButtonTooltip => 'حذف';
+
+  @override
+  String get copyButtonLabel => 'نسخ';
+
+  @override
+  String get pasteButtonLabel => 'لصق';
+
+  @override
+  String get cutButtonLabel => 'قص';
+
+  @override
+  String get selectAllButtonLabel => 'اختيار الكل';
+
+  @override
+  String get lookUpButtonLabel => 'بحث عام';
+
+  @override
+  String get searchWebButtonLabel => 'البحث على الويب';
+
+  @override
+  String get shareButtonLabel => 'مشاركة';
+
+  @override
+  String get okButtonLabel => 'حسنًا';
+
+  @override
+  String get cancelButtonLabel => 'الإلغاء';
+
+  @override
+  String get continueButtonLabel => 'المتابعة';
+
+  @override
+  String get saveButtonLabel => 'الحفظ';
+
+  @override
+  String get alertDialogLabel => 'تنبيه';
+
+  @override
+  String get dialogLabel => 'مربع حوار';
+
+  @override
+  String get bottomSheetLabel => 'بطاقة سفلية';
+
+  @override
+  String get modalBarrierDismissLabel => 'رفض';
+
+  @override
+  String get scrimLabel => 'تمويه';
+
+  @override
+  String get refreshIndicatorSemanticLabel => 'إعادة تحميل';
+
+  @override
+  String get anteMeridiemAbbreviation => 'ص';
+
+  @override
+  String get postMeridiemAbbreviation => 'م';
+
+  @override
+  String get timePickerDialHelpText => 'اختيار الوقت';
+
+  @override
+  String get timePickerInputHelpText => 'إدخال الوقت';
+
+  @override
+  String get timePickerHourLabel => 'ساعة';
+
+  @override
+  String get timePickerMinuteLabel => 'دقيقة';
+
+  @override
+  String get timePickerHourModeAnnouncement => 'اختيار الساعات';
+
+  @override
+  String get timePickerMinuteModeAnnouncement => 'اختيار الدقائق';
+
+  @override
+  String get invalidTimeLabel => 'يُرجى إدخال وقت صالح.';
+
+  @override
+  String get dialModeButtonLabel => 'التبديل إلى وضع "منتقي قُرص الساعة"';
+
+  @override
+  String get inputTimeModeButtonLabel => 'التبديل إلى وضع "إدخال النص"';
+
+  @override
+  String formatCompactDate(DateTime date) {
+    final day = date.day.toString().padLeft(2, '0');
+    final month = date.month.toString().padLeft(2, '0');
+    final year = date.year.toString().padLeft(4, '0');
+    return '$day/$month/$year';
+  }
+
+  @override
+  String formatFullDate(DateTime date) =>
+      '${_arWeekdays[date.weekday - 1]}، ${date.day} ${_arMonths[date.month - 1]} ${date.year}';
+
+  @override
+  DateTime? parseCompactDate(String? inputString) =>
+      parseArabicFlexibleDate(inputString);
 }
 
 /// Provides [WidgetsLocalizations] strictly for `ar` (RTL) and `en` (LTR)
 /// without pulling `flutter_localizations`'s 80-locale widget translation table.
-class AppWidgetsLocalizationsDelegate extends LocalizationsDelegate<WidgetsLocalizations> {
+class AppWidgetsLocalizationsDelegate
+    extends LocalizationsDelegate<WidgetsLocalizations> {
   const AppWidgetsLocalizationsDelegate();
 
   @override
@@ -124,7 +231,9 @@ class AppWidgetsLocalizationsDelegate extends LocalizationsDelegate<WidgetsLocal
   Future<WidgetsLocalizations> load(Locale locale) {
     assert(isSupported(locale));
     return SynchronousFuture<WidgetsLocalizations>(
-      locale.languageCode == 'ar' ? const ArabicWidgetsLocalizations() : const DefaultWidgetsLocalizations(),
+      locale.languageCode == 'ar'
+          ? const ArabicWidgetsLocalizations()
+          : const DefaultWidgetsLocalizations(),
     );
   }
 
@@ -187,63 +296,4 @@ class ArabicWidgetsLocalizations extends DefaultWidgetsLocalizations {
 
   @override
   String get shareButtonLabel => 'مشاركة';
-}
-
-/// Provides [CupertinoLocalizations] strictly for `ar` and `en` without pulling
-/// `flutter_localizations`'s 80-locale Cupertino translation table.
-class AppCupertinoLocalizationsDelegate extends LocalizationsDelegate<CupertinoLocalizations> {
-  const AppCupertinoLocalizationsDelegate();
-
-  @override
-  bool isSupported(Locale locale) => _isSupportedAppLocale(locale);
-
-  @override
-  Future<CupertinoLocalizations> load(Locale locale) {
-    assert(isSupported(locale));
-    return SynchronousFuture<CupertinoLocalizations>(
-      locale.languageCode == 'ar'
-          ? const ArabicCupertinoLocalizations()
-          : const DefaultCupertinoLocalizations(),
-    );
-  }
-
-  @override
-  bool shouldReload(covariant AppCupertinoLocalizationsDelegate old) => false;
-}
-
-/// Minimal Arabic (`ar`) [CupertinoLocalizations] inheriting defaults from
-/// [DefaultCupertinoLocalizations] so [MaterialApp] never warns on `ar` while
-/// keeping `generated_cupertino_localizations.dart` out of `main.dart.js`.
-class ArabicCupertinoLocalizations extends DefaultCupertinoLocalizations {
-  const ArabicCupertinoLocalizations();
-
-  @override
-  String get copyButtonLabel => 'نسخ';
-
-  @override
-  String get cutButtonLabel => 'قص';
-
-  @override
-  String get pasteButtonLabel => 'لصق';
-
-  @override
-  String get selectAllButtonLabel => 'اختيار الكل';
-
-  @override
-  String get lookUpButtonLabel => 'بحث عام';
-
-  @override
-  String get searchWebButtonLabel => 'البحث على الويب';
-
-  @override
-  String get shareButtonLabel => 'مشاركة';
-
-  @override
-  String get searchTextFieldPlaceholderLabel => 'بحث';
-
-  @override
-  String get modalBarrierDismissLabel => 'تجاهل';
-
-  @override
-  String get backButtonLabel => 'رجوع';
 }
