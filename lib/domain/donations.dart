@@ -4,6 +4,7 @@
 
 import 'features.dart' show Hideable, publicItems;
 import 'media.dart' show MediaImage;
+import 'rules.dart' show normalizeDigits, normalizeEgyptianPhone;
 
 const donationMaxMethods = 12;
 const donationTitleMax = 200;
@@ -182,38 +183,170 @@ class DonationCategory implements Hideable {
 List<DonationCategory> publicDonationCategories(Iterable<DonationCategory> all) =>
     publicItems(all.where((c) => c.isUsable));
 
-bool _hasOversizedMethodFields(DonationMethod m) =>
+/// One structured validation issue inside `donations/{id}.methods`.
+typedef DonationMethodIssue = ({int rowIndex, String field, String code});
+
+final _egMobileRe = RegExp(r'^01[0125]\d{8}$');
+final _egIbanRe = RegExp(r'^EG\d{27}$');
+final _ibanStripRe = RegExp(r'[\s\-]+');
+final _instapayHandleRe = RegExp(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,63}@instapay$', caseSensitive: false);
+final _unsafeUrlSchemeRe = RegExp(r'^(?:http:|javascript:|data:|vbscript:|file:|[a-z][a-z0-9+.-]*://)');
+final _whitespaceRe = RegExp(r'\s');
+
+/// Normalizes an Egyptian mobile number (`01[0125]\d{8}`) from ASCII or
+/// Arabic-Indic digits. Returns `null` for landlines or invalid numbers.
+String? normalizeEgyptianMobile(String raw) {
+  final phone = normalizeEgyptianPhone(raw);
+  return phone != null && _egMobileRe.hasMatch(phone) ? phone : null;
+}
+
+/// Normalizes an IBAN by converting Arabic-Indic digits to ASCII, removing
+/// spaces/hyphens, and uppercasing the country prefix.
+String normalizeDonationIban(String raw) =>
+    normalizeDigits(raw).replaceAll(_ibanStripRe, '').toUpperCase();
+
+int _ibanMod97(String iban) {
+  final rearranged = '${iban.substring(4)}${iban.substring(0, 4)}';
+  var rem = 0;
+  for (var i = 0; i < rearranged.length; i++) {
+    final code = rearranged.codeUnitAt(i);
+    rem = code >= 0x30 && code <= 0x39
+        ? (rem * 10 + (code - 0x30)) % 97
+        : (rem * 100 + (code - 0x41 + 10)) % 97;
+  }
+  return rem;
+}
+
+/// Validates an Egyptian IBAN: 29 chars (`EG` + 27 digits) and ISO 7064 mod-97.
+bool isValidEgyptianIban(String raw) {
+  final iban = normalizeDonationIban(raw);
+  return _egIbanRe.hasMatch(iban) && _ibanMod97(iban) == 1;
+}
+
+/// Returns true when [raw] is a well-formed `https://` payment URL.
+bool isValidHttpsPaymentUrl(String raw) {
+  final s = raw.trim();
+  if (s.isEmpty || _whitespaceRe.hasMatch(s)) return false;
+  final uri = Uri.tryParse(s);
+  if (uri == null || uri.scheme.toLowerCase() != 'https') return false;
+  return uri.hasAuthority && uri.host.isNotEmpty && uri.host.contains('.');
+}
+
+bool _hasUnsafeUrlScheme(String trimmed) {
+  final lower = trimmed.toLowerCase();
+  return !lower.startsWith('https://') && _unsafeUrlSchemeRe.hasMatch(lower);
+}
+
+bool _isMalformedHttpsUrl(String trimmed) =>
+    trimmed.toLowerCase().startsWith('https:') && !isValidHttpsPaymentUrl(trimmed);
+
+bool _isMobileMethodType(String type) =>
+    type == DonationMethodTypes.vodafoneCash || type == DonationMethodTypes.wallet;
+
+bool _isValidInstapayValue(String value) =>
+    normalizeEgyptianMobile(value) != null ||
+    _instapayHandleRe.hasMatch(value) ||
+    isValidHttpsPaymentUrl(value);
+
+/// Normalizes a transfer method `value` to canonical ASCII digits before
+/// validation and persistence.
+String normalizeDonationMethodValue(String type, String raw) {
+  final trimmed = raw.trim();
+  if (trimmed.isEmpty) return '';
+  if (_isMobileMethodType(type) || type == DonationMethodTypes.instapay) {
+    return normalizeEgyptianMobile(trimmed) ?? normalizeDigits(trimmed);
+  }
+  return normalizeDigits(trimmed);
+}
+
+String? _validateTypedMethodValue(String type, String value) => switch (type) {
+      DonationMethodTypes.vodafoneCash || DonationMethodTypes.wallet =>
+        normalizeEgyptianMobile(value) == null ? 'donationMethodInvalidMobile' : null,
+      DonationMethodTypes.instapay =>
+        _isValidInstapayValue(value) ? null : 'donationMethodInvalidInstapay',
+      DonationMethodTypes.bank || DonationMethodTypes.other || 'cash' =>
+        _isMalformedHttpsUrl(value) ? 'donationMethodUnsafeUrl' : null,
+      _ => 'donationMethodInvalid',
+    };
+
+/// Validates a transfer method `value` for [type]. Returns an error key or `null`.
+String? validateDonationMethodValue(String type, String raw) {
+  final value = normalizeDonationMethodValue(type, raw);
+  if (value.isEmpty) return 'donationMethodInvalid';
+  if (value.length > donationMethodValueMax) return 'donationMethodFieldTooLong';
+  if (_hasUnsafeUrlScheme(value)) return 'donationMethodUnsafeUrl';
+  return _validateTypedMethodValue(type, value);
+}
+
+/// Validates an optional Egyptian `iban` subfield. Returns an error key or `null`.
+String? validateDonationMethodIban(String raw) {
+  final iban = normalizeDonationIban(raw);
+  if (iban.isEmpty) return null;
+  if (iban.length > donationMethodIbanMax) return 'donationMethodFieldTooLong';
+  return isValidEgyptianIban(iban) ? null : 'donationMethodInvalidIban';
+}
+
+bool _hasOversizedTextFields(DonationMethod m) =>
     m.labelAr.length > donationMethodLabelMax ||
     m.labelEn.length > donationMethodLabelMax ||
-    m.value.length > donationMethodValueMax ||
-    m.iban.length > donationMethodIbanMax ||
     m.notesAr.length > donationMethodNotesMax ||
     m.notesEn.length > donationMethodNotesMax;
 
-String? _validateSingleDonationMethod(Object? item) {
+/// Returns structured validation issues for a parsed [DonationMethod] row.
+List<DonationMethodIssue> validateDonationMethodRow(DonationMethod method, {int rowIndex = 0}) {
+  final issues = <DonationMethodIssue>[];
+  if (!DonationMethodTypes.all.contains(method.type)) {
+    issues.add((rowIndex: rowIndex, field: 'type', code: 'donationMethodInvalid'));
+    return issues;
+  }
+  final valueErr = validateDonationMethodValue(method.type, method.value);
+  if (valueErr != null) {
+    issues.add((rowIndex: rowIndex, field: 'value', code: valueErr));
+  }
+  final ibanErr = validateDonationMethodIban(method.iban);
+  if (ibanErr != null) {
+    issues.add((rowIndex: rowIndex, field: 'iban', code: ibanErr));
+  }
+  if (_hasOversizedTextFields(method)) {
+    issues.add((rowIndex: rowIndex, field: '', code: 'donationMethodFieldTooLong'));
+  }
+  if (method.encode().length > donationMethodEncodedMax) {
+    issues.add((rowIndex: rowIndex, field: '', code: 'donationMethodTooLong'));
+  }
+  return issues;
+}
+
+List<DonationMethodIssue> _validateRawMethodEntry(Object? item, int rowIndex) {
   if (item is String && item.length > donationMethodEncodedMax) {
-    return 'donationMethodTooLong';
+    return [(rowIndex: rowIndex, field: '', code: 'donationMethodTooLong')];
   }
   final method = DonationMethod.fromStored(item);
-  if (method == null) return 'donationMethodInvalid';
-  if (_hasOversizedMethodFields(method)) return 'donationMethodFieldTooLong';
-  if (method.encode().length > donationMethodEncodedMax) {
-    return 'donationMethodTooLong';
+  if (method == null) {
+    return [(rowIndex: rowIndex, field: 'value', code: 'donationMethodInvalid')];
   }
-  return null;
+  return validateDonationMethodRow(method, rowIndex: rowIndex);
+}
+
+/// Validates raw `methods` field from Firestore or the admin form and returns
+/// all structured per-row issues (empty list when valid).
+List<DonationMethodIssue> validateDonationMethodIssues(Object? rawMethods) {
+  if (rawMethods == null) return const [];
+  if (rawMethods is! List) return const [(rowIndex: -1, field: '', code: 'invalid')];
+  if (rawMethods.length > donationMaxMethods) {
+    return const [(rowIndex: -1, field: '', code: 'donationMethodsTooMany')];
+  }
+  final issues = <DonationMethodIssue>[];
+  for (var i = 0; i < rawMethods.length; i++) {
+    issues.addAll(_validateRawMethodEntry(rawMethods[i], i));
+  }
+  return issues;
 }
 
 /// Validates raw `methods` field from Firestore or the admin form.
-/// Returns an error key or `null` if valid.
+/// Returns the first error key or `null` if valid.
 String? validateDonationMethods(Object? rawMethods) {
-  if (rawMethods == null) return null;
-  if (rawMethods is! List) return 'invalid';
-  if (rawMethods.length > donationMaxMethods) return 'donationMethodsTooMany';
-  for (final item in rawMethods) {
-    final err = _validateSingleDonationMethod(item);
-    if (err != null) return err;
-  }
-  return null;
+  final issues = validateDonationMethodIssues(rawMethods);
+  return issues.isEmpty ? null : issues.first.code;
 }
 
 /// Returns the localization key for a transfer method count (0, 1, 2, 3-10, 11+).

@@ -79,6 +79,22 @@ const Map<String, List<String>> adminStrings = {
   'donationMethodTooLong': ['إحدى وسائل التحويل أطول من الحد المسموح (٤٠٠٠ حرف)', 'A transfer method exceeds the 4000-character limit'],
   'donationMethodFieldTooLong': ['أحد حقول وسيلة التحويل يتجاوز الحد المسموح', 'A transfer method field exceeds its maximum length'],
   'donationMethodInvalid': ['تأكد من اختيار نوع الوسيلة وإدخال رقم الحساب أو المحفظة', 'Check the method type and enter an account or wallet value'],
+  'donationMethodInvalidMobile': [
+    'أدخل رقم موبايل مصري صحيح (١١ رقم يبدأ بـ 010 أو 011 أو 012 أو 015)',
+    'Enter a valid Egyptian mobile number (11 digits starting with 010, 011, 012, or 015)',
+  ],
+  'donationMethodInvalidIban': [
+    'الـ IBAN المصري يجب أن يكون ٢٩ حرفًا يبدأ بـ EG ويجتاز فحص التحقق',
+    'Egyptian IBAN must be 29 characters starting with EG and pass checksum validation',
+  ],
+  'donationMethodInvalidInstapay': [
+    'أدخل حساب إنستاباي (name@instapay) أو رقم موبايل مصري أو رابط https:// صحيح',
+    'Enter an InstaPay handle (name@instapay), Egyptian mobile number, or valid https:// link',
+  ],
+  'donationMethodUnsafeUrl': [
+    'الروابط يجب أن تبدأ بـ https:// فقط (ممنوع http:// أو الروابط غير الآمنة)',
+    'Links must use https:// only (http:// and unsafe URL schemes are not allowed)',
+  ],
   'emptySectionsPrompt': ['مفيش أقسام لسه · + أضف أول قسم', 'No sections yet · + Add first section'],
   'addFirstSection': ['أضف أول قسم', 'Add first section'],
   'addSectionItem': ['إضافة عنصر', 'Add item'],
