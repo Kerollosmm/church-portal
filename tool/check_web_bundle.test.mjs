@@ -72,6 +72,21 @@ function createSyntheticBuild(t) {
   return tmpDir;
 }
 
+function assertForbiddenMainLeaks(t, cases) {
+  for (const [source, expected] of cases) {
+    const dir = createSyntheticBuild(t);
+    const mainMapPath = path.join(dir, 'main.dart.js.map');
+    const mainMap = JSON.parse(fs.readFileSync(mainMapPath, 'utf8'));
+    mainMap.sources.push(source);
+    fs.writeFileSync(mainMapPath, JSON.stringify(mainMap));
+
+    const result = checkWebBundle(dir);
+    assert.equal(result.success, false, `Expected failure for ${source}`);
+    assert.equal(result.deferredIsolation.passed, false);
+    assert.ok(result.errors.some((e) => e.includes(`Forbidden source LEAKED into main.dart.js.map: ${expected}`)));
+  }
+}
+
 test('checkWebBundle passes for valid synthetic build', (t) => {
   const dir = createSyntheticBuild(t);
   const result = checkWebBundle(dir, {
@@ -258,21 +273,10 @@ test('checkWebBundle fails when connectivity_plus library entrypoint leaks into 
 });
 
 test('checkWebBundle fails when sentry_flutter or sentry library entrypoint leaks into main.dart.js.map', (t) => {
-  for (const [source, expected] of [
+  assertForbiddenMainLeaks(t, [
     ['../../../.pub-cache/hosted/pub.dev/sentry_flutter-10.3.0/lib/sentry_flutter.dart', 'sentry_flutter'],
     ['../../../.pub-cache/hosted/pub.dev/sentry-10.3.0/lib/sentry.dart', 'sentry-'],
-  ]) {
-    const dir = createSyntheticBuild(t);
-    const mainMapPath = path.join(dir, 'main.dart.js.map');
-    const mainMap = JSON.parse(fs.readFileSync(mainMapPath, 'utf8'));
-    mainMap.sources.push(source);
-    fs.writeFileSync(mainMapPath, JSON.stringify(mainMap));
-
-    const result = checkWebBundle(dir);
-    assert.equal(result.success, false, `Expected failure for ${source}`);
-    assert.equal(result.deferredIsolation.passed, false);
-    assert.ok(result.errors.some((e) => e.includes(`Forbidden source LEAKED into main.dart.js.map: ${expected}`)));
-  }
+  ]);
 });
 
 test('checkWebBundle accepts fingerprinted main.<hash>.dart.js and main.<hash>.dart.js.map while keeping .part.js pattern', (t) => {
@@ -410,21 +414,11 @@ test('checkWebBundle tracks deferred overlay widgets and rejects bottom_sheet, p
   assert.ok(DEFAULT_DEFERRED_MODULES.includes('ui/widgets/image_viewer_dialog.dart'));
   assert.ok(DEFAULT_DEFERRED_MODULES.includes('ui/widgets/event_card_menu.dart'));
 
-  for (const [source, expected] of [
+  assertForbiddenMainLeaks(t, [
     ['../../../flutter/packages/flutter/lib/src/material/bottom_sheet.dart', 'bottom_sheet.dart'],
     ['../../../flutter/packages/flutter/lib/src/widgets/page_view.dart', 'page_view.dart'],
     ['../../../flutter/packages/flutter/lib/src/widgets/interactive_viewer.dart', 'interactive_viewer.dart'],
-  ]) {
-    const dir = createSyntheticBuild(t);
-    const mainMapPath = path.join(dir, 'main.dart.js.map');
-    const mainMap = JSON.parse(fs.readFileSync(mainMapPath, 'utf8'));
-    mainMap.sources.push(source);
-    fs.writeFileSync(mainMapPath, JSON.stringify(mainMap));
-
-    const result = checkWebBundle(dir);
-    assert.equal(result.success, false, `Expected failure for ${source}`);
-    assert.ok(result.errors.some((e) => e.includes(`Forbidden source LEAKED into main.dart.js.map: ${expected}`)));
-  }
+  ]);
 });
 
 test('checkWebBundle allows material_ui Scaffold BottomSheet only when modal bottom sheet stays in part chunks', (t) => {
