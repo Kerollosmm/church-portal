@@ -405,3 +405,50 @@ test('checkWebBundle allows sentry_flutter, workmanager, and package_info_plus w
   assert.ok(fail.errors.some((e) => e.includes('Forbidden source LEAKED into main.dart.js.map: workmanager')));
   assert.ok(fail.errors.some((e) => e.includes('Forbidden source LEAKED into main.dart.js.map: package_info_plus')));
 });
+
+test('checkWebBundle tracks deferred overlay widgets and rejects bottom_sheet, page_view, and interactive_viewer leaks', (t) => {
+  assert.ok(DEFAULT_DEFERRED_MODULES.includes('ui/widgets/image_viewer_dialog.dart'));
+  assert.ok(DEFAULT_DEFERRED_MODULES.includes('ui/widgets/event_card_menu.dart'));
+
+  for (const [source, expected] of [
+    ['../../../flutter/packages/flutter/lib/src/material/bottom_sheet.dart', 'bottom_sheet.dart'],
+    ['../../../flutter/packages/flutter/lib/src/widgets/page_view.dart', 'page_view.dart'],
+    ['../../../flutter/packages/flutter/lib/src/widgets/interactive_viewer.dart', 'interactive_viewer.dart'],
+  ]) {
+    const dir = createSyntheticBuild(t);
+    const mainMapPath = path.join(dir, 'main.dart.js.map');
+    const mainMap = JSON.parse(fs.readFileSync(mainMapPath, 'utf8'));
+    mainMap.sources.push(source);
+    fs.writeFileSync(mainMapPath, JSON.stringify(mainMap));
+
+    const result = checkWebBundle(dir);
+    assert.equal(result.success, false, `Expected failure for ${source}`);
+    assert.ok(result.errors.some((e) => e.includes(`Forbidden source LEAKED into main.dart.js.map: ${expected}`)));
+  }
+});
+
+test('checkWebBundle allows material_ui Scaffold BottomSheet only when modal bottom sheet stays in part chunks', (t) => {
+  const dir = createSyntheticBuild(t);
+  const mainMapPath = path.join(dir, 'main.dart.js.map');
+  const partMapPath = path.join(dir, 'main.dart.js_1.part.js.map');
+  const bottomSheetSrc = '/pub-cache/material_ui-1.9.0/lib/src/bottom_sheet.dart';
+
+  const mainMap = JSON.parse(fs.readFileSync(mainMapPath, 'utf8'));
+  mainMap.sources.push(bottomSheetSrc);
+  mainMap.names = ['BottomSheet', 'ModalBottomSheetRoute'];
+  mainMap.mappings = 'AAAAA'; // maps name index 0 (BottomSheet only)
+  fs.writeFileSync(mainMapPath, JSON.stringify(mainMap));
+
+  const partMap = JSON.parse(fs.readFileSync(partMapPath, 'utf8'));
+  partMap.sources.push(bottomSheetSrc);
+  fs.writeFileSync(partMapPath, JSON.stringify(partMap));
+
+  const ok = checkWebBundle(dir);
+  assert.equal(ok.success, true, ok.errors.join('; '));
+
+  mainMap.mappings = 'AAAAC'; // maps name index 1 (ModalBottomSheetRoute) in main.dart.js.map
+  fs.writeFileSync(mainMapPath, JSON.stringify(mainMap));
+  const leaked = checkWebBundle(dir);
+  assert.equal(leaked.success, false);
+  assert.ok(leaked.errors.some((e) => e.includes('Forbidden source LEAKED into main.dart.js.map: bottom_sheet.dart')));
+});

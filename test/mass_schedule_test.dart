@@ -20,6 +20,7 @@ void main() {
   setUpAll(() async {
     CairoTime.ensureInitialized();
     await RemindMeButton.preloadSheetForTest();
+    await preloadEventCardMenuForTest();
   });
 
   baseOverrides() => [

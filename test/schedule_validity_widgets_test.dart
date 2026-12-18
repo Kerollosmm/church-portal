@@ -18,7 +18,8 @@ import 'package:church_portal/ui/admin/schedule_date_preview.dart';
 import 'package:church_portal/ui/pages/education_page.dart';
 import 'package:church_portal/ui/pages/item_detail_page.dart';
 import 'package:church_portal/ui/pages/mass_schedule_page.dart';
-import 'package:church_portal/ui/widgets/cards.dart' show AddToCalendarButton, LiturgyCard;
+import 'package:church_portal/ui/widgets/cards.dart'
+    show AddToCalendarButton, LiturgyCard, preloadEventCardMenuForTest;
 import 'package:church_portal/ui/widgets/ics_download.dart';
 import 'package:church_portal/ui/widgets/remind_me.dart';
 import 'package:flutter/services.dart';
@@ -122,6 +123,7 @@ void main() {
     CairoTime.ensureInitialized();
     registerAdminStrings();
     await RemindMeButton.preloadSheetForTest();
+    await preloadEventCardMenuForTest();
     final raw = jsonDecode(File('assets/seed/seed.json').readAsStringSync()) as Map<String, dynamic>;
     seed = SeedData(raw);
   });

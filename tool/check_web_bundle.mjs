@@ -38,6 +38,8 @@ export const DEFAULT_DEFERRED_MODULES = [
   'ui/pages/search_page.dart',
   'ui/pages/notification_health_page.dart',
   'ui/widgets/apk_install_guide.dart',
+  'ui/widgets/event_card_menu.dart',
+  'ui/widgets/image_viewer_dialog.dart',
   'data/web_push_repository.dart',
   'ui/widgets/reminder_sheet.dart',
   'data/error_reporting_sentry.dart',
@@ -65,6 +67,9 @@ export const DEFAULT_FORBIDDEN_MAIN_SOURCES = [
   'data/synaxarium_source.dart',
   'state/readings_providers.dart',
   'domain/site_search.dart',
+  'bottom_sheet.dart',
+  'page_view.dart',
+  'interactive_viewer.dart',
 ];
 
 const ALLOWED_WEB_PLUGIN_REGISTRANTS = {
@@ -93,6 +98,89 @@ function isAllowedWebPluginRegistrant(normSource, normTarget) {
   // import of the real package entrypoints or SDK sources still fails.
   const patterns = ALLOWED_WEB_PLUGIN_REGISTRANTS[normTarget];
   return Boolean(patterns && patterns.some((re) => re.test(normSource)));
+}
+
+const VLQ_TABLE = new Int8Array(128).fill(-1);
+for (let i = 0; i < 64; i++) {
+  const ch = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'.charCodeAt(i);
+  VLQ_TABLE[ch] = i;
+}
+
+const MODAL_BOTTOM_SHEET_NAME_RE = /^(?:showModalBottomSheet|ModalBottomSheetRoute|_ModalBottomSheet)(?:\.|$)/;
+const MATERIAL_UI_BOTTOM_SHEET_RE = /(?:^|\/)material_ui(?:-[^/]+)?\/lib\/src\/bottom_sheet\.dart$/;
+
+function decodeVlqValue(mappings, state) {
+  let val = 0;
+  let shift = 0;
+  while (state.i < mappings.length) {
+    const digit = VLQ_TABLE[mappings.charCodeAt(state.i++)];
+    if (digit < 0) return 0;
+    val |= (digit & 31) << shift;
+    shift += 5;
+    if ((digit & 32) === 0) break;
+  }
+  return val & 1 ? -(val >> 1) : val >> 1;
+}
+
+function advanceSegmentNameDelta(mappings, state) {
+  let field = 0;
+  let nameDelta = null;
+  while (state.i < mappings.length) {
+    const code = mappings.charCodeAt(state.i);
+    if (code === 59 || code === 44) break;
+    const delta = decodeVlqValue(mappings, state);
+    if (field === 4) nameDelta = delta;
+    field++;
+  }
+  return nameDelta;
+}
+
+function collectModalBottomSheetNameIndices(names) {
+  const indices = new Set();
+  if (!Array.isArray(names)) return indices;
+  for (let i = 0; i < names.length; i++) {
+    if (typeof names[i] === 'string' && MODAL_BOTTOM_SHEET_NAME_RE.test(names[i])) {
+      indices.add(i);
+    }
+  }
+  return indices;
+}
+
+function hasMappedModalBottomSheet(mainMap) {
+  const mappings = typeof mainMap?.mappings === 'string' ? mainMap.mappings : '';
+  const modalIndices = collectModalBottomSheetNameIndices(mainMap?.names);
+  if (!mappings || modalIndices.size === 0) return false;
+  const state = { i: 0 };
+  let nameIdx = 0;
+  while (state.i < mappings.length) {
+    const code = mappings.charCodeAt(state.i);
+    if (code === 59 || code === 44) {
+      state.i++;
+      continue;
+    }
+    const delta = advanceSegmentNameDelta(mappings, state);
+    if (delta === null) continue;
+    nameIdx += delta;
+    if (modalIndices.has(nameIdx)) return true;
+  }
+  return false;
+}
+
+function hasDeferredBottomSheetPart(partMaps) {
+  return Object.values(partMaps).some((sources) =>
+    normalizeSources(sources).some((s) => s.includes('bottom_sheet.dart'))
+  );
+}
+
+function isAllowedScaffoldBottomSheet(normSource, normTarget, { mainMap, partMaps }) {
+  // material_ui's Scaffold references BottomSheet in _maybeBuildPersistentBottomSheet,
+  // so dart2js places the base BottomSheet class in main.dart.js whenever any
+  // deferred chunk calls showModalBottomSheet. ModalBottomSheetRoute and
+  // showModalBottomSheet must still remain isolated in a deferred part chunk
+  // with zero VLQ mappings in main.dart.js.map.
+  if (normTarget !== 'bottom_sheet.dart') return false;
+  if (!MATERIAL_UI_BOTTOM_SHEET_RE.test(normSource)) return false;
+  return hasDeferredBottomSheetPart(partMaps) && !hasMappedModalBottomSheet(mainMap);
 }
 
 export const DEFAULT_REQUIRED_FONTS = [
@@ -427,14 +515,17 @@ function checkDeferredModules(mainSources, partMaps, deferredModules, mainMapNam
   return { modules, leaks, missingInParts, errors };
 }
 
-function checkForbiddenSources(mainSources, forbiddenMainSources, mainMapName) {
+function checkForbiddenSources({ mainSources, forbiddenMainSources, mainMapName, mainMap, partMaps }) {
   const forbiddenLeaks = [];
   const errors = [];
 
   for (const forbidden of forbiddenMainSources) {
     const normForbidden = forbidden.replace(/\\/g, '/');
     const matches = mainSources.filter(
-      (s) => s.includes(normForbidden) && !isAllowedWebPluginRegistrant(s, normForbidden)
+      (s) =>
+        s.includes(normForbidden) &&
+        !isAllowedWebPluginRegistrant(s, normForbidden) &&
+        !isAllowedScaffoldBottomSheet(s, normForbidden, { mainMap, partMaps })
     );
     if (matches.length > 0) {
       forbiddenLeaks.push({ source: forbidden, matches });
@@ -447,20 +538,20 @@ function checkForbiddenSources(mainSources, forbiddenMainSources, mainMapName) {
 
 function readMainMapSources(mainMapPath, mainMapName, buildDir) {
   if (!fs.existsSync(mainMapPath)) {
-    return { mainSources: null, error: `${mainMapName} not found in ${buildDir}` };
+    return { mainSources: null, mainMap: null, error: `${mainMapName} not found in ${buildDir}` };
   }
   const { data: mainMap, error } = readJsonSafely(mainMapPath);
   if (error) {
-    return { mainSources: null, error: `Failed to parse ${mainMapName}: ${error.message}` };
+    return { mainSources: null, mainMap: null, error: `Failed to parse ${mainMapName}: ${error.message}` };
   }
   const mainSources = Array.isArray(mainMap?.sources) ? normalizeSources(mainMap.sources) : [];
-  return { mainSources, error: null };
+  return { mainSources, mainMap, error: null };
 }
 
 function verifyDeferredIsolation({ buildDir, mainFileName, partFiles, deferredModules, forbiddenMainSources }) {
   const mainMapName = `${mainFileName}.map`;
   const mainMapPath = path.join(buildDir, mainMapName);
-  const { mainSources, error } = readMainMapSources(mainMapPath, mainMapName, buildDir);
+  const { mainSources, mainMap, error } = readMainMapSources(mainMapPath, mainMapName, buildDir);
 
   let deferredIsolation = { passed: false, modules: [], leaks: [], missingInParts: [], forbiddenLeaks: [] };
   const errors = error ? [error] : [];
@@ -468,7 +559,7 @@ function verifyDeferredIsolation({ buildDir, mainFileName, partFiles, deferredMo
   if (mainSources) {
     const partMaps = readPartMaps(buildDir, partFiles);
     const modRes = checkDeferredModules(mainSources, partMaps, deferredModules, mainMapName);
-    const forbidRes = checkForbiddenSources(mainSources, forbiddenMainSources, mainMapName);
+    const forbidRes = checkForbiddenSources({ mainSources, forbiddenMainSources, mainMapName, mainMap, partMaps });
     errors.push(...modRes.errors, ...forbidRes.errors);
     deferredIsolation = {
       passed: modRes.leaks.length === 0 && modRes.missingInParts.length === 0 && forbidRes.forbiddenLeaks.length === 0,

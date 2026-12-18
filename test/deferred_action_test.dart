@@ -10,10 +10,12 @@ import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/domain/models.dart';
 import 'package:church_portal/state/providers.dart';
 import 'package:church_portal/ui/widgets/app_shell.dart';
-import 'package:church_portal/ui/widgets/cards.dart' show AddToCalendarButton;
+import 'package:church_portal/ui/widgets/cards.dart'
+    show AddToCalendarButton, CalendarExportData, preloadEventCardMenuForTest, showEventCardMenu;
 import 'package:church_portal/ui/widgets/common.dart' show Footer, preloadInstallGuideForTest;
 import 'package:church_portal/ui/widgets/deferred_action.dart';
 import 'package:church_portal/ui/widgets/install_banner.dart';
+import 'package:church_portal/ui/widgets/item_image.dart' show preloadImageViewerForTest, showImageViewer;
 import 'package:church_portal/ui/widgets/remind_me.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -98,6 +100,8 @@ void main() {
     await RemindMeButton.preloadSheetForTest();
     await InstallBanner.preloadGuideForTest();
     await preloadInstallGuideForTest();
+    await preloadImageViewerForTest();
+    await preloadEventCardMenuForTest();
   });
 
   late Object? capturedError;
@@ -889,6 +893,189 @@ void main() {
       final ok = await future;
       expect(ok, isFalse);
       expect(reloadCalled, isFalse);
+    });
+  });
+
+  group('showImageViewer deferred loading, stale-chunk reload & retry (AR & EN)', () {
+    for (final (locale, expectedErr, expectedRetry) in [
+      (const Locale('ar'), 'تعذّر تحميل المحتوى الآن', 'إعادة المحاولة'),
+      (const Locale('en'), 'Could not load data', 'Retry'),
+    ]) {
+      testWidgets('deduplicates rapid taps and retries on transient failure (${locale.languageCode})', (tester) async {
+        var loadCalls = 0;
+        final firstCompleter = Completer<void>();
+        debugDeferredActionLoader = (source, load) {
+          expect(source, 'image_viewer_dialog');
+          loadCalls++;
+          if (loadCalls == 1) return firstCompleter.future;
+          return load();
+        };
+
+        await tester.pumpWidget(_wrapApp(
+          locale: locale,
+          child: Builder(
+            builder: (ctx) => ElevatedButton(
+              onPressed: () => showImageViewer(ctx, const MediaImage.url('https://example.com/a.jpg')),
+              child: const Text('Open'),
+            ),
+          ),
+        ));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('Open'));
+        await tester.pump();
+        await tester.tap(find.text('Open'));
+        await tester.pump();
+        expect(loadCalls, 1);
+
+        firstCompleter.completeError(Exception('chunk offline'));
+        await tester.pumpAndSettle();
+        expect(
+          (capturedTags?['section'], capturedTags?['source'], find.text(expectedErr).evaluate().length),
+          ('deferred_chunk', 'image_viewer_dialog', 1),
+        );
+
+        await tester.tap(find.text(expectedRetry));
+        await tester.pumpAndSettle();
+        expect((loadCalls, find.byKey(const Key('imageViewerClose')).evaluate().length), (2, 1));
+      });
+    }
+
+    testWidgets('stale DeferredLoadException triggers auto-reload and Retry calls forceReload', (tester) async {
+      var autoReloadCalls = 0;
+      var forceReloadCalls = 0;
+      debugDeferredActionLoader = (_, _) => Future<void>.error(DeferredLoadException('stale image chunk not loaded'));
+      debugDeferredActionAttemptReload = (_) {
+        autoReloadCalls++;
+        return true;
+      };
+      debugDeferredActionForceReload = () {
+        forceReloadCalls++;
+        return true;
+      };
+
+      await tester.pumpWidget(_wrapApp(
+        child: Builder(
+          builder: (ctx) => ElevatedButton(
+            onPressed: () => showImageViewer(ctx, const MediaImage.url('https://example.com/b.jpg')),
+            child: const Text('Open'),
+          ),
+        ),
+      ));
+      await tester.tap(find.text('Open'));
+      await tester.pump();
+      expect((autoReloadCalls, find.text('Retry').evaluate().length), (1, 0));
+
+      await tester.pump(const Duration(seconds: 4, milliseconds: 100));
+      await tester.pumpAndSettle();
+      expect((capturedTags?['source'], find.text('Retry').evaluate().length), ('image_viewer_dialog', 1));
+
+      await tester.tap(find.text('Retry'));
+      await tester.pump();
+      expect(forceReloadCalls, 1);
+
+      await tester.pump(const Duration(seconds: 4, milliseconds: 100));
+      await tester.pumpAndSettle();
+    });
+  });
+
+  group('showEventCardMenu deferred loading, stale-chunk reload & retry (AR & EN)', () {
+    for (final (locale, expectedErr, expectedRetry) in [
+      (const Locale('ar'), 'تعذّر تحميل المحتوى الآن', 'إعادة المحاولة'),
+      (const Locale('en'), 'Could not load data', 'Retry'),
+    ]) {
+      testWidgets('deduplicates rapid taps and retries on transient failure (${locale.languageCode})', (tester) async {
+        var loadCalls = 0;
+        final firstCompleter = Completer<void>();
+        debugDeferredActionLoader = (source, load) {
+          expect(source, 'event_card_menu');
+          loadCalls++;
+          if (loadCalls == 1) return firstCompleter.future;
+          return load();
+        };
+
+        await tester.pumpWidget(_wrapApp(
+          locale: locale,
+          child: Builder(
+            builder: (ctx) => ElevatedButton(
+              onPressed: () => showEventCardMenu(
+                ctx,
+                title: 'Divine Liturgy',
+                calendar: CalendarExportData(
+                  uid: 'lit-1',
+                  title: 'Divine Liturgy',
+                  startsAt: DateTime.utc(2026, 12, 10, 7, 0),
+                  filename: 'lit.ics',
+                ),
+                onShare: () {},
+              ),
+              child: const Text('Menu'),
+            ),
+          ),
+        ));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('Menu'));
+        await tester.pump();
+        await tester.tap(find.text('Menu'));
+        await tester.pump();
+        expect(loadCalls, 1);
+
+        firstCompleter.completeError(Exception('chunk offline'));
+        await tester.pumpAndSettle();
+        expect(
+          (capturedTags?['section'], capturedTags?['source'], find.text(expectedErr).evaluate().length),
+          ('deferred_chunk', 'event_card_menu', 1),
+        );
+
+        await tester.tap(find.text(expectedRetry));
+        await tester.pumpAndSettle();
+        expect(
+          (
+            loadCalls,
+            find.byKey(const Key('cardMenuAddToCalendar')).evaluate().length,
+            find.byKey(const Key('cardMenuShare')).evaluate().length,
+          ),
+          (2, 1, 1),
+        );
+      });
+    }
+
+    testWidgets('stale DeferredLoadException triggers auto-reload and Retry calls forceReload', (tester) async {
+      var autoReloadCalls = 0;
+      var forceReloadCalls = 0;
+      debugDeferredActionLoader = (_, _) => Future<void>.error(DeferredLoadException('stale menu chunk not loaded'));
+      debugDeferredActionAttemptReload = (_) {
+        autoReloadCalls++;
+        return true;
+      };
+      debugDeferredActionForceReload = () {
+        forceReloadCalls++;
+        return true;
+      };
+
+      await tester.pumpWidget(_wrapApp(
+        child: Builder(
+          builder: (ctx) => ElevatedButton(
+            onPressed: () => showEventCardMenu(ctx, title: 'Vespers', onShare: () {}),
+            child: const Text('Menu'),
+          ),
+        ),
+      ));
+      await tester.tap(find.text('Menu'));
+      await tester.pump();
+      expect((autoReloadCalls, find.text('Retry').evaluate().length), (1, 0));
+
+      await tester.pump(const Duration(seconds: 4, milliseconds: 100));
+      await tester.pumpAndSettle();
+      expect((capturedTags?['source'], find.text('Retry').evaluate().length), ('event_card_menu', 1));
+
+      await tester.tap(find.text('Retry'));
+      await tester.pump();
+      expect(forceReloadCalls, 1);
+
+      await tester.pump(const Duration(seconds: 4, milliseconds: 100));
+      await tester.pumpAndSettle();
     });
   });
 }
