@@ -20,6 +20,7 @@ import '../../domain/time_format.dart';
 import '../../state/providers.dart';
 import 'common.dart';
 import 'deferred_action.dart';
+import 'event_card_menu.dart' deferred as card_menu;
 import 'item_image.dart';
 import 'program_details.dart';
 import 'remind_me.dart';
@@ -167,37 +168,29 @@ CalendarExportData liturgyCalendarData(BuildContext context, Liturgy l,
       location: target.location, filename: safeIcsFilename('liturgy_${l.id}', fallback: 'liturgy'),
     );
 
-void _exportCalendarData(BuildContext context, CalendarExportData c) => exportCalendarEventDeferred(
-      context: context, uid: c.uid, title: c.title, startsAt: c.startsAt, endsAt: c.endsAt,
-      recurringWeekly: c.recurringWeekly, recurUntil: c.recurUntil, description: c.description, location: c.location, filename: c.filename,
-    );
+/// Preloads the deferred event-card menu chunk outside `FakeAsync` test zones
+/// so Dart VM deferred loading completes reliably across widget tests.
+@visibleForTesting
+Future<void> preloadEventCardMenuForTest() => card_menu.loadLibrary();
 
-void showEventCardMenu(BuildContext context, {required String title, CalendarExportData? calendar, required VoidCallback onShare}) {
-  final until = calendar?.recurringWeekly == true ? calendar?.recurUntil : null;
-  final calSub = until == null ? null : context.tr('addToCalendarUntil', {'d': formatDayMonth(CairoTime.calendarDate(until), arabic: context.isAr)});
-  showModalBottomSheet<void>(
-    context: context, showDragHandle: true,
-    builder: (sheetCtx) => SafeArea(
-      child: Column(mainAxisSize: MainAxisSize.min, children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(20, 0, 20, 6),
-          child: Align(alignment: AlignmentDirectional.centerStart, child: Text(title, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontWeight: FontWeight.w800, color: context.pal.primary))),
-        ),
-        if (calendar != null)
-          ListTile(
-            key: const Key('cardMenuAddToCalendar'), minTileHeight: 52, leading: Icon(Icons.event_available_rounded, color: context.pal.primary),
-            title: Text(context.tr('addToCalendarMenu')), subtitle: calSub == null ? null : Text(calSub),
-            onTap: () { Navigator.of(sheetCtx).pop(); _exportCalendarData(context, calendar); },
-          ),
-        ListTile(
-          key: const Key('cardMenuShare'), minTileHeight: 52, leading: Icon(Icons.share_rounded, color: context.pal.primary),
-          title: Text(context.tr('share')), onTap: () { Navigator.of(sheetCtx).pop(); onShare(); },
-        ),
-        const SizedBox(height: 8),
-      ]),
-    ),
-  );
-}
+Future<void> showEventCardMenu(
+  BuildContext context, {
+  required String title,
+  CalendarExportData? calendar,
+  required VoidCallback onShare,
+}) =>
+    runDeferredAction(
+      context: context,
+      loadLibrary: card_menu.loadLibrary,
+      source: 'event_card_menu',
+      guardKey: 'event_card_menu',
+      onLoaded: () => card_menu.showEventCardMenuSheet(
+        context,
+        title: title,
+        calendar: calendar,
+        onShare: onShare,
+      ),
+    );
 
 bool _isMenuShortcut(LogicalKeyboardKey key) {
   if (key == LogicalKeyboardKey.contextMenu) return true;

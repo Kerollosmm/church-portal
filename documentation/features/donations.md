@@ -16,10 +16,11 @@
   - المسار في لوحة التحكم: **الإعدادات (للمالك) ← التبرعات** (`AdminSection.donations`)، أو زر المهام السريعة **«إدارة التبرعات»** (`task-donations`) في الرئيسية للمالك فقط.
   - تدير لوحة التحكم إعداد تبرعات موحدًا واحدًا: يظهر زر **«إضافة»** فقط عند عدم وجود مستند تبرعات نشط (ويعرض اختيار **«بيانات تبرع فاضية»** أو قالب **«التبرعات والعشور»** الموحد بدون أرقام حسابات افتراضية)، ويختفي تلقائيًا بمجرد وجود مستند تبرعات حتى لا تُنشأ حسابات متعددة.
   - حقول المستند: `titleAr` (إلزامي)، `descAr`، `image` (اختياري)، `methods` (حتى 12 وسيلة تحويل قابلة للطي وإعادة الترتيب)، `warningAr`، `visible` («ظاهر في الموقع»)، والحقول الإنجليزية (`titleEn`, `descEn`, `warningEn`) و`order` للترتيب.
+  - يتم تحويل الأرقام العربية الهندية (`٠-٩`) تلقائيًا إلى أرقام لاتينية قياسية قبل الحفظ، مع التحقق الفوري وعرض رسائل خطأ موضعية على بطاقة الوسيلة المخالفة (أرقام المحافظ المصرية `010/011/012/015`، و`IBAN` مصري من 29 حرفًا يبدأ بـ `EG` مع فحص التحقق mod-97، وحسابات أو روابط `https://` لإنستاباي، ورفض الروابط غير الآمنة مثل `http://` أو `javascript:`).
 
 ## كيف تعمل تقنيًا؟
 
-- **النموذج والمنطق (`lib/domain/donations.dart`):** `DonationCategory`، `DonationMethod` (سلسلة من 7 خانات مفصولة بـ `U+001F` بحد أقصى 4000 حرف، وحتى 12 وسيلة لكل مستند)، `publicDonationCategories`، `validateDonationMethods`، `isHttpsPaymentUrl`، `formatDonationShareSummary`، `donationMethodCountKey`، و`donationCategoryTemplates`.
+- **النموذج والمنطق (`lib/domain/donations.dart`):** `DonationCategory`، `DonationMethod` (سلسلة من 7 خانات مفصولة بـ `U+001F` بحد أقصى 4000 حرف، وحتى 12 وسيلة لكل مستند)، `publicDonationCategories`، `validateDonationMethods`، `validateDonationMethodIssues`، `normalizeDonationMethodValue`، `normalizeDonationIban`، `isValidEgyptianIban`، `isHttpsPaymentUrl`، `formatDonationShareSummary`، `donationMethodCountKey`، و`donationCategoryTemplates`.
 - **المسار والتحميل المؤجل (`lib/ui/pages/donations_page.dart`):** محمّل مؤجلًا على الويب عبر `router_pages_web.dart` مع جدول النصوص المعزول `donationsPageStrings`، ومربوط في `lib/router.dart` (`/donations` و`/page/donations`) و`AppShell` و`Footer` و`tool/check_web_bundle.mjs` و`tool/gen_og_shells.mjs`.
 - **قاعدة البيانات (`donations/{id}`) وقواعد الأمان (`firestore.rules`, `ADR-228`):**
   - القراءة العامة وقراءة المحررين مقتصرة على المستندات المنشورة غير المحذوفة (`visible == true && deletedAt == null`).
