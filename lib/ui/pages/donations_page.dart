@@ -8,14 +8,19 @@ import '../../core/l10n.dart';
 import '../../core/launch.dart' show openUrl, shareOrCopy;
 import '../../core/theme.dart';
 import '../../domain/donations.dart';
+import '../../domain/media.dart';
 import '../../domain/rules.dart' show toArabicDigits;
 import '../../domain/share.dart' show canonicalShareUrl;
 import '../../state/donations_providers.dart';
 import '../../state/providers.dart';
-import '../widgets/cards.dart';
+import '../widgets/cards.dart' show actionSemanticLabel;
 import '../widgets/common.dart';
 import '../widgets/feature_gate.dart';
 import '../widgets/golden.dart';
+import '../widgets/item_image.dart';
+
+const _kInstapayTint = Color(0xFF6D28D9);
+const _kVodafoneTint = Color(0xFFC81E1E);
 
 const Map<String, List<String>> donationsPageStrings = {
   'donationsTitle': ['التبرعات والعشور', 'Donations & Tithes'],
@@ -37,7 +42,7 @@ const Map<String, List<String>> donationsPageStrings = {
   'donationsMethodsCountFew': ['{n} وسائل تحويل', '{n} transfer methods'],
   'donationsMethodsCountMany': ['{n} وسيلة تحويل', '{n} transfer methods'],
   'donationsCopy': ['نسخ', 'Copy'],
-  'donationsCopied': ['✓ تم النسخ', '✓ Copied'],
+  'donationsCopied': ['تم النسخ', 'Copied'],
   'donationsOpenLink': ['فتح الرابط', 'Open link'],
   'donationsShare': ['مشاركة التفاصيل', 'Share details'],
   'donationsShareCopied': ['تم نسخ تفاصيل التحويل', 'Transfer details copied'],
@@ -113,6 +118,10 @@ class _DonationsPageState extends ConsumerState<DonationsPage> {
   Widget build(BuildContext context) {
     final asyncCats = ref.watch(donationsProvider);
     final showImages = ref.watch(featuresProvider.select((f) => f.showImages));
+    final loadedCats = asyncCats.value;
+    final visibleCats = loadedCats == null ? const <DonationCategory>[] : publicDonationCategories(loadedCats);
+    final primary = visibleCats.isNotEmpty ? visibleCats.first : null;
+
     return FeatureGate(
       path: '/donations',
       child: PageBody(
@@ -120,11 +129,12 @@ class _DonationsPageState extends ConsumerState<DonationsPage> {
           title: context.tr('donationsTitle'),
           subtitle: context.tr('donationsUnifiedSubtitle'),
           icon: Icons.card_giftcard_rounded,
+          titleAction: primary == null ? null : _DonationShareButton(category: primary),
         ),
         children: [
           Center(
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 960),
+              constraints: const BoxConstraints(maxWidth: 720),
               child: asyncCats.when(
                 loading: () {
                   _syncDisplayedCategory(null);
@@ -170,6 +180,46 @@ class _DonationsPageState extends ConsumerState<DonationsPage> {
   }
 }
 
+class _DonationShareButton extends StatelessWidget {
+  final DonationCategory category;
+  const _DonationShareButton({required this.category});
+
+  @override
+  Widget build(BuildContext context) {
+    final title = context.pick(category.titleAr, category.titleEn);
+    return OutlinedButton.icon(
+      key: const ValueKey('donationsShare'),
+      style: OutlinedButton.styleFrom(
+        minimumSize: const Size(48, 48),
+      ),
+      onPressed: () {
+        final shareUrl = canonicalShareUrl(
+          path: '/donations',
+          english: !context.isAr,
+        );
+        final summary = formatDonationShareSummary(
+          category,
+          english: !context.isAr,
+          pageUrl: shareUrl,
+        );
+        shareOrCopy(
+          context,
+          title: title,
+          shareText: summary,
+          copyText: summary,
+          copiedMessage: context.tr('donationsShareCopied'),
+          copyFailedMessage: context.tr('donationsShareCopyFailed'),
+        );
+      },
+      icon: const ExcludeSemantics(child: Icon(Icons.share_rounded, size: 18)),
+      label: Semantics(
+        label: actionSemanticLabel(context.tr('donationsShare'), title),
+        child: ExcludeSemantics(child: Text(context.tr('donationsShare'))),
+      ),
+    );
+  }
+}
+
 String _formatMethodCount(BuildContext context, int count) {
   final key = donationMethodCountKey(count);
   final numStr = context.isAr ? toArabicDigits(count.toString()) : count.toString();
@@ -191,46 +241,11 @@ class _DonationDetailView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final title = context.pick(category.titleAr, category.titleEn);
     final warning = context.pick(category.warningAr, category.warningEn);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Align(
-          alignment: AlignmentDirectional.centerEnd,
-          child: OutlinedButton.icon(
-            key: const ValueKey('donationsShare'),
-            style: OutlinedButton.styleFrom(
-              minimumSize: const Size(48, 48),
-            ),
-            onPressed: () {
-              final shareUrl = canonicalShareUrl(
-                path: '/donations',
-                english: !context.isAr,
-              );
-              final summary = formatDonationShareSummary(
-                category,
-                english: !context.isAr,
-                pageUrl: shareUrl,
-              );
-              shareOrCopy(
-                context,
-                title: title,
-                shareText: summary,
-                copyText: summary,
-                copiedMessage: context.tr('donationsShareCopied'),
-                copyFailedMessage: context.tr('donationsShareCopyFailed'),
-              );
-            },
-            icon: const ExcludeSemantics(child: Icon(Icons.share_rounded)),
-            label: Semantics(
-              label: actionSemanticLabel(context.tr('donationsShare'), title),
-              child: ExcludeSemantics(child: Text(context.tr('donationsShare'))),
-            ),
-          ),
-        ),
-        const SizedBox(height: 16),
         _DonationDetailHeaderCard(category: category, showImages: showImages),
         if (warning.isNotEmpty) ...[
           const SizedBox(height: 14),
@@ -278,56 +293,135 @@ class _MethodCountBadge extends StatelessWidget {
   }
 }
 
+class _DonationCampaignImage extends ConsumerWidget {
+  final MediaImage image;
+  final String label;
+  final bool wide;
+
+  const _DonationCampaignImage({
+    required this.image,
+    required this.label,
+    required this.wide,
+  });
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final loader = ref.watch(mediaRepositoryProvider)?.load;
+    final alt = imageAltFor(image.alt, label, english: !context.isAr);
+    final pal = context.pal;
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    final cacheW = ((wide ? 320.0 : 680.0) * dpr).round().clamp(1, 1280);
+
+    return EnlargeableImage(
+      key: const ValueKey('donationCampaignImage'),
+      image: image,
+      loader: loader,
+      label: alt,
+      enlargeOnTap: true,
+      radius: 14,
+      builder: (context, onErrorChanged) => ClipRRect(
+        borderRadius: BorderRadius.circular(14),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: wide ? 156 : 180),
+          child: AspectRatio(
+            aspectRatio: wide ? 4 / 3 : 16 / 9,
+            child: MediaImageView(
+              image: image,
+              loader: loader,
+              fit: BoxFit.cover,
+              semanticLabel: alt,
+              cacheWidth: cacheW,
+              showRetryOnError: true,
+              onErrorChanged: onErrorChanged,
+              placeholder: Container(
+                key: const Key('coverLoadingPlaceholder'),
+                color: pal.surfaceAlt,
+                alignment: Alignment.center,
+                child: Icon(Icons.image_outlined, size: 32, color: pal.muted.withValues(alpha: 0.75)),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _DonationDetailHeaderCard extends StatelessWidget {
   final DonationCategory category;
   final bool showImages;
   const _DonationDetailHeaderCard({required this.category, required this.showImages});
 
+  Widget _buildDetails(BuildContext context, String title, String desc) {
+    final pal = context.pal;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          title,
+          style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+                fontWeight: FontWeight.w700,
+                color: pal.ink,
+              ),
+        ),
+        if (desc.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          Text(
+            desc,
+            style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: pal.muted),
+          ),
+        ],
+        const SizedBox(height: 10),
+        Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: _MethodCountBadge(
+            key: const ValueKey('donationDetailMethodCount'),
+            count: category.methods.length,
+          ),
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final pal = context.pal;
     final title = context.pick(category.titleAr, category.titleEn);
     final desc = context.pick(category.descAr, category.descEn);
     final img = category.image;
+    final hasImage = img != null && showImages;
+    final wide = MediaQuery.sizeOf(context).width >= 900;
+
     return WarmPanel(
+      key: const ValueKey('donationCampaignCard'),
       radius: 20,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (img != null && showImages) ...[
-            FittedCover(
-              image: img,
-              label: title,
-              radius: 14,
-              aspectRatio: 16 / 9,
-              maxHeight: 240,
-            ),
-            const SizedBox(height: 14),
-          ],
-          Text(
-            title,
-            style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                  fontWeight: FontWeight.w700,
-                  color: pal.ink,
+      padding: EdgeInsets.all(wide ? 18 : 16),
+      child: hasImage && wide
+          ? Row(
+              key: const ValueKey('donationCampaignHorizontalRow'),
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Expanded(
+                  flex: 38,
+                  child: _DonationCampaignImage(image: img, label: title, wide: true),
                 ),
-          ),
-          if (desc.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            Text(
-              desc,
-              style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: pal.muted),
+                const SizedBox(width: 20),
+                Expanded(
+                  flex: 62,
+                  child: _buildDetails(context, title, desc),
+                ),
+              ],
+            )
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (hasImage) ...[
+                  _DonationCampaignImage(image: img, label: title, wide: false),
+                  const SizedBox(height: 14),
+                ],
+                _buildDetails(context, title, desc),
+              ],
             ),
-          ],
-          const SizedBox(height: 10),
-          Align(
-            alignment: AlignmentDirectional.centerStart,
-            child: _MethodCountBadge(
-              key: const ValueKey('donationDetailMethodCount'),
-              count: category.methods.length,
-            ),
-          ),
-        ],
-      ),
     );
   }
 }
@@ -367,6 +461,76 @@ class _DonationWarningBanner extends StatelessWidget {
   }
 }
 
+class _MethodTypeBadge extends StatelessWidget {
+  final int index;
+  final String type;
+  final String label;
+
+  const _MethodTypeBadge({
+    required this.index,
+    required this.type,
+    required this.label,
+  });
+
+  static IconData _iconForType(String type) => switch (type) {
+        DonationMethodTypes.bank => Icons.account_balance_rounded,
+        DonationMethodTypes.instapay => Icons.bolt_rounded,
+        DonationMethodTypes.vodafoneCash => Icons.phone_android_rounded,
+        DonationMethodTypes.wallet => Icons.account_balance_wallet_rounded,
+        _ => Icons.payments_rounded,
+      };
+
+  static Color _tintForType(OccasionColors pal, String type) => switch (type) {
+        DonationMethodTypes.instapay => _kInstapayTint,
+        DonationMethodTypes.vodafoneCash => _kVodafoneTint,
+        _ => pal.primary,
+      };
+
+  @override
+  Widget build(BuildContext context) {
+    final pal = context.pal;
+    final tint = _tintForType(pal, type);
+    final bgAlpha = pal.dark ? 0.22 : 0.11;
+    final fg = pal.pillForeground(tint, alpha: bgAlpha);
+    return Container(
+      key: ValueKey('donationMethodBadge-$index'),
+      padding: const EdgeInsetsDirectional.fromSTEB(6, 4, 10, 4),
+      decoration: BoxDecoration(
+        color: tint.withValues(alpha: bgAlpha),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: tint.withValues(alpha: pal.dark ? 0.45 : 0.25)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 24,
+            height: 24,
+            decoration: BoxDecoration(
+              color: tint.withValues(alpha: pal.dark ? 0.30 : 0.16),
+              shape: BoxShape.circle,
+            ),
+            alignment: Alignment.center,
+            child: ExcludeSemantics(
+              child: Icon(_iconForType(type), color: fg, size: 15),
+            ),
+          ),
+          const SizedBox(width: 6),
+          Flexible(
+            child: Text(
+              label,
+              style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                    color: fg,
+                    fontWeight: FontWeight.w700,
+                  ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _MethodCard extends StatelessWidget {
   final int index;
   final DonationMethod method;
@@ -380,14 +544,6 @@ class _MethodCard extends StatelessWidget {
     required this.onCopy,
   });
 
-  IconData _iconForType(String type) => switch (type) {
-        DonationMethodTypes.bank => Icons.account_balance_rounded,
-        DonationMethodTypes.instapay => Icons.bolt_rounded,
-        DonationMethodTypes.vodafoneCash => Icons.phone_android_rounded,
-        DonationMethodTypes.wallet => Icons.account_balance_wallet_rounded,
-        _ => Icons.payments_rounded,
-      };
-
   String _typeLabel(BuildContext context, String type) => switch (type) {
         DonationMethodTypes.bank => context.tr('donationsTypeBank'),
         DonationMethodTypes.instapay => context.tr('donationsTypeInstapay'),
@@ -399,8 +555,10 @@ class _MethodCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final pal = context.pal;
-    final label = context.pick(method.labelAr, method.labelEn);
-    final displayLabel = label.isNotEmpty ? label : _typeLabel(context, method.type);
+    final customLabel = context.pick(method.labelAr, method.labelEn).trim();
+    final typeLabel = _typeLabel(context, method.type);
+    final displayLabel = customLabel.isNotEmpty ? customLabel : typeLabel;
+    final showSeparateTitle = customLabel.isNotEmpty && customLabel != typeLabel;
     final notes = context.pick(method.notesAr, method.notesEn);
     final valueKey = '$index-value';
     final ibanKey = '$index-iban';
@@ -412,7 +570,7 @@ class _MethodCard extends StatelessWidget {
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
         color: pal.surface,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(14),
         border: Border.all(
           color: (valueCopied || ibanCopied) ? pal.success : pal.ornamentLine,
           width: (valueCopied || ibanCopied) ? 1.5 : 1,
@@ -421,28 +579,30 @@ class _MethodCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              Icon(_iconForType(method.type), color: pal.primary, size: 22),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  displayLabel,
+              _MethodTypeBadge(index: index, type: method.type, label: typeLabel),
+              if (showSeparateTitle)
+                Text(
+                  customLabel,
                   style: Theme.of(context).textTheme.titleSmall?.copyWith(
                         fontWeight: FontWeight.w700,
                         color: pal.ink,
                       ),
                 ),
-              ),
             ],
           ),
           const SizedBox(height: 10),
           _CopyableRow(
+            rowKey: ValueKey('donationTransferRow-$index-value'),
             copyButtonKey: ValueKey('donationCopy-$index-value'),
             copiedBadgeKey: ValueKey('donationCopied-$index-value'),
-            value: method.value,
+            displayValue: formatDonationDisplayValue(method.value),
             copied: valueCopied,
-            onCopy: () => onCopy(valueKey, method.value),
+            onCopy: () => onCopy(valueKey, donationRawCopyValue(method.value)),
             openLink: isHttpsPaymentUrl(method.value)
                 ? (
                     key: ValueKey('donationOpen-$index-value'),
@@ -452,22 +612,31 @@ class _MethodCard extends StatelessWidget {
                 : null,
           ),
           if (method.iban.isNotEmpty) ...[
-            const SizedBox(height: 8),
+            Divider(
+              key: ValueKey('donationIbanDivider-$index'),
+              height: 22,
+              thickness: 1,
+              color: pal.hairline,
+            ),
             Text(
               context.tr('donationsIbanLabel'),
-              style: Theme.of(context).textTheme.labelSmall?.copyWith(color: pal.muted),
+              style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                    color: pal.muted,
+                    fontWeight: FontWeight.w700,
+                  ),
             ),
-            const SizedBox(height: 4),
+            const SizedBox(height: 6),
             _CopyableRow(
+              rowKey: ValueKey('donationTransferRow-$index-iban'),
               copyButtonKey: ValueKey('donationCopy-$index-iban'),
               copiedBadgeKey: ValueKey('donationCopied-$index-iban'),
-              value: method.iban,
+              displayValue: formatDonationDisplayValue(method.iban, isIban: true),
               copied: ibanCopied,
-              onCopy: () => onCopy(ibanKey, method.iban),
+              onCopy: () => onCopy(ibanKey, donationRawCopyValue(method.iban, isIban: true)),
             ),
           ],
           if (notes.isNotEmpty) ...[
-            const SizedBox(height: 8),
+            const SizedBox(height: 10),
             Text(
               notes,
               style: Theme.of(context).textTheme.bodySmall?.copyWith(color: pal.muted),
@@ -514,17 +683,19 @@ class _DonationsLoadingState extends StatelessWidget {
 }
 
 class _CopyableRow extends StatelessWidget {
+  final Key rowKey;
   final Key copyButtonKey;
   final Key copiedBadgeKey;
-  final String value;
+  final String displayValue;
   final bool copied;
   final VoidCallback onCopy;
   final _OpenLinkAction? openLink;
 
   const _CopyableRow({
+    required this.rowKey,
     required this.copyButtonKey,
     required this.copiedBadgeKey,
-    required this.value,
+    required this.displayValue,
     required this.copied,
     required this.onCopy,
     this.openLink,
@@ -535,7 +706,7 @@ class _CopyableRow extends StatelessWidget {
     return Directionality(
       textDirection: TextDirection.ltr,
       child: SelectableText(
-        value,
+        displayValue,
         textAlign: isRtl ? TextAlign.right : TextAlign.left,
         style: Theme.of(context).textTheme.bodyLarge?.copyWith(
               fontWeight: FontWeight.w700,
@@ -549,21 +720,21 @@ class _CopyableRow extends StatelessWidget {
   Widget _buildCopyControl(BuildContext context) {
     final pal = context.pal;
     if (copied) {
+      final fg = pal.pillForeground(pal.success);
       return Semantics(
         liveRegion: true,
-        child: Container(
+        child: OutlinedButton.icon(
           key: copiedBadgeKey,
-          constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-          alignment: Alignment.center,
-          decoration: pal.pillDecoration(pal.success, radius: 10, bordered: true),
-          child: Text(
-            context.tr('donationsCopied'),
-            style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                  color: pal.pillForeground(pal.success),
-                  fontWeight: FontWeight.w700,
-                ),
+          style: OutlinedButton.styleFrom(
+            minimumSize: const Size(48, 48),
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            foregroundColor: fg,
+            backgroundColor: pal.success.withValues(alpha: 0.14),
+            side: BorderSide(color: pal.success.withValues(alpha: 0.65), width: 1.5),
           ),
+          onPressed: onCopy,
+          icon: ExcludeSemantics(child: Icon(Icons.check_rounded, size: 18, color: fg)),
+          label: Text(context.tr('donationsCopied')),
         ),
       );
     }
@@ -574,7 +745,7 @@ class _CopyableRow extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 12),
       ),
       onPressed: onCopy,
-      icon: const Icon(Icons.copy_rounded, size: 18),
+      icon: const ExcludeSemantics(child: Icon(Icons.copy_rounded, size: 18)),
       label: Text(context.tr('donationsCopy')),
     );
   }
@@ -593,8 +764,7 @@ class _CopyableRow extends StatelessWidget {
         ),
       );
 
-  @override
-  Widget build(BuildContext context) {
+  Widget _buildInnerContent(BuildContext context) {
     final valueWidget = _buildValueText(context);
     final copyControl = _buildCopyControl(context);
     final link = openLink;
@@ -632,11 +802,28 @@ class _CopyableRow extends StatelessWidget {
         return Row(
           children: [
             Expanded(child: valueWidget),
-            const SizedBox(width: 8),
+            const SizedBox(width: 10),
             copyControl,
           ],
         );
       },
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final pal = context.pal;
+    return Container(
+      key: rowKey,
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: pal.surfaceAlt.withValues(alpha: pal.dark ? 0.65 : 0.72),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(
+          color: copied ? pal.success.withValues(alpha: 0.6) : pal.ornamentLine,
+        ),
+      ),
+      child: _buildInnerContent(context),
     );
   }
 }

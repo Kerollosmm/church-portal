@@ -8,6 +8,7 @@ import 'package:church_portal/domain/app_update.dart';
 import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/state/providers.dart';
+import 'package:church_portal/ui/widgets/accessible_nav.dart';
 import 'package:church_portal/ui/widgets/app_shell.dart';
 import 'package:church_portal/ui/widgets/update_banner.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -40,6 +41,14 @@ Widget _buildTestApp({
           GoRoute(path: '/readings', builder: (context, state) => const Text('ReadingsScreen')),
           GoRoute(path: '/search', builder: (context, state) => const Text('SearchScreen')),
           GoRoute(path: '/notifications', builder: (context, state) => const Text('NotificationsScreen')),
+          GoRoute(path: '/ask', builder: (context, state) => const Text('AskScreen')),
+          GoRoute(
+            path: '/scroll',
+            builder: (context, state) => ListView.builder(
+              itemCount: 30,
+              itemBuilder: (_, i) => SizedBox(height: 60, child: Text('Row $i')),
+            ),
+          ),
         ],
       ),
     ],
@@ -228,6 +237,110 @@ void main() {
 
       expect(find.byKey(const Key('appUpdateBanner')), findsNothing);
       expect(find.byType(UpdateSheet), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('Desktop navbar polish', () {
+    testWidgets('moves Ask and Notifications into More dropdown below 1280px and restores them at 1280px+',
+        (tester) async {
+      tester.view.physicalSize = const Size(1150, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(ProviderScope(
+        overrides: [
+          repositoryProvider.overrideWithValue(SeedRepository(SeedData(const {}))),
+          featuresProvider.overrideWithValue(
+            const FeatureSettings(pushSettings: PushSettings(enabled: true)),
+          ),
+          featuresReadyProvider.overrideWithValue(true),
+          assistantVisibleProvider.overrideWithValue(true),
+          nowProvider.overrideWith((ref) => Stream.value(CairoTime.at(2026, 11, 7, 10 * 60))),
+        ],
+        child: MaterialApp.router(
+          routerConfig: GoRouter(
+            initialLocation: '/',
+            routes: [
+              ShellRoute(
+                builder: (context, state, child) => AppShell(
+                  location: state.uri.toString(),
+                  isWeb: false,
+                  child: child,
+                ),
+                routes: [
+                  GoRoute(path: '/', builder: (context, state) => const Text('HomeScreen')),
+                  GoRoute(path: '/ask', builder: (context, state) => const Text('AskScreen')),
+                  GoRoute(path: '/notifications', builder: (context, state) => const Text('NotificationsScreen')),
+                ],
+              ),
+            ],
+          ),
+          locale: const Locale('ar'),
+          theme: buildTheme(const Locale('ar')),
+          supportedLocales: const [Locale('ar'), Locale('en')],
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      // Title and subtitle are both visible with multi-line subtitle support (no single-line cutoff).
+      expect(find.byKey(const Key('appBarShortTitle')), findsOneWidget);
+      final subtitle = tester.widget<Text>(find.byKey(const Key('appBarSubtitle')));
+      expect(subtitle.maxLines, 2);
+
+      // Below 1280px: More dropdown is shown, direct Ask & Notifications links are hidden from top-level bar.
+      final moreBtn = find.byKey(const Key('moreMenuButton'));
+      expect(moreBtn, findsOneWidget);
+      expect(find.text('اسأل الكنيسة'), findsNothing);
+      expect(find.text('الإشعارات'), findsNothing);
+
+      // Open More dropdown and navigate to Notifications.
+      await tester.ensureVisible(moreBtn);
+      await tester.pumpAndSettle();
+      await tester.tap(moreBtn);
+      await tester.pumpAndSettle();
+      expect(find.text('اسأل الكنيسة'), findsOneWidget);
+      expect(find.text('الإشعارات'), findsOneWidget);
+
+      await tester.tap(find.text('الإشعارات'));
+      await tester.pumpAndSettle();
+      expect(find.text('NotificationsScreen'), findsOneWidget);
+
+      // At 1366px (>= 1280px): More dropdown disappears and Ask & Notifications return to top-level bar.
+      tester.view.physicalSize = const Size(1366, 800);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('moreMenuButton')), findsNothing);
+      expect(find.text('اسأل الكنيسة'), findsOneWidget);
+      expect(find.text('الإشعارات'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('shrinks desktop logo badge on scroll and restores at top', (tester) async {
+      tester.view.physicalSize = const Size(1366, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(_buildTestApp(initialLocation: '/scroll'));
+      await tester.pumpAndSettle();
+
+      final initialSeal = tester.widget<SealTabHomeLink>(find.byType(SealTabHomeLink));
+      expect(initialSeal.width, closeTo(88.0, 0.1));
+      expect(initialSeal.height, closeTo(108.0, 0.1));
+
+      await tester.drag(find.byType(ListView), const Offset(0, -300));
+      await tester.pumpAndSettle();
+
+      final scrolledSeal = tester.widget<SealTabHomeLink>(find.byType(SealTabHomeLink));
+      expect(scrolledSeal.width, closeTo(60.0, 0.1));
+      expect(scrolledSeal.height, closeTo(72.0, 0.1));
+
+      await tester.drag(find.byType(ListView), const Offset(0, 300));
+      await tester.pumpAndSettle();
+
+      final restoredSeal = tester.widget<SealTabHomeLink>(find.byType(SealTabHomeLink));
+      expect(restoredSeal.width, closeTo(88.0, 0.1));
+      expect(restoredSeal.height, closeTo(108.0, 0.1));
       expect(tester.takeException(), isNull);
     });
   });

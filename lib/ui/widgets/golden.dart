@@ -336,13 +336,10 @@ class TitleRibbon extends StatelessWidget {
   Widget build(BuildContext context) {
     final fill = context.pal.ribbon, textColor = context.pal.ribbonText;
     return Container(
-        padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 7),
+        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 7),
         decoration: BoxDecoration(
+          color: fill,
           borderRadius: const BorderRadius.all(Radius.circular(999)),
-          gradient: LinearGradient(
-            colors: [fill.withValues(alpha: 0), fill, fill, fill.withValues(alpha: 0)],
-            stops: const [0, 0.1, 0.9, 1],
-          ),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,

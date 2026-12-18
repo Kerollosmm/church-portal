@@ -117,12 +117,14 @@ class AccessibleServicesMenu extends StatefulWidget {
   final bool selected;
   final List<PopupMenuEntry<String>> Function(BuildContext) itemBuilder;
   final ValueChanged<String> onSelected;
+  final Key buttonKey;
   const AccessibleServicesMenu({
     super.key,
     required this.label,
     required this.selected,
     required this.itemBuilder,
     required this.onSelected,
+    this.buttonKey = const Key('servicesMenuButton'),
   });
 
   @override
@@ -149,7 +151,7 @@ class _AccessibleServicesMenuState extends State<AccessibleServicesMenu> {
           if (mounted && _focused != focused) setState(() => _focused = focused);
         },
         child: PopupMenuButton<String>(
-          key: const Key('servicesMenuButton'),
+          key: widget.buttonKey,
           tooltip: widget.label,
           onOpened: () => _setOpen(true),
           onCanceled: () => _setOpen(false),

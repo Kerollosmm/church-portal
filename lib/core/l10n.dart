@@ -23,6 +23,7 @@ const Map<String, List<String>> _strings = {
   'newsShort': ['الأخبار', 'News'],
   'viewNewsArchive': ['أرشيف الأخبار والإعلانات', 'News archive'],
   'services': ['الخدمات', 'Services'],
+  'more': ['المزيد', 'More'],
   'language': ['English', 'العربية'],
   'learnMore': ['اعرف المزيد', 'Learn more'],
   'nextMass': ['القداس القادم', 'Next liturgy'],

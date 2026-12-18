@@ -12,7 +12,7 @@ import 'package:church_portal/state/donations_providers.dart';
 import 'package:church_portal/state/providers.dart';
 import 'package:church_portal/ui/pages/donations_page.dart';
 import 'package:church_portal/ui/widgets/common.dart';
-import 'package:church_portal/ui/widgets/styled_image.dart';
+import 'package:church_portal/ui/widgets/golden.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -124,7 +124,7 @@ void _registerListAndStateTests() {
 
     expect(
       (
-        primaryValue: find.text('1010001000012345').evaluate().length,
+        primaryValue: find.text('1010 0010 0001 2345').evaluate().length,
         primaryInstapay: find.text('https://ipn.eg/S/church/instapay/abc').evaluate().length,
         secondDocValue: find.text('01000000000').evaluate().length,
         hiddenDocValue: find.text('hidden-val').evaluate().length,
@@ -166,7 +166,8 @@ void _registerListAndStateTests() {
     expect(find.byType(ErrorState), findsOneWidget);
   });
 
-  testWidgets('renders FittedCover only when image != null and showImages == true', (tester) async {
+  testWidgets('renders clean campaign image without blur fill only when image != null and showImages == true',
+      (tester) async {
     const img = MediaImage(source: MediaSource.url, url: 'https://example.org/a.jpg', w: 400, h: 300);
 
     await tester.pumpWidget(_harness(
@@ -174,14 +175,15 @@ void _registerListAndStateTests() {
       features: const FeatureSettings(sections: {Sections.media: true}),
     ));
     await tester.pumpAndSettle();
-    expect(find.byType(FittedCover), findsOneWidget);
+    expect(find.byKey(const ValueKey('donationCampaignImage')), findsOneWidget);
+    expect(find.byType(ImageFiltered), findsNothing);
 
     await tester.pumpWidget(_harness(
       Stream.value(_sampleCategories(image: img)),
       features: const FeatureSettings(sections: {Sections.media: false}),
     ));
     await tester.pumpAndSettle();
-    expect(find.byType(FittedCover), findsNothing);
+    expect(find.byKey(const ValueKey('donationCampaignImage')), findsNothing);
   });
 }
 
@@ -242,8 +244,8 @@ void _registerDetailAndCopyTests() {
 
       expect(
         (
-          primaryValue: find.text('1010001000012345').evaluate().length,
-          secondDocValue: find.text('01000000000').evaluate().length,
+          primaryValue: find.text('1010 0010 0001 2345').evaluate().length,
+          secondDocValue: find.text('0100 000 0000').evaluate().length,
           selector: find.byKey(const ValueKey('donationCategorySelector')).evaluate().length,
           backBtn: find.byKey(const ValueKey('donationsBack')).evaluate().length,
         ),
@@ -533,7 +535,7 @@ void _registerAccessibilityAndResponsiveTests() {
       await tester.pumpAndSettle();
 
       final ibanFinder = find.byWidgetPredicate(
-        (w) => w is SelectableText && w.data == 'EG380019000500000000263180002',
+        (w) => w is SelectableText && w.data == 'EG38 0019 0005 0000 0000 2631 8000 2',
       );
       expect(ibanFinder, findsOneWidget);
       expect(tester.widget<SelectableText>(ibanFinder).textAlign, c.align);
@@ -585,7 +587,7 @@ void _registerAccessibilityAndResponsiveTests() {
       expect(tester.takeException(), isNull, reason: 'overflow after scroll at 320px 2.0x / $locale');
 
       final ibanFinder = find.byWidgetPredicate(
-        (w) => w is SelectableText && w.data == 'EG380019000500000000263180002',
+        (w) => w is SelectableText && w.data == 'EG38 0019 0005 0000 0000 2631 8000 2',
       );
       expect(tester.getTopLeft(copyBtn).dy, greaterThanOrEqualTo(tester.getBottomLeft(ibanFinder).dy));
       final btnSize = tester.getSize(copyBtn);
@@ -770,6 +772,124 @@ void _registerAutoDisplayedCopyResetTests() {
   });
 }
 
+void _registerPolishAndLayoutTests() {
+  testWidgets('copy button shows green check + تم النسخ with SemanticsAction.tap and copies raw mobile number',
+      (tester) async {
+    String? copiedText;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        copiedText = (call.arguments as Map)['text'] as String?;
+      }
+      return null;
+    });
+    addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
+
+    const mobileCat = [
+      DonationCategory(
+        id: 'mobile-only',
+        titleAr: 'التبرعات والعشور',
+        order: 0,
+        visible: true,
+        methods: [
+          DonationMethod(type: DonationMethodTypes.vodafoneCash, value: '01001234567'),
+          DonationMethod(type: DonationMethodTypes.instapay, value: 'church@instapay'),
+        ],
+      ),
+    ];
+
+    final handle = tester.ensureSemantics();
+    try {
+      await tester.pumpWidget(_harness(Stream.value(mobileCat)));
+      await tester.pumpAndSettle();
+
+      expect(find.text('0100 123 4567'), findsOneWidget);
+      expect(find.byKey(const ValueKey('donationMethodBadge-0')), findsOneWidget);
+      expect(find.byKey(const ValueKey('donationMethodBadge-1')), findsOneWidget);
+
+      final copyBtn = find.byKey(const ValueKey('donationCopy-0-value'));
+      final beforeSem = tester.getSemantics(copyBtn).getSemanticsData();
+      expect(beforeSem.hasAction(SemanticsAction.tap), isTrue);
+
+      await tester.ensureVisible(copyBtn);
+      await tester.tap(copyBtn);
+      await tester.pump();
+
+      final copiedBtn = find.byKey(const ValueKey('donationCopied-0-value'));
+      final afterSem = tester.getSemantics(copiedBtn).getSemanticsData();
+      expect(
+        (
+          copiedRaw: copiedText,
+          hasCopiedLabel: find.descendant(of: copiedBtn, matching: find.text('تم النسخ')).evaluate().length,
+          hasCheckIcon: find.descendant(of: copiedBtn, matching: find.byIcon(Icons.check_rounded)).evaluate().length,
+          afterCanTap: afterSem.hasAction(SemanticsAction.tap),
+        ),
+        (
+          copiedRaw: '01001234567',
+          hasCopiedLabel: 1,
+          hasCheckIcon: 1,
+          afterCanTap: true,
+        ),
+      );
+    } finally {
+      handle.dispose();
+    }
+  });
+
+  testWidgets('wide 1366x768 RTL lays campaign card horizontally (image on right ~38%), shows method 0 above fold, caps content <=720px, puts share in hero, and renders pill TitleRibbon + IBAN divider',
+      (tester) async {
+    tester.view.physicalSize = const Size(1366, 768);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    const img = MediaImage(source: MediaSource.url, url: 'https://example.org/a.jpg', w: 800, h: 600);
+    await tester.pumpWidget(_harness(Stream.value(_sampleCategories(image: img))));
+    await tester.pumpAndSettle();
+
+    final shareInHeader = find.descendant(
+      of: find.byType(PageHeader),
+      matching: find.byKey(const ValueKey('donationsShare')),
+    );
+    final shareInCard = find.descendant(
+      of: find.byKey(const ValueKey('donationCampaignCard')),
+      matching: find.byKey(const ValueKey('donationsShare')),
+    );
+    final cardRect = tester.getRect(find.byKey(const ValueKey('donationCampaignCard')));
+    final imageRect = tester.getRect(find.byKey(const ValueKey('donationCampaignImage')));
+    final method0Rect = tester.getRect(find.byKey(const ValueKey('donationMethod-0')));
+    final ribbonContainer = tester.widget<Container>(
+      find.descendant(of: find.byType(TitleRibbon), matching: find.byType(Container)).first,
+    );
+    final ribbonDeco = ribbonContainer.decoration! as BoxDecoration;
+
+    expect(
+      (
+        shareInHeader: shareInHeader.evaluate().length,
+        shareInCard: shareInCard.evaluate().length,
+        hasHorizontalRow: find.byKey(const ValueKey('donationCampaignHorizontalRow')).evaluate().length,
+        hasIbanDivider: find.byKey(const ValueKey('donationIbanDivider-0')).evaluate().length,
+        contentCapped: cardRect.width <= 720.1,
+        imageOnRightInRtl: imageRect.center.dx > cardRect.center.dx,
+        imageHeightCapped: imageRect.height <= 160.1,
+        method0VisibleAboveFold: method0Rect.top < 768.0,
+        ribbonPillSolid: ribbonDeco.color != null &&
+            ribbonDeco.gradient == null &&
+            ribbonDeco.borderRadius == const BorderRadius.all(Radius.circular(999)),
+      ),
+      (
+        shareInHeader: 1,
+        shareInCard: 0,
+        hasHorizontalRow: 1,
+        hasIbanDivider: 1,
+        contentCapped: true,
+        imageOnRightInRtl: true,
+        imageHeightCapped: true,
+        method0VisibleAboveFold: true,
+        ribbonPillSolid: true,
+      ),
+    );
+  });
+}
+
 void main() {
   group('DonationsPage', () {
     _registerListAndStateTests();
@@ -780,5 +900,6 @@ void main() {
     _registerAccessibilityAndResponsiveTests();
     _registerUnifiedAndPluralizationTests();
     _registerAutoDisplayedCopyResetTests();
+    _registerPolishAndLayoutTests();
   });
 }
