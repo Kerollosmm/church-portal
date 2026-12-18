@@ -479,16 +479,27 @@ final nextMassProvider = Provider<NextMassResult>((ref) {
   return computeNextMass(liturgies: liturgies, seasons: seasons, now: now, index: index);
 });
 
+/// Platform configuration inputs for evaluating whether `/ask` is available.
+@visibleForTesting
+@immutable
+class AssistantPlatformConfig {
+  final bool isWeb;
+  final bool appCheckActive;
+  final String workerUrl;
+
+  const AssistantPlatformConfig({
+    required this.isWeb,
+    required this.appCheckActive,
+    required this.workerUrl,
+  });
+}
+
 /// Pure platform-availability rule for `/ask`: web requires App Check, while
 /// native (Android) builds also require `ASSISTANT_WORKER_URL` so unconfigured
 /// APKs hide `/ask` instead of throwing `StateError`.
 @visibleForTesting
-bool isAssistantAvailableForPlatform({
-  required bool isWeb,
-  required bool appCheckActive,
-  required String workerUrl,
-}) =>
-    appCheckActive && (isWeb || workerUrl.trim().isNotEmpty);
+bool isAssistantAvailableForPlatform(AssistantPlatformConfig config) =>
+    config.appCheckActive && (config.isWeb || config.workerUrl.trim().isNotEmpty);
 
 /// Whether the assistant entry points should be shown.
 final assistantVisibleProvider = Provider<bool>((ref) {
@@ -498,9 +509,11 @@ final assistantVisibleProvider = Provider<bool>((ref) {
   // Firebase AI Logic is App Check-enforced on web; Android routes through the
   // Cloudflare Worker and requires ASSISTANT_WORKER_URL.
   final configured = isAssistantAvailableForPlatform(
-    isWeb: kIsWeb,
-    appCheckActive: fb.appCheckActive,
-    workerUrl: AppConfig.assistantWorkerUrl,
+    AssistantPlatformConfig(
+      isWeb: kIsWeb,
+      appCheckActive: fb.appCheckActive,
+      workerUrl: AppConfig.assistantWorkerUrl,
+    ),
   );
   return fb.available && configured && (s?.assistantEnabled ?? false);
 });
@@ -1017,6 +1030,8 @@ class ContactSubmissionSummary {
 
 enum ContactQueuePhase { idle, pending, sent, failed }
 
+enum UnverifiedNoticeStatus { shown, cleared }
+
 @immutable
 class ContactQueueState {
   final ContactQueuePhase phase;
@@ -1053,12 +1068,12 @@ class ContactQueueState {
         error: error,
       );
 
-  ContactQueueState withUnverifiedPrevious(bool value) => ContactQueueState(
+  ContactQueueState withUnverifiedPrevious(UnverifiedNoticeStatus status) => ContactQueueState(
         phase: phase,
         draft: draft,
         summary: summary,
         hasPendingWrites: hasPendingWrites,
-        hasUnverifiedPrevious: value,
+        hasUnverifiedPrevious: status == UnverifiedNoticeStatus.shown,
         error: error,
       );
 }
@@ -1245,13 +1260,13 @@ class ContactQueueNotifier extends Notifier<ContactQueueState> {
     await _markerStore.clear();
     if (_isStale(token)) return;
     if (state.phase == ContactQueuePhase.idle) {
-      state = state.withUnverifiedPrevious(false);
+      state = state.withUnverifiedPrevious(UnverifiedNoticeStatus.cleared);
     }
   }
 
   void _markUnverifiedIfIdle() {
     if (state.phase == ContactQueuePhase.idle && !state.hasUnverifiedPrevious) {
-      state = state.withUnverifiedPrevious(true);
+      state = state.withUnverifiedPrevious(UnverifiedNoticeStatus.shown);
     }
   }
 
@@ -1266,7 +1281,7 @@ class ContactQueueNotifier extends Notifier<ContactQueueState> {
   Future<void> dismissUnverifiedNotice() async {
     await _markerStore.clear();
     if (!ref.mounted) return;
-    state = state.withUnverifiedPrevious(false);
+    state = state.withUnverifiedPrevious(UnverifiedNoticeStatus.cleared);
   }
 
   void clearNotice() {

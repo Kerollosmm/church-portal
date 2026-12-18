@@ -366,9 +366,11 @@ void _registerAndroidGatingTests() {
       ];
       for (final (isWeb, appCheckActive, workerUrl, expected) in cases) {
         final actual = isAssistantAvailableForPlatform(
-          isWeb: isWeb,
-          appCheckActive: appCheckActive,
-          workerUrl: workerUrl,
+          AssistantPlatformConfig(
+            isWeb: isWeb,
+            appCheckActive: appCheckActive,
+            workerUrl: workerUrl,
+          ),
         );
         expect(actual, expected, reason: 'isWeb=$isWeb appCheck=$appCheckActive worker="$workerUrl"');
       }
