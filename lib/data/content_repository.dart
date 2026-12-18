@@ -3,10 +3,7 @@ import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/foundation.dart';
 
-import '../domain/assistant_settings.dart';
-import '../domain/contact_categories.dart';
 import '../domain/custom_content.dart';
-import '../domain/donations.dart';
 import '../domain/features.dart';
 import '../domain/models.dart';
 import 'error_reporting.dart';
@@ -53,7 +50,7 @@ class NewsArchivePage {
   const NewsArchivePage({required this.items, this.lastDoc, this.hasMore = false});
 }
 
-int _compareNewsAlerts(Alert a, Alert b) {
+int compareNewsAlerts(Alert a, Alert b) {
   final da = a.updatedAt ?? a.startsAt ?? a.endsAt ?? DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
   final db = b.updatedAt ?? b.startsAt ?? b.endsAt ?? DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
   final byDate = db.compareTo(da);
@@ -85,7 +82,7 @@ NewsArchivePage _paginateSeedAlerts(Iterable<Alert> alerts, {required int limit,
   if (startAfter is _NewsArchiveCursor) {
     return _sliceNewsArchive(startAfter.items, limit: limit, offset: startAfter.offset);
   }
-  final sorted = alerts.where((a) => a.visible).toList()..sort(_compareNewsAlerts);
+  final sorted = alerts.where((a) => a.visible).toList()..sort(compareNewsAlerts);
   return _sliceNewsArchive(sorted, limit: limit, offset: startAfter is int ? startAfter : 0);
 }
 
@@ -121,15 +118,21 @@ abstract class ContentRepository {
   Stream<List<CategoryEntry>> entries();
   Stream<List<CustomPage>> pages();
 
-  /// Categorized donations (`donations/{id}`): empty in seed, public reads
-  /// published categories only.
-  Stream<List<DonationCategory>> donations();
+  /// Generic guarded stream for an admin-defined public collection (e.g.
+  /// `donations/{id}`): empty in seed, public reads published documents only.
+  Stream<List<T>> watchCustomCollection<T>(
+    String collection,
+    T Function(String id, Map<String, dynamic> data) fromMap,
+  );
 
-  /// Contact-form categories (`settings/contact`; missing = code defaults, ADR-028).
-  Stream<ContactSettings> contactSettings();
-
-  /// Assistant settings (`settings/assistant`; missing = code defaults, ADR-029).
-  Stream<AssistantSettings> assistantSettings();
+  /// Generic guarded stream for a single settings document (e.g.
+  /// `settings/contact`, `settings/assistant`); missing = [fallback].
+  Stream<T> watchGuardedDoc<T>(
+    String key,
+    String docPath,
+    T Function(Map<String, dynamic> data) fromMap, {
+    required T fallback,
+  });
 
   /// Writes a validated contact message (payload from validateContactForm).
   Future<ContactSubmitResult> submitContact(Map<String, dynamic> payload, {required String lang});
@@ -188,11 +191,19 @@ class SeedRepository implements ContentRepository {
   @override
   Stream<List<CustomPage>> pages() => _once(const []);
   @override
-  Stream<List<DonationCategory>> donations() => _once(const []);
+  Stream<List<T>> watchCustomCollection<T>(
+    String collection,
+    T Function(String id, Map<String, dynamic> data) fromMap,
+  ) =>
+      _once<List<T>>(const []);
   @override
-  Stream<ContactSettings> contactSettings() => _once(ContactSettings.defaults);
-  @override
-  Stream<AssistantSettings> assistantSettings() => _once(AssistantSettings.defaults);
+  Stream<T> watchGuardedDoc<T>(
+    String key,
+    String docPath,
+    T Function(Map<String, dynamic> data) fromMap, {
+    required T fallback,
+  }) =>
+      _once(fallback);
 
   @override
   Future<ContactSubmitResult> submitContact(Map<String, dynamic> payload, {required String lang}) async =>
@@ -1254,7 +1265,7 @@ class FirestoreRepository implements ContentRepository {
     final snap = await publicContentQuery(db.collection('alerts'), 'alerts', limit: 0)
         .get()
         .timeout(streamWatchdogTimeout);
-    final items = _docs(snap, Alert.fromMap, sort: _compareNewsAlerts);
+    final items = _docs(snap, Alert.fromMap, sort: compareNewsAlerts);
     return _sliceNewsArchive(items, limit: pageSize);
   }
   @override
@@ -1280,29 +1291,28 @@ class FirestoreRepository implements ContentRepository {
   @override
   Stream<List<CustomPage>> pages() => _custom('pages', CustomPage.fromMap);
   @override
-  Stream<List<DonationCategory>> donations() => _custom('donations', DonationCategory.fromMap);
+  Stream<List<T>> watchCustomCollection<T>(
+    String collection,
+    T Function(String id, Map<String, dynamic> data) fromMap,
+  ) =>
+      _custom(collection, fromMap);
   @override
-  Stream<ContactSettings> contactSettings() => _guard(
-        'contact',
+  Stream<T> watchGuardedDoc<T>(
+    String key,
+    String docPath,
+    T Function(Map<String, dynamic> data) fromMap, {
+    required T fallback,
+  }) =>
+      _guard(
+        key,
         () => db
-            .doc('settings/contact')
+            .doc(docPath)
             .snapshots()
-            .map((d) => d.exists ? ContactSettings.fromMap(normalizeDoc(d.data())) : ContactSettings.defaults),
-        fallback: ContactSettings.defaults,
-        // A stored settings/contact (the admin's own list of types) proves
-        // itself: it replaces the code defaults even while the seeding check
-        // cannot answer (PR #23 — the public picker kept the 4 defaults).
-        confirms: (v) => !identical(v, ContactSettings.defaults),
-      );
-  @override
-  Stream<AssistantSettings> assistantSettings() => _guard(
-        'assistant',
-        () => db
-            .doc('settings/assistant')
-            .snapshots()
-            .map((d) => d.exists ? AssistantSettings.fromMap(normalizeDoc(d.data())) : AssistantSettings.defaults),
-        fallback: AssistantSettings.defaults,
-        confirms: (v) => !identical(v, AssistantSettings.defaults),
+            .map((d) => d.exists ? fromMap(normalizeDoc(d.data())) : fallback),
+        fallback: fallback,
+        // A stored settings document proves itself: it replaces the code
+        // defaults even while the seeding check cannot answer (PR #23).
+        confirms: (v) => !identical(v, fallback),
       );
 
   @override

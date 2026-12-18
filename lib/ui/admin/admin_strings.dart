@@ -96,6 +96,12 @@ const Map<String, List<String>> adminStrings = {
   'emptyHiddenFromVisitors': ['فاضي، مش ظاهر للزوار', 'Empty, hidden from visitors'],
   'collapseBlock': ['طي الفقرة', 'Collapse block'],
   'expandBlock': ['توسيع الفقرة', 'Expand block'],
+  'collapseMethod': ['طي وسيلة التحويل', 'Collapse transfer method'],
+  'expandMethod': ['توسيع وسيلة التحويل', 'Expand transfer method'],
+  'addMethod': ['إضافة وسيلة تحويل', 'Add transfer method'],
+  'methodRemovedUndo': ['تم حذف وسيلة التحويل', 'Transfer method removed'],
+  'confirmRemoveMethodTitle': ['حذف وسيلة التحويل؟', 'Remove transfer method?'],
+  'confirmRemoveMethodBody': ['هل تريد إزالة وسيلة التحويل «{name}»؟', 'Remove transfer method "{name}"?'],
   // Season preparation (ADR-042, deferred out of main.dart.js)
   'presetIntro': ['قبل الموسم: اختر الموسم وما تريد تغييره، ثم اضغط «تطبيق». تُحفظ القيم الحالية، ويمكنك استرجاعها بزر واحد. عند انتهاء الموسم يرجع الموقع للزوار تلقائيًا للوضع العادي.',
       'Before a season: pick it and what to change, then press "Apply". The current values are saved and one button restores them. When the season ends the site returns to normal for visitors on its own.'],

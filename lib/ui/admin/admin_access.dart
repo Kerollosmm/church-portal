@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
@@ -111,13 +113,102 @@ extension AdminRepositoryAccessExt on AdminRepository {
     }
   }
 
-  /// Live access stream of [uid]. Cache-only "missing" snapshots are skipped so
-  /// a cold cache never flashes "not admin".
-  Stream<AdminAccess> accessChanges(String uid) => db
-      .doc('admins/$uid')
-      .snapshots()
-      .where((d) => d.exists || !d.metadata.isFromCache)
-      .map((d) => d.exists
-          ? evaluateAdminAccess(normalizeDoc(d.data()), DateTime.now().toUtc())
-          : const AdminAccess(status: AdminAccountStatus.none));
+  /// Live authoritative access stream of [uid]. Awaits the auth ID token first,
+  /// retries transient initial errors 2x with short backoff, and skips cached
+  /// snapshots until the first server-confirmed snapshot arrives so a cold or
+  /// stale cache never grants access or flashes "not admin".
+  Stream<AdminAccess> accessChanges(String uid) {
+    const retryDelays = [Duration(milliseconds: 400), Duration(milliseconds: 800)];
+    late final StreamController<AdminAccess> controller;
+    StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? sub;
+    Timer? retryTimer;
+    Timer? initialTimeout;
+    var cancelled = false;
+    var tokenReady = false;
+    var hasServerSnapshot = false;
+    var attempt = 0;
+
+    void cleanup() {
+      sub?.cancel();
+      sub = null;
+      retryTimer?.cancel();
+      retryTimer = null;
+      initialTimeout?.cancel();
+      initialTimeout = null;
+    }
+
+    late void Function() start;
+
+    void handleInitialError(Object err, StackTrace st) {
+      if (cancelled || controller.isClosed) return;
+      cleanup();
+      if (attempt < retryDelays.length) {
+        final delay = retryDelays[attempt++];
+        retryTimer = Timer(delay, () {
+          if (!cancelled && !controller.isClosed) start();
+        });
+      } else {
+        controller.addError(err, st);
+      }
+    }
+
+    start = () async {
+      if (cancelled || controller.isClosed) return;
+      try {
+        if (!tokenReady) {
+          await auth.currentUser?.getIdToken().timeout(const Duration(seconds: 15));
+          if (cancelled || controller.isClosed) return;
+          tokenReady = true;
+        }
+      } catch (err, st) {
+        handleInitialError(err, st);
+        return;
+      }
+
+      initialTimeout = Timer(const Duration(seconds: 15), () {
+        if (!hasServerSnapshot && !cancelled && !controller.isClosed) {
+          handleInitialError(
+            TimeoutException('Timed out waiting for server access snapshot'),
+            StackTrace.current,
+          );
+        }
+      });
+
+      sub = db.doc('admins/$uid').snapshots(includeMetadataChanges: true).listen(
+        (d) {
+          if (cancelled || controller.isClosed) return;
+          if (!hasServerSnapshot) {
+            if (d.metadata.isFromCache) return;
+            hasServerSnapshot = true;
+            initialTimeout?.cancel();
+            initialTimeout = null;
+          } else if (!d.exists && d.metadata.isFromCache) {
+            return;
+          }
+          controller.add(
+            d.exists
+                ? evaluateAdminAccess(normalizeDoc(d.data()), DateTime.now().toUtc())
+                : const AdminAccess(status: AdminAccountStatus.none),
+          );
+        },
+        onError: (Object err, StackTrace st) {
+          if (cancelled || controller.isClosed) return;
+          if (!hasServerSnapshot) {
+            handleInitialError(err, st);
+          } else {
+            controller.addError(err, st);
+          }
+        },
+      );
+    };
+
+    controller = StreamController<AdminAccess>(
+      onListen: start,
+      onCancel: () {
+        cancelled = true;
+        cleanup();
+      },
+    );
+    return controller.stream;
+  }
 }

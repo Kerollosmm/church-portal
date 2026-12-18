@@ -97,8 +97,6 @@ class _Repo extends SeedRepository {
   @override
   Stream<List<CustomPage>> pages() => Stream.value(_pages);
   @override
-  Stream<ContactSettings> contactSettings() => Stream.value(ContactSettings.defaults);
-  @override
   Future<ContactSubmitResult> submitContact(Map<String, dynamic> payload, {required String lang}) async {
     sent.add(payload);
     return ContactSubmitResult.sent;

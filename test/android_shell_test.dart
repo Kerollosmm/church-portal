@@ -10,6 +10,7 @@ import 'package:church_portal/domain/custom_content.dart';
 import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/domain/models.dart';
 import 'package:church_portal/router.dart';
+import 'package:church_portal/state/assistant_providers.dart';
 import 'package:church_portal/state/providers.dart';
 import 'package:church_portal/ui/pages/assistant_page.dart';
 import 'package:church_portal/ui/widgets/app_shell.dart';

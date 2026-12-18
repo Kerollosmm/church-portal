@@ -8,7 +8,8 @@ import 'package:church_portal/domain/donations.dart';
 import 'package:church_portal/domain/features.dart' show FeatureSettings, Sections;
 import 'package:church_portal/domain/media.dart'
     show MediaSource, mediaContentCollections, ownerMediaContentCollections;
-import 'package:church_portal/state/providers.dart' show donationsProvider, repositoryProvider;
+import 'package:church_portal/state/donations_providers.dart' show donationsProvider;
+import 'package:church_portal/state/providers.dart' show repositoryProvider;
 import 'package:church_portal/ui/admin/admin_schema.dart' show CollectionDef;
 import 'package:church_portal/ui/admin/validators/admin_doc_validator.dart' show validateDocument;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -368,9 +369,9 @@ void main() {
   });
 
   group('Repository & donationsProvider', () {
-    test('SeedRepository.donations() emits empty list and publicCollectionLimits[donations] == 50', () async {
+    test('SeedRepository.watchCustomCollection(donations) emits empty list and publicCollectionLimits[donations] == 50', () async {
       final repo = SeedRepository(SeedData(const {}));
-      expect(await repo.donations().first, isEmpty);
+      expect(await repo.watchCustomCollection('donations', DonationCategory.fromMap).first, isEmpty);
       expect(publicCollectionLimits['donations'], 50);
     });
 
@@ -409,5 +410,11 @@ class _FakeDonationsRepo extends SeedRepository {
   _FakeDonationsRepo(this._items) : super(SeedData(const {}));
 
   @override
-  Stream<List<DonationCategory>> donations() => Stream.value(_items);
+  Stream<List<T>> watchCustomCollection<T>(
+    String collection,
+    T Function(String id, Map<String, dynamic> data) fromMap,
+  ) =>
+      collection == 'donations'
+          ? Stream.value(_items as List<T>)
+          : super.watchCustomCollection(collection, fromMap);
 }

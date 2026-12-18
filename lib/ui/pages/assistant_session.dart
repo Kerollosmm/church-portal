@@ -27,6 +27,8 @@ import '../../domain/models.dart' show Season;
 import '../../domain/schedule.dart' show isSeasonActiveAt;
 import '../../domain/time_format.dart';
 import '../../domain/today.dart' show SynaxariumData;
+import '../../state/assistant_providers.dart';
+import '../../state/contact_providers.dart';
 import '../../state/providers.dart';
 
 /// The model behind the assistant. Web: Firebase AI Logic. Android: the
