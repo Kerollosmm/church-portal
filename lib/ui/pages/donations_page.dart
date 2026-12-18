@@ -26,6 +26,10 @@ const Map<String, List<String>> donationsPageStrings = {
     'لا توجد جهات تبرع متاحة حالياً',
     'No donation categories are available right now',
   ],
+  'donationsLoading': [
+    'جارٍ تحميل وسائل التبرع...',
+    'Loading giving methods...',
+  ],
   'donationsMethodsCountZero': ['لا توجد وسائل تحويل', 'No transfer methods'],
   'donationsMethodsCountOne': ['وسيلة تحويل واحدة', '1 transfer method'],
   'donationsMethodsCountTwo': ['وسيلتا تحويل', '2 transfer methods'],
@@ -119,7 +123,7 @@ class _DonationsPageState extends ConsumerState<DonationsPage> {
               child: asyncCats.when(
                 loading: () {
                   _syncDisplayedCategory(null);
-                  return const SkeletonList(count: 3);
+                  return const _DonationsLoadingState();
                 },
                 error: (_, _) {
                   _syncDisplayedCategory(null);
@@ -437,6 +441,38 @@ class _MethodCard extends StatelessWidget {
   }
 }
 
+class _DonationsLoadingState extends StatelessWidget {
+  const _DonationsLoadingState();
+
+  @override
+  Widget build(BuildContext context) {
+    final pal = context.pal;
+    final label = context.tr('donationsLoading');
+    return Semantics(
+      key: const ValueKey('donationsLoading'),
+      container: true,
+      liveRegion: true,
+      label: label,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          ExcludeSemantics(
+            child: Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: Text(
+                label,
+                style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: pal.muted),
+                textAlign: TextAlign.center,
+              ),
+            ),
+          ),
+          const SkeletonList(count: 3),
+        ],
+      ),
+    );
+  }
+}
+
 class _CopyableRow extends StatelessWidget {
   final Key copyButtonKey;
   final Key copiedBadgeKey;
@@ -452,55 +488,78 @@ class _CopyableRow extends StatelessWidget {
     required this.onCopy,
   });
 
+  Widget _buildAction(BuildContext context) {
+    final pal = context.pal;
+    if (copied) {
+      return Semantics(
+        liveRegion: true,
+        child: Container(
+          key: copiedBadgeKey,
+          constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          alignment: Alignment.center,
+          decoration: pal.pillDecoration(pal.success, radius: 10, bordered: true),
+          child: Text(
+            context.tr('donationsCopied'),
+            style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                  color: pal.pillForeground(pal.success),
+                  fontWeight: FontWeight.w700,
+                ),
+          ),
+        ),
+      );
+    }
+    return OutlinedButton.icon(
+      key: copyButtonKey,
+      style: OutlinedButton.styleFrom(
+        minimumSize: const Size(48, 48),
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+      ),
+      onPressed: onCopy,
+      icon: const Icon(Icons.copy_rounded, size: 18),
+      label: Text(context.tr('donationsCopy')),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final pal = context.pal;
-    return Row(
-      children: [
-        Expanded(
-          child: Directionality(
-            textDirection: TextDirection.ltr,
-            child: SelectableText(
-              value,
-              style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-                    fontWeight: FontWeight.w700,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                    color: pal.ink,
-                  ),
+    final isRtl = Directionality.of(context) == TextDirection.rtl;
+    final scale = MediaQuery.textScalerOf(context).scale(1.0);
+    final valueWidget = Directionality(
+      textDirection: TextDirection.ltr,
+      child: SelectableText(
+        value,
+        textAlign: isRtl ? TextAlign.right : TextAlign.left,
+        style: Theme.of(context).textTheme.bodyLarge?.copyWith(
+              fontWeight: FontWeight.w700,
+              fontFeatures: const [FontFeature.tabularFigures()],
+              color: pal.ink,
             ),
-          ),
-        ),
-        const SizedBox(width: 8),
-        if (copied)
-          Semantics(
-            liveRegion: true,
-            child: Container(
-              key: copiedBadgeKey,
-              constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-              alignment: Alignment.center,
-              decoration: pal.pillDecoration(pal.success, radius: 10, bordered: true),
-              child: Text(
-                context.tr('donationsCopied'),
-                style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                      color: pal.pillForeground(pal.success),
-                      fontWeight: FontWeight.w700,
-                    ),
-              ),
-            ),
-          )
-        else
-          OutlinedButton.icon(
-            key: copyButtonKey,
-            style: OutlinedButton.styleFrom(
-              minimumSize: const Size(48, 48),
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-            ),
-            onPressed: onCopy,
-            icon: const Icon(Icons.copy_rounded, size: 18),
-            label: Text(context.tr('donationsCopy')),
-          ),
-      ],
+      ),
+    );
+    final action = _buildAction(context);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final effectiveWidth = constraints.maxWidth / (scale > 1.0 ? scale : 1.0);
+        if (effectiveWidth < 200) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              valueWidget,
+              const SizedBox(height: 8),
+              Align(alignment: AlignmentDirectional.centerStart, child: action),
+            ],
+          );
+        }
+        return Row(
+          children: [
+            Expanded(child: valueWidget),
+            const SizedBox(width: 8),
+            action,
+          ],
+        );
+      },
     );
   }
 }
