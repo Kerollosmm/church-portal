@@ -1,10 +1,13 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:church_portal/core/theme.dart';
 import 'package:church_portal/data/content_repository.dart';
+import 'package:church_portal/data/media_repository.dart';
 import 'package:church_portal/data/seed_data.dart';
 import 'package:church_portal/domain/bidi.dart';
+import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/custom_content.dart';
 import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/domain/item_detail.dart';
@@ -14,6 +17,7 @@ import 'package:church_portal/ui/pages/about_page.dart';
 import 'package:church_portal/ui/pages/activities_page.dart';
 import 'package:church_portal/ui/pages/item_detail_page.dart';
 import 'package:church_portal/ui/pages/public_services_page.dart';
+import 'package:church_portal/ui/pages/readings_page.dart';
 import 'package:church_portal/ui/pages/search_page.dart';
 import 'package:church_portal/ui/widgets/common.dart';
 import 'package:church_portal/ui/widgets/custom_section_widgets.dart';
@@ -23,6 +27,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 class _PolishRepo extends SeedRepository {
   final List<Activity> activitiesList;
@@ -105,6 +110,16 @@ void main() {
       // Untouched in LTR.
       expect(isolatePhoneNumbersInText(ar, isRtl: false), ar);
     });
+
+    test('isolatePhoneNumbersInText respects Arabic-Indic digit boundaries and does not match across newlines', () {
+      const multiline = 'الرقم الأول 1234\n56789 ليس هاتفًا واحدًا، والرقم ٠١٢٣٤٥٦٧٨٩٠ هاتف.';
+      final isolated = isolatePhoneNumbersInText(multiline, isRtl: true);
+      expect(isolated, isNot(contains('\u20661234\n56789\u2069')));
+      expect(isolated, contains('\u2066٠١٢٣٤٥٦٧٨٩٠\u2069'));
+      // Long 16+ Arabic-Indic digit sequence should not partially match inside digit boundaries.
+      const longDigits = 'رقم ١٢٣٤٥٦٧٨٩٠١٢٣٤٥٦٧٨';
+      expect(isolatePhoneNumbersInText(longDigits, isRtl: true), longDigits);
+    });
   });
 
   group('History paragraph splitting (Item 3)', () {
@@ -118,6 +133,23 @@ void main() {
       final parts = splitHistoryParagraphs(longText);
       expect(parts.length, inInclusiveRange(2, 3));
       expect(parts.join(' '), longText);
+    });
+
+    test('preserves H.G. and H.H. abbreviations verbatim with zero character loss', () {
+      const historyEn =
+          'A Coptic Orthodox church at the end of Street 45 in El-Asafra Qebly, part of the Montaza sector '
+          'of the Alexandria diocese under H.G. Anba Pavly, Bishop of the Montaza sector, dedicated to Saints '
+          'Maximus and Domadius and the Strong Saint Moses the Black. The parish has served since at least '
+          '1980, when Fr Tadros Labib was ordained for it, and today it is one of Alexandria\'s largest churches, '
+          'serving more than 12,000 families. On 30 June 2022 Anba Pavly ordained 200 deacons here, and on '
+          '10 November 2022 H.H. Pope Tawadros II raised three of its priests to the rank of hegumen. On '
+          '25 June 2025 the church received the Pope\'s first pastoral visit: he gave his weekly Wednesday '
+          'sermon from the tent on the land next to the church and prayed Vespers with the clergy and congregation.';
+      final parts = splitHistoryParagraphs(historyEn);
+      expect(parts.length, inInclusiveRange(2, 3));
+      expect(parts.join(' '), historyEn);
+      expect(parts.any((p) => p.contains('H.G. Anba Pavly')), isTrue);
+      expect(parts.any((p) => p.contains('H.H. Pope Tawadros II')), isTrue);
     });
 
     test('preserves explicit blank-line paragraphs', () {
@@ -158,6 +190,32 @@ void main() {
       expect(find.byKey(const ValueKey('activityWideCard-solo-choir')), findsOneWidget);
       expect(find.text('صفحة الفيسبوك'), findsOneWidget);
     });
+
+    testWidgets('social host matching ignores spoofed domains and query substrings', (tester) async {
+      final repo = _PolishRepo(activitiesList: const [
+        Activity(
+          id: 'spoof-1',
+          category: 'choir',
+          titleAr: 'نشاط خارجي',
+          titleEn: 'External Activity',
+          descAr: 'وصف.',
+          link: 'https://evilfacebook.com/page',
+        ),
+        Activity(
+          id: 'spoof-2',
+          category: 'choir',
+          titleAr: 'نشاط آخر',
+          titleEn: 'Another Activity',
+          descAr: 'وصف.',
+          link: 'https://example.com/?ref=facebook.com',
+        ),
+      ]);
+      await tester.pumpWidget(_wrapApp(home: const ActivitiesPage(), repo: repo));
+      await tester.pumpAndSettle();
+
+      expect(find.text('صفحة الفيسبوك'), findsNothing);
+      expect(find.text('افتح الصفحة'), findsNWidgets(2));
+    });
   });
 
   group('Public Services polish (Item 13)', () {
@@ -194,6 +252,8 @@ void main() {
       expect(find.byKey(const Key('otherFacilitiesHeading')), findsOneWidget);
       expect(find.byKey(const ValueKey('compactFacility-nursery')), findsOneWidget);
       expect(find.byKey(const ValueKey('compactFacility-employment')), findsOneWidget);
+      // Without a detail page, compact pills render as non-interactive Containers (not disabled OutlinedButtons).
+      expect(tester.widget(find.byKey(const ValueKey('compactFacility-nursery'))), isA<Container>());
     });
 
     testWidgets('CustomPageCard constrains cover image to compact horizontal maxHeight', (tester) async {
@@ -235,6 +295,10 @@ void main() {
     });
 
     testWidgets('Priest detail uses cohesive header card and large single gallery photo', (tester) async {
+      tester.view.physicalSize = const Size(1200, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
       final repo = _PolishRepo(priestsList: const [
         Priest(
           id: 'fr-1',
@@ -254,9 +318,14 @@ void main() {
 
       expect(find.byKey(const Key('priestHeroCard')), findsOneWidget);
       expect(find.byKey(const Key('singleGalleryPhoto')), findsOneWidget);
+      expect(tester.getSize(find.byKey(const Key('singleGalleryPhoto'))).width, lessThanOrEqualTo(480.0));
     });
 
     testWidgets('Milestone detail places Share action inline with single Year fact', (tester) async {
+      tester.view.physicalSize = const Size(1200, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
       final repo = _PolishRepo(milestonesList: const [
         Milestone(
           id: 'ms-1',
@@ -272,8 +341,14 @@ void main() {
       await tester.pumpAndSettle();
 
       final factsCard = find.byKey(const Key('detailFacts'));
+      final actions = find.descendant(of: factsCard, matching: find.byKey(const Key('detailActions')));
       expect(factsCard, findsOneWidget);
-      expect(find.descendant(of: factsCard, matching: find.byKey(const Key('detailActions'))), findsOneWidget);
+      expect(actions, findsOneWidget);
+      final yearRect = tester.getRect(find.text('١٩٩٥'));
+      final actionsRect = tester.getRect(actions);
+      // Year fact and Share action sit on the same horizontal row.
+      expect(actionsRect.top, lessThan(yearRect.bottom));
+      expect(yearRect.top, lessThan(actionsRect.bottom));
     });
 
     testWidgets('Public service detail isolates RTL phone number in contact note and uses 2 cols for 2 extra fields',
@@ -330,6 +405,43 @@ void main() {
       expect(find.byKey(const Key('imageLoadError')), findsOneWidget);
       expect(find.byKey(const Key('imageRetryButton')), findsOneWidget);
     });
+
+    testWidgets('retry evicts stalled ownedMediaId from MediaCache and reloads', (tester) async {
+      final cache = MediaCache();
+      var calls = 0;
+      final stalled = Completer<Uint8List?>();
+      final retryCompleter = Completer<Uint8List?>();
+      Future<Uint8List?> loader(String id) {
+        calls++;
+        return calls == 1 ? stalled.future : retryCompleter.future;
+      }
+
+      await tester.pumpWidget(
+        _wrapApp(
+          home: SizedBox(
+            width: 140,
+            height: 140,
+            child: MediaImageView(
+              image: const MediaImage.inline('stalled-owned-id'),
+              cache: cache,
+              loader: loader,
+              showRetryOnError: true,
+              loadTimeout: const Duration(milliseconds: 50),
+              placeholder: const Center(child: Icon(Icons.image_outlined)),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(calls, 1);
+
+      await tester.pump(const Duration(milliseconds: 80));
+      expect(find.byKey(const Key('imageRetryButton')), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('imageRetryButton')));
+      await tester.pump();
+      expect(calls, 2);
+    });
   });
 
   group('Search bar polish (Item 8)', () {
@@ -370,6 +482,59 @@ void main() {
       await tester.pump();
       expect(tester.takeException(), isNull);
       expect(find.byType(BalancedText), findsOneWidget);
+    });
+  });
+
+  group('Katameros card slices & Daily Verse surface (Item 7)', () {
+    testWidgets('Katameros with >= 2 items renders cleanly without borderRadius/Border assertion', (tester) async {
+      CairoTime.ensureInitialized();
+      final fixture = {
+        'date': '2026-11-08',
+        'coptic': '29/2/1743',
+        'titleAr': 'تذكار الأعياد الثلاثة السيدية',
+        'titleEn': 'Feast of the Three Major Feasts',
+        'sections': [
+          {
+            'key': 'vespers',
+            'titleAr': 'العشية',
+            'titleEn': 'Vespers',
+            'readings': [
+              {
+                'kind': 'psalm',
+                'titleAr': 'المزمور',
+                'titleEn': 'Psalm',
+                'refAr': 'مزامير 144:5,7',
+                'refEn': 'Psalms 144:5,7',
+                'textAr': 'طأطئ يا رب سماواتك وانزل.',
+                'textEn': 'Bow down Your heavens, O Lord, and come down.',
+              },
+              {
+                'kind': 'gospel',
+                'titleAr': 'الإنجيل',
+                'titleEn': 'Gospel',
+                'refAr': 'يوحنا 15:1-5',
+                'refEn': 'John 15:1-5',
+                'textAr': 'أنا الكرمة الحقيقية وأبي الكرام.',
+                'textEn': 'I am the true vine, and My Father is the vinedresser.',
+              },
+            ],
+          },
+        ],
+        'source': 'api.katameros.app',
+        'bibleAr': 'Van Dyck',
+        'bibleEn': 'refs-only',
+      };
+      SharedPreferences.setMockInitialValues({
+        'church_portal_readings_2026-11-08': jsonEncode(fixture),
+      });
+
+      await tester.pumpWidget(_wrapApp(home: const ReadingsPage(dateIso: '2026-11-08')));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(find.byKey(const Key('readingsColumnCard')), findsOneWidget);
+      expect(find.textContaining('طأطئ يا رب'), findsOneWidget);
+      expect(find.textContaining('أنا الكرمة الحقيقية'), findsOneWidget);
     });
   });
 }

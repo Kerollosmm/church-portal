@@ -40,7 +40,7 @@ String formatBidiScriptureRef(String ref, {required bool isRtl}) {
 /// phone number (7+ digits, optionally starting with `+` and separated by
 /// spaces or hyphens, in ASCII or Arabic-Indic digits).
 final RegExp _embeddedPhoneRe = RegExp(
-  r'(\u2066[^\u2069]*\u2069)|(?<!\d)(\+?[0-9٠-٩۰-۹](?:[\s\-]?[0-9٠-٩۰-۹]){6,14})(?!\d)',
+  r'(\u2066[^\u2069]*\u2069)|(?<![0-9٠-٩۰-۹])(\+?[0-9٠-٩۰-۹](?:[ \-]?[0-9٠-٩۰-۹]){6,14})(?![0-9٠-٩۰-۹])',
 );
 
 /// Wraps phone numbers embedded inside RTL prose in Unicode Left-to-Right

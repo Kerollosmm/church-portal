@@ -584,7 +584,7 @@ class _DetailView extends ConsumerWidget {
                           alignment: WrapAlignment.spaceBetween,
                           crossAxisAlignment: WrapCrossAlignment.center,
                           children: [
-                            _FactRow(fact: facts.first),
+                            _FactRow(fact: facts.first, inline: true),
                             Wrap(key: const Key('detailActions'), spacing: 8, runSpacing: 8, children: actions),
                           ],
                         )
@@ -635,18 +635,21 @@ class _DetailView extends ConsumerWidget {
                 context.tr('photoOf', {'n': localDigits(context, '${i + 1}'), 's': e.title}),
             ];
             if (gallery.length == 1) {
-              return ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 480),
-                child: KeyedSubtree(
-                  key: const ValueKey('galleryThumb-0'),
-                  child: FittedCover(
-                    key: const Key('singleGalleryPhoto'),
-                    image: gallery.first,
-                    label: labels.first,
-                    aspectRatio: 16 / 10,
-                    maxHeight: 280,
-                    radius: 14,
-                    enlargeOnTap: true,
+              return Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 480),
+                  child: KeyedSubtree(
+                    key: const ValueKey('galleryThumb-0'),
+                    child: FittedCover(
+                      key: const Key('singleGalleryPhoto'),
+                      image: gallery.first,
+                      label: labels.first,
+                      aspectRatio: 16 / 10,
+                      maxHeight: 280,
+                      radius: 14,
+                      enlargeOnTap: true,
+                    ),
                   ),
                 ),
               );
@@ -820,10 +823,9 @@ class _DetailView extends ConsumerWidget {
         );
     final external = d.externalUrl.trim().isNotEmpty ? d.externalUrl.trim() : e.fallbackExternalUrl.trim();
     final externalLabel = context.pick(d.externalLabelAr.trim(), d.externalLabelEn.trim());
-    final lowerExt = external.toLowerCase();
-    final isExtFb = lowerExt.contains('facebook.com') || lowerExt.contains('fb.com') || lowerExt.contains('fb.me');
-    final isExtYt = lowerExt.contains('youtube.com') || lowerExt.contains('youtu.be');
-    final isExtIg = lowerExt.contains('instagram.com');
+    final isExtFb = _hostMatches(external, const ['facebook.com', 'fb.com', 'fb.me']);
+    final isExtYt = _hostMatches(external, const ['youtube.com', 'youtu.be']);
+    final isExtIg = _hostMatches(external, const ['instagram.com']);
     final extIcon = isExtFb
         ? Icons.facebook
         : isExtYt
@@ -980,30 +982,42 @@ class _FieldCard extends StatelessWidget {
 bool _hasDestination(ChurchSettings s) =>
     s.mapsQuery.trim().isNotEmpty || (s.lat != null && s.lng != null) || s.addressAr.trim().isNotEmpty;
 
+bool _hostMatches(String url, List<String> domains) {
+  final host = Uri.tryParse(url.trim())?.host.toLowerCase() ?? '';
+  if (host.isEmpty) return false;
+  return domains.any((d) => host == d || host.endsWith('.$d'));
+}
+
 /// One labelled "Key information" row: icon, small label, value below.
 class _FactRow extends StatelessWidget {
   final _Fact fact;
-  const _FactRow({required this.fact});
+  final bool inline;
+  const _FactRow({required this.fact, this.inline = false});
 
   @override
   Widget build(BuildContext context) {
     final primary = context.pal.primary;
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
-      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+    final content = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text(fact.label, style: TextStyle(fontSize: 12, color: context.pal.muted, height: 1.4)),
+      fact.child ??
+          Text(fact.text, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15, height: 1.5)),
+    ]);
+    final row = Row(
+      mainAxisSize: inline ? MainAxisSize.min : MainAxisSize.max,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
         Padding(
           padding: const EdgeInsets.only(top: 2),
           child: Icon(fact.icon, size: 20, color: primary),
         ),
         const SizedBox(width: 10),
-        Expanded(
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(fact.label, style: TextStyle(fontSize: 12, color: context.pal.muted, height: 1.4)),
-            fact.child ??
-                Text(fact.text, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15, height: 1.5)),
-          ]),
-        ),
-      ]),
+        if (inline) Flexible(child: content) else Expanded(child: content),
+      ],
+    );
+    if (inline) return row;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: row,
     );
   }
 }

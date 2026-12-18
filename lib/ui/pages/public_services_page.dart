@@ -133,8 +133,31 @@ class _CompactFacilityPill extends StatelessWidget {
     final name = context.pick(f.nameAr, f.nameEn);
     final detail = cardDetailPath(DetailKind.facility, f.id, f.details, hasContent: itemHasDetailOnlyContent(f));
     final pal = context.pal;
+    final key = ValueKey('compactFacility-${f.id}');
+    final icon = Icon(facilityIcon(f.type), size: 18, color: pal.primary);
+    final label = Text(name, style: TextStyle(fontWeight: FontWeight.w700, color: pal.ink));
+    if (detail == null) {
+      return Container(
+        key: key,
+        constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        decoration: BoxDecoration(
+          color: pal.surface,
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(color: pal.ornamentLine),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            icon,
+            const SizedBox(width: 8),
+            Flexible(child: label),
+          ],
+        ),
+      );
+    }
     return OutlinedButton.icon(
-      key: ValueKey('compactFacility-${f.id}'),
+      key: key,
       style: OutlinedButton.styleFrom(
         minimumSize: const Size(48, 48),
         backgroundColor: pal.surface,
@@ -143,9 +166,9 @@ class _CompactFacilityPill extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
       ),
-      onPressed: detail != null ? () => context.go(detail) : null,
-      icon: Icon(facilityIcon(f.type), size: 18, color: pal.primary),
-      label: Text(name, style: const TextStyle(fontWeight: FontWeight.w700)),
+      onPressed: () => context.go(detail),
+      icon: icon,
+      label: label,
     );
   }
 }

@@ -371,12 +371,11 @@ List<String> splitHistoryParagraphs(String text) {
       .toList();
   if (explicit.length >= 2 || trimmed.length <= 220) return explicit;
 
-  final sentences = <String>[];
-  final re = RegExp(r'[^.؟!]+[.؟!]+(?:\s+|$)|[^.؟!]+$');
-  for (final m in re.allMatches(trimmed)) {
-    final s = m.group(0)!.trim();
-    if (s.isNotEmpty) sentences.add(s);
-  }
+  final sentences = trimmed
+      .split(RegExp(r'(?<=[.؟!])(?<!\b(?:H\.G|H\.H|St|Sts|Fr|Dr|Mr|Mrs|Ms)\.)\s+'))
+      .map((s) => s.trim())
+      .where((s) => s.isNotEmpty)
+      .toList();
   if (sentences.length < 2) return [trimmed];
 
   final targetCount = trimmed.length >= 420 && sentences.length >= 3 ? 3 : 2;

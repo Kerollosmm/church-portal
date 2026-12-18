@@ -327,17 +327,17 @@ class _ActivityCard extends ConsumerWidget {
   }
 }
 
-bool _isFacebookUrl(String url) {
-  final lower = url.toLowerCase();
-  return lower.contains('facebook.com') || lower.contains('fb.com') || lower.contains('fb.me');
+bool _hostMatches(String url, List<String> domains) {
+  final host = Uri.tryParse(url.trim())?.host.toLowerCase() ?? '';
+  if (host.isEmpty) return false;
+  return domains.any((d) => host == d || host.endsWith('.$d'));
 }
 
-bool _isYouTubeUrl(String url) {
-  final lower = url.toLowerCase();
-  return lower.contains('youtube.com') || lower.contains('youtu.be');
-}
+bool _isFacebookUrl(String url) => _hostMatches(url, const ['facebook.com', 'fb.com', 'fb.me']);
 
-bool _isInstagramUrl(String url) => url.toLowerCase().contains('instagram.com');
+bool _isYouTubeUrl(String url) => _hostMatches(url, const ['youtube.com', 'youtu.be']);
+
+bool _isInstagramUrl(String url) => _hostMatches(url, const ['instagram.com']);
 
 String _linkLabel(BuildContext context, String url) {
   if (_isFacebookUrl(url)) return context.tr('facebookPage');

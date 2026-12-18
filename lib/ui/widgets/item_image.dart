@@ -172,6 +172,11 @@ class _MediaImageViewState extends State<MediaImageView> {
       } else {
         unawaited((widget.urlEvictor ?? UrlImageCache.instance.evict)(widget.image.url));
       }
+    } else {
+      final id = widget.image.ownedMediaId;
+      if (id != null) {
+        (widget.cache ?? MediaCache.instance).evict(id);
+      }
     }
     _notifyError(false);
     setState(() {
