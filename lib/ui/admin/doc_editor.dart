@@ -3388,11 +3388,59 @@ class DocEditorState extends State<DocEditor> {
   String? _methodSnippet(_Row row) {
     final labelAr = row.text['labelAr']?.text ?? (row.values['labelAr']?.toString() ?? '');
     final labelEn = row.text['labelEn']?.text ?? (row.values['labelEn']?.toString() ?? '');
-    final val = row.text['value']?.text ?? (row.values['value']?.toString() ?? '');
+    final isolated = ltrIsolate(row.text['value']?.text ?? (row.values['value']?.toString() ?? ''));
     final label = context.pick(labelAr.trim(), labelEn.trim());
-    if (label.isNotEmpty && val.trim().isNotEmpty) return '$label · ${val.trim()}';
+    if (label.isNotEmpty && isolated.isNotEmpty) return '$label · $isolated';
     if (label.isNotEmpty) return label;
-    return val.trim();
+    return isolated;
+  }
+
+  String _collapsibleRowType(FieldDef f, _Row row) =>
+      f.key == 'methods' ? (row.values['type']?.toString() ?? '') : _blockTypeOf(row);
+
+  String _addObjectRowLabel(FieldDef f, int count) {
+    if (f.key == 'blocks') {
+      return context.tr('addBlockCount', {
+        'n': context.isAr ? toArabicDigits('$count') : '$count',
+        'max': context.isAr ? toArabicDigits('${f.maxRows}') : '${f.maxRows}',
+      });
+    }
+    return context.tr(f.key == 'methods' ? 'addMethod' : 'addRow');
+  }
+
+  Future<bool> _confirmRemoveMethod(_Row row) async {
+    final snippet = _methodSnippet(row) ?? '';
+    final typeLabel = choiceLabel(context, row.values['type']?.toString() ?? '');
+    final name = snippet.isNotEmpty
+        ? snippet
+        : (typeLabel.isNotEmpty ? typeLabel : context.tr('emptyBlockSnippet'));
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        key: const ValueKey('confirm-remove-method-dialog'),
+        title: Text(context.tr('confirmRemoveMethodTitle')),
+        content: Text(context.tr('confirmRemoveMethodBody', {'name': name})),
+        actions: [
+          TextButton(
+            key: const ValueKey('confirm-remove-method-cancel'),
+            style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Text(context.tr('cancel')),
+          ),
+          FilledButton(
+            key: const ValueKey('confirm-remove-method-ok'),
+            style: FilledButton.styleFrom(
+              minimumSize: const Size(48, 48),
+              backgroundColor: ctx.pal.alert,
+              foregroundColor: ctx.pal.onAlert,
+            ),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(context.tr('remove')),
+          ),
+        ],
+      ),
+    );
+    return confirmed == true;
   }
 
   String? _blockSnippet(_Row row) {
@@ -3508,6 +3556,14 @@ class DocEditorState extends State<DocEditor> {
         }
       }
     }
+    if (f.key == 'methods') {
+      final row = rows[index];
+      final confirmed = await _confirmRemoveMethod(row);
+      if (!confirmed || !mounted) return;
+      final currentRows = _rows[f.key];
+      if (currentRows == null || !currentRows.contains(row)) return;
+      index = currentRows.indexOf(row);
+    }
     if (!mounted) return;
     final removed = rows[index];
     setState(() {
@@ -3526,10 +3582,10 @@ class DocEditorState extends State<DocEditor> {
       _dirty = _computeDirty;
       _syncErrorSummaryAfterChange();
     });
-    if (f.key == 'blocks') {
+    if (f.key == 'blocks' || f.key == 'methods') {
       final restoreIdx = index;
       _showRemovalUndoSnack(
-        message: context.tr('blockRemovedUndo'),
+        message: context.tr(f.key == 'methods' ? 'methodRemovedUndo' : 'blockRemovedUndo'),
         onUndo: () => setState(() {
           final current = _rows[f.key];
           if (current == null || current.length >= f.maxRows) return;
@@ -3703,12 +3759,7 @@ class DocEditorState extends State<DocEditor> {
                                 borderRadius: BorderRadius.circular(10),
                               ),
                               child: Text(
-                                choiceLabel(
-                                  context,
-                                  f.key == 'methods'
-                                      ? (rows[i].values['type']?.toString() ?? '')
-                                      : _blockTypeOf(rows[i]),
-                                ),
+                                choiceLabel(context, _collapsibleRowType(f, rows[i])),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(fontSize: 12, color: context.pal.primary, fontWeight: FontWeight.w600),
@@ -3764,7 +3815,7 @@ class DocEditorState extends State<DocEditor> {
                                 onPressed: () => _removeObjectRow(f, i),
                               ),
                               IconButton(
-                                tooltip: context.tr('expandBlock'),
+                                tooltip: context.tr(f.key == 'methods' ? 'expandMethod' : 'expandBlock'),
                                 icon: const Icon(Icons.expand_more, size: 20),
                                 onPressed: () => setState(() => _expandedRow[f.key] = i),
                               ),
@@ -3806,7 +3857,7 @@ class DocEditorState extends State<DocEditor> {
                                   borderRadius: BorderRadius.circular(10),
                                 ),
                                 child: Text(
-                                  choiceLabel(context, _blockTypeOf(rows[i])),
+                                  choiceLabel(context, _collapsibleRowType(f, rows[i])),
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(fontSize: 12, color: context.pal.primary, fontWeight: FontWeight.w600),
@@ -3815,7 +3866,7 @@ class DocEditorState extends State<DocEditor> {
                             ),
                             const Spacer(),
                             IconButton(
-                              tooltip: context.tr('collapseBlock'),
+                              tooltip: context.tr(f.key == 'methods' ? 'collapseMethod' : 'collapseBlock'),
                               icon: const Icon(Icons.expand_less, size: 20),
                               onPressed: () => setState(() => _expandedRow[f.key] = null),
                             ),
@@ -4059,7 +4110,7 @@ class DocEditorState extends State<DocEditor> {
             onPressed: rows.length >= f.maxRows
                 ? null
                 : () {
-                    if (f.key == 'blocks') _flushPendingUndoDispose(hideSnack: true);
+                    if (f.key == 'blocks' || f.key == 'methods') _flushPendingUndoDispose(hideSnack: true);
                     setState(() {
                       rows.add(_Row.from(f.subFields, const {}, _markDirty, isNew: true));
                       if (f.collapsibleRows) {
@@ -4069,14 +4120,7 @@ class DocEditorState extends State<DocEditor> {
                     });
                   },
             icon: const Icon(Icons.add),
-            label: Text(
-              f.key == 'blocks'
-                  ? context.tr('addBlockCount', {
-                      'n': context.isAr ? toArabicDigits('${rows.length}') : '${rows.length}',
-                      'max': context.isAr ? toArabicDigits('${f.maxRows}') : '${f.maxRows}',
-                    })
-                  : context.tr('addRow'),
-            ),
+            label: Text(_addObjectRowLabel(f, rows.length)),
           ),
         ),
       ]),
