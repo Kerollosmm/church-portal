@@ -2333,12 +2333,6 @@ class _AdminsScreenState extends State<AdminsScreen> {
     registerAdminStrings();
     return Scaffold(
       backgroundColor: context.pal.background,
-      floatingActionButton: FloatingActionButton.extended(
-        heroTag: 'add-admin',
-        onPressed: () => _addDialog(context),
-        icon: const Icon(Icons.person_add_alt),
-        label: Text(context.tr('addAdmin')),
-      ),
       body: StreamBuilder<List<AdminDoc>>(
         // A new stream (another backend) gets a fresh StreamBuilder: a reused
         // one keeps the old backend's list while the new one loads.
@@ -2356,22 +2350,30 @@ class _AdminsScreenState extends State<AdminsScreen> {
           }
           if (!snap.hasData) return const Center(child: CircularProgressIndicator());
           final admins = [...snap.data!]..sort((a, b) => '${a.data['email']}'.compareTo('${b.data['email']}'));
-          return ListView(padding: const EdgeInsets.fromLTRB(12, 12, 12, 90), children: [
-            AdminScreenHeader(
-              title: context.tr('adminsTitle'),
-              help: context.tr('help_admins'),
-              padding: const EdgeInsets.fromLTRB(4, 4, 4, 10),
-            ),
-            Card(
-              color: context.pal.surfaceAlt,
-              child: Padding(
-                padding: const EdgeInsets.all(14),
-                child: Text(context.tr('adminsHelp'), style: const TextStyle(height: 1.6)),
+          return AdminMaxWidth(
+            child: ListView(padding: const EdgeInsets.fromLTRB(12, 12, 12, 32), children: [
+              AdminScreenHeader(
+                title: context.tr('adminsTitle'),
+                help: context.tr('help_admins'),
+                padding: const EdgeInsets.fromLTRB(4, 4, 4, 10),
+                trailing: FilledButton.icon(
+                  key: const Key('admin-add-admin'),
+                  onPressed: () => _addDialog(context),
+                  icon: const Icon(Icons.person_add_alt),
+                  label: Text(context.tr('addAdmin')),
+                ),
               ),
-            ),
-            const SizedBox(height: 8),
-            for (final a in admins) _tile(context, a),
-          ]);
+              Card(
+                color: context.pal.surfaceAlt,
+                child: Padding(
+                  padding: const EdgeInsets.all(14),
+                  child: Text(context.tr('adminsHelp'), style: const TextStyle(height: 1.6)),
+                ),
+              ),
+              const SizedBox(height: 8),
+              for (final a in admins) _tile(context, a),
+            ]),
+          );
         },
       ),
     );

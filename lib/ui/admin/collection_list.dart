@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
@@ -208,7 +207,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     onChanged: () {
       if (mounted) setState(() {});
     },
-    onBarChanged: (active) => active ? _cancelFabCooldown() : _startFabCooldown(),
+    onBarChanged: (active) => active ? _cancelUndoTapShield() : _startUndoTapShield(),
   );
   final Set<String> _togglingVisibility = {};
   final Map<String, bool> _optimisticVisible = {};
@@ -233,15 +232,10 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
   bool _bulkBusy = false;
   final FocusNode _selectAllFocusNode = FocusNode();
   static const _maxScheduleRefreshDelay = Duration(hours: 24);
-  Timer? _fabCooldownTimer;
+  Timer? _undoTapShieldTimer;
   Timer? _scheduleTimer;
   DateTime? _scheduledBoundaryUtc;
   bool _scheduledCapped = false;
-  late final _FabSnackHeightTracker _fabHeightTracker = _FabSnackHeightTracker(
-    onChanged: () => WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) setState(() {});
-    }),
-  );
 
   /// The list as last shown (slug uniqueness checks in the editor).
   List<AdminDoc> _lastDocs = const [];
@@ -348,7 +342,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
 
   @override
   void dispose() {
-    _fabCooldownTimer?.cancel();
+    _undoTapShieldTimer?.cancel();
     _cancelScheduleTimer();
     _featuresSub?.cancel();
     _hasDonationDoc.dispose();
@@ -391,24 +385,26 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     });
   }
 
-  bool get _isFabHeldElevated => _undo.hasActiveBar || _fabCooldownTimer != null;
-
   bool _isVisibleDoc(AdminDoc d) => _undo.isVisible(d);
 
-  void _startFabCooldown() {
-    _fabCooldownTimer?.cancel();
-    _fabCooldownTimer = Timer(const Duration(milliseconds: 650), () {
-      _fabCooldownTimer = null;
+  void _startUndoTapShield() {
+    _undoTapShieldTimer?.cancel();
+    _undoTapShieldTimer = Timer(const Duration(milliseconds: 650), () {
+      _undoTapShieldTimer = null;
       if (mounted) setState(() {});
     });
     if (mounted) setState(() {});
   }
 
-  void _cancelFabCooldown() {
-    _fabCooldownTimer?.cancel();
-    _fabCooldownTimer = null;
+  void _cancelUndoTapShield() {
+    _undoTapShieldTimer?.cancel();
+    _undoTapShieldTimer = null;
     if (mounted) setState(() {});
   }
+
+  bool get _isGridCollection => def.name == 'meetings' || def.name == 'liturgies';
+
+  double get _pageMaxWidth => _isGridCollection ? kAdminGridMaxWidth : kAdminMaxWidth;
 
   CollectionDef get def => widget.def;
 
@@ -447,35 +443,86 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
 
   ScaffoldMessengerState? get _messenger => _messengerKey.currentState ?? ScaffoldMessenger.maybeOf(context);
 
-  Widget _addFab(BuildContext context) => FloatingActionButton.extended(
-        heroTag: 'add-${def.id}',
-        onPressed: () {
-          if (def.name == 'pages') {
-            _openNewPageChooser(context);
-          } else if (def.name == 'donations') {
-            _openNewDonationChooser(context);
-          } else {
-            final extra = def.name == 'priests' && _priestFilter != PriestStatusFilter.all
-                ? <String, Object?>{'status': _priestFilter.name}
-                : const <String, Object?>{};
-            _openEditor(context, null, extraDefaults: extra);
-          }
-        },
+  void _onAddPressed(BuildContext context) {
+    if (def.name == 'pages') {
+      _openNewPageChooser(context);
+    } else if (def.name == 'donations') {
+      _openNewDonationChooser(context);
+    } else {
+      final extra = def.name == 'priests' && _priestFilter != PriestStatusFilter.all
+          ? <String, Object?>{'status': _priestFilter.name}
+          : const <String, Object?>{};
+      _openEditor(context, null, extraDefaults: extra);
+    }
+  }
+
+  Widget _addButton(BuildContext context) => FilledButton.icon(
+        key: Key('admin-add-${def.id}'),
+        onPressed: () => _onAddPressed(context),
         icon: const Icon(Icons.add),
         label: Text(context.tr('add')),
       );
 
-  Widget? _buildFab(BuildContext context) {
+  Widget? _buildHeaderAddAction(BuildContext context) {
     if (_selectionMode || _filter == ListFilter.deleted) return null;
     if (def.name == 'donations') {
       return ValueListenableBuilder<bool>(
         valueListenable: _hasDonationDoc,
         builder: (context, hasDoc, _) =>
-            (!_donationsLoaded || hasDoc) ? const SizedBox.shrink() : _addFab(context),
+            (!_donationsLoaded || hasDoc) ? const SizedBox.shrink() : _addButton(context),
       );
     }
-    return _addFab(context);
+    return _addButton(context);
   }
+
+  Widget _headerSliver(BuildContext context) {
+    final addAction = _buildHeaderAddAction(context);
+    if (!widget.showHeader && addAction == null) {
+      return const SliverToBoxAdapter(child: SizedBox.shrink());
+    }
+    return SliverToBoxAdapter(
+      child: AdminScreenHeader(
+        title: widget.showHeader ? context.pick(def.labelAr, def.labelEn) : '',
+        help: widget.showHeader ? context.pick(def.helpAr, def.helpEn) : '',
+        padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+        trailing: addAction,
+      ),
+    );
+  }
+
+  Widget _buildResponsiveDocsSliver(List<AdminDoc> docs, double bottomPad) => SliverPadding(
+        padding: EdgeInsets.fromLTRB(12, 4, 12, bottomPad),
+        sliver: SliverLayoutBuilder(
+          builder: (context, constraints) {
+            final avail = constraints.crossAxisExtent;
+            if (!_isGridCollection || avail < 640) {
+              return SliverList.builder(
+                itemCount: docs.length,
+                itemBuilder: (context, i) => _tile(context, docs[i]),
+              );
+            }
+            const spacing = 12.0;
+            final cols = avail >= 980 ? 3 : 2;
+            final itemW = ((avail - spacing * (cols - 1)) / cols).floorToDouble();
+            return SliverToBoxAdapter(
+              child: SizedBox(
+                key: ValueKey('admin-grid-${def.name}'),
+                width: avail,
+                child: Wrap(
+                  spacing: spacing,
+                  runSpacing: spacing,
+                  alignment: WrapAlignment.start,
+                  crossAxisAlignment: WrapCrossAlignment.start,
+                  children: [
+                    for (final d in docs)
+                      SizedBox(width: itemW, child: _tile(context, d, inGrid: true)),
+                  ],
+                ),
+              ),
+            );
+          },
+        ),
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -484,11 +531,6 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
       key: _messengerKey,
       child: Scaffold(
         backgroundColor: context.pal.background,
-        floatingActionButtonLocation: _UndoClearFabLocation(
-          holdElevated: _isFabHeldElevated,
-          tracker: _fabHeightTracker,
-        ),
-        floatingActionButton: _buildFab(context),
         body: Stack(
           children: [
             StreamBuilder<({int seq, List<AdminDoc> docs})>(
@@ -614,15 +656,10 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
                         for (final e in filteredTrashedEntries) (targetDef: entriesDef, doc: e),
                       ]..sort((a, b) => _compareTrashedDocs(a.doc, b.doc));
                       final bottomPad = _listBottomPadding(context);
-                      return CustomScrollView(slivers: [
-                        if (widget.showHeader)
-                          SliverToBoxAdapter(
-                            child: AdminScreenHeader(
-                              title: context.pick(def.labelAr, def.labelEn),
-                              help: context.pick(def.helpAr, def.helpEn),
-                              padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
-                            ),
-                          ),
+                      return AdminMaxWidth(
+                        maxWidth: _pageMaxWidth,
+                        child: CustomScrollView(slivers: [
+                          _headerSliver(context),
                         SliverToBoxAdapter(
                           child: _toolbar(
                             context,
@@ -659,7 +696,8 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
                               ),
                             ),
                           ),
-                      ]);
+                      ]),
+                      );
                     }
                     final unsoftEntries = rawEntries.where(_isVisibleDoc).toList();
                     final unsoftPages = rawPages.where(_isVisibleDoc).toList();
@@ -788,15 +826,10 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
                           children: [
                             if (_selectionMode) _selectionBar(context, shownCats),
                             Expanded(
-                              child: CustomScrollView(slivers: [
-                                if (widget.showHeader)
-                                  SliverToBoxAdapter(
-                                    child: AdminScreenHeader(
-                                      title: context.pick(def.labelAr, def.labelEn),
-                                      help: context.pick(def.helpAr, def.helpEn),
-                                      padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
-                                    ),
-                                  ),
+                              child: AdminMaxWidth(
+                                maxWidth: _pageMaxWidth,
+                                child: CustomScrollView(slivers: [
+                                  _headerSliver(context),
                                 SliverToBoxAdapter(
                                   child: _toolbar(
                                     context,
@@ -828,6 +861,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
                                   ),
                                 ),
                               ]),
+                              ),
                             ),
                           ],
                         ),
@@ -863,15 +897,10 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
                 children: [
                   if (_selectionMode) _selectionBar(context, docs),
                   Expanded(
-                    child: CustomScrollView(slivers: [
-                      if (widget.showHeader)
-                        SliverToBoxAdapter(
-                          child: AdminScreenHeader(
-                            title: context.pick(def.labelAr, def.labelEn),
-                            help: context.pick(def.helpAr, def.helpEn),
-                            padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
-                          ),
-                        ),
+                    child: AdminMaxWidth(
+                      maxWidth: _pageMaxWidth,
+                      child: CustomScrollView(slivers: [
+                        _headerSliver(context),
                       SliverToBoxAdapter(
                         child: _toolbar(
                           context,
@@ -917,14 +946,9 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
                           ),
                         )
                       else
-                        SliverPadding(
-                          padding: EdgeInsets.fromLTRB(12, 4, 12, bottomPad),
-                          sliver: SliverList.builder(
-                            itemCount: docs.length,
-                            itemBuilder: (context, i) => _tile(context, docs[i]),
-                          ),
-                        ),
+                        _buildResponsiveDocsSliver(docs, bottomPad),
                     ]),
+                    ),
                   ),
                 ],
               ),
@@ -932,12 +956,12 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
           );
         },
       ),
-            if (_fabCooldownTimer != null && !_undo.hasActiveBar)
+            if (_undoTapShieldTimer != null && !_undo.hasActiveBar)
               Positioned(
                 left: 0,
                 right: 0,
                 bottom: 0,
-                height: _fabHeightTracker.lastUndoSnackHeight,
+                height: 112,
                 child: GestureDetector(
                   key: const Key('undo-vacated-tap-shield'),
                   behavior: HitTestBehavior.opaque,
@@ -1340,15 +1364,9 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
   }
 
   double _listBottomPadding(BuildContext context) {
-    final scale = MediaQuery.textScalerOf(context).scale(1.0).clamp(1.0, 2.5);
     final safeBottom = MediaQuery.paddingOf(context).bottom;
-    final undoClearance = (_undo.hasActiveBar || _fabCooldownTimer != null)
-        ? _fabHeightTracker.lastUndoSnackHeight + _UndoClearFabLocation.undoGap
-        : 0.0;
-    // Extended FAB starts at 56 px + 16 px Scaffold margin and grows with text scale;
-    // keep the last card's footer actions completely clear above it (and above
-    // the elevated Undo FAB when a SnackBar or post-close cooldown is active).
-    return 104 + (scale - 1.0) * 32 + safeBottom + undoClearance;
+    final undoClearance = _undo.hasActiveBar ? 112.0 : 0.0;
+    return 32 + safeBottom + undoClearance;
   }
 
   Widget _visibilityButton(
@@ -1797,7 +1815,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     ]);
   }
 
-  Widget _tile(BuildContext context, AdminDoc d, {int? dragIndex, List<AdminDoc>? docs}) {
+  Widget _tile(BuildContext context, AdminDoc d, {int? dragIndex, List<AdminDoc>? docs, bool inGrid = false}) {
     final hidden = def.hasVisible ? _effectiveHidden(d) : d.data['visible'] == false;
     final unconfirmed = d.data['sample'] == true;
     final stopped = d.data.containsKey('active') && d.data['active'] == false;
@@ -1842,7 +1860,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     final selected = _selectionMode && _selectedIds.contains(d.id);
     return Card(
       key: ValueKey(d.id),
-      margin: const EdgeInsets.only(bottom: 8),
+      margin: inGrid ? EdgeInsets.zero : const EdgeInsets.only(bottom: 8),
       color: hidden ? context.pal.surfaceAlt.withValues(alpha: 0.7) : context.pal.surface,
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         _splitActionRow(
@@ -3193,52 +3211,6 @@ String? itemPublicPathFor(CollectionDef def, String id, Map<String, dynamic> dat
 /// First `order` value minus 10 for [def]'s reorder (BUG-13).
 int reorderBase(CollectionDef def, {String? status}) =>
     (def.id == 'departedPriests' || status == 'departed') ? 1000 : 0;
-
-class _FabSnackHeightTracker {
-  final VoidCallback? onChanged;
-  double lastUndoSnackHeight = 64.0;
-  _FabSnackHeightTracker({this.onChanged});
-}
-
-/// Places the "Add" FAB at standard `endFloat` normally, and elevates it with a
-/// clear 48 px vertical gap above an active Undo SnackBar. Holds that elevated
-/// clearance across SnackBar swaps and during a 650 ms post-close cooldown so
-/// stray follow-up taps aimed at the vacated Undo button never hit the FAB.
-class _UndoClearFabLocation extends StandardFabLocation with FabEndOffsetX, FabFloatOffsetY {
-  final bool holdElevated;
-  final _FabSnackHeightTracker tracker;
-  const _UndoClearFabLocation({required this.holdElevated, required this.tracker});
-
-  static const double undoGap = 48.0;
-
-  @override
-  double getOffsetY(ScaffoldPrelayoutGeometry scaffoldGeometry, double adjustment) {
-    final baseY = super.getOffsetY(scaffoldGeometry, adjustment);
-    if (!holdElevated) return baseY;
-    final snackH = scaffoldGeometry.snackBarSize.height;
-    if (snackH > 0.0) {
-      final nextH = math.max(snackH, 56.0);
-      if ((nextH - tracker.lastUndoSnackHeight).abs() > 0.5) {
-        tracker.lastUndoSnackHeight = nextH;
-        tracker.onChanged?.call();
-      }
-    }
-    final fabH = scaffoldGeometry.floatingActionButtonSize.height;
-    final effectiveSnackH = math.max(snackH, tracker.lastUndoSnackHeight);
-    final desiredY = scaffoldGeometry.contentBottom - effectiveSnackH - fabH - undoGap;
-    final minY = scaffoldGeometry.contentTop + kFloatingActionButtonMargin;
-    return math.max(minY, math.min(baseY, desiredY));
-  }
-
-  @override
-  bool operator ==(Object other) =>
-      other is _UndoClearFabLocation &&
-      other.holdElevated == holdElevated &&
-      identical(other.tracker, tracker);
-
-  @override
-  int get hashCode => Object.hash(holdElevated, identityHashCode(tracker));
-}
 
 class _Tag extends StatelessWidget {
   final String text;

@@ -71,7 +71,7 @@ void main() {
       expect(repo.reorderCalls.last.base, 1000);
 
       // Adding under departed filter defaults status to 'departed' on save.
-      await tester.tap(find.byType(FloatingActionButton));
+      await tester.tap(find.byKey(const ValueKey('admin-add-priests')));
       await tester.pumpAndSettle();
       await tester.enterText(find.byKey(const ValueKey('field-name')), 'أبونا يوسف');
       await tester.tap(find.byKey(const Key('editor-save')));
@@ -538,10 +538,8 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
-      await tester.drag(find.byType(CustomScrollView), const Offset(0, -400));
-      await tester.pumpAndSettle();
-
       final btn = find.byKey(const ValueKey('visibility-p1'));
+      await tester.scrollUntilVisible(btn, 200, scrollable: find.byType(Scrollable).first);
       await tester.ensureVisible(btn);
       await tester.pumpAndSettle();
       final idleSize = tester.getSize(btn);

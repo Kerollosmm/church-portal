@@ -1352,7 +1352,7 @@ void main() {
       final repo = _SaveBackend();
       await tester.pumpWidget(_adminApp(CollectionListScreen(repo: repo, def: collectionById('saints')!)));
       await tester.pumpAndSettle();
-      await tester.tap(find.byType(FloatingActionButton));
+      await tester.tap(find.byKey(const ValueKey('admin-add-saints')));
       await tester.pumpAndSettle();
       await tester.enterText(find.byKey(const ValueKey('field-nameAr')), 'القديس');
       await tester.tap(find.byKey(const ValueKey('group-media')));
@@ -1933,6 +1933,16 @@ void main() {
 
           // Single delete: SnackBar + Undo button must fit 320px without FAB overlap.
           final del1 = find.byKey(const ValueKey('delete-s1'));
+          await tester.scrollUntilVisible(
+            del1,
+            150,
+            scrollable: find
+                .descendant(
+                  of: find.descendant(of: find.byType(CollectionListScreen), matching: find.byType(CustomScrollView)).first,
+                  matching: find.byType(Scrollable),
+                )
+                .first,
+          );
           await tester.ensureVisible(del1);
           await tester.pumpAndSettle();
           await tester.tap(del1);
@@ -1943,21 +1953,17 @@ void main() {
 
           final snackFinder = find.byType(SnackBar);
           final actionFinder = find.byType(SnackBarAction);
-          final fabFinder = find.byType(FloatingActionButton);
           expect(snackFinder, findsOneWidget);
           expect(actionFinder, findsOneWidget);
-          expect(fabFinder, findsOneWidget);
+          expect(find.byType(FloatingActionButton), findsNothing);
 
           final snackRect = tester.getRect(snackFinder);
           final actionRect = tester.getRect(actionFinder);
-          final fabRect = tester.getRect(fabFinder);
           expect(snackRect.left, greaterThanOrEqualTo(0));
           expect(snackRect.right, lessThanOrEqualTo(320));
           expect(snackRect.bottom, lessThanOrEqualTo(640));
           expect(actionRect.left, greaterThanOrEqualTo(0));
           expect(actionRect.right, lessThanOrEqualTo(320));
-          expect(fabRect.overlaps(actionRect), isFalse);
-          expect(fabRect.overlaps(snackRect), isFalse);
 
           // Tapping Undo works cleanly without being intercepted by FAB.
           await tester.tap(actionFinder);
@@ -1984,13 +1990,11 @@ void main() {
 
           final multiSnackRect = tester.getRect(snackFinder);
           final multiActionRect = tester.getRect(actionFinder);
-          final multiFabRect = tester.getRect(fabFinder);
           expect(multiSnackRect.left, greaterThanOrEqualTo(0));
           expect(multiSnackRect.right, lessThanOrEqualTo(320));
           expect(multiActionRect.left, greaterThanOrEqualTo(0));
           expect(multiActionRect.right, lessThanOrEqualTo(320));
-          expect(multiFabRect.overlaps(multiActionRect), isFalse);
-          expect(multiFabRect.overlaps(multiSnackRect), isFalse);
+          expect(find.byType(FloatingActionButton), findsNothing);
 
           await tester.tap(actionFinder);
           await tester.pumpAndSettle();
@@ -2041,24 +2045,19 @@ void main() {
           await tester.pumpAndSettle();
 
           final lastDelete = find.byKey(const ValueKey('delete-s8'));
-          final fab = find.byType(FloatingActionButton);
           expect(lastDelete, findsOneWidget);
-          expect(fab, findsOneWidget);
+          expect(find.byType(FloatingActionButton), findsNothing);
 
           final deleteRect = tester.getRect(lastDelete);
-          final fabRect = tester.getRect(fab);
-          expect(fabRect.overlaps(deleteRect), isFalse);
-          expect(deleteRect.bottom, lessThanOrEqualTo(fabRect.top - 4));
+          expect(deleteRect.bottom, lessThanOrEqualTo(640));
 
-          // Tapping the last card's delete button works directly and keeps FAB above SnackBar.
+          // Tapping the last card's delete button works directly and shows SnackBar cleanly.
           await tester.tap(lastDelete);
           await tester.pumpAndSettle();
           await tester.tap(find.byKey(const ValueKey('confirm-ok')));
           await tester.pumpAndSettle();
           final snackRect = tester.getRect(find.byType(SnackBar));
-          final elevatedFabRect = tester.getRect(fab);
-          expect(elevatedFabRect.overlaps(snackRect), isFalse);
-          expect(elevatedFabRect.bottom, lessThanOrEqualTo(snackRect.top));
+          expect(snackRect.bottom, lessThanOrEqualTo(640));
 
           // Also verify categories (_categoryTile / _categoriesBody) bottom padding clears FAB.
           final catRepo = _ListBackend(
@@ -2098,10 +2097,9 @@ void main() {
           await tester.pumpAndSettle();
           final lastCatDelete = find.byKey(const ValueKey('delete-cat6'));
           expect(lastCatDelete, findsOneWidget);
+          expect(find.byType(FloatingActionButton), findsNothing);
           final catDeleteRect = tester.getRect(lastCatDelete);
-          final catFabRect = tester.getRect(fab);
-          expect(catFabRect.overlaps(catDeleteRect), isFalse);
-          expect(catDeleteRect.bottom, lessThanOrEqualTo(catFabRect.top - 16));
+          expect(catDeleteRect.bottom, lessThanOrEqualTo(640));
         });
       }
     });

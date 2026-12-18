@@ -176,7 +176,7 @@ void main() {
           findsOneWidget);
     });
 
-    testWidgets('saint card style is a portrait cover showing the whole picture (contain)', (tester) async {
+    testWidgets('saint card style is a portrait cover with clean BoxFit.cover and portrait alignment', (tester) async {
       await _size(tester, 600);
       await tester.pumpWidget(_app(SizedBox(width: 360, child: SaintCard(_saint('m', image: true)))));
       await tester.pumpAndSettle();
@@ -185,7 +185,10 @@ void main() {
       final s = tester.getSize(cover);
       expect(s.height, greaterThan(s.width)); // portrait
       final views = tester.widgetList<MediaImageView>(find.descendant(of: cover, matching: find.byType(MediaImageView)));
-      expect(views.map((i) => i.fit), containsAll([BoxFit.contain, BoxFit.cover])); // picture + blurred fill
+      expect(views, hasLength(1));
+      expect(views.single.fit, BoxFit.cover);
+      expect(views.single.alignment, kPortraitAlignment);
+      expect(find.descendant(of: cover, matching: find.byType(ImageFiltered)), findsNothing);
     });
 
     testWidgets('images switched off: no cover, no avatar, cards look as before', (tester) async {

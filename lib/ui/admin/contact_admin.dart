@@ -378,7 +378,8 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
     final full = cats.length >= contactMaxCategories;
     return Form(
       key: _form,
-      child: ListView(padding: const EdgeInsets.fromLTRB(12, 12, 12, 96), children: [
+      child: AdminMaxWidth(
+        child: ListView(padding: const EdgeInsets.fromLTRB(12, 12, 12, 96), children: [
         AdminScreenHeader(
           title: context.tr('contactCatsTitle'),
           help: context.tr('help_contactCats'),
@@ -404,6 +405,7 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
           ),
         ),
       ]),
+      ),
     );
   }
 

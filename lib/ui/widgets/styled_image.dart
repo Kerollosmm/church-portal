@@ -1,5 +1,3 @@
-import 'dart:ui' show ImageFilter;
-
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -20,8 +18,13 @@ String resolveImageStyle(WidgetRef ref, String collection, String itemStyle) =>
 MediaImage? _shown(WidgetRef ref, MediaImage? image) =>
     image != null && ref.watch(featuresProvider.select((f) => f.showImages)) ? image : null;
 
-/// Saints' and priests' "card" images are portraits (tall icons / photos).
+/// Saints' and priests' "card" images are tall portraits (4:5 aspect ratio).
 bool _portrait(String collection) => collection == 'saints' || collection == 'priests';
+
+/// Collections whose photos commonly feature people/faces and should align
+/// toward the top so heads are never clipped by [BoxFit.cover].
+bool _usesPortraitAlignment(String collection) =>
+    _portrait(collection) || collection == 'meetings';
 
 /// Cover at the top of a card for the `card` and `banner` styles. Renders
 /// nothing (zero size, no gap) for `avatar`, a missing image or images off,
@@ -49,6 +52,7 @@ class CardCover extends ConsumerWidget {
     final img = _shown(ref, image);
     final style = resolveImageStyle(ref, collection, itemStyle);
     if (img == null || style == ImageStyles.avatar) return const SizedBox.shrink();
+    final align = _usesPortraitAlignment(collection) ? kPortraitAlignment : Alignment.center;
     if (style == ImageStyles.banner) {
       return FittedCover(
         key: const Key('cardBanner'),
@@ -58,6 +62,7 @@ class CardCover extends ConsumerWidget {
         maxHeight: 240,
         radius: 0,
         enlargeOnTap: enlargeOnTap,
+        alignment: align,
       );
     }
     final portrait = _portrait(collection);
@@ -71,7 +76,7 @@ class CardCover extends ConsumerWidget {
         maxHeight: portrait ? 360 : 280,
         radius: 14,
         enlargeOnTap: enlargeOnTap,
-        alignment: portrait ? kPortraitAlignment : Alignment.center,
+        alignment: align,
       ),
     );
   }
@@ -113,7 +118,7 @@ class CardLead extends ConsumerWidget {
                 size: size,
                 label: label,
                 enlargeOnTap: enlargeOnTap,
-                alignment: _portrait(collection) ? kPortraitAlignment : Alignment.center,
+                alignment: _usesPortraitAlignment(collection) ? kPortraitAlignment : Alignment.center,
               )
             : null;
     if (lead == null) return const SizedBox.shrink();
@@ -165,9 +170,9 @@ class HaloAvatar extends ConsumerWidget {
   }
 }
 
-/// The whole picture, never cropped: shown with `contain` over a blurred,
-/// theme-aware toned copy of itself that fills the frame. The frame keeps
-/// [aspectRatio] up to [maxHeight].
+/// Clean framed cover image rendered with [BoxFit.cover] and [alignment]
+/// (e.g. [kPortraitAlignment] for portraits so faces/heads are never clipped)
+/// without blurred side-fill. The frame keeps [aspectRatio] up to [maxHeight].
 class FittedCover extends ConsumerWidget {
   final MediaImage image;
   final String label;
@@ -192,11 +197,9 @@ class FittedCover extends ConsumerWidget {
     final loader = ref.watch(mediaRepositoryProvider)?.load;
     final alt = imageAltFor(image.alt, label, english: !context.isAr);
     final pal = context.pal;
-    final fill = ColoredBox(color: pal.surfaceAlt);
     final dpr = MediaQuery.devicePixelRatioOf(context);
     final viewportW = MediaQuery.sizeOf(context).width.clamp(200.0, 960.0);
     final coverCacheW = (viewportW * dpr).round().clamp(1, 1280);
-    final backdropFilter = pal.dark ? kSombreArtFilter : const ColorFilter.matrix(_sepia);
     return EnlargeableImage(
       image: image,
       loader: loader,
@@ -206,53 +209,29 @@ class FittedCover extends ConsumerWidget {
       builder: (context, onErrorChanged) {
         // AspectRatio (not LayoutBuilder) so the cover also works inside
         // IntrinsicHeight (the meetings timeline): height = width / ratio, capped
-        // at maxHeight (contain keeps the whole picture visible either way).
+        // at maxHeight.
         final framed = ConstrainedBox(
           constraints: BoxConstraints(maxHeight: maxHeight),
           child: AspectRatio(
             aspectRatio: aspectRatio,
-            child: Stack(fit: StackFit.expand, children: [
-              // Blurred, theme-aware backdrop (decorative).
-              ExcludeSemantics(
-                child: ImageFiltered(
-                  imageFilter: ImageFilter.blur(sigmaX: 18, sigmaY: 18, tileMode: TileMode.clamp),
-                  child: ColorFiltered(
-                    colorFilter: backdropFilter,
-                    child: MediaImageView(
-                      image: image,
-                      loader: loader,
-                      fit: BoxFit.cover,
-                      alignment: alignment,
-                      placeholder: fill,
-                      keyed: false,
-                      cacheWidth: 96,
-                    ),
-                  ),
-                ),
+            child: MediaImageView(
+              image: image,
+              loader: loader,
+              fit: BoxFit.cover,
+              alignment: alignment,
+              semanticLabel: alt,
+              cacheWidth: coverCacheW,
+              showRetryOnError: true,
+              onErrorChanged: onErrorChanged,
+              placeholder: Container(
+                key: const Key('coverLoadingPlaceholder'),
+                color: pal.surfaceAlt,
+                alignment: Alignment.center,
+                child: Icon(Icons.image_outlined, size: 32, color: pal.muted.withValues(alpha: 0.75)),
               ),
-              DecoratedBox(
-                decoration: BoxDecoration(color: pal.background.withValues(alpha: pal.dark ? 0.35 : 0.2)),
-              ),
-              MediaImageView(
-                image: image,
-                loader: loader,
-                fit: BoxFit.contain,
-                alignment: alignment,
-                semanticLabel: alt,
-                cacheWidth: coverCacheW,
-                showRetryOnError: true,
-                onErrorChanged: onErrorChanged,
-                placeholder: Container(
-                  key: const Key('coverLoadingPlaceholder'),
-                  color: pal.surfaceAlt,
-                  alignment: Alignment.center,
-                  child: Icon(Icons.image_outlined, size: 32, color: pal.muted.withValues(alpha: 0.75)),
-                ),
-              ),
-            ]),
+            ),
           ),
         );
-        // Always clipped: the blurred backdrop would otherwise bleed past the frame.
         return radius == 0 ? ClipRect(child: framed) : ClipRRect(borderRadius: BorderRadius.circular(radius), child: framed);
       },
     );
@@ -260,7 +239,7 @@ class FittedCover extends ConsumerWidget {
 }
 
 /// Image on an item's detail page, in the item's display style: a large
-/// halo for `avatar`, the whole picture for `card`, full width for `banner`.
+/// halo for `avatar`, the framed portrait/card cover for `card`, full width for `banner`.
 class DetailCover extends StatelessWidget {
   final String style;
   final MediaImage image;
@@ -290,11 +269,3 @@ class DetailCover extends StatelessWidget {
     };
   }
 }
-
-// Classic sepia matrix, softened (decorative backdrop only).
-const List<double> _sepia = [
-  0.393, 0.769, 0.189, 0, 0, //
-  0.349, 0.686, 0.168, 0, 0, //
-  0.272, 0.534, 0.131, 0, 0, //
-  0, 0, 0, 1, 0, //
-];

@@ -104,15 +104,38 @@ class _EducationPageState extends ConsumerState<EducationPage> {
     final title = section.isOther ? context.tr('otherStages') : context.pick(section.labelAr, section.labelEn);
     return [
       SectionTitle(title, key: Key('educationHeader-${section.key}'), icon: _groupIcon(section.key)),
-      for (var i = 0; i < section.meetings.length; i++)
-        HighlightTarget(
-          highlighted: widget.highlightId != null && widget.highlightId == section.meetings[i].id,
-          child: _TimelineItem(
-            meeting: section.meetings[i],
-            isLast: i == section.meetings.length - 1,
-            todayWeekday: todayWeekday,
-          ),
-        ),
+      LayoutBuilder(
+        builder: (context, constraints) {
+          if (constraints.maxWidth >= 600) {
+            return ResponsiveGrid(
+              key: Key('educationGrid-${section.key}'),
+              minItemWidth: 300,
+              maxColumns: 3,
+              children: [
+                for (final m in section.meetings)
+                  HighlightTarget(
+                    highlighted: widget.highlightId != null && widget.highlightId == m.id,
+                    child: _MeetingCard(meeting: m, todayWeekday: todayWeekday),
+                  ),
+              ],
+            );
+          }
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (var i = 0; i < section.meetings.length; i++)
+                HighlightTarget(
+                  highlighted: widget.highlightId != null && widget.highlightId == section.meetings[i].id,
+                  child: _TimelineItem(
+                    meeting: section.meetings[i],
+                    isLast: i == section.meetings.length - 1,
+                    todayWeekday: todayWeekday,
+                  ),
+                ),
+            ],
+          );
+        },
+      ),
     ];
   }
 
@@ -157,13 +180,52 @@ class _EducationPageState extends ConsumerState<EducationPage> {
   }
 }
 
-class _TimelineItem extends ConsumerWidget {
+class _TimelineItem extends StatelessWidget {
   final Meeting meeting;
   final bool isLast;
 
   /// ISO weekday (1-7) of "today" in Cairo.
   final int todayWeekday;
   const _TimelineItem({required this.meeting, required this.isLast, required this.todayWeekday});
+
+  @override
+  Widget build(BuildContext context) => IntrinsicHeight(
+        child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          ExcludeSemantics(
+            child: SizedBox(
+              width: 28,
+              child: Column(children: [
+                const SizedBox(height: 18),
+                Container(
+                  width: 14,
+                  height: 14,
+                  decoration: BoxDecoration(
+                    color: context.pal.ornament,
+                    shape: BoxShape.circle,
+                    border: Border.all(color: context.pal.primary, width: 2),
+                  ),
+                ),
+                if (!isLast) Expanded(child: Container(width: 2, color: context.pal.ornament.withValues(alpha: 0.5))),
+              ]),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: _MeetingCard(meeting: meeting, todayWeekday: todayWeekday),
+            ),
+          ),
+        ]),
+      );
+}
+
+class _MeetingCard extends ConsumerWidget {
+  final Meeting meeting;
+
+  /// ISO weekday (1-7) of "today" in Cairo.
+  final int todayWeekday;
+  const _MeetingCard({required this.meeting, required this.todayWeekday});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -205,104 +267,76 @@ class _TimelineItem extends ConsumerWidget {
         location: context.pick(m.hallAr, m.hallEn), path: detail ?? '/church-education', highlightId: detail == null ? m.id : null, english: !context.isAr,
       ),
     );
-    return IntrinsicHeight(
-      child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        ExcludeSemantics(
-          child: SizedBox(
-            width: 28,
-            child: Column(children: [
-              const SizedBox(height: 18),
-              Container(
-                width: 14,
-                height: 14,
-                decoration: BoxDecoration(
-                  color: context.pal.ornament,
-                  shape: BoxShape.circle,
-                  border: Border.all(color: context.pal.primary, width: 2),
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      child: DetailTapArea(
+        path: detail,
+        onLongPress: () => showEventCardMenu(context, title: name, calendar: calendarData, onShare: shareMeeting),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          CardCover(
+              collection: 'meetings', itemStyle: m.imageStyle, image: m.image, label: name, enlargeOnTap: detail == null),
+          Padding(
+            padding: const EdgeInsets.all(Space.card),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              // Wrap (not Row + Spacer): long stage names and the badges move
+              // to the next line on narrow screens instead of overflowing.
+              Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                if (label != null) Pill(context.pick(label[0], label[1]), color: context.pal.primary),
+                if (m.weekday == todayWeekday) Pill(context.tr('today'), icon: Icons.today_rounded),
+              ]),
+              const SizedBox(height: Space.s),
+              Row(children: [
+                CardLead(
+                    collection: 'meetings', itemStyle: m.imageStyle, image: m.image, label: name, enlargeOnTap: detail == null),
+                Expanded(child: Text(name, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16))),
+              ]),
+              if (m.weekday != null || m.start.isNotEmpty) const SizedBox(height: Space.s),
+              if (m.weekday != null)
+                Text(weekdayLabel(context, m.weekday),
+                    style: TextStyle(color: context.pal.goldText, fontWeight: FontWeight.w800)),
+              TimeRangeText(m.start, m.end),
+              const SizedBox(height: Space.xs),
+              IconLine(Icons.meeting_room_outlined, context.pick(m.hallAr, m.hallEn)),
+              IconLine(Icons.info_outline, m.notes),
+              // Speaker, topic, venue, audience, PDF link (ADR-041); the
+              // venue pill only when no free-text hall is shown.
+              ProgramDetails(m.program, showVenue: m.hallAr.isEmpty && m.hallEn.isEmpty),
+              if (socials && (m.facebookUrl.isNotEmpty || m.whatsappUrl.isNotEmpty)) ...[
+                const SizedBox(height: 8),
+                Wrap(spacing: 8, runSpacing: 8, children: [
+                  if (m.facebookUrl.isNotEmpty)
+                    ActionChipButton(
+                        icon: Icons.facebook,
+                        label: context.tr('facebook'),
+                        semanticLabel: actionSemanticLabel(context.tr('facebook'), name),
+                        color: facebookBlue,
+                        onTap: () => openUrl(m.facebookUrl)),
+                  if (m.whatsappUrl.isNotEmpty)
+                    ActionChipButton(
+                        icon: Icons.chat_rounded,
+                        label: context.tr('whatsapp'),
+                        semanticLabel: actionSemanticLabel(context.tr('whatsapp'), name),
+                        color: whatsappGreen,
+                        onTap: () => openUrl(m.whatsappUrl)),
+                ]),
+              ],
+              if (showRemind)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: RemindMeButton(
+                    eventKey: EventKey.meeting(m.id),
+                    title: {'ar': m.nameAr, 'en': m.nameEn},
+                    startsAt: nextStart,
+                    endsAt: calendarEndsAt(nextStart, startMinutes: startMin!, endMinutes: parseHm(m.end)),
+                    recurring: true,
+                    recurUntil: m.validUntil,
+                  ),
                 ),
-              ),
-              if (!isLast) Expanded(child: Container(width: 2, color: context.pal.ornament.withValues(alpha: 0.5))),
+              if (detail != null) DetailsLink(path: detail, title: name, id: m.id),
             ]),
           ),
-        ),
-        const SizedBox(width: 8),
-        Expanded(
-          child: Padding(
-            padding: const EdgeInsets.only(bottom: 12),
-            child: Card(
-              clipBehavior: Clip.antiAlias,
-              child: DetailTapArea(
-                path: detail,
-                onLongPress: () => showEventCardMenu(context, title: name, calendar: calendarData, onShare: shareMeeting),
-                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                  CardCover(
-                      collection: 'meetings', itemStyle: m.imageStyle, image: m.image, label: name, enlargeOnTap: detail == null),
-                  Padding(
-                padding: const EdgeInsets.all(Space.card),
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  // Wrap (not Row + Spacer): long stage names and the badges move
-                  // to the next line on narrow screens instead of overflowing.
-                  Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
-                    if (label != null) Pill(context.pick(label[0], label[1]), color: context.pal.primary),
-                    if (m.weekday == todayWeekday) Pill(context.tr('today'), icon: Icons.today_rounded),
-                  ]),
-                  const SizedBox(height: Space.s),
-                  Row(children: [
-                    CardLead(
-                        collection: 'meetings', itemStyle: m.imageStyle, image: m.image, label: name, enlargeOnTap: detail == null),
-                    Expanded(child: Text(name, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16))),
-                  ]),
-                  if (m.weekday != null || m.start.isNotEmpty) const SizedBox(height: Space.s),
-                  if (m.weekday != null)
-                    Text(weekdayLabel(context, m.weekday),
-                        style: TextStyle(color: context.pal.goldText, fontWeight: FontWeight.w800)),
-                  TimeRangeText(m.start, m.end),
-                  const SizedBox(height: Space.xs),
-                  IconLine(Icons.meeting_room_outlined, context.pick(m.hallAr, m.hallEn)),
-                  IconLine(Icons.info_outline, m.notes),
-                  // Speaker, topic, venue, audience, PDF link (ADR-041); the
-                  // venue pill only when no free-text hall is shown.
-                  ProgramDetails(m.program, showVenue: m.hallAr.isEmpty && m.hallEn.isEmpty),
-                  if (socials && (m.facebookUrl.isNotEmpty || m.whatsappUrl.isNotEmpty)) ...[
-                    const SizedBox(height: 8),
-                    Wrap(spacing: 8, runSpacing: 8, children: [
-                      if (m.facebookUrl.isNotEmpty)
-                        ActionChipButton(
-                            icon: Icons.facebook,
-                            label: context.tr('facebook'),
-                            semanticLabel: actionSemanticLabel(context.tr('facebook'), name),
-                            color: facebookBlue,
-                            onTap: () => openUrl(m.facebookUrl)),
-                      if (m.whatsappUrl.isNotEmpty)
-                        ActionChipButton(
-                            icon: Icons.chat_rounded,
-                            label: context.tr('whatsapp'),
-                            semanticLabel: actionSemanticLabel(context.tr('whatsapp'), name),
-                            color: whatsappGreen,
-                            onTap: () => openUrl(m.whatsappUrl)),
-                    ]),
-                  ],
-                  if (showRemind)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 8),
-                      child: RemindMeButton(
-                        eventKey: EventKey.meeting(m.id),
-                        title: {'ar': m.nameAr, 'en': m.nameEn},
-                        startsAt: nextStart,
-                        endsAt: calendarEndsAt(nextStart, startMinutes: startMin!, endMinutes: parseHm(m.end)),
-                        recurring: true,
-                        recurUntil: m.validUntil,
-                      ),
-                    ),
-                  if (detail != null) DetailsLink(path: detail, title: name, id: m.id),
-                ]),
-              ),
-                ]),
-              ),
-            ),
-          ),
-        ),
-      ]),
+        ]),
+      ),
     );
   }
 }

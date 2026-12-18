@@ -731,7 +731,7 @@ void main() {
       await tester.pumpAndSettle();
 
       // Add Admin dialog uses localized Email label in Arabic
-      await tester.tap(find.byType(FloatingActionButton));
+      await tester.tap(find.byKey(const ValueKey('admin-add-admin')));
       await tester.pumpAndSettle();
       expect(find.text('البريد الإلكتروني *'), findsOneWidget);
       expect(find.text('Email *'), findsNothing);

@@ -67,6 +67,7 @@ class PageBody extends StatefulWidget {
   final Widget? header;
   final double? cacheExtent;
   final bool eager;
+  final double maxContentWidth;
   final ScrollViewKeyboardDismissBehavior keyboardDismissBehavior;
   const PageBody({
     super.key,
@@ -74,6 +75,7 @@ class PageBody extends StatefulWidget {
     this.header,
     this.cacheExtent,
     this.eager = false,
+    this.maxContentWidth = kMaxContentWidth,
     this.keyboardDismissBehavior = ScrollViewKeyboardDismissBehavior.onDrag,
   });
 
@@ -127,7 +129,7 @@ class _PageBodyState extends State<PageBody> {
     final pad = MediaQuery.sizeOf(context).width < 600 ? 16.0 : 24.0;
     final h = widget.header;
     final sid = h is CustomizablePageHeader ? BuiltInSections.idForPageKey(h.pageKey) : null;
-    final maxInnerWidth = kMaxContentWidth - pad * 2;
+    final maxInnerWidth = widget.maxContentWidth - pad * 2;
     final scrollView = CustomScrollView(
       keyboardDismissBehavior: widget.keyboardDismissBehavior,
       scrollCacheExtent: widget.cacheExtent != null ? ScrollCacheExtent.pixels(widget.cacheExtent!) : null,

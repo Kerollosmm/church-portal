@@ -216,11 +216,12 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 200));
 
-      final fabRect = tester.getRect(find.byType(FloatingActionButton));
+      expect(find.byType(FloatingActionButton), findsNothing);
+      final snackRect = tester.getRect(find.byType(SnackBar));
       final lastDeleteBtn = find.byKey(const ValueKey('delete-cat-6'));
       expect(lastDeleteBtn, findsOneWidget);
       final btnRect = tester.getRect(lastDeleteBtn);
-      expect(btnRect.bottom, lessThan(fabRect.top));
+      expect(btnRect.bottom, lessThan(snackRect.top));
     });
   });
 
