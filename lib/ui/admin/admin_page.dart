@@ -17,6 +17,7 @@ import '../../domain/cairo_time.dart';
 import '../../state/providers.dart';
 import '../widgets/common.dart' show ErrorState;
 import '../widgets/coptic_cross.dart';
+import '../widgets/deferred_date_localizations.dart';
 import '../widgets/offline_banner.dart';
 import 'admin_access.dart';
 import 'admin_schema.dart';
@@ -149,7 +150,10 @@ class _AdminPageState extends ConsumerState<AdminPage> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      DeferredDateLocalizationsScope(child: _buildAdminBody(context));
+
+  Widget _buildAdminBody(BuildContext context) {
     registerAdminStrings();
     final authLoaded = ref.watch(adminAuthLoadedProvider);
     final repo = ref.watch(adminRepositoryProvider);

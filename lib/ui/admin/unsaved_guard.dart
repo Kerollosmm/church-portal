@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/l10n.dart';
+import '../widgets/deferred_date_localizations.dart';
 import 'admin_strings.dart';
 import 'unsaved_guard_stub.dart' if (dart.library.js_interop) 'unsaved_guard_web.dart' as impl;
 
@@ -159,8 +160,10 @@ Future<T?> pushAdminRoute<T>(
       fullscreenDialog: fullscreenDialog,
       builder: (routeContext) {
         final child = builder(routeContext);
-        if (registry == null || registry.isDisposed) return child;
-        return UnsavedGuardScope(registry: registry, child: child);
+        final guarded = registry == null || registry.isDisposed
+            ? child
+            : UnsavedGuardScope(registry: registry, child: child);
+        return DeferredDateLocalizationsScope(child: guarded);
       },
     ),
   );

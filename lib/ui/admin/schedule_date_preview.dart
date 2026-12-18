@@ -9,6 +9,7 @@ import '../../domain/models.dart';
 import '../../domain/schedule.dart';
 import '../../domain/schedule_snapshot.dart';
 import '../../domain/time_format.dart';
+import '../widgets/deferred_date_localizations.dart';
 import 'admin_strings.dart';
 import 'state_switch.dart';
 
@@ -35,7 +36,9 @@ Future<void> showScheduleDatePreview(BuildContext context, {required AdminBacken
     context: context,
     isScrollControlled: true,
     showDragHandle: true,
-    builder: (ctx) => ScheduleDatePreviewSheet(liturgies: liturgies, seasons: seasons, features: features),
+    builder: (ctx) => DeferredDateLocalizationsScope(
+      child: ScheduleDatePreviewSheet(liturgies: liturgies, seasons: seasons, features: features),
+    ),
   );
 }
 
