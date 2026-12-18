@@ -103,7 +103,11 @@ List<CustomPage> _manyNavPages() => [
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  setUpAll(CairoTime.ensureInitialized);
+  setUpAll(() async {
+    CairoTime.ensureInitialized();
+    await preloadImageViewerForTest();
+    await preloadEventCardMenuForTest();
+  });
 
   group('P18-8c Insight 1: desktop nav overflow & active indicators', () {
     testWidgets('shows scroll controls and overflow drawer button on 1024px desktop when links overflow', (tester) async {

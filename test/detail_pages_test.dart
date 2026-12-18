@@ -21,6 +21,7 @@ import 'package:church_portal/ui/widgets/app_shell.dart';
 import 'package:church_portal/ui/widgets/cards.dart';
 import 'package:church_portal/ui/widgets/common.dart';
 import 'package:church_portal/ui/widgets/ics_download.dart' show debugOnIcsDownload;
+import 'package:church_portal/ui/widgets/item_image.dart' show preloadImageViewerForTest;
 import 'package:church_portal/ui/widgets/remind_me.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -225,6 +226,8 @@ void main() {
   setUpAll(() async {
     CairoTime.ensureInitialized();
     await RemindMeButton.preloadSheetForTest();
+    await preloadImageViewerForTest();
+    await preloadEventCardMenuForTest();
   });
   tearDown(() => debugOnRouteMeta = null);
 
