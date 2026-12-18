@@ -22,6 +22,14 @@ import '../../domain/assistant_settings.dart'
 import '../../domain/cairo_time.dart';
 import '../../domain/custom_content.dart'
     show BlockTypes, CustomPage, ListStyles, PageBlock, PageDonationData, PagePlacements, listBlockMaxItems;
+import '../../domain/donations.dart'
+    show
+        DonationMethod,
+        normalizeDonationIban,
+        normalizeDonationMethodValue,
+        validateDonationMethodIban,
+        validateDonationMethodRow,
+        validateDonationMethodValue;
 import '../../domain/features.dart' show FeatureSettings;
 import '../../domain/item_detail.dart' show facilityHasDetailContent;
 import '../../domain/media.dart';
@@ -890,9 +898,7 @@ class DocEditorState extends State<DocEditor> {
         case FieldType.objectList:
           out[f.key] = [
             for (final r in _rows[f.key]!)
-              f.encodedRows
-                  ? _encodeRow(f, r.collect(englishEnabled: widget.englishEnabled))
-                  : r.collect(englishEnabled: widget.englishEnabled),
+              f.encodedRows ? _encodeRow(f, _collectObjectRow(f, r)) : _collectObjectRow(f, r),
           ];
         case FieldType.image:
           out[f.key] = _collectImage(f.key);
@@ -982,6 +988,34 @@ class DocEditorState extends State<DocEditor> {
     );
   }
 
+  Map<String, dynamic> _collectObjectRow(FieldDef f, _Row r) {
+    final row = r.collect(englishEnabled: widget.englishEnabled);
+    if (f.key == 'methods') {
+      final type = row['type']?.toString() ?? '';
+      row['value'] = normalizeDonationMethodValue(type, row['value']?.toString() ?? '');
+      row['iban'] = normalizeDonationIban(row['iban']?.toString() ?? '');
+    }
+    return row;
+  }
+
+  void _normalizeFormBeforeSave() {
+    final methodRows = _rows['methods'];
+    if (methodRows == null) return;
+    for (final row in methodRows) {
+      final type = row.values['type'] as String? ?? '';
+      final valCtrl = row.text['value'];
+      if (valCtrl != null) {
+        final normVal = normalizeDonationMethodValue(type, valCtrl.text);
+        if (valCtrl.text != normVal) valCtrl.text = normVal;
+      }
+      final ibanCtrl = row.text['iban'];
+      if (ibanCtrl != null) {
+        final normIban = normalizeDonationIban(ibanCtrl.text);
+        if (ibanCtrl.text != normIban) ibanCtrl.text = normIban;
+      }
+    }
+  }
+
   String? _blockSubFieldError(FieldDef f, FieldDef sf, _Row row) {
     if (f.key != 'blocks') return null;
     final type = row.values['type'] as String? ?? '';
@@ -991,6 +1025,61 @@ class DocEditorState extends State<DocEditor> {
     if (sf.key == 'imageUrl' && type == BlockTypes.image) return validateImageBlockUrl(row.text['imageUrl']?.text);
     if (sf.key == 'account' && type == BlockTypes.donation) return validateDonationBlock(rowMap, type);
     return null;
+  }
+
+  String? _methodSubFieldError(FieldDef f, FieldDef sf, _Row row) {
+    if (f.key != 'methods') return null;
+    final type = row.values['type'] as String? ?? '';
+    if (sf.key == 'value') {
+      final raw = row.text['value']?.text ?? '';
+      return raw.trim().isEmpty ? null : validateDonationMethodValue(type, raw);
+    }
+    if (sf.key == 'iban') {
+      return validateDonationMethodIban(row.text['iban']?.text ?? '');
+    }
+    return null;
+  }
+
+  String? _methodRowErrorText(BuildContext context, _Row row, int index) {
+    final type = row.values['type'] as String? ?? '';
+    final rawValue = row.text['value']?.text ?? '';
+    final rawIban = row.text['iban']?.text ?? '';
+    if (!_showErrorSummary && rawValue.trim().isEmpty && rawIban.trim().isEmpty) {
+      return null;
+    }
+    final issues = validateDonationMethodRow(
+      DonationMethod(
+        type: type,
+        labelAr: row.text['labelAr']?.text ?? '',
+        labelEn: row.text['labelEn']?.text ?? '',
+        value: rawValue,
+        iban: rawIban,
+        notesAr: row.text['notesAr']?.text ?? '',
+        notesEn: row.text['notesEn']?.text ?? '',
+      ),
+      rowIndex: index,
+    );
+    return issues.isEmpty ? null : context.tr(issues.first.code);
+  }
+
+  Widget _collapsedMethodErrorBanner(BuildContext context, int index, String message) {
+    return Padding(
+      key: Key('method-row-error-$index'),
+      padding: const EdgeInsets.only(top: 6),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(Icons.error_outline, color: context.pal.alert, size: 16),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(
+              message,
+              style: TextStyle(fontSize: 12, color: context.pal.alert, fontWeight: FontWeight.w600),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   void _flushPendingUndoDispose({bool hideSnack = false}) {
@@ -1081,7 +1170,8 @@ class DocEditorState extends State<DocEditor> {
               final uniqueBad = f.rowUniqueKey == sf.key &&
                   validateRowUnique(f, [for (final x in rows) x.text[sf.key]?.text ?? ''], i) != null;
               final blockBad = _blockSubFieldError(f, sf, r) != null;
-              bad = fieldBad || anyOfBad || orderBad || uniqueBad || blockBad;
+              final methodBad = _methodSubFieldError(f, sf, r) != null;
+              bad = fieldBad || anyOfBad || orderBad || uniqueBad || blockBad || methodBad;
             }
             if (bad) {
               out.add(_FieldErrorEntry(
@@ -1505,6 +1595,7 @@ class DocEditorState extends State<DocEditor> {
   Future<bool> save() async {
     if (_saving || _processing != null) return false;
     setState(() => _saveError = null);
+    _normalizeFormBeforeSave();
     final errors = _collectErrors();
     final valid = _formKey.currentState!.validate();
     if (!valid || errors.isNotEmpty) {
@@ -3680,6 +3771,12 @@ class DocEditorState extends State<DocEditor> {
               key: ObjectKey(rows[i]),
               color: context.pal.background,
               margin: const EdgeInsets.only(bottom: 8),
+              shape: f.key == 'methods' && _methodRowErrorText(context, rows[i], i) != null
+                  ? RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      side: BorderSide(color: context.pal.alert),
+                    )
+                  : null,
               child: InkWell(
                 onTap: () => setState(() => _expandedRow[f.key] = i),
                 borderRadius: BorderRadius.circular(12),
@@ -3772,6 +3869,9 @@ class DocEditorState extends State<DocEditor> {
                           ),
                         ],
                       ),
+                      if (f.key == 'methods')
+                        if (_methodRowErrorText(context, rows[i], i) case final String err)
+                          _collapsedMethodErrorBanner(context, i, err),
                     ],
                   ),
                 ),
@@ -3913,7 +4013,12 @@ class DocEditorState extends State<DocEditor> {
                                                   final err = _blockSubFieldError(f, sf, rows[i]);
                                                   return err == null ? null : context.tr(err);
                                                 }
-                                              : null),
+                                              : f.key == 'methods'
+                                                  ? () {
+                                                      final err = _methodSubFieldError(f, sf, rows[i]);
+                                                      return err == null ? null : context.tr(err);
+                                                    }
+                                                  : null),
                             ),
                         },
                       ),

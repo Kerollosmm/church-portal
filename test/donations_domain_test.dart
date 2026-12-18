@@ -178,7 +178,7 @@ void main() {
         labelAr: 'أ' * donationMethodLabelMax,
         labelEn: 'a' * donationMethodLabelMax,
         value: '1' * donationMethodValueMax,
-        iban: 'E' * donationMethodIbanMax,
+        iban: 'EG380019000500000000263180002',
         notesAr: 'ن' * donationMethodNotesMax,
         notesEn: 'n' * donationMethodNotesMax,
       ).encode();
@@ -217,6 +217,128 @@ void main() {
         ],
       ];
       expect(invalidPayloads.every((p) => validateDonationMethods(p) != null), isTrue);
+    });
+
+    test('normalizes Arabic-Indic digits for mobile wallets, bank accounts, and IBANs', () {
+      expect(
+        (
+          wallet: normalizeDonationMethodValue(DonationMethodTypes.vodafoneCash, '٠١٠٠١٢٣٤٥٦٧'),
+          withPrefix: normalizeDonationMethodValue(DonationMethodTypes.wallet, '+٢٠ ١١٢-٣٤٥-٦٧٨٩'),
+          bankVal: normalizeDonationMethodValue(DonationMethodTypes.bank, '١٢٣٤٥٦٧٨٩'),
+          iban: normalizeDonationIban('eg٣٨ ٠٠١٩ ٠٠٠٥ ٠٠٠٠ ٠٠٠٠ ٢٦٣١ ٨٠٠٠ ٢'),
+        ),
+        (
+          wallet: '01001234567',
+          withPrefix: '01123456789',
+          bankVal: '123456789',
+          iban: 'EG380019000500000000263180002',
+        ),
+      );
+    });
+
+    test('validates Egyptian mobile wallets (vodafone_cash and wallet)', () {
+      expect(
+        (
+          arVodafone: validateDonationMethodValue(DonationMethodTypes.vodafoneCash, '٠١٠٠١٢٣٤٥٦٧'),
+          etisalat: validateDonationMethodValue(DonationMethodTypes.wallet, '01112345678'),
+          orange: validateDonationMethodValue(DonationMethodTypes.wallet, '01212345678'),
+          we: validateDonationMethodValue(DonationMethodTypes.vodafoneCash, '01512345678'),
+        ),
+        (arVodafone: null, etisalat: null, orange: null, we: null),
+      );
+      expect(
+        (
+          landline: validateDonationMethodValue(DonationMethodTypes.vodafoneCash, '0223456789'),
+          badPrefix: validateDonationMethodValue(DonationMethodTypes.wallet, '01312345678'),
+          shortNum: validateDonationMethodValue(DonationMethodTypes.vodafoneCash, '٠١٠٠١٢٣٤٥٦'),
+        ),
+        (
+          landline: 'donationMethodInvalidMobile',
+          badPrefix: 'donationMethodInvalidMobile',
+          shortNum: 'donationMethodInvalidMobile',
+        ),
+      );
+    });
+
+    test('validates 29-character EG IBAN format and ISO 7064 mod-97 checksum', () {
+      expect(
+        (
+          validAscii: validateDonationMethodIban('EG380019000500000000263180002'),
+          validArabicSpaced: validateDonationMethodIban('eg٣٨ ٠٠١٩ ٠٠٠٥ ٠٠٠٠ ٠٠٠٠ ٢٦٣١ ٨٠٠٠ ٢'),
+          emptyOptional: validateDonationMethodIban(''),
+        ),
+        (validAscii: null, validArabicSpaced: null, emptyOptional: null),
+      );
+      expect(
+        (
+          short28: validateDonationMethodIban('EG38001900050000000026318000'),
+          badChecksum: validateDonationMethodIban('EG390019000500000000263180002'),
+          nonEg: validateDonationMethodIban('DE89370400440532013000'),
+        ),
+        (
+          short28: 'donationMethodInvalidIban',
+          badChecksum: 'donationMethodInvalidIban',
+          nonEg: 'donationMethodInvalidIban',
+        ),
+      );
+    });
+
+    test('validates InstaPay handles, Egyptian mobiles, and https:// links', () {
+      expect(
+        (
+          handle: validateDonationMethodValue(DonationMethodTypes.instapay, 'st.maximos_1@instapay'),
+          mobileAr: validateDonationMethodValue(DonationMethodTypes.instapay, '٠١٢٢٣٤٥٦٧٨٩'),
+          httpsLink: validateDonationMethodValue(DonationMethodTypes.instapay, 'https://ipn.eg/S/church/instapay/123'),
+        ),
+        (handle: null, mobileAr: null, httpsLink: null),
+      );
+      expect(
+        (
+          wrongDomain: validateDonationMethodValue(DonationMethodTypes.instapay, 'church@gmail.com'),
+          emptyHandle: validateDonationMethodValue(DonationMethodTypes.instapay, '@instapay'),
+          plainText: validateDonationMethodValue(DonationMethodTypes.instapay, 'church-account'),
+        ),
+        (
+          wrongDomain: 'donationMethodInvalidInstapay',
+          emptyHandle: 'donationMethodInvalidInstapay',
+          plainText: 'donationMethodInvalidInstapay',
+        ),
+      );
+    });
+
+    test('rejects http:// and javascript: URLs across method types', () {
+      expect(
+        (
+          instapayHttp: validateDonationMethodValue(DonationMethodTypes.instapay, 'http://ipn.eg/S/church'),
+          otherJs: validateDonationMethodValue(DonationMethodTypes.other, 'javascript:alert(1)'),
+          cashHttp: validateDonationMethodValue('cash', 'HTTP://evil.example/pay'),
+          otherHttps: validateDonationMethodValue(DonationMethodTypes.other, 'https://example.org/donate'),
+          otherText: validateDonationMethodValue(DonationMethodTypes.other, 'مكتب الكنيسة: الدور ٢'),
+        ),
+        (
+          instapayHttp: 'donationMethodUnsafeUrl',
+          otherJs: 'donationMethodUnsafeUrl',
+          cashHttp: 'donationMethodUnsafeUrl',
+          otherHttps: null,
+          otherText: null,
+        ),
+      );
+    });
+
+    test('validateDonationMethodIssues returns exact row index, field, and error code', () {
+      final issues = validateDonationMethodIssues([
+        const DonationMethod(type: DonationMethodTypes.vodafoneCash, value: '٠١٠٠١٢٣٤٥٦٧').encode(),
+        const DonationMethod(
+          type: DonationMethodTypes.bank,
+          value: '123456',
+          iban: 'EG390019000500000000263180002',
+        ).encode(),
+        const DonationMethod(type: DonationMethodTypes.wallet, value: '0223456789').encode(),
+      ]);
+      expect(issues, [
+        (rowIndex: 1, field: 'iban', code: 'donationMethodInvalidIban'),
+        (rowIndex: 2, field: 'value', code: 'donationMethodInvalidMobile'),
+      ]);
     });
   });
 

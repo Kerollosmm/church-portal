@@ -221,5 +221,134 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('بيانات تبرع'), findsNothing);
     });
+
+    testWidgets('shows inline localized rowError on invalid mobile wallet and EG IBAN rows and blocks save',
+        (tester) async {
+      tester.view.physicalSize = const Size(1280, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      var savedCount = 0;
+      await tester.pumpWidget(
+        ProviderScope(
+          child: adminTestApp(
+            DocEditor(
+              title: 'Edit Donation',
+              fields: donationsCollectionDef.fields,
+              def: donationsCollectionDef,
+              docId: 'd-err',
+              data: const {
+                'titleAr': 'بناء الكنيسة',
+                'visible': true,
+                'order': 0,
+                'methods': [
+                  'vodafone_cash\u001fمحفظة\u001f\u001f0223456789\u001f\u001f\u001f',
+                  'bank\u001fبنك مصر\u001f\u001f12345\u001fEG390019000500000000263180002\u001f\u001f',
+                ],
+              },
+              isOwner: true,
+              englishEnabled: true,
+              onSave: (_) async => savedCount++,
+            ),
+            locale: const Locale('en'),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Row 0 starts expanded; collapsed row 1 shows its inline error banner immediately
+      expect(find.byKey(const Key('method-row-error-1')), findsOneWidget);
+
+      // Tap Save while row 0 (bad mobile wallet) is expanded -> blocks save & shows inline error
+      final saveBtn = find.byKey(const Key('editor-save'));
+      await tester.ensureVisible(saveBtn);
+      await tester.tap(saveBtn);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('valid Egyptian mobile number'), findsOneWidget);
+
+      // Expand row 1 (bank with bad IBAN) -> row 0 collapses with error banner; Save shows IBAN error
+      final expandIcon = find.byIcon(Icons.expand_more).first;
+      await tester.ensureVisible(expandIcon);
+      await tester.tap(expandIcon);
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(saveBtn);
+      await tester.tap(saveBtn);
+      await tester.pumpAndSettle();
+
+      expect(
+        (
+          savedCount: savedCount,
+          row0Banner: find.byKey(const Key('method-row-error-0')).evaluate().isNotEmpty,
+          ibanErrShown: find.textContaining('29 characters starting with EG').evaluate().isNotEmpty,
+        ),
+        (savedCount: 0, row0Banner: true, ibanErrShown: true),
+      );
+    });
+
+    testWidgets('normalizes Arabic-Indic digits on methods subfields to canonical ASCII on save',
+        (tester) async {
+      tester.view.physicalSize = const Size(1280, 1200);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      Map<String, dynamic>? savedPayload;
+      await tester.pumpWidget(
+        ProviderScope(
+          child: adminTestApp(
+            DocEditor(
+              title: 'New Donation',
+              fields: donationsCollectionDef.fields,
+              def: donationsCollectionDef,
+              isOwner: true,
+              englishEnabled: true,
+              onSave: (data) async => savedPayload = data,
+            ),
+            locale: const Locale('en'),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.widgetWithText(TextFormField, 'Category title (Arabic) *'), 'تبرعات عامة للكنيسة');
+      // Add row 0 (bank) with Arabic-Indic account + Arabic-Indic spaced IBAN
+      final addBtn = find.byIcon(Icons.add);
+      await tester.ensureVisible(addBtn);
+      await tester.tap(addBtn);
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Account / wallet / InstaPay handle *'),
+        '١٢٣٤٥٦٧٨',
+      );
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'IBAN (optional)'),
+        'eg٣٨ ٠٠١٩ ٠٠٠٥ ٠٠٠٠ ٠٠٠٠ ٢٦٣١ ٨٠٠٠ ٢',
+      );
+
+      // Add row 1 (vodafone_cash) with Arabic-Indic mobile digits
+      await tester.ensureVisible(addBtn);
+      await tester.tap(addBtn);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byType(DropdownButtonFormField<String>).last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Vodafone Cash').last);
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Account / wallet / InstaPay handle *'),
+        '٠١٠٠١٢٣٤٥٦٧',
+      );
+
+      final saveBtn = find.byKey(const Key('editor-save'));
+      await tester.ensureVisible(saveBtn);
+      await tester.tap(saveBtn);
+      await tester.pumpAndSettle();
+
+      final savedMethods = (savedPayload?['methods'] as List?)?.cast<String>() ?? const <String>[];
+      final m0 = savedMethods.isNotEmpty ? DonationMethod.fromStored(savedMethods[0]) : null;
+      final m1 = savedMethods.length > 1 ? DonationMethod.fromStored(savedMethods[1]) : null;
+      expect(
+        (count: savedMethods.length, bankVal: m0?.value, bankIban: m0?.iban, walletVal: m1?.value),
+        (count: 2, bankVal: '12345678', bankIban: 'EG380019000500000000263180002', walletVal: '01001234567'),
+      );
+    });
   });
 }
