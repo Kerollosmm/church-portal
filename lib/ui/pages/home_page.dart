@@ -140,6 +140,8 @@ class _DeferredHomeSectionState extends ConsumerState<_DeferredHomeSection>
   bool _restored = false;
   ScrollPosition? _scrollPosition;
   bool _userScrolled = false;
+  Size? _lastViewportSize;
+  bool _resizeCheckScheduled = false;
 
   @override
   double get viewportLead => 400;
@@ -153,6 +155,7 @@ class _DeferredHomeSectionState extends ConsumerState<_DeferredHomeSection>
         _active = true;
       }
     }
+    _trackViewportResize();
     final position = Scrollable.maybeOf(context)?.position;
     if (position != null && position.hasPixels && position.pixels != 0) {
       _userScrolled = true;
@@ -161,6 +164,18 @@ class _DeferredHomeSectionState extends ConsumerState<_DeferredHomeSection>
     _scrollPosition?.removeListener(_onScroll);
     _scrollPosition = position;
     _scrollPosition?.addListener(_onScroll);
+  }
+
+  void _trackViewportResize() {
+    final size = MediaQuery.sizeOf(context);
+    final resized = _lastViewportSize != null && _lastViewportSize != size;
+    _lastViewportSize = size;
+    if (!resized || _active || _resizeCheckScheduled) return;
+    _resizeCheckScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _resizeCheckScheduled = false;
+      if (mounted && !_active && _isInViewport()) _activate();
+    });
   }
 
   @override
@@ -176,9 +191,9 @@ class _DeferredHomeSectionState extends ConsumerState<_DeferredHomeSection>
     }
   }
 
-  bool _isInInitialViewport() {
+  bool _isInViewport() {
     final box = context.findRenderObject();
-    if (box is! RenderBox || !box.hasSize || !box.attached) return false;
+    if (box is! RenderBox || !box.hasSize || !box.attached || box.size.height <= 0) return false;
     final top = box.localToGlobal(Offset.zero).dy;
     final screen = MediaQuery.sizeOf(context).height;
     return top < screen && top + box.size.height > 0;
@@ -195,7 +210,7 @@ class _DeferredHomeSectionState extends ConsumerState<_DeferredHomeSection>
     // Before scrolling, only activate placeholders that genuinely intersect
     // the visible viewport (e.g. tall desktop displays), avoiding eager
     // activation of items merely sitting within [viewportLead] on first layout.
-    if (visible && (_userScrolled || _isInInitialViewport())) _activate();
+    if (visible && (_userScrolled || _isInViewport())) _activate();
   }
 
   @override

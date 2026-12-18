@@ -351,6 +351,53 @@ void _registerHomeDeferralTests() {
       expect(repo.milestonesCalls, 1);
       expect(find.byKey(const ValueKey('homeMilestone-ms-1')), findsOneWidget);
     });
+
+    testWidgets('resizing viewport taller without scrolling activates a placeholder previously deferred within viewportLead',
+        (tester) async {
+      // Disable customPages so patrons is the first deferred section and its top
+      // y-coordinate is invariant to viewport height at fixed width.
+      const width = 1400.0;
+      const sections = {Sections.customPages: false};
+      tester.view.devicePixelRatio = 1.0;
+      tester.view.physicalSize = const Size(width, 2000);
+      addTearDown(tester.view.reset);
+      final probeRepo = _sampleTrackingRepo(sections: sections);
+      await tester.pumpWidget(_homeApp(repo: probeRepo));
+      await tester.pumpAndSettle();
+
+      final patronsProbe = find.byKey(const ValueKey('home-patrons'));
+      expect(patronsProbe, findsOneWidget);
+      final patronsTop = tester.getTopLeft(patronsProbe).dy;
+
+      // Start fresh with a viewport ending 40 px above the patrons placeholder:
+      // mounted in cacheExtent (40 < 100) and within viewportLead (40 < 400),
+      // so ViewportVisibility marks visibleInViewport = true while _active stays false.
+      final initialHeight = patronsTop - 40;
+      expect(initialHeight, greaterThan(200));
+
+      final repo = _sampleTrackingRepo(sections: sections);
+      tester.view.physicalSize = Size(width, initialHeight);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpWidget(_homeApp(repo: repo));
+      await tester.pumpAndSettle();
+
+      final skeleton = find.byKey(const Key('patronsBandSkeleton'), skipOffstage: false);
+      expect(skeleton, findsOneWidget);
+      expect(tester.getTopLeft(skeleton).dy, greaterThanOrEqualTo(initialHeight));
+      expect(repo.saintsCalls, 0);
+
+      // Growing by 20 px still leaves patrons below the viewport (lead-only): must stay deferred.
+      tester.view.physicalSize = Size(width, initialHeight + 20);
+      await tester.pumpAndSettle();
+      expect(repo.saintsCalls, 0);
+      expect(skeleton, findsOneWidget);
+
+      // Growing enough to expose patrons WITHOUT scrolling must activate it.
+      tester.view.physicalSize = Size(width, patronsTop + 120);
+      await tester.pumpAndSettle();
+      expect(repo.saintsCalls, 1);
+      expect(find.byKey(const ValueKey('homePatron-maximus-domadius')), findsOneWidget);
+    });
   });
 }
 
