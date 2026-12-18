@@ -6,7 +6,6 @@ import 'package:church_portal/data/seed_data.dart';
 import 'package:church_portal/domain/assistant_context.dart';
 import 'package:church_portal/domain/assistant_conversation.dart';
 import 'package:church_portal/domain/assistant_quota.dart';
-import 'package:church_portal/domain/assistant_settings.dart';
 import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/coptic_feasts.dart';
 import 'package:church_portal/domain/features.dart';
@@ -42,9 +41,6 @@ class _RecordingModel implements AssistantModel {
 class _DynamicAlertsRepo extends SeedRepository {
   _DynamicAlertsRepo(super.seed, this._alerts);
   final Stream<List<Alert>> _alerts;
-
-  @override
-  Stream<AssistantSettings> assistantSettings() => Stream.value(AssistantSettings.defaults);
 
   @override
   Stream<List<Alert>> alerts() => _alerts;

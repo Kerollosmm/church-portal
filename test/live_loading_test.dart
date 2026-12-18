@@ -56,7 +56,13 @@ class _LateRepo extends SeedRepository {
   @override
   Stream<List<CustomPage>> pages() => pagesCtl.stream;
   @override
-  Stream<ContactSettings> contactSettings() => contact.stream;
+  Stream<T> watchGuardedDoc<T>(
+    String key,
+    String docPath,
+    T Function(Map<String, dynamic> data) fromMap, {
+    required T fallback,
+  }) =>
+      key == 'contact' ? contact.stream.cast<T>() : super.watchGuardedDoc(key, docPath, fromMap, fallback: fallback);
   @override
   Future<ContactSubmitResult> submitContact(Map<String, dynamic> payload, {required String lang}) async {
     sent.add(payload);
