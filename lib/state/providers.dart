@@ -378,10 +378,11 @@ Future<void> _afterFirstFrame() {
   return completer.future;
 }
 
-/// Idle gate for below-the-fold `HomePage` Firestore listeners (`milestones`,
-/// `saints`, featured pages, custom directory categories). On web, waits for
-/// [ContentReady.whenIdle]; off-web, waits until after the first frame paints.
-/// Overridable in tests.
+/// Retained for compatibility with existing test overrides. Below-the-fold
+/// `HomePage` sections (`milestones`, `saints`, featured pages, custom
+/// directory categories) are now viewport-gated rather than auto-activated on
+/// idle. On web, resolves on [ContentReady.whenIdle]; off-web, resolves after
+/// the first frame paints.
 final homeDeferredIdleGateProvider = Provider<Future<void> Function()>(
   (ref) => () async {
     if (ContentReady.isWeb) {

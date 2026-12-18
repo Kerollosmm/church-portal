@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:ui' show Tristate;
 
+import 'package:church_portal/core/content_ready.dart';
 import 'package:church_portal/core/theme.dart';
 import 'package:church_portal/data/content_repository.dart';
 import 'package:church_portal/data/seed_data.dart';
@@ -9,6 +11,7 @@ import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/domain/models.dart';
 import 'package:church_portal/state/providers.dart';
 import 'package:church_portal/ui/pages/home_page.dart';
+import 'package:church_portal/ui/widgets/accessible_nav.dart' show AccessibleServicesMenu;
 import 'package:church_portal/ui/widgets/app_shell.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -116,9 +119,11 @@ Widget _shellApp({required String location, required _TrackingRepo repo}) {
       ShellRoute(
         builder: (context, state, child) => AppShell(location: state.uri.toString(), isWeb: false, child: child),
         routes: [
+          GoRoute(path: '/', builder: (_, _) => const Text('HomeStub')),
+          GoRoute(path: '/mass-schedule', builder: (_, _) => const Text('MassStub')),
           GoRoute(path: '/readings', builder: (_, _) => const Text('ReadingsStub')),
           GoRoute(path: '/contact', builder: (_, _) => const Text('ContactStub')),
-          GoRoute(path: '/section/:slug', builder: (_, _) => const Text('SectionStub')),
+          GoRoute(path: '/section/:slug', builder: (_, state) => Text('SectionStub:${state.pathParameters['slug']}')),
         ],
       ),
     ],
@@ -198,12 +203,67 @@ void _registerAppShellTests() {
       expect(find.text('خدمة الشباب'), findsOneWidget);
     });
   });
+
+  group('AppShell desktop _ServicesMenu lazy custom category gating', () {
+    for (final route in const ['/', '/mass-schedule']) {
+      testWidgets('desktop $route does not subscribe to categories/entries until Services menu opens', (tester) async {
+        tester.view.physicalSize = const Size(1400, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+        final repo = _sampleTrackingRepo();
+
+        await tester.pumpWidget(_shellApp(location: route, repo: repo));
+        await tester.pumpAndSettle();
+
+        expect((repo.categoriesCalls, repo.entriesCalls), (0, 0));
+
+        await tester.tap(find.byKey(const Key('servicesMenuButton')));
+        await tester.pumpAndSettle();
+
+        expect(repo.categoriesCalls, greaterThan(0));
+        expect(repo.entriesCalls, greaterThan(0));
+        expect(find.text('خدمة الشباب'), findsOneWidget);
+
+        await tester.tap(find.text('خدمة الشباب'));
+        await tester.pumpAndSettle();
+        expect(find.text('SectionStub:youth'), findsOneWidget);
+      });
+    }
+
+    testWidgets('desktop /section/<slug> marks Services menu selected and loads custom categories', (tester) async {
+      final handle = tester.ensureSemantics();
+      try {
+        tester.view.physicalSize = const Size(1400, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+        final repo = _sampleTrackingRepo();
+
+        await tester.pumpWidget(_shellApp(location: '/section/youth', repo: repo));
+        await tester.pumpAndSettle();
+
+        expect(repo.categoriesCalls, greaterThan(0));
+        expect(repo.entriesCalls, greaterThan(0));
+        final menuFinder = find.byKey(const Key('servicesMenuButton'));
+        expect(tester.getSemantics(find.byType(AccessibleServicesMenu)).flagsCollection.isSelected, Tristate.isTrue);
+
+        await tester.tap(menuFinder);
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('servicesMenuSelected-cat-youth')), findsOneWidget);
+      } finally {
+        handle.dispose();
+      }
+    });
+  });
 }
 
 void _registerHomeDeferralTests() {
   group('HomePage deferred off-screen listeners', () {
-    testWidgets('renders above-the-fold immediately and defers milestones/saints/custom nav until scrolled',
+    testWidgets('renders above-the-fold immediately and keeps all 5 below-the-fold streams unsubscribed after ContentReady.whenIdle until scrolled',
         (tester) async {
+      ContentReady.debugIsWebOverride = true;
+      ContentReady.debugAfterIdleOverride = (cb) => cb();
+      addTearDown(ContentReady.resetForTest);
+
       await tester.binding.setSurfaceSize(const Size(390, 844));
       addTearDown(() => tester.binding.setSurfaceSize(null));
       final repo = _sampleTrackingRepo();
@@ -220,13 +280,25 @@ void _registerHomeDeferralTests() {
       );
       expect(find.byKey(const Key('patronsBandSkeleton')), findsNothing);
 
+      ContentReady.signal();
       idle.complete();
       await tester.pumpAndSettle();
 
-      // Below-the-fold sections remain unmounted in the lazy SliverList until scrolled into view.
-      expect((repo.milestonesCalls, repo.saintsCalls), (0, 0));
+      // Even after ContentReady.whenIdle completes, all 5 below-the-fold streams remain unsubscribed until scrolled.
+      expect(
+        (repo.milestonesCalls, repo.saintsCalls, repo.categoriesCalls, repo.entriesCalls, repo.pagesCalls),
+        (0, 0, 0, 0, 0),
+      );
 
       final scrollable = find.byType(Scrollable).first;
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('featuredPage-guide')),
+        400,
+        scrollable: scrollable,
+      );
+      expect(repo.pagesCalls, 1);
+      expect(find.byKey(const Key('featuredPage-guide')), findsOneWidget);
+
       await tester.scrollUntilVisible(
         find.byKey(const ValueKey('homePatron-maximus-domadius')),
         400,
@@ -242,6 +314,15 @@ void _registerHomeDeferralTests() {
       );
       expect(repo.milestonesCalls, 1);
       expect(find.byKey(const ValueKey('homeMilestone-ms-1')), findsOneWidget);
+
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('dir-cat-youth')),
+        400,
+        scrollable: scrollable,
+      );
+      expect(repo.categoriesCalls, 1);
+      expect(repo.entriesCalls, 1);
+      expect(find.byKey(const ValueKey('dir-cat-youth')), findsOneWidget);
     });
 
     testWidgets('scrolling to off-screen sections triggers deferred listeners even before idle completes',
