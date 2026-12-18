@@ -526,7 +526,6 @@ class _DetailView extends ConsumerWidget {
     ];
     final actions = _quickActions(context, ref, e, nextStart: nextStart, startMin: startMin);
     final isPriest = kind == DetailKind.priest;
-    final inlineFactActions = !isPriest && facts.length == 1 && actions.isNotEmpty;
 
     return PageBody(
       key: const Key('itemDetailPage'),
@@ -534,14 +533,19 @@ class _DetailView extends ConsumerWidget {
       children: [
         // Phones get the shell's Back arrow (INV-NAV-02); desktop keeps this link.
         if (shellIsWide(context)) ...[_BackLink(parent: parent), const SizedBox(height: 4)],
-        if (isPriest)
+        if (isPriest) ...[
           _PriestHeaderCard(
             title: e.title,
             cover: cover,
             pills: pills,
             facts: facts,
-          )
-        else ...[
+          ),
+          if (actions.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: _DetailFactsCard(facts: const [], actions: actions),
+            ),
+        ] else ...[
           if (pills.isNotEmpty)
             Padding(
               padding: const EdgeInsets.only(bottom: 10),
@@ -562,62 +566,18 @@ class _DetailView extends ConsumerWidget {
                     style: e.imageStyle,
                     image: cover,
                     label: e.title,
-                    portrait: kind == DetailKind.saint,
+                    portrait: kind == DetailKind.saint || kind == DetailKind.priest || kind == DetailKind.meeting,
                   ),
                 ),
               ),
             ),
-          if (facts.isNotEmpty)
-            Semantics(
-              container: true,
-              label: context.tr('keyFacts'),
-              child: Card(
-                key: const Key('detailFacts'),
-                child: Padding(
-                  padding: inlineFactActions
-                      ? const EdgeInsets.symmetric(horizontal: 16, vertical: 12)
-                      : const EdgeInsets.fromLTRB(16, 14, 16, 6),
-                  child: inlineFactActions
-                      ? Wrap(
-                          spacing: 16,
-                          runSpacing: 10,
-                          alignment: WrapAlignment.spaceBetween,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          children: [
-                            _FactRow(fact: facts.first, inline: true),
-                            Wrap(key: const Key('detailActions'), spacing: 8, runSpacing: 8, children: actions),
-                          ],
-                        )
-                      : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                          for (final x in facts) _FactRow(fact: x),
-                        ]),
-                ),
-              ),
-            ),
+          if (facts.isNotEmpty || actions.isNotEmpty)
+            _DetailFactsCard(facts: facts, actions: actions),
         ],
-        if (actions.isNotEmpty && !inlineFactActions)
-          Padding(
-            padding: const EdgeInsets.only(top: 12),
-            child: Wrap(key: const Key('detailActions'), spacing: 8, runSpacing: 8, children: actions),
-          ),
         if (summaryText.isNotEmpty || longText.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(top: 12),
-            child: Card(
-              key: const Key('detailDescriptionCard'),
-              child: Padding(
-                padding: const EdgeInsets.all(Space.card),
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  if (summaryText.isNotEmpty)
-                    Text(summaryText, style: const TextStyle(height: 1.8, fontSize: 15)),
-                  if (summaryText.isNotEmpty && longText.isNotEmpty) const SizedBox(height: Space.m),
-                  if (longText.isNotEmpty)
-                    SelectableText(longText,
-                        key: const Key('detailText'),
-                        style: TextStyle(height: 1.8, fontSize: 15, color: context.pal.ink)),
-                ]),
-              ),
-            ),
+          KeyedSubtree(
+            key: const Key('detailDescriptionCard'),
+            child: _DetailBioCard(summary: summaryText, longText: longText),
           ),
         if (d.extraFields.isNotEmpty) ...[
           SectionTitle(context.tr('moreInfo'), icon: Icons.list_alt_rounded),
@@ -988,36 +948,136 @@ bool _hostMatches(String url, List<String> domains) {
   return domains.any((d) => host == d || host.endsWith('.$d'));
 }
 
+/// Top key-information card with inline quick actions (including "Share link")
+/// placed on the end (left in RTL) side on wide screens and neatly below on
+/// narrow mobile screens.
+class _DetailFactsCard extends StatelessWidget {
+  final List<_Fact> facts;
+  final List<Widget> actions;
+  const _DetailFactsCard({required this.facts, required this.actions});
+
+  Widget _buildContent(BoxConstraints constraints) {
+    if (facts.isEmpty) {
+      return Align(
+        alignment: AlignmentDirectional.centerStart,
+        child: Wrap(key: const Key('detailActions'), spacing: 8, runSpacing: 8, children: actions),
+      );
+    }
+    final factsCol = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (var i = 0; i < facts.length; i++)
+          _FactRow(fact: facts[i], isLast: i == facts.length - 1),
+      ],
+    );
+    if (actions.isEmpty) return factsCol;
+    if (constraints.maxWidth >= 560) {
+      return Row(
+        key: const Key('detailFactsWideRow'),
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(child: factsCol),
+          const SizedBox(width: 16),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 320),
+            child: Wrap(
+              key: const Key('detailActions'),
+              alignment: WrapAlignment.end,
+              spacing: 8,
+              runSpacing: 8,
+              children: actions,
+            ),
+          ),
+        ],
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        factsCol,
+        const SizedBox(height: 12),
+        Wrap(key: const Key('detailActions'), spacing: 8, runSpacing: 8, children: actions),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+        container: true,
+        label: context.tr('keyFacts'),
+        child: Card(
+          key: const Key('detailFacts'),
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: LayoutBuilder(builder: (context, constraints) => _buildContent(constraints)),
+          ),
+        ),
+      );
+}
+
+/// Soft white card (~85% opacity in light mode, legible dark surface in dark
+/// mode) wrapping the description and biography text on detail pages.
+class _DetailBioCard extends StatelessWidget {
+  final String summary;
+  final String longText;
+  const _DetailBioCard({required this.summary, required this.longText});
+
+  @override
+  Widget build(BuildContext context) {
+    final pal = context.pal;
+    final bg = pal.surface.withValues(alpha: pal.dark ? 0.92 : 0.85);
+    return Container(
+      key: const Key('detailBioCard'),
+      margin: const EdgeInsets.only(top: 12),
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(kPanelRadius),
+        border: Border.all(color: pal.hairline),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (summary.isNotEmpty)
+            Text(summary, style: TextStyle(height: 1.8, fontSize: 15, color: pal.ink)),
+          if (summary.isNotEmpty && longText.isNotEmpty) const SizedBox(height: 12),
+          if (longText.isNotEmpty)
+            SelectableText(
+              longText,
+              key: const Key('detailText'),
+              style: TextStyle(height: 1.8, fontSize: 15, color: pal.ink),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
 /// One labelled "Key information" row: icon, small label, value below.
 class _FactRow extends StatelessWidget {
   final _Fact fact;
-  final bool inline;
-  const _FactRow({required this.fact, this.inline = false});
+  final bool isLast;
+  const _FactRow({required this.fact, this.isLast = false});
 
   @override
   Widget build(BuildContext context) {
     final primary = context.pal.primary;
-    final content = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Text(fact.label, style: TextStyle(fontSize: 12, color: context.pal.muted, height: 1.4)),
-      fact.child ??
-          Text(fact.text, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15, height: 1.5)),
-    ]);
-    final row = Row(
-      mainAxisSize: inline ? MainAxisSize.min : MainAxisSize.max,
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
+    return Padding(
+      padding: EdgeInsets.only(bottom: isLast ? 0 : 10),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Padding(
           padding: const EdgeInsets.only(top: 2),
           child: Icon(fact.icon, size: 20, color: primary),
         ),
         const SizedBox(width: 10),
-        if (inline) Flexible(child: content) else Expanded(child: content),
-      ],
-    );
-    if (inline) return row;
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
-      child: row,
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(fact.label, style: TextStyle(fontSize: 12, color: context.pal.muted, height: 1.4)),
+            fact.child ??
+                Text(fact.text, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15, height: 1.5)),
+          ]),
+        ),
+      ]),
     );
   }
 }

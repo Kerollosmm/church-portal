@@ -91,7 +91,7 @@ void main() {
 
       // Advance past 10s anchor while write stays held; dismiss Undo bar and show newer SnackBar before completion.
       await tester.pump(const Duration(seconds: 10));
-      final messenger = ScaffoldMessenger.of(tester.element(find.byType(FloatingActionButton)));
+      final messenger = ScaffoldMessenger.of(tester.element(find.byType(Scaffold).last));
       messenger.hideCurrentSnackBar();
       messenger.showSnackBar(const SnackBar(content: Text('Newer non-undo note')));
       await tester.pumpAndSettle();
@@ -257,7 +257,7 @@ void main() {
       visFail.completeError(FirebaseException(plugin: 'cloud_firestore', code: 'aborted', message: 'Aborted'));
       await tester.pump();
 
-      final scaffoldCtx = tester.element(find.byType(FloatingActionButton));
+      final scaffoldCtx = tester.element(find.byType(Scaffold).last);
       ScaffoldMessenger.of(scaffoldCtx).showSnackBar(
         const SnackBar(content: Text('Queued external note'), duration: Duration(seconds: 2)),
       );
@@ -432,7 +432,7 @@ void main() {
       expect(find.text('عن الكنيسة'), findsNothing);
 
       // Open editor for a new page
-      await tester.tap(find.byType(FloatingActionButton));
+      await tester.tap(find.byKey(const ValueKey('admin-add-pages')));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('addPage-blank')));
       await tester.pumpAndSettle();
@@ -802,22 +802,33 @@ void main() {
         ));
         await tester.pumpAndSettle();
 
-        final fabFinder = find.byType(FloatingActionButton);
-        final restingFabRect = tester.getRect(fabFinder);
+        expect(find.byType(FloatingActionButton), findsNothing);
+        final addBtnFinder = find.byKey(const ValueKey('admin-add-liturgies'));
+        expect(addBtnFinder, findsOneWidget, reason: 'width=${size.width}');
+        final restingAddRect = tester.getRect(addBtnFinder);
 
-        // Delete 2 items -> FAB must sit clearly above Undo SnackBar (>= 48 px gap).
+        // Delete 2 items -> header add button stays at top, never overlapping bottom Undo SnackBar.
         await confirmDeleteTap(tester, find.byKey(const ValueKey('delete-l1')));
         await tester.pumpAndSettle();
         await confirmDeleteTap(tester, find.byKey(const ValueKey('delete-l2')));
         await tester.pumpAndSettle();
 
+        // confirmDeleteTap calls ensureVisible, which can scroll the header off-screen at 342px;
+        // scroll back to top so the header add button is visible alongside the active Undo SnackBar.
+        final scrollable = tester.state<ScrollableState>(
+          find.descendant(of: find.byType(CustomScrollView), matching: find.byType(Scrollable)).first,
+        );
+        scrollable.position.jumpTo(0);
+        await tester.pumpAndSettle();
+
         final snackRect = tester.getRect(find.byType(SnackBar));
         final actionRect = tester.getRect(find.byType(SnackBarAction));
-        final elevatedFabRect = tester.getRect(fabFinder);
-        expect(elevatedFabRect.overlaps(snackRect), isFalse, reason: 'width=${size.width}');
-        expect(elevatedFabRect.overlaps(actionRect), isFalse, reason: 'width=${size.width}');
-        expect(snackRect.top - elevatedFabRect.bottom, greaterThanOrEqualTo(48.0),
-            reason: 'FAB must keep >=48px gap above Undo SnackBar at width=${size.width}');
+        expect(addBtnFinder, findsOneWidget, reason: 'width=${size.width}');
+        final addRect = tester.getRect(addBtnFinder);
+        expect(addRect.overlaps(snackRect), isFalse, reason: 'width=${size.width}');
+        expect(addRect.overlaps(actionRect), isFalse, reason: 'width=${size.width}');
+        expect(snackRect.top - addRect.bottom, greaterThanOrEqualTo(48.0),
+            reason: 'Header add button must stay >=48px away from Undo SnackBar at width=${size.width}');
 
         // Record exact Undo button tap spot, tap Undo, then tap that same spot twice right after close.
         final undoSpot = actionRect.center;
@@ -825,30 +836,23 @@ void main() {
         await tester.pump(const Duration(milliseconds: 100));
         expect(find.byType(SnackBar), findsNothing);
 
-        // Follow-up taps at +100ms and +350ms MUST NOT hit the FAB or open an empty DocEditor!
+        // Follow-up taps at +100ms and +350ms MUST NOT hit the add button or open an empty DocEditor!
         await tester.tapAt(undoSpot);
         await tester.pump(const Duration(milliseconds: 250));
         await tester.tapAt(undoSpot);
         await tester.pump();
         expect(find.byType(DocEditor), findsNothing,
             reason: 'Stray follow-up taps at vacated Undo spot must not open DocEditor (width=${size.width})');
-        expect(tester.getRect(fabFinder).overlaps(actionRect), isFalse);
+        expect(addBtnFinder, findsOneWidget, reason: 'width=${size.width}');
+        expect(tester.getRect(addBtnFinder).overlaps(actionRect), isFalse);
+        expect((tester.getRect(addBtnFinder).bottom - restingAddRect.bottom).abs(), lessThanOrEqualTo(1.0));
 
-        // After the 650ms cooldown finishes, FAB returns cleanly to its resting position.
-        await tester.pump(const Duration(milliseconds: 450));
-        await tester.pumpAndSettle();
-        expect((tester.getRect(fabFinder).bottom - restingFabRect.bottom).abs(), lessThanOrEqualTo(1.0));
-
-        // Scroll to the bottom -> _listBottomPadding still keeps last card's Delete button clear of FAB.
-        final scrollable = tester.state<ScrollableState>(
-          find.descendant(of: find.byType(CustomScrollView), matching: find.byType(Scrollable)).first,
-        );
+        // Scroll to the bottom -> last card's Delete button is visible and clear.
         scrollable.position.jumpTo(scrollable.position.maxScrollExtent);
         await tester.pumpAndSettle();
-        final lastDeleteRect = tester.getRect(find.byKey(const ValueKey('delete-l8')));
-        final bottomFabRect = tester.getRect(fabFinder);
-        expect(bottomFabRect.overlaps(lastDeleteRect), isFalse, reason: 'width=${size.width}');
-        expect(lastDeleteRect.bottom, lessThanOrEqualTo(bottomFabRect.top - 4), reason: 'width=${size.width}');
+        final lastDeleteBtn = find.byKey(const ValueKey('delete-l8'));
+        expect(lastDeleteBtn, findsOneWidget);
+        expect(tester.getRect(lastDeleteBtn).bottom, lessThanOrEqualTo(size.height), reason: 'width=${size.width}');
       }
     });
 

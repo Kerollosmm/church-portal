@@ -457,8 +457,9 @@ class _LiturgyCardState extends ConsumerState<LiturgyCard> {
 /// "Next liturgy" smart card (top of Home).
 class NextMassCard extends ConsumerWidget {
   final bool showFullScheduleLink;
+  final bool? wideLayout;
 
-  const NextMassCard({super.key, this.showFullScheduleLink = true});
+  const NextMassCard({super.key, this.showFullScheduleLink = true, this.wideLayout});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -660,30 +661,35 @@ class NextMassCard extends ConsumerWidget {
             : '${localDigits(context, '$m')} ${context.tr('minutesShort')}';
         countdown = context.tr('startsIn', {'t': t});
       }
-      children.add(MergeSemantics(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
-              Pill(
-                  eve
-                      ? '${n.dayOffset == 0 ? context.tr('tonight') : dayLabel} • ${context.tr('eveOf', {'d': weekdayLabel(context, CairoTime.at(n.start.year, n.start.month, n.start.day + 1).weekday)})}'
-                      : '$dayLabel • ${weekdayLabel(context, n.start.weekday)}',
-                  color: context.pal.primary),
-              if (countdown != null) Pill(countdown, color: context.pal.goldText, icon: Icons.timer_outlined),
-            ]),
-            const SizedBox(height: 8),
-            Text(context.pick(n.liturgy.nameAr, n.liturgy.nameEn),
-                style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
-            const SizedBox(height: 4),
-            TimeRangeText(n.liturgy.start, n.liturgy.end, large: true),
-            const SizedBox(height: 6),
-            IconLine(Icons.place_outlined, context.pick(n.liturgy.placeAr, n.liturgy.placeEn)),
-            IconLine(Icons.people_outline, context.pick(n.liturgy.audienceAr, n.liturgy.audienceEn)),
-          ],
-        ),
-      ));
-      children.add(ProgramDetails(n.liturgy.program, parallelText: parallelText, parallelThen: parallelThen));
+      final infoColumn = Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          MergeSemantics(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                  Pill(
+                      eve
+                          ? '${n.dayOffset == 0 ? context.tr('tonight') : dayLabel} • ${context.tr('eveOf', {'d': weekdayLabel(context, CairoTime.at(n.start.year, n.start.month, n.start.day + 1).weekday)})}'
+                          : '$dayLabel • ${weekdayLabel(context, n.start.weekday)}',
+                      color: context.pal.primary),
+                  if (countdown != null) Pill(countdown, color: context.pal.goldText, icon: Icons.timer_outlined),
+                ]),
+                const SizedBox(height: 8),
+                Text(context.pick(n.liturgy.nameAr, n.liturgy.nameEn),
+                    style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
+                const SizedBox(height: 4),
+                TimeRangeText(n.liturgy.start, n.liturgy.end, large: true),
+                const SizedBox(height: 6),
+                IconLine(Icons.place_outlined, context.pick(n.liturgy.placeAr, n.liturgy.placeEn)),
+                IconLine(Icons.people_outline, context.pick(n.liturgy.audienceAr, n.liturgy.audienceEn)),
+              ],
+            ),
+          ),
+          ProgramDetails(n.liturgy.program, parallelText: parallelText, parallelThen: parallelThen),
+        ],
+      );
       final isWeekly = n.liturgy.date == null;
       final recurUntil = liturgyRecurUntil(n.liturgy, seasons: allSeasons, now: n.start);
       final liturgyTitle = context.pick(n.liturgy.nameAr, n.liturgy.nameEn);
@@ -700,34 +706,66 @@ class NextMassCard extends ConsumerWidget {
         schedule: (startsAt: n.start, endsAt: n.end, recurUntil: recurUntil),
         target: (location: calendarLocation(context, contactSettings, place: placeText), path: _liturgyTargetPath(n.liturgy)),
       );
-      children.add(Padding(
-        padding: const EdgeInsets.only(top: 8),
-        child: Wrap(
-          spacing: 8,
-          runSpacing: 6,
-          crossAxisAlignment: WrapCrossAlignment.center,
+      final actionItems = <Widget>[
+        RemindMeButton(
+          eventKey: EventKey.liturgy(n.liturgy.id),
+          occurrence: isWeekly ? null : isoDate(CairoTime.calendarDate(n.liturgy.date!)),
+          title: {'ar': n.liturgy.nameAr, 'en': n.liturgy.nameEn},
+          startsAt: n.start,
+          endsAt: n.end,
+          recurring: isWeekly,
+          recurUntil: recurUntil,
+        ),
+        ActionChipButton(
+          key: const Key('nextMassWhatsappShare'),
+          icon: Icons.chat_rounded,
+          label: context.tr('shareWhatsapp'),
+          color: whatsappGreen,
+          onTap: () => openUrl(
+            whatsappShareUri(title: shareTitle, text: shareText, path: sharePath, english: !context.isAr).toString(),
+          ),
+        ),
+      ];
+      // Avoid LayoutBuilder here so NextMassCard works inside HomePage's
+      // IntrinsicHeight row on desktop while still laying out side-by-side
+      // when wide.
+      final useWideRow = wideLayout ?? (MediaQuery.sizeOf(context).width >= 600);
+      if (useWideRow) {
+        children.add(Row(
+          key: const Key('nextMassWideRow'),
+          crossAxisAlignment: CrossAxisAlignment.center,
           children: [
-            RemindMeButton(
-              eventKey: EventKey.liturgy(n.liturgy.id),
-              occurrence: isWeekly ? null : isoDate(CairoTime.calendarDate(n.liturgy.date!)),
-              title: {'ar': n.liturgy.nameAr, 'en': n.liturgy.nameEn},
-              startsAt: n.start,
-              endsAt: n.end,
-              recurring: isWeekly,
-              recurUntil: recurUntil,
-            ),
-            ActionChipButton(
-              key: const Key('nextMassWhatsappShare'),
-              icon: Icons.chat_rounded,
-              label: context.tr('shareWhatsapp'),
-              color: whatsappGreen,
-              onTap: () => openUrl(
-                whatsappShareUri(title: shareTitle, text: shareText, path: sharePath, english: !context.isAr).toString(),
+            Expanded(child: infoColumn),
+            const SizedBox(width: 20),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 320),
+              child: Wrap(
+                alignment: WrapAlignment.end,
+                spacing: 8,
+                runSpacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: actionItems,
               ),
             ),
           ],
-        ),
-      ));
+        ));
+      } else {
+        children.add(Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            infoColumn,
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: actionItems,
+              ),
+            ),
+          ],
+        ));
+      }
       return EventCardLongPress(
         onLongPress: () => showEventCardMenu(
           context,
