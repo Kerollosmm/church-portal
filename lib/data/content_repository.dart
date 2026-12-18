@@ -50,7 +50,7 @@ class NewsArchivePage {
   const NewsArchivePage({required this.items, this.lastDoc, this.hasMore = false});
 }
 
-int _compareNewsAlerts(Alert a, Alert b) {
+int compareNewsAlerts(Alert a, Alert b) {
   final da = a.updatedAt ?? a.startsAt ?? a.endsAt ?? DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
   final db = b.updatedAt ?? b.startsAt ?? b.endsAt ?? DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
   final byDate = db.compareTo(da);
@@ -82,7 +82,7 @@ NewsArchivePage _paginateSeedAlerts(Iterable<Alert> alerts, {required int limit,
   if (startAfter is _NewsArchiveCursor) {
     return _sliceNewsArchive(startAfter.items, limit: limit, offset: startAfter.offset);
   }
-  final sorted = alerts.where((a) => a.visible).toList()..sort(_compareNewsAlerts);
+  final sorted = alerts.where((a) => a.visible).toList()..sort(compareNewsAlerts);
   return _sliceNewsArchive(sorted, limit: limit, offset: startAfter is int ? startAfter : 0);
 }
 
@@ -1265,7 +1265,7 @@ class FirestoreRepository implements ContentRepository {
     final snap = await publicContentQuery(db.collection('alerts'), 'alerts', limit: 0)
         .get()
         .timeout(streamWatchdogTimeout);
-    final items = _docs(snap, Alert.fromMap, sort: _compareNewsAlerts);
+    final items = _docs(snap, Alert.fromMap, sort: compareNewsAlerts);
     return _sliceNewsArchive(items, limit: pageSize);
   }
   @override
