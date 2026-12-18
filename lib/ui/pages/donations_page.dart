@@ -199,36 +199,34 @@ class _DonationDetailView extends StatelessWidget {
       children: [
         Align(
           alignment: AlignmentDirectional.centerEnd,
-          child: Semantics(
-            button: true,
-            label: actionSemanticLabel(context.tr('donationsShare'), title),
-            excludeSemantics: true,
-            child: OutlinedButton.icon(
-              key: const ValueKey('donationsShare'),
-              style: OutlinedButton.styleFrom(
-                minimumSize: const Size(48, 48),
-              ),
-              onPressed: () {
-                final shareUrl = canonicalShareUrl(
-                  path: '/donations',
-                  english: !context.isAr,
-                );
-                final summary = formatDonationShareSummary(
-                  category,
-                  english: !context.isAr,
-                  pageUrl: shareUrl,
-                );
-                shareOrCopy(
-                  context,
-                  title: title,
-                  shareText: summary,
-                  copyText: summary,
-                  copiedMessage: context.tr('donationsShareCopied'),
-                  copyFailedMessage: context.tr('donationsShareCopyFailed'),
-                );
-              },
-              icon: const Icon(Icons.share_rounded),
-              label: Text(context.tr('donationsShare')),
+          child: OutlinedButton.icon(
+            key: const ValueKey('donationsShare'),
+            style: OutlinedButton.styleFrom(
+              minimumSize: const Size(48, 48),
+            ),
+            onPressed: () {
+              final shareUrl = canonicalShareUrl(
+                path: '/donations',
+                english: !context.isAr,
+              );
+              final summary = formatDonationShareSummary(
+                category,
+                english: !context.isAr,
+                pageUrl: shareUrl,
+              );
+              shareOrCopy(
+                context,
+                title: title,
+                shareText: summary,
+                copyText: summary,
+                copiedMessage: context.tr('donationsShareCopied'),
+                copyFailedMessage: context.tr('donationsShareCopyFailed'),
+              );
+            },
+            icon: const ExcludeSemantics(child: Icon(Icons.share_rounded)),
+            label: Semantics(
+              label: actionSemanticLabel(context.tr('donationsShare'), title),
+              child: ExcludeSemantics(child: Text(context.tr('donationsShare'))),
             ),
           ),
         ),
@@ -581,19 +579,17 @@ class _CopyableRow extends StatelessWidget {
     );
   }
 
-  Widget _buildOpenButton(BuildContext context, _OpenLinkAction action) => Semantics(
-        button: true,
-        label: action.semanticLabel,
-        excludeSemantics: true,
-        child: OutlinedButton.icon(
-          key: action.key,
-          style: OutlinedButton.styleFrom(
-            minimumSize: const Size(48, 48),
-            padding: const EdgeInsets.symmetric(horizontal: 12),
-          ),
-          onPressed: action.onOpen,
-          icon: const Icon(Icons.open_in_new_rounded, size: 18),
-          label: Text(context.tr('donationsOpenLink')),
+  Widget _buildOpenButton(BuildContext context, _OpenLinkAction action) => OutlinedButton.icon(
+        key: action.key,
+        style: OutlinedButton.styleFrom(
+          minimumSize: const Size(48, 48),
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+        ),
+        onPressed: action.onOpen,
+        icon: const ExcludeSemantics(child: Icon(Icons.open_in_new_rounded, size: 18)),
+        label: Semantics(
+          label: action.semanticLabel,
+          child: ExcludeSemantics(child: Text(context.tr('donationsOpenLink'))),
         ),
       );
 
