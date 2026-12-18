@@ -61,6 +61,7 @@ class DonationsPage extends ConsumerStatefulWidget {
 
 class _DonationsPageState extends ConsumerState<DonationsPage> {
   String? _selectedId;
+  String? _displayedCategoryId;
   String? _copiedKey;
   int _copySeq = 0;
   Timer? _copiedTimer;
@@ -77,8 +78,6 @@ class _DonationsPageState extends ConsumerState<DonationsPage> {
     super.didUpdateWidget(oldWidget);
     if (widget.initialCategoryId != oldWidget.initialCategoryId) {
       _selectedId = widget.initialCategoryId;
-      _copiedKey = null;
-      _copiedTimer?.cancel();
     }
   }
 
@@ -88,23 +87,35 @@ class _DonationsPageState extends ConsumerState<DonationsPage> {
     super.dispose();
   }
 
+  void _clearCopyFeedback() {
+    _copySeq++;
+    _copiedKey = null;
+    _copiedTimer?.cancel();
+    _copiedTimer = null;
+  }
+
+  void _syncDisplayedCategory(String? effectiveId) {
+    if (_displayedCategoryId == effectiveId) return;
+    _displayedCategoryId = effectiveId;
+    _clearCopyFeedback();
+  }
+
   void _selectCategory(String? id) {
     setState(() {
       _selectedId = id;
-      _copiedKey = null;
+      _syncDisplayedCategory(id);
     });
-    _copiedTimer?.cancel();
   }
 
   Future<void> _copyField(String key, String text) async {
     final seq = ++_copySeq;
-    final categoryId = _selectedId;
+    final categoryId = _displayedCategoryId;
     await Clipboard.setData(ClipboardData(text: text));
-    if (!mounted || seq != _copySeq || categoryId != _selectedId) return;
+    if (!mounted || seq != _copySeq || categoryId != _displayedCategoryId) return;
     _copiedTimer?.cancel();
     setState(() => _copiedKey = key);
     _copiedTimer = Timer(const Duration(seconds: 2), () {
-      if (mounted && seq == _copySeq && categoryId == _selectedId) {
+      if (mounted && seq == _copySeq && categoryId == _displayedCategoryId) {
         setState(() => _copiedKey = null);
       }
     });
@@ -131,10 +142,16 @@ class _DonationsPageState extends ConsumerState<DonationsPage> {
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 960),
             child: asyncCats.when(
-              loading: () => const SkeletonList(count: 3),
-              error: (_, _) => ErrorState(
-                onRetry: () => ref.invalidate(donationsProvider),
-              ),
+              loading: () {
+                _syncDisplayedCategory(null);
+                return const SkeletonList(count: 3);
+              },
+              error: (_, _) {
+                _syncDisplayedCategory(null);
+                return ErrorState(
+                  onRetry: () => ref.invalidate(donationsProvider),
+                );
+              },
               data: (cats) => _buildLoadedContent(context, cats, showImages),
             ),
           ),
@@ -151,6 +168,7 @@ class _DonationsPageState extends ConsumerState<DonationsPage> {
   ) {
     final visible = publicDonationCategories(cats);
     if (visible.isEmpty) {
+      _syncDisplayedCategory(null);
       return EmptyState(
         key: const ValueKey('donationsEmpty'),
         icon: Icons.card_giftcard_rounded,
@@ -158,8 +176,10 @@ class _DonationsPageState extends ConsumerState<DonationsPage> {
       );
     }
     if (visible.length == 1) {
+      final only = visible.single;
+      _syncDisplayedCategory(only.id);
       return _DonationDetailView(
-        category: visible.single,
+        category: only,
         showImages: showImages,
         copiedKey: _copiedKey,
         onCopy: _copyField,
@@ -169,6 +189,7 @@ class _DonationsPageState extends ConsumerState<DonationsPage> {
         ? null
         : visible.where((c) => c.id == _selectedId).firstOrNull;
     if (active != null) {
+      _syncDisplayedCategory(active.id);
       return _DonationDetailView(
         category: active,
         categories: visible,
@@ -185,6 +206,7 @@ class _DonationsPageState extends ConsumerState<DonationsPage> {
         onCopy: _copyField,
       );
     }
+    _syncDisplayedCategory(null);
     return _DonationCategoriesView(
       categories: visible,
       showImages: showImages,

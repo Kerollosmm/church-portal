@@ -384,11 +384,111 @@ void _registerUnifiedAndPluralizationTests() {
   });
 }
 
+DonationCategory _soleCategory(String id, String value, {String descAr = 'وصف'}) => DonationCategory(
+      id: id,
+      titleAr: 'جهة $id',
+      titleEn: 'Category $id',
+      descAr: descAr,
+      order: 0,
+      visible: true,
+      methods: [
+        DonationMethod(
+          type: DonationMethodTypes.bank,
+          labelAr: 'حساب',
+          labelEn: 'Account',
+          value: value,
+        ),
+      ],
+    );
+
+void _mockClipboard(WidgetTester tester, {Future<void>? gate}) {
+  tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+    SystemChannels.platform,
+    (call) async {
+      if (call.method == 'Clipboard.setData' && gate != null) {
+        await gate;
+      }
+      return null;
+    },
+  );
+  addTearDown(
+    () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null),
+  );
+}
+
+void _registerAutoDisplayedCopyResetTests() {
+  testWidgets('replaces sole displayed category clears active copy feedback and preserves it when same id updates',
+      (tester) async {
+    _mockClipboard(tester);
+    final ctrl = StreamController<List<DonationCategory>>();
+    addTearDown(ctrl.close);
+
+    await tester.pumpWidget(_harness(ctrl.stream));
+    ctrl.add([_soleCategory('cat-a', '111111')]);
+    await tester.pumpAndSettle();
+
+    final copyBtn = find.byKey(const ValueKey('donationCopy-0-value'));
+    await tester.ensureVisible(copyBtn);
+    await tester.tap(copyBtn);
+    await tester.pump();
+    final before = find.byKey(const ValueKey('donationCopied-0-value')).evaluate().length;
+
+    ctrl.add([_soleCategory('cat-a', '111111', descAr: 'وصف محدث')]);
+    await tester.pump();
+    await tester.pump();
+    final sameId = find.byKey(const ValueKey('donationCopied-0-value')).evaluate().length;
+    final hasUpdatedDesc = find.text('وصف محدث').evaluate().length;
+
+    ctrl.add([_soleCategory('cat-b', '222222')]);
+    await tester.pump();
+    await tester.pump();
+    final afterSwap = find.byKey(const ValueKey('donationCopied-0-value')).evaluate().length;
+    final showsB = find.text('222222').evaluate().length;
+
+    expect(
+      (before: before, sameId: sameId, updated: hasUpdatedDesc, afterSwap: afterSwap, showsB: showsB),
+      (before: 1, sameId: 1, updated: 1, afterSwap: 0, showsB: 1),
+    );
+  });
+
+  testWidgets('invalidates pending copy completion when sole displayed category changes before clipboard resolves',
+      (tester) async {
+    final pendingCopy = Completer<void>();
+    _mockClipboard(tester, gate: pendingCopy.future);
+    final ctrl = StreamController<List<DonationCategory>>();
+    addTearDown(ctrl.close);
+
+    await tester.pumpWidget(_harness(ctrl.stream));
+    ctrl.add([_soleCategory('cat-a', '111111')]);
+    await tester.pumpAndSettle();
+
+    final copyBtn = find.byKey(const ValueKey('donationCopy-0-value'));
+    await tester.ensureVisible(copyBtn);
+    await tester.tap(copyBtn);
+    await tester.pump();
+
+    ctrl.add([_soleCategory('cat-b', '222222')]);
+    await tester.pump();
+    await tester.pump();
+    pendingCopy.complete();
+    await tester.pumpAndSettle();
+
+    expect(
+      (
+        showsB: find.text('222222').evaluate().length,
+        copiedBadge: find.byKey(const ValueKey('donationCopied-0-value')).evaluate().length,
+      ),
+      (showsB: 1, copiedBadge: 0),
+    );
+  });
+}
+
 void main() {
   group('DonationsPage', () {
     _registerListAndStateTests();
     _registerDetailAndCopyTests();
     _registerLayoutAndRoutingTests();
     _registerUnifiedAndPluralizationTests();
+    _registerAutoDisplayedCopyResetTests();
   });
 }
