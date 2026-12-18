@@ -317,6 +317,9 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byKey(const Key('priestHeroCard')), findsOneWidget);
+      final factsCard = find.byKey(const Key('detailFacts'));
+      expect(factsCard, findsOneWidget);
+      expect(find.descendant(of: factsCard, matching: find.byKey(const Key('detailShare'))), findsOneWidget);
       expect(find.byKey(const Key('singleGalleryPhoto')), findsOneWidget);
       expect(tester.getSize(find.byKey(const Key('singleGalleryPhoto'))).width, lessThanOrEqualTo(480.0));
     });

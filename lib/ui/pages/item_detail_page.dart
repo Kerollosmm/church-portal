@@ -870,7 +870,6 @@ class _PriestHeaderCard extends StatelessWidget {
             container: true,
             label: context.tr('keyFacts'),
             child: Column(
-              key: const Key('detailFacts'),
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [for (final x in facts) _FactRow(fact: x)],
             ),
