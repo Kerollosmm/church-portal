@@ -615,6 +615,8 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                   textInputAction: TextInputAction.search,
                   autocorrect: false,
                   decoration: InputDecoration(
+                    labelText: context.tr('search'),
+                    floatingLabelBehavior: FloatingLabelBehavior.never,
                     hintText: context.tr('searchHint'),
                     prefixIcon: const Icon(Icons.search_rounded),
                     suffixIcon: _controller.text.isNotEmpty

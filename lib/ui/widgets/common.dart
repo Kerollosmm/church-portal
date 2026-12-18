@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart' show ValueListenable, kIsWeb;
+import 'package:flutter/rendering.dart' show RenderProxyBox;
 import 'package:flutter/semantics.dart' show SemanticsRole;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart';
@@ -954,16 +955,135 @@ class BalancedText extends StatelessWidget {
   Widget build(BuildContext context) {
     final effective = DefaultTextStyle.of(context).style.merge(style);
     final overflow = maxLines == null ? null : TextOverflow.ellipsis;
-    return LayoutBuilder(builder: (context, c) {
-      if (!c.hasBoundedWidth) return Text(text, style: style, maxLines: maxLines, overflow: overflow);
-      final w = balancedWidth(text, effective, c.maxWidth, Directionality.of(context), MediaQuery.textScalerOf(context),
-          maxLines: maxLines);
-      if (w == null) return Text(text, style: style, maxLines: maxLines, overflow: overflow);
-      return SizedBox(
-        width: (w + 1).clamp(0, c.maxWidth).toDouble(),
-        child: Text(text, style: style, maxLines: maxLines, overflow: overflow),
-      );
-    });
+    return _BalancedWidthBox(
+      text: text,
+      style: effective,
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+      maxLines: maxLines,
+      child: Text(text, style: style, maxLines: maxLines, overflow: overflow),
+    );
+  }
+}
+
+/// Render-object wrapper for [BalancedText] so it can tighten its child to the
+/// balanced line width during layout without using [LayoutBuilder] (which
+/// throws when measured inside [IntrinsicHeight] / [IntrinsicWidth]).
+class _BalancedWidthBox extends SingleChildRenderObjectWidget {
+  final String text;
+  final TextStyle style;
+  final TextDirection textDirection;
+  final TextScaler textScaler;
+  final int? maxLines;
+
+  const _BalancedWidthBox({
+    required this.text,
+    required this.style,
+    required this.textDirection,
+    required this.textScaler,
+    required this.maxLines,
+    required super.child,
+  });
+
+  @override
+  _RenderBalancedWidthBox createRenderObject(BuildContext context) =>
+      _RenderBalancedWidthBox(text, style, textDirection, textScaler, maxLines);
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderBalancedWidthBox renderObject) {
+    renderObject
+      ..text = text
+      ..style = style
+      ..textDirection = textDirection
+      ..textScaler = textScaler
+      ..maxLines = maxLines;
+  }
+}
+
+class _RenderBalancedWidthBox extends RenderProxyBox {
+  String _text;
+  TextStyle _style;
+  TextDirection _textDirection;
+  TextScaler _textScaler;
+  int? _maxLines;
+
+  _RenderBalancedWidthBox(this._text, this._style, this._textDirection, this._textScaler, this._maxLines);
+
+  set text(String value) {
+    if (_text == value) return;
+    _text = value;
+    markNeedsLayout();
+  }
+
+  set style(TextStyle value) {
+    if (_style == value) return;
+    _style = value;
+    markNeedsLayout();
+  }
+
+  set textDirection(TextDirection value) {
+    if (_textDirection == value) return;
+    _textDirection = value;
+    markNeedsLayout();
+  }
+
+  set textScaler(TextScaler value) {
+    if (_textScaler == value) return;
+    _textScaler = value;
+    markNeedsLayout();
+  }
+
+  set maxLines(int? value) {
+    if (_maxLines == value) return;
+    _maxLines = value;
+    markNeedsLayout();
+  }
+
+  double? _targetWidth(double maxWidth) {
+    if (!maxWidth.isFinite) return null;
+    final w = BalancedText.balancedWidth(_text, _style, maxWidth, _textDirection, _textScaler, maxLines: _maxLines);
+    if (w == null) return null;
+    return (w + 1).clamp(0.0, maxWidth).toDouble();
+  }
+
+  BoxConstraints _childConstraintsFor(BoxConstraints constraints) {
+    final targetW = constraints.hasBoundedWidth ? _targetWidth(constraints.maxWidth) : null;
+    if (targetW == null) return constraints;
+    return constraints.tighten(width: targetW.clamp(constraints.minWidth, constraints.maxWidth).toDouble());
+  }
+
+  @override
+  Size computeDryLayout(BoxConstraints constraints) {
+    final child = this.child;
+    if (child == null) return constraints.smallest;
+    return child.getDryLayout(_childConstraintsFor(constraints));
+  }
+
+  @override
+  void performLayout() {
+    final child = this.child;
+    if (child == null) {
+      size = constraints.smallest;
+      return;
+    }
+    child.layout(_childConstraintsFor(constraints), parentUsesSize: true);
+    size = child.size;
+  }
+
+  @override
+  double computeMinIntrinsicHeight(double width) {
+    final child = this.child;
+    if (child == null) return 0.0;
+    final targetW = _targetWidth(width);
+    return child.getMinIntrinsicHeight(targetW ?? width);
+  }
+
+  @override
+  double computeMaxIntrinsicHeight(double width) {
+    final child = this.child;
+    if (child == null) return 0.0;
+    final targetW = _targetWidth(width);
+    return child.getMaxIntrinsicHeight(targetW ?? width);
   }
 }
 

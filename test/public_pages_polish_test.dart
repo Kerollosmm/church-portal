@@ -333,13 +333,43 @@ void main() {
   });
 
   group('Search bar polish (Item 8)', () {
-    testWidgets('SearchPage omits clipped floating labelText and wraps input in shadowed container', (tester) async {
+    testWidgets('SearchPage keeps non-floating labelText and wraps input in shadowed container', (tester) async {
       await tester.pumpWidget(_wrapApp(home: const SearchPage()));
       await tester.pump();
       final field = tester.widget<TextField>(find.byKey(const Key('site-search-field')));
-      expect(field.decoration?.labelText, isNull);
+      expect(field.decoration?.labelText, isNotNull);
+      expect(field.decoration?.floatingLabelBehavior, FloatingLabelBehavior.never);
       expect(field.decoration?.hintText, isNotEmpty);
       expect(find.byKey(const Key('site-search-bar-container')), findsOneWidget);
+    });
+  });
+
+  group('IntrinsicHeight safety (Item 1)', () {
+    testWidgets('Pill with balanced: true lays out cleanly inside IntrinsicHeight', (tester) async {
+      await tester.pumpWidget(
+        _wrapApp(
+          home: const SizedBox(
+            width: 320,
+            child: IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Expanded(
+                    child: Pill(
+                      'أسبوع الآلام المقدس (مواعيد الموسم)',
+                      maxLines: null,
+                      balanced: true,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+      expect(find.byType(BalancedText), findsOneWidget);
     });
   });
 }
