@@ -102,7 +102,6 @@ def main():
         if not english.get(ref):
             sys.exit(f'no English text for {ref}')
         verses.append({
-            'ref': ref,
             'refAr': f'{ar} {ch.translate(AR_DIGITS)}: {v.translate(AR_DIGITS)}',
             'refEn': f'{en} {ch}:{v}',
             'textAr': bible[ref],
@@ -122,7 +121,7 @@ def main():
         'verses': verses,
     }
     with open(OUT, 'w', encoding='utf-8') as f:
-        json.dump(doc, f, ensure_ascii=False, indent=1)
+        json.dump(doc, f, ensure_ascii=False, separators=(',', ':'))
         f.write('\n')
     print(f'wrote {len(verses)} verses to {OUT}')
 

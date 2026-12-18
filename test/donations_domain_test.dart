@@ -8,7 +8,8 @@ import 'package:church_portal/domain/donations.dart';
 import 'package:church_portal/domain/features.dart' show FeatureSettings, Sections;
 import 'package:church_portal/domain/media.dart'
     show MediaSource, mediaContentCollections, ownerMediaContentCollections;
-import 'package:church_portal/state/providers.dart' show donationsProvider, repositoryProvider;
+import 'package:church_portal/state/donations_providers.dart' show donationsProvider;
+import 'package:church_portal/state/providers.dart' show repositoryProvider;
 import 'package:church_portal/ui/admin/admin_schema.dart' show CollectionDef;
 import 'package:church_portal/ui/admin/validators/admin_doc_validator.dart' show validateDocument;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -343,18 +344,57 @@ void main() {
   });
 
   group('Starter templates & wiring invariants', () {
-    test('donationCategoryTemplates returns 3 exact Arabic titles with empty methods and zero numbers', () {
+    test('donationCategoryTemplates returns 1 unified church giving starter with empty fields and zero numbers', () {
       final templates = donationCategoryTemplates();
-      expect(templates, hasLength(3));
+      expect(templates, hasLength(1));
+      final tmpl = templates.single;
+      final serialized = jsonEncode(tmpl);
       expect(
-        templates.map((t) => t['titleAr']).toList(),
-        ['تبرعات عامة للكنيسة', 'بناء الكنيسة', 'خدمة إخوة الرب'],
+        (
+          titleAr: tmpl['titleAr'],
+          titleEn: tmpl['titleEn'],
+          descAr: tmpl['descAr'],
+          descEn: tmpl['descEn'],
+          warningAr: tmpl['warningAr'],
+          warningEn: tmpl['warningEn'],
+          methodsCount: (tmpl['methods'] as List).length,
+          visible: tmpl['visible'],
+          order: tmpl['order'],
+          hasLongDigits: RegExp(r'\d{4,}').hasMatch(serialized),
+        ),
+        (
+          titleAr: 'التبرعات والعشور',
+          titleEn: 'Donations & Tithes',
+          descAr: '',
+          descEn: '',
+          warningAr: '',
+          warningEn: '',
+          methodsCount: 0,
+          visible: true,
+          order: 0,
+          hasLongDigits: false,
+        ),
       );
-      for (final t in templates) {
-        expect(t['methods'], isEmpty);
-        final serialized = jsonEncode(t);
-        expect(RegExp(r'\d{4,}').hasMatch(serialized), isFalse);
-      }
+    });
+
+    test('donationMethodCountKey maps 0, 1, 2, 3-10, and 11+ to Arabic pluralization buckets', () {
+      expect(
+        {
+          for (final n in [-1, 0, 1, 2, 3, 5, 10, 11, 12, 25]) n: donationMethodCountKey(n),
+        },
+        {
+          -1: 'donationsMethodsCountZero',
+          0: 'donationsMethodsCountZero',
+          1: 'donationsMethodsCountOne',
+          2: 'donationsMethodsCountTwo',
+          3: 'donationsMethodsCountFew',
+          5: 'donationsMethodsCountFew',
+          10: 'donationsMethodsCountFew',
+          11: 'donationsMethodsCountMany',
+          12: 'donationsMethodsCountMany',
+          25: 'donationsMethodsCountMany',
+        },
+      );
     });
 
     test('seed.json has zero seeded donation entries', () {
@@ -382,9 +422,9 @@ void main() {
   });
 
   group('Repository & donationsProvider', () {
-    test('SeedRepository.donations() emits empty list and publicCollectionLimits[donations] == 50', () async {
+    test('SeedRepository.watchCustomCollection(donations) emits empty list and publicCollectionLimits[donations] == 50', () async {
       final repo = SeedRepository(SeedData(const {}));
-      expect(await repo.donations().first, isEmpty);
+      expect(await repo.watchCustomCollection('donations', DonationCategory.fromMap).first, isEmpty);
       expect(publicCollectionLimits['donations'], 50);
     });
 
@@ -423,5 +463,11 @@ class _FakeDonationsRepo extends SeedRepository {
   _FakeDonationsRepo(this._items) : super(SeedData(const {}));
 
   @override
-  Stream<List<DonationCategory>> donations() => Stream.value(_items);
+  Stream<List<T>> watchCustomCollection<T>(
+    String collection,
+    T Function(String id, Map<String, dynamic> data) fromMap,
+  ) =>
+      collection == 'donations'
+          ? Stream.value(_items as List<T>)
+          : super.watchCustomCollection(collection, fromMap);
 }

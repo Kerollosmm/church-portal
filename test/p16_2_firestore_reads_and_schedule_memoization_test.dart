@@ -7,9 +7,7 @@ import 'package:church_portal/data/firebase_bootstrap.dart';
 import 'package:church_portal/data/seed_data.dart';
 import 'package:church_portal/domain/assistant_conversation.dart';
 import 'package:church_portal/domain/assistant_quota.dart';
-import 'package:church_portal/domain/assistant_settings.dart';
 import 'package:church_portal/domain/cairo_time.dart';
-import 'package:church_portal/domain/contact_categories.dart';
 import 'package:church_portal/domain/custom_content.dart';
 import 'package:church_portal/domain/daily_verse.dart';
 import 'package:church_portal/domain/features.dart';
@@ -58,9 +56,6 @@ class _SpyRepository extends SeedRepository {
       _track('features', featureOverride != null ? Stream.value(featureOverride!) : super.features());
 
   @override
-  Stream<AssistantSettings> assistantSettings() => _track('assistantSettings', super.assistantSettings());
-
-  @override
   Stream<List<Liturgy>> liturgies() => _track('liturgies', super.liturgies());
 
   @override
@@ -88,7 +83,20 @@ class _SpyRepository extends SeedRepository {
   Stream<List<Milestone>> milestones() => _track('milestones', super.milestones());
 
   @override
-  Stream<ContactSettings> contactSettings() => _track('contactSettings', super.contactSettings());
+  Stream<T> watchGuardedDoc<T>(
+    String key,
+    String docPath,
+    T Function(Map<String, dynamic> data) fromMap, {
+    required T fallback,
+  }) =>
+      _track(
+        key == 'assistant'
+            ? 'assistantSettings'
+            : key == 'contact'
+                ? 'contactSettings'
+                : key,
+        super.watchGuardedDoc(key, docPath, fromMap, fallback: fallback),
+      );
 
   @override
   Stream<List<CustomCategory>> categories() =>

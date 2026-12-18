@@ -349,11 +349,20 @@ String? validateDonationMethods(Object? rawMethods) {
   return issues.isEmpty ? null : issues.first.code;
 }
 
-/// Three empty starter category templates for `/admin` `+ Add` (zero numbers).
+/// Returns the localization key for a transfer method count (0, 1, 2, 3-10, 11+).
+String donationMethodCountKey(int count) {
+  if (count <= 0) return 'donationsMethodsCountZero';
+  if (count == 1) return 'donationsMethodsCountOne';
+  if (count == 2) return 'donationsMethodsCountTwo';
+  if (count <= 10) return 'donationsMethodsCountFew';
+  return 'donationsMethodsCountMany';
+}
+
+/// Single unified church giving starter template for `/admin` `+ Add` (zero numbers).
 List<Map<String, Object?>> donationCategoryTemplates() => [
       {
-        'titleAr': 'تبرعات عامة للكنيسة',
-        'titleEn': 'General Church Donations',
+        'titleAr': 'التبرعات والعشور',
+        'titleEn': 'Donations & Tithes',
         'descAr': '',
         'descEn': '',
         'warningAr': '',
@@ -361,27 +370,5 @@ List<Map<String, Object?>> donationCategoryTemplates() => [
         'methods': <String>[],
         'visible': true,
         'order': 0,
-      },
-      {
-        'titleAr': 'بناء الكنيسة',
-        'titleEn': 'Church Building',
-        'descAr': '',
-        'descEn': '',
-        'warningAr': '',
-        'warningEn': '',
-        'methods': <String>[],
-        'visible': true,
-        'order': 1,
-      },
-      {
-        'titleAr': 'خدمة إخوة الرب',
-        'titleEn': 'Brethren of the Lord Ministry',
-        'descAr': '',
-        'descEn': '',
-        'warningAr': '',
-        'warningEn': '',
-        'methods': <String>[],
-        'visible': true,
-        'order': 2,
       },
     ];
