@@ -732,6 +732,10 @@ final reminderStoreProvider = Provider<ReminderStore>((ref) {
   return ReminderStore(env: ref.watch(installEnvProvider));
 });
 
+/// Policy for carrying over stored push preferences for notification types an
+/// admin has temporarily hidden.
+enum _UnofferedTypes { keep, drop }
+
 /// Push preferences state notifier and provider.
 final pushPrefsProvider = NotifierProvider<PushPrefsNotifier, PushPrefs>(PushPrefsNotifier.new);
 
@@ -765,7 +769,10 @@ class PushPrefsNotifier extends Notifier<PushPrefs> {
 
   /// Unsubscribe from everything, including types not offered right now.
   void clearAll() {
-    _update(state.copyWith(types: const {}, updatedAt: DateTime.now().toUtc()), keepUnoffered: false);
+    _update(
+      state.copyWith(types: const {}, updatedAt: DateTime.now().toUtc()),
+      unoffered: _UnofferedTypes.drop,
+    );
   }
 
   void setLang(String lang) {
@@ -782,14 +789,15 @@ class PushPrefsNotifier extends Notifier<PushPrefs> {
       _update(state.copyWith(remindersRespectQuietHours: respect, updatedAt: DateTime.now().toUtc()));
 
   /// Publishes [next] and stores it. The state only holds offered types, so
-  /// with [keepUnoffered] the stored choices for types an admin has hidden
-  /// for now are carried over, and come back when the type is offered again.
-  void _update(PushPrefs next, {bool keepUnoffered = true}) {
+  /// with [_UnofferedTypes.keep] the stored choices for types an admin has
+  /// hidden for now are carried over, and come back when the type is offered
+  /// again.
+  void _update(PushPrefs next, {_UnofferedTypes unoffered = _UnofferedTypes.keep}) {
     state = next;
     try {
       final env = ref.read(installEnvProvider);
       var stored = next;
-      if (keepUnoffered) {
+      if (unoffered == _UnofferedTypes.keep) {
         final offered = ref.read(pushSettingsProvider).offered;
         final hidden = PushPrefs.fromJson(env.readJson(pushStorageKey)).types.where((t) => !offered.contains(t));
         if (hidden.isNotEmpty) stored = next.copyWith(types: {...next.types, ...hidden});
@@ -1170,9 +1178,23 @@ class PendingContactMarkerStore {
 final contactQueueProvider =
     NotifierProvider<ContactQueueNotifier, ContactQueueState>(ContactQueueNotifier.new);
 
+/// Opaque token identifying a [ContactQueueNotifier] submission generation so
+/// superseded async operations can detect staleness without raw counters.
+class _QueueToken {}
+
+/// Context for verifying whether a previously persisted contact marker was
+/// flushed to Firestore for a specific queue generation.
+@immutable
+class _MarkerCheck {
+  final _QueueToken token;
+  final String? msgId;
+
+  const _MarkerCheck(this.token, this.msgId);
+}
+
 class ContactQueueNotifier extends Notifier<ContactQueueState> {
   final _markerStore = PendingContactMarkerStore();
-  int _generation = 0;
+  _QueueToken _token = _QueueToken();
   bool _verifyingMarker = false;
   bool _markerWrittenInSession = false;
 
@@ -1187,7 +1209,7 @@ class ContactQueueNotifier extends Notifier<ContactQueueState> {
     return const ContactQueueState();
   }
 
-  bool _isStale(int gen) => !ref.mounted || gen != _generation;
+  bool _isStale(_QueueToken token) => !ref.mounted || !identical(token, _token);
 
   bool _shouldVerifyOnReconnect(AsyncValue<bool>? prev, AsyncValue<bool> next) {
     if (prev?.value != false || next.value != true) return false;
@@ -1205,23 +1227,23 @@ class ContactQueueNotifier extends Notifier<ContactQueueState> {
   Future<void> _restoreAndVerifyMarker() async {
     if (_verifyingMarker) return;
     _verifyingMarker = true;
-    final gen = _generation;
+    final token = _token;
     try {
-      await _runMarkerVerification(gen);
+      await _runMarkerVerification(token);
     } finally {
       _verifyingMarker = false;
     }
   }
 
-  Future<void> _runMarkerVerification(int gen) async {
+  Future<void> _runMarkerVerification(_QueueToken token) async {
     final hasMarker = await _markerStore.has();
-    if (_isStale(gen) || !hasMarker) return;
+    if (_isStale(token) || !hasMarker) return;
     final msgId = await _markerStore.readMsgId();
-    if (_isStale(gen)) return;
+    if (_isStale(token)) return;
     _markUnverifiedIfIdle();
-    if (!await _verifyServerFlush(gen, msgId: msgId)) return;
+    if (!await _verifyServerFlush(_MarkerCheck(token, msgId))) return;
     await _markerStore.clear();
-    if (_isStale(gen)) return;
+    if (_isStale(token)) return;
     if (state.phase == ContactQueuePhase.idle) {
       state = state.withUnverifiedPrevious(false);
     }
@@ -1233,11 +1255,11 @@ class ContactQueueNotifier extends Notifier<ContactQueueState> {
     }
   }
 
-  Future<bool> _verifyServerFlush(int gen, {String? msgId}) async {
-    if (!await _isOnlineSafe() || _isStale(gen)) return false;
-    final verified = await ref.read(repositoryProvider).verifyPendingContactWrites(msgId: msgId);
-    if (_isStale(gen) || !verified) return false;
-    if (!await _isOnlineSafe() || _isStale(gen)) return false;
+  Future<bool> _verifyServerFlush(_MarkerCheck check) async {
+    if (!await _isOnlineSafe() || _isStale(check.token)) return false;
+    final verified = await ref.read(repositoryProvider).verifyPendingContactWrites(msgId: check.msgId);
+    if (_isStale(check.token) || !verified) return false;
+    if (!await _isOnlineSafe() || _isStale(check.token)) return false;
     return true;
   }
 
@@ -1253,24 +1275,25 @@ class ContactQueueNotifier extends Notifier<ContactQueueState> {
   }
 
   Future<ContactSubmitResult> submit(ContactSubmissionRequest request) async {
-    final gen = ++_generation;
+    final token = _QueueToken();
+    _token = token;
     final result = await ref.read(repositoryProvider).submitContact(
           request.payload,
           lang: request.lang,
         );
-    if (_isStale(gen)) {
+    if (_isStale(token)) {
       result.pendingCommit?.ignore();
       return result;
     }
     if (result.isSent) {
-      await _completeImmediateSend(request, gen);
+      await _completeImmediateSend(request, token);
       return result;
     }
-    await _queueOfflineSubmission(request, result, gen);
+    await _queueOfflineSubmission(request, result, token);
     return result;
   }
 
-  Future<void> _completeImmediateSend(ContactSubmissionRequest request, int gen) async {
+  Future<void> _completeImmediateSend(ContactSubmissionRequest request, _QueueToken token) async {
     if (_markerWrittenInSession || state.hasUnverifiedPrevious) {
       await _markerStore.clear();
       _markerWrittenInSession = false;
@@ -1278,32 +1301,32 @@ class ContactQueueNotifier extends Notifier<ContactQueueState> {
       unawaited(_markerStore.clear());
     }
     request.onSynced?.call();
-    if (_isStale(gen)) return;
+    if (_isStale(token)) return;
     state = state.asSent(request.resolvedSummary);
   }
 
   Future<void> _queueOfflineSubmission(
     ContactSubmissionRequest request,
     ContactSubmitResult result,
-    int gen,
+    _QueueToken token,
   ) async {
     _markerWrittenInSession = true;
     await _markerStore.save(result.msgId);
-    if (_isStale(gen)) {
+    if (_isStale(token)) {
       result.pendingCommit?.ignore();
       return;
     }
     state = state.asPending(request.draft, request.resolvedSummary);
     final pending = result.pendingCommit;
     if (pending != null) {
-      unawaited(_observePendingCommit(pending, request, gen));
+      unawaited(_observePendingCommit(pending, request, token));
     }
   }
 
   Future<void> _observePendingCommit(
     Future<void> pending,
     ContactSubmissionRequest request,
-    int gen,
+    _QueueToken token,
   ) async {
     try {
       await pending;
@@ -1316,12 +1339,12 @@ class ContactQueueNotifier extends Notifier<ContactQueueState> {
         source: '$e'.contains('permission-denied') ? 'permission-denied' : null,
       );
       request.onRejected?.call();
-      if (_isStale(gen)) return;
+      if (_isStale(token)) return;
       state = state.asFailed(request.draft, e);
       return;
     }
     await _markerStore.clear();
-    if (_isStale(gen)) return;
+    if (_isStale(token)) return;
     request.onSynced?.call();
     state = state.asSent(request.resolvedSummary);
   }
