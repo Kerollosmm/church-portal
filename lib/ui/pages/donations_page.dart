@@ -533,7 +533,7 @@ class _MethodTypeBadge extends StatelessWidget {
 
     return Container(
       key: ValueKey('donationMethodBadge-$index'),
-      padding: EdgeInsetsDirectional.fromSTEB(brandLogo != null ? 8 : 6, 4, 12, 4),
+      padding: EdgeInsetsDirectional.fromSTEB(brandLogo != null ? 8 : 6, 4, brandLogo != null ? 12 : 10, 4),
       decoration: BoxDecoration(
         color: tint.withValues(alpha: bgAlpha),
         borderRadius: BorderRadius.circular(999),
