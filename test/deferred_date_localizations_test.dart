@@ -1,18 +1,26 @@
 import 'package:church_portal/core/date_localizations.dart';
+import 'package:church_portal/core/install_env.dart';
+import 'package:church_portal/core/push_env.dart';
 import 'package:church_portal/core/theme.dart';
 import 'package:church_portal/data/content_repository.dart';
 import 'package:church_portal/data/firebase_bootstrap.dart';
 import 'package:church_portal/data/seed_data.dart';
 import 'package:church_portal/domain/cairo_time.dart';
+import 'package:church_portal/domain/features.dart';
+import 'package:church_portal/domain/reminders.dart';
 import 'package:church_portal/state/providers.dart';
 import 'package:church_portal/ui/admin/admin_page.dart';
 import 'package:church_portal/ui/admin/unsaved_guard.dart';
 import 'package:church_portal/ui/pages/contact_page.dart';
 import 'package:church_portal/ui/pages/home_page.dart';
+import 'package:church_portal/ui/pages/notification_health_page.dart';
+import 'package:church_portal/ui/pages/notifications_page.dart';
 import 'package:church_portal/ui/widgets/deferred_date_localizations.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 final _fixedNow = DateTime.utc(2026, 11, 10, 10);
 late SeedData _seedData;
@@ -23,6 +31,54 @@ class _FixedLocale extends LocaleNotifier {
   @override
   Locale build() => value;
 }
+
+class _StubPushEnv implements PushEnv {
+  final Map<String, String> _storage = <String, String>{};
+  @override bool get isSupported => true;
+  @override String get permission => 'granted';
+  @override Future<List<WebInboxItem>> readInbox() async => const [];
+  @override Future<bool> clearInbox() async => true;
+  @override Future<String> requestPermission() async => 'granted';
+  @override Future<String> refreshPermission() async => 'granted';
+  @override Future<bool> openSystemSettings() async => true;
+  @override Future<bool> showLocalNotification(String title, String body, {String? icon, String? link}) async => true;
+  @override Future<String?> enableAndGetToken({required String vapidKey, required Map<String, dynamic> firebaseConfig}) async => 'stub-token';
+  @override Future<String?> getWebToken({required String vapidKey, required Map<String, dynamic> firebaseConfig}) async => 'stub-token';
+  @override Future<bool> deleteWebToken({required Map<String, dynamic> firebaseConfig}) async => true;
+  @override Future<bool> showSwTestNotification({String? title, String? body, String? link}) async => true;
+  @override Future<bool> syncQuietHours({required bool enabled, required String start, required String end, bool remindersRespectQuietHours = false}) async => true;
+  @override String? readStorage(String key) => _storage[key];
+  @override void writeStorage(String key, String value) => _storage[key] = value;
+  @override Stream<String> get deepLinks => const Stream.empty();
+  @override Stream<WebInboxItem> get inboxEvents => const Stream.empty();
+}
+
+class _StubInstallEnv implements InstallEnv {
+  final Map<String, dynamic> _storage = <String, dynamic>{};
+  @override String get userAgent => 'Mozilla/5.0 (Linux; Android 14) Chrome/120.0.0.0 Mobile Safari/537.36';
+  @override String get platform => 'Linux armv8l';
+  @override int get maxTouchPoints => 5;
+  @override bool get isStandalone => false;
+  @override bool get hasDeferredPrompt => false;
+  @override bool get installedEventReceived => false;
+  @override void Function() listenInstallChanges(void Function() onChange) => () {};
+  @override void clearInstalledSessionFlag() {}
+  @override Future<bool> promptInstall() async => false;
+  @override Map<String, dynamic>? readJson(String key) => _storage[key] as Map<String, dynamic>?;
+  @override void writeJson(String key, Map<String, dynamic> data) => _storage[key] = data;
+  @override void remove(String key) => _storage.remove(key);
+}
+
+class _StubRemindersNotifier extends UserRemindersNotifier {
+  @override
+  List<Reminder> build() => const [];
+}
+
+String? _findTapHint(WidgetTester tester, Finder scope) => tester
+    .widgetList<Semantics>(find.descendant(of: scope, matching: find.byType(Semantics)))
+    .map((s) => s.properties.hintOverrides?.onTapHint)
+    .whereType<String>()
+    .firstOrNull;
 
 Widget _wrapApp({required Locale locale, required Widget home}) => MaterialApp(
       locale: locale,
@@ -283,6 +339,7 @@ void main() {
     TestWidgetsFlutterBinding.ensureInitialized();
     CairoTime.ensureInitialized();
     _seedData = await SeedData.load();
+    await NotificationsPage.preloadWebPushForTest();
   });
 
   group('Home (/) eager lightweight localizations', () {
@@ -332,6 +389,170 @@ void main() {
 
     testWidgets('AdminPage & pushAdminRoute open pickers in Locale(en)', (tester) async {
       await _verifyAdminPickers(tester, const Locale('en'));
+    });
+  });
+
+  group('Eager ArabicMaterialLocalizations digits, semantics & routes', () {
+    test('formats Arabic-Indic digits, hours, minutes, scrim, tab & char counts', () {
+      const loc = ArabicMaterialLocalizations();
+      expect(<String, Object>{
+        'dec0': loc.formatDecimal(0),
+        'dec12': loc.formatDecimal(12),
+        'dec1234': loc.formatDecimal(1234),
+        'hour12': loc.formatHour(const TimeOfDay(hour: 7, minute: 5)),
+        'hour24': loc.formatHour(const TimeOfDay(hour: 7, minute: 5), alwaysUse24HourFormat: true),
+        'min05': loc.formatMinute(const TimeOfDay(hour: 7, minute: 5)),
+        'time': loc.formatTimeOfDay(const TimeOfDay(hour: 22, minute: 5)),
+        'scrim': loc.scrimOnTapHint('بطاقة سفلية'),
+        'tab': loc.tabLabel(tabIndex: 1, tabCount: 3),
+        'rem0': loc.remainingTextFieldCharacterCount(0),
+        'rem1': loc.remainingTextFieldCharacterCount(1),
+        'rem2': loc.remainingTextFieldCharacterCount(2),
+        'rem5': loc.remainingTextFieldCharacterCount(5),
+        'rem12': loc.remainingTextFieldCharacterCount(12),
+        'rem100': loc.remainingTextFieldCharacterCount(100),
+      }, <String, Object>{
+        'dec0': '٠',
+        'dec12': '١٢',
+        'dec1234': '١٬٢٣٤',
+        'hour12': '٧',
+        'hour24': '٠٧',
+        'min05': '٠٥',
+        'time': '١٠:٠٥ م',
+        'scrim': 'إغلاق "بطاقة سفلية"',
+        'tab': 'علامة التبويب ١ من ٣',
+        'rem0': 'لا أحرف متبقية',
+        'rem1': 'حرف واحد متبقٍ',
+        'rem2': 'حرفان (٢) متبقيان',
+        'rem5': '٥ أحرف متبقية',
+        'rem12': '١٢ حرفًا متبقيًا',
+        'rem100': '١٠٠ حرف متبقٍ',
+      });
+    });
+
+    testWidgets('/notifications quiet-hours showTimePicker uses Arabic-Indic digits in Locale(ar)', (tester) async {
+      SharedPreferences.setMockInitialValues({
+        'push_prefs_v1': '{"enabled":true,"types":["announcements"],"quietHoursEnabled":true,"quietFrom":"22:05","quietTo":"07:00"}',
+      });
+      tester.view.physicalSize = const Size(1000, 1800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final seed = SeedRepository(_seedData);
+      await tester.pumpWidget(
+        ProviderScope(
+          key: UniqueKey(),
+          overrides: [
+            repositoryProvider.overrideWithValue(seed),
+            nowProvider.overrideWith((_) => Stream.value(_fixedNow)),
+            featuresStreamProvider.overrideWith((_) => Stream.value(FeatureSettings.defaults)),
+            pushSettingsProvider.overrideWithValue(const PushSettings(enabled: true, offered: [NotifyType.announcements])),
+            pushEnvProvider.overrideWithValue(_StubPushEnv()),
+            installEnvProvider.overrideWithValue(_StubInstallEnv()),
+            connectivityProvider.overrideWith((_) => Stream.value(true)),
+            userRemindersProvider.overrideWith(_StubRemindersNotifier.new),
+            localeProvider.overrideWith(() => _FixedLocale(const Locale('ar'))),
+          ],
+          child: _wrapApp(locale: const Locale('ar'), home: const Scaffold(body: NotificationsPage(isWeb: false))),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final fromBtn = find.byKey(const Key('quietHoursFromBtn'));
+      await tester.ensureVisible(fromBtn);
+      await tester.tap(fromBtn);
+      await tester.pumpAndSettle();
+
+      final picker = find.byType(TimePickerDialog);
+      expect(picker, findsOneWidget);
+      final texts = tester
+          .widgetList<Text>(find.descendant(of: picker, matching: find.byType(Text)))
+          .map((t) => t.data ?? '')
+          .toList();
+      expect(<String, bool>{
+        'hasArabicHour10': texts.contains('١٠'),
+        'hasArabicMin00': texts.contains('٠٠'),
+        'hasArabicPm': texts.contains('م'),
+        'hasArabicHelp': texts.contains('اختيار الوقت'),
+        'hasNoLatinHour10': !texts.contains('10'),
+        'hasNoLatinMin00': !texts.contains('00'),
+      }, <String, bool>{
+        'hasArabicHour10': true,
+        'hasArabicMin00': true,
+        'hasArabicPm': true,
+        'hasArabicHelp': true,
+        'hasNoLatinHour10': true,
+        'hasNoLatinMin00': true,
+      });
+    });
+
+    testWidgets('NotificationHealthPage ExpansionTile semantics are Arabic in Locale(ar)', (tester) async {
+      const deviceChannel = MethodChannel('church_portal/device');
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(deviceChannel, (call) async {
+        if (call.method == 'getDiagnostics') {
+          return <String, dynamic>{
+            'manufacturer': 'Xiaomi',
+            'brand': 'Redmi',
+            'isIgnoringBatteryOptimizations': true,
+            'canScheduleExactAlarms': true,
+            'notificationsAllowed': true,
+          };
+        }
+        return null;
+      });
+      addTearDown(
+        () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(deviceChannel, null),
+      );
+
+      final handle = tester.ensureSemantics();
+      try {
+        tester.view.physicalSize = const Size(1000, 3200);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        await tester.pumpWidget(
+          ProviderScope(
+            key: UniqueKey(),
+            overrides: [
+              repositoryProvider.overrideWithValue(SeedRepository(_seedData)),
+              featuresStreamProvider.overrideWith((_) => Stream.value(FeatureSettings.defaults)),
+              localeProvider.overrideWith(() => _FixedLocale(const Locale('ar'))),
+            ],
+            child: _wrapApp(locale: const Locale('ar'), home: const Scaffold(body: NotificationHealthPage(isWeb: false))),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final tile = find.byType(ExpansionTile).first;
+        await tester.ensureVisible(tile);
+        final collapsedSem = tester.getSemantics(tile).toStringDeep();
+        expect(<String, Object?>{
+          'hasArabicState': collapsedSem.contains('مصغَّر'),
+          'tapHint': _findTapHint(tester, tile),
+          'hasNoEnglish': !collapsedSem.contains('Expand') && !collapsedSem.contains('Collapsed'),
+        }, <String, Object?>{
+          'hasArabicState': true,
+          'tapHint': 'وسِّع المربّع لعرض مزيد من التفاصيل.',
+          'hasNoEnglish': true,
+        });
+
+        await tester.tap(tile);
+        await tester.pumpAndSettle();
+        final expandedSem = tester.getSemantics(tile).toStringDeep();
+        expect(<String, Object?>{
+          'hasArabicState': expandedSem.contains('موسَّع'),
+          'tapHint': _findTapHint(tester, tile),
+          'hasNoEnglish': !expandedSem.contains('Collapse') && !expandedSem.contains('Expanded'),
+        }, <String, Object?>{
+          'hasArabicState': true,
+          'tapHint': 'تصغير',
+          'hasNoEnglish': true,
+        });
+      } finally {
+        handle.dispose();
+      }
     });
   });
 }
