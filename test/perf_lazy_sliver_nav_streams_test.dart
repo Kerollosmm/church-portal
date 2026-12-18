@@ -233,11 +233,15 @@ void main() {
     expect(repo.subscribed, isNot(contains('entries')));
     expect(repo.subscribed, isNot(contains('pages')));
 
-    // Releasing idle gate attaches custom nav streams and shows custom page link without scrolling.
+    // Releasing idle gate attaches custom nav pages link without scrolling,
+    // while desktop Services menu keeps categories/entries unsubscribed until
+    // opened or scrolled into the Home directory.
     idleGate.complete();
     await tester.pump();
     await tester.pump();
-    expect(repo.subscribed, containsAll(['pages', 'categories', 'entries']));
+    expect(repo.subscribed, contains('pages'));
+    expect(repo.subscribed, isNot(contains('categories')));
+    expect(repo.subscribed, isNot(contains('entries')));
     expect(find.text('Spiritual Retreat'), findsOneWidget);
 
     // Below-the-fold milestones and saints remain inactive until the user scrolls down.
@@ -262,9 +266,10 @@ void main() {
 
     await tester.scrollUntilVisible(
       find.byKey(const ValueKey('dir-cat-youth')),
-      400,
+      200,
       scrollable: scrollable,
     );
+    expect(repo.subscribed, containsAll(['categories', 'entries']));
     expect(find.byKey(const ValueKey('dir-cat-youth')), findsOneWidget);
   });
 

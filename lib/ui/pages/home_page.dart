@@ -120,9 +120,10 @@ class HomePage extends ConsumerWidget {
   }
 }
 
-/// Defers building [builder] (and attaching its Firestore listeners) until
-/// either [homeDeferredIdleGateProvider] resolves or the slot approaches the
-/// viewport ([ViewportVisibility]). Renders [placeholder] until activated.
+/// Defers building [builder] (and attaching its Firestore listeners) until the
+/// slot genuinely intersects the initial viewport or approaches the viewport
+/// ([ViewportVisibility]) after the visitor scrolls. Renders [placeholder]
+/// until activated and persists activation in [PageStorage].
 class _DeferredHomeSection extends ConsumerStatefulWidget {
   final Object storageKey;
   final Widget placeholder;
@@ -136,19 +137,12 @@ class _DeferredHomeSection extends ConsumerStatefulWidget {
 class _DeferredHomeSectionState extends ConsumerState<_DeferredHomeSection>
     with ViewportVisibility<_DeferredHomeSection> {
   bool _active = false;
-  bool _scheduled = false;
   bool _restored = false;
   ScrollPosition? _scrollPosition;
   bool _userScrolled = false;
 
   @override
   double get viewportLead => 400;
-
-  @override
-  void initState() {
-    super.initState();
-    _scheduleIdle();
-  }
 
   @override
   void didChangeDependencies() {
@@ -176,13 +170,18 @@ class _DeferredHomeSectionState extends ConsumerState<_DeferredHomeSection>
   }
 
   void _onScroll() {
-    if ((_scrollPosition?.pixels ?? 0) != 0) _userScrolled = true;
+    if ((_scrollPosition?.pixels ?? 0) != 0) {
+      _userScrolled = true;
+      if (visibleInViewport && !_active) _activate();
+    }
   }
 
-  void _scheduleIdle() {
-    if (_scheduled || _active) return;
-    _scheduled = true;
-    ref.read(homeDeferredIdleGateProvider)().then((_) => _activate());
+  bool _isInInitialViewport() {
+    final box = context.findRenderObject();
+    if (box is! RenderBox || !box.hasSize || !box.attached) return false;
+    final top = box.localToGlobal(Offset.zero).dy;
+    final screen = MediaQuery.sizeOf(context).height;
+    return top < screen && top + box.size.height > 0;
   }
 
   void _activate() {
@@ -193,9 +192,10 @@ class _DeferredHomeSectionState extends ConsumerState<_DeferredHomeSection>
 
   @override
   void onViewportVisibility(bool visible) {
-    // Only scroll-driven reveals count before idle; avoid activating every
-    // placeholder that merely sits within [viewportLead] on first layout.
-    if (visible && _userScrolled) _activate();
+    // Before scrolling, only activate placeholders that genuinely intersect
+    // the visible viewport (e.g. tall desktop displays), avoiding eager
+    // activation of items merely sitting within [viewportLead] on first layout.
+    if (visible && (_userScrolled || _isInInitialViewport())) _activate();
   }
 
   @override
@@ -566,8 +566,7 @@ class _Hero extends ConsumerWidget {
             alignment: Alignment.bottomCenter,
             motion: f.heroMotion,
             tint: f.heroSeasonTint,
-            // Phones get the portrait centre crop (the church stays centred).
-            video: narrow ? ArtAssets.heroVideoTall : ArtAssets.heroVideo,
+            video: ArtAssets.heroVideo,
             poster: narrow ? ArtAssets.heroPosterTall : ArtAssets.heroPoster,
           ),
         ),

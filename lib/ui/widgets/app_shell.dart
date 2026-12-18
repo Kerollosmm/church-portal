@@ -1083,24 +1083,36 @@ class _ServicesMenu extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final f = ref.watch(featuresProvider);
-    final customReady = ref.watch(customNavReadyProvider);
-    final items = [
+    final builtIn = [
       for (final i in navItems)
         if (serviceNavPaths.contains(i.path) && f.routeEnabled(i.path)) i,
-      if (customReady) ..._customNavCategories(ref),
     ];
-    if (items.isEmpty) return const SizedBox.shrink();
-    final selected = items.any((i) => location == i.path || location.startsWith('${i.path}/'));
+    final customSectionsEnabled = f.enabled(Sections.customSections);
+    if (builtIn.isEmpty && !customSectionsEnabled) return const SizedBox.shrink();
+    final onSectionRoute = location.startsWith('/section/');
+    // Defer custom-category subscriptions until the visitor opens the menu or
+    // is already viewing a `/section/` route.
+    final eagerCustom =
+        customSectionsEnabled && onSectionRoute ? _customNavCategories(ref) : const <NavItem>[];
+    final selected =
+        builtIn.any((i) => _isNavSelected(location, i.path)) || (customSectionsEnabled && onSectionRoute);
     final primary = context.pal.primary;
     return AccessibleServicesMenu(
       label: context.tr('churchServices'),
       selected: selected,
       onSelected: (p) => context.go(p),
-      itemBuilder: (_) => [for (final i in items) _buildItem(context, i, primary, _isNavSelected(location, i.path))],
+      itemBuilder: (_) => [
+        for (final i in builtIn) _buildItem(context, i, primary, _isNavSelected(location, i.path)),
+        if (customSectionsEnabled)
+          if (onSectionRoute)
+            for (final i in eagerCustom) _buildItem(context, i, primary, _isNavSelected(location, i.path))
+          else
+            _CustomServicesMenuSection(location: location, primary: primary),
+      ],
     );
   }
 
-  PopupMenuItem<String> _buildItem(BuildContext context, NavItem item, Color primary, bool selected) {
+  static PopupMenuItem<String> _buildItem(BuildContext context, NavItem item, Color primary, bool selected) {
     final pal = context.pal;
     return PopupMenuItem<String>(
       value: item.path,
@@ -1132,6 +1144,42 @@ class _ServicesMenu extends ConsumerWidget {
       ),
     );
   }
+}
+
+/// Lazily subscribes to custom nav categories only while the desktop Services
+/// popup menu is open so non-custom routes never attach `categories`/`entries`
+/// listeners eagerly.
+class _CustomServicesMenuSection extends PopupMenuEntry<String> {
+  final String location;
+  final Color primary;
+  const _CustomServicesMenuSection({required this.location, required this.primary});
+
+  @override
+  double get height => 0;
+
+  @override
+  bool represents(String? value) => value != null && value.startsWith('/section/');
+
+  @override
+  State<_CustomServicesMenuSection> createState() => _CustomServicesMenuSectionState();
+}
+
+class _CustomServicesMenuSectionState extends State<_CustomServicesMenuSection> {
+  @override
+  Widget build(BuildContext context) => Consumer(
+        builder: (context, ref, _) {
+          final items = _customNavCategories(ref);
+          if (items.isEmpty) return const SizedBox.shrink();
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (final i in items)
+                _ServicesMenu._buildItem(context, i, widget.primary, _isNavSelected(widget.location, i.path)),
+            ],
+          );
+        },
+      );
 }
 
 /// Horizontal desktop nav with scroll arrows and a drawer button on overflow.
