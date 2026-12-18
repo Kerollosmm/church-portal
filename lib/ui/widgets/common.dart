@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart' show ValueListenable, kIsWeb;
-import 'package:flutter/rendering.dart' show RenderProxyBox;
 import 'package:flutter/semantics.dart' show SemanticsRole;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart';
@@ -20,11 +19,16 @@ import '../../domain/models.dart';
 import '../../domain/rules.dart';
 import '../../domain/time_format.dart';
 import '../../state/providers.dart';
+import 'balanced_text.dart';
 import 'custom_section_widgets.dart' show BuiltInSectionPages;
 import 'coptic_cross.dart';
 import 'deferred_action.dart';
 import 'golden.dart';
 import 'landmarks.dart';
+import 'responsive_grid.dart';
+
+export 'balanced_text.dart';
+export 'responsive_grid.dart';
 
 /// Max width of page content (cards grid, text); wider screens centre it.
 const double kMaxContentWidth = 1200;
@@ -386,114 +390,6 @@ class SectionTitle extends StatelessWidget {
           if (trailing != null) Padding(padding: const EdgeInsets.only(top: 4), child: trailing!),
         ],
       ),
-    );
-  }
-}
-
-/// Columns for a grid [width] wide: phone 1, tablet 2, desktop 3 (the
-/// breakpoints are on the grid's own width, so a grid inside a narrower
-/// panel follows its panel), capped at [maxColumns].
-int gridColumns(double width, {int maxColumns = 3}) {
-  final cols = width < 560 ? 1 : (width < 900 ? 2 : 3);
-  return cols.clamp(1, maxColumns);
-}
-
-/// Responsive grid of cards: 1 column on phones, 2 on tablets, 3 on desktop
-/// (see [gridColumns]). Cards keep their own height (they size to their
-/// content: nothing is stretched to fill a row) and start at the reading
-/// edge (right in Arabic). [minItemWidth] only lowers the column count when
-/// cards would get narrower than it (e.g. wide saint panels).
-class ResponsiveGrid extends StatelessWidget {
-  final List<Widget> children;
-  final double minItemWidth;
-  final double spacing;
-  final int maxColumns;
-  final WrapAlignment alignment;
-  final bool equalRowHeights;
-  const ResponsiveGrid({
-    super.key,
-    required this.children,
-    this.minItemWidth = 260,
-    this.spacing = Space.grid,
-    this.maxColumns = 3,
-    this.alignment = WrapAlignment.start,
-    this.equalRowHeights = false,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return LayoutBuilder(
-      builder: (context, c) {
-        var cols = gridColumns(c.maxWidth, maxColumns: maxColumns);
-        while (cols > 1 && (c.maxWidth - spacing * (cols - 1)) / cols < minItemWidth) {
-          cols--;
-        }
-        final w = ((c.maxWidth - spacing * (cols - 1)) / cols).floorToDouble();
-        if (equalRowHeights && children.isNotEmpty) {
-          if (cols <= 1) {
-            return SizedBox(
-              width: c.maxWidth.isFinite ? c.maxWidth : null,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  for (var i = 0; i < children.length; i++) ...[
-                    if (i > 0) SizedBox(height: spacing),
-                    children[i],
-                  ],
-                ],
-              ),
-            );
-          }
-          final rows = <Widget>[];
-          for (var i = 0; i < children.length; i += cols) {
-            final end = (i + cols) > children.length ? children.length : i + cols;
-            final slice = children.sublist(i, end);
-            if (rows.isNotEmpty) rows.add(SizedBox(height: spacing));
-            if (slice.length < cols && alignment == WrapAlignment.center) {
-              rows.add(IntrinsicHeight(
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    for (var j = 0; j < slice.length; j++) ...[
-                      if (j > 0) SizedBox(width: spacing),
-                      SizedBox(width: w, child: slice[j]),
-                    ],
-                  ],
-                ),
-              ));
-            } else {
-              rows.add(IntrinsicHeight(
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    for (var j = 0; j < cols; j++) ...[
-                      if (j > 0) SizedBox(width: spacing),
-                      Expanded(child: j < slice.length ? slice[j] : const SizedBox.shrink()),
-                    ],
-                  ],
-                ),
-              ));
-            }
-          }
-          return SizedBox(
-            width: c.maxWidth.isFinite ? c.maxWidth : null,
-            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: rows),
-          );
-        }
-        // Full width even under loose constraints, so runs start at the
-        // reading edge (right in Arabic) instead of shrink-wrapping left.
-        return SizedBox(
-          width: c.maxWidth.isFinite ? c.maxWidth : null,
-          child: Wrap(
-            spacing: spacing,
-            runSpacing: spacing,
-            alignment: alignment,
-            crossAxisAlignment: WrapCrossAlignment.start,
-            children: [for (final ch in children) SizedBox(width: w, child: ch)],
-          ),
-        );
-      },
     );
   }
 }
@@ -910,180 +806,6 @@ class Pill extends StatelessWidget {
       ],
     ),
   );
-  }
-}
-
-/// A [Text] whose wrapped lines are balanced (ADR-054): it takes the
-/// narrowest width that still needs no more lines than the full width does,
-/// so the last line is never a lone word. One line: a plain [Text].
-class BalancedText extends StatelessWidget {
-  final String text;
-  final TextStyle? style;
-  final int? maxLines;
-  const BalancedText(this.text, {super.key, this.style, this.maxLines});
-
-  /// The balanced width for [text] in a box [maxWidth] wide, or null when it
-  /// fits on one line (exposed for tests).
-  static double? balancedWidth(String text, TextStyle style, double maxWidth, TextDirection dir, TextScaler scaler,
-      {int? maxLines}) {
-    int lines(double w) {
-      final tp = TextPainter(
-          text: TextSpan(text: text, style: style), textDirection: dir, textScaler: scaler, maxLines: maxLines)
-        ..layout(maxWidth: w);
-      // A width that truncates text past [maxLines] counts as too narrow
-      // (CodeRabbit on PR #48).
-      final n = tp.didExceedMaxLines ? 1 << 20 : tp.computeLineMetrics().length;
-      tp.dispose();
-      return n;
-    }
-
-    final full = lines(maxWidth);
-    if (full <= 1 || full >= 1 << 20) return null;
-    var lo = 0.0, hi = maxWidth;
-    for (var i = 0; i < 14 && hi - lo > 1; i++) {
-      final mid = (lo + hi) / 2;
-      if (lines(mid) <= full) {
-        hi = mid;
-      } else {
-        lo = mid;
-      }
-    }
-    return hi;
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final effective = DefaultTextStyle.of(context).style.merge(style);
-    final overflow = maxLines == null ? null : TextOverflow.ellipsis;
-    return _BalancedWidthBox(
-      text: text,
-      style: effective,
-      textDirection: Directionality.of(context),
-      textScaler: MediaQuery.textScalerOf(context),
-      maxLines: maxLines,
-      child: Text(text, style: style, maxLines: maxLines, overflow: overflow),
-    );
-  }
-}
-
-/// Render-object wrapper for [BalancedText] so it can tighten its child to the
-/// balanced line width during layout without using [LayoutBuilder] (which
-/// throws when measured inside [IntrinsicHeight] / [IntrinsicWidth]).
-class _BalancedWidthBox extends SingleChildRenderObjectWidget {
-  final String text;
-  final TextStyle style;
-  final TextDirection textDirection;
-  final TextScaler textScaler;
-  final int? maxLines;
-
-  const _BalancedWidthBox({
-    required this.text,
-    required this.style,
-    required this.textDirection,
-    required this.textScaler,
-    required this.maxLines,
-    required super.child,
-  });
-
-  @override
-  _RenderBalancedWidthBox createRenderObject(BuildContext context) =>
-      _RenderBalancedWidthBox(text, style, textDirection, textScaler, maxLines);
-
-  @override
-  void updateRenderObject(BuildContext context, _RenderBalancedWidthBox renderObject) {
-    renderObject
-      ..text = text
-      ..style = style
-      ..textDirection = textDirection
-      ..textScaler = textScaler
-      ..maxLines = maxLines;
-  }
-}
-
-class _RenderBalancedWidthBox extends RenderProxyBox {
-  String _text;
-  TextStyle _style;
-  TextDirection _textDirection;
-  TextScaler _textScaler;
-  int? _maxLines;
-
-  _RenderBalancedWidthBox(this._text, this._style, this._textDirection, this._textScaler, this._maxLines);
-
-  set text(String value) {
-    if (_text == value) return;
-    _text = value;
-    markNeedsLayout();
-  }
-
-  set style(TextStyle value) {
-    if (_style == value) return;
-    _style = value;
-    markNeedsLayout();
-  }
-
-  set textDirection(TextDirection value) {
-    if (_textDirection == value) return;
-    _textDirection = value;
-    markNeedsLayout();
-  }
-
-  set textScaler(TextScaler value) {
-    if (_textScaler == value) return;
-    _textScaler = value;
-    markNeedsLayout();
-  }
-
-  set maxLines(int? value) {
-    if (_maxLines == value) return;
-    _maxLines = value;
-    markNeedsLayout();
-  }
-
-  double? _targetWidth(double maxWidth) {
-    if (!maxWidth.isFinite) return null;
-    final w = BalancedText.balancedWidth(_text, _style, maxWidth, _textDirection, _textScaler, maxLines: _maxLines);
-    if (w == null) return null;
-    return (w + 1).clamp(0.0, maxWidth).toDouble();
-  }
-
-  BoxConstraints _childConstraintsFor(BoxConstraints constraints) {
-    final targetW = constraints.hasBoundedWidth ? _targetWidth(constraints.maxWidth) : null;
-    if (targetW == null) return constraints;
-    return constraints.tighten(width: targetW.clamp(constraints.minWidth, constraints.maxWidth).toDouble());
-  }
-
-  @override
-  Size computeDryLayout(BoxConstraints constraints) {
-    final child = this.child;
-    if (child == null) return constraints.smallest;
-    return child.getDryLayout(_childConstraintsFor(constraints));
-  }
-
-  @override
-  void performLayout() {
-    final child = this.child;
-    if (child == null) {
-      size = constraints.smallest;
-      return;
-    }
-    child.layout(_childConstraintsFor(constraints), parentUsesSize: true);
-    size = child.size;
-  }
-
-  @override
-  double computeMinIntrinsicHeight(double width) {
-    final child = this.child;
-    if (child == null) return 0.0;
-    final targetW = _targetWidth(width);
-    return child.getMinIntrinsicHeight(targetW ?? width);
-  }
-
-  @override
-  double computeMaxIntrinsicHeight(double width) {
-    final child = this.child;
-    if (child == null) return 0.0;
-    final targetW = _targetWidth(width);
-    return child.getMaxIntrinsicHeight(targetW ?? width);
   }
 }
 
