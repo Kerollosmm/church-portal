@@ -22,13 +22,20 @@ const Map<String, List<String>> donationsPageStrings = {
     'اختر جهة التبرع لعرض وسائل التحويل الرسمية للكنيسة',
     'Select a donation category to view official church transfer methods',
   ],
+  'donationsUnifiedSubtitle': [
+    'وسائل التحويل الرسمية للكنيسة للعرض والنسخ المباشر',
+    'Official church transfer methods for direct viewing and copying',
+  ],
   'donationsEmpty': [
     'لا توجد جهات تبرع متاحة حالياً',
     'No donation categories are available right now',
   ],
   'donationsViewMethods': ['عرض وسائل التحويل', 'View transfer methods'],
+  'donationsMethodsCountZero': ['لا توجد وسائل تحويل', 'No transfer methods'],
   'donationsMethodsCountOne': ['وسيلة تحويل واحدة', '1 transfer method'],
-  'donationsMethodsCountMany': ['{n} وسائل تحويل', '{n} transfer methods'],
+  'donationsMethodsCountTwo': ['وسيلتا تحويل', '2 transfer methods'],
+  'donationsMethodsCountFew': ['{n} وسائل تحويل', '{n} transfer methods'],
+  'donationsMethodsCountMany': ['{n} وسيلة تحويل', '{n} transfer methods'],
   'donationsBack': ['كل جهات التبرع', 'All categories'],
   'donationsCopy': ['نسخ', 'Copy'],
   'donationsCopied': ['✓ تم النسخ', '✓ Copied'],
@@ -107,12 +114,16 @@ class _DonationsPageState extends ConsumerState<DonationsPage> {
   Widget build(BuildContext context) {
     final asyncCats = ref.watch(donationsProvider);
     final showImages = ref.watch(featuresProvider.select((f) => f.showImages));
+    final visibleCount = asyncCats.asData == null
+        ? 0
+        : publicDonationCategories(asyncCats.asData!.value).length;
+    final subtitleKey = visibleCount > 1 ? 'donationsSubtitle' : 'donationsUnifiedSubtitle';
     return FeatureGate(
       path: '/donations',
       child: PageBody(
       header: PageHeader(
         title: context.tr('donationsTitle'),
-        subtitle: context.tr('donationsSubtitle'),
+        subtitle: context.tr(subtitleKey),
         icon: Icons.card_giftcard_rounded,
       ),
       children: [
@@ -124,39 +135,7 @@ class _DonationsPageState extends ConsumerState<DonationsPage> {
               error: (_, _) => ErrorState(
                 onRetry: () => ref.invalidate(donationsProvider),
               ),
-              data: (cats) {
-                final visible = publicDonationCategories(cats);
-                if (visible.isEmpty) {
-                  return EmptyState(
-                    key: const ValueKey('donationsEmpty'),
-                    icon: Icons.card_giftcard_rounded,
-                    message: context.tr('donationsEmpty'),
-                  );
-                }
-                final active = _selectedId == null
-                    ? null
-                    : visible.where((c) => c.id == _selectedId).firstOrNull;
-                if (active != null) {
-                  return _DonationDetailView(
-                    category: active,
-                    showImages: showImages,
-                    copiedKey: _copiedKey,
-                    onBack: () {
-                      _selectCategory(null);
-                      replaceRouteQueryParams(context, const {'cat': null});
-                    },
-                    onCopy: _copyField,
-                  );
-                }
-                return _DonationCategoriesView(
-                  categories: visible,
-                  showImages: showImages,
-                  onSelect: (c) {
-                    _selectCategory(c.id);
-                    replaceRouteQueryParams(context, {'cat': c.id});
-                  },
-                );
-              },
+              data: (cats) => _buildLoadedContent(context, cats, showImages),
             ),
           ),
         ),
@@ -164,6 +143,63 @@ class _DonationsPageState extends ConsumerState<DonationsPage> {
     ),
     );
   }
+
+  Widget _buildLoadedContent(
+    BuildContext context,
+    List<DonationCategory> cats,
+    bool showImages,
+  ) {
+    final visible = publicDonationCategories(cats);
+    if (visible.isEmpty) {
+      return EmptyState(
+        key: const ValueKey('donationsEmpty'),
+        icon: Icons.card_giftcard_rounded,
+        message: context.tr('donationsEmpty'),
+      );
+    }
+    if (visible.length == 1) {
+      return _DonationDetailView(
+        category: visible.single,
+        showImages: showImages,
+        copiedKey: _copiedKey,
+        onCopy: _copyField,
+      );
+    }
+    final active = _selectedId == null
+        ? null
+        : visible.where((c) => c.id == _selectedId).firstOrNull;
+    if (active != null) {
+      return _DonationDetailView(
+        category: active,
+        categories: visible,
+        showImages: showImages,
+        copiedKey: _copiedKey,
+        onBack: () {
+          _selectCategory(null);
+          replaceRouteQueryParams(context, const {'cat': null});
+        },
+        onSelectCategory: (c) {
+          _selectCategory(c.id);
+          replaceRouteQueryParams(context, {'cat': c.id});
+        },
+        onCopy: _copyField,
+      );
+    }
+    return _DonationCategoriesView(
+      categories: visible,
+      showImages: showImages,
+      onSelect: (c) {
+        _selectCategory(c.id);
+        replaceRouteQueryParams(context, {'cat': c.id});
+      },
+    );
+  }
+}
+
+String _formatMethodCount(BuildContext context, int count) {
+  final key = donationMethodCountKey(count);
+  final numStr = context.isAr ? toArabicDigits(count.toString()) : count.toString();
+  return context.tr(key, {'n': numStr});
 }
 
 class _DonationCategoriesView extends StatelessWidget {
@@ -180,7 +216,6 @@ class _DonationCategoriesView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final pal = context.pal;
-    final isRtl = Directionality.of(context) == TextDirection.rtl;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -210,7 +245,6 @@ class _DonationCategoriesView extends StatelessWidget {
                     child: _CategoryCard(
                       category: cat,
                       showImages: showImages,
-                      isRtl: isRtl,
                       onTap: () => onSelect(cat),
                     ),
                   ),
@@ -228,13 +262,11 @@ class _DonationCategoriesView extends StatelessWidget {
 class _CategoryCard extends StatelessWidget {
   final DonationCategory category;
   final bool showImages;
-  final bool isRtl;
   final VoidCallback onTap;
 
   const _CategoryCard({
     required this.category,
     required this.showImages,
-    required this.isRtl,
     required this.onTap,
   });
 
@@ -243,12 +275,6 @@ class _CategoryCard extends StatelessWidget {
     final pal = context.pal;
     final title = context.pick(category.titleAr, category.titleEn);
     final desc = context.pick(category.descAr, category.descEn);
-    final count = category.methods.length;
-    final countLabel = count == 1
-        ? context.tr('donationsMethodsCountOne')
-        : context.tr('donationsMethodsCountMany', {
-            'n': isRtl ? toArabicDigits(count.toString()) : count.toString(),
-          });
     final img = category.image;
 
     return WarmPanel(
@@ -312,21 +338,7 @@ class _CategoryCard extends StatelessWidget {
                 alignment: WrapAlignment.spaceBetween,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                    decoration: BoxDecoration(
-                      color: pal.surfaceAlt,
-                      borderRadius: BorderRadius.circular(999),
-                      border: Border.all(color: pal.ornamentLine),
-                    ),
-                    child: Text(
-                      countLabel,
-                      style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                            color: pal.ink,
-                            fontWeight: FontWeight.w600,
-                          ),
-                    ),
-                  ),
+                  _MethodCountBadge(count: category.methods.length),
                   Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
@@ -339,7 +351,7 @@ class _CategoryCard extends StatelessWidget {
                       ),
                       const SizedBox(width: 4),
                       Icon(
-                        isRtl ? Icons.chevron_left_rounded : Icons.chevron_right_rounded,
+                        Icons.chevron_right_rounded,
                         color: pal.primary,
                         size: 20,
                       ),
@@ -357,26 +369,31 @@ class _CategoryCard extends StatelessWidget {
 
 class _DonationDetailView extends StatelessWidget {
   final DonationCategory category;
+  final List<DonationCategory> categories;
   final bool showImages;
   final String? copiedKey;
-  final VoidCallback onBack;
+  final VoidCallback? onBack;
+  final ValueChanged<DonationCategory>? onSelectCategory;
   final Future<void> Function(String key, String text) onCopy;
 
   const _DonationDetailView({
     required this.category,
+    this.categories = const [],
     required this.showImages,
     required this.copiedKey,
-    required this.onBack,
+    this.onBack,
+    this.onSelectCategory,
     required this.onCopy,
   });
 
   @override
   Widget build(BuildContext context) {
-    final pal = context.pal;
     final title = context.pick(category.titleAr, category.titleEn);
-    final desc = context.pick(category.descAr, category.descEn);
     final warning = context.pick(category.warningAr, category.warningEn);
-    final img = category.image;
+    final isMulti = categories.length > 1;
+    final sharePath = isMulti
+        ? '/donations?cat=${Uri.encodeQueryComponent(category.id)}'
+        : '/donations';
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -384,87 +401,38 @@ class _DonationDetailView extends StatelessWidget {
         Wrap(
           spacing: 8,
           runSpacing: 8,
-          alignment: WrapAlignment.spaceBetween,
+          alignment: onBack != null ? WrapAlignment.spaceBetween : WrapAlignment.end,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            OutlinedButton.icon(
-              key: const ValueKey('donationsBack'),
-              style: OutlinedButton.styleFrom(
-                minimumSize: const Size(48, 48),
+            if (onBack != null)
+              OutlinedButton.icon(
+                key: const ValueKey('donationsBack'),
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size(48, 48),
+                ),
+                onPressed: onBack,
+                icon: const Icon(Icons.arrow_back_rounded),
+                label: Text(context.tr('donationsBack')),
               ),
-              onPressed: onBack,
-              icon: const Icon(Icons.arrow_back_rounded),
-              label: Text(context.tr('donationsBack')),
-            ),
             ShareLinkButton(
-              url: shareableUrlForPath(
-                '/donations?cat=${Uri.encodeQueryComponent(category.id)}',
-                english: !context.isAr,
-              ),
+              url: shareableUrlForPath(sharePath, english: !context.isAr),
               title: title,
             ),
           ],
         ),
-        const SizedBox(height: 16),
-        WarmPanel(
-          radius: 20,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              if (img != null && showImages) ...[
-                FittedCover(
-                  image: img,
-                  label: title,
-                  radius: 14,
-                  aspectRatio: 16 / 9,
-                  maxHeight: 240,
-                ),
-                const SizedBox(height: 14),
-              ],
-              Text(
-                title,
-                style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                      fontWeight: FontWeight.w700,
-                      color: pal.ink,
-                    ),
-              ),
-              if (desc.isNotEmpty) ...[
-                const SizedBox(height: 8),
-                Text(
-                  desc,
-                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: pal.muted),
-                ),
-              ],
-            ],
+        if (isMulti && onSelectCategory != null) ...[
+          const SizedBox(height: 12),
+          _DonationCategorySelector(
+            categories: categories,
+            selectedId: category.id,
+            onSelect: onSelectCategory!,
           ),
-        ),
+        ],
+        const SizedBox(height: 16),
+        _DonationDetailHeaderCard(category: category, showImages: showImages),
         if (warning.isNotEmpty) ...[
           const SizedBox(height: 14),
-          Container(
-            key: const ValueKey('donationWarningBanner'),
-            padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(
-              color: pal.notice,
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: pal.noticeEdge),
-            ),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Icon(Icons.verified_user_rounded, color: pal.noticeInk),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    warning,
-                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                          color: pal.noticeInk,
-                          fontWeight: FontWeight.w600,
-                        ),
-                  ),
-                ),
-              ],
-            ),
-          ),
+          _DonationWarningBanner(warning: warning),
         ],
         const SizedBox(height: 16),
         for (var i = 0; i < category.methods.length; i++) ...[
@@ -479,6 +447,190 @@ class _DonationDetailView extends StatelessWidget {
         const SizedBox(height: 20),
         const _DisplayOnlyDisclaimer(),
       ],
+    );
+  }
+}
+
+class _MethodCountBadge extends StatelessWidget {
+  final int count;
+  const _MethodCountBadge({super.key, required this.count});
+
+  @override
+  Widget build(BuildContext context) {
+    final pal = context.pal;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      decoration: BoxDecoration(
+        color: pal.surfaceAlt,
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: pal.ornamentLine),
+      ),
+      child: Text(
+        _formatMethodCount(context, count),
+        style: Theme.of(context).textTheme.labelMedium?.copyWith(
+              color: pal.ink,
+              fontWeight: FontWeight.w600,
+            ),
+      ),
+    );
+  }
+}
+
+class _DonationDetailHeaderCard extends StatelessWidget {
+  final DonationCategory category;
+  final bool showImages;
+  const _DonationDetailHeaderCard({required this.category, required this.showImages});
+
+  @override
+  Widget build(BuildContext context) {
+    final pal = context.pal;
+    final title = context.pick(category.titleAr, category.titleEn);
+    final desc = context.pick(category.descAr, category.descEn);
+    final img = category.image;
+    return WarmPanel(
+      radius: 20,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (img != null && showImages) ...[
+            FittedCover(
+              image: img,
+              label: title,
+              radius: 14,
+              aspectRatio: 16 / 9,
+              maxHeight: 240,
+            ),
+            const SizedBox(height: 14),
+          ],
+          Text(
+            title,
+            style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+                  fontWeight: FontWeight.w700,
+                  color: pal.ink,
+                ),
+          ),
+          if (desc.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Text(
+              desc,
+              style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: pal.muted),
+            ),
+          ],
+          const SizedBox(height: 10),
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: _MethodCountBadge(
+              key: const ValueKey('donationDetailMethodCount'),
+              count: category.methods.length,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _DonationWarningBanner extends StatelessWidget {
+  final String warning;
+  const _DonationWarningBanner({required this.warning});
+
+  @override
+  Widget build(BuildContext context) {
+    final pal = context.pal;
+    return Container(
+      key: const ValueKey('donationWarningBanner'),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: pal.notice,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: pal.noticeEdge),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(Icons.verified_user_rounded, color: pal.noticeInk),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              warning,
+              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                    color: pal.noticeInk,
+                    fontWeight: FontWeight.w600,
+                  ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _DonationCategorySelector extends StatelessWidget {
+  final List<DonationCategory> categories;
+  final String selectedId;
+  final ValueChanged<DonationCategory> onSelect;
+
+  const _DonationCategorySelector({
+    required this.categories,
+    required this.selectedId,
+    required this.onSelect,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Wrap(
+      key: const ValueKey('donationCategorySelector'),
+      spacing: 8,
+      runSpacing: 8,
+      children: [
+        for (final cat in categories)
+          _DonationSelectorPill(
+            category: cat,
+            selected: cat.id == selectedId,
+            onTap: () => onSelect(cat),
+          ),
+      ],
+    );
+  }
+}
+
+class _DonationSelectorPill extends StatelessWidget {
+  final DonationCategory category;
+  final bool selected;
+  final VoidCallback onTap;
+
+  const _DonationSelectorPill({
+    required this.category,
+    required this.selected,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final pal = context.pal;
+    final title = context.pick(category.titleAr, category.titleEn);
+    final count = _formatMethodCount(context, category.methods.length);
+    return Semantics(
+      button: true,
+      selected: selected,
+      child: OutlinedButton(
+        key: ValueKey('donationTab-${category.id}'),
+        style: OutlinedButton.styleFrom(
+          minimumSize: const Size(48, 48),
+          backgroundColor: selected ? pal.primary : pal.surface,
+          foregroundColor: selected ? pal.onPrimary : pal.ink,
+          side: BorderSide(color: selected ? pal.primary : pal.ornamentLine),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        ),
+        onPressed: onTap,
+        child: Text(
+          '$title · $count',
+          style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                color: selected ? pal.onPrimary : pal.ink,
+                fontWeight: FontWeight.w700,
+              ),
+        ),
+      ),
     );
   }
 }

@@ -34,7 +34,7 @@ void main() {
       ]);
     });
 
-    testWidgets('owner sees nav-donations, 3 starter templates on + Add, and saves with 0 admin_revisions writes',
+    testWidgets('owner sees nav-donations, 1 unified starter template on + Add, and saves with 0 admin_revisions writes',
         (tester) async {
       tester.view.physicalSize = const Size(1280, 900);
       tester.view.devicePixelRatio = 1;
@@ -44,7 +44,7 @@ void main() {
         initialCollections: {
           'donations': [
             AdminDoc('d1', {
-              'titleAr': 'تبرعات عامة للكنيسة',
+              'titleAr': 'التبرعات والعشور',
               'visible': true,
               'order': 1,
               'methods': ['bank\u001fبنك مصر\u001f\u001f12345\u001f\u001f\u001f'],
@@ -74,16 +74,26 @@ void main() {
         200,
         scrollable: find.byType(Scrollable).first,
       );
-      expect(find.byKey(const ValueKey('nav-donations')), findsOneWidget);
-      expect(find.text('تبرعات عامة للكنيسة'), findsOneWidget);
+      expect(
+        (
+          nav: find.byKey(const ValueKey('nav-donations')).evaluate().length,
+          existingTitle: find.text('التبرعات والعشور').evaluate().length,
+        ),
+        (nav: 1, existingTitle: 1),
+      );
 
       await tester.tap(find.byIcon(Icons.add).first);
       await tester.pumpAndSettle();
 
-      expect(find.byKey(const Key('addDonation-blank')), findsOneWidget);
-      expect(find.byKey(const Key('addDonation-tmpl-0')), findsOneWidget);
-      expect(find.byKey(const Key('addDonation-tmpl-1')), findsOneWidget);
-      expect(find.byKey(const Key('addDonation-tmpl-2')), findsOneWidget);
+      expect(
+        (
+          blank: find.byKey(const Key('addDonation-blank')).evaluate().length,
+          tmpl0: find.byKey(const Key('addDonation-tmpl-0')).evaluate().length,
+          tmpl1: find.byKey(const Key('addDonation-tmpl-1')).evaluate().length,
+          tmpl2: find.byKey(const Key('addDonation-tmpl-2')).evaluate().length,
+        ),
+        (blank: 1, tmpl0: 1, tmpl1: 0, tmpl2: 0),
+      );
 
       await tester.tap(find.byKey(const Key('addDonation-tmpl-0')));
       await tester.pumpAndSettle();
@@ -94,10 +104,15 @@ void main() {
       await tester.tap(saveBtn);
       await tester.pumpAndSettle();
 
-      expect(await repo.getCollectionOnce(adminRevisionsCollection), isEmpty);
       final saved = repo.savedDocs.where((d) => d.collection == 'donations').toList();
-      expect(saved.length, 1);
-      expect(saved.single.data['titleAr'], 'تبرعات عامة للكنيسة');
+      expect(
+        (
+          revisionsEmpty: (await repo.getCollectionOnce(adminRevisionsCollection)).isEmpty,
+          savedCount: saved.length,
+          savedTitle: saved.single.data['titleAr'],
+        ),
+        (revisionsEmpty: true, savedCount: 1, savedTitle: 'التبرعات والعشور'),
+      );
     });
 
     testWidgets('editor hides nav-donations, hides task-donations, never watches donations, and sees ownerOnly on direct link',

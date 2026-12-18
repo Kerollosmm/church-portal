@@ -279,10 +279,116 @@ void _registerLayoutAndRoutingTests() {
   });
 }
 
+void _registerUnifiedAndPluralizationTests() {
+  DonationCategory singleDocWithMethods(int count) => DonationCategory(
+        id: 'unified',
+        titleAr: 'التبرعات والعشور',
+        titleEn: 'Donations & Tithes',
+        descAr: 'وسائل التحويل الرسمية',
+        descEn: 'Official transfer methods',
+        warningAr: 'تأكد من اسم الحساب قبل التحويل.',
+        warningEn: 'Verify account name before transferring.',
+        order: 0,
+        visible: true,
+        methods: List.generate(
+          count,
+          (i) => DonationMethod(
+            type: DonationMethodTypes.bank,
+            labelAr: 'حساب ${i + 1}',
+            labelEn: 'Account ${i + 1}',
+            value: '100000000${i + 1}',
+          ),
+        ),
+      );
+
+  testWidgets('single published document auto-directs to transfer methods with zero clicks across 320 and 1400 px',
+      (tester) async {
+    final docs = [singleDocWithMethods(2)];
+    for (final width in [320.0, 1400.0]) {
+      for (final locale in [const Locale('ar'), const Locale('en')]) {
+        tester.view.physicalSize = Size(width, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        await tester.pumpWidget(_harness(Stream.value(docs), locale: locale));
+        await tester.pumpAndSettle();
+
+        expect(
+          (
+            err: tester.takeException(),
+            hasMethod0: find.byKey(const ValueKey('donationMethod-0')).evaluate().length,
+            hasMethod1: find.byKey(const ValueKey('donationMethod-1')).evaluate().length,
+            hasBack: find.byKey(const ValueKey('donationsBack')).evaluate().length,
+            hasCatCard: find.byKey(const ValueKey('donationCat-unified')).evaluate().length,
+            hasSelector: find.byKey(const ValueKey('donationCategorySelector')).evaluate().length,
+          ),
+          (
+            err: null,
+            hasMethod0: 1,
+            hasMethod1: 1,
+            hasBack: 0,
+            hasCatCard: 0,
+            hasSelector: 0,
+          ),
+        );
+      }
+    }
+  });
+
+  testWidgets('Arabic method count labels render singular, dual, plural (3-10), and 11+ forms', (tester) async {
+    final expectedAr = <int, String>{
+      0: 'لا توجد وسائل تحويل',
+      1: 'وسيلة تحويل واحدة',
+      2: 'وسيلتا تحويل',
+      3: '٣ وسائل تحويل',
+      10: '١٠ وسائل تحويل',
+      11: '١١ وسيلة تحويل',
+      12: '١٢ وسيلة تحويل',
+    };
+    final found = <int, bool>{};
+    for (final entry in expectedAr.entries) {
+      await tester.pumpWidget(_harness(Stream.value([singleDocWithMethods(entry.key)])));
+      await tester.pumpAndSettle();
+      found[entry.key] = find.text(entry.value).evaluate().isNotEmpty;
+    }
+    expect(found, {for (final k in expectedAr.keys) k: true});
+  });
+
+  testWidgets('RTL category card chevron uses matchTextDirection icon without double-mirroring and inline selector switches docs',
+      (tester) async {
+    await tester.pumpWidget(_harness(Stream.value(_sampleCategories())));
+    await tester.pumpAndSettle();
+
+    expect(
+      (
+        rightChevrons: find.byIcon(Icons.chevron_right_rounded).evaluate().length,
+        leftChevrons: find.byIcon(Icons.chevron_left_rounded).evaluate().length,
+      ),
+      (rightChevrons: 2, leftChevrons: 0),
+    );
+
+    await tester.tap(find.byKey(const ValueKey('donationCat-building')));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('donationCategorySelector')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('donationTab-general')));
+    await tester.pumpAndSettle();
+
+    expect(
+      (
+        vodafoneValue: find.text('01000000000').evaluate().length,
+        buildingValue: find.text('1010001000012345').evaluate().length,
+      ),
+      (vodafoneValue: 1, buildingValue: 0),
+    );
+  });
+}
+
 void main() {
   group('DonationsPage', () {
     _registerListAndStateTests();
     _registerDetailAndCopyTests();
     _registerLayoutAndRoutingTests();
+    _registerUnifiedAndPluralizationTests();
   });
 }
