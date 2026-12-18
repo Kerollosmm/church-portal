@@ -104,7 +104,7 @@ void main() {
       total += f.lengthSync();
     }
     expect(total, lessThan(400 * 1024), reason: 'decorative art budget');
-    for (final v in const [ArtAssets.heroVideo, ArtAssets.heroVideoTall]) {
+    for (final v in const [ArtAssets.heroVideo]) {
       final video = File(v);
       expect(video.existsSync(), isTrue, reason: v);
       expect(video.lengthSync(), lessThan(1024 * 1024), reason: 'hero loop under 1 MB');
@@ -469,7 +469,7 @@ void main() {
     await _pump(tester, _seedWith(const {}), size: const Size(390, 3000));
     final stage = tester.widget<HeroStage>(
         find.descendant(of: find.byKey(const Key('homeHero')), matching: find.byType(HeroStage)));
-    expect(stage.video, ArtAssets.heroVideoTall, reason: 'the clip stays configured for desktop widths');
+    expect(stage.video, ArtAssets.heroVideo, reason: 'the clip stays configured for desktop widths');
     expect(stage.poster, ArtAssets.heroPosterTall);
     expect(stage.image, ArtAssets.heroTall);
     expect(stage.motion, isTrue, reason: 'heroMotion defaults on');

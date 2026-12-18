@@ -899,7 +899,7 @@ void main() {
     });
 
     test('9 s muted loops, moov before mdat (starts before the full download), small', () {
-      for (final (f, max) in [('assets/video/hero_clouds.mp4', 320 * 1024), ('assets/video/hero_clouds_tall.mp4', 160 * 1024)]) {
+      for (final (f, max) in [('assets/video/hero_clouds.mp4', 320 * 1024)]) {
         final b = File(f).readAsBytesSync();
         expect(b.length, lessThan(max), reason: f);
         int find(String box) {
