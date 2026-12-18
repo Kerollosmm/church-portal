@@ -245,6 +245,8 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
 
   /// The list as last shown (slug uniqueness checks in the editor).
   List<AdminDoc> _lastDocs = const [];
+  bool _donationsLoaded = false;
+  final ValueNotifier<bool> _hasDonationDoc = ValueNotifier<bool>(true);
 
   /// Latest `pages` snapshot on the categories screen (reused by `_openEditor`
   /// for `takenSlugs` and link targets without spawning a redundant read).
@@ -289,6 +291,8 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
       _screenEpoch++;
       _lastDocs = const [];
       _lastPages = null;
+      _donationsLoaded = false;
+      _hasDonationDoc.value = true;
       _selectionMode = false;
       _selectedIds.clear();
       _bulkBusy = false;
@@ -323,6 +327,8 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
       _screenEpoch++;
       _lastDocs = const [];
       _lastPages = null;
+      _donationsLoaded = false;
+      _hasDonationDoc.value = true;
       _selectionMode = false;
       _selectedIds.clear();
       _bulkBusy = false;
@@ -345,6 +351,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     _fabCooldownTimer?.cancel();
     _cancelScheduleTimer();
     _featuresSub?.cancel();
+    _hasDonationDoc.dispose();
     _selectAllFocusNode.dispose();
     _undo.dispose();
     _search.dispose();
@@ -440,6 +447,36 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
 
   ScaffoldMessengerState? get _messenger => _messengerKey.currentState ?? ScaffoldMessenger.maybeOf(context);
 
+  Widget _addFab(BuildContext context) => FloatingActionButton.extended(
+        heroTag: 'add-${def.id}',
+        onPressed: () {
+          if (def.name == 'pages') {
+            _openNewPageChooser(context);
+          } else if (def.name == 'donations') {
+            _openNewDonationChooser(context);
+          } else {
+            final extra = def.name == 'priests' && _priestFilter != PriestStatusFilter.all
+                ? <String, Object?>{'status': _priestFilter.name}
+                : const <String, Object?>{};
+            _openEditor(context, null, extraDefaults: extra);
+          }
+        },
+        icon: const Icon(Icons.add),
+        label: Text(context.tr('add')),
+      );
+
+  Widget? _buildFab(BuildContext context) {
+    if (_selectionMode || _filter == ListFilter.deleted) return null;
+    if (def.name == 'donations') {
+      return ValueListenableBuilder<bool>(
+        valueListenable: _hasDonationDoc,
+        builder: (context, hasDoc, _) =>
+            (!_donationsLoaded || hasDoc) ? const SizedBox.shrink() : _addFab(context),
+      );
+    }
+    return _addFab(context);
+  }
+
   @override
   Widget build(BuildContext context) {
     registerAdminStrings();
@@ -451,25 +488,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
           holdElevated: _isFabHeldElevated,
           tracker: _fabHeightTracker,
         ),
-        floatingActionButton: _selectionMode || _filter == ListFilter.deleted
-            ? null
-            : FloatingActionButton.extended(
-                heroTag: 'add-${def.id}',
-                onPressed: () {
-                  if (def.name == 'pages') {
-                    _openNewPageChooser(context);
-                  } else if (def.name == 'donations') {
-                    _openNewDonationChooser(context);
-                  } else {
-                    final extra = def.name == 'priests' && _priestFilter != PriestStatusFilter.all
-                        ? <String, Object?>{'status': _priestFilter.name}
-                        : const <String, Object?>{};
-                    _openEditor(context, null, extraDefaults: extra);
-                  }
-                },
-                icon: const Icon(Icons.add),
-                label: Text(context.tr('add')),
-              ),
+        floatingActionButton: _buildFab(context),
         body: Stack(
           children: [
             StreamBuilder<({int seq, List<AdminDoc> docs})>(
@@ -1237,6 +1256,10 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
       if (epoch != _screenEpoch) return (seq: 0, docs: docs);
       final seq = (_streamSeqByCollection[collection] ?? 0) + 1;
       _streamSeqByCollection[collection] = seq;
+      if (collection == 'donations') {
+        _donationsLoaded = true;
+        _hasDonationDoc.value = docs.any((d) => def.matches(d.data) && _isVisibleDoc(d));
+      }
       return (seq: seq, docs: docs);
     });
   }
@@ -2534,6 +2557,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
   }
 
   Future<void> _openNewDonationChooser(BuildContext context) async {
+    if (_lastDocs.any(_isVisibleDoc)) return;
     final templates = donationCategoryTemplates();
     final choice = await showDialog<int>(
       context: context,
