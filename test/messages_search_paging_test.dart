@@ -272,10 +272,18 @@ void main() {
       await Future<void>.delayed(Duration.zero);
 
       expect(repo.watchOpenLimits, [100]);
-      expect(repo.watchLatestLimits, [50]);
+      expect(repo.watchLatestLimits, isEmpty);
+      expect(feed.isLatestSubscribed, isFalse);
       expect(feed.unreadCount, 3);
       expect(feed.isOpenCapped, isFalse);
 
+      // Idempotent ensureLatestSubscribed() attaches watchLatest once.
+      feed.ensureLatestSubscribed();
+      feed.ensureLatestSubscribed();
+      await Future<void>.delayed(Duration.zero);
+
+      expect(repo.watchLatestLimits, [50]);
+      expect(feed.isLatestSubscribed, isTrue);
       expect(feed.docs, hasLength(50));
       expect(feed.canLoadMore, isTrue);
 
@@ -330,7 +338,7 @@ void main() {
         }),
       );
       final repo = _FailSecondWatchBackend(msgs);
-      final feed = MessagesFeed(repo);
+      final feed = MessagesFeed(repo)..ensureLatestSubscribed();
       addTearDown(feed.dispose);
       await Future<void>.delayed(Duration.zero);
 
@@ -535,18 +543,21 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
-      // Bounded open + latest listeners shared across AdminDashboard + OverviewScreen.
-      expect(repo.totalMessageSubscriptions, 2);
-      expect(repo.activeMessageListeners, 2);
+      // Only bounded open-messages listener is active on OverviewScreen (watchLatest stays lazy).
+      expect(repo.totalMessageSubscriptions, 1);
+      expect(repo.activeMessageListeners, 1);
+      expect(repo.watchOpenLimits, [100]);
+      expect(repo.watchLatestLimits, isEmpty);
       expect(repo.otherWatched, isNot(contains('contact_messages')));
       final badge = find.byKey(const ValueKey('nav-messages-badge'));
       expect(find.descendant(of: badge, matching: find.text('2')), findsOneWidget);
 
-      // Navigate to MessagesScreen -> STILL only 2 subscriptions total!
+      // Navigate to MessagesScreen -> attaches watchLatest once (2 subscriptions total).
       await tester.tap(find.byKey(const ValueKey('nav-messages')));
       await tester.pumpAndSettle();
       expect(repo.totalMessageSubscriptions, 2);
       expect(repo.activeMessageListeners, 2);
+      expect(repo.watchLatestLimits, [50]);
 
       // Mark one message done -> both MessagesScreen and nav badge update via the shared stream.
       await tester.tap(find.byKey(const ValueKey('msgToggleStatus-m2')));

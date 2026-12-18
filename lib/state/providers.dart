@@ -26,10 +26,7 @@ import '../data/media_repository.dart';
 import '../data/reminder_store.dart';
 import '../data/synaxarium_source.dart' deferred as synaxarium_source;
 import 'readings_providers.dart' deferred as readings_providers;
-import '../domain/assistant_settings.dart';
 import '../domain/cairo_time.dart';
-import '../domain/donations.dart';
-import '../domain/contact_categories.dart';
 import '../domain/coptic_calendar.dart';
 import '../domain/custom_content.dart';
 import '../domain/daily_verse.dart';
@@ -349,19 +346,6 @@ final customPagesProvider = Provider<AsyncValue<List<CustomPage>>>((ref) {
   final now = hasScheduled ? ref.watch(customPagesScheduleNowProvider) : null;
   return AsyncData<List<CustomPage>>(publicPages(pages, now: now));
 });
-
-/// Published donation categories (`donations/{id}`), sorted by `order`.
-final donationsProvider = StreamProvider<List<DonationCategory>>(
-  (ref) => ref.watch(repositoryProvider).donations().map(publicDonationCategories),
-);
-
-/// Contact-form categories (ADR-028); code defaults until / unless stored.
-final contactSettingsProvider =
-    StreamProvider<ContactSettings>((ref) => ref.watch(repositoryProvider).contactSettings());
-
-/// Assistant settings (ADR-029); code defaults until / unless stored.
-final assistantSettingsProvider =
-    StreamProvider<AssistantSettings>((ref) => ref.watch(repositoryProvider).assistantSettings());
 
 /// Post-`app-content-ready` gate for loading bundled verses on web so the
 /// 162.6 KB JSON never competes with first paint or `app-content-ready`
@@ -881,71 +865,7 @@ final updateDecisionProvider = FutureProvider<UpdateDecision?>((ref) async {
 
 
 
-// ------------------- Reading Preferences & Focus Reader -------------------
-
-/// Primary device storage key for user reading font scale (ADR-058 / concepts brief).
-const readingFontScaleStorageKey = 'church_portal_reading_font_scale';
-
-/// Fallback / legacy device storage key for user reading preferences.
-const readingPrefsStorageKey = 'church_portal_reading_prefs';
-
-final readingTextScaleProvider =
-    NotifierProvider<ReadingTextScaleNotifier, double>(ReadingTextScaleNotifier.new);
-
-class ReadingTextScaleNotifier extends Notifier<double> {
-  static const double minScale = 0.85;
-  static const double maxScale = 2.0;
-  static const double step = 0.15;
-  Timer? _debounceTimer;
-  double? _pendingScale;
-
-  @override
-  double build() {
-    final env = ref.watch(installEnvProvider);
-    ref.onDispose(() {
-      if (_debounceTimer?.isActive ?? false) {
-        _debounceTimer!.cancel();
-        final scaleToWrite = _pendingScale;
-        if (scaleToWrite != null) {
-          try {
-            final payload = {'scale': scaleToWrite};
-            env.writeJson(readingFontScaleStorageKey, payload);
-            env.writeJson(readingPrefsStorageKey, payload);
-          } catch (_) {}
-        }
-      }
-    });
-
-    final raw = env.readJson(readingFontScaleStorageKey)?['scale'] ??
-        env.readJson(readingPrefsStorageKey)?['scale'];
-    if (raw is num && raw.isFinite) {
-      return raw.toDouble().clamp(minScale, maxScale).toDouble();
-    }
-    return 1.0;
-  }
-
-  void setScale(double next) {
-    final clamped = double.parse(next.clamp(minScale, maxScale).toStringAsFixed(2));
-    if (clamped == state) return;
-    state = clamped;
-    _pendingScale = clamped;
-    final env = ref.read(installEnvProvider);
-    _debounceTimer?.cancel();
-    _debounceTimer = Timer(const Duration(milliseconds: 400), () {
-      final scaleToWrite = _pendingScale ?? clamped;
-      try {
-        final payload = {'scale': scaleToWrite};
-        env.writeJson(readingFontScaleStorageKey, payload);
-        env.writeJson(readingPrefsStorageKey, payload);
-      } catch (_) {}
-      _pendingScale = null;
-    });
-  }
-
-  void increase() => setScale(state + step);
-  void decrease() => setScale(state - step);
-  void reset() => setScale(1.0);
-}
+// ------------------- Focus Reader -------------------
 
 final readerFocusModeProvider =
     NotifierProvider<ReaderFocusModeNotifier, bool>(ReaderFocusModeNotifier.new);

@@ -63,6 +63,21 @@ white = Image.new('L', (72, 72), 255)
 badge = Image.merge('RGBA', (white, white, white, a))
 badge.save('web/icons/badge-72.png', 'PNG')
 PY
+# Quantize the 5 web icons to 8-bit palette-indexed PNG (ADR-230; runs after
+# badge-72.png so the badge keeps its full-precision Icon-192 alpha input).
+python3 - \
+  "$W/icons/Icon-192.png" \
+  "$W/icons/Icon-512.png" \
+  "$W/icons/Icon-maskable-192.png" \
+  "$W/icons/Icon-maskable-512.png" \
+  "$W/icons/apple-touch-icon.png" <<'PY'
+import sys
+from PIL import Image
+for p in sys.argv[1:]:
+    with Image.open(p) as im:
+        has_alpha = 'A' in im.getbands() and im.getchannel('A').getextrema()[0] < 255
+        im.convert('RGBA' if has_alpha else 'RGB').quantize(256, method=Image.Quantize.FASTOCTREE).save(p, optimize=True)
+PY
 shrink "$T/round.png" 540 "$T/og_seal.png"
 magick -size 1200x630 xc:"$BG" "$T/og_seal.png" -gravity center -composite -strip -quality 88 "$W/og-image.jpg"
 

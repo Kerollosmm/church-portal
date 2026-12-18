@@ -61,7 +61,11 @@ class NewsPage extends ConsumerStatefulWidget {
 }
 
 class _NewsPageState extends ConsumerState<NewsPage> {
+  static final int _alertsStreamCap = publicCollectionLimits['alerts'] ?? 50;
+
   final List<Alert> _items = [];
+  List<Alert>? _localArchive;
+  int _localOffset = 0;
   Object? _lastDoc;
   bool _hasMore = false, _loading = true, _loadingMore = false, _error = false, _loadMoreError = false;
   NewsFilter _filter = NewsFilter.all;
@@ -70,10 +74,36 @@ class _NewsPageState extends ConsumerState<NewsPage> {
   void initState() {
     super.initState();
     registerStrings(newsPageStrings);
-    _loadInitial(reset: false);
+    if (!_tryLoadFromAlertsProvider()) {
+      _loadInitial(reset: false);
+    }
+  }
+
+  /// Reuses the already-warm [alertsProvider] stream when it holds live data
+  /// strictly below the 50-doc stream cap, avoiding a full-collection `.get()`.
+  bool _tryLoadFromAlertsProvider() {
+    final alertsState = ref.read(alertsProvider);
+    if (!alertsState.hasValue || alertsState.hasError) return false;
+    final live = alertsState.value!;
+    if (live.length >= _alertsStreamCap) return false;
+    final sorted = live.where((a) => a.visible).toList()..sort(compareNewsAlerts);
+    final end = sorted.length < newsArchivePageSize ? sorted.length : newsArchivePageSize;
+    _localArchive = sorted;
+    _localOffset = end;
+    _items
+      ..clear()
+      ..addAll(sorted.sublist(0, end));
+    _lastDoc = null;
+    _hasMore = end < sorted.length;
+    _loading = false;
+    _error = false;
+    _loadMoreError = false;
+    return true;
   }
 
   Future<void> _loadInitial({bool reset = true}) async {
+    _localArchive = null;
+    _localOffset = 0;
     if (reset) setState(() => _loading = !(_error = _loadMoreError = false));
     try {
       final page = await ref.read(repositoryProvider).newsArchivePage(limit: newsArchivePageSize);
@@ -94,6 +124,16 @@ class _NewsPageState extends ConsumerState<NewsPage> {
 
   Future<void> _loadMore() async {
     if (_loadingMore || !_hasMore) return;
+    final local = _localArchive;
+    if (local != null) {
+      final end = _localOffset + newsArchivePageSize < local.length ? _localOffset + newsArchivePageSize : local.length;
+      setState(() {
+        _items.addAll(local.sublist(_localOffset, end));
+        _localOffset = end;
+        _hasMore = end < local.length;
+      });
+      return;
+    }
     setState(() {
       _loadingMore = true;
       _loadMoreError = false;

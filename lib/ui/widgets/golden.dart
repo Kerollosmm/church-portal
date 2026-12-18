@@ -38,7 +38,6 @@ class ArtAssets {
   // seam (no audio): 1280x720 for tablets / desktops, 432x768 on the church
   // for phones. Posters are their first frames.
   static const heroVideo = 'assets/video/hero_clouds.mp4';
-  static const heroVideoTall = 'assets/video/hero_clouds_tall.mp4';
   static const heroPoster = 'assets/art/hero_poster.webp';
   static const heroPosterTall = 'assets/art/hero_poster_tall.webp';
 
