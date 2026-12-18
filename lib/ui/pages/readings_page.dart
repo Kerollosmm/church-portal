@@ -1110,6 +1110,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     required bool selected,
     required OccasionColors pal,
     required VoidCallback onTap,
+    bool compact = false,
   }) {
     return Semantics(
       role: SemanticsRole.tab,
@@ -1122,7 +1123,7 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
         child: ConstrainedBox(
           constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
           child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            padding: EdgeInsets.symmetric(horizontal: compact ? 4 : 10, vertical: 6),
             decoration: BoxDecoration(
               border: Border(
                 bottom: BorderSide(
@@ -1133,13 +1134,18 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
             ),
             child: Center(
               widthFactor: 1.0,
-              child: Text(
-                label,
-                style: TextStyle(
-                  fontSize: 13.5,
-                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                  color: selected ? pal.primary : pal.muted,
-                  height: 1.2,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  softWrap: false,
+                  style: TextStyle(
+                    fontSize: compact ? 12.5 : 13.5,
+                    fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                    color: selected ? pal.primary : pal.muted,
+                    height: 1.2,
+                  ),
                 ),
               ),
             ),
@@ -1149,8 +1155,13 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     );
   }
 
-  void _openMoreMenu(OccasionColors pal, {Verse? verse}) {
+  void _openMoreMenu(
+    OccasionColors pal, {
+    Verse? verse,
+    bool includeDarkToggle = false,
+  }) {
     final isLineSpacing = ref.read(readingSpacingProvider) == ReadingSpacing.line;
+    final darkMode = ref.read(readingDarkModeProvider);
     final collapsibleIds = _selectedTab == 0 ? _collapsibleSectionIds(_readings) : const <String>[];
     final allCollapsed = collapsibleIds.isNotEmpty && collapsibleIds.every(_collapsedSections.contains);
     showReadingsActionSheet(
@@ -1158,6 +1169,13 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
       pal: pal,
       sheetKey: const Key('readingsMoreMenu'),
       actions: [
+        if (includeDarkToggle && !context.pal.dark)
+          ReadingsMenuAction(
+            key: const Key('readingDarkModeToggle'),
+            icon: darkMode ? Icons.light_mode_rounded : Icons.dark_mode_rounded,
+            label: context.tr(darkMode ? 'readingsLightMode' : 'readingsDarkMode'),
+            onTap: () => ref.read(readingDarkModeProvider.notifier).toggle(),
+          ),
         if (_selectedTab == 0)
           ReadingsMenuAction(
             key: const Key('readingSpacingToggle'),
@@ -1197,68 +1215,76 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
   }) {
     final darkMode = ref.read(readingDarkModeProvider);
     final showDarkToggle = !context.pal.dark;
-    final tabs = Semantics(
-      role: SemanticsRole.tabBar,
-      container: true,
-      child: Wrap(
-        spacing: 2,
-        runSpacing: 0,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        children: [
-          _buildQuietTab(
-            key: const Key('katamerosTabButton'),
-            label: context.tr('readingsTabKatameros'),
-            selected: _selectedTab == 0,
-            pal: pal,
-            onTap: () => _selectTab(0),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final compact = constraints.maxWidth < 370;
+        final moveDarkToMenu = showDarkToggle && constraints.maxWidth < 332;
+        final tabs = Semantics(
+          role: SemanticsRole.tabBar,
+          container: true,
+          child: Row(
+            children: [
+              Flexible(
+                child: _buildQuietTab(
+                  key: const Key('katamerosTabButton'),
+                  label: context.tr('readingsTabKatameros'),
+                  selected: _selectedTab == 0,
+                  pal: pal,
+                  compact: compact,
+                  onTap: () => _selectTab(0),
+                ),
+              ),
+              if (!compact) const SizedBox(width: 2),
+              Flexible(
+                child: _buildQuietTab(
+                  key: const Key('verseTabButton'),
+                  label: context.tr('readingsTabVerse'),
+                  selected: _selectedTab == 1,
+                  pal: pal,
+                  compact: compact,
+                  onTap: () => _selectTab(1),
+                ),
+              ),
+            ],
           ),
-          _buildQuietTab(
-            key: const Key('verseTabButton'),
-            label: context.tr('readingsTabVerse'),
-            selected: _selectedTab == 1,
-            pal: pal,
-            onTap: () => _selectTab(1),
-          ),
-        ],
-      ),
-    );
-    final controls = Wrap(
-      spacing: 0,
-      runSpacing: 0,
-      crossAxisAlignment: WrapCrossAlignment.center,
-      children: [
-        _buildFontSizeControl(pal, isAr, textScale),
-        if (showDarkToggle)
-          IconButton(
-            key: const Key('readingDarkModeToggle'),
-            tooltip: context.tr(darkMode ? 'readingsLightMode' : 'readingsDarkMode'),
-            style: IconButton.styleFrom(
-              foregroundColor: darkMode ? pal.primary : pal.muted,
-              minimumSize: const Size(48, 48),
-              tapTargetSize: MaterialTapTargetSize.padded,
+        );
+        final controls = Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _buildFontSizeControl(pal, isAr, textScale, compact: compact),
+            if (showDarkToggle && !moveDarkToMenu)
+              IconButton(
+                key: const Key('readingDarkModeToggle'),
+                tooltip: context.tr(darkMode ? 'readingsLightMode' : 'readingsDarkMode'),
+                style: IconButton.styleFrom(
+                  foregroundColor: darkMode ? pal.primary : pal.muted,
+                  minimumSize: const Size(48, 48),
+                  tapTargetSize: MaterialTapTargetSize.padded,
+                ),
+                icon: Icon(darkMode ? Icons.light_mode_rounded : Icons.dark_mode_rounded, size: 20),
+                onPressed: () => ref.read(readingDarkModeProvider.notifier).toggle(),
+              ),
+            IconButton(
+              key: const Key('readingsMoreMenuButton'),
+              tooltip: context.tr('readingsMoreOptions'),
+              style: IconButton.styleFrom(
+                foregroundColor: pal.muted,
+                minimumSize: const Size(48, 48),
+                tapTargetSize: MaterialTapTargetSize.padded,
+              ),
+              icon: const Icon(Icons.more_horiz_rounded, size: 20),
+              onPressed: () => _openMoreMenu(pal, verse: verse, includeDarkToggle: moveDarkToMenu),
             ),
-            icon: Icon(darkMode ? Icons.light_mode_rounded : Icons.dark_mode_rounded, size: 20),
-            onPressed: () => ref.read(readingDarkModeProvider.notifier).toggle(),
-          ),
-        IconButton(
-          key: const Key('readingsMoreMenuButton'),
-          tooltip: context.tr('readingsMoreOptions'),
-          style: IconButton.styleFrom(
-            foregroundColor: pal.muted,
-            minimumSize: const Size(48, 48),
-            tapTargetSize: MaterialTapTargetSize.padded,
-          ),
-          icon: const Icon(Icons.more_horiz_rounded, size: 20),
-          onPressed: () => _openMoreMenu(pal, verse: verse),
-        ),
-      ],
-    );
-    return Wrap(
-      alignment: WrapAlignment.spaceBetween,
-      crossAxisAlignment: WrapCrossAlignment.center,
-      spacing: 4,
-      runSpacing: 0,
-      children: [tabs, controls],
+          ],
+        );
+        return Row(
+          children: [
+            Expanded(child: tabs),
+            SizedBox(width: compact ? 2 : 4),
+            controls,
+          ],
+        );
+      },
     );
   }
 
@@ -1295,7 +1321,12 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
     );
   }
 
-  Widget _buildFontSizeControl(OccasionColors pal, bool isAr, double textScale) {
+  Widget _buildFontSizeControl(
+    OccasionColors pal,
+    bool isAr,
+    double textScale, {
+    bool compact = false,
+  }) {
     final scalePercent = (textScale * 100).round();
     final canReset = textScale != 1.0;
     return Row(
@@ -1325,19 +1356,22 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
                 ? () => ref.read(readingTextScaleProvider.notifier).reset()
                 : null,
             child: SizedBox(
-              width: 48,
+              width: compact ? 36 : 48,
               height: 48,
               child: Center(
-                child: Text(
-                  '$scalePercent%',
-                  maxLines: 1,
-                  softWrap: false,
-                  textScaler: MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.35),
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                    color: canReset ? pal.primary : pal.muted,
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    '$scalePercent%',
+                    maxLines: 1,
+                    softWrap: false,
+                    textScaler: MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.35),
+                    style: TextStyle(
+                      fontSize: compact ? 11.5 : 12,
+                      fontWeight: FontWeight.w700,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                      color: canReset ? pal.primary : pal.muted,
+                    ),
                   ),
                 ),
               ),
