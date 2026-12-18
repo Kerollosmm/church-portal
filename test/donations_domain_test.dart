@@ -307,10 +307,14 @@ void main() {
       );
     });
 
-    test('rejects http:// and javascript: URLs across method types', () {
+    test('rejects http://, http:, malformed https:, and javascript: URLs across method types', () {
       expect(
         (
           instapayHttp: validateDonationMethodValue(DonationMethodTypes.instapay, 'http://ipn.eg/S/church'),
+          bankHttpNoSlashes: validateDonationMethodValue(DonationMethodTypes.bank, 'http:example.org/pay'),
+          otherHttpNoSlashes: validateDonationMethodValue(DonationMethodTypes.other, 'http:example.org/pay'),
+          bankHttpsMalformed: validateDonationMethodValue(DonationMethodTypes.bank, 'https:example.org/pay'),
+          otherHttpsMalformed: validateDonationMethodValue(DonationMethodTypes.other, 'https:example.org/pay'),
           otherJs: validateDonationMethodValue(DonationMethodTypes.other, 'javascript:alert(1)'),
           cashHttp: validateDonationMethodValue('cash', 'HTTP://evil.example/pay'),
           otherHttps: validateDonationMethodValue(DonationMethodTypes.other, 'https://example.org/donate'),
@@ -318,6 +322,10 @@ void main() {
         ),
         (
           instapayHttp: 'donationMethodUnsafeUrl',
+          bankHttpNoSlashes: 'donationMethodUnsafeUrl',
+          otherHttpNoSlashes: 'donationMethodUnsafeUrl',
+          bankHttpsMalformed: 'donationMethodUnsafeUrl',
+          otherHttpsMalformed: 'donationMethodUnsafeUrl',
           otherJs: 'donationMethodUnsafeUrl',
           cashHttp: 'donationMethodUnsafeUrl',
           otherHttps: null,

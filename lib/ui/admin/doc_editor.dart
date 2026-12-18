@@ -898,7 +898,9 @@ class DocEditorState extends State<DocEditor> {
         case FieldType.objectList:
           out[f.key] = [
             for (final r in _rows[f.key]!)
-              f.encodedRows ? _encodeRow(f, _collectObjectRow(f, r)) : _collectObjectRow(f, r),
+              f.encodedRows
+                  ? _encodeRow(f, r.collect(englishEnabled: widget.englishEnabled))
+                  : r.collect(englishEnabled: widget.englishEnabled),
           ];
         case FieldType.image:
           out[f.key] = _collectImage(f.key);
@@ -986,16 +988,6 @@ class DocEditorState extends State<DocEditor> {
       summaryEn: widget.englishEnabled ? d.summaryEnCtrl.text : '',
       bodyEn: widget.englishEnabled ? d.bodyEnCtrl.text : '',
     );
-  }
-
-  Map<String, dynamic> _collectObjectRow(FieldDef f, _Row r) {
-    final row = r.collect(englishEnabled: widget.englishEnabled);
-    if (f.key == 'methods') {
-      final type = row['type']?.toString() ?? '';
-      row['value'] = normalizeDonationMethodValue(type, row['value']?.toString() ?? '');
-      row['iban'] = normalizeDonationIban(row['iban']?.toString() ?? '');
-    }
-    return row;
   }
 
   void _normalizeFormBeforeSave() {

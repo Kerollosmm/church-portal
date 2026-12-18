@@ -400,6 +400,68 @@ void main() {
         (count: 2, bankVal: '12345678', bankIban: 'EG380019000500000000263180002', walletVal: '01001234567'),
       );
     });
+
+    testWidgets('save diff includes normalized methods for non-canonical stored digits and omits canonical ones',
+        (tester) async {
+      tester.view.physicalSize = const Size(1280, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      Future<Map<String, dynamic>?> editTitleAndSave(String storedValue) async {
+        Map<String, dynamic>? payload;
+        await tester.pumpWidget(
+          ProviderScope(
+            key: UniqueKey(),
+            child: adminTestApp(
+              DocEditor(
+                title: 'Edit Donation',
+                fields: donationsCollectionDef.fields,
+                def: donationsCollectionDef,
+                docId: 'd-norm',
+                data: {
+                  'titleAr': 'تبرعات قديمة',
+                  'visible': true,
+                  'order': 1,
+                  'methods': ['bank\u001fبنك مصر\u001f\u001f$storedValue\u001f\u001f\u001f'],
+                },
+                isOwner: true,
+                englishEnabled: true,
+                onSave: (data) async => payload = data,
+              ),
+              locale: const Locale('en'),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.enterText(find.widgetWithText(TextFormField, 'Category title (Arabic) *'), 'تبرعات جديدة');
+        final saveBtn = find.byKey(const Key('editor-save'));
+        await tester.ensureVisible(saveBtn);
+        await tester.tap(saveBtn);
+        await tester.pumpAndSettle();
+        return payload;
+      }
+
+      final nonCanonicalPayload = await editTitleAndSave('١٢٣٤٥٦٧٨');
+      final nonCanonicalMethods = (nonCanonicalPayload?['methods'] as List?)?.cast<String>() ?? const <String>[];
+      final canonicalPayload = await editTitleAndSave('12345678');
+
+      expect(
+        (
+          hasMethodsWhenArabicIndic: nonCanonicalPayload?.containsKey('methods'),
+          normalizedValue: nonCanonicalMethods.isNotEmpty
+              ? DonationMethod.fromStored(nonCanonicalMethods.single)?.value
+              : null,
+          hasMethodsWhenCanonical: canonicalPayload?.containsKey('methods'),
+          titleSaved: canonicalPayload?['titleAr'],
+        ),
+        (
+          hasMethodsWhenArabicIndic: true,
+          normalizedValue: '12345678',
+          hasMethodsWhenCanonical: false,
+          titleSaved: 'تبرعات جديدة',
+        ),
+      );
+    });
   });
 
   group('Donations method delete confirmation, Undo, and RTL BiDi labels', () {

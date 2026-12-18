@@ -190,7 +190,7 @@ final _egMobileRe = RegExp(r'^01[0125]\d{8}$');
 final _egIbanRe = RegExp(r'^EG\d{27}$');
 final _ibanStripRe = RegExp(r'[\s\-]+');
 final _instapayHandleRe = RegExp(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,63}@instapay$', caseSensitive: false);
-final _unsafeUrlSchemeRe = RegExp(r'^(?:javascript:|data:|vbscript:|file:|[a-z][a-z0-9+.-]*://)');
+final _unsafeUrlSchemeRe = RegExp(r'^(?:http:|javascript:|data:|vbscript:|file:|[a-z][a-z0-9+.-]*://)');
 final _whitespaceRe = RegExp(r'\s');
 
 /// Normalizes an Egyptian mobile number (`01[0125]\d{8}`) from ASCII or
@@ -238,7 +238,7 @@ bool _hasUnsafeUrlScheme(String trimmed) {
 }
 
 bool _isMalformedHttpsUrl(String trimmed) =>
-    trimmed.toLowerCase().startsWith('https://') && !isValidHttpsPaymentUrl(trimmed);
+    trimmed.toLowerCase().startsWith('https:') && !isValidHttpsPaymentUrl(trimmed);
 
 bool _isMobileMethodType(String type) =>
     type == DonationMethodTypes.vodafoneCash || type == DonationMethodTypes.wallet;
