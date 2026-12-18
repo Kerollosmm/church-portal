@@ -370,33 +370,6 @@ final dailyVersesIdleGateProvider = Provider<Future<void> Function()>(
   (ref) => () => kIsWeb ? ContentReady.whenIdle : Future<void>.value(),
 );
 
-Future<void> _afterFirstFrame() {
-  final completer = Completer<void>();
-  WidgetsBinding.instance.addPostFrameCallback((_) {
-    if (!completer.isCompleted) completer.complete();
-  });
-  return completer.future;
-}
-
-/// Retained for compatibility with existing test overrides. Below-the-fold
-/// `HomePage` sections (`milestones`, `saints`, featured pages, custom
-/// directory categories) are now viewport-gated rather than auto-activated on
-/// idle. On web, resolves on [ContentReady.whenIdle]; off-web, resolves after
-/// the first frame paints.
-final homeDeferredIdleGateProvider = Provider<Future<void> Function()>(
-  (ref) => () async {
-    if (ContentReady.isWeb) {
-      await ContentReady.whenIdle;
-    } else {
-      await _afterFirstFrame();
-    }
-    // Keep below-the-fold Home listeners aligned with custom-nav idle gating
-    // (tests override [customNavIdleGateProvider] without replacing this gate).
-    final customPending = ref.read(customNavIdleGateProvider)();
-    if (customPending != null) await customPending;
-  },
-);
-
 /// Post-`app-content-ready` gate for attaching custom navigation Firestore
 /// streams (`categories`, `entries`, `pages`) on web so they do not compete
 /// with frame-1 above-the-fold data (overridable in tests; returns `null` for

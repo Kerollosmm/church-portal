@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:ui' show Tristate;
 
 import 'package:church_portal/core/content_ready.dart';
@@ -144,7 +143,7 @@ Widget _shellApp({required String location, required _TrackingRepo repo}) {
   );
 }
 
-Widget _homeApp({required _TrackingRepo repo, required Future<void> Function() idleGate}) {
+Widget _homeApp({required _TrackingRepo repo}) {
   final router = GoRouter(
     initialLocation: '/',
     routes: [
@@ -156,7 +155,6 @@ Widget _homeApp({required _TrackingRepo repo, required Future<void> Function() i
       repositoryProvider.overrideWithValue(repo),
       nowProvider.overrideWith((ref) => Stream.value(CairoTime.at(2026, 11, 7, 10 * 60))),
       dailyVersesProvider.overrideWith((ref) async => const []),
-      homeDeferredIdleGateProvider.overrideWithValue(idleGate),
     ],
     child: MaterialApp.router(
       routerConfig: router,
@@ -267,9 +265,8 @@ void _registerHomeDeferralTests() {
       await tester.binding.setSurfaceSize(const Size(390, 844));
       addTearDown(() => tester.binding.setSurfaceSize(null));
       final repo = _sampleTrackingRepo();
-      final idle = Completer<void>();
 
-      await tester.pumpWidget(_homeApp(repo: repo, idleGate: () => idle.future));
+      await tester.pumpWidget(_homeApp(repo: repo));
       await tester.pump();
       await tester.pump();
 
@@ -281,7 +278,6 @@ void _registerHomeDeferralTests() {
       expect(find.byKey(const Key('patronsBandSkeleton')), findsNothing);
 
       ContentReady.signal();
-      idle.complete();
       await tester.pumpAndSettle();
 
       // Even after ContentReady.whenIdle completes, all 5 below-the-fold streams remain unsubscribed until scrolled.
@@ -330,9 +326,8 @@ void _registerHomeDeferralTests() {
       await tester.binding.setSurfaceSize(const Size(390, 844));
       addTearDown(() => tester.binding.setSurfaceSize(null));
       final repo = _sampleTrackingRepo();
-      final idle = Completer<void>();
 
-      await tester.pumpWidget(_homeApp(repo: repo, idleGate: () => idle.future));
+      await tester.pumpWidget(_homeApp(repo: repo));
       await tester.pump();
       await tester.pump();
 
@@ -371,7 +366,7 @@ void _registerFeatureToggleTests() {
         Sections.customPages: false,
       });
 
-      await tester.pumpWidget(_homeApp(repo: repo, idleGate: () async {}));
+      await tester.pumpWidget(_homeApp(repo: repo));
       await tester.pumpAndSettle();
 
       expect(

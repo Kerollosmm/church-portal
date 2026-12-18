@@ -339,7 +339,6 @@ void main() {
             featuresProvider.overrideWithValue(features),
             rawPagesProvider.overrideWith((_) => Stream.value(pages)),
             connectivityProvider.overrideWith((_) => Stream.value(false)),
-            homeDeferredIdleGateProvider.overrideWithValue(() => Future<void>.value()),
           ],
           child: MaterialApp.router(
             locale: locale,
