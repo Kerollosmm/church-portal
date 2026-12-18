@@ -459,6 +459,69 @@ void main() {
     });
   });
 
+  group('formatDonationDisplayValue & donationRawCopyValue', () {
+    test('formats Egyptian mobile numbers as 4-3-4 and copies raw unspaced Latin digits', () {
+      expect(
+        (
+          latin: formatDonationDisplayValue('01001234567'),
+          arabicIndic: formatDonationDisplayValue('٠١٢٢٣٤٥٦٧٨٩'),
+          withPrefix: formatDonationDisplayValue('+20 112-345-6789'),
+          rawLatin: donationRawCopyValue('0100 123 4567'),
+          rawArabic: donationRawCopyValue('٠١٠٠ ١٢٣ ٤٥٦٧'),
+        ),
+        (
+          latin: '0100 123 4567',
+          arabicIndic: '0122 345 6789',
+          withPrefix: '0112 345 6789',
+          rawLatin: '01001234567',
+          rawArabic: '01001234567',
+        ),
+      );
+    });
+
+    test('formats IBANs and long numeric accounts in groups of 4 while copying raw without spaces', () {
+      expect(
+        (
+          iban: formatDonationDisplayValue('EG380019000500000000263180002', isIban: true),
+          ibanAr: formatDonationDisplayValue('eg٣٨٠٠١٩٠٠٠٥٠٠٠٠٠٠٠٠٢٦٣١٨٠٠٠٢', isIban: true),
+          account: formatDonationDisplayValue('1010001000012345'),
+          accountAr: formatDonationDisplayValue('١٠١٠٠٠١٠٠٠٠١٢٣٤٥'),
+          rawIban: donationRawCopyValue('EG38 0019 0005 0000 0000 2631 8000 2', isIban: true),
+          rawAccount: donationRawCopyValue('1010 0010 0001 2345'),
+        ),
+        (
+          iban: 'EG38 0019 0005 0000 0000 2631 8000 2',
+          ibanAr: 'EG38 0019 0005 0000 0000 2631 8000 2',
+          account: '1010 0010 0001 2345',
+          accountAr: '1010 0010 0001 2345',
+          rawIban: 'EG380019000500000000263180002',
+          rawAccount: '1010001000012345',
+        ),
+      );
+    });
+
+    test('preserves https URLs, InstaPay handles, and short numbers verbatim', () {
+      expect(
+        (
+          url: formatDonationDisplayValue('  https://ipn.eg/S/church/instapay/abc  '),
+          handle: formatDonationDisplayValue('st.maximos@instapay'),
+          shortNum: formatDonationDisplayValue('111111'),
+          rawUrl: donationRawCopyValue('  https://ipn.eg/S/church/instapay/abc  '),
+          rawHandle: donationRawCopyValue('st.maximos@instapay'),
+          empty: formatDonationDisplayValue('   '),
+        ),
+        (
+          url: 'https://ipn.eg/S/church/instapay/abc',
+          handle: 'st.maximos@instapay',
+          shortNum: '111111',
+          rawUrl: 'https://ipn.eg/S/church/instapay/abc',
+          rawHandle: 'st.maximos@instapay',
+          empty: '',
+        ),
+      );
+    });
+  });
+
   group('Starter templates & wiring invariants', () {
     test('donationCategoryTemplates returns 1 unified church giving starter with empty fields and zero numbers', () {
       final templates = donationCategoryTemplates();

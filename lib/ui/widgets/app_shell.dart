@@ -316,6 +316,7 @@ class _AppShellState extends ConsumerState<AppShell> {
   final FocusNode _shellStartFocusNode = FocusNode(debugLabel: 'appShellStart', skipTraversal: true);
   final FocusNode _mainFocusNode = FocusNode(debugLabel: 'mainContent');
   bool _drawerOpen = false;
+  bool _scrolled = false;
   DateTime? _lastBackPressTime;
   StreamSubscription<String>? _deepLinksSub;
   ProviderSubscription<List<Reminder>>? _remindersSub;
@@ -566,6 +567,7 @@ class _AppShellState extends ConsumerState<AppShell> {
       }
     }
     if (oldWidget.location != widget.location) {
+      if (_scrolled) _scrolled = false;
       final clearFocus = !widget.location.startsWith('/readings');
       final fromPush = newFull.contains('from_push=1');
       if (clearFocus || fromPush) {
@@ -582,6 +584,15 @@ class _AppShellState extends ConsumerState<AppShell> {
   }
 
   void _goHome() => context.go('/');
+
+  bool _handleScrollNotification(ScrollNotification notification) {
+    if (notification.depth != 0 || notification.metrics.axis != Axis.vertical) return false;
+    final next = notification.metrics.pixels > 24.0;
+    if (next != _scrolled && mounted) {
+      setState(() => _scrolled = next);
+    }
+    return false;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -659,10 +670,16 @@ class _AppShellState extends ConsumerState<AppShell> {
     final tabSpace = (tabStart + tabW + (wide ? 12.0 : 6.0)) - (leadingEnd + titleSpacingVal);
 
     // Dynamic nav max width so that AppBar.title is guaranteed enough width
-    // for tabSpace + readable title slot across 1024px–1400px, avoiding clipping or starvation.
+    // for tabSpace + readable church name & subtitle without cutoff across 1024px–1400px.
+    final compactDesktopNav = wide && width < 1280;
+    final showNotifications = features.routeEnabled('/notifications');
+    final hasMoreMenu = compactDesktopNav && (showAsk || showNotifications);
     final otherActionsWidth = 54.0 /* search */ +
-        (showBarLang ? 54.0 : 0.0) + (showMass ? (context.isAr ? 250.0 : 174.0) : 0.0) + 32.0;
-    final minTitleSlot = tabSpace + (width >= 1300 ? 100.0 : 200.0);
+        (showBarLang ? 54.0 : 0.0) + (showMass ? (context.isAr ? 220.0 : 174.0) : 0.0) + 32.0;
+    final minTitleSlot = tabSpace +
+        (context.isAr || compactDesktopNav
+            ? 240.0
+            : (width >= 1300 ? 100.0 : 200.0));
     final maxNavWidth = wide
         ? (width - titleSpacingVal - minTitleSlot - otherActionsWidth).clamp(200.0, width * 0.64)
         : 0.0;
@@ -719,14 +736,15 @@ class _AppShellState extends ConsumerState<AppShell> {
                         maxLines: wide ? 1 : 2,
                         overflow: TextOverflow.ellipsis,
                         style: displayStyle(context,
-                            size: wide ? (width < 1150 ? 19 : 23) : (ultraNarrow ? 15 : 17),
+                            size: wide ? (width < 1150 ? 18 : 21) : (ultraNarrow ? 15 : 17),
                             color: primary,
-                            height: ultraNarrow ? 1.15 : 1.25)),
+                            height: ultraNarrow ? 1.15 : 1.2)),
                     if (wide)
                       Text(fullName,
-                          maxLines: 1,
+                          key: const Key('appBarSubtitle'),
+                          maxLines: 2,
                           overflow: TextOverflow.ellipsis,
-                          style: TextStyle(fontSize: 12, color: context.pal.muted, fontWeight: FontWeight.w400)),
+                          style: TextStyle(fontSize: 12, height: 1.2, color: context.pal.muted, fontWeight: FontWeight.w400)),
                   ]),
                 ),
               ]);
@@ -742,17 +760,30 @@ class _AppShellState extends ConsumerState<AppShell> {
           ConstrainedBox(
             constraints: BoxConstraints(maxWidth: maxNavWidth),
             child: NavigationLandmark(
-              child: _DesktopNavBar(
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  _navText(context, 'home', '/'),
-                  if (features.routeEnabled('/about')) _navText(context, 'about', '/about'),
-                  _ServicesMenu(location: location),
-                  if (features.routeEnabled('/readings')) _navText(context, 'readings', '/readings'),
-                  _CustomNavPages(location: location),
-                  if (showAsk) _navText(context, 'ask', '/ask'),
-                  if (features.routeEnabled('/notifications')) _navText(context, 'notifications', '/notifications'),
-                  if (features.routeEnabled('/news')) _navText(context, 'newsShort', '/news'),
-                  if (features.routeEnabled('/contact')) _navText(context, 'contact', '/contact'),
+                  Flexible(
+                    child: _DesktopNavBar(
+                      children: [
+                        _navText(context, 'home', '/'),
+                        if (features.routeEnabled('/about')) _navText(context, 'about', '/about'),
+                        _ServicesMenu(location: location),
+                        if (features.routeEnabled('/readings')) _navText(context, 'readings', '/readings'),
+                        _CustomNavPages(location: location),
+                        if (!compactDesktopNav && showAsk) _navText(context, 'ask', '/ask'),
+                        if (!compactDesktopNav && showNotifications) _navText(context, 'notifications', '/notifications'),
+                        if (features.routeEnabled('/news')) _navText(context, 'newsShort', '/news'),
+                        if (features.routeEnabled('/contact')) _navText(context, 'contact', '/contact'),
+                      ],
+                    ),
+                  ),
+                  if (hasMoreMenu)
+                    _MoreNavMenu(
+                      location: location,
+                      showAsk: showAsk,
+                      showNotifications: showNotifications,
+                    ),
                 ],
               ),
             ),
@@ -895,7 +926,10 @@ class _AppShellState extends ConsumerState<AppShell> {
                 focusNode: _mainFocusNode,
                 canRequestFocus: true,
                 skipTraversal: true,
-                child: widget.child,
+                child: NotificationListener<ScrollNotification>(
+                  onNotification: _handleScrollNotification,
+                  child: widget.child,
+                ),
               ),
             ),
           ),
@@ -929,7 +963,18 @@ class _AppShellState extends ConsumerState<AppShell> {
                     curve: Curves.easeInOut,
                     child: IgnorePointer(
                       ignoring: focusMode,
-                      child: SealTabHomeLink(width: tabW, height: tabH, onTap: _goHome),
+                      child: TweenAnimationBuilder<double>(
+                        tween: Tween<double>(end: (wide && _scrolled) ? 1.0 : 0.0),
+                        duration: reducedMotionRequested(MediaQuery.of(context))
+                            ? Duration.zero
+                            : const Duration(milliseconds: 200),
+                        curve: Curves.easeOutCubic,
+                        builder: (context, t, _) {
+                          final sealW = wide ? tabW + (60.0 - tabW) * t : tabW;
+                          final sealH = wide ? tabH + (72.0 - tabH) * t : tabH;
+                          return SealTabHomeLink(width: sealW, height: sealH, onTap: _goHome);
+                        },
+                      ),
                     ),
                   ),
                 ),
@@ -1075,6 +1120,37 @@ class _CustomNavPages extends ConsumerWidget {
 /// [showAsk]: App Check + `assistantEnabled`).
 List<NavItem> visibleNavItems(FeatureSettings f, {required bool showAsk}) =>
     [for (final i in navItems) if (f.routeEnabled(i.path)) i, if (showAsk) askNavItem];
+
+class _MoreNavMenu extends StatelessWidget {
+  final String location;
+  final bool showAsk;
+  final bool showNotifications;
+  const _MoreNavMenu({
+    required this.location,
+    required this.showAsk,
+    required this.showNotifications,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final items = <NavItem>[
+      if (showAsk) askNavItem,
+      if (showNotifications) const NavItem('notifications', '/notifications', Icons.notifications_outlined),
+    ];
+    if (items.isEmpty) return const SizedBox.shrink();
+    final primary = context.pal.primary;
+    final selected = items.any((i) => _isNavSelected(location, i.path));
+    return AccessibleServicesMenu(
+      buttonKey: const Key('moreMenuButton'),
+      label: context.tr('more'),
+      selected: selected,
+      onSelected: (p) => context.go(p),
+      itemBuilder: (_) => [
+        for (final i in items) _ServicesMenu._buildItem(context, i, primary, _isNavSelected(location, i.path)),
+      ],
+    );
+  }
+}
 
 class _ServicesMenu extends ConsumerWidget {
   final String location;

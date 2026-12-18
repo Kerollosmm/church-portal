@@ -423,6 +423,67 @@ String donationMethodCountKey(int count) {
   return 'donationsMethodsCountMany';
 }
 
+final _pureNumericGroupRe = RegExp(r'^[\d\s\-]+$');
+final _ibanLikeRe = RegExp(r'^[A-Za-z]{2}\d{2}[A-Za-z0-9]{11,30}$');
+
+String _groupInChunks(String compact, int size) {
+  final buf = StringBuffer();
+  for (var i = 0; i < compact.length; i++) {
+    if (i > 0 && i % size == 0) buf.write(' ');
+    buf.write(compact[i]);
+  }
+  return buf.toString();
+}
+
+/// Formats a donation transfer number for LTR display using Latin digits:
+/// - IBANs in space-separated groups of 4 (`EG38 0019 ...`)
+/// - Egyptian mobile numbers in `4-3-4` (`0100 123 4567`)
+/// - Other long numeric account numbers (>= 8 digits) in groups of 4
+/// URLs, handles (`@`), and short/non-numeric strings are returned trimmed.
+String formatDonationDisplayValue(String raw, {bool isIban = false}) {
+  final trimmed = raw.trim();
+  if (trimmed.isEmpty) return '';
+  if (isHttpsPaymentUrl(trimmed) || trimmed.contains('@')) return trimmed;
+
+  final ibanCompact = normalizeDonationIban(trimmed);
+  if (isIban || _ibanLikeRe.hasMatch(ibanCompact)) {
+    return _groupInChunks(ibanCompact, 4);
+  }
+
+  final mobile = normalizeEgyptianMobile(trimmed);
+  if (mobile != null) {
+    return '${mobile.substring(0, 4)} ${mobile.substring(4, 7)} ${mobile.substring(7)}';
+  }
+
+  final normalized = normalizeDigits(trimmed);
+  if (_pureNumericGroupRe.hasMatch(normalized)) {
+    final digits = normalized.replaceAll(_ibanStripRe, '');
+    if (digits.length >= 8) return _groupInChunks(digits, 4);
+    return digits;
+  }
+  return trimmed;
+}
+
+/// Returns the raw, unspaced Latin-digit value to place on the clipboard
+/// when copying a transfer method number or IBAN.
+String donationRawCopyValue(String raw, {bool isIban = false}) {
+  final trimmed = raw.trim();
+  if (trimmed.isEmpty) return '';
+  if (isHttpsPaymentUrl(trimmed) || trimmed.contains('@')) return trimmed;
+
+  final ibanCompact = normalizeDonationIban(trimmed);
+  if (isIban || _ibanLikeRe.hasMatch(ibanCompact)) return ibanCompact;
+
+  final mobile = normalizeEgyptianMobile(trimmed);
+  if (mobile != null) return mobile;
+
+  final normalized = normalizeDigits(trimmed);
+  if (_pureNumericGroupRe.hasMatch(normalized)) {
+    return normalized.replaceAll(_ibanStripRe, '');
+  }
+  return trimmed;
+}
+
 /// Single unified church giving starter template for `/admin` `+ Add` (zero numbers).
 List<Map<String, Object?>> donationCategoryTemplates() => [
       {
