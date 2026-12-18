@@ -2,6 +2,7 @@
 // No Flutter / Firebase imports so business logic stays unit-testable and
 // isolated from main.dart.js.
 
+import 'bidi.dart' show ltrIsolate;
 import 'features.dart' show Hideable, publicItems;
 import 'media.dart' show MediaImage;
 import 'rules.dart' show normalizeDigits, normalizeEgyptianPhone;
@@ -347,6 +348,70 @@ List<DonationMethodIssue> validateDonationMethodIssues(Object? rawMethods) {
 String? validateDonationMethods(Object? rawMethods) {
   final issues = validateDonationMethodIssues(rawMethods);
   return issues.isEmpty ? null : issues.first.code;
+}
+
+/// Returns `true` only when [value] is a well-formed `https://` URL with a
+/// non-empty host and no embedded whitespace (rejects `http://`, `javascript:`,
+/// `data:`, scheme-less links, and plain handles).
+bool isHttpsPaymentUrl(String value) {
+  final trimmed = value.trim();
+  if (trimmed.isEmpty || RegExp(r'\s').hasMatch(trimmed)) return false;
+  final uri = Uri.tryParse(trimmed);
+  return uri != null && uri.scheme == 'https' && uri.host.isNotEmpty;
+}
+
+String _pickDonationText(String ar, String en, {required bool english}) {
+  final primary = english ? en.trim() : ar.trim();
+  if (primary.isNotEmpty) return primary;
+  return english ? ar.trim() : en.trim();
+}
+
+String _donationTypeLabel(String type, {required bool english}) => switch (type) {
+      DonationMethodTypes.bank => english ? 'Bank transfer' : 'تحويل بنكي',
+      DonationMethodTypes.instapay => english ? 'InstaPay' : 'إنستاباي',
+      DonationMethodTypes.vodafoneCash => english ? 'Vodafone Cash' : 'فودافون كاش',
+      DonationMethodTypes.wallet => english ? 'Mobile wallet' : 'محفظة إلكترونية',
+      _ => english ? 'Other method' : 'وسيلة أخرى',
+    };
+
+String _formatDonationMethodSummary(DonationMethod method, {required bool english}) {
+  final value = ltrIsolate(method.value);
+  if (value.isEmpty) return '';
+  final customLabel = _pickDonationText(method.labelAr, method.labelEn, english: english);
+  final label = customLabel.isNotEmpty ? customLabel : _donationTypeLabel(method.type, english: english);
+  final iban = ltrIsolate(method.iban);
+  final notes = _pickDonationText(method.notesAr, method.notesEn, english: english);
+  return [
+    '• $label: $value',
+    if (iban.isNotEmpty) 'IBAN: $iban',
+    if (notes.isNotEmpty) notes,
+  ].join('\n');
+}
+
+/// Formats a localized, BiDi-safe plain-text summary of [category]'s official
+/// transfer methods for chat sharing or clipboard copy, isolating account
+/// numbers, IBANs, handles, and URLs with [ltrIsolate] and omitting empty fields.
+String formatDonationShareSummary(
+  DonationCategory category, {
+  bool english = false,
+  String? pageUrl,
+}) {
+  final header = [
+    _pickDonationText(category.titleAr, category.titleEn, english: english),
+    _pickDonationText(category.descAr, category.descEn, english: english),
+    _pickDonationText(category.warningAr, category.warningEn, english: english),
+  ].where((line) => line.isNotEmpty).join('\n');
+
+  final methodBlocks = category.methods
+      .map((m) => _formatDonationMethodSummary(m, english: english))
+      .where((block) => block.isNotEmpty);
+
+  final isolatedUrl = ltrIsolate(pageUrl ?? '');
+  return [
+    if (header.isNotEmpty) header,
+    ...methodBlocks,
+    if (isolatedUrl.isNotEmpty) isolatedUrl,
+  ].join('\n\n');
 }
 
 /// Returns the localization key for a transfer method count (0, 1, 2, 3-10, 11+).

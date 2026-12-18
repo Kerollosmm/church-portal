@@ -5,8 +5,8 @@
 - صفحة موحدة لعرض وسائل التبرع والتحويل الرسمية للكنيسة (`/donations`)، بدون أي معالجة دفع إلكتروني على الموقع (للعرض والنسخ فقط).
 - تعرض الصفحة دائمًا إعداد التبرعات الموحد مباشرة (أول مستند منشور وصالح حسب `order` أيًا كان عدد المستندات)، بدون شاشة بطاقات جهات، وبدون مُحدد علوي، وبدون زر رجوع «كل جهات التبرع»، مع تجاهل معامل `?cat=` لاختيار مستندات مختلفة.
 - داخل عرض التبرعات الموحد:
-  - يظهر العنوان والوصف وعدد وسائل التحويل بصيغة عربية سليمة (مفرد ومثنى وجمع) وصورة اختيارية (إذا كانت مفعّلة في **إظهار الصور**) وشريط تنبيه للتحقق من اسم الحساب قبل التحويل.
-  - تظهر جميع وسائل التحويل المعتمدة (`bank` تحويل بنكي، `instapay` إنستاباي، `vodafone_cash` فودافون كاش، `wallet` محفظة إلكترونية، `other` أخرى) مع زر **«نسخ»** بحجم لا يقل عن `48×48` وتنبيه حيّ **«✓ تم النسخ»** يختفي تلقائيًا بعد ثانيتين، بالإضافة إلى زر نسخ منفصل لـ `IBAN` عند توفره.
+  - يظهر العنوان والوصف وعدد وسائل التحويل بصيغة عربية سليمة (مفرد ومثنى وجمع) وصورة اختيارية (إذا كانت مفعّلة في **إظهار الصور**) وشريط تنبيه للتحقق من اسم الحساب قبل التحويل، بالإضافة إلى زر **«مشاركة التفاصيل»** الذي يشارك أو ينسخ ملخصًا منسقًا بجميع وسائل التحويل الرسمية (مع عزل الأرقام والـ `IBAN` والروابط باتجاه LTR) مع رابط الصفحة.
+  - تظهر جميع وسائل التحويل المعتمدة (`bank` تحويل بنكي، `instapay` إنستاباي، `vodafone_cash` فودافون كاش، `wallet` محفظة إلكترونية، `other` أخرى) مع زر **«نسخ»** بحجم لا يقل عن `48×48` وتنبيه حيّ **«✓ تم النسخ»** يختفي تلقائيًا بعد ثانيتين، بالإضافة إلى زر **«فتح الرابط»** بجانب زر النسخ تلقائيًا عند إدخال رابط دفع رسمي يبدأ بـ `https://` فقط، وزر نسخ منفصل لـ `IBAN` عند توفره.
 - إذا زار شخص الرابط القديم `/page/donations` يتم تحويله تلقائيًا إلى `/donations`.
 - إذا لم تكن هناك بيانات تبرع منشورة بعد، تظهر رسالة أن لا توجد جهات تبرع متاحة حاليًا بدون أي أرقام حسابات افتراضية.
 
@@ -20,7 +20,7 @@
 
 ## كيف تعمل تقنيًا؟
 
-- **النموذج والمنطق (`lib/domain/donations.dart`):** `DonationCategory`، `DonationMethod` (سلسلة من 7 خانات مفصولة بـ `U+001F` بحد أقصى 4000 حرف، وحتى 12 وسيلة لكل مستند)، `publicDonationCategories`، `validateDonationMethods`، `validateDonationMethodIssues`، `normalizeDonationMethodValue`، `normalizeDonationIban`، `isValidEgyptianIban`، `donationMethodCountKey`، و`donationCategoryTemplates`.
+- **النموذج والمنطق (`lib/domain/donations.dart`):** `DonationCategory`، `DonationMethod` (سلسلة من 7 خانات مفصولة بـ `U+001F` بحد أقصى 4000 حرف، وحتى 12 وسيلة لكل مستند)، `publicDonationCategories`، `validateDonationMethods`، `validateDonationMethodIssues`، `normalizeDonationMethodValue`، `normalizeDonationIban`، `isValidEgyptianIban`، `isHttpsPaymentUrl`، `formatDonationShareSummary`، `donationMethodCountKey`، و`donationCategoryTemplates`.
 - **المسار والتحميل المؤجل (`lib/ui/pages/donations_page.dart`):** محمّل مؤجلًا على الويب عبر `router_pages_web.dart` مع جدول النصوص المعزول `donationsPageStrings`، ومربوط في `lib/router.dart` (`/donations` و`/page/donations`) و`AppShell` و`Footer` و`tool/check_web_bundle.mjs` و`tool/gen_og_shells.mjs`.
 - **قاعدة البيانات (`donations/{id}`) وقواعد الأمان (`firestore.rules`, `ADR-228`):**
   - القراءة العامة وقراءة المحررين مقتصرة على المستندات المنشورة غير المحذوفة (`visible == true && deletedAt == null`).

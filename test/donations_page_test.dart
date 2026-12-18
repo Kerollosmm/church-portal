@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:church_portal/core/launch.dart' show ShareOutcome, debugNativeShare;
 import 'package:church_portal/core/theme.dart';
 import 'package:church_portal/data/content_repository.dart' show SeedRepository;
 import 'package:church_portal/data/seed_data.dart' show SeedData;
@@ -12,6 +13,7 @@ import 'package:church_portal/state/providers.dart';
 import 'package:church_portal/ui/pages/donations_page.dart';
 import 'package:church_portal/ui/widgets/common.dart';
 import 'package:church_portal/ui/widgets/styled_image.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -60,7 +62,13 @@ List<DonationCategory> _sampleCategories({MediaImage? image}) => [
             type: DonationMethodTypes.instapay,
             labelAr: 'إنستاباي',
             labelEn: 'InstaPay',
-            value: 'church@instapay',
+            value: 'https://ipn.eg/S/church/instapay/abc',
+          ),
+          DonationMethod(
+            type: DonationMethodTypes.other,
+            labelAr: 'رابط غير آمن',
+            labelEn: 'Insecure link',
+            value: 'http://example.org/pay',
           ),
         ],
       ),
@@ -117,7 +125,7 @@ void _registerListAndStateTests() {
     expect(
       (
         primaryValue: find.text('1010001000012345').evaluate().length,
-        primaryInstapay: find.text('church@instapay').evaluate().length,
+        primaryInstapay: find.text('https://ipn.eg/S/church/instapay/abc').evaluate().length,
         secondDocValue: find.text('01000000000').evaluate().length,
         hiddenDocValue: find.text('hidden-val').evaluate().length,
         catCardGeneral: find.byKey(const ValueKey('donationCat-general')).evaluate().length,
@@ -251,6 +259,174 @@ void _registerDetailAndCopyTests() {
   });
 }
 
+List<String> _mockUrlLauncher(WidgetTester tester) {
+  const launcherChannel = MethodChannel('plugins.flutter.io/url_launcher');
+  final launchedUrls = <String>[];
+  tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(launcherChannel, (call) async {
+    if (call.method == 'launch' && call.arguments is Map) {
+      launchedUrls.add((call.arguments as Map)['url'] as String);
+      return true;
+    }
+    if (call.method == 'canLaunch') return true;
+    return null;
+  });
+  addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(launcherChannel, null));
+  return launchedUrls;
+}
+
+void _registerShareAndLinkTests() {
+  testWidgets('Share button shares/copies formatted transfer summary and shows confirmation SnackBar',
+      (tester) async {
+    ({String title, String text, String? url})? sharedPayload;
+    debugNativeShare = ({required String title, required String text, String? url}) async {
+      sharedPayload = (title: title, text: text, url: url);
+      return ShareOutcome.shared;
+    };
+    addTearDown(() => debugNativeShare = null);
+
+    await tester.pumpWidget(
+      _harness(
+        Stream.value(_sampleCategories()),
+        opts: const (initialCategoryId: 'building', textScale: 1.0),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('donationsShare')));
+    await tester.pumpAndSettle();
+
+    expect(sharedPayload, isNotNull);
+    expect(
+      (
+        title: sharedPayload!.title,
+        hasAccount: sharedPayload!.text.contains('\u20661010001000012345\u2069'),
+        hasIban: sharedPayload!.text.contains('IBAN: \u2066EG380019000500000000263180002\u2069'),
+        hasLink: sharedPayload!.text.contains('\u2066https://ipn.eg/S/church/instapay/abc\u2069'),
+        hasUrl: sharedPayload!.text.contains('/donations'),
+      ),
+      (
+        title: 'التبرعات والعشور',
+        hasAccount: true,
+        hasIban: true,
+        hasLink: true,
+        hasUrl: true,
+      ),
+    );
+
+    String? copiedText;
+    debugNativeShare = ({required String title, required String text, String? url}) async => null;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        if (call.method == 'Clipboard.setData') {
+          copiedText = (call.arguments as Map)['text'] as String?;
+        }
+        return null;
+      },
+    );
+    addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
+
+    await tester.tap(find.byKey(const ValueKey('donationsShare')));
+    await tester.pumpAndSettle();
+
+    expect(copiedText, sharedPayload!.text);
+    expect(find.text('تم نسخ تفاصيل التحويل'), findsOneWidget);
+  });
+
+  testWidgets('https:// method value renders clickable Open link button while plain account & http:// do not',
+      (tester) async {
+    final launchedUrls = _mockUrlLauncher(tester);
+
+    await tester.pumpWidget(
+      _harness(
+        Stream.value(_sampleCategories()),
+        locale: const Locale('en'),
+        opts: const (initialCategoryId: 'building', textScale: 1.0),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(
+      (
+        plainAccountOpen: find.byKey(const ValueKey('donationOpen-0-value')).evaluate().length,
+        httpsLinkOpen: find.byKey(const ValueKey('donationOpen-1-value')).evaluate().length,
+        httpLinkOpen: find.byKey(const ValueKey('donationOpen-2-value')).evaluate().length,
+      ),
+      (plainAccountOpen: 0, httpsLinkOpen: 1, httpLinkOpen: 0),
+    );
+
+    final openBtn = find.byKey(const ValueKey('donationOpen-1-value'));
+    await tester.ensureVisible(openBtn);
+    await tester.pump();
+    await tester.tap(openBtn);
+    await tester.pump();
+
+    expect(launchedUrls, ['https://ipn.eg/S/church/instapay/abc']);
+  });
+}
+
+void _registerShareAndLinkSemanticsTests() {
+  testWidgets('Share and Open link expose one accessible tap action and activate via SemanticsAction.tap',
+      (tester) async {
+    String? sharedTitle;
+    debugNativeShare = ({required String title, required String text, String? url}) async {
+      sharedTitle = title;
+      return ShareOutcome.shared;
+    };
+    addTearDown(() => debugNativeShare = null);
+    final launchedUrls = _mockUrlLauncher(tester);
+
+    final handle = tester.ensureSemantics();
+    try {
+      await tester.pumpWidget(_harness(Stream.value(_sampleCategories()), locale: const Locale('en')));
+      await tester.pumpAndSettle();
+
+      final shareData = tester.getSemantics(find.byKey(const ValueKey('donationsShare'))).getSemanticsData();
+      final shareNode = find.semantics.byLabel('Share details — Donations & Tithes');
+      final shareCount = shareNode.evaluate().length;
+
+      tester.semantics.tap(shareNode);
+      await tester.pumpAndSettle();
+
+      final openBtn = find.byKey(const ValueKey('donationOpen-1-value'));
+      await tester.ensureVisible(openBtn);
+      await tester.pumpAndSettle();
+
+      final openData = tester.getSemantics(openBtn).getSemanticsData();
+      final openNode = find.semantics.byLabel('Open link — InstaPay');
+      final openCount = openNode.evaluate().length;
+
+      tester.semantics.tap(openNode);
+      await tester.pump();
+
+      expect(
+        (
+          shareLabel: shareData.label,
+          shareCanTap: shareData.hasAction(SemanticsAction.tap),
+          shareCount: shareCount,
+          sharedTitle: sharedTitle,
+          openLabel: openData.label,
+          openCanTap: openData.hasAction(SemanticsAction.tap),
+          openCount: openCount,
+          launchedUrl: launchedUrls.join(','),
+        ),
+        (
+          shareLabel: 'Share details — Donations & Tithes',
+          shareCanTap: true,
+          shareCount: 1,
+          sharedTitle: 'Donations & Tithes',
+          openLabel: 'Open link — InstaPay',
+          openCanTap: true,
+          openCount: 1,
+          launchedUrl: 'https://ipn.eg/S/church/instapay/abc',
+        ),
+      );
+    } finally {
+      handle.dispose();
+    }
+  });
+}
+
 void _registerLayoutAndRoutingTests() {
   testWidgets('zero overflow and >=48dp targets across 320, 400, 1400 px in AR RTL and EN LTR at 1.5x scale (multi-doc)',
       (tester) async {
@@ -272,9 +448,17 @@ void _registerLayoutAndRoutingTests() {
         expect(find.byKey(const ValueKey('donationsBack')), findsNothing);
         expect(find.byKey(const ValueKey('donationCategorySelector')), findsNothing);
 
+        final shareSize = tester.getSize(find.byKey(const ValueKey('donationsShare')));
         final copySize = tester.getSize(find.byKey(const ValueKey('donationCopy-0-value')));
-        expect(copySize.height, greaterThanOrEqualTo(48));
-        expect(copySize.width, greaterThanOrEqualTo(48));
+        final openSize = tester.getSize(find.byKey(const ValueKey('donationOpen-1-value')));
+        expect(
+          (
+            shareOk: shareSize.height >= 48 && shareSize.width >= 48,
+            copyOk: copySize.height >= 48 && copySize.width >= 48,
+            openOk: openSize.height >= 48 && openSize.width >= 48,
+          ),
+          (shareOk: true, copyOk: true, openOk: true),
+        );
       }
     }
   });
@@ -590,6 +774,8 @@ void main() {
   group('DonationsPage', () {
     _registerListAndStateTests();
     _registerDetailAndCopyTests();
+    _registerShareAndLinkTests();
+    _registerShareAndLinkSemanticsTests();
     _registerLayoutAndRoutingTests();
     _registerAccessibilityAndResponsiveTests();
     _registerUnifiedAndPluralizationTests();

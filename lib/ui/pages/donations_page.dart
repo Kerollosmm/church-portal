@@ -4,11 +4,12 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../core/document_lang.dart' show shareableUrlForPath;
 import '../../core/l10n.dart';
+import '../../core/launch.dart' show openUrl, shareOrCopy;
 import '../../core/theme.dart';
 import '../../domain/donations.dart';
 import '../../domain/rules.dart' show toArabicDigits;
+import '../../domain/share.dart' show canonicalShareUrl;
 import '../../state/donations_providers.dart';
 import '../../state/providers.dart';
 import '../widgets/cards.dart';
@@ -37,6 +38,10 @@ const Map<String, List<String>> donationsPageStrings = {
   'donationsMethodsCountMany': ['{n} وسيلة تحويل', '{n} transfer methods'],
   'donationsCopy': ['نسخ', 'Copy'],
   'donationsCopied': ['✓ تم النسخ', '✓ Copied'],
+  'donationsOpenLink': ['فتح الرابط', 'Open link'],
+  'donationsShare': ['مشاركة التفاصيل', 'Share details'],
+  'donationsShareCopied': ['تم نسخ تفاصيل التحويل', 'Transfer details copied'],
+  'donationsShareCopyFailed': ['تعذّر نسخ تفاصيل التحويل', 'Could not copy transfer details'],
   'donationsIbanLabel': ['IBAN', 'IBAN'],
   'donationsDisplayOnly': [
     'هذه الصفحة للعرض فقط — يتم التبرع مباشرة عبر الوسائل الرسمية المذكورة دون معالجة أي مدفوعات على الموقع.',
@@ -194,9 +199,35 @@ class _DonationDetailView extends StatelessWidget {
       children: [
         Align(
           alignment: AlignmentDirectional.centerEnd,
-          child: ShareLinkButton(
-            url: shareableUrlForPath('/donations', english: !context.isAr),
-            title: title,
+          child: OutlinedButton.icon(
+            key: const ValueKey('donationsShare'),
+            style: OutlinedButton.styleFrom(
+              minimumSize: const Size(48, 48),
+            ),
+            onPressed: () {
+              final shareUrl = canonicalShareUrl(
+                path: '/donations',
+                english: !context.isAr,
+              );
+              final summary = formatDonationShareSummary(
+                category,
+                english: !context.isAr,
+                pageUrl: shareUrl,
+              );
+              shareOrCopy(
+                context,
+                title: title,
+                shareText: summary,
+                copyText: summary,
+                copiedMessage: context.tr('donationsShareCopied'),
+                copyFailedMessage: context.tr('donationsShareCopyFailed'),
+              );
+            },
+            icon: const ExcludeSemantics(child: Icon(Icons.share_rounded)),
+            label: Semantics(
+              label: actionSemanticLabel(context.tr('donationsShare'), title),
+              child: ExcludeSemantics(child: Text(context.tr('donationsShare'))),
+            ),
           ),
         ),
         const SizedBox(height: 16),
@@ -412,6 +443,13 @@ class _MethodCard extends StatelessWidget {
             value: method.value,
             copied: valueCopied,
             onCopy: () => onCopy(valueKey, method.value),
+            openLink: isHttpsPaymentUrl(method.value)
+                ? (
+                    key: ValueKey('donationOpen-$index-value'),
+                    semanticLabel: actionSemanticLabel(context.tr('donationsOpenLink'), displayLabel),
+                    onOpen: () => openUrl(method.value.trim()),
+                  )
+                : null,
           ),
           if (method.iban.isNotEmpty) ...[
             const SizedBox(height: 8),
@@ -440,6 +478,8 @@ class _MethodCard extends StatelessWidget {
     );
   }
 }
+
+typedef _OpenLinkAction = ({Key key, String semanticLabel, VoidCallback onOpen});
 
 class _DonationsLoadingState extends StatelessWidget {
   const _DonationsLoadingState();
@@ -479,6 +519,7 @@ class _CopyableRow extends StatelessWidget {
   final String value;
   final bool copied;
   final VoidCallback onCopy;
+  final _OpenLinkAction? openLink;
 
   const _CopyableRow({
     required this.copyButtonKey,
@@ -486,9 +527,26 @@ class _CopyableRow extends StatelessWidget {
     required this.value,
     required this.copied,
     required this.onCopy,
+    this.openLink,
   });
 
-  Widget _buildAction(BuildContext context) {
+  Widget _buildValueText(BuildContext context) {
+    final isRtl = Directionality.of(context) == TextDirection.rtl;
+    return Directionality(
+      textDirection: TextDirection.ltr,
+      child: SelectableText(
+        value,
+        textAlign: isRtl ? TextAlign.right : TextAlign.left,
+        style: Theme.of(context).textTheme.bodyLarge?.copyWith(
+              fontWeight: FontWeight.w700,
+              fontFeatures: const [FontFeature.tabularFigures()],
+              color: context.pal.ink,
+            ),
+      ),
+    );
+  }
+
+  Widget _buildCopyControl(BuildContext context) {
     final pal = context.pal;
     if (copied) {
       return Semantics(
@@ -521,24 +579,43 @@ class _CopyableRow extends StatelessWidget {
     );
   }
 
+  Widget _buildOpenButton(BuildContext context, _OpenLinkAction action) => OutlinedButton.icon(
+        key: action.key,
+        style: OutlinedButton.styleFrom(
+          minimumSize: const Size(48, 48),
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+        ),
+        onPressed: action.onOpen,
+        icon: const ExcludeSemantics(child: Icon(Icons.open_in_new_rounded, size: 18)),
+        label: Semantics(
+          label: action.semanticLabel,
+          child: ExcludeSemantics(child: Text(context.tr('donationsOpenLink'))),
+        ),
+      );
+
   @override
   Widget build(BuildContext context) {
-    final pal = context.pal;
-    final isRtl = Directionality.of(context) == TextDirection.rtl;
+    final valueWidget = _buildValueText(context);
+    final copyControl = _buildCopyControl(context);
+    final link = openLink;
+    if (link != null) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          valueWidget,
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              copyControl,
+              _buildOpenButton(context, link),
+            ],
+          ),
+        ],
+      );
+    }
     final scale = MediaQuery.textScalerOf(context).scale(1.0);
-    final valueWidget = Directionality(
-      textDirection: TextDirection.ltr,
-      child: SelectableText(
-        value,
-        textAlign: isRtl ? TextAlign.right : TextAlign.left,
-        style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-              fontWeight: FontWeight.w700,
-              fontFeatures: const [FontFeature.tabularFigures()],
-              color: pal.ink,
-            ),
-      ),
-    );
-    final action = _buildAction(context);
     return LayoutBuilder(
       builder: (context, constraints) {
         final effectiveWidth = constraints.maxWidth / (scale > 1.0 ? scale : 1.0);
@@ -548,7 +625,7 @@ class _CopyableRow extends StatelessWidget {
             children: [
               valueWidget,
               const SizedBox(height: 8),
-              Align(alignment: AlignmentDirectional.centerStart, child: action),
+              Align(alignment: AlignmentDirectional.centerStart, child: copyControl),
             ],
           );
         }
@@ -556,7 +633,7 @@ class _CopyableRow extends StatelessWidget {
           children: [
             Expanded(child: valueWidget),
             const SizedBox(width: 8),
-            action,
+            copyControl,
           ],
         );
       },

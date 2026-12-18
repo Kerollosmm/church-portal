@@ -351,6 +351,114 @@ void main() {
     });
   });
 
+  group('isHttpsPaymentUrl & formatDonationShareSummary', () {
+    test('isHttpsPaymentUrl accepts https URLs and rejects http, javascript, data, and plain handles', () {
+      final valid = [
+        'https://ipn.eg/S/church/instapay/abc123',
+        '  HTTPS://pay.example.org/donate?cat=1  ',
+      ];
+      final invalid = [
+        '',
+        '   ',
+        'http://ipn.eg/S/church',
+        'javascript:alert(1)',
+        'data:text/html,<script>alert(1)</script>',
+        'tel:+201000000000',
+        'mailto:giving@example.org',
+        'ipn.eg/S/church',
+        '//ipn.eg/S/church',
+        'https://',
+        'https:///only-path',
+        'https://ipn.eg/pay extra',
+        'church@instapay',
+        '1010001000012345',
+      ];
+      expect(valid.every(isHttpsPaymentUrl), isTrue);
+      expect(invalid.any(isHttpsPaymentUrl), isFalse);
+    });
+
+    test('formatDonationShareSummary formats Arabic RTL and English LTR with BiDi isolation', () {
+      const cat = DonationCategory(
+        id: 'building',
+        titleAr: 'بناء الكنيسة',
+        titleEn: 'Church Building',
+        descAr: 'دعم أعمال البناء',
+        descEn: 'Support construction',
+        warningAr: 'تأكد من اسم الحساب قبل التحويل',
+        warningEn: 'Verify account name before transfer',
+        methods: [
+          DonationMethod(
+            type: DonationMethodTypes.bank,
+            labelAr: 'بنك مصر',
+            labelEn: 'Banque Misr',
+            value: '1010001000012345',
+            iban: 'EG380019000500000000263180002',
+            notesAr: 'فرع العصافرة',
+            notesEn: 'Al-Asafra Branch',
+          ),
+          DonationMethod(
+            type: DonationMethodTypes.instapay,
+            value: 'https://ipn.eg/S/church/instapay/abc',
+          ),
+        ],
+      );
+
+      final ar = formatDonationShareSummary(
+        cat,
+        english: false,
+        pageUrl: 'https://maximos-domadios-church.web.app/donations?cat=building',
+      );
+      final en = formatDonationShareSummary(
+        cat,
+        english: true,
+        pageUrl: 'https://maximos-domadios-church.web.app/donations?cat=building&lang=en',
+      );
+
+      expect(
+        ar,
+        'بناء الكنيسة\n'
+        'دعم أعمال البناء\n'
+        'تأكد من اسم الحساب قبل التحويل\n\n'
+        '• بنك مصر: \u20661010001000012345\u2069\n'
+        'IBAN: \u2066EG380019000500000000263180002\u2069\n'
+        'فرع العصافرة\n\n'
+        '• إنستاباي: \u2066https://ipn.eg/S/church/instapay/abc\u2069\n\n'
+        '\u2066https://maximos-domadios-church.web.app/donations?cat=building\u2069',
+      );
+      expect(
+        en,
+        'Church Building\n'
+        'Support construction\n'
+        'Verify account name before transfer\n\n'
+        '• Banque Misr: \u20661010001000012345\u2069\n'
+        'IBAN: \u2066EG380019000500000000263180002\u2069\n'
+        'Al-Asafra Branch\n\n'
+        '• InstaPay: \u2066https://ipn.eg/S/church/instapay/abc\u2069\n\n'
+        '\u2066https://maximos-domadios-church.web.app/donations?cat=building&lang=en\u2069',
+      );
+    });
+
+    test('formatDonationShareSummary omits empty optional fields and falls back to Arabic title in EN', () {
+      const cat = DonationCategory(
+        id: 'general',
+        titleAr: 'تبرعات عامة',
+        methods: [
+          DonationMethod(
+            type: DonationMethodTypes.vodafoneCash,
+            value: '01000000000',
+          ),
+        ],
+      );
+      final summary = formatDonationShareSummary(cat, english: true);
+      expect(
+        summary,
+        'تبرعات عامة\n\n'
+        '• Vodafone Cash: \u206601000000000\u2069',
+      );
+      expect(summary.contains('IBAN'), isFalse);
+    });
+  });
+
   group('Starter templates & wiring invariants', () {
     test('donationCategoryTemplates returns 1 unified church giving starter with empty fields and zero numbers', () {
       final templates = donationCategoryTemplates();
