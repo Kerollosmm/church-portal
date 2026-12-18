@@ -9,6 +9,7 @@ import '../../core/l10n.dart';
 import '../../core/theme.dart';
 import '../../domain/donations.dart';
 import '../../domain/rules.dart' show toArabicDigits;
+import '../../state/donations_providers.dart';
 import '../../state/providers.dart';
 import '../widgets/cards.dart';
 import '../widgets/common.dart';

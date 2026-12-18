@@ -25,7 +25,13 @@ class _TestRepo extends SeedRepository {
   _TestRepo(super.seed, this._assistant, {ChurchSettings? church}) : _churchOverride = church;
 
   @override
-  Stream<AssistantSettings> assistantSettings() => Stream.value(_assistant);
+  Stream<T> watchGuardedDoc<T>(
+    String key,
+    String docPath,
+    T Function(Map<String, dynamic> data) fromMap, {
+    required T fallback,
+  }) =>
+      key == 'assistant' ? Stream.value(_assistant as T) : super.watchGuardedDoc(key, docPath, fromMap, fallback: fallback);
 
   @override
   Stream<ChurchSettings> settings() => _churchOverride != null ? Stream.value(_churchOverride) : super.settings();

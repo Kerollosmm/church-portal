@@ -10,6 +10,7 @@ import '../../domain/features.dart';
 import '../../domain/item_detail.dart';
 import '../../domain/models.dart';
 import '../../domain/rules.dart';
+import '../../state/contact_providers.dart';
 import '../../state/providers.dart';
 import '../widgets/cards.dart';
 import '../widgets/common.dart';

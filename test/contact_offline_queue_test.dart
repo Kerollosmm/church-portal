@@ -12,6 +12,7 @@ import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/contact_categories.dart';
 import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/router.dart';
+import 'package:church_portal/state/contact_providers.dart';
 import 'package:church_portal/state/providers.dart';
 import 'package:church_portal/ui/pages/contact_page.dart';
 import 'package:church_portal/ui/widgets/app_shell.dart';
