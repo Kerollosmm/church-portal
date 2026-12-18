@@ -2402,7 +2402,7 @@ class DocEditorState extends State<DocEditor> {
     final hint = [reading ?? '', fieldHint, looseHint].where((s) => s.isNotEmpty).join('\n');
     final lineCount = f.maxLines > 0 ? countNonEmptyLines(c.text) : null;
     final overLines = lineCount != null && lineCount > f.maxLines;
-    return TextFormField(
+    final field = TextFormField(
       key: ValueKey('field-${f.key}'),
       controller: c,
       focusNode: focusNode,
@@ -2411,7 +2411,9 @@ class DocEditorState extends State<DocEditor> {
       onChanged: f.key == 'perDay' && _text.containsKey('perDaySeason') ? (_) => _revalidateAssistantQuota() : null,
       minLines: f.type == FieldType.multiline ? 3 : 1,
       maxLines: f.type == FieldType.multiline ? 12 : 1,
-      textDirection: ltr ? TextDirection.ltr : null,
+      textDirection: f.type == FieldType.dateTime
+          ? (c.text.isNotEmpty || !context.isAr ? TextDirection.ltr : null)
+          : (ltr ? TextDirection.ltr : null),
       keyboardType: switch (f.type) {
         FieldType.integer => TextInputType.number,
         FieldType.decimal => const TextInputType.numberWithOptions(decimal: true, signed: true),
@@ -2450,7 +2452,7 @@ class DocEditorState extends State<DocEditor> {
             : null),
         hintText: switch (f.type) {
           FieldType.time => '06:30',
-          FieldType.dateTime => '2027-01-06 20:00',
+          FieldType.dateTime => context.tr('dateTimeFormatHint'),
           FieldType.date => '2027-01-06',
           FieldType.looseDate => '2009-03-08',
           FieldType.url => f.allowPath ? '/mass-schedule  /  https://…' : 'https://…',
@@ -2458,6 +2460,25 @@ class DocEditorState extends State<DocEditor> {
           _ => null,
         },
       ),
+    );
+    if (f.key != 'liveEndsAt') return field;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        field,
+        const SizedBox(height: 6),
+        OutlinedButton.icon(
+          key: const ValueKey('suggest2h-liveEndsAt'),
+          icon: const Icon(Icons.schedule_rounded, size: 18),
+          label: Text(context.tr('suggestInTwoHours')),
+          onPressed: () {
+            final target = CairoTime.now().add(const Duration(hours: 2));
+            c.text = formatPickedDateTime(
+              DateTime.utc(target.year, target.month, target.day, target.hour, target.minute),
+            );
+          },
+        ),
+      ],
     );
   }
 

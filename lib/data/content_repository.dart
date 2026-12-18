@@ -629,6 +629,7 @@ Stream<T> settleFirst<T>({
   Timer? timer;
   Timer? nonEmptyTimer;
   var emitted = false;
+  var emittedFromServer = false;
   var closed = false;
   LiveReading<T>? held;
 
@@ -639,10 +640,11 @@ Stream<T> settleFirst<T>({
     nonEmptyTimer = null;
   }
 
-  void emit(T v) {
+  void emit(T v, {bool fromServer = false}) {
     if (closed) return;
     cancelTimers();
     emitted = true;
+    if (fromServer) emittedFromServer = true;
     out.add(v);
   }
 
@@ -668,7 +670,9 @@ Stream<T> settleFirst<T>({
       sub = source.listen(
         (r) {
           if (emitted) {
-            if (r.changed) emit(r.value);
+            if (r.changed || (!r.provisional && !emittedFromServer)) {
+              emit(r.value, fromServer: !r.provisional);
+            }
           } else if (r.provisional) {
             held = r;
             final nonEmpty = isNonEmpty?.call(r.value);
@@ -681,7 +685,7 @@ Stream<T> settleFirst<T>({
               nonEmptyTimer = null;
             }
           } else {
-            emit(r.value);
+            emit(r.value, fromServer: true);
           }
         },
         onError: (Object e, StackTrace st) {

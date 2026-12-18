@@ -663,7 +663,7 @@ class _AppShellState extends ConsumerState<AppShell> {
     // keep it visible in the AppBar actions when the English site is enabled.
     final showBarLang = ready && width >= 600 && features.englishEnabled;
     final tabW = wide ? 88.0 : (ultraNarrow ? 54.0 : 64.0);
-    final tabH = wide ? 108.0 : (ultraNarrow ? 70.0 : 80.0);
+    final tabH = wide ? 108.0 : (ultraNarrow ? 58.0 : 64.0);
     final tabStart = (showBack ? 48.0 : 0.0) + (wide ? 24.0 : 6.0);
     final titleSpacingVal = wide ? 24.0 : (showBack ? 0.0 : 6.0);
     final leadingEnd = showBack ? 48.0 : 0.0;

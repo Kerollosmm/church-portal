@@ -306,6 +306,8 @@ class _ContactFormState extends ConsumerState<ContactForm> {
   int _formRevision = 0;
   int? _queuedRevision;
   bool _suppressRevisionBump = false;
+  late final Map<TextEditingController, String> _lastControllerText;
+  late final Map<TextEditingController, VoidCallback> _controllerListeners;
   Timer? _retryTimer;
   Completer<void>? _retryDelayCompleter;
 
@@ -315,6 +317,13 @@ class _ContactFormState extends ConsumerState<ContactForm> {
     if (!_suppressRevisionBump) {
       _formRevision++;
     }
+  }
+
+  void _onControllerChanged(TextEditingController c) {
+    final text = c.text;
+    if (_lastControllerText[c] == text) return;
+    _lastControllerText[c] = text;
+    _bumpRevision();
   }
 
   void _runWithoutRevisionBump(void Function() fn) {
@@ -337,8 +346,13 @@ class _ContactFormState extends ConsumerState<ContactForm> {
   @override
   void initState() {
     super.initState();
-    for (final c in [_name, _phone, _email, _message, _date, _time, _deceasedName]) {
-      c.addListener(_bumpRevision);
+    final tracked = [_name, _phone, _email, _message, _date, _time, _deceasedName];
+    _lastControllerText = {for (final c in tracked) c: c.text};
+    _controllerListeners = {
+      for (final c in tracked) c: () => _onControllerChanged(c),
+    };
+    for (final entry in _controllerListeners.entries) {
+      entry.key.addListener(entry.value);
     }
     _nameFocus.addListener(_onNameFocusChange);
     _phoneFocus.addListener(_onPhoneFocusChange);
@@ -426,8 +440,8 @@ class _ContactFormState extends ConsumerState<ContactForm> {
       _retryDelayCompleter!.complete();
     }
     _retryDelayCompleter = null;
-    for (final c in [_name, _phone, _email, _message, _date, _time, _deceasedName]) {
-      c.removeListener(_bumpRevision);
+    for (final entry in _controllerListeners.entries) {
+      entry.key.removeListener(entry.value);
     }
     _nameFocus.removeListener(_onNameFocusChange);
     _phoneFocus.removeListener(_onPhoneFocusChange);

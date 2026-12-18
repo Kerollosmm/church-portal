@@ -1539,7 +1539,12 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
               children: [
                 OutlinedButton.icon(
                   key: ValueKey('addEntryIn-${d.id}'),
-                  onPressed: () => _openEditor(context, null, targetDef: entriesDef, extraDefaults: {'categoryId': d.id}),
+                  onPressed: () => _chooseAddInSection(
+                    context,
+                    d,
+                    entriesDef: entriesDef,
+                    pagesDef: pagesDef,
+                  ),
                   icon: const Icon(Icons.add),
                   label: Text(context.tr('addSectionItem')),
                 ),
@@ -1560,6 +1565,61 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
             ),
           ),
       ]),
+    );
+  }
+
+  Future<void> _chooseAddInSection(
+    BuildContext context,
+    AdminDoc category, {
+    required CollectionDef entriesDef,
+    required CollectionDef pagesDef,
+  }) async {
+    final choice = await showDialog<String>(
+      context: context,
+      builder: (ctx) => SimpleDialog(
+        key: ValueKey('addSectionChoiceDialog-${category.id}'),
+        title: Text(ctx.tr('addSectionItem')),
+        children: [
+          SimpleDialogOption(
+            key: ValueKey('addQuickCard-${category.id}'),
+            onPressed: () => Navigator.pop(ctx, 'entry'),
+            child: ListTile(
+              contentPadding: EdgeInsets.zero,
+              minTileHeight: 48,
+              leading: Icon(Icons.view_agenda_outlined, color: ctx.pal.primary),
+              title: Text(ctx.tr('addQuickCard'), style: const TextStyle(fontWeight: FontWeight.w700)),
+              subtitle: Text(ctx.tr('addQuickCardHint')),
+            ),
+          ),
+          SimpleDialogOption(
+            key: ValueKey('addFullPage-${category.id}'),
+            onPressed: () => Navigator.pop(ctx, 'page'),
+            child: ListTile(
+              contentPadding: EdgeInsets.zero,
+              minTileHeight: 48,
+              leading: Icon(Icons.article_outlined, color: ctx.pal.primary),
+              title: Text(ctx.tr('addFullPage'), style: const TextStyle(fontWeight: FontWeight.w700)),
+              subtitle: Text(ctx.tr('addFullPageHint')),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (!context.mounted || choice == null) return;
+    if (choice == 'page') {
+      await _openEditor(
+        context,
+        null,
+        targetDef: pagesDef,
+        extraDefaults: {'placement': PagePlacements.section, 'categoryId': category.id},
+      );
+      return;
+    }
+    await _openEditor(
+      context,
+      null,
+      targetDef: entriesDef,
+      extraDefaults: {'categoryId': category.id},
     );
   }
 

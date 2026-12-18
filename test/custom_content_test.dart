@@ -1594,8 +1594,10 @@ void main() {
       expect(find.descendant(of: find.byKey(const Key('unassignedItemsCard')), matching: find.byKey(const ValueKey('entry-e9'))),
           findsOneWidget);
 
-      // Tap "+ Add item" inside k2 pre-selects categoryId == 'k2'
+      // Tap "+ Add item" inside k2 -> choose "Quick card" pre-selects categoryId == 'k2'
       await tester.tap(find.byKey(const ValueKey('addEntryIn-k2')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('addQuickCard-k2')));
       await tester.pumpAndSettle();
       final entryEditor = tester.state<DocEditorState>(find.byType(DocEditor));
       expect(entryEditor.collect()['categoryId'], 'k2');
