@@ -76,6 +76,13 @@ extension AdminBackendStatusExt on AdminBackend {
   }
 }
 
+/// True when [error] indicates a Firestore/Auth permission or authentication
+/// failure where cached credentials or access must not be trusted blindly.
+bool isAdminAuthError(Object? error) {
+  if (error is! FirebaseException) return false;
+  return error.code == 'permission-denied' || error.code == 'unauthenticated';
+}
+
 extension AdminRepositoryAccessExt on AdminRepository {
   Future<void> signInWithPersistence(String email, String password, {bool rememberMe = false}) async {
     if (kIsWeb) {
@@ -89,13 +96,18 @@ extension AdminRepositoryAccessExt on AdminRepository {
   /// Authoritative server access check for `admins/{uid}` (`role`, `active`,
   /// `expiresAt`). Awaits the auth ID token first, then retries transient
   /// errors 2x with short backoff before propagating so the UI can offer retry.
-  Future<AdminAccess> adminAccess(String uid) async {
+  ///
+  /// When [forceRefreshToken] is true (e.g. manual Retry) or an attempt fails
+  /// with `permission-denied`/`unauthenticated`, the next attempt forces an ID
+  /// token refresh (`getIdToken(true)`) so stale credentials recover cleanly.
+  Future<AdminAccess> adminAccess(String uid, {bool forceRefreshToken = false}) async {
     const retryDelays = [Duration(milliseconds: 400), Duration(milliseconds: 800)];
     var tokenReady = false;
+    var refreshToken = forceRefreshToken;
     for (var attempt = 0; ; attempt++) {
       try {
         if (!tokenReady) {
-          await auth.currentUser?.getIdToken().timeout(const Duration(seconds: 15));
+          await auth.currentUser?.getIdToken(refreshToken).timeout(const Duration(seconds: 15));
           tokenReady = true;
         }
         final d = await db
@@ -104,8 +116,12 @@ extension AdminRepositoryAccessExt on AdminRepository {
             .timeout(const Duration(seconds: 15));
         if (!d.exists) return const AdminAccess(status: AdminAccountStatus.none);
         return evaluateAdminAccess(normalizeDoc(d.data()), DateTime.now().toUtc());
-      } catch (_) {
+      } catch (e) {
         if (attempt >= retryDelays.length) rethrow;
+        if (isAdminAuthError(e)) {
+          tokenReady = false;
+          refreshToken = true;
+        }
         await Future<void>.delayed(retryDelays[attempt]);
       }
     }

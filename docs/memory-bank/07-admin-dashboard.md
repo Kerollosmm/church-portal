@@ -32,11 +32,12 @@ flowchart TD
   S -->|isAllowed == true| D[AdminDashboard]
 ```
 
-- `adminAccess(uid)` (`lib/ui/admin/admin_access.dart`) reads `admins/{uid}` **from the server** (`Source.server`) so a cold cache never shows "not admin";
-  network errors show Retry instead of a misleading denial. The login form `AdminLoginForm` localizes the email field
+- `adminAccess(uid, forceRefreshToken: ...)` (`lib/ui/admin/admin_access.dart`) reads `admins/{uid}` **from the server** (`Source.server`) so a cold cache never shows "not admin";
+  network errors show Retry instead of a misleading denial, and `permission-denied` / `unauthenticated` errors (or manual Retry) force-refresh the Firebase Auth ID token (`getIdToken(true)`). The login form `AdminLoginForm` localizes the email field
   label via `context.tr('emailLabel')` («البريد الإلكتروني» / "Email"), always starts with "Remember me" («افتكرني») unchecked (`initialRememberMe: false`) regardless of prior `SharedPreferences` (ADR-131), and validates empty email/password client-side (`emailRequired` / `passwordRequired`) before invoking `onSignIn` / Firebase Auth.
 - `accessChanges(uid)` then streams the `AdminAccess` status live: a demoted owner loses the Admins screen, and a paused,
-  expired, or removed admin loses the dashboard immediately. Cache-only "missing" snapshots are skipped.
+  expired, or removed admin loses the dashboard immediately. Cache-only "missing" snapshots are skipped. When `accessChanges` errors with `permission-denied` or `unauthenticated`, `AdminCheckGate` drops any retained allowed `_lastLiveAccess` instead of leaving `AdminDashboard` open, and tapping **Retry** resets `FutureBuilder`/`StreamBuilder` state, force-refreshes the ID token, and opens a fresh `accessChanges(uid)` stream.
+- **Sign-out listener teardown:** `_AdminPageState._handleSignOut` unmounts `AdminCheckGate` / `AdminDashboard` (and waits for `endOfFrame`) before calling `repo.signOut()` so active admin Firestore snapshot listeners cancel cleanly before auth credentials are revoked.
 - **Session guard & pushed-route cleanup (ADR-161):** `CollectionListScreen._openEditor` and `DocEditor._openPagePreview` push via `pushAdminRoute` (`lib/ui/admin/unsaved_guard.dart`), bridging `AdminDashboard`'s `UnsavedGuardScope` so dirty edits in pushed editors trigger `confirmDiscardChanges` at the 30-minute idle limit. `AdminSessionGuard` renders its 60-second idle warning banner (`ValueKey('session-idle-warning')`, `ValueKey('session-stay-btn')`) in the root `Overlay` above pushed editors, previews, and modal dialogs, and `AdminPage` / `AdminCheckGate` / `AdminDashboard` call `popRoutesAboveAdmin` on sign-out or live access revocation so no editor, preview, dialog, or dirty browser listener stays mounted above `AdminLoginForm` or the locked screen.
 
 ## Roles
