@@ -1809,8 +1809,11 @@ class _MessagesScreenState extends State<MessagesScreen> {
     final cat = cfg.bySlot(m['category'] is String ? m['category'] as String : 'c1');
     final booking = m['kind'] == ContactKinds.booking ||
         (m['kind'] == null && (cat?.isBooking ?? false) && m['preferredDate'] != null);
-    final sub = cat?.subtype('${m['bookingType'] ?? ''}');
-    final subLabel = sub == null ? '${m['bookingType'] ?? ''}' : context.pick(sub.labelAr, sub.labelEn);
+    final bookingType = '${m['bookingType'] ?? ''}'.trim();
+    final sub = bookingType.isEmpty ? null : cat?.subtype(bookingType);
+    final subLabel = bookingType.isEmpty
+        ? ''
+        : (sub == null ? context.tr('deletedBookingSubtype') : context.pick(sub.labelAr, sub.labelEn));
     final date = formatLooseDate('${m['preferredDate'] ?? ''}', arabic: context.isAr);
     final timeRaw = '${m['preferredTime'] ?? ''}'.trim();
     final timeLabel = timeRaw.isEmpty

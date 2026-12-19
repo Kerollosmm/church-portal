@@ -81,6 +81,9 @@ class ContactSubtype {
   final String key, labelAr, labelEn;
   const ContactSubtype(this.key, this.labelAr, this.labelEn);
 
+  /// Whether this subtype key is built-in and protected from deletion.
+  bool get isProtected => ContactSettings.protectedSubtypes.contains(key);
+
   static ContactSubtype? parse(Object? v) {
     if (v is! String) return null;
     final p = v.split('|');
@@ -115,6 +118,10 @@ class ContactCategory {
   });
 
   bool get isBooking => kind == ContactKinds.booking;
+
+  /// Whether this category includes a built-in protected booking subtype
+  /// (`wedding` or `condolence`) that controls seasonal lockouts / flows.
+  bool get hasProtectedSubtypes => subtypes.any((s) => s.isProtected);
 
   /// Anonymous sending is offered (only complaint / suggestion kinds).
   bool get allowsAnonymous => anonymous && ContactKinds.anonymousCapable.contains(kind);
@@ -252,6 +259,12 @@ class ContactSettings {
 
   /// The booking subtype the season preset can hide (ADR-042).
   static const weddingSubtype = 'wedding';
+
+  /// The condolence booking subtype that unlocks deceased-name capture and deep links.
+  static const condolenceSubtype = 'condolence';
+
+  /// Built-in booking subtype keys locked against deletion in the admin editor.
+  static const protectedSubtypes = {weddingSubtype, condolenceSubtype};
 
   /// These settings without the wedding choice of booking categories
   /// (`settings/features.weddingBookingOff`, ADR-042: no weddings during
