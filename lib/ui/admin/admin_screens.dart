@@ -17,6 +17,7 @@ import '../../domain/season_preset.dart';
 import '../../domain/time_format.dart';
 import '../widgets/cards.dart' show whatsappGreen;
 import 'admin_access.dart';
+import 'admin_action_guard.dart';
 import 'admin_schema.dart';
 import 'admin_stream_error.dart';
 import 'admin_strings.dart';
@@ -1201,12 +1202,23 @@ class MessagesScreen extends StatefulWidget {
 
 class _MessagesScreenState extends State<MessagesScreen> {
   final _search = TextEditingController();
+  final AdminActionGuard _actionGuard = AdminActionGuard();
   String _filter = 'new';
   String _box = 'all';
   bool _selectionMode = false;
   final Set<String> _selectedIds = {};
   bool _bulkBusy = false;
   final FocusNode _selectAllFocusNode = FocusNode();
+
+  void _onGuardChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _actionGuard.addListener(_onGuardChanged);
+  }
   late final _undo = SoftDeleteUndo(
     isMounted: () => mounted,
     onChanged: () {
@@ -1241,6 +1253,8 @@ class _MessagesScreenState extends State<MessagesScreen> {
 
   @override
   void dispose() {
+    _actionGuard.removeListener(_onGuardChanged);
+    _actionGuard.dispose();
     _search.dispose();
     _selectAllFocusNode.dispose();
     _ownedFeed?.dispose();
@@ -1754,13 +1768,13 @@ class _MessagesScreenState extends State<MessagesScreen> {
     final failedMsg = context.tr('deleteFailed', {'e': '{e}'});
     final undoLabel = context.tr('undo');
     final undoAllLabel = context.tr('undoAll');
-    final ok = await confirmNamedAction(
+    final ok = await _actionGuard.runDialog(() => confirmNamedAction(
       context,
       summary: summary,
       actionLabel: actionLabel,
       destructive: true,
-    );
-    if (!ok || !mounted || !identical(widget.repo, repo)) return;
+    ));
+    if (ok != true || !mounted || !identical(widget.repo, repo)) return;
     setState(() {
       _selectionMode = false;
       _selectedIds.clear();
@@ -1897,6 +1911,8 @@ class _MessagesScreenState extends State<MessagesScreen> {
     final daysLabel = daysLeft > 0
         ? context.tr('trashDaysLeft', {'n': '$daysLeft'})
         : context.tr('trashDueSoon');
+    final rowBusy = _actionGuard.isKeyBusy(d.id);
+    final dialogBusy = _actionGuard.isDialogOpen;
     return Card(
       key: ValueKey('trash-msg-${d.id}'),
       margin: const EdgeInsets.only(bottom: 8),
@@ -1929,13 +1945,13 @@ class _MessagesScreenState extends State<MessagesScreen> {
                 children: [
                   TextButton.icon(
                     key: ValueKey('restore-msg-${d.id}'),
-                    onPressed: () => _restoreMessage(context, d),
+                    onPressed: rowBusy ? null : () => _restoreMessage(context, d),
                     icon: const Icon(Icons.restore_from_trash_outlined, size: 18),
                     label: Text(context.tr('restore')),
                   ),
                   TextButton.icon(
                     key: ValueKey('permDelete-msg-${d.id}'),
-                    onPressed: () => _permanentDeleteMessage(context, d),
+                    onPressed: (rowBusy || dialogBusy) ? null : () => _permanentDeleteMessage(context, d),
                     icon: Icon(Icons.delete_forever_outlined, color: context.pal.alert, size: 18),
                     label: Text(
                       context.tr('permanentDelete'),
@@ -1964,6 +1980,8 @@ class _MessagesScreenState extends State<MessagesScreen> {
     final validBookingStatus = MessageStatus.booking.contains(status);
     final selected = _selectionMode && _selectedIds.contains(d.id);
     final senderLabel = _senderName(context, d);
+    final rowBusy = _actionGuard.isKeyBusy(d.id);
+    final dialogBusy = _actionGuard.isDialogOpen;
     return Card(
       key: ValueKey(d.id),
       margin: const EdgeInsets.only(bottom: 8),
@@ -2010,13 +2028,13 @@ class _MessagesScreenState extends State<MessagesScreen> {
                         for (final s in MessageStatus.booking)
                           DropdownMenuItem(value: s, child: Text(context.tr('status_$s'))),
                       ],
-                      onChanged: (v) => v == null ? null : _update(context, d, {'status': v}),
+                      onChanged: rowBusy ? null : (v) => v == null ? null : _update(context, d, {'status': v}),
                     ),
                   ])
                 else if (open)
                   TextButton.icon(
                     key: ValueKey('msgToggleStatus-${d.id}'),
-                    onPressed: () => _update(context, d, {'status': MessageStatus.handled}),
+                    onPressed: rowBusy ? null : () => _update(context, d, {'status': MessageStatus.handled}),
                     icon: const Icon(Icons.check_circle_outline),
                     label: Text(context.tr('markHandled')),
                   )
@@ -2027,7 +2045,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
                     key: ValueKey('notes-${d.id}'),
                     tooltip: context.tr('editNotes'),
                     icon: const Icon(Icons.sticky_note_2_outlined),
-                    onPressed: () => _editNotes(context, d, notes),
+                    onPressed: (rowBusy || dialogBusy) ? null : () => _editNotes(context, d, notes),
                   ),
                   IconButton(
                     tooltip: context.tr('copy'),
@@ -2038,37 +2056,14 @@ class _MessagesScreenState extends State<MessagesScreen> {
                   IconButton(
                     tooltip: context.tr('delete'),
                     icon: Icon(Icons.delete_outline, color: context.pal.alert),
-                    onPressed: () => _delete(context, d),
+                    onPressed: (rowBusy || dialogBusy) ? null : () => _delete(context, d),
                   ),
                   if (!booking && !open)
                     IconButton(
                       key: ValueKey('msgMore-${d.id}'),
                       tooltip: context.tr('moreActions'),
                       icon: const Icon(Icons.more_vert),
-                      onPressed: () async {
-                        final action = await showDialog<String>(
-                          context: context,
-                          builder: (ctx) => SimpleDialog(
-                            title: Text(ctx.tr('moreActions')),
-                            children: [
-                              SimpleDialogOption(
-                                key: ValueKey('msgMarkNew-${d.id}'),
-                                onPressed: () => Navigator.pop(ctx, 'markNew'),
-                                child: Row(
-                                  children: [
-                                    const Icon(Icons.refresh, size: 18),
-                                    const SizedBox(width: 8),
-                                    Flexible(child: Text(ctx.tr('markNew'))),
-                                  ],
-                                ),
-                              ),
-                            ],
-                          ),
-                        );
-                        if (action == 'markNew' && context.mounted) {
-                          await _update(context, d, {'status': MessageStatus.newMsg});
-                        }
-                      },
+                      onPressed: (rowBusy || dialogBusy) ? null : () => _openMoreMenu(context, d),
                     ),
                 ]),
               ]),
@@ -2079,101 +2074,129 @@ class _MessagesScreenState extends State<MessagesScreen> {
     );
   }
 
-  Future<void> _restoreMessage(BuildContext context, AdminDoc d) async {
-    final repo = widget.repo;
-    final messenger = ScaffoldMessenger.maybeOf(context);
-    final isAr = context.isAr;
-    final restoredMsg = context.tr('restored');
-    final failedTpl = context.tr('restoreFailed', {'e': '{e}'});
-    final undoFailedMsg = context.tr('deleteFailed', {'e': '{e}'});
-    final undoLabel = context.tr('undo');
-    final undoAllLabel = context.tr('undoAll');
-    try {
-      await _undo.restoreFromTrash(
-        repo: repo,
-        collection: 'contact_messages',
-        id: d.id,
-        messenger: messenger,
-        undoFailedMsg: undoFailedMsg,
-        undoLabel: undoLabel,
-        undoAllLabel: undoAllLabel,
-      );
-      if (!mounted || !identical(widget.repo, repo)) return;
-      _undo.showSnack(
-        messenger,
-        SnackBar(content: Text(restoredMsg), duration: const Duration(seconds: 2)),
-        deferWhileUndo: true,
-      );
-    } catch (e) {
-      if (!mounted || !identical(widget.repo, repo)) return;
-      _undo.showSnack(
-        messenger,
-        SnackBar(content: Text(failedTpl.replaceAll('{e}', formatAdminError(e, isAr: isAr)))),
-        deferWhileUndo: true,
-      );
-    }
-  }
+  Future<void> _openMoreMenu(BuildContext context, AdminDoc d) => _actionGuard.runForKey(d.id, () async {
+        final action = await _actionGuard.runDialog(() => showDialog<String>(
+              context: context,
+              builder: (ctx) => SimpleDialog(
+                title: Text(ctx.tr('moreActions')),
+                children: [
+                  SimpleDialogOption(
+                    key: ValueKey('msgMarkNew-${d.id}'),
+                    onPressed: () => Navigator.pop(ctx, 'markNew'),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.refresh, size: 18),
+                        const SizedBox(width: 8),
+                        Flexible(child: Text(ctx.tr('markNew'))),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ));
+        if (action == 'markNew' && context.mounted) {
+          await _performUpdate(context, d, {'status': MessageStatus.newMsg});
+        }
+      });
 
-  Future<void> _permanentDeleteMessage(BuildContext context, AdminDoc d) async {
-    final repo = widget.repo;
-    final messenger = ScaffoldMessenger.maybeOf(context);
-    final isAr = context.isAr;
-    final sender = _senderName(context, d);
-    final deletedMsg = context.tr('permanentlyDeleted');
-    final failedTpl = context.tr('deleteFailed', {'e': '{e}'});
-    final undoLabel = context.tr('undo');
-    final undoAllLabel = context.tr('undoAll');
-    final ok = await confirmNamedAction(
-      context,
-      title: sender,
-      summary: context.tr('permanentDeleteMessageConfirm'),
-      actionLabel: context.tr('permanentDelete'),
-      destructive: true,
-    );
-    if (!ok || !mounted || !identical(widget.repo, repo)) return;
-    try {
-      await _undo.permanentDeleteFromTrash(
-        repo: repo,
-        collection: 'contact_messages',
-        id: d.id,
-        docData: d.data,
-        messenger: messenger,
-        undoFailedMsg: failedTpl,
-        undoLabel: undoLabel,
-        undoAllLabel: undoAllLabel,
-      );
-      if (!mounted || !identical(widget.repo, repo)) return;
-      _undo.showSnack(
-        messenger,
-        SnackBar(content: Text(deletedMsg), duration: const Duration(seconds: 2)),
-        deferWhileUndo: true,
-      );
-    } catch (e) {
-      if (!mounted || !identical(widget.repo, repo)) return;
-      _undo.showSnack(
-        messenger,
-        SnackBar(content: Text(failedTpl.replaceAll('{e}', formatAdminError(e, isAr: isAr)))),
-        deferWhileUndo: true,
-      );
-    }
-  }
+  Future<void> _restoreMessage(BuildContext context, AdminDoc d) => _actionGuard.runForKey(d.id, () async {
+        final repo = widget.repo;
+        final messenger = ScaffoldMessenger.maybeOf(context);
+        final isAr = context.isAr;
+        final restoredMsg = context.tr('restored');
+        final failedTpl = context.tr('restoreFailed', {'e': '{e}'});
+        final undoFailedMsg = context.tr('deleteFailed', {'e': '{e}'});
+        final undoLabel = context.tr('undo');
+        final undoAllLabel = context.tr('undoAll');
+        try {
+          await _undo.restoreFromTrash(
+            repo: repo,
+            collection: 'contact_messages',
+            id: d.id,
+            messenger: messenger,
+            undoFailedMsg: undoFailedMsg,
+            undoLabel: undoLabel,
+            undoAllLabel: undoAllLabel,
+          );
+          if (!mounted || !identical(widget.repo, repo)) return;
+          _undo.showSnack(
+            messenger,
+            SnackBar(content: Text(restoredMsg), duration: const Duration(seconds: 2)),
+            deferWhileUndo: true,
+          );
+        } catch (e) {
+          if (!mounted || !identical(widget.repo, repo)) return;
+          _undo.showSnack(
+            messenger,
+            SnackBar(content: Text(failedTpl.replaceAll('{e}', formatAdminError(e, isAr: isAr)))),
+            deferWhileUndo: true,
+          );
+        }
+      });
 
-  Future<void> _editNotes(BuildContext context, AdminDoc d, String current) async {
-    await showDialog<void>(
-      context: context,
-      builder: (_) => _NotesDialog(
-        initial: current,
-        onSave: (text) => widget.repo.updateFresh(
-          'contact_messages',
-          d.id,
-          {'adminNotes': text},
-          expectedUpdatedAt: d.updatedAt,
-        ),
-      ),
-    );
-  }
+  Future<void> _permanentDeleteMessage(BuildContext context, AdminDoc d) => _actionGuard.runForKey(d.id, () async {
+        final repo = widget.repo;
+        final messenger = ScaffoldMessenger.maybeOf(context);
+        final isAr = context.isAr;
+        final sender = _senderName(context, d);
+        final deletedMsg = context.tr('permanentlyDeleted');
+        final failedTpl = context.tr('deleteFailed', {'e': '{e}'});
+        final undoLabel = context.tr('undo');
+        final undoAllLabel = context.tr('undoAll');
+        final ok = await _actionGuard.runDialog(() => confirmNamedAction(
+              context,
+              title: sender,
+              summary: context.tr('permanentDeleteMessageConfirm'),
+              actionLabel: context.tr('permanentDelete'),
+              destructive: true,
+            ));
+        if (ok != true || !mounted || !identical(widget.repo, repo)) return;
+        try {
+          await _undo.permanentDeleteFromTrash(
+            repo: repo,
+            collection: 'contact_messages',
+            id: d.id,
+            docData: d.data,
+            messenger: messenger,
+            undoFailedMsg: failedTpl,
+            undoLabel: undoLabel,
+            undoAllLabel: undoAllLabel,
+          );
+          if (!mounted || !identical(widget.repo, repo)) return;
+          _undo.showSnack(
+            messenger,
+            SnackBar(content: Text(deletedMsg), duration: const Duration(seconds: 2)),
+            deferWhileUndo: true,
+          );
+        } catch (e) {
+          if (!mounted || !identical(widget.repo, repo)) return;
+          _undo.showSnack(
+            messenger,
+            SnackBar(content: Text(failedTpl.replaceAll('{e}', formatAdminError(e, isAr: isAr)))),
+            deferWhileUndo: true,
+          );
+        }
+      });
 
-  Future<void> _update(BuildContext context, AdminDoc d, Map<String, dynamic> data) async {
+  Future<void> _editNotes(BuildContext context, AdminDoc d, String current) => _actionGuard.runForKey(d.id, () async {
+        await _actionGuard.runDialog(() => showDialog<void>(
+              context: context,
+              builder: (_) => _NotesDialog(
+                initial: current,
+                onSave: (text) => widget.repo.updateFresh(
+                  'contact_messages',
+                  d.id,
+                  {'adminNotes': text},
+                  expectedUpdatedAt: d.updatedAt,
+                ),
+              ),
+            ));
+      });
+
+  Future<void> _update(BuildContext context, AdminDoc d, Map<String, dynamic> data) =>
+      _actionGuard.runForKey(d.id, () => _performUpdate(context, d, data));
+
+  Future<void> _performUpdate(BuildContext context, AdminDoc d, Map<String, dynamic> data) async {
     final messenger = ScaffoldMessenger.of(context);
     final failed = context.tr('saveFailed', {'e': '{e}'});
     final isAr = context.isAr;
@@ -2193,28 +2216,28 @@ class _MessagesScreenState extends State<MessagesScreen> {
     }
   }
 
-  Future<void> _delete(BuildContext context, AdminDoc d) async {
-    final m = d.data;
-    final anonymous = m['anonymous'] == true || (m['name'] as String?)?.trim().isEmpty != false;
-    final sender = anonymous ? context.tr('anonymousSender') : '${m['name'] ?? ''}'.trim();
-    final ok = await confirmNamedAction(
-      context,
-      summary: '«$sender»\n\n${context.tr('confirmDeleteMessage')}',
-      actionLabel: context.tr('delete'),
-      destructive: true,
-    );
-    if (!ok || !context.mounted) return;
-    await _undo.delete(
-      repo: widget.repo,
-      collection: 'contact_messages',
-      doc: d,
-      title: sender,
-      messenger: ScaffoldMessenger.of(context),
-      failedMsg: context.tr('deleteFailed', {'e': '{e}'}),
-      undoLabel: context.tr('undo'),
-      undoAllLabel: context.tr('undoAll'),
-    );
-  }
+  Future<void> _delete(BuildContext context, AdminDoc d) => _actionGuard.runForKey(d.id, () async {
+        final m = d.data;
+        final anonymous = m['anonymous'] == true || (m['name'] as String?)?.trim().isEmpty != false;
+        final sender = anonymous ? context.tr('anonymousSender') : '${m['name'] ?? ''}'.trim();
+        final ok = await _actionGuard.runDialog(() => confirmNamedAction(
+              context,
+              summary: '«$sender»\n\n${context.tr('confirmDeleteMessage')}',
+              actionLabel: context.tr('delete'),
+              destructive: true,
+            ));
+        if (ok != true || !context.mounted) return;
+        await _undo.delete(
+          repo: widget.repo,
+          collection: 'contact_messages',
+          doc: d,
+          title: sender,
+          messenger: ScaffoldMessenger.of(context),
+          failedMsg: context.tr('deleteFailed', {'e': '{e}'}),
+          undoLabel: context.tr('undo'),
+          undoAllLabel: context.tr('undoAll'),
+        );
+      });
 }
 
 /// Internal notes editor (owns its controller, so it outlives the closing
@@ -2347,7 +2370,26 @@ class AdminsScreen extends StatefulWidget {
 }
 
 class _AdminsScreenState extends State<AdminsScreen> {
+  static const _addAdminKey = '__add_admin__';
   late Stream<List<AdminDoc>> _stream = widget.repo.watch('admins');
+  final AdminActionGuard _actionGuard = AdminActionGuard();
+
+  void _onGuardChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _actionGuard.addListener(_onGuardChanged);
+  }
+
+  @override
+  void dispose() {
+    _actionGuard.removeListener(_onGuardChanged);
+    _actionGuard.dispose();
+    super.dispose();
+  }
 
   @override
   void didUpdateWidget(covariant AdminsScreen oldWidget) {
@@ -2394,7 +2436,9 @@ class _AdminsScreenState extends State<AdminsScreen> {
                   padding: const EdgeInsets.fromLTRB(4, 4, 4, 10),
                   trailing: FilledButton.icon(
                     key: const Key('admin-add-admin'),
-                    onPressed: () => _addDialog(context),
+                    onPressed: (_actionGuard.isKeyBusy(_addAdminKey) || _actionGuard.isDialogOpen)
+                        ? null
+                        : () => _addDialog(context),
                     icon: const Icon(Icons.person_add_alt),
                     label: Text(context.tr('addAdmin')),
                   ),
@@ -2426,6 +2470,8 @@ class _AdminsScreenState extends State<AdminsScreen> {
     final expired = expiresAt != null && !nowUtc.isBefore(expiresAt.toUtc());
     final inactive = !active || expired;
     final expiryStr = expiresAt == null ? '' : fmtDate(CairoTime.fromInstant(expiresAt));
+    final rowBusy = _actionGuard.isKeyBusy(a.id);
+    final dialogBusy = _actionGuard.isDialogOpen;
     return Card(
       key: ValueKey('admin-card-${a.id}'),
       margin: const EdgeInsets.only(bottom: 8),
@@ -2449,7 +2495,7 @@ class _AdminsScreenState extends State<AdminsScreen> {
               child: DropdownButton<String>(
                 isExpanded: true,
                 value: role,
-                onChanged: self
+                onChanged: (self || rowBusy || dialogBusy)
                     ? null
                     : (v) => v == null ? null : _changeRole(context, a, role, v),
                 items: [
@@ -2490,7 +2536,7 @@ class _AdminsScreenState extends State<AdminsScreen> {
                 value: active,
                 onLabel: context.tr('activeStatus'),
                 offLabel: context.tr('stoppedStatus'),
-                onChanged: (next) => _toggleActive(context, a, next),
+                onChanged: (rowBusy || dialogBusy) ? null : (next) => _toggleActive(context, a, next),
               ),
             if (role != AdminRoles.owner || expiresAt != null)
               ActionChip(
@@ -2503,35 +2549,27 @@ class _AdminsScreenState extends State<AdminsScreen> {
                   overflow: TextOverflow.ellipsis,
                   style: expired ? TextStyle(color: context.pal.alert, fontWeight: FontWeight.w700) : null,
                 ),
-                onPressed: (self || role == AdminRoles.owner) ? null : () => _pickExpiry(context, a),
+                onPressed: (self || role == AdminRoles.owner || rowBusy || dialogBusy)
+                    ? null
+                    : () => _pickExpiry(context, a),
               ),
             if (expiresAt != null && !self)
               IconButton(
                 key: ValueKey('admin-clear-expiry-${a.id}'),
                 tooltip: context.tr('clearEndDate'),
                 icon: const Icon(Icons.close, size: 18),
-                onPressed: () => _guard(
-                  context,
-                  () => widget.repo.setAdminStatus(a.id, clearExpiresAt: true),
-                ),
+                onPressed: rowBusy
+                    ? null
+                    : () => _guard(
+                          context,
+                          a.id,
+                          () => widget.repo.setAdminStatus(a.id, clearExpiresAt: true),
+                        ),
               ),
             IconButton(
               tooltip: context.tr('removeAdmin'),
               icon: Icon(Icons.person_remove_outlined, color: self ? context.pal.muted : context.pal.alert),
-              onPressed: self
-                  ? null
-                  : () async {
-                      final email = a.data['email'] ?? a.id;
-                      final ok = await confirmNamedAction(
-                        context,
-                        summary: '$email\n\n${context.tr('confirmRemoveAdmin')}',
-                        actionLabel: context.tr('removeAdmin'),
-                        destructive: true,
-                      );
-                      if (ok && context.mounted) {
-                        await _guard(context, () => widget.repo.removeAdmin(a.id));
-                      }
-                    },
+              onPressed: (self || rowBusy || dialogBusy) ? null : () => _removeAdmin(context, a),
             ),
           ]),
         ]),
@@ -2539,128 +2577,155 @@ class _AdminsScreenState extends State<AdminsScreen> {
     );
   }
 
+  Future<void> _removeAdmin(BuildContext context, AdminDoc a) => _actionGuard.runForKey(a.id, () async {
+        final email = a.data['email'] ?? a.id;
+        final ok = await _actionGuard.runDialog(() => confirmNamedAction(
+              context,
+              summary: '$email\n\n${context.tr('confirmRemoveAdmin')}',
+              actionLabel: context.tr('removeAdmin'),
+              destructive: true,
+            ));
+        if (ok == true && context.mounted) {
+          await _performGuard(context, () => widget.repo.removeAdmin(a.id));
+        }
+      });
+
   Future<void> _changeRole(BuildContext context, AdminDoc a, String currentRole, String nextRole) async {
     if (nextRole == currentRole) return;
-    final rawEmail = '${a.data['email'] ?? ''}'.trim();
-    final who = rawEmail.isNotEmpty ? rawEmail : a.id;
-    final roleLabel = context.tr('role_$nextRole');
-    final ok = await confirmNamedAction(
-      context,
-      summary: '$who\n\n${context.tr('confirmChangeAdminRole', {'role': roleLabel})}',
-      actionLabel: context.tr('changeRoleAction'),
-      destructive: currentRole == AdminRoles.owner && nextRole != AdminRoles.owner,
-    );
-    if (ok && context.mounted) {
-      await _guard(context, () => widget.repo.setAdminRole(a, nextRole));
-    }
+    await _actionGuard.runForKey(a.id, () async {
+      final rawEmail = '${a.data['email'] ?? ''}'.trim();
+      final who = rawEmail.isNotEmpty ? rawEmail : a.id;
+      final roleLabel = context.tr('role_$nextRole');
+      final ok = await _actionGuard.runDialog(() => confirmNamedAction(
+            context,
+            summary: '$who\n\n${context.tr('confirmChangeAdminRole', {'role': roleLabel})}',
+            actionLabel: context.tr('changeRoleAction'),
+            destructive: currentRole == AdminRoles.owner && nextRole != AdminRoles.owner,
+          ));
+      if (ok == true && context.mounted) {
+        await _performGuard(context, () => widget.repo.setAdminRole(a, nextRole));
+      }
+    });
   }
 
-  Future<void> _toggleActive(BuildContext context, AdminDoc a, bool next) async {
-    final email = '${a.data['email'] ?? a.id}';
-    final ok = await confirmNamedAction(
-      context,
-      summary: '$email\n\n${context.tr(next ? 'confirmResumeAdmin' : 'confirmPauseAdmin')}',
-      actionLabel: context.tr(next ? 'resumeAdmin' : 'pauseAdmin'),
-      destructive: !next,
-    );
-    if (ok && context.mounted) {
-      await _guard(context, () => widget.repo.setAdminStatus(a.id, active: next));
-    }
-  }
+  Future<void> _toggleActive(BuildContext context, AdminDoc a, bool next) => _actionGuard.runForKey(a.id, () async {
+        final email = '${a.data['email'] ?? a.id}';
+        final ok = await _actionGuard.runDialog(() => confirmNamedAction(
+              context,
+              summary: '$email\n\n${context.tr(next ? 'confirmResumeAdmin' : 'confirmPauseAdmin')}',
+              actionLabel: context.tr(next ? 'resumeAdmin' : 'pauseAdmin'),
+              destructive: !next,
+            ));
+        if (ok == true && context.mounted) {
+          await _performGuard(context, () => widget.repo.setAdminStatus(a.id, active: next));
+        }
+      });
 
-  Future<void> _pickExpiry(BuildContext context, AdminDoc a) async {
-    final existing = a.expiresAt;
-    final initial = existing != null ? CairoTime.fromInstant(existing) : CairoTime.now();
-    final picked = await showDatePicker(
-      context: context,
-      initialDate: DateTime(initial.year, initial.month, initial.day),
-      firstDate: DateTime(2020),
-      lastDate: DateTime(2100),
-    );
-    if (picked == null || !context.mounted) return;
-    final endOfDayUtc = CairoTime.at(picked.year, picked.month, picked.day, 23 * 60 + 59)
-        .toUtc()
-        .add(const Duration(seconds: 59));
-    await _guard(context, () => widget.repo.setAdminStatus(a.id, expiresAt: endOfDayUtc));
-  }
+  Future<void> _pickExpiry(BuildContext context, AdminDoc a) => _actionGuard.runForKey(a.id, () async {
+        final existing = a.expiresAt;
+        final initial = existing != null ? CairoTime.fromInstant(existing) : CairoTime.now();
+        final picked = await _actionGuard.runDialog(() => showDatePicker(
+              context: context,
+              initialDate: DateTime(initial.year, initial.month, initial.day),
+              firstDate: DateTime(2020),
+              lastDate: DateTime(2100),
+            ));
+        if (picked == null || !context.mounted) return;
+        final endOfDayUtc = CairoTime.at(picked.year, picked.month, picked.day, 23 * 60 + 59)
+            .toUtc()
+            .add(const Duration(seconds: 59));
+        await _performGuard(context, () => widget.repo.setAdminStatus(a.id, expiresAt: endOfDayUtc));
+      });
 
-  Future<void> _guard(BuildContext context, Future<void> Function() op) async {
+  Future<void> _guard(BuildContext context, Object key, Future<void> Function() op) =>
+      _actionGuard.runForKey(key, () => _performGuard(context, op));
+
+  Future<void> _performGuard(BuildContext context, Future<void> Function() op) async {
     final messenger = ScaffoldMessenger.of(context);
     final ok = context.tr('saved');
     final failed = context.tr('saveFailed', {'e': '{e}'});
     final isAr = context.isAr;
     try {
       await op();
-      messenger.showSnackBar(SnackBar(content: Text(ok)));
+      if (mounted) messenger.showSnackBar(SnackBar(content: Text(ok)));
     } catch (e) {
-      messenger.showSnackBar(SnackBar(content: Text(failed.replaceAll('{e}', formatAdminError(e, isAr: isAr)))));
+      if (mounted) {
+        messenger.showSnackBar(SnackBar(content: Text(failed.replaceAll('{e}', formatAdminError(e, isAr: isAr)))));
+      }
     }
   }
 
-  Future<void> _addDialog(BuildContext context) async {
-    final uid = TextEditingController();
-    final email = TextEditingController();
-    var role = AdminRoles.editor;
-    final formKey = GlobalKey<FormState>();
-    final result = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setLocal) => AlertDialog(
-          title: Text(context.tr('addAdmin')),
-          content: Form(
-            key: formKey,
-            child: SizedBox(
-              width: 420,
-              child: Column(mainAxisSize: MainAxisSize.min, children: [
-                TextFormField(
-                  controller: uid,
-                  textDirection: TextDirection.ltr,
-                  decoration: InputDecoration(
-                    labelText: '${context.tr('adminAccountId')} *',
-                    helperText: context.tr('uidHelp'),
+  Future<void> _addDialog(BuildContext context) => _actionGuard.runForKey(_addAdminKey, () async {
+        final uid = TextEditingController();
+        final email = TextEditingController();
+        var role = AdminRoles.editor;
+        final formKey = GlobalKey<FormState>();
+        try {
+          final result = await _actionGuard.runDialog(() => showDialog<bool>(
+                context: context,
+                builder: (ctx) => StatefulBuilder(
+                  builder: (ctx, setLocal) => AlertDialog(
+                    title: Text(context.tr('addAdmin')),
+                    content: Form(
+                      key: formKey,
+                      child: SizedBox(
+                        width: 420,
+                        child: Column(mainAxisSize: MainAxisSize.min, children: [
+                          TextFormField(
+                            controller: uid,
+                            textDirection: TextDirection.ltr,
+                            decoration: InputDecoration(
+                              labelText: '${context.tr('adminAccountId')} *',
+                              helperText: context.tr('uidHelp'),
+                            ),
+                            validator: (v) => isValidAdminUid(v ?? '') ? null : context.tr('invalid'),
+                          ),
+                          const SizedBox(height: 10),
+                          TextFormField(
+                            controller: email,
+                            textDirection: TextDirection.ltr,
+                            keyboardType: TextInputType.emailAddress,
+                            decoration: InputDecoration(labelText: '${context.tr('emailLabel')} *'),
+                            validator: (v) => RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch((v ?? '').trim())
+                                ? null
+                                : context.tr('errEmail'),
+                          ),
+                          const SizedBox(height: 10),
+                          DropdownButtonFormField<String>(
+                            initialValue: role,
+                            decoration: InputDecoration(labelText: context.tr('role')),
+                            items: [
+                              for (final r in AdminRoles.all)
+                                DropdownMenuItem(value: r, child: Text(context.tr('role_$r'))),
+                            ],
+                            onChanged: (v) => setLocal(() => role = v ?? AdminRoles.editor),
+                          ),
+                        ]),
+                      ),
+                    ),
+                    actions: [
+                      TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(context.tr('cancel'))),
+                      FilledButton(
+                        onPressed: () {
+                          if (formKey.currentState!.validate()) Navigator.pop(ctx, true);
+                        },
+                        child: Text(context.tr('add')),
+                      ),
+                    ],
                   ),
-                  validator: (v) => isValidAdminUid(v ?? '') ? null : context.tr('invalid'),
                 ),
-                const SizedBox(height: 10),
-                TextFormField(
-                  controller: email,
-                  textDirection: TextDirection.ltr,
-                  keyboardType: TextInputType.emailAddress,
-                  decoration: InputDecoration(labelText: '${context.tr('emailLabel')} *'),
-                  validator: (v) => RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch((v ?? '').trim())
-                      ? null
-                      : context.tr('errEmail'),
-                ),
-                const SizedBox(height: 10),
-                DropdownButtonFormField<String>(
-                  initialValue: role,
-                  decoration: InputDecoration(labelText: context.tr('role')),
-                  items: [
-                    for (final r in AdminRoles.all) DropdownMenuItem(value: r, child: Text(context.tr('role_$r'))),
-                  ],
-                  onChanged: (v) => setLocal(() => role = v ?? AdminRoles.editor),
-                ),
-              ]),
-            ),
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(context.tr('cancel'))),
-            FilledButton(
-              onPressed: () {
-                if (formKey.currentState!.validate()) Navigator.pop(ctx, true);
-              },
-              child: Text(context.tr('add')),
-            ),
-          ],
-        ),
-      ),
-    );
-    if (result == true && context.mounted) {
-      await _guard(context, () => widget.repo.setAdmin(uid.text.trim(), email: email.text.trim(), role: role));
-    }
-    uid.dispose();
-    email.dispose();
-  }
+              ));
+          if (result == true && context.mounted) {
+            await _performGuard(
+              context,
+              () => widget.repo.setAdmin(uid.text.trim(), email: email.text.trim(), role: role),
+            );
+          }
+        } finally {
+          uid.dispose();
+          email.dispose();
+        }
+      });
 }
 
 /// Firebase Auth UIDs are 1–128 chars without '/'.

@@ -7,6 +7,7 @@ import '../../domain/custom_content.dart';
 import '../../domain/features.dart';
 import '../../domain/models.dart' show isSoftDeleted;
 import '../../domain/revisions.dart';
+import 'admin_action_guard.dart';
 import 'admin_strings.dart';
 import 'admin_validators.dart';
 import 'confirm_named.dart';
@@ -119,6 +120,7 @@ class _BannerScreenState extends State<BannerScreen> {
         onClean: onClean,
         onOpen: widget.onOpen,
         targets: _targets,
+        actionGuard: AdminActionGuardScope.maybeOf(context),
       ),
     );
   }
@@ -137,6 +139,7 @@ class BannerEditor extends StatefulWidget {
   final VoidCallback? onClean;
   final void Function(String sectionId)? onOpen;
   final List<LinkTarget>? targets;
+  final AdminActionGuard? actionGuard;
 
   const BannerEditor({
     super.key,
@@ -151,6 +154,7 @@ class BannerEditor extends StatefulWidget {
     this.onClean,
     this.onOpen,
     this.targets,
+    this.actionGuard,
   });
 
   @override
@@ -167,6 +171,36 @@ class BannerEditorState extends State<BannerEditor> implements FeaturesDomainEdi
   bool _dirty = false;
   bool _saving = false;
   bool _pendingReset = false;
+  AdminActionGuard? _ownedGuard;
+  AdminActionGuard? _listenedGuard;
+
+  AdminActionGuard get _guard => widget.actionGuard ?? (_ownedGuard ??= AdminActionGuard());
+
+  void _onGuardChanged() {
+    if (mounted) setState(() {});
+  }
+
+  void _bindGuard() {
+    final next = _guard;
+    if (identical(next, _listenedGuard)) return;
+    _listenedGuard?.removeListener(_onGuardChanged);
+    _listenedGuard = next;
+    next.addListener(_onGuardChanged);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _bindGuard();
+  }
+
+  @override
+  void didUpdateWidget(covariant BannerEditor oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.actionGuard != oldWidget.actionGuard) {
+      _bindGuard();
+    }
+  }
 
   @override
   bool get dirty => _dirty;
@@ -176,6 +210,8 @@ class BannerEditorState extends State<BannerEditor> implements FeaturesDomainEdi
 
   @override
   void dispose() {
+    _listenedGuard?.removeListener(_onGuardChanged);
+    _ownedGuard?.dispose();
     _bannerAr.dispose();
     _bannerEn.dispose();
     _bannerLink.dispose();
@@ -219,72 +255,72 @@ class BannerEditorState extends State<BannerEditor> implements FeaturesDomainEdi
 
   List<LinkTarget> get _linkTargets => widget.targets ?? builtInLinkTargets;
 
-  Future<void> _pickLink() async {
-    final picked = await showDialog<String>(
-      context: context,
-      builder: (ctx) => SimpleDialog(
-        title: Text(context.tr('linkPickTitle')),
-        children: [
-          for (final t in _linkTargets)
-            SimpleDialogOption(
-              key: ValueKey('linkTarget-${t.path}'),
-              onPressed: () => Navigator.pop(ctx, t.path),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(context.pick(t.labelAr, t.labelEn), style: const TextStyle(fontWeight: FontWeight.w700)),
-                Text(t.path, textDirection: TextDirection.ltr, style: TextStyle(fontSize: 12, color: context.pal.muted)),
-              ]),
-            ),
-        ],
-      ),
-    );
-    if (picked == null || !mounted) return;
-    _bannerLink.text = picked;
-    _onTextChanged(picked);
-  }
+  Future<void> _pickLink() => _guard.runExclusive(() async {
+        final picked = await showDialog<String>(
+          context: context,
+          builder: (ctx) => SimpleDialog(
+            title: Text(context.tr('linkPickTitle')),
+            children: [
+              for (final t in _linkTargets)
+                SimpleDialogOption(
+                  key: ValueKey('linkTarget-${t.path}'),
+                  onPressed: () => Navigator.pop(ctx, t.path),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(context.pick(t.labelAr, t.labelEn), style: const TextStyle(fontWeight: FontWeight.w700)),
+                    Text(t.path, textDirection: TextDirection.ltr, style: TextStyle(fontSize: 12, color: context.pal.muted)),
+                  ]),
+                ),
+            ],
+          ),
+        );
+        if (picked == null || !mounted) return;
+        _bannerLink.text = picked;
+        _onTextChanged(picked);
+      });
 
-  Future<void> _save() async {
-    if (_saving) return;
-    if (!_formKey.currentState!.validate()) return;
-    final collected = collect();
-    final diff = buildFeaturesSaveDiffRows(
-      _savedBaseline,
-      collected,
-      isAr: context.isAr,
-      tr: context.tr,
-    );
-    if (diff.isNotEmpty) {
-      final confirmed = await confirmSaveDiff(context, diff);
-      if (!confirmed || !mounted) return;
-    }
-    final messenger = ScaffoldMessenger.of(context);
-    final ok = context.tr('saved');
-    final failed = context.tr('saveFailed', {'e': '{e}'});
-    final isAr = context.isAr;
-    setState(() => _saving = true);
-    try {
-      await widget.onSave(collected);
-      messenger.showSnackBar(SnackBar(content: Text(ok)));
-      if (mounted) {
-        setState(() {
-          _f = collected;
-          _savedBaseline = collected;
-          _dirty = false;
-        });
-      }
-    } catch (e) {
-      messenger.showSnackBar(SnackBar(content: Text(failed.replaceAll('{e}', formatAdminError(e, isAr: isAr)))));
-    } finally {
-      if (mounted) {
-        setState(() => _saving = false);
-        if (_pendingReset) {
-          _pendingReset = false;
-          _resetForm();
-        } else if (!_dirty) {
-          widget.onClean?.call();
+  Future<void> _save() => _guard.runExclusive(() async {
+        if (_saving) return;
+        if (!_formKey.currentState!.validate()) return;
+        final collected = collect();
+        final diff = buildFeaturesSaveDiffRows(
+          _savedBaseline,
+          collected,
+          isAr: context.isAr,
+          tr: context.tr,
+        );
+        if (diff.isNotEmpty) {
+          final confirmed = await confirmSaveDiff(context, diff);
+          if (!confirmed || !mounted) return;
         }
-      }
-    }
-  }
+        final messenger = ScaffoldMessenger.of(context);
+        final ok = context.tr('saved');
+        final failed = context.tr('saveFailed', {'e': '{e}'});
+        final isAr = context.isAr;
+        setState(() => _saving = true);
+        try {
+          await widget.onSave(collected);
+          messenger.showSnackBar(SnackBar(content: Text(ok)));
+          if (mounted) {
+            setState(() {
+              _f = collected;
+              _savedBaseline = collected;
+              _dirty = false;
+            });
+          }
+        } catch (e) {
+          messenger.showSnackBar(SnackBar(content: Text(failed.replaceAll('{e}', formatAdminError(e, isAr: isAr)))));
+        } finally {
+          if (mounted) {
+            setState(() => _saving = false);
+            if (_pendingReset) {
+              _pendingReset = false;
+              _resetForm();
+            } else if (!_dirty) {
+              widget.onClean?.call();
+            }
+          }
+        }
+      });
 
   void _resetForm() {
     if (_saving) {
@@ -301,11 +337,11 @@ class BannerEditorState extends State<BannerEditor> implements FeaturesDomainEdi
     widget.onClean?.call();
   }
 
-  Future<void> _cancelEdits() async {
-    final discard = await confirmDiscardChanges(context);
-    if (!discard || !mounted) return;
-    _resetForm();
-  }
+  Future<void> _cancelEdits() => _guard.runExclusive(() async {
+        final discard = await confirmDiscardChanges(context);
+        if (!discard || !mounted) return;
+        _resetForm();
+      });
 
   @override
   Widget build(BuildContext context) {
@@ -319,6 +355,7 @@ class BannerEditorState extends State<BannerEditor> implements FeaturesDomainEdi
         bottomNavigationBar: UnsavedBar(
           dirty: _dirty,
           saving: _saving || widget.reverting,
+          disabled: _guard.isBusy,
           saveKey: const Key('features-save'),
           onSave: _save,
           onCancel: _cancelEdits,
@@ -353,7 +390,7 @@ class BannerEditorState extends State<BannerEditor> implements FeaturesDomainEdi
                         children: [
                           OutlinedButton.icon(
                             key: const Key('editor-revert-last-save'),
-                            onPressed: (_saving || widget.reverting) ? null : widget.onRevert,
+                            onPressed: (_saving || widget.reverting || _guard.isBusy) ? null : widget.onRevert,
                             icon: widget.reverting
                                 ? const SizedBox.square(
                                     dimension: 18,

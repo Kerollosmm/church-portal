@@ -4,6 +4,7 @@ import '../../core/l10n.dart';
 import '../../data/admin_repository.dart';
 import '../../domain/features.dart';
 import '../../domain/revisions.dart';
+import 'admin_action_guard.dart';
 import 'admin_stream_error.dart';
 import 'admin_strings.dart';
 import 'admin_validators.dart';
@@ -61,12 +62,17 @@ class FeaturesDocShell<S extends State<StatefulWidget>> extends StatefulWidget {
 
 class _FeaturesDocShellState<S extends State<StatefulWidget>> extends State<FeaturesDocShell<S>> {
   late Stream<AdminDoc?> _stream = widget.repo.watchDoc('settings/features');
+  final AdminActionGuard _actionGuard = AdminActionGuard();
   AdminRevision? _revision;
   int _revEpoch = 0;
   bool _reverting = false;
   GlobalKey<S> _editorKey = GlobalKey<S>();
   AdminDoc? _shown;
   bool _loaded = false;
+
+  void _onGuardChanged() {
+    if (mounted) setState(() {});
+  }
 
   FeaturesDomainEditorState? get _editor {
     final s = _editorKey.currentState;
@@ -76,7 +82,15 @@ class _FeaturesDocShellState<S extends State<StatefulWidget>> extends State<Feat
   @override
   void initState() {
     super.initState();
+    _actionGuard.addListener(_onGuardChanged);
     _loadRevision();
+  }
+
+  @override
+  void dispose() {
+    _actionGuard.removeListener(_onGuardChanged);
+    _actionGuard.dispose();
+    super.dispose();
   }
 
   Future<void> _loadRevision() async {
@@ -97,95 +111,95 @@ class _FeaturesDocShellState<S extends State<StatefulWidget>> extends State<Feat
     return isRevisionApplicableToKeys(rev, widget.allowedKeys);
   }
 
-  Future<void> _handleRevert() async {
-    if (_reverting) return;
-    final rev = _revision;
-    final doc = _shown;
-    if (rev == null || doc == null || !_canRevert) return;
-    final messenger = ScaffoldMessenger.maybeOf(context);
-    final isAr = context.isAr;
-    final currentF = FeatureSettings.fromMap(doc.data);
-    final revertedF = FeatureSettings.fromMap(applyRevisionPatch(currentF.toMap(), rev));
-    var diff = buildFeaturesSaveDiffRows(
-      currentF,
-      revertedF,
-      isAr: isAr,
-      tr: context.tr,
-    );
-    if (diff.isEmpty) {
-      final fallbackRows = [
-        for (final k in rev.affectedKeys.take(maxSaveDiffRows)) SaveDiffRow(label: k, changedOnly: true),
-      ];
-      final overflow = rev.affectedKeys.length > maxSaveDiffRows ? rev.affectedKeys.length - maxSaveDiffRows : 0;
-      diff = SaveDiffSummary(rows: fallbackRows, overflowCount: overflow);
-    }
-    final metaLine = (rev.savedBy.isNotEmpty || rev.savedAt != null)
-        ? context.tr('revertSavedMeta', {
-            'u': rev.savedBy.isNotEmpty ? rev.savedBy : '—',
-            't': rev.savedAt != null ? ltrIsolate(fmtDateTime(rev.savedAt!)) : '—',
-          })
-        : null;
-    final dirty = _editor?.dirty ?? false;
-    final confirmed = await confirmSaveDiff(
-      context,
-      diff,
-      title: context.tr('revertConfirmTitle'),
-      summary: dirty ? context.tr('revertConfirmSummaryDiscardUnsaved') : context.tr('revertConfirmSummary'),
-      actionLabel: context.tr('revertLastSave'),
-      metadataLine: metaLine,
-    );
-    if (!confirmed || !mounted) return;
-
-    final writes = featuresSaveWrites(revertedF, doc.data, allowedKeys: widget.allowedKeys);
-    if (writes.isEmpty) return;
-    final revertedMsg = context.tr('reverted');
-    final failedTpl = context.tr('revertFailed', {'e': '{e}'});
-    setState(() => _reverting = true);
-    try {
-      final result = await widget.repo.revertWithRevision(
-        revision: rev,
-        docWriteChunks: writes,
-        currentDocData: doc.data,
-        expectedDocUpdatedAt: doc.updatedAt,
-        expectedRevSavedAt: rev.savedAt,
-        buildSwappedRevision: (preRevertDoc, currentRev) {
-          final curMap = FeatureSettings.fromMap(preRevertDoc).toMap();
-          final revMap = applyRevisionPatch(curMap, currentRev);
-          return buildRevisionPayload(
-            'settings',
-            'features',
-            curMap,
-            revMap,
-            savedBy: widget.repo.actor,
-          );
-        },
-      );
-      if (!mounted) return;
-      setState(() {
-        _shown = AdminDoc(
-          doc.id,
-          {
-            ...result.docData,
-            'updatedAt': ?result.updatedAt,
-          },
+  Future<void> _handleRevert() => _actionGuard.runExclusive(() async {
+        if (_reverting) return;
+        final rev = _revision;
+        final doc = _shown;
+        if (rev == null || doc == null || !_canRevert) return;
+        final messenger = ScaffoldMessenger.maybeOf(context);
+        final isAr = context.isAr;
+        final currentF = FeatureSettings.fromMap(doc.data);
+        final revertedF = FeatureSettings.fromMap(applyRevisionPatch(currentF.toMap(), rev));
+        var diff = buildFeaturesSaveDiffRows(
+          currentF,
+          revertedF,
+          isAr: isAr,
+          tr: context.tr,
         );
-        _revision = result.swappedRevision;
-        _editorKey = GlobalKey<S>();
-      });
-      messenger?.showSnackBar(SnackBar(content: Text(revertedMsg)));
-    } catch (e) {
-      if (mounted) {
-        messenger?.showSnackBar(
-          SnackBar(content: Text(failedTpl.replaceAll('{e}', formatAdminError(e, isAr: isAr)))),
-        );
-        if (e is StaleDocumentException) {
-          _loadRevision();
+        if (diff.isEmpty) {
+          final fallbackRows = [
+            for (final k in rev.affectedKeys.take(maxSaveDiffRows)) SaveDiffRow(label: k, changedOnly: true),
+          ];
+          final overflow = rev.affectedKeys.length > maxSaveDiffRows ? rev.affectedKeys.length - maxSaveDiffRows : 0;
+          diff = SaveDiffSummary(rows: fallbackRows, overflowCount: overflow);
         }
-      }
-    } finally {
-      if (mounted) setState(() => _reverting = false);
-    }
-  }
+        final metaLine = (rev.savedBy.isNotEmpty || rev.savedAt != null)
+            ? context.tr('revertSavedMeta', {
+                'u': rev.savedBy.isNotEmpty ? rev.savedBy : '—',
+                't': rev.savedAt != null ? ltrIsolate(fmtDateTime(rev.savedAt!)) : '—',
+              })
+            : null;
+        final dirty = _editor?.dirty ?? false;
+        final confirmed = await confirmSaveDiff(
+          context,
+          diff,
+          title: context.tr('revertConfirmTitle'),
+          summary: dirty ? context.tr('revertConfirmSummaryDiscardUnsaved') : context.tr('revertConfirmSummary'),
+          actionLabel: context.tr('revertLastSave'),
+          metadataLine: metaLine,
+        );
+        if (!confirmed || !mounted) return;
+
+        final writes = featuresSaveWrites(revertedF, doc.data, allowedKeys: widget.allowedKeys);
+        if (writes.isEmpty) return;
+        final revertedMsg = context.tr('reverted');
+        final failedTpl = context.tr('revertFailed', {'e': '{e}'});
+        setState(() => _reverting = true);
+        try {
+          final result = await widget.repo.revertWithRevision(
+            revision: rev,
+            docWriteChunks: writes,
+            currentDocData: doc.data,
+            expectedDocUpdatedAt: doc.updatedAt,
+            expectedRevSavedAt: rev.savedAt,
+            buildSwappedRevision: (preRevertDoc, currentRev) {
+              final curMap = FeatureSettings.fromMap(preRevertDoc).toMap();
+              final revMap = applyRevisionPatch(curMap, currentRev);
+              return buildRevisionPayload(
+                'settings',
+                'features',
+                curMap,
+                revMap,
+                savedBy: widget.repo.actor,
+              );
+            },
+          );
+          if (!mounted) return;
+          setState(() {
+            _shown = AdminDoc(
+              doc.id,
+              {
+                ...result.docData,
+                'updatedAt': ?result.updatedAt,
+              },
+            );
+            _revision = result.swappedRevision;
+            _editorKey = GlobalKey<S>();
+          });
+          messenger?.showSnackBar(SnackBar(content: Text(revertedMsg)));
+        } catch (e) {
+          if (mounted) {
+            messenger?.showSnackBar(
+              SnackBar(content: Text(failedTpl.replaceAll('{e}', formatAdminError(e, isAr: isAr)))),
+            );
+            if (e is StaleDocumentException) {
+              _loadRevision();
+            }
+          }
+        } finally {
+          if (mounted) setState(() => _reverting = false);
+        }
+      });
 
   @override
   void didUpdateWidget(covariant FeaturesDocShell<S> oldWidget) {
@@ -331,18 +345,23 @@ class _FeaturesDocShellState<S extends State<StatefulWidget>> extends State<Feat
               ],
             ),
           Expanded(
-            child: widget.builder(
-              context,
-              editorKey: _editorKey,
-              initial: FeatureSettings.fromMap(doc?.data),
-              exists: doc != null,
-              updatedAt: doc?.updatedAt,
-              updatedBy: doc?.updatedBy ?? '',
-              canRevert: _canRevert,
-              reverting: _reverting,
-              onRevert: _canRevert ? _handleRevert : null,
-              onSave: (f) => _saveFeatures(f, doc),
-              onClean: _handleEditorClean,
+            child: AdminActionGuardScope(
+              guard: _actionGuard,
+              child: Builder(
+                builder: (ctx) => widget.builder(
+                  ctx,
+                  editorKey: _editorKey,
+                  initial: FeatureSettings.fromMap(doc?.data),
+                  exists: doc != null,
+                  updatedAt: doc?.updatedAt,
+                  updatedBy: doc?.updatedBy ?? '',
+                  canRevert: _canRevert,
+                  reverting: _reverting,
+                  onRevert: (_canRevert && !_actionGuard.isBusy) ? _handleRevert : null,
+                  onSave: (f) => _saveFeatures(f, doc),
+                  onClean: _handleEditorClean,
+                ),
+              ),
             ),
           ),
         ]);

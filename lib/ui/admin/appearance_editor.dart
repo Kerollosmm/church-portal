@@ -6,6 +6,7 @@ import '../../data/admin_repository.dart';
 import '../../domain/features.dart';
 import '../../domain/image_style.dart';
 import '../../domain/revisions.dart';
+import 'admin_action_guard.dart';
 import 'admin_strings.dart';
 import 'admin_validators.dart';
 import 'confirm_named.dart';
@@ -62,6 +63,7 @@ class AppearanceScreen extends StatelessWidget {
         onRevert: onRevert,
         onSave: onSave,
         onClean: onClean,
+        actionGuard: AdminActionGuardScope.maybeOf(context),
       ),
     );
   }
@@ -79,6 +81,7 @@ class AppearanceEditor extends StatefulWidget {
   final bool reverting;
   final VoidCallback? onRevert;
   final VoidCallback? onClean;
+  final AdminActionGuard? actionGuard;
 
   const AppearanceEditor({
     super.key,
@@ -92,6 +95,7 @@ class AppearanceEditor extends StatefulWidget {
     this.reverting = false,
     this.onRevert,
     this.onClean,
+    this.actionGuard,
   });
 
   @override
@@ -106,6 +110,43 @@ class AppearanceEditorState extends State<AppearanceEditor> implements FeaturesD
   bool _dirty = false;
   bool _saving = false;
   bool _pendingReset = false;
+  AdminActionGuard? _ownedGuard;
+  AdminActionGuard? _listenedGuard;
+
+  AdminActionGuard get _guard => widget.actionGuard ?? (_ownedGuard ??= AdminActionGuard());
+
+  void _onGuardChanged() {
+    if (mounted) setState(() {});
+  }
+
+  void _bindGuard() {
+    final next = _guard;
+    if (identical(next, _listenedGuard)) return;
+    _listenedGuard?.removeListener(_onGuardChanged);
+    _listenedGuard = next;
+    next.addListener(_onGuardChanged);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _bindGuard();
+  }
+
+  @override
+  void didUpdateWidget(covariant AppearanceEditor oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.actionGuard != oldWidget.actionGuard) {
+      _bindGuard();
+    }
+  }
+
+  @override
+  void dispose() {
+    _listenedGuard?.removeListener(_onGuardChanged);
+    _ownedGuard?.dispose();
+    super.dispose();
+  }
 
   @override
   bool get dirty => _dirty;
@@ -130,50 +171,50 @@ class AppearanceEditorState extends State<AppearanceEditor> implements FeaturesD
     }
   }
 
-  Future<void> _save() async {
-    if (_saving) return;
-    if (!_formKey.currentState!.validate()) return;
-    final collected = collect();
-    final diff = buildFeaturesSaveDiffRows(
-      _savedBaseline,
-      collected,
-      isAr: context.isAr,
-      tr: context.tr,
-    );
-    if (diff.isNotEmpty) {
-      final confirmed = await confirmSaveDiff(context, diff);
-      if (!confirmed || !mounted) return;
-    }
-    final messenger = ScaffoldMessenger.of(context);
-    final ok = context.tr('saved');
-    final failed = context.tr('saveFailed', {'e': '{e}'});
-    final isAr = context.isAr;
-    setState(() => _saving = true);
-    try {
-      await widget.onSave(collected);
-      final saved = normalizeFeaturesForSave(collected);
-      messenger.showSnackBar(SnackBar(content: Text(ok)));
-      if (mounted) {
-        setState(() {
-          _f = saved;
-          _savedBaseline = saved;
-          _dirty = false;
-        });
-      }
-    } catch (e) {
-      messenger.showSnackBar(SnackBar(content: Text(failed.replaceAll('{e}', formatAdminError(e, isAr: isAr)))));
-    } finally {
-      if (mounted) {
-        setState(() => _saving = false);
-        if (_pendingReset) {
-          _pendingReset = false;
-          _resetForm();
-        } else if (!_dirty) {
-          widget.onClean?.call();
+  Future<void> _save() => _guard.runExclusive(() async {
+        if (_saving) return;
+        if (!_formKey.currentState!.validate()) return;
+        final collected = collect();
+        final diff = buildFeaturesSaveDiffRows(
+          _savedBaseline,
+          collected,
+          isAr: context.isAr,
+          tr: context.tr,
+        );
+        if (diff.isNotEmpty) {
+          final confirmed = await confirmSaveDiff(context, diff);
+          if (!confirmed || !mounted) return;
         }
-      }
-    }
-  }
+        final messenger = ScaffoldMessenger.of(context);
+        final ok = context.tr('saved');
+        final failed = context.tr('saveFailed', {'e': '{e}'});
+        final isAr = context.isAr;
+        setState(() => _saving = true);
+        try {
+          await widget.onSave(collected);
+          final saved = normalizeFeaturesForSave(collected);
+          messenger.showSnackBar(SnackBar(content: Text(ok)));
+          if (mounted) {
+            setState(() {
+              _f = saved;
+              _savedBaseline = saved;
+              _dirty = false;
+            });
+          }
+        } catch (e) {
+          messenger.showSnackBar(SnackBar(content: Text(failed.replaceAll('{e}', formatAdminError(e, isAr: isAr)))));
+        } finally {
+          if (mounted) {
+            setState(() => _saving = false);
+            if (_pendingReset) {
+              _pendingReset = false;
+              _resetForm();
+            } else if (!_dirty) {
+              widget.onClean?.call();
+            }
+          }
+        }
+      });
 
   void _resetForm() {
     if (_saving) {
@@ -188,11 +229,11 @@ class AppearanceEditorState extends State<AppearanceEditor> implements FeaturesD
     widget.onClean?.call();
   }
 
-  Future<void> _cancelEdits() async {
-    final discard = await confirmDiscardChanges(context);
-    if (!discard || !mounted) return;
-    _resetForm();
-  }
+  Future<void> _cancelEdits() => _guard.runExclusive(() async {
+        final discard = await confirmDiscardChanges(context);
+        if (!discard || !mounted) return;
+        _resetForm();
+      });
 
   Widget _card(String title, IconData icon, List<Widget> children, {String? hint}) => Card(
         margin: const EdgeInsets.only(bottom: 14),
@@ -235,6 +276,7 @@ class AppearanceEditorState extends State<AppearanceEditor> implements FeaturesD
         bottomNavigationBar: UnsavedBar(
           dirty: _dirty,
           saving: _saving || widget.reverting,
+          disabled: _guard.isBusy,
           saveKey: const Key('features-save'),
           onSave: _save,
           onCancel: _cancelEdits,
@@ -269,7 +311,7 @@ class AppearanceEditorState extends State<AppearanceEditor> implements FeaturesD
                         children: [
                           OutlinedButton.icon(
                             key: const Key('editor-revert-last-save'),
-                            onPressed: (_saving || widget.reverting) ? null : widget.onRevert,
+                            onPressed: (_saving || widget.reverting || _guard.isBusy) ? null : widget.onRevert,
                             icon: widget.reverting
                                 ? const SizedBox.square(
                                     dimension: 18,
