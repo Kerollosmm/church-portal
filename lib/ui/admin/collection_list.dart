@@ -9,6 +9,7 @@ import '../../core/l10n.dart';
 import '../../core/launch.dart';
 import '../../core/theme.dart';
 import '../../data/admin_repository.dart';
+import '../../data/firestore_timeout.dart';
 import '../../domain/admin_freshness.dart';
 import '../../domain/admin_whatsapp.dart';
 import '../../domain/item_detail.dart';
@@ -2910,6 +2911,19 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
               if (_isVisibleDoc(x)) x,
           ]
         : const [];
+    Future<String> saveDoc(Map<String, dynamic> data) async {
+      try {
+        return id = await repo.save(editDef.name, id, data);
+      } on FirestoreWriteTimeoutException catch (e) {
+        // Preserve the pre-allocated document ID if a create write timed out
+        // while still running in the background so a retry updates the same
+        // document instead of creating a duplicate.
+        if ((id == null || id!.isEmpty) && e.operationId != null && e.operationId!.isNotEmpty) {
+          id = e.operationId;
+        }
+        rethrow;
+      }
+    }
     pushAdminRoute<void>(
       context,
       fullscreenDialog: true,
@@ -2920,8 +2934,8 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
         data: d?.data,
         docId: d?.id,
         newDefaults: {...editDef.newDefaults, ...extraDefaults},
-        onSave: (data) async => id = await repo.save(editDef.name, id, data),
-        onSaveWithId: (data) async => id = await repo.save(editDef.name, id, data),
+        onSave: saveDoc,
+        onSaveWithId: saveDoc,
         onSaveFresh: d == null
             ? null
             : (data, expectedUpdatedAt) =>

@@ -439,11 +439,22 @@ class AdminRepository implements AdminBackend {
   /// pre-commit snapshot before a transaction's commit arrives on the watch
   /// stream. A read-only `runTransaction` bypasses `QueryListener` cache and
   /// always reads committed server state.
-  Future<T> _txRead<T>(TransactionHandler<T> handler) =>
-      withFirestoreReadTimeout(db.runTransaction<T>(handler), timeout: readTimeout);
+  Future<T> _txRead<T>(TransactionHandler<T> handler) => withFirestoreReadTimeout(
+        db.runTransaction<T>(handler, timeout: readTimeout),
+        timeout: readTimeout,
+      );
 
-  Future<T> _txWrite<T>(TransactionHandler<T> handler) =>
-      withFirestoreWriteTimeout(db.runTransaction<T>(handler), timeout: writeTimeout);
+  Future<T> _txWrite<T>(
+    TransactionHandler<T> handler, {
+    String? operationId,
+    String? operationLabel,
+  }) =>
+      withFirestoreWriteTimeout(
+        db.runTransaction<T>(handler, timeout: writeTimeout),
+        timeout: writeTimeout,
+        operationId: operationId,
+        operationLabel: operationLabel,
+      );
 
   Future<DocumentSnapshot<Map<String, dynamic>>> _getServerDoc(
     DocumentReference<Map<String, dynamic>> ref,
@@ -586,13 +597,20 @@ class AdminRepository implements AdminBackend {
       await withFirestoreWriteTimeout(
         ref.set(_stamp(withPresenceKeys(collection, data))),
         timeout: writeTimeout,
+        operationId: ref.id,
+        operationLabel: 'save($collection)',
       );
       return ref.id;
     }
     final ref = col.doc(id);
     final withKeys = withPresenceKeys(collection, data);
     if (!identical(withKeys, data) && !(await withFirestoreReadTimeout(ref.get(), timeout: readTimeout)).exists) {
-      await withFirestoreWriteTimeout(ref.set(_stamp(withKeys)), timeout: writeTimeout);
+      await withFirestoreWriteTimeout(
+        ref.set(_stamp(withKeys)),
+        timeout: writeTimeout,
+        operationId: id,
+        operationLabel: 'save($collection)',
+      );
       return id;
     }
     await _merge(ref, data);
@@ -616,28 +634,32 @@ class AdminRepository implements AdminBackend {
       final isFirst = i == 0;
       final isLast = i == chunks.length - 1;
       final chunk = chunks[i];
-      await _txWrite<void>((tx) async {
-        final docSnap = await tx.get(docRef);
-        final existing = docSnap.exists ? normalizeDoc(docSnap.data()) : null;
-        final creating = existing == null && isFirst && allowCreate && expectedUpdatedAt == null;
-        if (!creating && isStaleDoc(existing, expectedExists: true, expectedUpdatedAt: expectedUpdatedAt)) {
-          throw StaleDocumentException(path);
-        }
-        final writeData = creating ? withPresenceKeys(collection, chunk) : chunk;
-        if (isFirst) {
-          prevUpdatedAt = existing?['updatedAt'] is DateTime ? existing!['updatedAt'] as DateTime : null;
-        }
-        // Non-final chunks leave `updatedAt` untouched so `expectedUpdatedAt`
-        // stays the exact precondition for subsequent chunks without a readback.
-        final stamped = _stamp(writeData, stampUpdatedAt: isLast);
-        tx.set(docRef, stamped, SetOptions(mergeFields: stamped.keys.toList()));
-        if (isLast) {
-          if (revRef != null && revision != null) {
-            tx.set(revRef, _revisionToFirestore(revision));
+      await _txWrite<void>(
+        (tx) async {
+          final docSnap = await tx.get(docRef);
+          final existing = docSnap.exists ? normalizeDoc(docSnap.data()) : null;
+          final creating = existing == null && isFirst && allowCreate && expectedUpdatedAt == null;
+          if (!creating && isStaleDoc(existing, expectedExists: true, expectedUpdatedAt: expectedUpdatedAt)) {
+            throw StaleDocumentException(path);
           }
-          expectedAfter = _expectedPostWriteDoc(existing, writeData);
-        }
-      });
+          final writeData = creating ? withPresenceKeys(collection, chunk) : chunk;
+          if (isFirst) {
+            prevUpdatedAt = existing?['updatedAt'] is DateTime ? existing!['updatedAt'] as DateTime : null;
+          }
+          // Non-final chunks leave `updatedAt` untouched so `expectedUpdatedAt`
+          // stays the exact precondition for subsequent chunks without a readback.
+          final stamped = _stamp(writeData, stampUpdatedAt: isLast);
+          tx.set(docRef, stamped, SetOptions(mergeFields: stamped.keys.toList()));
+          if (isLast) {
+            if (revRef != null && revision != null) {
+              tx.set(revRef, _revisionToFirestore(revision));
+            }
+            expectedAfter = _expectedPostWriteDoc(existing, writeData);
+          }
+        },
+        operationId: path,
+        operationLabel: 'saveFresh',
+      );
     }
     return (prevUpdatedAt: prevUpdatedAt, expectedAfter: expectedAfter);
   }
@@ -753,20 +775,26 @@ class AdminRepository implements AdminBackend {
     final revRef = db.doc('$adminRevisionsCollection/${revision.id}');
     final docRef = db.doc(revision.docPath);
     if (expectedDocUpdatedAt != null) {
-      final committed = await _txWrite<bool>((tx) async {
-        final docSnap = await tx.get(docRef);
-        if (!docSnap.exists) return false;
-        final cur = normalizeDoc(docSnap.data());
-        final curUpdatedAt = cur['updatedAt'] is DateTime ? cur['updatedAt'] as DateTime : null;
-        if (!sameTimestamp(curUpdatedAt, expectedDocUpdatedAt)) return false;
-        tx.set(revRef, _revisionToFirestore(revision));
-        return true;
-      });
+      final committed = await _txWrite<bool>(
+        (tx) async {
+          final docSnap = await tx.get(docRef);
+          if (!docSnap.exists) return false;
+          final cur = normalizeDoc(docSnap.data());
+          final curUpdatedAt = cur['updatedAt'] is DateTime ? cur['updatedAt'] as DateTime : null;
+          if (!sameTimestamp(curUpdatedAt, expectedDocUpdatedAt)) return false;
+          tx.set(revRef, _revisionToFirestore(revision));
+          return true;
+        },
+        operationId: revision.id,
+        operationLabel: 'saveRevision',
+      );
       if (!committed) return null;
     } else {
       await withFirestoreWriteTimeout(
         revRef.set(_revisionToFirestore(revision)),
         timeout: writeTimeout,
+        operationId: revision.id,
+        operationLabel: 'saveRevision',
       );
     }
     try {
@@ -779,10 +807,15 @@ class AdminRepository implements AdminBackend {
   }
 
   @override
-  Future<void> deleteRevision(String collection, String docId) => withFirestoreWriteTimeout(
-        db.doc('$adminRevisionsCollection/${revisionDocId(collection, docId)}').delete(),
-        timeout: writeTimeout,
-      );
+  Future<void> deleteRevision(String collection, String docId) {
+    final revId = revisionDocId(collection, docId);
+    return withFirestoreWriteTimeout(
+      db.doc('$adminRevisionsCollection/$revId').delete(),
+      timeout: writeTimeout,
+      operationId: revId,
+      operationLabel: 'deleteRevision',
+    );
+  }
 
   @override
   Future<RevertResult> revertWithRevision({
@@ -805,54 +838,58 @@ class AdminRepository implements AdminBackend {
     for (var i = 0; i < docWriteChunks.length; i++) {
       final isLast = i == docWriteChunks.length - 1;
       final chunk = docWriteChunks[i];
-      await _txWrite<void>((tx) async {
-        final docSnap = await tx.get(docRef);
-        if (!docSnap.exists) throw StaleDocumentException(revision.docPath);
-        final curDoc = normalizeDoc(docSnap.data());
-        if (isStaleDoc(curDoc, expectedExists: true, expectedUpdatedAt: curDocUpdatedAt)) {
-          throw StaleDocumentException(revision.docPath);
-        }
-        final revSnap = await tx.get(revRef);
-        if (!revSnap.exists) throw StaleDocumentException('$adminRevisionsCollection/${revision.id}');
-        final curRev = AdminRevision.tryFromMap(normalizeDoc(revSnap.data()));
-        final revUpdated = curRev?.savedAt;
-        if (curRev == null || !sameTimestamp(revUpdated, expectedRevSavedAt)) {
-          throw StaleDocumentException('$adminRevisionsCollection/${revision.id}');
-        }
-
-        // Non-final chunks leave `updatedAt` untouched so `curDocUpdatedAt`
-        // remains the exact precondition for the next chunk without a read-back,
-        // while any concurrent save advances `updatedAt` and is rejected.
-        final stamped = _stamp(chunk, stampUpdatedAt: isLast);
-        tx.set(docRef, stamped, SetOptions(mergeFields: stamped.keys.toList()));
-
-        // Persist the pre-attempt-1 affected fields atomically with chunk 0 so
-        // retries after a partial multi-chunk revert reconstruct the full diff.
-        if (!isLast && curRev.pendingPreRevert == null) {
-          final preRevert = extractAffectedFields(curDoc, curRev.affectedKeys);
-          if (preRevert.length <= maxRevisionKeys * 2) {
-            tx.set(
-              revRef,
-              {'pendingPreRevert': _toFirestore(preRevert)},
-              SetOptions(mergeFields: const ['pendingPreRevert']),
-            );
+      await _txWrite<void>(
+        (tx) async {
+          final docSnap = await tx.get(docRef);
+          if (!docSnap.exists) throw StaleDocumentException(revision.docPath);
+          final curDoc = normalizeDoc(docSnap.data());
+          if (isStaleDoc(curDoc, expectedExists: true, expectedUpdatedAt: curDocUpdatedAt)) {
+            throw StaleDocumentException(revision.docPath);
           }
-        }
-
-        if (isLast) {
-          final preRevertDoc = curRev.pendingPreRevert != null
-              ? reconstructPreRevertDoc(curDoc, curRev)
-              : curDoc;
-          final swapped = buildSwappedRevision(preRevertDoc, curRev);
-          expectedSwappedRev = swapped;
-          if (swapped != null) {
-            tx.set(revRef, _revisionToFirestore(swapped));
-          } else {
-            tx.delete(revRef);
+          final revSnap = await tx.get(revRef);
+          if (!revSnap.exists) throw StaleDocumentException('$adminRevisionsCollection/${revision.id}');
+          final curRev = AdminRevision.tryFromMap(normalizeDoc(revSnap.data()));
+          final revUpdated = curRev?.savedAt;
+          if (curRev == null || !sameTimestamp(revUpdated, expectedRevSavedAt)) {
+            throw StaleDocumentException('$adminRevisionsCollection/${revision.id}');
           }
-          expectedFinalDoc = _expectedPostWriteDoc(curDoc, chunk);
-        }
-      });
+
+          // Non-final chunks leave `updatedAt` untouched so `curDocUpdatedAt`
+          // remains the exact precondition for the next chunk without a read-back,
+          // while any concurrent save advances `updatedAt` and is rejected.
+          final stamped = _stamp(chunk, stampUpdatedAt: isLast);
+          tx.set(docRef, stamped, SetOptions(mergeFields: stamped.keys.toList()));
+
+          // Persist the pre-attempt-1 affected fields atomically with chunk 0 so
+          // retries after a partial multi-chunk revert reconstruct the full diff.
+          if (!isLast && curRev.pendingPreRevert == null) {
+            final preRevert = extractAffectedFields(curDoc, curRev.affectedKeys);
+            if (preRevert.length <= maxRevisionKeys * 2) {
+              tx.set(
+                revRef,
+                {'pendingPreRevert': _toFirestore(preRevert)},
+                SetOptions(mergeFields: const ['pendingPreRevert']),
+              );
+            }
+          }
+
+          if (isLast) {
+            final preRevertDoc = curRev.pendingPreRevert != null
+                ? reconstructPreRevertDoc(curDoc, curRev)
+                : curDoc;
+            final swapped = buildSwappedRevision(preRevertDoc, curRev);
+            expectedSwappedRev = swapped;
+            if (swapped != null) {
+              tx.set(revRef, _revisionToFirestore(swapped));
+            } else {
+              tx.delete(revRef);
+            }
+            expectedFinalDoc = _expectedPostWriteDoc(curDoc, chunk);
+          }
+        },
+        operationId: revision.docPath,
+        operationLabel: 'revertWithRevision',
+      );
     }
 
     DocumentSnapshot<Map<String, dynamic>>? finalDocSnap;
@@ -898,23 +935,32 @@ class AdminRepository implements AdminBackend {
       final stamped = _stamp(e.value);
       batch.set(db.doc(e.key), stamped, SetOptions(mergeFields: stamped.keys.toList()));
     }
-    return withFirestoreWriteTimeout(batch.commit(), timeout: writeTimeout);
+    return withFirestoreWriteTimeout(
+      batch.commit(),
+      timeout: writeTimeout,
+      operationId: writes.keys.join(','),
+      operationLabel: 'saveDocs',
+    );
   }
 
   @override
   Future<void> saveDocsFresh(
           List<String> paths, Map<String, Map<String, dynamic>> Function(Map<String, Map<String, dynamic>?> current) plan) =>
-      _txWrite((tx) async {
-        final current = <String, Map<String, dynamic>?>{};
-        for (final p in paths) {
-          final snap = await tx.get(db.doc(p));
-          current[p] = snap.exists ? normalizeDoc(snap.data()) : null;
-        }
-        for (final e in plan(current).entries) {
-          final stamped = _stamp(e.value);
-          tx.set(db.doc(e.key), stamped, SetOptions(mergeFields: stamped.keys.toList()));
-        }
-      });
+      _txWrite(
+        (tx) async {
+          final current = <String, Map<String, dynamic>?>{};
+          for (final p in paths) {
+            final snap = await tx.get(db.doc(p));
+            current[p] = snap.exists ? normalizeDoc(snap.data()) : null;
+          }
+          for (final e in plan(current).entries) {
+            final stamped = _stamp(e.value);
+            tx.set(db.doc(e.key), stamped, SetOptions(mergeFields: stamped.keys.toList()));
+          }
+        },
+        operationId: paths.join(','),
+        operationLabel: 'saveDocsFresh',
+      );
 
   /// Writes [data]'s top-level fields and leaves every other field as it is.
   /// A written map field is replaced as a whole (`mergeFields`), never
@@ -926,6 +972,8 @@ class AdminRepository implements AdminBackend {
     return withFirestoreWriteTimeout(
       ref.set(stamped, SetOptions(mergeFields: stamped.keys.toList())),
       timeout: writeTimeout,
+      operationId: ref.id,
+      operationLabel: 'saveDoc',
     );
   }
 
@@ -933,6 +981,8 @@ class AdminRepository implements AdminBackend {
   Future<void> update(String collection, String id, Map<String, dynamic> data) => withFirestoreWriteTimeout(
         db.collection(collection).doc(id).update(_stamp(data)),
         timeout: writeTimeout,
+        operationId: '$collection/$id',
+        operationLabel: 'update',
       );
 
   @override
@@ -959,6 +1009,8 @@ class AdminRepository implements AdminBackend {
   Future<void> delete(String collection, String id) => withFirestoreWriteTimeout(
         db.collection(collection).doc(id).delete(),
         timeout: writeTimeout,
+        operationId: '$collection/$id',
+        operationLabel: 'delete',
       );
 
   @override
@@ -995,11 +1047,18 @@ class AdminRepository implements AdminBackend {
 
     var batch = db.batch();
     var count = 0;
+    final chunkTargets = <String>[];
     Future<void> flush() async {
       if (count == 0) return;
-      await withFirestoreWriteTimeout(batch.commit(), timeout: writeTimeout);
+      await withFirestoreWriteTimeout(
+        batch.commit(),
+        timeout: writeTimeout,
+        operationId: chunkTargets.join(','),
+        operationLabel: 'batchWrite',
+      );
       batch = db.batch();
       count = 0;
+      chunkTargets.clear();
     }
 
     for (final e in updates.entries) {
@@ -1015,10 +1074,12 @@ class AdminRepository implements AdminBackend {
           SetOptions(mergeFields: stamped.keys.toList()),
         );
       }
+      chunkTargets.add('${e.key.$1}/${e.key.$2}');
       if (++count >= maxBatchOps) await flush();
     }
     for (final d in deletes) {
       batch.delete(db.collection(d.$1).doc(d.$2));
+      chunkTargets.add('${d.$1}/${d.$2}');
       if (++count >= maxBatchOps) await flush();
     }
     await flush();
@@ -1030,18 +1091,27 @@ class AdminRepository implements AdminBackend {
     for (var i = 0; i < ids.length; i++) {
       batch.update(db.collection(collection).doc(ids[i]), _stamp({'order': base + (i + 1) * 10}));
     }
-    await withFirestoreWriteTimeout(batch.commit(), timeout: writeTimeout);
+    await withFirestoreWriteTimeout(
+      batch.commit(),
+      timeout: writeTimeout,
+      operationId: '$collection:${ids.join(",")}',
+      operationLabel: 'reorder',
+    );
   }
 
   @override
   Future<void> setAdmin(String uid, {required String email, required String role}) => withFirestoreWriteTimeout(
         db.doc('admins/$uid').set(_stamp({'email': email.trim(), 'role': role}), SetOptions(merge: true)),
         timeout: writeTimeout,
+        operationId: 'admins/$uid',
+        operationLabel: 'setAdmin',
       );
 
   @override
   Future<void> removeAdmin(String uid) => withFirestoreWriteTimeout(
         db.doc('admins/$uid').delete(),
         timeout: writeTimeout,
+        operationId: 'admins/$uid',
+        operationLabel: 'removeAdmin',
       );
 }
