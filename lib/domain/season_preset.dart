@@ -246,6 +246,13 @@ class PresetRequest {
     _ when SeasonKeys.isFast(seasonKey) => {PresetOption.weddingOff},
     _ => const {},
   };
+
+  /// Smart defaults for the unified Season Workspace: extends [defaultsFor]
+  /// with [PresetOption.theme] whenever the season key maps to a theme.
+  static Set<String> workspaceDefaultsFor(String seasonKey, {String? seasonTheme}) => {
+    ...defaultsFor(seasonKey),
+    if (seasonTheme != null) PresetOption.theme,
+  };
 }
 
 /// The writes of one apply / restore: `settings/features` fields and the
@@ -601,4 +608,87 @@ int? presetReplaceDays(Season season, Set<String> options, DateTime now) {
   final span = end.difference(start);
   if (span <= const Duration(days: 3)) return null;
   return (span.inMicroseconds / const Duration(days: 1).inMicroseconds).ceil();
+}
+
+/// Contextual inputs for [planWorkspaceSave].
+class WorkspaceSaveContext {
+  final Map<String, dynamic> seasonPayload;
+  final DateTime now;
+  final SeasonPreset? existingPreset;
+  final String? seasonTheme;
+  final DateTime? liveEnd;
+  final Map<String, bool> sections;
+
+  const WorkspaceSaveContext({
+    required this.seasonPayload,
+    required this.now,
+    this.existingPreset,
+    this.seasonTheme,
+    this.liveEnd,
+    this.sections = const {},
+  });
+}
+
+/// Atomic write plan produced by [planWorkspaceSave].
+class WorkspaceSavePlan {
+  final Map<String, Map<String, dynamic>> docs;
+  final bool blockedByOtherPreset;
+  const WorkspaceSavePlan(this.docs, {this.blockedByOtherPreset = false});
+}
+
+Set<String> _stagedWorkspaceOptions(PresetRequest r, String? seasonTheme) => {
+  for (final o in r.options)
+    if ((o != PresetOption.theme || seasonTheme != null) &&
+        (o != PresetOption.live || r.liveUrl.trim().isNotEmpty) &&
+        (o != PresetOption.pdf || r.attachmentUrl.trim().isNotEmpty))
+      o,
+};
+
+/// Plans one atomic write for the unified Season Workspace: saves
+/// `seasons/{id}` together with its staged `settings/features.seasonPreset`
+/// (bound to `[startsAt, endsAt)`), clears its own preset when all options
+/// are off, restores an expired preset of another season in the same batch,
+/// and avoids clobbering another season's running/staged preset.
+WorkspaceSavePlan planWorkspaceSave(Season season, PresetRequest request, WorkspaceSaveContext ctx) {
+  final seasonPath = 'seasons/${season.id}';
+  final stagedOpts = _stagedWorkspaceOptions(request, ctx.seasonTheme);
+  final other = ctx.existingPreset;
+  if (stagedOpts.isEmpty) {
+    final clearOwn = other != null && other.seasonId == season.id;
+    return WorkspaceSavePlan({
+      if (clearOwn) 'settings/features': const {'seasonPreset': null},
+      if (ctx.seasonPayload.isNotEmpty) seasonPath: ctx.seasonPayload,
+    });
+  }
+  if (other != null && other.seasonId != season.id && !other.expiredAt(ctx.now)) {
+    return WorkspaceSavePlan(
+      {if (ctx.seasonPayload.isNotEmpty) seasonPath: ctx.seasonPayload},
+      blockedByOtherPreset: true,
+    );
+  }
+  final applied = planApply(
+    r: PresetRequest(
+      options: stagedOpts,
+      liveUrl: request.liveUrl,
+      attachmentUrl: request.attachmentUrl,
+      attachmentLabelAr: request.attachmentLabelAr,
+      attachmentLabelEn: request.attachmentLabelEn,
+    ),
+    season: season,
+    sections: ctx.sections,
+    sectionKeys: ctx.sections.keys.toList(),
+    heroMotion: true,
+    weddingBookingOff: false,
+    liveUrl: '',
+    liveEndsAt: null,
+    now: ctx.now,
+    seasonTheme: ctx.seasonTheme,
+    liveEnd: ctx.liveEnd,
+  );
+  final merged = planApplyOverExpired(applied, other, now: ctx.now, sections: ctx.sections);
+  return WorkspaceSavePlan({
+    'settings/features': merged.features,
+    seasonPath: {...ctx.seasonPayload, 'replacesRegular': stagedOpts.contains(PresetOption.replaceRegular)},
+    for (final e in merged.restoredSeasons.entries) 'seasons/${e.key}': e.value,
+  });
 }

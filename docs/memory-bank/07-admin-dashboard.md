@@ -54,7 +54,7 @@ The same matrix is enforced server-side by `firestore.rules` (`isAdmin()` vs `is
 
 Grouped under `AdminGroup` headers (`nav-group-<name>`): **7 editor groups** (`20` entries) plus an **8th owner-only group** (`ownerSettings`, `5` entries, `25` unique entries total):
 1. **Home (`home`)**: `overview` («الرئيسية»)
-2. **Schedule (`schedule`)**: `liturgies`, `meetings`, `today`, `seasons` (merged `SeasonsHubScreen` with tabs «قائمة المواسم» / «تجهيز الموسم»; deep links to `'seasonPreset'` open tab 1)
+2. **Schedule (`schedule`)**: `liturgies`, `meetings`, `today`, `seasons` (unified `SeasonsHubScreen` single list opening the Season Workspace with inline `SeasonBehaviorPanel`, theme color swatch preview, direct schedule/visitor-preview entry points, and atomic `seasons/{id}` + staged `settings/features.seasonPreset` save; season cards display active/staged/expired preset badges; deep links to `'seasonPreset'` route to `SeasonsHubScreen`)
 3. **Announcements (`announcements`)**: `alerts`, `banner` («شريط الإعلان العلوي», `BannerScreen`), `app` (`AppAndNotificationsScreen` — announcements & notification types; technical VAPID/queues/APK moved to owner `advanced`)
 4. **Church (`church`)**: `priests` (unified serving + departed priests with «الكل / يخدم / متنيح» filter, P2-20), `saints`, `milestones`, `church`
 5. **Services & activities (`services`)**: `facilities`, `activities`
