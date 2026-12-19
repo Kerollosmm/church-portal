@@ -55,17 +55,36 @@ describe('push_queue_http CORS & method enforcement', () => {
     _resetPushQueueHttpStateForTesting();
   });
 
-  test('allows production Hosting origins, PR preview channels, and configured extra origins', () => {
+  test('allows production Hosting origins, Pages origins, PR preview channels, and configured extra origins', () => {
     assert.equal(isAllowedOrigin('https://maximos-domadios-church.web.app', {}), true);
     assert.equal(isAllowedOrigin('https://maximos-domadios-church.firebaseapp.com', {}), true);
     assert.equal(isAllowedOrigin('https://asafra-church-portal.web.app', {}), true);
+    assert.equal(isAllowedOrigin('https://maximos-domadios-church.pages.dev', {}), true);
+    assert.equal(isAllowedOrigin('https://pr-42.maximos-domadios-church.pages.dev', {}), true);
+    assert.equal(isAllowedOrigin('https://a1b2c3d4.maximos-domadios-church.pages.dev', {}), true);
     assert.equal(isAllowedOrigin('https://maximos-domadios-church--pr-42-abc123.web.app', {}), true);
     assert.equal(isAllowedOrigin('https://evil.example', {}), false);
     assert.equal(isAllowedOrigin('https://maximos-domadios-church.web.app.evil.example', {}), false);
+    assert.equal(isAllowedOrigin('https://maximos-domadios-church.pages.dev.evil.example', {}), false);
+    assert.equal(isAllowedOrigin('https://evil.sub.maximos-domadios-church.pages.dev', {}), false);
+    assert.equal(isAllowedOrigin('https://evil-maximos-domadios-church.pages.dev', {}), false);
+    assert.equal(isAllowedOrigin('http://maximos-domadios-church.pages.dev', {}), false);
+    assert.equal(isAllowedOrigin('https://-bad.maximos-domadios-church.pages.dev', {}), false);
     assert.equal(
       isAllowedOrigin('https://custom.church.org', { PUSH_QUEUE_ALLOWED_ORIGINS: 'https://custom.church.org' }),
       true,
     );
+  });
+
+  test('OPTIONS preflight returns 204 for Cloudflare Pages origin', async () => {
+    const pagesOrigin = 'https://maximos-domadios-church.pages.dev';
+    const res = await handlePushQueueRequest(
+      makeRequest(undefined, { method: 'OPTIONS', origin: pagesOrigin }),
+      {},
+    );
+    assert.equal(res.status, 204);
+    assert.equal(res.headers.get('access-control-allow-origin'), pagesOrigin);
+    assert.match(res.headers.get('access-control-allow-methods'), /POST/);
   });
 
   test('OPTIONS preflight returns 204 for allowed origin and 403 for disallowed/missing origin', async () => {
