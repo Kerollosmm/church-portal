@@ -142,14 +142,16 @@ class _LiveBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final narrow = MediaQuery.sizeOf(context).width < 600;
     final custom = settings.liveLabelFor(arabic: context.isAr);
-    final label = custom.isEmpty ? context.tr('liveBadge') : custom;
+    final fullLabel = custom.isEmpty ? context.tr('liveBadge') : custom;
+    final label = (narrow || custom.isEmpty) ? context.tr('liveBadge') : custom;
     final red = context.pal.live, onRed = context.pal.onLive;
     void open() => openUrl(settings.liveUrl);
     return Semantics(
       container: true,
       button: true,
-      label: '$label — ${context.tr('watchLive')}',
+      label: '$fullLabel — ${context.tr('watchLive')}',
       child: Material(
         color: Colors.transparent,
         child: InkWell(
@@ -158,7 +160,7 @@ class _LiveBadge extends StatelessWidget {
           borderRadius: BorderRadius.circular(999),
           child: ExcludeSemantics(
             child: Container(
-              constraints: const BoxConstraints(minWidth: 48, minHeight: 24, maxWidth: 150),
+              constraints: BoxConstraints(minWidth: 48, minHeight: 24, maxWidth: narrow ? 150 : 220),
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
               decoration: BoxDecoration(
                 color: red,
