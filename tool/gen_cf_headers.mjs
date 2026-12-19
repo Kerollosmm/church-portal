@@ -73,27 +73,27 @@ export function firebaseSourceToCloudflarePattern(source) {
   return pattern;
 }
 
+function globCharToRegExp(pattern, index) {
+  const ch = pattern[index];
+  if (ch === '*' && pattern[index + 1] === '*') {
+    const skipSlash = pattern[index + 2] === '/' ? 1 : 0;
+    return { text: '.*', advance: 1 + skipSlash };
+  }
+  if (ch === '*') return { text: '[^/]*', advance: 0 };
+  if (ch === '?') return { text: '[^/]', advance: 0 };
+  if ('+.^${}()|[]\\'.includes(ch)) return { text: `\\${ch}`, advance: 0 };
+  return { text: ch, advance: 0 };
+}
+
 function firebaseGlobToRegExp(source) {
-  let pattern = source.startsWith('/') ? source : `/${source}`;
+  const pattern = source.startsWith('/') ? source : `/${source}`;
   let regex = '^';
   for (let i = 0; i < pattern.length; i += 1) {
-    const ch = pattern[i];
-    if (ch === '*' && pattern[i + 1] === '*') {
-      regex += '.*';
-      i += 1;
-      if (pattern[i + 1] === '/') i += 1;
-    } else if (ch === '*') {
-      regex += '[^/]*';
-    } else if (ch === '?') {
-      regex += '[^/]';
-    } else if ('+.^${}()|[]\\'.includes(ch)) {
-      regex += `\\${ch}`;
-    } else {
-      regex += ch;
-    }
+    const piece = globCharToRegExp(pattern, i);
+    regex += piece.text;
+    i += piece.advance;
   }
-  regex += '$';
-  return new RegExp(regex);
+  return new RegExp(`${regex}$`);
 }
 
 export function firebaseSourceMatches(source, urlPath) {
@@ -127,11 +127,32 @@ function compareUtf8(a, b) {
   return Buffer.compare(Buffer.from(a, 'utf8'), Buffer.from(b, 'utf8'));
 }
 
+function isSkippableHeaderLine(rawLine) {
+  const trimmed = rawLine.trim();
+  return !trimmed || trimmed.startsWith('#');
+}
+
+function parseHeaderOp(rawLine) {
+  const line = rawLine.trim();
+  if (line.startsWith('! ')) {
+    return { type: 'detach', name: line.slice(2).trim() };
+  }
+  const colon = line.indexOf(':');
+  if (colon === -1) {
+    throw new Error(`Expected a colon-separated header pair: ${rawLine}`);
+  }
+  return {
+    type: 'set',
+    name: line.slice(0, colon).trim(),
+    value: line.slice(colon + 1).trim(),
+  };
+}
+
 export function parseCloudflareHeaders(text) {
   const rules = [];
   let current = null;
   for (const rawLine of text.split(/\r?\n/)) {
-    if (!rawLine.trim() || rawLine.trimStart().startsWith('#')) continue;
+    if (isSkippableHeaderLine(rawLine)) continue;
     if (!/^\s/.test(rawLine)) {
       current = { pattern: rawLine.trim(), ops: [] };
       rules.push(current);
@@ -140,20 +161,7 @@ export function parseCloudflareHeaders(text) {
     if (!current) {
       throw new Error(`Header line without a path pattern: ${rawLine}`);
     }
-    const line = rawLine.trim();
-    if (line.startsWith('! ')) {
-      current.ops.push({ type: 'detach', name: line.slice(2).trim() });
-      continue;
-    }
-    const colon = line.indexOf(':');
-    if (colon === -1) {
-      throw new Error(`Expected a colon-separated header pair: ${rawLine}`);
-    }
-    current.ops.push({
-      type: 'set',
-      name: line.slice(0, colon).trim(),
-      value: line.slice(colon + 1).trim(),
-    });
+    current.ops.push(parseHeaderOp(rawLine));
   }
   return rules;
 }
@@ -343,14 +351,18 @@ function opsForFirebaseRule(rule) {
   return ops;
 }
 
+function addExpandedFirebaseRule(ruleMap, expanded, ops) {
+  const pattern = firebaseSourceToCloudflarePattern(expanded);
+  if (pattern === '/*') return;
+  mergeRule(ruleMap, pattern, ops);
+}
+
 function addFirebaseHeaderRules(ruleMap, hosting) {
-  for (const rule of hosting.headers ?? []) {
-    if (rule.source === '**') continue;
+  const rules = (hosting.headers ?? []).filter((rule) => rule.source !== '**');
+  for (const rule of rules) {
     const ops = opsForFirebaseRule(rule);
     for (const expanded of expandFirebaseSource(rule.source)) {
-      const pattern = firebaseSourceToCloudflarePattern(expanded);
-      if (pattern === '/*') continue;
-      mergeRule(ruleMap, pattern, ops);
+      addExpandedFirebaseRule(ruleMap, expanded, ops);
     }
   }
 }
