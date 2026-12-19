@@ -530,12 +530,14 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Marker is cleared on handled rejection.
-      expect(sp.getString(contactPendingMarkerKey), isNull);
+      // Marker stays persisted while off /contact so closing the tab still warns on next launch.
+      expect(sp.getString(contactPendingMarkerKey), isNotNull);
 
-      // Return to /contact: failure notice is shown and draft text is preserved!
+      // Return to /contact: failure notice is shown, draft text is preserved, and marker is acknowledged.
       container.read(routerProvider).go('/contact');
       await tester.pumpAndSettle();
+
+      expect(sp.getString(contactPendingMarkerKey), isNull);
 
       expect(find.byKey(const Key('contactQueuedError')), findsOneWidget);
       expect(find.text('تعذّر إرسال رسالتك المحفوظة عند عودة الاتصال — يُرجى مراجعتها والمحاولة مرة أخرى.'), findsOneWidget);
@@ -2192,6 +2194,9 @@ void main() {
         expect(rejectedCalls, 1);
 
         final sp = await SharedPreferences.getInstance();
+        expect(sp.getString(contactPendingMarkerKey), isNotNull);
+
+        await container.read(contactQueueProvider.notifier).acknowledgeFailedNotice();
         expect(sp.getString(contactPendingMarkerKey), isNull);
       }, (error, _) => unhandledErrors.add(error));
 
