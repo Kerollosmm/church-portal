@@ -486,6 +486,10 @@ const Map<String, List<String>> adminStrings = {
   'wsNoTheme': ['هذا الموسم يستخدم ألوان الموقع المعتادة.', 'This season uses the site\'s default colours.'],
   'wsPdfUrlLabel': ['رابط ملف برنامج الموسم PDF (اختياري)', 'Season programme PDF link (optional)'],
   'wsLiveUrlLabel': ['رابط البث المباشر للموسم (اختياري)', 'Season live-stream URL (optional)'],
+  'wsDraftOnlyNotice': [
+    'هذا الموسم في وضع المسودة (غير مُفعَّل): حفظ المسودة لا يُطبِّق تغييرات الموقع (إخفاء الاجتماعات، إيقاف حجز الأفراح، تهدئة فيديو الواجهة، الثيم، ورابط البث المباشر) حتى تقوم بتفعيل الموسم.',
+    'This season is a draft (inactive): site-wide behavior overrides (hiding meetings, disabling wedding bookings, calming the hero video, theme, and live-stream link) will only be staged when the season is activated.',
+  ],
   'wsOtherPresetWarn': [
     'يوجد تجهيز نشط لموسم آخر حاليًا؛ سيُحفظ هذا الموسم دون تغيير التجهيز النشط.',
     'Another season already has an active preset; this season will be saved without overwriting it.',

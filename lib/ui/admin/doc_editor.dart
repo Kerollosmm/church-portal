@@ -830,6 +830,7 @@ class DocEditorState extends State<DocEditor> {
       config: SeasonBehaviorConfig(
         seasonKey: key,
         seasonId: _effectiveDocId,
+        active: _values['active'] == true,
         options: _wsOptions,
         features: _liveFeatures,
         now: _wsNow(),
@@ -981,6 +982,13 @@ class DocEditorState extends State<DocEditor> {
         !_wsOptions.containsAll(_wsInitialOptions) ||
         live != _wsInitialLiveUrl;
   }
+
+  bool _shouldCommitSeasonWorkspace(Map<String, dynamic> payload) =>
+      _isSeasonWorkspace &&
+      (isNew ||
+          _seasonWorkspaceDirty ||
+          payload.containsKey('active') ||
+          _liveFeatures.seasonPreset?.seasonId == _effectiveDocId);
 
   bool get _computeDirty =>
       _hasPendingUploads || _seasonWorkspaceDirty || (_hasInitialValues && changedFields(_initialValues, collect()).isNotEmpty);
@@ -2163,7 +2171,7 @@ class DocEditorState extends State<DocEditor> {
         _persisted = true;
         _initialValues = {..._initialValues, ...payload};
         await attachCommittedChunkRefs();
-      } else if (_isSeasonWorkspace && (isNew || _seasonWorkspaceDirty || _liveFeatures.seasonPreset?.seasonId == _effectiveDocId)) {
+      } else if (_shouldCommitSeasonWorkspace(payload)) {
         final targetId = _effectiveDocId ?? 'season_${_wsNow().millisecondsSinceEpoch}';
         final draft = _draftSeason(data, id: targetId);
         final blocked = await commitSeasonWorkspaceSave(
