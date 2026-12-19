@@ -250,6 +250,8 @@ class _AdminAccessWatcher {
   bool _hasServerSnapshot = false;
   int _attempt = 0;
   int _postSnapshotAuthRetries = 0;
+  Object? _postSnapshotAuthError;
+  StackTrace? _postSnapshotAuthStackTrace;
 
   _AdminAccessWatcher(this._repo, this._uid, {required bool forceRefreshToken})
       : _refreshToken = forceRefreshToken {
@@ -293,11 +295,16 @@ class _AdminAccessWatcher {
   }
 
   void _handleStartTokenError(Object err, StackTrace st) {
+    if (_closed) return;
     if (!_hasServerSnapshot) {
       _handleInitialError(err, st);
       return;
     }
-    _controller.addError(err, st);
+    final authErr = _postSnapshotAuthError;
+    final authSt = _postSnapshotAuthStackTrace;
+    _postSnapshotAuthError = null;
+    _postSnapshotAuthStackTrace = null;
+    _controller.addError(authErr ?? err, authSt ?? st);
   }
 
   Future<void> _start() async {
@@ -307,6 +314,8 @@ class _AdminAccessWatcher {
         await _repo.auth.currentUser?.getIdToken(_refreshToken).timeout(_timeout);
         if (_closed) return;
         _tokenReady = true;
+        _postSnapshotAuthError = null;
+        _postSnapshotAuthStackTrace = null;
       }
     } catch (err, st) {
       _handleStartTokenError(err, st);
@@ -359,6 +368,8 @@ class _AdminAccessWatcher {
     if (isAdminAuthError(err) && _postSnapshotAuthRetries < _postSnapshotMaxAuthRetries) {
       _postSnapshotAuthRetries++;
       _cleanup();
+      _postSnapshotAuthError = err;
+      _postSnapshotAuthStackTrace = st;
       _tokenReady = false;
       _refreshToken = true;
       unawaited(_start());

@@ -368,6 +368,42 @@ void main() {
         auth.dispose();
       });
     });
+
+    test('propagates original permission-denied when forced token refresh fails with network error', () {
+      fakeAsync((async) {
+        final db = _TokenFakeFirestore();
+        final user = _TokenFakeUser();
+        final auth = _TokenFakeAuth(user);
+        final repo = AdminRepository(db, auth);
+        final ctrl = StreamController<DocumentSnapshot<Map<String, dynamic>>>();
+        var opens = 0;
+        db.onDocSnapshots = (_) {
+          opens++;
+          return ctrl.stream;
+        };
+
+        final errors = <Object>[];
+        final sub = repo.accessChanges('u-admin').listen((_) {}, onError: errors.add);
+        async.flushMicrotasks();
+
+        ctrl.add(_TokenFakeDocSnap('u-admin', const {'role': 'owner', 'active': true}));
+        async.flushMicrotasks();
+
+        user.failForceRefresh = true;
+        ctrl.addError(FirebaseException(plugin: 'cloud_firestore', code: 'permission-denied'));
+        async.flushMicrotasks();
+
+        expect(opens, 1);
+        expect(user.tokenCalls, [false, true]);
+        expect(errors.length, 1);
+        expect(isAdminAuthError(errors.single), isTrue);
+        expect((errors.single as FirebaseException).code, 'permission-denied');
+
+        sub.cancel();
+        ctrl.close();
+        auth.dispose();
+      });
+    });
   });
 
   group('AdminPage lifecycle silent token refresh', () {
@@ -425,5 +461,60 @@ void main() {
       await tester.pump();
       expect(user.tokenCalls, [false, true, true]);
     });
+
+    testWidgets(
+      'shows recoverable Retry screen when post-snapshot forced refresh fails offline and keeps credentials intact',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 2400);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        final db = _TokenFakeFirestore();
+        final user = _TokenFakeUser();
+        final auth = _TokenFakeAuth(user);
+        final ctrl1 = StreamController<DocumentSnapshot<Map<String, dynamic>>>();
+        final ctrl2 = StreamController<DocumentSnapshot<Map<String, dynamic>>>();
+        addTearDown(() async {
+          await ctrl1.close();
+          await ctrl2.close();
+          await auth.dispose();
+        });
+        var adminOpens = 0;
+        db.onDocSnapshots = (path) {
+          if (path != 'admins/u-admin') {
+            return Stream.value(_TokenFakeDocSnap(path.split('/').last, const <String, dynamic>{}));
+          }
+          return (++adminOpens == 1 ? ctrl1 : ctrl2).stream;
+        };
+
+        await tester.pumpWidget(
+          ProviderScope(
+            key: UniqueKey(),
+            overrides: [adminRepositoryProvider.overrideWithValue(AdminRepository(db, auth))],
+            child: adminTestApp(const AdminPage(), locale: const Locale('en')),
+          ),
+        );
+        ctrl1.add(_TokenFakeDocSnap('u-admin', const {'role': 'owner', 'active': true}));
+        await tester.pumpAndSettle();
+        expect(find.byType(AdminDashboard), findsOneWidget);
+
+        // Post-snapshot permission-denied while offline fails forced refresh -> shows Retry, keeps user signed in.
+        user.failForceRefresh = true;
+        ctrl1.addError(FirebaseException(plugin: 'cloud_firestore', code: 'permission-denied'));
+        await tester.pumpAndSettle();
+        expect(find.byType(AdminDashboard), findsNothing);
+        expect(find.text('Retry'), findsOneWidget);
+        expect(auth.currentUser, same(user));
+
+        // Back online: Retry force-refreshes token and restores live access observation.
+        user.failForceRefresh = false;
+        await tester.tap(find.text('Retry'));
+        await tester.pump();
+        ctrl2.add(_TokenFakeDocSnap('u-admin', const {'role': 'owner', 'active': true}));
+        await tester.pumpAndSettle();
+        expect(adminOpens, 2);
+        expect(find.byType(AdminDashboard), findsOneWidget);
+      },
+    );
   });
 }
