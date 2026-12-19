@@ -8,6 +8,7 @@ import '../../core/theme.dart';
 import '../../data/content_repository.dart';
 import '../../data/error_reporting.dart';
 import '../../domain/bidi.dart';
+import '../../domain/custom_content.dart' show customLinkDependencies, isInternalAppLink, resolvePublicLink;
 import '../../domain/features.dart';
 import '../../domain/models.dart';
 import '../../domain/time_format.dart';
@@ -233,6 +234,15 @@ class _NewsPageState extends ConsumerState<NewsPage> {
       return [EmptyState(key: const Key('newsEmptyState'), icon: Icons.campaign_outlined, message: context.tr('newsEmpty'))];
     }
     final filtered = filterNewsItems(_items, _filter, now);
+    final deps = customLinkDependencies([for (final a in filtered) a.link]);
+    final pages = deps.pages && features.enabled(Sections.customPages)
+        ? ref.watch(customPagesProvider).value
+        : null;
+    final categories = deps.categories && features.enabled(Sections.customSections)
+        ? ref.watch(categoriesProvider).value
+        : null;
+    final pageSlugs = pages == null ? null : {for (final p in pages) p.slug};
+    final categorySlugs = categories == null ? null : {for (final c in categories) c.slug};
     return [
       _buildFilterBar(context),
       if (filtered.isEmpty)
@@ -247,7 +257,17 @@ class _NewsPageState extends ConsumerState<NewsPage> {
           ),
         )
       else
-        for (final alert in filtered) _NewsCard(alert: alert, status: classifyAlertStatus(alert, now), features: features),
+        for (final alert in filtered)
+          _NewsCard(
+            alert: alert,
+            status: classifyAlertStatus(alert, now),
+            resolvedLink: resolvePublicLink(
+              alert.link ?? '',
+              features: features,
+              pageSlugs: pageSlugs,
+              categorySlugs: categorySlugs,
+            ),
+          ),
       _buildFooter(context),
     ];
   }
@@ -272,15 +292,8 @@ class _NewsPageState extends ConsumerState<NewsPage> {
 class _NewsCard extends StatelessWidget {
   final Alert alert;
   final NewsItemStatus status;
-  final FeatureSettings features;
-  const _NewsCard({required this.alert, required this.status, required this.features});
-
-  static bool _isInternal(String link) => link.startsWith('/') && !link.startsWith('//');
-
-  bool get _showLink {
-    final raw = alert.link?.trim() ?? '';
-    return raw.isNotEmpty && (!_isInternal(raw) || features.routeEnabled(Uri.tryParse(raw)?.path ?? raw));
-  }
+  final String? resolvedLink;
+  const _NewsCard({required this.alert, required this.status, required this.resolvedLink});
 
   (String, Color) _statusBadge(BuildContext context) => switch (status) {
         NewsItemStatus.active => (context.tr('newsStatusActive'), context.pal.alert),
@@ -296,7 +309,6 @@ class _NewsCard extends StatelessWidget {
     final date = alert.updatedAt ?? alert.startsAt ?? alert.endsAt;
     final (badgeText, badgeColor) = _statusBadge(context);
     final isPast = status == NewsItemStatus.past;
-    final link = alert.link?.trim() ?? '';
 
     return Container(
       key: Key('newsCard-${alert.id}'),
@@ -340,12 +352,12 @@ class _NewsCard extends StatelessWidget {
                 const SizedBox(height: 6),
                 Text(title, style: TextStyle(fontWeight: FontWeight.w800, color: isPast ? pal.ink : pal.alert)),
                 if (body.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 4), child: Text(body, style: TextStyle(height: 1.5, color: pal.ink))),
-                if (_showLink)
+                if (resolvedLink case final link?)
                   Align(
                     alignment: AlignmentDirectional.centerEnd,
                     child: TextButton(
                       style: TextButton.styleFrom(minimumSize: const Size(48, 48), foregroundColor: pal.dark && !isPast ? pal.alert : null),
-                      onPressed: () => _isInternal(link) ? context.go(link) : openUrl(link),
+                      onPressed: () => isInternalAppLink(link) ? context.go(link) : openUrl(link),
                       child: Semantics(label: actionSemanticLabel(context.tr('learnMore'), title), child: ExcludeSemantics(child: Text(context.tr('learnMore')))),
                     ),
                   ),

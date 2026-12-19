@@ -8,6 +8,7 @@ import '../../core/l10n.dart';
 import '../../core/launch.dart';
 import '../../core/theme.dart';
 import '../../domain/cairo_time.dart';
+import '../../domain/custom_content.dart' show customLinkDependencies, isInternalAppLink, resolvePublicLink;
 import '../../domain/features.dart';
 import '../../domain/item_detail.dart';
 import '../../domain/models.dart';
@@ -810,14 +811,12 @@ class _AlertBannerState extends ConsumerState<AlertBanner> {
     setState(() => _expanded = next);
   }
 
-  static bool _isInternal(String link) => link.startsWith('/') && !link.startsWith('//');
-
   // In-app routes start with a single '/'; '//host/...' is an external
   // protocol-relative link.
   Widget _learnMore(BuildContext context, String link, String title) {
     final label = context.tr('learnMore');
     return TextButton(
-      onPressed: () => _isInternal(link) ? context.go(link) : openUrl(link),
+      onPressed: () => isInternalAppLink(link) ? context.go(link) : openUrl(link),
       // The notice box stays light on every theme: a light (dark-theme)
       // primary would vanish on it.
       style: context.pal.dark ? TextButton.styleFrom(foregroundColor: context.pal.alert) : null,
@@ -828,12 +827,57 @@ class _AlertBannerState extends ConsumerState<AlertBanner> {
     );
   }
 
-  /// A link to a switched-off section would only open "not available"
-  /// (golden rule #6): hide the button, like the announcement banner does.
-  static bool _linkShown(String? link, FeatureSettings f) {
-    if (link == null || link.trim().isEmpty) return false;
-    final l = link.trim();
-    return !_isInternal(l) || f.routeEnabled(Uri.tryParse(l)?.path ?? l);
+  Widget _buildAlertCard(BuildContext context, Alert a, String? resolvedLink, {required bool compact}) {
+    final title = context.pick(a.titleAr, a.titleEn);
+    final body = context.pick(a.bodyAr, a.bodyEn);
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(bottom: Space.m),
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(
+        color: context.pal.alertGround,
+        borderRadius: BorderRadius.circular(14),
+        border: BorderDirectional(start: BorderSide(color: context.pal.alert, width: 5)),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        // Card / banner style: the picture across the top (ADR-023).
+        ConstrainedBox(
+          constraints: const BoxConstraints(maxHeight: 220),
+          child: CardCover(collection: 'alerts', itemStyle: a.imageStyle, image: a.image, label: title),
+        ),
+        Padding(
+          padding: const EdgeInsets.all(14),
+          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            CardLead(
+              collection: 'alerts',
+              itemStyle: a.imageStyle,
+              image: a.image,
+              size: 52,
+              label: title,
+              placeholder: Icon(Icons.campaign_rounded, color: context.pal.alert),
+            ),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(title, style: TextStyle(fontWeight: FontWeight.w800, color: context.pal.alert)),
+                if (body.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2),
+                    child: Text(body, style: TextStyle(height: 1.5, color: context.pal.ink)),
+                  ),
+                // Phones / large text: the button goes under the text so the
+                // row never overflows.
+                if (compact && resolvedLink != null)
+                  Align(
+                    alignment: AlignmentDirectional.centerEnd,
+                    child: _learnMore(context, resolvedLink, title),
+                  ),
+              ]),
+            ),
+            if (!compact && resolvedLink != null) _learnMore(context, resolvedLink, title),
+          ]),
+        ),
+      ]),
+    );
   }
 
   @override
@@ -842,62 +886,26 @@ class _AlertBannerState extends ConsumerState<AlertBanner> {
     if (!features.enabled(Sections.alerts)) return const SizedBox.shrink();
     final visible = ref.watch(visibleAlertsProvider);
     if (visible.isEmpty) return const SizedBox.shrink();
+    final displayed = _expanded ? visible : visible.take(_collapsedCount).toList(growable: false);
+    final deps = customLinkDependencies([for (final a in displayed) a.link]);
+    final pages = deps.pages && features.enabled(Sections.customPages)
+        ? ref.watch(customPagesProvider).value
+        : null;
+    final categories = deps.categories && features.enabled(Sections.customSections)
+        ? ref.watch(categoriesProvider).value
+        : null;
+    final pageSlugs = pages == null ? null : {for (final p in pages) p.slug};
+    final categorySlugs = categories == null ? null : {for (final c in categories) c.slug};
     final hidden = visible.length - _collapsedCount;
     final compact =
         MediaQuery.sizeOf(context).width < 600 || MediaQuery.textScalerOf(context).scale(16) / 16 >= 1.5;
     return Column(children: [
-      for (final a in _expanded ? visible : visible.take(_collapsedCount))
-        Container(
-          width: double.infinity,
-          margin: const EdgeInsets.only(bottom: Space.m),
-          clipBehavior: Clip.antiAlias,
-          decoration: BoxDecoration(
-            color: context.pal.alertGround,
-            borderRadius: BorderRadius.circular(14),
-            border: BorderDirectional(start: BorderSide(color: context.pal.alert, width: 5)),
-          ),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          // Card / banner style: the picture across the top (ADR-023).
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxHeight: 220),
-            child: CardCover(
-                collection: 'alerts', itemStyle: a.imageStyle, image: a.image, label: context.pick(a.titleAr, a.titleEn)),
-          ),
-          Padding(
-          padding: const EdgeInsets.all(14),
-          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            CardLead(
-              collection: 'alerts',
-              itemStyle: a.imageStyle,
-              image: a.image,
-              size: 52,
-              label: context.pick(a.titleAr, a.titleEn),
-              placeholder: Icon(Icons.campaign_rounded, color: context.pal.alert),
-            ),
-            Expanded(
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(context.pick(a.titleAr, a.titleEn),
-                    style: TextStyle(fontWeight: FontWeight.w800, color: context.pal.alert)),
-                if (context.pick(a.bodyAr, a.bodyEn).isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 2),
-                    child: Text(context.pick(a.bodyAr, a.bodyEn),
-                        style: TextStyle(height: 1.5, color: context.pal.ink)),
-                  ),
-                // Phones / large text: the button goes under the text so the
-                // row never overflows.
-                if (compact && _linkShown(a.link, features))
-                  Align(
-                    alignment: AlignmentDirectional.centerEnd,
-                    child: _learnMore(context, a.link!.trim(), context.pick(a.titleAr, a.titleEn)),
-                  ),
-              ]),
-            ),
-            if (!compact && _linkShown(a.link, features))
-              _learnMore(context, a.link!.trim(), context.pick(a.titleAr, a.titleEn)),
-          ]),
-        ),
-          ]),
+      for (final a in displayed)
+        _buildAlertCard(
+          context,
+          a,
+          resolvePublicLink(a.link ?? '', features: features, pageSlugs: pageSlugs, categorySlugs: categorySlugs),
+          compact: compact,
         ),
       if (hidden > 0 || features.routeEnabled('/news'))
         Wrap(

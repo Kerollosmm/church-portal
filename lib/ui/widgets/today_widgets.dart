@@ -8,7 +8,8 @@ import '../../core/l10n.dart';
 import '../../core/launch.dart';
 import '../../core/theme.dart';
 import '../../domain/cairo_time.dart';
-import '../../domain/features.dart' show Sections;
+import '../../domain/custom_content.dart' show customLinkDependencies, isInternalAppLink, resolvePublicLink;
+import '../../domain/features.dart' show FeatureSettings, Sections;
 import '../../domain/models.dart' show parseHm;
 import '../../domain/reminders.dart';
 import '../../domain/season_mode.dart';
@@ -317,6 +318,18 @@ class _PulseDotState extends State<_PulseDot> with SingleTickerProviderStateMixi
       );
 }
 
+String _resolveEventLink(WidgetRef ref, String? rawLink, FeatureSettings features) {
+  final raw = (rawLink ?? '').trim();
+  final deps = customLinkDependencies([raw]);
+  final pages = deps.pages && features.enabled(Sections.customPages)
+      ? ref.watch(customPagesProvider).value
+      : null;
+  final categories = deps.categories && features.enabled(Sections.customSections)
+      ? ref.watch(categoriesProvider).value
+      : null;
+  return resolvePublicLink(raw, features: features, pages: pages, categories: categories) ?? '';
+}
+
 /// The top event of the day on Home (ADR-040): the admin's church event,
 /// else today's / tonight's programme service of an active season (speaker,
 /// topic, choir and its PDF button; ADR-045), else the day's feast /
@@ -343,10 +356,8 @@ class TopEventCard extends ConsumerWidget {
     final contactSettings = features.enabled(Sections.contactInfo) ? ref.watch(settingsProvider).value : null;
     final ev = e.event;
     final lines = context.isAr || e.linesEn.isEmpty ? e.linesAr : e.linesEn;
-    final rawLink = ev?.link ?? '';
-    final internal = rawLink.startsWith('/') && !rawLink.startsWith('//');
-    // An in-app link to a section the admin switched off is not offered.
-    final link = internal && !features.routeEnabled(rawLink) ? '' : rawLink;
+    final link = _resolveEventLink(ref, ev?.link, features);
+    final internal = isInternalAppLink(link);
     void shareTopEvent() {
       String rng(String s, String end) => context.isAr ? formatRangeArabic(s, end) : formatRangeLatin(s, end);
       final svc = e.service;
