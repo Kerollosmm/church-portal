@@ -130,6 +130,13 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
     final cats = _cats!;
     if (v == null || v == cats[i].kind) return;
     if (v != ContactKinds.booking) {
+      if (cats[i].isBooking && cats[i].hasProtectedSubtypes) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(context.tr('protectedCategoryKindLocked'))),
+        );
+        setState(() => _gen++);
+        return;
+      }
       if (!_canRetireSubtypes(cats[i].subtypes)) {
         _showRetiredLimitSnack();
         setState(() => _gen++);
@@ -147,15 +154,37 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
     );
   }
 
-  void _removeSubtype(int i, int j) {
-    final cats = _cats!;
-    final target = cats[i].subtypes[j];
+  Future<void> _confirmRemoveSubtype(int i, int j) async {
+    final c = _cats![i];
+    final target = c.subtypes[j];
+    if (target.isProtected) return;
     if (!_canRetireSubtypes([target])) {
       _showRetiredLimitSnack();
       return;
     }
-    _retireSubtypes([target]);
-    _edit(i, cats[i].copyWith(subtypes: [...cats[i].subtypes]..removeAt(j)));
+    final slot = c.slot;
+    final key = target.key;
+    final raw = context.pick(target.labelAr.trim(), target.labelEn.trim()).trim();
+    final name = raw.isEmpty ? context.tr('unnamedBookingSubtype') : raw;
+    final ok = await confirmNamedAction(
+      context,
+      summary: context.tr('confirmDeleteBookingSubtype', {'name': name}),
+      actionLabel: context.tr('remove'),
+      destructive: true,
+    );
+    if (!ok || !mounted || _cats == null) return;
+    final catIdx = _cats!.indexWhere((item) => item.slot == slot);
+    if (catIdx < 0) return;
+    final subIdx = _cats![catIdx].subtypes.indexWhere((s) => s.key == key);
+    if (subIdx < 0) return;
+    final currentTarget = _cats![catIdx].subtypes[subIdx];
+    if (currentTarget.isProtected) return;
+    if (!_canRetireSubtypes([currentTarget])) {
+      _showRetiredLimitSnack();
+      return;
+    }
+    _retireSubtypes([currentTarget]);
+    _edit(catIdx, _cats![catIdx].copyWith(subtypes: [..._cats![catIdx].subtypes]..removeAt(subIdx)));
   }
 
   Iterable<String> _allActiveSubtypeKeys() => [
@@ -227,6 +256,12 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
 
   Future<void> _confirmRemoveCategory(int i) async {
     final c = _cats![i];
+    if (c.isBooking && c.hasProtectedSubtypes) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(context.tr('protectedCategoryDeleteLocked'))),
+      );
+      return;
+    }
     if (!_canRetireSubtypes(c.subtypes)) {
       _showRetiredLimitSnack();
       return;
@@ -416,7 +451,8 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
     final cats = _cats!;
     final visibleCount = cats.where((item) => item.on).length;
     final isLastVisible = c.on && visibleCount <= 1;
-    final canRemove = cats.length > 1 && !isLastVisible;
+    final lockProtected = c.isBooking && c.hasProtectedSubtypes;
+    final canRemove = cats.length > 1 && !isLastVisible && !lockProtected;
     String? req(String? v, int max) {
       final t = (v ?? '').trim();
       if (t.isEmpty) return context.tr('required');
@@ -451,11 +487,15 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
             key: ValueKey('catKind-${c.slot}-$_gen'),
             isExpanded: true,
             initialValue: c.kind,
-            decoration: InputDecoration(labelText: context.tr('kindLabel')),
+            decoration: InputDecoration(
+              labelText: context.tr('kindLabel'),
+              helperText: lockProtected ? context.tr('protectedCategoryKindLocked') : null,
+              helperMaxLines: 3,
+            ),
             items: [
               for (final k in ContactKinds.all) DropdownMenuItem(value: k, child: Text(choiceLabel(context, k))),
             ],
-            onChanged: (v) => _onKindChanged(i, v),
+            onChanged: lockProtected ? null : (v) => _onKindChanged(i, v),
           ),
           AdminStateSwitch(
             key: ValueKey('catOn-${c.slot}'),
@@ -480,44 +520,15 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
           if (c.isBooking) ...[
             const SizedBox(height: 4),
             Text(context.tr('subtypesLabel'), style: const TextStyle(fontWeight: FontWeight.w700)),
-            for (var j = 0; j < c.subtypes.length; j++)
-              Row(key: ValueKey('sub-${c.slot}-${c.subtypes[j].key}'), crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Expanded(
-                  child: TextFormField(
-                    key: ValueKey('subAr-${c.slot}-${c.subtypes[j].key}-$_gen'),
-                    initialValue: c.subtypes[j].labelAr,
-                    decoration: InputDecoration(labelText: '${context.tr('labelAr')} *'),
-                    validator: (v) => req(v, subtypeLabelMax),
-                    onChanged: (v) {
-                      final subs = [...cats[i].subtypes];
-                      subs[j] = ContactSubtype(subs[j].key, v.trim().replaceAll('|', '/'), subs[j].labelEn);
-                      _edit(i, cats[i].copyWith(subtypes: subs));
-                    },
-                  ),
-                ),
-                if (_englishEnabled) ...[
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: TextFormField(
-                      key: ValueKey('subEn-${c.slot}-${c.subtypes[j].key}-$_gen'),
-                      initialValue: c.subtypes[j].labelEn,
-                      textDirection: TextDirection.ltr,
-                      decoration: InputDecoration(labelText: context.tr('labelEn')),
-                      validator: (v) => opt(v, subtypeLabelMax),
-                      onChanged: (v) {
-                        final subs = [...cats[i].subtypes];
-                        subs[j] = ContactSubtype(subs[j].key, subs[j].labelAr, v.trim().replaceAll('|', '/'));
-                        _edit(i, cats[i].copyWith(subtypes: subs));
-                      },
-                    ),
-                  ),
-                ],
-                IconButton(
-                  tooltip: context.tr('remove'),
-                  icon: Icon(Icons.close, color: context.pal.alert),
-                  onPressed: () => _removeSubtype(i, j),
-                ),
-              ]),
+            if (lockProtected) ...[
+              const SizedBox(height: 4),
+              Text(
+                context.tr('protectedSubtypesNote'),
+                key: ValueKey('protectedSubtypesNote-${c.slot}'),
+                style: TextStyle(fontSize: 12, color: context.pal.muted, height: 1.4),
+              ),
+            ],
+            for (var j = 0; j < c.subtypes.length; j++) _subtypeRow(context, i, j, c),
             Align(
               alignment: AlignmentDirectional.centerStart,
               child: TextButton.icon(
@@ -558,18 +569,83 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
                 icon: const Icon(Icons.arrow_downward),
               ),
             ]),
-            TextButton.icon(
-              key: ValueKey('removeCat-${c.slot}'),
-              onPressed: canRemove ? () => _confirmRemoveCategory(i) : null,
-              icon: Icon(Icons.delete_outline, color: canRemove ? context.pal.alert : Theme.of(context).disabledColor),
-              label: Text(
-                context.tr('remove'),
-                style: TextStyle(color: canRemove ? context.pal.alert : Theme.of(context).disabledColor),
+            Tooltip(
+              message: lockProtected ? context.tr('protectedCategoryDeleteLocked') : '',
+              child: TextButton.icon(
+                key: ValueKey('removeCat-${c.slot}'),
+                onPressed: canRemove ? () => _confirmRemoveCategory(i) : null,
+                icon: Icon(Icons.delete_outline, color: canRemove ? context.pal.alert : Theme.of(context).disabledColor),
+                label: Text(
+                  context.tr('remove'),
+                  style: TextStyle(color: canRemove ? context.pal.alert : Theme.of(context).disabledColor),
+                ),
               ),
             ),
           ]),
         ]),
       ),
+    );
+  }
+
+  Widget _subtypeRow(BuildContext context, int i, int j, ContactCategory c) {
+    final s = c.subtypes[j];
+    final cats = _cats!;
+    String? req(String? v) {
+      final t = (v ?? '').trim();
+      if (t.isEmpty) return context.tr('required');
+      return t.length > subtypeLabelMax ? context.tr('tooLong') : null;
+    }
+
+    String? opt(String? v) => (v ?? '').trim().length > subtypeLabelMax ? context.tr('tooLong') : null;
+    return Row(
+      key: ValueKey('sub-${c.slot}-${s.key}'),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(
+          child: TextFormField(
+            key: ValueKey('subAr-${c.slot}-${s.key}-$_gen'),
+            initialValue: s.labelAr,
+            decoration: InputDecoration(labelText: '${context.tr('labelAr')} *'),
+            validator: req,
+            onChanged: (v) {
+              final subs = [...cats[i].subtypes];
+              subs[j] = ContactSubtype(subs[j].key, v.trim().replaceAll('|', '/'), subs[j].labelEn);
+              _edit(i, cats[i].copyWith(subtypes: subs));
+            },
+          ),
+        ),
+        if (_englishEnabled) ...[
+          const SizedBox(width: 8),
+          Expanded(
+            child: TextFormField(
+              key: ValueKey('subEn-${c.slot}-${s.key}-$_gen'),
+              initialValue: s.labelEn,
+              textDirection: TextDirection.ltr,
+              decoration: InputDecoration(labelText: context.tr('labelEn')),
+              validator: opt,
+              onChanged: (v) {
+                final subs = [...cats[i].subtypes];
+                subs[j] = ContactSubtype(subs[j].key, subs[j].labelAr, v.trim().replaceAll('|', '/'));
+                _edit(i, cats[i].copyWith(subtypes: subs));
+              },
+            ),
+          ),
+        ],
+        if (s.isProtected)
+          IconButton(
+            key: ValueKey('subProtected-${c.slot}-${s.key}'),
+            tooltip: context.tr('protectedSubtypeTooltip'),
+            icon: Icon(Icons.lock_outline, color: context.pal.muted),
+            onPressed: null,
+          )
+        else
+          IconButton(
+            key: ValueKey('removeSub-${c.slot}-${s.key}'),
+            tooltip: context.tr('remove'),
+            icon: Icon(Icons.close, color: context.pal.alert),
+            onPressed: () => _confirmRemoveSubtype(i, j),
+          ),
+      ],
     );
   }
 }

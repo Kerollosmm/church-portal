@@ -81,13 +81,16 @@ void main() {
       await tester.pumpWidget(_wrapApp(ContactCategoriesScreen(repo: repo)));
       await tester.pumpAndSettle();
 
-      // Remove the type1 subtype row.
+      // Remove the type1 subtype row (confirming the retirement dialog).
       final removeSubBtn = find.descendant(
         of: find.byKey(const ValueKey('sub-c2-type1')),
         matching: find.byType(IconButton),
       );
       await tester.ensureVisible(removeSubBtn);
+      await tester.pumpAndSettle();
       await tester.tap(removeSubBtn);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('confirm-ok')));
       await tester.pumpAndSettle();
 
       // Add a new subtype row -> must receive type2 (never recycle type1).
@@ -127,13 +130,15 @@ void main() {
       await tester.pumpWidget(_wrapApp(ContactCategoriesScreen(repo: repo)));
       await tester.pumpAndSettle();
 
-      // Remove type2, then cancel edits.
+      // Remove type2 (confirming dialog), then cancel edits.
       final removeBtn = find.descendant(
         of: find.byKey(const ValueKey('sub-c2-type2')),
         matching: find.byType(IconButton),
       );
       await tester.ensureVisible(removeBtn);
       await tester.tap(removeBtn);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('confirm-ok')));
       await tester.pumpAndSettle();
 
       await tester.tap(find.byKey(const ValueKey('unsaved-bar-cancel')));
@@ -197,13 +202,15 @@ void main() {
         findsOneWidget,
       );
 
-      // Removing 1 subtype (63 + 1 = 64) succeeds, then removing the 2nd (64 + 1 = 65) is blocked.
+      // Removing 1 subtype (63 + 1 = 64) succeeds after confirmation, then removing the 2nd (64 + 1 = 65) is blocked.
       final removeSubA = find.descendant(
         of: find.byKey(const ValueKey('sub-c2-sub_a')),
         matching: find.byType(IconButton),
       );
       await tester.ensureVisible(removeSubA);
       await tester.tap(removeSubA);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('confirm-ok')));
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('sub-c2-sub_a')), findsNothing);
 

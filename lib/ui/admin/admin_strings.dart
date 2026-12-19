@@ -878,6 +878,28 @@ const Map<String, List<String>> adminStrings = {
     'وصلت للحد الأقصى لأنواع المناسبات المحذوفة ({max}). لا يمكن حذف المزيد.',
     'Reached the maximum of {max} retired occasion types. Cannot remove more.',
   ],
+  'protectedSubtypeTooltip': [
+    'مناسبة أساسية محمية لا يمكن حذفها لأنها تتحكم في قفل الأفراح أثناء الأصوام وبيانات العزاء (يمكن تعديل اسمها فقط).',
+    'Protected built-in occasion: cannot be deleted because it controls seasonal fasting lockouts and condolence details (labels stay editable).',
+  ],
+  'protectedSubtypesNote': [
+    'مناسبتا الفرح والعزاء أساسيتان للتحكم في قفل الأفراح أثناء الأصوام وبيانات العزاء — يمكنك تعديل اسمهما فقط ولا يمكن حذفهما.',
+    'Wedding and condolence are protected built-in occasions that control seasonal fasting lockouts and condolence details — their labels remain editable, but they cannot be deleted.',
+  ],
+  'protectedCategoryKindLocked': [
+    'لا يمكن تغيير السلوك لأن هذا النوع يحتوي على مناسبة الفرح أو العزاء الأساسية (قفل الأصوام وبيانات العزاء).',
+    'Behaviour cannot be changed while this category contains the built-in wedding or condolence occasion (seasonal lockouts and condolence details).',
+  ],
+  'protectedCategoryDeleteLocked': [
+    'لا يمكن حذف هذا النوع لأنه يحتوي على مناسبة الفرح أو العزاء الأساسية (قفل الأصوام وبيانات العزاء).',
+    'Cannot delete this category while it contains the built-in wedding or condolence occasion (seasonal lockouts and condolence details).',
+  ],
+  'confirmDeleteBookingSubtype': [
+    'هل تريد حذف نوع المناسبة «{name}»؟ بعد الحفظ سيتم إيقاف هذا المفتاح نهائيًا ولن يُعاد استخدامه، وستظهر الحجوزات السابقة باسم «مناسبة محذوفة».',
+    'Remove occasion "{name}"? Once saved, this occasion key is permanently retired and cannot be reused; earlier bookings will show "Deleted occasion".',
+  ],
+  'unnamedBookingSubtype': ['مناسبة بدون اسم', 'Unnamed occasion'],
+  'deletedBookingSubtype': ['مناسبة محذوفة', 'Deleted occasion'],
   'invalidSlug': ['حروف إنجليزية صغيرة وأرقام وشرطات فقط (مثل new-building)', 'Lower-case latin letters, digits and hyphens only (e.g. new-building)'],
   'duplicateKey': ['هذا المفتاح مكرر في صف سابق', 'This key is already used in an earlier row'],
   'slugTaken': ['هذا الرابط مستخدم بالفعل', 'This address is already used'],
