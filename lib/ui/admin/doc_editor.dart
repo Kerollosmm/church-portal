@@ -37,6 +37,8 @@ import '../../domain/models.dart';
 import '../../domain/revisions.dart';
 import '../../domain/rules.dart' show normalizeDigits, toArabicDigits;
 import '../../domain/schedule.dart' show liturgiesHiddenBy;
+import '../../domain/season_preset.dart'
+    show SeasonPreset, SeasonWorkspaceBehavior, planRestore, planWorkspaceSave, workspaceLiveUrlProblem;
 import '../../domain/time_format.dart';
 import '../../domain/today.dart' show DayEvent;
 import '../widgets/item_image.dart';
@@ -49,7 +51,9 @@ import 'freshness_stamp.dart';
 import 'media_picker_dialog.dart';
 import 'page_preview.dart';
 import 'save_diff.dart';
+import 'schedule_date_preview.dart';
 import 'screen_header.dart';
+import 'season_behavior_panel.dart';
 import 'state_switch.dart';
 import 'unsaved_bar.dart';
 import 'unsaved_guard.dart';
@@ -188,10 +192,9 @@ class DocEditor extends StatefulWidget {
   /// revisions are hidden from non-owner editors).
   final bool isOwner;
 
-  /// Feature toggles used to gate WhatsApp share links.
   final FeatureSettings features;
-
-  /// Optional public page & category slugs for [PagePreviewScreen] link parity.
+  final DateTime Function()? now;
+  final void Function(BuildContext context, String seasonKey)? onOpenSeasonSchedule;
   final Set<String>? previewPageSlugs;
   final Set<String>? previewCategorySlugs;
 
@@ -230,6 +233,8 @@ class DocEditor extends StatefulWidget {
     this.docExists = true,
     this.isOwner = true,
     this.features = const FeatureSettings(),
+    this.now,
+    this.onOpenSeasonSchedule,
     this.previewPageSlugs,
     this.previewCategorySlugs,
   });
@@ -243,6 +248,10 @@ class DocEditorState extends State<DocEditor> {
   final _scroll = ScrollController();
   final Map<String, TextEditingController> _text = {};
   final Map<String, dynamic> _values = {};
+  SeasonWorkspaceBehavior? _seasonBehavior;
+  SeasonWorkspaceBehavior? _initialSeasonBehavior;
+  TextEditingController? _liveUrlCtrl;
+  String? _liveUrlError;
   final Map<String, GlobalKey> _fieldKeys = {};
   final Map<String, FocusNode> _focusNodes = {};
 
@@ -443,6 +452,7 @@ class DocEditorState extends State<DocEditor> {
       }
       _setupAutoSlug();
       _setupLiturgyValidityListener();
+      _initSeasonWorkspace(data);
       _initialValues = collect();
       if (!isNew && widget.def?.name == 'liturgies') {
         for (final k in const ['validFrom', 'validUntil']) {
@@ -480,7 +490,8 @@ class DocEditorState extends State<DocEditor> {
       (d) {
         if (!mounted) return;
         final next = FeatureSettings.fromMap(d?.data);
-        if (!sameValue(_liveFeatures.toMap(), next.toMap())) {
+        if (!sameValue(_liveFeatures.toMap(), next.toMap()) ||
+            !sameValue(_liveFeatures.seasonPreset?.toMap(), next.seasonPreset?.toMap())) {
           setState(() => _liveFeatures = next);
         }
       },
@@ -607,6 +618,7 @@ class DocEditorState extends State<DocEditor> {
         _init(f, data[f.key]);
       }
       _setupLiturgyValidityListener();
+      _initSeasonWorkspace(data);
       _initialValues = collect();
       if (widget.def?.name == 'liturgies') {
         for (final k in const ['validFrom', 'validUntil']) {
@@ -770,8 +782,69 @@ class DocEditorState extends State<DocEditor> {
     _pendingFocusSteps = 0;
   }
 
+  bool get _seasonBehaviorDirty =>
+      _seasonBehavior != null &&
+      _initialSeasonBehavior != null &&
+      !_seasonBehavior!.sameConfig(_initialSeasonBehavior!);
+
+  SeasonPreset? get _ownedSeasonPreset =>
+      _liveFeatures.seasonPreset?.seasonId == _effectiveDocId && _effectiveDocId != null ? _liveFeatures.seasonPreset : null;
+
+  void _initSeasonWorkspace(Map<String, dynamic> data) {
+    if (widget.def?.name != 'seasons') return;
+    final key = '${_values['key'] ?? ''}'.trim();
+    final b = SeasonWorkspaceBehavior.initial(
+      seasonKey: key, isNew: isNew, storedReplacesRegular: data['replacesRegular'] is bool ? data['replacesRegular'] as bool : null,
+      existingPreset: _liveFeatures.seasonPreset, docId: _effectiveDocId, hasTheme: _liveFeatures.occasions.themeForSeason(key) != null,
+    );
+    _seasonBehavior = _initialSeasonBehavior = b;
+    _values['replacesRegular'] = b.replacesRegular;
+    _liveUrlError = null;
+    _liveUrlCtrl?.dispose();
+    _liveUrlCtrl = TextEditingController(text: b.liveUrl)
+      ..addListener(() {
+        if (_initializing || _seasonBehavior == null) return;
+        _seasonBehavior = _seasonBehavior!.withLiveUrl(_liveUrlCtrl!.text);
+        if (_liveUrlError != null && workspaceLiveUrlProblem(_liveUrlCtrl!.text) == null) _liveUrlError = null;
+        _markDirty();
+      });
+  }
+
+  Widget _buildSeasonBehaviorPanel(BuildContext context) {
+    final key = '${_values['key'] ?? ''}'.trim(), repo = widget.repo, preset = _ownedSeasonPreset;
+    return SeasonBehaviorPanel(
+      behavior: _seasonBehavior!, seasonKey: key, occasions: _liveFeatures.occasions,
+      pdfUrlController: _text['attachmentUrl']!, liveUrlController: _liveUrlCtrl!, liveUrlError: _liveUrlError,
+      activePreset: preset, now: (widget.now ?? () => DateTime.now().toUtc())(), busy: _saving || _reverting,
+      onToggle: (opt, v) => setState(() {
+        _seasonBehavior = _seasonBehavior!.withToggle(opt, v);
+        _values['replacesRegular'] = _seasonBehavior!.replacesRegular;
+        _dirty = _computeDirty;
+        _syncErrorSummaryAfterChange();
+      }),
+      onOpenSchedule: widget.onOpenSeasonSchedule == null ? null : () => widget.onOpenSeasonSchedule!(context, key),
+      onOpenPreview: repo == null ? null : () => showScheduleDatePreview(context, repo: repo, initialDate: parseDate(_text['startsAt']?.text)),
+      onRestorePreset: preset == null || repo == null ? null : () => _restoreSeasonPreset(preset),
+    );
+  }
+
+  Future<void> _restoreSeasonPreset(SeasonPreset p) async {
+    setState(() => _saving = true);
+    try {
+      await widget.repo!.saveDocsFresh(['settings/features', 'seasons/${p.seasonId}'], (cur) {
+        final fresh = SeasonPreset.fromMap(cur['settings/features']?['seasonPreset']);
+        return fresh == null || fresh.seasonId != p.seasonId ? const {} : planRestore(fresh, sections: const {}, sectionKeys: const []).docs;
+      });
+      if (mounted) ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(context.tr('saved'))));
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
   bool get _computeDirty =>
-      _hasPendingUploads || (_hasInitialValues && changedFields(_initialValues, collect()).isNotEmpty);
+      _hasPendingUploads ||
+      _seasonBehaviorDirty ||
+      (_hasInitialValues && changedFields(_initialValues, collect()).isNotEmpty);
 
   void _markDirty() {
     if (!_initializing) _clearPendingErrorFocus();
@@ -809,6 +882,7 @@ class DocEditorState extends State<DocEditor> {
     _remoteSub?.cancel();
     _featuresSub?.cancel();
     _errorFocusTimer?.cancel();
+    _liveUrlCtrl?.dispose();
     _scroll.dispose();
     for (final c in _text.values) {
       c.dispose();
@@ -1619,6 +1693,11 @@ class DocEditorState extends State<DocEditor> {
       setState(() => _saveError = msg);
       return false;
     }
+    final liveProblem = _seasonBehavior == null ? null : workspaceLiveUrlProblem(_seasonBehavior!.liveUrl);
+    if (liveProblem != null) {
+      setState(() => _liveUrlError = _saveError = context.tr('invalidUrl'));
+      return false;
+    }
     final docErr = validateDocument(
       widget.def,
       data,
@@ -1661,7 +1740,7 @@ class DocEditorState extends State<DocEditor> {
     // already means "section default", and rules that predate the field
     // keep accepting the save.
     if (!_persisted && payload['imageStyle'] == null) payload = {...payload}..remove('imageStyle');
-    if (payload.isEmpty && !_hasPendingUploads) {
+    if (payload.isEmpty && !_hasPendingUploads && !_seasonBehaviorDirty) {
       targetMessenger()?.showSnackBar(SnackBar(content: Text(context.tr('noChanges'))));
       setState(() => _dirty = false);
       if (willPop()) nav.pop();
@@ -1837,10 +1916,34 @@ class DocEditorState extends State<DocEditor> {
       // overwrite an existing ownerOnly revision so the owner's rollback stays intact.
       final canWriteRev = candidateRev != null && (widget.isOwner || priorRev?.ownerOnly != true);
 
+      final atomicSeasonSave = widget.def?.name == 'seasons' && widget.repo != null && _seasonBehavior != null && !moveServices &&
+          (_seasonBehaviorDirty || (!wasPersisted && _seasonBehavior!.hasStagedBehavior) ||
+              (_ownedSeasonPreset != null && const {'startsAt', 'endsAt', 'attachmentUrl', 'replacesRegular'}.any(payload.containsKey)));
       if (moveServices) {
         await widget.onSaveWithMovedServices!(payload, oldSeasonKey, newSeasonKey, affectedServiceIds);
         _persisted = true;
         _initialValues = {..._initialValues, ...payload};
+        await attachCommittedChunkRefs();
+      } else if (atomicSeasonSave) {
+        final now = (widget.now ?? () => DateTime.now().toUtc())();
+        final sid = _effectiveDocId ?? '${data['key'] ?? 'season'}_${now.millisecondsSinceEpoch}';
+        final sAfter = Season.fromMap(sid, {...data, 'replacesRegular': _seasonBehavior!.replacesRegular});
+        final prev = _liveFeatures.seasonPreset;
+        await widget.repo!.saveDocsFresh([
+          'settings/features', 'seasons/$sid',
+          if (prev != null && prev.seasonId != sid && prev.expiredAt(now)) 'seasons/${prev.seasonId}',
+        ], (cur) {
+          final sf = cur['settings/features'];
+          return planWorkspaceSave(
+            seasonId: sid, seasonWrite: _persisted ? payload : withPresenceKeys('seasons', payload),
+            seasonAfterSave: sAfter, behavior: _seasonBehavior!, storedFeatures: sf, now: now,
+            seasonTheme: FeatureSettings.fromMap(sf).occasions.themeForSeason(sAfter.key),
+          );
+        });
+        _createdDocId = sid;
+        _persisted = true;
+        _initialSeasonBehavior = _seasonBehavior;
+        _initialValues = {..._initialValues, ...payload, 'replacesRegular': _seasonBehavior!.replacesRegular};
         await attachCommittedChunkRefs();
       } else if (_persisted && widget.onSaveFreshBatch != null) {
         final res = await widget.onSaveFreshBatch!(
@@ -2830,6 +2933,11 @@ class DocEditorState extends State<DocEditor> {
             _values[f.key] = v;
             if (widget.def?.name == 'liturgies' && f.key == 'seasonKey' && v != null && v.isNotEmpty) {
               _clearLiturgyValidityFields();
+            }
+            if (widget.def?.name == 'seasons' && f.key == 'key' && v != null && _seasonBehavior != null) {
+              final hasTheme = _liveFeatures.occasions.themeForSeason(v) != null;
+              _seasonBehavior = _seasonBehavior!.withSeasonKey(v, hasTheme: hasTheme);
+              _values['replacesRegular'] = _seasonBehavior!.replacesRegular;
             }
             _dirty = _computeDirty;
             _syncErrorSummaryAfterChange();
@@ -4429,7 +4537,10 @@ class DocEditorState extends State<DocEditor> {
                       if (summaryErrors.isNotEmpty) _errorSummaryCard(context, summaryErrors),
                       for (final f in widget.fields)
                         if (f.group == FieldGroup.basic && !f.advanced && _isShown(f, _values))
-                          Padding(padding: const EdgeInsets.only(bottom: 12), child: _field(f)),
+                          if (widget.def?.name == 'seasons' && f.key == 'replacesRegular' && _seasonBehavior != null)
+                            _buildSeasonBehaviorPanel(context)
+                          else
+                            Padding(padding: const EdgeInsets.only(bottom: 12), child: _field(f)),
                       if (widget.def?.name == 'facilities' && _hasInitialValues)
                         _facilityEmptyDetailHintBanner(context),
                       if (advancedFields.isNotEmpty) _advancedCard(advancedFields),

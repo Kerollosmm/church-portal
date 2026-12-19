@@ -65,8 +65,8 @@ void main() {
     });
   });
 
-  group('draft survives hub tab switches (5cdeea5b)', () {
-    testWidgets('season, option and live URL are kept and tracked dirty', (tester) async {
+  group('unified SeasonsHubScreen opens Season Workspace with UnsavedGuard', () {
+    testWidgets('no 2-tab split; editing live URL in workspace marks UnsavedGuard dirty', (tester) async {
       tester.view.physicalSize = const Size(900, 2400);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
@@ -80,27 +80,18 @@ void main() {
         ),
       ));
       await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('seasons-tab-list')), findsNothing);
+      expect(find.byKey(const ValueKey('seasons-tab-preset')), findsNothing);
       expect(registry.isDirty, isFalse);
 
-      await tester.tap(find.byKey(const ValueKey('seasons-tab-preset')));
+      await tester.tap(find.textContaining('أسبوع الآلام'));
       await tester.pumpAndSettle();
-      await _pickHolyWeek(tester);
-      await tester.tap(find.byKey(const Key('presetOpt-live')));
-      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('season-behavior-panel')), findsOneWidget);
+
       const url = 'https://youtu.be/draft-live';
-      await tester.enterText(find.byKey(const Key('presetLiveUrl')), url);
+      await tester.enterText(find.byKey(const Key('season-behavior-liveUrl')), url);
       await tester.pump();
-      expect(registry.isDirty, isTrue);
-
-      // Away to the seasons list and back: the draft must not be wiped.
-      await tester.tap(find.byKey(const ValueKey('seasons-tab-list')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('seasons-tab-preset')));
-      await tester.pumpAndSettle();
-
-      expect(find.textContaining('Holy Week'), findsWidgets);
-      expect(tester.widget<CheckboxListTile>(find.byKey(const Key('presetOpt-live'))).value, isTrue);
-      expect(tester.widget<TextField>(find.byKey(const Key('presetLiveUrl'))).controller?.text, url);
+      expect(tester.widget<TextField>(find.byKey(const Key('season-behavior-liveUrl'))).controller?.text, url);
       expect(registry.isDirty, isTrue);
       expect(tester.takeException(), isNull);
     });

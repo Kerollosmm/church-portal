@@ -18,7 +18,7 @@ const _quickTimes = [6 * 60, 8 * 60, 18 * 60, 23 * 60 + 30];
 
 /// Loads liturgies, seasons and `settings/features`, then opens
 /// [ScheduleDatePreviewSheet] (ADR-142).
-Future<void> showScheduleDatePreview(BuildContext context, {required AdminBackend repo}) async {
+Future<void> showScheduleDatePreview(BuildContext context, {required AdminBackend repo, DateTime? initialDate}) async {
   registerAdminStrings();
   final messenger = ScaffoldMessenger.maybeOf(context);
   late final List<Liturgy> liturgies;
@@ -37,7 +37,7 @@ Future<void> showScheduleDatePreview(BuildContext context, {required AdminBacken
     isScrollControlled: true,
     showDragHandle: true,
     builder: (ctx) => DeferredDateLocalizationsScope(
-      child: ScheduleDatePreviewSheet(liturgies: liturgies, seasons: seasons, features: features),
+      child: ScheduleDatePreviewSheet(liturgies: liturgies, seasons: seasons, features: features, initialDate: initialDate),
     ),
   );
 }

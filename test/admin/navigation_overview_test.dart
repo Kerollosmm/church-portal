@@ -158,9 +158,9 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byType(SeasonsHubScreen), findsOneWidget);
-      expect(find.byKey(const ValueKey('seasons-tab-list')), findsOneWidget);
-      expect(find.byKey(const ValueKey('seasons-tab-preset')), findsOneWidget);
-      expect(find.byType(SeasonPresetScreen), findsOneWidget);
+      expect(find.byKey(const ValueKey('seasons-tab-list')), findsNothing);
+      expect(find.byKey(const ValueKey('seasons-tab-preset')), findsNothing);
+      expect(find.byKey(const ValueKey('seasons-list')), findsOneWidget);
 
       // Owner-only destinations reject non-owner editors (assistant is now editor-accessible per ADR-199).
       for (final ownerScreen in ['admins', 'contactCats', 'seasonSettings', 'advanced']) {
