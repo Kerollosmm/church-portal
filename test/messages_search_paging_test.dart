@@ -95,17 +95,14 @@ class _CountingMessagesBackend extends AdminBackend {
   }
 
   List<AdminDoc> _slice(int limit) {
-    final active = [
-      for (final d in messages)
-        if (d.data['deletedAt'] == null) d,
-    ]..sort(_cmpCreatedAtDesc);
-    return active.length <= limit ? active : active.sublist(0, limit);
+    final sorted = List<AdminDoc>.of(messages)..sort(_cmpCreatedAtDesc);
+    return sorted.length <= limit ? sorted : sorted.sublist(0, limit);
   }
 
   List<AdminDoc> _sliceOpen(int limit) {
     final open = [
       for (final d in messages)
-        if (d.data['deletedAt'] == null && messageIsOpen(d.data)) d,
+        if (messageIsOpen(d.data)) d,
     ]..sort(_cmpCreatedAtDesc);
     return open.length <= limit ? open : open.sublist(0, limit);
   }
@@ -168,9 +165,6 @@ class _CountingMessagesBackend extends AdminBackend {
       for (final d in messages) {
         if (d.id == id) {
           d.data.addAll(data);
-          if (data.containsKey('deletedAt') && data['deletedAt'] == null) {
-            d.data.remove('deletedAt');
-          }
         }
       }
       emitAll();
@@ -739,6 +733,172 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('restore-msg-msg-old-trashed')));
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('trash-msg-msg-old-trashed')), findsNothing);
+    });
+
+    testWidgets('legacy documents omitting deletedAt appear in Needs reply, Handled, All, OverviewScreen, and nav badge',
+        (tester) async {
+      tester.view.physicalSize = const Size(1280, 2400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final deletedAt = DateTime.now().toUtc().subtract(const Duration(hours: 2));
+      final repo = _CountingMessagesBackend([
+        AdminDoc('legacy-open', {
+          'name': 'Legacy Open',
+          'message': 'Pre-PR-336 open message without deletedAt key',
+          'status': 'new',
+          'createdAt': DateTime.utc(2026, 11, 10, 9),
+        }),
+        AdminDoc('legacy-handled', {
+          'name': 'Legacy Handled',
+          'message': 'Pre-PR-336 handled message without deletedAt key',
+          'status': 'handled',
+          'createdAt': DateTime.utc(2026, 11, 10, 10),
+        }),
+        AdminDoc('trashed-open', {
+          'name': 'Trashed Open',
+          'message': 'Soft-deleted spam',
+          'status': 'new',
+          'createdAt': DateTime.utc(2026, 11, 10, 11),
+          'deletedAt': deletedAt,
+        }),
+      ]);
+      addTearDown(repo.dispose);
+
+      // Verify neither legacy doc has a deletedAt key at all.
+      expect(repo.messages[0].data.containsKey('deletedAt'), isFalse);
+      expect(repo.messages[1].data.containsKey('deletedAt'), isFalse);
+
+      await tester.pumpWidget(ProviderScope(
+        child: _app(
+          AdminDashboard(
+            repo: repo,
+            uid: 'u1',
+            email: 'admin@church.org',
+            role: AdminRoles.editor,
+            onSignOut: () {},
+          ),
+          locale: const Locale('en'),
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      // OverviewScreen and nav badge count only active open message (1, not 2).
+      final badge = find.byKey(const ValueKey('nav-messages-badge'));
+      expect(find.descendant(of: badge, matching: find.text('1')), findsOneWidget);
+      final att = find.byKey(const ValueKey('attention-newMessages'));
+      expect(find.descendant(of: att, matching: find.textContaining('1')), findsOneWidget);
+
+      // Needs reply tab shows legacy-open and hides trashed-open.
+      await tester.tap(find.byKey(const ValueKey('nav-messages')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('legacy-open')), findsOneWidget);
+      expect(find.byKey(const ValueKey('trashed-open')), findsNothing);
+
+      // Handled tab shows legacy-handled.
+      await tester.tap(find.byKey(const ValueKey('filter-handled')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('legacy-handled')), findsOneWidget);
+      expect(find.byKey(const ValueKey('trashed-open')), findsNothing);
+
+      // All tab shows both legacy docs and hides trashed-open.
+      await tester.tap(find.byKey(const ValueKey('filter-all')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('legacy-open')), findsOneWidget);
+      expect(find.byKey(const ValueKey('legacy-handled')), findsOneWidget);
+      expect(find.byKey(const ValueKey('trashed-open')), findsNothing);
+    });
+
+    test('soft-deleted docs in window keep canLoadMore/canLoadMoreOpen true and bound auto-expansion', () async {
+      final deletedAt = DateTime.now().toUtc().subtract(const Duration(hours: 3));
+      // 110 soft-deleted newest open messages + 5 active older open messages.
+      // Initial watchOpenMessages(100) is 100% soft-deleted -> auto-expands once to 200.
+      // Initial watchLatest(50) is 100% soft-deleted -> auto-expands once to 100, then stops
+      // (still 100% soft-deleted) while keeping canLoadMore == true for manual Load more.
+      final msgs = [
+        for (var i = 0; i < 5; i++)
+          AdminDoc('active-$i', {
+            'name': 'Active $i',
+            'message': 'Visible $i',
+            'status': 'new',
+            'createdAt': DateTime.utc(2026, 10, 1).add(Duration(hours: i)),
+          }),
+        for (var i = 0; i < 110; i++)
+          AdminDoc('spam-$i', {
+            'name': 'Spam $i',
+            'message': 'Deleted spam $i',
+            'status': 'new',
+            'createdAt': DateTime.utc(2026, 11, 1).add(Duration(hours: i)),
+            'deletedAt': deletedAt,
+          }),
+      ];
+      final repo = _CountingMessagesBackend(msgs);
+      addTearDown(repo.dispose);
+
+      final feed = MessagesFeed(repo)..ensureLatestSubscribed();
+      addTearDown(feed.dispose);
+      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(Duration.zero);
+
+      // Open stream auto-expanded once (100 -> 200) and found all 5 active open messages.
+      expect(repo.watchOpenLimits, [100, 200]);
+      expect(feed.unreadCount, 5);
+      expect(feed.canLoadMoreOpen, isFalse);
+
+      // Latest stream auto-expanded once (50 -> 100) and stopped even though all 100 are soft-deleted.
+      expect(repo.watchLatestLimits, [50, 100]);
+      expect(feed.docs, hasLength(100));
+      expect(feed.canLoadMore, isTrue);
+
+      // Manual loadMore expands to 150 and surfaces the 5 active docs.
+      feed.loadMore();
+      await Future<void>.delayed(Duration.zero);
+      expect(repo.watchLatestLimits, [50, 100, 150]);
+      expect(feed.docs, hasLength(115));
+      expect(feed.canLoadMore, isFalse);
+    });
+
+    test('mixed active and soft-deleted docs in window do not auto-expand and preserve canLoadMoreOpen', () async {
+      final deletedAt = DateTime.now().toUtc().subtract(const Duration(hours: 3));
+      final msgs = [
+        for (var i = 0; i < 10; i++)
+          AdminDoc('older-active-$i', {
+            'name': 'Older Active $i',
+            'message': 'Older $i',
+            'status': 'new',
+            'createdAt': DateTime.utc(2026, 10, 1).add(Duration(hours: i)),
+          }),
+        for (var i = 0; i < 60; i++)
+          AdminDoc('recent-active-$i', {
+            'name': 'Recent Active $i',
+            'message': 'Recent $i',
+            'status': 'new',
+            'createdAt': DateTime.utc(2026, 11, 1).add(Duration(hours: i)),
+          }),
+        for (var i = 0; i < 40; i++)
+          AdminDoc('recent-deleted-$i', {
+            'name': 'Recent Deleted $i',
+            'message': 'Deleted $i',
+            'status': 'new',
+            'createdAt': DateTime.utc(2026, 11, 10).add(Duration(hours: i)),
+            'deletedAt': deletedAt,
+          }),
+      ];
+      final repo = _CountingMessagesBackend(msgs);
+      addTearDown(repo.dispose);
+
+      final feed = MessagesFeed(repo)..ensureLatestSubscribed();
+      addTearDown(feed.dispose);
+      await Future<void>.delayed(Duration.zero);
+
+      // Both streams have visible docs in the initial window -> no auto-expansion.
+      expect(repo.watchOpenLimits, [100]);
+      expect(repo.watchLatestLimits, [50]);
+      // 40 soft-deleted + 60 active in top 100 open docs -> unreadCount is 60, canLoadMoreOpen is true.
+      expect(feed.unreadCount, 60);
+      expect(feed.canLoadMoreOpen, isTrue);
+      expect(feed.isOpenCapped, isTrue);
+      expect(feed.canLoadMore, isTrue);
     });
   });
 }

@@ -58,10 +58,13 @@ int countUnreadMessages(Iterable<AdminDoc> docs) =>
 
 /// Shared bounded live feeds for `contact_messages` so the nav badge,
 /// [OverviewScreen], and [MessagesScreen] share one open-messages listener
-/// (limit 100) and one non-deleted recent-messages listener (limit 50).
+/// (limit 100) and one recent-messages listener (limit 50). Soft-deleted
+/// messages are filtered client-side while paging stays anchored to raw
+/// snapshot lengths.
 class MessagesFeed extends ChangeNotifier {
   static const int pageSize = 50;
   static const int openPageSize = 100;
+  static const int maxAutoExpandLimit = 200;
 
   final AdminBackend repo;
   int _limit;
@@ -76,6 +79,8 @@ class MessagesFeed extends ChangeNotifier {
   StackTrace? _openErrorStackTrace;
   bool _loadingMore = false;
   bool _loadingMoreOpen = false;
+  bool _autoExpandedLatest = false;
+  bool _autoExpandedOpen = false;
   bool _latestSubscribed = false;
   bool _disposed = false;
 
@@ -118,6 +123,18 @@ class MessagesFeed extends ChangeNotifier {
         _error = null;
         _errorStackTrace = null;
         _loadingMore = false;
+        if (!_autoExpandedLatest &&
+            _limit < maxAutoExpandLimit &&
+            data.length >= _limit &&
+            data.every((d) => isSoftDeleted(d.data))) {
+          _autoExpandedLatest = true;
+          final next = _limit + pageSize;
+          _limit = next > maxAutoExpandLimit ? maxAutoExpandLimit : next;
+          _loadingMore = true;
+          notifyListeners();
+          _subscribeLatest();
+          return;
+        }
         notifyListeners();
       },
       onError: (Object err, StackTrace st) {
@@ -142,6 +159,18 @@ class MessagesFeed extends ChangeNotifier {
         _openError = null;
         _openErrorStackTrace = null;
         _loadingMoreOpen = false;
+        if (!_autoExpandedOpen &&
+            _openLimit < maxAutoExpandLimit &&
+            data.length >= _openLimit &&
+            countUnreadMessages(data) == 0) {
+          _autoExpandedOpen = true;
+          final next = _openLimit + openPageSize;
+          _openLimit = next > maxAutoExpandLimit ? maxAutoExpandLimit : next;
+          _loadingMoreOpen = true;
+          notifyListeners();
+          _subscribeOpen();
+          return;
+        }
         notifyListeners();
       },
       onError: (Object err, StackTrace st) {
@@ -201,6 +230,8 @@ class MessagesFeed extends ChangeNotifier {
     _openErrorStackTrace = null;
     _loadingMore = false;
     _loadingMoreOpen = false;
+    _autoExpandedLatest = false;
+    _autoExpandedOpen = false;
     notifyListeners();
     _subscribeOpen();
     if (_latestSubscribed) _subscribeLatest();
