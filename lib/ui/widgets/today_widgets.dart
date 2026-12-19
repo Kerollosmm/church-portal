@@ -8,6 +8,7 @@ import '../../core/l10n.dart';
 import '../../core/launch.dart';
 import '../../core/theme.dart';
 import '../../domain/cairo_time.dart';
+import '../../domain/custom_content.dart' show isInternalAppLink, resolvePublicLink;
 import '../../domain/features.dart' show Sections;
 import '../../domain/models.dart' show parseHm;
 import '../../domain/reminders.dart';
@@ -18,7 +19,7 @@ import '../../domain/today.dart';
 import '../../state/providers.dart';
 import 'a11y.dart' show userMotionPaused;
 import 'cards.dart'
-    show CalendarExportData, CompactShareButton, EventCardLongPress, actionSemanticLabel, calendarEndsAt, calendarLocation, liturgyCalendarData, safeIcsFilename, shareCardText, showEventCardMenu;
+    show CalendarExportData, CompactShareButton, EventCardLongPress, actionSemanticLabel, calendarEndsAt, calendarLocation, liturgyCalendarData, safeIcsFilename, shareCardText, showEventCardMenu, watchCustomLinkSlugs;
 import 'common.dart';
 import 'golden.dart' show mobileMotionSuppressed;
 import 'program_details.dart';
@@ -343,10 +344,15 @@ class TopEventCard extends ConsumerWidget {
     final contactSettings = features.enabled(Sections.contactInfo) ? ref.watch(settingsProvider).value : null;
     final ev = e.event;
     final lines = context.isAr || e.linesEn.isEmpty ? e.linesAr : e.linesEn;
-    final rawLink = ev?.link ?? '';
-    final internal = rawLink.startsWith('/') && !rawLink.startsWith('//');
-    // An in-app link to a section the admin switched off is not offered.
-    final link = internal && !features.routeEnabled(rawLink) ? '' : rawLink;
+    final slugs = watchCustomLinkSlugs(ref, features, [ev?.link]);
+    final link = resolvePublicLink(
+          ev?.link ?? '',
+          features: features,
+          pageSlugs: slugs.pageSlugs,
+          categorySlugs: slugs.categorySlugs,
+        ) ??
+        '';
+    final internal = link.isNotEmpty && isInternalAppLink(link);
     void shareTopEvent() {
       String rng(String s, String end) => context.isAr ? formatRangeArabic(s, end) : formatRangeLatin(s, end);
       final svc = e.service;
