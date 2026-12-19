@@ -12,6 +12,7 @@ CI/CD. التفاصيل الأعمق بالإنجليزية في [`docs/memory-b
         │
         ▼
  Firebase Hosting (الموقع maximos-domadios-church)  ──►  ملفات Flutter web المبنية (build/web)
+ Cloudflare Pages (`maximos-domadios-church.pages.dev`، مرحلة 1 بالتوازي — `ADR-234`)
         │
         ├── Cloud Firestore  ← كل المحتوى والإعدادات ورسائل التواصل
         ├── Firebase Auth    ← دخول المشرفين فقط (بريد + كلمة مرور)
@@ -156,9 +157,9 @@ CI/CD. التفاصيل الأعمق بالإنجليزية في [`docs/memory-b
 
 | المسار | متى يعمل | ماذا يفعل |
 |---|---|---|
-| `ci.yml` | كل `push` إلى `main`، وكل `pull_request`، وتشغيل يدوي عبر `workflow_dispatch` (مجموعة التزامن `ci-<ref>` تلغي التشغيل السابق قيد التنفيذ إلا على `refs/heads/main`) | نسخة Flutter المثبتة `3.50.0`: فحص `dart run tool/gen_cairo_tz.dart --check` ← مطابقة إصدار `firebasejs` في `web/index.html` مع `firebase_core_web` ← `flutter analyze` ← `flutter test` ← `node --test` ← بناء الويب (بيئة Sentry `ci`) ← تبصيم الحزمة الرئيسية `tool/fingerprint_web_bundle.py` ← فحص الحزم `node tool/check_web_bundle.mjs build/web` ← تبصيم خطوط الأيقونات `tool/fingerprint_icon_fonts.py` ← التحقق من `seed.json` وأنه مطابق لمولّده؛ ووظيفة ثانية `firestore-rules` تشغّل اختبارات القواعد في المحاكي |
-| `deploy.yml` على PR | كل PR من نفس المستودع | `build` (بنسخة `3.50.0`، اختبارات + بناء بيئة `preview` **بدون مفتاح reCAPTCHA**، لذلك المساعد مخفي في المعاينة) ← `preview`: نشر على قناة معاينة `pr-<رقم>` لمدة 7 أيام وتعليق بالرابط على الـ PR |
-| `deploy.yml` على `main` | بعد الدمج | `build` (بيئة `production` مع `RECAPTCHA_SITE_KEY`) و `rules-test` ← `deploy-rules` (قواعد وفهارس Firestore، بيئة `production`) ← `deploy-live` (Hosting للموقع والتحويل القديم، ينتظر نشر القواعد أولًا) |
+| `ci.yml` | كل `push` إلى `main`، وكل `pull_request`، وتشغيل يدوي عبر `workflow_dispatch` (مجموعة التزامن `ci-<ref>` تلغي التشغيل السابق قيد التنفيذ إلا على `refs/heads/main`) | نسخة Flutter المثبتة `3.50.0`: فحص `dart run tool/gen_cairo_tz.dart --check` ← مطابقة إصدار `firebasejs` في `web/index.html` مع `firebase_core_web` ← `flutter analyze` ← `flutter test` ← `node --test` ← بناء الويب (بيئة Sentry `ci`) ← تبصيم الحزمة الرئيسية `tool/fingerprint_web_bundle.py` ← فحص الحزم `node tool/check_web_bundle.mjs build/web` ← تبصيم خطوط الأيقونات `tool/fingerprint_icon_fonts.py` ← توليد `build/web/_headers` وحذف الملفات غير العامة (`tool/gen_cf_headers.mjs`) ← التحقق من `seed.json` وأنه مطابق لمولّده؛ ووظيفة ثانية `firestore-rules` تشغّل اختبارات القواعد في المحاكي واختبارات تطابق ترويسات Cloudflare |
+| `deploy.yml` على PR | كل PR من نفس المستودع | `build` (بنسخة `3.50.0`، اختبارات + بناء بيئة `preview` **بدون مفتاح reCAPTCHA**، لذلك المساعد مخفي في المعاينة) ← `preview`: نشر على قناة معاينة `pr-<رقم>` لمدة 7 أيام وتعليق بالرابط على الـ PR؛ و`cf-preview` ينشر معاينة Pages `pr-<رقم>` إن وُجدت أسرار Cloudflare |
+| `deploy.yml` على `main` | بعد الدمج | `build` (بيئة `production` مع `RECAPTCHA_SITE_KEY`) و `rules-test` ← `deploy-rules` (قواعد وفهارس Firestore، بيئة `production`) ← `deploy-live` (Hosting للموقع والتحويل القديم، ينتظر نشر القواعد أولًا)؛ و`deploy-cloudflare` ينشر Pages `maximos-domadios-church` إن وُجدت أسرار Cloudflare (`ADR-234`) |
 | `seed.yml` | يدويًا فقط (Run workflow) | يرفع `seed.json` إلى Firestore. المدخلات: `admin` (UID:email)، `admin_email`، `only` (مجموعات مفصولة بفواصل)، `fill_missing`، `force` |
 
 - السر الوحيد المطلوب: `FIREBASE_SERVICE_ACCOUNT_ASAFRA_CHURCH_PORTAL` (مفتاح حساب خدمة JSON). متغيرات المستودع:

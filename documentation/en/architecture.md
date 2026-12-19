@@ -16,6 +16,7 @@ User Device (Web Browser / Android App)
         │
         ▼
  Firebase Hosting (Site: maximos-domadios-church) ──► Static Flutter Web Bundle (build/web)
+ Cloudflare Pages (`maximos-domadios-church.pages.dev`, Phase 1 parallel host — ADR-234)
         │
         ├── Cloud Firestore (europe-west1)  ← Public content, settings, and contact messages
         ├── Firebase Authentication         ← Admin sign-in only (Email/Password)

@@ -98,6 +98,9 @@ jobs:
       - name: Fingerprint icon fonts (cache busting, PR #23)
         run: python3 tool/fingerprint_icon_fonts.py build/web
 
+      - name: Generate Cloudflare Pages _headers and strip non-public files
+        run: node tool/gen_cf_headers.mjs build/web
+
       - name: Validate seed JSON
         run: node -e "JSON.parse(require('fs').readFileSync('assets/seed/seed.json','utf8')); console.log('seed.json OK')"
 
@@ -129,3 +132,5 @@ jobs:
       - name: Hosting CSP header tests (emulator)
         working-directory: tool/rules_test
         run: npm run test:hosting
+      - name: Cloudflare _headers parity tests
+        run: node --test tool/gen_cf_headers.test.mjs web/csp_headers.test.mjs
