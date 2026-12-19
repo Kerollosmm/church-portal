@@ -249,6 +249,63 @@ void main() {
       final f = FeatureSettings.fromMap(const {'theme': 'burgundy'});
       expect(f.occasions.paletteFor(f.theme).primary, 0xFF6E1C1C);
     });
+
+    test('Resurrection maintains WCAG AA contrast for body, primary, and gold text tokens', () {
+      final res = ThemePresets.palettes[ThemePresets.resurrection]!;
+      final textPairs = <String, (int, List<int>, double)>{
+        'ink': (res.ink, [...res.panelGrounds, ...res.sceneGrounds, ...res.verseGrounds], kBodyContrast),
+        'muted': (res.muted, [...res.panelGrounds, ...res.sceneGrounds], kBodyContrast),
+        'primary': (res.primary, [...res.panelGrounds, ...res.sceneGrounds, ...res.heroGrounds], kBodyContrast),
+        'goldText': (res.goldText, [...res.panelGrounds, ...res.sceneGrounds, ...res.verseGrounds], kBodyContrast),
+        'script': (res.script, [...res.panelGrounds, ...res.sceneGrounds], kBodyContrast),
+        'script-hero': (res.script, res.heroGrounds, kLargeContrast),
+        'onPrimary': (res.onPrimary, res.barGrounds, kBodyContrast),
+        'onPrimaryAccent': (res.onPrimaryAccent, res.barGrounds, kBodyContrast),
+      };
+      for (final entry in textPairs.entries) {
+        final (fg, grounds, min) = entry.value;
+        for (final g in grounds) {
+          expect(contrastRatio(fg, g), greaterThanOrEqualTo(min), reason: '${entry.key} on ${colorToHex(g)}');
+        }
+      }
+      expect(res.normalized(), res);
+    });
+
+    test('Resurrection surfaces stay clearly separated from Golden hour in RGB space', () {
+      double rgbDist(int a, int b) {
+        final dr = ((a >> 16) & 0xFF) - ((b >> 16) & 0xFF);
+        final dg = ((a >> 8) & 0xFF) - ((b >> 8) & 0xFF);
+        final db = (a & 0xFF) - (b & 0xFF);
+        return math.sqrt(dr * dr + dg * dg + db * db);
+      }
+
+      final golden = ThemePresets.goldenHourPalette;
+      final res = ThemePresets.palettes[ThemePresets.resurrection]!;
+      const minSeparation = {'background': 20.0, 'surfaceAlt': 20.0, 'primary': 40.0};
+      for (final entry in minSeparation.entries) {
+        expect(
+          rgbDist(res[entry.key], golden[entry.key]),
+          greaterThanOrEqualTo(entry.value),
+          reason: '${entry.key}: ${colorToHex(res[entry.key])} vs ${colorToHex(golden[entry.key])}',
+        );
+      }
+    });
+
+    test('Resurrection heroTint uses celebratory crimson, radiant gold, and luminous ivory stops', () {
+      final res = OccasionColors(ThemePresets.palettes[ThemePresets.resurrection]!, key: ThemePresets.resurrection);
+      final tint = res.heroTint!;
+      expect(tint.length, res.heroTintStops.length);
+      expect(
+        tint.map((c) => c.toARGB32() & 0xFFFFFF).toList(),
+        [
+          res.primary.toARGB32() & 0xFFFFFF,
+          res.onPrimaryAccent.toARGB32() & 0xFFFFFF,
+          res.background.toARGB32() & 0xFFFFFF,
+          res.background.toARGB32() & 0xFFFFFF,
+        ],
+      );
+      expect(tint.last.a, 0);
+    });
   });
 
   group('admin colour edits are auto-corrected', () {
