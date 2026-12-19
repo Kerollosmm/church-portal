@@ -5632,8 +5632,178 @@ describe('donations/{id} (owner-only management, public published reads)', () =>
   });
 });
 
+describe('site-relative /media/... image paths', () => {
+  const validPath = '/media/milestones/pope-visit-9703.webp';
+  const badPaths = [
+    '/media/../secret.webp',
+    '/media/a/../secret.webp',
+    '/media//bad.webp',
+    '/media/',
+    '/media/.hidden',
+    '/media/a..b.webp',
+    '/media/%2e%2e/secret.webp',
+    '/media/with space.webp',
+    '/images/foo.jpg',
+    '//evil.example/media/x.webp',
+    'http://example.org/a.jpg',
+  ];
+  const block = (overrides = {}) => [
+    overrides.type ?? 'image',
+    overrides.textAr ?? 'وصف الصورة',
+    overrides.textEn ?? 'Image caption',
+    overrides.url ?? validPath,
+    overrides.account ?? '',
+    overrides.instapay ?? '',
+    overrides.wallet ?? '',
+  ].join('\u001f');
+  const page = (overrides = {}) => ({
+    slug: 'media-test',
+    titleAr: 'صفحة صور',
+    titleEn: 'Media Page',
+    subtitleAr: '',
+    subtitleEn: '',
+    showInNav: false,
+    visible: true,
+    deletedAt: null,
+    blocks: [block()],
+    ...overrides,
+  });
 
+  test('image and gallery accept safe /media/... paths for url and storage and reject unsafe paths', async () => {
+    const ed = db(EDITOR);
+    const ref = doc(ed, 'milestones', 'm-media');
+    await assertSucceeds(setDoc(ref, {
+      titleAr: 'حدث',
+      visible: true,
+      deletedAt: null,
+      image: { source: 'url', url: validPath, alt: 'وصف' },
+    }));
+    await assertSucceeds(updateDoc(ref, {
+      image: { source: 'storage', url: validPath, alt: '' },
+    }));
+    await assertSucceeds(updateDoc(ref, {
+      image: { source: 'url', url: '/media/banner.webp?v=2#top', w: 800, h: 400 },
+    }));
+    const max500 = `/media/${'a'.repeat(488)}.webp`; // 7 + 488 + 5 = 500
+    assert.equal(max500.length, 500);
+    await assertSucceeds(updateDoc(ref, {
+      image: { source: 'url', url: max500 },
+      gallery: Array.from({ length: 8 }, (_, i) => ({
+        source: i % 2 === 0 ? 'url' : 'storage',
+        url: `/media/milestones/item-${i}.webp`,
+        alt: 'a'.repeat(300),
+        w: 800,
+        h: 600,
+      })),
+    }));
 
+    const over500 = `/media/${'a'.repeat(494)}`; // 501 chars
+    assert.equal(over500.length, 501);
+    for (const src of ['url', 'storage']) {
+      for (const bad of [...badPaths, over500]) {
+        await assertFails(updateDoc(ref, { image: { source: src, url: bad } }), `image ${src}: ${bad.slice(0, 40)}`);
+        await assertFails(updateDoc(ref, { gallery: [{ source: src, url: bad }] }), `gallery ${src}: ${bad.slice(0, 40)}`);
+      }
+    }
+  });
 
+  test('pages.blocks image accepts safe /media/... paths for editor and owner and rejects unsafe/non-image paths', async () => {
+    const ed = db(EDITOR);
+    const own = db(OWNER);
+    await assertSucceeds(setDoc(doc(ed, 'pages', 'p-media-ed'), page({
+      slug: 'media-ed',
+      blocks: [block({ url: validPath }), block({ url: '/media/hero/banner.webp?v=1' })],
+    })));
+    await assertSucceeds(setDoc(doc(own, 'pages', 'p-media-own'), page({
+      slug: 'media-own',
+      blocks: [block({ url: validPath }), block({ type: 'donation', url: '', account: 'CIB 100' })],
+    })));
 
+    const max500 = `/media/${'b'.repeat(488)}.webp`;
+    assert.equal(max500.length, 500);
 
+    // Worst-case 20 image blocks with max AR/EN text and max 500-char /media/... URLs (editor & owner)
+    const twentyImages = Array.from({ length: 20 }, () => block({
+      type: 'image',
+      textAr: 'ن'.repeat(4000),
+      textEn: 'e'.repeat(4000),
+      url: max500,
+    }));
+    await assertSucceeds(setDoc(doc(ed, 'pages', 'p-20-img-ed'), page({ slug: 'twenty-img-ed', blocks: twentyImages })));
+    await assertSucceeds(setDoc(doc(own, 'pages', 'p-20-img-own'), page({ slug: 'twenty-img-own', blocks: twentyImages })));
+
+    for (const [label, actor] of [['editor', ed], ['owner', own]]) {
+      for (const bad of badPaths) {
+        await assertFails(
+          setDoc(doc(actor, 'pages', `p-bad-${label}`), page({ slug: 'bad-img', blocks: [block({ url: bad })] })),
+          `${label} image block: ${bad.slice(0, 40)}`,
+        );
+      }
+      for (const type of label === 'owner' ? ['heading', 'paragraph', 'button', 'link', 'donation'] : ['heading', 'paragraph', 'button', 'link']) {
+        await assertFails(
+          setDoc(doc(actor, 'pages', `p-nonimg-${label}`), page({ slug: 'nonimg', blocks: [block({ type, url: validPath })] })),
+          `${label} ${type} must reject /media/...`,
+        );
+      }
+    }
+  });
+
+  test('settings/church.heroImageUrl accepts safe /media/... paths while non-image URLs stay http(s)-only', async () => {
+    const ed = db(EDITOR);
+    const ref = doc(ed, 'settings', 'church');
+    await assertSucceeds(updateDoc(ref, { heroImageUrl: '/media/hero/banner.webp' }));
+    await assertSucceeds(updateDoc(ref, { heroImageUrl: '/media/hero/banner.webp?v=2#top' }));
+    const max500 = `/media/${'h'.repeat(488)}.webp`;
+    assert.equal(max500.length, 500);
+    await assertSucceeds(updateDoc(ref, { heroImageUrl: max500 }));
+
+    for (const bad of [
+      '/media/../bad.webp',
+      '/media//bad.webp',
+      '/images/bad.jpg',
+      '//evil.example/media/x.webp',
+      `/media/${'h'.repeat(489)}.webp`,
+    ]) {
+      await assertFails(updateDoc(ref, { heroImageUrl: bad }), `heroImageUrl: ${bad.slice(0, 40)}`);
+    }
+
+    for (const k of ['mapsUrl', 'whatsappChannel', 'facebook', 'youtube', 'instagram']) {
+      await assertFails(updateDoc(ref, { [k]: '/media/hero/banner.webp' }), `${k} must reject /media/...`);
+    }
+
+    // Worst-case full-document save with heroImageUrl set to a /media/... path
+    await assertSucceeds(setDoc(ref, {
+      nameAr: 'كنيسة القديسين مكسيموس ودوماديوس',
+      nameEn: 'St. Maximos & St. Domadios Church',
+      addressAr: 'نهاية شارع ٤٥، العصافرة قبلي',
+      addressEn: 'End of Street 45, El-Asafra Qebly',
+      transportAr: 'مواصلات العصافرة',
+      transportEn: 'Asafra transit',
+      lat: 31.26,
+      lng: 30.01,
+      coordinatesApproximate: false,
+      mapsUrl: 'https://www.google.com/maps/search/?api=1&query=test',
+      mapsQuery: 'church',
+      phones: ['01000000000'],
+      whatsapp: '01000000000',
+      whatsappChannel: 'https://whatsapp.com/channel/test',
+      facebook: 'https://facebook.com/test',
+      youtube: 'https://youtube.com/@test',
+      instagram: 'https://instagram.com/test',
+      verseAr: 'آية',
+      verseEn: 'Verse',
+      verseRef: 'Jn 3:16',
+      verseRefAr: 'يو ٣:١٦',
+      heroImageUrl: '/media/hero/banner.webp',
+      historyAr: 'تاريخ',
+      historyEn: 'History',
+      bishopAr: 'الأنبا',
+      bishopEn: 'Bishop',
+      altars: ['المذبح'],
+      assistantEnabled: true,
+      sample: false,
+      updatedAt: serverTimestamp(),
+      updatedBy: `${EDITOR}@x.test`,
+    }));
+  });
+});

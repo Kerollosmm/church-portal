@@ -3,10 +3,12 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/l10n.dart';
+import '../../core/media_url.dart';
 import '../../core/theme.dart';
 import '../../data/admin_repository.dart';
 import '../../domain/daily_verse.dart';
 import '../../domain/features.dart';
+import '../../domain/media.dart' show isRelativeMediaPath;
 import '../../domain/revisions.dart';
 import 'admin_action_guard.dart';
 import 'admin_strings.dart';
@@ -105,11 +107,12 @@ class _FeaturesScreenState extends State<FeaturesScreen> {
   }
 
   Future<void> _saveHeroImageUrl(String heroImageUrl) async {
+    final normalizedHero = normalizeMediaUrlForStorage(heroImageUrl);
     final preChurch = _churchDoc;
     AdminRevision? nextRev;
     if (preChurch != null) {
       final beforeMap = Map<String, dynamic>.from(preChurch.data);
-      final afterMap = {...beforeMap, 'heroImageUrl': heroImageUrl};
+      final afterMap = {...beforeMap, 'heroImageUrl': normalizedHero};
       nextRev = buildRevisionPayload(
         'settings',
         'church',
@@ -120,7 +123,7 @@ class _FeaturesScreenState extends State<FeaturesScreen> {
     }
     final res = await widget.repo.saveFreshWithRevision(
       'settings/church',
-      [{'heroImageUrl': heroImageUrl}],
+      [{'heroImageUrl': normalizedHero}],
       expectedUpdatedAt: preChurch?.updatedAt,
       allowCreate: preChurch == null,
       revision: nextRev,
@@ -131,7 +134,7 @@ class _FeaturesScreenState extends State<FeaturesScreen> {
         preChurch?.id ?? 'church',
         {
           ...?preChurch?.data,
-          'heroImageUrl': heroImageUrl,
+          'heroImageUrl': normalizedHero,
           'updatedAt': ?expected,
         },
       );
@@ -400,7 +403,7 @@ class FeaturesEditorState extends State<FeaturesEditor> implements FeaturesDomai
   @override
   bool get saving => _saving;
 
-  String get _currentHeroImageUrl => _t['heroImageUrl']!.text.trim();
+  String get _currentHeroImageUrl => normalizeMediaUrlForStorage(_t['heroImageUrl']!.text);
 
   void _reconcilePendingHeroImageUrl() {
     final pending = _pendingHeroImageUrl;
@@ -713,7 +716,9 @@ class FeaturesEditorState extends State<FeaturesEditor> implements FeaturesDomai
       listenable: ctrl,
       builder: (context, _) {
         final url = ctrl.text.trim();
-        final showPreview = url.isNotEmpty && isValidUrl(url, allowPath: false);
+        final normalized = normalizeMediaUrlForStorage(url);
+        final showPreview =
+            normalized.isNotEmpty && (isValidUrl(normalized, allowPath: false) || isRelativeMediaPath(normalized));
         return Padding(
           padding: const EdgeInsets.only(bottom: 10),
           child: Row(
@@ -727,14 +732,16 @@ class FeaturesEditorState extends State<FeaturesEditor> implements FeaturesDomai
                   textDirection: TextDirection.ltr,
                   autovalidateMode: AutovalidateMode.onUserInteraction,
                   validator: (v) {
-                    final s = (v ?? '').trim();
+                    final s = normalizeMediaUrlForStorage(v ?? '');
                     if (s.length > 500) return context.tr('tooLong');
-                    if (s.isNotEmpty && !isValidUrl(s, allowPath: false)) return context.tr('invalidUrl');
+                    if (s.isNotEmpty && !isValidUrl(s, allowPath: false) && !isRelativeMediaPath(s)) {
+                      return context.tr('invalidUrl');
+                    }
                     return null;
                   },
                   decoration: InputDecoration(
                     labelText: context.tr('heroImageUrl'),
-                    hintText: 'https://…',
+                    hintText: '/media/… · https://…',
                     helperText: context.tr('heroImageUrlHint'),
                     helperMaxLines: 3,
                   ),
@@ -754,7 +761,7 @@ class FeaturesEditorState extends State<FeaturesEditor> implements FeaturesDomai
                     border: Border.all(color: context.pal.hairline),
                   ),
                   child: Image.network(
-                    url,
+                    resolveMediaUrl(normalized),
                     fit: BoxFit.cover,
                     errorBuilder: (_, _, _) => Icon(
                       Icons.image_outlined,

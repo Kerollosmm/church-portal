@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart' show kIsWeb, kReleaseMode;
 
 import '../domain/error_privacy.dart';
+import '../domain/media.dart' show kDefaultMediaSiteOrigin;
 
 /// App-wide configuration constants.
 ///
@@ -61,6 +62,12 @@ class AppConfig {
     final k = key.trim();
     return k.isNotEmpty && !k.startsWith('PLACEHOLDER');
   }
+
+  /// Centralized origin for resolving site-hosted `/media/...` paths on non-web
+  /// platforms (Android/iOS). Defaults to Cloudflare Pages; overridable with
+  /// `--dart-define=SITE_ORIGIN=…`.
+  static const String siteOrigin =
+      String.fromEnvironment('SITE_ORIGIN', defaultValue: kDefaultMediaSiteOrigin);
 
   /// Origin the Android app reads static Hosting files from (readings,
   /// today.json). `--dart-define=SITE_ORIGIN=…` points a test APK at the dev

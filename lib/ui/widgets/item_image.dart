@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/l10n.dart';
+import '../../core/media_url.dart';
 import '../../core/theme.dart';
 import '../../data/media_repository.dart';
 import '../../data/url_image_cache.dart';
@@ -128,10 +129,12 @@ class _MediaImageViewState extends State<MediaImageView> {
     });
   }
 
+  String get _resolvedRemoteUrl => resolveMediaUrl(widget.image.url);
+
   @override
   void didUpdateWidget(covariant MediaImageView old) {
     super.didUpdateWidget(old);
-    final retryFailedRemote = widget.image.isRemote && _failedRemoteUrl == widget.image.url;
+    final retryFailedRemote = widget.image.isRemote && _failedRemoteUrl == _resolvedRemoteUrl;
     if (old.image != widget.image ||
         old.loader != widget.loader ||
         old.urlLoader != widget.urlLoader ||
@@ -154,7 +157,7 @@ class _MediaImageViewState extends State<MediaImageView> {
     _timedOut = false;
     _startLoadTimerIfNeeded();
     if (widget.image.isRemote) {
-      _bytes = kIsWeb ? null : (widget.urlLoader ?? UrlImageCache.instance.get)(widget.image.url);
+      _bytes = kIsWeb ? null : (widget.urlLoader ?? UrlImageCache.instance.get)(_resolvedRemoteUrl);
       return;
     }
     final id = widget.image.ownedMediaId;
@@ -164,13 +167,14 @@ class _MediaImageViewState extends State<MediaImageView> {
 
   void _retry() {
     if (widget.image.isRemote) {
+      final url = _resolvedRemoteUrl;
       if (kIsWeb) {
         final provider = _sizedProvider(
-          NetworkImage(widget.image.url, webHtmlElementStrategy: WebHtmlElementStrategy.fallback),
+          NetworkImage(url, webHtmlElementStrategy: WebHtmlElementStrategy.fallback),
         );
         PaintingBinding.instance.imageCache.evict(provider);
       } else {
-        unawaited((widget.urlEvictor ?? UrlImageCache.instance.evict)(widget.image.url));
+        unawaited((widget.urlEvictor ?? UrlImageCache.instance.evict)(url));
       }
     } else {
       final id = widget.image.ownedMediaId;
@@ -253,7 +257,7 @@ class _MediaImageViewState extends State<MediaImageView> {
   Widget _error(BuildContext context, Object error, StackTrace? stack) {
     _cancelLoadTimer();
     if (widget.image.isRemote && !kIsWeb) {
-      unawaited((widget.urlEvictor ?? UrlImageCache.instance.evict)(widget.image.url));
+      unawaited((widget.urlEvictor ?? UrlImageCache.instance.evict)(_resolvedRemoteUrl));
     }
     _notifyError(true);
     return _buildErrorWidget(context);
@@ -280,12 +284,13 @@ class _MediaImageViewState extends State<MediaImageView> {
   Widget build(BuildContext context) {
     if (_timedOut) return _buildErrorWidget(context);
     if (widget.image.isRemote && kIsWeb) {
+      final url = _resolvedRemoteUrl;
       return KeyedSubtree(
-        key: ValueKey('remote-${widget.image.url}-$_retryNonce'),
+        key: ValueKey('remote-$url-$_retryNonce'),
         child: Image(
           image: _sizedProvider(
             // Hosts without CORS headers still display on the web (<img> fallback).
-            NetworkImage(widget.image.url, webHtmlElementStrategy: WebHtmlElementStrategy.fallback),
+            NetworkImage(url, webHtmlElementStrategy: WebHtmlElementStrategy.fallback),
           ),
           key: widget.keyed ? const Key('itemImage') : null,
           fit: widget.fit,
@@ -306,7 +311,7 @@ class _MediaImageViewState extends State<MediaImageView> {
         if (data == null || data.isEmpty) {
           if (snap.connectionState == ConnectionState.done) {
             _cancelLoadTimer();
-            if (widget.image.isRemote) _failedRemoteUrl = widget.image.url;
+            if (widget.image.isRemote) _failedRemoteUrl = _resolvedRemoteUrl;
             _notifyError(true);
             return _buildErrorWidget(context);
           }

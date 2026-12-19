@@ -17,6 +17,7 @@
    `CLOUDFLARE_ACCOUNT_ID` تُنشر نفس الحزمة أيضًا على Cloudflare Pages بالمشروع `maximos-domadios-church`
    (الرابط <https://maximos-domadios-church.pages.dev/>) بالتوازي مع Firebase Hosting
    (`ADR-234`). إن لم تُضبط الأسرار بعد، تتخطى مهام Cloudflare النشر بإشعار دون إفشال المسار.
+   - **روابط وسائط مستقلة عن النطاق (`ADR-236`):** تُحفظ روابط صور الموقع `/media/...` كمسارات نسبية داخل Firestore (وتُوحَّد تلقائيًا عند الحفظ من `/admin`)، ثم تُحوَّل وقت العرض إلى `Uri.base.origin` على الويب وإلى `AppConfig.siteOrigin` (`https://maximos-domadios-church.pages.dev`) على أندرويد/iOS. بعد نشر تحديث `firestore.rules`، يمكن للمالك تشغيل سكربت الترحيل `node tool/normalize_media_urls.mjs --dry-run` ثم `--apply` لتحويل الروابط القديمة (`maximos-domadios-church.web.app/media/` و`firebaseapp.com/media/` و`asafra-church-portal.web.app/media/`) إلى `/media/...`.
 6. تأكد أن تشغيل **Deploy to Firebase and Cloudflare** على `main` أخضر في تبويب Actions.
 
 ممنوع: الدفع مباشرة إلى `main`، و `git push --force`، وتعديل بيانات الإنتاج يدويًا من الكود.
