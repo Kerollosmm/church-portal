@@ -16,6 +16,7 @@ import 'dart:typed_data';
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../domain/media.dart';
+import 'firestore_timeout.dart';
 
 /// A resized + compressed image ready to be stored.
 class EncodedImage {
@@ -111,6 +112,8 @@ class FirestoreMediaRepository implements MediaRepository {
   final Uint8List? Function(Map<String, dynamic>?) decodeDoc;
   final Duration cacheTimeout;
   final Duration serverTimeout;
+  final Duration readTimeout;
+  final Duration writeTimeout;
   final Map<String, DocumentSnapshot<Map<String, dynamic>>> _pageCursors = {};
   Future<({Map<String, List<String>> refs, bool complete})>? _inFlightRefsScan;
   FirestoreMediaRepository(
@@ -119,7 +122,15 @@ class FirestoreMediaRepository implements MediaRepository {
     this.decodeDoc = decodeMediaDoc,
     this.cacheTimeout = mediaCacheReadTimeout,
     this.serverTimeout = mediaServerReadTimeout,
+    this.readTimeout = defaultFirestoreOperationTimeout,
+    this.writeTimeout = defaultFirestoreOperationTimeout,
   });
+
+  Future<T> _txRead<T>(TransactionHandler<T> handler) =>
+      withFirestoreReadTimeout(db.runTransaction<T>(handler), timeout: readTimeout);
+
+  Future<T> _txWrite<T>(TransactionHandler<T> handler) =>
+      withFirestoreWriteTimeout(db.runTransaction<T>(handler), timeout: writeTimeout);
 
   @override
   String get source => MediaSource.inline;
@@ -137,16 +148,19 @@ class FirestoreMediaRepository implements MediaRepository {
     if (validateMediaBytes(img.length) != null) throw const ImageTooLargeException();
     final ref = db.collection('media').doc();
     final hasRef = initialRef != null && initialRef.isNotEmpty;
-    await ref.set({
-      'dataBase64': base64Encode(img.bytes),
-      'contentType': img.contentType,
-      'w': img.w,
-      'h': img.h,
-      'bytes': img.length,
-      'createdAt': FieldValue.serverTimestamp(),
-      'createdBy': actor(),
-      'refs': hasRef ? [initialRef] : const <String>[],
-    });
+    await withFirestoreWriteTimeout(
+      ref.set({
+        'dataBase64': base64Encode(img.bytes),
+        'contentType': img.contentType,
+        'w': img.w,
+        'h': img.h,
+        'bytes': img.length,
+        'createdAt': FieldValue.serverTimestamp(),
+        'createdBy': actor(),
+        'refs': hasRef ? [initialRef] : const <String>[],
+      }),
+      timeout: writeTimeout,
+    );
     MediaCache.instance.put(ref.id, img.bytes);
     return MediaImage(source: MediaSource.inline, mediaId: ref.id, alt: alt, w: img.w, h: img.h);
   }
@@ -172,7 +186,7 @@ class FirestoreMediaRepository implements MediaRepository {
 
   Future<QuerySnapshot<Map<String, dynamic>>?> _getOwnerCollectionOrNull(String col) async {
     try {
-      return await db.collection(col).get();
+      return await withFirestoreReadTimeout(db.collection(col).get(), timeout: readTimeout);
     } on FirebaseException catch (e) {
       if (e.code == 'permission-denied') return null;
       rethrow;
@@ -181,11 +195,17 @@ class FirestoreMediaRepository implements MediaRepository {
 
   Future<({QuerySnapshot<Map<String, dynamic>> snap, bool complete})> _getReadableRevisions() async {
     try {
-      return (snap: await db.collection('admin_revisions').get(), complete: true);
+      return (
+        snap: await withFirestoreReadTimeout(db.collection('admin_revisions').get(), timeout: readTimeout),
+        complete: true,
+      );
     } on FirebaseException catch (e) {
       if (e.code != 'permission-denied') rethrow;
       return (
-        snap: await db.collection('admin_revisions').where('collection', isNotEqualTo: 'donations').get(),
+        snap: await withFirestoreReadTimeout(
+          db.collection('admin_revisions').where('collection', isNotEqualTo: 'donations').get(),
+          timeout: readTimeout,
+        ),
         complete: false,
       );
     }
@@ -201,16 +221,19 @@ class FirestoreMediaRepository implements MediaRepository {
       }
     }
 
-    final colSnapsFuture = Future.wait([
-      for (final col in mediaContentCollections) db.collection(col).get(),
+    late List<QuerySnapshot<Map<String, dynamic>>> colSnaps;
+    late List<QuerySnapshot<Map<String, dynamic>>?> ownerSnaps;
+    late ({QuerySnapshot<Map<String, dynamic>> snap, bool complete}) revRes;
+    await Future.wait([
+      Future.wait([
+        for (final col in mediaContentCollections)
+          withFirestoreReadTimeout(db.collection(col).get(), timeout: readTimeout),
+      ]).then((v) => colSnaps = v),
+      Future.wait([
+        for (final col in ownerMediaContentCollections) _getOwnerCollectionOrNull(col),
+      ]).then((v) => ownerSnaps = v),
+      _getReadableRevisions().then((v) => revRes = v),
     ]);
-    final ownerSnapsFuture = Future.wait([
-      for (final col in ownerMediaContentCollections) _getOwnerCollectionOrNull(col),
-    ]);
-    final revResFuture = _getReadableRevisions();
-    final colSnaps = await colSnapsFuture;
-    final ownerSnaps = await ownerSnapsFuture;
-    final revRes = await revResFuture;
 
     void recordDocs(String col, QuerySnapshot<Map<String, dynamic>> snap) {
       for (final d in snap.docs) {
@@ -254,7 +277,7 @@ class FirestoreMediaRepository implements MediaRepository {
   @override
   Future<void> delete(String mediaId) async {
     final ref = db.doc('media/$mediaId');
-    final needsScan = await db.runTransaction<bool>((tx) async {
+    final needsScan = await _txRead<bool>((tx) async {
       final snap = await tx.get(ref);
       if (!snap.exists) return false;
       final data = snap.data();
@@ -270,7 +293,7 @@ class FirestoreMediaRepository implements MediaRepository {
       throw MediaReferencedException(mediaId);
     }
 
-    await db.runTransaction<void>((tx) async {
+    await _txWrite<void>((tx) async {
       final snap = await tx.get(ref);
       if (!snap.exists) return;
       final data = snap.data();
@@ -319,7 +342,7 @@ class FirestoreMediaRepository implements MediaRepository {
         for (final mediaId in chunk)
           () async {
             final ref = db.doc('media/$mediaId');
-            final outcome = await db.runTransaction<_BatchDeleteOutcome>((tx) async {
+            final outcome = await _txWrite<_BatchDeleteOutcome>((tx) async {
               final snap = await tx.get(ref);
               if (!snap.exists) return _BatchDeleteOutcome.missing;
               final data = snap.data();
@@ -351,7 +374,7 @@ class FirestoreMediaRepository implements MediaRepository {
   @override
   Future<bool> canAddRef(String mediaId, String? docPath) {
     final ref = db.doc('media/$mediaId');
-    return db.runTransaction<bool>((tx) async {
+    return _txRead<bool>((tx) async {
       final snap = await tx.get(ref);
       if (!snap.exists) return true;
       final data = snap.data();
@@ -369,7 +392,7 @@ class FirestoreMediaRepository implements MediaRepository {
   Future<void> addRef(String mediaId, String docPath) async {
     if (docPath.isEmpty) return;
     final ref = db.doc('media/$mediaId');
-    await db.runTransaction<void>((tx) async {
+    await _txWrite<void>((tx) async {
       final snap = await tx.get(ref);
       if (!snap.exists) return;
       final data = snap.data();
@@ -393,7 +416,7 @@ class FirestoreMediaRepository implements MediaRepository {
   @override
   Future<int?> removeRef(String mediaId, String docPath) {
     final ref = db.doc('media/$mediaId');
-    return db.runTransaction<int?>((tx) async {
+    return _txWrite<int?>((tx) async {
       final snap = await tx.get(ref);
       if (!snap.exists) return null;
       final data = snap.data();
@@ -441,7 +464,7 @@ class FirestoreMediaRepository implements MediaRepository {
       for (final mediaId in uniqueIds)
         () async {
           final mediaRef = db.doc('media/$mediaId');
-          final needsScan = await db.runTransaction<bool>((tx) async {
+          final needsScan = await _txWrite<bool>((tx) async {
             final snap = await tx.get(mediaRef);
             if (!snap.exists) return false;
             final data = snap.data();
@@ -488,7 +511,7 @@ class FirestoreMediaRepository implements MediaRepository {
         () async {
           final mediaRef = db.doc('media/$mediaId');
           final committedRefs = committedRefsMap[mediaId] ?? const <String>[];
-          final didDelete = await db.runTransaction<bool>((tx) async {
+          final didDelete = await _txWrite<bool>((tx) async {
             final snap = await tx.get(mediaRef);
             if (!snap.exists) return false;
             final data = snap.data();
@@ -573,7 +596,7 @@ class FirestoreMediaRepository implements MediaRepository {
       throw MediaRefLimitException(mediaId);
     }
     final ref = db.doc('media/$mediaId');
-    await db.runTransaction<void>((tx) async {
+    await _txWrite<void>((tx) async {
       final snap = await tx.get(ref);
       if (!snap.exists) return;
       tx.update(ref, {'refs': deduped});
@@ -592,12 +615,13 @@ class FirestoreMediaRepository implements MediaRepository {
         .orderBy('createdAt', descending: true)
         .limit(pageSize + 1);
     if (startAfterId != null && startAfterId.isNotEmpty) {
-      final cursor = _pageCursors[startAfterId] ?? await db.doc('media/$startAfterId').get();
+      final DocumentSnapshot<Map<String, dynamic>> cursor = _pageCursors[startAfterId] ??
+          await withFirestoreReadTimeout(db.doc('media/$startAfterId').get(), timeout: readTimeout);
       if (cursor.exists) {
         q = q.startAfterDocument(cursor);
       }
     }
-    final snap = await q.get();
+    final snap = await withFirestoreReadTimeout(q.get(), timeout: readTimeout);
     final docs = snap.docs;
     final hasMore = docs.length > pageSize;
     final pageDocs = hasMore ? docs.sublist(0, pageSize) : docs;
@@ -794,8 +818,18 @@ class ReadOnlyMediaRepository implements MediaRepository {
 MediaRepository createPublicMediaRepository(FirebaseFirestore db) => ReadOnlyMediaRepository(db);
 
 /// Writable admin media backend.
-MediaRepository createMediaRepository(FirebaseFirestore db, String Function() actor) =>
-    FirestoreMediaRepository(db, actor);
+MediaRepository createMediaRepository(
+  FirebaseFirestore db,
+  String Function() actor, {
+  Duration readTimeout = defaultFirestoreOperationTimeout,
+  Duration writeTimeout = defaultFirestoreOperationTimeout,
+}) =>
+    FirestoreMediaRepository(
+      db,
+      actor,
+      readTimeout: readTimeout,
+      writeTimeout: writeTimeout,
+    );
 
 class ImageTooLargeException implements Exception {
   const ImageTooLargeException();
