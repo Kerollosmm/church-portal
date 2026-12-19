@@ -126,26 +126,26 @@ abstract class AdminBackend {
     return ta is DateTime ? -1 : (tb is DateTime ? 1 : 0);
   }
 
-  /// Watches up to [limit] non-deleted documents of [collection] ordered
-  /// newest-first by `createdAt`. Defaults to a client-side filter/slice of
-  /// [watch] so test fakes only need to implement [watch].
+  /// Watches up to [limit] documents of [collection] ordered newest-first by
+  /// `createdAt` (including soft-deleted docs so legacy documents omitting
+  /// `deletedAt` are never excluded by Firestore's `isNull: true` filter;
+  /// callers filter soft-deleted items client-side). Defaults to sorting and
+  /// slicing [watch] so test fakes only need to implement [watch].
   Stream<List<AdminDoc>> watchLatest(String collection, {int limit = 50}) =>
       watch(collection).map((docs) {
-        final active = [
-          for (final d in docs)
-            if (d.data['deletedAt'] == null) d,
-        ]..sort(_compareCreatedAtDesc);
-        return active.length <= limit ? active : active.sublist(0, limit);
+        final sorted = List<AdminDoc>.of(docs)..sort(_compareCreatedAtDesc);
+        return sorted.length <= limit ? sorted : sorted.sublist(0, limit);
       });
 
-  /// Watches up to [limit] open (`new` or `contacted`), non-deleted
-  /// `contact_messages` ordered newest-first by `createdAt`. Defaults to
-  /// filtering [watch] so test fakes only need to implement [watch].
+  /// Watches up to [limit] open (`new` or `contacted`) `contact_messages`
+  /// ordered newest-first by `createdAt` (including soft-deleted docs; callers
+  /// filter soft-deleted items client-side). Defaults to filtering [watch] so
+  /// test fakes only need to implement [watch].
   Stream<List<AdminDoc>> watchOpenMessages({int limit = 100}) =>
       watch('contact_messages').map((docs) {
         final open = [
           for (final d in docs)
-            if (d.data['deletedAt'] == null && messageIsOpen(d.data)) d,
+            if (messageIsOpen(d.data)) d,
         ]..sort(_compareCreatedAtDesc);
         return open.length <= limit ? open : open.sublist(0, limit);
       });
@@ -497,7 +497,6 @@ class AdminRepository implements AdminBackend {
   @override
   Stream<List<AdminDoc>> watchLatest(String collection, {int limit = 50}) => db
       .collection(collection)
-      .where('deletedAt', isNull: true)
       .orderBy('createdAt', descending: true)
       .limit(limit)
       .snapshots()
@@ -506,7 +505,6 @@ class AdminRepository implements AdminBackend {
   @override
   Stream<List<AdminDoc>> watchOpenMessages({int limit = 100}) => db
       .collection('contact_messages')
-      .where('deletedAt', isNull: true)
       .where('status', whereIn: const [MessageStatus.newMsg, MessageStatus.contacted])
       .orderBy('createdAt', descending: true)
       .limit(limit)
