@@ -35,6 +35,7 @@ import 'features_editor.dart';
 import 'notifications_admin.dart';
 import 'season_preset_admin.dart';
 import 'session_policy.dart';
+import 'session_policy_stub.dart' if (dart.library.js_interop) 'session_policy_web.dart' as focus_impl;
 import 'unsaved_guard.dart';
 
 const _rememberMePrefKey = 'admin_remember_me';
@@ -74,19 +75,22 @@ final adminRepositoryProvider = Provider.autoDispose<AdminRepository?>((ref) {
 const IconData _kLogoutRtlIcon = IconData(0xe3b3, fontFamily: 'MaterialIcons', matchTextDirection: true);
 
 class AdminPage extends ConsumerStatefulWidget {
-  const AdminPage({super.key});
+  final DateTime Function()? now;
+  const AdminPage({super.key, this.now});
 
   @override
   ConsumerState<AdminPage> createState() => _AdminPageState();
 }
 
-class _AdminPageState extends ConsumerState<AdminPage> {
+class _AdminPageState extends ConsumerState<AdminPage> with WidgetsBindingObserver {
   bool _rememberMe = false;
   AdminRepository? _repo;
   Stream<User?>? _authStream;
   String? _accessUid;
   Stream<AdminAccess> Function()? _watchAccess;
   Stream<AdminAccess> Function()? _retryWatchAccess;
+  AdminTokenRefresher? _tokenRefresher;
+  VoidCallback? _removeFocusListener;
   VoidCallback? _onSignOut;
   bool _hadAuthenticatedUser = false;
   bool _popScheduled = false;
@@ -95,7 +99,36 @@ class _AdminPageState extends ConsumerState<AdminPage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _removeFocusListener = focus_impl.addWindowFocusListener(_onResume);
     _loadRememberMe();
+  }
+
+  @override
+  void dispose() {
+    _stopTokenRefresher();
+    WidgetsBinding.instance.removeObserver(this);
+    _removeFocusListener?.call();
+    _removeFocusListener = null;
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _onResume();
+    }
+  }
+
+  void _onResume() {
+    if (!_signingOut) {
+      _tokenRefresher?.onResume();
+    }
+  }
+
+  void _stopTokenRefresher() {
+    _tokenRefresher?.dispose();
+    _tokenRefresher = null;
   }
 
   void _schedulePopAboveAdmin() {
@@ -117,12 +150,22 @@ class _AdminPageState extends ConsumerState<AdminPage> {
 
   void _syncUser(AdminRepository repo, String uid) {
     if (_accessUid == uid && _watchAccess != null) return;
+    _stopTokenRefresher();
     _accessUid = uid;
     _watchAccess = () => repo.accessChanges(uid);
     _retryWatchAccess = () => repo.accessChanges(uid, forceRefreshToken: true);
+    _tokenRefresher = AdminTokenRefresher(
+      refreshToken: () async {
+        final current = repo.auth.currentUser;
+        if (current == null || current.uid != uid) return;
+        await current.getIdToken(true).timeout(AdminTokenRefresher.defaultTimeout);
+      },
+      now: widget.now,
+    )..start();
   }
 
   void _clearUser() {
+    _stopTokenRefresher();
     _accessUid = null;
     _watchAccess = null;
     _retryWatchAccess = null;

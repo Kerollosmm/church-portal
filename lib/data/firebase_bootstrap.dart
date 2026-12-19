@@ -25,29 +25,33 @@ bool isAppCheckConfigured({
 }) =>
     !isWeb || debug || AppConfig.isUsableSiteKey(siteKey);
 
-/// Default on-disk Firestore cache size threshold on web (40 MB).
-const int kFirestoreCacheSizeBytes = 40 * 1024 * 1024;
-
 /// On-disk Firestore cache size threshold on native platforms (100 MB).
 const int kNativeFirestoreCacheSizeBytes = 100 * 1024 * 1024;
 
 /// Firestore [Settings] for the current platform.
 ///
-/// On web (`isWeb == true`), enables multi-tab IndexedDB synchronization via
-/// [WebPersistentMultipleTabManager] so concurrent tabs on the same origin
-/// (e.g. a public route alongside `/admin`, multiple `/admin` tabs, PWA + tab,
-/// or fast reloads across `pagehide`) share the persistence lease instead of
-/// failing with `failed-precondition` and poisoning the JS SDK `AsyncQueue`
-/// (`b815`, Sentry `CHURCH-PORTAL-A/B/C/D/E/G/K`).
+/// On web (`isWeb == true`), uses in-memory caching (`persistenceEnabled: false`,
+/// `MemoryLocalCache` in `cloud_firestore_web`) rather than IndexedDB persistence.
+/// Multi-tab IndexedDB persistence (`WebPersistentMultipleTabManager`) relies on
+/// cross-tab primary-lease election (`IndexedDbPersistence` + `localStorage`),
+/// which under Chrome/Safari background-tab throttling or concurrent tab opens
+/// throws `FirebaseError [firestore/unavailable] Failed to obtain primary lease`
+/// and stalls public and `/admin` page loads for 10–17 seconds. With
+/// `MemoryLocalCache`, every web tab connects directly without lease contention
+/// while preserving in-session query/media caching and bundled seed offline
+/// fallback (`SeedRepository` / `guardSeeded`).
 ///
-/// On native platforms (`isWeb == false`), raises persistence cache to
-/// [kNativeFirestoreCacheSizeBytes] (100 MB) and keeps
-/// [Settings.webPersistentTabManager] `null` so Android/iOS stay native.
-Settings firestoreSettings({required bool isWeb}) => Settings(
-      persistenceEnabled: true,
-      cacheSizeBytes: isWeb ? kFirestoreCacheSizeBytes : kNativeFirestoreCacheSizeBytes,
-      webPersistentTabManager: isWeb ? const WebPersistentMultipleTabManager() : null,
-    );
+/// On native platforms (`isWeb == false`), enables on-disk persistence with a
+/// [kNativeFirestoreCacheSizeBytes] (100 MB) cache and keeps
+/// [Settings.webPersistentTabManager] `null`.
+Settings firestoreSettings({required bool isWeb}) => isWeb
+    ? const Settings(
+        persistenceEnabled: false,
+      )
+    : const Settings(
+        persistenceEnabled: true,
+        cacheSizeBytes: kNativeFirestoreCacheSizeBytes,
+      );
 
 const _deferredAuthInteropTokens = <String>[
   'firebase_auth',

@@ -143,9 +143,100 @@ extension AdminRepositoryAccessExt on AdminRepository {
       ).stream;
 }
 
+/// Proactively refreshes the signed-in admin's Firebase Auth ID token on
+/// tab focus / visibility resume and periodically before Firebase's 60-minute
+/// expiry so idle or backgrounded `/admin` sessions do not hit stale-token
+/// `permission-denied` / `unauthenticated` errors.
+class AdminTokenRefresher {
+  static const defaultRefreshInterval = Duration(minutes: 45);
+  static const defaultMinResumeInterval = Duration(minutes: 5);
+  static const defaultErrorCooldown = Duration(seconds: 60);
+  static const defaultTimeout = Duration(seconds: 15);
+
+  final Future<void> Function() refreshToken;
+  final DateTime Function() _now;
+  final Duration refreshInterval;
+  final Duration minResumeInterval;
+  final Duration errorCooldown;
+
+  DateTime _lastRefreshAt;
+  DateTime? _lastErrorAt;
+  Timer? _timer;
+  bool _started = false;
+  bool _inFlight = false;
+  bool _disposed = false;
+
+  AdminTokenRefresher({
+    required this.refreshToken,
+    DateTime Function()? now,
+    this.refreshInterval = defaultRefreshInterval,
+    this.minResumeInterval = defaultMinResumeInterval,
+    this.errorCooldown = defaultErrorCooldown,
+  })  : _now = now ?? DateTime.now,
+        _lastRefreshAt = (now ?? DateTime.now)();
+
+  void start() {
+    if (_disposed || _started) return;
+    _started = true;
+    _lastRefreshAt = _now();
+    _scheduleNext();
+  }
+
+  /// Triggers a silent refresh when returning to the tab/app if enough time
+  /// has passed since the last successful refresh (and outside error backoff).
+  void onResume() {
+    if (_disposed || !_started || _inFlight) return;
+    final now = _now();
+    final sinceRefresh = now.difference(_lastRefreshAt);
+    if (!sinceRefresh.isNegative && sinceRefresh < minResumeInterval) return;
+    final lastErr = _lastErrorAt;
+    if (lastErr != null) {
+      final sinceErr = now.difference(lastErr);
+      if (!sinceErr.isNegative && sinceErr < errorCooldown) return;
+    }
+    unawaited(_refresh());
+  }
+
+  void _scheduleNext() {
+    _timer?.cancel();
+    if (_disposed || !_started) return;
+    _timer = Timer(refreshInterval, () {
+      if (!_disposed && _started) unawaited(_refresh());
+    });
+  }
+
+  Future<void> _refresh() async {
+    if (_disposed || _inFlight) return;
+    _inFlight = true;
+    try {
+      await refreshToken();
+      if (!_disposed) {
+        _lastRefreshAt = _now();
+        _lastErrorAt = null;
+        _scheduleNext();
+      }
+    } catch (_) {
+      if (!_disposed) {
+        _lastErrorAt = _now();
+        _scheduleNext();
+      }
+    } finally {
+      _inFlight = false;
+    }
+  }
+
+  void dispose() {
+    _disposed = true;
+    _started = false;
+    _timer?.cancel();
+    _timer = null;
+  }
+}
+
 class _AdminAccessWatcher {
   static const _retryDelays = [Duration(milliseconds: 400), Duration(milliseconds: 800)];
   static const _timeout = Duration(seconds: 15);
+  static const _postSnapshotMaxAuthRetries = 1;
 
   final AdminRepository _repo;
   final String _uid;
@@ -158,6 +249,7 @@ class _AdminAccessWatcher {
   bool _refreshToken;
   bool _hasServerSnapshot = false;
   int _attempt = 0;
+  int _postSnapshotAuthRetries = 0;
 
   _AdminAccessWatcher(this._repo, this._uid, {required bool forceRefreshToken})
       : _refreshToken = forceRefreshToken {
@@ -200,6 +292,14 @@ class _AdminAccessWatcher {
     }
   }
 
+  void _handleStartTokenError(Object err, StackTrace st) {
+    if (!_hasServerSnapshot) {
+      _handleInitialError(err, st);
+      return;
+    }
+    _controller.addError(err, st);
+  }
+
   Future<void> _start() async {
     if (_closed) return;
     try {
@@ -209,18 +309,20 @@ class _AdminAccessWatcher {
         _tokenReady = true;
       }
     } catch (err, st) {
-      _handleInitialError(err, st);
+      _handleStartTokenError(err, st);
       return;
     }
 
-    _initialTimeout = Timer(_timeout, () {
-      if (!_hasServerSnapshot && !_closed) {
-        _handleInitialError(
-          TimeoutException('Timed out waiting for server access snapshot'),
-          StackTrace.current,
-        );
-      }
-    });
+    if (!_hasServerSnapshot) {
+      _initialTimeout = Timer(_timeout, () {
+        if (!_hasServerSnapshot && !_closed) {
+          _handleInitialError(
+            TimeoutException('Timed out waiting for server access snapshot'),
+            StackTrace.current,
+          );
+        }
+      });
+    }
 
     _sub = _repo.db.doc('admins/$_uid').snapshots(includeMetadataChanges: true).listen(
       _onSnapshot,
@@ -238,6 +340,9 @@ class _AdminAccessWatcher {
     } else if (!d.exists && d.metadata.isFromCache) {
       return;
     }
+    if (!d.metadata.isFromCache) {
+      _postSnapshotAuthRetries = 0;
+    }
     _controller.add(
       d.exists
           ? evaluateAdminAccess(normalizeDoc(d.data()), DateTime.now().toUtc())
@@ -249,8 +354,16 @@ class _AdminAccessWatcher {
     if (_closed) return;
     if (!_hasServerSnapshot) {
       _handleInitialError(err, st);
-    } else {
-      _controller.addError(err, st);
+      return;
     }
+    if (isAdminAuthError(err) && _postSnapshotAuthRetries < _postSnapshotMaxAuthRetries) {
+      _postSnapshotAuthRetries++;
+      _cleanup();
+      _tokenReady = false;
+      _refreshToken = true;
+      unawaited(_start());
+      return;
+    }
+    _controller.addError(err, st);
   }
 }
