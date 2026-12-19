@@ -161,6 +161,7 @@ class _FeaturesScreenState extends State<FeaturesScreen> {
         required reverting,
         required onRevert,
         required onSave,
+        required onClean,
       }) {
         if (_editorKey != editorKey) {
           _editorKey = editorKey;
@@ -184,13 +185,21 @@ class _FeaturesScreenState extends State<FeaturesScreen> {
           onRevert: onRevert,
           onSave: onSave,
           onSaveHeroImage: _saveHeroImageUrl,
-          onClean: _reconcileChurchDoc,
+          onClean: () {
+            _reconcileChurchDoc();
+            onClean();
+          },
           onOpen: widget.onOpen,
         );
       },
     );
   }
 }
+
+/// Returns [next] with custom theme colors auto-corrected for contrast (ADR-025),
+/// matching the exact payload persisted by [featuresSaveWrites].
+FeatureSettings normalizeFeaturesForSave(FeatureSettings next) =>
+    next.copyWith(occasions: next.occasions.withReadableCustom());
 
 /// The writes that save [next] over the [stored] settings/features document:
 /// everything else first, then `pageHeaders`, `occasions`, and `themeColors`
@@ -206,7 +215,7 @@ List<Map<String, dynamic>> featuresSaveWrites(
   Set<String>? allowedKeys,
 }) {
   // Colour edits are stored auto-corrected for contrast (ADR-025).
-  final base = next.copyWith(occasions: next.occasions.withReadableCustom()).toMap();
+  final base = normalizeFeaturesForSave(next).toMap();
   final headers = base.remove('pageHeaders');
   // Occasion themes: their own writes (like pageHeaders), and
   // only once they differ from the default or are already stored.

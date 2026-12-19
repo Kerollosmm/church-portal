@@ -99,6 +99,10 @@ class DocEditor extends StatefulWidget {
   /// Persists the collected values. Throwing shows "save failed".
   final Future<void> Function(Map<String, dynamic> data) onSave;
 
+  /// Optional callback invoked when the editor returns to a clean state
+  /// (after discard/reset or a completed/no-op save).
+  final VoidCallback? onClean;
+
   /// Optional variant of [onSave] returning the saved document ID (so newly
   /// created documents can attach `media/{id}.refs` right after creation).
   final Future<String?> Function(Map<String, dynamic> data)? onSaveWithId;
@@ -208,6 +212,7 @@ class DocEditor extends StatefulWidget {
     this.help = '',
     required this.fields,
     required this.onSave,
+    this.onClean,
     this.onSaveWithId,
     this.onSaveFresh,
     this.onSaveFreshBatch,
@@ -1938,6 +1943,7 @@ class DocEditorState extends State<DocEditor> {
     if (payload.isEmpty && !_hasPendingUploads && !_seasonWorkspaceDirty) {
       targetMessenger()?.showSnackBar(SnackBar(content: Text(context.tr('noChanges'))));
       setState(() => _dirty = false);
+      widget.onClean?.call();
       if (willPop()) nav.pop();
       return true;
     }
@@ -2275,6 +2281,8 @@ class DocEditorState extends State<DocEditor> {
       if (_pendingReset) {
         _pendingReset = false;
         _resetToInitial();
+      } else if (!_dirty) {
+        widget.onClean?.call();
       }
       // The admin may have closed the editor while the write was pending:
       // only pop if this editor is still the top route.
@@ -2547,6 +2555,7 @@ class DocEditorState extends State<DocEditor> {
       _initializing = false;
     }
     setState(() => _dirty = false);
+    widget.onClean?.call();
   }
 
   Future<void> _handleCancel() async {

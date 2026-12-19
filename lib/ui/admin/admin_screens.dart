@@ -1110,6 +1110,9 @@ class _ChurchInfoScreenState extends State<ChurchInfoScreen> {
               // inside DocEditor, before its diff, confirmation and revision.
               transformSaveData: identical(widget.doc, todaySettingsDoc) ? todaySaveWithStagedLiveCleared : null,
               onSave: (data) => widget.repo.saveDoc(widget.doc.path, data),
+              onClean: () {
+                if (mounted) setState(() {});
+              },
               onSaveFresh: (data, expectedUpdatedAt) => widget.repo.saveDocFresh(
                 widget.doc.path,
                 data,

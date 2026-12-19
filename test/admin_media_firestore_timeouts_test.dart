@@ -862,6 +862,7 @@ void main() {
               required reverting,
               required onRevert,
               required onSave,
+              required onClean,
             }) =>
                 _StubFeaturesEditor(
               key: editorKey,
