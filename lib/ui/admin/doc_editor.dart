@@ -38,6 +38,7 @@ import '../../domain/revisions.dart';
 import '../../domain/rules.dart' show normalizeDigits, toArabicDigits;
 import '../../domain/schedule.dart' show liturgiesHiddenBy;
 import '../../domain/season_preset.dart';
+import '../../domain/season_schedule_templates.dart';
 import '../../domain/time_format.dart';
 import '../../domain/today.dart' show DayEvent;
 import '../widgets/item_image.dart';
@@ -52,6 +53,7 @@ import 'page_preview.dart';
 import 'save_diff.dart';
 import 'screen_header.dart';
 import 'season_behavior_panel.dart';
+import 'season_program_panel.dart';
 import 'state_switch.dart';
 import 'unsaved_bar.dart';
 import 'unsaved_guard.dart';
@@ -324,6 +326,9 @@ class DocEditorState extends State<DocEditor> {
   TextEditingController? _wsLiveUrl;
   String _wsInitialLiveUrl = '';
   String? _wsLiveUrlError;
+  List<SeasonPrayerDraft> _wsProgramInitial = const [];
+  List<SeasonPrayerDraft> _wsProgramDrafts = const [];
+  String? _wsProgramError;
 
   bool get _isSeasonWorkspace => widget.def?.name == 'seasons' && widget.repo != null;
   DateTime _wsNow() => (widget.now ?? DateTime.now)();
@@ -705,9 +710,25 @@ class DocEditorState extends State<DocEditor> {
     }
     _wsInitialOptions = Set.of(_wsOptions);
     _wsLiveUrl = _ctrl(_wsInitialLiveUrl);
+    _loadSeasonProgramDrafts(key);
   }
 
+  void _loadSeasonProgramDrafts(String key) {
+    final loaded = [for (final d in widget.linkedServices) if (!isSoftDeleted(d.data) && d.data['seasonKey'] == key) SeasonPrayerDraft.fromDoc(d.id, d.data)]..sort((a, b) => a.order.compareTo(b.order));
+    _wsProgramInitial = loaded;
+    _wsProgramDrafts = List.of(loaded);
+    _wsProgramError = null;
+  }
+
+  List<AdminDoc> _stagedSeasonServices(String key) => [
+    for (final d in widget.linkedServices) if (!isSoftDeleted(d.data) && d.data['seasonKey'] != key) d,
+    for (var i = 0; i < _wsProgramDrafts.length; i++) AdminDoc(_wsProgramDrafts[i].docId ?? _wsProgramDrafts[i].uid, _wsProgramDrafts[i].toFirestoreMap(SeasonWriteContext(seasonKey: key, order: (i + 1) * 10, isCreate: _wsProgramDrafts[i].docId == null))),
+  ];
+
   void _applySeasonWorkspaceDefaults(String key) {
+    if (isNew && !hasSeasonProgramChanges(_wsProgramInitial, _wsProgramDrafts)) {
+      _loadSeasonProgramDrafts(key);
+    }
     final defaults = PresetRequest.workspaceDefaultsFor(key, seasonTheme: _liveFeatures.occasions.themeForSeason(key));
     for (final opt in const [
       PresetOption.replaceRegular,
@@ -743,7 +764,7 @@ class DocEditorState extends State<DocEditor> {
 
   DateTime? _workspaceLiveEnd(Season season) {
     if ((_wsLiveUrl?.text.trim() ?? '').isEmpty) return null;
-    final liturgies = [for (final d in widget.linkedServices) if (!isSoftDeleted(d.data)) Liturgy.fromMap(d.id, d.data)];
+    final liturgies = [for (final d in _stagedSeasonServices(season.key)) Liturgy.fromMap(d.id, d.data)];
     return presetLiveEnd(season: season, liturgies: liturgies, now: _wsNow());
   }
 
@@ -767,9 +788,17 @@ class DocEditorState extends State<DocEditor> {
     }
   }
 
+  Widget _buildSeasonProgramPanel(BuildContext context) {
+    final draft = _draftSeason(collect());
+    return SeasonProgramPanel(
+      seasonKey: draft.key, startsAt: draft.startsAt, endsAt: draft.endsAt, now: _wsNow(),
+      items: _wsProgramDrafts, busy: _saving, errorText: _wsProgramError,
+      onChanged: (next) => setState(() { _wsProgramDrafts = next; _wsProgramError = null; _dirty = _computeDirty; }),
+    );
+  }
+
   Widget _buildSeasonBehaviorPanel(BuildContext context) {
     final key = '${_values['key'] ?? ''}';
-    final linkedCount = widget.linkedServices.where((s) => !isSoftDeleted(s.data) && s.data['seasonKey'] == key).length;
     return SeasonBehaviorPanel(
       config: SeasonBehaviorConfig(
         seasonKey: key,
@@ -777,7 +806,7 @@ class DocEditorState extends State<DocEditor> {
         options: _wsOptions,
         features: _liveFeatures,
         now: _wsNow(),
-        linkedServiceCount: linkedCount,
+        linkedServiceCount: _wsProgramDrafts.length,
         pdfUrlController: _text['attachmentUrl'] ??= _ctrl(''),
         liveUrlController: _wsLiveUrl ??= _ctrl(''),
         busy: _saving,
@@ -802,7 +831,7 @@ class DocEditorState extends State<DocEditor> {
           context,
           draftSeason: draft,
           existingSeasons: widget.existingDocs,
-          linkedServices: widget.linkedServices,
+          linkedServices: _stagedSeasonServices(draft.key),
           features: _liveFeatures,
           request: _workspaceRequest(data),
           liveEnd: _workspaceLiveEnd(draft),
@@ -915,10 +944,13 @@ class DocEditorState extends State<DocEditor> {
     _pendingFocusSteps = 0;
   }
 
+  bool get _seasonProgramDirty => _isSeasonWorkspace && hasSeasonProgramChanges(_wsProgramInitial, _wsProgramDrafts);
+
   bool get _seasonWorkspaceDirty {
     if (!_isSeasonWorkspace) return false;
     final live = _wsLiveUrl?.text.trim() ?? '';
-    return _wsOptions.length != _wsInitialOptions.length ||
+    return _seasonProgramDirty ||
+        _wsOptions.length != _wsInitialOptions.length ||
         !_wsOptions.containsAll(_wsInitialOptions) ||
         live != _wsInitialLiveUrl;
   }
@@ -1800,6 +1832,12 @@ class DocEditorState extends State<DocEditor> {
         return false;
       }
       if (_wsLiveUrlError != null) setState(() => _wsLiveUrlError = null);
+      final progErr = validateSeasonProgram(_wsProgramDrafts);
+      if (progErr != null) {
+        setState(() => _wsProgramError = context.tr(progErr.errorKey, {'row': '${progErr.rowIndex + 1}'}));
+        return false;
+      }
+      if (_wsProgramError != null) setState(() => _wsProgramError = null);
     }
     // Payload-aware transform (e.g. Today clearing a staged live copy): run
     // it before the payload diff, the confirmation and revision capture
@@ -2021,6 +2059,12 @@ class DocEditorState extends State<DocEditor> {
         _initialValues = {..._initialValues, ...payload};
         _wsInitialOptions = Set.of(_wsOptions);
         _wsInitialLiveUrl = _wsLiveUrl?.text.trim() ?? '';
+        if (_seasonProgramDirty) {
+          final plan = buildSeasonProgramBatch(SeasonProgramBatchRequest(initial: _wsProgramInitial, current: _wsProgramDrafts, seasonKey: draft.key, idPrefix: 'sp_${targetId}_${_wsNow().millisecondsSinceEpoch}'));
+          await batchWriteChunked(widget.repo!, updates: plan.updates, deletes: plan.deletes);
+          _wsProgramInitial = plan.committed;
+          _wsProgramDrafts = List.of(plan.committed);
+        }
         await attachCommittedChunkRefs();
         if (blocked && mounted) {
           targetMessenger()?.showSnackBar(SnackBar(content: Text(context.tr('wsOtherPresetWarn'))));
@@ -4619,6 +4663,7 @@ class DocEditorState extends State<DocEditor> {
                             _isShown(f, _values) &&
                             !(_isSeasonWorkspace && f.key == 'replacesRegular'))
                           Padding(padding: const EdgeInsets.only(bottom: 12), child: _field(f)),
+                      if (_isSeasonWorkspace && _hasInitialValues) _buildSeasonProgramPanel(context),
                       if (_isSeasonWorkspace && _hasInitialValues) _buildSeasonBehaviorPanel(context),
                       if (widget.def?.name == 'facilities' && _hasInitialValues)
                         _facilityEmptyDetailHintBanner(context),
