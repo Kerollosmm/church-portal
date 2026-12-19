@@ -208,7 +208,6 @@ void main() {
             data: {
               'key': 'holy_week',
               'nameAr': 'أسبوع الآلام',
-              'replacesRegular': false,
               'startsAt': CairoTime.at(2027, 4, 25).toUtc(),
               'endsAt': CairoTime.at(2027, 5, 1, 18 * 60).toUtc(),
             },
@@ -228,6 +227,8 @@ void main() {
       expect(_text(tester, 'startsAt'), '2027-04-26 18:30');
       expect(find.text('26 Apr 2027, 06:30 PM'), findsOneWidget);
       await tester.tap(find.byKey(const Key('editor-save')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('seasonReplaceGuardrailConfirm')));
       await tester.pumpAndSettle();
       expect(saved?['startsAt'], isA<DateTime>());
       expect(saved?['startsAt'], CairoTime.at(2027, 4, 26, 18 * 60 + 30).toUtc());
@@ -495,7 +496,7 @@ void main() {
           fields: def.fields,
           def: def,
           popOnSave: false,
-          data: const {'key': 'nativity', 'nameAr': 'صوم الميلاد', 'replacesRegular': false},
+          data: const {'key': 'nativity', 'nameAr': 'صوم الميلاد'},
           onSave: (d) async => saved = {...?saved, ...d},
         ),
         locale: const Locale('ar'),
@@ -516,6 +517,8 @@ void main() {
       expect(find.textContaining('08:00 م'), findsWidgets);
 
       await tester.tap(find.byKey(const Key('editor-save')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('seasonReplaceGuardrailConfirm')));
       await tester.pumpAndSettle();
       expect(saved?['startsAt'], DateTime.utc(2027, 1, 6, 18, 0));
       expect(saved?['endsAt'], DateTime.utc(2027, 1, 7, 18, 0));
