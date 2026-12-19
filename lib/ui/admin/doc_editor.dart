@@ -5,6 +5,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/l10n.dart';
+import '../../core/media_url.dart';
 import '../../core/theme.dart';
 import '../../data/admin_repository.dart';
 import '../../data/error_reporting.dart';
@@ -941,7 +942,12 @@ class DocEditorState extends State<DocEditor> {
   static const _rowSep = '\u001f';
 
   /// [FieldDef.encodedRows]: sub-field values in order, joined by U+001F.
-  static String _encodeRow(FieldDef f, Map<String, dynamic> row) => encodeRowFields(f, row, _rowSep);
+  static String _encodeRow(FieldDef f, Map<String, dynamic> row) {
+    if (f.key == 'blocks' && row['type'] == BlockTypes.image && row['imageUrl'] is String) {
+      row = {...row, 'imageUrl': normalizeMediaUrlForStorage(row['imageUrl'] as String)};
+    }
+    return encodeRowFields(f, row, _rowSep);
+  }
 
   static Map<String, dynamic> _decodeRow(FieldDef f, String s) {
     final parts = s.split(_rowSep);
@@ -1183,9 +1189,13 @@ class DocEditorState extends State<DocEditor> {
     if (_pending.containsKey(key)) return {'source': MediaSource.inline, 'pending': true, if (alt.isNotEmpty) 'alt': alt};
     final raw = _values[key];
     final img = MediaImage.fromMap(raw);
-    if (img != null) return img.copyWith(alt: alt).toMap();
+    if (img != null) {
+      final normalizedUrl = img.isRemote ? normalizeMediaUrlForStorage(img.url) : img.url;
+      return img.copyWith(url: normalizedUrl, alt: alt).toMap();
+    }
     if (raw is Map && raw['url'] is String && (raw['url'] as String).trim().isNotEmpty) {
-      return {...Map<String, dynamic>.from(raw), if (alt.isNotEmpty) 'alt': alt};
+      final normalizedUrl = normalizeMediaUrlForStorage(raw['url'] as String);
+      return {...Map<String, dynamic>.from(raw), 'url': normalizedUrl, if (alt.isNotEmpty) 'alt': alt};
     }
     return null;
   }
@@ -3373,7 +3383,7 @@ class DocEditorState extends State<DocEditor> {
     final url = await showDialog<String>(context: context, builder: (_) => const _ImageUrlDialog(initial: ''));
     if (url == null || !mounted || epoch != _resetEpoch) return;
     setState(() {
-      _gallery[f.key]!.add(_GalleryEntry(MediaImage.url(url), null, _ctrl('')));
+      _gallery[f.key]!.add(_GalleryEntry(MediaImage.url(normalizeMediaUrlForStorage(url)), null, _ctrl('')));
       _dirty = _computeDirty;
     });
   }
@@ -3437,7 +3447,7 @@ class DocEditorState extends State<DocEditor> {
     if (url == null || !mounted || epoch != _resetEpoch) return;
     setState(() {
       _pending.remove(f.key);
-      _values[f.key] = MediaImage.url(url).toMap();
+      _values[f.key] = MediaImage.url(normalizeMediaUrlForStorage(url)).toMap();
       _dirty = _computeDirty;
     });
   }
@@ -4950,7 +4960,9 @@ class _ImageUrlDialogState extends State<_ImageUrlDialog> {
   }
 
   void _ok() {
-    if (_formKey.currentState!.validate()) Navigator.pop(context, _ctrl.text.trim());
+    if (_formKey.currentState!.validate()) {
+      Navigator.pop(context, normalizeMediaUrlForStorage(_ctrl.text));
+    }
   }
 
   @override
@@ -4964,8 +4976,9 @@ class _ImageUrlDialogState extends State<_ImageUrlDialog> {
             autofocus: true,
             textDirection: TextDirection.ltr,
             keyboardType: TextInputType.url,
-            decoration: InputDecoration(labelText: context.tr('imageUrlLabel'), hintText: 'https://…'),
-            validator: (v) => isValidImageUrl(v ?? '') ? null : context.tr('invalidUrl'),
+            decoration: InputDecoration(labelText: context.tr('imageUrlLabel'), hintText: '/media/… · https://…'),
+            validator: (v) =>
+                isValidImageUrl(normalizeMediaUrlForStorage(v ?? '')) ? null : context.tr('invalidUrl'),
             onFieldSubmitted: (_) => _ok(),
           ),
         ),
@@ -4989,7 +5002,9 @@ class _GalleryEntry {
   Map<String, dynamic> collect() {
     final a = alt.text.trim();
     if (pending != null) return {'source': MediaSource.inline, 'pending': true, if (a.isNotEmpty) 'alt': a};
-    return image!.copyWith(alt: a).toMap();
+    final img = image!;
+    final normalizedUrl = img.isRemote ? normalizeMediaUrlForStorage(img.url) : img.url;
+    return img.copyWith(url: normalizedUrl, alt: a).toMap();
   }
 }
 

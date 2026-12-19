@@ -19,7 +19,7 @@ import {
   refreshAssistantGrounding,
   verifyActiveAdmin,
 } from './assistant_grounding.js';
-import { isAllowedOrigin } from './push_queue_http.js';
+import { isAllowedOrigin, readBodyTextWithLimit } from './push_queue_http.js';
 import {
   _resetWorkerSentryCooldownsForTesting,
   reportWorkerSentryEvent,
@@ -987,7 +987,7 @@ function startPrefetchWave(request, env, opts, now) {
   return {
     day,
     minute: Math.floor(nowMs / 60000),
-    rawBodyPromise: safePromise(request.text()),
+    rawBodyPromise: safePromise(readBodyTextWithLimit(request, ASSISTANT_LIMITS.maxBodyBytes)),
     jwksKvPromise,
     quotaKvPromise: configured ? safeInvokePromise(() => env.PUSH_KV.get(`asst:${day}`)) : null,
     ipKeyPromise: configured ? sha12(`${day}:${resolveClientIp(request, opts)}`) : null,
@@ -998,7 +998,8 @@ function startPrefetchWave(request, env, opts, now) {
 async function resolveParsedBody(rawBodyPromise, env) {
   const rawBodyRes = await rawBodyPromise;
   if (!rawBodyRes.ok) throw rawBodyRes.error;
-  return parseAssistantBody(rawBodyRes.value, env);
+  if (rawBodyRes.value?.tooLarge) return { error: json(413, { error: 'too_large' }) };
+  return parseAssistantBody(rawBodyRes.value.text, env);
 }
 
 /**

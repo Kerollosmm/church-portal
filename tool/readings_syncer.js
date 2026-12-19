@@ -47,15 +47,17 @@ export function calculateLiturgicalRolloverDate(now = new Date()) {
     minute: '2-digit',
     second: '2-digit',
     hour12: false,
+    hourCycle: 'h23',
   }).formatToParts(now);
 
   const m = {};
   for (const p of parts) m[p.type] = p.value;
 
-  const year = parseInt(m.year, 10);
-  const month = parseInt(m.month, 10);
-  const day = parseInt(m.day, 10);
-  const hour = parseInt(m.hour, 10);
+  const year = Number.parseInt(m.year, 10);
+  const month = Number.parseInt(m.month, 10);
+  const day = Number.parseInt(m.day, 10);
+  const parsedHour = Number.parseInt(m.hour, 10);
+  const hour = parsedHour === 24 ? 0 : parsedHour;
 
   if (hour >= 18) {
     const d = new Date(Date.UTC(year, month - 1, day + 1));

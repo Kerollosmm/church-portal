@@ -52,7 +52,7 @@ malformed = no image and the card keeps its icon / initials placeholder. The see
 | Key | Type | Rule |
 |---|---|---|
 | `source` | `url` \| `inline` \| `storage` | required inside the map |
-| `url` | string ≤ 500 | `url`/`storage`: must match `^https://[^/\s]+[.][^/\s]+([/?#]\S*)?$` (https, host with a dot, no spaces) |
+| `url` | string ≤ 500 | `url`/`storage`: must match `https://[^/\s]+[.][^/\s]+([/?#]\S*)?` **or** a safe site-relative `/media/...` path (no `..`, no `//`, no spaces/control chars — ADR-236). `/admin` normalizes known site hosts to `/media/...` on save; clients resolve via `resolveMediaUrl`. |
 | `mediaId` | string | `inline`: required, `^[A-Za-z0-9_-]{1,128}$` → the `media/{mediaId}` doc. `storage`: object name |
 | `alt` | string ≤ 300 | accessible description; UI falls back to the item's name |
 | `w`, `h` | int 1–10000 | pixel size after resizing (optional) |
@@ -145,7 +145,7 @@ Public read (`get`), admin `list` (`orderBy('createdAt', descending: true)`), ad
 | `whatsappChannel`, `facebook`, `youtube`, `instagram` | string (URL) | ≤ 500 | |
 | `verseAr`, `verseEn` | string | ≤ 300 | Rev 2:10 — **not shown publicly since PR #17** (the hero shows the verse of the day); kept for the admin form and assistant grounding |
 | `verseRef`, `verseRefAr` | string | ≤ 60 | `"Rev 2:10"`, `"رؤيا ٢: ١٠"` |
-| `heroImageUrl` | string | ≤ 500 | empty → gradient hero |
+| `heroImageUrl` | string | ≤ 500 | empty → gradient hero; accepts `http(s)://...` or safe relative `/media/...` path (`optMediaUrlOrPath`, normalized on save in `/admin` — ADR-236) |
 | `historyAr`, `historyEn` | string | ≤ 8000 | |
 | `bishopAr`, `bishopEn` | string | ≤ 300 | |
 | `altars` | list of `{nameAr, nameEn, kind: main\|second\|annex}` | list ≤ 20 | `Altar`; empty in seed |

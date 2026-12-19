@@ -147,6 +147,83 @@ describe('cf_push_worker scheduled', () => {
     assert.equal(sentryCalls[0].body.tags.section, 'readings_syncer');
     assert.equal(sentryCalls[1].body.tags.section, 'trash_purge');
   });
+
+  test('daily cron 0 15,16 * * * isolates trash_purge failures and still refreshes grounding', async () => {
+    const origFetch = globalThis.fetch;
+    const origConsoleError = console.error;
+    const hadServiceAccount = Object.prototype.hasOwnProperty.call(process.env, 'FIREBASE_SERVICE_ACCOUNT');
+    const origServiceAccount = process.env.FIREBASE_SERVICE_ACCOUNT;
+    const sentryCalls = [];
+    const kvMap = new Map();
+    const pending = [];
+
+    delete process.env.FIREBASE_SERVICE_ACCOUNT;
+    globalThis.fetch = async (url, init) => {
+      const s = String(url);
+      if (s.includes('oauth2.googleapis.com/token')) {
+        return new Response(JSON.stringify({ access_token: 'tok', expires_in: 3600 }), { status: 200 });
+      }
+      if (s.includes(':runQuery')) {
+        return new Response('index missing', { status: 500 });
+      }
+      if (s.includes(':batchGet')) {
+        return new Response(JSON.stringify([{ found: { name: 'projects/asafra-church-portal/databases/(default)/documents/settings/church', fields: { nameEn: { stringValue: 'Test Church' } } } }]), { status: 200 });
+      }
+      if (s.includes('/documents/liturgies')) {
+        return new Response(JSON.stringify({ documents: [] }), { status: 200 });
+      }
+      if (s.includes('/documents/')) {
+        return new Response(JSON.stringify({ documents: [] }), { status: 200 });
+      }
+      if (s.includes('sentry.io')) {
+        sentryCalls.push({ url: s, body: JSON.parse(init.body) });
+        return new Response('{}', { status: 200 });
+      }
+      return new Response('{}', { status: 200 });
+    };
+    console.error = () => {};
+
+    const sa = { project_id: 'asafra-church-portal', client_email: 'daily@sa.test', private_key: 'unused' };
+    const fakeKv = {
+      get: async (k, opts) => {
+        if (k === 'reading:' + new Date().toISOString().slice(0, 10) || k.startsWith('reading:')) {
+          return opts?.type === 'json' ? { sections: [{}] } : JSON.stringify({ sections: [{}] });
+        }
+        if (k === 'oauth_token_daily@sa.test') {
+          const val = { token: 'tok', expiresAt: Date.now() + 3600 * 1000 };
+          return opts?.type === 'json' ? val : JSON.stringify(val);
+        }
+        return kvMap.has(k) ? kvMap.get(k) : null;
+      },
+      put: async (k, v) => {
+        kvMap.set(k, v);
+      },
+    };
+
+    try {
+      await worker.scheduled(
+        { cron: '0 15,16 * * *' },
+        {
+          FIREBASE_SERVICE_ACCOUNT: JSON.stringify(sa),
+          PUSH_KV: fakeKv,
+          SENTRY_DSN: 'https://pubKey123@o456.ingest.us.sentry.io/789',
+        },
+        { waitUntil: (p) => pending.push(p) },
+      );
+      await Promise.all(pending);
+    } finally {
+      globalThis.fetch = origFetch;
+      console.error = origConsoleError;
+      if (hadServiceAccount) {
+        process.env.FIREBASE_SERVICE_ACCOUNT = origServiceAccount;
+      } else {
+        delete process.env.FIREBASE_SERVICE_ACCOUNT;
+      }
+    }
+
+    assert.ok(sentryCalls.some((c) => c.body.tags.section === 'trash_purge'), 'trash_purge failure must be reported');
+    assert.ok(kvMap.has('asst:grounding'), 'grounding refresh must still run after trash_purge fails');
+  });
 });
 
 describe('cf_push_worker fetch', () => {

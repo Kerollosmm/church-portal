@@ -200,8 +200,8 @@ class MediaImage {
         if (h != null) 'h': h,
       };
 
-  MediaImage copyWith({String? alt}) =>
-      MediaImage(source: source, url: url, mediaId: mediaId, alt: alt ?? this.alt, w: w, h: h);
+  MediaImage copyWith({String? url, String? alt}) =>
+      MediaImage(source: source, url: url ?? this.url, mediaId: mediaId, alt: alt ?? this.alt, w: w, h: h);
 
   @override
   bool operator ==(Object other) =>
@@ -217,13 +217,90 @@ class MediaImage {
   int get hashCode => Object.hash(source, url, mediaId, alt, w, h);
 }
 
+/// Default origin for resolving site-hosted `/media/...` paths on non-web
+/// platforms when no build-time `SITE_ORIGIN` override is passed.
+const kDefaultMediaSiteOrigin = 'https://maximos-domadios-church.pages.dev';
+
+/// Known first-party portal hosts whose `/media/...` URLs are normalized to
+/// relative `/media/...` paths in Firestore and resolved against the active host.
+const kKnownSiteHosts = <String>{
+  'maximos-domadios-church.web.app',
+  'maximos-domadios-church.firebaseapp.com',
+  'asafra-church-portal.web.app',
+  'maximos-domadios-church.pages.dev',
+};
+
 /// Same pattern as `validImage` in firestore.rules.
 final _httpsImageRe = RegExp(r'^https://[^/\s]+[.][^/\s]+([/?#]\S*)?$');
 
-/// https only, with a host, no spaces, ≤ 500 chars (mirrors firestore.rules).
+/// Safe site-relative `/media/...` path (mirrors `validImage` in firestore.rules).
+/// Disallows `..`, `//`, spaces, control chars, and delimiter chars.
+final _relativeMediaPathRe =
+    RegExp(r'^/media/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*(?:[?#][^\s\x1f]*)?$');
+
+/// True when [v] is a safe site-relative `/media/...` path (≤ 500 chars).
+bool isRelativeMediaPath(String v) {
+  final s = v.trim();
+  return s.isNotEmpty && s.length <= MediaLimits.maxUrlLength && _relativeMediaPathRe.hasMatch(s);
+}
+
+String? _extractSiteMediaPath(String raw, {String? currentOrigin}) {
+  final s = raw.trim();
+  if (s.isEmpty || s.startsWith('//')) return null;
+  if (isRelativeMediaPath(s)) return s;
+  if (s.startsWith('media/')) {
+    final prefixed = '/$s';
+    return isRelativeMediaPath(prefixed) ? prefixed : null;
+  }
+  final u = Uri.tryParse(s);
+  if (u == null || (u.scheme != 'https' && u.scheme != 'http') || u.userInfo.isNotEmpty) return null;
+  final host = u.host.toLowerCase();
+  final currentHost = currentOrigin == null ? null : Uri.tryParse(currentOrigin)?.host.toLowerCase();
+  final known = kKnownSiteHosts.contains(host) ||
+      (currentHost != null && currentHost.isNotEmpty && host == currentHost);
+  if (!known) return null;
+  final suffix = '${u.path}${u.hasQuery ? '?${u.query}' : ''}${u.hasFragment ? '#${u.fragment}' : ''}';
+  return isRelativeMediaPath(suffix) ? suffix : null;
+}
+
+String _stripTrailingSlash(String origin) =>
+    origin.endsWith('/') ? origin.substring(0, origin.length - 1) : origin;
+
+/// Resolves relative `/media/...` (or `media/...`) paths and known site-host
+/// `/media/...` URLs against [currentOrigin] (on web) or [fallbackOrigin] (on
+/// native). External URLs are returned untouched.
+String resolveMediaUrlWithOrigin(
+  String url, {
+  required bool isWeb,
+  required String fallbackOrigin,
+  String? currentOrigin,
+}) {
+  final s = url.trim();
+  if (s.isEmpty) return '';
+  final mediaPath = _extractSiteMediaPath(s, currentOrigin: currentOrigin);
+  if (mediaPath == null) return s;
+  final base = isWeb && currentOrigin != null && currentOrigin.isNotEmpty
+      ? _stripTrailingSlash(currentOrigin)
+      : _stripTrailingSlash(fallbackOrigin);
+  return '$base$mediaPath';
+}
+
+/// Strips the origin from known first-party site hosts (or [currentOrigin]) when
+/// the path is a safe `/media/...` path, returning `/media/...` for Firestore
+/// storage. Also normalizes `media/...` to `/media/...`. External URLs stay untouched.
+String normalizeMediaUrlForStorageWithOrigin(String url, {String? currentOrigin}) {
+  final s = url.trim();
+  if (s.isEmpty) return '';
+  return _extractSiteMediaPath(s, currentOrigin: currentOrigin) ?? s;
+}
+
+/// https URL with a host or safe relative `/media/...` path, no spaces, ≤ 500 chars
+/// (mirrors firestore.rules).
 bool isValidImageUrl(String v) {
   final s = v.trim();
-  if (s.isEmpty || s.length > MediaLimits.maxUrlLength || !_httpsImageRe.hasMatch(s)) return false;
+  if (s.isEmpty || s.length > MediaLimits.maxUrlLength) return false;
+  if (isRelativeMediaPath(s)) return true;
+  if (!_httpsImageRe.hasMatch(s)) return false;
   final u = Uri.tryParse(s);
   return u != null && u.scheme == 'https' && u.host.contains('.');
 }

@@ -77,6 +77,7 @@ const CAIRO_TIME_FORMATTER = new Intl.DateTimeFormat('en-GB', {
   hour: '2-digit',
   minute: '2-digit',
   hour12: false,
+  hourCycle: 'h23',
 });
 
 /**
@@ -86,7 +87,8 @@ export function getCairoNow(now = new Date()) {
   const dateStr = CAIRO_DATE_FORMATTER.format(now);
   const parts = CAIRO_TIME_FORMATTER.formatToParts(now);
 
-  const hh = (parts.find((p) => p.type === 'hour')?.value || '00').padStart(2, '0');
+  const rawHh = (parts.find((p) => p.type === 'hour')?.value || '00').padStart(2, '0');
+  const hh = rawHh === '24' ? '00' : rawHh;
   const mm = (parts.find((p) => p.type === 'minute')?.value || '00').padStart(2, '0');
   return { dateIso: dateStr, hhmm: `${hh}:${mm}` };
 }
