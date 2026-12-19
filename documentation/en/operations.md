@@ -43,13 +43,14 @@ sequenceDiagram
    - Web bundle size & deferred isolation guard (`node tool/check_web_bundle.mjs build/web`): asserts `main(.<hash>)?.dart.js` `gzip -9 <= 1,162,000 B`, >= 6 part chunks, zero sourcemap leaks from 20 tracked deferred modules and 13 forbidden main sources (`latest_10y.dart`, `update_banner_io.dart`, `url_image_cache_io.dart`, `core/connectivity_env_io.dart`, `core/share_io.dart`, `connectivity_plus` except web registrant stubs, `firebase_auth-`, `firebase_app_check-`, `generated_widgets_localizations.dart`, `generated_date_localizations.dart`, `generated_cupertino_localizations.dart`, `firebase_ai`, `domain/assistant_context.dart`), OpenType font integrity, and a deduplicated `"Roboto"` family entry in `assets/FontManifest.json` with zero `duplicateAssets` across families (`ADR-126` / `ADR-128`).
    - Seed validation: verifies `assets/seed/seed.json` matches `tool/gen_seed.py` output byte-for-byte.
    - Firestore security rules testing in the local Firebase emulator (`tool/rules_test`).
-3. **PR Preview Channel (`deploy.yml`):** Automatically builds and deploys an ephemeral preview channel at `https://maximos-domadios-church--pr-<number>-<hash>.web.app` (active for 7 days).
-   - Runs informational non-blocking Lighthouse audit on the deployed preview URL and `/notifications` (`treosh/lighthouse-ci-action@v12`, 0 extra preview channels).
+3. **PR Preview Channel (`deploy.yml`):** Automatically builds and deploys an ephemeral preview channel at `https://maximos-domadios-church--pr-<number>-<hash>.web.app` (active for 7 days). When Cloudflare secrets are set, `cf-preview` also deploys `pr-<number>` to Pages (`https://pr-<number>.maximos-domadios-church.pages.dev`).
+   - Runs informational non-blocking Lighthouse audit on the Cloudflare Pages preview URL when available, otherwise the Firebase preview URL, plus `/notifications` (`treosh/lighthouse-ci-action@v12`, 0 extra preview channels).
 4. **Squash-Merge to `main`:** Squash-merging automatically triggers the production release in `deploy.yml`:
    - Deploys Firestore security rules and composite indexes.
    - Executes `tool/build_sitemap.sh` to generate `sitemap.xml` directly from Firestore (falls back to static sitemap if Firestore is unreachable).
    - Injects Sentry debug IDs (`sentry-cli sourcemaps inject build/web`, when `SENTRY_AUTH_TOKEN` is set, `ADR-163`), fingerprints main web bundle (`tool/fingerprint_web_bundle.py`) and icon fonts (`tool/fingerprint_icon_fonts.py`), uploads fingerprinted source maps to Sentry (`ADR-150`), and strips all `*.map` files from `build/web`.
    - Deploys static build artifacts to Firebase Hosting target `app` (`maximos-domadios-church`) and target `legacy-redirect` (`asafra-church-portal`).
+   - Generates Cloudflare Pages `_headers` and strips non-public files (`tool/gen_cf_headers.mjs`) and, when `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` are set, deploys the same `build/web` artifact to Pages project `maximos-domadios-church` (`ADR-234`). Missing secrets skip the Cloudflare jobs with a notice.
 
 ### Emergency Manual Deployment
 In extreme emergencies where GitHub Actions is down, an authenticated administrator with Firebase CLI access can deploy manually:
@@ -88,6 +89,7 @@ Configure these settings in **GitHub Repository → Settings → Secrets and var
 | `SENTRY_AUTH_TOKEN` | Secret | Required to activate CI symbol uploads (`project:releases`, `org:read` scopes). Used by `deploy.yml` (web source maps) and `android.yml` (`build/symbols`). When unset, both workflows log a `::notice::` and skip upload; upload failures or timeouts emit a `::warning::` without blocking deploys or APK releases, while `deploy.yml` still strips `build/web/**/*.map` (`ADR-164`). |
 | `SENTRY_ORG` / `SENTRY_PROJECT` / `SENTRY_URL` | Variables | Optional overrides for `@sentry/cli` defaults (`kerollos-0e`, `church-portal`, `https://de.sentry.io`). |
 | `CF_WEB_ANALYTICS_TOKEN` | Variable | Optional. Cloudflare Web Analytics site token for `maximos-domadios-church.web.app`, injected only on `main` production deploys (`ADR-130`). After setting it, merge a commit to `main` to rebuild and activate; filter `/admin*` in dashboard reports (proxy-only collection Rules are unavailable on Firebase Hosting). |
+| `CLOUDFLARE_API_TOKEN` / `CLOUDFLARE_ACCOUNT_ID` | Secrets (Phase 2) | Deploy the Flutter web app to Cloudflare Pages project `maximos-domadios-church` and publish PR previews. The token needs **Cloudflare Pages: Edit**. When unset, `deploy.yml` skips those jobs with a `::notice::` (`ADR-234`). These secrets are separate from the push-sender Worker in `wrangler.toml`. |
 
 ### Firebase API Key Security
 The Firebase Web API key in `lib/firebase_options.dart` is a **public client identifier**, not a secret. It is embedded in compiled client JavaScript and transmitted openly in browser network headers. Data protection is enforced entirely by `firestore.rules`.

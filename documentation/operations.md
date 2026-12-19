@@ -11,8 +11,13 @@
    أيام، ورابطها يُكتب تعليقًا على الـ PR) يجب أن ينجحا.
 5. **Squash merge**. الدمج في `main` يشغّل `deploy.yml`: اختبارات القواعد ← نشر قواعد وفهارس Firestore ← نشر Hosting
    (الموقع + موقع التحويل القديم). مهمة البناء تولّد أيضًا `sitemap.xml` من Firestore **قراءة فقط** (PR #30،
-   `tool/build_sitemap.sh`)، وعند فشلها تُنشر الخريطة الثابتة دون أن يفشل النشر.
-6. تأكد أن تشغيل **Deploy to Firebase** على `main` أخضر في تبويب Actions.
+   `tool/build_sitemap.sh`)، وعند فشلها تُنشر الخريطة الثابتة دون أن يفشل النشر. بعد حذف ملفات `*.map` تولّد المهمة
+   `tool/gen_cf_headers.mjs` ملف `build/web/_headers` ويحذف الملفات غير العامة (`*.map` و`*.test.mjs` و`README.md` و`.last_build_id`) مع الإبقاء على `.well-known/assetlinks.json`، ويفحص ميزانية ملفات Cloudflare
+   (`tool/check_cf_asset_budget.mjs`: حتى 20,000 ملف و25 MiB للملف). يجب ألا يوجد `build/web/404.html` حتى تبقى مسارات التطبيق مثل `/admin` ترجع إلى `index.html`. إذا وُجد السرّان `CLOUDFLARE_API_TOKEN` و
+   `CLOUDFLARE_ACCOUNT_ID` تُنشر نفس الحزمة أيضًا على Cloudflare Pages بالمشروع `maximos-domadios-church`
+   (الرابط <https://maximos-domadios-church.pages.dev/>) بالتوازي مع Firebase Hosting
+   (`ADR-234`). إن لم تُضبط الأسرار بعد، تتخطى مهام Cloudflare النشر بإشعار دون إفشال المسار.
+6. تأكد أن تشغيل **Deploy to Firebase and Cloudflare** على `main` أخضر في تبويب Actions.
 
 ممنوع: الدفع مباشرة إلى `main`، و `git push --force`، وتعديل بيانات الإنتاج يدويًا من الكود.
 
@@ -32,6 +37,7 @@
 | `SENTRY_AUTH_TOKEN` | سر (مطلوب لتفعيل رفع الرموز) | رمز مصادقة Sentry (بصلاحيات `project:releases` و`org:read`) لرفع خرائط المصدر للويب (`deploy.yml`) ورموز Android (`android.yml` من `build/symbols`). عند عدم ضبطه يتخطى CI الرفع بإشعار `::notice::` دون فشل، وعند فشل الرفع أو انتهاء مهلته يُصدر تحذيرًا `::warning::` دون تعطيل النشر أو إصدار APK، مع الاستمرار في حذف ملفات `*.map` قبل النشر على Hosting (`ADR-164`) |
 | `SENTRY_ORG` / `SENTRY_PROJECT` / `SENTRY_URL` | متغيرات اختيارية | لتجاوز القيم الافتراضية لـ `@sentry/cli`: المؤسسة `kerollos-0e`، المشروع `church-portal`، والخادم الإقليمي `https://de.sentry.io` |
 | `CF_WEB_ANALYTICS_TOKEN` | متغير اختياري | رمز موقع Cloudflare Web Analytics؛ يُحقن فقط في بناء `main` للإنتاج (`ADR-130`) |
+| `CLOUDFLARE_API_TOKEN` / `CLOUDFLARE_ACCOUNT_ID` | سرّان (المرحلة 2) | نشر واجهة الويب على Cloudflare Pages (`maximos-domadios-church`) ومعاينات PR. صلاحية الرمز: Cloudflare Pages Edit. عند غيابهما تتخطى `deploy.yml` مهام Cloudflare بإشعار `::notice::` دون فشل (`ADR-234`). لا تُخلط مع `wrangler.toml` الخاص بمرسل الإشعارات |
 
 ### أمان مفاتيح Firebase وتنبيهات GitHub Secret Scanning
 
