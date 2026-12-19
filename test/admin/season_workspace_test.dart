@@ -5,6 +5,7 @@ import 'package:church_portal/domain/models.dart';
 import 'package:church_portal/domain/season_preset.dart';
 import 'package:church_portal/ui/admin/schedule_date_preview.dart';
 import 'package:church_portal/ui/admin/season_preset_admin.dart';
+import 'package:church_portal/ui/admin/state_switch.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -29,7 +30,7 @@ class _AtomicBackend extends TestAdminBackend {
 }
 
 bool _switchVal(WidgetTester tester, Key key) =>
-    tester.widget<SwitchListTile>(find.byKey(key)).value;
+    tester.widget<AdminStateSwitch>(find.byKey(key)).value;
 
 Future<void> _selectSeasonKey(WidgetTester tester, String labelFragment) async {
   await tester.ensureVisible(find.byKey(const ValueKey('field-key')));

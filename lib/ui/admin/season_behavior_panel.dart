@@ -11,6 +11,7 @@ import 'admin_schema.dart';
 import 'admin_strings.dart';
 import 'collection_list.dart';
 import 'schedule_date_preview.dart';
+import 'state_switch.dart';
 import 'unsaved_guard.dart';
 
 /// Configuration passed into [SeasonBehaviorPanel].
@@ -146,10 +147,12 @@ class SeasonBehaviorPanel extends StatelessWidget {
     );
   }
 
-  Widget _toggle(BuildContext context, Key key, String option, String titleKey, String hintKey) => SwitchListTile(
+  Widget _toggle(BuildContext context, Key key, String option, String titleKey, String hintKey) => AdminStateSwitch(
         key: key,
         contentPadding: EdgeInsets.zero,
         value: config.options.contains(option),
+        onLabel: context.tr('switch_enabled'),
+        offLabel: context.tr('switch_disabled'),
         title: Text(context.tr(titleKey), style: const TextStyle(fontWeight: FontWeight.w600)),
         subtitle: Text(context.tr(hintKey), style: TextStyle(fontSize: 12.5, color: context.pal.muted)),
         onChanged: config.busy ? null : (v) => onToggle(option, v),
@@ -167,10 +170,12 @@ class SeasonBehaviorPanel extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        SwitchListTile(
+        AdminStateSwitch(
           key: const ValueKey('ws-opt-theme'),
           contentPadding: EdgeInsets.zero,
           value: config.options.contains(PresetOption.theme),
+          onLabel: context.tr('switch_enabled'),
+          offLabel: context.tr('switch_disabled'),
           title: Text('${context.tr('wsToggleTheme')} — $themeName', style: const TextStyle(fontWeight: FontWeight.w600)),
           subtitle: Text(context.tr(occ.followSeason ? 'presetHint_themeFollowing' : 'presetHint_theme'), style: TextStyle(fontSize: 12.5, color: context.pal.muted)),
           onChanged: config.busy ? null : (v) => onToggle(PresetOption.theme, v),
