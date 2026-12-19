@@ -83,6 +83,10 @@ Future<void> _testPreservesStoredFieldsOnToggle(WidgetTester tester) async {
 
   await tester.tap(find.text('حفظ').first);
   await tester.pumpAndSettle();
+  expect(find.byKey(const Key('seasonReplaceGuardrailDialog')), findsOneWidget);
+  expect(find.byKey(const Key('seasonZeroPrayersWarn')), findsOneWidget);
+  await tester.tap(find.byKey(const Key('seasonReplaceGuardrailConfirm')));
+  await tester.pumpAndSettle();
 
   expect(saved, isNotNull);
   expect(saved!['replacesRegular'], isTrue);

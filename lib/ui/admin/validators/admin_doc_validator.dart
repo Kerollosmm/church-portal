@@ -190,19 +190,60 @@ String? _validateReminderDefaultLead(Map<String, dynamic> data) {
   return null;
 }
 
+final _isoDateTimeRe = RegExp(
+  r'^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?$',
+);
+
+({DateTime? date, bool malformed}) _parseSeasonBoundary(Object? value) {
+  if (value == null) return (date: null, malformed: false);
+  if (value is DateTime) return (date: value, malformed: false);
+  if (value is int) return (date: DateTime.fromMillisecondsSinceEpoch(value, isUtc: true), malformed: false);
+  if (value is String) {
+    final trimmed = value.trim();
+    if (trimmed.isEmpty) return (date: null, malformed: false);
+    final fieldDt = parseFieldDateTime(trimmed);
+    if (fieldDt != null) {
+      return (
+        date: CairoTime.at(fieldDt.$1, fieldDt.$2, fieldDt.$3, fieldDt.$4 * 60 + fieldDt.$5).toUtc(),
+        malformed: false,
+      );
+    }
+    final m = _isoDateTimeRe.firstMatch(trimmed);
+    if (m != null &&
+        isCalendarDate(int.parse(m[1]!), int.parse(m[2]!), int.parse(m[3]!)) &&
+        int.parse(m[4]!) <= 23 &&
+        int.parse(m[5]!) <= 59 &&
+        (m[6] == null || int.parse(m[6]!) <= 59)) {
+      final parsed = DateTime.tryParse(trimmed);
+      if (parsed != null) return (date: parsed, malformed: false);
+    }
+    return (date: null, malformed: true);
+  }
+  return (date: null, malformed: true);
+}
+
 /// Active, non-deleted sibling seasons in [existingDocs] whose `[startsAt, endsAt]`
 /// window overlaps [data]'s window (when [data] itself is active).
+///
+/// Non-empty unparseable `startsAt`/`endsAt` strings (via [rawStartsAt]/[rawEndsAt]
+/// or directly inside [data]) short-circuit to an empty list instead of being
+/// treated as unbounded open-ended seasons; intentionally blank/null values still
+/// behave as open-ended.
 List<AdminDoc> overlappingActiveSeasons(
   Map<String, dynamic> data, {
   List<AdminDoc> existingDocs = const [],
   String? docId,
+  String? rawStartsAt,
+  String? rawEndsAt,
 }) {
   if (data['active'] == false) return const [];
-  final s1 = parseDate(data['startsAt']), e1 = parseDate(data['endsAt']);
-  if (!_isValidSeasonWindow(s1, e1)) return const [];
+  final s1 = _parseSeasonBoundary(rawStartsAt ?? data['startsAt']);
+  final e1 = _parseSeasonBoundary(rawEndsAt ?? data['endsAt']);
+  if (s1.malformed || e1.malformed) return const [];
+  if (!_isValidSeasonWindow(s1.date, e1.date)) return const [];
   return [
     for (final other in existingDocs)
-      if (_isOverlappingSibling(other, docId, s1, e1)) other,
+      if (_isOverlappingSibling(other, docId, s1.date, e1.date)) other,
   ];
 }
 

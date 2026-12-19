@@ -200,7 +200,7 @@ class _SeasonPresetScreenState extends State<SeasonPresetScreen> with AutomaticK
     _liturgySub = widget.repo.watch('liturgies').listen((docs) {
       if (!mounted) return;
       setState(() {
-        _liturgies = [for (final d in docs) Liturgy.fromMap(d.id, d.data)];
+        _liturgies = [for (final d in docs) if (!isSoftDeleted(d.data)) Liturgy.fromMap(d.id, d.data)];
         _liturgiesLoading = false;
         if (_seasonId == s.id && !_liveEndEdited) {
           _liveEnd = presetLiveEnd(season: s, liturgies: _liturgies, now: _now());
@@ -268,7 +268,7 @@ class _SeasonPresetScreenState extends State<SeasonPresetScreen> with AutomaticK
       d == null ? '—' : formatDate(CairoTime.calendarDate(d), arabic: context.isAr);
 
   Future<bool> _confirm(BuildContext context, String title, List<String> lines, String action,
-      {Key? key, String? warning}) async {
+      {Key? key, List<({Key key, String text})> warnings = const []}) async {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -280,9 +280,9 @@ class _SeasonPresetScreenState extends State<SeasonPresetScreen> with AutomaticK
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               for (final l in lines) Padding(padding: const EdgeInsets.only(bottom: 6), child: Text('• $l')),
-              if (warning != null)
+              for (final w in warnings)
                 Container(
-                  key: const Key('presetReplaceLongWarn'),
+                  key: w.key,
                   margin: const EdgeInsets.only(top: 6),
                   padding: const EdgeInsets.all(10),
                   decoration: BoxDecoration(
@@ -294,7 +294,7 @@ class _SeasonPresetScreenState extends State<SeasonPresetScreen> with AutomaticK
                     Icon(Icons.warning_amber_rounded, color: context.pal.alert, size: 20),
                     const SizedBox(width: 8),
                     Expanded(
-                        child: Text(warning,
+                        child: Text(w.text,
                             style: TextStyle(color: context.pal.alert, fontWeight: FontWeight.w700, height: 1.5))),
                   ]),
                 ),
@@ -370,16 +370,29 @@ class _SeasonPresetScreenState extends State<SeasonPresetScreen> with AutomaticK
       context.tr('presetAutoRevert', {'d': _date(context, season.endsAt)}),
     ];
     final liveEnd = _liveEnd;
-    // ADR-054 (sims r3 O-3): replacing the weekly schedule for more than
-    // 3 days hides every regular mass that long; say so before applying.
-    // Stored defaults are unchanged (the owner decides).
-    final replaceDays = presetReplaceDays(season, _options, _now());
+    // ADR-054 (sims r3 O-3) + shared replace guardrails: warn before applying
+    // when replacing the regular schedule with 0 seasonal prayers or >3 days.
+    final replaces = _options.contains(PresetOption.replaceRegular) || season.replacesRegular;
+    final linkedPrayerCount = _liturgies.where((l) => l.seasonKey == season.key && l.visible).length;
+    final guard = evaluateSeasonReplaceGuardrails(
+      season: season,
+      replacesRegular: replaces,
+      linkedPrayerCount: linkedPrayerCount,
+      now: _now(),
+    );
+    final replaceDays = guard.longReplaceDays;
+    final warnings = <({Key key, String text})>[
+      if (guard.zeroPrayersWarning)
+        (key: const Key('seasonZeroPrayersWarn'), text: context.tr('seasonZeroPrayersWarn')),
+      if (replaceDays != null)
+        (
+          key: const Key('presetReplaceLongWarn'),
+          text: context.tr(season.replacesRegular ? 'presetReplaceLongWarnStored' : 'presetReplaceLongWarn',
+              {'d': context.dayCount(replaceDays), 'n': '$replaceDays'}),
+        ),
+    ];
     final ok = await _confirm(context, context.tr('presetApplyConfirmTitle'), lines, context.tr('presetApply'),
-        key: const Key('presetApplyDialog'),
-        warning: replaceDays == null
-            ? null
-            : context.tr(season.replacesRegular ? 'presetReplaceLongWarnStored' : 'presetReplaceLongWarn',
-                {'d': context.dayCount(replaceDays), 'n': '$replaceDays'}));
+        key: const Key('presetApplyDialog'), warnings: warnings);
     if (!ok || !mounted) return;
     final now = _now();
     final edited = _liveEndEdited;

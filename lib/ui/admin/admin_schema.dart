@@ -572,7 +572,10 @@ const adminCollections = <CollectionDef>[
   CollectionDef('seasons', 'المواسم', 'Seasons', [
     // Services match their season by exact key: re-keying a season alone
     // loses its services (CodeRabbit on PR #44).
-    FieldDef('key', 'نوع الموسم', 'Season key', FieldType.choice, required: true, options: seasonKeys,
+    FieldDef('key', 'نوع الموسم', 'Season key', FieldType.choice,
+        required: true,
+        nullableChoice: true,
+        options: seasonKeys,
         hintAr: 'إذا غيّرت نوع موسم له خدمات، غيّر «الموسم» في خدماته أيضًا من «القداسات والصلوات»، وإلا تختفي من جدوله.',
         hintEn: 'If you change the key of a season that has services, change their «Season» in Masses & prayers too, '
             'or they drop out of its schedule.'),

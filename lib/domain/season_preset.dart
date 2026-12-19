@@ -610,6 +610,40 @@ int? presetReplaceDays(Season season, Set<String> options, DateTime now) {
   return (span.inMicroseconds / const Duration(days: 1).inMicroseconds).ceil();
 }
 
+/// Result of [evaluateSeasonReplaceGuardrails] for a season save or preset apply.
+class SeasonReplaceGuardrailResult {
+  /// True when `replacesRegular` is enabled while the season has 0 linked/staged
+  /// seasonal prayers (leaving `/mass-schedule` empty for visitors).
+  final bool zeroPrayersWarning;
+
+  /// Rounded-up day count when `replacesRegular` is enabled for more than 3 days
+  /// (for any season key); null otherwise.
+  final int? longReplaceDays;
+
+  const SeasonReplaceGuardrailResult({
+    this.zeroPrayersWarning = false,
+    this.longReplaceDays,
+  });
+
+  bool get hasAnyWarning => zeroPrayersWarning || longReplaceDays != null;
+}
+
+/// Shared save & activation guardrail check for seasons replacing the regular
+/// weekly schedule. Used by both `DocEditor` (including the unified Season
+/// Workspace) and `SeasonPresetScreen`.
+SeasonReplaceGuardrailResult evaluateSeasonReplaceGuardrails({
+  required Season season,
+  required bool replacesRegular,
+  required int linkedPrayerCount,
+  required DateTime now,
+}) {
+  if (!replacesRegular) return const SeasonReplaceGuardrailResult();
+  return SeasonReplaceGuardrailResult(
+    zeroPrayersWarning: linkedPrayerCount <= 0,
+    longReplaceDays: presetReplaceDays(season, const {PresetOption.replaceRegular}, now),
+  );
+}
+
 /// Contextual inputs for [planWorkspaceSave].
 class WorkspaceSaveContext {
   final Map<String, dynamic> seasonPayload;
