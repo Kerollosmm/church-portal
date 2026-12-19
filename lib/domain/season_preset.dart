@@ -695,14 +695,15 @@ bool _isBlockedByOtherPreset(SeasonPreset? other, String seasonId, DateTime now)
 
 /// Plans one atomic write for the unified Season Workspace: saves
 /// `seasons/{id}` together with its staged `settings/features.seasonPreset`
-/// (bound to `[startsAt, endsAt)`), clears its own preset when all options
-/// are off, restores an expired preset of another season in the same batch,
-/// and avoids clobbering another season's running/staged preset.
+/// (bound to `[startsAt, endsAt)`) when `season.active` is true, clears its own
+/// preset when inactive or when all options are off, restores an expired preset
+/// of another season in the same batch, and avoids clobbering another season's
+/// running/staged preset.
 WorkspaceSavePlan planWorkspaceSave(Season season, PresetRequest request, WorkspaceSaveContext ctx) {
   final seasonPath = 'seasons/${season.id}';
   final stagedOpts = _stagedWorkspaceOptions(request, ctx.seasonTheme);
   final other = ctx.existingPreset;
-  if (stagedOpts.isEmpty) return _emptyWorkspacePlan(seasonPath, season, ctx);
+  if (!season.active || stagedOpts.isEmpty) return _emptyWorkspacePlan(seasonPath, season, ctx);
   if (_isBlockedByOtherPreset(other, season.id, ctx.now)) {
     return WorkspaceSavePlan(_seasonOnlyDocs(seasonPath, ctx.seasonPayload), blockedByOtherPreset: true);
   }

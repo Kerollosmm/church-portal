@@ -18,6 +18,7 @@ import 'unsaved_guard.dart';
 class SeasonBehaviorConfig {
   final String seasonKey;
   final String? seasonId;
+  final bool active;
   final Set<String> options;
   final FeatureSettings features;
   final DateTime now;
@@ -36,6 +37,7 @@ class SeasonBehaviorConfig {
     required this.linkedServiceCount,
     required this.pdfUrlController,
     required this.liveUrlController,
+    this.active = true,
     this.busy = false,
     this.liveUrlError,
   });
@@ -78,7 +80,8 @@ class SeasonBehaviorPanel extends StatelessWidget {
             _header(context, ownPreset),
             const SizedBox(height: 6),
             Text(context.tr('wsBehaviorWindowNote'), style: TextStyle(fontSize: 12.5, color: context.pal.muted, height: 1.45)),
-            if (otherActive) _otherPresetWarning(context),
+            if (!config.active) _draftOnlyNotice(context),
+            if (config.active && otherActive) _otherPresetWarning(context),
             const SizedBox(height: 8),
             _toggle(context, const ValueKey('field-replacesRegular'), PresetOption.replaceRegular, 'wsToggleReplace', 'presetHint_replaceRegular'),
             _toggle(context, const ValueKey('ws-opt-hideMeetings'), PresetOption.hideMeetings, 'wsToggleHideMeetings', 'presetHint_hideMeetings'),
@@ -133,6 +136,33 @@ class SeasonBehaviorPanel extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
       decoration: BoxDecoration(color: color.withValues(alpha: 0.14), borderRadius: BorderRadius.circular(8), border: Border.all(color: color.withValues(alpha: 0.45))),
       child: Text(context.tr(labelKey), style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: color)),
+    );
+  }
+
+  Widget _draftOnlyNotice(BuildContext context) {
+    final pal = context.pal;
+    return Container(
+      key: const Key('ws-draft-only-notice'),
+      margin: const EdgeInsets.only(top: 8),
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: pal.notice,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: pal.noticeEdge),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(Icons.info_outline_rounded, size: 18, color: pal.noticeInk),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              context.tr('wsDraftOnlyNotice'),
+              style: TextStyle(fontSize: 12.5, color: pal.noticeInk, fontWeight: FontWeight.w600, height: 1.45),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -327,6 +357,27 @@ Future<void> openSeasonWorkspaceSchedule(BuildContext context, AdminBackend repo
       ),
     );
 
+Season _activePreviewSeason(Season s) => s.active
+    ? s
+    : Season(
+        id: s.id,
+        key: s.key,
+        nameAr: s.nameAr,
+        nameEn: s.nameEn,
+        startsAt: s.startsAt,
+        endsAt: s.endsAt,
+        active: true,
+        replacesRegular: s.replacesRegular,
+        replaceDates: s.replaceDates,
+        replaceWeekdays: s.replaceWeekdays,
+        image: s.image,
+        imageStyle: s.imageStyle,
+        program: s.program,
+        announceUpcoming: s.announceUpcoming,
+        announceFrom: s.announceFrom,
+        updatedAt: s.updatedAt,
+      );
+
 /// Opens the high-fidelity visitor schedule preview hydrated with the unsaved draft.
 Future<void> showSeasonWorkspacePreview(
   BuildContext context, {
@@ -338,12 +389,13 @@ Future<void> showSeasonWorkspacePreview(
   required DateTime now,
   DateTime? liveEnd,
 }) {
+  final previewSeason = _activePreviewSeason(draftSeason);
   final liturgies = [for (final d in linkedServices) if (!isSoftDeleted(d.data)) Liturgy.fromMap(d.id, d.data)].where((l) => l.visible).toList();
-  final seasons = [draftSeason, for (final d in existingSeasons) if (!isSoftDeleted(d.data) && d.id != draftSeason.id) Season.fromMap(d.id, d.data)];
+  final seasons = [previewSeason, for (final d in existingSeasons) if (!isSoftDeleted(d.data) && d.id != previewSeason.id) Season.fromMap(d.id, d.data)];
   final plan = planWorkspaceSave(
-    draftSeason,
+    previewSeason,
     request,
-    WorkspaceSaveContext(seasonPayload: const {}, now: now, seasonTheme: features.occasions.themeForSeason(draftSeason.key), liveEnd: liveEnd),
+    WorkspaceSaveContext(seasonPayload: const {}, now: now, seasonTheme: features.occasions.themeForSeason(previewSeason.key), liveEnd: liveEnd),
   );
   final staged = SeasonPreset.fromMap(plan.docs['settings/features']?['seasonPreset']);
   final previewFeatures = staged == null ? features : FeatureSettings.fromMap({...features.toMap(), 'seasonPreset': staged.toMap()});
@@ -352,7 +404,7 @@ Future<void> showSeasonWorkspacePreview(
     isScrollControlled: true,
     showDragHandle: true,
     builder: (_) => DeferredDateLocalizationsScope(
-      child: ScheduleDatePreviewSheet(liturgies: liturgies, seasons: seasons, features: previewFeatures, initialDate: draftSeason.startsAt, now: now),
+      child: ScheduleDatePreviewSheet(liturgies: liturgies, seasons: seasons, features: previewFeatures, initialDate: previewSeason.startsAt, now: now),
     ),
   );
 }
