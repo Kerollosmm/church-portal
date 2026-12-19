@@ -1,6 +1,6 @@
 name: Deploy to Firebase and Cloudflare
 
-# push to main -> live Hosting + Firestore rules/indexes. Hosting has two targets (.firebaserc):
+# push to main or workflow_dispatch on main -> live Hosting + Cloudflare Pages + Firestore rules/indexes. Hosting has two targets (.firebaserc):
 #   app             -> site maximos-domadios-church (the Flutter web app, https://maximos-domadios-church.web.app)
 #   legacy-redirect -> site asafra-church-portal (old domain: 301 of every path to the new domain)
 # pull request -> preview channel pr-<number> of the app target only (URL commented on the PR, expires in 7 days)
@@ -8,6 +8,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 env:
   FIREBASE_PROJECT_ID: asafra-church-portal
@@ -15,7 +16,7 @@ env:
 jobs:
   build:
     # Skip PRs from forks: they cannot read the deploy secret.
-    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -33,13 +34,13 @@ jobs:
           # registered for the live domains only, so preview builds are made
           # without it: App Check stays off there and the App Check-enforced
           # assistant is hidden instead of failing (ADR-014 / ADR-029).
-          RECAPTCHA_SITE_KEY: ${{ github.event_name == 'push' && vars.RECAPTCHA_SITE_KEY || '' }}
+          RECAPTCHA_SITE_KEY: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && vars.RECAPTCHA_SITE_KEY || '' }}
           # Sentry error tracking (ADR-034). The DSN is public: an optional
           # repository variable SENTRY_DSN overrides it, otherwise the release
           # build uses the project DSN in lib/config/app_config.dart.
           SENTRY_DSN: ${{ vars.SENTRY_DSN || '' }}
           PUSH_QUEUE_WORKER_URL: ${{ vars.PUSH_QUEUE_WORKER_URL || '' }}
-          SENTRY_ENVIRONMENT: ${{ github.event_name == 'push' && 'production' || 'preview' }}
+          SENTRY_ENVIRONMENT: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && 'production' || 'preview' }}
           GIT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           APP_VERSION=$(sed -n 's/^version: *//p' pubspec.yaml | head -1)
@@ -51,7 +52,7 @@ jobs:
             echo "::notice::App Check: building with RECAPTCHA_SITE_KEY (reCAPTCHA Enterprise)"
             flutter build web --release "${DEFINES[@]}" --dart-define=RECAPTCHA_SITE_KEY="$RECAPTCHA_SITE_KEY"
           else
-            if [ "${{ github.event_name }}" = "push" ]; then
+            if { [ "${{ github.event_name }}" = "push" ] || [ "${{ github.event_name }}" = "workflow_dispatch" ]; } && [ "${{ github.ref }}" = "refs/heads/main" ]; then
               echo "::warning::RECAPTCHA_SITE_KEY repository variable is empty: App Check is off and the assistant is hidden on the live site"
             fi
             flutter build web --release "${DEFINES[@]}"
@@ -92,13 +93,16 @@ jobs:
         continue-on-error: true
         run: |
           mkdir -p build/web/data/readings build/web/app/android
-          node tool/fetch_synaxarium.js build/web/data/today.json \
+          PREVIOUS_URL=https://maximos-domadios-church.pages.dev/data/today.json \
+            node tool/fetch_synaxarium.js build/web/data/today.json \
+            || curl -sf --max-time 20 https://maximos-domadios-church.pages.dev/data/today.json -o build/web/data/today.json \
             || curl -sf --max-time 20 https://maximos-domadios-church.web.app/data/today.json -o build/web/data/today.json \
-            || echo "::warning::no /data/today.json in this build (the app falls back to its computed feast list)"
-          node tool/fetch_readings.js build/web/data/readings --days=9 --previous-url https://maximos-domadios-church.web.app/data/readings/ \
+            || { rm -f build/web/data/today.json; echo "::warning::no /data/today.json in this build (the app falls back to its computed feast list)"; }
+          node tool/fetch_readings.js build/web/data/readings --days=9 --previous-url https://maximos-domadios-church.pages.dev/data/readings/ \
+            || node tool/fetch_readings.js build/web/data/readings --days=9 --previous-url https://maximos-domadios-church.web.app/data/readings/ \
             || echo "::warning::no readings in this build"
       - name: Inject Cloudflare Web Analytics token (production only, ADR-130)
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
         env:
           CF_WEB_ANALYTICS_TOKEN: ${{ vars.CF_WEB_ANALYTICS_TOKEN || '' }}
         run: |
@@ -125,22 +129,41 @@ jobs:
           fi
       - name: Keep the live Android release files (PR B §3.3 / §12)
         # A code deploy replaces the whole Hosting version: carry the in-app update manifest (and the
-        # APKs when they are hosted on Firebase) over, or the app would stop seeing the release. A
-        # missing manifest is fine only before the first release; a failed copy of an existing one
-        # stops the deploy.
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        # APKs when they are hosted on Firebase) over, or the app would stop seeing the release.
+        # Try Cloudflare Pages first, then Firebase Hosting. If neither serves a valid manifest
+        # (e.g. HTTP 509 quota exceeded, 404/522 before the first Pages deploy, or unreachable),
+        # warn and continue without fabricating version data.
+        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
         run: |
           mkdir -p build/web/app/android
-          base=https://maximos-domadios-church.web.app/app/android
-          code=$(curl -s -o build/web/app/android/version.json -w '%{http_code}' --max-time 30 "$base/version.json" || echo 000)
-          if [ "$code" = "404" ]; then
-            rm -f build/web/app/android/version.json; echo "no Android release published yet"
-          elif [ "$code" != "200" ] || ! python3 -c 'import json,sys; json.load(open(sys.argv[1]))' build/web/app/android/version.json; then
-            echo "::error::could not preserve /app/android/version.json (HTTP $code)"; exit 1
+          dest=build/web/app/android/version.json
+          tmp="$dest.tmp"
+          selected_base=""
+          last_code="000"
+          for base in \
+            https://maximos-domadios-church.pages.dev/app/android \
+            https://maximos-domadios-church.web.app/app/android
+          do
+            rm -f "$tmp"
+            code=$(curl -s -o "$tmp" -w '%{http_code}' --max-time 30 "$base/version.json") || code=000
+            last_code="$code"
+            if [ "$code" = "200" ] && python3 -c 'import json,sys; d = json.load(open(sys.argv[1])); assert isinstance(d, dict)' "$tmp" 2>/dev/null; then
+              mv "$tmp" "$dest"
+              selected_base="$base"
+              echo "Preserved /app/android/version.json from $base"
+              break
+            fi
+            rm -f "$tmp"
+            echo "::warning::could not fetch valid /app/android/version.json from $base (HTTP $code)"
+          done
+          if [ -z "$selected_base" ]; then
+            rm -f "$dest"
+            echo "::warning::continuing without /app/android/version.json (last HTTP $last_code); no version data was fabricated"
           fi
-          if [ "${{ vars.APK_HOST }}" = "firebase" ] && [ -f build/web/app/android/version.json ]; then
+          if [ "${{ vars.APK_HOST }}" = "firebase" ] && [ -n "$selected_base" ] && [ -f "$dest" ]; then
             for f in church-portal-arm64.apk church-portal-arm32.apk; do
-              curl -sf --max-time 300 "$base/$f" -o "build/web/app/android/$f" || { echo "::error::could not preserve $f"; exit 1; }
+              curl -sf --max-time 300 "$selected_base/$f" -o "build/web/app/android/$f" \
+                || { rm -f "build/web/app/android/$f"; echo "::warning::could not preserve $f from $selected_base"; }
             done
           fi
       - name: Remove key
@@ -225,7 +248,7 @@ jobs:
           retention-days: 3
 
   deploy-live:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
     # After the rules (PR #24, CodeRabbit): a new app may write a field the
     # old rules reject (e.g. settings/features.errorReporting).
     needs: [build, deploy-rules]
@@ -258,7 +281,7 @@ jobs:
   # Same Firestore rules emulator tests as ci.yml's firestore-rules job, so a
   # rules change that fails them can never be deployed (CI is a separate workflow).
   rules-test:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -283,7 +306,7 @@ jobs:
     # Rules / indexes deploy only after build (test + release build) and the
     # rules emulator tests pass. (flutter analyze runs in ci.yml, not here.)
     needs: [build, rules-test]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
     # Rules deploys use the `production` environment. Its required reviewers
     # gate them only once they are configured on that environment.
     environment: production
@@ -409,7 +432,7 @@ jobs:
 
 
   deploy-cloudflare:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
     needs: [build]
     runs-on: ubuntu-latest
     timeout-minutes: 15

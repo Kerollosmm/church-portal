@@ -30,9 +30,11 @@ const ALLOWED_HOSTING_ORIGINS = new Set([
   'https://maximos-domadios-church.web.app',
   'https://maximos-domadios-church.firebaseapp.com',
   'https://asafra-church-portal.web.app',
+  'https://maximos-domadios-church.pages.dev',
 ]);
 
-const PREVIEW_ORIGIN_RE = /^https:\/\/maximos-domadios-church--pr-\d+-[a-z0-9-]+\.web\.app$/;
+const PREVIEW_ORIGIN_RE =
+  /^https:\/\/(?:maximos-domadios-church--pr-\d+-[a-z0-9-]+\.web\.app|[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.maximos-domadios-church\.pages\.dev)$/;
 const TOKEN_RE = /^[A-Za-z0-9:_-]{100,400}$/;
 const REM_LIST_RE =
   /^$|^web_rem_(lit|meeting|day|season)-[a-z0-9-]{1,40}(_[0-9]{8})?_(0|5|10|15|30|60|120|180|1440)_(ar|en)(,web_rem_(lit|meeting|day|season)-[a-z0-9-]{1,40}(_[0-9]{8})?_(0|5|10|15|30|60|120|180|1440)_(ar|en)){0,29}$/;
