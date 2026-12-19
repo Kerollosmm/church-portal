@@ -23,6 +23,10 @@ test('calculateLiturgicalRolloverDate: rolls over at 18:00 Cairo time (16:00 UTC
   // After rollover (16:30:00 UTC -> 18:30:00 Cairo)
   const dAfter = new Date('2026-11-11T16:30:00Z');
   assert.equal(calculateLiturgicalRolloverDate(dAfter), '2026-11-12');
+
+  // Cairo midnight (22:15:00 UTC -> 00:15:00 Cairo next day) must not treat hour 24 as >= 18
+  const dMidnight = new Date('2026-12-19T22:15:00Z');
+  assert.equal(calculateLiturgicalRolloverDate(dMidnight), '2026-12-20');
 });
 
 test('formatDdMmYyyy formats ISO date to Katameros API format', () => {

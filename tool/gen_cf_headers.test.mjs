@@ -266,7 +266,7 @@ describe('Cloudflare _headers generator', () => {
       fs.writeFileSync(path.join(tmp, '.last_build_id'), 'abc');
       fs.mkdirSync(path.join(tmp, '.well-known'));
       fs.writeFileSync(path.join(tmp, '.well-known', 'assetlinks.json'), '[]');
-      prepareCloudflarePagesAssets({
+      const result = prepareCloudflarePagesAssets({
         buildDir: tmp,
         firebaseJsonPath: FIREBASE_JSON_PATH,
       });
@@ -277,6 +277,9 @@ describe('Cloudflare _headers generator', () => {
       assert.equal(fs.existsSync(path.join(tmp, '.last_build_id')), false);
       assert.equal(fs.existsSync(path.join(tmp, '.well-known', 'assetlinks.json')), true);
       assert.equal(fs.existsSync(path.join(tmp, '404.html')), false);
+      assert.deepEqual(result.notFoundPages.sort(), ['app/404.html', 'data/404.html']);
+      assert.equal(fs.existsSync(path.join(tmp, 'app', '404.html')), true);
+      assert.equal(fs.existsSync(path.join(tmp, 'data', '404.html')), true);
       const rules = parseCloudflareHeaders(fs.readFileSync(path.join(tmp, '_headers'), 'utf8'));
       assert.ok(rules.length <= MAX_HEADER_RULES);
     } finally {

@@ -60,7 +60,11 @@ async function runDailyMaintenance(env) {
   }
   // Runs sequentially after readings sync so the cached OAuth token is reused
   // and readings failures never block daily 30-day trash cleanup (#146).
-  await purgeExpiredTrash(env);
+  try {
+    await purgeExpiredTrash(env);
+  } catch (err) {
+    await reportWorkerError(env, err, 'trash_purge');
+  }
   await runGroundingRefreshSafe(env);
 }
 
