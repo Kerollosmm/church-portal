@@ -24,30 +24,42 @@ class AdminActionGuard extends ChangeNotifier {
   /// [runExclusive].
   bool isKeyBusy(Object key) => _exclusiveBusy || _busyKeys.contains(key);
 
+  bool get _isDialogBlocked => _exclusiveBusy || _dialogBusy;
+
   /// True while any exclusive lock, dialog lock, or key lock is held.
-  bool get isAnyBusy => _exclusiveBusy || _dialogBusy || _busyKeys.isNotEmpty;
+  bool get isAnyBusy => _isDialogBlocked || _busyKeys.isNotEmpty;
 
   void _safeNotify() {
     if (!_disposed) notifyListeners();
+  }
+
+  Future<T?> _runWithLock<T>({
+    required bool blocked,
+    required VoidCallback acquire,
+    required VoidCallback release,
+    required Future<T> Function() action,
+  }) async {
+    if (_disposed || blocked) return null;
+    acquire();
+    _safeNotify();
+    try {
+      return await action();
+    } finally {
+      release();
+      _safeNotify();
+    }
   }
 
   /// Runs [action] under a screen-scoped exclusive lock.
   ///
   /// Returns `null` immediately without invoking [action] if this guard is
   /// disposed or any exclusive, dialog, or key lock is currently active.
-  Future<T?> runExclusive<T>(Future<T> Function() action) async {
-    if (_disposed || _exclusiveBusy || _dialogBusy || _busyKeys.isNotEmpty) {
-      return null;
-    }
-    _exclusiveBusy = true;
-    _safeNotify();
-    try {
-      return await action();
-    } finally {
-      _exclusiveBusy = false;
-      _safeNotify();
-    }
-  }
+  Future<T?> runExclusive<T>(Future<T> Function() action) => _runWithLock(
+        blocked: isAnyBusy,
+        acquire: () => _exclusiveBusy = true,
+        release: () => _exclusiveBusy = false,
+        action: action,
+      );
 
   /// Runs [action] under a row/item-scoped lock for [key].
   ///
@@ -55,19 +67,13 @@ class AdminActionGuard extends ChangeNotifier {
   /// overlapping actions on the same [key]. Returns `null` immediately if this
   /// guard is disposed, a screen-scoped exclusive lock is held, or [key] is
   /// already locked.
-  Future<T?> runForKey<T>(Object key, Future<T> Function() action) async {
-    if (_disposed || _exclusiveBusy || _busyKeys.contains(key)) {
-      return null;
-    }
-    _busyKeys.add(key);
-    _safeNotify();
-    try {
-      return await action();
-    } finally {
-      _busyKeys.remove(key);
-      _safeNotify();
-    }
-  }
+  Future<T?> runForKey<T>(Object key, Future<T> Function() action) =>
+      _runWithLock(
+        blocked: isKeyBusy(key),
+        acquire: () => _busyKeys.add(key),
+        release: () => _busyKeys.remove(key),
+        action: action,
+      );
 
   /// Runs [action] under an exclusive dialog lock so confirmation dialogs and
   /// pickers cannot stack across rows or controls.
@@ -76,19 +82,12 @@ class AdminActionGuard extends ChangeNotifier {
   /// dialog before writing) without conflicting with the held row key.
   /// Returns `null` immediately if this guard is disposed, a screen-scoped
   /// exclusive lock is held, or another dialog is already open.
-  Future<T?> runDialog<T>(Future<T> Function() action) async {
-    if (_disposed || _exclusiveBusy || _dialogBusy) {
-      return null;
-    }
-    _dialogBusy = true;
-    _safeNotify();
-    try {
-      return await action();
-    } finally {
-      _dialogBusy = false;
-      _safeNotify();
-    }
-  }
+  Future<T?> runDialog<T>(Future<T> Function() action) => _runWithLock(
+        blocked: _isDialogBlocked,
+        acquire: () => _dialogBusy = true,
+        release: () => _dialogBusy = false,
+        action: action,
+      );
 
   @override
   void dispose() {
