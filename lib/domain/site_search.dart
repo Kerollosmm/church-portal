@@ -1006,18 +1006,31 @@ List<_IndexedSearchEntry> _indexMilestones(SiteSearchInput input) {
   return items;
 }
 
-String _alertRoute(String? rawLink, FeatureSettings features) {
+String _alertRoute(
+  String? rawLink,
+  FeatureSettings features, {
+  Set<String>? pageSlugs,
+  Set<String>? categorySlugs,
+}) {
   final link = rawLink?.trim() ?? '';
-  if (!link.startsWith('/') || link.startsWith('//')) return '/';
-  final path = Uri.tryParse(link)?.path ?? link;
-  return features.routeEnabled(path) ? link : '/';
+  if (!isInternalAppLink(link)) return '/';
+  return resolvePublicLink(
+        link,
+        features: features,
+        pageSlugs: pageSlugs,
+        categorySlugs: categorySlugs,
+      ) ??
+      '/';
 }
 
 List<_IndexedSearchEntry> _indexAlerts(SiteSearchInput input) {
   final f = input.features;
   if (!f.enabled(Sections.alerts)) return const [];
   final visible = input.alerts.where((a) => a.visible);
-  final active = input.now != null ? visibleAlerts(visible, input.now!) : visible.where((a) => a.active);
+  final active = (input.now != null ? visibleAlerts(visible, input.now!) : visible.where((a) => a.active)).toList();
+  if (active.isEmpty) return const [];
+  final pageSlugs = {for (final p in publicPages(input.pages, now: input.now)) p.slug};
+  final categorySlugs = {for (final c in publicCategories(input.categories)) c.slug};
   return [
     for (final a in active)
       _indexEntry(
@@ -1028,7 +1041,12 @@ List<_IndexedSearchEntry> _indexAlerts(SiteSearchInput input) {
           titleEn: a.titleEn,
           subtitleAr: a.bodyAr,
           subtitleEn: a.bodyEn,
-          route: _alertRoute(a.link, f),
+          route: _alertRoute(
+            a.link,
+            f,
+            pageSlugs: pageSlugs,
+            categorySlugs: categorySlugs,
+          ),
         ),
         const [],
       ),

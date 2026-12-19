@@ -93,6 +93,7 @@ const _knownExactRoutes = <String>{
   '/notifications/battery',
   '/readings',
   '/ask',
+  '/news',
 };
 
 const _detailRoutePrefixes = <String>[
@@ -218,6 +219,24 @@ String? resolvePublicLink(
   );
   if (!exists) return null;
   return canonicalRoute(trimmed, preserveQuery: true);
+}
+
+/// Returns whether any link in [rawLinks] canonicalizes to `/page/<slug>` or
+/// `/section/<slug>` so public widgets can conditionally watch
+/// `customPagesProvider` / `categoriesProvider` with zero extra reads when no
+/// custom links are displayed.
+({bool pages, bool categories}) customLinkTargets(Iterable<String?> rawLinks) {
+  var pages = false;
+  var categories = false;
+  for (final raw in rawLinks) {
+    if (raw == null || raw.isEmpty) continue;
+    final path = canonicalRoute(raw);
+    if (path == null) continue;
+    if (path.startsWith('/page/')) pages = true;
+    if (path.startsWith('/section/')) categories = true;
+    if (pages && categories) break;
+  }
+  return (pages: pages, categories: categories);
 }
 
 /// Whether [block] should be rendered on a public custom page given [features]
