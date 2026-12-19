@@ -1031,8 +1031,8 @@ const Map<String, List<String>> adminStrings = {
     'You are offline — saving may fail until connection returns'
   ],
   'adminTimeoutError': [
-    'تعذّر الحفظ — تأكد من الاتصال بالإنترنت وحاول تاني',
-    'Could not save — check your internet connection and try again.'
+    'انتهت مهلة الاتصال — تأكد من الإنترنت وحاول تاني',
+    'Connection timed out — check your internet connection and try again.',
   ],
   'confirmChangeAdminRole': [
     'تغيير صلاحية هذا المشرف إلى «{role}»؟',

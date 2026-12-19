@@ -6,6 +6,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import '../domain/contact_categories.dart';
 import '../domain/revisions.dart';
 import 'content_repository.dart';
+import 'firestore_timeout.dart';
 import 'media_repository.dart';
 
 /// Thrown when an admin attempts to save a document that another admin
@@ -420,8 +421,15 @@ class AdminRepository implements AdminBackend {
 
   final FirebaseFirestore db;
   final FirebaseAuth auth;
+  final Duration readTimeout;
+  final Duration writeTimeout;
 
-  AdminRepository(this.db, this.auth);
+  AdminRepository(
+    this.db,
+    this.auth, {
+    this.readTimeout = defaultFirestoreOperationTimeout,
+    this.writeTimeout = defaultFirestoreOperationTimeout,
+  });
 
   /// Reads [ref] directly from Firestore's backend (`BatchGetDocuments` RPC).
   ///
@@ -431,26 +439,35 @@ class AdminRepository implements AdminBackend {
   /// pre-commit snapshot before a transaction's commit arrives on the watch
   /// stream. A read-only `runTransaction` bypasses `QueryListener` cache and
   /// always reads committed server state.
+  Future<T> _txRead<T>(TransactionHandler<T> handler) =>
+      withFirestoreReadTimeout(db.runTransaction<T>(handler), timeout: readTimeout);
+
+  Future<T> _txWrite<T>(TransactionHandler<T> handler) =>
+      withFirestoreWriteTimeout(db.runTransaction<T>(handler), timeout: writeTimeout);
+
   Future<DocumentSnapshot<Map<String, dynamic>>> _getServerDoc(
     DocumentReference<Map<String, dynamic>> ref,
   ) =>
-      db.runTransaction((tx) => tx.get(ref)).timeout(const Duration(seconds: 15));
+      _txRead((tx) => tx.get(ref));
 
   Future<List<DocumentSnapshot<Map<String, dynamic>>>> _getServerDocs(
     List<DocumentReference<Map<String, dynamic>>> refs,
   ) =>
-      db
-          .runTransaction((tx) async {
-            final snaps = <DocumentSnapshot<Map<String, dynamic>>>[];
-            for (final ref in refs) {
-              snaps.add(await tx.get(ref));
-            }
-            return snaps;
-          })
-          .timeout(const Duration(seconds: 15));
+      _txRead((tx) async {
+        final snaps = <DocumentSnapshot<Map<String, dynamic>>>[];
+        for (final ref in refs) {
+          snaps.add(await tx.get(ref));
+        }
+        return snaps;
+      });
 
   @override
-  late final MediaRepository media = createMediaRepository(db, () => actor);
+  late final MediaRepository media = createMediaRepository(
+    db,
+    () => actor,
+    readTimeout: readTimeout,
+    writeTimeout: writeTimeout,
+  );
 
   Stream<User?> authChanges() => auth.authStateChanges();
 
@@ -490,7 +507,7 @@ class AdminRepository implements AdminBackend {
 
   @override
   Future<List<AdminDoc>> getCollectionOnce(String collection) async {
-    final snap = await db.collection(collection).get();
+    final snap = await withFirestoreReadTimeout(db.collection(collection).get(), timeout: readTimeout);
     return snap.docs.map((d) => AdminDoc(d.id, normalizeDoc(d.data()))).toList();
   }
 
@@ -566,13 +583,16 @@ class AdminRepository implements AdminBackend {
     final col = db.collection(collection);
     if (id == null || id.isEmpty) {
       final ref = col.doc();
-      await ref.set(_stamp(withPresenceKeys(collection, data)));
+      await withFirestoreWriteTimeout(
+        ref.set(_stamp(withPresenceKeys(collection, data))),
+        timeout: writeTimeout,
+      );
       return ref.id;
     }
     final ref = col.doc(id);
     final withKeys = withPresenceKeys(collection, data);
-    if (!identical(withKeys, data) && !(await ref.get()).exists) {
-      await ref.set(_stamp(withKeys));
+    if (!identical(withKeys, data) && !(await withFirestoreReadTimeout(ref.get(), timeout: readTimeout)).exists) {
+      await withFirestoreWriteTimeout(ref.set(_stamp(withKeys)), timeout: writeTimeout);
       return id;
     }
     await _merge(ref, data);
@@ -596,7 +616,7 @@ class AdminRepository implements AdminBackend {
       final isFirst = i == 0;
       final isLast = i == chunks.length - 1;
       final chunk = chunks[i];
-      await db.runTransaction<void>((tx) async {
+      await _txWrite<void>((tx) async {
         final docSnap = await tx.get(docRef);
         final existing = docSnap.exists ? normalizeDoc(docSnap.data()) : null;
         final creating = existing == null && isFirst && allowCreate && expectedUpdatedAt == null;
@@ -717,7 +737,10 @@ class AdminRepository implements AdminBackend {
 
   @override
   Future<AdminRevision?> getRevision(String collection, String docId) async {
-    final snap = await db.doc('$adminRevisionsCollection/${revisionDocId(collection, docId)}').get();
+    final snap = await withFirestoreReadTimeout(
+      db.doc('$adminRevisionsCollection/${revisionDocId(collection, docId)}').get(),
+      timeout: readTimeout,
+    );
     if (!snap.exists) return null;
     return AdminRevision.tryFromMap(normalizeDoc(snap.data()));
   }
@@ -730,7 +753,7 @@ class AdminRepository implements AdminBackend {
     final revRef = db.doc('$adminRevisionsCollection/${revision.id}');
     final docRef = db.doc(revision.docPath);
     if (expectedDocUpdatedAt != null) {
-      final committed = await db.runTransaction<bool>((tx) async {
+      final committed = await _txWrite<bool>((tx) async {
         final docSnap = await tx.get(docRef);
         if (!docSnap.exists) return false;
         final cur = normalizeDoc(docSnap.data());
@@ -741,7 +764,10 @@ class AdminRepository implements AdminBackend {
       });
       if (!committed) return null;
     } else {
-      await revRef.set(_revisionToFirestore(revision));
+      await withFirestoreWriteTimeout(
+        revRef.set(_revisionToFirestore(revision)),
+        timeout: writeTimeout,
+      );
     }
     try {
       final snap = await _getServerDoc(revRef);
@@ -753,8 +779,10 @@ class AdminRepository implements AdminBackend {
   }
 
   @override
-  Future<void> deleteRevision(String collection, String docId) =>
-      db.doc('$adminRevisionsCollection/${revisionDocId(collection, docId)}').delete();
+  Future<void> deleteRevision(String collection, String docId) => withFirestoreWriteTimeout(
+        db.doc('$adminRevisionsCollection/${revisionDocId(collection, docId)}').delete(),
+        timeout: writeTimeout,
+      );
 
   @override
   Future<RevertResult> revertWithRevision({
@@ -777,7 +805,7 @@ class AdminRepository implements AdminBackend {
     for (var i = 0; i < docWriteChunks.length; i++) {
       final isLast = i == docWriteChunks.length - 1;
       final chunk = docWriteChunks[i];
-      await db.runTransaction<void>((tx) async {
+      await _txWrite<void>((tx) async {
         final docSnap = await tx.get(docRef);
         if (!docSnap.exists) throw StaleDocumentException(revision.docPath);
         final curDoc = normalizeDoc(docSnap.data());
@@ -870,13 +898,13 @@ class AdminRepository implements AdminBackend {
       final stamped = _stamp(e.value);
       batch.set(db.doc(e.key), stamped, SetOptions(mergeFields: stamped.keys.toList()));
     }
-    return batch.commit();
+    return withFirestoreWriteTimeout(batch.commit(), timeout: writeTimeout);
   }
 
   @override
   Future<void> saveDocsFresh(
           List<String> paths, Map<String, Map<String, dynamic>> Function(Map<String, Map<String, dynamic>?> current) plan) =>
-      db.runTransaction((tx) async {
+      _txWrite((tx) async {
         final current = <String, Map<String, dynamic>?>{};
         for (final p in paths) {
           final snap = await tx.get(db.doc(p));
@@ -895,12 +923,17 @@ class AdminRepository implements AdminBackend {
   /// keep its old keys.
   Future<void> _merge(DocumentReference<Map<String, dynamic>> ref, Map<String, dynamic> data) {
     final stamped = _stamp(data);
-    return ref.set(stamped, SetOptions(mergeFields: stamped.keys.toList()));
+    return withFirestoreWriteTimeout(
+      ref.set(stamped, SetOptions(mergeFields: stamped.keys.toList())),
+      timeout: writeTimeout,
+    );
   }
 
   @override
-  Future<void> update(String collection, String id, Map<String, dynamic> data) =>
-      db.collection(collection).doc(id).update(_stamp(data));
+  Future<void> update(String collection, String id, Map<String, dynamic> data) => withFirestoreWriteTimeout(
+        db.collection(collection).doc(id).update(_stamp(data)),
+        timeout: writeTimeout,
+      );
 
   @override
   Future<void> updateFresh(
@@ -923,7 +956,10 @@ class AdminRepository implements AdminBackend {
   }
 
   @override
-  Future<void> delete(String collection, String id) => db.collection(collection).doc(id).delete();
+  Future<void> delete(String collection, String id) => withFirestoreWriteTimeout(
+        db.collection(collection).doc(id).delete(),
+        timeout: writeTimeout,
+      );
 
   @override
   Future<void> batchWrite({
@@ -945,7 +981,11 @@ class AdminRepository implements AdminBackend {
       }
       if (needsExistenceCheck.isNotEmpty) {
         final snaps = await Future.wait([
-          for (final key in needsExistenceCheck) db.collection(key.$1).doc(key.$2).get(),
+          for (final key in needsExistenceCheck)
+            withFirestoreReadTimeout(
+              db.collection(key.$1).doc(key.$2).get(),
+              timeout: readTimeout,
+            ),
         ]);
         for (var i = 0; i < needsExistenceCheck.length; i++) {
           existsByKey[needsExistenceCheck[i]] = snaps[i].exists;
@@ -957,7 +997,7 @@ class AdminRepository implements AdminBackend {
     var count = 0;
     Future<void> flush() async {
       if (count == 0) return;
-      await batch.commit();
+      await withFirestoreWriteTimeout(batch.commit(), timeout: writeTimeout);
       batch = db.batch();
       count = 0;
     }
@@ -990,13 +1030,18 @@ class AdminRepository implements AdminBackend {
     for (var i = 0; i < ids.length; i++) {
       batch.update(db.collection(collection).doc(ids[i]), _stamp({'order': base + (i + 1) * 10}));
     }
-    await batch.commit();
+    await withFirestoreWriteTimeout(batch.commit(), timeout: writeTimeout);
   }
 
   @override
-  Future<void> setAdmin(String uid, {required String email, required String role}) =>
-      db.doc('admins/$uid').set(_stamp({'email': email.trim(), 'role': role}), SetOptions(merge: true));
+  Future<void> setAdmin(String uid, {required String email, required String role}) => withFirestoreWriteTimeout(
+        db.doc('admins/$uid').set(_stamp({'email': email.trim(), 'role': role}), SetOptions(merge: true)),
+        timeout: writeTimeout,
+      );
 
   @override
-  Future<void> removeAdmin(String uid) => db.doc('admins/$uid').delete();
+  Future<void> removeAdmin(String uid) => withFirestoreWriteTimeout(
+        db.doc('admins/$uid').delete(),
+        timeout: writeTimeout,
+      );
 }

@@ -65,12 +65,14 @@ class _MediaSweepCardState extends State<MediaSweepCard> {
 
   Future<({List<({String collection, String docId, Map<String, dynamic> data})> allDocs, List<Map<String, dynamic>> allRevisions})>
       _scanLiveDocsAndRevisions() async {
-    final colFutures = [
-      for (final col in imageCollections) widget.repo.getCollectionOnce(col),
-    ];
-    final revFuture = widget.repo.getCollectionOnce(adminRevisionsCollection);
-    final colSnapshots = await Future.wait(colFutures);
-    final revDocs = await revFuture;
+    late List<List<AdminDoc>> colSnapshots;
+    late List<AdminDoc> revDocs;
+    await Future.wait([
+      Future.wait([
+        for (final col in imageCollections) widget.repo.getCollectionOnce(col),
+      ]).then((v) => colSnapshots = v),
+      widget.repo.getCollectionOnce(adminRevisionsCollection).then((v) => revDocs = v),
+    ]);
 
     final allDocs = <({String collection, String docId, Map<String, dynamic> data})>[];
     for (var i = 0; i < imageCollections.length; i++) {
@@ -115,9 +117,15 @@ class _MediaSweepCardState extends State<MediaSweepCard> {
   }
 
   Future<MediaAuditResult> _loadAndAudit(MediaRepository media) async {
-    final liveFuture = _scanLiveDocsAndRevisions();
-    final mediaItems = await _loadMediaMetadata(media);
-    final live = await liveFuture;
+    late ({
+      List<({String collection, String docId, Map<String, dynamic> data})> allDocs,
+      List<Map<String, dynamic>> allRevisions,
+    }) live;
+    late List<MediaListItem> mediaItems;
+    await Future.wait([
+      _scanLiveDocsAndRevisions().then((v) => live = v),
+      _loadMediaMetadata(media).then((v) => mediaItems = v),
+    ]);
     _auditedMediaItems = mediaItems;
     final now = (widget.clock?.call() ?? DateTime.now()).toUtc();
     return auditMediaLibrary(
