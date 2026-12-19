@@ -65,14 +65,13 @@ class _MediaSweepCardState extends State<MediaSweepCard> {
 
   Future<({List<({String collection, String docId, Map<String, dynamic> data})> allDocs, List<Map<String, dynamic>> allRevisions})>
       _scanLiveDocsAndRevisions() async {
-    late List<List<AdminDoc>> colSnapshots;
-    late List<AdminDoc> revDocs;
-    await Future.wait([
-      Future.wait([
-        for (final col in imageCollections) widget.repo.getCollectionOnce(col),
-      ]).then((v) => colSnapshots = v),
-      widget.repo.getCollectionOnce(adminRevisionsCollection).then((v) => revDocs = v),
+    final colSnapshots = await Future.wait([
+      for (final col in imageCollections) widget.repo.getCollectionOnce(col),
     ]);
+    // Read revisions strictly after content collections so a concurrent save
+    // that atomically moves a media reference from a content document into its
+    // revision is observed in at least one of the two reads.
+    final revDocs = await widget.repo.getCollectionOnce(adminRevisionsCollection);
 
     final allDocs = <({String collection, String docId, Map<String, dynamic> data})>[];
     for (var i = 0; i < imageCollections.length; i++) {

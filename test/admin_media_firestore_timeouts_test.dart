@@ -45,6 +45,9 @@ class _HangingFirestore implements FirebaseFirestore {
 
   /// In-memory document store used when a call does not hang.
   final Map<String, Map<String, dynamic>> docs = {};
+  final List<String> queryReadOrder = [];
+  final List<Duration> transactionTimeouts = [];
+  Completer<void>? docSetCompleter;
   int _seq = 0;
 
   bool _shouldHangTransaction() {
@@ -72,6 +75,7 @@ class _HangingFirestore implements FirebaseFirestore {
     Duration timeout = const Duration(seconds: 30),
     int maxAttempts = 5,
   }) {
+    transactionTimeouts.add(timeout);
     if (_shouldHangTransaction()) return Completer<T>().future;
     return transactionHandler(_HangingTransaction(this));
   }
@@ -144,6 +148,7 @@ class _HangingQuery implements Query<Map<String, dynamic>> {
 
   @override
   Future<QuerySnapshot<Map<String, dynamic>>> get([GetOptions? options]) {
+    db.queryReadOrder.add(path);
     if (db.hangQueryGet) return Completer<QuerySnapshot<Map<String, dynamic>>>().future;
     return Future.value(_HangingQuerySnap(const []));
   }
@@ -182,6 +187,12 @@ class _HangingDocRef implements DocumentReference<Map<String, dynamic>> {
 
   @override
   Future<void> set(Map<String, dynamic> data, [SetOptions? options]) {
+    final controlled = db.docSetCompleter;
+    if (controlled != null) {
+      return controlled.future.then((_) {
+        db.docs[path] = Map<String, dynamic>.from(data);
+      });
+    }
     if (db.hangDocSet) return Completer<void>().future;
     db.docs[path] = Map<String, dynamic>.from(data);
     return Future.value();
@@ -271,6 +282,7 @@ class _TimeoutWidgetBackend extends AdminBackend {
   final Map<String, AdminRevision> revisions;
   bool failCollectionRead = false;
   bool failRevert = false;
+  Future<List<AdminDoc>> Function(String collection)? onGetCollectionOnce;
 
   _TimeoutWidgetBackend({
     this.media,
@@ -289,6 +301,7 @@ class _TimeoutWidgetBackend extends AdminBackend {
 
   @override
   Future<List<AdminDoc>> getCollectionOnce(String collection) async {
+    if (onGetCollectionOnce != null) return onGetCollectionOnce!(collection);
     if (failCollectionRead) throw TimeoutException('collection scan timed out');
     return collections[collection] ?? const [];
   }
@@ -358,6 +371,7 @@ class _TimeoutSweepMediaRepo implements MediaRepository {
   bool failDeleteBatch = false;
   bool failSetRefs = false;
   final List<String> deletedIds = [];
+  final List<List<String>> deletedBatches = [];
   final List<String> releasedIds = [];
 
   _TimeoutSweepMediaRepo({this.items = const []});
@@ -383,7 +397,9 @@ class _TimeoutSweepMediaRepo implements MediaRepository {
     Map<String, List<String>>? committedRefsSnapshot,
   }) async {
     if (failDeleteBatch) throw TimeoutException('delete batch timed out');
-    return (deleted: mediaIds.toSet(), skippedReferenced: <String>{});
+    final ids = mediaIds.toList();
+    deletedBatches.add(ids);
+    return (deleted: ids.toSet(), skippedReferenced: <String>{});
   }
 
   @override
@@ -941,6 +957,203 @@ void main() {
         isNotNull,
       );
       expect(find.textContaining(adminStrings['adminTimeoutError']![0]), findsOneWidget);
+    });
+
+    testWidgets('MediaSweepCard reads admin_revisions strictly after content collections during re-audit',
+        (tester) async {
+      final oldDate = DateTime.utc(2026, 1, 1);
+      final mediaRepo = _TimeoutSweepMediaRepo(
+        items: [
+          MediaListItem(id: 'legacy-moved', w: 10, h: 10, bytes: 100, createdAt: oldDate, refs: null),
+        ],
+      );
+      final readLog = <String>[];
+      var isReaudit = false;
+      var movedToRevision = false;
+      final backend = _TimeoutWidgetBackend(media: mediaRepo);
+      backend.onGetCollectionOnce = (collection) async {
+        readLog.add(collection);
+        if (!isReaudit) {
+          // Initial scan: legacy-moved appears orphaned.
+          return const [];
+        }
+        // Re-audit: simulate another admin saving a doc that moves legacy-moved
+        // out of `priests` and into `admin_revisions` while content reads run.
+        if (collection == 'priests') {
+          await Future<void>.delayed(const Duration(milliseconds: 15));
+          movedToRevision = true;
+          return const [];
+        }
+        if (collection == adminRevisionsCollection) {
+          // Must only be queried AFTER all content collections (including priests) finished.
+          expect(movedToRevision, isTrue);
+          return [
+            AdminDoc('priests__p1', {
+              'collection': 'priests',
+              'docId': 'p1',
+              'previous': {'image': MediaImage.inline('legacy-moved').toMap()},
+            }),
+          ];
+        }
+        return const [];
+      };
+
+      await tester.pumpWidget(
+        MaterialApp(
+          locale: const Locale('ar'),
+          theme: buildTheme(const Locale('ar')),
+          supportedLocales: const [Locale('ar'), Locale('en')],
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: MediaSweepCard(
+                repo: backend,
+                clock: () => DateTime.utc(2026, 1, 2),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // 1. Initial scan sees legacy-moved as orphan.
+      await tester.tap(find.byKey(const ValueKey('adv-media-scan')));
+      await tester.pumpAndSettle();
+      expect(readLog.last, adminRevisionsCollection);
+
+      // 2. Delete Orphans triggers re-audit; revisions read happens after priests,
+      //    observes legacy-moved in admin_revisions, and skips deleting it.
+      readLog.clear();
+      isReaudit = true;
+      await tester.tap(find.byKey(const ValueKey('adv-media-delete')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+      await tester.pumpAndSettle();
+
+      expect(readLog.last, adminRevisionsCollection);
+      expect(mediaRepo.deletedBatches, isEmpty);
+    });
+  });
+
+  group('Pending write preservation, native tx deadlines, and revision scan order', () {
+    test('withFirestoreWriteTimeout retains pendingOperation and operationId and suppresses late errors', () async {
+      final okCompleter = Completer<String>();
+      late FirestoreWriteTimeoutException caught;
+      try {
+        await withFirestoreWriteTimeout<String>(
+          okCompleter.future,
+          timeout: _shortTimeout,
+          operationId: 'doc-42',
+          operationLabel: 'save(alerts)',
+        );
+        fail('Expected FirestoreWriteTimeoutException');
+      } on FirestoreWriteTimeoutException catch (e) {
+        caught = e;
+      }
+      expect(caught, isA<TimeoutException>());
+      expect(caught.operationId, 'doc-42');
+      expect(caught.operationLabel, 'save(alerts)');
+      expect(caught.continuesInBackground, isTrue);
+      expect(caught.message, contains('background'));
+
+      // Underlying operation completes late and can be reconciled via pendingOperation.
+      okCompleter.complete('committed');
+      expect(await caught.pendingOperation, 'committed');
+
+      // A late failure on an unawaited pendingOperation must not leak an unhandled error.
+      final errCompleter = Completer<void>();
+      await expectLater(
+        withFirestoreWriteTimeout<void>(errCompleter.future, timeout: _shortTimeout, operationId: 'doc-err'),
+        throwsA(isA<FirestoreWriteTimeoutException>()),
+      );
+      errCompleter.completeError(StateError('late backend failure'));
+      await Future<void>.delayed(Duration.zero);
+    });
+
+    test('AdminRepository.save(id: null) preserves pre-allocated doc ID on timeout for idempotent retry', () async {
+      final db = _HangingFirestore();
+      final completer = Completer<void>();
+      db.docSetCompleter = completer;
+      final repo = AdminRepository(
+        db,
+        _FakeAuth(),
+        readTimeout: _shortTimeout,
+        writeTimeout: _shortTimeout,
+      );
+
+      late FirestoreWriteTimeoutException caught;
+      try {
+        await repo.save('alerts', null, {'title': 'First'});
+        fail('Expected FirestoreWriteTimeoutException');
+      } on FirestoreWriteTimeoutException catch (e) {
+        caught = e;
+      }
+      final stableId = caught.operationId;
+      expect(stableId, isNotNull);
+      expect(stableId, isNotEmpty);
+
+      // Original write finishes late in the background.
+      completer.complete();
+      await caught.pendingOperation;
+      expect(db.docs.keys, ['alerts/$stableId']);
+
+      // Retry using the preserved stableId updates the same document instead of creating a duplicate.
+      db.docSetCompleter = null;
+      final retriedId = await repo.save('alerts', stableId, {'title': 'Updated'});
+      expect(retriedId, stableId);
+      expect(db.docs.keys, ['alerts/$stableId']);
+    });
+
+    test('AdminRepository and FirestoreMediaRepository pass native timeout to runTransaction', () async {
+      final now = DateTime.utc(2026, 6, 1);
+      final db = _HangingFirestore()
+        ..docs['alerts/a1'] = {'title': 'old', 'updatedAt': Timestamp.fromDate(now)}
+        ..docs['media/m1'] = {'refs': <String>[]};
+      final repo = AdminRepository(
+        db,
+        _FakeAuth(),
+        readTimeout: const Duration(milliseconds: 75),
+        writeTimeout: const Duration(milliseconds: 125),
+      );
+      await repo.saveRevision(
+        AdminRevision(
+          collection: 'alerts',
+          docId: 'a1',
+          docPath: 'alerts/a1',
+          previous: const {'title': 'old'},
+          removedKeys: const [],
+          savedAt: now,
+          savedBy: 'admin@test',
+        ),
+        expectedDocUpdatedAt: now,
+      );
+      // saveRevision with expectedDocUpdatedAt runs a write transaction (125ms)
+      // followed by a server-read transaction (75ms).
+      expect(db.transactionTimeouts, [
+        const Duration(milliseconds: 125),
+        const Duration(milliseconds: 75),
+      ]);
+
+      db.transactionTimeouts.clear();
+      await repo.media.canAddRef('m1', 'alerts/a1');
+      await repo.media.addRef('m1', 'alerts/a1');
+      expect(db.transactionTimeouts, [
+        const Duration(milliseconds: 75),
+        const Duration(milliseconds: 125),
+      ]);
+    });
+
+    test('FirestoreMediaRepository scans admin_revisions strictly after content collections', () async {
+      final db = _HangingFirestore()..docs['media/m1'] = {'refs': <String>[]};
+      final media = FirestoreMediaRepository(
+        db,
+        () => 'admin@test',
+        readTimeout: _shortTimeout,
+        writeTimeout: _shortTimeout,
+      );
+      await media.deleteUnreferencedBatch(['m1']);
+      expect(db.queryReadOrder, isNotEmpty);
+      expect(db.queryReadOrder.last, 'admin_revisions');
     });
   });
 }

@@ -126,11 +126,22 @@ class FirestoreMediaRepository implements MediaRepository {
     this.writeTimeout = defaultFirestoreOperationTimeout,
   });
 
-  Future<T> _txRead<T>(TransactionHandler<T> handler) =>
-      withFirestoreReadTimeout(db.runTransaction<T>(handler), timeout: readTimeout);
+  Future<T> _txRead<T>(TransactionHandler<T> handler) => withFirestoreReadTimeout(
+        db.runTransaction<T>(handler, timeout: readTimeout),
+        timeout: readTimeout,
+      );
 
-  Future<T> _txWrite<T>(TransactionHandler<T> handler) =>
-      withFirestoreWriteTimeout(db.runTransaction<T>(handler), timeout: writeTimeout);
+  Future<T> _txWrite<T>(
+    TransactionHandler<T> handler, {
+    String? operationId,
+    String? operationLabel,
+  }) =>
+      withFirestoreWriteTimeout(
+        db.runTransaction<T>(handler, timeout: writeTimeout),
+        timeout: writeTimeout,
+        operationId: operationId,
+        operationLabel: operationLabel,
+      );
 
   @override
   String get source => MediaSource.inline;
@@ -160,6 +171,8 @@ class FirestoreMediaRepository implements MediaRepository {
         'refs': hasRef ? [initialRef] : const <String>[],
       }),
       timeout: writeTimeout,
+      operationId: ref.id,
+      operationLabel: 'media.upload',
     );
     MediaCache.instance.put(ref.id, img.bytes);
     return MediaImage(source: MediaSource.inline, mediaId: ref.id, alt: alt, w: img.w, h: img.h);
@@ -223,7 +236,6 @@ class FirestoreMediaRepository implements MediaRepository {
 
     late List<QuerySnapshot<Map<String, dynamic>>> colSnaps;
     late List<QuerySnapshot<Map<String, dynamic>>?> ownerSnaps;
-    late ({QuerySnapshot<Map<String, dynamic>> snap, bool complete}) revRes;
     await Future.wait([
       Future.wait([
         for (final col in mediaContentCollections)
@@ -232,8 +244,11 @@ class FirestoreMediaRepository implements MediaRepository {
       Future.wait([
         for (final col in ownerMediaContentCollections) _getOwnerCollectionOrNull(col),
       ]).then((v) => ownerSnaps = v),
-      _getReadableRevisions().then((v) => revRes = v),
     ]);
+    // Read revisions strictly after content collections so a concurrent save
+    // that atomically moves a media reference from a content document into its
+    // revision is observed in at least one of the two reads.
+    final revRes = await _getReadableRevisions();
 
     void recordDocs(String col, QuerySnapshot<Map<String, dynamic>> snap) {
       for (final d in snap.docs) {
@@ -293,15 +308,19 @@ class FirestoreMediaRepository implements MediaRepository {
       throw MediaReferencedException(mediaId);
     }
 
-    await _txWrite<void>((tx) async {
-      final snap = await tx.get(ref);
-      if (!snap.exists) return;
-      final data = snap.data();
-      if (data != null && data['refs'] is List && (data['refs'] as List).isNotEmpty) {
-        throw MediaReferencedException(mediaId);
-      }
-      tx.delete(ref);
-    });
+    await _txWrite<void>(
+      (tx) async {
+        final snap = await tx.get(ref);
+        if (!snap.exists) return;
+        final data = snap.data();
+        if (data != null && data['refs'] is List && (data['refs'] as List).isNotEmpty) {
+          throw MediaReferencedException(mediaId);
+        }
+        tx.delete(ref);
+      },
+      operationId: mediaId,
+      operationLabel: 'media.delete',
+    );
     MediaCache.instance.evict(mediaId);
     _pageCursors.remove(mediaId);
   }
@@ -342,22 +361,26 @@ class FirestoreMediaRepository implements MediaRepository {
         for (final mediaId in chunk)
           () async {
             final ref = db.doc('media/$mediaId');
-            final outcome = await _txWrite<_BatchDeleteOutcome>((tx) async {
-              final snap = await tx.get(ref);
-              if (!snap.exists) return _BatchDeleteOutcome.missing;
-              final data = snap.data();
-              final hasRefsField = data != null && data['refs'] is List;
-              if (hasRefsField && (data['refs'] as List).isNotEmpty) {
-                return _BatchDeleteOutcome.referenced;
-              }
-              // Legacy images without a `refs` array require a complete scan
-              // (including owner-only collections & revisions) before deletion.
-              if (!hasRefsField && !scan.complete) {
-                return _BatchDeleteOutcome.referenced;
-              }
-              tx.delete(ref);
-              return _BatchDeleteOutcome.deleted;
-            });
+            final outcome = await _txWrite<_BatchDeleteOutcome>(
+              (tx) async {
+                final snap = await tx.get(ref);
+                if (!snap.exists) return _BatchDeleteOutcome.missing;
+                final data = snap.data();
+                final hasRefsField = data != null && data['refs'] is List;
+                if (hasRefsField && (data['refs'] as List).isNotEmpty) {
+                  return _BatchDeleteOutcome.referenced;
+                }
+                // Legacy images without a `refs` array require a complete scan
+                // (including owner-only collections & revisions) before deletion.
+                if (!hasRefsField && !scan.complete) {
+                  return _BatchDeleteOutcome.referenced;
+                }
+                tx.delete(ref);
+                return _BatchDeleteOutcome.deleted;
+              },
+              operationId: mediaId,
+              operationLabel: 'media.deleteUnreferencedBatch',
+            );
             if (outcome == _BatchDeleteOutcome.deleted) {
               deleted.add(mediaId);
               MediaCache.instance.evict(mediaId);
@@ -392,50 +415,58 @@ class FirestoreMediaRepository implements MediaRepository {
   Future<void> addRef(String mediaId, String docPath) async {
     if (docPath.isEmpty) return;
     final ref = db.doc('media/$mediaId');
-    await _txWrite<void>((tx) async {
-      final snap = await tx.get(ref);
-      if (!snap.exists) return;
-      final data = snap.data();
-      // Legacy doc with no explicit `refs` list: other docs may still use it
-      // without being listed, so seeding `refs: [docPath]` here would let a
-      // later release delete a photo those docs still show. Leave it ref-less
-      // until the Owner Orphan Sweep backfills complete refs.
-      if (data == null || data['refs'] is! List) return;
-      final current = [
-        for (final r in data['refs'] as List)
-          if (r is String) r,
-      ];
-      if (current.contains(docPath)) return;
-      if (current.length >= MediaLimits.maxRefs) {
-        throw MediaRefLimitException(mediaId);
-      }
-      tx.update(ref, {'refs': [...current, docPath]});
-    });
+    await _txWrite<void>(
+      (tx) async {
+        final snap = await tx.get(ref);
+        if (!snap.exists) return;
+        final data = snap.data();
+        // Legacy doc with no explicit `refs` list: other docs may still use it
+        // without being listed, so seeding `refs: [docPath]` here would let a
+        // later release delete a photo those docs still show. Leave it ref-less
+        // until the Owner Orphan Sweep backfills complete refs.
+        if (data == null || data['refs'] is! List) return;
+        final current = [
+          for (final r in data['refs'] as List)
+            if (r is String) r,
+        ];
+        if (current.contains(docPath)) return;
+        if (current.length >= MediaLimits.maxRefs) {
+          throw MediaRefLimitException(mediaId);
+        }
+        tx.update(ref, {'refs': [...current, docPath]});
+      },
+      operationId: mediaId,
+      operationLabel: 'media.addRef',
+    );
   }
 
   @override
   Future<int?> removeRef(String mediaId, String docPath) {
     final ref = db.doc('media/$mediaId');
-    return _txWrite<int?>((tx) async {
-      final snap = await tx.get(ref);
-      if (!snap.exists) return null;
-      final data = snap.data();
-      if (data == null || !data.containsKey('refs') || data['refs'] is! List) {
-        return null;
-      }
-      final current = [
-        for (final r in data['refs'] as List)
-          if (r is String) r,
-      ];
-      final next = [
-        for (final r in current)
-          if (r != docPath) r,
-      ];
-      if (next.length != current.length) {
-        tx.update(ref, {'refs': next});
-      }
-      return next.length;
-    });
+    return _txWrite<int?>(
+      (tx) async {
+        final snap = await tx.get(ref);
+        if (!snap.exists) return null;
+        final data = snap.data();
+        if (data == null || !data.containsKey('refs') || data['refs'] is! List) {
+          return null;
+        }
+        final current = [
+          for (final r in data['refs'] as List)
+            if (r is String) r,
+        ];
+        final next = [
+          for (final r in current)
+            if (r != docPath) r,
+        ];
+        if (next.length != current.length) {
+          tx.update(ref, {'refs': next});
+        }
+        return next.length;
+      },
+      operationId: mediaId,
+      operationLabel: 'media.removeRef',
+    );
   }
 
   @override
@@ -464,36 +495,40 @@ class FirestoreMediaRepository implements MediaRepository {
       for (final mediaId in uniqueIds)
         () async {
           final mediaRef = db.doc('media/$mediaId');
-          final needsScan = await _txWrite<bool>((tx) async {
-            final snap = await tx.get(mediaRef);
-            if (!snap.exists) return false;
-            final data = snap.data();
-            if (data == null || !data.containsKey('refs') || data['refs'] is! List) {
-              // Legacy doc with no explicit `refs` field: never auto-delete on edit/delete.
-              return false;
-            }
-            final current = [
-              for (final r in data['refs'] as List)
-                if (r is String) r,
-            ];
-            final next = [
-              for (final r in current)
-                if (r != docPath) r,
-            ];
-            if (next.isNotEmpty) {
-              if (next.length != current.length) tx.update(mediaRef, {'refs': next});
-              return false;
-            }
-            if (revRef != null) {
-              final revSnap = await tx.get(revRef);
-              if (revSnap.exists && _revisionDataReferencesMedia(revSnap.data(), mediaId)) {
+          final needsScan = await _txWrite<bool>(
+            (tx) async {
+              final snap = await tx.get(mediaRef);
+              if (!snap.exists) return false;
+              final data = snap.data();
+              if (data == null || !data.containsKey('refs') || data['refs'] is! List) {
+                // Legacy doc with no explicit `refs` field: never auto-delete on edit/delete.
+                return false;
+              }
+              final current = [
+                for (final r in data['refs'] as List)
+                  if (r is String) r,
+              ];
+              final next = [
+                for (final r in current)
+                  if (r != docPath) r,
+              ];
+              if (next.isNotEmpty) {
                 if (next.length != current.length) tx.update(mediaRef, {'refs': next});
                 return false;
               }
-            }
-            if (next.length != current.length) tx.update(mediaRef, {'refs': next});
-            return true;
-          });
+              if (revRef != null) {
+                final revSnap = await tx.get(revRef);
+                if (revSnap.exists && _revisionDataReferencesMedia(revSnap.data(), mediaId)) {
+                  if (next.length != current.length) tx.update(mediaRef, {'refs': next});
+                  return false;
+                }
+              }
+              if (next.length != current.length) tx.update(mediaRef, {'refs': next});
+              return true;
+            },
+            operationId: mediaId,
+            operationLabel: 'media.detachRef',
+          );
           if (needsScan) emptyCandidates.add(mediaId);
         }(),
     ]);
@@ -511,31 +546,35 @@ class FirestoreMediaRepository implements MediaRepository {
         () async {
           final mediaRef = db.doc('media/$mediaId');
           final committedRefs = committedRefsMap[mediaId] ?? const <String>[];
-          final didDelete = await _txWrite<bool>((tx) async {
-            final snap = await tx.get(mediaRef);
-            if (!snap.exists) return false;
-            final data = snap.data();
-            if (data == null || !data.containsKey('refs') || data['refs'] is! List) return false;
-            final current = [
-              for (final r in data['refs'] as List)
-                if (r is String) r,
-            ];
-            if (current.isNotEmpty) return false;
-            if (committedRefs.isNotEmpty) {
-              if (committedRefs.length <= MediaLimits.maxRefs) {
-                tx.update(mediaRef, {'refs': committedRefs});
-              }
-              return false;
-            }
-            if (revRef != null) {
-              final revSnap = await tx.get(revRef);
-              if (revSnap.exists && _revisionDataReferencesMedia(revSnap.data(), mediaId)) {
+          final didDelete = await _txWrite<bool>(
+            (tx) async {
+              final snap = await tx.get(mediaRef);
+              if (!snap.exists) return false;
+              final data = snap.data();
+              if (data == null || !data.containsKey('refs') || data['refs'] is! List) return false;
+              final current = [
+                for (final r in data['refs'] as List)
+                  if (r is String) r,
+              ];
+              if (current.isNotEmpty) return false;
+              if (committedRefs.isNotEmpty) {
+                if (committedRefs.length <= MediaLimits.maxRefs) {
+                  tx.update(mediaRef, {'refs': committedRefs});
+                }
                 return false;
               }
-            }
-            tx.delete(mediaRef);
-            return true;
-          });
+              if (revRef != null) {
+                final revSnap = await tx.get(revRef);
+                if (revSnap.exists && _revisionDataReferencesMedia(revSnap.data(), mediaId)) {
+                  return false;
+                }
+              }
+              tx.delete(mediaRef);
+              return true;
+            },
+            operationId: mediaId,
+            operationLabel: 'media.deleteEmpty',
+          );
           if (didDelete) {
             deleted.add(mediaId);
             MediaCache.instance.evict(mediaId);
@@ -596,11 +635,15 @@ class FirestoreMediaRepository implements MediaRepository {
       throw MediaRefLimitException(mediaId);
     }
     final ref = db.doc('media/$mediaId');
-    await _txWrite<void>((tx) async {
-      final snap = await tx.get(ref);
-      if (!snap.exists) return;
-      tx.update(ref, {'refs': deduped});
-    });
+    await _txWrite<void>(
+      (tx) async {
+        final snap = await tx.get(ref);
+        if (!snap.exists) return;
+        tx.update(ref, {'refs': deduped});
+      },
+      operationId: mediaId,
+      operationLabel: 'media.setRefs',
+    );
   }
 
   @override
