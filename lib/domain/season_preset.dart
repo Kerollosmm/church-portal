@@ -247,17 +247,12 @@ class PresetRequest {
     _ => const {},
   };
 
-  /// Smart per-season defaults for the unified Season Workspace: builds on
-  /// [defaultsFor], adds [PresetOption.theme] when the season maps to a theme,
-  /// and keeps Kiahk / revivals non-destructive by default.
-  static Set<String> workspaceDefaultsFor(String seasonKey, {bool hasTheme = false}) {
-    final base = switch (seasonKey) {
-      'kiahk' => const <String>{},
-      'resurrection' => const {PresetOption.replaceRegular},
-      _ => defaultsFor(seasonKey),
-    };
-    return {...base, if (hasTheme) PresetOption.theme};
-  }
+  /// Smart defaults for the unified Season Workspace: extends [defaultsFor]
+  /// with [PresetOption.theme] whenever the season key maps to a theme.
+  static Set<String> workspaceDefaultsFor(String seasonKey, {String? seasonTheme}) => {
+    ...defaultsFor(seasonKey),
+    if (seasonTheme != null) PresetOption.theme,
+  };
 }
 
 /// The writes of one apply / restore: `settings/features` fields and the
@@ -615,88 +610,91 @@ int? presetReplaceDays(Season season, Set<String> options, DateTime now) {
   return (span.inMicroseconds / const Duration(days: 1).inMicroseconds).ceil();
 }
 
-const workspaceToggleOptions = [
-  PresetOption.replaceRegular, PresetOption.hideMeetings, PresetOption.weddingOff, PresetOption.heroMotionOff, PresetOption.theme,
-];
+/// Contextual inputs for [planWorkspaceSave].
+class WorkspaceSaveContext {
+  final Map<String, dynamic> seasonPayload;
+  final DateTime now;
+  final SeasonPreset? existingPreset;
+  final String? seasonTheme;
+  final DateTime? liveEnd;
+  final Map<String, bool> sections;
 
-/// Immutable state for the Season Workspace's inline Behavior & Appearance panel.
-class SeasonWorkspaceBehavior {
-  final Set<String> options, customized;
-  final String liveUrl;
-  const SeasonWorkspaceBehavior({this.options = const {}, this.liveUrl = '', this.customized = const {}});
-
-  bool get replacesRegular => options.contains(PresetOption.replaceRegular);
-  bool get hideMeetings => options.contains(PresetOption.hideMeetings);
-  bool get weddingOff => options.contains(PresetOption.weddingOff);
-  bool get heroMotionOff => options.contains(PresetOption.heroMotionOff);
-  bool get applyTheme => options.contains(PresetOption.theme);
-  bool get hasStagedBehavior => hideMeetings || weddingOff || heroMotionOff || applyTheme || liveUrl.trim().isNotEmpty;
-
-  factory SeasonWorkspaceBehavior.initial({
-    required String seasonKey, required bool isNew, required bool? storedReplacesRegular,
-    required SeasonPreset? existingPreset, required String? docId, required bool hasTheme,
-  }) {
-    final defs = PresetRequest.workspaceDefaultsFor(seasonKey, hasTheme: hasTheme);
-    if (isNew) return SeasonWorkspaceBehavior(options: defs);
-    final replaces = storedReplacesRegular ?? true;
-    final owned = existingPreset != null && docId != null && existingPreset.seasonId == docId ? existingPreset : null;
-    final rest = owned != null
-        ? workspaceToggleOptions.where((k) => k != PresetOption.replaceRegular && owned.has(k) && (k != PresetOption.theme || hasTheme))
-        : defs.where((k) => k != PresetOption.replaceRegular);
-    return SeasonWorkspaceBehavior(
-      options: {if (replaces) PresetOption.replaceRegular, ...rest},
-      liveUrl: owned?.stagedLiveUrl ?? '',
-      customized: {
-        if (replaces != defs.contains(PresetOption.replaceRegular)) PresetOption.replaceRegular,
-        if (owned != null) ...workspaceToggleOptions.where((k) => k != PresetOption.replaceRegular),
-      },
-    );
-  }
-
-  SeasonWorkspaceBehavior withSeasonKey(String newKey, {required bool hasTheme}) {
-    final defs = PresetRequest.workspaceDefaultsFor(newKey, hasTheme: hasTheme);
-    return SeasonWorkspaceBehavior(
-      options: {for (final k in workspaceToggleOptions) if ((k != PresetOption.theme || hasTheme) && (customized.contains(k) ? options.contains(k) : defs.contains(k))) k},
-      liveUrl: liveUrl, customized: customized,
-    );
-  }
-
-  SeasonWorkspaceBehavior withToggle(String option, bool enabled) => SeasonWorkspaceBehavior(
-        options: enabled ? {...options, option} : ({...options}..remove(option)), liveUrl: liveUrl, customized: {...customized, option},
-      );
-
-  SeasonWorkspaceBehavior withLiveUrl(String url) => SeasonWorkspaceBehavior(options: options, liveUrl: url, customized: customized);
-  bool sameConfig(SeasonWorkspaceBehavior other) => liveUrl.trim() == other.liveUrl.trim() && options.length == other.options.length && options.containsAll(other.options);
+  const WorkspaceSaveContext({
+    required this.seasonPayload,
+    required this.now,
+    this.existingPreset,
+    this.seasonTheme,
+    this.liveEnd,
+    this.sections = const {},
+  });
 }
 
-String? workspaceLiveUrlProblem(String liveUrl) =>
-    liveUrl.trim().isEmpty || (liveUrl.trim().length <= presetMaxUrl && _httpRe.hasMatch(liveUrl.trim())) ? null : 'liveUrl';
+/// Atomic write plan produced by [planWorkspaceSave].
+class WorkspaceSavePlan {
+  final Map<String, Map<String, dynamic>> docs;
+  final bool blockedByOtherPreset;
+  const WorkspaceSavePlan(this.docs, {this.blockedByOtherPreset = false});
+}
 
-/// Atomic multi-doc writes for saving a season from the unified Season Workspace.
-Map<String, Map<String, dynamic>> planWorkspaceSave({
-  required String seasonId, required Map<String, dynamic> seasonWrite, required Season seasonAfterSave,
-  required SeasonWorkspaceBehavior behavior, required Map<String, dynamic>? storedFeatures,
-  required DateTime now, required String? seasonTheme, Iterable<Liturgy> liturgies = const [],
-}) {
-  final existing = SeasonPreset.fromMap(storedFeatures?['seasonPreset']);
-  final owns = existing != null && existing.seasonId == seasonId;
-  final live = behavior.liveUrl.trim(), pdf = seasonAfterSave.program.attachmentUrl.trim();
-  final writes = <String, Map<String, dynamic>>{'seasons/$seasonId': {...seasonWrite, 'replacesRegular': behavior.replacesRegular}};
-  if (!behavior.hasStagedBehavior && !(behavior.replacesRegular && owns)) {
-    if (owns) writes['settings/features'] = {'seasonPreset': null};
-    return writes;
+Set<String> _stagedWorkspaceOptions(PresetRequest r, String? seasonTheme) => {
+  for (final o in r.options)
+    if ((o != PresetOption.theme || seasonTheme != null) &&
+        (o != PresetOption.live || r.liveUrl.trim().isNotEmpty) &&
+        (o != PresetOption.pdf || r.attachmentUrl.trim().isNotEmpty))
+      o,
+};
+
+Map<String, Map<String, dynamic>> _seasonOnlyDocs(String seasonPath, Map<String, dynamic> payload) => {
+  if (payload.isNotEmpty) seasonPath: payload,
+};
+
+WorkspaceSavePlan _emptyWorkspacePlan(String seasonPath, Season season, WorkspaceSaveContext ctx) {
+  final clearOwn = ctx.existingPreset?.seasonId == season.id;
+  return WorkspaceSavePlan({
+    if (clearOwn) 'settings/features': const {'seasonPreset': null},
+    ..._seasonOnlyDocs(seasonPath, ctx.seasonPayload),
+  });
+}
+
+bool _isBlockedByOtherPreset(SeasonPreset? other, String seasonId, DateTime now) =>
+    other != null && other.seasonId != seasonId && !other.expiredAt(now);
+
+/// Plans one atomic write for the unified Season Workspace: saves
+/// `seasons/{id}` together with its staged `settings/features.seasonPreset`
+/// (bound to `[startsAt, endsAt)`), clears its own preset when all options
+/// are off, restores an expired preset of another season in the same batch,
+/// and avoids clobbering another season's running/staged preset.
+WorkspaceSavePlan planWorkspaceSave(Season season, PresetRequest request, WorkspaceSaveContext ctx) {
+  final seasonPath = 'seasons/${season.id}';
+  final stagedOpts = _stagedWorkspaceOptions(request, ctx.seasonTheme);
+  final other = ctx.existingPreset;
+  if (stagedOpts.isEmpty) return _emptyWorkspacePlan(seasonPath, season, ctx);
+  if (_isBlockedByOtherPreset(other, season.id, ctx.now)) {
+    return WorkspaceSavePlan(_seasonOnlyDocs(seasonPath, ctx.seasonPayload), blockedByOtherPreset: true);
   }
   final applied = planApply(
     r: PresetRequest(
-      options: {...behavior.options.where((o) => o != PresetOption.theme || seasonTheme != null), if (live.isNotEmpty) PresetOption.live, if (pdf.isNotEmpty) PresetOption.pdf},
-      liveUrl: live, attachmentUrl: pdf, attachmentLabelAr: seasonAfterSave.program.attachmentLabelAr, attachmentLabelEn: seasonAfterSave.program.attachmentLabelEn,
+      options: stagedOpts,
+      liveUrl: request.liveUrl,
+      attachmentUrl: request.attachmentUrl,
+      attachmentLabelAr: request.attachmentLabelAr,
+      attachmentLabelEn: request.attachmentLabelEn,
     ),
-    season: seasonAfterSave, sections: const {}, sectionKeys: const [], heroMotion: true, weddingBookingOff: false,
-    liveUrl: '', liveEndsAt: null, now: now, seasonTheme: seasonTheme,
-    liveEnd: live.isEmpty ? null : presetLiveEnd(season: seasonAfterSave, liturgies: liturgies, now: now),
+    season: season,
+    sections: ctx.sections,
+    sectionKeys: ctx.sections.keys.toList(),
+    heroMotion: true,
+    weddingBookingOff: false,
+    liveUrl: '',
+    liveEndsAt: null,
+    now: ctx.now,
+    seasonTheme: ctx.seasonTheme,
+    liveEnd: ctx.liveEnd,
   );
-  final merged = planApplyOverExpired(applied, existing, now: now, sections: const {});
-  writes['settings/features'] = merged.features;
-  for (final e in merged.restoredSeasons.entries) { if (e.value.isNotEmpty) writes['seasons/${e.key}'] = e.value; }
-  return writes;
+  final merged = planApplyOverExpired(applied, other, now: ctx.now, sections: ctx.sections);
+  return WorkspaceSavePlan({
+    'settings/features': merged.features,
+    seasonPath: {...ctx.seasonPayload, 'replacesRegular': stagedOpts.contains(PresetOption.replaceRegular)},
+    for (final e in merged.restoredSeasons.entries) 'seasons/${e.key}': e.value,
+  });
 }

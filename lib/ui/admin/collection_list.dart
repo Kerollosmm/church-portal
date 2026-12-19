@@ -18,9 +18,9 @@ import '../../domain/custom_content.dart';
 import '../../domain/donations.dart';
 import '../../domain/features.dart';
 import '../../domain/models.dart';
+import '../../domain/season_preset.dart' show SeasonPresetPhase;
 import '../../domain/rules.dart' show toArabicDigits;
 import '../../domain/schedule.dart' show isSeasonAnnounced;
-import '../../domain/season_preset.dart' show SeasonPresetPhase;
 import '../../domain/site_search.dart' show normalizeSearchText;
 import 'admin_schema.dart';
 import 'admin_stream_error.dart';
@@ -187,9 +187,6 @@ class CollectionListScreen extends StatefulWidget {
 
   /// Optional clock override (converted to Cairo time) for deterministic tests.
   final DateTime Function()? now;
-
-  /// Optional season key filter (used when opening liturgies from Season Workspace).
-  final String? seasonKeyFilter;
   const CollectionListScreen({
     super.key,
     required this.repo,
@@ -197,7 +194,6 @@ class CollectionListScreen extends StatefulWidget {
     this.showHeader = true,
     this.isOwner = true,
     this.now,
-    this.seasonKeyFilter,
   });
 
   @override
@@ -565,9 +561,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
           final all = sortAdminDocs(
               def,
               rawSnapshot.docs
-                  .where((d) =>
-                      def.matches(d.data) &&
-                      (widget.seasonKeyFilter == null || d.data['seasonKey'] == widget.seasonKeyFilter))
+                  .where((d) => def.matches(d.data))
                   .toList());
           _lastDocs = all
               .where((d) => !isSoftDeleted(d.data) || _undo.isPending(d.id) || _undo.isRestoring(d.id))
@@ -1884,6 +1878,16 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     ]);
   }
 
+  Widget _seasonPresetTag(BuildContext context) {
+    final p = _features.seasonPreset!;
+    final (labelKey, color) = switch (p.phaseAt(_now())) {
+      SeasonPresetPhase.beforeStart => ('presetStagedTag', context.pal.goldText),
+      SeasonPresetPhase.running => ('presetActiveTag', context.pal.success),
+      SeasonPresetPhase.expired => ('presetExpiredTag', context.pal.muted),
+    };
+    return _Tag(context.tr(labelKey), color);
+  }
+
   Widget _tile(BuildContext context, AdminDoc d, {int? dragIndex, List<AdminDoc>? docs, bool inGrid = false}) {
     final hidden = def.hasVisible ? _effectiveHidden(d) : d.data['visible'] == false;
     final unconfirmed = d.data['sample'] == true;
@@ -1964,10 +1968,10 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
                 _Tag(context.tr('scheduledTag'), context.pal.goldText),
               if (expired)
                 _Tag(context.tr('expiredTag'), context.pal.muted),
-              if (def.name == 'seasons' && _features.seasonPreset?.seasonId == d.id)
-                _seasonPresetTag(context, d.id),
               if (unconfirmed)
                 _Tag(context.tr('sampleTag'), context.pal.goldText),
+              if (def.name == 'seasons' && _features.seasonPreset?.seasonId == d.id)
+                _seasonPresetTag(context),
             ],
           ),
           subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -2762,7 +2766,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
         ? (cachedPages ?? await _read('pages'))
         : const <AdminDoc>[];
     final seasonDocs = editDef.name == 'liturgies' ? await _read('seasons') : const <AdminDoc>[];
-    final liturgyDocs = editDef.name == 'seasons' && d != null ? await _read('liturgies') : const <AdminDoc>[];
+    final liturgyDocs = editDef.name == 'seasons' ? await _read('liturgies') : const <AdminDoc>[];
     // Venues / audiences (ADR-041): the admin lists in settings/features
     // (defaults when none), read once when the editor opens.
     final settings = needsProgram ? await _read('settings') : const <AdminDoc>[];
@@ -2958,12 +2962,6 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
         isOwner: widget.isOwner,
         features: _features,
         now: widget.now,
-        onOpenSeasonSchedule: editDef.name == 'seasons'
-            ? (ctx, seasonKey) => pushAdminRoute<void>(ctx, fullscreenDialog: true, builder: (_) => Scaffold(
-                  appBar: AppBar(title: Text(context.tr('swScheduleBtn'))),
-                  body: CollectionListScreen(repo: repo, def: collectionById('liturgies')!, showHeader: false, isOwner: widget.isOwner, now: widget.now, seasonKeyFilter: seasonKey.isEmpty ? null : seasonKey),
-                ))
-            : null,
         previewPageSlugs: previewPageSlugs,
         previewCategorySlugs: previewCategorySlugs,
       ),
@@ -3244,20 +3242,6 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
   }
 
   DateTime _now() => widget.now == null ? CairoTime.now() : CairoTime.fromInstant(widget.now!());
-
-  Widget _seasonPresetTag(BuildContext context, String seasonId) {
-    final p = _features.seasonPreset!;
-    final phase = p.phaseAt(widget.now?.call() ?? DateTime.now().toUtc());
-    final (key, color) = switch (phase) {
-      SeasonPresetPhase.running => ('swBadgeActive', context.pal.success),
-      SeasonPresetPhase.beforeStart => ('swBadgeStaged', context.pal.primary),
-      SeasonPresetPhase.expired => ('swBadgeExpired', context.pal.muted),
-    };
-    return KeyedSubtree(
-      key: ValueKey('season-preset-badge-$seasonId'),
-      child: _Tag(context.tr(key), color),
-    );
-  }
 
   bool _isExpired(CollectionDef def, Map<String, dynamic> data) =>
       isExpiredAdminDoc(def.name, data, _now());

@@ -65,8 +65,8 @@ void main() {
     });
   });
 
-  group('unified SeasonsHubScreen opens Season Workspace with UnsavedGuard', () {
-    testWidgets('no 2-tab split; editing live URL in workspace marks UnsavedGuard dirty', (tester) async {
+  group('unified SeasonsHubScreen opens Season Workspace without tab split', () {
+    testWidgets('renders single list and opens inline behavior workspace when tapping a season', (tester) async {
       tester.view.physicalSize = const Size(900, 2400);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
@@ -80,18 +80,18 @@ void main() {
         ),
       ));
       await tester.pumpAndSettle();
+      expect(registry.isDirty, isFalse);
       expect(find.byKey(const ValueKey('seasons-tab-list')), findsNothing);
       expect(find.byKey(const ValueKey('seasons-tab-preset')), findsNothing);
-      expect(registry.isDirty, isFalse);
+      expect(find.byKey(const ValueKey('seasons-list')), findsOneWidget);
 
-      await tester.tap(find.textContaining('أسبوع الآلام'));
+      await tester.tap(find.textContaining('أسبوع الآلام').first);
       await tester.pumpAndSettle();
-      expect(find.byKey(const Key('season-behavior-panel')), findsOneWidget);
 
-      const url = 'https://youtu.be/draft-live';
-      await tester.enterText(find.byKey(const Key('season-behavior-liveUrl')), url);
+      expect(find.byKey(const Key('season-behavior-panel')), findsOneWidget);
+      expect(find.byKey(const ValueKey('ws-live-url')), findsOneWidget);
+      await tester.enterText(find.byKey(const ValueKey('ws-live-url')), 'https://youtu.be/draft-live');
       await tester.pump();
-      expect(tester.widget<TextField>(find.byKey(const Key('season-behavior-liveUrl'))).controller?.text, url);
       expect(registry.isDirty, isTrue);
       expect(tester.takeException(), isNull);
     });

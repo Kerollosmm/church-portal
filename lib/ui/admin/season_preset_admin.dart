@@ -21,9 +21,9 @@ import 'schedule_date_preview.dart';
 import 'screen_header.dart';
 import 'unsaved_guard.dart';
 
-/// Unified «المواسم» screen: single seasons list that opens the unified Season
-/// Workspace editor (with inline behavior toggles, theme swatches, and atomic
-/// preset staging) for creating or editing any season.
+/// Unified «المواسم» screen: renders a single Seasons list where creating or
+/// editing any season opens the unified Season Workspace with inline behavior
+/// toggles, theme swatch preview, and atomic save.
 class SeasonsHubScreen extends StatelessWidget {
   final AdminBackend repo;
   final int initialTab;

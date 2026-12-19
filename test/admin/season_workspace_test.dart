@@ -3,8 +3,7 @@ import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/domain/models.dart';
 import 'package:church_portal/domain/season_preset.dart';
-import 'package:church_portal/ui/admin/admin_schema.dart';
-import 'package:church_portal/ui/admin/doc_editor.dart';
+import 'package:church_portal/ui/admin/schedule_date_preview.dart';
 import 'package:church_portal/ui/admin/season_preset_admin.dart';
 import 'package:church_portal/ui/admin/state_switch.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -14,279 +13,301 @@ import 'admin_test_helpers.dart';
 
 final _start = DateTime.utc(2027, 4, 25, 4);
 final _end = DateTime.utc(2027, 5, 1, 22);
-final _during = DateTime.utc(2027, 4, 27, 12);
-final _after = DateTime.utc(2027, 5, 2, 12);
+final _before = DateTime.utc(2027, 4, 20, 10);
+final _during = DateTime.utc(2027, 4, 27, 14);
+final _after = DateTime.utc(2027, 5, 2, 10);
+
+class _AtomicBackend extends TestAdminBackend {
+  final List<Map<String, Map<String, dynamic>>> atomicBatches = [];
+
+  _AtomicBackend({super.initialCollections, super.initialDocs});
+
+  @override
+  Future<void> saveDocs(Map<String, Map<String, dynamic>> writes) async {
+    atomicBatches.add({for (final e in writes.entries) e.key: Map<String, dynamic>.from(e.value)});
+    await super.saveDocs(writes);
+  }
+}
+
+bool _switchVal(WidgetTester tester, Key key) =>
+    tester.widget<AdminStateSwitch>(find.byKey(key)).value;
+
+Future<void> _selectSeasonKey(WidgetTester tester, String labelFragment) async {
+  await tester.ensureVisible(find.byKey(const ValueKey('field-key')));
+  await tester.tap(find.byKey(const ValueKey('field-key')));
+  await tester.pumpAndSettle();
+  await tester.tap(find.textContaining(labelFragment).last);
+  await tester.pumpAndSettle();
+}
+
+Future<void> _openNewSeasonWorkspace(
+  WidgetTester tester,
+  AdminBackend repo, {
+  Size size = const Size(1366, 2400),
+  Locale locale = const Locale('ar'),
+  DateTime? now,
+}) async {
+  tester.view.physicalSize = size;
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+
+  await tester.pumpWidget(adminTestApp(
+    Scaffold(body: SeasonsHubScreen(repo: repo, now: () => now ?? _before)),
+    locale: locale,
+  ));
+  await tester.pumpAndSettle();
+
+  await tester.tap(find.byKey(const Key('admin-add-seasons')));
+  await tester.pumpAndSettle();
+}
 
 void main() {
   setUpAll(CairoTime.ensureInitialized);
 
-  group('SeasonWorkspaceBehavior & smart per-season defaults', () {
-    test('workspaceDefaultsFor populates smart defaults per season key', () {
-      expect(
-        PresetRequest.workspaceDefaultsFor('holy_week', hasTheme: true),
-        {
-          PresetOption.replaceRegular,
-          PresetOption.hideMeetings,
-          PresetOption.heroMotionOff,
-          PresetOption.weddingOff,
-          PresetOption.theme,
-        },
+  group('planWorkspaceSave domain logic', () {
+    final season = Season(
+      id: 'hw27',
+      key: 'holy_week',
+      nameAr: 'أسبوع الآلام',
+      nameEn: 'Holy Week',
+      startsAt: _start,
+      endsAt: _end,
+      active: true,
+      replacesRegular: false,
+    );
+
+    test('stages options, applies in [startsAt, endsAt), and auto-reverts after endsAt', () {
+      final req = PresetRequest(
+        options: PresetRequest.workspaceDefaultsFor('holy_week', seasonTheme: ThemePresets.holyWeek)
+          ..addAll({PresetOption.live, PresetOption.pdf}),
+        liveUrl: 'https://youtu.be/pascha-live',
+        attachmentUrl: 'https://drive.google.com/file/d/hw/view',
       );
-      expect(
-        PresetRequest.workspaceDefaultsFor('great_lent', hasTheme: true),
-        {PresetOption.weddingOff, PresetOption.theme},
+      final plan = planWorkspaceSave(
+        season,
+        req,
+        WorkspaceSaveContext(
+          seasonPayload: {'key': 'holy_week', 'nameAr': 'أسبوع الآلام', 'active': true},
+          now: _before,
+          seasonTheme: ThemePresets.holyWeek,
+          liveEnd: _end,
+        ),
       );
-      expect(PresetRequest.workspaceDefaultsFor('kiahk', hasTheme: true), {PresetOption.theme});
-      expect(PresetRequest.workspaceDefaultsFor('revival_moses', hasTheme: false), isEmpty);
-      expect(PresetRequest.workspaceDefaultsFor('revival_moses', hasTheme: true), {PresetOption.theme});
-      expect(
-        PresetRequest.workspaceDefaultsFor('pascha', hasTheme: true),
-        {PresetOption.replaceRegular, PresetOption.theme},
-      );
-      expect(
-        PresetRequest.workspaceDefaultsFor('nativity', hasTheme: true),
-        {PresetOption.replaceRegular, PresetOption.theme},
-      );
+
+      expect(plan.blockedByOtherPreset, isFalse);
+      expect(plan.docs.keys, containsAll(['settings/features', 'seasons/hw27']));
+      expect(plan.docs['seasons/hw27']!['replacesRegular'], isTrue);
+
+      final features = FeatureSettings.fromMap(plan.docs['settings/features']);
+      // Before start: untouched baseline.
+      final beforeEff = features.effectiveAt(_before);
+      expect(beforeEff.enabled(Sections.meetings), isTrue);
+      expect(beforeEff.heroMotion, isTrue);
+      expect(beforeEff.weddingBookingOff, isFalse);
+      expect(beforeEff.today.liveUrl, isEmpty);
+
+      // During [startsAt, endsAt): all staged rules active.
+      final duringEff = features.effectiveAt(_during);
+      expect(duringEff.enabled(Sections.meetings), isFalse);
+      expect(duringEff.heroMotion, isFalse);
+      expect(duringEff.weddingBookingOff, isTrue);
+      expect(duringEff.theme, ThemePresets.holyWeek);
+      expect(duringEff.today.liveUrl, 'https://youtu.be/pascha-live');
+
+      // After endsAt: clean auto-revert.
+      final afterEff = features.effectiveAt(_after);
+      expect(afterEff.enabled(Sections.meetings), isTrue);
+      expect(afterEff.heroMotion, isTrue);
+      expect(afterEff.weddingBookingOff, isFalse);
+      expect(afterEff.today.liveUrl, isEmpty);
     });
 
-    test('manual toggle overrides are preserved when changing season key', () {
-      var b = SeasonWorkspaceBehavior.initial(
-        seasonKey: 'holy_week',
-        isNew: true,
-        storedReplacesRegular: null,
-        existingPreset: null,
-        docId: null,
-        hasTheme: true,
-      );
-      expect(b.replacesRegular, isTrue);
-      expect(b.hideMeetings, isTrue);
-      expect(b.weddingOff, isTrue);
-      expect(b.heroMotionOff, isTrue);
-      expect(b.applyTheme, isTrue);
-
-      // Manually customize hideMeetings = false and replacesRegular = false.
-      b = b.withToggle(PresetOption.hideMeetings, false);
-      b = b.withToggle(PresetOption.replaceRegular, false);
-
-      // Switch to great_lent -> non-customized toggles update (heroMotionOff -> false, weddingOff -> true),
-      // while manually customized hideMeetings (false) and replacesRegular (false) stay untouched.
-      b = b.withSeasonKey('great_lent', hasTheme: true);
-      expect(b.replacesRegular, isFalse);
-      expect(b.hideMeetings, isFalse);
-      expect(b.weddingOff, isTrue);
-      expect(b.heroMotionOff, isFalse);
-      expect(b.applyTheme, isTrue);
-
-      // Switch back to holy_week -> heroMotionOff returns to true, customized toggles stay false.
-      b = b.withSeasonKey('holy_week', hasTheme: true);
-      expect(b.replacesRegular, isFalse);
-      expect(b.hideMeetings, isFalse);
-      expect(b.heroMotionOff, isTrue);
-    });
-
-    test('planWorkspaceSave stages [startsAt, endsAt) preset that auto-applies and auto-reverts', () {
-      final season = Season(
-        id: 'hw27',
-        key: 'holy_week',
-        nameAr: 'أسبوع الآلام',
-        nameEn: 'Holy Week',
-        startsAt: _start,
+    test('protects another season active preset while replacing an expired one', () {
+      final activeOther = SeasonPreset(
+        seasonId: 'other',
+        seasonKey: 'great_lent',
+        startsAt: _before.subtract(const Duration(days: 5)),
         endsAt: _end,
-        replacesRegular: true,
-        program: const ProgramInfo(attachmentUrl: 'https://drive.google.com/file/d/abc/view'),
+        options: const [PresetOption.weddingOff],
+        isStaged: true,
       );
-      final behavior = SeasonWorkspaceBehavior.initial(
-        seasonKey: 'holy_week',
-        isNew: true,
-        storedReplacesRegular: null,
-        existingPreset: null,
-        docId: null,
-        hasTheme: true,
-      ).withLiveUrl('https://youtube.com/live/hw27');
-
-      final writes = planWorkspaceSave(
-        seasonId: 'hw27',
-        seasonWrite: {'key': 'holy_week', 'nameAr': 'أسبوع الآلام', 'startsAt': _start, 'endsAt': _end, 'active': true},
-        seasonAfterSave: season,
-        behavior: behavior,
-        storedFeatures: const {},
-        now: _start.subtract(const Duration(days: 2)),
-        seasonTheme: ThemePresets.holyWeek,
+      final draft = const PresetRequest(options: {PresetOption.hideMeetings});
+      final blocked = planWorkspaceSave(
+        season,
+        draft,
+        WorkspaceSaveContext(
+          seasonPayload: {'nameAr': 'أسبوع الآلام'},
+          now: _before,
+          existingPreset: activeOther,
+        ),
       );
+      expect(blocked.blockedByOtherPreset, isTrue);
+      expect(blocked.docs.containsKey('settings/features'), isFalse);
 
-      expect(writes.keys, containsAll(['seasons/hw27', 'settings/features']));
-      expect(writes['seasons/hw27']!['replacesRegular'], isTrue);
-      final f = FeatureSettings.fromMap(writes['settings/features']);
-      expect(f.seasonPreset, isNotNull);
-      expect(f.seasonPreset!.isStaged, isTrue);
-      expect(f.seasonPreset!.stagedLiveUrl, 'https://youtube.com/live/hw27');
-
-      // Before startsAt: baseline untouched.
-      final before = f.effectiveAt(_start.subtract(const Duration(hours: 1)));
-      expect(before.enabled(Sections.meetings), isTrue);
-      expect(before.weddingBookingOff, isFalse);
-      expect(before.heroMotion, isTrue);
-      expect(before.theme, ThemePresets.goldenHour);
-
-      // During [startsAt, endsAt): all enabled toggles apply.
-      final active = f.effectiveAt(_during);
-      expect(active.enabled(Sections.meetings), isFalse);
-      expect(active.weddingBookingOff, isTrue);
-      expect(active.heroMotion, isFalse);
-      expect(active.theme, ThemePresets.holyWeek);
-      expect(active.today.liveUrl, 'https://youtube.com/live/hw27');
-
-      // After endsAt: auto-reverts cleanly.
-      final reverted = f.effectiveAt(_after);
-      expect(reverted.enabled(Sections.meetings), isTrue);
-      expect(reverted.weddingBookingOff, isFalse);
-      expect(reverted.heroMotion, isTrue);
-      expect(reverted.theme, ThemePresets.goldenHour);
-      expect(reverted.today.liveUrl, isEmpty);
+      final expiredOther = SeasonPreset(
+        seasonId: 'old',
+        seasonKey: 'nativity',
+        startsAt: DateTime.utc(2026, 12, 1),
+        endsAt: DateTime.utc(2027, 1, 8),
+        options: const [PresetOption.replaceRegular],
+        previous: const {PresetPrev.seasonActive: false, PresetPrev.replacesRegular: false},
+        isStaged: true,
+      );
+      final replaced = planWorkspaceSave(
+        season,
+        draft,
+        WorkspaceSaveContext(
+          seasonPayload: {'nameAr': 'أسبوع الآلام'},
+          now: _before,
+          existingPreset: expiredOther,
+        ),
+      );
+      expect(replaced.blockedByOtherPreset, isFalse);
+      expect(replaced.docs.keys, containsAll(['settings/features', 'seasons/hw27', 'seasons/old']));
     });
   });
 
-  group('Unified Season Workspace widget tests', () {
-    testWidgets('RTL layout renders cleanly at 390px mobile and 1366px desktop with zero overflow', (tester) async {
-      final def = collectionById('seasons')!;
-      final repo = TestAdminBackend(initialCollections: {
-        'seasons': [
-          AdminDoc('hw27', {
-            'key': 'holy_week',
-            'nameAr': 'أسبوع الآلام ٢٠٢٧',
-            'startsAt': _start,
-            'endsAt': _end,
-            'active': true,
-            'replacesRegular': true,
-          }),
-        ],
-        'liturgies': const [],
-      }, initialDocs: {
-        'settings/features': {
-          'seasonPreset': SeasonPreset(
-            seasonId: 'hw27',
-            seasonKey: 'holy_week',
-            appliedAt: _start.subtract(const Duration(days: 1)),
-            startsAt: _start,
-            endsAt: _end,
-            options: const [PresetOption.replaceRegular, PresetOption.hideMeetings, PresetOption.theme],
-            isStaged: true,
-          ).toMap(),
-        },
-      });
-
-      for (final size in [const Size(390, 844), const Size(1366, 900)]) {
-        await tester.pumpWidget(const SizedBox.shrink());
-        tester.view.physicalSize = size;
-        tester.view.devicePixelRatio = 1;
-
-        await tester.pumpWidget(adminTestApp(
-          Scaffold(body: SeasonsHubScreen(repo: repo, now: () => _during)),
-          locale: const Locale('ar'),
-        ));
-        await tester.pumpAndSettle();
-
-        expect(tester.takeException(), isNull, reason: 'list overflow at $size');
-        expect(find.byKey(const ValueKey('seasons-tab-list')), findsNothing);
-        expect(find.byKey(const ValueKey('seasons-tab-preset')), findsNothing);
-        expect(find.byKey(const ValueKey('season-preset-badge-hw27')), findsOneWidget);
-
-        await tester.tap(find.text('أسبوع الآلام ٢٠٢٧'));
-        await tester.pumpAndSettle();
-
-        expect(find.byKey(const Key('season-behavior-panel')), findsOneWidget);
-        expect(find.byKey(const Key('season-theme-swatch')), findsOneWidget);
-        expect(find.byKey(const ValueKey('season-swatch-background')), findsOneWidget);
-        expect(find.byKey(const ValueKey('season-swatch-surface')), findsOneWidget);
-        expect(find.byKey(const ValueKey('season-swatch-primary')), findsOneWidget);
-        expect(find.byKey(const ValueKey('season-swatch-accent')), findsOneWidget);
-        expect(find.byKey(const Key('season-workspace-schedule')), findsOneWidget);
-        expect(find.byKey(const Key('season-workspace-preview')), findsOneWidget);
-        expect(Directionality.of(tester.element(find.byKey(const Key('season-behavior-panel')))), TextDirection.rtl);
-        expect(tester.takeException(), isNull, reason: 'workspace overflow at $size');
-      }
-      addTearDown(tester.view.reset);
-      expect(def.name, 'seasons');
-    });
-
-    testWidgets('selecting season keys populates smart defaults, preserves manual overrides, and saves atomically',
-        (tester) async {
-      tester.view.physicalSize = const Size(1366, 2200);
+  group('Unified Season Workspace widget flows', () {
+    testWidgets('SeasonsHubScreen shows preset status badge and no two-tab split', (tester) async {
+      tester.view.physicalSize = const Size(900, 1600);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
 
-      final repo = TestAdminBackend(initialCollections: {'seasons': const [], 'liturgies': const []});
-      final def = collectionById('seasons')!;
+      final repo = _AtomicBackend(
+        initialCollections: {
+          'seasons': [
+            AdminDoc('hw', {
+              'key': 'holy_week',
+              'nameAr': 'أسبوع الآلام',
+              'startsAt': _start,
+              'endsAt': _end,
+              'active': true,
+            }),
+          ],
+        },
+        initialDocs: {
+          'settings/features': {
+            'seasonPreset': SeasonPreset(
+              seasonId: 'hw',
+              seasonKey: 'holy_week',
+              startsAt: _start,
+              endsAt: _end,
+              options: const [PresetOption.hideMeetings],
+              isStaged: true,
+            ).toMap(),
+          },
+        },
+      );
 
       await tester.pumpWidget(adminTestApp(
-        DocEditor(
-          title: 'إضافة موسم',
-          fields: def.fields,
-          def: def,
-          repo: repo,
-          now: () => _start.subtract(const Duration(days: 2)),
-          popOnSave: false,
-          onSave: (_) async {},
-        ),
+        Scaffold(body: SeasonsHubScreen(repo: repo, now: () => _before)),
         locale: const Locale('ar'),
       ));
       await tester.pumpAndSettle();
 
-      // Pick holy_week -> all 5 behavior toggles default ON + theme swatch shown.
-      await tester.tap(find.byKey(const ValueKey('field-key')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('أسبوع الآلام (البصخة المقدسة)').last);
-      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('seasons-tab-list')), findsNothing);
+      expect(find.byKey(const ValueKey('seasons-tab-preset')), findsNothing);
+      expect(find.text('تجهيز مجدول'), findsOneWidget);
+    });
 
-      expect(tester.widget<AdminStateSwitch>(find.byKey(const ValueKey('field-replacesRegular'))).value, isTrue);
-      expect(tester.widget<AdminStateSwitch>(find.byKey(const Key('season-behavior-hideMeetings'))).value, isTrue);
-      expect(tester.widget<AdminStateSwitch>(find.byKey(const Key('season-behavior-weddingOff'))).value, isTrue);
-      expect(tester.widget<AdminStateSwitch>(find.byKey(const Key('season-behavior-heroMotionOff'))).value, isTrue);
-      expect(tester.widget<AdminStateSwitch>(find.byKey(const Key('season-behavior-theme'))).value, isTrue);
-      expect(find.byKey(const Key('season-theme-swatch')), findsOneWidget);
+    testWidgets('selecting season keys populates defaults, theme swatches, and preserves manual overrides', (tester) async {
+      final repo = _AtomicBackend();
+      await _openNewSeasonWorkspace(tester, repo, locale: const Locale('en'));
 
-      // Manually turn OFF hideMeetings, then switch key to kiahk -> hideMeetings stays false (customized),
-      // while non-customized toggles become non-destructive (replacesRegular/weddingOff/heroMotionOff = false, theme = true).
-      await tester.tap(find.byKey(const Key('season-behavior-hideMeetings')));
+      // Initial key is holy_week: all 4 behavior toggles + theme on, with 4 swatches.
+      expect(_switchVal(tester, const ValueKey('field-replacesRegular')), isTrue);
+      expect(_switchVal(tester, const ValueKey('ws-opt-hideMeetings')), isTrue);
+      expect(_switchVal(tester, const ValueKey('ws-opt-weddingOff')), isTrue);
+      expect(_switchVal(tester, const ValueKey('ws-opt-heroMotionOff')), isTrue);
+      expect(_switchVal(tester, const ValueKey('ws-opt-theme')), isTrue);
+      expect(find.byKey(const ValueKey('ws-swatch-background')), findsOneWidget);
+      expect(find.byKey(const ValueKey('ws-swatch-surface')), findsOneWidget);
+      expect(find.byKey(const ValueKey('ws-swatch-primary')), findsOneWidget);
+      expect(find.byKey(const ValueKey('ws-swatch-accent')), findsOneWidget);
+
+      // Select Kiahk -> non-destructive schedule/meetings/hero + fasting weddingOff + fasting theme swatch.
+      await _selectSeasonKey(tester, 'Kiahk');
+      expect(_switchVal(tester, const ValueKey('field-replacesRegular')), isFalse);
+      expect(_switchVal(tester, const ValueKey('ws-opt-hideMeetings')), isFalse);
+      expect(_switchVal(tester, const ValueKey('ws-opt-weddingOff')), isTrue);
+      expect(_switchVal(tester, const ValueKey('ws-opt-heroMotionOff')), isFalse);
+      expect(_switchVal(tester, const ValueKey('ws-opt-theme')), isTrue);
+      expect(find.byKey(const ValueKey('ws-theme-swatch-fasting')), findsOneWidget);
+
+      // Select Resurrection (pascha) -> replacesRegular on, resurrection theme swatch.
+      await _selectSeasonKey(tester, 'Resurrection');
+      expect(_switchVal(tester, const ValueKey('field-replacesRegular')), isTrue);
+      expect(_switchVal(tester, const ValueKey('ws-opt-weddingOff')), isFalse);
+      expect(find.byKey(const ValueKey('ws-theme-swatch-resurrection')), findsOneWidget);
+
+      // Manually customize hideMeetings to true, then switch to Revival -> manual override is preserved!
+      await tester.ensureVisible(find.byKey(const ValueKey('ws-opt-hideMeetings')));
+      await tester.tap(find.byKey(const ValueKey('ws-opt-hideMeetings')));
       await tester.pumpAndSettle();
-      expect(tester.widget<AdminStateSwitch>(find.byKey(const Key('season-behavior-hideMeetings'))).value, isFalse);
+      expect(_switchVal(tester, const ValueKey('ws-opt-hideMeetings')), isTrue);
 
-      await tester.tap(find.byKey(const ValueKey('field-key')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('شهر كيهك (التسبحة الكيهكية)').last);
-      await tester.pumpAndSettle();
+      await _selectSeasonKey(tester, 'Moses');
+      expect(_switchVal(tester, const ValueKey('field-replacesRegular')), isFalse);
+      expect(_switchVal(tester, const ValueKey('ws-opt-hideMeetings')), isTrue);
+      expect(find.byKey(const Key('ws-no-theme-note')), findsOneWidget);
+    });
 
-      expect(tester.widget<AdminStateSwitch>(find.byKey(const ValueKey('field-replacesRegular'))).value, isFalse);
-      expect(tester.widget<AdminStateSwitch>(find.byKey(const Key('season-behavior-hideMeetings'))).value, isFalse);
-      expect(tester.widget<AdminStateSwitch>(find.byKey(const Key('season-behavior-weddingOff'))).value, isFalse);
-      expect(tester.widget<AdminStateSwitch>(find.byKey(const Key('season-behavior-heroMotionOff'))).value, isFalse);
-      expect(tester.widget<AdminStateSwitch>(find.byKey(const Key('season-behavior-theme'))).value, isTrue);
-
-      // Fill required name, PDF URL, and live URL, then Save -> atomic write to seasons/* and settings/features.
-      await tester.enterText(find.byKey(const ValueKey('field-nameAr')), 'شهر كيهك ٢٠٢٧');
-      await tester.enterText(
-        find.byKey(const Key('season-behavior-pdfUrl')),
-        'https://drive.google.com/file/d/kiahk/view',
+    testWidgets('atomic save persists season doc and staged preset together, with inline schedule & preview', (tester) async {
+      final repo = _AtomicBackend(
+        initialCollections: {
+          'liturgies': [
+            AdminDoc('l1', {'nameAr': 'بصخة مسائية', 'seasonKey': 'holy_week', 'weekday': 1, 'start': '18:00'}),
+          ],
+        },
       );
-      await tester.enterText(
-        find.byKey(const Key('season-behavior-liveUrl')),
-        'https://youtube.com/live/kiahk',
-      );
+      await _openNewSeasonWorkspace(tester, repo, locale: const Locale('ar'));
+
+      await tester.enterText(find.byKey(const ValueKey('field-nameAr')), 'أسبوع الآلام ٢٠٢٧');
+      await tester.enterText(find.byKey(const ValueKey('ws-pdf-url')), 'https://drive.google.com/file/d/hw/view');
+      await tester.enterText(find.byKey(const ValueKey('ws-live-url')), 'https://youtu.be/hw-live');
       await tester.pumpAndSettle();
 
+      // Inline visitor preview opens directly from the workspace.
+      await tester.ensureVisible(find.byKey(const Key('ws-visitor-preview')));
+      await tester.tap(find.byKey(const Key('ws-visitor-preview')));
+      await tester.pumpAndSettle();
+      expect(find.byType(ScheduleDatePreviewSheet), findsOneWidget);
+      Navigator.of(tester.element(find.byType(ScheduleDatePreviewSheet))).pop();
+      await tester.pumpAndSettle();
+
+      // Inline schedule entry point opens seasonal prayers directly from the workspace.
+      await tester.ensureVisible(find.byKey(const Key('ws-manage-schedule')));
+      await tester.tap(find.byKey(const Key('ws-manage-schedule')));
+      await tester.pumpAndSettle();
+      expect(find.text('إدارة صلوات الموسم'), findsOneWidget);
+      Navigator.of(tester.element(find.text('إدارة صلوات الموسم'))).pop();
+      await tester.pumpAndSettle();
+
+      // Save atomically.
       await tester.tap(find.byKey(const Key('editor-save')));
       await tester.pumpAndSettle();
 
-      expect(repo.savedPaths.any((p) => p.startsWith('seasons/')), isTrue);
-      expect(repo.savedPaths, contains('settings/features'));
-      final feat = FeatureSettings.fromMap(repo.docs['settings/features']);
-      expect(feat.seasonPreset, isNotNull);
-      expect(feat.seasonPreset!.seasonKey, 'kiahk');
-      expect(feat.seasonPreset!.has(PresetOption.theme), isTrue);
-      expect(feat.seasonPreset!.has(PresetOption.live), isTrue);
-      expect(feat.seasonPreset!.has(PresetOption.pdf), isTrue);
-      expect(feat.seasonPreset!.has(PresetOption.replaceRegular), isFalse);
-      expect(feat.seasonPreset!.stagedLiveUrl, 'https://youtube.com/live/kiahk');
+      expect(repo.atomicBatches, hasLength(1));
+      final batch = repo.atomicBatches.single;
+      expect(batch.containsKey('settings/features'), isTrue);
+      final seasonKeyPath = batch.keys.firstWhere((k) => k.startsWith('seasons/'));
+      expect(batch[seasonKeyPath]!['nameAr'], 'أسبوع الآلام ٢٠٢٧');
+      expect(batch[seasonKeyPath]!['replacesRegular'], isTrue);
+      final staged = SeasonPreset.fromMap(batch['settings/features']!['seasonPreset'])!;
+      expect(staged.isStaged, isTrue);
+      expect(staged.stagedLiveUrl, 'https://youtu.be/hw-live');
+      expect(staged.options, containsAll([PresetOption.replaceRegular, PresetOption.hideMeetings, PresetOption.weddingOff, PresetOption.heroMotionOff, PresetOption.theme, PresetOption.live, PresetOption.pdf]));
     });
+
+    for (final width in [390.0, 1366.0]) {
+      testWidgets('RTL Arabic layout renders without overflow at ${width.toInt()}px', (tester) async {
+        final repo = _AtomicBackend();
+        await _openNewSeasonWorkspace(tester, repo, size: Size(width, 2200), locale: const Locale('ar'));
+        expect(Directionality.of(tester.element(find.byKey(const Key('season-behavior-panel')))), TextDirection.rtl);
+        expect(find.byKey(const Key('season-behavior-panel')), findsOneWidget);
+        expect(find.byKey(const ValueKey('ws-theme-swatch-holyWeek')), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      });
+    }
   });
 }
