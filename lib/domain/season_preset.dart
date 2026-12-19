@@ -644,6 +644,21 @@ Set<String> _stagedWorkspaceOptions(PresetRequest r, String? seasonTheme) => {
       o,
 };
 
+Map<String, Map<String, dynamic>> _seasonOnlyDocs(String seasonPath, Map<String, dynamic> payload) => {
+  if (payload.isNotEmpty) seasonPath: payload,
+};
+
+WorkspaceSavePlan _emptyWorkspacePlan(String seasonPath, Season season, WorkspaceSaveContext ctx) {
+  final clearOwn = ctx.existingPreset?.seasonId == season.id;
+  return WorkspaceSavePlan({
+    if (clearOwn) 'settings/features': const {'seasonPreset': null},
+    ..._seasonOnlyDocs(seasonPath, ctx.seasonPayload),
+  });
+}
+
+bool _isBlockedByOtherPreset(SeasonPreset? other, String seasonId, DateTime now) =>
+    other != null && other.seasonId != seasonId && !other.expiredAt(now);
+
 /// Plans one atomic write for the unified Season Workspace: saves
 /// `seasons/{id}` together with its staged `settings/features.seasonPreset`
 /// (bound to `[startsAt, endsAt)`), clears its own preset when all options
@@ -653,18 +668,9 @@ WorkspaceSavePlan planWorkspaceSave(Season season, PresetRequest request, Worksp
   final seasonPath = 'seasons/${season.id}';
   final stagedOpts = _stagedWorkspaceOptions(request, ctx.seasonTheme);
   final other = ctx.existingPreset;
-  if (stagedOpts.isEmpty) {
-    final clearOwn = other != null && other.seasonId == season.id;
-    return WorkspaceSavePlan({
-      if (clearOwn) 'settings/features': const {'seasonPreset': null},
-      if (ctx.seasonPayload.isNotEmpty) seasonPath: ctx.seasonPayload,
-    });
-  }
-  if (other != null && other.seasonId != season.id && !other.expiredAt(ctx.now)) {
-    return WorkspaceSavePlan(
-      {if (ctx.seasonPayload.isNotEmpty) seasonPath: ctx.seasonPayload},
-      blockedByOtherPreset: true,
-    );
+  if (stagedOpts.isEmpty) return _emptyWorkspacePlan(seasonPath, season, ctx);
+  if (_isBlockedByOtherPreset(other, season.id, ctx.now)) {
+    return WorkspaceSavePlan(_seasonOnlyDocs(seasonPath, ctx.seasonPayload), blockedByOtherPreset: true);
   }
   final applied = planApply(
     r: PresetRequest(
