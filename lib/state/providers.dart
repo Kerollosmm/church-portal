@@ -1204,8 +1204,18 @@ class ContactQueueNotifier extends Notifier<ContactQueueState> {
     state = state.withUnverifiedPrevious(UnverifiedNoticeStatus.cleared);
   }
 
+  Future<void> acknowledgeFailedNotice() async {
+    if (state.phase != ContactQueuePhase.failed) return;
+    _markerWrittenInSession = false;
+    await _markerStore.clear();
+  }
+
   void clearNotice() {
     if (state.phase == ContactQueuePhase.pending) return;
+    if (state.phase == ContactQueuePhase.failed) {
+      _markerWrittenInSession = false;
+      unawaited(_markerStore.clear());
+    }
     state = ContactQueueState(hasUnverifiedPrevious: state.hasUnverifiedPrevious);
   }
 
@@ -1266,7 +1276,6 @@ class ContactQueueNotifier extends Notifier<ContactQueueState> {
     try {
       await pending;
     } catch (e, st) {
-      await _markerStore.clear();
       ErrorReporting.capture(
         ContactSubmitFailure.from(e),
         st,

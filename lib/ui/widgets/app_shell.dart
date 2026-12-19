@@ -378,22 +378,7 @@ class _AppShellState extends ConsumerState<AppShell> {
       onReady: () {
         _contactQueueSub ??= ref.listenManual<ContactQueueState>(
           contactQueueProvider,
-          (prev, next) {
-            if (!mounted) return;
-            if (prev?.phase == ContactQueuePhase.pending &&
-                next.phase == ContactQueuePhase.sent &&
-                location != '/contact') {
-              final msgKey = next.summary?.anonymous == true ? 'sentAnonymous' : 'sent';
-              ScaffoldMessenger.maybeOf(context)
-                ?..hideCurrentSnackBar()
-                ..showSnackBar(
-                  SnackBar(
-                    key: const Key('contactSentSnackBar'),
-                    content: Text(context.tr(msgKey)),
-                  ),
-                );
-            }
-          },
+          _onContactQueueChanged,
           fireImmediately: true,
         );
       },
@@ -421,6 +406,39 @@ class _AppShellState extends ConsumerState<AppShell> {
         onReady: _initWebPush,
       );
     }
+  }
+
+  void _onContactQueueChanged(ContactQueueState? prev, ContactQueueState next) {
+    if (!mounted || location == '/contact') return;
+    if (prev?.phase != ContactQueuePhase.pending) return;
+    if (next.phase == ContactQueuePhase.sent) {
+      final msgKey = next.summary?.anonymous == true ? 'sentAnonymous' : 'sent';
+      _showContactQueueSnackBar(
+        SnackBar(
+          key: const Key('contactSentSnackBar'),
+          content: Text(context.tr(msgKey)),
+        ),
+      );
+    } else if (next.phase == ContactQueuePhase.failed) {
+      _showContactQueueSnackBar(
+        SnackBar(
+          key: const Key('contactFailedSnackBar'),
+          content: Text(context.tr('contactQueuedFailed')),
+          action: SnackBarAction(
+            label: context.tr('retry'),
+            onPressed: () {
+              if (mounted) context.go('/contact');
+            },
+          ),
+        ),
+      );
+    }
+  }
+
+  void _showContactQueueSnackBar(SnackBar snackBar) {
+    ScaffoldMessenger.maybeOf(context)
+      ?..hideCurrentSnackBar()
+      ..showSnackBar(snackBar);
   }
 
   Future<void> _syncWebPushState({PushPrefs? prefs, List<Reminder>? reminders}) async {

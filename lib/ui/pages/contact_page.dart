@@ -366,6 +366,9 @@ class _ContactFormState extends ConsumerState<ContactForm> {
     } else {
       _applyInitialSelection();
     }
+    if (queue.phase == ContactQueuePhase.failed) {
+      unawaited(ref.read(contactQueueProvider.notifier).acknowledgeFailedNotice());
+    }
   }
 
   @override
@@ -1033,6 +1036,7 @@ class _ContactFormState extends ConsumerState<ContactForm> {
         });
         _scrollToStatusBanner();
       } else if (prev?.phase != ContactQueuePhase.failed && next.phase == ContactQueuePhase.failed) {
+        unawaited(ref.read(contactQueueProvider.notifier).acknowledgeFailedNotice());
         setState(() {
           _sending = false;
           if (next.draft != null && (_queuedRevision == null || _formRevision == _queuedRevision)) {

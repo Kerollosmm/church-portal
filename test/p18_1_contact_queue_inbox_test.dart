@@ -524,6 +524,123 @@ void main() {
         findsOneWidget,
       );
     });
+
+    Future<ProviderContainer> pumpOffPageRouter(
+      WidgetTester tester,
+      Locale locale,
+      _QueueTestRepo repo,
+    ) async {
+      final seed = _seedWithHalls();
+      final env = _FakeConnectivity(online: false);
+      addTearDown(env.dispose);
+      await tester.binding.setSurfaceSize(const Size(1200, 1800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      late ProviderContainer container;
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            firebaseStatusProvider.overrideWithValue(const FirebaseStatus(available: true)),
+            repositoryProvider.overrideWithValue(repo),
+            featuresStreamProvider.overrideWith((_) => Stream.value(seed.features)),
+            settingsProvider.overrideWith((_) => Stream.value(seed.settings)),
+            dailyVersesProvider.overrideWith((_) async => const []),
+            connectivityEnvProvider.overrideWithValue(env),
+            connectivityProvider.overrideWith((_) => Stream.value(false)),
+          ],
+          child: Consumer(builder: (context, ref, _) {
+            container = ProviderScope.containerOf(context);
+            return MaterialApp.router(
+              locale: locale,
+              theme: buildTheme(locale),
+              supportedLocales: const [Locale('ar'), Locale('en')],
+              localizationsDelegates: GlobalMaterialLocalizations.delegates,
+              routerConfig: ref.watch(routerProvider),
+            );
+          }),
+        ),
+      );
+      await tester.pumpAndSettle();
+      ContentReady.signal();
+      await tester.pumpAndSettle();
+      return container;
+    }
+
+    Future<void> submitContactAndLeave(
+      WidgetTester tester,
+      ProviderContainer container,
+      String draftMsg,
+    ) async {
+      container.read(routerProvider).go('/contact');
+      await tester.pumpAndSettle();
+
+      final fields = find.descendant(of: find.byType(ContactForm), matching: find.byType(TextField));
+      for (final (idx, val) in [(0, 'مينا عاطف'), (1, '01012345678'), (2, 'mina@example.com'), (3, draftMsg)]) {
+        await tester.ensureVisible(fields.at(idx));
+        await tester.enterText(fields.at(idx), val);
+      }
+      final consent = find.descendant(of: find.byType(ContactForm), matching: find.byType(CheckboxListTile));
+      await tester.ensureVisible(consent);
+      await tester.pumpAndSettle();
+      await tester.tap(find.descendant(of: consent, matching: find.byType(Checkbox)));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.byKey(const Key('contactSendButton')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('contactSendButton')));
+      await tester.pumpAndSettle();
+      expect(container.read(contactQueueProvider).phase, ContactQueuePhase.pending);
+
+      container.read(routerProvider).go('/');
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> verifyOffPageFailureSnackBar(WidgetTester tester, Locale locale) async {
+      ContentReady.resetForTest();
+      addTearDown(ContentReady.resetForTest);
+      final isAr = locale.languageCode == 'ar';
+      final expectedBanner = isAr
+          ? 'تعذّر إرسال رسالتك المحفوظة عند عودة الاتصال — يُرجى مراجعتها والمحاولة مرة أخرى.'
+          : 'Could not send your queued message when internet returned. You can review and resend it.';
+      final expectedRetry = isAr ? 'إعادة المحاولة' : 'Retry';
+      final draftMsg = isAr ? 'رسالة فاشلة خارج صفحة التواصل' : 'Off-page failed queued message';
+
+      final repo = _QueueTestRepo(_seedWithHalls());
+      final commit = Completer<void>();
+      repo.nextCommit = commit;
+      final container = await pumpOffPageRouter(tester, locale, repo);
+      await submitContactAndLeave(tester, container, draftMsg);
+
+      commit.completeError(FirebaseException(plugin: 'cloud_firestore', code: 'permission-denied', message: 'throttle'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(container.read(contactQueueProvider).phase, ContactQueuePhase.failed);
+      final sp = await SharedPreferences.getInstance();
+      expect(sp.getString(contactPendingMarkerKey), isNotNull);
+
+      final snack = find.byKey(const Key('contactFailedSnackBar'));
+      expect(snack, findsOneWidget);
+      expect(find.descendant(of: snack, matching: find.text(expectedBanner)), findsOneWidget);
+      final retryAction = find.descendant(of: snack, matching: find.widgetWithText(SnackBarAction, expectedRetry));
+      expect(retryAction, findsOneWidget);
+
+      await tester.tap(retryAction);
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('contactQueuedError')), findsOneWidget);
+      expect(find.descendant(of: find.byType(ContactForm), matching: find.text(expectedBanner)), findsOneWidget);
+      expect(find.descendant(of: find.byType(ContactForm), matching: find.text(draftMsg)), findsOneWidget);
+      expect(sp.getString(contactPendingMarkerKey), isNull);
+    }
+
+    testWidgets('shows actionable Arabic RTL SnackBar on off-page failure and clears marker on return', (tester) async {
+      await verifyOffPageFailureSnackBar(tester, const Locale('ar'));
+    });
+
+    testWidgets('shows actionable English LTR SnackBar on off-page failure and clears marker on return', (tester) async {
+      await verifyOffPageFailureSnackBar(tester, const Locale('en'));
+    });
   });
 
   group('P18-1.4 Hall booking CTA route derived from contactSettingsProvider', () {
