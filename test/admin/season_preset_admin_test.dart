@@ -65,8 +65,8 @@ void main() {
     });
   });
 
-  group('draft survives hub tab switches (5cdeea5b)', () {
-    testWidgets('season, option and live URL are kept and tracked dirty', (tester) async {
+  group('unified SeasonsHubScreen opens Season Workspace without tab split', () {
+    testWidgets('renders single list and opens inline behavior workspace when tapping a season', (tester) async {
       tester.view.physicalSize = const Size(900, 2400);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
@@ -81,26 +81,17 @@ void main() {
       ));
       await tester.pumpAndSettle();
       expect(registry.isDirty, isFalse);
+      expect(find.byKey(const ValueKey('seasons-tab-list')), findsNothing);
+      expect(find.byKey(const ValueKey('seasons-tab-preset')), findsNothing);
+      expect(find.byKey(const ValueKey('seasons-list')), findsOneWidget);
 
-      await tester.tap(find.byKey(const ValueKey('seasons-tab-preset')));
+      await tester.tap(find.textContaining('أسبوع الآلام').first);
       await tester.pumpAndSettle();
-      await _pickHolyWeek(tester);
-      await tester.tap(find.byKey(const Key('presetOpt-live')));
-      await tester.pumpAndSettle();
-      const url = 'https://youtu.be/draft-live';
-      await tester.enterText(find.byKey(const Key('presetLiveUrl')), url);
+
+      expect(find.byKey(const Key('season-behavior-panel')), findsOneWidget);
+      expect(find.byKey(const ValueKey('ws-live-url')), findsOneWidget);
+      await tester.enterText(find.byKey(const ValueKey('ws-live-url')), 'https://youtu.be/draft-live');
       await tester.pump();
-      expect(registry.isDirty, isTrue);
-
-      // Away to the seasons list and back: the draft must not be wiped.
-      await tester.tap(find.byKey(const ValueKey('seasons-tab-list')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('seasons-tab-preset')));
-      await tester.pumpAndSettle();
-
-      expect(find.textContaining('Holy Week'), findsWidgets);
-      expect(tester.widget<CheckboxListTile>(find.byKey(const Key('presetOpt-live'))).value, isTrue);
-      expect(tester.widget<TextField>(find.byKey(const Key('presetLiveUrl'))).controller?.text, url);
       expect(registry.isDirty, isTrue);
       expect(tester.takeException(), isNull);
     });

@@ -21,35 +21,14 @@ import 'schedule_date_preview.dart';
 import 'screen_header.dart';
 import 'unsaved_guard.dart';
 
-/// Combined «المواسم» screen merging the seasons list and pre-season preset
-/// checklist into two tabs (P2-18).
-class SeasonsHubScreen extends StatefulWidget {
+/// Unified «المواسم» screen: renders a single Seasons list where creating or
+/// editing any season opens the unified Season Workspace with inline behavior
+/// toggles, theme swatch preview, and atomic save.
+class SeasonsHubScreen extends StatelessWidget {
   final AdminBackend repo;
   final int initialTab;
   final DateTime Function()? now;
   const SeasonsHubScreen({super.key, required this.repo, this.initialTab = 0, this.now});
-
-  @override
-  State<SeasonsHubScreen> createState() => _SeasonsHubScreenState();
-}
-
-class _SeasonsHubScreenState extends State<SeasonsHubScreen> with SingleTickerProviderStateMixin {
-  late final TabController _tabs = TabController(length: 2, vsync: this, initialIndex: widget.initialTab.clamp(0, 1));
-
-  @override
-  void didUpdateWidget(covariant SeasonsHubScreen oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.initialTab != widget.initialTab) {
-      final target = widget.initialTab.clamp(0, 1);
-      if (_tabs.index != target) _tabs.animateTo(target);
-    }
-  }
-
-  @override
-  void dispose() {
-    _tabs.dispose();
-    super.dispose();
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -72,30 +51,17 @@ class _SeasonsHubScreenState extends State<SeasonsHubScreen> with SingleTickerPr
               style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
               icon: const Icon(Icons.visibility_outlined),
               label: Text(context.tr('previewScheduleDate')),
-              onPressed: () => showScheduleDatePreview(context, repo: widget.repo),
+              onPressed: () => showScheduleDatePreview(context, repo: repo),
             ),
           ),
         ),
-        Material(
-          color: context.pal.background,
-          child: TabBar(
-            controller: _tabs,
-            labelColor: context.pal.primary,
-            unselectedLabelColor: context.pal.muted,
-            indicatorColor: context.pal.primary,
-            tabs: [
-              Tab(key: const ValueKey('seasons-tab-list'), text: context.tr('tab_seasonsList')),
-              Tab(key: const ValueKey('seasons-tab-preset'), text: context.tr('tab_seasonPreset')),
-            ],
-          ),
-        ),
         Expanded(
-          child: TabBarView(
-            controller: _tabs,
-            children: [
-              CollectionListScreen(key: const ValueKey('seasons-list'), repo: widget.repo, def: def, showHeader: false),
-              SeasonPresetScreen(key: const ValueKey('seasons-preset'), repo: widget.repo, now: widget.now, showHeader: false),
-            ],
+          child: CollectionListScreen(
+            key: const ValueKey('seasons-list'),
+            repo: repo,
+            def: def,
+            showHeader: false,
+            now: now,
           ),
         ),
       ],

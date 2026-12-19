@@ -18,6 +18,7 @@ import '../../domain/custom_content.dart';
 import '../../domain/donations.dart';
 import '../../domain/features.dart';
 import '../../domain/models.dart';
+import '../../domain/season_preset.dart' show SeasonPresetPhase;
 import '../../domain/rules.dart' show toArabicDigits;
 import '../../domain/schedule.dart' show isSeasonAnnounced;
 import '../../domain/site_search.dart' show normalizeSearchText;
@@ -264,7 +265,9 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
       (d) {
         if (!mounted) return;
         final next = FeatureSettings.fromMap(d?.data);
-        if (next.englishEnabled != _englishEnabled || !sameValue(_features.toMap(), next.toMap())) {
+        if (next.englishEnabled != _englishEnabled ||
+            !sameValue(_features.toMap(), next.toMap()) ||
+            !sameValue(_features.seasonPreset?.toMap(), next.seasonPreset?.toMap())) {
           setState(() {
             _features = next;
             _englishEnabled = next.englishEnabled;
@@ -1875,6 +1878,16 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
     ]);
   }
 
+  Widget _seasonPresetTag(BuildContext context) {
+    final p = _features.seasonPreset!;
+    final (labelKey, color) = switch (p.phaseAt(_now())) {
+      SeasonPresetPhase.beforeStart => ('presetStagedTag', context.pal.goldText),
+      SeasonPresetPhase.running => ('presetActiveTag', context.pal.success),
+      SeasonPresetPhase.expired => ('presetExpiredTag', context.pal.muted),
+    };
+    return _Tag(context.tr(labelKey), color);
+  }
+
   Widget _tile(BuildContext context, AdminDoc d, {int? dragIndex, List<AdminDoc>? docs, bool inGrid = false}) {
     final hidden = def.hasVisible ? _effectiveHidden(d) : d.data['visible'] == false;
     final unconfirmed = d.data['sample'] == true;
@@ -1957,6 +1970,8 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
                 _Tag(context.tr('expiredTag'), context.pal.muted),
               if (unconfirmed)
                 _Tag(context.tr('sampleTag'), context.pal.goldText),
+              if (def.name == 'seasons' && _features.seasonPreset?.seasonId == d.id)
+                _seasonPresetTag(context),
             ],
           ),
           subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -2751,7 +2766,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
         ? (cachedPages ?? await _read('pages'))
         : const <AdminDoc>[];
     final seasonDocs = editDef.name == 'liturgies' ? await _read('seasons') : const <AdminDoc>[];
-    final liturgyDocs = editDef.name == 'seasons' && d != null ? await _read('liturgies') : const <AdminDoc>[];
+    final liturgyDocs = editDef.name == 'seasons' ? await _read('liturgies') : const <AdminDoc>[];
     // Venues / audiences (ADR-041): the admin lists in settings/features
     // (defaults when none), read once when the editor opens.
     final settings = needsProgram ? await _read('settings') : const <AdminDoc>[];
@@ -2946,6 +2961,7 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
         docExists: d != null,
         isOwner: widget.isOwner,
         features: _features,
+        now: widget.now,
         previewPageSlugs: previewPageSlugs,
         previewCategorySlugs: previewCategorySlugs,
       ),
