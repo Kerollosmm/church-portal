@@ -228,6 +228,15 @@ function mergeRule(ruleMap, pattern, ops) {
   }
 }
 
+function concretePathFromFirebaseSource(source) {
+  const concrete = source
+    .replace(/^\*\*\//, '/')
+    .replaceAll('/**', '/example')
+    .replaceAll('**', 'example')
+    .replaceAll('*', 'example');
+  return concrete.startsWith('/') ? concrete : `/${concrete}`;
+}
+
 function samplePathsForFirebase(hosting) {
   const samples = new Set([
     '/',
@@ -241,6 +250,8 @@ function samplePathsForFirebase(hosting) {
     '/flutter.js',
     '/canvaskit/canvaskit.js',
     '/canvaskit/canvaskit.wasm',
+    '/canvaskit/chromium/canvaskit.js',
+    '/canvaskit/chromium/canvaskit.wasm',
     '/assets/FontManifest.json',
     '/assets/foo.png',
     '/manifest.json',
@@ -252,42 +263,52 @@ function samplePathsForFirebase(hosting) {
   for (const rule of hosting.headers ?? []) {
     if (rule.source === '**') continue;
     for (const expanded of expandFirebaseSource(rule.source)) {
-      const concrete = expanded
-        .replace(/^\*\*\//, '/')
-        .replaceAll('/**', '/example')
-        .replaceAll('**', 'example')
-        .replaceAll('*', 'example');
-      samples.add(concrete.startsWith('/') ? concrete : `/${concrete}`);
+      samples.add(concretePathFromFirebaseSource(expanded));
     }
   }
-  samples.add('/canvaskit/chromium/canvaskit.js');
-  samples.add('/canvaskit/chromium/canvaskit.wasm');
   return [...samples];
+}
+
+function repairCacheHeader(ruleMap, urlPath, expected, actual) {
+  const expectedCache = headerLookup(expected, 'Cache-Control');
+  const actualCache = headerLookup(actual, 'Cache-Control');
+  if (!expectedCache || expectedCache === actualCache) return false;
+  mergeRule(ruleMap, urlPath, cacheOps(expectedCache));
+  return true;
+}
+
+function repairOtherHeaders(ruleMap, urlPath, expected, actual) {
+  let repaired = false;
+  for (const [name, value] of Object.entries(expected)) {
+    if (name.toLowerCase() === 'cache-control') continue;
+    if (headerLookup(actual, name) === value) continue;
+    mergeRule(ruleMap, urlPath, [{ type: 'set', name, value }]);
+    repaired = true;
+  }
+  return repaired;
+}
+
+function repairOnePath(ruleMap, hosting, rules, urlPath) {
+  const expected = evaluateFirebaseHeaders(hosting, urlPath);
+  const actual = evaluateCloudflareHeaders(rules, urlPath);
+  const cacheRepaired = repairCacheHeader(ruleMap, urlPath, expected, actual);
+  const otherRepaired = repairOtherHeaders(ruleMap, urlPath, expected, actual);
+  return cacheRepaired || otherRepaired;
+}
+
+function repairParityPass(ruleMap, hosting, samples) {
+  const rules = [...ruleMap.values()];
+  let repaired = false;
+  for (const urlPath of samples) {
+    if (repairOnePath(ruleMap, hosting, rules, urlPath)) repaired = true;
+  }
+  return repaired;
 }
 
 function repairParity(ruleMap, hosting) {
   const samples = samplePathsForFirebase(hosting);
   for (let pass = 0; pass < 8; pass += 1) {
-    const rules = [...ruleMap.values()];
-    let repaired = false;
-    for (const urlPath of samples) {
-      const expected = evaluateFirebaseHeaders(hosting, urlPath);
-      const actual = evaluateCloudflareHeaders(rules, urlPath);
-      const expectedCache = headerLookup(expected, 'Cache-Control');
-      const actualCache = headerLookup(actual, 'Cache-Control');
-      if (expectedCache && expectedCache !== actualCache) {
-        mergeRule(ruleMap, urlPath, cacheOps(expectedCache));
-        repaired = true;
-      }
-      for (const [name, value] of Object.entries(expected)) {
-        if (name.toLowerCase() === 'cache-control') continue;
-        if (headerLookup(actual, name) !== value) {
-          mergeRule(ruleMap, urlPath, [{ type: 'set', name, value }]);
-          repaired = true;
-        }
-      }
-    }
-    if (!repaired) return;
+    if (!repairParityPass(ruleMap, hosting, samples)) return;
   }
   throw new Error('Unable to repair Cloudflare _headers parity with firebase.json');
 }
