@@ -1,0 +1,202 @@
+// Pure-Dart seasonal schedule templates and bulk generators (no Flutter imports).
+import 'cairo_time.dart';
+import 'models.dart';
+
+const int maxBulkRevivalDays = 31;
+enum ScheduleApplyMode { append, replace }
+
+final _hmRe = RegExp(r'^([01]\d|2[0-3]):[0-5]\d$');
+final _arabicDigitsRe = RegExp(r'[\u0660-\u0669\u06F0-\u06F9]');
+
+String normalizeSeasonHm(String raw) {
+  final s = raw.trim().replaceAllMapped(_arabicDigitsRe, (m) => '${m.group(0)!.codeUnitAt(0) & 0x0F}');
+  final m = RegExp(r'^(\d{1,2}):(\d{2})$').firstMatch(s);
+  if (m == null) return s;
+  final h = int.parse(m.group(1)!), mi = int.parse(m.group(2)!);
+  if (h > 23 || mi > 59) return s;
+  return '${h.toString().padLeft(2, '0')}:${mi.toString().padLeft(2, '0')}';
+}
+
+bool isValidSeasonHm(String hm) => _hmRe.hasMatch(normalizeSeasonHm(hm));
+
+class SeasonPrayerPatch {
+  final String? docId, type, nameAr, start, end, placeAr, speakerAr, topicAr;
+  final DateTime? date;
+  final int? weekday, order;
+  final bool? visible;
+  final bool clearWeekday;
+  const SeasonPrayerPatch({this.docId, this.type, this.nameAr, this.date, this.weekday, this.clearWeekday = false, this.start, this.end, this.placeAr, this.speakerAr, this.topicAr, this.order, this.visible});
+}
+
+class SeasonWriteContext {
+  final String seasonKey;
+  final int order;
+  final bool isCreate;
+  const SeasonWriteContext({required this.seasonKey, required this.order, required this.isCreate});
+}
+
+class SeasonPrayerDraft {
+  final String uid, type, nameAr, start, end, placeAr, speakerAr, topicAr;
+  final String? docId;
+  final DateTime? date;
+  final int? weekday;
+  final int order;
+  final bool visible;
+
+  const SeasonPrayerDraft({required this.uid, this.docId, this.type = 'vespers', this.nameAr = '', this.date, this.weekday, this.start = '18:00', this.end = '', this.placeAr = '', this.speakerAr = '', this.topicAr = '', this.order = 0, this.visible = true});
+
+  factory SeasonPrayerDraft.fromDoc(String id, Map<String, dynamic> m) {
+    final l = Liturgy.fromMap(id, m);
+    return SeasonPrayerDraft(uid: 'doc_$id', docId: id, type: l.type, nameAr: l.nameAr, date: l.date, weekday: l.date == null ? l.weekday : null, start: l.start, end: l.end, placeAr: l.placeAr, speakerAr: l.program.speakerAr, topicAr: l.program.topicAr, order: l.order, visible: l.visible);
+  }
+
+  SeasonPrayerDraft withPatch(SeasonPrayerPatch p) => SeasonPrayerDraft(
+    uid: uid, docId: p.docId ?? docId, type: p.type ?? type, nameAr: p.nameAr ?? nameAr,
+    date: p.date ?? date, weekday: p.clearWeekday ? null : (p.weekday ?? weekday),
+    start: p.start ?? start, end: p.end ?? end, placeAr: p.placeAr ?? placeAr,
+    speakerAr: p.speakerAr ?? speakerAr, topicAr: p.topicAr ?? topicAr, order: p.order ?? order, visible: p.visible ?? visible,
+  );
+
+  Map<String, dynamic> toFirestoreMap(SeasonWriteContext ctx) => {
+    'type': type, 'nameAr': nameAr.trim(), 'date': date, 'weekday': date != null ? null : weekday,
+    'start': normalizeSeasonHm(start), 'end': end.trim().isEmpty ? '' : normalizeSeasonHm(end),
+    'placeAr': placeAr.trim(), 'speakerAr': speakerAr.trim(), 'topicAr': topicAr.trim(),
+    'seasonKey': ctx.seasonKey, 'order': ctx.order, 'visible': visible, 'deletedAt': null, if (ctx.isCreate) 'replacesDay': false,
+  };
+
+  Object _contentKey() => (type, nameAr.trim(), _dayKey(date), weekday, normalizeSeasonHm(start), normalizeSeasonHm(end), placeAr.trim(), speakerAr.trim(), topicAr.trim(), visible);
+  bool sameContentAs(SeasonPrayerDraft o) => _contentKey() == o._contentKey();
+}
+
+(int, int, int)? _dayKey(DateTime? d) {
+  if (d == null) return null;
+  final c = CairoTime.calendarDate(d);
+  return (c.year, c.month, c.day);
+}
+
+DateTime _cairoDay(DateTime t) { final c = CairoTime.calendarDate(t); return CairoTime.at(c.year, c.month, c.day); }
+
+const _holyWeekSpec = [
+  (0, 'mass', 'أحد الشعانين', '07:00', '11:00'),
+  (1, 'praise', 'البصخة الصباحية — الاثنين', '09:00', '12:00'), (1, 'vespers', 'البصخة المسائية — الاثنين', '18:00', '21:00'),
+  (2, 'praise', 'البصخة الصباحية — الثلاثاء', '09:00', '12:00'), (2, 'vespers', 'البصخة المسائية — الثلاثاء', '18:00', '21:00'),
+  (3, 'praise', 'البصخة الصباحية — الأربعاء', '09:00', '12:00'), (3, 'vespers', 'البصخة المسائية — الأربعاء', '18:00', '21:00'),
+  (4, 'mass', 'خميس العهد', '08:00', '14:00'), (5, 'praise', 'الجمعة العظيمة', '06:00', '18:00'), (6, 'mass', 'سبت النور', '00:00', '06:00'),
+];
+
+class HolyWeekConfig {
+  final DateTime? startsAt, endsAt, fallbackAnchor;
+  final String placeAr;
+  final int uidSeed;
+  const HolyWeekConfig({this.startsAt, this.endsAt, this.fallbackAnchor, this.placeAr = '', this.uidSeed = 0});
+}
+
+DateTime _holyWeekAnchor(HolyWeekConfig cfg, DateTime? endDay) {
+  if (cfg.startsAt != null) return _cairoDay(cfg.startsAt!);
+  if (endDay != null) return CairoTime.at(endDay.year, endDay.month, endDay.day - 6);
+  return _cairoDay(cfg.fallbackAnchor ?? DateTime.utc(2026, 4, 5));
+}
+
+DateTime _clampDay(DateTime day, DateTime? endDay) {
+  if (endDay == null) return day;
+  return day.isAfter(endDay) ? endDay : day;
+}
+
+List<SeasonPrayerDraft> buildHolyWeekTemplate([HolyWeekConfig cfg = const HolyWeekConfig()]) {
+  final endDay = cfg.endsAt == null ? null : _cairoDay(cfg.endsAt!);
+  final anchor = _holyWeekAnchor(cfg, endDay);
+  return [
+    for (var i = 0; i < _holyWeekSpec.length; i++)
+      SeasonPrayerDraft(uid: 'hw_${cfg.uidSeed}_$i', type: _holyWeekSpec[i].$2, nameAr: _holyWeekSpec[i].$3, date: _clampDay(CairoTime.at(anchor.year, anchor.month, anchor.day + _holyWeekSpec[i].$1), endDay), start: _holyWeekSpec[i].$4, end: _holyWeekSpec[i].$5, placeAr: cfg.placeAr.trim(), order: (i + 1) * 10),
+  ];
+}
+
+class RevivalBulkConfig {
+  final DateTime startsAt, endsAt;
+  final String startTime, endTime, serviceType, titlePrefix, placeAr;
+  final int maxDays, uidSeed;
+  const RevivalBulkConfig({required this.startsAt, required this.endsAt, required this.startTime, this.endTime = '', this.serviceType = 'vespers', this.titlePrefix = 'صلاة النهضة', this.placeAr = '', this.maxDays = maxBulkRevivalDays, this.uidSeed = 0});
+}
+
+({List<SeasonPrayerDraft> items, bool capped}) buildRevivalBulkSchedule(RevivalBulkConfig cfg) {
+  final startDay = _cairoDay(cfg.startsAt), endDay = _cairoDay(cfg.endsAt);
+  if (endDay.isBefore(startDay) || cfg.maxDays <= 0) return (items: const [], capped: false);
+  final sTime = normalizeSeasonHm(cfg.startTime), eTime = cfg.endTime.trim().isEmpty ? '' : normalizeSeasonHm(cfg.endTime);
+  final prefix = cfg.titlePrefix.trim().isEmpty ? 'صلاة النهضة' : cfg.titlePrefix.trim();
+  final items = <SeasonPrayerDraft>[];
+  var capped = false;
+  for (var i = 0;; i++) {
+    final day = CairoTime.at(startDay.year, startDay.month, startDay.day + i);
+    if (day.isAfter(endDay)) break;
+    if (i >= cfg.maxDays) { capped = true; break; }
+    items.add(SeasonPrayerDraft(uid: 'rev_${cfg.uidSeed}_$i', type: cfg.serviceType, nameAr: '$prefix — اليوم ${i + 1}', date: day, start: sTime, end: eTime, placeAr: cfg.placeAr.trim(), order: (i + 1) * 10));
+  }
+  return (items: items, capped: capped);
+}
+
+List<SeasonPrayerDraft> reindexSeasonDrafts(List<SeasonPrayerDraft> items) => [for (var i = 0; i < items.length; i++) items[i].withPatch(SeasonPrayerPatch(order: (i + 1) * 10))];
+List<SeasonPrayerDraft> applyScheduleDrafts(List<SeasonPrayerDraft> existing, List<SeasonPrayerDraft> generated, ScheduleApplyMode mode) => reindexSeasonDrafts(mode == ScheduleApplyMode.replace ? generated : [...existing, ...generated]);
+
+bool _hasInvalidEndTime(SeasonPrayerDraft it) {
+  if (it.end.trim().isEmpty) return false;
+  if (!isValidSeasonHm(it.end)) return true;
+  return normalizeSeasonHm(it.end) == normalizeSeasonHm(it.start);
+}
+
+String? _validateDraftRow(SeasonPrayerDraft it) {
+  if (it.nameAr.trim().isEmpty) return 'spErrTitle';
+  if (it.date == null && it.weekday == null) return 'spErrDate';
+  if (!isValidSeasonHm(it.start)) return 'spErrStart';
+  if (_hasInvalidEndTime(it)) return 'spErrEnd';
+  return null;
+}
+
+({int rowIndex, String errorKey})? validateSeasonProgram(List<SeasonPrayerDraft> items) {
+  for (var i = 0; i < items.length; i++) {
+    final err = _validateDraftRow(items[i]);
+    if (err != null) return (rowIndex: i, errorKey: err);
+  }
+  return null;
+}
+
+class SeasonProgramBatchRequest {
+  final List<SeasonPrayerDraft> initial, current;
+  final String seasonKey, idPrefix;
+  const SeasonProgramBatchRequest({required this.initial, required this.current, required this.seasonKey, required this.idPrefix});
+}
+
+Map<String, SeasonPrayerDraft> _indexByDocId(List<SeasonPrayerDraft> drafts) => {for (final d in drafts) if (d.docId != null) d.docId!: d};
+
+List<(String, String)> _deletedLiturgyRefs(Map<String, SeasonPrayerDraft> initById, List<SeasonPrayerDraft> current) {
+  final kept = current.map((d) => d.docId).whereType<String>().toSet();
+  return [for (final id in initById.keys) if (!kept.contains(id)) ('liturgies', id)];
+}
+
+bool _needsWrite(SeasonPrayerDraft next, SeasonPrayerDraft? orig) {
+  if (orig == null) return true;
+  if (orig.order != next.order) return true;
+  return !next.sameContentAs(orig);
+}
+
+({Map<(String, String), Map<String, dynamic>> updates, List<(String, String)> deletes, List<SeasonPrayerDraft> committed}) buildSeasonProgramBatch(SeasonProgramBatchRequest req) {
+  final initById = _indexByDocId(req.initial);
+  final deletes = _deletedLiturgyRefs(initById, req.current);
+  final updates = <(String, String), Map<String, dynamic>>{};
+  final committed = <SeasonPrayerDraft>[];
+  for (var i = 0; i < req.current.length; i++) {
+    final item = req.current[i], order = (i + 1) * 10, id = item.docId ?? '${req.idPrefix}_$i';
+    final orig = item.docId == null ? null : initById[item.docId!];
+    final next = item.withPatch(SeasonPrayerPatch(docId: id, order: order));
+    if (_needsWrite(next, orig)) updates[('liturgies', id)] = next.toFirestoreMap(SeasonWriteContext(seasonKey: req.seasonKey, order: order, isCreate: orig == null));
+    committed.add(next);
+  }
+  return (updates: updates, deletes: deletes, committed: committed);
+}
+
+bool hasSeasonProgramChanges(List<SeasonPrayerDraft> initial, List<SeasonPrayerDraft> current) {
+  if (initial.length != current.length) return true;
+  for (var i = 0; i < current.length; i++) {
+    if (initial[i].docId != current[i].docId || !initial[i].sameContentAs(current[i])) return true;
+  }
+  return false;
+}
