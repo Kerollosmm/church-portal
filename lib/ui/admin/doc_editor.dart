@@ -42,6 +42,7 @@ import '../../domain/season_schedule_templates.dart';
 import '../../domain/time_format.dart';
 import '../../domain/today.dart' show DayEvent;
 import '../widgets/item_image.dart';
+import 'admin_action_guard.dart';
 import 'admin_schema.dart';
 import 'admin_strings.dart';
 import 'admin_validators.dart';
@@ -262,8 +263,13 @@ class DocEditorState extends State<DocEditor> {
 
   /// objectList rows: field key -> rows of (subKey -> controller / value).
   final Map<String, List<_Row>> _rows = {};
+  final AdminActionGuard _actionGuard = AdminActionGuard();
   bool _saving = false;
   bool _dirty = false;
+
+  void _onGuardChanged() {
+    if (mounted) setState(() {});
+  }
   bool _pendingReset = false;
   bool _showErrorSummary = false;
   bool _initializing = false;
@@ -460,6 +466,7 @@ class DocEditorState extends State<DocEditor> {
   @override
   void initState() {
     super.initState();
+    _actionGuard.addListener(_onGuardChanged);
     _initializing = true;
     try {
       final base = {...?widget.data};
@@ -788,31 +795,31 @@ class DocEditorState extends State<DocEditor> {
     return presetLiveEnd(season: season, liturgies: liturgies, now: _wsNow());
   }
 
-  Future<void> _restoreSeasonPreset() async {
-    final id = _effectiveDocId;
-    if (id == null || widget.repo == null || _saving) return;
-    setState(() => _saving = true);
-    try {
-      await restoreSeasonWorkspacePreset(widget.repo!, id);
-      if (!mounted) return;
-      setState(() {
-        _wsOptions.removeWhere((o) => o != PresetOption.replaceRegular);
-        _wsInitialOptions = Set.of(_wsOptions);
-        _wsLiveUrl?.clear();
-        _wsInitialLiveUrl = '';
-        _dirty = _computeDirty;
+  Future<void> _restoreSeasonPreset() => _actionGuard.runExclusive(() async {
+        final id = _effectiveDocId;
+        if (id == null || widget.repo == null || _saving) return;
+        setState(() => _saving = true);
+        try {
+          await restoreSeasonWorkspacePreset(widget.repo!, id);
+          if (!mounted) return;
+          setState(() {
+            _wsOptions.removeWhere((o) => o != PresetOption.replaceRegular);
+            _wsInitialOptions = Set.of(_wsOptions);
+            _wsLiveUrl?.clear();
+            _wsInitialLiveUrl = '';
+            _dirty = _computeDirty;
+          });
+          ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(context.tr('saved'))));
+        } finally {
+          if (mounted) setState(() => _saving = false);
+        }
       });
-      ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(context.tr('saved'))));
-    } finally {
-      if (mounted) setState(() => _saving = false);
-    }
-  }
 
   Widget _buildSeasonProgramPanel(BuildContext context) {
     final draft = _draftSeason(collect());
     return SeasonProgramPanel(
       seasonKey: draft.key, startsAt: draft.startsAt, endsAt: draft.endsAt, now: _wsNow(),
-      items: _wsProgramDrafts, busy: _saving, errorText: _wsProgramError,
+      items: _wsProgramDrafts, busy: _saving || _reverting || _actionGuard.isBusy, errorText: _wsProgramError,
       onChanged: (next) => setState(() { _wsProgramDrafts = next; _wsProgramError = null; _dirty = _computeDirty; }),
     );
   }
@@ -829,7 +836,7 @@ class DocEditorState extends State<DocEditor> {
         linkedServiceCount: _wsProgramDrafts.length,
         pdfUrlController: _text['attachmentUrl'] ??= _ctrl(''),
         liveUrlController: _wsLiveUrl ??= _ctrl(''),
-        busy: _saving,
+        busy: _saving || _reverting || _actionGuard.isBusy,
         liveUrlError: _wsLiveUrlError,
       ),
       onToggle: (opt, val) => setState(() {
@@ -1016,6 +1023,8 @@ class DocEditorState extends State<DocEditor> {
 
   @override
   void dispose() {
+    _actionGuard.removeListener(_onGuardChanged);
+    _actionGuard.dispose();
     _flushPendingUndoDispose();
     _remoteSub?.cancel();
     _featuresSub?.cancel();
@@ -1854,6 +1863,11 @@ class DocEditorState extends State<DocEditor> {
   /// the 1,000 expressions Firestore rules evaluate per request). A write
   /// that fails leaves the earlier ones saved; a retry sends only the rest.
   Future<bool> save() async {
+    final result = await _actionGuard.runExclusive<bool>(_performSave);
+    return result ?? false;
+  }
+
+  Future<bool> _performSave() async {
     if (_saving || _processing != null) return false;
     setState(() => _saveError = null);
     _normalizeFormBeforeSave();
@@ -2350,7 +2364,9 @@ class DocEditorState extends State<DocEditor> {
     }
   }
 
-  Future<void> _handleRevert() async {
+  Future<void> _handleRevert() => _actionGuard.runExclusive(_performRevert);
+
+  Future<void> _performRevert() async {
     if (_saving || _reverting || _processing != null) return;
     final rev = _revision;
     final repo = widget.repo;
@@ -2563,16 +2579,16 @@ class DocEditorState extends State<DocEditor> {
     widget.onClean?.call();
   }
 
-  Future<void> _handleCancel() async {
-    if (widget.popOnSave) {
-      Navigator.of(context).maybePop();
-    } else {
-      final discard = await _confirmDiscard();
-      if (discard && mounted) {
-        _resetToInitial();
-      }
-    }
-  }
+  Future<void> _handleCancel() => _actionGuard.runExclusive(() async {
+        if (widget.popOnSave) {
+          Navigator.of(context).maybePop();
+        } else {
+          final discard = await _confirmDiscard();
+          if (discard && mounted) {
+            _resetToInitial();
+          }
+        }
+      });
 
   String _label(FieldDef f) => context.pick(f.labelAr, f.labelEn) + (f.required ? ' *' : '');
 
@@ -4682,9 +4698,10 @@ class DocEditorState extends State<DocEditor> {
     ];
     final summaryErrors = _showErrorSummary ? _collectErrors() : const <_FieldErrorEntry>[];
     final busy = _saving || _reverting;
+    final actionLocked = busy || _actionGuard.isBusy;
     final saveButton = FilledButton.icon(
       key: const Key('editor-save'),
-      onPressed: busy ? null : save,
+      onPressed: actionLocked ? null : save,
       icon: _saving
           ? SizedBox.square(
               dimension: 18, child: CircularProgressIndicator(strokeWidth: 2, color: context.pal.disabledSpinnerFor()))
@@ -4707,12 +4724,12 @@ class DocEditorState extends State<DocEditor> {
                         ? IconButton(
                             key: const Key('editor-preview-top'),
                             tooltip: context.tr('previewPage'),
-                            onPressed: busy ? null : _openPagePreview,
+                            onPressed: actionLocked ? null : _openPagePreview,
                             icon: Icon(Icons.visibility_outlined, color: context.pal.ink),
                           )
                         : TextButton.icon(
                             key: const Key('editor-preview-top'),
-                            onPressed: busy ? null : _openPagePreview,
+                            onPressed: actionLocked ? null : _openPagePreview,
                             icon: Icon(Icons.visibility_outlined, size: 18, color: context.pal.ink),
                             label: Text(
                               context.tr('previewPage'),
@@ -4721,7 +4738,7 @@ class DocEditorState extends State<DocEditor> {
                           ),
                   TextButton(
                     key: const Key('editor-save-top'),
-                    onPressed: busy ? null : save,
+                    onPressed: actionLocked ? null : save,
                     child: Text(context.tr(_saving ? 'saving' : 'save'),
                         style: TextStyle(color: context.pal.primary, fontWeight: FontWeight.w800)),
                   ),
@@ -4730,6 +4747,7 @@ class DocEditorState extends State<DocEditor> {
         bottomNavigationBar: UnsavedBar(
           dirty: _dirty,
           saving: busy,
+          disabled: _actionGuard.isBusy,
           onSave: save,
           onCancel: _handleCancel,
         ),
@@ -4852,7 +4870,7 @@ class DocEditorState extends State<DocEditor> {
                             if (_canRevert)
                               OutlinedButton.icon(
                                 key: const Key('editor-revert-last-save'),
-                                onPressed: busy ? null : _handleRevert,
+                                onPressed: actionLocked ? null : _handleRevert,
                                 icon: _reverting
                                     ? const SizedBox.square(
                                         dimension: 18,
@@ -4864,7 +4882,7 @@ class DocEditorState extends State<DocEditor> {
                             if (_canPreviewPage)
                               OutlinedButton.icon(
                                 key: const Key('editor-preview'),
-                                onPressed: busy ? null : _openPagePreview,
+                                onPressed: actionLocked ? null : _openPagePreview,
                                 icon: const Icon(Icons.visibility_outlined),
                                 label: Text(context.tr('previewPage')),
                               ),

@@ -11,6 +11,7 @@ import '../../domain/models.dart';
 import '../../domain/season_preset.dart';
 import '../../domain/time_format.dart';
 import '../widgets/common.dart' show localDigits;
+import 'admin_action_guard.dart';
 import 'admin_schema.dart';
 import 'admin_stream_error.dart';
 import 'admin_validators.dart';
@@ -100,8 +101,19 @@ class _SeasonPresetScreenState extends State<SeasonPresetScreen> with AutomaticK
   final _pdfUrl = TextEditingController();
   final _pdfLabelAr = TextEditingController();
   final _pdfLabelEn = TextEditingController();
+  final AdminActionGuard _actionGuard = AdminActionGuard();
   bool _saving = false;
   String? _problem;
+
+  void _onGuardChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _actionGuard.addListener(_onGuardChanged);
+  }
 
   /// The live banner's end the apply writes (ADR-051, issue 10): tonight's
   /// default ([presetLiveEnd]) until the admin picks another one.
@@ -147,6 +159,8 @@ class _SeasonPresetScreenState extends State<SeasonPresetScreen> with AutomaticK
 
   @override
   void dispose() {
+    _actionGuard.removeListener(_onGuardChanged);
+    _actionGuard.dispose();
     for (final c in [_liveUrl, _pdfUrl, _pdfLabelAr, _pdfLabelEn]) {
       c.dispose();
     }
@@ -220,29 +234,29 @@ class _SeasonPresetScreenState extends State<SeasonPresetScreen> with AutomaticK
     return '${context.isAr ? formatTimeArabic(hm) : formatTimeLatin(hm)} — ${formatDate(CairoTime.calendarDate(d), arabic: context.isAr)}';
   }
 
-  Future<void> _editLiveEnd(BuildContext context) async {
-    final cur = CairoTime.fromInstant(_liveEnd ?? _now());
-    final d = await showDatePicker(
-      context: context,
-      initialDate: DateTime(cur.year, cur.month, cur.day),
-      firstDate: DateTime(2000),
-      lastDate: DateTime(2100, 12, 31),
-    );
-    if (d == null || !context.mounted) return;
-    // 12-hour AM/PM like every admin time picker (ADR-049), whatever the device setting.
-    final t = await showTimePicker(
-      context: context,
-      initialTime: TimeOfDay(hour: cur.hour, minute: cur.minute),
-      builder: (ctx, child) =>
-          MediaQuery(data: MediaQuery.of(ctx).copyWith(alwaysUse24HourFormat: false), child: child!),
-    );
-    if (t == null || !mounted) return;
-    final at = CairoTime.at(d.year, d.month, d.day, t.hour * 60 + t.minute);
-    setState(() {
-      _liveEnd = DateTime.fromMillisecondsSinceEpoch(at.millisecondsSinceEpoch, isUtc: true);
-      _liveEndEdited = true;
-    });
-  }
+  Future<void> _editLiveEnd(BuildContext context) => _actionGuard.runExclusive(() async {
+        final cur = CairoTime.fromInstant(_liveEnd ?? _now());
+        final d = await showDatePicker(
+          context: context,
+          initialDate: DateTime(cur.year, cur.month, cur.day),
+          firstDate: DateTime(2000),
+          lastDate: DateTime(2100, 12, 31),
+        );
+        if (d == null || !context.mounted) return;
+        // 12-hour AM/PM like every admin time picker (ADR-049), whatever the device setting.
+        final t = await showTimePicker(
+          context: context,
+          initialTime: TimeOfDay(hour: cur.hour, minute: cur.minute),
+          builder: (ctx, child) =>
+              MediaQuery(data: MediaQuery.of(ctx).copyWith(alwaysUse24HourFormat: false), child: child!),
+        );
+        if (t == null || !mounted) return;
+        final at = CairoTime.at(d.year, d.month, d.day, t.hour * 60 + t.minute);
+        setState(() {
+          _liveEnd = DateTime.fromMillisecondsSinceEpoch(at.millisecondsSinceEpoch, isUtc: true);
+          _liveEndEdited = true;
+        });
+      });
 
   String _seasonName(BuildContext context, Season s) =>
       context.pick(s.nameAr, s.nameEn.isEmpty ? s.nameAr : s.nameEn);
@@ -350,109 +364,110 @@ class _SeasonPresetScreenState extends State<SeasonPresetScreen> with AutomaticK
     }
   }
 
-  Future<void> _apply(BuildContext context, Season season, Map<String, dynamic>? raw) async {
-    final r = PresetRequest(
-      options: _options,
-      liveUrl: _liveUrl.text,
-      attachmentUrl: _pdfUrl.text,
-      attachmentLabelAr: _pdfLabelAr.text,
-      attachmentLabelEn: _pdfLabelEn.text,
-    );
-    final problem = presetProblem(r, season);
-    setState(() => _problem = problem);
-    if (problem != null) return;
-    final lines = [
-      context.tr('presetLineActivate', {'s': _seasonName(context, season)}),
-      for (final o in PresetOption.all)
-        if (_options.contains(o)) context.tr('presetOpt_$o'),
-      if (_options.contains(PresetOption.live) && _liveEnd != null)
-        context.tr('presetLiveEnd', {'t': _liveEndText(context, _liveEnd!)}),
-      context.tr('presetAutoRevert', {'d': _date(context, season.endsAt)}),
-    ];
-    final liveEnd = _liveEnd;
-    // ADR-054 (sims r3 O-3) + shared replace guardrails: warn before applying
-    // when replacing the regular schedule with 0 seasonal prayers or >3 days.
-    final replaces = _options.contains(PresetOption.replaceRegular) || season.replacesRegular;
-    final linkedPrayerCount = _liturgies.where((l) => l.seasonKey == season.key && l.visible).length;
-    final guard = evaluateSeasonReplaceGuardrails(
-      season: season,
-      replacesRegular: replaces,
-      linkedPrayerCount: linkedPrayerCount,
-      now: _now(),
-    );
-    final replaceDays = guard.longReplaceDays;
-    final warnings = <({Key key, String text})>[
-      if (guard.zeroPrayersWarning)
-        (key: const Key('seasonZeroPrayersWarn'), text: context.tr('seasonZeroPrayersWarn')),
-      if (replaceDays != null)
-        (
-          key: const Key('presetReplaceLongWarn'),
-          text: context.tr(season.replacesRegular ? 'presetReplaceLongWarnStored' : 'presetReplaceLongWarn',
-              {'d': context.dayCount(replaceDays), 'n': '$replaceDays'}),
-        ),
-    ];
-    final ok = await _confirm(context, context.tr('presetApplyConfirmTitle'), lines, context.tr('presetApply'),
-        key: const Key('presetApplyDialog'), warnings: warnings);
-    if (!ok || !mounted) return;
-    final now = _now();
-    final edited = _liveEndEdited;
-    final liturgies = _liturgies;
-    // ADR-141: applying over an expired preset of another season restores
-    // that season in the same batch; read its document in the transaction.
-    final existingOnScreen = SeasonPreset.fromMap(raw?['seasonPreset']);
-    final overExpiredOnScreen =
-        existingOnScreen != null && existingOnScreen.seasonId != season.id && existingOnScreen.expiredAt(now);
-    await _write(season.id, (stored, seasonDoc) {
-      // Another admin applied a preset meanwhile, or deleted the season: write nothing.
-      // A staged/running preset (or the same season) still blocks; only an
-      // expired preset of another season may be replaced (ADR-141).
-      final existing = SeasonPreset.fromMap(stored?['seasonPreset']);
-      final sameExpiredTarget = overExpiredOnScreen &&
-          existing != null &&
-          existing.seasonId == existingOnScreen.seasonId &&
-          existing.appliedAt == existingOnScreen.appliedAt;
-      if (seasonDoc == null ||
-          (existing != null && (!sameExpiredTarget || existing.seasonId == season.id || !existing.expiredAt(now)))) {
-        throw const PresetConflict();
-      }
-      // The long-replace warning confirmed must still hold for the fresh
-      // season (another admin may have moved its dates or switched its
-      // replacement meanwhile; CodeRabbit on PR #48).
-      final fresh = Season.fromMap(season.id, seasonDoc);
-      if (presetReplaceDays(fresh, r.options, now) != presetReplaceDays(season, r.options, now) ||
-          (replaceDays != null && fresh.replacesRegular != season.replacesRegular)) {
-        throw const PresetConflict(replaceChanged: true);
-      }
-      final f = FeatureSettings.fromMap(stored);
-      final enabledSections = {for (final k in Sections.all) k: f.enabled(k)};
-      final applied = planApply(
-        r: r,
-        season: fresh,
-        sections: enabledSections,
-        sectionKeys: Sections.all,
-        heroMotion: f.heroMotion,
-        weddingBookingOff: f.weddingBookingOff,
-        liveUrl: f.today.liveUrl,
-        liveEndsAt: f.today.liveEndsAt,
-        now: now,
-        storedTheme: stored?['theme'] is String ? stored!['theme'] as String : '',
-        seasonTheme: f.occasions.themeForSeason(season.key),
-        // An unedited default is worked out again from the fresh season and
-        // the current time (the screen may have stayed open; CodeRabbit on PR #44).
-        liveEnd: edited || liveEnd == null
-            ? liveEnd
-            : presetLiveEnd(season: Season.fromMap(season.id, seasonDoc), liturgies: liturgies, now: now),
-      );
-      return planApplyOverExpired(applied, existing, now: now, sections: enabledSections);
-    }, extraPaths: [
-      if (overExpiredOnScreen) 'seasons/${existingOnScreen.seasonId}',
-    ]);
-  }
+  Future<void> _apply(BuildContext context, Season season, Map<String, dynamic>? raw) =>
+      _actionGuard.runExclusive(() async {
+        final r = PresetRequest(
+          options: _options,
+          liveUrl: _liveUrl.text,
+          attachmentUrl: _pdfUrl.text,
+          attachmentLabelAr: _pdfLabelAr.text,
+          attachmentLabelEn: _pdfLabelEn.text,
+        );
+        final problem = presetProblem(r, season);
+        setState(() => _problem = problem);
+        if (problem != null) return;
+        final lines = [
+          context.tr('presetLineActivate', {'s': _seasonName(context, season)}),
+          for (final o in PresetOption.all)
+            if (_options.contains(o)) context.tr('presetOpt_$o'),
+          if (_options.contains(PresetOption.live) && _liveEnd != null)
+            context.tr('presetLiveEnd', {'t': _liveEndText(context, _liveEnd!)}),
+          context.tr('presetAutoRevert', {'d': _date(context, season.endsAt)}),
+        ];
+        final liveEnd = _liveEnd;
+        // ADR-054 (sims r3 O-3) + shared replace guardrails: warn before applying
+        // when replacing the regular schedule with 0 seasonal prayers or >3 days.
+        final replaces = _options.contains(PresetOption.replaceRegular) || season.replacesRegular;
+        final linkedPrayerCount = _liturgies.where((l) => l.seasonKey == season.key && l.visible).length;
+        final guard = evaluateSeasonReplaceGuardrails(
+          season: season,
+          replacesRegular: replaces,
+          linkedPrayerCount: linkedPrayerCount,
+          now: _now(),
+        );
+        final replaceDays = guard.longReplaceDays;
+        final warnings = <({Key key, String text})>[
+          if (guard.zeroPrayersWarning)
+            (key: const Key('seasonZeroPrayersWarn'), text: context.tr('seasonZeroPrayersWarn')),
+          if (replaceDays != null)
+            (
+              key: const Key('presetReplaceLongWarn'),
+              text: context.tr(season.replacesRegular ? 'presetReplaceLongWarnStored' : 'presetReplaceLongWarn',
+                  {'d': context.dayCount(replaceDays), 'n': '$replaceDays'}),
+            ),
+        ];
+        final ok = await _confirm(context, context.tr('presetApplyConfirmTitle'), lines, context.tr('presetApply'),
+            key: const Key('presetApplyDialog'), warnings: warnings);
+        if (!ok || !mounted) return;
+        final now = _now();
+        final edited = _liveEndEdited;
+        final liturgies = _liturgies;
+        // ADR-141: applying over an expired preset of another season restores
+        // that season in the same batch; read its document in the transaction.
+        final existingOnScreen = SeasonPreset.fromMap(raw?['seasonPreset']);
+        final overExpiredOnScreen =
+            existingOnScreen != null && existingOnScreen.seasonId != season.id && existingOnScreen.expiredAt(now);
+        await _write(season.id, (stored, seasonDoc) {
+          // Another admin applied a preset meanwhile, or deleted the season: write nothing.
+          // A staged/running preset (or the same season) still blocks; only an
+          // expired preset of another season may be replaced (ADR-141).
+          final existing = SeasonPreset.fromMap(stored?['seasonPreset']);
+          final sameExpiredTarget = overExpiredOnScreen &&
+              existing != null &&
+              existing.seasonId == existingOnScreen.seasonId &&
+              existing.appliedAt == existingOnScreen.appliedAt;
+          if (seasonDoc == null ||
+              (existing != null && (!sameExpiredTarget || existing.seasonId == season.id || !existing.expiredAt(now)))) {
+            throw const PresetConflict();
+          }
+          // The long-replace warning confirmed must still hold for the fresh
+          // season (another admin may have moved its dates or switched its
+          // replacement meanwhile; CodeRabbit on PR #48).
+          final fresh = Season.fromMap(season.id, seasonDoc);
+          if (presetReplaceDays(fresh, r.options, now) != presetReplaceDays(season, r.options, now) ||
+              (replaceDays != null && fresh.replacesRegular != season.replacesRegular)) {
+            throw const PresetConflict(replaceChanged: true);
+          }
+          final f = FeatureSettings.fromMap(stored);
+          final enabledSections = {for (final k in Sections.all) k: f.enabled(k)};
+          final applied = planApply(
+            r: r,
+            season: fresh,
+            sections: enabledSections,
+            sectionKeys: Sections.all,
+            heroMotion: f.heroMotion,
+            weddingBookingOff: f.weddingBookingOff,
+            liveUrl: f.today.liveUrl,
+            liveEndsAt: f.today.liveEndsAt,
+            now: now,
+            storedTheme: stored?['theme'] is String ? stored!['theme'] as String : '',
+            seasonTheme: f.occasions.themeForSeason(season.key),
+            // An unedited default is worked out again from the fresh season and
+            // the current time (the screen may have stayed open; CodeRabbit on PR #44).
+            liveEnd: edited || liveEnd == null
+                ? liveEnd
+                : presetLiveEnd(season: Season.fromMap(season.id, seasonDoc), liturgies: liturgies, now: now),
+          );
+          return planApplyOverExpired(applied, existing, now: now, sections: enabledSections);
+        }, extraPaths: [
+          if (overExpiredOnScreen) 'seasons/${existingOnScreen.seasonId}',
+        ]);
+      });
 
   /// Moves the preset's window to the season's current dates (ADR-141:
   /// `startsAt` as well as `endsAt`; a shortened end only pulls the staged
   /// live end in, see [planSyncDates]).
-  Future<void> _syncDates(SeasonPreset p) => _write(p.seasonId, (stored, seasonDoc) {
+  Future<void> _syncDates(SeasonPreset p) => _actionGuard.runExclusive(() => _write(p.seasonId, (stored, seasonDoc) {
         final freshPreset = SeasonPreset.fromMap(stored?['seasonPreset']);
         final freshSeason = seasonDoc == null ? null : Season.fromMap(p.seasonId, seasonDoc);
         if (freshPreset == null ||
@@ -467,28 +482,28 @@ class _SeasonPresetScreenState extends State<SeasonPresetScreen> with AutomaticK
           endsAt: freshSeason.endsAt,
           storedLiveEndsAt: FeatureSettings.fromMap(stored).today.liveEndsAt,
         );
-      });
+      }));
 
-  Future<void> _restore(BuildContext context, SeasonPreset p) async {
-    final ok = await _confirm(
-        context,
-        context.tr('presetRestoreConfirmTitle'),
-        [
-          for (final o in PresetOption.all)
-            if (p.has(o)) context.tr('presetUndo_$o'),
-          if (p.prevBool(PresetPrev.seasonActive) == false) context.tr('presetUndoActive'),
-        ],
-        context.tr('presetRestore'),
-        key: const Key('presetRestoreDialog'));
-    if (!ok || !mounted) return;
-    await _write(p.seasonId, (stored, _) {
-      // Restored (or replaced) by another admin meanwhile: write nothing.
-      final fresh = SeasonPreset.fromMap(stored?['seasonPreset']);
-      if (fresh == null || fresh.seasonId != p.seasonId || fresh.appliedAt != p.appliedAt) throw const PresetConflict();
-      final f = FeatureSettings.fromMap(stored);
-      return planRestore(fresh, sections: {for (final k in Sections.all) k: f.enabled(k)}, sectionKeys: Sections.all);
-    });
-  }
+  Future<void> _restore(BuildContext context, SeasonPreset p) => _actionGuard.runExclusive(() async {
+        final ok = await _confirm(
+            context,
+            context.tr('presetRestoreConfirmTitle'),
+            [
+              for (final o in PresetOption.all)
+                if (p.has(o)) context.tr('presetUndo_$o'),
+              if (p.prevBool(PresetPrev.seasonActive) == false) context.tr('presetUndoActive'),
+            ],
+            context.tr('presetRestore'),
+            key: const Key('presetRestoreDialog'));
+        if (!ok || !mounted) return;
+        await _write(p.seasonId, (stored, _) {
+          // Restored (or replaced) by another admin meanwhile: write nothing.
+          final fresh = SeasonPreset.fromMap(stored?['seasonPreset']);
+          if (fresh == null || fresh.seasonId != p.seasonId || fresh.appliedAt != p.appliedAt) throw const PresetConflict();
+          final f = FeatureSettings.fromMap(stored);
+          return planRestore(fresh, sections: {for (final k in Sections.all) k: f.enabled(k)}, sectionKeys: Sections.all);
+        });
+      });
 
   void _retry() {
     setState(() {
@@ -589,6 +604,7 @@ class _SeasonPresetScreenState extends State<SeasonPresetScreen> with AutomaticK
     final staged = p.isStaged && !p.seasonRunningAt(now) && !p.expiredAt(now);
     final expired = p.expiredAt(now);
     final datesChanged = season != null && (season.startsAt != p.startsAt || season.endsAt != p.endsAt);
+    final busy = _saving || _actionGuard.isBusy;
     return Card(
       key: const Key('presetApplied'),
       child: Padding(
@@ -611,7 +627,7 @@ class _SeasonPresetScreenState extends State<SeasonPresetScreen> with AutomaticK
                 key: const Key('presetSyncEnd'),
                 icon: const Icon(Icons.event_repeat_rounded),
                 label: Text(context.tr('presetSyncEnd')),
-                onPressed: _saving ? null : () => _syncDates(p),
+                onPressed: busy ? null : () => _syncDates(p),
               ),
             ),
           ],
@@ -641,7 +657,7 @@ class _SeasonPresetScreenState extends State<SeasonPresetScreen> with AutomaticK
             key: const Key('presetRestore'),
             icon: const Icon(Icons.restore_rounded),
             label: Text(context.tr('presetRestore')),
-            onPressed: _saving ? null : () => _restore(context, p),
+            onPressed: busy ? null : () => _restore(context, p),
           ),
         ]),
       ),
@@ -659,6 +675,7 @@ class _SeasonPresetScreenState extends State<SeasonPresetScreen> with AutomaticK
     final englishEnabled = features.englishEnabled;
     final seasonTheme = season == null ? null : occ.themeForSeason(season.key);
     final err = _problem;
+    final busy = _saving || _actionGuard.isBusy;
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(16),
@@ -676,7 +693,7 @@ class _SeasonPresetScreenState extends State<SeasonPresetScreen> with AutomaticK
                       key: ValueKey('presetSeasonItem-${s.id}'), overflow: TextOverflow.ellipsis),
                 ),
             ],
-            onChanged: _saving ? null : (id) => _pick(seasons.firstWhere((s) => s.id == id), occ),
+            onChanged: busy ? null : (id) => _pick(seasons.firstWhere((s) => s.id == id), occ),
           ),
           if (season != null) ...[
             const SizedBox(height: 8),
@@ -720,7 +737,7 @@ class _SeasonPresetScreenState extends State<SeasonPresetScreen> with AutomaticK
                         ? context.tr('presetHint_themeFollowing')
                         : context.tr('presetHint_$o'),
                     style: const TextStyle(fontSize: 12)),
-                onChanged: _saving
+                onChanged: busy
                     ? null
                     : (v) => setState(() => v == true ? _options.add(o) : _options.remove(o)),
               ),
@@ -735,7 +752,7 @@ class _SeasonPresetScreenState extends State<SeasonPresetScreen> with AutomaticK
                     key: const Key('presetLiveEndEdit'),
                     tooltip: context.tr('presetLiveEndEdit'),
                     icon: const Icon(Icons.edit_calendar_rounded),
-                    onPressed: _saving ? null : () => _editLiveEnd(context),
+                    onPressed: busy ? null : () => _editLiveEnd(context),
                   ),
                 ),
               if (o == PresetOption.live && _options.contains(o))
@@ -780,7 +797,7 @@ class _SeasonPresetScreenState extends State<SeasonPresetScreen> with AutomaticK
               label: Text(context.tr('presetApply')),
               // An ended season is never applied: `active` would stay on (CodeRabbit review).
               // Wait for the services before the live end can be confirmed (CodeRabbit on PR #44).
-              onPressed: _saving || ended || (_liturgiesLoading && _options.contains(PresetOption.live))
+              onPressed: busy || ended || (_liturgiesLoading && _options.contains(PresetOption.live))
                   ? null
                   : () => _apply(context, season, raw),
             ),

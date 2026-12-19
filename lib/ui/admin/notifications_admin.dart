@@ -23,6 +23,7 @@ import '../../domain/reminders.dart' show EventKey, leadLabel;
 import '../../domain/rules.dart' show toArabicDigits;
 import '../../domain/time_format.dart';
 import '../../domain/today.dart';
+import 'admin_action_guard.dart';
 import 'admin_stream_error.dart';
 import 'admin_strings.dart';
 import 'admin_validators.dart';
@@ -198,6 +199,7 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
   late Stream<AdminDoc?> _notificationsStream = widget.repo.watchDoc('settings/notifications');
 
   // ---- settings/features form (saved with the bottom bar) ----
+  final AdminActionGuard _actionGuard = AdminActionGuard();
   bool _saving = false;
   bool _dirty = false;
   bool _populating = false;
@@ -270,17 +272,24 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
     _englishTileCtrl.collapse();
   }
 
+  void _onGuardChanged() {
+    if (mounted) setState(() {});
+  }
+
   Future<void> _closeDraft() async {
-    if (_isDraftDirty) {
-      final discard = await confirmDiscardChanges(context);
-      if (!discard || !mounted) return;
-    }
-    setState(_closeEditorState);
+    await _actionGuard.runExclusive(() async {
+      if (_isDraftDirty) {
+        final discard = await confirmDiscardChanges(context);
+        if (!discard || !mounted) return;
+      }
+      setState(_closeEditorState);
+    });
   }
 
   @override
   void initState() {
     super.initState();
+    _actionGuard.addListener(_onGuardChanged);
     for (final type in NotifyType.values) {
       final def = NotifyTypeSpec.builtInDefaults[type]!;
       _typeCtrls[type] = {
@@ -365,6 +374,8 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
 
   @override
   void dispose() {
+    _actionGuard.removeListener(_onGuardChanged);
+    _actionGuard.dispose();
     _englishTileCtrl.dispose();
     _vapidCtrl.dispose();
     for (final map in _typeCtrls.values) {
@@ -471,52 +482,54 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
   }
 
   Future<void> _saveSettings() async {
-    final problem = _settingsProblem();
-    if (problem != null) {
-      setState(() => _showErrors = true);
-      _snack(context.tr(problem), error: true);
-      return;
-    }
-    final currentPush = _collectPushMap();
-    final payload = changedFields(_initialPush, currentPush);
-    // validPushCore in firestore.rules requires reminderDefaultLead in reminderLeads.
-    if (payload.containsKey('reminderDefaultLead') &&
-        !payload.containsKey('reminderLeads') &&
-        !_featuresData.containsKey('reminderLeads')) {
-      payload['reminderLeads'] = currentPush['reminderLeads'];
-    }
-    if (payload.isEmpty) {
-      setState(() {
-        _dirty = false;
-        _showErrors = false;
-      });
-      _snack(context.tr('noChanges'));
-      return;
-    }
-    setState(() => _saving = true);
-    try {
-      await widget.repo.saveDocsFresh(['settings/features'], (current) {
-        if (isStaleDoc(
-          current['settings/features'],
-          expectedExists: _shownFeatures != null,
-          expectedUpdatedAt: _shownFeatures?.updatedAt,
-        )) {
-          throw const StaleDocumentException('settings/features');
-        }
-        return {'settings/features': payload};
-      });
-      if (!mounted) return;
-      _initialPush = currentPush;
-      setState(() {
-        _dirty = false;
-        _showErrors = false;
-      });
-      _snack(context.tr('nm_settingsSaved'));
-    } catch (e) {
-      if (mounted) _snack(context.tr('nm_saveFailed', {'e': formatAdminError(e, isAr: context.isAr)}), error: true);
-    } finally {
-      if (mounted) setState(() => _saving = false);
-    }
+    await _actionGuard.runExclusive(() async {
+      final problem = _settingsProblem();
+      if (problem != null) {
+        setState(() => _showErrors = true);
+        _snack(context.tr(problem), error: true);
+        return;
+      }
+      final currentPush = _collectPushMap();
+      final payload = changedFields(_initialPush, currentPush);
+      // validPushCore in firestore.rules requires reminderDefaultLead in reminderLeads.
+      if (payload.containsKey('reminderDefaultLead') &&
+          !payload.containsKey('reminderLeads') &&
+          !_featuresData.containsKey('reminderLeads')) {
+        payload['reminderLeads'] = currentPush['reminderLeads'];
+      }
+      if (payload.isEmpty) {
+        setState(() {
+          _dirty = false;
+          _showErrors = false;
+        });
+        _snack(context.tr('noChanges'));
+        return;
+      }
+      setState(() => _saving = true);
+      try {
+        await widget.repo.saveDocsFresh(['settings/features'], (current) {
+          if (isStaleDoc(
+            current['settings/features'],
+            expectedExists: _shownFeatures != null,
+            expectedUpdatedAt: _shownFeatures?.updatedAt,
+          )) {
+            throw const StaleDocumentException('settings/features');
+          }
+          return {'settings/features': payload};
+        });
+        if (!mounted) return;
+        _initialPush = currentPush;
+        setState(() {
+          _dirty = false;
+          _showErrors = false;
+        });
+        _snack(context.tr('nm_settingsSaved'));
+      } catch (e) {
+        if (mounted) _snack(context.tr('nm_saveFailed', {'e': formatAdminError(e, isAr: context.isAr)}), error: true);
+      } finally {
+        if (mounted) setState(() => _saving = false);
+      }
+    });
   }
 
   void _resetSettingsForm() {
@@ -537,9 +550,11 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
   }
 
   Future<void> _discardSettings() async {
-    final ok = await confirmDiscardChanges(context);
-    if (!ok || !mounted) return;
-    _resetSettingsForm();
+    await _actionGuard.runExclusive(() async {
+      final ok = await confirmDiscardChanges(context);
+      if (!ok || !mounted) return;
+      _resetSettingsForm();
+    });
   }
 
   // ---------------------------------------------------------------------------
@@ -676,179 +691,185 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
   }
 
   Future<void> _saveDraft() async {
-    final row = ScheduledNotification(
-      id: _draft.id,
-      atUtc: _draftAtUtc,
-      targets: _draft.targets,
-      titleAr: _draftTitleAr.text.trim(),
-      titleEn: _draftTitleEn.text.trim(),
-      bodyAr: _draftBodyAr.text.trim(),
-      bodyEn: _draftBodyEn.text.trim(),
-      link: safeNotificationLink(_draft.link),
-      eventKey: _draft.eventKey,
-    );
-    final fieldErrors = Map<String, String>.of(validateScheduledNotificationFields(row));
-    final bannerErr = fieldErrors.remove('id');
-    if (!_draft.soon && !row.atUtc.isAfter(DateTime.now().toUtc())) {
-      fieldErrors['when'] = 'nm_errPast';
-    }
-    if (fieldErrors.isNotEmpty || bannerErr != null) {
-      setState(() {
-        _draftFieldErrors = fieldErrors;
-        _draftBannerError = bannerErr;
-        _draftBannerErrorDetail = null;
-        if (fieldErrors.containsKey('titleEn') || fieldErrors.containsKey('bodyEn')) {
-          _englishRevealedForError = true;
-        }
-      });
-      _revealAndScrollToFirstError(fieldErrors);
-      return;
-    }
-    if (_draft.targets == 'all' || _draft.soon) {
-      final String summary;
-      final String actionLabel;
-      if (_draft.targets == 'all' && _draft.soon) {
-        summary = context.tr('nm_confirmSendAllSummary', {'t': row.titleAr});
-        actionLabel = context.tr('nm_sendToAllBtn');
-      } else if (_draft.soon) {
-        final target = _targetLook(row.targets).$1;
-        summary = context.tr('nm_confirmSendTargetSoonSummary', {'target': target, 't': row.titleAr});
-        actionLabel = context.tr('nm_sendNowBtn');
-      } else {
-        final when = _whenText(row.atUtc);
-        if (_draft.targets == 'all') {
-          summary = context.tr('nm_confirmScheduleAllSummary', {'when': when, 't': row.titleAr});
-        } else {
-          final target = _targetLook(row.targets).$1;
-          summary = context.tr('nm_confirmScheduleTargetSummary', {'target': target, 'when': when, 't': row.titleAr});
-        }
-        actionLabel = context.tr('nm_confirmScheduleBtn');
-      }
-      final confirmed = await confirmNamedAction(
-        context,
-        summary: summary,
-        actionLabel: actionLabel,
+    await _actionGuard.runExclusive(() async {
+      final row = ScheduledNotification(
+        id: _draft.id,
+        atUtc: _draftAtUtc,
+        targets: _draft.targets,
+        titleAr: _draftTitleAr.text.trim(),
+        titleEn: _draftTitleEn.text.trim(),
+        bodyAr: _draftBodyAr.text.trim(),
+        bodyEn: _draftBodyEn.text.trim(),
+        link: safeNotificationLink(_draft.link),
+        eventKey: _draft.eventKey,
       );
-      if (!confirmed || !mounted) return;
-    }
-    if (!_draft.soon && !row.atUtc.isAfter(DateTime.now().toUtc())) {
-      const errs = {'when': 'nm_errPast'};
-      setState(() {
-        _draftFieldErrors = errs;
-        _draftBannerError = null;
-        _draftBannerErrorDetail = null;
-      });
-      _revealAndScrollToFirstError(errs);
-      return;
-    }
-    final isAr = context.isAr;
-    setState(() => _saving = true);
-    try {
-      await widget.repo.saveDocsFresh(['settings/notifications'], (current) {
-        final fresh = NotifySchedule.fromDoc(current['settings/notifications']);
-        final list = List<ScheduledNotification>.of(fresh.schedule);
-        final idx = list.indexWhere((r) => r.id == row.id);
-        if (_editingExisting) {
-          if (idx < 0) throw _UserFacing('nm_errRowGone');
-          if (!fresh.canEditRow(row.id)) throw _UserFacing('nm_errAlreadySending');
-          list[idx] = row;
-        } else {
-          if (list.length >= 20) throw _UserFacing('nm_errFull');
-          list.add(row);
-        }
-        return {
-          'settings/notifications': {'schedule': [for (final r in list) r.toRow()]},
-        };
-      });
-      if (!mounted) return;
-      setState(_closeEditorState);
-      _snack(context.tr(_draft.soon ? 'nm_savedSoon' : 'nm_savedAt', {'when': _whenText(row.atUtc)}));
-    } on _UserFacing catch (e) {
-      if (mounted) {
+      final fieldErrors = Map<String, String>.of(validateScheduledNotificationFields(row));
+      final bannerErr = fieldErrors.remove('id');
+      if (!_draft.soon && !row.atUtc.isAfter(DateTime.now().toUtc())) {
+        fieldErrors['when'] = 'nm_errPast';
+      }
+      if (fieldErrors.isNotEmpty || bannerErr != null) {
         setState(() {
-          _draftFieldErrors = const {};
-          _draftBannerError = e.key;
+          _draftFieldErrors = fieldErrors;
+          _draftBannerError = bannerErr;
+          _draftBannerErrorDetail = null;
+          if (fieldErrors.containsKey('titleEn') || fieldErrors.containsKey('bodyEn')) {
+            _englishRevealedForError = true;
+          }
+        });
+        _revealAndScrollToFirstError(fieldErrors);
+        return;
+      }
+      if (_draft.targets == 'all' || _draft.soon) {
+        final String summary;
+        final String actionLabel;
+        if (_draft.targets == 'all' && _draft.soon) {
+          summary = context.tr('nm_confirmSendAllSummary', {'t': row.titleAr});
+          actionLabel = context.tr('nm_sendToAllBtn');
+        } else if (_draft.soon) {
+          final target = _targetLook(row.targets).$1;
+          summary = context.tr('nm_confirmSendTargetSoonSummary', {'target': target, 't': row.titleAr});
+          actionLabel = context.tr('nm_sendNowBtn');
+        } else {
+          final when = _whenText(row.atUtc);
+          if (_draft.targets == 'all') {
+            summary = context.tr('nm_confirmScheduleAllSummary', {'when': when, 't': row.titleAr});
+          } else {
+            final target = _targetLook(row.targets).$1;
+            summary = context.tr('nm_confirmScheduleTargetSummary', {'target': target, 'when': when, 't': row.titleAr});
+          }
+          actionLabel = context.tr('nm_confirmScheduleBtn');
+        }
+        final confirmed = await confirmNamedAction(
+          context,
+          summary: summary,
+          actionLabel: actionLabel,
+        );
+        if (!confirmed || !mounted) return;
+      }
+      if (!_draft.soon && !row.atUtc.isAfter(DateTime.now().toUtc())) {
+        const errs = {'when': 'nm_errPast'};
+        setState(() {
+          _draftFieldErrors = errs;
+          _draftBannerError = null;
           _draftBannerErrorDetail = null;
         });
+        _revealAndScrollToFirstError(errs);
+        return;
       }
-    } catch (e, st) {
-      final secrets = [row.titleAr, row.titleEn, row.bodyAr, row.bodyEn];
-      final safeDetail = redact(
-        formatAdminError(e, isAr: isAr),
-        secrets,
-      );
-      ErrorReporting.capture(
-        redact('$e', secrets),
-        st,
-        section: 'admin_notifications',
-        source: 'save_draft',
-      );
-      if (mounted) {
-        setState(() {
-          _draftFieldErrors = const {};
-          _draftBannerError = 'nm_saveFailed';
-          _draftBannerErrorDetail = safeDetail;
+      final isAr = context.isAr;
+      setState(() => _saving = true);
+      try {
+        await widget.repo.saveDocsFresh(['settings/notifications'], (current) {
+          final fresh = NotifySchedule.fromDoc(current['settings/notifications']);
+          final list = List<ScheduledNotification>.of(fresh.schedule);
+          final idx = list.indexWhere((r) => r.id == row.id);
+          if (_editingExisting) {
+            if (idx < 0) throw _UserFacing('nm_errRowGone');
+            if (!fresh.canEditRow(row.id)) throw _UserFacing('nm_errAlreadySending');
+            list[idx] = row;
+          } else {
+            if (list.length >= 20) throw _UserFacing('nm_errFull');
+            list.add(row);
+          }
+          return {
+            'settings/notifications': {'schedule': [for (final r in list) r.toRow()]},
+          };
         });
-        _snack(context.tr('nm_saveFailed', {'e': safeDetail}), error: true);
+        if (!mounted) return;
+        setState(_closeEditorState);
+        _snack(context.tr(_draft.soon ? 'nm_savedSoon' : 'nm_savedAt', {'when': _whenText(row.atUtc)}));
+      } on _UserFacing catch (e) {
+        if (mounted) {
+          setState(() {
+            _draftFieldErrors = const {};
+            _draftBannerError = e.key;
+            _draftBannerErrorDetail = null;
+          });
+        }
+      } catch (e, st) {
+        final secrets = [row.titleAr, row.titleEn, row.bodyAr, row.bodyEn];
+        final safeDetail = redact(
+          formatAdminError(e, isAr: isAr),
+          secrets,
+        );
+        ErrorReporting.capture(
+          redact('$e', secrets),
+          st,
+          section: 'admin_notifications',
+          source: 'save_draft',
+        );
+        if (mounted) {
+          setState(() {
+            _draftFieldErrors = const {};
+            _draftBannerError = 'nm_saveFailed';
+            _draftBannerErrorDetail = safeDetail;
+          });
+          _snack(context.tr('nm_saveFailed', {'e': safeDetail}), error: true);
+        }
+      } finally {
+        if (mounted) setState(() => _saving = false);
       }
-    } finally {
-      if (mounted) setState(() => _saving = false);
-    }
+    });
   }
 
   Future<void> _deleteRow(ScheduledNotification row) async {
-    if (!_schedule.canDeleteRow(row.id)) {
-      _snack(context.tr('err_cannot_delete_sending'), error: true);
-      return;
-    }
-    final phase = _schedule.phaseOf(row, DateTime.now().toUtc());
-    final ok = await _confirm(
-      title: context.tr('nm_deleteTitle'),
-      body: '«${row.titleAr}»\n\n${context.tr(phase == 'scheduled' || phase == 'queued' ? 'nm_deleteBodyPending' : 'nm_deleteBodyDone')}',
-      action: context.tr('deleteRow'),
-      destructive: true,
-    );
-    if (!ok || !mounted) return;
-    setState(() => _saving = true);
-    try {
-      await widget.repo.saveDocsFresh(['settings/notifications'], (current) {
-        final fresh = NotifySchedule.fromDoc(current['settings/notifications']);
-        if (!fresh.canDeleteRow(row.id)) throw _UserFacing('err_cannot_delete_sending');
-        return {
-          'settings/notifications': {
-            'schedule': [for (final r in fresh.schedule) if (r.id != row.id) r.toRow()],
-          },
-        };
-      });
-      if (!mounted) return;
-      if (_editorOpen && _draft.id == row.id) setState(_closeEditorState);
-      _snack(context.tr('nm_deleted'));
-    } on _UserFacing catch (e) {
-      if (mounted) _snack(context.tr(e.key), error: true);
-    } catch (e) {
-      if (mounted) _snack(context.tr('nm_saveFailed', {'e': formatAdminError(e, isAr: context.isAr)}), error: true);
-    } finally {
-      if (mounted) setState(() => _saving = false);
-    }
+    await _actionGuard.runExclusive(() async {
+      if (!_schedule.canDeleteRow(row.id)) {
+        _snack(context.tr('err_cannot_delete_sending'), error: true);
+        return;
+      }
+      final phase = _schedule.phaseOf(row, DateTime.now().toUtc());
+      final ok = await _confirm(
+        title: context.tr('nm_deleteTitle'),
+        body: '«${row.titleAr}»\n\n${context.tr(phase == 'scheduled' || phase == 'queued' ? 'nm_deleteBodyPending' : 'nm_deleteBodyDone')}',
+        action: context.tr('deleteRow'),
+        destructive: true,
+      );
+      if (!ok || !mounted) return;
+      setState(() => _saving = true);
+      try {
+        await widget.repo.saveDocsFresh(['settings/notifications'], (current) {
+          final fresh = NotifySchedule.fromDoc(current['settings/notifications']);
+          if (!fresh.canDeleteRow(row.id)) throw _UserFacing('err_cannot_delete_sending');
+          return {
+            'settings/notifications': {
+              'schedule': [for (final r in fresh.schedule) if (r.id != row.id) r.toRow()],
+            },
+          };
+        });
+        if (!mounted) return;
+        if (_editorOpen && _draft.id == row.id) setState(_closeEditorState);
+        _snack(context.tr('nm_deleted'));
+      } on _UserFacing catch (e) {
+        if (mounted) _snack(context.tr(e.key), error: true);
+      } catch (e) {
+        if (mounted) _snack(context.tr('nm_saveFailed', {'e': formatAdminError(e, isAr: context.isAr)}), error: true);
+      } finally {
+        if (mounted) setState(() => _saving = false);
+      }
+    });
   }
 
   Future<void> _clearSentLog() async {
-    final ok = await _confirm(
-      title: context.tr('clearSentLog'),
-      body: context.tr('clearLogConfirm'),
-      action: context.tr('clearSentLog'),
-      destructive: true,
-    );
-    if (!ok || !mounted) return;
-    setState(() => _saving = true);
-    try {
-      await widget.repo.saveDoc('settings/notifications', {'sentLog': <String>[]});
-      if (mounted) _snack(context.tr('nm_logCleared'));
-    } catch (e) {
-      if (mounted) _snack(context.tr('nm_saveFailed', {'e': formatAdminError(e, isAr: context.isAr)}), error: true);
-    } finally {
-      if (mounted) setState(() => _saving = false);
-    }
+    await _actionGuard.runExclusive(() async {
+      final ok = await _confirm(
+        title: context.tr('clearSentLog'),
+        body: context.tr('clearLogConfirm'),
+        action: context.tr('clearSentLog'),
+        destructive: true,
+      );
+      if (!ok || !mounted) return;
+      setState(() => _saving = true);
+      try {
+        await widget.repo.saveDoc('settings/notifications', {'sentLog': <String>[]});
+        if (mounted) _snack(context.tr('nm_logCleared'));
+      } catch (e) {
+        if (mounted) _snack(context.tr('nm_saveFailed', {'e': formatAdminError(e, isAr: context.isAr)}), error: true);
+      } finally {
+        if (mounted) setState(() => _saving = false);
+      }
+    });
   }
 
   Future<void> _testOnDevice() async {
@@ -1203,6 +1224,7 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
                 bottomNavigationBar: UnsavedBar(
                   dirty: _dirty,
                   saving: _saving,
+                  disabled: _actionGuard.isBusy,
                   onSave: _saveSettings,
                   onCancel: _discardSettings,
                   saveKey: const ValueKey('save-settings'),
@@ -1532,7 +1554,7 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
                 key: ValueKey('delete-${row.id}'),
                 icon: Icon(Icons.delete_outline, size: 18, color: context.pal.alert),
                 label: Text(context.tr('deleteRow'), style: TextStyle(color: context.pal.alert)),
-                onPressed: _saving ? null : () => _deleteRow(row),
+                onPressed: (_saving || _actionGuard.isBusy) ? null : () => _deleteRow(row),
               ),
           ]),
         ),
@@ -1581,7 +1603,7 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
             key: const ValueKey('editor-close'),
             tooltip: context.tr('cancel'),
             icon: const Icon(Icons.close),
-            onPressed: _closeDraft,
+            onPressed: (_saving || _actionGuard.isBusy) ? null : _closeDraft,
           ),
         ]),
         // Step 1: text
@@ -1834,7 +1856,7 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
             Wrap(spacing: 8, children: [
               TextButton(
                 key: const ValueKey('draft-cancel'),
-                onPressed: _closeDraft,
+                onPressed: (_saving || _actionGuard.isBusy) ? null : _closeDraft,
                 child: Text(context.tr('cancel')),
               ),
               FilledButton.icon(
@@ -1847,7 +1869,7 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
                       )
                     : const Icon(Icons.check),
                 label: Text(context.tr(_editingExisting ? 'nm_saveChanges' : 'nm_schedule')),
-                onPressed: _saving ? null : _saveDraft,
+                onPressed: (_saving || _actionGuard.isBusy) ? null : _saveDraft,
               ),
             ]),
           ],
@@ -2256,7 +2278,7 @@ class _NotificationsAdminSectionState extends State<NotificationsAdminSection> w
                 key: const ValueKey('clear-log'),
                 icon: Icon(Icons.delete_sweep_outlined, size: 18, color: context.pal.alert),
                 label: Text(context.tr('clearSentLog'), style: TextStyle(color: context.pal.alert)),
-                onPressed: _saving ? null : _clearSentLog,
+                onPressed: (_saving || _actionGuard.isBusy) ? null : _clearSentLog,
               ),
             )
           : null,

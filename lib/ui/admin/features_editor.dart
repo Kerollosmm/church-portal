@@ -8,6 +8,7 @@ import '../../data/admin_repository.dart';
 import '../../domain/daily_verse.dart';
 import '../../domain/features.dart';
 import '../../domain/revisions.dart';
+import 'admin_action_guard.dart';
 import 'admin_strings.dart';
 import 'admin_validators.dart';
 import 'confirm_named.dart';
@@ -185,6 +186,7 @@ class _FeaturesScreenState extends State<FeaturesScreen> {
           onRevert: onRevert,
           onSave: onSave,
           onSaveHeroImage: _saveHeroImageUrl,
+          actionGuard: AdminActionGuardScope.maybeOf(context),
           onClean: () {
             _reconcileChurchDoc();
             onClean();
@@ -297,6 +299,7 @@ class FeaturesEditor extends StatefulWidget {
   final bool reverting;
   final VoidCallback? onRevert;
   final void Function(String sectionId)? onOpen;
+  final AdminActionGuard? actionGuard;
 
   const FeaturesEditor({
     super.key,
@@ -314,6 +317,7 @@ class FeaturesEditor extends StatefulWidget {
     this.reverting = false,
     this.onRevert,
     this.onOpen,
+    this.actionGuard,
   });
 
   /// Kept for backward compatibility; themes now live in `AppearanceScreen`.
@@ -366,6 +370,28 @@ class FeaturesEditorState extends State<FeaturesEditor> implements FeaturesDomai
   bool _dirty = false;
   bool _saving = false;
   bool _pendingReset = false;
+  AdminActionGuard? _ownedGuard;
+  AdminActionGuard? _listenedGuard;
+
+  AdminActionGuard get _guard => widget.actionGuard ?? (_ownedGuard ??= AdminActionGuard());
+
+  void _onGuardChanged() {
+    if (mounted) setState(() {});
+  }
+
+  void _bindGuard() {
+    final next = _guard;
+    if (identical(next, _listenedGuard)) return;
+    _listenedGuard?.removeListener(_onGuardChanged);
+    _listenedGuard = next;
+    next.addListener(_onGuardChanged);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _bindGuard();
+  }
 
   /// Unsaved local edits.
   @override
@@ -389,6 +415,9 @@ class FeaturesEditorState extends State<FeaturesEditor> implements FeaturesDomai
   @override
   void didUpdateWidget(covariant FeaturesEditor oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (widget.actionGuard != oldWidget.actionGuard) {
+      _bindGuard();
+    }
     final nextHero = widget.initialHeroImageUrl.trim();
     final prevHero = oldWidget.initialHeroImageUrl.trim();
     if (nextHero != prevHero || _pendingHeroImageUrl != null) {
@@ -406,6 +435,8 @@ class FeaturesEditorState extends State<FeaturesEditor> implements FeaturesDomai
 
   @override
   void dispose() {
+    _listenedGuard?.removeListener(_onGuardChanged);
+    _ownedGuard?.dispose();
     for (final c in [..._t.values, for (final m in _pages.values) ...m.values, ..._pageCtl.values]) {
       c.dispose();
     }
@@ -512,73 +543,73 @@ class FeaturesEditorState extends State<FeaturesEditor> implements FeaturesDomai
         ),
       ));
 
-  Future<void> _save() async {
-    if (_saving) return;
-    if (!_formKey.currentState!.validate()) {
-      _openInvalidPages();
-      return;
-    }
-    final collected = collect();
-    final nextHeroImageUrl = _currentHeroImageUrl;
-    final diff = buildFeaturesSaveDiffRows(
-      _savedBaseline,
-      collected,
-      isAr: context.isAr,
-      tr: context.tr,
-      beforeHeroImageUrl: _savedHeroImageUrl,
-      afterHeroImageUrl: nextHeroImageUrl,
-    );
-    if (diff.isNotEmpty) {
-      final confirmed = await confirmSaveDiff(context, diff);
-      if (!confirmed || !mounted) return;
-    }
-    final messenger = ScaffoldMessenger.of(context);
-    final ok = context.tr('saved');
-    final failed = context.tr('saveFailed', {'e': '{e}'});
-    final isAr = context.isAr;
-    final featuresChanged = !sameValue(collected.toMap(), _savedBaseline.toMap());
-    final heroImageChanged = nextHeroImageUrl != _savedHeroImageUrl;
-    setState(() => _saving = true);
-    try {
-      if (featuresChanged || widget.onSaveHeroImage == null) {
-        await widget.onSave(collected);
-        _savedBaseline = collected;
-        f = collected;
-      }
-      if (heroImageChanged && widget.onSaveHeroImage != null) {
-        await widget.onSaveHeroImage!(nextHeroImageUrl);
-        _savedHeroImageUrl = nextHeroImageUrl;
-        _pendingHeroImageUrl = null;
-      }
-      messenger.showSnackBar(SnackBar(content: Text(ok)));
-      if (mounted) {
-        setState(() {
-          _dirty = _computeDirty(f);
-        });
-      }
-    } catch (e) {
-      messenger.showSnackBar(SnackBar(content: Text(failed.replaceAll('{e}', formatAdminError(e, isAr: isAr)))));
-      if (mounted) {
-        setState(() {
-          _dirty = _computeDirty(f);
-        });
-      }
-    } finally {
-      if (mounted) {
-        final shouldReconcile = !_pendingReset && !_dirty;
-        setState(() {
-          _saving = false;
-          if (shouldReconcile) _reconcilePendingHeroImageUrl();
-        });
-        if (_pendingReset) {
-          _pendingReset = false;
-          _resetForm();
-        } else if (!_dirty) {
-          widget.onClean?.call();
+  Future<void> _save() => _guard.runExclusive(() async {
+        if (_saving) return;
+        if (!_formKey.currentState!.validate()) {
+          _openInvalidPages();
+          return;
         }
-      }
-    }
-  }
+        final collected = collect();
+        final nextHeroImageUrl = _currentHeroImageUrl;
+        final diff = buildFeaturesSaveDiffRows(
+          _savedBaseline,
+          collected,
+          isAr: context.isAr,
+          tr: context.tr,
+          beforeHeroImageUrl: _savedHeroImageUrl,
+          afterHeroImageUrl: nextHeroImageUrl,
+        );
+        if (diff.isNotEmpty) {
+          final confirmed = await confirmSaveDiff(context, diff);
+          if (!confirmed || !mounted) return;
+        }
+        final messenger = ScaffoldMessenger.of(context);
+        final ok = context.tr('saved');
+        final failed = context.tr('saveFailed', {'e': '{e}'});
+        final isAr = context.isAr;
+        final featuresChanged = !sameValue(collected.toMap(), _savedBaseline.toMap());
+        final heroImageChanged = nextHeroImageUrl != _savedHeroImageUrl;
+        setState(() => _saving = true);
+        try {
+          if (featuresChanged || widget.onSaveHeroImage == null) {
+            await widget.onSave(collected);
+            _savedBaseline = collected;
+            f = collected;
+          }
+          if (heroImageChanged && widget.onSaveHeroImage != null) {
+            await widget.onSaveHeroImage!(nextHeroImageUrl);
+            _savedHeroImageUrl = nextHeroImageUrl;
+            _pendingHeroImageUrl = null;
+          }
+          messenger.showSnackBar(SnackBar(content: Text(ok)));
+          if (mounted) {
+            setState(() {
+              _dirty = _computeDirty(f);
+            });
+          }
+        } catch (e) {
+          messenger.showSnackBar(SnackBar(content: Text(failed.replaceAll('{e}', formatAdminError(e, isAr: isAr)))));
+          if (mounted) {
+            setState(() {
+              _dirty = _computeDirty(f);
+            });
+          }
+        } finally {
+          if (mounted) {
+            final shouldReconcile = !_pendingReset && !_dirty;
+            setState(() {
+              _saving = false;
+              if (shouldReconcile) _reconcilePendingHeroImageUrl();
+            });
+            if (_pendingReset) {
+              _pendingReset = false;
+              _resetForm();
+            } else if (!_dirty) {
+              widget.onClean?.call();
+            }
+          }
+        }
+      });
 
   void _resetForm() {
     if (_saving) {
@@ -610,11 +641,11 @@ class FeaturesEditorState extends State<FeaturesEditor> implements FeaturesDomai
     widget.onClean?.call();
   }
 
-  Future<void> _cancelEdits() async {
-    final discard = await confirmDiscardChanges(context);
-    if (!discard || !mounted) return;
-    _resetForm();
-  }
+  Future<void> _cancelEdits() => _guard.runExclusive(() async {
+        final discard = await confirmDiscardChanges(context);
+        if (!discard || !mounted) return;
+        _resetForm();
+      });
 
   Widget _card(String title, IconData icon, List<Widget> children, {String? hint}) => Card(
         margin: const EdgeInsets.only(bottom: 14),
@@ -753,6 +784,7 @@ class FeaturesEditorState extends State<FeaturesEditor> implements FeaturesDomai
         bottomNavigationBar: UnsavedBar(
           dirty: _dirty,
           saving: _saving || widget.reverting,
+          disabled: _guard.isBusy,
           saveKey: const Key('features-save'),
           onSave: _save,
           onCancel: _cancelEdits,
@@ -794,7 +826,7 @@ class FeaturesEditorState extends State<FeaturesEditor> implements FeaturesDomai
                       children: [
                         OutlinedButton.icon(
                           key: const Key('editor-revert-last-save'),
-                          onPressed: (_saving || widget.reverting) ? null : widget.onRevert,
+                          onPressed: (_saving || widget.reverting || _guard.isBusy) ? null : widget.onRevert,
                           icon: widget.reverting
                               ? const SizedBox.square(
                                   dimension: 18,

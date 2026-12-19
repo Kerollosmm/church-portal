@@ -20,6 +20,7 @@ import '../widgets/coptic_cross.dart';
 import '../widgets/deferred_date_localizations.dart';
 import '../widgets/offline_banner.dart';
 import 'admin_access.dart';
+import 'admin_action_guard.dart';
 import 'admin_schema.dart';
 import 'admin_screens.dart';
 import 'admin_strings.dart';
@@ -617,71 +618,86 @@ class AdminLoginForm extends StatefulWidget {
 class _AdminLoginFormState extends State<AdminLoginForm> {
   final _email = TextEditingController();
   final _password = TextEditingController();
+  final AdminActionGuard _actionGuard = AdminActionGuard();
   late bool _rememberMe = widget.initialRememberMe;
-  bool _busy = false;
+  bool _signingIn = false;
   bool _emailMissing = false;
   bool _passwordMissing = false;
   String? _error;
 
+  void _onGuardChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _actionGuard.addListener(_onGuardChanged);
+  }
+
   @override
   void dispose() {
+    _actionGuard.removeListener(_onGuardChanged);
+    _actionGuard.dispose();
     _email.dispose();
     _password.dispose();
     super.dispose();
   }
 
-  Future<void> _signIn() async {
-    if (_busy) return; // Enter pressed while a sign-in is pending
-    final emailEmpty = _email.text.trim().isEmpty;
-    final passwordEmpty = _password.text.isEmpty;
-    if (emailEmpty || passwordEmpty) {
-      setState(() {
-        _emailMissing = emailEmpty;
-        _passwordMissing = passwordEmpty;
-        _error = null;
+  Future<void> _signIn() => _actionGuard.runExclusive(() async {
+        final emailEmpty = _email.text.trim().isEmpty;
+        final passwordEmpty = _password.text.isEmpty;
+        if (emailEmpty || passwordEmpty) {
+          setState(() {
+            _emailMissing = emailEmpty;
+            _passwordMissing = passwordEmpty;
+            _error = null;
+          });
+          return;
+        }
+        final failed = context.tr('signInFailed');
+        final remember = _rememberMe;
+        setState(() {
+          _signingIn = true;
+          _emailMissing = false;
+          _passwordMissing = false;
+          _error = null;
+        });
+        try {
+          await widget.onSignIn(_email.text, _password.text, rememberMe: remember);
+          widget.onRememberMeSignedIn?.call(remember);
+        } catch (_) {
+          if (mounted) setState(() => _error = failed);
+        } finally {
+          if (mounted) setState(() => _signingIn = false);
+        }
       });
-      return;
-    }
-    final failed = context.tr('signInFailed');
-    final remember = _rememberMe;
-    setState(() {
-      _busy = true;
-      _emailMissing = false;
-      _passwordMissing = false;
-      _error = null;
-    });
-    try {
-      await widget.onSignIn(_email.text, _password.text, rememberMe: remember);
-      widget.onRememberMeSignedIn?.call(remember);
-    } catch (_) {
-      if (mounted) setState(() => _error = failed);
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
 
-  Future<void> _resetPassword() async {
-    final messenger = ScaffoldMessenger.of(context);
-    final need = context.tr('enterEmailFirst');
-    final sent = context.tr('resetSent');
-    final failed = context.tr('resetFailed');
-    final email = _email.text.trim();
-    if (!email.contains('@')) {
-      setState(() => _error = need);
-      return;
-    }
-    var ok = false;
-    try {
-      ok = await widget.onResetPassword(email);
-    } catch (_) {
-      ok = false;
-    }
-    messenger.showSnackBar(SnackBar(content: Text(ok ? sent : failed)));
-  }
+  Future<void> _resetPassword() => _actionGuard.runExclusive(() async {
+        final messenger = ScaffoldMessenger.of(context);
+        final need = context.tr('enterEmailFirst');
+        final sent = context.tr('resetSent');
+        final failed = context.tr('resetFailed');
+        final email = _email.text.trim();
+        if (!email.contains('@')) {
+          setState(() => _error = need);
+          return;
+        }
+        var ok = false;
+        try {
+          ok = await widget.onResetPassword(email);
+        } catch (_) {
+          ok = false;
+        }
+        if (mounted) {
+          messenger.showSnackBar(SnackBar(content: Text(ok ? sent : failed)));
+        }
+      });
 
   @override
   Widget build(BuildContext context) {
     registerAdminStrings();
+    final busy = _signingIn || _actionGuard.isBusy;
     return Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 400),
@@ -735,7 +751,7 @@ class _AdminLoginFormState extends State<AdminLoginForm> {
                     contentPadding: EdgeInsets.zero,
                     dense: true,
                     title: Text(context.tr('rememberMe')),
-                    onChanged: _busy ? null : (v) => setState(() => _rememberMe = v ?? false),
+                    onChanged: busy ? null : (v) => setState(() => _rememberMe = v ?? false),
                   ),
                   if (_error != null)
                     Padding(
@@ -745,8 +761,8 @@ class _AdminLoginFormState extends State<AdminLoginForm> {
                   const SizedBox(height: 12),
                   FilledButton(
                     key: const ValueKey('login-submit'),
-                    onPressed: _busy ? null : _signIn,
-                    child: _busy
+                    onPressed: busy ? null : _signIn,
+                    child: _signingIn
                         ? SizedBox.square(
                             dimension: 18,
                             child: CircularProgressIndicator(strokeWidth: 2, color: context.pal.disabledSpinnerFor()),
@@ -754,7 +770,7 @@ class _AdminLoginFormState extends State<AdminLoginForm> {
                         : Text(context.tr('signIn')),
                   ),
                   const SizedBox(height: 6),
-                  TextButton(onPressed: _busy ? null : _resetPassword, child: Text(context.tr('forgotPassword'))),
+                  TextButton(onPressed: busy ? null : _resetPassword, child: Text(context.tr('forgotPassword'))),
                 ],
               ),
             ),
