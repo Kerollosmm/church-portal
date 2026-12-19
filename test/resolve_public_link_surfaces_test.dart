@@ -88,22 +88,17 @@ const _renamedCategory = CustomCategory(
 final _allRawPages = <CustomPage>[_livePage, _hiddenPage, _futurePage, _expiredPage, _renamedPage];
 const _allRawCategories = <CustomCategory>[_liveCategory, _hiddenCategory, _renamedCategory];
 
-Alert _alert(
-  String id, {
-  String? link,
-  bool active = true,
-  DateTime? startsAt,
-  DateTime? endsAt,
-}) =>
-    Alert(
+enum _AlertState { active, inactive, upcoming, expired }
+
+Alert _alert(String id, {String? link, _AlertState state = _AlertState.active}) => Alert(
       id: id,
       titleAr: 'تنبيه $id',
       titleEn: 'Alert $id',
       bodyAr: 'نص $id',
       bodyEn: 'Body $id',
-      active: active,
-      startsAt: startsAt,
-      endsAt: endsAt,
+      active: state != _AlertState.inactive,
+      startsAt: state == _AlertState.upcoming ? _now.add(const Duration(days: 1)) : null,
+      endsAt: state == _AlertState.expired ? _now.subtract(const Duration(days: 1)) : null,
       updatedAt: _now,
       link: link,
     );
@@ -429,12 +424,12 @@ void main() {
       final items = [
         _alert('active-live', link: '/page/live-page'),
         _alert('active-hidden', link: '/page/hidden-page'),
-        _alert('upcoming-future', link: '/page/future-page', startsAt: _now.add(const Duration(days: 1))),
-        _alert('past-expired', link: '/page/expired-page', active: false),
-        _alert('past-deleted-sec', link: '/section/deleted-section', endsAt: _now.subtract(const Duration(days: 1))),
-        _alert('past-live-sec', link: '/section/live-section', active: false),
+        _alert('upcoming-future', link: '/page/future-page', state: _AlertState.upcoming),
+        _alert('past-expired', link: '/page/expired-page', state: _AlertState.inactive),
+        _alert('past-deleted-sec', link: '/section/deleted-section', state: _AlertState.expired),
+        _alert('past-live-sec', link: '/section/live-section', state: _AlertState.inactive),
         _alert('active-news', link: '/news'),
-        _alert('past-ext', link: 'https://example.org/archive', active: false),
+        _alert('past-ext', link: 'https://example.org/archive', state: _AlertState.inactive),
       ];
       final pubPages = publicPages(_allRawPages, now: _now);
       final pubCats = publicCategories(_allRawCategories);
@@ -488,7 +483,7 @@ void main() {
         (tester) async {
       final catsCtrl = StreamController<List<CustomCategory>>.broadcast();
       addTearDown(catsCtrl.close);
-      final repo = _FakeNewsRepo([_alert('past-dead-sec', link: '/section/hidden-section', active: false)]);
+      final repo = _FakeNewsRepo([_alert('past-dead-sec', link: '/section/hidden-section', state: _AlertState.inactive)]);
       final router = _testRouter(const NewsPage(), [], wrapScroll: false);
       await tester.pumpWidget(_routedApp(
         router: router,
@@ -513,7 +508,7 @@ void main() {
       var catsWatched = 0;
       final items = [
         _alert('active-builtin', link: '/mass-schedule'),
-        _alert('past-custom', link: '/page/live-page', active: false),
+        _alert('past-custom', link: '/page/live-page', state: _AlertState.inactive),
       ];
       final repo = _FakeNewsRepo(items);
       final router = _testRouter(const NewsPage(), [], wrapScroll: false);
