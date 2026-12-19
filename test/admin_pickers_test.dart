@@ -208,6 +208,7 @@ void main() {
             data: {
               'key': 'holy_week',
               'nameAr': 'أسبوع الآلام',
+              'replacesRegular': false,
               'startsAt': CairoTime.at(2027, 4, 25).toUtc(),
               'endsAt': CairoTime.at(2027, 5, 1, 18 * 60).toUtc(),
             },
@@ -494,7 +495,7 @@ void main() {
           fields: def.fields,
           def: def,
           popOnSave: false,
-          data: const {'key': 'nativity', 'nameAr': 'صوم الميلاد'},
+          data: const {'key': 'nativity', 'nameAr': 'صوم الميلاد', 'replacesRegular': false},
           onSave: (d) async => saved = {...?saved, ...d},
         ),
         locale: const Locale('ar'),
