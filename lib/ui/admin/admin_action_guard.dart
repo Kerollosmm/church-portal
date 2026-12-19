@@ -39,7 +39,8 @@ class AdminActionGuard extends ChangeNotifier {
     required VoidCallback release,
     required Future<T> Function() action,
   }) async {
-    if (_disposed || blocked) return null;
+    if (_disposed) return null;
+    if (blocked) return null;
     acquire();
     _safeNotify();
     try {
