@@ -7,6 +7,7 @@ import '../../core/launch.dart';
 import '../../core/theme.dart';
 import '../../data/content_repository.dart';
 import '../../data/error_reporting.dart';
+import '../../domain/bidi.dart';
 import '../../domain/features.dart';
 import '../../domain/models.dart';
 import '../../domain/time_format.dart';
@@ -207,7 +208,27 @@ class _NewsPageState extends ConsumerState<NewsPage> {
 
   List<Widget> _buildBody(BuildContext context, FeatureSettings features, DateTime now) {
     if (_loading) return const [SkeletonList(count: 4, itemHeight: 132)];
-    if (_error) return [ErrorState(key: const Key('newsErrorState'), onRetry: _loadInitial)];
+    if (_error) {
+      return [
+        Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 420),
+            child: Card(
+              key: const Key('newsErrorCard'),
+              color: context.pal.surface,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(kPanelRadius),
+                side: BorderSide(color: context.pal.ornamentLine),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.all(Space.m),
+                child: ErrorState(key: const Key('newsErrorState'), onRetry: _loadInitial),
+              ),
+            ),
+          ),
+        ),
+      ];
+    }
     if (_items.isEmpty) {
       return [EmptyState(key: const Key('newsEmptyState'), icon: Icons.campaign_outlined, message: context.tr('newsEmpty'))];
     }
@@ -271,7 +292,7 @@ class _NewsCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final pal = context.pal;
     final title = context.pick(alert.titleAr, alert.titleEn);
-    final body = context.pick(alert.bodyAr, alert.bodyEn);
+    final body = isolatePhoneNumbersInText(context.pick(alert.bodyAr, alert.bodyEn), isRtl: context.isAr);
     final date = alert.updatedAt ?? alert.startsAt ?? alert.endsAt;
     final (badgeText, badgeColor) = _statusBadge(context);
     final isPast = status == NewsItemStatus.past;

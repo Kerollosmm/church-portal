@@ -61,14 +61,23 @@ class HomePage extends ConsumerWidget {
           ((b == HomeBlocks.nextMass && next == HomeBlocks.quickContacts) ||
               (b == HomeBlocks.quickContacts && next == HomeBlocks.nextMass))) {
         final first = b == HomeBlocks.nextMass;
+        final pairedMassWide = MediaQuery.sizeOf(context).width >= 1100;
         children.add(Padding(
           key: const ValueKey('home-nextMass+quickContacts'),
           padding: const EdgeInsets.only(bottom: 12),
-          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Expanded(flex: first ? 3 : 2, child: first ? const NextMassCard() : const _QuickContacts()),
-            const SizedBox(width: 16),
-            Expanded(flex: first ? 2 : 3, child: first ? const _QuickContacts() : const NextMassCard()),
-          ]),
+          child: IntrinsicHeight(
+            child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Expanded(
+                flex: first ? 3 : 2,
+                child: first ? NextMassCard(wideLayout: pairedMassWide) : const _QuickContacts(),
+              ),
+              const SizedBox(width: 16),
+              Expanded(
+                flex: first ? 2 : 3,
+                child: first ? const _QuickContacts() : NextMassCard(wideLayout: pairedMassWide),
+              ),
+            ]),
+          ),
         ));
         i++;
         continue;
@@ -269,7 +278,7 @@ class _DirectoryBlock extends ConsumerWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         SectionTitle(context.tr('directory'), accent: context.tr('accentServices')),
-        ResponsiveGrid(children: cards),
+        ResponsiveGrid(alignment: WrapAlignment.center, children: cards),
       ],
     );
   }

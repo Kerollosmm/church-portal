@@ -1,4 +1,4 @@
-import 'dart:async' show Completer, scheduleMicrotask, unawaited;
+import 'dart:async' show Completer, Timer, scheduleMicrotask, unawaited;
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -61,6 +61,11 @@ class MediaImageView extends StatefulWidget {
   /// silent placeholder.
   final bool showRetryOnError;
 
+  /// Optional timeout after which an image that has not produced a frame
+  /// transitions to the error placeholder. Defaults to 12 seconds for remote
+  /// images so stalled URLs never stay stuck on a loading state.
+  final Duration? loadTimeout;
+
   const MediaImageView({
     super.key,
     required this.image,
@@ -78,6 +83,7 @@ class MediaImageView extends StatefulWidget {
     this.alignment = Alignment.center,
     this.onErrorChanged,
     this.showRetryOnError = false,
+    this.loadTimeout,
   });
 
   @override
@@ -85,15 +91,41 @@ class MediaImageView extends StatefulWidget {
 }
 
 class _MediaImageViewState extends State<MediaImageView> {
+  static const Duration _defaultRemoteTimeout = Duration(seconds: 12);
+
   Future<Uint8List?>? _bytes;
   String? _failedRemoteUrl;
   int _retryNonce = 0;
   bool? _lastNotifiedError;
+  bool _timedOut = false;
+  Timer? _loadTimer;
 
   @override
   void initState() {
     super.initState();
     _resolve();
+  }
+
+  @override
+  void dispose() {
+    _loadTimer?.cancel();
+    super.dispose();
+  }
+
+  void _cancelLoadTimer() {
+    _loadTimer?.cancel();
+    _loadTimer = null;
+  }
+
+  void _startLoadTimerIfNeeded() {
+    _cancelLoadTimer();
+    final timeout = widget.loadTimeout ?? (widget.image.isRemote && kIsWeb ? _defaultRemoteTimeout : null);
+    if (timeout == null) return;
+    _loadTimer = Timer(timeout, () {
+      if (!mounted || _timedOut) return;
+      _notifyError(true);
+      setState(() => _timedOut = true);
+    });
   }
 
   @override
@@ -119,6 +151,8 @@ class _MediaImageViewState extends State<MediaImageView> {
 
   void _resolve() {
     _failedRemoteUrl = null;
+    _timedOut = false;
+    _startLoadTimerIfNeeded();
     if (widget.image.isRemote) {
       _bytes = kIsWeb ? null : (widget.urlLoader ?? UrlImageCache.instance.get)(widget.image.url);
       return;
@@ -137,6 +171,11 @@ class _MediaImageViewState extends State<MediaImageView> {
         PaintingBinding.instance.imageCache.evict(provider);
       } else {
         unawaited((widget.urlEvictor ?? UrlImageCache.instance.evict)(widget.image.url));
+      }
+    } else {
+      final id = widget.image.ownedMediaId;
+      if (id != null) {
+        (widget.cache ?? MediaCache.instance).evict(id);
       }
     }
     _notifyError(false);
@@ -195,7 +234,10 @@ class _MediaImageViewState extends State<MediaImageView> {
 
   Widget _frame(BuildContext context, Widget child, int? frame, bool wasSync) {
     final label = widget.semanticLabel.isEmpty ? null : widget.semanticLabel;
-    if (frame != null || wasSync) _notifyError(false);
+    if (frame != null || wasSync) {
+      _cancelLoadTimer();
+      _notifyError(false);
+    }
     if (wasSync) return _withImageSemantics(label, child);
     return Stack(fit: StackFit.passthrough, children: [
       if (frame == null) Positioned.fill(child: ExcludeSemantics(child: widget.placeholder)),
@@ -209,6 +251,7 @@ class _MediaImageViewState extends State<MediaImageView> {
   }
 
   Widget _error(BuildContext context, Object error, StackTrace? stack) {
+    _cancelLoadTimer();
     if (widget.image.isRemote && !kIsWeb) {
       unawaited((widget.urlEvictor ?? UrlImageCache.instance.evict)(widget.image.url));
     }
@@ -235,6 +278,7 @@ class _MediaImageViewState extends State<MediaImageView> {
 
   @override
   Widget build(BuildContext context) {
+    if (_timedOut) return _buildErrorWidget(context);
     if (widget.image.isRemote && kIsWeb) {
       return KeyedSubtree(
         key: ValueKey('remote-${widget.image.url}-$_retryNonce'),
@@ -261,12 +305,14 @@ class _MediaImageViewState extends State<MediaImageView> {
         final data = snap.data;
         if (data == null || data.isEmpty) {
           if (snap.connectionState == ConnectionState.done) {
+            _cancelLoadTimer();
             if (widget.image.isRemote) _failedRemoteUrl = widget.image.url;
             _notifyError(true);
             return _buildErrorWidget(context);
           }
           return ExcludeSemantics(child: widget.placeholder);
         }
+        _cancelLoadTimer();
         _failedRemoteUrl = null;
         return Image(
           image: _sizedProvider(MemoryImage(data)),

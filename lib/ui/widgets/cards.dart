@@ -457,8 +457,9 @@ class _LiturgyCardState extends ConsumerState<LiturgyCard> {
 /// "Next liturgy" smart card (top of Home).
 class NextMassCard extends ConsumerWidget {
   final bool showFullScheduleLink;
+  final bool? wideLayout;
 
-  const NextMassCard({super.key, this.showFullScheduleLink = true});
+  const NextMassCard({super.key, this.showFullScheduleLink = true, this.wideLayout});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -612,22 +613,18 @@ class NextMassCard extends ConsumerWidget {
           borderRadius: BorderRadius.circular(14),
         ),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          LayoutBuilder(
-            builder: (context, constraints) {
-              final pill = Pill(context.tr('happeningNow'), icon: Icons.circle, color: context.pal.success);
-              final line = Text(
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Pill(context.tr('happeningNow'), icon: Icons.circle, color: context.pal.success),
+              Text(
                 serviceWithPlace(context, opts, o.liturgy),
                 key: const Key('happeningNowLine'),
                 style: const TextStyle(fontWeight: FontWeight.w700),
-              );
-              if (constraints.maxWidth < 340) {
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [pill, const SizedBox(height: 6), line],
-                );
-              }
-              return Row(children: [pill, const SizedBox(width: 8), Expanded(child: line)]);
-            },
+              ),
+            ],
           ),
           // When it ends («حتى ٠٣:٣٠ ص»), in the app's 12-hour ص/م format
           // (ADR-050, issue 15); a service without an end time runs its
@@ -729,45 +726,46 @@ class NextMassCard extends ConsumerWidget {
           ),
         ),
       ];
-      children.add(LayoutBuilder(
-        builder: (context, constraints) {
-          if (constraints.maxWidth >= 600) {
-            return Row(
-              key: const Key('nextMassWideRow'),
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-                Expanded(child: infoColumn),
-                const SizedBox(width: 20),
-                ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 320),
-                  child: Wrap(
-                    alignment: WrapAlignment.end,
-                    spacing: 8,
-                    runSpacing: 8,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: actionItems,
-                  ),
-                ),
-              ],
-            );
-          }
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              infoColumn,
-              Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: Wrap(
-                  spacing: 8,
-                  runSpacing: 6,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: actionItems,
-                ),
+      // Avoid LayoutBuilder here so NextMassCard works inside HomePage's
+      // IntrinsicHeight row on desktop while still laying out side-by-side
+      // when wide.
+      final useWideRow = wideLayout ?? (MediaQuery.sizeOf(context).width >= 600);
+      if (useWideRow) {
+        children.add(Row(
+          key: const Key('nextMassWideRow'),
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            Expanded(child: infoColumn),
+            const SizedBox(width: 20),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 320),
+              child: Wrap(
+                alignment: WrapAlignment.end,
+                spacing: 8,
+                runSpacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: actionItems,
               ),
-            ],
-          );
-        },
-      ));
+            ),
+          ],
+        ));
+      } else {
+        children.add(Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            infoColumn,
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: actionItems,
+              ),
+            ),
+          ],
+        ));
+      }
       return EventCardLongPress(
         onLongPress: () => showEventCardMenu(
           context,

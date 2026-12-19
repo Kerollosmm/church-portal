@@ -1097,11 +1097,12 @@ void main() {
       expect(spans.firstWhere((s) => s.text == 'Contact page').recognizer, isNotNull);
     });
 
-    testWidgets('no suggested-question chips by default (no built-in fallbacks); admin switch shows its own',
+    testWidgets('shows built-in default suggested-question chips under welcome message when admin suggestions are off',
         (tester) async {
       await pump(tester, settings: AssistantSettings.fromMap({'suggestionsEn': 'When is mass?'}));
-      expect(find.byType(ActionChip), findsNothing);
-      expect(find.text('When is the next liturgy?'), findsNothing);
+      expect(find.byType(ActionChip), findsNWidgets(4));
+      expect(find.widgetWithText(ActionChip, "What are tomorrow's liturgy times?"), findsOneWidget);
+      expect(find.widgetWithText(ActionChip, 'When is mass?'), findsNothing);
     });
 
     testWidgets('"Show suggested questions" on shows only the admin questions', (tester) async {
@@ -1193,9 +1194,9 @@ void main() {
       expect(tester.widget<TextField>(find.byKey(const Key('askInput'))).controller?.text, 'Next draft');
     });
 
-    testWidgets('"Show suggested questions" on with an empty list shows no chips', (tester) async {
+    testWidgets('"Show suggested questions" on with an empty list falls back to built-in starter chips', (tester) async {
       await pump(tester, settings: AssistantSettings.fromMap({'showSuggestions': true}));
-      expect(find.byType(ActionChip), findsNothing);
+      expect(find.byType(ActionChip), findsNWidgets(4));
     });
 
     testWidgets('double-tapping Send while seasonsProvider is pending triggers only one generate call', (tester) async {

@@ -19,11 +19,16 @@ import '../../domain/models.dart';
 import '../../domain/rules.dart';
 import '../../domain/time_format.dart';
 import '../../state/providers.dart';
+import 'balanced_text.dart';
 import 'custom_section_widgets.dart' show BuiltInSectionPages;
 import 'coptic_cross.dart';
 import 'deferred_action.dart';
 import 'golden.dart';
 import 'landmarks.dart';
+import 'responsive_grid.dart';
+
+export 'balanced_text.dart';
+export 'responsive_grid.dart';
 
 /// Max width of page content (cards grid, text); wider screens centre it.
 const double kMaxContentWidth = 1200;
@@ -391,58 +396,6 @@ class SectionTitle extends StatelessWidget {
   }
 }
 
-/// Columns for a grid [width] wide: phone 1, tablet 2, desktop 3 (the
-/// breakpoints are on the grid's own width, so a grid inside a narrower
-/// panel follows its panel), capped at [maxColumns].
-int gridColumns(double width, {int maxColumns = 3}) {
-  final cols = width < 560 ? 1 : (width < 900 ? 2 : 3);
-  return cols.clamp(1, maxColumns);
-}
-
-/// Responsive grid of cards: 1 column on phones, 2 on tablets, 3 on desktop
-/// (see [gridColumns]). Cards keep their own height (they size to their
-/// content: nothing is stretched to fill a row) and start at the reading
-/// edge (right in Arabic). [minItemWidth] only lowers the column count when
-/// cards would get narrower than it (e.g. wide saint panels).
-class ResponsiveGrid extends StatelessWidget {
-  final List<Widget> children;
-  final double minItemWidth;
-  final double spacing;
-  final int maxColumns;
-  const ResponsiveGrid({
-    super.key,
-    required this.children,
-    this.minItemWidth = 260,
-    this.spacing = Space.grid,
-    this.maxColumns = 3,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return LayoutBuilder(
-      builder: (context, c) {
-        var cols = gridColumns(c.maxWidth, maxColumns: maxColumns);
-        while (cols > 1 && (c.maxWidth - spacing * (cols - 1)) / cols < minItemWidth) {
-          cols--;
-        }
-        final w = ((c.maxWidth - spacing * (cols - 1)) / cols).floorToDouble();
-        // Full width even under loose constraints, so runs start at the
-        // reading edge (right in Arabic) instead of shrink-wrapping left.
-        return SizedBox(
-          width: c.maxWidth.isFinite ? c.maxWidth : null,
-          child: Wrap(
-            spacing: spacing,
-            runSpacing: spacing,
-            alignment: WrapAlignment.start,
-            crossAxisAlignment: WrapCrossAlignment.start,
-            children: [for (final ch in children) SizedBox(width: w, child: ch)],
-          ),
-        );
-      },
-    );
-  }
-}
-
 /// Pulsing grey block used for loading skeletons.
 class SkeletonBox extends StatefulWidget {
   final double height;
@@ -647,9 +600,31 @@ class NotFoundPage extends ConsumerWidget {
     final pal = context.pal;
     final shortcuts = [for (final s in _shortcuts) if (features.routeEnabled(s.$1)) s];
     return PageBody(children: [
-      const SizedBox(height: 36),
-      Icon(Icons.explore_off_rounded, size: 64, color: pal.primary),
-      const SizedBox(height: 12),
+      const SizedBox(height: 24),
+      Center(
+        child: Stack(
+          alignment: Alignment.center,
+          children: [
+            ExcludeSemantics(
+              child: Directionality(
+                textDirection: TextDirection.ltr,
+                child: Text(
+                  '404',
+                  key: const Key('notFoundWatermark'),
+                  style: displayStyle(
+                    context,
+                    size: 128,
+                    color: pal.primary.withValues(alpha: 0.08),
+                    height: 1.0,
+                  ).copyWith(fontWeight: FontWeight.w900),
+                ),
+              ),
+            ),
+            Icon(Icons.explore_off_rounded, size: 76, color: pal.primary),
+          ],
+        ),
+      ),
+      const SizedBox(height: 8),
       Text(
         context.tr('notFound'),
         textAlign: TextAlign.center,
@@ -833,61 +808,6 @@ class Pill extends StatelessWidget {
       ],
     ),
   );
-  }
-}
-
-/// A [Text] whose wrapped lines are balanced (ADR-054): it takes the
-/// narrowest width that still needs no more lines than the full width does,
-/// so the last line is never a lone word. One line: a plain [Text].
-class BalancedText extends StatelessWidget {
-  final String text;
-  final TextStyle? style;
-  final int? maxLines;
-  const BalancedText(this.text, {super.key, this.style, this.maxLines});
-
-  /// The balanced width for [text] in a box [maxWidth] wide, or null when it
-  /// fits on one line (exposed for tests).
-  static double? balancedWidth(String text, TextStyle style, double maxWidth, TextDirection dir, TextScaler scaler,
-      {int? maxLines}) {
-    int lines(double w) {
-      final tp = TextPainter(
-          text: TextSpan(text: text, style: style), textDirection: dir, textScaler: scaler, maxLines: maxLines)
-        ..layout(maxWidth: w);
-      // A width that truncates text past [maxLines] counts as too narrow
-      // (CodeRabbit on PR #48).
-      final n = tp.didExceedMaxLines ? 1 << 20 : tp.computeLineMetrics().length;
-      tp.dispose();
-      return n;
-    }
-
-    final full = lines(maxWidth);
-    if (full <= 1 || full >= 1 << 20) return null;
-    var lo = 0.0, hi = maxWidth;
-    for (var i = 0; i < 14 && hi - lo > 1; i++) {
-      final mid = (lo + hi) / 2;
-      if (lines(mid) <= full) {
-        hi = mid;
-      } else {
-        lo = mid;
-      }
-    }
-    return hi;
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final effective = DefaultTextStyle.of(context).style.merge(style);
-    final overflow = maxLines == null ? null : TextOverflow.ellipsis;
-    return LayoutBuilder(builder: (context, c) {
-      if (!c.hasBoundedWidth) return Text(text, style: style, maxLines: maxLines, overflow: overflow);
-      final w = balancedWidth(text, effective, c.maxWidth, Directionality.of(context), MediaQuery.textScalerOf(context),
-          maxLines: maxLines);
-      if (w == null) return Text(text, style: style, maxLines: maxLines, overflow: overflow);
-      return SizedBox(
-        width: (w + 1).clamp(0, c.maxWidth).toDouble(),
-        child: Text(text, style: style, maxLines: maxLines, overflow: overflow),
-      );
-    });
   }
 }
 

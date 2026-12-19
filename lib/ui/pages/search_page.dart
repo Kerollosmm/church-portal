@@ -595,32 +595,49 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     return PageBody(
       header: PageHeader(title: context.tr('search'), icon: Icons.search_rounded),
       children: [
-        TextField(
-          key: const Key('site-search-field'),
-          controller: _controller,
-          focusNode: _focus,
-          autofocus: widget.initialQuery.trim().isEmpty,
-          textInputAction: TextInputAction.search,
-          autocorrect: false,
-          decoration: InputDecoration(
-            labelText: context.tr('search'),
-            hintText: context.tr('searchHint'),
-            prefixIcon: const Icon(Icons.search_rounded),
-            suffixIcon: _controller.text.isNotEmpty
-                ? IconButton(
-                    key: const Key('site-search-clear'),
-                    tooltip: context.tr('searchClear'),
-                    style: IconButton.styleFrom(minimumSize: const Size(48, 48)),
-                    onPressed: _clear,
-                    icon: const Icon(Icons.close_rounded),
-                  )
-                : null,
+        Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 640),
+            child: Semantics(
+              label: context.tr('search'),
+              child: DecoratedBox(
+                key: const Key('site-search-bar-container'),
+                decoration: BoxDecoration(
+                  color: context.pal.surface,
+                  borderRadius: BorderRadius.circular(14),
+                  boxShadow: context.pal.panelShadow,
+                ),
+                child: TextField(
+                  key: const Key('site-search-field'),
+                  controller: _controller,
+                  focusNode: _focus,
+                  autofocus: widget.initialQuery.trim().isEmpty,
+                  textInputAction: TextInputAction.search,
+                  autocorrect: false,
+                  decoration: InputDecoration(
+                    labelText: context.tr('search'),
+                    floatingLabelBehavior: FloatingLabelBehavior.never,
+                    hintText: context.tr('searchHint'),
+                    prefixIcon: const Icon(Icons.search_rounded),
+                    suffixIcon: _controller.text.isNotEmpty
+                        ? IconButton(
+                            key: const Key('site-search-clear'),
+                            tooltip: context.tr('searchClear'),
+                            style: IconButton.styleFrom(minimumSize: const Size(48, 48)),
+                            onPressed: _clear,
+                            icon: const Icon(Icons.close_rounded),
+                          )
+                        : null,
+                  ),
+                  onChanged: _onChanged,
+                  onSubmitted: (v) {
+                    _debounce?.cancel();
+                    _commit(v, updateRoute: true);
+                  },
+                ),
+              ),
+            ),
           ),
-          onChanged: _onChanged,
-          onSubmitted: (v) {
-            _debounce?.cancel();
-            _commit(v, updateRoute: true);
-          },
         ),
         if (viewState.kind == SearchViewKind.results) ...[
           Padding(

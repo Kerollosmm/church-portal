@@ -115,7 +115,10 @@ class _AboutPageState extends ConsumerState<AboutPage> {
                                 style: TextStyle(fontWeight: FontWeight.w700, color: context.pal.primary)),
                           if (bishop.isNotEmpty && history.isNotEmpty) const SizedBox(height: 8),
                           if (history.isNotEmpty)
-                            Text(history, style: const TextStyle(height: 1.9, fontSize: 15)),
+                            for (final (idx, para) in splitHistoryParagraphs(history).indexed) ...[
+                              if (idx > 0) const SizedBox(height: Space.m),
+                              Text(para, style: const TextStyle(height: 1.9, fontSize: 15)),
+                            ],
                         ]),
                       ),
                     ),
@@ -160,13 +163,18 @@ class _AboutPageState extends ConsumerState<AboutPage> {
                 key: const ValueKey('about-milestones'), icon: Icons.timeline_rounded),
             isEmpty: (d) => d.isEmpty,
             loading: const SkeletonList(count: 2, itemHeight: 120),
-            builder: (context, items) => ResponsiveGrid(children: [
-              for (final m in items)
-                HighlightTarget(
-                  highlighted: highlightId != null && highlightId == m.id,
-                  child: MilestoneCard(m, key: ValueKey('aboutCard-${m.id}')),
-                ),
-            ]),
+            builder: (context, items) => ResponsiveGrid(
+              maxColumns: 2,
+              minItemWidth: 340,
+              equalRowHeights: true,
+              children: [
+                for (final m in items)
+                  HighlightTarget(
+                    highlighted: highlightId != null && highlightId == m.id,
+                    child: MilestoneCard(m, key: ValueKey('aboutCard-${m.id}')),
+                  ),
+              ],
+            ),
           ),
         if (f.enabled(Sections.saints))
           AsyncSection<List<Saint>>(
@@ -348,4 +356,43 @@ class SaintCard extends ConsumerWidget {
       ),
     );
   }
+}
+
+/// Splits church history text into 2–3 balanced paragraphs for readability.
+/// Preserves explicit blank-line (`\n\n`) breaks when already authored, and
+/// splits long single-paragraph text (> 220 chars) on sentence boundaries.
+List<String> splitHistoryParagraphs(String text) {
+  final trimmed = text.trim();
+  if (trimmed.isEmpty) return const [];
+  final explicit = trimmed
+      .split(RegExp(r'\n\s*\n+'))
+      .map((p) => p.trim())
+      .where((p) => p.isNotEmpty)
+      .toList();
+  if (explicit.length >= 2 || trimmed.length <= 220) return explicit;
+
+  final sentences = trimmed
+      .split(RegExp(r'(?<=[.؟!])(?<!\b(?:H\.G|H\.H|St|Sts|Fr|Dr|Mr|Mrs|Ms)\.)\s+'))
+      .map((s) => s.trim())
+      .where((s) => s.isNotEmpty)
+      .toList();
+  if (sentences.length < 2) return [trimmed];
+
+  final targetCount = trimmed.length >= 420 && sentences.length >= 3 ? 3 : 2;
+  final targetLen = (trimmed.length / targetCount).ceil();
+  final paragraphs = <String>[];
+  final buf = StringBuffer();
+  for (var i = 0; i < sentences.length; i++) {
+    final s = sentences[i];
+    if (buf.isNotEmpty) buf.write(' ');
+    buf.write(s);
+    final remaining = sentences.length - 1 - i;
+    final slotsLeft = targetCount - paragraphs.length - 1;
+    if (slotsLeft > 0 && (buf.length >= targetLen || remaining == slotsLeft)) {
+      paragraphs.add(buf.toString());
+      buf.clear();
+    }
+  }
+  if (buf.isNotEmpty) paragraphs.add(buf.toString());
+  return paragraphs;
 }

@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 // ignore: unnecessary_import
 import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:flutter/scheduler.dart' show SchedulerBinding;
@@ -32,7 +34,7 @@ export '../../domain/readings.dart' show formatBidiScriptureRef;
 Future<void> preloadReadingsDatePickerForTest() => date_picker.loadLibrary();
 
 /// Max reading column width on desktop/tablet screens (comfortable reading measure).
-const double kReadingsMaxWidth = 800;
+const double kReadingsMaxWidth = 768;
 
 /// Deferred-chunk strings for [ReadingsPage] (keeps `main.dart.js` unchanged).
 const Map<String, List<String>> readingsPageStrings = {
@@ -1533,12 +1535,14 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
               ),
             ),
           SliverPadding(
-            padding: EdgeInsets.fromLTRB(16, outline.length >= 2 ? 4 : 8, 16, 28),
+            padding: EdgeInsets.fromLTRB(16, outline.length >= 2 ? 8 : 12, 16, 28),
             sliver: SliverList.builder(
               itemCount: items.length,
               itemBuilder: (context, index) {
                 final item = items[index];
                 final anchorId = item.anchorId;
+                final isFirst = index == 0;
+                final isLast = index == items.length - 1;
                 Widget child = MediaQuery(
                   data: MediaQuery.of(context).copyWith(
                     textScaler: TextScaler.linear(effectiveBodyScale),
@@ -1551,7 +1555,28 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
                     child: child,
                   );
                 }
-                return _centeredColumn(child);
+                return Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: kReadingsMaxWidth + 40),
+                    child: SizedBox(
+                      width: double.infinity,
+                      child: _buildKatamerosCardSlice(
+                        pal: pal,
+                        isFirst: isFirst,
+                        isLast: isLast,
+                        child: Padding(
+                          padding: EdgeInsets.fromLTRB(
+                            20,
+                            isFirst ? 16 : 0,
+                            20,
+                            isLast ? 20 : 0,
+                          ),
+                          child: child,
+                        ),
+                      ),
+                    ),
+                  ),
+                );
               },
             ),
           ),
@@ -1814,7 +1839,12 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
                   constraints: const BoxConstraints(maxWidth: 600),
                   child: Container(
                     key: const Key('dailyVerseCard'),
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 24),
+                    padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 28),
+                    decoration: BoxDecoration(
+                      color: pal.surface,
+                      borderRadius: BorderRadius.circular(kPanelRadius),
+                      border: Border.all(color: pal.ornamentLine),
+                    ),
                     child: SelectionArea(
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
@@ -1855,4 +1885,107 @@ class _ReadingsPageState extends ConsumerState<ReadingsPage> {
       ],
     );
   }
+
+  Widget _buildKatamerosCardSlice({
+    required OccasionColors pal,
+    required bool isFirst,
+    required bool isLast,
+    required Widget child,
+  }) {
+    final key = isFirst ? const Key('readingsColumnCard') : null;
+    final side = BorderSide(color: pal.ornamentLine);
+    if (isFirst && isLast) {
+      return DecoratedBox(
+        key: key,
+        decoration: BoxDecoration(
+          color: pal.surface,
+          borderRadius: BorderRadius.circular(kPanelRadius),
+          border: Border.all(color: pal.ornamentLine),
+        ),
+        child: child,
+      );
+    }
+    if (!isFirst && !isLast) {
+      return DecoratedBox(
+        decoration: BoxDecoration(
+          color: pal.surface,
+          border: Border.symmetric(vertical: side),
+        ),
+        child: child,
+      );
+    }
+    return CustomPaint(
+      key: key,
+      painter: _ReadingsCardCapPainter(
+        color: pal.surface,
+        borderColor: pal.ornamentLine,
+        radius: kPanelRadius,
+        isTop: isFirst,
+      ),
+      child: child,
+    );
+  }
+}
+
+class _ReadingsCardCapPainter extends CustomPainter {
+  final Color color;
+  final Color borderColor;
+  final double radius;
+  final bool isTop;
+
+  const _ReadingsCardCapPainter({
+    required this.color,
+    required this.borderColor,
+    required this.radius,
+    required this.isTop,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final r = math.min(radius, math.min(size.width / 2, size.height));
+    final rect = Offset.zero & size;
+    final rrect = RRect.fromRectAndCorners(
+      rect,
+      topLeft: isTop ? Radius.circular(r) : Radius.zero,
+      topRight: isTop ? Radius.circular(r) : Radius.zero,
+      bottomLeft: isTop ? Radius.zero : Radius.circular(r),
+      bottomRight: isTop ? Radius.zero : Radius.circular(r),
+    );
+    canvas.drawRRect(rrect, Paint()..color = color);
+
+    const inset = 0.5;
+    final arcR = Radius.circular(math.max(0.0, r - inset));
+    final path = Path();
+    if (isTop) {
+      path
+        ..moveTo(inset, size.height)
+        ..lineTo(inset, r)
+        ..arcToPoint(Offset(r, inset), radius: arcR)
+        ..lineTo(size.width - r, inset)
+        ..arcToPoint(Offset(size.width - inset, r), radius: arcR)
+        ..lineTo(size.width - inset, size.height);
+    } else {
+      path
+        ..moveTo(inset, 0)
+        ..lineTo(inset, size.height - r)
+        ..arcToPoint(Offset(r, size.height - inset), radius: arcR, clockwise: false)
+        ..lineTo(size.width - r, size.height - inset)
+        ..arcToPoint(Offset(size.width - inset, size.height - r), radius: arcR, clockwise: false)
+        ..lineTo(size.width - inset, 0);
+    }
+    canvas.drawPath(
+      path,
+      Paint()
+        ..color = borderColor
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.0,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _ReadingsCardCapPainter oldDelegate) =>
+      color != oldDelegate.color ||
+      borderColor != oldDelegate.borderColor ||
+      radius != oldDelegate.radius ||
+      isTop != oldDelegate.isTop;
 }

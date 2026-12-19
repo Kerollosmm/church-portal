@@ -84,7 +84,15 @@ class CustomPageCard extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            CardCover(collection: 'pages', itemStyle: '', image: p.image, label: title, enlargeOnTap: false),
+            CardCover(
+              collection: 'pages',
+              itemStyle: '',
+              image: p.image,
+              label: title,
+              enlargeOnTap: false,
+              aspectRatio: 16 / 9,
+              maxHeight: 160,
+            ),
             Padding(
               padding: const EdgeInsets.all(Space.card),
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
