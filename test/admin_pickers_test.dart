@@ -228,6 +228,8 @@ void main() {
       expect(find.text('26 Apr 2027, 06:30 PM'), findsOneWidget);
       await tester.tap(find.byKey(const Key('editor-save')));
       await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('seasonReplaceGuardrailConfirm')));
+      await tester.pumpAndSettle();
       expect(saved?['startsAt'], isA<DateTime>());
       expect(saved?['startsAt'], CairoTime.at(2027, 4, 26, 18 * 60 + 30).toUtc());
     });
@@ -515,6 +517,8 @@ void main() {
       expect(find.textContaining('08:00 م'), findsWidgets);
 
       await tester.tap(find.byKey(const Key('editor-save')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('seasonReplaceGuardrailConfirm')));
       await tester.pumpAndSettle();
       expect(saved?['startsAt'], DateTime.utc(2027, 1, 6, 18, 0));
       expect(saved?['endsAt'], DateTime.utc(2027, 1, 7, 18, 0));

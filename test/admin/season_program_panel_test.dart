@@ -97,6 +97,8 @@ Future<void> _testHolyWeekFlow(WidgetTester tester) async {
   await tester.pumpAndSettle();
 
   await _tapKey(tester, const Key('editor-save'));
+  expect(find.byKey(const Key('seasonReplaceGuardrailDialog')), findsOneWidget);
+  await _tapKey(tester, const Key('seasonReplaceGuardrailConfirm'));
   expect(repo.batchCalls, hasLength(1));
   final batch = repo.batchCalls.single;
   expect(
@@ -151,6 +153,8 @@ Future<void> _testRevivalFlow(WidgetTester tester) async {
   await tester.pumpAndSettle();
 
   await _tapKey(tester, const Key('editor-save'));
+  expect(find.byKey(const Key('seasonReplaceGuardrailDialog')), findsOneWidget);
+  await _tapKey(tester, const Key('seasonReplaceGuardrailConfirm'));
   expect(repo.batchCalls, hasLength(1));
   final updates = repo.batchCalls.single.updates;
   final day1 = updates.values.first;

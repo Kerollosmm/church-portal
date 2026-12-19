@@ -214,7 +214,14 @@ void main() {
       final repo = _AtomicBackend();
       await _openNewSeasonWorkspace(tester, repo, locale: const Locale('en'));
 
-      // Initial key is holy_week: all 4 behavior toggles + theme on, with 4 swatches.
+      // New season starts unselected (no implicit holy_week default).
+      expect(_switchVal(tester, const ValueKey('field-replacesRegular')), isFalse);
+      expect(_switchVal(tester, const ValueKey('ws-opt-hideMeetings')), isFalse);
+      expect(_switchVal(tester, const ValueKey('ws-opt-weddingOff')), isFalse);
+      expect(_switchVal(tester, const ValueKey('ws-opt-heroMotionOff')), isFalse);
+
+      // Selecting Holy Week populates all 4 behavior toggles + theme on, with 4 swatches.
+      await _selectSeasonKey(tester, 'Holy Week');
       expect(_switchVal(tester, const ValueKey('field-replacesRegular')), isTrue);
       expect(_switchVal(tester, const ValueKey('ws-opt-hideMeetings')), isTrue);
       expect(_switchVal(tester, const ValueKey('ws-opt-weddingOff')), isTrue);
@@ -261,6 +268,7 @@ void main() {
         },
       );
       await _openNewSeasonWorkspace(tester, repo, locale: const Locale('ar'));
+      await _selectSeasonKey(tester, 'أسبوع الآلام');
 
       await tester.enterText(find.byKey(const ValueKey('field-nameAr')), 'أسبوع الآلام ٢٠٢٧');
       await tester.enterText(find.byKey(const ValueKey('ws-pdf-url')), 'https://drive.google.com/file/d/hw/view');
@@ -303,6 +311,8 @@ void main() {
       testWidgets('RTL Arabic layout renders without overflow at ${width.toInt()}px', (tester) async {
         final repo = _AtomicBackend();
         await _openNewSeasonWorkspace(tester, repo, size: Size(width, 2200), locale: const Locale('ar'));
+        expect(find.text('اختر نوع الموسم'), findsOneWidget);
+        await _selectSeasonKey(tester, 'أسبوع الآلام');
         expect(Directionality.of(tester.element(find.byKey(const Key('season-behavior-panel')))), TextDirection.rtl);
         expect(find.byKey(const Key('season-behavior-panel')), findsOneWidget);
         expect(find.byKey(const ValueKey('ws-theme-swatch-holyWeek')), findsOneWidget);

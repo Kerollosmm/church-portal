@@ -300,6 +300,7 @@ class DocEditorState extends State<DocEditor> {
   /// [FieldDef.collapsibleRows]: index of the currently expanded row for each field key.
   final Map<String, int?> _expandedRow = {};
   final ValueNotifier<int> _facilityDraftTick = ValueNotifier<int>(0);
+  final ValueNotifier<int> _seasonDraftTick = ValueNotifier<int>(0);
 
   bool _slugEdited = false;
   bool _syncingSlug = false;
@@ -714,16 +715,29 @@ class DocEditorState extends State<DocEditor> {
   }
 
   void _loadSeasonProgramDrafts(String key) {
-    final loaded = [for (final d in widget.linkedServices) if (!isSoftDeleted(d.data) && d.data['seasonKey'] == key) SeasonPrayerDraft.fromDoc(d.id, d.data)]..sort((a, b) => a.order.compareTo(b.order));
+    final trimmed = key.trim();
+    if (trimmed.isEmpty) {
+      _wsProgramInitial = const [];
+      _wsProgramDrafts = [];
+      _wsProgramError = null;
+      return;
+    }
+    final loaded = [for (final d in widget.linkedServices) if (!isSoftDeleted(d.data) && d.data['seasonKey'] == trimmed) SeasonPrayerDraft.fromDoc(d.id, d.data)]..sort((a, b) => a.order.compareTo(b.order));
     _wsProgramInitial = loaded;
     _wsProgramDrafts = List.of(loaded);
     _wsProgramError = null;
   }
 
-  List<AdminDoc> _stagedSeasonServices(String key) => [
-    for (final d in widget.linkedServices) if (!isSoftDeleted(d.data) && d.data['seasonKey'] != key) d,
-    for (var i = 0; i < _wsProgramDrafts.length; i++) AdminDoc(_wsProgramDrafts[i].docId ?? _wsProgramDrafts[i].uid, _wsProgramDrafts[i].toFirestoreMap(SeasonWriteContext(seasonKey: key, order: (i + 1) * 10, isCreate: _wsProgramDrafts[i].docId == null))),
-  ];
+  List<AdminDoc> _stagedSeasonServices(String key) {
+    final trimmed = key.trim();
+    if (trimmed.isEmpty) {
+      return [for (final d in widget.linkedServices) if (!isSoftDeleted(d.data)) d];
+    }
+    return [
+      for (final d in widget.linkedServices) if (!isSoftDeleted(d.data) && d.data['seasonKey'] != trimmed) d,
+      for (var i = 0; i < _wsProgramDrafts.length; i++) AdminDoc(_wsProgramDrafts[i].docId ?? _wsProgramDrafts[i].uid, _wsProgramDrafts[i].toFirestoreMap(SeasonWriteContext(seasonKey: trimmed, order: (i + 1) * 10, isCreate: _wsProgramDrafts[i].docId == null))),
+    ];
+  }
 
   void _applySeasonWorkspaceDefaults(String key) {
     if (isNew && !hasSeasonProgramChanges(_wsProgramInitial, _wsProgramDrafts)) {
@@ -964,13 +978,15 @@ class DocEditorState extends State<DocEditor> {
     if (widget.def?.name == 'facilities') {
       _facilityDraftTick.value++;
     }
+    if (widget.def?.name == 'seasons') {
+      _seasonDraftTick.value++;
+    }
     final nextDirty = _computeDirty;
     final nextCanCopy = _canCopyWhatsApp;
     if (nextDirty != _dirty ||
         nextCanCopy != _lastCanCopyWhatsApp ||
         _showErrorSummary ||
-        _saveError != null ||
-        widget.def?.name == 'seasons') {
+        _saveError != null) {
       setState(() {
         _dirty = nextDirty;
         _lastCanCopyWhatsApp = nextCanCopy;
@@ -1016,6 +1032,7 @@ class DocEditorState extends State<DocEditor> {
     }
     _advancedCtl.dispose();
     _facilityDraftTick.dispose();
+    _seasonDraftTick.dispose();
     _wsLiveUrl?.dispose();
     super.dispose();
   }
@@ -1645,6 +1662,62 @@ class DocEditorState extends State<DocEditor> {
         message: context.tr('seasonOverlapWarning', {'names': _joinOverlapDocNames(context, overlapping)}),
       );
 
+  Future<bool> _confirmSeasonReplaceGuardrails(BuildContext context, SeasonReplaceGuardrailResult guard) async {
+    final alert = context.pal.alert;
+    Widget warnBox(Key key, String text) => Container(
+          key: key,
+          margin: const EdgeInsets.only(bottom: 8),
+          padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(
+            color: alert.withValues(alpha: 0.08),
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: alert),
+          ),
+          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Icon(Icons.warning_amber_rounded, color: alert, size: 20),
+            const SizedBox(width: 8),
+            Expanded(child: Text(text, style: TextStyle(color: alert, fontWeight: FontWeight.w700, height: 1.5))),
+          ]),
+        );
+    final days = guard.longReplaceDays;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        key: const Key('seasonReplaceGuardrailDialog'),
+        title: Text(context.tr('seasonReplaceGuardrailTitle')),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (guard.zeroPrayersWarning)
+                warnBox(const Key('seasonZeroPrayersWarn'), context.tr('seasonZeroPrayersWarn')),
+              if (days != null)
+                warnBox(
+                  const Key('presetReplaceLongWarn'),
+                  context.tr('presetReplaceLongWarn', {'d': context.dayCount(days), 'n': '$days'}),
+                ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            key: const Key('seasonReplaceGuardrailCancel'),
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Text(context.tr('cancel')),
+          ),
+          FilledButton(
+            key: const Key('seasonReplaceGuardrailConfirm'),
+            style: FilledButton.styleFrom(backgroundColor: alert),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(context.tr('seasonReplaceGuardrailConfirmBtn')),
+          ),
+        ],
+      ),
+    );
+    return ok == true;
+  }
+
   Widget _liturgyOverlapWarningBanner(BuildContext context, List<AdminDoc> overlapping) => _warningCard(
         context,
         key: const Key('liturgy-overlap-warning'),
@@ -1929,6 +2002,28 @@ class DocEditorState extends State<DocEditor> {
       );
       if (diff.isNotEmpty) {
         final confirmed = await confirmSaveDiff(context, diff);
+        if (!confirmed || !mounted) return false;
+      }
+    }
+    if (widget.def?.name == 'seasons') {
+      final draft = _draftSeason(data);
+      final key = draft.key.trim();
+      final prayerCount = _isSeasonWorkspace
+          ? _wsProgramDrafts.length
+          : (key.isEmpty
+              ? 0
+              : [
+                  for (final s in widget.linkedServices)
+                    if (!isSoftDeleted(s.data) && '${s.data['seasonKey'] ?? ''}'.trim() == key) s,
+                ].length);
+      final guard = evaluateSeasonReplaceGuardrails(
+        season: draft,
+        replacesRegular: data['replacesRegular'] == true,
+        linkedPrayerCount: prayerCount,
+        now: _wsNow(),
+      );
+      if (guard.hasAnyWarning) {
+        final confirmed = await _confirmSeasonReplaceGuardrails(context, guard);
         if (!confirmed || !mounted) return false;
       }
     }
@@ -2599,20 +2694,35 @@ class DocEditorState extends State<DocEditor> {
   }
 
   Widget _textField(FieldDef f, TextEditingController c, {String? Function()? rowError, FocusNode? focusNode}) {
-    if (f.type == FieldType.time || f.type == FieldType.dateTime || f.maxLines > 0) {
-      // Rebuilds with the value so the 12-hour reading or live line counter follows edits.
+    if (f.maxLines > 0) {
+      // Rebuilds with the value so the live line counter follows edits.
       return ValueListenableBuilder<TextEditingValue>(
         valueListenable: c,
-        builder: (context, v, _) => _textFieldBody(
-          f,
-          c,
-          rowError,
-          f.maxLines > 0 ? null : _pickedReading(f, v.text),
-          focusNode,
-        ),
+        builder: (context, v, _) => _textFieldBody(f, c, rowError, null, focusNode),
       );
     }
-    return _textFieldBody(f, c, rowError, null, focusNode);
+    final field = _textFieldBody(f, c, rowError, null, focusNode);
+    if (f.type != FieldType.time && f.type != FieldType.dateTime) return field;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        field,
+        ValueListenableBuilder<TextEditingValue>(
+          valueListenable: c,
+          builder: (context, v, _) {
+            final reading = _pickedReading(f, v.text);
+            if (reading == null) return const SizedBox.shrink();
+            return Padding(
+              padding: const EdgeInsets.only(top: 4, left: 12, right: 12),
+              child: Text(
+                reading,
+                style: TextStyle(fontSize: 13.5, color: context.pal.muted, height: 1.4),
+              ),
+            );
+          },
+        ),
+      ],
+    );
   }
 
   Widget _textFieldBody(
@@ -2638,9 +2748,7 @@ class DocEditorState extends State<DocEditor> {
       onChanged: f.key == 'perDay' && _text.containsKey('perDaySeason') ? (_) => _revalidateAssistantQuota() : null,
       minLines: f.type == FieldType.multiline ? 3 : 1,
       maxLines: f.type == FieldType.multiline ? 12 : 1,
-      textDirection: f.type == FieldType.dateTime
-          ? (c.text.isNotEmpty || !context.isAr ? TextDirection.ltr : null)
-          : (ltr ? TextDirection.ltr : null),
+      textDirection: ltr ? TextDirection.ltr : null,
       keyboardType: switch (f.type) {
         FieldType.integer => TextInputType.number,
         FieldType.decimal => const TextInputType.numberWithOptions(decimal: true, signed: true),
@@ -3023,8 +3131,9 @@ class DocEditorState extends State<DocEditor> {
         // defaults to `isDense`), so a two-line option cannot render there:
         // when a field defines per-option hints, the closed button shows
         // the plain one-line label while the open menu shows label + hint.
+        final isSeasonKey = widget.def?.name == 'seasons' && f.key == 'key';
         final choiceItems = <DropdownMenuItem<String?>>[
-          if (f.nullableChoice) const DropdownMenuItem<String?>(value: null, child: Text('—')),
+          if (f.nullableChoice && !f.required) const DropdownMenuItem<String?>(value: null, child: Text('—')),
           for (final o in {...f.options, if (_values[f.key] != null) _values[f.key] as String})
             DropdownMenuItem<String?>(value: o, child: _choiceOptionChild(f, o)),
         ];
@@ -3035,6 +3144,9 @@ class DocEditorState extends State<DocEditor> {
           focusNode: _focusNode(f.key),
           isExpanded: true, // long labels ellipsize at 320 px / 200% text
           initialValue: _values[f.key] as String?,
+          hint: f.nullableChoice && f.required
+              ? Text(context.tr(isSeasonKey ? 'selectSeasonType' : 'required'))
+              : null,
           decoration: InputDecoration(
             labelText: label,
             helperText: context.pick(f.hintAr, f.hintEn).isEmpty ? null : context.pick(f.hintAr, f.hintEn),
@@ -3043,7 +3155,8 @@ class DocEditorState extends State<DocEditor> {
                 ? null
                 : TextStyle(fontSize: 13.5, color: context.pal.muted, height: 1.4),
           ),
-          validator: (v) => f.required && (v == null || v.isEmpty) ? context.tr('required') : null,
+          validator: (v) =>
+              f.required && (v == null || v.isEmpty) ? context.tr(isSeasonKey ? 'seasonTypeRequired' : 'required') : null,
           items: choiceItems,
           selectedItemBuilder: hasChoiceHints
               ? (context) => [
@@ -4663,7 +4776,11 @@ class DocEditorState extends State<DocEditor> {
                             _isShown(f, _values) &&
                             !(_isSeasonWorkspace && f.key == 'replacesRegular'))
                           Padding(padding: const EdgeInsets.only(bottom: 12), child: _field(f)),
-                      if (_isSeasonWorkspace && _hasInitialValues) _buildSeasonProgramPanel(context),
+                      if (_isSeasonWorkspace && _hasInitialValues)
+                        ListenableBuilder(
+                          listenable: _seasonDraftTick,
+                          builder: (context, _) => _buildSeasonProgramPanel(context),
+                        ),
                       if (_isSeasonWorkspace && _hasInitialValues) _buildSeasonBehaviorPanel(context),
                       if (widget.def?.name == 'facilities' && _hasInitialValues)
                         _facilityEmptyDetailHintBanner(context),
@@ -4671,15 +4788,21 @@ class DocEditorState extends State<DocEditor> {
                       for (final g in FieldGroup.values)
                         if (g != FieldGroup.basic && widget.fields.any((f) => f.group == g && _isShown(f, _values)))
                           _groupCard(g),
-                      if (widget.def?.name == 'seasons' && _hasInitialValues) ...[
-                        if (overlappingActiveSeasons(
+                      if (widget.def?.name == 'seasons' && _hasInitialValues)
+                        ListenableBuilder(
+                          listenable: _seasonDraftTick,
+                          builder: (context, _) {
+                            final overlapping = overlappingActiveSeasons(
                               collect(),
                               existingDocs: widget.existingDocs,
                               docId: widget.docId,
-                            )
-                            case final overlapping when overlapping.isNotEmpty)
-                          _seasonOverlapWarningBanner(context, overlapping),
-                      ],
+                              rawStartsAt: _text['startsAt']?.text,
+                              rawEndsAt: _text['endsAt']?.text,
+                            );
+                            if (overlapping.isEmpty) return const SizedBox.shrink();
+                            return _seasonOverlapWarningBanner(context, overlapping);
+                          },
+                        ),
                       if (widget.def?.name == 'liturgies' && _hasInitialValues) ...[
                         if (overlappingLiturgies(
                               collect(),
