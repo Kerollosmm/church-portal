@@ -438,7 +438,7 @@ jobs:
             echo "::notice::CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID is not set — skipping Cloudflare Pages production deploy until those secrets are added"
             exit 0
           fi
-          npx --yes wrangler@4.176.0 pages deploy build/web --project-name=maximos-domadios-church --branch=main
+          npx --yes --ignore-scripts wrangler@4.176.0 pages deploy build/web --project-name=maximos-domadios-church --branch=main
 
   cf-preview:
     if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
@@ -472,7 +472,7 @@ jobs:
             echo "::notice::CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID is not set — skipping Cloudflare Pages preview until those secrets are added"
             exit 0
           fi
-          npx --yes wrangler@4.176.0 pages deploy build/web --project-name=maximos-domadios-church --branch="$PREVIEW_BRANCH" | tee "$RUNNER_TEMP/cf-preview.log"
+          npx --yes --ignore-scripts wrangler@4.176.0 pages deploy build/web --project-name=maximos-domadios-church --branch="$PREVIEW_BRANCH" | tee "$RUNNER_TEMP/cf-preview.log"
           url="https://${PREVIEW_BRANCH}.maximos-domadios-church.pages.dev"
           echo "url=$url" >> "$GITHUB_OUTPUT"
           echo "Preview URL: $url"

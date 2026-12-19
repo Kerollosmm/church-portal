@@ -52,7 +52,14 @@ function isDirectRun() {
 }
 
 if (isDirectRun()) {
-  const buildDir = path.resolve(process.argv[2] || 'build/web');
+  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const requested = process.argv[2] || path.join('build', 'web');
+  const buildDir = path.resolve(repoRoot, requested);
+  const allowedRoot = path.resolve(repoRoot, 'build');
+  const relative = path.relative(allowedRoot, buildDir);
+  if (relative.startsWith('..') || path.isAbsolute(relative)) {
+    throw new Error('CLI build directory must stay inside build/');
+  }
   const result = checkCloudflareAssetBudget(buildDir);
   process.stdout.write(
     `Cloudflare asset budget: ${result.fileCount} files (limit ${result.maxFiles}); largest ${result.largestPath} = ${result.largestBytes} B (limit ${result.maxFileBytes} B)\n`,

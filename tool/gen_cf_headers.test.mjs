@@ -14,6 +14,7 @@ import {
   parseCloudflareHeaders,
   prepareCloudflarePagesAssets,
   readAppHosting,
+  resolveCliBuildDir,
 } from './gen_cf_headers.mjs';
 import { checkCloudflareAssetBudget } from './check_cf_asset_budget.mjs';
 
@@ -94,6 +95,17 @@ function headerMap(headers) {
   }
   return out;
 }
+
+describe('CLI build directory', () => {
+  test('resolveCliBuildDir keeps the path inside build/', () => {
+    assert.equal(
+      resolveCliBuildDir(REPO_ROOT, 'build/web'),
+      path.join(REPO_ROOT, 'build', 'web'),
+    );
+    assert.throws(() => resolveCliBuildDir(REPO_ROOT, '../etc'), /inside build/);
+    assert.throws(() => resolveCliBuildDir(REPO_ROOT, '/tmp/outside'), /inside build/);
+  });
+});
 
 describe('Cloudflare Pages project files', () => {
   test('does not add a Pages wrangler config that would collide with wrangler.toml', () => {

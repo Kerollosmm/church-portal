@@ -292,14 +292,7 @@ function repairParity(ruleMap, hosting) {
   throw new Error('Unable to repair Cloudflare _headers parity with firebase.json');
 }
 
-export function generateCloudflareHeaders(firebaseJson) {
-  const hosting = readAppHosting(firebaseJson);
-  const catchAll = (hosting.headers ?? []).find((rule) => rule.source === '**');
-  if (!catchAll) {
-    throw new Error('firebase.json hosting headers must include a ** catch-all');
-  }
-
-  const ruleMap = new Map();
+function splitCatchAllHeaders(catchAll) {
   const securityOps = [];
   let defaultCache = DEFAULT_CACHE_CONTROL;
   for (const header of catchAll.headers ?? []) {
@@ -309,44 +302,51 @@ export function generateCloudflareHeaders(firebaseJson) {
       securityOps.push({ type: 'set', name: header.key, value: header.value });
     }
   }
-  mergeRule(ruleMap, '/*', securityOps);
+  return { securityOps, defaultCache };
+}
 
-  for (const pattern of LEFTOVER_CACHE_PATTERNS) {
+function addDefaultCacheRules(ruleMap, defaultCache) {
+  for (const pattern of [...LEFTOVER_CACHE_PATTERNS, ...SPA_FALLBACK_CACHE_PATHS]) {
     mergeRule(ruleMap, pattern, cacheOps(defaultCache));
   }
-  for (const pattern of SPA_FALLBACK_CACHE_PATHS) {
-    mergeRule(ruleMap, pattern, cacheOps(defaultCache));
-  }
+}
 
+function opsForFirebaseRule(rule) {
+  const cacheHeader = (rule.headers ?? []).find((header) => header.key.toLowerCase() === 'cache-control');
+  const otherHeaders = (rule.headers ?? []).filter((header) => header.key.toLowerCase() !== 'cache-control');
+  const ops = [];
+  if (cacheHeader) ops.push(...cacheOps(cacheHeader.value));
+  for (const header of otherHeaders) {
+    ops.push({ type: 'set', name: header.key, value: header.value });
+  }
+  return ops;
+}
+
+function addFirebaseHeaderRules(ruleMap, hosting) {
   for (const rule of hosting.headers ?? []) {
     if (rule.source === '**') continue;
-    const cacheHeader = (rule.headers ?? []).find((header) => header.key.toLowerCase() === 'cache-control');
-    const otherHeaders = (rule.headers ?? []).filter((header) => header.key.toLowerCase() !== 'cache-control');
+    const ops = opsForFirebaseRule(rule);
     for (const expanded of expandFirebaseSource(rule.source)) {
       const pattern = firebaseSourceToCloudflarePattern(expanded);
       if (pattern === '/*') continue;
-      const ops = [];
-      if (cacheHeader) ops.push(...cacheOps(cacheHeader.value));
-      for (const header of otherHeaders) {
-        ops.push({ type: 'set', name: header.key, value: header.value });
-      }
       mergeRule(ruleMap, pattern, ops);
     }
   }
+}
 
+function restoreCanvaskitScriptCache(ruleMap, hosting) {
   // `/canvaskit/*` sorts after `/*.js` and would otherwise replace the JS/WASM
   // cache with the shorter canvaskit/** Firebase rule. Restore the later
   // Firebase `**/*.@(js|mjs|wasm)` winners for nested CanvasKit files.
   const scriptRule = (hosting.headers ?? []).find((rule) => rule.source === '**/*.@(js|mjs|wasm)');
   const scriptCache = scriptRule?.headers?.find((header) => header.key.toLowerCase() === 'cache-control')?.value;
-  if (scriptCache) {
-    for (const pattern of ['/canvaskit/*.js', '/canvaskit/*.mjs', '/canvaskit/*.wasm']) {
-      mergeRule(ruleMap, pattern, cacheOps(scriptCache));
-    }
+  if (!scriptCache) return;
+  for (const pattern of ['/canvaskit/*.js', '/canvaskit/*.mjs', '/canvaskit/*.wasm']) {
+    mergeRule(ruleMap, pattern, cacheOps(scriptCache));
   }
+}
 
-  repairParity(ruleMap, hosting);
-
+function renderHeadersFile(ruleMap) {
   const rules = [...ruleMap.values()].sort((a, b) => compareUtf8(a.pattern, b.pattern));
   if (rules.length > MAX_HEADER_RULES) {
     throw new Error(`Generated ${rules.length} _headers rules; Cloudflare allows ${MAX_HEADER_RULES}`);
@@ -358,6 +358,33 @@ export function generateCloudflareHeaders(firebaseJson) {
     }
   }
   return text;
+}
+
+export function generateCloudflareHeaders(firebaseJson) {
+  const hosting = readAppHosting(firebaseJson);
+  const catchAll = (hosting.headers ?? []).find((rule) => rule.source === '**');
+  if (!catchAll) {
+    throw new Error('firebase.json hosting headers must include a ** catch-all');
+  }
+
+  const ruleMap = new Map();
+  const { securityOps, defaultCache } = splitCatchAllHeaders(catchAll);
+  mergeRule(ruleMap, '/*', securityOps);
+  addDefaultCacheRules(ruleMap, defaultCache);
+  addFirebaseHeaderRules(ruleMap, hosting);
+  restoreCanvaskitScriptCache(ruleMap, hosting);
+  repairParity(ruleMap, hosting);
+  return renderHeadersFile(ruleMap);
+}
+
+export function resolveCliBuildDir(repoRoot, requested) {
+  const buildDir = path.resolve(repoRoot, requested || path.join('build', 'web'));
+  const allowedRoot = path.resolve(repoRoot, 'build');
+  const relative = path.relative(allowedRoot, buildDir);
+  if (relative.startsWith('..') || path.isAbsolute(relative)) {
+    throw new Error('CLI build directory must stay inside build/');
+  }
+  return buildDir;
 }
 
 function walkFiles(dir, files = []) {
@@ -427,7 +454,7 @@ function isDirectRun() {
 
 if (isDirectRun()) {
   const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-  const buildDir = path.resolve(process.argv[2] || path.join(repoRoot, 'build', 'web'));
+  const buildDir = resolveCliBuildDir(repoRoot, process.argv[2]);
   const result = prepareCloudflarePagesAssets({
     buildDir,
     firebaseJsonPath: path.join(repoRoot, 'firebase.json'),
