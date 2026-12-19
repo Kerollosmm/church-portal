@@ -382,11 +382,13 @@ Future<void> batchWriteChunked(
   List<(String, String)> deletes = const [],
   int chunkSize = AdminRepository.maxBatchOps,
   bool existingOnly = false,
+  void Function(Set<(String, String)> committedUpdates, List<(String, String)> committedDeletes)? onChunkCommitted,
 }) async {
   assert(chunkSize > 0);
   if (updates.isEmpty && deletes.isEmpty) return;
   if (updates.length + deletes.length <= chunkSize) {
     await repo.batchWrite(updates: updates, deletes: deletes, existingOnly: existingOnly);
+    onChunkCommitted?.call(updates.keys.toSet(), deletes);
     return;
   }
   var chunkUpdates = <(String, String), Map<String, dynamic>>{};
@@ -395,6 +397,7 @@ Future<void> batchWriteChunked(
   Future<void> flush() async {
     if (count == 0) return;
     await repo.batchWrite(updates: chunkUpdates, deletes: chunkDeletes, existingOnly: existingOnly);
+    onChunkCommitted?.call(chunkUpdates.keys.toSet(), chunkDeletes);
     chunkUpdates = <(String, String), Map<String, dynamic>>{};
     chunkDeletes = <(String, String)>[];
     count = 0;

@@ -152,11 +152,12 @@ void _registerApplyDraftsTests() {
   });
 }
 
-void _registerBatchAndValidationTests() {
-  group('buildSeasonProgramBatch & validateSeasonProgram', () {
-    test('buildSeasonProgramBatch plans creates, updates, reorders, and deletes with zero orphans', () {
-      final d1 = SeasonPrayerDraft(uid: 'u1', docId: 'l1', nameAr: 'صلاة ١', date: CairoTime.at(2027, 4, 25), start: '09:00', order: 10);
-      final d2 = SeasonPrayerDraft(uid: 'u2', docId: 'l2', nameAr: 'صلاة ٢', date: CairoTime.at(2027, 4, 26), start: '18:00', order: 20);
+void _registerBatchPlanningTests() {
+  group('buildSeasonProgramBatch', () {
+    test('plans creates, field-level updates, reorders, and soft-deletes with zero hard deletes', () {
+      final deletedAt = DateTime.utc(2027, 4, 20, 10);
+      final d1 = SeasonPrayerDraft(uid: 'u1', docId: 'l1', nameAr: 'صلاة ١', date: CairoTime.at(2027, 4, 25), start: '09:00', seasonKey: 'revival_moses', order: 10);
+      final d2 = SeasonPrayerDraft(uid: 'u2', docId: 'l2', nameAr: 'صلاة ٢', date: CairoTime.at(2027, 4, 26), start: '18:00', speakerAr: 'الواعظ القديم', seasonKey: 'revival_moses', order: 20);
       final d3 = SeasonPrayerDraft(uid: 'u3', nameAr: 'صلاة جديدة', date: CairoTime.at(2027, 4, 27), start: '19:00', speakerAr: 'أبونا يوحنا', topicAr: 'التوبة');
 
       final plan = buildSeasonProgramBatch(SeasonProgramBatchRequest(
@@ -164,23 +165,24 @@ void _registerBatchAndValidationTests() {
         current: [d2.withPatch(const SeasonPrayerPatch(topicAr: 'المحبة')), d3],
         seasonKey: 'revival_moses',
         idPrefix: 'sp_s1',
+        deletedAt: deletedAt,
       ));
 
-      final created = plan.updates[('liturgies', 'sp_s1_1')]!;
+      final created = plan.creates[('liturgies', 'sp_s1_1')]!;
       expect(
         {
-          'deletes': plan.deletes,
+          'createKeys': plan.creates.keys.toSet(),
           'updateKeys': plan.updates.keys.toSet(),
-          'l2Order': plan.updates[('liturgies', 'l2')]!['order'],
-          'l2Topic': plan.updates[('liturgies', 'l2')]!['topicAr'],
+          'softDeleted': plan.updates[('liturgies', 'l1')],
+          'l2Diff': plan.updates[('liturgies', 'l2')],
           'committedIds': plan.committed.map((e) => e.docId).toList(),
           'noChangesAfterCommit': !hasSeasonProgramChanges(plan.committed, plan.committed),
         },
         {
-          'deletes': [('liturgies', 'l1')],
-          'updateKeys': {('liturgies', 'l2'), ('liturgies', 'sp_s1_1')},
-          'l2Order': 10,
-          'l2Topic': 'المحبة',
+          'createKeys': {('liturgies', 'sp_s1_1')},
+          'updateKeys': {('liturgies', 'l1'), ('liturgies', 'l2')},
+          'softDeleted': {'deletedAt': deletedAt},
+          'l2Diff': {'topicAr': 'المحبة', 'order': 10},
           'committedIds': ['l2', 'sp_s1_1'],
           'noChangesAfterCommit': true,
         },
@@ -202,15 +204,110 @@ void _registerBatchAndValidationTests() {
         },
       );
     });
+  });
+}
 
-    test('validateSeasonProgram catches empty title and invalid times', () {
-      final errors = [
-        validateSeasonProgram([SeasonPrayerDraft(uid: '1', nameAr: '', date: CairoTime.at(2027, 4, 25), start: '18:00')])?.errorKey,
-        validateSeasonProgram([SeasonPrayerDraft(uid: '1', nameAr: 'صلاة', start: '18:00')])?.errorKey,
-        validateSeasonProgram([SeasonPrayerDraft(uid: '1', nameAr: 'صلاة', date: CairoTime.at(2027, 4, 25), start: '99:00')])?.errorKey,
-        validateSeasonProgram([SeasonPrayerDraft(uid: '1', nameAr: 'صلاة', date: CairoTime.at(2027, 4, 25), start: '18:00', end: '18:00')])?.errorKey,
+void _registerBatchPolicyAndRetryTests() {
+  group('buildSeasonProgramBatch policy & chunk progress', () {
+    test('honors Keep-services membership policy and preserves unrelated fields on edit', () {
+      final orig = SeasonPrayerDraft(uid: 'u1', docId: 'l1', nameAr: 'صلاة ١', date: CairoTime.at(2027, 4, 25), start: '09:00', speakerAr: 'أبونا بولس', seasonKey: 'holy_week', order: 10);
+      final added = SeasonPrayerDraft(uid: 'u2', nameAr: 'صلاة كيهك', date: CairoTime.at(2027, 4, 26), start: '18:00');
+      final keepPlan = buildSeasonProgramBatch(SeasonProgramBatchRequest(
+        initial: [orig],
+        current: [orig.withPatch(const SeasonPrayerPatch(nameAr: 'صلاة معدلة')), added],
+        seasonKey: 'kiahk',
+        idPrefix: 'sp_k1',
+        membershipPolicy: SeasonMembershipPolicy.keepExisting,
+      ));
+      expect(
+        {
+          'existingDiff': keepPlan.updates[('liturgies', 'l1')],
+          'existingCommittedKey': keepPlan.committed.first.seasonKey,
+          'newSeasonKey': keepPlan.creates[('liturgies', 'sp_k1_1')]!['seasonKey'],
+        },
+        {
+          'existingDiff': {'nameAr': 'صلاة معدلة'},
+          'existingCommittedKey': 'holy_week',
+          'newSeasonKey': 'kiahk',
+        },
+      );
+    });
+
+    test('retains allocated IDs and tracks chunk progress across partial batch failures', () {
+      final rows = [
+        for (var i = 0; i < 401; i++)
+          SeasonPrayerDraft(uid: 'r_$i', nameAr: 'صلاة $i', date: CairoTime.at(2027, 4, 25), start: '18:00'),
       ];
-      expect(errors, ['spErrTitle', 'spErrDate', 'spErrStart', 'spErrEnd']);
+      final plan1 = buildSeasonProgramBatch(SeasonProgramBatchRequest(
+        initial: const [],
+        current: rows,
+        seasonKey: 'kiahk',
+        idPrefix: 'sp_t1',
+      ));
+      final chunk1Ids = {for (var i = 0; i < 400; i++) 'sp_t1_$i'};
+      final progress = advanceSeasonProgramProgress(
+        SeasonProgramProgress(initial: const [], drafts: rows, allocatedIds: plan1.allocatedIds),
+        plan1,
+        chunk1Ids,
+      );
+      final plan2 = buildSeasonProgramBatch(SeasonProgramBatchRequest(
+        initial: progress.initial,
+        current: progress.drafts,
+        seasonKey: 'kiahk',
+        idPrefix: 'sp_t2',
+        allocatedIds: progress.allocatedIds,
+      ));
+      expect(
+        {
+          'plan1Creates': plan1.creates.length,
+          'remainingCreates': plan2.creates.keys.toList(),
+          'remainingUpdates': plan2.updates.length,
+          'committedCount': plan2.committed.length,
+        },
+        {
+          'plan1Creates': 401,
+          'remainingCreates': [('liturgies', 'sp_t1_400')],
+          'remainingUpdates': 0,
+          'committedCount': 401,
+        },
+      );
+    });
+  });
+}
+
+void _registerValidationTests() {
+  group('validateSeasonProgram & validateRevivalBulkConfig', () {
+    test('catches empty title, invalid times, and field length limits', () {
+      final d = CairoTime.at(2027, 4, 25);
+      final errors = [
+        validateSeasonProgram([SeasonPrayerDraft(uid: '1', nameAr: '', date: d, start: '18:00')])?.errorKey,
+        validateSeasonProgram([SeasonPrayerDraft(uid: '1', nameAr: 'صلاة', start: '18:00')])?.errorKey,
+        validateSeasonProgram([SeasonPrayerDraft(uid: '1', nameAr: 'صلاة', date: d, start: '99:00')])?.errorKey,
+        validateSeasonProgram([SeasonPrayerDraft(uid: '1', nameAr: 'صلاة', date: d, start: '18:00', end: '18:00')])?.errorKey,
+        validateSeasonProgram([SeasonPrayerDraft(uid: '1', nameAr: 'أ' * 301, date: d, start: '18:00')])?.errorKey,
+        validateSeasonProgram([SeasonPrayerDraft(uid: '1', nameAr: 'صلاة', placeAr: 'م' * 301, date: d, start: '18:00')])?.errorKey,
+        validateSeasonProgram([SeasonPrayerDraft(uid: '1', nameAr: 'صلاة', speakerAr: 'و' * 201, date: d, start: '18:00')])?.errorKey,
+        validateSeasonProgram([SeasonPrayerDraft(uid: '1', nameAr: 'صلاة', topicAr: 'ع' * 301, date: d, start: '18:00')])?.errorKey,
+      ];
+      expect(errors, ['spErrTitle', 'spErrDate', 'spErrStart', 'spErrEnd', 'spErrTitleLen', 'spErrPlaceLen', 'spErrSpeakerLen', 'spErrTopicLen']);
+
+      final atLimit = validateSeasonProgram([
+        SeasonPrayerDraft(uid: '1', nameAr: 'أ' * 300, placeAr: 'م' * 300, speakerAr: 'و' * 200, topicAr: 'ع' * 300, date: d, start: '18:00'),
+      ]);
+      final bulkErr = validateRevivalBulkConfig(RevivalBulkConfig(
+        startsAt: d,
+        endsAt: CairoTime.at(2027, 5, 4),
+        startTime: '18:30',
+        titlePrefix: 'أ' * 292,
+      ));
+      final bulkOk = validateRevivalBulkConfig(RevivalBulkConfig(
+        startsAt: d,
+        endsAt: CairoTime.at(2027, 5, 4),
+        startTime: '18:30',
+        titlePrefix: 'أ' * 289,
+        placeAr: 'م' * 300,
+      ));
+      expect((atLimit, bulkErr, bulkOk), (null, 'spErrBulkTitleLen', null));
     });
   });
 }
@@ -221,5 +318,7 @@ void main() {
   _registerHolyWeekTests();
   _registerRevivalBulkTests();
   _registerApplyDraftsTests();
-  _registerBatchAndValidationTests();
+  _registerBatchPlanningTests();
+  _registerBatchPolicyAndRetryTests();
+  _registerValidationTests();
 }

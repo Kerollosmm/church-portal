@@ -328,6 +328,7 @@ class DocEditorState extends State<DocEditor> {
   String? _wsLiveUrlError;
   List<SeasonPrayerDraft> _wsProgramInitial = const [];
   List<SeasonPrayerDraft> _wsProgramDrafts = const [];
+  final Map<String, String> _wsAllocatedIds = {};
   String? _wsProgramError;
 
   bool get _isSeasonWorkspace => widget.def?.name == 'seasons' && widget.repo != null;
@@ -629,6 +630,14 @@ class DocEditorState extends State<DocEditor> {
         _init(f, data[f.key]);
       }
       _setupLiturgyValidityListener();
+      if (_isSeasonWorkspace) {
+        _wsLiveUrl?.dispose();
+        _wsLiveUrl = null;
+        _wsLiveUrlError = null;
+        _wsCustomized.clear();
+        _wsAllocatedIds.clear();
+        _initSeasonWorkspace();
+      }
       _initialValues = collect();
       if (widget.def?.name == 'liturgies') {
         for (final k in const ['validFrom', 'validUntil']) {
@@ -717,13 +726,61 @@ class DocEditorState extends State<DocEditor> {
     final loaded = [for (final d in widget.linkedServices) if (!isSoftDeleted(d.data) && d.data['seasonKey'] == key) SeasonPrayerDraft.fromDoc(d.id, d.data)]..sort((a, b) => a.order.compareTo(b.order));
     _wsProgramInitial = loaded;
     _wsProgramDrafts = List.of(loaded);
+    _wsAllocatedIds.clear();
     _wsProgramError = null;
   }
 
-  List<AdminDoc> _stagedSeasonServices(String key) => [
-    for (final d in widget.linkedServices) if (!isSoftDeleted(d.data) && d.data['seasonKey'] != key) d,
-    for (var i = 0; i < _wsProgramDrafts.length; i++) AdminDoc(_wsProgramDrafts[i].docId ?? _wsProgramDrafts[i].uid, _wsProgramDrafts[i].toFirestoreMap(SeasonWriteContext(seasonKey: key, order: (i + 1) * 10, isCreate: _wsProgramDrafts[i].docId == null))),
-  ];
+  List<AdminDoc> _stagedSeasonServices(String key) {
+    final origById = {for (final d in widget.linkedServices) d.id: d.data};
+    final draftIds = {for (final dr in _wsProgramDrafts) if (dr.docId != null) dr.docId!};
+    final initialIds = {for (final dr in _wsProgramInitial) if (dr.docId != null) dr.docId!};
+    return [
+      for (final d in widget.linkedServices)
+        if (!isSoftDeleted(d.data) && d.data['seasonKey'] != key && !draftIds.contains(d.id) && !initialIds.contains(d.id)) d,
+      for (var i = 0; i < _wsProgramDrafts.length; i++)
+        AdminDoc(
+          _wsProgramDrafts[i].docId ?? _wsProgramDrafts[i].uid,
+          {
+            ...?origById[_wsProgramDrafts[i].docId],
+            ..._wsProgramDrafts[i].toFirestoreMap(SeasonWriteContext(seasonKey: key, order: (i + 1) * 10, isCreate: _wsProgramDrafts[i].docId == null)),
+          },
+        ),
+    ];
+  }
+
+  Future<void> _commitSeasonProgram(String targetId, String seasonKey, {required bool keepExistingKey}) async {
+    final plan = buildSeasonProgramBatch(SeasonProgramBatchRequest(
+      initial: _wsProgramInitial,
+      current: _wsProgramDrafts,
+      seasonKey: seasonKey,
+      idPrefix: 'sp_${targetId}_${_wsNow().millisecondsSinceEpoch}',
+      deletedAt: _wsNow(),
+      membershipPolicy: keepExistingKey ? SeasonMembershipPolicy.keepExisting : SeasonMembershipPolicy.assignNewKey,
+      allocatedIds: _wsAllocatedIds,
+    ));
+    _wsAllocatedIds.addAll(plan.allocatedIds);
+    void onChunk(Set<(String, String)> keys, List<(String, String)> _) {
+      final next = advanceSeasonProgramProgress(
+        SeasonProgramProgress(initial: _wsProgramInitial, drafts: _wsProgramDrafts, allocatedIds: _wsAllocatedIds),
+        plan,
+        {for (final k in keys) k.$2},
+      );
+      _wsProgramInitial = next.initial;
+      _wsProgramDrafts = next.drafts;
+      _wsAllocatedIds
+        ..clear()
+        ..addAll(next.allocatedIds);
+    }
+    if (plan.creates.isNotEmpty) {
+      await batchWriteChunked(widget.repo!, updates: plan.creates, onChunkCommitted: onChunk);
+    }
+    if (plan.updates.isNotEmpty) {
+      await batchWriteChunked(widget.repo!, updates: plan.updates, existingOnly: true, onChunkCommitted: onChunk);
+    }
+    _wsProgramInitial = plan.committed;
+    _wsProgramDrafts = List.of(plan.committed);
+    _wsAllocatedIds.clear();
+  }
 
   void _applySeasonWorkspaceDefaults(String key) {
     if (isNew && !hasSeasonProgramChanges(_wsProgramInitial, _wsProgramDrafts)) {
@@ -791,6 +848,7 @@ class DocEditorState extends State<DocEditor> {
   Widget _buildSeasonProgramPanel(BuildContext context) {
     final draft = _draftSeason(collect());
     return SeasonProgramPanel(
+      key: ValueKey('season-program-$_resetEpoch'),
       seasonKey: draft.key, startsAt: draft.startsAt, endsAt: draft.endsAt, now: _wsNow(),
       items: _wsProgramDrafts, busy: _saving, errorText: _wsProgramError,
       onChanged: (next) => setState(() { _wsProgramDrafts = next; _wsProgramError = null; _dirty = _computeDirty; }),
@@ -1869,6 +1927,7 @@ class DocEditorState extends State<DocEditor> {
       return true;
     }
     var moveServices = false;
+    var keepExistingServices = false;
     var oldSeasonKey = '';
     var newSeasonKey = '';
     var affectedServiceIds = const <String>[];
@@ -1913,6 +1972,7 @@ class DocEditorState extends State<DocEditor> {
           );
           if (choice == null || !mounted) return false;
           moveServices = choice && widget.onSaveWithMovedServices != null;
+          keepExistingServices = !choice;
         }
       }
     }
@@ -2042,6 +2102,16 @@ class DocEditorState extends State<DocEditor> {
         await widget.onSaveWithMovedServices!(payload, oldSeasonKey, newSeasonKey, affectedServiceIds);
         _persisted = true;
         _initialValues = {..._initialValues, ...payload};
+        if (_isSeasonWorkspace) {
+          final movedSet = affectedServiceIds.toSet();
+          _wsProgramInitial = [
+            for (final d in _wsProgramInitial)
+              movedSet.contains(d.docId) ? d.withPatch(SeasonPrayerPatch(seasonKey: newSeasonKey)) : d,
+          ];
+          if (_seasonProgramDirty) {
+            await _commitSeasonProgram(_effectiveDocId ?? 'season', newSeasonKey, keepExistingKey: false);
+          }
+        }
         await attachCommittedChunkRefs();
       } else if (_isSeasonWorkspace && (isNew || _seasonWorkspaceDirty || _liveFeatures.seasonPreset?.seasonId == _effectiveDocId)) {
         final targetId = _effectiveDocId ?? 'season_${_wsNow().millisecondsSinceEpoch}';
@@ -2060,10 +2130,7 @@ class DocEditorState extends State<DocEditor> {
         _wsInitialOptions = Set.of(_wsOptions);
         _wsInitialLiveUrl = _wsLiveUrl?.text.trim() ?? '';
         if (_seasonProgramDirty) {
-          final plan = buildSeasonProgramBatch(SeasonProgramBatchRequest(initial: _wsProgramInitial, current: _wsProgramDrafts, seasonKey: draft.key, idPrefix: 'sp_${targetId}_${_wsNow().millisecondsSinceEpoch}'));
-          await batchWriteChunked(widget.repo!, updates: plan.updates, deletes: plan.deletes);
-          _wsProgramInitial = plan.committed;
-          _wsProgramDrafts = List.of(plan.committed);
+          await _commitSeasonProgram(targetId, draft.key, keepExistingKey: keepExistingServices);
         }
         await attachCommittedChunkRefs();
         if (blocked && mounted) {
@@ -2448,6 +2515,14 @@ class DocEditorState extends State<DocEditor> {
       }
       _setupAutoSlug();
       _setupLiturgyValidityListener();
+      if (_isSeasonWorkspace) {
+        _wsOptions = Set.of(_wsInitialOptions);
+        _wsLiveUrl?.text = _wsInitialLiveUrl;
+        _wsLiveUrlError = null;
+        _wsProgramDrafts = List.of(_wsProgramInitial);
+        _wsProgramError = null;
+        _wsAllocatedIds.clear();
+      }
     } finally {
       _initializing = false;
     }

@@ -3,7 +3,13 @@ import 'cairo_time.dart';
 import 'models.dart';
 
 const int maxBulkRevivalDays = 31;
+const int maxSeasonNameLen = 300;
+const int maxSeasonPlaceLen = 300;
+const int maxSeasonSpeakerLen = 200;
+const int maxSeasonTopicLen = 300;
+
 enum ScheduleApplyMode { append, replace }
+enum SeasonMembershipPolicy { assignNewKey, keepExisting }
 
 final _hmRe = RegExp(r'^([01]\d|2[0-3]):[0-5]\d$');
 final _arabicDigitsRe = RegExp(r'[\u0660-\u0669\u06F0-\u06F9]');
@@ -20,49 +26,67 @@ String normalizeSeasonHm(String raw) {
 bool isValidSeasonHm(String hm) => _hmRe.hasMatch(normalizeSeasonHm(hm));
 
 class SeasonPrayerPatch {
-  final String? docId, type, nameAr, start, end, placeAr, speakerAr, topicAr;
+  final String? docId, type, nameAr, start, end, placeAr, speakerAr, topicAr, seasonKey;
   final DateTime? date;
   final int? weekday, order;
   final bool? visible;
   final bool clearWeekday;
-  const SeasonPrayerPatch({this.docId, this.type, this.nameAr, this.date, this.weekday, this.clearWeekday = false, this.start, this.end, this.placeAr, this.speakerAr, this.topicAr, this.order, this.visible});
+  const SeasonPrayerPatch({this.docId, this.type, this.nameAr, this.date, this.weekday, this.clearWeekday = false, this.start, this.end, this.placeAr, this.speakerAr, this.topicAr, this.seasonKey, this.order, this.visible});
 }
 
 class SeasonWriteContext {
   final String seasonKey;
   final int order;
   final bool isCreate;
-  const SeasonWriteContext({required this.seasonKey, required this.order, required this.isCreate});
+  final bool keepExistingSeasonKey;
+  const SeasonWriteContext({required this.seasonKey, required this.order, required this.isCreate, this.keepExistingSeasonKey = false});
 }
 
 class SeasonPrayerDraft {
-  final String uid, type, nameAr, start, end, placeAr, speakerAr, topicAr;
+  final String uid, type, nameAr, start, end, placeAr, speakerAr, topicAr, seasonKey;
   final String? docId;
   final DateTime? date;
   final int? weekday;
   final int order;
   final bool visible;
 
-  const SeasonPrayerDraft({required this.uid, this.docId, this.type = 'vespers', this.nameAr = '', this.date, this.weekday, this.start = '18:00', this.end = '', this.placeAr = '', this.speakerAr = '', this.topicAr = '', this.order = 0, this.visible = true});
+  const SeasonPrayerDraft({required this.uid, this.docId, this.type = 'vespers', this.nameAr = '', this.date, this.weekday, this.start = '18:00', this.end = '', this.placeAr = '', this.speakerAr = '', this.topicAr = '', this.seasonKey = '', this.order = 0, this.visible = true});
 
   factory SeasonPrayerDraft.fromDoc(String id, Map<String, dynamic> m) {
     final l = Liturgy.fromMap(id, m);
-    return SeasonPrayerDraft(uid: 'doc_$id', docId: id, type: l.type, nameAr: l.nameAr, date: l.date, weekday: l.date == null ? l.weekday : null, start: l.start, end: l.end, placeAr: l.placeAr, speakerAr: l.program.speakerAr, topicAr: l.program.topicAr, order: l.order, visible: l.visible);
+    return SeasonPrayerDraft(uid: 'doc_$id', docId: id, type: l.type, nameAr: l.nameAr, date: l.date, weekday: l.date == null ? l.weekday : null, start: l.start, end: l.end, placeAr: l.placeAr, speakerAr: l.program.speakerAr, topicAr: l.program.topicAr, seasonKey: l.seasonKey ?? '', order: l.order, visible: l.visible);
   }
 
   SeasonPrayerDraft withPatch(SeasonPrayerPatch p) => SeasonPrayerDraft(
     uid: uid, docId: p.docId ?? docId, type: p.type ?? type, nameAr: p.nameAr ?? nameAr,
     date: p.date ?? date, weekday: p.clearWeekday ? null : (p.weekday ?? weekday),
     start: p.start ?? start, end: p.end ?? end, placeAr: p.placeAr ?? placeAr,
-    speakerAr: p.speakerAr ?? speakerAr, topicAr: p.topicAr ?? topicAr, order: p.order ?? order, visible: p.visible ?? visible,
+    speakerAr: p.speakerAr ?? speakerAr, topicAr: p.topicAr ?? topicAr, seasonKey: p.seasonKey ?? seasonKey, order: p.order ?? order, visible: p.visible ?? visible,
   );
 
-  Map<String, dynamic> toFirestoreMap(SeasonWriteContext ctx) => {
-    'type': type, 'nameAr': nameAr.trim(), 'date': date, 'weekday': date != null ? null : weekday,
-    'start': normalizeSeasonHm(start), 'end': end.trim().isEmpty ? '' : normalizeSeasonHm(end),
+  Map<String, dynamic> _editableFields(int order) => {
+    'type': type, 'nameAr': nameAr.trim(), 'start': normalizeSeasonHm(start),
+    'end': end.trim().isEmpty ? '' : normalizeSeasonHm(end),
     'placeAr': placeAr.trim(), 'speakerAr': speakerAr.trim(), 'topicAr': topicAr.trim(),
-    'seasonKey': ctx.seasonKey, 'order': ctx.order, 'visible': visible, 'deletedAt': null, if (ctx.isCreate) 'replacesDay': false,
+    'order': order, 'visible': visible,
   };
+
+  Map<String, dynamic> toFirestoreMap(SeasonWriteContext ctx) => {
+    ..._editableFields(ctx.order),
+    'date': date, 'weekday': date != null ? null : weekday,
+    'seasonKey': ctx.seasonKey, 'deletedAt': null, if (ctx.isCreate) 'replacesDay': false,
+  };
+
+  Map<String, dynamic> diffFirestoreMap(SeasonPrayerDraft orig, SeasonWriteContext ctx) {
+    final prev = orig._editableFields(orig.order), next = _editableFields(ctx.order);
+    final diff = <String, dynamic>{for (final e in next.entries) if (prev[e.key] != e.value) e.key: e.value};
+    if (_dayKey(date) != _dayKey(orig.date) || weekday != orig.weekday) {
+      diff['date'] = date;
+      diff['weekday'] = date != null ? null : weekday;
+    }
+    if (!ctx.keepExistingSeasonKey && orig.seasonKey != ctx.seasonKey) diff['seasonKey'] = ctx.seasonKey;
+    return diff;
+  }
 
   Object _contentKey() => (type, nameAr.trim(), _dayKey(date), weekday, normalizeSeasonHm(start), normalizeSeasonHm(end), placeAr.trim(), speakerAr.trim(), topicAr.trim(), visible);
   bool sameContentAs(SeasonPrayerDraft o) => _contentKey() == o._contentKey();
@@ -143,11 +167,33 @@ bool _hasInvalidEndTime(SeasonPrayerDraft it) {
   return normalizeSeasonHm(it.end) == normalizeSeasonHm(it.start);
 }
 
+String? _validateDraftLengths(SeasonPrayerDraft it) {
+  if (it.nameAr.trim().length > maxSeasonNameLen) return 'spErrTitleLen';
+  if (it.placeAr.trim().length > maxSeasonPlaceLen) return 'spErrPlaceLen';
+  if (it.speakerAr.trim().length > maxSeasonSpeakerLen) return 'spErrSpeakerLen';
+  if (it.topicAr.trim().length > maxSeasonTopicLen) return 'spErrTopicLen';
+  return null;
+}
+
 String? _validateDraftRow(SeasonPrayerDraft it) {
   if (it.nameAr.trim().isEmpty) return 'spErrTitle';
   if (it.date == null && it.weekday == null) return 'spErrDate';
   if (!isValidSeasonHm(it.start)) return 'spErrStart';
   if (_hasInvalidEndTime(it)) return 'spErrEnd';
+  return _validateDraftLengths(it);
+}
+
+int _revivalDayCount(RevivalBulkConfig cfg) {
+  final sc = CairoTime.calendarDate(cfg.startsAt), ec = CairoTime.calendarDate(cfg.endsAt);
+  final days = DateTime.utc(ec.year, ec.month, ec.day).difference(DateTime.utc(sc.year, sc.month, sc.day)).inDays + 1;
+  if (days < 1) return 1;
+  return days > cfg.maxDays ? cfg.maxDays : days;
+}
+
+String? validateRevivalBulkConfig(RevivalBulkConfig cfg) {
+  final prefix = cfg.titlePrefix.trim().isEmpty ? 'صلاة النهضة' : cfg.titlePrefix.trim();
+  if ('$prefix — اليوم ${_revivalDayCount(cfg)}'.length > maxSeasonNameLen) return 'spErrBulkTitleLen';
+  if (cfg.placeAr.trim().length > maxSeasonPlaceLen) return 'spErrBulkPlaceLen';
   return null;
 }
 
@@ -162,35 +208,91 @@ String? _validateDraftRow(SeasonPrayerDraft it) {
 class SeasonProgramBatchRequest {
   final List<SeasonPrayerDraft> initial, current;
   final String seasonKey, idPrefix;
-  const SeasonProgramBatchRequest({required this.initial, required this.current, required this.seasonKey, required this.idPrefix});
+  final DateTime? deletedAt;
+  final SeasonMembershipPolicy membershipPolicy;
+  final Map<String, String> allocatedIds;
+  const SeasonProgramBatchRequest({
+    required this.initial, required this.current, required this.seasonKey, required this.idPrefix,
+    this.deletedAt, this.membershipPolicy = SeasonMembershipPolicy.assignNewKey, this.allocatedIds = const {},
+  });
 }
+
+typedef SeasonProgramBatchPlan = ({
+  Map<(String, String), Map<String, dynamic>> creates,
+  Map<(String, String), Map<String, dynamic>> updates,
+  List<SeasonPrayerDraft> committed,
+  Map<String, String> allocatedIds,
+});
 
 Map<String, SeasonPrayerDraft> _indexByDocId(List<SeasonPrayerDraft> drafts) => {for (final d in drafts) if (d.docId != null) d.docId!: d};
 
-List<(String, String)> _deletedLiturgyRefs(Map<String, SeasonPrayerDraft> initById, List<SeasonPrayerDraft> current) {
+Map<(String, String), Map<String, dynamic>> _softDeletedUpdates(Map<String, SeasonPrayerDraft> initById, List<SeasonPrayerDraft> current, DateTime deletedAt) {
   final kept = current.map((d) => d.docId).whereType<String>().toSet();
-  return [for (final id in initById.keys) if (!kept.contains(id)) ('liturgies', id)];
+  return {for (final id in initById.keys) if (!kept.contains(id)) ('liturgies', id): {'deletedAt': deletedAt}};
 }
 
-bool _needsWrite(SeasonPrayerDraft next, SeasonPrayerDraft? orig) {
-  if (orig == null) return true;
-  if (orig.order != next.order) return true;
-  return !next.sameContentAs(orig);
+void _recordRowWrite(Map<(String, String), Map<String, dynamic>> creates, Map<(String, String), Map<String, dynamic>> updates, SeasonPrayerDraft next, SeasonPrayerDraft? orig, SeasonWriteContext ctx) {
+  final key = ('liturgies', next.docId!);
+  if (orig == null) { creates[key] = next.toFirestoreMap(ctx); return; }
+  final diff = next.diffFirestoreMap(orig, ctx);
+  if (diff.isNotEmpty) updates[key] = diff;
 }
 
-({Map<(String, String), Map<String, dynamic>> updates, List<(String, String)> deletes, List<SeasonPrayerDraft> committed}) buildSeasonProgramBatch(SeasonProgramBatchRequest req) {
+SeasonProgramBatchPlan buildSeasonProgramBatch(SeasonProgramBatchRequest req) {
   final initById = _indexByDocId(req.initial);
-  final deletes = _deletedLiturgyRefs(initById, req.current);
-  final updates = <(String, String), Map<String, dynamic>>{};
+  final updates = _softDeletedUpdates(initById, req.current, req.deletedAt ?? DateTime.now().toUtc());
+  final creates = <(String, String), Map<String, dynamic>>{};
   final committed = <SeasonPrayerDraft>[];
+  final allocated = <String, String>{};
+  final keepKey = req.membershipPolicy == SeasonMembershipPolicy.keepExisting;
   for (var i = 0; i < req.current.length; i++) {
-    final item = req.current[i], order = (i + 1) * 10, id = item.docId ?? '${req.idPrefix}_$i';
+    final item = req.current[i], order = (i + 1) * 10;
+    final id = item.docId ?? req.allocatedIds[item.uid] ?? '${req.idPrefix}_$i';
+    if (item.docId == null) allocated[item.uid] = id;
     final orig = item.docId == null ? null : initById[item.docId!];
-    final next = item.withPatch(SeasonPrayerPatch(docId: id, order: order));
-    if (_needsWrite(next, orig)) updates[('liturgies', id)] = next.toFirestoreMap(SeasonWriteContext(seasonKey: req.seasonKey, order: order, isCreate: orig == null));
+    final nextKey = orig != null && keepKey ? orig.seasonKey : req.seasonKey;
+    final next = item.withPatch(SeasonPrayerPatch(docId: id, order: order, seasonKey: nextKey));
+    _recordRowWrite(creates, updates, next, orig, SeasonWriteContext(seasonKey: req.seasonKey, order: order, isCreate: orig == null, keepExistingSeasonKey: keepKey));
     committed.add(next);
   }
-  return (updates: updates, deletes: deletes, committed: committed);
+  return (creates: creates, updates: updates, committed: committed, allocatedIds: allocated);
+}
+
+class SeasonProgramProgress {
+  final List<SeasonPrayerDraft> initial, drafts;
+  final Map<String, String> allocatedIds;
+  const SeasonProgramProgress({required this.initial, required this.drafts, required this.allocatedIds});
+}
+
+SeasonPrayerDraft _advanceDraftRow(SeasonPrayerDraft d, Map<String, SeasonPrayerDraft> committedById, Set<String> committedIds, Map<String, String> alloc) {
+  final id = d.docId ?? alloc[d.uid];
+  if (id == null || !committedIds.contains(id) || !committedById.containsKey(id)) return d;
+  alloc.remove(d.uid);
+  return committedById[id]!;
+}
+
+List<SeasonPrayerDraft> _advanceInitialRows(List<SeasonPrayerDraft> prevInit, Map<String, SeasonPrayerDraft> committedById, Set<String> committedIds) {
+  final next = <SeasonPrayerDraft>[], seen = <String>{};
+  for (final d in prevInit) {
+    final id = d.docId;
+    if (id != null && committedIds.contains(id)) {
+      if (committedById.containsKey(id)) { next.add(committedById[id]!); seen.add(id); }
+      continue;
+    }
+    next.add(d);
+    if (id != null) seen.add(id);
+  }
+  for (final e in committedById.entries) {
+    if (committedIds.contains(e.key) && !seen.contains(e.key)) next.add(e.value);
+  }
+  return next;
+}
+
+SeasonProgramProgress advanceSeasonProgramProgress(SeasonProgramProgress prev, SeasonProgramBatchPlan plan, Set<String> committedDocIds) {
+  final committedById = _indexByDocId(plan.committed);
+  final nextAlloc = Map<String, String>.of(prev.allocatedIds);
+  final nextDrafts = [for (final d in prev.drafts) _advanceDraftRow(d, committedById, committedDocIds, nextAlloc)];
+  return SeasonProgramProgress(initial: _advanceInitialRows(prev.initial, committedById, committedDocIds), drafts: nextDrafts, allocatedIds: nextAlloc);
 }
 
 bool hasSeasonProgramChanges(List<SeasonPrayerDraft> initial, List<SeasonPrayerDraft> current) {

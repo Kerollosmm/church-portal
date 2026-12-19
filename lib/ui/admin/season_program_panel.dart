@@ -90,12 +90,15 @@ class SeasonProgramPanel extends StatelessWidget {
 
   Future<RevivalBulkConfig?> _showRevivalDialog(BuildContext context, DateTime start, DateTime end) {
     var sTime = '18:30', eTime = '21:00', place = '', prefix = seasonKey == 'kiahk' ? 'تسبحة كيهك' : 'صلاة النهضة', serviceType = seasonKey == 'kiahk' ? 'praise' : 'vespers';
+    String? errKey;
     return showDialog<RevivalBulkConfig>(
       context: context,
       builder: (ctx) => StatefulBuilder(builder: (ctx, setS) => AlertDialog(
         key: const Key('sp-revival-dialog'), title: Text(ctx.tr('spRevivalBtn')),
-        content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
-          TextFormField(key: const Key('sp-rev-prefix'), initialValue: prefix, decoration: InputDecoration(labelText: ctx.tr('spTitlePrefix')), onChanged: (v) => prefix = v),
+        content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          if (errKey != null) _banner(ctx, const Key('sp-rev-error'), ctx.tr(errKey!), ctx.pal.alert),
+          if (errKey != null) const SizedBox(height: 8),
+          TextFormField(key: const Key('sp-rev-prefix'), initialValue: prefix, decoration: InputDecoration(labelText: ctx.tr('spTitlePrefix')), onChanged: (v) { prefix = v; if (errKey != null) setS(() => errKey = null); }),
           const SizedBox(height: 8),
           Row(children: [
             Expanded(child: TextFormField(key: const Key('sp-rev-start'), initialValue: sTime, textDirection: TextDirection.ltr, decoration: InputDecoration(labelText: ctx.tr('spStart'), hintText: '18:30'), onChanged: (v) => sTime = v)),
@@ -103,13 +106,18 @@ class SeasonProgramPanel extends StatelessWidget {
             Expanded(child: TextFormField(key: const Key('sp-rev-end'), initialValue: eTime, textDirection: TextDirection.ltr, decoration: InputDecoration(labelText: ctx.tr('spEnd'), hintText: '21:00'), onChanged: (v) => eTime = v)),
           ]),
           const SizedBox(height: 8),
-          TextFormField(key: const Key('sp-rev-place'), initialValue: place, decoration: InputDecoration(labelText: ctx.tr('spPlace')), onChanged: (v) => place = v),
+          TextFormField(key: const Key('sp-rev-place'), initialValue: place, decoration: InputDecoration(labelText: ctx.tr('spPlace')), onChanged: (v) { place = v; if (errKey != null) setS(() => errKey = null); }),
           const SizedBox(height: 8),
           DropdownButtonFormField<String>(key: const Key('sp-rev-type'), initialValue: serviceType, decoration: InputDecoration(labelText: ctx.tr('spServiceType')), items: [for (final t in const ['vespers', 'praise', 'mass', 'other']) DropdownMenuItem(value: t, child: Text(ctx.tr('spType_$t')))], onChanged: (v) => setS(() => serviceType = v ?? serviceType)),
         ])),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx), child: Text(ctx.tr('cancel'))),
-          FilledButton(key: const Key('sp-rev-submit'), onPressed: () => Navigator.pop(ctx, RevivalBulkConfig(startsAt: start, endsAt: end, startTime: sTime, endTime: eTime, serviceType: serviceType, titlePrefix: prefix, placeAr: place, uidSeed: _nextSeed)), child: Text(ctx.tr('spGenerate'))),
+          FilledButton(key: const Key('sp-rev-submit'), onPressed: () {
+            final cfg = RevivalBulkConfig(startsAt: start, endsAt: end, startTime: sTime, endTime: eTime, serviceType: serviceType, titlePrefix: prefix, placeAr: place, uidSeed: _nextSeed);
+            final err = validateRevivalBulkConfig(cfg);
+            if (err != null) { setS(() => errKey = err); return; }
+            Navigator.pop(ctx, cfg);
+          }, child: Text(ctx.tr('spGenerate'))),
         ],
       )),
     );
