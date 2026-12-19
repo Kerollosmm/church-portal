@@ -46,7 +46,7 @@ class SeasonProgramPanel extends StatelessWidget {
   }
 
   Widget _toolbar(BuildContext context) => Wrap(spacing: 8, runSpacing: 8, children: [
-    FilledButton.tonalIcon(key: const Key('sp-holy-week-btn'), style: FilledButton.styleFrom(minimumSize: const Size(48, 48)), icon: const Icon(Icons.auto_awesome_rounded, size: 18), label: Text(context.tr('spHolyWeekBtn')), onPressed: busy ? null : () => _applyWithGuard(context, buildHolyWeekTemplate(startsAt: startsAt, endsAt: endsAt, fallbackAnchor: now, uidSeed: _nextSeed))),
+    FilledButton.tonalIcon(key: const Key('sp-holy-week-btn'), style: FilledButton.styleFrom(minimumSize: const Size(48, 48)), icon: const Icon(Icons.auto_awesome_rounded, size: 18), label: Text(context.tr('spHolyWeekBtn')), onPressed: busy ? null : () => _applyWithGuard(context, buildHolyWeekTemplate(HolyWeekConfig(startsAt: startsAt, endsAt: endsAt, fallbackAnchor: now, uidSeed: _nextSeed)))),
     OutlinedButton.icon(key: const Key('sp-revival-btn'), style: OutlinedButton.styleFrom(minimumSize: const Size(48, 48)), icon: const Icon(Icons.date_range_rounded, size: 18), label: Text(context.tr('spRevivalBtn')), onPressed: busy ? null : () => _triggerRevival(context)),
     OutlinedButton.icon(key: const Key('sp-add-btn'), style: OutlinedButton.styleFrom(minimumSize: const Size(48, 48)), icon: const Icon(Icons.add_rounded, size: 18), label: Text(context.tr('spAddPrayer')), onPressed: busy ? null : () { final c = CairoTime.calendarDate(startsAt ?? now); onChanged([...items, SeasonPrayerDraft(uid: 'add_$_nextSeed', date: CairoTime.at(c.year, c.month, c.day), start: '18:00', order: (items.length + 1) * 10)]); }),
   ]);
@@ -121,7 +121,7 @@ class SeasonProgramPanel extends StatelessWidget {
   Future<void> _pickDate(BuildContext context, int i) async {
     final c = CairoTime.calendarDate(items[i].date ?? startsAt ?? now);
     final picked = await showDatePicker(context: context, initialDate: DateTime(c.year, c.month, c.day), firstDate: DateTime(2020), lastDate: DateTime(2040));
-    if (picked != null) _updateRow(i, items[i].copyWith(date: CairoTime.at(picked.year, picked.month, picked.day), clearWeekday: true));
+    if (picked != null) _updateRow(i, items[i].withPatch(SeasonPrayerPatch(date: CairoTime.at(picked.year, picked.month, picked.day), clearWeekday: true)));
   }
 
   Widget _rowCard(BuildContext context, int i, bool wide) {
@@ -133,12 +133,12 @@ class SeasonProgramPanel extends StatelessWidget {
       IconButton(key: Key('sp-down-$i'), tooltip: context.tr('moveDown'), icon: const Icon(Icons.arrow_downward_rounded, size: 18), onPressed: busy || i == items.length - 1 ? null : () => _moveRow(i, i + 1)),
       IconButton(key: Key('sp-del-$i'), tooltip: context.tr('delete'), icon: Icon(Icons.delete_outline_rounded, size: 18, color: context.pal.alert), onPressed: busy ? null : () => onChanged(reindexSeasonDrafts(List.of(items)..removeAt(i)))),
     ]);
-    final nameF = _input('sp-name-${d.uid}', d.nameAr, context.tr('spPrayerName'), (v) => _updateRow(i, d.copyWith(nameAr: v)));
-    final startF = _input('sp-start-${d.uid}', d.start, context.tr('spStart'), (v) => _updateRow(i, d.copyWith(start: v)), ltr: true, hint: '18:30');
-    final endF = _input('sp-end-${d.uid}', d.end, context.tr('spEnd'), (v) => _updateRow(i, d.copyWith(end: v)), ltr: true, hint: '21:00');
-    final placeF = _input('sp-place-${d.uid}', d.placeAr, context.tr('spPlace'), (v) => _updateRow(i, d.copyWith(placeAr: v)));
-    final speakerF = _input('sp-speaker-${d.uid}', d.speakerAr, context.tr('spSpeaker'), (v) => _updateRow(i, d.copyWith(speakerAr: v)));
-    final topicF = _input('sp-topic-${d.uid}', d.topicAr, context.tr('spTopic'), (v) => _updateRow(i, d.copyWith(topicAr: v)));
+    final nameF = _input('sp-name-${d.uid}', d.nameAr, context.tr('spPrayerName'), (v) => _updateRow(i, d.withPatch(SeasonPrayerPatch(nameAr: v))));
+    final startF = _input('sp-start-${d.uid}', d.start, context.tr('spStart'), (v) => _updateRow(i, d.withPatch(SeasonPrayerPatch(start: v))), ltr: true, hint: '18:30');
+    final endF = _input('sp-end-${d.uid}', d.end, context.tr('spEnd'), (v) => _updateRow(i, d.withPatch(SeasonPrayerPatch(end: v))), ltr: true, hint: '21:00');
+    final placeF = _input('sp-place-${d.uid}', d.placeAr, context.tr('spPlace'), (v) => _updateRow(i, d.withPatch(SeasonPrayerPatch(placeAr: v))));
+    final speakerF = _input('sp-speaker-${d.uid}', d.speakerAr, context.tr('spSpeaker'), (v) => _updateRow(i, d.withPatch(SeasonPrayerPatch(speakerAr: v))));
+    final topicF = _input('sp-topic-${d.uid}', d.topicAr, context.tr('spTopic'), (v) => _updateRow(i, d.withPatch(SeasonPrayerPatch(topicAr: v))));
     return Container(
       key: Key('sp-row-${d.uid}'), margin: const EdgeInsets.only(bottom: 10), padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(color: context.pal.surfaceAlt, borderRadius: BorderRadius.circular(10), border: Border.all(color: context.pal.controlBorder.withValues(alpha: 0.4))),

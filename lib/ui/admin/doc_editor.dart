@@ -722,7 +722,7 @@ class DocEditorState extends State<DocEditor> {
 
   List<AdminDoc> _stagedSeasonServices(String key) => [
     for (final d in widget.linkedServices) if (!isSoftDeleted(d.data) && d.data['seasonKey'] != key) d,
-    for (var i = 0; i < _wsProgramDrafts.length; i++) AdminDoc(_wsProgramDrafts[i].docId ?? _wsProgramDrafts[i].uid, _wsProgramDrafts[i].toFirestoreMap(key, order: (i + 1) * 10, isCreate: _wsProgramDrafts[i].docId == null)),
+    for (var i = 0; i < _wsProgramDrafts.length; i++) AdminDoc(_wsProgramDrafts[i].docId ?? _wsProgramDrafts[i].uid, _wsProgramDrafts[i].toFirestoreMap(SeasonWriteContext(seasonKey: key, order: (i + 1) * 10, isCreate: _wsProgramDrafts[i].docId == null))),
   ];
 
   void _applySeasonWorkspaceDefaults(String key) {
@@ -2060,7 +2060,7 @@ class DocEditorState extends State<DocEditor> {
         _wsInitialOptions = Set.of(_wsOptions);
         _wsInitialLiveUrl = _wsLiveUrl?.text.trim() ?? '';
         if (_seasonProgramDirty) {
-          final plan = buildSeasonProgramBatch(initial: _wsProgramInitial, current: _wsProgramDrafts, seasonKey: draft.key, idPrefix: 'sp_${targetId}_${_wsNow().millisecondsSinceEpoch}');
+          final plan = buildSeasonProgramBatch(SeasonProgramBatchRequest(initial: _wsProgramInitial, current: _wsProgramDrafts, seasonKey: draft.key, idPrefix: 'sp_${targetId}_${_wsNow().millisecondsSinceEpoch}'));
           await batchWriteChunked(widget.repo!, updates: plan.updates, deletes: plan.deletes);
           _wsProgramInitial = plan.committed;
           _wsProgramDrafts = List.of(plan.committed);
