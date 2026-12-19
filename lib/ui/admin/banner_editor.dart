@@ -104,6 +104,7 @@ class _BannerScreenState extends State<BannerScreen> {
         required reverting,
         required onRevert,
         required onSave,
+        required onClean,
       }) =>
           BannerEditor(
         key: editorKey,
@@ -115,6 +116,7 @@ class _BannerScreenState extends State<BannerScreen> {
         reverting: reverting,
         onRevert: onRevert,
         onSave: onSave,
+        onClean: onClean,
         onOpen: widget.onOpen,
         targets: _targets,
       ),
@@ -132,6 +134,7 @@ class BannerEditor extends StatefulWidget {
   final bool canRevert;
   final bool reverting;
   final VoidCallback? onRevert;
+  final VoidCallback? onClean;
   final void Function(String sectionId)? onOpen;
   final List<LinkTarget>? targets;
 
@@ -145,6 +148,7 @@ class BannerEditor extends StatefulWidget {
     this.canRevert = false,
     this.reverting = false,
     this.onRevert,
+    this.onClean,
     this.onOpen,
     this.targets,
   });
@@ -193,13 +197,24 @@ class BannerEditorState extends State<BannerEditor> implements FeaturesDomainEdi
   bool _computeDirty(FeatureSettings current) =>
       !sameValue(_collectFrom(current).toMap(), _savedBaseline.toMap());
 
-  void _set(FeatureSettings next) => setState(() {
-        _f = next;
-        _dirty = _computeDirty(next);
-      });
+  void _set(FeatureSettings next) {
+    final wasDirty = _dirty;
+    setState(() {
+      _f = next;
+      _dirty = _computeDirty(next);
+    });
+    if (wasDirty && !_dirty && !_saving) {
+      widget.onClean?.call();
+    }
+  }
 
   void _onTextChanged(String _) {
-    setState(() => _dirty = _computeDirty(_f));
+    final nextDirty = _computeDirty(_f);
+    final becameClean = _dirty && !nextDirty;
+    setState(() => _dirty = nextDirty);
+    if (becameClean && !_saving) {
+      widget.onClean?.call();
+    }
   }
 
   List<LinkTarget> get _linkTargets => widget.targets ?? builtInLinkTargets;
@@ -264,6 +279,8 @@ class BannerEditorState extends State<BannerEditor> implements FeaturesDomainEdi
         if (_pendingReset) {
           _pendingReset = false;
           _resetForm();
+        } else if (!_dirty) {
+          widget.onClean?.call();
         }
       }
     }
@@ -281,6 +298,7 @@ class BannerEditorState extends State<BannerEditor> implements FeaturesDomainEdi
       _bannerLink.text = _savedBaseline.bannerLink;
       _dirty = false;
     });
+    widget.onClean?.call();
   }
 
   Future<void> _cancelEdits() async {

@@ -1123,6 +1123,9 @@ class _ChurchInfoScreenState extends State<ChurchInfoScreen> {
                 allowCreate: doc == null,
                 revision: revision,
               ),
+              onClean: () {
+                if (mounted) setState(() {});
+              },
             ),
           ),
         ]);
