@@ -3,11 +3,12 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import '../config/app_config.dart';
 import '../domain/media.dart';
 
+const _webSchemes = {'http', 'https'};
+
 String? _currentWebOrigin() {
   if (!kIsWeb) return null;
   final base = Uri.base;
-  if (!base.hasScheme || (base.scheme != 'http' && base.scheme != 'https')) return null;
-  return base.origin;
+  return _webSchemes.contains(base.scheme) ? base.origin : null;
 }
 
 /// Resolves relative `/media/...` (or `media/...`) paths and known site-host
