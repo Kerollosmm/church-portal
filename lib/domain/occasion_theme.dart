@@ -717,18 +717,18 @@ class ThemePresets {
       goldText: 0xFFC9BCA6, // the gold dimmed to ashen parchment
       script: 0xFFE07468, // crimson, lifted just enough to read on black
     ),
-    // Festive Easter red and bright gold on a luminous ivory.
+    // Luminous ivory/white, radiant gold, and festive Easter crimson-red.
     resurrection: const ThemePalette(
-      primary: 0xFFA3121A,
+      primary: 0xFFA81218, // festive crimson-red
       onPrimary: 0xFFFFFFFF,
-      onPrimaryAccent: 0xFFFFD877,
-      background: 0xFFFFFAEC,
-      surface: 0xFFFFFDF7,
-      surfaceAlt: 0xFFFBEDCB,
-      ink: 0xFF2E1A0E,
-      muted: 0xFF5E4326,
-      goldText: 0xFF755000,
-      script: 0xFFB0151E,
+      onPrimaryAccent: 0xFFFFE082, // radiant gold on crimson (also drives decorative gold)
+      background: 0xFFFDFCF9, // luminous ivory
+      surface: 0xFFFFFFFF, // crisp pure white
+      surfaceAlt: 0xFFFFF7E0, // warm golden-white highlight
+      ink: 0xFF1F1715, // crisp high-contrast ink
+      muted: 0xFF56443D, // warm charcoal-umber secondary ink
+      goldText: 0xFF7A5600, // deepened gold-ochre (>= 4.5:1 on white, texture & verse scrim)
+      script: 0xFFB21818, // festive crimson calligraphic accent
     ),
     // Night blue and star gold on snow white.
     nativity: const ThemePalette(
