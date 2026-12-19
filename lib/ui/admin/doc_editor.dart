@@ -202,6 +202,11 @@ class DocEditor extends StatefulWidget {
   /// Optional clock override for deterministic Season Workspace tests.
   final DateTime Function()? now;
 
+  /// Optional callback invoked whenever the editor transitions back to clean
+  /// (`_dirty == false` while not saving) so a parent live-stream wrapper can
+  /// immediately reconcile any deferred remote snapshot.
+  final VoidCallback? onClean;
+
   const DocEditor({
     super.key,
     required this.title,
@@ -240,6 +245,7 @@ class DocEditor extends StatefulWidget {
     this.previewPageSlugs,
     this.previewCategorySlugs,
     this.now,
+    this.onClean,
   });
 
   @override
@@ -987,6 +993,7 @@ class DocEditorState extends State<DocEditor> {
         nextCanCopy != _lastCanCopyWhatsApp ||
         _showErrorSummary ||
         _saveError != null) {
+      final becameClean = _dirty && !nextDirty;
       setState(() {
         _dirty = nextDirty;
         _lastCanCopyWhatsApp = nextCanCopy;
@@ -995,6 +1002,9 @@ class DocEditorState extends State<DocEditor> {
           _showErrorSummary = false;
         }
       });
+      if (becameClean && !_saving) {
+        widget.onClean?.call();
+      }
     }
   }
 
@@ -1938,6 +1948,7 @@ class DocEditorState extends State<DocEditor> {
     if (payload.isEmpty && !_hasPendingUploads && !_seasonWorkspaceDirty) {
       targetMessenger()?.showSnackBar(SnackBar(content: Text(context.tr('noChanges'))));
       setState(() => _dirty = false);
+      widget.onClean?.call();
       if (willPop()) nav.pop();
       return true;
     }
@@ -2275,6 +2286,8 @@ class DocEditorState extends State<DocEditor> {
       if (_pendingReset) {
         _pendingReset = false;
         _resetToInitial();
+      } else if (!_dirty) {
+        widget.onClean?.call();
       }
       // The admin may have closed the editor while the write was pending:
       // only pop if this editor is still the top route.
@@ -2547,6 +2560,7 @@ class DocEditorState extends State<DocEditor> {
       _initializing = false;
     }
     setState(() => _dirty = false);
+    widget.onClean?.call();
   }
 
   Future<void> _handleCancel() async {

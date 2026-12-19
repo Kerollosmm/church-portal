@@ -8,7 +8,7 @@ import 'admin_stream_error.dart';
 import 'admin_strings.dart';
 import 'admin_validators.dart';
 import 'confirm_named.dart';
-import 'features_editor.dart' show featuresSaveWrites;
+import 'features_editor.dart' show featuresSaveWrites, normalizeFeaturesForSave;
 import 'save_diff.dart';
 
 /// Interface implemented by editors hosted inside [FeaturesDocShell].
@@ -40,6 +40,7 @@ class FeaturesDocShell<S extends State<StatefulWidget>> extends StatefulWidget {
     required bool reverting,
     required VoidCallback? onRevert,
     required Future<void> Function(FeatureSettings f) onSave,
+    required VoidCallback onClean,
   }) builder;
 
   const FeaturesDocShell({
@@ -255,6 +256,10 @@ class _FeaturesDocShellState<S extends State<StatefulWidget>> extends State<Feat
     }
   }
 
+  void _handleEditorClean() {
+    if (mounted) setState(() {});
+  }
+
   void _retry() {
     setState(() {
       _stream = widget.repo.watchDoc('settings/features');
@@ -293,7 +298,11 @@ class _FeaturesDocShellState<S extends State<StatefulWidget>> extends State<Feat
         final dirty = editor?.dirty ?? false;
         final echo = _loaded &&
             editor != null &&
-            isEchoOfEditor(_shown?.data ?? const {}, latest?.data, editor.collect().toMap());
+            isEchoOfEditor(
+              _shown?.data ?? const {},
+              latest?.data,
+              normalizeFeaturesForSave(editor.collect()).toMap(),
+            );
         if (changed && (!dirty && !saving && !_reverting || echo)) {
           if (_loaded && !echo) {
             _editorKey = GlobalKey<S>();
@@ -333,6 +342,7 @@ class _FeaturesDocShellState<S extends State<StatefulWidget>> extends State<Feat
               reverting: _reverting,
               onRevert: _canRevert ? _handleRevert : null,
               onSave: (f) => _saveFeatures(f, doc),
+              onClean: _handleEditorClean,
             ),
           ),
         ]);

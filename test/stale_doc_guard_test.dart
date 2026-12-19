@@ -4,13 +4,18 @@ import 'package:church_portal/core/theme.dart';
 import 'package:church_portal/data/admin_repository.dart';
 import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/domain/contact_categories.dart';
+import 'package:church_portal/domain/features.dart';
 import 'package:church_portal/domain/revisions.dart';
 import 'package:church_portal/ui/admin/admin_schema.dart';
+import 'package:church_portal/ui/admin/admin_screens.dart';
 import 'package:church_portal/ui/admin/admin_strings.dart';
 import 'package:church_portal/ui/admin/admin_validators.dart';
+import 'package:church_portal/ui/admin/appearance_editor.dart';
+import 'package:church_portal/ui/admin/banner_editor.dart';
 import 'package:church_portal/ui/admin/collection_list.dart';
 import 'package:church_portal/ui/admin/contact_admin.dart';
 import 'package:church_portal/ui/admin/doc_editor.dart';
+import 'package:church_portal/ui/admin/features_editor.dart';
 import 'package:church_portal/ui/admin/notifications_admin.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -230,6 +235,9 @@ class _LiveAdminBackend extends AdminBackend {
   final _docControllers = <String, StreamController<AdminDoc?>>{};
   final _colControllers = <String, StreamController<List<AdminDoc>>>{};
   int _seq = 0;
+  Completer<void>? readbackGate;
+  bool timeoutReadback = false;
+  bool emitSnapshotDuringSave = true;
 
   _LiveAdminBackend({
     Map<String, List<AdminDoc>>? initialCollections,
@@ -347,6 +355,44 @@ class _LiveAdminBackend extends AdminBackend {
       for (final p in paths) p: docs[p] == null ? null : Map<String, dynamic>.from(docs[p]!),
     };
     await saveDocs(plan(current));
+  }
+
+  @override
+  Future<SaveFreshResult> saveFreshWithRevision(
+    String path,
+    List<Map<String, dynamic>> chunks, {
+    required DateTime? expectedUpdatedAt,
+    bool allowCreate = false,
+    AdminRevision? revision,
+  }) async {
+    if (chunks.isEmpty) {
+      return (updatedAt: expectedUpdatedAt, savedRevision: null);
+    }
+    final current = docs[path];
+    final creating = current == null && allowCreate && expectedUpdatedAt == null;
+    if (!creating && isStaleDoc(current, expectedExists: true, expectedUpdatedAt: expectedUpdatedAt)) {
+      throw StaleDocumentException(path);
+    }
+    final nextTime = _nextTime();
+    final merged = <String, dynamic>{...?current};
+    for (final chunk in chunks) {
+      docSaves.add((path: path, data: Map<String, dynamic>.from(chunk)));
+      merged.addAll(chunk);
+    }
+    merged['updatedAt'] = nextTime;
+    merged['updatedBy'] = actor;
+    docs[path] = merged;
+    if (emitSnapshotDuringSave) {
+      _docControllers[path]?.add(AdminDoc(path.split('/').last, Map<String, dynamic>.from(merged)));
+    }
+    final gate = readbackGate;
+    if (gate != null) {
+      await gate.future;
+    }
+    if (timeoutReadback) {
+      return (updatedAt: null, savedRevision: null);
+    }
+    return (updatedAt: nextTime, savedRevision: null);
   }
 
   @override
@@ -1075,6 +1121,250 @@ void main() {
         'reminderDefaultLead': 15,
         'reminderLeads': [0, 15, 60, 1440],
       });
+    });
+  });
+
+  group('Admin settings screens onClean & themeColors echo guard', () {
+    Future<void> discardEdits(WidgetTester tester) async {
+      await tester.tap(find.byKey(const ValueKey('unsaved-bar-cancel')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('discard-confirm')));
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> enterLowContrastPrimary(WidgetTester tester) async {
+      await tester.ensureVisible(find.byKey(const ValueKey('occasions-colors')));
+      await tester.tap(find.byKey(const ValueKey('occasions-colors')));
+      await tester.pumpAndSettle();
+      final primaryField = find.byKey(const ValueKey('occasions-hex-primary'));
+      await tester.ensureVisible(primaryField);
+      // Light grey (#EEEEEE) on light background fails contrast and is auto-darkened by withReadableCustom().
+      await tester.enterText(primaryField, '#EEEEEE');
+      await tester.pump();
+    }
+
+    testWidgets('FeaturesScreen: Cancel clears updatedElsewhere and loads remote features + heroImageUrl',
+        (tester) async {
+      tester.view.physicalSize = const Size(1000, 4000);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final t0 = DateTime.utc(2026, 11, 10, 12, 0);
+      final t1 = DateTime.utc(2026, 11, 10, 12, 5);
+      final backend = _LiveAdminBackend(initialDocs: {
+        'settings/features': {'heroTitleAr': 'عنوان قديم', 'updatedAt': t0},
+        'settings/church': {'heroImageUrl': 'https://example.com/old.jpg', 'updatedAt': t0},
+      });
+      addTearDown(backend.dispose);
+
+      await tester.pumpWidget(_app(FeaturesScreen(repo: backend)));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byKey(const ValueKey('features-heroTitleAr')), 'مسودة محلية');
+      await tester.pump();
+
+      backend.emitRemoteDoc('settings/features', {'heroTitleAr': 'عنوان من مشرف آخر', 'updatedAt': t1}, stamp: false);
+      backend.emitRemoteDoc(
+        'settings/church',
+        {'heroImageUrl': 'https://example.com/remote.jpg', 'updatedAt': t1},
+        stamp: false,
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byType(MaterialBanner), findsOneWidget);
+      expect(find.text(adminStrings['updatedElsewhere']![1]), findsOneWidget);
+
+      await discardEdits(tester);
+
+      expect(find.byType(MaterialBanner), findsNothing);
+      final titleField = tester.widget<TextFormField>(find.byKey(const ValueKey('features-heroTitleAr')));
+      final heroField = tester.widget<TextFormField>(find.byKey(const ValueKey('features-heroImageUrl')));
+      expect(titleField.controller?.text, 'عنوان من مشرف آخر');
+      expect(heroField.controller?.text, 'https://example.com/remote.jpg');
+    });
+
+    testWidgets('BannerScreen: Cancel clears updatedElsewhere and loads remote banner', (tester) async {
+      final t0 = DateTime.utc(2026, 11, 10, 12, 0);
+      final t1 = DateTime.utc(2026, 11, 10, 12, 5);
+      final backend = _LiveAdminBackend(initialDocs: {
+        'settings/features': {'bannerAr': 'إعلان قديم', 'updatedAt': t0},
+      });
+      addTearDown(backend.dispose);
+
+      await tester.pumpWidget(_app(BannerScreen(repo: backend)));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byKey(const ValueKey('features-bannerAr')), 'إعلان محلي');
+      await tester.pump();
+
+      backend.emitRemoteDoc('settings/features', {'bannerAr': 'إعلان من مشرف آخر', 'updatedAt': t1}, stamp: false);
+      await tester.pumpAndSettle();
+      expect(find.byType(MaterialBanner), findsOneWidget);
+
+      await discardEdits(tester);
+
+      expect(find.byType(MaterialBanner), findsNothing);
+      final field = tester.widget<TextFormField>(find.byKey(const ValueKey('features-bannerAr')));
+      expect(field.controller?.text, 'إعلان من مشرف آخر');
+    });
+
+    testWidgets('AppearanceScreen: Cancel clears updatedElsewhere and loads remote theme', (tester) async {
+      final t0 = DateTime.utc(2026, 11, 10, 12, 0);
+      final t1 = DateTime.utc(2026, 11, 10, 12, 5);
+      final backend = _LiveAdminBackend(initialDocs: {
+        'settings/features': {'theme': ThemePresets.goldenHour, 'updatedAt': t0},
+      });
+      addTearDown(backend.dispose);
+
+      await tester.pumpWidget(_app(AppearanceScreen(repo: backend)));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('theme-${ThemePresets.nativity}')));
+      await tester.pump();
+
+      backend.emitRemoteDoc('settings/features', {'theme': ThemePresets.resurrection, 'updatedAt': t1}, stamp: false);
+      await tester.pumpAndSettle();
+      expect(find.byType(MaterialBanner), findsOneWidget);
+
+      await discardEdits(tester);
+
+      expect(find.byType(MaterialBanner), findsNothing);
+      final state = tester.state<AppearanceEditorState>(find.byType(AppearanceEditor));
+      expect(state.collect().theme, ThemePresets.resurrection);
+    });
+
+    testWidgets('ChurchInfoScreen: Cancel clears updatedElsewhere and loads remote church doc', (tester) async {
+      final t0 = DateTime.utc(2026, 11, 10, 12, 0);
+      final t1 = DateTime.utc(2026, 11, 10, 12, 5);
+      final backend = _LiveAdminBackend(initialDocs: {
+        'settings/church': {
+          'nameAr': 'اسم قديم',
+          'nameEn': 'Old Name',
+          'addressAr': 'العنوان',
+          'addressEn': 'Address',
+          'updatedAt': t0,
+        },
+        'settings/features': {'englishEnabled': true, 'updatedAt': t0},
+      });
+      addTearDown(backend.dispose);
+
+      await tester.pumpWidget(_app(ChurchInfoScreen(repo: backend, doc: churchInfoDoc)));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byKey(const ValueKey('field-nameAr')), 'تعديل محلي');
+      await tester.pump();
+
+      backend.emitRemoteDoc('settings/church', {
+        'nameAr': 'اسم من مشرف آخر',
+        'nameEn': 'Remote Name',
+        'addressAr': 'العنوان',
+        'addressEn': 'Address',
+        'updatedAt': t1,
+      }, stamp: false);
+      await tester.pumpAndSettle();
+      expect(find.byType(MaterialBanner), findsOneWidget);
+
+      await discardEdits(tester);
+
+      expect(find.byType(MaterialBanner), findsNothing);
+      final field = tester.widget<TextFormField>(find.byKey(const ValueKey('field-nameAr')));
+      expect(field.controller?.text, 'اسم من مشرف آخر');
+    });
+
+    testWidgets('AppearanceScreen: saving auto-corrected colors with live snapshot during readback does not flash banner',
+        (tester) async {
+      tester.view.physicalSize = const Size(1000, 4000);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final t0 = DateTime.utc(2026, 11, 10, 12, 0);
+      final gate = Completer<void>();
+      final backend = _LiveAdminBackend(initialDocs: {
+        'settings/features': {'theme': ThemePresets.goldenHour, 'updatedAt': t0},
+      })
+        ..readbackGate = gate;
+      addTearDown(backend.dispose);
+
+      await tester.pumpWidget(_app(AppearanceScreen(repo: backend)));
+      await tester.pumpAndSettle();
+      final stateBefore = tester.state<AppearanceEditorState>(find.byType(AppearanceEditor));
+
+      await enterLowContrastPrimary(tester);
+      await tester.tap(find.byKey(const Key('features-save')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+      // Pump while _getServerDocs readback is still in flight after live snapshot arrived.
+      await tester.pump();
+      await tester.pump();
+
+      expect(find.byType(MaterialBanner), findsNothing);
+
+      gate.complete();
+      await tester.pumpAndSettle();
+
+      expect(find.byType(MaterialBanner), findsNothing);
+      final stateAfter = tester.state<AppearanceEditorState>(find.byType(AppearanceEditor));
+      expect(identical(stateBefore, stateAfter), isTrue);
+      expect(stateAfter.dirty, isFalse);
+      final stored = FeatureSettings.fromMap(backend.docs['settings/features']);
+      expect(stateAfter.collect().occasions.colorsToMap(), stored.occasions.colorsToMap());
+    });
+
+    testWidgets('AppearanceScreen: saving auto-corrected colors on readback timeout does not stick banner or remount',
+        (tester) async {
+      tester.view.physicalSize = const Size(1000, 4000);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final t0 = DateTime.utc(2026, 11, 10, 12, 0);
+      final backend = _LiveAdminBackend(initialDocs: {
+        'settings/features': {'theme': ThemePresets.goldenHour, 'updatedAt': t0},
+      })
+        ..timeoutReadback = true
+        ..emitSnapshotDuringSave = false;
+      addTearDown(backend.dispose);
+
+      await tester.pumpWidget(_app(AppearanceScreen(repo: backend)));
+      await tester.pumpAndSettle();
+      final stateBefore = tester.state<AppearanceEditorState>(find.byType(AppearanceEditor));
+
+      await enterLowContrastPrimary(tester);
+      await tester.tap(find.byKey(const Key('features-save')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('confirm-ok')));
+      await tester.pumpAndSettle();
+
+      // Now the live snapshot with the server-assigned updatedAt arrives after readback timed out.
+      backend.emitRemoteDoc('settings/features', backend.docs['settings/features'], stamp: false);
+      await tester.pumpAndSettle();
+
+      expect(find.byType(MaterialBanner), findsNothing);
+      final stateAfter = tester.state<AppearanceEditorState>(find.byType(AppearanceEditor));
+      expect(identical(stateBefore, stateAfter), isTrue);
+      expect(stateAfter.dirty, isFalse);
+    });
+
+    testWidgets('AppearanceScreen: genuine concurrent edit while dirty still shows updatedElsewhere', (tester) async {
+      final t0 = DateTime.utc(2026, 11, 10, 12, 0);
+      final t1 = DateTime.utc(2026, 11, 10, 12, 5);
+      final backend = _LiveAdminBackend(initialDocs: {
+        'settings/features': {'theme': ThemePresets.goldenHour, 'updatedAt': t0},
+      });
+      addTearDown(backend.dispose);
+
+      await tester.pumpWidget(_app(AppearanceScreen(repo: backend)));
+      await tester.pumpAndSettle();
+
+      // Local admin edits theme to nativity.
+      await tester.tap(find.byKey(const ValueKey('theme-${ThemePresets.nativity}')));
+      await tester.pump();
+
+      // Another admin concurrently edits theme to resurrection.
+      backend.emitRemoteDoc('settings/features', {'theme': ThemePresets.resurrection, 'updatedAt': t1}, stamp: false);
+      await tester.pumpAndSettle();
+
+      expect(find.byType(MaterialBanner), findsOneWidget);
+      expect(find.text(adminStrings['updatedElsewhere']![1]), findsOneWidget);
     });
   });
 }

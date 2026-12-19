@@ -10,6 +10,7 @@ import 'admin_strings.dart';
 import 'admin_validators.dart';
 import 'confirm_named.dart';
 import 'features_doc_shell.dart';
+import 'features_editor.dart' show normalizeFeaturesForSave;
 import 'occasion_editor.dart';
 import 'save_diff.dart';
 import 'screen_header.dart';
@@ -47,6 +48,7 @@ class AppearanceScreen extends StatelessWidget {
         required reverting,
         required onRevert,
         required onSave,
+        required onClean,
       }) =>
           AppearanceEditor(
         key: editorKey,
@@ -59,6 +61,7 @@ class AppearanceScreen extends StatelessWidget {
         reverting: reverting,
         onRevert: onRevert,
         onSave: onSave,
+        onClean: onClean,
       ),
     );
   }
@@ -75,6 +78,7 @@ class AppearanceEditor extends StatefulWidget {
   final bool canRevert;
   final bool reverting;
   final VoidCallback? onRevert;
+  final VoidCallback? onClean;
 
   const AppearanceEditor({
     super.key,
@@ -87,6 +91,7 @@ class AppearanceEditor extends StatefulWidget {
     this.canRevert = false,
     this.reverting = false,
     this.onRevert,
+    this.onClean,
   });
 
   @override
@@ -114,10 +119,16 @@ class AppearanceEditorState extends State<AppearanceEditor> implements FeaturesD
   bool _computeDirty(FeatureSettings current) =>
       !sameValue(current.toMap(), _savedBaseline.toMap());
 
-  void _set(FeatureSettings next) => setState(() {
-        _f = next;
-        _dirty = _computeDirty(next);
-      });
+  void _set(FeatureSettings next) {
+    final wasDirty = _dirty;
+    setState(() {
+      _f = next;
+      _dirty = _computeDirty(next);
+    });
+    if (wasDirty && !_dirty && !_saving) {
+      widget.onClean?.call();
+    }
+  }
 
   Future<void> _save() async {
     if (_saving) return;
@@ -140,11 +151,12 @@ class AppearanceEditorState extends State<AppearanceEditor> implements FeaturesD
     setState(() => _saving = true);
     try {
       await widget.onSave(collected);
+      final saved = normalizeFeaturesForSave(collected);
       messenger.showSnackBar(SnackBar(content: Text(ok)));
       if (mounted) {
         setState(() {
-          _f = collected;
-          _savedBaseline = collected;
+          _f = saved;
+          _savedBaseline = saved;
           _dirty = false;
         });
       }
@@ -156,6 +168,8 @@ class AppearanceEditorState extends State<AppearanceEditor> implements FeaturesD
         if (_pendingReset) {
           _pendingReset = false;
           _resetForm();
+        } else if (!_dirty) {
+          widget.onClean?.call();
         }
       }
     }
@@ -171,6 +185,7 @@ class AppearanceEditorState extends State<AppearanceEditor> implements FeaturesD
       _resetGen++;
       _dirty = false;
     });
+    widget.onClean?.call();
   }
 
   Future<void> _cancelEdits() async {
