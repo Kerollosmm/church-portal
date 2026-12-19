@@ -55,13 +55,13 @@ const _renamedCategory = CustomCategory(id: 'c-renamed', slug: 'new-cat', nameAr
 final _allRawPages = [_livePage, _hiddenPage, _futurePage, _expiredPage, _renamedPage];
 const _allRawCategories = [_liveCategory, _hiddenCategory, _renamedCategory];
 
-Alert _alert(String id, String? link, {bool active = true, DateTime? startsAt, DateTime? endsAt}) => Alert(
+Alert _alert(String id, String? link, {DateTime? startsAt, DateTime? endsAt}) => Alert(
       id: id,
       titleAr: 'إعلان $id',
       titleEn: 'Alert $id',
       bodyAr: 'تفاصيل $id',
       bodyEn: 'Body $id',
-      active: active,
+      active: endsAt == null,
       startsAt: startsAt,
       endsAt: endsAt,
       link: link,
@@ -416,12 +416,12 @@ void main() {
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.reset);
       final items = [
-        _alert('active-live', '/page/live-page', active: true),
-        _alert('active-dead', '/page/hidden-page', active: true),
-        _alert('upcoming-dead', '/section/deleted-cat', active: true, startsAt: CairoTime.at(2026, 7, 1)),
-        _alert('past-expired', '/page/expired-page', active: false, endsAt: CairoTime.at(2026, 6, 1)),
-        _alert('past-live-cat', '/section/live-cat', active: false, endsAt: CairoTime.at(2026, 6, 1)),
-        _alert('past-ext', 'https://example.org/archive', active: false, endsAt: CairoTime.at(2026, 6, 1)),
+        _alert('active-live', '/page/live-page'),
+        _alert('active-dead', '/page/hidden-page'),
+        _alert('upcoming-dead', '/section/deleted-cat', startsAt: CairoTime.at(2026, 7, 1)),
+        _alert('past-expired', '/page/expired-page', endsAt: CairoTime.at(2026, 6, 1)),
+        _alert('past-live-cat', '/section/live-cat', endsAt: CairoTime.at(2026, 6, 1)),
+        _alert('past-ext', 'https://example.org/archive', endsAt: CairoTime.at(2026, 6, 1)),
       ];
       await _pumpRouted(
         tester,
@@ -464,8 +464,8 @@ void main() {
         const NewsPage(),
         scroll: false,
         repo: _NewsRepo([
-          _alert('n1', '/news', active: true),
-          _alert('n2', 'https://example.org', active: false, endsAt: CairoTime.at(2026, 6, 1)),
+          _alert('n1', '/news'),
+          _alert('n2', 'https://example.org', endsAt: CairoTime.at(2026, 6, 1)),
         ]),
         overrides: [
           customPagesProvider.overrideWith((ref) {
