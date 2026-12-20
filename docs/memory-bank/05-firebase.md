@@ -271,30 +271,42 @@ App target settings:
   `addressCountry` and `url` are hard-coded in the test; `image` is not checked. If the church's facts change, update
   the seed, `web/index.html` and the hard-coded test values together.
 - Headers: `**` → `Cache-Control: no-cache` (HTML and unhashed manifests must revalidate),
-  `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `X-Frame-Options: SAMEORIGIN`,
+  `X-Content-Type-Options: nosniff`, `Cross-Origin-Opener-Policy: same-origin`,
+  `Cross-Origin-Embedder-Policy: credentialless` (enables `window.crossOriginIsolated` for multi-threaded Skwasm without
+  breaking cross-origin embeds such as Google Maps or reCAPTCHA iframes — ADR-235),
+  `Referrer-Policy: strict-origin-when-cross-origin`, `X-Frame-Options: SAMEORIGIN`,
   `Strict-Transport-Security: max-age=31536000; includeSubDomains`, `Permissions-Policy: camera=(), microphone=(),
   geolocation=()` (PR 1, SEC-05);
-  images/fonts and `canvaskit/**` → `public, max-age=604800` (7 days).
-  `**/*.@(js|mjs|wasm)` → 30 days + `stale-while-revalidate` (this also covers canvaskit `.js` / `.wasm`, which stay cached).
-  **ADR-069 / ADR-088 / ADR-122 (PR 6G, P1):** `main.dart.js` (and its `.map`) is content-hashed by `tool/fingerprint_web_bundle.py`
-  into `main.<sha256[:12]>.dart.js` (rewriting `//# sourceMappingURL=`, `"mainJsPath"` in `flutter_bootstrap.js`, and
-  injecting `<link rel="preload" href="main.<hash>.dart.js" as="script" fetchpriority="high">` into `index.html` and route
-  `.html` shells),
-  allowing `/main.*.dart.js` to be served with `Cache-Control: public, max-age=31536000, immutable` so return visitors
-  never re-download the ~1.15 MB entry bundle. Deferred `main.dart.js_*.part.js` chunks (whose filenames are compiled
-  into `main.dart.js`), unhashed `main.dart.@(js|mjs|wasm)`, and boot entrypoints (`flutter_bootstrap.js`, `index.html`,
-  `version.json`, `firebase-messaging-sw.js`, `push_client.js`) stay immediately revalidated (`no-cache` or
-  `no-cache, max-age=0, must-revalidate` — allowing `bfcache` restores without an HTTP request while network loads revalidate with the server on each request) so browsers never load mismatched
+  images/fonts → `public, max-age=604800` (7 days), with fingerprinted `/assets/fonts/MaterialIcons-Regular.*.otf`
+  → `public, max-age=31536000, immutable`.
+  `**/*.@(js|mjs|wasm)` → 30 days + `stale-while-revalidate`, overridden AFTER it by `canvaskit/**` → `no-cache`
+  (same-origin `--no-web-resources-cdn` CanvasKit/Skwasm runtime files stay unhashed so they must revalidate cleanly
+  across Flutter SDK upgrades — ADR-235; mirrored in `tool/gen_cf_headers.mjs` across `/canvaskit/*`,
+  `/canvaskit/*.js`, `/canvaskit/*.mjs`, `/canvaskit/*.wasm`, total 83/100 Cloudflare `_headers` rules).
+  **ADR-069 / ADR-088 / ADR-122 / ADR-235 (PR 6G, P1):** `main.dart.js`, optional `main.dart.wasm`, and optional
+  `main.dart.mjs` (plus `.map`s) are content-hashed by `tool/fingerprint_web_bundle.py` into `main.<sha256[:12]>.dart.*`
+  (updating `mainJsPath`, `mainWasmPath`, and `jsSupportRuntimePath` in `flutter_bootstrap.js`, and writing
+  `<meta name="app-boot-assets" content='{"js":"...","wasm":"...","mjs":"..."}'>` consumed by `web/boot_preload.js`),
+  allowing `/main.*.dart.@(js|mjs|wasm)` to be served with `Cache-Control: public, max-age=31536000, immutable` so return
+  visitors never re-download the entry bundle. Deferred `main.dart.js_*.part.js` chunks (whose filenames are compiled
+  into `main.dart.js`), unhashed `main.dart.@(js|mjs|wasm)`, and boot entrypoints (`flutter_bootstrap.js`,
+  `flutter_service_worker.js`, `index.html`, `version.json`, `firebase-messaging-sw.js`, `push_client.js`,
+  `boot_font.js`, `boot_preload.js`, `boot_prefs.js`, `boot_splash.js`, `cf_analytics.js`, `pwa_update.js`) stay
+  immediately revalidated (`no-cache` or `no-cache, max-age=0, must-revalidate` — allowing `bfcache` restores without
+  an HTTP request while network loads revalidate with the server on each request) so browsers never load mismatched
   chunks on network navigations; `DeferredLoader` reloads the
   tab once per session on a stale-chunk mismatch (`'not loaded'`), and Retry reloads the web page on any deferred-part failure so `bfcache`-restored pages recover cleanly if a newer release removed an old `.part.js` chunk. `web/index.html` also preconnects `www.gstatic.com` and
   `firestore.googleapis.com` and preloads pinned ES modules `firebasejs/13.1.0/firebase-app.js` and
-  `firebase-firestore-pipelines.js` (`modulepreload` with `fetchpriority="low"`, enforced in CI against
-  `firebase_core_web`).
+  `firebase-firestore-pipelines.js` (`modulepreload`, enforced in CI against `firebase_core_web`).
+  **`firebase-app-check.js` is deferred to `/ask` (ADR-235):** `web/boot_splash.js` sets
+  `window.flutterfire_ignore_scripts = ['messaging', 'auth', 'app_check']` (matching `productNameOverride: 'app_check'` in `firebase_app_check_web`); `lib/data/app_check_providers.dart` awaits
+  `ensureFirebaseAppCheckLoaded()` (`lib/data/app_check_loader{,_stub,_web}.dart`) before `FirebaseAppCheck.instance.activate(...)`
+  so public routes never fetch `firebase-app-check.js` or reCAPTCHA.
   **Icon fonts are fingerprinted (PR #23):** `flutter build web` tree-shakes `MaterialIcons-Regular.otf` /
   `CupertinoIcons.ttf` to the icons in use but keeps one file name, so the 7-day font cache kept an old subset and
   icons added later (the PR #18 admin menu entries) drew as blank space. `tool/fingerprint_icon_fonts.py` (run by
-  `ci.yml` and `deploy.yml` right after the build) renames them `<name>.<sha256[:12]>.<ext>` and rewrites
-  `assets/FontManifest.json` (no-cache), so a new subset is a new URL. Manual deploys must run it too.
+  `ci.yml` and `deploy.yml` right after the build) renames them `<name>.<sha256[:12]>.<ext>` (now served `immutable`)
+  and rewrites `assets/FontManifest.json` (no-cache), so a new subset is a new URL. Manual deploys must run it too.
 - **Live** deploy: push to `main` → `deploy.yml` job `deploy-live` (`firebase deploy --only hosting:app,hosting:legacy-redirect`),
   environment `production` (URL the new domain).
 - **Previews**: every same-repo PR → channel **`pr-<number>`** of the `app` target only (`--only app`), `--expires 7d`; the URL is posted/updated in one PR
