@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
@@ -83,7 +84,7 @@ bool reducedMotionOf(BuildContext context, {bool isWeb = kIsWeb}) =>
 /// not when the OS asks for reduced motion or a screen reader, and only when
 /// the admin switch ([adminOn], `settings/features.heroMotion`) allows it.
 bool ambientMotionOn(BuildContext context, {bool adminOn = true}) {
-  if (!adminOn || MotionEnv.isTest) return false;
+  if (!adminOn || MotionEnv.isTest || MotionEnv.saveData) return false;
   return !reducedMotionOf(context);
 }
 
@@ -714,6 +715,22 @@ class HeroStage extends StatefulWidget {
     this.tint = true,
   });
 
+  /// Extra quiet window after [ContentReady.whenIdle] on web before loading
+  /// deferred desktop hero layers (`hero_clip`, `hero_dom`).
+  static const Duration postQuietDelay = Duration(milliseconds: 1200);
+
+  @visibleForTesting
+  static Duration? debugPostQuietDelayOverride;
+
+  @visibleForTesting
+  static bool? debugHeroAmbientInDomOverride;
+
+  @visibleForTesting
+  static VoidCallback? debugOnHeroClipLoad;
+
+  @visibleForTesting
+  static VoidCallback? debugOnHeroDomLoad;
+
   @override
   State<HeroStage> createState() => _HeroStageState();
 }
@@ -732,6 +749,8 @@ class _HeroStageState extends State<HeroStage>
   bool _clipLoading = false;
   bool _domLoading = false;
   bool _layersScheduled = false;
+  bool _quietElapsed = false;
+  Timer? _quietTimer;
   final _idleWaiter = ContentReadyWaiter();
 
   @override
@@ -745,6 +764,7 @@ class _HeroStageState extends State<HeroStage>
     if (!mounted) return;
     _ambient = _canAnimate && !userMotionPaused.value;
     _sync();
+    _scheduleDesktopLayers();
     setState(() {});
   }
 
@@ -774,29 +794,40 @@ class _HeroStageState extends State<HeroStage>
     _scheduleDesktopLayers();
   }
 
-  /// Desktop web loads the video and CSS ambient chunks after `app-content-ready`
-  /// and browser idle so they never compete with the first content paint.
-  /// Phones never call this, so those libraries are not downloaded.
-  void _scheduleDesktopLayers() {
-    if (_layersScheduled) return;
-    if ((!_videoOn || _clipReady) && (!_domAmbient || _domReady)) return;
-    _layersScheduled = true;
-    void trigger() {
-      _layersScheduled = false;
-      if (!mounted) return;
-      _loadDesktopLayers();
-    }
+  bool get _postQuietReady => !ContentReady.isWeb || _quietElapsed;
 
-    if (kIsWeb) {
-      ContentReady.whenIdle.then((_) => trigger());
-    } else {
-      WidgetsBinding.instance.addPostFrameCallback((_) => trigger());
+  /// Desktop web loads the video and CSS ambient chunks after `app-content-ready`,
+  /// browser idle, and the post-quiet window, and only while visible in the
+  /// viewport. Phones never call this, so those libraries are not downloaded.
+  void _scheduleDesktopLayers() {
+    final needClip = _videoOn && !_clipReady && !_clipLoading && !userMotionPaused.value;
+    final needDom = _domAmbient && !_domReady && !_domLoading;
+    if (!needClip && !needDom) return;
+    if (_postQuietReady) {
+      if (visibleInViewport) _loadDesktopLayers();
+      return;
     }
+    if (_layersScheduled) return;
+    _layersScheduled = true;
+    ContentReady.whenIdle.then((_) {
+      if (!mounted) return;
+      final delay = HeroStage.debugPostQuietDelayOverride ?? HeroStage.postQuietDelay;
+      _quietTimer?.cancel();
+      _quietTimer = Timer(delay, () {
+        _quietTimer = null;
+        _layersScheduled = false;
+        if (!mounted) return;
+        _quietElapsed = true;
+        if (visibleInViewport) _loadDesktopLayers();
+      });
+    });
   }
 
   void _loadDesktopLayers() {
-    if (_videoOn && !_clipReady && !_clipLoading) {
+    if (!_postQuietReady || !visibleInViewport) return;
+    if (_videoOn && !_clipReady && !_clipLoading && !userMotionPaused.value) {
       _clipLoading = true;
+      HeroStage.debugOnHeroClipLoad?.call();
       hero_clip.loadLibrary().then((_) {
         if (!mounted) return;
         setState(() => _clipReady = true);
@@ -807,6 +838,7 @@ class _HeroStageState extends State<HeroStage>
     }
     if (_domAmbient && !_domReady && !_domLoading) {
       _domLoading = true;
+      HeroStage.debugOnHeroDomLoad?.call();
       hero_dom.loadLibrary().then((_) {
         if (!mounted) return;
         setState(() => _domReady = true);
@@ -835,12 +867,15 @@ class _HeroStageState extends State<HeroStage>
   @override
   void onViewportVisibility(bool visible) {
     _sync();
+    if (visible) _scheduleDesktopLayers();
     if ((_videoOn || _domAmbient) && mounted) setState(() {}); // pause / resume the video / DOM layer
   }
 
-  /// Web: the haze and the ray shimmer are a CSS-animated DOM layer
+  bool get _ambientInDom => HeroStage.debugHeroAmbientInDomOverride ?? heroAmbientInDom;
+
+  /// Web: the haze and the soft top-down warmth are a CSS-animated DOM layer
   /// ([HeroAmbientLayer], ADR-037) instead of a Flutter repaint every frame.
-  bool get _domAmbient => _ambient && heroAmbientInDom;
+  bool get _domAmbient => _ambient && _ambientInDom;
 
   bool get _bootReady => !ContentReady.isWeb || ContentReady.idle;
 
@@ -848,7 +883,7 @@ class _HeroStageState extends State<HeroStage>
   /// off the web, and the Ken Burns of the painting (no video) on the web.
   /// It stops when the app is not in the foreground and waits for
   /// [ContentReady.whenIdle] on web so nothing ticks invisibly behind `#splash`.
-  bool get _needsClock => _foreground && _ambient && (!heroAmbientInDom || !_videoOn);
+  bool get _needsClock => _foreground && _ambient && (!_ambientInDom || !_videoOn);
 
   void _sync() {
     final run = _needsClock && visibleInViewport && _bootReady;
@@ -871,6 +906,8 @@ class _HeroStageState extends State<HeroStage>
 
   @override
   void dispose() {
+    _quietTimer?.cancel();
+    _quietTimer = null;
     userMotionPaused.removeListener(_onUserPauseChanged);
     WidgetsBinding.instance.removeObserver(this);
     _clock.dispose();
@@ -926,7 +963,7 @@ class _HeroStageState extends State<HeroStage>
           ),
           // The bundled clip only: the YouTube hero video library was removed
           // (owner request, 4 Nov 2026 — ADR-036).
-          if (_videoOn && _clipReady && widget.video != null)
+          if (_videoOn && _clipReady && _postQuietReady && widget.video != null)
             hero_clip.HeroVideo(
               key: ValueKey(widget.video),
               asset: widget.video!,
@@ -934,7 +971,7 @@ class _HeroStageState extends State<HeroStage>
               play: playing,
               cssFilter: art.artCssFilter,
             ),
-          if (_domAmbient && _domReady)
+          if (_domAmbient && _domReady && _postQuietReady)
             hero_dom.HeroAmbientLayer(
               key: ValueKey('ambient-${widget.rays > 0}'),
               haze: true,
