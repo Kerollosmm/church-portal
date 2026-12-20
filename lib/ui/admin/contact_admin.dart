@@ -201,6 +201,10 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
       messenger.showSnackBar(SnackBar(content: Text(context.tr('catAtLeastOneVisible'))));
       return;
     }
+    if (_cats!.any((c) => c.isBooking && c.hasProtectedSubtypes && !c.on)) {
+      messenger.showSnackBar(SnackBar(content: Text(context.tr('protectedCategoryVisibilityLocked'))));
+      return;
+    }
     if (_retiredSubtypes.length > contactMaxRetiredSubtypes) {
       _showRetiredLimitSnack();
       return;
@@ -501,11 +505,18 @@ class _ContactCategoriesScreenState extends State<ContactCategoriesScreen> {
             key: ValueKey('catOn-${c.slot}'),
             contentPadding: EdgeInsets.zero,
             title: Text(context.tr('catShownOnForm')),
-            subtitle: isLastVisible ? Text(context.tr('catAtLeastOneVisible')) : null,
+            subtitle: lockProtected
+                ? Text(context.tr('protectedCategoryVisibilityLocked'))
+                : (isLastVisible ? Text(context.tr('catAtLeastOneVisible')) : null),
             value: c.on,
             onLabel: context.tr('switch_visible'),
             offLabel: context.tr('switch_hidden'),
-            onChanged: isLastVisible ? null : (v) => _edit(i, cats[i].copyWith(on: v)),
+            onChanged: isLastVisible || (lockProtected && c.on)
+                ? null
+                : (v) {
+                    if (lockProtected && !v) return;
+                    _edit(i, cats[i].copyWith(on: v));
+                  },
           ),
           if (ContactKinds.anonymousCapable.contains(c.kind))
             AdminStateSwitch(

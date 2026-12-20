@@ -123,6 +123,10 @@ class ContactCategory {
   /// (`wedding` or `condolence`) that controls seasonal lockouts / flows.
   bool get hasProtectedSubtypes => subtypes.any((s) => s.isProtected);
 
+  /// Whether this booking category carries the protected condolence (`عزاء`)
+  /// subtype, which must never be hidden from visitors in any season.
+  bool get isCondolenceProtected => isBooking && subtype(ContactSettings.condolenceSubtype) != null;
+
   /// Anonymous sending is offered (only complaint / suggestion kinds).
   bool get allowsAnonymous => anonymous && ContactKinds.anonymousCapable.contains(kind);
 
@@ -285,9 +289,23 @@ class ContactSettings {
   static List<ContactSubtype> _withoutWedding(ContactCategory c) =>
       [for (final s in c.subtypes) if (s.key != weddingSubtype) s];
 
-  /// The visitor's choices (switched-on categories with a label).
-  List<ContactCategory> get visible =>
-      [for (final c in categories) if (c.on && (c.labelAr.trim().isNotEmpty || c.labelEn.trim().isNotEmpty)) c];
+  /// Ensures any booking category containing the protected `condolence`
+  /// (`عزاء`) subtype has `on == true`, defending against legacy Firestore
+  /// settings that saved it hidden.
+  ContactSettings withCondolenceSafety() => ContactSettings(
+        [
+          for (final c in categories)
+            if (c.isCondolenceProtected && !c.on) c.copyWith(on: true) else c,
+        ],
+        retiredSubtypes: retiredSubtypes,
+      );
+
+  /// The visitor's choices (switched-on categories with a label, plus any
+  /// condolence-protected booking category which may never be hidden).
+  List<ContactCategory> get visible => [
+        for (final c in categories)
+          if ((c.on || c.isCondolenceProtected) && (c.labelAr.trim().isNotEmpty || c.labelEn.trim().isNotEmpty)) c,
+      ];
 
   ContactCategory? bySlot(String? slot) {
     for (final c in categories) {

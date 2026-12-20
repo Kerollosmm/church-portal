@@ -32,7 +32,11 @@ class CopticFeast {
 /// An ongoing Coptic Orthodox fast active on a calendar day.
 class CopticFast {
   final String ar, en;
-  const CopticFast(this.ar, this.en);
+
+  /// True for the recurring Wednesday/Friday weekly fast (as opposed to a
+  /// multi-day fasting season or Paramoun).
+  final bool isWeekly;
+  const CopticFast(this.ar, this.en, {this.isWeekly = false});
 
   @override
   bool operator ==(Object other) => other is CopticFast && other.ar == ar && other.en == en;
@@ -51,7 +55,7 @@ const _nativityParamounFast = CopticFast('برمون عيد الميلاد ال�
 const _epiphanyParamounFast = CopticFast('برمون عيد الغطاس المجيد', 'Epiphany Paramoun');
 const _nativityFast = CopticFast('صوم الميلاد المجيد', 'Nativity Fast');
 const _virginMaryFast = CopticFast('صوم السيدة العذراء', 'Fast of the Virgin Mary');
-const _weeklyFast = CopticFast('صوم الأربعاء والجمعة', 'Wednesday/Friday weekly fast');
+const _weeklyFast = CopticFast('صوم الأربعاء والجمعة', 'Wednesday/Friday weekly fast', isWeekly: true);
 
 const _gloriousCross = CopticFeast('عيد الصليب المجيد', 'Feast of the Glorious Cross', FeastRank.major);
 const _nativityParamounFeast = CopticFeast('برمون عيد الميلاد المجيد', 'Nativity Paramoun', FeastRank.fast);
@@ -185,4 +189,11 @@ CopticFast? copticFastOn(DateTime date) {
   final isWedOrFri = d.weekday == DateTime.wednesday || d.weekday == DateTime.friday;
   if (isWedOrFri && !_isWeeklyFastExcluded(d, c, easterOffset)) return _weeklyFast;
   return null;
+}
+
+/// Ongoing multi-day Coptic Orthodox fast (including Paramoun) active on the
+/// Gregorian calendar date [date], excluding the standalone weekly Wed/Fri fast.
+CopticFast? copticMultiDayFastOn(DateTime date) {
+  final fast = copticFastOn(date);
+  return fast == null || fast.isWeekly ? null : fast;
 }
