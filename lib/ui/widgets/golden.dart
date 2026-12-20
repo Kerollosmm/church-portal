@@ -46,9 +46,12 @@ class ArtAssets {
         heroWide => 1920,
         heroWideSmall => 1024,
         heroTall => 900,
+        nile => 1440,
         heroPoster => 1280,
         heroPosterTall => 432,
         clouds => 960,
+        saintMoses => 720,
+        saintMaximusDomadius => 720,
         _ => null,
       };
 
@@ -124,10 +127,15 @@ String heroStillAsset({
 
 /// Decode width for [asset] at this screen, or null when the screen is already
 /// at least the bitmap's width (a larger request would upscale).
-int? heroCacheWidth(BuildContext context, String asset) {
+int? heroCacheWidth(BuildContext context, String asset) =>
+    slotCacheWidth(context, asset, MediaQuery.sizeOf(context).width);
+
+/// Decode width for [asset] inside a slot of [logicalWidth] dp, or null when
+/// the physical slot width is already at least the bitmap's intrinsic width.
+int? slotCacheWidth(BuildContext context, String asset, double logicalWidth) {
   final cap = ArtAssets.pixelWidth(asset);
   if (cap == null) return null;
-  final px = (MediaQuery.sizeOf(context).width * MediaQuery.devicePixelRatioOf(context)).round();
+  final px = (logicalWidth * MediaQuery.devicePixelRatioOf(context)).round();
   if (px <= 0 || px >= cap) return null;
   return px;
 }
@@ -263,7 +271,13 @@ class SealTab extends StatelessWidget {
           child: ColoredBox(
             // The seal artwork is drawn on white (palette-exempt: artwork ground).
             color: Colors.white, // palette-exempt: the seal's own white ground
-            child: Image.asset(ChurchSeal.asset, fit: BoxFit.cover, filterQuality: FilterQuality.medium, semanticLabel: ''),
+            child: Image.asset(
+              ChurchSeal.asset,
+              fit: BoxFit.cover,
+              cacheWidth: ChurchSeal.cacheWidthFor(context, seal),
+              filterQuality: FilterQuality.medium,
+              semanticLabel: '',
+            ),
           ),
         ),
       ),

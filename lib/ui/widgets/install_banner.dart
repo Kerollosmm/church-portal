@@ -10,6 +10,7 @@ import '../../core/launch.dart';
 import '../../core/theme.dart';
 import '../../domain/app_install.dart';
 import '../../state/providers.dart';
+import 'coptic_cross.dart';
 import 'deferred_action.dart';
 // The sideload guide and the install-steps sheets ship in their own web
 // chunk, fetched on tap (ADR-057 size budget).
@@ -246,8 +247,9 @@ class _InstallBannerState extends ConsumerState<InstallBanner> {
                           child: Image.asset(
                             // Parish seal. Flutter web requests assets/assets/branding/<file>.
                             // seal_light.png does not exist, so that URL 404'd.
-                            'assets/branding/seal.png',
+                            ChurchSeal.asset,
                             fit: BoxFit.cover,
+                            cacheWidth: ChurchSeal.cacheWidthFor(context, 44),
                             errorBuilder: (ctx, err, st) =>
                                 Icon(Icons.church_outlined, color: pal.goldText, size: 24),
                           ),

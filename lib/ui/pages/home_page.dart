@@ -765,7 +765,14 @@ class _PatronsTeaserContent extends ConsumerWidget {
               placeholder: ColoredBox(color: context.pal.surfaceAlt),
               builder: (_) => ExcludeSemantics(
                 child: sceneArt(
-                    context, Image.asset(ArtAssets.nile, fit: BoxFit.cover, alignment: const Alignment(0, 0.2))),
+                  context,
+                  Image.asset(
+                    ArtAssets.nile,
+                    fit: BoxFit.cover,
+                    alignment: const Alignment(0, 0.2),
+                    cacheWidth: heroCacheWidth(context, ArtAssets.nile),
+                  ),
+                ),
               ),
             ),
           ),
@@ -831,7 +838,14 @@ class _PaintedPatron extends StatelessWidget {
             colors: [Color(0xFF000000), Color(0xFF000000), Color(0x00000000)], // palette-exempt: alpha mask
             stops: [0, 0.6, 1],
           ).createShader(r),
-          child: AspectRatio(aspectRatio: 4 / 5, child: Image.asset(asset, fit: BoxFit.cover)),
+          child: AspectRatio(
+            aspectRatio: 4 / 5,
+            child: Image.asset(
+              asset,
+              fit: BoxFit.cover,
+              cacheWidth: slotCacheWidth(context, asset, 230),
+            ),
+          ),
         ),
       );
 }
