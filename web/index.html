@@ -71,10 +71,6 @@
   <link rel="icon" href="favicon.ico" sizes="any">
   <link rel="icon" type="image/png" sizes="32x32" href="favicon.png">
   <link rel="icon" type="image/png" sizes="16x16" href="favicon-16.png">
-  <!-- Bundled fonts (no Google Fonts fetch): fetch Lalezar-Regular.ttf once for
-       both the splash <h1> (via FontFace API) and CanvasKit's FontManifest fetch
-       so no duplicate Font vs Fetch transfer occurs. -->
-  <script src="boot_font.js"></script>
   <!-- Preconnect/preload Firebase JS SDK (pinned to firebase_core_web supportedFirebaseJsSdkVersion) (PR 6G). -->
   <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
   <link rel="preconnect" href="https://firestore.googleapis.com" crossorigin>
@@ -317,8 +313,8 @@
     </div>
     <div id="splash-text" class="sr-only" role="status" aria-live="polite">جارٍ التحميل…</div>
   </div>
-  <script src="boot_splash.js"></script>
-  <script src="flutter_bootstrap.js" async fetchpriority="high"></script>
+  <script src="boot_splash.js" defer></script>
+  <script src="flutter_bootstrap.js" defer fetchpriority="high"></script>
   <!-- ADR-130: Privacy-light cookieless visitor measurement (Cloudflare Web Analytics).
        Loaded off the critical path (on window load) ONLY on the canonical production host
        (maximos-domadios-church.web.app) when CF_WEB_ANALYTICS_TOKEN is injected at build time

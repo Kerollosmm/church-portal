@@ -73,6 +73,7 @@ function runBootSplash({ search = '', savedLang = null, htmlLang = 'ar' } = {}) 
     lang: splashEl.getAttribute('lang'),
     heading: titleEl.textContent,
     loadingText: textEl.textContent,
+    ignoredScripts: sandbox.window.flutterfire_ignore_scripts,
   };
 }
 
@@ -106,5 +107,13 @@ describe('web/boot_splash.js locale handling (P17-4)', () => {
     assert.equal(res.dir, 'rtl');
     assert.equal(res.lang, 'ar');
     assert.equal(res.loadingText, 'جارٍ التحميل…');
+  });
+
+  test('ignores messaging, auth, and app-check/app_check Firebase scripts at boot', () => {
+    const res = runBootSplash();
+    assert.ok(Array.isArray(res.ignoredScripts), 'flutterfire_ignore_scripts must be an array');
+    for (const service of ['messaging', 'auth', 'app_check', 'app-check']) {
+      assert.ok(res.ignoredScripts.includes(service), `missing ${service} in flutterfire_ignore_scripts`);
+    }
   });
 });

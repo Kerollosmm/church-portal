@@ -364,13 +364,21 @@ describe('web/pwa_update.js external update detector and toast', () => {
     assert.equal(sim.reloadCalls, 0, 'must never auto-reload without user tap');
   });
 
-  test('starts on flutter-first-frame fallback and throttles visibility resume to 60 seconds', async () => {
+  test('defers /version.json until app-content-ready or 9s safety timer after flutter-first-frame, then throttles visibility resume to 60 seconds', async () => {
     let commit = 'commit-a';
     const sim = createSandbox({
       fetch: async () => ({ ok: true, async json() { return { commit }; } }),
     });
 
+    // flutter-first-frame must NOT fetch /version.json immediately; it arms a 9s safety timer.
     sim.fireWindowEvent('flutter-first-frame');
+    await flushMicrotasks();
+    assert.equal(sim.fetchCalls.length, 0, 'flutter-first-frame must not eagerly fetch /version.json');
+    const safetyTimer = sim.scheduledTimeouts.find((t) => !t.cleared && t.ms === 9000);
+    assert.ok(safetyTimer, 'must schedule a 9000ms safety timer after flutter-first-frame');
+
+    // When app-content-ready never fires, the 9s safety timer starts update checks.
+    sim.runPendingTimeouts();
     await flushMicrotasks();
     assert.equal(sim.fetchCalls.length, 1);
 
@@ -393,6 +401,31 @@ describe('web/pwa_update.js external update detector and toast', () => {
     await flushMicrotasks();
     assert.equal(sim.fetchCalls.length, 2);
     assert.ok(sim.getToast());
+  });
+
+  test('app-content-ready cancels the pending 9s flutter-first-frame safety timer and fetches once', async () => {
+    const sim = createSandbox({
+      fetch: async () => ({ ok: true, async json() { return { commit: 'commit-1' }; } }),
+    });
+
+    sim.fireWindowEvent('flutter-first-frame');
+    await flushMicrotasks();
+    assert.equal(sim.fetchCalls.length, 0);
+    assert.equal(sim.scheduledTimeouts.filter((t) => !t.cleared && t.ms === 9000).length, 1);
+
+    sim.fireWindowEvent('app-content-ready');
+    await flushMicrotasks();
+    assert.equal(sim.fetchCalls.length, 1);
+    assert.equal(
+      sim.scheduledTimeouts.filter((t) => !t.cleared && t.ms === 9000).length,
+      0,
+      'app-content-ready must clear the pending 9s safety timer',
+    );
+
+    // Running any remaining timeouts must not duplicate the baseline fetch.
+    sim.runPendingTimeouts();
+    await flushMicrotasks();
+    assert.equal(sim.fetchCalls.length, 1);
   });
 
   test('polls every 15 minutes only while document is visible', async () => {

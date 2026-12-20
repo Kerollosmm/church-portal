@@ -4,6 +4,7 @@ import 'package:firebase_app_check/firebase_app_check.dart';
 import 'package:flutter/foundation.dart';
 
 import '../config/app_config.dart';
+import 'app_check_loader.dart';
 
 /// The App Check providers and lazy activation for `/ask` (ADR-029 / ADR-037).
 /// Pure selection logic ([selectAppCheckPlan]) is unit-tested in
@@ -78,9 +79,22 @@ AppCheckPlan selectAppCheckPlan({
 
 Future<bool>? _appCheckActivation;
 
-/// Activates App Check once (later calls share the first result). Called by
-/// the assistant before it mints a token or calls the model.
-Future<bool> ensureAppCheckActivated() => _appCheckActivation ??= _activateAppCheck();
+/// Activates App Check once (later calls share the first result while in-flight
+/// or succeeded; failures clear the cache so a subsequent retry can recover).
+/// Called by the assistant before it mints a token or calls the model.
+Future<bool> ensureAppCheckActivated() {
+  final existing = _appCheckActivation;
+  if (existing != null) return existing;
+  late final Future<bool> pending;
+  pending = _activateAppCheck().then((ok) {
+    if (!ok && identical(_appCheckActivation, pending)) {
+      _appCheckActivation = null;
+    }
+    return ok;
+  });
+  _appCheckActivation = pending;
+  return pending;
+}
 
 Future<bool> _activateAppCheck() async {
   final plan = selectAppCheckPlan(
@@ -94,6 +108,7 @@ Future<bool> _activateAppCheck() async {
     return false;
   }
   try {
+    await ensureFirebaseAppCheckLoaded();
     await FirebaseAppCheck.instance
         .activate(providerWeb: plan.web, providerAndroid: plan.android, providerApple: plan.apple)
         .timeout(const Duration(seconds: 8));

@@ -36,8 +36,8 @@ void main() {
       final f = h.startsWith('assets/assets/') ? h.substring('assets/'.length) : 'web/$h';
       expect(File(f).existsSync(), isTrue, reason: h);
     }
-    expect(html, contains('<script src="boot_font.js"></script>'), reason: 'font boot script loaded');
-    expect(File('web/boot_font.js').readAsStringSync(), contains('assets/assets/fonts/Lalezar-Regular.ttf'),
+    expect(html, contains('<script id="boot-prefs" src="boot_prefs.js"></script>'), reason: 'boot prefs + font script loaded');
+    expect(File('web/boot_prefs.js').readAsStringSync(), contains('assets/assets/fonts/Lalezar-Regular.ttf'),
         reason: 'display face preloaded');
   });
 

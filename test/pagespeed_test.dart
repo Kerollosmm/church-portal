@@ -93,13 +93,14 @@ void main() {
 
   group('web/index.html first paint', () {
     final html = File('web/index.html').readAsStringSync();
-    final bootFontJs = File('web/boot_font.js').readAsStringSync();
+    final bootPrefsJs = File('web/boot_prefs.js').readAsStringSync();
     final bootSplashJs = File('web/boot_splash.js').readAsStringSync();
 
     test('bundled fonts do not trigger duplicate preload or @font-face vs CanvasKit transfers', () {
-      expect(html, contains('<script src="boot_font.js"></script>'));
+      expect(html, contains('<script id="boot-prefs" src="boot_prefs.js"></script>'));
+      expect(html, isNot(contains('boot_font.js')));
       for (final required in const ['assets/assets/fonts/Lalezar-Regular.ttf', "new FontFace('Lalezar'"]) {
-        expect(bootFontJs, contains(required));
+        expect(bootPrefsJs, contains(required));
       }
       for (final forbidden in const ['@font-face', 'rel="preload" href="assets/assets/fonts/', 'IBMPlexSansArabic-Regular.ttf']) {
         expect(html, isNot(contains(forbidden)));
@@ -117,7 +118,7 @@ void main() {
       expect(html, contains('progress-track'));
       expect(html, contains('progress-bar'));
       expect(html, contains('class="sr-only"'));
-      expect(html, contains('<script src="boot_splash.js"></script>'));
+      expect(html, contains('<script src="boot_splash.js" defer></script>'));
       expect(bootSplashJs, contains("s.classList.add('gone')"));
       expect(html, contains('overflow-y: auto;'));
       expect(html, contains('background: #FBF3E4;'));
@@ -180,10 +181,18 @@ void main() {
       expect(html, isNot(contains('daily_verses.json')));
     });
 
-    test('flutter_bootstrap.js has fetchpriority="high" and hidden poster img does not', () {
+    test('flutter_bootstrap.js has defer + fetchpriority="high" after deferred boot_splash.js, and hidden poster img does not', () {
       expect(
         html,
-        contains(RegExp(r'<script[^>]*src="flutter_bootstrap\.js"[^>]*fetchpriority="high"')),
+        contains('<script src="boot_splash.js" defer></script>'),
+      );
+      expect(
+        html,
+        contains(RegExp(r'<script[^>]*src="flutter_bootstrap\.js"[^>]*\bdefer\b[^>]*fetchpriority="high"')),
+      );
+      expect(
+        html,
+        isNot(contains(RegExp(r'<script[^>]*src="flutter_bootstrap\.js"[^>]*\basync\b'))),
       );
       expect(
         html,
