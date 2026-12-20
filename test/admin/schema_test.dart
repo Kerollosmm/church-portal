@@ -85,7 +85,7 @@ void main() {
         reason: 'settings/features',
       );
       expect(inspector.missingInSections(Sections.all), isEmpty, reason: 'sections');
-      expect(inspector.missingInFeatures(ThemePresets.all.keys), isEmpty, reason: 'themes');
+      expect(inspector.missingInFeatures(ThemePresets.firestoreKeys), isEmpty, reason: 'themes');
     });
 
     test('englishFieldPairs pairs En/Ar, En/plain and plain/Ar keys', () {

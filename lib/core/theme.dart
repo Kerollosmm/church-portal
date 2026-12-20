@@ -177,6 +177,9 @@ class OccasionColors extends ThemeExtension<OccasionColors> {
       );
   bool get dark => palette.dark;
 
+  /// Whether this theme permits hero video and ambient motion (false for Holy Week).
+  bool get allowsHeroMotion => !ThemePresets.requiresStaticHero(key);
+
   /// The theme's scene accents (ADR-043): every decorative surface reads
   /// these, never a fixed colour.
   SceneAccents get accents => _accentCache.putIfAbsent((key, palette), () => SceneAccents.of(key, palette));
