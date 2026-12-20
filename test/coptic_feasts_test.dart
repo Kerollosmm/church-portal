@@ -13,6 +13,7 @@ import 'package:church_portal/domain/models.dart';
 import 'package:church_portal/domain/today.dart';
 import 'package:church_portal/state/providers.dart';
 import 'package:church_portal/ui/pages/assistant_page.dart';
+import 'package:church_portal/ui/pages/readings_widgets.dart' show formatReadingsFastStatus;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -97,14 +98,94 @@ void main() {
       expect(actual, [null, 'Fast of the Virgin Mary', 'Fast of the Virgin Mary', null]);
     });
 
-    test('Nativity Fast covers Hatour 16..Jan 6 (non-leap and leap-eve)', () {
+    test('Nativity Fast covers Hatour 16..Jan 5 before Nativity Paramoun on Jan 6', () {
       final actual = [
         DateTime(2026, 11, 24),
         DateTime(2026, 11, 25),
+        DateTime(2027, 1, 5),
         DateTime(2027, 1, 6),
         DateTime(2027, 1, 7),
       ].map((d) => copticFastOn(d)?.en).toList();
-      expect(actual, [null, 'Nativity Fast', 'Nativity Fast', null]);
+      expect(actual, [null, 'Nativity Fast', 'Nativity Fast', 'Nativity Paramoun', null]);
+    });
+  });
+
+  group('Nativity & Epiphany Paramoun', () {
+    test('Epiphany Paramoun 1-day (Mon 2027-01-18) returns fast, feast, and /readings fasting status', () {
+      final d = DateTime(2027, 1, 18);
+      expect(copticFastOn(d), const CopticFast('برمون عيد الغطاس المجيد', 'Epiphany Paramoun'));
+      expect(
+        copticFeastsOn(d),
+        contains(const CopticFeast('برمون عيد الغطاس المجيد', 'Epiphany Paramoun', FeastRank.fast)),
+      );
+      final ar = formatReadingsFastStatus(d, isAr: true, nonFastingLabel: 'فطر', weeklyFastLabel: 'صوم أسبوعي');
+      final en = formatReadingsFastStatus(d, isAr: false, nonFastingLabel: 'Non-fasting', weeklyFastLabel: 'Weekly fast');
+      expect((ar.isFasting, ar.label, en.isFasting, en.label), (true, 'برمون عيد الغطاس المجيد', true, 'Epiphany Paramoun'));
+    });
+
+    test('Epiphany Paramoun covers 2-day, 3-day, and leap-year 10 Touba while 11 Touba is not a fast', () {
+      const ep = 'Epiphany Paramoun';
+      final actual = [
+        // 2-day (Sun 2025-01-19): Fri Jan 17, Sat Jan 18
+        DateTime(2025, 1, 16), DateTime(2025, 1, 17), DateTime(2025, 1, 18), DateTime(2025, 1, 19),
+        // 3-day (Mon 2026-01-19): Fri Jan 16, Sat Jan 17, Sun Jan 18
+        DateTime(2026, 1, 15), DateTime(2026, 1, 16), DateTime(2026, 1, 17), DateTime(2026, 1, 18), DateTime(2026, 1, 19),
+        // Leap-year 11 Touba 1744 = Thu 2028-01-20: 1-day Paramoun on Wed Jan 19
+        DateTime(2028, 1, 18), DateTime(2028, 1, 19), DateTime(2028, 1, 20),
+      ].map((d) => copticFastOn(d)?.en).toList();
+      expect(actual, [
+        null, ep, ep, null,
+        null, ep, ep, ep, null,
+        null, ep, null,
+      ]);
+    });
+
+    test('Nativity Paramoun covers 1-day, 2-day, and 3-day ahead of general Nativity Fast', () {
+      const np = 'Nativity Paramoun';
+      const nf = 'Nativity Fast';
+      final actual = [
+        // 1-day (Thu 2027-01-07): Jan 6
+        DateTime(2027, 1, 5), DateTime(2027, 1, 6), DateTime(2027, 1, 7),
+        // 2-day (Sun 2024-01-07): Jan 5..6
+        DateTime(2024, 1, 4), DateTime(2024, 1, 5), DateTime(2024, 1, 6), DateTime(2024, 1, 7),
+        // 3-day (Mon 2030-01-07): Jan 4..6
+        DateTime(2030, 1, 3), DateTime(2030, 1, 4), DateTime(2030, 1, 5), DateTime(2030, 1, 6), DateTime(2030, 1, 7),
+      ].map((d) => copticFastOn(d)?.en).toList();
+      expect(actual, [
+        nf, np, null,
+        nf, np, np, null,
+        nf, np, np, np, null,
+      ]);
+      expect(
+        copticFeastsOn(DateTime(2030, 1, 4)),
+        contains(const CopticFeast('برمون عيد الميلاد المجيد', 'Nativity Paramoun', FeastRank.fast)),
+      );
+    });
+  });
+
+  group('Glorious Cross & Holy Week Annunciation suppression', () {
+    test('29 Baramhat during Holy Week (Bright Saturday 2029-04-07) suppresses Annunciation and monthly 29th', () {
+      final brightSatFeasts = copticFeastsOn(DateTime(2029, 4, 7));
+      expect(brightSatFeasts.map((f) => f.en).toList(), ['Joyous Saturday']);
+      final normalAnnunciation = copticFeastsOn(DateTime(2027, 4, 7));
+      expect(normalAnnunciation.map((f) => (f.en, f.rank)).toList(), [('Feast of the Annunciation', FeastRank.major)]);
+    });
+
+    test('Feast of the Glorious Cross spans 17–19 Tout (major), excludes 20 Tout, and keeps 10 Baramhat minor', () {
+      final crossDays = [
+        DateTime(2026, 9, 27), // 17 Tout
+        DateTime(2026, 9, 28), // 18 Tout
+        DateTime(2026, 9, 29), // 19 Tout
+      ].map((d) => copticFeastsOn(d).single).toList();
+      expect(
+        crossDays,
+        everyElement(const CopticFeast('عيد الصليب المجيد', 'Feast of the Glorious Cross', FeastRank.major)),
+      );
+      expect(copticFeastsOn(DateTime(2026, 9, 30)), isEmpty); // 20 Tout
+      expect(
+        copticFeastsOn(DateTime(2027, 3, 19)).single, // 10 Baramhat
+        const CopticFeast('تذكار الصليب المجيد', 'Commemoration of the Glorious Cross', FeastRank.minor),
+      );
     });
   });
 

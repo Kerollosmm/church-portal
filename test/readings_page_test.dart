@@ -2649,6 +2649,39 @@ void main() {
       expect(headerScale, closeTo(2.0, 0.01));
       expect(jumpScale, closeTo(2.0, 0.01));
     });
+
+    testWidgets('displays Epiphany Paramoun fast badge on 2027-01-18 instead of non-fasting', (tester) async {
+      SharedPreferences.setMockInitialValues({
+        'church_portal_readings_2027-01-18': jsonEncode({
+          ...sampleFixture,
+          'date': '2027-01-18',
+          'coptic': '10/5/1743',
+          'titleAr': 'برمون عيد الغطاس المجيد',
+          'titleEn': 'Epiphany Paramoun',
+        }),
+      });
+      await tester.pumpWidget(buildTestWidget(
+        installEnv: FakeInstallEnv(),
+        dateIso: '2027-01-18',
+        locale: const Locale('ar'),
+      ));
+      await tester.pumpAndSettle();
+
+      final badgeAr = tester.widget<Text>(find.byKey(const Key('readingsFastingStatus')));
+      expect(badgeAr.data, 'برمون عيد الغطاس المجيد');
+      expect(badgeAr.style?.fontWeight, FontWeight.w700);
+
+      await tester.pumpWidget(buildTestWidget(
+        installEnv: FakeInstallEnv(),
+        dateIso: '2027-01-18',
+        locale: const Locale('en'),
+      ));
+      await tester.pumpAndSettle();
+
+      final badgeEn = tester.widget<Text>(find.byKey(const Key('readingsFastingStatus')));
+      expect(badgeEn.data, 'Epiphany Paramoun');
+      expect(badgeEn.style?.fontWeight, FontWeight.w700);
+    });
   });
 }
 

@@ -380,7 +380,7 @@ void main() {
       const expected = <String, String>{
         'seed_regular_unconfirmed_on': '110896eff7a909fab0a73ebbd7fa36141846e8532ccb704aa2fb59603ffc4eef',
         'seed_regular_unconfirmed_off': 'e2a86a37710a87a6a80324d060ec5f67707e2be4c0069fd620fada7819d2a298',
-        'seed_replacing_nativity': '3fef0d56789c40d641560023011e787ac146644b38f83ba3cc196a8451d53030',
+        'seed_replacing_nativity': '905b3e20c94e223a0f362a768c72c7513330cd2a7f1941545dd1ee4b675e748e',
         'seed_additive_revival': 'bbddd261e8533b6619d1713c381a9c59f6b94f2c60dee59fe37562ea20b7b4af',
         'seed_sections_all_off': 'd94802363dbde3a376d8e1f621e82ba203bca7446798461668c308da2dc761b7',
       };

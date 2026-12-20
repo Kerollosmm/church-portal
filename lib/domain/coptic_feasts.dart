@@ -47,14 +47,22 @@ class CopticFast {
 const _greatLentFast = CopticFast('الصوم الكبير وأسبوع الآلام', 'Great Lent and Holy Week');
 const _jonahFast = CopticFast('صوم يونان (نينوى)', 'Fast of Nineveh (Jonah)');
 const _apostlesFast = CopticFast('صوم الرسل', 'Apostles\' Fast');
+const _nativityParamounFast = CopticFast('برمون عيد الميلاد المجيد', 'Nativity Paramoun');
+const _epiphanyParamounFast = CopticFast('برمون عيد الغطاس المجيد', 'Epiphany Paramoun');
 const _nativityFast = CopticFast('صوم الميلاد المجيد', 'Nativity Fast');
 const _virginMaryFast = CopticFast('صوم السيدة العذراء', 'Fast of the Virgin Mary');
 const _weeklyFast = CopticFast('صوم الأربعاء والجمعة', 'Wednesday/Friday weekly fast');
 
+const _gloriousCross = CopticFeast('عيد الصليب المجيد', 'Feast of the Glorious Cross', FeastRank.major);
+const _nativityParamounFeast = CopticFeast('برمون عيد الميلاد المجيد', 'Nativity Paramoun', FeastRank.fast);
+const _epiphanyParamounFeast = CopticFeast('برمون عيد الغطاس المجيد', 'Epiphany Paramoun', FeastRank.fast);
+
 /// Fixed feasts by Coptic (month, day).
 const Map<(int, int), CopticFeast> _fixed = {
   (1, 1): CopticFeast('عيد النيروز (رأس السنة القبطية)', 'Feast of El-Nayrouz (Coptic New Year)', FeastRank.major),
-  (1, 17): CopticFeast('عيد الصليب المجيد', 'Feast of the Glorious Cross', FeastRank.major),
+  (1, 17): _gloriousCross,
+  (1, 18): _gloriousCross,
+  (1, 19): _gloriousCross,
   (3, 16): CopticFeast('بدء صوم الميلاد', 'Beginning of the Nativity Fast', FeastRank.fast),
   (5, 6): CopticFeast('عيد الختان', 'Feast of the Circumcision', FeastRank.minor),
   (5, 11): CopticFeast('عيد الغطاس المجيد (الظهور الإلهي)', 'Feast of the Theophany (Epiphany)', FeastRank.major),
@@ -95,19 +103,45 @@ const Map<int, CopticFeast> _movable = {
 
 final Map<(int, int, int), List<CopticFeast>> _feastCache = {};
 
+/// Number of Paramoun fasting days preceding Nativity or Epiphany:
+/// 3 days when the feast falls on Monday, 2 on Sunday, 1 on Tuesday–Saturday.
+int _paramounDays(int feastWeekday) => switch (feastWeekday) {
+      DateTime.monday => 3,
+      DateTime.sunday => 2,
+      _ => 1,
+    };
+
+bool _isNativityParamoun(DateTime d) {
+  if (d.month != 1 || d.day < 4 || d.day > 6) return false;
+  final startDay = 7 - _paramounDays(DateTime.utc(d.year, 1, 7).weekday);
+  return d.day >= startDay;
+}
+
+bool _isEpiphanyParamoun(CopticDate c) {
+  if (c.month != 5 || c.day < 8 || c.day > 10) return false;
+  final startDay = 11 - _paramounDays(CopticDate(c.year, 5, 11).toGregorian().weekday);
+  return c.day >= startDay;
+}
+
+bool _isHolyWeekToEaster(int easterOffset) => easterOffset >= -8 && easterOffset <= 0;
+
 bool _is29thCommemoration(CopticDate c) =>
     c.day == 29 && c.month != 4 && c.month != 5 && c.month != 6;
 
 List<CopticFeast> _computeCopticFeasts(DateTime d) {
   final c = CopticDate.fromGregorian(d);
+  final easterOffset = d.difference(orthodoxEaster(d.year)).inDays;
+  final suppressAnnunciation = _isHolyWeekToEaster(easterOffset);
   final out = <CopticFeast>[];
-  final movable = _movable[d.difference(orthodoxEaster(d.year)).inDays];
+  final movable = _movable[easterOffset];
   if (movable != null) out.add(movable);
   if (d.month == 1 && d.day == 7) out.add(_nativity);
-  final fixed = _fixed[(c.month, c.day)];
+  if (_isNativityParamoun(d)) out.add(_nativityParamounFeast);
+  if (_isEpiphanyParamoun(c)) out.add(_epiphanyParamounFeast);
+  final fixed = (c.month == 7 && c.day == 29 && suppressAnnunciation) ? null : _fixed[(c.month, c.day)];
   if (fixed != null) out.add(fixed);
-  // The 29th of each month, except Kiahk (the Nativity), Touba and Amshir.
-  if (_is29thCommemoration(c) && out.isEmpty) out.add(_monthly29);
+  // The 29th of each month, except Kiahk (the Nativity), Touba, Amshir, and Holy Week–Easter.
+  if (_is29thCommemoration(c) && !suppressAnnunciation && out.isEmpty) out.add(_monthly29);
   out.sort((a, b) => b.rank.index.compareTo(a.rank.index));
   return List<CopticFeast>.unmodifiable(out);
 }
@@ -144,7 +178,9 @@ CopticFast? copticFastOn(DateTime date) {
   if (easterOffset >= -55 && easterOffset <= -1) return _greatLentFast;
   if (easterOffset >= -69 && easterOffset <= -67) return _jonahFast;
   if (_isApostlesFast(easterOffset, c)) return _apostlesFast;
+  if (_isNativityParamoun(d)) return _nativityParamounFast;
   if (_isNativityFast(d, c)) return _nativityFast;
+  if (_isEpiphanyParamoun(c)) return _epiphanyParamounFast;
   if (c.month == 12 && c.day >= 1 && c.day <= 15) return _virginMaryFast;
   final isWedOrFri = d.weekday == DateTime.wednesday || d.weekday == DateTime.friday;
   if (isWedOrFri && !_isWeeklyFastExcluded(d, c, easterOffset)) return _weeklyFast;
