@@ -583,4 +583,48 @@ void main() {
       });
     }
   });
+
+  group('Phase 4 saveLayer elimination', () {
+    test('foldBottomFeatherIntoGradient merges smoothstep stops and ends at 1.0 with 0.0 alpha', () {
+      const baseColors = [Color(0x80AA0000), Color(0xCCAA0000), Color(0xFFAA0000)];
+      const baseStops = [0.0, 0.5, 1.0];
+      final folded = foldBottomFeatherIntoGradient(baseColors, baseStops);
+      expect(folded.colors.length, folded.stops.length);
+      expect(folded.stops.first, 0.0);
+      expect(folded.stops.last, 1.0);
+      expect(folded.colors.last.a, 0.0);
+      expect(folded.colors.first.a, closeTo(baseColors.first.a, 0.002));
+      for (var i = 1; i < folded.stops.length; i++) {
+        expect(folded.stops[i], greaterThan(folded.stops[i - 1]));
+      }
+      final midIdx = folded.stops.indexOf(0.5);
+      expect(midIdx, greaterThan(0));
+      expect(folded.colors[midIdx].a, closeTo(baseColors[1].a, 0.002));
+    });
+
+    testWidgets('HeroStage uses zero AnimatedOpacity, caches feathered still in RepaintBoundary, and renders heroSeasonTint without ShaderMask', (tester) async {
+      await _pump(tester, _seedWith(const {}), size: const Size(1400, 3000));
+      final stage = find.byType(HeroStage);
+      expect(stage, findsWidgets);
+      final firstStage = stage.first;
+      expect(find.descendant(of: firstStage, matching: find.byType(AnimatedOpacity)), findsNothing);
+
+      final stillFeather = find.descendant(of: firstStage, matching: find.byKey(const Key('heroFeather'))).first;
+      expect(find.ancestor(of: stillFeather, matching: find.byType(RepaintBoundary)), findsWidgets);
+
+      final tint = find.descendant(of: firstStage, matching: find.byKey(const Key('heroSeasonTint')));
+      if (tint.evaluate().isNotEmpty) {
+        final tintFeather = find.ancestor(of: tint.first, matching: find.byKey(const Key('heroFeather')));
+        expect(tintFeather, findsNothing);
+      }
+
+      final footerMasks = find.descendant(of: find.byKey(const Key('footerStage')), matching: find.byType(ShaderMask));
+      for (final mask in footerMasks.evaluate()) {
+        expect(
+          find.ancestor(of: find.byWidget(mask.widget), matching: find.byType(RepaintBoundary)),
+          findsWidgets,
+        );
+      }
+    });
+  });
 }

@@ -351,7 +351,7 @@ final customPagesProvider = Provider<AsyncValue<List<CustomPage>>>((ref) {
 /// 162.6 KB JSON never competes with first paint or `app-content-ready`
 /// (overridable in tests; immediate off-web).
 final dailyVersesIdleGateProvider = Provider<Future<void> Function()>(
-  (ref) => () => kIsWeb ? ContentReady.whenIdle : Future<void>.value(),
+  (ref) => () => kIsWeb ? ContentReady.whenIdlePriority(IdlePriority.interactive) : Future<void>.value(),
 );
 
 /// Post-`app-content-ready` gate for attaching custom navigation Firestore
@@ -359,7 +359,9 @@ final dailyVersesIdleGateProvider = Provider<Future<void> Function()>(
 /// with frame-1 above-the-fold data (overridable in tests; returns `null` for
 /// immediate synchronous readiness off-web or once already idle).
 final customNavIdleGateProvider = Provider<Future<void>? Function()>(
-  (ref) => () => ContentReady.isWeb && !ContentReady.idle ? ContentReady.whenIdle : null,
+  (ref) => () => ContentReady.isWeb && !ContentReady.idle
+      ? ContentReady.whenIdlePriority(IdlePriority.interactive)
+      : null,
 );
 
 /// True once [customNavIdleGateProvider] has resolved. Immediately true
@@ -633,7 +635,7 @@ final readingsPrefetchPlatformSupportedProvider = Provider<bool>(
 /// Post-`app-content-ready` idle gate for foreground readings prefetch
 /// (overridable in tests).
 final readingsPrefetchIdleGateProvider = Provider<Future<void> Function()>(
-  (ref) => () => ContentReady.whenIdle,
+  (ref) => () => ContentReady.whenIdlePriority(IdlePriority.background),
 );
 
 /// Bounded once-per-Cairo-day 3-day foreground readings prefetch on web and
@@ -660,7 +662,7 @@ final readingsIdlePrefetchProvider = FutureProvider<bool>((ref) async {
 final synaxariumProvider = FutureProvider<SynaxariumData>((ref) async {
   if (!ref.watch(repositoryProvider).isLive) return SynaxariumData.empty;
   final date = ref.watch(liturgicalDayProvider.select((d) => d.date));
-  await ContentReady.whenIdle;
+  await ContentReady.whenIdlePriority(IdlePriority.background);
   if (!ref.mounted) return SynaxariumData.empty;
   try {
     await synaxarium_source.loadLibrary();

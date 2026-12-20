@@ -57,3 +57,59 @@ class _TrimBottom extends CustomClipper<Rect> {
   @override
   bool shouldReclip(_TrimBottom old) => old.px != px;
 }
+
+double _sampleStops(List<double> values, List<double> stops, double t) {
+  if (t <= stops.first) return values.first;
+  if (t >= stops.last) return values.last;
+  for (var i = 1; i < stops.length; i++) {
+    final s0 = stops[i - 1];
+    final s1 = stops[i];
+    if (t <= s1) {
+      final span = s1 - s0;
+      final local = span <= 0 ? 0.0 : (t - s0) / span;
+      return values[i - 1] + (values[i] - values[i - 1]) * local;
+    }
+  }
+  return values.last;
+}
+
+Color _sampleGradientColor(List<Color> colors, List<double> stops, double t) {
+  if (t <= stops.first) return colors.first;
+  if (t >= stops.last) return colors.last;
+  for (var i = 1; i < stops.length; i++) {
+    final s0 = stops[i - 1];
+    final s1 = stops[i];
+    if (t <= s1) {
+      final span = s1 - s0;
+      final local = span <= 0 ? 0.0 : (t - s0) / span;
+      return Color.lerp(colors[i - 1], colors[i], local) ?? colors[i];
+    }
+  }
+  return colors.last;
+}
+
+/// Folds [BottomFeather]'s smoothstep alpha dissolve directly into a vertical
+/// [LinearGradient] color/stop pair so tint overlays render in one pass with
+/// zero `ShaderMask` `saveLayer`. Always ends at stop `1.0` with `0.0` alpha.
+({List<Color> colors, List<double> stops}) foldBottomFeatherIntoGradient(
+  List<Color> colors,
+  List<double> stops,
+) {
+  assert(colors.length == stops.length && colors.isNotEmpty);
+  final merged = <double>{
+    0.0,
+    1.0,
+    for (final s in stops) s.clamp(0.0, 1.0),
+    for (final s in BottomFeather.stops) s.clamp(0.0, 1.0),
+  }.toList()
+    ..sort();
+  final outColors = <Color>[
+    for (final s in merged)
+      () {
+        final base = _sampleGradientColor(colors, stops, s);
+        final featherAlpha = _sampleStops(BottomFeather.alphas, BottomFeather.stops, s);
+        return base.withValues(alpha: (base.a * featherAlpha).clamp(0.0, 1.0));
+      }(),
+  ];
+  return (colors: outColors, stops: merged);
+}

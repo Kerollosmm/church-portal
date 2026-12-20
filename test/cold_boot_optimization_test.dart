@@ -1,3 +1,4 @@
+// ignore_for_file: subtype_of_sealed_class, must_be_immutable
 // Tests for lazy SeedData fallback, SeedGate cold-start deduplication,
 // conditional platform stubs, single-frame ContentReady signalling, and
 // Firestore bootstrap stream prewarming.
@@ -207,8 +208,8 @@ class _FakeSnapshotMetadata implements SnapshotMetadata {
   @override
   final bool isFromCache;
   @override
-  final bool hasPendingWrites;
-  _FakeSnapshotMetadata({this.isFromCache = false, this.hasPendingWrites = false});
+  final bool hasPendingWrites = false;
+  _FakeSnapshotMetadata({this.isFromCache = false});
 }
 
 class _FakeDocSnapshot implements DocumentSnapshot<Map<String, dynamic>> {
@@ -238,7 +239,9 @@ class _FakeDocRef implements DocumentReference<Map<String, dynamic>> {
   int snapshotListenCount = 0;
   int snapshotCancelCount = 0;
 
-  _FakeDocRef(this.docPath);
+  final Map<String, dynamic>? getData;
+
+  _FakeDocRef(this.docPath, {this.getData});
 
   @override
   Stream<DocumentSnapshot<Map<String, dynamic>>> snapshots({
@@ -261,7 +264,7 @@ class _FakeDocRef implements DocumentReference<Map<String, dynamic>> {
 
   @override
   Future<DocumentSnapshot<Map<String, dynamic>>> get([GetOptions? options]) async =>
-      _FakeDocSnapshot(docPath.split('/').last, null);
+      _FakeDocSnapshot(docPath.split('/').last, getData);
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -371,10 +374,148 @@ void _registerPrewarmBootstrapTests() {
   });
 }
 
+class _CountingQueryDoc implements QueryDocumentSnapshot<Map<String, dynamic>> {
+  @override
+  final String id;
+  final Map<String, dynamic> _data;
+  int dataCalls = 0;
+
+  _CountingQueryDoc(this.id, this._data);
+
+  @override
+  Map<String, dynamic> data() {
+    dataCalls++;
+    return _data;
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _FakeQuerySnapshot implements QuerySnapshot<Map<String, dynamic>> {
+  @override
+  final List<QueryDocumentSnapshot<Map<String, dynamic>>> docs;
+  @override
+  final List<DocumentChange<Map<String, dynamic>>> docChanges;
+  @override
+  final SnapshotMetadata metadata;
+
+  _FakeQuerySnapshot({
+    required this.docs,
+    required bool isFromCache,
+    bool hasDocChanges = true,
+  })  : docChanges = hasDocChanges
+            ? <DocumentChange<Map<String, dynamic>>>[_FakeDocChange()]
+            : const <DocumentChange<Map<String, dynamic>>>[],
+        metadata = _FakeSnapshotMetadata(isFromCache: isFromCache);
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _FakeDocChange implements DocumentChange<Map<String, dynamic>> {
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _FakeQuery implements Query<Map<String, dynamic>> {
+  final StreamController<QuerySnapshot<Map<String, dynamic>>> controller =
+      StreamController<QuerySnapshot<Map<String, dynamic>>>();
+
+  @override
+  Query<Map<String, dynamic>> where(
+    Object field, {
+    Object? isEqualTo,
+    Object? isNotEqualTo,
+    Object? isLessThan,
+    Object? isLessThanOrEqualTo,
+    Object? isGreaterThan,
+    Object? isGreaterThanOrEqualTo,
+    Object? arrayContains,
+    Iterable<Object?>? arrayContainsAny,
+    Iterable<Object?>? whereIn,
+    Iterable<Object?>? whereNotIn,
+    bool? isNull,
+  }) =>
+      this;
+
+  @override
+  Query<Map<String, dynamic>> limit(int limit) => this;
+
+  @override
+  Stream<QuerySnapshot<Map<String, dynamic>>> snapshots({
+    bool includeMetadataChanges = false,
+    ListenSource source = ListenSource.defaultSource,
+  }) =>
+      controller.stream;
+
+  @override
+  Future<QuerySnapshot<Map<String, dynamic>>> get([GetOptions? options]) async =>
+      _FakeQuerySnapshot(docs: const [], isFromCache: true, hasDocChanges: false);
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _FakeCollectionRef extends _FakeQuery implements CollectionReference<Map<String, dynamic>> {}
+
+class _CollectionFakeFirestore extends _FakeFirestore {
+  final Map<String, _FakeCollectionRef> cols = {};
+
+  @override
+  CollectionReference<Map<String, dynamic>> collection(String path) =>
+      cols.putIfAbsent(path, () => _FakeCollectionRef());
+}
+
+void _registerSingleDocDataReadTests() {
+  group('FirestoreRepository._col single d.data() decode', () {
+    test('reads d.data() once per doc and skips redundant cache->server metadata sync', () async {
+      final db = _CollectionFakeFirestore();
+      db.docs['settings/church'] = _FakeDocRef('settings/church', getData: {'nameAr': 'كنيسة'});
+      final repo = FirestoreRepository(db, SeedData(const {}));
+      final received = <List<Priest>>[];
+      final sub = repo.priests().listen(received.add);
+
+      final doc1 = _CountingQueryDoc('p1', {
+        'nameAr': 'أبونا',
+        'nameEn': 'Fr. One',
+        'order': 1,
+        'visible': true,
+        'deletedAt': null,
+      });
+      final docDeleted = _CountingQueryDoc('p2', {
+        'nameAr': 'محذوف',
+        'nameEn': 'Deleted',
+        'order': 2,
+        'visible': true,
+        'deletedAt': '2026-01-01',
+      });
+
+      final col = db.cols['priests']!;
+      col.controller.add(_FakeQuerySnapshot(docs: [doc1, docDeleted], isFromCache: true, hasDocChanges: true));
+      await Future<void>.delayed(Duration.zero);
+
+      expect(doc1.dataCalls, 1);
+      expect(docDeleted.dataCalls, 1);
+      expect(received.single.map((p) => p.id), ['p1']);
+
+      // Pure cache->server metadata sync with no doc changes must not re-read d.data().
+      col.controller.add(_FakeQuerySnapshot(docs: [doc1, docDeleted], isFromCache: false, hasDocChanges: false));
+      await Future<void>.delayed(Duration.zero);
+      expect(doc1.dataCalls, 1);
+      expect(docDeleted.dataCalls, 1);
+
+      await sub.cancel();
+      await col.controller.close();
+    });
+  });
+}
+
 void main() {
   setUpAll(CairoTime.ensureInitialized);
   _registerSeedGateDeduplicationTests();
   _registerLazyFallbackTests();
   _registerPlatformAndContentReadyTests();
   _registerPrewarmBootstrapTests();
+  _registerSingleDocDataReadTests();
 }

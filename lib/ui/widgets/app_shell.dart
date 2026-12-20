@@ -310,11 +310,28 @@ class AppShell extends ConsumerStatefulWidget {
   ConsumerState<AppShell> createState() => _AppShellState();
 }
 
-class _AppShellState extends ConsumerState<AppShell> {
+class _AppShellState extends ConsumerState<AppShell> with SingleTickerProviderStateMixin {
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   final FocusScopeNode _shellFocusScope = FocusScopeNode(debugLabel: 'appShellScope');
   final FocusNode _shellStartFocusNode = FocusNode(debugLabel: 'appShellStart', skipTraversal: true);
   final FocusNode _mainFocusNode = FocusNode(debugLabel: 'mainContent');
+  late final AnimationController _sealHideCtrl = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 250),
+  );
+  late final CurvedAnimation _sealHideCurve = CurvedAnimation(
+    parent: _sealHideCtrl,
+    curve: Curves.easeInOut,
+  );
+  late final Animation<Offset> _sealSlideAnim = Tween<Offset>(
+    begin: Offset.zero,
+    end: const Offset(0, -1.2),
+  ).animate(_sealHideCurve);
+  late final Animation<double> _sealFadeAnim = Tween<double>(
+    begin: 1.0,
+    end: 0.0,
+  ).animate(_sealHideCurve);
+  bool? _lastFocusMode;
   bool _drawerOpen = false;
   bool _scrolled = false;
   DateTime? _lastBackPressTime;
@@ -373,7 +390,7 @@ class _AppShellState extends ConsumerState<AppShell> {
     // real content is painted and the browser is idle so public routes do not
     // instantiate ContactQueueNotifier on frame 1 before app-content-ready.
     _contactQueueWaiter.waitOnce(
-      ContentReady.whenIdle,
+      ContentReady.whenIdlePriority(IdlePriority.background),
       isMounted: () => mounted,
       onReady: () {
         _contactQueueSub ??= ref.listenManual<ContactQueueState>(
@@ -401,7 +418,7 @@ class _AppShellState extends ConsumerState<AppShell> {
       // Defer web push subscriptions and token refresh until real content is
       // painted and the browser is idle so boot does not contend with LCP (ADR-201).
       _webPushWaiter.waitOnce(
-        ContentReady.whenIdle,
+        ContentReady.whenIdlePriority(IdlePriority.background),
         isMounted: () => mounted,
         onReady: _initWebPush,
       );
@@ -554,6 +571,8 @@ class _AppShellState extends ConsumerState<AppShell> {
 
   @override
   void dispose() {
+    _sealHideCurve.dispose();
+    _sealHideCtrl.dispose();
     _shellStartFocusNode.dispose();
     _shellFocusScope.dispose();
     _mainFocusNode.dispose();
@@ -612,10 +631,27 @@ class _AppShellState extends ConsumerState<AppShell> {
     return false;
   }
 
+  void _syncSealHideAnimation(bool focusMode, bool reducedMotion) {
+    final target = focusMode ? 1.0 : 0.0;
+    if (_lastFocusMode == null || reducedMotion) {
+      _lastFocusMode = focusMode;
+      _sealHideCtrl.value = target;
+      return;
+    }
+    if (_lastFocusMode == focusMode) return;
+    _lastFocusMode = focusMode;
+    if (focusMode) {
+      _sealHideCtrl.forward();
+    } else {
+      _sealHideCtrl.reverse();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final isReadingRoute = location.startsWith('/readings');
     final focusMode = isReadingRoute && ref.watch(readerFocusModeProvider);
+    _syncSealHideAnimation(focusMode, reducedMotionRequested(MediaQuery.of(context)));
     // Large system text makes the full link bar overflow: compare the width
     // in "unscaled text" units so big text switches to the compact bar.
     final size = MediaQuery.sizeOf(context);
@@ -970,15 +1006,11 @@ class _AppShellState extends ConsumerState<AppShell> {
             top: MediaQuery.paddingOf(context).top + topBarH,
             child: FocusTraversalOrder(
               order: const NumericFocusOrder(1),
-              child: RepaintBoundary(
-                child: AnimatedSlide(
-                  offset: focusMode ? const Offset(0, -1.2) : Offset.zero,
-                  duration: const Duration(milliseconds: 250),
-                  curve: Curves.easeInOut,
-                  child: AnimatedOpacity(
-                    opacity: focusMode ? 0.0 : 1.0,
-                    duration: const Duration(milliseconds: 250),
-                    curve: Curves.easeInOut,
+              child: SlideTransition(
+                position: _sealSlideAnim,
+                child: FadeTransition(
+                  opacity: _sealFadeAnim,
+                  child: RepaintBoundary(
                     child: IgnorePointer(
                       ignoring: focusMode,
                       child: TweenAnimationBuilder<double>(

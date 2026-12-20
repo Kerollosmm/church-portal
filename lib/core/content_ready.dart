@@ -4,22 +4,41 @@ import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
 
 import 'content_ready_stub.dart' if (dart.library.js_interop) 'content_ready_web.dart' as impl;
 
+/// Priority tiers for post-`app-content-ready` idle work so interactive UI
+/// settles first, ambient visuals next, and background prefetches/telemetry
+/// last — each yielded to the browser event loop separately.
+enum IdlePriority {
+  interactive,
+  ambient,
+  background,
+}
+
+typedef _IdleWaiter = ({
+  IdlePriority priority,
+  int seq,
+  Completer<void> completer,
+});
+
 /// The HTML loading screen and the page-idle moment (ADR-038).
 ///
 /// `web/index.html` keeps its loading screen (the static hero copy) over the
 /// app until [signal] says the first real settings / home data has been
 /// painted, or until its own time limit; then it fades out. [whenSignalled]
 /// completes immediately when [signal] runs (or immediately off-web / when
-/// already signalled), while [whenIdle] completes once that has happened and
-/// the browser is idle, so heavy decoration (the hero `<video>` and motion
-/// layer) starts after the page is complete instead of competing with it.
+/// already signalled), while [whenIdlePriority] / [whenIdle] drain queued
+/// tasks one-by-one by priority tier after idle begins, yielding between each
+/// task on web so no single post-idle microtask burst stalls the main thread.
 class ContentReady {
   ContentReady._();
 
   static bool _signalled = false;
   static int _generation = 0;
+  static int _nextSeq = 0;
+  static bool _draining = false;
+  static bool _idleStarted = false;
   static Completer<void> _signalledCompleter = Completer<void>();
   static Completer<void> _idle = Completer<void>();
+  static final List<_IdleWaiter> _waiters = [];
 
   /// Override web detection in tests (`null` uses [kIsWeb]).
   @visibleForTesting
@@ -29,6 +48,10 @@ class ContentReady {
   @visibleForTesting
   static void Function(void Function())? debugAfterIdleOverride;
 
+  /// Override per-task `yieldIdle` scheduling in tests (`null` uses platform impl).
+  @visibleForTesting
+  static void Function(void Function())? debugYieldIdleOverride;
+
   /// Effective web platform check for readiness gating.
   static bool get isWeb => debugIsWebOverride ?? kIsWeb;
 
@@ -36,11 +59,10 @@ class ContentReady {
   static bool get signalled => _signalled;
 
   /// Monotonic counter incremented on [resetForTest] so deferred callbacks
-  /// tied to an earlier test generation become harmless no-ops.
-  @visibleForTesting
+  /// tied to an earlier generation become harmless no-ops.
   static int get generation => _generation;
 
-  /// Whether [whenIdle] has completed.
+  /// Whether idle draining has begun (safe for ambient animations to run).
   static bool get idle => _idle.isCompleted;
 
   static void _armCap() {
@@ -60,19 +82,61 @@ class ContentReady {
     return _signalledCompleter.future;
   }
 
-  /// Completes after [signal] once the browser is idle (immediately after
-  /// [signal] off the web).
-  static Future<void> get whenIdle {
-    if (_idle.isCompleted) return Future<void>.value();
+  /// Completes after [signal] once the browser reaches idle and all higher-priority
+  /// (and earlier same-priority) queued tasks have run in separate yielded turns.
+  static Future<void> whenIdlePriority(IdlePriority priority) {
+    if (_idleStarted && !_draining && _waiters.isEmpty) {
+      return Future<void>.value();
+    }
     if (!_signalled) _armCap();
-    return _idle.future;
+    final waiter = (
+      priority: priority,
+      seq: _nextSeq++,
+      completer: Completer<void>(),
+    );
+    _waiters.add(waiter);
+    if (_idleStarted && !_draining) {
+      _scheduleDrain(_generation);
+    }
+    return waiter.completer.future;
   }
+
+  /// Completes after [signal] once the browser is idle (alias for
+  /// [IdlePriority.background]).
+  static Future<void> get whenIdle => whenIdlePriority(IdlePriority.background);
 
   static bool _capArmed = false;
 
   /// Upper bound for [whenSignalled] / [whenIdle] from first use (web, aligned
   /// with `web/index.html`'s 9 s `splashDone` fallback timeout).
   static const maxWait = Duration(seconds: 9);
+
+  static void _scheduleDrain(int gen) {
+    if (_draining || gen != _generation) return;
+    _draining = true;
+    final yieldFn = debugYieldIdleOverride ?? impl.yieldIdle;
+    yieldFn(() => _drainNext(gen));
+  }
+
+  static void _drainNext(int gen) {
+    if (gen != _generation) return;
+    if (_waiters.isEmpty) {
+      _draining = false;
+      return;
+    }
+    _waiters.sort((a, b) {
+      final byTier = a.priority.index.compareTo(b.priority.index);
+      return byTier != 0 ? byTier : a.seq.compareTo(b.seq);
+    });
+    final next = _waiters.removeAt(0);
+    if (!next.completer.isCompleted) next.completer.complete();
+    if (_waiters.isEmpty) {
+      _draining = false;
+      return;
+    }
+    final yieldFn = debugYieldIdleOverride ?? impl.yieldIdle;
+    yieldFn(() => _drainNext(gen));
+  }
 
   /// Tells the loading screen that real content is on screen (idempotent).
   static void signal() {
@@ -81,10 +145,15 @@ class ContentReady {
     impl.cancelCap();
     if (!_signalledCompleter.isCompleted) _signalledCompleter.complete();
     impl.dispatchContentReady();
-    final generationIdle = _idle;
+    final gen = _generation;
     final scheduleIdle = debugAfterIdleOverride ?? impl.afterIdle;
     scheduleIdle(() {
-      if (!generationIdle.isCompleted) generationIdle.complete();
+      if (gen != _generation) return;
+      _idleStarted = true;
+      if (!_idle.isCompleted) _idle.complete();
+      if (_waiters.isEmpty) return;
+      _draining = true;
+      _drainNext(gen);
     });
   }
 
@@ -94,11 +163,16 @@ class ContentReady {
     impl.cancelCap();
     _signalled = false;
     _generation++;
+    _nextSeq = 0;
+    _draining = false;
+    _idleStarted = false;
     _capArmed = false;
+    _waiters.clear();
     _signalledCompleter = Completer<void>();
     _idle = Completer<void>();
     debugIsWebOverride = null;
     debugAfterIdleOverride = null;
+    debugYieldIdleOverride = null;
   }
 }
 

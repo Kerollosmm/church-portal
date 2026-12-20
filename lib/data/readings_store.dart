@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
-import 'package:flutter/foundation.dart' show visibleForTesting;
+import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../config/app_config.dart';
@@ -53,6 +53,7 @@ class ReadingsStore {
   final String _katamerosApiBase;
   final FirestoreReadingReader _firestoreReader;
   final bool Function()? isOffline;
+  final Future<void> Function()? yieldBetweenDays;
   @visibleForTesting
   final Future<void> Function(SharedPreferences prefs, String key, String value)? cacheWriter;
   @visibleForTesting
@@ -66,6 +67,7 @@ class ReadingsStore {
     String? katamerosApiBase,
     FirestoreReadingReader? firestoreReader,
     this.isOffline,
+    this.yieldBetweenDays,
     this.cacheWriter,
     this.onCacheDecode,
   })  : _client = client ?? http.Client(),
@@ -427,6 +429,11 @@ class ReadingsStore {
       final target = CairoTime.at(today.year, today.month, today.day + i);
       final res = await fetchReadings(isoDate(target));
       if (res is ReadingsNetworkError) return false;
+      if (i + 1 < days) {
+        final yieldFn = yieldBetweenDays ??
+            (kIsWeb ? () => Future<void>.delayed(const Duration(milliseconds: 50)) : null);
+        if (yieldFn != null) await yieldFn();
+      }
     }
 
     final yesterday = CairoTime.at(today.year, today.month, today.day - 1);

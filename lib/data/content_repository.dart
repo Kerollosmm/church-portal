@@ -1148,10 +1148,12 @@ class FirestoreRepository implements ContentRepository {
     T Function(String, Map<String, dynamic>) f, {
     int Function(T a, T b)? sort,
   }) {
-    final list = snap.docs
-        .where((d) => !isSoftDeleted(d.data()))
-        .map((d) => f(d.id, normalizeDoc(d.data())))
-        .toList();
+    final list = <T>[];
+    for (final d in snap.docs) {
+      final raw = d.data();
+      if (isSoftDeleted(raw)) continue;
+      list.add(f(d.id, normalizeDoc(raw)));
+    }
     if (sort != null) list.sort(sort);
     return list;
   }
@@ -1203,15 +1205,15 @@ class FirestoreRepository implements ContentRepository {
     var hasForwardedNonEmpty = false;
     final raw = _publicQuery(name).snapshots().where((snap) {
       // Skip pure cache->server metadata sync transitions that add no doc changes.
-      final skip = hasForwardedNonEmpty && snap.docChanges.isEmpty && !snap.metadata.isFromCache;
-      if (!skip && snap.docs.any((d) => !isSoftDeleted(d.data()))) {
-        hasForwardedNonEmpty = true;
-      }
-      return !skip;
-    }).map((snap) => (
-          value: _docs(snap, f, sort: sort),
-          isFromCache: snap.metadata.isFromCache,
-        ));
+      return !(hasForwardedNonEmpty && snap.docChanges.isEmpty && !snap.metadata.isFromCache);
+    }).map((snap) {
+      final list = _docs(snap, f, sort: sort);
+      if (list.isNotEmpty) hasForwardedNonEmpty = true;
+      return (
+        value: list,
+        isFromCache: snap.metadata.isFromCache,
+      );
+    });
     return guardTimeSensitive<T>(
       raw: raw,
       gate: _gate,

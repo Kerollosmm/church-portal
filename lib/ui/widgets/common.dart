@@ -1266,21 +1266,23 @@ class _FooterState extends ConsumerState<Footer> {
         // The church in the mist behind the footer (decorative, positioned:
         // ignored by the intrinsic height SliverFillRemaining measures).
         Positioned.fill(
-          child: ExcludeSemantics(
-            child: ShaderMask(
-              blendMode: BlendMode.dstIn,
-              shaderCallback: (r) => const LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [Color(0x00000000), Color(0xFF000000)], // palette-exempt: alpha mask, not a colour
-                stops: [0.05, 0.5],
-              ).createShader(r),
-              child: sceneArt(
-                context,
-                Image.asset(
-                  wide ? ArtAssets.heroWide : ArtAssets.heroWideSmall,
-                  fit: BoxFit.cover,
-                  alignment: const Alignment(0, 0.75),
+          child: RepaintBoundary(
+            child: ExcludeSemantics(
+              child: ShaderMask(
+                blendMode: BlendMode.dstIn,
+                shaderCallback: (r) => const LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [Color(0x00000000), Color(0xFF000000)], // palette-exempt: alpha mask, not a colour
+                  stops: [0.05, 0.5],
+                ).createShader(r),
+                child: sceneArt(
+                  context,
+                  Image.asset(
+                    wide ? ArtAssets.heroWide : ArtAssets.heroWideSmall,
+                    fit: BoxFit.cover,
+                    alignment: const Alignment(0, 0.75),
+                  ),
                 ),
               ),
             ),

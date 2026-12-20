@@ -48,7 +48,7 @@ SemanticsHandle? ensureWebSemantics({bool isWeb = kIsWeb}) {
 @visibleForTesting
 Future<void> scheduleWebSemantics({bool isWeb = kIsWeb}) {
   if (!isWeb) return Future<void>.value();
-  return ContentReady.whenIdle.then((_) {
+  return ContentReady.whenIdlePriority(IdlePriority.interactive).then((_) {
     _webSemanticsHandle ??= ensureWebSemantics(isWeb: true);
   });
 }
