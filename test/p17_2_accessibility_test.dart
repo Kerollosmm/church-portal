@@ -431,6 +431,7 @@ void main() {
       final live = FeatureSettings.fromMap({
         'liveEnabled': true,
         'liveUrl': 'https://www.youtube.com/live/abc',
+        'liveBadgeHideOnHome': false,
       });
       await tester.pumpWidget(_wrapApp(
         const TopUtilityBar(location: '/mass-schedule'),

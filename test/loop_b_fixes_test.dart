@@ -219,6 +219,7 @@ void main() {
         'liveLabelAr': 'بث مباشر الآن — قداس عيد الميلاد المجيد من الكنيسة',
         'liveLabelEn': 'Live now — Nativity Divine Liturgy from the Church',
         'liveEndsAt': CairoTime.at(2026, 11, 4, 21 * 60).toUtc(),
+        'liveBadgeHideOnHome': false,
       });
 
       await tester.pumpWidget(

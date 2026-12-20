@@ -211,10 +211,11 @@ class TodaySettings {
       liveEnabled && isLiveUrl(liveUrl) && (liveEndsAt == null || now.isBefore(liveEndsAt!));
 
   /// Does the top bar show the live badge on [location] at [now]? Only while
-  /// live; on Home ('/') not while the banner shows there, unless the admin
-  /// turned [liveBadgeHideOnHome] off (ADR-044).
+  /// live; hidden by default whenever the red live banner is active so visitors
+  /// never see duplicate «شاهد البث» CTAs, unless the admin explicitly turned
+  /// [liveBadgeHideOnHome] off to show both (ADR-044).
   bool liveBadgeOn(DateTime now, String location) =>
-      liveOn(now) && !(liveBadgeHideOnHome && location == '/');
+      liveOn(now) && !liveBadgeHideOnHome;
 }
 
 final _httpsAttachmentRe = RegExp(r'^https://[^/\s]+\.[^/\s]+(\S*)$', caseSensitive: false);
