@@ -10,33 +10,47 @@ class BalancedText extends StatelessWidget {
   final int? maxLines;
   const BalancedText(this.text, {super.key, this.style, this.maxLines});
 
+  /// Number of [balancedWidth] computations performed (debug/test builds only).
+  @visibleForTesting
+  static int debugBalancedWidthCalls = 0;
+
   /// The balanced width for [text] in a box [maxWidth] wide, or null when it
   /// fits on one line (exposed for tests).
   static double? balancedWidth(String text, TextStyle style, double maxWidth, TextDirection dir, TextScaler scaler,
       {int? maxLines}) {
-    int lines(double w) {
-      final tp = TextPainter(
-          text: TextSpan(text: text, style: style), textDirection: dir, textScaler: scaler, maxLines: maxLines)
-        ..layout(maxWidth: w);
-      // A width that truncates text past [maxLines] counts as too narrow
-      // (CodeRabbit on PR #48).
-      final n = tp.didExceedMaxLines ? 1 << 20 : tp.computeLineMetrics().length;
-      tp.dispose();
-      return n;
-    }
-
-    final full = lines(maxWidth);
-    if (full <= 1 || full >= 1 << 20) return null;
-    var lo = 0.0, hi = maxWidth;
-    for (var i = 0; i < 14 && hi - lo > 1; i++) {
-      final mid = (lo + hi) / 2;
-      if (lines(mid) <= full) {
-        hi = mid;
-      } else {
-        lo = mid;
+    assert(() {
+      debugBalancedWidthCalls++;
+      return true;
+    }());
+    final tp = TextPainter(
+      text: TextSpan(text: text, style: style),
+      textDirection: dir,
+      textScaler: scaler,
+      maxLines: maxLines,
+    );
+    try {
+      int lines(double w) {
+        tp.layout(maxWidth: w);
+        // A width that truncates text past [maxLines] counts as too narrow
+        // (CodeRabbit on PR #48).
+        return tp.didExceedMaxLines ? 1 << 20 : tp.computeLineMetrics().length;
       }
+
+      final full = lines(maxWidth);
+      if (full <= 1 || full >= 1 << 20) return null;
+      var lo = 0.0, hi = maxWidth;
+      for (var i = 0; i < 14 && hi - lo > 1; i++) {
+        final mid = (lo + hi) / 2;
+        if (lines(mid) <= full) {
+          hi = mid;
+        } else {
+          lo = mid;
+        }
+      }
+      return hi;
+    } finally {
+      tp.dispose();
     }
-    return hi;
   }
 
   @override
@@ -95,43 +109,58 @@ class _RenderBalancedWidthBox extends RenderProxyBox {
   TextScaler _textScaler;
   int? _maxLines;
 
+  double? _cachedMaxWidth;
+  double? _cachedTargetWidth;
+
   _RenderBalancedWidthBox(this._text, this._style, this._textDirection, this._textScaler, this._maxLines);
+
+  void _invalidateCache() {
+    _cachedMaxWidth = null;
+    _cachedTargetWidth = null;
+  }
 
   set text(String value) {
     if (_text == value) return;
     _text = value;
+    _invalidateCache();
     markNeedsLayout();
   }
 
   set style(TextStyle value) {
     if (_style == value) return;
     _style = value;
+    _invalidateCache();
     markNeedsLayout();
   }
 
   set textDirection(TextDirection value) {
     if (_textDirection == value) return;
     _textDirection = value;
+    _invalidateCache();
     markNeedsLayout();
   }
 
   set textScaler(TextScaler value) {
     if (_textScaler == value) return;
     _textScaler = value;
+    _invalidateCache();
     markNeedsLayout();
   }
 
   set maxLines(int? value) {
     if (_maxLines == value) return;
     _maxLines = value;
+    _invalidateCache();
     markNeedsLayout();
   }
 
   double? _targetWidth(double maxWidth) {
     if (!maxWidth.isFinite) return null;
+    if (_cachedMaxWidth == maxWidth) return _cachedTargetWidth;
     final w = BalancedText.balancedWidth(_text, _style, maxWidth, _textDirection, _textScaler, maxLines: _maxLines);
-    if (w == null) return null;
-    return (w + 1).clamp(0.0, maxWidth).toDouble();
+    _cachedMaxWidth = maxWidth;
+    _cachedTargetWidth = w == null ? null : (w + 1).clamp(0.0, maxWidth).toDouble();
+    return _cachedTargetWidth;
   }
 
   BoxConstraints _childConstraintsFor(BoxConstraints constraints) {
