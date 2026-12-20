@@ -469,7 +469,7 @@ class NextMassCard extends ConsumerWidget {
     final lits = ref.watch(liturgiesProvider);
     final seasons = ref.watch(seasonsProvider);
     final waitingSeasons = ref.watch(seasonsGateWaitingProvider);
-    final now = ref.watch(nowProvider).value ?? DateTime.now();
+    final scheduleNow = ref.watch(seasonsScheduleNowProvider);
 
     Widget body;
     NextMassResult? result;
@@ -494,11 +494,13 @@ class NextMassCard extends ConsumerWidget {
       final opts = ref.watch(featuresProvider.select((f) => f.programOptions));
       final loadedSeasons = seasons.value ?? const <Season>[];
       final scheduleIndex = ref.watch(scheduleIndexProvider);
+      final nextMass = ref.watch(nextMassProvider);
       // The exact same resolver as the admin schedule preview (ADR-142).
       final presentation = resolveNextMassPresentation(
         ScheduleSource(liturgies: lits.value ?? const [], seasons: loadedSeasons, opts: opts),
-        now: now,
+        now: scheduleNow,
         index: scheduleIndex,
+        precomputedResult: nextMass,
       );
       final r = presentation.result;
       result = r;
@@ -512,7 +514,7 @@ class NextMassCard extends ConsumerWidget {
       ];
       final nowParallelText = parallelSummary(context, opts, presentation.nowParallel);
       final contactSettings = ref.watch(featuresProvider.select((f) => f.enabled(Sections.contactInfo))) ? s : null;
-      body = _content(context, r, now, ref.watch(todaySettingsProvider), s?.lat, s?.lng, parallelText, opts,
+      body = _content(context, r, ref.watch(todaySettingsProvider), s?.lat, s?.lng, parallelText, opts,
           nowParallelText, parallelThen, loadedSeasons, contactSettings);
     }
 
@@ -522,8 +524,8 @@ class NextMassCard extends ConsumerWidget {
     // القادمة» whenever the service it shows is not a mass (a revival night,
     // ADR-045).
     final shown = [result?.happeningNow, result?.next].whereType<LiturgyOccurrence>();
-    final today = CairoTime.startOfDay(CairoTime.fromInstant(now));
-    final seasonal = activeSeasonsAt(seasons.value ?? const [], now).any((s) => s.replacesOn(today)) ||
+    final today = CairoTime.startOfDay(CairoTime.fromInstant(scheduleNow));
+    final seasonal = activeSeasonsAt(seasons.value ?? const [], scheduleNow).any((s) => s.replacesOn(today)) ||
         shown.any((o) => o.liturgy.type != 'mass');
     // Warm panel with a title band in the theme's band colours (maroon on
     // the posters; charcoal with a crimson edge on Holy Week — ADR-043).
@@ -578,7 +580,7 @@ class NextMassCard extends ConsumerWidget {
     return context.isAr ? formatTimeArabic(hm) : formatTimeLatin(hm);
   }
 
-  Widget _content(BuildContext context, NextMassResult r, DateTime now, TodaySettings today, double? lat, double? lng,
+  Widget _content(BuildContext context, NextMassResult r, TodaySettings today, double? lat, double? lng,
       [String parallelText = '',
       ProgramOptions opts = ProgramOptions.defaults,
       String nowParallelText = '',
@@ -650,18 +652,9 @@ class NextMassCard extends ConsumerWidget {
         1 => context.tr('tomorrow'),
         _ => context.inDays(n.dayOffset),
       };
-      final mins = n.start.difference(now).inMinutes;
       // A service after the liturgical day's start (18:00 by default)
       // belongs to the next day: «الليلة • ليلة الخميس» (ADR-039).
       final eve = today.isEveService(n.start, lat: lat, lng: lng);
-      String? countdown;
-      if (n.dayOffset == 0 && mins >= 0) {
-        final h = mins ~/ 60, m = mins % 60;
-        final t = h > 0
-            ? '${localDigits(context, '$h')} ${context.tr('hoursShort')} ${localDigits(context, '$m')} ${context.tr('minutesShort')}'
-            : '${localDigits(context, '$m')} ${context.tr('minutesShort')}';
-        countdown = context.tr('startsIn', {'t': t});
-      }
       final infoColumn = Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -675,7 +668,7 @@ class NextMassCard extends ConsumerWidget {
                           ? '${n.dayOffset == 0 ? context.tr('tonight') : dayLabel} • ${context.tr('eveOf', {'d': weekdayLabel(context, CairoTime.at(n.start.year, n.start.month, n.start.day + 1).weekday)})}'
                           : '$dayLabel • ${weekdayLabel(context, n.start.weekday)}',
                       color: context.pal.primary),
-                  if (countdown != null) Pill(countdown, color: context.pal.goldText, icon: Icons.timer_outlined),
+                  if (n.dayOffset == 0) _NextMassCountdownPill(start: n.start),
                 ]),
                 const SizedBox(height: 8),
                 Text(context.pick(n.liturgy.nameAr, n.liturgy.nameEn),
@@ -778,6 +771,26 @@ class NextMassCard extends ConsumerWidget {
       );
     }
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: children);
+  }
+}
+
+/// Isolated minute-level countdown pill rendered only when the next service is
+/// today (`dayOffset == 0`), keeping [NextMassCard] free of 30s clock rebuilds.
+class _NextMassCountdownPill extends ConsumerWidget {
+  final DateTime start;
+  const _NextMassCountdownPill({required this.start});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final mins = ref.watch(
+      nowProvider.select((n) => start.difference(n.value ?? DateTime.now()).inMinutes),
+    );
+    if (mins < 0) return const SizedBox.shrink();
+    final h = mins ~/ 60, m = mins % 60;
+    final t = h > 0
+        ? '${localDigits(context, '$h')} ${context.tr('hoursShort')} ${localDigits(context, '$m')} ${context.tr('minutesShort')}'
+        : '${localDigits(context, '$m')} ${context.tr('minutesShort')}';
+    return Pill(context.tr('startsIn', {'t': t}), color: context.pal.goldText, icon: Icons.timer_outlined);
   }
 }
 

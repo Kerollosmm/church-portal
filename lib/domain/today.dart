@@ -453,15 +453,20 @@ class DayEvent implements Hideable {
     return today.add(const Duration(days: 1));
   }
 
+  /// Instant at which this event ends in Cairo time, or null when undated.
+  DateTime? get endInstant {
+    final l = lastDay;
+    if (l == null) return null;
+    final e = parseHm(end);
+    return CairoTime.at(l.year, l.month, l.day, e ?? 24 * 60);
+  }
+
   /// Has it finished at [now] ([end] passed on its [lastDay]; no end time =
   /// the end of that day; an [overnight] event ends at [end] on the date
   /// after its last date)?
   bool endedAt(DateTime now) {
-    final l = lastDay;
-    if (l == null) return true;
-    final e = parseHm(end);
-    final endMin = e ?? 24 * 60;
-    return !now.isBefore(CairoTime.at(l.year, l.month, l.day, endMin));
+    final cutoff = endInstant;
+    return cutoff == null || !now.isBefore(cutoff);
   }
 
   bool _matchesText(DayEvent other) =>
@@ -810,17 +815,70 @@ bool _hasProgrammeDetails(Liturgy l) {
       p.topicEn.trim().isNotEmpty;
 }
 
-bool _isActiveProgrammeOccurrence(
+bool _isProgrammeCandidate(
   LiturgyOccurrence o,
-  DateTime now,
   Map<String, List<Season>> seasonsByKey,
 ) {
   final key = o.liturgy.seasonKey;
-  if (key == null || !o.end.isAfter(now) || !_hasProgrammeDetails(o.liturgy)) {
-    return false;
-  }
+  if (key == null || !_hasProgrammeDetails(o.liturgy)) return false;
   final matching = seasonsByKey[key];
   return matching != null && matching.any((s) => isSeasonActiveAt(s, o.start));
+}
+
+List<LiturgyOccurrence> _programmeServiceCandidates(
+  DateTime referenceNow,
+  Iterable<Liturgy> liturgies,
+  Iterable<Season> seasons, {
+  ScheduleIndex? index,
+}) {
+  if (liturgies.isEmpty || seasons.isEmpty) return const [];
+  final c = CairoTime.fromInstant(referenceNow);
+  final yesterday = CairoTime.at(c.year, c.month, c.day - 1);
+  final yesterdaySeasons = carryoverSeasonsForPriorDay(seasons, yesterday, now: referenceNow);
+  final todaySeasons = visibleSeasonsWithImminent(seasons, now: referenceNow, imminentDays: 0);
+  if (yesterdaySeasons.isEmpty && todaySeasons.isEmpty) return const [];
+  final idx = index ?? ScheduleIndex(liturgies: liturgies, seasons: seasons);
+  final seasonsByKey = <String, List<Season>>{};
+  for (final s in {...yesterdaySeasons, ...todaySeasons}) {
+    (seasonsByKey[s.key] ??= []).add(s);
+  }
+  return [
+    for (final offset in const [-1, 0])
+      for (final o in occurrencesForDay(
+          liturgies: liturgies,
+          seasons: offset < 0 ? yesterdaySeasons : todaySeasons,
+          day: CairoTime.at(c.year, c.month, c.day + offset),
+          dayOffset: offset,
+          includeUnannounced: true,
+          index: idx))
+        if (_isProgrammeCandidate(o, seasonsByKey)) o,
+  ]..sort((a, b) => a.start.compareTo(b.start));
+}
+
+/// Sub-day transition instants at which [resolveTopEvent] can change within
+/// the current [LiturgicalDay] and season-schedule state: end instants of
+/// visible [events] covering [day.civilDate] and end instants of active
+/// programme-service candidates.
+List<DateTime> topEventTransitionInstants({
+  required LiturgicalDay day,
+  required Iterable<DayEvent> events,
+  DateTime? referenceNow,
+  Iterable<Liturgy> liturgies = const [],
+  Iterable<Season> seasons = const [],
+  ScheduleIndex? index,
+}) {
+  final transitions = <DateTime>[];
+  for (final e in events) {
+    if (!e.visible || !e.covers(day.civilDate)) continue;
+    final cutoff = e.endInstant;
+    if (cutoff != null) transitions.add(cutoff);
+  }
+  if (referenceNow != null && liturgies.isNotEmpty && seasons.isNotEmpty) {
+    for (final o in _programmeServiceCandidates(referenceNow, liturgies, seasons, index: index)) {
+      transitions.add(o.end);
+    }
+  }
+  return transitions;
 }
 
 /// Today's programme service for the top event (ADR-045): among the Cairo
@@ -834,28 +892,8 @@ LiturgyOccurrence? programmeServiceAt(
   Iterable<Season> seasons, {
   ScheduleIndex? index,
 }) {
-  if (liturgies.isEmpty || seasons.isEmpty) return null;
-  final c = CairoTime.fromInstant(now);
-  final yesterday = CairoTime.at(c.year, c.month, c.day - 1);
-  final yesterdaySeasons = carryoverSeasonsForPriorDay(seasons, yesterday, now: now);
-  final todaySeasons = visibleSeasonsWithImminent(seasons, now: now, imminentDays: 0);
-  if (yesterdaySeasons.isEmpty && todaySeasons.isEmpty) return null;
-  final idx = index ?? ScheduleIndex(liturgies: liturgies, seasons: seasons);
-  final seasonsByKey = <String, List<Season>>{};
-  for (final s in {...yesterdaySeasons, ...todaySeasons}) {
-    (seasonsByKey[s.key] ??= []).add(s);
+  for (final o in _programmeServiceCandidates(now, liturgies, seasons, index: index)) {
+    if (o.end.isAfter(now)) return o;
   }
-
-  final candidates = [
-    for (final offset in const [-1, 0])
-      for (final o in occurrencesForDay(
-          liturgies: liturgies,
-          seasons: offset < 0 ? yesterdaySeasons : todaySeasons,
-          day: CairoTime.at(c.year, c.month, c.day + offset),
-          dayOffset: offset,
-          includeUnannounced: true,
-          index: idx))
-        if (_isActiveProgrammeOccurrence(o, now, seasonsByKey)) o,
-  ]..sort((a, b) => a.start.compareTo(b.start));
-  return candidates.isEmpty ? null : candidates.first;
+  return null;
 }
