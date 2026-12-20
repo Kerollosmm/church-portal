@@ -102,29 +102,31 @@ Future<GoRouter> _pumpHome(WidgetTester tester, {required FeatureSettings featur
   return router;
 }
 
-Future<void> _pumpContact(
-  WidgetTester tester, {
-  required FeatureSettings features,
-  List<Season> seasons = const [],
-  Locale locale = const Locale('ar'),
-  DateTime? now,
-}) async {
+class _ContactOptions {
+  FeatureSettings features = FeatureSettings.defaults;
+  List<Season> seasons = const [];
+  Locale locale = const Locale('ar');
+  DateTime? now;
+}
+
+Future<void> _pumpContact(WidgetTester tester, [_ContactOptions? options]) async {
+  final cfg = options ?? _ContactOptions();
   tester.view.physicalSize = const Size(390, 1200);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
 
-  final clock = now ?? CairoTime.at(2026, 10, 8, 12 * 60).toUtc();
+  final clock = cfg.now ?? CairoTime.at(2026, 10, 8, 12 * 60).toUtc();
   await tester.pumpWidget(
     ProviderScope(
       key: UniqueKey(),
       overrides: [
         repositoryProvider.overrideWithValue(SeedRepository(_loadSeed())),
         nowProvider.overrideWith((_) => Stream.value(clock)),
-        seasonsProvider.overrideWith((_) => Stream.value(seasons)),
-        featuresProvider.overrideWithValue(features),
+        seasonsProvider.overrideWith((_) => Stream.value(cfg.seasons)),
+        featuresProvider.overrideWithValue(cfg.features),
       ],
       child: MaterialApp(
-        locale: locale,
+        locale: cfg.locale,
         supportedLocales: const [Locale('ar'), Locale('en')],
         localizationsDelegates: GlobalMaterialLocalizations.delegates,
         home: const Scaffold(
@@ -141,17 +143,18 @@ Future<void> _pumpContact(
   await tester.pumpAndSettle();
 }
 
-Future<GoRouter> _pumpAsk(
-  WidgetTester tester, {
-  AssistantSettings assistantSettings = AssistantSettings.defaults,
-  FeatureSettings features = FeatureSettings.defaults,
-  String activeSeasonKeys = '',
-  bool online = true,
-  double textScale = 1.0,
-  Locale locale = const Locale('ar'),
-  AssistantUsageStore? usageStore,
-  AssistantModel? model,
-}) async {
+class _AskOptions {
+  AssistantSettings assistantSettings = AssistantSettings.defaults;
+  FeatureSettings features = FeatureSettings.defaults;
+  String activeSeasonKeys = '';
+  bool online = true;
+  double textScale = 1.0;
+  Locale locale = const Locale('ar');
+  AssistantUsageStore? usageStore;
+}
+
+Future<GoRouter> _pumpAsk(WidgetTester tester, [_AskOptions? options]) async {
+  final cfg = options ?? _AskOptions();
   tester.view.physicalSize = const Size(390, 844);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
@@ -173,22 +176,22 @@ Future<GoRouter> _pumpAsk(
       overrides: [
         repositoryProvider.overrideWithValue(SeedRepository(_loadSeed())),
         settingsProvider.overrideWithValue(const AsyncData(_church)),
-        featuresStreamProvider.overrideWithValue(AsyncData(features)),
-        assistantSettingsProvider.overrideWithValue(AsyncData(assistantSettings)),
+        featuresStreamProvider.overrideWithValue(AsyncData(cfg.features)),
+        assistantSettingsProvider.overrideWithValue(AsyncData(cfg.assistantSettings)),
         assistantVisibleProvider.overrideWithValue(true),
-        activeSeasonKeysProvider.overrideWithValue(activeSeasonKeys),
+        activeSeasonKeysProvider.overrideWithValue(cfg.activeSeasonKeys),
         firebaseStatusProvider.overrideWithValue(const FirebaseStatus(available: true, appCheckActive: true)),
-        connectivityProvider.overrideWithValue(AsyncData(online)),
-        assistantModelProvider.overrideWithValue(model ?? _StubModel()),
-        assistantUsageStoreProvider.overrideWith((_) async => usageStore ?? MemoryUsageStore()),
+        connectivityProvider.overrideWithValue(AsyncData(cfg.online)),
+        assistantModelProvider.overrideWithValue(_StubModel()),
+        assistantUsageStoreProvider.overrideWith((_) async => cfg.usageStore ?? MemoryUsageStore()),
       ],
       child: MediaQuery(
         data: MediaQueryData(
           size: const Size(390, 844),
-          textScaler: TextScaler.linear(textScale),
+          textScaler: TextScaler.linear(cfg.textScale),
         ),
         child: MaterialApp.router(
-          locale: locale,
+          locale: cfg.locale,
           supportedLocales: const [Locale('ar'), Locale('en')],
           localizationsDelegates: GlobalMaterialLocalizations.delegates,
           routerConfig: router,
@@ -275,7 +278,14 @@ void _registerContactNoticeTests() {
       final features = FeatureSettings(weddingBookingOff: true, seasonPreset: preset);
 
       for (final locale in const [Locale('ar'), Locale('en')]) {
-        await _pumpContact(tester, features: features, seasons: [hw], locale: locale, now: now);
+        await _pumpContact(
+          tester,
+          _ContactOptions()
+            ..features = features
+            ..seasons = [hw]
+            ..locale = locale
+            ..now = now,
+        );
 
         expect(find.byKey(const ValueKey('subtype-wedding')), findsNothing);
         expect(find.byKey(const Key('contactWeddingPauseNotice')), findsOneWidget);
@@ -298,7 +308,7 @@ void _registerContactNoticeTests() {
     });
 
     testWidgets('does not render pause notice when wedding bookings are open', (tester) async {
-      await _pumpContact(tester, features: FeatureSettings.defaults);
+      await _pumpContact(tester);
       expect(find.byKey(const ValueKey('subtype-wedding')), findsOneWidget);
       expect(find.byKey(const Key('contactWeddingPauseNotice')), findsNothing);
     });
@@ -308,7 +318,12 @@ void _registerContactNoticeTests() {
 void _registerAskSuggestionAndCaptionTests() {
   group('/ask seasonal starter suggestions and mobile caption wrapping', () {
     testWidgets('shows Holy Week Pascha starter chips and preserves admin custom suggestions override', (tester) async {
-      await _pumpAsk(tester, activeSeasonKeys: SeasonKeys.holyWeek, locale: const Locale('en'));
+      await _pumpAsk(
+        tester,
+        _AskOptions()
+          ..activeSeasonKeys = SeasonKeys.holyWeek
+          ..locale = const Locale('en'),
+      );
 
       expect(find.text('What are the Holy Week Pascha service times?'), findsOneWidget);
       expect(find.text('Sunday school schedule'), findsNothing);
@@ -321,16 +336,17 @@ void _registerAskSuggestionAndCaptionTests() {
       });
       await _pumpAsk(
         tester,
-        activeSeasonKeys: SeasonKeys.holyWeek,
-        assistantSettings: customCfg,
-        locale: const Locale('en'),
+        _AskOptions()
+          ..activeSeasonKeys = SeasonKeys.holyWeek
+          ..assistantSettings = customCfg
+          ..locale = const Locale('en'),
       );
       expect(find.text('Custom admin question'), findsOneWidget);
       expect(find.text('What are the Holy Week Pascha service times?'), findsNothing);
     });
 
     testWidgets('quota caption wraps at 390px and 1.5x text scale without ellipsis clipping', (tester) async {
-      await _pumpAsk(tester, textScale: 1.5, locale: const Locale('ar'));
+      await _pumpAsk(tester, _AskOptions()..textScale = 1.5);
 
       final caption = tester.widget<Text>(find.byKey(const Key('askQuotaCaption')));
       expect(caption.maxLines == null && caption.overflow != TextOverflow.ellipsis && caption.softWrap == true, isTrue);
@@ -342,7 +358,12 @@ void _registerAskSuggestionAndCaptionTests() {
 void _registerAskOfflineFailureTests() {
   group('/ask offline failure shortcuts and 48x48dp touch targets', () {
     testWidgets('offline failure actions meet 48x48dp targets and navigate to /mass-schedule and /readings', (tester) async {
-      final router = await _pumpAsk(tester, online: false, textScale: 1.4, locale: const Locale('ar'));
+      final router = await _pumpAsk(
+        tester,
+        _AskOptions()
+          ..online = false
+          ..textScale = 1.4,
+      );
 
       await tester.enterText(find.byKey(const Key('askInput')), 'متى القداس؟');
       await tester.tap(find.byKey(const Key('askSendButton')));
@@ -389,7 +410,13 @@ void _registerAskQuotaBannerTests() {
         usage: DailyUsage(cairoDayKey(today), AssistantSettings.defaults.perDay),
       );
 
-      await _pumpAsk(tester, usageStore: exhaustedStore, textScale: 1.4, locale: const Locale('en'));
+      await _pumpAsk(
+        tester,
+        _AskOptions()
+          ..usageStore = exhaustedStore
+          ..textScale = 1.4
+          ..locale = const Locale('en'),
+      );
 
       _expectTouchTargetsAtLeast48(tester, const [
         Key('askQuotaMassScheduleButton'),
@@ -399,14 +426,15 @@ void _registerAskQuotaBannerTests() {
 
       await _pumpAsk(
         tester,
-        usageStore: exhaustedStore,
-        features: const FeatureSettings(sections: {
-          Sections.schedule: false,
-          Sections.contactInfo: false,
-          Sections.socials: false,
-          Sections.contactForm: false,
-        }),
-        locale: const Locale('en'),
+        _AskOptions()
+          ..usageStore = exhaustedStore
+          ..features = const FeatureSettings(sections: {
+            Sections.schedule: false,
+            Sections.contactInfo: false,
+            Sections.socials: false,
+            Sections.contactForm: false,
+          })
+          ..locale = const Locale('en'),
       );
       expect(find.byKey(const Key('askQuotaMassScheduleButton')), findsNothing);
       expect(find.byKey(const Key('askQuotaReadingsButton')), findsOneWidget);
