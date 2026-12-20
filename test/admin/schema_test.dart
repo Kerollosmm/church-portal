@@ -26,11 +26,11 @@ void main() {
       for (final c in adminCollections.where((c) => c.name != 'seasons')) {
         expect(c.hasVisible, isTrue, reason: c.id);
       }
-      for (final colId in ['alerts', 'seasons']) {
-        final active = collectionById(colId)!.fields.firstWhere((f) => f.key == 'active');
-        expect([active.newBool, active.missingBool, active.hintEn.isNotEmpty], [false, false, true], reason: colId);
-        expect(active.hintAr, contains('فعّله'), reason: colId);
-      }
+      final alertActive = collectionById('alerts')!.fields.firstWhere((f) => f.key == 'active');
+      expect([alertActive.newBool, alertActive.missingBool, alertActive.hintEn.isNotEmpty], [true, false, true], reason: 'alerts');
+      final seasonActive = collectionById('seasons')!.fields.firstWhere((f) => f.key == 'active');
+      expect([seasonActive.newBool, seasonActive.missingBool, seasonActive.hintEn.isNotEmpty], [false, false, true], reason: 'seasons');
+      expect(seasonActive.hintAr, contains('فعّله'), reason: 'seasons');
       expect({for (final c in adminCollections) c.id}.length, adminCollections.length, reason: 'unique ids');
       for (final c in adminCollections.where((c) => c.orderable)) {
         expect(c.fields.any((f) => f.key == 'order'), isTrue, reason: c.id);
@@ -118,7 +118,7 @@ void main() {
       expect(englishFieldPairs(precedenceAndPlainOrphan), [('xAr', 'xEn')]);
     });
 
-    testWidgets('DocEditor defaults active to false with hint on new alerts and seasons without changing missingBool',
+    testWidgets('DocEditor defaults active to true on new alerts and false on new seasons without changing missingBool',
         (tester) async {
       tester.view.physicalSize = const Size(800, 1200);
       tester.view.devicePixelRatio = 1;
@@ -126,15 +126,14 @@ void main() {
 
       for (final colId in ['alerts', 'seasons']) {
         final def = collectionById(colId)!;
-        // New doc starts inactive with the readiness hint
+        final expectedNew = colId == 'alerts';
         await tester.pumpWidget(adminTestApp(
           DocEditor(title: def.labelAr, fields: def.fields, def: def, onSave: (_) async {}),
           locale: const Locale('ar'),
         ));
         await tester.pumpAndSettle();
         final newEditor = tester.state<DocEditorState>(find.byType(DocEditor));
-        expect(newEditor.collect()['active'], isFalse, reason: '$colId new active');
-        expect(find.textContaining('فعّله'), findsOneWidget, reason: '$colId hint');
+        expect(newEditor.collect()['active'], expectedNew, reason: '$colId new active');
 
         // Existing doc missing `active` keeps missingBool (false)
         await tester.pumpWidget(KeyedSubtree(

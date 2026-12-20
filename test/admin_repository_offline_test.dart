@@ -334,8 +334,14 @@ void main() {
       expect(find.byKey(const Key('editor-save-error')), findsOneWidget);
       expect(find.textContaining('[timeout]'), findsWidgets);
       expect(find.textContaining(adminStrings['adminTimeoutError']![0]), findsWidgets);
-      expect(find.text('تنويه أثناء ضعف النت'), findsOneWidget);
-      expect(find.text('نص محفوظ في النموذج'), findsOneWidget);
+      expect(
+        find.descendant(of: find.byKey(const ValueKey('field-titleAr')), matching: find.text('تنويه أثناء ضعف النت')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: find.byKey(const ValueKey('field-bodyAr')), matching: find.text('نص محفوظ في النموذج')),
+        findsOneWidget,
+      );
     });
   });
 }

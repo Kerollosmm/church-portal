@@ -477,21 +477,38 @@ void main() {
       return launched;
     }
 
-    test('liveBadgeOn: hidden by default while live banner is active, shown when switch is off', () {
+    test('liveBadgeOn & liveBannerOn: route-scoped single CTA by default, both on Home when switch is off', () {
       final now = cairo(2026, 11, 4, 19);
       final t = FeatureSettings.fromMap(liveMap()).today;
       expect(t.liveBadgeHideOnHome, isTrue);
-      expect(t.liveBadgeOn(now, '/'), isFalse);
-      expect(t.liveBadgeOn(now, '/mass-schedule'), isFalse);
-      expect(t.liveBadgeOn(now, '/church-education/x'), isFalse);
+      expect(
+        {
+          'homeBanner': t.liveBannerOn(now, '/'),
+          'homeBadge': t.liveBadgeOn(now, '/'),
+          'massBanner': t.liveBannerOn(now, '/mass-schedule'),
+          'massBadge': t.liveBadgeOn(now, '/mass-schedule'),
+          'eduBanner': t.liveBannerOn(now, '/church-education/x'),
+          'eduBadge': t.liveBadgeOn(now, '/church-education/x'),
+        },
+        {
+          'homeBanner': true,
+          'homeBadge': false,
+          'massBanner': false,
+          'massBadge': true,
+          'eduBanner': false,
+          'eduBadge': true,
+        },
+      );
       final both = FeatureSettings.fromMap(liveMap({'liveBadgeHideOnHome': false})).today;
-      expect(both.liveBadgeOn(now, '/'), isTrue);
-      expect(both.liveBadgeOn(now, '/mass-schedule'), isTrue);
-      // Not live: no badge anywhere.
-      expect(both.liveBadgeOn(cairo(2026, 11, 4, 21, 1), '/about'), isFalse);
-      // The admin key is read only, never written back by the sections editor.
-      expect(FeatureSettings.fromMap(liveMap({'liveBadgeHideOnHome': false})).toMap().containsKey('liveBadgeHideOnHome'),
-          isFalse);
+      expect(
+        {
+          'homeBadge': both.liveBadgeOn(now, '/'),
+          'massBadge': both.liveBadgeOn(now, '/mass-schedule'),
+          'afterEnd': both.liveBadgeOn(cairo(2026, 11, 4, 21, 1), '/about'),
+          'notWrittenBack': FeatureSettings.fromMap(liveMap({'liveBadgeHideOnHome': false})).toMap().containsKey('liveBadgeHideOnHome'),
+        },
+        {'homeBadge': true, 'massBadge': true, 'afterEnd': false, 'notWrittenBack': false},
+      );
     });
 
     testWidgets('Home: only the red banner (badge hidden while the banner shows)', (tester) async {
@@ -512,16 +529,16 @@ void main() {
       expect(tester.getTopLeft(find.byKey(const Key('sealTabHome'))).dy, 0.0);
     });
 
-    testWidgets('other pages: badge hidden by default while red banner shows, shown when switch is off', (tester) async {
+    testWidgets('other pages: only the compact top-bar live badge shows (red banner suppressed)', (tester) async {
       for (final loc in ['/mass-schedule', '/about']) {
         await pumpShell(tester, loc, FeatureSettings.fromMap(liveMap()));
         expect(tester.takeException(), isNull);
-        expect(find.byKey(const Key('liveStreamBanner')), findsOneWidget, reason: loc);
-        expect(find.byKey(const Key('topBarLiveBadge')), findsNothing, reason: loc);
+        expect(find.byKey(const Key('liveStreamBanner')), findsNothing, reason: loc);
+        expect(find.byKey(const Key('topBarLiveBadge')), findsOneWidget, reason: loc);
       }
-      // Home-only strip + switch off: on other pages the bar appears for the badge alone.
+      // Home-only strip: on other pages the bar still appears for the live badge alone.
       await pumpShell(
-          tester, '/mass-schedule', FeatureSettings.fromMap(liveMap({'copticStrip': 'home', 'liveBadgeHideOnHome': false})));
+          tester, '/mass-schedule', FeatureSettings.fromMap(liveMap({'copticStrip': 'home'})));
       expect(find.byKey(const Key('topBarLiveBadge')), findsOneWidget);
       expect(find.byKey(const Key('copticDateLabel')), findsNothing);
     });

@@ -930,11 +930,11 @@ class _AppShellState extends ConsumerState<AppShell> {
               curve: Curves.easeInOut,
               child: focusMode
                   ? const SizedBox.shrink()
-                  : const Column(
+                  : Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        OfflineBanner(),
-                        LiveStreamBanner(),
+                        const OfflineBanner(),
+                        LiveStreamBanner(location: location),
                       ],
                     ),
             ),
