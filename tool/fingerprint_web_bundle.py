@@ -37,13 +37,6 @@ import sys
 import tempfile
 
 
-def _is_within(candidate: str, root: str) -> bool:
-    try:
-        return os.path.commonpath([root, candidate]) == root
-    except ValueError:
-        return False
-
-
 def _resolve_cli_build_dir(repo_root: str, requested: str | None) -> str:
     default_target = os.path.join(repo_root, 'build', 'web')
     resolved = os.path.realpath(
@@ -51,7 +44,9 @@ def _resolve_cli_build_dir(repo_root: str, requested: str | None) -> str:
     )
     build_root = os.path.realpath(os.path.join(repo_root, 'build'))
     tmp_root = os.path.realpath(tempfile.gettempdir())
-    if not (_is_within(resolved, build_root) or _is_within(resolved, tmp_root)):
+    in_build = resolved == build_root or resolved.startswith(build_root + os.sep)
+    in_tmp = resolved == tmp_root or resolved.startswith(tmp_root + os.sep)
+    if not in_build and not in_tmp:
         sys.exit(f'CLI build directory must stay inside build/ or temp directory: {resolved}')
     return resolved
 
@@ -65,8 +60,10 @@ def _is_simple_filename(name: str) -> bool:
 def _safe_child(web_dir_real: str, name: str) -> str:
     if not _is_simple_filename(name):
         sys.exit(f'Invalid bundle filename: {name}')
-    candidate = os.path.realpath(os.path.join(web_dir_real, name))
-    if not _is_within(candidate, web_dir_real):
+    safe_name = os.path.basename(name)
+    root = os.path.realpath(web_dir_real)
+    candidate = os.path.realpath(os.path.join(root, safe_name))
+    if not candidate.startswith(root + os.sep):
         sys.exit(f'Bundle path escapes build directory: {name}')
     return candidate
 
