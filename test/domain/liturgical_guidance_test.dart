@@ -16,34 +16,56 @@ const _church = ChurchSettings(
   addressEn: 'End of St. 45, El-Asafra, Alexandria',
 );
 
+bool _allEnabled(String _) => true;
+
+Matcher _containsAllSubstrings(List<String> expected) =>
+    allOf([for (final s in expected) contains(s)]);
+
 void main() {
   setUpAll(CairoTime.ensureInitialized);
 
+  _registerRule2Tests();
+  _registerPauseNoticeTests();
+  _registerSuggestionTests();
+  _registerAssistantContextTests();
+}
+
+void _registerRule2Tests() {
   group('Coptic liturgical Rule #2 wording', () {
     test('copticWeddingLockoutPromptRule covers all fasting seasons, Wed/Fri, and universal condolence access', () {
-      expect(copticWeddingLockoutPromptRule, contains('Great Lent'));
-      expect(copticWeddingLockoutPromptRule, contains('Holy Week'));
-      expect(copticWeddingLockoutPromptRule, contains('Nativity Fast'));
-      expect(copticWeddingLockoutPromptRule, contains('Kiahk'));
-      expect(copticWeddingLockoutPromptRule, contains('Jonah\'s Fast'));
-      expect(copticWeddingLockoutPromptRule, contains('Apostles\' Fast'));
-      expect(copticWeddingLockoutPromptRule, contains('St. Mary\'s Fast'));
-      expect(copticWeddingLockoutPromptRule, contains('Wednesdays and Fridays'));
-      expect(copticWeddingLockoutPromptRule, contains('Condolence (عزاء)'));
-      expect(copticWeddingLockoutPromptRule, contains('remain open in every season'));
+      expect(
+        copticWeddingLockoutPromptRule,
+        _containsAllSubstrings(const [
+          'Great Lent',
+          'Holy Week',
+          'Nativity Fast',
+          'Kiahk',
+          "Jonah's Fast",
+          "Apostles' Fast",
+          "St. Mary's Fast",
+          'Wednesdays and Fridays',
+          'Condolence (عزاء)',
+          'remain open in every season',
+        ]),
+      );
     });
 
     test('calendarWeddingLockoutNote mentions fasting lockout and condolence availability on fast and plain days', () {
-      final fastNote = calendarWeddingLockoutNote(const CopticFast('الصوم الكبير', 'Great Lent'));
-      final plainNote = calendarWeddingLockoutNote(null);
-      for (final note in [fastNote, plainNote]) {
-        expect(note, contains('Wednesdays and Fridays'));
-        expect(note, contains('عزاء'));
-        expect(note, contains('remain open in every season'));
-      }
+      final notes = [
+        calendarWeddingLockoutNote(const CopticFast('الصوم الكبير', 'Great Lent')),
+        calendarWeddingLockoutNote(null),
+      ];
+      final expected = _containsAllSubstrings(const [
+        'Wednesdays and Fridays',
+        'عزاء',
+        'remain open in every season',
+      ]);
+      expect(notes, everyElement(expected));
     });
   });
+}
 
+void _registerPauseNoticeTests() {
   group('contactWeddingPauseNotice', () {
     test('reuses SeasonPresetNotice season name and Cairo resume bound in Arabic and English', () {
       final notice = SeasonPresetNotice(
@@ -62,12 +84,8 @@ void main() {
       final ar = contactWeddingPauseNotice(arabic: true, presetNotice: notice);
       final en = contactWeddingPauseNotice(arabic: false, presetNotice: notice);
 
-      expect(ar, contains('أسبوع الآلام المقدس'));
-      expect(ar, contains('2027-05-02'));
-      expect(ar, contains('العزاء'));
-      expect(en, contains('Holy Week'));
-      expect(en, contains('2027-05-02'));
-      expect(en, contains('Condolence (عزاء)'));
+      expect(ar, _containsAllSubstrings(const ['أسبوع الآلام المقدس', '2027-05-02', 'العزاء']));
+      expect(en, _containsAllSubstrings(const ['Holy Week', '2027-05-02', 'Condolence (عزاء)']));
     });
 
     test('falls back cleanly to active fasting season, calendar fast, or generic manual pause', () {
@@ -80,90 +98,78 @@ void main() {
         endsAt: CairoTime.at(2026, 8, 22).toUtc(),
       );
       final fromSeasonEn = contactWeddingPauseNotice(arabic: false, activeFastingSeason: season);
-      expect(fromSeasonEn, contains("St. Mary's Fast"));
-      expect(fromSeasonEn, contains('2026-08-22'));
-      expect(fromSeasonEn, contains('Condolence (عزاء)'));
+      expect(fromSeasonEn, _containsAllSubstrings(const ["St. Mary's Fast", '2026-08-22', 'Condolence (عزاء)']));
 
       final fromFastAr = contactWeddingPauseNotice(
         arabic: true,
         activeFast: const CopticFast('صوم الميلاد المجيد', 'Nativity Fast'),
       );
-      expect(fromFastAr, contains('صوم الميلاد المجيد'));
-      expect(fromFastAr, contains('العزاء'));
+      expect(fromFastAr, _containsAllSubstrings(const ['صوم الميلاد المجيد', 'العزاء']));
 
       final genericAr = contactWeddingPauseNotice(arabic: true);
       final genericEn = contactWeddingPauseNotice(arabic: false);
-      expect(genericAr, contains('الأفراح'));
-      expect(genericAr, contains('العزاء'));
-      expect(genericEn, contains('Wedding (فرح)'));
-      expect(genericEn, contains('Condolence (عزاء)'));
+      expect(genericAr, _containsAllSubstrings(const ['الأفراح', 'العزاء']));
+      expect(genericEn, _containsAllSubstrings(const ['Wedding (فرح)', 'Condolence (عزاء)']));
     });
   });
+}
 
+void _registerSuggestionTests() {
   group('defaultAssistantSuggestions', () {
-    bool allEnabled(String _) => true;
-
     test('adapts to holy_week by showing Pascha prompts and omitting weekly masses and Sunday school', () {
       final ar = defaultAssistantSuggestions(
         arabic: true,
-        enabled: allEnabled,
+        enabled: _allEnabled,
         activeSeasonKeys: const [SeasonKeys.holyWeek],
       );
       final en = defaultAssistantSuggestions(
         arabic: false,
-        enabled: allEnabled,
+        enabled: _allEnabled,
         activeSeasonKeys: const [SeasonKeys.holyWeek],
       );
 
-      expect(ar.any((s) => s.contains('البصخة')), isTrue);
-      expect(ar.any((s) => s.contains('خميس العهد')), isTrue);
-      expect(ar.any((s) => s.contains('مدارس الأحد')), isFalse);
-      expect(ar.any((s) => s.contains('قداسات بكرة')), isFalse);
-
-      expect(en.any((s) => s.contains('Pascha')), isTrue);
-      expect(en.any((s) => s.contains('Covenant Thursday')), isTrue);
-      expect(en.any((s) => s.contains('Sunday school')), isFalse);
-      expect(en.any((s) => s.contains("tomorrow's liturgy")), isFalse);
+      expect(
+        ar.join('\n'),
+        allOf([
+          contains('البصخة'),
+          contains('خميس العهد'),
+          isNot(contains('مدارس الأحد')),
+          isNot(contains('قداسات بكرة')),
+        ]),
+      );
+      expect(
+        en.join('\n'),
+        allOf([
+          contains('Pascha'),
+          contains('Covenant Thursday'),
+          isNot(contains('Sunday school')),
+          isNot(contains("tomorrow's liturgy")),
+        ]),
+      );
     });
 
     test('adapts to kiahk, great_lent, revival_mary/marian, and resurrection/pascha', () {
-      final kiahkEn = defaultAssistantSuggestions(
-        arabic: false,
-        enabled: allEnabled,
-        activeSeasonKeys: const [SeasonKeys.kiahk],
-      );
-      expect(kiahkEn.any((s) => s.contains('Kiahk')), isTrue);
-
-      final lentAr = defaultAssistantSuggestions(
-        arabic: true,
-        enabled: allEnabled,
-        activeSeasonKeys: const [SeasonKeys.greatLent],
-      );
-      expect(lentAr.any((s) => s.contains('الصوم الكبير')), isTrue);
-
-      for (final key in const ['revival_mary', SeasonKeys.marian]) {
-        final maryEn = defaultAssistantSuggestions(
-          arabic: false,
-          enabled: allEnabled,
+      const cases = [
+        (false, SeasonKeys.kiahk, 'Kiahk'),
+        (true, SeasonKeys.greatLent, 'الصوم الكبير'),
+        (false, 'revival_mary', "St. Mary's Fast"),
+        (false, SeasonKeys.marian, "St. Mary's Fast"),
+        (false, 'resurrection', 'Resurrection'),
+        (false, SeasonKeys.pascha, 'Resurrection'),
+      ];
+      for (final (arabic, key, expected) in cases) {
+        final result = defaultAssistantSuggestions(
+          arabic: arabic,
+          enabled: _allEnabled,
           activeSeasonKeys: [key],
         );
-        expect(maryEn.any((s) => s.contains("St. Mary's Fast")), isTrue, reason: key);
-      }
-
-      for (final key in const ['resurrection', SeasonKeys.pascha]) {
-        final resEn = defaultAssistantSuggestions(
-          arabic: false,
-          enabled: allEnabled,
-          activeSeasonKeys: [key],
-        );
-        expect(resEn.any((s) => s.contains('Resurrection')), isTrue, reason: key);
+        expect(result.join('\n'), contains(expected), reason: key);
       }
     });
 
     test('returns default suggestions when no special season is active and respects section gating', () {
-      final defaultsEn = defaultAssistantSuggestions(arabic: false, enabled: allEnabled);
-      expect(defaultsEn, contains("What are tomorrow's liturgy times?"));
-      expect(defaultsEn, contains('Sunday school schedule'));
+      final defaultsEn = defaultAssistantSuggestions(arabic: false, enabled: _allEnabled);
+      expect(defaultsEn, containsAll(["What are tomorrow's liturgy times?", 'Sunday school schedule']));
 
       final gated = defaultAssistantSuggestions(
         arabic: false,
@@ -173,16 +179,21 @@ void main() {
       expect(gated, ['Church address & directions']);
     });
   });
+}
 
+void _registerAssistantContextTests() {
   group('assistant_context.dart Rule #2 grounding', () {
     test('churchCalendarLine always includes wedding lockout and condolence availability', () {
-      final plainLine = churchCalendarLine(FeatureSettings.defaults, DateTime.utc(2026, 10, 8, 10));
-      final fastLine = churchCalendarLine(FeatureSettings.defaults, DateTime.utc(2027, 3, 15, 10));
-      for (final line in [plainLine, fastLine]) {
-        expect(line, contains('Wednesdays and Fridays'));
-        expect(line, contains('عزاء'));
-        expect(line, contains('remain open in every season'));
-      }
+      final lines = [
+        churchCalendarLine(FeatureSettings.defaults, DateTime.utc(2026, 10, 8, 10)),
+        churchCalendarLine(FeatureSettings.defaults, DateTime.utc(2027, 3, 15, 10)),
+      ];
+      final expected = _containsAllSubstrings(const [
+        'Wednesdays and Fridays',
+        'عزاء',
+        'remain open in every season',
+      ]);
+      expect(lines, everyElement(expected));
     });
 
     test('buildAssistantInstruction includes Rule #2 even when weddingBookingOff is false', () {

@@ -56,48 +56,163 @@ class _StubModel implements AssistantModel {
 void main() {
   setUpAll(CairoTime.ensureInitialized);
 
-  group('Home /donations reachability on 390px mobile', () {
-    Future<GoRouter> pumpHome(WidgetTester tester, {required FeatureSettings features}) async {
-      tester.view.physicalSize = const Size(390, 844);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.reset);
+  _registerHomeDonationsTests();
+  _registerContactNoticeTests();
+  _registerAskSuggestionAndCaptionTests();
+  _registerAskOfflineFailureTests();
+  _registerAskQuotaBannerTests();
+}
 
-      final router = GoRouter(
-        initialLocation: '/',
-        routes: [
-          GoRoute(path: '/', builder: (_, _) => const Scaffold(body: HomePage())),
-          GoRoute(path: '/donations', builder: (_, _) => const Scaffold(body: Text('DONATIONS_DEST'))),
-        ],
-      );
-      addTearDown(router.dispose);
+Future<GoRouter> _pumpHome(WidgetTester tester, {required FeatureSettings features}) async {
+  tester.view.physicalSize = const Size(390, 844);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
 
-      await tester.pumpWidget(
-        ProviderScope(
-          key: UniqueKey(),
-          overrides: [
-            repositoryProvider.overrideWithValue(SeedRepository(SeedData(const {}))),
-            settingsProvider.overrideWithValue(const AsyncData(_church)),
-            featuresStreamProvider.overrideWithValue(AsyncData(features)),
-            nowProvider.overrideWithValue(AsyncData(CairoTime.at(2026, 10, 8, 10 * 60))),
-            liturgiesProvider.overrideWithValue(const AsyncData(<Liturgy>[])),
-            seasonsProvider.overrideWithValue(const AsyncData(<Season>[])),
-            alertsProvider.overrideWithValue(const AsyncData(<Alert>[])),
-            dailyVersesProvider.overrideWith((_) async => const <Verse>[]),
-          ],
-          child: MaterialApp.router(
-            locale: const Locale('ar'),
-            supportedLocales: const [Locale('ar'), Locale('en')],
-            localizationsDelegates: GlobalMaterialLocalizations.delegates,
-            routerConfig: router,
+  final router = GoRouter(
+    initialLocation: '/',
+    routes: [
+      GoRoute(path: '/', builder: (_, _) => const Scaffold(body: HomePage())),
+      GoRoute(path: '/donations', builder: (_, _) => const Scaffold(body: Text('DONATIONS_DEST'))),
+    ],
+  );
+  addTearDown(router.dispose);
+
+  await tester.pumpWidget(
+    ProviderScope(
+      key: UniqueKey(),
+      overrides: [
+        repositoryProvider.overrideWithValue(SeedRepository(SeedData(const {}))),
+        settingsProvider.overrideWithValue(const AsyncData(_church)),
+        featuresStreamProvider.overrideWithValue(AsyncData(features)),
+        nowProvider.overrideWithValue(AsyncData(CairoTime.at(2026, 10, 8, 10 * 60))),
+        liturgiesProvider.overrideWithValue(const AsyncData(<Liturgy>[])),
+        seasonsProvider.overrideWithValue(const AsyncData(<Season>[])),
+        alertsProvider.overrideWithValue(const AsyncData(<Alert>[])),
+        dailyVersesProvider.overrideWith((_) async => const <Verse>[]),
+      ],
+      child: MaterialApp.router(
+        locale: const Locale('ar'),
+        supportedLocales: const [Locale('ar'), Locale('en')],
+        localizationsDelegates: GlobalMaterialLocalizations.delegates,
+        routerConfig: router,
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+  return router;
+}
+
+Future<void> _pumpContact(
+  WidgetTester tester, {
+  required FeatureSettings features,
+  List<Season> seasons = const [],
+  Locale locale = const Locale('ar'),
+  DateTime? now,
+}) async {
+  tester.view.physicalSize = const Size(390, 1200);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+
+  final clock = now ?? CairoTime.at(2026, 10, 8, 12 * 60).toUtc();
+  await tester.pumpWidget(
+    ProviderScope(
+      key: UniqueKey(),
+      overrides: [
+        repositoryProvider.overrideWithValue(SeedRepository(_loadSeed())),
+        nowProvider.overrideWith((_) => Stream.value(clock)),
+        seasonsProvider.overrideWith((_) => Stream.value(seasons)),
+        featuresProvider.overrideWithValue(features),
+      ],
+      child: MaterialApp(
+        locale: locale,
+        supportedLocales: const [Locale('ar'), Locale('en')],
+        localizationsDelegates: GlobalMaterialLocalizations.delegates,
+        home: const Scaffold(
+          body: SingleChildScrollView(
+            child: Padding(
+              padding: EdgeInsets.all(16),
+              child: ContactForm(initialCategory: 'c2'),
+            ),
           ),
         ),
-      );
-      await tester.pumpAndSettle();
-      return router;
-    }
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+}
 
+Future<GoRouter> _pumpAsk(
+  WidgetTester tester, {
+  AssistantSettings assistantSettings = AssistantSettings.defaults,
+  FeatureSettings features = FeatureSettings.defaults,
+  String activeSeasonKeys = '',
+  bool online = true,
+  double textScale = 1.0,
+  Locale locale = const Locale('ar'),
+  AssistantUsageStore? usageStore,
+  AssistantModel? model,
+}) async {
+  tester.view.physicalSize = const Size(390, 844);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+
+  final router = GoRouter(
+    initialLocation: '/ask',
+    routes: [
+      GoRoute(path: '/ask', builder: (_, _) => const Scaffold(body: AssistantPage())),
+      GoRoute(path: '/contact', builder: (_, _) => const Scaffold(body: Text('CONTACT_DEST'))),
+      GoRoute(path: '/mass-schedule', builder: (_, _) => const Scaffold(body: Text('MASS_DEST'))),
+      GoRoute(path: '/readings', builder: (_, _) => const Scaffold(body: Text('READINGS_DEST'))),
+    ],
+  );
+  addTearDown(router.dispose);
+
+  await tester.pumpWidget(
+    ProviderScope(
+      key: UniqueKey(),
+      overrides: [
+        repositoryProvider.overrideWithValue(SeedRepository(_loadSeed())),
+        settingsProvider.overrideWithValue(const AsyncData(_church)),
+        featuresStreamProvider.overrideWithValue(AsyncData(features)),
+        assistantSettingsProvider.overrideWithValue(AsyncData(assistantSettings)),
+        assistantVisibleProvider.overrideWithValue(true),
+        activeSeasonKeysProvider.overrideWithValue(activeSeasonKeys),
+        firebaseStatusProvider.overrideWithValue(const FirebaseStatus(available: true, appCheckActive: true)),
+        connectivityProvider.overrideWithValue(AsyncData(online)),
+        assistantModelProvider.overrideWithValue(model ?? _StubModel()),
+        assistantUsageStoreProvider.overrideWith((_) async => usageStore ?? MemoryUsageStore()),
+      ],
+      child: MediaQuery(
+        data: MediaQueryData(
+          size: const Size(390, 844),
+          textScaler: TextScaler.linear(textScale),
+        ),
+        child: MaterialApp.router(
+          locale: locale,
+          supportedLocales: const [Locale('ar'), Locale('en')],
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          routerConfig: router,
+        ),
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+  return router;
+}
+
+void _expectTouchTargetsAtLeast48(WidgetTester tester, List<Key> keys) {
+  for (final key in keys) {
+    final finder = find.byKey(key);
+    expect(finder, findsOneWidget, reason: '$key');
+    final size = tester.getSize(finder);
+    expect(size.width >= 48 && size.height >= 48, isTrue, reason: '$key size=$size');
+  }
+}
+
+void _registerHomeDonationsTests() {
+  group('Home /donations reachability on 390px mobile', () {
     testWidgets('reaches /donations in 1 tap from Hero CTA and shows Donations card in Home directory', (tester) async {
-      final router = await pumpHome(
+      final router = await _pumpHome(
         tester,
         features: const FeatureSettings(heroMotion: false),
       );
@@ -110,7 +225,6 @@ void main() {
       expect(router.routerDelegate.currentConfiguration.uri.path, '/donations');
       expect(find.text('DONATIONS_DEST'), findsOneWidget);
 
-      // Navigate back to Home and verify the directory card also navigates to /donations.
       router.go('/');
       await tester.pumpAndSettle();
       final dirCard = find.byKey(const Key('homeDirectoryDonationsCard'));
@@ -125,7 +239,7 @@ void main() {
     });
 
     testWidgets('hides both Hero CTA and Directory card when /donations is disabled', (tester) async {
-      await pumpHome(
+      await _pumpHome(
         tester,
         features: const FeatureSettings(
           heroMotion: false,
@@ -137,47 +251,10 @@ void main() {
       expect(find.byKey(const Key('homeDirectoryDonationsCard')), findsNothing);
     });
   });
+}
 
+void _registerContactNoticeTests() {
   group('/contact seasonal wedding-pause notice', () {
-    Future<void> pumpContact(
-      WidgetTester tester, {
-      required FeatureSettings features,
-      List<Season> seasons = const [],
-      Locale locale = const Locale('ar'),
-      DateTime? now,
-    }) async {
-      tester.view.physicalSize = const Size(390, 1200);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.reset);
-
-      final clock = now ?? CairoTime.at(2026, 10, 8, 12 * 60).toUtc();
-      await tester.pumpWidget(
-        ProviderScope(
-          key: UniqueKey(),
-          overrides: [
-            repositoryProvider.overrideWithValue(SeedRepository(_loadSeed())),
-            nowProvider.overrideWith((_) => Stream.value(clock)),
-            seasonsProvider.overrideWith((_) => Stream.value(seasons)),
-            featuresProvider.overrideWithValue(features),
-          ],
-          child: MaterialApp(
-            locale: locale,
-            supportedLocales: const [Locale('ar'), Locale('en')],
-            localizationsDelegates: GlobalMaterialLocalizations.delegates,
-            home: const Scaffold(
-              body: SingleChildScrollView(
-                child: Padding(
-                  padding: EdgeInsets.all(16),
-                  child: ContactForm(initialCategory: 'c2'),
-                ),
-              ),
-            ),
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-    }
-
     testWidgets('shows inline bilingual notice with season name, resume bound, and condolence reassurance', (tester) async {
       final now = CairoTime.at(2027, 4, 27, 12 * 60).toUtc();
       final hw = Season(
@@ -198,18 +275,22 @@ void main() {
       final features = FeatureSettings(weddingBookingOff: true, seasonPreset: preset);
 
       for (final locale in const [Locale('ar'), Locale('en')]) {
-        await pumpContact(tester, features: features, seasons: [hw], locale: locale, now: now);
+        await _pumpContact(tester, features: features, seasons: [hw], locale: locale, now: now);
 
         expect(find.byKey(const ValueKey('subtype-wedding')), findsNothing);
-        expect(find.byKey(const ValueKey('subtype-condolence')), findsOneWidget);
         expect(find.byKey(const Key('contactWeddingPauseNotice')), findsOneWidget);
 
         final noticeText = tester
             .widget<Text>(find.descendant(of: find.byKey(const Key('contactWeddingPauseNotice')), matching: find.byType(Text)))
             .data!;
-        expect(noticeText, contains('2027-05-02'));
-        expect(noticeText, contains(locale.languageCode == 'ar' ? 'أسبوع الآلام المقدس' : 'Holy Week'));
-        expect(noticeText, contains(locale.languageCode == 'ar' ? 'العزاء' : 'Condolence (عزاء)'));
+        expect(
+          noticeText,
+          allOf([
+            contains('2027-05-02'),
+            contains(locale.languageCode == 'ar' ? 'أسبوع الآلام المقدس' : 'Holy Week'),
+            contains(locale.languageCode == 'ar' ? 'العزاء' : 'Condolence (عزاء)'),
+          ]),
+        );
 
         final condolenceChip = tester.widget<ChoiceChip>(find.byKey(const ValueKey('subtype-condolence')));
         expect(condolenceChip.selected, isTrue);
@@ -217,86 +298,28 @@ void main() {
     });
 
     testWidgets('does not render pause notice when wedding bookings are open', (tester) async {
-      await pumpContact(tester, features: FeatureSettings.defaults);
+      await _pumpContact(tester, features: FeatureSettings.defaults);
       expect(find.byKey(const ValueKey('subtype-wedding')), findsOneWidget);
       expect(find.byKey(const Key('contactWeddingPauseNotice')), findsNothing);
     });
   });
+}
 
-  group('/ask seasonal starter suggestions, accessibility, and offline shortcuts', () {
-    Future<GoRouter> pumpAsk(
-      WidgetTester tester, {
-      AssistantSettings assistantSettings = AssistantSettings.defaults,
-      FeatureSettings features = FeatureSettings.defaults,
-      String activeSeasonKeys = '',
-      bool online = true,
-      double textScale = 1.0,
-      Locale locale = const Locale('ar'),
-      AssistantUsageStore? usageStore,
-      AssistantModel? model,
-    }) async {
-      tester.view.physicalSize = const Size(390, 844);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.reset);
-
-      final router = GoRouter(
-        initialLocation: '/ask',
-        routes: [
-          GoRoute(path: '/ask', builder: (_, _) => const Scaffold(body: AssistantPage())),
-          GoRoute(path: '/contact', builder: (_, _) => const Scaffold(body: Text('CONTACT_DEST'))),
-          GoRoute(path: '/mass-schedule', builder: (_, _) => const Scaffold(body: Text('MASS_DEST'))),
-          GoRoute(path: '/readings', builder: (_, _) => const Scaffold(body: Text('READINGS_DEST'))),
-        ],
-      );
-      addTearDown(router.dispose);
-
-      await tester.pumpWidget(
-        ProviderScope(
-          key: UniqueKey(),
-          overrides: [
-            repositoryProvider.overrideWithValue(SeedRepository(_loadSeed())),
-            settingsProvider.overrideWithValue(const AsyncData(_church)),
-            featuresStreamProvider.overrideWithValue(AsyncData(features)),
-            assistantSettingsProvider.overrideWithValue(AsyncData(assistantSettings)),
-            assistantVisibleProvider.overrideWithValue(true),
-            activeSeasonKeysProvider.overrideWithValue(activeSeasonKeys),
-            firebaseStatusProvider.overrideWithValue(const FirebaseStatus(available: true, appCheckActive: true)),
-            connectivityProvider.overrideWithValue(AsyncData(online)),
-            assistantModelProvider.overrideWithValue(model ?? _StubModel()),
-            assistantUsageStoreProvider.overrideWith((_) async => usageStore ?? MemoryUsageStore()),
-          ],
-          child: MediaQuery(
-            data: MediaQueryData(
-              size: const Size(390, 844),
-              textScaler: TextScaler.linear(textScale),
-            ),
-            child: MaterialApp.router(
-              locale: locale,
-              supportedLocales: const [Locale('ar'), Locale('en')],
-              localizationsDelegates: GlobalMaterialLocalizations.delegates,
-              routerConfig: router,
-            ),
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-      return router;
-    }
-
+void _registerAskSuggestionAndCaptionTests() {
+  group('/ask seasonal starter suggestions and mobile caption wrapping', () {
     testWidgets('shows Holy Week Pascha starter chips and preserves admin custom suggestions override', (tester) async {
-      await pumpAsk(tester, activeSeasonKeys: SeasonKeys.holyWeek, locale: const Locale('en'));
+      await _pumpAsk(tester, activeSeasonKeys: SeasonKeys.holyWeek, locale: const Locale('en'));
 
       expect(find.text('What are the Holy Week Pascha service times?'), findsOneWidget);
       expect(find.text('Sunday school schedule'), findsNothing);
       expect(find.text("What are tomorrow's liturgy times?"), findsNothing);
 
-      // Admin custom suggestions take precedence over built-in season-aware defaults.
       final customCfg = AssistantSettings.fromMap(const {
         'showSuggestions': true,
         'suggestionsAr': 'سؤال مخصص من الإدارة',
         'suggestionsEn': 'Custom admin question',
       });
-      await pumpAsk(
+      await _pumpAsk(
         tester,
         activeSeasonKeys: SeasonKeys.holyWeek,
         assistantSettings: customCfg,
@@ -307,36 +330,32 @@ void main() {
     });
 
     testWidgets('quota caption wraps at 390px and 1.5x text scale without ellipsis clipping', (tester) async {
-      await pumpAsk(tester, textScale: 1.5, locale: const Locale('ar'));
+      await _pumpAsk(tester, textScale: 1.5, locale: const Locale('ar'));
 
-      final captionWidget = tester.widget<Text>(find.byKey(const Key('askQuotaCaption')));
-      expect(captionWidget.maxLines, isNull);
-      expect(captionWidget.overflow, isNot(TextOverflow.ellipsis));
-      expect(captionWidget.softWrap, isTrue);
+      final caption = tester.widget<Text>(find.byKey(const Key('askQuotaCaption')));
+      expect(caption.maxLines == null && caption.overflow != TextOverflow.ellipsis && caption.softWrap == true, isTrue);
       expect(tester.takeException(), isNull);
     });
+  });
+}
 
+void _registerAskOfflineFailureTests() {
+  group('/ask offline failure shortcuts and 48x48dp touch targets', () {
     testWidgets('offline failure actions meet 48x48dp targets and navigate to /mass-schedule and /readings', (tester) async {
-      final router = await pumpAsk(tester, online: false, textScale: 1.4, locale: const Locale('ar'));
+      final router = await _pumpAsk(tester, online: false, textScale: 1.4, locale: const Locale('ar'));
 
       await tester.enterText(find.byKey(const Key('askInput')), 'متى القداس؟');
       await tester.tap(find.byKey(const Key('askSendButton')));
       await tester.pumpAndSettle();
 
-      for (final key in const [
+      _expectTouchTargetsAtLeast48(tester, const [
         Key('askRetryButton'),
         Key('askFailureMassScheduleButton'),
         Key('askFailureReadingsButton'),
         Key('askFailureContactChip'),
         Key('askFailureCallButton'),
         Key('askFailureWhatsAppButton'),
-      ]) {
-        final finder = find.byKey(key);
-        expect(finder, findsOneWidget, reason: '$key');
-        final size = tester.getSize(finder);
-        expect(size.width, greaterThanOrEqualTo(48), reason: '$key width=${size.width}');
-        expect(size.height, greaterThanOrEqualTo(48), reason: '$key height=${size.height}');
-      }
+      ]);
 
       await tester.ensureVisible(find.byKey(const Key('askFailureMassScheduleButton')));
       await tester.pumpAndSettle();
@@ -359,29 +378,26 @@ void main() {
       expect(router.routerDelegate.currentConfiguration.uri.path, '/readings');
       expect(find.text('READINGS_DEST'), findsOneWidget);
     });
+  });
+}
 
+void _registerAskQuotaBannerTests() {
+  group('/ask quota-exhausted banner shortcuts and gating', () {
     testWidgets('quota-exhausted banner buttons meet 48x48dp targets and respect route feature gating', (tester) async {
       final today = CairoTime.now();
       final exhaustedStore = MemoryUsageStore(
         usage: DailyUsage(cairoDayKey(today), AssistantSettings.defaults.perDay),
       );
 
-      await pumpAsk(tester, usageStore: exhaustedStore, textScale: 1.4, locale: const Locale('en'));
+      await _pumpAsk(tester, usageStore: exhaustedStore, textScale: 1.4, locale: const Locale('en'));
 
-      for (final key in const [
+      _expectTouchTargetsAtLeast48(tester, const [
         Key('askQuotaMassScheduleButton'),
         Key('askQuotaReadingsButton'),
         Key('askQuotaContactButton'),
-      ]) {
-        final finder = find.byKey(key);
-        expect(finder, findsOneWidget, reason: '$key');
-        final size = tester.getSize(finder);
-        expect(size.width, greaterThanOrEqualTo(48), reason: '$key width=${size.width}');
-        expect(size.height, greaterThanOrEqualTo(48), reason: '$key height=${size.height}');
-      }
+      ]);
 
-      // Disable schedule and contact routes -> those shortcut buttons disappear while /readings stays available.
-      await pumpAsk(
+      await _pumpAsk(
         tester,
         usageStore: exhaustedStore,
         features: const FeatureSettings(sections: {

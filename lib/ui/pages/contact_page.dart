@@ -10,13 +10,10 @@ import '../../core/launch.dart';
 import '../../core/theme.dart';
 import '../../data/content_repository.dart';
 import '../../data/error_reporting.dart';
-import '../../domain/assistant_notices.dart';
 import '../../domain/booking_policy.dart';
 import '../../domain/cairo_time.dart';
-import '../../domain/coptic_feasts.dart' show copticMultiDayFastOn;
 import '../../domain/error_privacy.dart';
 import '../../domain/features.dart';
-import '../../domain/liturgical_guidance.dart';
 import '../../domain/models.dart';
 import '../../domain/rules.dart';
 import '../../domain/schedule.dart' show activeSeasonsAt, seasonsScheduleStateKey;
@@ -28,6 +25,7 @@ import '../widgets/common.dart';
 import '../widgets/deferred_date_localizations.dart';
 import '../widgets/highlight_target.dart';
 import '../widgets/map_embed.dart';
+import 'contact_wedding_pause_banner.dart';
 import 'home_page.dart' show PhoneRow;
 
 /// Shared across visits to the page within a session.
@@ -1114,21 +1112,6 @@ class _ContactFormState extends ConsumerState<ContactForm> {
       now: now,
     );
     final cfg = _contactSettings(rawCfg, effectiveWeddingOff);
-    final String? weddingPauseNotice;
-    if (effectiveWeddingOff) {
-      final presetNotice = resolveSeasonPresetNotice(features, seasons, now);
-      final activeFastingSeason = activeSeasonsAt(seasons, now).where((s) => isFastingSeasonKey(s.key)).firstOrNull;
-      final cairoToday = CairoTime.fromInstant(now);
-      final activeFast = copticMultiDayFastOn(DateTime(cairoToday.year, cairoToday.month, cairoToday.day));
-      weddingPauseNotice = contactWeddingPauseNotice(
-        arabic: context.isAr,
-        presetNotice: presetNotice,
-        activeFast: activeFast,
-        activeFastingSeason: activeFastingSeason,
-      );
-    } else {
-      weddingPauseNotice = null;
-    }
     final queue = ref.watch(contactQueueProvider);
     final hasPendingWrites = queue.hasPendingWrites;
     final String? visibleStatus;
@@ -1295,39 +1278,9 @@ class _ContactFormState extends ConsumerState<ContactForm> {
                             }),
                           ),
                       ]),
-                      if (weddingPauseNotice != null) ...[
+                      if (effectiveWeddingOff) ...[
                         const SizedBox(height: 8),
-                        Semantics(
-                          container: true,
-                          child: Container(
-                            key: const Key('contactWeddingPauseNotice'),
-                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                            decoration: BoxDecoration(
-                              color: context.pal.notice,
-                              borderRadius: BorderRadius.circular(kBannerRadius),
-                              border: Border.all(color: context.pal.noticeEdge),
-                            ),
-                            child: Row(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Padding(
-                                  padding: const EdgeInsets.only(top: 2),
-                                  child: Icon(Icons.info_outline_rounded, size: 18, color: context.pal.noticeInk),
-                                ),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: Text(
-                                    weddingPauseNotice,
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .bodySmall
-                                        ?.copyWith(color: context.pal.noticeInk, fontWeight: FontWeight.w600, height: 1.5),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
+                        ContactWeddingPauseBanner(features: features, seasons: seasons, now: now),
                       ],
                       if (_err(ContactField.subtype) != null)
                         Padding(
