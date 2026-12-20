@@ -22,9 +22,9 @@ import 'season_preset.dart' show SeasonPresetPhase;
 /// booking questions accurately even outside an active `weddingBookingOff`
 /// toggle.
 const String copticWeddingLockoutPromptRule =
-    'Coptic Orthodox hall-booking rule: Weddings (فرح / إكليل) are NOT held during any Coptic fasting season '
+    'Coptic Orthodox hall-booking rule: Weddings (فرح / إكليل) are not held during any Coptic fasting season '
     '(Great Lent, Holy Week, Nativity Fast, Kiahk, Jonah\'s Fast, Apostles\' Fast, St. Mary\'s Fast, and '
-    'Nativity/Epiphany Paramoun) or on Wednesdays and Fridays. Condolence (عزاء) hall bookings remain open in '
+    'Paramoun fast days) or on Wednesdays and Fridays. Condolence (عزاء) hall bookings remain open in '
     'every season without exception (including all fasts, Holy Week, and Resurrection).';
 
 /// Concise calendar-level Rule #2 reminder appended to `churchCalendarLine`.
