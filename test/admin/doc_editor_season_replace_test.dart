@@ -1,6 +1,8 @@
 // Phase 10 PR-1b (ADR-140): the season form shows the weekday-shifted fast
 // fields only on an ADDITIVE season, and their long Arabic headings wrap at
 // 320 px RTL instead of being clipped like a floating InputDecorator label.
+import 'package:church_portal/data/admin_repository.dart';
+import 'package:church_portal/domain/cairo_time.dart';
 import 'package:church_portal/ui/admin/admin_schema.dart';
 import 'package:church_portal/ui/admin/doc_editor.dart';
 import 'package:flutter/rendering.dart';
@@ -56,6 +58,9 @@ Future<void> _testPreservesStoredFieldsOnToggle(WidgetTester tester) async {
       title: _seasons().labelAr,
       fields: _seasons().fields,
       def: _seasons(),
+      linkedServices: const [
+        AdminDoc('l1', {'type': 'mass', 'nameAr': 'قداس الصوم', 'seasonKey': 'great_lent', 'weekday': 3, 'start': '13:00', 'visible': true}),
+      ],
       data: {
         'key': 'great_lent',
         'nameAr': 'الصوم الكبير',
@@ -83,10 +88,6 @@ Future<void> _testPreservesStoredFieldsOnToggle(WidgetTester tester) async {
 
   await tester.tap(find.text('حفظ').first);
   await tester.pumpAndSettle();
-  expect(find.byKey(const Key('seasonReplaceGuardrailDialog')), findsOneWidget);
-  expect(find.byKey(const Key('seasonZeroPrayersWarn')), findsOneWidget);
-  await tester.tap(find.byKey(const Key('seasonReplaceGuardrailConfirm')));
-  await tester.pumpAndSettle();
 
   expect(saved, isNotNull);
   expect(saved!['replacesRegular'], isTrue);
@@ -94,7 +95,89 @@ Future<void> _testPreservesStoredFieldsOnToggle(WidgetTester tester) async {
   expect(saved!.containsKey('replaceDates'), isFalse);
 }
 
+Future<void> _testZeroPrayersHardBlockAndRecovery(WidgetTester tester) async {
+  tester.view.physicalSize = const Size(1200, 2400);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+
+  final repo = TestAdminBackend(initialCollections: {
+    'seasons': [
+      AdminDoc('hw27', {
+        'key': 'holy_week',
+        'nameAr': 'أسبوع الآلام ٢٠٢٧',
+        'startsAt': DateTime.utc(2027, 4, 25, 4),
+        'endsAt': DateTime.utc(2027, 5, 1, 20),
+        'replacesRegular': true,
+        'active': true,
+      }),
+    ],
+    'liturgies': [
+      // Hidden prayer does NOT satisfy the visible-prayer requirement.
+      AdminDoc('hidden1', {
+        'type': 'mass',
+        'nameAr': 'قداس مخفي',
+        'seasonKey': 'holy_week',
+        'date': DateTime.utc(2027, 4, 25),
+        'start': '07:00',
+        'visible': false,
+      }),
+    ],
+  });
+
+  var saveCalls = 0;
+  await tester.pumpWidget(adminTestApp(
+    DocEditor(
+      title: _seasons().labelAr,
+      fields: _seasons().fields,
+      def: _seasons(),
+      repo: repo,
+      docId: 'hw27',
+      now: () => CairoTime.at(2027, 4, 20, 10).toUtc(),
+      data: {
+        'key': 'holy_week',
+        'nameAr': 'أسبوع الآلام ٢٠٢٧',
+        'startsAt': DateTime.utc(2027, 4, 25, 4),
+        'endsAt': DateTime.utc(2027, 5, 1, 20),
+        'replacesRegular': true,
+        'active': true,
+      },
+      popOnSave: false,
+      onSave: (_) async => saveCalls++,
+    ),
+    locale: const Locale('ar'),
+  ));
+  await tester.pumpAndSettle();
+
+  await tester.enterText(find.byKey(const ValueKey('field-nameAr')), 'أسبوع الآلام المقدس');
+  await tester.pumpAndSettle();
+
+  await tester.tap(find.byKey(const Key('editor-save')));
+  await tester.pumpAndSettle();
+
+  expect(find.byKey(const Key('seasonZeroPrayersBlockedDialog')), findsOneWidget);
+  expect(find.byKey(const Key('seasonReplaceGuardrailConfirm')), findsNothing);
+  expect(find.byKey(const Key('seasonZeroPrayersJumpProgram')), findsOneWidget);
+  expect(find.byKey(const Key('seasonZeroPrayersApplyTemplate')), findsOneWidget);
+  expect((saveCalls, repo.batchCalls.length), (0, 0));
+
+  // Recovery: tapping 1-click template inside the blocking dialog populates Holy Week and unlocks save.
+  await tester.tap(find.byKey(const Key('seasonZeroPrayersApplyTemplate')));
+  await tester.pumpAndSettle();
+  expect(find.text('الجناز العام'), findsOneWidget);
+
+  final saveBtn = find.byKey(const Key('editor-save'));
+  await tester.ensureVisible(saveBtn);
+  await tester.tap(saveBtn);
+  await tester.pumpAndSettle();
+  expect(find.byKey(const Key('seasonZeroPrayersBlockedDialog')), findsNothing);
+  expect(find.byKey(const Key('seasonReplaceGuardrailDialog')), findsNothing);
+  expect(repo.batchCalls, hasLength(1));
+  expect(repo.batchCalls.single.updates, hasLength(13));
+}
+
 void main() {
+  setUpAll(CairoTime.ensureInitialized);
+
   group('Phase 10 PR-1b: season weekday-shifted fast fields', () {
     testWidgets('a replacement season hides replaceWeekdays and replaceDates', (tester) async {
       tester.view.physicalSize = const Size(900, 1200);
@@ -141,5 +224,8 @@ void main() {
 
     testWidgets('toggling replacesRegular to true preserves stored replaceWeekdays and replaceDates',
         _testPreservesStoredFieldsOnToggle);
+
+    testWidgets('0 visible seasonal prayers hard-blocks save with no bypass and recovers via 1-click template',
+        _testZeroPrayersHardBlockAndRecovery);
   });
 }

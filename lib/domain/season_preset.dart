@@ -593,12 +593,16 @@ PresetWrites planApplyOverExpired(
 
 /// The days, rounded up, that applying a preset with [options] to [season]
 /// at [now] would replace the whole weekly schedule, when that is more than
-/// 3 days; null otherwise (ADR-054, sims r3 O-3: the Pascha preset's
-/// default replaceRegular on a 50-day window). Counted from the later of the
-/// season's start and [now] to its end; the season replaces when the preset
-/// ticks [PresetOption.replaceRegular] or it already does. A season without
-/// a start or an end replaces only on its service days: null.
+/// 3 days on a non-Holy-Week season; null otherwise (ADR-054, sims r3 O-3:
+/// the Pascha preset's default replaceRegular on a 50-day window). Holy Week
+/// (`SeasonKeys.holyWeek`) legitimately replaces the weekly schedule for the
+/// full 4–7 day Pascha week and is exempt from the >3-day warning. Counted
+/// from the later of the season's start and [now] to its end; the season
+/// replaces when the preset ticks [PresetOption.replaceRegular] or it already
+/// does. A season without a start or an end replaces only on its service days:
+/// null.
 int? presetReplaceDays(Season season, Set<String> options, DateTime now) {
+  if (season.key == SeasonKeys.holyWeek) return null;
   final replaces = options.contains(PresetOption.replaceRegular) || season.replacesRegular;
   final end = season.endsAt, begin = season.startsAt;
   // Without a start or an end the season replaces only on its service days
@@ -612,20 +616,23 @@ int? presetReplaceDays(Season season, Set<String> options, DateTime now) {
 
 /// Result of [evaluateSeasonReplaceGuardrails] for a season save or preset apply.
 class SeasonReplaceGuardrailResult {
-  /// True when `replacesRegular` is enabled while the season has 0 linked/staged
-  /// seasonal prayers (leaving `/mass-schedule` empty for visitors).
-  final bool zeroPrayersWarning;
+  /// True when `replacesRegular` is enabled while the season has 0 visible
+  /// linked/staged seasonal prayers — a hard block that cannot be bypassed
+  /// (otherwise `/mass-schedule` and `NextMassCard` would be empty for visitors).
+  final bool zeroPrayersBlocked;
 
   /// Rounded-up day count when `replacesRegular` is enabled for more than 3 days
-  /// (for any season key); null otherwise.
+  /// on a non-Holy-Week season; null otherwise.
   final int? longReplaceDays;
 
   const SeasonReplaceGuardrailResult({
-    this.zeroPrayersWarning = false,
+    this.zeroPrayersBlocked = false,
     this.longReplaceDays,
   });
 
-  bool get hasAnyWarning => zeroPrayersWarning || longReplaceDays != null;
+  bool get isBlocked => zeroPrayersBlocked;
+  bool get hasConfirmableWarning => longReplaceDays != null;
+  bool get hasAnyIssue => isBlocked || hasConfirmableWarning;
 }
 
 /// Shared save & activation guardrail check for seasons replacing the regular
@@ -639,7 +646,7 @@ SeasonReplaceGuardrailResult evaluateSeasonReplaceGuardrails({
 }) {
   if (!replacesRegular) return const SeasonReplaceGuardrailResult();
   return SeasonReplaceGuardrailResult(
-    zeroPrayersWarning: linkedPrayerCount <= 0,
+    zeroPrayersBlocked: linkedPrayerCount <= 0,
     longReplaceDays: presetReplaceDays(season, const {PresetOption.replaceRegular}, now),
   );
 }

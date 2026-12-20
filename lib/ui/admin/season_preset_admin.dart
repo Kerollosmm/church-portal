@@ -385,8 +385,8 @@ class _SeasonPresetScreenState extends State<SeasonPresetScreen> with AutomaticK
           context.tr('presetAutoRevert', {'d': _date(context, season.endsAt)}),
         ];
         final liveEnd = _liveEnd;
-        // ADR-054 (sims r3 O-3) + shared replace guardrails: warn before applying
-        // when replacing the regular schedule with 0 seasonal prayers or >3 days.
+        // ADR-054 (sims r3 O-3) + shared replace guardrails: hard-block 0-prayer
+        // weekly schedule replacement and warn for >3-day non-Holy-Week windows.
         final replaces = _options.contains(PresetOption.replaceRegular) || season.replacesRegular;
         final linkedPrayerCount = _liturgies.where((l) => l.seasonKey == season.key && l.visible).length;
         final guard = evaluateSeasonReplaceGuardrails(
@@ -395,10 +395,12 @@ class _SeasonPresetScreenState extends State<SeasonPresetScreen> with AutomaticK
           linkedPrayerCount: linkedPrayerCount,
           now: _now(),
         );
+        if (guard.zeroPrayersBlocked) {
+          setState(() => _problem = 'zeroPrayers');
+          return;
+        }
         final replaceDays = guard.longReplaceDays;
         final warnings = <({Key key, String text})>[
-          if (guard.zeroPrayersWarning)
-            (key: const Key('seasonZeroPrayersWarn'), text: context.tr('seasonZeroPrayersWarn')),
           if (replaceDays != null)
             (
               key: const Key('presetReplaceLongWarn'),
@@ -676,6 +678,17 @@ class _SeasonPresetScreenState extends State<SeasonPresetScreen> with AutomaticK
     final seasonTheme = season == null ? null : occ.themeForSeason(season.key);
     final err = _problem;
     final busy = _saving || _actionGuard.isBusy;
+    final replaces = season != null && (_options.contains(PresetOption.replaceRegular) || season.replacesRegular);
+    final linkedPrayerCount =
+        season == null ? 0 : _liturgies.where((l) => l.seasonKey == season.key && l.visible).length;
+    final zeroPrayersBlocked = season != null &&
+        !_liturgiesLoading &&
+        evaluateSeasonReplaceGuardrails(
+          season: season,
+          replacesRegular: replaces,
+          linkedPrayerCount: linkedPrayerCount,
+          now: _now(),
+        ).zeroPrayersBlocked;
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(16),
@@ -790,14 +803,39 @@ class _SeasonPresetScreenState extends State<SeasonPresetScreen> with AutomaticK
                       decoration: InputDecoration(labelText: context.tr('presetPdfLabelEn'))),
               ],
             ],
+            if (zeroPrayersBlocked) ...[
+              const SizedBox(height: 10),
+              Container(
+                key: const Key('seasonZeroPrayersBlocked'),
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: context.pal.alert.withValues(alpha: 0.08),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: context.pal.alert),
+                ),
+                child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Icon(Icons.error_outline_rounded, color: context.pal.alert, size: 20),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      context.tr('seasonZeroPrayersPresetBlocked'),
+                      style: TextStyle(color: context.pal.alert, fontWeight: FontWeight.w700, height: 1.5),
+                    ),
+                  ),
+                ]),
+              ),
+            ],
             const SizedBox(height: 12),
             FilledButton.icon(
               key: const Key('presetApply'),
               icon: const Icon(Icons.auto_awesome_rounded),
               label: Text(context.tr('presetApply')),
               // An ended season is never applied: `active` would stay on (CodeRabbit review).
-              // Wait for the services before the live end can be confirmed (CodeRabbit on PR #44).
-              onPressed: busy || ended || (_liturgiesLoading && _options.contains(PresetOption.live))
+              // Wait for the services before the live end or 0-prayer replace guard can be evaluated.
+              onPressed: busy ||
+                      ended ||
+                      zeroPrayersBlocked ||
+                      (_liturgiesLoading && (_options.contains(PresetOption.live) || replaces))
                   ? null
                   : () => _apply(context, season, raw),
             ),

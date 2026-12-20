@@ -497,6 +497,7 @@ void main() {
               'nameEn': 'Apostles Fast',
               'startsAt': nextStart,
               'endsAt': nextEnd,
+              'replacesRegular': false,
             }),
           ],
           'liturgies': const [],

@@ -3,6 +3,7 @@ import '../../core/l10n.dart';
 import '../../core/theme.dart';
 import '../../domain/cairo_time.dart';
 import '../../domain/season_schedule_templates.dart';
+import '../widgets/common.dart' show localDigits;
 import 'admin_strings.dart';
 
 /// Inline Seasonal Program Manager ("برنامج صلوات الموسم") inside the Season Workspace.
@@ -33,7 +34,12 @@ class SeasonProgramPanel extends StatelessWidget {
           Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
             Icon(Icons.calendar_month_rounded, size: 20, color: context.pal.primary),
             Text(context.tr('spTitle'), style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: context.pal.ink)),
-            Container(key: const Key('sp-count-badge'), padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3), decoration: BoxDecoration(color: context.pal.primary.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(8)), child: Text('${items.length}', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: context.pal.primary))),
+            Container(
+              key: const Key('sp-count-badge'),
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+              decoration: BoxDecoration(color: context.pal.primary.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(8)),
+              child: Text(localDigits(context, '${items.length}'), style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: context.pal.primary)),
+            ),
           ]),
           const SizedBox(height: 8),
           _toolbar(context),
@@ -45,11 +51,112 @@ class SeasonProgramPanel extends StatelessWidget {
     );
   }
 
-  Widget _toolbar(BuildContext context) => Wrap(spacing: 8, runSpacing: 8, children: [
-    FilledButton.tonalIcon(key: const Key('sp-holy-week-btn'), style: FilledButton.styleFrom(minimumSize: const Size(48, 48)), icon: const Icon(Icons.auto_awesome_rounded, size: 18), label: Text(context.tr('spHolyWeekBtn')), onPressed: busy ? null : () => _applyWithGuard(context, buildHolyWeekTemplate(HolyWeekConfig(startsAt: startsAt, endsAt: endsAt, fallbackAnchor: now, uidSeed: _nextSeed)))),
-    OutlinedButton.icon(key: const Key('sp-revival-btn'), style: OutlinedButton.styleFrom(minimumSize: const Size(48, 48)), icon: const Icon(Icons.date_range_rounded, size: 18), label: Text(context.tr('spRevivalBtn')), onPressed: busy ? null : () => _triggerRevival(context)),
-    OutlinedButton.icon(key: const Key('sp-add-btn'), style: OutlinedButton.styleFrom(minimumSize: const Size(48, 48)), icon: const Icon(Icons.add_rounded, size: 18), label: Text(context.tr('spAddPrayer')), onPressed: busy ? null : () { final c = CairoTime.calendarDate(startsAt ?? now); onChanged([...items, SeasonPrayerDraft(uid: 'add_$_nextSeed', date: CairoTime.at(c.year, c.month, c.day), start: '18:00', order: (items.length + 1) * 10)]); }),
-  ]);
+  Widget _toolbar(BuildContext context) {
+    final primary = primaryTemplateForSeasonKey(seasonKey);
+    final secondary = secondaryTemplatesForSeasonKey(seasonKey);
+    return Wrap(spacing: 8, runSpacing: 8, children: [
+      if (primary != null)
+        FilledButton.tonalIcon(
+          key: Key(primary.buttonKey),
+          style: FilledButton.styleFrom(minimumSize: const Size(48, 48)),
+          icon: const Icon(Icons.auto_awesome_rounded, size: 18),
+          label: Text(context.tr(primary.labelKey)),
+          onPressed: busy ? null : () => _applyTemplate(context, primary),
+        ),
+      if (primary == null)
+        FilledButton.tonalIcon(
+          key: const Key('sp-revival-btn'),
+          style: FilledButton.styleFrom(minimumSize: const Size(48, 48)),
+          icon: const Icon(Icons.date_range_rounded, size: 18),
+          label: Text(context.tr('spRevivalBtn')),
+          onPressed: busy ? null : () => _triggerRevival(context),
+        )
+      else
+        OutlinedButton.icon(
+          key: const Key('sp-revival-btn'),
+          style: OutlinedButton.styleFrom(minimumSize: const Size(48, 48)),
+          icon: const Icon(Icons.date_range_rounded, size: 18),
+          label: Text(context.tr('spRevivalBtn')),
+          onPressed: busy ? null : () => _triggerRevival(context),
+        ),
+      if (secondary.isNotEmpty) _templateMenu(context, secondary),
+      OutlinedButton.icon(
+        key: const Key('sp-add-btn'),
+        style: OutlinedButton.styleFrom(minimumSize: const Size(48, 48)),
+        icon: const Icon(Icons.add_rounded, size: 18),
+        label: Text(context.tr('spAddPrayer')),
+        onPressed: busy ? null : _addManualPrayer,
+      ),
+    ]);
+  }
+
+  Widget _templateMenu(BuildContext context, List<SeasonScheduleTemplateSpec> specs) {
+    final border = context.pal.controlBorder;
+    return PopupMenuButton<SeasonScheduleTemplateSpec>(
+      key: const Key('sp-more-templates-btn'),
+      enabled: !busy,
+      tooltip: context.tr('spMoreTemplates'),
+      onSelected: (spec) => _applyTemplate(context, spec),
+      itemBuilder: (ctx) => [
+        for (final spec in specs)
+          PopupMenuItem<SeasonScheduleTemplateSpec>(
+            key: Key('sp-tpl-menu-${spec.seasonKey}'),
+            value: spec,
+            child: Text(ctx.tr(spec.labelKey)),
+          ),
+      ],
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(24),
+            border: Border.all(color: busy ? border.withValues(alpha: 0.4) : border),
+          ),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            Icon(Icons.auto_awesome_outlined, size: 18, color: busy ? context.pal.muted : context.pal.primary),
+            const SizedBox(width: 6),
+            Flexible(
+              child: Text(
+                context.tr('spMoreTemplates'),
+                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: busy ? context.pal.muted : context.pal.primary),
+              ),
+            ),
+            const SizedBox(width: 2),
+            Icon(Icons.arrow_drop_down_rounded, size: 18, color: busy ? context.pal.muted : context.pal.primary),
+          ]),
+        ),
+      ),
+    );
+  }
+
+  void _addManualPrayer() {
+    final c = CairoTime.calendarDate(startsAt ?? now);
+    onChanged([
+      ...items,
+      SeasonPrayerDraft(
+        uid: 'add_$_nextSeed',
+        date: CairoTime.at(c.year, c.month, c.day),
+        start: '18:00',
+        order: (items.length + 1) * 10,
+      ),
+    ]);
+  }
+
+  Future<void> _applyTemplate(BuildContext context, SeasonScheduleTemplateSpec spec) async {
+    final generated = spec.build(SeasonTemplateConfig(
+      startsAt: startsAt,
+      endsAt: endsAt,
+      fallbackAnchor: now,
+      uidSeed: _nextSeed,
+    ));
+    if (generated.isEmpty) {
+      final msgKey = spec.kind == SeasonScheduleTemplateKind.kiahk ? 'spNoKiahkWeekends' : 'spInvalidRange';
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(context.tr(msgKey))));
+      return;
+    }
+    await _applyWithGuard(context, generated);
+  }
 
   Widget _banner(BuildContext context, Key key, String text, Color color) => Container(
     key: key, margin: const EdgeInsets.only(top: 10), padding: const EdgeInsets.all(10),
@@ -89,7 +196,7 @@ class SeasonProgramPanel extends StatelessWidget {
   }
 
   Future<RevivalBulkConfig?> _showRevivalDialog(BuildContext context, DateTime start, DateTime end) {
-    var sTime = '18:30', eTime = '21:00', place = '', prefix = seasonKey == 'kiahk' ? 'تسبحة كيهك' : 'صلاة النهضة', serviceType = seasonKey == 'kiahk' ? 'praise' : 'vespers';
+    var sTime = '18:30', eTime = '21:00', place = '', prefix = 'صلاة النهضة', serviceType = 'vespers';
     return showDialog<RevivalBulkConfig>(
       context: context,
       builder: (ctx) => StatefulBuilder(builder: (ctx, setS) => AlertDialog(

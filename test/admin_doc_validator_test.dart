@@ -115,23 +115,20 @@ void main() {
           replacesRegular: replacesRegular,
         );
 
-    test('returns no warnings when replacesRegular is false', () {
+    test('returns no issues when replacesRegular is false', () {
       final res = evaluateSeasonReplaceGuardrails(
         season: mkSeason('resurrection', CairoTime.at(2026, 4, 12).toUtc(), CairoTime.at(2026, 4, 17).toUtc(), replacesRegular: false),
         replacesRegular: false,
         linkedPrayerCount: 0,
         now: now,
       );
-      expect(res.hasAnyWarning, isFalse);
-      expect(res.zeroPrayersWarning, isFalse);
-      expect(res.longReplaceDays, isNull);
+      expect((res.hasAnyIssue, res.zeroPrayersBlocked, res.longReplaceDays), (false, false, null));
     });
 
-    test('fires both 0-prayer and >3-day warnings across resurrection/pascha and all other season keys', () {
+    test('hard-blocks 0 prayers across all keys and exempts holy_week from >3-day warning', () {
       for (final key in const [
         'resurrection',
         SeasonKeys.pascha,
-        SeasonKeys.holyWeek,
         SeasonKeys.greatLent,
         SeasonKeys.kiahk,
         SeasonKeys.revivalMoses,
@@ -142,21 +139,34 @@ void main() {
           linkedPrayerCount: 0,
           now: now,
         );
-        expect(fiveDays.zeroPrayersWarning, isTrue, reason: key);
-        expect(fiveDays.longReplaceDays, 5, reason: key);
-        expect(fiveDays.hasAnyWarning, isTrue, reason: key);
+        expect((fiveDays.zeroPrayersBlocked, fiveDays.longReplaceDays, fiveDays.hasAnyIssue), (true, 5, true), reason: key);
       }
+
+      final holyWeekZero = evaluateSeasonReplaceGuardrails(
+        season: mkSeason(SeasonKeys.holyWeek, CairoTime.at(2026, 4, 5).toUtc(), CairoTime.at(2026, 4, 12).toUtc()),
+        replacesRegular: true,
+        linkedPrayerCount: 0,
+        now: now,
+      );
+      expect((holyWeekZero.zeroPrayersBlocked, holyWeekZero.longReplaceDays, holyWeekZero.hasConfirmableWarning), (true, null, false));
+
+      final holyWeekPopulated = evaluateSeasonReplaceGuardrails(
+        season: mkSeason(SeasonKeys.holyWeek, CairoTime.at(2026, 4, 5).toUtc(), CairoTime.at(2026, 4, 12).toUtc()),
+        replacesRegular: true,
+        linkedPrayerCount: 13,
+        now: now,
+      );
+      expect((holyWeekPopulated.hasAnyIssue, holyWeekPopulated.longReplaceDays), (false, null));
     });
 
-    test('triggers only zeroPrayersWarning for <=3 days with 0 prayers, and only longReplaceDays for >3 days with >=1 prayer', () {
+    test('triggers only zeroPrayersBlocked for <=3 days with 0 prayers, and only longReplaceDays for >3 days with >=1 prayer', () {
       final shortZero = evaluateSeasonReplaceGuardrails(
         season: mkSeason(SeasonKeys.pascha, CairoTime.at(2026, 4, 12).toUtc(), CairoTime.at(2026, 4, 15).toUtc()),
         replacesRegular: true,
         linkedPrayerCount: 0,
         now: now,
       );
-      expect(shortZero.zeroPrayersWarning, isTrue);
-      expect(shortZero.longReplaceDays, isNull);
+      expect((shortZero.zeroPrayersBlocked, shortZero.longReplaceDays), (true, null));
 
       final longWithPrayers = evaluateSeasonReplaceGuardrails(
         season: mkSeason(SeasonKeys.pascha, CairoTime.at(2026, 4, 12).toUtc(), CairoTime.at(2026, 4, 17).toUtc()),
@@ -164,8 +174,7 @@ void main() {
         linkedPrayerCount: 3,
         now: now,
       );
-      expect(longWithPrayers.zeroPrayersWarning, isFalse);
-      expect(longWithPrayers.longReplaceDays, 5);
+      expect((longWithPrayers.zeroPrayersBlocked, longWithPrayers.longReplaceDays, longWithPrayers.hasConfirmableWarning), (false, 5, true));
 
       final shortWithPrayers = evaluateSeasonReplaceGuardrails(
         season: mkSeason(SeasonKeys.nativity, CairoTime.at(2026, 4, 12).toUtc(), CairoTime.at(2026, 4, 14).toUtc()),
@@ -173,7 +182,7 @@ void main() {
         linkedPrayerCount: 2,
         now: now,
       );
-      expect(shortWithPrayers.hasAnyWarning, isFalse);
+      expect(shortWithPrayers.hasAnyIssue, isFalse);
     });
   });
 }
