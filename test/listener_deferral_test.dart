@@ -305,7 +305,7 @@ void _registerHomeDeferralTests() {
 
       await tester.scrollUntilVisible(
         find.byKey(const ValueKey('homeMilestone-ms-1')),
-        400,
+        200,
         scrollable: scrollable,
       );
       expect(repo.milestonesCalls, 1);
@@ -345,7 +345,7 @@ void _registerHomeDeferralTests() {
 
       await tester.scrollUntilVisible(
         find.byKey(const ValueKey('homeMilestone-ms-1')),
-        400,
+        200,
         scrollable: scrollable,
       );
       expect(repo.milestonesCalls, 1);

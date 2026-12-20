@@ -38,7 +38,11 @@
             },
             {
               "key": "Cross-Origin-Opener-Policy",
-              "value": "same-origin-allow-popups"
+              "value": "same-origin"
+            },
+            {
+              "key": "Cross-Origin-Embedder-Policy",
+              "value": "credentialless"
             },
             {
               "key": "Referrer-Policy",
@@ -58,7 +62,7 @@
             },
             {
               "key": "Content-Security-Policy",
-              "value": "default-src 'self'; base-uri 'self'; form-action 'self'; object-src 'none'; frame-ancestors 'self'; script-src 'self' 'wasm-unsafe-eval' blob: 'sha256-YYaa/Ai2XuluQa6sbDZmBFePjXaJErauT33uzHZRB1Y=' 'sha256-YE4XeMtzbmXoK0iniV4w5yeEvANP61G11Z0qhaAcoHU=' 'sha256-N3kpEfDnGZMIvG+dJIvE5lI1NKt7qqDGQieQvkwB0/g=' 'sha256-ZWdHmF/GV+qIgh+aG+BIfWaNlYa1tnUISMgZ5MRRmf8=' 'sha256-ezSeouvPXhXa294oFLBzsoY7k4hg0F/xFROpJYkXCZw=' 'sha256-RCCTzbqIaUVLn5HJYO2nGPBkSuIJeraXWjVL/PU762A=' https://www.gstatic.com https://www.google.com https://browser.sentry-cdn.com https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data: blob: https://fonts.gstatic.com; media-src 'self' blob: data:; worker-src 'self' blob:; connect-src 'self' blob: data: https://www.gstatic.com https://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firebaseinstallations.googleapis.com https://fcmregistrations.googleapis.com https://firebaseappcheck.googleapis.com https://content-firebaseappcheck.googleapis.com https://firebasevertexai.googleapis.com https://generativelanguage.googleapis.com https://www.google.com https://recaptchaenterprise.googleapis.com https://*.ingest.de.sentry.io https://cloudflareinsights.com https://api.katameros.app https://fonts.gstatic.com https://i.ytimg.com https://st-takla.org https://*.workers.dev; frame-src 'self' https://www.google.com https://maps.google.com https://recaptcha.google.com"
+              "value": "default-src 'self'; base-uri 'self'; form-action 'self'; object-src 'none'; frame-ancestors 'self'; script-src 'self' 'wasm-unsafe-eval' blob: 'sha256-YYaa/Ai2XuluQa6sbDZmBFePjXaJErauT33uzHZRB1Y=' 'sha256-YE4XeMtzbmXoK0iniV4w5yeEvANP61G11Z0qhaAcoHU=' 'sha256-N3kpEfDnGZMIvG+dJIvE5lI1NKt7qqDGQieQvkwB0/g=' 'sha256-ZWdHmF/GV+qIgh+aG+BIfWaNlYa1tnUISMgZ5MRRmf8=' 'sha256-ezSeouvPXhXa294oFLBzsoY7k4hg0F/xFROpJYkXCZw=' 'sha256-RCCTzbqIaUVLn5HJYO2nGPBkSuIJeraXWjVL/PU762A=' https://www.gstatic.com https://www.google.com https://browser.sentry-cdn.com https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data: blob: https://fonts.gstatic.com; media-src 'self' blob: data:; worker-src 'self' blob:; connect-src 'self' blob: data: https://maximos-domadios-church.pages.dev https://maximos-domadios-church.web.app https://www.gstatic.com https://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firebaseinstallations.googleapis.com https://fcmregistrations.googleapis.com https://firebaseappcheck.googleapis.com https://content-firebaseappcheck.googleapis.com https://firebasevertexai.googleapis.com https://generativelanguage.googleapis.com https://www.google.com https://recaptchaenterprise.googleapis.com https://*.ingest.de.sentry.io https://cloudflareinsights.com https://api.katameros.app https://fonts.gstatic.com https://i.ytimg.com https://st-takla.org https://*.workers.dev; frame-src 'self' https://www.google.com https://maps.google.com https://recaptcha.google.com"
             }
           ]
         },
@@ -68,6 +72,15 @@
             {
               "key": "Cache-Control",
               "value": "public, max-age=604800"
+            }
+          ]
+        },
+        {
+          "source": "/assets/fonts/MaterialIcons-Regular.*.otf",
+          "headers": [
+            {
+              "key": "Cache-Control",
+              "value": "public, max-age=31536000, immutable"
             }
           ]
         },
@@ -108,15 +121,6 @@
           ]
         },
         {
-          "source": "canvaskit/**",
-          "headers": [
-            {
-              "key": "Cache-Control",
-              "value": "public, max-age=604800"
-            }
-          ]
-        },
-        {
           "source": "**/*.@(js|mjs|wasm)",
           "headers": [
             {
@@ -126,7 +130,16 @@
           ]
         },
         {
-          "source": "/main.*.dart.js",
+          "source": "canvaskit/**",
+          "headers": [
+            {
+              "key": "Cache-Control",
+              "value": "no-cache"
+            }
+          ]
+        },
+        {
+          "source": "/main.*.dart.@(js|mjs|wasm)",
           "headers": [
             {
               "key": "Cache-Control",
@@ -189,7 +202,7 @@
           ]
         },
         {
-          "source": "/@(flutter_bootstrap.js|flutter_service_worker.js|index.html|version.json|firebase-messaging-sw.js|push_client.js|boot_font.js|boot_prefs.js|boot_splash.js|cf_analytics.js|pwa_update.js)",
+          "source": "/@(flutter_bootstrap.js|flutter_service_worker.js|index.html|version.json|firebase-messaging-sw.js|push_client.js|boot_font.js|boot_preload.js|boot_prefs.js|boot_splash.js|cf_analytics.js|pwa_update.js)",
           "headers": [
             {
               "key": "Cache-Control",

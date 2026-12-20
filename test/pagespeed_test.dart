@@ -58,33 +58,39 @@ void main() {
       expect(heroAmbientInDom, isFalse);
     });
 
-    test('web haze strip uses canvas instead of CSS background-image div so it never steals LCP', () {
+    test('web ambient layer keeps single haze canvas + CSS warmth without plus-lighter ray canvases', () {
       final src = File('lib/ui/widgets/hero_ambient_web.dart').readAsStringSync().replaceAll('\r\n', '\n');
       for (final required in const [
         "createElement('canvas') as web.HTMLCanvasElement..className = 'hk-haze'",
         'ctx.drawImage(img, dx, dy, drawW, drawH)',
         '..scale(-1, 1)',
+        'hk-warmth',
         'hk-paused',
       ]) {
         expect(src, contains(required));
       }
-      for (final forbidden in const ['hk-tile', 'backgroundImage']) {
+      for (final forbidden in const ['hk-tile', 'backgroundImage', 'hk-ray', 'plus-lighter', '_drawPhase']) {
         expect(src, isNot(contains(forbidden)));
       }
     });
 
-    test('web hero video draws onto canvas from an off-DOM video so it never steals LCP', () {
+    test('web hero video mounts direct native <video> without rAF drawImage blit loop', () {
       final src = File('lib/ui/widgets/hero_video_web.dart').readAsStringSync().replaceAll('\r\n', '\n');
       for (final required in const [
-        "HtmlElementView.fromTagName(tagName: 'canvas'",
-        "createElement('video') as web.HTMLVideoElement",
-        'if (old.alignment != widget.alignment) _drawFrame();',
+        "HtmlElementView.fromTagName(tagName: 'video'",
+        'object-fit:cover',
+        'object-position:',
+        'BottomFeather.cssMask',
+        'widget.cssFilter',
+        'disablePictureInPicture',
+        "setAttribute('aria-hidden', 'true')",
       ]) {
         expect(src, contains(required));
       }
       for (final forbidden in const [
-        "HtmlElementView.fromTagName(tagName: 'video'",
-        'old.alignment != widget.alignment && _playing',
+        "HtmlElementView.fromTagName(tagName: 'canvas'",
+        'requestAnimationFrame',
+        'drawImage',
       ]) {
         expect(src, isNot(contains(forbidden)));
       }
@@ -93,14 +99,18 @@ void main() {
 
   group('web/index.html first paint', () {
     final html = File('web/index.html').readAsStringSync();
-    final bootPrefsJs = File('web/boot_prefs.js').readAsStringSync();
+    final bootFontJs = File('web/boot_font.js').readAsStringSync();
     final bootSplashJs = File('web/boot_splash.js').readAsStringSync();
 
     test('bundled fonts do not trigger duplicate preload or @font-face vs CanvasKit transfers', () {
-      expect(html, contains('<script id="boot-prefs" src="boot_prefs.js"></script>'));
-      expect(html, isNot(contains('boot_font.js')));
-      for (final required in const ['assets/assets/fonts/Lalezar-Regular.ttf', "new FontFace('Lalezar'"]) {
-        expect(bootPrefsJs, contains(required));
+      expect(html, contains('<script src="boot_font.js"></script>'));
+      for (final required in const [
+        'assets/assets/fonts/Lalezar-Regular.ttf',
+        'assets/assets/fonts/IBMPlexSansArabic-Regular.ttf',
+        "family: 'Lalezar'",
+        'new FontFace(family,',
+      ]) {
+        expect(bootFontJs, contains(required));
       }
       for (final forbidden in const ['@font-face', 'rel="preload" href="assets/assets/fonts/', 'IBMPlexSansArabic-Regular.ttf']) {
         expect(html, isNot(contains(forbidden)));
@@ -137,8 +147,8 @@ void main() {
     });
 
     test('the loading screen waits for the first real content, with a cap (ADR-038)', () {
-      // Hidden by the app's "app-content-ready" event, not by the first frame alone.
-      expect(bootSplashJs, contains("window.addEventListener('app-content-ready', splashDone)"));
+      // Hidden only after both "app-content-ready" AND "flutter-first-frame".
+      expect(bootSplashJs, contains('if (appStarted) splashDone();'));
       final contentReadyIdx = bootSplashJs.indexOf("window.addEventListener('app-content-ready'");
       final contentReadySnippet = bootSplashJs.substring(contentReadyIdx, contentReadyIdx + 240);
       expect(contentReadySnippet, contains("performance.mark('app-content-ready')"));
@@ -181,18 +191,10 @@ void main() {
       expect(html, isNot(contains('daily_verses.json')));
     });
 
-    test('flutter_bootstrap.js has defer + fetchpriority="high" after deferred boot_splash.js, and hidden poster img does not', () {
+    test('flutter_bootstrap.js has fetchpriority="high" and hidden poster img does not', () {
       expect(
         html,
-        contains('<script src="boot_splash.js" defer></script>'),
-      );
-      expect(
-        html,
-        contains(RegExp(r'<script[^>]*src="flutter_bootstrap\.js"[^>]*\bdefer\b[^>]*fetchpriority="high"')),
-      );
-      expect(
-        html,
-        isNot(contains(RegExp(r'<script[^>]*src="flutter_bootstrap\.js"[^>]*\basync\b'))),
+        contains(RegExp(r'<script[^>]*src="flutter_bootstrap\.js"[^>]*fetchpriority="high"')),
       );
       expect(
         html,
@@ -249,7 +251,8 @@ void main() {
       }
       final all = (app['headers'] as List).cast<Map<String, dynamic>>().firstWhere((h) => h['source'] == '**');
       final keys = {for (final h in (all['headers'] as List).cast<Map<String, dynamic>>()) h['key']: h['value']};
-      expect(keys['Cross-Origin-Opener-Policy'], 'same-origin-allow-popups');
+      expect(keys['Cross-Origin-Opener-Policy'], 'same-origin');
+      expect(keys['Cross-Origin-Embedder-Policy'], 'credentialless');
     });
   });
 }

@@ -40,6 +40,49 @@ function fetchPath(urlPath) {
   });
 }
 
+async function assertCacheControlCases(cases) {
+  for (const [assetPath, expectedCacheControl] of cases) {
+    const res = await fetchPath(assetPath);
+    assert.equal(res.statusCode, 200, `Expected HTTP 200 for ${assetPath}, got ${res.statusCode}`);
+    assert.equal(
+      res.headers['cache-control'],
+      expectedCacheControl,
+      `Unexpected Cache-Control for ${assetPath}`,
+    );
+  }
+}
+
+function collectRootBundleCases(buildDir) {
+  const rootEntries = fs.readdirSync(buildDir);
+  const patterns = [
+    /^main\.[0-9a-f]{12}\.dart\.js$/,
+    /^main\.[0-9a-f]{12}\.dart\.mjs$/,
+    /^main\.[0-9a-f]{12}\.dart\.wasm$/,
+  ];
+  const cases = patterns
+    .map((re) => rootEntries.find((f) => re.test(f)))
+    .filter(Boolean)
+    .map((match) => [`/${match}`, 'public, max-age=31536000, immutable']);
+  const partMatch = rootEntries.find((f) => /^main\.dart\.js_\d+\.part\.js$/.test(f));
+  if (partMatch) cases.push([`/${partMatch}`, 'no-cache']);
+  return cases;
+}
+
+function collectIconFontCases(buildDir) {
+  const fontsDir = path.join(buildDir, 'assets', 'fonts');
+  if (!fs.existsSync(fontsDir)) return [];
+  const iconFont = fs.readdirSync(fontsDir).find((f) => /^MaterialIcons-Regular\.[0-9a-f]{12}\.otf$/.test(f));
+  return iconFont ? [[`/assets/fonts/${iconFont}`, 'public, max-age=31536000, immutable']] : [];
+}
+
+function collectCanvaskitCases(buildDir) {
+  const canvaskitDir = path.join(buildDir, 'canvaskit');
+  if (!fs.existsSync(canvaskitDir)) return [];
+  return ['canvaskit.js', 'canvaskit.wasm', 'skwasm.js', 'skwasm.wasm']
+    .filter((name) => fs.existsSync(path.join(canvaskitDir, name)))
+    .map((name) => [`/canvaskit/${name}`, 'no-cache']);
+}
+
 describe('Firebase Hosting emulator Content-Security-Policy headers', () => {
   test('/ and /admin return non-empty Content-Security-Policy with object-src none and frame-ancestors self', async () => {
     const missingRoutes = [];
@@ -64,6 +107,8 @@ describe('Firebase Hosting emulator Content-Security-Policy headers', () => {
       assert.match(csp, /\bconnect-src\b[^;]*https:\/\/\*\.workers\.dev/, `${p} CSP connect-src must allow https://*.workers.dev`);
       assert.doesNotMatch(csp, /\bscript-src\b[^;]*'unsafe-inline'/, `${p} CSP script-src must not allow unsafe-inline`);
       assert.doesNotMatch(csp, /\bscript-src\b[^;]*'unsafe-eval'/, `${p} CSP script-src must not allow unsafe-eval`);
+      assert.equal(res.headers['cross-origin-opener-policy'], 'same-origin', `${p} COOP must be same-origin`);
+      assert.equal(res.headers['cross-origin-embedder-policy'], 'credentialless', `${p} COEP must be credentialless`);
     }
 
     assert.deepEqual(missingRoutes, [], `Routes missing CSP: ${missingRoutes.join(', ')}`);
@@ -80,15 +125,26 @@ describe('Firebase Hosting emulator Content-Security-Policy headers', () => {
       ['/version.json', 'no-cache, max-age=0, must-revalidate'],
     ];
 
-    for (const [assetPath, expectedCacheControl] of cases) {
-      const res = await fetchPath(assetPath);
-      assert.equal(res.statusCode, 200, `Expected HTTP 200 for ${assetPath}, got ${res.statusCode}`);
+    const buildDir = path.resolve(__dirname, '../../build/web');
+    const rootBundleCases = collectRootBundleCases(buildDir);
+    const iconFontCases = collectIconFontCases(buildDir);
+    const canvaskitCases = collectCanvaskitCases(buildDir);
+    if (process.env.HOSTING_TEST_REQUIRE_DYNAMIC_ASSETS === '1') {
       assert.equal(
-        res.headers['cache-control'],
-        expectedCacheControl,
-        `Unexpected Cache-Control for ${assetPath}`,
+        rootBundleCases.length,
+        4,
+        `Expected root bundle cases for js, mjs, wasm, and part.js, got: ${JSON.stringify(rootBundleCases)}`,
+      );
+      assert.ok(
+        iconFontCases.length >= 1,
+        `Expected at least 1 fingerprinted icon font case, got: ${JSON.stringify(iconFontCases)}`,
+      );
+      assert.ok(
+        canvaskitCases.length >= 4,
+        `Expected at least 4 canvaskit/skwasm cases, got: ${JSON.stringify(canvaskitCases)}`,
       );
     }
+    await assertCacheControlCases([...cases, ...rootBundleCases, ...iconFontCases, ...canvaskitCases]);
   });
 
   test('firebase.json hosting[0].ignore excludes **/*.map so source maps are never published', () => {

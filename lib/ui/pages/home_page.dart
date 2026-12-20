@@ -25,11 +25,16 @@ import '../widgets/golden.dart';
 import '../widgets/today_widgets.dart';
 import '../widgets/custom_section_widgets.dart' show CustomPageCard, categoryIcon;
 
+const Map<String, List<String>> _homeStrings = {
+  'dir_donations': ['طرق التبرع والعطاء للكنيسة', 'Ways to give and support the church'],
+};
+
 class HomePage extends ConsumerWidget {
   const HomePage({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    registerStrings(_homeStrings);
     final settings = ref.watch(settingsProvider);
     final features = ref.watch(featuresProvider);
     final wide = MediaQuery.sizeOf(context).width >= 900;
@@ -154,13 +159,26 @@ class _DeferredHomeSectionState extends ConsumerState<_DeferredHomeSection>
   double get viewportLead => 400;
 
   @override
+  bool get shouldTrackViewportVisibility => !_active;
+
+  void _detachScrollListeners() {
+    detachViewportVisibility();
+    _scrollPosition?.removeListener(_onScroll);
+    _scrollPosition = null;
+  }
+
+  @override
   void didChangeDependencies() {
-    super.didChangeDependencies();
     if (!_restored) {
       _restored = true;
       if (PageStorage.maybeOf(context)?.readState(context, identifier: ('deferredHome', widget.storageKey)) == true) {
         _active = true;
       }
+    }
+    super.didChangeDependencies();
+    if (_active) {
+      _detachScrollListeners();
+      return;
     }
     final position = Scrollable.maybeOf(context)?.position;
     if (position != null && position.hasPixels && position.pixels != 0) {
@@ -174,11 +192,12 @@ class _DeferredHomeSectionState extends ConsumerState<_DeferredHomeSection>
 
   @override
   void dispose() {
-    _scrollPosition?.removeListener(_onScroll);
+    _detachScrollListeners();
     super.dispose();
   }
 
   void _onScroll() {
+    if (_active) return;
     if ((_scrollPosition?.pixels ?? 0) != 0) {
       _userScrolled = true;
       if (visibleInViewport && !_active) _activate();
@@ -195,8 +214,10 @@ class _DeferredHomeSectionState extends ConsumerState<_DeferredHomeSection>
 
   void _activate() {
     if (_active || !mounted) return;
+    _active = true;
+    _detachScrollListeners();
     PageStorage.maybeOf(context)?.writeState(context, true, identifier: ('deferredHome', widget.storageKey));
-    setState(() => _active = true);
+    setState(() {});
   }
 
   @override
@@ -242,11 +263,13 @@ class _DirectoryBlock extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    registerStrings(_homeStrings);
     final showAsk = ref.watch(assistantVisibleProvider);
     final builtIn = [
       for (final d in _directory)
         if (features.routeEnabled(d.path))
           DirectoryCard(
+            key: d.path == '/donations' ? const Key('homeDirectoryDonationsCard') : null,
             icon: d.icon,
             title: context.tr(d.title),
             subtitle: context.tr(d.subtitle),
@@ -378,6 +401,7 @@ const _directory = [
   _DirEntry(Icons.school_rounded, 'education', 'dir_edu', '/church-education'),
   _DirEntry(Icons.groups_rounded, 'activities', 'dir_act', '/church-activities'),
   _DirEntry(Icons.volunteer_activism_rounded, 'publicServices', 'dir_services', '/public-services'),
+  _DirEntry(Icons.card_giftcard_rounded, 'donations', 'dir_donations', '/donations'),
   _DirEntry(Icons.church_rounded, 'about', 'dir_about', '/about'),
   _DirEntry(Icons.call_rounded, 'contact', 'dir_contact', '/contact'),
 ];
@@ -540,6 +564,13 @@ class _Hero extends ConsumerWidget {
               onPressed: () => context.go('/readings/$readingsIso'),
               icon: const Icon(Icons.menu_book_rounded, size: 20),
               label: Text(context.tr('readings')),
+            ),
+          if (f.routeEnabled('/donations'))
+            OutlinedButton.icon(
+              key: const Key('heroDonationsButton'),
+              onPressed: () => context.go('/donations'),
+              icon: const Icon(Icons.card_giftcard_rounded, size: 20),
+              label: Text(context.tr('donations')),
             ),
           if (f.routeEnabled('/about'))
             OutlinedButton.icon(
@@ -734,7 +765,14 @@ class _PatronsTeaserContent extends ConsumerWidget {
               placeholder: ColoredBox(color: context.pal.surfaceAlt),
               builder: (_) => ExcludeSemantics(
                 child: sceneArt(
-                    context, Image.asset(ArtAssets.nile, fit: BoxFit.cover, alignment: const Alignment(0, 0.2))),
+                  context,
+                  Image.asset(
+                    ArtAssets.nile,
+                    fit: BoxFit.cover,
+                    alignment: const Alignment(0, 0.2),
+                    cacheWidth: heroCacheWidth(context, ArtAssets.nile),
+                  ),
+                ),
               ),
             ),
           ),
@@ -800,7 +838,14 @@ class _PaintedPatron extends StatelessWidget {
             colors: [Color(0xFF000000), Color(0xFF000000), Color(0x00000000)], // palette-exempt: alpha mask
             stops: [0, 0.6, 1],
           ).createShader(r),
-          child: AspectRatio(aspectRatio: 4 / 5, child: Image.asset(asset, fit: BoxFit.cover)),
+          child: AspectRatio(
+            aspectRatio: 4 / 5,
+            child: Image.asset(
+              asset,
+              fit: BoxFit.cover,
+              cacheWidth: slotCacheWidth(context, asset, 230),
+            ),
+          ),
         ),
       );
 }
@@ -1060,13 +1105,58 @@ class HeroVerse extends ConsumerWidget {
         ),
       ),
     );
-    final fadeDuration = MediaQuery.disableAnimationsOf(context) ? Duration.zero : const Duration(milliseconds: 240);
-    return TweenAnimationBuilder<double>(
-      tween: Tween(begin: 0, end: 1),
-      duration: fadeDuration,
-      curve: Curves.easeOut,
-      child: verseContent,
-      builder: (_, value, child) => Opacity(opacity: value, child: child),
-    );
+    if (MediaQuery.disableAnimationsOf(context)) return verseContent;
+    return _HeroVerseFade(child: verseContent);
+  }
+}
+
+class _HeroVerseFade extends StatefulWidget {
+  final Widget child;
+  const _HeroVerseFade({required this.child});
+
+  @override
+  State<_HeroVerseFade> createState() => _HeroVerseFadeState();
+}
+
+class _HeroVerseFadeState extends State<_HeroVerseFade> with SingleTickerProviderStateMixin {
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 240),
+  )..addStatusListener(_onStatus);
+  late final CurvedAnimation _opacity = CurvedAnimation(parent: _controller, curve: Curves.easeOut);
+  bool _done = false;
+  bool _started = false;
+
+  void _onStatus(AnimationStatus status) {
+    if (status == AnimationStatus.completed && !_done && mounted) {
+      setState(() => _done = true);
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_done) return;
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _done = true;
+      _controller.value = 1;
+    } else if (!_started) {
+      _started = true;
+      _controller.forward();
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.removeStatusListener(_onStatus);
+    _opacity.dispose();
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_done) return widget.child;
+    return FadeTransition(opacity: _opacity, child: widget.child);
   }
 }

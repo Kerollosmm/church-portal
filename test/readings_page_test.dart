@@ -415,26 +415,26 @@ void main() {
       container.read(readerFocusModeProvider.notifier).setFocus(true);
       await tester.pumpAndSettle();
 
-      // SealTab opacity should be 0.0
-      final animatedOpacity = tester.widget<AnimatedOpacity>(
+      // SealTab opacity should be 0.0 via FadeTransition (zero saveLayer).
+      final fadeTransition = tester.widget<FadeTransition>(
         find.ancestor(
           of: find.byKey(const Key('sealTabHome')),
-          matching: find.byType(AnimatedOpacity),
-        ),
+          matching: find.byType(FadeTransition),
+        ).first,
       );
-      expect(animatedOpacity.opacity, 0.0);
+      expect(fadeTransition.opacity.value, 0.0);
 
       // Set focus mode to false -> restores
       container.read(readerFocusModeProvider.notifier).setFocus(false);
       await tester.pumpAndSettle();
 
-      final restoredOpacity = tester.widget<AnimatedOpacity>(
+      final restoredFade = tester.widget<FadeTransition>(
         find.ancestor(
           of: find.byKey(const Key('sealTabHome')),
-          matching: find.byType(AnimatedOpacity),
-        ),
+          matching: find.byType(FadeTransition),
+        ).first,
       );
-      expect(restoredOpacity.opacity, 1.0);
+      expect(restoredFade.opacity.value, 1.0);
 
       // Activate focus mode again, then change route away from /readings
       container.read(readerFocusModeProvider.notifier).setFocus(true);

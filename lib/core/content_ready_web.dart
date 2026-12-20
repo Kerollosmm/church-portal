@@ -47,6 +47,29 @@ void afterIdle(void Function() f) {
   });
 }
 
+/// Yields one browser idle slice between queued post-idle tasks (`timeout: 250`,
+/// falling back to a 16 ms timer when `requestIdleCallback` is unavailable).
+void yieldIdle(void Function() f) {
+  var done = false;
+  void run() {
+    if (done) return;
+    done = true;
+    f();
+  }
+
+  try {
+    if (globalContext.has('requestIdleCallback')) {
+      web.window.requestIdleCallback(
+        ((web.IdleDeadline _) => run()).toJS,
+        web.IdleRequestOptions(timeout: 250),
+      );
+      Timer(const Duration(milliseconds: 300), run);
+      return;
+    }
+  } catch (_) {}
+  Timer(const Duration(milliseconds: 16), run);
+}
+
 Timer? _capTimer;
 
 void cap(Duration after, void Function() f) {

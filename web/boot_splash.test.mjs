@@ -8,11 +8,21 @@ import vm from 'node:vm';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const BOOT_SPLASH_PATH = path.resolve(__dirname, 'boot_splash.js');
 
-function runBootSplash({ search = '', savedLang = null, htmlLang = 'ar' } = {}) {
+function runBootSplash({
+  search = '',
+  savedLang = null,
+  htmlLang = 'ar',
+  initialAppContentReady = false,
+} = {}) {
   const splashAttrs = new Map([
     ['dir', 'rtl'],
     ['lang', 'ar'],
   ]);
+  const classes = new Set();
+  const windowListeners = new Map();
+  const scheduledTimers = [];
+  let nextTimerId = 1;
+  let removed = false;
   const titleEl = {
     textContent: 'كنيسة القديسين مكسيموس ودوماديوس والقوي الأنبا موسى الأسود',
   };
@@ -23,7 +33,10 @@ function runBootSplash({ search = '', savedLang = null, htmlLang = 'ar' } = {}) 
     querySelectorAll: () => [],
   };
   const splashEl = {
-    classList: { contains: () => false, add() {} },
+    classList: {
+      contains: (c) => classes.has(c),
+      add: (c) => classes.add(c),
+    },
     setAttribute(k, v) {
       splashAttrs.set(k, String(v));
     },
@@ -34,7 +47,9 @@ function runBootSplash({ search = '', savedLang = null, htmlLang = 'ar' } = {}) 
       if (sel === 'h1') return titleEl;
       return null;
     },
-    remove() {},
+    remove() {
+      removed = true;
+    },
   };
 
   const elements = {
@@ -46,7 +61,15 @@ function runBootSplash({ search = '', savedLang = null, htmlLang = 'ar' } = {}) 
   const sandbox = {
     URLSearchParams,
     Intl: {},
-    setTimeout: () => 0,
+    setTimeout(fn, ms) {
+      const id = nextTimerId++;
+      scheduledTimers.push({ id, fn, ms, cleared: false });
+      return id;
+    },
+    clearTimeout(id) {
+      const t = scheduledTimers.find((entry) => entry.id === id);
+      if (t) t.cleared = true;
+    },
     location: { search, reload() {} },
     localStorage: {
       getItem(k) {
@@ -60,7 +83,11 @@ function runBootSplash({ search = '', savedLang = null, htmlLang = 'ar' } = {}) 
       },
     },
     window: {
-      addEventListener() {},
+      __appContentReady: initialAppContentReady,
+      addEventListener(type, fn) {
+        if (!windowListeners.has(type)) windowListeners.set(type, []);
+        windowListeners.get(type).push(fn);
+      },
     },
   };
   sandbox.globalThis = sandbox;
@@ -74,6 +101,22 @@ function runBootSplash({ search = '', savedLang = null, htmlLang = 'ar' } = {}) 
     heading: titleEl.textContent,
     loadingText: textEl.textContent,
     ignoredScripts: sandbox.window.flutterfire_ignore_scripts,
+    classes,
+    scheduledTimers,
+    get removed() {
+      return removed;
+    },
+    fireWindowEvent(type) {
+      for (const fn of windowListeners.get(type) ?? []) fn();
+    },
+    runTimers(msFilter) {
+      for (const t of [...scheduledTimers]) {
+        if (!t.cleared && (msFilter === undefined || t.ms === msFilter)) {
+          t.cleared = true;
+          t.fn();
+        }
+      }
+    },
   };
 }
 
@@ -109,12 +152,9 @@ describe('web/boot_splash.js locale handling (P17-4)', () => {
     assert.equal(res.loadingText, 'جارٍ التحميل…');
   });
 
-  test('ignores messaging, auth, and app-check/app_check Firebase scripts at boot', () => {
+  test('ignores messaging, auth, and app_check FlutterFire bootstrap scripts', () => {
     const res = runBootSplash();
-    assert.ok(Array.isArray(res.ignoredScripts), 'flutterfire_ignore_scripts must be an array');
-    for (const service of ['messaging', 'auth', 'app_check', 'app-check']) {
-      assert.ok(res.ignoredScripts.includes(service), `missing ${service} in flutterfire_ignore_scripts`);
-    }
+    assert.deepEqual(Array.from(res.ignoredScripts), ['messaging', 'auth', 'app_check']);
   });
 
   test('hides FlutterFire App Check storage keys while firebase_app_check is deferred and restores reads once loaded', () => {
@@ -166,5 +206,40 @@ describe('web/boot_splash.js locale handling (P17-4)', () => {
     sandbox.window.firebase_app_check = { initializeAppCheck() {} };
     assert.equal(local.getItem('FlutterFire-[DEFAULT]-recaptchaType'), 'enterprise');
     assert.equal(local.getItem('FlutterFire-[DEFAULT]-recaptchaSiteKey'), 'site-key-123');
+  });
+
+  test('app-content-ready before flutter-first-frame keeps #splash visible until first frame fires', () => {
+    const res = runBootSplash();
+    res.fireWindowEvent('app-content-ready');
+    assert.equal(res.classes.has('gone'), false);
+    assert.equal(res.removed, false);
+
+    res.fireWindowEvent('flutter-first-frame');
+    assert.equal(res.classes.has('passthrough'), true);
+    assert.equal(res.classes.has('gone'), true);
+    res.runTimers(220);
+    assert.equal(res.removed, true);
+  });
+
+  test('flutter-first-frame followed by app-content-ready clears the 9s cap and hides #splash', () => {
+    const res = runBootSplash();
+    res.fireWindowEvent('flutter-first-frame');
+    assert.equal(res.classes.has('passthrough'), true);
+    assert.equal(res.classes.has('gone'), false);
+    const capTimer = res.scheduledTimers.find((t) => t.ms === 9000);
+    assert.ok(capTimer && !capTimer.cleared);
+
+    res.fireWindowEvent('app-content-ready');
+    assert.equal(capTimer.cleared, true);
+    assert.equal(res.classes.has('gone'), true);
+    res.runTimers(220);
+    assert.equal(res.removed, true);
+  });
+
+  test('web/index.html uses a 0.2s splash fade without hardcoded maroon bar or skeleton cards', () => {
+    const html = fs.readFileSync(path.resolve(__dirname, 'index.html'), 'utf8');
+    assert.match(html, /#splash\s*\{[^}]*transition:\s*opacity\s+0\.2s\s+/s);
+    assert.doesNotMatch(html, /shell-bar/);
+    assert.doesNotMatch(html, /shell-cards/);
   });
 });

@@ -37,6 +37,7 @@ import '../domain/reminders.dart';
 import '../domain/rules.dart' show alertsScheduleStateKey, visibleAlerts;
 import '../domain/schedule.dart' show NextMassResult, activeSeasonsAt, computeNextMass, seasonsScheduleStateKey;
 import '../domain/schedule_index.dart';
+import '../domain/season_preset.dart' show SeasonPresetPhase;
 import '../domain/today.dart';
 
 /// Connectivity environment provider (overridable in tests).
@@ -351,7 +352,7 @@ final customPagesProvider = Provider<AsyncValue<List<CustomPage>>>((ref) {
 /// 162.6 KB JSON never competes with first paint or `app-content-ready`
 /// (overridable in tests; immediate off-web).
 final dailyVersesIdleGateProvider = Provider<Future<void> Function()>(
-  (ref) => () => kIsWeb ? ContentReady.whenIdle : Future<void>.value(),
+  (ref) => () => kIsWeb ? ContentReady.whenIdlePriority(IdlePriority.interactive) : Future<void>.value(),
 );
 
 /// Post-`app-content-ready` gate for attaching custom navigation Firestore
@@ -359,7 +360,9 @@ final dailyVersesIdleGateProvider = Provider<Future<void> Function()>(
 /// with frame-1 above-the-fold data (overridable in tests; returns `null` for
 /// immediate synchronous readiness off-web or once already idle).
 final customNavIdleGateProvider = Provider<Future<void>? Function()>(
-  (ref) => () => ContentReady.isWeb && !ContentReady.idle ? ContentReady.whenIdle : null,
+  (ref) => () => ContentReady.isWeb && !ContentReady.idle
+      ? ContentReady.whenIdlePriority(IdlePriority.interactive)
+      : null,
 );
 
 /// True once [customNavIdleGateProvider] has resolved. Immediately true
@@ -603,13 +606,17 @@ final effectiveHeroMotionProvider = Provider<bool>((ref) {
 /// ',' (a String compares by value, so the clock tick does not notify):
 /// from the loaded seasons list, else from the season preset in force.
 final activeSeasonKeysProvider = Provider<String>((ref) {
-  final now = ref.watch(nowProvider).value ?? DateTime.now();
   final seasons = ref.watch(seasonsProvider);
   if (seasons.hasValue) {
+    final now = ref.watch(seasonsScheduleNowProvider);
     return ({for (final s in activeSeasonsAt(seasons.value!, now)) s.key}.toList()..sort()).join(',');
   }
-  final p = ref.watch(featuresStreamProvider).value?.seasonPreset;
-  return p != null && p.seasonKey.isNotEmpty && p.seasonRunningAt(now) ? p.seasonKey : '';
+  final p = ref.watch(featuresStreamProvider.select((fs) => fs.value?.seasonPreset));
+  if (p == null || p.seasonKey.isEmpty) return '';
+  final running = ref.watch(
+    nowProvider.select((n) => p.phaseAt(n.value ?? DateTime.now()) == SeasonPresetPhase.running),
+  );
+  return running ? p.seasonKey : '';
 });
 
 // ------------------------- today layer (ADR-039 / ADR-040) -------------------------
@@ -619,12 +626,14 @@ final activeSeasonKeysProvider = Provider<String>((ref) {
 /// "Today" settings (top-level keys of settings/features).
 final todaySettingsProvider = Provider<TodaySettings>((ref) => ref.watch(featuresProvider.select((f) => f.today)));
 
-/// The liturgical day now (rolls at 18:00 by default; equal values do not
-/// notify, so it changes at most twice a day).
+/// The liturgical day now (rolls at 18:00 by default; boundary-aware selector
+/// recomputes only when the liturgical day actually changes).
 final liturgicalDayProvider = Provider<LiturgicalDay>((ref) {
-  final now = ref.watch(nowProvider).value ?? DateTime.now();
-  final s = ref.watch(settingsProvider).value;
-  return ref.watch(todaySettingsProvider).liturgicalDay(now, lat: s?.lat, lng: s?.lng);
+  final today = ref.watch(todaySettingsProvider);
+  final coords = ref.watch(settingsProvider.select((s) => (lat: s.value?.lat, lng: s.value?.lng)));
+  return ref.watch(
+    nowProvider.select((n) => today.liturgicalDay(n.value ?? DateTime.now(), lat: coords.lat, lng: coords.lng)),
+  );
 });
 
 /// True on platforms without Android WorkManager background readings prefetch
@@ -644,7 +653,7 @@ final readingsPrefetchPlatformSupportedProvider = Provider<bool>(
 /// Post-`app-content-ready` idle gate for foreground readings prefetch
 /// (overridable in tests).
 final readingsPrefetchIdleGateProvider = Provider<Future<void> Function()>(
-  (ref) => () => ContentReady.whenIdle,
+  (ref) => () => ContentReady.whenIdlePriority(IdlePriority.background),
 );
 
 /// Bounded once-per-Cairo-day 3-day foreground readings prefetch on web and
@@ -671,7 +680,7 @@ final readingsIdlePrefetchProvider = FutureProvider<bool>((ref) async {
 final synaxariumProvider = FutureProvider<SynaxariumData>((ref) async {
   if (!ref.watch(repositoryProvider).isLive) return SynaxariumData.empty;
   final date = ref.watch(liturgicalDayProvider.select((d) => d.date));
-  await ContentReady.whenIdle;
+  await ContentReady.whenIdlePriority(IdlePriority.background);
   if (!ref.mounted) return SynaxariumData.empty;
   try {
     await synaxarium_source.loadLibrary();
@@ -693,22 +702,46 @@ final topEventProvider = Provider<TopEvent?>((ref) {
   // Only on the stored today switches, never the seed's defaults (ADR-046).
   if (!ref.watch(featuresLiveProvider)) return null;
   final f = ref.watch(featuresProvider);
-  final now = ref.watch(nowProvider).value ?? DateTime.now();
-  final s = ref.watch(settingsProvider).value;
+  if (!f.today.topEvent) return null;
+  final day = ref.watch(liturgicalDayProvider);
+  final coords = ref.watch(settingsProvider.select((s) => (lat: s.value?.lat, lng: s.value?.lng)));
   // The programme-service step reads the liturgies / seasons listeners only
   // while Home already holds them for the next-service card (+0 listeners,
   // ADR-045); otherwise it is skipped.
-  final services = f.today.topEvent && f.today.topEventServices && f.visibleHomeBlocks.contains(HomeBlocks.nextMass);
+  final services = f.today.topEventServices && f.visibleHomeBlocks.contains(HomeBlocks.nextMass);
+  final liturgies = services ? (ref.watch(liturgiesProvider).value ?? const <Liturgy>[]) : const <Liturgy>[];
+  final seasons = services ? (ref.watch(seasonsProvider).value ?? const <Season>[]) : const <Season>[];
+  final index = services ? ref.watch(scheduleIndexProvider) : null;
+  final seasonNow = services ? ref.watch(seasonsScheduleNowProvider) : null;
+  final transitions = topEventTransitionInstants(
+    day: day,
+    events: f.dayEvents,
+    referenceNow: seasonNow,
+    liturgies: liturgies,
+    seasons: seasons,
+    index: index,
+  );
+  if (transitions.isNotEmpty) {
+    ref.watch(nowProvider.select((n) {
+      final t = n.value ?? DateTime.now();
+      var passed = 0;
+      for (final b in transitions) {
+        if (!t.isBefore(b)) passed++;
+      }
+      return passed;
+    }));
+  }
+  final now = ref.read(nowProvider).value ?? DateTime.now();
   return resolveTopEvent(
     now: now,
     settings: f.today,
     events: f.dayEvents,
-    liturgies: services ? (ref.watch(liturgiesProvider).value ?? const []) : const [],
-    seasons: services ? (ref.watch(seasonsProvider).value ?? const []) : const [],
-    index: services ? ref.watch(scheduleIndexProvider) : null,
+    liturgies: liturgies,
+    seasons: seasons,
+    index: index,
     synaxarium: ref.watch(synaxariumProvider).value ?? SynaxariumData.empty,
-    lat: s?.lat,
-    lng: s?.lng,
+    lat: coords.lat,
+    lng: coords.lng,
   );
 });
 

@@ -84,6 +84,7 @@ class ChurchMap extends ConsumerWidget {
 /// Tapping unlocks interactivity, displaying a lock button to relock.
 class MapInteractionGuard extends StatefulWidget {
   final Widget child;
+  final WidgetBuilder? activeChildBuilder;
   final ValueChanged<bool>? onActiveChanged;
   final bool initialActive;
   final Object? resetToken;
@@ -91,6 +92,7 @@ class MapInteractionGuard extends StatefulWidget {
   const MapInteractionGuard({
     super.key,
     required this.child,
+    this.activeChildBuilder,
     this.onActiveChanged,
     this.initialActive = false,
     this.resetToken,
@@ -135,7 +137,12 @@ class _MapInteractionGuardState extends State<MapInteractionGuard> {
       child: Stack(
         fit: StackFit.expand,
         children: [
-          IgnorePointer(ignoring: !_active, child: widget.child),
+          IgnorePointer(
+            ignoring: !_active,
+            child: _active && widget.activeChildBuilder != null
+                ? widget.activeChildBuilder!(context)
+                : widget.child,
+          ),
           if (!_active)
             Positioned.fill(
               child: Semantics(
@@ -165,34 +172,58 @@ class _MapInteractionGuardState extends State<MapInteractionGuard> {
                         ),
                         alignment: Alignment.center,
                         child: ExcludeSemantics(
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                            decoration: BoxDecoration(
-                              color: context.pal.bar,
-                              borderRadius: BorderRadius.circular(999),
-                              border: _shieldFocused ? Border.all(color: context.pal.onBar, width: 2.5) : null,
-                              boxShadow: [
-                                BoxShadow(color: context.pal.shadow(0.4), blurRadius: 10, offset: const Offset(0, 3)),
-                              ],
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(Icons.touch_app_rounded, color: context.pal.onBar, size: 20),
-                                const SizedBox(width: 8),
-                                Flexible(
-                                  child: Text(
-                                    context.tr('mapTapToInteract'),
-                                    style: TextStyle(
-                                      color: context.pal.onBar,
-                                      fontWeight: FontWeight.w700,
-                                      fontSize: 14,
+                          child: Builder(builder: (context) {
+                            final pill = Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                              decoration: BoxDecoration(
+                                color: context.pal.bar,
+                                borderRadius: BorderRadius.circular(999),
+                                border: _shieldFocused ? Border.all(color: context.pal.onBar, width: 2.5) : null,
+                                boxShadow: [
+                                  BoxShadow(color: context.pal.shadow(0.4), blurRadius: 10, offset: const Offset(0, 3)),
+                                ],
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(Icons.touch_app_rounded, color: context.pal.onBar, size: 20),
+                                  const SizedBox(width: 8),
+                                  Flexible(
+                                    child: Text(
+                                      context.tr('mapTapToInteract'),
+                                      style: TextStyle(
+                                        color: context.pal.onBar,
+                                        fontWeight: FontWeight.w700,
+                                        fontSize: 14,
+                                      ),
                                     ),
                                   ),
-                                ),
-                              ],
-                            ),
-                          ),
+                                ],
+                              ),
+                            );
+                            if (widget.activeChildBuilder == null) {
+                              return Padding(
+                                padding: const EdgeInsets.symmetric(horizontal: 16),
+                                child: pill,
+                              );
+                            }
+                            return Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 16),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    Icons.map_rounded,
+                                    key: const Key('mapFacadeIcon'),
+                                    size: 48,
+                                    color: context.pal.primary.withValues(alpha: 0.72),
+                                  ),
+                                  const SizedBox(height: 14),
+                                  pill,
+                                ],
+                              ),
+                            );
+                          }),
                         ),
                       ),
                     ),

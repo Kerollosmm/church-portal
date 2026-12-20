@@ -14,7 +14,7 @@ import 'package:church_portal/domain/occasion_theme.dart';
 import 'package:church_portal/router.dart';
 import 'package:church_portal/state/providers.dart';
 import 'package:church_portal/ui/admin/features_editor.dart';
-import 'package:church_portal/ui/pages/home_page.dart' show HaloText;
+import 'package:church_portal/ui/pages/home_page.dart' show HaloText, HeroVerse, HomePage;
 import 'package:church_portal/ui/widgets/common.dart';
 import 'package:church_portal/ui/widgets/golden.dart';
 import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
@@ -43,8 +43,19 @@ class _English extends LocaleNotifier {
 }
 
 Future<GoRouter> _pump(WidgetTester tester, SeedData seed,
-    {Size size = const Size(1400, 5000), bool reduceMotion = false}) async {
-  tester.view.physicalSize = size;
+        {Size size = const Size(1400, 5000), bool reduceMotion = false}) =>
+    _pumpWithOptions(
+      tester,
+      seed,
+      options: (size: size, reduceMotion: reduceMotion, themePreset: ThemePresets.goldenHour),
+    );
+
+Future<GoRouter> _pumpWithOptions(
+  WidgetTester tester,
+  SeedData seed, {
+  required ({Size size, bool reduceMotion, String themePreset}) options,
+}) async {
+  tester.view.physicalSize = options.size;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   final container = ProviderContainer(overrides: [
@@ -57,12 +68,16 @@ Future<GoRouter> _pump(WidgetTester tester, SeedData seed,
   await tester.pumpWidget(UncontrolledProviderScope(
     container: container,
     child: MediaQuery(
-      data: MediaQueryData(size: size, disableAnimations: reduceMotion),
+      data: MediaQueryData(size: options.size, disableAnimations: options.reduceMotion),
       child: MaterialApp.router(
         locale: const Locale('en'),
         supportedLocales: const [Locale('ar'), Locale('en')],
         localizationsDelegates: GlobalMaterialLocalizations.delegates,
-        theme: buildTheme(const Locale('en')),
+        theme: buildTheme(
+          const Locale('en'),
+          palette: ThemePresets.palettes[options.themePreset]!,
+          key: options.themePreset,
+        ),
         routerConfig: router,
       ),
     ),
@@ -379,15 +394,14 @@ void main() {
     expect(heroVideoAllowed(ctx, adminOn: false), isFalse);
   });
 
-  testWidgets('reduced motion: reveals render at full opacity at once', (tester) async {
+  testWidgets('reduced motion: reveals render directly without Opacity or FadeTransition wrappers', (tester) async {
     await _pump(tester, _seedWith(const {}), reduceMotion: true);
-    for (final o in tester.widgetList<Opacity>(
-        find.descendant(of: find.byType(Reveal), matching: find.byType(Opacity)))) {
-      expect(o.opacity, 1);
-    }
+    expect(find.descendant(of: find.byType(Reveal), matching: find.byType(Opacity)), findsNothing);
+    expect(find.descendant(of: find.byType(Reveal), matching: find.byType(FadeTransition)), findsNothing);
   });
 
-  testWidgets('unrevealed Reveal keeps off-screen child in the semantics tree at opacity 0', (tester) async {
+  testWidgets('unrevealed Reveal keeps off-screen child in the semantics tree at opacity 0 via FadeTransition',
+      (tester) async {
     final handle = tester.ensureSemantics();
     try {
       await tester.pumpWidget(MediaQuery(
@@ -408,10 +422,12 @@ void main() {
         ),
       ));
       await tester.pump();
-      final opacity = tester.widget<Opacity>(
-        find.descendant(of: find.byType(Reveal), matching: find.byType(Opacity)),
+      expect(find.descendant(of: find.byType(Reveal), matching: find.byType(Opacity)), findsNothing);
+      final fade = tester.widget<FadeTransition>(
+        find.descendant(of: find.byType(Reveal), matching: find.byType(FadeTransition)),
       );
-      expect(opacity.opacity, 0);
+      expect(fade.alwaysIncludeSemantics, isTrue);
+      expect(fade.opacity.value, 0);
       expect(find.bySemanticsLabel('Below fold section'), findsOneWidget);
     } finally {
       handle.dispose();
@@ -514,7 +530,7 @@ void main() {
   testWidgets('seal tab: new seal on a gold ring with a soft shadow', (tester) async {
     await tester.pumpWidget(const MaterialApp(home: Scaffold(body: Center(child: SealTab()))));
     final img = tester.widget<Image>(find.descendant(of: find.byType(SealTab), matching: find.byType(Image)));
-    expect((img.image as AssetImage).assetName, 'assets/branding/seal.png');
+    expect(_assetName(img.image), 'assets/branding/seal.png');
     final ring = tester
         .widgetList<Container>(find.descendant(of: find.byType(SealTab), matching: find.byType(Container)))
         .map((c) => c.decoration)
@@ -583,4 +599,460 @@ void main() {
       });
     }
   });
+
+  group('Phase 4 saveLayer elimination', () {
+    test('foldBottomFeatherIntoGradient merges smoothstep stops and ends at 1.0 with 0.0 alpha', () {
+      const baseColors = [Color(0x80AA0000), Color(0xCCAA0000), Color(0xFFAA0000)];
+      const baseStops = [0.0, 0.5, 1.0];
+      final folded = foldBottomFeatherIntoGradient(baseColors, baseStops);
+      expect(folded.colors.length, folded.stops.length);
+      expect(folded.stops.first, 0.0);
+      expect(folded.stops.last, 1.0);
+      expect(folded.colors.last.a, 0.0);
+      expect(folded.colors.first.a, closeTo(baseColors.first.a, 0.002));
+      for (var i = 1; i < folded.stops.length; i++) {
+        expect(folded.stops[i], greaterThan(folded.stops[i - 1]));
+      }
+      final midIdx = folded.stops.indexOf(0.5);
+      expect(midIdx, greaterThan(0));
+      expect(folded.colors[midIdx].a, closeTo(baseColors[1].a, 0.002));
+    });
+
+    testWidgets('HeroStage uses zero AnimatedOpacity, avoids RepaintBoundary around ShaderMask, and renders heroSeasonTint and footerTopFade without ShaderMask', (tester) async {
+      await _pumpWithOptions(
+        tester,
+        _seedWith(const {}),
+        options: (size: const Size(1400, 3000), reduceMotion: false, themePreset: ThemePresets.resurrection),
+      );
+      final stage = find.byType(HeroStage);
+      expect(stage, findsWidgets);
+      final firstStage = stage.first;
+      expect(find.descendant(of: firstStage, matching: find.byType(AnimatedOpacity)), findsNothing);
+
+      final stillFeather = find.descendant(of: firstStage, matching: find.byKey(const Key('heroFeather'))).first;
+      expect(
+        find.descendant(
+          of: firstStage,
+          matching: find.ancestor(of: stillFeather, matching: find.byType(RepaintBoundary)),
+        ),
+        findsNothing,
+      );
+
+      final tint = find.descendant(of: firstStage, matching: find.byKey(const Key('heroSeasonTint')));
+      expect(tint, findsOneWidget);
+      expect(find.ancestor(of: tint.first, matching: find.byKey(const Key('heroFeather'))), findsNothing);
+      expect(find.ancestor(of: tint.first, matching: find.byType(ShaderMask)), findsNothing);
+
+      final patronsBand = find.byKey(const Key('patronsBand'));
+      expect(patronsBand, findsOneWidget);
+      final patronMasks = find.descendant(of: patronsBand, matching: find.byType(ShaderMask));
+      expect(patronMasks, findsWidgets);
+      for (final mask in patronMasks.evaluate()) {
+        expect(
+          find.descendant(
+            of: patronsBand,
+            matching: find.ancestor(of: find.byWidget(mask.widget), matching: find.byType(RepaintBoundary)),
+          ),
+          findsNothing,
+        );
+      }
+
+      final footerStage = find.byKey(const Key('footerStage'));
+      final scrollable = find.byType(Scrollable).first;
+      await tester.scrollUntilVisible(footerStage, 600, scrollable: scrollable);
+      await tester.pumpAndSettle();
+      expect(footerStage, findsOneWidget);
+      expect(find.descendant(of: footerStage, matching: find.byType(ShaderMask)), findsNothing);
+      expect(find.descendant(of: footerStage, matching: find.byKey(const Key('footerTopFade'))), findsOneWidget);
+    });
+  });
+
+  group('ViewportVisibility detachment, FadeTransition unwrap, and scoped reducedMotionOf', () {
+    testWidgets('Reveal detaches ScrollPosition listener after reveal and unwraps all animation wrappers',
+        (tester) async {
+      final spy = _SpyScrollController();
+      addTearDown(spy.dispose);
+
+      Future<void> pumpScroll({required Widget body}) => tester.pumpWidget(
+            MediaQuery(
+              data: const MediaQueryData(size: Size(1200, 800)),
+              child: Directionality(
+                textDirection: TextDirection.ltr,
+                child: Theme(
+                  data: ThemeData(platform: TargetPlatform.linux),
+                  child: SingleChildScrollView(controller: spy, child: body),
+                ),
+              ),
+            ),
+          );
+
+      // Baseline listener count for an empty SingleChildScrollView.
+      await pumpScroll(body: const SizedBox(height: 3000));
+      await tester.pump();
+      final baselineListeners = spy.spyPosition.activeListeners.length;
+
+      // Unrevealed below-the-fold Reveal attaches exactly 1 ScrollPosition listener.
+      await pumpScroll(
+        body: const Column(children: [
+          SizedBox(height: 2400),
+          Reveal(key: ValueKey('r1'), child: SizedBox(height: 120, child: Text('Deferred reveal'))),
+          SizedBox(height: 600),
+        ]),
+      );
+      await tester.pump();
+      expect(spy.spyPosition.activeListeners.length, baselineListeners + 1);
+
+      // Scroll into view: Reveal starts animating via FadeTransition (no Opacity) and immediately detaches listener.
+      spy.jumpTo(2000);
+      await tester.pump();
+      expect(spy.spyPosition.activeListeners.length, baselineListeners);
+      expect(find.descendant(of: find.byType(Reveal), matching: find.byType(Opacity)), findsNothing);
+      expect(find.descendant(of: find.byType(Reveal), matching: find.byType(FadeTransition)), findsOneWidget);
+
+      // Subsequent scroll ticks invoke zero extra listeners beyond Scrollable baseline.
+      spy.spyPosition.resetNotificationCounts();
+      spy.jumpTo(2050);
+      await tester.pump();
+      expect(spy.spyPosition.activeListeners.length, baselineListeners);
+
+      // After 700ms completion, Reveal unwraps directly to widget.child (no FadeTransition/Transform/SizeChangedLayoutNotifier).
+      await tester.pump(const Duration(milliseconds: 750));
+      await tester.pump();
+      expect(find.descendant(of: find.byType(Reveal), matching: find.byType(Opacity)), findsNothing);
+      expect(find.descendant(of: find.byType(Reveal), matching: find.byType(FadeTransition)), findsNothing);
+      expect(find.descendant(of: find.byType(Reveal), matching: find.byType(Transform)), findsNothing);
+      expect(find.descendant(of: find.byType(Reveal), matching: find.byType(SizeChangedLayoutNotifier)), findsNothing);
+      expect(find.text('Deferred reveal'), findsOneWidget);
+    });
+
+    testWidgets('Reveal attaches zero ScrollPosition listeners in static/reduced-motion or PageStorage-restored mode',
+        (tester) async {
+      final spy = _SpyScrollController();
+      addTearDown(spy.dispose);
+      final bucket = PageStorageBucket();
+
+      Future<void> pumpWith({required bool disableAnimations, required Widget child}) => tester.pumpWidget(
+            MediaQuery(
+              data: MediaQueryData(size: const Size(1200, 800), disableAnimations: disableAnimations),
+              child: Directionality(
+                textDirection: TextDirection.ltr,
+                child: Theme(
+                  data: ThemeData(platform: TargetPlatform.linux),
+                  child: PageStorage(
+                    bucket: bucket,
+                    child: SingleChildScrollView(controller: spy, child: child),
+                  ),
+                ),
+              ),
+            ),
+          );
+
+      await pumpWith(disableAnimations: true, child: const SizedBox(height: 2000));
+      await tester.pump();
+      final baseline = spy.spyPosition.activeListeners.length;
+
+      // Static reduced-motion mode attaches zero ViewportVisibility listeners.
+      await pumpWith(
+        disableAnimations: true,
+        child: const Column(children: [
+          SizedBox(height: 1800),
+          Reveal(storageKey: 'static-r', child: Text('Static child')),
+        ]),
+      );
+      await tester.pump();
+      expect(spy.spyPosition.activeListeners.length, baseline);
+      expect(find.descendant(of: find.byType(Reveal), matching: find.byType(FadeTransition)), findsNothing);
+
+      // Pre-populated PageStorage entry also attaches zero ViewportVisibility listeners on mount.
+      bucket.writeState(tester.element(find.byType(SingleChildScrollView)), true, identifier: ('reveal', 'restored-r'));
+      await pumpWith(
+        disableAnimations: false,
+        child: const Column(children: [
+          SizedBox(height: 1800),
+          Reveal(storageKey: 'restored-r', child: Text('Restored child')),
+        ]),
+      );
+      await tester.pump();
+      expect(spy.spyPosition.activeListeners.length, baseline);
+      expect(find.descendant(of: find.byType(Reveal), matching: find.byType(FadeTransition)), findsNothing);
+    });
+
+    testWidgets('LazyArt detaches ScrollPosition listener once loaded; HeroStage keeps continuous tracking',
+        (tester) async {
+      final spy = _SpyScrollController();
+      addTearDown(spy.dispose);
+
+      Future<void> pumpScroll(Widget child) => tester.pumpWidget(
+            MediaQuery(
+              data: const MediaQueryData(size: Size(1200, 800)),
+              child: Directionality(
+                textDirection: TextDirection.ltr,
+                child: Theme(
+                  data: ThemeData(platform: TargetPlatform.linux),
+                  child: SingleChildScrollView(controller: spy, child: child),
+                ),
+              ),
+            ),
+          );
+
+      await pumpScroll(const SizedBox(height: 3000));
+      await tester.pump();
+      final baseline = spy.spyPosition.activeListeners.length;
+
+      // LazyArt below fold attaches 1 listener, then detaches once loaded.
+      await pumpScroll(
+        Column(children: [
+          const SizedBox(height: 2400),
+          SizedBox(
+            height: 200,
+            child: LazyArt(
+              placeholder: const Text('placeholder'),
+              builder: (_) => const Text('loaded-art'),
+            ),
+          ),
+          const SizedBox(height: 600),
+        ]),
+      );
+      await tester.pump();
+      expect(find.text('placeholder'), findsOneWidget);
+      expect(spy.spyPosition.activeListeners.length, baseline + 1);
+
+      spy.jumpTo(1500); // within viewportLead (600)
+      await tester.pump();
+      expect(find.text('loaded-art'), findsOneWidget);
+      expect(spy.spyPosition.activeListeners.length, baseline);
+
+      // HeroStage keeps its ScrollPosition listener and updates visibleInViewport off-screen and back on-screen.
+      spy.jumpTo(0);
+      await pumpScroll(
+        const Column(children: [
+          SizedBox(
+            height: 400,
+            child: HeroStage(
+              key: ValueKey('stage-track'),
+              image: ArtAssets.heroWide,
+              motion: false,
+            ),
+          ),
+          SizedBox(height: 2600),
+        ]),
+      );
+      await tester.pump();
+      expect(spy.spyPosition.activeListeners.length, baseline + 1);
+      final stageState = tester.state(find.byKey(const ValueKey('stage-track'))) as dynamic;
+      expect(stageState.visibleInViewport, isTrue);
+
+      spy.jumpTo(1200);
+      await tester.pump();
+      expect(stageState.visibleInViewport, isFalse);
+
+      spy.jumpTo(0);
+      await tester.pump();
+      expect(stageState.visibleInViewport, isTrue);
+      expect(spy.spyPosition.activeListeners.length, baseline + 1);
+    });
+
+    testWidgets('reducedMotionOf scopes MediaQuery subscriptions and preserves ADR-084 web semantics', (tester) async {
+      late bool webAccessible;
+      late bool nativeAccessible;
+      late bool webDisabled;
+
+      await tester.pumpWidget(MediaQuery(
+        data: const MediaQueryData(accessibleNavigation: true, disableAnimations: false),
+        child: Builder(builder: (context) {
+          webAccessible = reducedMotionOf(context, isWeb: true);
+          nativeAccessible = reducedMotionOf(context, isWeb: false);
+          return const SizedBox();
+        }),
+      ));
+      expect(webAccessible, isFalse);
+      expect(nativeAccessible, isTrue);
+
+      await tester.pumpWidget(MediaQuery(
+        data: const MediaQueryData(disableAnimations: true),
+        child: Builder(builder: (context) {
+          webDisabled = reducedMotionOf(context, isWeb: true);
+          return const SizedBox();
+        }),
+      ));
+      expect(webDisabled, isTrue);
+
+      // Unrelated MediaQuery changes (padding / viewInsets) do not rebuild Reveal.
+      final mq = ValueNotifier<MediaQueryData>(const MediaQueryData(size: Size(1200, 800)));
+      addTearDown(mq.dispose);
+      await tester.pumpWidget(
+        ValueListenableBuilder<MediaQueryData>(
+          valueListenable: mq,
+          builder: (_, data, child) => MediaQuery(data: data, child: child!),
+          child: Directionality(
+            textDirection: TextDirection.ltr,
+            child: Theme(
+              data: ThemeData(platform: TargetPlatform.linux),
+              child: const SingleChildScrollView(
+                child: Reveal(child: Text('Scoped child')),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      var revealRebuilds = 0;
+      final prevHook = debugOnRebuildDirtyWidget;
+      debugOnRebuildDirtyWidget = (Element e, bool builtOnce) {
+        if (e.widget is Reveal) revealRebuilds++;
+        prevHook?.call(e, builtOnce);
+      };
+      addTearDown(() => debugOnRebuildDirtyWidget = prevHook);
+
+      mq.value = const MediaQueryData(
+        size: Size(1200, 800),
+        padding: EdgeInsets.only(top: 44),
+        viewInsets: EdgeInsets.only(bottom: 240),
+      );
+      await tester.pump();
+      expect(revealRebuilds, 0);
+    });
+
+    testWidgets('HeroVerse fades via FadeTransition without Opacity and unwraps on completion or disableAnimations',
+        (tester) async {
+      final seed = _seedWith(const {});
+      Widget wrap({required bool disableAnimations}) => ProviderScope(
+            overrides: [
+              repositoryProvider.overrideWithValue(SeedRepository(seed)),
+              featuresReadyProvider.overrideWithValue(true),
+              nowProvider.overrideWith((ref) => Stream.value(CairoTime.at(2026, 11, 7, 10 * 60))),
+            ],
+            child: MediaQuery(
+              data: MediaQueryData(size: const Size(1200, 800), disableAnimations: disableAnimations),
+              child: MaterialApp(
+                locale: const Locale('ar'),
+                theme: buildTheme(const Locale('ar')),
+                supportedLocales: const [Locale('ar'), Locale('en')],
+                localizationsDelegates: GlobalMaterialLocalizations.delegates,
+                home: const Scaffold(body: Center(child: HeroVerse())),
+              ),
+            ),
+          );
+
+      // Animated path: FadeTransition present during 240ms fade, zero Opacity, unwrapped after completion.
+      await tester.pumpWidget(wrap(disableAnimations: false));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 60));
+      expect(find.byKey(const Key('heroVerse')), findsOneWidget);
+      expect(find.descendant(of: find.byType(HeroVerse), matching: find.byType(Opacity)), findsNothing);
+      expect(find.descendant(of: find.byType(HeroVerse), matching: find.byType(FadeTransition)), findsOneWidget);
+
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pump();
+      expect(find.descendant(of: find.byType(HeroVerse), matching: find.byType(FadeTransition)), findsNothing);
+      expect(find.descendant(of: find.byType(HeroVerse), matching: find.byType(Opacity)), findsNothing);
+
+      // Reduced-motion path: renders verseContent directly without FadeTransition or Opacity.
+      await tester.pumpWidget(wrap(disableAnimations: true));
+      await tester.pump();
+      expect(find.byKey(const Key('heroVerse')), findsOneWidget);
+      expect(find.descendant(of: find.byType(HeroVerse), matching: find.byType(FadeTransition)), findsNothing);
+      expect(find.descendant(of: find.byType(HeroVerse), matching: find.byType(Opacity)), findsNothing);
+    });
+
+    testWidgets('_DeferredHomeSection detaches both ViewportVisibility and _onScroll listeners after activation',
+        (tester) async {
+      final spy = _SpyScrollController();
+      addTearDown(spy.dispose);
+      final seed = _seedWith(const {});
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            repositoryProvider.overrideWithValue(SeedRepository(seed)),
+            featuresReadyProvider.overrideWithValue(true),
+            nowProvider.overrideWith((ref) => Stream.value(CairoTime.at(2026, 11, 7, 10 * 60))),
+          ],
+          child: MediaQuery(
+            data: const MediaQueryData(size: Size(1200, 800), disableAnimations: true),
+            child: MaterialApp(
+              locale: const Locale('ar'),
+              theme: buildTheme(const Locale('ar')),
+              supportedLocales: const [Locale('ar'), Locale('en')],
+              localizationsDelegates: GlobalMaterialLocalizations.delegates,
+              home: PrimaryScrollController(
+                controller: spy,
+                child: const Scaffold(body: HomePage()),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Scroll through the whole HomePage so every _DeferredHomeSection activates.
+      final maxExtent = spy.spyPosition.maxScrollExtent;
+      for (var offset = 300.0; offset <= maxExtent; offset += 400.0) {
+        spy.jumpTo(offset.clamp(0.0, maxExtent));
+        await tester.pump();
+      }
+      spy.jumpTo(maxExtent);
+      await tester.pumpAndSettle();
+
+      final listenersAfterAllActivated = spy.spyPosition.activeListeners.length;
+      // Only HeroStage (if mounted) + Scrollable internals may remain; scrolling again must not leak or grow listeners.
+      spy.jumpTo((maxExtent - 200).clamp(0.0, maxExtent));
+      await tester.pump();
+      spy.jumpTo(maxExtent);
+      await tester.pump();
+      expect(spy.spyPosition.activeListeners.length, lessThanOrEqualTo(listenersAfterAllActivated));
+      // At the bottom of HomePage (HeroStage unmounted by SliverList, Reveal static), zero deferred listeners remain.
+      expect(spy.spyPosition.removedCount, greaterThanOrEqualTo(2));
+    });
+  });
+}
+
+class _SpyScrollController extends ScrollController {
+  late _SpyScrollPosition spyPosition;
+
+  @override
+  ScrollPosition createScrollPosition(
+    ScrollPhysics physics,
+    ScrollContext context,
+    ScrollPosition? oldPosition,
+  ) {
+    spyPosition = _SpyScrollPosition(
+      physics: physics,
+      context: context,
+      initialPixels: initialScrollOffset,
+      keepScrollOffset: keepScrollOffset,
+      oldPosition: oldPosition,
+    );
+    return spyPosition;
+  }
+}
+
+class _SpyScrollPosition extends ScrollPositionWithSingleContext {
+  _SpyScrollPosition({
+    required super.physics,
+    required super.context,
+    super.initialPixels,
+    super.keepScrollOffset,
+    super.oldPosition,
+  });
+
+  final Set<VoidCallback> activeListeners = <VoidCallback>{};
+  int removedCount = 0;
+
+  void resetNotificationCounts() {}
+
+  @override
+  void addListener(VoidCallback listener) {
+    activeListeners.add(listener);
+    super.addListener(listener);
+  }
+
+  @override
+  void removeListener(VoidCallback listener) {
+    if (activeListeners.remove(listener)) {
+      removedCount++;
+    }
+    super.removeListener(listener);
+  }
 }

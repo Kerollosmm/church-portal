@@ -192,16 +192,18 @@ class _LiveBadge extends StatelessWidget {
   }
 }
 
-/// «بث مباشر الآن من الكنيسة» (ADR-040): shown at the top of every page
+/// «بث مباشر الآن من الكنيسة» (ADR-040): shown at the top of Home (`'/'`)
 /// while the admin's live switch is on (and before its optional switch-off
-/// time); one tap opens the stream.
+/// time); one tap opens the stream. Non-Home routes show only the compact
+/// [TopUtilityBar] live badge.
 class LiveStreamBanner extends ConsumerWidget {
-  const LiveStreamBanner({super.key});
+  final String location;
+  const LiveStreamBanner({super.key, this.location = '/'});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final t = ref.watch(todaySettingsProvider);
-    final liveActive = ref.watch(nowProvider.select((n) => t.liveOn(n.value ?? DateTime.now())));
+    final liveActive = ref.watch(nowProvider.select((n) => t.liveBannerOn(n.value ?? DateTime.now(), location)));
     if (!liveActive) return const SizedBox.shrink();
     final custom = t.liveLabelFor(arabic: context.isAr);
     final label = custom.isEmpty ? context.tr('liveNow') : custom;
@@ -279,7 +281,11 @@ class _PulseDotState extends State<_PulseDot> with SingleTickerProviderStateMixi
       if (_c.isAnimating) _c.stop();
       _c.value = 1;
       if (!suppressed && waitForIdle) {
-        _waiter.waitOnce(ContentReady.whenIdle, isMounted: () => mounted, onReady: _sync);
+        _waiter.waitOnce(
+          () => ContentReady.whenIdlePriority(IdlePriority.ambient),
+          isMounted: () => mounted,
+          onReady: _sync,
+        );
       }
     } else if (!_c.isAnimating) {
       _c.repeat(reverse: true);

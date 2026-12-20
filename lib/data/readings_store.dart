@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
-import 'package:flutter/foundation.dart' show visibleForTesting;
+import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../config/app_config.dart';
@@ -53,6 +53,7 @@ class ReadingsStore {
   final String _katamerosApiBase;
   final FirestoreReadingReader _firestoreReader;
   final bool Function()? isOffline;
+  final Future<void> Function()? yieldBetweenDays;
   @visibleForTesting
   final Future<void> Function(SharedPreferences prefs, String key, String value)? cacheWriter;
   @visibleForTesting
@@ -66,6 +67,7 @@ class ReadingsStore {
     String? katamerosApiBase,
     FirestoreReadingReader? firestoreReader,
     this.isOffline,
+    this.yieldBetweenDays,
     this.cacheWriter,
     this.onCacheDecode,
   })  : _client = client ?? http.Client(),
@@ -348,19 +350,38 @@ class ReadingsStore {
     return missingDates;
   }
 
-  Future<void> _prefetchDatesInPool(List<String> dates, int maxConcurrency) async {
-    if (dates.isEmpty) return;
+  Future<bool> _prefetchDatesInPool(
+    List<String> dates,
+    int maxConcurrency, {
+    bool abortOnNetworkError = false,
+    Future<void> Function()? yieldBetweenItems,
+  }) async {
+    if (dates.isEmpty) return true;
     final concurrency = maxConcurrency.clamp(1, maxPrefetchConcurrency);
     final workerCount = concurrency < dates.length ? concurrency : dates.length;
     var nextIndex = 0;
+    var aborted = false;
     Future<void> runWorker() async {
       while (nextIndex < dates.length) {
-        final dateIso = dates[nextIndex++];
-        await fetchReadings(dateIso);
+        if (abortOnNetworkError && (aborted || _currentlyOffline)) {
+          aborted = true;
+          return;
+        }
+        final current = nextIndex++;
+        final dateIso = dates[current];
+        final res = await fetchReadings(dateIso);
+        if (abortOnNetworkError && res is ReadingsNetworkError) {
+          aborted = true;
+          return;
+        }
+        if (yieldBetweenItems != null && nextIndex < dates.length) {
+          await yieldBetweenItems();
+        }
       }
     }
 
     await Future.wait(List.generate(workerCount, (_) => runWorker()));
+    return !aborted;
   }
 
   /// Prefetches [days] starting at `today + startOffset` (default 11 Cairo days:
@@ -422,11 +443,23 @@ class ReadingsStore {
     final prefs = await SharedPreferences.getInstance();
     if (prefs.getString(lastForegroundPrefetchKey) == todayIso) return false;
 
-    for (var i = 0; i < days; i++) {
+    final missingDates = await _collectMissingPrefetchDates(
+      today,
+      days: days,
+      startOffset: 0,
+      prefs: prefs,
+    );
+    if (missingDates.isNotEmpty) {
       if (_currentlyOffline) return false;
-      final target = CairoTime.at(today.year, today.month, today.day + i);
-      final res = await fetchReadings(isoDate(target));
-      if (res is ReadingsNetworkError) return false;
+      final yieldFn = yieldBetweenDays ??
+          (kIsWeb ? () => Future<void>.delayed(const Duration(milliseconds: 50)) : null);
+      final ok = await _prefetchDatesInPool(
+        missingDates,
+        yieldFn != null ? 1 : defaultPrefetchConcurrency,
+        abortOnNetworkError: true,
+        yieldBetweenItems: yieldFn,
+      );
+      if (!ok || _currentlyOffline) return false;
     }
 
     final yesterday = CairoTime.at(today.year, today.month, today.day - 1);

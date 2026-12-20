@@ -257,7 +257,7 @@ class ErrorReporting {
 
   static Future<void> _defaultWaitBeforeInit() async {
     if (ContentReady.isWeb) {
-      await ContentReady.whenIdle;
+      await ContentReady.whenIdlePriority(IdlePriority.background);
       return;
     }
     final binding = WidgetsFlutterBinding.ensureInitialized();

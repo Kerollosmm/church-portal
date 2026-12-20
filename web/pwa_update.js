@@ -11,7 +11,7 @@
   var VISIBILITY_THROTTLE_MS = 60 * 1000;
   var POLL_INTERVAL_MS = 15 * 60 * 1000;
   var FETCH_TIMEOUT_MS = 8000;
-  var FIRST_FRAME_SAFETY_MS = 9000;
+  var FIRST_FRAME_FALLBACK_MS = 12 * 1000;
   var RELOAD_FALLBACK_MS = 1200;
   var CROSS_SOURCE_DISMISS_WINDOW_MS = 2 * 60 * 1000;
   var SVG_NS = 'http://www.w3.org/2000/svg';
@@ -48,8 +48,8 @@
   var dismissPendingSwCommit = null;
   var userRequestedReload = false;
   var reloading = false;
+  var startFallbackTimer = null;
   var reloadFallbackTimer = null;
-  var firstFrameSafetyTimer = null;
   var toastEl = null;
   var messageEl = null;
   var actionBtnEl = null;
@@ -556,10 +556,10 @@
     refreshRegistration();
   }
 
-  function clearFirstFrameSafetyTimer() {
-    if (firstFrameSafetyTimer !== null && typeof clearTimeout === 'function') {
-      clearTimeout(firstFrameSafetyTimer);
-      firstFrameSafetyTimer = null;
+  function clearStartFallbackTimer() {
+    if (startFallbackTimer !== null && typeof clearTimeout === 'function') {
+      clearTimeout(startFallbackTimer);
+      startFallbackTimer = null;
     }
   }
 
@@ -569,10 +569,16 @@
     return commit.length > 0 ? commit : null;
   }
 
+  function onFirstFrameFallback() {
+    if (started || startFallbackTimer !== null) return;
+    if (typeof setTimeout !== 'function') return;
+    startFallbackTimer = setTimeout(start, FIRST_FRAME_FALLBACK_MS);
+  }
+
   function start() {
     if (started) return;
     started = true;
-    clearFirstFrameSafetyTimer();
+    clearStartFallbackTimer();
 
     var runningCommit = readRunningBuildCommit();
     if (runningCommit !== null) {
@@ -593,22 +599,10 @@
     }
   }
 
-  function scheduleFirstFrameSafetyStart() {
-    if (started || firstFrameSafetyTimer !== null) return;
-    if (typeof setTimeout !== 'function') {
-      start();
-      return;
-    }
-    firstFrameSafetyTimer = setTimeout(function () {
-      firstFrameSafetyTimer = null;
-      start();
-    }, FIRST_FRAME_SAFETY_MS);
-  }
-
   if (typeof window !== 'undefined' && window.__appContentReady) {
     start();
   } else if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
     window.addEventListener('app-content-ready', start, { once: true });
-    window.addEventListener('flutter-first-frame', scheduleFirstFrameSafetyStart, { once: true });
+    window.addEventListener('flutter-first-frame', onFirstFrameFallback, { once: true });
   }
 })();

@@ -1,4 +1,6 @@
 var appStarted = false;
+var contentReady = typeof window !== 'undefined' && Boolean(window.__appContentReady);
+var splashCapTimer = null;
 function resolveSplashLang() {
   try {
     var q = typeof location !== 'undefined' && location && location.search
@@ -33,26 +35,32 @@ function applySplashLocale() {
 applySplashLocale();
 // Hide the loading screen once (fade, then remove).
 function splashDone() {
+  if (splashCapTimer !== null && typeof clearTimeout === 'function') {
+    clearTimeout(splashCapTimer);
+    splashCapTimer = null;
+  }
   var s = document.getElementById('splash'); if (!s || s.classList.contains('gone')) return;
   // Fade out over the first content frame (its hero art fades in), then remove.
   s.classList.add('gone');
-  setTimeout(function () { s.remove(); }, 600);
+  setTimeout(function () { s.remove(); }, 220);
 }
 // ADR-038: Flutter's first frame no longer hides the screen by itself —
-// the app says when its first real content is painted. Cap: 9 s after the
-// first frame (the app then shows its fallback / loading states).
+// the app says when its first real content is painted, and we never remove
+// #splash before Flutter has also rasterized its first frame (prevents a
+// blank canvas flash). Cap: 9 s after the first frame.
 window.addEventListener('app-content-ready', function () {
   try { if (typeof performance !== 'undefined' && performance.mark) performance.mark('app-content-ready'); } catch (e) {}
+  contentReady = true;
+  if (appStarted) splashDone();
 });
-window.addEventListener('app-content-ready', splashDone);
 window.addEventListener('flutter-first-frame', function () {
   try { if (typeof performance !== 'undefined' && performance.mark) performance.mark('flutter-first-frame'); } catch (e) {}
   appStarted = true;
   // The app is up under the loading screen: it stays visible until the
   // first content paints, but no longer swallows taps and clicks.
   var sp = document.getElementById('splash'); if (sp) sp.classList.add('passthrough');
-  if (window.__appContentReady) { splashDone(); return; }
-  setTimeout(splashDone, 9000);
+  if (contentReady || window.__appContentReady) { splashDone(); return; }
+  splashCapTimer = setTimeout(splashDone, 9000);
 });
 function attachReloadListeners(container) {
   var links = container.querySelectorAll('.splash-reload');
@@ -316,7 +324,7 @@ setTimeout(splashFailed, 30000);
   } catch (e) {}
 })();
 
-window.flutterfire_ignore_scripts = ['messaging', 'auth', 'app_check', 'app-check'];
+window.flutterfire_ignore_scripts = ['messaging', 'auth', 'app_check'];
 
 // Prevent FlutterFire's App Check ensurePluginInitialized hook from auto-activating
 // when another /ask tab writes provider keys to shared localStorage after boot_prefs.js

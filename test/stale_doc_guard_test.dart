@@ -944,7 +944,10 @@ void main() {
       await tester.tap(find.widgetWithText(TextButton, adminStrings['reload']![1]));
       await tester.pumpAndSettle();
       expect(find.byType(MaterialBanner), findsNothing);
-      expect(find.text('تعديل المشرف الثاني'), findsOneWidget);
+      expect(
+        find.descendant(of: find.byKey(const ValueKey('field-titleAr')), matching: find.text('تعديل المشرف الثاني')),
+        findsOneWidget,
+      );
 
       await tester.enterText(find.byKey(const ValueKey('field-titleAr')), 'تعديل مدمج بعد التحميل');
       await tester.pump();

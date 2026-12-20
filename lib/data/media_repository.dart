@@ -16,6 +16,7 @@ import 'dart:typed_data';
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../domain/media.dart';
+import 'base64_decode_web.dart' if (dart.library.isolate) 'base64_decode_io.dart';
 import 'firestore_timeout.dart';
 
 /// A resized + compressed image ready to be stored.
@@ -673,7 +674,11 @@ class FirestoreMediaRepository implements MediaRepository {
     for (final d in pageDocs) {
       _pageCursors[d.id] = d;
       final data = d.data();
-      final decoded = decodePreviews ? decodeDoc(data) : null;
+      final decoded = decodePreviews
+          ? (identical(decodeDoc, decodeMediaDoc)
+              ? await decodeMediaDocAsync(data)
+              : decodeDoc(data))
+          : null;
       if (decoded != null && decoded.isNotEmpty) {
         MediaCache.instance.put(d.id, decoded);
       }
@@ -760,17 +765,38 @@ Future<Uint8List?> _loadMediaCacheFirst(
   final ref = db.doc('media/$mediaId');
   try {
     final cached = await ref.get(const GetOptions(source: Source.cache)).timeout(cacheTimeout);
-    final bytes = decodeMediaDoc(cached.data());
+    final bytes = await decodeMediaDocAsync(cached.data());
     if (bytes != null && bytes.isNotEmpty) return bytes;
   } catch (_) {
     // Cache miss, timeout, or unavailable throws in persistence mode; fall back to default.
   }
   try {
     final d = await ref.get().timeout(serverTimeout);
-    return decodeMediaDoc(d.data());
+    return await decodeMediaDocAsync(d.data());
   } on TimeoutException {
     return null;
   }
+}
+
+/// Base64 character threshold (~32 KB decoded) above which [decodeMediaDocAsync]
+/// offloads decoding via [decodeBase64OffThread].
+const int mediaAsyncDecodeCharThreshold = 44000;
+
+/// Async counterpart of [decodeMediaDoc]: decodes small payloads inline and
+/// offloads payloads above [mediaAsyncDecodeCharThreshold] off the UI isolate
+/// on native builds (or yields to the event loop on web).
+Future<Uint8List?> decodeMediaDocAsync(Map<String, dynamic>? data) async {
+  final b64 = data?['dataBase64'];
+  final type = data?['contentType'];
+  if (b64 is! String || b64.isEmpty || !MediaLimits.contentTypes.contains(type)) return null;
+  if (b64.length <= mediaAsyncDecodeCharThreshold) {
+    try {
+      return base64Decode(b64);
+    } on FormatException {
+      return null;
+    }
+  }
+  return decodeBase64OffThread(b64);
 }
 
 /// Bytes of a `media/{id}` document, or null when it is not a valid image.

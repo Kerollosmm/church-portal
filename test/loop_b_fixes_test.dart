@@ -249,7 +249,7 @@ void main() {
 
     testWidgets('390px & 500px: short live badge without clipping and seal tab inside AppBar bounds', (tester) async {
       for (final width in [390.0, 500.0]) {
-        await pumpLiveShell(tester, size: Size(width, 844));
+        await pumpLiveShell(tester, size: Size(width, 844), location: '/');
         expect(tester.takeException(), isNull, reason: 'width=$width');
 
         final badge = find.byKey(const Key('topBarLiveBadge'));

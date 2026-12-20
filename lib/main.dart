@@ -49,7 +49,7 @@ SemanticsHandle? ensureWebSemantics({bool isWeb = kIsWeb}) {
 @visibleForTesting
 Future<void> scheduleWebSemantics({bool isWeb = kIsWeb}) {
   if (!isWeb) return Future<void>.value();
-  return ContentReady.whenIdle.then((_) {
+  return ContentReady.whenIdlePriority(IdlePriority.interactive).then((_) {
     _webSemanticsHandle ??= ensureWebSemantics(isWeb: true);
   });
 }
@@ -101,43 +101,12 @@ Future<void> _start() async {
           isOffline: () => !connectivity.isOnline,
         )
       : SeedRepository(await SeedData.load());
+  await _prewarmRepository(repo);
   final MediaRepository? media =
       status.available ? createPublicMediaRepository(FirebaseFirestore.instance) : null;
 
   if (!kIsWeb) {
-    final isAndroid = defaultTargetPlatform == TargetPlatform.android;
-    final isApple = defaultTargetPlatform == TargetPlatform.iOS ||
-        defaultTargetPlatform == TargetPlatform.macOS;
-    final isLinux = defaultTargetPlatform == TargetPlatform.linux;
-
-    if (isAndroid || isApple || isLinux) {
-      final notifier = LocalNotifier();
-      await notifier.initialize(
-        onSelectNotification: (payload) {
-          if (payload != null && payload.isNotEmpty) {
-            navigateToNotification(payload);
-          }
-        },
-      );
-      final launchPayload = await notifier.getLaunchPayload();
-      if (launchPayload != null && launchPayload.isNotEmpty) {
-        navigateToNotification(launchPayload);
-      }
-      // Re-check OS permission now that flutter_local_notifications is initialized.
-      await const PlatformPushEnv().refreshPermission();
-    }
-
-    if (isAndroid || defaultTargetPlatform == TargetPlatform.iOS) {
-      await PushMessaging.initialize(
-        onSelectRoute: (route) {
-          navigateToNotification(route);
-        },
-      );
-    }
-
-    if (isAndroid) {
-      registerAndroidBackgroundWork();
-    }
+    await _initNativeNotifications();
   }
 
   runApp(ProviderScope(
@@ -148,4 +117,46 @@ Future<void> _start() async {
     ],
     child: const ChurchPortalApp(),
   ));
+}
+
+Future<void> _prewarmRepository(ContentRepository repo) async {
+  if (repo is! FirestoreRepository) return;
+  repo.prewarmBootstrap();
+  if (kIsWeb) await Future<void>.delayed(Duration.zero);
+}
+
+Future<void> _initNativeNotifications() async {
+  final isAndroid = defaultTargetPlatform == TargetPlatform.android;
+  final isApple = defaultTargetPlatform == TargetPlatform.iOS ||
+      defaultTargetPlatform == TargetPlatform.macOS;
+  final isLinux = defaultTargetPlatform == TargetPlatform.linux;
+
+  if (isAndroid || isApple || isLinux) {
+    final notifier = LocalNotifier();
+    await notifier.initialize(
+      onSelectNotification: (payload) {
+        if (payload != null && payload.isNotEmpty) {
+          navigateToNotification(payload);
+        }
+      },
+    );
+    final launchPayload = await notifier.getLaunchPayload();
+    if (launchPayload != null && launchPayload.isNotEmpty) {
+      navigateToNotification(launchPayload);
+    }
+    // Re-check OS permission now that flutter_local_notifications is initialized.
+    await const PlatformPushEnv().refreshPermission();
+  }
+
+  if (isAndroid || defaultTargetPlatform == TargetPlatform.iOS) {
+    await PushMessaging.initialize(
+      onSelectRoute: (route) {
+        navigateToNotification(route);
+      },
+    );
+  }
+
+  if (isAndroid) {
+    registerAndroidBackgroundWork();
+  }
 }

@@ -365,20 +365,21 @@ describe('web/pwa_update.js external update detector and toast', () => {
     assert.equal(sim.reloadCalls, 0, 'must never auto-reload without user tap');
   });
 
-  test('defers /version.json until app-content-ready or 9s safety timer after flutter-first-frame, then throttles visibility resume to 60 seconds', async () => {
+  test('delays start after flutter-first-frame via 12s fallback and throttles visibility resume to 60 seconds', async () => {
     let commit = 'commit-a';
     const sim = createSandbox({
       fetch: async () => ({ ok: true, async json() { return { commit }; } }),
     });
 
-    // flutter-first-frame must NOT fetch /version.json immediately; it arms a 9s safety timer.
+    // flutter-first-frame must NOT fetch /version.json immediately; it arms a 12s fallback timer.
     sim.fireWindowEvent('flutter-first-frame');
     await flushMicrotasks();
-    assert.equal(sim.fetchCalls.length, 0, 'flutter-first-frame must not eagerly fetch /version.json');
-    const safetyTimer = sim.scheduledTimeouts.find((t) => !t.cleared && t.ms === 9000);
-    assert.ok(safetyTimer, 'must schedule a 9000ms safety timer after flutter-first-frame');
+    assert.equal(sim.fetchCalls.length, 0, 'flutter-first-frame must wait for app-content-ready or 12s fallback');
+    assert.equal(sim.getRegistrationCalls, 0, 'SW registration check must wait for app-content-ready or 12s fallback');
+    const fallbackTimers = sim.scheduledTimeouts.filter((t) => t.ms === 12_000 && !t.cleared);
+    assert.equal(fallbackTimers.length, 1, 'expected one 12s post-first-frame fallback timer');
 
-    // When app-content-ready never fires, the 9s safety timer starts update checks.
+    // Fallback fires when app-content-ready never arrives
     sim.runPendingTimeouts();
     await flushMicrotasks();
     assert.equal(sim.fetchCalls.length, 1);
@@ -404,28 +405,18 @@ describe('web/pwa_update.js external update detector and toast', () => {
     assert.ok(sim.getToast());
   });
 
-  test('app-content-ready cancels the pending 9s flutter-first-frame safety timer and fetches once', async () => {
+  test('app-content-ready clears pending 12s flutter-first-frame fallback timer', async () => {
     const sim = createSandbox({
-      fetch: async () => ({ ok: true, async json() { return { commit: 'commit-1' }; } }),
+      fetch: async () => ({ ok: true, async json() { return { commit: 'commit-early' }; } }),
     });
 
     sim.fireWindowEvent('flutter-first-frame');
-    await flushMicrotasks();
-    assert.equal(sim.fetchCalls.length, 0);
-    assert.equal(sim.scheduledTimeouts.filter((t) => !t.cleared && t.ms === 9000).length, 1);
+    const fallbackTimer = sim.scheduledTimeouts.find((t) => t.ms === 12_000);
+    assert.ok(fallbackTimer && !fallbackTimer.cleared);
 
     sim.fireWindowEvent('app-content-ready');
     await flushMicrotasks();
-    assert.equal(sim.fetchCalls.length, 1);
-    assert.equal(
-      sim.scheduledTimeouts.filter((t) => !t.cleared && t.ms === 9000).length,
-      0,
-      'app-content-ready must clear the pending 9s safety timer',
-    );
-
-    // Running any remaining timeouts must not duplicate the baseline fetch.
-    sim.runPendingTimeouts();
-    await flushMicrotasks();
+    assert.equal(fallbackTimer.cleared, true, 'app-content-ready must cancel the fallback timer');
     assert.equal(sim.fetchCalls.length, 1);
   });
 
@@ -438,7 +429,7 @@ describe('web/pwa_update.js external update detector and toast', () => {
 
     sim.fireWindowEvent('flutter-first-frame');
     await flushMicrotasks();
-    assert.equal(sim.fetchCalls.length, 0, 'network fetch remains deferred until content-ready or safety timer');
+    assert.equal(sim.fetchCalls.length, 0, 'network fetch remains deferred until content-ready or fallback timer');
 
     // Release B ships before app-content-ready fires; delayed check compares against release-a.
     sim.fireWindowEvent('app-content-ready');
@@ -468,7 +459,6 @@ describe('web/pwa_update.js external update detector and toast', () => {
     assert.equal(sim.fetchCalls.length, 2);
     assert.ok(sim.getToast(), 'subsequent deploy must trigger update toast');
   });
-
   test('polls every 15 minutes only while document is visible', async () => {
     let commit = 'commit-1';
     const sim = createSandbox({

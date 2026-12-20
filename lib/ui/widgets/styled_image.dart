@@ -154,6 +154,7 @@ class HaloAvatar extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final loader = ref.watch(mediaRepositoryProvider)?.load;
     final alt = imageAltFor(image.alt, label, english: !context.isAr);
+    final coverCache = (size * MediaQuery.devicePixelRatioOf(context)).round().clamp(1, 720);
     return EnlargeableImage(
       image: image,
       loader: loader,
@@ -166,6 +167,7 @@ class HaloAvatar extends ConsumerWidget {
           image: image,
           loader: loader,
           semanticLabel: alt,
+          coverCacheSize: coverCache,
           alignment: alignment,
           showRetryOnError: true,
           onErrorChanged: onErrorChanged,

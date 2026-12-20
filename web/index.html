@@ -71,6 +71,11 @@
   <link rel="icon" href="favicon.ico" sizes="any">
   <link rel="icon" type="image/png" sizes="32x32" href="favicon.png">
   <link rel="icon" type="image/png" sizes="16x16" href="favicon-16.png">
+  <!-- Bundled fonts (no Google Fonts fetch): fetch Lalezar-Regular.ttf once for
+       both the splash <h1> (via FontFace API) and CanvasKit's FontManifest fetch
+       so no duplicate Font vs Fetch transfer occurs. -->
+  <script src="boot_font.js"></script>
+  <script src="boot_preload.js"></script>
   <!-- Preconnect/preload Firebase JS SDK (pinned to firebase_core_web supportedFirebaseJsSdkVersion) (PR 6G). -->
   <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
   <link rel="preconnect" href="https://firestore.googleapis.com" crossorigin>
@@ -111,19 +116,31 @@
       z-index: 2147483000;
       display: flex;
       flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      padding: 24px;
+      align-items: stretch;
+      justify-content: flex-start;
+      padding: 0;
       box-sizing: border-box;
       overflow-y: auto;
       background: #FBF3E4;
       color: #6E1C1C;
       font-family: system-ui, "Segoe UI", Tahoma, sans-serif;
       text-align: center;
-      transition: opacity 0.6s cubic-bezier(0.4, 0.0, 0.2, 1);
+      transition: opacity 0.2s cubic-bezier(0.4, 0.0, 0.2, 1);
     }
     #splash.gone, #splash.passthrough { pointer-events: none; }
     #splash.gone { opacity: 0; }
+    #splash .shell-body {
+      flex: 1;
+      width: 100%;
+      max-width: 960px;
+      margin: 0 auto;
+      padding: 32px 24px 24px;
+      box-sizing: border-box;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+    }
     #splash .seal {
       width: 104px;
       height: 104px;
@@ -302,16 +319,18 @@
 </head>
 <body>
   <div id="splash" dir="rtl" lang="ar">
-    <picture aria-hidden="true" style="display:none">
-      <source media="(max-width: 599.98px)" srcset="assets/assets/art/hero_poster_tall.webp" width="432" height="768">
-      <img src="assets/assets/art/hero_poster.webp" alt="" width="1280" height="720" decoding="async">
-    </picture>
-    <img class="seal" src="assets/assets/branding/seal.png" alt="" width="104" height="104" fetchpriority="high" decoding="async">
-    <h1 id="splash-title">كنيسة القديسين مكسيموس ودوماديوس والقوي الأنبا موسى الأسود</h1>
-    <div class="progress-track" aria-hidden="true">
-      <div class="progress-bar"></div>
+    <div class="shell-body">
+      <picture aria-hidden="true" style="display:none">
+        <source media="(max-width: 599.98px)" srcset="assets/assets/art/hero_poster_tall.webp" width="432" height="768">
+        <img src="assets/assets/art/hero_poster.webp" alt="" width="1280" height="720" decoding="async">
+      </picture>
+      <img class="seal" src="assets/assets/branding/seal.png" alt="" width="104" height="104" fetchpriority="high" decoding="async">
+      <h1 id="splash-title">كنيسة القديسين مكسيموس ودوماديوس والقوي الأنبا موسى الأسود</h1>
+      <div class="progress-track" aria-hidden="true">
+        <div class="progress-bar"></div>
+      </div>
+      <div id="splash-text" class="sr-only" role="status" aria-live="polite">جارٍ التحميل…</div>
     </div>
-    <div id="splash-text" class="sr-only" role="status" aria-live="polite">جارٍ التحميل…</div>
   </div>
   <script src="boot_splash.js" defer></script>
   <script src="flutter_bootstrap.js" defer fetchpriority="high"></script>

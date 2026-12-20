@@ -36,8 +36,8 @@ void main() {
       final f = h.startsWith('assets/assets/') ? h.substring('assets/'.length) : 'web/$h';
       expect(File(f).existsSync(), isTrue, reason: h);
     }
-    expect(html, contains('<script id="boot-prefs" src="boot_prefs.js"></script>'), reason: 'boot prefs + font script loaded');
-    expect(File('web/boot_prefs.js').readAsStringSync(), contains('assets/assets/fonts/Lalezar-Regular.ttf'),
+    expect(html, contains('<script src="boot_font.js"></script>'), reason: 'font boot script loaded');
+    expect(File('web/boot_font.js').readAsStringSync(), contains('assets/assets/fonts/Lalezar-Regular.ttf'),
         reason: 'display face preloaded');
   });
 
@@ -59,7 +59,8 @@ void main() {
   testWidgets('ChurchSeal renders the seal asset', (tester) async {
     await tester.pumpWidget(const MaterialApp(home: Scaffold(body: ChurchSeal(size: 48))));
     final img = tester.widget<Image>(find.byType(Image));
-    expect((img.image as AssetImage).assetName, ChurchSeal.asset);
+    final provider = img.image is ResizeImage ? (img.image as ResizeImage).imageProvider : img.image;
+    expect((provider as AssetImage).assetName, ChurchSeal.asset);
     expect(tester.getSize(find.byType(ChurchSeal)), const Size(48, 48));
   });
 }

@@ -25,6 +25,7 @@ import '../widgets/common.dart';
 import '../widgets/deferred_date_localizations.dart';
 import '../widgets/highlight_target.dart';
 import '../widgets/map_embed.dart';
+import 'contact_wedding_pause_banner.dart';
 import 'home_page.dart' show PhoneRow;
 
 /// Shared across visits to the page within a session.
@@ -1102,11 +1103,13 @@ class _ContactFormState extends ConsumerState<ContactForm> {
     final contactErr = _err(ContactField.contact);
     final rawCfg = ref.watch(contactSettingsProvider).value ?? ContactSettings.defaults;
     final seasons = ref.watch(seasonsProvider).value ?? const <Season>[];
+    final features = ref.watch(featuresProvider);
     ref.watch(nowProvider.select((n) => seasonsScheduleStateKey(seasons, n.value ?? DateTime.now())));
+    final now = ref.read(nowProvider).value ?? DateTime.now();
     final effectiveWeddingOff = isWeddingBookingEffectivelyOff(
-      weddingBookingOff: ref.watch(featuresProvider.select((f) => f.weddingBookingOff)),
+      weddingBookingOff: features.weddingBookingOff,
       seasons: seasons,
-      now: ref.read(nowProvider).value ?? DateTime.now(),
+      now: now,
     );
     final cfg = _contactSettings(rawCfg, effectiveWeddingOff);
     final queue = ref.watch(contactQueueProvider);
@@ -1275,6 +1278,10 @@ class _ContactFormState extends ConsumerState<ContactForm> {
                             }),
                           ),
                       ]),
+                      if (effectiveWeddingOff) ...[
+                        const SizedBox(height: 8),
+                        ContactWeddingPauseBanner(features: features, seasons: seasons, now: now),
+                      ],
                       if (_err(ContactField.subtype) != null)
                         Padding(
                           padding: const EdgeInsets.only(top: 4),
