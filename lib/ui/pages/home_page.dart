@@ -573,7 +573,7 @@ class _Hero extends ConsumerWidget {
           child: HeroStage(
             image: narrow ? ArtAssets.heroTall : ArtAssets.heroWide,
             alignment: Alignment.bottomCenter,
-            motion: f.heroMotion,
+            motion: ref.watch(effectiveHeroMotionProvider),
             tint: f.heroSeasonTint,
             video: ArtAssets.heroVideo,
             poster: narrow ? ArtAssets.heroPosterTall : ArtAssets.heroPoster,
@@ -967,10 +967,10 @@ class HeroVerse extends ConsumerWidget {
       return _loadingSlot(context);
     }
     final seasonList = seasons?.value ?? const <Season>[];
+    final liturgicalDate = ref.watch(liturgicalDayProvider.select((d) => d.date));
     final seasonSet = seasons == null
         ? const <Verse>[]
-        : ref.watch(nowProvider.select((n) => features.seasonVerses.activeSet(seasonList, n.value ?? DateTime.now())));
-    final liturgicalDate = ref.watch(liturgicalDayProvider.select((d) => d.date));
+        : features.seasonVerses.activeSetForLiturgicalDate(seasonList, liturgicalDate);
     final verse = resolveSeasonalVerse(features.dailyVerse, verses, cairoDate,
         day: liturgicalDate, seasonSet: seasonSet);
     if (verse == null) {

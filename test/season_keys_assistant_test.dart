@@ -69,11 +69,12 @@ void main() {
       expect(SeasonKeys.all, isNot(contains('cross')), reason: 'Nayrouz covers the Feast of the Cross');
     });
 
-    test('themes: fasting family on the fasting palette, Nayrouz festive red, never violet', () {
+    test('themes: fasting family on the fasting palette, Kiahk on kiahk, Nayrouz festive red, never violet', () {
       const occ = OccasionConfig.defaults;
-      for (final k in ['great_lent', 'apostles', 'kiahk', 'jonah_fast', 'fast']) {
+      for (final k in ['great_lent', 'apostles', 'jonah_fast', 'fast']) {
         expect(occ.themeForSeason(k), ThemePresets.fasting, reason: k);
       }
+      expect(occ.themeForSeason('kiahk'), ThemePresets.kiahk);
       expect(occ.themeForSeason('nayrouz'), ThemePresets.resurrection);
       expect(SeasonThemes.defaults.values, isNot(contains(ThemePresets.legacyPurple)));
       // Holy Week still wins over Great Lent when both are active.

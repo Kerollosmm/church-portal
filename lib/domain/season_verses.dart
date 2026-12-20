@@ -5,6 +5,7 @@
 // [SeasonVerses.max] strings `seasonKey␟textAr␟refAr`, optionally followed by
 // `␟textEn␟refEn` (ADR-047). Pure Dart.
 
+import 'cairo_time.dart';
 import 'daily_verse.dart';
 import 'models.dart' show Season;
 import 'season_keys.dart';
@@ -66,6 +67,11 @@ class SeasonVerses {
     }
     return best == null ? const [] : versesFor(best.key);
   }
+
+  /// The active season's verse set for [liturgicalDate] (y/m/d), evaluated at
+  /// Cairo noon so Egypt DST transitions never drift by a day.
+  List<Verse> activeSetForLiturgicalDate(Iterable<Season> seasons, DateTime liturgicalDate) =>
+      activeSet(seasons, CairoTime.at(liturgicalDate.year, liturgicalDate.month, liturgicalDate.day, 12 * 60));
 }
 
 /// The verse for the home page: a fixed admin verse wins; else, while a
