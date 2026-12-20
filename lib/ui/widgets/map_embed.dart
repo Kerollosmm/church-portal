@@ -84,6 +84,7 @@ class ChurchMap extends ConsumerWidget {
 /// Tapping unlocks interactivity, displaying a lock button to relock.
 class MapInteractionGuard extends StatefulWidget {
   final Widget child;
+  final WidgetBuilder? activeChildBuilder;
   final ValueChanged<bool>? onActiveChanged;
   final bool initialActive;
   final Object? resetToken;
@@ -91,6 +92,7 @@ class MapInteractionGuard extends StatefulWidget {
   const MapInteractionGuard({
     super.key,
     required this.child,
+    this.activeChildBuilder,
     this.onActiveChanged,
     this.initialActive = false,
     this.resetToken,
@@ -135,7 +137,12 @@ class _MapInteractionGuardState extends State<MapInteractionGuard> {
       child: Stack(
         fit: StackFit.expand,
         children: [
-          IgnorePointer(ignoring: !_active, child: widget.child),
+          IgnorePointer(
+            ignoring: !_active,
+            child: _active && widget.activeChildBuilder != null
+                ? widget.activeChildBuilder!(context)
+                : widget.child,
+          ),
           if (!_active)
             Positioned.fill(
               child: Semantics(
