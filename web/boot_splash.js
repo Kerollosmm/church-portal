@@ -324,4 +324,4 @@ setTimeout(splashFailed, 30000);
   } catch (e) {}
 })();
 
-window.flutterfire_ignore_scripts = ['messaging', 'auth', 'app-check'];
+window.flutterfire_ignore_scripts = ['messaging', 'auth', 'app_check'];

@@ -152,9 +152,9 @@ describe('web/boot_splash.js locale handling (P17-4)', () => {
     assert.equal(res.loadingText, 'جارٍ التحميل…');
   });
 
-  test('ignores messaging, auth, and app-check FlutterFire bootstrap scripts', () => {
+  test('ignores messaging, auth, and app_check FlutterFire bootstrap scripts', () => {
     const res = runBootSplash();
-    assert.deepEqual(Array.from(res.ignoredScripts), ['messaging', 'auth', 'app-check']);
+    assert.deepEqual(Array.from(res.ignoredScripts), ['messaging', 'auth', 'app_check']);
   });
 
   test('app-content-ready before flutter-first-frame keeps #splash visible until first frame fires', () => {
