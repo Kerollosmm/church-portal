@@ -164,7 +164,36 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
     );
   }
 
+  ScheduleIndex? _heldOnIndex;
+  DateTime? _heldOnNow;
+  final Map<String, bool Function(DateTime)> _heldOnCache = {};
+
+  bool Function(DateTime) _stableHeldOn(
+    Liturgy l, {
+    required List<Liturgy> all,
+    required List<Season> seasons,
+    required DateTime now,
+    required ScheduleIndex scheduleIndex,
+  }) {
+    if (!identical(_heldOnIndex, scheduleIndex) || _heldOnNow != now) {
+      _heldOnIndex = scheduleIndex;
+      _heldOnNow = now;
+      _heldOnCache.clear();
+    }
+    return _heldOnCache.putIfAbsent(
+      l.id,
+      () => (day) => !regularSupersededOn(
+            liturgies: all,
+            seasons: seasons,
+            day: CairoTime.fromInstant(day),
+            now: now,
+            index: scheduleIndex,
+          ).any((x) => x.id == l.id),
+    );
+  }
+
   Widget _liturgyItem(Liturgy l, Widget card) => HighlightTarget(
+        key: ValueKey('liturgy-${l.id}'),
         highlighted: widget.highlightId != null && widget.highlightId == l.id,
         child: card,
       );
@@ -200,12 +229,12 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
     final waitingForPages = primaryEmpty && linked.waiting;
     final suppressEmpty = primaryEmpty && linked.hasPages;
 
+    final noNextMass = ref.watch(nextMassProvider.select((r) => r.next == null));
     final showScheduleShareFallback = !waitingSeasons &&
         !suppressEmpty &&
         !waitingForPages &&
         lits.hasValue &&
-        ((!seasons.hasValue && seasons.hasError) ||
-            computeNextMass(liturgies: allLits, seasons: allSeasons, now: now, index: scheduleIndex).next == null);
+        ((!seasons.hasValue && seasons.hasError) || noNextMass);
 
     return PageBody(
       eager: (widget.highlightId ?? '').isNotEmpty,
@@ -359,13 +388,13 @@ class _MassSchedulePageState extends ConsumerState<MassSchedulePage> {
     final parallel = parallelServices(shown.values.where((l) => !offToday(l)), opts);
     String parallelOf(Liturgy l) => parallelSummary(context, opts, parallel[l.id] ?? const []);
     // The reminder's next occurrence skips weeks a season replaces too.
-    bool Function(DateTime) heldOn(Liturgy l) => (day) => !regularSupersededOn(
-          liturgies: all,
+    bool Function(DateTime) heldOn(Liturgy l) => _stableHeldOn(
+          l,
+          all: all,
           seasons: seasons,
-          day: CairoTime.fromInstant(day),
           now: now,
-          index: scheduleIndex,
-        ).any((x) => x.id == l.id);
+          scheduleIndex: scheduleIndex,
+        );
     return [
       for (final e in revivals.entries) ...[
         SectionTitle(

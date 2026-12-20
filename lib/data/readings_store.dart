@@ -348,19 +348,33 @@ class ReadingsStore {
     return missingDates;
   }
 
-  Future<void> _prefetchDatesInPool(List<String> dates, int maxConcurrency) async {
-    if (dates.isEmpty) return;
+  Future<bool> _prefetchDatesInPool(
+    List<String> dates,
+    int maxConcurrency, {
+    bool abortOnNetworkError = false,
+  }) async {
+    if (dates.isEmpty) return true;
     final concurrency = maxConcurrency.clamp(1, maxPrefetchConcurrency);
     final workerCount = concurrency < dates.length ? concurrency : dates.length;
     var nextIndex = 0;
+    var aborted = false;
     Future<void> runWorker() async {
       while (nextIndex < dates.length) {
+        if (abortOnNetworkError && (aborted || _currentlyOffline)) {
+          aborted = true;
+          return;
+        }
         final dateIso = dates[nextIndex++];
-        await fetchReadings(dateIso);
+        final res = await fetchReadings(dateIso);
+        if (abortOnNetworkError && res is ReadingsNetworkError) {
+          aborted = true;
+          return;
+        }
       }
     }
 
     await Future.wait(List.generate(workerCount, (_) => runWorker()));
+    return !aborted;
   }
 
   /// Prefetches [days] starting at `today + startOffset` (default 11 Cairo days:
@@ -422,11 +436,20 @@ class ReadingsStore {
     final prefs = await SharedPreferences.getInstance();
     if (prefs.getString(lastForegroundPrefetchKey) == todayIso) return false;
 
-    for (var i = 0; i < days; i++) {
+    final missingDates = await _collectMissingPrefetchDates(
+      today,
+      days: days,
+      startOffset: 0,
+      prefs: prefs,
+    );
+    if (missingDates.isNotEmpty) {
       if (_currentlyOffline) return false;
-      final target = CairoTime.at(today.year, today.month, today.day + i);
-      final res = await fetchReadings(isoDate(target));
-      if (res is ReadingsNetworkError) return false;
+      final ok = await _prefetchDatesInPool(
+        missingDates,
+        defaultPrefetchConcurrency,
+        abortOnNetworkError: true,
+      );
+      if (!ok || _currentlyOffline) return false;
     }
 
     final yesterday = CairoTime.at(today.year, today.month, today.day - 1);
