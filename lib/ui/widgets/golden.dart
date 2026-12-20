@@ -955,9 +955,7 @@ class _HeroStageState extends State<HeroStage>
         return child;
       },
     );
-    final featheredStill = RepaintBoundary(
-      child: sceneArt(context, _feather(still)),
-    );
+    final featheredStill = sceneArt(context, _feather(still));
     // Ken Burns only on the painting: the video carries its own motion and
     // must stay registered with its poster. Also stay still on web until
     // ContentReady.whenIdlePriority(IdlePriority.ambient) completes.

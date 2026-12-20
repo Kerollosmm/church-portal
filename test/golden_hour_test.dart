@@ -618,7 +618,7 @@ void main() {
       expect(folded.colors[midIdx].a, closeTo(baseColors[1].a, 0.002));
     });
 
-    testWidgets('HeroStage uses zero AnimatedOpacity, caches feathered still in RepaintBoundary, and renders heroSeasonTint without ShaderMask', (tester) async {
+    testWidgets('HeroStage uses zero AnimatedOpacity, avoids RepaintBoundary around ShaderMask, and renders heroSeasonTint and footerTopFade without ShaderMask', (tester) async {
       await _pumpWithOptions(
         tester,
         _seedWith(const {}),
@@ -630,20 +630,40 @@ void main() {
       expect(find.descendant(of: firstStage, matching: find.byType(AnimatedOpacity)), findsNothing);
 
       final stillFeather = find.descendant(of: firstStage, matching: find.byKey(const Key('heroFeather'))).first;
-      expect(find.ancestor(of: stillFeather, matching: find.byType(RepaintBoundary)), findsWidgets);
+      expect(
+        find.descendant(
+          of: firstStage,
+          matching: find.ancestor(of: stillFeather, matching: find.byType(RepaintBoundary)),
+        ),
+        findsNothing,
+      );
 
       final tint = find.descendant(of: firstStage, matching: find.byKey(const Key('heroSeasonTint')));
       expect(tint, findsOneWidget);
       expect(find.ancestor(of: tint.first, matching: find.byKey(const Key('heroFeather'))), findsNothing);
       expect(find.ancestor(of: tint.first, matching: find.byType(ShaderMask)), findsNothing);
 
-      final footerMasks = find.descendant(of: find.byKey(const Key('footerStage')), matching: find.byType(ShaderMask));
-      for (final mask in footerMasks.evaluate()) {
+      final patronsBand = find.byKey(const Key('patronsBand'));
+      expect(patronsBand, findsOneWidget);
+      final patronMasks = find.descendant(of: patronsBand, matching: find.byType(ShaderMask));
+      expect(patronMasks, findsWidgets);
+      for (final mask in patronMasks.evaluate()) {
         expect(
-          find.ancestor(of: find.byWidget(mask.widget), matching: find.byType(RepaintBoundary)),
-          findsWidgets,
+          find.descendant(
+            of: patronsBand,
+            matching: find.ancestor(of: find.byWidget(mask.widget), matching: find.byType(RepaintBoundary)),
+          ),
+          findsNothing,
         );
       }
+
+      final footerStage = find.byKey(const Key('footerStage'));
+      final scrollable = find.byType(Scrollable).first;
+      await tester.scrollUntilVisible(footerStage, 600, scrollable: scrollable);
+      await tester.pumpAndSettle();
+      expect(footerStage, findsOneWidget);
+      expect(find.descendant(of: footerStage, matching: find.byType(ShaderMask)), findsNothing);
+      expect(find.descendant(of: footerStage, matching: find.byKey(const Key('footerTopFade'))), findsOneWidget);
     });
   });
 

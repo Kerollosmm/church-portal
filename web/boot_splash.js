@@ -42,7 +42,7 @@ function splashDone() {
   var s = document.getElementById('splash'); if (!s || s.classList.contains('gone')) return;
   // Fade out over the first content frame (its hero art fades in), then remove.
   s.classList.add('gone');
-  setTimeout(function () { s.remove(); }, 600);
+  setTimeout(function () { s.remove(); }, 220);
 }
 // ADR-038: Flutter's first frame no longer hides the screen by itself —
 // the app says when its first real content is painted, and we never remove

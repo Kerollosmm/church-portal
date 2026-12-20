@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:web/web.dart' as web;
 
 import '../../core/l10n.dart';
+import '../../core/theme.dart';
 import 'map_embed.dart';
 
 /// One registered view type per distinct embed URL (collision-free: the
@@ -20,7 +21,7 @@ Widget buildMapView(BuildContext context, String embedUrl, Widget fallback) {
     resetToken: embedUrl,
     onActiveChanged: (active) => _syncIframeInteraction(embedUrl, active),
     activeChildBuilder: (activeContext) => _buildActiveMapView(activeContext, embedUrl, fallback),
-    child: fallback,
+    child: ColoredBox(key: const Key('mapLazyBackdrop'), color: context.pal.surfaceAlt),
   );
 }
 

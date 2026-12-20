@@ -86,6 +86,8 @@ describe('Firebase Hosting Content-Security-Policy configuration', () => {
 
     const connectSrc = directives.get('connect-src') ?? [];
     for (const origin of [
+      'https://maximos-domadios-church.pages.dev',
+      'https://maximos-domadios-church.web.app',
       'https://www.gstatic.com',
       'https://fonts.gstatic.com',
       'https://firestore.googleapis.com',

@@ -166,7 +166,7 @@ describe('web/boot_splash.js locale handling (P17-4)', () => {
     res.fireWindowEvent('flutter-first-frame');
     assert.equal(res.classes.has('passthrough'), true);
     assert.equal(res.classes.has('gone'), true);
-    res.runTimers(600);
+    res.runTimers(220);
     assert.equal(res.removed, true);
   });
 
@@ -181,7 +181,14 @@ describe('web/boot_splash.js locale handling (P17-4)', () => {
     res.fireWindowEvent('app-content-ready');
     assert.equal(capTimer.cleared, true);
     assert.equal(res.classes.has('gone'), true);
-    res.runTimers(600);
+    res.runTimers(220);
     assert.equal(res.removed, true);
+  });
+
+  test('web/index.html uses a 0.2s splash fade without hardcoded maroon bar or skeleton cards', () => {
+    const html = fs.readFileSync(path.resolve(__dirname, 'index.html'), 'utf8');
+    assert.match(html, /#splash\s*\{[^}]*transition:\s*opacity\s+0\.2s\s+/s);
+    assert.doesNotMatch(html, /shell-bar/);
+    assert.doesNotMatch(html, /shell-cards/);
   });
 });

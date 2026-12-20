@@ -125,28 +125,10 @@
       color: #6E1C1C;
       font-family: system-ui, "Segoe UI", Tahoma, sans-serif;
       text-align: center;
-      transition: opacity 0.6s cubic-bezier(0.4, 0.0, 0.2, 1);
+      transition: opacity 0.2s cubic-bezier(0.4, 0.0, 0.2, 1);
     }
     #splash.gone, #splash.passthrough { pointer-events: none; }
     #splash.gone { opacity: 0; }
-    #splash .shell-bar {
-      height: 56px;
-      flex-shrink: 0;
-      background: linear-gradient(90deg, #470812 0%, #6E1C1C 100%);
-      border-bottom: 2px solid #C9963F;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      padding: 0 20px;
-      box-sizing: border-box;
-    }
-    #splash .shell-bar-pill {
-      height: 12px;
-      border-radius: 999px;
-      background: rgba(250, 243, 230, 0.22);
-    }
-    #splash .shell-bar-pill--brand { width: 128px; }
-    #splash .shell-bar-pill--nav { width: 64px; }
     #splash .shell-body {
       flex: 1;
       width: 100%;
@@ -199,33 +181,6 @@
       border-radius: 999px;
       animation: shimmer 1.8s ease-in-out infinite;
     }
-    #splash .shell-cards {
-      width: 100%;
-      max-width: 780px;
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-      gap: 14px;
-      margin-top: 28px;
-      opacity: 0.72;
-    }
-    #splash .shell-card {
-      height: 76px;
-      border-radius: 14px;
-      background: rgba(255, 255, 255, 0.55);
-      border: 1px solid rgba(201, 150, 63, 0.22);
-      padding: 14px;
-      box-sizing: border-box;
-      display: flex;
-      flex-direction: column;
-      justify-content: center;
-      gap: 10px;
-    }
-    #splash .shell-line {
-      height: 10px;
-      border-radius: 999px;
-      background: rgba(110, 28, 28, 0.12);
-    }
-    #splash .shell-line--short { width: 58%; background: rgba(201, 150, 63, 0.26); }
     .sr-only {
       position: absolute;
       width: 1px;
@@ -364,10 +319,6 @@
 </head>
 <body>
   <div id="splash" dir="rtl" lang="ar">
-    <div class="shell-bar" aria-hidden="true">
-      <span class="shell-bar-pill shell-bar-pill--brand"></span>
-      <span class="shell-bar-pill shell-bar-pill--nav"></span>
-    </div>
     <div class="shell-body">
       <picture aria-hidden="true" style="display:none">
         <source media="(max-width: 599.98px)" srcset="assets/assets/art/hero_poster_tall.webp" width="432" height="768">
@@ -379,11 +330,6 @@
         <div class="progress-bar"></div>
       </div>
       <div id="splash-text" class="sr-only" role="status" aria-live="polite">جارٍ التحميل…</div>
-      <div class="shell-cards" aria-hidden="true">
-        <div class="shell-card"><span class="shell-line shell-line--short"></span><span class="shell-line"></span></div>
-        <div class="shell-card"><span class="shell-line shell-line--short"></span><span class="shell-line"></span></div>
-        <div class="shell-card"><span class="shell-line shell-line--short"></span><span class="shell-line"></span></div>
-      </div>
     </div>
   </div>
   <script src="boot_splash.js" defer></script>
