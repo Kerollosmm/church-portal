@@ -324,9 +324,45 @@ void _registerPrewarmBootstrapTests() {
       final sub = pre.take().listen(values.add, onError: errors.add);
       await Future<void>.delayed(Duration.zero);
 
+      expect(values, ['initial']);
+      expect(errors, hasLength(1));
+      expect(errors.single, isA<StateError>());
+      await sub.cancel();
+      await upstream.close();
+    });
+
+    test('replays buffered error when upstream failed with no prior value', () async {
+      final upstream = StreamController<String>();
+      final pre = PrewarmedStream<String>(upstream.stream);
+      upstream.addError(StateError('only-error'));
+      await Future<void>.delayed(Duration.zero);
+
+      final values = <String>[];
+      final errors = <Object>[];
+      final sub = pre.take().listen(values.add, onError: errors.add);
+      await Future<void>.delayed(Duration.zero);
+
       expect(values, isEmpty);
       expect(errors, hasLength(1));
       expect(errors.single, isA<StateError>());
+      await sub.cancel();
+      await upstream.close();
+    });
+
+    test('clears buffered error when a recovery value arrives before downstream attached', () async {
+      final upstream = StreamController<String>();
+      final pre = PrewarmedStream<String>(upstream.stream);
+      upstream.addError(StateError('transient'));
+      upstream.add('recovered');
+      await Future<void>.delayed(Duration.zero);
+
+      final values = <String>[];
+      final errors = <Object>[];
+      final sub = pre.take().listen(values.add, onError: errors.add);
+      await Future<void>.delayed(Duration.zero);
+
+      expect(values, ['recovered']);
+      expect(errors, isEmpty);
       await sub.cancel();
       await upstream.close();
     });

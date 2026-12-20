@@ -32,9 +32,19 @@ function ensureFixture(relPath, content) {
   writeMissingFixture(relPath, (absPath) => fs.writeFileSync(absPath, content));
 }
 
+function ensurePatternFixture(relDir, pattern, fallbackRelPath, content) {
+  const dirPath = relDir ? path.join(BUILD_WEB_DIR, relDir) : BUILD_WEB_DIR;
+  if (fs.existsSync(dirPath) && fs.readdirSync(dirPath).some((entry) => pattern.test(entry))) {
+    return;
+  }
+  ensureFixture(fallbackRelPath, content);
+}
+
 function ensureCopiedFixture(relPath, srcPath) {
   writeMissingFixture(relPath, (absPath) => fs.copyFileSync(srcPath, absPath));
 }
+
+const MINIMAL_WASM = Buffer.from([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]);
 
 ensureCopiedFixture('index.html', SRC_INDEX);
 ensureCopiedFixture('.well-known/assetlinks.json', SRC_ASSETLINKS);
@@ -45,6 +55,20 @@ ensureFixture('assets/AssetManifest.bin', Buffer.from([0x00]));
 ensureFixture('assets/AssetManifest.bin.json', '{}');
 ensureFixture('assets/FontManifest.json', '[]');
 ensureFixture('version.json', '{"version":"0.0.0"}');
+ensurePatternFixture('', /^main\.[0-9a-f]{12}\.dart\.js$/, 'main.0123456789ab.dart.js', 'console.log("fixture");');
+ensurePatternFixture('', /^main\.[0-9a-f]{12}\.dart\.mjs$/, 'main.0123456789ab.dart.mjs', 'export {};');
+ensurePatternFixture('', /^main\.[0-9a-f]{12}\.dart\.wasm$/, 'main.0123456789ab.dart.wasm', MINIMAL_WASM);
+ensurePatternFixture('', /^main\.dart\.js_\d+\.part\.js$/, 'main.dart.js_1.part.js', 'console.log("part");');
+ensurePatternFixture(
+  'assets/fonts',
+  /^MaterialIcons-Regular\.[0-9a-f]{12}\.otf$/,
+  'assets/fonts/MaterialIcons-Regular.0123456789ab.otf',
+  Buffer.from([0x00, 0x01, 0x00, 0x00]),
+);
+ensureFixture('canvaskit/canvaskit.js', 'console.log("canvaskit");');
+ensureFixture('canvaskit/canvaskit.wasm', MINIMAL_WASM);
+ensureFixture('canvaskit/skwasm.js', 'console.log("skwasm");');
+ensureFixture('canvaskit/skwasm.wasm', MINIMAL_WASM);
 
 const firebaseBin = path.join(
   __dirname,
@@ -71,7 +95,7 @@ try {
     {
       cwd: REPO_ROOT,
       stdio: 'inherit',
-      env: process.env,
+      env: { ...process.env, HOSTING_TEST_REQUIRE_DYNAMIC_ASSETS: '1' },
     },
   );
   process.exitCode = res.status ?? 1;

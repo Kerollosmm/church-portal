@@ -902,7 +902,7 @@ class _HeroStageState extends State<HeroStage>
     }
     if (!_bootReady && _needsClock) {
       _idleWaiter.waitOnce(
-        ContentReady.whenIdlePriority(IdlePriority.ambient),
+        () => ContentReady.whenIdlePriority(IdlePriority.ambient),
         isMounted: () => mounted,
         onReady: () {
           _sync();

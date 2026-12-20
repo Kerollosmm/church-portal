@@ -244,8 +244,7 @@ App target settings:
   instead of `index.html`. A second rewrite (`^/(section|page|<the 7 detail base paths>)/[^/]+$`) keeps
   `/section/<slug>`, `/page/<slug>` and item pages working when the slug / id contains a dot (Codex review). `web/llms.txt` (ADR-037) describes the site for AI
   agents (H1 + page links, all in the sitemap).
-- Headers on `**` also include `Cross-Origin-Opener-Policy: same-origin-allow-popups` (ADR-037; keeps Google sign-in
-  popups working). Static hero `.mp4` clips (`**/*.mp4`) use `public, max-age=604800` (7 days), and read-only bundled Flutter assets (`/assets/assets/verses/daily_verses.json`, `/assets/assets/seed/seed.json`, `/assets/AssetManifest.bin*`) use `public, max-age=86400, stale-while-revalidate=604800` (1 day + 7-day SWR), while `/version.json`, `/app/android/version.json`, `assets/FontManifest.json`, and HTML routes stay revalidated (`no-cache`).
+- Headers on `**` also include `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: credentialless` (ADR-237; `/admin` uses email/password auth only, so `same-origin-allow-popups` is not needed and multi-threaded Skwasm gets `window.crossOriginIsolated`). Static hero `.mp4` clips (`**/*.mp4`) use `public, max-age=604800` (7 days), and read-only bundled Flutter assets (`/assets/assets/verses/daily_verses.json`, `/assets/assets/seed/seed.json`, `/assets/AssetManifest.bin*`) use `public, max-age=86400, stale-while-revalidate=604800` (1 day + 7-day SWR), while `/version.json`, `/app/android/version.json`, `assets/FontManifest.json`, and HTML routes stay revalidated (`no-cache`).
 - SEO in `web/index.html` (PR 3 of the review plan): a **static** `<link rel="canonical"
   href="https://maximos-domadios-church.web.app/">` in the shell. Since PR #10 (amending ADR-019) Flutter rewrites it
   per route with `setDocumentRouteMeta` (`lib/core/document_lang*.dart`): indexable routes get
@@ -272,8 +271,9 @@ App target settings:
   the seed, `web/index.html` and the hard-coded test values together.
 - Headers: `**` → `Cache-Control: no-cache` (HTML and unhashed manifests must revalidate),
   `X-Content-Type-Options: nosniff`, `Cross-Origin-Opener-Policy: same-origin`,
-  `Cross-Origin-Embedder-Policy: credentialless` (enables `window.crossOriginIsolated` for multi-threaded Skwasm without
-  breaking cross-origin embeds such as Google Maps or reCAPTCHA iframes — ADR-237),
+  `Cross-Origin-Embedder-Policy: credentialless` (allows `no-cors` cross-origin subresources such as images, scripts, and
+  video without CORP headers while enabling `window.crossOriginIsolated` for multi-threaded Skwasm; the keyless Google Maps
+  iframe separately sets `<iframe credentialless>` in `lib/ui/widgets/map_embed_web.dart` — ADR-237),
   `Referrer-Policy: strict-origin-when-cross-origin`, `X-Frame-Options: SAMEORIGIN`,
   `Strict-Transport-Security: max-age=31536000; includeSubDomains`, `Permissions-Policy: camera=(), microphone=(),
   geolocation=()` (PR 1, SEC-05);

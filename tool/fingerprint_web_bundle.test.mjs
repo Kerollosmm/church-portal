@@ -280,9 +280,68 @@ test('fingerprint_web_bundle.py hashes post-Sentry-injection bytes and preserves
   assert.ok(bootstrap.includes(`"mainJsPath":"${injectedMain}"`), 'flutter_bootstrap.js references post-injection hash');
 });
 
+test('fingerprint_web_bundle.py inserts app-boot-assets meta before boot_preload.js, repairs misplaced tags, and stays idempotent', (t) => {
+  const dir = createFixture(t);
+  const indexPath = path.join(dir, 'index.html');
+  fs.writeFileSync(
+    indexPath,
+    '<!DOCTYPE html><html><head>\n  <script src="boot_preload.js"></script>\n  <title>App</title>\n<meta name="app-boot-assets" content=\'{"js":"main.deadbeef0000.dart.js"}\'></head><body><script src="flutter_bootstrap.js" async></script></body></html>\n',
+  );
+
+  execFileSync(PYTHON, [SCRIPT, dir], { stdio: 'pipe' });
+
+  const hashedMain = fs
+    .readdirSync(dir)
+    .find((f) => /^main\.[0-9a-f]{12}\.dart\.js$/.test(f));
+  assert.ok(hashedMain, 'expected hashed main bundle');
+  const expectedMeta = `<meta name="app-boot-assets" content='{"js":"${hashedMain}"}'>`;
+
+  const updated = fs.readFileSync(indexPath, 'utf8');
+  const metaMatches = updated.match(/<meta\s+name="app-boot-assets"\s+content='[^']*'>/g) ?? [];
+  assert.equal(metaMatches.length, 1, 'expected exactly one app-boot-assets meta tag');
+  assert.equal(updated.includes('main.deadbeef0000.dart.js'), false, 'stale meta tag removed');
+  assert.ok(updated.includes(expectedMeta), 'expected updated app-boot-assets meta tag');
+  const metaIdx = updated.indexOf(expectedMeta);
+  const preloadIdx = updated.indexOf('<script src="boot_preload.js"></script>');
+  assert.ok(metaIdx >= 0 && preloadIdx > metaIdx, 'app-boot-assets meta must appear strictly before boot_preload.js');
+
+  // Also repair when the current valid meta tag itself sits after boot_preload.js near </head>.
+  fs.writeFileSync(
+    indexPath,
+    `<!DOCTYPE html><html><head>\n  <script src="boot_preload.js"></script>\n  <title>App</title>\n${expectedMeta}</head><body><script src="flutter_bootstrap.js" async></script></body></html>\n`,
+  );
+  execFileSync(PYTHON, [SCRIPT, dir], { stdio: 'pipe' });
+  const repaired = fs.readFileSync(indexPath, 'utf8');
+  const repairedMatches = repaired.match(/<meta\s+name="app-boot-assets"\s+content='[^']*'>/g) ?? [];
+  assert.equal(repairedMatches.length, 1, 'expected single repaired meta tag');
+  assert.ok(
+    repaired.indexOf(expectedMeta) < repaired.indexOf('<script src="boot_preload.js"></script>'),
+    'repaired meta tag must precede boot_preload.js',
+  );
+
+  // Idempotent on second run.
+  execFileSync(PYTHON, [SCRIPT, dir], { stdio: 'pipe' });
+  assert.equal(fs.readFileSync(indexPath, 'utf8'), repaired);
+});
+
 test('fingerprint_web_bundle.py rejects CLI paths outside build/ and temp directory', () => {
+  const resolveIfExists = (p) => (fs.existsSync(p) ? fs.realpathSync(p) : path.resolve(p));
+  const normalizeForCompare = (p) => (process.platform === 'win32' ? p.toLowerCase() : p);
+  const isInside = (target, root) => {
+    const normTarget = normalizeForCompare(target);
+    const normRoot = normalizeForCompare(root);
+    return (
+      normTarget === normRoot ||
+      normTarget.startsWith(normRoot.endsWith(path.sep) ? normRoot : normRoot + path.sep)
+    );
+  };
+  const buildRoot = resolveIfExists(path.resolve('build'));
+  const tmpRoot = resolveIfExists(os.tmpdir());
+  const outsidePath = path.resolve(path.parse(process.cwd()).root, 'church-portal-outside-build-test');
+  assert.equal(isInside(outsidePath, buildRoot), false, 'test path must be outside build/');
+  assert.equal(isInside(outsidePath, tmpRoot), false, 'test path must be outside tmpdir');
   assert.throws(
-    () => execFileSync(PYTHON, [SCRIPT, '../outside-build'], { stdio: 'pipe' }),
+    () => execFileSync(PYTHON, [SCRIPT, outsidePath], { stdio: 'pipe' }),
     /inside build\/ or temp directory/,
   );
 });

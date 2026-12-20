@@ -964,8 +964,6 @@ class PrewarmedStream<T> {
         if (d != null && !d.isClosed) d.add(value);
       },
       onError: (Object error, StackTrace stack) {
-        _latestValue = null;
-        _hasValue = false;
         _latestError = error;
         _latestStack = stack;
         _hasError = true;
@@ -984,7 +982,8 @@ class PrewarmedStream<T> {
   bool get isConsumed => _consumed;
 
   /// Consumes the prewarmed stream, immediately replaying the buffered latest
-  /// value or error before forwarding subsequent events from the same subscription.
+  /// value and/or error (value first, then error) before forwarding subsequent
+  /// events from the same subscription.
   Stream<T> take() {
     assert(!_consumed, 'PrewarmedStream.take() may only be called once');
     _consumed = true;
@@ -994,7 +993,8 @@ class PrewarmedStream<T> {
         _downstream = out;
         if (_hasValue) {
           out.add(_latestValue as T);
-        } else if (_hasError) {
+        }
+        if (_hasError) {
           out.addError(_latestError!, _latestStack);
         }
         if (_done) {

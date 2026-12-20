@@ -43,8 +43,19 @@ class _English extends LocaleNotifier {
 }
 
 Future<GoRouter> _pump(WidgetTester tester, SeedData seed,
-    {Size size = const Size(1400, 5000), bool reduceMotion = false}) async {
-  tester.view.physicalSize = size;
+        {Size size = const Size(1400, 5000), bool reduceMotion = false}) =>
+    _pumpWithOptions(
+      tester,
+      seed,
+      options: (size: size, reduceMotion: reduceMotion, themePreset: ThemePresets.goldenHour),
+    );
+
+Future<GoRouter> _pumpWithOptions(
+  WidgetTester tester,
+  SeedData seed, {
+  required ({Size size, bool reduceMotion, String themePreset}) options,
+}) async {
+  tester.view.physicalSize = options.size;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   final container = ProviderContainer(overrides: [
@@ -57,12 +68,16 @@ Future<GoRouter> _pump(WidgetTester tester, SeedData seed,
   await tester.pumpWidget(UncontrolledProviderScope(
     container: container,
     child: MediaQuery(
-      data: MediaQueryData(size: size, disableAnimations: reduceMotion),
+      data: MediaQueryData(size: options.size, disableAnimations: options.reduceMotion),
       child: MaterialApp.router(
         locale: const Locale('en'),
         supportedLocales: const [Locale('ar'), Locale('en')],
         localizationsDelegates: GlobalMaterialLocalizations.delegates,
-        theme: buildTheme(const Locale('en')),
+        theme: buildTheme(
+          const Locale('en'),
+          palette: ThemePresets.palettes[options.themePreset]!,
+          key: options.themePreset,
+        ),
         routerConfig: router,
       ),
     ),
@@ -604,7 +619,11 @@ void main() {
     });
 
     testWidgets('HeroStage uses zero AnimatedOpacity, caches feathered still in RepaintBoundary, and renders heroSeasonTint without ShaderMask', (tester) async {
-      await _pump(tester, _seedWith(const {}), size: const Size(1400, 3000));
+      await _pumpWithOptions(
+        tester,
+        _seedWith(const {}),
+        options: (size: const Size(1400, 3000), reduceMotion: false, themePreset: ThemePresets.resurrection),
+      );
       final stage = find.byType(HeroStage);
       expect(stage, findsWidgets);
       final firstStage = stage.first;
@@ -614,10 +633,9 @@ void main() {
       expect(find.ancestor(of: stillFeather, matching: find.byType(RepaintBoundary)), findsWidgets);
 
       final tint = find.descendant(of: firstStage, matching: find.byKey(const Key('heroSeasonTint')));
-      if (tint.evaluate().isNotEmpty) {
-        final tintFeather = find.ancestor(of: tint.first, matching: find.byKey(const Key('heroFeather')));
-        expect(tintFeather, findsNothing);
-      }
+      expect(tint, findsOneWidget);
+      expect(find.ancestor(of: tint.first, matching: find.byKey(const Key('heroFeather'))), findsNothing);
+      expect(find.ancestor(of: tint.first, matching: find.byType(ShaderMask)), findsNothing);
 
       final footerMasks = find.descendant(of: find.byKey(const Key('footerStage')), matching: find.byType(ShaderMask));
       for (final mask in footerMasks.evaluate()) {

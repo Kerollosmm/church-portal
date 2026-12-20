@@ -2,11 +2,18 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:church_portal/data/app_check_loader.dart';
+import 'package:church_portal/data/app_check_providers.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  setUp(resetAppCheckLoaderForTesting);
-  tearDown(resetAppCheckLoaderForTesting);
+  setUp(() {
+    resetAppCheckLoaderForTesting();
+    resetAppCheckActivationForTesting();
+  });
+  tearDown(() {
+    resetAppCheckLoaderForTesting();
+    resetAppCheckActivationForTesting();
+  });
 
   group('app_check_loader single-flight', () {
     test('concurrent and repeated calls invoke loader only once', () async {
@@ -139,6 +146,144 @@ void main() {
       expect(loadIdx, greaterThan(0));
       expect(loadIdx, lessThan(activateIdx));
       expect(src, contains('if (kIsWeb)'));
+    });
+  });
+
+  group('ensureAppCheckActivated retry & caching', () {
+    final activePlan = selectAppCheckPlan(isWeb: false, debug: false, siteKey: '');
+    final disabledPlan = selectAppCheckPlan(isWeb: true, debug: false, siteKey: '');
+
+    test('shares in-flight activation and caches success', () async {
+      var loadCalls = 0;
+      var activateCalls = 0;
+      final gate = Completer<void>();
+
+      final first = ensureAppCheckActivated(
+        planOverride: activePlan,
+        loadSdk: () async => loadCalls++,
+        activateProvider: (_) {
+          activateCalls++;
+          return gate.future;
+        },
+      );
+      final second = ensureAppCheckActivated(
+        planOverride: activePlan,
+        loadSdk: () async => loadCalls++,
+        activateProvider: (_) async => activateCalls++,
+      );
+      expect(identical(first, second), isTrue);
+
+      gate.complete();
+      final results = await Future.wait([first, second]);
+      expect(results, [true, true]);
+      expect(loadCalls, 1);
+      expect(activateCalls, 1);
+
+      expect(
+        await ensureAppCheckActivated(
+          planOverride: activePlan,
+          loadSdk: () async => loadCalls++,
+          activateProvider: (_) async => activateCalls++,
+        ),
+        isTrue,
+      );
+      expect(loadCalls, 1);
+      expect(activateCalls, 1);
+    });
+
+    test('clears cached activation on transient failure and timeout so retry succeeds and then caches', () async {
+      var loadCalls = 0;
+      var activateCalls = 0;
+
+      // 1. Async SDK load failure.
+      expect(
+        await ensureAppCheckActivated(
+          planOverride: activePlan,
+          loadSdk: () async {
+            loadCalls++;
+            throw StateError('transient sdk failure');
+          },
+          activateProvider: (_) async => activateCalls++,
+        ),
+        isFalse,
+      );
+      expect(loadCalls, 1);
+      expect(activateCalls, 0);
+
+      // 2. Synchronous SDK load throw also clears/skips cache.
+      expect(
+        await ensureAppCheckActivated(
+          planOverride: activePlan,
+          loadSdk: () {
+            loadCalls++;
+            throw StateError('sync sdk failure');
+          },
+          activateProvider: (_) async => activateCalls++,
+        ),
+        isFalse,
+      );
+      expect(loadCalls, 2);
+      expect(activateCalls, 0);
+
+      // 3. Activation timeout clears cache.
+      expect(
+        await ensureAppCheckActivated(
+          planOverride: activePlan,
+          loadSdk: () async => loadCalls++,
+          activateProvider: (_) {
+            activateCalls++;
+            return Completer<void>().future;
+          },
+          timeout: const Duration(milliseconds: 15),
+        ),
+        isFalse,
+      );
+      expect(loadCalls, 3);
+      expect(activateCalls, 1);
+
+      // 4. Subsequent retry succeeds and stays cached.
+      expect(
+        await ensureAppCheckActivated(
+          planOverride: activePlan,
+          loadSdk: () async => loadCalls++,
+          activateProvider: (_) async => activateCalls++,
+        ),
+        isTrue,
+      );
+      expect(loadCalls, 4);
+      expect(activateCalls, 2);
+
+      expect(
+        await ensureAppCheckActivated(
+          planOverride: activePlan,
+          loadSdk: () async => loadCalls++,
+          activateProvider: (_) async => activateCalls++,
+        ),
+        isTrue,
+      );
+      expect(loadCalls, 4);
+      expect(activateCalls, 2);
+    });
+
+    test('caches non-retryable !plan.activate without invoking loader or activator', () async {
+      var loadCalls = 0;
+      var activateCalls = 0;
+
+      final first = ensureAppCheckActivated(
+        planOverride: disabledPlan,
+        loadSdk: () async => loadCalls++,
+        activateProvider: (_) async => activateCalls++,
+      );
+      expect(await first, isFalse);
+      final second = ensureAppCheckActivated(
+        planOverride: activePlan,
+        loadSdk: () async => loadCalls++,
+        activateProvider: (_) async => activateCalls++,
+      );
+      expect(identical(first, second), isTrue);
+      expect(await second, isFalse);
+      expect(loadCalls, 0);
+      expect(activateCalls, 0);
     });
   });
 }

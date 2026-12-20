@@ -158,6 +158,10 @@ class ContentReady {
   }
 
   /// Resets static readiness state between tests.
+  ///
+  /// Any pending idle waiters from the previous test are intentionally dropped
+  /// without completing so stale continuations never fire during `tearDown` or
+  /// leak into the next test.
   @visibleForTesting
   static void resetForTest() {
     impl.cancelCap();
@@ -180,15 +184,17 @@ class ContentReady {
 class ContentReadyWaiter {
   bool _armed = false;
 
-  /// Registers a single `.then(...)` callback on [future] until it resolves.
+  /// Registers a single `.then(...)` callback on the future returned by
+  /// [createFuture] until it resolves. [createFuture] runs only when not
+  /// already armed so repeated calls do not enqueue duplicate idle waiters.
   void waitOnce(
-    Future<void> future, {
+    Future<void> Function() createFuture, {
     required bool Function() isMounted,
     required void Function() onReady,
   }) {
     if (_armed) return;
     _armed = true;
-    future.then((_) {
+    createFuture().then((_) {
       _armed = false;
       if (isMounted()) onReady();
     });

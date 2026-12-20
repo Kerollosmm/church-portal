@@ -282,7 +282,7 @@ class _PulseDotState extends State<_PulseDot> with SingleTickerProviderStateMixi
       _c.value = 1;
       if (!suppressed && waitForIdle) {
         _waiter.waitOnce(
-          ContentReady.whenIdlePriority(IdlePriority.ambient),
+          () => ContentReady.whenIdlePriority(IdlePriority.ambient),
           isMounted: () => mounted,
           onReady: _sync,
         );

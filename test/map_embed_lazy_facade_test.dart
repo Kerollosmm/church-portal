@@ -189,5 +189,10 @@ void main() {
       expect(src, contains('HtmlElementView'));
       expect(src, contains("context.pick('خريطة موقع الكنيسة', 'Church location map')"));
     });
+
+    test('sets credentialless attribute on the keyless Google Maps iframe for COEP isolation', () {
+      final src = File('lib/ui/widgets/map_embed_web.dart').readAsStringSync();
+      expect(src, contains("..setAttribute('credentialless', '')"));
+    });
   });
 }

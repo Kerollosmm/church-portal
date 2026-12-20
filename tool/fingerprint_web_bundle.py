@@ -118,8 +118,25 @@ _MAIN_PRELOAD_RE = re.compile(
 _BOOT_ASSETS_META_RE = re.compile(
     r'<meta\s+name="app-boot-assets"\s+content=(?:"[^"]*"|\'[^\']*\')\s*/?>\s*\r?\n?'
 )
+_BOOT_PRELOAD_SCRIPT_RE = re.compile(
+    r'<script\b[^>]*\bsrc=(?:"boot_preload\.js"|\'boot_preload\.js\')[^>]*>',
+    re.IGNORECASE,
+)
 _HEAD_CLOSE_RE = re.compile(r'</head>', re.IGNORECASE)
 _SKIP_HTML_DIRS = {'assets', 'canvaskit'}
+
+
+def _has_current_boot_assets_meta(html_text: str, tag: str) -> bool:
+    if tag not in html_text:
+        return False
+    if _MAIN_PRELOAD_RE.search(html_text):
+        return False
+    if len(_BOOT_ASSETS_META_RE.findall(html_text)) != 1:
+        return False
+    preload_match = _BOOT_PRELOAD_SCRIPT_RE.search(html_text)
+    if preload_match is None:
+        return True
+    return html_text.index(tag) < preload_match.start()
 
 
 def _upsert_boot_assets_meta(html_text: str, boot_assets: dict[str, str]) -> str:
@@ -128,14 +145,12 @@ def _upsert_boot_assets_meta(html_text: str, boot_assets: dict[str, str]) -> str
         return html_text
     payload = json.dumps(boot_assets, separators=(',', ':'))
     tag = f'<meta name="app-boot-assets" content=\'{payload}\'>'
-    if (
-        tag in html_text
-        and len(_BOOT_ASSETS_META_RE.findall(html_text)) == 1
-        and not _MAIN_PRELOAD_RE.search(html_text)
-    ):
+    if _has_current_boot_assets_meta(html_text, tag):
         return html_text
     cleaned = _MAIN_PRELOAD_RE.sub('', html_text)
     cleaned = _BOOT_ASSETS_META_RE.sub('', cleaned)
+    if _BOOT_PRELOAD_SCRIPT_RE.search(cleaned):
+        return _BOOT_PRELOAD_SCRIPT_RE.sub(lambda m: f'{tag}\n  {m.group(0)}', cleaned, count=1)
     if _HEAD_CLOSE_RE.search(cleaned):
         return _HEAD_CLOSE_RE.sub(lambda _: f'{tag}</head>', cleaned, count=1)
     return html_text

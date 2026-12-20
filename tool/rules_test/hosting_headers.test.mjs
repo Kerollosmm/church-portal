@@ -83,14 +83,6 @@ function collectCanvaskitCases(buildDir) {
     .map((name) => [`/canvaskit/${name}`, 'no-cache']);
 }
 
-function collectDynamicCacheCases(buildDir) {
-  return [
-    ...collectRootBundleCases(buildDir),
-    ...collectIconFontCases(buildDir),
-    ...collectCanvaskitCases(buildDir),
-  ];
-}
-
 describe('Firebase Hosting emulator Content-Security-Policy headers', () => {
   test('/ and /admin return non-empty Content-Security-Policy with object-src none and frame-ancestors self', async () => {
     const missingRoutes = [];
@@ -134,7 +126,25 @@ describe('Firebase Hosting emulator Content-Security-Policy headers', () => {
     ];
 
     const buildDir = path.resolve(__dirname, '../../build/web');
-    await assertCacheControlCases([...cases, ...collectDynamicCacheCases(buildDir)]);
+    const rootBundleCases = collectRootBundleCases(buildDir);
+    const iconFontCases = collectIconFontCases(buildDir);
+    const canvaskitCases = collectCanvaskitCases(buildDir);
+    if (process.env.HOSTING_TEST_REQUIRE_DYNAMIC_ASSETS === '1') {
+      assert.equal(
+        rootBundleCases.length,
+        4,
+        `Expected root bundle cases for js, mjs, wasm, and part.js, got: ${JSON.stringify(rootBundleCases)}`,
+      );
+      assert.ok(
+        iconFontCases.length >= 1,
+        `Expected at least 1 fingerprinted icon font case, got: ${JSON.stringify(iconFontCases)}`,
+      );
+      assert.ok(
+        canvaskitCases.length >= 4,
+        `Expected at least 4 canvaskit/skwasm cases, got: ${JSON.stringify(canvaskitCases)}`,
+      );
+    }
+    await assertCacheControlCases([...cases, ...rootBundleCases, ...iconFontCases, ...canvaskitCases]);
   });
 
   test('firebase.json hosting[0].ignore excludes **/*.map so source maps are never published', () => {

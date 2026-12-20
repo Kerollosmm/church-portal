@@ -245,5 +245,33 @@ void main() {
       }
       expect(pendingYields, isEmpty);
     });
+
+    test('ContentReadyWaiter.waitOnce invokes factory once while armed and enqueues one idle turn', () async {
+      ContentReady.resetForTest();
+      ContentReady.debugIsWebOverride = true;
+      addTearDown(ContentReady.resetForTest);
+
+      final pendingYields = <void Function()>[];
+      ContentReady.debugAfterIdleOverride = (fn) => fn();
+      ContentReady.debugYieldIdleOverride = (fn) => pendingYields.add(fn);
+
+      final waiter = ContentReadyWaiter();
+      var factoryCalls = 0;
+      var readyCalls = 0;
+      Future<void> create() {
+        factoryCalls++;
+        return ContentReady.whenIdlePriority(IdlePriority.ambient);
+      }
+
+      waiter.waitOnce(create, isMounted: () => true, onReady: () => readyCalls++);
+      waiter.waitOnce(create, isMounted: () => true, onReady: () => readyCalls++);
+      waiter.waitOnce(create, isMounted: () => true, onReady: () => readyCalls++);
+      expect(factoryCalls, 1);
+
+      ContentReady.signal();
+      await Future<void>.delayed(Duration.zero);
+      expect(readyCalls, 1);
+      expect(pendingYields, isEmpty);
+    });
   });
 }

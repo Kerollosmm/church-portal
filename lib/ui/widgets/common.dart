@@ -420,7 +420,7 @@ class _SkeletonBoxState extends State<SkeletonBox> with SingleTickerProviderStat
       if (_c.isAnimating) _c.stop();
       if (!suppressed && waitForSignal) {
         _waiter.waitOnce(
-          ContentReady.whenSignalled,
+          () => ContentReady.whenSignalled,
           isMounted: () => mounted,
           onReady: () => _sync(rebuild: true),
         );
@@ -483,7 +483,7 @@ class _BootSafeSpinnerState extends State<BootSafeSpinner> {
     super.didChangeDependencies();
     if (ContentReady.isWeb && !ContentReady.signalled) {
       _waiter.waitOnce(
-        ContentReady.whenSignalled,
+        () => ContentReady.whenSignalled,
         isMounted: () => mounted,
         onReady: () => setState(() {}),
       );

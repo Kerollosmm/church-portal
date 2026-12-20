@@ -47,7 +47,8 @@ Widget _buildActiveMapView(BuildContext context, String embedUrl, Widget fallbac
         ..title = mapTitle
         ..referrerPolicy = 'no-referrer-when-downgrade'
         ..loading = 'lazy'
-        ..allowFullscreen = true;
+        ..allowFullscreen = true
+        ..setAttribute('credentialless', '');
       iframe.style
         ..border = '0'
         ..position = 'absolute'

@@ -390,7 +390,7 @@ class _AppShellState extends ConsumerState<AppShell> with SingleTickerProviderSt
     // real content is painted and the browser is idle so public routes do not
     // instantiate ContactQueueNotifier on frame 1 before app-content-ready.
     _contactQueueWaiter.waitOnce(
-      ContentReady.whenIdlePriority(IdlePriority.background),
+      () => ContentReady.whenIdlePriority(IdlePriority.background),
       isMounted: () => mounted,
       onReady: () {
         _contactQueueSub ??= ref.listenManual<ContactQueueState>(
@@ -418,7 +418,7 @@ class _AppShellState extends ConsumerState<AppShell> with SingleTickerProviderSt
       // Defer web push subscriptions and token refresh until real content is
       // painted and the browser is idle so boot does not contend with LCP (ADR-201).
       _webPushWaiter.waitOnce(
-        ContentReady.whenIdlePriority(IdlePriority.background),
+        () => ContentReady.whenIdlePriority(IdlePriority.background),
         isMounted: () => mounted,
         onReady: _initWebPush,
       );

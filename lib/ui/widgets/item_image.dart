@@ -160,6 +160,10 @@ class _MediaImageViewState extends State<MediaImageView> with SingleTickerProvid
         old.urlLoader != widget.urlLoader ||
         retryFailedRemote) {
       _resolve();
+    } else if (old.cacheWidth != widget.cacheWidth ||
+        old.cacheHeight != widget.cacheHeight ||
+        old.coverCacheSize != widget.coverCacheSize) {
+      _resetFade();
     }
   }
 
@@ -172,11 +176,15 @@ class _MediaImageViewState extends State<MediaImageView> with SingleTickerProvid
     });
   }
 
+  void _resetFade() {
+    _frameShown = false;
+    _fadeCtrl.value = 0;
+  }
+
   void _resolve() {
     _failedRemoteUrl = null;
     _timedOut = false;
-    _frameShown = false;
-    _fadeCtrl.value = 0;
+    _resetFade();
     _startLoadTimerIfNeeded();
     if (widget.image.isRemote) {
       _bytes = kIsWeb ? null : (widget.urlLoader ?? UrlImageCache.instance.get)(_resolvedRemoteUrl);
@@ -281,7 +289,7 @@ class _MediaImageViewState extends State<MediaImageView> with SingleTickerProvid
         }
       });
     }
-    final showPlaceholder = !_fadeCtrl.isCompleted;
+    final showPlaceholder = frame == null || !_fadeCtrl.isCompleted;
     final content = frame == null ? ExcludeSemantics(child: child) : _withImageSemantics(label, child);
     if (!showPlaceholder) return content;
     return Stack(fit: StackFit.passthrough, children: [
