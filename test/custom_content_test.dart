@@ -2132,12 +2132,11 @@ void main() {
       final patronsTop = tester.getTopLeft(find.byKey(const ValueKey('home-patrons'))).dy;
       expect(featuredTop, lessThan(patronsTop));
 
-      // Verify Reveal opacity is 1
+      // Verify Reveal completed and unwrapped directly to child (no Opacity/FadeTransition wrapper)
       final reveal = find.ancestor(of: find.byKey(const ValueKey('home-featuredPages')), matching: find.byType(Reveal));
       expect(reveal, findsOneWidget);
-      final opacities = tester.widgetList<Opacity>(find.descendant(of: reveal, matching: find.byType(Opacity)));
-      expect(opacities, isNotEmpty);
-      expect(opacities.first.opacity, 1.0);
+      expect(find.descendant(of: reveal, matching: find.byType(Opacity)), findsNothing);
+      expect(find.descendant(of: reveal, matching: find.byType(FadeTransition)), findsNothing);
     });
 
     testWidgets('UX fix: CustomPageCard renders CardCover when image is present and media is on, hides when off or image null', (tester) async {
