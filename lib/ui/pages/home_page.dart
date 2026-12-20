@@ -25,11 +25,16 @@ import '../widgets/golden.dart';
 import '../widgets/today_widgets.dart';
 import '../widgets/custom_section_widgets.dart' show CustomPageCard, categoryIcon;
 
+const Map<String, List<String>> _homeStrings = {
+  'dir_donations': ['طرق التبرع والعطاء للكنيسة', 'Ways to give and support the church'],
+};
+
 class HomePage extends ConsumerWidget {
   const HomePage({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    registerStrings(_homeStrings);
     final settings = ref.watch(settingsProvider);
     final features = ref.watch(featuresProvider);
     final wide = MediaQuery.sizeOf(context).width >= 900;
@@ -242,11 +247,13 @@ class _DirectoryBlock extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    registerStrings(_homeStrings);
     final showAsk = ref.watch(assistantVisibleProvider);
     final builtIn = [
       for (final d in _directory)
         if (features.routeEnabled(d.path))
           DirectoryCard(
+            key: d.path == '/donations' ? const Key('homeDirectoryDonationsCard') : null,
             icon: d.icon,
             title: context.tr(d.title),
             subtitle: context.tr(d.subtitle),
@@ -378,6 +385,7 @@ const _directory = [
   _DirEntry(Icons.school_rounded, 'education', 'dir_edu', '/church-education'),
   _DirEntry(Icons.groups_rounded, 'activities', 'dir_act', '/church-activities'),
   _DirEntry(Icons.volunteer_activism_rounded, 'publicServices', 'dir_services', '/public-services'),
+  _DirEntry(Icons.card_giftcard_rounded, 'donations', 'dir_donations', '/donations'),
   _DirEntry(Icons.church_rounded, 'about', 'dir_about', '/about'),
   _DirEntry(Icons.call_rounded, 'contact', 'dir_contact', '/contact'),
 ];
@@ -540,6 +548,13 @@ class _Hero extends ConsumerWidget {
               onPressed: () => context.go('/readings/$readingsIso'),
               icon: const Icon(Icons.menu_book_rounded, size: 20),
               label: Text(context.tr('readings')),
+            ),
+          if (f.routeEnabled('/donations'))
+            OutlinedButton.icon(
+              key: const Key('heroDonationsButton'),
+              onPressed: () => context.go('/donations'),
+              icon: const Icon(Icons.card_giftcard_rounded, size: 20),
+              label: Text(context.tr('donations')),
             ),
           if (f.routeEnabled('/about'))
             OutlinedButton.icon(
