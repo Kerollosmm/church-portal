@@ -60,6 +60,7 @@ import 'season_program_panel.dart';
 import 'state_switch.dart';
 import 'unsaved_bar.dart';
 import 'unsaved_guard.dart';
+import 'whatsapp_share_sheet.dart';
 
 /// Picks an image file and returns its bytes (null = cancelled).
 typedef ImageBytesPicker = Future<Uint8List?> Function();
@@ -839,6 +840,22 @@ class DocEditorState extends State<DocEditor> {
       seasonKey: draft.key, startsAt: draft.startsAt, endsAt: draft.endsAt, now: _wsNow(),
       items: _wsProgramDrafts, busy: _saving || _reverting || _actionGuard.isBusy, errorText: _wsProgramError,
       onChanged: (next) => setState(() { _wsProgramManualEdit = true; _wsProgramDrafts = next; _wsProgramError = null; _dirty = _computeDirty; }),
+      onShareWhatsApp: () => showAdminWhatsAppShareSheet(
+        context,
+        features: _liveFeatures,
+        seasonHeader: SeasonWhatsAppHeader(
+          nameAr: draft.nameAr,
+          nameEn: draft.nameEn,
+          startsAt: draft.startsAt,
+          endsAt: draft.endsAt,
+          speakerAr: draft.program.speakerAr,
+          speakerEn: draft.program.speakerEn,
+          topicAr: draft.program.topicAr,
+          topicEn: draft.program.topicEn,
+        ),
+        seasonItems: _wsProgramDrafts,
+        now: _wsNow(),
+      ),
     );
   }
 
@@ -4690,16 +4707,16 @@ class DocEditorState extends State<DocEditor> {
   void _copyWhatsApp() {
     final def = widget.def;
     if (def == null) return;
-    final text = formatAdminWhatsAppMessage(
-      AdminShareItem(
+    showAdminWhatsAppShareSheet(
+      context,
+      features: _liveFeatures,
+      item: AdminShareItem(
         collection: def.name,
         docId: _effectiveDocId,
         data: collect(),
         arabic: context.isAr,
       ),
-      features: _liveFeatures,
     );
-    copyAdminWhatsApp(context, text: text);
   }
 
   void _openPagePreview() {

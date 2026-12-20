@@ -1,9 +1,12 @@
 import 'package:material_ui/material_ui.dart';
 import '../../core/l10n.dart';
 import '../../core/theme.dart';
+import '../../domain/admin_whatsapp.dart';
 import '../../domain/cairo_time.dart';
+import '../../domain/features.dart';
 import '../../domain/season_schedule_templates.dart';
 import 'admin_strings.dart';
+import 'whatsapp_share_sheet.dart';
 
 /// Inline Seasonal Program Manager ("برنامج صلوات الموسم") inside the Season Workspace.
 class SeasonProgramPanel extends StatelessWidget {
@@ -14,10 +17,11 @@ class SeasonProgramPanel extends StatelessWidget {
   final bool busy;
   final String? errorText;
   final ValueChanged<List<SeasonPrayerDraft>> onChanged;
+  final VoidCallback? onShareWhatsApp;
 
   const SeasonProgramPanel({
     super.key, required this.seasonKey, required this.startsAt, required this.endsAt,
-    required this.now, required this.items, required this.onChanged, this.busy = false, this.errorText,
+    required this.now, required this.items, required this.onChanged, this.busy = false, this.errorText, this.onShareWhatsApp,
   });
 
   int get _nextSeed => now.microsecondsSinceEpoch ^ items.length;
@@ -45,11 +49,29 @@ class SeasonProgramPanel extends StatelessWidget {
     );
   }
 
-  Widget _toolbar(BuildContext context) => Wrap(spacing: 8, runSpacing: 8, children: [
-    FilledButton.tonalIcon(key: const Key('sp-holy-week-btn'), style: FilledButton.styleFrom(minimumSize: const Size(48, 48)), icon: const Icon(Icons.auto_awesome_rounded, size: 18), label: Text(context.tr('spHolyWeekBtn')), onPressed: busy ? null : () => _applyWithGuard(context, buildHolyWeekTemplate(HolyWeekConfig(startsAt: startsAt, endsAt: endsAt, fallbackAnchor: now, uidSeed: _nextSeed)))),
-    OutlinedButton.icon(key: const Key('sp-revival-btn'), style: OutlinedButton.styleFrom(minimumSize: const Size(48, 48)), icon: const Icon(Icons.date_range_rounded, size: 18), label: Text(context.tr('spRevivalBtn')), onPressed: busy ? null : () => _triggerRevival(context)),
-    OutlinedButton.icon(key: const Key('sp-add-btn'), style: OutlinedButton.styleFrom(minimumSize: const Size(48, 48)), icon: const Icon(Icons.add_rounded, size: 18), label: Text(context.tr('spAddPrayer')), onPressed: busy ? null : () { final c = CairoTime.calendarDate(startsAt ?? now); onChanged([...items, SeasonPrayerDraft(uid: 'add_$_nextSeed', date: CairoTime.at(c.year, c.month, c.day), start: '18:00', order: (items.length + 1) * 10)]); }),
-  ]);
+  void _openShareSheet(BuildContext context) {
+    if (onShareWhatsApp != null) {
+      onShareWhatsApp!();
+      return;
+    }
+    showAdminWhatsAppShareSheet(
+      context,
+      features: FeatureSettings.defaults,
+      seasonHeader: SeasonWhatsAppHeader(startsAt: startsAt, endsAt: endsAt),
+      seasonItems: items,
+      now: now,
+    );
+  }
+
+  Widget _toolbar(BuildContext context) {
+    final hasVisible = items.any((d) => d.visible);
+    return Wrap(spacing: 8, runSpacing: 8, children: [
+      FilledButton.tonalIcon(key: const Key('sp-holy-week-btn'), style: FilledButton.styleFrom(minimumSize: const Size(48, 48)), icon: const Icon(Icons.auto_awesome_rounded, size: 18), label: Text(context.tr('spHolyWeekBtn')), onPressed: busy ? null : () => _applyWithGuard(context, buildHolyWeekTemplate(HolyWeekConfig(startsAt: startsAt, endsAt: endsAt, fallbackAnchor: now, uidSeed: _nextSeed)))),
+      OutlinedButton.icon(key: const Key('sp-revival-btn'), style: OutlinedButton.styleFrom(minimumSize: const Size(48, 48)), icon: const Icon(Icons.date_range_rounded, size: 18), label: Text(context.tr('spRevivalBtn')), onPressed: busy ? null : () => _triggerRevival(context)),
+      OutlinedButton.icon(key: const Key('sp-add-btn'), style: OutlinedButton.styleFrom(minimumSize: const Size(48, 48)), icon: const Icon(Icons.add_rounded, size: 18), label: Text(context.tr('spAddPrayer')), onPressed: busy ? null : () { final c = CairoTime.calendarDate(startsAt ?? now); onChanged([...items, SeasonPrayerDraft(uid: 'add_$_nextSeed', date: CairoTime.at(c.year, c.month, c.day), start: '18:00', order: (items.length + 1) * 10)]); }),
+      OutlinedButton.icon(key: const Key('sp-share-wa-btn'), style: OutlinedButton.styleFrom(minimumSize: const Size(48, 48)), icon: const Icon(Icons.share_outlined, size: 18), label: Text(context.tr('spShareWhatsApp')), onPressed: busy || !hasVisible ? null : () => _openShareSheet(context)),
+    ]);
+  }
 
   Widget _banner(BuildContext context, Key key, String text, Color color) => Container(
     key: key, margin: const EdgeInsets.only(top: 10), padding: const EdgeInsets.all(10),

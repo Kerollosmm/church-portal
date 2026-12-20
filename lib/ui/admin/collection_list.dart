@@ -33,6 +33,7 @@ import 'doc_editor.dart';
 import 'freshness_stamp.dart';
 import 'pending_delete.dart';
 import 'schedule_date_preview.dart';
+import 'whatsapp_share_sheet.dart';
 import 'screen_header.dart';
 import 'unsaved_guard.dart';
 
@@ -2063,16 +2064,16 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
                     CopyWhatsAppButton(
                       key: ValueKey('copy-wa-${d.id}'),
                       onPressed: () {
-                        final text = formatAdminWhatsAppMessage(
-                          AdminShareItem(
+                        showAdminWhatsAppShareSheet(
+                          context,
+                          features: _features,
+                          item: AdminShareItem(
                             collection: def.name,
                             docId: d.id,
                             data: d.data,
                             arabic: context.isAr,
                           ),
-                          features: _features,
                         );
-                        copyAdminWhatsApp(context, text: text);
                       },
                     ),
                   if (duplicatableCollections.contains(def.name))
