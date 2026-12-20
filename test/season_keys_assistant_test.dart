@@ -336,7 +336,7 @@ void main() {
       expect(PresetRequest.defaultsFor('pascha'), {PresetOption.replaceRegular});
       expect(PresetRequest.defaultsFor('nayrouz'), isEmpty);
       expect(PresetRequest.defaultsFor('revival_moses'), isEmpty);
-      expect(PresetRequest.defaultsFor('marian'), isEmpty);
+      expect(PresetRequest.defaultsFor('marian'), {PresetOption.weddingOff});
     });
   });
 

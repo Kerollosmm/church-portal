@@ -1,3 +1,4 @@
+import 'booking_policy.dart';
 import 'cairo_time.dart';
 import 'models.dart';
 import 'contact_categories.dart';
@@ -166,6 +167,9 @@ enum ContactError {
   /// Booking: a preferred date, today or later.
   dateInvalid,
 
+  /// Wedding booking: chosen date falls on a Coptic fast or fasting Wed/Fri.
+  weddingDateForbidden,
+
   /// Booking: a preferred 24-hour time (HH:MM).
   timeInvalid,
 
@@ -208,6 +212,10 @@ class ContactFormInput {
   /// [nowTime] when either is omitted.
   final DateTime? now;
 
+  /// Optional active admin-configured seasons used alongside the Coptic fasting
+  /// calendar when validating wedding booking dates.
+  final List<Season> activeSeasons;
+
   const ContactFormInput({
     required this.name,
     this.phone = '',
@@ -223,6 +231,7 @@ class ContactFormInput {
     this.today = '',
     this.nowTime = '',
     this.now,
+    this.activeSeasons = const [],
   });
 }
 
@@ -281,6 +290,9 @@ void _validateBookingFields(
   final dateOk = isValidIsoDate(d) && (today.isEmpty || d.compareTo(today) >= 0);
   if (!dateOk) {
     errors[ContactField.date] = ContactError.dateInvalid;
+  } else if (extra['bookingType'] == ContactSettings.weddingSubtype &&
+      weddingBlockedFastOn(DateTime.parse(d), activeSeasons: input.activeSeasons) != null) {
+    errors[ContactField.date] = ContactError.weddingDateForbidden;
   } else {
     extra['preferredDate'] = d;
   }

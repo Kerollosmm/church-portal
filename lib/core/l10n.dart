@@ -455,6 +455,18 @@ const Map<String, List<String>> _strings = {
   'errPhoneRequired': ['رقم الموبايل مطلوب لطلب الحجز', 'A mobile number is required for a booking request'],
   'errSubtype': ['اختر نوع المناسبة', 'Choose the occasion'],
   'errDate': ['اختر تاريخًا صحيحًا من اليوم فصاعدًا', 'Choose a valid date from today on'],
+  'errWeddingDateForbidden': [
+    'لا تُعقد الأكاليل والأفراح في هذا التاريخ ({reason})؛ يُرجى اختيار يوم آخر.',
+    'Weddings are not held on this date ({reason}); please choose another day.',
+  ],
+  'errWeddingDateForbiddenGeneric': [
+    'لا تُعقد الأكاليل والأفراح في أيام الأصوام أو الأربعاء والجمعة؛ يُرجى اختيار يوم آخر.',
+    'Weddings are not held during fasts or on Wednesdays and Fridays; please choose another day.',
+  ],
+  'weddingDatePolicyNote': [
+    'لا تُعقد الأكاليل والأفراح أيام الأربعاء والجمعة أو خلال فترات الأصوام (ما عدا أيام الخماسين المقدسة وعيدَي الميلاد والغطاس).',
+    'Weddings are not held on Wednesdays, Fridays, or during Coptic fasting seasons (except during the Holy Fifty Days, Nativity, and Epiphany).',
+  ],
   'errTime': ['اختر الوقت المفضل', 'Choose a preferred time'],
   'errTimePast': ['اختر وقتًا لاحقًا للوقت الحالي', 'Choose a time later than now'],
   'errDeceasedName': ['اسم المنتقل من ٢ إلى ٨٠ حرفًا', 'Deceased name must be 2–80 characters'],

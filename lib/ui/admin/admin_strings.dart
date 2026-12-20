@@ -898,6 +898,10 @@ const Map<String, List<String>> adminStrings = {
     'لا يمكن حذف هذا النوع لأنه يحتوي على مناسبة الفرح أو العزاء الأساسية (قفل الأصوام وبيانات العزاء).',
     'Cannot delete this category while it contains the built-in wedding or condolence occasion (seasonal lockouts and condolence details).',
   ],
+  'protectedCategoryVisibilityLocked': [
+    'لا يمكن إخفاء هذا النوع لأن طلبات العزاء يجب أن تبقى متاحة دائمًا في كل المواسم.',
+    'This category cannot be hidden because condolence bookings must remain available in every season.',
+  ],
   'confirmDeleteBookingSubtype': [
     'هل تريد حذف نوع المناسبة «{name}»؟ بعد الحفظ سيتم إيقاف هذا المفتاح نهائيًا ولن يُعاد استخدامه، وستظهر الحجوزات السابقة باسم «مناسبة محذوفة».',
     'Remove occasion "{name}"? Once saved, this occasion key is permanently retired and cannot be reused; earlier bookings will show "Deleted occasion".',
