@@ -514,7 +514,7 @@ void main() {
   testWidgets('seal tab: new seal on a gold ring with a soft shadow', (tester) async {
     await tester.pumpWidget(const MaterialApp(home: Scaffold(body: Center(child: SealTab()))));
     final img = tester.widget<Image>(find.descendant(of: find.byType(SealTab), matching: find.byType(Image)));
-    expect((img.image as AssetImage).assetName, 'assets/branding/seal.png');
+    expect(_assetName(img.image), 'assets/branding/seal.png');
     final ring = tester
         .widgetList<Container>(find.descendant(of: find.byType(SealTab), matching: find.byType(Container)))
         .map((c) => c.decoration)

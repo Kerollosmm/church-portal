@@ -1281,6 +1281,7 @@ class _FooterState extends ConsumerState<Footer> {
                   wide ? ArtAssets.heroWide : ArtAssets.heroWideSmall,
                   fit: BoxFit.cover,
                   alignment: const Alignment(0, 0.75),
+                  cacheWidth: heroCacheWidth(context, wide ? ArtAssets.heroWide : ArtAssets.heroWideSmall),
                 ),
               ),
             ),

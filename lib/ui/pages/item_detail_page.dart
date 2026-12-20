@@ -478,7 +478,14 @@ class _DetailView extends ConsumerWidget {
           label: e.title,
           placeholder: painting == null
               ? const HaloCrossFill()
-              : ExcludeSemantics(child: Image.asset(painting, fit: BoxFit.cover, alignment: kPortraitAlignment)),
+              : ExcludeSemantics(
+                  child: Image.asset(
+                    painting,
+                    fit: BoxFit.cover,
+                    alignment: kPortraitAlignment,
+                    cacheWidth: slotCacheWidth(context, painting, size),
+                  ),
+                ),
         ),
       ),
     );

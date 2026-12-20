@@ -85,6 +85,7 @@ class _MediaPickerDialogState extends State<MediaPickerDialog> {
         final page = await widget.media.listPage(
           limit: widget.pageSize,
           startAfterId: cursor,
+          decodePreviews: false,
         );
         for (final item in page.items) {
           if (!isSelectableInMediaPicker(item, now)) continue;
@@ -228,6 +229,7 @@ class _MediaPickerDialogState extends State<MediaPickerDialog> {
                       child: _MediaPickerTile(
                         item: item,
                         loader: widget.media.load,
+                        tileWidth: tileWidth,
                         atRefLimit: item.hasExplicitRefs &&
                             item.refCount >= MediaLimits.maxRefs &&
                             (widget.currentDocPath == null || !item.refs!.contains(widget.currentDocPath)),
@@ -279,18 +281,21 @@ class _MediaPickerDialogState extends State<MediaPickerDialog> {
 class _MediaPickerTile extends StatelessWidget {
   final MediaListItem item;
   final MediaLoader loader;
+  final double tileWidth;
   final bool atRefLimit;
   final VoidCallback onTap;
 
   const _MediaPickerTile({
     required this.item,
     required this.loader,
+    required this.tileWidth,
     required this.atRefLimit,
     required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
+    final thumbCache = (tileWidth * MediaQuery.devicePixelRatioOf(context)).round().clamp(1, 720);
     final kb = (item.bytes / 1000).clamp(0, 999999).toStringAsFixed(0);
     final sizeText = (item.w != null && item.h != null)
         ? context.tr('imageSize', {'w': '${item.w}', 'h': '${item.h}', 'kb': kb})
@@ -321,6 +326,7 @@ class _MediaPickerTile extends StatelessWidget {
                     image: MediaImage.inline(item.id, w: item.w, h: item.h),
                     loader: loader,
                     fit: BoxFit.cover,
+                    coverCacheSize: thumbCache,
                     placeholder: Center(child: Icon(Icons.image_outlined, color: context.pal.muted)),
                   ),
                 ),
