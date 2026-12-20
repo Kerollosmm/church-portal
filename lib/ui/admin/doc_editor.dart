@@ -20,6 +20,7 @@ import '../../domain/assistant_settings.dart'
         countNonEmptyLines,
         formatAssistantInstructions,
         parseAssistantInstructions;
+import '../../domain/bidi.dart' show stripBidiMarks;
 import '../../domain/cairo_time.dart';
 import '../../domain/custom_content.dart'
     show BlockTypes, CustomPage, ListStyles, PageBlock, PageDonationData, PagePlacements, listBlockMaxItems;
@@ -1161,7 +1162,6 @@ class DocEditorState extends State<DocEditor> {
           out[f.key] = [for (final g in _gallery[f.key]!) g.collect()];
         case FieldType.text:
         case FieldType.multiline:
-        case FieldType.looseDate:
         case FieldType.url:
           out[f.key] = _text[f.key]!.text.trim();
         case FieldType.time:
@@ -2673,7 +2673,7 @@ class DocEditorState extends State<DocEditor> {
       return;
     }
     final cur = parseFieldDateTime(c.text);
-    final hasExplicitTime = dateTimeRe.firstMatch(normalizeDigits(c.text.trim())) != null;
+    final hasExplicitTime = isValidDateTime(c.text);
     final initial = cur == null ? DateTime(now.year, now.month, now.day) : DateTime(cur.$1, cur.$2, cur.$3);
     final first = DateTime(2000), last = DateTime(2100, 12, 31);
     final d = await showDatePicker(
@@ -2730,8 +2730,8 @@ class DocEditorState extends State<DocEditor> {
       return t == null ? null : time(t.$1, t.$2);
     }
     if (f.type != FieldType.dateTime) return null;
-    final d = parseFieldDateTime(raw);
-    if (d == null || dateTimeRe.firstMatch(normalizeDigits(raw.trim())) == null) return null;
+    final d = parseFlexibleDateTime(raw);
+    if (d == null) return null;
     return '${formatDate(DateTime(d.$1, d.$2, d.$3), arabic: ar)}${ar ? '، ' : ', '}${time(d.$4, d.$5)}';
   }
 
@@ -5202,17 +5202,18 @@ class _Row {
               FieldType.phone => normalizePhoneInput(text[f.key]!.text.trim()),
               FieldType.time => parseFieldValue(f, text[f.key]!.text),
               FieldType.date => () {
-                  final raw = normalizeDigits(text[f.key]!.text.trim());
+                  final raw = normalizeDigits(stripBidiMarks(text[f.key]!.text)).trim();
                   final d = parseFieldDateTime(raw);
                   return d == null ? raw : formatPickedDate(d.$1, d.$2, d.$3);
                 }(),
               FieldType.dateTime => () {
-                  final raw = normalizeDigits(text[f.key]!.text.trim());
-                  final d = parseFieldDateTime(raw);
-                  return d == null || dateTimeRe.firstMatch(raw) == null
+                  final raw = normalizeDigits(stripBidiMarks(text[f.key]!.text)).trim();
+                  final d = parseFlexibleDateTime(raw);
+                  return d == null
                       ? raw
                       : formatPickedDateTime(DateTime.utc(d.$1, d.$2, d.$3, d.$4, d.$5));
                 }(),
+              FieldType.looseDate => normalizeDigits(stripBidiMarks(text[f.key]!.text)).trim(),
               _ => text[f.key]!.text.trim(),
             };
     }

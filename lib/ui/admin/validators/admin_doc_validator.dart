@@ -1,7 +1,9 @@
 // Document-level cross-field validation and season overlap checks for admin saves.
 import '../../../data/admin_repository.dart' show AdminDoc;
 import '../../../domain/assistant_settings.dart' show AssistantLimits;
+import '../../../domain/bidi.dart' show stripBidiMarks;
 import '../../../domain/cairo_time.dart';
+import '../../../domain/rules.dart' show normalizeDigits;
 import '../../../domain/donations.dart' show validateDonationMethods;
 import '../../../domain/models.dart' show Season, isSoftDeleted, parseDate;
 import 'admin_block_validators.dart';
@@ -162,9 +164,9 @@ String? _validateSeasonReplaceDates(Object? replaceDates, DateTime? startsAt, Da
 }
 
 DateTime? _parseCalendarDay(String trimmed) {
-  if (!isValidDate(trimmed)) return null;
-  final m = dateRe.firstMatch(trimmed)!;
-  return DateTime(int.parse(m[1]!), int.parse(m[2]!), int.parse(m[3]!));
+  final d = parseFieldDateTime(trimmed);
+  if (d == null) return null;
+  return DateTime(d.$1, d.$2, d.$3);
 }
 
 String? _validateSeasonActiveKey(Map<String, dynamic> data, List<AdminDoc> existingDocs, String? docId) {
@@ -193,6 +195,7 @@ String? _validateReminderDefaultLead(Map<String, dynamic> data) {
 final _isoDateTimeRe = RegExp(
   r'^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?$',
 );
+final _dmyBoundaryDateRe = RegExp(r'^\d{1,2}([/-])\d{1,2}\1\d{4}$');
 
 ({DateTime? date, bool malformed}) _parseSeasonBoundary(Object? value) {
   if (value == null) return (date: null, malformed: false);
@@ -201,12 +204,22 @@ final _isoDateTimeRe = RegExp(
   if (value is String) {
     final trimmed = value.trim();
     if (trimmed.isEmpty) return (date: null, malformed: false);
-    final fieldDt = parseFieldDateTime(trimmed);
-    if (fieldDt != null) {
+    final dt = parseFlexibleDateTime(trimmed);
+    if (dt != null) {
       return (
-        date: CairoTime.at(fieldDt.$1, fieldDt.$2, fieldDt.$3, fieldDt.$4 * 60 + fieldDt.$5).toUtc(),
+        date: CairoTime.at(dt.$1, dt.$2, dt.$3, dt.$4 * 60 + dt.$5).toUtc(),
         malformed: false,
       );
+    }
+    final norm = normalizeDigits(stripBidiMarks(trimmed)).trim();
+    if (dateRe.hasMatch(norm) || _dmyBoundaryDateRe.hasMatch(norm)) {
+      final fieldDt = parseFieldDateTime(norm);
+      if (fieldDt != null) {
+        return (
+          date: CairoTime.at(fieldDt.$1, fieldDt.$2, fieldDt.$3, 0).toUtc(),
+          malformed: false,
+        );
+      }
     }
     final m = _isoDateTimeRe.firstMatch(trimmed);
     if (m != null &&

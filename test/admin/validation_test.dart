@@ -236,13 +236,22 @@ void _testTimeDatesAndLooseDates() {
     (testField(FieldType.time), '06:30', null),
     (testField(FieldType.time), '6:30', null),
     (testField(FieldType.time), '٠٩:٣٠', null),
+    (testField(FieldType.time), '\u200F٠٩:٣٠\u200E', null),
     (testField(FieldType.time), '24:00', 'invalidTime'),
     (testField(FieldType.time), '25:00', 'invalidTime'),
     (testField(FieldType.date), '2027-02-30', 'invalidDate'),
     (testField(FieldType.date), '2027-01-06', null),
     (testField(FieldType.date), '٢٠٢٧-٠١-٠٦', null),
+    (testField(FieldType.date), '15/04/2026', null),
+    (testField(FieldType.date), '\u200F١٥/٠٤/٢٠٢٦', null),
+    (testField(FieldType.date), '29/02/2025', 'invalidDate'),
     (testField(FieldType.dateTime), '2027-01-06 20:00', null),
     (testField(FieldType.dateTime), '٢٠٢٧-٠١-٠٦ ٢٠:٠٠', null),
+    (testField(FieldType.dateTime), '\u200E١٥/٠٤/٢٠٢٦ ١٩:٣٠', null),
+    (testField(FieldType.dateTime), '15/04/2026 19:30', null),
+    (testField(FieldType.dateTime), '15/04/2026', 'invalidDate'),
+    (testField(FieldType.dateTime), '2026-04-15', 'invalidDate'),
+    (testField(FieldType.dateTime), '2027-01-06 24:00', 'invalidDate'),
     (testField(FieldType.dateTime), '2027-01-06 25:00', 'invalidDate'),
   ];
   for (final (field, value, expected) in cases) {
@@ -250,12 +259,31 @@ void _testTimeDatesAndLooseDates() {
   }
   expect(parseFieldValue(testField(FieldType.time), '6:30'), '06:30');
   expect(parseFieldValue(testField(FieldType.time), '٠٩:٣٠'), '09:30');
-  for (final ok in ['1998', '1998-03', '1998-03-21']) {
+  expect(
+    parseFieldValue(testField(FieldType.date), '\u200F١٥/٠٤/٢٠٢٦'),
+    CairoTime.at(2026, 4, 15, 0).toUtc(),
+  );
+  expect(
+    parseFieldValue(testField(FieldType.dateTime), '\u200E١٥/٠٤/٢٠٢٦ ١٩:٣٠'),
+    CairoTime.at(2026, 4, 15, 19 * 60 + 30).toUtc(),
+  );
+  expect(parseFieldValue(testField(FieldType.dateTime), '15/04/2026'), isNull);
+  for (final ok in ['1998', '1998-03', '1998-03-21', '١٩٩٨', '١٩٩٨-٠٣', '\u200F١٩٩٨-٠٣-٢١\u200E']) {
     expect(validateFieldValue(testField(FieldType.looseDate), ok), isNull, reason: ok);
   }
-  for (final bad in ['98', '1998-13', '1998-02-30', '21/03/1998']) {
+  expect(parseFieldValue(testField(FieldType.looseDate), '١٩٩٨'), '1998');
+  expect(parseFieldValue(testField(FieldType.looseDate), '١٩٩٨-٠٣'), '1998-03');
+  expect(parseFieldValue(testField(FieldType.looseDate), '\u200F١٩٩٨-٠٣-٢١\u200E'), '1998-03-21');
+  for (final bad in ['98', '1998-13', '1998-02-30', '21/03/1998', '٢١/٠٣/١٩٩٨', '٢٠٢٥-٠٢-٢٩']) {
     expect(validateFieldValue(testField(FieldType.looseDate), bad), 'invalidDate', reason: bad);
   }
+  const ordDef = FieldDef('k', 'ك', 'k', FieldType.objectList, rowNotBefore: MapEntry('end', 'start'));
+  expect(validateRowOrder(ordDef, {'start': '10/05/2026', 'end': '09/06/2026'}), isNull);
+  expect(validateRowOrder(ordDef, {'start': '10/05/2026', 'end': '09/05/2026'}), 'endDateBeforeStart');
+  expect(
+    validateRowOrder(ordDef, {'start': '\u200F١٠/٠٥/٢٠٢٦', 'end': '\u200E٠٩/٠٥/٢٠٢٦'}),
+    'endDateBeforeStart',
+  );
 }
 
 void _testNumericRanges() {
