@@ -4,6 +4,7 @@
 import 'dart:async';
 import 'dart:math';
 
+import 'package:church_portal/data/app_check_loader.dart';
 import 'package:church_portal/data/app_check_providers.dart';
 import 'package:church_portal/data/assistant_model_io.dart';
 import 'package:church_portal/data/assistant_usage_store.dart';
@@ -877,6 +878,47 @@ void main() {
       expect(p.activate, isTrue);
       expect(p.android, isA<AndroidPlayIntegrityProvider>());
       expect(p.apple, isA<AppleAppAttestWithDeviceCheckFallbackProvider>());
+    });
+
+    test('app_check_loader single-flight deduplicates, resets on failure/timeout, and appends ?retry=N', () async {
+      resetAppCheckLoaderForTesting();
+      addTearDown(resetAppCheckLoaderForTesting);
+
+      const base = 'https://www.gstatic.com/firebasejs/13.1.0/firebase-app-check.js';
+      expect(appCheckScriptUrlForAttempt(base, 0), base);
+      expect(appCheckScriptUrlForAttempt(base, 1), '$base?retry=1');
+      expect(appCheckScriptUrlForAttempt('$base?v=1', 2), '$base?v=1&retry=2');
+
+      var calls = 0;
+      final gate = Completer<void>();
+      Future<void> loader() {
+        calls++;
+        return calls == 1 ? gate.future : Future<void>.value();
+      }
+
+      final first = ensureFirebaseAppCheckLoaded(loader: loader);
+      final second = ensureFirebaseAppCheckLoaded(loader: loader);
+      expect(identical(first, second), isTrue);
+      expect(calls, 1);
+
+      gate.completeError(StateError('network error'));
+      await expectLater(first, throwsA(isA<StateError>()));
+      await expectLater(second, throwsA(isA<StateError>()));
+
+      // Failed attempt cleared cache so subsequent retry succeeds.
+      await ensureFirebaseAppCheckLoaded(loader: loader);
+      expect(calls, 2);
+
+      // Completed attempt stays cached.
+      await ensureFirebaseAppCheckLoaded(loader: loader);
+      expect(calls, 2);
+
+      // Web loader uses dynamic importModule and binds globalContext['firebase_app_check'].
+      final webLoader = File('lib/data/app_check_loader_web.dart').readAsStringSync();
+      expect(webLoader, contains('importModule('));
+      expect(webLoader, contains('firebase-app-check.js'));
+      expect(webLoader, contains("globalContext['firebase_app_check'] ??= module"));
+      expect(webLoader, isNot(contains('injectSrcScript')));
     });
   });
 

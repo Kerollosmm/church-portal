@@ -5,11 +5,12 @@ The `web` component package provides the web application host shell, Progressive
 
 ## Interface
 - **HTML Shell & Bootstrap Scripts:**
-  - `[web/boot_font.js]`: Deduplicated single fetch for `Lalezar-Regular.ttf` shared between splash `<h1>` (`FontFace`) and CanvasKit.
+  - `[web/boot_font.js]`: External head script performing parallel single-fetch handoffs for `Lalezar-Regular.ttf` (with `FontFace` registration for `#splash`) and `IBMPlexSansArabic-Regular.ttf`.
+  - `[web/boot_preload.js]`: External head script reading `<meta name="app-boot-assets">` to preload only the active Flutter web engine assets (Skwasm/Wasm or CanvasKit/JS).
   - `[web/boot_prefs.js]` (`#boot-prefs`): External startup script running synchronously after `<title>`, determining initial language from `?lang=` or `localStorage.church_portal_lang`, clearing cached `FlutterFire-*-recaptcha` tokens to maintain lazy App Check activation (ADR-037), and capturing `beforeinstallprompt` / `appinstalled` events (ADR-057).
-  - `[web/boot_splash.js]` (`splashDone`, `splashFailed`, `Intl.v8BreakIterator` shim): External boot script managing splash screen fade-out (`app-content-ready` / 9s cap after `flutter-first-frame`), 30s failure fallback with CSP-safe click listeners, custom `Intl.Segmenter` UAX #14 shim, and `window.flutterfire_ignore_scripts`.
+  - `[web/boot_splash.js]` (`splashDone`, `splashFailed`, `Intl.v8BreakIterator` shim): Deferred external boot script running strictly before `flutter_bootstrap.js`, managing splash screen fade-out (`app-content-ready` / 9s cap after `flutter-first-frame`), 30s failure fallback with CSP-safe click listeners, custom UAX #14 line-break shim, `window.flutterfire_ignore_scripts` (`messaging`, `auth`, `app_check`), and a deferred App Check `Storage.prototype.getItem` guard until `window.firebase_app_check` is loaded.
   - `[web/cf_analytics.js]` (`#cf-web-analytics`): External Cloudflare Web Analytics loader reading the build-injected token from `<meta name="cf-web-analytics-token">`.
-  - `[web/pwa_update.js]` (`#pwa-update-toast`): Deferred external update detector polling `/version.json` on visibility resume (60s throttle) and 15-minute intervals plus listening to Flutter's root service worker `updatefound`/`controllerchange` events to render a bottom-docked RTL/LTR reload toast.
+  - `[web/pwa_update.js]` (`#pwa-update-toast`): Deferred external update detector gated on `app-content-ready` (with a 12s fallback timer after `flutter-first-frame` and `window.__appCommit` baseline seeding) polling `/version.json` on visibility resume (60s throttle) and 15-minute intervals plus listening to Flutter's root service worker `updatefound`/`controllerchange` events to render a bottom-docked RTL/LTR reload toast.
   - `[web/index.html:JSON-LD Schema]`: Structured schema.org `Church` metadata specifying verified coordinates, parish contact phone, social channels, and address.
 - **Push Notification & Service Worker Bridges:**
   - `[web/push_client.js:window.__churchPortalPush]`: Push notification bridge object exposed on `window`:

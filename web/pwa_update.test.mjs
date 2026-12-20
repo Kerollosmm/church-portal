@@ -138,6 +138,7 @@ function createSandbox(options = {}) {
 
   const window = {
     __appContentReady: options.appContentReady ?? false,
+    ...(options.appCommit !== undefined ? { __appCommit: options.appCommit } : {}),
     addEventListener(type, fn) {
       if (!windowListeners.has(type)) windowListeners.set(type, []);
       windowListeners.get(type).push(fn);
@@ -370,6 +371,7 @@ describe('web/pwa_update.js external update detector and toast', () => {
       fetch: async () => ({ ok: true, async json() { return { commit }; } }),
     });
 
+    // flutter-first-frame must NOT fetch /version.json immediately; it arms a 12s fallback timer.
     sim.fireWindowEvent('flutter-first-frame');
     await flushMicrotasks();
     assert.equal(sim.fetchCalls.length, 0, 'flutter-first-frame must wait for app-content-ready or 12s fallback');
@@ -418,6 +420,45 @@ describe('web/pwa_update.js external update detector and toast', () => {
     assert.equal(sim.fetchCalls.length, 1);
   });
 
+  test('detects a release deployed between first frame and delayed start using window.__appCommit baseline', async () => {
+    const sim = createSandbox({
+      appCommit: 'release-a',
+      noServiceWorker: true,
+      fetch: async () => ({ ok: true, async json() { return { commit: 'release-b' }; } }),
+    });
+
+    sim.fireWindowEvent('flutter-first-frame');
+    await flushMicrotasks();
+    assert.equal(sim.fetchCalls.length, 0, 'network fetch remains deferred until content-ready or fallback timer');
+
+    // Release B ships before app-content-ready fires; delayed check compares against release-a.
+    sim.fireWindowEvent('app-content-ready');
+    await flushMicrotasks();
+
+    assert.equal(sim.fetchCalls.length, 1);
+    assert.ok(sim.getToast(), 'must show update toast when delayed check sees a newer commit than window.__appCommit');
+  });
+
+  test('stays silent on first delayed check when window.__appCommit matches /version.json, then detects later deploy', async () => {
+    let commit = 'release-a';
+    const sim = createSandbox({
+      appCommit: 'release-a',
+      noServiceWorker: true,
+      fetch: async () => ({ ok: true, async json() { return { commit }; } }),
+    });
+
+    sim.fireWindowEvent('app-content-ready');
+    await flushMicrotasks();
+    assert.equal(sim.fetchCalls.length, 1);
+    assert.equal(sim.getToast(), null, 'matching running commit must not show update toast');
+
+    commit = 'release-b';
+    sim.advanceTime(60_000);
+    sim.setVisibility('visible');
+    await flushMicrotasks();
+    assert.equal(sim.fetchCalls.length, 2);
+    assert.ok(sim.getToast(), 'subsequent deploy must trigger update toast');
+  });
   test('polls every 15 minutes only while document is visible', async () => {
     let commit = 'commit-1';
     const sim = createSandbox({

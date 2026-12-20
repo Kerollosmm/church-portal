@@ -563,6 +563,12 @@
     }
   }
 
+  function readRunningBuildCommit() {
+    if (typeof window === 'undefined' || typeof window.__appCommit !== 'string') return null;
+    var commit = window.__appCommit.trim();
+    return commit.length > 0 ? commit : null;
+  }
+
   function onFirstFrameFallback() {
     if (started || startFallbackTimer !== null) return;
     if (typeof setTimeout !== 'function') return;
@@ -574,7 +580,12 @@
     started = true;
     clearStartFallbackTimer();
 
-    void checkVersion(true);
+    var runningCommit = readRunningBuildCommit();
+    if (runningCommit !== null) {
+      baselineCommit = runningCommit;
+    }
+
+    void checkVersion(baselineCommit === null);
     attachServiceWorker();
 
     if (typeof document.addEventListener === 'function') {

@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'app.dart';
+import 'config/app_config.dart';
 import 'core/connectivity_env.dart';
 import 'core/content_ready.dart';
 import 'core/install_env.dart';
@@ -68,6 +69,7 @@ Future<void> main() => ErrorReporting.run(_start);
 
 Future<void> _start() async {
   WidgetsFlutterBinding.ensureInitialized();
+  ContentReady.publishBuildCommit(AppConfig.gitSha);
   unawaited(scheduleWebSemantics());
   usePathUrlStrategy(); // clean URLs (/mass-schedule) — Hosting rewrites to index.html
   // Fonts are bundled (assets/fonts, SIL OFL 1.1): no runtime font fetch.
