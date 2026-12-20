@@ -19,28 +19,34 @@ void _registerTimeNormalizationTests() {
 
 void _registerHolyWeekTests() {
   group('buildHolyWeekTemplate', () {
-    test('generates canonical 10-row Coptic Holy Week sequence inside [startsAt, endsAt]', () {
-      final start = CairoTime.at(2027, 4, 25, 4); // Palm Sunday
-      final end = CairoTime.at(2027, 5, 1, 22); // Bright Saturday
+    test('generates complete 13-row Coptic Pascha sequence across Egypt spring DST boundary', () {
+      final start = CairoTime.at(2027, 4, 25, 4); // Palm Sunday (before Apr 30 spring DST)
+      final end = CairoTime.at(2027, 5, 1, 22); // Bright Saturday (after Apr 30 spring DST)
       final rows = buildHolyWeekTemplate(HolyWeekConfig(startsAt: start, endsAt: end, placeAr: 'الكنيسة الكبرى'));
 
-      expect(rows, hasLength(10));
+      expect(rows, hasLength(13));
       expect(
         {
-          'first': (rows.first.nameAr, rows.first.date),
-          'monMorning': rows[1].nameAr.contains('البصخة الصباحية'),
-          'monEvening': rows[2].nameAr.contains('البصخة المسائية'),
-          'thursday': (rows[7].nameAr, rows[7].date),
-          'friday': (rows[8].nameAr, rows[8].date),
-          'saturday': (rows[9].nameAr, rows[9].date),
+          'palmSunday': (rows[0].nameAr, rows[0].date),
+          'generalFuneral': (rows[1].nameAr, rows[1].date),
+          'monMorning': rows[2].nameAr.contains('البصخة الصباحية'),
+          'monEvening': rows[3].nameAr.contains('البصخة المسائية'),
+          'lakkan': (rows[8].nameAr.contains('صلاة اللقان'), rows[8].date),
+          'thursday': (rows[9].nameAr, rows[9].date),
+          'friday': (rows[10].nameAr, rows[10].date),
+          'abuGhalamsees': (rows[11].nameAr.contains('أبو غلمسيس'), rows[11].date),
+          'easterEve': (rows[12].nameAr, rows[12].date),
         },
         {
-          'first': ('أحد الشعانين', CairoTime.at(2027, 4, 25)),
+          'palmSunday': ('أحد الشعانين', CairoTime.at(2027, 4, 25)),
+          'generalFuneral': ('الجناز العام', CairoTime.at(2027, 4, 25)),
           'monMorning': true,
           'monEvening': true,
+          'lakkan': (true, CairoTime.at(2027, 4, 29)),
           'thursday': ('خميس العهد', CairoTime.at(2027, 4, 29)),
           'friday': ('الجمعة العظيمة', CairoTime.at(2027, 4, 30)),
-          'saturday': ('سبت النور', CairoTime.at(2027, 5, 1)),
+          'abuGhalamsees': (true, CairoTime.at(2027, 5, 1)),
+          'easterEve': ('قداس عيد القيامة', CairoTime.at(2027, 5, 1)),
         },
       );
       expect(
@@ -51,7 +57,7 @@ void _registerHolyWeekTests() {
           'validation': validateSeasonProgram(rows),
         },
         {
-          'orders': [10, 20, 30, 40, 50, 60, 70, 80, 90, 100],
+          'orders': [for (var i = 1; i <= 13; i++) i * 10],
           'places': {'الكنيسة الكبرى'},
           'inWindow': true,
           'validation': null,
@@ -64,6 +70,102 @@ void _registerHolyWeekTests() {
       final end = CairoTime.at(2027, 4, 28);
       final rows = buildHolyWeekTemplate(HolyWeekConfig(startsAt: start, endsAt: end));
       expect(rows.every((r) => !r.date!.isAfter(end)), isTrue);
+    });
+  });
+}
+
+void _registerKiahkAndJonahTests() {
+  group('buildKiahkVigilsTemplate', () {
+    test('generates paired Saturday-night vigils and Sunday dawn liturgies across Cairo range', () {
+      final rows = buildKiahkVigilsTemplate(SeasonTemplateConfig(
+        startsAt: CairoTime.at(2026, 12, 10),
+        endsAt: CairoTime.at(2027, 1, 6),
+        placeAr: 'الكنيسة الكبرى',
+      ));
+      // Saturdays in [2026-12-10, 2027-01-06]: Dec 12, Dec 19, Dec 26, Jan 2 -> 4 pairs = 8 rows.
+      expect(
+        {
+          'count': rows.length,
+          'firstPair': [(rows[0].nameAr, rows[0].date, rows[0].type), (rows[1].nameAr, rows[1].date, rows[1].type)],
+          'lastPair': [(rows[6].nameAr, rows[6].date), (rows[7].nameAr, rows[7].date)],
+          'validation': validateSeasonProgram(rows),
+        },
+        {
+          'count': 8,
+          'firstPair': [
+            ('سهرات تسبحة كيهك', CairoTime.at(2026, 12, 12), 'praise'),
+            ('قداس فجر الأحد', CairoTime.at(2026, 12, 13), 'mass'),
+          ],
+          'lastPair': [
+            ('سهرات تسبحة كيهك', CairoTime.at(2027, 1, 2)),
+            ('قداس فجر الأحد', CairoTime.at(2027, 1, 3)),
+          ],
+          'validation': null,
+        },
+      );
+    });
+
+    test('returns empty list when range has no Saturday or is inverted', () {
+      final noSat = buildKiahkVigilsTemplate(SeasonTemplateConfig(
+        startsAt: CairoTime.at(2026, 12, 14), // Monday
+        endsAt: CairoTime.at(2026, 12, 16), // Wednesday
+      ));
+      final inverted = buildKiahkVigilsTemplate(SeasonTemplateConfig(
+        startsAt: CairoTime.at(2026, 12, 20),
+        endsAt: CairoTime.at(2026, 12, 10),
+      ));
+      expect((noSat.isEmpty, inverted.isEmpty), (true, true));
+    });
+  });
+
+  group('buildJonahFastTemplate', () {
+    test('generates Mon-Wed afternoon liturgies and Thu Passover anchored in Cairo time', () {
+      final rows = buildJonahFastTemplate(SeasonTemplateConfig(
+        startsAt: CairoTime.at(2027, 2, 22, 6), // Monday
+        endsAt: CairoTime.at(2027, 2, 25, 18), // Thursday
+      ));
+      expect(
+        {
+          'count': rows.length,
+          'lateCount': rows.where((r) => r.nameAr.contains('قداسات متأخرة')).length,
+          'passover': (rows.last.nameAr.contains('قداس فصح يونان'), rows.last.date),
+          'dates': [for (final r in rows) r.date],
+          'validation': validateSeasonProgram(rows),
+        },
+        {
+          'count': 4,
+          'lateCount': 3,
+          'passover': (true, CairoTime.at(2027, 2, 25)),
+          'dates': [
+            CairoTime.at(2027, 2, 22),
+            CairoTime.at(2027, 2, 23),
+            CairoTime.at(2027, 2, 24),
+            CairoTime.at(2027, 2, 25),
+          ],
+          'validation': null,
+        },
+      );
+    });
+  });
+
+  group('template registry lookup', () {
+    test('maps holy_week, kiahk, and jonah_fast to primary templates and revivals to null', () {
+      expect(
+        {
+          'holy_week': primaryTemplateForSeasonKey('holy_week')?.kind,
+          'kiahk': primaryTemplateForSeasonKey('kiahk')?.kind,
+          'jonah_fast': primaryTemplateForSeasonKey('jonah_fast')?.kind,
+          'revival_moses': primaryTemplateForSeasonKey('revival_moses'),
+          'kiahkSecondary': secondaryTemplatesForSeasonKey('kiahk').map((s) => s.seasonKey).toList(),
+        },
+        {
+          'holy_week': SeasonScheduleTemplateKind.holyWeek,
+          'kiahk': SeasonScheduleTemplateKind.kiahk,
+          'jonah_fast': SeasonScheduleTemplateKind.jonahFast,
+          'revival_moses': null,
+          'kiahkSecondary': ['holy_week', 'jonah_fast'],
+        },
+      );
     });
   });
 }
@@ -219,6 +321,7 @@ void main() {
   setUpAll(CairoTime.ensureInitialized);
   _registerTimeNormalizationTests();
   _registerHolyWeekTests();
+  _registerKiahkAndJonahTests();
   _registerRevivalBulkTests();
   _registerApplyDraftsTests();
   _registerBatchAndValidationTests();

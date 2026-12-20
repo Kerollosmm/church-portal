@@ -37,15 +37,18 @@ Season _holyWeek({bool active = false, bool replaces = false, DateTime? end}) =>
 
 /// In-memory admin backend recording batched writes.
 class _Backend extends AdminBackend {
-  _Backend({this.seasons = const [], this.features});
+  _Backend({this.seasons = const [], this.liturgies = const [], this.features});
   final List<AdminDoc> seasons;
+  final List<AdminDoc> liturgies;
   Map<String, dynamic>? features;
   final batches = <Map<String, Map<String, dynamic>>>[];
 
   @override
   String get actor => 'owner@example.org';
   @override
-  Stream<List<AdminDoc>> watch(String collection) => Stream.value(collection == 'seasons' ? seasons : const []);
+  Stream<List<AdminDoc>> watch(String collection) => Stream.value(
+        collection == 'seasons' ? seasons : (collection == 'liturgies' ? liturgies : const []),
+      );
   @override
   Stream<AdminDoc?> watchDoc(String path) => Stream.value(
     path == 'settings/features'
@@ -613,6 +616,9 @@ void main() {
         seasons: [
           AdminDoc('hw', {'key': 'holy_week', 'nameAr': 'أسبوع الآلام', 'nameEn': 'Holy Week', 'startsAt': _start, 'endsAt': _end}),
         ],
+        liturgies: [
+          AdminDoc('hw1', {'type': 'mass', 'nameAr': 'أحد الشعانين', 'seasonKey': 'holy_week', 'date': _start, 'start': '07:00', 'visible': true}),
+        ],
         features: {'heroMotion': true},
       );
       await pump(tester, b, _start.subtract(const Duration(days: 3)));
@@ -641,6 +647,9 @@ void main() {
       final b = _Backend(
         seasons: [
           AdminDoc('hw', {'key': 'holy_week', 'nameAr': 'أسبوع الآلام', 'nameEn': 'Holy Week', 'startsAt': _start, 'endsAt': _end}),
+        ],
+        liturgies: [
+          AdminDoc('hw1', {'type': 'mass', 'nameAr': 'أحد الشعانين', 'seasonKey': 'holy_week', 'date': _start, 'start': '07:00', 'visible': true}),
         ],
         features: {'heroMotion': true},
       );
@@ -822,6 +831,9 @@ void main() {
         seasons: [
           AdminDoc('hw', {'key': 'holy_week', 'nameAr': 'أسبوع الآلام', 'startsAt': _start, 'endsAt': _end, 'active': true}),
           AdminDoc('pas', {'key': 'pascha', 'nameAr': 'البصخة', 'nameEn': 'Pascha', 'startsAt': paschaStart, 'endsAt': paschaEnd}),
+        ],
+        liturgies: [
+          AdminDoc('pas1', {'type': 'mass', 'nameAr': 'قداس القيامة', 'seasonKey': 'pascha', 'date': paschaStart, 'start': '07:00', 'visible': true}),
         ],
         features: {
           'seasonPreset': {

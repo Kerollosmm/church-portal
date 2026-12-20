@@ -186,19 +186,52 @@ Future<void> _testDocEditorReplaceGuardrails(WidgetTester tester) async {
   await tester.tap(find.byKey(const Key('editor-save')));
   await tester.pumpAndSettle();
 
-  expect(find.byKey(const Key('seasonReplaceGuardrailDialog')), findsOneWidget);
-  expect(find.byKey(const Key('seasonZeroPrayersWarn')), findsOneWidget);
-  expect(find.byKey(const Key('presetReplaceLongWarn')), findsOneWidget);
-  expect(find.textContaining('/mass-schedule'), findsOneWidget);
-
-  // Cancel aborts save.
-  await tester.tap(find.byKey(const Key('seasonReplaceGuardrailCancel')));
+  // 0 prayers + replacesRegular is hard-blocked with no confirmation bypass.
+  expect(find.byKey(const Key('seasonZeroPrayersBlockedDialog')), findsOneWidget);
+  expect(find.byKey(const Key('seasonZeroPrayersBlocked')), findsOneWidget);
+  expect(find.byKey(const Key('seasonReplaceGuardrailConfirm')), findsNothing);
+  expect(
+    find.descendant(
+      of: find.byKey(const Key('seasonZeroPrayersBlockedDialog')),
+      matching: find.textContaining('/mass-schedule'),
+    ),
+    findsOneWidget,
+  );
+  await tester.tap(find.byKey(const Key('seasonZeroPrayersBlockedClose')));
   await tester.pumpAndSettle();
   expect(saveCalls, 0);
 
-  // Confirm persists save.
+  // With >=1 visible prayer, >3-day non-Holy-Week replacement still prompts a confirmable warning.
+  await tester.pumpWidget(adminTestApp(
+    DocEditor(
+      key: UniqueKey(),
+      title: _seasons().labelAr,
+      fields: _seasons().fields,
+      def: _seasons(),
+      now: () => CairoTime.at(2026, 4, 1, 10).toUtc(),
+      linkedServices: const [
+        AdminDoc('p1', {'type': 'mass', 'nameAr': 'قداس القيامة', 'seasonKey': SeasonKeys.pascha, 'weekday': 7, 'start': '07:00', 'visible': true}),
+      ],
+      data: {
+        'key': SeasonKeys.pascha,
+        'nameAr': 'عيد القيامة ٢٠٢٦',
+        'startsAt': CairoTime.at(2026, 4, 12, 0).toUtc(),
+        'endsAt': CairoTime.at(2026, 4, 17, 0).toUtc(),
+        'replacesRegular': true,
+      },
+      popOnSave: false,
+      onSave: (_) async => saveCalls++,
+    ),
+    locale: const Locale('ar'),
+  ));
+  await tester.pumpAndSettle();
+  await tester.enterText(find.byKey(const ValueKey('field-nameAr')), 'عيد القيامة المجيد');
+  await tester.pumpAndSettle();
+
   await tester.tap(find.byKey(const Key('editor-save')));
   await tester.pumpAndSettle();
+  expect(find.byKey(const Key('seasonReplaceGuardrailDialog')), findsOneWidget);
+  expect(find.byKey(const Key('presetReplaceLongWarn')), findsOneWidget);
   await tester.tap(find.byKey(const Key('seasonReplaceGuardrailConfirm')));
   await tester.pumpAndSettle();
   expect(saveCalls, 1);
@@ -233,14 +266,10 @@ Future<void> _testPresetScreenReplaceGuardrails(WidgetTester tester) async {
   await tester.tap(find.byKey(const ValueKey('presetSeasonItem-res-2026')).last);
   await tester.pumpAndSettle();
 
-  await tester.ensureVisible(find.byKey(const Key('presetApply')));
-  await tester.tap(find.byKey(const Key('presetApply')));
-  await tester.pumpAndSettle();
-
-  expect(find.byKey(const Key('presetApplyDialog')), findsOneWidget);
-  expect(find.byKey(const Key('seasonZeroPrayersWarn')), findsOneWidget);
-  expect(find.byKey(const Key('presetReplaceLongWarn')), findsOneWidget);
+  // 0 visible prayers hard-blocks preset application before confirmation.
+  expect(find.byKey(const Key('seasonZeroPrayersBlocked')), findsOneWidget);
   expect(find.textContaining('/mass-schedule'), findsOneWidget);
+  expect(tester.widget<FilledButton>(find.byKey(const Key('presetApply'))).onPressed, isNull);
 }
 
 void main() {

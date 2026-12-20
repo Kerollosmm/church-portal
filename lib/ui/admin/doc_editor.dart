@@ -346,6 +346,7 @@ class DocEditorState extends State<DocEditor> {
   List<SeasonPrayerDraft> _wsProgramDrafts = const [];
   bool _wsProgramManualEdit = false;
   String? _wsProgramError;
+  final GlobalKey _wsProgramPanelKey = GlobalKey();
 
   bool get _isSeasonWorkspace => widget.def?.name == 'seasons' && widget.repo != null;
   DateTime _wsNow() => (widget.now ?? DateTime.now)();
@@ -1733,42 +1734,122 @@ class DocEditorState extends State<DocEditor> {
         message: context.tr('seasonOverlapWarning', {'names': _joinOverlapDocNames(context, overlapping)}),
       );
 
-  Future<bool> _confirmSeasonReplaceGuardrails(BuildContext context, SeasonReplaceGuardrailResult guard) async {
+  Widget _seasonGuardrailBox(BuildContext context, Key key, String text, {IconData icon = Icons.warning_amber_rounded}) {
     final alert = context.pal.alert;
-    Widget warnBox(Key key, String text) => Container(
-          key: key,
-          margin: const EdgeInsets.only(bottom: 8),
-          padding: const EdgeInsets.all(10),
-          decoration: BoxDecoration(
-            color: alert.withValues(alpha: 0.08),
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: alert),
+    return Container(
+      key: key,
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: alert.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: alert),
+      ),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Icon(icon, color: alert, size: 20),
+        const SizedBox(width: 8),
+        Expanded(child: Text(text, style: TextStyle(color: alert, fontWeight: FontWeight.w700, height: 1.5))),
+      ]),
+    );
+  }
+
+  void _scrollToSeasonProgramPanel() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final ctx = _wsProgramPanelKey.currentContext;
+      if (mounted && ctx != null) {
+        Scrollable.ensureVisible(ctx, duration: const Duration(milliseconds: 250), curve: Curves.easeOut);
+      }
+    });
+  }
+
+  void _applyPrimaryTemplateFromBlock(BuildContext context, Season draft, SeasonScheduleTemplateSpec spec) {
+    final generated = spec.build(SeasonTemplateConfig(
+      startsAt: draft.startsAt,
+      endsAt: draft.endsAt,
+      fallbackAnchor: _wsNow(),
+      uidSeed: _wsNow().microsecondsSinceEpoch ^ _wsProgramDrafts.length,
+    ));
+    if (generated.isEmpty) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(context.tr('spNoKiahkWeekends'))));
+      _scrollToSeasonProgramPanel();
+      return;
+    }
+    setState(() {
+      _wsProgramManualEdit = true;
+      _wsProgramDrafts = reindexSeasonDrafts(generated);
+      _wsProgramError = null;
+      _saveError = null;
+      _dirty = _computeDirty;
+    });
+    _scrollToSeasonProgramPanel();
+  }
+
+  Future<void> _showZeroPrayersBlockedDialog(BuildContext context, Season draft) async {
+    final msg = context.tr('seasonZeroPrayersBlockedBody');
+    setState(() {
+      if (_isSeasonWorkspace) {
+        _wsProgramError = msg;
+      } else {
+        _saveError = msg;
+      }
+    });
+    final primary = _isSeasonWorkspace ? primaryTemplateForSeasonKey(draft.key) : null;
+    final action = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        key: const Key('seasonZeroPrayersBlockedDialog'),
+        title: Text(context.tr('seasonZeroPrayersBlockedTitle')),
+        content: SingleChildScrollView(
+          child: _seasonGuardrailBox(
+            context,
+            const Key('seasonZeroPrayersBlocked'),
+            msg,
+            icon: Icons.error_outline_rounded,
           ),
-          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Icon(Icons.warning_amber_rounded, color: alert, size: 20),
-            const SizedBox(width: 8),
-            Expanded(child: Text(text, style: TextStyle(color: alert, fontWeight: FontWeight.w700, height: 1.5))),
-          ]),
-        );
+        ),
+        actions: [
+          TextButton(
+            key: const Key('seasonZeroPrayersBlockedClose'),
+            onPressed: () => Navigator.pop(ctx),
+            child: Text(context.tr('cancel')),
+          ),
+          if (_isSeasonWorkspace)
+            OutlinedButton(
+              key: const Key('seasonZeroPrayersJumpProgram'),
+              onPressed: () => Navigator.pop(ctx, 'jump'),
+              child: Text(context.tr('seasonZeroPrayersJumpProgram')),
+            ),
+          if (primary != null)
+            FilledButton.icon(
+              key: const Key('seasonZeroPrayersApplyTemplate'),
+              icon: const Icon(Icons.auto_awesome_rounded, size: 18),
+              onPressed: () => Navigator.pop(ctx, 'template'),
+              label: Text(context.tr(primary.labelKey)),
+            ),
+        ],
+      ),
+    );
+    if (!context.mounted) return;
+    if (action == 'template' && primary != null) {
+      _applyPrimaryTemplateFromBlock(context, draft, primary);
+    } else if (action == 'jump') {
+      _scrollToSeasonProgramPanel();
+    }
+  }
+
+  Future<bool> _confirmSeasonReplaceGuardrails(BuildContext context, SeasonReplaceGuardrailResult guard) async {
     final days = guard.longReplaceDays;
+    if (days == null) return true;
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         key: const Key('seasonReplaceGuardrailDialog'),
         title: Text(context.tr('seasonReplaceGuardrailTitle')),
         content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              if (guard.zeroPrayersWarning)
-                warnBox(const Key('seasonZeroPrayersWarn'), context.tr('seasonZeroPrayersWarn')),
-              if (days != null)
-                warnBox(
-                  const Key('presetReplaceLongWarn'),
-                  context.tr('presetReplaceLongWarn', {'d': context.dayCount(days), 'n': '$days'}),
-                ),
-            ],
+          child: _seasonGuardrailBox(
+            context,
+            const Key('presetReplaceLongWarn'),
+            context.tr('presetReplaceLongWarn', {'d': context.dayCount(days), 'n': '$days'}),
           ),
         ),
         actions: [
@@ -1779,7 +1860,7 @@ class DocEditorState extends State<DocEditor> {
           ),
           FilledButton(
             key: const Key('seasonReplaceGuardrailConfirm'),
-            style: FilledButton.styleFrom(backgroundColor: alert),
+            style: FilledButton.styleFrom(backgroundColor: context.pal.alert),
             onPressed: () => Navigator.pop(ctx, true),
             child: Text(context.tr('seasonReplaceGuardrailConfirmBtn')),
           ),
@@ -2086,12 +2167,15 @@ class DocEditorState extends State<DocEditor> {
       final draft = _draftSeason(data);
       final key = draft.key.trim();
       final prayerCount = _isSeasonWorkspace
-          ? _wsProgramDrafts.length
+          ? _wsProgramDrafts.where((d) => d.visible).length
           : (key.isEmpty
               ? 0
               : [
                   for (final s in widget.linkedServices)
-                    if (!isSoftDeleted(s.data) && '${s.data['seasonKey'] ?? ''}'.trim() == key) s,
+                    if (!isSoftDeleted(s.data) &&
+                        s.data['visible'] != false &&
+                        '${s.data['seasonKey'] ?? ''}'.trim() == key)
+                      s,
                 ].length);
       final guard = evaluateSeasonReplaceGuardrails(
         season: draft,
@@ -2099,7 +2183,11 @@ class DocEditorState extends State<DocEditor> {
         linkedPrayerCount: prayerCount,
         now: _wsNow(),
       );
-      if (guard.hasAnyWarning) {
+      if (guard.zeroPrayersBlocked) {
+        await _showZeroPrayersBlockedDialog(context, draft);
+        return false;
+      }
+      if (guard.hasConfirmableWarning) {
         final confirmed = await _confirmSeasonReplaceGuardrails(context, guard);
         if (!confirmed || !mounted) return false;
       }
@@ -4862,9 +4950,12 @@ class DocEditorState extends State<DocEditor> {
                             !(_isSeasonWorkspace && f.key == 'replacesRegular'))
                           Padding(padding: const EdgeInsets.only(bottom: 12), child: _field(f)),
                       if (_isSeasonWorkspace && _hasInitialValues)
-                        ListenableBuilder(
-                          listenable: _seasonDraftTick,
-                          builder: (context, _) => _buildSeasonProgramPanel(context),
+                        KeyedSubtree(
+                          key: _wsProgramPanelKey,
+                          child: ListenableBuilder(
+                            listenable: _seasonDraftTick,
+                            builder: (context, _) => _buildSeasonProgramPanel(context),
+                          ),
                         ),
                       if (_isSeasonWorkspace && _hasInitialValues) _buildSeasonBehaviorPanel(context),
                       if (widget.def?.name == 'facilities' && _hasInitialValues)
