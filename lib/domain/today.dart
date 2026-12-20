@@ -210,12 +210,19 @@ class TodaySettings {
   bool liveOn(DateTime now) =>
       liveEnabled && isLiveUrl(liveUrl) && (liveEndsAt == null || now.isBefore(liveEndsAt!));
 
-  /// Does the top bar show the live badge on [location] at [now]? Only while
-  /// live; hidden by default whenever the red live banner is active so visitors
-  /// never see duplicate «شاهد البث» CTAs, unless the admin explicitly turned
+  /// Is the full-width red live banner on for [location] at [now]?
+  /// Shown on Home (`'/'`) only while live so non-Home pages stay uncluttered
+  /// and show only the compact top-bar live badge (single CTA per route).
+  bool liveBannerOn(DateTime now, String location) =>
+      liveOn(now) && location == '/';
+
+  /// Does the top bar show the compact live badge on [location] at [now]?
+  /// Shown on all non-Home routes while live; on Home (`'/'`) it is hidden by
+  /// default while [liveBannerOn] is true so visitors never see duplicate
+  /// «شاهد البث» CTAs, unless the admin explicitly turned
   /// [liveBadgeHideOnHome] off to show both (ADR-044).
   bool liveBadgeOn(DateTime now, String location) =>
-      liveOn(now) && !liveBadgeHideOnHome;
+      liveOn(now) && (!liveBadgeHideOnHome || location != '/');
 }
 
 final _httpsAttachmentRe = RegExp(r'^https://[^/\s]+\.[^/\s]+(\S*)$', caseSensitive: false);
